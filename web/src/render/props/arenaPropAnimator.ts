@@ -54,7 +54,7 @@ function isTechCoreDeployed(props: RenderPropState, team: 0 | 1): boolean {
 
 function applyDartGuideLed(material: THREE.MeshStandardMaterial, alive: boolean): void {
   material.emissive.copy(alive ? DART_GREEN : OFF);
-  material.emissiveIntensity = alive ? 3.2 : 0;
+  material.emissiveIntensity = alive ? 6.4 : 0;
   material.color.copy(alive ? DART_GREEN : DIFFUSER_DARK).multiplyScalar(alive ? 0.14 : 1.0);
 }
 
@@ -88,7 +88,7 @@ function updateEnergyRuneTarget(
 
   if (lightRole === 1 && slot === 5) {
     material.emissive.copy(teamCol);
-    material.emissiveIntensity = runeAllCompleted ? 5.6 : 4.2;
+    material.emissiveIntensity = runeAllCompleted ? 7.6 : 5.8;
     material.color.copy(teamCol).multiplyScalar(0.14);
     return;
   }
@@ -124,15 +124,15 @@ function updateEnergyRuneTarget(
     material.emissive.copy(teamCol);
     material.emissiveIntensity = runeAllCompleted
       ? lightRole === 14
-        ? 5.8
-        : 4.8
+        ? 8.0
+        : 7.0
       : isLocked
         ? lightRole === 14
-          ? 4.0
-          : 3.4
+          ? 6.0
+          : 5.4
         : lightRole === 14
-          ? 5.6
-          : 4.8;
+          ? 7.6
+          : 6.8;
     material.color.copy(DIFFUSER_DARK);
   } else {
     if (material.emissiveMap !== null) {
@@ -170,7 +170,7 @@ function updateOutpostBarTarget(
   if (alive) {
     material.emissive.copy(col);
     material.emissiveIntensity =
-      lightRole === 4 ? 4.8 : target.hasVerticalHpStrip ? 4.6 : 4.6 * (0.25 + 0.75 * hpFrac);
+      lightRole === 4 ? 7.0 : target.hasVerticalHpStrip ? 6.4 : 6.4 * (0.25 + 0.75 * hpFrac);
     material.color.copy(lightRole === 16 && target.hasVerticalHpStrip ? DIFFUSER_DARK : col);
     if (!(lightRole === 16 && target.hasVerticalHpStrip)) {
       material.color.multiplyScalar(0.14);
@@ -203,7 +203,7 @@ function updateBaseCoreTarget(
   if (hpFrac > 0 && openGain > 0.001) {
     material.emissive.copy(target.hasVerticalHpStrip ? WHITE : teamCol);
     material.emissiveIntensity =
-      (target.hasVerticalHpStrip ? 5.6 : 5.6 * (0.15 + 0.85 * hpFrac)) * openGain;
+      (target.hasVerticalHpStrip ? 8.0 : 8.0 * (0.15 + 0.85 * hpFrac)) * openGain;
     material.color.copy(DIFFUSER_DARK);
   } else {
     material.emissive.copy(OFF);
@@ -233,7 +233,7 @@ function updateBasePetalTarget(
   }
   if (alive) {
     material.emissive.copy(teamCol);
-    material.emissiveIntensity = lightRole === 2 ? 4.8 : 4.2;
+    material.emissiveIntensity = lightRole === 2 ? 6.6 : 5.6;
     material.color.copy(lightRole === 2 && target.hasVerticalHpStrip ? DIFFUSER_DARK : teamCol);
     if (!(lightRole === 2 && target.hasVerticalHpStrip)) {
       material.color.multiplyScalar(0.14);
@@ -268,12 +268,12 @@ function updateCrystalSleeveTarget(
   if (hpFrac > 0 && openGain > 0.001) {
     material.emissive.copy(teamCol);
     material.emissiveIntensity =
-      (target.crystalStrip ? 1.15 : 0.38 + 0.80 * hpFrac) * openGain;
-    material.opacity = target.crystalStrip ? 0.40 : 0.18 + 0.14 * hpFrac;
+      (target.crystalStrip ? 1.50 : 0.45 + 1.05 * hpFrac) * openGain;
+    material.opacity = target.crystalStrip ? 0.44 : 0.20 + 0.16 * hpFrac;
   } else {
     material.emissive.copy(OFF);
     material.emissiveIntensity = 0;
-    material.opacity = 0.20;
+    material.opacity = 0.22;
   }
 }
 
@@ -297,7 +297,7 @@ function updateTechCoreTarget(
     if (glow > 0.03) {
       _tmpWorkCol.copy(teamCol).lerp(WHITE, 0.30 * glow);
       material.emissive.copy(_tmpWorkCol);
-      material.emissiveIntensity = 2.2 + 3.2 * glow;
+      material.emissiveIntensity = 3.6 + 4.8 * glow;
       material.color.copy(CORE_UNLIT_FROSTED);
     } else {
       material.emissive.copy(OFF);
@@ -309,7 +309,7 @@ function updateTechCoreTarget(
 
   // Inner pedestal bars (8) & square socket reticle (9)
   material.emissive.copy(teamCol);
-  material.emissiveIntensity = coreActive ? 5.2 : 4.4;
+  material.emissiveIntensity = coreActive ? 7.2 : 5.8;
   material.color.copy(teamCol).multiplyScalar(0.14);
 }
 

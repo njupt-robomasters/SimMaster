@@ -1,0 +1,71 @@
+import React from 'react';
+import { Check, Copy } from 'lucide-react';
+import { SM_THEME } from '../arenaTheme';
+
+export interface RoomCapsuleTriggerProps {
+  expanded: boolean;
+  isMigrated: boolean;
+  hasRoom: boolean;
+  capsuleTitle: string;
+  roomCode?: string;
+  copiedKey: string | null;
+  playerCount: number;
+  specCount: number;
+  roleBadgeText: string;
+  onToggle: () => void;
+  onCopyCode: () => void;
+}
+
+export function RoomCapsuleTrigger({
+  expanded,
+  isMigrated,
+  hasRoom,
+  capsuleTitle,
+  roomCode,
+  copiedKey,
+  playerCount,
+  specCount,
+  roleBadgeText,
+  onToggle,
+  onCopyCode,
+}: RoomCapsuleTriggerProps) {
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={onToggle}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); } }}
+      className="pointer-events-auto min-w-[172px] px-2.5 py-[5px] rounded-[6px] flex items-center justify-between gap-2.5 cursor-pointer transition-colors"
+      style={{
+        backgroundColor: expanded ? 'rgba(17, 38, 56, 0.92)' : 'rgba(9, 15, 25, 0.80)',
+        border: `1px solid ${isMigrated ? SM_THEME.amber : expanded ? '#00D4FF' : 'rgba(64, 114, 158, 0.50)'}`,
+        boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)',
+      }}
+      title="房间成员、设置与出生排布"
+      data-room-capsule-trigger
+    >
+      <div className="flex flex-col gap-[2px] min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="w-[6px] h-[6px] rounded-full shrink-0" style={{ backgroundColor: isMigrated ? SM_THEME.amber : hasRoom ? SM_THEME.greenBright : SM_THEME.blue }} />
+          <span className="text-[11.5px] font-semibold text-[#EFF5FC] truncate max-w-[164px]">{capsuleTitle}</span>
+          {roomCode && (
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); onCopyCode(); }}
+              title="点击复制房间号"
+              className="inline-flex items-center gap-0.5 text-[10px] font-mono text-[#F4C461] hover:text-[#FFE099] cursor-pointer"
+            >
+              <span>#{roomCode}</span>
+              {copiedKey === 'capsule' ? <Check className="w-2.5 h-2.5 text-[#36D97C]" /> : <Copy className="w-2.5 h-2.5 opacity-75" />}
+            </button>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5 pl-3 text-[10.5px] text-[#B8CCE0]">
+          <span>参战 {playerCount} / 观战 {specCount}</span>
+          {hasRoom && (<><span className="text-[#58708C]">·</span><span className="font-medium text-[#E8C37D]">{roleBadgeText}</span></>)}
+        </div>
+      </div>
+      <span className="text-[12px] font-bold text-[#95B2CE] shrink-0">{expanded ? '▴' : '▾'}</span>
+    </div>
+  );
+}

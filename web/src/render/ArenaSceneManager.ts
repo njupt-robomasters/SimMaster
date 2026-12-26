@@ -1,10 +1,14 @@
 import * as THREE from 'three';
 import type {
-  QualityPreset,
   RenderProjectileState,
   RenderPropState,
   RenderQualityConfig,
 } from '@/contracts';
+import {
+  ArenaEnvironmentAndLighting,
+  type EnvMapBindableMaterial,
+  type PmremGeneratorLike,
+} from './ArenaEnvironmentAndLighting';
 import { AssetModelLoader } from './AssetModelLoader';
 import { ProjectileTrailRenderer } from './ProjectileTrailRenderer';
 import {
@@ -69,12 +73,6 @@ export interface FloorPrintManifestJson {
   patches: FloorPrintPatchJson[];
 }
 
-interface PmremGeneratorLike {
-  fromScene(scene: THREE.Scene, sigma?: number): { texture: THREE.Texture; dispose(): void };
-  fromEquirectangular(texture: THREE.Texture): { texture: THREE.Texture; dispose(): void };
-  dispose(): void;
-}
-
 interface PrepareArenaOptions {
   trackFloors?: boolean;
   castShadows?: boolean;
@@ -84,12 +82,6 @@ interface PrepareArenaOptions {
 
 const FLOOR_PRINT_ATLAS_W = 8192;
 const FLOOR_PRINT_ATLAS_H = 4096;
-
-const STUDIO_BG_HEX = 0x05080d;
-// ACES-calibrated linear scene colors that display as exact sRGB #142031 (zenith) -> #384557 (horizon)
-// matching native 06-native-arena-lab-flat.png across WebGPU PostProcessing & WebGL2 EffectComposer.
-const LAB_ZENITH_HEX = 0x2a3544;
-const LAB_HORIZON_HEX = 0x444f5c;
 
 const LAB_SKY_VERT = /* glsl */ `
   varying vec3 vDir;
@@ -269,82 +261,6 @@ export function extractDevicePropJoints(root: THREE.Object3D): DetachedDevicePro
   return wrappers;
 }
 
-function buildProceduralStudioEnvScene(): THREE.Scene {
-  const envScene = new THREE.Scene();
-  envScene.background = new THREE.Color(0x05080f);
-
-  // 3x5 broadcast ceiling softbox lamp bank matching SimRender/shaders/lighting.hlsli overhead grid
-  const panelGeo = new THREE.PlaneGeometry(3.8, 1.45);
-  const centerLampMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(5.4, 5.8, 6.4),
-    side: THREE.DoubleSide,
-  });
-  const outerLampMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(3.6, 3.9, 4.4),
-    side: THREE.DoubleSide,
-  });
-  const coolRimBankMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0.52, 0.78, 1.18),
-    side: THREE.DoubleSide,
-  });
-  const warmSideBankMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0.32, 0.40, 0.56),
-    side: THREE.DoubleSide,
-  });
-  const floorBounceMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0.08, 0.10, 0.14),
-    side: THREE.DoubleSide,
-  });
-
-  for (const x of [-10, -5, 0, 5, 10]) {
-    for (const z of [-4.8, 0, 4.8]) {
-      const isCore = Math.abs(x) <= 5 && z === 0;
-      const panel = new THREE.Mesh(panelGeo, isCore ? centerLampMat : outerLampMat);
-      panel.position.set(x, 9.2, z);
-      panel.rotation.x = Math.PI * 0.5;
-      envScene.add(panel);
-    }
-  }
-
-  // Broad cool broadcast softbox fill banks for crisp beveled rim sheen on PVC court & anodized metal
-  const rimBankGeo = new THREE.PlaneGeometry(18, 3.2);
-  const northRim = new THREE.Mesh(rimBankGeo, coolRimBankMat);
-  northRim.position.set(6, 5.2, -13);
-  northRim.lookAt(0, 0, 0);
-  envScene.add(northRim);
-
-  const southRim = new THREE.Mesh(rimBankGeo, warmSideBankMat);
-  southRim.position.set(-8, 4.6, 13);
-  southRim.lookAt(0, 0, 0);
-  envScene.add(southRim);
-
-  const floorBounce = new THREE.Mesh(new THREE.PlaneGeometry(34, 34), floorBounceMat);
-  floorBounce.position.set(0, -4, 0);
-  floorBounce.rotation.x = -Math.PI * 0.5;
-  envScene.add(floorBounce);
-
-  return envScene;
-}
-
-function disposeSceneGeometriesAndMaterials(scene: THREE.Scene): void {
-  const geometries = new Set<THREE.BufferGeometry>();
-  const materials = new Set<THREE.Material>();
-  scene.traverse((obj) => {
-    if (!(obj instanceof THREE.Mesh)) return;
-    if (obj.geometry) geometries.add(obj.geometry);
-    if (Array.isArray(obj.material)) {
-      for (const m of obj.material) {
-        if (m) materials.add(m);
-      }
-    } else if (obj.material) {
-      materials.add(obj.material);
-    }
-  });
-  for (const geo of geometries) geo.dispose();
-  for (const mat of materials) mat.dispose();
-  scene.clear();
-}
-
 function createFallbackLabGridTexture(maxAnisotropy: number): THREE.CanvasTexture {
   const size = 1024;
   const canvas =
@@ -503,6 +419,7 @@ function buildStickerQuadMesh(
     alphaTest: 0.45,
     roughness: 0.68,
     metalness: 0.0,
+    envMapIntensity: 0.22,
     side: THREE.DoubleSide,
   });
 
@@ -785,19 +702,6 @@ export function suppressLegacyFloorMarkingsForPatches(
   return clonedGeometries;
 }
 
-function shadowMapSizeForPreset(preset: QualityPreset): number {
-  switch (preset) {
-    case 'low':
-      return 1024;
-    case 'medium':
-      return 2048;
-    case 'high':
-      return 2048;
-    case 'ultra':
-      return 4096;
-  }
-}
-
 /**
  * Manages arena loading (`lab_flat`, `rmul2027_1v1`, `rmul2027_3v3`, `rmuc2027_7v7`),
  * dark broadcast studio venue & PMREM lighting, `floor-print` SDF decals, 5 interactive MJCF props,
@@ -812,16 +716,7 @@ export class ArenaSceneManager {
   private readonly arenaGroup = new THREE.Group();
   private readonly venueGroup = new THREE.Group();
   private readonly propsGroup = new THREE.Group();
-
-  private readonly keyLight: THREE.DirectionalLight;
-  private readonly rimLightA: THREE.DirectionalLight;
-  private readonly rimLightB: THREE.DirectionalLight;
-  private readonly hemiLight: THREE.HemisphereLight;
-  private readonly courtFixtures: THREE.PointLight[] = [];
-
-  private pmremRenderTarget: { texture: THREE.Texture; dispose(): void } | null = null;
-  private disposed = false;
-  private onEnvironmentChanged?: (envMap: THREE.Texture | null) => void;
+  private readonly envAndLighting: ArenaEnvironmentAndLighting;
 
   private activeArenaId = '';
   private activeVenueId = '';
@@ -851,10 +746,9 @@ export class ArenaSceneManager {
   private blueBaseCoreLight: THREE.PointLight | null = null;
   private disposableArenaResources: Array<{ dispose(): void }> = [];
 
-  private courtMaterials: THREE.MeshStandardMaterial[] = [];
-  private venueMaterials: THREE.MeshStandardMaterial[] = [];
-  private propMaterials: THREE.MeshStandardMaterial[] = [];
-  private lastPlanarReflections = true;
+  private courtMaterials: EnvMapBindableMaterial[] = [];
+  private venueMaterials: EnvMapBindableMaterial[] = [];
+  private propMaterials: EnvMapBindableMaterial[] = [];
 
   private readonly projectileRenderer: ProjectileTrailRenderer;
 
@@ -875,62 +769,32 @@ export class ArenaSceneManager {
     this.isWebGpu = isWebGpu;
     this.maxAnisotropy = Math.min(16, Math.max(1, maxAnisotropy));
 
-    this.scene.background = new THREE.Color(STUDIO_BG_HEX);
-
     this.arenaGroup.name = 'ArenaRoot';
     this.venueGroup.name = 'VenueRoot';
     this.propsGroup.name = 'PropsRoot';
     this.scene.add(this.arenaGroup, this.venueGroup, this.propsGroup);
 
-    // Broadcast RMUC overhead studio truss rig calibrated against SimRender/shaders/lighting.hlsli & real venue photos:
-    // Near-vertical shadow-casting overhead key (~1.5 deg tilt -> <9cm drop shadow) + subtle opposing softbox rims + ceiling pool
-    this.hemiLight = new THREE.HemisphereLight(0xc4dcff, 0x161f2e, 0.24);
-    this.scene.add(this.hemiLight);
-
-    this.keyLight = new THREE.DirectionalLight(0xf0f6ff, 2.55);
-    this.keyLight.position.set(0.45, 22.0, 0.35);
-    this.keyLight.castShadow = true;
-    this.keyLight.shadow.bias = -0.00035;
-    this.keyLight.shadow.normalBias = 0.022;
-    this.keyLight.shadow.radius = 3.2;
-    this.keyLight.shadow.camera.near = 4.0;
-    this.keyLight.shadow.camera.far = 28.0;
-    this.scene.add(this.keyLight);
-    this.scene.add(this.keyLight.target);
-
-    // Subtle opposing broadcast softbox rims (non-shadow-casting) catch sleek bevel highlights on jet-black anodized props
-    this.rimLightA = new THREE.DirectionalLight(0xe4f0ff, 0.62);
-    this.rimLightA.position.set(-10.0, 9.5, 14.0);
-    this.rimLightA.castShadow = false;
-    this.scene.add(this.rimLightA);
-
-    this.rimLightB = new THREE.DirectionalLight(0xbcd8ff, 0.56);
-    this.rimLightB.position.set(12.0, 9.0, -11.0);
-    this.rimLightB.castShadow = false;
-    this.scene.add(this.rimLightB);
-
-    // Overhead ceiling truss pool fixtures at native truss height (y = 8.83m), naturally rolling off over grandstands
-    for (const x of [-9.0, 0.0, 9.0]) {
-      const fixture = new THREE.PointLight(0xedf4ff, 34, 18.0, 2.0);
-      fixture.position.set(x, 8.83, 0);
-      fixture.castShadow = false;
-      this.scene.add(fixture);
-      this.courtFixtures.push(fixture);
-    }
+    this.envAndLighting = new ArenaEnvironmentAndLighting(
+      this.scene,
+      this.loader,
+      this.isWebGpu,
+      () => ({
+        venue: this.venueMaterials,
+        court: this.courtMaterials,
+        prop: this.propMaterials,
+      }),
+    );
 
     // Instanced UV-charged fluorescent 17mm & 42mm projectiles, velocity-aligned motion streaks & muzzle flashes
     this.projectileRenderer = new ProjectileTrailRenderer(this.scene);
   }
 
   setEnvironmentListener(cb: (envMap: THREE.Texture | null) => void): void {
-    this.onEnvironmentChanged = cb;
-    if (this.pmremRenderTarget) {
-      cb(this.pmremRenderTarget.texture);
-    }
+    this.envAndLighting.setEnvironmentListener(cb);
   }
 
   getEnvironmentTexture(): THREE.Texture | null {
-    return this.pmremRenderTarget?.texture ?? null;
+    return this.envAndLighting.getEnvironmentTexture();
   }
 
   getActiveArenaId(): string {
@@ -945,152 +809,34 @@ export class ArenaSceneManager {
     pmremGenerator: PmremGeneratorLike | null,
     envHdrPath = 'venues/default_studio/env.hdr',
   ): void {
-    if (!pmremGenerator || this.disposed) return;
-
-    // 1. Immediate crisp procedural studio environment so frame 1 always looks dimensional;
-    //    dispose temporary procedural scene geometries & materials immediately after PMREM bake.
-    const envScene = buildProceduralStudioEnvScene();
-    try {
-      const proceduralRT = pmremGenerator.fromScene(envScene, 0.04);
-      this.replaceEnvironmentTarget(proceduralRT);
-    } finally {
-      disposeSceneGeometriesAndMaterials(envScene);
-    }
-
-    // 2. Async upgrade from studio HDRI when available
-    void this.loader.loadHdr(envHdrPath).then((hdr) => {
-      if (!hdr || this.disposed) return;
-      try {
-        const hdrRT = pmremGenerator.fromEquirectangular(hdr);
-        if (this.disposed) {
-          hdrRT.dispose();
-          return;
-        }
-        this.replaceEnvironmentTarget(hdrRT);
-      } catch {
-        // Keep procedural studio environment cleanly
-      }
-    });
-  }
-
-  private replaceEnvironmentTarget(rt: { texture: THREE.Texture; dispose(): void }): void {
-    const prev = this.pmremRenderTarget;
-    this.pmremRenderTarget = rt;
-    this.scene.environment = rt.texture;
-    if ('environmentIntensity' in this.scene) {
-      (this.scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = 0.22;
-    }
-    this.syncExplicitEnvMaps();
-    this.onEnvironmentChanged?.(rt.texture);
-    prev?.dispose();
+    this.envAndLighting.initEnvironment(pmremGenerator, envHdrPath);
   }
 
   private syncExplicitEnvMaps(): void {
-    const env = this.pmremRenderTarget?.texture ?? null;
-    if (!env) return;
-
-    // Bind `m.envMap = env` explicitly on BOTH WebGPU and WebGL2 so per-material `envMapIntensity`
-    // matches identically across backends (`three@0.175` WebGPU uses material.envMapIntensity only when envMap is bound).
-    for (const m of this.venueMaterials) {
-      m.envMap = env;
-      m.needsUpdate = true;
-    }
-    const courtEnvGain = this.lastPlanarReflections ? 0.24 : 0.14;
-    for (const m of this.courtMaterials) {
-      m.envMap = env;
-      m.envMapIntensity = courtEnvGain;
-      m.needsUpdate = true;
-    }
-    for (const m of this.propMaterials) {
-      m.envMap = env;
-      m.needsUpdate = true;
-    }
+    this.envAndLighting.syncExplicitEnvMaps();
   }
 
   applyQuality(quality: RenderQualityConfig): void {
-    const prevPlanar = this.lastPlanarReflections;
-    this.lastPlanarReflections = quality.planarReflections;
-    // Keep keyLight.castShadow = true constant so Three.js WebGPU/WebGL2 NEVER recompiles
-    // 20+ shaders on shadow toggle (~1.1s stall). Toggle shadows in 0 ms via pure shadow.intensity uniform!
-    this.keyLight.castShadow = true;
-    const shadowWithIntensity = this.keyLight.shadow as THREE.DirectionalLightShadow & {
-      intensity?: number;
-      autoUpdate?: boolean;
-      needsUpdate?: boolean;
-    };
-    shadowWithIntensity.intensity = quality.shadows ? 1.0 : 0.0;
-    shadowWithIntensity.autoUpdate = quality.shadows;
-    if (quality.shadows) {
-      shadowWithIntensity.needsUpdate = true;
-    }
-    const mapSize = shadowMapSizeForPreset(quality.preset);
-    if (this.keyLight.shadow.mapSize.x !== mapSize) {
-      this.keyLight.shadow.mapSize.set(mapSize, mapSize);
-      if (this.keyLight.shadow.map) {
-        this.keyLight.shadow.map.dispose();
-        this.keyLight.shadow.map = null;
-      }
-    }
-    this.updateShadowFrustum();
-
-    // Matte PVC court roughness & IBL sheen toggle — pure uniforms; only mark needsUpdate if envMap binding changed!
-    const courtEnvGain = quality.planarReflections ? 0.24 : 0.14;
-    const courtRoughness = quality.planarReflections ? 0.84 : 0.90;
-    const env = this.pmremRenderTarget?.texture ?? null;
-    for (const mat of this.courtMaterials) {
-      let needsRecompile = false;
-      if (env && mat.envMap !== env) {
-        mat.envMap = env;
-        needsRecompile = true;
-      }
-      mat.envMapIntensity = courtEnvGain;
-      mat.roughness = courtRoughness;
-      if (needsRecompile || (prevPlanar !== quality.planarReflections && !env)) {
-        mat.needsUpdate = true;
-      }
-    }
+    this.envAndLighting.applyQuality(
+      quality,
+      this.activeArenaId === 'lab_flat',
+      this.arenaHalfW,
+      this.arenaHalfD,
+    );
   }
 
   private configureArenaLightingMode(isLabFlat: boolean): void {
-    if (isLabFlat) {
-      this.scene.background = new THREE.Color(LAB_ZENITH_HEX);
-      this.scene.fog = new THREE.Fog(LAB_HORIZON_HEX, 36, 115);
-      this.hemiLight.intensity = 0.36;
-      this.keyLight.intensity = 2.45;
-      this.rimLightA.intensity = 0.36;
-      this.rimLightB.intensity = 0.24;
-      for (const f of this.courtFixtures) f.intensity = 0;
-    } else {
-      this.scene.background = new THREE.Color(STUDIO_BG_HEX);
-      this.scene.fog = null;
-      this.hemiLight.intensity = 0.24;
-      this.keyLight.intensity = 2.55;
-      this.rimLightA.intensity = 0.62;
-      this.rimLightB.intensity = 0.56;
-      for (const f of this.courtFixtures) f.intensity = 34;
-    }
+    this.envAndLighting.configureLightingMode(isLabFlat);
   }
 
   private updateShadowFrustum(centerX = 0, centerZ = 0): void {
-    const cam = this.keyLight.shadow.camera;
-    const isLab = this.activeArenaId === 'lab_flat';
-    const padX = isLab ? 16 : Math.max(6, this.arenaHalfW + 1.4);
-    const padZ = isLab ? 16 : Math.max(6, this.arenaHalfD + 1.4);
-    cam.left = -padX;
-    cam.right = padX;
-    cam.top = padZ;
-    cam.bottom = -padZ;
-    cam.near = 4.0;
-    cam.far = 28.0;
-    cam.updateProjectionMatrix();
-
-    if (isLab) {
-      this.keyLight.position.set(centerX + 0.60, 18.0, centerZ + 0.50);
-    } else {
-      this.keyLight.position.set(centerX + 0.45, 22.0, centerZ + 0.35);
-    }
-    this.keyLight.target.position.set(centerX, 0, centerZ);
-    this.keyLight.target.updateMatrixWorld();
+    this.envAndLighting.updateShadowFrustum(
+      this.activeArenaId === 'lab_flat',
+      this.arenaHalfW,
+      this.arenaHalfD,
+      centerX,
+      centerZ,
+    );
   }
 
   private hasAssetFile(relPath: string): boolean {
@@ -1140,6 +886,7 @@ export class ArenaSceneManager {
         });
         this.venueGroup.add(venueClone);
         this.loadedVenueId = targetVenue;
+        this.syncExplicitEnvMaps();
       }
       this.venueGroup.visible = true;
       return;
@@ -1369,6 +1116,9 @@ export class ArenaSceneManager {
     mesh.renderOrder = 2;
     this.floorPrintMesh = mesh;
     this.arenaGroup.add(mesh);
+    if ('envMap' in mat) {
+      this.propMaterials.push(mat as EnvMapBindableMaterial);
+    }
     this.disposableArenaResources.push(geo, mat);
     if (ownsFloorTex) {
       this.disposableArenaResources.push(floorTex);
@@ -1440,13 +1190,13 @@ export class ArenaSceneManager {
     // Mount subtle local non-shadow-casting LED bounce & chamber interior lights
     // matching SimRender/shaders/lighting.hlsli:289-292 & real venue Base crystal inner-petal illumination.
     if (baseGltf) {
-      const redBounce = new THREE.PointLight(0xff2214, 0.4, 2.8, 2.0);
+      const redBounce = new THREE.PointLight(0xff2214, 0.4, 2.0, 2.2);
       redBounce.position.set(11.611, 0.88, 0);
       redBounce.castShadow = false;
       this.propsGroup.add(redBounce);
       this.redBaseCoreLight = redBounce;
 
-      const blueBounce = new THREE.PointLight(0x1455ff, 0.4, 2.8, 2.0);
+      const blueBounce = new THREE.PointLight(0x1455ff, 0.4, 2.0, 2.2);
       blueBounce.position.set(-11.611, 0.88, 0);
       blueBounce.castShadow = false;
       this.propsGroup.add(blueBounce);
@@ -1455,8 +1205,8 @@ export class ArenaSceneManager {
 
     if (stationGltf) {
       for (const sign of [1, -1] as const) {
-        const chamberLamp = new THREE.PointLight(0xfff0dd, 1.65, 2.4, 2.0);
-        chamberLamp.position.set(sign * 13.08, 0.86, sign * 6.71);
+        const chamberLamp = new THREE.PointLight(0xfff0dd, 1.05, 2.8, 1.9);
+        chamberLamp.position.set(sign * 12.96, 0.94, sign * 6.71);
         chamberLamp.castShadow = false;
         this.propsGroup.add(chamberLamp);
       }
@@ -1611,7 +1361,11 @@ export class ArenaSceneManager {
     if (epoch !== this.loadEpoch) return;
 
     const addStickerToGroup = (groupIdx: number, mesh: THREE.Mesh) => {
-      this.disposableArenaResources.push(mesh.geometry, mesh.material as THREE.Material);
+      const mat = mesh.material as THREE.Material;
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        this.propMaterials.push(mat);
+      }
+      this.disposableArenaResources.push(mesh.geometry, mat);
       if (groupIdx === 0) {
         this.propsGroup.add(mesh);
       } else {
@@ -1730,9 +1484,9 @@ export class ArenaSceneManager {
                 Math.min(1, m.color.g * 1.65),
                 Math.min(1, m.color.b * 1.85),
               );
-              m.roughness = this.lastPlanarReflections ? 0.84 : 0.90;
+              m.roughness = this.envAndLighting.planarReflectionsEnabled ? 0.84 : 0.90;
               m.metalness = 0.0;
-              m.envMapIntensity = this.lastPlanarReflections ? 0.24 : 0.14;
+              m.envMapIntensity = this.envAndLighting.planarReflectionsEnabled ? 0.24 : 0.14;
               if (m.normalMap) m.normalScale.set(0.22, 0.22);
               this.courtMaterials.push(m);
             } else if (m.name === 'Printed platform deck' || m.name === 'Road deck') {
@@ -1814,12 +1568,15 @@ export class ArenaSceneManager {
               m.opacity = 0.74;
               m.roughness = 0.90;
               m.envMapIntensity = 0.10;
+              this.propMaterials.push(m);
               isTransparent = true;
             } else {
               m.roughness = Math.max(0.28, m.roughness);
+              m.envMapIntensity = 0.22;
               if (m.emissive && (m.emissive.r > 0.05 || m.emissive.g > 0.05 || m.emissive.b > 0.05)) {
                 m.emissiveIntensity = Math.max(2.6, m.emissiveIntensity || 1.0);
               }
+              this.propMaterials.push(m);
             }
           }
         }
@@ -1988,12 +1745,12 @@ export class ArenaSceneManager {
     if (this.redBaseCoreLight) {
       const frac = THREE.MathUtils.clamp(props.redBaseHp / baseMaxHp, 0, 1);
       const open = THREE.MathUtils.clamp(props.redBaseOpening, 0, 1);
-      this.redBaseCoreLight.intensity = frac > 0 ? (0.04 + 1.85 * open) * frac : 0;
+      this.redBaseCoreLight.intensity = frac > 0 ? (0.04 + 2.4 * open) * frac : 0;
     }
     if (this.blueBaseCoreLight) {
       const frac = THREE.MathUtils.clamp(props.blueBaseHp / baseMaxHp, 0, 1);
       const open = THREE.MathUtils.clamp(props.blueBaseOpening, 0, 1);
-      this.blueBaseCoreLight.intensity = frac > 0 ? (0.04 + 1.85 * open) * frac : 0;
+      this.blueBaseCoreLight.intensity = frac > 0 ? (0.04 + 2.4 * open) * frac : 0;
     }
 
     // 3. Update instanced 17mm/42mm fluorescent balls, velocity streaks & muzzle flashes
@@ -2044,19 +1801,9 @@ export class ArenaSceneManager {
   }
 
   dispose(): void {
-    this.disposed = true;
     this.loadEpoch++;
     this.clearArenaAndProps();
-    this.pmremRenderTarget?.dispose();
-    this.pmremRenderTarget = null;
-    this.scene.environment = null;
-    this.scene.fog = null;
-
-    for (const f of this.courtFixtures) {
-      this.scene.remove(f);
-    }
-    this.courtFixtures.length = 0;
-
+    this.envAndLighting.dispose();
     this.projectileRenderer.dispose();
   }
 }

@@ -1,10 +1,13 @@
+using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using SimMaster.Engine.Protocol;
 using SimMaster.Engine.Server;
 using SimMaster.Engine.Services;
+using SimMaster.Mcu;
 using Xunit;
 
 namespace SimMaster.Engine.Tests;
@@ -247,6 +250,315 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         Assert.True(cli.UseFallbackPortRange);
     }
 
+    [Fact]
+    public async Task McuFirmwareStorage_ValidatesElf32Upfront_PersistsViaBoardStorage_OfflineRestoreAndClear_AndIsolatesMipsPerProfile()
+    {
+        var repoRoot = TestPaths.FindRepoRoot();
+        var configDir = Path.Combine(_tempRoot, "config");
+        var options = new EngineCliOptions
+        {
+            Port = 0,
+            AssetsDir = Path.Combine(repoRoot, "assets"),
+            RenodeDir = Path.Combine(_tempRoot, "no-renode"),
+            ConfigDir = configDir,
+            LogDir = Path.Combine(_tempRoot, "logs"),
+            LoopbackOnly = true
+        };
+
+        await using var server = new EngineServer(options);
+        await server.StartAsync();
+
+        using var ws = new ClientWebSocket();
+        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await SendEnvelopeAsync(ws, "h-fw", "engine.hello", new EngineHelloPayload(1, "0.13.0", "fw-ctrl", "browser", "FW Test"));
+        var welcome = (await ReceiveTypeAsync(ws, "engine.welcome", e => e.Id == "h-fw"))
+            .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
+        var initialUp = welcome.McuBoards.First(b => b.BoardId == "up");
+        var factoryUpElf = initialUp.FirmwarePath;
+        Assert.True(File.Exists(factoryUpElf));
+
+        // 1. Raw .bin / .hex files MUST be rejected upfront by ELF32 header validation before BoardStorage import.
+        var fakeBin = Path.Combine(_tempRoot, "raw_image.bin");
+        await File.WriteAllBytesAsync(fakeBin, new byte[256]);
+        await SendEnvelopeAsync(ws, "fw-bin", "mcu.loadFirmware", new McuLoadFirmwarePayload("wheel_leg", "up", fakeBin, Mips: 55));
+        var binResp = (await ReceiveTypeAsync(ws, "mcu.telemetry", e => e.Id == "fw-bin"))
+            .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!;
+        var upAfterBin = binResp.Boards.First(b => b.BoardId == "up");
+        Assert.Contains("ELF32", upAfterBin.FaultText, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(factoryUpElf, upAfterBin.FirmwarePath);
+        Assert.NotEqual(55, upAfterBin.Mips);
+        var expectedOverridePath = Path.GetFullPath(Path.Combine(configDir, "user_data", "robots", "wheel_leg", "boards", "up", "firmware.elf"));
+        Assert.False(File.Exists(expectedOverridePath));
+
+        // 2. Valid ARM ELF32 persists via BoardStorage.ImportFirmware and records profile-scoped MIPS override.
+        var customElf = Path.Combine(_tempRoot, "custom_up.elf");
+        File.Copy(factoryUpElf, customElf, overwrite: true);
+        await SendEnvelopeAsync(ws, "fw-ok", "mcu.loadFirmware", new McuLoadFirmwarePayload("wheel_leg", "up", customElf, Mips: 62));
+        var okResp = (await ReceiveTypeAsync(ws, "mcu.telemetry", e => e.Id == "fw-ok"))
+            .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!;
+        var upAfterImport = okResp.Boards.First(b => b.BoardId == "up");
+        Assert.Null(upAfterImport.FaultText);
+        Assert.Equal(expectedOverridePath, Path.GetFullPath(upAfterImport.FirmwarePath));
+        Assert.True(File.Exists(expectedOverridePath));
+        Assert.Equal(62, upAfterImport.Mips);
+
+        // 3. Offline Clear removes flash_nv.bin & w25q64.bin while preserving imported firmware.elf and refreshing FirmwarePath.
+        var boardStorageDir = Path.GetDirectoryName(expectedOverridePath)!;
+        var nvFile = Path.Combine(boardStorageDir, "flash_nv.bin");
+        var extFile = Path.Combine(boardStorageDir, "w25q64.bin");
+        await File.WriteAllBytesAsync(nvFile, [1, 2, 3, 4]);
+        await File.WriteAllBytesAsync(extFile, [5, 6, 7, 8]);
+
+        await SendEnvelopeAsync(ws, "rst-clear", "mcu.resetBoard", new McuResetBoardPayload("up", "Clear"));
+        var clearResp = (await ReceiveTypeAsync(ws, "mcu.telemetry", e => e.Id == "rst-clear"))
+            .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!;
+        var upAfterClear = clearResp.Boards.First(b => b.BoardId == "up");
+        Assert.False(File.Exists(nvFile));
+        Assert.False(File.Exists(extFile));
+        Assert.True(File.Exists(expectedOverridePath));
+        Assert.Equal(expectedOverridePath, Path.GetFullPath(upAfterClear.FirmwarePath));
+        Assert.Null(upAfterClear.FaultText);
+
+        // 4. Offline Restore executes BoardStorage.RestoreDefaultFirmware() and refreshes FirmwarePath back to true factory ELF.
+        await SendEnvelopeAsync(ws, "rst-restore", "mcu.resetBoard", new McuResetBoardPayload("up", "Restore"));
+        var restoreResp = (await ReceiveTypeAsync(ws, "mcu.telemetry", e => e.Id == "rst-restore"))
+            .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!;
+        var upAfterRestore = restoreResp.Boards.First(b => b.BoardId == "up");
+        Assert.False(File.Exists(expectedOverridePath));
+        Assert.Equal(Path.GetFullPath(factoryUpElf), Path.GetFullPath(upAfterRestore.FirmwarePath));
+        Assert.Null(upAfterRestore.FaultText);
+
+        // 5. MIPS override is keyed by (profileId, boardId) and never bleeds across robots.
+        await SendEnvelopeAsync(ws, "arena-sentry", "sim.startArena", new SimStartArenaPayload("lab_flat", "default_studio", "tunnel_sentry", 7));
+        var sentryPush = (await ReceiveTypeAsync(ws, "engine.statePush", e => e.Id == "arena-sentry"))
+            .Payload.Deserialize<EngineStatePushPayload>(EngineJson.Options)!;
+        Assert.NotNull(sentryPush.McuBoards);
+        Assert.All(sentryPush.McuBoards!, b => Assert.NotEqual(62, b.Mips));
+
+        // Switching back to wheel_leg retains wheel_leg/up MIPS=62.
+        await SendEnvelopeAsync(ws, "arena-wl", "sim.startArena", new SimStartArenaPayload("lab_flat", "default_studio", "wheel_leg", 3));
+        var wlPush = (await ReceiveTypeAsync(ws, "engine.statePush", e => e.Id == "arena-wl"))
+            .Payload.Deserialize<EngineStatePushPayload>(EngineJson.Options)!;
+        Assert.Equal(62, wlPush.McuBoards!.First(b => b.BoardId == "up").Mips);
+
+        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task OpenOcdMultiBoardState_LanHostRoomPortPreference_AndBoundedDispose()
+    {
+        Assert.Equal(15_000, McuHilSessionCoordinator.DefaultBootTimeoutMs);
+
+        var repoRoot = TestPaths.FindRepoRoot();
+        var webDist = Path.Combine(_tempRoot, "dist-web");
+        Directory.CreateDirectory(webDist);
+        await File.WriteAllTextAsync(Path.Combine(webDist, "index.html"), "<html>SimMaster</html>");
+
+        var options = new EngineCliOptions
+        {
+            Port = 0,
+            AssetsDir = Path.Combine(repoRoot, "assets"),
+            WebDistDir = webDist,
+            RenodeDir = Path.Combine(_tempRoot, "no-renode"),
+            ConfigDir = Path.Combine(_tempRoot, "config"),
+            LogDir = Path.Combine(_tempRoot, "logs"),
+            LoopbackOnly = true
+        };
+
+        await using var server = new EngineServer(options);
+        await server.StartAsync();
+
+        using var ws = new ClientWebSocket();
+        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await SendEnvelopeAsync(ws, "h-ocd", "engine.hello", new EngineHelloPayload(1, "0.13.0", "ocd-ctrl", "browser", "OCD Test"));
+        _ = await ReceiveTypeAsync(ws, "engine.welcome", e => e.Id == "h-ocd");
+
+        // Trigger a stale fault on board "up" first, then arm OpenOCD on "up" and switch to "down".
+        await SendEnvelopeAsync(ws, "fw-bad", "mcu.loadFirmware", new McuLoadFirmwarePayload("wheel_leg", "up", Path.Combine(_tempRoot, "missing.elf")));
+        var badTel = (await ReceiveTypeAsync(ws, "mcu.telemetry", e => e.Id == "fw-bad"))
+            .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!;
+        Assert.False(string.IsNullOrWhiteSpace(badTel.Boards.First(b => b.BoardId == "up").FaultText));
+
+        await SendEnvelopeAsync(ws, "ocd-up", "mcu.openOcdToggle", new McuOpenOcdTogglePayload(Enabled: true, BoardId: "up", GdbPort: 3344));
+        var ocdUp = (await ReceiveTypeAsync(ws, "mcu.telemetry", e => e.Id == "ocd-up"))
+            .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!;
+        Assert.Equal(3344, ocdUp.Boards.First(b => b.BoardId == "up").GdbPort);
+        Assert.Null(ocdUp.Boards.First(b => b.BoardId == "up").FaultText);
+        Assert.Equal(0, ocdUp.Boards.First(b => b.BoardId == "down").GdbPort);
+        Assert.False(ocdUp.Boards.First(b => b.BoardId == "down").GdbConnected);
+
+        // Switching target board to "down" MUST clear GdbPort=0 & GdbConnected=false on "up".
+        await SendEnvelopeAsync(ws, "ocd-down", "mcu.openOcdToggle", new McuOpenOcdTogglePayload(Enabled: true, BoardId: "down", GdbPort: 3355));
+        var ocdDown = (await ReceiveTypeAsync(ws, "mcu.telemetry", e => e.Id == "ocd-down"))
+            .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!;
+        Assert.Equal(0, ocdDown.Boards.First(b => b.BoardId == "up").GdbPort);
+        Assert.False(ocdDown.Boards.First(b => b.BoardId == "up").GdbConnected);
+        Assert.Equal(3355, ocdDown.Boards.First(b => b.BoardId == "down").GdbPort);
+        Assert.Null(ocdDown.Boards.First(b => b.BoardId == "down").FaultText);
+
+        // lan.hostRoom with Port <= 0 prefers active LanWebServer port instead of loopback 18740.
+        await SendEnvelopeAsync(ws, "lan-on", "lan.webServerToggle", new LanWebServerTogglePayload(true, 0));
+        var lanStatus = (await ReceiveTypeAsync(ws, "lan.webServerStatus", e => e.Id == "lan-on"))
+            .Payload.Deserialize<LanWebServerStatusDto>(EngineJson.Options)!;
+        Assert.True(lanStatus.Enabled && lanStatus.Port > 0);
+
+        await SendEnvelopeAsync(ws, null, "lan.hostRoom", new LanHostRoomPayload(RoomId: "rm1", RoomName: "Test", Port: 0, ArenaId: "lab_flat", LanVisible: false));
+        await SendEnvelopeAsync(ws, "ping-after-host", "engine.ping", new { });
+        _ = await ReceiveTypeAsync(ws, "engine.pong", e => e.Id == "ping-after-host");
+        Assert.NotNull(server.Session.HostedBeacon);
+        Assert.Equal(lanStatus.Port, server.Session.HostedBeacon!.Port);
+
+        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
+
+        var disposeSw = Stopwatch.StartNew();
+        await server.DisposeAsync();
+        disposeSw.Stop();
+        Assert.True(disposeSw.Elapsed < TimeSpan.FromSeconds(4), $"DisposeAsync took {disposeSw.ElapsedMilliseconds}ms (> 4s budget).");
+    }
+
+    [Fact]
+    public async Task RealRenodeHil_OpenOcdNoPortCollision_InvalidLoadPreservesHil_ArenaSwitchAndDisconnectCleanup_AndCompletedBroadcast()
+    {
+        var repoRoot = TestPaths.FindRepoRoot();
+        var options = new EngineCliOptions
+        {
+            Port = 0,
+            AssetsDir = Path.Combine(repoRoot, "assets"),
+            ConfigDir = Path.Combine(_tempRoot, "config"),
+            LogDir = Path.Combine(_tempRoot, "logs"),
+            LoopbackOnly = true
+        };
+
+        await using var server = new EngineServer(options);
+        await server.StartAsync();
+
+        var cdcEvents = new List<int>();
+        server.Session.McuCdcChannelsChanged += channels =>
+        {
+            lock (cdcEvents) cdcEvents.Add(channels.Count);
+        };
+
+        using var ws1 = new ClientWebSocket();
+        await ws1.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await SendEnvelopeAsync(ws1, "h1", "engine.hello", new EngineHelloPayload(1, "0.13.0", "hil-ctrl-1", "browser", "HIL Integration"));
+        var welcome = (await ReceiveTypeAsync(ws1, "engine.welcome", e => e.Id == "h1"))
+            .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
+        if (!welcome.Capabilities.CanRunRenodeMcu)
+            return;
+
+        // Pick free TCP ports for OpenOCD GDB/TCL so parallel tests never collide.
+        int gdbPort = ReserveEphemeralLoopbackPort();
+        int tclPort = ReserveEphemeralLoopbackPort();
+
+        // Arm OpenOCD BEFORE HIL starts -> MUST auto-launch once HIL finishes booting!
+        await SendEnvelopeAsync(ws1, "arm-ocd", "mcu.openOcdToggle", new McuOpenOcdTogglePayload(Enabled: true, BoardId: "up", GdbPort: gdbPort, TclPort: tclPort));
+        var armedTel = (await ReceiveTypeAsync(ws1, "mcu.telemetry", e => e.Id == "arm-ocd"))
+            .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!;
+        Assert.Equal(gdbPort, armedTel.Boards.First(b => b.BoardId == "up").GdbPort);
+        Assert.False(armedTel.Boards.First(b => b.BoardId == "up").GdbConnected);
+
+        // Start real HIL -> boots cleanly and auto-launches OpenOCD on requested gdbPort (NEVER sim.DebugPort!).
+        await SendEnvelopeAsync(ws1, "start-1", "mcu.startHil", new McuStartHilPayload(ArenaId: "lab_flat", ProfileId: "wheel_leg", RobotId: 3, PublishHz: 60));
+        var startStatus = (await ReceiveTypeAsync(ws1, "mcu.hilStatus", e => e.Id == "start-1", timeoutSec: 20))
+            .Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
+        if (!startStatus.Running && startStatus.Error is not null && startStatus.Error.Contains(".repl", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        Assert.True(startStatus.Running, $"Expected HIL to start cleanly, got error: {startStatus.Error}");
+        var activeSim = server.Session.ActiveMcuSimulation;
+        Assert.NotNull(activeSim);
+        Assert.True(activeSim!.DebugPort > 0);
+        Assert.NotEqual(activeSim.DebugPort, gdbPort);
+        var upStarted = startStatus.Boards.First(b => b.BoardId == "up");
+        var downStarted = startStatus.Boards.First(b => b.BoardId == "down");
+        Assert.Equal(gdbPort, upStarted.GdbPort);
+        Assert.True(upStarted.GdbConnected, $"Expected OpenOCD auto-launched on GDB port {gdbPort}, fault={upStarted.FaultText}");
+        Assert.Null(upStarted.FaultText);
+        Assert.Equal(0, downStarted.GdbPort);
+        Assert.False(downStarted.GdbConnected);
+
+        // Switch OpenOCD live from "up" -> "down": SWD port refreshes, OpenOCD rebinds gdbPort without AddressAlreadyInUse, and "up" clears.
+        int gdbPort2 = ReserveEphemeralLoopbackPort();
+        int tclPort2 = ReserveEphemeralLoopbackPort();
+        await SendEnvelopeAsync(ws1, "ocd-switch", "mcu.openOcdToggle", new McuOpenOcdTogglePayload(Enabled: true, BoardId: "down", GdbPort: gdbPort2, TclPort: tclPort2));
+        var switchedTel = (await ReceiveTypeAsync(ws1, "mcu.telemetry", e => e.Id == "ocd-switch", timeoutSec: 10))
+            .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!;
+        Assert.Equal(0, switchedTel.Boards.First(b => b.BoardId == "up").GdbPort);
+        Assert.False(switchedTel.Boards.First(b => b.BoardId == "up").GdbConnected);
+        Assert.Equal(gdbPort2, switchedTel.Boards.First(b => b.BoardId == "down").GdbPort);
+        Assert.True(switchedTel.Boards.First(b => b.BoardId == "down").GdbConnected, $"Expected OpenOCD on down board, fault={switchedTel.Boards.First(b => b.BoardId == "down").FaultText}");
+        Assert.NotEqual(activeSim.DebugPort, gdbPort2);
+
+        // Invalid mcu.loadFirmware while HIL is running MUST NOT kill the healthy HIL session!
+        var invalidBin = Path.Combine(_tempRoot, "not_an_elf.bin");
+        await File.WriteAllBytesAsync(invalidBin, [0x01, 0x02, 0x03, 0x04]);
+        await SendEnvelopeAsync(ws1, "fw-invalid-live", "mcu.loadFirmware", new McuLoadFirmwarePayload("wheel_leg", "up", invalidBin));
+        var invalidLiveTel = (await ReceiveTypeAsync(ws1, "mcu.telemetry", e => e.Id == "fw-invalid-live", timeoutSec: 5))
+            .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!;
+        Assert.True(server.Session.IsMcuHilRunning);
+        Assert.Same(activeSim, server.Session.ActiveMcuSimulation);
+        Assert.True(invalidLiveTel.Boards.First(b => b.BoardId == "up").Running);
+        Assert.Contains("ELF32", invalidLiveTel.Boards.First(b => b.BoardId == "up").FaultText, StringComparison.OrdinalIgnoreCase);
+
+        // External sim completion triggers RunPublishLoopAsync IsCompleted broadcast (Running=false on status & boards).
+        await activeSim.StopAsync();
+        var completedStatus = (await ReceiveTypeAsync(ws1, "mcu.hilStatus", e =>
+            e.Payload.TryGetProperty("running", out var r) && !r.GetBoolean(), timeoutSec: 5))
+            .Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
+        Assert.False(completedStatus.Running);
+        Assert.All(completedStatus.Boards, b => Assert.False(b.Running));
+
+        // Disable OpenOCD, start HIL again, and verify sim.startArena stops old HIL cleanly (zero orphan streaming).
+        await SendEnvelopeAsync(ws1, "ocd-off", "mcu.openOcdToggle", new McuOpenOcdTogglePayload(Enabled: false));
+        _ = await ReceiveTypeAsync(ws1, "mcu.telemetry", e => e.Id == "ocd-off");
+
+        await SendEnvelopeAsync(ws1, "start-2", "mcu.startHil", new McuStartHilPayload(ArenaId: "lab_flat", ProfileId: "wheel_leg", RobotId: 3, PublishHz: 60));
+        var start2 = (await ReceiveTypeAsync(ws1, "mcu.hilStatus", e => e.Id == "start-2", timeoutSec: 20))
+            .Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
+        Assert.True(start2.Running);
+        Assert.True(server.Session.IsMcuHilRunning);
+
+        await SendEnvelopeAsync(ws1, "arena-switch", "sim.startArena", new SimStartArenaPayload("lab_flat", "default_studio", "tunnel_sentry", 7));
+        _ = await ReceiveTypeAsync(ws1, "engine.statePush", e => e.Id == "arena-switch", timeoutSec: 10);
+        Assert.False(server.Session.IsMcuHilRunning);
+        Assert.Null(server.Session.ActiveMcuSimulation);
+
+        // Verify last-WS disconnect grace timer: cancels on fast F5 reconnect, stops HIL after grace expires!
+        server.Session.LastClientDisconnectGracePeriod = TimeSpan.FromMilliseconds(350);
+        await SendEnvelopeAsync(ws1, "start-3", "mcu.startHil", new McuStartHilPayload(ArenaId: "lab_flat", ProfileId: "wheel_leg", RobotId: 3, PublishHz: 60));
+        var start3 = (await ReceiveTypeAsync(ws1, "mcu.hilStatus", e => e.Id == "start-3", timeoutSec: 20))
+            .Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
+        Assert.True(start3.Running);
+
+        // Close ws1 and reconnect within 100ms (< 350ms grace) -> HIL stays running!
+        await ws1.CloseAsync(WebSocketCloseStatus.NormalClosure, "f5-reload", CancellationToken.None);
+        await Task.Delay(80);
+        using var ws2 = new ClientWebSocket();
+        await ws2.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await SendEnvelopeAsync(ws2, "h2", "engine.hello", new EngineHelloPayload(1, "0.13.0", "hil-ctrl-2", "browser", "Reconnected"));
+        _ = await ReceiveTypeAsync(ws2, "engine.welcome", e => e.Id == "h2");
+        await Task.Delay(450);
+        Assert.True(server.Session.IsMcuHilRunning, "HIL should remain running when a client reconnects within the grace window.");
+
+        // Close ws2 with no reconnect -> HIL auto-stops cleanly once grace expires!
+        await ws2.CloseAsync(WebSocketCloseStatus.NormalClosure, "tab-closed", CancellationToken.None);
+        var autoStopDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (server.Session.IsMcuHilRunning && DateTime.UtcNow < autoStopDeadline)
+            await Task.Delay(50);
+        Assert.False(server.Session.IsMcuHilRunning, "HIL should auto-stop after last WS disconnects and grace period elapses.");
+        Assert.Null(server.Session.ActiveMcuSimulation);
+
+        lock (cdcEvents)
+            Assert.True(cdcEvents.Count >= 2, "Expected McuCdcChannelsChanged notifications on HIL start/stop.");
+    }
+
+    private static int ReserveEphemeralLoopbackPort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
     private static async Task SendEnvelopeAsync<T>(ClientWebSocket ws, string? id, string type, T payload)
     {
         var json = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(id, type, payload), EngineJson.Options);
@@ -256,9 +568,10 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
     private static async Task<IncomingEngineEnvelope> ReceiveTypeAsync(
         ClientWebSocket ws,
         string expectedType,
-        Func<IncomingEngineEnvelope, bool>? predicate = null)
+        Func<IncomingEngineEnvelope, bool>? predicate = null,
+        int timeoutSec = 5)
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSec));
         var buf = new byte[64 * 1024];
         using var ms = new MemoryStream();
 

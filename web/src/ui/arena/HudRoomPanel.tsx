@@ -1,15 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, Check, Copy, Network, Share2, X } from 'lucide-react';
 import type {
   ArenaId,
   FormationSlotKey,
   FormationTeam,
-  HostMigrationSnapshot,
   LobbyRules,
   MatchStartingFormations,
   PeerConnectionPath,
-  RoomDirectoryEntry,
+  PlayerIdentityRecord,
   RoomMemberView,
   TeamSide,
   TeamStartingFormation,
@@ -18,11 +16,22 @@ import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import type { TopologyGraphSnapshot } from '@/net/mesh';
 import type { WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
-import { ArenaChamferFrame, SM_THEME, trBlChamferClipPath, useHudScale } from './arenaTheme';
+import { ArenaChamferFrame, SM_THEME, useHudScale } from './arenaTheme';
 import { buildRoomTopologyModel, formatSeatBadge, type MeshEdgeHint } from './room/meshTopologyAdapter';
+import { RoomCapsuleTrigger } from './room/RoomCapsuleTrigger';
 import { RoomFairnessSection } from './room/RoomFairnessSection';
 import { RoomFormationSection, resolveFormationPermissions } from './room/RoomFormationSection';
 import { RoomMembersAndAdminsSection } from './room/RoomMembersAndAdminsSection';
+import { RoomMultiplayerSection } from './room/RoomMultiplayerSection';
+import {
+  RoomMeshStatusCard,
+  RoomMigrationBanner,
+  RoomPopoverHeader,
+  deriveHostMigrationStatus,
+  type HostMigrationStatus,
+  type RoomPanelTabId,
+} from './room/RoomPanelChrome';
+import { useRoomPopoverBehavior } from './room/useRoomPopoverBehavior';
 import { MeshTopologyWindow } from './room/MeshTopologyWindow';
 
 export {
@@ -31,15 +40,30 @@ export {
   RoomFormationSection,
   RoomMembersAndAdminsSection,
   buildRoomTopologyModel,
+  deriveHostMigrationStatus,
   resolveFormationPermissions,
 };
+export type { HostMigrationStatus, RoomPanelTabId };
 
-export interface HostMigrationStatus {
-  isMigrated: boolean;
-  originalHostName: string | null;
-  originalHostOnline: boolean;
-  actingHostName: string | null;
-  reason?: string;
+export function getDefaultLobbyRulesForMode(arenaId: ArenaId, isMultiplayer: boolean): LobbyRules {
+  const solo = !isMultiplayer;
+  const minimapVisibility = solo
+    ? 2
+    : arenaId === 'rmuc2027_7v7' || arenaId === 'lab_flat'
+      ? 1
+      : 0;
+  return {
+    allowDirectControl: true,
+    allowExtraCameras: solo,
+    allowManualSentryControl: solo,
+    allowRobotUpright: solo,
+    allowDebugMode: false,
+    minimapVisibility,
+    allowOverheadHealthBars: solo,
+    showEnemyInfo: solo,
+    allowReturnToSpawn: solo,
+    followHostRobotParams: !solo,
+  };
 }
 
 export interface HudRoomPanelProps {
@@ -52,52 +76,10 @@ export interface HudRoomPanelProps {
   topologyOverride?: TopologyGraphSnapshot | null;
   meshLinks?: readonly MeshEdgeHint[];
   defaultExpanded?: boolean;
-  defaultTab?: 'members' | 'settings';
+  defaultTab?: RoomPanelTabId;
   defaultTopologyOpen?: boolean;
   inline?: boolean;
   className?: string;
-}
-
-/** Pure helper deriving Original-Host vs Acting-Host migration state from room members and migration snapshot. */
-export function deriveHostMigrationStatus(
-  members: readonly RoomMemberView[],
-  currentRoom: RoomDirectoryEntry | null,
-  hostMigrationSnap?: HostMigrationSnapshot | null,
-): HostMigrationStatus {
-  if (!currentRoom || members.length === 0) {
-    return { isMigrated: false, originalHostName: currentRoom?.hostName ?? null, originalHostOnline: true, actingHostName: null };
-  }
-  if (
-    hostMigrationSnap &&
-    (hostMigrationSnap.status === 'migrated' ||
-      hostMigrationSnap.status === 'degraded-partial-mesh' ||
-      hostMigrationSnap.status === 'returning-to-owner') &&
-    hostMigrationSnap.originalHostPublicId &&
-    hostMigrationSnap.actingHostPublicId &&
-    hostMigrationSnap.originalHostPublicId !== hostMigrationSnap.actingHostPublicId
-  ) {
-    const orig = members.find((m) => m.publicPlayerId === hostMigrationSnap.originalHostPublicId || m.isOriginalOwner);
-    const acting = members.find((m) => m.peerId === hostMigrationSnap.actingHostPeerId || m.isActingHost) ?? null;
-    return {
-      isMigrated: true,
-      originalHostName: orig?.displayName ?? currentRoom.hostName,
-      originalHostOnline: Boolean(orig?.isOnline),
-      actingHostName: acting?.displayName ?? hostMigrationSnap.actingHostPublicId,
-      reason: hostMigrationSnap.lastEventMessage ?? '原房主暂时离线，已自动选举代理房主持有房间控制权',
-    };
-  }
-  const owner = members.find((m) => m.isOriginalOwner) ?? members.find((m) => m.isOwner);
-  if (owner && owner.isOnline) {
-    return { isMigrated: false, originalHostName: owner.displayName, originalHostOnline: true, actingHostName: null };
-  }
-  const acting = members.find((m) => m.isOnline && m.isActingHost) ?? members.find((m) => m.isOnline && m.isAdmin) ?? members.find((m) => m.isOnline) ?? null;
-  return {
-    isMigrated: Boolean(owner && !owner.isOnline) || (!owner && Boolean(acting)),
-    originalHostName: owner?.displayName ?? currentRoom.hostName,
-    originalHostOnline: false,
-    actingHostName: acting?.displayName ?? null,
-    reason: '原房主暂时离线，已自动选举代理房主持有房间控制权',
-  };
 }
 
 /**
@@ -137,11 +119,20 @@ export function HudRoomPanel({
     (s) => s.openOverlays.playerSettings || s.openOverlays.settings || s.openOverlays.identityModal
   );
 
-  const [expanded, setExpanded] = useState(defaultExpanded), [activeTab, setActiveTab] = useState<'members' | 'settings'>(defaultTab);
+  const [expanded, setExpanded] = useState(defaultExpanded), [activeTab, setActiveTab] = useState<RoomPanelTabId>(defaultTab);
   const [topologyOpen, setTopologyOpen] = useState(defaultTopologyOpen), [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [selectedPeerId, setSelectedPeerId] = useState<string | null>(null), [hoveredPeerId, setHoveredPeerId] = useState<string | null>(null);
-  const [remarkDraft, setRemarkDraft] = useState(() => identity?.displayName ?? ''), [anchorPos, setAnchorPos] = useState({ top: 52, left: 12 });
+  const [remarkDraft, setRemarkDraft] = useState(() => identity?.displayName ?? '');
   const [formations, setFormations] = useState<MatchStartingFormations>(() => activeSession.getStartingFormations());
+  const [enablingMultiplayer, setEnablingMultiplayer] = useState(false), [confirmLeaveSolo, setConfirmLeaveSolo] = useState(false);
+  const [mpAccess, setMpAccess] = useState(() => {
+    const snap = simMasterRuntime?.multiplayer?.getSnapshot?.();
+    return { allowJoin: snap?.allowJoin ?? true, publicVisible: snap?.publicVisible ?? true };
+  });
+
+  const anchorPos = useRoomPopoverBehavior({
+    expanded, setExpanded, topologyOpen, blockingModalOpen, triggerRef, popoverRef,
+  });
 
   useEffect(() => {
     setFormations(activeSession.getStartingFormations());
@@ -149,62 +140,21 @@ export function HudRoomPanel({
   }, [activeSession]);
 
   useEffect(() => {
-    if (identity?.displayName) setRemarkDraft(identity.displayName);
-  }, [identity?.displayName]);
-
-  const updateAnchorPos = useCallback(() => {
-    const el = triggerRef.current;
-    if (!el || typeof window === 'undefined') return;
-    const rect = el.getBoundingClientRect();
-    setAnchorPos(rect.width > 0 || rect.height > 0
-      ? { top: Math.max(8, Math.round(rect.bottom + 6)), left: Math.max(8, Math.round(rect.left)) }
-      : { top: 52, left: 12 });
+    const mp = simMasterRuntime?.multiplayer;
+    if (!mp) return;
+    const snap = mp.getSnapshot?.();
+    if (snap) setMpAccess({ allowJoin: snap.allowJoin, publicVisible: snap.publicVisible });
+    return mp.subscribe?.((s) => setMpAccess({ allowJoin: s.allowJoin, publicVisible: s.publicVisible }));
   }, []);
 
   useEffect(() => {
-    if (!expanded) return;
-    updateAnchorPos();
-    window.addEventListener('resize', updateAnchorPos);
-    window.addEventListener('scroll', updateAnchorPos, true);
-    return () => { window.removeEventListener('resize', updateAnchorPos); window.removeEventListener('scroll', updateAnchorPos, true); };
-  }, [expanded, updateAnchorPos]);
+    if (!currentRoom && confirmLeaveSolo) setConfirmLeaveSolo(false);
+    if (!currentRoom && topologyOpen) setTopologyOpen(false);
+  }, [currentRoom, confirmLeaveSolo, topologyOpen]);
 
   useEffect(() => {
-    if (blockingModalOpen && expanded) {
-      setExpanded(false);
-    }
-  }, [blockingModalOpen, expanded]);
-
-  useEffect(() => {
-    if (!currentRoom && topologyOpen) {
-      setTopologyOpen(false);
-    }
-  }, [currentRoom, topologyOpen]);
-
-  useEffect(() => {
-    if (!expanded) return;
-    const onPointerDown = (e: PointerEvent) => {
-      const t = e.target as Node | null;
-      if (!t || triggerRef.current?.contains(t) || popoverRef.current?.contains(t)) return;
-      if (t instanceof Element && t.closest('[data-mesh-topology-window]')) return;
-      setExpanded(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.key !== 'Escape' && e.code !== 'Escape') || topologyOpen || blockingModalOpen) return;
-      if (
-        typeof document !== 'undefined' &&
-        document.querySelector(
-          '[data-keybind-capturing="true"], [data-identity-modal], [data-settings-overlay], [data-player-settings-panel], [data-quick-graphics-popover], [data-quick-sim-popover], [data-quick-audio-popover], [data-mesh-topology-window]'
-        )
-      ) {
-        return;
-      }
-      e.preventDefault(); e.stopImmediatePropagation(); e.stopPropagation(); setExpanded(false);
-    };
-    window.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => { window.removeEventListener('pointerdown', onPointerDown); window.removeEventListener('keydown', onKeyDown, true); };
-  }, [expanded, topologyOpen, blockingModalOpen]);
+    if (identity?.displayName) setRemarkDraft(identity.displayName);
+  }, [identity?.displayName]);
 
   const effectiveMembers = useMemo<RoomMemberView[]>(() => {
     if (roomMembers.length > 0) return roomMembers;
@@ -300,13 +250,40 @@ export function HudRoomPanel({
   };
 
   const handleArenaChange = (nextArenaId: ArenaId) => {
-    if (!canManageRoom) return;
+    if (!canManageRoom || nextArenaId === arenaId) return;
+    const st = useAppStore.getState();
+    const isMultiplayer = Boolean(currentRoom);
+    const nextRules = getDefaultLobbyRulesForMode(nextArenaId, isMultiplayer);
     setArenaId(nextArenaId);
     if (currentRoom) {
       const nextFormat =
         nextArenaId === 'rmuc2027_7v7' ? '7V7' : nextArenaId === 'rmul2027_3v3' ? '3V3' : nextArenaId === 'rmul2027_1v1' ? '1V1' : 'LAB';
       setCurrentRoom({ ...currentRoom, arenaId: nextArenaId, format: nextFormat });
-      simMasterRuntime.multiplayer.updateArena(nextArenaId);
+      simMasterRuntime?.multiplayer?.updateArena?.(nextArenaId);
+    }
+    st.setLobbyRules(nextRules);
+    syncRulesToCommands(nextRules);
+
+    if (st.screen === 'arena') {
+      if (commands.startSoloSession) {
+        void commands.startSoloSession({
+          arenaId: nextArenaId,
+          venueId: st.venueId,
+          profileId: st.selectedProfileId,
+          robotId: 0,
+          team: 'spectator',
+          controlSource: st.controlSource,
+        });
+      } else {
+        st.setSelectedTeam('spectator');
+        st.setSelectedRobotId(0);
+        st.setCameraMode(3);
+        void activeSession.startArena(nextArenaId, st.venueId, st.selectedProfileId, 0, 3).then(() => {
+          const latestStore = useAppStore.getState();
+          latestStore.setMatchSnapshot(activeSession.getLatestMatchSnapshot());
+          latestStore.setPerfStats(activeSession.getPerformanceStats());
+        });
+      }
     }
   };
 
@@ -401,7 +378,7 @@ export function HudRoomPanel({
     if (!nextName) return;
     void commands.renameIdentity?.(nextName);
     if (roomMembers.length > 0) setRoomMembers(roomMembers.map((m) => (m.peerId === selfPeerId ? { ...m, displayName: nextName } : m)));
-    pushToast('success', `已更新显示名称：${nextName}`);
+    pushToast('success', `已更新昵称：${nextName}`);
   };
 
   const handleCopyShareCode = async () => {
@@ -409,6 +386,57 @@ export function HudRoomPanel({
     const fromCmd = await Promise.resolve(commands.copyRoomShareCode?.());
     const shareCode = typeof fromCmd === 'string' && fromCmd.trim() ? fromCmd.trim() : `SMROOM-${currentRoom.roomCode}`;
     await copyValue(shareCode, 'share', '房间分享码');
+  };
+
+  const otherOnlineCount = effectiveMembers.filter((m) => m.isOnline && m.peerId !== selfPeerId).length;
+  const startHostedRoom = useCallback(async (idRecord: PlayerIdentityRecord) => {
+    const st = useAppStore.getState();
+    setEnablingMultiplayer(true);
+    try {
+      await st.commands.createRoom?.({
+        roomName: `${idRecord.displayName}的房间`,
+        arenaId: st.arenaId,
+        venueId: st.venueId,
+        rules: st.lobbyRules,
+        preserveArenaSession: true,
+      });
+    } finally {
+      setEnablingMultiplayer(false);
+    }
+  }, []);
+
+  const executeReturnToSolo = async () => {
+    setConfirmLeaveSolo(false);
+    try {
+      const mp = simMasterRuntime?.multiplayer;
+      if (isLocalHost) await mp?.closeRoom?.();
+      else await mp?.leaveRoom?.();
+    } catch { /* fallback to solo cleanly */ }
+    setCurrentRoom(null);
+    setRoomMembers([]);
+    pushToast('info', '已关闭联机，切回单机模式');
+  };
+
+  const handleToggleMultiplayer = (nextEnabled: boolean) => {
+    if (nextEnabled) {
+      if (currentRoom || enablingMultiplayer) return;
+      if (identity) void startHostedRoom(identity);
+      else useAppStore.getState().requestIdentityThen((created) => startHostedRoom(created));
+      return;
+    }
+    if (!currentRoom || !(isLocalHost || isLocalActingHost)) return;
+    if (otherOnlineCount > 0) { setConfirmLeaveSolo(true); return; }
+    void executeReturnToSolo();
+  };
+
+  const handleUpdateRoomAccess = (patch: { allowJoin?: boolean; publicVisible?: boolean }) => {
+    if (!(isLocalHost || isLocalActingHost)) return;
+    const next = simMasterRuntime?.multiplayer?.setRoomAccess?.(patch);
+    if (next) { setMpAccess(next); return; }
+    setMpAccess((prev) => {
+      const allowJoin = patch.allowJoin ?? prev.allowJoin;
+      return { allowJoin, publicVisible: allowJoin ? (patch.publicVisible ?? prev.publicVisible) : false };
+    });
   };
 
   const seatSummary = formatSeatBadge(selectedTeam === 'spectator' ? 0 : selectedRobotId, selectedTeam === 'spectator' ? 1 : 0).full;
@@ -419,60 +447,15 @@ export function HudRoomPanel({
     : { position: 'fixed', top: 8, left: 12, zIndex: 35, transform: `scale(${scale})`, transformOrigin: 'top left' };
 
   const popoverContent = expanded ? (
-    <div
-      ref={popoverRef}
-      data-room-popover
-      className="fixed z-[45] pointer-events-auto select-none"
-      style={{ top: anchorPos.top, left: anchorPos.left, width: 432, maxWidth: 'calc(100vw - 24px)', maxHeight: 'calc(100vh - 92px)' }}
-    >
+    <div ref={popoverRef} data-room-popover className="fixed z-[45] pointer-events-auto select-none"
+      style={{ top: anchorPos.top, left: anchorPos.left, width: 460, maxWidth: 'calc(100vw - 24px)', maxHeight: 'calc(100vh - 92px)' }}>
       <ArenaChamferFrame cutSize={10} accentEdge="top" accentColor={migration.isMigrated ? SM_THEME.amber : SM_THEME.blue} showBrackets className="w-full flex flex-col p-[13px]" style={{ maxHeight: 'calc(100vh - 92px)' }}>
-        <div className="flex items-center justify-between gap-1.5 pb-2 mb-2 border-b border-[#253852] shrink-0" data-room-header-row>
-          <div className={`flex items-center gap-1.5 ${currentRoom ? 'shrink-0' : 'flex-1 grid grid-cols-2'}`}>
-            {([['members', '房间成员'], ['settings', '房间设置']] as const).map(([tabId, label]) => (
-              <button
-                key={tabId}
-                type="button"
-                onClick={() => setActiveTab(tabId)}
-                data-room-tab={tabId}
-                className={`h-[28px] ${currentRoom ? 'px-2.5' : 'w-full'} rounded-[3px] text-[11.5px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
-                  activeTab === tabId ? 'bg-[#1D6F8A] border border-[#38C8E8] text-white' : 'bg-[#1A2434] border border-[#334864] text-[#C4D1E0] hover:text-white'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {currentRoom && roomCode && (
-              <>
-                <button type="button" onClick={() => void copyValue(roomCode, 'code', '房间号')} title="复制 6 位房间号"
-                  className="inline-flex items-center gap-1 h-[26px] px-1.5 rounded-[3px] bg-[#102033] border border-[#2F4D70] font-mono text-[10.2px] text-[#F4C461] hover:border-[#00D4FF] whitespace-nowrap cursor-pointer">
-                  <span>#{roomCode}</span>
-                  {copiedKey === 'code' ? <Check className="w-2.5 h-2.5 text-[#36D97C]" /> : <Copy className="w-2.5 h-2.5" />}
-                </button>
-                <button type="button" onClick={() => void handleCopyShareCode()} title="复制房间分享码"
-                  className="inline-flex items-center gap-1 h-[26px] px-1.5 rounded-[3px] bg-[#10253A] border border-[#2C5B7C] text-[10.2px] font-semibold text-[#7CE6FC] hover:border-[#00D4FF] whitespace-nowrap cursor-pointer">
-                  <Share2 className="w-2.5 h-2.5" />
-                  <span>{copiedKey === 'share' ? '已复制' : '复制分享码'}</span>
-                </button>
-              </>
-            )}
-            <button type="button" onClick={() => setExpanded(false)} className="p-1 text-[#95ABC6] hover:text-white cursor-pointer shrink-0" aria-label="关闭房间面板">
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {migration.isMigrated && (
-          <div className="mb-2 px-2.5 py-1.5 rounded-[3px] bg-[#3B2613]/90 border border-[#F4A261]/70 flex items-start gap-2 text-[10.6px] text-[#FFE0B5] shrink-0">
-            <AlertTriangle className="w-3.5 h-3.5 text-[#F4A261] shrink-0 mt-0.5" />
-            <div className="space-y-0.5 min-w-0">
-              <div className="font-semibold">代理房主已接管：{migration.actingHostName ?? '选举中'}</div>
-              <div className="text-[10px] text-[#F4C461]/90">原房主 {migration.originalHostName ?? '未知'} 离线，重连后自动恢复。</div>
-            </div>
-          </div>
-        )}
-
+        <RoomPopoverHeader
+          activeTab={activeTab} onTabChange={setActiveTab} roomCode={currentRoom ? roomCode : undefined} copiedKey={copiedKey}
+          onCopyCode={() => { if (roomCode) void copyValue(roomCode, 'code', '房间号'); }}
+          onCopyShareCode={() => void handleCopyShareCode()} onClose={() => setExpanded(false)}
+        />
+        <RoomMigrationBanner migration={migration} />
         <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 [scrollbar-width:thin]">
           {activeTab === 'members' ? (
             <div className="space-y-2">
@@ -487,44 +470,25 @@ export function HudRoomPanel({
                 onToggleAdmin={handleToggleAdmin} onTransferHost={handleTransferHost} onKickMember={handleKickMember}
                 onKickRegularMembers={() => handleKickBatch(false)} onKickSpectators={() => handleKickBatch(true)} onRevokeAllAdmins={handleRevokeAllAdmins}
               />
-
-              {/* Mesh Network Status & Topology Drawer — multiplayer ONLY, placed cleanly under members */}
-              {currentRoom && (
-                <div className="p-2 rounded-[4px] bg-[#0B1525]/95 border border-[#2A4768] flex items-center justify-between gap-2" data-mesh-status-card>
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-1.5">
-                      <Network className="w-3.5 h-3.5 text-[#00D4FF] shrink-0" />
-                      <span className="text-[11.2px] font-bold text-[#EEF5FC]">组网拓扑</span>
-                      <span className="px-1.5 py-[0.5px] rounded-[2px] bg-[#13293F] border border-[#2F5B84] text-[9.6px] font-semibold text-[#7CE6FC]">{topologyModel.summary.modeLabel}</span>
-                    </div>
-                    <div className="flex items-center gap-2 font-mono text-[10px] text-[#A9C2DC] flex-wrap">
-                      <span>节点 {topologyModel.summary.onlineNodes}/{topologyModel.summary.totalNodes}</span>
-                      <span>直连 {topologyModel.summary.directCount}</span>
-                      {topologyModel.summary.multiHopCount > 0 && <span>多跳 {topologyModel.summary.multiHopCount}</span>}
-                      {topologyModel.summary.relayCount > 0 && <span>中继 {topologyModel.summary.relayCount}</span>}
-                      {topologyModel.summary.avgRttMs !== null && <span className="text-[#34D399]">均 {topologyModel.summary.avgRttMs}ms</span>}
-                    </div>
-                  </div>
-                  <button type="button" onClick={() => setTopologyOpen((v) => !v)} data-toggle-topology-btn
-                    className={`px-2.5 py-1.5 rounded-[3px] text-[10.8px] font-bold border transition-colors cursor-pointer shrink-0 ${
-                      topologyOpen ? 'bg-[#17465E] border-[#38D6FF] text-white' : 'bg-[#132A40] border-[#2E6B92] text-[#7CE6FC] hover:bg-[#193B57] hover:text-white'
-                    }`}>
-                    {topologyOpen ? '收起拓扑图' : '展开拓扑图'}
-                  </button>
-                </div>
-              )}
+              {currentRoom && <RoomMeshStatusCard summary={topologyModel.summary} topologyOpen={topologyOpen} onToggleTopology={() => setTopologyOpen((v) => !v)} />}
+            </div>
+          ) : activeTab === 'settings' ? (
+            <div className="space-y-2.5">
+              <RoomMultiplayerSection
+                currentRoom={currentRoom} canControlSession={isLocalHost || isLocalActingHost} enablingMultiplayer={enablingMultiplayer}
+                allowJoin={mpAccess.allowJoin} publicVisible={mpAccess.publicVisible} otherOnlineCount={otherOnlineCount}
+                confirmLeaveSolo={confirmLeaveSolo} copiedKey={copiedKey}
+                onToggleMultiplayer={handleToggleMultiplayer} onConfirmLeaveSolo={() => void executeReturnToSolo()}
+                onCancelLeaveSolo={() => setConfirmLeaveSolo(false)} onUpdateRoomAccess={handleUpdateRoomAccess}
+                onCopyCode={() => { if (roomCode) void copyValue(roomCode, 'code', '房间号'); }} onCopyShareCode={() => void handleCopyShareCode()}
+              />
+              <RoomFairnessSection arenaId={arenaId} rules={lobbyRules} canManageRoom={canManageRoom} onArenaChange={handleArenaChange} onRulePatch={applyRulePatch} />
             </div>
           ) : (
-            <div className="space-y-2.5">
-              <RoomFairnessSection arenaId={arenaId} rules={lobbyRules} canManageRoom={canManageRoom} onArenaChange={handleArenaChange} onRulePatch={applyRulePatch} />
-              <RoomFormationSection
-                formations={formations}
-                canManageRoom={canManageRoom}
-                viewerTeam={viewerTeam}
-                onAssignSlot={handleAssignFormationSlot}
-                onResetDefault={handleResetFormations}
-              />
-            </div>
+            <RoomFormationSection
+              formations={formations} canManageRoom={canManageRoom} viewerTeam={viewerTeam}
+              onAssignSlot={handleAssignFormationSlot} onResetDefault={handleResetFormations}
+            />
           )}
         </div>
       </ArenaChamferFrame>
@@ -533,41 +497,13 @@ export function HudRoomPanel({
 
   return (
     <div ref={triggerRef} style={containerStyle} className={`pointer-events-none flex flex-col items-start gap-1.5 select-none ${className}`} data-hud-room-panel>
-      <div
-        role="button" tabIndex={0} onClick={() => setExpanded((v) => !v)}
-        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExpanded((v) => !v); } }}
-        className="pointer-events-auto min-w-[172px] px-2.5 py-[5px] flex items-center justify-between gap-2.5 cursor-pointer transition-colors"
-        style={{
-          clipPath: trBlChamferClipPath(6),
-          backgroundColor: expanded ? 'rgba(17, 38, 56, 0.92)' : 'rgba(9, 15, 25, 0.80)',
-          border: `1px solid ${migration.isMigrated ? SM_THEME.amber : expanded ? '#00D4FF' : 'rgba(64, 114, 158, 0.50)'}`,
-          boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)',
-        }}
-        title="房间设置、成员权限与组网拓扑"
-        data-room-capsule-trigger
-      >
-        <div className="flex flex-col gap-[2px] min-w-0">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="w-[6px] h-[6px] rounded-full shrink-0" style={{ backgroundColor: migration.isMigrated ? SM_THEME.amber : currentRoom ? SM_THEME.greenBright : SM_THEME.blue }} />
-            <span className="text-[11.5px] font-semibold text-[#EFF5FC] truncate max-w-[164px]">{capsuleTitle}</span>
-            {roomCode && (
-              <button type="button" onClick={(e) => { e.stopPropagation(); void copyValue(roomCode, 'capsule', '房间号'); }} title="点击复制房间号"
-                className="inline-flex items-center gap-0.5 text-[10px] font-mono text-[#F4C461] hover:text-[#FFE099] cursor-pointer">
-                <span>#{roomCode}</span>
-                {copiedKey === 'capsule' ? <Check className="w-2.5 h-2.5 text-[#36D97C]" /> : <Copy className="w-2.5 h-2.5 opacity-75" />}
-              </button>
-            )}
-          </div>
-          <div className="flex items-center gap-1.5 pl-3 text-[10.5px] text-[#B8CCE0]">
-            <span>参战 {playerCount} / 观战 {specCount}</span>
-            {currentRoom && (<><span className="text-[#58708C]">·</span><span className="font-medium text-[#E8C37D]">{roleBadgeText}</span></>)}
-          </div>
-        </div>
-        <span className="text-[12px] font-bold text-[#95B2CE] shrink-0">{expanded ? '▴' : '▾'}</span>
-      </div>
-
+      <RoomCapsuleTrigger
+        expanded={expanded} isMigrated={migration.isMigrated} hasRoom={Boolean(currentRoom)}
+        capsuleTitle={capsuleTitle} roomCode={roomCode} copiedKey={copiedKey}
+        playerCount={playerCount} specCount={specCount} roleBadgeText={roleBadgeText}
+        onToggle={() => setExpanded((v) => !v)} onCopyCode={() => { if (roomCode) void copyValue(roomCode, 'capsule', '房间号'); }}
+      />
       {popoverContent && (typeof document !== 'undefined' && document.body ? createPortal(popoverContent, document.body) : popoverContent)}
-
       <MeshTopologyWindow
         open={Boolean(currentRoom) && topologyOpen} model={topologyModel}
         selectedPeerId={selectedPeerId} hoveredPeerId={hoveredPeerId}

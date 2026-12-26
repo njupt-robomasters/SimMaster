@@ -7,9 +7,18 @@ const DEFAULT_DESKTOP_CONFIG = {
   version: 1,
   gpuPreference: 'high-performance', // 'auto' | 'high-performance' | 'low-power'
   selectedAdapterId: null,
+  cachedGpuAdapters: [],
   windowBounds: { width: 1440, height: 900 },
   lastEnginePort: 18740,
 };
+
+const MANAGED_GPU_ENV_KEYS = Object.freeze([
+  'SHIM_MCCOMPAT',
+  'DXGI_GPU_PREFERENCE',
+  'DRI_PRIME',
+  '__NV_PRIME_RENDER_OFFLOAD',
+  '__GLX_VENDOR_LIBRARY_NAME',
+]);
 
 function parseCliArgs(argv) {
   const result = {
@@ -215,6 +224,53 @@ function buildGpuEnv(gpuPreference, platform = process.platform) {
   return env;
 }
 
+/**
+ * Deletes every managed GPU env key from `targetEnv` first, then applies
+ * `buildGpuEnv(gpuPreference, platform)` unconditionally so stale values never
+ * leak across `app.relaunch()`.
+ */
+function applyGpuEnv(targetEnv, gpuPreference, platform = process.platform) {
+  const env = targetEnv && typeof targetEnv === 'object' ? targetEnv : {};
+  for (const key of MANAGED_GPU_ENV_KEYS) {
+    delete env[key];
+  }
+  const applied = buildGpuEnv(gpuPreference, platform);
+  for (const [key, value] of Object.entries(applied)) {
+    env[key] = value;
+  }
+  return applied;
+}
+
+/**
+ * Derives the effective GPU preference from `selectedAdapterId` when it matches
+ * an enumerated/cached adapter kind ('discrete' -> 'high-performance',
+ * 'integrated' -> 'low-power'), falling back to `config.gpuPreference`.
+ */
+function resolveEffectiveGpuPreference(config, adapters = null) {
+  const cfg = config && typeof config === 'object' ? config : {};
+  const fallbackPref = normalizeGpuPreference(cfg.gpuPreference);
+  const selectedId =
+    typeof cfg.selectedAdapterId === 'string' && cfg.selectedAdapterId.trim()
+      ? cfg.selectedAdapterId.trim()
+      : null;
+  if (!selectedId) {
+    return fallbackPref;
+  }
+
+  const candidateAdapters = Array.isArray(adapters)
+    ? adapters
+    : Array.isArray(cfg.cachedGpuAdapters)
+      ? cfg.cachedGpuAdapters
+      : [];
+
+  const matched = candidateAdapters.find((adapter) => adapter && adapter.id === selectedId);
+  if (matched) {
+    if (matched.kind === 'discrete') return 'high-performance';
+    if (matched.kind === 'integrated') return 'low-power';
+  }
+  return fallbackPref;
+}
+
 function classifyGpuKind(vendorId, name) {
   const lower = String(name || '').toLowerCase();
   if (lower.includes('swiftshader') || lower.includes('llvmpipe') || lower.includes('warp') || lower.includes('basic render')) {
@@ -286,6 +342,31 @@ function normalizeGpuAdapters(gpuInfo) {
   return list;
 }
 
+function sanitizeCachedGpuAdapters(rawAdapters) {
+  if (!Array.isArray(rawAdapters)) return [];
+  const result = [];
+  for (const item of rawAdapters) {
+    if (!item || typeof item !== 'object') continue;
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!id) continue;
+    const kind =
+      item.kind === 'discrete' ||
+      item.kind === 'integrated' ||
+      item.kind === 'software' ||
+      item.kind === 'unknown'
+        ? item.kind
+        : 'unknown';
+    result.push({
+      id,
+      name: typeof item.name === 'string' ? item.name : id,
+      vendor: typeof item.vendor === 'string' ? item.vendor : 'Unknown',
+      kind,
+      isActive: Boolean(item.isActive),
+    });
+  }
+  return result;
+}
+
 function getConfigFilePath(configDir) {
   return path.join(configDir, 'desktop-config.json');
 }
@@ -297,7 +378,11 @@ function loadDesktopConfig(configDir) {
     return {
       version: 1,
       gpuPreference: normalizeGpuPreference(raw.gpuPreference),
-      selectedAdapterId: typeof raw.selectedAdapterId === 'string' ? raw.selectedAdapterId : null,
+      selectedAdapterId:
+        typeof raw.selectedAdapterId === 'string' && raw.selectedAdapterId.trim()
+          ? raw.selectedAdapterId.trim()
+          : null,
+      cachedGpuAdapters: sanitizeCachedGpuAdapters(raw.cachedGpuAdapters),
       windowBounds: {
         width:
           raw.windowBounds && Number.isFinite(raw.windowBounds.width)
@@ -314,7 +399,11 @@ function loadDesktopConfig(configDir) {
           : DEFAULT_DESKTOP_CONFIG.lastEnginePort,
     };
   } catch {
-    return { ...DEFAULT_DESKTOP_CONFIG, windowBounds: { ...DEFAULT_DESKTOP_CONFIG.windowBounds } };
+    return {
+      ...DEFAULT_DESKTOP_CONFIG,
+      cachedGpuAdapters: [],
+      windowBounds: { ...DEFAULT_DESKTOP_CONFIG.windowBounds },
+    };
   }
 }
 
@@ -328,6 +417,7 @@ function saveDesktopConfig(configDir, config) {
 
 module.exports = {
   DEFAULT_DESKTOP_CONFIG,
+  MANAGED_GPU_ENV_KEYS,
   parseCliArgs,
   parseDeepLinkUrl,
   buildRelaunchArgs,
@@ -335,6 +425,8 @@ module.exports = {
   normalizeGpuPreference,
   buildGpuChromiumSwitches,
   buildGpuEnv,
+  applyGpuEnv,
+  resolveEffectiveGpuPreference,
   normalizeGpuAdapters,
   loadDesktopConfig,
   saveDesktopConfig,

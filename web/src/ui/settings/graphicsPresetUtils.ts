@@ -52,9 +52,10 @@ export const ISP_PROFILE_OPTIONS_COMPACT: Array<{ value: IspProfile; label: stri
   { value: 'clean', label: '直播' },
   { value: 'fpv-link', label: '图传' },
   { value: 'hikvision-low-exp', label: '海康' },
+  { value: 'custom', label: '自定义' },
 ];
 
-export const QUALITY_PRESET_PATCHES: Record<QualityPreset, Partial<RenderQualityConfig>> = {
+const QUALITY_PRESET_PATCHES: Record<QualityPreset, Partial<RenderQualityConfig>> = {
   low: {
     preset: 'low',
     renderScale: 0.75,
@@ -89,27 +90,51 @@ export const QUALITY_PRESET_PATCHES: Record<QualityPreset, Partial<RenderQuality
   },
 };
 
-export const MAIN_ISP_PATCHES: Record<IspProfile, Partial<CameraImagingPreset>> = {
+const MAIN_ISP_PATCHES: Record<IspProfile, Partial<CameraImagingPreset>> = {
   clean: {
     ispProfile: 'clean',
-    exposureEv: 0.0,
-    contrast: 1.04,
-    saturation: 1.0,
-    bloomStrength: 0.35,
+    autoExposure: true,
+    exposureEv: 0.065,
+    exposureMs: 10.0,
+    gainDb: 0.0,
+    temperature: -0.029,
+    tint: 0.012,
+    gamma: 1.03,
+    contrast: 1.035,
+    saturation: 1.08,
+    bloomStrength: 0.085,
+    bloomThreshold: 2.55,
   },
   'fpv-link': {
     ispProfile: 'fpv-link',
-    exposureEv: -0.4,
-    contrast: 1.12,
-    saturation: 0.92,
-    bloomStrength: 0.22,
+    autoExposure: true,
+    exposureEv: 0.31,
+    exposureMs: 10.0,
+    gainDb: 0.0,
+    temperature: 0.047,
+    tint: 0.021,
+    gamma: 1.09,
+    contrast: 1.045,
+    saturation: 1.35,
+    bloomStrength: 0.115,
+    bloomThreshold: 2.28,
   },
   'hikvision-low-exp': {
     ispProfile: 'hikvision-low-exp',
+    autoExposure: false,
+    exposureMs: 2.0,
+    gainDb: 0.0,
     exposureEv: -3.0,
-    contrast: 1.2,
-    saturation: 1.1,
-    bloomStrength: 0.06,
+    temperature: 0.0,
+    tint: 0.0,
+    gamma: 1.0,
+    contrast: 1.0,
+    saturation: 1.0,
+    bloomStrength: 0.035,
+    bloomThreshold: 2.55,
+  },
+  custom: {
+    ispProfile: 'custom',
   },
 };
 
@@ -132,8 +157,72 @@ export function resolveAimbotExposureMs(renderQuality: RenderQualityConfig): num
     renderQuality.aimbotExposureMs ??
     renderQuality.aimbotImaging.exposureMs ??
     exposureEvToMs(renderQuality.aimbotImaging.exposureEv);
-  const clamped = Math.min(20.0, Math.max(0.5, Number.isFinite(raw) ? raw : 2.0));
+  const clamped = Math.min(30.0, Math.max(0.1, Number.isFinite(raw) ? raw : 2.0));
   return Number(clamped.toFixed(1));
+}
+
+export function resolveManualExposureMs(renderQuality: RenderQualityConfig): number {
+  if (renderQuality.mainImaging.ispProfile === 'hikvision-low-exp') {
+    return resolveAimbotExposureMs(renderQuality);
+  }
+  const raw =
+    renderQuality.mainImaging.exposureMs ??
+    exposureEvToMs(renderQuality.mainImaging.exposureEv);
+  const clamped = Math.min(30.0, Math.max(0.1, Number.isFinite(raw) ? raw : 10.0));
+  return Number(clamped.toFixed(1));
+}
+
+export function resolveGainDb(imaging: CameraImagingPreset): number {
+  const raw = imaging.gainDb;
+  const clamped = Math.min(24.0, Math.max(0.0, Number.isFinite(raw) ? raw! : 0.0));
+  return Number(clamped.toFixed(1));
+}
+
+export function applyManualExposure(
+  params: { exposureMs?: number; gainDb?: number },
+  renderQuality: RenderQualityConfig,
+  patchRenderQuality: (patch: Partial<RenderQualityConfig>) => void
+): void {
+  const inHikvision = renderQuality.mainImaging.ispProfile === 'hikvision-low-exp';
+  const curMs = inHikvision
+    ? resolveAimbotExposureMs(renderQuality)
+    : resolveManualExposureMs(renderQuality);
+  const curGain = resolveGainDb(
+    inHikvision ? renderQuality.aimbotImaging : renderQuality.mainImaging
+  );
+  const nextMs = Number(
+    Math.min(30.0, Math.max(0.1, params.exposureMs ?? curMs)).toFixed(1)
+  );
+  const nextGain = Number(
+    Math.min(24.0, Math.max(0.0, params.gainDb ?? curGain)).toFixed(1)
+  );
+  const syncedEv = exposureMsToEv(nextMs, nextGain);
+
+  const nextAimbot: CameraImagingPreset = {
+    ...renderQuality.aimbotImaging,
+    autoExposure: false,
+    exposureMs: nextMs,
+    gainDb: nextGain,
+    exposureEv: syncedEv,
+  };
+  const nextMain: CameraImagingPreset =
+    inHikvision || renderQuality.mainImaging.autoExposure === false
+      ? {
+          ...renderQuality.mainImaging,
+          autoExposure: false,
+          exposureMs: nextMs,
+          gainDb: nextGain,
+          exposureEv: syncedEv,
+          // Editing exposureMs / gainDb while in Hikvision keeps 'hikvision-low-exp' (never flips to 'custom')
+          ispProfile: inHikvision ? 'hikvision-low-exp' : 'custom',
+        }
+      : renderQuality.mainImaging;
+
+  patchRenderQuality({
+    aimbotExposureMs: nextMs,
+    aimbotImaging: nextAimbot,
+    mainImaging: nextMain,
+  });
 }
 
 export function applyAimbotExposureMs(
@@ -141,21 +230,39 @@ export function applyAimbotExposureMs(
   renderQuality: RenderQualityConfig,
   patchRenderQuality: (patch: Partial<RenderQualityConfig>) => void
 ): void {
-  const clampedMs = Number(Math.min(20.0, Math.max(0.5, ms)).toFixed(1));
-  const syncedEv = exposureMsToEv(clampedMs);
-  const nextAimbot: CameraImagingPreset = {
-    ...renderQuality.aimbotImaging,
-    exposureEv: syncedEv,
-    exposureMs: clampedMs,
+  applyManualExposure({ exposureMs: ms }, renderQuality, patchRenderQuality);
+}
+
+export function applyImagingDetailPatch(
+  patch: Partial<CameraImagingPreset>,
+  renderQuality: RenderQualityConfig,
+  patchRenderQuality: (qPatch: Partial<RenderQualityConfig>) => void
+): void {
+  const nextMain: CameraImagingPreset = {
+    ...renderQuality.mainImaging,
+    ...patch,
+    ispProfile: 'custom',
   };
-  const nextMain =
-    renderQuality.mainImaging.ispProfile === 'hikvision-low-exp'
-      ? { ...renderQuality.mainImaging, exposureEv: syncedEv }
-      : renderQuality.mainImaging;
+  if (patch.autoExposure === false) {
+    const ms = Number(
+      Math.min(
+        30.0,
+        Math.max(
+          0.1,
+          Number.isFinite(nextMain.exposureMs)
+            ? nextMain.exposureMs!
+            : exposureEvToMs(nextMain.exposureEv)
+        )
+      ).toFixed(1)
+    );
+    const gainDb = resolveGainDb(nextMain);
+    nextMain.exposureMs = ms;
+    nextMain.gainDb = gainDb;
+    nextMain.exposureEv = exposureMsToEv(ms, gainDb);
+  }
   patchRenderQuality({
-    aimbotExposureMs: clampedMs,
-    aimbotImaging: nextAimbot,
     mainImaging: nextMain,
+    ...(renderQuality.previewAimbotCamera ? { previewAimbotCamera: false } : {}),
   });
 }
 
@@ -175,21 +282,30 @@ export function applyImagingPreset(
   const nextMain: CameraImagingPreset = {
     ...currentQuality.mainImaging,
     ...basePatch,
-    ...(ispProfile === 'hikvision-low-exp'
-      ? { exposureEv: currentQuality.aimbotImaging.exposureEv }
-      : {}),
   };
+  if (ispProfile === 'hikvision-low-exp') {
+    const ms = basePatch.exposureMs ?? 2.0;
+    const gainDb = basePatch.gainDb ?? 0.0;
+    const syncedEv = exposureMsToEv(ms, gainDb);
+    const nextAimbot: CameraImagingPreset = {
+      ...currentQuality.aimbotImaging,
+      ...basePatch,
+      exposureMs: ms,
+      gainDb,
+      exposureEv: syncedEv,
+    };
+    patchRenderQuality({
+      mainImaging: { ...nextMain, exposureEv: syncedEv },
+      aimbotImaging: nextAimbot,
+      aimbotExposureMs: ms,
+      previewAimbotCamera: true,
+    });
+    return;
+  }
   patchRenderQuality({
     mainImaging: nextMain,
-    previewAimbotCamera: ispProfile === 'hikvision-low-exp',
+    previewAimbotCamera: false,
   });
-}
-
-export function formatRenderBackendLabel(backendId: RenderBackendId): string {
-  if (backendId === 'simrender-shm') return '本地渲染器';
-  if (backendId === 'three-webgl2') return 'WebGL2';
-  if (backendId === 'wgpu-native') return 'wgpu';
-  return 'WebGPU';
 }
 
 export function formatDetectedGpuName(gpuName?: string | null): string {

@@ -22,15 +22,23 @@ const TOP_POPOVER_SELECTOR =
   '[data-quick-graphics-popover], [data-quick-sim-popover], [data-quick-audio-popover]';
 
 const FLOATING_DISMISSIBLE_SELECTOR =
-  `${TOP_POPOVER_SELECTOR}, [data-mesh-topology-window], [data-room-popover]`;
+  `${TOP_POPOVER_SELECTOR}, [data-mesh-topology-window], [data-room-popover], [data-official-aux-panel="map"], [data-hud-modal], [data-robot-context-menu], [data-value-editor-popup], [data-round-editor-popup]`;
 
 const SYSTEM_PAGE_POPOVER_SELECTOR =
   '[data-system-preferences-page] [data-quick-graphics-popover], [data-system-preferences-page] [data-quick-sim-popover], [data-system-preferences-page] [data-quick-audio-popover]';
 
+const POINTER_LOCK_ESCAPE_COOLDOWN_MS = 250;
+
 function isEditableEventTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
   const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+  if (tag === 'TEXTAREA') return true;
+  if (tag === 'INPUT') {
+    const inputType = (target as HTMLInputElement).type?.toLowerCase() ?? 'text';
+    return !['range', 'checkbox', 'radio', 'button'].includes(inputType);
+  }
+  return false;
 }
 
 function SimMasterShell() {
@@ -39,7 +47,9 @@ function SimMasterShell() {
   const settingsOverlayMode = useAppStore((s) => s.settingsOverlayMode);
   const bootDecision = useAppStore((s) => s.bootDecision);
   const closeOverlay = useAppStore((s) => s.closeOverlay);
-  const [loadProgress, setLoadProgress] = useState<AssetLoadProgress | null>(null);
+  const [loadProgress, setLoadProgress] = useState<AssetLoadProgress | null>(() =>
+    simMasterRuntime.getLastLoadProgress?.() ?? null,
+  );
 
   const handleOpenSystemPreferences = useCallback(() => {
     useAppStore.getState().openSystemPreferences();
@@ -58,11 +68,24 @@ function SimMasterShell() {
   // 4. Non-modal HUD tools (`oscilloscope` / `vt13` z-40)
   // 5. Screen navigation (Main Menu: no-op; Sub-pages: back to Menu; Arena: open ArenaEscConfirmModal)
   useEffect(() => {
+    let wasPointerLocked = Boolean(typeof document !== 'undefined' && document.pointerLockElement);
+    let pointerLockReleasedAtMs = 0;
+    let consumedByFloatingEvent: KeyboardEvent | null = null;
+
+    const onPointerLockChange = () => {
+      const nowLocked = Boolean(typeof document !== 'undefined' && document.pointerLockElement);
+      if (wasPointerLocked && !nowLocked) {
+        pointerLockReleasedAtMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      }
+      wasPointerLocked = nowLocked;
+    };
+
     const onEscapeCapture = (e: KeyboardEvent) => {
       if ((e.key !== 'Escape' && e.code !== 'Escape') || e.repeat || isEditableEventTarget(e.target)) {
         return;
       }
       if (typeof document !== 'undefined' && document.querySelector('[data-keybind-capturing="true"]')) {
+        consumedByFloatingEvent = e;
         return;
       }
 
@@ -83,6 +106,7 @@ function SimMasterShell() {
           typeof document !== 'undefined' &&
           document.querySelector(SYSTEM_PAGE_POPOVER_SELECTOR)
         ) {
+          consumedByFloatingEvent = e;
           return;
         }
         e.preventDefault();
@@ -103,8 +127,9 @@ function SimMasterShell() {
         return;
       }
 
-      // Priority 3: z-[45]..z-[48] floating popovers / topology window (above z-40 tool panels)
+      // Priority 3: z-[45]..z-[48] floating popovers, BigMap, HUD supply modals & scoreboard popups
       if (typeof document !== 'undefined' && document.querySelector(FLOATING_DISMISSIBLE_SELECTOR)) {
+        consumedByFloatingEvent = e;
         return;
       }
 
@@ -119,6 +144,16 @@ function SimMasterShell() {
         e.preventDefault();
         e.stopImmediatePropagation();
         st.closeOverlay('vt13');
+        return;
+      }
+
+      // Yield to Stage-1 pointer capture release before opening ArenaEscConfirmModal
+      if (
+        typeof document !== 'undefined' &&
+        (Boolean(document.pointerLockElement) ||
+          Boolean(document.querySelector('[data-pointer-captured="true"]')))
+      ) {
+        consumedByFloatingEvent = e;
         return;
       }
 
@@ -177,7 +212,24 @@ function SimMasterShell() {
         (e.key !== 'Escape' && e.code !== 'Escape') ||
         e.repeat ||
         e.defaultPrevented ||
+        e === consumedByFloatingEvent ||
         isEditableEventTarget(e.target)
+      ) {
+        return;
+      }
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (
+        pointerLockReleasedAtMs > 0 &&
+        nowMs - pointerLockReleasedAtMs < POINTER_LOCK_ESCAPE_COOLDOWN_MS
+      ) {
+        pointerLockReleasedAtMs = 0;
+        e.preventDefault();
+        return;
+      }
+      if (
+        typeof document !== 'undefined' &&
+        (Boolean(document.pointerLockElement) ||
+          Boolean(document.querySelector('[data-pointer-captured="true"]')))
       ) {
         return;
       }
@@ -205,9 +257,15 @@ function SimMasterShell() {
 
     window.addEventListener('keydown', onEscapeCapture, true);
     window.addEventListener('keydown', onEscapeBubble);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('pointerlockchange', onPointerLockChange);
+    }
     return () => {
       window.removeEventListener('keydown', onEscapeCapture, true);
       window.removeEventListener('keydown', onEscapeBubble);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('pointerlockchange', onPointerLockChange);
+      }
     };
   }, []);
 

@@ -105,7 +105,7 @@ export function ToastStack({ className = '' }: { className?: string }) {
     return (
       <div
         data-arena-toast-host
-        style={{ top: `${Math.round(156 * hudScale)}px` }}
+        style={{ top: `${Math.round(204 * hudScale)}px` }}
         className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-[90] flex flex-col items-center gap-1.5 ${className}`}
       >
         {toasts.map((item) => (

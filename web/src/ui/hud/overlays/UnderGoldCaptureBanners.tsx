@@ -620,9 +620,9 @@ export function UnderGoldCaptureBanners({
     return null;
   }
 
-  // Legacy MainWindow.axaml TopBannerStack sits at top=146px (just below Row B Gold bar at ~140px
-  // and cleanly above DeliveryCountdownBanner at top=206px).
-  const baseTopPx = topBarCollapsed ? 52 : 146;
+  // Row 2 Center Well (7V7 Control y=96..130 + Full-Size Gold y=135..181) ends at y=181px;
+  // baseTopPx=188 leaves a clean +7px margin below Gold and clears DeliveryCountdownBanner at top=244px.
+  const baseTopPx = topBarCollapsed ? 52 : 188;
 
   return (
     <div

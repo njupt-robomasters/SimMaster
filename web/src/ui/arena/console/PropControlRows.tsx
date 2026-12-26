@@ -9,6 +9,7 @@ export function PropRangeNumberRow({
   step,
   value,
   onChange,
+  onCommit,
 }: {
   label: string;
   min: number;
@@ -16,6 +17,7 @@ export function PropRangeNumberRow({
   step: number;
   value: number;
   onChange: (value: number) => void;
+  onCommit?: (value: number) => void;
 }) {
   return (
     <div className="grid grid-cols-[62px_1fr_58px] items-center gap-1.5">
@@ -27,6 +29,9 @@ export function PropRangeNumberRow({
         step={step}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
+        onPointerUp={(e) => onCommit?.(Number((e.target as HTMLInputElement).value))}
+        onKeyUp={(e) => onCommit?.(Number((e.target as HTMLInputElement).value))}
+        onBlur={(e) => onCommit?.(Number(e.target.value))}
         className="accent-[#00B4D8]"
       />
       <input
@@ -34,7 +39,20 @@ export function PropRangeNumberRow({
         min={min}
         max={max}
         value={value}
-        onChange={(e) => onChange(Math.max(min, Math.min(max, Number(e.target.value) || 0)))}
+        onChange={(e) => {
+          const clamped = Math.max(min, Math.min(max, Number(e.target.value) || 0));
+          onChange(clamped);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            const clamped = Math.max(min, Math.min(max, Number((e.target as HTMLInputElement).value) || 0));
+            onCommit?.(clamped);
+          }
+        }}
+        onBlur={(e) => {
+          const clamped = Math.max(min, Math.min(max, Number(e.target.value) || 0));
+          onCommit?.(clamped);
+        }}
         className="h-[22px] px-1.5 rounded-[2px] bg-[#090F18] border border-[#2D425C] text-right font-mono text-[11px] text-[#F1F6FC]"
       />
     </div>
@@ -86,11 +104,13 @@ export function EnergyBladeGrid({
   blades,
   onCycleBlade,
   onLockAll,
+  onClearAll,
 }: {
   team: PropTeamSide;
   blades: PropsConsoleState['energy']['blades'];
   onCycleBlade: (index: number) => void;
   onLockAll: () => void;
+  onClearAll?: () => void;
 }) {
   const activeColor = team === 'red' ? SM_THEME.red : SM_THEME.blue;
 
@@ -98,13 +118,24 @@ export function EnergyBladeGrid({
     <div className="space-y-1">
       <div className="flex items-center justify-between text-[10.8px] text-[#B4C6DA]">
         <span>扇叶点亮 / 锁定</span>
-        <button
-          type="button"
-          onClick={onLockAll}
-          className="text-[10.5px] text-[#7CE6FC] hover:underline cursor-pointer"
-        >
-          全锁定
-        </button>
+        <div className="flex items-center gap-2">
+          {onClearAll && (
+            <button
+              type="button"
+              onClick={onClearAll}
+              className="text-[10.5px] text-[#95ABC6] hover:text-white hover:underline cursor-pointer"
+            >
+              待机熄灭
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onLockAll}
+            className="text-[10.5px] text-[#7CE6FC] hover:underline cursor-pointer"
+          >
+            全锁定
+          </button>
+        </div>
       </div>
       <div className="grid grid-cols-5 gap-1">
         {blades.map((bState, idx) => {

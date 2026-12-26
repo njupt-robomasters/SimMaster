@@ -271,7 +271,7 @@ describe('UnderGoldCaptureBanners — Outpost Territory Capture / Retreat / Cont
     expect(html).toContain('data-banner-mode="capture"');
     expect(html).toContain('min-w-[260px]');
     expect(html).toContain('pointer-events-none');
-    expect(html).toContain('top:146px'); // cleanly below Gold bar (~140px) & above DeliveryCountdownBanner (206px)
+    expect(html).toContain('top:188px'); // cleanly below Row 2 Gold bar (y=181px) & above DeliveryCountdownBanner (244px)
     expect(html).toContain('2.2s / 5.0s');
   });
 });
@@ -358,7 +358,7 @@ describe('UnderGoldCaptureBanners — Enemy Fortress 10s Capture + 3s Amber Rete
     expect(html).toContain('#F4A261');
     expect(html).toContain('#FFD376');
     expect(html).toContain('堡垒进度保留 4.6s / 10s · 2.0s 后清空');
-    expect(html).toContain(`top:${Math.round(146 * 0.75)}px`);
+    expect(html).toContain(`top:${Math.round(188 * 0.75)}px`);
   });
 });
 

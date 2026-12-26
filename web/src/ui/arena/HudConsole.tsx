@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { MatchStage, type RenderPropState } from '@/contracts';
+import { simMasterRuntime } from '@/app/SimMasterRuntime';
+import type { ArenaPropCommand, WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
 import {
-  buildPropStatePatch,
+  PROP_TAB_LABELS,
   createInitialPropsConsoleState,
-  resetActivePropState,
+  syncPropsConsoleFromSnapshot,
   type PropTabId,
   type PropTeamSide,
   type PropsConsoleState,
@@ -14,17 +16,27 @@ import { RefereeActionGrid } from './console/RefereeActionGrid';
 import { ArenaPropsDebugger } from './console/ArenaPropsDebugger';
 
 export {
+  CORE_POSE_SLIDER_DEFS,
+  CORE_SLIDER_DEFS,
   PROP_TABS,
+  PROP_TAB_LABELS,
   buildPropStatePatch,
   createDefaultCoreJoints,
+  createDefaultCorePoseMeta,
   createInitialPropsConsoleState,
   cycleRuneBladeState,
+  masksToRuneBlades,
+  resetActivePropState,
+  runeBladesToMasks,
+  syncPropsConsoleFromSnapshot,
+  type EnergyDemoState,
   type PropTabId,
   type PropTeamSide,
   type PropsConsoleState,
   type RuneBladeState,
   type SpinDirMode,
   type TechCoreJointsState,
+  type TechCorePoseState,
   type VerdictChoice,
 } from './console/propsConsoleState';
 export {
@@ -36,6 +48,7 @@ export interface HudConsoleProps {
   defaultCollapsed?: boolean;
   defaultTab?: 'referee' | 'props';
   defaultVerdictOpen?: boolean;
+  session?: WebLocalSession;
   onRefereeCommand?: (action: string, targetId?: number, value?: number) => void;
   onPropsPatch?: (patch: Partial<RenderPropState>, state: PropsConsoleState) => void;
   onLocateProp?: (prop: PropTabId, team: PropTeamSide) => void;
@@ -46,26 +59,59 @@ export interface HudConsoleProps {
 /**
  * Collapsible 400px bottom-right arena console anchored above the minimap (matching 400px minimap width):
  * - Referee tab: 3×3 tactical command grid and 3-way verdict submenu
- * - Props tab: 5-prop debugger (outpost, base, power rune, tech core, dart station)
+ * - Props tab: 1:1 Native 5-prop debugger (outpost, base, power rune, tech core, dart station)
  */
 export function HudConsole({
   defaultCollapsed = false,
   defaultTab = 'referee',
   defaultVerdictOpen = false,
+  session,
   onRefereeCommand,
   onPropsPatch,
   onLocateProp,
   onLaunchDart,
   className = '',
 }: HudConsoleProps) {
+  const activeSession = session ?? simMasterRuntime.session;
   const matchSnapshot = useAppStore((s) => s.matchSnapshot);
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [tab, setTab] = useState<'referee' | 'props'>(defaultTab);
   const [verdictMenuOpen, setVerdictMenuOpen] = useState(defaultVerdictOpen);
-  const [propsState, setPropsState] = useState<PropsConsoleState>(createInitialPropsConsoleState);
-  const [manualOverride, setManualOverride] = useState(false);
+  const [propsState, setPropsState] = useState<PropsConsoleState>(() => {
+    const base = createInitialPropsConsoleState();
+    try {
+      return syncPropsConsoleFromSnapshot(base, activeSession.getArenaPropUiSnapshot());
+    } catch {
+      return base;
+    }
+  });
+
+  useEffect(() => {
+    setPropsState((prev) =>
+      syncPropsConsoleFromSnapshot(prev, activeSession.getArenaPropUiSnapshot()),
+    );
+    return activeSession.subscribeArenaProps((snap) => {
+      setPropsState((prev) => syncPropsConsoleFromSnapshot(prev, snap));
+    });
+  }, [activeSession]);
+
+  // Keep HP sliders in sync when Referee / MatchSnapshot updates (e.g. battle damage or scoreboard edits)
+  useEffect(() => {
+    if (!matchSnapshot) return;
+    setPropsState((prev) =>
+      syncPropsConsoleFromSnapshot(prev, activeSession.getArenaPropUiSnapshot()),
+    );
+  }, [
+    activeSession,
+    matchSnapshot?.redBaseHp,
+    matchSnapshot?.blueBaseHp,
+    matchSnapshot?.redOutpostHp,
+    matchSnapshot?.blueOutpostHp,
+    matchSnapshot?.resetSequence,
+    matchSnapshot?.stage,
+  ]);
 
   const dispatchRef = (action: string, targetId?: number, value?: number, toastLabel?: string) => {
     if (action === 'verdict-menu') {
@@ -98,17 +144,39 @@ export function HudConsole({
     if (toastLabel) pushToast('info', `裁判指令：${toastLabel}`);
   };
 
-  const commitProps = (
-    updater: (prev: PropsConsoleState) => PropsConsoleState,
-    markOverride = true,
-  ) => {
-    setPropsState((prev) => {
-      const next = updater(prev);
-      if (markOverride) setManualOverride(true);
-      onPropsPatch?.(buildPropStatePatch(next), next);
-      return next;
-    });
-  };
+  const handlePropCommand = useCallback(
+    (cmd: ArenaPropCommand) => {
+      const uiSnap = activeSession.applyPropCommand(cmd);
+      setPropsState((prev) => {
+        const next = syncPropsConsoleFromSnapshot(prev, uiSnap);
+        // Sync updated Referee MatchSnapshot to store when HP was committed
+        if (
+          (cmd.type === 'setBaseHp' && cmd.commit) ||
+          (cmd.type === 'setOutpostHp' && cmd.commit) ||
+          cmd.type === 'resetDevice' ||
+          cmd.type === 'resetAll'
+        ) {
+          useAppStore.getState().setMatchSnapshot(activeSession.getLatestMatchSnapshot());
+        }
+        // Only notify external `onPropsPatch` listener when a custom non-runtime callback is injected
+        if (onPropsPatch && session) {
+          onPropsPatch(activeSession.getLatestRenderFrame().props, next);
+        }
+        return next;
+      });
+    },
+    [activeSession, onPropsPatch, session],
+  );
+
+  const handleSelectTeam = useCallback(
+    (team: PropTeamSide) => {
+      setPropsState((prev) => {
+        const updated = { ...prev, team, energy: { ...prev.energy, team } };
+        return syncPropsConsoleFromSnapshot(updated, activeSession.getArenaPropUiSnapshot());
+      });
+    },
+    [activeSession],
+  );
 
   const handleVerdictChoice = (choice: VerdictChoice) => {
     const winnerCode = choice === 'red-win' ? 1 : choice === 'blue-win' ? 2 : 0;
@@ -119,40 +187,55 @@ export function HudConsole({
   };
 
   const handleResetActiveProp = () => {
-    commitProps(resetActivePropState);
-    pushToast('info', '已复位当前场地道具');
+    handlePropCommand({
+      type: 'resetDevice',
+      device: propsState.activeProp,
+      team: propsState.team,
+    });
+    pushToast(
+      'info',
+      `已复位${propsState.team === 'red' ? '红方' : '蓝方'}${PROP_TAB_LABELS[propsState.activeProp]}`,
+    );
   };
 
   const handleResetAllProps = () => {
-    const defaults = createInitialPropsConsoleState();
-    setManualOverride(false);
-    setPropsState(defaults);
-    onPropsPatch?.(buildPropStatePatch(defaults), defaults);
+    handlePropCommand({ type: 'resetAll' });
     pushToast('info', '已复位全部场地道具');
   };
 
   const handleLocateProp = () => {
-    onLocateProp?.(propsState.activeProp, propsState.team);
-    pushToast('info', `视角定位：${propsState.team === 'red' ? '红方' : '蓝方'}道具`);
+    if (onLocateProp) {
+      onLocateProp(propsState.activeProp, propsState.team);
+    } else {
+      activeSession.locatePropCamera(propsState.activeProp, propsState.team);
+      useAppStore.getState().setCameraMode(5);
+      pushToast(
+        'info',
+        `视角已定位：${propsState.team === 'red' ? '红方' : '蓝方'}${PROP_TAB_LABELS[propsState.activeProp]}`,
+      );
+    }
   };
 
   const handleLaunchDart = () => {
     const teamSide = propsState.team;
-    commitProps((p) => ({
-      ...p,
-      station: {
-        ...p.station,
-        redDoorPct: teamSide === 'red' ? 100 : p.station.redDoorPct,
-        blueDoorPct: teamSide === 'blue' ? 100 : p.station.blueDoorPct,
-        launchCount: p.station.launchCount + 1,
-      },
+    const target = propsState.station.dartTarget;
+    setPropsState((prev) => ({
+      ...prev,
+      station: { ...prev.station, launchCount: prev.station.launchCount + 1 },
     }));
-    onLaunchDart?.(teamSide, propsState.station.dartTarget);
-    pushToast(
-      'warning',
-      `已触发${teamSide === 'red' ? '红方' : '蓝方'}飞镖发射测试（第 ${propsState.station.launchCount + 1} 发）`,
-    );
+    if (onLaunchDart) {
+      onLaunchDart(teamSide, target);
+    } else {
+      activeSession.launchDartTest(teamSide, target);
+      useAppStore.getState().setMatchSnapshot(activeSession.getLatestMatchSnapshot());
+      pushToast(
+        'warning',
+        `已触发${teamSide === 'red' ? '红方' : '蓝方'}飞镖发射测试（第 ${propsState.station.launchCount + 1} 发）`,
+      );
+    }
   };
+
+  const manualOverride = propsState.manualOverrideMask !== 0;
 
   if (collapsed) {
     return (
@@ -185,7 +268,7 @@ export function HudConsole({
             onClick={() => setTab('referee')}
             className={`px-3 py-[4px] rounded-[3px] text-[12.2px] font-bold cursor-pointer transition-colors ${
               tab === 'referee'
-                ? 'bg-[#2E7D63] text-white border border-[#3C9A7B]'
+                ? 'bg-[#55B59C] text-white border border-[#66C4AC]'
                 : 'bg-[#2B3340] text-[#C4D1E0] border border-[#444F60] hover:text-white'
             }`}
           >
@@ -203,7 +286,7 @@ export function HudConsole({
             场地道具
           </button>
           {manualOverride && tab === 'props' && (
-            <span className="ml-1 text-[10.8px] font-semibold text-[#FFD79A]">手动覆盖</span>
+            <span className="ml-1 text-[10.8px] font-semibold text-[#FFD79A]">已手动接管道具</span>
           )}
         </div>
         <button
@@ -227,8 +310,11 @@ export function HudConsole({
         <ArenaPropsDebugger
           propsState={propsState}
           onSelectPropTab={(activeProp) => setPropsState((prev) => ({ ...prev, activeProp }))}
-          onCommitProps={commitProps}
-          onDispatchReferee={dispatchRef}
+          onSelectTeam={handleSelectTeam}
+          onPropCommand={handlePropCommand}
+          onSetDartTarget={(dartTarget) =>
+            setPropsState((prev) => ({ ...prev, station: { ...prev.station, dartTarget } }))
+          }
           onLocateProp={handleLocateProp}
           onResetActiveProp={handleResetActiveProp}
           onResetAllProps={handleResetAllProps}

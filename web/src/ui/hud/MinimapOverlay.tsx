@@ -13,7 +13,7 @@ import { ControlZoneStrip } from './ControlZoneStrip';
 /** Official RoboMaster 2026 Student Client minimap dimensions (`28:15` aspect = `1.869:1`). */
 export const OFFICIAL_MINIMAP_WIDTH = 400;
 export const OFFICIAL_MINIMAP_HEIGHT = 214;
-export const OFFICIAL_MINIMAP_RIGHT_PX = 61;
+export const OFFICIAL_MINIMAP_RIGHT_PX = 18;
 export const OFFICIAL_MINIMAP_BOTTOM_PX = 94;
 
 export interface MinimapOverlayProps {
@@ -106,7 +106,7 @@ function drawRmucTerrainFallback(ctx: CanvasRenderingContext2D, rect: ReturnType
 
 /**
  * Frameless 1:1 Official Bottom-Right Minimap (`400 × 214 px`, 28:15 proportion)
- * anchored directly above the `触发 / 控制` strip (`right: 61px, bottom: 94px` at 1080p)
+ * anchored directly above the `触发 / 控制` strip (`right: 18px, bottom: 94px` at 1080p)
  * with unobtrusive corner collapse control and zero bulky title-bar chrome.
  */
 export function MinimapOverlay({

@@ -644,7 +644,10 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
     expect(html).toContain('已开启,14s后结束 已激活(1)');
     expect(html).not.toContain('(总');
     expect(html).toContain('第1组');
-    expect(html).toContain('剩余重建次数:0');
+    expect(html).not.toContain('剩余重建次数');
+    expect(html).toContain('data-outpost-ring="red"');
+    expect(html).toContain('data-control-progress-bar="true"');
+    expect(html).toContain('data-economy-fortress-bar="true"');
     expect(html).toContain('data-base-invincible="true"');
     expect(html).not.toContain('>无敌<');
     expect(html).toContain('远程回血');
@@ -694,7 +697,7 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
     expect(labHtml).toContain('>10000<');
     expect(labHtml).toContain('蓝方金币 9999');
 
-    // Standby pre-match clock shows official format duration (07:00 / 05:00 / 03:00 / FREE),
+    // Standby pre-match clock shows official format duration (07:00 / 05:00 / 02:00 / FREE),
     // dims idle unoccupied roster slots, and O-key supply shows 0 / 1000 even when Sentry carries 300 free rounds
     const standbyRobots = [
       makeRobot({ robotId: 1, team: 'red', ammoRemaining: 0, chassisPowerWatts: 0 }),
@@ -854,7 +857,7 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
         minimapVisibility: 0,
       }),
     );
-    expect(standby1v1Html).toContain('>3:00<');
+    expect(standby1v1Html).toContain('>2:00<');
   });
 
   it('verifies official HUD parity fixes: Roster ammo icons/⊘, Hidden Gold Eye, Reticle telemetry, PowerRune gating & D4, Mouse strip 400px & VT13 filter', () => {
@@ -943,15 +946,28 @@ describe('ArenaHudRoot & New Overlays SSR smoke tests', () => {
     );
     expect(engineerHtml).not.toContain('data-roster-ammo-bar');
 
-    // 2. Outpost rebuild copy & Enemy Hidden Gold blue crossed-eye SVG
+    // 2. 2027 Outpost 5s capture/full-control ring (Plan B, zero obsolete 2026 rebuild copy) & Enemy Hidden Gold blue crossed-eye SVG
     const outpostHtml = renderToStaticMarkup(
       React.createElement(OfficialOutpostRing, {
-        rebuildCount: 2,
-        factionColor: '#E63946',
+        team: 'red',
+        territory: {
+          team: 'red',
+          kind: 0,
+          fullOwner: 'red',
+          temporaryOwner: 'none',
+          captureProgressSeconds: 2.5,
+          fullControlProgressSeconds: 0,
+          highGroundHolder: 'none',
+          redActive: false,
+          blueActive: true,
+        },
         hp: 1000,
       }),
     );
-    expect(outpostHtml).toContain('剩余重建次数:2');
+    expect(outpostHtml).not.toContain('剩余重建次数');
+    expect(outpostHtml).toContain('data-outpost-ring-state="capturing"');
+    expect(outpostHtml).toContain('data-outpost-ring-progress="0.500"');
+    expect(outpostHtml).toContain('data-outpost-ring-team="blue"');
 
     const hiddenEyeHtml = renderToStaticMarkup(
       React.createElement(OfficialEconomyFortressBarSvg, {

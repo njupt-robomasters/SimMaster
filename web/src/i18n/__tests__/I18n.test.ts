@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import React, { act } from 'react';
@@ -19,11 +19,32 @@ import {
 } from '@/i18n';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ASSETS_I18N = path.resolve(__dirname, '../../../../assets/i18n');
+const REPO_ROOT = path.resolve(__dirname, '../../../..');
+const REPO_ASSETS_I18N = path.join(REPO_ROOT, 'assets', 'i18n');
+const WEB_SRC_ROOT = path.resolve(__dirname, '../..');
 
 function readAssetDict(lang: SupportedLanguage): Record<string, string> {
   const filePath = path.join(REPO_ASSETS_I18N, `${lang}.json`);
   return JSON.parse(readFileSync(filePath, 'utf8')) as Record<string, string>;
+}
+
+function collectFiles(dir: string, acc: string[] = []): string[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      collectFiles(full, acc);
+    } else if (/\.(ts|tsx|json)$/.test(entry.name)) {
+      acc.push(full);
+    }
+  }
+  return acc;
+}
+
+function extractPlaceholderIndices(template: string): string {
+  return Array.from(template.matchAll(/\{(\d+)(?::[^}]+)?\}/g))
+    .map((m) => m[1])
+    .sort()
+    .join(',');
 }
 
 describe('i18n template formatter', () => {
@@ -41,11 +62,81 @@ describe('i18n template formatter', () => {
   });
 });
 
-describe('builtin bilingual fallback dictionaries', () => {
-  it('keeps zh-CN and en-US fallback key sets aligned', () => {
+describe('bilingual dictionary 0-diff & dead-key hygiene', () => {
+  it('keeps assets/i18n/zh-CN.json and en-US.json at exact 0 key diff, zero empty values, and matching placeholders', () => {
+    const zhAsset = readAssetDict('zh-CN');
+    const enAsset = readAssetDict('en-US');
+
+    const zhKeys = Object.keys(zhAsset).sort();
+    const enKeys = Object.keys(enAsset).sort();
+    expect(zhKeys.length).toBeGreaterThanOrEqual(1416);
+    expect(zhKeys).toEqual(enKeys);
+
+    const emptyZh = zhKeys.filter((k) => typeof zhAsset[k] !== 'string' || zhAsset[k].trim() === '');
+    const emptyEn = enKeys.filter((k) => typeof enAsset[k] !== 'string' || enAsset[k].trim() === '');
+    expect(emptyZh).toEqual([]);
+    expect(emptyEn).toEqual([]);
+
+    const placeholderMismatches = zhKeys.filter(
+      (k) => extractPlaceholderIndices(zhAsset[k]) !== extractPlaceholderIndices(enAsset[k]),
+    );
+    expect(placeholderMismatches).toEqual([]);
+  });
+
+  it('keeps BUILTIN_FALLBACK_ZH and BUILTIN_FALLBACK_EN at exact 0 key diff, zero empty values, and matching placeholders', () => {
     const zhKeys = Object.keys(BUILTIN_FALLBACK_ZH).sort();
     const enKeys = Object.keys(BUILTIN_FALLBACK_EN).sort();
     expect(zhKeys).toEqual(enKeys);
+
+    const emptyZh = zhKeys.filter((k) => BUILTIN_FALLBACK_ZH[k].trim() === '');
+    const emptyEn = enKeys.filter((k) => BUILTIN_FALLBACK_EN[k].trim() === '');
+    expect(emptyZh).toEqual([]);
+    expect(emptyEn).toEqual([]);
+
+    const placeholderMismatches = zhKeys.filter(
+      (k) =>
+        extractPlaceholderIndices(BUILTIN_FALLBACK_ZH[k]) !==
+        extractPlaceholderIndices(BUILTIN_FALLBACK_EN[k]),
+    );
+    expect(placeholderMismatches).toEqual([]);
+  });
+
+  it('has zero unused dead keys in BUILTIN_FALLBACK_* and resolves every literal t() call across web/src', () => {
+    const zhAsset = readAssetDict('zh-CN');
+    const fallbackKeys = Object.keys(BUILTIN_FALLBACK_ZH);
+
+    const prodWebFiles = collectFiles(WEB_SRC_ROOT).filter(
+      (p) =>
+        !p.endsWith('fallbackDictionary.ts') &&
+        !p.endsWith('I18n.test.ts') &&
+        !p.includes(`${path.sep}__tests__${path.sep}`) &&
+        !/\.test\.(ts|tsx)$/.test(p),
+    );
+    const assetNonI18nFiles = collectFiles(path.join(REPO_ROOT, 'assets')).filter(
+      (p) => !p.startsWith(REPO_ASSETS_I18N),
+    );
+
+    const prodCorpus = prodWebFiles.map((f) => readFileSync(f, 'utf8')).join('\n');
+    const assetCorpus = assetNonI18nFiles.map((f) => readFileSync(f, 'utf8')).join('\n');
+
+    const deadFallbackKeys = fallbackKeys.filter(
+      (k) => !prodCorpus.includes(k) && !assetCorpus.includes(k),
+    );
+    expect(deadFallbackKeys).toEqual([]);
+
+    const literalTKeys = new Set<string>();
+    for (const file of prodWebFiles) {
+      const content = readFileSync(file, 'utf8');
+      for (const match of content.matchAll(/\bt\(\s*['"]([^'"]+)['"]/g)) {
+        literalTKeys.add(match[1]);
+      }
+    }
+    const missingLiteralKeys = Array.from(literalTKeys).filter(
+      (k) =>
+        !Object.prototype.hasOwnProperty.call(zhAsset, k) &&
+        !Object.prototype.hasOwnProperty.call(BUILTIN_FALLBACK_ZH, k),
+    );
+    expect(missingLiteralKeys).toEqual([]);
   });
 
   it('covers live Web/Electron capability and panel keys', () => {

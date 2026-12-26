@@ -126,7 +126,7 @@ export function OfficialRobotRosterCardItem({
       : `${x0 + s},${y0} ${x1 + s},${y0} ${x1},${y1} ${x0},${y1}`;
 
   const borderCol = notJoined
-    ? 'rgba(88,104,120,0.32)'
+    ? '#3B4554'
     : offlineMidMatch
       ? 'rgba(138,120,88,0.52)'
       : dead
@@ -134,7 +134,7 @@ export function OfficialRobotRosterCardItem({
         : 'rgba(138,160,184,0.48)';
 
   const numCol = notJoined
-    ? '#657282'
+    ? '#8E9BAA'
     : offlineMidMatch
       ? '#B4C0CE'
       : dead
@@ -143,7 +143,7 @@ export function OfficialRobotRosterCardItem({
 
   const lblText = statusBadge || meta.roleLabel;
   const lblCol = notJoined
-    ? '#748294'
+    ? '#9AA7B6'
     : offlineMidMatch
       ? '#FFD474'
       : dead
@@ -163,7 +163,7 @@ export function OfficialRobotRosterCardItem({
   const iconH = 29;
   const iconX = (bodyX0 + bodyX1 + slant) * 0.5 - iconW * 0.5;
 
-  // Full-width slanted official ammo bar geometry (`~72×21` proportioned inside 96-wide viewBox)
+  // Official `red_bullet_bg` / `blue_bullet_bg` slanted ammo bar geometry inside 96-wide viewBox
   const ammoY0 = 63.0;
   const ammoY1 = 81.2;
   const ammoMidY = (ammoY0 + ammoY1) * 0.5;
@@ -171,14 +171,17 @@ export function OfficialRobotRosterCardItem({
   const ammoX0 = !mirrorRight ? bodyX0 + 3.0 : 4.0;
   const ammoX1 = ammoX0 + 66.0;
   const ammoInnerLeft = ammoX0 + ammoSlant * 0.5;
-  const ammoAccentLine = !mirrorRight
-    ? { x1: ammoX0 + ammoSlant, y1: ammoY1, x2: ammoX1 + ammoSlant, y2: ammoY1 }
-    : { x1: ammoX0, y1: ammoY1, x2: ammoX1, y2: ammoY1 };
+  const ammoMidX = (ammoX0 + ammoX1 + ammoSlant) * 0.5;
+  const ammoFillGradId = `rc-ammo-fill-${meta.robotId}`;
+  const ammoStrokeGradId = `rc-ammo-stroke-${meta.robotId}`;
+  const ammoBracketPath = !mirrorRight
+    ? `M ${ammoMidX} ${ammoY0} L ${ammoX1} ${ammoY0} L ${ammoX1 + ammoSlant} ${ammoY1} L ${ammoMidX} ${ammoY1}`
+    : `M ${ammoMidX} ${ammoY0} L ${ammoX0 + ammoSlant} ${ammoY0} L ${ammoX0} ${ammoY1} L ${ammoMidX} ${ammoY1}`;
   const ammoAccentColor = meta.team === 'red' ? '#C83A3A' : '#1C9AD8';
   const ammoColor = ammoNum < 0 ? '#FF6B70' : showNoFire ? '#C6CFD9' : '#F2F6FA';
 
   const cardOpacity =
-    showSpectatorSelection || isLocalPlayer ? 1 : notJoined ? (hovered ? 0.84 : 0.48) : hovered ? 1 : 0.88;
+    showSpectatorSelection || isLocalPlayer || notJoined ? 1 : hovered ? 1 : 0.88;
 
   return (
     <button
@@ -213,6 +216,35 @@ export function OfficialRobotRosterCardItem({
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
             {renderBodyGradientStops(notJoined, offlineMidMatch, dead)}
           </linearGradient>
+          {showAmmo && (
+            <>
+              <linearGradient
+                id={ammoFillGradId}
+                x1={!mirrorRight ? '0' : '1'}
+                y1="0"
+                x2={!mirrorRight ? '1' : '0'}
+                y2="0"
+              >
+                <stop offset="0%" stopColor="#10161E" stopOpacity="0" />
+                <stop offset="28%" stopColor="#10161E" stopOpacity="0.34" />
+                <stop offset="68%" stopColor="#10161E" stopOpacity="0.62" />
+                <stop offset="100%" stopColor="#10161E" stopOpacity="0.72" />
+              </linearGradient>
+              <linearGradient
+                id={ammoStrokeGradId}
+                x1={!mirrorRight ? '0' : '1'}
+                y1="0"
+                x2={!mirrorRight ? '1' : '0'}
+                y2="0"
+              >
+                <stop offset="0%" stopColor={ammoAccentColor} stopOpacity="0" />
+                <stop offset="20%" stopColor={ammoAccentColor} stopOpacity="0.22" />
+                <stop offset="60%" stopColor={ammoAccentColor} stopOpacity="0.72" />
+                <stop offset="88%" stopColor={ammoAccentColor} stopOpacity="0.94" />
+                <stop offset="100%" stopColor={ammoAccentColor} stopOpacity="0.98" />
+              </linearGradient>
+            </>
+          )}
         </defs>
 
         {/* Outer cyan selection ring strictly for Spectator target; subtle hover ring otherwise */}
@@ -281,8 +313,14 @@ export function OfficialRobotRosterCardItem({
             width={iconW}
             height={iconH}
             preserveAspectRatio="xMidYMid meet"
-            opacity={notJoined ? 0.24 : offlineMidMatch || dead ? 0.32 : 1}
-            style={{ filter: notJoined || offlineMidMatch || dead ? 'grayscale(1)' : undefined }}
+            opacity={notJoined ? 1 : offlineMidMatch || dead ? 0.32 : 1}
+            style={{
+              filter: notJoined
+                ? 'grayscale(1) brightness(0.58)'
+                : offlineMidMatch || dead
+                  ? 'grayscale(1)'
+                  : undefined,
+            }}
             onError={() => setImgFailed(true)}
           />
         )}
@@ -303,15 +341,15 @@ export function OfficialRobotRosterCardItem({
         {/* Dark nameplate strip */}
         <polygon
           points={slantPoly(bodyX0 + 0.6, bodyX1 + 0.6, plateY0, bodyBot)}
-          fill={notJoined ? 'rgba(11,14,20,0.80)' : 'rgba(16,21,30,0.90)'}
+          fill={notJoined ? '#10141B' : 'rgba(16,21,30,0.90)'}
         />
 
-        {/* Bottom slanted HP bar (Native 1:1: empty dark track when notJoined; colored fill ONLY when isOccupied && !dead) */}
+        {/* Bottom slanted HP bar (Native 1:1: empty solid matte dark track when notJoined; colored fill ONLY when isOccupied && !dead) */}
         {showHpBar && (
           <>
             <polygon
               points={slantPoly(bodyX0 + 1.8, bodyX1 + 1.8, barY0, barY1)}
-              fill={notJoined ? 'rgba(20,24,31,0.40)' : dead ? 'rgba(21,25,32,0.53)' : 'rgba(23,28,38,0.67)'}
+              fill={notJoined ? '#1A2029' : dead ? 'rgba(21,25,32,0.53)' : 'rgba(23,28,38,0.67)'}
             />
             {isOccupied && !dead && hpRatio > 0.01 && (
               <polygon
@@ -352,22 +390,23 @@ export function OfficialRobotRosterCardItem({
           {lblText}
         </text>
 
-        {/* Official full-width slanted ammo bar with 17mm / 42mm logo & optional red ⊘ no-fire indicator */}
+        {/* Official `red_bullet_bg` / `blue_bullet_bg` open-fade slanted ammo strip + single-side slanted fade bracket */}
         {showAmmo && (
           <g data-roster-ammo-bar={meta.robotId}>
             <polygon
               points={slantPoly(ammoX0, ammoX1, ammoY0, ammoY1, ammoSlant)}
-              fill="rgba(15,21,30,0.84)"
-              stroke="rgba(130,152,176,0.28)"
-              strokeWidth="0.7"
+              fill={`url(#${ammoFillGradId})`}
+              stroke="none"
+              data-ammo-bg-fill={meta.team}
             />
-            <line
-              x1={ammoAccentLine.x1}
-              y1={ammoAccentLine.y1}
-              x2={ammoAccentLine.x2}
-              y2={ammoAccentLine.y2}
-              stroke={ammoAccentColor}
+            <path
+              d={ammoBracketPath}
+              fill="none"
+              stroke={`url(#${ammoStrokeGradId})`}
               strokeWidth="1.25"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              data-ammo-bracket={meta.team}
             />
 
             {showNoFire && (
@@ -438,15 +477,15 @@ export function OfficialRobotRosterCardItem({
 
         {/* Top mini badge: standby status or level */}
         {notJoined ? (
-          <g>
+          <g data-roster-unjoined-badge="true">
             <rect
               x={mirrorRight ? bodyX0 + 4 : bodyX1 - 32}
               y={padTop + 1}
               width="31"
               height="13"
               rx="2.5"
-              fill="rgba(17,21,29,0.82)"
-              stroke="rgba(93,107,125,0.32)"
+              fill="#151A22"
+              stroke="#455162"
               strokeWidth="0.8"
             />
             <text
@@ -454,7 +493,7 @@ export function OfficialRobotRosterCardItem({
               y={padTop + 7.6}
               textAnchor="middle"
               dominantBaseline="central"
-              fill="#7D8C9E"
+              fill="#B5C1CE"
               fontSize="8.4"
               fontWeight="700"
               fontFamily='"Microsoft YaHei UI", sans-serif'
@@ -515,8 +554,8 @@ function renderBodyGradientStops(notJoined: boolean, offlineMidMatch: boolean, d
   if (notJoined) {
     return (
       <>
-        <stop offset="0%" stopColor="#171B21" stopOpacity="0.66" />
-        <stop offset="100%" stopColor="#0E1116" stopOpacity="0.80" />
+        <stop offset="0%" stopColor="#1E232B" stopOpacity="1" />
+        <stop offset="100%" stopColor="#13171E" stopOpacity="1" />
       </>
     );
   }

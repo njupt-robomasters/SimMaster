@@ -9,7 +9,12 @@ import {
   type TurnCredentialResolver,
   type UnifiedMultiplayerManager,
 } from '@/net';
-import { loadRobotZipPackage, type LoadedRobotZipPackage, type WebLocalSession } from '@/sim';
+import {
+  loadRobotZipPackage,
+  type ArenaPropLocateTarget,
+  type LoadedRobotZipPackage,
+  type WebLocalSession,
+} from '@/sim';
 import { useAppStore } from '@/store';
 import type { AppCommandBus, RobotCatalogEntry } from '@/store/types';
 import { getFormatForArena } from './bundleCatalogResolver';
@@ -143,27 +148,58 @@ function buildSessionAndArenaCommands(
 
     applyPropOverride: (patch) => {
       deps.session.applyPropOverride(patch);
+      useAppStore.getState().setMatchSnapshot(deps.session.getLatestMatchSnapshot());
     },
 
     locatePropCamera: (prop, team) => {
-      deps.session.setCameraMode(5);
-      useAppStore.getState().setCameraMode(5);
-      useAppStore
-        .getState()
-        .pushToast('info', `已切换至自由视角定位 ${team === 'red' ? '红方' : '蓝方'} ${prop}`);
+      const propLabels: Readonly<Record<ArenaPropLocateTarget, string>> = {
+        outpost: '前哨站',
+        base: '基地',
+        energy: '能量机关',
+        core: '科技核心',
+        station: '飞镖站',
+      };
+      const normalizedProp: ArenaPropLocateTarget =
+        prop === 'outpost' ||
+        prop === 'base' ||
+        prop === 'energy' ||
+        prop === 'core' ||
+        prop === 'station'
+          ? prop
+          : 'outpost';
+      deps.session.locatePropCamera(normalizedProp, team);
+      const st = useAppStore.getState();
+      st.setCameraMode(5);
+      const arenaId = deps.session.getLatestMatchSnapshot().arenaId;
+      if (arenaId === 'rmuc2027_7v7') {
+        st.pushToast(
+          'info',
+          `视角已定位：${team === 'red' ? '红方' : '蓝方'}${propLabels[normalizedProp]}`,
+        );
+      } else {
+        st.pushToast('info', '当前赛场无 7V7 场地道具，已定位至赛场全景');
+      }
     },
 
     launchDartTest: (team, target) => {
       const opponent = team === 'red' ? 'blue' : 'red';
-      if (target === 'outpost') {
-        deps.session.getRefereeEngine().applyOutpostDamage(opponent, 250);
-      } else {
-        deps.session.getRefereeEngine().applyBaseDamage(opponent, 250);
-      }
+      const normalizedTarget: 'outpost' | 'base-fixed' | 'base-random' =
+        target === 'outpost' || target === 'base-fixed' || target === 'base-random'
+          ? target
+          : 'outpost';
+      const targetLabels: Readonly<Record<'outpost' | 'base-fixed' | 'base-random', string>> = {
+        outpost: '前哨站',
+        'base-fixed': '基地固定目标',
+        'base-random': '基地随机目标',
+      };
+      deps.session.launchDartTest(team, normalizedTarget);
       useAppStore.getState().setMatchSnapshot(deps.session.getLatestMatchSnapshot());
       useAppStore
         .getState()
-        .pushToast('info', `已发射测试飞镖 -> ${opponent === 'red' ? '红方' : '蓝方'} ${target}`);
+        .pushToast(
+          'warning',
+          `已发射${team === 'red' ? '红方' : '蓝方'}测试飞镖 -> ${opponent === 'red' ? '红方' : '蓝方'}${targetLabels[normalizedTarget]}`,
+        );
     },
 
     editScoreboardField: (field, team, value) => {
@@ -252,15 +288,35 @@ function buildMultiplayerCommands(
         const st = useAppStore.getState();
         st.setArenaId(params.arenaId);
         st.setVenueId(params.venueId);
-        await deps.startSoloSession({
-          arenaId: params.arenaId,
-          venueId: params.venueId,
-          profileId: st.selectedProfileId,
-          robotId: 0,
-          team: 'spectator',
-          controlSource: st.controlSource,
-          initialCameraMode: 3,
-        });
+        st.setLobbyRules(snap.rules);
+        if (snap.roomId) {
+          st.setCurrentRoom({
+            roomId: snap.roomId,
+            roomCode: snap.roomCode ?? '000000',
+            roomName: snap.roomName,
+            hostName: snap.members.find((m) => m.isOwner)?.displayName ?? 'Host',
+            arenaId: snap.arenaId,
+            venueId: snap.venueId,
+            format: snap.format,
+            memberCount: snap.members.length,
+            maxMembers: snap.format === '7V7' ? 14 : snap.format === '3V3' ? 6 : 2,
+            hasPassword: Boolean(params.password),
+            allowDirectControl: snap.rules.allowDirectControl,
+            source: snap.transportKind === 'lan-ws' ? 'lan-ws' : 'webrtc-public',
+            lastSeenMs: Date.now(),
+          });
+        }
+        if (!params.preserveArenaSession) {
+          await deps.startSoloSession({
+            arenaId: params.arenaId,
+            venueId: params.venueId,
+            profileId: st.selectedProfileId,
+            robotId: 0,
+            team: 'spectator',
+            controlSource: st.controlSource,
+            initialCameraMode: 3,
+          });
+        }
         st.pushToast('success', `房间已开启 [${snap.roomCode}] ${snap.roomName}`);
       } catch (err) {
         useAppStore

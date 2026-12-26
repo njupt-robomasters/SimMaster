@@ -49,8 +49,8 @@ export function collectSentryAmmo(state: RefereeRuntimeState, robot: RobotIntern
   emitRefereeEvent(
     state,
     'sentry_ammo',
-    `Sentry ${robot.id} collected +${amount} supply ammo.`,
-    'success',
+    `${robot.id % 100}号机器人已获得 17mm 弹丸补给 ${amount} 发`,
+    'info',
     robot.team === 'red' ? 1 : 2,
   );
   state.onSupplyDelivered?.(robot.id, amount, 0);
@@ -343,11 +343,14 @@ export function advanceFieldState(state: RefereeRuntimeState, dt: number): void 
       state.enemyVisit[i] = 10;
       state.openBaseMask |= 1 << i;
       stopOutpostRotationState(state, i === 0 ? 'blue' : 'red');
+      const defenderZh = i === 0 ? '红方' : '蓝方';
+      const capturerZh = i === 0 ? '蓝方' : '红方';
       emitRefereeEvent(
         state,
         'fortress_captured',
-        `Enemy fortress captured; base shield opened.`,
+        `${defenderZh}堡垒区已被${capturerZh}占领完成，基地护甲展开`,
         'warn',
+        0,
       );
       for (const robot of state.robots.values()) {
         if (teamIndex(robot.team) === i) continue;

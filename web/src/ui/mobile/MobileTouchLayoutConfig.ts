@@ -702,6 +702,9 @@ export class MobileTouchLayoutStore {
 
       const hasSchemaVersion = typeof obj.schemaVersion === 'number';
       const hasVersion = typeof obj.version === 'number';
+      if (hasSchemaVersion && hasVersion && obj.schemaVersion !== obj.version) {
+        return createInitialMobileLayoutState();
+      }
       const effectiveVersion = hasSchemaVersion ? obj.schemaVersion : obj.version;
       const isUpgradeFromV1 =
         migratedFromLegacyKey === 'simmaster.touchLayouts.v1' || effectiveVersion === 1;
@@ -713,13 +716,6 @@ export class MobileTouchLayoutStore {
       } else {
         // Strict schema version verification: mismatched/missing versions safely recover defaults
         if (effectiveVersion !== MOBILE_TOUCH_LAYOUT_SCHEMA_VERSION) {
-          return createInitialMobileLayoutState();
-        }
-        if (
-          hasSchemaVersion &&
-          hasVersion &&
-          obj.schemaVersion !== obj.version
-        ) {
           return createInitialMobileLayoutState();
         }
       }

@@ -13,6 +13,7 @@ import { OfficialHitFeedbackOverlay } from './OfficialHitFeedbackOverlay';
 import { MatchStartOverlay } from './MatchStartOverlay';
 import { PenaltyScreen } from './PenaltyScreen';
 import { OfficialAuxPanelsHost } from './overlays/OfficialAuxPanelsHost';
+import { canRobotUseLocalSupplyZone } from './overlays/supplyModalState';
 import { UnderGoldCaptureBanners } from './overlays/UnderGoldCaptureBanners';
 
 function useHudScale(): number {
@@ -43,6 +44,8 @@ export type ExtendedArenaHudRootProps = ArenaHudRootProps & {
   powerLimitEnabled?: boolean;
   /** Opens the P-key Login & Settings modal from the Spectator login prompt. */
   onOpenPlayerSettings?: () => void;
+  /** Notifies parent viewport whenever the interactive `M` Big Map opens or closes. */
+  onBigMapOpenChange?: (open: boolean) => void;
 };
 
 /**
@@ -58,6 +61,7 @@ export function ArenaHudRoot({
   isSpectator,
   showCustomUi: allowCustomUi = true,
   onOpenPlayerSettings,
+  onBigMapOpenChange,
   cameraMode,
   renderStats,
   perf,
@@ -82,7 +86,7 @@ export function ArenaHudRoot({
   largeRuneDetails,
   pendingDelivery = null,
   activeSupplyModal: controlledSupplyModal,
-  teamAmmoQuotaTotal = 1000,
+  teamAmmoQuotaTotal,
   teamAmmoQuotaUsed,
   outOfCombatSeconds = 0,
   bufferEnergyJ,
@@ -211,14 +215,14 @@ export function ArenaHudRoot({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.code !== 'KeyI') return;
       const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return;
+      if (target) {
+        if (target.isContentEditable || target.tagName === 'TEXTAREA') return;
+        if (
+          target.tagName === 'INPUT' &&
+          !['range', 'checkbox', 'radio', 'button'].includes((target as HTMLInputElement).type?.toLowerCase() ?? 'text')
+        ) {
+          return;
+        }
       }
       if (
         typeof document !== 'undefined' &&
@@ -355,22 +359,33 @@ export function ArenaHudRoot({
           />
 
           {/* Power Rune F-key Hold & 5-Group Large Rune Table + O/H/Respawn Modals + 6s Delivery Banner */}
-          <PowerRuneAndSupplyOverlays
-            snapshot={snapshot}
-            robot={resolvedIsSpectator ? undefined : (localRobot ?? possessedRobot)}
-            viewerTeam={resolvedIsSpectator ? 'spectator' : viewerTeam}
-            externalHoldProgress={powerRuneHoldProgress}
-            largeRuneDetails={largeRuneDetails}
-            activeModal={isYellowScreenBlocked ? 'none' : activeSupplyModal}
-            onModalChange={setSupplyModal}
-            pendingDelivery={pendingDelivery}
-            teamAmmoQuotaTotal={teamAmmoQuotaTotal}
-            teamAmmoQuotaUsed={teamAmmoQuotaUsed}
-            outOfCombatSeconds={outOfCombatSeconds}
-            onPlayerAction={onPlayerAction}
-            onSelectPracticeRune={onSelectPracticeRune}
-            hudScale={hudScale}
-          />
+          {(() => {
+            const rawSupplyRobot = resolvedIsSpectator ? undefined : (localRobot ?? possessedRobot);
+            const normalizedSupplyRobot =
+              rawSupplyRobot && !rawSupplyRobot.inSupplyZone && canRobotUseLocalSupplyZone(snapshot, rawSupplyRobot)
+                ? { ...rawSupplyRobot, inSupplyZone: true }
+                : rawSupplyRobot;
+            const resolvedQuotaTotal =
+              teamAmmoQuotaTotal ?? (snapshot.arenaId === 'rmuc2027_7v7' ? 1000 : 9990);
+            return (
+              <PowerRuneAndSupplyOverlays
+                snapshot={snapshot}
+                robot={normalizedSupplyRobot}
+                viewerTeam={resolvedIsSpectator ? 'spectator' : viewerTeam}
+                externalHoldProgress={powerRuneHoldProgress}
+                largeRuneDetails={largeRuneDetails}
+                activeModal={isYellowScreenBlocked ? 'none' : activeSupplyModal}
+                onModalChange={setSupplyModal}
+                pendingDelivery={pendingDelivery}
+                teamAmmoQuotaTotal={resolvedQuotaTotal}
+                teamAmmoQuotaUsed={teamAmmoQuotaUsed}
+                outOfCombatSeconds={outOfCombatSeconds}
+                onPlayerAction={onPlayerAction}
+                onSelectPracticeRune={onSelectPracticeRune}
+                hudScale={hudScale}
+              />
+            );
+          })()}
         </>
       )}
 
@@ -390,6 +405,7 @@ export function ArenaHudRoot({
         controlZones={controlZones}
         onMinimapPing={onMinimapPing}
         onTacticalMove={onTacticalMove}
+        onBigMapOpenChange={onBigMapOpenChange}
       />
 
       {/* Official 2-Stage Match Settlement Burst & Stats Breakdown Card */}

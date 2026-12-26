@@ -693,12 +693,73 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     expect(refFreeze.getRobotInternal(3)?.ammoRemaining).toBe(20); // pending remote +100 frozen in Settlement
     expect(refFreeze.applyRobotDamage(3, 103, 50)).toBe(0);
 
-    // 4. Practice mode never accumulates negative ammo or consumes RMUC 1000-round quota; lab_flat never traps in read-bar weakness
+    // 4. Practice mode decrements ammoRemaining cleanly into negative values (0 -> -1 -> -2...) even when heat
+    // reaches heatLimit, deducts debt on buyAmmo without exhausting RMUC 1000-round quota, resets cleanly on InProgress,
+    // and clears stale heat/overspeed/match fire locks on skipToStage to non-match stages; lab_flat never traps in weakness.
     const refPrac = new RefereeEngine2027('rmuc2027_7v7');
-    expect(refPrac.tryFire(3, 24).allowed).toBe(true);
-    expect(getRobot(refPrac, 3).ammoRemaining).toBe(0);
+    for (let i = 1; i <= 12; i++) {
+      expect(refPrac.tryFire(3, 24).allowed).toBe(true);
+      expect(getRobot(refPrac, 3).ammoRemaining).toBe(-i);
+    }
+    expect(getRobot(refPrac, 3).currentHeat).toBe(getRobot(refPrac, 3).heatLimit);
+    expect(getRobot(refPrac, 3).isHeatLocked).toBe(false);
     expect(refPrac.buyAmmo(3, { amount: 1000 })).toBe(true);
+    expect(getRobot(refPrac, 3).ammoRemaining).toBe(988);
     expect(refPrac.buyAmmo(3, { amount: 100 })).toBe(true); // quota not exhausted in practice
+    expect(getRobot(refPrac, 3).ammoRemaining).toBe(1088);
+    // Firing into negative practice ammo resets cleanly to 0 upon entering InProgress
+    const refPracToMatch = new RefereeEngine2027('rmuc2027_7v7');
+    expect(refPracToMatch.tryFire(3, 24).allowed).toBe(true);
+    expect(getRobot(refPracToMatch, 3).ammoRemaining).toBe(-1);
+    refPracToMatch.skipToStage(MATCH_STAGE.InProgress);
+    expect(getRobot(refPracToMatch, 3).ammoRemaining).toBe(0);
+
+    // Stale heat/overspeed/match locks from InProgress are cleared by skipToStage to non-match stages
+    // and never block firing in practice mode (while offline/dead robots remain strictly blocked).
+    for (const nonMatchStage of [
+      MATCH_STAGE.Preparation,
+      MATCH_STAGE.SelfCheck,
+      MATCH_STAGE.Countdown5s,
+      MATCH_STAGE.NotStarted,
+    ]) {
+      const refLock = new RefereeEngine2027('rmul2027_1v1');
+      refLock.skipToStage(MATCH_STAGE.InProgress);
+      // Trigger both heat lock (> 80 heat limit) on Red 3 AND timed + permanent overspeed lock (36 m/s) on Blue 103
+      for (let i = 0; i < 9; i++) {
+        refLock.tryFire(3, 24);
+      }
+      expect(refLock.getRobotInternal(3)!.heatLockActive).toBe(true);
+      expect(refLock.tryFire(3, 24).allowed).toBe(false);
+
+      refLock.tryFire(103, 36);
+      expect(refLock.getRobotInternal(103)!.matchLockActive).toBe(true);
+      expect(refLock.tryFire(103, 24).allowed).toBe(false);
+
+      const refTimed = new RefereeEngine2027('rmul2027_1v1');
+      refTimed.skipToStage(MATCH_STAGE.InProgress);
+      refTimed.tryFire(103, 27);
+      expect(refTimed.getRobotInternal(103)!.fireLockRemaining).toBeGreaterThan(0);
+      expect(refTimed.getRobotInternal(103)!.fireLockTotal).toBeGreaterThan(0);
+
+      refLock.skipToStage(nonMatchStage);
+      refTimed.skipToStage(nonMatchStage);
+      expect(refLock.getRobotInternal(3)!.heatLockActive).toBe(false);
+      expect(refLock.getRobotInternal(3)!.fireLockRemaining).toBe(0);
+      expect(refLock.getRobotInternal(3)!.fireLockTotal).toBe(0);
+      expect(refLock.getRobotInternal(3)!.matchLockActive).toBe(false);
+      expect(refLock.getRobotInternal(103)!.matchLockActive).toBe(false);
+      expect(refTimed.getRobotInternal(103)!.fireLockRemaining).toBe(0);
+      expect(refTimed.getRobotInternal(103)!.fireLockTotal).toBe(0);
+      expect(refLock.tryFire(3, 24).allowed).toBe(true);
+      expect(refLock.tryFire(103, 24).allowed).toBe(true);
+      expect(refTimed.tryFire(103, 24).allowed).toBe(true);
+
+      // Offline & dead robots remain strictly blocked in practice
+      refLock.setRobotOnline(103, false);
+      expect(refLock.tryFire(103, 24).allowed).toBe(false);
+      refLock.applyCommand('set_hp', 3, 0);
+      expect(refLock.tryFire(3, 24).allowed).toBe(false);
+    }
 
     const refLab = new RefereeEngine2027('lab_flat');
     refLab.applyRobotDamage(103, 3, 500);

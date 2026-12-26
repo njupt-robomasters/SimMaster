@@ -9,10 +9,10 @@ import { useAppStore } from '@/store';
 import { platformShellAdapter, type PlatformShellAdapter } from './PlatformShellAdapter';
 import {
   attachSessionPersistence, computeManifestHash, evaluateBootRestore, fromPersistedScreen,
-  getRequiredBundleIdsForSession, loadPersistedSession, toPersistedScreen,
+  getRequiredBundleIdsForSession, loadFreshPersistedSession, loadPersistedSession, toPersistedScreen,
 } from './SessionPersistence';
 import {
-  createRestoreProgressTracker, getArenaDisplayLabel, makeVisualKey, parseVisualKey,
+  arenaIdToBundle, createRestoreProgressTracker, getArenaDisplayLabel, makeVisualKey, parseVisualKey,
   resolveArenaEntryBundleRoots, resolveArenaSwitchBundleRoots, resolveAssetObjectUrl,
   runBlockingColdBootPreload, startDelayedAssemblyTicker,
   type RestoreProgressPatch, type RestoreProgressTracker,
@@ -31,6 +31,7 @@ export interface SimMasterRuntimeOptions {
   assetManager?: AssetManager;
   localEngine?: LocalEngineClient;
   platformShell?: PlatformShellAdapter;
+  enableWasmWorker?: boolean;
   visualReadyTimeoutMs?: number;
   assemblyOverlayDelayMs?: number;
   registerGlobalDiag?: boolean;
@@ -41,7 +42,7 @@ export interface SimMasterRuntimeOptions {
  * 3D viewport visual-ready handshake, and domain sub-bridges.
  */
 export class SimMasterRuntime {
-  readonly session = new WebLocalSession({ assetBaseUrl: './assets', enableWasmWorker: true, autoRunLoop: false });
+  readonly session: WebLocalSession;
   readonly relayPool = new RelayPool();
   readonly turnResolver = new TurnCredentialResolver();
   readonly localEngine: LocalEngineClient;
@@ -58,6 +59,8 @@ export class SimMasterRuntime {
   private isBootstrapping = false;
   private bootAssetsReady = false;
   private bootAssetsReadyResolvers: Array<() => void> = [];
+  private pendingArenaRestoreSession = false;
+  private arenaSessionReadyResolvers: Array<() => void> = [];
   private activeVisualReadyKey: string | null = null;
   private visualReadyWaiters: Array<{ key: string; resolve: (r: boolean) => void; timer: ReturnType<typeof setTimeout> }> = [];
   private arenaAssetsReadyListeners = new Set<ArenaAssetsReadyListener>();
@@ -86,6 +89,53 @@ export class SimMasterRuntime {
     this.visualReadyTimeoutMs = Math.max(50, options.visualReadyTimeoutMs ?? 8000);
     this.assemblyOverlayDelayMs = Math.max(10, options.assemblyOverlayDelayMs ?? 150);
     this.registerGlobalDiag = options.registerGlobalDiag ?? true;
+
+    // Hydrate `WebLocalSession` synchronously at t = 0 ms from persisted session (or hydrated store)
+    // so F5 reloads into `'arena'` NEVER construct or flash a `'lab_flat'` HUD snapshot!
+    const persisted = loadFreshPersistedSession();
+    const storeState = useAppStore.getState();
+    const initialArenaId: ArenaId = persisted?.arenaId ?? storeState.arenaId;
+    const initialVenueId: VenueId = persisted?.venueId ?? storeState.venueId;
+    const initialProfileId = persisted?.selectedProfileId ?? storeState.selectedProfileId;
+    const initialTeam = persisted?.selectedTeam ?? storeState.selectedTeam;
+    const initialRobotId =
+      initialTeam === 'spectator' ? 0 : (persisted?.selectedRobotId ?? storeState.selectedRobotId);
+    const initialCameraMode: CameraMode =
+      persisted?.cameraMode ?? (initialRobotId > 0 ? storeState.cameraMode : 3);
+
+    this.session = new WebLocalSession({
+      assetBaseUrl: './assets',
+      enableWasmWorker: options.enableWasmWorker ?? true,
+      autoRunLoop: false,
+      initialArenaId,
+      initialVenueId,
+      initialProfileId,
+      initialRobotId,
+      initialCameraMode,
+    });
+
+    if (storeState.screen === 'arena' && storeState.matchSnapshot === null) {
+      storeState.setMatchSnapshot(this.session.getLatestMatchSnapshot());
+    }
+
+    if (persisted && fromPersistedScreen(persisted.screen) === 'arena') {
+      this.lastLoadProgress = {
+        phaseLabel: `校验本地缓存 · ${getArenaDisplayLabel(persisted.arenaId)}`,
+        bundleId: arenaIdToBundle(persisted.arenaId),
+        currentFile: 'manifest.json',
+        downloadedBytes: 0,
+        totalBytes: 0,
+        speedBytesPerSec: 0,
+        percent: 10,
+        cachedFileCount: 1,
+        totalFileCount: 1,
+        updatedFileCount: 0,
+        isBlocking: false,
+        canCancel: false,
+        error: null,
+      };
+    }
+
     this.localEngine = options.localEngine ?? new LocalEngineClient({ clientKind: this.shell.getClientKind() });
     this.multiplayer = new UnifiedMultiplayerManager({
       identityService, relayPool: this.relayPool, turnResolver: this.turnResolver, localEngineClient: this.localEngine,
@@ -93,6 +143,30 @@ export class SimMasterRuntime {
     this.engineBridge = new LocalEngineBridge({
       localEngine: this.localEngine, shell: this.shell,
       onDeepLinkJoinCode: (code) => { void joinRoomByCodeAndSync(this.multiplayer, (a, v) => this.switchArenaPreview(a, v), code); },
+    });
+  }
+
+  getLastLoadProgress(): AssetLoadProgress | null {
+    return this.lastLoadProgress;
+  }
+
+  isArenaRestoreSessionPending(): boolean {
+    return this.pendingArenaRestoreSession;
+  }
+
+  async waitForArenaSessionReady(timeoutMs = this.visualReadyTimeoutMs): Promise<void> {
+    if (!this.pendingArenaRestoreSession) return;
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        const i = this.arenaSessionReadyResolvers.indexOf(done);
+        if (i >= 0) this.arenaSessionReadyResolvers.splice(i, 1);
+        resolve();
+      }, timeoutMs);
+      this.arenaSessionReadyResolvers.push(done);
     });
   }
 
@@ -181,8 +255,11 @@ export class SimMasterRuntime {
     this.initialized = true;
     this.isBootstrapping = true;
 
-    const earlyPersisted = loadPersistedSession();
-    if (earlyPersisted?.hadCompletedInitialLoad && this.activeVisualReadyKey !== makeVisualKey(earlyPersisted.arenaId, earlyPersisted.venueId)) {
+    const earlyPersisted = loadFreshPersistedSession();
+    if (earlyPersisted && fromPersistedScreen(earlyPersisted.screen) === 'arena') {
+      this.pendingArenaRestoreSession = true;
+    }
+    if (earlyPersisted && this.activeVisualReadyKey !== makeVisualKey(earlyPersisted.arenaId, earlyPersisted.venueId)) {
       this.startRestoreVisualProgress(earlyPersisted.arenaId, earlyPersisted.venueId);
     }
 
@@ -303,16 +380,17 @@ export class SimMasterRuntime {
       await this.syncCacheSummary();
 
       const effectiveRobotId = params.team === 'spectator' ? 0 : params.robotId;
-      await this.session.startArena(params.arenaId, params.venueId, params.profileId, effectiveRobotId);
+      const nextCamMode: CameraMode = params.initialCameraMode ?? (effectiveRobotId > 0 ? 1 : 3);
+      await this.session.startArena(params.arenaId, params.venueId, params.profileId, effectiveRobotId, nextCamMode);
       if (needsVisualWait) await this.waitForArenaVisualReady(params.arenaId, params.venueId, this.visualReadyTimeoutMs);
 
-      const nextCamMode: CameraMode = params.initialCameraMode ?? (effectiveRobotId > 0 ? 1 : 3);
       const sNow = useAppStore.getState();
       this.session.setCameraMode(nextCamMode); sNow.setCameraMode(nextCamMode);
       this.session.setRenderQuality(sNow.renderQuality);
       sNow.setMatchSnapshot(this.session.getLatestMatchSnapshot());
       sNow.setPerfStats(this.session.getPerformanceStats());
       sNow.setScreen('arena');
+      if (params.silentRestore) this.resolveArenaRestoreSession();
 
       offlineLogger.info('ARENA', `Entered arena=${params.arenaId} venue=${params.venueId} robot=${params.profileId}#${effectiveRobotId} cam=${nextCamMode}`);
       void this.assets.prefetchStage3Audio();
@@ -330,6 +408,7 @@ export class SimMasterRuntime {
         this.arenaEntryInFlight = false;
         if (!params.silentRestore || !this.restoreTracker) this.emitLoadProgress(null);
       }
+      if (params.silentRestore) this.resolveArenaRestoreSession();
     }
   }
 
@@ -362,6 +441,11 @@ export class SimMasterRuntime {
     if (this.bootAssetsReady) return; this.bootAssetsReady = true;
     for (const resolve of this.bootAssetsReadyResolvers.splice(0)) resolve();
   }
+  private resolveArenaRestoreSession(): void {
+    if (!this.pendingArenaRestoreSession && this.arenaSessionReadyResolvers.length === 0) return;
+    this.pendingArenaRestoreSession = false;
+    for (const resolve of this.arenaSessionReadyResolvers.splice(0)) resolve();
+  }
   private stopRestoreVisualProgress(clearOverlay = false): void {
     this.restoreTracker?.stop(); this.restoreTracker = null; if (clearOverlay) this.emitLoadProgress(null);
   }
@@ -391,10 +475,11 @@ export class SimMasterRuntime {
   private async runStartupAssetOrchestration(): Promise<void> {
     try {
       const persisted = loadPersistedSession();
-      if (persisted && fromPersistedScreen(persisted.screen) !== 'menu') {
-        const persistedKey = makeVisualKey(persisted.arenaId, persisted.venueId);
+      const freshPersisted = loadFreshPersistedSession();
+      if (freshPersisted && fromPersistedScreen(freshPersisted.screen) !== 'menu') {
+        const persistedKey = makeVisualKey(freshPersisted.arenaId, freshPersisted.venueId);
         if (this.activeVisualReadyKey !== persistedKey) {
-          this.startRestoreVisualProgress(persisted.arenaId, persisted.venueId);
+          this.startRestoreVisualProgress(freshPersisted.arenaId, freshPersisted.venueId);
         }
       }
       const manifest = await this.assets.loadManifest(true).catch(() => null);
@@ -454,11 +539,14 @@ export class SimMasterRuntime {
             robotId: t.selectedTeam === 'spectator' ? 0 : t.selectedRobotId, team: t.selectedTeam,
             controlSource: t.controlSource, silentRestore: true, initialCameraMode: t.cameraMode,
           });
+          this.resolveArenaRestoreSession();
         } else {
+          this.resolveArenaRestoreSession();
           st.setScreen(restoredScreen); this.emitArenaAssetsReady(t.arenaId, t.venueId);
         }
         offlineLogger.info('BOOT', `Zero-splash refresh restored screen=${restoredScreen} arena=${t.arenaId}`);
       } else {
+        this.resolveArenaRestoreSession();
         this.stopRestoreVisualProgress(false);
         if (useAppStore.getState().screen !== 'menu') {
           useAppStore.getState().setScreen('menu');
@@ -483,7 +571,7 @@ export class SimMasterRuntime {
     } catch (err) {
       offlineLogger.warn('ASSETS', `Startup preload fallback: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      this.resolveBootAssetsReady(); this.isBootstrapping = false;
+      this.resolveBootAssetsReady(); this.resolveArenaRestoreSession(); this.isBootstrapping = false;
       if (!this.restoreTracker) this.emitLoadProgress(null);
       this.enableSessionPersistence();
       void this.assets.prefetchStage3Audio();

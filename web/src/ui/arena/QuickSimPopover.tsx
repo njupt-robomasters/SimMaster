@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Activity, Cpu, RotateCcw, Settings, Sliders, Usb, X } from 'lucide-react';
-import type { ControlSource, KeyBindingsConfig } from '@/contracts';
+import { MatchStage, type ControlSource, type KeyBindingsConfig } from '@/contracts';
+import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { useI18n } from '@/i18n';
 import type { AutoAimMode, RobotParameters } from '@/sim/types';
 import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
@@ -58,9 +59,13 @@ export function QuickSimPopover({
   className = '',
 }: QuickSimPopoverProps) {
   const { t } = useI18n();
+  const screen = useAppStore((s) => s.screen);
   const robotCatalog = useAppStore((s) => s.robotCatalog);
   const storeProfileId = useAppStore((s) => s.selectedProfileId);
   const selectedProfileId = profileIdOverride ?? storeProfileId;
+  const selectedTeam = useAppStore((s) => s.selectedTeam);
+  const selectedRobotId = useAppStore((s) => s.selectedRobotId);
+  const matchSnapshot = useAppStore((s) => s.matchSnapshot);
   const controlSource = useAppStore((s) => s.controlSource);
   const capabilities = useAppStore((s) => s.capabilities);
   const mcuBoards = useAppStore((s) => s.mcuBoards);
@@ -87,6 +92,38 @@ export function QuickSimPopover({
   const hasFoldCap = Boolean(activeRobot?.hasFold);
   const sensorsUnlocked = capabilities.canBridgeWslSensors;
   const mcuUnlocked = capabilities.canRunRenodeMcu;
+  const isVehicleSwitchLocked = matchSnapshot?.stage === MatchStage.InProgress;
+
+  const handleProfileChange = (nextProfileId: string) => {
+    if (isVehicleSwitchLocked || nextProfileId === selectedProfileId) return;
+    setSelectedProfileId(nextProfileId);
+    const isLoggedIn = selectedTeam !== 'spectator' && selectedRobotId > 0;
+    if (screen !== 'arena' || !isLoggedIn) return;
+
+    const session = simMasterRuntime?.session;
+    const referee = session?.getRefereeEngine?.();
+    const stage = referee?.currentStage ?? matchSnapshot?.stage ?? MatchStage.NotStarted;
+    if (stage === MatchStage.InProgress) return;
+
+    if (stage === MatchStage.NotStarted && commands.switchPlayerRobot) {
+      void commands.switchPlayerRobot({
+        team: selectedTeam,
+        robotId: selectedRobotId,
+        profileId: nextProfileId,
+        controlSource,
+      });
+      return;
+    }
+
+    if (referee) {
+      referee.setRobotProfile(selectedRobotId, nextProfileId);
+      const sessionExt = session as unknown as { localProfileId?: string };
+      sessionExt.localProfileId = nextProfileId;
+      session?.setRemotePlayerOnline?.(selectedRobotId, true, nextProfileId);
+      const latest = session?.getLatestMatchSnapshot?.();
+      if (latest) useAppStore.getState().setMatchSnapshot(latest);
+    }
+  };
 
   const handleWakeup = () => invokeLocalClientWakeup(commands, pushToast);
   const handleDownload = () => notifyDesktopClientDownload(pushToast);
@@ -190,7 +227,12 @@ export function QuickSimPopover({
         {/* SECTION 1: Active Robot */}
         <section className="space-y-1">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-[#DCE8F5]">当前战车</span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-[#DCE8F5]">当前战车</span>
+              {isVehicleSwitchLocked && (
+                <span className="text-[10px] text-[#F4A261]">比赛中锁定</span>
+              )}
+            </div>
             {onOpenPlayerSettings && (
               <button
                 type="button"
@@ -202,9 +244,11 @@ export function QuickSimPopover({
             )}
           </div>
           <select
+            aria-label="当前战车"
             value={selectedProfileId}
-            onChange={(e) => setSelectedProfileId(e.target.value)}
-            className="w-full h-[28px] px-2 rounded-[3px] bg-[#0E1624] border border-[#304663] text-[11.5px] text-[#F1F6FC] focus:outline-none focus:border-[#00D4FF]"
+            disabled={isVehicleSwitchLocked}
+            onChange={(e) => handleProfileChange(e.target.value)}
+            className="w-full h-[28px] px-2 rounded-[3px] bg-[#0E1624] border border-[#304663] text-[11.5px] text-[#F1F6FC] focus:outline-none focus:border-[#00D4FF] disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {robotCatalog.map((r) => (
               <option key={r.profileId} value={r.profileId}>

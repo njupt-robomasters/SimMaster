@@ -38,6 +38,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
     private readonly ControlLeaseManager _lease = new();
     private readonly Stopwatch _uptime = Stopwatch.StartNew();
     private readonly object _stateGate = new();
+    private readonly object _disconnectTimerGate = new();
 
     private readonly string? _renodeDir;
     private readonly string? _webDistDir;
@@ -49,6 +50,9 @@ public sealed class EngineSessionHost : IAsyncDisposable
 
     private IClientMessenger? _messenger;
     private LanWebServerHost? _lanWebServer;
+    private CancellationTokenSource? _disconnectStopCts;
+    private volatile bool _disposed;
+    private int _disposeStarted;
 
     private ArenaMapId _arenaMapId = ArenaMapId.Arena7v7;
     private string _venueId = "default_studio";
@@ -65,6 +69,8 @@ public sealed class EngineSessionHost : IAsyncDisposable
 
     internal IClientMessenger? Messenger => _messenger;
     internal string ActiveProfileId { get { lock (_stateGate) return _activeProfileId; } }
+    internal LanBeaconPacket? HostedBeacon => _hostedBeacon;
+    internal TimeSpan LastClientDisconnectGracePeriod { get; set; } = TimeSpan.FromSeconds(3);
 
     public ControlLeaseManager LeaseManager => _lease;
     public IndustrialCameraBridge CameraBridge => _sensors.CameraBridge;
@@ -76,6 +82,12 @@ public sealed class EngineSessionHost : IAsyncDisposable
     public Vt13State LastVt13 => _mcu.LastVt13;
     public MujocoArenaPhysicsWorld? ActiveHilWorld => _mcu.ActiveHilWorld;
     public McuSimulation? ActiveMcuSimulation => _mcu.ActiveMcuSimulation;
+    public IReadOnlyList<CdcChannel> ActiveMcuCdcChannels => _mcu.ActiveCdcChannels;
+    public event Action<IReadOnlyList<CdcChannel>>? McuCdcChannelsChanged
+    {
+        add => _mcu.CdcChannelsChanged += value;
+        remove => _mcu.CdcChannelsChanged -= value;
+    }
     public bool IsMcuHilRunning => _mcu.IsRunning;
     public double LocalRobotTimeScale => _mcu.LocalRobotTimeScale;
     public LanWebServerHost LanWebServer => _lanWebServer ?? throw new InvalidOperationException("LanWebServer not initialized.");
@@ -164,19 +176,23 @@ public sealed class EngineSessionHost : IAsyncDisposable
             IsSecureContext: true);
     }
 
-    public EngineWelcomePayload BuildWelcomePayload(string clientId, string clientKind) => new(
-        ProtocolVersion: EngineProtocolConstants.ProtocolVersion,
-        EngineVersion: EngineProtocolConstants.EngineVersion,
-        EnginePid: Environment.ProcessId,
-        OsPlatform: OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux",
-        Capabilities: BuildCapabilities(clientKind),
-        Lease: _lease.GetStateForClient(clientId),
-        Gpus: GpuEnumerator.Enumerate(_simRender.AdapterDetails, _simRender.ActiveAdapterIndex),
-        LanWebServer: GetLanWebServerStatus(),
-        SimRender: _simRender.GetStatus(),
-        Sensors: GetSensorsStatus(),
-        McuBoards: GetMcuBoardsSnapshot(),
-        SystemUserName: ResolveSystemUserName());
+    public EngineWelcomePayload BuildWelcomePayload(string clientId, string clientKind)
+    {
+        CancelDisconnectGraceTimer();
+        return new EngineWelcomePayload(
+            ProtocolVersion: EngineProtocolConstants.ProtocolVersion,
+            EngineVersion: EngineProtocolConstants.EngineVersion,
+            EnginePid: Environment.ProcessId,
+            OsPlatform: OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux",
+            Capabilities: BuildCapabilities(clientKind),
+            Lease: _lease.GetStateForClient(clientId),
+            Gpus: GpuEnumerator.Enumerate(_simRender.AdapterDetails, _simRender.ActiveAdapterIndex),
+            LanWebServer: GetLanWebServerStatus(),
+            SimRender: _simRender.GetStatus(),
+            Sensors: GetSensorsStatus(),
+            McuBoards: GetMcuBoardsSnapshot(),
+            SystemUserName: ResolveSystemUserName());
+    }
 
     public EngineStatePushPayload BuildFullStateSnapshot() => new(
         Match: BuildMatchSnapshot(),
@@ -211,6 +227,66 @@ public sealed class EngineSessionHost : IAsyncDisposable
                 "control.leaseChanged",
                 targetId => _lease.GetStateForClient(targetId),
                 ct).ConfigureAwait(false);
+        }
+
+        if (change.ConnectedClientsCount == 0 && _mcu.IsRunning && !_disposed)
+        {
+            ScheduleLastClientDisconnectStop();
+        }
+    }
+
+    private void ScheduleLastClientDisconnectStop()
+    {
+        CancellationTokenSource cts;
+        lock (_disconnectTimerGate)
+        {
+            if (_disposed) return;
+            try { _disconnectStopCts?.Cancel(); } catch (ObjectDisposedException) { }
+            cts = new CancellationTokenSource();
+            _disconnectStopCts = cts;
+        }
+
+        var grace = LastClientDisconnectGracePeriod;
+        LogInfo("MCU", $"Last WebSocket client disconnected while MCU HIL is active; scheduling auto-stop in {grace.TotalSeconds:F1}s.");
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(grace, cts.Token).ConfigureAwait(false);
+                if (cts.IsCancellationRequested || _disposed) return;
+                if (_lease.ConnectedClientsCount > 0) return;
+                if (_mcu.IsRunning)
+                    await _mcu.StopHilAsync("last-client-disconnected", CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                LogWarn("MCU", $"MCU HIL auto-stop after last-client disconnect failed: {ex.Message}");
+            }
+            finally
+            {
+                lock (_disconnectTimerGate)
+                {
+                    if (ReferenceEquals(_disconnectStopCts, cts))
+                        _disconnectStopCts = null;
+                }
+                cts.Dispose();
+            }
+        });
+    }
+
+    private void CancelDisconnectGraceTimer()
+    {
+        CancellationTokenSource? cts;
+        lock (_disconnectTimerGate)
+        {
+            cts = _disconnectStopCts;
+            _disconnectStopCts = null;
+        }
+        if (cts is not null)
+        {
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            LogInfo("MCU", "Client reconnected within grace window; canceled scheduled MCU HIL auto-stop.");
         }
     }
 
@@ -281,7 +357,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
             profileId = _activeProfileId;
         }
 
-        _mcu.InitializeBoardsFromCatalog(profileId);
+        await _mcu.ResetForArenaChangeAsync(profileId, "arena-changed", ct).ConfigureAwait(false);
         LogInfo("ARENA", $"Started arena={ArenaMapMetadata.GetArenaIdString(_arenaMapId)}, venue={_venueId}, profile={profileId}, robotId={_activeRobotId}");
 
         var snapshot = BuildFullStateSnapshot();
@@ -357,11 +433,15 @@ public sealed class EngineSessionHost : IAsyncDisposable
     {
         if (req is null) return;
         var mapId = ArenaMapMetadata.TryParseArenaId(req.ArenaId, out var parsedMap) ? parsedMap : _arenaMapId;
+        var lanWebStatus = _lanWebServer?.GetStatus();
+        var effectivePort = req.Port > 0
+            ? req.Port
+            : (lanWebStatus is { Enabled: true, Port: > 0 } ? lanWebStatus.Port : EngineProtocolConstants.DefaultPort);
         var packet = new LanBeaconPacket(
             Magic: "SIMMASTER",
             RoomId: string.IsNullOrWhiteSpace(req.RoomId) ? Guid.NewGuid().ToString("N")[..8] : req.RoomId.Trim(),
             RoomName: string.IsNullOrWhiteSpace(req.RoomName) ? "SimMaster LAN Room" : req.RoomName.Trim(),
-            Port: req.Port > 0 ? req.Port : EngineProtocolConstants.DefaultPort,
+            Port: effectivePort,
             MapId: mapId,
             Format: ArenaMapMetadata.GetLockedFormat(mapId),
             MemberCount: Math.Max(1, req.MemberCount),
@@ -448,13 +528,47 @@ public sealed class EngineSessionHost : IAsyncDisposable
         _engineLogs.AppendFormatted("ERROR", category, ex is null ? message : $"{message} | {ex.GetType().Name}: {ex.Message}");
     }
 
+    private async Task DisposeSubsystemSafeAsync(Func<ValueTask> disposeAction, string subsystemName)
+    {
+        try
+        {
+            await disposeAction().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            LogWarn("SHUTDOWN", $"Error disposing {subsystemName}: {ex.Message}");
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
-        if (_lanWebServer is not null) await _lanWebServer.DisposeAsync().ConfigureAwait(false);
-        await _simRender.DisposeAsync().ConfigureAwait(false);
-        await _sensors.DisposeAsync().ConfigureAwait(false);
-        _lanDiscovery.Dispose();
-        await _mcu.DisposeAsync().ConfigureAwait(false);
+        if (Interlocked.Exchange(ref _disposeStarted, 1) != 0)
+            return;
+
+        _disposed = true;
+        CancelDisconnectGraceTimer();
+
+        var shutdownTasks = new List<Task>(4)
+        {
+            DisposeSubsystemSafeAsync(() => _mcu.DisposeAsync(), "MCU"),
+            DisposeSubsystemSafeAsync(() => _sensors.DisposeAsync(), "Sensors"),
+            DisposeSubsystemSafeAsync(() => _simRender.DisposeAsync(), "SimRender")
+        };
+        if (_lanWebServer is not null)
+            shutdownTasks.Add(DisposeSubsystemSafeAsync(() => _lanWebServer.DisposeAsync(), "LanWebServer"));
+
+        try { _lanDiscovery.Dispose(); }
+        catch (Exception ex) { LogWarn("SHUTDOWN", $"Error disposing LanDiscovery: {ex.Message}"); }
+
+        try
+        {
+            await Task.WhenAll(shutdownTasks).WaitAsync(TimeSpan.FromMilliseconds(3200)).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            LogWarn("SHUTDOWN", "EngineSessionHost shutdown exceeded 3.2s budget; proceeding with final cleanup.");
+        }
+
         _logger.Dispose();
     }
 }

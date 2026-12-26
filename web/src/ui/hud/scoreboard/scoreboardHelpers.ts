@@ -1,4 +1,4 @@
-import type { ArenaId, MatchSnapshot } from '@/contracts';
+import type { ArenaId, MatchSnapshot, MatchTerritorySnapshot } from '@/contracts';
 
 export interface AnchorPos {
   left: number;
@@ -13,6 +13,118 @@ export interface ArenaPrimaryMetric {
   text: string;
 }
 
+export type OutpostRingMode =
+  | 'full'
+  | 'capturing'
+  | 'contested'
+  | 'temporary'
+  | 'consolidating';
+
+export interface OutpostRingState {
+  mode: OutpostRingMode;
+  progress: number;
+  activeTeam: 'red' | 'blue';
+  trackTeam: 'red' | 'blue';
+  activeColor: string;
+  trackColor: string;
+  glyph: 'A' | '临';
+  contested: boolean;
+  ariaStatus: string;
+}
+
+const OUTPOST_CAPTURE_SECONDS = 5;
+
+function teamRingColor(team: 'red' | 'blue', vivid = false): string {
+  if (team === 'red') return vivid ? '#FF4053' : '#E63946';
+  return vivid ? '#38B6FF' : '#18A6E8';
+}
+
+function teamLabelZh(team: 'red' | 'blue'): string {
+  return team === 'red' ? '红方' : '蓝方';
+}
+
+/**
+ * Resolves the 2027 Outpost 5-second capture / full-control progress ring state
+ * from authoritative `MatchTerritorySnapshot` telemetry.
+ */
+export function resolveOutpostRingState(
+  team: 'red' | 'blue',
+  territory?: MatchTerritorySnapshot,
+): OutpostRingState {
+  const fullOwner: 'red' | 'blue' = territory?.fullOwner ?? team;
+  const temporaryOwner: 'red' | 'blue' | null =
+    territory && territory.temporaryOwner !== 'none' ? territory.temporaryOwner : null;
+  const contested = Boolean(territory?.redActive && territory?.blueActive);
+  const captureSec = Math.max(
+    0,
+    Math.min(OUTPOST_CAPTURE_SECONDS, territory?.captureProgressSeconds ?? 0),
+  );
+  const fullControlSec = Math.max(
+    0,
+    Math.min(OUTPOST_CAPTURE_SECONDS, territory?.fullControlProgressSeconds ?? 0),
+  );
+
+  if (temporaryOwner !== null) {
+    if (fullControlSec > 0) {
+      const consolidatingTeam: 'red' | 'blue' = temporaryOwner === 'red' ? 'blue' : 'red';
+      const progress = fullControlSec / OUTPOST_CAPTURE_SECONDS;
+      return {
+        mode: 'consolidating',
+        progress,
+        activeTeam: consolidatingTeam,
+        trackTeam: temporaryOwner,
+        activeColor: teamRingColor(consolidatingTeam, true),
+        trackColor: teamRingColor(temporaryOwner, false),
+        glyph: '临',
+        contested,
+        ariaStatus: `${teamLabelZh(consolidatingTeam)}巩固完全控制 ${Math.round(progress * 100)}%`,
+      };
+    }
+
+    return {
+      mode: 'temporary',
+      progress: 1,
+      activeTeam: temporaryOwner,
+      trackTeam: fullOwner,
+      activeColor: teamRingColor(temporaryOwner, true),
+      trackColor: teamRingColor(fullOwner, false),
+      glyph: '临',
+      contested,
+      ariaStatus: `${teamLabelZh(temporaryOwner)}临时控制`,
+    };
+  }
+
+  if (captureSec > 0) {
+    const capturingTeam: 'red' | 'blue' = fullOwner === 'red' ? 'blue' : 'red';
+    const progress = captureSec / OUTPOST_CAPTURE_SECONDS;
+    return {
+      mode: contested ? 'contested' : 'capturing',
+      progress,
+      activeTeam: capturingTeam,
+      trackTeam: fullOwner,
+      activeColor: teamRingColor(capturingTeam, true),
+      trackColor: teamRingColor(fullOwner, false),
+      glyph: 'A',
+      contested,
+      ariaStatus: contested
+        ? `争夺中 ${Math.round(progress * 100)}%`
+        : `${teamLabelZh(capturingTeam)}占领中 ${Math.round(progress * 100)}%`,
+    };
+  }
+
+  return {
+    mode: 'full',
+    progress: 1,
+    activeTeam: fullOwner,
+    trackTeam: fullOwner,
+    activeColor: teamRingColor(fullOwner, false),
+    trackColor: teamRingColor(fullOwner, false),
+    glyph: 'A',
+    contested: false,
+    ariaStatus: `${teamLabelZh(fullOwner)}完全控制`,
+  };
+}
+
 export function getStandbyStandardClockText(arenaId: ArenaId): string {
   switch (arenaId) {
     case 'rmuc2027_7v7':
@@ -20,7 +132,7 @@ export function getStandbyStandardClockText(arenaId: ArenaId): string {
     case 'rmul2027_3v3':
       return '05:00';
     case 'rmul2027_1v1':
-      return '03:00';
+      return '02:00';
     case 'lab_flat':
       return 'FREE';
   }

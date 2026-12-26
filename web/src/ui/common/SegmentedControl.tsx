@@ -1,5 +1,4 @@
 import React from 'react';
-import { buildChamferClipPath } from './ChamferPanel';
 
 export interface SegmentedOption<T extends string | number> {
   value: T;
@@ -20,14 +19,13 @@ export interface SegmentedControlProps<T extends string | number> {
 }
 
 const SIZE_CLASSES = {
-  xs: 'px-2.5 py-1 text-[11px] min-h-[26px]',
-  sm: 'px-3 py-1 text-[12px] min-h-[30px]',
-  md: 'px-4 py-1.5 text-[13px] min-h-[34px]',
+  xs: 'px-2.5 py-0.5 text-[11.5px] min-h-[24px]',
+  sm: 'px-3 py-1 text-[12px] min-h-[28px]',
+  md: 'px-4 py-1.5 text-[13px] min-h-[32px]',
 };
 
 /**
- * 1:1 Web port of native `SimMaster.DesignSystem.Controls.SegmentedSelector`:
- * Chamfered dark trough with crisp vertical dividers and glowing cyan bottom bar on active option.
+ * Clean full-corner rectangular segmented selector with enclosed active pill.
  */
 export function SegmentedControl<T extends string | number>({
   value,
@@ -38,29 +36,26 @@ export function SegmentedControl<T extends string | number>({
   accentColor = '#00B4D8',
   className = '',
 }: SegmentedControlProps<T>) {
-  const troughClip = buildChamferClipPath(7, false, true, false, true);
+  const activeIdx = options.findIndex((o) => o.value === value);
 
   return (
     <div
       role="tablist"
-      className={`inline-flex items-stretch p-[2px] bg-[#080D16]/85 ${fullWidth ? 'w-full' : ''} ${className}`}
-      style={{
-        clipPath: troughClip,
-        boxShadow: 'inset 0 0 0 1px #2B3E57',
-      }}
+      data-segmented-control
+      className={`inline-flex items-center p-[2px] rounded-[4px] border border-[#2B3F59] bg-[#080E18]/90 ${fullWidth ? 'w-full' : ''} ${className}`}
     >
       {options.map((opt, idx) => {
         const active = opt.value === value;
-        const isFirst = idx === 0;
-        const isLast = idx === options.length - 1;
-        const segClip = buildChamferClipPath(5.5, false, isLast, false, isFirst);
+        const showDivider = idx > 0 && idx !== activeIdx && idx - 1 !== activeIdx;
 
         return (
           <React.Fragment key={String(opt.value)}>
             {idx > 0 && (
               <span
                 aria-hidden="true"
-                className="w-[1px] self-stretch my-1.5 bg-[#223247] shrink-0"
+                className={`w-[1px] h-[14px] shrink-0 transition-opacity ${
+                  showDivider ? 'bg-[#22344B] opacity-100' : 'opacity-0'
+                }`}
               />
             )}
             <button
@@ -72,18 +67,21 @@ export function SegmentedControl<T extends string | number>({
               onClick={() => {
                 if (!opt.disabled) onChange(opt.value);
               }}
-              className={`relative inline-flex items-center justify-center gap-1.5 font-semibold transition-all cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`relative inline-flex items-center justify-center gap-1.5 rounded-[3px] border font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
                 fullWidth ? 'flex-1' : ''
               } ${SIZE_CLASSES[size]} ${
                 active
-                  ? 'text-white'
-                  : 'text-[#8AA0BA] hover:text-[#DCE8F5] hover:bg-[#283952]/55'
+                  ? 'text-white shadow-[inset_0_1px_0_rgba(124,230,252,0.18)]'
+                  : 'border-transparent text-[#8FA6C2] hover:text-[#E2EEF9] hover:bg-[#172438]/75'
               }`}
-              style={{
-                clipPath: segClip,
-                backgroundColor: active ? `${accentColor}3B` : undefined,
-                boxShadow: active ? `inset 0 0 0 1.1px ${accentColor}` : undefined,
-              }}
+              style={
+                active
+                  ? {
+                      backgroundColor: `${accentColor}2E`,
+                      borderColor: accentColor,
+                    }
+                  : undefined
+              }
             >
               <span>{opt.label}</span>
               {opt.badge && (
@@ -96,13 +94,6 @@ export function SegmentedControl<T extends string | number>({
                 >
                   {opt.badge}
                 </span>
-              )}
-              {active && (
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute left-2 right-2 bottom-0 h-[2.5px]"
-                  style={{ backgroundColor: accentColor }}
-                />
               )}
             </button>
           </React.Fragment>

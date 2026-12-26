@@ -1,6 +1,7 @@
-import type {
-  ArenaId, CameraMode, ControlSource, HostMigrationSnapshot, IRenderBackend, MatchRobotSnapshot,
-  RenderBackendId, RenderCameraPose, RenderFrameState, RenderQualityConfig, RoomDirectoryEntry, RoomMemberView, TeamSide, VenueId,
+import {
+  MatchStage,
+  type ArenaId, type CameraMode, type ControlSource, type HostMigrationSnapshot, type IRenderBackend, type MatchRobotSnapshot,
+  type RenderBackendId, type RenderCameraPose, type RenderFrameState, type RenderQualityConfig, type RoomDirectoryEntry, type RoomMemberView, type TeamSide, type VenueId,
 } from '@/contracts';
 import { audioManager } from '@/audio';
 import type { InputAdapter, RobotInputCapabilities } from '@/input';
@@ -457,21 +458,91 @@ export class ArenaViewportController {
     return () => { this.runtime.session.onArmorHit = undefined; };
   }
 
+  applyRobotPerformance(
+    robotId: number,
+    chassisPriority: ChassisPriority,
+    weaponPriority: WeaponPriority,
+  ): boolean {
+    if (robotId <= 0) return false;
+    const ok = this.runtime.session.getRefereeEngine().setPerformance(robotId, chassisPriority, weaponPriority);
+    useAppStore.getState().setMatchSnapshot(this.runtime.session.getLatestMatchSnapshot());
+    return ok;
+  }
+
   async applyPlayerVehicleConfig(cfg: ViewportPlayerVehicleApplyConfig, inputAdapter: InputAdapter | null): Promise<void> {
     inputAdapter?.setOfficialMouseSensitivity(cfg.sensitivity);
-    this.runtime.session.setRobotParameters({ projectileMuzzleSpeedMps: cfg.muzzleSpeedMps, autoAimMode: cfg.autoAimMode });
-    if (cfg.autoAimMode === 'off') {
-      this.runtime.session.setAutoAimToggle(false);
+    const st = useAppStore.getState();
+    const session = this.runtime.session;
+    const referee = session.getRefereeEngine();
+    const isSpec = cfg.team === 'spectator' || cfg.robotId <= 0;
+    const prevRobotId = st.selectedTeam !== 'spectator' && st.selectedRobotId > 0 ? st.selectedRobotId : 0;
+    const sessionExt = session as unknown as {
+      localRobotId?: number;
+      localProfileId?: string;
+      setLocalPlayerSeat?: (robotId: number, profileId?: string, cameraMode?: CameraMode) => Promise<void> | void;
+    };
+    const isSameArena = referee.arenaId === st.arenaId;
+    const isMatchActive = referee.currentStage !== MatchStage.NotStarted;
+    const needsFullPhysicsReload =
+      !isSpec &&
+      !isMatchActive &&
+      (!isSameArena ||
+        (sessionExt.localProfileId !== undefined && sessionExt.localProfileId !== cfg.profileId));
+
+    if (isSpec) {
+      if (typeof sessionExt.setLocalPlayerSeat === 'function') {
+        await Promise.resolve(sessionExt.setLocalPlayerSeat(0, cfg.profileId, 3));
+      } else {
+        if (prevRobotId > 0) {
+          session.setRemotePlayerOnline(prevRobotId, false);
+        }
+        sessionExt.localRobotId = 0;
+        session.setSpectatorMode(true);
+        session.setCameraMode(3);
+      }
+      st.setSelectedTeam('spectator');
+      st.setSelectedRobotId(0);
+      st.setCameraMode(3);
+      st.setMatchSnapshot(session.getLatestMatchSnapshot());
+      return;
     }
-    await Promise.resolve(
-      useAppStore.getState().commands.switchPlayerRobot?.({
-        team: cfg.team, robotId: cfg.robotId, profileId: cfg.profileId, controlSource: cfg.controlSource,
-      }),
-    );
-    if (cfg.team !== 'spectator' && cfg.robotId > 0) {
-      this.runtime.session.getRefereeEngine().setPerformance(cfg.robotId, cfg.chassisPriority, cfg.weaponPriority);
-      useAppStore.getState().setMatchSnapshot(this.runtime.session.getLatestMatchSnapshot());
+
+    if (needsFullPhysicsReload && st.commands.switchPlayerRobot) {
+      await Promise.resolve(
+        st.commands.switchPlayerRobot({
+          team: cfg.team,
+          robotId: cfg.robotId,
+          profileId: cfg.profileId,
+          controlSource: cfg.controlSource,
+        }),
+      );
+    } else if (typeof sessionExt.setLocalPlayerSeat === 'function') {
+      await Promise.resolve(sessionExt.setLocalPlayerSeat(cfg.robotId, cfg.profileId, 1));
+      st.setSelectedTeam(cfg.team);
+      st.setSelectedRobotId(cfg.robotId);
+      st.setSelectedProfileId(cfg.profileId);
+      st.setControlSource(cfg.controlSource);
+      st.setCameraMode(1);
+    } else {
+      if (prevRobotId > 0 && prevRobotId !== cfg.robotId) {
+        session.setRemotePlayerOnline(prevRobotId, false);
+      }
+      sessionExt.localRobotId = cfg.robotId;
+      sessionExt.localProfileId = cfg.profileId;
+      session.setRemotePlayerOnline(cfg.robotId, true, cfg.profileId);
+      session.setSpectatorMode(false);
+      session.setObservedRobotId(cfg.robotId);
+      session.setCameraMode(1);
+      this.ensureRobotModelIfInArena(true, cfg.profileId);
+      st.setSelectedTeam(cfg.team);
+      st.setSelectedRobotId(cfg.robotId);
+      st.setSelectedProfileId(cfg.profileId);
+      st.setControlSource(cfg.controlSource);
+      st.setCameraMode(1);
     }
+
+    this.runtime.session.getRefereeEngine().setPerformance(cfg.robotId, cfg.chassisPriority, cfg.weaponPriority);
+    useAppStore.getState().setMatchSnapshot(this.runtime.session.getLatestMatchSnapshot());
   }
 
   /** Executes one simulation + render stepping tick (public for headless unit testing). */
@@ -674,6 +745,22 @@ export class ArenaViewportController {
             });
           },
         });
+        if (stale()) return;
+      }
+
+      // If F5 refreshed directly into `'arena'`, wait for `WebLocalSession.startArena()`
+      // (which runs in parallel with 3D GLB decode & shader prewarm) so Frame 1 renders
+      // with the real spawned robot & saved camera pose — zero post-fade camera/robot jump.
+      if (
+        useAppStore.getState().screen === 'arena' &&
+        this.runtime.isArenaRestoreSessionPending?.()
+      ) {
+        this.runtime.reportRestoreProgress({
+          percent: 96,
+          phaseLabel: `同步仿真物理与战车出生点 · ${arenaLabel}`,
+          currentFile: `arenas/${initArena}/physics/arena.xml`,
+        });
+        await this.runtime.waitForArenaSessionReady?.();
         if (stale()) return;
       }
 

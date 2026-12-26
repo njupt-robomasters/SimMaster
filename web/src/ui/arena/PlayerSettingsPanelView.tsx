@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { MatchStage, type ControlSource, type SensorsBridgeStatus, type TeamSide } from '@/contracts';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
+import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import type { AutoAimMode, ChassisPriority, WeaponPriority } from '@/sim/types';
 import { useAppStore } from '@/store';
 import { useHudScale } from './arenaTheme';
@@ -33,10 +34,27 @@ export interface PlayerSettingsPanelViewProps {
   isOpen: boolean;
   onClose: () => void;
   onApply?: (config: PlayerVehicleConfig) => void;
+  onSensitivityChange?: (sensitivity: number) => void;
+  onPerformanceChange?: (
+    robotId: number,
+    chassisPriority: ChassisPriority,
+    weaponPriority: WeaponPriority,
+  ) => void;
   sensorsStatusOverride?: SensorsBridgeStatus;
   uiPrefs?: OfficialHudUiPrefs;
   onUiPrefsChange?: (patch: Partial<OfficialHudUiPrefs>) => void;
   onClearCustomUi?: () => void;
+}
+
+function isTextEntryTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  if (target.tagName === 'TEXTAREA') return true;
+  if (target.tagName === 'INPUT') {
+    const inputType = (target as HTMLInputElement).type?.toLowerCase() ?? 'text';
+    return !['range', 'checkbox', 'radio', 'button'].includes(inputType);
+  }
+  return false;
 }
 
 const SEAT_ROLES: Record<number, string> = {
@@ -189,6 +207,8 @@ export function PlayerSettingsPanelView({
   isOpen,
   onClose,
   onApply,
+  onSensitivityChange,
+  onPerformanceChange,
   sensorsStatusOverride,
   uiPrefs: controlledUiPrefs,
   onUiPrefsChange,
@@ -248,10 +268,14 @@ export function PlayerSettingsPanelView({
   useEffect(() => {
     if (!isOpen) return;
     const defaultSeat = redSeats.includes(3) ? 3 : (redSeats[0] ?? 3);
-    setSelectedSlotId(loggedIn ? selectedRobotId : defaultSeat);
+    const activeSeat = loggedIn ? selectedRobotId : defaultSeat;
+    setSelectedSlotId(activeSeat);
     setSensitivity(lastAppliedPrefs.sensitivity);
-    setChassisPriority(lastAppliedPrefs.chassisPriority);
-    setWeaponPriority(lastAppliedPrefs.weaponPriority);
+    const liveInternal = loggedIn
+      ? simMasterRuntime?.session?.getRefereeEngine?.()?.getRobotInternal?.(selectedRobotId)
+      : undefined;
+    setChassisPriority(liveInternal?.chassisPriority ?? lastAppliedPrefs.chassisPriority);
+    setWeaponPriority(liveInternal?.weaponPriority ?? lastAppliedPrefs.weaponPriority);
     setVideoDecodeMode(lastAppliedPrefs.videoDecodeMode);
     setVideoChannel(lastAppliedPrefs.videoChannel);
     setVsync(lastAppliedPrefs.vsync);
@@ -262,7 +286,7 @@ export function PlayerSettingsPanelView({
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (useAppStore.getState().openOverlays.identityModal) return;
-      if (e.target instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+      if (isTextEntryTarget(e.target)) return;
       if (e.key === 'Escape' || e.code === 'Escape' || e.code === 'KeyP') {
         e.preventDefault();
         onClose();
@@ -352,6 +376,25 @@ export function PlayerSettingsPanelView({
     onClose();
   };
 
+  const applyLivePerformance = (
+    robotId: number,
+    nextChassis: ChassisPriority,
+    nextWeapon: WeaponPriority,
+  ) => {
+    if (robotId <= 0) return;
+    if (onPerformanceChange) {
+      onPerformanceChange(robotId, nextChassis, nextWeapon);
+      return;
+    }
+    const session = simMasterRuntime?.session;
+    const ref = session?.getRefereeEngine?.();
+    if (ref?.setPerformance) {
+      ref.setPerformance(robotId, nextChassis, nextWeapon);
+      const latest = session?.getLatestMatchSnapshot?.();
+      if (latest) useAppStore.getState().setMatchSnapshot(latest);
+    }
+  };
+
   const handleResetPanel = () => {
     setSensitivity(36);
     setChassisPriority('health');
@@ -374,12 +417,9 @@ export function PlayerSettingsPanelView({
     updateUiPrefs({ ...DEFAULT_UI_PREFS });
     onClearCustomUi?.();
     setConflictMsg(null);
-    if (loggedIn) {
-      emitApplyConfig(selectedTeam, selectedRobotId, {
-        chassisPriority: 'health',
-        weaponPriority: 'cooling',
-        sensitivity: 36,
-      });
+    onSensitivityChange?.(36);
+    if (loggedIn && !perfLocked) {
+      applyLivePerformance(selectedRobotId, 'health', 'cooling');
     }
     pushToast('info', '已一键重置所有设置项');
   };
@@ -387,20 +427,24 @@ export function PlayerSettingsPanelView({
   const handleChassisChange = (next: ChassisPriority) => {
     setChassisPriority(next);
     lastAppliedPrefs.chassisPriority = next;
-    if (loggedIn) emitApplyConfig(selectedTeam, selectedRobotId, { chassisPriority: next });
+    if (loggedIn && !perfLocked) {
+      applyLivePerformance(selectedRobotId, next, weaponPriority);
+    }
   };
 
   const handleWeaponChange = (next: WeaponPriority) => {
     setWeaponPriority(next);
     lastAppliedPrefs.weaponPriority = next;
-    if (loggedIn) emitApplyConfig(selectedTeam, selectedRobotId, { weaponPriority: next });
+    if (loggedIn && !perfLocked) {
+      applyLivePerformance(selectedRobotId, chassisPriority, next);
+    }
   };
 
   const handleSensitivityChange = (next: number) => {
     const clamped = Math.max(1, Math.min(100, Math.round(next)));
     setSensitivity(clamped);
     lastAppliedPrefs.sensitivity = clamped;
-    if (loggedIn) emitApplyConfig(selectedTeam, selectedRobotId, { sensitivity: clamped });
+    onSensitivityChange?.(clamped);
   };
 
   const sfxPct = Math.round(audioConfig.sfxVolume * 100);

@@ -32,12 +32,157 @@ export interface ReticleTelemetryDisplay {
   reserveText: string | null;
 }
 
-const RETICLE_LABEL_FONT =
-  '500 13.5px "Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif';
-const RETICLE_NUMERIC_FONT =
-  '700 22px "DIN Alternate", "Bahnschrift", "Segoe UI", "Helvetica Neue", Arial, sans-serif';
-const RETICLE_RESERVE_FONT =
-  '700 18px "DIN Alternate", "Bahnschrift", "Segoe UI", "Helvetica Neue", Arial, sans-serif';
+export const RETICLE_OUTER_ARC_RY = 399;
+export const RETICLE_OUTER_ARC_RX = (RETICLE_OUTER_ARC_RY * 976) / 992;
+export const RETICLE_BOX_RIGHT_OFFSET_X = 483;
+export const RETICLE_BOX_ARC_GAP_PX = 1.5;
+export const RETICLE_BOX_CORNER_RADIUS_PX = 4;
+export const RETICLE_BOX_HEIGHT_4_ROW = 128;
+export const RETICLE_BOX_HEIGHT_5_ROW = 146;
+export const RETICLE_BOX_FILL_STYLE = 'rgba(0, 0, 0, 0.08)';
+export const RETICLE_BOX_STROKE_STYLE = 'rgba(165, 175, 185, 0.22)';
+export const RETICLE_TEXT_SHADOW_COLOR = 'rgba(0, 0, 0, 0.45)';
+export const RETICLE_TEXT_SHADOW_BLUR = 1.5;
+export const RETICLE_LABEL_COLOR = '#EEF3FA';
+export const RETICLE_VALUE_COLOR = '#FFFFFF';
+export const RETICLE_ALERT_COLOR = '#FF5252';
+export const RETICLE_RESERVE_COLOR = '#00EE8B';
+
+export const RETICLE_LABEL_FONT =
+  '400 12.5px "Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif';
+export const RETICLE_NUMERIC_FONT =
+  '600 22px "DIN Alternate", "Bahnschrift", "Segoe UI", "Helvetica Neue", Arial, sans-serif';
+export const RETICLE_RESERVE_FONT =
+  '600 18px "DIN Alternate", "Bahnschrift", "Segoe UI", "Helvetica Neue", Arial, sans-serif';
+
+export interface ReticleBoxLayout {
+  hasReserve: boolean;
+  boxH: number;
+  topY: number;
+  bottomY: number;
+  rightX: number;
+  leftTopX: number;
+  leftCenterX: number;
+  leftBottomX: number;
+  textCenterX: number;
+  cornerRadius: number;
+  rows: {
+    speedLabelY: number;
+    speedValueY: number;
+    ammoLabelY: number;
+    ammoValueY: number;
+    reserveValueY: number | null;
+  };
+}
+
+/**
+ * Computes the concave left X coordinate of the right-flank telemetry box at a given Y,
+ * hugging strictly outside the outer reticle ellipse (`rx ≈ 392.6, ry = 399`) by `arcGapPx`.
+ */
+export function computeReticleConcaveLeftX(
+  cx: number,
+  cy: number,
+  y: number,
+  radiusX = RETICLE_OUTER_ARC_RX,
+  radiusY = RETICLE_OUTER_ARC_RY,
+  arcGapPx = RETICLE_BOX_ARC_GAP_PX,
+): number {
+  const normY = Math.max(-1, Math.min(1, (y - cy) / radiusY));
+  return cx + radiusX * Math.sqrt(Math.max(0, 1 - normY * normY)) + arcGapPx;
+}
+
+/**
+ * Computes official 2026 right-flank FPV telemetry box geometry & symmetric row Y coordinates:
+ * - 4-row state (no Fortress reserve `+N`): compact `boxH = 128`, centered rows `-41 / -15 / +13 / +39`.
+ * - 5-row state (Fortress reserve `+N` active): official `boxH = 146`, rows `-55 / -27.5 / -1 / +26.5 / +54.5`.
+ */
+export function computeReticleBoxLayout(
+  cx: number,
+  cy: number,
+  hasReserve: boolean,
+): ReticleBoxLayout {
+  const boxH = hasReserve ? RETICLE_BOX_HEIGHT_5_ROW : RETICLE_BOX_HEIGHT_4_ROW;
+  const halfH = boxH * 0.5;
+  const topY = cy - halfH;
+  const bottomY = cy + halfH;
+  const rightX = cx + RETICLE_BOX_RIGHT_OFFSET_X;
+  const leftTopX = computeReticleConcaveLeftX(cx, cy, topY);
+  const leftCenterX = computeReticleConcaveLeftX(cx, cy, cy);
+  const leftBottomX = computeReticleConcaveLeftX(cx, cy, bottomY);
+  const textCenterX = (leftCenterX + rightX) * 0.5;
+
+  return {
+    hasReserve,
+    boxH,
+    topY,
+    bottomY,
+    rightX,
+    leftTopX,
+    leftCenterX,
+    leftBottomX,
+    textCenterX,
+    cornerRadius: RETICLE_BOX_CORNER_RADIUS_PX,
+    rows: hasReserve
+      ? {
+          speedLabelY: cy - 55,
+          speedValueY: cy - 27.5,
+          ammoLabelY: cy - 1,
+          ammoValueY: cy + 26.5,
+          reserveValueY: cy + 54.5,
+        }
+      : {
+          speedLabelY: cy - 41,
+          speedValueY: cy - 15,
+          ammoLabelY: cy + 13,
+          ammoValueY: cy + 39,
+          reserveValueY: null,
+        },
+  };
+}
+
+const CONCAVE_ARC_STEPS = 24;
+
+function drawReticleTelemetryBox(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  layout: ReticleBoxLayout,
+) {
+  const { topY, bottomY, rightX, leftTopX, leftBottomX, cornerRadius: r } = layout;
+
+  // Fill: concave left arc (bottom -> top) strictly outside the outer ellipse, then top -> right rounded corners -> bottom
+  ctx.beginPath();
+  for (let i = 0; i <= CONCAVE_ARC_STEPS; i++) {
+    const t = i / CONCAVE_ARC_STEPS;
+    const y = bottomY - (bottomY - topY) * t;
+    const x = computeReticleConcaveLeftX(cx, cy, y);
+    if (i === 0) {
+      ctx.moveTo(x, y);
+    } else {
+      ctx.lineTo(x, y);
+    }
+  }
+  ctx.lineTo(rightX - r, topY);
+  ctx.arcTo(rightX, topY, rightX, topY + r, r);
+  ctx.lineTo(rightX, bottomY - r);
+  ctx.arcTo(rightX, bottomY, rightX - r, bottomY, r);
+  ctx.lineTo(leftBottomX, bottomY);
+  ctx.closePath();
+  ctx.fillStyle = RETICLE_BOX_FILL_STYLE;
+  ctx.fill();
+
+  // Stroke: soft official grey ONLY on top, right rounded corners, and bottom (no straight left border)
+  ctx.beginPath();
+  ctx.moveTo(leftTopX, topY);
+  ctx.lineTo(rightX - r, topY);
+  ctx.arcTo(rightX, topY, rightX, topY + r, r);
+  ctx.lineTo(rightX, bottomY - r);
+  ctx.arcTo(rightX, bottomY, rightX - r, bottomY, r);
+  ctx.lineTo(leftBottomX, bottomY);
+  ctx.strokeStyle = RETICLE_BOX_STROKE_STYLE;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+}
 
 /** Formats official FPV right-flank muzzle velocity, allowed ammo & Fortress reserve ammo (+N). */
 export function formatReticleTelemetry(
@@ -84,7 +229,7 @@ function drawArc(
  * - Curved outer bracket arcs (976/992 aspect) + right-flank telemetry box (`射击初速度` & `允许发弹量`).
  * - Full 360° barrel heat gauge ring (`r = 76`, mint -> yellow -> red + overheat red pulse + centered `热量超限`).
  * - Fire-lock recovery outer ring (`r = 90`, `已超限，锁定 Xs`).
- * - Crisp FPV crosshair + Web Simple Auto-Aim lock diamond & corner brackets (target ID & distance).
+ * - Clean official FPV crosshair (no extra direct-control auto-aim lock diamond overlay).
  * - Low-exposure industrial aimbot camera framing overlay when previewing.
  */
 export function HeatReticleCanvas({
@@ -92,7 +237,6 @@ export function HeatReticleCanvas({
   muzzleSpeedMps,
   visible,
   showOuterArcs = true,
-  autoAimLock,
   hitMarker,
   previewAimbotCamera = false,
   aimbotExposureEv = -3.0,
@@ -190,14 +334,15 @@ export function HeatReticleCanvas({
       if (visible) {
         // Outer curved arcs, horizontal crosshair hairlines & official ultra-light right-flank telemetry cluster
         if (showOuterArcs) {
-          const radiusY = 399;
-          const radiusX = (radiusY * 976) / 992;
+          const radiusY = RETICLE_OUTER_ARC_RY;
+          const radiusX = RETICLE_OUTER_ARC_RX;
+          ctx.lineCap = 'butt';
           ctx.strokeStyle = 'rgba(189, 189, 189, 0.28)';
           ctx.lineWidth = 2;
           drawArc(ctx, cx, cy, radiusX, radiusY, -42.5, 42.5);
           drawArc(ctx, cx, cy, radiusX, radiusY, 137.5, 222.5);
 
-          // Crisp subtle left & right horizontal crosshair hairlines connecting heat ring <-> outer arc
+          // Crisp subtle left & right horizontal crosshair hairlines terminating cleanly at the outer arc
           ctx.strokeStyle = 'rgba(208, 220, 232, 0.24)';
           ctx.lineWidth = 1.1;
           ctx.beginPath();
@@ -207,51 +352,38 @@ export function HeatReticleCanvas({
           ctx.lineTo(cx + radiusX, cy);
           ctx.stroke();
 
-          const boxW = 99;
-          const boxH = 164;
-          const boxX = cx + 386;
-          const boxY = cy - boxH * 0.5;
-          const boxCx = boxX + boxW * 0.5;
-
-          // Ultra-light translucent scrim matching 4K official look
-          ctx.fillStyle = 'rgba(10, 14, 20, 0.22)';
-          ctx.beginPath();
-          ctx.roundRect(boxX, boxY, boxW, boxH, 4);
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(210, 224, 238, 0.08)';
-          ctx.lineWidth = 0.8;
-          ctx.stroke();
-
           const telemetry = formatReticleTelemetry(robot, muzzleSpeedMps, isMatchFinished);
+          const boxLayout = computeReticleBoxLayout(cx, cy, telemetry.reserveText !== null);
+          drawReticleTelemetryBox(ctx, cx, cy, boxLayout);
 
           ctx.save();
-          ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
-          ctx.shadowBlur = 3;
+          ctx.shadowColor = RETICLE_TEXT_SHADOW_COLOR;
+          ctx.shadowBlur = RETICLE_TEXT_SHADOW_BLUR;
           ctx.shadowOffsetX = 0;
           ctx.shadowOffsetY = 1;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
 
           ctx.font = RETICLE_LABEL_FONT;
-          ctx.fillStyle = '#E4ECF5';
-          ctx.fillText(telemetry.speedLabel, boxCx, cy - 55);
+          ctx.fillStyle = RETICLE_LABEL_COLOR;
+          ctx.fillText(telemetry.speedLabel, boxLayout.textCenterX, boxLayout.rows.speedLabelY);
 
           ctx.font = RETICLE_NUMERIC_FONT;
-          ctx.fillStyle = telemetry.overspeed ? '#FF4545' : '#F8FBFF';
-          ctx.fillText(telemetry.speedText, boxCx, cy - 28);
+          ctx.fillStyle = telemetry.overspeed ? RETICLE_ALERT_COLOR : RETICLE_VALUE_COLOR;
+          ctx.fillText(telemetry.speedText, boxLayout.textCenterX, boxLayout.rows.speedValueY);
 
           ctx.font = RETICLE_LABEL_FONT;
-          ctx.fillStyle = '#E4ECF5';
-          ctx.fillText(telemetry.ammoLabel, boxCx, cy - 1);
+          ctx.fillStyle = RETICLE_LABEL_COLOR;
+          ctx.fillText(telemetry.ammoLabel, boxLayout.textCenterX, boxLayout.rows.ammoLabelY);
 
           ctx.font = RETICLE_NUMERIC_FONT;
-          ctx.fillStyle = telemetry.ammoAlert ? '#FF4545' : '#FFFFFF';
-          ctx.fillText(telemetry.ammoText, boxCx, cy + 26);
+          ctx.fillStyle = telemetry.ammoAlert ? RETICLE_ALERT_COLOR : RETICLE_VALUE_COLOR;
+          ctx.fillText(telemetry.ammoText, boxLayout.textCenterX, boxLayout.rows.ammoValueY);
 
-          if (telemetry.reserveText !== null) {
+          if (telemetry.reserveText !== null && boxLayout.rows.reserveValueY !== null) {
             ctx.font = RETICLE_RESERVE_FONT;
-            ctx.fillStyle = '#5EE878';
-            ctx.fillText(telemetry.reserveText, boxCx, cy + 55);
+            ctx.fillStyle = RETICLE_RESERVE_COLOR;
+            ctx.fillText(telemetry.reserveText, boxLayout.textCenterX, boxLayout.rows.reserveValueY);
           }
           ctx.restore();
         }
@@ -363,56 +495,6 @@ export function HeatReticleCanvas({
           ctx.fill();
         }
 
-        // Web Simple Auto-Aim Lock Diamond + Corner Brackets + Target ID & Distance
-        if (autoAimLock?.locked) {
-          const ax = cx + (autoAimLock.offsetXNorm ?? 0) * HUD_VIRTUAL_WIDTH;
-          const ay = cy + (autoAimLock.offsetYNorm ?? 0) * HUD_VIRTUAL_HEIGHT;
-          const half = (autoAimLock.bracketSizePx ?? 64) * 0.5;
-          const corner = 16;
-
-          ctx.strokeStyle = '#39E2FF';
-          ctx.lineWidth = 2.6;
-          ctx.shadowColor = 'rgba(57, 226, 255, 0.72)';
-          ctx.shadowBlur = 10;
-
-          // Corner brackets
-          ctx.beginPath();
-          ctx.moveTo(ax - half, ay - half + corner);
-          ctx.lineTo(ax - half, ay - half);
-          ctx.lineTo(ax - half + corner, ay - half);
-          ctx.moveTo(ax + half - corner, ay - half);
-          ctx.lineTo(ax + half, ay - half);
-          ctx.lineTo(ax + half, ay - half + corner);
-          ctx.moveTo(ax - half, ay + half - corner);
-          ctx.lineTo(ax - half, ay + half);
-          ctx.lineTo(ax - half + corner, ay + half);
-          ctx.moveTo(ax + half - corner, ay + half);
-          ctx.lineTo(ax + half, ay + half);
-          ctx.lineTo(ax + half, ay + half - corner);
-          ctx.stroke();
-
-          // Inner lock diamond
-          const dR = 12;
-          ctx.beginPath();
-          ctx.moveTo(ax, ay - dR);
-          ctx.lineTo(ax + dR, ay);
-          ctx.lineTo(ax, ay + dR);
-          ctx.lineTo(ax - dR, ay);
-          ctx.closePath();
-          ctx.lineWidth = 1.6;
-          ctx.stroke();
-          ctx.shadowBlur = 0;
-
-          const labelParts: string[] = ['LOCK'];
-          if (autoAimLock.targetRobotId !== undefined) labelParts.push(`#${autoAimLock.targetRobotId}`);
-          if (autoAimLock.distanceM !== undefined) labelParts.push(`${autoAimLock.distanceM.toFixed(1)}m`);
-          ctx.font = '700 13px "Consolas", "Cascadia Mono", monospace';
-          ctx.fillStyle = '#7CE6FC';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'bottom';
-          ctx.fillText(labelParts.join(' · '), ax, ay - half - 6);
-        }
-
         // Outgoing Hitmarker X-flash (Incoming directional arc handled by OfficialHitFeedbackOverlay)
         if (hitMarker && hitMarker.relativeAngleRad === undefined) {
           const ageMs = nowMs - hitMarker.timestampMs;
@@ -462,7 +544,6 @@ export function HeatReticleCanvas({
     muzzleSpeedMps,
     visible,
     showOuterArcs,
-    autoAimLock,
     hitMarker,
     previewAimbotCamera,
     aimbotExposureEv,

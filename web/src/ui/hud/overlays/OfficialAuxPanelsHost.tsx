@@ -40,14 +40,20 @@ export interface OfficialAuxPanelsHostProps {
   controlZones?: readonly ControlZoneDisplayItem[];
   onMinimapPing?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
   onTacticalMove?: (worldX: number, worldY: number, arenaId: ArenaId) => void;
+  /** Notifies parent viewport whenever the interactive `M` Big Map opens or closes so pointer lock & driving input suspend cleanly. */
+  onBigMapOpenChange?: (open: boolean) => void;
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!target || typeof target !== 'object') return false;
   const el = target as HTMLElement;
-  const tag = el.tagName?.toUpperCase();
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
   if (el.isContentEditable) return true;
+  const tag = el.tagName?.toUpperCase();
+  if (tag === 'TEXTAREA') return true;
+  if (tag === 'INPUT') {
+    const inputType = (el as HTMLInputElement).type?.toLowerCase() ?? 'text';
+    return !['range', 'checkbox', 'radio', 'button'].includes(inputType);
+  }
   if (typeof el.getAttribute === 'function' && el.getAttribute('role') === 'textbox') return true;
   return false;
 }
@@ -84,10 +90,13 @@ export function OfficialAuxPanelsHost({
   controlZones,
   onMinimapPing,
   onTacticalMove,
+  onBigMapOpenChange,
 }: OfficialAuxPanelsHostProps) {
   const [activePanel, setActivePanel] = useState<OfficialAuxPanelKind | null>(null);
   const resolvedIsSpectator = isSpectator ?? !localRobot;
   const mapOpenedAtRef = useRef<number>(0);
+  const onBigMapOpenChangeRef = useRef(onBigMapOpenChange);
+  onBigMapOpenChangeRef.current = onBigMapOpenChange;
 
   // Clear live panel when disabled or when switching into spectator mode while holding Tab.
   useEffect(() => {
@@ -161,6 +170,13 @@ export function OfficialAuxPanelsHost({
           mapOpenedAtRef.current = 0;
           setActivePanel(null);
         } else {
+          if (typeof document !== 'undefined' && document.pointerLockElement) {
+            try {
+              document.exitPointerLock?.();
+            } catch {
+              // ignore pointer lock release errors
+            }
+          }
           mapOpenedAtRef.current = Date.now();
           setActivePanel('map');
         }
@@ -252,6 +268,25 @@ export function OfficialAuxPanelsHost({
 
   const effectivePanel: OfficialAuxPanelKind | null =
     forcedPanel !== undefined ? forcedPanel : disabled ? null : activePanel;
+  const isBigMapVisible = effectivePanel === 'map';
+
+  // Release browser pointer lock & notify ArenaViewport to suspend driving/firing while Big Map is open.
+  useEffect(() => {
+    if (isBigMapVisible && typeof document !== 'undefined' && document.pointerLockElement) {
+      try {
+        document.exitPointerLock?.();
+      } catch {
+        // ignore pointer lock release errors
+      }
+    }
+    onBigMapOpenChangeRef.current?.(isBigMapVisible);
+  }, [isBigMapVisible]);
+
+  useEffect(() => {
+    return () => {
+      onBigMapOpenChangeRef.current?.(false);
+    };
+  }, []);
 
   if (effectivePanel === 'tab') {
     return (

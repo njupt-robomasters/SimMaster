@@ -99,7 +99,7 @@ const TEAM_CONFIG: ReadonlyArray<{
 ];
 
 /**
- * Compact 2x2 Starting Formation editor mounted inside `HudRoomPanel` (房间设置).
+ * Compact 2x2 Starting Formation editor mounted inside `HudRoomPanel` (出生排布).
  * Top row: 左前 / 右前; Bottom row: 左后 / 右后. Duplicate selections auto-swap cleanly.
  */
 export function RoomFormationSection({
@@ -129,7 +129,7 @@ export function RoomFormationSection({
 
   return (
     <div
-      className="p-2.5 rounded-[4px] bg-[#101824]/85 border border-[#283C54] space-y-2 text-xs"
+      className="p-2.5 rounded-md bg-[#0B1422]/90 border border-[#2C415C] space-y-2.5 text-xs"
       data-room-formation-section
     >
       <div className="flex items-center justify-between gap-2">
@@ -142,7 +142,7 @@ export function RoomFormationSection({
           data-formation-reset-btn
           disabled={!perms.canResetAny || !canResetEditable}
           onClick={handleResetClick}
-          className="inline-flex items-center gap-1 px-2 py-1 rounded-[3px] bg-[#16273B] border border-[#355478] text-[10.2px] font-semibold text-[#C8E4FA] hover:border-[#00D4FF] hover:text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+          className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#102236] border border-[#355478] text-[10.2px] font-semibold text-[#C8E4FA] hover:border-[#38BDF8] hover:text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
         >
           <RotateCcw className="w-3 h-3" />
           <span>恢复默认排布</span>
@@ -151,7 +151,7 @@ export function RoomFormationSection({
 
       {!perms.canEditRed && !perms.canEditBlue && (
         <div
-          className="flex items-center gap-1.5 px-2 py-1 rounded-[3px] bg-[#243548]/65 border border-[#4C6482] text-[10.4px] text-[#B8CCE0]"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#162436]/90 border border-[#3B5678] text-[10.4px] text-[#B8CCE0]"
           data-formation-readonly-banner
         >
           <Lock className="w-3 h-3 text-[#7CE6FC] shrink-0" />
@@ -170,7 +170,7 @@ export function RoomFormationSection({
               key={team}
               data-formation-team={team}
               data-formation-editable={canEditTeam ? 'true' : 'false'}
-              className={`p-2 rounded-[4px] border space-y-1.5 ${!canEditTeam ? 'opacity-70' : ''}`}
+              className={`p-2.5 rounded-md border space-y-2 ${!canEditTeam ? 'opacity-70' : ''}`}
               style={{ backgroundColor: bgTint, borderColor: borderTint }}
             >
               <div className="flex items-center justify-between gap-2">
@@ -181,8 +181,14 @@ export function RoomFormationSection({
                   />
                   <span className="text-[11px] font-bold text-[#F1F6FC]">{title}</span>
                 </div>
-                <span className="text-[9.8px] font-medium text-[#9EB8D4]">
-                  {canEditTeam ? '前排临战 · 可调整' : '只读'}
+                <span
+                  className={`px-1.5 py-[1px] rounded-[4px] border text-[9.6px] font-semibold ${
+                    canEditTeam
+                      ? 'border-[#38BDF8]/60 bg-[rgba(0,180,216,0.16)] text-[#C8F1FF]'
+                      : 'border-[#334B69] bg-[#101C2D]/85 text-[#9EB8D4]'
+                  }`}
+                >
+                  {canEditTeam ? '可调整' : '只读'}
                 </span>
               </div>
 
@@ -194,7 +200,7 @@ export function RoomFormationSection({
                     <label
                       key={slotKey}
                       data-formation-slot={`${team}-${slotKey}`}
-                      className="flex flex-col gap-1 p-1.5 rounded-[3px] bg-[#0B1320]/90 border border-[#243850]"
+                      className="flex flex-col gap-1 p-1.5 rounded-[5px] bg-[#09121F]/95 border border-[#283F5B]"
                     >
                       <div className="flex items-center justify-between text-[9.8px]">
                         <span className="font-bold text-[#DCE9F7]">{meta.labelZh}</span>
@@ -212,7 +218,7 @@ export function RoomFormationSection({
                             onAssignSlot(team, slotKey, nextId);
                           }
                         }}
-                        className="h-[24px] w-full rounded-[2px] bg-[#0F1B2C] border border-[#345070] px-1.5 text-[10.8px] font-semibold text-[#F1F6FC] outline-none focus:border-[#00D4FF] disabled:opacity-55 disabled:cursor-not-allowed"
+                        className="h-[25px] w-full rounded-[4px] bg-[#0F1D30] border border-[#355274] px-1.5 text-[10.8px] font-semibold text-[#F1F6FC] outline-none focus:border-[#38BDF8] disabled:opacity-55 disabled:cursor-not-allowed"
                       >
                         {unitIds.map((uid) => (
                           <option key={uid} value={String(uid)} className="bg-[#0E1826] text-[#F1F6FC]">

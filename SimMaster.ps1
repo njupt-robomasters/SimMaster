@@ -5,8 +5,16 @@ $PreviewDefaultPort = 8080
 $PreviewUrl = "http://localhost:$PreviewDefaultPort"
 
 function Resolve-LatestDesktopExe {
-    foreach ($rel in @('release\win-x64\SimMaster.exe', 'release\dist\win-x64\SimMaster.exe')) {
-        $candidate = Join-Path $RepoRoot $rel
+    $unpackedRoot = Join-Path $RepoRoot 'release\unpacked'
+    if (-not (Test-Path -LiteralPath $unpackedRoot -PathType Container)) { return $null }
+    $rid = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'win-arm64' } else { 'win-x64' }
+    $pattern = "^[^.].*-$([regex]::Escape($rid))($|-)"
+    $dirs = @(Get-ChildItem -LiteralPath $unpackedRoot -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match $pattern } |
+        Sort-Object @{ Expression = { $_.LastWriteTimeUtc }; Descending = $true }, @{ Expression = { $_.Name }; Descending = $true })
+    foreach ($dir in $dirs) {
+        if (-not $dir) { continue }
+        $candidate = Join-Path $dir.FullName 'SimMaster.exe'
         if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
     }
     return $null
@@ -17,17 +25,17 @@ function Show-Help {
 SimMaster 2027 - Windows Entrypoint
 
 Usage:
-  .\SimMaster.ps1                      Launch release\win-x64\SimMaster.exe (or release\dist\win-x64\SimMaster.exe),
+  .\SimMaster.ps1                      Launch newest desktop app in release\unpacked\,
                                        else start preview server and open $PreviewUrl
   .\SimMaster.ps1 <command> [args...]
 
 Commands:
   web [--dev | --port N | --dir PATH]  Serve tmp\preview\web\ (or Vite dev with --dev)
-  desktop [--dev | args...]            Launch packaged SimMaster.exe (or Electron dev)
+  desktop [--dev | args...]            Launch newest packaged SimMaster.exe (or Electron dev)
   build [engine args...]               Build web, desktop shell, and .NET engine
   build-assets [args...]               Build shared compressed 3D assets and manifest
   test [engine args...]                Run web, desktop, and backend unit tests
-  package [args...]                    Package release\web\, desktop copies, dist\*.zip, and dist\SHA256SUMS.txt
+  package [args...]                    Package release\dist\ (*.zip + SHA256SUMS.txt), release\unpacked\, and release\web\
   clean                                Remove build, preview mirror, and release outputs
   install-deps [pnpm args...]          Install workspace dependencies and generate proto
   help                                 Show this help message

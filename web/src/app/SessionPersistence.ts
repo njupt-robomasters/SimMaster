@@ -409,6 +409,26 @@ export function loadPersistedSession(
 }
 
 /**
+ * Synchronously reads a fresh, completed persisted session suitable for zero-flash
+ * t = 0 ms store and simulation hydration on browser refresh (F5).
+ * Returns `null` when missing, incomplete (`!hadCompletedInitialLoad`), expired, or corrupted.
+ */
+export function loadFreshPersistedSession(
+  adapter?: SessionStorageAdapter,
+  options?: { nowMs?: number; maxAgeMs?: number },
+): PersistedSessionState | null {
+  const persisted = loadPersistedSession(adapter);
+  if (!persisted || !persisted.hadCompletedInitialLoad) return null;
+  const nowMs = options?.nowMs ?? Date.now();
+  const maxAgeMs = options?.maxAgeMs ?? DEFAULT_SESSION_MAX_AGE_MS;
+  const ageMs = nowMs - persisted.savedAtMs;
+  if (!Number.isFinite(ageMs) || ageMs > maxAgeMs || ageMs < -MAX_FUTURE_CLOCK_SKEW_MS) {
+    return null;
+  }
+  return persisted;
+}
+
+/**
  * Clears persisted session state from both `sessionStorage` and `localStorage`.
  */
 export function clearPersistedSession(adapter?: SessionStorageAdapter): void {

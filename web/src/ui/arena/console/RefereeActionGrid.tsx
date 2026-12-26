@@ -29,11 +29,17 @@ export interface RefereeActionGridProps {
 }
 
 const BUTTON_TONE_STYLES: Record<RefereeGridActionDef['tone'], React.CSSProperties> = {
-  emerald: { backgroundColor: '#2E7D63', color: '#FFFFFF', border: '1px solid #3C9A7B' },
-  light: { backgroundColor: '#DDE4EC', color: '#151922', border: '1px solid #C8D2DE' },
+  emerald: { backgroundColor: '#55B59C', color: '#FFFFFF', border: '1px solid #66C4AC' },
+  light: { backgroundColor: '#F2F5F8', color: '#1A1A1A', border: '1px solid #D8E0E8' },
   slate: { backgroundColor: '#3A424E', color: '#F0F4F8', border: '1px solid #525C6B' },
-  amber: { backgroundColor: '#6E5422', color: '#E8C37D', border: '1px solid #8F6A2E' },
-  red: { backgroundColor: '#C8322E', color: '#FFFFFF', border: '1px solid #DF4944' },
+  amber: { backgroundColor: '#5B3F16', color: '#E8C37D', border: '1px solid #7A5622' },
+  red: { backgroundColor: '#EF3B31', color: '#FFFFFF', border: '1px solid #F5554C' },
+};
+
+const AMBER_IN_MATCH_STYLE: React.CSSProperties = {
+  backgroundColor: '#F29708',
+  color: '#FFFFFF',
+  border: '1px solid #FFA928',
 };
 
 /** Referee 3×3 batch command grid with collapsible 3-way match verdict submenu. */
@@ -43,6 +49,7 @@ export function RefereeActionGrid({
   onDispatch,
   onVerdictChoice,
 }: RefereeActionGridProps) {
+  const isInMatch = matchStage === MatchStage.InProgress;
   return (
     <div className="mt-[7px] space-y-[5px]">
       {/* Row 1 & Row 2 */}
@@ -108,7 +115,11 @@ export function RefereeActionGrid({
             type="button"
             onClick={() => onDispatch(btn.command, undefined, undefined, btn.label)}
             className="py-[6px] px-1.5 rounded-[3px] text-[12px] leading-tight font-bold cursor-pointer hover:brightness-110 active:brightness-95 transition whitespace-nowrap"
-            style={BUTTON_TONE_STYLES[btn.tone]}
+            style={
+              btn.tone === 'amber' && isInMatch
+                ? AMBER_IN_MATCH_STYLE
+                : BUTTON_TONE_STYLES[btn.tone]
+            }
           >
             {btn.label}
           </button>

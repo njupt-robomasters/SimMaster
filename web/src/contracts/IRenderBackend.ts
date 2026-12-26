@@ -20,7 +20,7 @@ export type RobotPlateFinish = 'carbon' | 'matte' | 'green' | 'amber';
 
 export type RobotCncFinish = 'anodized' | 'raw';
 
-export type IspProfile = 'clean' | 'fpv-link' | 'hikvision-low-exp';
+export type IspProfile = 'clean' | 'fpv-link' | 'hikvision-low-exp' | 'custom';
 
 export interface GpuAdapterInfo {
   id: string;
@@ -31,27 +31,43 @@ export interface GpuAdapterInfo {
 }
 
 export interface CameraImagingPreset {
-  /** Exposure compensation in EV (-6.0 .. +3.0). Low exposure for aimbot e.g. -3.0 EV */
+  /** Auto exposure toggle (true for Broadcast / FPV auto-EV, false for manual shutter+gain / Hikvision) */
+  autoExposure?: boolean;
+  /** Exposure compensation in EV (-3.0 .. +3.0 in AE, or equivalent EV in manual). Low exposure for aimbot e.g. -3.0 EV */
   exposureEv: number;
-  /** Optional real industrial camera exposure time in milliseconds (0.5 .. 20.0 ms). */
+  /** Real industrial camera exposure time in milliseconds (0.1 .. 30.0 ms). */
   exposureMs?: number;
+  /** Sensor analog/digital gain in dB (0.0 .. 24.0 dB). */
+  gainDb?: number;
+  /** Linear white balance temperature shift (-0.30 .. +0.30). */
+  temperature?: number;
+  /** Linear white balance green/magenta tint shift (-0.20 .. +0.20). */
+  tint?: number;
   contrast: number;
   saturation: number;
   gamma: number;
   bloomStrength: number;
+  /** Peak-channel HDR bloom extraction threshold (0.10 .. 4.00). */
+  bloomThreshold?: number;
   ispProfile: IspProfile;
 }
 
-/** Standard Hikvision industrial camera exposure conversion (16.0 ms ≈ 0 EV). */
-export function exposureMsToEv(exposureMs: number): number {
-  const safeMs = Number.isFinite(exposureMs) ? Math.max(0.1, exposureMs) : 2.0;
-  return Number(Math.log2(safeMs / 16.0).toFixed(3));
+/** Standard Hikvision industrial camera exposure conversion (16.0 ms, 0 dB ≈ 0 EV; 2.0 ms, 0 dB = -3.0 EV). */
+export function exposureMsToEv(exposureMs: number, gainDb = 0): number {
+  const safeMs = Number.isFinite(exposureMs)
+    ? Math.min(30.0, Math.max(0.1, exposureMs))
+    : 2.0;
+  const safeGainDb = Number.isFinite(gainDb)
+    ? Math.min(24.0, Math.max(0.0, gainDb))
+    : 0.0;
+  return Number((Math.log2(safeMs / 16.0) + safeGainDb / 6.0206).toFixed(3));
 }
 
-/** Inverse conversion from exposure EV to Hikvision industrial camera milliseconds. */
+/** Inverse conversion from exposure EV to Hikvision industrial camera milliseconds (clamped [0.1, 30.0]). */
 export function exposureEvToMs(exposureEv: number): number {
   const safeEv = Number.isFinite(exposureEv) ? exposureEv : -3.0;
-  return Number((16.0 * Math.pow(2, safeEv)).toFixed(2));
+  const clampedMs = Math.min(30.0, Math.max(0.1, 16.0 * Math.pow(2, safeEv)));
+  return Number(clampedMs.toFixed(2));
 }
 
 export interface RenderQualityConfig {
@@ -69,7 +85,7 @@ export interface RenderQualityConfig {
   mainImaging: CameraImagingPreset;
   /** Aimbot industrial camera imaging preset (shares base quality, independent exposure/ISP) */
   aimbotImaging: CameraImagingPreset;
-  /** Industrial aimbot camera exposure time in milliseconds (0.5 .. 20.0 ms, synced with aimbotImaging.exposureEv) */
+  /** Industrial aimbot camera exposure time in milliseconds (0.1 .. 30.0 ms, synced with aimbotImaging.exposureEv) */
   aimbotExposureMs?: number;
   /** Toggle to preview the industrial aimbot camera (Hikvision view) in main viewport */
   previewAimbotCamera: boolean;
@@ -92,20 +108,31 @@ export const DEFAULT_RENDER_QUALITY: RenderQualityConfig = {
   gpuPreference: 'high-performance',
   selectedAdapterId: null,
   mainImaging: {
-    exposureEv: 0.0,
-    contrast: 1.04,
-    saturation: 1.0,
-    gamma: 1.0,
-    bloomStrength: 0.35,
+    autoExposure: true,
+    exposureEv: 0.065,
+    exposureMs: 10.0,
+    gainDb: 0.0,
+    temperature: -0.029,
+    tint: 0.012,
+    gamma: 1.03,
+    contrast: 1.035,
+    saturation: 1.08,
+    bloomStrength: 0.085,
+    bloomThreshold: 2.55,
     ispProfile: 'clean',
   },
   aimbotImaging: {
+    autoExposure: false,
     exposureEv: -3.0,
     exposureMs: 2.0,
-    contrast: 1.18,
-    saturation: 1.12,
+    gainDb: 0.0,
+    temperature: 0.0,
+    tint: 0.0,
     gamma: 1.0,
-    bloomStrength: 0.06,
+    contrast: 1.0,
+    saturation: 1.0,
+    bloomStrength: 0.035,
+    bloomThreshold: 2.55,
     ispProfile: 'hikvision-low-exp',
   },
   aimbotExposureMs: 2.0,

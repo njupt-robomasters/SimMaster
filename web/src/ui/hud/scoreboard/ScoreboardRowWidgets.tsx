@@ -2,6 +2,7 @@ import React from 'react';
 import { AlertTriangle, ChevronDown, ChevronUp, Cpu } from 'lucide-react';
 import type {
   MatchSnapshot,
+  MatchTerritorySnapshot,
   RenderStats,
   SimPerformanceStats,
 } from '@/contracts';
@@ -139,22 +140,20 @@ export function TopScoreboardCornerChrome({
 export function OutpostCluster({
   team,
   hp,
-  rebuilds,
-  fullOwner,
-  tempOwner,
+  territory,
   canEdit,
   onEdit,
 }: {
   team: 'red' | 'blue';
   hp: number;
-  rebuilds: number;
-  fullOwner?: string;
-  tempOwner: string | null;
+  territory?: MatchTerritorySnapshot;
   canEdit: boolean;
   onEdit: (rect: DOMRect) => void;
 }) {
   const isRed = team === 'red';
-  const tempColor = tempOwner === 'red' ? '#FF4053' : tempOwner === 'blue' ? '#18A6E8' : null;
+  const fullOwner = territory?.fullOwner;
+  const tempOwner =
+    territory && territory.temporaryOwner !== 'none' ? territory.temporaryOwner : null;
   const barColor = isRed
     ? fullOwner === 'blue'
       ? '#18A6E8'
@@ -174,15 +173,17 @@ export function OutpostCluster({
 
   const ring = (
     <OfficialOutpostRing
-      rebuildCount={rebuilds}
-      factionColor={isRed ? '#E63946' : '#18A6E8'}
-      temporaryColor={tempColor}
+      team={team}
+      territory={territory}
       hp={hp}
     />
   );
 
   const bar = (
-    <div className={`${isRed ? 'ml-[1px] mr-[5px]' : 'ml-[5px] mr-[1px]'} flex w-[126px] flex-col gap-[2px]`}>
+    <div
+      className={`${isRed ? 'ml-[6px] mr-[6px]' : 'ml-[6px] mr-[6px]'} flex w-[126px] flex-col gap-[3px]`}
+      data-outpost-bar={team}
+    >
       <div className={`${isRed ? 'mr-[6px] justify-end' : 'ml-[6px] justify-start'} flex items-center gap-1`}>
         {isRed && <span className="text-[12.5px] font-semibold leading-none text-[#D4DCE6]">前哨站</span>}
         <span
@@ -226,7 +227,7 @@ export function OutpostCluster({
   );
 
   return (
-    <div className="mt-[46px] flex items-center">
+    <div className="flex items-end" data-outpost-cluster={team}>
       {isRed ? (
         <>
           {ring}
@@ -261,7 +262,7 @@ export function BaseMetricBar({
 
   return (
     <div
-      className={`pointer-events-auto relative ${isRed ? 'mr-[4px]' : 'ml-[4px]'} mt-[40px] w-[340px] ${canEdit ? 'cursor-pointer' : ''}`}
+      className={`pointer-events-auto relative z-0 ${isRed ? '-mr-[7px]' : '-ml-[7px]'} w-[340px] ${canEdit ? 'cursor-pointer' : ''}`}
       onContextMenu={(e) => {
         if (!canEdit) return;
         e.preventDefault();
@@ -278,7 +279,7 @@ export function BaseMetricBar({
         trackColor="rgba(25, 30, 38, 0.71)"
         fillFromRight={isRed}
         slantOffset={isRed ? -13 : 13}
-        height={38}
+        height={36}
         widthPx={340}
         invincible={showInvincible}
         lowHpPulse={isLowHp}
@@ -312,9 +313,12 @@ export function TeamEmblem({
 }) {
   const isRed = team === 'red';
   return (
-    <div className="mt-[16px] flex h-[58px] w-[62px] shrink-0 items-center justify-center">
+    <div
+      className={`relative z-10 ${isRed ? '-mr-[8px]' : '-ml-[8px]'} flex h-[66px] w-[66px] shrink-0 items-center justify-center`}
+      data-team-emblem={team}
+    >
       <div
-        className={`flex h-[58px] w-[58px] items-center justify-center rounded-full border-2 ${isRed ? 'border-[#FF8D94]' : 'border-[#7BE0FF]'} shadow-md`}
+        className={`flex h-[66px] w-[66px] items-center justify-center rounded-full border-2 ${isRed ? 'border-[#FF8D94]' : 'border-[#7BE0FF]'} shadow-md`}
         style={{
           background: isRed
             ? 'radial-gradient(circle at 38% 35%, #F44952 0%, #C9222C 72%, #7E131B 100%)'
@@ -326,10 +330,10 @@ export function TeamEmblem({
             src="./assets/images/brand/emblem.png"
             alt={isRed ? 'Red Emblem' : 'Blue Emblem'}
             onError={onImgError}
-            className="h-[32px] w-[32px] object-contain"
+            className="h-[38px] w-[38px] object-contain"
           />
         ) : (
-          <span className="font-mono text-[26px] font-black text-white">R</span>
+          <span className="font-mono text-[28px] font-black text-white">R</span>
         )}
       </div>
     </div>

@@ -519,6 +519,7 @@ export class InputAdapter {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
+    if (e.defaultPrevented) return;
     if (isEditableElement(e.target)) return;
     if (e.code === 'F11') { e.preventDefault(); this.callbacks.onToggleFullscreen?.(); return; }
     if (isMatchingKeyCode(e.code, this.keyBindings.openSettings)) {

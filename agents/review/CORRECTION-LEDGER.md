@@ -14,22 +14,24 @@
     - `web/dist/`：Vite 标准跨平台网页构建输出（同时作为静态部署、Electron 桌面与未来手机 PWA/Capacitor 的唯一前端输入）；
     - 原生后端中间产物按目标 RID 隔离（如 `backend/.artifacts/<rid>/`，含 `win-x64` / `linux-x64` / `osx-arm64`），修正目前复制旧仓 `Directory.Build.props` 误在 `backend/build/` 落盘的错位，同时保证 Windows + WSL2 共享文件系统编译零碰撞；
     - 常驻 `8080` 体验服（原 `18080`，默认 `8080` 并支持被占顺延 `8081..8089`）若为防文件锁需原子替换镜像，建议放到 `tmp/preview/`，不占仓库根目录。
-  - **根目录统一最终对外交付目录 `release/`（人机最高频交互目录，清晰直观且不阻塞“边玩旧版、AI 边编新版”）**：
-    - 废除多层嵌套的 `release/builds/` 目录和 `LATEST-*.txt` 指针文件，严禁新旧哈希压缩包混在同一张 `SHA256SUMS.txt` 里。
-    - 推荐结构（外层维护唯一最新一份 + `dist/` 下同时保留一份解压副本与真 `.zip` 压缩包）：
+  - **根目录统一最终对外交付目录 `release/`（人机最高频交互目录：发版区极度纯净 + 解压体验区滚动保留、永不互锁）**：
+    - 废除奇怪的 `LATEST-*.txt` 指针文件与 `release/<rid>/`、`release/dist/<rid>/`、`release/builds/` 重复拷贝；顶层永远只留 **3 个极度直白的目录**：
       ```text
       release/
-      ├── web/                                # 最新网页静态成品（单份最新，可直接部署/预览）
-      ├── win-x64/                            # 最新 Windows 免安装成品（单份最新，每次编译更新此处）
-      ├── linux-x64/                          # 最新 Linux 免安装成品（编 Linux 时产出）
-      └── dist/                               # 发版与独立体验目录（同时含不压缩副本 + 真 .zip + 校验表）
-          ├── win-x64/                        #   不压缩解压副本（与外层隔离，方便边玩边编）
-          ├── SimMaster-v0.13.1-web.zip       #   无 Tag 开发版用短哈希，如 SimMaster-1c73053-web.zip
-          ├── SimMaster-v0.13.1-win-x64.zip   #   全平台统一真 DEFLATE .zip（不再维护 .tar / .tar.gz）
-          ├── SimMaster-v0.13.1-linux-x64.zip #   Linux ZIP 显式写入 POSIX 0o100755 可执行权限位
-          └── SHA256SUMS.txt                  #   严格只包含当前 dist/ 内的 .zip 压缩包
+      ├── dist/                               # [上传 GitHub Releases 专用 · 绝对纯净，全选直传！]
+      │   ├── SimMaster-v0.13.1-web.zip       #   无 Tag 开发版用短哈希，如 SimMaster-9559149-web.zip
+      │   ├── SimMaster-v0.13.1-win-x64.zip   #   全平台统一真 DEFLATE .zip（不再维护 .tar / .tar.gz）
+      │   ├── SimMaster-v0.13.1-linux-x64.zip #   Linux ZIP 显式写入 POSIX 0o100755 可执行权限位
+      │   └── SHA256SUMS.txt                  #   GNU 标准校验表，严格只包含当前 dist/ 内的 .zip
+      ├── unpacked/                           # [AI 提前解压好的桌面体验区 · 与压缩包同名、不自动删历史版本！]
+      │   ├── SimMaster-1c73053-win-x64/      #   历史版保留供随时对比（用户手动删或跑 clean 时再清）
+      │   └── SimMaster-9559149-win-x64/      #   最新版（直接与压缩包同名解压，按修改时间排序辨认最新）
+      └── web/                                # [最新网页静态成品 · 无锁文件问题，可直接预览或推 CF Pages]
       ```
-    - **边玩边编防锁机制**：打包先在 `tmp/` 组装并打好 `release/dist/*.zip`（同时自动清理 `dist/` 下旧版本/旧哈希的旧 `.zip`），再分别尝试同步到 `release/win-x64/` 和 `release/dist/win-x64/`；若其中任意一份正好被运行中的 `SimMaster.exe` 锁住，不强杀、不报错中止，仅打印提示跳过被锁的那一份，另一份与 `.zip` 照常无损更新。
+    - **解压落盘规则（不自动清理历史解压版、零文件锁阻塞）**：
+      - 每次打包先更新纯净的 `release/dist/`（自动清理 `dist/` 内旧批次 `.zip` 并重写 `SHA256SUMS.txt`）与 `release/web/`；
+      - 同步把最新桌面解压版直接以**与 `.zip` 同名（去掉 `.zip` 后缀）**写入 `release/unpacked/SimMaster-<ver>-<rid>/`（若同一次 commit 正在运行被锁，顺延加 `-2` / `-3`…；未锁则原地替换并刷新目录 `mtime`），**不自动删除 `release/unpacked/` 里的历史版本**，方便用户随时保留对比（仅用户主动执行 `clean` 或手动删除时再清）；
+      - 根目录 `SimMaster.ps1` / `SimMaster.sh` 无参启动时按修改时间自动挑 `release/unpacked/` 下最新的对应平台目录启动 `SimMaster.exe` / `SimMaster`（不再依赖 `LATEST-*.txt`）。
     - **【紧急 Bug 修复 + 全平台统一真 ZIP】**：当前 `release/*.zip` 实际是未压缩 POSIX TAR（`scripts/package-desktop.mjs` 调 `tar -a -c -f .xxx.zip.tmp-12345`，因后缀非 `.zip` 导致 Windows `bsdtar -a` 退化为 `ustar`，体积暴涨到 725 MB 且 Windows 双击打不开）。需立即修复为真 DEFLATE ZIP（并校验开头魔数 `50 4B 03 04`），同时全平台统一只发 `.zip`、不维护 `.tar` / `.tar.gz`（Linux 包用 `python zipfile` / `electron-builder` 显式保留可执行文件 `+x` 权限位）。
 
 ### 2. 跨平台桌面打包升级为标准 `electron-builder` + 替换官方 Logo 与包体瘦身

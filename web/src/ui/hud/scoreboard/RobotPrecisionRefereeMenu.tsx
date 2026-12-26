@@ -179,9 +179,8 @@ export function RobotPrecisionRefereeMenu({
         </button>
         <button
           type="button"
-          disabled={isEjected}
           onClick={() => onRefereeAction?.('revive', robotId)}
-          className="rounded-[3px] bg-[#F2F5F8] py-1 text-[10.5px] font-bold text-[#151922] hover:brightness-95 disabled:opacity-40"
+          className="rounded-[3px] bg-[#F2F5F8] py-1 text-[10.5px] font-bold text-[#151922] hover:brightness-95"
         >
           复活
         </button>

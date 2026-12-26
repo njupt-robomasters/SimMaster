@@ -1,7 +1,10 @@
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -16,7 +19,31 @@ using SimMaster.Engine.Protocol;
 namespace SimMaster.Engine.Services;
 
 /// <summary>
-/// Manual-toggle LAN Web Server serving the built dist-web static frontend and a /ws LAN gateway.
+/// Room metadata payload returned in response to LAN WebSocket <c>lan.probe</c> / <c>lan.join</c>.
+/// Matches <c>RoomDirectoryEntry</c> plus <c>hostPeerId</c>, <c>playerCount</c>, and <c>appVersion</c>.
+/// </summary>
+public sealed record LanRoomInfoPayload(
+    string RoomId,
+    string RoomCode,
+    string RoomName,
+    string HostName,
+    string HostPeerId,
+    string ArenaId,
+    string VenueId,
+    string Format,
+    int MemberCount,
+    int PlayerCount,
+    int MaxMembers,
+    bool HasPassword,
+    bool AllowDirectControl,
+    string Source,
+    int LanPort,
+    string AppVersion,
+    long LastSeenMs);
+
+/// <summary>
+/// Manual-toggle LAN Web Server serving the built dist-web static frontend, a /ws gateway,
+/// and a dedicated /lan-room multiplayer WebSocket relay independent of ControlLeaseManager.
 /// Strictly OFF by default until explicitly enabled via lan.webServerToggle.
 /// </summary>
 public sealed partial class LanWebServerHost : IAsyncDisposable
@@ -64,13 +91,20 @@ public sealed partial class LanWebServerHost : IAsyncDisposable
         "hamachi", "radmin", "bluetooth", "蓝牙", "vpn", "loopback", "pseudo"
     ];
 
+    private const int MaxWebSocketMessageBytes = 32 * 1024 * 1024;
+
     private readonly string? _webDistDir;
     private readonly string? _assetsDir;
     private readonly Func<WebSocket, HttpContext, CancellationToken, Task> _wsHandler;
     private readonly RollingLogger _logger;
     private readonly RollingLogBuffer _engineLogs;
+    private readonly Func<LanRoomInfoPayload?>? _roomInfoProvider;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly ConcurrentDictionary<string, WebSocket> _lanRoomPeers = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _lanPeerSendGates = new(StringComparer.Ordinal);
+    private readonly object _roomInfoGate = new();
 
+    private LanRoomInfoPayload? _hostedRoomInfoOverride;
     private WebApplication? _app;
     private CancellationTokenSource? _serverStopCts;
     private int _boundPort;
@@ -80,18 +114,28 @@ public sealed partial class LanWebServerHost : IAsyncDisposable
 
     public event Action<LanWebServerStatusDto>? StatusChanged;
 
+    public int ConnectedLanRoomPeers => _lanRoomPeers.Count;
+
     public LanWebServerHost(
         string? webDistDir,
         string? assetsDir,
         Func<WebSocket, HttpContext, CancellationToken, Task> wsHandler,
         RollingLogger logger,
-        RollingLogBuffer engineLogs)
+        RollingLogBuffer engineLogs,
+        Func<LanRoomInfoPayload?>? roomInfoProvider = null)
     {
         _webDistDir = string.IsNullOrWhiteSpace(webDistDir) ? null : Path.GetFullPath(webDistDir);
         _assetsDir = string.IsNullOrWhiteSpace(assetsDir) ? null : Path.GetFullPath(assetsDir);
         _wsHandler = wsHandler;
         _logger = logger;
         _engineLogs = engineLogs;
+        _roomInfoProvider = roomInfoProvider;
+    }
+
+    public void SetHostedRoomInfo(LanRoomInfoPayload? roomInfo)
+    {
+        lock (_roomInfoGate)
+            _hostedRoomInfoOverride = roomInfo;
     }
 
     public LanWebServerStatusDto GetStatus() => new(
@@ -193,6 +237,30 @@ public sealed partial class LanWebServerHost : IAsyncDisposable
                 Port: _boundPort), EngineJson.Options);
         });
 
+        app.Map("/lan-room", async (HttpContext ctx) =>
+        {
+            if (!ctx.WebSockets.IsWebSocketRequest)
+            {
+                ctx.Response.StatusCode = StatusCodes.Status400BadRequest;
+                await ctx.Response.WriteAsync("WebSocket upgrade required.").ConfigureAwait(false);
+                return;
+            }
+
+            using var ws = await ctx.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted, stopCts.Token);
+            Interlocked.Increment(ref _connectedClients);
+            StatusChanged?.Invoke(GetStatus());
+            try
+            {
+                await HandleLanRoomWebSocketAsync(ws, initialMessage: null, linkedCts.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _connectedClients);
+                StatusChanged?.Invoke(GetStatus());
+            }
+        });
+
         app.Map("/ws", async (HttpContext ctx) =>
         {
             if (!ctx.WebSockets.IsWebSocketRequest)
@@ -208,7 +276,18 @@ public sealed partial class LanWebServerHost : IAsyncDisposable
             StatusChanged?.Invoke(GetStatus());
             try
             {
-                await _wsHandler(ws, ctx, linkedCts.Token).ConfigureAwait(false);
+                if (string.Equals(ctx.Request.Query["mode"], "lan-room", StringComparison.OrdinalIgnoreCase))
+                {
+                    await HandleLanRoomWebSocketAsync(ws, initialMessage: null, linkedCts.Token).ConfigureAwait(false);
+                    return;
+                }
+
+                // Transparently demuxes LAN room peers (lan.probe / lan.join / lan.ping / binary Proto3)
+                // onto the lock-free LAN room relay while keeping LocalEngineClient RPC & SMIC/SMLD on _wsHandler.
+                var demuxWs = new LanDemuxWebSocket(
+                    ws,
+                    (firstMsg, token) => HandleLanRoomWebSocketAsync(ws, firstMsg, token));
+                await _wsHandler(demuxWs, ctx, linkedCts.Token).ConfigureAwait(false);
             }
             finally
             {
@@ -374,6 +453,8 @@ public sealed partial class LanWebServerHost : IAsyncDisposable
             try { stopCts.Cancel(); } catch { }
         }
 
+        await CloseAllLanRoomPeersAsync().ConfigureAwait(false);
+
         if (app is not null)
         {
             try
@@ -474,6 +555,477 @@ public sealed partial class LanWebServerHost : IAsyncDisposable
         response.Headers["Access-Control-Allow-Headers"] = "*";
         response.Headers["Access-Control-Allow-Private-Network"] = "true";
         response.Headers["Access-Control-Max-Age"] = "86400";
+    }
+
+    private sealed record LanControlEnvelope<T>(string Type, T Payload);
+
+    private readonly record struct InitialWsMessage(WebSocketMessageType MessageType, byte[] Payload);
+
+    private async Task HandleLanRoomWebSocketAsync(WebSocket ws, InitialWsMessage? initialMessage, CancellationToken ct)
+    {
+        var peerId = $"lan-peer-{Guid.NewGuid():N}";
+        var sendGate = new SemaphoreSlim(1, 1);
+        _lanRoomPeers[peerId] = ws;
+        _lanPeerSendGates[peerId] = sendGate;
+
+        var recvBuffer = new byte[64 * 1024];
+        using var messageStream = new MemoryStream();
+
+        try
+        {
+            if (initialMessage is { } first)
+            {
+                await ProcessLanRoomMessageAsync(peerId, ws, first.MessageType, first.Payload, ct).ConfigureAwait(false);
+            }
+
+            while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested)
+            {
+                messageStream.SetLength(0);
+                WebSocketReceiveResult result;
+                do
+                {
+                    result = await ws.ReceiveAsync(recvBuffer, ct).ConfigureAwait(false);
+                    if (result.MessageType == WebSocketMessageType.Close)
+                    {
+                        if (ws.State == WebSocketState.CloseReceived)
+                        {
+                            try
+                            {
+                                await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "Bye", CancellationToken.None)
+                                    .ConfigureAwait(false);
+                            }
+                            catch { }
+                        }
+                        return;
+                    }
+
+                    if (result.Count > 0)
+                    {
+                        if (messageStream.Length + result.Count > MaxWebSocketMessageBytes)
+                        {
+                            try
+                            {
+                                await ws.CloseAsync(WebSocketCloseStatus.MessageTooBig, "Frame exceeds 32 MiB limit", CancellationToken.None)
+                                    .ConfigureAwait(false);
+                            }
+                            catch { }
+                            return;
+                        }
+                        messageStream.Write(recvBuffer, 0, result.Count);
+                    }
+                }
+                while (!result.EndOfMessage);
+
+                var payload = messageStream.ToArray();
+                await ProcessLanRoomMessageAsync(peerId, ws, result.MessageType, payload, ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (WebSocketException) { }
+        catch (ObjectDisposedException) { }
+        finally
+        {
+            _lanRoomPeers.TryRemove(KeyValuePair.Create(peerId, ws));
+            _lanPeerSendGates.TryRemove(KeyValuePair.Create(peerId, sendGate));
+        }
+    }
+
+    private async Task ProcessLanRoomMessageAsync(
+        string senderPeerId,
+        WebSocket senderSocket,
+        WebSocketMessageType messageType,
+        byte[] payload,
+        CancellationToken ct)
+    {
+        if (messageType == WebSocketMessageType.Binary)
+        {
+            if (payload.Length == 0) return;
+            await RelayLanRoomBinaryAsync(senderPeerId, payload, ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (messageType != WebSocketMessageType.Text || payload.Length == 0)
+            return;
+
+        string? msgType = null;
+        long? pingTimestampMs = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(payload);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return;
+
+            if (doc.RootElement.TryGetProperty("type", out var typeProp) && typeProp.ValueKind == JsonValueKind.String)
+                msgType = typeProp.GetString()?.Trim();
+
+            if (string.Equals(msgType, "lan.ping", StringComparison.OrdinalIgnoreCase)
+                && doc.RootElement.TryGetProperty("payload", out var pingPayload)
+                && pingPayload.ValueKind == JsonValueKind.Object
+                && pingPayload.TryGetProperty("timestampMs", out var tsProp)
+                && tsProp.TryGetInt64(out var parsedTs))
+            {
+                pingTimestampMs = parsedTs;
+            }
+            else if (string.Equals(msgType, "lan.roomInfo", StringComparison.OrdinalIgnoreCase)
+                && doc.RootElement.TryGetProperty("payload", out var infoPayload)
+                && infoPayload.ValueKind == JsonValueKind.Object)
+            {
+                TryApplyRoomInfoUpdate(infoPayload);
+                return;
+            }
+        }
+        catch (JsonException)
+        {
+            return;
+        }
+
+        if (string.Equals(msgType, "lan.probe", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(msgType, "lan.join", StringComparison.OrdinalIgnoreCase))
+        {
+            var info = BuildLanRoomInfo();
+            var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(
+                new LanControlEnvelope<LanRoomInfoPayload>("lan.roomInfo", info),
+                EngineJson.Options);
+            await SendLanRoomFrameAsync(senderPeerId, senderSocket, jsonBytes, WebSocketMessageType.Text, ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (string.Equals(msgType, "lan.ping", StringComparison.OrdinalIgnoreCase))
+        {
+            var ts = pingTimestampMs ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(
+                new LanControlEnvelope<object>("lan.pong", new { timestampMs = ts }),
+                EngineJson.Options);
+            await SendLanRoomFrameAsync(senderPeerId, senderSocket, jsonBytes, WebSocketMessageType.Text, ct).ConfigureAwait(false);
+        }
+    }
+
+    private void TryApplyRoomInfoUpdate(JsonElement payload)
+    {
+        var current = BuildLanRoomInfo();
+        string ReadStr(string prop, string fallback) =>
+            payload.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(el.GetString())
+                ? el.GetString()!.Trim()
+                : fallback;
+        int ReadInt(string prop, int fallback) =>
+            payload.TryGetProperty(prop, out var el) && el.TryGetInt32(out var v) && v > 0
+                ? v
+                : fallback;
+        bool ReadBool(string prop, bool fallback) =>
+            payload.TryGetProperty(prop, out var el) && el.ValueKind is JsonValueKind.True or JsonValueKind.False
+                ? el.GetBoolean()
+                : fallback;
+
+        var updated = current with
+        {
+            RoomId = ReadStr("roomId", current.RoomId),
+            RoomCode = ReadStr("roomCode", current.RoomCode),
+            RoomName = ReadStr("roomName", current.RoomName),
+            HostName = ReadStr("hostName", current.HostName),
+            HostPeerId = ReadStr("hostPeerId", current.HostPeerId),
+            ArenaId = ReadStr("arenaId", current.ArenaId),
+            VenueId = ReadStr("venueId", current.VenueId),
+            Format = ReadStr("format", current.Format),
+            MaxMembers = ReadInt("maxMembers", current.MaxMembers),
+            HasPassword = ReadBool("hasPassword", current.HasPassword),
+            AllowDirectControl = ReadBool("allowDirectControl", current.AllowDirectControl),
+            LastSeenMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        };
+
+        lock (_roomInfoGate)
+            _hostedRoomInfoOverride = updated;
+    }
+
+    private LanRoomInfoPayload BuildLanRoomInfo()
+    {
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        LanRoomInfoPayload? provided = null;
+        try { provided = _roomInfoProvider?.Invoke(); }
+        catch { }
+
+        if (provided is null)
+        {
+            lock (_roomInfoGate)
+                provided = _hostedRoomInfoOverride;
+        }
+
+        var connectedPeers = _lanRoomPeers.Count;
+        var effectiveCount = Math.Max(1, Math.Max(provided?.MemberCount ?? 0, connectedPeers));
+
+        if (provided is not null)
+        {
+            return provided with
+            {
+                MemberCount = effectiveCount,
+                PlayerCount = effectiveCount,
+                Source = "lan-ws",
+                LanPort = _boundPort > 0 ? _boundPort : provided.LanPort,
+                AppVersion = string.IsNullOrWhiteSpace(provided.AppVersion)
+                    ? EngineProtocolConstants.EngineVersion
+                    : provided.AppVersion,
+                LastSeenMs = nowMs
+            };
+        }
+
+        var hostName = string.IsNullOrWhiteSpace(Environment.UserName) ? "SimMaster Host" : Environment.UserName.Trim();
+        var machine = string.IsNullOrWhiteSpace(Environment.MachineName) ? "SimMaster" : Environment.MachineName.Trim();
+        return new LanRoomInfoPayload(
+            RoomId: $"lan-{(_boundPort > 0 ? _boundPort : EngineProtocolConstants.DefaultLanWebServerPort)}",
+            RoomCode: "000000",
+            RoomName: $"{machine} LAN Room",
+            HostName: hostName,
+            HostPeerId: "lan-host",
+            ArenaId: "rmuc2027_7v7",
+            VenueId: "default_studio",
+            Format: "7V7",
+            MemberCount: effectiveCount,
+            PlayerCount: effectiveCount,
+            MaxMembers: 14,
+            HasPassword: false,
+            AllowDirectControl: true,
+            Source: "lan-ws",
+            LanPort: _boundPort,
+            AppVersion: EngineProtocolConstants.EngineVersion,
+            LastSeenMs: nowMs);
+    }
+
+    private async Task RelayLanRoomBinaryAsync(string senderPeerId, ReadOnlyMemory<byte> payload, CancellationToken ct)
+    {
+        var targets = _lanRoomPeers
+            .Where(kv => !string.Equals(kv.Key, senderPeerId, StringComparison.Ordinal))
+            .ToArray();
+
+        foreach (var (targetPeerId, targetSocket) in targets)
+        {
+            await SendLanRoomFrameAsync(targetPeerId, targetSocket, payload, WebSocketMessageType.Binary, ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task SendLanRoomFrameAsync(
+        string targetPeerId,
+        WebSocket socket,
+        ReadOnlyMemory<byte> payload,
+        WebSocketMessageType messageType,
+        CancellationToken ct)
+    {
+        if (socket.State != WebSocketState.Open) return;
+        if (!_lanPeerSendGates.TryGetValue(targetPeerId, out var sendGate)) return;
+
+        try
+        {
+            await sendGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                if (socket.State != WebSocketState.Open) return;
+                await socket.SendAsync(payload, messageType, endOfMessage: true, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                sendGate.Release();
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (WebSocketException) { }
+        catch (ObjectDisposedException) { }
+    }
+
+    private async Task CloseAllLanRoomPeersAsync()
+    {
+        var peers = _lanRoomPeers.ToArray();
+        _lanRoomPeers.Clear();
+        _lanPeerSendGates.Clear();
+
+        foreach (var (_, socket) in peers)
+        {
+            try
+            {
+                if (socket.State == WebSocketState.Open)
+                {
+                    await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "LAN server stopping", CancellationToken.None)
+                        .WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false);
+                }
+            }
+            catch { }
+        }
+    }
+
+    internal static bool IsLanRoomFirstMessage(WebSocketMessageType messageType, ReadOnlySpan<byte> payload)
+    {
+        if (messageType == WebSocketMessageType.Binary)
+        {
+            if (payload.Length < 2) return false;
+            if (payload.Length >= 4)
+            {
+                var magic = BinaryPrimitives.ReadUInt32LittleEndian(payload[..4]);
+                if (magic == EngineProtocolConstants.SmicMagic || magic == EngineProtocolConstants.SmldMagic)
+                    return false;
+            }
+            return true;
+        }
+
+        if (messageType != WebSocketMessageType.Text || payload.IsEmpty)
+            return false;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(payload.ToArray());
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
+            if (!doc.RootElement.TryGetProperty("type", out var typeProp) || typeProp.ValueKind != JsonValueKind.String)
+                return false;
+
+            var msgType = typeProp.GetString()?.Trim();
+            return string.Equals(msgType, "lan.probe", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(msgType, "lan.join", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(msgType, "lan.ping", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(msgType, "lan.roomInfo", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Inspects only the first incoming message on <c>/ws</c> so LAN multiplayer peers
+    /// (<c>lan.probe</c> / <c>lan.join</c> / <c>lan.ping</c> / binary Proto3 frames) seamlessly enter
+    /// the lock-free LAN room relay without breaking LocalEngineClient RPC or SMIC/SMLD streams.
+    /// </summary>
+    private sealed class LanDemuxWebSocket(
+        WebSocket inner,
+        Func<InitialWsMessage, CancellationToken, Task> lanRoomHandler) : WebSocket
+    {
+        private bool _firstMessageHandled;
+        private bool _delegatedToLanRoom;
+        private byte[]? _bufferedFirstPayload;
+        private int _bufferedOffset;
+        private WebSocketMessageType _bufferedType;
+
+        public override WebSocketCloseStatus? CloseStatus =>
+            _delegatedToLanRoom ? WebSocketCloseStatus.NormalClosure : inner.CloseStatus;
+
+        public override string? CloseStatusDescription =>
+            _delegatedToLanRoom ? "LAN room session completed" : inner.CloseStatusDescription;
+
+        public override WebSocketState State =>
+            _delegatedToLanRoom ? WebSocketState.Closed : inner.State;
+
+        public override string? SubProtocol => inner.SubProtocol;
+
+        public override void Abort() => inner.Abort();
+
+        public override Task CloseAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) =>
+            _delegatedToLanRoom ? Task.CompletedTask : inner.CloseAsync(closeStatus, statusDescription, cancellationToken);
+
+        public override Task CloseOutputAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) =>
+            _delegatedToLanRoom ? Task.CompletedTask : inner.CloseOutputAsync(closeStatus, statusDescription, cancellationToken);
+
+        public override void Dispose()
+        {
+            // Underlying WebSocket lifecycle is owned by the /ws endpoint using-block.
+        }
+
+        public override Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken) =>
+            inner.SendAsync(buffer, messageType, endOfMessage, cancellationToken);
+
+        public override ValueTask SendAsync(ReadOnlyMemory<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken) =>
+            inner.SendAsync(buffer, messageType, endOfMessage, cancellationToken);
+
+        public override async Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken)
+        {
+            if (_delegatedToLanRoom)
+                return new WebSocketReceiveResult(0, WebSocketMessageType.Close, endOfMessage: true, WebSocketCloseStatus.NormalClosure, "LAN room session completed");
+
+            if (_bufferedFirstPayload is not null)
+                return DrainBuffered(buffer);
+
+            if (_firstMessageHandled)
+                return await inner.ReceiveAsync(buffer, cancellationToken).ConfigureAwait(false);
+
+            _firstMessageHandled = true;
+            var first = await ReadFirstCompleteMessageAsync(cancellationToken).ConfigureAwait(false);
+            if (first.Closed)
+                return new WebSocketReceiveResult(0, WebSocketMessageType.Close, endOfMessage: true, first.CloseStatus, first.CloseStatusDescription);
+
+            if (IsLanRoomFirstMessage(first.MessageType, first.Payload))
+            {
+                _delegatedToLanRoom = true;
+                await lanRoomHandler(new InitialWsMessage(first.MessageType, first.Payload), cancellationToken).ConfigureAwait(false);
+                return new WebSocketReceiveResult(0, WebSocketMessageType.Close, endOfMessage: true, WebSocketCloseStatus.NormalClosure, "LAN room session completed");
+            }
+
+            _bufferedFirstPayload = first.Payload;
+            _bufferedOffset = 0;
+            _bufferedType = first.MessageType;
+            return DrainBuffered(buffer);
+        }
+
+        public override async ValueTask<ValueWebSocketReceiveResult> ReceiveAsync(Memory<byte> buffer, CancellationToken cancellationToken)
+        {
+            if (!_firstMessageHandled || _bufferedFirstPayload is not null || _delegatedToLanRoom)
+            {
+                var temp = new byte[Math.Max(1, buffer.Length)];
+                var res = await ReceiveAsync(new ArraySegment<byte>(temp, 0, buffer.Length), cancellationToken).ConfigureAwait(false);
+                if (res.Count > 0)
+                    temp.AsSpan(0, res.Count).CopyTo(buffer.Span);
+                return new ValueWebSocketReceiveResult(res.Count, res.MessageType, res.EndOfMessage);
+            }
+
+            return await inner.ReceiveAsync(buffer, cancellationToken).ConfigureAwait(false);
+        }
+
+        private WebSocketReceiveResult DrainBuffered(ArraySegment<byte> destination)
+        {
+            var payload = _bufferedFirstPayload!;
+            var remaining = payload.Length - _bufferedOffset;
+            var toCopy = Math.Min(remaining, destination.Count);
+            if (toCopy > 0)
+            {
+                Buffer.BlockCopy(payload, _bufferedOffset, destination.Array!, destination.Offset, toCopy);
+                _bufferedOffset += toCopy;
+            }
+
+            var endOfMessage = _bufferedOffset >= payload.Length;
+            var type = _bufferedType;
+            if (endOfMessage)
+            {
+                _bufferedFirstPayload = null;
+                _bufferedOffset = 0;
+            }
+
+            return new WebSocketReceiveResult(toCopy, type, endOfMessage);
+        }
+
+        private async Task<(bool Closed, WebSocketCloseStatus? CloseStatus, string? CloseStatusDescription, WebSocketMessageType MessageType, byte[] Payload)>
+            ReadFirstCompleteMessageAsync(CancellationToken ct)
+        {
+            var chunk = new byte[16 * 1024];
+            using var ms = new MemoryStream();
+            WebSocketReceiveResult res;
+            do
+            {
+                res = await inner.ReceiveAsync(chunk, ct).ConfigureAwait(false);
+                if (res.MessageType == WebSocketMessageType.Close)
+                    return (true, res.CloseStatus, res.CloseStatusDescription, WebSocketMessageType.Close, []);
+
+                if (res.Count > 0)
+                {
+                    if (ms.Length + res.Count > MaxWebSocketMessageBytes)
+                    {
+                        try
+                        {
+                            await inner.CloseAsync(WebSocketCloseStatus.MessageTooBig, "Frame exceeds 32 MiB limit", CancellationToken.None)
+                                .ConfigureAwait(false);
+                        }
+                        catch { }
+                        return (true, WebSocketCloseStatus.MessageTooBig, "Frame exceeds 32 MiB limit", WebSocketMessageType.Close, []);
+                    }
+                    ms.Write(chunk, 0, res.Count);
+                }
+            }
+            while (!res.EndOfMessage);
+
+            return (false, null, null, res.MessageType, ms.ToArray());
+        }
     }
 
     public async ValueTask DisposeAsync()

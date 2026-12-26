@@ -68,13 +68,53 @@ internal static class MdnsCodec
     [
         "vmware", "vmnet", "virtualbox", "vbox", "hyper-v", "vethernet", "wsl", "docker", "br-", "veth",
         "zerotier", "tailscale", "wireguard", "openvpn", "clash", "mihomo", "wintun", "tap", "tun", "npcap",
-        "hamachi", "radmin", "bluetooth", L.Get("mdnsCodec.Bluetooth"), "vpn"
+        "hamachi", "radmin", "bluetooth", "蓝牙", L.Get("mdnsCodec.Bluetooth"), "vpn", "loopback", "pseudo"
     ];
 
+    private static readonly IReadOnlySet<string> EmptyStringSet = new HashSet<string>(StringComparer.Ordinal);
     private static readonly object InterfaceGate = new();
     private static Task<IReadOnlyList<IPAddress>>? _pending;
     private static IReadOnlyList<IPAddress>? _cached;
+    private static IReadOnlySet<string>? _cachedVirtualIps;
     private static long _expires;
+
+    internal static bool IsVirtualInterface(string? name, string? description)
+    {
+        foreach (var marker in VirtualMarkers)
+        {
+            if (string.IsNullOrWhiteSpace(marker)) continue;
+            if ((!string.IsNullOrEmpty(name) && name.Contains(marker, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrEmpty(description) && description.Contains(marker, StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    internal static bool IsNonLanIpv4(IPAddress address)
+    {
+        if (address.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(address))
+            return true;
+        var b = address.GetAddressBytes();
+        if (b[0] == 0) return true;
+        if (b[0] == 169 && b[1] == 254) return true; // APIPA link-local
+        if (b[0] == 198 && (b[1] is 18 or 19)) return true; // RFC 2544 benchmark / Clash fake-IP
+        return false;
+    }
+
+    internal static bool IsRfc1918Ipv4(IPAddress address)
+    {
+        if (address.AddressFamily != AddressFamily.InterNetwork)
+            return false;
+        var b = address.GetAddressBytes();
+        if (b[0] == 10) return true;
+        if (b[0] == 172 && b[1] is >= 16 and <= 31) return true;
+        if (b[0] == 192 && b[1] == 168) return true;
+        return false;
+    }
+
+    internal static IReadOnlySet<string> VirtualInterfaceIps() => Volatile.Read(ref _cachedVirtualIps) ?? EmptyStringSet;
 
     private static bool IsValidRoomCode(string? code) =>
         !string.IsNullOrEmpty(code) && code.Length == 6 && code.All(char.IsLetterOrDigit);
@@ -308,9 +348,11 @@ internal static class MdnsCodec
             hostPid = pidParsed;
 
         var portResolved = srvEntry.Port > 0 ? srvEntry.Port : 7777;
-        var hostIp = ValidIpv4(fallbackSenderIp);
-        if (hostIp is null && !string.IsNullOrEmpty(srvEntry.Target))
-            hostIp = ValidIpv4(aByHost.GetValueOrDefault(srvEntry.Target));
+        var senderAddr = ValidIpv4(fallbackSenderIp);
+        var recordAddr = !string.IsNullOrEmpty(srvEntry.Target) ? ValidIpv4(aByHost.GetValueOrDefault(srvEntry.Target)) : null;
+        var hostIp = (senderAddr is not null && !IsNonLanIpv4(senderAddr))
+            ? senderAddr
+            : (recordAddr is not null && !IsNonLanIpv4(recordAddr) ? recordAddr : senderAddr ?? recordAddr);
 
         var effectiveTtl = ptrInstance is not null ? ptrTtl : (srvEntry.Port > 0 ? srvEntry.Ttl : txtEntry.Ttl);
         if (ptrInstance is not null && ptrTtl == 0) effectiveTtl = 0;
@@ -359,7 +401,8 @@ internal static class MdnsCodec
 
     private static IReadOnlyList<IPAddress> ReadMulticastInterfaces()
     {
-        var result = new List<(IPAddress Addr, bool Virtual, bool HasGateway)>();
+        var result = new List<(IPAddress Addr, bool HasGateway)>();
+        var virtualIps = new HashSet<string>(StringComparer.Ordinal);
         NetworkInterface[] interfaces;
         try { interfaces = NetworkInterface.GetAllNetworkInterfaces(); }
         catch (NetworkInformationException) { return []; }
@@ -375,32 +418,35 @@ internal static class MdnsCodec
                 }
 
                 var props = nic.GetIPProperties();
+                var isVirtual = IsVirtualInterface(nic.Name, nic.Description);
+                if (isVirtual)
+                {
+                    foreach (var uni in props.UnicastAddresses)
+                    {
+                        if (uni.Address.AddressFamily == AddressFamily.InterNetwork)
+                            virtualIps.Add(uni.Address.ToString());
+                    }
+                    continue;
+                }
+
                 var hasGateway = props.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork
                     && !g.Address.Equals(IPAddress.Any));
-                var isVirtual = VirtualMarkers.Any(marker =>
-                    nic.Name.Contains(marker, StringComparison.OrdinalIgnoreCase)
-                    || nic.Description.Contains(marker, StringComparison.OrdinalIgnoreCase));
 
                 foreach (var uni in props.UnicastAddresses)
                 {
                     var addr = uni.Address;
-                    if (addr.AddressFamily != AddressFamily.InterNetwork
-                        || addr.Equals(IPAddress.Any)
-                        || IPAddress.IsLoopback(addr))
-                    {
+                    if (IsNonLanIpv4(addr))
                         continue;
-                    }
-                    var bytes = addr.GetAddressBytes();
-                    if (bytes[0] == 169 && bytes[1] == 254) continue;
-                    result.Add((addr, isVirtual, hasGateway));
+                    result.Add((addr, hasGateway));
                 }
             }
             catch (NetworkInformationException) { }
         }
 
+        Volatile.Write(ref _cachedVirtualIps, virtualIps);
+
         return result
-            .OrderBy(item => item.Virtual)
-            .ThenByDescending(item => item.HasGateway)
+            .OrderByDescending(item => item.HasGateway)
             .Select(item => item.Addr)
             .Distinct()
             .ToArray();
@@ -786,23 +832,7 @@ public sealed class LanDiscoveryService : IDisposable
                     continue;
                 }
 
-                var discovered = new DiscoveredLanRoom(
-                    RoomId: ann.RoomId,
-                    RoomName: ann.RoomName,
-                    HostIp: ann.HostIp,
-                    Port: ann.Port,
-                    MapId: ann.MapId,
-                    Format: ann.Format,
-                    MemberCount: ann.MemberCount,
-                    HostPid: ann.HostPid,
-                    LastSeenUtc: DateTimeOffset.UtcNow,
-                    HasPassword: ann.HasPassword,
-                    RoomCode: ann.RoomCode,
-                    AllowNewJoins: ann.AllowNewJoins,
-                    BroadcastInLobby: ann.BroadcastInLobby,
-                    Tags: ann.Tags);
-
-                _rooms[ann.RoomId] = discovered;
+                UpsertDiscoveredRoom(ann);
                 PruneExpired();
                 NotifyUpdated();
             }
@@ -815,6 +845,64 @@ public sealed class LanDiscoveryService : IDisposable
             }
         }
     }
+
+    /// <summary>
+    /// Merges a discovered mDNS announcement while preventing loopback, non-LAN (e.g. 198.18.0.0/15, 169.254.0.0/16),
+    /// or virtual-NIC sender IPs from overwriting an already-discovered physical RFC1918 LAN IP for the same room.
+    /// </summary>
+    internal DiscoveredLanRoom UpsertDiscoveredRoom(
+        MdnsServiceAnnouncement ann,
+        DateTimeOffset? nowUtc = null,
+        IReadOnlySet<string>? virtualNicIps = null)
+    {
+        var now = nowUtc ?? DateTimeOffset.UtcNow;
+        var vIps = virtualNicIps ?? MdnsCodec.VirtualInterfaceIps();
+
+        return _rooms.AddOrUpdate(
+            ann.RoomId,
+            _ => BuildRoom(ann, ann.HostIp, now),
+            (_, existing) =>
+            {
+                var existingFresh = (now - existing.LastSeenUtc) <= TimeSpan.FromMilliseconds(ExpiryMs);
+                var effectiveHostIp = existingFresh && ShouldPreserveExistingHostIp(existing.HostIp, ann.HostIp, vIps)
+                    ? existing.HostIp
+                    : ann.HostIp;
+                return BuildRoom(ann, effectiveHostIp, now);
+            });
+    }
+
+    internal static bool ShouldPreserveExistingHostIp(string existingHostIp, string incomingHostIp, IReadOnlySet<string> virtualNicIps)
+    {
+        var existingRank = ClassifyHostIpPriority(existingHostIp, virtualNicIps);
+        var incomingRank = ClassifyHostIpPriority(incomingHostIp, virtualNicIps);
+        return existingRank > incomingRank && existingRank >= 2;
+    }
+
+    private static int ClassifyHostIpPriority(string? ipText, IReadOnlySet<string> virtualNicIps)
+    {
+        if (string.IsNullOrWhiteSpace(ipText) || !IPAddress.TryParse(ipText, out var ip))
+            return 0;
+        if (MdnsCodec.IsNonLanIpv4(ip) || virtualNicIps.Contains(ip.ToString()))
+            return 1;
+        return MdnsCodec.IsRfc1918Ipv4(ip) ? 3 : 2;
+    }
+
+    private static DiscoveredLanRoom BuildRoom(MdnsServiceAnnouncement ann, string hostIp, DateTimeOffset lastSeenUtc) =>
+        new(
+            RoomId: ann.RoomId,
+            RoomName: ann.RoomName,
+            HostIp: hostIp,
+            Port: ann.Port,
+            MapId: ann.MapId,
+            Format: ann.Format,
+            MemberCount: ann.MemberCount,
+            HostPid: ann.HostPid,
+            LastSeenUtc: lastSeenUtc,
+            HasPassword: ann.HasPassword,
+            RoomCode: ann.RoomCode,
+            AllowNewJoins: ann.AllowNewJoins,
+            BroadcastInLobby: ann.BroadcastInLobby,
+            Tags: ann.Tags);
 
     private async Task AnnounceAndRespondLoopAsync(Func<LanBeaconPacket?> packetProvider, bool effectiveLanVisible, CancellationToken ct)
     {

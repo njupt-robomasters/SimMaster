@@ -2,18 +2,24 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RoomDirectoryEntry, RoomMemberView } from '@/contracts';
+import { MatchStage, type MatchRobotSnapshot, type MatchSnapshot, type RoomDirectoryEntry, type RoomMemberView } from '@/contracts';
 import { I18nProvider } from '@/i18n';
 import { assetManager } from '@/assets';
 import { audioManager } from '@/audio';
+import { InputAdapter, isEditableElement } from '@/input';
 import { offlineLogger } from '@/logging';
+import { WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
+import { ArenaViewportController } from '@/app/ArenaViewportController';
 import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
 import { HudRoomPanel } from '@/ui/arena/HudRoomPanel';
 import { PlayerSettingsPanelView } from '@/ui/arena/PlayerSettingsPanelView';
 import { QuickGraphicsPopover } from '@/ui/arena/QuickGraphicsPopover';
 import { QuickSimPopover } from '@/ui/arena/QuickSimPopover';
 import { HeatReticleCanvas } from '@/ui/hud/HeatReticleCanvas';
+import { TopScoreboardBar } from '@/ui/hud/TopScoreboardBar';
+import { OfficialAuxPanelsHost } from '@/ui/hud/overlays/OfficialAuxPanelsHost';
+import { canRobotUseLocalSupplyZone, deriveSupplyModalsState } from '@/ui/hud/overlays/supplyModalState';
 import { DEFAULT_WEB_GPU_ADAPTERS } from '@/app/PlatformShellAdapter';
 import { LocalEngineBridge } from '@/app/runtime/LocalEngineBridge';
 import { registerRuntimeCommands } from '@/app/runtime/RuntimeCommandRegistrar';
@@ -613,6 +619,7 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
       }),
       subscribeFormations: () => () => {},
     };
+    useAppStore.getState().setCurrentRoom(SAMPLE_ROOM);
     const container = mount(
       React.createElement(
         React.Fragment,
@@ -1043,5 +1050,347 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
     for (const sw of disabledSwitches) {
       expect(sw.closest('.opacity-65')).toBeNull();
     }
+  });
+});
+
+describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
+  it('P0-1 & P1-5: P-panel slider/dropdown/reset update in-place without closing, preserve running match, and allow P/ESC dismissal from select/range focus', async () => {
+    const onApplySpy = vi.fn();
+    const onCloseSpy = vi.fn();
+    const onSensSpy = vi.fn();
+    const onPerfSpy = vi.fn();
+    useAppStore.getState().setSelectedTeam('red');
+    useAppStore.getState().setSelectedRobotId(3);
+
+    const container = mount(
+      React.createElement(PlayerSettingsPanelView, {
+        isOpen: true,
+        onClose: onCloseSpy,
+        onApply: onApplySpy,
+        onSensitivityChange: onSensSpy,
+        onPerformanceChange: onPerfSpy,
+      }),
+    );
+
+    // Drag 控制灵敏度 -> live callback ONLY, NEVER closes or triggers login onApply
+    const sensSlider = container.querySelector<HTMLInputElement>('input[type="range"][aria-label="控制灵敏度"]')!;
+    setRangeValue(sensSlider, 62);
+    expect(onSensSpy).toHaveBeenCalledWith(62);
+    expect(onApplySpy).not.toHaveBeenCalled();
+    expect(onCloseSpy).not.toHaveBeenCalled();
+
+    // Change 底盘类型 & 发射机构类型 -> live performance callback ONLY, NEVER closes or resets match
+    const chassisSel = container.querySelector<HTMLSelectElement>('select[aria-label="底盘类型"]')!;
+    act(() => {
+      chassisSel.value = 'power';
+      chassisSel.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(onPerfSpy).toHaveBeenCalledWith(3, 'power', 'cooling');
+    expect(onApplySpy).not.toHaveBeenCalled();
+    expect(onCloseSpy).not.toHaveBeenCalled();
+
+    // Click 一键重置 -> resets in-place without closing or calling onApply
+    const resetBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '一键重置',
+    )!;
+    click(resetBtn);
+    expect(onSensSpy).toHaveBeenLastCalledWith(36);
+    expect(onPerfSpy).toHaveBeenLastCalledWith(3, 'health', 'cooling');
+    expect(onApplySpy).not.toHaveBeenCalled();
+    expect(onCloseSpy).not.toHaveBeenCalled();
+
+    // P1-5: Pressing P or Escape while <select> or <input type="range"> has focus MUST dismiss P-panel!
+    expect(isEditableElement(chassisSel)).toBe(false);
+    expect(isEditableElement(sensSlider)).toBe(false);
+    const textInput = document.createElement('input');
+    textInput.type = 'text';
+    expect(isEditableElement(textInput)).toBe(true);
+
+    act(() => {
+      chassisSel.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', code: 'KeyP', bubbles: true, cancelable: true }));
+    });
+    expect(onCloseSpy).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      sensSlider.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(onCloseSpy).toHaveBeenCalledTimes(2);
+
+    // ArenaViewportController.applyPlayerVehicleConfig preserves active InProgress match & QuickSimPopover params
+    const session = new WebLocalSession({
+      enableWasmWorker: false,
+      autoRunLoop: false,
+      initialArenaId: 'rmuc2027_7v7',
+      initialRobotId: 3,
+    });
+    try {
+      session.setRobotParameters({ projectileMuzzleSpeedMps: 19.5, autoAimMode: 'both' });
+      session.getRefereeEngine().skipToStage(MatchStage.InProgress);
+      session.getRefereeEngine().advance(15);
+      const ctrl = new ArenaViewportController({}, { runtime: { session } as never });
+      useAppStore.getState().setArenaId('rmuc2027_7v7');
+      useAppStore.getState().setSelectedTeam('red');
+      useAppStore.getState().setSelectedRobotId(3);
+
+      // Logout to spectator mid-match -> keeps InProgress!
+      await ctrl.applyPlayerVehicleConfig(
+        {
+          team: 'spectator',
+          robotId: 0,
+          profileId: 'wheel_leg',
+          controlSource: 'direct',
+          autoAimMode: 'enemy',
+          sensitivity: 50,
+          chassisPriority: 'health',
+          weaponPriority: 'cooling',
+          muzzleSpeedMps: 24,
+        },
+        null,
+      );
+      expect(session.getRefereeEngine().currentStage).toBe(MatchStage.InProgress);
+      expect(session.isSpectatorMode()).toBe(true);
+      expect(session.getLatestMatchSnapshot().elapsedSeconds).toBeCloseTo(15, 2);
+
+      // Log into R4 mid-match -> STILL keeps InProgress (never wipes to NotStarted)!
+      await ctrl.applyPlayerVehicleConfig(
+        {
+          team: 'red',
+          robotId: 4,
+          profileId: 'wheel_leg',
+          controlSource: 'direct',
+          autoAimMode: 'enemy',
+          sensitivity: 50,
+          chassisPriority: 'health',
+          weaponPriority: 'cooling',
+          muzzleSpeedMps: 24,
+        },
+        null,
+      );
+      expect(session.getRefereeEngine().currentStage).toBe(MatchStage.InProgress);
+      expect(session.isSpectatorMode()).toBe(false);
+      expect(session.getRefereeEngine().getRobotInternal(4)?.isOnline).toBe(true);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  it('P0-4: InputAdapter respects e.defaultPrevented, scoreboard popups & M BigMap consume ESC cleanly and BigMap releases pointer lock', () => {
+    // 1. InputAdapter ignores defaultPrevented Escape (zero double-toggle after App.tsx)
+    const openSettingsSpy = vi.fn();
+    const adapter = new InputAdapter({ callbacks: { onOpenSettings: openSettingsSpy } });
+    adapter.attach(null, window, document);
+    try {
+      const preventedEsc = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
+      preventedEsc.preventDefault();
+      window.dispatchEvent(preventedEsc);
+      expect(openSettingsSpy).not.toHaveBeenCalled();
+    } finally {
+      adapter.detach();
+    }
+
+    // 2. Scoreboard right-click popup + App ESC priority + outside-click dismissal
+    const snap: MatchSnapshot = {
+      sequence: 1,
+      resetSequence: 1,
+      arenaId: 'rmuc2027_7v7',
+      stage: MatchStage.InProgress,
+      phaseRemainingSeconds: 360,
+      elapsedSeconds: 60,
+      redGold: 800,
+      blueGold: 800,
+      redBaseHp: 10000,
+      blueBaseHp: 10000,
+      redOutpostHp: 1000,
+      blueOutpostHp: 1000,
+      redScore: 0,
+      blueScore: 0,
+      redControl: 0,
+      blueControl: 0,
+      winnerTeam: 0,
+      winReasonCode: 0,
+      currentRound: 1,
+      totalRounds: 3,
+      robots: [],
+      territories: [],
+      rune: {
+        angleRad: 0, direction: 1, redStage: 0, blueStage: 0, redLitMask: 0, blueLitMask: 0,
+        redRemainingSec: 0, blueRemainingSec: 0, isLarge: false, isStopped: false,
+      },
+      customUiGraphics: [],
+      muzzleSpeedMps: 24,
+    };
+    const bigMapSpy = vi.fn();
+    useAppStore.getState().setScreen('arena');
+
+    const container = mount(
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(App),
+        React.createElement(TopScoreboardBar, {
+          snapshot: snap,
+          viewerTeam: 'spectator',
+          renderStats: useAppStore.getState().renderStats,
+          perf: useAppStore.getState().perfStats,
+          collapsed: false,
+          onToggleCollapse: () => {},
+          canManageRoom: true,
+        }),
+        React.createElement(OfficialAuxPanelsHost, {
+          snapshot: snap,
+          localRobot: undefined,
+          isSpectator: true,
+          onBigMapOpenChange: bigMapSpy,
+        }),
+      ),
+    );
+
+    // Right-click Red 3 card -> opens RobotPrecisionRefereeMenu
+    const r3Card = container.querySelector('[data-roster-card="3"]');
+    expect(r3Card).not.toBeNull();
+    act(() => {
+      r3Card!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector('[data-robot-context-menu]')).not.toBeNull();
+
+    // 1st ESC closes scoreboard popup ONLY (does NOT open ArenaEscConfirmModal)
+    pressEscape();
+    expect(container.querySelector('[data-robot-context-menu]')).toBeNull();
+    expect(useAppStore.getState().openOverlays.settings).toBe(false);
+
+    // Reopen & click outside -> dismisses via capture pointerdown
+    act(() => {
+      r3Card!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector('[data-robot-context-menu]')).not.toBeNull();
+    act(() => {
+      document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector('[data-robot-context-menu]')).toBeNull();
+
+    // Press M -> opens BigMap and notifies onBigMapOpenChange(true); 1st ESC closes BigMap WITHOUT opening ESC confirm modal
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', code: 'KeyM', bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector('[data-official-aux-panel="map"]')).not.toBeNull();
+    expect(bigMapSpy).toHaveBeenLastCalledWith(true);
+
+    pressEscape();
+    expect(container.querySelector('[data-official-aux-panel="map"]')).toBeNull();
+    expect(bigMapSpy).toHaveBeenLastCalledWith(false);
+    expect(useAppStore.getState().openOverlays.settings).toBe(false);
+  });
+
+  it('P1-6 & P1-7: QuickSimPopover switches vehicle profile & locks mid-match; supplyModalState works in lab_flat and 7V7 Base/Outpost', () => {
+    // P1-6: QuickSimPopover switches profile in NotStarted and locks in InProgress
+    const switchSpy = vi.fn().mockResolvedValue(undefined);
+    const st = useAppStore.getState();
+    st.setScreen('arena');
+    st.setSelectedTeam('red');
+    st.setSelectedRobotId(3);
+    st.setSelectedProfileId('wheel_leg');
+    st.registerCommands({ switchPlayerRobot: switchSpy });
+
+    const container = mount(React.createElement(QuickSimPopover, { onClose: () => {} }));
+    const profileSelect = container.querySelector<HTMLSelectElement>('select[aria-label="当前战车"]')!;
+    expect(profileSelect.disabled).toBe(false);
+    const otherProfile = useAppStore.getState().robotCatalog.find((r) => r.profileId !== 'wheel_leg')!.profileId;
+    act(() => {
+      profileSelect.value = otherProfile;
+      profileSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(useAppStore.getState().selectedProfileId).toBe(otherProfile);
+    expect(switchSpy).toHaveBeenCalledWith(expect.objectContaining({ robotId: 3, profileId: otherProfile }));
+
+    // Lock vehicle switching during MatchStage.InProgress
+    const baseRobot: MatchRobotSnapshot = {
+      robotId: 3, team: 'red', profileId: otherProfile, hp: 200, maxHp: 200, level: 1, experience: 0,
+      ammoRemaining: 999, ammoReserve: 0, currentHeat: 0, heatLimit: 100, coolingRate: 20,
+      chassisPowerWatts: 40, chassisPowerLimitWatts: 60, superCapEnergyRatio: 1,
+      chassisCutSeconds: 0, overpowerRemainingSeconds: 0, respawnRemainingSeconds: 0, respawnTotalSeconds: 15,
+      invulnerableSeconds: 0, weaknessRemainingSeconds: 0, fireLockRemainingSeconds: 0,
+      isAlive: true, isOnline: true, isDisabled: false, isHeatLocked: false, isRedCardEjected: false,
+      yellowCards: 0, inSupplyZone: false, damageDealt: 0, kills: 0, rfidMask1: 0, rfidMask2: 0, buffs: [],
+    };
+    const inProgressSnap: MatchSnapshot = {
+      sequence: 2, resetSequence: 1, arenaId: 'rmuc2027_7v7', stage: MatchStage.InProgress,
+      phaseRemainingSeconds: 400, elapsedSeconds: 20, redGold: 800, blueGold: 800,
+      redBaseHp: 10000, blueBaseHp: 10000, redOutpostHp: 1000, blueOutpostHp: 1000,
+      redScore: 0, blueScore: 0, redControl: 0, blueControl: 0, winnerTeam: 0, winReasonCode: 0,
+      currentRound: 1, totalRounds: 3, robots: [baseRobot], territories: [],
+      rune: {
+        angleRad: 0, direction: 1, redStage: 0, blueStage: 0, redLitMask: 0, blueLitMask: 0,
+        redRemainingSec: 0, blueRemainingSec: 0, isLarge: false, isStopped: false,
+      },
+      customUiGraphics: [], muzzleSpeedMps: 24,
+    };
+    act(() => {
+      useAppStore.getState().setMatchSnapshot(inProgressSnap);
+    });
+    expect(profileSelect.disabled).toBe(true);
+
+    // P1-7a: lab_flat bypasses 1000-round team quota cap even when robots start with 999 ammo each
+    const flatSnap: MatchSnapshot = {
+      ...inProgressSnap,
+      arenaId: 'lab_flat',
+      stage: MatchStage.NotStarted,
+      redGold: 9999,
+      robots: [
+        { ...baseRobot, robotId: 1, ammoRemaining: 999 },
+        { ...baseRobot, robotId: 3, ammoRemaining: 999 },
+        { ...baseRobot, robotId: 4, ammoRemaining: 999 },
+      ],
+    };
+    const flatState = deriveSupplyModalsState({
+      snapshot: flatSnap,
+      robot: flatSnap.robots[1],
+      viewerTeam: 'red',
+      activeModal: 'ammo',
+      supplyAmount: 50,
+      teamAmmoQuotaTotal: 1000,
+      outOfCombatSeconds: 0,
+    });
+    expect(flatState.localSupplyError).toBeNull();
+    expect(flatState.maxPurchasable).toBeGreaterThanOrEqual(100);
+
+    // P1-7b: 7V7 InProgress allows local supply at Own Base (bit 2) & Friendly Outpost (bit 8)
+    const redBaseRobot = { ...baseRobot, ammoRemaining: 0, inSupplyZone: false, rfidMask1: 1 << 2 };
+    const base7v7Snap: MatchSnapshot = {
+      ...inProgressSnap,
+      robots: [redBaseRobot],
+      territories: [
+        {
+          team: 'red', kind: 0, fullOwner: 'red', temporaryOwner: 'none',
+          captureProgressSeconds: 0, fullControlProgressSeconds: 0, highGroundHolder: 'none',
+        },
+      ],
+    };
+    expect(canRobotUseLocalSupplyZone(base7v7Snap, redBaseRobot)).toBe(true);
+    expect(
+      deriveSupplyModalsState({
+        snapshot: base7v7Snap,
+        robot: redBaseRobot,
+        viewerTeam: 'red',
+        activeModal: 'ammo',
+        supplyAmount: 50,
+        teamAmmoQuotaTotal: 1000,
+        outOfCombatSeconds: 0,
+      }).localSupplyError,
+    ).toBeNull();
+
+    const redOutpostRobot = { ...baseRobot, ammoRemaining: 0, inSupplyZone: false, rfidMask1: 1 << 8 };
+    expect(canRobotUseLocalSupplyZone(base7v7Snap, redOutpostRobot)).toBe(true);
+
+    // Enemy-occupied outpost (temporaryOwner='blue') does NOT grant local supply
+    const capturedOutpostSnap: MatchSnapshot = {
+      ...base7v7Snap,
+      territories: [
+        {
+          team: 'red', kind: 0, fullOwner: 'red', temporaryOwner: 'blue',
+          captureProgressSeconds: 0, fullControlProgressSeconds: 0, highGroundHolder: 'none',
+        },
+      ],
+    };
+    expect(canRobotUseLocalSupplyZone(capturedOutpostSnap, redOutpostRobot)).toBe(false);
   });
 });

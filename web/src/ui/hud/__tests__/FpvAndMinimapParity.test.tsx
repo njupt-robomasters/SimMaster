@@ -1,0 +1,518 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  MatchStage,
+  type MatchRobotSnapshot,
+  type MatchSnapshot,
+} from '@/contracts';
+import {
+  HeatReticleCanvas,
+  RETICLE_ALERT_COLOR,
+  RETICLE_BOX_ARC_GAP_PX,
+  RETICLE_BOX_CORNER_RADIUS_PX,
+  RETICLE_BOX_FILL_STYLE,
+  RETICLE_BOX_HEIGHT_4_ROW,
+  RETICLE_BOX_HEIGHT_5_ROW,
+  RETICLE_BOX_RIGHT_OFFSET_X,
+  RETICLE_BOX_STROKE_STYLE,
+  RETICLE_LABEL_COLOR,
+  RETICLE_LABEL_FONT,
+  RETICLE_NUMERIC_FONT,
+  RETICLE_OUTER_ARC_RX,
+  RETICLE_OUTER_ARC_RY,
+  RETICLE_RESERVE_COLOR,
+  RETICLE_RESERVE_FONT,
+  RETICLE_TEXT_SHADOW_BLUR,
+  RETICLE_TEXT_SHADOW_COLOR,
+  RETICLE_VALUE_COLOR,
+  computeReticleBoxLayout,
+  computeReticleConcaveLeftX,
+} from '../HeatReticleCanvas';
+import {
+  MinimapOverlay,
+  OFFICIAL_MINIMAP_RIGHT_PX,
+  OFFICIAL_MINIMAP_WIDTH,
+} from '../MinimapOverlay';
+import { HudConsole } from '@/ui/arena/HudConsole';
+import { OfficialMouseInputStrip } from '@/ui/arena/OfficialMouseInputStrip';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function makeRobot(overrides: Partial<MatchRobotSnapshot> = {}): MatchRobotSnapshot {
+  return {
+    robotId: 3,
+    team: 'red',
+    profileId: 'wheel_leg',
+    hp: 200,
+    maxHp: 200,
+    level: 1,
+    experience: 0,
+    ammoRemaining: 50,
+    ammoReserve: 0,
+    currentHeat: 0,
+    heatLimit: 100,
+    coolingRate: 20,
+    chassisPowerWatts: 40,
+    chassisPowerLimitWatts: 45,
+    superCapEnergyRatio: 1,
+    chassisCutSeconds: 0,
+    overpowerRemainingSeconds: 0,
+    respawnRemainingSeconds: 0,
+    respawnTotalSeconds: 15,
+    invulnerableSeconds: 0,
+    weaknessRemainingSeconds: 0,
+    fireLockRemainingSeconds: 0,
+    isAlive: true,
+    isOnline: true,
+    isDisabled: false,
+    isHeatLocked: false,
+    isRedCardEjected: false,
+    yellowCards: 0,
+    inSupplyZone: true,
+    damageDealt: 0,
+    kills: 0,
+    rfidMask1: 0,
+    rfidMask2: 0,
+    buffs: [],
+    ...overrides,
+  };
+}
+
+function makeSnapshot(overrides: Partial<MatchSnapshot> = {}): MatchSnapshot {
+  return {
+    sequence: 10,
+    resetSequence: 1,
+    arenaId: 'rmuc2027_7v7',
+    stage: MatchStage.InProgress,
+    phaseRemainingSeconds: 300,
+    elapsedSeconds: 120,
+    redGold: 800,
+    blueGold: 700,
+    redBaseHp: 10000,
+    blueBaseHp: 10000,
+    redOutpostHp: 1000,
+    blueOutpostHp: 1000,
+    redScore: 0,
+    blueScore: 0,
+    redControl: 0,
+    blueControl: 0,
+    winnerTeam: 0,
+    winReasonCode: 0,
+    currentRound: 1,
+    totalRounds: 1,
+    robots: [makeRobot()],
+    territories: [],
+    rune: {
+      angleRad: 0,
+      direction: 1,
+      redStage: 0,
+      blueStage: 0,
+      redLitMask: 0,
+      blueLitMask: 0,
+      redRemainingSec: 0,
+      blueRemainingSec: 0,
+      isLarge: false,
+      isStopped: false,
+    },
+    customUiGraphics: [],
+    muzzleSpeedMps: 24.0,
+    ...overrides,
+  };
+}
+
+type PathOp =
+  | { kind: 'moveTo'; x: number; y: number }
+  | { kind: 'lineTo'; x: number; y: number }
+  | { kind: 'arcTo'; x1: number; y1: number; x2: number; y2: number; r: number }
+  | { kind: 'closePath' };
+
+interface RecordedFillStroke {
+  op: 'fill' | 'stroke';
+  style: string;
+  lineWidth: number;
+  path: PathOp[];
+}
+
+interface RecordedText {
+  text: string;
+  x: number;
+  y: number;
+  font: string;
+  fillStyle: string;
+  shadowColor: string;
+  shadowBlur: number;
+  shadowOffsetX: number;
+  shadowOffsetY: number;
+}
+
+function createRecordingCanvasContext() {
+  let currentPath: PathOp[] = [];
+  const draws: RecordedFillStroke[] = [];
+  const texts: RecordedText[] = [];
+  const roundRectSpy = vi.fn();
+
+  const ctx = {
+    font: '',
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    lineCap: 'butt',
+    shadowColor: 'transparent',
+    shadowBlur: 0,
+    shadowOffsetX: 0,
+    shadowOffsetY: 0,
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
+    setTransform: vi.fn(),
+    clearRect: vi.fn(),
+    save: vi.fn(),
+    restore: vi.fn(),
+    translate: vi.fn(),
+    scale: vi.fn(),
+    fillRect: vi.fn(),
+    strokeRect: vi.fn(),
+    roundRect: roundRectSpy,
+    measureText: vi.fn(() => ({ width: 64 })),
+    beginPath: vi.fn(() => {
+      currentPath = [];
+    }),
+    moveTo: vi.fn((x: number, y: number) => {
+      currentPath.push({ kind: 'moveTo', x, y });
+    }),
+    lineTo: vi.fn((x: number, y: number) => {
+      currentPath.push({ kind: 'lineTo', x, y });
+    }),
+    arcTo: vi.fn((x1: number, y1: number, x2: number, y2: number, r: number) => {
+      currentPath.push({ kind: 'arcTo', x1, y1, x2, y2, r });
+    }),
+    closePath: vi.fn(() => {
+      currentPath.push({ kind: 'closePath' });
+    }),
+    arc: vi.fn(),
+    ellipse: vi.fn(),
+    fill: vi.fn(() => {
+      draws.push({
+        op: 'fill',
+        style: String(ctx.fillStyle),
+        lineWidth: ctx.lineWidth,
+        path: [...currentPath],
+      });
+    }),
+    stroke: vi.fn(() => {
+      draws.push({
+        op: 'stroke',
+        style: String(ctx.strokeStyle),
+        lineWidth: ctx.lineWidth,
+        path: [...currentPath],
+      });
+    }),
+    fillText: vi.fn((text: string, x: number, y: number) => {
+      texts.push({
+        text,
+        x,
+        y,
+        font: ctx.font,
+        fillStyle: String(ctx.fillStyle),
+        shadowColor: ctx.shadowColor,
+        shadowBlur: ctx.shadowBlur,
+        shadowOffsetX: ctx.shadowOffsetX,
+        shadowOffsetY: ctx.shadowOffsetY,
+      });
+    }),
+  };
+
+  return { ctx, draws, texts, roundRectSpy };
+}
+
+let mountedContainer: HTMLDivElement | null = null;
+let mountedRoot: Root | null = null;
+
+function mountElement(node: React.ReactElement) {
+  mountedContainer = document.createElement('div');
+  document.body.appendChild(mountedContainer);
+  mountedRoot = createRoot(mountedContainer);
+  act(() => {
+    mountedRoot!.render(node);
+  });
+  return mountedContainer;
+}
+
+afterEach(() => {
+  if (mountedRoot) {
+    act(() => {
+      mountedRoot!.unmount();
+    });
+    mountedRoot = null;
+  }
+  if (mountedContainer) {
+    mountedContainer.remove();
+    mountedContainer = null;
+  }
+  vi.restoreAllMocks();
+});
+
+describe('FPV Right-Flank Reticle Telemetry Box Parity (HeatReticleCanvas)', () => {
+  it('computes exact concave left edge strictly outside outer ellipse and symmetric 4-row vs 5-row layouts', () => {
+    const cx = 960;
+    const cy = 540;
+
+    // 4-row layout (no reserve ammo): compact 128px height, symmetric around cy
+    const layout4 = computeReticleBoxLayout(cx, cy, false);
+    expect(layout4.boxH).toBe(RETICLE_BOX_HEIGHT_4_ROW);
+    expect(layout4.boxH).toBe(128);
+    expect(layout4.topY).toBe(cy - 64);
+    expect(layout4.bottomY).toBe(cy + 64);
+    expect(layout4.rightX).toBe(cx + RETICLE_BOX_RIGHT_OFFSET_X);
+    expect(layout4.rightX).toBe(cx + 483);
+    expect(layout4.cornerRadius).toBe(RETICLE_BOX_CORNER_RADIUS_PX);
+    expect(layout4.rows).toEqual({
+      speedLabelY: cy - 41,
+      speedValueY: cy - 15,
+      ammoLabelY: cy + 13,
+      ammoValueY: cy + 39,
+      reserveValueY: null,
+    });
+
+    // 5-row layout (reserve +N active): official 146px height, exact 2026 5-row Y coordinates
+    const layout5 = computeReticleBoxLayout(cx, cy, true);
+    expect(layout5.boxH).toBe(RETICLE_BOX_HEIGHT_5_ROW);
+    expect(layout5.boxH).toBe(146);
+    expect(layout5.topY).toBe(cy - 73);
+    expect(layout5.bottomY).toBe(cy + 73);
+    expect(layout5.rightX).toBe(cx + 483);
+    expect(layout5.rows).toEqual({
+      speedLabelY: cy - 55,
+      speedValueY: cy - 27.5,
+      ammoLabelY: cy - 1,
+      ammoValueY: cy + 26.5,
+      reserveValueY: cy + 54.5,
+    });
+
+    // Concave left edge strictly outside outer ellipse (rx ≈ 392.6, ry = 399) by +1.5px everywhere
+    for (let dy = -73; dy <= 73; dy += 7) {
+      const y = cy + dy;
+      const outerArcX = cx + RETICLE_OUTER_ARC_RX * Math.sqrt(1 - (dy / RETICLE_OUTER_ARC_RY) ** 2);
+      const boxLeftX = computeReticleConcaveLeftX(cx, cy, y);
+      expect(boxLeftX - outerArcX).toBeCloseTo(RETICLE_BOX_ARC_GAP_PX, 6);
+      expect(boxLeftX).toBeGreaterThan(outerArcX);
+    }
+    // Strictly concave: apex at cy is furthest right, top & bottom corners curve left symmetrically
+    expect(layout5.leftCenterX).toBeGreaterThan(layout5.leftTopX);
+    expect(layout5.leftTopX).toBeCloseTo(layout5.leftBottomX, 6);
+    // Horizontal text center sits centered between concave apex and right edge
+    expect(layout4.textCenterX).toBeCloseTo((layout4.leftCenterX + layout4.rightX) * 0.5, 6);
+  });
+
+  it('draws concave arc-hugged fill, top/right/bottom-only stroke, clean hairline termination, and centered 4-row typography', () => {
+    const recorder = createRecordingCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(recorder.ctx as never);
+    Object.defineProperty(window, 'innerWidth', { value: 1920, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 1080, configurable: true });
+
+    mountElement(
+      React.createElement(HeatReticleCanvas, {
+        robot: makeRobot({ ammoRemaining: 42, ammoReserve: 0 }),
+        muzzleSpeedMps: 24.6,
+        visible: true,
+        showOuterArcs: true,
+      }),
+    );
+
+    const cx = 960;
+    const cy = 540;
+    const expectedLayout = computeReticleBoxLayout(cx, cy, false);
+
+    // Must never fall back to a flat roundRect box
+    expect(recorder.roundRectSpy).not.toHaveBeenCalled();
+
+    // Horizontal centerline must terminate cleanly at cx + radiusX (never poking inside right box)
+    const hairlineStroke = recorder.draws.find(
+      (d) => d.op === 'stroke' && d.style === 'rgba(208, 220, 232, 0.24)',
+    );
+    expect(hairlineStroke).toBeDefined();
+    const rightHairlineEnd = hairlineStroke!.path.find(
+      (p): p is { kind: 'lineTo'; x: number; y: number } =>
+        p.kind === 'lineTo' && p.x > cx && Math.abs(p.y - cy) < 1e-6,
+    );
+    expect(rightHairlineEnd).toBeDefined();
+    expect(rightHairlineEnd!.x).toBeCloseTo(cx + RETICLE_OUTER_ARC_RX, 4);
+    expect(rightHairlineEnd!.x).toBeLessThan(expectedLayout.leftCenterX);
+
+    // Subtle official translucent fill with concave left edge tracing outside outer ellipse
+    const boxFill = recorder.draws.find(
+      (d) => d.op === 'fill' && d.style === RETICLE_BOX_FILL_STYLE,
+    );
+    expect(boxFill).toBeDefined();
+    expect(boxFill!.path[boxFill!.path.length - 1]).toEqual({ kind: 'closePath' });
+    const arcPoints = boxFill!.path.filter(
+      (p): p is { kind: 'moveTo' | 'lineTo'; x: number; y: number } =>
+        (p.kind === 'moveTo' || p.kind === 'lineTo') && p.x < cx + 410,
+    );
+    expect(arcPoints.length).toBeGreaterThanOrEqual(25);
+    for (const pt of arcPoints) {
+      const outerArcX =
+        cx + RETICLE_OUTER_ARC_RX * Math.sqrt(1 - ((pt.y - cy) / RETICLE_OUTER_ARC_RY) ** 2);
+      expect(pt.x).toBeGreaterThan(outerArcX + 1.0);
+      expect(pt.x).toBeCloseTo(outerArcX + RETICLE_BOX_ARC_GAP_PX, 4);
+    }
+
+    // Soft official grey border on ONLY top, right rounded corners (4px), and bottom (NO straight left border!)
+    const boxStroke = recorder.draws.find(
+      (d) => d.op === 'stroke' && d.style === RETICLE_BOX_STROKE_STYLE,
+    );
+    expect(boxStroke).toBeDefined();
+    expect(boxStroke!.path.some((p) => p.kind === 'closePath')).toBe(false);
+    expect(boxStroke!.path[0]).toEqual({
+      kind: 'moveTo',
+      x: expectedLayout.leftTopX,
+      y: expectedLayout.topY,
+    });
+    const roundedCorners = boxStroke!.path.filter(
+      (p): p is { kind: 'arcTo'; x1: number; y1: number; x2: number; y2: number; r: number } =>
+        p.kind === 'arcTo',
+    );
+    expect(roundedCorners).toHaveLength(2);
+    expect(roundedCorners[0].r).toBe(4);
+    expect(roundedCorners[1].r).toBe(4);
+    expect(boxStroke!.path[boxStroke!.path.length - 1]).toEqual({
+      kind: 'lineTo',
+      x: expectedLayout.leftBottomX,
+      y: expectedLayout.bottomY,
+    });
+
+    // Centered 4-row text with clean official typography & minimal shadow
+    expect(recorder.texts.map((t) => t.text)).toEqual([
+      '射击初速度',
+      '24.6',
+      '允许发弹量',
+      '42',
+    ]);
+    const [speedLabel, speedVal, ammoLabel, ammoVal] = recorder.texts;
+    expect(speedLabel.y).toBe(cy - 41);
+    expect(speedVal.y).toBe(cy - 15);
+    expect(ammoLabel.y).toBe(cy + 13);
+    expect(ammoVal.y).toBe(cy + 39);
+    for (const row of recorder.texts) {
+      expect(row.x).toBeCloseTo(expectedLayout.textCenterX, 4);
+      expect(row.shadowColor).toBe(RETICLE_TEXT_SHADOW_COLOR);
+      expect(row.shadowBlur).toBe(RETICLE_TEXT_SHADOW_BLUR);
+      expect(row.shadowOffsetY).toBe(1);
+    }
+    expect(speedLabel.font).toBe(RETICLE_LABEL_FONT);
+    expect(speedLabel.fillStyle).toBe(RETICLE_LABEL_COLOR);
+    expect(ammoLabel.font).toBe(RETICLE_LABEL_FONT);
+    expect(ammoLabel.fillStyle).toBe(RETICLE_LABEL_COLOR);
+    expect(speedVal.font).toBe(RETICLE_NUMERIC_FONT);
+    expect(speedVal.fillStyle).toBe(RETICLE_VALUE_COLOR);
+    expect(ammoVal.font).toBe(RETICLE_NUMERIC_FONT);
+    expect(ammoVal.fillStyle).toBe(RETICLE_VALUE_COLOR);
+  });
+
+  it('draws official 5-row box (boxH = 146) with green #00EE8B +N reserve and red #FF5252 alerts', () => {
+    const recorder = createRecordingCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(recorder.ctx as never);
+    Object.defineProperty(window, 'innerWidth', { value: 1920, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 1080, configurable: true });
+
+    mountElement(
+      React.createElement(HeatReticleCanvas, {
+        robot: makeRobot({ ammoRemaining: 0, ammoReserve: 150 }),
+        muzzleSpeedMps: 31.2,
+        visible: true,
+        showOuterArcs: true,
+      }),
+    );
+
+    const cx = 960;
+    const cy = 540;
+    const expectedLayout = computeReticleBoxLayout(cx, cy, true);
+
+    const boxStroke = recorder.draws.find(
+      (d) => d.op === 'stroke' && d.style === RETICLE_BOX_STROKE_STYLE,
+    );
+    expect(boxStroke).toBeDefined();
+    expect(boxStroke!.path[0]).toEqual({
+      kind: 'moveTo',
+      x: expectedLayout.leftTopX,
+      y: cy - 73,
+    });
+    expect(boxStroke!.path[boxStroke!.path.length - 1]).toEqual({
+      kind: 'lineTo',
+      x: expectedLayout.leftBottomX,
+      y: cy + 73,
+    });
+
+    expect(recorder.texts.map((t) => t.text)).toEqual([
+      '射击初速度',
+      '31.2',
+      '允许发弹量',
+      '0',
+      '+150',
+    ]);
+    expect(recorder.texts.map((t) => t.y)).toEqual([
+      cy - 55,
+      cy - 27.5,
+      cy - 1,
+      cy + 26.5,
+      cy + 54.5,
+    ]);
+    expect(recorder.texts[1].fillStyle).toBe(RETICLE_ALERT_COLOR);
+    expect(recorder.texts[3].fillStyle).toBe(RETICLE_ALERT_COLOR);
+    expect(recorder.texts[4].font).toBe(RETICLE_RESERVE_FONT);
+    expect(recorder.texts[4].fillStyle).toBe(RETICLE_RESERVE_COLOR);
+  });
+});
+
+describe('Bottom-Right Minimap & Stacked Console / Input Strip Flush Alignment', () => {
+  it('sets OFFICIAL_MINIMAP_RIGHT_PX to 18 and aligns all three 400px modules flush at right: 18 * scale', () => {
+    expect(OFFICIAL_MINIMAP_RIGHT_PX).toBe(18);
+    expect(OFFICIAL_MINIMAP_WIDTH).toBe(400);
+
+    const snap = makeSnapshot();
+
+    // 1920x1080 (scale = 1) with stacked HudConsole + MinimapOverlay + OfficialMouseInputStrip
+    const html1080 = renderToStaticMarkup(
+      React.createElement(MinimapOverlay, {
+        snapshot: snap,
+        viewerTeam: 'red',
+        minimapVisibility: 0,
+        robots: [],
+        hudScale: 1,
+        rightDockSlot: React.createElement(HudConsole, { defaultTab: 'referee' }),
+        bottomDockSlot: React.createElement(OfficialMouseInputStrip, { width: OFFICIAL_MINIMAP_WIDTH }),
+      }),
+    );
+
+    const dockMatch1080 = html1080.match(/<div[^>]*data-official-minimap-dock[^>]*>/);
+    expect(dockMatch1080?.[0]).toBeTruthy();
+    expect(dockMatch1080![0]).toContain('right:18px');
+    expect(dockMatch1080![0]).not.toContain('right:61px');
+    expect(dockMatch1080![0]).toContain('transform-origin:bottom right');
+
+    // All three stacked right-rail modules share the same 400px width & items-end container
+    expect(html1080).toContain('items-end');
+    expect(html1080).toContain('w-[400px]');
+    expect(html1080).toContain('data-hud-console');
+    expect(html1080).toMatch(/style="width:400px"[^>]*data-official-minimap-frameless/);
+    expect(html1080).toMatch(/style="width:400px;height:50px"[^>]*data-official-mouse-strip/);
+
+    // 1280x720 (scale = 1280 / 1920) scales right margin cleanly to Math.round(18 * scale) = 12px
+    const scale720 = 1280 / 1920;
+    const html720 = renderToStaticMarkup(
+      React.createElement(MinimapOverlay, {
+        snapshot: snap,
+        viewerTeam: 'red',
+        minimapVisibility: 0,
+        robots: [],
+        hudScale: scale720,
+        showMouseStrip: true,
+      }),
+    );
+    const dockMatch720 = html720.match(/<div[^>]*data-official-minimap-dock[^>]*>/);
+    expect(dockMatch720?.[0]).toContain(`right:${Math.round(18 * scale720)}px`);
+    expect(html720).toMatch(/style="width:400px;height:50px"[^>]*data-official-mouse-strip/);
+  });
+});

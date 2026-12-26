@@ -6,30 +6,47 @@ PREVIEW_DEFAULT_PORT=8080
 PREVIEW_URL="http://localhost:${PREVIEW_DEFAULT_PORT}"
 
 resolve_desktop_bin() {
-    local arch rid cand
+    local unpacked_root="$REPO_ROOT/release/unpacked"
+    [[ -d "$unpacked_root" ]] || return 1
+
+    local os_name arch rid
+    os_name="$(uname -s)"
     arch="$(uname -m)"
-    if [[ "$(uname -s)" == "Darwin" ]]; then
+    if [[ "$os_name" == "Darwin" ]]; then
         [[ "$arch" == "arm64" ]] && rid="osx-arm64" || rid="osx-x64"
-        for cand in \
-            "$REPO_ROOT/release/$rid/SimMaster.app/Contents/MacOS/SimMaster" \
-            "$REPO_ROOT/release/$rid/SimMaster" \
-            "$REPO_ROOT/release/dist/$rid/SimMaster.app/Contents/MacOS/SimMaster" \
-            "$REPO_ROOT/release/dist/$rid/SimMaster"; do
-            if [[ -x "$cand" ]]; then
-                printf '%s\n' "$cand"
-                return 0
-            fi
-        done
     else
         [[ "$arch" == "aarch64" || "$arch" == "arm64" ]] && rid="linux-arm64" || rid="linux-x64"
-        for cand in \
-            "$REPO_ROOT/release/$rid/SimMaster" \
-            "$REPO_ROOT/release/dist/$rid/SimMaster"; do
-            if [[ -x "$cand" ]]; then
-                printf '%s\n' "$cand"
-                return 0
+    fi
+
+    local d base cand best_dir="" best_base="" best_bin=""
+    for d in "$unpacked_root"/*; do
+        [[ -d "$d" ]] || continue
+        base="$(basename "$d")"
+        [[ "$base" == .* ]] && continue
+        [[ "$base" == *-"$rid" || "$base" == *-"$rid"-* ]] || continue
+
+        cand=""
+        if [[ "$os_name" == "Darwin" ]]; then
+            if [[ -x "$d/SimMaster.app/Contents/MacOS/SimMaster" ]]; then
+                cand="$d/SimMaster.app/Contents/MacOS/SimMaster"
+            elif [[ -x "$d/SimMaster" ]]; then
+                cand="$d/SimMaster"
             fi
-        done
+        elif [[ -x "$d/SimMaster" ]]; then
+            cand="$d/SimMaster"
+        fi
+        [[ -n "$cand" ]] || continue
+
+        if [[ -z "$best_dir" || "$d" -nt "$best_dir" || ( ! "$best_dir" -nt "$d" && "$base" > "$best_base" ) ]]; then
+            best_dir="$d"
+            best_base="$base"
+            best_bin="$cand"
+        fi
+    done
+
+    if [[ -n "$best_bin" ]]; then
+        printf '%s\n' "$best_bin"
+        return 0
     fi
     return 1
 }
@@ -41,17 +58,17 @@ show_help() {
 SimMaster 2027 - Linux / macOS Entrypoint
 
 Usage:
-  ./SimMaster.sh                       Launch packaged desktop app if present,
+  ./SimMaster.sh                       Launch newest desktop app in release/unpacked/,
                                        else start preview server and open $PREVIEW_URL
   ./SimMaster.sh <command> [args...]
 
 Commands:
   web [--dev | --port N | --dir PATH]  Serve tmp/preview/web/ (or Vite dev with --dev)
-  desktop [--dev | args...]            Launch packaged desktop app (or Electron dev)
+  desktop [--dev | args...]            Launch newest packaged desktop app (or Electron dev)
   build [engine args...]               Build web, desktop shell, and .NET engine
   build-assets [args...]               Build shared compressed 3D assets and manifest
   test [engine args...]                Run web, desktop, and backend unit tests
-  package [args...]                    Package release/web/, desktop copies, dist/*.zip, and dist/SHA256SUMS.txt
+  package [args...]                    Package release/dist/ (*.zip + SHA256SUMS.txt), release/unpacked/, and release/web/
   clean                                Remove build, preview mirror, and release outputs
   install-deps [pnpm args...]          Install workspace dependencies and generate proto
   help                                 Show this help message

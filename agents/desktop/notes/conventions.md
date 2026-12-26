@@ -37,11 +37,14 @@
 ## 三、目录规范、标准化 `release/`、真 `.zip` 与测试静默纪律
 
 1. **目录与脚本边界**
-   - 废除 `dist-preview/`、嵌套 `release/builds/` 与 `LATEST-*.txt`；中间产物归 `web/dist/`、`backend/.artifacts/<rid>/`、`tmp/preview/web/`。
-   - **`scripts/` 严禁进入发布包或被运行时调用**；临时测试/验证/抓图脚本放 `tmp/`；根目录只放简洁可读的人类入口：`SimMaster.ps1`、`SimMaster.sh`（无参直启体验成品，不搞运行期隐式编译）、`SimSensors.py`（不套多余 `.sh` 壳）。
-2. **标准化 `release/` 与真 DEFLATE `.zip`（防锁防退化）**
-   - 外层维护单份最新成品 `release/web/`、`release/win-x64/`（`linux-x64/`）；`release/dist/` 同时保留独立免安装解压副本（如 `release/dist/win-x64/`）+ 当次构建的真 DEFLATE `.zip`（自动清理旧哈希旧 `.zip`）+ 严格一一对应的 `release/dist/SHA256SUMS.txt`。
-   - **边玩边编防锁机制**：先在 `tmp/` 组装并打好 `release/dist/*.zip`，再分别同步外层与 `dist/` 解压副本；若某份正被运行中的 `SimMaster.exe` 占用，跳过被锁副本不强杀不报错，另一份与 `.zip` 照常无损更新。
+   - 废除 `dist-preview/`、嵌套 `release/builds/`、顶层 `release/<rid>/`、`release/dist/<rid>/` 与 `LATEST-*.txt`；中间产物归 `web/dist/`、`backend/.artifacts/<rid>/`、`tmp/preview/web/`。
+   - **`scripts/` 严禁进入发布包或被运行时调用**；临时测试/验证/抓图脚本放 `tmp/`；根目录只放简洁可读的人类入口：`SimMaster.ps1`、`SimMaster.sh`（无参启动按目录 `mtime` 自动挑 `release/unpacked/` 最新对应平台成品直启，不搞运行期隐式编译）、`SimSensors.py`（不套多余 `.sh` 壳）。
+2. **标准化三目录 `release/` 与真 DEFLATE `.zip`（纯净发版 + 防锁顺延）**
+   - `release/` 顶层严格仅留 3 个目录：
+     - `release/dist/`：**100% 纯净上传区**（严禁嵌套任何解压目录或 `LATEST-*.txt`），仅含当次最新批次的真 DEFLATE `.zip`（如 `SimMaster-<ver>-web.zip`、`SimMaster-<ver>-<rid>.zip`）与严格一一对应的 `SHA256SUMS.txt`；每次打包自动清理旧版本/旧哈希 `.zip` 及残留目录，可全选直传 GitHub Releases。
+     - `release/unpacked/`：**与 `dist/*.zip` 同名 1:1 对应的桌面解压体验区**，每次打包落盘至 `release/unpacked/SimMaster-<ver>-<rid>/` 并刷新目录 `mtime`；**绝不自动删除 `release/unpacked/` 内的历史版本**（供并排对比，仅由用户手动删或执行 `clean` 时再清）。
+     - `release/web/`：最新静态网页成品（供直接预览或部署 Cloudflare Pages）。
+   - **边玩边编防锁后缀机制**：先在 `tmp/` 组装并打好 `release/dist/*.zip`，再落盘至 `release/unpacked/SimMaster-<ver>-<rid>/`；若同名目录未锁则原地替换并刷新 `mtime`，仅当正被运行中的 `SimMaster.exe` 锁定（`EBUSY/EPERM/EACCES/ENOTEMPTY`）时自动顺延至 `-2/`、`-3/`…，不强杀运行中的程序、不中断打包。
    - **全平台统一真 DEFLATE `.zip` + 魔数强校验**：**必须强校验开头魔数 `50 4B 03 04` (`PK\x03\x04`)**（绝不再犯 Windows `bsdtar -a` 见 `.tmp` 后缀退化成未压缩 POSIX TAR 致 725 MB 且打不开的事故！）；Linux 包显式写入 POSIX `0o100755` 可执行权限位。
    - **纯净发布白名单 + 版本号 + 中文空格路径冷启**：严禁将 `settings.json`、`logs/`、`cache/`、`*.pdb`、`refs/` 或 `scripts/` 打入发布包；研发阶段不打预发布 Git Tag，版本号与压缩包名直接用当前 7 位短哈希（脏树 `-dirty`），有正式 Tag 时直用 Tag；压缩包须经**含中文与空格路径**解压冷启验证首帧。
 3. **测试静默、常驻预览服与发布前实图门禁**

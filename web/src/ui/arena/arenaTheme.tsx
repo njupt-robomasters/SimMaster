@@ -290,7 +290,7 @@ export interface NativeSegmentedSelectorProps<T extends string | number> {
 }
 
 /**
- * Matches native `SegmentedSelector` from `SettingsOverlayView` & `HudConsole`.
+ * Clean full-corner rectangular segmented selector with enclosed active pill.
  */
 export function NativeSegmentedSelector<T extends string | number>({
   value,
@@ -300,48 +300,60 @@ export function NativeSegmentedSelector<T extends string | number>({
   height = 30,
   className = '',
 }: NativeSegmentedSelectorProps<T>) {
+  const activeIdx = options.findIndex((o) => o.value === value);
+  const innerHeight = Math.max(20, height - 4);
+
   return (
     <div
       role="tablist"
-      className={`flex w-full overflow-hidden rounded-[3px] border border-[#324B6B] bg-[#0B121F]/90 ${className}`}
+      className={`flex w-full items-center p-[2px] rounded-[4px] border border-[#2B3F59] bg-[#080E18]/90 ${className}`}
       style={{ minHeight: height }}
     >
       {options.map((opt, idx) => {
         const active = opt.value === value;
+        const showDivider = idx > 0 && idx !== activeIdx && idx - 1 !== activeIdx;
         return (
-          <button
-            key={String(opt.value)}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            disabled={opt.disabled}
-            title={opt.title}
-            onClick={() => {
-              if (!opt.disabled) onChange(opt.value);
-            }}
-            className={`relative flex-1 inline-flex items-center justify-center gap-1 px-2 text-[11.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
-              idx > 0 ? 'border-l border-[#243852]' : ''
-            }`}
-            style={{
-              height,
-              backgroundColor: active ? `${accentColor}2A` : 'transparent',
-              color: active ? '#FFFFFF' : '#9EB5CE',
-            }}
-          >
-            {active && (
+          <React.Fragment key={String(opt.value)}>
+            {idx > 0 && (
               <span
-                aria-hidden
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px]"
-                style={{ backgroundColor: accentColor }}
+                aria-hidden="true"
+                className={`w-[1px] h-[14px] shrink-0 transition-opacity ${
+                  showDivider ? 'bg-[#22344B] opacity-100' : 'opacity-0'
+                }`}
               />
             )}
-            <span className="truncate">{opt.label}</span>
-            {opt.badge && (
-              <span className="px-1 py-0.2 rounded bg-slate-900/80 text-[9.5px] font-mono text-[#7CE6FC]">
-                {opt.badge}
-              </span>
-            )}
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={active}
+              disabled={opt.disabled}
+              title={opt.title}
+              onClick={() => {
+                if (!opt.disabled) onChange(opt.value);
+              }}
+              className={`relative flex-1 inline-flex items-center justify-center gap-1 px-2 rounded-[3px] border text-[11.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
+                active
+                  ? 'text-white shadow-[inset_0_1px_0_rgba(124,230,252,0.18)]'
+                  : 'border-transparent text-[#8FA6C2] hover:text-[#E2EEF9] hover:bg-[#172438]/75'
+              }`}
+              style={{
+                height: innerHeight,
+                ...(active
+                  ? {
+                      backgroundColor: `${accentColor}2E`,
+                      borderColor: accentColor,
+                    }
+                  : undefined),
+              }}
+            >
+              <span className="truncate">{opt.label}</span>
+              {opt.badge && (
+                <span className="px-1 py-0.2 rounded-[2px] bg-slate-900/80 text-[9.5px] font-mono text-[#7CE6FC]">
+                  {opt.badge}
+                </span>
+              )}
+            </button>
+          </React.Fragment>
         );
       })}
     </div>
@@ -359,7 +371,7 @@ export interface TacticalToggleSwitchProps {
 }
 
 /**
- * Exact 1:1 match to native `TacticalToggleRow` (`OFF` / `ON` rectangular indicator pill).
+ * Clean full-corner rectangular ON/OFF toggle switch matching native SimMaster.
  */
 export function TacticalToggleSwitch({
   title,
@@ -370,11 +382,15 @@ export function TacticalToggleSwitch({
   showDivider = false,
   description,
 }: TacticalToggleSwitchProps) {
+  const swW = compact ? 48 : 54;
+  const swH = compact ? 20 : 22;
+  const knobW = compact ? 16 : 18;
+
   return (
     <div
       className={`flex items-center justify-between gap-3 ${
         compact ? 'py-1' : 'py-1.5'
-      } ${showDivider ? 'border-b border-[#1C2A3D]' : ''} ${
+      } ${showDivider ? 'border-b border-[#1D2D42]/80' : ''} ${
         disabled ? 'opacity-50 pointer-events-none' : ''
       }`}
     >
@@ -392,24 +408,33 @@ export function TacticalToggleSwitch({
         aria-checked={checked}
         disabled={disabled}
         onClick={() => onChange(!checked)}
-        className="shrink-0 relative inline-flex items-center w-[54px] h-[22px] rounded-[3px] border transition-colors cursor-pointer select-none px-1"
+        className="shrink-0 relative inline-flex items-center rounded-[3px] border transition-colors duration-150 cursor-pointer select-none"
         style={{
-          backgroundColor: checked ? '#0E364A' : '#101824',
+          width: `${swW}px`,
+          height: `${swH}px`,
+          backgroundColor: checked ? '#0E364A' : '#0E1624',
           borderColor: checked ? '#00B4D8' : '#354D69',
         }}
       >
         <span
-          className={`w-[16px] h-[14px] rounded-[2px] transition-transform ${
-            checked ? 'translate-x-[28px] bg-[#00D4FF]' : 'translate-x-0 bg-[#6A7E96]'
-          }`}
-        />
-        <span
-          className={`absolute text-[9.5px] font-mono font-bold tracking-wider ${
-            checked ? 'left-1.5 text-[#7CE6FC]' : 'right-1.5 text-[#889EB8]'
-          }`}
+          className="absolute text-[9px] font-mono font-bold tracking-wider leading-none select-none"
+          style={{
+            left: checked ? '6px' : undefined,
+            right: checked ? undefined : '5px',
+            color: checked ? '#E6FAFF' : '#7F95B0',
+          }}
         >
           {checked ? 'ON' : 'OFF'}
         </span>
+        <span
+          className="absolute top-[2px] rounded-[2px] transition-all duration-150"
+          style={{
+            width: `${knobW}px`,
+            height: `${swH - 6}px`,
+            left: checked ? `${swW - knobW - 4}px` : '2px',
+            backgroundColor: checked ? '#00B4D8' : '#6A7E96',
+          }}
+        />
       </button>
     </div>
   );
@@ -422,12 +447,12 @@ export interface TacticalActionBtnProps extends React.ButtonHTMLAttributes<HTMLB
 }
 
 /**
- * Exact 1:1 match to native `TacticalActionButton` (TR+BL 45° chamfer).
+ * Clean full-corner subtle rounded action button for popovers, dialogs, and utility strips.
  */
 export function TacticalActionBtn({
   variant = 'ghost',
   active = false,
-  cutSize = 8,
+  cutSize: _cutSize,
   className = '',
   style,
   children,
@@ -451,9 +476,8 @@ export function TacticalActionBtn({
   return (
     <button
       type={type}
-      className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-[12.5px] font-semibold transition-all cursor-pointer select-none whitespace-nowrap hover:brightness-115 active:brightness-95 disabled:opacity-45 disabled:cursor-not-allowed ${className}`}
+      className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[4px] text-[12.5px] font-semibold transition-all cursor-pointer select-none whitespace-nowrap hover:brightness-115 active:brightness-95 disabled:opacity-45 disabled:cursor-not-allowed ${className}`}
       style={{
-        clipPath: trBlChamferClipPath(cutSize),
         backgroundColor: p.bg,
         border: `1px solid ${p.border}`,
         color: p.fg,

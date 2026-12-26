@@ -175,81 +175,72 @@ export function AssetLoadingOverlay({
     );
   }
 
-  // Non-blocking Stage 2 mid-session arena/robot switch progress card.
+  // Non-blocking Stage 2 mid-session reload / arena switch progress bar (clean 2-row minimal layout).
   const isAssembling3d =
-    !hasError && progress.speedBytesPerSec <= 0 && /装配|3D|初始化/i.test(progress.phaseLabel);
-  const showCachedOnlySummary = !hasError && progress.totalBytes <= 0;
-  const cachedSummaryLabel =
-    progress.cachedFileCount > 0
-      ? `本地缓存就绪 · ${percent.toFixed(0)}%`
-      : `准备场景 · ${percent.toFixed(0)}%`;
-  const rightStatusText = isAssembling3d
-    ? '3D 装配中'
-    : progress.totalBytes <= 0 && progress.speedBytesPerSec <= 0
-      ? '读取缓存'
-      : speedText;
+    !hasError && progress.speedBytesPerSec <= 0 && /装配|3D|初始化|着色器|管线|纹理|预热/i.test(progress.phaseLabel);
+  const isNetworkTransfer = !hasError && progress.totalBytes > 0;
+  const fileBasename = progress.currentFile
+    ? progress.currentFile.split('/').filter(Boolean).pop() ?? progress.currentFile
+    : '';
+  const showSpeed = isNetworkTransfer && progress.speedBytesPerSec > 0;
 
   return (
     <div
       role="status"
       aria-live="polite"
       data-asset-switch-overlay
-      className={`fixed bottom-14 left-1/2 -translate-x-1/2 z-[60] w-[360px] max-w-[92vw] sm-glass rounded-xl p-3.5 text-slate-100 shadow-[0_14px_40px_rgba(0,0,0,0.58)] border border-sky-400/35 ${className}`}
+      className={`fixed bottom-12 left-1/2 -translate-x-1/2 z-[60] w-[340px] max-w-[92vw] rounded-md px-3.5 py-2.5 bg-[#0B121F]/92 backdrop-blur-md text-slate-100 shadow-[0_12px_36px_rgba(2,6,14,0.65)] border border-[#2C415C] ${className}`}
     >
-      <div className="flex items-start justify-between gap-2 mb-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
-            {isAssembling3d ? (
-              <Loader2 className="w-3.5 h-3.5 shrink-0 text-sky-300 animate-spin" />
-            ) : (
-              <Download className={`w-3.5 h-3.5 shrink-0 ${hasError ? 'text-red-400' : 'text-sky-400'}`} />
-            )}
-            <span className="truncate">{progress.phaseLabel}</span>
-          </div>
-          <div className="text-[10px] font-mono text-slate-400 truncate mt-0.5" title={progress.currentFile}>
-            {progress.bundleId}
-            {progress.currentFile ? ` · ${progress.currentFile}` : ''}
-          </div>
+      <div className="flex items-center justify-between gap-2 mb-1.5">
+        <div className="min-w-0 flex items-center gap-1.5 text-[12px] font-medium text-slate-100">
+          {isAssembling3d || !isNetworkTransfer ? (
+            <Loader2 className="w-3.5 h-3.5 shrink-0 text-sky-300 animate-spin" />
+          ) : (
+            <Download className={`w-3.5 h-3.5 shrink-0 ${hasError ? 'text-red-400' : 'text-sky-400'}`} />
+          )}
+          <span className="truncate">{progress.phaseLabel}</span>
         </div>
-        {progress.canCancel && onCancel && (
-          <button
-            type="button"
-            onClick={onCancel}
-            aria-label="取消资源切换"
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-700/80 border border-slate-600/50 transition-colors shrink-0 cursor-pointer"
-          >
-            <X className="w-3 h-3" />
-            取消
-          </button>
-        )}
+        <div className="shrink-0 flex items-center gap-2">
+          <span className="text-[11.5px] font-mono font-semibold text-sky-300 tabular-nums">
+            {percent.toFixed(0)}%
+          </span>
+          {progress.canCancel && onCancel && (
+            <button
+              type="button"
+              onClick={onCancel}
+              aria-label="取消资源切换"
+              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[3px] text-[10.5px] font-medium text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-700/80 border border-slate-600/50 transition-colors cursor-pointer"
+            >
+              <X className="w-2.5 h-2.5" />
+              取消
+            </button>
+          )}
+        </div>
       </div>
 
-      <div className="h-1.5 w-full rounded-full bg-slate-900 overflow-hidden border border-slate-700/50">
+      <div className="h-[3.5px] w-full rounded-full bg-slate-900/95 overflow-hidden">
         <div
           className={`h-full rounded-full transition-all duration-150 ${
             hasError
               ? 'bg-red-500'
-              : 'bg-gradient-to-r from-sky-500 via-cyan-300 to-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.5)]'
+              : 'bg-gradient-to-r from-sky-500 via-cyan-300 to-sky-400'
           }`}
           style={{ width: `${percent}%` }}
         />
       </div>
 
-      <div className="mt-2 flex items-center justify-between text-[11px] font-mono text-slate-300">
-        <span>
-          {showCachedOnlySummary ? cachedSummaryLabel : `${transferredText} · ${percent.toFixed(0)}%`}
-        </span>
-        <span className="text-sky-300">{rightStatusText}</span>
-      </div>
-
-      <div className="mt-1 flex items-center justify-between text-[10px] font-mono text-slate-400">
-        <span>
-          缓存命中 {progress.cachedFileCount}/{progress.totalFileCount}
-        </span>
-        {progress.updatedFileCount > 0 && (
-          <span className="text-amber-400">增量更新 {progress.updatedFileCount}</span>
-        )}
-      </div>
+      {(isNetworkTransfer || fileBasename) && !hasError && (
+        <div className="mt-1.5 flex items-center justify-between gap-2 text-[10.5px] font-mono text-slate-400">
+          <span className="truncate" title={progress.currentFile || undefined}>
+            {isNetworkTransfer
+              ? fileBasename
+                ? `${transferredText} · ${fileBasename}`
+                : transferredText
+              : fileBasename}
+          </span>
+          {showSpeed && <span className="shrink-0 text-sky-300/90 tabular-nums">{speedText}</span>}
+        </div>
+      )}
 
       {hasError && (
         <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-red-300 bg-red-950/50 border border-red-500/35 rounded px-2 py-1">

@@ -133,20 +133,20 @@ export function createOpticalCrystalSleeveMaterial(
   const mat = new THREE.MeshPhysicalMaterial({
     name: src.name,
     map: src.map,
-    normalMap: src.normalMap,
+    normalMap: src.normalScale.x > 0.01 ? src.normalMap : null,
     normalScale: src.normalScale.clone(),
     transparent: true,
     depthWrite: false,
-    opacity: 0.40,
-    roughness: 0.07,
+    opacity: 0.44,
+    roughness: 0.05,
     metalness: 0.02,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.05,
+    clearcoatRoughness: 0.04,
     ior: 1.49,
     envMapIntensity: 0.68,
     color: CRYSTAL_GLASS_TINT.clone(),
     emissive: (team === 0 ? TEAM_RED : TEAM_BLUE).clone(),
-    emissiveIntensity: 1.15,
+    emissiveIntensity: 1.50,
     emissiveMap: strip ? strip.emissiveTextures[strip.activeSlot] : null,
     alphaMap: strip ? strip.alphaTextures[strip.activeSlot] : null,
     side: THREE.FrontSide,
@@ -159,87 +159,137 @@ export function createOpticalCrystalSleeveMaterial(
 }
 
 /**
- * Calibrate non-emissive (`lightRole === 0`) structural prop materials (satin jet-black anodized
- * aluminum, brushed silver insignia, machined collars) balanced for WebGPU & WebGL2 against `env.hdr`.
+ * Calibrate non-emissive (`lightRole === 0`) structural prop materials across all 5 arena props
+ * (satin powder-coated steel, anodized aluminum 6-DOF arms/frames, brushed metal hardware,
+ * and matte architectural team trim) balanced for WebGPU & WebGL2 under studio HDRI lighting.
  */
 export function calibrateStructuralPropMaterial(mat: THREE.MeshStandardMaterial): void {
   const hasMetalMr = Boolean(mat.normalMap && mat.normalScale.x > 0.01);
   const maxChan = Math.max(mat.color.r, mat.color.g, mat.color.b);
+  const minChan = Math.min(mat.color.r, mat.color.g, mat.color.b);
   const name = mat.name || '';
 
   if (hasMetalMr) {
-    // `metal-mr.webp` has G ≈ 0.537 -> roughness factor 0.80..0.84 yields effective satin roughness ~0.43
-    mat.normalScale.set(0.14, 0.14);
+    // `metal-mr` has G ≈ 0.539 and `metal-color` has mean ≈ 0.798.
+    // Note: explicit `mat.envMap` uses `mat.envMapIntensity` directly against `env.hdr` (mean 3.10, peak 40.3),
+    // so obsidian dark steel stays in 0.36..0.48 to preserve deep blacks with crisp studio bevel sheen.
     if (maxChan < 0.05) {
-      mat.color.setRGB(
-        Math.max(mat.color.r * 1.08, 0.013),
-        Math.max(mat.color.g * 1.08, 0.015),
-        Math.max(mat.color.b * 1.08, 0.020),
-      );
-      mat.roughness = THREE.MathUtils.clamp(mat.roughness, 0.80, 0.84);
-      mat.metalness = THREE.MathUtils.clamp(mat.metalness, 0.18, 0.24);
-      mat.envMapIntensity = 0.36;
+      const isBrushedHardware = name === 'Door bracket' || mat.metalness >= 0.20;
+      if (isBrushedHardware) {
+        // Dark brushed gunmetal steel (`Door bracket`): distinct metallic glint against matte door sheet
+        mat.color.setRGB(
+          Math.max(mat.color.r * 1.25, 0.018),
+          Math.max(mat.color.g * 1.25, 0.022),
+          Math.max(mat.color.b * 1.25, 0.029),
+        );
+        mat.roughness = THREE.MathUtils.clamp(Math.max(0.80, mat.roughness), 0.80, 0.85);
+        mat.metalness = 0.42;
+        mat.normalScale.set(0.12, 0.12);
+        mat.envMapIntensity = 0.46;
+      } else {
+        // Satin powder-coated dark steel skirt (`Base frame`): eff roughness ≈ 0.46
+        mat.color.setRGB(
+          Math.max(mat.color.r * 0.88, 0.015),
+          Math.max(mat.color.g * 0.88, 0.018),
+          Math.max(mat.color.b * 0.88, 0.024),
+        );
+        mat.roughness = THREE.MathUtils.clamp(Math.max(0.86, mat.roughness), 0.84, 0.90);
+        mat.metalness = 0.22;
+        mat.normalScale.set(0.11, 0.11);
+        mat.envMapIntensity = 0.38;
+      }
     } else if (mat.metalness <= 0.08) {
-      mat.roughness = THREE.MathUtils.clamp(Math.max(0.76, mat.roughness), 0.76, 0.86);
-      mat.metalness = 0.06;
-      mat.envMapIntensity = 0.30;
+      // Matte-satin architectural team trim (`Station paint`): avoid ACES neon saturation blowout
+      if (mat.color.r > mat.color.b * 2.0 && mat.color.r > 0.5) {
+        mat.color.setRGB(0.44, 0.016, 0.014);
+      } else if (mat.color.b > mat.color.r * 2.0 && mat.color.b > 0.5) {
+        mat.color.setRGB(0.016, 0.085, 0.48);
+      }
+      mat.roughness = THREE.MathUtils.clamp(Math.max(0.96, mat.roughness), 0.94, 1.0);
+      mat.metalness = 0.04;
+      mat.normalScale.set(0.08, 0.08);
+      mat.envMapIntensity = 0.20;
     } else {
+      // Brushed silver aluminum emblem (`Base insignia`): crisp bright satin metal
       mat.color.setRGB(
         Math.min(1, mat.color.r * 1.28),
         Math.min(1, mat.color.g * 1.30),
         Math.min(1, mat.color.b * 1.32),
       );
-      mat.roughness = THREE.MathUtils.clamp(mat.roughness, 0.72, 0.82);
-      mat.metalness = 0.32;
+      mat.roughness = THREE.MathUtils.clamp(mat.roughness, 0.76, 0.82);
+      mat.metalness = 0.42;
+      mat.normalScale.set(0.09, 0.09);
       mat.envMapIntensity = 0.52;
     }
     return;
   }
 
+  // Clear dummy 1x1 flat normal map (normalScale === 0) to prevent quantized-UV tangent speckles
+  if (mat.normalMap) {
+    mat.normalMap = null;
+  }
+
   if (maxChan < 0.045) {
     const isMachinedFrame = name === 'Revised frame' || mat.metalness >= 0.30;
-    const isLighterCharcoal = maxChan >= 0.022;
+    const isTechCoreArm = name === 'Tech core housing';
+    const isSecondaryCharcoal = maxChan >= 0.022;
     if (isMachinedFrame) {
+      // Anodized gunmetal machined framing & petal hinges (`Revised frame`)
       mat.color.setRGB(
-        Math.max(mat.color.r * 1.15, 0.020),
-        Math.max(mat.color.g * 1.15, 0.023),
-        Math.max(mat.color.b * 1.15, 0.030),
+        Math.max(mat.color.r * 0.95, 0.019),
+        Math.max(mat.color.g * 0.95, 0.023),
+        Math.max(mat.color.b * 0.95, 0.031),
       );
-      mat.roughness = THREE.MathUtils.clamp(mat.roughness * 0.52, 0.28, 0.36);
-      mat.metalness = 0.30;
+      mat.roughness = 0.42;
+      mat.metalness = 0.48;
+      mat.envMapIntensity = 0.48;
+    } else if (isTechCoreArm) {
+      // Deep satin black anodized CNC 6-DOF robot arms & rotary actuator drums (`Tech core housing`)
+      mat.color.setRGB(
+        Math.max(mat.color.r * 1.18, 0.011),
+        Math.max(mat.color.g * 1.18, 0.013),
+        Math.max(mat.color.b * 1.18, 0.018),
+      );
+      mat.roughness = 0.44;
+      mat.metalness = 0.34;
       mat.envMapIntensity = 0.44;
-    } else if (isLighterCharcoal) {
+    } else if (isSecondaryCharcoal) {
+      // Secondary dark anodized charcoal panels & structural trim
       mat.color.setRGB(
-        Math.max(mat.color.r * 1.06, 0.018),
-        Math.max(mat.color.g * 1.06, 0.021),
-        Math.max(mat.color.b * 1.06, 0.027),
+        Math.max(mat.color.r * 0.84, 0.017),
+        Math.max(mat.color.g * 0.84, 0.020),
+        Math.max(mat.color.b * 0.84, 0.026),
       );
-      mat.roughness = THREE.MathUtils.clamp(mat.roughness * 0.52, 0.32, 0.40);
+      mat.roughness = 0.48;
       mat.metalness = 0.22;
-      mat.envMapIntensity = 0.38;
+      mat.envMapIntensity = 0.40;
     } else {
+      // Primary obsidian-black powder-coated structural steel (`Official prop finish`, `Base support charcoal`):
+      // Authentic satin roughness (0.50..0.57) + restrained IBL (0.36) keeps deep obsidian blacks while
+      // wrapping clean studio highlights across Base petals, Outpost hex facets, Energy gantry, and Dart door.
       mat.color.setRGB(
-        Math.max(mat.color.r * 1.15, 0.011),
-        Math.max(mat.color.g * 1.15, 0.013),
-        Math.max(mat.color.b * 1.15, 0.017),
+        Math.max(mat.color.r * 1.0, 0.009),
+        Math.max(mat.color.g * 1.0, 0.011),
+        Math.max(mat.color.b * 1.0, 0.016),
       );
-      mat.roughness = THREE.MathUtils.clamp(mat.roughness * 0.50, 0.30, 0.38);
-      mat.metalness = 0.20;
-      mat.envMapIntensity = 0.34;
+      mat.roughness = THREE.MathUtils.clamp(mat.roughness * 0.70, 0.48, 0.58);
+      mat.metalness = 0.18;
+      mat.envMapIntensity = 0.36;
     }
     return;
   }
 
-  const isNeutralGrey =
-    Math.abs(mat.color.r - mat.color.g) < 0.06 && Math.abs(mat.color.g - mat.color.b) < 0.06;
-  if (isNeutralGrey) {
-    mat.roughness = THREE.MathUtils.clamp(mat.roughness * 0.56, 0.36, 0.48);
-    mat.metalness = 0.26;
-    mat.envMapIntensity = 0.40;
+  // Neutral / low-chroma metallic hardware (Dart door backplate & sliding rails, Energy collars, Outpost alloy)
+  const chromaSpread = maxChan - minChan;
+  const isMetallicHardware = chromaSpread < 0.19 && maxChan >= 0.25;
+  if (isMetallicHardware) {
+    mat.roughness = 0.48;
+    mat.metalness = 0.46;
+    mat.envMapIntensity = 0.46;
   } else {
-    mat.roughness = THREE.MathUtils.clamp(mat.roughness, 0.54, 0.74);
-    mat.metalness = Math.min(mat.metalness, 0.14);
-    mat.envMapIntensity = 0.32;
+    mat.roughness = THREE.MathUtils.clamp(mat.roughness, 0.58, 0.76);
+    mat.metalness = Math.min(mat.metalness, 0.10);
+    mat.envMapIntensity = 0.28;
   }
 }
 
@@ -264,6 +314,11 @@ export function prepareInteractivePropLightTarget(
 
   const baked = bakeInteractivePropMeshUvs(mesh, lightRole, slot, disposableSink);
 
+  // Clear dummy 1x1 flat normal map (normalScale === 0) on LED/diffuser meshes to eliminate quantized-UV speckles
+  if (cloned.normalMap && cloned.normalScale.x <= 0.01) {
+    cloned.normalMap = null;
+  }
+
   if (lightRole === 10) {
     if (baked) {
       crystalStrip = createCrystalSleeveStrip(disposableSink);
@@ -275,20 +330,20 @@ export function prepareInteractivePropLightTarget(
     }
     cloned.transparent = true;
     cloned.depthWrite = false;
-    cloned.opacity = 0.40;
-    cloned.roughness = 0.07;
+    cloned.opacity = 0.44;
+    cloned.roughness = 0.05;
     cloned.metalness = 0.02;
     cloned.envMapIntensity = 0.68;
     cloned.color.copy(CRYSTAL_GLASS_TINT);
     cloned.emissive.copy(team === 0 ? TEAM_RED : TEAM_BLUE);
-    cloned.emissiveIntensity = 1.15;
+    cloned.emissiveIntensity = 1.50;
     cloned.side = THREE.FrontSide;
     cloned.polygonOffset = true;
     cloned.polygonOffsetFactor = 1;
     cloned.polygonOffsetUnits = 1;
     if (cloned instanceof THREE.MeshPhysicalMaterial) {
       cloned.clearcoat = 1.0;
-      cloned.clearcoatRoughness = 0.05;
+      cloned.clearcoatRoughness = 0.04;
       cloned.ior = 1.49;
     }
     cloned.needsUpdate = true;
@@ -301,7 +356,7 @@ export function prepareInteractivePropLightTarget(
         hasVerticalHpStrip = true;
       }
     }
-    cloned.roughness = 0.26;
+    cloned.roughness = 0.24;
     cloned.metalness = 0.0;
     cloned.envMapIntensity = 0.45;
     cloned.needsUpdate = true;
@@ -314,29 +369,32 @@ export function prepareInteractivePropLightTarget(
         hasVerticalHpStrip = true;
       }
     }
-    cloned.roughness = 0.30;
+    cloned.roughness = 0.28;
     cloned.metalness = 0.0;
     cloned.envMapIntensity = 0.45;
     cloned.needsUpdate = true;
   } else if (lightRole === 1 || lightRole === 14) {
-    // Contract-tested envMapIntensity = 0.55 for smoked acrylic rune diffusers
+    // Sleek dark smoked acrylic diffusers (r=0.22..0.24 avoids broad overhead sky grey-wash on vertical discs);
+    // role 1 keeps contract-tested envMapIntensity = 0.55.
     hasRunePatternUvs = baked;
-    cloned.roughness = 0.40;
+    cloned.roughness = lightRole === 14 ? 0.24 : 0.22;
     cloned.metalness = 0.02;
-    cloned.envMapIntensity = 0.55;
+    cloned.envMapIntensity = lightRole === 14 ? 0.28 : 0.55;
     cloned.needsUpdate = true;
   } else if (lightRole === 7) {
+    // Milky frosted polycarbonate 36-slot outer ring: broad matte diffuse scatter even when unlit
     cloned.color.copy(CORE_UNLIT_FROSTED);
-    cloned.roughness = 0.36;
-    cloned.metalness = 0.02;
-    cloned.envMapIntensity = 0.35;
+    cloned.roughness = 0.62;
+    cloned.metalness = 0.0;
+    cloned.envMapIntensity = 0.34;
     cloned.needsUpdate = true;
   } else if (lightRole === 11 || lightRole === 13) {
-    cloned.emissiveIntensity = lightRole === 13 ? 3.2 : 4.2;
+    cloned.emissiveIntensity = lightRole === 13 ? 3.8 : 6.8;
+    cloned.roughness = 0.32;
     cloned.envMapIntensity = 0.45;
     cloned.needsUpdate = true;
   } else {
-    cloned.roughness = 0.30;
+    cloned.roughness = 0.28;
     cloned.metalness = 0.0;
     cloned.envMapIntensity = 0.45;
     cloned.needsUpdate = true;

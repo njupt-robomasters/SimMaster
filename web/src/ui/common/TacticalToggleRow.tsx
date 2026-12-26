@@ -1,5 +1,4 @@
 import React from 'react';
-import { buildChamferClipPath } from './ChamferPanel';
 
 export interface TacticalToggleRowProps {
   title: React.ReactNode;
@@ -9,13 +8,13 @@ export interface TacticalToggleRowProps {
   accentColor?: string;
   compact?: boolean;
   showBottomDivider?: boolean;
+  flush?: boolean;
   disabled?: boolean;
   className?: string;
 }
 
 /**
- * 1:1 Web port of native `SimMaster.DesignSystem.Controls.TacticalToggleRow`:
- * Sleek chamfered ON/OFF pill switch replacing boxy browser checkboxes.
+ * Clean full-corner rectangular ON/OFF toggle row matching native SimMaster.
  */
 export function TacticalToggleRow({
   title,
@@ -25,14 +24,13 @@ export function TacticalToggleRow({
   accentColor = '#00B4D8',
   compact = true,
   showBottomDivider = true,
+  flush = false,
   disabled = false,
   className = '',
 }: TacticalToggleRowProps) {
-  const trackClip = buildChamferClipPath(5, false, true, false, true);
-  const knobClip = buildChamferClipPath(3.5, false, true, false, true);
-  const swW = compact ? 46 : 54;
+  const swW = compact ? 48 : 54;
   const swH = compact ? 20 : 22;
-  const knobW = compact ? 17 : 20;
+  const knobW = compact ? 16 : 18;
 
   return (
     <button
@@ -43,12 +41,16 @@ export function TacticalToggleRow({
       onClick={() => {
         if (!disabled) onChange(!checked);
       }}
-      className={`group w-full flex items-center justify-between gap-3 text-left transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed hover:bg-[#1F2E43]/75 px-1.5 ${
-        compact ? (subtitle ? 'min-h-[40px] py-1' : 'h-[32px]') : subtitle ? 'min-h-[46px] py-1.5' : 'h-[38px]'
-      } ${showBottomDivider ? 'border-b border-[#1C2A3D]' : ''} ${className}`}
+      className={`group w-full flex items-center justify-between gap-3 text-left transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed hover:bg-[#19283D]/55 rounded-[2px] ${
+        flush ? 'px-0' : 'px-1.5'
+      } ${
+        compact ? (subtitle ? 'min-h-[40px] py-1' : 'h-[30px]') : subtitle ? 'min-h-[46px] py-1.5' : 'h-[36px]'
+      } ${showBottomDivider ? 'border-b border-[#1D2D42]/80' : ''} ${className}`}
     >
       <div className="min-w-0 flex-1">
-        <div className={`truncate ${compact ? 'text-[12px]' : 'text-[12.5px]'} text-[#B4C6DA] group-hover:text-[#F0F4F8] transition-colors`}>
+        <div
+          className={`truncate ${compact ? 'text-[12px]' : 'text-[12.5px]'} text-[#B4C6DA] group-hover:text-[#F0F4F8] transition-colors`}
+        >
           {title}
         </div>
         {subtitle && (
@@ -56,36 +58,36 @@ export function TacticalToggleRow({
         )}
       </div>
 
-      {/* Native chamfered ON/OFF switch pill */}
+      {/* Crisp full-corner rectangular ON/OFF switch */}
       <span
         aria-hidden="true"
-        className="relative shrink-0 inline-flex items-center transition-colors duration-150"
+        data-toggle-track
+        className="relative shrink-0 inline-flex items-center rounded-[3px] border transition-colors duration-150"
         style={{
           width: `${swW}px`,
           height: `${swH}px`,
-          clipPath: trackClip,
-          backgroundColor: checked ? `${accentColor}40` : 'rgba(8, 13, 21, 0.78)',
-          boxShadow: `inset 0 0 0 1.1px ${checked ? accentColor : '#364C69'}`,
+          backgroundColor: checked ? `${accentColor}38` : '#0E1624',
+          borderColor: checked ? accentColor : '#354D69',
         }}
       >
         <span
-          className="absolute text-[8.5px] font-bold tracking-wider sm-mono select-none"
+          className="absolute text-[9px] font-bold tracking-wider sm-mono select-none leading-none"
           style={{
-            left: checked ? '5.5px' : undefined,
-            right: checked ? undefined : '4.5px',
-            color: checked ? '#FFFFFF' : '#6F86A3',
+            left: checked ? '6px' : undefined,
+            right: checked ? undefined : '5px',
+            color: checked ? '#E6FAFF' : '#7F95B0',
           }}
         >
           {checked ? 'ON' : 'OFF'}
         </span>
         <span
-          className="absolute top-[3px] transition-all duration-150"
+          data-toggle-knob
+          className="absolute top-[2px] rounded-[2px] transition-all duration-150"
           style={{
             width: `${knobW}px`,
             height: `${swH - 6}px`,
-            left: checked ? `${swW - knobW - 3}px` : '3px',
-            clipPath: knobClip,
-            backgroundColor: checked ? accentColor : '#607691',
+            left: checked ? `${swW - knobW - 4}px` : '2px',
+            backgroundColor: checked ? accentColor : '#6A7E96',
           }}
         />
       </span>

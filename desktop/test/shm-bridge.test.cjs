@@ -1,6 +1,10 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { test } = require('node:test');
 
 const {
@@ -19,13 +23,18 @@ const {
 } = require('../src/shm-bridge.cjs');
 
 const {
+  MANAGED_GPU_ENV_KEYS,
   parseCliArgs,
   parseDeepLinkUrl,
   buildRelaunchArgs,
   parseEngineListeningPort,
   buildGpuChromiumSwitches,
   buildGpuEnv,
+  applyGpuEnv,
+  resolveEffectiveGpuPreference,
   normalizeGpuAdapters,
+  loadDesktopConfig,
+  saveDesktopConfig,
 } = require('../src/config.cjs');
 
 test('SharedFrameHeader v2 constants and exact 64-byte offsets match SimRender', () => {
@@ -279,6 +288,144 @@ test('CLI arg parsing, GPU switches/env, and adapter normalization', () => {
   assert.equal(adapters[0].isActive, true);
   assert.equal(adapters[1].kind, 'integrated');
   assert.equal(adapters[1].vendor, 'Intel');
+});
+
+test('applyGpuEnv cleans and overwrites all managed GPU env keys across preference transitions', () => {
+  assert.deepEqual(MANAGED_GPU_ENV_KEYS, [
+    'SHIM_MCCOMPAT',
+    'DXGI_GPU_PREFERENCE',
+    'DRI_PRIME',
+    '__NV_PRIME_RENDER_OFFLOAD',
+    '__GLX_VENDOR_LIBRARY_NAME',
+  ]);
+
+  // Windows: high-performance -> low-power -> auto (zero SHIM_MCCOMPAT / DXGI_GPU_PREFERENCE / DRI_PRIME leak)
+  const winEnv = {
+    KEEP_UNRELATED: 'preserved',
+    SHIM_MCCOMPAT: 'stale',
+    DRI_PRIME: '1',
+    __NV_PRIME_RENDER_OFFLOAD: '1',
+  };
+  applyGpuEnv(winEnv, 'high-performance', 'win32');
+  assert.equal(winEnv.SHIM_MCCOMPAT, '0x800000001');
+  assert.equal(winEnv.DXGI_GPU_PREFERENCE, 'high-performance');
+  assert.equal('DRI_PRIME' in winEnv, false);
+  assert.equal('__NV_PRIME_RENDER_OFFLOAD' in winEnv, false);
+  assert.equal('__GLX_VENDOR_LIBRARY_NAME' in winEnv, false);
+  assert.equal(winEnv.KEEP_UNRELATED, 'preserved');
+
+  applyGpuEnv(winEnv, 'low-power', 'win32');
+  assert.equal('SHIM_MCCOMPAT' in winEnv, false);
+  assert.equal(winEnv.DXGI_GPU_PREFERENCE, 'minimum-power');
+  assert.equal('DRI_PRIME' in winEnv, false);
+  assert.equal(winEnv.KEEP_UNRELATED, 'preserved');
+
+  applyGpuEnv(winEnv, 'auto', 'win32');
+  for (const key of MANAGED_GPU_ENV_KEYS) {
+    assert.equal(key in winEnv, false, `expected ${key} to be deleted on auto`);
+  }
+  assert.equal(winEnv.KEEP_UNRELATED, 'preserved');
+
+  // Linux: high-performance -> low-power -> auto (zero stale PRIME/NVIDIA env leak)
+  const linuxEnv = {
+    KEEP_UNRELATED: 'preserved',
+    SHIM_MCCOMPAT: '0x800000001',
+    DXGI_GPU_PREFERENCE: 'high-performance',
+  };
+  applyGpuEnv(linuxEnv, 'high-performance', 'linux');
+  assert.equal(linuxEnv.DRI_PRIME, '1');
+  assert.equal(linuxEnv.__NV_PRIME_RENDER_OFFLOAD, '1');
+  assert.equal(linuxEnv.__GLX_VENDOR_LIBRARY_NAME, 'nvidia');
+  assert.equal('SHIM_MCCOMPAT' in linuxEnv, false);
+  assert.equal('DXGI_GPU_PREFERENCE' in linuxEnv, false);
+
+  applyGpuEnv(linuxEnv, 'low-power', 'linux');
+  assert.equal(linuxEnv.DRI_PRIME, '0');
+  assert.equal('__NV_PRIME_RENDER_OFFLOAD' in linuxEnv, false);
+  assert.equal('__GLX_VENDOR_LIBRARY_NAME' in linuxEnv, false);
+
+  applyGpuEnv(linuxEnv, 'auto', 'linux');
+  for (const key of MANAGED_GPU_ENV_KEYS) {
+    assert.equal(key in linuxEnv, false, `expected ${key} to be deleted on linux auto`);
+  }
+  assert.equal(linuxEnv.KEEP_UNRELATED, 'preserved');
+});
+
+test('resolveEffectiveGpuPreference derives boot preference from selectedAdapterId and persists cached adapters', () => {
+  const adapters = normalizeGpuAdapters({
+    gpuDevice: [
+      { vendorId: 0x10de, deviceId: 0x2684, deviceString: 'NVIDIA GeForce RTX 4090', active: true },
+      { vendorId: 0x8086, deviceId: 0xa780, deviceString: 'Intel UHD Graphics 770', active: false },
+      { vendorId: 0x1414, deviceId: 0x008c, deviceString: 'Microsoft Basic Render Driver', active: false },
+    ],
+  });
+
+  // Discrete adapter overrides fallback to high-performance
+  assert.equal(
+    resolveEffectiveGpuPreference(
+      { gpuPreference: 'auto', selectedAdapterId: adapters[0].id, cachedGpuAdapters: adapters },
+    ),
+    'high-performance',
+  );
+  // Integrated adapter overrides fallback to low-power
+  assert.equal(
+    resolveEffectiveGpuPreference(
+      { gpuPreference: 'high-performance', selectedAdapterId: adapters[1].id, cachedGpuAdapters: adapters },
+    ),
+    'low-power',
+  );
+  // Software / unknown / unmatched adapter falls back to gpuPreference
+  assert.equal(
+    resolveEffectiveGpuPreference(
+      { gpuPreference: 'auto', selectedAdapterId: adapters[2].id, cachedGpuAdapters: adapters },
+    ),
+    'auto',
+  );
+  assert.equal(
+    resolveEffectiveGpuPreference(
+      { gpuPreference: 'low-power', selectedAdapterId: 'ffff:ffff:9', cachedGpuAdapters: adapters },
+    ),
+    'low-power',
+  );
+  assert.equal(
+    resolveEffectiveGpuPreference({ gpuPreference: 'auto', selectedAdapterId: null, cachedGpuAdapters: adapters }),
+    'auto',
+  );
+
+  // Persist and reload cached adapters across boot
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'simmaster-desktop-cfg-'));
+  try {
+    saveDesktopConfig(tmpDir, {
+      version: 1,
+      gpuPreference: 'high-performance',
+      selectedAdapterId: adapters[1].id,
+      cachedGpuAdapters: adapters,
+      windowBounds: { width: 1440, height: 900 },
+      lastEnginePort: 18740,
+    });
+    const reloaded = loadDesktopConfig(tmpDir);
+    assert.equal(reloaded.selectedAdapterId, adapters[1].id);
+    assert.equal(reloaded.cachedGpuAdapters.length, 3);
+    assert.equal(resolveEffectiveGpuPreference(reloaded), 'low-power');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('desktop/src/main.cjs and config.cjs pass syntax check and P1 regression invariants', () => {
+  const mainPath = path.resolve(__dirname, '../src/main.cjs');
+  const configPath = path.resolve(__dirname, '../src/config.cjs');
+  execFileSync(process.execPath, ['--check', mainPath], { stdio: 'pipe' });
+  execFileSync(process.execPath, ['--check', configPath], { stdio: 'pipe' });
+
+  const mainSrc = fs.readFileSync(mainPath, 'utf8');
+  assert.match(mainSrc, /const ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS = 4000;/);
+  assert.match(mainSrc, /applyGpuEnv\(process\.env,\s*effectiveGpuPreference,\s*process\.platform\)/);
+  assert.match(mainSrc, /applyGpuEnv\(process\.env,\s*nextEffectivePref,\s*process\.platform\)/);
+  assert.doesNotMatch(mainSrc, /if\s*\(\s*process\.env\[key\]\s*===\s*undefined\s*\)/);
+  assert.match(mainSrc, /function focusMainWindow\(\)\s*\{\s*launchedSilentBg = false;/);
+  assert.match(mainSrc, /function createMainWindow\(\)\s*\{\s*if \(!cli\.headlessCheck\)\s*\{\s*launchedSilentBg = false;/);
+  assert.doesNotMatch(mainSrc, /process\.kill\(pid,\s*'SIGTERM'\)[\s\S]{0,120}process\.kill\(pid,\s*'SIGKILL'\)/);
 });
 
 test('NativeSharedFramebufferReader live Windows Win32 koffi roundtrip', { skip: process.platform !== 'win32' }, () => {

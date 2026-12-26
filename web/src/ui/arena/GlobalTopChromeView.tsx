@@ -122,6 +122,13 @@ export function GlobalTopChromeView({
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' || e.code === 'Escape') {
+        const t = e.target;
+        if (
+          t instanceof HTMLTextAreaElement ||
+          (t instanceof HTMLInputElement && !['range', 'checkbox', 'radio', 'button'].includes(t.type))
+        ) {
+          return;
+        }
         if (typeof document !== 'undefined' && document.querySelector('[data-keybind-capturing="true"]')) {
           return;
         }

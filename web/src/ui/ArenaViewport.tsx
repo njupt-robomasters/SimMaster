@@ -15,6 +15,11 @@ import {
   ArenaHudRoot, getRobotFullLabel, Robot3dMarkerOverlay, yawFromQuatZUp, type HitMarkerState, type HudNoticeEntry,
   type LargeRuneScoreState, type MinimapPing, type MinimapRobotPose, type PendingDeliveryState, type SupplyModalMode,
 } from '@/ui/hud';
+import {
+  formatMatchNoticeClock,
+  formatOfficialRefereeEvent,
+  shouldClearNoticesOnStageTransition,
+} from '@/ui/hud/utils/officialBattleMessageFormatter';
 import { useSelected3dMarkers } from '@/ui/panels/oscilloscope/markerSelectionStore';
 import {
   GlobalTopChromeView, HudConsole, HudRoomPanel, OfficialMouseInputStrip,
@@ -24,21 +29,6 @@ import {
 import { MobileTouchControls } from '@/ui/mobile';
 
 export { deriveCanManageRoom, derivePenaltyScreenState, resolveRobotInputCapabilities };
-
-const formatMatchNoticeClock = (snap?: MatchSnapshot | null): string => {
-  const sec =
-    snap && snap.phaseRemainingSeconds > 0
-      ? snap.phaseRemainingSeconds
-      : snap?.arenaId === 'rmul2027_3v3'
-        ? 300
-        : snap?.arenaId === 'rmul2027_1v1'
-          ? 180
-          : 420;
-  const clamped = Math.max(0, Math.ceil(sec));
-  const mins = Math.floor(clamped / 60);
-  const rem = clamped % 60;
-  return `${mins}:${String(rem).padStart(2, '0')}`;
-};
 
 const VT13_DISPLAY_LABELS: ReadonlyArray<readonly [string, string]> = [
   ['KeyW', 'W'], ['KeyS', 'S'], ['KeyA', 'A'], ['KeyD', 'D'],
@@ -110,64 +100,6 @@ function formatRefereeActionToastZh(action: string, targetRobotId?: number): str
     return `裁判指令：${getRobotFullLabel(targetRobotId)} · ${label}`;
   }
   return `裁判指令：${label}`;
-}
-
-function formatRefereeEventZh(code: string | undefined, fallbackMessage: string): string {
-  const idMatch = fallbackMessage.match(/\b(?:Robot|robot|Sentry)\s+(\d+)\b/);
-  const robotLabel = idMatch ? getRobotFullLabel(Number(idMatch[1])) : '';
-  const teamLabel = /\bBLUE\b/i.test(fallbackMessage) ? '蓝方' : '红方';
-  switch (code) {
-    case 'robot_destroyed':
-      return robotLabel ? `${robotLabel} 战亡` : '机器人战亡';
-    case 'chassis_overpower':
-      return robotLabel ? `${robotLabel} 底盘超功率，断电保护 5s` : '底盘超功率，断电保护 5s';
-    case 'yellow_card': {
-      const cardMatch = fallbackMessage.match(/\((\d+\/\d+)\)/);
-      return `${robotLabel || '机器人'} 受到黄牌警告${cardMatch ? `（${cardMatch[1]}）` : ''}`;
-    }
-    case 'red_card':
-      return `${robotLabel || '机器人'} 受到红牌罚下`;
-    case 'launcher_overspeed':
-      return `${robotLabel || '机器人'} 射速超限，发射机构锁定`;
-    case 'launcher_overheat':
-      return `${robotLabel || '机器人'} 枪口热量超限`;
-    case 'base_destroyed':
-      return `${teamLabel}基地被摧毁`;
-    case 'respawned':
-      return `${robotLabel || '机器人'} 已复活`;
-    case 'buy_respawn': {
-      const goldMatch = fallbackMessage.match(/paid\s+(\d+)\s+gold/i);
-      return `${robotLabel || '机器人'} 消耗 ${goldMatch ? goldMatch[1] : ''} 金币立即复活`;
-    }
-    case 'outpost_rebuilt':
-      return '前哨站已重建（500 血量）';
-    case 'power_rune_active': {
-      const durMatch = fallbackMessage.match(/\((\d+)s\)/);
-      return `能量机关已激活${durMatch ? `（${durMatch[1]}s）` : ''}`;
-    }
-    case 'periodic_gold': {
-      const amtMatch = fallbackMessage.match(/\+(\d+)/);
-      return `定时金币发放 +${amtMatch ? amtMatch[1] : ''}`;
-    }
-    case 'comeback_bonus': {
-      const amtMatch = fallbackMessage.match(/\+(\d+)/);
-      return `${teamLabel}获得劣势补偿金币 +${amtMatch ? amtMatch[1] : '200'}`;
-    }
-    case 'sentry_ammo': {
-      const amtMatch = fallbackMessage.match(/\+(\d+)/);
-      return `${robotLabel || '哨兵'} 领取补给弹丸 +${amtMatch ? amtMatch[1] : ''}`;
-    }
-    case 'fortress_captured':
-      return '敌方堡垒已被占领，基地护甲展开';
-    case 'reset_robot':
-      return `${robotLabel || '机器人'} 状态已重置`;
-    case 'force_login_robot':
-      return `${robotLabel || '机器人'} 已强制上线`;
-    case 'teleport_spawn':
-      return `${robotLabel || '机器人'} 已回到出生点`;
-    default:
-      return fallbackMessage;
-  }
 }
 
 function formatActiveControlText(activeKeys: Record<string, boolean>): string {
@@ -269,6 +201,7 @@ export function ArenaViewport() {
   const [pointerCaptured, setPointerCaptured] = useState(false);
   const [runeHoldProgress, setRuneHoldProgress] = useState(0);
   const [supplyModal, setSupplyModal] = useState<SupplyModalMode>('none');
+  const [bigMapOpen, setBigMapOpen] = useState(false);
   const [minimapRobots, setMinimapRobots] = useState<MinimapRobotPose[]>([]);
   const [observerPose, setObserverPose] = useState<{ x: number; y: number; yawRad: number }>({ x: 0, y: 0, yawRad: 0 });
   const [minimapPings, setMinimapPings] = useState<MinimapPing[]>([]);
@@ -289,20 +222,23 @@ export function ArenaViewport() {
   });
   const [customUiCleared, setCustomUiCleared] = useState(false);
 
-  const pushNotice = useCallback((message: string, tone: HudNoticeEntry['tone'] = 'info') => {
-    const clock = formatMatchNoticeClock(useAppStore.getState().matchSnapshot);
-    setNotices((prev) => [...prev.slice(-11), { id: Date.now() + Math.random(), timestamp24h: clock, message, tone }]);
-  }, []);
+  const pushNotice = useCallback(
+    (message: string, tone: HudNoticeEntry['tone'] = 'info', includeClock = false) => {
+      const clock = includeClock ? formatMatchNoticeClock(useAppStore.getState().matchSnapshot) : '';
+      setNotices((prev) => [
+        ...prev.slice(-11),
+        { id: Date.now() + Math.random(), timestamp24h: clock, message, tone },
+      ]);
+    },
+    [],
+  );
 
   const handlePlayerAction = useCallback(
     (action: PlayerActionKind, amount?: number) => {
       simMasterRuntime.session.sendPlayerAction(action, amount);
       audioManager.playSfx('ui-confirm');
       if (action === 'upright-robot') useAppStore.getState().pushToast('success', '已执行战车扶正');
-      else if (action === 'trigger-power-rune') pushNotice('已触发能量机关激活', 'success');
-      else if (action === 'buy-ammo') pushNotice(`请求补给弹丸 +${amount ?? 50}`, 'info');
-      else if (action === 'buy-hp') pushNotice('请求远程恢复 60% 血量（6s 送达）', 'info');
-      else if (action === 'buy-respawn' || action === 'confirm-respawn') pushNotice('已确认复活指令', 'info');
+      else if (action === 'trigger-power-rune') pushNotice('已触发能量机关激活', 'success', true);
     },
     [pushNotice],
   );
@@ -382,7 +318,7 @@ export function ArenaViewport() {
 
   const anyModalOpen =
     !isArenaScreen || openOverlays.settings || openOverlays.playerSettings ||
-    openOverlays.identityModal || openOverlays.touchEditor || supplyModal !== 'none';
+    openOverlays.identityModal || openOverlays.touchEditor || supplyModal !== 'none' || bigMapOpen;
 
   const snapshot = matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
   const localMatchRobot = !isSpectator ? snapshot.robots.find((r) => r.robotId === selectedRobotId) : undefined;
@@ -420,6 +356,7 @@ export function ArenaViewport() {
   const lastRefereeEngineRef = useRef(simMasterRuntime.session.getRefereeEngine());
   const lastRefereeResetSeqRef = useRef(snapshot.resetSequence);
   const lastRefereeEventSeqRef = useRef(0);
+  const lastMatchStageRef = useRef<MatchStage>(snapshot.stage);
 
   useEffect(() => {
     const engine = simMasterRuntime.session.getRefereeEngine();
@@ -431,6 +368,12 @@ export function ArenaViewport() {
       lastRefereeResetSeqRef.current = snapshot.resetSequence;
       lastRefereeEventSeqRef.current = 0;
     }
+
+    const stageChangedToClear = shouldClearNoticesOnStageTransition(
+      lastMatchStageRef.current,
+      snapshot.stage,
+    );
+    lastMatchStageRef.current = snapshot.stage;
 
     const drained = simMasterRuntime.session.drainRefereeEvents();
     const candidates =
@@ -452,38 +395,26 @@ export function ArenaViewport() {
             targetTeam: e.targetTeam ?? (0 as 0 | 1 | 2),
           }));
 
-    if (candidates.length === 0) return;
-
     const fresh: HudNoticeEntry[] = [];
     for (const evt of candidates) {
       if (evt.seq <= lastRefereeEventSeqRef.current) continue;
       lastRefereeEventSeqRef.current = evt.seq;
-      if (
-        evt.targetTeam !== 0 &&
-        selectedTeam !== 'spectator' &&
-        ((evt.targetTeam === 1 && selectedTeam !== 'red') ||
-          (evt.targetTeam === 2 && selectedTeam !== 'blue'))
-      ) {
-        continue;
-      }
-      const clockSec = evt.timestampSec > 0 ? evt.timestampSec : snapshot.phaseRemainingSeconds;
-      const clamped = Math.max(0, Math.ceil(clockSec));
-      const clockText =
-        clamped > 0
-          ? `${Math.floor(clamped / 60)}:${String(clamped % 60).padStart(2, '0')}`
-          : formatMatchNoticeClock(snapshot);
-      fresh.push({
-        id: `ref-${snapshot.resetSequence}-${evt.seq}`,
-        timestamp24h: clockText,
-        message: formatRefereeEventZh(evt.code, evt.message),
-        tone: evt.tone,
+      const formatted = formatOfficialRefereeEvent(evt, {
+        stage: snapshot.stage,
+        matchRemainingSeconds: snapshot.phaseRemainingSeconds,
+        resetSequence: snapshot.resetSequence,
+        viewerTeam: selectedTeam,
+        localRobotId: isSpectator ? null : selectedRobotId,
       });
+      if (formatted.length > 0) fresh.push(...formatted);
     }
 
-    if (fresh.length > 0) {
+    if (stageChangedToClear) {
+      setNotices(fresh.slice(-12));
+    } else if (fresh.length > 0) {
       setNotices((prev) => [...prev, ...fresh].slice(-12));
     }
-  }, [snapshot, selectedTeam]);
+  }, [snapshot, selectedTeam, isSpectator, selectedRobotId]);
   const runeSides = simMasterRuntime.session.getRefereeEngine().getRuneSides();
   const teamRuneSide = localMatchRobot?.team === 'blue' ? runeSides[1] : runeSides[0];
   const localSlotNum = selectedRobotId % 100;
@@ -566,7 +497,15 @@ export function ArenaViewport() {
   useEffect(() => {
     if (!isArenaScreen || anyModalOpen) { setActiveKeys({}); return; }
     const onDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+      if (e.target instanceof HTMLElement) {
+        if (e.target.isContentEditable || e.target.tagName === 'TEXTAREA') return;
+        if (
+          e.target.tagName === 'INPUT' &&
+          !['range', 'checkbox', 'radio', 'button'].includes((e.target as HTMLInputElement).type?.toLowerCase() ?? 'text')
+        ) {
+          return;
+        }
+      }
       setActiveKeys((p) => (p[e.code] ? p : { ...p, [e.code]: true }));
     };
     const onUp = (e: KeyboardEvent) => setActiveKeys((p) => { if (!p[e.code]) return p; const n = { ...p }; delete n[e.code]; return n; });
@@ -602,12 +541,17 @@ export function ArenaViewport() {
     };
   }, [activeRenderBackendId, inputAdapter]);
 
-  useEffect(() => { if (!isArenaScreen) setSupplyModal('none'); controllerRef.current?.syncOrbitMenuMode(isArenaScreen); }, [isArenaScreen]);
+  useEffect(() => { if (!isArenaScreen) { setSupplyModal('none'); setBigMapOpen(false); } controllerRef.current?.syncOrbitMenuMode(isArenaScreen); }, [isArenaScreen]);
   useEffect(() => controllerRef.current?.bindArmorHitFeedback(selectedRobotId), [selectedRobotId]);
   const prevArenaIdRef = useRef(arenaId);
   useEffect(() => {
     const arenaChanged = prevArenaIdRef.current !== arenaId;
     prevArenaIdRef.current = arenaId;
+    if (arenaChanged) {
+      setSupplyModal('none');
+      setBigMapOpen(false);
+      setMinimapPings([]);
+    }
     if (
       arenaChanged &&
       hasShownAnyFrameRef.current &&
@@ -712,6 +656,7 @@ export function ArenaViewport() {
         ref={canvasRef}
         data-arena-visual-ready={arenaVisualReady ? 'true' : 'false'}
         data-video-orientation={hudUiPrefs.videoOrientation}
+        data-pointer-captured={pointerCaptured ? 'true' : undefined}
         className={`block w-full h-full transition-opacity duration-300 ease-out ${
           keepCanvasOpaque ? 'opacity-100' : 'opacity-0'
         } ${isArenaScreen ? 'cursor-crosshair' : 'pointer-events-none'}`}
@@ -726,7 +671,7 @@ export function ArenaViewport() {
       {freezeVisible && transitionHint && (
         <div
           role="status"
-          className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-[62] px-3.5 py-1.5 rounded-full bg-[#09101a]/82 border border-[#2c4a6b] text-[12px] text-[#dcebf9] backdrop-blur-sm shadow-lg"
+          className="pointer-events-none fixed bottom-14 left-1/2 -translate-x-1/2 z-[62] px-3.5 py-1.5 rounded-full bg-[#09101a]/82 border border-[#2c4a6b] text-[12px] text-[#dcebf9] backdrop-blur-sm shadow-lg"
         >
           {transitionHint}
         </div>
@@ -747,7 +692,12 @@ export function ArenaViewport() {
       )}
 
       {isArenaScreen && (
-        <>
+        <div
+          data-arena-hud-ready={keepCanvasOpaque ? 'true' : 'false'}
+          className={`relative z-10 transition-opacity duration-300 ease-out ${
+            keepCanvasOpaque ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          }`}
+        >
           <ArenaHudRoot
             snapshot={snapshot}
             viewerTeam={selectedTeam}
@@ -800,7 +750,6 @@ export function ArenaViewport() {
                   }
                 : undefined
             }
-            onScoreEdit={canManageRoom ? (t, v) => { useAppStore.getState().commands.editScoreboardField?.(t, t.startsWith('blue') ? 'blue' : t.startsWith('red') ? 'red' : 'neutral', v); } : undefined}
             onSelectPracticeRune={(large) => { simMasterRuntime.session.selectPracticeRune(large); useAppStore.getState().pushToast('info', `能量机关练习模式切换为 ${large ? '大能量机关' : '小能量机关'}`); }}
             onAttachRobot={
               isSpectator
@@ -813,6 +762,7 @@ export function ArenaViewport() {
             }
             onMinimapPing={handleMinimapPing}
             onSupplyModalChange={setSupplyModal}
+            onBigMapOpenChange={setBigMapOpen}
             onToggleAimbotPreview={handleToggleAimbotPreview}
             onRematch={() => { void simMasterRuntime.session.startArena(arenaId, venueId, selectedProfileId, isSpectator ? 0 : selectedRobotId); useAppStore.getState().pushToast('success', '已重新开始本局仿真'); }}
             onReturnToLobby={() => useAppStore.getState().commands.leaveToMenu?.()}
@@ -866,6 +816,10 @@ export function ArenaViewport() {
             isOpen={openOverlays.playerSettings}
             onClose={() => useAppStore.getState().closeOverlay('playerSettings')}
             onApply={handleApplyPlayerConfig}
+            onSensitivityChange={(sens) => inputRef.current?.setOfficialMouseSensitivity(sens)}
+            onPerformanceChange={(robotId, chassis, weapon) => {
+              controllerRef.current?.applyRobotPerformance(robotId, chassis, weapon);
+            }}
             uiPrefs={hudUiPrefs}
             onUiPrefsChange={(patch) => setHudUiPrefs((prev) => ({ ...prev, ...patch }))}
             onClearCustomUi={() => setCustomUiCleared(true)}
@@ -876,7 +830,7 @@ export function ArenaViewport() {
             visible={showTouchControls && !openOverlays.touchEditor}
             onOpenEditor={() => useAppStore.getState().openOverlay('touchEditor')}
           />
-        </>
+        </div>
       )}
     </div>
   );

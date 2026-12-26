@@ -1,7 +1,12 @@
 import { strFromU8, unzipSync } from 'fflate';
 import { describe, expect, it, vi } from 'vitest';
 import type { AssetCacheSummary, EngineLogsBundleResp } from '@/contracts';
-import { formatLogLine, OfflineLogger } from '../OfflineLogger';
+import {
+  formatLogLine,
+  LEGACY_LOG_LEVEL_STORAGE_KEY,
+  LOG_LEVEL_STORAGE_KEY,
+  OfflineLogger,
+} from '../OfflineLogger';
 import { LOG_DB_NAME, LOG_DB_SCHEMA_VERSION, LogStore } from '../logDb';
 
 describe('OfflineLogger', () => {
@@ -348,5 +353,223 @@ describe('OfflineLogger', () => {
     expect(records).toHaveLength(1);
     expect(records[0].message).toBe('rebuilt ok');
     store.dispose();
+  });
+
+  it('prunes IDB and memory fallback records separately without ID collision after QuotaExceededError', async () => {
+    const idbRows = new Map<number, Record<string, unknown>>();
+    let nextId = 1;
+    let simulateQuotaExceeded = false;
+
+    const mockIdb = {
+      deleteDatabase() {
+        idbRows.clear();
+        const req = {
+          onsuccess: null as (() => void) | null,
+          onerror: null as (() => void) | null,
+          onblocked: null as (() => void) | null,
+        };
+        queueMicrotask(() => req.onsuccess?.());
+        return req as unknown as IDBOpenDBRequest;
+      },
+      open() {
+        const req = {
+          result: null as unknown as IDBDatabase,
+          error: null as Error | null,
+          onupgradeneeded: null as ((ev: { oldVersion: number }) => void) | null,
+          onsuccess: null as (() => void) | null,
+          onerror: null as (() => void) | null,
+          onblocked: null as (() => void) | null,
+        };
+        queueMicrotask(() => {
+          const storeNames = ['records'];
+          const db = {
+            objectStoreNames: Object.assign(storeNames, {
+              contains: (s: string) => s === 'records',
+            }),
+            createObjectStore: () => ({ createIndex: () => {} }),
+            deleteObjectStore: () => {},
+            transaction: () => {
+              const tx = {
+                oncomplete: null as (() => void) | null,
+                onerror: null as (() => void) | null,
+                onabort: null as (() => void) | null,
+                error: null as Error | null,
+                objectStore: () => ({
+                  add: (rec: unknown) => {
+                    if (simulateQuotaExceeded) {
+                      const err = new Error('QuotaExceededError');
+                      err.name = 'QuotaExceededError';
+                      tx.error = err;
+                      queueMicrotask(() => tx.onerror?.());
+                      return;
+                    }
+                    const id = nextId++;
+                    idbRows.set(id, { ...(rec as Record<string, unknown>), id });
+                    queueMicrotask(() => tx.oncomplete?.());
+                  },
+                  getAll: () => {
+                    const r = {
+                      result: Array.from(idbRows.values()),
+                      onsuccess: null as (() => void) | null,
+                      onerror: null as (() => void) | null,
+                    };
+                    queueMicrotask(() => r.onsuccess?.());
+                    return r;
+                  },
+                  delete: (id: number) => {
+                    idbRows.delete(id);
+                    queueMicrotask(() => tx.oncomplete?.());
+                  },
+                  clear: () => {
+                    idbRows.clear();
+                    queueMicrotask(() => tx.oncomplete?.());
+                  },
+                }),
+              };
+              return tx;
+            },
+            close: () => {},
+          } as unknown as IDBDatabase;
+          req.result = db;
+          req.onsuccess?.();
+        });
+        return req as unknown as IDBOpenDBRequest;
+      },
+    } as unknown as IDBFactory;
+
+    const store = new LogStore({ indexedDB: mockIdb });
+    await store.init();
+    const baseMs = 1_766_680_000_000;
+
+    // 1) Write two older entries to IDB -> assigned IDB autoIncrement IDs 1 and 2
+    await store.appendBatch([
+      {
+        timestampMs: baseMs,
+        level: 'Info',
+        category: 'IDB',
+        message: `old-idb-1-${'a'.repeat(160)}`,
+        sessionId: 's1',
+      },
+      {
+        timestampMs: baseMs + 1000,
+        level: 'Info',
+        category: 'IDB',
+        message: `old-idb-2-${'b'.repeat(160)}`,
+        sessionId: 's1',
+      },
+    ]);
+
+    // 2) Simulate QuotaExceededError -> newer entries fall back to memory with nextMemId 1 and 2 (colliding IDs!)
+    simulateQuotaExceeded = true;
+    await store.appendBatch([
+      {
+        timestampMs: baseMs + 2000,
+        level: 'Error',
+        fatal: true,
+        category: 'MEM',
+        message: `new-mem-1-${'c'.repeat(100)}`,
+        sessionId: 's1',
+      },
+      {
+        timestampMs: baseMs + 3000,
+        level: 'Error',
+        fatal: true,
+        category: 'MEM',
+        message: `new-mem-2-${'d'.repeat(100)}`,
+        sessionId: 's1',
+      },
+    ]);
+
+    // 3) Prune to a tight byte cap that drops ONLY the 2 older IDB records (IDs 1 & 2)
+    //    and MUST keep BOTH newer memory fallback records (which ALSO have IDs 1 & 2)!
+    const res = await store.prune(450, 7, baseMs + 5000);
+    expect(res.removed).toBe(2);
+    expect(res.totalRecords).toBe(2);
+
+    const surviving = await store.getAllOrdered();
+    expect(surviving.map((r) => r.category)).toEqual(['MEM', 'MEM']);
+    expect(surviving.map((r) => r.message.slice(0, 9))).toEqual(['new-mem-1', 'new-mem-2']);
+    expect(idbRows.size).toBe(0);
+
+    store.dispose();
+  });
+
+  it('handles circular/BigInt context, oversized message truncation, NaN timestamps, legacy level key migration, and automatic rolling flush prune', async () => {
+    const storageData = new Map<string, string>([
+      [LEGACY_LOG_LEVEL_STORAGE_KEY, 'Debug'],
+    ]);
+    const g = globalThis as unknown as { localStorage?: Storage };
+    const origStorage = g.localStorage;
+    g.localStorage = {
+      getItem: (k: string) => storageData.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        storageData.set(k, v);
+      },
+      removeItem: (k: string) => {
+        storageData.delete(k);
+      },
+      clear: () => storageData.clear(),
+      key: () => null,
+      length: 0,
+    } as Storage;
+
+    try {
+      const logger = new OfflineLogger({
+        forceMemory: true,
+        persistLevel: true,
+        mirrorConsole: false,
+        maxBytes: 128 * 1024,
+        retentionDays: 7,
+      });
+
+      // Silent legacy key migration from simmaster.log.level.v1 -> simmaster.log.level
+      expect(logger.getLevel()).toBe('Debug');
+      expect(storageData.get(LOG_LEVEL_STORAGE_KEY)).toBe('Debug');
+      expect(storageData.has(LEGACY_LOG_LEVEL_STORAGE_KEY)).toBe(false);
+
+      // Circular object + BigInt + Error + oversized message
+      const circular: Record<string, unknown> = { big: 12345678901234567890n };
+      circular.self = circular;
+      logger.error('Diag', 'M'.repeat(40_000), circular);
+      logger.log('Warn', 'Clock', 'nan timestamp check', { timestampMs: Number.NaN });
+
+      // Export must succeed cleanly without throwing JSON errors
+      const exported = await logger.exportDiagnosticBundle(null, { autoDownload: false });
+      const zip = unzipSync(exported.zipBytes);
+      const frontendLog = strFromU8(zip['frontend.log']);
+      expect(frontendLog).toContain('[Circular]');
+      expect(frontendLog).toContain('12345678901234567890');
+      expect(frontendLog).toContain('truncated');
+      expect(() => JSON.parse(strFromU8(zip['environment.json']))).not.toThrow();
+
+      // Automatic rolling prune triggers during flush without calling pruneNow() once bytesSincePrune >= 4096 B
+      const tightLogger = new OfflineLogger({
+        forceMemory: true,
+        persistLevel: false,
+        mirrorConsole: false,
+        maxBytes: 4096,
+        retentionDays: 7,
+      });
+      const baseMs = 1_766_680_000_000;
+      for (let i = 0; i < 30; i += 1) {
+        tightLogger.log('Info', 'Burst', `burst-${i}-${'z'.repeat(200)}`, {
+          timestampMs: baseMs + i * 100,
+        });
+      }
+      await tightLogger.flush();
+      const statsAfterBurst = await tightLogger.getStats();
+      expect(statsAfterBurst.estimatedBytes).toBeLessThanOrEqual(4096);
+
+      // Configurable 10 MB rolling retention policy
+      tightLogger.setRetentionPolicy(10 * 1024 * 1024, 7);
+      const policyStats = await tightLogger.getStats();
+      expect(policyStats.maxBytes).toBe(10 * 1024 * 1024);
+
+      tightLogger.dispose();
+      logger.dispose();
+    } finally {
+      if (origStorage === undefined) delete g.localStorage;
+      else g.localStorage = origStorage;
+    }
   });
 });

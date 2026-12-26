@@ -273,7 +273,10 @@ internal static class McuHilBridgeSupport
         bool isRunning,
         double localScale,
         string debugBoard,
-        int debugPort)
+        int openOcdGdbPort,
+        bool openOcdConnected,
+        string? openOcdError,
+        IReadOnlyDictionary<string, string>? boardFaultOverrides = null)
     {
         if (snap is null) return null;
 
@@ -291,14 +294,22 @@ internal static class McuHilBridgeSupport
         foreach (var b in snap.Boards)
         {
             if (!boards.TryGetValue(b.BoardId, out var existing)) continue;
+            bool isDebugTarget = !string.IsNullOrEmpty(debugBoard)
+                && string.Equals(debugBoard, b.BoardId, StringComparison.OrdinalIgnoreCase);
+            string? fault = b.Offline
+                ? "Board offline"
+                : (boardFaultOverrides is not null && boardFaultOverrides.TryGetValue(b.BoardId, out var loadErr)
+                    ? loadErr
+                    : (isDebugTarget ? openOcdError : null));
             boards[b.BoardId] = existing with
             {
                 Running = !b.Offline && isRunning,
                 SimSpeedRatio = localScale,
-                GdbPort = string.Equals(debugBoard, b.BoardId, StringComparison.OrdinalIgnoreCase) ? debugPort : existing.GdbPort,
+                GdbPort = isDebugTarget ? openOcdGdbPort : 0,
+                GdbConnected = isDebugTarget && openOcdConnected,
                 CanTxRateHz = Math.Round(cmdHzByBoard.GetValueOrDefault(b.BoardId), 1),
                 CanRxRateHz = Math.Round(fbHzByBoard.GetValueOrDefault(b.BoardId), 1),
-                FaultText = b.Offline ? "Board offline" : null
+                FaultText = fault
             };
         }
 
@@ -307,24 +318,9 @@ internal static class McuHilBridgeSupport
 
     public static Process? TryStartOpenOcd(UserDataPaths paths, int gdbPort, int tclPort, Action<string, string> logWarn)
     {
-        var apphostPath = Path.Combine(AppContext.BaseDirectory, PlatformServices.Executable("SimMaster.OpenOcd"));
-        var openOcdDll = Path.Combine(AppContext.BaseDirectory, "SimMaster.OpenOcd.dll");
-
-        string fileName;
-        var useDll = false;
-        if (File.Exists(apphostPath))
-        {
-            fileName = apphostPath;
-        }
-        else if (File.Exists(openOcdDll))
-        {
-            fileName = "dotnet";
-            useDll = true;
-        }
-        else
-        {
+        var (fileName, openOcdDll) = ResolveOpenOcdLaunchTarget();
+        if (fileName is null)
             return null;
-        }
 
         var psi = new ProcessStartInfo
         {
@@ -335,7 +331,7 @@ internal static class McuHilBridgeSupport
             RedirectStandardError = true
         };
         psi.Environment["SIMMASTER_CONFIG_DIR"] = paths.ConfigDir;
-        if (useDll) psi.ArgumentList.Add(openOcdDll);
+        if (openOcdDll is not null) psi.ArgumentList.Add(openOcdDll);
         psi.ArgumentList.Add("-f");
         psi.ArgumentList.Add("simmaster.cfg");
         psi.ArgumentList.Add("-c");
@@ -364,10 +360,63 @@ internal static class McuHilBridgeSupport
         }
     }
 
+    private static (string? FileName, string? DllPath) ResolveOpenOcdLaunchTarget()
+    {
+        var exeName = PlatformServices.Executable("SimMaster.OpenOcd");
+        var baseDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var configName = Path.GetFileName(baseDir);
+        string[] searchDirs =
+        [
+            AppContext.BaseDirectory,
+            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "SimMaster.OpenOcd", configName))
+        ];
+
+        foreach (var dir in searchDirs)
+        {
+            var apphostPath = Path.Combine(dir, exeName);
+            if (File.Exists(apphostPath))
+                return (apphostPath, null);
+
+            var openOcdDll = Path.Combine(dir, "SimMaster.OpenOcd.dll");
+            if (File.Exists(openOcdDll))
+                return (ResolveDotnetHost(), openOcdDll);
+        }
+
+        return (null, null);
+    }
+
+    private static string ResolveDotnetHost()
+    {
+        var processPath = Environment.ProcessPath;
+        if (!string.IsNullOrWhiteSpace(processPath)
+            && string.Equals(Path.GetFileNameWithoutExtension(processPath), "dotnet", StringComparison.OrdinalIgnoreCase)
+            && File.Exists(processPath))
+        {
+            return processPath;
+        }
+
+        var dotnetHostEnv = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH");
+        if (!string.IsNullOrWhiteSpace(dotnetHostEnv) && File.Exists(dotnetHostEnv))
+            return dotnetHostEnv;
+
+        var coreLib = typeof(object).Assembly.Location;
+        if (!string.IsNullOrWhiteSpace(coreLib))
+        {
+            var runtimeRoot = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(coreLib)!, "..", "..", ".."));
+            var candidate = Path.Combine(runtimeRoot, PlatformServices.Executable("dotnet"));
+            if (File.Exists(candidate))
+                return candidate;
+        }
+
+        return "dotnet";
+    }
+
     public static void InitializeBoardsLocked(
         Dictionary<string, McuBoardTelemetryDto> boards,
         AssetSlotPaths assets,
+        string configDir,
         string profileId,
+        IReadOnlyDictionary<string, int>? profileMipsOverrides,
         Action<string, string> logWarn)
     {
         boards.Clear();
@@ -381,9 +430,13 @@ internal static class McuHilBridgeSupport
                 foreach (var board in ecu.Boards)
                 {
                     var spec = desc.Boards.FirstOrDefault(s => string.Equals(s.Id, board.BoardId, StringComparison.OrdinalIgnoreCase));
+                    var firmwarePath = McuSimulation.ResolveBoardFirmwarePath(configDir, desc.ProfileId, board);
+                    var mips = profileMipsOverrides is not null && profileMipsOverrides.TryGetValue(board.BoardId, out var ovMips) && ovMips > 0
+                        ? ovMips
+                        : board.Mips;
                     boards[board.BoardId] = new McuBoardTelemetryDto(
                         board.BoardId, spec?.DisplayName ?? board.BoardId, board.Profile.Model,
-                        board.FactoryElf, false, 0, board.Mips, 0, false, 0, 0, 0, 0, null);
+                        firmwarePath, false, 0, mips, 0, false, 0, 0, 0, 0, null);
                 }
             }
         }
@@ -393,8 +446,8 @@ internal static class McuHilBridgeSupport
     public static string? ValidateEcuPackage(
         RobotPackageDescriptor descriptor,
         string profileId,
+        string configDir,
         string renodeDir,
-        Dictionary<string, McuBoardOverride> overridesCopy,
         out string? packageDir,
         out EcuPackage? ecu)
     {
@@ -408,11 +461,15 @@ internal static class McuHilBridgeSupport
         ecu = new EcuPackage(packageDir);
         foreach (var board in ecu.Boards)
         {
-            var elf = overridesCopy.TryGetValue(board.BoardId, out var ov) && !string.IsNullOrWhiteSpace(ov.FirmwarePath) ? ov.FirmwarePath! : board.FactoryElf;
-            if (string.IsNullOrWhiteSpace(elf) || !File.Exists(elf))
-                return $"Firmware file not found for board '{board.BoardId}': {elf}";
-            if (!SimFirmwareFormats.IsSupportedPath(elf))
-                return $"Unsupported firmware format for board '{board.BoardId}': {elf}";
+            var elf = McuSimulation.ResolveBoardFirmwarePath(configDir, descriptor.ProfileId, board);
+            try
+            {
+                McuSimulation.ValidateBoardFirmware(board.Profile, elf);
+            }
+            catch (Exception ex)
+            {
+                return $"Invalid firmware for board '{board.BoardId}': {ex.Message}";
+            }
             if (!File.Exists(Path.Combine(renodeDir, board.Profile.Platform + ".repl")))
                 return $"Renode platform description missing ({board.Profile.Platform}.repl) in '{renodeDir}'.";
         }
@@ -421,15 +478,22 @@ internal static class McuHilBridgeSupport
 
     public static void ApplyStartedBoardsLocked(
         Dictionary<string, McuBoardTelemetryDto> boards,
+        string configDir,
+        string profileId,
         EcuPackage ecu,
-        Dictionary<string, McuBoardOverride> overridesCopy,
+        IReadOnlyDictionary<string, McuBoardOverride> profileMipsOverrides,
         McuSimulation sim,
-        string debugBoard)
+        string debugBoard,
+        int openOcdGdbPort,
+        bool openOcdConnected,
+        string? openOcdError)
     {
         foreach (var b in ecu.Boards)
         {
-            var elf = overridesCopy.TryGetValue(b.BoardId, out var ov) && !string.IsNullOrWhiteSpace(ov.FirmwarePath) ? ov.FirmwarePath! : b.FactoryElf;
-            var mips = overridesCopy.TryGetValue(b.BoardId, out var ovM) && ovM.Mips is > 0 ? ovM.Mips.Value : b.Mips;
+            var elf = McuSimulation.ResolveBoardFirmwarePath(configDir, profileId, b);
+            var mips = profileMipsOverrides.TryGetValue(b.BoardId, out var ovM) && ovM.Mips is > 0 ? ovM.Mips.Value : b.Mips;
+            bool isDebugTarget = !string.IsNullOrEmpty(debugBoard)
+                && string.Equals(debugBoard, b.BoardId, StringComparison.OrdinalIgnoreCase);
             var cur = boards.TryGetValue(b.BoardId, out var existing)
                 ? existing
                 : new McuBoardTelemetryDto(b.BoardId, b.BoardId, b.Profile.Model, elf, false, 0, mips, 0, false, 0, 0, 0, 0, null);
@@ -439,8 +503,9 @@ internal static class McuHilBridgeSupport
                 Mips = mips,
                 Running = true,
                 SimSpeedRatio = Math.Max(0.0, sim.Rate),
-                GdbPort = string.Equals(debugBoard, b.BoardId, StringComparison.OrdinalIgnoreCase) ? sim.DebugPort : 0,
-                FaultText = null
+                GdbPort = isDebugTarget ? openOcdGdbPort : 0,
+                GdbConnected = isDebugTarget && openOcdConnected,
+                FaultText = isDebugTarget ? openOcdError : null
             };
         }
     }
@@ -452,12 +517,30 @@ internal static class McuHilBridgeSupport
     {
         if (!string.IsNullOrWhiteSpace(targetBoardId) && boards.TryGetValue(targetBoardId, out var target))
         {
-            boards[targetBoardId] = target with { Running = false, SimSpeedRatio = 0.0, FaultText = fault };
+            boards[targetBoardId] = target with
+            {
+                Running = false,
+                SimSpeedRatio = 0.0,
+                GdbConnected = false,
+                CanTxRateHz = 0.0,
+                CanRxRateHz = 0.0,
+                FaultText = fault
+            };
         }
         else if (boards.Count > 0)
         {
             foreach (var key in boards.Keys.ToArray())
-                boards[key] = boards[key] with { Running = false, SimSpeedRatio = 0.0, FaultText = fault };
+            {
+                boards[key] = boards[key] with
+                {
+                    Running = false,
+                    SimSpeedRatio = 0.0,
+                    GdbConnected = false,
+                    CanTxRateHz = 0.0,
+                    CanRxRateHz = 0.0,
+                    FaultText = fault
+                };
+            }
         }
         else
         {
@@ -471,7 +554,15 @@ internal static class McuHilBridgeSupport
         var proc = process;
         process = null;
         if (proc is null) return;
-        try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+        try
+        {
+            if (!proc.HasExited)
+            {
+                proc.Kill(entireProcessTree: true);
+                proc.WaitForExit(500);
+            }
+        }
+        catch { }
         finally { proc.Dispose(); }
     }
 }

@@ -39,9 +39,8 @@ import {
   type VenueId,
 } from '@/contracts';
 import {
-  DEFAULT_SESSION_MAX_AGE_MS,
   fromPersistedScreen,
-  loadPersistedSession,
+  loadFreshPersistedSession,
   type BootRestoreDecision,
 } from '@/app/SessionPersistence';
 import {
@@ -122,7 +121,7 @@ const INITIAL_RENDER_STATS: RenderStats = {
   frameTimeMs: 0,
   drawCalls: 0,
   triangles: 0,
-  activeArenaId: 'lab_flat',
+  activeArenaId: 'rmuc2027_7v7',
 };
 
 const INITIAL_PERF_STATS: SimPerformanceStats = {
@@ -340,12 +339,10 @@ function cloneDefaultRenderQuality(): RenderQualityConfig {
   };
 }
 
-function readHydratedSessionInitials() {
+export function readHydratedSessionInitials() {
   if (typeof window === 'undefined') return null;
-  const persisted = loadPersistedSession();
+  const persisted = loadFreshPersistedSession();
   if (!persisted) return null;
-  const ageMs = Date.now() - persisted.savedAtMs;
-  if (!Number.isFinite(ageMs) || ageMs > DEFAULT_SESSION_MAX_AGE_MS) return null;
   const screen = fromPersistedScreen(persisted.screen);
   return {
     // Only restore valid non-room routes synchronously so F5 never flashes MainMenuPanel
@@ -362,6 +359,7 @@ function readHydratedSessionInitials() {
 
 function createInitialDataState(hydrateFromStorage = false) {
   const hydrated = hydrateFromStorage ? readHydratedSessionInitials() : null;
+  const initialArenaId = (hydrated?.arenaId ?? 'rmuc2027_7v7') as ArenaId;
   return {
     screen: (hydrated?.screen ?? 'menu') as AppScreen,
     openOverlays: { ...INITIAL_OVERLAYS },
@@ -381,12 +379,12 @@ function createInitialDataState(hydrateFromStorage = false) {
     isEngineConnecting: false,
     renderQuality: cloneDefaultRenderQuality(),
     activeRenderBackendId: 'three-webgpu' as RenderBackendId,
-    renderStats: { ...INITIAL_RENDER_STATS },
+    renderStats: { ...INITIAL_RENDER_STATS, activeArenaId: initialArenaId },
     availableGpus: [] as GpuAdapterInfo[],
     arenaCatalog: DEFAULT_ARENAS.map((a) => ({ ...a, redSeatIds: [...a.redSeatIds], blueSeatIds: [...a.blueSeatIds] })),
     venueCatalog: DEFAULT_VENUES.map((v) => ({ ...v })),
     robotCatalog: DEFAULT_ROBOTS.map((r) => ({ ...r, roles: [...r.roles], capabilitySlots: [...r.capabilitySlots] })),
-    arenaId: (hydrated?.arenaId ?? 'rmuc2027_7v7') as ArenaId,
+    arenaId: initialArenaId,
     venueId: (hydrated?.venueId ?? 'default_studio') as VenueId,
     selectedProfileId: hydrated?.selectedProfileId ?? 'wheel_leg',
     selectedTeam: (hydrated?.selectedTeam ?? 'red') as TeamSide,

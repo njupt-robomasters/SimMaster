@@ -3,8 +3,15 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LobbyRules, RoomDirectoryEntry, RoomMemberView } from '@/contracts';
+import { DEFAULT_BLUE_FORMATION, DEFAULT_RED_FORMATION } from '@/contracts';
+import { WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
-import { HudRoomPanel, buildRoomTopologyModel, deriveHostMigrationStatus } from '../HudRoomPanel';
+import {
+  HudRoomPanel,
+  buildRoomTopologyModel,
+  deriveHostMigrationStatus,
+  getDefaultLobbyRulesForMode,
+} from '../HudRoomPanel';
 import { computeEdgeLabelPositions, computeTopologyLayout, type MeshEdgeHint } from '../room/meshTopologyAdapter';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -70,6 +77,15 @@ function clickEl(el: Element | null): void {
   act(() => { el!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); });
 }
 
+function changeSelect(el: HTMLSelectElement | null, value: string): void {
+  expect(el).not.toBeNull();
+  act(() => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+    setter?.call(el, value);
+    el!.dispatchEvent(new Event('change', { bubbles: true, cancelable: true }));
+  });
+}
+
 beforeEach(() => {
   useAppStore.getState().resetStore();
   document.body.innerHTML = '';
@@ -96,11 +112,22 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     expect(popover!.style.maxHeight).toBe('calc(100vh - 92px)');
 
     const text = popover!.textContent ?? '';
+    expect(text).toContain('我的昵称');
+    expect(text).not.toContain('显示名称');
+    expect(text).not.toContain('(我)');
     expect(text).not.toContain('切换战车与席位');
     expect(text).not.toContain('局域网扫码加入');
     expect(text).not.toContain('Three.js');
     expect(text).not.toContain('IndexedDB');
     expect(text).not.toContain('simmaster://');
+
+    // Member row is single-row with green 本机 pill and NO redundant (我) suffix
+    const localRow = popover!.querySelector('[data-member-row="local-self"]')!;
+    expect(localRow.className).toContain('flex-nowrap');
+    expect(localRow.querySelector('[data-member-name="local-self"]')?.textContent).toBe('本地操作手');
+    const localBadge = localRow.querySelector('[data-member-local-badge="local-self"]')!;
+    expect(localBadge.textContent?.trim()).toBe('本机');
+    expect(localBadge.className).toContain('#2ECC71');
   });
 
   it('syncs all native fairness controls live for solo owner and enforces strict read-only gating for regular multiplayer peers', () => {
@@ -113,19 +140,23 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
 
     for (const label of [
       '允许游戏直控', '跟随房主战车参数', '允许手动控制哨兵', '允许一键扶正',
-      '允许一键回出生点', '允许调试模式', '小地图可见性', '关闭', '仅己方',
+      '允许一键回出生点', '小地图可见性', '关闭', '仅己方',
       '全图可见', '头顶血条', '显示敌方信息', '允许额外视角',
     ]) {
       expect(text).toContain(label);
     }
+    expect(text).not.toContain('允许调试模式');
+    expect(text).not.toContain('关闭后仅连接本地单片机引擎可参战');
+    expect(text).not.toContain('同步底盘功率、弹速与散热参数');
 
-    const switches = Array.from(popover.querySelectorAll('button[role="switch"]'));
-    expect(switches).toHaveLength(9);
-    const debugSwitch = switches[5];
-    expect(debugSwitch.getAttribute('aria-checked')).toBe('false');
-    clickEl(debugSwitch);
-    expect(useAppStore.getState().lobbyRules.allowDebugMode).toBe(true);
-    expect(ruleSpy).toHaveBeenCalledWith(expect.objectContaining({ allowDebugMode: true }));
+    const fairnessSection = popover.querySelector('[data-room-fairness-section]')!;
+    const switches = Array.from(fairnessSection.querySelectorAll('button[role="switch"]'));
+    expect(switches).toHaveLength(8);
+    const enemyInfoSwitch = switches[6];
+    const prevEnemyInfo = useAppStore.getState().lobbyRules.showEnemyInfo;
+    clickEl(enemyInfoSwitch);
+    expect(useAppStore.getState().lobbyRules.showEnemyInfo).toBe(!prevEnemyInfo);
+    expect(ruleSpy).toHaveBeenCalledWith(expect.objectContaining({ showEnemyInfo: !prevEnemyInfo }));
 
     const allMapTab = Array.from(popover.querySelectorAll('button[role="tab"]')).find(
       (b) => b.textContent?.trim() === '全图可见'
@@ -202,6 +233,200 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     expect(transferHostSpy).toHaveBeenCalledWith('p-relay');
     expect(useAppStore.getState().currentRoom?.hostName).toBe('BridgeRed4');
     expect(useAppStore.getState().roomMembers.find((m) => m.peerId === 'p-relay')?.isOwner).toBe(true);
+  });
+
+  it('separates 出生排布 into a dedicated 3rd sub-tab, keeping 房间设置 compact and preserving team permission boundaries', () => {
+    const ruleSpy = vi.fn<(rules: LobbyRules) => void>();
+    const formationSpy = vi.fn();
+    useAppStore.getState().registerCommands({ updateLobbyRules: ruleSpy });
+
+    const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
+    try {
+      mountElement(
+        <HudRoomPanel
+          inline
+          defaultExpanded
+          defaultTab="settings"
+          session={session}
+          onFormationChange={formationSpy}
+        />,
+      );
+
+      const popover = document.body.querySelector('[data-room-popover]')!;
+      const tabs = Array.from(popover.querySelectorAll('[data-room-tab]'));
+      expect(tabs.map((t) => t.getAttribute('data-room-tab'))).toEqual(['members', 'settings', 'formation']);
+      expect(tabs.map((t) => t.textContent?.trim())).toEqual(['房间成员', '房间设置', '出生排布']);
+      expect(tabs.every((t) => t.className.includes('whitespace-nowrap'))).toBe(true);
+
+      // 房间设置 renders fairness controls ONLY — spawn formation editor is moved out
+      expect(popover.querySelector('[data-room-fairness-section]')).not.toBeNull();
+      expect(popover.querySelector('[data-room-formation-section]')).toBeNull();
+
+      // Segmented controls in 房间设置 use full-enclosed bordered pills (全包裹, zero thin bottom underline hairlines)
+      const enclosedGroups = Array.from(popover.querySelectorAll('[data-enclosed-segmented="true"]'));
+      expect(enclosedGroups).toHaveLength(2);
+      const activePills = Array.from(popover.querySelectorAll('[data-segmented-active="true"]'));
+      expect(activePills).toHaveLength(2);
+      for (const pill of activePills) {
+        expect(pill.className).toContain('border-[#38BDF8]');
+        expect(pill.querySelector('.h-\\[2px\\]')).toBeNull();
+      }
+
+      // Switch to dedicated 出生排布 tab
+      clickEl(popover.querySelector('[data-room-tab="formation"]'));
+      expect(popover.querySelector('[data-room-fairness-section]')).toBeNull();
+      expect(popover.querySelector('[data-room-formation-section]')).not.toBeNull();
+
+      // Solo / Host can edit both Red & Blue slots (auto-swapping duplicates) and reset defaults
+      const redFrontLeft = popover.querySelector('[data-formation-select="red-frontLeft"]') as HTMLSelectElement;
+      const blueRearRight = popover.querySelector('[data-formation-select="blue-rearRight"]') as HTMLSelectElement;
+      expect(redFrontLeft.disabled).toBe(false);
+      expect(blueRearRight.disabled).toBe(false);
+
+      changeSelect(redFrontLeft, '4');
+      expect(session.getStartingFormations().red.frontLeft).toBe(4);
+      expect(formationSpy).toHaveBeenCalledWith('red', expect.objectContaining({ frontLeft: 4 }));
+
+      changeSelect(blueRearRight, '103');
+      expect(session.getStartingFormations().blue.rearRight).toBe(103);
+      expect(formationSpy).toHaveBeenCalledWith('blue', expect.objectContaining({ rearRight: 103 }));
+
+      const resetBtn = popover.querySelector('[data-formation-reset-btn]') as HTMLButtonElement;
+      expect(resetBtn.disabled).toBe(false);
+      clickEl(resetBtn);
+      expect(session.getStartingFormations().red).toEqual(DEFAULT_RED_FORMATION);
+      expect(session.getStartingFormations().blue).toEqual(DEFAULT_BLUE_FORMATION);
+
+      // Multiplayer Red regular member: can edit Red only, Blue strictly read-only, edits sync via updateLobbyRules
+      const membersWithSpectator: RoomMemberView[] = [
+        ...makeMembers(),
+        {
+          peerId: 'p-spec', publicPlayerId: '1000-0000-0004', displayName: 'SpecViewer',
+          role: 1, robotId: 0, profileId: 'wheel_leg', isReady: false,
+          isOwner: false, isAdmin: false, isOnline: true, isVerifiedIdentity: true,
+          connectionPath: 'lan-direct', rttMs: 18, hasLocalEngine: false,
+        },
+      ];
+      act(() => {
+        useAppStore.getState().setIdentity({
+          version: 1, algorithm: 'Ed25519', publicPlayerId: '1000-0000-0002', displayName: 'BridgeRed4',
+          publicKeyB64: 'pub', privateKeyB64: 'priv', identityCode: 'pem', createdAtIso: '2026-12-25T00:00:00.000Z',
+        });
+        useAppStore.getState().setCurrentRoom(SAMPLE_ROOM);
+        useAppStore.getState().setRoomMembers(membersWithSpectator);
+      });
+
+      expect(popover.querySelector('[data-formation-team="red"]')?.getAttribute('data-formation-editable')).toBe('true');
+      expect(popover.querySelector('[data-formation-team="blue"]')?.getAttribute('data-formation-editable')).toBe('false');
+      expect((popover.querySelector('[data-formation-select="red-frontLeft"]') as HTMLSelectElement).disabled).toBe(false);
+      expect((popover.querySelector('[data-formation-select="blue-frontLeft"]') as HTMLSelectElement).disabled).toBe(true);
+
+      ruleSpy.mockClear();
+      changeSelect(popover.querySelector('[data-formation-select="red-frontLeft"]') as HTMLSelectElement, '7');
+      expect(session.getStartingFormations().red.frontLeft).toBe(7);
+      expect(ruleSpy).toHaveBeenCalledTimes(1);
+
+      // Multiplayer Blue regular member: can edit Blue only, Red strictly read-only
+      act(() => {
+        useAppStore.getState().setIdentity({
+          version: 1, algorithm: 'Ed25519', publicPlayerId: '1000-0000-0003', displayName: 'RemoteBlue7',
+          publicKeyB64: 'pub', privateKeyB64: 'priv', identityCode: 'pem', createdAtIso: '2026-12-25T00:00:00.000Z',
+        });
+      });
+      expect(popover.querySelector('[data-formation-team="red"]')?.getAttribute('data-formation-editable')).toBe('false');
+      expect(popover.querySelector('[data-formation-team="blue"]')?.getAttribute('data-formation-editable')).toBe('true');
+      expect((popover.querySelector('[data-formation-select="red-frontLeft"]') as HTMLSelectElement).disabled).toBe(true);
+      expect((popover.querySelector('[data-formation-select="blue-frontLeft"]') as HTMLSelectElement).disabled).toBe(false);
+
+      // Multiplayer Spectator (non-admin): read-only banner, both teams & reset disabled
+      act(() => {
+        useAppStore.getState().setIdentity({
+          version: 1, algorithm: 'Ed25519', publicPlayerId: '1000-0000-0004', displayName: 'SpecViewer',
+          publicKeyB64: 'pub', privateKeyB64: 'priv', identityCode: 'pem', createdAtIso: '2026-12-25T00:00:00.000Z',
+        });
+      });
+      expect(popover.querySelector('[data-formation-readonly-banner]')).not.toBeNull();
+      expect((popover.querySelector('[data-formation-select="red-frontLeft"]') as HTMLSelectElement).disabled).toBe(true);
+      expect((popover.querySelector('[data-formation-select="blue-frontLeft"]') as HTMLSelectElement).disabled).toBe(true);
+      expect((popover.querySelector('[data-formation-reset-btn]') as HTMLButtonElement).disabled).toBe(true);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  it('allows enabling multiplayer from solo 房间设置 with preserveArenaSession=true, deferring through requestIdentityThen when unauthenticated', async () => {
+    const createRoomSpy = vi.fn();
+    useAppStore.getState().registerCommands({ createRoom: createRoomSpy });
+
+    mountElement(<HudRoomPanel inline defaultExpanded defaultTab="settings" />);
+    const popover = document.body.querySelector('[data-room-popover]')!;
+    const mpSection = popover.querySelector('[data-room-multiplayer-section]')!;
+    expect(mpSection).not.toBeNull();
+    expect(mpSection.textContent).toContain('开启联机');
+    expect(mpSection.textContent).toContain('单机模式');
+
+    // 1. Without identity: toggling 开启联机 ON invokes requestIdentityThen (opens identityModal + queues action)
+    const enableSwitch = mpSection.querySelector('[data-enable-multiplayer-row] button[role="switch"]') as HTMLButtonElement;
+    expect(enableSwitch.getAttribute('aria-checked')).toBe('false');
+    clickEl(enableSwitch);
+    expect(createRoomSpy).not.toHaveBeenCalled();
+    expect(useAppStore.getState().openOverlays.identityModal).toBe(true);
+    expect(useAppStore.getState().pendingIdentityAction).not.toBeNull();
+
+    // Completing deferred identity action invokes createRoom with preserveArenaSession: true
+    const createdIdentity = {
+      version: 1 as const, algorithm: 'Ed25519' as const, publicPlayerId: '1000-0000-0099', displayName: 'SoloAce',
+      publicKeyB64: 'pub', privateKeyB64: 'priv', identityCode: 'pem', createdAtIso: '2026-12-25T00:00:00.000Z',
+    };
+    await act(async () => {
+      useAppStore.getState().setIdentity(createdIdentity);
+      const pending = useAppStore.getState().consumePendingIdentityAction();
+      await pending?.(createdIdentity);
+    });
+    expect(createRoomSpy).toHaveBeenCalledTimes(1);
+    expect(createRoomSpy).toHaveBeenCalledWith(expect.objectContaining({
+      roomName: 'SoloAce的房间',
+      preserveArenaSession: true,
+    }));
+
+    // 2. With existing identity: toggling 开启联机 ON directly invokes createRoom({ preserveArenaSession: true })
+    createRoomSpy.mockClear();
+    clickEl(document.body.querySelector('[data-room-capsule-trigger]'));
+    const popover2 = document.body.querySelector('[data-room-popover]')!;
+    const enableSwitch2 = popover2.querySelector('[data-enable-multiplayer-row] button[role="switch"]') as HTMLButtonElement;
+    await act(async () => {
+      enableSwitch2.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(createRoomSpy).toHaveBeenCalledTimes(1);
+    expect(createRoomSpy).toHaveBeenCalledWith(expect.objectContaining({
+      roomName: 'SoloAce的房间',
+      arenaId: useAppStore.getState().arenaId,
+      venueId: useAppStore.getState().venueId,
+      preserveArenaSession: true,
+    }));
+
+    // 3. In multiplayer with other online members: shows access switches and asks confirmation before returning to solo
+    act(() => {
+      useAppStore.getState().setIdentity({
+        version: 1, algorithm: 'Ed25519', publicPlayerId: '1000-0000-0001', displayName: 'HostRed3',
+        publicKeyB64: 'pub', privateKeyB64: 'priv', identityCode: 'pem', createdAtIso: '2026-12-25T00:00:00.000Z',
+      });
+      useAppStore.getState().setCurrentRoom(SAMPLE_ROOM);
+      useAppStore.getState().setRoomMembers(makeMembers());
+    });
+    const mpSection2 = popover2.querySelector('[data-room-multiplayer-section]')!;
+    expect(mpSection2.textContent).toContain('允许新成员加入');
+    expect(mpSection2.textContent).toContain('在大厅公开可见');
+    const mpToggle = mpSection2.querySelector('[data-enable-multiplayer-row] button[role="switch"]') as HTMLButtonElement;
+    clickEl(mpToggle);
+    expect(mpSection2.querySelector('[data-confirm-solo-banner]')).not.toBeNull();
+    expect(useAppStore.getState().currentRoom).not.toBeNull();
+    await act(async () => {
+      mpSection2.querySelector('[data-confirm-solo-btn]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(useAppStore.getState().currentRoom).toBeNull();
   });
 });
 
@@ -375,5 +600,108 @@ describe('MeshTopologyWindow — LinkStateRouter Multi-Hop Paths, Controls & Bid
     expect(popover.querySelector('[data-member-row="p-admin-2"] button[title="移出房间"]')).toBeNull();
     expect(popover.querySelector('[data-member-row="p-admin-2"] button[title="撤销管理员"]')).toBeNull();
     expect(popover.querySelector('[data-member-row="p-guest"] button[title="移出房间"]')).not.toBeNull();
+  });
+});
+
+describe('P0-2 In-Arena Map Switch — Session, Referee & Fairness Matrix Reset', () => {
+  it('invokes startSoloSession & resets mode-specific fairness matrix when switching maps in solo & multiplayer arena', () => {
+    const startSoloSpy = vi.fn().mockResolvedValue(undefined);
+    const updateRulesSpy = vi.fn();
+    const store = useAppStore.getState();
+    store.setScreen('arena');
+    store.setArenaId('rmuc2027_7v7');
+    store.setSelectedTeam('red');
+    store.setSelectedRobotId(3);
+    store.patchLobbyRules({ minimapVisibility: 0, showEnemyInfo: false, followHostRobotParams: true });
+    store.registerCommands({
+      startSoloSession: startSoloSpy,
+      updateLobbyRules: updateRulesSpy,
+    });
+
+    mountElement(<HudRoomPanel inline defaultExpanded defaultTab="settings" />);
+    const popover = document.body.querySelector('[data-room-popover]')!;
+
+    // Switch 7V7 -> 3V3 in Solo Arena
+    const btn3v3 = Array.from(popover.querySelectorAll('button[role="tab"]')).find(
+      (b) => b.textContent?.trim() === '3V3',
+    )!;
+    clickEl(btn3v3);
+
+    expect(useAppStore.getState().arenaId).toBe('rmul2027_3v3');
+    expect(startSoloSpy).toHaveBeenCalledTimes(1);
+    expect(startSoloSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        arenaId: 'rmul2027_3v3',
+        robotId: 0,
+        team: 'spectator',
+      }),
+    );
+    // Solo fairness matrix reset: minimap=Both(2), enemyInfo=true, upright/spawn=true, followHost=false
+    expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmul2027_3v3', false));
+    expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(2);
+    expect(useAppStore.getState().lobbyRules.showEnemyInfo).toBe(true);
+    expect(useAppStore.getState().lobbyRules.followHostRobotParams).toBe(false);
+    expect(updateRulesSpy).toHaveBeenLastCalledWith(getDefaultLobbyRulesForMode('rmul2027_3v3', false));
+
+    // Switch to Multiplayer as Host, then switch 3V3 -> 1V1 & 1V1 -> 平地
+    startSoloSpy.mockClear();
+    updateRulesSpy.mockClear();
+    act(() => {
+      useAppStore.getState().setIdentity({
+        version: 1, algorithm: 'Ed25519', publicPlayerId: '1000-0000-0001', displayName: 'HostRed3',
+        publicKeyB64: 'pub', privateKeyB64: 'priv', identityCode: 'pem', createdAtIso: '2026-12-25T00:00:00.000Z',
+      });
+      useAppStore.getState().setCurrentRoom({ ...SAMPLE_ROOM, arenaId: 'rmul2027_3v3', format: '3V3' });
+      useAppStore.getState().setRoomMembers(makeMembers());
+    });
+
+    const btn1v1 = Array.from(popover.querySelectorAll('button[role="tab"]')).find(
+      (b) => b.textContent?.trim() === '1V1',
+    )!;
+    clickEl(btn1v1);
+    expect(useAppStore.getState().currentRoom?.arenaId).toBe('rmul2027_1v1');
+    expect(useAppStore.getState().currentRoom?.format).toBe('1V1');
+    expect(useAppStore.getState().lobbyRules).toEqual(getDefaultLobbyRulesForMode('rmul2027_1v1', true));
+    expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(0);
+    expect(useAppStore.getState().lobbyRules.followHostRobotParams).toBe(true);
+    expect(startSoloSpy).toHaveBeenCalledWith(expect.objectContaining({ arenaId: 'rmul2027_1v1' }));
+
+    const btnFlat = Array.from(popover.querySelectorAll('button[role="tab"]')).find(
+      (b) => b.textContent?.trim() === '平地',
+    )!;
+    clickEl(btnFlat);
+    expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(1);
+    expect(useAppStore.getState().currentRoom?.format).toBe('LAB');
+    expect(startSoloSpy).toHaveBeenCalledWith(expect.objectContaining({ arenaId: 'lab_flat' }));
+  });
+
+  it('rebuilds live WebLocalSession referee & snapshot when switching maps without startSoloSession command', async () => {
+    const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
+    try {
+      useAppStore.getState().setScreen('arena');
+      useAppStore.getState().setArenaId('rmuc2027_7v7');
+      useAppStore.getState().setMatchSnapshot(session.getLatestMatchSnapshot());
+      expect(session.getLatestMatchSnapshot().arenaId).toBe('rmuc2027_7v7');
+      expect(session.getLatestMatchSnapshot().redBaseHp).toBe(10000);
+
+      mountElement(<HudRoomPanel inline defaultExpanded defaultTab="settings" session={session} />);
+      const popover = document.body.querySelector('[data-room-popover]')!;
+      const btn1v1 = Array.from(popover.querySelectorAll('button[role="tab"]')).find(
+        (b) => b.textContent?.trim() === '1V1',
+      )!;
+
+      await act(async () => {
+        btn1v1.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        await new Promise((r) => setTimeout(r, 15));
+      });
+
+      expect(session.getLatestMatchSnapshot().arenaId).toBe('rmul2027_1v1');
+      expect(session.getLatestMatchSnapshot().redBaseHp).toBe(0);
+      expect(useAppStore.getState().matchSnapshot?.arenaId).toBe('rmul2027_1v1');
+      expect(useAppStore.getState().selectedTeam).toBe('spectator');
+      expect(useAppStore.getState().cameraMode).toBe(3);
+    } finally {
+      session.dispose();
+    }
   });
 });

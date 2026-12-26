@@ -6,6 +6,7 @@ import {
   type RobotCncFinish,
   type RobotPlateFinish,
 } from '@/contracts';
+import { bindMaterialEnvMap } from './ArenaEnvironmentAndLighting';
 import { AssetModelLoader, normalizeAssetPath } from './AssetModelLoader';
 import {
   mujocoGimbalToThreeQuat,
@@ -92,6 +93,7 @@ interface OverheadBarHandle {
 }
 
 interface ProceduralFinishTextures {
+  carbonAlbedo: THREE.CanvasTexture | null;
   carbonNormal: THREE.CanvasTexture;
   carbonRoughness: THREE.CanvasTexture;
   cncNormal: THREE.CanvasTexture;
@@ -165,7 +167,7 @@ const COL_REAR_YELLOW = new THREE.Color(1.0, 0.69, 0.001);
 const COL_REAR_GREEN = new THREE.Color(0.002, 1.0, 0.005);
 const COL_WHITE = new THREE.Color(1.0, 1.0, 1.0);
 const COL_OFF = new THREE.Color(0.0, 0.0, 0.0);
-const COL_DIFFUSER_UNLIT = new THREE.Color(0.022, 0.026, 0.033);
+const COL_DIFFUSER_UNLIT = new THREE.Color(0.014, 0.016, 0.021);
 
 const _tmpQuat = new THREE.Quaternion();
 const _tmpInvQuat = new THREE.Quaternion();
@@ -182,20 +184,30 @@ function createCanvas2D(width: number, height: number): HTMLCanvasElement {
   return { width, height, getContext: () => null } as unknown as HTMLCanvasElement;
 }
 
+function linearToSrgbByte(linear: number): number {
+  const c = THREE.MathUtils.clamp(linear, 0, 1);
+  const srgb = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+  return Math.round(THREE.MathUtils.clamp(srgb, 0, 1) * 255);
+}
+
 /**
  * Generate cached procedural tileable 2x2 carbon-twill and brushed anodized CNC
- * normal & roughness maps (matching SimRender/shaders/material.hlsli carbonTwill + surfaceGrain).
+ * albedo, normal & roughness maps (matching SimRender/shaders/material.hlsli carbonTwill + surfaceGrain).
  */
 function createProceduralFinishTextures(maxAnisotropy: number): ProceduralFinishTextures {
   const size = 256;
 
-  // 1. Carbon 2x2 twill normal & roughness maps
+  // 1. Carbon 2x2 twill albedo modulation, normal & roughness maps
+  const cAlbedoCanvas = createCanvas2D(size, size);
   const cNormCanvas = createCanvas2D(size, size);
   const cRoughCanvas = createCanvas2D(size, size);
+  const cAlbedoCtx = typeof cAlbedoCanvas.getContext === 'function' ? cAlbedoCanvas.getContext('2d') : null;
   const cNormCtx = typeof cNormCanvas.getContext === 'function' ? cNormCanvas.getContext('2d') : null;
   const cRoughCtx = typeof cRoughCanvas.getContext === 'function' ? cRoughCanvas.getContext('2d') : null;
+  let hasCarbonAlbedo = false;
 
-  if (cNormCtx && cRoughCtx && typeof ImageData !== 'undefined') {
+  if (cAlbedoCtx && cNormCtx && cRoughCtx && typeof ImageData !== 'undefined') {
+    const aImg = cAlbedoCtx.createImageData(size, size);
     const nImg = cNormCtx.createImageData(size, size);
     const rImg = cRoughCtx.createImageData(size, size);
     const cell = 32; // 8x8 weave cells across 256px tile
@@ -209,8 +221,8 @@ function createProceduralFinishTextures(maxAnisotropy: number): ProceduralFinish
         const u = phase ? lx : ly;
         const v = phase ? ly : lx;
         // Smooth crowned tow profile + subtle cross-tow slope
-        const slope = Math.cos(u * Math.PI) * 0.42;
-        const crossSlope = Math.cos(v * Math.PI) * 0.14;
+        const slope = Math.cos(u * Math.PI) * 0.44;
+        const crossSlope = Math.cos(v * Math.PI) * 0.15;
         const nx = phase ? slope : crossSlope;
         const ny = phase ? crossSlope : slope;
         const nz = Math.sqrt(Math.max(0.1, 1 - nx * nx - ny * ny));
@@ -220,9 +232,23 @@ function createProceduralFinishTextures(maxAnisotropy: number): ProceduralFinish
         nImg.data[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
         nImg.data[idx + 3] = 255;
 
-        // Roughness variation: alternating warp/weft sheen (0.78..1.0 multiplier -> 0.30..0.38 effective)
+        // Crisp 2x2 twill albedo contrast: alternating warp/weft tows with dark interstitial resin valleys
         const crown = Math.sin(u * Math.PI);
-        const roughVal = phase ? 0.80 + 0.16 * (1 - crown) : 0.88 + 0.12 * (1 - crown);
+        const crossCrown = Math.sin(v * Math.PI);
+        const towBase = phase ? 0.96 : 0.78;
+        const albedoLin = THREE.MathUtils.clamp(
+          towBase * (0.66 + 0.34 * Math.pow(crown, 0.65)) * (0.88 + 0.12 * crossCrown),
+          0.52,
+          1.0,
+        );
+        const aByte = linearToSrgbByte(albedoLin);
+        aImg.data[idx] = aByte;
+        aImg.data[idx + 1] = aByte;
+        aImg.data[idx + 2] = aByte;
+        aImg.data[idx + 3] = 255;
+
+        // Roughness variation: alternating warp/weft satin tow sheen vs matte crevices (0.72..1.00)
+        const roughVal = phase ? 0.72 + 0.24 * (1 - crown) : 0.86 + 0.14 * (1 - crown);
         const rByte = Math.round(THREE.MathUtils.clamp(roughVal, 0, 1) * 255);
         rImg.data[idx] = rByte;
         rImg.data[idx + 1] = rByte;
@@ -230,8 +256,10 @@ function createProceduralFinishTextures(maxAnisotropy: number): ProceduralFinish
         rImg.data[idx + 3] = 255;
       }
     }
+    cAlbedoCtx.putImageData(aImg, 0, 0);
     cNormCtx.putImageData(nImg, 0, 0);
     cRoughCtx.putImageData(rImg, 0, 0);
+    hasCarbonAlbedo = true;
   }
 
   // 2. Brushed anodized CNC micro-grain normal & roughness maps
@@ -266,7 +294,7 @@ function createProceduralFinishTextures(maxAnisotropy: number): ProceduralFinish
         nImg.data[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
         nImg.data[idx + 3] = 255;
 
-        const rVal = THREE.MathUtils.clamp(0.86 + cur * 0.10 + fine * 0.5, 0.72, 1.0);
+        const rVal = THREE.MathUtils.clamp(0.84 + cur * 0.12 + fine * 0.5, 0.70, 1.0);
         const rByte = Math.round(rVal * 255);
         rImg.data[idx] = rByte;
         rImg.data[idx + 1] = rByte;
@@ -278,9 +306,12 @@ function createProceduralFinishTextures(maxAnisotropy: number): ProceduralFinish
     mRoughCtx.putImageData(rImg, 0, 0);
   }
 
-  const setup = (canvas: HTMLCanvasElement): THREE.CanvasTexture => {
+  const setup = (
+    canvas: HTMLCanvasElement,
+    colorSpace: THREE.ColorSpace = THREE.NoColorSpace,
+  ): THREE.CanvasTexture => {
     const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.NoColorSpace;
+    tex.colorSpace = colorSpace;
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
@@ -291,6 +322,7 @@ function createProceduralFinishTextures(maxAnisotropy: number): ProceduralFinish
   };
 
   return {
+    carbonAlbedo: hasCarbonAlbedo ? setup(cAlbedoCanvas, THREE.SRGBColorSpace) : null,
     carbonNormal: setup(cNormCanvas),
     carbonRoughness: setup(cRoughCanvas),
     cncNormal: setup(mNormCanvas),
@@ -489,41 +521,47 @@ function applyPlateFinishStyle(
   finish: RobotPlateFinish,
   textures: ProceduralFinishTextures,
 ): void {
-  // Native-aligned linear albedos & studio specular readability (SimRender/shaders/props.hlsli:22-28)
+  // Deep photorealistic plate finishes calibrated for explicit `env.hdr` PMREM IBL
+  // (upper-hemisphere mean ~3.10) + dual studio rim lights under ACESFilmicToneMapping.
+  // Restrained envMapIntensity avoids the pale milky-grey washout on dark carbon/composite plates.
   switch (finish) {
     case 'matte':
-      mat.color.setRGB(0.026, 0.031, 0.038);
-      mat.metalness = 0.04;
-      mat.roughness = 0.72;
+      mat.color.setRGB(0.017, 0.020, 0.025);
+      mat.metalness = 0.03;
+      mat.roughness = 0.74;
+      mat.map = null;
       mat.normalMap = null;
       mat.roughnessMap = null;
-      mat.envMapIntensity = 0.48;
+      mat.envMapIntensity = 0.16;
       break;
     case 'green':
       mat.color.setRGB(0.088, 0.349, 0.194);
       mat.metalness = 0.03;
-      mat.roughness = 0.48;
+      mat.roughness = 0.50;
+      mat.map = null;
       mat.normalMap = null;
       mat.roughnessMap = null;
-      mat.envMapIntensity = 0.52;
+      mat.envMapIntensity = 0.24;
       break;
     case 'amber':
       mat.color.setRGB(0.741, 0.394, 0.064);
       mat.metalness = 0.03;
-      mat.roughness = 0.41;
+      mat.roughness = 0.44;
+      mat.map = null;
       mat.normalMap = null;
       mat.roughnessMap = null;
-      mat.envMapIntensity = 0.56;
+      mat.envMapIntensity = 0.26;
       break;
     case 'carbon':
     default:
-      mat.color.setRGB(0.037, 0.041, 0.049);
-      mat.metalness = 0.16;
-      mat.roughness = 0.42;
+      mat.color.setRGB(0.025, 0.028, 0.034);
+      mat.metalness = 0.12;
+      mat.roughness = 0.48;
+      mat.map = textures.carbonAlbedo;
       mat.normalMap = textures.carbonNormal;
-      mat.normalScale.set(0.36, 0.36);
+      mat.normalScale.set(0.40, 0.40);
       mat.roughnessMap = textures.carbonRoughness;
-      mat.envMapIntensity = 0.72;
+      mat.envMapIntensity = 0.24;
       break;
   }
   mat.needsUpdate = true;
@@ -535,29 +573,31 @@ function applyCncFinishStyle(
   textures: ProceduralFinishTextures,
 ): void {
   if (finish === 'raw') {
-    mat.color.setRGB(0.72, 0.75, 0.78);
+    // Gleaming brushed silver aluminum with rich tonal shading (pops starkly against black carbon/anodized)
+    mat.color.setRGB(0.68, 0.71, 0.75);
     mat.metalness = 0.90;
-    mat.roughness = 0.31;
+    mat.roughness = 0.30;
     mat.normalMap = textures.cncNormal;
-    mat.normalScale.set(0.20, 0.20);
+    mat.normalScale.set(0.22, 0.22);
     mat.roughnessMap = textures.cncRoughness;
-    mat.envMapIntensity = 1.05;
+    mat.envMapIntensity = 0.42;
   } else {
-    mat.color.setRGB(0.059, 0.068, 0.080);
-    mat.metalness = 0.72;
-    mat.roughness = 0.48;
+    // Rich dark black anodized aluminum with tight, crisp metallic bevel speculars
+    mat.color.setRGB(0.036, 0.042, 0.050);
+    mat.metalness = 0.68;
+    mat.roughness = 0.40;
     mat.normalMap = textures.cncNormal;
-    mat.normalScale.set(0.16, 0.16);
+    mat.normalScale.set(0.18, 0.18);
     mat.roughnessMap = textures.cncRoughness;
-    mat.envMapIntensity = 0.82;
+    mat.envMapIntensity = 0.28;
   }
   mat.needsUpdate = true;
 }
 
 /**
- * Tune robot material finishes from `materials.json` `materialGroup` matching
- * `SimRender/shaders/props.hlsli:22-32` linear base colors, GLB hardware finishes,
- * and specular AA roughness floors so dark carbon/anodized surfaces stay crisp and readable.
+ * Tune robot material finishes from `materials.json` `materialGroup` calibrated against
+ * studio HDR PMREM IBL (`env.hdr`) and ACESFilmicToneMapping so dark carbon, anodized frames,
+ * armor shells, and rubber tires retain deep contrast while brushed metal & LEDs pop crisply.
  */
 function tuneRobotMaterial(
   mat: THREE.MeshStandardMaterial,
@@ -576,32 +616,34 @@ function tuneRobotMaterial(
       return;
     }
     case 'motor': {
-      // Preserve authentic brushed gunmetal-silver motor housings from robot GLB
-      mat.color.setRGB(0.12, 0.138, 0.153);
-      mat.metalness = 0.82;
+      // Dark brushed gunmetal motor housings: distinct metallic contrast vs black carbon/rubber
+      mat.color.setRGB(0.072, 0.082, 0.094);
+      mat.metalness = 0.78;
       mat.roughness = 0.36;
-      mat.envMapIntensity = 0.90;
+      mat.envMapIntensity = 0.34;
       break;
     }
     case 'rubber': {
-      mat.color.setRGB(0.022, 0.024, 0.029);
+      // Deep matte charcoal rubber tires with zero grey specular sheen
+      mat.color.setRGB(0.015, 0.017, 0.021);
       mat.metalness = 0.0;
-      mat.roughness = 0.84;
-      mat.envMapIntensity = 0.28;
+      mat.roughness = 0.88;
+      mat.envMapIntensity = 0.10;
       break;
     }
     case 'armor_body': {
-      mat.color.setRGB(0.024, 0.028, 0.035);
+      // Deep black anodized/molded armor shell so white ID numbers & glowing LED bars pop sharply
+      mat.color.setRGB(0.015, 0.018, 0.023);
       mat.metalness = 0.06;
-      mat.roughness = 0.58;
-      mat.envMapIntensity = 0.48;
+      mat.roughness = 0.60;
+      mat.envMapIntensity = 0.18;
       break;
     }
     case 'sticker': {
-      mat.color.setRGB(0.94, 0.94, 0.96);
+      mat.color.setRGB(0.92, 0.92, 0.94);
       mat.metalness = 0.0;
-      mat.roughness = 0.65;
-      mat.envMapIntensity = 0.34;
+      mat.roughness = 0.68;
+      mat.envMapIntensity = 0.20;
       mat.side = THREE.FrontSide;
       mat.polygonOffset = true;
       mat.polygonOffsetFactor = -1;
@@ -612,7 +654,7 @@ function tuneRobotMaterial(
       mat.color.copy(COL_DIFFUSER_UNLIT);
       mat.metalness = 0.0;
       mat.roughness = 0.24;
-      mat.envMapIntensity = 0.50;
+      mat.envMapIntensity = 0.22;
       mat.emissive.copy(COL_TEAM_RED);
       mat.emissiveIntensity = ROBOT_LED_EMISSIVE.gameplay.armor;
       mat.toneMapped = true;
@@ -626,7 +668,7 @@ function tuneRobotMaterial(
       mat.color.copy(COL_DIFFUSER_UNLIT);
       mat.metalness = 0.0;
       mat.roughness = 0.30;
-      mat.envMapIntensity = 0.50;
+      mat.envMapIntensity = 0.22;
       mat.emissive.copy(COL_TEAM_RED);
       mat.emissiveIntensity = ROBOT_LED_EMISSIVE.gameplay.healthBar;
       mat.toneMapped = true;
@@ -640,7 +682,7 @@ function tuneRobotMaterial(
       mat.color.copy(COL_DIFFUSER_UNLIT);
       mat.metalness = 0.0;
       mat.roughness = 0.30;
-      mat.envMapIntensity = 0.50;
+      mat.envMapIntensity = 0.22;
       mat.emissive.copy(COL_TEAM_RED);
       mat.emissiveIntensity = ROBOT_LED_EMISSIVE.gameplay.aux;
       mat.toneMapped = true;
@@ -652,7 +694,7 @@ function tuneRobotMaterial(
     }
     default: {
       mat.roughness = Math.max(0.28, mat.roughness);
-      mat.envMapIntensity = Math.max(0.40, mat.envMapIntensity);
+      mat.envMapIntensity = Math.min(0.32, Math.max(0.18, mat.envMapIntensity));
       break;
     }
   }
@@ -890,6 +932,7 @@ function disposeObjectTree(root: THREE.Object3D): void {
 export class RobotVisualRigManager {
   private readonly loader: AssetModelLoader;
   private readonly container: THREE.Group;
+  private readonly isWebGpu: boolean;
   private readonly maxAnisotropy: number;
   private readonly finishTextures: ProceduralFinishTextures;
 
@@ -908,10 +951,11 @@ export class RobotVisualRigManager {
   constructor(
     loader: AssetModelLoader,
     parentScene: THREE.Scene,
-    _isWebGpu = false,
+    isWebGpu = false,
     maxAnisotropy = 16,
   ) {
     this.loader = loader;
+    this.isWebGpu = Boolean(isWebGpu);
     this.maxAnisotropy = Math.min(16, Math.max(1, maxAnisotropy));
     this.finishTextures = createProceduralFinishTextures(this.maxAnisotropy);
 
@@ -927,11 +971,9 @@ export class RobotVisualRigManager {
    */
   setEnvironment(envMap: THREE.Texture | null): void {
     this.envMap = envMap;
-    if (!envMap) return;
     for (const inst of this.instances.values()) {
       for (const m of inst.envBoundMats) {
-        m.envMap = envMap;
-        m.needsUpdate = true;
+        bindMaterialEnvMap(m, envMap, this.isWebGpu);
       }
     }
   }
@@ -1355,9 +1397,7 @@ export class RobotVisualRigManager {
           if (copy.map) {
             copy.map.anisotropy = this.maxAnisotropy;
           }
-          if (this.envMap) {
-            copy.envMap = this.envMap;
-          }
+          bindMaterialEnvMap(copy, this.envMap, this.isWebGpu);
           inst.envBoundMats.push(copy);
           if (group === 'plate') {
             inst.plateMats.push(copy);
@@ -1774,6 +1814,7 @@ export class RobotVisualRigManager {
     this.stickerTextures.clear();
     this.loadingStickers.clear();
 
+    this.finishTextures.carbonAlbedo?.dispose();
     this.finishTextures.carbonNormal.dispose();
     this.finishTextures.carbonRoughness.dispose();
     this.finishTextures.cncNormal.dispose();

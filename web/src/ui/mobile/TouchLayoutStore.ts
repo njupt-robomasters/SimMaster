@@ -270,6 +270,58 @@ function createInitialState(): PersistedTouchLayoutsState {
   };
 }
 
+const V2_BUILTIN_PRESET_IDS: readonly string[] = [
+  'classic-two-finger',
+  'four-finger-pro',
+  'compact-small',
+];
+
+function mapLegacyPresetIdToV2(id: string): string {
+  if (id === BUILTIN_DEFAULT_PRESET_ID) return 'classic-two-finger';
+  if (id === BUILTIN_CLAW_PRESET_ID) return 'four-finger-pro';
+  return id;
+}
+
+type TouchLayoutStorageMutation =
+  | { type: 'selectPreset'; presetId: string }
+  | { type: 'updateWidget'; presetId: string; widgetId: TouchControlId; widget: TouchWidgetLayout }
+  | { type: 'createPreset'; preset: TouchLayoutPreset }
+  | { type: 'renamePreset'; presetId: string; newName: string }
+  | { type: 'deletePreset'; presetId: string; nextActivePresetId: string }
+  | { type: 'resetActivePreset'; presetId: string; widgets: Record<TouchControlId, TouchWidgetLayout> }
+  | { type: 'resetAll' };
+
+interface V2PresetLike {
+  id: string;
+  name: string;
+  widgets: Record<string, unknown>;
+}
+
+interface V2EnvelopeLike extends Record<string, unknown> {
+  schemaVersion?: number;
+  version?: number;
+  activePresetId?: string;
+  presets: V2PresetLike[];
+}
+
+function parseV2Envelope(rawStr: string | null): V2EnvelopeLike | null {
+  if (!rawStr) return null;
+  try {
+    const parsed = JSON.parse(rawStr) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const obj = parsed as Record<string, unknown>;
+    const schemaVer = typeof obj.schemaVersion === 'number' ? obj.schemaVersion : null;
+    const ver = typeof obj.version === 'number' ? obj.version : null;
+    const effective = schemaVer ?? ver;
+    if (effective === null || effective < 2) return null;
+    if (schemaVer !== null && ver !== null && schemaVer !== ver) return null;
+    if (!Array.isArray(obj.presets) || obj.presets.length === 0) return null;
+    return obj as V2EnvelopeLike;
+  } catch {
+    return null;
+  }
+}
+
 export class TouchLayoutStore {
   private readonly storageKey: string;
   private storage: StorageLike | null;
@@ -307,7 +359,7 @@ export class TouchLayoutStore {
 
   public selectPreset(presetId: string): boolean {
     if (!this.state.presets.some((p) => p.id === presetId)) return false;
-    this.setState({ ...this.state, activePresetId: presetId });
+    this.setState({ ...this.state, activePresetId: presetId }, { type: 'selectPreset', presetId });
     return true;
   }
 
@@ -319,7 +371,10 @@ export class TouchLayoutStore {
         ? { ...p, widgets: { ...p.widgets, [id]: updatedWidget } }
         : p,
     );
-    this.setState({ ...this.state, presets: nextPresets });
+    this.setState(
+      { ...this.state, presets: nextPresets },
+      { type: 'updateWidget', presetId: active.id, widgetId: id, widget: updatedWidget },
+    );
   }
 
   public createPreset(name: string, copyFromActive = true): TouchLayoutPreset {
@@ -327,11 +382,14 @@ export class TouchLayoutStore {
     const base = copyFromActive ? this.getActivePreset() : createDefaultPresets()[0];
     const id = `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const nextPreset = clonePreset(base, id, trimmed);
-    this.setState({
-      ...this.state,
-      activePresetId: id,
-      presets: [...this.state.presets, nextPreset],
-    });
+    this.setState(
+      {
+        ...this.state,
+        activePresetId: id,
+        presets: [...this.state.presets, nextPreset],
+      },
+      { type: 'createPreset', preset: nextPreset },
+    );
     return nextPreset;
   }
 
@@ -345,23 +403,35 @@ export class TouchLayoutStore {
       return { ...p, name: trimmed };
     });
     if (!found) return false;
-    this.setState({ ...this.state, presets: nextPresets });
+    this.setState(
+      { ...this.state, presets: nextPresets },
+      { type: 'renamePreset', presetId, newName: trimmed },
+    );
     return true;
   }
 
   public deletePreset(presetId: string): boolean {
     if (this.state.presets.length <= 1) return false;
-    if (presetId === BUILTIN_DEFAULT_PRESET_ID) return false;
+    if (presetId === BUILTIN_DEFAULT_PRESET_ID || V2_BUILTIN_PRESET_IDS.includes(presetId)) {
+      return false;
+    }
     const nextPresets = this.state.presets.filter((p) => p.id !== presetId);
     if (nextPresets.length === this.state.presets.length) return false;
     const nextActive =
       this.state.activePresetId === presetId ? nextPresets[0].id : this.state.activePresetId;
-    this.setState({ ...this.state, activePresetId: nextActive, presets: nextPresets });
+    this.setState(
+      { ...this.state, activePresetId: nextActive, presets: nextPresets },
+      { type: 'deletePreset', presetId, nextActivePresetId: nextActive },
+    );
     return true;
   }
 
   public isBuiltinPreset(presetId: string): boolean {
-    return presetId === BUILTIN_DEFAULT_PRESET_ID || presetId === BUILTIN_CLAW_PRESET_ID;
+    return (
+      presetId === BUILTIN_DEFAULT_PRESET_ID ||
+      presetId === BUILTIN_CLAW_PRESET_ID ||
+      V2_BUILTIN_PRESET_IDS.includes(presetId)
+    );
   }
 
   public resetActivePresetToDefault(): void {
@@ -373,11 +443,14 @@ export class TouchLayoutStore {
     const nextPresets = this.state.presets.map((p) =>
       p.id === active.id ? { ...p, widgets: resetWidgets } : p,
     );
-    this.setState({ ...this.state, presets: nextPresets });
+    this.setState(
+      { ...this.state, presets: nextPresets },
+      { type: 'resetActivePreset', presetId: active.id, widgets: resetWidgets },
+    );
   }
 
   public resetAllToDefault(): void {
-    this.setState(createInitialState());
+    this.setState(createInitialState(), { type: 'resetAll' });
   }
 
   public reload(): void {
@@ -448,15 +521,144 @@ export class TouchLayoutStore {
     }
   }
 
-  private setState(next: PersistedTouchLayoutsState): void {
+  private setState(
+    next: PersistedTouchLayoutsState,
+    mutation?: TouchLayoutStorageMutation,
+  ): void {
     this.state = next;
-    this.saveToStorage();
+    this.saveToStorage(mutation);
     this.notify();
   }
 
-  private saveToStorage(): void {
+  private readLiveV2Envelope(): { envelope: V2EnvelopeLike; fromLegacyV2Key: boolean } | null {
+    if (!this.storage) return null;
+    try {
+      const primary = parseV2Envelope(this.storage.getItem(this.storageKey));
+      if (primary) return { envelope: primary, fromLegacyV2Key: false };
+      if (this.storageKey === TOUCH_LAYOUT_STORAGE_KEY) {
+        const legacy = parseV2Envelope(this.storage.getItem('simmaster.mobileTouchLayout.v2'));
+        if (legacy) return { envelope: legacy, fromLegacyV2Key: true };
+      }
+    } catch {
+      // Ignore storage read failures
+    }
+    return null;
+  }
+
+  private saveToStorage(mutation?: TouchLayoutStorageMutation): void {
     if (!this.storage) return;
     try {
+      // Never downgrade or clobber a schemaVersion >= 2 payload owned by MobileTouchLayoutStore.
+      // When v2 data exists under the shared storage key, patch ONLY the targeted preset/widget
+      // inside the v2 envelope while preserving schemaVersion, aimSensitivity, stickDeadzone,
+      // snapToGrid, v2-only widgets (btn-remote, btn-stance), and all v2/custom presets.
+      const liveV2 = this.readLiveV2Envelope();
+      if (liveV2) {
+        const { envelope, fromLegacyV2Key } = liveV2;
+        const v2Presets: V2PresetLike[] = envelope.presets
+          .filter((p): p is V2PresetLike => Boolean(p && typeof p === 'object' && typeof p.id === 'string'))
+          .map((p) => ({
+            ...p,
+            widgets:
+              p.widgets && typeof p.widgets === 'object'
+                ? { ...(p.widgets as Record<string, unknown>) }
+                : {},
+          }));
+
+        const findPresetIndex = (rawId: string): number => {
+          const direct = v2Presets.findIndex((p) => p.id === rawId);
+          if (direct >= 0) return direct;
+          const mapped = mapLegacyPresetIdToV2(rawId);
+          return v2Presets.findIndex((p) => p.id === mapped);
+        };
+
+        let nextActiveId =
+          typeof envelope.activePresetId === 'string'
+            ? envelope.activePresetId
+            : v2Presets[0]?.id ?? 'classic-two-finger';
+
+        if (mutation) {
+          switch (mutation.type) {
+            case 'selectPreset': {
+              const idx = findPresetIndex(mutation.presetId);
+              if (idx >= 0) nextActiveId = v2Presets[idx].id;
+              break;
+            }
+            case 'updateWidget': {
+              const idx = findPresetIndex(mutation.presetId);
+              if (idx >= 0) {
+                v2Presets[idx].widgets[mutation.widgetId] = { ...mutation.widget };
+              }
+              break;
+            }
+            case 'createPreset': {
+              const activeIdx = findPresetIndex(nextActiveId);
+              const baseV2Widgets = activeIdx >= 0 ? v2Presets[activeIdx].widgets : {};
+              v2Presets.push({
+                id: mutation.preset.id,
+                name: mutation.preset.name,
+                widgets: {
+                  ...baseV2Widgets,
+                  ...mutation.preset.widgets,
+                },
+              });
+              nextActiveId = mutation.preset.id;
+              break;
+            }
+            case 'renamePreset': {
+              const idx = findPresetIndex(mutation.presetId);
+              if (idx >= 0 && !V2_BUILTIN_PRESET_IDS.includes(v2Presets[idx].id)) {
+                v2Presets[idx].name = mutation.newName;
+              }
+              break;
+            }
+            case 'deletePreset': {
+              const idx = findPresetIndex(mutation.presetId);
+              if (
+                idx >= 0 &&
+                v2Presets.length > 1 &&
+                !V2_BUILTIN_PRESET_IDS.includes(v2Presets[idx].id)
+              ) {
+                const removedId = v2Presets[idx].id;
+                v2Presets.splice(idx, 1);
+                if (nextActiveId === removedId) {
+                  const fallbackIdx = findPresetIndex(mutation.nextActivePresetId);
+                  nextActiveId = fallbackIdx >= 0 ? v2Presets[fallbackIdx].id : v2Presets[0].id;
+                }
+              }
+              break;
+            }
+            case 'resetActivePreset': {
+              const idx = findPresetIndex(mutation.presetId);
+              if (idx >= 0) {
+                v2Presets[idx].widgets = {
+                  ...v2Presets[idx].widgets,
+                  ...mutation.widgets,
+                };
+              }
+              break;
+            }
+            case 'resetAll': {
+              // Preserve the v2 schema and v2-only fields intact rather than downgrading to v1.
+              break;
+            }
+          }
+        }
+
+        const merged: V2EnvelopeLike = {
+          ...envelope,
+          schemaVersion: typeof envelope.schemaVersion === 'number' ? envelope.schemaVersion : 2,
+          version: typeof envelope.version === 'number' ? envelope.version : 2,
+          activePresetId: nextActiveId,
+          presets: v2Presets,
+        };
+        this.storage.setItem(this.storageKey, JSON.stringify(merged));
+        if (fromLegacyV2Key) {
+          this.storage.removeItem?.('simmaster.mobileTouchLayout.v2');
+        }
+        return;
+      }
+
       this.storage.setItem(this.storageKey, JSON.stringify(this.state));
     } catch {
       // Ignore storage quota errors

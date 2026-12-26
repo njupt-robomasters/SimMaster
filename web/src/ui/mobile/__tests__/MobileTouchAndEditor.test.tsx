@@ -360,6 +360,107 @@ describe('MobileTouchLayoutStore — Presets, Clamping, Persistence & Corrupt Re
     expect(legacyStoreStorage.getItem('simmaster.touchLayout')).toBeTruthy();
     expect(legacyStoreStorage.getItem('simmaster.touchLayouts.v1')).toBeNull();
   });
+
+  it('prevents cross-store clobbering between MobileTouchLayoutStore (v2) and TouchLayoutStore (v1) sharing simmaster.touchLayout', () => {
+    const storage = createMemoryStorage();
+
+    // 1) MobileTouchLayoutStore saves a rich v2 payload with custom preset, v2-only controls, and sensitivity/deadzone
+    const v2Store = new MobileTouchLayoutStore(storage);
+    const customV2 = v2Store.createPreset('赛事四指定制', true);
+    v2Store.setAimSensitivity(1.85);
+    v2Store.setStickDeadzone(0.22);
+    v2Store.setSnapToGrid(false);
+    v2Store.updateWidget('btn-remote', { xPct: 0.21, yPct: 0.31, scale: 1.15, opacity: 0.95 });
+    v2Store.updateWidget('btn-stance', { xPct: 0.48, yPct: 0.81, scale: 1.1, opacity: 0.9 });
+    v2Store.updateWidget('btn-fire', { xPct: 0.84, yPct: 0.62, scale: 1.25 });
+
+    const rawBeforeLegacyRead = storage.getItem(MOBILE_TOUCH_LAYOUT_STORAGE_KEY);
+    expect(rawBeforeLegacyRead).toBeTruthy();
+
+    // 2) Instantiating TouchLayoutStore against the same key MUST NOT wipe, reset, or downgrade storage
+    const v1Reader = new TouchLayoutStore(storage);
+    expect(storage.getItem(MOBILE_TOUCH_LAYOUT_STORAGE_KEY)).toBe(rawBeforeLegacyRead);
+    expect(v1Reader.getActivePreset().id).toBe(customV2.id);
+    expect(v1Reader.deletePreset(BUILTIN_CLASSIC_PRESET_ID)).toBe(false);
+    expect(v1Reader.deletePreset(BUILTIN_FOUR_FINGER_PRESET_ID)).toBe(false);
+    expect(v1Reader.deletePreset(BUILTIN_COMPACT_PRESET_ID)).toBe(false);
+
+    // 3) Mutating via TouchLayoutStore MUST preserve schemaVersion=2, aimSensitivity, stickDeadzone,
+    //    snapToGrid, v2-only widgets (btn-remote, btn-stance), and custom presets!
+    v1Reader.updateWidget('btn-fire', { xPct: 0.79 });
+    const rawAfterV1Edit = JSON.parse(storage.getItem(MOBILE_TOUCH_LAYOUT_STORAGE_KEY)!) as Record<
+      string,
+      unknown
+    >;
+    expect(rawAfterV1Edit.schemaVersion).toBe(MOBILE_TOUCH_LAYOUT_SCHEMA_VERSION);
+    expect(rawAfterV1Edit.version).toBe(MOBILE_TOUCH_LAYOUT_VERSION);
+    expect(rawAfterV1Edit.aimSensitivity).toBe(1.85);
+    expect(rawAfterV1Edit.stickDeadzone).toBe(0.22);
+    expect(rawAfterV1Edit.snapToGrid).toBe(false);
+
+    // Reload into MobileTouchLayoutStore -> EVERY v2 setting & custom preset survives intact!
+    const v2Reloaded = new MobileTouchLayoutStore(storage);
+    expect(v2Reloaded.getState().schemaVersion).toBe(MOBILE_TOUCH_LAYOUT_SCHEMA_VERSION);
+    expect(v2Reloaded.getActivePreset().id).toBe(customV2.id);
+    expect(v2Reloaded.getActivePreset().name).toBe('赛事四指定制');
+    expect(v2Reloaded.getAimSensitivity()).toBe(1.85);
+    expect(v2Reloaded.getStickDeadzone()).toBe(0.22);
+    expect(v2Reloaded.getSnapToGrid()).toBe(false);
+    expect(v2Reloaded.getActivePreset().widgets['btn-remote'].xPct).toBe(0.21);
+    expect(v2Reloaded.getActivePreset().widgets['btn-stance'].yPct).toBe(0.81);
+    expect(v2Reloaded.getActivePreset().widgets['btn-fire'].xPct).toBe(0.79);
+    expect(v2Reloaded.getPresets().map((p) => p.id)).toEqual([
+      BUILTIN_CLASSIC_PRESET_ID,
+      BUILTIN_FOUR_FINGER_PRESET_ID,
+      BUILTIN_COMPACT_PRESET_ID,
+      customV2.id,
+    ]);
+
+    // 4) Stale TouchLayoutStore constructed BEFORE v2 was written MUST NOT clobber v2 when mutated later
+    const sharedStorage2 = createMemoryStorage();
+    const staleV1 = new TouchLayoutStore(sharedStorage2);
+    const activeV2 = new MobileTouchLayoutStore(sharedStorage2);
+    activeV2.setAimSensitivity(1.7);
+    activeV2.setStickDeadzone(0.19);
+    activeV2.updateWidget('btn-remote', { xPct: 0.24 });
+    const v2Custom2 = activeV2.createPreset('保底方案', true);
+
+    staleV1.selectPreset('claw-four-finger');
+    staleV1.resetAllToDefault();
+
+    const verifiedV2 = new MobileTouchLayoutStore(sharedStorage2);
+    expect(verifiedV2.getState().schemaVersion).toBe(MOBILE_TOUCH_LAYOUT_SCHEMA_VERSION);
+    expect(verifiedV2.getAimSensitivity()).toBe(1.7);
+    expect(verifiedV2.getStickDeadzone()).toBe(0.19);
+    expect(verifiedV2.getPresets().some((p) => p.id === v2Custom2.id)).toBe(true);
+    expect(
+      verifiedV2.getPresets().find((p) => p.id === BUILTIN_CLASSIC_PRESET_ID)?.widgets['btn-remote']
+        .xPct,
+    ).toBe(0.24);
+
+    // 5) Reverse direction: TouchLayoutStore saves v1 with custom preset -> MobileTouchLayoutStore upgrades cleanly
+    const v1ToV2Storage = createMemoryStorage();
+    const v1Writer = new TouchLayoutStore(v1ToV2Storage);
+    v1Writer.updateWidget('btn-fire', { xPct: 0.81 });
+    const v1Custom = v1Writer.createPreset('旧版三指', true);
+    v1Writer.updateWidget('btn-jump', { xPct: 0.72 });
+
+    const upgradedV2 = new MobileTouchLayoutStore(v1ToV2Storage);
+    expect(upgradedV2.getState().schemaVersion).toBe(MOBILE_TOUCH_LAYOUT_SCHEMA_VERSION);
+    expect(upgradedV2.getActivePreset().id).toBe(v1Custom.id);
+    expect(upgradedV2.getActivePreset().name).toBe('旧版三指');
+    expect(upgradedV2.getActivePreset().widgets['btn-jump'].xPct).toBe(0.72);
+    expect(
+      upgradedV2.getPresets().find((p) => p.id === BUILTIN_CLASSIC_PRESET_ID)?.widgets['btn-fire']
+        .xPct,
+    ).toBe(0.81);
+    expect(upgradedV2.deletePreset(v1Custom.id)).toBe(true);
+    expect(upgradedV2.getPresets().map((p) => p.id)).toEqual([
+      BUILTIN_CLASSIC_PRESET_ID,
+      BUILTIN_FOUR_FINGER_PRESET_ID,
+      BUILTIN_COMPACT_PRESET_ID,
+    ]);
+  });
 });
 
 describe('Viewport Boundary Safety & HUD Non-Overlap Across Landscape Resolutions', () => {

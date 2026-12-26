@@ -201,7 +201,7 @@ describe('useAppStore capability gating & state transitions', () => {
 
     const state = useAppStore.getState();
     expect(state.renderQuality.aimbotImaging.exposureEv).toBe(-4.2);
-    expect(state.renderQuality.mainImaging.exposureEv).toBe(0);
+    expect(state.renderQuality.mainImaging.exposureEv).toBe(0.065);
     expect(state.renderQuality.previewAimbotCamera).toBe(true);
     expect(applyRenderQuality).toHaveBeenCalledTimes(2);
   });

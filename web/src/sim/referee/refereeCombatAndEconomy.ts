@@ -136,6 +136,13 @@ export function addExperienceState(
   applyRobotAttributes(robot, attrs, false);
   if (isRobotAlive(robot)) robot.hp += Math.max(0, robot.maxHp - prevMax);
   updateHealingRate(state, robot);
+  emitRefereeEvent(
+    state,
+    'robot_level_up',
+    `[#${robot.id}] 当前机器人已升到${level}级`,
+    'success',
+    robot.team === 'red' ? 1 : 2,
+  );
 }
 
 function creditDamageState(
@@ -190,6 +197,15 @@ export function onRobotDeathState(
   victim.heatAtLock = 0;
   victim.heatLockActive = false;
   // Cancel any in-flight 6s remote ammo/health deliveries safely on death
+  if (victim.pendingHealDelay > 0) {
+    emitRefereeEvent(
+      state,
+      'remote_heal_invalid',
+      `${victim.id % 100}号机器人远程兑换 60% 血量无效`,
+      'error',
+      victim.team === 'red' ? 1 : 2,
+    );
+  }
   victim.pendingAmmo = 0;
   victim.pendingHealAmount = 0;
   victim.pendingHealCost = 0;
@@ -259,7 +275,13 @@ export function applyChassisOverpowerState(state: RefereeRuntimeState, robotId: 
   }
   robot.chassisCutSeconds = 5.0;
   robot.overpowerRemainingSeconds = 5.0;
-  emitRefereeEvent(state, 'chassis_overpower', `Robot ${robotId} chassis overpower: 5s power cut.`, 'warn');
+  emitRefereeEvent(
+    state,
+    'chassis_overpower',
+    `[#${robotId}] 当前机器人功率已超限`,
+    'error',
+    robot.team === 'red' ? 1 : 2,
+  );
   state.sequence++;
   return true;
 }
@@ -284,7 +306,17 @@ export function issueYellowCardState(state: RefereeRuntimeState, robotId: number
     const deduct = Math.round((robot.maxHp * percent) / 100);
     robot.hp = Math.max(1, robot.hp - deduct);
   }
-  emitRefereeEvent(state, 'yellow_card', `Yellow card (${robot.yellowCards}/3) issued to robot ${robotId}.`, 'warn');
+  const cardMsg =
+    robot.yellowCards === 1
+      ? `[#${robotId}] 黄牌已累计1张，累计达3张将罚下机器人`
+      : `[#${robotId}] 黄牌已累计2张，再次收到将罚下机器人`;
+  emitRefereeEvent(
+    state,
+    'yellow_card',
+    cardMsg,
+    'error',
+    robot.team === 'red' ? 1 : 2,
+  );
   state.sequence++;
   return true;
 }
@@ -302,6 +334,15 @@ export function issueRedCardState(state: RefereeRuntimeState, robotId: number): 
   robot.heatAtLock = 0;
   robot.heatLockActive = false;
   robot.matchLockActive = true;
+  if (robot.pendingHealDelay > 0) {
+    emitRefereeEvent(
+      state,
+      'remote_heal_invalid',
+      `${robotId % 100}号机器人远程兑换 60% 血量无效`,
+      'error',
+      robot.team === 'red' ? 1 : 2,
+    );
+  }
   robot.pendingAmmo = 0;
   robot.pendingAmmoDelay = 0;
   robot.pendingHealAmount = 0;
@@ -323,7 +364,14 @@ export function issueRedCardState(state: RefereeRuntimeState, robotId: number): 
   robot.buffs = [];
   state.crossings.delete(robotId);
   state.lastCard.delete(robotId);
-  emitRefereeEvent(state, 'red_card', `Red card ejection for robot ${robotId}.`, 'error');
+  const teamZh = robot.team === 'red' ? '红方' : '蓝方';
+  emitRefereeEvent(
+    state,
+    'red_card',
+    `${teamZh}${robotId % 100}号机器人违规罚下`,
+    'error',
+    0,
+  );
   if (state.rules.arenaId === 'rmuc2027_7v7') {
     const callbacks = createCombatCallbacks(state);
     updateHighGroundState(state, callbacks);
@@ -364,16 +412,20 @@ export function tryFireState(
       lockRemainingSeconds: 0,
     };
   }
-  if (isFireLocked(robot) || !robot.isOnline || robot.weaknessRemaining > 0) {
+  const practice = isPracticeStage(state);
+  if ((!practice && isFireLocked(robot)) || !robot.isOnline || robot.weaknessRemaining > 0) {
     return {
       allowed: false,
       reason: 'Launcher is locked.',
-      fpvDisabled: robot.heatLockActive,
-      lockRemainingSeconds: robot.matchLockActive ? state.matchRemaining : robot.fireLockRemaining,
+      fpvDisabled: !practice && robot.heatLockActive,
+      lockRemainingSeconds: !practice
+        ? robot.matchLockActive
+          ? state.matchRemaining
+          : robot.fireLockRemaining
+        : 0,
     };
   }
 
-  const practice = isPracticeStage(state);
   const reserveCost = heavy ? 10 : 1;
   const addedHeat = heavy ? state.rules.heatPer42MmShot : state.rules.heatPer17MmShot;
   const nextHeat = robot.heat + addedHeat;
@@ -393,10 +445,7 @@ export function tryFireState(
     robot.ammoRemaining > 0 ||
     (measuredDischarge && !heavy && state.stage === MATCH_STAGE.InProgress)
   ) {
-    // In Practice/FreeRoam, never accumulate confusing negative ammo debt below 0.
-    if (!practice || robot.ammoRemaining > 0) {
-      robot.ammoRemaining--;
-    }
+    robot.ammoRemaining--;
   } else {
     return {
       allowed: false,
@@ -426,16 +475,33 @@ export function tryFireState(
 
   const penalty = getSpeedPenalty2027(state.rules.arenaId, muzzleSpeedMps, heavy);
   if (penalty.permanent || penalty.seconds > 0) {
-    emitRefereeEvent(state, 'launcher_overspeed', `Robot ${robotId} overspeed penalty.`, 'warn');
+    emitRefereeEvent(
+      state,
+      'launcher_overspeed',
+      penalty.permanent
+        ? `[#${robotId}] 当前机器人射击初速度严重超限！发射机构锁定且不再解锁`
+        : `[#${robotId}] 当前机器人射击初速度已超限`,
+      'error',
+      robot.team === 'red' ? 1 : 2,
+    );
     robot.matchLockActive = robot.matchLockActive || penalty.permanent;
     robot.fireLockTotal = robot.fireLockRemaining = penalty.seconds;
   }
 
   if (robot.heat > robot.heatLimit) {
-    emitRefereeEvent(state, 'launcher_overheat', `Robot ${robotId} overheated.`, 'warn');
-    if (robot.heat >= robot.heatLimit + (heavy ? 200 : 100)) {
+    const severe = robot.heat >= robot.heatLimit + (heavy ? 200 : 100);
+    if (severe) {
       robot.matchLockActive = true;
     }
+    emitRefereeEvent(
+      state,
+      'launcher_overheat',
+      severe
+        ? `[#${robotId}] 当前机器人热量严重超限！发射机构锁定且不再解锁`
+        : `[#${robotId}] 当前机器人射击热量已超限`,
+      'error',
+      robot.team === 'red' ? 1 : 2,
+    );
     robot.heatLockActive = true;
     robot.heatAtLock = robot.heat;
   }
@@ -529,7 +595,8 @@ export function applyBaseDamageState(
   }
   updateFortressesState(state, createCombatCallbacks(state));
   if (damage > 0 && baseOwner.baseHp === 0) {
-    emitRefereeEvent(state, 'base_destroyed', `${defender.toUpperCase()} base destroyed!`, 'error');
+    const teamZh = defender === 'red' ? '红方' : '蓝方';
+    emitRefereeEvent(state, 'base_destroyed', `${teamZh}基地已被摧毁`, 'error', 0);
   }
   const attacker = attackerId !== undefined ? state.robots.get(attackerId) ?? null : null;
   creditDamageState(state, attacker, defender, damage, Math.floor((damage + 1) / 2));
@@ -635,6 +702,10 @@ export function buyAmmoState(
     return false;
   }
 
+  const actualCost = practice ? 0 : cost;
+  const slot = robot.id % 100;
+  const caliber = heavy ? '42mm' : '17mm';
+  const targetTeam: 1 | 2 = robot.team === 'red' ? 1 : 2;
   if (!practice) {
     team.gold -= cost;
     team.ammoPurchased += quotaCost;
@@ -642,9 +713,23 @@ export function buyAmmoState(
   if (remote) {
     robot.pendingAmmo += amount;
     robot.pendingAmmoDelay = 6.0;
+    emitRefereeEvent(
+      state,
+      'remote_ammo_start',
+      `${slot}号机器人远程兑换 ${caliber} 弹丸，消耗${actualCost}金币`,
+      'info',
+      targetTeam,
+    );
   } else {
     // Signed ammoRemaining automatically deducts any negative debt first.
     robot.ammoRemaining += amount;
+    emitRefereeEvent(
+      state,
+      'exchange_bullet',
+      `${slot}号机器人兑换${caliber}弹丸, 消耗${actualCost}金币`,
+      'info',
+      targetTeam,
+    );
     state.onSupplyDelivered?.(robot.id, amount, 0);
   }
   state.sequence++;
@@ -675,10 +760,18 @@ export function buyRemoteHealthState(
   if (!practice && team.gold < cost) {
     return { accepted: false, reason: 'Insufficient gold.', amount: 0, delaySeconds: 0 };
   }
+  const actualCost = practice ? 0 : cost;
   if (!practice) team.gold -= cost;
-  robot.pendingHealCost = practice ? 0 : cost;
+  robot.pendingHealCost = actualCost;
   robot.pendingHealAmount = computeRemoteHealing(state, robot);
   robot.pendingHealDelay = 6.0;
+  emitRefereeEvent(
+    state,
+    'remote_heal_start',
+    `${robot.id % 100}号机器人远程兑换 60% 血量，消耗${actualCost}金币`,
+    'info',
+    robot.team === 'red' ? 1 : 2,
+  );
   state.sequence++;
   return { accepted: true, reason: '', amount: robot.pendingHealAmount, delaySeconds: 6.0 };
 }
@@ -709,7 +802,8 @@ export function beginRespawnState(state: RefereeRuntimeState, robotId: number): 
   robot.weaknessTotal = 30.0;
   robot.respawnPowerBoostRemaining = 0;
   if (state.rules.arenaId === 'rmul2027_3v3') robot.respawnCount++;
-  emitRefereeEvent(state, 'respawned', `Robot ${robotId} respawned.`, 'success');
+  const teamZh = robot.team === 'red' ? '红方' : '蓝方';
+  emitRefereeEvent(state, 'respawned', `${teamZh}${robotId % 100}号机器人已复活`, 'success', 0);
   state.sequence++;
   return true;
 }
@@ -745,11 +839,13 @@ export function buyRespawnState(state: RefereeRuntimeState, robotId: number): Re
   robot.weaknessTotal = 3.0;
   robot.respawnPowerBoostRemaining = 4.0;
   robot.respawnCount++;
+  const actualCost = practice ? 0 : cost;
   emitRefereeEvent(
     state,
     'buy_respawn',
-    `Robot ${robotId} paid ${cost} gold for instant respawn.`,
-    'success',
+    `${robotId % 100}号机器人兑换立即复活，消耗${actualCost}金币`,
+    'info',
+    robot.team === 'red' ? 1 : 2,
   );
   state.sequence++;
   return { accepted: true, reason: '', amount: cost, delaySeconds: 0 };

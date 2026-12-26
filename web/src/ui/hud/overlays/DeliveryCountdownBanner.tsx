@@ -20,7 +20,8 @@ export function DeliveryCountdownBanner({
     <div
       className="pointer-events-none fixed left-1/2 z-30 -translate-x-1/2"
       style={{
-        top: Math.round(206 * hudScale),
+        // Clears Row 2 Gold bar (y=181), UnderGoldCaptureBanners (y=188..236), and ToastStack (top=204).
+        top: Math.round(244 * hudScale),
         transform: `translateX(-50%) scale(${hudScale})`,
         transformOrigin: 'top center',
       }}

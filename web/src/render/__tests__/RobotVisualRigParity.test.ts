@@ -560,23 +560,51 @@ describe('RobotVisualRig parity with Native SimRender & real RMUC robot photos',
       for (const m of [plateMat, cncMat, motorMat, rubberMat, armorBodyMat, stickerMat, armorLedMat]) {
         expect(m.envMap).toBe(envTex);
       }
-      // Carbon plate readable & textured (never crushed pitch-black)
-      expect(plateMat.color.r).toBeCloseTo(0.037, 3);
-      expect(plateMat.envMapIntensity).toBeGreaterThanOrEqual(0.65);
+      // Deep matte-satin black carbon weave with restrained studio IBL (zero pale-grey washout!)
+      expect(plateMat.color.r).toBeCloseTo(0.025, 3);
+      expect(plateMat.envMapIntensity).toBeCloseTo(0.24, 3);
+      expect(plateMat.envMapIntensity).toBeLessThanOrEqual(0.32);
       expect(plateMat.normalMap).not.toBeNull();
+      expect(plateMat.roughnessMap).not.toBeNull();
 
-      // Anodized -> Raw silver CNC switch
-      expect(cncMat.color.r).toBeCloseTo(0.059, 3);
-      expect(cncMat.envMapIntensity).toBeGreaterThanOrEqual(0.75);
+      // Matte plate finish switch stays deep charcoal with low IBL sheen
+      quantizedFixture.rig.setSurfaceFinishes('matte', 'anodized');
+      expect(plateMat.color.r).toBeCloseTo(0.017, 3);
+      expect(plateMat.envMapIntensity).toBeLessThanOrEqual(0.22);
+      expect(plateMat.map).toBeNull();
+      expect(plateMat.normalMap).toBeNull();
+
+      // Anodized dark black -> Raw brushed silver CNC switch (stark metallic contrast, never chalk-white)
+      expect(cncMat.color.r).toBeCloseTo(0.036, 3);
+      expect(cncMat.metalness).toBeGreaterThanOrEqual(0.65);
+      expect(cncMat.envMapIntensity).toBeCloseTo(0.28, 3);
+      expect(cncMat.envMapIntensity).toBeLessThanOrEqual(0.36);
+
       quantizedFixture.rig.setSurfaceFinishes('carbon', 'raw');
-      expect(cncMat.color.r).toBeCloseTo(0.72, 2);
+      expect(cncMat.color.r).toBeCloseTo(0.68, 2);
       expect(cncMat.metalness).toBeGreaterThanOrEqual(0.88);
-      expect(cncMat.envMapIntensity).toBeGreaterThanOrEqual(1.0);
+      expect(cncMat.envMapIntensity).toBeCloseTo(0.42, 3);
+      expect(cncMat.envMapIntensity).toBeLessThanOrEqual(0.52);
+      // Brushed silver CNC must starkly pop (>= 15x albedo) against deep black carbon & armor
+      expect(cncMat.color.r / plateMat.color.r).toBeGreaterThan(15);
 
-      // Motor retains brushed metallic gunmetal-silver finish, rubber stays matte charcoal
-      expect(motorMat.color.r).toBeCloseTo(0.12, 3);
-      expect(motorMat.metalness).toBeGreaterThanOrEqual(0.8);
-      expect(rubberMat.roughness).toBeGreaterThanOrEqual(0.82);
+      // Motor stays dark brushed gunmetal; armor_body & rubber stay deep matte black with low IBL
+      expect(motorMat.color.r).toBeCloseTo(0.072, 3);
+      expect(motorMat.metalness).toBeGreaterThanOrEqual(0.75);
+      expect(motorMat.envMapIntensity).toBeCloseTo(0.34, 3);
+      expect(motorMat.envMapIntensity).toBeLessThanOrEqual(0.44);
+
+      expect(armorBodyMat.color.r).toBeCloseTo(0.015, 3);
+      expect(armorBodyMat.envMapIntensity).toBeCloseTo(0.18, 3);
+      expect(armorBodyMat.envMapIntensity).toBeLessThanOrEqual(0.26);
+
+      expect(rubberMat.color.r).toBeCloseTo(0.015, 3);
+      expect(rubberMat.roughness).toBeGreaterThanOrEqual(0.85);
+      expect(rubberMat.envMapIntensity).toBeCloseTo(0.10, 3);
+      expect(rubberMat.envMapIntensity).toBeLessThanOrEqual(0.16);
+
+      // Unlit LED diffuser lens stays dark smoked acrylic (no milky grey IBL glare)
+      expect(armorLedMat.envMapIntensity).toBeLessThanOrEqual(0.28);
 
       // Sticker sharpness, anti-z-fighting, and dedicated -> pending-number atlas fallback safety
       expect(stickerMat.polygonOffset).toBe(true);

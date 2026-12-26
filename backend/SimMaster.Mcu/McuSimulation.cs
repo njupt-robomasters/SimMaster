@@ -36,6 +36,7 @@ public sealed class McuSimulation : IDisposable
     private volatile McuSnapshot? snapshot;
     private volatile Exception? failure;
     private volatile int debugPort;
+    private volatile string activeDebugBoard = string.Empty;
     private double rate;
     private double cpuLoadPct = -1;
     private double memoryMb = -1;
@@ -48,6 +49,58 @@ public sealed class McuSimulation : IDisposable
     public double CpuLoadPct => Volatile.Read(ref cpuLoadPct);
     public double MemoryMb => Volatile.Read(ref memoryMb);
     public int DebugPort => debugPort;
+    public string ActiveDebugBoard => activeDebugBoard;
+
+    public static string ResolveBoardFirmwarePath(string configDir, string profileId, RenodeBoard board) =>
+        new BoardStorage(configDir, profileId, board).FirmwarePath;
+
+    public static bool HasUserBoardFirmware(string configDir, string profileId, RenodeBoard board) =>
+        new BoardStorage(configDir, profileId, board).HasUserFirmware;
+
+    public static void ValidateBoardFirmware(BoardProfile profile, string elfPath)
+    {
+        if (string.IsNullOrWhiteSpace(elfPath))
+            throw new InvalidDataException("Firmware path is empty.");
+        if (!File.Exists(elfPath))
+            throw new FileNotFoundException($"Firmware file not found: {elfPath}", elfPath);
+
+        Span<byte> header = stackalloc byte[6];
+        using (var fs = new FileStream(elfPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            if (fs.Length < 52 || fs.Read(header) < 6
+                || header[0] != 0x7f || header[1] != (byte)'E' || header[2] != (byte)'L' || header[3] != (byte)'F'
+                || header[4] != 1)
+            {
+                throw new InvalidDataException("Firmware must be an ARM ELF32 file (.elf / .axf with \\x7fELF class=1 header); raw .bin/.hex files are not supported.");
+            }
+        }
+
+        var data = File.ReadAllBytes(elfPath);
+        var image = new FlashImage(profile);
+        image.OverlayElf(data);
+    }
+
+    public static string ImportBoardFirmware(string configDir, string profileId, RenodeBoard board, string elfPath)
+    {
+        ValidateBoardFirmware(board.Profile, elfPath);
+        var storage = new BoardStorage(configDir, profileId, board);
+        storage.ImportFirmware(elfPath);
+        return storage.FirmwarePath;
+    }
+
+    public static string RestoreDefaultBoardFirmware(string configDir, string profileId, RenodeBoard board)
+    {
+        var storage = new BoardStorage(configDir, profileId, board);
+        storage.RestoreDefaultFirmware();
+        return storage.FirmwarePath;
+    }
+
+    public static string ClearBoardStorage(string configDir, string profileId, RenodeBoard board)
+    {
+        var storage = new BoardStorage(configDir, profileId, board);
+        storage.ClearStorage();
+        return storage.FirmwarePath;
+    }
 
     public McuSimulation(UserDataPaths paths, string packageDir, RobotPackageDescriptor package,
         MujocoArenaPhysicsWorld world, RobotSlotId slot, McuInputs initial, Action<string>? log,
@@ -74,9 +127,18 @@ public sealed class McuSimulation : IDisposable
                     boards = boards.Select(b =>
                     {
                         if (!boardOverrides.TryGetValue(b.BoardId, out var ov)) return b;
-                        var elf = string.IsNullOrWhiteSpace(ov.FirmwarePath) ? b.FactoryElf : ov.FirmwarePath;
+                        if (!string.IsNullOrWhiteSpace(ov.FirmwarePath))
+                        {
+                            var storage = new BoardStorage(paths.ConfigDir, package.ProfileId, b);
+                            var fullOverride = Path.GetFullPath(ov.FirmwarePath);
+                            if (!string.Equals(fullOverride, Path.GetFullPath(b.FactoryElf), StringComparison.OrdinalIgnoreCase)
+                                && !string.Equals(fullOverride, Path.GetFullPath(storage.FirmwarePath), StringComparison.OrdinalIgnoreCase))
+                            {
+                                ImportBoardFirmware(paths.ConfigDir, package.ProfileId, b, ov.FirmwarePath);
+                            }
+                        }
                         var mips = ov.Mips is > 0 ? ov.Mips : b.MipsOverride;
-                        return new RenodeBoard(b.BoardId, b.Profile, elf, mips) { CdcEndpoints = b.CdcEndpoints };
+                        return mips == b.MipsOverride ? b : b with { MipsOverride = mips };
                     }).ToArray();
                 }
                 using var session = await RenodeSession.StartAsync(effectiveRenodeDir,
@@ -96,6 +158,7 @@ public sealed class McuSimulation : IDisposable
             {
                 lock (bindingGate) activeHardware = null;
                 debugPort = 0;
+                activeDebugBoard = string.Empty;
                 scopeFrames.Writer.TryComplete();
             }
         });
@@ -200,6 +263,7 @@ public sealed class McuSimulation : IDisposable
                 session.SetDebugBoard(current.DebugBoard);
                 debug = current.DebugBoard;
                 debugPort = session.DebugPort;
+                activeDebugBoard = debug;
             }
             while (commands.TryDequeue(out var command)) command(hardware, session);
             if (current.WorldFrozen)

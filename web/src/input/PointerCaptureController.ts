@@ -60,8 +60,14 @@ export const DEFAULT_TOUCH_SENSITIVITY = 0.0042;
 export function isEditableElement(target: EventTarget | null): boolean {
   if (!target || typeof HTMLElement === 'undefined') return false;
   if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
   const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+  if (tag === 'TEXTAREA') return true;
+  if (tag === 'INPUT') {
+    const inputType = (target as HTMLInputElement).type?.toLowerCase() ?? 'text';
+    return !['range', 'checkbox', 'radio', 'button'].includes(inputType);
+  }
+  return false;
 }
 
 /**
@@ -272,9 +278,18 @@ export class PointerCaptureController {
   }
 
   public tryConsumeEscapeToReleaseCapture(cb: PointerCaptureCallbacks): boolean {
-    if (!this.isPointerLocked()) return false;
-    this.exitPointerLock(cb);
-    return true;
+    if (this.isPointerLocked()) {
+      this.exitPointerLock(cb);
+      return true;
+    }
+    if (
+      this.lastNativePointerLockExitMs > 0 &&
+      performance.now() - this.lastNativePointerLockExitMs < 250
+    ) {
+      this.lastNativePointerLockExitMs = 0;
+      return true;
+    }
+    return false;
   }
 
   public onCameraModeChanged(mode: CameraMode, cb: PointerCaptureCallbacks): void {
@@ -288,6 +303,7 @@ export class PointerCaptureController {
   }
 
   private pointerLockCooldownUntilMs = 0;
+  private lastNativePointerLockExitMs = 0;
 
   public onPointerLockError(cb: PointerCaptureCallbacks): void {
     this.pointerLocked = false;
@@ -313,6 +329,11 @@ export class PointerCaptureController {
   public syncPointerLockState(cb: PointerCaptureCallbacks): void {
     const locked = Boolean(this.hostDocument?.pointerLockElement);
     if (this.pointerLocked === locked) return;
+    if (this.pointerLocked && !locked) {
+      this.lastNativePointerLockExitMs = performance.now();
+    } else if (locked) {
+      this.lastNativePointerLockExitMs = 0;
+    }
     this.pointerLocked = locked;
     this.capturePolicy.setCapturedFromBrowser(locked);
     if (locked) { this.dragPointerId = null; this.dragMode = 'none'; }

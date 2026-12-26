@@ -5,14 +5,16 @@ import type {
   IspProfile,
   QualityPreset,
   RenderBackendId,
+  RenderQualityConfig,
   VenueId,
 } from '@/contracts';
 import { useAppStore } from '@/store';
 import { DesktopClientHoverTip } from '@/ui/common/DesktopClientHoverTip';
 import { TacticalNumberSlider } from '@/ui/common/TacticalNumberSlider';
 import {
-  applyAimbotExposureMs,
+  applyImagingDetailPatch,
   applyImagingPreset,
+  applyManualExposure,
   applyQualityPreset,
   applyRayTracingMode,
   DESKTOP_CLIENT_REQUIRED_TIP,
@@ -27,7 +29,8 @@ import {
   notifyDesktopClientDownload,
   QUALITY_PRESET_OPTIONS,
   RENDER_SCALE_OPTIONS,
-  resolveAimbotExposureMs,
+  resolveGainDb,
+  resolveManualExposureMs,
   snapRenderScale,
   VENUE_OPTIONS,
   type RayTracingMode,
@@ -43,6 +46,10 @@ import {
 export interface QuickGraphicsPopoverProps {
   onClose: () => void;
   onToggleAimbotPreview?: () => void;
+  /** Optional initial state for the collapsible imaging details drawer (used by tests/deep-links). */
+  defaultImagingDetailsOpen?: boolean;
+  /** Optional override for SSR tests where React `renderToStaticMarkup` reads Zustand's initial server snapshot. */
+  renderQualityOverride?: RenderQualityConfig;
   /** Maximum logical height before touching the bottom hint bar */
   maxHeightPx?: number;
   className?: string;
@@ -136,10 +143,13 @@ function CapabilitySegmentedBar<T extends string>({
  */
 export function QuickGraphicsPopover({
   onClose,
+  defaultImagingDetailsOpen = false,
+  renderQualityOverride,
   maxHeightPx,
   className = '',
 }: QuickGraphicsPopoverProps) {
-  const renderQuality = useAppStore((s) => s.renderQuality);
+  const storeRenderQuality = useAppStore((s) => s.renderQuality);
+  const renderQuality = renderQualityOverride ?? storeRenderQuality;
   const renderStats = useAppStore((s) => s.renderStats);
   const activeRenderBackendId = useAppStore((s) => s.activeRenderBackendId);
   const availableGpus = useAppStore((s) => s.availableGpus);
@@ -150,21 +160,25 @@ export function QuickGraphicsPopover({
 
   const setVenueId = useAppStore((s) => s.setVenueId);
   const patchRenderQuality = useAppStore((s) => s.patchRenderQuality);
-  const patchMainImaging = useAppStore((s) => s.patchMainImaging);
-  const patchAimbotImaging = useAppStore((s) => s.patchAimbotImaging);
   const setActiveRenderBackendId = useAppStore((s) => s.requestRenderBackendSwitch);
 
   const [qualityDetailsOpen, setQualityDetailsOpen] = useState(false);
   const [rtDetailsOpen, setRtDetailsOpen] = useState(false);
-  const [imagingDetailsOpen, setImagingDetailsOpen] = useState(false);
+  const [imagingDetailsOpen, setImagingDetailsOpen] = useState(defaultImagingDetailsOpen);
 
   const frameMs = renderStats.frameTimeMs > 0 ? renderStats.frameTimeMs.toFixed(1) : '--';
   const hasHardwareRt = capabilities.canUseNativeSimRender;
   const nativeGpus = availableGpus.filter((g) => !g.id.startsWith('pref:'));
-  const hasNativeGpuPicker = capabilities.canUseNativeSimRender && nativeGpus.length > 0;
+  const hasNativeGpuPicker =
+    (capabilities.isElectronShell || capabilities.canUseNativeSimRender) && nativeGpus.length > 0;
   const detectedGpuLabel = formatDetectedGpuName(renderStats.gpuName);
   const rtMode = getRayTracingMode(renderQuality);
-  const aimbotMs = resolveAimbotExposureMs(renderQuality);
+
+  const mainImaging = renderQuality.mainImaging;
+  const isHikvision = mainImaging.ispProfile === 'hikvision-low-exp';
+  const autoExposureOn = !isHikvision && mainImaging.autoExposure !== false;
+  const manualExposureMs = resolveManualExposureMs(renderQuality);
+  const manualGainDb = resolveGainDb(isHikvision ? renderQuality.aimbotImaging : mainImaging);
 
   const handleWakeup = () => invokeLocalClientWakeup(commands, pushToast);
   const handleDownload = () => notifyDesktopClientDownload(pushToast);
@@ -363,12 +377,13 @@ export function QuickGraphicsPopover({
 
         <div className="h-px bg-[#253852]/80" />
 
-        {/* GROUP 3: Imaging Preset & Independent Exposure */}
+        {/* GROUP 3: Imaging Preset & Collapsible Native-Aligned ISP Details */}
         <section className="space-y-1.5">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold text-[#EEF4FC]">成像预设</span>
             <button
               type="button"
+              data-imaging-details-toggle
               onClick={() => setImagingDetailsOpen((v) => !v)}
               className="px-2 py-0.5 rounded-[3px] bg-[#172436] border border-[#2F4766] text-[10px] text-[#9EC4E6] hover:text-white cursor-pointer"
             >
@@ -378,41 +393,177 @@ export function QuickGraphicsPopover({
           <NativeSegmentedSelector<IspProfile>
             height={25}
             accentColor="#00D4FF"
-            value={renderQuality.mainImaging.ispProfile}
+            value={mainImaging.ispProfile}
             options={ISP_PROFILE_OPTIONS_COMPACT}
             onChange={(isp) => applyImagingPreset(isp, renderQuality, patchRenderQuality)}
           />
-          <div className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#283C54] space-y-1.5">
-            <TacticalNumberSlider
-              label="主视角曝光"
-              labelClassName="w-[82px]"
-              min={-4.0}
-              max={2.0}
-              step={0.1}
-              precision={1}
-              unit="EV"
-              value={renderQuality.mainImaging.exposureEv}
-              onChange={(exposureEv) => patchMainImaging({ exposureEv })}
-            />
-            <TacticalNumberSlider
-              label="自瞄曝光"
-              labelClassName="w-[82px]"
-              min={0.5}
-              max={20.0}
-              step={0.1}
-              precision={1}
-              unit="ms"
-              value={aimbotMs}
-              onChange={(ms) => applyAimbotExposureMs(ms, renderQuality, patchRenderQuality)}
-            />
-            {imagingDetailsOpen && (
-              <div className="pt-1.5 border-t border-[#1D3048] space-y-1.5">
-                <TacticalNumberSlider label="主画面对比度" labelClassName="w-[82px]" min={0.5} max={2.0} step={0.02} precision={2} value={renderQuality.mainImaging.contrast} onChange={(contrast) => patchMainImaging({ contrast })} />
-                <TacticalNumberSlider label="自瞄对比度" labelClassName="w-[82px]" min={0.5} max={2.0} step={0.02} precision={2} value={renderQuality.aimbotImaging.contrast} onChange={(contrast) => patchAimbotImaging({ contrast })} />
-                <TacticalNumberSlider label="画面饱和度" labelClassName="w-[82px]" min={0.0} max={2.0} step={0.05} precision={2} value={renderQuality.mainImaging.saturation} onChange={(saturation) => patchMainImaging({ saturation })} />
+          {imagingDetailsOpen && (
+            <div className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#283C54] space-y-2" data-imaging-details-panel>
+              {/* 曝光 */}
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-[10.5px] font-bold text-[#EEF4FC] whitespace-nowrap">— 曝光</span>
+                  <div className="flex-1 h-px bg-[#24374F]" />
+                </div>
+                {!isHikvision && (
+                  <TacticalToggleSwitch
+                    title="自动曝光"
+                    compact
+                    checked={autoExposureOn}
+                    onChange={(autoExposure) =>
+                      applyImagingDetailPatch({ autoExposure }, renderQuality, patchRenderQuality)
+                    }
+                  />
+                )}
+                {autoExposureOn ? (
+                  <TacticalNumberSlider
+                    label="曝光补偿"
+                    labelClassName="w-[76px]"
+                    min={-3.0}
+                    max={3.0}
+                    step={0.05}
+                    precision={2}
+                    unit="EV"
+                    value={mainImaging.exposureEv}
+                    onChange={(exposureEv) =>
+                      applyImagingDetailPatch({ exposureEv }, renderQuality, patchRenderQuality)
+                    }
+                  />
+                ) : (
+                  <>
+                    <TacticalNumberSlider
+                      label="曝光时间"
+                      labelClassName="w-[76px]"
+                      min={0.1}
+                      max={30.0}
+                      step={0.1}
+                      precision={1}
+                      unit="ms"
+                      value={manualExposureMs}
+                      onChange={(exposureMs) =>
+                        applyManualExposure({ exposureMs }, renderQuality, patchRenderQuality)
+                      }
+                    />
+                    <TacticalNumberSlider
+                      label="增益"
+                      labelClassName="w-[76px]"
+                      min={0.0}
+                      max={24.0}
+                      step={0.1}
+                      precision={1}
+                      unit="dB"
+                      value={manualGainDb}
+                      onChange={(gainDb) =>
+                        applyManualExposure({ gainDb }, renderQuality, patchRenderQuality)
+                      }
+                    />
+                  </>
+                )}
               </div>
-            )}
-          </div>
+
+              {/* 色彩 */}
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-[10.5px] font-bold text-[#EEF4FC] whitespace-nowrap">— 色彩</span>
+                  <div className="flex-1 h-px bg-[#24374F]" />
+                </div>
+                <TacticalNumberSlider
+                  label="伽玛"
+                  labelClassName="w-[76px]"
+                  min={0.65}
+                  max={1.5}
+                  step={0.01}
+                  precision={2}
+                  value={mainImaging.gamma}
+                  onChange={(gamma) =>
+                    applyImagingDetailPatch({ gamma }, renderQuality, patchRenderQuality)
+                  }
+                />
+                <TacticalNumberSlider
+                  label="对比度"
+                  labelClassName="w-[76px]"
+                  min={0.5}
+                  max={1.6}
+                  step={0.01}
+                  precision={2}
+                  value={mainImaging.contrast}
+                  onChange={(contrast) =>
+                    applyImagingDetailPatch({ contrast }, renderQuality, patchRenderQuality)
+                  }
+                />
+                <TacticalNumberSlider
+                  label="饱和度"
+                  labelClassName="w-[76px]"
+                  min={0.0}
+                  max={2.0}
+                  step={0.01}
+                  precision={2}
+                  value={mainImaging.saturation}
+                  onChange={(saturation) =>
+                    applyImagingDetailPatch({ saturation }, renderQuality, patchRenderQuality)
+                  }
+                />
+                <TacticalNumberSlider
+                  label="色温微调"
+                  labelClassName="w-[76px]"
+                  min={-0.3}
+                  max={0.3}
+                  step={0.005}
+                  precision={3}
+                  value={mainImaging.temperature ?? 0}
+                  onChange={(temperature) =>
+                    applyImagingDetailPatch({ temperature }, renderQuality, patchRenderQuality)
+                  }
+                />
+                <TacticalNumberSlider
+                  label="色调偏移"
+                  labelClassName="w-[76px]"
+                  min={-0.2}
+                  max={0.2}
+                  step={0.005}
+                  precision={3}
+                  value={mainImaging.tint ?? 0}
+                  onChange={(tint) =>
+                    applyImagingDetailPatch({ tint }, renderQuality, patchRenderQuality)
+                  }
+                />
+              </div>
+
+              {/* 灯条辉光 */}
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-[10.5px] font-bold text-[#EEF4FC] whitespace-nowrap">— 灯条辉光</span>
+                  <div className="flex-1 h-px bg-[#24374F]" />
+                </div>
+                <TacticalNumberSlider
+                  label="泛光强度"
+                  labelClassName="w-[76px]"
+                  min={0.0}
+                  max={0.45}
+                  step={0.005}
+                  precision={3}
+                  disabled={!renderQuality.bloom}
+                  value={mainImaging.bloomStrength}
+                  onChange={(bloomStrength) =>
+                    applyImagingDetailPatch({ bloomStrength }, renderQuality, patchRenderQuality)
+                  }
+                />
+                <TacticalNumberSlider
+                  label="泛光阈值"
+                  labelClassName="w-[76px]"
+                  min={0.1}
+                  max={4.0}
+                  step={0.05}
+                  precision={2}
+                  disabled={!renderQuality.bloom}
+                  value={mainImaging.bloomThreshold ?? 2.55}
+                  onChange={(bloomThreshold) =>
+                    applyImagingDetailPatch({ bloomThreshold }, renderQuality, patchRenderQuality)
+                  }
+                />
+              </div>
+            </div>
+          )}
         </section>
       </div>
     </ArenaChamferFrame>

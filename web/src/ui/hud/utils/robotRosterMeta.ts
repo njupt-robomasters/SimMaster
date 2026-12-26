@@ -113,6 +113,7 @@ export interface StageMeta {
   labelZh: string;
   labelEn: string;
   color: string;
+  accentColor?: string;
 }
 
 export function getStageMeta(stage: MatchStage, arenaId?: ArenaId): StageMeta {
@@ -123,10 +124,16 @@ export function getStageMeta(stage: MatchStage, arenaId?: ArenaId): StageMeta {
       return {
         labelZh: arenaId === 'rmul2027_1v1' ? '2分钟准备' : '3分钟准备',
         labelEn: 'PREP',
-        color: TACTICAL_COLORS.gold,
+        color: '#7CEEF0',
+        accentColor: '#DBFEF8',
       };
     case MatchStage.SelfCheck:
-      return { labelZh: '15秒自检', labelEn: 'SELF-CHECK', color: TACTICAL_COLORS.gold };
+      return {
+        labelZh: '15秒自检',
+        labelEn: 'SELF-CHECK',
+        color: '#7CEEF0',
+        accentColor: '#DBFEF8',
+      };
     case MatchStage.Countdown5s:
       return { labelZh: '5秒倒计时', labelEn: 'COUNTDOWN', color: TACTICAL_COLORS.amber };
     case MatchStage.InProgress:
@@ -134,7 +141,12 @@ export function getStageMeta(stage: MatchStage, arenaId?: ArenaId): StageMeta {
     case MatchStage.Settlement:
       return { labelZh: '比赛结束', labelEn: 'FINISHED', color: '#9AA8B8' };
     case MatchStage.Paused:
-      return { labelZh: '官方暂停', labelEn: 'PAUSED', color: '#E64A4A' };
+      return {
+        labelZh: '官方暂停',
+        labelEn: 'PAUSED',
+        color: '#FEE6BA',
+        accentColor: '#F6C84C',
+      };
     default:
       return { labelZh: '赛外待命', labelEn: 'STANDBY', color: '#9AA8B8' };
   }

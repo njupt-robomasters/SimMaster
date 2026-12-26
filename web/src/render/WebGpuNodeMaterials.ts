@@ -229,6 +229,9 @@ export interface WebGpuPostSharpPipelineHandle {
   contrastUniform: { value: number };
   saturationUniform: { value: number };
   gammaUniform: { value: number };
+  temperatureUniform: { value: number };
+  tintUniform: { value: number };
+  exposureUniform: { value: number };
   sharpnessUniform: { value: number };
   msaaEnabled: boolean;
   smaaEnabled: boolean;
@@ -323,17 +326,30 @@ export async function createWebGpuPostSharpPipeline(
     options.bloomRadius,
     -1.0,
   );
-  const hdrCombined = scenePassColor.add(bloomNode);
-  const ldrOutput = renderOutput(hdrCombined);
-
+  const temperatureUniform = uniform(0.0);
+  const tintUniform = uniform(0.0);
+  const exposureUniform = uniform(1.0);
   const contrastUniform = uniform(1.0);
   const saturationUniform = uniform(1.0);
   const gammaUniform = uniform(1.0);
   const sharpnessUniform = uniform(options.sharpness);
 
+  // Linear White Balance BEFORE tone mapping (port of SimRender/shaders/post.hlsl:297)
+  const wbGain = vec3(
+    float(1.0).add(temperatureUniform),
+    float(1.0).sub(tintUniform),
+    float(1.0).sub(temperatureUniform),
+  );
+  const hdrCombined = scenePassColor.add(bloomNode);
+  const hdrBalanced = vec4(
+    max(hdrCombined.rgb, vec3(0.0, 0.0, 0.0)).mul(wbGain),
+    hdrCombined.a,
+  );
+  const ldrOutput = renderOutput(hdrBalanced);
+
   // Port of SimRender/shaders/post.hlsl:236-243 emitter chroma preservation + GPU imaging grade
   const gradedLdr = Fn(() => {
-    const lin = hdrCombined.rgb;
+    const lin = max(hdrBalanced.rgb, vec3(0.0, 0.0, 0.0)).mul(max(exposureUniform, float(0.0)));
     const peak = max(lin.r, max(lin.g, lin.b));
     const chroma = lin.div(max(peak, float(0.0001)));
     const purity = float(1.0).sub(min(chroma.r, min(chroma.g, chroma.b)));
@@ -343,7 +359,7 @@ export async function createWebGpuPostSharpPipeline(
     const chromaSrgb = pow(clamp(chroma, float(0.0), float(1.0)), vec3(1.0 / 2.2));
     let col = mix(ldrOutput.rgb, chromaSrgb, emitter.mul(0.78));
 
-    // GPU-native gamma, saturation & contrast (avoids slow Chrome CSS filter compositor copy!)
+    // GPU-native gamma, saturation & contrast (bit-for-bit aligned with WebGL2 OutputPass)
     const safeGamma = max(gammaUniform, float(0.5));
     col = pow(clamp(col, float(0.0), float(1.0)), vec3(float(1.0).div(safeGamma)));
     const lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
@@ -499,6 +515,9 @@ export async function createWebGpuPostSharpPipeline(
     contrastUniform: contrastUniform as unknown as { value: number },
     saturationUniform: saturationUniform as unknown as { value: number },
     gammaUniform: gammaUniform as unknown as { value: number },
+    temperatureUniform: temperatureUniform as unknown as { value: number },
+    tintUniform: tintUniform as unknown as { value: number },
+    exposureUniform: exposureUniform as unknown as { value: number },
     sharpnessUniform: sharpnessUniform as unknown as { value: number },
     msaaEnabled: options.msaaEnabled,
     smaaEnabled,

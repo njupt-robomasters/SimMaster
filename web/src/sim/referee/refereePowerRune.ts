@@ -257,7 +257,9 @@ function finishRuneGroup(
       });
     }
   }
-  emitRefereeEvent(state, 'power_rune_active', `Power Rune activated (${duration}s).`, 'success');
+  const teamZh = teamIdx === 0 ? '红方' : '蓝方';
+  const runeKindZh = active.large ? '大能量机关' : '小能量机关';
+  emitRefereeEvent(state, 'power_rune_active', `${teamZh}${runeKindZh}已激活！`, 'success', 0);
   return active;
 }
 

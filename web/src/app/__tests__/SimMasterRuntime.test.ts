@@ -4,6 +4,7 @@ import type { AssetLoadProgress, AssetManifest } from '@/contracts';
 import { AssetManager } from '@/assets';
 import { LocalEngineClient } from '@/net';
 import { useAppStore } from '@/store';
+import { readHydratedSessionInitials } from '@/store/useAppStore';
 import {
   clearPersistedSession,
   computeManifestHash,
@@ -477,6 +478,159 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
 
     // Reverted back to previously rendered arena cleanly
     expect(useAppStore.getState().arenaId).toBe('rmuc2027_7v7');
+
+    manager.dispose();
+  });
+
+  it('hydrates saved arena snapshot synchronously at t = 0 ms on F5 reload into arena (NEVER flashes lab_flat)', async () => {
+    const manifest = makeTestManifest();
+    const { manager } = makeMockAssetManager(manifest);
+    const mockEngine = new LocalEngineClient({ clientKind: 'browser' });
+    vi.spyOn(mockEngine, 'probeAndConnect').mockResolvedValue(null);
+
+    await manager.loadBundlesWithDeps(['core', 'arena_rmuc2027_7v7', 'venue_default_studio']);
+
+    // 1. Persisted 7V7 arena session (logged-in Red #3, FPV)
+    savePersistedSession({
+      schemaVersion: 2,
+      appVersion: manifest.appVersion,
+      manifestHash: computeManifestHash(manifest),
+      savedAtMs: Date.now(),
+      screen: 'arena',
+      arenaId: 'rmuc2027_7v7',
+      venueId: 'default_studio',
+      selectedProfileId: 'wheel_leg',
+      selectedTeam: 'red',
+      selectedRobotId: 3,
+      controlSource: 'direct',
+      cameraMode: 1,
+      hadCompletedInitialLoad: true,
+    });
+
+    const hydrated = readHydratedSessionInitials();
+    expect(hydrated?.screen).toBe('arena');
+    expect(hydrated?.arenaId).toBe('rmuc2027_7v7');
+    expect(hydrated?.venueId).toBe('default_studio');
+    expect(hydrated?.selectedRobotId).toBe(3);
+    expect(hydrated?.cameraMode).toBe(1);
+
+    // Simulate store already hydrated to 'arena' at module boot before SimMasterRuntime constructs
+    useAppStore.setState({
+      screen: 'arena',
+      arenaId: 'rmuc2027_7v7',
+      venueId: 'default_studio',
+      selectedTeam: 'red',
+      selectedRobotId: 3,
+      cameraMode: 1,
+      matchSnapshot: null,
+    });
+
+    const runtime = new SimMasterRuntime({
+      assetManager: manager,
+      localEngine: mockEngine,
+      enableWasmWorker: false,
+      visualReadyTimeoutMs: 500,
+      registerGlobalDiag: false,
+    });
+
+    // Synchronously at t = 0 ms (BEFORE bootstrap() even runs!):
+    const t0Snap = runtime.session.getLatestMatchSnapshot();
+    const t0Frame = runtime.session.getLatestRenderFrame();
+    const t0Progress = runtime.getLastLoadProgress();
+
+    expect(t0Snap.arenaId).toBe('rmuc2027_7v7');
+    expect(t0Snap.arenaId).not.toBe('lab_flat');
+    expect(t0Snap.redBaseHp).toBeGreaterThan(0);
+    expect(t0Snap.redOutpostHp).toBeGreaterThan(0);
+    expect(t0Snap.robots.length).toBeGreaterThanOrEqual(10);
+    expect(t0Snap.robots.find((r) => r.robotId === 3)?.isOnline).toBe(true);
+    expect(t0Frame.arenaId).toBe('rmuc2027_7v7');
+    expect(t0Frame.venueId).toBe('default_studio');
+    expect(t0Frame.cameraMode).toBe(1);
+    expect(useAppStore.getState().matchSnapshot?.arenaId).toBe('rmuc2027_7v7');
+    expect(t0Progress).not.toBeNull();
+    expect(t0Progress?.isBlocking).toBe(false);
+
+    // Track every store matchSnapshot update across full instant-restore bootstrap -> NEVER lab_flat!
+    const observedArenaIds = new Set<string>([t0Snap.arenaId]);
+    const unsubStore = useAppStore.subscribe((state) => {
+      if (state.matchSnapshot) observedArenaIds.add(state.matchSnapshot.arenaId);
+    });
+    const progressEvents: Array<AssetLoadProgress | null> = [];
+    const unsubProgress = runtime.subscribeLoadProgress((p) => progressEvents.push(p));
+
+    await runtime.bootstrap();
+    unsubStore();
+
+    expect(observedArenaIds.has('lab_flat')).toBe(false);
+    expect(observedArenaIds.has('rmuc2027_7v7')).toBe(true);
+    expect(useAppStore.getState().screen).toBe('arena');
+    expect(useAppStore.getState().matchSnapshot?.arenaId).toBe('rmuc2027_7v7');
+    expect(runtime.isArenaRestoreSessionPending()).toBe(false);
+    expect(progressEvents.some((e) => Boolean(e && e.isBlocking))).toBe(false);
+
+    runtime.notifyArenaVisualReady('rmuc2027_7v7', 'default_studio');
+    await new Promise((r) => setTimeout(r, 35));
+    unsubProgress();
+    expect(progressEvents[progressEvents.length - 1]).toBeNull();
+    runtime.session.dispose();
+
+    // 2. Persisted 3V3 Spectator & 1V1 sessions also match synchronously at t = 0 ms (never lab_flat)
+    for (const [arenaId, team, robotId, cam] of [
+      ['rmul2027_3v3', 'spectator', 0, 3],
+      ['rmul2027_1v1', 'blue', 103, 2],
+    ] as const) {
+      savePersistedSession({
+        schemaVersion: 2,
+        appVersion: manifest.appVersion,
+        manifestHash: computeManifestHash(manifest),
+        savedAtMs: Date.now(),
+        screen: 'arena',
+        arenaId,
+        venueId: 'none',
+        selectedProfileId: 'wheel_leg',
+        selectedTeam: team,
+        selectedRobotId: robotId,
+        controlSource: 'direct',
+        cameraMode: cam,
+        hadCompletedInitialLoad: true,
+      });
+
+      const rt = new SimMasterRuntime({
+        assetManager: manager,
+        localEngine: mockEngine,
+        enableWasmWorker: false,
+        registerGlobalDiag: false,
+      });
+      const snap = rt.session.getLatestMatchSnapshot();
+      expect(snap.arenaId).toBe(arenaId);
+      expect(snap.arenaId).not.toBe('lab_flat');
+      expect(rt.session.getLatestRenderFrame().cameraMode).toBe(cam);
+      if (team === 'spectator') {
+        expect(snap.robots.every((r) => !r.isOnline)).toBe(true);
+      } else {
+        expect(snap.robots.find((r) => r.robotId === robotId)?.isOnline).toBe(true);
+      }
+      rt.session.dispose();
+    }
+
+    // 3. Incomplete persisted session (hadCompletedInitialLoad=false) does NOT synchronously hydrate 'arena'
+    savePersistedSession({
+      schemaVersion: 2,
+      appVersion: manifest.appVersion,
+      manifestHash: computeManifestHash(manifest),
+      savedAtMs: Date.now(),
+      screen: 'arena',
+      arenaId: 'rmuc2027_7v7',
+      venueId: 'default_studio',
+      selectedProfileId: 'wheel_leg',
+      selectedTeam: 'red',
+      selectedRobotId: 3,
+      controlSource: 'direct',
+      cameraMode: 1,
+      hadCompletedInitialLoad: false,
+    });
+    expect(readHydratedSessionInitials()).toBeNull();
 
     manager.dispose();
   });

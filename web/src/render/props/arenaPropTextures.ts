@@ -10,13 +10,13 @@ const RUNE_TARGET_RADIUS_MAX = 0.151;
 // Pure saturated linear LED primaries matching SimRender/shaders/props.hlsli:75-77
 export const TEAM_RED = new THREE.Color(1.0, 0.006, 0.002);
 export const TEAM_BLUE = new THREE.Color(0.008, 0.055, 1.0);
-export const DART_GREEN = new THREE.Color(0.02, 1.0, 0.06);
+export const DART_GREEN = new THREE.Color(0.02, 1.0, 0.08);
 export const WHITE = new THREE.Color(1.0, 1.0, 1.0);
 export const OFF = new THREE.Color(0.0, 0.0, 0.0);
 
-export const DIFFUSER_DARK = new THREE.Color(0.014, 0.017, 0.022);
-export const CORE_UNLIT_FROSTED = new THREE.Color(0.115, 0.120, 0.128);
-export const CRYSTAL_GLASS_TINT = new THREE.Color(0.032, 0.048, 0.070);
+export const DIFFUSER_DARK = new THREE.Color(0.005, 0.006, 0.009);
+export const CORE_UNLIT_FROSTED = new THREE.Color(0.145, 0.152, 0.165);
+export const CRYSTAL_GLASS_TINT = new THREE.Color(0.055, 0.078, 0.105);
 
 /**
  * Double-buffered 4x64 RGBA `DataTexture` strip for vertical HP fill columns (`role 2, 3, 16`).
@@ -116,10 +116,10 @@ export function updateHpDataStrip(
   const h = strip.height;
 
   const base = team === 0 ? TEAM_RED : TEAM_BLUE;
-  // Restrained core luminosity (SimRender/shaders/props.hlsli:252): saturated red/blue without white blowout
-  const hotR = team === 0 ? 0.11 : 0.025;
-  const hotG = team === 0 ? 0.032 : 0.125;
-  const hotB = team === 0 ? 0.015 : 0.18;
+  // Luminous inner-tube core tint matching physical optical column scatter without desaturating hue
+  const hotR = team === 0 ? 0.15 : 0.045;
+  const hotG = team === 0 ? 0.058 : 0.16;
+  const hotB = team === 0 ? 0.024 : 0.24;
 
   for (let y = 0; y < h; y++) {
     const heightNorm = (y + 0.5) / h;
@@ -234,13 +234,13 @@ export function updateCrystalSleeveStrip(
         (level > 0.94 ? Math.pow(2, -12 * (1 - heightNorm)) * 0.38 : 0);
     }
 
-    const scatter = THREE.MathUtils.clamp((0.20 * lit + 0.18 * bleed + endCouple) * visScale, 0, 1);
+    const scatter = THREE.MathUtils.clamp((0.26 * lit + 0.22 * bleed + endCouple) * visScale, 0, 1);
     const eByte = Math.round(scatter * 255);
 
     const alphaNorm = THREE.MathUtils.clamp(
-      0.34 + 0.18 * lit + 0.12 * bleed + 0.34 * endCouple,
-      0.30,
-      0.92,
+      0.26 + 0.20 * lit + 0.14 * bleed + 0.36 * endCouple,
+      0.24,
+      0.90,
     );
     const aByte = Math.round(alphaNorm * 255);
 

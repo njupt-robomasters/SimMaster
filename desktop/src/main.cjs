@@ -14,7 +14,8 @@ const {
   parseEngineListeningPort,
   normalizeGpuPreference,
   buildGpuChromiumSwitches,
-  buildGpuEnv,
+  applyGpuEnv,
+  resolveEffectiveGpuPreference,
   normalizeGpuAdapters,
   loadDesktopConfig,
   saveDesktopConfig,
@@ -22,6 +23,7 @@ const {
 const { NativeSharedFramebufferReader } = require('./shm-bridge.cjs');
 
 const PROTOCOL_SCHEME = 'simmaster';
+const ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS = 4000;
 const cli = parseCliArgs(process.argv.slice(1));
 
 // Redirect Electron userData when automated tests pass --config-dir
@@ -48,7 +50,14 @@ function appendLog(level, message) {
 
 // Load persisted GPU preference BEFORE app ready so Chromium GPU flags take effect
 const desktopConfig = loadDesktopConfig(configDir);
-const gpuSwitches = buildGpuChromiumSwitches(desktopConfig.gpuPreference);
+let lastEnumeratedGpuAdapters = Array.isArray(desktopConfig.cachedGpuAdapters)
+  ? desktopConfig.cachedGpuAdapters
+  : [];
+let effectiveGpuPreference = resolveEffectiveGpuPreference(
+  desktopConfig,
+  lastEnumeratedGpuAdapters,
+);
+const gpuSwitches = buildGpuChromiumSwitches(effectiveGpuPreference);
 for (const sw of gpuSwitches) {
   app.commandLine.appendSwitch(sw);
 }
@@ -58,12 +67,8 @@ app.commandLine.appendSwitch('disable-features', 'UseEcoQoSForBackgroundProcess'
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
-const gpuEnv = buildGpuEnv(desktopConfig.gpuPreference, process.platform);
-for (const [key, value] of Object.entries(gpuEnv)) {
-  if (process.env[key] === undefined) {
-    process.env[key] = value;
-  }
-}
+// Always scrub managed GPU env keys first so stale values never leak across app.relaunch()
+let gpuEnv = applyGpuEnv(process.env, effectiveGpuPreference, process.platform);
 
 function makeEngineEndpoint(port, overrides = {}) {
   return {
@@ -97,6 +102,7 @@ let protocolStatus = {
 let isShuttingDown = false;
 let isQuitting = false;
 let launchedSilentBg = false;
+let shutdownPromise = null;
 
 // Collect initial deep links passed via CLI
 for (const rawLink of cli.deepLinks) {
@@ -197,6 +203,7 @@ function flushPendingDeepLinks() {
 }
 
 function focusMainWindow() {
+  launchedSilentBg = false;
   if (!mainWindow || mainWindow.isDestroyed()) {
     createMainWindow();
     return;
@@ -428,7 +435,7 @@ function startEmbeddedEngineIfAvailable() {
   }
 }
 
-function killEngineProcessSync(proc) {
+function killEngineProcessSync(proc, { force = false } = {}) {
   if (!proc) return;
   const pid = proc.pid;
   try {
@@ -445,12 +452,7 @@ function killEngineProcessSync(proc) {
       });
     } else {
       try {
-        process.kill(pid, 'SIGTERM');
-      } catch {
-        return;
-      }
-      try {
-        process.kill(pid, 'SIGKILL');
+        process.kill(pid, force ? 'SIGKILL' : 'SIGTERM');
       } catch {
         // Already exited
       }
@@ -464,11 +466,11 @@ function stopEmbeddedEngineSync() {
   if (!engineProcess) return;
   const proc = engineProcess;
   engineProcess = null;
-  killEngineProcessSync(proc);
+  killEngineProcessSync(proc, { force: false });
   engineEndpoint = { ...engineEndpoint, pid: null, running: false, ready: false };
 }
 
-async function stopEmbeddedEngineGracefully(timeoutMs = 800) {
+async function stopEmbeddedEngineGracefully(timeoutMs = ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS) {
   const proc = engineProcess;
   if (!proc) return;
   engineProcess = null;
@@ -483,7 +485,7 @@ async function stopEmbeddedEngineGracefully(timeoutMs = 800) {
         resolve();
       };
       const timer = setTimeout(() => {
-        killEngineProcessSync(proc);
+        killEngineProcessSync(proc, { force: true });
         finish();
       }, timeoutMs);
       proc.once('exit', finish);
@@ -511,11 +513,12 @@ function cleanupResources() {
   stopEmbeddedEngineSync();
 }
 
-async function cleanupResourcesAsync(timeoutMs = 800) {
-  if (isShuttingDown) return;
+function cleanupResourcesAsync(timeoutMs = ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS) {
+  if (shutdownPromise) return shutdownPromise;
   isShuttingDown = true;
   shmReader.close();
-  await stopEmbeddedEngineGracefully(timeoutMs);
+  shutdownPromise = stopEmbeddedEngineGracefully(timeoutMs);
+  return shutdownPromise;
 }
 
 function getTargetRefreshRate() {
@@ -529,6 +532,9 @@ function getTargetRefreshRate() {
 }
 
 function createMainWindow() {
+  if (!cli.headlessCheck) {
+    launchedSilentBg = false;
+  }
   if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
 
   const windowIcon = resolveWindowIconPath();
@@ -598,8 +604,9 @@ function createMainWindow() {
   win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
     appendLog('ERROR', `Renderer failed to load (${errorCode} ${errorDescription}): ${validatedURL}`);
     if (cli.headlessCheck) {
-      cleanupResources();
-      app.exit(1);
+      void cleanupResourcesAsync(ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS).finally(() => {
+        app.exit(1);
+      });
     }
   });
 
@@ -611,8 +618,9 @@ function createMainWindow() {
     if (cli.headlessCheck) {
       appendLog('INFO', 'Headless desktop check passed; exiting cleanly.');
       setTimeout(() => {
-        cleanupResources();
-        app.exit(0);
+        void cleanupResourcesAsync(ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS).finally(() => {
+          app.exit(0);
+        });
       }, 250);
     }
   });
@@ -623,8 +631,9 @@ function createMainWindow() {
     win.loadURL(entryUrl).catch((err) => {
       appendLog('ERROR', `Failed to load renderer URL: ${err.message}`);
       if (cli.headlessCheck) {
-        cleanupResources();
-        app.exit(1);
+        void cleanupResourcesAsync(ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS).finally(() => {
+          app.exit(1);
+        });
       }
     });
   } else {
@@ -642,17 +651,29 @@ function registerIpcHandlers() {
   ipcMain.handle('simmaster:get-gpu-list', async () => {
     try {
       const info = await app.getGPUInfo('complete');
+      const adapters = normalizeGpuAdapters(info);
+      if (adapters.length > 0) {
+        lastEnumeratedGpuAdapters = adapters;
+        desktopConfig.cachedGpuAdapters = adapters;
+        try {
+          saveDesktopConfig(configDir, desktopConfig);
+        } catch (saveErr) {
+          appendLog('WARN', `Failed to cache GPU adapters: ${saveErr instanceof Error ? saveErr.message : String(saveErr)}`);
+        }
+      }
       return {
         preference: desktopConfig.gpuPreference,
         currentPreference: desktopConfig.gpuPreference,
+        effectivePreference: resolveEffectiveGpuPreference(desktopConfig, adapters),
         selectedAdapterId: desktopConfig.selectedAdapterId,
-        adapters: normalizeGpuAdapters(info),
+        adapters,
       };
     } catch (err) {
       appendLog('WARN', `getGPUInfo failed: ${err instanceof Error ? err.message : String(err)}`);
       return {
         preference: desktopConfig.gpuPreference,
         currentPreference: desktopConfig.gpuPreference,
+        effectivePreference: resolveEffectiveGpuPreference(desktopConfig, lastEnumeratedGpuAdapters),
         selectedAdapterId: desktopConfig.selectedAdapterId,
         adapters: [],
       };
@@ -665,18 +686,47 @@ function registerIpcHandlers() {
       typeof payload.selectedAdapterId === 'string' && payload.selectedAdapterId.trim()
         ? payload.selectedAdapterId.trim()
         : null;
+    if (nextAdapter && lastEnumeratedGpuAdapters.length === 0) {
+      try {
+        const info = await app.getGPUInfo('complete');
+        const enumerated = normalizeGpuAdapters(info);
+        if (enumerated.length > 0) {
+          lastEnumeratedGpuAdapters = enumerated;
+        }
+      } catch (err) {
+        appendLog('WARN', `getGPUInfo during preference change failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
     desktopConfig.gpuPreference = nextPref;
     desktopConfig.selectedAdapterId = nextAdapter;
+    if (lastEnumeratedGpuAdapters.length > 0) {
+      desktopConfig.cachedGpuAdapters = lastEnumeratedGpuAdapters;
+    }
+    const nextEffectivePref = resolveEffectiveGpuPreference(
+      desktopConfig,
+      lastEnumeratedGpuAdapters,
+    );
+    effectiveGpuPreference = nextEffectivePref;
     saveDesktopConfig(configDir, desktopConfig);
-    appendLog('INFO', `Saved GPU preference=${nextPref} adapter=${nextAdapter || 'auto'}; relaunching.`);
+    appendLog(
+      'INFO',
+      `Saved GPU preference=${nextPref} adapter=${nextAdapter || 'auto'} effective=${nextEffectivePref}; relaunching.`,
+    );
 
     setTimeout(() => {
-      void cleanupResourcesAsync(600).finally(() => {
+      void cleanupResourcesAsync(ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS).finally(() => {
+        gpuEnv = applyGpuEnv(process.env, nextEffectivePref, process.platform);
         app.relaunch({ args: buildRelaunchArgs(process.argv.slice(1)) });
         app.exit(0);
       });
     }, 80);
-    return { ok: true, relaunching: true, gpuPreference: nextPref, selectedAdapterId: nextAdapter };
+    return {
+      ok: true,
+      relaunching: true,
+      gpuPreference: nextPref,
+      effectiveGpuPreference: nextEffectivePref,
+      selectedAdapterId: nextAdapter,
+    };
   });
 
   ipcMain.handle('simmaster:open-shm', async (_event, payload = {}) => {
@@ -753,7 +803,7 @@ if (hasInstanceLock) {
     if (engineProcess && !isQuitting) {
       event.preventDefault();
       isQuitting = true;
-      void cleanupResourcesAsync(800).finally(() => {
+      void cleanupResourcesAsync(ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS).finally(() => {
         app.quit();
       });
       return;
@@ -767,12 +817,16 @@ if (hasInstanceLock) {
     }
   });
 
-  process.on('SIGINT', () => {
-    cleanupResources();
-    app.quit();
-  });
-  process.on('SIGTERM', () => {
-    cleanupResources();
-    app.quit();
-  });
+  const handleTerminationSignal = (signal) => {
+    appendLog('INFO', `Received ${signal}; shutting down gracefully.`);
+    if (isQuitting) return;
+    isQuitting = true;
+    saveDesktopConfig(configDir, desktopConfig);
+    void cleanupResourcesAsync(ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS).finally(() => {
+      app.quit();
+    });
+  };
+
+  process.on('SIGINT', () => handleTerminationSignal('SIGINT'));
+  process.on('SIGTERM', () => handleTerminationSignal('SIGTERM'));
 }

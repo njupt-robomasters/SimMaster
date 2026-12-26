@@ -396,14 +396,14 @@ describe('RoomFormationSection — Role Permissions & 2x2 Tactical Grid UI', () 
     expect(htmlSpectator).toContain('data-formation-team="red" data-formation-editable="false"');
     expect(htmlSpectator).toContain('data-formation-team="blue" data-formation-editable="false"');
 
-    // Verify HudRoomPanel cleanly mounts RoomFormationSection in the settings tab with live WebLocalSession state
+    // Verify HudRoomPanel cleanly mounts RoomFormationSection in the dedicated formation tab with live WebLocalSession state
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
     session.setFormationSlot('red', 'frontLeft', 4);
     const panelHtml = renderToStaticMarkup(
       React.createElement(HudRoomPanel, {
         inline: true,
         defaultExpanded: true,
-        defaultTab: 'settings',
+        defaultTab: 'formation',
         session,
       }),
     );

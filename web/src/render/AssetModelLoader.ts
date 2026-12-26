@@ -249,6 +249,26 @@ export class AssetModelLoader {
     return originUrl;
   }
 
+  private inferContentType(
+    relPath: string,
+    headerType?: string | null,
+    fallback?: string,
+  ): string {
+    if (headerType) {
+      const cleaned = headerType.split(';')[0]?.trim();
+      if (cleaned) return cleaned;
+    }
+    const lower = relPath.toLowerCase();
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.hdr')) return 'image/vnd.radiance';
+    if (lower.endsWith('.glb')) return 'model/gltf-binary';
+    if (lower.endsWith('.json')) return 'application/json';
+    if (lower.endsWith('.xml')) return 'application/xml';
+    return fallback ?? 'application/octet-stream';
+  }
+
   private async tryStoreRepairedBytes(
     normalizedPath: string,
     bytes: ArrayBuffer,
@@ -256,6 +276,28 @@ export class AssetModelLoader {
   ): Promise<void> {
     try {
       await this.corruptAssetRecovery?.storeRepairedAsset?.(normalizedPath, bytes, contentType);
+    } catch {
+      // Self-heal cache writeback is best-effort and must never fail the caller.
+    }
+  }
+
+  private async tryFetchAndStoreRepaired(
+    normalizedPath: string,
+    originUrl: string,
+    fallbackContentType?: string,
+  ): Promise<void> {
+    if (this.disposed || !this.corruptAssetRecovery?.storeRepairedAsset) return;
+    try {
+      const resp = await fetch(originUrl, { cache: 'no-store' });
+      if (!resp.ok) return;
+      const bytes = await resp.arrayBuffer();
+      if (bytes.byteLength <= 0) return;
+      const contentType = this.inferContentType(
+        normalizedPath,
+        resp.headers.get('content-type'),
+        fallbackContentType,
+      );
+      await this.tryStoreRepairedBytes(normalizedPath, bytes, contentType);
     } catch {
       // Self-heal cache writeback is best-effort and must never fail the caller.
     }
@@ -389,10 +431,17 @@ export class AssetModelLoader {
     const cached = this.jsonCache.get(key);
     if (cached) return cached as Promise<T>;
 
+    const isManifestJson = key === 'manifest.json' || key.endsWith('/manifest.json');
+
     const promise = (async () => {
       const url = await this.resolveUrl(key);
       const readAndParse = async (targetUrl: string, noStore: boolean): Promise<{ text: string; data: T }> => {
-        const resp = await fetch(targetUrl, noStore ? { cache: 'no-store' } : undefined);
+        const cacheMode: RequestCache | undefined = noStore
+          ? 'no-store'
+          : isManifestJson && !isBlobUrl(targetUrl)
+            ? 'no-cache'
+            : undefined;
+        const resp = await fetch(targetUrl, cacheMode ? { cache: cacheMode } : undefined);
         if (!resp.ok) {
           throw new Error(`Failed to fetch JSON asset '${key}' (${resp.status})`);
         }
@@ -439,10 +488,15 @@ export class AssetModelLoader {
       await ensureMeshoptReady();
       const glbDir = dirnamePosix(key);
 
+      const trackedBlobExternals: string[] = [];
+
       const loadAndParseGlb = async (
         targetUrl: string,
         forceOriginExternal: boolean,
-      ): Promise<{ gltf: GLTF; buffer: ArrayBuffer; blobExternalKeys: string[] }> => {
+      ): Promise<{ gltf: GLTF; buffer: ArrayBuffer }> => {
+        if (!forceOriginExternal) {
+          trackedBlobExternals.length = 0;
+        }
         const resp = await fetch(targetUrl, forceOriginExternal ? { cache: 'no-store' } : undefined);
         if (!resp.ok) {
           throw new Error(`Failed to fetch GLB '${key}' (${resp.status} ${resp.statusText})`);
@@ -454,7 +508,6 @@ export class AssetModelLoader {
 
         const externalUris = extractGlbExternalImageUris(buffer);
         const urlMap = new Map<string, string>();
-        const blobExternalKeys: string[] = [];
 
         if (externalUris.length > 0) {
           await Promise.all(
@@ -473,7 +526,7 @@ export class AssetModelLoader {
                 } else {
                   const target = await this.resolveTextureTarget(joined);
                   if (isBlobUrl(target.url)) {
-                    blobExternalKeys.push(target.effectiveKey);
+                    trackedBlobExternals.push(target.effectiveKey);
                   }
                   urlMap.set(rawUri, target.url);
                   urlMap.set(`./${rawUri}`, target.url);
@@ -505,7 +558,7 @@ export class AssetModelLoader {
         const loader = new GLTFLoader(manager);
         loader.setMeshoptDecoder(MeshoptDecoder);
         const gltf = await loader.parseAsync(buffer, '__simmaster_virtual__/');
-        return { gltf, buffer, blobExternalKeys };
+        return { gltf, buffer };
       };
 
       const finalizeGlb = (gltf: GLTF): GLTF => {
@@ -525,10 +578,22 @@ export class AssetModelLoader {
         const result = await loadAndParseGlb(url, false);
         return finalizeGlb(result.gltf);
       } catch (err) {
-        if (!isBlobUrl(url)) throw err;
-        const originUrl = await this.recoverCorruptAssetUrl(key, 'glb', err);
-        const retried = await loadAndParseGlb(originUrl, true);
-        await this.tryStoreRepairedBytes(key, retried.buffer, 'model/gltf-binary');
+        const hadBlobMain = isBlobUrl(url);
+        const uniqueBlobExternals = Array.from(new Set(trackedBlobExternals));
+        if (!hadBlobMain && uniqueBlobExternals.length === 0) throw err;
+        const retryUrl = hadBlobMain
+          ? await this.recoverCorruptAssetUrl(key, 'glb', err)
+          : url;
+        for (const extKey of uniqueBlobExternals) {
+          await this.recoverCorruptAssetUrl(extKey, 'texture', err);
+        }
+        const retried = await loadAndParseGlb(retryUrl, true);
+        if (hadBlobMain) {
+          await this.tryStoreRepairedBytes(key, retried.buffer, 'model/gltf-binary');
+        }
+        for (const extKey of uniqueBlobExternals) {
+          await this.tryFetchAndStoreRepaired(extKey, this.getDirectOriginUrl(extKey));
+        }
         return finalizeGlb(retried.gltf);
       }
     })();
@@ -581,6 +646,7 @@ export class AssetModelLoader {
           return empty;
         }
         tex = await loadFromUrl(originUrl);
+        await this.tryFetchAndStoreRepaired(target.effectiveKey, originUrl);
       }
 
       if (this.disposed) {
@@ -624,6 +690,7 @@ export class AssetModelLoader {
           const originUrl = await this.recoverCorruptAssetUrl(key, 'hdr', err);
           if (this.disposed) return null;
           hdr = await loadFromUrl(originUrl);
+          await this.tryFetchAndStoreRepaired(key, originUrl, 'image/vnd.radiance');
         }
         if (this.disposed) {
           hdr.dispose();

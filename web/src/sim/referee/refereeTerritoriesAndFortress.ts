@@ -378,7 +378,8 @@ function onOutpostChanged(
   updateHighGroundState(state, callbacks);
   updateFortressesState(state, callbacks);
   if (rebuilt) {
-    emitRefereeEvent(state, 'outpost_rebuilt', `Outpost rebuilt at 500 HP.`, 'info');
+    const ownerZh = post.fullOwner === 'red' ? '红方' : '蓝方';
+    emitRefereeEvent(state, 'outpost_rebuilt', `${ownerZh}前哨站重建成功`, 'info', 0);
   }
 }
 

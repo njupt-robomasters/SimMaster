@@ -79,16 +79,23 @@ const BUFF_ICON_STYLE: Record<
   },
 };
 
-/** Exact native SimMaster `OfficialArenaHudView.axaml.cs` log palette (`BrushLog*`). */
+/** Official RoboMaster Unity `SysBattleMessage` 3-color palette (Neutral / Favorable / Unfavorable). */
 function battleMessageColor(tone: HudNoticeEntry['tone']): string {
-  if (tone === 'success') return '#77F1AE';
-  if (tone === 'warning') return '#FFDA65';
-  if (tone === 'error') return '#FF808A';
-  return '#F5F8FD';
+  if (tone === 'success') return '#00EE8B';
+  if (tone === 'error' || tone === 'warning') return '#FE393A';
+  return '#D5FEF7';
+}
+
+function battleMessageShadow(tone: HudNoticeEntry['tone'], neutralOnly: boolean): string {
+  if (neutralOnly || tone === 'info') return '1px 1px 0 rgba(0, 0, 0, 0.5)';
+  if (tone === 'success') return '1px 1px 0 rgba(0, 46, 28, 0.55)';
+  return '1px 1px 0 rgba(56, 8, 8, 0.55)';
 }
 
 function formatLogClock(raw: string): string {
-  return /^\d{2}:\d{2}$/.test(raw) && raw.startsWith('0') ? raw.slice(1) : raw;
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  return /^\d{2}:\d{2}$/.test(trimmed) && trimmed.startsWith('0') ? trimmed.slice(1) : trimmed;
 }
 
 function OfficialBuffStripSvg({ items }: { items: readonly OfficialBuffDisplayItem[] }) {
@@ -245,9 +252,9 @@ function OfficialCombatStateBadge({
   );
 }
 
-/** Native SimMaster 1:1 Compact Vertical-Tab Log Box (`26px` tab + `2px` gap + dark glass body). */
+/** Official RoboMaster Compact Vertical-Tab Log Box (`26px` tab + `2px` gap + dark glass body, inline `M:SS ` clock). */
 function OfficialBattleLogBox({
-  tabChars, entries, testAttr, bodyHeight = 90, neutralOnly = false,
+  tabChars, entries, testAttr, bodyHeight = 106, neutralOnly = false,
 }: {
   tabChars: readonly string[]; entries: readonly HudNoticeEntry[]; testAttr: string; bodyHeight?: number; neutralOnly?: boolean;
 }) {
@@ -263,7 +270,7 @@ function OfficialBattleLogBox({
         {tabChars.map((ch, idx) => <span key={idx}>{ch}</span>)}
       </div>
       <div
-        className="flex flex-col justify-start gap-[2.5px] overflow-hidden rounded-[3px] px-[10px] py-[6px]"
+        className="flex flex-col justify-start gap-[4px] overflow-hidden rounded-[3px] p-[8px]"
         style={{
           height: `${bodyHeight}px`,
           background: 'rgba(15, 22, 32, 0.55)',
@@ -271,16 +278,22 @@ function OfficialBattleLogBox({
         }}
         {...{ [testAttr]: true }}
       >
-        {entries.slice(-4).map((entry) => (
-          <div
-            key={entry.id}
-            className="grid grid-cols-[62px_1fr] items-center leading-[18.5px]"
-            style={{ color: neutralOnly ? '#F5F8FD' : battleMessageColor(entry.tone) }}
-          >
-            <span className="font-mono text-[12.8px]">{formatLogClock(entry.timestamp24h)}</span>
-            <span className="min-w-0 truncate text-[13px]">{entry.message}</span>
-          </div>
-        ))}
+        {entries.slice(-4).map((entry) => {
+          const clockPrefix = formatLogClock(entry.timestamp24h);
+          const lineText = clockPrefix ? `${clockPrefix} ${entry.message}` : entry.message;
+          return (
+            <div
+              key={entry.id}
+              className="min-w-0 truncate text-[14.5px] leading-[1.3]"
+              style={{
+                color: neutralOnly ? '#D5FEF7' : battleMessageColor(entry.tone),
+                textShadow: battleMessageShadow(entry.tone, neutralOnly),
+              }}
+            >
+              {lineText}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -337,12 +350,14 @@ interface SnapshotLocalChassisEnergy {
 }
 
 export function BottomLeftStatusPanel({
-  robot, snapshot, isSpectator, attachedRobotId = null, notices = [], robotNotices = [],
+  robot, snapshot, isSpectator, notices = [], robotNotices = [],
   outOfCombatSeconds = 0, bufferEnergyJ, superCapCapacityJ, superCapEnabled, powerLimitEnabled,
-  moduleLinks, onOpenLoginPanel, hudScale = 1,
+  moduleLinks, hudScale = 1,
 }: BottomLeftStatusPanelProps) {
   const spectatorMode = isSpectator ?? !robot;
-  const isBlue = robot ? robot.team === 'blue' : false;
+  if (spectatorMode || !robot) return null;
+
+  const isBlue = robot.team === 'blue';
   const factionHex = isBlue ? '#199EEE' : '#F03C32';
   const factionGlow = isBlue ? 'rgba(25,158,238,0.48)' : 'rgba(240,60,50,0.50)';
 
@@ -447,12 +462,11 @@ export function BottomLeftStatusPanel({
         data-bottom-left-status-panel
       >
         <div className="flex flex-col gap-[6px]">
-          <OfficialBattleLogBox tabChars={['系', '统']} entries={notices} testAttr="data-sys-ticker" bodyHeight={90} />
+          <OfficialBattleLogBox tabChars={['系', '统']} entries={notices} testAttr="data-sys-ticker" bodyHeight={106} />
           <OfficialBattleLogBox tabChars={['机', '器', '人']} entries={robotNotices} testAttr="data-bot-ticker" bodyHeight={78} neutralOnly />
         </div>
 
-        {!spectatorMode && robot ? (
-          <div className="flex w-[660px] flex-col gap-[10px]" data-my-robot-panel>
+        <div className="flex w-[660px] flex-col gap-[10px]" data-my-robot-panel>
             <div className="relative min-h-[166px] w-[660px]">
               {buffItems.length > 0 && <div className="absolute left-[114px] top-[4px] z-[2]"><OfficialBuffStripSvg items={buffItems} /></div>}
               <div className="absolute left-0 top-[14px] z-[1]"><OfficialRobotBarConnectorSvg /></div>
@@ -542,7 +556,6 @@ export function BottomLeftStatusPanel({
             </div>
             <OfficialModuleStatusStripView items={moduleItems} />
           </div>
-        ) : null}
       </div>
     </>
   );

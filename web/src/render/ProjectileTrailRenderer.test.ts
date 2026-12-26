@@ -5,6 +5,7 @@ import { ArenaSceneManager } from './ArenaSceneManager';
 import type { AssetModelLoader } from './AssetModelLoader';
 import { mujocoDirToThree, mujocoPosToThree } from './CoordinateTransform';
 import {
+  CAMERA_NEAR_MARGIN_M,
   FLYING_EMISSIVE_PEAK_17MM,
   MAX_ACTIVE_INSTANCES,
   MAX_RESTING_INSTANCES,
@@ -21,6 +22,8 @@ import {
   computeStreakLengthM,
 } from './ProjectileTrailRenderer';
 import { DEFAULT_BLOOM_THRESHOLD, computePeakBloomExcess } from './ThreeJsRenderBackend';
+
+const LIVE_BLOOM_THRESHOLD_REF = 2.55;
 
 function makeProjectile(overrides: Partial<RenderProjectileState> = {}): RenderProjectileState {
   return {
@@ -53,7 +56,7 @@ function readInstanceColor(mesh: THREE.InstancedMesh, index: number): THREE.Colo
 }
 
 describe('ProjectileTrailRenderer', () => {
-  it('has ZERO muzzle-flash mesh, respects <= 768 WebGPU buffer cap, and guards visible = count > 0', () => {
+  it('has ZERO muzzle-flash mesh, keeps InstancedMesh.count permanently fixed at capacity (WebGPU UBO-freeze guard), and zero-scales inactive slots', () => {
     const scene = new THREE.Scene();
     const renderer = new ProjectileTrailRenderer(scene);
 
@@ -62,36 +65,99 @@ describe('ProjectileTrailRenderer', () => {
     expect(renderer.group.getObjectByName('ProjectileMuzzleFlashes')).toBeUndefined();
     expect('muzzleFlashMesh' in renderer).toBe(false);
 
-    // Every InstancedMesh starts hidden (visible = false, count = 0) and stays <= 768 (49,152B << 64 KiB WebGPU limit).
+    // Every InstancedMesh keeps mesh.count permanently fixed at maxCount (<= 768, 49,152B << 64 KiB WebGPU UBO limit)
+    // and starts hidden (visible = false, activeCount = 0) with all slots zero-scaled off-frustum.
+    expect(MAX_ACTIVE_INSTANCES).toBe(512);
+    expect(MAX_RESTING_INSTANCES).toBe(768);
+    expect(renderer.flyingBallMesh.count).toBe(MAX_ACTIVE_INSTANCES);
+    expect(renderer.streakMesh.count).toBe(MAX_ACTIVE_INSTANCES);
+    expect(renderer.restingBallMesh.count).toBe(MAX_RESTING_INSTANCES);
+    expect(renderer.activeFlyingCount).toBe(0);
+    expect(renderer.activeStreakCount).toBe(0);
+    expect(renderer.activeRestingCount).toBe(0);
+
     for (const child of renderer.group.children) {
       expect(child).toBeInstanceOf(THREE.InstancedMesh);
       const inst = child as THREE.InstancedMesh;
-      expect(inst.count).toBe(0);
       expect(inst.visible).toBe(false);
+      expect(inst.count).toBe(inst.instanceMatrix.count);
       expect(inst.instanceMatrix.count).toBeLessThanOrEqual(768);
       expect(inst.instanceMatrix.count * 64).toBeLessThan(65_536);
+      const slot0 = decomposeInstance(inst, 0);
+      const slotLast = decomposeInstance(inst, inst.count - 1);
+      expect(slot0.scale.lengthSq()).toBe(0);
+      expect(slot0.pos.y).toBe(-1e6);
+      expect(slotLast.scale.lengthSq()).toBe(0);
+      expect(slotLast.pos.y).toBe(-1e6);
     }
-    expect(MAX_ACTIVE_INSTANCES).toBe(512);
-    expect(MAX_RESTING_INSTANCES).toBe(768);
 
-    // Firing directly in front of an FPV camera activates only ball + streak, never any flash mesh,
-    // and clearing/resetting immediately restores visible = false.
+    // Firing 1 shot -> rapid-fire 8 shots -> shrinking to 2 shots -> reset():
+    // mesh.count MUST stay permanently invariant at capacity while inactive slots stay zero-scaled!
     const camPos = new THREE.Vector3(0, 0.5, 0);
     const fpvShot = makeProjectile({ id: 42, position: { x: 0.45, y: 0.0, z: 0.44 }, velocity: { x: 24, y: 0, z: 0 } });
     renderer.update([fpvShot], camPos, 1000);
+    expect(renderer.activeFlyingCount).toBe(1);
+    expect(renderer.activeStreakCount).toBe(1);
+    expect(renderer.activeRestingCount).toBe(0);
+    expect(renderer.flyingBallMesh.count).toBe(MAX_ACTIVE_INSTANCES);
+    expect(renderer.streakMesh.count).toBe(MAX_ACTIVE_INSTANCES);
+    expect(renderer.restingBallMesh.count).toBe(MAX_RESTING_INSTANCES);
     expect(renderer.flyingBallMesh.visible).toBe(true);
     expect(renderer.streakMesh.visible).toBe(true);
     expect(renderer.restingBallMesh.visible).toBe(false);
+    expect(decomposeInstance(renderer.flyingBallMesh, 1).scale.lengthSq()).toBe(0);
+
+    const rapidBurst = Array.from({ length: 8 }, (_, idx) =>
+      makeProjectile({
+        id: 100 + idx,
+        position: { x: 1.0 + idx * 0.6, y: 0.0, z: 0.5 },
+        velocity: { x: 24, y: 0, z: 0 },
+      }),
+    );
+    renderer.update(rapidBurst, camPos, 1016);
+    expect(renderer.activeFlyingCount).toBe(8);
+    expect(renderer.activeStreakCount).toBe(8);
+    expect(renderer.flyingBallMesh.count).toBe(MAX_ACTIVE_INSTANCES);
+    expect(renderer.streakMesh.count).toBe(MAX_ACTIVE_INSTANCES);
+    for (let i = 0; i < 8; i++) {
+      const slot = decomposeInstance(renderer.flyingBallMesh, i);
+      expect(slot.scale.x).toBeGreaterThan(0);
+      expect(slot.pos.x).toBeCloseTo(1.0 + i * 0.6, 4);
+    }
+    expect(decomposeInstance(renderer.flyingBallMesh, 8).scale.lengthSq()).toBe(0);
+
+    // Shrink burst from 8 down to 2 -> tail slots [2 .. 7] MUST be cleared back to zero-scale off-frustum!
+    renderer.update(rapidBurst.slice(0, 2), camPos, 1032);
+    expect(renderer.activeFlyingCount).toBe(2);
+    expect(renderer.activeStreakCount).toBe(2);
+    expect(renderer.flyingBallMesh.count).toBe(MAX_ACTIVE_INSTANCES);
+    expect(renderer.streakMesh.count).toBe(MAX_ACTIVE_INSTANCES);
+    for (let i = 2; i < 8; i++) {
+      const clearedBall = decomposeInstance(renderer.flyingBallMesh, i);
+      const clearedStreak = decomposeInstance(renderer.streakMesh, i);
+      expect(clearedBall.scale.lengthSq()).toBe(0);
+      expect(clearedBall.pos.y).toBe(-1e6);
+      expect(clearedStreak.scale.lengthSq()).toBe(0);
+      expect(clearedStreak.pos.y).toBe(-1e6);
+    }
 
     renderer.reset();
+    expect(renderer.activeFlyingCount).toBe(0);
+    expect(renderer.activeStreakCount).toBe(0);
+    expect(renderer.activeRestingCount).toBe(0);
+    expect(renderer.flyingBallMesh.count).toBe(MAX_ACTIVE_INSTANCES);
+    expect(renderer.streakMesh.count).toBe(MAX_ACTIVE_INSTANCES);
+    expect(renderer.restingBallMesh.count).toBe(MAX_RESTING_INSTANCES);
     expect(renderer.flyingBallMesh.visible).toBe(false);
     expect(renderer.streakMesh.visible).toBe(false);
     expect(renderer.restingBallMesh.visible).toBe(false);
+    expect(decomposeInstance(renderer.flyingBallMesh, 0).scale.lengthSq()).toBe(0);
+    expect(decomposeInstance(renderer.streakMesh, 0).scale.lengthSq()).toBe(0);
 
     renderer.dispose();
   });
 
-  it('renders authentic SimRender mint-cyan phosphor glow (G > B > R, restrained HDR ~3.1) without white blowout', () => {
+  it('renders authentic SimRender mint-cyan phosphor glow (G > B > R) calibrated above LIVE bloom threshold (2.55) without white blowout', () => {
     const scene = new THREE.Scene();
     const renderer = new ProjectileTrailRenderer(scene);
     const camNear = new THREE.Vector3(0, 0.5, 0);
@@ -105,8 +171,10 @@ describe('ProjectileTrailRenderer', () => {
     });
     renderer.update([p17, p42], camNear, 1000);
 
-    expect(renderer.flyingBallMesh.count).toBe(2);
-    expect(renderer.restingBallMesh.count).toBe(0);
+    expect(renderer.activeFlyingCount).toBe(2);
+    expect(renderer.activeRestingCount).toBe(0);
+    expect(renderer.flyingBallMesh.count).toBe(MAX_ACTIVE_INSTANCES);
+    expect(renderer.restingBallMesh.count).toBe(MAX_RESTING_INSTANCES);
 
     const inst17 = decomposeInstance(renderer.flyingBallMesh, 0);
     const inst42 = decomposeInstance(renderer.flyingBallMesh, 1);
@@ -121,13 +189,16 @@ describe('ProjectileTrailRenderer', () => {
     expect(col17.r / col17.g).toBeCloseTo(PHOSPHOR_CHROMA_RGB[0], 3);
     expect(col17.b / col17.g).toBeCloseTo(PHOSPHOR_CHROMA_RGB[2], 3);
 
-    // Restrained HDR peak (2.5 - 3.6): crisp bloom excess above 1.85 without harsh ACES white clip
+    // Calibrated HDR peak (~3.8-4.2): crisp visible phosphor bloom excess above LIVE_BLOOM_THRESHOLD (2.55)
+    // without blowing out ACES Filmic to white.
     const peak17 = Math.max(col17.r, col17.g, col17.b);
-    expect(peak17).toBeGreaterThanOrEqual(2.5);
-    expect(peak17).toBeLessThanOrEqual(3.6);
-    const excess = computePeakBloomExcess(col17.r, col17.g, col17.b, DEFAULT_BLOOM_THRESHOLD);
-    expect(excess[1]).toBeGreaterThan(0.8);
-    expect(excess[1]).toBeLessThan(2.0);
+    expect(peak17).toBeGreaterThanOrEqual(3.8);
+    expect(peak17).toBeLessThanOrEqual(4.25);
+    const liveExcess = computePeakBloomExcess(col17.r, col17.g, col17.b, LIVE_BLOOM_THRESHOLD_REF);
+    expect(liveExcess[1]).toBeGreaterThan(1.2);
+    expect(liveExcess[1]).toBeLessThan(2.0);
+    const defaultExcess = computePeakBloomExcess(col17.r, col17.g, col17.b, DEFAULT_BLOOM_THRESHOLD);
+    expect(defaultExcess[1]).toBeGreaterThan(1.8);
 
     // Phosphor decay matches native two-exponential curve
     expect(computePhosphorCharge(0)).toBeCloseTo(1.0, 5);
@@ -175,7 +246,8 @@ describe('ProjectileTrailRenderer', () => {
     const p1 = makeProjectile({ id: 21, position: { x: 2.0, y: 1.0, z: 0.6 }, velocity: velMj });
     renderer.update([p1], camPos, 1000);
 
-    expect(renderer.streakMesh.count).toBe(1);
+    expect(renderer.activeStreakCount).toBe(1);
+    expect(renderer.streakMesh.count).toBe(MAX_ACTIVE_INSTANCES);
     const streak1 = decomposeInstance(renderer.streakMesh, 0);
     const ball1 = decomposeInstance(renderer.flyingBallMesh, 0);
     const streakAxis = new THREE.Vector3(0, 1, 0).applyQuaternion(streak1.quat).normalize();
@@ -242,12 +314,19 @@ describe('ProjectileTrailRenderer', () => {
     expect(texData[midIdx + 3]).toBeGreaterThanOrEqual(220);
     expect(texData[texData.length - 1]).toBe(255);
 
-    // FPV near-camera guard: a shot fired right along the camera axis stays >= 0.10m ahead of lens,
+    // FPV near-camera guard: CAMERA_NEAR_MARGIN_M = 0.055 keeps shots ahead of lens without
+    // zeroing close-range tunnel_sentry frame-0 streaks (muzzle 0.070m ahead of FPV camera),
     // while a perpendicular shot passing 5m away is NOT falsely clipped.
+    expect(CAMERA_NEAR_MARGIN_M).toBeCloseTo(0.055, 6);
     const fpvCam = new THREE.Vector3(0, 0.5, 0);
     const nearShot = makeProjectile({
       id: 77,
       position: { x: 0.22, y: 0.0, z: 0.45 }, // 0.22m ahead of lens along +X
+      velocity: { x: 24.0, y: 0.0, z: 0.0 },
+    });
+    const sentryMuzzleShot = makeProjectile({
+      id: 79,
+      position: { x: 0.07, y: 0.0, z: 0.48 }, // tunnel_sentry muzzle 0.070m ahead of FPV lens at high FPS
       velocity: { x: 24.0, y: 0.0, z: 0.0 },
     });
     const distantCrossShot = makeProjectile({
@@ -255,11 +334,15 @@ describe('ProjectileTrailRenderer', () => {
       position: { x: 0.05, y: 5.0, z: 0.5 }, // 5m laterally away, small X projection
       velocity: { x: 24.0, y: 0.0, z: 0.0 },
     });
-    renderer.update([nearShot, distantCrossShot], fpvCam, 1100);
-    expect(renderer.streakMesh.count).toBe(2);
+    renderer.update([nearShot, sentryMuzzleShot, distantCrossShot], fpvCam, 1100);
+    expect(renderer.activeStreakCount).toBe(3);
+    expect(renderer.streakMesh.count).toBe(MAX_ACTIVE_INSTANCES);
     const nearStreak = decomposeInstance(renderer.streakMesh, 0);
-    const farStreak = decomposeInstance(renderer.streakMesh, 1);
-    expect(nearStreak.scale.y).toBeLessThanOrEqual(0.125); // tail clamped >= 0.10m in front of camera
+    const sentryStreak = decomposeInstance(renderer.streakMesh, 1);
+    const farStreak = decomposeInstance(renderer.streakMesh, 2);
+    expect(nearStreak.scale.y).toBeCloseTo(0.22 - CAMERA_NEAR_MARGIN_M, 3); // tail clamped >= 0.055m ahead of lens
+    expect(sentryStreak.scale.y).toBeCloseTo(0.07 - CAMERA_NEAR_MARGIN_M, 3); // frame-0 streak > 0 (0.015m)
+    expect(sentryStreak.scale.y).toBeGreaterThan(0.01);
     expect(farStreak.scale.y).toBeCloseTo(24.0 / 60, 3); // distant cross-shot keeps full 0.40m capsule
 
     renderer.dispose();
@@ -283,10 +366,12 @@ describe('ProjectileTrailRenderer', () => {
     );
     expect(restExcess).toEqual([0, 0, 0]);
 
-    // Launch fast projectile -> full flying glow (~3.1)
+    // Launch fast projectile -> full flying glow (~4.0)
     renderer.update([makeProjectile({ id: 50, velocity: { x: 24, y: 0, z: 0 } })], camPos, 1000);
-    expect(renderer.flyingBallMesh.count).toBe(1);
-    expect(renderer.restingBallMesh.count).toBe(0);
+    expect(renderer.activeFlyingCount).toBe(1);
+    expect(renderer.activeRestingCount).toBe(0);
+    expect(renderer.flyingBallMesh.count).toBe(MAX_ACTIVE_INSTANCES);
+    expect(renderer.restingBallMesh.count).toBe(MAX_RESTING_INSTANCES);
     const glowFly = readInstanceColor(renderer.flyingBallMesh, 0).g;
     expect(glowFly).toBeCloseTo(FLYING_EMISSIVE_PEAK_17MM, 1);
 
@@ -296,11 +381,11 @@ describe('ProjectileTrailRenderer', () => {
       camPos,
       1020,
     );
-    expect(renderer.flyingBallMesh.count).toBe(1);
+    expect(renderer.activeFlyingCount).toBe(1);
     const glowSettling = readInstanceColor(renderer.flyingBallMesh, 0).g;
     expect(glowSettling).toBeLessThan(glowFly);
     expect(glowSettling).toBeGreaterThan(RESTING_EMISSIVE_PEAK);
-    expect(renderer.streakMesh.count).toBe(0);
+    expect(renderer.activeStreakCount).toBe(0);
 
     // After ~700 ms of resting, fully settled into sub-bloom restingBallMesh
     for (let step = 1; step <= 35; step++) {
@@ -310,11 +395,14 @@ describe('ProjectileTrailRenderer', () => {
         1020 + step * 20,
       );
     }
-    expect(renderer.flyingBallMesh.count).toBe(0);
+    expect(renderer.activeFlyingCount).toBe(0);
+    expect(renderer.flyingBallMesh.count).toBe(MAX_ACTIVE_INSTANCES);
     expect(renderer.flyingBallMesh.visible).toBe(false);
-    expect(renderer.restingBallMesh.count).toBe(1);
+    expect(renderer.activeRestingCount).toBe(1);
+    expect(renderer.restingBallMesh.count).toBe(MAX_RESTING_INSTANCES);
     expect(renderer.restingBallMesh.visible).toBe(true);
-    expect(renderer.streakMesh.count).toBe(0);
+    expect(renderer.activeStreakCount).toBe(0);
+    expect(renderer.streakMesh.count).toBe(MAX_ACTIVE_INSTANCES);
     expect(renderer.streakMesh.visible).toBe(false);
 
     renderer.dispose();
@@ -405,8 +493,10 @@ describe('ProjectileTrailRenderer', () => {
     );
 
     const pr = mgr.getProjectileRenderer();
-    expect(pr.flyingBallMesh.count).toBe(1);
-    expect(pr.streakMesh.count).toBe(1);
+    expect(pr.activeFlyingCount).toBe(1);
+    expect(pr.activeStreakCount).toBe(1);
+    expect(pr.flyingBallMesh.count).toBe(MAX_ACTIVE_INSTANCES);
+    expect(pr.streakMesh.count).toBe(MAX_ACTIVE_INSTANCES);
     expect(pr.group.children.length).toBe(3);
 
     mgr.dispose();

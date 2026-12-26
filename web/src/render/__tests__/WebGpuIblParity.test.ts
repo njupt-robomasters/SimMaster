@@ -1,0 +1,626 @@
+import * as THREE from 'three';
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_RENDER_QUALITY, RobotLedState, type RenderRobotState } from '@/contracts';
+import {
+  ArenaEnvironmentAndLighting,
+  DEFAULT_SCENE_ENV_INTENSITY,
+  bindMaterialEnvMap,
+  type PmremGeneratorLike,
+} from '../ArenaEnvironmentAndLighting';
+import { ArenaSceneManager } from '../ArenaSceneManager';
+import type { AssetModelLoader } from '../AssetModelLoader';
+import { RobotVisualRigManager } from '../RobotVisualRig';
+import { ThreeJsRenderBackend } from '../ThreeJsRenderBackend';
+
+const callTimeline: string[] = [];
+
+vi.mock('three', async () => {
+  const actual = await vi.importActual<typeof import('three')>('three');
+
+  class MockWebGLRenderer {
+    domElement: HTMLCanvasElement;
+    toneMapping: THREE.ToneMapping = actual.ACESFilmicToneMapping;
+    toneMappingExposure = 1;
+    outputColorSpace = actual.SRGBColorSpace;
+    shadowMap = {
+      enabled: true,
+      type: actual.PCFSoftShadowMap,
+      autoUpdate: true,
+      needsUpdate: false,
+    };
+    capabilities = { isWebGL2: true, getMaxAnisotropy: () => 16 };
+    info = { render: { calls: 0, triangles: 0 } };
+    private pixelRatio = 1;
+    private width = 1280;
+    private height = 720;
+
+    setPixelRatio = vi.fn((r: number) => {
+      this.pixelRatio = r;
+      callTimeline.push('webgl.setPixelRatio');
+    });
+    getPixelRatio = vi.fn(() => this.pixelRatio);
+    setSize = vi.fn((w: number, h: number) => {
+      this.width = w;
+      this.height = h;
+      callTimeline.push('webgl.setSize');
+    });
+    getSize = vi.fn((target: THREE.Vector2) => target.set(this.width, this.height));
+    getDrawingBufferSize = vi.fn((target: THREE.Vector2) =>
+      target.set(Math.floor(this.width * this.pixelRatio), Math.floor(this.height * this.pixelRatio)),
+    );
+    getRenderTarget = vi.fn(() => null);
+    setRenderTarget = vi.fn();
+    clear = vi.fn();
+    render = vi.fn();
+    dispose = vi.fn();
+    forceContextLoss = vi.fn();
+    getContext = vi.fn(() => ({
+      getExtension: () => null,
+      getParameter: () => 'Mock WebGL2 GPU',
+      RENDERER: 0x1f01,
+    }));
+
+    constructor(params?: { canvas?: HTMLCanvasElement }) {
+      this.domElement = params?.canvas ?? ({} as HTMLCanvasElement);
+    }
+  }
+
+  class MockPMREMGenerator {
+    fromScene = vi.fn(() => {
+      callTimeline.push('webgl.pmrem.fromScene');
+      const tex = new actual.Texture();
+      tex.mapping = actual.CubeUVReflectionMapping;
+      return { texture: tex, dispose: vi.fn() };
+    });
+    fromEquirectangular = vi.fn(() => {
+      callTimeline.push('webgl.pmrem.fromEquirectangular');
+      const tex = new actual.Texture();
+      tex.mapping = actual.CubeUVReflectionMapping;
+      return { texture: tex, dispose: vi.fn() };
+    });
+    dispose = vi.fn();
+  }
+
+  return {
+    ...actual,
+    WebGLRenderer: MockWebGLRenderer,
+    PMREMGenerator: MockPMREMGenerator,
+  };
+});
+
+vi.mock('three/webgpu', async () => {
+  const actualThree = await vi.importActual<typeof import('three')>('three');
+
+  class MockWebGPURenderer {
+    domElement: HTMLCanvasElement;
+    outputColorSpace = actualThree.SRGBColorSpace;
+    toneMapping = actualThree.ACESFilmicToneMapping;
+    toneMappingExposure = 1;
+    shadowMap = { enabled: true, type: actualThree.PCFSoftShadowMap };
+    onDeviceLost: ((info: unknown) => void) | null = vi.fn();
+    dispose = vi.fn();
+    setPixelRatio = vi.fn(() => {
+      callTimeline.push('webgpu.setPixelRatio');
+    });
+    setSize = vi.fn(() => {
+      callTimeline.push('webgpu.setSize');
+    });
+    render = vi.fn();
+    backend = {
+      isWebGPUBackend: true,
+      context: { unconfigure: vi.fn() },
+      device: {
+        adapterInfo: { description: 'Mock WebGPU Adapter' },
+        destroy: vi.fn(),
+      },
+    };
+
+    constructor(params?: { canvas?: HTMLCanvasElement }) {
+      this.domElement = params?.canvas ?? ({} as HTMLCanvasElement);
+    }
+
+    async init(): Promise<void> {
+      callTimeline.push('webgpu.init');
+    }
+  }
+
+  class MockWebGpuPMREMGenerator {
+    fromScene = vi.fn(() => {
+      callTimeline.push('webgpu.pmrem.fromScene');
+      const tex = new actualThree.Texture();
+      tex.mapping = actualThree.CubeUVReflectionMapping;
+      (tex as THREE.Texture & { isPMREMTexture?: boolean }).isPMREMTexture = true;
+      return { texture: tex, dispose: vi.fn() };
+    });
+    fromEquirectangular = vi.fn(() => {
+      callTimeline.push('webgpu.pmrem.fromEquirectangular');
+      const tex = new actualThree.Texture();
+      tex.mapping = actualThree.CubeUVReflectionMapping;
+      (tex as THREE.Texture & { isPMREMTexture?: boolean }).isPMREMTexture = true;
+      return { texture: tex, dispose: vi.fn() };
+    });
+    dispose = vi.fn();
+  }
+
+  return {
+    WebGPURenderer: MockWebGPURenderer,
+    PMREMGenerator: MockWebGpuPMREMGenerator,
+  };
+});
+
+function createMockCanvas(): HTMLCanvasElement {
+  return {
+    width: 1280,
+    height: 720,
+    style: { filter: '' },
+    getBoundingClientRect: () => ({ width: 1280, height: 720 }),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    getContext: () => null,
+  } as unknown as HTMLCanvasElement;
+}
+
+function makeFakePmremTex(): THREE.Texture {
+  const tex = new THREE.Texture();
+  tex.mapping = THREE.CubeUVReflectionMapping;
+  (tex as THREE.Texture & { isPMREMTexture?: boolean }).isPMREMTexture = true;
+  return tex;
+}
+
+describe('WebGPU IBL / PMREM Parity & Deferred RenderTarget Lifecycle', () => {
+  const origNavigatorGpuDescriptor = Object.getOwnPropertyDescriptor(navigator, 'gpu');
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancelRaf = globalThis.cancelAnimationFrame;
+
+  beforeEach(() => {
+    callTimeline.length = 0;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    if (origNavigatorGpuDescriptor) {
+      Object.defineProperty(navigator, 'gpu', origNavigatorGpuDescriptor);
+    } else {
+      delete (navigator as unknown as Record<string, unknown>).gpu;
+    }
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCancelRaf;
+  });
+
+  it('initializes renderer quality and resize strictly BEFORE PMREM initEnvironment on both WebGPU and WebGL2', async () => {
+    Object.defineProperty(navigator, 'gpu', {
+      configurable: true,
+      value: { requestAdapter: vi.fn() },
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    // 1. WebGPU path
+    const webgpuBackend = new ThreeJsRenderBackend({ preferredBackend: 'three-webgpu' });
+    await webgpuBackend.init(createMockCanvas(), DEFAULT_RENDER_QUALITY);
+
+    const gpuSetPixelRatioIdx = callTimeline.indexOf('webgpu.setPixelRatio');
+    const gpuSetSizeIdx = callTimeline.indexOf('webgpu.setSize');
+    const gpuPmremIdx = callTimeline.indexOf('webgpu.pmrem.fromScene');
+    expect(gpuSetPixelRatioIdx).toBeGreaterThanOrEqual(0);
+    expect(gpuSetSizeIdx).toBeGreaterThanOrEqual(0);
+    expect(gpuPmremIdx).toBeGreaterThan(gpuSetPixelRatioIdx);
+    expect(gpuPmremIdx).toBeGreaterThan(gpuSetSizeIdx);
+    webgpuBackend.dispose();
+
+    // 2. WebGL2 path
+    callTimeline.length = 0;
+    const webglBackend = new ThreeJsRenderBackend({ preferredBackend: 'three-webgl2' });
+    await webglBackend.init(createMockCanvas(), DEFAULT_RENDER_QUALITY);
+
+    const glSetPixelRatioIdx = callTimeline.indexOf('webgl.setPixelRatio');
+    const glSetSizeIdx = callTimeline.indexOf('webgl.setSize');
+    const glPmremIdx = callTimeline.indexOf('webgl.pmrem.fromScene');
+    expect(glSetPixelRatioIdx).toBeGreaterThanOrEqual(0);
+    expect(glSetSizeIdx).toBeGreaterThanOrEqual(0);
+    expect(glPmremIdx).toBeGreaterThan(glSetPixelRatioIdx);
+    expect(glPmremIdx).toBeGreaterThan(glSetSizeIdx);
+    webglBackend.dispose();
+  });
+
+  it('bindMaterialEnvMap invalidates WebGPU RenderObject cache keys across same-mapping PMREM swaps without churning WebGL2', () => {
+    const texA = makeFakePmremTex();
+    const texB = makeFakePmremTex();
+    expect(texA.mapping).toBe(texB.mapping);
+    expect(texA.id).not.toBe(texB.id);
+
+    // WebGPU material: cache key changes on texA -> texB even though both have CubeUVReflectionMapping
+    const gpuMat = new THREE.MeshPhysicalMaterial({ clearcoat: 1.0, ior: 1.49 });
+    const v0 = gpuMat.version;
+    expect(bindMaterialEnvMap(gpuMat, texA, true)).toBe(true);
+    const keyA = gpuMat.customProgramCacheKey();
+    const v1 = gpuMat.version;
+    expect(gpuMat.envMap).toBe(texA);
+    expect(keyA).toContain(`|env:${texA.id}`);
+    expect(v1).toBeGreaterThan(v0);
+
+    // Idempotent re-bind with same texture must NOT bump material version
+    expect(bindMaterialEnvMap(gpuMat, texA, true)).toBe(false);
+    expect(gpuMat.version).toBe(v1);
+
+    // Upgrade to HDR PMREM texture B -> distinct cache key + version bump
+    expect(bindMaterialEnvMap(gpuMat, texB, true)).toBe(true);
+    const keyB = gpuMat.customProgramCacheKey();
+    expect(gpuMat.envMap).toBe(texB);
+    expect(keyB).toContain(`|env:${texB.id}`);
+    expect(keyB).not.toBe(keyA);
+    expect(gpuMat.version).toBeGreaterThan(v1);
+
+    // Preserves any pre-existing customProgramCacheKey prefix
+    const customMat = new THREE.MeshStandardMaterial();
+    customMat.customProgramCacheKey = () => 'custom-prefix-v1';
+    bindMaterialEnvMap(customMat, texA, true);
+    expect(customMat.customProgramCacheKey()).toBe(`custom-prefix-v1|env:${texA.id}`);
+    bindMaterialEnvMap(customMat, texB, true);
+    expect(customMat.customProgramCacheKey()).toBe(`custom-prefix-v1|env:${texB.id}`);
+
+    // WebGL2 material: updates envMap & needsUpdate without mutating customProgramCacheKey
+    const glMat = new THREE.MeshStandardMaterial();
+    const origGlKey = glMat.customProgramCacheKey();
+    expect(bindMaterialEnvMap(glMat, texA, false)).toBe(true);
+    expect(glMat.customProgramCacheKey()).toBe(origGlKey);
+    expect(bindMaterialEnvMap(glMat, texB, false)).toBe(true);
+    expect(glMat.customProgramCacheKey()).toBe(origGlKey);
+
+    gpuMat.dispose();
+    customMat.dispose();
+    glMat.dispose();
+    texA.dispose();
+    texB.dispose();
+  });
+
+  it('defers disposal of replaced PMREM RenderTarget by 2 animation frames and flushes cleanly on early dispose()', async () => {
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+    globalThis.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    });
+    globalThis.cancelAnimationFrame = vi.fn((id: number) => {
+      rafQueue.delete(id);
+    });
+    const flushOneRaf = () => {
+      const entries = Array.from(rafQueue.entries());
+      rafQueue.clear();
+      for (const [, cb] of entries) cb(performance.now());
+    };
+
+    const proceduralTex = makeFakePmremTex();
+    const hdrTex = makeFakePmremTex();
+    const proceduralDispose = vi.fn();
+    const hdrDispose = vi.fn();
+
+    let resolveHdr!: (tex: THREE.DataTexture | null) => void;
+    const mockLoader = {
+      loadHdr: vi.fn(
+        () =>
+          new Promise<THREE.DataTexture | null>((resolve) => {
+            resolveHdr = resolve;
+          }),
+      ),
+    } as unknown as AssetModelLoader;
+
+    const pmremGen: PmremGeneratorLike = {
+      fromScene: vi.fn(() => ({ texture: proceduralTex, dispose: proceduralDispose })),
+      fromEquirectangular: vi.fn(() => ({ texture: hdrTex, dispose: hdrDispose })),
+      fromEquirectangularAsync: vi.fn(async () => ({ texture: hdrTex, dispose: hdrDispose })),
+      dispose: vi.fn(),
+    };
+
+    // Case A: normal 2-rAF deferred disposal lifecycle
+    const sceneA = new THREE.Scene();
+    const envA = new ArenaEnvironmentAndLighting(sceneA, mockLoader, true, () => ({
+      venue: [],
+      court: [],
+      prop: [],
+    }));
+    envA.initEnvironment(pmremGen);
+    expect(sceneA.environment).toBe(proceduralTex);
+    expect((sceneA as THREE.Scene & { environmentIntensity: number }).environmentIntensity).toBe(
+      DEFAULT_SCENE_ENV_INTENSITY,
+    );
+
+    const hdrDataTex = new THREE.DataTexture(new Uint16Array(4 * 4 * 4), 4, 4, THREE.RGBAFormat, THREE.HalfFloatType);
+    resolveHdr(hdrDataTex);
+    await vi.waitFor(() => {
+      expect(sceneA.environment).toBe(hdrTex);
+    });
+
+    // MUST NOT dispose previous PMREM RenderTarget synchronously!
+    expect(proceduralDispose).toHaveBeenCalledTimes(0);
+    expect(pmremGen.fromEquirectangularAsync).toHaveBeenCalledTimes(1);
+
+    // After 1 rAF -> STILL alive for in-flight WebGPU command buffers!
+    flushOneRaf();
+    expect(proceduralDispose).toHaveBeenCalledTimes(0);
+
+    // After 2nd rAF -> safely disposed exactly once!
+    flushOneRaf();
+    expect(proceduralDispose).toHaveBeenCalledTimes(1);
+
+    envA.dispose();
+    expect(hdrDispose).toHaveBeenCalledTimes(1);
+    expect(proceduralDispose).toHaveBeenCalledTimes(1);
+
+    // Case B: early dispose() BEFORE 2 rAFs elapse -> cancels rAFs & flushes immediately with 0 leaks
+    const procDisposeB = vi.fn();
+    const hdrDisposeB = vi.fn();
+    let resolveHdrB!: (tex: THREE.DataTexture | null) => void;
+    const loaderB = {
+      loadHdr: vi.fn(
+        () =>
+          new Promise<THREE.DataTexture | null>((resolve) => {
+            resolveHdrB = resolve;
+          }),
+      ),
+    } as unknown as AssetModelLoader;
+    const pmremGenB: PmremGeneratorLike = {
+      fromScene: vi.fn(() => ({ texture: makeFakePmremTex(), dispose: procDisposeB })),
+      fromEquirectangular: vi.fn(() => ({ texture: makeFakePmremTex(), dispose: hdrDisposeB })),
+      dispose: vi.fn(),
+    };
+
+    const sceneB = new THREE.Scene();
+    const envB = new ArenaEnvironmentAndLighting(sceneB, loaderB, true, () => ({
+      venue: [],
+      court: [],
+      prop: [],
+    }));
+    envB.initEnvironment(pmremGenB);
+    resolveHdrB(hdrDataTex);
+    await vi.waitFor(() => {
+      expect(pmremGenB.fromEquirectangular).toHaveBeenCalledTimes(1);
+    });
+    expect(procDisposeB).toHaveBeenCalledTimes(0);
+
+    // Dispose immediately before any rAF fires
+    envB.dispose();
+    expect(procDisposeB).toHaveBeenCalledTimes(1);
+    expect(hdrDisposeB).toHaveBeenCalledTimes(1);
+
+    // Flushing queued frames later must never double-dispose
+    flushOneRaf();
+    flushOneRaf();
+    expect(procDisposeB).toHaveBeenCalledTimes(1);
+
+    hdrDataTex.dispose();
+    proceduralTex.dispose();
+    hdrTex.dispose();
+  });
+
+  it('rebinds Crystal sleeve, metallic props, perimeter net, stickers, venue fast-path, and robots cleanly on WebGPU HDR upgrade', async () => {
+    const proceduralTex = makeFakePmremTex();
+    const hdrTex = makeFakePmremTex();
+    const proceduralDispose = vi.fn();
+    const hdrDispose = vi.fn();
+
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+    globalThis.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    });
+    globalThis.cancelAnimationFrame = vi.fn((id: number) => {
+      rafQueue.delete(id);
+    });
+
+    let resolveHdr!: (tex: THREE.DataTexture | null) => void;
+
+    // Synthetic arena & prop scenes
+    const normalTex = new THREE.Texture();
+    const fieldScene = new THREE.Group();
+    fieldScene.add(
+      new THREE.Mesh(
+        new THREE.BoxGeometry(28, 0.1, 15),
+        new THREE.MeshStandardMaterial({ name: 'Matte PVC court', color: 0x202428, normalMap: normalTex }),
+      ),
+    );
+    const perimScene = new THREE.Group();
+    perimScene.add(
+      new THREE.Mesh(
+        new THREE.BoxGeometry(1, 1, 1),
+        new THREE.MeshStandardMaterial({ name: 'Perimeter rails', color: 0x11151a }),
+      ),
+      new THREE.Mesh(
+        new THREE.PlaneGeometry(2, 1),
+        new THREE.MeshStandardMaterial({ name: 'Perimeter filtered net', transparent: true, opacity: 0.74 }),
+      ),
+    );
+    const venueScene = new THREE.Group();
+    venueScene.add(
+      new THREE.Mesh(
+        new THREE.BoxGeometry(2, 1, 2),
+        new THREE.MeshStandardMaterial({ name: 'Grandstand tiers', color: 0x181818 }),
+      ),
+    );
+    const basePropScene = new THREE.Group();
+    const joint0 = new THREE.Group();
+    joint0.name = 'joint_0';
+    const crystalSrcMat = new THREE.MeshStandardMaterial({
+      name: 'Crystal sleeve',
+      transparent: true,
+      opacity: 0.34,
+      roughness: 0.18,
+    });
+    crystalSrcMat.userData = { lightRole: 10, team: 0, slot: 0, joint: 0 };
+    const metalFrameMat = new THREE.MeshStandardMaterial({
+      name: 'Revised frame',
+      color: new THREE.Color(0.025, 0.028, 0.032),
+      roughness: 0.65,
+      metalness: 0.35,
+    });
+    joint0.add(
+      new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), crystalSrcMat),
+      new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), metalFrameMat),
+    );
+    basePropScene.add(joint0);
+
+    // Synthetic robot GLB
+    const robotGlbScene = new THREE.Group();
+    robotGlbScene.add(
+      new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), new THREE.MeshStandardMaterial({ name: 'base.cnc' })),
+      new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), new THREE.MeshStandardMaterial({ name: 'base.plate' })),
+    );
+
+    const mockLoader = {
+      loadJson: vi.fn(async (relPath: string) => {
+        if (relPath === 'arenas/manifest.json') {
+          return {
+            arenas: [{ id: 'rmuc2027_7v7', assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
+            venues: [{ id: 'default_studio', assetPath: 'venues/default_studio/venue.glb' }],
+          };
+        }
+        if (relPath === 'manifest.json') {
+          return {
+            files: [
+              { path: 'arenas/rmuc2027_7v7/field.glb' },
+              { path: 'arenas/rmuc2027_7v7/perimeter.glb' },
+              { path: 'arenas/rmuc2027_7v7/physics/props.xml' },
+              { path: 'arenas/rmuc2027_7v7/props/base.glb' },
+              { path: 'arenas/rmuc2027_7v7/stickers/base_armor_sticker.png' },
+            ],
+          };
+        }
+        if (relPath.endsWith('robot.json')) {
+          return { profileId: 'test_bot', standingPose: { bodyHeightM: 0.5 } };
+        }
+        return {
+          materials: {
+            'base.cnc': { partId: 'base', materialGroup: 'cnc' },
+            'base.plate': { partId: 'base', materialGroup: 'plate' },
+          },
+          links: {},
+        };
+      }),
+      loadText: vi.fn(async () => '<mujoco model="props"><worldbody/></mujoco>'),
+      loadGlb: vi.fn(async (relPath: string) => {
+        if (relPath.endsWith('field.glb')) return { scene: fieldScene } as unknown as GLTF;
+        if (relPath.endsWith('perimeter.glb')) return { scene: perimScene } as unknown as GLTF;
+        if (relPath.endsWith('venue.glb')) return { scene: venueScene } as unknown as GLTF;
+        if (relPath.endsWith('base.glb')) return { scene: basePropScene } as unknown as GLTF;
+        return { scene: robotGlbScene } as unknown as GLTF;
+      }),
+      loadTexture: vi.fn(async () => new THREE.Texture()),
+      loadHdr: vi.fn(
+        () =>
+          new Promise<THREE.DataTexture | null>((resolve) => {
+            resolveHdr = resolve;
+          }),
+      ),
+      resolveUrl: vi.fn(async (relPath: string) => relPath),
+      dispose: vi.fn(),
+    } as unknown as AssetModelLoader;
+
+    const pmremGen: PmremGeneratorLike = {
+      fromScene: vi.fn(() => ({ texture: proceduralTex, dispose: proceduralDispose })),
+      fromEquirectangular: vi.fn(() => ({ texture: hdrTex, dispose: hdrDispose })),
+      dispose: vi.fn(),
+    };
+
+    const scene = new THREE.Scene();
+    const arenaMgr = new ArenaSceneManager(scene, mockLoader, true, 16);
+    const robotMgr = new RobotVisualRigManager(mockLoader, scene, true, 16);
+    arenaMgr.setEnvironmentListener((env) => robotMgr.setEnvironment(env));
+
+    // 1. Init environment with procedural PMREM, then load arena (without venue first) & spawn robot
+    arenaMgr.initEnvironment(pmremGen);
+    await arenaMgr.loadArena('rmuc2027_7v7', 'none');
+    await robotMgr.ensureRobotModel('test_bot');
+    const robotState: RenderRobotState = {
+      robotId: 1,
+      team: 'red',
+      profileId: 'test_bot',
+      stickerNumber: 3,
+      position: { x: 0, y: 0, z: 0.2 },
+      orientation: { x: 0, y: 0, z: 0, w: 1 },
+      joints: {},
+      gimbalYawRad: 0,
+      gimbalPitchRad: 0,
+      hp: 200,
+      maxHp: 200,
+      hpRatio: 1,
+      respawnProgress: 0,
+      ledState: RobotLedState.Normal,
+      isLocalPlayer: false,
+      isAlive: true,
+    };
+    robotMgr.syncRobots([robotState], 1000, false, 2, false);
+
+    // Collect every PBR material across ArenaRoot, PropsRoot, and RobotsRoot
+    const collectPbrMaterials = (rootName: string): THREE.MeshStandardMaterial[] => {
+      const root = scene.getObjectByName(rootName);
+      const mats: THREE.MeshStandardMaterial[] = [];
+      root?.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
+          mats.push(obj.material);
+        }
+      });
+      return mats;
+    };
+
+    const arenaMatsBefore = collectPbrMaterials('ArenaRoot');
+    const propMatsBefore = collectPbrMaterials('PropsRoot');
+    const robotMatsBefore = collectPbrMaterials('RobotsRoot');
+    expect(arenaMatsBefore.length).toBeGreaterThanOrEqual(3); // PVC court + rails + net
+    expect(propMatsBefore.length).toBeGreaterThanOrEqual(3); // Crystal sleeve + Revised frame + sticker
+    expect(robotMatsBefore.length).toBe(2); // cnc + plate
+
+    for (const mat of [...arenaMatsBefore, ...propMatsBefore, ...robotMatsBefore]) {
+      expect(mat.envMap).toBe(proceduralTex);
+      expect(mat.customProgramCacheKey()).toContain(`|env:${proceduralTex.id}`);
+    }
+
+    const crystalMat = propMatsBefore.find((m) => m.name === 'Crystal sleeve')!;
+    expect(crystalMat).toBeInstanceOf(THREE.MeshPhysicalMaterial);
+    expect((crystalMat as THREE.MeshPhysicalMaterial).clearcoat).toBe(1.0);
+    expect(crystalMat.envMapIntensity).toBeCloseTo(0.68, 2);
+
+    // 2. Async env.hdr resolves -> ALL arena, crystal, metallic prop, sticker, and robot materials upgrade
+    const hdrDataTex = new THREE.DataTexture(new Uint16Array(4 * 4 * 4), 4, 4, THREE.RGBAFormat, THREE.HalfFloatType);
+    resolveHdr(hdrDataTex);
+    await vi.waitFor(() => {
+      expect(arenaMgr.getEnvironmentTexture()).toBe(hdrTex);
+    });
+
+    expect(scene.environment).toBe(hdrTex);
+    expect(proceduralDispose).not.toHaveBeenCalled(); // Deferred, NOT synchronous!
+
+    for (const mat of [...arenaMatsBefore, ...propMatsBefore, ...robotMatsBefore]) {
+      expect(mat.envMap).toBe(hdrTex);
+      expect(mat.customProgramCacheKey()).toContain(`|env:${hdrTex.id}`);
+    }
+
+    // 3. Venue-Only Fast Path ('none' -> 'default_studio'): newly loaded venue grandstands MUST immediately bind hdrTex!
+    await arenaMgr.loadArena('rmuc2027_7v7', 'default_studio');
+    const venueMats = collectPbrMaterials('VenueRoot');
+    expect(venueMats.length).toBe(1);
+    expect(venueMats[0].name).toBe('Grandstand tiers');
+    expect(venueMats[0].envMap).toBe(hdrTex);
+    expect(venueMats[0].envMapIntensity).toBeCloseTo(0.002, 5);
+    expect(venueMats[0].customProgramCacheKey()).toContain(`|env:${hdrTex.id}`);
+
+    // 4. Clearing environment on RobotVisualRigManager unbinds disposed envMap cleanly
+    robotMgr.setEnvironment(null);
+    for (const mat of robotMatsBefore) {
+      expect(mat.envMap).toBeNull();
+      expect(mat.customProgramCacheKey()).toContain('|env:0');
+    }
+
+    robotMgr.dispose();
+    arenaMgr.dispose();
+    expect(proceduralDispose).toHaveBeenCalledTimes(1);
+    expect(hdrDispose).toHaveBeenCalledTimes(1);
+
+    hdrDataTex.dispose();
+    proceduralTex.dispose();
+    hdrTex.dispose();
+    normalTex.dispose();
+  });
+});

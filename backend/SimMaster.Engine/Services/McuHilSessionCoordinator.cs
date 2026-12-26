@@ -28,10 +28,31 @@ internal sealed class McuHilSessionCoordinator(
     Action<ArenaMapId?, string?, int?> updateContext,
     Func<IClientMessenger?> getMessenger) : IAsyncDisposable
 {
+    internal const int DefaultBootTimeoutMs = 15_000;
+    private const int DefaultOpenOcdGdbPort = 3333;
+    private const int DefaultOpenOcdTclPort = 6666;
+
+    private readonly record struct BoardMipsKey(string ProfileId, string BoardId);
+
+    private sealed class BoardMipsKeyComparer : IEqualityComparer<BoardMipsKey>
+    {
+        public static readonly BoardMipsKeyComparer Instance = new();
+        public bool Equals(BoardMipsKey x, BoardMipsKey y) =>
+            string.Equals(x.ProfileId, y.ProfileId, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(x.BoardId, y.BoardId, StringComparison.OrdinalIgnoreCase);
+        public int GetHashCode(BoardMipsKey obj) =>
+            HashCode.Combine(
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.ProfileId),
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.BoardId));
+    }
+
+    private readonly record struct PendingFirmwareImport(string ProfileId, RenodeBoard Board, string SourceElfPath);
+
     private readonly object _stateGate = new();
     private readonly SemaphoreSlim _mcuGate = new(1, 1);
     private readonly Dictionary<string, McuBoardTelemetryDto> _mcuBoards = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, McuBoardOverride> _boardOverrides = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<BoardMipsKey, int> _boardMipsOverrides = new(BoardMipsKeyComparer.Instance);
+    private readonly Dictionary<string, string> _boardFaultOverrides = new(StringComparer.OrdinalIgnoreCase);
 
     private MujocoArenaPhysicsWorld? _hilWorld;
     private McuSimulation? _mcuSimulation;
@@ -41,6 +62,9 @@ internal sealed class McuHilSessionCoordinator(
     private double _hilWheelFriction = AppSettings.DefaultWheelFriction;
     private double _hilSupplyVoltage = AppSettings.DefaultSupplyVoltage;
     private string _debugBoard = string.Empty;
+    private int _openOcdGdbPort = DefaultOpenOcdGdbPort;
+    private int _openOcdTclPort = DefaultOpenOcdTclPort;
+    private string? _openOcdLastError;
     private string? _hilLastError;
     private HilPropSyncState _lastPropSync = new();
     private RemoteRobotObstacle[] _lastRemoteObstacles = [];
@@ -49,22 +73,84 @@ internal sealed class McuHilSessionCoordinator(
     private volatile bool _disposed;
     private int _disposeStarted;
 
+    internal int BootTimeoutMs { get; set; } = DefaultBootTimeoutMs;
+    internal int OpenOcdStartupVerifyMs { get; set; } = 150;
+
     public MujocoArenaPhysicsWorld? ActiveHilWorld { get { lock (_stateGate) return _hilWorld; } }
     public McuSimulation? ActiveMcuSimulation { get { lock (_stateGate) return _mcuSimulation; } }
-    public bool IsRunning { get { lock (_stateGate) return _mcuSimulation is { IsCompleted: false }; } }
+    public bool IsRunning { get { lock (_stateGate) return _mcuSimulation is { IsCompleted: false, Failure: null }; } }
     public double LocalRobotTimeScale { get { lock (_stateGate) return _mcuSimulation is { } sim ? Math.Max(0.0, sim.Rate) : 0.0; } }
     public Vt13State LastVt13 { get { lock (_stateGate) return _lastVt13; } }
+
+    public IReadOnlyList<CdcChannel> ActiveCdcChannels
+    {
+        get
+        {
+            lock (_stateGate)
+                return _mcuSimulation is { IsCompleted: false, Failure: null } sim ? sim.Cdc : [];
+        }
+    }
+
+    public event Action<IReadOnlyList<CdcChannel>>? CdcChannelsChanged;
 
     public IReadOnlyList<McuBoardTelemetryDto> GetBoardsSnapshot()
     {
         lock (_stateGate)
-            return _mcuBoards.Values.OrderBy(b => b.BoardId, StringComparer.Ordinal).ToArray();
+            return GetBoardsSnapshotLocked();
     }
 
     public void InitializeBoardsFromCatalog(string profileId)
     {
         lock (_stateGate)
-            McuHilBridgeSupport.InitializeBoardsLocked(_mcuBoards, assets, profileId, logWarn);
+            InitializeBoardsLocked(profileId);
+    }
+
+    public async Task StopHilAsync(string reason, CancellationToken ct = default)
+    {
+        if (!await TryAcquireGateAsync(ct).ConfigureAwait(false)) return;
+        try
+        {
+            bool wasActive;
+            lock (_stateGate)
+                wasActive = _mcuSimulation is not null || _hilWorld is not null || _openOcdProcess is not null;
+            if (!wasActive) return;
+
+            await StopUnlockedAsync().ConfigureAwait(false);
+            logInfo("MCU", $"MCU HIL session stopped ({reason}).");
+            if (!_disposed && getMessenger() is { } messenger)
+            {
+                var status = BuildStatus();
+                await messenger.BroadcastAsync("mcu.hilStatus", status, ct: ct).ConfigureAwait(false);
+                await messenger.BroadcastAsync("mcu.telemetry", new McuTelemetryEventPayload(status.Boards), ct: ct).ConfigureAwait(false);
+            }
+        }
+        finally { ReleaseGateSafe(); }
+    }
+
+    public async Task ResetForArenaChangeAsync(string profileId, string reason, CancellationToken ct = default)
+    {
+        if (!await TryAcquireGateAsync(ct).ConfigureAwait(false)) return;
+        try
+        {
+            bool wasActive;
+            lock (_stateGate)
+                wasActive = _mcuSimulation is not null || _hilWorld is not null || _openOcdProcess is not null;
+
+            if (wasActive)
+            {
+                await StopUnlockedAsync().ConfigureAwait(false);
+                logInfo("MCU", $"MCU HIL session stopped ({reason}).");
+            }
+
+            InitializeBoardsFromCatalog(profileId);
+
+            if (wasActive && !_disposed && getMessenger() is { } messenger)
+            {
+                var status = BuildStatus();
+                await messenger.BroadcastAsync("mcu.hilStatus", status, ct: ct).ConfigureAwait(false);
+            }
+        }
+        finally { ReleaseGateSafe(); }
     }
 
     public void ApplyPlayerAction(string action, ArenaMapId arenaMap, RobotSlotId slot)
@@ -133,19 +219,58 @@ internal sealed class McuHilSessionCoordinator(
         if (!await TryAcquireGateAsync(ct).ConfigureAwait(false)) return;
         try
         {
+            var requestedProfile = string.IsNullOrWhiteSpace(req.ProfileId) ? getContext().ProfileId : req.ProfileId.Trim();
+            PendingFirmwareImport? pendingImport = null;
+            string? canonicalBoardId = null;
+            string? resolvedProfileId = requestedProfile;
+
+            if (!string.IsNullOrWhiteSpace(req.BoardId) && (!string.IsNullOrWhiteSpace(req.FirmwarePath) || req.Mips is > 0))
+            {
+                if (!TryResolveBoard(requestedProfile, req.BoardId.Trim(), out var desc, out var board, out var resolveFault))
+                {
+                    if (!string.IsNullOrWhiteSpace(req.FirmwarePath))
+                    {
+                        var fault = resolveFault ?? $"Unknown board '{req.BoardId.Trim()}'.";
+                        RecordBoardValidationFault(req.BoardId.Trim(), fault);
+                        await BroadcastStatusAndTelemetryAsync(clientId, BuildStatus(), reqId, ct).ConfigureAwait(false);
+                        return;
+                    }
+                }
+                else if (desc is not null && board is not null)
+                {
+                    resolvedProfileId = desc.ProfileId;
+                    canonicalBoardId = board.BoardId;
+                    if (!string.IsNullOrWhiteSpace(req.FirmwarePath))
+                    {
+                        var fwPath = req.FirmwarePath.Trim();
+                        try
+                        {
+                            McuSimulation.ValidateBoardFirmware(board.Profile, fwPath);
+                            pendingImport = new PendingFirmwareImport(desc.ProfileId, board, fwPath);
+                        }
+                        catch (Exception ex)
+                        {
+                            RecordBoardValidationFault(board.BoardId, ex.Message);
+                            await BroadcastStatusAndTelemetryAsync(clientId, BuildStatus(), reqId, ct).ConfigureAwait(false);
+                            return;
+                        }
+                    }
+                }
+            }
+
             ArenaMapId? parsedMap = !string.IsNullOrWhiteSpace(req.ArenaId) && ArenaMapMetadata.TryParseArenaId(req.ArenaId, out var m) ? m : null;
-            updateContext(parsedMap, string.IsNullOrWhiteSpace(req.ProfileId) ? null : req.ProfileId.Trim(), req.RobotId is > 0 ? req.RobotId.Value : null);
+            updateContext(parsedMap, string.IsNullOrWhiteSpace(req.ProfileId) ? null : resolvedProfileId, req.RobotId is > 0 ? req.RobotId.Value : null);
 
             lock (_stateGate)
             {
                 if (req.WheelFriction is > 0) _hilWheelFriction = AppSettings.NormalizeWheelFriction(req.WheelFriction.Value);
                 if (req.SupplyVoltage is > 0) _hilSupplyVoltage = req.SupplyVoltage.Value;
                 if (req.PublishHz is > 0) _hilPublishHz = Math.Clamp(req.PublishHz.Value, 60.0, 120.0);
-                if (!string.IsNullOrWhiteSpace(req.BoardId) && (!string.IsNullOrWhiteSpace(req.FirmwarePath) || req.Mips is > 0))
-                    _boardOverrides[req.BoardId.Trim()] = new McuBoardOverride(string.IsNullOrWhiteSpace(req.FirmwarePath) ? null : req.FirmwarePath.Trim(), req.Mips);
+                if (!string.IsNullOrWhiteSpace(canonicalBoardId) && req.Mips is > 0)
+                    _boardMipsOverrides[new BoardMipsKey(resolvedProfileId, canonicalBoardId)] = req.Mips.Value;
             }
 
-            var status = await StartOrRestartUnlockedAsync(req.BoardId, ct).ConfigureAwait(false);
+            var status = await StartOrRestartUnlockedAsync(canonicalBoardId ?? req.BoardId, pendingImport, ct).ConfigureAwait(false);
             await BroadcastStatusAndTelemetryAsync(clientId, status, reqId, ct).ConfigureAwait(false);
         }
         finally { ReleaseGateSafe(); }
@@ -178,43 +303,90 @@ internal sealed class McuHilSessionCoordinator(
         if (!await TryAcquireGateAsync(ct).ConfigureAwait(false)) return;
         try
         {
-            var boardId = req.BoardId.Trim();
+            var requestedBoardId = req.BoardId.Trim();
             var firmwarePath = (req.FirmwarePath ?? string.Empty).Trim();
-            if (!string.IsNullOrWhiteSpace(req.ProfileId)) updateContext(null, req.ProfileId.Trim(), null);
+            var currentProfile = getContext().ProfileId;
+            var targetProfile = !string.IsNullOrWhiteSpace(req.ProfileId) ? req.ProfileId.Trim() : currentProfile;
 
-            string? fault = string.IsNullOrWhiteSpace(firmwarePath) ? "Firmware path is empty."
-                : !SimFirmwareFormats.IsSupportedPath(firmwarePath) ? $"Unsupported firmware format. Expected {SimFirmwareFormats.DisplayFilter}."
-                : !File.Exists(firmwarePath) ? $"Firmware file not found: {firmwarePath}"
-                : null;
-
-            if (fault is not null)
+            // Validate board and ELF32 firmware upfront WITHOUT stopping a healthy running HIL session.
+            string? fault = null;
+            RobotPackageDescriptor? descriptor = null;
+            RenodeBoard? board = null;
+            if (!TryResolveBoard(targetProfile, requestedBoardId, out descriptor, out board, out var resolveFault))
             {
-                await StopUnlockedAsync().ConfigureAwait(false);
-                lock (_stateGate)
+                fault = resolveFault ?? $"Unknown board '{requestedBoardId}' for profile '{targetProfile}'.";
+            }
+            else if (board is not null)
+            {
+                try
                 {
-                    _hilLastError = fault;
-                    var existing = _mcuBoards.TryGetValue(boardId, out var cur)
-                        ? cur
-                        : new McuBoardTelemetryDto(boardId, boardId, "mcu", "", false, 0, req.Mips ?? 45, 0, false, 0, 0, 0, 0, null);
-                    _mcuBoards[boardId] = existing with
-                    {
-                        FirmwarePath = firmwarePath,
-                        Running = false,
-                        SimSpeedRatio = 0.0,
-                        CanTxRateHz = 0.0,
-                        CanRxRateHz = 0.0,
-                        Mips = req.Mips ?? existing.Mips,
-                        FaultText = fault
-                    };
+                    McuSimulation.ValidateBoardFirmware(board.Profile, firmwarePath);
                 }
+                catch (Exception ex)
+                {
+                    fault = ex.Message;
+                }
+            }
+
+            if (fault is not null || descriptor is null || board is null)
+            {
+                var errMsg = fault ?? "Invalid firmware request.";
+                logWarn("MCU", $"Firmware validation rejected for board '{requestedBoardId}': {errMsg}");
+                var snapshot = RecordBoardValidationFault(board?.BoardId ?? requestedBoardId, errMsg);
+                await BroadcastTelemetrySnapshotAsync(clientId, snapshot, reqId, ct).ConfigureAwait(false);
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(req.ProfileId))
+                updateContext(null, descriptor.ProfileId, null);
+
+            lock (_stateGate)
+            {
+                _hilLastError = null;
+                _boardFaultOverrides.Remove(board.BoardId);
+                if (req.Mips is > 0)
+                    _boardMipsOverrides[new BoardMipsKey(descriptor.ProfileId, board.BoardId)] = req.Mips.Value;
+            }
+
+            bool wasRunning = IsRunning;
+            if (wasRunning)
+            {
+                // Release BoardStorage .lock held by active RenodeSession before importing firmware.
+                await StopUnlockedAsync().ConfigureAwait(false);
+                var storedPath = McuSimulation.ImportBoardFirmware(paths.ConfigDir, descriptor.ProfileId, board, firmwarePath);
+                logInfo("MCU", $"Imported firmware for '{descriptor.ProfileId}/{board.BoardId}' into BoardStorage ({storedPath}); restarting HIL.");
+                var status = await StartOrRestartUnlockedAsync(board.BoardId, pendingImport: null, ct).ConfigureAwait(false);
+                if (getMessenger() is { } messenger)
+                    await messenger.BroadcastAsync("mcu.hilStatus", status, ct: ct).ConfigureAwait(false);
+                await BroadcastTelemetryAsync(clientId, reqId, ct).ConfigureAwait(false);
             }
             else
             {
-                lock (_stateGate) _boardOverrides[boardId] = new McuBoardOverride(firmwarePath, req.Mips);
-                _ = await StartOrRestartUnlockedAsync(boardId, ct).ConfigureAwait(false);
+                var storedPath = McuSimulation.ImportBoardFirmware(paths.ConfigDir, descriptor.ProfileId, board, firmwarePath);
+                logInfo("MCU", $"Imported firmware for '{descriptor.ProfileId}/{board.BoardId}' into BoardStorage ({storedPath}).");
+                lock (_stateGate)
+                {
+                    if (!string.Equals(currentProfile, descriptor.ProfileId, StringComparison.OrdinalIgnoreCase)
+                        || !_mcuBoards.ContainsKey(board.BoardId))
+                    {
+                        InitializeBoardsLocked(descriptor.ProfileId);
+                    }
+                    else
+                    {
+                        var cur = _mcuBoards[board.BoardId];
+                        var mips = _boardMipsOverrides.TryGetValue(new BoardMipsKey(descriptor.ProfileId, board.BoardId), out var ovMips) && ovMips > 0
+                            ? ovMips
+                            : cur.Mips;
+                        _mcuBoards[board.BoardId] = cur with
+                        {
+                            FirmwarePath = storedPath,
+                            Mips = mips,
+                            FaultText = null
+                        };
+                    }
+                }
+                await BroadcastTelemetryAsync(clientId, reqId, ct).ConfigureAwait(false);
             }
-
-            await BroadcastTelemetryAsync(clientId, reqId, ct).ConfigureAwait(false);
         }
         finally { ReleaseGateSafe(); }
     }
@@ -226,19 +398,93 @@ internal sealed class McuHilSessionCoordinator(
         if (!await TryAcquireGateAsync(ct).ConfigureAwait(false)) return;
         try
         {
+            var requestedBoardId = req.BoardId.Trim();
+            var action = Enum.TryParse<BoardAction>(req.Action, ignoreCase: true, out var parsed) ? parsed : BoardAction.Restart;
+            var ctx = getContext();
+            TryResolveBoard(ctx.ProfileId, requestedBoardId, out var descriptor, out var board, out var resolveFault);
+            var canonicalBoardId = board?.BoardId ?? requestedBoardId;
+
             McuSimulation? sim;
             lock (_stateGate) sim = _mcuSimulation;
+
             if (sim is not null && !sim.IsCompleted)
             {
-                var action = Enum.TryParse<BoardAction>(req.Action, ignoreCase: true, out var parsed) ? parsed : BoardAction.Restart;
-                try { await sim.ResetBoardAsync(req.BoardId, action).ConfigureAwait(false); logInfo("MCU", $"Board '{req.BoardId}' reset ({action})."); }
-                catch (Exception ex) { logWarn("MCU", $"Board '{req.BoardId}' reset failed: {ex.Message}"); }
+                try
+                {
+                    await sim.ResetBoardAsync(canonicalBoardId, action).ConfigureAwait(false);
+                    logInfo("MCU", $"Board '{canonicalBoardId}' reset ({action}).");
+                    var refreshedPath = descriptor is not null && board is not null
+                        ? McuSimulation.ResolveBoardFirmwarePath(paths.ConfigDir, descriptor.ProfileId, board)
+                        : null;
+                    lock (_stateGate)
+                    {
+                        _boardFaultOverrides.Remove(canonicalBoardId);
+                        if (_mcuBoards.TryGetValue(canonicalBoardId, out var cur))
+                        {
+                            _mcuBoards[canonicalBoardId] = cur with
+                            {
+                                FirmwarePath = refreshedPath ?? cur.FirmwarePath,
+                                FaultText = null
+                            };
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logWarn("MCU", $"Board '{canonicalBoardId}' reset failed: {ex.Message}");
+                    RecordBoardValidationFault(canonicalBoardId, ex.Message);
+                }
             }
+            else if (action is BoardAction.Restore or BoardAction.Clear)
+            {
+                if (descriptor is null || board is null)
+                {
+                    var err = resolveFault ?? $"Unknown board '{requestedBoardId}' for profile '{ctx.ProfileId}'.";
+                    logWarn("MCU", $"Offline board {action} failed for '{requestedBoardId}': {err}");
+                    RecordBoardValidationFault(requestedBoardId, err);
+                }
+                else
+                {
+                    try
+                    {
+                        var refreshedPath = action == BoardAction.Restore
+                            ? McuSimulation.RestoreDefaultBoardFirmware(paths.ConfigDir, descriptor.ProfileId, board)
+                            : McuSimulation.ClearBoardStorage(paths.ConfigDir, descriptor.ProfileId, board);
+                        logInfo("MCU", $"Board '{board.BoardId}' {action} completed offline (firmware={refreshedPath}).");
+                        lock (_stateGate)
+                        {
+                            _boardFaultOverrides.Remove(board.BoardId);
+                            if (_mcuBoards.TryGetValue(board.BoardId, out var cur))
+                            {
+                                _mcuBoards[board.BoardId] = cur with
+                                {
+                                    FirmwarePath = refreshedPath,
+                                    FaultText = null
+                                };
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        logWarn("MCU", $"Offline board {action} failed for '{board.BoardId}': {ex.Message}");
+                        RecordBoardValidationFault(board.BoardId, ex.Message);
+                    }
+                }
+            }
+            else if (descriptor is not null && board is not null)
+            {
+                var refreshedPath = McuSimulation.ResolveBoardFirmwarePath(paths.ConfigDir, descriptor.ProfileId, board);
+                lock (_stateGate)
+                {
+                    _boardFaultOverrides.Remove(board.BoardId);
+                    if (_mcuBoards.TryGetValue(board.BoardId, out var cur))
+                        _mcuBoards[board.BoardId] = cur with { FirmwarePath = refreshedPath, FaultText = null };
+                }
+            }
+
+            await BroadcastTelemetryAsync(clientId, reqId, ct).ConfigureAwait(false);
         }
         finally { ReleaseGateSafe(); }
-
-        if (!_disposed && getMessenger() is { } messenger)
-            await messenger.SendToClientAsync(clientId, "mcu.telemetry", new McuTelemetryEventPayload(GetBoardsSnapshot()), reqId, ct).ConfigureAwait(false);
     }
 
     public async Task HandleOpenOcdToggleAsync(string clientId, McuOpenOcdTogglePayload? req, string? reqId, CancellationToken ct)
@@ -248,34 +494,85 @@ internal sealed class McuHilSessionCoordinator(
         if (!await TryAcquireGateAsync(ct).ConfigureAwait(false)) return;
         try
         {
-            McuHilBridgeSupport.StopOpenOcd(ref _openOcdProcess);
-            var targetBoard = !string.IsNullOrWhiteSpace(req.BoardId) ? req.BoardId.Trim() : GetBoardsSnapshot().FirstOrDefault()?.BoardId ?? "board0";
-            int gdbPort = 0;
+            StopOpenOcdSafe();
+
+            string targetBoard;
+            bool unknownTarget = false;
+            lock (_stateGate)
+            {
+                if (!string.IsNullOrWhiteSpace(req.BoardId))
+                {
+                    var requested = req.BoardId.Trim();
+                    if (_mcuBoards.TryGetValue(requested, out var matched))
+                    {
+                        targetBoard = matched.BoardId;
+                    }
+                    else
+                    {
+                        targetBoard = requested;
+                        unknownTarget = _mcuBoards.Count > 0;
+                    }
+                }
+                else
+                {
+                    targetBoard = _mcuBoards.Values.OrderBy(b => b.BoardId, StringComparer.Ordinal).FirstOrDefault()?.BoardId ?? "board0";
+                }
+            }
+
+            if (req.Enabled && unknownTarget)
+            {
+                if (getMessenger() is { } messenger)
+                {
+                    await messenger.SendToClientAsync(clientId, "engine.error",
+                        new EngineErrorPayload("INVALID_MCU_REQUEST", $"Unknown MCU board '{targetBoard}'.", "mcu.openOcdToggle"),
+                        reqId, ct).ConfigureAwait(false);
+                }
+                return;
+            }
+
+            int gdbPort = req.Enabled
+                ? (req.GdbPort is > 0 and <= 65535 ? req.GdbPort.Value : DefaultOpenOcdGdbPort)
+                : 0;
+            int tclPort = req.TclPort is > 0 and <= 65535 ? req.TclPort.Value : DefaultOpenOcdTclPort;
             bool gdbConnected = false;
             string? fault = null;
             McuSimulation? sim;
-            lock (_stateGate) { _debugBoard = req.Enabled ? targetBoard : string.Empty; sim = _mcuSimulation; }
+
+            lock (_stateGate)
+            {
+                if (req.Enabled)
+                {
+                    _debugBoard = targetBoard;
+                    _openOcdGdbPort = gdbPort;
+                    _openOcdTclPort = tclPort;
+                }
+                else
+                {
+                    _debugBoard = string.Empty;
+                }
+                _openOcdLastError = null;
+                sim = _mcuSimulation;
+            }
 
             if (req.Enabled)
             {
-                gdbPort = req.GdbPort is > 0 and <= 65535 ? req.GdbPort.Value : 3333;
                 if (sim is not null && !sim.IsCompleted)
                 {
                     try
                     {
                         sim.Update(BuildInputs());
-                        var sw = Stopwatch.StartNew();
-                        while (sim.DebugPort <= 0 && sw.ElapsedMilliseconds < 1500 && !sim.IsCompleted && !ct.IsCancellationRequested)
-                            await Task.Delay(25, ct).ConfigureAwait(false);
-                        if (sim.DebugPort > 0) gdbPort = sim.DebugPort;
-                        _openOcdProcess = McuHilBridgeSupport.TryStartOpenOcd(paths, gdbPort, req.TclPort ?? 6666, logWarn);
-                        gdbConnected = _openOcdProcess is { HasExited: false };
-                        if (!gdbConnected)
-                            fault = "SimMaster.OpenOcd helper binary was not found or failed to start.";
+                        (gdbConnected, fault) = await LaunchOpenOcdForRunningSimUnlockedAsync(sim, targetBoard, gdbPort, tclPort, ct).ConfigureAwait(false);
                     }
-                    catch (Exception ex) { fault = ex.Message; logWarn("OPENOCD", $"OpenOCD debug toggle failed for {targetBoard}: {ex.Message}"); }
+                    catch (Exception ex)
+                    {
+                        fault = ex.Message;
+                        logWarn("OPENOCD", $"OpenOCD debug toggle failed for {targetBoard}: {ex.Message}");
+                    }
                 }
-                else logInfo("OPENOCD", $"OpenOCD armed on GDB port {gdbPort} for board '{targetBoard}' (awaiting active Renode MCU session).");
+                else
+                {
+                    logInfo("OPENOCD", $"OpenOCD armed on GDB port {gdbPort} for board '{targetBoard}' (awaiting active Renode MCU session).");
+                }
             }
             else
             {
@@ -285,39 +582,162 @@ internal sealed class McuHilSessionCoordinator(
 
             lock (_stateGate)
             {
-                if (_mcuBoards.TryGetValue(targetBoard, out var existing))
-                    _mcuBoards[targetBoard] = existing with { GdbPort = req.Enabled ? gdbPort : 0, GdbConnected = gdbConnected, FaultText = fault ?? existing.FaultText };
+                _openOcdLastError = fault;
+                foreach (var key in _mcuBoards.Keys.ToArray())
+                {
+                    var cur = _mcuBoards[key];
+                    if (req.Enabled && string.Equals(key, targetBoard, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (fault is null) _boardFaultOverrides.Remove(key);
+                        _mcuBoards[key] = cur with
+                        {
+                            GdbPort = gdbPort,
+                            GdbConnected = gdbConnected,
+                            FaultText = fault
+                        };
+                    }
+                    else
+                    {
+                        _mcuBoards[key] = cur with
+                        {
+                            GdbPort = 0,
+                            GdbConnected = false,
+                            FaultText = !req.Enabled && string.Equals(key, targetBoard, StringComparison.OrdinalIgnoreCase)
+                                ? (_boardFaultOverrides.TryGetValue(key, out var boardErr) ? boardErr : null)
+                                : cur.FaultText
+                        };
+                    }
+                }
             }
+
             await BroadcastTelemetryAsync(clientId, reqId, ct).ConfigureAwait(false);
         }
         finally { ReleaseGateSafe(); }
     }
 
-    private async Task<McuHilStatusDto> StartOrRestartUnlockedAsync(string? targetBoardId, CancellationToken ct)
+    private async Task<(bool Connected, string? Fault)> LaunchOpenOcdForRunningSimUnlockedAsync(
+        McuSimulation sim,
+        string targetBoard,
+        int gdbPort,
+        int tclPort,
+        CancellationToken ct)
+    {
+        // Wait for RenodeSession.SetDebugBoard(targetBoard) to finish binding the SWD LiveMemServer
+        // and updating user_data/swd. Never overwrite gdbPort with sim.DebugPort (that is the SWD TCP port!).
+        var sw = Stopwatch.StartNew();
+        while ((!string.Equals(sim.ActiveDebugBoard, targetBoard, StringComparison.OrdinalIgnoreCase) || sim.DebugPort <= 0)
+               && sw.ElapsedMilliseconds < 2000
+               && !sim.IsCompleted
+               && !ct.IsCancellationRequested)
+        {
+            await Task.Delay(25, ct).ConfigureAwait(false);
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        if (!string.Equals(sim.ActiveDebugBoard, targetBoard, StringComparison.OrdinalIgnoreCase) || sim.DebugPort <= 0)
+        {
+            return (false, $"Timed out waiting for SWD debug endpoint on board '{targetBoard}'.");
+        }
+
+        var proc = McuHilBridgeSupport.TryStartOpenOcd(paths, gdbPort, tclPort, logWarn);
+        if (proc is null)
+        {
+            return (false, "SimMaster.OpenOcd helper binary was not found or failed to start.");
+        }
+
+        lock (_stateGate)
+            _openOcdProcess = proc;
+
+        if (OpenOcdStartupVerifyMs > 0)
+            await Task.Delay(OpenOcdStartupVerifyMs, ct).ConfigureAwait(false);
+
+        bool alive;
+        int exitCode = 0;
+        try
+        {
+            alive = !proc.HasExited;
+            if (!alive) exitCode = proc.ExitCode;
+        }
+        catch
+        {
+            alive = false;
+        }
+
+        if (!alive)
+        {
+            StopOpenOcdSafe();
+            var err = $"SimMaster.OpenOcd exited prematurely (code {exitCode}) on GDB port {gdbPort}.";
+            logWarn("OPENOCD", err);
+            return (false, err);
+        }
+
+        logInfo("OPENOCD", $"OpenOCD active for board '{targetBoard}' on GDB port {gdbPort} (TCL {tclPort}, SWD 127.0.0.1:{sim.DebugPort}).");
+        return (true, null);
+    }
+
+    private async Task<McuHilStatusDto> StartOrRestartUnlockedAsync(
+        string? targetBoardId,
+        PendingFirmwareImport? pendingImport,
+        CancellationToken ct)
     {
         await StopUnlockedAsync().ConfigureAwait(false);
         var ctx = getContext();
-        double publishHz; Dictionary<string, McuBoardOverride> overridesCopy; HilPropSyncState propSync; RemoteRobotObstacle[] remoteObstacles; Vt13State lastVt13;
+
+        if (pendingImport is { } import)
+        {
+            try
+            {
+                McuSimulation.ImportBoardFirmware(paths.ConfigDir, import.ProfileId, import.Board, import.SourceElfPath);
+            }
+            catch (Exception ex)
+            {
+                InitializeBoardsFromCatalog(ctx.ProfileId);
+                ApplyBoardFault(import.Board.BoardId, ex.Message);
+                return BuildStatus();
+            }
+        }
+
+        double publishHz;
+        Dictionary<string, McuBoardOverride> mipsOverridesCopy;
+        HilPropSyncState propSync;
+        RemoteRobotObstacle[] remoteObstacles;
+        Vt13State lastVt13;
         lock (_stateGate)
         {
             publishHz = _hilPublishHz;
-            overridesCopy = new Dictionary<string, McuBoardOverride>(_boardOverrides, StringComparer.OrdinalIgnoreCase);
-            propSync = _lastPropSync; remoteObstacles = _lastRemoteObstacles; lastVt13 = _lastVt13; _hilLastError = null;
+            mipsOverridesCopy = BuildProfileMipsOverridesLocked(ctx.ProfileId);
+            propSync = _lastPropSync;
+            remoteObstacles = _lastRemoteObstacles;
+            lastVt13 = _lastVt13;
+            _hilLastError = null;
+            _openOcdLastError = null;
+            _boardFaultOverrides.Clear();
         }
 
         InitializeBoardsFromCatalog(ctx.ProfileId);
         string? fault = null;
-        if (string.IsNullOrWhiteSpace(renodeDir)) fault = "Portable Renode runtime directory was not found.";
+        if (string.IsNullOrWhiteSpace(renodeDir))
+        {
+            fault = "Portable Renode runtime directory was not found.";
+        }
         else
         {
             try
             {
                 var descriptor = EngineAssetLocator.ResolveRobotDescriptor(assets, ctx.ProfileId);
-                fault = McuHilBridgeSupport.ValidateEcuPackage(descriptor, ctx.ProfileId, renodeDir, overridesCopy, out var packageDir, out var ecu);
+                lock (_stateGate)
+                    mipsOverridesCopy = BuildProfileMipsOverridesLocked(descriptor.ProfileId);
+                fault = McuHilBridgeSupport.ValidateEcuPackage(descriptor, ctx.ProfileId, paths.ConfigDir, renodeDir, out var packageDir, out var ecu);
                 if (fault is null && packageDir is not null && ecu is not null)
-                    fault = await BootSimulationUnlockedAsync(ctx, packageDir, descriptor, ecu, overridesCopy, propSync, remoteObstacles, lastVt13, publishHz, ct).ConfigureAwait(false);
+                    fault = await BootSimulationUnlockedAsync(ctx, packageDir, descriptor, ecu, mipsOverridesCopy, propSync, remoteObstacles, lastVt13, publishHz, ct).ConfigureAwait(false);
             }
-            catch (Exception ex) { fault = ex.Message; renodeLogs.AppendFormatted("ERROR", "MCU-HIL", ex.Message); logWarn("MCU", $"MCU HIL startup failed for {ctx.ProfileId}: {ex.Message}"); }
+            catch (Exception ex)
+            {
+                fault = ex.Message;
+                renodeLogs.AppendFormatted("ERROR", "MCU-HIL", ex.Message);
+                logWarn("MCU", $"MCU HIL startup failed for {ctx.ProfileId}: {ex.Message}");
+            }
         }
         if (fault is not null) ApplyBoardFault(targetBoardId, fault);
         return BuildStatus();
@@ -325,9 +745,24 @@ internal sealed class McuHilSessionCoordinator(
 
     private async Task<string?> BootSimulationUnlockedAsync(
         SessionContextSnapshot ctx, string packageDir, RobotPackageDescriptor descriptor, EcuPackage ecu,
-        Dictionary<string, McuBoardOverride> overridesCopy, HilPropSyncState propSync,
+        Dictionary<string, McuBoardOverride> mipsOverridesCopy, HilPropSyncState propSync,
         RemoteRobotObstacle[] remoteObstacles, Vt13State lastVt13, double publishHz, CancellationToken ct)
     {
+        string armedDebugBoard;
+        int gdbPort;
+        int tclPort;
+        lock (_stateGate)
+        {
+            // Normalize armed debug board against this profile's ECU boards so switching robots never crashes SetDebugBoard.
+            var matchedBoard = string.IsNullOrEmpty(_debugBoard)
+                ? null
+                : ecu.Boards.FirstOrDefault(b => string.Equals(b.BoardId, _debugBoard, StringComparison.OrdinalIgnoreCase));
+            _debugBoard = matchedBoard?.BoardId ?? string.Empty;
+            armedDebugBoard = _debugBoard;
+            gdbPort = _openOcdGdbPort;
+            tclPort = _openOcdTclPort;
+        }
+
         var slot = Enum.IsDefined(typeof(RobotSlotId), ctx.RobotId) && ctx.RobotId > 0 ? (RobotSlotId)ctx.RobotId : RobotSlotId.Red3Infantry;
         var world = MujocoArenaPhysicsWorld.LoadForHil(ctx.ArenaMapId, slot, descriptor, assets, Path.Combine(paths.ConfigDir, "cache"));
         McuSimulation? sim = null;
@@ -340,12 +775,15 @@ internal sealed class McuHilSessionCoordinator(
             sim = new McuSimulation(
                 paths, packageDir, descriptor, world, slot, BuildInputs(world),
                 line => { renodeLogs.Append(line); logger.Debug("RENODE", line); },
-                previousShutdown: null, renodeDir: renodeDir, boardOverrides: overridesCopy);
+                previousShutdown: null, renodeDir: renodeDir, boardOverrides: mipsOverridesCopy);
 
             if (!lastVt13.Equals(default)) sim.SetRemote(lastVt13);
             var bootDeadline = Stopwatch.StartNew();
-            while (!sim.IsRunning && !sim.IsCompleted && bootDeadline.ElapsedMilliseconds < 4000 && !ct.IsCancellationRequested)
+            while (!sim.IsRunning && !sim.IsCompleted && sim.Failure is null
+                   && bootDeadline.ElapsedMilliseconds < BootTimeoutMs && !ct.IsCancellationRequested)
+            {
                 await Task.Delay(25, ct).ConfigureAwait(false);
+            }
 
             ct.ThrowIfCancellationRequested();
 
@@ -357,13 +795,34 @@ internal sealed class McuHilSessionCoordinator(
                 return startupError.Message;
             }
 
+            if (!sim.IsRunning)
+            {
+                bool completedEarly = sim.IsCompleted;
+                await StopSimulationSafeAsync(sim).ConfigureAwait(false);
+                sim = null;
+                world.Dispose();
+                return completedEarly
+                    ? "MCU HIL simulation exited before completing boot."
+                    : $"MCU HIL simulation did not finish booting within {BootTimeoutMs / 1000.0:F0}s.";
+            }
+
+            bool openOcdConnected = false;
+            string? openOcdFault = null;
+            if (!string.IsNullOrEmpty(armedDebugBoard))
+            {
+                (openOcdConnected, openOcdFault) = await LaunchOpenOcdForRunningSimUnlockedAsync(sim, armedDebugBoard, gdbPort, tclPort, ct).ConfigureAwait(false);
+            }
+
             var startedSim = sim;
             var pubCts = new CancellationTokenSource();
             try
             {
                 lock (_stateGate)
                 {
-                    McuHilBridgeSupport.ApplyStartedBoardsLocked(_mcuBoards, ecu, overridesCopy, startedSim, _debugBoard);
+                    _openOcdLastError = openOcdFault;
+                    McuHilBridgeSupport.ApplyStartedBoardsLocked(
+                        _mcuBoards, paths.ConfigDir, descriptor.ProfileId, ecu, mipsOverridesCopy,
+                        startedSim, armedDebugBoard, gdbPort, openOcdConnected, openOcdFault);
                     _hilWorld = world;
                     _mcuSimulation = startedSim;
                     _hilPublishCts = pubCts;
@@ -377,6 +836,7 @@ internal sealed class McuHilSessionCoordinator(
                 throw;
             }
 
+            NotifyCdcChannelsChanged(startedSim.Cdc);
             logInfo("MCU", $"Single-robot MCU HIL started: arena={world.ArenaId}, profile={ctx.ProfileId}, slot={slot}, publishHz={publishHz:F0}, props={world.PropJointCount}");
             return null;
         }
@@ -384,6 +844,7 @@ internal sealed class McuHilSessionCoordinator(
         {
             if (!transferred)
             {
+                StopOpenOcdSafe();
                 if (sim is not null)
                     await StopSimulationSafeAsync(sim).ConfigureAwait(false);
                 world.Dispose();
@@ -422,14 +883,44 @@ internal sealed class McuHilSessionCoordinator(
         }
     }
 
-    private async Task StopUnlockedAsync()
+    private IReadOnlyList<McuBoardTelemetryDto> RecordBoardValidationFault(string boardId, string fault)
     {
-        McuHilBridgeSupport.StopOpenOcd(ref _openOcdProcess);
-        CancellationTokenSource? pubCts; Task? pubTask; McuSimulation? sim; MujocoArenaPhysicsWorld? world;
         lock (_stateGate)
         {
-            pubCts = _hilPublishCts; pubTask = _hilPublishTask; sim = _mcuSimulation; world = _hilWorld;
-            _hilPublishCts = null; _hilPublishTask = null; _mcuSimulation = null; _hilWorld = null;
+            _hilLastError = fault;
+            _boardFaultOverrides[boardId] = fault;
+            if (_mcuBoards.TryGetValue(boardId, out var existing))
+            {
+                _mcuBoards[boardId] = existing with { FaultText = fault };
+            }
+            else if (_mcuSimulation is null || _mcuSimulation.IsCompleted)
+            {
+                _mcuBoards[boardId] = new McuBoardTelemetryDto(boardId, boardId, "mcu", "", false, 0, 45, 0, false, 0, 0, 0, 0, fault);
+            }
+            return GetBoardsSnapshotLocked();
+        }
+    }
+
+    private async Task StopUnlockedAsync()
+    {
+        StopOpenOcdSafe();
+        CancellationTokenSource? pubCts;
+        Task? pubTask;
+        McuSimulation? sim;
+        MujocoArenaPhysicsWorld? world;
+        bool hadSim;
+        lock (_stateGate)
+        {
+            pubCts = _hilPublishCts;
+            pubTask = _hilPublishTask;
+            sim = _mcuSimulation;
+            world = _hilWorld;
+            hadSim = sim is not null;
+            _hilPublishCts = null;
+            _hilPublishTask = null;
+            _mcuSimulation = null;
+            _hilWorld = null;
+            _boardFaultOverrides.Clear();
             ResetBoardsToStoppedLocked();
         }
         try { pubCts?.Cancel(); } catch { }
@@ -439,6 +930,7 @@ internal sealed class McuHilSessionCoordinator(
         world?.Dispose();
         // Re-zero after the publish loop has exited so a final racing tick cannot leave stale CAN rates.
         lock (_stateGate) ResetBoardsToStoppedLocked();
+        if (hadSim) NotifyCdcChannelsChanged([]);
     }
 
     private async Task RunPublishLoopAsync(MujocoArenaPhysicsWorld world, McuSimulation sim, double publishHz, CancellationToken ct)
@@ -453,7 +945,9 @@ internal sealed class McuHilSessionCoordinator(
                 {
                     logWarn("MCU", $"MCU HIL terminated with fault: {failure.Message}");
                     renodeLogs.AppendFormatted("ERROR", "MCU-HIL", failure.Message);
+                    StopOpenOcdSafe();
                     ApplyBoardFault(null, failure.Message);
+                    NotifyCdcChannelsChanged([]);
                     if (getMessenger() is { } errMessenger)
                     {
                         var status = BuildStatus();
@@ -462,7 +956,24 @@ internal sealed class McuHilSessionCoordinator(
                     }
                     break;
                 }
-                if (sim.IsCompleted) break;
+
+                if (sim.IsCompleted)
+                {
+                    if (!ct.IsCancellationRequested)
+                    {
+                        logInfo("MCU", "MCU HIL simulation completed; broadcasting stopped status.");
+                        StopOpenOcdSafe();
+                        lock (_stateGate) ResetBoardsToStoppedLocked();
+                        NotifyCdcChannelsChanged([]);
+                        if (getMessenger() is { } doneMessenger)
+                        {
+                            var status = BuildStatus();
+                            await doneMessenger.BroadcastAsync("mcu.hilStatus", status, ct: ct).ConfigureAwait(false);
+                            await doneMessenger.BroadcastAsync("mcu.telemetry", new McuTelemetryEventPayload(status.Boards), ct: ct).ConfigureAwait(false);
+                        }
+                    }
+                    break;
+                }
 
                 HilRobotPoseSnapshot pose;
                 try { pose = world.CapturePoseSnapshot(); } catch (ObjectDisposedException) { break; }
@@ -480,8 +991,11 @@ internal sealed class McuHilSessionCoordinator(
                 IReadOnlyList<McuMotorTelemetryDto>? motorsDto;
                 lock (_stateGate)
                 {
-                    motorsDto = McuHilBridgeSupport.ApplySnapshotToBoardsLocked(_mcuBoards, snap, sim.IsRunning, localScale, _debugBoard, sim.DebugPort);
-                    boardsSnapshot = _mcuBoards.Values.OrderBy(b => b.BoardId, StringComparer.Ordinal).ToArray();
+                    motorsDto = McuHilBridgeSupport.ApplySnapshotToBoardsLocked(
+                        _mcuBoards, snap, sim.IsRunning, localScale,
+                        _debugBoard, _openOcdGdbPort, IsOpenOcdAliveLocked(), _openOcdLastError,
+                        _boardFaultOverrides);
+                    boardsSnapshot = GetBoardsSnapshotLocked();
                 }
 
                 if (getMessenger() is { } messenger)
@@ -497,15 +1011,138 @@ internal sealed class McuHilSessionCoordinator(
         catch (Exception ex) { logWarn("MCU", $"MCU HIL publish loop terminated unexpectedly: {ex.Message}"); }
     }
 
+    private void InitializeBoardsLocked(string profileId)
+    {
+        var profileMips = BuildProfileMipsMapLocked(profileId);
+        _boardFaultOverrides.Clear();
+        McuHilBridgeSupport.InitializeBoardsLocked(_mcuBoards, assets, paths.ConfigDir, profileId, profileMips, logWarn);
+
+        if (!string.IsNullOrEmpty(_debugBoard))
+        {
+            if (_mcuBoards.TryGetValue(_debugBoard, out var dbgBoard))
+            {
+                _debugBoard = dbgBoard.BoardId;
+                _mcuBoards[_debugBoard] = dbgBoard with
+                {
+                    GdbPort = _openOcdGdbPort,
+                    GdbConnected = IsOpenOcdAliveLocked()
+                };
+            }
+            else
+            {
+                _debugBoard = string.Empty;
+                _openOcdLastError = null;
+            }
+        }
+    }
+
+    private Dictionary<string, int> BuildProfileMipsMapLocked(string profileId)
+    {
+        var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, mips) in _boardMipsOverrides)
+        {
+            if (string.Equals(key.ProfileId, profileId, StringComparison.OrdinalIgnoreCase) && mips > 0)
+                map[key.BoardId] = mips;
+        }
+        return map;
+    }
+
+    private Dictionary<string, McuBoardOverride> BuildProfileMipsOverridesLocked(string profileId)
+    {
+        var map = new Dictionary<string, McuBoardOverride>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, mips) in _boardMipsOverrides)
+        {
+            if (string.Equals(key.ProfileId, profileId, StringComparison.OrdinalIgnoreCase) && mips > 0)
+                map[key.BoardId] = new McuBoardOverride(FirmwarePath: null, Mips: mips);
+        }
+        return map;
+    }
+
+    private bool TryResolveBoard(
+        string profileId,
+        string boardId,
+        out RobotPackageDescriptor? descriptor,
+        out RenodeBoard? board,
+        out string? error)
+    {
+        descriptor = null;
+        board = null;
+        error = null;
+        try
+        {
+            descriptor = EngineAssetLocator.ResolveRobotDescriptor(assets, profileId);
+            var packageDir = descriptor.DirectoryPath;
+            if (string.IsNullOrWhiteSpace(packageDir) || !Directory.Exists(packageDir))
+            {
+                error = $"Robot package directory missing for '{profileId}'.";
+                return false;
+            }
+            if (!File.Exists(Path.Combine(packageDir, "ecu.json")))
+            {
+                error = $"ECU manifest (ecu.json) missing for '{profileId}'.";
+                return false;
+            }
+            var ecu = new EcuPackage(packageDir);
+            board = ecu.Boards.FirstOrDefault(b => string.Equals(b.BoardId, boardId, StringComparison.OrdinalIgnoreCase));
+            if (board is null)
+            {
+                error = $"Unknown board '{boardId}' in robot profile '{descriptor.ProfileId}'.";
+                return false;
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    private IReadOnlyList<McuBoardTelemetryDto> GetBoardsSnapshotLocked() =>
+        _mcuBoards.Values.OrderBy(b => b.BoardId, StringComparer.Ordinal).ToArray();
+
+    private bool IsOpenOcdAliveLocked()
+    {
+        if (_openOcdProcess is null) return false;
+        try { return !_openOcdProcess.HasExited; }
+        catch { return false; }
+    }
+
+    private void StopOpenOcdSafe()
+    {
+        Process? proc;
+        lock (_stateGate)
+        {
+            proc = _openOcdProcess;
+            _openOcdProcess = null;
+            _openOcdLastError = null;
+        }
+        McuHilBridgeSupport.StopOpenOcd(ref proc);
+    }
+
+    private void NotifyCdcChannelsChanged(IReadOnlyList<CdcChannel> channels)
+    {
+        var handler = CdcChannelsChanged;
+        if (handler is null) return;
+        try
+        {
+            handler(channels);
+        }
+        catch (Exception ex)
+        {
+            logWarn("MCU", $"CdcChannelsChanged subscriber error: {ex.Message}");
+        }
+    }
+
     private McuHilStatusDto BuildStatus()
     {
         var ctx = getContext();
         lock (_stateGate)
             return new McuHilStatusDto(
-                _mcuSimulation is { IsCompleted: false }, ArenaMapMetadata.GetArenaIdString(ctx.ArenaMapId),
-                ctx.ProfileId, ctx.RobotId, _mcuSimulation is { } sim ? Math.Max(0.0, sim.Rate) : 0.0,
+                _mcuSimulation is { IsCompleted: false, Failure: null }, ArenaMapMetadata.GetArenaIdString(ctx.ArenaMapId),
+                ctx.ProfileId, ctx.RobotId, _mcuSimulation is { IsCompleted: false } sim ? Math.Max(0.0, sim.Rate) : 0.0,
                 _hilPublishHz, !string.IsNullOrEmpty(renodeDir), _hilWorld?.PropJointCount ?? 0,
-                _hilWorld?.ActiveRemoteCount ?? 0, _mcuBoards.Values.OrderBy(b => b.BoardId, StringComparer.Ordinal).ToArray(), _hilLastError);
+                _hilWorld?.ActiveRemoteCount ?? 0, GetBoardsSnapshotLocked(), _hilLastError);
     }
 
     private McuInputs BuildInputs(MujocoArenaPhysicsWorld? worldOverride = null)
@@ -524,10 +1161,13 @@ internal sealed class McuHilSessionCoordinator(
         await messenger.BroadcastAsync("mcu.telemetry", new McuTelemetryEventPayload(status.Boards), ct: ct).ConfigureAwait(false);
     }
 
-    private async Task BroadcastTelemetryAsync(string clientId, string? reqId, CancellationToken ct)
+    private async Task BroadcastTelemetryAsync(string clientId, string? reqId, CancellationToken ct) =>
+        await BroadcastTelemetrySnapshotAsync(clientId, GetBoardsSnapshot(), reqId, ct).ConfigureAwait(false);
+
+    private async Task BroadcastTelemetrySnapshotAsync(string clientId, IReadOnlyList<McuBoardTelemetryDto> boards, string? reqId, CancellationToken ct)
     {
         if (getMessenger() is not { } messenger) return;
-        var payload = new McuTelemetryEventPayload(GetBoardsSnapshot());
+        var payload = new McuTelemetryEventPayload(boards);
         await messenger.SendToClientAsync(clientId, "mcu.telemetry", payload, reqId, ct).ConfigureAwait(false);
         await messenger.BroadcastAsync("mcu.telemetry", payload, excludeClientId: clientId, ct).ConfigureAwait(false);
     }
@@ -566,7 +1206,7 @@ internal sealed class McuHilSessionCoordinator(
         await _mcuGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            McuHilBridgeSupport.StopOpenOcd(ref _openOcdProcess);
+            StopOpenOcdSafe();
             await StopUnlockedAsync().ConfigureAwait(false);
         }
         finally

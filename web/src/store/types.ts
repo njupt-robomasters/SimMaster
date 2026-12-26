@@ -123,6 +123,8 @@ export interface CreateRoomParams {
   venueId: VenueId;
   password?: string;
   rules: LobbyRules;
+  /** Host the room in-place without resetting the active arena session or robot seat. */
+  preserveArenaSession?: boolean;
 }
 
 export interface RobotPhysicsParamsPatch {

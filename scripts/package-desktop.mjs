@@ -1,13 +1,10 @@
 #!/usr/bin/env node
 /**
  * Release packager for SimMaster (web static bundle + cross-platform Electron desktop).
- * Outputs a clean release layout into `release/`:
- *   - `release/web/`                              (single latest static web app + shared `assets/`)
- *   - `release/<rid>/`                            (single latest unpacked desktop app)
- *   - `release/dist/<rid>/`                       (isolated unpacked desktop copy)
- *   - `release/dist/SimMaster-<ver>-web.zip`      (true DEFLATE ZIP static web bundle)
- *   - `release/dist/SimMaster-<ver>-<rid>.zip`    (true DEFLATE ZIP offline desktop archive for all platforms)
- *   - `release/dist/SHA256SUMS.txt`               (SHA-256 checksums for current `.zip` files in `release/dist/`)
+ * Outputs a clean 3-directory release layout into `release/`:
+ *   - `release/dist/`                                     (pure upload folder: current `.zip` batch + `SHA256SUMS.txt` only)
+ *   - `release/unpacked/SimMaster-<ver>-<rid>/`           (unpacked desktop app matching `.zip` 1:1; `-2`/`-3` if locked; history kept)
+ *   - `release/web/`                                      (latest static web app + shared `assets/`)
  *
  * Uses `electron-builder` when installed locally, and falls back to the deterministic
  * cross-platform staging assembler otherwise.
@@ -937,19 +934,94 @@ async function syncDirLockSafe(stageDir, targetDir, { label, moveStage = false }
   return { updated: true, skippedLocked: false };
 }
 
+async function publishUnpackedDesktop(stageDir, unpackedRoot, baseName) {
+  await fs.mkdir(unpackedRoot, { recursive: true });
+  const maxAttempts = 99;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const dirName = attempt === 1 ? baseName : `${baseName}-${attempt}`;
+    const targetDir = path.join(unpackedRoot, dirName);
+    const backupDir = path.join(unpackedRoot, `.${dirName}-old-${Date.now()}`);
+    let movedOld = false;
+
+    if (exists(targetDir)) {
+      try {
+        await fs.rename(targetDir, backupDir);
+        movedOld = true;
+      } catch (err) {
+        if (isLockError(err)) {
+          warnYellow(
+            `[package-desktop] WARNING: ${targetDir} is currently locked by a running process (${err.code}); falling back to next suffix.`,
+          );
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    const tmpSyncDir = path.join(unpackedRoot, `.sync-tmp-${dirName}-${Date.now()}`);
+    try {
+      try {
+        await fs.rename(stageDir, targetDir);
+      } catch (err) {
+        if (err && err.code === 'EXDEV') {
+          await copyDir(stageDir, tmpSyncDir);
+          await fs.rename(tmpSyncDir, targetDir);
+          await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
+        } else {
+          throw err;
+        }
+      }
+    } catch (err) {
+      await fs.rm(tmpSyncDir, { recursive: true, force: true }).catch(() => {});
+      if (movedOld && !exists(targetDir) && exists(backupDir)) {
+        await fs.rename(backupDir, targetDir).catch(() => {});
+      }
+      if (isLockError(err)) {
+        warnYellow(
+          `[package-desktop] WARNING: ${targetDir} is currently locked (${err.code}); falling back to next suffix.`,
+        );
+        continue;
+      }
+      throw err;
+    }
+
+    const now = new Date();
+    await fs.utimes(targetDir, now, now).catch(() => {});
+
+    if (movedOld && exists(backupDir)) {
+      await fs.rm(backupDir, { recursive: true, force: true }).catch((err) => {
+        if (isLockError(err)) {
+          warnYellow(
+            `[package-desktop] WARNING: Temporary backup ${backupDir} is locked (${err.code}); will clean on next run.`,
+          );
+        }
+      });
+    }
+
+    console.log(`[package-desktop] Published unpacked desktop -> ${targetDir}`);
+    return { targetDir, suffixIndex: attempt };
+  }
+
+  throw new Error(
+    `Failed to publish unpacked desktop under ${unpackedRoot}: all ${maxAttempts} suffixes for ${baseName} were locked.`,
+  );
+}
+
 async function cleanupObsoleteReleaseArtifacts(releaseDir) {
   if (!exists(releaseDir)) return;
 
-  // Remove obsolete release/builds/ directory if unlocked
-  const obsoleteBuildsDir = path.join(releaseDir, 'builds');
-  if (exists(obsoleteBuildsDir)) {
+  // Remove obsolete release/builds/ and legacy top-level release/<rid>/ directories if unlocked
+  for (const dirName of ['builds', ...Object.keys(RID_SPECS)]) {
+    const obsoleteDir = path.join(releaseDir, dirName);
+    if (!exists(obsoleteDir)) continue;
     try {
-      await fs.rm(obsoleteBuildsDir, { recursive: true, force: true });
-      console.log(`[package-desktop] Cleaned obsolete directory -> ${obsoleteBuildsDir}`);
+      await fs.rm(obsoleteDir, { recursive: true, force: true });
+      console.log(`[package-desktop] Cleaned obsolete directory -> ${obsoleteDir}`);
     } catch (err) {
       if (isLockError(err)) {
         warnYellow(
-          `[package-desktop] WARNING: Obsolete ${obsoleteBuildsDir} is locked (${err.code}); leaving running copy intact.`,
+          `[package-desktop] WARNING: Obsolete ${obsoleteDir} is locked (${err.code}); leaving running copy intact.`,
         );
       } else {
         throw err;
@@ -984,15 +1056,40 @@ async function cleanupObsoleteReleaseArtifacts(releaseDir) {
     }
   }
 
+  // Keep release/dist/ 100% pure: remove any nested directories or non-zip / non-SHA256SUMS files
   const distDir = path.join(releaseDir, 'dist');
   if (exists(distDir)) {
     const distEntries = await fs.readdir(distDir, { withFileTypes: true });
     for (const entry of distEntries) {
+      const full = path.join(distDir, entry.name);
+      const lower = entry.name.toLowerCase();
+      const isAllowedDistFile = entry.isFile() && (lower.endsWith('.zip') || entry.name === 'SHA256SUMS.txt');
+      if (entry.isDirectory() || !isAllowedDistFile) {
+        try {
+          await fs.rm(full, { recursive: entry.isDirectory(), force: true });
+          console.log(`[package-desktop] Cleaned non-dist entry -> ${full}`);
+        } catch (err) {
+          if (isLockError(err)) {
+            warnYellow(`[package-desktop] WARNING: Could not remove ${full} from release/dist/ (${err.code}); skipped.`);
+          } else {
+            throw err;
+          }
+        }
+      }
+    }
+  }
+
+  // Inside release/unpacked/, clean only hidden temp/backup directories (never delete historical versions)
+  const unpackedDir = path.join(releaseDir, 'unpacked');
+  if (exists(unpackedDir)) {
+    const unpackedEntries = await fs.readdir(unpackedDir, { withFileTypes: true });
+    for (const entry of unpackedEntries) {
       if (
         entry.isDirectory() &&
+        entry.name.startsWith('.') &&
         (entry.name.startsWith('.sync-tmp-') || /-old-\d+$/.test(entry.name))
       ) {
-        await fs.rm(path.join(distDir, entry.name), { recursive: true, force: true }).catch(() => {});
+        await fs.rm(path.join(unpackedDir, entry.name), { recursive: true, force: true }).catch(() => {});
       }
     }
   }
@@ -1015,6 +1112,27 @@ async function pruneOldDistArchives(distDir, matchRegex, keepFileName) {
         } else {
           throw err;
         }
+      }
+    }
+  }
+}
+
+async function pruneStaleDistArchives(distDir, releaseVer) {
+  if (!exists(distDir)) return;
+  const currentBatchRe = new RegExp(`^SimMaster-${escapeRegex(releaseVer)}-.+\\.zip$`, 'i');
+  const entries = await fs.readdir(distDir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.zip')) continue;
+    if (currentBatchRe.test(entry.name)) continue;
+    const oldPath = path.join(distDir, entry.name);
+    try {
+      await fs.rm(oldPath, { force: true });
+      console.log(`[package-desktop] Removed stale archive -> ${oldPath}`);
+    } catch (err) {
+      if (isLockError(err)) {
+        warnYellow(`[package-desktop] WARNING: Could not remove stale archive ${oldPath} (${err.code}); skipped.`);
+      } else {
+        throw err;
       }
     }
   }
@@ -1174,8 +1292,8 @@ async function packageWebRelease(sources, opts, releaseVer) {
 
     if (!opts.skipZip || opts.webOnly) {
       await fs.mkdir(distDir, { recursive: true });
-      await pruneOldDistArchives(distDir, /^SimMaster-.+-web\.zip$/i, zipName);
       await createZipArchive(stageDir, destZip, { posixExec: false });
+      await pruneOldDistArchives(distDir, /^SimMaster-.+-web\.zip$/i, zipName);
       const stat = await fs.stat(destZip);
       console.log(`[package-desktop] Created web archive -> ${destZip} (${formatMB(stat.size)}, verified PK\\x03\\x04)`);
     }
@@ -1192,8 +1310,8 @@ async function packageWebRelease(sources, opts, releaseVer) {
 async function finalizeDesktopStage(stageDir, opts, sources, appVersion, releaseVer) {
   const { rid, spec, releaseDir, skipZip } = opts;
   const distDir = path.join(releaseDir, 'dist');
-  const primaryTargetDir = path.join(releaseDir, rid);
-  const isolatedTargetDir = path.join(distDir, rid);
+  const unpackedRoot = path.join(releaseDir, 'unpacked');
+  const unpackedBaseName = `SimMaster-${releaseVer}-${rid}`;
 
   // 1. Ensure official window icon assets are in resources/app/build/
   const appDir = path.join(stageDir, 'resources', 'app');
@@ -1231,23 +1349,22 @@ async function finalizeDesktopStage(stageDir, opts, sources, appVersion, release
   }
   console.log('[package-desktop] Verified standalone engine, Renode plugins/.repl, usbip_attach.py, and zero repo scripts bundled.');
 
-  // 5. Create true DEFLATE ZIP into release/dist/ before syncing unpacked folders
+  // 5. Create true DEFLATE ZIP into pure release/dist/ before publishing unpacked desktop folder
   if (!skipZip) {
     await fs.mkdir(distDir, { recursive: true });
-    const archiveName = `SimMaster-${releaseVer}-${rid}.zip`;
+    const archiveName = `${unpackedBaseName}.zip`;
     const archivePath = path.join(distDir, archiveName);
     const oldRidPattern = new RegExp(`^SimMaster-.+-${escapeRegex(rid)}\\.(zip|tar\\.gz|dmg|AppImage)$`, 'i');
-    await pruneOldDistArchives(distDir, oldRidPattern, archiveName);
     await createZipArchive(stageDir, archivePath, { posixExec: spec.isPosixTarget });
+    await pruneOldDistArchives(distDir, oldRidPattern, archiveName);
     const st = await fs.stat(archivePath);
     console.log(
       `[package-desktop] Created desktop archive -> ${archivePath} (${formatMB(st.size)}, verified PK\\x03\\x04${spec.isPosixTarget ? ', POSIX 0755 exec bits' : ''})`,
     );
   }
 
-  // 6. Lock-safe best-effort dual sync to BOTH release/<rid>/ AND release/dist/<rid>/
-  await syncDirLockSafe(stageDir, primaryTargetDir, { label: `unpacked desktop (${rid})`, moveStage: false });
-  await syncDirLockSafe(stageDir, isolatedTargetDir, { label: `isolated desktop copy (dist/${rid})`, moveStage: true });
+  // 6. Publish unpacked desktop 1:1 into release/unpacked/SimMaster-<ver>-<rid>/ (falling back to -2/-3 only if locked)
+  await publishUnpackedDesktop(stageDir, unpackedRoot, unpackedBaseName);
 }
 
 async function tryRunElectronBuilder(ebBin, opts, sources, appVersion, releaseVer) {
@@ -1540,7 +1657,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
       'utf8',
     );
 
-    // 8. Stamp PE resources, verify zero scripts, write true DEFLATE ZIP, and lock-safe sync to both targets
+    // 8. Stamp PE resources, verify zero scripts, write true DEFLATE ZIP, and publish unpacked desktop
     await finalizeDesktopStage(stageDir, opts, sources, appVersion, releaseVer);
   } finally {
     if (exists(stageDir)) {
@@ -1579,9 +1696,12 @@ async function main() {
   }
   const ebBin = opts.noElectronBuilder ? null : resolveElectronBuilderBin();
   const distDir = path.join(opts.releaseDir, 'dist');
+  const unpackedDir = path.join(opts.releaseDir, 'unpacked');
 
   const webZipName = `SimMaster-${releaseVer}-web.zip`;
-  const desktopArchiveName = `SimMaster-${releaseVer}-${opts.rid}.zip`;
+  const desktopBaseName = `SimMaster-${releaseVer}-${opts.rid}`;
+  const desktopArchiveName = `${desktopBaseName}.zip`;
+  const desktopUnpackedDir = path.join(unpackedDir, desktopBaseName);
   const engineSelfContained = isSelfContainedEngineDir(sources.engineSource, opts.spec);
   const renodeComplete = isCompleteRenodeRuntimeDir(sources.renodeDir, opts.spec);
 
@@ -1605,7 +1725,7 @@ async function main() {
     // Verify Python zipfile availability even in dry-run
     const py = resolvePythonCommand();
     console.log(`[package-desktop] Archive:   Python zipfile (${py.bin}${py.prefixArgs.length ? ' ' + py.prefixArgs.join(' ') : ''}, ZIP_DEFLATED level 6 + PK\\x03\\x04 gate)`);
-    console.log('[package-desktop] Planned outputs:');
+    console.log('[package-desktop] Planned outputs (3-dir layout: release/dist/, release/unpacked/, release/web/):');
     if (!opts.skipWeb) {
       console.log(`  - ${path.join(opts.releaseDir, 'web', 'index.html')}`);
       if (!opts.skipZip || opts.webOnly) {
@@ -1613,8 +1733,7 @@ async function main() {
       }
     }
     if (!opts.webOnly) {
-      console.log(`  - ${path.join(opts.releaseDir, opts.rid, opts.spec.exeName)}`);
-      console.log(`  - ${path.join(distDir, opts.rid, opts.spec.exeName)}`);
+      console.log(`  - ${path.join(desktopUnpackedDir, opts.spec.exeName)} (lock-safe suffix -2/-3 if in use)`);
       if (!opts.skipZip) {
         console.log(`  - ${path.join(distDir, desktopArchiveName)}`);
       }
@@ -1686,6 +1805,9 @@ async function main() {
     }
   }
 
+  if (!opts.skipZip || opts.webOnly) {
+    await pruneStaleDistArchives(distDir, releaseVer);
+  }
   const checksumLines = await writeSha256Sums(distDir);
   console.log(`[package-desktop] Updated ${path.join(distDir, 'SHA256SUMS.txt')} (${checksumLines.length} archive(s)).`);
 }

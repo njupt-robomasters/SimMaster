@@ -45,7 +45,23 @@ import {
 } from '@/ui/ArenaViewport';
 import { APP_BUILD_VERSION } from '@/version';
 import { InputAdapter } from '@/input';
-import { MatchStage, type MatchRobotSnapshot, type MatchSnapshot } from '@/contracts';
+import {
+  DEFAULT_RENDER_QUALITY,
+  exposureEvToMs,
+  exposureMsToEv,
+  MatchStage,
+  type MatchRobotSnapshot,
+  type MatchSnapshot,
+} from '@/contracts';
+import {
+  computeImagingExposure,
+  WEBGL_EMITTER_OUTPUT_FRAG,
+} from '@/render/ThreeJsRenderBackend';
+import {
+  applyImagingDetailPatch,
+  applyImagingPreset,
+  applyManualExposure,
+} from '@/ui/settings/graphicsPresetUtils';
 
 function renderWithI18n(node: React.ReactElement): string {
   return renderToStaticMarkup(
@@ -292,13 +308,145 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     const gfxHtml = renderWithI18n(
       React.createElement(QuickGraphicsPopover, { onClose: () => {} })
     );
-    expect(gfxHtml).toContain('主视角曝光');
-    expect(gfxHtml).toContain('自瞄曝光');
-    expect(gfxHtml).toContain('ms');
+    // Collapsed 成像预设 renders all 4 native presets and ZERO exposure sliders outside 成像细节
+    expect(gfxHtml).toContain('直播');
+    expect(gfxHtml).toContain('图传');
+    expect(gfxHtml).toContain('海康');
+    expect(gfxHtml).toContain('自定义');
+    expect(gfxHtml).toContain('▸ 成像细节');
+    expect(gfxHtml).not.toContain('data-imaging-details-panel');
+    expect(gfxHtml).not.toContain('主视角曝光');
+    expect(gfxHtml).not.toContain('自瞄曝光');
+    expect(gfxHtml).not.toContain('曝光时间');
+    expect(gfxHtml).not.toContain('曝光补偿');
     expect(gfxHtml).toContain('本地渲染器');
     expect(gfxHtml).not.toContain('SimRender');
     expect(gfxHtml).not.toContain('场地头顶血条');
     expect(gfxHtml).not.toContain('simmaster://');
+
+    // Expanded 成像细节 for 直播 (clean) shows 自动曝光 + 曝光补偿 (EV) + 色彩 + 灯条辉光
+    const liveDetailsHtml = renderWithI18n(
+      React.createElement(QuickGraphicsPopover, { onClose: () => {}, defaultImagingDetailsOpen: true })
+    );
+    expect(liveDetailsHtml).toContain('▾ 成像细节');
+    expect(liveDetailsHtml).toContain('data-imaging-details-panel');
+    expect(liveDetailsHtml).toContain('自动曝光');
+    expect(liveDetailsHtml).toContain('曝光补偿');
+    expect(liveDetailsHtml).toContain('EV');
+    expect(liveDetailsHtml).toContain('伽玛');
+    expect(liveDetailsHtml).toContain('对比度');
+    expect(liveDetailsHtml).toContain('饱和度');
+    expect(liveDetailsHtml).toContain('色温微调');
+    expect(liveDetailsHtml).toContain('色调偏移');
+    expect(liveDetailsHtml).toContain('泛光强度');
+    expect(liveDetailsHtml).toContain('泛光阈值');
+    expect(liveDetailsHtml).not.toContain('曝光时间');
+    expect(liveDetailsHtml).not.toContain('>增益<');
+
+    // Switch to 图传 (fpv-link): exact calibrated preset + still shows 曝光补偿 (EV)
+    applyImagingPreset(
+      'fpv-link',
+      useAppStore.getState().renderQuality,
+      useAppStore.getState().patchRenderQuality
+    );
+    expect(useAppStore.getState().renderQuality.mainImaging).toMatchObject({
+      ispProfile: 'fpv-link',
+      autoExposure: true,
+      exposureEv: 0.31,
+      temperature: 0.047,
+      tint: 0.021,
+      gamma: 1.09,
+      contrast: 1.045,
+      saturation: 1.35,
+      bloomStrength: 0.115,
+      bloomThreshold: 2.28,
+    });
+    const fpvDetailsHtml = renderWithI18n(
+      React.createElement(QuickGraphicsPopover, {
+        onClose: () => {},
+        defaultImagingDetailsOpen: true,
+        renderQualityOverride: useAppStore.getState().renderQuality,
+      })
+    );
+    expect(fpvDetailsHtml).toContain('自动曝光');
+    expect(fpvDetailsHtml).toContain('曝光补偿');
+    expect(fpvDetailsHtml).toContain('EV');
+    expect(fpvDetailsHtml).not.toContain('曝光时间');
+
+    // Switch to 海康 (hikvision-low-exp): hides 自动曝光, reveals 曝光时间 (0.1–30.0 ms) + 增益 (0–24.0 dB)
+    applyImagingPreset(
+      'hikvision-low-exp',
+      useAppStore.getState().renderQuality,
+      useAppStore.getState().patchRenderQuality
+    );
+    expect(useAppStore.getState().renderQuality.mainImaging).toMatchObject({
+      ispProfile: 'hikvision-low-exp',
+      autoExposure: false,
+      exposureMs: 2.0,
+      gainDb: 0.0,
+      exposureEv: -3.0,
+      temperature: 0.0,
+      tint: 0.0,
+      gamma: 1.0,
+      contrast: 1.0,
+      saturation: 1.0,
+      bloomStrength: 0.035,
+      bloomThreshold: 2.55,
+    });
+    const hikDetailsHtml = renderWithI18n(
+      React.createElement(QuickGraphicsPopover, {
+        onClose: () => {},
+        defaultImagingDetailsOpen: true,
+        renderQualityOverride: useAppStore.getState().renderQuality,
+      })
+    );
+    expect(hikDetailsHtml).not.toContain('自动曝光');
+    expect(hikDetailsHtml).not.toContain('曝光补偿');
+    expect(hikDetailsHtml).toContain('曝光时间');
+    expect(hikDetailsHtml).toContain('min="0.1"');
+    expect(hikDetailsHtml).toContain('max="30"');
+    expect(hikDetailsHtml).toContain('ms');
+    expect(hikDetailsHtml).toContain('增益');
+    expect(hikDetailsHtml).toContain('min="0"');
+    expect(hikDetailsHtml).toContain('max="24"');
+    expect(hikDetailsHtml).toContain('dB');
+
+    // Editing exposureMs / gainDb while in 海康 preserves ispProfile === 'hikvision-low-exp' & syncs aimbotImaging
+    applyManualExposure(
+      { exposureMs: 4.0, gainDb: 6.0 },
+      useAppStore.getState().renderQuality,
+      useAppStore.getState().patchRenderQuality
+    );
+    expect(useAppStore.getState().renderQuality.mainImaging.ispProfile).toBe('hikvision-low-exp');
+    expect(useAppStore.getState().renderQuality.mainImaging.exposureMs).toBe(4.0);
+    expect(useAppStore.getState().renderQuality.mainImaging.gainDb).toBe(6.0);
+    expect(useAppStore.getState().renderQuality.aimbotImaging.exposureMs).toBe(4.0);
+    expect(useAppStore.getState().renderQuality.aimbotImaging.gainDb).toBe(6.0);
+    expect(useAppStore.getState().renderQuality.aimbotExposureMs).toBe(4.0);
+
+    // Editing color/bloom detail flips ispProfile to 'custom'
+    applyImagingDetailPatch(
+      { saturation: 1.25 },
+      useAppStore.getState().renderQuality,
+      useAppStore.getState().patchRenderQuality
+    );
+    expect(useAppStore.getState().renderQuality.mainImaging.ispProfile).toBe('custom');
+    expect(useAppStore.getState().renderQuality.mainImaging.saturation).toBe(1.25);
+
+    // Verify exposure conversion & unified WebGL2/WebGPU ISP shader alignment
+    expect(exposureMsToEv(2.0, 0)).toBe(-3);
+    expect(exposureEvToMs(-3.0)).toBe(2);
+    expect(exposureEvToMs(-20.0)).toBe(0.1);
+    expect(exposureEvToMs(10.0)).toBe(30);
+    expect(computeImagingExposure(DEFAULT_RENDER_QUALITY.mainImaging)).toBeCloseTo(1.0, 5);
+    expect(computeImagingExposure(DEFAULT_RENDER_QUALITY.aimbotImaging)).toBeCloseTo(0.125, 5);
+    expect(WEBGL_EMITTER_OUTPUT_FRAG).toContain('uniform float uTemperature;');
+    expect(WEBGL_EMITTER_OUTPUT_FRAG).toContain('uniform float uTint;');
+    expect(WEBGL_EMITTER_OUTPUT_FRAG).toContain('uniform float uExposure;');
+    expect(WEBGL_EMITTER_OUTPUT_FRAG).toContain('uniform float uGamma;');
+    expect(WEBGL_EMITTER_OUTPUT_FRAG).toContain('uniform float uSaturation;');
+    expect(WEBGL_EMITTER_OUTPUT_FRAG).toContain('uniform float uContrast;');
+    useAppStore.getState().resetStore();
   });
 
   it('renders HudRoomPanel, HudConsole, OfficialMouseInputStrip & PlayerSettingsPanelView', () => {

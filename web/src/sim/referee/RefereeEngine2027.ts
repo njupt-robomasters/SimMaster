@@ -241,6 +241,16 @@ export class RefereeEngine2027 {
     return true;
   }
 
+  private clearStaleFireLocks(): void {
+    for (const robot of this.state.robots.values()) {
+      robot.heatLockActive = false;
+      robot.heatAtLock = 0;
+      robot.fireLockRemaining = 0;
+      robot.fireLockTotal = 0;
+      robot.matchLockActive = false;
+    }
+  }
+
   skipToStage(target: MatchStage): void {
     if (this.state.rules.isFreeRoam) return;
     if (target === MATCH_STAGE.InProgress) {
@@ -251,14 +261,17 @@ export class RefereeEngine2027 {
       updateRuneOpportunitiesState(this.state);
     } else if (target === MATCH_STAGE.Preparation) {
       this.state.stage = MATCH_STAGE.Preparation;
+      this.clearStaleFireLocks();
       resetPracticeRuneState(this.state);
       this.state.phaseRemaining = this.state.rules.preparationSeconds;
     } else if (target === MATCH_STAGE.SelfCheck) {
       this.state.stage = MATCH_STAGE.SelfCheck;
+      this.clearStaleFireLocks();
       resetPracticeRuneState(this.state);
       this.state.phaseRemaining = this.state.rules.selfCheckSeconds;
     } else if (target === MATCH_STAGE.Countdown5s) {
       this.state.stage = MATCH_STAGE.Countdown5s;
+      this.clearStaleFireLocks();
       resetPracticeRuneState(this.state);
       this.state.phaseRemaining = this.state.rules.countdownSeconds;
     } else if (target === MATCH_STAGE.NotStarted) {

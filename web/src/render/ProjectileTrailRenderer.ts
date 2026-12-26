@@ -11,13 +11,13 @@ export const STREAK_MIN_LENGTH_M = 0.035;
 export const STREAK_MAX_LENGTH_M = 0.55;
 
 // Calibrated to native SimRender (Vec{48, 310, 178} / 100) & real UV-charged RoboMaster 17mm phosphor:
-// luminous mint-cyan / aqua-green (#6DFFC6 family) that triggers a delicate bloom halo above 1.85
-// without clipping ACES Filmic to harsh white.
+// luminous mint-cyan / aqua-green (#6DFFC6 family) cleanly above LIVE_BLOOM_THRESHOLD (2.55) so
+// flying bullets & streaks exhibit a crisp phosphor glow under LIVE exposure without clipping ACES to white.
 export const PHOSPHOR_CHROMA_RGB = [48 / 310, 1.0, 178 / 310] as const;
-export const FLYING_EMISSIVE_PEAK_17MM = 3.1;
-export const FLYING_EMISSIVE_PEAK_42MM = 3.35;
-export const STREAK_EMISSIVE_PEAK_17MM = 3.0;
-export const STREAK_EMISSIVE_PEAK_42MM = 3.25;
+export const FLYING_EMISSIVE_PEAK_17MM = 4.0;
+export const FLYING_EMISSIVE_PEAK_42MM = 4.2;
+export const STREAK_EMISSIVE_PEAK_17MM = 3.85;
+export const STREAK_EMISSIVE_PEAK_42MM = 4.05;
 export const RESTING_EMISSIVE_PEAK = 0.72;
 
 // Strictly <= 768 instances per InstancedMesh (768 * 64B = 49,152B << 65,536B WebGPU uniform buffer limit).
@@ -25,10 +25,15 @@ export const MAX_ACTIVE_INSTANCES = 512;
 export const MAX_RESTING_INSTANCES = 768;
 
 const PREWARMED_POOL = 256;
-const CAMERA_NEAR_MARGIN_M = 0.1;
+export const CAMERA_NEAR_MARGIN_M = 0.055;
 const CAMERA_AXIS_GUARD_RADIUS_SQ = 0.18 * 0.18;
 const GLOW_SETTLE_RATE = 8.0;
 const BOUNCE_DOT_THRESHOLD = 0.72;
+const HIDDEN_INSTANCE_MATRIX = new THREE.Matrix4().compose(
+  new THREE.Vector3(0, -1e6, 0),
+  new THREE.Quaternion(),
+  new THREE.Vector3(0, 0, 0),
+);
 
 interface TrackedProjectile {
   id: number;
@@ -185,27 +190,47 @@ function makeInstancedMesh(
 ): THREE.InstancedMesh {
   const mesh = new THREE.InstancedMesh(geo, mat, maxCount);
   mesh.name = name;
-  mesh.count = 0;
+  // Keep mesh.count permanently fixed at maxCount so Three.js r175 WebGPU InstancedMeshNode
+  // compiles a full UBO array<mat4x4<f32>, maxCount> instead of freezing at 1 on the first shot.
+  mesh.count = maxCount;
   mesh.visible = false;
   mesh.frustumCulled = false;
   mesh.castShadow = false;
   mesh.receiveShadow = false;
   mesh.renderOrder = renderOrder;
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  for (let i = 0; i < maxCount; i++) {
+    mesh.setMatrixAt(i, HIDDEN_INSTANCE_MATRIX);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
   if (withColor) {
     mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(maxCount * 3), 3);
     mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    mesh.instanceColor.needsUpdate = true;
   }
   return mesh;
 }
 
-function flushMesh(mesh: THREE.InstancedMesh, count: number): void {
-  mesh.count = count;
+function flushMesh(mesh: THREE.InstancedMesh, count: number, prevCount: number): number {
+  for (let i = count; i < prevCount; i++) {
+    mesh.setMatrixAt(i, HIDDEN_INSTANCE_MATRIX);
+  }
   mesh.visible = count > 0;
-  if (count > 0) {
+  if (count > 0 || prevCount > 0) {
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }
+  return count;
+}
+
+function resetInstancedMesh(mesh: THREE.InstancedMesh, maxCount: number): void {
+  for (let i = 0; i < maxCount; i++) {
+    mesh.setMatrixAt(i, HIDDEN_INSTANCE_MATRIX);
+  }
+  mesh.count = maxCount;
+  mesh.visible = false;
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
 }
 
 /**
@@ -249,6 +274,9 @@ export class ProjectileTrailRenderer {
   private allocatedRecordCount = 0;
   private frameCounter = 0;
   private lastTimestampMs = -1;
+  private prevFlyingCount = 0;
+  private prevStreakCount = 0;
+  private prevRestingCount = 0;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -307,6 +335,18 @@ export class ProjectileTrailRenderer {
     for (let i = 0; i < PREWARMED_POOL; i++) {
       this.freePool.push(this.emptyRecord());
     }
+  }
+
+  get activeFlyingCount(): number {
+    return this.prevFlyingCount;
+  }
+
+  get activeStreakCount(): number {
+    return this.prevStreakCount;
+  }
+
+  get activeRestingCount(): number {
+    return this.prevRestingCount;
   }
 
   getPoolStats(): { activeCount: number; pooledCount: number; allocatedRecords: number } {
@@ -490,9 +530,9 @@ export class ProjectileTrailRenderer {
       }
     }
 
-    flushMesh(this.flyingBallMesh, flyingCount);
-    flushMesh(this.restingBallMesh, restingCount);
-    flushMesh(this.streakMesh, streakCount);
+    this.prevFlyingCount = flushMesh(this.flyingBallMesh, flyingCount, this.prevFlyingCount);
+    this.prevRestingCount = flushMesh(this.restingBallMesh, restingCount, this.prevRestingCount);
+    this.prevStreakCount = flushMesh(this.streakMesh, streakCount, this.prevStreakCount);
   }
 
   reset(): void {
@@ -501,9 +541,12 @@ export class ProjectileTrailRenderer {
     }
     this.activeRecords.length = 0;
     this.trackedById.clear();
-    flushMesh(this.flyingBallMesh, 0);
-    flushMesh(this.restingBallMesh, 0);
-    flushMesh(this.streakMesh, 0);
+    resetInstancedMesh(this.flyingBallMesh, MAX_ACTIVE_INSTANCES);
+    resetInstancedMesh(this.restingBallMesh, MAX_RESTING_INSTANCES);
+    resetInstancedMesh(this.streakMesh, MAX_ACTIVE_INSTANCES);
+    this.prevFlyingCount = 0;
+    this.prevRestingCount = 0;
+    this.prevStreakCount = 0;
     this.lastTimestampMs = -1;
   }
 

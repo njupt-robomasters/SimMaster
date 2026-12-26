@@ -1030,6 +1030,7 @@ export class AssetManager {
     const normalized = normalizeAssetPath(relPath);
     const entry = this.filesByPath.get(normalized);
     if (!entry) return;
+    this.revokeObjectUrl(normalized);
     const mime = contentType || entry.contentType || 'application/octet-stream';
     const blob = new Blob([bytes], { type: mime });
     const now = Date.now();
@@ -1048,12 +1049,9 @@ export class AssetManager {
     );
   }
 
-  /**
-   * Evicts a single bad entry from `simmaster-assets`, fetches fresh bytes directly from
-   * network origin (`?v=<sha8>`), updates IndexedDB when present in the manifest, and returns
-   * a loadable URL (fresh blob URL or direct origin URL).
-   */
-  async refetchAsset(relPath: string): Promise<string | null> {
+  private async refetchAssetInternal(
+    relPath: string,
+  ): Promise<{ url: string; blob: Blob } | null> {
     const normalized = normalizeAssetPath(relPath);
     await this.evictCachedAsset(normalized);
 
@@ -1096,12 +1094,22 @@ export class AssetManager {
     }
 
     if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
-      return originUrl;
+      return { url: originUrl, blob };
     }
 
     const url = URL.createObjectURL(blob);
     this.objectUrls.set(normalized, { url, sha256: entry?.sha256 ?? '' });
-    return url;
+    return { url, blob };
+  }
+
+  /**
+   * Evicts a single bad entry from `simmaster-assets`, fetches fresh bytes directly from
+   * network origin (`?v=<sha8>`), updates IndexedDB when present in the manifest, and returns
+   * a loadable URL (fresh blob URL or direct origin URL).
+   */
+  async refetchAsset(relPath: string): Promise<string | null> {
+    const refetched = await this.refetchAssetInternal(relPath);
+    return refetched ? refetched.url : null;
   }
 
   /**
@@ -1128,30 +1136,30 @@ export class AssetManager {
     decode: (blob: Blob) => Promise<T> | T,
   ): Promise<T> {
     const normalized = normalizeAssetPath(relPath);
-    const hadCached = await this.storage.hasBlob(normalized);
-    const initialBlob = await this.getBlob(normalized);
+    const entry = this.filesByPath.get(normalized);
+    const existingRecord = await this.storage.getRecord(normalized);
+    const servedFromCache = Boolean(
+      existingRecord && (!entry || existingRecord.sha256 === entry.sha256),
+    );
+    const initialBlob = servedFromCache ? existingRecord!.blob : await this.getBlob(normalized);
     if (!initialBlob) {
       throw new Error(`Asset "${normalized}" could not be loaded`);
     }
     try {
       return await decode(initialBlob);
     } catch (firstErr) {
-      if (!hadCached) {
+      if (!servedFromCache) {
         throw firstErr;
       }
       this.logger?.warn?.(
         'AssetManager',
         `Decode failed for cached "${normalized}", evicting and refetching fresh copy: ${String(firstErr)}`,
       );
-      const refreshedUrl = await this.refetchAsset(normalized);
-      if (!refreshedUrl) {
+      const refetched = await this.refetchAssetInternal(normalized);
+      if (!refetched) {
         throw firstErr;
       }
-      const repairedBlob = await this.storage.getBlob(normalized);
-      if (!repairedBlob) {
-        throw firstErr;
-      }
-      return await decode(repairedBlob);
+      return await decode(refetched.blob);
     }
   }
 
@@ -1168,9 +1176,21 @@ export class AssetManager {
   }
 
   async getJson<T = unknown>(relPath: string): Promise<T | null> {
-    const text = await this.getText(relPath);
-    if (text === null) return null;
-    return JSON.parse(text) as T;
+    const normalized = normalizeAssetPath(relPath);
+    const entry = this.filesByPath.get(normalized);
+    const existingRecord = await this.storage.getRecord(normalized);
+    if (!existingRecord && !entry) return null;
+    try {
+      return await this.decodeWithSelfHeal<T>(normalized, async (blob) => {
+        const text = await blob.text();
+        return JSON.parse(text) as T;
+      });
+    } catch (err) {
+      if (err instanceof Error && err.message === `Asset "${normalized}" could not be loaded`) {
+        return null;
+      }
+      throw err;
+    }
   }
 
   async getObjectUrl(relPath: string): Promise<string | null> {

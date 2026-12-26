@@ -9,6 +9,12 @@ import {
 } from '@/contracts';
 import { extractDevicePropJoints } from './ArenaSceneManager';
 import {
+  calibrateStructuralPropMaterial,
+  createOpticalCrystalSleeveMaterial,
+  prepareInteractivePropLightTarget,
+  updateArenaPropEmissiveMaterials,
+} from './ArenaPropMaterials';
+import {
   PROP_GROUP_CROWN_BLUE,
   PROP_GROUP_CROWN_RED,
   PROP_GROUP_OUTPOST_BLUE_FOOT,
@@ -481,5 +487,148 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     // Base crystal sleeve at max HP (1.60) sits softly inside knee (>0, << active LED) without blowout
     const sleeveOut = computePeakBloomExcess(1.6, 0.01, 0.01);
     expect(sleeveOut[0]).toBeLessThan(0.1);
+  });
+
+  it('calibrates structural & interactive materials across all 5 arena props (including dart door) without grey washout or flat silhouettes', () => {
+    const dummyFlatNormal = new THREE.Texture();
+    const metalNormal = new THREE.Texture();
+    const disposables: Array<{ dispose(): void }> = [];
+
+    // 1. Primary obsidian powder-coated steel (Base petals, Outpost shaft, Energy gantry, Dart door panel)
+    const powderCoat = new THREE.MeshStandardMaterial({
+      name: 'Official prop finish',
+      color: new THREE.Color(0.009, 0.011, 0.017),
+      roughness: 0.72,
+      metalness: 0.13,
+      normalMap: dummyFlatNormal,
+      normalScale: new THREE.Vector2(0, 0),
+    });
+    calibrateStructuralPropMaterial(powderCoat);
+    expect(powderCoat.normalMap).toBeNull();
+    expect(powderCoat.roughness).toBeGreaterThanOrEqual(0.48);
+    expect(powderCoat.roughness).toBeLessThanOrEqual(0.58);
+    expect(powderCoat.envMapIntensity).toBeCloseTo(0.36, 2);
+    expect(powderCoat.color.r).toBeLessThan(0.015);
+
+    // 2. Tech Core 6-DOF anodized black CNC housing
+    const coreHousing = new THREE.MeshStandardMaterial({
+      name: 'Tech core housing',
+      color: new THREE.Color(0.009, 0.011, 0.017),
+      roughness: 0.71,
+      metalness: 0.14,
+      normalMap: dummyFlatNormal,
+      normalScale: new THREE.Vector2(0, 0),
+    });
+    calibrateStructuralPropMaterial(coreHousing);
+    expect(coreHousing.normalMap).toBeNull();
+    expect(coreHousing.roughness).toBeCloseTo(0.44, 2);
+    expect(coreHousing.metalness).toBeCloseTo(0.34, 2);
+    expect(coreHousing.envMapIntensity).toBeCloseTo(0.44, 2);
+
+    // 3. Dart Station door bracket (metal-mr G≈0.539) & architectural Station paint (anti-neon)
+    const doorBracket = new THREE.MeshStandardMaterial({
+      name: 'Door bracket',
+      color: new THREE.Color(0.014, 0.017, 0.023),
+      roughness: 0.62,
+      metalness: 0.24,
+      normalMap: metalNormal,
+      normalScale: new THREE.Vector2(0.09, 0.09),
+    });
+    calibrateStructuralPropMaterial(doorBracket);
+    expect(doorBracket.normalMap).toBe(metalNormal);
+    expect(doorBracket.roughness).toBeGreaterThanOrEqual(0.8);
+    expect(doorBracket.metalness).toBeCloseTo(0.42, 2);
+    expect(doorBracket.envMapIntensity).toBeCloseTo(0.46, 2);
+
+    const stationPaintRed = new THREE.MeshStandardMaterial({
+      name: 'Station paint',
+      color: new THREE.Color(1.0, 0.006, 0.002),
+      roughness: 0.69,
+      metalness: 0.05,
+      normalMap: metalNormal,
+      normalScale: new THREE.Vector2(0.09, 0.09),
+    });
+    calibrateStructuralPropMaterial(stationPaintRed);
+    expect(stationPaintRed.color.r).toBeLessThan(0.5);
+    expect(stationPaintRed.roughness).toBeGreaterThanOrEqual(0.94);
+    expect(stationPaintRed.envMapIntensity).toBeCloseTo(0.20, 2);
+
+    // 4. Dart door sliding rails & neutral alloy hardware (bc=[0.319])
+    const doorRail = new THREE.MeshStandardMaterial({
+      name: 'Official prop finish',
+      color: new THREE.Color(0.319, 0.319, 0.319),
+      roughness: 0.79,
+      metalness: 0.08,
+      normalMap: dummyFlatNormal,
+      normalScale: new THREE.Vector2(0, 0),
+    });
+    calibrateStructuralPropMaterial(doorRail);
+    expect(doorRail.normalMap).toBeNull();
+    expect(doorRail.roughness).toBeCloseTo(0.48, 2);
+    expect(doorRail.metalness).toBeCloseTo(0.46, 2);
+    expect(doorRail.envMapIntensity).toBeCloseTo(0.46, 2);
+
+    // 5. Interactive targets: Crystal sleeve, Tech Core frosted ring (role=7), Rune bullseye (role=14), Dart R (role=11)
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4));
+    const sleeveSrc = new THREE.MeshStandardMaterial({
+      name: 'Crystal sleeve',
+      normalMap: dummyFlatNormal,
+      normalScale: new THREE.Vector2(0, 0),
+    });
+    const sleeveMat = createOpticalCrystalSleeveMaterial(sleeveSrc, 0);
+    const sleeveTarget = prepareInteractivePropLightTarget(mesh, sleeveMat, 10, 0, 0, 0, disposables);
+    expect(sleeveMat).toBeInstanceOf(THREE.MeshPhysicalMaterial);
+    expect(sleeveMat.clearcoat).toBe(1.0);
+    expect(sleeveMat.ior).toBeCloseTo(1.49, 2);
+    expect(sleeveMat.envMapIntensity).toBeCloseTo(0.68, 2);
+    expect(sleeveMat.emissiveIntensity).toBeLessThan(DEFAULT_BLOOM_THRESHOLD);
+
+    const coreRingMat = new THREE.MeshStandardMaterial({
+      name: 'Tech core LED 7',
+      normalMap: dummyFlatNormal,
+      normalScale: new THREE.Vector2(0, 0),
+    });
+    const coreRingTarget = prepareInteractivePropLightTarget(mesh, coreRingMat, 7, 0, 0, 12, disposables);
+    expect(coreRingMat.normalMap).toBeNull();
+    expect(coreRingMat.roughness).toBeCloseTo(0.62, 2);
+    expect(coreRingMat.metalness).toBe(0);
+
+    const runeDiscMat = new THREE.MeshStandardMaterial({
+      name: 'Prop LEDs red',
+      normalMap: dummyFlatNormal,
+      normalScale: new THREE.Vector2(0, 0),
+    });
+    const runeDiscTarget = prepareInteractivePropLightTarget(mesh, runeDiscMat, 14, 0, 0, 1, disposables);
+    expect(runeDiscMat.normalMap).toBeNull();
+    expect(runeDiscMat.roughness).toBeCloseTo(0.24, 2);
+    expect(runeDiscMat.envMapIntensity).toBeCloseTo(0.28, 2);
+
+    const dartRMat = new THREE.MeshStandardMaterial({
+      name: 'Prop LEDs white R',
+      emissive: new THREE.Color(1, 1, 1),
+      normalMap: dummyFlatNormal,
+      normalScale: new THREE.Vector2(0, 0),
+    });
+    const dartRTarget = prepareInteractivePropLightTarget(mesh, dartRMat, 11, 0, 0, 20, disposables);
+    expect(dartRTarget.baseEmissiveIntensity).toBeCloseTo(6.8, 2);
+
+    updateArenaPropEmissiveMaterials(
+      [sleeveTarget, coreRingTarget, runeDiscTarget, dartRTarget],
+      { ...REST_PROPS, redBaseOpening: 1.0 },
+      0.1,
+      { baseMaxHp: 5000, outpostMaxHp: 1500 },
+      null,
+    );
+    expect(coreRingMat.emissiveIntensity).toBe(0);
+    expect(coreRingMat.color.r).toBeGreaterThan(0.13);
+    expect(runeDiscMat.emissiveIntensity).toBe(0);
+    expect(runeDiscMat.color.r).toBeLessThan(0.01);
+    expect(sleeveMat.emissiveIntensity).toBeLessThan(DEFAULT_BLOOM_THRESHOLD);
+    expect(dartRMat.emissiveIntensity).toBeCloseTo(6.8, 2);
+
+    for (const d of disposables) d.dispose();
+    dummyFlatNormal.dispose();
+    metalNormal.dispose();
+    mesh.geometry.dispose();
   });
 });

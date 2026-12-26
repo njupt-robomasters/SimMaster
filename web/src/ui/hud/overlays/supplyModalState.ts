@@ -17,6 +17,55 @@ export const HERO_42MM_UNIT_COST = 15;
 export const HERO_42MM_QUOTA_WEIGHT = 10;
 export const REMOTE_42MM_AMMO_AMOUNT = 10;
 export const REMOTE_42MM_AMMO_COST = REMOTE_AMMO_COST;
+const UNCAPPED_NON_7V7_QUOTA = 9990;
+
+/**
+ * Matches 2027 `RefereeEngine2027` `canBuyHere` eligibility:
+ * - Own Supply Zone (`inSupplyZone` / RFID bit 0)
+ * - In RMUC 2027 7V7: Own Base (RFID bit 2 Red / bit 3 Blue or `inBaseZone`),
+ *   friendly fully-controlled Outpost (RFID bit 8 Red / bit 9 Blue or `inFriendlyOutpostZone`),
+ *   or Own Sniper Peak (RFID bit 10).
+ */
+export function canRobotUseLocalSupplyZone(
+  snapshot: MatchSnapshot,
+  robot: MatchRobotSnapshot,
+): boolean {
+  const ext = robot as MatchRobotSnapshot & {
+    inBaseZone?: boolean;
+    inFriendlyOutpostZone?: boolean;
+    canBuyHere?: boolean;
+  };
+  if (robot.inSupplyZone || ext.canBuyHere) return true;
+  if (!hasOfficial7v7Props(snapshot.arenaId)) return false;
+
+  const mask1 = robot.rfidMask1 >>> 0;
+  const ownTeamIdx = robot.team === 'blue' ? 1 : 0;
+
+  if (ext.inBaseZone || (mask1 & (1 << (2 + ownTeamIdx))) !== 0) {
+    return true;
+  }
+
+  if (ext.inFriendlyOutpostZone) {
+    return true;
+  }
+
+  const outpostTerritories = snapshot.territories.filter((t) => t.kind === 0);
+  if (outpostTerritories.length > 0) {
+    for (const t of outpostTerritories) {
+      if (t.temporaryOwner !== 'none' || t.fullOwner !== robot.team) continue;
+      const outpostIdx = t.team === 'blue' ? 1 : 0;
+      if ((mask1 & (1 << (8 + outpostIdx))) !== 0) return true;
+    }
+  } else if ((mask1 & (1 << (8 + ownTeamIdx))) !== 0) {
+    return true;
+  }
+
+  if ((mask1 & (1 << 10)) !== 0) {
+    return true;
+  }
+
+  return false;
+}
 
 export function computeSupplyAmountStepper(
   currentAmount: number,
@@ -113,24 +162,34 @@ export function deriveSupplyModalsState(params: {
 
   const isTeamRed = robot ? robot.team === 'red' : viewerTeam === 'red';
   const teamGold = isTeamRed ? snapshot.redGold : snapshot.blueGold;
+  // Only RMUC 2027 7V7 enforces the 1000-round shared team ammo quota cap.
+  // Non-7V7 modes (lab_flat with 999 initial ammo/robot, 3V3, 1V1) bypass the 1000-round cap.
+  const hasTeamAmmoQuotaCap = is7v7;
   // Sentry carries its own free magazine and does not draw from the shared team supply quota.
   const supplyQuotaRobots = snapshot.robots.filter(
     (r) => r.team === (isTeamRed ? 'red' : 'blue') && r.robotId % 100 !== 7,
   );
-  const quota = computeAmmoQuotaStatus(supplyQuotaRobots, teamAmmoQuotaTotal, teamAmmoQuotaUsed);
+  const quota = hasTeamAmmoQuotaCap
+    ? computeAmmoQuotaStatus(supplyQuotaRobots, teamAmmoQuotaTotal, teamAmmoQuotaUsed)
+    : {
+        used: 0,
+        remaining: UNCAPPED_NON_7V7_QUOTA,
+        total: UNCAPPED_NON_7V7_QUOTA,
+        ratio: 1,
+      };
 
   const maxPurchasable = isHero
     ? Math.max(
         0,
         Math.min(
           isPractice
-            ? Math.floor(teamAmmoQuotaTotal / HERO_42MM_QUOTA_WEIGHT)
+            ? Math.floor(quota.total / HERO_42MM_QUOTA_WEIGHT)
             : Math.floor(Math.max(0, teamGold) / HERO_42MM_UNIT_COST),
           Math.floor(quota.remaining / HERO_42MM_QUOTA_WEIGHT),
         ),
       )
     : Math.floor(
-        Math.min(isPractice ? teamAmmoQuotaTotal : Math.max(0, teamGold), quota.remaining) /
+        Math.min(isPractice ? quota.total : Math.max(0, teamGold), quota.remaining) /
           SUPPLY_AMMO_STEP,
       ) * SUPPLY_AMMO_STEP;
 
@@ -142,6 +201,7 @@ export function deriveSupplyModalsState(params: {
   const requiredQuotaEquivalent = isHero
     ? clampedSupplyAmount * HERO_42MM_QUOTA_WEIGHT
     : clampedSupplyAmount;
+  const canBuyLocally = Boolean(robot && canRobotUseLocalSupplyZone(snapshot, robot));
 
   const localSupplyError: string | null = !robot
     ? '请先按 P 登录机器人'
@@ -151,9 +211,11 @@ export function deriveSupplyModalsState(params: {
         ? '仅正式比赛阶段可兑换'
         : !robot.isAlive
           ? '机器人战亡，复活后可兑换'
-          : !isPractice && !robot.inSupplyZone
-            ? '未在补给区'
-            : quota.remaining < requiredQuotaEquivalent
+          : !isPractice && !canBuyLocally
+            ? is7v7
+              ? '未在补给区 / 己方基地 / 己方前哨站'
+              : '未在补给区'
+            : hasTeamAmmoQuotaCap && quota.remaining < requiredQuotaEquivalent
               ? `超出本局全队购弹上限（剩余 ${isHero ? Math.floor(quota.remaining / HERO_42MM_QUOTA_WEIGHT) : quota.remaining} 发）`
               : !isPractice && teamGold < localSupplyCost
                 ? '金币不足，无法兑换'

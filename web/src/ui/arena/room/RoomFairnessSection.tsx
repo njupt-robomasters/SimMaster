@@ -1,7 +1,8 @@
 import React from 'react';
 import { Lock } from 'lucide-react';
 import type { ArenaId, LobbyRules } from '@/contracts';
-import { NativeSegmentedSelector, TacticalToggleSwitch } from '../arenaTheme';
+import { TacticalToggleSwitch } from '../arenaTheme';
+import { EnclosedSegmentedControl } from './RoomPanelChrome';
 
 export interface RoomFairnessSectionProps {
   arenaId: ArenaId;
@@ -21,14 +22,12 @@ const ARENA_OPTIONS: ReadonlyArray<{ value: ArenaId; label: string }> = [
 const CONTROL_RULE_ROWS: ReadonlyArray<{
   key: keyof LobbyRules;
   label: string;
-  description?: string;
 }> = [
-  { key: 'allowDirectControl', label: '允许游戏直控', description: '关闭后仅连接本地单片机引擎可参战' },
-  { key: 'followHostRobotParams', label: '跟随房主战车参数', description: '同步底盘功率、弹速与散热参数' },
+  { key: 'allowDirectControl', label: '允许游戏直控' },
+  { key: 'followHostRobotParams', label: '跟随房主战车参数' },
   { key: 'allowManualSentryControl', label: '允许手动控制哨兵' },
   { key: 'allowRobotUpright', label: '允许一键扶正' },
   { key: 'allowReturnToSpawn', label: '允许一键回出生点' },
-  { key: 'allowDebugMode', label: '允许调试模式', description: '允许展开场地道具与裁判调试能力' },
 ];
 
 const VISIBILITY_RULE_ROWS: ReadonlyArray<{
@@ -48,7 +47,7 @@ const MINIMAP_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
 
 /**
  * Full 1:1 native-parity Fairness & Arena Rules section for `HudRoomPanel`.
- * Editable for solo owner, host, acting host, and room admins; read-only for regular peers.
+ * Uses full-enclosed rounded cards & bordered pill controls (全包裹) with zero thin hairlines.
  */
 export function RoomFairnessSection({
   arenaId,
@@ -61,7 +60,7 @@ export function RoomFairnessSection({
     <div className="space-y-2.5 text-xs" data-room-fairness-section>
       {!canManageRoom && (
         <div
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[3px] bg-[#243548]/65 border border-[#4C6482] text-[10.8px] text-[#B8CCE0]"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#162436]/90 border border-[#3B5678] text-[10.8px] text-[#B8CCE0]"
           data-fairness-readonly-banner
         >
           <Lock className="w-3.5 h-3.5 text-[#7CE6FC] shrink-0" />
@@ -70,9 +69,13 @@ export function RoomFairnessSection({
       )}
 
       {/* Arena Switcher */}
-      <div className={`space-y-1 ${!canManageRoom ? 'opacity-65' : ''}`}>
-        <div className="text-[11px] font-semibold text-[#95ABC6]">赛场地图</div>
-        <NativeSegmentedSelector<ArenaId>
+      <div
+        className={`p-2.5 rounded-md border border-[#2C415C] bg-[#0B1422]/90 space-y-1.5 ${
+          !canManageRoom ? 'opacity-65' : ''
+        }`}
+      >
+        <div className="text-[11.5px] font-semibold text-[#EEF4FC]">赛场地图</div>
+        <EnclosedSegmentedControl<ArenaId>
           height={26}
           value={arenaId}
           options={ARENA_OPTIONS.map((opt) => ({ ...opt, disabled: !canManageRoom }))}
@@ -84,56 +87,67 @@ export function RoomFairnessSection({
 
       {/* Control & Match Fairness */}
       <div
-        className={`p-2.5 rounded-[4px] bg-[#101824]/85 border border-[#283C54] space-y-0.5 ${
+        className={`p-2.5 rounded-md border border-[#2C415C] bg-[#0B1422]/90 space-y-1.5 ${
           !canManageRoom ? 'opacity-65' : ''
         }`}
       >
-        <div className="text-[11.5px] font-semibold text-[#EEF4FC] mb-1">对战与控制规则</div>
-        {CONTROL_RULE_ROWS.map((row, idx) => (
-          <TacticalToggleSwitch
-            key={row.key}
-            title={row.label}
-            description={row.description}
-            compact
-            showDivider={idx < CONTROL_RULE_ROWS.length - 1}
-            disabled={!canManageRoom}
-            checked={Boolean(rules[row.key])}
-            onChange={(checked) => onRulePatch({ [row.key]: checked })}
-          />
-        ))}
+        <div className="text-[11.5px] font-semibold text-[#EEF4FC]">对战与控制规则</div>
+        <div className="space-y-1">
+          {CONTROL_RULE_ROWS.map((row) => (
+            <div
+              key={row.key}
+              className="px-2 py-0.5 rounded-[5px] border border-[#1E3148] bg-[#0F1B2C]/75"
+            >
+              <TacticalToggleSwitch
+                title={row.label}
+                compact
+                showDivider={false}
+                disabled={!canManageRoom}
+                checked={Boolean(rules[row.key])}
+                onChange={(checked) => onRulePatch({ [row.key]: checked })}
+              />
+            </div>
+          ))}
+        </div>
       </div>
 
       {/* Visibility & Information */}
       <div
-        className={`p-2.5 rounded-[4px] bg-[#101824]/85 border border-[#283C54] space-y-1 ${
+        className={`p-2.5 rounded-md border border-[#2C415C] bg-[#0B1422]/90 space-y-1.5 ${
           !canManageRoom ? 'opacity-65' : ''
         }`}
       >
         <div className="text-[11.5px] font-semibold text-[#EEF4FC]">视野与信息</div>
-        <div className="flex items-center justify-between gap-2 py-1 border-b border-[#1C2A3D]">
-          <span className="text-[11.3px] text-[#C2D4E8] shrink-0">小地图可见性</span>
-          <div className="w-[214px]">
-            <NativeSegmentedSelector<number>
-              height={24}
-              value={rules.minimapVisibility}
-              options={MINIMAP_OPTIONS.map((opt) => ({ ...opt, disabled: !canManageRoom }))}
-              onChange={(minimapVisibility) => {
-                if (canManageRoom) onRulePatch({ minimapVisibility });
-              }}
-            />
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-[5px] border border-[#1E3148] bg-[#0F1B2C]/75">
+            <span className="text-[11.3px] text-[#C2D4E8] shrink-0">小地图可见性</span>
+            <div className="w-[228px]">
+              <EnclosedSegmentedControl<number>
+                height={24}
+                value={rules.minimapVisibility}
+                options={MINIMAP_OPTIONS.map((opt) => ({ ...opt, disabled: !canManageRoom }))}
+                onChange={(minimapVisibility) => {
+                  if (canManageRoom) onRulePatch({ minimapVisibility });
+                }}
+              />
+            </div>
           </div>
+          {VISIBILITY_RULE_ROWS.map((row) => (
+            <div
+              key={row.key}
+              className="px-2 py-0.5 rounded-[5px] border border-[#1E3148] bg-[#0F1B2C]/75"
+            >
+              <TacticalToggleSwitch
+                title={row.label}
+                compact
+                showDivider={false}
+                disabled={!canManageRoom}
+                checked={Boolean(rules[row.key])}
+                onChange={(checked) => onRulePatch({ [row.key]: checked })}
+              />
+            </div>
+          ))}
         </div>
-        {VISIBILITY_RULE_ROWS.map((row, idx) => (
-          <TacticalToggleSwitch
-            key={row.key}
-            title={row.label}
-            compact
-            showDivider={idx < VISIBILITY_RULE_ROWS.length - 1}
-            disabled={!canManageRoom}
-            checked={Boolean(rules[row.key])}
-            onChange={(checked) => onRulePatch({ [row.key]: checked })}
-          />
-        ))}
       </div>
     </div>
   );

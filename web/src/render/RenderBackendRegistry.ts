@@ -11,7 +11,7 @@ import {
 export interface RenderBackendFactoryOptions {
   /** Base URL for standalone asset loading (default: './assets'). */
   assetBaseUrl?: string;
-  /** Optional CacheStorage AssetManager resolver hook. */
+  /** Optional IndexedDB AssetManager resolver hook. */
   assetUrlResolver?: AssetUrlResolver;
 }
 

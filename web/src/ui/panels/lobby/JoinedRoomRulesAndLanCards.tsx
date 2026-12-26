@@ -168,11 +168,6 @@ export function JoinedRoomRulesAndLanCards({
           title={t('web.room.ruleEnemyInfo')}
           checked={lobbyRules.showEnemyInfo}
           onChange={(v) => handleRulePatch({ showEnemyInfo: v })}
-        />
-        <TacticalToggleRow
-          title={t('web.room.ruleDebugMode')}
-          checked={lobbyRules.allowDebugMode}
-          onChange={(v) => handleRulePatch({ allowDebugMode: v })}
           showBottomDivider={false}
         />
       </ChamferPanel>

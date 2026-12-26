@@ -4,6 +4,7 @@ import {
   effectiveCoolingRate,
   emitRefereeEvent,
   getTeamState,
+  isHeavyId,
   isRobotAlive,
   MATCH_STAGE,
   teamIndex,
@@ -26,7 +27,7 @@ function awardAtRemaining(
   if (prev > threshold + 1e-8 && rem <= threshold + 1e-8) {
     state.red.gold += amount;
     state.blue.gold += amount;
-    emitRefereeEvent(state, 'periodic_gold', `Periodic income: +${amount} gold.`, 'success', 0);
+    emitRefereeEvent(state, 'periodic_gold', `获得 ${amount} 金币`, 'info', 0);
   }
 }
 
@@ -54,13 +55,14 @@ export function awardDisadvantageCompensationState(state: RefereeRuntimeState): 
   const thresholds = diff >= 400 ? 2 : diff >= 200 ? 1 : 0;
   const trailing = state.red.control < state.blue.control ? state.red : state.blue;
   while (trailing.compensationSteps < thresholds) {
+    const deficit = trailing.compensationSteps === 0 ? 200 : 400;
     trailing.gold += 200;
     trailing.compensationSteps++;
     emitRefereeEvent(
       state,
       'comeback_bonus',
-      `${trailing.team.toUpperCase()} received +200 comeback bonus gold.`,
-      'success',
+      `${trailing.team === 'red' ? '红方' : '蓝方'}胜利点落后 ${deficit} ，获得 200 金币`,
+      'info',
       trailing.team === 'red' ? 1 : 2,
     );
   }
@@ -163,6 +165,14 @@ export function advanceRobotTimersState(state: RefereeRuntimeState, dt: number):
         const ammo = robot.pendingAmmo;
         if (isRobotAlive(robot)) {
           robot.ammoRemaining += ammo;
+          const caliber = isHeavyId(robot.id) ? '42mm' : '17mm';
+          emitRefereeEvent(
+            state,
+            'remote_ammo_effective',
+            `${robot.id % 100}号机器人远程兑换 ${caliber} 弹丸已生效`,
+            'success',
+            robot.team === 'red' ? 1 : 2,
+          );
           state.onSupplyDelivered?.(robot.id, ammo, 0);
         }
         robot.pendingAmmo = 0;
@@ -174,14 +184,31 @@ export function advanceRobotTimersState(state: RefereeRuntimeState, dt: number):
       robot.pendingHealDelay = Math.max(0, robot.pendingHealDelay - dt);
       if (robot.pendingHealDelay <= 1e-9) {
         const before = robot.hp;
-        if (robot.isOnline && isRobotAlive(robot)) {
+        const valid = robot.isOnline && isRobotAlive(robot);
+        if (valid) {
           robot.hp = Math.min(robot.maxHp, robot.hp + computeRemoteHealing(state, robot));
         }
         robot.pendingHealDelay = 0;
         robot.pendingHealAmount = 0;
         robot.pendingHealCost = 0;
-        if (robot.isOnline && isRobotAlive(robot)) {
+        const targetTeam: 1 | 2 = robot.team === 'red' ? 1 : 2;
+        if (valid) {
+          emitRefereeEvent(
+            state,
+            'remote_heal_effective',
+            `${robot.id % 100}号机器人远程兑换 60% 血量已生效`,
+            'success',
+            targetTeam,
+          );
           state.onSupplyDelivered?.(robot.id, 0, robot.hp - before);
+        } else {
+          emitRefereeEvent(
+            state,
+            'remote_heal_invalid',
+            `${robot.id % 100}号机器人远程兑换 60% 血量无效`,
+            'error',
+            targetTeam,
+          );
         }
       }
     }

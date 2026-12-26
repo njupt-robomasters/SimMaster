@@ -602,4 +602,49 @@ describe('AssetManager', () => {
 
     manager.dispose();
   });
+
+  it('auto self-heals corrupt cached JSON in getJson/decodeWithSelfHeal without evicting healthy siblings', async () => {
+    const manifest = makeManifest();
+    let serveCorrupt = true;
+    const fetchedUrls: Array<{ url: string; cache?: RequestCache }> = [];
+
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === './assets/manifest.json') {
+        return new Response(JSON.stringify(manifest), { status: 200 });
+      }
+      fetchedUrls.push({ url, cache: init?.cache });
+      if (url.startsWith('./assets/i18n/zh-CN.json')) {
+        return makeStreamingResponse(
+          serveCorrupt ? '{corrupt json!!!' : JSON.stringify({ hello: 'repaired-ok' }),
+          'application/json',
+        );
+      }
+      return makeStreamingResponse(JSON.stringify({ arenas: ['rmul2027_3v3'] }), 'application/json');
+    });
+
+    const manager = new AssetManager({
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      forceMemory: true,
+    });
+
+    await manager.loadStage0Core();
+    serveCorrupt = false;
+    fetchedUrls.length = 0;
+
+    // getJson detects corrupt cached JSON, evicts ONLY i18n/zh-CN.json, fetches ?v=hash-i18 with no-store, and repairs cache
+    const healed = await manager.getJson<{ hello: string }>('i18n/zh-CN.json');
+    expect(healed).toEqual({ hello: 'repaired-ok' });
+    expect(fetchedUrls).toEqual([
+      { url: './assets/i18n/zh-CN.json?v=hash-i18', cache: 'no-store' },
+    ]);
+
+    // Subsequent reads hit repaired cache with 0 network fetches, and sibling stayed cached throughout
+    fetchedUrls.length = 0;
+    expect(await manager.getJson('i18n/zh-CN.json')).toEqual({ hello: 'repaired-ok' });
+    expect(await manager.getJson('arenas/manifest.json')).toEqual({ arenas: ['rmul2027_3v3'] });
+    expect(fetchedUrls).toHaveLength(0);
+
+    manager.dispose();
+  });
 });

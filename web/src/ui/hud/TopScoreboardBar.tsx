@@ -30,6 +30,7 @@ import {
   resolveFortressState,
 } from './scoreboard/scoreboardHelpers';
 import {
+  OfficialControlProgressBarSvg,
   OfficialEconomyFortressBarSvg,
   OfficialScoreboardPlateSvg,
 } from './scoreboard/ScoreboardPlatesSvg';
@@ -99,8 +100,6 @@ export function TopScoreboardBar({
   showTopRightStats = true,
   hudScale = 1,
   controlZones,
-  redOutpostRebuilds = 0,
-  blueOutpostRebuilds = 0,
 }: TopScoreboardBarProps) {
   const [redEmblemErr, setRedEmblemErr] = useState(false);
   const [blueEmblemErr, setBlueEmblemErr] = useState(false);
@@ -118,9 +117,34 @@ export function TopScoreboardBar({
 
   useEffect(() => {
     if (!ctxMenu && !valEditor && !roundEditor) return;
-    const onKey = (e: KeyboardEvent) => { if (e.code === 'Escape') closeAllFloating(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    const onKeyCapture = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' && e.code !== 'Escape') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      e.stopPropagation();
+      closeAllFloating();
+    };
+    const onPointerDownCapture = (e: PointerEvent) => {
+      const target = e.target;
+      const el =
+        target instanceof Element
+          ? target
+          : target instanceof Node
+            ? target.parentElement
+            : null;
+      if (
+        el?.closest('[data-robot-context-menu], [data-value-editor-popup], [data-round-editor-popup]')
+      ) {
+        return;
+      }
+      closeAllFloating();
+    };
+    window.addEventListener('keydown', onKeyCapture, true);
+    window.addEventListener('pointerdown', onPointerDownCapture, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyCapture, true);
+      window.removeEventListener('pointerdown', onPointerDownCapture, true);
+    };
   }, [ctxMenu, valEditor, roundEditor]);
 
   const is7v7 = hasOfficial7v7Props(snapshot.arenaId);
@@ -240,7 +264,7 @@ export function TopScoreboardBar({
       <div
         className="pointer-events-none absolute inset-x-0 top-0"
         style={{
-          height: Math.round(176 * hudScale),
+          height: Math.round(196 * hudScale),
           background:
             'linear-gradient(180deg, rgba(10,15,22,0.77) 0%, rgba(14,20,30,0.40) 58%, rgba(14,20,30,0) 100%)',
         }}
@@ -259,22 +283,20 @@ export function TopScoreboardBar({
         hudScale={hudScale}
       />
 
-      {/* Main 2027 official top scoreboard (D1 widened Row 1 ~1532px, zero corner overlap at 720p/1080p) */}
+      {/* Main 2027 official top scoreboard (Row 1 unified bottom baseline y=84 @ 1080p) */}
       {!collapsed && (
         <div
-          className="relative z-20 flex w-max shrink-0 flex-col items-center gap-[4px]"
+          className="relative z-20 flex w-max shrink-0 flex-col items-center gap-[12px]"
           style={{ transform: `scale(${hudScale})`, transformOrigin: 'top center' }}
           data-official-scoreboard
         >
           {/* Row A: Outpost | Base HP | Emblem | Scoreboard Plate | Emblem | Base HP | Outpost */}
-          <div className="flex items-start justify-center">
+          <div className="flex h-[84px] items-end justify-center" data-scoreboard-row1="true">
             {is7v7 && (
               <OutpostCluster
                 team="red"
                 hp={snapshot.redOutpostHp}
-                rebuilds={redOutpostRebuilds}
-                fullOwner={redOutpostTerritory?.fullOwner}
-                tempOwner={redOutpostTemp}
+                territory={redOutpostTerritory}
                 canEdit={canManageRoom}
                 onEdit={(rect) => openValueEditorAt('red-outpost-hp', rect)}
               />
@@ -316,17 +338,15 @@ export function TopScoreboardBar({
               <OutpostCluster
                 team="blue"
                 hp={snapshot.blueOutpostHp}
-                rebuilds={blueOutpostRebuilds}
-                fullOwner={blueOutpostTerritory?.fullOwner}
-                tempOwner={blueOutpostTemp}
+                territory={blueOutpostTerritory}
                 canEdit={canManageRoom}
                 onEdit={(rect) => openValueEditorAt('blue-outpost-hp', rect)}
               />
             )}
           </div>
 
-          {/* Row B: Red Roster | Center Economy & Control | Blue Roster (Native 1:1 VerticalAlignment=Center) */}
-          <div className="grid grid-cols-[548px_auto_548px] items-center">
+          {/* Row B: Red Roster | 2027 Control (Top Tier) + Full-Size Gold (Bottom Tier) | Blue Roster */}
+          <div className="grid grid-cols-[548px_auto_548px] items-start" data-scoreboard-row2="true">
             <RosterStrip
               roster={redRoster}
               snapshot={snapshot}
@@ -344,52 +364,30 @@ export function TopScoreboardBar({
               onRightClick={handleRosterRightClick}
             />
 
-            <div className="flex shrink-0 flex-col items-center justify-center gap-1 self-center pt-[4px]" data-center-economy-strip>
-              <div className="flex shrink-0 flex-nowrap items-center justify-center gap-[6px]">
-                {is7v7 && (
-                  <div
-                    className={`pointer-events-auto flex shrink-0 items-center gap-[5px] whitespace-nowrap rounded-[3px] border border-[#E64A4A]/60 bg-[#34141A]/80 px-[8px] py-[3px] ${canManageRoom ? 'cursor-pointer' : ''}`}
-                    onContextMenu={(e) => {
-                      if (!canManageRoom) return;
-                      e.preventDefault();
-                      openValueEditorAt('red-control', e.currentTarget.getBoundingClientRect());
-                    }}
-                  >
-                    <span className="shrink-0 whitespace-nowrap text-[11.5px] font-semibold text-[#F0B8BE]">控制</span>
-                    <span className="shrink-0 whitespace-nowrap font-mono text-[13.5px] font-bold text-white">
-                      {snapshot.redControl}
-                    </span>
-                  </div>
-                )}
-
-                <OfficialEconomyFortressBarSvg
-                  redGold={snapshot.redGold}
-                  blueGold={snapshot.blueGold}
-                  showRed={canSeeRed}
-                  showBlue={canSeeBlue}
-                  isBlueViewer={viewerTeam === 'blue'}
-                  redFortressState={resolveFortressState(snapshot, 'red')}
-                  blueFortressState={resolveFortressState(snapshot, 'blue')}
+            <div
+              className={`flex shrink-0 flex-col items-center justify-start gap-[5px] whitespace-nowrap ${!is7v7 && !is3v3 ? 'pt-[6px]' : ''}`}
+              data-center-economy-strip
+            >
+              {is7v7 && (
+                <OfficialControlProgressBarSvg
+                  redControl={snapshot.redControl}
+                  blueControl={snapshot.blueControl}
                   canEdit={canManageRoom}
                   onRightClickHalf={(side, rect) => openValueEditorAt(side, rect)}
                 />
+              )}
 
-                {is7v7 && (
-                  <div
-                    className={`pointer-events-auto flex shrink-0 items-center gap-[5px] whitespace-nowrap rounded-[3px] border border-[#38B6FF]/60 bg-[#102B40]/80 px-[8px] py-[3px] ${canManageRoom ? 'cursor-pointer' : ''}`}
-                    onContextMenu={(e) => {
-                      if (!canManageRoom) return;
-                      e.preventDefault();
-                      openValueEditorAt('blue-control', e.currentTarget.getBoundingClientRect());
-                    }}
-                  >
-                    <span className="shrink-0 whitespace-nowrap font-mono text-[13.5px] font-bold text-white">
-                      {snapshot.blueControl}
-                    </span>
-                    <span className="shrink-0 whitespace-nowrap text-[11.5px] font-semibold text-[#B6E4FF]">控制</span>
-                  </div>
-                )}
-              </div>
+              <OfficialEconomyFortressBarSvg
+                redGold={snapshot.redGold}
+                blueGold={snapshot.blueGold}
+                showRed={canSeeRed}
+                showBlue={canSeeBlue}
+                isBlueViewer={viewerTeam === 'blue'}
+                redFortressState={resolveFortressState(snapshot, 'red')}
+                blueFortressState={resolveFortressState(snapshot, 'blue')}
+                canEdit={canManageRoom}
+                onRightClickHalf={(side, rect) => openValueEditorAt(side, rect)}
+              />
 
               {is3v3 && (
                 <ControlZoneStrip
