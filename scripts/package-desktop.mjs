@@ -31,6 +31,7 @@ const BUILD_ROOT = path.join(REPO_ROOT, 'build');
 const DESKTOP_BUILD_ROOT = path.join(BUILD_ROOT, 'desktop');
 
 const ALLOWED_ELECTRON_LOCALES = new Set(['en-US.pak', 'zh-CN.pak', 'zh-TW.pak']);
+const CF_PAGES_MAX_FILE_BYTES = 25 * 1024 * 1024; // Cloudflare Pages hard single-file limit (25 MiB)
 const ZIP_LOCAL_FILE_HEADER_MAGIC = [0x50, 0x4b, 0x03, 0x04]; // PK\x03\x04
 const LOCK_ERROR_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY']);
 
@@ -367,6 +368,10 @@ function resolveReleaseVersion(appVersion) {
   });
   const isDirty = statusRes.status === 0 && statusRes.stdout.trim().length > 0;
   const dirtySuffix = isDirty ? '-dirty' : '';
+
+  if (process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME?.trim()) {
+    return `${process.env.GITHUB_REF_NAME.trim()}${dirtySuffix}`;
+  }
 
   const tagRes = spawnSync('git', ['describe', '--tags', '--exact-match'], {
     cwd: REPO_ROOT,
@@ -889,6 +894,46 @@ async function verifyNoRepoScriptsBundled(rootDir, { checkResourcesApp = true } 
   }
 }
 
+async function assertCloudflarePagesFileSizeLimit(rootDir, maxBytes = CF_PAGES_MAX_FILE_BYTES) {
+  const violations = [];
+  let fileCount = 0;
+  let largestFile = null;
+
+  async function scan(curDir) {
+    const entries = await fs.readdir(curDir, { withFileTypes: true });
+    for (const entry of entries) {
+      const full = path.join(curDir, entry.name);
+      if (entry.isDirectory()) {
+        await scan(full);
+      } else if (entry.isFile()) {
+        const st = await fs.stat(full);
+        const rel = path.relative(rootDir, full).replace(/\\/g, '/');
+        fileCount += 1;
+        if (!largestFile || st.size > largestFile.size) {
+          largestFile = { rel, size: st.size };
+        }
+        if (st.size > maxBytes) {
+          violations.push({ rel, size: st.size });
+        }
+      }
+    }
+  }
+
+  await scan(rootDir);
+
+  if (violations.length > 0) {
+    violations.sort((a, b) => b.size - a.size);
+    const details = violations
+      .map((v) => `  - ${v.rel}: ${formatMB(v.size)} (${v.size} bytes)`)
+      .join('\n');
+    throw new Error(
+      `Cloudflare Pages single-file size limit exceeded (max ${formatMB(maxBytes)} / ${maxBytes} bytes):\n${details}`,
+    );
+  }
+
+  return { fileCount, largestFile };
+}
+
 async function assertTrueZipMagic(zipPath) {
   const fh = await fs.open(zipPath, 'r');
   try {
@@ -923,7 +968,7 @@ async function createZipArchive(srcDir, destZip, { posixExec = false } = {}) {
     'import os, shutil, stat, sys, zipfile',
     'src, out, posix_flag = sys.argv[1], sys.argv[2], sys.argv[3] == "1"',
     'EXACT_EXEC_NAMES = {',
-    '    "SimMaster", "SimMaster.Engine", "SimRender",',
+    '    "SimMaster", "SimMaster.Engine", "SimMaster.OpenOcd", "SimRender",',
     '    "chrome_crashpad_handler", "chrome-sandbox",',
     '    "renode", "renode-test", "dotnet", "mono", "dxc", "glslangValidator",',
     '    "usbip_attach.py",',
@@ -1369,13 +1414,22 @@ async function packageWebRelease(sources, opts, releaseVer) {
       );
     }
     await verifyNoRepoScriptsBundled(stageDir, { checkResourcesApp: false });
+    const cfSizeStats = await assertCloudflarePagesFileSizeLimit(stageDir);
+    const largestSummary = cfSizeStats.largestFile
+      ? `largest: ${cfSizeStats.largestFile.rel} ${formatMB(cfSizeStats.largestFile.size)}`
+      : 'empty';
+    console.log(
+      `[package-desktop] Verified Cloudflare Pages <= 25 MiB/file gate (${cfSizeStats.fileCount} files; ${largestSummary})`,
+    );
 
     if (!opts.skipZip || opts.webOnly) {
       await fs.mkdir(distDir, { recursive: true });
       await createZipArchive(stageDir, destZip, { posixExec: false });
       await pruneOldDistArchives(distDir, /^SimMaster-.+-web\.zip$/i, zipName);
       const stat = await fs.stat(destZip);
-      console.log(`[package-desktop] Created web archive -> ${destZip} (${formatMB(stat.size)}, verified PK\\x03\\x04 + _headers)`);
+      console.log(
+        `[package-desktop] Created web archive -> ${destZip} (${formatMB(stat.size)}, verified PK\\x03\\x04 + _headers + <= 25 MiB/file)`,
+      );
     }
 
     await publishUnpackedArtifact(stageDir, unpackedRoot, webBaseName, 'unpacked web');
@@ -1891,7 +1945,15 @@ async function main() {
       console.log(`  - ${path.join(webUnpackedDir, 'index.html')} (lock-safe suffix -2/-3 if in use)`);
       console.log(`  - ${path.join(webUnpackedDir, '_headers')} (Cloudflare Pages publish-root headers beside index.html)`);
       if (!opts.skipZip || opts.webOnly) {
-        console.log(`  - ${path.join(distDir, webZipName)} (root contains _headers beside index.html)`);
+        console.log(`  - ${path.join(distDir, webZipName)} (root contains _headers beside index.html; <= 25 MiB/file gate)`);
+      }
+      if (sources.sharedAssets) {
+        const assetsGate = await assertCloudflarePagesFileSizeLimit(sources.sharedAssets);
+        if (assetsGate.largestFile) {
+          console.log(
+            `[package-desktop] Shared assets <= 25 MiB/file gate PASS (${assetsGate.fileCount} files; largest: ${assetsGate.largestFile.rel} ${formatMB(assetsGate.largestFile.size)})`,
+          );
+        }
       }
     }
     if (!opts.webOnly) {

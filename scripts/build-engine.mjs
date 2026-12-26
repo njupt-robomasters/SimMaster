@@ -13,10 +13,14 @@
  *   node scripts/build-engine.mjs [--rid win-x64|linux-x64|osx-arm64] [--configuration Release|Debug]
  *                                 [--test] [--publish [<dir>]] [--no-publish]
  *                                 [--self-contained | --framework-dependent]
+ *                                 [--ensure-renode] [--no-download-renode]
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -47,6 +51,22 @@ const RENODE_EXCLUDED_TOP_FILES = new Set([
 ]);
 const RENODE_EXCLUDED_EXTS = new Set(['.pdb', '.pyc']);
 
+export const RENODE_VERSION = '1.17.1';
+export const RENODE_DOWNLOADS = {
+  windows: {
+    url: `https://github.com/renode/renode/releases/download/v${RENODE_VERSION}/renode-${RENODE_VERSION}.windows-portable.zip`,
+    fileName: `renode-${RENODE_VERSION}.windows-portable.zip`,
+    archiveType: 'zip',
+    sha256: '226e7f984e9532847733ef3befe11063a225991e6ad7e7c1423d1f59edf2e744',
+  },
+  linux: {
+    url: `https://github.com/renode/renode/releases/download/v${RENODE_VERSION}/renode-${RENODE_VERSION}.linux-portable.tar.gz`,
+    fileName: `renode-${RENODE_VERSION}.linux-portable.tar.gz`,
+    archiveType: 'tar.gz',
+    sha256: 'ac94177678f0ad8f76f0a95bb1b8ad666b448d9a71545b1a06c80b3a847f8d9c',
+  },
+};
+
 const RID_PLATFORMS = {
   'win-x64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', openOcdBin: 'SimMaster.OpenOcd.exe', simRenderBin: 'SimRender.exe', isPosix: false },
   'win-arm64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', openOcdBin: 'SimMaster.OpenOcd.exe', simRenderBin: 'SimRender.exe', isPosix: false },
@@ -63,7 +83,7 @@ function detectHostRid() {
   return `linux-${arch}`;
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   let rid = detectHostRid();
   let configuration = 'Release';
   let runTests = false;
@@ -71,6 +91,8 @@ function parseArgs(argv) {
   let publishDir = null;
   let selfContained = true;
   let buildSimRender = false;
+  let ensureRenodeOnly = false;
+  let noDownloadRenode = false;
   let showHelp = false;
 
   for (let i = 0; i < argv.length; i++) {
@@ -81,6 +103,10 @@ function parseArgs(argv) {
       runTests = true;
     } else if (arg === '--build-simrender') {
       buildSimRender = true;
+    } else if (arg === '--ensure-renode') {
+      ensureRenodeOnly = true;
+    } else if (arg === '--no-download-renode') {
+      noDownloadRenode = true;
     } else if (arg === '--no-publish') {
       shouldPublish = false;
     } else if (arg === '--self-contained') {
@@ -124,6 +150,8 @@ function parseArgs(argv) {
     publishDir: resolvedPublishDir,
     selfContained,
     buildSimRender,
+    ensureRenodeOnly,
+    noDownloadRenode,
     showHelp,
   };
 }
@@ -150,17 +178,240 @@ function resolveDotnetExecutable() {
   return exeName;
 }
 
-function resolvePortableRenodeDir(platformDir, renodeBin) {
+export function isPortableRenodeInstalled(dir, renodeBin) {
+  if (!dir || !fs.existsSync(dir)) return false;
+  const required = [
+    renodeBin,
+    '.renode-root',
+    'Infrastructure.dll',
+    'Renode.dll',
+    'Renode.runtimeconfig.json',
+    path.join('scripts', 'monitor.py'),
+    'Renode.deps.json',
+  ];
+  for (const rel of required) {
+    const full = path.join(dir, rel);
+    if (!fs.existsSync(full) || !fs.statSync(full).isFile()) {
+      return false;
+    }
+  }
+  try {
+    const raw = fs.readFileSync(path.join(dir, 'Renode.deps.json'), 'utf8').replace(/^\uFEFF/, '');
+    const deps = JSON.parse(raw);
+    return Boolean(deps?.libraries?.[`Renode/${RENODE_VERSION}`]);
+  } catch {
+    return false;
+  }
+}
+
+export function resolvePortableRenodeDir(platformDir, renodeBin) {
   const candidates = [
     path.join(REPO_ROOT, 'tools', platformDir, 'renode'),
     path.join(REF_SIMMASTER_ROOT, 'tools', platformDir, 'renode'),
   ];
   for (const dir of candidates) {
-    if (fs.existsSync(path.join(dir, renodeBin))) {
+    if (isPortableRenodeInstalled(dir, renodeBin)) {
       return dir;
     }
   }
   return null;
+}
+
+export async function computeFileSha256(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', reject);
+    stream.on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+export async function verifyFileSha256(filePath, expectedSha256, label = path.basename(filePath)) {
+  const expected = expectedSha256.trim().toLowerCase();
+  const actual = (await computeFileSha256(filePath)).toLowerCase();
+  if (actual !== expected) {
+    throw new Error(`SHA-256 mismatch for ${label}: expected ${expected}, got ${actual}`);
+  }
+  return actual;
+}
+
+async function downloadFileAtomic(url, destPath) {
+  const partPath = `${destPath}.part`;
+  fs.rmSync(partPath, { force: true });
+  fs.mkdirSync(path.dirname(destPath), { recursive: true });
+
+  const curlBin = process.platform === 'win32' ? 'curl.exe' : 'curl';
+  const curlRes = spawnSync(
+    curlBin,
+    ['-fsSL', '--retry', '3', '--retry-delay', '2', url, '-o', partPath],
+    { cwd: REPO_ROOT, stdio: 'inherit', windowsHide: true },
+  );
+
+  if (!curlRes.error) {
+    if (curlRes.status !== 0 || !fs.existsSync(partPath)) {
+      fs.rmSync(partPath, { force: true });
+      throw new Error(`Failed to download ${url} via ${curlBin} (exit=${curlRes.status}).`);
+    }
+    fs.renameSync(partPath, destPath);
+    return;
+  }
+
+  if (curlRes.error.code !== 'ENOENT') {
+    fs.rmSync(partPath, { force: true });
+    throw new Error(`Failed to invoke ${curlBin} for ${url}: ${curlRes.error.message}`);
+  }
+
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      fs.rmSync(partPath, { force: true });
+      const res = await fetch(url, { redirect: 'follow' });
+      if (!res.ok || !res.body) {
+        throw new Error(`HTTP ${res.status} ${res.statusText}`);
+      }
+      await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(partPath));
+      fs.renameSync(partPath, destPath);
+      return;
+    } catch (err) {
+      lastErr = err;
+      fs.rmSync(partPath, { force: true });
+    }
+  }
+  throw new Error(`Failed to download ${url} after 3 attempts: ${lastErr?.message || lastErr}`);
+}
+
+function extractArchive(archivePath, archiveType, extractDir) {
+  fs.mkdirSync(extractDir, { recursive: true });
+  if (archiveType === 'tar.gz') {
+    const res = spawnSync('tar', ['-xzf', archivePath, '-C', extractDir], {
+      cwd: REPO_ROOT,
+      stdio: 'inherit',
+      windowsHide: true,
+    });
+    if (res.error || res.status !== 0) {
+      throw new Error(`Failed to extract ${archivePath} with tar (exit=${res.status ?? res.error?.message}).`);
+    }
+    return;
+  }
+
+  if (archiveType === 'zip') {
+    const pyCandidates = process.platform === 'win32'
+      ? [
+          { bin: 'python', args: [] },
+          { bin: 'py', args: ['-3'] },
+          { bin: 'python3', args: [] },
+        ]
+      : [
+          { bin: 'python3', args: [] },
+          { bin: 'python', args: [] },
+        ];
+    for (const py of pyCandidates) {
+      const res = spawnSync(
+        py.bin,
+        [...py.args, '-c', 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])', archivePath, extractDir],
+        { cwd: REPO_ROOT, stdio: 'inherit', windowsHide: true },
+      );
+      if (!res.error && res.status === 0) {
+        return;
+      }
+    }
+    const fallback = process.platform === 'win32'
+      ? spawnSync('tar', ['-xf', archivePath, '-C', extractDir], { cwd: REPO_ROOT, stdio: 'inherit', windowsHide: true })
+      : spawnSync('unzip', ['-q', archivePath, '-d', extractDir], { cwd: REPO_ROOT, stdio: 'inherit', windowsHide: true });
+    if (fallback.error || fallback.status !== 0) {
+      throw new Error(`Failed to extract ZIP archive ${archivePath} (exit=${fallback.status ?? fallback.error?.message}).`);
+    }
+    return;
+  }
+
+  throw new Error(`Unsupported Renode archive type: ${archiveType}`);
+}
+
+function findRenodeRootInExtracted(rootDir, renodeBin, maxDepth = 3) {
+  function walk(dir, depth) {
+    if (isPortableRenodeInstalled(dir, renodeBin)) {
+      return dir;
+    }
+    if (depth >= maxDepth) return null;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const found = walk(path.join(dir, entry.name), depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+  return walk(rootDir, 0);
+}
+
+export async function ensurePortableRenode(platformDir, renodeBin, { autoDownload = true } = {}) {
+  const existing = resolvePortableRenodeDir(platformDir, renodeBin);
+  if (existing) {
+    return existing;
+  }
+  if (!autoDownload) {
+    return null;
+  }
+
+  const downloadSpec = RENODE_DOWNLOADS[platformDir];
+  if (!downloadSpec) {
+    console.warn(
+      `[build-engine] WARNING: Portable Renode ${RENODE_VERSION} auto-download is not available for ${platformDir}; place a portable distribution in ${path.join(REPO_ROOT, 'tools', platformDir, 'renode')}.`,
+    );
+    return null;
+  }
+
+  const platformToolsDir = path.join(REPO_ROOT, 'tools', platformDir);
+  const targetDir = path.join(platformToolsDir, 'renode');
+  const tmpRoot = path.join(platformToolsDir, `.renode-download-${process.pid}-${Date.now()}`);
+  const archivePath = path.join(tmpRoot, downloadSpec.fileName);
+  const extractDir = path.join(tmpRoot, 'extracted');
+
+  fs.mkdirSync(tmpRoot, { recursive: true });
+  try {
+    console.log(
+      `[build-engine] Downloading portable Renode ${RENODE_VERSION} (${platformDir}) from ${downloadSpec.url}...`,
+    );
+    await downloadFileAtomic(downloadSpec.url, archivePath);
+    const digest = await verifyFileSha256(archivePath, downloadSpec.sha256, downloadSpec.fileName);
+    console.log(`[build-engine] Verified SHA-256 for ${downloadSpec.fileName} (${digest})`);
+
+    extractArchive(archivePath, downloadSpec.archiveType, extractDir);
+    const extractedRoot = findRenodeRootInExtracted(extractDir, renodeBin);
+    if (!extractedRoot) {
+      throw new Error(`Downloaded archive ${downloadSpec.fileName} did not contain a valid portable Renode ${RENODE_VERSION} layout.`);
+    }
+
+    const backupDir = path.join(platformToolsDir, `.renode-old-${process.pid}-${Date.now()}`);
+    let movedOld = false;
+    try {
+      if (fs.existsSync(targetDir)) {
+        fs.renameSync(targetDir, backupDir);
+        movedOld = true;
+      }
+      fs.renameSync(extractedRoot, targetDir);
+      if (movedOld) {
+        fs.rmSync(backupDir, { recursive: true, force: true });
+      }
+    } catch (err) {
+      if (movedOld && !fs.existsSync(targetDir) && fs.existsSync(backupDir)) {
+        fs.renameSync(backupDir, targetDir);
+      }
+      throw err;
+    }
+
+    if (platformDir !== 'windows' && process.platform !== 'win32') {
+      fs.chmodSync(path.join(targetDir, renodeBin), 0o755);
+    }
+    if (!isPortableRenodeInstalled(targetDir, renodeBin)) {
+      throw new Error(`Post-install verification failed for portable Renode ${RENODE_VERSION} at ${targetDir}`);
+    }
+
+    console.log(`[build-engine] Installed portable Renode ${RENODE_VERSION} -> ${targetDir}`);
+    return targetDir;
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 }
 
 function runDotnet(dotnetExe, args) {
@@ -529,9 +780,11 @@ function stageSensorsRuntime(publishDir, platInfo) {
   console.log(`[build-engine] Staged runtime/sensors/usbip_attach.py -> ${dst}`);
 }
 
-function stageRenodeRuntime(dotnet, opts, ridArtifactsDir) {
-  const { platInfo, publishDir, configuration } = opts;
-  const portableRenodeDir = resolvePortableRenodeDir(platInfo.platformDir, platInfo.renodeBin);
+async function stageRenodeRuntime(dotnet, opts, ridArtifactsDir) {
+  const { platInfo, publishDir, configuration, noDownloadRenode } = opts;
+  const portableRenodeDir = await ensurePortableRenode(platInfo.platformDir, platInfo.renodeBin, {
+    autoDownload: !noDownloadRenode,
+  });
   if (!portableRenodeDir) {
     console.warn(
       `[build-engine] WARNING: Portable Renode (${platInfo.renodeBin}) not found for ${platInfo.platformDir}; skipped staging runtime/renode/.`,
@@ -624,91 +877,125 @@ function stageRenodeRuntime(dotnet, opts, ridArtifactsDir) {
   return true;
 }
 
-let opts;
-try {
-  opts = parseArgs(process.argv.slice(2));
-} catch (err) {
-  console.error(`[build-engine] ${err.message}`);
-  process.exit(1);
-}
+async function main() {
+  let opts;
+  try {
+    opts = parseArgs(process.argv.slice(2));
+  } catch (err) {
+    console.error(`[build-engine] ${err.message}`);
+    process.exit(1);
+  }
 
-if (opts.showHelp) {
+  if (opts.showHelp) {
+    console.log(
+      [
+        'Usage: node scripts/build-engine.mjs [options]',
+        '',
+        'Options:',
+        `  --rid, -r <rid>             Target RID: win-x64, linux-x64, osx-arm64 (default: ${detectHostRid()})`,
+        '  --configuration, -c <cfg>   Build configuration: Release | Debug (default: Release)',
+        '  --test                      Run SimMaster.Engine.Tests after building',
+        '  --publish [<dir>]           Publish engine (default: build/backend/<rid>/publish/)',
+        '  --no-publish                Build (and optionally test) without publishing',
+        '  --self-contained            Bundle .NET 8 runtime into published output (default)',
+        '  --framework-dependent       Dev-only publish requiring system .NET 8 ASP.NET Core runtime',
+        `  --ensure-renode             Ensure portable Renode ${RENODE_VERSION} is installed (auto-downloads with SHA-256) and exit`,
+        '  --no-download-renode        Disable automatic Renode download when local portable distribution is absent',
+        '  --build-simrender           Compile native SimRender C++17 binary into build/render/<rid>/',
+        '  --help, -h                  Show this help message',
+      ].join('\n'),
+    );
+    process.exit(0);
+  }
+
+  if (opts.ensureRenodeOnly) {
+    const dir = await ensurePortableRenode(opts.platInfo.platformDir, opts.platInfo.renodeBin, {
+      autoDownload: !opts.noDownloadRenode,
+    });
+    if (!dir) {
+      console.error(
+        `[build-engine] Portable Renode ${RENODE_VERSION} is not available for ${opts.platInfo.platformDir}.`,
+      );
+      process.exit(1);
+    }
+    console.log(`[build-engine] Portable Renode ${RENODE_VERSION} ready -> ${dir}`);
+    process.exit(0);
+  }
+
+  const dotnet = resolveDotnetExecutable();
+  const ridArtifactsDir = path.join(BACKEND_BUILD_ROOT, opts.rid);
+  const artifactsProp = `-p:ArtifactsPath=${ridArtifactsDir}`;
+
   console.log(
-    [
-      'Usage: node scripts/build-engine.mjs [options]',
-      '',
-      'Options:',
-      `  --rid, -r <rid>             Target RID: win-x64, linux-x64, osx-arm64 (default: ${detectHostRid()})`,
-      '  --configuration, -c <cfg>   Build configuration: Release | Debug (default: Release)',
-      '  --test                      Run SimMaster.Engine.Tests after building',
-      '  --publish [<dir>]           Publish engine (default: build/backend/<rid>/publish/)',
-      '  --no-publish                Build (and optionally test) without publishing',
-      '  --self-contained            Bundle .NET 8 runtime into published output (default)',
-      '  --framework-dependent       Dev-only publish requiring system .NET 8 ASP.NET Core runtime',
-      '  --build-simrender           Compile native SimRender C++17 binary into build/render/<rid>/',
-      '  --help, -h                  Show this help message',
-    ].join('\n'),
+    `[build-engine] RID=${opts.rid} Config=${opts.configuration} SelfContained=${opts.selfContained} Artifacts=${ridArtifactsDir}`,
   );
-  process.exit(0);
-}
 
-const dotnet = resolveDotnetExecutable();
-const ridArtifactsDir = path.join(BACKEND_BUILD_ROOT, opts.rid);
-const artifactsProp = `-p:ArtifactsPath=${ridArtifactsDir}`;
-
-console.log(
-  `[build-engine] RID=${opts.rid} Config=${opts.configuration} SelfContained=${opts.selfContained} Artifacts=${ridArtifactsDir}`,
-);
-
-if (opts.buildSimRender) {
-  buildSimRenderNative(opts);
-}
-
-runDotnet(dotnet, ['build', SLN_PATH, '-c', opts.configuration, '-warnaserror', artifactsProp, '--nologo']);
-
-if (opts.runTests) {
-  runDotnet(dotnet, ['test', TESTS_CSPROJ, '-c', opts.configuration, artifactsProp, '--no-build', '--nologo']);
-}
-
-if (opts.shouldPublish && opts.publishDir) {
-  fs.mkdirSync(opts.publishDir, { recursive: true });
-  cleanStaleEngineFiles(opts.publishDir);
-
-  const isRelease = opts.configuration.toLowerCase() === 'release';
-  runDotnet(dotnet, [
-    'publish',
-    ENGINE_CSPROJ,
-    '-c',
-    opts.configuration,
-    '-r',
-    opts.rid,
-    '--self-contained',
-    opts.selfContained ? 'true' : 'false',
-    '-p:PublishSingleFile=false',
-    '-p:PublishTrimmed=false',
-    ...(isRelease ? ['-p:DebugType=None', '-p:DebugSymbols=false'] : []),
-    '-warnaserror',
-    artifactsProp,
-    '-o',
-    opts.publishDir,
-    '--nologo',
-  ]);
-
-  for (const extra of ['createdump', 'createdump.exe']) {
-    fs.rmSync(path.join(opts.publishDir, extra), { force: true });
+  if (opts.buildSimRender) {
+    buildSimRenderNative(opts);
   }
 
-  stageOpenOcdRuntime(dotnet, opts, ridArtifactsDir);
+  runDotnet(dotnet, ['build', SLN_PATH, '-c', opts.configuration, '-warnaserror', artifactsProp, '--nologo']);
 
-  if (opts.selfContained) {
-    verifySelfContainedPublish(opts.publishDir, opts.platInfo, opts.rid);
+  if (opts.runTests) {
+    runDotnet(dotnet, ['test', TESTS_CSPROJ, '-c', opts.configuration, artifactsProp, '--no-build', '--nologo']);
   }
 
-  stageSensorsRuntime(opts.publishDir, opts.platInfo);
-  stageRenodeRuntime(dotnet, opts, ridArtifactsDir);
-  stageSimRenderRuntime(opts.publishDir, opts);
+  if (opts.shouldPublish && opts.publishDir) {
+    fs.mkdirSync(opts.publishDir, { recursive: true });
+    cleanStaleEngineFiles(opts.publishDir);
 
-  console.log(`[build-engine] Published (${opts.selfContained ? 'self-contained' : 'framework-dependent'}) -> ${opts.publishDir}`);
+    const isRelease = opts.configuration.toLowerCase() === 'release';
+    runDotnet(dotnet, [
+      'publish',
+      ENGINE_CSPROJ,
+      '-c',
+      opts.configuration,
+      '-r',
+      opts.rid,
+      '--self-contained',
+      opts.selfContained ? 'true' : 'false',
+      '-p:PublishSingleFile=false',
+      '-p:PublishTrimmed=false',
+      ...(isRelease ? ['-p:DebugType=None', '-p:DebugSymbols=false'] : []),
+      '-warnaserror',
+      artifactsProp,
+      '-o',
+      opts.publishDir,
+      '--nologo',
+    ]);
+
+    for (const extra of ['createdump', 'createdump.exe']) {
+      fs.rmSync(path.join(opts.publishDir, extra), { force: true });
+    }
+
+    stageOpenOcdRuntime(dotnet, opts, ridArtifactsDir);
+
+    if (opts.selfContained) {
+      verifySelfContainedPublish(opts.publishDir, opts.platInfo, opts.rid);
+    }
+
+    stageSensorsRuntime(opts.publishDir, opts.platInfo);
+    await stageRenodeRuntime(dotnet, opts, ridArtifactsDir);
+    stageSimRenderRuntime(opts.publishDir, opts);
+
+    console.log(`[build-engine] Published (${opts.selfContained ? 'self-contained' : 'framework-dependent'}) -> ${opts.publishDir}`);
+  }
+
+  console.log(`[build-engine] Done (${opts.rid} / ${opts.configuration}).`);
 }
 
-console.log(`[build-engine] Done (${opts.rid} / ${opts.configuration}).`);
+function isSameFilePath(a, b) {
+  const pa = path.resolve(a);
+  const pb = path.resolve(b);
+  return process.platform === 'win32' ? pa.toLowerCase() === pb.toLowerCase() : pa === pb;
+}
+
+const isMainModule =
+  Boolean(process.argv[1]) && isSameFilePath(process.argv[1], fileURLToPath(import.meta.url));
+
+if (isMainModule) {
+  main().catch((err) => {
+    console.error(`[build-engine] Failed: ${err?.message || err}`);
+    process.exit(1);
+  });
+}

@@ -89,27 +89,39 @@ Windows 使用 `.\SimMaster.ps1`，Linux / macOS 使用 `./SimMaster.sh`。无�
 ## 仓库目录与产物路径
 
 - **源码目录**：`web/`（统一前端）、`desktop/`（Electron 桌面壳）、`backend/`（`.NET 8 SimMaster.Engine` 与 `SimRender`）、`proto/`（Proto3 联机契约 `0.13.0`）、`assets/`（共享压缩资产与清单）、`functions/`（Cloudflare Pages Functions 模板）、`docs/`（专题文档）、`scripts/`（仓库工程与打包脚本）
-- **中间产物**：`web/dist/`、`backend/.artifacts/<rid>/`、`tmp/preview/web/`
+- **中间产物**：`build/web/`、`build/backend/<rid>/publish/`、`build/desktop/`、`tmp/preview/web/`
+- **便携工具缓存**：`tools/<platform>/renode/`（构建引擎时自动获取并校验 SHA-256）
 - **统一发布目录**：`release/`
-  - `SimMaster-<ver>-web.zip`（纯静态网页与共享压缩资产包）
-  - `SimMaster-<ver>-win-x64.zip`（Windows 离线桌面包）
-  - `SimMaster-<ver>-linux-x64.tar.gz`（Linux 离线桌面包）
-  - `SHA256SUMS.txt`（全部发布归档 SHA-256 校验清单）
+  - `release/dist/SimMaster-<ver>-web.zip`（纯静态网页与共享压缩资产包）
+  - `release/dist/SimMaster-<ver>-win-x64.zip`（Windows 离线桌面包）
+  - `release/dist/SimMaster-<ver>-linux-x64.zip`（Linux 离线桌面包）
+  - `release/dist/SHA256SUMS.txt`（全部发布归档 SHA-256 校验清单）
+  - `release/unpacked/`（与 `.zip` 一一对应的解包可运行目录）
 
 ## 分发与部署
 
-### Cloudflare Pages（纯网页托管）
+### Tag 驱动自动发版与 Cloudflare Pages 部署
 
-1. 执行 `pnpm install && pnpm run proto:gen && pnpm run web:build` 构建 `build/web/`（构建会自动将 [`web/_headers`](web/_headers) 输出到站点根目录），将 `assets/` 复制至 `build/web/assets/`（全部单文件严格 `< 25 MiB`），或直接解压 `SimMaster-<ver>-web.zip` 作为站点根目录。
+常规分支提交与 PR 仅运行构建与单元测试；推送 `v*` Git 标签（如 `v0.14.0`）时，GitHub Actions 自动构建并打包 Web、Windows (`win-x64`) 与 Linux (`linux-x64`) 三个 `.zip` 归档及统一 `SHA256SUMS.txt`，发布 GitHub Release（含 `-` 后缀的预发布标签自动标记为 Prerelease），随后将同一份 Web 成品连同根目录 `functions/` 部署至 Cloudflare Pages（正式标签部署至 `main` 生产分支，预发布标签部署至 `preview` 预览分支）。
+
+首次启用需完成以下维护者配置：
+
+1. **创建 Cloudflare Pages Direct Upload 项目**：在 Cloudflare 控制台选择 Direct Upload 模式创建项目（独立于 Git 仓库连接，默认项目名 `simmaster`，或执行 `npx wrangler pages project create simmaster --production-branch=main`），并按需绑定自定义域名。如需使用自定义项目名，在 GitHub 仓库 **Settings → Secrets and variables → Actions → Variables** 中新增 `CF_PAGES_PROJECT`。
+2. **创建最小权限 Cloudflare API Token**：在 Cloudflare **My Profile → API Tokens → Create Token → Custom token** 中创建仅包含 `Account → Cloudflare Pages → Edit` 权限的 Token，记录该 Token 与 `Account ID`。
+3. **配置 GitHub Actions Secrets 并推送标签发版**：在 GitHub 仓库 **Settings → Secrets and variables → Actions → Secrets** 中新增 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`，完成后推送 `v*` 标签（例如 `git tag v0.14.0 && git push origin v0.14.0`）即可触发全链路发版与线上部署。
+
+### Cloudflare Pages 手动部署与缓存策略
+
+1. 执行 `pnpm install && pnpm run proto:gen && pnpm run web:build` 构建 `build/web/`（构建会自动将 [`web/_headers`](web/_headers) 输出到站点根目录），或执行 `node scripts/package-desktop.mjs --web-only` 生成 `release/dist/SimMaster-<ver>-web.zip`（打包阶段自动校验单文件 `<= 25 MiB` 且根目录包含 `_headers` 与 `index.html`）。
 2. 站点根目录 `_headers`（源码位于 [`web/_headers`](web/_headers)）确保 `/`、`index.html`、`assets/manifest.json`、`assets/arenas/manifest.json` 与 `assets/images/brand/*` 实时校验更新，其余哈希分块享受长效缓存。
-3. 如需托管临时 TURN 中继凭证签发，启用 [`functions/api/turn-credentials.ts`](functions/api/turn-credentials.ts) 并在 Cloudflare Pages 配置环境变量（详见联机部署指南）。
+3. 如需托管临时 TURN 中继凭证签发，保留仓库根目录 [`functions/api/turn-credentials.ts`](functions/api/turn-credentials.ts) 并在 Cloudflare Pages 配置环境变量（详见联机部署指南）。
 
 ### GitHub Releases（桌面离线包）
 
 在 Releases 页面下载对应平台压缩包并核对 `SHA256SUMS.txt`：
 
 - **Windows**：解压 `SimMaster-<ver>-win-x64.zip`，直接运行 `SimMaster.exe`（或 `Launch-SimMaster.cmd`）。
-- **Linux**：解压 `SimMaster-<ver>-linux-x64.tar.gz`，执行 `./SimMaster`。
+- **Linux**：解压 `SimMaster-<ver>-linux-x64.zip`，执行 `./SimMaster`。
 
 离线桌面包内嵌前端静态包、共享压缩资产、`.NET 8 SimMaster.Engine` 及对应平台便携运行时，无需互联网即可进行单人物理/单片机仿真与局域网联机。
 
