@@ -46,6 +46,7 @@ export interface WorkerStepRequest {
   superCapEnabled?: boolean;
   powerTripEnabled?: boolean;
   drivePowered?: boolean;
+  gimbalPowered?: boolean;
   props?: RenderPropState;
 }
 

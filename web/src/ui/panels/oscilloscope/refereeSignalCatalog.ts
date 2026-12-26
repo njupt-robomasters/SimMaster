@@ -1,10 +1,11 @@
-import type {
-  ControlSource,
-  MatchRobotSnapshot,
-  MatchSnapshot,
-  McuBoardTelemetry,
-  OscilloscopeSample,
-  SimPerformanceStats,
+import {
+  resolveRobotPowerRails,
+  type ControlSource,
+  type MatchRobotSnapshot,
+  type MatchSnapshot,
+  type McuBoardTelemetry,
+  type OscilloscopeSample,
+  type SimPerformanceStats,
 } from '@/contracts';
 import type {
   RefereeSignalDef,
@@ -648,13 +649,14 @@ export function deriveLiveRefereeValues(params: {
     matchSnapshot?.stage === 6 && matchSnapshot.pausedFromStage !== undefined
       ? matchSnapshot.pausedFromStage
       : (matchSnapshot?.stage ?? 0);
-  const matchFinished = effectiveStage === 5;
-  const inMatch = matchSnapshot?.arenaId !== 'lab_flat' && effectiveStage === 4;
-  const unitOnlineAndAlive = Boolean(!matchFinished && (!robot || (robot.isAlive && robot.isOnline)));
-  const unitFireLocked = Boolean(
-    robot && (robot.fireLockRemainingSeconds > 0 || robot.isHeatLocked || robot.weaknessRemainingSeconds > 0),
-  );
-  const availableAmmo = (robot?.ammoRemaining ?? 0) + (robot?.ammoReserve ?? 0);
+  const matchFinished = matchSnapshot?.stage === 5 || effectiveStage === 5;
+  const powerRails = robot
+    ? resolveRobotPowerRails(robot, matchSnapshot ?? undefined)
+    : {
+        chassisPowerOn: !matchFinished,
+        gimbalPowerOn: !matchFinished,
+        shooterPowerOn: !matchFinished,
+      };
   const teamAmmoPurchased =
     allyTeam === 'blue' ? (matchSnapshot?.blueAmmoPurchased ?? 0) : (matchSnapshot?.redAmmoPurchased ?? 0);
   const allyRuneStage = allyTeam === 'blue' ? (matchSnapshot?.rune.blueStage ?? 0) : (matchSnapshot?.rune.redStage ?? 0);
@@ -725,10 +727,9 @@ export function deriveLiveRefereeValues(params: {
     shooter_barrel_heat_limit: robot?.heatLimit ?? 100,
     chassis_power_limit: powerLimit,
     bullet_speed_limit: isHeavy ? 16.5 : 25,
-    power_management_gimbal_output: unitOnlineAndAlive ? 1 : 0,
-    power_management_chassis_output: unitOnlineAndAlive && (robot?.chassisCutSeconds ?? 0) <= 0 ? 1 : 0,
-    power_management_shooter_output:
-      unitOnlineAndAlive && !unitFireLocked && (!inMatch || availableAmmo > 0) ? 1 : 0,
+    power_management_gimbal_output: powerRails.gimbalPowerOn ? 1 : 0,
+    power_management_chassis_output: powerRails.chassisPowerOn ? 1 : 0,
+    power_management_shooter_output: powerRails.shooterPowerOn ? 1 : 0,
 
     // 0x0202 power_heat_data
     chassis_power: chassisPower,

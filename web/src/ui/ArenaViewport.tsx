@@ -454,13 +454,36 @@ export function ArenaViewport() {
         }
       : null;
 
+  const localPowerRails = localMatchRobot
+    ? {
+        gimbalPowerOn:
+          snapshot.stage !== MatchStage.Settlement &&
+          localMatchRobot.isOnline &&
+          localMatchRobot.isAlive &&
+          !localMatchRobot.isRedCardEjected &&
+          (localMatchRobot.gimbalPowerOn ?? true),
+      }
+    : null;
+  const robotActiveOnline = Boolean(
+    isArenaScreen &&
+      !isSpectator &&
+      snapshot.stage !== MatchStage.Settlement &&
+      (localMatchRobot
+        ? localMatchRobot.isOnline &&
+          localMatchRobot.isAlive &&
+          !localMatchRobot.isRedCardEjected &&
+          (localMatchRobot.screenBlockSeconds ?? 0) <= 0 &&
+          (localPowerRails?.gimbalPowerOn ?? true)
+        : true),
+  );
+
   useEffect(() => {
     inputAdapter.setKeyBindings(keyBindings);
     inputAdapter.setCameraMode(cameraMode);
     inputAdapter.setSuspended(anyModalOpen || !keepCanvasOpaque);
     inputAdapter.setDriverContext({
       isLoggedInPlayer: isArenaScreen && !isSpectator,
-      robotActiveOnline: isArenaScreen && !isSpectator && Boolean(localMatchRobot?.isOnline ?? true),
+      robotActiveOnline,
       allowDirectDrive: (isMcuMode || lobbyRules.allowDirectControl) && hudUiPrefs.keyboardControlSource === 'official',
       isMcuMode: isArenaScreen && isMcuMode && !isSpectator && selectedRobotId > 0,
       allowExtraCameras: lobbyRules.allowExtraCameras,
@@ -470,7 +493,7 @@ export function ArenaViewport() {
     });
   }, [
     inputAdapter, keyBindings, cameraMode, anyModalOpen, keepCanvasOpaque, isArenaScreen, isSpectator,
-    localMatchRobot?.isOnline, isMcuMode, lobbyRules.allowDirectControl, lobbyRules.allowExtraCameras,
+    robotActiveOnline, isMcuMode, lobbyRules.allowDirectControl, lobbyRules.allowExtraCameras,
     lobbyRules.allowRobotUpright, hudUiPrefs.keyboardControlSource,
     canActivatePowerRune, activeRobotCapabilities,
   ]);

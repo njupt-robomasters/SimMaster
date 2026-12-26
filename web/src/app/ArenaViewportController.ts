@@ -1593,9 +1593,18 @@ export class ArenaViewportController {
             ? selfMatch.lastShotSpeedMps
             : snap.muzzleSpeedMps;
       const feederRpm = mFeeder ? mFeeder.speedRadS * radSToRpm : launchingFreqHz * 7.5;
+      const shooterRailOn =
+        selfMatch.shooterPowerOn ??
+        (snap.stage !== 5 &&
+          selfMatch.isOnline &&
+          selfMatch.isAlive &&
+          !selfMatch.isRedCardEjected &&
+          !selfMatch.isHeatLocked &&
+          selfMatch.fireLockRemainingSeconds <= 0 &&
+          selfMatch.weaknessRemainingSeconds <= 0);
       const frictionWheelRpm = mFriction
         ? mFriction.speedRadS * radSToRpm
-        : selfMatch.isAlive && !selfMatch.isDisabled
+        : shooterRailOn
           ? Math.round((snap.muzzleSpeedMps / (Math.PI * 2 * 0.03)) * 60)
           : 0;
 

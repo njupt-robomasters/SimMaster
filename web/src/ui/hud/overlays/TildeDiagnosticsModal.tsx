@@ -1,5 +1,9 @@
 import React from 'react';
-import type { MatchRobotSnapshot } from '@/contracts';
+import {
+  resolveRobotPowerRails,
+  type MatchRobotSnapshot,
+  type MatchSnapshot,
+} from '@/contracts';
 import { getRobotRoleLabel, getRobotShortCode } from '../hudUtils';
 
 /** Official RoboMaster referee module online lamp color (strictly green, zero cyan). */
@@ -46,6 +50,7 @@ export interface DiagnosticModuleEntry {
 
 export interface TildeDiagnosticsModalProps {
   localRobot: MatchRobotSnapshot | undefined;
+  snapshot?: Partial<Pick<MatchSnapshot, 'arenaId' | 'stage' | 'pausedFromStage'>>;
   damageBreakdown?: Partial<RobotDamageBreakdown>;
   moduleStatusOverrides?: Partial<Record<DiagnosticModuleKey, boolean>>;
   hudScale?: number;
@@ -101,28 +106,18 @@ export function computeDamageBreakdownRows(
 export function computeDiagnosticModules(
   localRobot: MatchRobotSnapshot | undefined,
   overrides?: Partial<Record<DiagnosticModuleKey, boolean>>,
+  snapshot?: Partial<Pick<MatchSnapshot, 'arenaId' | 'stage' | 'pausedFromStage'>>,
 ): DiagnosticModuleEntry[] {
   const baseOnline = Boolean(localRobot?.isOnline);
-  const aliveAndEnabled = Boolean(
-    localRobot && localRobot.isOnline && localRobot.isAlive && !localRobot.isDisabled && !localRobot.isRedCardEjected,
+  const aliveAndOnline = Boolean(
+    localRobot && localRobot.isOnline && localRobot.isAlive && !localRobot.isRedCardEjected,
   );
   const rfidDetected = Boolean(
     localRobot && localRobot.isOnline && (localRobot.rfidMask1 !== 0 || localRobot.rfidMask2 !== 0),
   );
-  const chassisHealthy = Boolean(
-    aliveAndEnabled &&
-      localRobot &&
-      localRobot.chassisCutSeconds <= 0 &&
-      localRobot.overpowerRemainingSeconds <= 0,
-  );
-  const shooterHealthy = Boolean(
-    aliveAndEnabled &&
-      localRobot &&
-      !localRobot.isHeatLocked &&
-      localRobot.fireLockRemainingSeconds <= 0,
-  );
+  const rails = resolveRobotPowerRails(localRobot, snapshot);
   const superCapHealthy = Boolean(
-    baseOnline && localRobot && !localRobot.isDisabled && localRobot.superCapEnergyRatio >= 0,
+    aliveAndOnline && localRobot && localRobot.superCapEnergyRatio >= 0,
   );
 
   const resolve = (key: DiagnosticModuleKey, fallback: boolean): boolean =>
@@ -133,15 +128,15 @@ export function computeDiagnosticModules(
     { key: 'armor1', label: '装甲1', group: 'core', online: resolve('armor1', baseOnline) },
     { key: 'armor2', label: '装甲2', group: 'core', online: resolve('armor2', baseOnline) },
     { key: 'armor3', label: '装甲3', group: 'core', online: resolve('armor3', baseOnline) },
-    { key: 'speedMonitor', label: '测速模块', group: 'core', online: resolve('speedMonitor', baseOnline && !localRobot?.isDisabled) },
+    { key: 'speedMonitor', label: '测速模块', group: 'core', online: resolve('speedMonitor', aliveAndOnline) },
     { key: 'vtm', label: '图传', group: 'core', online: resolve('vtm', baseOnline) },
     { key: 'rfid', label: 'RFID', group: 'core', online: resolve('rfid', rfidDetected) },
     { key: 'wifi', label: 'Wi-Fi', group: 'core', online: resolve('wifi', baseOnline) },
     { key: 'lightBar', label: '灯条', group: 'core', online: resolve('lightBar', baseOnline) },
     { key: 'superCap', label: '超级电容', group: 'core', online: resolve('superCap', superCapHealthy) },
-    { key: 'chassisPower', label: '底盘电源', group: 'power', online: resolve('chassisPower', chassisHealthy) },
-    { key: 'gimbalPower', label: '云台电源', group: 'power', online: resolve('gimbalPower', aliveAndEnabled) },
-    { key: 'shooterPower', label: '发射电源', group: 'power', online: resolve('shooterPower', shooterHealthy) },
+    { key: 'chassisPower', label: '底盘电源', group: 'power', online: resolve('chassisPower', rails.chassisPowerOn) },
+    { key: 'gimbalPower', label: '云台电源', group: 'power', online: resolve('gimbalPower', rails.gimbalPowerOn) },
+    { key: 'shooterPower', label: '发射电源', group: 'power', online: resolve('shooterPower', rails.shooterPowerOn) },
   ];
 }
 
@@ -247,12 +242,13 @@ function ModuleStatusCell({ entry }: { entry: DiagnosticModuleEntry }) {
  */
 export function TildeDiagnosticsModal({
   localRobot,
+  snapshot,
   damageBreakdown,
   moduleStatusOverrides,
   hudScale = 1,
 }: TildeDiagnosticsModalProps) {
   const damageRows = computeDamageBreakdownRows(localRobot, damageBreakdown);
-  const modules = computeDiagnosticModules(localRobot, moduleStatusOverrides);
+  const modules = computeDiagnosticModules(localRobot, moduleStatusOverrides, snapshot);
   const coreModules = modules.filter((m) => m.group === 'core');
   const powerModules = modules.filter((m) => m.group === 'power');
   const unitBadge = localRobot

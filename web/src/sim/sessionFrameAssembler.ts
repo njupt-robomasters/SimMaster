@@ -1,5 +1,6 @@
 import {
   resolveRobotFormationPose,
+  resolveRobotPowerRails,
   type ArenaId, type CameraMode, type DirectControlInput, type ExtendedDirectControlInput,
   type MatchRobotSnapshot, type MatchSnapshot, type MatchStartingFormations,
   type RenderCameraPose, type RenderFrameState, type RenderPropState, type RenderQualityConfig,
@@ -493,28 +494,41 @@ export function collectOnlineRobotPositions(
   return map;
 }
 
-/** Resolves native `ArenaMcu.cs`-parity chassis power limit and overpower-trip flags. */
+/** Resolves native `ArenaMcu.cs`-parity 3-rail power policy, chassis limit and overpower-trip flags. */
 export function resolveLocalChassisPowerPolicy(
   arenaId: ArenaId,
   stage: RefereeEngine2027['currentStage'],
   localRef: MatchRobotSnapshot | undefined,
   localManifest: RobotManifest,
   parameters: RobotParameters,
+  pausedFromStage?: RefereeEngine2027['currentStage'],
 ) {
   const resolvedPowerLimitW =
     localRef && localRef.chassisPowerLimitWatts > 0 && stage !== MATCH_STAGE.Settlement
       ? localRef.chassisPowerLimitWatts
       : (localManifest.directDrive.powerLimit?.maxPowerW ?? 80);
-  const drivePowered = localRef
-    ? localRef.isAlive && !localRef.isRedCardEjected && localRef.chassisCutSeconds <= 0
-    : true;
+  const rails = localRef
+    ? resolveRobotPowerRails(localRef, { arenaId, stage, pausedFromStage })
+    : {
+        chassisPowerOn: stage !== MATCH_STAGE.Settlement,
+        gimbalPowerOn: stage !== MATCH_STAGE.Settlement,
+        shooterPowerOn: stage !== MATCH_STAGE.Settlement,
+      };
+  const drivePowered = rails.chassisPowerOn;
+  const gimbalPowered = rails.gimbalPowerOn;
+  const shooterPowered = rails.shooterPowerOn;
   const powerLimitEnabled = !parameters.chassisUnlimitedPower;
+  const effectiveStage = stage === MATCH_STAGE.Paused && pausedFromStage !== undefined ? pausedFromStage : stage;
   const powerTripEnabled =
-    powerLimitEnabled && arenaId !== 'lab_flat' && (stage === MATCH_STAGE.Preparation || stage === MATCH_STAGE.InProgress);
+    powerLimitEnabled &&
+    arenaId !== 'lab_flat' &&
+    (effectiveStage === MATCH_STAGE.Preparation || effectiveStage === MATCH_STAGE.InProgress);
   return {
     resolvedPowerLimitW,
     cutSeconds: localRef?.chassisCutSeconds ?? 0,
     drivePowered,
+    gimbalPowered,
+    shooterPowered,
     powerLimitEnabled,
     powerTripEnabled,
   };

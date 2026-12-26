@@ -533,6 +533,125 @@ public sealed class McuVt13AndRefereeParityTests : IDisposable
         var pausedInputs = McuHilBridgeSupport.BuildMcuInputs(pausedCtx, null, 24.0, 1.0, "");
         Assert.True(pausedInputs.WorldFrozen);
         Assert.Equal(MatchPhase.Running, pausedInputs.Referee.Match.PausedFromPhase);
+
+        // Settlement (Stage 5) & Red-Card ejection cut ALL 3 rails
+        var settledState = McuHilBridgeSupport.MapMatchSnapshotToRefereeState(
+            baseDto with { Stage = 5, Robots = [r] },
+            ArenaMapId.Arena7v7, RobotSlotId.Red3Infantry, Vector3.Zero, 0f);
+        Assert.False(settledState.Ports.Gimbal);
+        Assert.False(settledState.Ports.Chassis);
+        Assert.False(settledState.Ports.Shooter);
+
+        var redCardState = McuHilBridgeSupport.MapMatchSnapshotToRefereeState(
+            baseDto with { Robots = [r with { Hp = 0, IsAlive = false, IsRedCardEjected = true }] },
+            ArenaMapId.Arena7v7, RobotSlotId.Red3Infantry, Vector3.Zero, 0f);
+        Assert.False(redCardState.Ports.Gimbal);
+        Assert.False(redCardState.Ports.Chassis);
+        Assert.False(redCardState.Ports.Shooter);
+
+        // FreeRoam (lab_flat) with 0 ammo keeps all 3 rails ON
+        var freeZeroAmmo = McuHilBridgeSupport.MapMatchSnapshotToRefereeState(
+            baseDto with { ArenaId = "lab_flat", Stage = 0, Robots = [r with { AmmoRemaining = 0, AmmoReserve = 0 }] },
+            ArenaMapId.LabFlat, RobotSlotId.Red3Infantry, Vector3.Zero, 0f);
+        Assert.True(freeZeroAmmo.Ports.Gimbal);
+        Assert.True(freeZeroAmmo.Ports.Chassis);
+        Assert.True(freeZeroAmmo.Ports.Shooter);
+
+        // Explicit DTO rail booleans propagate cleanly when cutting individual rails
+        var explicitCut = McuHilBridgeSupport.MapMatchSnapshotToRefereeState(
+            baseDto with { Robots = [r with { ShooterPowerOn = false }] },
+            ArenaMapId.Arena7v7, RobotSlotId.Red3Infantry, Vector3.Zero, 0f);
+        Assert.True(explicitCut.Ports.Gimbal);
+        Assert.True(explicitCut.Ports.Chassis);
+        Assert.False(explicitCut.Ports.Shooter);
+    }
+
+    [Fact]
+    public void CanMotors_And_0x0201_EnforceIndependent3RailPowerCutoffs_ZeroTorqueAndCanSilence()
+    {
+        var spec = new MotorSpec("DJI_CURRENT", MaxTorqueNm: 3.0, MaxCurrentA: 20.0,
+            Inertia: 0.001, ResistanceOhm: 0.2, Viscosity: 0.01, RawCurrent: 16384);
+        var chassisMotor = new CanMotor(
+            new MotorBinding("wheel_l", "wheel_l", "down", "can1", "M3508", 0x200, 0x201, "chassis"), spec);
+        var gimbalMotor = new CanMotor(
+            new MotorBinding("yaw", "gimbal_yaw", "up", "can1", "GM6020", 0x1FF, 0x205, "gimbal"), spec);
+        var shooterMotor = new CanMotor(
+            new MotorBinding("fric_l", "fric_l", "up", "can2", "M3508", 0x200, 0x201, "shooter"), spec);
+        var motors = new[] { chassisMotor, gimbalMotor, shooterMotor };
+
+        var fullCmd = new byte[8];
+        BinaryPrimitives.WriteInt16BigEndian(fullCmd.AsSpan(0), 8192); // 50% torque on slot 0 (0x201 & 0x205)
+
+        void StepRailTick(PowerPorts ports, long nowUs, out List<BusFrame> emittedFrames)
+        {
+            emittedFrames = [];
+            foreach (var m in motors)
+            {
+                bool powered = ports.Supplies(m.Binding.PowerPort);
+                m.Step(angleRad: 0, speedRadS: 0, voltage: 24.0, powered: powered, dt: 0.001);
+                m.Receive(new CanFrame(m.Binding.CommandId, fullCmd));
+                m.Step(angleRad: 0, speedRadS: 0, voltage: 24.0, powered: powered, dt: 0.001);
+                m.Advance(nowUs + 2000, emittedFrames);
+            }
+        }
+
+        // 1. All 3 rails ON -> all 3 motors powered, online, non-zero torque, emitting CAN feedback
+        StepRailTick(new PowerPorts(Chassis: true, Gimbal: true, Shooter: true), nowUs: 0, out var allOnFrames);
+        Assert.All(motors, m =>
+        {
+            Assert.True(m.Powered);
+            Assert.True(m.Online);
+            Assert.True(Math.Abs(m.Actual.TorqueNm) > 0.5);
+        });
+        Assert.Contains(allOnFrames, f => f.BoardId == "down" && f.Bus == "can1" && f.Frame.Id == 0x201);
+        Assert.Contains(allOnFrames, f => f.BoardId == "up" && f.Bus == "can1" && f.Frame.Id == 0x205);
+        Assert.Contains(allOnFrames, f => f.BoardId == "up" && f.Bus == "can2" && f.Frame.Id == 0x201);
+
+        // 2. Zero-ammo shooter cutoff (Chassis=ON, Gimbal=ON, Shooter=OFF)
+        StepRailTick(new PowerPorts(Chassis: true, Gimbal: true, Shooter: false), nowUs: 10_000, out var noShooterFrames);
+        Assert.True(chassisMotor.Powered && chassisMotor.Online && Math.Abs(chassisMotor.Actual.TorqueNm) > 0.5);
+        Assert.True(gimbalMotor.Powered && gimbalMotor.Online && Math.Abs(gimbalMotor.Actual.TorqueNm) > 0.5);
+        Assert.False(shooterMotor.Powered);
+        Assert.False(shooterMotor.Online);
+        Assert.Equal(0.0, shooterMotor.Actual.TorqueNm, 6);
+        Assert.DoesNotContain(noShooterFrames, f => f.BoardId == "up" && f.Bus == "can2");
+
+        // 3. 5s chassis overpower cut (Chassis=OFF, Gimbal=ON, Shooter=ON)
+        StepRailTick(new PowerPorts(Chassis: false, Gimbal: true, Shooter: true), nowUs: 20_000, out var noChassisFrames);
+        Assert.False(chassisMotor.Powered);
+        Assert.False(chassisMotor.Online);
+        Assert.Equal(0.0, chassisMotor.Actual.TorqueNm, 6);
+        Assert.DoesNotContain(noChassisFrames, f => f.BoardId == "down" && f.Bus == "can1");
+        Assert.True(gimbalMotor.Powered && gimbalMotor.Online && Math.Abs(gimbalMotor.Actual.TorqueNm) > 0.5);
+        Assert.True(shooterMotor.Powered && shooterMotor.Online && Math.Abs(shooterMotor.Actual.TorqueNm) > 0.5);
+
+        // 4. Dead / Red-card / Settlement (all 3 OFF) -> zero torque & zero CAN feedback on all 3 buses!
+        StepRailTick(new PowerPorts(Chassis: false, Gimbal: false, Shooter: false), nowUs: 30_000, out var allOffFrames);
+        Assert.All(motors, m =>
+        {
+            Assert.False(m.Powered);
+            Assert.False(m.Online);
+            Assert.Equal(0.0, m.Actual.TorqueNm, 6);
+        });
+        Assert.Empty(allOffFrames);
+
+        // 5. Verify 0x0201 wire byte 16 bit packing: bit0=gimbal, bit1=chassis, bit2=shooter
+        byte Encode0201PowerByte(PowerPorts ports)
+        {
+            var link = new RefereeLink("uart", "up", "usart6");
+            var serial = new List<SerialPacket>();
+            var can = new List<BusFrame>();
+            var st = new RefereeState { RobotId = 3, Ports = ports };
+            link.Update(st, nowUs: 0, serial, can);
+            for (long t = 10_000; t <= 200_000; t += 10_000)
+                link.Update(st, nowUs: t, serial, can);
+            return ParseUartFrames(serial)[0x0201][0][16];
+        }
+
+        Assert.Equal((byte)0b111, Encode0201PowerByte(new PowerPorts(true, true, true)));
+        Assert.Equal((byte)0b011, Encode0201PowerByte(new PowerPorts(true, true, false)));
+        Assert.Equal((byte)0b101, Encode0201PowerByte(new PowerPorts(false, true, true)));
+        Assert.Equal((byte)0b000, Encode0201PowerByte(new PowerPorts(false, false, false)));
     }
 
     [Fact]

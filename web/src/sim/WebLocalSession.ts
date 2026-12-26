@@ -5,7 +5,7 @@ import {
   DEFAULT_RENDER_QUALITY, DEFAULT_WEB_CAPABILITIES,
   FORMATION_3V3_SLOT_KEYS, FORMATION_SLOT_KEYS,
   formations3v3Equal, normalizeTeam3v3Formation, normalizeTeamFormation,
-  resolveTeam3v3Formation,
+  resolveRobotPowerRails, resolveTeam3v3Formation,
   type ArenaId, type CameraMode, type ControlLeaseState, type DirectControlInput,
   type EngineCapabilities, type ExtendedDirectControlInput,
   type Formation3v3SlotKey, type FormationSlotKey,
@@ -1197,10 +1197,15 @@ export class WebLocalSession implements ISimulationSession {
         this.resetTransientFieldRuntime(false);
       }
     }
-    for (const r of this.referee.getSnapshot().robots) {
+    const postSnap = this.referee.getSnapshot();
+    for (const r of postSnap.robots) {
+      const rails = resolveRobotPowerRails(r, postSnap);
       this.physics.setChassisPowerLimit(
-        r.robotId, r.chassisPowerLimitWatts, r.chassisCutSeconds,
-        r.isAlive && !r.isRedCardEjected && r.chassisCutSeconds <= 0,
+        r.robotId,
+        r.chassisPowerLimitWatts,
+        r.chassisCutSeconds,
+        rails.chassisPowerOn,
+        rails.gimbalPowerOn,
       );
     }
     this.latestMatchSnapshot = this.buildMatchSnapshot();
@@ -1446,10 +1451,19 @@ export class WebLocalSession implements ISimulationSession {
         : undefined;
     if (initialLocal) {
       const policy = resolveLocalChassisPowerPolicy(
-        arenaId, this.referee.currentStage, initialLocal, localManifest, this.parameters,
+        arenaId,
+        this.referee.currentStage,
+        initialLocal,
+        localManifest,
+        this.parameters,
+        this.referee.pausedFromStage,
       );
       this.physics.setChassisPowerLimit(
-        this.localRobotId, policy.resolvedPowerLimitW, policy.cutSeconds, policy.drivePowered,
+        this.localRobotId,
+        policy.resolvedPowerLimitW,
+        policy.cutSeconds,
+        policy.drivePowered,
+        policy.gimbalPowered,
       );
     }
     this.latestMatchSnapshot = this.buildMatchSnapshot();
@@ -1600,12 +1614,14 @@ export class WebLocalSession implements ISimulationSession {
         localRef,
         nextManifest,
         this.parameters,
+        this.referee.pausedFromStage,
       );
       this.physics.setChassisPowerLimit(
         nextRobotId,
         policy.resolvedPowerLimitW,
         policy.cutSeconds,
         policy.drivePowered,
+        policy.gimbalPowered,
       );
     }
 
@@ -1688,13 +1704,16 @@ export class WebLocalSession implements ISimulationSession {
     }
     if (respawned) {
       this.syncOnlinePositions();
-      const revived = this.referee.getSnapshot().robots.find((r) => r.robotId === this.localRobotId);
+      const postRespawnSnap = this.referee.getSnapshot();
+      const revived = postRespawnSnap.robots.find((r) => r.robotId === this.localRobotId);
       if (revived) {
+        const rails = resolveRobotPowerRails(revived, postRespawnSnap);
         this.physics.setChassisPowerLimit(
           revived.robotId,
           revived.chassisPowerLimitWatts,
           revived.chassisCutSeconds,
-          revived.isAlive && !revived.isRedCardEjected && revived.chassisCutSeconds <= 0,
+          rails.chassisPowerOn,
+          rails.gimbalPowerOn,
         );
       }
     }
@@ -1745,22 +1764,51 @@ export class WebLocalSession implements ISimulationSession {
     const tick = this.clockIsolator.tick(realDtSec, options?.measuredStepMs);
     const { worldDtSec, localRobotDtSec } = tick;
 
-    // 2. Driving Mode Gate: ONLY Modes 1 (FPV) & 2 (TPV) while logged in as a player may drive/fire!
-    const canDriveRobot =
-      !this.isSpectator && this.localRobotId > 0 && (rawInput.cameraMode === 1 || rawInput.cameraMode === 2);
-    const physicsInput = applyDrivingModeGate(rawInput, canDriveRobot);
-
-    // 3. Sync referee power limit, cut timer & live arena prop states into physics before stepping
+    // 2. Sync referee 3-rail power state, power limit, cut timer & live arena prop states before stepping
     const preSnap = this.referee.getSnapshot();
     const localRef =
       this.localRobotId > 0 ? preSnap.robots.find((r) => r.robotId === this.localRobotId) : undefined;
     const stage = this.referee.currentStage;
     const powerPolicy = resolveLocalChassisPowerPolicy(
-      this.arenaId, stage, localRef, this.registry.getSync(this.localProfileId), this.parameters,
+      this.arenaId,
+      stage,
+      localRef,
+      this.registry.getSync(this.localProfileId),
+      this.parameters,
+      this.referee.pausedFromStage,
     );
+    const screenBlocked = Boolean(localRef && (localRef.screenBlockSeconds ?? 0) > 0);
+
+    // 3. Driving Mode Gate: ONLY Modes 1 (FPV) & 2 (TPV) while logged in, unblocked, and not in Settlement!
+    const canDriveRobot =
+      !this.isSpectator &&
+      this.localRobotId > 0 &&
+      !screenBlocked &&
+      stage !== MATCH_STAGE.Settlement &&
+      (rawInput.cameraMode === 1 || rawInput.cameraMode === 2);
+    const basePhysicsInput = applyDrivingModeGate(rawInput, canDriveRobot);
+    // Enforce per-rail direct-control cutoffs (1:1 legacy ArenaSimulationHost + RobotHardware):
+    // - Chassis rail OFF: zero traction/spin/jump/boost while keeping gimbal aim if gimbal rail is ON.
+    // - Gimbal rail OFF: zero gimbal mouse look deltas and fold intent (actuator unpowered).
+    const physicsInput: ExtendedDirectControlInput = {
+      ...basePhysicsInput,
+      moveForward: powerPolicy.drivePowered ? basePhysicsInput.moveForward : 0,
+      moveRight: powerPolicy.drivePowered ? basePhysicsInput.moveRight : 0,
+      spinTop: powerPolicy.drivePowered ? basePhysicsInput.spinTop : false,
+      spinDirection: powerPolicy.drivePowered ? basePhysicsInput.spinDirection : 0,
+      jump: powerPolicy.drivePowered ? basePhysicsInput.jump : false,
+      jumpJustPressed: powerPolicy.drivePowered ? basePhysicsInput.jumpJustPressed : false,
+      boostCap: powerPolicy.drivePowered ? basePhysicsInput.boostCap : false,
+      gimbalYawDeltaRad: powerPolicy.gimbalPowered ? basePhysicsInput.gimbalYawDeltaRad : 0,
+      gimbalPitchDeltaRad: powerPolicy.gimbalPowered ? basePhysicsInput.gimbalPitchDeltaRad : 0,
+    };
     if (localRef) {
       this.physics.setChassisPowerLimit(
-        this.localRobotId, powerPolicy.resolvedPowerLimitW, powerPolicy.cutSeconds, powerPolicy.drivePowered,
+        this.localRobotId,
+        powerPolicy.resolvedPowerLimitW,
+        powerPolicy.cutSeconds,
+        powerPolicy.drivePowered,
+        powerPolicy.gimbalPowered,
       );
     }
     this.physics.setPropsState(
@@ -1830,11 +1878,16 @@ export class WebLocalSession implements ISimulationSession {
 
     // 8. Web Simple Auto-Aim (RMB hold or Auto-Aim toggle) & Primary Launcher Firing — Driving Modes ONLY!
     // Exact native ArenaCombatController.cs:206 parity: RMB only engages Auto-Aim gating when AutoAimMode != Off.
-    const localAlive =
-      this.localRobotId > 0 && Boolean(matchSnap.robots.find((r) => r.robotId === this.localRobotId)?.isAlive);
+    const postLocalRef =
+      this.localRobotId > 0 ? matchSnap.robots.find((r) => r.robotId === this.localRobotId) : undefined;
+    const postLocalRails = postLocalRef
+      ? resolveRobotPowerRails(postLocalRef, matchSnap)
+      : { chassisPowerOn: false, gimbalPowerOn: false, shooterPowerOn: false };
+    const postScreenBlocked = Boolean(postLocalRef && (postLocalRef.screenBlockSeconds ?? 0) > 0);
     const autoAimActive =
       canDriveRobot &&
-      localAlive &&
+      !postScreenBlocked &&
+      postLocalRails.gimbalPowerOn &&
       this.parameters.autoAimMode !== 'off' &&
       Boolean(localState && camOut.mounts) &&
       (rawInput.fireSecondary || this.autoAimToggled);
@@ -1883,9 +1936,13 @@ export class WebLocalSession implements ISimulationSession {
     this.wasAutoAimActiveLastStep = autoAimActive;
 
     this.fireCooldownSec = Math.max(0, this.fireCooldownSec - localRobotDtSec);
-    this.fireTriggerBufferSec = canDriveRobot && rawInput.firePrimary
-      ? 0.14
-      : Math.max(0, this.fireTriggerBufferSec - localRobotDtSec);
+    if (!postLocalRails.shooterPowerOn || postScreenBlocked) {
+      this.fireTriggerBufferSec = 0;
+    } else {
+      this.fireTriggerBufferSec = canDriveRobot && rawInput.firePrimary
+        ? 0.14
+        : Math.max(0, this.fireTriggerBufferSec - localRobotDtSec);
+    }
     // Exact native CombatTargets.CanShoot parity: while auto-aim (RMB) is active, LMB MUST wait for
     // a locked target AND forward-ballistic firePermitted === true (never fire when unlocked!).
     const autoAimFireAllowed =
@@ -1893,6 +1950,8 @@ export class WebLocalSession implements ISimulationSession {
       Boolean(this.lastAutoAimTelemetry.locked && this.lastAutoAim?.firePermitted);
     if (
       canDriveRobot &&
+      !postScreenBlocked &&
+      postLocalRails.shooterPowerOn &&
       (rawInput.firePrimary || this.fireTriggerBufferSec > 0) &&
       localState &&
       camOut.mounts &&
@@ -2025,19 +2084,36 @@ export class WebLocalSession implements ISimulationSession {
       !this.isSpectator && this.localRobotId > 0 && this.pilotedRobotIds.has(this.localRobotId)
         ? this.localRobotId
         : 0;
+    const mergedStage = (tick.stage !== undefined ? tick.stage : base.stage) as MatchStage;
+    const mergedPausedFromStage =
+      tick.pausedFromPhase !== undefined
+        ? (tick.pausedFromPhase as MatchStage)
+        : base.pausedFromStage;
     const robots = base.robots.map((r) => {
       const tr = tickRobotMap.get(r.robotId);
-      if (!tr) return r;
+      if (!tr) {
+        const rails = resolveRobotPowerRails(
+          { ...r, chassisPowerOn: undefined, gimbalPowerOn: undefined, shooterPowerOn: undefined },
+          { arenaId: base.arenaId, stage: mergedStage, pausedFromStage: mergedPausedFromStage },
+        );
+        return { ...r, ...rails };
+      }
       const hp = tr.hp ?? r.hp;
       const maxHp = tr.maxHp ?? r.maxHp;
       const preserveLocal = preserveLocalOnlineId > 0 && r.robotId === preserveLocalOnlineId;
-      const isOnline = preserveLocal ? true : (tr.online !== undefined ? Boolean(tr.online) : r.isOnline);
+      const isOnline = preserveLocal
+        ? true
+        : tr.online !== undefined
+          ? Boolean(tr.online) && !tr.isLoggedOut
+          : tr.isLoggedOut === true
+            ? false
+            : r.isOnline;
       const isRedCardEjected = tr.redCardEjected !== undefined ? Boolean(tr.redCardEjected) : r.isRedCardEjected;
       const isAlive = hp > 0 && !isRedCardEjected;
       const isDisabled = preserveLocal
         ? (!isAlive || isRedCardEjected || (tr.chassisCutSeconds ?? r.chassisCutSeconds) > 0 || (tr.weaknessRemaining ?? r.weaknessRemainingSeconds) > 0)
         : (tr.disabled !== undefined ? Boolean(tr.disabled) : !isAlive || !isOnline);
-      return {
+      const mergedRobot = {
         ...r,
         hp,
         maxHp,
@@ -2089,6 +2165,19 @@ export class WebLocalSession implements ISimulationSession {
         pendingHealAmount: tr.pendingHealAmount ?? r.pendingHealAmount,
         deliverySeconds: tr.delivery ?? r.deliverySeconds,
         buffs: buffsByRobot.get(r.robotId) ?? r.buffs,
+      };
+      const rails = resolveRobotPowerRails(
+        {
+          ...mergedRobot,
+          chassisPowerOn: undefined,
+          gimbalPowerOn: undefined,
+          shooterPowerOn: tr.isMatchFireLocked || tr.locked ? false : undefined,
+        },
+        { arenaId: base.arenaId, stage: mergedStage, pausedFromStage: mergedPausedFromStage },
+      );
+      return {
+        ...mergedRobot,
+        ...rails,
       };
     });
 

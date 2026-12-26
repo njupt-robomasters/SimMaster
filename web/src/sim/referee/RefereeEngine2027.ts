@@ -488,9 +488,11 @@ export class RefereeEngine2027 {
             r.isOnline = true;
             r.participated = true;
           } else {
-            r.isOnline = tr.online;
-            if (tr.online) r.participated = true;
+            r.isOnline = tr.online && !tr.isLoggedOut;
+            if (r.isOnline) r.participated = true;
           }
+        } else if (tr.isLoggedOut === true && options?.preserveOnlineRobotId !== rid) {
+          r.isOnline = false;
         }
         if (typeof tr.hasEverJoined === 'boolean') r.participated = tr.hasEverJoined || r.isOnline;
         if (typeof tr.combat === 'number' && Number.isFinite(tr.combat)) {

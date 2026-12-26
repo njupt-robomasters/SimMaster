@@ -1,5 +1,10 @@
-import type { ArenaId, MatchRobotSnapshot, MatchSnapshot } from '@/contracts';
-import { MatchStage } from '@/contracts';
+import {
+  MatchStage,
+  resolveRobotPowerRails,
+  type ArenaId,
+  type MatchRobotSnapshot,
+  type MatchSnapshot,
+} from '@/contracts';
 import type {
   HudTelemetryLinks,
   ModuleStatusItem11,
@@ -204,7 +209,8 @@ export interface ModuleStatusOverrides extends Partial<HudTelemetryLinks> {
  */
 export function computeModuleStatus11(
   robot: MatchRobotSnapshot | undefined,
-  snapshot: Pick<MatchSnapshot, 'customUiGraphics'> & Partial<Pick<MatchSnapshot, 'arenaId'>>,
+  snapshot: Pick<MatchSnapshot, 'customUiGraphics'> &
+    Partial<Pick<MatchSnapshot, 'arenaId' | 'stage' | 'pausedFromStage'>>,
   overrides?: ModuleStatusOverrides,
 ): ModuleStatusItem11[] {
   const slot = robot ? robot.robotId % 100 : 0;
@@ -238,21 +244,26 @@ export function computeModuleStatus11(
   const uwbOnline = overrides?.uwb ?? robotOnline;
   const markerOnline = overrides?.marker ?? false;
 
+  const rails = resolveRobotPowerRails(robot, snapshot);
+  const chassisOnline = overrides?.chassis ?? rails.chassisPowerOn;
   const chassisFault = Boolean(
-    robot && (robot.chassisCutSeconds > 0 || robot.overpowerRemainingSeconds > 0),
+    !chassisOnline &&
+      robot &&
+      robot.isAlive &&
+      !robot.isRedCardEjected &&
+      (robot.chassisCutSeconds > 0 || robot.overpowerRemainingSeconds > 0),
   );
-  const chassisOnline =
-    overrides?.chassis ?? Boolean(robot && robot.isOnline && robot.isAlive && !robot.isDisabled && !chassisFault);
 
-  const gimbalOnline =
-    overrides?.gimbal ?? Boolean(robot && robot.isOnline && robot.isAlive && !robot.isDisabled);
+  const gimbalOnline = overrides?.gimbal ?? rails.gimbalPowerOn;
 
+  const shooterOnline = overrides?.shooter ?? rails.shooterPowerOn;
   const shooterFault = Boolean(
-    robot && (robot.isHeatLocked || robot.fireLockRemainingSeconds > 0),
+    !shooterOnline &&
+      robot &&
+      robot.isAlive &&
+      !robot.isRedCardEjected &&
+      (robot.isHeatLocked || robot.fireLockRemainingSeconds > 0),
   );
-  const shooterOnline =
-    overrides?.shooter ??
-    Boolean(robot && robot.isOnline && robot.isAlive && !robot.isDisabled && !shooterFault);
 
   const toItem = (
     key: string,

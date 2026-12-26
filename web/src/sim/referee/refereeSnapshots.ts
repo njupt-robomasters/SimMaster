@@ -11,6 +11,7 @@ import {
   type RobotDamageBreakdownSnapshot,
 } from './refereeCombatAndEconomy';
 import {
+  computeRobotPowerRails,
   effectiveChassisPowerLimit,
   effectiveCoolingRate,
   isBaseInvulnerableState,
@@ -172,6 +173,11 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
         r.weaknessRemaining <= 0
           ? r.ammoReserve
           : 0;
+      const { chassisPowerOn, gimbalPowerOn, shooterPowerOn } = computeRobotPowerRails(
+        state,
+        r,
+        reserve,
+      );
       const robotSnap: MatchRobotSnapshot & { damageBreakdown: RobotDamageBreakdownSnapshot } = {
         robotId: r.id,
         team: r.team,
@@ -203,6 +209,9 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
         isDisabled: !alive || !r.isOnline || r.ejected || fireLocked || r.chassisCutSeconds > 0,
         isHeatLocked: r.heatLockActive,
         isRedCardEjected: r.ejected,
+        chassisPowerOn,
+        gimbalPowerOn,
+        shooterPowerOn,
         yellowCards: r.yellowCards,
         screenBlockSeconds: r.ejected ? 0 : r.screenBlockSeconds,
         lastShotSpeedMps: r.lastShotSpeedMps,

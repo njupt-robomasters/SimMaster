@@ -137,6 +137,7 @@ export class PhysicsBridge {
   private localPowerLimitW = 80;
   private localExternalCutSeconds = 0;
   private localDrivePowered = true;
+  private localGimbalPowered = true;
   private lastPowerLimitEnabled = true;
   private requestCounter = 0;
   private activeLoadRequestId = 0;
@@ -248,15 +249,19 @@ export class PhysicsBridge {
     limitW: number,
     cutSeconds = 0,
     drivePowered?: boolean,
+    gimbalPowered?: boolean,
   ): void {
     const safeLimitW = Number.isFinite(limitW) ? Math.max(1, limitW) : 80;
     const safeCutSec = Number.isFinite(cutSeconds) ? Math.max(0, cutSeconds) : 0;
-    this.fallback.setChassisPowerLimit(robotId, safeLimitW, safeCutSec);
+    this.fallback.setChassisPowerLimit(robotId, safeLimitW, safeCutSec, drivePowered, gimbalPowered);
     if (robotId === this.localRobotId || this.localRobotId === 0) {
       this.localPowerLimitW = safeLimitW;
       this.localExternalCutSeconds = safeCutSec;
       if (drivePowered !== undefined) {
         this.localDrivePowered = drivePowered;
+      }
+      if (gimbalPowered !== undefined) {
+        this.localGimbalPowered = gimbalPowered;
       }
     }
   }
@@ -431,6 +436,7 @@ export class PhysicsBridge {
     this.localPowerLimitW = manifest.directDrive.powerLimit?.maxPowerW ?? 80;
     this.localExternalCutSeconds = 0;
     this.localDrivePowered = true;
+    this.localGimbalPowered = true;
     this.lastPowerLimitEnabled = !this.parameters.chassisUnlimitedPower;
     this.pendingWorkerDtSec = 0;
     this.pendingWorkerJumpEdge = false;
@@ -482,6 +488,7 @@ export class PhysicsBridge {
     this.localPowerLimitW = localManifest.directDrive.powerLimit?.maxPowerW ?? 80;
     this.localExternalCutSeconds = 0;
     this.localDrivePowered = true;
+    this.localGimbalPowered = true;
     this.lastPowerLimitEnabled = !this.parameters.chassisUnlimitedPower;
     this.wasmReady = false;
     this.wasmLoading = false;
@@ -647,6 +654,7 @@ export class PhysicsBridge {
             superCapEnabled: this.parameters.superCapEnabled,
             powerTripEnabled: tripEnabled && effectivePowerLimitEnabled,
             drivePowered,
+            gimbalPowered: this.localGimbalPowered,
             props: this.latestProps,
           };
           try {

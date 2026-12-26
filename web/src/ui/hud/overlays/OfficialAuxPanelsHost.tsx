@@ -337,6 +337,7 @@ export function OfficialAuxPanelsHost({
     return (
       <TildeDiagnosticsModal
         localRobot={localRobot}
+        snapshot={snapshot}
         damageBreakdown={damageBreakdown}
         moduleStatusOverrides={moduleStatusOverrides}
         hudScale={hudScale}
