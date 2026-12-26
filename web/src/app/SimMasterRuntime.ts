@@ -1412,6 +1412,7 @@ export class SimMasterRuntime {
   parkWebSessionForDesktop(): void {
     this.cancelActiveAssetLoad();
     this.lastBgmStageKey = null;
+    audioManager.setRoomAudioAnchor(null);
     void this.multiplayer.leaveRoom().catch(() => {});
     void this.multiplayer.stopLobbyDiscovery().catch(() => {});
     this.session.stopArena();
@@ -1436,6 +1437,13 @@ export class SimMasterRuntime {
   private syncBgmForCurrentContext(): void {
     const s = useAppStore.getState();
     if (s.desktopHandoffState.status === 'parked-in-desktop') {
+      this.lastBgmStageKey = null;
+      audioManager.setRoomAudioAnchor(null);
+      return;
+    }
+    const roomAnchor = s.screen === 'arena' ? this.multiplayer.getRoomAudioAnchor() : null;
+    audioManager.setRoomAudioAnchor(roomAnchor);
+    if (roomAnchor) {
       this.lastBgmStageKey = null;
       return;
     }

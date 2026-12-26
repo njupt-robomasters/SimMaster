@@ -8,6 +8,7 @@ import {
 } from '@/contracts';
 import type { NatType } from '@/contracts/NatTypes';
 import { natTypeDetector } from './NatTypeDetector';
+import type { RoomAudioAnchor } from './sync/RoomAudioClock';
 import { IdentityService, identityService as defaultIdentityService, type LocalIdentityRecord } from '@/identity/IdentityService';
 import {
   MembershipEndCode, RoomCommandKind, SeatRejectCode,
@@ -189,6 +190,7 @@ export class UnifiedMultiplayerManager {
           this.handleAuthorityTransition(migSnap, isLocalActingHost, prevActingHostPeerId);
         },
         onHostCheckpointApplied: (cp, appliedMatchTick) => {
+          if (appliedMatchTick) this.stateSync.syncAudioTick(appliedMatchTick, this.audioAuthority());
           if (!this.snapshot.isHost && cp.authorityEpoch > 0) {
             this.markGuestJoinedByHost();
             this.syncLocalNatType();
@@ -225,6 +227,19 @@ export class UnifiedMultiplayerManager {
   getRemoteRobotSyncAdapter(): RemoteRobotSyncAdapter { return this.remoteSync; }
   getHostMigrationController(): HostMigrationController { return this.hostMigration; }
   getHostMigrationSnapshot(): HostMigrationSnapshot { return this.hostMigration.getSnapshot(); }
+  getRoomAudioAnchor(): RoomAudioAnchor | null { return this.stateSync.audioClock.current; }
+
+  private audioAuthority(): string {
+    const host = this.hostMigration.getSnapshot();
+    return host.authorityEpoch + '/' + host.actingHostPeerId;
+  }
+
+  private sampleHostClock(peerId: string, sentMs: number): void {
+    const direct = this.webrtcTransport?.getPeerDiagnosis?.(peerId)?.rttMs;
+    const rtt = direct !== undefined && direct >= 0 ? direct
+      : this.snapshot.members.find((m) => m.peerId === peerId)?.rttMs ?? 0;
+    this.stateSync.audioClock.sampleHost(this.audioAuthority(), sentMs, rtt);
+  }
   getMemberPathBadges(): MemberPathBadgeSummary[] { return this.snapshot.members.map((m) => diagnoseMemberConnectionPath(m)); }
   getActiveIdentity(): LocalIdentityRecord | null { return this.identity.getIdentity(); }
   getOverlayTopologySnapshot(): TopologyGraphSnapshot | null { return this.overlayRelay?.getTopologySnapshot() ?? null; }
@@ -1093,7 +1108,16 @@ export class UnifiedMultiplayerManager {
         fence.arenaEpoch,
       ),
     };
+    const changedTrack = this.snapshot.isHost && !this.hostMigration.isMutationFrozen()
+      && this.stateSync.audioClock.publish(stampedTick, fence.authorityEpoch);
+    // Increment the shared revision once per track change, never on clock samples.
+    const change = changedTrack ? this.stateSync.commitHostMutation(this.snapshot) : null;
+    if (change) stampedTick.metaRevision = change.fence.metaRevision;
     this.stateSync.recordMatchTickState(stampedTick, (seq) => this.hostMigration.recordWorldSequence(seq));
+    if (change) {
+      this.updateSnapshot({ metaRevision: change.fence.metaRevision });
+      if (this.hasActiveRoomTransport()) this.sendEnvelope({ roomMeta: change.meta });
+    }
     if (stampedTick.resetSequence !== undefined && stampedTick.resetSequence > this.snapshot.arenaEpoch) {
       this.updateSnapshot({ arenaEpoch: stampedTick.resetSequence });
     }
@@ -2295,7 +2319,14 @@ export class UnifiedMultiplayerManager {
         authorityEpoch: this.hostMigration.getSnapshot().authorityEpoch,
         engineConnected: this.engine.isConnected(),
         relayToEngine: (p, ch, b) => this.engine.relayWebRtcFrame(p, ch, b),
-        handleMigrationControl: (p, m) => this.hostMigration.handleControlMessage(p, m),
+        handleMigrationControl: async (p, m) => {
+          await this.hostMigration.handleControlMessage(p, m);
+          if (m.type !== 'host_heartbeat' || this.snapshot.isHost) return;
+          const host = this.hostMigration.getSnapshot();
+          if (host.actingHostPeerId === p && host.authorityEpoch === m.authorityEpoch && m.hostPeerId === p) {
+            this.sampleHostClock(p, m.sentAtMs);
+          }
+        },
         getPeerAuthContext: () => this.peerAuthContext(), remoteSync: this.remoteSync,
         acceptMatchTick: (t) =>
           this.stateSync.acceptInboundMatchTick(
@@ -2431,7 +2462,11 @@ export class UnifiedMultiplayerManager {
           });
         },
         onWorldFrame: (frame, robots, source, p) => safeNotifyListeners(this.worldFrameListeners, (l) => l(frame, robots, source, p)),
-        onMatchTick: (tick, p) => safeNotifyListeners(this.matchTickListeners, (l) => l(tick, p)),
+        onMatchTick: (tick, p) => {
+          if (tick.serverUnixMs) this.sampleHostClock(p, tick.serverUnixMs);
+          this.stateSync.syncAudioTick(tick, this.audioAuthority());
+          safeNotifyListeners(this.matchTickListeners, (l) => l(tick, p));
+        },
         onEnvelope: (p, ch, env) => safeNotifyListeners(this.envelopeListeners, (l) => l(p, ch, env)),
       },
       peerId, channel, effectiveBytes,

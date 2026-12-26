@@ -22,6 +22,7 @@ import {
 } from '../ProtoCodec';
 import type { RemoteRobotSyncAdapter, RemoteRobotSyncSnapshotEntry } from '../RemoteRobotSyncAdapter';
 import type { ResolvedIceConfig } from '../TurnCredentialResolver';
+import { RoomAudioClock } from '../sync/RoomAudioClock';
 import type {
   AuthoritativeRoomCheckpoint,
   CheckpointCapturePayload,
@@ -394,6 +395,7 @@ export function createMigrationControllerCallbacks(deps: {
  */
 export class MultiplayerStateSync {
   readonly roomStore = new AuthoritativeRoomStore();
+  readonly audioClock = new RoomAudioClock();
 
   private latestMatchTick: MatchTickMsg | null = null;
   private lastMatchTickSequence = -1;
@@ -406,6 +408,7 @@ export class MultiplayerStateSync {
 
   clear(): void {
     this.roomStore.reset();
+    this.audioClock.reset();
     this.latestMatchTick = null;
     this.lastMatchTickSequence = -1;
     this.lastMatchResetSequence = -1;
@@ -417,6 +420,10 @@ export class MultiplayerStateSync {
 
   getAuthorityFence(): RoomAuthorityFence {
     return this.roomStore.getFence();
+  }
+
+  syncAudioTick(tick: MatchTickMsg, authority: string): void {
+    this.audioClock.receive(tick, this.latestRoomMeta, authority);
   }
 
   syncAuthorityEpoch(epoch: number): void {
@@ -771,6 +778,7 @@ export class MultiplayerStateSync {
 
   captureCheckpointState(snapshot: MultiplayerSnapshot, remoteSync: RemoteRobotSyncAdapter): CheckpointCapturePayload {
     const fence = this.roomStore.getFence();
+    const roomMeta = this.latestRoomMeta ?? this.buildRoomMeta(snapshot);
     return {
       metaRevision: fence.metaRevision,
       arenaEpoch: fence.arenaEpoch,
@@ -778,7 +786,8 @@ export class MultiplayerStateSync {
       startingFormations: this.getStartingFormationsCopy(),
       matchTick: this.latestMatchTick,
       controlRemainder: { ...this.latestControlRemainder },
-      roomMeta: this.latestRoomMeta ?? this.buildRoomMeta(snapshot),
+      roomMeta: snapshot.isHost && this.audioClock.current?.paused
+        ? { ...roomMeta, bgmEpochUnixMs: this.audioClock.epochFor(this.latestMatchTick) } : roomMeta,
       lobbyRules: { ...snapshot.rules },
       robotParameters: this.getRobotParametersCopy(),
       propState: this.latestPropStates.map((p) => ({ ...p })),
@@ -1005,6 +1014,7 @@ export class MultiplayerStateSync {
       format: snapshot.format || arenaIdToFormat(snapshot.arenaId),
       roomCode: snapshot.roomCode ?? '',
       revision: fence.metaRevision,
+      bgmEpochUnixMs: this.audioClock.epochFor(this.latestMatchTick),
       hasPassword: snapshot.hasPassword,
       acceptsNewConnections: snapshot.allowJoin,
       broadcastInLobby: snapshot.publicVisible,
