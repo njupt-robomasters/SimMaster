@@ -354,7 +354,7 @@ export interface AppStoreState {
   patchVt13State: (patch: Partial<Vt13ControlState>) => void;
 
   // Actions — Toasts & Commands
-  pushToast: (kind: ToastKind, message: string, durationMs?: number) => string;
+  pushToast: (kind: ToastKind, message: string, durationMs?: number, dedupeKey?: string) => string;
   dismissToast: (id: string) => void;
   clearToasts: () => void;
   registerCommands: (commands: Partial<AppCommandBus>) => void;
@@ -1271,15 +1271,30 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     get().commands.onVt13Input?.(next);
   },
 
-  pushToast: (kind, message, durationMs = 3600) => {
+  pushToast: (kind, message, durationMs = 3600, dedupeKey) => {
+    const now = Date.now();
+    if (dedupeKey) {
+      const existing = get().toastNotifications.find((t) => t.dedupeKey === dedupeKey);
+      if (existing) {
+        set((s) => ({
+          toastNotifications: s.toastNotifications.map((t) =>
+            t.id === existing.id
+              ? { ...t, kind, message, createdAtMs: now, durationMs }
+              : t,
+          ),
+        }));
+        return existing.id;
+      }
+    }
     toastSeq += 1;
-    const id = `toast-${toastSeq}-${Date.now()}`;
+    const id = `toast-${toastSeq}-${now}`;
     const item: ToastItem = {
       id,
       kind,
       message,
-      createdAtMs: Date.now(),
+      createdAtMs: now,
       durationMs,
+      ...(dedupeKey ? { dedupeKey } : {}),
     };
     set((s) => ({
       toastNotifications: [...s.toastNotifications.slice(-4), item],

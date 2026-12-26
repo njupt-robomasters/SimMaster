@@ -10,6 +10,8 @@ import type {
 } from '@/contracts';
 import type { AssetManager } from '@/assets';
 import { audioManager } from '@/audio';
+import { formatRefereeNotice, formatRefereeRobotLabel } from '@/i18n/formatRefereeNotice';
+import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { identityService } from '@/identity';
 import { offlineLogger } from '@/logging';
 import {
@@ -135,7 +137,9 @@ function buildSessionAndArenaCommands(
         const result = await loadRobotZipPackage(file);
         if (!result.valid || !result.package) {
           const firstErr = result.errors[0]?.message ?? '无效的战车压缩包结构';
-          useAppStore.getState().pushToast('error', `战车包校验失败: ${firstErr}`);
+          useAppStore
+            .getState()
+            .pushToast('error', `战车包校验失败：${localizeRuntimeError(firstErr, '请检查压缩包结构')}`);
           offlineLogger.error('ROBOT', `Robot zip validation failed: ${firstErr}`);
           return;
         }
@@ -166,7 +170,9 @@ function buildSessionAndArenaCommands(
         return entry;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        useAppStore.getState().pushToast('error', `战车包校验失败: ${msg}`);
+        useAppStore
+          .getState()
+          .pushToast('error', `战车包导入失败：${localizeRuntimeError(err, '请检查压缩包格式')}`);
         offlineLogger.error('ROBOT', `Robot zip import failed: ${msg}`);
       }
     },
@@ -265,14 +271,26 @@ function buildSessionAndArenaCommands(
     applyRefereeCommand: (action, targetId, value) => {
       const mpSnap = deps.multiplayer.getSnapshot();
       const inMp = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
+      const stBefore = useAppStore.getState();
+      const fallbackRobotId = stBefore.selectedRobotId > 0 ? stBefore.selectedRobotId : 3;
       if (inMp && !mpSnap.isHost) {
         // Non-host Admin routes referee command over Ch3 to Acting Host without local bypass!
+        const preSnapshot = deps.session.getLatestMatchSnapshot();
         deps.multiplayer.sendRefereeCommandIntent(action, targetId, value);
+        const notice = formatRefereeNotice(action, targetId, value, {
+          preSnapshot,
+          language: stBefore.language,
+          fallbackRobotId,
+        });
+        if (notice) {
+          stBefore.pushToast(notice.kind, notice.message, notice.durationMs ?? 3000, notice.dedupeKey);
+        }
         return;
       }
       deps.session.applyRefereeCommand(action, targetId, value);
       const latest = deps.session.getLatestMatchSnapshot();
-      useAppStore.getState().setMatchSnapshot(latest);
+      const stAfter = useAppStore.getState();
+      stAfter.setMatchSnapshot(latest);
       if (inMp && mpSnap.isHost) {
         if (action === 'reset' || action === 'reset_match' || action === 'reset-match') {
           deps.multiplayer.bumpArenaEpoch(latest.resetSequence);
@@ -284,6 +302,14 @@ function buildSessionAndArenaCommands(
           referee: deps.session.getRefereeEngine(),
         });
         deps.multiplayer.publishAuthoritativeMatchTick(tick);
+      }
+      const notice = formatRefereeNotice(action, targetId, value, {
+        snapshot: latest,
+        language: stAfter.language,
+        fallbackRobotId,
+      });
+      if (notice) {
+        stAfter.pushToast(notice.kind, notice.message, notice.durationMs ?? 3000, notice.dedupeKey);
       }
     },
 
@@ -337,10 +363,12 @@ function buildSessionAndArenaCommands(
       if (arenaId === 'rmuc2027_7v7') {
         st.pushToast(
           'info',
-          `视角已定位：${team === 'red' ? '红方' : '蓝方'}${propLabels[normalizedProp]}`,
+          `已定位至${team === 'red' ? '红方' : '蓝方'}${propLabels[normalizedProp]}`,
+          2400,
+          'prop:locate',
         );
       } else {
-        st.pushToast('info', '当前赛场无 7V7 场地道具，已定位至赛场全景');
+        st.pushToast('info', '当前赛场无场地道具，已定位至全景', 2400, 'prop:locate');
       }
     },
 
@@ -404,7 +432,9 @@ function buildSessionAndArenaCommands(
         .getState()
         .pushToast(
           'warning',
-          `已发射${team === 'red' ? '红方' : '蓝方'}测试飞镖 -> ${opponent === 'red' ? '红方' : '蓝方'}${targetLabels[normalizedTarget]}`,
+          `已发射${team === 'red' ? '红方' : '蓝方'}测试飞镖，目标：${opponent === 'red' ? '红方' : '蓝方'}${targetLabels[normalizedTarget]}`,
+          3000,
+          'prop:dart-test',
         );
     },
 
@@ -486,7 +516,9 @@ function buildSessionAndArenaCommands(
             s.pushToast(
               'warning',
               mpSnap.seatEligibility.guidanceMessage ??
-                '该房间已关闭游戏直控，仅允许使用桌面端运行单片机控制参战。',
+                '该房间已关闭游戏直控，仅允许通过桌面端运行单片机控制参战',
+              3600,
+              'seat:direct-disabled',
             );
             return;
           }
@@ -538,7 +570,9 @@ function buildSessionAndArenaCommands(
             s.pushToast(
               'warning',
               mpSnap.seatEligibility.guidanceMessage ??
-                '该房间已关闭游戏直控，仅允许通过桌面端运行单片机控制参战。',
+                '该房间已关闭游戏直控，仅允许通过桌面端运行单片机控制参战',
+              3600,
+              'seat:direct-disabled',
             );
             return;
           }
@@ -874,7 +908,7 @@ function buildIdentityAndSystemCommands(
       const summary = await deps.assets.getCacheSummary();
       const st = useAppStore.getState();
       st.setAssetCacheSummary(summary);
-      st.pushToast('success', '已刷新资产清单哈希');
+      st.pushToast('success', '已刷新资源清单', 2600, 'asset:manifest');
     },
 
     clearAssetCache: async () => {
@@ -882,7 +916,7 @@ function buildIdentityAndSystemCommands(
       const summary = await deps.assets.getCacheSummary();
       const st = useAppStore.getState();
       st.setAssetCacheSummary(summary);
-      st.pushToast('info', '已清空本地资产缓存');
+      st.pushToast('info', '已清空本地资源缓存', 2600, 'asset:cache');
     },
 
     setLogLevel: (level) => {
@@ -1006,7 +1040,7 @@ export function formatHostMigrationToastZh(
 
   switch (evt.kind) {
     case 'election-started':
-      return { kind: 'info', message: '原房主离线，正在切换代理房主…' };
+      return { kind: 'warning', message: '原房主离线，正在切换代理房主…' };
     case 'host-migrated': {
       const actingName = resolveMemberName(evt.actingHostPeerId, evt.actingHostPublicId);
       return {
@@ -1049,7 +1083,7 @@ export function formatMultiplayerErrorToast(rawError: string): {
     return { kind: 'error', message: '版本不一致，无法联机' };
   }
   if (rawError === 'JOIN_REJECTED_WRONG_PASSWORD') {
-    return { kind: 'error', message: '房间密码错误，请核对后重试' };
+    return { kind: 'warning', message: '房间密码错误，请核对后重试' };
   }
   if (
     rawError === 'JOIN_REJECTED_ROOM_LOCKED' ||
@@ -1064,17 +1098,27 @@ export function formatMultiplayerErrorToast(rawError: string): {
   if (rawError === 'MEMBERSHIP_ENDED_KICKED' || rawError === 'MEMBERSHIP_ENDED_KICKED_SPECTATOR') {
     return { kind: 'warning', message: '您已被移出该房间' };
   }
-  if (rawError === 'LAN_TRANSPORT_DISCONNECTED') {
-    return { kind: 'warning', message: '局域网连接已中断，请检查网络或重新加入' };
+  if (
+    rawError === 'LAN_TRANSPORT_DISCONNECTED' ||
+    rawError === 'ROOM_DISCONNECTED' ||
+    rawError === 'CONNECTION_LOST'
+  ) {
+    return { kind: 'error', message: '房间连接已断开，请检查网络或重新加入' };
   }
   if (rawError.includes('DUPLICATE_IDENTITY') || rawError.includes('code=2')) {
-    return { kind: 'error', message: '检测到相同选手身份已在房间中在线，拒绝重复加入' };
+    return { kind: 'warning', message: '检测到相同选手身份已在房间中在线，拒绝重复加入' };
   }
   if (rawError.includes('ROOM_CODE_MISMATCH') || rawError.includes('code=3')) {
-    return { kind: 'error', message: '房间号不匹配，请核对 6 位房间号' };
+    return { kind: 'warning', message: '房间号不匹配，请核对 6 位房间号' };
   }
   if (rawError.startsWith('SEAT_REJECTED_OCCUPIED:')) {
-    return { kind: 'warning', message: `目标席位 ${rawError.slice('SEAT_REJECTED_OCCUPIED:'.length)} 已被其他选手占用` };
+    const rawSeat = rawError.slice('SEAT_REJECTED_OCCUPIED:'.length).trim();
+    const parsedId = Number(rawSeat);
+    const seatDisplay =
+      Number.isInteger(parsedId) && parsedId > 0
+        ? formatRefereeRobotLabel(parsedId, false)
+        : rawSeat;
+    return { kind: 'warning', message: `${seatDisplay} 席位已被其他选手占用` };
   }
   if (rawError === 'SEAT_REJECTED_UNAVAILABLE') {
     return { kind: 'warning', message: '当前房间已关闭直控，无法进入参战席位' };

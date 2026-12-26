@@ -119,6 +119,7 @@ export interface ToastItem {
   message: string;
   createdAtMs: number;
   durationMs: number;
+  dedupeKey?: string;
 }
 
 export interface ArenaCatalogEntry {

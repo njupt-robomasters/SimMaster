@@ -267,7 +267,7 @@ export function QuickSimPopover({
   const handleFlashFirmware = async (boardId: string, pathOverride?: string) => {
     const targetPath = (pathOverride ?? firmwareDrafts[boardId] ?? '').trim();
     if (!targetPath) {
-      pushToast('warning', '请选择或输入 .elf 固件文件路径');
+      pushToast('warning', '请选择或输入 .elf 固件路径', 3000, 'mcu:firmware-path');
       return;
     }
     setBusyBoardId(boardId);
@@ -291,7 +291,7 @@ export function QuickSimPopover({
       void handleFlashFirmware(targetBoardId, resolvedPath);
     } else {
       setFlashingBoardId(targetBoardId);
-      pushToast('info', '浏览器环境请补全或粘贴该 .elf 文件的本地绝对路径后确认刷入');
+      pushToast('info', '请补全该 .elf 固件的本地绝对路径后再刷入', 3600, 'mcu:firmware-path');
     }
   };
 
@@ -368,7 +368,7 @@ export function QuickSimPopover({
       }
       const { swappedWith } = setKeyBinding(capturingKey, e.code);
       if (swappedWith) {
-        pushToast('info', `已交换冲突键位：${KEYBIND_ACTION_LABELS[swappedWith]}`);
+        pushToast('info', `已交换冲突键位：${KEYBIND_ACTION_LABELS[swappedWith]}`, 2400, 'settings:keybind');
       }
       setCapturingKey(null);
     };
@@ -799,7 +799,7 @@ export function QuickSimPopover({
               onRefreshWslDistros={() => void handleRefreshWslDistros()}
               onWakeupDesktop={handleWakeup}
               onDownloadDesktop={handleDownload}
-              onCopyNotice={(txt) => pushToast('info', `已复制：${txt}`)}
+              onCopyNotice={(txt) => pushToast('success', `已复制：${txt}`, 2200, 'sim:copy')}
             />
           </>
         )}

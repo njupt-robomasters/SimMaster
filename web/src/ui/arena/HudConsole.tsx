@@ -119,28 +119,12 @@ export function HudConsole({
     matchSnapshot?.stage,
   ]);
 
-  const dispatchRef = (action: string, targetId?: number, value?: number, toastLabel?: string) => {
+  const dispatchRef = (action: string, targetId?: number, value?: number) => {
     if (action === 'verdict-menu') {
       setVerdictMenuOpen((v) => !v);
       return;
     }
     const refHandler = onRefereeCommand ?? useAppStore.getState().commands.applyRefereeCommand;
-    const robots = matchSnapshot?.robots ?? [];
-    if (action === 'yellow-both' && robots.length > 0) {
-      for (const r of robots) refHandler?.('yellow-card', r.robotId);
-      if (toastLabel) pushToast('info', `裁判指令：${toastLabel}`);
-      return;
-    }
-    if (action === 'eject-all' && robots.length > 0) {
-      for (const r of robots) refHandler?.('red-card', r.robotId);
-      if (toastLabel) pushToast('info', `裁判指令：${toastLabel}`);
-      return;
-    }
-    if (action === 'revive-all' && robots.length > 0) {
-      for (const r of robots) refHandler?.('revive', r.robotId);
-      if (toastLabel) pushToast('info', `裁判指令：${toastLabel}`);
-      return;
-    }
     const resolvedAction =
       action === 'pause-toggle'
         ? matchSnapshot?.stage === MatchStage.Paused
@@ -148,7 +132,6 @@ export function HudConsole({
           : 'pause'
         : action;
     refHandler?.(resolvedAction, targetId, value);
-    if (toastLabel) pushToast('info', `裁判指令：${toastLabel}`);
   };
 
   const handlePropCommand = useCallback(
@@ -204,10 +187,8 @@ export function HudConsole({
 
   const handleVerdictChoice = (choice: VerdictChoice) => {
     const winnerCode = choice === 'red-win' ? 1 : choice === 'blue-win' ? 2 : 0;
-    const label =
-      choice === 'red-win' ? '判红方胜利' : choice === 'blue-win' ? '判蓝方胜利' : '判双方平局';
     setVerdictMenuOpen(false);
-    dispatchRef('abort', undefined, winnerCode, label);
+    dispatchRef('abort', undefined, winnerCode);
   };
 
   const handleResetActiveProp = () => {
@@ -219,12 +200,14 @@ export function HudConsole({
     pushToast(
       'info',
       `已复位${propsState.team === 'red' ? '红方' : '蓝方'}${PROP_TAB_LABELS[propsState.activeProp]}`,
+      2400,
+      'prop:reset',
     );
   };
 
   const handleResetAllProps = () => {
     handlePropCommand({ type: 'resetAll' });
-    pushToast('info', '已复位全部场地道具');
+    pushToast('info', '已复位全部场地道具', 2400, 'prop:reset');
   };
 
   const handleLocateProp = () => {
@@ -235,7 +218,9 @@ export function HudConsole({
       useAppStore.getState().setCameraMode(5);
       pushToast(
         'info',
-        `视角已定位：${propsState.team === 'red' ? '红方' : '蓝方'}${PROP_TAB_LABELS[propsState.activeProp]}`,
+        `已定位至${propsState.team === 'red' ? '红方' : '蓝方'}${PROP_TAB_LABELS[propsState.activeProp]}`,
+        2400,
+        'prop:locate',
       );
     }
   };
