@@ -228,7 +228,10 @@ internal sealed class UvcDevice : UsbDevice
                 }
                 else
                 {
-                    if (frame.Bgra.Length < frame.Width * frame.Height * 4)
+                    int pixelCount = frame.Width * frame.Height;
+                    bool hasBgra = frame.Bgra.Length >= pixelCount * 4;
+                    bool hasBayer = frame.BayerRg8 is { Length: > 0 } b && b.Length >= pixelCount;
+                    if (!hasBgra && !hasBayer)
                         continue;
                     nextLength = CameraPixels.ConvertInto(frame, wantMjpeg ? CameraFormat.Mjpeg : CameraFormat.Yuy2, ref scratch);
                     if (nextLength == 0 || scratch == null)

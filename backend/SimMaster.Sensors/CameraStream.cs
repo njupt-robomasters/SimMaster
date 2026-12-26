@@ -71,7 +71,7 @@ public sealed class CameraStream
         {
             if (preferRawMjpeg == enabled) return;
             preferRawMjpeg = enabled;
-            if (!enabled && pending is { Bgra.Length: 0 })
+            if (!enabled && pending is { Bgra.Length: 0, BayerRg8: null or { Length: 0 } })
                 ClearPending();
         }
     }
@@ -119,6 +119,31 @@ public sealed class CameraStream
         }
     }
 
+    public void PublishBayerRg8(int width, int height, long timestampNs, ReadOnlySpan<byte> bayerBytes)
+    {
+        int length = checked(width * height);
+        if (bayerBytes.Length < length) throw new ArgumentException("Incomplete BayerRG8 frame", nameof(bayerBytes));
+        lock (gate)
+        {
+            if (!streaming || width != settings.Width || height != settings.Height) return;
+            byte[] buffer;
+            if (pending is { BayerRg8: { Length: > 0 } prevBayer } && prevBayer.Length >= length)
+            {
+                buffer = prevBayer;
+                if (pending.Bgra.Length > 0)
+                    ArrayPool<byte>.Shared.Return(pending.Bgra);
+            }
+            else
+            {
+                if (pending != null) Return(pending);
+                buffer = ArrayPool<byte>.Shared.Rent(length);
+            }
+            bayerBytes[..length].CopyTo(buffer);
+            pending = new IndustrialFrame(width, height, timestampNs, [], null, buffer);
+            RecordPublishedLocked();
+        }
+    }
+
     private void RecordPublishedLocked()
     {
         if (ready.CurrentCount == 0) ready.Release();
@@ -151,5 +176,7 @@ public sealed class CameraStream
     {
         if (frame.Bgra.Length > 0)
             ArrayPool<byte>.Shared.Return(frame.Bgra);
+        if (frame.BayerRg8 is { Length: > 0 } bayer)
+            ArrayPool<byte>.Shared.Return(bayer);
     }
 }

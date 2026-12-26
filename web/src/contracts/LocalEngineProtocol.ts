@@ -20,7 +20,7 @@ export const LOCAL_ENGINE_PROTOCOL_VERSION = 1;
  * Binary header for Three.js secondary industrial camera -> SimMaster.Engine/Sensors bridge.
  * 32-byte little-endian header:
  *  0..3:   uint32 magic = 0x534D4943 ("SMIC")
- *  4..7:   uint32 codec (1 = MJPEG, 2 = H264 AnnexB, 3 = RGBA8)
+ *  4..7:   uint32 codec (1 = MJPEG, 2 = H264 AnnexB, 3 = RGBA8, 4 = BayerRG8)
  *  8..11:  uint32 width
  * 12..15:  uint32 height
  * 16..23:  uint64 timestampNs
@@ -34,6 +34,7 @@ export const enum SmicCodec {
   Mjpeg = 1,
   H264 = 2,
   Rgba8 = 3,
+  BayerRg8 = 4,
 }
 
 /**

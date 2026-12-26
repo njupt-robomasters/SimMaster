@@ -210,6 +210,7 @@ export interface ViewportIndustrialCameraConfig {
   height: number;
   targetFps: number;
   exposureEv: number;
+  cameraMode?: 'uvc-mjpeg' | 'hikvision-u3v';
 }
 
 /**
@@ -232,6 +233,7 @@ export function normalizeIndustrialCameraConfig(
     height,
     targetFps,
     exposureEv,
+    ...(cfg.cameraMode ? { cameraMode: cfg.cameraMode } : {}),
   };
 }
 
@@ -264,6 +266,7 @@ export function resolveIndustrialCameraConfigFromState(
     height,
     targetFps,
     exposureEv: st.renderQuality.aimbotImaging.exposureEv,
+    cameraMode: st.sensorsStatus.cameraMode,
   });
 }
 
@@ -884,7 +887,14 @@ export class ArenaViewportController {
     const backend = this.backend;
     const src = backend?.getIndustrialCameraSource?.();
     if (!src || !backend) return;
-    const key = `${normalized.enabled ? 1 : 0}|${normalized.width}x${normalized.height}@${normalized.targetFps}|${normalized.exposureEv}`;
+    // Hikvision U3V streams native 8-bit BayerRG8 (1 B/px -> 4x smaller GPU readback & WS payload than RGBA8).
+    const codec =
+      normalized.cameraMode === 'hikvision-u3v' &&
+      (normalized.width & 3) === 0 &&
+      (normalized.height & 1) === 0
+        ? 'bayer_rg8'
+        : 'rgba';
+    const key = `${normalized.enabled ? 1 : 0}|${normalized.width}x${normalized.height}@${normalized.targetFps}|${normalized.exposureEv}|${codec}`;
     if (this.lastAppliedIndustrialBackend === backend && this.lastAppliedIndustrialKey === key) {
       return;
     }
@@ -895,7 +905,7 @@ export class ArenaViewportController {
       width: normalized.width,
       height: normalized.height,
       targetFps: normalized.targetFps,
-      codec: 'rgba',
+      codec,
       jpegQuality: 0.78,
       exposureEv: normalized.exposureEv,
       reusePayloadBuffer: true,

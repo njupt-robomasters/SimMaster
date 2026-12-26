@@ -220,13 +220,26 @@ interface WebGlPostUniforms {
   uFlipY: THREE.IUniform<number>;
 }
 
+interface WebGlBayerPostUniforms extends WebGlPostUniforms {
+  uInvWidth: THREE.IUniform<number>;
+  uHeight: THREE.IUniform<number>;
+}
+
 interface WebGlPboSlot {
   buffer: WebGLBuffer;
   sync: WebGLSync | null;
   width: number;
   height: number;
+  packedBayer: boolean;
   nowMs: number;
   timestampNs: bigint;
+}
+
+interface WebGpuReadbackSlot {
+  buffer: WebGpuBufferLike | null;
+  size: number;
+  device: WebGpuDeviceLike | null;
+  inFlight: boolean;
 }
 
 interface WebGpuPostPassHandle {
@@ -237,7 +250,10 @@ interface WebGpuPostPassHandle {
   gammaUniform: { value: number };
   saturationUniform: { value: number };
   contrastUniform: { value: number };
+  invWidthUniform?: { value: number };
+  heightUniform?: { value: number };
   render: (renderer: WebGpuOffscreenCaptureHandle['renderer']) => void;
+  renderBayer?: (renderer: WebGpuOffscreenCaptureHandle['renderer']) => void;
   dispose: () => void;
 }
 
@@ -476,6 +492,46 @@ export function toneMapLinearHdrToSrgbRgba(
   }
 }
 
+/**
+ * Pack top-down RGBA8 pixels (`width * height * 4`) into Hikrobot-native `BayerRG8` (`width * height`):
+ * - Even row y: R at even x, G at odd x
+ * - Odd row  y: G at even x, B at odd x
+ * Matches `SimMaster.Sensors.CameraPixels.WriteBayerRg8` bit-for-bit.
+ */
+export function packRgbaToBayerRg8(
+  rgba: Uint8Array | Uint8ClampedArray,
+  dstBayer: Uint8Array,
+  width: number,
+  height: number,
+): void {
+  if (width <= 0 || height <= 0) return;
+  const pixelCount = width * height;
+  if (rgba.byteLength < pixelCount * 4 || dstBayer.byteLength < pixelCount) return;
+
+  for (let y = 0; y < height; y++) {
+    const isOdd = (y & 1) !== 0;
+    const srcRow = y * width * 4;
+    const dstRow = y * width;
+    if (!isOdd) {
+      for (let x = 0; x < width; x += 2) {
+        const s = srcRow + x * 4;
+        dstBayer[dstRow + x] = rgba[s]; // R
+        if (x + 1 < width) {
+          dstBayer[dstRow + x + 1] = rgba[s + 5]; // G of pixel x+1
+        }
+      }
+    } else {
+      for (let x = 0; x < width; x += 2) {
+        const s = srcRow + x * 4;
+        dstBayer[dstRow + x] = rgba[s + 1]; // G
+        if (x + 1 < width) {
+          dstBayer[dstRow + x + 1] = rgba[s + 6]; // B of pixel x+1
+        }
+      }
+    }
+  }
+}
+
 export const INDUSTRIAL_POST_VERTEX_SHADER = /* glsl */ `
   varying vec2 vUv;
   void main() {
@@ -567,6 +623,106 @@ export const INDUSTRIAL_POST_FRAGMENT_SHADER = /* glsl */ `
 `;
 
 /**
+ * 4x-packed GPU BayerRG8 post-pass fragment shader for WebGL2.
+ * Renders into a `(width / 4) x height` RGBA8 target where each output texel packs 4 horizontally
+ * adjacent BayerRG8 samples (`even row: R0, G1, R2, G3`; `odd row: G0, B1, G2, B3`), cutting
+ * GPU->CPU PCIe readback and WebSocket wire bandwidth by 4x at full resolution (e.g. 1440x1080).
+ */
+export const INDUSTRIAL_BAYER_POST_FRAGMENT_SHADER = /* glsl */ `
+  precision highp float;
+
+  uniform sampler2D tHdr;
+  uniform float uExposure;
+  uniform float uTemperature;
+  uniform float uTint;
+  uniform float uGamma;
+  uniform float uSaturation;
+  uniform float uContrast;
+  uniform float uFlipY;
+  uniform float uInvWidth;
+  uniform float uHeight;
+
+  varying vec2 vUv;
+
+  vec3 rrtAndOdtFit(vec3 v) {
+    vec3 a = v * (v + 0.0245786) - 0.000090537;
+    vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
+    return a / b;
+  }
+
+  vec3 acesFilmicToneMap(vec3 color, float exposure) {
+    const mat3 ACESInputMat = mat3(
+      vec3(0.59719, 0.07600, 0.02840),
+      vec3(0.35458, 0.90834, 0.13383),
+      vec3(0.04823, 0.01566, 0.83777)
+    );
+    const mat3 ACESOutputMat = mat3(
+      vec3( 1.60475, -0.10208, -0.00327),
+      vec3(-0.53108,  1.10813, -0.07276),
+      vec3(-0.07367, -0.00605,  1.07602)
+    );
+    vec3 c = color * (max(exposure, 0.0) / 0.6);
+    c = ACESInputMat * c;
+    c = rrtAndOdtFit(c);
+    c = ACESOutputMat * c;
+    return clamp(c, 0.0, 1.0);
+  }
+
+  vec3 linearToSrgb(vec3 c) {
+    vec3 clamped = clamp(c, 0.0, 1.0);
+    vec3 lo = clamped * 12.92;
+    vec3 hi = 1.055 * pow(max(clamped, vec3(0.0031308)), vec3(1.0 / 2.4)) - 0.055;
+    return mix(hi, lo, step(clamped, vec3(0.0031308)));
+  }
+
+  vec3 gradeHdr(vec3 hdrRgb) {
+    vec3 wbGain = vec3(1.0 + uTemperature, 1.0 - uTint, 1.0 - uTemperature);
+    vec3 hdrBalanced = max(hdrRgb, vec3(0.0)) * wbGain;
+    vec3 toneMapped = acesFilmicToneMap(hdrBalanced, uExposure);
+    vec3 srgb = linearToSrgb(toneMapped);
+
+    vec3 lin = hdrBalanced * max(uExposure, 0.0);
+    float peak = max(lin.r, max(lin.g, lin.b));
+    vec3 chroma = lin / max(peak, 0.0001);
+    float purity = 1.0 - min(chroma.r, min(chroma.g, chroma.b));
+    float emitter = smoothstep(1.1, 4.2, peak) * smoothstep(0.58, 0.94, purity);
+    vec3 chromaClamped = clamp(chroma, 0.0, 1.0);
+    vec3 chromaSrgb = mix(
+      vec3(0.0),
+      pow(max(chromaClamped, vec3(1e-6)), vec3(1.0 / 2.2)),
+      step(vec3(1e-6), chromaClamped)
+    );
+    vec3 col = mix(srgb, chromaSrgb, emitter * 0.78);
+
+    float safeGamma = max(uGamma, 0.5);
+    col = clamp(col, 0.0, 1.0);
+    col = mix(
+      vec3(0.0),
+      pow(max(col, vec3(1e-6)), vec3(1.0 / safeGamma)),
+      step(vec3(1e-6), col)
+    );
+    float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    col = mix(vec3(lum), col, uSaturation);
+    return clamp((col - 0.5) * uContrast + 0.5, 0.0, 1.0);
+  }
+
+  void main() {
+    float sampleV = uFlipY > 0.5 ? (1.0 - vUv.y) : vUv.y;
+    float topDownY = uFlipY > 0.5 ? floor(vUv.y * uHeight) : floor((1.0 - vUv.y) * uHeight);
+    float isOddRow = mod(topDownY, 2.0);
+
+    vec3 c0 = gradeHdr(texture2D(tHdr, vec2(vUv.x - 1.5 * uInvWidth, sampleV)).rgb);
+    vec3 c1 = gradeHdr(texture2D(tHdr, vec2(vUv.x - 0.5 * uInvWidth, sampleV)).rgb);
+    vec3 c2 = gradeHdr(texture2D(tHdr, vec2(vUv.x + 0.5 * uInvWidth, sampleV)).rgb);
+    vec3 c3 = gradeHdr(texture2D(tHdr, vec2(vUv.x + 1.5 * uInvWidth, sampleV)).rgb);
+
+    vec4 evenOut = vec4(c0.r, c1.g, c2.r, c3.g);
+    vec4 oddOut = vec4(c0.g, c1.b, c2.g, c3.b);
+    gl_FragColor = mix(evenOut, oddOut, step(0.5, isOddRow));
+  }
+`;
+
+/**
  * Hide all non-camera HUD/overlay objects (`userData.excludeFromIndustrialCamera === true`) and
  * the local self-robot mesh/group (`localRobotId` / `userData.robotId` / `Robot_<id>`) before
  * rendering the offscreen industrial camera pass. Returns exact prior-visibility records so
@@ -619,35 +775,46 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
   private readonly listeners = new Set<FrameListener>();
   private readonly camera = new THREE.PerspectiveCamera(60, 4 / 3, 0.04, 150);
 
-  // WebGL2 HDR -> post-pass -> LDR readback resources (with double-buffered async PBO ring)
+  // WebGL2 HDR -> post-pass -> LDR/Bayer readback resources (with double-buffered async PBO ring)
   private hdrRenderTarget: THREE.WebGLRenderTarget | null = null;
   private ldrRenderTarget: THREE.WebGLRenderTarget | null = null;
+  private bayerRenderTarget: THREE.WebGLRenderTarget | null = null;
   private postScene: THREE.Scene | null = null;
   private postCamera: THREE.OrthographicCamera | null = null;
   private postQuadGeo: THREE.PlaneGeometry | null = null;
   private postMaterial: THREE.ShaderMaterial | null = null;
   private postUniforms: WebGlPostUniforms | null = null;
+  private bayerPostScene: THREE.Scene | null = null;
+  private bayerPostMaterial: THREE.ShaderMaterial | null = null;
+  private bayerPostUniforms: WebGlBayerPostUniforms | null = null;
   private webGlPboGl: WebGL2RenderingContext | null = null;
   private webGlPboSlots: WebGlPboSlot[] = [];
   private webGlPboWriteIdx = 0;
   private webGlPboWidth = 0;
   private webGlPboHeight = 0;
+  private webGlPboPackedBayer = false;
 
-  // WebGPU HDR -> TSL post-pass -> LDR readback resources
+  // WebGPU HDR -> TSL post-pass -> LDR/Bayer readback resources (2-slot double-buffered staging ring)
   private webGpuHdrTarget: THREE.RenderTarget | null = null;
   private webGpuLdrTarget: THREE.RenderTarget | null = null;
+  private webGpuBayerTarget: THREE.RenderTarget | null = null;
   private webGpuPostPass: WebGpuPostPassHandle | null = null;
   private webGpuPostPassLoading = false;
   private webGpuPostPassFailed = false;
   private webGpuPostPassSeq = 0;
   private webGpuOffscreenFailed = false;
-  private webGpuReadbackBuffer: WebGpuBufferLike | null = null;
-  private webGpuReadbackBufferSize = 0;
-  private webGpuReadbackBufferDevice: WebGpuDeviceLike | null = null;
-  private webGpuReadbackBufferInUse = false;
+  private readonly webGpuReadbackSlots: [WebGpuReadbackSlot, WebGpuReadbackSlot] = [
+    { buffer: null, size: 0, device: null, inFlight: false },
+    { buffer: null, size: 0, device: null, inFlight: false },
+  ];
+  private webGpuReadbackWriteIdx = 0;
+  private webGpuSubmitSeq = 0;
+  private webGpuLastEmittedSeq = 0;
 
   private pixelBuf: Uint8Array | null = null;
   private flippedBuf: Uint8ClampedArray | null = null;
+  private bayerBuf: Uint8Array | null = null;
+  private bayerReadBuf: Uint8Array | null = null;
   private captureCanvas: OffscreenCanvas | HTMLCanvasElement | null = null;
   private captureCtx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null = null;
 
@@ -813,10 +980,17 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     const prevTarget = renderer.getRenderTarget();
     const prevExposure = renderer.toneMappingExposure;
     const prevToneMapping = renderer.toneMapping;
+    const usePackedBayer =
+      this.config.codec === 'bayer_rg8' &&
+      (w & 3) === 0 &&
+      (h & 1) === 0 &&
+      Boolean(this.bayerRenderTarget && this.bayerPostScene && this.bayerPostUniforms && this.bayerBuf && this.bayerReadBuf);
+    const readW = usePackedBayer ? w >> 2 : w;
+
     const gl2 = getWebGl2PboContext(renderer);
     let pboSlot: WebGlPboSlot | null = null;
     if (gl2) {
-      this.ensureWebGl2PboRing(gl2, w, h);
+      this.ensureWebGl2PboRing(gl2, w, h, usePackedBayer);
       if (this.webGlPboSlots.length === 2) {
         const candidate = this.webGlPboSlots[this.webGlPboWriteIdx];
         if (candidate.sync !== null) {
@@ -839,23 +1013,39 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
 
       // Pass 2: Fullscreen post-pass applying independent aimbot exposure, ACES Filmic & Linear->sRGB.
       // When reading via async WebGL2 PBO, flip Y on the GPU (0 ms) so rows arrive already top-down!
-      this.postUniforms.tHdr.value = this.hdrRenderTarget.texture;
-      this.postUniforms.uExposure.value = grading.exposure;
-      this.postUniforms.uTemperature.value = grading.temperature;
-      this.postUniforms.uTint.value = grading.tint;
-      this.postUniforms.uGamma.value = grading.gamma;
-      this.postUniforms.uSaturation.value = grading.saturation;
-      this.postUniforms.uContrast.value = grading.contrast;
-      this.postUniforms.uFlipY.value = pboSlot ? 1.0 : 0.0;
+      if (usePackedBayer && this.bayerRenderTarget && this.bayerPostScene && this.bayerPostUniforms) {
+        this.bayerPostUniforms.tHdr.value = this.hdrRenderTarget.texture;
+        this.bayerPostUniforms.uExposure.value = grading.exposure;
+        this.bayerPostUniforms.uTemperature.value = grading.temperature;
+        this.bayerPostUniforms.uTint.value = grading.tint;
+        this.bayerPostUniforms.uGamma.value = grading.gamma;
+        this.bayerPostUniforms.uSaturation.value = grading.saturation;
+        this.bayerPostUniforms.uContrast.value = grading.contrast;
+        this.bayerPostUniforms.uFlipY.value = pboSlot ? 1.0 : 0.0;
+        this.bayerPostUniforms.uInvWidth.value = 1.0 / w;
+        this.bayerPostUniforms.uHeight.value = h;
 
-      renderer.setRenderTarget(this.ldrRenderTarget);
-      renderer.render(this.postScene, this.postCamera);
+        renderer.setRenderTarget(this.bayerRenderTarget);
+        renderer.render(this.bayerPostScene, this.postCamera);
+      } else {
+        this.postUniforms.tHdr.value = this.hdrRenderTarget.texture;
+        this.postUniforms.uExposure.value = grading.exposure;
+        this.postUniforms.uTemperature.value = grading.temperature;
+        this.postUniforms.uTint.value = grading.tint;
+        this.postUniforms.uGamma.value = grading.gamma;
+        this.postUniforms.uSaturation.value = grading.saturation;
+        this.postUniforms.uContrast.value = grading.contrast;
+        this.postUniforms.uFlipY.value = pboSlot ? 1.0 : 0.0;
+
+        renderer.setRenderTarget(this.ldrRenderTarget);
+        renderer.render(this.postScene, this.postCamera);
+      }
 
       // Pass 3: Async double-buffered WebGL2 PBO DMA (zero pipeline stall) or sync fallback
       if (gl2 && pboSlot) {
         gl2.bindBuffer(gl2.PIXEL_PACK_BUFFER, pboSlot.buffer);
         try {
-          gl2.readPixels(0, 0, w, h, gl2.RGBA, gl2.UNSIGNED_BYTE, 0);
+          gl2.readPixels(0, 0, readW, h, gl2.RGBA, gl2.UNSIGNED_BYTE, 0);
         } finally {
           gl2.bindBuffer(gl2.PIXEL_PACK_BUFFER, null);
         }
@@ -864,17 +1054,26 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
           pboSlot.sync = sync;
           pboSlot.width = w;
           pboSlot.height = h;
+          pboSlot.packedBayer = usePackedBayer;
           pboSlot.nowMs = nowMs;
           pboSlot.timestampNs = timestampNs;
           this.webGlPboWriteIdx = 1 - this.webGlPboWriteIdx;
           gl2.flush();
         } else {
           // Fallback if fenceSync returned null (e.g. context lost)
-          this.postUniforms.uFlipY.value = 0.0;
-          renderer.render(this.postScene, this.postCamera);
-          renderer.readRenderTargetPixels(this.ldrRenderTarget, 0, 0, w, h, this.pixelBuf);
+          if (usePackedBayer && this.bayerRenderTarget && this.bayerPostScene && this.bayerPostUniforms && this.bayerReadBuf) {
+            this.bayerPostUniforms.uFlipY.value = 0.0;
+            renderer.render(this.bayerPostScene, this.postCamera);
+            renderer.readRenderTargetPixels(this.bayerRenderTarget, 0, 0, readW, h, this.bayerReadBuf);
+          } else {
+            this.postUniforms.uFlipY.value = 0.0;
+            renderer.render(this.postScene, this.postCamera);
+            renderer.readRenderTargetPixels(this.ldrRenderTarget, 0, 0, w, h, this.pixelBuf);
+          }
           pboSlot = null;
         }
+      } else if (usePackedBayer && this.bayerRenderTarget && this.bayerReadBuf) {
+        renderer.readRenderTargetPixels(this.bayerRenderTarget, 0, 0, readW, h, this.bayerReadBuf);
       } else {
         renderer.readRenderTargetPixels(this.ldrRenderTarget, 0, 0, w, h, this.pixelBuf);
       }
@@ -886,21 +1085,35 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     }
 
     if (!pboSlot) {
-      this.processLdrRgbaRowsAndEmit(this.pixelBuf, true, w, h, nowMs, timestampNs);
+      if (usePackedBayer && this.bayerReadBuf && this.bayerBuf) {
+        for (let y = 0; y < h; y++) {
+          const srcOffset = (h - 1 - y) * w;
+          this.bayerBuf.set(this.bayerReadBuf.subarray(srcOffset, srcOffset + w), y * w);
+        }
+        this.emitBayerBuffer(w, h, timestampNs);
+      } else {
+        this.processLdrRgbaRowsAndEmit(this.pixelBuf, true, w, h, nowMs, timestampNs);
+      }
     }
   }
 
-  private ensureWebGl2PboRing(gl: WebGL2RenderingContext, w: number, h: number): void {
+  private ensureWebGl2PboRing(
+    gl: WebGL2RenderingContext,
+    w: number,
+    h: number,
+    packedBayer: boolean,
+  ): void {
     if (
       this.webGlPboGl === gl &&
       this.webGlPboSlots.length === 2 &&
       this.webGlPboWidth === w &&
-      this.webGlPboHeight === h
+      this.webGlPboHeight === h &&
+      this.webGlPboPackedBayer === packedBayer
     ) {
       return;
     }
     this.disposeWebGl2PboRing();
-    const byteLength = w * h * 4;
+    const byteLength = packedBayer ? w * h : w * h * 4;
     const slots: WebGlPboSlot[] = [];
     for (let i = 0; i < 2; i++) {
       const buffer = gl.createBuffer();
@@ -910,7 +1123,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       }
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
       gl.bufferData(gl.PIXEL_PACK_BUFFER, byteLength, gl.STREAM_READ);
-      slots.push({ buffer, sync: null, width: w, height: h, nowMs: 0, timestampNs: 0n });
+      slots.push({ buffer, sync: null, width: w, height: h, packedBayer, nowMs: 0, timestampNs: 0n });
     }
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     this.webGlPboGl = gl;
@@ -918,6 +1131,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     this.webGlPboWriteIdx = 0;
     this.webGlPboWidth = w;
     this.webGlPboHeight = h;
+    this.webGlPboPackedBayer = packedBayer;
   }
 
   private pollCompletedWebGl2Pbo(renderer: THREE.WebGLRenderer): void {
@@ -941,12 +1155,25 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       if (
         this.disposed ||
         this.encodingInFlight ||
-        !this.flippedBuf ||
         slot.width !== this.config.width ||
         slot.height !== this.config.height
       ) {
         continue;
       }
+      if (slot.packedBayer) {
+        if (!this.bayerBuf) continue;
+        const requiredBytes = slot.width * slot.height;
+        if (this.bayerBuf.byteLength < requiredBytes) continue;
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.buffer);
+        try {
+          gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.bayerBuf, 0, requiredBytes);
+        } finally {
+          gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+        }
+        this.emitBayerBuffer(slot.width, slot.height, slot.timestampNs);
+        continue;
+      }
+      if (!this.flippedBuf) continue;
       const requiredBytes = slot.width * slot.height * 4;
       if (this.flippedBuf.byteLength < requiredBytes) continue;
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.buffer);
@@ -980,6 +1207,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     this.webGlPboWriteIdx = 0;
     this.webGlPboWidth = 0;
     this.webGlPboHeight = 0;
+    this.webGlPboPackedBayer = false;
   }
 
   private captureWebGpu(
@@ -1002,13 +1230,20 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     const canReadOffscreen =
       hasDirectWebGpuReadback || typeof r.readRenderTargetPixelsAsync === 'function';
 
-    // Prefer native WebGPU offscreen HalfFloatType RenderTarget + post-pass/async readback
+    // Prefer native WebGPU offscreen HalfFloatType RenderTarget + post-pass/async double-buffered readback
     if (
       !this.webGpuOffscreenFailed &&
       this.webGpuHdrTarget &&
       typeof r.setRenderTarget === 'function' &&
       canReadOffscreen
     ) {
+      const isRawCodec = this.config.codec === 'rgba' || this.config.codec === 'bayer_rg8';
+      const overlapRingAllowed = hasDirectWebGpuReadback && isRawCodec;
+      if (overlapRingAllowed && this.findFreeWebGpuReadbackSlotIndex() < 0) {
+        // Both staging ring slots are still awaiting GPU DMA/mapAsync; skip submitting this tick without stalling main loop.
+        return;
+      }
+
       if (isRealWebGpuBackend && !this.webGpuPostPassFailed) {
         this.ensureWebGpuPostPass(this.webGpuHdrTarget.texture);
       }
@@ -1019,18 +1254,20 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       const hidden = hideExcludedObjectsForIndustrialPass(scene, localRobotId);
 
       let readTarget: THREE.RenderTarget = this.webGpuHdrTarget;
+      let readWidth = w;
       let usedGpuPostPass = false;
+      let usedPackedBayerPass = false;
 
       try {
         // Pass 1: Render scene linear HDR into HalfFloatType target (main exposure never mutated)
         r.setRenderTarget(this.webGpuHdrTarget);
         r.render(scene, this.camera);
 
-        // Pass 2 (GPU accelerated on live WebGPU backend): TSL ACES Filmic + Linear->sRGB -> rgba8unorm
+        // Pass 2 (GPU accelerated on live WebGPU backend): TSL ACES Filmic + Linear->sRGB
+        // In 'bayer_rg8' mode (width % 4 === 0), pack 4 BayerRG8 pixels per rgba8unorm texel (w/4 x h -> 4x smaller readback!)
         if (
           isRealWebGpuBackend &&
           !this.webGpuPostPassFailed &&
-          this.webGpuLdrTarget &&
           this.webGpuPostPass &&
           this.webGpuPostPass.hdrTexture === this.webGpuHdrTarget.texture
         ) {
@@ -1041,14 +1278,39 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
             this.webGpuPostPass.gammaUniform.value = grading.gamma;
             this.webGpuPostPass.saturationUniform.value = grading.saturation;
             this.webGpuPostPass.contrastUniform.value = grading.contrast;
-            r.setRenderTarget(this.webGpuLdrTarget);
-            this.webGpuPostPass.render(r);
-            readTarget = this.webGpuLdrTarget;
-            usedGpuPostPass = true;
+
+            const canPackBayer =
+              this.config.codec === 'bayer_rg8' &&
+              (w & 3) === 0 &&
+              (h & 1) === 0 &&
+              Boolean(this.webGpuBayerTarget && this.webGpuPostPass.renderBayer);
+
+            if (canPackBayer && this.webGpuBayerTarget && this.webGpuPostPass.renderBayer) {
+              if (this.webGpuPostPass.invWidthUniform) {
+                this.webGpuPostPass.invWidthUniform.value = 1.0 / w;
+              }
+              if (this.webGpuPostPass.heightUniform) {
+                this.webGpuPostPass.heightUniform.value = h;
+              }
+              r.setRenderTarget(this.webGpuBayerTarget);
+              this.webGpuPostPass.renderBayer(r);
+              readTarget = this.webGpuBayerTarget;
+              readWidth = w >> 2;
+              usedGpuPostPass = true;
+              usedPackedBayerPass = true;
+            } else if (this.webGpuLdrTarget) {
+              r.setRenderTarget(this.webGpuLdrTarget);
+              this.webGpuPostPass.render(r);
+              readTarget = this.webGpuLdrTarget;
+              readWidth = w;
+              usedGpuPostPass = true;
+            }
           } catch {
             this.webGpuPostPassFailed = true;
             readTarget = this.webGpuHdrTarget;
+            readWidth = w;
             usedGpuPostPass = false;
+            usedPackedBayerPass = false;
           }
         }
       } catch {
@@ -1062,18 +1324,23 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
 
       if (!this.webGpuOffscreenFailed) {
         const epoch = this.captureEpoch;
-        this.encodingInFlight = true;
+        const submitSeq = ++this.webGpuSubmitSeq;
+        if (!overlapRingAllowed) {
+          this.encodingInFlight = true;
+        }
 
-        // Direct aligned WebGPU staging readback: bypasses three@0.175.0 copyTextureToBuffer's
-        // under-allocated buffer bug (solid-black frames when width * bytesPerTexel % 256 !== 0,
-        // e.g. 1440x1080 rgba8unorm) and eliminates per-frame unmapped GPUBuffer VRAM leaks.
+        // Direct aligned WebGPU double-buffered staging readback: bypasses three@0.175.0 copyTextureToBuffer's
+        // under-allocated buffer bug (solid-black frames when width * bytesPerTexel % 256 !== 0) and overlaps
+        // GPU render/DMA of frame N+1 while frame N's mapAsync resolves!
         const directReadPromise = hasDirectWebGpuReadback
           ? this.tryReadWebGpuRenderTargetAligned(
               r.backend!,
               readTarget,
               w,
+              readWidth,
               h,
               usedGpuPostPass,
+              usedPackedBayerPass,
               grading,
               epoch,
             )
@@ -1083,13 +1350,24 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
           void directReadPromise
             .then((ready) => {
               if (!ready || this.disposed || epoch !== this.captureEpoch) {
-                if (epoch === this.captureEpoch) {
+                if (!overlapRingAllowed && epoch === this.captureEpoch) {
                   this.encodingInFlight = false;
                 }
                 return;
               }
+              if (submitSeq <= this.webGpuLastEmittedSeq) {
+                if (!overlapRingAllowed && epoch === this.captureEpoch) {
+                  this.encodingInFlight = false;
+                }
+                return;
+              }
+              this.webGpuLastEmittedSeq = submitSeq;
+              if (usedPackedBayerPass) {
+                this.emitBayerBuffer(w, h, timestampNs);
+                return;
+              }
               const handedOffAsync = this.emitEncodedFlippedBuffer(w, h, nowMs, timestampNs);
-              if (!handedOffAsync && epoch === this.captureEpoch) {
+              if (!overlapRingAllowed && !handedOffAsync && epoch === this.captureEpoch) {
                 this.encodingInFlight = false;
               }
             })
@@ -1098,14 +1376,17 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
                 return;
               }
               this.webGpuOffscreenFailed = true;
-              this.encodingInFlight = false;
+              if (!overlapRingAllowed) {
+                this.encodingInFlight = false;
+              }
             });
           return;
         }
 
         if (typeof r.readRenderTargetPixelsAsync === 'function') {
+          this.encodingInFlight = true;
           void r
-            .readRenderTargetPixelsAsync(readTarget, 0, 0, w, h)
+            .readRenderTargetPixelsAsync(readTarget, 0, 0, readWidth, h)
             .then((view) => {
               if (
                 this.disposed ||
@@ -1120,7 +1401,12 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
                 return;
               }
               let handedOffAsync = false;
-              if (usedGpuPostPass) {
+              if (usedGpuPostPass && usedPackedBayerPass && this.bayerBuf) {
+                const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+                const bayerLayout = computeWebGpuCopyLayout(readWidth, h, 4);
+                unpackAlignedWebGpuRows(bytes, this.bayerBuf, readWidth, h, 4, bayerLayout.bytesPerRow);
+                this.emitBayerBuffer(w, h, timestampNs);
+              } else if (usedGpuPostPass) {
                 const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
                 const ldrLayout = computeWebGpuCopyLayout(w, h, 4);
                 if (
@@ -1174,7 +1460,9 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
           return;
         }
 
-        this.encodingInFlight = false;
+        if (!overlapRingAllowed) {
+          this.encodingInFlight = false;
+        }
       }
     }
 
@@ -1188,17 +1476,22 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       return;
     }
 
-    if (this.config.codec === 'rgba') {
+    if (this.config.codec === 'rgba' || this.config.codec === 'bayer_rg8') {
       try {
         const img = this.captureCtx.getImageData(0, 0, w, h);
-        this.emitPacket({
-          seq: ++this.seq,
-          timestampNs,
-          width: w,
-          height: h,
-          codec: 'rgba',
-          payload: new Uint8Array(img.data.buffer.slice(0)),
-        });
+        if (this.config.codec === 'bayer_rg8' && this.bayerBuf) {
+          packRgbaToBayerRg8(img.data, this.bayerBuf, w, h);
+          this.emitBayerBuffer(w, h, timestampNs);
+        } else {
+          this.emitPacket({
+            seq: ++this.seq,
+            timestampNs,
+            width: w,
+            height: h,
+            codec: 'rgba',
+            payload: new Uint8Array(img.data.buffer.slice(0)),
+          });
+        }
       } catch {
         // ignore readback failure
       }
@@ -1236,6 +1529,22 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     return this.emitEncodedFlippedBuffer(w, h, nowMs, timestampNs);
   }
 
+  private emitBayerBuffer(w: number, h: number, timestampNs: bigint): void {
+    if (!this.bayerBuf || this.bayerBuf.byteLength < w * h) return;
+    const len = w * h;
+    const payload = this.config.reusePayloadBuffer
+      ? new Uint8Array(this.bayerBuf.buffer, this.bayerBuf.byteOffset, len)
+      : this.bayerBuf.slice(0, len);
+    this.emitPacket({
+      seq: ++this.seq,
+      timestampNs,
+      width: w,
+      height: h,
+      codec: 'bayer_rg8',
+      payload,
+    });
+  }
+
   private emitEncodedFlippedBuffer(
     w: number,
     h: number,
@@ -1243,6 +1552,15 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     timestampNs: bigint,
   ): boolean {
     if (!this.flippedBuf) return false;
+
+    if (this.config.codec === 'bayer_rg8') {
+      if (!this.bayerBuf || this.bayerBuf.byteLength < w * h) {
+        this.bayerBuf = new Uint8Array(w * h);
+      }
+      packRgbaToBayerRg8(this.flippedBuf, this.bayerBuf, w, h);
+      this.emitBayerBuffer(w, h, timestampNs);
+      return false;
+    }
 
     if (this.config.codec === 'rgba') {
       const payload = this.config.reusePayloadBuffer
@@ -1314,10 +1632,39 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     const postScene = new THREE.Scene();
     postScene.add(quad);
 
+    const bayerUniforms: WebGlBayerPostUniforms = {
+      tHdr: { value: null },
+      uExposure: { value: 0.125 },
+      uTemperature: { value: 0.0 },
+      uTint: { value: 0.0 },
+      uGamma: { value: 1.0 },
+      uSaturation: { value: 1.0 },
+      uContrast: { value: 1.0 },
+      uFlipY: { value: 0.0 },
+      uInvWidth: { value: 1 / 1440 },
+      uHeight: { value: 1080 },
+    };
+    const bayerMat = new THREE.ShaderMaterial({
+      name: 'IndustrialCameraBayerPostPass',
+      uniforms: bayerUniforms as unknown as Record<string, THREE.IUniform>,
+      vertexShader: INDUSTRIAL_POST_VERTEX_SHADER,
+      fragmentShader: INDUSTRIAL_BAYER_POST_FRAGMENT_SHADER,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const bayerQuad = new THREE.Mesh(geo, bayerMat);
+    bayerQuad.frustumCulled = false;
+    const bayerPostScene = new THREE.Scene();
+    bayerPostScene.add(bayerQuad);
+
     this.postQuadGeo = geo;
     this.postMaterial = mat;
     this.postUniforms = uniforms;
     this.postScene = postScene;
+    this.bayerPostMaterial = bayerMat;
+    this.bayerPostUniforms = bayerUniforms;
+    this.bayerPostScene = bayerPostScene;
     this.postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   }
 
@@ -1350,16 +1697,18 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
           clamp,
           dot,
           float,
+          floor,
           max,
           min,
           mix,
+          mod,
           pow,
-          sRGBTransferOETF,
           smoothstep,
           step,
           texture,
           uniform,
           uv,
+          vec2,
           vec3,
           vec4,
         } = tslMod;
@@ -1370,18 +1719,31 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
         const gammaUniform = uniform(1.0);
         const saturationUniform = uniform(1.0);
         const contrastUniform = uniform(1.0);
+        const invWidthUniform = uniform(1 / 1440);
+        const heightUniform = uniform(1080);
 
-        const fragmentNode = Fn(() => {
-          const hdrSample = texture(hdrTexture, uv());
+        const gradeHdrRgb = Fn(([rgb]: [ReturnType<typeof vec3>]) => {
           const wbGain = vec3(
             float(1.0).add(temperatureUniform),
             float(1.0).sub(tintUniform),
             float(1.0).sub(temperatureUniform),
           );
-          const hdrBalanced = max(hdrSample.rgb, vec3(0.0, 0.0, 0.0)).mul(wbGain);
+          const hdrBalanced = max(rgb, vec3(0.0, 0.0, 0.0)).mul(wbGain);
           const expClamped = max(exposureUniform, float(0.0));
-          const toneMapped = acesFilmicToneMapping(hdrBalanced, expClamped);
-          const srgb = sRGBTransferOETF(clamp(toneMapped, float(0.0), float(1.0)));
+          const toneMapped = clamp(
+            acesFilmicToneMapping(hdrBalanced, expClamped),
+            float(0.0),
+            float(1.0),
+          );
+          // Safe IEC 61966-2-1 Linear->sRGB OETF (guards pow() against 0.0 in WGSL)
+          const lo = toneMapped.mul(12.92);
+          const hi = pow(
+            max(toneMapped, vec3(0.0031308, 0.0031308, 0.0031308)),
+            vec3(1.0 / 2.4),
+          )
+            .mul(1.055)
+            .sub(0.055);
+          const srgb = mix(hi, lo, step(toneMapped, vec3(0.0031308, 0.0031308, 0.0031308)));
 
           const lin = hdrBalanced.mul(expClamped);
           const peak = max(lin.r, max(lin.g, lin.b));
@@ -1407,18 +1769,50 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
           );
           const lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
           col = mix(vec3(lum, lum, lum), col, saturationUniform);
-          col = clamp(col.sub(0.5).mul(contrastUniform).add(0.5), float(0.0), float(1.0));
-          return vec4(col, float(1.0));
+          return clamp(col.sub(0.5).mul(contrastUniform).add(0.5), float(0.0), float(1.0));
+        });
+
+        const rgbaFragmentNode = Fn(() => {
+          const hdrSample = texture(hdrTexture, uv());
+          return vec4(gradeHdrRgb(hdrSample.rgb), float(1.0));
         })();
 
-        const material = new webgpuMod.NodeMaterial();
-        material.name = 'SimMaster.IndustrialPostMat';
-        material.depthTest = false;
-        material.depthWrite = false;
-        material.fragmentNode = fragmentNode;
-        material.needsUpdate = true;
+        const bayerFragmentNode = Fn(() => {
+          const uvCoord = uv();
+          const c0 = gradeHdrRgb(
+            texture(hdrTexture, vec2(uvCoord.x.sub(invWidthUniform.mul(1.5)), uvCoord.y)).rgb,
+          );
+          const c1 = gradeHdrRgb(
+            texture(hdrTexture, vec2(uvCoord.x.sub(invWidthUniform.mul(0.5)), uvCoord.y)).rgb,
+          );
+          const c2 = gradeHdrRgb(
+            texture(hdrTexture, vec2(uvCoord.x.add(invWidthUniform.mul(0.5)), uvCoord.y)).rgb,
+          );
+          const c3 = gradeHdrRgb(
+            texture(hdrTexture, vec2(uvCoord.x.add(invWidthUniform.mul(1.5)), uvCoord.y)).rgb,
+          );
+          const isOddRow = mod(floor(uvCoord.y.mul(heightUniform)), float(2.0));
+          const evenOut = vec4(c0.r, c1.g, c2.r, c3.g);
+          const oddOut = vec4(c0.g, c1.b, c2.g, c3.b);
+          return mix(evenOut, oddOut, step(float(0.5), isOddRow));
+        })();
 
-        const quadMesh = new webgpuMod.QuadMesh(material);
+        const rgbaMaterial = new webgpuMod.NodeMaterial();
+        rgbaMaterial.name = 'SimMaster.IndustrialPostMat';
+        rgbaMaterial.depthTest = false;
+        rgbaMaterial.depthWrite = false;
+        rgbaMaterial.fragmentNode = rgbaFragmentNode;
+        rgbaMaterial.needsUpdate = true;
+
+        const bayerMaterial = new webgpuMod.NodeMaterial();
+        bayerMaterial.name = 'SimMaster.IndustrialBayerPostMat';
+        bayerMaterial.depthTest = false;
+        bayerMaterial.depthWrite = false;
+        bayerMaterial.fragmentNode = bayerFragmentNode;
+        bayerMaterial.needsUpdate = true;
+
+        const rgbaQuadMesh = new webgpuMod.QuadMesh(rgbaMaterial);
+        const bayerQuadMesh = new webgpuMod.QuadMesh(bayerMaterial);
 
         this.webGpuPostPass?.dispose();
         this.webGpuPostPass = {
@@ -1429,12 +1823,19 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
           gammaUniform: gammaUniform as unknown as { value: number },
           saturationUniform: saturationUniform as unknown as { value: number },
           contrastUniform: contrastUniform as unknown as { value: number },
+          invWidthUniform: invWidthUniform as unknown as { value: number },
+          heightUniform: heightUniform as unknown as { value: number },
           render: (renderer) => {
-            quadMesh.render(renderer as unknown as InstanceType<typeof webgpuMod.WebGPURenderer>);
+            rgbaQuadMesh.render(renderer as unknown as InstanceType<typeof webgpuMod.WebGPURenderer>);
+          },
+          renderBayer: (renderer) => {
+            bayerQuadMesh.render(renderer as unknown as InstanceType<typeof webgpuMod.WebGPURenderer>);
           },
           dispose: () => {
-            (quadMesh as unknown as { dispose?: () => void }).dispose?.();
-            material.dispose();
+            (rgbaQuadMesh as unknown as { dispose?: () => void }).dispose?.();
+            (bayerQuadMesh as unknown as { dispose?: () => void }).dispose?.();
+            rgbaMaterial.dispose();
+            bayerMaterial.dispose();
           },
         };
       })
@@ -1628,6 +2029,17 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
         depthBuffer: false,
         stencilBuffer: false,
       });
+      if ((w & 3) === 0 && (h & 1) === 0) {
+        this.webGpuBayerTarget = new THREE.RenderTarget(w >> 2, h, {
+          minFilter: THREE.NearestFilter,
+          magFilter: THREE.NearestFilter,
+          format: THREE.RGBAFormat,
+          type: THREE.UnsignedByteType,
+          colorSpace: THREE.NoColorSpace,
+          depthBuffer: false,
+          stencilBuffer: false,
+        });
+      }
     } else {
       this.hdrRenderTarget = new THREE.WebGLRenderTarget(w, h, {
         minFilter: THREE.LinearFilter,
@@ -1647,10 +2059,23 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
         depthBuffer: false,
         stencilBuffer: false,
       });
+      if ((w & 3) === 0 && (h & 1) === 0) {
+        this.bayerRenderTarget = new THREE.WebGLRenderTarget(w >> 2, h, {
+          minFilter: THREE.NearestFilter,
+          magFilter: THREE.NearestFilter,
+          format: THREE.RGBAFormat,
+          type: THREE.UnsignedByteType,
+          colorSpace: THREE.NoColorSpace,
+          depthBuffer: false,
+          stencilBuffer: false,
+        });
+      }
     }
 
     this.pixelBuf = new Uint8Array(w * h * 4);
     this.flippedBuf = new Uint8ClampedArray(w * h * 4);
+    this.bayerBuf = new Uint8Array(w * h);
+    this.bayerReadBuf = new Uint8Array(w * h);
 
     if (typeof OffscreenCanvas !== 'undefined') {
       this.captureCanvas = new OffscreenCanvas(w, h);
@@ -1681,67 +2106,91 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
   private disposeWebGlPostPass(): void {
     this.postMaterial?.dispose();
     this.postMaterial = null;
+    this.bayerPostMaterial?.dispose();
+    this.bayerPostMaterial = null;
     this.postQuadGeo?.dispose();
     this.postQuadGeo = null;
     this.postUniforms = null;
+    this.bayerPostUniforms = null;
     this.postScene = null;
+    this.bayerPostScene = null;
     this.postCamera = null;
+  }
+
+  private findFreeWebGpuReadbackSlotIndex(): number {
+    // Prefer an already-allocated free slot first (avoids allocating slot 1 when sequential frames never overlap),
+    // otherwise take any free slot so consecutive overlapping frames double-buffer cleanly across slots 0 & 1!
+    const preferred = this.webGpuReadbackWriteIdx;
+    const alt = 1 - preferred;
+    const sPref = this.webGpuReadbackSlots[preferred];
+    const sAlt = this.webGpuReadbackSlots[alt];
+    if (!sPref.inFlight && sPref.buffer !== null) return preferred;
+    if (!sAlt.inFlight && sAlt.buffer !== null) return alt;
+    if (!sPref.inFlight) return preferred;
+    if (!sAlt.inFlight) return alt;
+    return -1;
   }
 
   private acquireWebGpuReadbackBuffer(
     device: WebGpuDeviceLike,
     requiredSize: number,
-  ): { buffer: WebGpuBufferLike; pooled: boolean } {
-    if (this.webGpuReadbackBufferInUse) {
+  ): { buffer: WebGpuBufferLike; slotIndex: number } {
+    const slotIndex = this.findFreeWebGpuReadbackSlotIndex();
+    if (slotIndex < 0) {
       return {
         buffer: device.createBuffer({
           label: 'SimMaster.IndustrialCamReadbackTemp',
           size: requiredSize,
           usage: GPU_BUFFER_USAGE_COPY_DST | GPU_BUFFER_USAGE_MAP_READ,
         }),
-        pooled: false,
+        slotIndex: -1,
       };
     }
 
+    const slot = this.webGpuReadbackSlots[slotIndex];
+    this.webGpuReadbackWriteIdx = 1 - slotIndex;
+
     if (
-      this.webGpuReadbackBuffer &&
-      this.webGpuReadbackBufferDevice === device &&
-      this.webGpuReadbackBufferSize >= requiredSize &&
-      this.webGpuReadbackBufferSize <= requiredSize * 1.5
+      slot.buffer &&
+      slot.device === device &&
+      slot.size >= requiredSize &&
+      slot.size <= requiredSize * 1.5
     ) {
-      this.webGpuReadbackBufferInUse = true;
-      return { buffer: this.webGpuReadbackBuffer, pooled: true };
+      slot.inFlight = true;
+      return { buffer: slot.buffer, slotIndex };
     }
 
-    if (this.webGpuReadbackBuffer) {
+    if (slot.buffer) {
       try {
-        this.webGpuReadbackBuffer.destroy();
+        slot.buffer.destroy();
       } catch {
         // ignore already-destroyed GPUBuffer
       }
-      this.webGpuReadbackBuffer = null;
-      this.webGpuReadbackBufferSize = 0;
-      this.webGpuReadbackBufferDevice = null;
+      slot.buffer = null;
+      slot.size = 0;
+      slot.device = null;
     }
 
     const buffer = device.createBuffer({
-      label: 'SimMaster.IndustrialCamReadback',
+      label: `SimMaster.IndustrialCamReadback_${slotIndex}`,
       size: requiredSize,
       usage: GPU_BUFFER_USAGE_COPY_DST | GPU_BUFFER_USAGE_MAP_READ,
     });
-    this.webGpuReadbackBuffer = buffer;
-    this.webGpuReadbackBufferSize = requiredSize;
-    this.webGpuReadbackBufferDevice = device;
-    this.webGpuReadbackBufferInUse = true;
-    return { buffer, pooled: true };
+    slot.buffer = buffer;
+    slot.size = requiredSize;
+    slot.device = device;
+    slot.inFlight = true;
+    return { buffer, slotIndex };
   }
 
   private tryReadWebGpuRenderTargetAligned(
     backend: WebGpuBackendLike,
     readTarget: THREE.RenderTarget,
-    w: number,
+    fullWidth: number,
+    readWidth: number,
     h: number,
     usedGpuPostPass: boolean,
+    usedPackedBayerPass: boolean,
     grading: IndustrialGradingParams,
     epoch: number,
   ): Promise<boolean> | null {
@@ -1755,12 +2204,12 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     const gpuFormat =
       textureData.textureDescriptorGPU?.format ?? textureData.format ?? textureGPU.format;
     const fmt = resolveWebGpuTexelFormat(gpuFormat, readTarget.texture.type);
-    const layout = computeWebGpuCopyLayout(w, h, fmt.bytesPerTexel);
+    const layout = computeWebGpuCopyLayout(readWidth, h, fmt.bytesPerTexel);
 
-    const { buffer: readBuf, pooled } = this.acquireWebGpuReadbackBuffer(device, layout.bufferSize);
+    const { buffer: readBuf, slotIndex } = this.acquireWebGpuReadbackBuffer(device, layout.bufferSize);
     const releaseBuffer = () => {
-      if (pooled && this.webGpuReadbackBuffer === readBuf) {
-        this.webGpuReadbackBufferInUse = false;
+      if (slotIndex >= 0 && this.webGpuReadbackSlots[slotIndex].buffer === readBuf) {
+        this.webGpuReadbackSlots[slotIndex].inFlight = false;
       } else {
         try {
           readBuf.destroy();
@@ -1775,7 +2224,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       encoder.copyTextureToBuffer(
         { texture: textureGPU, origin: { x: 0, y: 0, z: 0 } },
         { buffer: readBuf, offset: 0, bytesPerRow: layout.bytesPerRow, rowsPerImage: h },
-        { width: w, height: h, depthOrArrayLayers: 1 },
+        { width: readWidth, height: h, depthOrArrayLayers: 1 },
       );
       device.queue.submit([encoder.finish()]);
     } catch (err) {
@@ -1792,19 +2241,30 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
           this.disposed ||
           epoch !== this.captureEpoch ||
           !this.flippedBuf ||
-          this.config.width !== w ||
+          this.config.width !== fullWidth ||
           this.config.height !== h
         ) {
           return false;
         }
 
         const mappedRange = readBuf.getMappedRange(0, layout.bufferSize);
-        if (usedGpuPostPass && fmt.kind === 'u8') {
+        if (usedGpuPostPass && usedPackedBayerPass && fmt.kind === 'u8' && this.bayerBuf) {
+          const srcBytes = new Uint8Array(mappedRange, 0, layout.bufferSize);
+          unpackAlignedWebGpuRows(
+            srcBytes,
+            this.bayerBuf,
+            readWidth,
+            h,
+            fmt.bytesPerTexel,
+            layout.bytesPerRow,
+            fmt.isBgra,
+          );
+        } else if (usedGpuPostPass && fmt.kind === 'u8') {
           const srcBytes = new Uint8Array(mappedRange, 0, layout.bufferSize);
           unpackAlignedWebGpuRows(
             srcBytes,
             this.flippedBuf,
-            w,
+            fullWidth,
             h,
             fmt.bytesPerTexel,
             layout.bytesPerRow,
@@ -1815,7 +2275,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
           toneMapLinearHdrToSrgbRgba(
             f32,
             this.flippedBuf,
-            w,
+            fullWidth,
             h,
             false,
             grading,
@@ -1826,7 +2286,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
           toneMapLinearHdrToSrgbRgba(
             u16,
             this.flippedBuf,
-            w,
+            fullWidth,
             h,
             false,
             grading,
@@ -1837,7 +2297,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
           toneMapLinearHdrToSrgbRgba(
             u8,
             this.flippedBuf,
-            w,
+            fullWidth,
             h,
             false,
             grading,
@@ -1865,17 +2325,22 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     this.webGpuPostPassLoading = false;
     this.webGpuPostPass?.dispose();
     this.webGpuPostPass = null;
+    this.webGpuSubmitSeq = 0;
+    this.webGpuLastEmittedSeq = 0;
+    this.webGpuReadbackWriteIdx = 0;
 
-    if (this.webGpuReadbackBuffer) {
-      try {
-        this.webGpuReadbackBuffer.destroy();
-      } catch {
-        // ignore already-destroyed GPUBuffer
+    for (const slot of this.webGpuReadbackSlots) {
+      if (slot.buffer) {
+        try {
+          slot.buffer.destroy();
+        } catch {
+          // ignore already-destroyed GPUBuffer
+        }
+        slot.buffer = null;
+        slot.size = 0;
+        slot.device = null;
+        slot.inFlight = false;
       }
-      this.webGpuReadbackBuffer = null;
-      this.webGpuReadbackBufferSize = 0;
-      this.webGpuReadbackBufferDevice = null;
-      this.webGpuReadbackBufferInUse = false;
     }
 
     this.disposeWebGl2PboRing();
@@ -1883,13 +2348,19 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     this.hdrRenderTarget = null;
     this.ldrRenderTarget?.dispose();
     this.ldrRenderTarget = null;
+    this.bayerRenderTarget?.dispose();
+    this.bayerRenderTarget = null;
     this.webGpuHdrTarget?.dispose();
     this.webGpuHdrTarget = null;
     this.webGpuLdrTarget?.dispose();
     this.webGpuLdrTarget = null;
+    this.webGpuBayerTarget?.dispose();
+    this.webGpuBayerTarget = null;
 
     this.pixelBuf = null;
     this.flippedBuf = null;
+    this.bayerBuf = null;
+    this.bayerReadBuf = null;
     this.captureCanvas = null;
     this.captureCtx = null;
   }

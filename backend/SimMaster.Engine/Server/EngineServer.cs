@@ -336,8 +336,8 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
             return result;
         }
 
-        var recvBuffer = new byte[256 * 1024];
-        using var messageStream = new MemoryStream();
+        var recvBuffer = new byte[1024 * 1024];
+        using var messageStream = new MemoryStream(2 * 1024 * 1024);
 
         try
         {

@@ -22,7 +22,8 @@ public enum SmicCodec : uint
 {
     Mjpeg = 1,
     H264 = 2,
-    Rgba8 = 3
+    Rgba8 = 3,
+    BayerRg8 = 4
 }
 
 public static class EngineJson
