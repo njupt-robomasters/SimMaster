@@ -564,28 +564,59 @@ async function ensureSelfContainedEngineAndRuntimes(opts, sources) {
   return currentSources;
 }
 
+export function isExcludedSimRenderRelPath(relPath) {
+  const normalized = String(relPath || '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .replace(/\/+$/, '');
+  if (!normalized) return false;
+  const lower = normalized.toLowerCase();
+  if (
+    lower === 'cmake' ||
+    lower.startsWith('cmake/') ||
+    lower === 'out' ||
+    lower.startsWith('out/') ||
+    lower === 'assets' ||
+    lower.startsWith('assets/') ||
+    lower === 'cmakefiles' ||
+    lower.startsWith('cmakefiles/') ||
+    lower === '_deps' ||
+    lower.startsWith('_deps/') ||
+    lower === 'cmakecache.txt' ||
+    lower.endsWith('.pdb') ||
+    lower.endsWith('.lib') ||
+    lower.endsWith('.obj') ||
+    lower.endsWith('.exp') ||
+    lower.endsWith('.ilk')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function makeSimRenderStageFilter(simRenderRoot) {
+  return (fullPath) => {
+    const rel = path.relative(simRenderRoot, fullPath);
+    return !isExcludedSimRenderRelPath(rel);
+  };
+}
+
 function resolveSimRenderDir(rid, spec) {
   const simRenderBin = spec.platformDir === 'windows' ? 'SimRender.exe' : 'SimRender';
-  const strictOutCandidates = [
+  // Prefer canonical build/render/<rid> staged by scripts/build-simrender.mjs before legacy out/ dirs.
+  const candidates = [
+    path.join(BUILD_ROOT, 'render', rid),
     path.join(BUILD_ROOT, 'render', rid, 'out'),
     path.join(REPO_ROOT, 'backend', '.artifacts', 'render', rid),
     path.join(REPO_ROOT, 'backend', 'SimRender', 'build', 'out', rid),
-    path.join(REF_SIMMASTER_ROOT, 'build', spec.platformDir, 'out', 'runtime', 'render'),
-  ];
-  const directCandidates = [
-    path.join(BUILD_ROOT, 'render', rid),
-    path.join(REPO_ROOT, 'backend', 'SimRender', 'build'),
   ];
 
-  for (const dir of strictOutCandidates) {
-    if (exists(path.join(dir, simRenderBin))) return dir;
-  }
-  for (const dir of directCandidates) {
+  for (const dir of candidates) {
     if (exists(path.join(dir, simRenderBin)) && !exists(path.join(dir, 'CMakeCache.txt'))) {
       return dir;
     }
   }
-  return firstExistingDir(strictOutCandidates);
+  return null;
 }
 
 function resolveSources(rid, spec) {
@@ -1415,7 +1446,7 @@ export async function stageDesktopRuntimes({ stageDir, sources, spec }) {
     engineBundled = true;
   }
   if (sources.simRenderDir) {
-    await copyDir(sources.simRenderDir, simRenderDst);
+    await copyDir(sources.simRenderDir, simRenderDst, makeSimRenderStageFilter(sources.simRenderDir));
   }
   if (sources.renodeDir) {
     await copyDir(sources.renodeDir, renodeDst);
@@ -1669,7 +1700,23 @@ async function tryRunElectronBuilder(ebBin, opts, sources, appVersion, releaseVe
     });
   }
   if (sources.simRenderDir) {
-    extraResources.push({ from: sources.simRenderDir, to: 'runtime/render', filter: ['**/*'] });
+    extraResources.push({
+      from: sources.simRenderDir,
+      to: 'runtime/render',
+      filter: [
+        '**/*',
+        '!cmake',
+        '!cmake/**',
+        '!out',
+        '!out/**',
+        '!assets',
+        '!assets/**',
+        '!CMakeCache.txt',
+        '!CMakeFiles/**',
+        '!_deps/**',
+        '!**/*.pdb',
+      ],
+    });
   }
   if (sources.renodeDir) {
     extraResources.push({ from: sources.renodeDir, to: 'runtime/renode', filter: ['**/*'] });
@@ -2086,7 +2133,9 @@ async function main() {
     const engSize = sources.engineSource
       ? await measureDir(sources.engineSource, makeEngineStageFilter(sources.engineSource, opts.spec))
       : { bytes: 0, files: 0 };
-    const rSize = sources.simRenderDir ? await measureDir(sources.simRenderDir) : { bytes: 0, files: 0 };
+    const rSize = sources.simRenderDir
+      ? await measureDir(sources.simRenderDir, makeSimRenderStageFilter(sources.simRenderDir))
+      : { bytes: 0, files: 0 };
     const renodeSize = sources.renodeDir ? await measureDir(sources.renodeDir) : { bytes: 0, files: 0 };
     const sensorSize = sources.usbipAttachScript
       ? { bytes: (await fs.stat(sources.usbipAttachScript)).size, files: 1 }

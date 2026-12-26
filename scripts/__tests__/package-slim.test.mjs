@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 import {
   getEngineElectronBuilderFilter,
   isExcludedEngineRelPath,
+  isExcludedSimRenderRelPath,
   makeEngineStageFilter,
+  makeSimRenderStageFilter,
   parseArgs as parsePackagerArgs,
   stageDesktopRuntimes,
 } from '../package-desktop.mjs';
@@ -110,6 +112,8 @@ test('stageDesktopRuntimes deduplicates engine/render/mujoco while preserving co
       await writeFixtureFiles(simRenderDir, {
         [simRenderBin]: 'CANONICAL-SIMRENDER',
         ...(isWin ? { 'dxcompiler.dll': 'DXC', 'dxil.dll': 'DXIL' } : {}),
+        'cmake/CMakeCache.txt': 'CMAKE-CACHE-DO-NOT-STAGE',
+        'out/SimRender.exe': 'STALE-OUT-DO-NOT-STAGE',
       });
 
       await writeFixtureFiles(renodeDir, {
@@ -153,9 +157,15 @@ test('stageDesktopRuntimes deduplicates engine/render/mujoco while preserving co
       assert.equal(fs.existsSync(path.join(result.mujocoDst, spec.mujocoLib)), true);
       assert.equal(fs.existsSync(path.join(result.mujocoDst, 'VERSION')), true);
 
-      // 3. SimRender binaries bundled cleanly WITHOUT duplicate runtime/render/assets/
+      // 3. SimRender binaries bundled cleanly WITHOUT duplicate runtime/render/assets/ or cmake/out/
       assert.equal(fs.existsSync(path.join(result.simRenderDst, simRenderBin)), true);
       assert.equal(fs.existsSync(path.join(result.simRenderDst, 'assets')), false);
+      assert.equal(fs.existsSync(path.join(result.simRenderDst, 'cmake')), false);
+      assert.equal(fs.existsSync(path.join(result.simRenderDst, 'out')), false);
+      assert.equal(isExcludedSimRenderRelPath('cmake/CMakeCache.txt'), true);
+      assert.equal(isExcludedSimRenderRelPath('out/SimRender.exe'), true);
+      assert.equal(isExcludedSimRenderRelPath(simRenderBin), false);
+      assert.equal(typeof makeSimRenderStageFilter(simRenderDir), 'function');
       if (isWin) {
         assert.equal(fs.existsSync(path.join(result.simRenderDst, 'dxcompiler.dll')), true);
         assert.equal(fs.existsSync(path.join(result.simRenderDst, 'dxil.dll')), true);
