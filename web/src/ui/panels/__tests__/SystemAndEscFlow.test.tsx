@@ -217,15 +217,24 @@ describe('Top-right QuickAudioPopover & GlobalTopChromeView', () => {
     expect(previewBgmSpy).toHaveBeenCalledTimes(1);
     previewBgmSpy.mockRestore();
 
-    // Toggle Global Mute ON -> audioConfig.enabled becomes false & zero red background fill!
+    // Toggle Global Mute ON -> audioConfig.enabled becomes false & crisp cool-slate muted speaker (zero red/yellow fill or muddy dark-red!)
     const muteSwitch = popover!.querySelector('button[role="switch"]');
     expect(muteSwitch?.getAttribute('aria-checked')).toBe('false');
     click(muteSwitch);
     expect(useAppStore.getState().audioConfig.enabled).toBe(false);
     expect(muteSwitch?.getAttribute('aria-checked')).toBe('true');
     expect(audioBtn?.textContent).toContain('静音');
-    expect(audioBtn?.className).not.toContain('bg-[#E63946]');
+    expect(audioBtn?.getAttribute('data-audio-muted')).toBe('true');
+    expect(audioBtn?.className).not.toMatch(/bg-\[#E63946\]|bg-red|bg-amber|bg-yellow|F4A261|D4942A|E8848E/i);
+    const topMutedIcon = audioBtn?.querySelector('[data-muted-speaker-icon]');
+    expect(topMutedIcon).not.toBeNull();
+    expect(topMutedIcon?.getAttribute('class') ?? '').toContain('text-[#94A3B8]');
+    expect(topMutedIcon?.getAttribute('class') ?? '').not.toMatch(/E8848E|E63946|F4A261|D4942A|text-red|text-amber|text-yellow/i);
+    const popoverMutedIcon = popover!.querySelector('[data-muted-speaker-icon]');
+    expect(popoverMutedIcon).not.toBeNull();
+    expect(popoverMutedIcon?.getAttribute('class') ?? '').toContain('text-[#94A3B8]');
     expect(popover!.innerHTML).not.toContain('#E63946');
+    expect(popover!.innerHTML).not.toContain('#E8848E');
 
     // Pressing ESC closes QuickAudioPopover
     pressEscape();

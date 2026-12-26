@@ -95,6 +95,19 @@ describe('RenderBackendRegistry, SimRenderShmBackend & PropAssembly', () => {
     expect(stats.gpuName).toBe('NVIDIA GeForce RTX 4090');
     expect(stats.drawCalls).toBe(120);
     expect(stats.triangles).toBe(250000);
+    // Unmeasured GPU utilization / render work stays null (never fakes from arrival dt)
+    expect(stats.gpuUtilizationPct).toBeNull();
+    expect(stats.renderWorkMs).toBeNull();
+
+    // Native telemetry fields are forwarded accurately when provided
+    backend.pushFrame({
+      ...frame,
+      gpuUtilizationPct: 47.4,
+      renderWorkMs: 4.2,
+    });
+    const nativeStats = backend.getStats();
+    expect(nativeStats.gpuUtilizationPct).toBe(47.4);
+    expect(nativeStats.renderWorkMs).toBe(4.2);
     backend.dispose();
   });
 

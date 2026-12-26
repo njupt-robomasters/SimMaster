@@ -40,6 +40,10 @@ export interface SimRenderShmFrame {
   backendName?: string;
   gpuName?: string;
   frameTimeMs?: number;
+  /** Optional real per-frame render work duration in ms reported by native SimRender. */
+  renderWorkMs?: number;
+  /** Optional real GPU utilization percentage (0..100) reported by native SimRender. */
+  gpuUtilizationPct?: number;
   drawCalls?: number;
   triangles?: number;
 }
@@ -215,6 +219,8 @@ export class SimRenderShmBackend implements IRenderBackend {
   private gpuName = '本地渲染器 GPU';
   private smoothedFps = 0;
   private smoothedFrameMs = 0;
+  private nativeGpuUtilizationPct: number | null = null;
+  private smoothedRenderWorkMs: number | null = null;
   private lastDrawCalls = 0;
   private lastTriangles = 0;
   private lastFrameArrivalMs = 0;
@@ -286,6 +292,23 @@ export class SimRenderShmBackend implements IRenderBackend {
         if (!sr) return;
         if (sr.backendName) this.backendBadge = sanitizeNativeBackendBadge(sr.backendName);
         if (sr.activeGpu) this.gpuName = sr.activeGpu;
+        if (
+          typeof sr.gpuUtilizationPct === 'number' &&
+          Number.isFinite(sr.gpuUtilizationPct) &&
+          sr.gpuUtilizationPct >= 0
+        ) {
+          this.nativeGpuUtilizationPct = Math.min(100, Math.max(0, sr.gpuUtilizationPct));
+        }
+        if (
+          typeof sr.renderWorkMs === 'number' &&
+          Number.isFinite(sr.renderWorkMs) &&
+          sr.renderWorkMs > 0
+        ) {
+          this.smoothedRenderWorkMs =
+            this.smoothedRenderWorkMs === null
+              ? sr.renderWorkMs
+              : this.smoothedRenderWorkMs * 0.85 + sr.renderWorkMs * 0.15;
+        }
         if (sr.rayFallback) {
           this.handleRayFallback(sr.rayFallback, /* fromDesktopIpc */ false);
         }
@@ -391,6 +414,23 @@ export class SimRenderShmBackend implements IRenderBackend {
       if (frame.gpuName) this.gpuName = frame.gpuName;
       if (typeof frame.frameTimeMs === 'number' && Number.isFinite(frame.frameTimeMs)) {
         this.smoothedFrameMs = frame.frameTimeMs;
+      }
+      if (
+        typeof frame.gpuUtilizationPct === 'number' &&
+        Number.isFinite(frame.gpuUtilizationPct) &&
+        frame.gpuUtilizationPct >= 0
+      ) {
+        this.nativeGpuUtilizationPct = Math.min(100, Math.max(0, frame.gpuUtilizationPct));
+      }
+      if (
+        typeof frame.renderWorkMs === 'number' &&
+        Number.isFinite(frame.renderWorkMs) &&
+        frame.renderWorkMs > 0
+      ) {
+        this.smoothedRenderWorkMs =
+          this.smoothedRenderWorkMs === null
+            ? frame.renderWorkMs
+            : this.smoothedRenderWorkMs * 0.85 + frame.renderWorkMs * 0.15;
       }
       if (typeof frame.drawCalls === 'number') this.lastDrawCalls = frame.drawCalls;
       if (typeof frame.triangles === 'number') this.lastTriangles = frame.triangles;
@@ -631,6 +671,14 @@ export class SimRenderShmBackend implements IRenderBackend {
       gpuName: this.gpuName,
       fps: Math.round(this.smoothedFps * 10) / 10,
       frameTimeMs: Math.round(this.smoothedFrameMs * 100) / 100,
+      gpuUtilizationPct:
+        this.nativeGpuUtilizationPct !== null
+          ? Math.round(this.nativeGpuUtilizationPct * 10) / 10
+          : null,
+      renderWorkMs:
+        this.smoothedRenderWorkMs !== null
+          ? Math.round(this.smoothedRenderWorkMs * 100) / 100
+          : null,
       drawCalls: this.lastDrawCalls,
       triangles: this.lastTriangles,
       activeArenaId: this.activeArenaId,

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { AssetLoadProgress } from '@/contracts';
 import type { BootRestoreDecision } from '@/app/SessionPersistence';
 import { I18nProvider } from '@/i18n';
-import { SplashView } from '../SplashView';
+import { resolveSplashAssetLink, shouldDisplaySplash, SplashView } from '../SplashView';
 
 const UPDATE_DECISION: BootRestoreDecision = {
   mode: 'full-reload-updated',
@@ -39,7 +39,7 @@ function renderSplash(node: React.ReactElement, language: 'zh-CN' | 'en-US' = 'z
   );
 }
 
-describe('SplashView Desktop vs Web version refresh wording', () => {
+describe('SplashView Desktop vs Web version refresh wording, update indicator & clickable asset link', () => {
   afterEach(() => {
     delete (window as { simmasterDesktop?: unknown }).simmasterDesktop;
   });
@@ -56,6 +56,7 @@ describe('SplashView Desktop vs Web version refresh wording', () => {
         progress: BLOCKING_PROGRESS,
       }),
     );
+    expect(defaultHtml).toContain('data-splash-update-notice');
     expect(defaultHtml).toContain('已升级至新版本，正在初始化本地环境');
     expect(defaultHtml).toContain('正在读取本地资源清单…');
     expect(defaultHtml).toContain('本地就绪 10/20');
@@ -73,7 +74,7 @@ describe('SplashView Desktop vs Web version refresh wording', () => {
     expect(legacyCallerHtml).not.toContain('云端资源');
   });
 
-  it('never displays 云端资源 in Web / LAN preview and shows clean cache refresh wording', () => {
+  it('never displays 云端资源 in Web / LAN preview and shows concise asset update wording', () => {
     delete (window as { simmasterDesktop?: unknown }).simmasterDesktop;
 
     const webHtml = renderSplash(
@@ -82,10 +83,13 @@ describe('SplashView Desktop vs Web version refresh wording', () => {
         progress: BLOCKING_PROGRESS,
       }),
     );
-    expect(webHtml).toContain('版本已更新，正在刷新缓存');
+    expect(webHtml).toContain('data-splash-update-notice');
+    expect(webHtml).toContain('检测到资源更新，正在同步最新素材');
     expect(webHtml).toContain('校验资源清单 SHA-256 哈希…');
     expect(webHtml).toContain('缓存命中 10/20');
     expect(webHtml).not.toContain('云端资源');
+    // Minimalist cleanup: omits redundant 0.00 MB / 0.00 MB noise when totalBytes === 0
+    expect(webHtml).not.toContain('0.00 MB');
 
     const legacyWebHtml = renderSplash(
       React.createElement(SplashView, {
@@ -94,24 +98,33 @@ describe('SplashView Desktop vs Web version refresh wording', () => {
         updateReason: '检测到版本或云端资源更新，正在同步最新资源包',
       }),
     );
-    expect(legacyWebHtml).toContain('版本已更新，正在刷新缓存');
+    expect(legacyWebHtml).toContain('检测到资源更新，正在同步最新素材');
     expect(legacyWebHtml).not.toContain('云端资源');
   });
 
-  it('suppresses the amber update badge completely when bootDecision.silent is true (already on Main Menu)', () => {
+  it('displays the concise amber update notice whenever bootDecision.mode === full-reload-updated (even when silent: true)', () => {
     const silentDecision: BootRestoreDecision = { ...UPDATE_DECISION, silent: true };
 
     const silentWebHtml = renderSplash(
       React.createElement(SplashView, {
         bootDecision: silentDecision,
         progress: BLOCKING_PROGRESS,
-        updateReason: '检测到版本更新，正在刷新缓存',
+        updateReason: '检测到资源更新，正在同步最新素材',
       }),
     );
-    expect(silentWebHtml).not.toContain('版本已更新');
-    expect(silentWebHtml).not.toContain('检测到版本');
+    expect(silentWebHtml).toContain('data-splash-update-notice');
+    expect(silentWebHtml).toContain('检测到资源更新，正在同步最新素材');
     expect(silentWebHtml).not.toContain('云端资源');
-    expect(silentWebHtml).not.toContain('已升级至新版本');
+
+    // Even without an explicit updateReason prop, bootDecision.mode === 'full-reload-updated' still shows it
+    const silentDefaultHtml = renderSplash(
+      React.createElement(SplashView, {
+        bootDecision: silentDecision,
+        progress: BLOCKING_PROGRESS,
+      }),
+    );
+    expect(silentDefaultHtml).toContain('data-splash-update-notice');
+    expect(silentDefaultHtml).toContain('检测到资源更新，正在同步最新素材');
 
     (window as { simmasterDesktop?: unknown }).simmasterDesktop = {
       isElectron: true,
@@ -123,7 +136,86 @@ describe('SplashView Desktop vs Web version refresh wording', () => {
         progress: BLOCKING_PROGRESS,
       }),
     );
-    expect(silentElectronHtml).not.toContain('已升级至新版本');
-    expect(silentElectronHtml).not.toContain('版本已更新');
+    expect(silentElectronHtml).toContain('data-splash-update-notice');
+    expect(silentElectronHtml).toContain('已升级至新版本，正在初始化本地环境');
+  });
+
+  it('renders a clickable new-tab asset link for concrete asset paths and plain text for non-asset labels', () => {
+    const expectedHref = new URL('./assets/arenas/rmuc2027_7v7/field.glb', window.location.href).href;
+    expect(resolveSplashAssetLink('arenas/rmuc2027_7v7/field.glb')).toEqual({
+      fileName: 'field.glb',
+      displayPath: 'assets/arenas/rmuc2027_7v7/field.glb',
+      href: expectedHref,
+    });
+    expect(resolveSplashAssetLink('assets/arenas/rmuc2027_7v7.glb')).toEqual({
+      fileName: 'rmuc2027_7v7.glb',
+      displayPath: 'assets/arenas/rmuc2027_7v7.glb',
+      href: new URL('./assets/arenas/rmuc2027_7v7.glb', window.location.href).href,
+    });
+    expect(resolveSplashAssetLink('NVIDIA GeForce RTX 4090')).toBeNull();
+    expect(resolveSplashAssetLink('PropsRoot[1/3]')).toBeNull();
+
+    const assetHtml = renderSplash(
+      React.createElement(SplashView, {
+        progress: {
+          ...BLOCKING_PROGRESS,
+          currentFile: 'arenas/rmuc2027_7v7/field.glb',
+          downloadedBytes: 2 * 1024 * 1024,
+          totalBytes: 8 * 1024 * 1024,
+          speedBytesPerSec: 4 * 1024 * 1024,
+        },
+      }),
+    );
+    expect(assetHtml).toContain('data-splash-asset-name');
+    expect(assetHtml).toContain('field.glb');
+    expect(assetHtml).toContain('data-splash-asset-link');
+    expect(assetHtml).toContain(`href="${expectedHref}"`);
+    expect(assetHtml).toContain('target="_blank"');
+    expect(assetHtml).toContain('rel="noopener noreferrer"');
+    expect(assetHtml).toContain('pointer-events-auto');
+    expect(assetHtml).toContain('assets/arenas/rmuc2027_7v7/field.glb');
+
+    const nonAssetHtml = renderSplash(
+      React.createElement(SplashView, {
+        progress: {
+          ...BLOCKING_PROGRESS,
+          currentFile: 'PropsRoot[1/3]',
+        },
+      }),
+    );
+    expect(nonAssetHtml).not.toContain('data-splash-asset-link');
+    expect(nonAssetHtml).toContain('PropsRoot[1/3]');
+  });
+
+  it('preserves zero-splash instant-restore fast-boot suppression when skipSplash is true', () => {
+    const instantDecision: BootRestoreDecision = {
+      mode: 'instant-restore',
+      skipSplash: true,
+      manifestHash: 'mf-cached',
+      targetState: {
+        schemaVersion: 2,
+        appVersion: '0.14.0',
+        manifestHash: 'mf-cached',
+        savedAtMs: Date.now(),
+        screen: 'menu',
+        arenaId: 'rmuc2027_7v7',
+        venueId: 'default_studio',
+        selectedProfileId: 'wheel_leg',
+        selectedTeam: 'red',
+        selectedRobotId: 3,
+        controlSource: 'direct',
+        cameraMode: 3,
+        hadCompletedInitialLoad: true,
+      },
+    };
+    expect(shouldDisplaySplash(instantDecision, BLOCKING_PROGRESS)).toBe(false);
+    expect(
+      renderSplash(
+        React.createElement(SplashView, {
+          bootDecision: instantDecision,
+          progress: BLOCKING_PROGRESS,
+        }),
+      ),
+    ).toBe('');
   });
 });

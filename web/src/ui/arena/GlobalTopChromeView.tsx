@@ -355,22 +355,26 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
         <button
           type="button"
           onClick={() => setPopover(activePopover === 'audio' ? 'none' : 'audio')}
-          className={`relative h-full min-w-[78px] px-3 flex items-center justify-center gap-1.5 text-[11.8px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+          className={`group relative h-full min-w-[78px] px-3 flex items-center justify-center gap-1.5 text-[11.8px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
             activePopover === 'audio'
               ? 'bg-[#00B4D8]/22 text-white'
               : audioEnabled
                 ? 'text-white hover:bg-[#19304A]/85'
-                : 'text-[#A8BCD2] hover:bg-[#19304A]/85 hover:text-[#DCE8F5]'
+                : 'text-[#94A3B8] hover:bg-[#19304A]/85 hover:text-[#E2E8F0]'
           }`}
           title={audioTooltip}
           aria-label={t('web.topChrome.audioSettingsAria')}
           aria-expanded={activePopover === 'audio'}
           data-top-chrome-audio-btn
+          data-audio-muted={!audioEnabled ? 'true' : 'false'}
         >
           {audioEnabled ? (
             <Volume2 className="w-3.5 h-3.5 text-[#36D97C]" />
           ) : (
-            <VolumeX className="w-3.5 h-3.5 text-[#E8848E]" />
+            <VolumeX
+              className="w-3.5 h-3.5 text-[#94A3B8] group-hover:text-[#E2E8F0] transition-colors"
+              data-muted-speaker-icon
+            />
           )}
           <span>{audioLabel}</span>
           <span className="text-[11px] text-[#A2BBD4]">▾</span>

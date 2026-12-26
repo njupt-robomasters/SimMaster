@@ -505,8 +505,8 @@ function SimMasterShell() {
         progress={loadProgress}
         bootDecision={bootDecision}
         updateReason={
-          bootDecision?.mode === 'full-reload-updated' && !bootDecision.silent
-            ? '检测到版本更新，正在刷新缓存'
+          bootDecision?.mode === 'full-reload-updated'
+            ? '检测到资源更新，正在同步最新素材'
             : undefined
         }
         onCancel={() => simMasterRuntime.cancelActiveAssetLoad()}

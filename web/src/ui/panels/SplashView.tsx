@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Download, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, ExternalLink, RefreshCw, X } from 'lucide-react';
 import type { AssetLoadProgress } from '@/contracts';
 import { isElectronShell } from '@/app/PlatformShellAdapter';
 import type { BootRestoreDecision } from '@/app/SessionPersistence';
@@ -15,6 +15,8 @@ export interface SplashViewProps {
   visible?: boolean;
   /** Optional reason banner shown when reloading due to app/manifest update */
   updateReason?: string;
+  /** Optional base URL for relative asset paths (default `'./assets'`) */
+  assetBaseUrl?: string;
   /** Optional ready-to-enter state matching native `按 [R] 接入赛场` prompt */
   readyToEnter?: boolean;
   onEnter?: () => void;
@@ -22,6 +24,94 @@ export interface SplashViewProps {
   onRetry?: () => void;
   emblemUrl?: string;
   className?: string;
+}
+
+export interface SplashAssetLinkInfo {
+  /** Concrete asset filename, e.g. `field.glb` */
+  fileName: string;
+  /** Clean display path shown on the link, e.g. `assets/arenas/rmuc2027_7v7/field.glb` */
+  displayPath: string;
+  /** Resolved URL opened when the user clicks the asset link */
+  href: string;
+}
+
+const ASSET_FILE_EXT_RE = /\.[a-z0-9]{1,8}(?:[?#].*)?$/i;
+
+function resolveAgainstPageLocation(relOrAbsUrl: string): string {
+  if (typeof window !== 'undefined' && window.location?.href) {
+    try {
+      return new URL(relOrAbsUrl, window.location.href).href;
+    } catch {
+      return relOrAbsUrl;
+    }
+  }
+  return relOrAbsUrl;
+}
+
+/**
+ * Resolves a concrete loading asset path (e.g. `arenas/rmuc2027_7v7/field.glb`,
+ * `assets/arenas/rmuc2027_7v7.glb`, `/assets/...`, or `https://...`) into a
+ * clickable link target. Returns `null` for non-asset status labels (e.g. GPU names
+ * or scene graph shader prewarm nodes).
+ */
+export function resolveSplashAssetLink(
+  currentFile: string | null | undefined,
+  assetBaseUrl = './assets',
+): SplashAssetLinkInfo | null {
+  const raw = typeof currentFile === 'string' ? currentFile.trim().replaceAll('\\', '/') : '';
+  if (!raw || /\s|\[|\]/.test(raw)) {
+    return null;
+  }
+
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      const parsed = new URL(raw);
+      const cleanPathname = parsed.pathname.replace(/^\/+/, '');
+      if (!ASSET_FILE_EXT_RE.test(cleanPathname)) return null;
+      const segments = cleanPathname.split('/').filter(Boolean);
+      const fileName = segments[segments.length - 1] ?? cleanPathname;
+      return {
+        fileName,
+        displayPath: cleanPathname || raw,
+        href: parsed.href,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  if (!ASSET_FILE_EXT_RE.test(raw)) {
+    return null;
+  }
+
+  const normalizedBase = assetBaseUrl.replace(/\/+$/, '') || './assets';
+  let relativeUrl: string;
+  let displayPath: string;
+
+  if (raw.startsWith('/assets/')) {
+    relativeUrl = raw;
+    displayPath = raw.replace(/^\/+/, '');
+  } else if (raw.startsWith('./assets/')) {
+    relativeUrl = raw;
+    displayPath = raw.slice(2);
+  } else if (raw.startsWith('assets/')) {
+    relativeUrl = `./${raw}`;
+    displayPath = raw;
+  } else {
+    const cleanRel = raw.replace(/^\.\/+/, '').replace(/^\/+/, '');
+    relativeUrl = `${normalizedBase}/${cleanRel}`;
+    displayPath = `${normalizedBase.replace(/^\.?\/*/, '')}/${cleanRel}`;
+  }
+
+  const withoutQuery = displayPath.split(/[?#]/)[0];
+  const segments = withoutQuery.split('/').filter(Boolean);
+  const fileName = segments[segments.length - 1] ?? withoutQuery;
+
+  return {
+    fileName,
+    displayPath: withoutQuery,
+    href: resolveAgainstPageLocation(relativeUrl),
+  };
 }
 
 /**
@@ -43,24 +133,20 @@ function resolveSplashUpdateReason(
   isElectron: boolean,
   isEn: boolean,
 ): string | undefined {
-  if (bootDecision?.mode === 'full-reload-updated' && bootDecision.silent) {
-    return undefined;
-  }
-
   const normalizedVersionReason = isElectron
     ? isEn
       ? 'Upgraded to new version, initializing local environment'
       : '已升级至新版本，正在初始化本地环境'
     : isEn
-      ? 'Version updated, refreshing cache'
-      : '版本已更新，正在刷新缓存';
+      ? 'Asset update detected, syncing latest resources'
+      : '检测到资源更新，正在同步最新素材';
 
   if (!updateReason) {
     return bootDecision?.mode === 'full-reload-updated' ? normalizedVersionReason : undefined;
   }
 
-  // Never surface misleading "云端资源" wording in packaged Electron Desktop or LAN preview.
-  if (/云端资源|cloud\s*asset/i.test(updateReason)) {
+  // Keep packaged Electron Desktop wording local-accurate and avoid misleading "云端资源" wording.
+  if (isElectron || /云端资源|cloud\s*asset/i.test(updateReason)) {
     return normalizedVersionReason;
   }
 
@@ -68,16 +154,16 @@ function resolveSplashUpdateReason(
 }
 
 /**
- * 1:1 Web port of native `SimMaster.Shell.Views.SplashView`:
- * Centered dark translucent chamfered progress card over live Layer 0 3D backdrop,
- * hexagonal animated emblem, slanted segmented progress bar, real-time MB / MB/s /
- * current file / cache-hit telemetry, and persistent bottom `ControlHintStrip`.
+ * Clean, minimalist blocking Splash screen over the Layer 0 3D backdrop:
+ * compact emblem + title, optional concise amber update notice, slim progress bar
+ * with percentage, uncluttered inline cache telemetry, and a clickable asset source link.
  */
 export function SplashView({
   progress,
   bootDecision,
   visible,
   updateReason,
+  assetBaseUrl = './assets',
   readyToEnter = false,
   onEnter,
   onCancel,
@@ -111,9 +197,13 @@ export function SplashView({
 
   const percent = progress ? Math.max(0, Math.min(100, progress.percent)) : readyToEnter ? 100 : 0;
   const hasError = Boolean(progress?.error);
-  const downloadedText = progress ? formatBytes(progress.downloadedBytes) : '0.00 MB';
-  const totalText = progress ? formatBytes(progress.totalBytes) : '0.00 MB';
-  const speedText = progress ? formatSpeed(progress.speedBytesPerSec) : '0.0 MB/s';
+  const totalBytes = progress?.totalBytes ?? 0;
+  const downloadedBytes = progress?.downloadedBytes ?? 0;
+  const hasTransferBytes = totalBytes > 0;
+  const downloadedText = formatBytes(downloadedBytes);
+  const totalText = formatBytes(totalBytes);
+  const speedBytesPerSec = progress?.speedBytesPerSec ?? 0;
+  const speedText = formatSpeed(speedBytesPerSec);
   const cachedFiles = progress?.cachedFileCount ?? 0;
   const totalFiles = progress?.totalFileCount ?? 0;
   const updatedFiles = progress?.updatedFileCount ?? 0;
@@ -131,19 +221,52 @@ export function SplashView({
   const isAssembling3d =
     !hasError &&
     percent >= 96 &&
-    (progress?.speedBytesPerSec ?? 0) <= 0 &&
+    speedBytesPerSec <= 0 &&
     /装配|3D/i.test(phaseLabel);
   const statusRateText = isAssembling3d
     ? isEn
       ? 'Assembling 3D'
       : '3D 装配中'
-    : speedText;
+    : speedBytesPerSec > 0
+      ? speedText
+      : '';
 
   const resolvedReason = resolveSplashUpdateReason(
     updateReason,
     bootDecision,
     isElectron,
     isEn,
+  );
+  const assetLink = resolveSplashAssetLink(currentFile, assetBaseUrl);
+  const fallbackAssetLabel =
+    currentFile ||
+    (hasError
+      ? isEn
+        ? isElectron
+          ? 'Local asset load interrupted'
+          : 'Asset load interrupted'
+        : '资源加载中断'
+      : isElectron
+        ? isEn
+          ? 'Loading local asset manifest…'
+          : '正在读取本地资源清单…'
+        : isEn
+          ? 'Verifying manifest SHA-256 hashes…'
+          : '校验资源清单 SHA-256 哈希…');
+
+  const cacheStatusText =
+    totalFiles > 0
+      ? isElectron
+        ? isEn
+          ? `Local ${cachedFiles}/${totalFiles}`
+          : `本地就绪 ${cachedFiles}/${totalFiles}`
+        : isEn
+          ? `Cache ${cachedFiles}/${totalFiles}`
+          : `缓存命中 ${cachedFiles}/${totalFiles}`
+      : '';
+
+  const showTelemetryRow = Boolean(
+    hasTransferBytes || statusRateText || cacheStatusText || updatedFiles > 0,
   );
 
   return (
@@ -152,7 +275,7 @@ export function SplashView({
       aria-live="polite"
       className={`fixed inset-0 z-50 flex flex-col justify-between bg-[#050911]/90 backdrop-blur-sm text-[#F0F4F8] select-none ${className}`}
     >
-      {/* Top 3px Red -> Gold -> Cyan tactical stripe (exact native SplashView.axaml) */}
+      {/* Top 3px Red -> Gold -> Cyan tactical accent bar */}
       <div
         aria-hidden="true"
         className="w-full h-[3px] shrink-0"
@@ -161,199 +284,179 @@ export function SplashView({
         }}
       />
 
-      {/* Ambient radial cyan glow */}
+      {/* Subtle ambient radial glow */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0"
         style={{
           background:
-            'radial-gradient(circle at 50% 42%, rgba(0, 180, 216, 0.17) 0%, rgba(0, 180, 216, 0.05) 34%, rgba(5, 9, 17, 0) 62%)',
+            'radial-gradient(circle at 50% 42%, rgba(0, 180, 216, 0.13) 0%, rgba(5, 9, 17, 0) 58%)',
         }}
       />
 
-      {/* Center tactical stack */}
+      {/* Centered Minimalist Stack */}
       <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 py-8">
-        <div className="w-full max-w-[600px] flex flex-col items-center gap-5">
-          {/* Animated Orbital Scan Rings + Hexagonal SimMaster Emblem */}
-          <div className="relative w-[148px] h-[148px] flex items-center justify-center">
-            <svg
-              viewBox="0 0 156 156"
-              className="absolute inset-0 w-full h-full overflow-visible"
-              aria-hidden="true"
-            >
-              <g className="origin-center sm-spin-slow">
-                <circle
-                  cx="78"
-                  cy="78"
-                  r="74"
-                  fill="none"
-                  stroke="#00B4D8"
-                  strokeOpacity="0.38"
-                  strokeWidth="1.2"
-                  strokeDasharray="10 6"
+        <div className="w-full max-w-[520px] flex flex-col items-center gap-5">
+          {/* Compact Emblem + Wordmark */}
+          <div className="flex flex-col items-center gap-3">
+            <div className="relative w-[104px] h-[104px] flex items-center justify-center">
+              <svg
+                viewBox="0 0 112 112"
+                className="absolute inset-0 w-full h-full overflow-visible"
+                aria-hidden="true"
+              >
+                <g className="origin-center sm-spin-slow">
+                  <circle
+                    cx="56"
+                    cy="56"
+                    r="52"
+                    fill="none"
+                    stroke="#00B4D8"
+                    strokeOpacity="0.32"
+                    strokeWidth="1.2"
+                    strokeDasharray="10 8"
+                  />
+                </g>
+                {emblemFailed && (
+                  <polygon
+                    points="56,16 90,36 90,76 56,96 22,76 22,36"
+                    fill="rgba(11, 20, 34, 0.92)"
+                    stroke="#00D4FF"
+                    strokeWidth="2"
+                  />
+                )}
+              </svg>
+              {!emblemFailed ? (
+                <img
+                  src={emblemUrl}
+                  alt="SimMaster"
+                  className="relative z-10 w-[76px] h-[76px] object-contain drop-shadow-[0_0_14px_rgba(0,180,216,0.36)]"
+                  onError={() => setEmblemFailed(true)}
                 />
-              </g>
-              <g className="origin-center sm-spin-reverse">
-                <circle
-                  cx="78"
-                  cy="78"
-                  r="64"
-                  fill="none"
-                  stroke="#F4A261"
-                  strokeOpacity="0.45"
-                  strokeWidth="1.1"
-                  strokeDasharray="4 8"
-                />
-              </g>
-              {emblemFailed && (
-                <polygon
-                  points="78,24 125,51 125,105 78,132 31,105 31,51"
-                  fill="rgba(11, 20, 34, 0.92)"
-                  stroke="#00D4FF"
-                  strokeWidth="2.4"
-                />
+              ) : (
+                <span className="relative z-10 text-[26px] font-black tracking-[0.12em] text-[#F1F6FC]">
+                  SM
+                </span>
               )}
-            </svg>
-            {!emblemFailed ? (
-              <img
-                src={emblemUrl}
-                alt="SimMaster"
-                className="relative z-10 w-[104px] h-[104px] object-contain drop-shadow-[0_0_18px_rgba(0,180,216,0.42)]"
-                onError={() => setEmblemFailed(true)}
-              />
-            ) : (
-              <span className="relative z-10 text-[34px] font-black tracking-[0.12em] text-[#F1F6FC]">
-                SM
-              </span>
-            )}
-          </div>
-
-          {/* Wordmark + Subtitle */}
-          <div className="text-center space-y-1">
-            <div className="sm-eyebrow text-[11px]">
-              {isEn
-                ? 'ROBOMASTER · OPEN ROBOTICS SIMULATION PLATFORM'
-                : 'ROBOMASTER · 开源机器人仿真实训平台'}
             </div>
-            <h1 className="text-[50px] sm:text-[54px] font-black leading-none tracking-[0.07em] text-[#F1F6FC]">
+
+            <h1 className="text-[40px] sm:text-[44px] font-black leading-none tracking-[0.07em] text-[#F1F6FC]">
               SimMaster
             </h1>
+
             {resolvedReason && (
-              <div className="pt-1">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] sm-mono bg-[#F4A261]/15 text-[#FAD48E] border border-[#F4A261]/45">
-                  {isElectron ? (
-                    <RefreshCw className="w-3 h-3 shrink-0" />
-                  ) : (
-                    <Download className="w-3 h-3 shrink-0" />
-                  )}
-                  {resolvedReason}
-                </span>
+              <div
+                data-splash-update-notice
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[4px] text-[11.5px] font-medium bg-[#F4A261]/14 text-[#FAD48E] border border-[#F4A261]/45"
+              >
+                <RefreshCw className="w-3 h-3 shrink-0 text-[#F4A261]" />
+                <span>{resolvedReason}</span>
               </div>
             )}
           </div>
 
-          {/* Chamfered Progress Telemetry Card */}
+          {/* Clean Progress Card */}
           <ChamferPanel
             accent={hasError ? 'red' : 'cyan'}
-            accentEdge="left"
-            showBrackets
-            cutSize={12}
-            surfaceColor="rgba(15, 22, 34, 0.86)"
-            borderColor={hasError ? '#E6394688' : '#334964'}
+            accentEdge="top"
+            cutSize={10}
+            surfaceColor="rgba(12, 19, 31, 0.86)"
+            borderColor={hasError ? '#E6394688' : '#2C415C'}
             className="w-full"
-            bodyClassName="px-6 py-4 space-y-3"
+            bodyClassName="px-5 py-4 space-y-3"
           >
             {/* Stage label + Percentage */}
             <div className="flex items-center justify-between gap-3">
-              <span className="text-[13px] font-semibold text-[#DCE8F5] truncate">
+              <span className="text-[13px] font-semibold text-[#E5EFFA] truncate">
                 {phaseLabel}
               </span>
-              <span className="sm-mono text-[13px] font-bold text-[#00B4D8] shrink-0">
+              <span className="sm-mono text-[13px] font-bold text-[#38C8E8] shrink-0 tabular-nums">
                 {percent.toFixed(0)}%
               </span>
             </div>
 
-            {/* Slanted Segmented Progress Bar (exact native SlantedProgressBar feel) */}
-            <div className="relative h-[10px] w-full -skew-x-[18deg] bg-[#151D29]/90 border border-[#334964] overflow-hidden">
+            {/* Clean Slim Progress Bar */}
+            <div className="h-[6px] w-full rounded-full bg-[#131C2B] border border-[#273B54] overflow-hidden">
               <div
-                className="h-full transition-all duration-150"
+                className="h-full rounded-full transition-all duration-150"
                 style={{
                   width: `${percent}%`,
                   background: hasError
-                    ? 'linear-gradient(180deg, #FF6B77 0%, #E63946 55%, #A6222D 100%)'
-                    : 'linear-gradient(180deg, #4DE0FF 0%, #00B4D8 50%, #00829E 100%)',
+                    ? 'linear-gradient(90deg, #E63946 0%, #FF6B77 100%)'
+                    : 'linear-gradient(90deg, #008FB3 0%, #00B4D8 65%, #5CE1FF 100%)',
                   boxShadow: hasError
-                    ? '0 0 12px rgba(230, 57, 70, 0.65)'
-                    : '0 0 12px rgba(0, 180, 216, 0.65)',
-                }}
-              />
-              {/* Subtle segment ticks */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 opacity-35"
-                style={{
-                  backgroundImage:
-                    'repeating-linear-gradient(90deg, transparent, transparent 22px, #070B12 22px, #070B12 24px)',
+                    ? '0 0 10px rgba(230, 57, 70, 0.55)'
+                    : '0 0 10px rgba(0, 180, 216, 0.5)',
                 }}
               />
             </div>
 
-            {/* MB / Total MB / Speed / Cache Hit Badges */}
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] sm-mono">
-              <div className="flex items-center gap-2 text-[#DCE8F5]">
-                <span>
-                  {downloadedText} / {totalText}
-                </span>
-                <span className="text-[#4A6A8F]">·</span>
-                <span className="text-[#38BDF8] font-semibold">{statusRateText}</span>
-              </div>
+            {/* Compact Single-Line Telemetry (omits redundant 0.00 MB noise) */}
+            {showTelemetryRow && (
+              <div className="flex items-center justify-between gap-3 text-[11px] sm-mono text-[#94A9C4]">
+                <div className="flex items-center gap-1.5 min-w-0 truncate">
+                  {hasTransferBytes && (
+                    <span className="text-[#CBD9EA] tabular-nums">
+                      {downloadedText} / {totalText}
+                    </span>
+                  )}
+                  {hasTransferBytes && statusRateText && (
+                    <span className="text-[#4B6380]">·</span>
+                  )}
+                  {statusRateText && (
+                    <span className="text-[#7CE6FC] font-semibold tabular-nums">
+                      {statusRateText}
+                    </span>
+                  )}
+                </div>
 
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10.5px] bg-[#2ECC71]/15 text-[#7CF0A8] border border-[#2ECC71]/40">
-                  <CheckCircle2 className="w-3 h-3 shrink-0" />
-                  {isElectron
-                    ? isEn
-                      ? `Local ${cachedFiles}/${totalFiles}`
-                      : `本地就绪 ${cachedFiles}/${totalFiles}`
-                    : isEn
-                      ? `Cache ${cachedFiles}/${totalFiles}`
-                      : `缓存命中 ${cachedFiles}/${totalFiles}`}
-                </span>
-                {updatedFiles > 0 && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10.5px] bg-[#F4A261]/15 text-[#FAD48E] border border-[#F4A261]/40">
-                    <Download className="w-3 h-3 shrink-0" />
-                    {isEn ? `Updated ${updatedFiles}` : `更新 ${updatedFiles}`}
+                <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
+                  {cacheStatusText && <span className="text-[#8FB4A0]">{cacheStatusText}</span>}
+                  {cacheStatusText && updatedFiles > 0 && (
+                    <span className="text-[#4B6380]">·</span>
+                  )}
+                  {updatedFiles > 0 && (
+                    <span className="text-[#FAD48E]">
+                      {isEn ? `Updated ${updatedFiles}` : `更新 ${updatedFiles}`}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Single-Line Asset Row with Clickable Asset Source Link */}
+            <div className="flex items-center justify-between gap-2.5 pt-2.5 border-t border-[#1F3147] text-[11px] sm-mono">
+              {assetLink ? (
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <span
+                    className="shrink-0 font-semibold text-[#DCE8F5]"
+                    data-splash-asset-name
+                  >
+                    {assetLink.fileName}
                   </span>
-                )}
-              </div>
-            </div>
-
-            {/* Active file path */}
-            <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#24354B] text-[11px] sm-mono text-[#9BB0C9]">
-              <span className="truncate flex-1" title={currentFile}>
-                {currentFile ||
-                  (hasError
-                    ? isEn
-                      ? isElectron
-                        ? 'Local asset load interrupted'
-                        : 'Asset load interrupted'
-                      : '资源加载中断'
-                    : isElectron
-                      ? isEn
-                        ? 'Loading local asset manifest…'
-                        : '正在读取本地资源清单…'
-                      : isEn
-                        ? 'Verifying manifest SHA-256 hashes…'
-                        : '校验资源清单 SHA-256 哈希…')}
-              </span>
-              {progress?.bundleId && (
-                <span className="shrink-0 text-[#627893] uppercase">{progress.bundleId}</span>
+                  <span className="text-[#48607D] shrink-0">·</span>
+                  <a
+                    href={assetLink.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={assetLink.href}
+                    data-splash-asset-link
+                    className="pointer-events-auto inline-flex items-center gap-1 min-w-0 text-[#7CE6FC] hover:text-[#BDF3FF] hover:underline transition-colors cursor-pointer"
+                  >
+                    <span className="truncate">{assetLink.displayPath}</span>
+                    <ExternalLink className="w-3 h-3 shrink-0 opacity-80" />
+                  </a>
+                </div>
+              ) : (
+                <span className="truncate flex-1 text-[#89A0BC]" title={fallbackAssetLabel}>
+                  {fallbackAssetLabel}
+                </span>
               )}
             </div>
 
             {/* Error panel & retry/cancel */}
             {hasError && (
-              <div className="flex items-start gap-2 px-3 py-2 bg-[#E63946]/14 border border-[#E63946]/50 text-xs text-[#FFB3B9]">
+              <div className="flex items-start gap-2 px-3 py-2 rounded-[4px] bg-[#E63946]/14 border border-[#E63946]/45 text-xs text-[#FFB3B9]">
                 <AlertTriangle className="w-4 h-4 text-[#E63946] shrink-0 mt-0.5" />
                 <span className="break-all flex-1">{progress?.error}</span>
               </div>

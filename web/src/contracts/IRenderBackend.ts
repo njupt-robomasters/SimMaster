@@ -309,7 +309,12 @@ export interface RenderStats {
   backendBadge: string;
   gpuName: string;
   fps: number;
+  /** Frame-to-frame interval in ms (e.g. ~16.67 ms at 60 FPS). */
   frameTimeMs: number;
+  /** Real GPU utilization percentage (0..100) from native/desktop telemetry when available. */
+  gpuUtilizationPct?: number | null;
+  /** Real measured per-frame render work duration in ms (distinct from frame-to-frame interval). */
+  renderWorkMs?: number | null;
   drawCalls: number;
   triangles: number;
   activeArenaId: string;

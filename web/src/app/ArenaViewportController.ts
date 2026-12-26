@@ -1974,7 +1974,13 @@ export class ArenaViewportController {
           st.setActiveRenderBackendId(rollbackTarget);
         } else {
           st.pushToast('error', `渲染初始化失败：${localizedErr}`, 4800, 'render:backend-error');
-          st.setRenderStats({ ...st.renderStats, fps: 0, frameTimeMs: 0 });
+          st.setRenderStats({
+            ...st.renderStats,
+            fps: 0,
+            frameTimeMs: 0,
+            gpuUtilizationPct: null,
+            renderWorkMs: null,
+          });
           this.commitVisualReady(st.arenaId, st.venueId);
         }
       }

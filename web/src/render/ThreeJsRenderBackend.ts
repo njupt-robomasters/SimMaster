@@ -430,6 +430,11 @@ interface WebGlIspUniforms {
   uExposure: THREE.IUniform<number>;
 }
 
+interface WebGlDisjointTimerQueryExt {
+  readonly TIME_ELAPSED_EXT: number;
+  readonly GPU_DISJOINT_EXT: number;
+}
+
 /**
  * Default deterministic PBR Three.js render backend (`IRenderBackend`).
  * Attempts `WebGPURenderer` when `navigator.gpu` is available and preferred,
@@ -488,6 +493,10 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   private lastRenderPerfMs = 0;
   private smoothedFrameMs = 16.67;
   private smoothedFps = 60;
+  private smoothedRenderWorkMs: number | null = null;
+  private webglTimerExt: WebGlDisjointTimerQueryExt | null = null;
+  private webglTimerQueries: WebGLQuery[] = [];
+  private webglGpuTimeMs: number | null = null;
   private lastDrawCalls = 0;
   private lastTriangles = 0;
   private pendingArenaKey = '';
@@ -777,6 +786,16 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.webglRenderer = glRenderer;
     this.renderer = glRenderer as unknown as UnifiedRenderer;
     this.isWebGpuActive = false;
+    try {
+      const gl = glRenderer.getContext() as WebGL2RenderingContext | null;
+      const ext =
+        gl && typeof gl.createQuery === 'function'
+          ? (gl.getExtension('EXT_disjoint_timer_query_webgl2') as WebGlDisjointTimerQueryExt | null)
+          : null;
+      this.webglTimerExt = ext && typeof ext.TIME_ELAPSED_EXT === 'number' ? ext : null;
+    } catch {
+      this.webglTimerExt = null;
+    }
     this.maxAnisotropy = Math.min(16, Math.max(1, glRenderer.capabilities?.getMaxAnisotropy?.() ?? 16));
     this._id = 'three-webgl2';
     this.backendBadge = 'Three.js · WebGL2';
@@ -1303,6 +1322,35 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     }
   }
 
+  private pollWebGlTimerQueries(): void {
+    if (!this.webglRenderer || !this.webglTimerExt || this.webglTimerQueries.length === 0) {
+      return;
+    }
+    try {
+      const gl = this.webglRenderer.getContext() as WebGL2RenderingContext;
+      const disjoint = Boolean(gl.getParameter(this.webglTimerExt.GPU_DISJOINT_EXT));
+      while (this.webglTimerQueries.length > 0) {
+        const query = this.webglTimerQueries[0];
+        const available = Boolean(gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE));
+        if (!available) break;
+        this.webglTimerQueries.shift();
+        if (!disjoint) {
+          const elapsedNs = Number(gl.getQueryParameter(query, gl.QUERY_RESULT));
+          if (Number.isFinite(elapsedNs) && elapsedNs > 0) {
+            const elapsedMs = elapsedNs / 1e6;
+            this.webglGpuTimeMs =
+              this.webglGpuTimeMs === null
+                ? elapsedMs
+                : this.webglGpuTimeMs * 0.85 + elapsedMs * 0.15;
+          }
+        }
+        gl.deleteQuery(query);
+      }
+    } catch {
+      // Ignore WebGL2 timer query readback quirks
+    }
+  }
+
   render(frame: RenderFrameState): void {
     if (this.disposed || this.contextLost || !this.renderer || !this.scene) return;
 
@@ -1376,159 +1424,199 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       this.mainCamera.updateProjectionMatrix();
     }
 
-    const baseProps = normalizeRenderPropState(frame);
-    const effectiveProps = inspectOverride?.props
-      ? { ...baseProps, ...inspectOverride.props }
-      : baseProps;
-    this.arenaManager?.updateFrame(
-      this.mainCamera.position,
-      effectiveProps,
-      frame.projectiles,
-      frame.timestampMs,
-      this.mainCamera.far,
-    );
-
-    this.robotManager?.syncRobots(
-      frame.robots,
-      frame.timestampMs,
-      q.showOverheadHealthBars,
-      frame.cameraMode,
-      previewAimbot,
-    );
-
-    // Simulated ray-tracing soft planar floor reflection pass (0 cost when disabled / in planar mode)
-    let floorReflectorActive = false;
-    if (this.floorReflector) {
-      if (simRtEnabled) {
-        const activeArenaId = frame.arenaId || this.arenaManager?.getActiveArenaId() || '';
-        floorReflectorActive = this.floorReflector.updateAndRender(
-          this.renderer as ReflectorRendererLike,
-          this.mainCamera,
-          {
-            isLabFlat: activeArenaId === 'lab_flat',
-            isWebGpu: this.isWebGpuActive,
-            viewportWidth: this.viewportWidth,
-            viewportHeight: this.viewportHeight,
-            preset: q.preset,
-            previewAimbot,
-          },
-        );
-      } else {
-        this.floorReflector.setEnabled(false);
+    this.pollWebGlTimerQueries();
+    let activeGpuTimerQuery: WebGLQuery | null = null;
+    if (
+      !this.isWebGpuActive &&
+      this.webglRenderer &&
+      this.webglTimerExt &&
+      this.webglTimerQueries.length < 6
+    ) {
+      try {
+        const gl = this.webglRenderer.getContext() as WebGL2RenderingContext;
+        const query = gl.createQuery();
+        if (query) {
+          gl.beginQuery(this.webglTimerExt.TIME_ELAPSED_EXT, query);
+          activeGpuTimerQuery = query;
+        }
+      } catch {
+        activeGpuTimerQuery = null;
       }
     }
+    const renderWorkStartMs = performance.now();
 
-    // Compute calibrated studio/FPV/Hikvision bloom & unified GPU ISP grading parameters
-    // Keep post-processing ACTIVE for ALL presets including Hikvision (subtle 0.023 bloom, RCAS OFF)
-    const wantBloom = Boolean(q.bloom);
-    const wantMsaa = Boolean(q.msaa);
-    const rawBloomStrength = Number.isFinite(activeImaging.bloomStrength)
-      ? activeImaging.bloomStrength
-      : LIVE_BLOOM_REF_STRENGTH;
-    const bloomScale = THREE.MathUtils.clamp(rawBloomStrength / LIVE_BLOOM_REF_STRENGTH, 0, 6.0);
-    const bloomStrength = wantBloom ? LIVE_BLOOM_STRENGTH * bloomScale : 0;
-    const bloomThreshold = THREE.MathUtils.clamp(
-      Number.isFinite(activeImaging.bloomThreshold)
-        ? activeImaging.bloomThreshold!
-        : LIVE_BLOOM_THRESHOLD,
-      0.1,
-      4.0,
-    );
-    const contrast = THREE.MathUtils.clamp(
-      Number.isFinite(activeImaging.contrast) ? activeImaging.contrast : 1.0,
-      0.5,
-      1.6,
-    );
-    const saturation = THREE.MathUtils.clamp(
-      Number.isFinite(activeImaging.saturation) ? activeImaging.saturation : 1.0,
-      0.0,
-      2.0,
-    );
-    const gamma = THREE.MathUtils.clamp(
-      Number.isFinite(activeImaging.gamma) ? activeImaging.gamma : 1.0,
-      0.5,
-      1.8,
-    );
-    const temperature = THREE.MathUtils.clamp(
-      Number.isFinite(activeImaging.temperature) ? activeImaging.temperature! : 0.0,
-      -0.3,
-      0.3,
-    );
-    const tint = THREE.MathUtils.clamp(
-      Number.isFinite(activeImaging.tint) ? activeImaging.tint! : 0.0,
-      -0.2,
-      0.2,
-    );
-    const rcasSharpness = isHikvision ? 0.0 : DEFAULT_RCAS_SHARPNESS;
+    let floorReflectorActive = false;
+    try {
+      const baseProps = normalizeRenderPropState(frame);
+      const effectiveProps = inspectOverride?.props
+        ? { ...baseProps, ...inspectOverride.props }
+        : baseProps;
+      this.arenaManager?.updateFrame(
+        this.mainCamera.position,
+        effectiveProps,
+        frame.projectiles,
+        frame.timestampMs,
+        this.mainCamera.far,
+      );
 
-    const wantSmaa = Boolean(q.msaa && q.preset === 'ultra');
-    if (this.isWebGpuActive) {
-      if (
-        this.webGpuBloom &&
-        (this.webGpuBloom.msaaEnabled !== wantMsaa || this.webGpuBloom.smaaEnabled !== wantSmaa) &&
-        !this.webGpuBloomInitPromise
-      ) {
-        this.quality.msaa = wantMsaa;
-        this.quality.preset = q.preset;
-        void this.tryInitWebGpuBloom();
+      this.robotManager?.syncRobots(
+        frame.robots,
+        frame.timestampMs,
+        q.showOverheadHealthBars,
+        frame.cameraMode,
+        previewAimbot,
+      );
+
+      // Simulated ray-tracing soft planar floor reflection pass (0 cost when disabled / in planar mode)
+      if (this.floorReflector) {
+        if (simRtEnabled) {
+          const activeArenaId = frame.arenaId || this.arenaManager?.getActiveArenaId() || '';
+          floorReflectorActive = this.floorReflector.updateAndRender(
+            this.renderer as ReflectorRendererLike,
+            this.mainCamera,
+            {
+              isLabFlat: activeArenaId === 'lab_flat',
+              isWebGpu: this.isWebGpuActive,
+              viewportWidth: this.viewportWidth,
+              viewportHeight: this.viewportHeight,
+              preset: q.preset,
+              previewAimbot,
+            },
+          );
+        } else {
+          this.floorReflector.setEnabled(false);
+        }
       }
-      const useWebGpuPost = Boolean(this.webGpuBloom) && !this.webGpuBloomFailed;
-      if (useWebGpuPost && this.webGpuBloom) {
-        try {
-          this.webGpuBloom.bloomStrengthUniform.value = bloomStrength;
-          this.webGpuBloom.bloomThresholdUniform.value = bloomThreshold;
-          this.webGpuBloom.bloomRadiusUniform.value = LIVE_BLOOM_RADIUS;
-          this.webGpuBloom.contrastUniform.value = contrast;
-          this.webGpuBloom.saturationUniform.value = saturation;
-          this.webGpuBloom.gammaUniform.value = gamma;
-          this.webGpuBloom.temperatureUniform.value = temperature;
-          this.webGpuBloom.tintUniform.value = tint;
-          this.webGpuBloom.exposureUniform.value = exposure;
-          this.webGpuBloom.sharpnessUniform.value = rcasSharpness;
-          this.webGpuBloom.postProcessing.render();
-          if (this.retiredWebGpuBloom) {
-            const retired = this.retiredWebGpuBloom;
-            this.retiredWebGpuBloom = null;
-            queueMicrotask(() => {
-              try {
-                retired.disposeResources();
-              } catch {
-                // ignore already-disposed resources
-              }
-            });
+
+      // Compute calibrated studio/FPV/Hikvision bloom & unified GPU ISP grading parameters
+      // Keep post-processing ACTIVE for ALL presets including Hikvision (subtle 0.023 bloom, RCAS OFF)
+      const wantBloom = Boolean(q.bloom);
+      const wantMsaa = Boolean(q.msaa);
+      const rawBloomStrength = Number.isFinite(activeImaging.bloomStrength)
+        ? activeImaging.bloomStrength
+        : LIVE_BLOOM_REF_STRENGTH;
+      const bloomScale = THREE.MathUtils.clamp(rawBloomStrength / LIVE_BLOOM_REF_STRENGTH, 0, 6.0);
+      const bloomStrength = wantBloom ? LIVE_BLOOM_STRENGTH * bloomScale : 0;
+      const bloomThreshold = THREE.MathUtils.clamp(
+        Number.isFinite(activeImaging.bloomThreshold)
+          ? activeImaging.bloomThreshold!
+          : LIVE_BLOOM_THRESHOLD,
+        0.1,
+        4.0,
+      );
+      const contrast = THREE.MathUtils.clamp(
+        Number.isFinite(activeImaging.contrast) ? activeImaging.contrast : 1.0,
+        0.5,
+        1.6,
+      );
+      const saturation = THREE.MathUtils.clamp(
+        Number.isFinite(activeImaging.saturation) ? activeImaging.saturation : 1.0,
+        0.0,
+        2.0,
+      );
+      const gamma = THREE.MathUtils.clamp(
+        Number.isFinite(activeImaging.gamma) ? activeImaging.gamma : 1.0,
+        0.5,
+        1.8,
+      );
+      const temperature = THREE.MathUtils.clamp(
+        Number.isFinite(activeImaging.temperature) ? activeImaging.temperature! : 0.0,
+        -0.3,
+        0.3,
+      );
+      const tint = THREE.MathUtils.clamp(
+        Number.isFinite(activeImaging.tint) ? activeImaging.tint! : 0.0,
+        -0.2,
+        0.2,
+      );
+      const rcasSharpness = isHikvision ? 0.0 : DEFAULT_RCAS_SHARPNESS;
+
+      const wantSmaa = Boolean(q.msaa && q.preset === 'ultra');
+      if (this.isWebGpuActive) {
+        if (
+          this.webGpuBloom &&
+          (this.webGpuBloom.msaaEnabled !== wantMsaa || this.webGpuBloom.smaaEnabled !== wantSmaa) &&
+          !this.webGpuBloomInitPromise
+        ) {
+          this.quality.msaa = wantMsaa;
+          this.quality.preset = q.preset;
+          void this.tryInitWebGpuBloom();
+        }
+        const useWebGpuPost = Boolean(this.webGpuBloom) && !this.webGpuBloomFailed;
+        if (useWebGpuPost && this.webGpuBloom) {
+          try {
+            this.webGpuBloom.bloomStrengthUniform.value = bloomStrength;
+            this.webGpuBloom.bloomThresholdUniform.value = bloomThreshold;
+            this.webGpuBloom.bloomRadiusUniform.value = LIVE_BLOOM_RADIUS;
+            this.webGpuBloom.contrastUniform.value = contrast;
+            this.webGpuBloom.saturationUniform.value = saturation;
+            this.webGpuBloom.gammaUniform.value = gamma;
+            this.webGpuBloom.temperatureUniform.value = temperature;
+            this.webGpuBloom.tintUniform.value = tint;
+            this.webGpuBloom.exposureUniform.value = exposure;
+            this.webGpuBloom.sharpnessUniform.value = rcasSharpness;
+            this.webGpuBloom.postProcessing.render();
+            if (this.retiredWebGpuBloom) {
+              const retired = this.retiredWebGpuBloom;
+              this.retiredWebGpuBloom = null;
+              queueMicrotask(() => {
+                try {
+                  retired.disposeResources();
+                } catch {
+                  // ignore already-disposed resources
+                }
+              });
+            }
+          } catch (err) {
+            console.warn('[ThreeJsRenderBackend] WebGPU post-processing render failed, falling back to direct render:', err);
+            this.webGpuBloomFailed = true;
+            this.renderer.render(this.scene, this.mainCamera);
           }
-        } catch (err) {
-          console.warn('[ThreeJsRenderBackend] WebGPU post-processing render failed, falling back to direct render:', err);
-          this.webGpuBloomFailed = true;
+        } else {
           this.renderer.render(this.scene, this.mainCamera);
         }
       } else {
-        this.renderer.render(this.scene, this.mainCamera);
-      }
-    } else {
-      if (this.webglComposer && this.webglComposerMsaa !== wantMsaa) {
-        this.quality.msaa = wantMsaa;
-        this.initWebGl2Bloom();
-        this.resize(this.viewportWidth, this.viewportHeight, this.viewportDpr);
-      }
-      if (this.webglComposer && this.webglBloomPass) {
-        this.webglBloomPass.strength = bloomStrength;
-        this.webglBloomPass.threshold = bloomThreshold;
-        this.webglBloomPass.radius = LIVE_BLOOM_RADIUS;
-        if (this.webglOutputUniforms) {
-          this.webglOutputUniforms.uGamma.value = gamma;
-          this.webglOutputUniforms.uSaturation.value = saturation;
-          this.webglOutputUniforms.uContrast.value = contrast;
-          this.webglOutputUniforms.uTemperature.value = temperature;
-          this.webglOutputUniforms.uTint.value = tint;
-          this.webglOutputUniforms.uExposure.value = exposure;
+        if (this.webglComposer && this.webglComposerMsaa !== wantMsaa) {
+          this.quality.msaa = wantMsaa;
+          this.initWebGl2Bloom();
+          this.resize(this.viewportWidth, this.viewportHeight, this.viewportDpr);
         }
-        if (this.webglRcasPass) {
-          this.webglRcasPass.uniforms.uSharpness.value = rcasSharpness;
+        if (this.webglComposer && this.webglBloomPass) {
+          this.webglBloomPass.strength = bloomStrength;
+          this.webglBloomPass.threshold = bloomThreshold;
+          this.webglBloomPass.radius = LIVE_BLOOM_RADIUS;
+          if (this.webglOutputUniforms) {
+            this.webglOutputUniforms.uGamma.value = gamma;
+            this.webglOutputUniforms.uSaturation.value = saturation;
+            this.webglOutputUniforms.uContrast.value = contrast;
+            this.webglOutputUniforms.uTemperature.value = temperature;
+            this.webglOutputUniforms.uTint.value = tint;
+            this.webglOutputUniforms.uExposure.value = exposure;
+          }
+          if (this.webglRcasPass) {
+            this.webglRcasPass.uniforms.uSharpness.value = rcasSharpness;
+          }
+          this.webglComposer.render();
+        } else {
+          this.renderer.render(this.scene, this.mainCamera);
         }
-        this.webglComposer.render();
-      } else {
-        this.renderer.render(this.scene, this.mainCamera);
+      }
+    } finally {
+      if (activeGpuTimerQuery && this.webglRenderer && this.webglTimerExt) {
+        try {
+          const gl = this.webglRenderer.getContext() as WebGL2RenderingContext;
+          gl.endQuery(this.webglTimerExt.TIME_ELAPSED_EXT);
+          this.webglTimerQueries.push(activeGpuTimerQuery);
+        } catch {
+          // Ignore timer query finalization failures
+        }
+      }
+      const renderWorkElapsedMs = performance.now() - renderWorkStartMs;
+      if (Number.isFinite(renderWorkElapsedMs) && renderWorkElapsedMs > 0) {
+        this.smoothedRenderWorkMs =
+          this.smoothedRenderWorkMs === null
+            ? renderWorkElapsedMs
+            : this.smoothedRenderWorkMs * 0.85 + renderWorkElapsedMs * 0.15;
       }
     }
 
@@ -1655,12 +1743,21 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   }
 
   getStats(): RenderStats {
+    const measuredRenderWorkMs =
+      this.webglGpuTimeMs !== null && this.webglGpuTimeMs > 0
+        ? this.webglGpuTimeMs
+        : this.smoothedRenderWorkMs !== null && this.smoothedRenderWorkMs > 0
+          ? this.smoothedRenderWorkMs
+          : null;
     return {
       backendId: this._id,
       backendBadge: this.backendBadge,
       gpuName: this.gpuName,
       fps: Math.round(this.smoothedFps * 10) / 10,
       frameTimeMs: Math.round(this.smoothedFrameMs * 100) / 100,
+      gpuUtilizationPct: null,
+      renderWorkMs:
+        measuredRenderWorkMs !== null ? Math.round(measuredRenderWorkMs * 100) / 100 : null,
       drawCalls: this.lastDrawCalls,
       triangles: this.lastTriangles,
       activeArenaId: this.arenaManager?.getActiveArenaId() ?? '',
@@ -1681,6 +1778,21 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       }
       this.canvas = null;
     }
+
+    if (this.webglRenderer && this.webglTimerQueries.length > 0) {
+      try {
+        const gl = this.webglRenderer.getContext() as WebGL2RenderingContext;
+        for (const q of this.webglTimerQueries) {
+          gl.deleteQuery(q);
+        }
+      } catch {
+        // ignore timer query cleanup errors
+      }
+    }
+    this.webglTimerQueries = [];
+    this.webglTimerExt = null;
+    this.webglGpuTimeMs = null;
+    this.smoothedRenderWorkMs = null;
 
     this.industrialStreamer.dispose();
     this.webglComposer?.dispose();

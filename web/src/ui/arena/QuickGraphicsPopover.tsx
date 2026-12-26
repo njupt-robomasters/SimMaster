@@ -7,6 +7,7 @@ import type {
   QualityPreset,
   RenderBackendId,
   RenderQualityConfig,
+  RenderStats,
   RobotCncFinish,
   RobotPlateFinish,
   VenueId,
@@ -48,6 +49,52 @@ import {
   TacticalToggleSwitch,
 } from './arenaTheme';
 
+export interface GraphicsLoadTelemetry {
+  kind: 'gpu' | 'estimated';
+  label: string;
+  percent: number;
+}
+
+/**
+ * Strict 3-tier render load resolver (zero fabricated percentages):
+ * 1. Real native GPU utilization (`0..100`) -> `GPU XX%`
+ * 2. Real measured per-frame render duration divided by real frame interval -> `负载 XX%`
+ * 3. Neither measurable -> `null` (display FPS only, no raw `ms` or fake `%`)
+ */
+export function resolveGraphicsLoadTelemetry(
+  stats: Pick<RenderStats, 'fps' | 'frameTimeMs' | 'gpuUtilizationPct' | 'renderWorkMs'>,
+): GraphicsLoadTelemetry | null {
+  if (
+    typeof stats.gpuUtilizationPct === 'number' &&
+    Number.isFinite(stats.gpuUtilizationPct) &&
+    stats.gpuUtilizationPct >= 0
+  ) {
+    const pct = Math.min(100, Math.max(0, Math.round(stats.gpuUtilizationPct)));
+    return { kind: 'gpu', label: `GPU ${pct}%`, percent: pct };
+  }
+
+  const renderWorkMs = stats.renderWorkMs;
+  if (typeof renderWorkMs !== 'number' || !Number.isFinite(renderWorkMs) || renderWorkMs <= 0) {
+    return null;
+  }
+
+  const frameIntervalMs =
+    typeof stats.frameTimeMs === 'number' &&
+    Number.isFinite(stats.frameTimeMs) &&
+    stats.frameTimeMs > 0
+      ? stats.frameTimeMs
+      : typeof stats.fps === 'number' && Number.isFinite(stats.fps) && stats.fps > 0.5
+        ? 1000 / stats.fps
+        : 0;
+
+  if (frameIntervalMs <= 0) {
+    return null;
+  }
+
+  const pct = Math.min(100, Math.max(0, Math.round((renderWorkMs / frameIntervalMs) * 100)));
+  return { kind: 'estimated', label: `负载 ${pct}%`, percent: pct };
+}
+
 export interface QuickGraphicsPopoverProps {
   onClose: () => void;
   onToggleAimbotPreview?: () => void;
@@ -59,6 +106,8 @@ export interface QuickGraphicsPopoverProps {
   defaultRtDetailsOpen?: boolean;
   /** Optional override for SSR tests where React `renderToStaticMarkup` reads Zustand's initial server snapshot. */
   renderQualityOverride?: RenderQualityConfig;
+  /** Optional render stats override for deterministic SSR/unit tests. */
+  renderStatsOverride?: RenderStats;
   /** Optional active render backend override for SSR tests. */
   activeRenderBackendIdOverride?: RenderBackendId;
   /** Optional capabilities override for SSR tests. */
@@ -199,6 +248,7 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
   defaultImagingDetailsOpen = false,
   defaultRtDetailsOpen = false,
   renderQualityOverride,
+  renderStatsOverride,
   activeRenderBackendIdOverride,
   capabilitiesOverride,
   maxHeightPx,
@@ -210,15 +260,24 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
 
   const storeRenderQuality = useAppStore((s) => s.renderQuality);
   const renderQuality = renderQualityOverride ?? storeRenderQuality;
-  const roundedFps = useAppStore((s) =>
+  const storeRoundedFps = useAppStore((s) =>
     Number.isFinite(s.renderStats.fps) && s.renderStats.fps > 0.5
       ? Math.round(s.renderStats.fps)
       : 0,
   );
-  const frameMs = useAppStore((s) =>
-    s.renderStats.frameTimeMs > 0 ? s.renderStats.frameTimeMs.toFixed(1) : '--',
+  const storeLoadLabel = useAppStore(
+    (s) => resolveGraphicsLoadTelemetry(s.renderStats)?.label ?? null,
   );
-  const renderGpuName = useAppStore((s) => s.renderStats.gpuName);
+  const roundedFps = renderStatsOverride
+    ? Number.isFinite(renderStatsOverride.fps) && renderStatsOverride.fps > 0.5
+      ? Math.round(renderStatsOverride.fps)
+      : 0
+    : storeRoundedFps;
+  const loadLabel = renderStatsOverride
+    ? (resolveGraphicsLoadTelemetry(renderStatsOverride)?.label ?? null)
+    : storeLoadLabel;
+  const storeRenderGpuName = useAppStore((s) => s.renderStats.gpuName);
+  const renderGpuName = renderStatsOverride?.gpuName ?? storeRenderGpuName;
   const rtDrawCalls = useAppStore((s) => (rtDetailsOpen ? s.renderStats.drawCalls : 0));
   const storeActiveRenderBackendId = useAppStore((s) => s.activeRenderBackendId);
   const activeRenderBackendId = activeRenderBackendIdOverride ?? storeActiveRenderBackendId;
@@ -306,16 +365,18 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
       <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#253852]">
         <span className="text-[13px] font-bold text-[#F1F6FC]">画质与光追</span>
         <div className="flex items-center gap-2">
-          {(hasLiveFps || frameMs !== '--') && (
+          {(hasLiveFps || loadLabel !== null) && (
             <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[3px] bg-[#101C2B]/80 border border-[#344C68] font-mono text-[10.5px] sm-tabular">
               {hasLiveFps && (
                 <span className="font-bold" style={{ color: popFpsColor }} data-quick-graphics-fps>
                   {roundedFps} FPS
                 </span>
               )}
-              {hasLiveFps && frameMs !== '--' && <span className="text-[#58708C]">·</span>}
-              {frameMs !== '--' && (
-                <span className="font-semibold text-[#7CE6FC]">{frameMs} ms</span>
+              {hasLiveFps && loadLabel !== null && <span className="text-[#58708C]">·</span>}
+              {loadLabel !== null && (
+                <span className="font-semibold text-[#7CE6FC]" data-quick-graphics-load>
+                  {loadLabel}
+                </span>
               )}
             </div>
           )}
