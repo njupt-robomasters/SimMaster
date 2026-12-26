@@ -1645,7 +1645,22 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
     await fabric.pumpSessionsAndNetwork(3, 120);
 
     const hpBefore = host.session!.getLatestMatchSnapshot().robots.find((r) => r.robotId === 104)!.hp;
-    // Send the SAME HitReport TWICE from Player A (and once relayed) -> MUST apply damage ONCE (zero duplicate damage!)
+    // Register shot 777 via legitimate FireShot from Player A (Red #3), then send the SAME HitReport TWICE ->
+    // MUST apply damage ONCE (zero duplicate damage!)
+    playerA.manager.sendEnvelope(
+      {
+        fireShot: {
+          shotId: 777,
+          shooterId: 3,
+          muzzlePos: { x: 0, y: 0, z: 2.0 },
+          muzzleVel: { x: 0, y: 0, z: 24 },
+          ammoType: AmmoType.AMMO_17MM,
+          measuredDischarge: true,
+        },
+      },
+      'peer-H',
+    );
+    await fabric.pump(100);
     const hitPayload = {
       hitReport: {
         shotId: 777,

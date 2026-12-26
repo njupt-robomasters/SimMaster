@@ -74,6 +74,14 @@ export interface VerifyClaimOwnerProofOptions {
   currentRoomId: string;
   nowMs?: number;
   maxAgeMs?: number;
+  /**
+   * When true, enforces local wall-clock TTL (`nowMs - issuedAtMs <= maxAgeMs`) — ONLY safe when
+   * checked on the issuing challenger's own clock. Defaults to false for third-party peers so
+   * cross-PC clock skew never breaks original-host return; cryptographic freshness is already
+   * guaranteed by `(roomId, predecessorEpoch === claimEpoch - 1, claimedPeerId, usedProofNonces)`
+   * plus the Ed25519 signature over the 256-bit random nonce.
+   */
+  enforceLocalExpiry?: boolean;
   usedProofNonces?: Map<string, number>;
 }
 
@@ -129,8 +137,13 @@ export async function verifyClaimOwnerProof(
   const nowMs = options.nowMs ?? Date.now();
   const maxAgeMs = Math.max(1000, options.maxAgeMs ?? DEFAULT_OWNER_CHALLENGE_TTL_MS);
   if (!Number.isSafeInteger(issuedAtMs) || issuedAtMs <= 0) return false;
-  if (nowMs - issuedAtMs > maxAgeMs) return false;
-  if (issuedAtMs - nowMs > Math.min(MAX_CLOCK_SKEW_FUTURE_MS, maxAgeMs)) return false;
+  // Third-party peers do NOT share a synchronized wall clock with the issuing acting host:
+  // cross-PC clock skew (+10s..+60s) must never reject a valid Ed25519 owner-return proof.
+  // Only enforce wall-clock TTL when explicitly checked on the issuing challenger's own clock.
+  if (options.enforceLocalExpiry) {
+    if (nowMs - issuedAtMs > maxAgeMs) return false;
+    if (issuedAtMs - nowMs > Math.min(MAX_CLOCK_SKEW_FUTURE_MS, maxAgeMs)) return false;
+  }
 
   if (!HEX_64_RE.test(parts[5])) return false;
 

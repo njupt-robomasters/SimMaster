@@ -32,6 +32,7 @@ import type { NormalizedRemoteRobotPose, RemoteSyncSource } from './RemoteRobotS
 import type { MultiplayerSnapshot, UnifiedMultiplayerManager } from './UnifiedMultiplayerManager';
 
 const MAX_DEDUP_ENTRIES = 2048;
+const MAX_RESTING_SHOTS_PER_PACKET = 64;
 
 export interface MultiplayerSessionBridgeOptions {
   /** Pose broadcast rate in Hz (default: 30 Hz). */
@@ -352,6 +353,7 @@ export class MultiplayerSessionBridge {
   private lastObservedStage: MatchStage = MatchStage.NotStarted;
   private readonly localShotIds = new Set<number>();
   private readonly remoteProjectileShotId = new Map<number, number>();
+  private readonly acceptedHostShots = new Set<string>();
   private readonly seenFireShotKeys = new Set<string>();
   private readonly seenHitKeys = new Set<string>();
   private readonly seenRestingKeys = new Set<string>();
@@ -634,6 +636,7 @@ export class MultiplayerSessionBridge {
   private clearCombatDedupCaches(): void {
     this.localShotIds.clear();
     this.remoteProjectileShotId.clear();
+    this.acceptedHostShots.clear();
     this.seenFireShotKeys.clear();
     this.seenHitKeys.clear();
     this.seenRestingKeys.clear();
@@ -1118,6 +1121,7 @@ export class MultiplayerSessionBridge {
     const active = this.session.getBallisticsEngine().activeProjectiles;
     const contacts: RestingShotMsg[] = [];
     for (const p of active) {
+      if (contacts.length >= MAX_RESTING_SHOTS_PER_PACKET) break;
       if (!p.isResting) continue;
       if (!this.localShotIds.has(p.id) || this.sentRestingIds.has(p.id)) continue;
       if (this.sentRestingIds.size >= MAX_DEDUP_ENTRIES) {
@@ -1140,7 +1144,14 @@ export class MultiplayerSessionBridge {
         resetSequence: Math.max(this.mp.getArenaEpoch(), this.session.getLatestMatchSnapshot().resetSequence),
         mapId: arenaIdToWireMapId(this.session.getArenaId()),
       };
-      this.mp.sendEnvelope({ restingShots: msg });
+      if (this.activeIsHost) {
+        this.mp.sendEnvelope({ restingShots: msg });
+      } else {
+        const actingHost = this.mp.getHostMigrationSnapshot().actingHostPeerId;
+        if (actingHost) {
+          this.mp.sendEnvelope({ restingShots: msg }, actingHost);
+        }
+      }
     }
   }
 
@@ -1152,8 +1163,10 @@ export class MultiplayerSessionBridge {
     }
     this.localShotIds.add(shot.id);
 
-    const selfPeerId = this.mp.getSelfPeerId();
-    addBoundedKey(this.seenFireShotKeys, `${selfPeerId}:${shot.shooterId}:${shot.id}`);
+    addBoundedKey(this.seenFireShotKeys, `${shot.shooterId}:${shot.id}`);
+    if (this.activeIsHost && shot.id > 0) {
+      addBoundedKey(this.acceptedHostShots, `${shot.shooterId}:${shot.id}`);
+    }
 
     const msg: FireShotMsg = {
       shotId: shot.id,
@@ -1165,7 +1178,14 @@ export class MultiplayerSessionBridge {
       serverTimeMs: this.nowFn(),
       protectHeat: this.session.getRobotParameters().directControlHeatProtectionEnabled,
     };
-    this.mp.sendEnvelope({ fireShot: msg });
+    if (this.activeIsHost) {
+      this.mp.sendEnvelope({ fireShot: msg });
+    } else {
+      const actingHost = this.mp.getHostMigrationSnapshot().actingHostPeerId;
+      if (actingHost) {
+        this.mp.sendEnvelope({ fireShot: msg }, actingHost);
+      }
+    }
   }
 
   private handleLocalOverpowerTripped(robotId: number): void {
@@ -1214,7 +1234,14 @@ export class MultiplayerSessionBridge {
       flightTimeS: hit.flightTimeSeconds,
       ammoType: hit.ammoType === '42mm' ? AmmoType.AMMO_42MM : AmmoType.AMMO_17MM,
     };
-    this.mp.sendEnvelope({ hitReport: msg });
+    if (this.activeIsHost) {
+      this.mp.sendEnvelope({ hitReport: msg });
+    } else {
+      const actingHost = this.mp.getHostMigrationSnapshot().actingHostPeerId;
+      if (actingHost) {
+        this.mp.sendEnvelope({ hitReport: msg }, actingHost);
+      }
+    }
   }
 
   private handleInboundWorldFrame(
@@ -1443,12 +1470,24 @@ export class MultiplayerSessionBridge {
   private handleInboundFireShot(senderPeerId: string, shot: FireShotMsg): void {
     const shooterId = shot.shooterId ?? 0;
     const shotId = shot.shotId ?? 0;
+    const snap = this.mp.getSnapshot();
     const localArenaId = this.session.getArenaId();
-    if (localArenaId !== this.mp.getSnapshot().arenaId) return;
+    if (localArenaId !== snap.arenaId) return;
     if (shooterId <= 0 || !isValidRobotSeatForArena(localArenaId, shooterId) || !shot.muzzlePos || !shot.muzzleVel) return;
 
-    const dedupKey = `${senderPeerId}:${shooterId}:${shotId}`;
-    if (!addBoundedKey(this.seenFireShotKeys, dedupKey)) return;
+    // Enforce sender authority BEFORE mutating seenFireShotKeys so unauthorized peers cannot poison dedup.
+    if (this.activeIsHost) {
+      const sender = snap.members.find(
+        (m) => m.peerId === senderPeerId && m.isVerifiedIdentity && m.isOnline,
+      );
+      if (!sender) return;
+      const isPrivileged = Boolean(sender.isAdmin || sender.isOwner || sender.isActingHost);
+      const ownsShooter = sender.role === 0 && sender.robotId === shooterId;
+      if (!ownsShooter && !isPrivileged) return;
+    } else {
+      const actingHost = snap.hostMigration.actingHostPeerId;
+      if (!actingHost || senderPeerId !== actingHost) return;
+    }
 
     const pos = {
       x: shot.muzzlePos.x ?? 0,
@@ -1467,32 +1506,32 @@ export class MultiplayerSessionBridge {
       return;
     }
 
+    const dedupKey = `${shooterId}:${shotId}`;
+    if (!addBoundedKey(this.seenFireShotKeys, dedupKey)) return;
+
     const ammoType = shot.ammoType === AmmoType.AMMO_42MM ? '42mm' : '17mm';
 
     // Host enforces authoritative ammo/heat/fire-lock accounting on inbound remote FireShots
     // so Guests consume real ammo & accrue barrel heat instead of having infinite ammo/zero heat.
     if (this.activeIsHost) {
-      const snap = this.mp.getSnapshot();
-      const sender = snap.members.find((m) => m.peerId === senderPeerId && m.isVerifiedIdentity);
-      if (sender && sender.robotId > 0 && sender.robotId !== shooterId && !(sender.isAdmin || sender.isOwner || sender.isActingHost)) {
-        return;
-      }
       const ref = this.session.getRefereeEngine();
       const refRobot = ref.getRobotInternal(shooterId);
-      if (refRobot?.isOnline) {
-        const speedMps = Math.round(Math.hypot(vel.x, vel.y, vel.z) * 10000) / 10000;
-        const perm = ref.tryFire(shooterId, speedMps, {
-          heavy: ammoType === '42mm',
-          shotId,
-          protectHeat: Boolean(shot.protectHeat),
-          measuredDischarge: Boolean(shot.measuredDischarge),
-        });
-        this.session.applyAuthoritativeMatchTick(null);
-        this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
-        if (!perm.allowed) {
-          this.pumpAuthoritativeMatchTick(this.nowFn());
-          return;
-        }
+      if (!refRobot?.isOnline) return;
+      const speedMps = Math.round(Math.hypot(vel.x, vel.y, vel.z) * 10000) / 10000;
+      const perm = ref.tryFire(shooterId, speedMps, {
+        heavy: ammoType === '42mm',
+        shotId,
+        protectHeat: Boolean(shot.protectHeat),
+        measuredDischarge: Boolean(shot.measuredDischarge),
+      });
+      this.session.applyAuthoritativeMatchTick(null);
+      this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
+      if (!perm.allowed) {
+        this.pumpAuthoritativeMatchTick(this.nowFn());
+        return;
+      }
+      if (shotId > 0) {
+        addBoundedKey(this.acceptedHostShots, dedupKey);
       }
     }
 
@@ -1518,9 +1557,35 @@ export class MultiplayerSessionBridge {
   private handleInboundHitReport(senderPeerId: string, hit: HitReportMsg): void {
     const attackerId = hit.attackerId ?? 0;
     const shotId = hit.shotId ?? 0;
+    const snap = this.mp.getSnapshot();
     const localArenaId = this.session.getArenaId();
-    if (localArenaId !== this.mp.getSnapshot().arenaId) return;
+    if (localArenaId !== snap.arenaId) return;
     if (attackerId <= 0 || shotId <= 0 || !isValidRobotSeatForArena(localArenaId, attackerId)) return;
+
+    // Enforce sender authority BEFORE mutating seenHitKeys so unauthorized peers cannot forge or DOS hits.
+    if (this.activeIsHost) {
+      const sender = snap.members.find(
+        (m) => m.peerId === senderPeerId && m.isVerifiedIdentity && m.isOnline,
+      );
+      if (!sender) return;
+      const isPrivileged = Boolean(sender.isAdmin || sender.isOwner || sender.isActingHost);
+      const ownsAttacker = sender.role === 0 && sender.robotId === attackerId;
+      if (!ownsAttacker && !isPrivileged) return;
+    } else {
+      const actingHost = snap.hostMigration.actingHostPeerId;
+      if (!actingHost || senderPeerId !== actingHost) return;
+    }
+
+    const impactSpeed = hit.impactSpeed ?? 20;
+    const hitPosXMm = hit.hitPosXMm ?? 0;
+    const hitPosYMm = hit.hitPosYMm ?? 0;
+    if (
+      !Number.isFinite(impactSpeed) ||
+      !Number.isFinite(hitPosXMm) ||
+      !Number.isFinite(hitPosYMm)
+    ) {
+      return;
+    }
 
     const victimId = hit.victimId ?? 0;
     const targetType = hit.targetType ?? HitTargetType.HIT_TARGET_ARMOR;
@@ -1532,8 +1597,9 @@ export class MultiplayerSessionBridge {
       if (!isStructure && !isValidRobotSeatForArena(localArenaId, victimId)) return;
     }
 
-    // Strict idempotent deduplication by (attackerId, shotId)!
+    // Strict idempotent deduplication by (attackerId, shotId) + Host shot-acceptance verification!
     const dedupKey = `${attackerId}:${shotId}`;
+    if (this.activeIsHost && !this.acceptedHostShots.has(dedupKey)) return;
     if (!addBoundedKey(this.seenHitKeys, dedupKey)) return;
 
     this.session.applyRemoteArmorHit({
@@ -1541,9 +1607,9 @@ export class MultiplayerSessionBridge {
       victimId,
       armorId: hit.armorId ?? 0,
       targetType,
-      impactSpeedMps: hit.impactSpeed ?? 20,
-      hitPosXMm: hit.hitPosXMm ?? 0,
-      hitPosYMm: hit.hitPosYMm ?? 0,
+      impactSpeedMps: impactSpeed,
+      hitPosXMm,
+      hitPosYMm,
       ammoType: hit.ammoType === AmmoType.AMMO_42MM ? '42mm' : '17mm',
     });
     this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
@@ -1562,20 +1628,43 @@ export class MultiplayerSessionBridge {
     const contacts = msg.contacts;
     if (!Array.isArray(contacts) || contacts.length === 0) return;
 
+    const snap = this.mp.getSnapshot();
     const localArenaId = this.session.getArenaId();
-    if (localArenaId !== this.mp.getSnapshot().arenaId) return;
+    if (localArenaId !== snap.arenaId) return;
     if ((msg.mapId ?? 0) !== arenaIdToWireMapId(localArenaId)) return;
     const localArenaEpoch = this.mp.getArenaEpoch();
     if (typeof msg.resetSequence === 'number' && msg.resetSequence > 0 && msg.resetSequence < localArenaEpoch) {
       return;
     }
 
+    let senderMember: MultiplayerSnapshot['members'][number] | undefined;
+    let isPrivileged = false;
+    if (this.activeIsHost) {
+      senderMember = snap.members.find(
+        (m) => m.peerId === senderPeerId && m.isVerifiedIdentity && m.isOnline,
+      );
+      if (!senderMember) return;
+      isPrivileged = Boolean(senderMember.isAdmin || senderMember.isOwner || senderMember.isActingHost);
+    } else {
+      const actingHost = snap.hostMigration.actingHostPeerId;
+      if (!actingHost || senderPeerId !== actingHost) return;
+    }
+
     const freshContacts: RestingShotMsg[] = [];
-    for (const c of contacts) {
+    const limit = Math.min(contacts.length, MAX_RESTING_SHOTS_PER_PACKET);
+    for (let i = 0; i < limit; i++) {
+      const c = contacts[i];
       const shooterId = c?.shooterId ?? 0;
       const shotId = c?.shotId ?? 0;
       const pos = c?.position;
       if (shooterId <= 0 || shotId <= 0 || !pos || !isValidRobotSeatForArena(localArenaId, shooterId)) continue;
+      if (
+        this.activeIsHost &&
+        !isPrivileged &&
+        !(senderMember && senderMember.role === 0 && senderMember.robotId === shooterId)
+      ) {
+        continue;
+      }
       const x = pos.x ?? 0;
       const y = pos.y ?? 0;
       const z = pos.z ?? 0;

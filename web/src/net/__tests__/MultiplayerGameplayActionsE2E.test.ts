@@ -792,20 +792,37 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       const redBaseBefore = host.session.getLatestMatchSnapshot().redBaseHp;
       expect(redBaseBefore).toBeGreaterThan(0);
 
-      // Guest Blue 3 reports a valid Base armor hit (`victimId: 10` -> `slot === 10`)
-      guest.mp.sendEnvelope({
-        hitReport: {
-          attackerId: 103,
-          victimId: 10,
-          armorId: 0,
-          targetType: HitTargetType.HIT_TARGET_ARMOR,
-          shotId: 7701,
-          impactSpeed: 24,
-          hitPosXMm: 0,
-          hitPosYMm: 0,
-          ammoType: AmmoType.AMMO_17MM,
+      // Guest Blue 3 fires & reports a valid Base armor hit (`victimId: 10` -> `slot === 10`)
+      const hostPeerId = guest.mp.getHostMigrationSnapshot().actingHostPeerId!;
+      guest.mp.sendEnvelope(
+        {
+          fireShot: {
+            shotId: 7701,
+            shooterId: 103,
+            muzzlePos: { x: 0, y: 0, z: 2.0 },
+            muzzleVel: { x: 0, y: 0, z: 24 },
+            ammoType: AmmoType.AMMO_17MM,
+          },
         },
-      });
+        hostPeerId,
+      );
+      await flushMicrotasks();
+      guest.mp.sendEnvelope(
+        {
+          hitReport: {
+            attackerId: 103,
+            victimId: 10,
+            armorId: 0,
+            targetType: HitTargetType.HIT_TARGET_ARMOR,
+            shotId: 7701,
+            impactSpeed: 24,
+            hitPosXMm: 0,
+            hitPosYMm: 0,
+            ammoType: AmmoType.AMMO_17MM,
+          },
+        },
+        hostPeerId,
+      );
       await flushMicrotasks();
       await pumpBoth();
 

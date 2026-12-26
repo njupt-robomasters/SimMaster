@@ -66,6 +66,7 @@ export interface PeerAuthContext {
   members: readonly RoomMemberView[];
   actingHostPeerId: string | null;
   originalHostPublicId: string | null;
+  isKickedPublicId?: (publicPlayerId: string | undefined) => boolean;
   isPeerStale?: (peerId: string) => boolean;
   onEvictStaleDuplicatePeer?: (stalePeerId: string) => void;
   sendCh3Bytes: (bytes: Uint8Array, peerId?: string) => void;
@@ -420,6 +421,18 @@ export class PeerAuthProtocol {
         if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
         ctx.mergePropState(envelope.propOverride.state);
       }
+    } else if (
+      envelope.fireShot ||
+      envelope.hitReport ||
+      envelope.restingShots ||
+      envelope.playerAction ||
+      envelope.refereeCmd
+    ) {
+      if (ctx.isHost) {
+        if (!isVerified) return;
+      } else {
+        if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
+      }
     } else if (envelope.helloReq) {
       if (!ctx.isHost) return;
       this.handleInboundHelloReq(authCtx, peerId, envelope);
@@ -445,7 +458,9 @@ export class PeerAuthProtocol {
           ? 'JOIN_REJECTED_WRONG_PASSWORD'
           : code === JoinRejectCode.ROOM_LOCKED
             ? 'JOIN_REJECTED_ROOM_LOCKED'
-            : `JOIN_REJECTED_${code}`;
+            : code === JoinRejectCode.MEMBERSHIP_ENDED
+              ? 'JOIN_REJECTED_MEMBERSHIP_ENDED'
+              : `JOIN_REJECTED_${code}`;
       ctx.setHandshakeError(reason);
     } else if (envelope.membershipEnded) {
       if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
@@ -493,8 +508,12 @@ export class PeerAuthProtocol {
       this.rejectHello(ctx, peerId, versionCheck.rejectCode, `Rejected peer ${peerId}: ${versionCheck.reason ?? 'APP_VERSION_MISMATCH'}`);
       return;
     }
-    if (ctx.roomCode && req?.roomCode && req.roomCode !== ctx.roomCode) {
+    if (ctx.roomCode && req?.roomCode !== ctx.roomCode) {
       this.rejectHello(ctx, peerId, HelloRejectCode.ROOM_CODE_MISMATCH, `Rejected peer ${peerId}: ROOM_CODE_MISMATCH`);
+      return;
+    }
+    if (req?.accountId && ctx.isKickedPublicId?.(req.accountId)) {
+      this.rejectJoinEnded(ctx, peerId, `Rejected peer ${peerId}: MEMBERSHIP_ENDED`);
       return;
     }
 
@@ -656,6 +675,10 @@ export class PeerAuthProtocol {
       }
 
       const verifiedPublicId = msg.response.proof.publicPlayerId;
+      if (freshCtx.isKickedPublicId?.(verifiedPublicId)) {
+        this.rejectJoinEnded(freshCtx, peerId, `Rejected peer ${peerId}: MEMBERSHIP_ENDED`);
+        return;
+      }
       if (this.hasDuplicateLiveIdentity(freshCtx, freshCtx.members, peerId, verifiedPublicId, true)) {
         this.rejectHello(freshCtx, peerId, HelloRejectCode.DUPLICATE_IDENTITY, `Rejected peer ${peerId}: DUPLICATE_IDENTITY`);
         return;
@@ -740,6 +763,14 @@ export class PeerAuthProtocol {
     this.pendingChallenges.delete(peerId);
     this.pendingReauthHello.delete(peerId);
     ctx.sendCh3Bytes(encodeEnvelope({ joinRejected: { code: JoinRejectCode.ROOM_LOCKED } }), peerId);
+    ctx.updateMembersAndError({ members: ctx.members.filter((m) => m.peerId !== peerId), lastError });
+  }
+
+  private rejectJoinEnded(ctx: PeerAuthContext, peerId: string, lastError: string): void {
+    this.rejectedPeers.add(peerId);
+    this.pendingChallenges.delete(peerId);
+    this.pendingReauthHello.delete(peerId);
+    ctx.sendCh3Bytes(encodeEnvelope({ joinRejected: { code: JoinRejectCode.MEMBERSHIP_ENDED } }), peerId);
     ctx.updateMembersAndError({ members: ctx.members.filter((m) => m.peerId !== peerId), lastError });
   }
 }
