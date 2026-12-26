@@ -68,6 +68,13 @@
        - 检查 `pc.onicecandidateerror`、DTLS/SCTP 协商（4 路 `negotiated: true` DataChannel）与 Trickle-ICE 并发双端打洞时序（必要时在跨网连接失败前自动触发一次 ICE restart 并发出最新候选）。
     2. **把黑盒错误变成可定位的结构化诊断**：扩展 `DirectMqttSignalingDiagnostics`（并在连接失败详情/展开区或日志面板中可查）：记录本端/对端收发的 `offer`/`answer` 状态、`host`/`srflx`/`relay` 候选数、`iceGatheringState` / `iceConnectionState` / `connectionState`、`iceCandidateErrors` 以及本端/对端探测到的 NAT 类型，彻底定位“是没拿到 `srflx`、还是候选没送达、还是 NAT/防火墙实际阻断了 UDP 打洞”。
     3. **验证与 TURN 兜底**：先确保标准双端 NAT3 跨网直连打洞 100% 通畅（补齐模拟双 NAT3 仅允许 `srflx ↔ srflx` 连通的集成/回归测试）；同时核查 Cloudflare Pages `/api/turn-credentials`（`functions/api/turn-credentials.ts`）与 `DEFAULT_TURN_CONFIG` 在线上部署时的自动探测/启用策略，确保真正遇到对称 NAT / 运营商 CGNAT / 校园网 UDP 拦截时可无缝平滑降级到 TURN 中继。
+- [⏳ 待完成] **【工单 UI-BRAND】品牌纯 `S` Logo（去外框对标大疆 `R`）、斜体 `SimMaster` 艺术字标、网站纯黑 `S` Favicon 与 README 顶部单行重排**：
+  - **独立 `S` Logo（无额外边框）**：基于当前令人满意的 `desktop/resources/icon.svg` 内闪电斜切 `S` 字形精修比例与张力，**彻底去掉外层六边形框与古铜边框**，做成对标大疆官方 `R` 标的纯净独立 `S` 标；
+  - **网站 Favicon（`web/index.html`）**：对标大疆官网黑 `R`，使用**纯黑色独立 `S`（无任何外框）**作为网站图标（同步更新 `assets/images/brand/`、`desktop/resources/icon.{svg,png,ico}` 与打包图标；暗底场景如应用内红蓝队徽/启动页与 GitHub 暗色主题准备对应白 `S` 变体，确保亮/暗底均锐利清晰）；
+  - **斜体 `SimMaster` 艺术字标（Wordmark SVG）**：严格对标大疆官方 `RoboMaster` 斜体硬核机甲几何字体风格制作矢量 `SimMaster` 艺术字标（**严格仅 `S` 和 `M` 大写**，避免连续两个大写 `MM` 难看；倾斜角、切角与 `S` 标统一，提供亮/暗主题双色版）；
+  - **README 顶部重排（`README.md` / `README.en.md`）**：
+    - 第一行居中放独立无框 `S` Logo（`<picture>` 适配 GitHub 亮底黑 `S` / 暗底白 `S`）；
+    - 第二行**同一行单行横排**：左侧放斜体 `SimMaster` 艺术字标 SVG + 空格间距 + 右侧紧跟 **`机甲大师全流程仿真平台`**（垂直居中对齐、一行写完，不再分两行大标题）；完成后按 `workflow.md` 拼图目检确认亮/暗底视觉质感与对齐。
 - [⏳ 待完成] **MCU 仿真模式跳上高地后 50% 防御增益进度条不掉**（根因已 100% 锁定；官方防御增益图标已核对 1:1 准确）：
   - **官方图标结论**：对照 `refs/裁判系统/RoboMaster 2026 机甲大师超级对抗赛选手端界面说明手册-学生版（202607）.pdf` 第 6/9 页，官方「防御 100%/25%/50%」图标**确为金色盾牌内嵌闪电 (`⚡`)**，现有 `BottomLeftStatusPanel.tsx` SVG 已 1:1 一致，无需修改；
   - **精确根因**：MCU 仿真模式下浏览器 WASM Worker 停在基地出生点（`ZoneKind.Base` 持续 50% 防御增益），每帧 `PhysicsBridge.step()` 用 `latestWorkerState.position` 覆盖刚写入的 HIL 位姿，导致 `WebLocalSession.stepFrame()` 每帧按基地坐标刷新 `Base 50% (2.0s/2.0s, isSustainedActive=true)`；
