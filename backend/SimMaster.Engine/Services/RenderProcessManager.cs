@@ -16,6 +16,15 @@ public sealed record RenderRayFallbackEvent(
     bool HwRtCapable,
     string RayTracing);
 
+internal readonly record struct RenderStartupProgressUpdate(
+    string Stage,
+    double Progress,
+    int? Current,
+    int? Total,
+    bool? ColdCompile,
+    string? Message,
+    bool Ready);
+
 /// <summary>
 /// Manages the optional native render C++17 child process using the 4-byte LE length-prefixed
 /// JSON-RPC 2.0 protocol (RenderProtocol.cs), forwards live Web scene frames (camera, robots,
@@ -56,6 +65,12 @@ public sealed class RenderProcessManager : IAsyncDisposable
 
     private bool _running;
     private bool _sceneReady;
+    private string? _startupStage;
+    private double? _startupProgress;
+    private int? _startupCurrent;
+    private int? _startupTotal;
+    private bool? _startupColdCompile;
+    private string? _startupMessage;
     private string? _lastError;
     private PendingRenderConfig? _pendingConfig;
     private string _lastAppliedSettingsSig = string.Empty;
@@ -213,7 +228,13 @@ public sealed class RenderProcessManager : IAsyncDisposable
                 BackendName: _backendName,
                 ActiveGpu: _activeGpu,
                 ActiveAdapterIndex: _activeAdapterIndex,
-                AdapterDetails: details);
+                AdapterDetails: details,
+                StartupStage: _startupStage,
+                StartupProgress: _startupProgress,
+                StartupCurrent: _startupCurrent,
+                StartupTotal: _startupTotal,
+                StartupColdCompile: _startupColdCompile,
+                StartupMessage: _startupMessage);
         }
     }
 
@@ -1055,6 +1076,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
                 }
                 _running = false;
                 _sceneReady = false;
+                ResetStartupProgressUnlocked(initializing: false);
                 _pendingConfig = null;
                 _shmName = string.Empty;
             }
@@ -1084,6 +1106,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
             _lastRayFallbackReason = null;
             _lastError = null;
             _sceneReady = false;
+            ResetStartupProgressUnlocked(initializing: true);
             _pendingConfig = null;
             _activeArenaId = arenaId;
             if (!string.IsNullOrWhiteSpace(venueId)) _activeVenueId = venueId;
@@ -1499,6 +1522,10 @@ public sealed class RenderProcessManager : IAsyncDisposable
                                 _height = rhi;
                             becameReady = !_sceneReady;
                             _sceneReady = true;
+                            _startupStage = "ready";
+                            _startupProgress = 1.0;
+                            _startupCurrent = null;
+                            _startupTotal = null;
                         }
                         if (becameReady)
                         {
@@ -1509,21 +1536,33 @@ public sealed class RenderProcessManager : IAsyncDisposable
                     }
                     else if (string.Equals(method, "load.progress", StringComparison.Ordinal)
                         && root.TryGetProperty("params", out var lpPrm)
-                        && lpPrm.ValueKind == JsonValueKind.Object
-                        && lpPrm.TryGetProperty("ready", out var readyProp)
-                        && readyProp.ValueKind == JsonValueKind.True)
+                        && lpPrm.ValueKind == JsonValueKind.Object)
                     {
-                        bool becameReady;
+                        var update = ParseLoadProgressParams(lpPrm);
+                        bool becameReady = false;
                         lock (_stateGate)
                         {
-                            becameReady = !_sceneReady;
-                            _sceneReady = true;
+                            _startupStage = update.Stage;
+                            _startupProgress = update.Ready
+                                ? 1.0
+                                : Math.Max(_startupProgress ?? 0.0, update.Progress);
+                            _startupCurrent = update.Ready ? null : update.Current;
+                            _startupTotal = update.Ready ? null : update.Total;
+                            if (update.ColdCompile.HasValue)
+                                _startupColdCompile = update.ColdCompile.Value;
+                            if (!string.IsNullOrWhiteSpace(update.Message))
+                                _startupMessage = update.Message;
+                            if (update.Ready)
+                            {
+                                becameReady = !_sceneReady;
+                                _sceneReady = true;
+                            }
                         }
                         if (becameReady)
                         {
                             _ = Task.Run(() => FlushPostReadyAsync(ct), CancellationToken.None);
-                            StatusChanged?.Invoke(GetStatus());
                         }
+                        StatusChanged?.Invoke(GetStatus());
                     }
                     else if (string.Equals(method, "render.rayFallback", StringComparison.Ordinal)
                         && root.TryGetProperty("params", out var rfPrm)
@@ -1562,6 +1601,88 @@ public sealed class RenderProcessManager : IAsyncDisposable
                 kv.Value.TrySetCanceled();
             _pending.Clear();
         }
+    }
+
+    private void ResetStartupProgressUnlocked(bool initializing)
+    {
+        if (initializing)
+        {
+            _startupStage = "arenas";
+            _startupProgress = 0.0;
+            _startupCurrent = null;
+            _startupTotal = null;
+            _startupColdCompile = null;
+            _startupMessage = null;
+        }
+        else
+        {
+            _startupStage = null;
+            _startupProgress = null;
+            _startupCurrent = null;
+            _startupTotal = null;
+            _startupColdCompile = null;
+            _startupMessage = null;
+        }
+    }
+
+    internal static RenderStartupProgressUpdate ParseLoadProgressParams(JsonElement prm)
+    {
+        var rawStage = prm.TryGetProperty("stage", out var stageProp) && stageProp.ValueKind == JsonValueKind.String
+            ? (stageProp.GetString()?.Trim().ToLowerInvariant() ?? string.Empty)
+            : string.Empty;
+
+        var ready = (prm.TryGetProperty("ready", out var readyProp) && readyProp.ValueKind == JsonValueKind.True)
+            || string.Equals(rawStage, "ready", StringComparison.Ordinal);
+
+        var stage = ready
+            ? "ready"
+            : rawStage switch
+            {
+                "shaders" or "compile_shaders" or "first_frame" => "shaders",
+                "accel" or "build_bvh" => "accel",
+                "arenas" or "init_gpu" or "load_venue" or "load_vehicles" or "load_field" or "load_props" or "upload_gpu" or "preload_arenas" or "" => "arenas",
+                _ => rawStage
+            };
+
+        double progress = 0.0;
+        if (ready)
+        {
+            progress = 1.0;
+        }
+        else if (prm.TryGetProperty("progress", out var progProp) && progProp.TryGetDouble(out var pv) && double.IsFinite(pv))
+        {
+            progress = Math.Clamp(pv, 0.0, 0.99);
+        }
+        else if (prm.TryGetProperty("percent", out var pctProp) && pctProp.TryGetDouble(out var pctv) && double.IsFinite(pctv))
+        {
+            progress = Math.Clamp(pctv / 100.0, 0.0, 0.99);
+        }
+
+        int? current = prm.TryGetProperty("current", out var curProp) && curProp.TryGetInt32(out var curVal) && curVal > 0
+            ? curVal
+            : null;
+        int? total = prm.TryGetProperty("total", out var totProp) && totProp.TryGetInt32(out var totVal) && totVal > 0
+            ? totVal
+            : null;
+        bool? coldCompile = prm.TryGetProperty("coldCompile", out var coldProp)
+            && (coldProp.ValueKind == JsonValueKind.True || coldProp.ValueKind == JsonValueKind.False)
+            ? coldProp.GetBoolean()
+            : null;
+
+        string? message = null;
+        if (prm.TryGetProperty("message", out var msgProp) && msgProp.ValueKind == JsonValueKind.String)
+            message = msgProp.GetString();
+        else if (prm.TryGetProperty("label", out var lblProp) && lblProp.ValueKind == JsonValueKind.String)
+            message = lblProp.GetString();
+
+        return new RenderStartupProgressUpdate(
+            Stage: stage,
+            Progress: progress,
+            Current: current,
+            Total: total,
+            ColdCompile: coldCompile,
+            Message: string.IsNullOrWhiteSpace(message) ? null : message.Trim(),
+            Ready: ready);
     }
 
     private void ApplyShmMetadataUnlocked(JsonElement obj)
@@ -1871,6 +1992,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
         {
             _running = false;
             _sceneReady = false;
+            ResetStartupProgressUnlocked(initializing: false);
             _pendingConfig = null;
             _lastAppliedSettingsSig = string.Empty;
             _shmName = string.Empty;

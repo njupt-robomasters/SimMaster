@@ -89,7 +89,15 @@ struct ArenaAsset;
 
 class Scene {
   public:
-    using ProgressFn = std::function<void(const std::string &stage, const std::string &label, int percent)>;
+    struct ProgressInfo {
+        std::string stage;
+        std::string label;
+        int percent = 0;
+        int current = 0;
+        int total = 0;
+        bool coldCompile = false;
+    };
+    using ProgressFn = std::function<void(const ProgressInfo &)>;
 
     Scene(Diligent::IRenderDevice *, Diligent::IDeviceContext *, Diligent::TEXTURE_FORMAT colorFormat,
           const std::filesystem::path &arenaPath, Quality quality,
@@ -121,6 +129,8 @@ class Scene {
     const std::string &arenaId() const;
     size_t triangleCount() const;
     size_t rayTriangleCount() const;
+    void setStartupProgressCallback(ProgressFn onProgress);
+    bool isColdShaderCompile() const;
     void flushShaderCache();
 
   private:

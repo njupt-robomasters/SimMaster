@@ -75,6 +75,46 @@ void Camera::update(const render::platform::InputState &in, float dt) {
         for (int i = 0; i < 3; ++i) pos[i] = std::clamp(pos[i] + delta[i] * speed * dt / length, -500.f, 500.f);
 }
 
+bool Scene::Impl::isColdShaderCompile() const {
+    return !shaderCache || shaderCache->isCold();
+}
+
+void Scene::Impl::reportStartupProgress(const std::string &stage, const std::string &label, int percent,
+                                        int current, int total) {
+    if (!startupProgress) return;
+    const int clamped = stage == "ready" ? 100 : std::clamp(percent, 0, 99);
+    startupLastPercent = std::max(startupLastPercent, clamped);
+    Scene::ProgressInfo info;
+    info.stage = stage;
+    info.label = label;
+    info.percent = startupLastPercent;
+    info.current = current;
+    info.total = total;
+    info.coldCompile = isColdShaderCompile();
+    startupProgress(info);
+}
+
+LoadProgressCallback Scene::Impl::makeArenaProgressAdapter(int basePercent, int spanPercent) {
+    if (!startupProgress) return {};
+    return [this, basePercent, spanPercent](const std::string &, const std::string &label, int rawPct) {
+        const int clampedRaw = std::clamp(rawPct, 0, 100);
+        const int mapped = basePercent + (spanPercent * clampedRaw) / 100;
+        reportStartupProgress("arenas", label, mapped);
+    };
+}
+
+void Scene::Impl::beginStartupShaderBatch(int total, int basePercent, int spanPercent) {
+    startupShaderCurrent = 0;
+    startupShaderTotal = std::max(0, total);
+    startupShaderPctBase = basePercent;
+    startupShaderPctSpan = spanPercent;
+}
+
+void Scene::Impl::endStartupShaderBatch() {
+    startupShaderCurrent = 0;
+    startupShaderTotal = 0;
+}
+
 Scene::Impl::Impl(IRenderDevice *d, IDeviceContext *c, TEXTURE_FORMAT fmt, const fs::path &initialArenaPath,
                   Quality q, const fs::path &robotRoot, const ProgressFn &onProgress, uint64_t dedicatedVramBytes,
                   const fs::path &cacheDir)
@@ -84,11 +124,13 @@ Scene::Impl::Impl(IRenderDevice *d, IDeviceContext *c, TEXTURE_FORMAT fmt, const
                             d, cacheDir,
                             render::shaders::digest)
                       : nullptr),
-      shared(d, c, initialArenaPath, robotRoot, onProgress),
+      startupProgress(onProgress),
+      shared(d, c, initialArenaPath, robotRoot, makeArenaProgressAdapter(8, 14)),
       keepHeavyArenaCached(dedicatedVramBytes == 0 || dedicatedVramBytes >= 4096ull * 1024ull * 1024ull),
       quality(q), shadowSize(desiredShadowSize(q.shadow)) {
     const auto shaderStart = std::chrono::steady_clock::now();
-    if (onProgress) onProgress("compile_shaders", "splash.CompilingShadersAndLighting", 84);
+    const int coreShaderTotal = quality.pbr ? (quality.samples > 1 ? 9 : 7) : 5;
+    beginStartupShaderBatch(coreShaderTotal, 22, 34);
 
     BufferDesc b{};
     b.Size = sizeof(Frame);
@@ -134,6 +176,10 @@ Scene::Impl::Impl(IRenderDevice *d, IDeviceContext *c, TEXTURE_FORMAT fmt, const
         forward = make("ForwardVS", "ForwardPS", &colorFormat, 1, true, true, false, samples, true);
     }
 
+    reportStartupProgress("shaders", "splash.CompilingShadersAndLighting", 56,
+                          startupShaderCurrent, startupShaderTotal);
+    endStartupShaderBatch();
+
     if (shared.venue.loaded) {
         createMaterialConstantBuffers(shared.venue.materials, venueBindings);
         bindCoreMaterialsFor(shared.venue.materials, shared.venue.textures, venueBindings);
@@ -170,7 +216,21 @@ Scene::Impl::ArenaCacheEntry *Scene::Impl::loadOrGetArena(const fs::path &arenaP
     auto entry = std::make_unique<ArenaCacheEntry>();
     entry->arenaId = id;
     entry->path = arenaPath;
-    entry->asset = std::make_unique<ArenaAsset>(dev, ctx, arenaPath, shared, onProgress);
+    LoadProgressCallback assetProgress;
+    if (onProgress) {
+        assetProgress = [this, &onProgress](const std::string &, const std::string &label, int rawPct) {
+            const int clampedRaw = std::clamp(rawPct, 0, 100);
+            const int mapped = 58 + (16 * clampedRaw) / 100;
+            startupLastPercent = std::max(startupLastPercent, std::clamp(mapped, 0, 99));
+            Scene::ProgressInfo info;
+            info.stage = "arenas";
+            info.label = label;
+            info.percent = startupLastPercent;
+            info.coldCompile = isColdShaderCompile();
+            onProgress(info);
+        };
+    }
+    entry->asset = std::make_unique<ArenaAsset>(dev, ctx, arenaPath, shared, assetProgress);
     createMaterialConstantBuffers(entry->asset->materials, entry->bindings);
     bindCoreMaterialsFor(entry->asset->materials, entry->asset->textures, entry->bindings);
     auto *ptr = entry.get();
@@ -181,21 +241,40 @@ Scene::Impl::ArenaCacheEntry *Scene::Impl::loadOrGetArena(const fs::path &arenaP
 void Scene::Impl::ensureEntryAcceleration(ArenaCacheEntry &entry, const ProgressFn &onProgress) {
     if (entry.acceleration) return;
     const auto bvhStart = std::chrono::steady_clock::now();
-    if (onProgress) onProgress("build_bvh", "splash.CompilingShadersAndLighting", 90);
+    auto emitAccel = [&](int pct) {
+        startupLastPercent = std::max(startupLastPercent, std::clamp(pct, 0, 99));
+        Scene::ProgressInfo info;
+        info.stage = "accel";
+        info.label = "splash.CompilingShadersAndLighting";
+        info.percent = startupLastPercent;
+        info.coldCompile = isColdShaderCompile();
+        if (onProgress) onProgress(info);
+        else if (startupProgress) startupProgress(info);
+    };
+    emitAccel(76);
     sharedAccel.ensureBuilt(dev, ctx, shared);
     entry.acceleration = std::make_unique<Acceleration>(dev, ctx, *entry.asset, sharedAccel);
     entry.asset->rayMeshes = {};
+    emitAccel(82);
     render::logMsg(render::LogLevel::Info, "bvh_build_ms arena=", entry.arenaId, " ms=",
                       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - bvhStart).count());
 }
 
 void Scene::Impl::preloadArenas(const std::vector<fs::path> &arenaPaths) {
+    std::vector<fs::path> pending;
+    pending.reserve(arenaPaths.size());
     for (const auto &p : arenaPaths) {
         if (p.empty() || !fs::is_regular_file(p)) continue;
         const std::string id = p.parent_path().filename().u8string();
         if (arenaCache.find(id) != arenaCache.end()) continue;
         if (!keepHeavyArenaCached && isHeavyArenaId(id)) continue;
-        auto *entry = loadOrGetArena(p);
+        pending.push_back(p);
+    }
+    const int total = static_cast<int>(pending.size());
+    for (int i = 0; i < total; ++i) {
+        reportStartupProgress("arenas", "splash.LoadingArenaAndProps",
+                              83 + (2 * i) / std::max(1, total), i + 1, total);
+        auto *entry = loadOrGetArena(pending[static_cast<size_t>(i)]);
         if (rt >= 2) initializeRays([&] { ensureEntryAcceleration(*entry); });
     }
     render::logMsg(render::LogLevel::Info, "resident_arena_cache count=", arenaCache.size(),
@@ -321,6 +400,7 @@ void Scene::onRayFailure(std::function<void(const std::string &)> callback) {
 }
 
 void Scene::Impl::disableRays(const std::string &reason) {
+    endStartupShaderBatch();
     rayFailed = true;
     rt = 0;
     history = false;
@@ -403,6 +483,15 @@ const std::string &Scene::arenaId() const {
 }
 size_t Scene::triangleCount() const { return impl->active ? impl->active->asset->totalTriangles : 0; }
 size_t Scene::rayTriangleCount() const { return impl->active ? impl->active->asset->totalRayTriangles : 0; }
+void Scene::setStartupProgressCallback(ProgressFn onProgress) {
+    if (impl) {
+        impl->startupProgress = std::move(onProgress);
+        if (!impl->startupProgress) impl->endStartupShaderBatch();
+    }
+}
+bool Scene::isColdShaderCompile() const {
+    return !impl || impl->isColdShaderCompile();
+}
 void Scene::flushShaderCache() {
     if (impl && impl->shaderCache) impl->shaderCache->commitRenderedFrame();
 }

@@ -117,7 +117,13 @@ public sealed record RenderStatusDto(
     string BackendName,
     string ActiveGpu,
     int ActiveAdapterIndex = 0,
-    IReadOnlyList<RenderAdapterDetailDto>? AdapterDetails = null);
+    IReadOnlyList<RenderAdapterDetailDto>? AdapterDetails = null,
+    string? StartupStage = null,
+    double? StartupProgress = null,
+    int? StartupCurrent = null,
+    int? StartupTotal = null,
+    bool? StartupColdCompile = null,
+    string? StartupMessage = null);
 
 public sealed record SensorSerialNodeInfoDto(
     string BoardName,

@@ -6,3 +6,4 @@ export * from './HudRoomPanel';
 export * from './HudConsole';
 export * from './OfficialMouseInputStrip';
 export * from './PlayerSettingsPanelView';
+export * from './RayTracingStartupOverlay';

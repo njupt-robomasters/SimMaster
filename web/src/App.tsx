@@ -23,6 +23,7 @@ import {
 } from '@/ui/panels/menuSubpagePreload';
 import { SplashView } from '@/ui/panels/SplashView';
 import { ArenaViewport } from '@/ui/ArenaViewport';
+import { RayTracingStartupOverlay } from '@/ui/arena/RayTracingStartupOverlay';
 
 export {
   preloadIdentityModal,
@@ -549,6 +550,9 @@ function SimMasterShell() {
           onCancel={() => simMasterRuntime.cancelActiveAssetLoad()}
         />
       )}
+
+      {/* Ray Tracing Renderer Startup & Shader Compilation Progress Overlay */}
+      <RayTracingStartupOverlay />
 
       {/* Global Toast Notifications (in-arena gameplay toasts are hosted by ArenaHudRoot's unified under-gold stack) */}
       <ToastStack hideInArena={!openOverlays.settings && !openOverlays.identityModal} />

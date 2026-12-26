@@ -97,6 +97,18 @@ RefCntAutoPtr<IShader> Scene::Impl::shader(SHADER_TYPE stage, const char *entry)
     ci.Source = source.c_str();
     ci.EntryPoint = entry;
     ci.SourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
+    if (startupProgress) {
+        if (startupShaderTotal > 0) {
+            startupShaderCurrent = std::min(startupShaderCurrent + 1, startupShaderTotal);
+            const int pct = startupShaderPctBase +
+                            (startupShaderPctSpan * (startupShaderCurrent - 1)) / startupShaderTotal;
+            reportStartupProgress("shaders", "splash.CompilingShadersAndLighting",
+                                  pct, startupShaderCurrent, startupShaderTotal);
+        } else {
+            reportStartupProgress("shaders", "splash.CompilingShadersAndLighting",
+                                  std::max(startupLastPercent, 96));
+        }
+    }
     RefCntAutoPtr<IShader> result;
     if (shaderCache) {
         shaderCache->createOrLoadShader(dev, ci, "scene_" + key, result);
@@ -236,6 +248,18 @@ Scene::Impl::Pass Scene::Impl::compute(const char *entry, bool ray) {
     ci.Source = render::shaders::source(entry);
     ci.ShaderCompiler = SHADER_COMPILER_DXC;
     ci.HLSLVersion = {6, 5};
+    if (startupProgress) {
+        if (startupShaderTotal > 0) {
+            startupShaderCurrent = std::min(startupShaderCurrent + 1, startupShaderTotal);
+            const int pct = startupShaderPctBase +
+                            (startupShaderPctSpan * (startupShaderCurrent - 1)) / startupShaderTotal;
+            reportStartupProgress("shaders", "splash.CompilingShadersAndLighting",
+                                  pct, startupShaderCurrent, startupShaderTotal);
+        } else {
+            reportStartupProgress("shaders", "splash.CompilingShadersAndLighting",
+                                  std::max(startupLastPercent, 90));
+        }
+    }
     RefCntAutoPtr<IShader> cs;
     if (shaderCache) {
         shaderCache->createOrLoadShader(dev, ci, std::string(ray ? "ray_" : "filter_") + entry, cs);

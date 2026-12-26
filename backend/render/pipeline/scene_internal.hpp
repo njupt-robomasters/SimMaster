@@ -167,6 +167,12 @@ struct Scene::Impl {
     Diligent::IDeviceContext *ctx;
     Diligent::TEXTURE_FORMAT colorFormat;
     std::unique_ptr<render::ShaderPsoCache> shaderCache;
+    Scene::ProgressFn startupProgress;
+    int startupShaderCurrent = 0;
+    int startupShaderTotal = 0;
+    int startupLastPercent = 0;
+    int startupShaderPctBase = 22;
+    int startupShaderPctSpan = 34;
     SharedRenderAssets shared;
     SharedAcceleration sharedAccel;
     MaterialBindings venueBindings;
@@ -348,6 +354,12 @@ struct Scene::Impl {
     void drawProjectiles(Diligent::ITextureView *target, Diligent::ITextureView *depth, bool resting);
 
     // scene.cpp: arena cache, culling, world drawing & frame orchestration
+    bool isColdShaderCompile() const;
+    void reportStartupProgress(const std::string &stage, const std::string &label, int percent,
+                               int current = 0, int total = 0);
+    LoadProgressCallback makeArenaProgressAdapter(int basePercent, int spanPercent);
+    void beginStartupShaderBatch(int total, int basePercent, int spanPercent);
+    void endStartupShaderBatch();
     ArenaCacheEntry *loadOrGetArena(const std::filesystem::path &arenaPath, const ProgressFn &onProgress = {});
     void ensureEntryAcceleration(ArenaCacheEntry &entry, const ProgressFn &onProgress = {});
     void preloadArenas(const std::vector<std::filesystem::path> &arenaPaths);

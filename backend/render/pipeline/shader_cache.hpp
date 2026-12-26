@@ -20,6 +20,7 @@ class ShaderPsoCache {
 
     bool isEnabled() const { return enabled_; }
     bool isWarmManifest() const { return warmManifest_; }
+    bool isCold() const { return !enabled_ || !warmManifest_ || shaderMisses_ > 0; }
     const std::string &backendTag() const { return backendTag_; }
     const std::string &hardwareFingerprint() const { return hwFingerprint_; }
     const std::filesystem::path &shadersDir() const { return shadersDir_; }
