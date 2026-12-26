@@ -203,6 +203,10 @@ int runHosted(const CliArgs &cli, const fs::path &assetsRoot, const RenderOption
     Camera camera;
     applyArenaOverviewCamera(camera, activeArenaId, state.fovDeg);
     PropState props;
+    if (const auto *authority = paramsVal->find("authoritativeProps"); authority && authority->asBool()) {
+        props.authoritative = true;
+        props.reset();
+    }
     std::vector<RobotRenderState> lastRobots;
     std::vector<ProjectileRenderState> lastActiveProjectiles;
     std::vector<DebugIndicatorLine> lastDebugLines;
@@ -343,6 +347,7 @@ int runHosted(const CliArgs &cli, const fs::path &assetsRoot, const RenderOption
         }
 
         scene->switchArena(arenaFile);
+        props.reset();
         scene->setRobots(lastRobots);
         resetResting();
         lastActiveProjectiles.clear();
@@ -587,6 +592,8 @@ int runHosted(const CliArgs &cli, const fs::path &assetsRoot, const RenderOption
         const float dt = std::clamp(std::chrono::duration<float>(frameStart - lastFrameTime).count(), 0.001f, 0.1f);
         lastFrameTime = frameStart;
         if (scene) scene->setRenderClock(renderClock());
+        // With frontend authority, advance only the LED clock. Keep the local
+        // integrator for standalone RPC demos that never receive frame snapshots.
         props.advance(dt);
         const bool propsAnimatingNow = props.isAnimating();
         if (propsAnimatingNow) {

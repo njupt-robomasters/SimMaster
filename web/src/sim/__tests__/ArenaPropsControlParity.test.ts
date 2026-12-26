@@ -224,6 +224,8 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
     session.stepFrame(0.2);
     session.applyPropCommand({ type: 'setOutpostSpin', team: 'red', spinDir: 'stop' });
     const stoppedAngle = session.getLatestRenderFrame().props.redOutpostAngleRad;
+    expect(session.getLatestRenderFrame().props.redOutpostSpinning).toBe(false);
+    expect(session.getLatestRenderFrame().props.redOutpostAngularSpeedRadS).toBe(0);
     expect(session.getArenaPropUiSnapshot().outpost[0].angularSpeedRadS).toBe(0);
     session.stepFrame(0.5);
     expect(session.getLatestRenderFrame().props.redOutpostAngleRad).toBeCloseTo(stoppedAngle, 6);
@@ -234,6 +236,8 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
     const beforeCcw = session.getLatestRenderFrame().props.redOutpostAngleRad;
     session.stepFrame(0.25);
     const afterCcw = session.getLatestRenderFrame().props.redOutpostAngleRad;
+    expect(session.getLatestRenderFrame().props.redOutpostSpinning).toBe(true);
+    expect(session.getLatestRenderFrame().props.redOutpostAngularSpeedRadS).toBe(-4);
     expect(afterCcw - beforeCcw).toBeCloseTo(-1.0, 2); // -4.0 rad/s * 0.25s
 
     // 3. Manual angle drag brakes immediately and stays exact
@@ -258,6 +262,8 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
     session.applyPropCommand({ type: 'setOutpostHp', team: 'blue', hp: 0, commit: true });
     session.stepFrame(0.5);
     const speedAtHalfSec = session.getArenaPropUiSnapshot().outpost[1].angularSpeedRadS;
+    expect(session.getLatestRenderFrame().props.blueOutpostSpinning).toBe(false);
+    expect(session.getLatestRenderFrame().props.blueOutpostAngularSpeedRadS).toBe(speedAtHalfSec);
     expect(speedAtHalfSec).toBeGreaterThan(1.0);
     expect(speedAtHalfSec).toBeLessThan(speedBeforeDestroy);
 
@@ -443,6 +449,9 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
     session.applyPropCommand({ type: 'coreStep', team: 'red', difficulty: 2 }); // Lv.3
     for (let i = 0; i < 20; i++) session.stepFrame(0.1); // reach step 1 pause (t=1.8s)
     const run1Snap = session.getArenaPropUiSnapshot().core[0];
+    expect(session.getLatestRenderFrame().props.redCorePose).toEqual(run1Snap.pose);
+    expect(session.getLatestRenderFrame().props.redCoreColor).toEqual([4, 1, 1]);
+    expect(session.getLatestRenderFrame().props.blueCoreColor).toEqual([0, 1, 1]);
     expect(run1Snap.inStepMode).toBe(true);
     expect(run1Snap.canStep).toBe(true);
     expect(run1Snap.residualMm).toBeLessThan(0.1);
@@ -712,6 +721,29 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
     expect(session.getLatestRenderFrame().props.stationDoorOpenRed).toBe(0);
 
     session.dispose();
+  });
+
+  it('keeps the complete rendered prop snapshot stable when the three rotors have stopped', async () => {
+    const session = new WebLocalSession({ enableWasmWorker: false, allowKinematicFallback: true, autoRunLoop: false });
+    try {
+      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3);
+      session.stepFrame(0.1);
+      session.applyPropCommand({ type: 'setOutpostSpin', team: 'red', spinDir: 'stop' });
+      session.applyPropCommand({ type: 'setOutpostSpin', team: 'blue', spinDir: 'stop' });
+      session.applyPropCommand({ type: 'setEnergyMotion', team: 'red', spinDir: 'stop' });
+      session.applyPropCommand({ type: 'setStationDoor', team: 'red', door: 0.7 });
+      session.applyPropCommand({ type: 'setBaseOpening', team: 'blue', opening: 1 });
+      session.applyPropCommand({ type: 'setCoreJoints', team: 'blue', turnDeg: 25, joints: { lift: 64 } });
+      const stopped = session.getLatestRenderFrame().props;
+      expect(stopped.powerRuneDirection).toBe(0);
+      for (let i = 0; i < 30; i++) session.stepFrame(0.1);
+      expect(session.getLatestRenderFrame().props).toEqual(stopped);
+      session.applyPropCommand({ type: 'setOutpostSpin', team: 'blue', spinDir: 'cw' });
+      expect(session.getLatestRenderFrame().props.blueOutpostSpinning).toBe(true);
+      expect(session.getLatestRenderFrame().props.blueOutpostAngularSpeedRadS).toBeCloseTo(0.8 * Math.PI);
+    } finally {
+      session.dispose();
+    }
   });
 
   it('Power Rune spins continuously at pi/3 rad/s on 7V7 menu orbit and in-arena standby/match without activation snap, and freezes during Paused/Settlement', async () => {

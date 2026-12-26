@@ -207,6 +207,10 @@ export interface RenderProjectileState {
   isResting: boolean;
 }
 
+/** Off, own team, opposing team, green, white. */
+type CoreLightColor = 0 | 1 | 2 | 3 | 4;
+export type CoreLightColors = readonly [scale: CoreLightColor, strips: CoreLightColor, mark: CoreLightColor];
+
 export interface RenderPropState {
   redBaseOpening: number; // 0..1
   blueBaseOpening: number;
@@ -214,11 +218,17 @@ export interface RenderPropState {
   blueBaseHp: number;
   redOutpostAngleRad: number;
   blueOutpostAngleRad: number;
+  /** Instantaneous signed speed, including the coast-down interval after a referee stop. */
+  redOutpostAngularSpeedRadS?: number;
+  blueOutpostAngularSpeedRadS?: number;
+  redOutpostSpinning?: boolean;
+  blueOutpostSpinning?: boolean;
   redOutpostHp: number;
   blueOutpostHp: number;
   redOutpostOwner: 'red' | 'blue';
   blueOutpostOwner: 'red' | 'blue';
   powerRuneAngleRad: number;
+  powerRuneDirection?: -1 | 0 | 1;
   powerRuneLitMask: number;
   powerRuneLockedMask: number;
   powerRuneTeam: 'none' | 'red' | 'blue';
@@ -243,6 +253,11 @@ export interface RenderPropState {
   blueCoreLevel?: number;
   redCoreTargetDeg?: number;
   blueCoreTargetDeg?: number;
+  /** [X, Y, Z, yaw, pitch, roll], in mm and degrees. The joint angles are already solved. */
+  redCorePose?: readonly number[];
+  blueCorePose?: readonly number[];
+  redCoreColor?: CoreLightColors;
+  blueCoreColor?: CoreLightColors;
   /** Optional power rune large mode & hit progress (0..5) */
   powerRuneLargeMode?: boolean;
   powerRuneProgress?: number;

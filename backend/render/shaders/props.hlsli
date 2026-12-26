@@ -5,7 +5,7 @@ cbuffer Frame {
     float4 lens, settings, optics, temporal;
     float4 propTransforms[147], previousPropTransforms[147];
     float4 energyState[2]; // stage, active mask, completed mask, progress
-    float4 towerState[2];  // base and outpost fractions, independent guides
+    float4 towerState[2];  // base and outpost HP fractions, base opening, reserved
     float4 coreState[2];   // stage, target slot, current slot, level
     float4 overrides[2];   // three core groups, independent guide
     float4 propClock;      // rotor seconds, outpost owners, large mode
@@ -164,6 +164,7 @@ float3 robotIrradiance(float4 direction, float3 L, float distanceSq, float area)
     float3 color = channel == 4u ? healthBarColor(robot, 0., true) : robotLedColor(robot, channel >= 5u);
     return 26. * facing * color;
 }
+static const float3 propGreen = float3(.01558, 1., .34096);
 float3 coreLight(uint team, uint role, uint slot, float3 p) {
     float4 state=coreState[team];
     uint stage=uint(state.x);
@@ -171,14 +172,14 @@ float3 coreLight(uint team, uint role, uint slot, float3 p) {
     uint overrideValue=uint(overrides[team][group]);
     uint mode=overrideValue%8, hue=overrideValue/8;
     if(stage==0 && hue==0) return 0;
-    if(stage!=0) { mode=0; hue=0; }
-    float3 color=hue==0 ? teamColor(team) : hue==1 ? teamColor(0) : hue==2 ? teamColor(1) : hue==3 ? float3(.01,1,.02) : 1.;
+    if(stage!=0) mode=0;
+    float3 color=hue==0 ? teamColor(team) : hue==1 ? teamColor(0) : hue==2 ? teamColor(1) : hue==3 ? propGreen : 1.;
     if(stage==0 && mode==0) return color;
     if(role==7 && (mode==6 || stage==6 || stage==7)) {
         uint target=uint(state.y), current=uint(state.z);
         bool goal=target==18 ? slot==17 || slot==19 : slot==target;
         bool actual=current==18 ? slot==17 || slot==19 : slot==current;
-        if(goal) return stage==7 ? float3(.01,1,.02) : color;
+        if(goal) return stage==7 ? propGreen : color;
         return stage==6 && actual ? 1. : 0.;
     }
     if(role==7 && (mode==5 || stage==1)) {
@@ -308,7 +309,7 @@ float3 propEmission(float4 source, float4 binding, float3 p, float3 localFp = 0.
     if(role==12) return 0;
     if(role==13) return source.rgb*source.a;
     if(role==10) return 0;
-    if(role==5 || role==6) return source.rgb*source.a;
+    if(role==5 || role==6) return (role==5 ? tower.x : tower.y)>0 ? propGreen*source.a : 0.;
     if(role>=7 && role<=9) return 18.*coreLight(team,role,uint(binding.w),p);
     if(role==1) return source.rgb*source.a*rotorLight(team,binding.w,p,localFp);
     bool post=role==4 || role==16;
@@ -324,7 +325,7 @@ float3 propEmission(float4 source, float4 binding, float3 p, float3 localFp = 0.
         float bleed=exp2(-28.*max(0.,height-fraction))*.24;
         float3 baseCol=teamColor(team);
         float3 hotCore=team==0 ? float3(.15,.08,.05) : float3(.05,.12,.15);
-        return (baseCol*(lit+bleed)+hotCore*lit)*source.a;
+        return (baseCol*(lit+bleed)+hotCore*lit)*source.a*smoothstep(0.,.10,tower.z);
     }
     if(fraction<=0) return 0;
     float stripCov=1.;

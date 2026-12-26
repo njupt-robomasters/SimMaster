@@ -183,9 +183,8 @@ public sealed class EngineEnvelopeRouter
 
                 case "sim.propSync":
                     if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
-                    var propSyncReq = DeserializeOrDefault<SimPropSyncPayload>(envelope.Payload);
-                    _mcu.HandlePropSync(propSyncReq);
-                    await _host.Render.NotifyPropSyncAsync(propSyncReq, ct).ConfigureAwait(false);
+                    // This throttled subset is only for HIL collisions. Rendering consumes frame.props.
+                    _mcu.HandlePropSync(DeserializeOrDefault<SimPropSyncPayload>(envelope.Payload));
                     break;
 
                 case "sim.remotePoses":
