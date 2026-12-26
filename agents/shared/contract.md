@@ -12,6 +12,7 @@
 
 ## 2. 联机协议与通道分工（`proto/*.proto`，版本 `0.13.0`）
 - 沿用 5 份 Proto3 源文件（`common/room/match/combat/envelope.proto`），握手强校验 `app_version == "0.13.0"`；展示版本号与联机协议版本解耦。
+- MQTT 大厅使用 `simmaster/v1/lobby/rooms/<roomId>` 和 `simmaster/v1/lobby/query`，房间条目携带 `protocolVersion`。跨版本可见并提示升级。信令使用 `simmaster/v1/sig/<roomHash>/presence` 与同级 `peer/<peerId>`，哈希取 UTF-8 编码的 `simmaster-v1:<六位房间号>:<密码或空串>` 完整 SHA-256 小写十六进制。
 - **信令与纯 WebRTC 架构**：采用自研直连 MQTT WebSocket 实时 Trickle-ICE（`DirectMqttSignalingTransport`，W3C Perfect Negotiation）+ 国内可达 STUN 池 + 双模式 TURN；**无 mDNS / 无内嵌局域网 Web 服**，同局域网节点经 WebRTC ICE `host` 候选自然直连。
 - 4 条 WebRTC DataChannel：
   - `ch0-pose`：不可靠无序（`ordered: false, maxRetransmits: 0`），30 Hz 位姿 + 10 Hz 关节

@@ -520,7 +520,8 @@ export class PeerAuthProtocol {
     const req = envelope.helloReq;
     const versionCheck = validateHelloReq(req);
     if (!versionCheck.ok) {
-      this.rejectHello(ctx, peerId, versionCheck.rejectCode, `Rejected peer ${peerId}: ${versionCheck.reason ?? 'APP_VERSION_MISMATCH'}`);
+      // The joining client receives its version guidance in HelloResp. The host stays connected.
+      this.rejectHello(ctx, peerId, versionCheck.rejectCode);
       return;
     }
     if (ctx.roomCode && req?.roomCode !== ctx.roomCode) {

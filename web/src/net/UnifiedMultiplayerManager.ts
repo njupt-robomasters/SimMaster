@@ -1499,6 +1499,11 @@ export class UnifiedMultiplayerManager {
   }
 
   private handleHandshakeError(reason: string, code?: number): void {
+    if (code === HelloRejectCode.APP_VERSION_MISMATCH || reason.startsWith('VERSION_LOCAL_OUTDATED') ||
+        reason.startsWith('VERSION_REMOTE_OUTDATED') || reason.startsWith('APP_VERSION_MISMATCH')) {
+      void this.leaveRoomInternal(++this.roomOpEpoch, reason);
+      return;
+    }
     if (this.resumeRoomId) {
       // A refresh can arrive before the host observes the old peer's departure. Use the
       // existing 1s retry loop until one stale-peer sweep has had time to finish.

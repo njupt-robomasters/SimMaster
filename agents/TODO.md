@@ -15,6 +15,7 @@
 ## 二、高优先级待修复 / 交接未完成项（⏳ 待完成）
 
 ### 1. 本轮实测新发现缺陷（最高优先）
+- [🔄 进行中] **【工单 MP-8】MQTT 的 v1 话题跨版本发现**。大厅 `simmaster/v1/lobby/rooms/<roomId>`、`simmaster/v1/lobby/query`，信令 `simmaster/v1/sig/<roomHash>/presence` 与 `peer/<peerId>`。房间哈希为 `SHA-256("simmaster-v1:<roomCode>:<password>")`。大厅条目保留 `protocolVersion`，版本差异可见并提示升级，握手严格校验。
 - [🔄 进行中] **【工单 MP-1】刷新页面 / 关闭浏览器重开恢复最后页面、联机房间与最后登录机器人席位**：
   - **现象**：① 联机中刷新浏览器（含移交房主后变为管理员的成员）会直接退回单机模式；② 房主或成员关闭浏览器再重开会回到起始主菜单，无法自动回到之前的房间；③ 最后一次登录的机器人席位未跨重开记忆。
   - **精确根因**：
@@ -70,8 +71,8 @@
   - **精确根因**：MCU 仿真模式下浏览器 WASM Worker 停在基地出生点（`ZoneKind.Base` 持续 50% 防御增益），每帧 `PhysicsBridge.step()` 用 `latestWorkerState.position` 覆盖刚写入的 HIL 位姿，导致 `WebLocalSession.stepFrame()` 每帧按基地坐标刷新 `Base 50% (2.0s/2.0s, isSustainedActive=true)`；
   - **明确改法**：`PhysicsBridge.ts` 新增 `setExternalLocalPose(pose | null)` 接管 `fallback` 位姿 → `WebLocalSession.ts` 透传并在切席/停赛清空 → `ArenaViewportController.ts` 在 `stepFrame()` 前设置并在 `applyAuthoritativeHilPoseToFrame` 移除重复的 `referee.updateField` → `matchEconomyAndBuffs.ts` 补齐 `RefereeBuff.ForDisplay` 同值排序与 `sustained: true` 透传。
 - [⏳ 待完成] **【工单 MCU-OPENOCD】调试桥主目录化与实测**：
-  - 根目录、桌面发布包同级 `OpenOCD Proxy/`，完整包含入口及 `scripts/interface/simmaster.cfg`、`scripts/target/stm32{f4,h7}x.cfg`。构建同步、忽略生成物、复用引擎运行时、适配空格路径、更新引擎查找与指南。
-  - 实启 F407 / H723 Renode HIL 的 SWD 开关，实测 GDB 3333、Tcl 6666、`program {...elf} verify reset exit`、断连回收与硬件探针转发。
+  - 项目根目录和桌面发布根均生成 `openocd_proxy/bin/openocd.exe`（Unix 为 `openocd`），必须为原生入口。`../scripts/interface/simmaster.cfg` 与 `../scripts/target/stm32{f4,h7}x.cfg` 随附，复用源码构建或包内引擎运行时。更新构建、打包、忽略项、引擎查找及指南。
+  - 对照本地 EmberProbe 源码实启 F407 / H723 Renode HIL，检查 SWD 开关、GDB 3333 内存读写、Tcl 6666 的 `emberprobe_read_scatter`、`program {...elf} verify reset exit`、离线 DP IDR 和初始化错误语义、断连回收与非仿真探针转发真 OpenOCD 防递归。
 - [🔄 进行中] **光追渲染器（`render.exe`）场地道具控制失效**：
   - 托管模式统一以 `props.setState` 为权威，消除 `props.advance(dt)` 与签名去重后的前哨站空转。同步双方前哨站启停/转速、科技核心位姿颜色、基地、闸门与能量机关。逐类实切拼图目检。
   - 复现：切换至光追渲染器后，UI 中场地道具控制（能量机关、基地护盾、科技核心、补给站等动画/状态切换）未同步到 `render.exe` 画面；

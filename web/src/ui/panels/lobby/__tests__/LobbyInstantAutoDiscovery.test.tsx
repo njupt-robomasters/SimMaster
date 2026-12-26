@@ -332,6 +332,17 @@ describe('Join Match Instant Auto-Discovery', () => {
     expect(container.querySelector(`[data-lobby-join-room="${SAMPLE_ROOM.roomId}"]`)).not.toBeNull();
     expect(container.querySelector('[data-lobby-empty-state]')).toBeNull();
 
+    // Old beacons still work and incompatible versions remain visible with actionable guidance.
+    await act(async () => useAppStore.getState().setRooms([
+      SAMPLE_ROOM,
+      { ...SAMPLE_ROOM, roomId: 'newer', protocolVersion: '0.14.0' },
+      { ...SAMPLE_ROOM, roomId: 'older', protocolVersion: '0.12.0' },
+    ]));
+    expect(container.querySelector('[data-lobby-room-row="newer"]')?.textContent).toContain('请更新客户端后加入');
+    expect(container.querySelector('[data-lobby-room-row="older"]')?.textContent).toContain('请房主更新客户端');
+    expect(container.querySelector<HTMLButtonElement>('[data-lobby-join-room="newer"]')?.disabled).toBe(true);
+    expect(container.querySelector<HTMLButtonElement>('[data-lobby-join-room="' + SAMPLE_ROOM.roomId + '"]')?.disabled).toBe(false);
+
     // 6. Unmounting cleanly clears the auto-refresh interval (zero further calls!)
     unmountMounted();
     await act(async () => {
@@ -435,6 +446,10 @@ describe('Join Match Instant Auto-Discovery', () => {
       useAppStore.getState().rooms.some((r) => r.roomId === 'room_mqtt_suback_01'),
     ).toBe(true);
 
+    expect(broker.publishedAfterSuback.map((m) => m.topic)).toEqual(expect.arrayContaining([
+      'simmaster/v1/lobby/query', 'simmaster/v1/lobby/rooms/room_mqtt_suback_01',
+    ]));
+    expect(guestMgr.getSnapshot().directory[0].protocolVersion).toBe(APP_VERSION);
     // 3. Verify dead MQTT socket auto-recovers on next discovery poll
     const guestSocket = Array.from(broker.clients)[broker.clients.size - 1];
     guestSocket?.simulateServerDrop();

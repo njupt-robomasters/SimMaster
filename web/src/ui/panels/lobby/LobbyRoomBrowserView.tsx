@@ -12,6 +12,7 @@ import type { RoomDirectoryEntry } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { identityService } from '@/identity';
+import { APP_VERSION, classifyVersionMismatch } from '@/net/ProtoCodec';
 import { parseRoomShareCode } from '@/net/multiplayer/roomShareAndDirectory';
 import { useAppStore, type PendingIdentityAction } from '@/store';
 import { GlobalTopChromeView } from '@/ui/arena';
@@ -29,6 +30,16 @@ import {
 
 export const LOBBY_INITIAL_SCAN_MIN_MS = 1600;
 export const LOBBY_AUTO_REFRESH_INTERVAL_MS = 4000;
+
+function versionHint(room: RoomDirectoryEntry, isEn: boolean): string | null {
+  const version = room.protocolVersion;
+  if (!version || version === APP_VERSION) return null;
+  switch (classifyVersionMismatch(APP_VERSION, version)) {
+    case 'VERSION_LOCAL_OUTDATED': return isEn ? 'Update your client to join' : '请更新客户端后加入';
+    case 'VERSION_REMOTE_OUTDATED': return isEn ? 'Host update required' : '请房主更新客户端';
+    default: return isEn ? 'Client versions differ' : '请使用与房主一致的客户端版本';
+  }
+}
 
 export interface LobbyRoomBrowserViewProps {
   copiedKey: string | null;
@@ -313,6 +324,7 @@ export function LobbyRoomBrowserView({
   const renderRoomRow = (room: RoomDirectoryEntry) => {
     const rowKey = `${room.source}:${room.roomId}`;
     const isJoiningThisRow = joiningKey === rowKey;
+    const hint = versionHint(room, isEn);
 
     return (
       <ChamferPanel
@@ -359,6 +371,7 @@ export function LobbyRoomBrowserView({
             </span>
           </div>
           <RoomNatSummary summary={room.natSummary} />
+          {hint && <div className="text-[11px] text-[#E09F5A]">{hint}</div>}
         </div>
 
         <div className="flex items-center shrink-0">
@@ -367,7 +380,7 @@ export function LobbyRoomBrowserView({
             size="sm"
             className="min-w-[76px]"
             loading={isJoiningThisRow}
-            disabled={joiningKey !== null}
+            disabled={joiningKey !== null || Boolean(hint)}
             data-lobby-join-room={room.roomId}
             onClick={() => handleJoinEntry(room)}
           >

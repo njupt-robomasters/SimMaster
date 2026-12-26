@@ -1,5 +1,6 @@
 import type { DataChannelIndex, RoomDirectoryEntry } from '@/contracts';
 import { bytesToHex, getRandomBytes, sha256Sync, utf8ToBytes } from '@/identity/cryptoPrimitives';
+import { APP_VERSION } from './ProtoCodec';
 import { formatRoomTopic, type PeerPathDiagnosis } from './WebRtcRoomTransport';
 
 export const BROADCAST_CHANNEL_NAME = 'simmaster-local-room-v1';
@@ -457,7 +458,7 @@ export class BroadcastChannelLobbyDirectory {
 
   setHostedRoom(entry: RoomDirectoryEntry | null): void {
     const prevRoomId = this.hostedEntry?.roomId;
-    this.hostedEntry = entry ? { ...entry } : null;
+    this.hostedEntry = entry ? { ...entry, protocolVersion: entry.protocolVersion ?? APP_VERSION } : null;
 
     if (prevRoomId && (!entry || entry.roomId !== prevRoomId)) {
       this.post({ kind: 'lobby-withdraw', fromId: this.instanceId, roomId: prevRoomId });

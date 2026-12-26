@@ -2,7 +2,6 @@ import type { DataChannelIndex } from '@/contracts';
 import { isNatType, type NatType } from '@/contracts/NatTypes';
 import { PeerIceExchange, type IceSignal } from './PeerIceExchange';
 import { bytesToHex, getRandomBytes, sha256Sync, utf8ToBytes } from '@/identity/cryptoPrimitives';
-import { APP_VERSION } from '../ProtoCodec';
 import {
   DirectMqttLobbyClient,
   type MqttLobbyWebSocketConstructorLike,
@@ -19,7 +18,7 @@ import {
   type PeerPathDiagnosis,
 } from './webRtcChannelHelpers';
 
-const SIGNALING_TOPIC_ROOT = `simmaster/v1/sig/${APP_VERSION}`;
+const SIGNALING_TOPIC_ROOT = 'simmaster/v1/sig';
 const DEFAULT_PRESENCE_INTERVAL_MS = 3_000;
 export const ICE_ATTEMPT_MS = 8_000;
 const DEFAULT_STATS_POLL_INTERVAL_MS = 2_000;
@@ -41,8 +40,7 @@ export interface DirectMqttSignalingDiagnostics {
 }
 
 export interface DirectMqttSignalingOptions {
-  appId: string;
-  roomTopic: string;
+  roomCode: string;
   password?: string;
   iceServers: RTCIceServer[];
   mqttRelayUrls: string[];
@@ -104,13 +102,8 @@ interface PeerSession {
 /**
  * Pure-JS SHA-256 room topic hash (works identically in HTTPS and plain HTTP without `crypto.subtle`).
  */
-export function deriveDirectMqttRoomHash(
-  appId: string,
-  roomTopic: string,
-  password?: string,
-): string {
-  const material = `${appId}:${roomTopic}:${password ?? ''}`;
-  return bytesToHex(sha256Sync(utf8ToBytes(material))).slice(0, 32);
+export function deriveDirectMqttRoomHash(roomCode: string, password = ''): string {
+  return bytesToHex(sha256Sync(utf8ToBytes('simmaster-v1:' + roomCode.trim() + ':' + password)));
 }
 
 /**
@@ -170,7 +163,7 @@ export class DirectMqttSignalingTransport {
 
     const cleanSelf = options.selfId?.trim().replace(/[^a-zA-Z0-9_-]/g, '');
     this.selfId = cleanSelf && cleanSelf.length > 0 ? cleanSelf : `sm_${bytesToHex(getRandomBytes(8))}`;
-    this.roomHash = deriveDirectMqttRoomHash(options.appId, options.roomTopic, options.password);
+    this.roomHash = deriveDirectMqttRoomHash(options.roomCode, options.password);
     this.presenceTopic = `${SIGNALING_TOPIC_ROOT}/${this.roomHash}/presence`;
     this.selfInboxTopic = `${SIGNALING_TOPIC_ROOT}/${this.roomHash}/peer/${this.selfId}`;
   }

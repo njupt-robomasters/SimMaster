@@ -16,6 +16,7 @@ import {
 import { isNatType, type NatSummary } from '@/contracts/NatTypes';
 import { RoomMembership } from './RoomMembership';
 import {
+  APP_VERSION,
   FieldOperation,
   type MatchTickMsg,
   type PropPoseStateMsg,
@@ -219,6 +220,7 @@ export function buildHostedLobbyEntry(snapshot: MultiplayerSnapshot, hostName: s
   }
   return {
     roomId: snapshot.roomId,
+    protocolVersion: APP_VERSION,
     roomCode: snapshot.roomCode,
     roomName: snapshot.roomName,
     hostName,

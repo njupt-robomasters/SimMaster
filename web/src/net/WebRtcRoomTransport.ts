@@ -78,7 +78,7 @@ export function isWebCryptoSubtleAvailable(): boolean {
   );
 }
 
-export const TRYSTERO_APP_ID = `simmaster-${APP_VERSION}`;
+export const TRYSTERO_APP_ID = 'simmaster-v1';
 export const ROOM_TOPIC_PREFIX = 'simmaster-v1-';
 export const PUBLIC_LOBBY_ROOM_ID = 'simmaster-v1-lobby';
 
@@ -348,8 +348,7 @@ export class WebRtcRoomTransport {
     if (!hasCustomStrategyLoader && wantsMqtt && mqttUrls.length > 0 && wsCtor && pcCtor) {
       const direct = new DirectMqttSignalingTransport(
         {
-          appId,
-          roomTopic: topic,
+          roomCode: this.options.roomCode,
           password: this.options.password,
           iceServers: this.options.iceServers,
           mqttRelayUrls: mqttUrls,
@@ -875,9 +874,14 @@ export class WebRtcRoomTransport {
 // Public Lobby Directory Discovery (`simmaster-v1-lobby` + Direct MQTT WS)
 // ============================================================================
 
-const MQTT_LOBBY_TOPIC_ROOT = `simmaster/v1/lobby/${APP_VERSION}`;
+const MQTT_LOBBY_TOPIC_ROOT = 'simmaster/v1/lobby';
 const MQTT_LOBBY_ROOMS_WILDCARD = `${MQTT_LOBBY_TOPIC_ROOT}/rooms/+`;
 const MQTT_LOBBY_QUERY_TOPIC = `${MQTT_LOBBY_TOPIC_ROOT}/query`;
+
+function roomBeaconTopic(roomId: string): string {
+  const segment = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'room';
+  return MQTT_LOBBY_TOPIC_ROOT + '/rooms/' + segment;
+}
 
 interface LobbyBeaconMessage {
   kind: 'announce' | 'withdraw' | 'query';
@@ -1036,7 +1040,7 @@ export class WebRtcLobbyDirectory {
 
   setHostedRoom(entry: RoomDirectoryEntry | null): void {
     const previousRoomId = this.hostedEntry?.roomId;
-    this.hostedEntry = entry ? { ...entry, source: 'webrtc-public' } : null;
+    this.hostedEntry = entry ? { ...entry, protocolVersion: entry.protocolVersion ?? APP_VERSION, source: 'webrtc-public' } : null;
 
     if (previousRoomId && (!entry || entry.roomId !== previousRoomId)) {
       this.broadcastMessage({ kind: 'withdraw', fromId: this.instanceId, roomId: previousRoomId });
@@ -1174,8 +1178,7 @@ export class WebRtcLobbyDirectory {
   }
 
   private publishHostedToMqttClient(client: DirectMqttLobbyClient, entry: RoomDirectoryEntry): void {
-    const safeRoomSeg = entry.roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'room';
-    const topic = `${MQTT_LOBBY_TOPIC_ROOT}/rooms/${safeRoomSeg}`;
+    const topic = roomBeaconTopic(entry.roomId);
     const payload = JSON.stringify({
       kind: 'announce',
       fromId: this.instanceId,
@@ -1205,15 +1208,13 @@ export class WebRtcLobbyDirectory {
     this.broadcastTrysteroMessage(msg);
     const serialized = JSON.stringify(msg);
     if (msg.kind === 'announce' && msg.entry) {
-      const safeRoomSeg = msg.entry.roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'room';
-      const topic = `${MQTT_LOBBY_TOPIC_ROOT}/rooms/${safeRoomSeg}`;
+      const topic = roomBeaconTopic(msg.entry.roomId);
       for (const c of this.mqttClients) {
         c.reconnectIfNeeded();
         c.publish(topic, serialized, { allowBeforeSuback: true });
       }
     } else if (msg.kind === 'withdraw' && msg.roomId) {
-      const safeRoomSeg = msg.roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'room';
-      const topic = `${MQTT_LOBBY_TOPIC_ROOT}/rooms/${safeRoomSeg}`;
+      const topic = roomBeaconTopic(msg.roomId);
       for (const c of this.mqttClients) {
         c.publish(topic, serialized, { allowBeforeSuback: true });
       }

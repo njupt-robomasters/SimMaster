@@ -1340,8 +1340,7 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
 
         const polite = new DirectMqttSignalingTransport(
           {
-            appId: 'simmaster-glare',
-            roomTopic: 'simmaster-v1-505050',
+            roomCode: '505050',
             iceServers: [],
             mqttRelayUrls: [relayUrl],
             selfId: 'peer_aaa',
@@ -1355,8 +1354,7 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
         );
         const impolite = new DirectMqttSignalingTransport(
           {
-            appId: 'simmaster-glare',
-            roomTopic: 'simmaster-v1-505050',
+            roomCode: '505050',
             iceServers: [],
             mqttRelayUrls: [relayUrl],
             selfId: 'peer_zzz',
@@ -1431,8 +1429,7 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
         const bJoinedReconnect: string[] = [];
         const politeReconnected = new DirectMqttSignalingTransport(
           {
-            appId: 'simmaster-glare',
-            roomTopic: 'simmaster-v1-505050',
+            roomCode: '505050',
             iceServers: [],
             mqttRelayUrls: [relayUrl],
             selfId: 'peer_aaa', // identical selfId!
@@ -1468,8 +1465,7 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
 
         const trA = new DirectMqttSignalingTransport(
           {
-            appId: 'simmaster-auto-ice',
-            roomTopic: 'simmaster-v1-515152',
+            roomCode: '515152',
             iceServers: [{ urls: 'turn:turn.example.local:3478' }],
             mqttRelayUrls: [relayUrl],
             selfId: 'peer_auto_a',
@@ -1485,8 +1481,7 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
         );
         const trB = new DirectMqttSignalingTransport(
           {
-            appId: 'simmaster-auto-ice',
-            roomTopic: 'simmaster-v1-515152',
+            roomCode: '515152',
             iceServers: [{ urls: 'turn:turn.example.local:3478' }],
             mqttRelayUrls: [relayUrl],
             selfId: 'peer_auto_z',
@@ -1715,8 +1710,7 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
       const bJoined: string[] = [];
       const transportA = new DirectMqttSignalingTransport(
         {
-          appId: 'simmaster-failover',
-          roomTopic: 'simmaster-v1-616263',
+          roomCode: '616263',
           iceServers: [],
           mqttRelayUrls: [brokerA, brokerB],
           selfId: 'peer_failover_a',
@@ -1736,8 +1730,7 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
 
       const transportB = new DirectMqttSignalingTransport(
         {
-          appId: 'simmaster-failover',
-          roomTopic: 'simmaster-v1-616263',
+          roomCode: '616263',
           iceServers: [],
           mqttRelayUrls: [brokerA, brokerB],
           selfId: 'peer_failover_b',

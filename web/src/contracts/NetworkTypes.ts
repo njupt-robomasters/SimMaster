@@ -15,6 +15,8 @@ export type RoomSourceKind = 'webrtc-public';
 
 export interface RoomDirectoryEntry {
   roomId: string;
+  /** The handshake protocol version. Older lobby beacons may omit it. */
+  protocolVersion?: string;
   roomCode: string; // 6-digit code
   roomName: string;
   hostName: string;

@@ -502,13 +502,17 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
     vi.restoreAllMocks();
   });
 
-  it('derives deterministic pure-JS SHA-256 room hashes sensitive to roomTopic and password (no crypto.subtle required)', () => {
-    const h1 = deriveDirectMqttRoomHash('simmaster-0.13.0', 'simmaster-v1-123456', '');
-    const h2 = deriveDirectMqttRoomHash('simmaster-0.13.0', 'simmaster-v1-123456', '');
-    const h3 = deriveDirectMqttRoomHash('simmaster-0.13.0', 'simmaster-v1-123456', 'secret');
-    expect(h1).toBe(h2);
-    expect(h1).toMatch(/^[0-9a-f]{32}$/);
-    expect(h3).not.toBe(h1);
+  it('uses the complete version-independent SHA-256 digest and v1 signaling paths', () => {
+    const plain = '4ade0a5bbb206393e7cd3592a4eee22a6957a98d810687c8f90d9e6530436495';
+    expect(deriveDirectMqttRoomHash('123456')).toBe(plain);
+    expect(deriveDirectMqttRoomHash('123456', 'secret')).toBe('9a81dbe8b82bafbbb266591f41ef76a2730c348d0f56cd5a5a4f888ec5a145e6');
+    const transport = new DirectMqttSignalingTransport({
+      roomCode: '123456', selfId: 'sender', mqttRelayUrls: [], iceServers: [],
+    });
+    const root = 'simmaster/v1/sig/' + plain;
+    expect(transport.presenceTopic).toBe(root + '/presence');
+    expect(transport.selfInboxTopic).toBe(root + '/peer/sender');
+    expect(transport.peerInboxTopic('receiver')).toBe(root + '/peer/receiver');
   });
 
   it('connects two peers via immediate Trickle ICE + 4 negotiated DataChannels (IDs 10..13), tolerating 1 dead broker and deduplicating 2 live brokers', async () => {
@@ -529,8 +533,7 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
 
     const transportA = new DirectMqttSignalingTransport(
       {
-        appId: 'simmaster-test',
-        roomTopic: 'simmaster-v1-654321',
+        roomCode: '654321',
         iceServers: [{ urls: 'stun:stun.miwifi.com:3478' }],
         mqttRelayUrls: relays,
         selfId: 'peer_aaa', // polite
@@ -545,8 +548,7 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
 
     const transportB = new DirectMqttSignalingTransport(
       {
-        appId: 'simmaster-test',
-        roomTopic: 'simmaster-v1-654321',
+        roomCode: '654321',
         iceServers: [{ urls: 'stun:stun.miwifi.com:3478' }],
         mqttRelayUrls: relays,
         selfId: 'peer_zzz', // impolite (initiator)
@@ -614,7 +616,7 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
       return true;
     };
     const options = {
-      appId: 'NAT3', roomTopic: 'dual', mqttRelayUrls: ['wss://broker.test/mqtt'], iceServers: [],
+      roomCode: 'dual', mqttRelayUrls: ['wss://broker.test/mqtt'], iceServers: [],
       wsCtor: net.createWebSocketCtor(), rtcPeerConnectionCtor: fabric.createCtor(),
     };
     const peers = ['a', 'b'].map((selfId) => new DirectMqttSignalingTransport({ ...options, selfId }));
@@ -663,7 +665,7 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
     const fabric = new MockTrickleRtcFabric();
     fabric.requireRelay = true;
     const options = {
-      appId: 'NAT4', roomTopic: 'dual', mqttRelayUrls: ['wss://broker.test/mqtt'],
+      roomCode: 'dual', mqttRelayUrls: ['wss://broker.test/mqtt'],
       iceServers: [{ urls: 'turn:relay.test', username: 'temporary', credential: 'mock' }],
       wsCtor: net.createWebSocketCtor(), rtcPeerConnectionCtor: fabric.createCtor(),
     };
@@ -703,7 +705,7 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
       return true;
     };
     const peers = ['a', 'b'].map((selfId) => new DirectMqttSignalingTransport({
-      appId: 'LAN', roomTopic: 'fast', mqttRelayUrls: ['wss://broker.test/mqtt'], iceServers: [],
+      roomCode: 'fast', mqttRelayUrls: ['wss://broker.test/mqtt'], iceServers: [],
       wsCtor: net.createWebSocketCtor(), rtcPeerConnectionCtor: fabric.createCtor(), selfId,
     }));
     try {
@@ -776,8 +778,7 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
     const politeJoined: string[] = [];
     const polite = new DirectMqttSignalingTransport(
       {
-        appId: 'simmaster-test',
-        roomTopic: 'simmaster-v1-777888',
+        roomCode: '777888',
         iceServers: [],
         mqttRelayUrls: ['wss://broker.local/mqtt'],
         selfId: 'peer_111', // polite

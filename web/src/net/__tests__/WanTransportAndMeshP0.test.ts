@@ -589,8 +589,7 @@ describe('[P0-7] DirectMqttSignalingTransport & WebRtcRoomTransport — WAN Sign
     const pcCtor = rtc.createCtor();
 
     const polite = new DirectMqttSignalingTransport({
-      appId: 'simmaster-p0',
-      roomTopic: 'simmaster-v1-111222',
+      roomCode: '111222',
       iceServers: [],
       mqttRelayUrls: ['wss://broker.local/mqtt'],
       selfId: 'peer_aaa', // polite
@@ -601,8 +600,7 @@ describe('[P0-7] DirectMqttSignalingTransport & WebRtcRoomTransport — WAN Sign
       nowFn: () => nowMs,
     });
     const impolite = new DirectMqttSignalingTransport({
-      appId: 'simmaster-p0',
-      roomTopic: 'simmaster-v1-111222',
+      roomCode: '111222',
       iceServers: [],
       mqttRelayUrls: ['wss://broker.local/mqtt'],
       selfId: 'peer_zzz', // impolite
@@ -667,8 +665,7 @@ describe('[P0-7] DirectMqttSignalingTransport & WebRtcRoomTransport — WAN Sign
 
     const impoliteLeaves: string[] = [];
     const polite = new DirectMqttSignalingTransport({
-      appId: 'simmaster-p0',
-      roomTopic: 'simmaster-v1-333444',
+      roomCode: '333444',
       iceServers: [],
       mqttRelayUrls: ['wss://broker.local/mqtt'],
       selfId: 'peer_aaa',
@@ -678,8 +675,7 @@ describe('[P0-7] DirectMqttSignalingTransport & WebRtcRoomTransport — WAN Sign
     });
     const impolite = new DirectMqttSignalingTransport(
       {
-        appId: 'simmaster-p0',
-        roomTopic: 'simmaster-v1-333444',
+        roomCode: '333444',
         iceServers: [],
         mqttRelayUrls: ['wss://broker.local/mqtt'],
         selfId: 'peer_zzz',
@@ -789,8 +785,7 @@ describe('[P0-7] DirectMqttSignalingTransport & WebRtcRoomTransport — WAN Sign
 
       const transportB = new DirectMqttSignalingTransport(
         {
-          appId: 'simmaster-0.13.0',
-          roomTopic: 'simmaster-v1-555666',
+          roomCode: '555666',
           iceServers: [],
           mqttRelayUrls: ['wss://broker.local/mqtt'],
           selfId: 'peer_zzz',
