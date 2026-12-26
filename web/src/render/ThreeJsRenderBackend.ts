@@ -182,11 +182,30 @@ function objectContainsLight(root: THREE.Object3D): boolean {
   return false;
 }
 
+function describePrewarmRoot(rootName: string): { label: string; detail: string } {
+  switch (rootName) {
+    case 'ArenaRoot':
+      return { label: '编译场地着色器', detail: '编译赛场几何与贴图' };
+    case 'VenueRoot':
+      return { label: '编译体育馆着色器', detail: '编译体育馆光照管线' };
+    case 'PropsRoot':
+      return { label: '编译赛场道具着色器', detail: '编译赛场道具材质' };
+    case 'RobotsRoot':
+      return { label: '编译战车着色器管线', detail: '编译战车材质管线' };
+    case 'SimulatedFloorReflector':
+      return { label: '编译地面反射管线', detail: '编译地面反射着色器' };
+    case 'ProjectilesRoot':
+      return { label: '编译弹丸特效管线', detail: '编译弹丸轨迹着色器' };
+    default:
+      return { label: '预热 3D 场景着色器', detail: '编译场景材质管线' };
+  }
+}
+
 export const DEFAULT_BLOOM_THRESHOLD = 1.85;
 export const DEFAULT_BLOOM_STRENGTH = 0.17;
 export const DEFAULT_BLOOM_RADIUS = 0.36;
-/** Maximum non-light child wrappers compiled per `PropsRoot` `compileAsync` sub-batch (keeps every batch <= 80 ms). */
-export const MAX_PROP_COMPILE_BATCH_NODES = 6;
+/** Maximum non-light child wrappers compiled per `PropsRoot` `compileAsync` sub-batch (coalesces 7V7 props into ~3–4 responsive batches). */
+export const MAX_PROP_COMPILE_BATCH_NODES = 16;
 // Live photographic studio bloom: significantly tighter radius & restrained strength matching real RMUC broadcast photography
 // (crisp saturated LED strips with only a subtle 2-5px tight edge glare — zero wide neon haze bleeding onto dark armor).
 const LIVE_BLOOM_THRESHOLD = 2.55;
@@ -1002,20 +1021,15 @@ export class ThreeJsRenderBackend implements IRenderBackend {
           continue;
         }
         if (meshNodes.length > 0) {
+          const desc = describePrewarmRoot(child.name);
           const chunkCount = Math.ceil(meshNodes.length / MAX_PROP_COMPILE_BATCH_NODES);
           for (let offset = 0; offset < meshNodes.length; offset += MAX_PROP_COMPILE_BATCH_NODES) {
             const slice = meshNodes.slice(offset, offset + MAX_PROP_COMPILE_BATCH_NODES);
             const chunkIdx = Math.floor(offset / MAX_PROP_COMPILE_BATCH_NODES) + 1;
             batches.push({
               nodes: slice,
-              label:
-                child.name === 'PropsRoot'
-                  ? '编译赛场道具着色器'
-                  : `预热 ${child.name || '场景'} 管线`,
-              file:
-                chunkCount > 1 && child.name
-                  ? `${child.name}[${chunkIdx}/${chunkCount}]`
-                  : child.name || undefined,
+              label: desc.label,
+              file: chunkCount > 1 ? `${desc.detail} · ${chunkIdx} / ${chunkCount}` : desc.detail,
             });
           }
         }
@@ -1034,44 +1048,57 @@ export class ThreeJsRenderBackend implements IRenderBackend {
           continue;
         }
         compiledRobotsSigInThisPass = robotsSig;
+        const desc = describePrewarmRoot('RobotsRoot');
         batches.push({
           nodes: [child],
-          label: '编译战车着色器管线',
-          file: 'RobotsRoot',
+          label: desc.label,
+          file: desc.detail,
         });
         continue;
       }
 
       const meshSubChildren = child.children.filter((sub) => sub.visible && objectContainsMesh(sub));
       if (child.name === 'PropsRoot' && meshSubChildren.length > MAX_PROP_COMPILE_BATCH_NODES) {
+        const desc = describePrewarmRoot('PropsRoot');
         const chunkCount = Math.ceil(meshSubChildren.length / MAX_PROP_COMPILE_BATCH_NODES);
         for (let offset = 0; offset < meshSubChildren.length; offset += MAX_PROP_COMPILE_BATCH_NODES) {
           const slice = meshSubChildren.slice(offset, offset + MAX_PROP_COMPILE_BATCH_NODES);
           const chunkIdx = Math.floor(offset / MAX_PROP_COMPILE_BATCH_NODES) + 1;
           batches.push({
             nodes: slice,
-            label: '编译赛场道具着色器',
-            file: `PropsRoot[${chunkIdx}/${chunkCount}]`,
+            label: desc.label,
+            file: chunkCount > 1 ? `${desc.detail} · ${chunkIdx} / ${chunkCount}` : desc.detail,
           });
         }
-      } else if (meshSubChildren.length >= 2 && meshSubChildren.length <= 6) {
+      } else if (child.name === 'ArenaRoot' && meshSubChildren.length >= 2 && meshSubChildren.length <= 6) {
         for (let i = 0; i < meshSubChildren.length; i += 1) {
           const sub = meshSubChildren[i];
-          const label =
-            i === 0 ? '编译场地着色器' : i === meshSubChildren.length - 1 ? '上传地贴与贴花纹理' : '编译围栏与结构管线';
-          batches.push({ nodes: [sub], label, file: sub.name || undefined });
+          const isFirst = i === 0;
+          const isLast = i === meshSubChildren.length - 1;
+          const label = isFirst
+            ? '编译场地着色器'
+            : isLast
+              ? '上传地贴与贴花纹理'
+              : '编译围栏与结构管线';
+          const detail = isFirst
+            ? '编译赛场几何与贴图'
+            : isLast
+              ? '上传赛场地贴与贴花'
+              : '编译围栏与结构材质';
+          batches.push({ nodes: [sub], label, file: detail });
         }
       } else {
+        const desc = describePrewarmRoot(child.name);
         batches.push({
           nodes: [child],
-          label: child.name ? `预热 ${child.name} 管线` : '预热 3D 场景着色器',
-          file: child.name || undefined,
+          label: desc.label,
+          file: desc.detail,
         });
       }
     }
 
     if (batches.length === 0) {
-      options.onStage?.(1, '渲染管线已就绪');
+      options.onStage?.(1, '渲染管线已就绪', '渲染管线已就绪');
       return;
     }
 
@@ -1191,7 +1218,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
         if (compiledRobotsSigInThisPass) {
           this.lastPrewarmedRobotsSignature = compiledRobotsSigInThisPass;
         }
-        options.onStage?.(1, '渲染管线预热完成');
+        options.onStage?.(1, '渲染管线预热完成', '渲染管线已就绪');
       }
     } catch {
       // ignore prewarm cancellation

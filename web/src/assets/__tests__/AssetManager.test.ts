@@ -905,4 +905,114 @@ describe('AssetManager', () => {
       URL.createObjectURL = origCreateObjectURL;
     }
   });
+
+  it('downloadAllBundles incrementally fetches only uncached bundles, isolates progress from global listeners, and supports clean mid-stream cancellation without corrupting cache', async () => {
+    const manifest = makeManifest();
+    const fetchedUrls: string[] = [];
+    let releaseSlowChunk!: () => void;
+    let slowChunkStarted!: () => void;
+    const slowChunkStartedPromise = new Promise<void>((r) => {
+      slowChunkStarted = r;
+    });
+    let slowFileShouldBlock = true;
+
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === './assets/manifest.json') {
+        return new Response(JSON.stringify(manifest), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      fetchedUrls.push(url);
+      if (url.includes('match_loop.mp3') && slowFileShouldBlock) {
+        const stream = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            controller.enqueue(new TextEncoder().encode('partial-'));
+            slowChunkStarted();
+            await new Promise<void>((resolve, reject) => {
+              releaseSlowChunk = resolve;
+              init?.signal?.addEventListener('abort', () => {
+                const err = new Error('Aborted');
+                err.name = 'AbortError';
+                reject(err);
+              });
+            }).catch((err) => {
+              controller.error(err);
+            });
+          },
+        });
+        return new Response(stream, { status: 200 });
+      }
+      return makeStreamingResponse(`full-payload:${url}`);
+    });
+
+    const manager = new AssetManager({
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      forceMemory: true,
+      concurrency: 1,
+    });
+
+    // 1) Pre-cache Stage 0 core (2 files) first
+    await manager.loadStage0Core();
+    fetchedUrls.length = 0;
+
+    // 2) Subscribe global progress listener — downloadAllBundles MUST NOT disturb it!
+    const globalEvents: Array<AssetLoadProgress | null> = [];
+    manager.onProgress((p) => {
+      if (p) globalEvents.push(p);
+    });
+
+    const inlineEvents: AssetLoadProgress[] = [];
+    const abortCtrl = new AbortController();
+    const firstRunPromise = manager.downloadAllBundles({
+      signal: abortCtrl.signal,
+      concurrency: 1,
+      onProgress: (p) => inlineEvents.push(p),
+    });
+
+    // Wait until the slow last file (audio/match_loop.mp3) begins streaming, then cancel!
+    await slowChunkStartedPromise;
+    abortCtrl.abort();
+    const cancelledResult = await firstRunPromise;
+
+    expect(cancelledResult.cancelled).toBe(true);
+    expect(cancelledResult.cachedFileCount).toBe(2); // core files skipped!
+    expect(cancelledResult.downloadedFileCount).toBe(3); // floor.webp, studio.glb, field.glb completed before cancel
+    expect(globalEvents).toHaveLength(0);
+    expect(inlineEvents.length).toBeGreaterThan(0);
+    // Stage 0 core files were NOT re-fetched
+    expect(fetchedUrls.some((u) => u.includes('i18n/zh-CN.json'))).toBe(false);
+    expect(fetchedUrls.some((u) => u.includes('arenas/manifest.json'))).toBe(false);
+
+    // Partial aborted match_loop.mp3 MUST NOT be stored in cache; completed 5 files ARE cached cleanly!
+    const summaryAfterCancel = await manager.getCacheSummary();
+    expect(summaryAfterCancel.totalCachedFiles).toBe(5);
+    expect(summaryAfterCancel.bundles.find((b) => b.bundleId === 'audio_bgm')?.isComplete).toBe(
+      false,
+    );
+
+    // 3) Re-run downloadAllBundles -> skips all 5 cached files and downloads ONLY audio/match_loop.mp3!
+    slowFileShouldBlock = false;
+    fetchedUrls.length = 0;
+    inlineEvents.length = 0;
+    const finalResult = await manager.downloadAllBundles({
+      concurrency: 1,
+      onProgress: (p) => inlineEvents.push(p),
+    });
+
+    expect(finalResult.cancelled).toBe(false);
+    expect(finalResult.cachedFileCount).toBe(5);
+    expect(finalResult.downloadedFileCount).toBe(1);
+    expect(fetchedUrls).toEqual(['./assets/audio/match_loop.mp3?v=hash-bgm']);
+    expect(inlineEvents[inlineEvents.length - 1]?.percent).toBe(100);
+    expect(globalEvents).toHaveLength(0);
+
+    const finalSummary = await manager.getCacheSummary();
+    expect(finalSummary.totalCachedFiles).toBe(manifest.files.length);
+    expect(finalSummary.bundles.every((b) => b.isComplete)).toBe(true);
+    expect(releaseSlowChunk).toBeDefined();
+
+    manager.dispose();
+  });
 });

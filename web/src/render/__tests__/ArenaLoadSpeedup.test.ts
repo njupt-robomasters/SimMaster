@@ -871,7 +871,7 @@ describe('Task 2 Forensic Bottlenecks: Meshopt Workers, Zero-Scan Bounds + LRU-2
     expect(disposedMats).toContain('Field1V1');
   });
 
-  it('chunks PropsRoot compileAsync into <=12-wrapper sub-batches keeping lights visible, and skips ArenaRoot/PropsRoot compile on LRU cache hit', async () => {
+  it('chunks PropsRoot compileAsync into <=16-wrapper sub-batches keeping lights visible, and skips ArenaRoot/PropsRoot compile on LRU cache hit', async () => {
     globalThis.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
       cb(0);
       return 1;
@@ -943,7 +943,8 @@ describe('Task 2 Forensic Bottlenecks: Meshopt Workers, Zero-Scan Bounds + LRU-2
     // Pass 1 (cold arena load): 1 ArenaRoot batch + ceil(20 / MAX_PROP_COMPILE_BATCH_NODES) PropsRoot sub-batches
     await backend.prewarmSceneAsync();
     const expectedPropBatches = Math.ceil(20 / MAX_PROP_COMPILE_BATCH_NODES);
-    expect(MAX_PROP_COMPILE_BATCH_NODES).toBeLessThanOrEqual(12);
+    expect(MAX_PROP_COMPILE_BATCH_NODES).toBeLessThanOrEqual(16);
+    expect(expectedPropBatches).toBeGreaterThanOrEqual(2);
     expect(compileAsync).toHaveBeenCalledTimes(1 + expectedPropBatches);
     expect(batchMeshCounts.every((c) => c <= MAX_PROP_COMPILE_BATCH_NODES)).toBe(true);
     expect(batchLampVisible.every((v) => v === true)).toBe(true);

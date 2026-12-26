@@ -1,19 +1,26 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Copy,
+  Download,
   Folder,
   FolderOpen,
+  Loader2,
   RefreshCw,
   ShieldCheck,
   Trash2,
+  X,
 } from 'lucide-react';
-import type { AssetCacheSummary } from '@/contracts';
-import { assetManager } from '@/assets';
+import type { AssetCacheSummary, AssetLoadProgress } from '@/contracts';
+import { assetManager, formatSpeed } from '@/assets';
 import { useI18n } from '@/i18n';
+import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
+import { useAppStore } from '@/store';
 import { ArenaChamferFrame, SM_THEME, TacticalActionBtn } from '@/ui/arena';
+import { isRunningInsideDesktopApp } from '@/ui/common/DesktopClientActions';
 
 export interface AssetTreeFile {
   path: string;
@@ -61,6 +68,23 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatCompactBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  const mb = bytes / (1024 * 1024);
+  return `${mb >= 10 ? mb.toFixed(1) : mb.toFixed(2)} MB`;
+}
+
+function formatInlineAssetPath(currentFile: string | null | undefined): string {
+  const raw = typeof currentFile === 'string' ? currentFile.trim().replaceAll('\\', '/') : '';
+  if (!raw) return '';
+  if (raw.startsWith('assets/')) return raw;
+  if (raw.startsWith('./assets/')) return raw.slice(2);
+  if (raw.startsWith('/assets/')) return raw.slice(1);
+  return `assets/${raw.replace(/^\.?\/*/, '')}`;
 }
 
 /** Builds a recursive nested directory tree from manifest relative file paths. */
@@ -326,11 +350,44 @@ export function AssetCacheInspector({
   onClearAllWebCaches,
   onCopyUrl,
 }: AssetCacheInspectorProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const isElectronCapability = useAppStore((s) => s.capabilities.isElectronShell);
+  const pushToast = useAppStore((s) => s.pushToast);
+  const isDesktopApp = isRunningInsideDesktopApp(isElectronCapability);
+
   const [rawFiles, setRawFiles] = useState<RawFile[]>([]);
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [downloadingAll, setDownloadingAll] = useState(
+    () => Boolean(assetManager.getDownloadAllProgress?.()),
+  );
+  const [downloadProgress, setDownloadProgress] = useState<AssetLoadProgress | null>(
+    () => assetManager.getDownloadAllProgress?.() ?? null,
+  );
+  const aliveRef = useRef(true);
+  const downloadAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isDesktopApp || typeof assetManager.onDownloadAllProgress !== 'function') return;
+    return assetManager.onDownloadAllProgress((progress) => {
+      if (!aliveRef.current) return;
+      if (progress) {
+        setDownloadingAll(true);
+        setDownloadProgress(progress);
+      } else if (!downloadAbortRef.current) {
+        setDownloadingAll(false);
+        setDownloadProgress(null);
+      }
+    });
+  }, [isDesktopApp]);
 
   useEffect(() => {
     let alive = true;
@@ -345,7 +402,124 @@ export function AssetCacheInspector({
     };
   }, [assetCacheSummary]);
 
+  const refreshCacheView = useCallback(async () => {
+    const [summaryRes, snapRes] = await Promise.allSettled([
+      assetManager.getCacheSummary(),
+      assetManager.getAssetDirectorySnapshot(),
+    ]);
+    if (summaryRes.status === 'fulfilled') {
+      useAppStore.getState().setAssetCacheSummary(summaryRes.value);
+    }
+    if (snapRes.status === 'fulfilled' && aliveRef.current) {
+      setRawFiles(snapRes.value.folders.flatMap((f) => f.files));
+    }
+  }, []);
+
   const tree = useMemo(() => buildAssetDirTree(rawFiles), [rawFiles]);
+
+  const summaryTotals = useMemo(() => {
+    const bundles = assetCacheSummary?.bundles ?? [];
+    if (bundles.length === 0) return null;
+    let totalFiles = 0;
+    let cachedFiles = 0;
+    let totalBytes = 0;
+    let cachedBytes = 0;
+    for (const bundle of bundles) {
+      totalFiles += Math.max(0, bundle.totalFiles);
+      cachedFiles += Math.max(0, bundle.cachedFiles);
+      totalBytes += Math.max(0, bundle.totalBytes);
+      cachedBytes += Math.max(0, bundle.cachedBytes);
+    }
+    return { totalFiles, cachedFiles, totalBytes, cachedBytes };
+  }, [assetCacheSummary]);
+
+  const totalFiles = tree.totalFiles > 0 ? tree.totalFiles : (summaryTotals?.totalFiles ?? 0);
+  const cachedFiles =
+    tree.totalFiles > 0
+      ? tree.cachedFiles
+      : (assetCacheSummary?.totalCachedFiles ?? summaryTotals?.cachedFiles ?? 0);
+  const totalBytes = tree.totalFiles > 0 ? tree.totalBytes : (summaryTotals?.totalBytes ?? 0);
+  const cachedBytes =
+    tree.totalFiles > 0
+      ? tree.cachedBytes
+      : (assetCacheSummary?.totalCachedBytes ?? summaryTotals?.cachedBytes ?? 0);
+  const missingBytes = Math.max(0, totalBytes - cachedBytes);
+  const allCached = totalFiles > 0 && cachedFiles >= totalFiles;
+
+  const handleDownloadAll = async () => {
+    if (isDesktopApp || downloadingAll || clearingAllCaches || allCached) return;
+    setConfirmClear(false);
+    const controller = new AbortController();
+    downloadAbortRef.current = controller;
+    setDownloadingAll(true);
+    setDownloadProgress({
+      phaseLabel: t('web.cache.downloadingAll'),
+      bundleId: 'all',
+      currentFile: '',
+      downloadedBytes: 0,
+      totalBytes: missingBytes,
+      percent: 0,
+      speedBytesPerSec: 0,
+      cachedFileCount: cachedFiles,
+      totalFileCount: totalFiles,
+      updatedFileCount: 0,
+      isBlocking: false,
+      canCancel: true,
+      error: null,
+    });
+
+    try {
+      const result = await assetManager.downloadAllBundles({
+        signal: controller.signal,
+        onProgress: (progress) => {
+          if (aliveRef.current) {
+            setDownloadProgress(progress);
+          }
+        },
+      });
+      await refreshCacheView();
+      if (result.cancelled) {
+        pushToast('info', t('web.cache.downloadAllCancelledToast'), 3200, 'asset:download-all');
+      } else if (result.downloadedFileCount > 0) {
+        pushToast(
+          'success',
+          t('web.cache.downloadAllDoneToast', result.downloadedFileCount, formatBytes(result.downloadedBytes)),
+          3600,
+          'asset:download-all',
+        );
+      } else {
+        pushToast('info', t('web.cache.downloadAllAlreadyToast'), 2600, 'asset:download-all');
+      }
+    } catch (err) {
+      await refreshCacheView();
+      const isAbort =
+        controller.signal.aborted ||
+        (err instanceof Error && err.name === 'AbortError');
+      if (isAbort) {
+        pushToast('info', t('web.cache.downloadAllCancelledToast'), 3200, 'asset:download-all');
+      } else {
+        const detail =
+          language === 'en-US'
+            ? (err instanceof Error && err.message ? err.message : 'Network error')
+            : localizeRuntimeError(err, '请检查网络连接后重试');
+        pushToast('error', t('web.cache.downloadAllFailedToast', detail), 4200, 'asset:download-all');
+      }
+    } finally {
+      if (downloadAbortRef.current === controller) {
+        downloadAbortRef.current = null;
+      }
+      if (aliveRef.current) {
+        setDownloadingAll(false);
+        setDownloadProgress(null);
+      }
+    }
+  };
+
+  const handleCancelDownloadAll = () => {
+    downloadAbortRef.current?.abort();
+    assetManager.cancelDownloadAll?.();
+  };
+
   const toggleDir = (dirPath: string) =>
     setExpandedDirs((prev) => ({ ...prev, [dirPath]: !prev[dirPath] }));
   const handleCopy = (filePath: string, fullUrl: string) => {
@@ -356,8 +530,12 @@ export function AssetCacheInspector({
     window.setTimeout(() => setCopiedPath((cur) => (cur === filePath ? null : cur)), 1400);
   };
 
-  const cachedBytes = assetCacheSummary?.totalCachedBytes ?? tree.cachedBytes;
-  const cachedFiles = assetCacheSummary?.totalCachedFiles ?? tree.cachedFiles;
+  const downloadPercent = Math.max(0, Math.min(100, downloadProgress?.percent ?? 0));
+  const downloadLoadedBytes = downloadProgress?.downloadedBytes ?? 0;
+  const downloadTotalBytes = downloadProgress?.totalBytes ?? missingBytes;
+  const downloadSpeedBps = downloadProgress?.speedBytesPerSec ?? 0;
+  const downloadAssetPath = formatInlineAssetPath(downloadProgress?.currentFile);
+
   const formatCopyTitle = (url: string) => t('web.cache.copyUrlTitle', url);
   const formatCopyAria = (name: string) => t('web.cache.copyUrlAria', name);
 
@@ -379,9 +557,36 @@ export function AssetCacheInspector({
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {!isDesktopApp && (
+            <TacticalActionBtn
+              variant={allCached ? 'ghost' : 'primary'}
+              className="py-1 px-2.5 text-[11px]"
+              disabled={allCached || downloadingAll || clearingAllCaches}
+              onClick={() => void handleDownloadAll()}
+              data-download-all-assets-btn
+            >
+              {allCached ? (
+                <CheckCircle2 className="w-3 h-3 text-[#36D97C]" />
+              ) : downloadingAll ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Download className="w-3 h-3" />
+              )}
+              <span>
+                {allCached
+                  ? t('web.cache.allCached')
+                  : downloadingAll
+                    ? t('web.cache.downloadingAll')
+                    : missingBytes > 0
+                      ? t('web.cache.downloadAllSize', formatCompactBytes(missingBytes))
+                      : t('web.cache.downloadAll')}
+              </span>
+            </TacticalActionBtn>
+          )}
           <TacticalActionBtn
             variant="ghost"
             className="py-1 px-2.5 text-[11px]"
+            disabled={downloadingAll || clearingAllCaches}
             onClick={onRefreshManifest}
           >
             <RefreshCw className="w-3 h-3" />
@@ -390,7 +595,7 @@ export function AssetCacheInspector({
           <TacticalActionBtn
             variant="danger"
             className="py-1 px-2.5 text-[11px]"
-            disabled={clearingAllCaches}
+            disabled={clearingAllCaches || downloadingAll}
             onClick={() => setConfirmClear((v) => !v)}
             data-clear-all-web-caches-btn
           >
@@ -399,6 +604,69 @@ export function AssetCacheInspector({
           </TacticalActionBtn>
         </div>
       </div>
+
+      {/* Inline incremental download-all progress bar (Web only) */}
+      {!isDesktopApp && downloadingAll && (
+        <div
+          className="shrink-0 px-3 py-2.5 rounded-[4px] bg-[#091321]/92 border border-[#00B4D8]/45 space-y-2"
+          data-download-all-progress
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Loader2 className="w-3.5 h-3.5 shrink-0 text-[#38C8E8] animate-spin" />
+              <span className="text-[11.5px] font-semibold text-[#E8F2FC] truncate">
+                {t('web.cache.downloadingAll')}
+              </span>
+              {downloadTotalBytes > 0 && (
+                <span className="font-mono text-[10.5px] text-[#95ABC6] shrink-0 tabular-nums">
+                  {formatBytes(downloadLoadedBytes)} / {formatBytes(downloadTotalBytes)}
+                </span>
+              )}
+              {downloadSpeedBps > 0 && (
+                <span className="font-mono text-[10.5px] text-[#7CE6FC] shrink-0 tabular-nums">
+                  · {formatSpeed(downloadSpeedBps)}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span
+                className="font-mono text-[11.5px] font-bold text-[#38C8E8] tabular-nums"
+                data-download-all-percent
+              >
+                {downloadPercent.toFixed(0)}%
+              </span>
+              <TacticalActionBtn
+                variant="ghost"
+                className="py-0.5 px-2 text-[10.5px]"
+                onClick={handleCancelDownloadAll}
+                data-cancel-download-all-btn
+              >
+                <X className="w-3 h-3" />
+                <span>{t('web.common.cancel')}</span>
+              </TacticalActionBtn>
+            </div>
+          </div>
+
+          <div className="h-[5px] w-full rounded-full bg-[#131C2B] border border-[#243952] overflow-hidden">
+            <div
+              className="h-full rounded-full transition-all duration-150"
+              style={{
+                width: `${downloadPercent}%`,
+                background: 'linear-gradient(90deg, #008FB3 0%, #00B4D8 65%, #5CE1FF 100%)',
+                boxShadow: '0 0 8px rgba(0, 180, 216, 0.45)',
+              }}
+            />
+          </div>
+
+          <div
+            className="font-mono text-[10.5px] text-[#8FA8C4] truncate"
+            title={downloadAssetPath || undefined}
+            data-download-all-current-file
+          >
+            {downloadAssetPath || t('web.cache.preparingDownload')}
+          </div>
+        </div>
+      )}
 
       {/* Inline 2-step confirmation preserving Ed25519 identity & UID */}
       {confirmClear && (

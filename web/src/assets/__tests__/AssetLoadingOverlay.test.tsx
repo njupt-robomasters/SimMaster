@@ -93,4 +93,26 @@ describe('AssetLoadingOverlay', () => {
     expect(html).not.toContain('缓存命中');
     expect(html).not.toContain('取消');
   });
+
+  it('preserves human-readable prewarm status labels containing slashes without truncating at /', () => {
+    const progress: AssetLoadProgress = {
+      phaseLabel: '正在预热渲染管线 · 编译赛场道具着色器',
+      bundleId: 'arena_rmuc2027_7v7',
+      currentFile: '编译赛场道具材质 · 1 / 4',
+      downloadedBytes: 0,
+      totalBytes: 0,
+      percent: 88,
+      speedBytesPerSec: 0,
+      cachedFileCount: 16,
+      totalFileCount: 16,
+      updatedFileCount: 0,
+      isBlocking: false,
+      canCancel: false,
+      error: null,
+    };
+
+    const html = renderToStaticMarkup(<AssetLoadingOverlay progress={progress} />);
+    expect(html).toContain('编译赛场道具材质 · 1 / 4');
+    expect(html).not.toMatch(/PropsRoot|VenueRoot|RobotsRoot/);
+  });
 });
