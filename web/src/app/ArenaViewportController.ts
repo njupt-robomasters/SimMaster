@@ -812,8 +812,8 @@ export class ArenaViewportController {
     this.latestMcuHilPose = null;
     this.ignoreSeededLocalEnginePose = true;
     this.lastMcuCutActive = false;
-    this.runtime.session.setExternalChassisEnergy?.(null);
-    this.runtime.session.clearMcuCustomUiGraphics?.();
+    this.runtime.session?.setExternalChassisEnergy?.(null);
+    this.runtime.session?.clearMcuCustomUiGraphics?.();
   }
 
   private syncMultiplayerSeatIfConnected(

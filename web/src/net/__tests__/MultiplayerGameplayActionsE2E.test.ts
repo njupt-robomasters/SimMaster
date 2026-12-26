@@ -540,6 +540,12 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       await pumpBoth();
       host.session.stepFrame(1 / 30);
       guest.session.stepFrame(1 / 30);
+      // Red 3 spawned inside the official Base Zone (50% defense buff with 2s linger after leaving);
+      // advance 2.75s at midfield so the lingering Base defense buff expires and raw 20 HP damage applies.
+      for (let i = 0; i < 55; i++) {
+        nowRef.now += 50;
+        host.session.stepFrame(0.05);
+      }
       await pumpBoth();
 
       // Aim Guest's gimbal onto Host Red 3 using built-in Auto-Aim
