@@ -40,8 +40,8 @@ describe('SmicPacker (32-byte little-endian SMIC protocol)', () => {
     expect(Array.from(packed.subarray(SMIC_HEADER_BYTES))).toEqual(Array.from(payload));
   });
 
-  it('round-trips mjpeg, h264, and rgba packets identically', () => {
-    const codecs: IndustrialFramePacket['codec'][] = ['mjpeg', 'h264', 'rgba'];
+  it('round-trips mjpeg, h264, rgba, and bayer_rg8 packets identically', () => {
+    const codecs: IndustrialFramePacket['codec'][] = ['mjpeg', 'h264', 'rgba', 'bayer_rg8'];
     for (let i = 0; i < codecs.length; i++) {
       const codec = codecs[i];
       const payload = new Uint8Array(64);
@@ -71,9 +71,11 @@ describe('SmicPacker (32-byte little-endian SMIC protocol)', () => {
     expect(codecNameToSmicCodec('mjpeg')).toBe(SmicCodec.Mjpeg);
     expect(codecNameToSmicCodec('h264')).toBe(SmicCodec.H264);
     expect(codecNameToSmicCodec('rgba')).toBe(SmicCodec.Rgba8);
+    expect(codecNameToSmicCodec('bayer_rg8')).toBe(SmicCodec.BayerRg8);
     expect(smicCodecToName(SmicCodec.Mjpeg)).toBe('mjpeg');
     expect(smicCodecToName(SmicCodec.H264)).toBe('h264');
     expect(smicCodecToName(SmicCodec.Rgba8)).toBe('rgba');
+    expect(smicCodecToName(SmicCodec.BayerRg8)).toBe('bayer_rg8');
     expect(smicCodecToName(99)).toBeNull();
 
     // Too short

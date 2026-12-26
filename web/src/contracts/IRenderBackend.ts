@@ -290,10 +290,10 @@ export interface IndustrialCameraConfig {
   width: number;
   height: number;
   targetFps: number;
-  codec: 'mjpeg' | 'h264' | 'rgba';
+  codec: 'mjpeg' | 'h264' | 'rgba' | 'bayer_rg8';
   jpegQuality: number; // 0.5..0.95
   exposureEv: number;
-  /** When true in 'rgba' mode, subscribers consume packet.payload synchronously (zero 6 MB per-frame clone). */
+  /** When true in raw ('rgba' / 'bayer_rg8') mode, subscribers consume packet.payload synchronously (zero per-frame clone). */
   reusePayloadBuffer?: boolean;
 }
 
@@ -302,7 +302,7 @@ export interface IndustrialFramePacket {
   timestampNs: bigint;
   width: number;
   height: number;
-  codec: 'mjpeg' | 'h264' | 'rgba';
+  codec: 'mjpeg' | 'h264' | 'rgba' | 'bayer_rg8';
   payload: Uint8Array;
 }
 

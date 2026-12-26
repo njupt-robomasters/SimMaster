@@ -215,7 +215,10 @@ internal sealed class U3vDevice : UsbDevice
             }
             try
             {
-                if (frame.Bgra.Length < frame.Width * frame.Height * 4)
+                int pixelCount = frame.Width * frame.Height;
+                bool hasBgra = frame.Bgra.Length >= pixelCount * 4;
+                bool hasBayer = frame.BayerRg8 is { Length: > 0 } b && b.Length >= pixelCount;
+                if (!hasBgra && !hasBayer)
                     continue;
                 int format;
                 byte[]? scratch;

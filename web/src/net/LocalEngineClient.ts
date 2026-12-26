@@ -57,6 +57,7 @@ export const SMIC_CODEC = {
   Mjpeg: 1,
   H264: 2,
   Rgba8: 3,
+  BayerRg8: 4,
 } as const;
 export type SmicCodecValue = (typeof SMIC_CODEC)[keyof typeof SMIC_CODEC];
 
@@ -202,7 +203,7 @@ export function decodeSmicHeader(frame: Uint8Array): SmicFrameHeader | null {
   const magic = view.getUint32(0, true);
   if (magic !== SMIC_MAGIC) return null;
   const codec = view.getUint32(4, true);
-  if (codec !== 1 && codec !== 2 && codec !== 3) return null;
+  if (codec !== 1 && codec !== 2 && codec !== 3 && codec !== 4) return null;
   const width = view.getUint32(8, true);
   const height = view.getUint32(12, true);
   const timestampNs = view.getBigUint64(16, true);

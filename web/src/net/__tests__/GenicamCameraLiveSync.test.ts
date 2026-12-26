@@ -287,14 +287,14 @@ describe('Hikrobot GenICam live exposure/gain/resolution back-propagation & pre-
     expect(expAfter).toBeCloseTo((4.0 / 16.0) * Math.pow(10, 12.0 / 20.0), 4);
     expect(computeImagingExposure(rq1.aimbotImaging)).toBeCloseTo(expAfter, 6);
 
-    // Verify IndustrialCameraStreamer.configure received 1280x720 @ 90fps (within 10..120fps Web ceiling)
+    // Verify IndustrialCameraStreamer.configure received 1280x720 @ 90fps with 4x smaller native BayerRG8 wire codec for hikvision-u3v
     const lastCfg = configuredCalls[configuredCalls.length - 1];
     expect(lastCfg).toBeDefined();
     expect(lastCfg.enabled).toBe(true);
     expect(lastCfg.width).toBe(1280);
     expect(lastCfg.height).toBe(720);
     expect(lastCfg.targetFps).toBe(90);
-    expect(lastCfg.codec).toBe('rgba');
+    expect(lastCfg.codec).toBe('bayer_rg8');
     expect(qualityCalls.some((q) => q.aimbotImaging.exposureMs === 4 && q.aimbotImaging.gainDb === 12)).toBe(true);
 
     // Push revision=2 with AutoExposure=true and extreme/odd values -> clamped cleanly

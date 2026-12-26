@@ -157,6 +157,8 @@ public sealed class UsbIpServer : IDisposable, IAsyncDisposable
         try
         {
             client.NoDelay = true;
+            client.SendBufferSize = 4 * 1024 * 1024;
+            client.ReceiveBufferSize = 1024 * 1024;
             var stream = client.GetStream();
             byte[] request = new byte[8];
             await stream.ReadExactlyAsync(request, handshake.Token).ConfigureAwait(false);
@@ -227,6 +229,8 @@ internal sealed class UsbImport(NetworkStream stream, UsbDevice device, Cancella
     private readonly Dictionary<int, CancellationTokenSource> pending = [];
     private readonly Task[] tails = Enumerable.Repeat(Task.CompletedTask, 32).ToArray();
     private readonly object gate = new();
+    private readonly byte[] readHeader = new byte[48];
+    private byte[] writeScratch = new byte[64 * 1024 + 48];
     private long queuedBytes;
 
     public async Task RunAsync()
@@ -235,7 +239,7 @@ internal sealed class UsbImport(NetworkStream stream, UsbDevice device, Cancella
         {
             while (!session.IsCancellationRequested)
             {
-                var h = new byte[48];
+                var h = readHeader;
                 await stream.ReadExactlyAsync(h, session.Token).ConfigureAwait(false);
                 int command = ReadInt32BigEndian(h);
                 int sequence = ReadInt32BigEndian(h.AsSpan(4));
@@ -320,17 +324,30 @@ internal sealed class UsbImport(NetworkStream stream, UsbDevice device, Cancella
 
     private async Task ReplyAsync(int command, int sequence, int status, int length, ReadOnlyMemory<byte> data)
     {
-        var h = new byte[48];
-        WriteInt32BigEndian(h, command);
-        WriteInt32BigEndian(h.AsSpan(4), sequence);
-        WriteInt32BigEndian(h.AsSpan(20), status);
-        WriteInt32BigEndian(h.AsSpan(24), length);
         await writer.WaitAsync(session.Token).ConfigureAwait(false);
         try
         {
-            await stream.WriteAsync(h, session.Token).ConfigureAwait(false);
-            if (!data.IsEmpty) await stream.WriteAsync(data, session.Token).ConfigureAwait(false);
+            int totalLength = PackReplyLocked(command, sequence, status, length, data);
+            // Single coalesced TCP send avoids splitting 48B USB/IP header + payload into 2 packets under NoDelay=true.
+            await stream.WriteAsync(writeScratch.AsMemory(0, totalLength), session.Token).ConfigureAwait(false);
         }
         finally { writer.Release(); }
+    }
+
+    private int PackReplyLocked(int command, int sequence, int status, int length, ReadOnlyMemory<byte> data)
+    {
+        int totalLength = 48 + data.Length;
+        if (writeScratch.Length < totalLength)
+            writeScratch = GC.AllocateUninitializedArray<byte>(totalLength);
+
+        var headerSpan = writeScratch.AsSpan(0, 48);
+        headerSpan.Clear();
+        WriteInt32BigEndian(headerSpan, command);
+        WriteInt32BigEndian(headerSpan[4..], sequence);
+        WriteInt32BigEndian(headerSpan[20..], status);
+        WriteInt32BigEndian(headerSpan[24..], length);
+        if (!data.IsEmpty)
+            data.Span.CopyTo(writeScratch.AsSpan(48, data.Length));
+        return totalLength;
     }
 }

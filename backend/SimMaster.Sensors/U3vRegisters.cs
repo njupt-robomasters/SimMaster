@@ -196,13 +196,40 @@ internal sealed class U3vRegisters
         // Meter at most 64 x 64 evenly spaced samples of the actual rendered ROI.
         long sum = 0;
         int count = 0;
-        for (int y = 0; y < frame.Height; y += (frame.Height + 63) / 64)
-        for (int x = 0; x < frame.Width; x += (frame.Width + 63) / 64)
+        int pixelCount = frame.Width * frame.Height;
+        if (frame.Bgra.Length >= pixelCount * 4)
         {
-            int p = (y * frame.Width + x) * 4;
-            sum += 29 * frame.Bgra[p] + 150 * frame.Bgra[p + 1] + 77 * frame.Bgra[p + 2];
-            count++;
+            for (int y = 0; y < frame.Height; y += (frame.Height + 63) / 64)
+            for (int x = 0; x < frame.Width; x += (frame.Width + 63) / 64)
+            {
+                int p = (y * frame.Width + x) * 4;
+                sum += 29 * frame.Bgra[p] + 150 * frame.Bgra[p + 1] + 77 * frame.Bgra[p + 2];
+                count++;
+            }
         }
+        else if (frame.BayerRg8 is { Length: > 0 } bayer && bayer.Length >= pixelCount)
+        {
+            int stepY = Math.Max(2, ((frame.Height + 63) / 64) & ~1);
+            int stepX = Math.Max(2, ((frame.Width + 63) / 64) & ~1);
+            int maxY = frame.Height - 1;
+            int maxX = frame.Width - 1;
+            for (int y = 0; y < frame.Height; y += stepY)
+            {
+                int yOdd = Math.Min(y + 1, maxY);
+                int rowEven = y * frame.Width;
+                int rowOdd = yOdd * frame.Width;
+                for (int x = 0; x < frame.Width; x += stepX)
+                {
+                    int xOdd = Math.Min(x + 1, maxX);
+                    int r = bayer[rowEven + x];
+                    int g = (bayer[rowEven + xOdd] + bayer[rowOdd + x]) >> 1;
+                    int b = bayer[rowOdd + xOdd];
+                    sum += 29 * b + 150 * g + 77 * r;
+                    count++;
+                }
+            }
+        }
+        if (count == 0) return;
         double correction = Math.Clamp(96 / Math.Max(1, sum / (256d * count)), .5, 2);
         if (Math.Abs(1 - correction) > .03)
         {

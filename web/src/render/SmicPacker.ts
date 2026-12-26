@@ -13,6 +13,8 @@ export function codecNameToSmicCodec(codec: IndustrialFramePacket['codec']): Smi
       return SmicCodec.H264;
     case 'rgba':
       return SmicCodec.Rgba8;
+    case 'bayer_rg8':
+      return SmicCodec.BayerRg8;
   }
 }
 
@@ -24,6 +26,8 @@ export function smicCodecToName(codec: number): IndustrialFramePacket['codec'] |
       return 'h264';
     case SmicCodec.Rgba8:
       return 'rgba';
+    case SmicCodec.BayerRg8:
+      return 'bayer_rg8';
     default:
       return null;
   }

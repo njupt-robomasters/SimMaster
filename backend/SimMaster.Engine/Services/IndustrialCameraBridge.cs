@@ -64,7 +64,7 @@ public static class SmicFrameParser
         }
 
         var rawCodec = BinaryPrimitives.ReadUInt32LittleEndian(frame.Slice(4, 4));
-        if (rawCodec is not ((uint)SmicCodec.Mjpeg or (uint)SmicCodec.H264 or (uint)SmicCodec.Rgba8))
+        if (rawCodec is not ((uint)SmicCodec.Mjpeg or (uint)SmicCodec.H264 or (uint)SmicCodec.Rgba8 or (uint)SmicCodec.BayerRg8))
         {
             error = $"Unsupported SMIC codec {rawCodec}.";
             return false;
@@ -271,6 +271,31 @@ public sealed class IndustrialCameraBridge
                     }
                     break;
 
+                case SmicCodec.BayerRg8:
+                {
+                    int requiredBayerBytes = checked(width * height);
+                    if (payload.Length < requiredBayerBytes)
+                    {
+                        error = $"SMIC BayerRG8 payload too small ({payload.Length} < {requiredBayerBytes}).";
+                        return false;
+                    }
+                    // Direct zero-swizzle fast path for Hikvision U3V (BayerRG8): 4x smaller wire payload,
+                    // zero 6.22 MB BGRA allocation/copy, zero RGBA->BGRA, zero BGRA->BayerRG8.
+                    if (frameDecodedHandler is null && streamActive && streamSizeMatches && !stream!.PreferRawMjpeg)
+                    {
+                        lock (_gate) _decodedFrames++;
+                        stream.PublishBayerRg8(width, height, timestampNs, payload[..requiredBayerBytes]);
+                        break;
+                    }
+                    if (frameDecodedHandler is not null || (streamActive && streamSizeMatches))
+                    {
+                        rentedBgra = ArrayPool<byte>.Shared.Rent(requiredBgraBytes);
+                        DebayerRg8ToBgra(payload[..requiredBayerBytes], rentedBgra.AsSpan(0, requiredBgraBytes), width, height);
+                        hasDecodedBgra = true;
+                    }
+                    break;
+                }
+
                 case SmicCodec.Mjpeg:
                     mjpegCopy = payload.ToArray();
                     lock (_gate)
@@ -412,6 +437,42 @@ public sealed class IndustrialCameraBridge
             Unsafe.Add(ref dst, i + 1) = g;
             Unsafe.Add(ref dst, i + 2) = r;
             Unsafe.Add(ref dst, i + 3) = a;
+        }
+    }
+
+    internal static void DebayerRg8ToBgra(ReadOnlySpan<byte> bayer, Span<byte> bgra, int width, int height)
+    {
+        if (width <= 0 || height <= 0 || bayer.Length < width * height || bgra.Length < width * height * 4)
+            return;
+
+        ref byte src = ref MemoryMarshal.GetReference(bayer);
+        ref byte dst = ref MemoryMarshal.GetReference(bgra);
+        int maxY = height - 1;
+        int maxX = width - 1;
+
+        for (int y = 0; y < height; y++)
+        {
+            int yEven = y & ~1;
+            int yOdd = Math.Min(yEven + 1, maxY);
+            int rowEven = yEven * width;
+            int rowOdd = yOdd * width;
+            int dstRow = y * width * 4;
+
+            for (int x = 0; x < width; x++)
+            {
+                int xEven = x & ~1;
+                int xOdd = Math.Min(xEven + 1, maxX);
+                byte r = Unsafe.Add(ref src, rowEven + xEven);
+                byte g1 = Unsafe.Add(ref src, rowEven + xOdd);
+                byte g2 = Unsafe.Add(ref src, rowOdd + xEven);
+                byte b = Unsafe.Add(ref src, rowOdd + xOdd);
+                byte g = (byte)((g1 + g2 + 1) >> 1);
+                int o = dstRow + x * 4;
+                Unsafe.Add(ref dst, o) = b;
+                Unsafe.Add(ref dst, o + 1) = g;
+                Unsafe.Add(ref dst, o + 2) = r;
+                Unsafe.Add(ref dst, o + 3) = 255;
+            }
         }
     }
 

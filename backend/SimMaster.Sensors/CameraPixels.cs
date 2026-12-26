@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -48,54 +49,118 @@ internal static class CameraPixels
             return passthrough.Length;
         }
 
-        byte[] pixels = frame.Bgra;
         int count = checked(frame.Width * frame.Height);
-        if (pixels.Length < count * 4) return 0;
-
-        if (format == CameraFormat.Mjpeg)
+        if (format == CameraFormat.BayerRG8 && frame.BayerRg8 is { Length: > 0 } rawBayer && rawBayer.Length >= count)
         {
-            // Skia reads the borrowed BGRA plane directly. The encoder releases it before the next frame.
-            var handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
-            try
+            EnsureCapacity(ref destination, count);
+            Buffer.BlockCopy(rawBayer, 0, destination!, 0, count);
+            return count;
+        }
+
+        byte[]? rentedBgra = null;
+        byte[] pixels = frame.Bgra;
+        if (pixels.Length < count * 4)
+        {
+            if (frame.BayerRg8 is { Length: > 0 } bayerSrc && bayerSrc.Length >= count)
             {
-                var info = new SKImageInfo(frame.Width, frame.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
-                using var bitmap = new SKPixmap(info, handle.AddrOfPinnedObject(), info.RowBytes);
-                using var data = bitmap.Encode(SKEncodedImageFormat.Jpeg, 89);
-                if (data is null || data.Size <= 0) return 0;
-                int size = checked((int)data.Size);
-                EnsureCapacity(ref destination, size);
-                Marshal.Copy(data.Data, destination!, 0, size);
-                return size;
+                rentedBgra = ArrayPool<byte>.Shared.Rent(count * 4);
+                DebayerRg8ToBgra(bayerSrc.AsSpan(0, count), rentedBgra.AsSpan(0, count * 4), frame.Width, frame.Height);
+                pixels = rentedBgra;
             }
-            finally { handle.Free(); }
+            else
+            {
+                return 0;
+            }
         }
 
-        if (format == CameraFormat.Yuy2)
+        try
         {
-            int required = count * 2;
-            EnsureCapacity(ref destination, required);
-            WriteYuy2(pixels, count, destination!);
-            return required;
-        }
+            if (format == CameraFormat.Mjpeg)
+            {
+                // Skia reads the borrowed BGRA plane directly. The encoder releases it before the next frame.
+                var handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
+                try
+                {
+                    var info = new SKImageInfo(frame.Width, frame.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
+                    using var bitmap = new SKPixmap(info, handle.AddrOfPinnedObject(), info.RowBytes);
+                    using var data = bitmap.Encode(SKEncodedImageFormat.Jpeg, 89);
+                    if (data is null || data.Size <= 0) return 0;
+                    int size = checked((int)data.Size);
+                    EnsureCapacity(ref destination, size);
+                    Marshal.Copy(data.Data, destination!, 0, size);
+                    return size;
+                }
+                finally { handle.Free(); }
+            }
 
-        bool rgb = format is CameraFormat.Rgb8 or CameraFormat.Bgr8;
-        int outputLength = count * (rgb ? 3 : 1);
-        EnsureCapacity(ref destination, outputLength);
-        byte[] dataOut = destination!;
+            if (format == CameraFormat.Yuy2)
+            {
+                int required = count * 2;
+                EnsureCapacity(ref destination, required);
+                WriteYuy2(pixels, count, destination!);
+                return required;
+            }
 
-        if (rgb)
-        {
-            WriteRgbOrBgr(pixels, count, dataOut, isRgb: format == CameraFormat.Rgb8);
+            bool rgb = format is CameraFormat.Rgb8 or CameraFormat.Bgr8;
+            int outputLength = count * (rgb ? 3 : 1);
+            EnsureCapacity(ref destination, outputLength);
+            byte[] dataOut = destination!;
+
+            if (rgb)
+            {
+                WriteRgbOrBgr(pixels, count, dataOut, isRgb: format == CameraFormat.Rgb8);
+            }
+            else if (format == CameraFormat.Mono8)
+            {
+                WriteMono8(pixels, count, dataOut);
+            }
+            else
+            {
+                WriteBayerRg8(pixels, frame.Width, frame.Height, dataOut);
+            }
+            return outputLength;
         }
-        else if (format == CameraFormat.Mono8)
+        finally
         {
-            WriteMono8(pixels, count, dataOut);
+            if (rentedBgra is not null)
+                ArrayPool<byte>.Shared.Return(rentedBgra);
         }
-        else
+    }
+
+    internal static void DebayerRg8ToBgra(ReadOnlySpan<byte> bayer, Span<byte> bgra, int width, int height)
+    {
+        if (width <= 0 || height <= 0 || bayer.Length < width * height || bgra.Length < width * height * 4)
+            return;
+
+        ref byte src = ref MemoryMarshal.GetReference(bayer);
+        ref byte dst = ref MemoryMarshal.GetReference(bgra);
+        int maxY = height - 1;
+        int maxX = width - 1;
+
+        for (int y = 0; y < height; y++)
         {
-            WriteBayerRg8(pixels, frame.Width, frame.Height, dataOut);
+            int yEven = y & ~1;
+            int yOdd = Math.Min(yEven + 1, maxY);
+            int rowEven = yEven * width;
+            int rowOdd = yOdd * width;
+            int dstRow = y * width * 4;
+
+            for (int x = 0; x < width; x++)
+            {
+                int xEven = x & ~1;
+                int xOdd = Math.Min(xEven + 1, maxX);
+                byte r = Unsafe.Add(ref src, rowEven + xEven);
+                byte g1 = Unsafe.Add(ref src, rowEven + xOdd);
+                byte g2 = Unsafe.Add(ref src, rowOdd + xEven);
+                byte b = Unsafe.Add(ref src, rowOdd + xOdd);
+                byte g = (byte)((g1 + g2 + 1) >> 1);
+                int o = dstRow + x * 4;
+                Unsafe.Add(ref dst, o) = b;
+                Unsafe.Add(ref dst, o + 1) = g;
+                Unsafe.Add(ref dst, o + 2) = r;
+                Unsafe.Add(ref dst, o + 3) = 255;
+            }
         }
-        return outputLength;
     }
 
     private static void WriteBayerRg8(byte[] pixels, int width, int height, byte[] dataOut)

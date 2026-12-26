@@ -268,4 +268,67 @@ public sealed class IndustrialCameraBridgeTests
         double avgMs = sw.Elapsed.TotalMilliseconds / frames;
         Assert.True(avgMs < 20.0, $"Expected fast 1440x1080 RGBA8->BGRA->BayerRG8 throughput, got {avgMs:F2} ms/frame");
     }
+
+    [Fact]
+    public async Task Bridge_FullRes1440x1080BayerRg8FastPath_ZeroSwizzleDirectPassthroughAndDebayerFallback()
+    {
+        const int w = 1440;
+        const int h = 1080;
+        var stream = new CameraStream { Settings = new IndustrialCameraSettings(w, h, 120, 2000, 0) };
+        stream.SetStreaming(true);
+        var bridge = new IndustrialCameraBridge(stream);
+
+        var bayer = new byte[w * h];
+        for (int y = 0; y < h; y++)
+        {
+            bool odd = (y & 1) != 0;
+            for (int x = 0; x < w; x++)
+            {
+                bool oddX = (x & 1) != 0;
+                bayer[y * w + x] = !odd ? (oddX ? (byte)30 : (byte)220) : (oddX ? (byte)15 : (byte)30);
+            }
+        }
+        var packet = SmicFrameParser.Encode(SmicCodec.BayerRg8, w, h, 2_000_000UL, 1, bayer);
+        Assert.Equal(32 + w * h, packet.Length);
+
+        byte[]? u3vScratch = null;
+        // Warmup
+        Assert.True(bridge.IngestFrame(packet, out _, out var warmErr), warmErr);
+        var warmFrame = await stream.ReadAsync(CancellationToken.None);
+        Assert.Empty(warmFrame.Bgra);
+        Assert.NotNull(warmFrame.BayerRg8);
+        Assert.Equal(w * h, CameraPixels.ConvertInto(warmFrame, CameraFormat.BayerRG8, ref u3vScratch));
+        // Verify fallback conversion to RGB8/BGR8/Mono8 also works from BayerRg8-only frame
+        byte[]? rgbScratch = null;
+        Assert.Equal(w * h * 3, CameraPixels.ConvertInto(warmFrame, CameraFormat.Rgb8, ref rgbScratch));
+        Assert.Equal(220, rgbScratch![0]); // R
+        Assert.Equal(30, rgbScratch![1]);  // G
+        Assert.Equal(15, rgbScratch![2]);  // B
+        stream.Return(warmFrame);
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        const int frames = 40;
+        for (uint seq = 2; seq < 2 + frames; seq++)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(24, 4), seq);
+            Assert.True(bridge.IngestFrame(packet, out _, out var err), err);
+            var f = await stream.ReadAsync(CancellationToken.None);
+            try
+            {
+                int len = CameraPixels.ConvertInto(f, CameraFormat.BayerRG8, ref u3vScratch);
+                Assert.Equal(w * h, len);
+                Assert.Equal(220, u3vScratch![0]);
+                Assert.Equal(30, u3vScratch![1]);
+                Assert.Equal(15, u3vScratch![w + 1]);
+            }
+            finally
+            {
+                stream.Return(f);
+            }
+        }
+        sw.Stop();
+
+        double avgMs = sw.Elapsed.TotalMilliseconds / frames;
+        Assert.True(avgMs < 5.0, $"Expected ultra-fast 1440x1080 BayerRG8 passthrough (<5 ms/frame), got {avgMs:F2} ms/frame");
+    }
 }

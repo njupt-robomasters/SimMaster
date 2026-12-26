@@ -15,4 +15,10 @@ public sealed record IndustrialCameraSettings(
 }
 
 /// <summary>Pixels are borrowed for the duration of the synchronous frame callback.</summary>
-public sealed record IndustrialFrame(int Width, int Height, long TimestampNs, byte[] Bgra, byte[]? EncodedMjpeg = null);
+public sealed record IndustrialFrame(
+    int Width,
+    int Height,
+    long TimestampNs,
+    byte[] Bgra,
+    byte[]? EncodedMjpeg = null,
+    byte[]? BayerRg8 = null);
