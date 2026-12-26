@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssetLoadProgress, AssetManifest } from '@/contracts';
 import { AssetManager } from '@/assets';
@@ -26,7 +27,6 @@ function makeTestManifest(): AssetManifest {
       bundleId: 'core',
       stage: 0 as const,
       contentType: 'application/json',
-      sha256: 'sha-i18n-1',
     },
     {
       path: 'textures/floor.webp',
@@ -34,7 +34,6 @@ function makeTestManifest(): AssetManifest {
       bundleId: 'shared_arena_textures',
       stage: 1 as const,
       contentType: 'image/webp',
-      sha256: 'sha-tex-1',
     },
     {
       path: 'venues/default_studio/venue.glb',
@@ -42,7 +41,6 @@ function makeTestManifest(): AssetManifest {
       bundleId: 'venue_default_studio',
       stage: 1 as const,
       contentType: 'model/gltf-binary',
-      sha256: 'sha-venue-1',
     },
     {
       path: 'arenas/rmuc2027_7v7/field.glb',
@@ -50,7 +48,6 @@ function makeTestManifest(): AssetManifest {
       bundleId: 'arena_rmuc2027_7v7',
       stage: 1 as const,
       contentType: 'model/gltf-binary',
-      sha256: 'sha-7v7-1',
     },
     {
       path: 'arenas/rmul2027_3v3/field.glb',
@@ -58,14 +55,14 @@ function makeTestManifest(): AssetManifest {
       bundleId: 'arena_rmul2027_3v3',
       stage: 1 as const,
       contentType: 'model/gltf-binary',
-      sha256: 'sha-3v3-1',
     },
   ];
 
   const files = entries.map((e) => ({
     path: e.path,
     sizeBytes: new TextEncoder().encode(e.body).byteLength,
-    sha256: e.sha256,
+    body: e.body,
+    sha256: createHash('sha256').update(e.body).digest('hex'),
     contentType: e.contentType,
     bundleId: e.bundleId,
     stage: e.stage,
@@ -165,9 +162,8 @@ function makeMockAssetManager(manifest: AssetManifest, fetchDelayMs = 0) {
     const cleanUrl = url.split('?')[0];
     fetchedUrls.push(cleanUrl);
     const rel = cleanUrl.replace(/^\.\/assets\//, '');
-    const match = manifest.files.find((f) => f.path === rel);
-    const body = 'x'.repeat(match?.sizeBytes ?? 16);
-    return new Response(body, { status: 200 });
+    const match = manifest.files.find((f) => f.path === rel) as { body: string; contentType: string } | undefined;
+    return match ? new Response(match.body, { headers: { 'Content-Type': match.contentType } }) : new Response(null, { status: 404 });
   });
 
   const manager = new AssetManager({

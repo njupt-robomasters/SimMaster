@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { LegStance, TouchControlId } from '@/contracts';
 import type { InputAdapter, RobotInputCapabilities } from '@/input/InputAdapter';
 import { useAppStore } from '@/store';
@@ -14,6 +14,7 @@ import {
   type ResolvedWidgetRect,
 } from './MobileTouchLayoutConfig';
 import type { TouchLayoutStore } from './TouchLayoutStore';
+import { SAFE_AREA_STYLE, useGestureReset, useTouchViewport } from './useTouchViewport';
 
 const NOOP_SUBSCRIBE = () => () => {};
 const NOOP_SNAPSHOT = () => null;
@@ -61,13 +62,6 @@ const IDLE_STICK_STATE: StickUiState = {
   originOffsetY: 0,
 };
 
-const SAFE_AREA_STYLE: React.CSSProperties = {
-  paddingTop: 'env(safe-area-inset-top, 0px)',
-  paddingRight: 'env(safe-area-inset-right, 0px)',
-  paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-  paddingLeft: 'env(safe-area-inset-left, 0px)',
-};
-
 const OCTAGON_CLIP =
   'polygon(22% 0%, 78% 0%, 100% 22%, 100% 78%, 78% 100%, 22% 100%, 0% 78%, 0% 22%)';
 
@@ -92,41 +86,6 @@ function safeRelease(el: Element, pointerId: number): void {
   } catch {
     // Ignore
   }
-}
-
-function useViewportDimensions(override?: { width: number; height: number }): {
-  width: number;
-  height: number;
-} {
-  const [size, setSize] = useState<{ width: number; height: number }>(() => {
-    if (override) return override;
-    if (typeof window !== 'undefined') {
-      return {
-        width: Math.max(320, window.innerWidth || 844),
-        height: Math.max(240, window.innerHeight || 390),
-      };
-    }
-    return { width: 844, height: 390 };
-  });
-
-  useEffect(() => {
-    if (override) {
-      setSize(override);
-      return;
-    }
-    if (typeof window === 'undefined') return;
-    const onResize = () => {
-      setSize({
-        width: Math.max(320, window.innerWidth || 844),
-        height: Math.max(240, window.innerHeight || 390),
-      });
-    };
-    onResize();
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, [override?.width, override?.height]);
-
-  return override ?? size;
 }
 
 function useResolvedCapabilities(
@@ -208,7 +167,7 @@ export function MobileTouchControls({
     legacyStore ? () => legacyStore.getState() : NOOP_SNAPSHOT,
     legacyStore ? () => legacyStore.getState() : NOOP_SNAPSHOT,
   );
-  const viewport = useViewportDimensions(viewportSize);
+  const { stageRef, viewport } = useTouchViewport(visible, viewportSize);
   const caps = useResolvedCapabilities(robotCapabilities);
   const selectedProfileId = useAppStore((s) => s.selectedProfileId);
 
@@ -269,39 +228,69 @@ export function MobileTouchControls({
     setLegStance('middle');
   }, [selectedProfileId]);
 
-  // Reset all touch inputs cleanly when hidden or unmounted
-  useEffect(() => {
-    const clearAll = () => {
-      if (runeTimerRef.current !== null) {
-        window.clearInterval(runeTimerRef.current);
-        runeTimerRef.current = null;
-      }
-      for (const timer of Object.values(flashTimersRef.current)) {
-        if (typeof timer === 'number') window.clearTimeout(timer);
-      }
-      flashTimersRef.current = {};
-      movePointerIdRef.current = null;
-      aimPointerIdRef.current = null;
-      runePointerIdRef.current = null;
-      buttonPointersRef.current = {};
-      inputAdapter.resetTouchState();
-      setStickUi(IDLE_STICK_STATE);
-      setAimActive(false);
-      setFireActive(false);
-      setAutoAimActive(false);
-      setSpinToggled(false);
-      setJumpActive(false);
-      setFoldToggled(false);
-      setCapActive(false);
-      setRuneProgress(0);
-      setFlashingId(null);
-    };
+  const captures = useRef(new Map<number, { element: Element; finish: () => void }>());
+  const capture = (element: Element, id: number, finish: () => void) => {
+    captures.current.set(id, { element, finish });
+    safeCapture(element, id);
+  };
+  const release = useCallback((id: number) => {
+    const active = captures.current.get(id);
+    if (!active) return;
+    captures.current.delete(id);
+    active.finish();
+    safeRelease(active.element, id);
+  }, []);
+  const releaseGesture = (event: React.PointerEvent) => {
+    if (captures.current.get(event.pointerId)?.element !== event.currentTarget) return;
+    event.stopPropagation();
+    release(event.pointerId);
+  };
 
-    if (!visible) {
-      clearAll();
+  const clearAll = useCallback(() => {
+    if (runeTimerRef.current !== null) {
+      window.clearInterval(runeTimerRef.current);
+      runeTimerRef.current = null;
     }
-    return clearAll;
-  }, [visible, inputAdapter]);
+    for (const timer of Object.values(flashTimersRef.current)) {
+      if (typeof timer === 'number') window.clearTimeout(timer);
+    }
+    flashTimersRef.current = {};
+    movePointerIdRef.current = null;
+    aimPointerIdRef.current = null;
+    runePointerIdRef.current = null;
+    buttonPointersRef.current = {};
+    for (const [id, { element }] of captures.current) safeRelease(element, id);
+    captures.current.clear();
+    if (inputAdapter.getTouchState().crouchOrFold) inputAdapter.setWantFold(false);
+    inputAdapter.resetTouchState();
+    setStickUi(IDLE_STICK_STATE);
+    setAimActive(false);
+    setFireActive(false);
+    setAutoAimActive(false);
+    setSpinToggled(false);
+    setJumpActive(false);
+    setFoldToggled(false);
+    setCapActive(false);
+    setRuneProgress(0);
+    setFlashingId(null);
+  }, [inputAdapter]);
+  useGestureReset(visible, viewport, clearAll);
+
+  // Some embedded browsers reject pointer capture. A finger lifted outside its widget
+  // must release that widget alone, even if another finger is still steering or firing.
+  useEffect(() => {
+    if (!visible) return;
+    const onRelease = (event: PointerEvent) => {
+      const active = captures.current.get(event.pointerId);
+      if (active && !event.composedPath().includes(active.element)) release(event.pointerId);
+    };
+    window.addEventListener('pointerup', onRelease, true);
+    window.addEventListener('pointercancel', onRelease, true);
+    return () => {
+      window.removeEventListener('pointerup', onRelease, true);
+      window.removeEventListener('pointercancel', onRelease, true);
+    };
+  }, [visible, release]);
 
   const resolvedRects = useMemo(() => {
     const map = {} as Record<MobileTouchControlId, ResolvedWidgetRect>;
@@ -349,7 +338,11 @@ export function MobileTouchControls({
     e.stopPropagation();
     e.preventDefault();
     movePointerIdRef.current = e.pointerId;
-    safeCapture(e.currentTarget, e.pointerId);
+    capture(e.currentTarget, e.pointerId, () => {
+      movePointerIdRef.current = null;
+      setStickUi(IDLE_STICK_STATE);
+      inputAdapter.setTouchState({ moveForward: 0, moveRight: 0 });
+    });
 
     const rect = e.currentTarget.getBoundingClientRect();
     const fallbackRect = resolvedRects['move-stick'];
@@ -386,15 +379,6 @@ export function MobileTouchControls({
     applyStickPoint(e.clientX, e.clientY);
   };
 
-  const handleStickUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (movePointerIdRef.current !== e.pointerId) return;
-    e.stopPropagation();
-    safeRelease(e.currentTarget, e.pointerId);
-    movePointerIdRef.current = null;
-    setStickUi(IDLE_STICK_STATE);
-    inputAdapter.setTouchState({ moveForward: 0, moveRight: 0 });
-  };
-
   // --- Right Free-Swipe Aim Zone ---
   const handleAimDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (aimPointerIdRef.current !== null) return;
@@ -402,7 +386,10 @@ export function MobileTouchControls({
     e.preventDefault();
     aimPointerIdRef.current = e.pointerId;
     aimLastRef.current = { x: e.clientX, y: e.clientY };
-    safeCapture(e.currentTarget, e.pointerId);
+    capture(e.currentTarget, e.pointerId, () => {
+      aimPointerIdRef.current = null;
+      setAimActive(false);
+    });
     setAimActive(true);
   };
 
@@ -417,21 +404,18 @@ export function MobileTouchControls({
     inputAdapter.addTouchAimDelta(dx * aimSensitivity, dy * aimSensitivity);
   };
 
-  const handleAimUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (aimPointerIdRef.current !== e.pointerId) return;
-    e.stopPropagation();
-    safeRelease(e.currentTarget, e.pointerId);
-    aimPointerIdRef.current = null;
-    setAimActive(false);
-  };
-
   // --- Power Rune 1s Hold (Key F) ---
   const startRuneHold = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     e.preventDefault();
     if (runePointerIdRef.current !== null) return;
     runePointerIdRef.current = e.pointerId;
-    safeCapture(e.currentTarget, e.pointerId);
+    capture(e.currentTarget, e.pointerId, () => {
+      runePointerIdRef.current = null;
+      if (runeTimerRef.current !== null) window.clearInterval(runeTimerRef.current);
+      runeTimerRef.current = null;
+      setRuneProgress(0);
+    });
     const startedAt = performance.now();
     let triggered = false;
     setRuneProgress(0.02);
@@ -448,18 +432,6 @@ export function MobileTouchControls({
         triggerTapFlash('btn-rune');
       }
     }, 25);
-  };
-
-  const endRuneHold = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (runePointerIdRef.current !== e.pointerId) return;
-    e.stopPropagation();
-    safeRelease(e.currentTarget, e.pointerId);
-    runePointerIdRef.current = null;
-    if (runeTimerRef.current !== null) {
-      window.clearInterval(runeTimerRef.current);
-      runeTimerRef.current = null;
-    }
-    setRuneProgress(0);
   };
 
   // --- Per-Button Strict Pointer-Isolated Hold Plate ---
@@ -516,7 +488,10 @@ export function MobileTouchControls({
           e.preventDefault();
           if (buttonPointersRef.current[opts.id] !== undefined) return;
           buttonPointersRef.current[opts.id] = e.pointerId;
-          safeCapture(e.currentTarget, e.pointerId);
+          capture(e.currentTarget, e.pointerId, () => {
+            delete buttonPointersRef.current[opts.id];
+            opts.onRelease();
+          });
           opts.onPress();
         }}
         onPointerMove={(e) => {
@@ -524,25 +499,9 @@ export function MobileTouchControls({
             e.stopPropagation();
           }
         }}
-        onPointerUp={(e) => {
-          if (buttonPointersRef.current[opts.id] !== e.pointerId) return;
-          e.stopPropagation();
-          safeRelease(e.currentTarget, e.pointerId);
-          delete buttonPointersRef.current[opts.id];
-          opts.onRelease();
-        }}
-        onPointerCancel={(e) => {
-          if (buttonPointersRef.current[opts.id] !== e.pointerId) return;
-          e.stopPropagation();
-          safeRelease(e.currentTarget, e.pointerId);
-          delete buttonPointersRef.current[opts.id];
-          opts.onRelease();
-        }}
-        onLostPointerCapture={(e) => {
-          if (buttonPointersRef.current[opts.id] !== e.pointerId) return;
-          delete buttonPointersRef.current[opts.id];
-          opts.onRelease();
-        }}
+        onPointerUp={releaseGesture}
+        onPointerCancel={releaseGesture}
+        onLostPointerCapture={releaseGesture}
       >
         {opts.icon}
         <span style={{ fontSize: `${fontSize}px`, lineHeight: 1.05 }}>{opts.label}</span>
@@ -650,7 +609,7 @@ export function MobileTouchControls({
       data-viewport-height={viewport.height}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <div className="relative w-full h-full">
+      <div ref={stageRef} className="relative w-full h-full">
         {/* Compact Layout Editor Trigger (positioned below top-right chrome pills) */}
         {onOpenEditor && (
           <button
@@ -682,9 +641,9 @@ export function MobileTouchControls({
             className="absolute z-20 pointer-events-auto touch-none"
             onPointerDown={handleStickDown}
             onPointerMove={handleStickMove}
-            onPointerUp={handleStickUp}
-            onPointerCancel={handleStickUp}
-            onLostPointerCapture={handleStickUp}
+            onPointerUp={releaseGesture}
+            onPointerCancel={releaseGesture}
+            onLostPointerCapture={releaseGesture}
           >
             <div
               style={{
@@ -812,9 +771,9 @@ export function MobileTouchControls({
             ].join(' ')}
             onPointerDown={handleAimDown}
             onPointerMove={handleAimMove}
-            onPointerUp={handleAimUp}
-            onPointerCancel={handleAimUp}
-            onLostPointerCapture={handleAimUp}
+            onPointerUp={releaseGesture}
+            onPointerCancel={releaseGesture}
+            onLostPointerCapture={releaseGesture}
           >
             {/* Corner Tactical Brackets */}
             <span className="absolute top-1.5 left-1.5 w-2.5 h-2.5 border-t border-l border-cyan-300/60 pointer-events-none" />
@@ -1040,9 +999,9 @@ export function MobileTouchControls({
             onPointerMove={(e) => {
               if (runePointerIdRef.current === e.pointerId) e.stopPropagation();
             }}
-            onPointerUp={endRuneHold}
-            onPointerCancel={endRuneHold}
-            onLostPointerCapture={endRuneHold}
+            onPointerUp={releaseGesture}
+            onPointerCancel={releaseGesture}
+            onLostPointerCapture={releaseGesture}
           >
             {runeProgress > 0 && (
               <svg

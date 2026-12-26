@@ -1,5 +1,6 @@
 import type { ArenaId, AssetLoadProgress, AssetManifest, VenueId } from '@/contracts';
 import type { AssetManager, BundleLoadResult } from '@/assets';
+import { AssetIntegrityError } from '@/assets/assetIntegrity';
 import type { LoadedRobotZipPackage } from '@/sim';
 import { DEFAULT_ARENAS } from '@/store/catalog';
 import type { ArenaCatalogEntry } from '@/store/types';
@@ -248,7 +249,8 @@ export async function resolveAssetObjectUrl(
   try {
     const url = await assets.getObjectUrl(clean);
     if (url) return url;
-  } catch {
+  } catch (error) {
+    if (error instanceof AssetIntegrityError) throw error;
     // Fall back to direct URL if manifest hasn't cached this path yet
   }
   return `./assets/${clean}`;

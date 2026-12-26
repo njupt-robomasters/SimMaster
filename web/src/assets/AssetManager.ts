@@ -5,12 +5,11 @@ import type {
   AssetManifest,
 } from '@/contracts';
 import {
-  ASSET_CACHE_SCHEMA_VERSION,
   AssetStorage,
   type AssetStorageBackend,
-  type CachedAssetMeta,
 } from './assetDb';
 import { normalizeAssetPath } from './format';
+import { AssetIntegrityError, matchesAsset, readAssetResponse, validateEntry, verifyBytes } from './assetIntegrity';
 
 export interface AssetLoggerSink {
   debug?(category: string, message: string): void;
@@ -27,8 +26,6 @@ export interface AssetManagerOptions {
   forceMemory?: boolean;
   /** Optional IndexedDB factory override for deterministic unit tests. */
   indexedDB?: IDBFactory | null;
-  /** Optionally verify downloaded payload SHA-256 via WebCrypto when available. */
-  verifyDownloadedHash?: boolean;
   /** Sliding window duration in ms for real-time speed calculation. */
   speedWindowMs?: number;
   /**
@@ -144,33 +141,6 @@ function linkAbortSignals(
   return () => externalSignal.removeEventListener('abort', onAbort);
 }
 
-async function computeSha256Hex(buffer: ArrayBuffer): Promise<string | null> {
-  try {
-    if (typeof globalThis.crypto === 'undefined' || !globalThis.crypto.subtle?.digest) {
-      return null;
-    }
-    const digest = await globalThis.crypto.subtle.digest('SHA-256', buffer);
-    const bytes = new Uint8Array(digest);
-    let hex = '';
-    for (let i = 0; i < bytes.length; i += 1) {
-      hex += bytes[i].toString(16).padStart(2, '0');
-    }
-    return hex;
-  } catch {
-    return null;
-  }
-}
-
-function combineChunks(chunks: Uint8Array[], totalLength: number): Uint8Array {
-  const merged = new Uint8Array(totalLength);
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return merged;
-}
-
 function scheduleIdle(fn: () => void): void {
   const g = globalThis as typeof globalThis & {
     requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
@@ -186,7 +156,6 @@ export class AssetManager {
   private readonly manifestUrl: string;
   private readonly assetBaseUrl: string;
   private readonly concurrency: number;
-  private readonly verifyDownloadedHash: boolean;
   private readonly speedWindowMs: number;
   private readonly fetchImpl: typeof fetch;
   private readonly storage: AssetStorage;
@@ -214,7 +183,6 @@ export class AssetManager {
     this.assetBaseUrl = (options.assetBaseUrl ?? DEFAULT_ASSET_BASE_URL).replace(/\/+$/, '');
     this.manifestUrl = options.manifestUrl ?? `${this.assetBaseUrl}/${DEFAULT_MANIFEST_FILENAME}`;
     this.concurrency = Math.max(1, Math.min(8, options.concurrency ?? DEFAULT_CONCURRENCY));
-    this.verifyDownloadedHash = options.verifyDownloadedHash ?? false;
     this.speedWindowMs = Math.max(250, options.speedWindowMs ?? DEFAULT_SPEED_WINDOW_MS);
     this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
     this.localBundledMode = options.localBundledMode ?? false;
@@ -350,12 +318,12 @@ export class AssetManager {
       const meta = metaByPath?.get(file.path);
       const cached = this.localBundledMode
         ? true
-        : Boolean(meta && meta.sha256 === file.sha256);
+        : matchesAsset(meta, file);
       folder.totalFiles += 1;
       folder.totalBytes += file.sizeBytes;
       if (cached) {
         folder.cachedFiles += 1;
-        folder.cachedBytes += this.localBundledMode ? file.sizeBytes : meta!.sizeBytes;
+        folder.cachedBytes += file.sizeBytes;
       }
       folder.files.push({
         path: file.path,
@@ -426,25 +394,32 @@ export class AssetManager {
       throw new Error('Invalid asset manifest format');
     }
 
-    this.manifest = parsed;
-    this.filesByPath.clear();
-    this.filesByBundle.clear();
+    if (!Number.isSafeInteger(parsed.maxSingleFileBytes) || parsed.maxSingleFileBytes <= 0) {
+      throw new AssetIntegrityError('Invalid asset size limit');
+    }
+    const filesByPath = new Map<string, AssetFileEntry>();
+    const filesByBundle = new Map<string, AssetFileEntry[]>();
 
     for (const rawFile of parsed.files) {
+      validateEntry(rawFile, parsed.maxSingleFileBytes);
       const normalized = normalizeAssetPath(rawFile.path);
+      if (!normalized || filesByPath.has(normalized)) throw new AssetIntegrityError('Invalid asset path: ' + normalized);
       const entry: AssetFileEntry = {
         ...rawFile,
         path: normalized,
       };
-      this.filesByPath.set(normalized, entry);
-      const list = this.filesByBundle.get(entry.bundleId);
+      filesByPath.set(normalized, entry);
+      const list = filesByBundle.get(entry.bundleId);
       if (list) {
         list.push(entry);
       } else {
-        this.filesByBundle.set(entry.bundleId, [entry]);
+        filesByBundle.set(entry.bundleId, [entry]);
       }
     }
 
+    this.manifest = parsed;
+    this.filesByPath = filesByPath;
+    this.filesByBundle = filesByBundle;
     this.logger?.info?.(
       'AssetManager',
       `Manifest v${parsed.appVersion} loaded (${parsed.files.length} files, ${Object.keys(parsed.bundles).length} bundles)`,
@@ -883,11 +858,7 @@ export class AssetManager {
     const metaMap = await this.storage.getMetaMap();
     for (const entry of uniqueFiles) {
       const meta = metaMap.get(entry.path);
-      if (
-        meta &&
-        meta.sha256 === entry.sha256 &&
-        (entry.sizeBytes === 0 || meta.sizeBytes > 0)
-      ) {
+      if (matchesAsset(meta, entry)) {
         cachedFileCount += 1;
         cachedBytes += entry.sizeBytes;
       } else {
@@ -1026,28 +997,7 @@ export class AssetManager {
             pushProgress(false);
           });
 
-          if (this.verifyDownloadedHash) {
-            const actualSha = await computeSha256Hex(bytes);
-            if (actualSha && actualSha !== entry.sha256) {
-              throw new Error(`SHA-256 mismatch for ${entry.path}: expected ${entry.sha256}, got ${actualSha}`);
-            }
-          }
-
-          const blob = new Blob([bytes], {
-            type: entry.contentType || 'application/octet-stream',
-          });
-          const now = Date.now();
-          const meta: CachedAssetMeta = {
-            path: entry.path,
-            sha256: entry.sha256,
-            sizeBytes: bytes.byteLength,
-            bundleId: entry.bundleId,
-            contentType: entry.contentType || 'application/octet-stream',
-            schemaVersion: ASSET_CACHE_SCHEMA_VERSION,
-            updatedAt: now,
-            cachedAtMs: now,
-          };
-          await this.storage.put(meta, blob);
+          await this.cacheVerified(entry, bytes, seenPaths);
 
           // Invalidate cached blob URL if this file was updated so next read uses fresh bytes.
           if (isUpdate) {
@@ -1166,38 +1116,14 @@ export class AssetManager {
       throw new Error(`HTTP ${response.status} loading ${entry.path}`);
     }
 
-    const body = response.body;
-    if (body && typeof body.getReader === 'function') {
-      const reader = body.getReader();
-      const chunks: Uint8Array[] = [];
-      let total = 0;
+    return readAssetResponse(entry, response, signal, onChunkBytes);
+  }
 
-      try {
-        while (true) {
-          if (signal.aborted) {
-            await reader.cancel().catch(() => {});
-            throw createAbortError();
-          }
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (value && value.byteLength > 0) {
-            chunks.push(value);
-            total += value.byteLength;
-            onChunkBytes(value.byteLength);
-          }
-        }
-      } finally {
-        reader.releaseLock();
-      }
-
-      return combineChunks(chunks, total).buffer as ArrayBuffer;
-    }
-
-    const buffer = await response.arrayBuffer();
-    if (buffer.byteLength > 0) {
-      onChunkBytes(buffer.byteLength);
-    }
-    return buffer;
+  private async cacheVerified(entry: AssetFileEntry, bytes: ArrayBuffer, protectedPaths?: ReadonlySet<string>): Promise<Blob> {
+    const blob = new Blob([bytes], { type: entry.contentType });
+    if (this.filesByPath.get(entry.path)?.sha256 !== entry.sha256) throw createAbortError('Asset version changed');
+    await this.storage.put(entry, blob, protectedPaths);
+    return blob;
   }
 
   private recordSpeedSample(bytes: number): void {
@@ -1246,40 +1172,14 @@ export class AssetManager {
   ): Promise<{ blob: Blob; sha256: string } | null> {
     const entry = this.filesByPath.get(normalized);
     const cachedRecord = await this.storage.getRecord(normalized);
-    if (cachedRecord && (!entry || cachedRecord.sha256 === entry.sha256)) {
+    if (cachedRecord && (!entry || matchesAsset(cachedRecord, entry))) {
       return { blob: cachedRecord.blob, sha256: cachedRecord.sha256 };
     }
-
     if (!entry) return null;
-
-    const response = await this.fetchImpl(this.getAssetUrl(normalized, entry.sha256), {
-      cache: 'no-store',
-    });
+    const response = await this.fetchImpl(this.getAssetUrl(normalized, entry.sha256), { cache: 'no-store' });
     if (!response.ok) return null;
-    const bytes = await response.arrayBuffer();
-    if (this.verifyDownloadedHash && entry.sha256) {
-      const actualSha = await computeSha256Hex(bytes);
-      if (actualSha && actualSha !== entry.sha256) {
-        throw new Error(
-          `SHA-256 mismatch for ${entry.path}: expected ${entry.sha256}, got ${actualSha}`,
-        );
-      }
-    }
-    const blob = new Blob([bytes], { type: entry.contentType || 'application/octet-stream' });
-    const now = Date.now();
-    await this.storage.put(
-      {
-        path: entry.path,
-        sha256: entry.sha256,
-        sizeBytes: bytes.byteLength,
-        bundleId: entry.bundleId,
-        contentType: entry.contentType || 'application/octet-stream',
-        schemaVersion: ASSET_CACHE_SCHEMA_VERSION,
-        updatedAt: now,
-        cachedAtMs: now,
-      },
-      blob,
-    );
+    const bytes = await readAssetResponse(entry, response);
+    const blob = await this.cacheVerified(entry, bytes);
     return { blob, sha256: entry.sha256 };
   }
 
@@ -1322,23 +1222,9 @@ export class AssetManager {
     const normalized = normalizeAssetPath(relPath);
     const entry = this.filesByPath.get(normalized);
     if (!entry) return;
+    await verifyBytes(entry, bytes, contentType);
     this.revokeObjectUrl(normalized);
-    const mime = contentType || entry.contentType || 'application/octet-stream';
-    const blob = new Blob([bytes], { type: mime });
-    const now = Date.now();
-    await this.storage.put(
-      {
-        path: entry.path,
-        sha256: entry.sha256,
-        sizeBytes: bytes.byteLength,
-        bundleId: entry.bundleId,
-        contentType: mime,
-        schemaVersion: ASSET_CACHE_SCHEMA_VERSION,
-        updatedAt: now,
-        cachedAtMs: now,
-      },
-      blob,
-    );
+    await this.cacheVerified(entry, bytes);
   }
 
   private async refetchAssetInternal(
@@ -1354,36 +1240,9 @@ export class AssetManager {
       return null;
     }
 
-    const bytes = await response.arrayBuffer();
-    if (this.verifyDownloadedHash && entry?.sha256) {
-      const actualSha = await computeSha256Hex(bytes);
-      if (actualSha && actualSha !== entry.sha256) {
-        throw new Error(
-          `SHA-256 mismatch on refetch for ${normalized}: expected ${entry.sha256}, got ${actualSha}`,
-        );
-      }
-    }
-
-    const contentType =
-      entry?.contentType || response.headers.get('content-type') || 'application/octet-stream';
-    const blob = new Blob([bytes], { type: contentType });
-
-    if (entry) {
-      const now = Date.now();
-      await this.storage.put(
-        {
-          path: entry.path,
-          sha256: entry.sha256,
-          sizeBytes: bytes.byteLength,
-          bundleId: entry.bundleId,
-          contentType,
-          schemaVersion: ASSET_CACHE_SCHEMA_VERSION,
-          updatedAt: now,
-          cachedAtMs: now,
-        },
-        blob,
-      );
-    }
+    const blob = entry
+      ? await this.cacheVerified(entry, await readAssetResponse(entry, response))
+      : await response.blob();
 
     if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
       return { url: originUrl, blob };
@@ -1446,7 +1305,7 @@ export class AssetManager {
     const entry = this.filesByPath.get(normalized);
     const existingRecord = await this.storage.getRecord(normalized);
     const servedFromCache = Boolean(
-      existingRecord && (!entry || existingRecord.sha256 === entry.sha256),
+      existingRecord && (!entry || matchesAsset(existingRecord, entry)),
     );
     const initialBlob = servedFromCache ? existingRecord!.blob : await this.getBlob(normalized);
     if (!initialBlob) {
@@ -1524,14 +1383,14 @@ export class AssetManager {
     if (this.localBundledMode) {
       return normalized ? this.getLocalBundledUrl(normalized) : null;
     }
-    const expectedSha = this.filesByPath.get(normalized)?.sha256;
+    const expected = this.filesByPath.get(normalized);
     const existing = this.objectUrls.get(normalized);
     if (existing) {
       const cachedMeta = await this.storage.getMeta(normalized);
       if (
         cachedMeta &&
         existing.sha256 === cachedMeta.sha256 &&
-        (!expectedSha || cachedMeta.sha256 === expectedSha)
+        (!expected || matchesAsset(cachedMeta, expected))
       ) {
         return existing.url;
       }
@@ -1609,9 +1468,9 @@ export class AssetManager {
         let cachedBytes = 0;
         for (const file of files) {
           const meta = metaByPath.get(file.path);
-          if (meta && meta.sha256 === file.sha256) {
+          if (matchesAsset(meta, file)) {
             cachedFiles += 1;
-            cachedBytes += meta.sizeBytes;
+            cachedBytes += file.sizeBytes;
           }
         }
         totalCachedFiles += cachedFiles;

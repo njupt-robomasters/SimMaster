@@ -1,4 +1,5 @@
 import type { AssetManager } from '@/assets/AssetManager';
+import { AssetIntegrityError } from '@/assets/assetIntegrity';
 import type { RoomAudioAnchor } from '@/net/sync/RoomAudioClock';
 import { alignBgmElement, RoomAudioPlayback, type CueCursor } from './RoomAudioPlayback';
 
@@ -651,10 +652,14 @@ export class AudioManager {
     }
   }
 
-  private async resolveUrl(track: AudioTrackDescriptor): Promise<string> {
+  private async resolveUrl(track: AudioTrackDescriptor): Promise<string | null> {
     if (this.assetManager) {
-      const objUrl = await this.assetManager.getObjectUrl(track.path).catch(() => null);
-      if (objUrl) return objUrl;
+      try {
+        const objUrl = await this.assetManager.getObjectUrl(track.path);
+        if (objUrl) return objUrl;
+      } catch (error) {
+        if (error instanceof AssetIntegrityError) return null;
+      }
       return this.assetManager.getAssetUrl(track.path);
     }
     return `./assets/${track.path}`;
@@ -717,7 +722,7 @@ export class AudioManager {
       }
 
       const url = await this.resolveUrl(track);
-      if (token !== this.bgmRequestToken) return false;
+      if (!url || token !== this.bgmRequestToken) return false;
 
       const el = new Audio(url);
       el.loop = loop;

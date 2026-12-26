@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createHash } from 'node:crypto';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -50,7 +51,7 @@ function mountApp(): HTMLDivElement {
   return hostEl;
 }
 
-function makeTestManifest(appVersion = '0.14.0', fieldSha = 'sha-7v7-v2'): AssetManifest {
+function makeTestManifest(appVersion = '0.14.0', fieldVersion = 'v2'): AssetManifest {
   const entries = [
     {
       path: 'i18n/zh-CN.json',
@@ -58,7 +59,6 @@ function makeTestManifest(appVersion = '0.14.0', fieldSha = 'sha-7v7-v2'): Asset
       bundleId: 'core',
       stage: 0 as const,
       contentType: 'application/json',
-      sha256: 'sha-i18n-v2',
     },
     {
       path: 'venues/default_studio/venue.glb',
@@ -66,22 +66,21 @@ function makeTestManifest(appVersion = '0.14.0', fieldSha = 'sha-7v7-v2'): Asset
       bundleId: 'venue_default_studio',
       stage: 1 as const,
       contentType: 'model/gltf-binary',
-      sha256: 'sha-venue-v2',
     },
     {
       path: 'arenas/rmuc2027_7v7/field.glb',
-      body: 'rmuc-7v7-field-glb-payload',
+      body: 'rmuc-7v7-field-glb-payload-' + fieldVersion,
       bundleId: 'arena_rmuc2027_7v7',
       stage: 1 as const,
       contentType: 'model/gltf-binary',
-      sha256: fieldSha,
     },
   ];
 
   const files = entries.map((e) => ({
     path: e.path,
     sizeBytes: new TextEncoder().encode(e.body).byteLength,
-    sha256: e.sha256,
+    body: e.body,
+    sha256: createHash('sha256').update(e.body).digest('hex'),
     contentType: e.contentType,
     bundleId: e.bundleId,
     stage: e.stage,
@@ -141,8 +140,8 @@ function makeMockAssetManager(manifest: AssetManifest) {
     }
     const cleanUrl = url.split('?')[0];
     const rel = cleanUrl.replace(/^\.\/assets\//, '');
-    const match = manifest.files.find((f) => f.path === rel);
-    return new Response('x'.repeat(match?.sizeBytes ?? 16), { status: 200 });
+    const match = manifest.files.find((f) => f.path === rel) as { body: string; contentType: string } | undefined;
+    return match ? new Response(match.body, { headers: { 'Content-Type': match.contentType } }) : new Response(null, { status: 404 });
   });
 
   const manager = new AssetManager({
@@ -201,8 +200,8 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     window.localStorage.setItem('simmaster.stale.config', '{"old":true}');
     window.sessionStorage.setItem('simmaster.temp.flag', 'stale');
 
-    const oldManifest = makeTestManifest('0.13.0', 'sha-7v7-v1');
-    const newManifest = makeTestManifest('0.14.0', 'sha-7v7-v2');
+    const oldManifest = makeTestManifest('0.13.0', 'v1');
+    const newManifest = makeTestManifest('0.14.0', 'v2');
 
     // Verify evaluateBootRestore detects currentBuildVersion mismatch directly
     const directBuildDecision = evaluateBootRestore(
@@ -356,7 +355,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     const savedRawIdentity = window.localStorage.getItem(IDENTITY_STORAGE_KEY);
     window.localStorage.setItem('simmaster.old.menu.pref', 'legacy');
 
-    const manifest = makeTestManifest('0.14.0', 'sha-7v7-v2');
+    const manifest = makeTestManifest('0.14.0', 'v2');
     const persistedMenu: PersistedSessionState & { buildVersion?: string } = {
       schemaVersion: 2,
       appVersion: manifest.appVersion,
@@ -623,7 +622,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
   });
 
   it('4) applyPlayerVehicleConfig yields 1 rAF with non-blocking progress, ensures robot model, syncs multiplayer.selectSeat for login & spectator logout, and pre-warms built-in robot GLBs after Frame 1', async () => {
-    const manifest = makeTestManifest('0.14.0', 'sha-7v7-v2');
+    const manifest = makeTestManifest('0.14.0', 'v2');
     const { manager } = makeMockAssetManager(manifest);
     const mockEngine = new LocalEngineClient({ clientKind: 'browser' });
     vi.spyOn(mockEngine, 'probeAndConnect').mockResolvedValue(null);

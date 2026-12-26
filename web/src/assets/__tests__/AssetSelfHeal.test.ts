@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -32,65 +33,55 @@ function buildMinimalGlbBuffer(images?: Array<{ uri: string }>): ArrayBuffer {
   return buf;
 }
 
-function makeSelfHealManifest(): AssetManifest {
+function makeSelfHealManifest(payloads: Record<string, string | ArrayBuffer | Uint8Array>): AssetManifest {
   const files = [
     {
       path: 'arenas/manifest.json',
-      sizeBytes: 32,
-      sha256: 'aaaa1111bbbb2222',
       contentType: 'application/json',
       bundleId: 'core',
       stage: 0 as const,
     },
     {
       path: 'arenas/test/field.glb',
-      sizeBytes: 64,
-      sha256: '11223344aabbccdd',
       contentType: 'model/gltf-binary',
       bundleId: 'arena_test',
       stage: 1 as const,
     },
     {
       path: 'arenas/test/floor-print.png',
-      sizeBytes: 16,
-      sha256: '55667788eeff0011',
       contentType: 'image/png',
       bundleId: 'arena_test',
       stage: 1 as const,
     },
     {
       path: 'venues/default_studio/env.hdr',
-      sizeBytes: 24,
-      sha256: '77889900ccddeeff',
       contentType: 'image/vnd.radiance',
       bundleId: 'arena_test',
       stage: 1 as const,
     },
     {
       path: 'arenas/test/floor-print.json',
-      sizeBytes: 40,
-      sha256: '99aabbcc11223344',
       contentType: 'application/json',
       bundleId: 'arena_test',
       stage: 1 as const,
     },
     {
       path: 'arenas/test/physics/props.xml',
-      sizeBytes: 42,
-      sha256: 'ddeeff0055667788',
       contentType: 'application/xml',
       bundleId: 'arena_test',
       stage: 1 as const,
     },
     {
       path: 'arenas/test/ext-albedo.webp',
-      sizeBytes: 18,
-      sha256: 'cafebabe12345678',
       contentType: 'image/webp',
       bundleId: 'arena_test',
       stage: 1 as const,
     },
-  ];
+  ].map((file) => {
+    const payload = payloads[file.path];
+    const bytes = typeof payload === 'string' ? new TextEncoder().encode(payload) : new Uint8Array(payload);
+    return { ...file, sizeBytes: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex') };
+  });
 
   return {
     schemaVersion: 1,
@@ -104,7 +95,7 @@ function makeSelfHealManifest(): AssetManifest {
         labelKey: 'assetBundle.core',
         stage: 0,
         kind: 'core',
-        totalBytes: 32,
+        totalBytes: files[0].sizeBytes,
         fileCount: 1,
         dependencies: [],
       },
@@ -124,7 +115,6 @@ function makeSelfHealManifest(): AssetManifest {
 
 describe('AssetModelLoader + AssetManager end-to-end corrupt-blob self-heal', () => {
   it('self-heals corrupt cached blobs across loadGlb, loadTexture, loadHdr, loadJson, and loadText, persisting repaired bytes back into simmaster-assets without evicting healthy siblings', async () => {
-    const manifest = makeSelfHealManifest();
     const validGlb = buildMinimalGlbBuffer();
     const repairedPngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const repairedHdrBytes = new TextEncoder().encode('#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n');
@@ -132,8 +122,15 @@ describe('AssetModelLoader + AssetManager end-to-end corrupt-blob self-heal', ()
     const repairedXmlText = '<mujoco model="healed"><worldbody/></mujoco>';
     const healthySiblingText = JSON.stringify({ arenas: ['rmul2027_3v3'] });
 
-    // Seed phase returns corrupt bytes for the 5 test assets and healthy bytes for arenas/manifest.json.
-    let serveRepaired = false;
+    const manifest = makeSelfHealManifest({
+      'arenas/manifest.json': healthySiblingText,
+      'arenas/test/field.glb': validGlb,
+      'arenas/test/floor-print.png': repairedPngBytes,
+      'venues/default_studio/env.hdr': repairedHdrBytes,
+      'arenas/test/floor-print.json': repairedJsonText,
+      'arenas/test/physics/props.xml': repairedXmlText,
+      'arenas/test/ext-albedo.webp': new Uint8Array([0x52, 0x49, 0x46, 0x46]),
+    });
     const originFetchCalls: Array<{ url: string; cache?: RequestCache }> = [];
     const blobStore = new Map<string, Blob>();
     let blobSeq = 0;
@@ -176,31 +173,31 @@ describe('AssetModelLoader + AssetManager end-to-end corrupt-blob self-heal', ()
         });
       }
       if (url.startsWith('./assets/arenas/test/field.glb')) {
-        return new Response(serveRepaired ? validGlb : new Uint8Array([0x00, 0x01, 0x02]), {
+        return new Response(validGlb, {
           status: 200,
           headers: { 'Content-Type': 'model/gltf-binary' },
         });
       }
       if (url.startsWith('./assets/arenas/test/floor-print.png')) {
         return new Response(
-          serveRepaired ? repairedPngBytes : new Uint8Array([0xde, 0xad]),
+          repairedPngBytes,
           { status: 200, headers: { 'Content-Type': 'image/png' } },
         );
       }
       if (url.startsWith('./assets/venues/default_studio/env.hdr')) {
         return new Response(
-          serveRepaired ? repairedHdrBytes : new Uint8Array([0x00, 0xff]),
+          repairedHdrBytes,
           { status: 200, headers: { 'Content-Type': 'image/vnd.radiance' } },
         );
       }
       if (url.startsWith('./assets/arenas/test/floor-print.json')) {
-        return new Response(serveRepaired ? repairedJsonText : '{broken json!!!', {
+        return new Response(repairedJsonText, {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
       }
       if (url.startsWith('./assets/arenas/test/physics/props.xml')) {
-        return new Response(serveRepaired ? repairedXmlText : 'NOT_VALID_XML', {
+        return new Response(repairedXmlText, {
           status: 200,
           headers: { 'Content-Type': 'application/xml' },
         });
@@ -241,11 +238,12 @@ describe('AssetModelLoader + AssetManager end-to-end corrupt-blob self-heal', ()
         forceMemory: true,
       });
 
-      // Populate cache with the 5 corrupt payloads + 1 healthy sibling
+      // Simulate a corrupt browser cache after a successful verified download.
       await manager.loadBundleWithDeps('arena_test', { blocking: false });
-
-      // Flip origin to return healthy bytes and clear recorded origin fetch calls
-      serveRepaired = true;
+      const storage = (manager as unknown as { storage: { memRecords: Map<string, { blob: Blob }> } }).storage;
+      for (const file of manifest.files.slice(1, 6)) {
+        storage.memRecords.get(file.path)!.blob = new Blob([new Uint8Array(file.sizeBytes)], { type: file.contentType });
+      }
       originFetchCalls.length = 0;
 
       const warnings: string[] = [];
@@ -282,13 +280,9 @@ describe('AssetModelLoader + AssetManager end-to-end corrupt-blob self-heal', ()
 
       // Verify ALL FIVE hit origin with `?v=<sha8>` and `cache: 'no-store'`
       expect(originFetchCalls).toEqual(
-        expect.arrayContaining([
-          { url: './assets/arenas/test/field.glb?v=11223344', cache: 'no-store' },
-          { url: './assets/arenas/test/floor-print.png?v=55667788', cache: 'no-store' },
-          { url: './assets/venues/default_studio/env.hdr?v=77889900', cache: 'no-store' },
-          { url: './assets/arenas/test/floor-print.json?v=99aabbcc', cache: 'no-store' },
-          { url: './assets/arenas/test/physics/props.xml?v=ddeeff00', cache: 'no-store' },
-        ]),
+        expect.arrayContaining(manifest.files.slice(1, 6).map((file) => ({
+          url: './assets/' + file.path + '?v=' + file.sha256.slice(0, 8), cache: 'no-store',
+        }))),
       );
 
       // Healthy sibling `arenas/manifest.json` was NEVER evicted or re-fetched
