@@ -495,6 +495,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
       enableWasmWorker: false,
       autoRunLoop: false,
       initialArenaId: 'rmuc2027_7v7',
+      initialProfileId: 'tunnel_sentry',
       initialRobotId: 4,
     });
     let hilPoseListener: ((pose: McuHilPosePayload) => void) | null = null;

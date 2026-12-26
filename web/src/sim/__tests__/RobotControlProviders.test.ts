@@ -1,0 +1,131 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { McuHilPosePayload } from '@/contracts';
+import { DirectControlProvider } from '../control/DirectControlProvider';
+import { McuHilControlProvider } from '../control/McuHilControlProvider';
+import { RemotePeerControlProvider } from '../control/RemotePeerControlProvider';
+import { EMPTY_DIRECT_INPUT } from '../sessionFrameAssembler';
+import { WebLocalSession } from '../WebLocalSession';
+
+function pose(): McuHilPosePayload {
+  return {
+    running: true, robotId: 3, arenaId: 'rmuc2027_7v7', profileId: 'wheel_leg',
+    simTimeSec: 1.25, mcuTimeUs: 1250000, localRobotTimeScale: 0.7,
+    position: { x: 3.2, y: 0, z: 0.7 }, orientation: { x: 0, y: 0, z: 0, w: 1 },
+    linearVelocity: { x: -1, y: 0, z: 0 }, angularVelocity: { x: 0, y: 0, z: 0 },
+    gimbalYawRad: 0.25, gimbalPitchRad: -0.1, joints: { yaw_joint: 0.25 }, isGrounded: true,
+    physicsStepMs: 0.98, cpuLoadPct: 38, memoryMb: 200, circuitBreakerTrips: 0, boards: [],
+    energy: {
+      powerW: 71, bufferJ: 52, capacitorJ: 1440, capacityJ: 2000, thrustScale: 1,
+      cutSeconds: 0, capacitorEnabled: true, limitEnabled: true, limitW: 80,
+    },
+    shots: [{ origin: { x: 3.1, y: 0, z: 0.8 }, velocity: { x: -25, y: 0, z: 0 } }],
+    customUiGraphics: [{
+      name: 1, type: 0, layer: 1, color: 6, width: 2, x: 10, y: 10, endX: 80, endY: 80,
+      radius: 0, startAngle: 0, endAngle: 0, fontSize: 0, text: '',
+    }],
+  };
+}
+
+describe('WebLocalSession drive providers', () => {
+  it('uses one selected local provider alongside remote peers and excludes the local seat from peer motion', async () => {
+    const direct = new DirectControlProvider();
+    const mcu = new McuHilControlProvider();
+    const remote = new RemotePeerControlProvider();
+    const directStep = vi.spyOn(direct, 'step');
+    const mcuStep = vi.spyOn(mcu, 'step');
+    const remoteStep = vi.spyOn(remote, 'step');
+    const session = new WebLocalSession({ enableWasmWorker: false, controlProviders: { direct, mcu, remote } });
+    const inputSink = { sendDirect: vi.fn(), sendVt13: vi.fn() };
+    const fired = vi.fn();
+    session.subscribeShotFired(fired);
+    try {
+      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      session.setRemotePlayerOnline(103, true, 'wheel_leg');
+      const sample = vi.fn(() => [
+        { robotId: 3, position: { x: 11, y: 0, z: 0.24 } },
+        { robotId: 103, position: { x: -2, y: 2, z: 0.24 } },
+      ]);
+      session.setRemoteMotionProvider(sample);
+      session.pushInput({ ...EMPTY_DIRECT_INPUT, moveForward: 1 }, inputSink);
+      session.stepFrame(0.02);
+      expect(directStep).toHaveBeenCalledOnce();
+      expect(inputSink.sendDirect).toHaveBeenCalledOnce();
+      expect(remoteStep.mock.results[0].value).toHaveLength(1);
+
+      const telemetry = pose();
+      session.setControlSource('mcu');
+      session.setAutoAimToggle(true);
+      session.pushInput({ ...EMPTY_DIRECT_INPUT, firePrimary: true, jump: true, gimbalYawDeltaRad: 2 }, inputSink);
+      expect(inputSink.sendVt13).toHaveBeenCalledOnce();
+      expect(session.ingestMcuHilPose(telemetry)).toBe(true);
+      expect(session.ingestMcuHilPose(telemetry)).toBe(false);
+      for (let i = 0; i < 4; i++) session.stepFrame(0.02, { measuredStepMs: 200 });
+      expect(directStep).toHaveBeenCalledOnce();
+      expect(mcuStep).toHaveBeenCalledTimes(4);
+      expect(remoteStep).toHaveBeenCalledTimes(5);
+      expect(mcuStep.mock.calls[3][0].worldDtSec).toBe(0.02);
+      expect(mcuStep.mock.calls[3][0].localDtSec).toBeLessThan(0.02);
+      expect(fired).toHaveBeenCalledOnce();
+      const physics = session.getPhysicsBridge();
+      expect(physics.getRobotState(3)).toMatchObject({
+        position: telemetry.position, joints: telemetry.joints, gimbalWorldYawRad: 0.25,
+        chassisPowerWatts: 71, superCapEnergyRatio: 0.72,
+      });
+      expect(physics.getRobotState(103)?.position).toEqual(sample.mock.results[0].value[1].position);
+      expect(session.getLatestMatchSnapshot().customUiGraphics).toHaveLength(1);
+      expect(session.getLatestMatchSnapshot().localChassisEnergy?.powerW).toBe(71);
+      expect(session.getLatestRenderFrame().robots.find((r) => r.robotId === 3)?.position).toEqual(telemetry.position);
+
+      session.setRemoteMotionProvider(null);
+      session.setControlSource('direct');
+      session.ingestMcuHilPose(pose());
+      session.stepFrame(0.02);
+      expect(sample).toHaveBeenCalledTimes(5);
+      expect(directStep).toHaveBeenCalledTimes(2);
+      expect(session.getMcuHilTelemetry()).toBeNull();
+      expect(session.getLatestMatchSnapshot().customUiGraphics ?? []).toHaveLength(0);
+      expect(session.getLatestMatchSnapshot().localChassisEnergy?.powerW).not.toBe(71);
+      expect(fired).toHaveBeenCalledOnce();
+    } finally {
+      session.dispose();
+    }
+  });
+
+  it('releases stale HIL state on silence, stop and seat switches, and ignores late or cached events', async () => {
+    const session = new WebLocalSession({ enableWasmWorker: false });
+    const fired = vi.fn();
+    session.subscribeShotFired(fired);
+    try {
+      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      session.setControlSource('mcu');
+      const source = pose();
+      session.ingestMcuHilPose(source, true);
+      session.stepFrame(0.02);
+      expect(fired).not.toHaveBeenCalled();
+      expect(session.getMcuHilTelemetry()).toBe(source);
+      for (let i = 0; i < 21; i++) session.stepFrame(0.05);
+      expect(session.getMcuHilTelemetry()).toBeNull();
+      expect(session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)?.rfidMask1).toBe(0);
+      expect(session.getLatestMatchSnapshot().customUiGraphics ?? []).toHaveLength(0);
+      expect(session.getLatestMatchSnapshot().localChassisEnergy).toBeUndefined();
+      expect(session.getPhysicsBridge().getRobotState(3)?.position).toEqual(source.position);
+      expect(session.ingestMcuHilPose(pose())).toBe(true);
+      expect(fired).toHaveBeenCalledOnce();
+      session.ingestMcuHilPose({ ...pose(), running: false });
+      expect(session.getMcuHilTelemetry()).toBeNull();
+      await session.setLocalPlayerSeat(4, 'wheel_leg');
+      session.ingestMcuHilPose(pose());
+      expect(session.getMcuHilTelemetry()).toBeNull();
+      expect(fired).toHaveBeenCalledOnce();
+      session.ingestMcuHilPose({ ...pose(), robotId: 4 });
+      expect(fired).toHaveBeenCalledTimes(2);
+      session.stepFrame(0.02);
+      expect(session.getLatestMatchSnapshot().localChassisEnergy).toMatchObject({ robotId: 4, powerW: 71 });
+      session.stopArena();
+      expect(session.getMcuHilTelemetry()).toBeNull();
+      expect(session.getLatestMatchSnapshot().customUiGraphics ?? []).toHaveLength(0);
+    } finally {
+      session.dispose();
+    }
+  });
+});

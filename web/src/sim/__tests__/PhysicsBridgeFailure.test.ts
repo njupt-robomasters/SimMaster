@@ -5,6 +5,8 @@ import { useAppStore } from '@/store';
 import { WebLocalSession } from '../WebLocalSession';
 import { MujocoDirectEngine } from '../physics/MujocoDirectCore';
 import { PhysicsBridge } from '../physics/PhysicsBridge';
+import { RefereeBuffSource } from '../referee/RuleSet2027';
+import { formatOfficialBuffItems } from '@/ui/hud/utils/matchEconomyAndBuffs';
 import { RobotManifestRegistry } from '../RobotManifestRegistry';
 import type { MujocoWorkerOutbound, WorkerLoadSceneRequest, WorkerResetPoseRequest } from '../physics/mujoco.worker';
 
@@ -294,6 +296,86 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
 
     bridge.dispose();
     session.dispose();
+  });
+
+  it('uses one HIL field sample per world step and never refreshes base defense from a late WASM reply', async () => {
+    const worker = new MockWorker();
+    const session = new WebLocalSession({
+      enableWasmWorker: true, workerFactory: () => worker as unknown as Worker, fetchImpl: makeSuccessFetch(),
+    });
+    try {
+      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      const bridge = session.getPhysicsBridge();
+      await bridge.waitForPendingLoad();
+      const load = worker.posted[0] as WorkerLoadSceneRequest;
+      worker.emitMessage({ type: 'scene-loaded', requestId: load.requestId, ok: true });
+      const sample = (x: number, y: number, z = 0.24) => ({
+        robotId: 3, profileId: 'wheel_leg', arenaId: 'rmuc2027_7v7', position: { x, y, z },
+        orientation: { x: 0, y: 0, z: 0, w: 1 }, linearVelocity: { x: 0, y: 0, z: 0 },
+        angularVelocity: { x: 0, y: 0, z: 0 }, joints: { yaw_joint: 0.55 },
+        gimbalYawRad: 0.45, gimbalPitchRad: 0.1, isGrounded: true,
+      });
+      const workerBase = {
+        ...sample(11, 0), type: 'state' as const, isFolded: false, legHeightM: 0.14,
+        pitchPivotWorld: { x: 11, y: 0, z: 0.5 }, chassisPowerWatts: 50, bufferEnergyJ: 60,
+        superCapEnergyJ: 2000, superCapCapacityJ: 2000, superCapEnergyRatio: 1,
+        chassisCutSeconds: 0, superCapEnabled: true, powerLimitEnabled: true, powerLimitW: 60,
+        overpowerTripped: false, stepDurationMs: 0.5, simTimeSec: 1, circuitBreakerTrips: 0,
+      };
+      const robot = () => session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)!;
+      const defense = () => formatOfficialBuffItems(robot()).find((item) => item.icon === 'defense');
+      const field = vi.spyOn(session.getRefereeEngine(), 'updateField');
+      worker.emitMessage(workerBase);
+      session.stepFrame(0.05);
+      expect(defense()).toMatchObject({ valueText: '50%', sustained: true, remainingSeconds: 2 });
+      expect(bridge.getLatestPitchPivotWorld()?.x).toBe(11);
+      session.setExternalLocalPose(sample(5.23, 0));
+      worker.emitMessage({ ...workerBase, overpowerTripped: true });
+      session.stepFrame(0.05, { measuredStepMs: 250 });
+      expect(field).toHaveBeenCalledTimes(2);
+      expect(bridge.getLatestPitchPivotWorld()).toBeUndefined();
+      expect(robot().chassisCutSeconds).toBe(0);
+      expect(robot().rfidMask1 & (1 << 14)).toBeTruthy();
+      expect(defense()?.remainingSeconds).toBeCloseTo(1.95);
+      session.setExternalLocalPose(sample(3.2, 0, 0.65));
+      for (let i = 0; i < 40; i++) session.stepFrame(0.05, { measuredStepMs: 250 });
+      expect(robot().buffs.some((b) => b.sourceCode === RefereeBuffSource.BaseTerritory)).toBe(false);
+      expect(defense()).toMatchObject({ valueText: '25%', sustained: true });
+      expect(session.getLatestRenderFrame().robots[0].joints.yaw_joint).toBe(0.55);
+      session.setExternalLocalPose(sample(5.78, 5.04));
+      session.stepFrame(0.05);
+      session.setExternalLocalPose(sample(5.78, 5.9));
+      session.stepFrame(0.05);
+      expect(defense()).toMatchObject({ valueText: '50%', sustained: false });
+      const crossingTime = defense()!.remainingSeconds;
+      session.setExternalLocalPose(sample(12.55, -4.62));
+      session.stepFrame(0.05);
+      expect(defense()).toMatchObject({ valueText: '50%', sustained: true, durationSeconds: 2 });
+      session.setExternalLocalPose(sample(0, 0));
+      session.stepFrame(0.05);
+      expect(defense()?.remainingSeconds).toBeCloseTo(crossingTime - 0.1);
+      expect(defense()?.sustained).toBe(false);
+      expect(worker.posted.at(-1)).toMatchObject({ type: 'sync-props' });
+      session.setExternalLocalPose(null);
+      expect(worker.posted.at(-1)).toMatchObject({ type: 'set-pose', position: { x: 0, y: 0 } });
+      worker.emitMessage({ type: 'prop-transforms', requestId: load.requestId });
+      session.stepFrame(0.05);
+      expect(worker.posted.at(-1)).toMatchObject({ type: 'step' });
+      worker.emitMessage(workerBase);
+      session.stepFrame(0.05);
+      expect(bridge.getRobotState(3)?.position.x).toBe(11);
+      session.setExternalLocalPose(sample(3.2, 0));
+      await session.setLocalPlayerSeat(0);
+      await session.setLocalPlayerSeat(4, 'wheel_leg');
+      session.setExternalLocalPose(sample(5.23, 0));
+      session.stepFrame(0.05);
+      expect(bridge.engineBackend).toBe('mujoco-wasm');
+      expect(bridge.getRobotState(4)?.position.x).not.toBe(5.23);
+      session.stopArena();
+      expect(worker.terminated).toBe(true);
+    } finally {
+      session.dispose();
+    }
   });
 
   it('routes arena.xml, props.xml, robot.xml, and .stl collision mesh fetches through injected assetUrlResolver (with graceful fetchImpl fallback)', async () => {

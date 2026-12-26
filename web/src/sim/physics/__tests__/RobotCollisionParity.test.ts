@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ArenaId, DirectControlInput } from '@/contracts';
 import {
   quatFromAxisAngle,
@@ -191,6 +191,11 @@ class InProcessRealMujocoWorker {
       case 'set-pose':
         this.engine.setPose(msg);
         break;
+      case 'sync-props': {
+        const dynamicPropTransforms = this.engine.syncPropTransforms(msg.props);
+        this.onmessage?.({ data: { type: 'prop-transforms', requestId: msg.requestId, dynamicPropTransforms } } as MessageEvent);
+        break;
+      }
       case 'dispose':
         this.engine.dispose();
         break;
@@ -207,6 +212,44 @@ class InProcessRealMujocoWorker {
 }
 
 describe('Robot-to-Robot Collision Parity (Legacy .NET SimMaster 1:1)', () => {
+  it('keeps MuJoCo prop transforms live while the local robot is driven exclusively by HIL', async () => {
+    const worker = new InProcessRealMujocoWorker();
+    const session = new WebLocalSession({
+      enableWasmWorker: true, workerFactory: () => worker as unknown as Worker,
+      fetchImpl: makeRealAssetsFetch(), reportPhysicsErrorsToStore: false,
+    });
+    try {
+      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      const physics = session.getPhysicsBridge();
+      await physics.waitForPendingLoad();
+      await worker.waitForSceneLoaded();
+      expect(physics.isWasmReady()).toBe(true);
+      const collider = physics.getArenaCollider()!;
+      const updated = vi.spyOn(collider, 'updateDynamicPropTransforms');
+      session.stepFrame(1 / 60);
+      const lastDirectTime = worker.engine.getCurrentState()!.simTimeSec;
+      session.setExternalLocalPose({
+        robotId: 3, arenaId: 'rmuc2027_7v7', profileId: 'wheel_leg',
+        position: vec3(3.2, 0, 0.65), orientation: quatFromAxisAngle(vec3(0, 0, 1), 0),
+        linearVelocity: vec3(0, 0, 0), angularVelocity: vec3(0, 0, 0),
+        isGrounded: true, gimbalYawRad: 0, gimbalPitchRad: 0, joints: { gimbal_yaw_joint: 0 },
+      });
+      updated.mockClear();
+      for (let i = 0; i < 45; i++) session.stepFrame(0.05);
+      expect(updated).toHaveBeenCalled();
+      expect(worker.engine.getCurrentState()!.simTimeSec).toBe(lastDirectTime);
+      expect(physics.getRobotState(3)?.position).toEqual(vec3(3.2, 0, 0.65));
+      const self = session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)!;
+      expect(self.buffs.filter((b) => b.kind === 0)).toMatchObject([{ value: 0.25, isSustainedActive: true }]);
+      session.setControlSource('direct');
+      session.stepFrame(1 / 60);
+      expect(worker.engine.getCurrentState()!.simTimeSec).toBeGreaterThan(lastDirectTime);
+      expect(worker.engine.getCurrentState()!.position.x).toBeCloseTo(3.2, 1);
+    } finally {
+      session.dispose();
+    }
+  }, 30000);
+
   it('generates MuJoCo composite XML with robot conaffinity bit 2 (5) and 13 zero-DOF mocap obstacle proxies', () => {
     const wlReq = loadRealSceneRequest('lab_flat', 'wheel_leg', 3);
     const wlXml = composeCombinedSceneXml(wlReq, '/working/test_wl');

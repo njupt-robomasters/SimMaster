@@ -1,4 +1,5 @@
 import type { MatchRobotSnapshot, MatchSnapshot } from '@/contracts';
+import { RefereeBuffKind } from '@/sim/referee/RuleSet2027';
 import type { ControlZoneDisplayItem, OfficialBuffDisplayItem } from '../hudTypes';
 
 export const CHASSIS_BUFFER_CAPACITY_J = 60;
@@ -180,115 +181,59 @@ export function formatOfficialBuffItems(
     });
   }
 
-  let bestDef = 0;
-  let defRem = 0;
-  let defTot = 1;
-  let bestVuln = 0;
-  let vulnRem = 0;
-  let vulnTot = 1;
-  let bestHeal: { val: number; rem: number; tot: number } | null = null;
-  let bestCool: { text: string; strength: number; rem: number; tot: number } | null = null;
-  let bestAtk: { val: number; rem: number; tot: number } | null = null;
-
-  for (const b of robot.buffs) {
-    if (b.remainingSeconds <= 0.01) continue;
-    const tot = Math.max(b.totalSeconds || b.remainingSeconds, b.remainingSeconds, 0.1);
-    switch (b.kind) {
-      case 0:
-        if (b.value > bestDef) {
-          bestDef = b.value;
-          defRem = b.remainingSeconds;
-          defTot = tot;
-        }
-        break;
-      case 1:
-        if (!bestHeal || b.value > bestHeal.val) bestHeal = { val: b.value, rem: b.remainingSeconds, tot };
-        break;
-      case 2: {
-        const strength = (b.value - 1) * Math.max(1, robot.coolingRate);
-        if (!bestCool || strength > bestCool.strength) {
-          bestCool = { text: `×${Number(b.value.toFixed(1))}`, strength, rem: b.remainingSeconds, tot };
-        }
-        break;
-      }
-      case 3:
-        if (!bestCool || b.value > bestCool.strength) {
-          bestCool = { text: `+${Math.round(b.value)}/s`, strength: b.value, rem: b.remainingSeconds, tot };
-        }
-        break;
-      case 4:
-        if (!bestAtk || b.value > bestAtk.val) bestAtk = { val: b.value, rem: b.remainingSeconds, tot };
-        break;
-      case 5:
-        if (b.value > bestVuln) {
-          bestVuln = b.value;
-          vulnRem = b.remainingSeconds;
-          vulnTot = tot;
-        }
-        break;
-      default:
-        break;
+  const strongest = new Map<number, MatchRobotSnapshot['buffs'][number]>();
+  const strength = (buff: MatchRobotSnapshot['buffs'][number]) =>
+    buff.kind === RefereeBuffKind.CoolingMultiplier ? (buff.value - 1) * robot.coolingRate : buff.value;
+  for (const buff of robot.buffs) {
+    const remainingSeconds = buff.isSustainedActive ? buff.totalSeconds : buff.remainingSeconds;
+    if (remainingSeconds <= 0 || strength(buff) <= 0) continue;
+    const key = buff.kind === RefereeBuffKind.CoolingMultiplier ? RefereeBuffKind.CoolingBonus : buff.kind;
+    const current = strongest.get(key);
+    if (current) {
+      const order = strength(buff) - strength(current) ||
+        Number(Boolean(buff.isSustainedActive)) - Number(Boolean(current.isSustainedActive)) ||
+        remainingSeconds - current.remainingSeconds;
+      if (order <= 0) continue;
     }
+    strongest.set(key, { ...buff, remainingSeconds });
   }
 
-  const netDef = bestDef - bestVuln;
-  if (netDef > 1e-4) {
-    const pct = `${Math.round(netDef * 100)}%`;
+  function addBuff(
+    buff: MatchRobotSnapshot['buffs'][number], icon: OfficialBuffDisplayItem['icon'],
+    valueText: string, label: string, unit = '',
+  ) {
+    const { remainingSeconds, totalSeconds, isSustainedActive } = buff;
+    const time = isSustainedActive ? '持续生效' : `${Math.ceil(remainingSeconds)}s`;
     items.push({
-      id: 'defense',
-      icon: 'defense',
-      valueText: pct,
-      remainingSeconds: defRem,
-      durationSeconds: defTot,
-      detail: `防御增益 · ${pct} · ${Math.ceil(defRem)}s`,
-    });
-  } else if (netDef < -1e-4) {
-    const pct = `-${Math.round(-netDef * 100)}%`;
-    items.push({
-      id: 'vulnerability',
-      icon: 'vulnerability',
-      valueText: pct,
-      remainingSeconds: vulnRem,
-      durationSeconds: vulnTot,
-      detail: `易伤减益 · ${pct} · ${Math.ceil(vulnRem)}s`,
+      id: icon, icon, valueText, remainingSeconds,
+      durationSeconds: Math.max(totalSeconds || remainingSeconds, remainingSeconds, 0.1),
+      sustained: isSustainedActive,
+      detail: `${label} · ${valueText}${unit} · ${time}`,
     });
   }
 
-  if (bestHeal && bestHeal.val > 0) {
-    const pctVal = bestHeal.val <= 1 ? bestHeal.val * 100 : (bestHeal.val / Math.max(1, robot.maxHp)) * 100;
-    const txt = `${Math.max(1, Math.round(pctVal))}%`;
-    items.push({
-      id: 'healing',
-      icon: 'healing',
-      valueText: txt,
-      remainingSeconds: bestHeal.rem,
-      durationSeconds: bestHeal.tot,
-      detail: `回血增益 · ${txt}/s · ${Math.ceil(bestHeal.rem)}s`,
-    });
+  const defense = strongest.get(RefereeBuffKind.Defense);
+  const vulnerability = strongest.get(RefereeBuffKind.Vulnerability);
+  const net = (defense?.value ?? 0) - (vulnerability?.value ?? 0);
+  if (net > 1e-6 && defense) {
+    addBuff(defense, 'defense', `${Math.round(net * 100)}%`, '防御增益');
+  } else if (net < -1e-6 && vulnerability) {
+    addBuff(vulnerability, 'vulnerability', `-${Math.round(-net * 100)}%`, '易伤减益');
   }
-
-  if (bestCool) {
-    items.push({
-      id: 'cooling',
-      icon: 'cooling',
-      valueText: bestCool.text,
-      remainingSeconds: bestCool.rem,
-      durationSeconds: bestCool.tot,
-      detail: `冷却增益 · ${bestCool.text} · ${Math.ceil(bestCool.rem)}s`,
-    });
+  const healing = strongest.get(RefereeBuffKind.Healing);
+  if (healing) {
+    const ratio = healing.value <= 1 ? healing.value : healing.value / Math.max(1, robot.maxHp);
+    addBuff(healing, 'healing', `${Math.max(1, Math.round(ratio * 100))}%`, '回血增益', '/s');
   }
-
-  if (bestAtk && bestAtk.val > 0) {
-    const txt = `×${Number(bestAtk.val.toFixed(1))}`;
-    items.push({
-      id: 'attack',
-      icon: 'attack',
-      valueText: txt,
-      remainingSeconds: bestAtk.rem,
-      durationSeconds: bestAtk.tot,
-      detail: `攻击增益 · ${txt} · ${Math.ceil(bestAtk.rem)}s`,
-    });
+  const cooling = strongest.get(RefereeBuffKind.CoolingBonus);
+  if (cooling) {
+    const text = cooling.kind === RefereeBuffKind.CoolingMultiplier
+      ? `×${Number(cooling.value.toFixed(1))}`
+      : `+${Math.round(cooling.value)}/s`;
+    addBuff(cooling, 'cooling', text, '冷却增益');
   }
+  const attack = strongest.get(RefereeBuffKind.Attack);
+  if (attack) addBuff(attack, 'attack', `×${Number(attack.value.toFixed(1))}`, '攻击增益');
 
   return items;
 }
