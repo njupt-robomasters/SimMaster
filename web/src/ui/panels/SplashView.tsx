@@ -78,7 +78,7 @@ export function SplashView({
   onEnter,
   onCancel,
   onRetry,
-  emblemUrl = './assets/images/brand/emblem.png?v=sm3',
+  emblemUrl = './assets/images/brand/emblem.png',
   className = '',
 }: SplashViewProps) {
   const { language } = useI18n();

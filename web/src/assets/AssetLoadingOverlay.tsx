@@ -48,7 +48,7 @@ function EmblemMark({ emblemUrl }: { emblemUrl: string }) {
  */
 export function AssetLoadingOverlay({
   progress,
-  emblemUrl = './assets/images/brand/emblem.png?v=sm3',
+  emblemUrl = './assets/images/brand/emblem.png',
   onCancel,
   onRetry,
   className = '',

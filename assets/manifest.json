@@ -3,14 +3,14 @@
   "appVersion": "0.13.0",
   "generatedAtIso": "2026-12-25T20:28:19.058Z",
   "maxSingleFileBytes": 15018504,
-  "totalBytes": 70391088,
+  "totalBytes": 70405174,
   "bundles": {
     "core": {
       "id": "core",
       "labelKey": "assetBundle.core",
       "stage": 0,
       "kind": "core",
-      "totalBytes": 1013870,
+      "totalBytes": 1027956,
       "fileCount": 26,
       "dependencies": []
     },
@@ -617,8 +617,8 @@
     },
     {
       "path": "images/brand/emblem.png",
-      "sizeBytes": 12771,
-      "sha256": "ab4f8676f22f1862119cb15826d1dd2f08088b28926c2c492f289f9970b39dbd",
+      "sizeBytes": 26857,
+      "sha256": "3cffe89d7ce119b1feb5aabafe7f306a4e54f126e4e406a9d94f7a7aac4a9dc6",
       "contentType": "image/png",
       "bundleId": "core",
       "stage": 0,
