@@ -15,6 +15,36 @@
 ## 二、高优先级待修复 / 交接未完成项（⏳ 待完成）
 
 ### 1. 本轮实测新发现缺陷（最高优先）
+- [⏳ 待完成] **【工单 MP-1】刷新页面 / 关闭浏览器重开恢复最后页面、联机房间与最后登录机器人席位**：
+  - **现象**：① 联机中刷新浏览器（含移交房主后变为管理员的成员）会直接退回单机模式；② 房主或成员关闭浏览器再重开会回到起始主菜单，无法自动回到之前的房间；③ 最后一次登录的机器人席位未跨重开记忆。
+  - **精确根因**：
+    - `web/src/app/SessionPersistence.ts`（L470–L526）仅把 `SIMMASTER_SESSION_V2` 存 `sessionStorage` 且强门禁 `isReloadNavigation()`，关闭重开必然丢弃最后页面与房间状态；
+    - `web/src/app/SimMasterRuntime.ts`（L1185–L1244）在 `instant-restore` 恢复 `arena` 时无条件调用 `handleStartSolo(...)`，完全未消费已保存的 `roomCode` / `wasRoomOwner` 自动回房。
+  - **执行建议**：
+    - 将「最后页面状态 + 最后联机房间（`roomCode`/`roomName`/`wasRoomOwner`/`savedAtMs`）+ 最后一次登录的机器人席位（`selectedProfileId`/`selectedTeam`/`selectedRobotId`/`controlSource`/`cameraMode`）」持久化到 `localStorage`（仅在用户**主动**点退出房间/返回主菜单时清除 `lastRoom`，刷新或关闭窗口保留）；
+    - 刷新/重开时若存在有效期内 `lastRoom`：先按上次赛场与席位加载并后台发起 `joinRoomByCode` 自动重连（原房主自动衔接 `owner-return` 恢复房主权限，普通成员/移交后的管理员无缝回房并尝试恢复上次登录的机器人席位，席位被占则优雅退观战；若房间已解散/超时则温和提示并回落）；
+    - 需同步补齐快速刷新重连的 `DUPLICATE_IDENTITY` 宽限窗，避免同身份秒刷时被旧连接未断开误拒；同时注意多开同浏览器标签页防抢房/防覆盖（例如 Tab 级 `sessionStorage` 优先、跨重开才回退 `localStorage`）。
+- [⏳ 待完成] **【工单 MP-2】移交房主弹出矛盾双弹窗（“移交成功”+“原房主已重连”）& 右键机器人补齐“移交房主”**：
+  - **精确根因**：
+    - `HostMigrationController.ts`（L238–L300）`transferAuthorityToPeer()` 复用了 `owner-return` 的 `host_handover_snapshot` 通道并把 `originalHostPublicId` 改写为新房主；
+    - 新房主在 `ownerReturnVerifier.ts`（L749–L752）收到后无条件发射 `'owner-return-completed'` 并广播 `host_claim`，原房主及其他成员在 L390 因 `claimedByPublicId === originalHostPublicId` 同样判成 `'owner-return-completed'` → `RuntimeCommandRegistrar.ts` L1428 弹出「原房主已重连并恢复房主权限」，叠加 `HudRoomPanel.tsx` L573 手动弹的「已将房主权限移交至 XX」，导致矛盾双弹窗；
+    - `web/src/ui/hud/scoreboard/RobotPrecisionRefereeMenu.tsx`（L310–L350）成员管理区目前只有「设为/撤销管理员」和「踢出战车」，缺少「移交房主」。
+  - **执行建议**：
+    - 在 `host_handover_snapshot` / `host_claim` 增加显式区分字段（如 `transferKind: 'voluntary-transfer' | 'owner-return'`）并引入独立事件 `'host-transferred'`，将「主动移交」与「断线回归」彻底解耦；由单一事件源按角色（原房主/新房主/其他成员）各自仅弹 1 条精准中文提示，删除 `HudRoomPanel.tsx` 重复手动 `pushToast`；
+    - 在 `RobotPrecisionRefereeMenu.tsx` 与 `ArenaViewport.tsx` 扩展 `onMemberAction` 支持 `'transfer-host'`，当本地是房主且右键其他在线成员操控的战车时显示「移交房主」。
+- [⏳ 待完成] **【工单 MP-3】授予 / 撤销管理员时通知当事成员**：
+  - **精确根因**：`HudRoomPanel.tsx`（L551）与 `ArenaViewport.tsx`（L1021）仅在操作者（房主）本地弹 Toast；被设/被撤销成员在 `RuntimeCommandRegistrar.ts` `bindMultiplayerStoreSync` 收到 `mpSnap.members` 更新后未做 `isAdmin` 状态跃迁检测。
+  - **执行建议**：在 `bindMultiplayerStoreSync` 中按 `roomId` 追踪本地成员上一次的 `{ isOwner, isActingHost, isAdmin }`（忽略首次入房初始化及移交房主降级），当同房间内 `isAdmin` 从 `false → true` 弹「房主已将你设为管理员」，`true → false` 弹「你的管理员权限已被撤销」（覆盖单个操作与「一键撤销全部管理员」）。
+- [⏳ 待完成] **【工单 MP-4】联机 BGM 播放时间轴同步与时钟漂移平滑缩放（`playbackRate` 追赶）**：
+  - **精确根因**：`SimMasterRuntime.ts`（L1440–L1506）`syncBgmForCurrentContext()` 仅在 `MatchStage` 切换瞬间触发 `playBgm`，未同步房主播放偏移，导致网络延迟、晚加入、AudioContext 解锁时机差与本地时钟误差引起各端 BGM 明显不同步。
+  - **执行建议**：
+    - 房主广播/同步权威 BGM 锚点（`trackId`、`stage`、`paused`、`anchorHostTimeMs`、`anchorTrackOffsetSec`、`generation`；比赛期可直接挂钩权威阶段起止时间与暂停累计）；结合心跳 RTT 维护平滑低通的 `hostClockOffsetMs`；
+    - 在 `web/src/audio/AudioManager.ts` 对 `bgmElement` 开启 `preservesPitch = true`（变速不变调）并运行 250–500 ms 闭环追赶（处理循环点环形最短误差）：`|err| < 40 ms` 保持 `1.0`；`40..800 ms` 平滑比例缩放 `playbackRate ∈ [0.96, 1.04]` 悄无声息拉齐；`|err| > 800 ms`（如刚入房/刚解锁/切后台回来）直接 `currentTime` 硬对齐后再交回倍速微调；`countdown_5s` / `match_end` Cue 同样按房主剩余时间校准或过期跳过。
+- [⏳ 待完成] **【工单 MP-5】左上角联机胶囊去告警黄，统一沉稳蓝框与非焦虑权限区分色**：
+  - **精确根因**：`web/src/ui/arena/room/RoomCapsuleTrigger.tsx`（L39–L58）与 `HudRoomPanel.tsx`（L768）在代理房主/迁移态把外框、状态点及面板顶边染成告警感强的 `SM_THEME.amber` / `#F4A261`（容易让用户误以为异常告警）。
+  - **执行建议**：
+    - 胶囊外框与在线状态点**始终保持沉稳科技蓝边框 + 在线绿点**（仅异常断链/未连接才用错误态），代理房主只在徽章文案标明「代理房主」，不再把整个边框/顶边/横幅变成焦虑感告警黄；
+    - 角色徽章文字做清晰且安心的权限区分：**房主 / 代理房主 / 管理员** 统一用柔和高级的暖橙金（低刺眼度、无警示感，例如 `#E09F5A` 或与用户确认的暖橙色），普通成员用中性冷灰蓝 `#9EB5CE`，直观区分权限又不制造焦虑。
 - [⏳ 待完成] **MCU 仿真模式跳上高地后 50% 防御增益进度条不掉**（根因已 100% 锁定；官方防御增益图标已核对 1:1 准确）：
   - **官方图标结论**：对照 `refs/裁判系统/RoboMaster 2026 机甲大师超级对抗赛选手端界面说明手册-学生版（202607）.pdf` 第 6/9 页，官方「防御 100%/25%/50%」图标**确为金色盾牌内嵌闪电 (`⚡`)**，现有 `BottomLeftStatusPanel.tsx` SVG 已 1:1 一致，无需修改；
   - **精确根因**：MCU 仿真模式下浏览器 WASM Worker 停在基地出生点（`ZoneKind.Base` 持续 50% 防御增益），每帧 `PhysicsBridge.step()` 用 `latestWorkerState.position` 覆盖刚写入的 HIL 位姿，导致 `WebLocalSession.stepFrame()` 每帧按基地坐标刷新 `Base 50% (2.0s/2.0s, isSustainedActive=true)`；
@@ -35,8 +65,6 @@
   - 安全与缓存：`SMA1` 房间密码改 HMAC 挑战响应、`AssetManager` 大小/MIME/SHA-256 校验与 IDB 超额逐出、移动端刘海横屏 `ResizeObserver` + OS `blur` 摇杆归零。
 - [⏳ 待完成] **外部 `pvision` 仓库（`E:\rm\code\potential\pvision`）工作区提交**：
   - 本轮已完成 `PV-W1 ~ PV-W5`（RTX 3060 ONNX Runtime 1.32 CUDA EP + 深大 `szu_v8n.onnx` + 保留 OpenVINO 回落 + 全部 C++/Web Bug 修复与清理，`ctest 8/8 PASS`），当前改动留在工作区待用户实测确认后提交。
-- [⏳ 待完成] **本地目录最终重命名（用户端手动收尾）**：
-  - 关闭所有占用进程后执行：`Rename-Item E:\rm\code\potential\SimMaster SimMaster-Legacy; Rename-Item E:\rm\code\potential\SimMaster-Web SimMaster`。
 
 ---
 
