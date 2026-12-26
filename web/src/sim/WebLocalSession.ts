@@ -592,9 +592,9 @@ export class WebLocalSession implements ISimulationSession {
       if (Array.isArray(tick.robots) && this.referee.isPractice) {
         for (const tr of tick.robots) {
           const rid = tr?.robotId ?? 0;
-          if (rid <= 0 || (tr.chassis === undefined && tr.weapon === undefined)) continue;
+          if (rid <= 0 || tr.customOverride || (tr.chassis === undefined && tr.weapon === undefined)) continue;
           const existing = this.referee.getRobotInternal(rid);
-          if (!existing) continue;
+          if (!existing || existing.customPerformanceOverride) continue;
           const nextChassis =
             tr.chassis !== undefined ? (tr.chassis === 1 ? 'power' : 'health') : existing.chassisPriority;
           const nextWeapon =
@@ -1871,8 +1871,18 @@ export class WebLocalSession implements ISimulationSession {
         ammoReserve: tr.reserve ?? r.ammoReserve,
         currentHeat: tr.currentHeat ?? r.currentHeat,
         heatLimit: tr.heatLimit ?? r.heatLimit,
-        coolingRate: tr.cooling ?? r.coolingRate,
+        coolingRate:
+          typeof tr.customCoolingRate === 'number' && Number.isFinite(tr.customCoolingRate)
+            ? Math.max(0, tr.customCoolingRate)
+            : (tr.cooling ?? r.coolingRate),
         chassisPowerWatts: tr.chassisPowerWatts ?? r.chassisPowerWatts,
+        chassisPowerLimitWatts:
+          typeof tr.chassisPowerLimitWatts === 'number' &&
+          Number.isFinite(tr.chassisPowerLimitWatts) &&
+          tr.chassisPowerLimitWatts > 0
+            ? tr.chassisPowerLimitWatts
+            : r.chassisPowerLimitWatts,
+        hasCustomPerformanceOverride: Boolean(tr.customOverride),
         chassisCutSeconds: tr.chassisCutSeconds ?? r.chassisCutSeconds,
         overpowerRemainingSeconds: tr.overpowerRemainingSeconds ?? r.overpowerRemainingSeconds,
         respawnRemainingSeconds: tr.respawn ?? r.respawnRemainingSeconds,

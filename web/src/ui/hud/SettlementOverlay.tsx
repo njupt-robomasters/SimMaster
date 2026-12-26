@@ -533,15 +533,17 @@ function RobotSettlementRow({
           )}
         </div>
         {/* Top Level Shield */}
-        <div
-          className="absolute -top-0.5 left-1/2 flex h-[18px] w-[26px] -translate-x-1/2 items-center justify-center font-mono text-[10.5px] font-black text-[#121821]"
-          style={{
-            background: teamCol,
-            clipPath: 'polygon(0 0, 100% 0, 88% 68%, 50% 100%, 12% 68%)',
-          }}
-        >
-          {robot.level}
-        </div>
+        {!robot.hasCustomPerformanceOverride && (
+          <div
+            className="absolute -top-0.5 left-1/2 flex h-[18px] w-[26px] -translate-x-1/2 items-center justify-center font-mono text-[10.5px] font-black text-[#121821]"
+            style={{
+              background: teamCol,
+              clipPath: 'polygon(0 0, 100% 0, 88% 68%, 50% 100%, 12% 68%)',
+            }}
+          >
+            {robot.level}
+          </div>
+        )}
         {/* Bottom Short Code Pill */}
         <span className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 rounded-full bg-[#08101B]/95 px-2 py-0.2 font-mono text-[10.5px] font-bold text-white">
           {getRobotShortCode(robot.robotId)}

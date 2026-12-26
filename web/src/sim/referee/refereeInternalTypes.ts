@@ -104,9 +104,12 @@ export interface RobotInternalState {
   maxHpOverride: number | null;
   heat: number;
   heatLimit: number;
+  heatLimitOverride: number | null;
   coolingPerSecond: number;
+  coolingRateOverride: number | null;
   chassisPowerWatts: number;
   powerLimitOverride: number | null;
+  customPerformanceOverride: boolean;
   measuredPowerWatts: number;
   superCapEnergyRatio: number;
   chassisCutSeconds: number;
@@ -333,6 +336,9 @@ export function getLogisticsLambdaForTeam(
 }
 
 export function effectiveChassisPowerLimit(robot: RobotInternalState): number {
+  if (robot.customPerformanceOverride) {
+    return robot.chassisPowerWatts;
+  }
   return robot.respawnPowerBoostRemaining > 0
     ? Math.min(200, robot.chassisPowerWatts * 2)
     : robot.chassisPowerWatts;
@@ -364,6 +370,9 @@ export function getEffectiveBuffs(robot: RobotInternalState): {
 }
 
 export function effectiveCoolingRate(robot: RobotInternalState): number {
+  if (robot.customPerformanceOverride) {
+    return robot.coolingPerSecond;
+  }
   const buffs = getEffectiveBuffs(robot);
   return Math.max(
     robot.coolingPerSecond * buffs.coolingMultiplier,
@@ -424,10 +433,13 @@ export function applyRobotAttributes(
   attrs: InfantryAttributes,
   preserveHpRatio: boolean,
 ): void {
+  if (robot.customPerformanceOverride) {
+    return;
+  }
   const ratio = robot.maxHp <= 0 ? 1 : robot.hp / robot.maxHp;
   robot.maxHp = robot.maxHpOverride ?? attrs.maxHp;
-  robot.heatLimit = attrs.heatLimit;
-  robot.coolingPerSecond = attrs.coolingPerSecond;
+  robot.heatLimit = robot.heatLimitOverride ?? attrs.heatLimit;
+  robot.coolingPerSecond = robot.coolingRateOverride ?? attrs.coolingPerSecond;
   robot.chassisPowerWatts = robot.powerLimitOverride ?? attrs.chassisPowerWatts;
   robot.hp = preserveHpRatio
     ? clamp(Math.round(robot.maxHp * ratio), 0, robot.maxHp)

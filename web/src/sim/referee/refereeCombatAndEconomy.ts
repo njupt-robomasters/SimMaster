@@ -223,6 +223,7 @@ export function addExperienceState(
     state.stage === MATCH_STAGE.Settlement ||
     state.rules.arenaId !== 'rmuc2027_7v7' ||
     !isInfantryId(robot.id) ||
+    robot.customPerformanceOverride ||
     amount <= 0
   ) {
     return;

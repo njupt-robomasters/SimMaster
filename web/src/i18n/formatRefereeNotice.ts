@@ -260,6 +260,49 @@ export function formatRefereeNotice(
       return null;
     }
 
+    // ── Robot Heat Limit ─────────────────────────────────────────────────────
+    case 'set-heat-limit':
+    case 'set-robot-heat-limit': {
+      const robotId = resolveRobotId(targetId, ctx);
+      const label = formatRefereeRobotLabel(robotId, en);
+      const postRobot = findRobot(snap, robotId);
+      const resolvedHeatLimit = postRobot
+        ? Math.round(postRobot.heatLimit)
+        : finiteVal !== null
+          ? Math.max(10, Math.min(5000, Math.round(finiteVal)))
+          : null;
+      if (resolvedHeatLimit === null) return null;
+      return {
+        kind: 'info',
+        message: en
+          ? `${label} heat limit set to ${resolvedHeatLimit}`
+          : `${label} 热量上限已调至 ${resolvedHeatLimit}`,
+        dedupeKey: `referee:heat-limit:${robotId}`,
+      };
+    }
+
+    // ── Robot Cooling Rate ───────────────────────────────────────────────────
+    case 'set-cooling-rate':
+    case 'set-cooling':
+    case 'set-robot-cooling': {
+      const robotId = resolveRobotId(targetId, ctx);
+      const label = formatRefereeRobotLabel(robotId, en);
+      const postRobot = findRobot(snap, robotId);
+      const resolvedCooling = postRobot
+        ? Math.round(postRobot.coolingRate)
+        : finiteVal !== null
+          ? Math.max(0, Math.min(2000, Math.round(finiteVal)))
+          : null;
+      if (resolvedCooling === null) return null;
+      return {
+        kind: 'info',
+        message: en
+          ? `${label} cooling rate set to ${resolvedCooling} /s`
+          : `${label} 冷却速率已调至 ${resolvedCooling} /s`,
+        dedupeKey: `referee:cooling-rate:${robotId}`,
+      };
+    }
+
     // ── Robot Level ──────────────────────────────────────────────────────────
     case 'set-level':
     case 'set-robot-level': {

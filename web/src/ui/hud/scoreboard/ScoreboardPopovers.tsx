@@ -80,6 +80,7 @@ export function ScoreboardPopovers({
 
       {ctxMenu && canManageRoom && (
         <RobotPrecisionRefereeMenu
+          key={ctxMenu.meta.robotId}
           ctxMenu={ctxMenu}
           unit={ctxUnit}
           member={ctxMember}
@@ -135,7 +136,9 @@ function RobotHoverPopup({
       <div className="flex items-center justify-between gap-2">
         <span className="truncate text-[11.5px] font-bold text-[#F2F7FC]">
           {hoverInfo.meta.fullLabel}
-          {hoverInfo.meta.supportsLevel && unit ? ` · Lv.${unit.level}` : ''}
+          {hoverInfo.meta.supportsLevel && unit && !unit.hasCustomPerformanceOverride
+            ? ` · Lv.${unit.level}`
+            : ''}
         </span>
         {unit && (
           <span className="shrink-0 font-mono text-[10.8px] text-[#A2B7CE]">

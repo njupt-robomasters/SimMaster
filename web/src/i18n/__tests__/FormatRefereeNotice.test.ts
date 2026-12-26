@@ -34,6 +34,11 @@ describe('formatRefereeNotice — Concrete Referee Under-Gold Notices', () => {
       { args: ['set-robot-max-hp', 101, 450], expected: '蓝 1 重装 血量上限已调至 450', kind: 'info', dedupeKey: 'referee:max-hp:101' },
       { args: ['set_power_limit', 3, 65], expected: '红 3 步兵 底盘功率已调至 65 W', kind: 'info', dedupeKey: 'referee:power:3' },
       { args: ['set-robot-power', 107, 100], expected: '蓝 7 哨兵 底盘功率已调至 100 W', kind: 'info', dedupeKey: 'referee:power:107' },
+      { args: ['set-heat-limit', 3, 300], expected: '红 3 步兵 热量上限已调至 300', kind: 'info', dedupeKey: 'referee:heat-limit:3' },
+      { args: ['set_heat_limit', 103, 420], expected: '蓝 3 步兵 热量上限已调至 420', kind: 'info', dedupeKey: 'referee:heat-limit:103' },
+      { args: ['set-cooling-rate', 3, 60], expected: '红 3 步兵 冷却速率已调至 60 /s', kind: 'info', dedupeKey: 'referee:cooling-rate:3' },
+      { args: ['set_cooling_rate', 101, 45], expected: '蓝 1 重装 冷却速率已调至 45 /s', kind: 'info', dedupeKey: 'referee:cooling-rate:101' },
+      { args: ['set-cooling', 3, 0], expected: '红 3 步兵 冷却速率已调至 0 /s', kind: 'info', dedupeKey: 'referee:cooling-rate:3' },
       { args: ['set-level', 3, 5], expected: '红 3 步兵 等级已调至 Lv.5', kind: 'info', dedupeKey: 'referee:level:3' },
       { args: ['set-robot-level', 1, 10], expected: '红 1 重装 等级已调至 Lv.10', kind: 'info', dedupeKey: 'referee:level:1' },
       { args: ['yellow-card', 3, undefined], expected: '红 3 步兵 已判罚黄牌', kind: 'warning', dedupeKey: 'referee:card:3' },
@@ -63,6 +68,12 @@ describe('formatRefereeNotice — Concrete Referee Under-Gold Notices', () => {
     );
     expect(formatRefereeNotice('set-robot-power', 103, 65, { language: 'en-US' })?.message).toBe(
       'Blue 3 Infantry chassis power set to 65 W',
+    );
+    expect(formatRefereeNotice('set-heat-limit', 3, 300, { language: 'en-US' })?.message).toBe(
+      'Red 3 Infantry heat limit set to 300',
+    );
+    expect(formatRefereeNotice('set-cooling-rate', 3, 60, { language: 'en-US' })?.message).toBe(
+      'Red 3 Infantry cooling rate set to 60 /s',
     );
     expect(formatRefereeNotice('set-robot-level', 3, 5, { language: 'en-US' })?.message).toBe(
       'Red 3 Infantry level set to Lv.5',
@@ -129,6 +140,8 @@ describe('Strict 4-level semantic color policy across toasts & notices', () => {
       formatRefereeNotice('set-robot-hp', 3, 180),
       formatRefereeNotice('set-robot-max-hp', 1, 300),
       formatRefereeNotice('set-robot-power', 3, 65),
+      formatRefereeNotice('set-heat-limit', 3, 300),
+      formatRefereeNotice('set-cooling-rate', 3, 60),
       formatRefereeNotice('set-robot-level', 3, 4),
       formatRefereeNotice('edit-red-base-hp', undefined, 5000),
       formatRefereeNotice('edit-red-outpost-hp', undefined, 500),

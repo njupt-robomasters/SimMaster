@@ -131,6 +131,9 @@ export function buildMatchTickFromSnapshot(
       captureSeconds: r.captureSeconds,
       captureHoldSeconds: r.captureHoldSeconds,
       overpowerRemainingSeconds: r.overpowerRemainingSeconds,
+      customOverride: Boolean(r.hasCustomPerformanceOverride),
+      chassisPowerLimitWatts: u32(r.chassisPowerLimitWatts),
+      ...(r.hasCustomPerformanceOverride ? { customCoolingRate: i32(r.coolingRate) } : {}),
     };
   });
 

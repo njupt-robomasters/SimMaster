@@ -71,6 +71,7 @@ function areRosterCardPropsEqual(
     pu.hp === nu.hp &&
     pu.maxHp === nu.maxHp &&
     pu.level === nu.level &&
+    Boolean(pu.hasCustomPerformanceOverride) === Boolean(nu.hasCustomPerformanceOverride) &&
     pu.ammoRemaining === nu.ammoRemaining &&
     pu.isOnline === nu.isOnline &&
     pu.hasParticipated === nu.hasParticipated &&
@@ -577,8 +578,8 @@ export const OfficialRobotRosterCardItem = React.memo(function OfficialRobotRost
               未参战
             </text>
           </g>
-        ) : !offlineMidMatch && meta.supportsLevel && canSeeTeamInfo && unit ? (
-          <g>
+        ) : !offlineMidMatch && meta.supportsLevel && canSeeTeamInfo && unit && !unit.hasCustomPerformanceOverride ? (
+          <g data-roster-level-badge={meta.robotId}>
             <rect
               x={mirrorRight ? bodyX0 + 5 : bodyX1 - 22}
               y={padTop + 1}

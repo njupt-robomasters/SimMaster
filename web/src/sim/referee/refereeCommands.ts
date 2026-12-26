@@ -38,6 +38,10 @@ export const CUSTOM_MAX_HP_MIN = 1;
 export const CUSTOM_MAX_HP_MAX = 5000;
 export const CUSTOM_POWER_LIMIT_MIN_W = 10;
 export const CUSTOM_POWER_LIMIT_MAX_W = 500;
+export const CUSTOM_HEAT_LIMIT_MIN = 10;
+export const CUSTOM_HEAT_LIMIT_MAX = 5000;
+export const CUSTOM_COOLING_RATE_MIN = 0;
+export const CUSTOM_COOLING_RATE_MAX = 2000;
 
 export interface RefereeCommandHost {
   startMatch(): boolean;
@@ -97,6 +101,7 @@ export function setRobotMaxHpState(
   const clampedMax = Math.round(clamp(targetMaxHp, CUSTOM_MAX_HP_MIN, CUSTOM_MAX_HP_MAX));
   robot.maxHpOverride = clampedMax;
   robot.maxHp = clampedMax;
+  robot.customPerformanceOverride = true;
   if (robot.hp > clampedMax) {
     robot.hp = clampedMax;
   }
@@ -118,6 +123,52 @@ export function setRobotPowerLimitState(
   );
   robot.powerLimitOverride = clampedWatts;
   robot.chassisPowerWatts = clampedWatts;
+  robot.customPerformanceOverride = true;
+  state.sequence++;
+  return true;
+}
+
+export function setRobotHeatLimitState(
+  state: RefereeRuntimeState,
+  robotId: number,
+  targetHeatLimit: number,
+): boolean {
+  if (!Number.isFinite(targetHeatLimit)) return false;
+  const robot = state.robots.get(robotId);
+  if (!robot) return false;
+
+  const clampedHeat = Math.round(
+    clamp(targetHeatLimit, CUSTOM_HEAT_LIMIT_MIN, CUSTOM_HEAT_LIMIT_MAX),
+  );
+  robot.heatLimitOverride = clampedHeat;
+  robot.heatLimit = clampedHeat;
+  robot.customPerformanceOverride = true;
+  if (robot.heat > clampedHeat) {
+    robot.heat = clampedHeat;
+  }
+  if (robot.heatLockActive && robot.heat <= robot.heatLimit) {
+    robot.heatLockActive = false;
+    robot.heatAtLock = 0;
+  }
+  state.sequence++;
+  return true;
+}
+
+export function setRobotCoolingRateState(
+  state: RefereeRuntimeState,
+  robotId: number,
+  targetCoolingRate: number,
+): boolean {
+  if (!Number.isFinite(targetCoolingRate)) return false;
+  const robot = state.robots.get(robotId);
+  if (!robot) return false;
+
+  const clampedCooling = Math.round(
+    clamp(targetCoolingRate, CUSTOM_COOLING_RATE_MIN, CUSTOM_COOLING_RATE_MAX),
+  );
+  robot.coolingRateOverride = clampedCooling;
+  robot.coolingPerSecond = clampedCooling;
+  robot.customPerformanceOverride = true;
   state.sequence++;
   return true;
 }
@@ -129,7 +180,7 @@ export function setRobotLevelState(
 ): boolean {
   if (!Number.isFinite(targetLevel)) return false;
   const robot = state.robots.get(robotId);
-  if (!robot) return false;
+  if (!robot || robot.customPerformanceOverride) return false;
 
   const nextLevel = Math.round(clamp(targetLevel, 1, 10));
   robot.level = nextLevel;
@@ -342,6 +393,8 @@ export function executeRefereeCommandState(
       break;
     case 'set_hp':
     case 'set-hp':
+    case 'set_robot_hp':
+    case 'set-robot-hp':
       if (targetId !== undefined && value !== undefined) setRobotHpState(state, targetId, value);
       break;
     case 'adjust_hp':
@@ -353,6 +406,8 @@ export function executeRefereeCommandState(
       break;
     case 'set_max_hp':
     case 'set-max-hp':
+    case 'set_robot_max_hp':
+    case 'set-robot-max-hp':
       if (targetId !== undefined && value !== undefined) setRobotMaxHpState(state, targetId, value);
       break;
     case 'adjust_max_hp':
@@ -364,6 +419,8 @@ export function executeRefereeCommandState(
       break;
     case 'set_power_limit':
     case 'set-power-limit':
+    case 'set_robot_power':
+    case 'set-robot-power':
       if (targetId !== undefined && value !== undefined) {
         setRobotPowerLimitState(state, targetId, value);
       }
@@ -375,8 +432,28 @@ export function executeRefereeCommandState(
         if (robot) setRobotPowerLimitState(state, targetId, robot.chassisPowerWatts + value);
       }
       break;
+    case 'set_heat_limit':
+    case 'set-heat-limit':
+    case 'set_robot_heat_limit':
+    case 'set-robot-heat-limit':
+      if (targetId !== undefined && value !== undefined) {
+        setRobotHeatLimitState(state, targetId, value);
+      }
+      break;
+    case 'set_cooling_rate':
+    case 'set-cooling-rate':
+    case 'set_cooling':
+    case 'set-cooling':
+    case 'set_robot_cooling':
+    case 'set-robot-cooling':
+      if (targetId !== undefined && value !== undefined) {
+        setRobotCoolingRateState(state, targetId, value);
+      }
+      break;
     case 'set-level':
     case 'set_level':
+    case 'set-robot-level':
+    case 'set_robot_level':
       if (targetId !== undefined && value !== undefined) setRobotLevelState(state, targetId, value);
       break;
     case 'reset_robot':

@@ -144,9 +144,9 @@ const OfficialRobotBarConnectorSvg = React.memo(function OfficialRobotBarConnect
 });
 
 function OfficialMyRobotBadgeSvg({
-  unitNumber, roleLabel, factionColor, expRatio, level, showLevel,
+  unitNumber, roleLabel, factionColor, expRatio, level, showLevel, hideLevelBadge = false,
 }: {
-  unitNumber: string; roleLabel: string; factionColor: string; expRatio: number; level: number; showLevel: boolean;
+  unitNumber: string; roleLabel: string; factionColor: string; expRatio: number; level: number; showLevel: boolean; hideLevelBadge?: boolean;
 }) {
   const [portraitErr, setPortraitErr] = useState(false);
   const cx = 57.5, cy = 55.5, r = 47;
@@ -179,14 +179,18 @@ function OfficialMyRobotBadgeSvg({
         )}
         <rect x={cx - r} y={cy + r * 0.16} width={r * 2} height={r * 0.88} fill="url(#badge-bot-vignette)" />
       </g>
-      <circle cx={lvlX} cy={lvlY + 1.5} r="14.5" fill="rgba(5,7,11,0.44)" />
-      <circle cx={lvlX} cy={lvlY} r="13" fill="rgba(17,19,24,0.97)" stroke="rgba(140,65,54,0.56)" strokeWidth="1.25" />
-      {showLevel ? (
-        <text x={lvlX} y={lvlY + 0.4} textAnchor="middle" dominantBaseline="central" fill="#FFE69A" fontSize="13.5" fontWeight="900" fontFamily='"Consolas", "Cascadia Mono", monospace'>{Math.max(1, Math.min(10, level))}</text>
-      ) : (
-        <g>
-          <polyline points={`${lvlX - 5.2},${lvlY - 5.2} ${lvlX},${lvlY - 0.2} ${lvlX + 5.2},${lvlY - 5.2}`} fill="none" stroke="#FCE2CE" strokeWidth="2.15" strokeLinecap="round" strokeLinejoin="round" />
-          <polyline points={`${lvlX - 5.2},${lvlY + 0.4} ${lvlX},${lvlY + 5.4} ${lvlX + 5.2},${lvlY + 0.4}`} fill="none" stroke="#F26C2C" strokeWidth="2.15" strokeLinecap="round" strokeLinejoin="round" />
+      {!hideLevelBadge && (
+        <g data-portrait-level-badge>
+          <circle cx={lvlX} cy={lvlY + 1.5} r="14.5" fill="rgba(5,7,11,0.44)" />
+          <circle cx={lvlX} cy={lvlY} r="13" fill="rgba(17,19,24,0.97)" stroke="rgba(140,65,54,0.56)" strokeWidth="1.25" />
+          {showLevel ? (
+            <text x={lvlX} y={lvlY + 0.4} textAnchor="middle" dominantBaseline="central" fill="#FFE69A" fontSize="13.5" fontWeight="900" fontFamily='"Consolas", "Cascadia Mono", monospace'>{Math.max(1, Math.min(10, level))}</text>
+          ) : (
+            <g>
+              <polyline points={`${lvlX - 5.2},${lvlY - 5.2} ${lvlX},${lvlY - 0.2} ${lvlX + 5.2},${lvlY - 5.2}`} fill="none" stroke="#FCE2CE" strokeWidth="2.15" strokeLinecap="round" strokeLinejoin="round" />
+              <polyline points={`${lvlX - 5.2},${lvlY + 0.4} ${lvlX},${lvlY + 5.4} ${lvlX + 5.2},${lvlY + 0.4}`} fill="none" stroke="#F26C2C" strokeWidth="2.15" strokeLinecap="round" strokeLinejoin="round" />
+            </g>
+          )}
         </g>
       )}
       <circle cx={numX} cy={numY + 1.8} r="16" fill="rgba(5,7,11,0.53)" />
@@ -444,7 +448,13 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
       robot.weaknessRemainingSeconds <= 0.05 &&
       (outOfCombatSeconds > 0.05 || statusMeta.text === '未脱战' || statusMeta.text.includes('后脱战')),
   );
-  const showLevel = Boolean(robot && snapshot.arenaId === 'rmuc2027_7v7' && robotSupportsLevel(robot.robotId));
+  const isCustomOverride = Boolean(robot?.hasCustomPerformanceOverride);
+  const showLevel = Boolean(
+    robot &&
+      snapshot.arenaId === 'rmuc2027_7v7' &&
+      robotSupportsLevel(robot.robotId) &&
+      !isCustomOverride,
+  );
   const expInfo = robot ? computeExpProgress(robot.level, robot.experience) : null;
   const buffItems = formatOfficialBuffItems(robot);
   const moduleItems = computeModuleStatus11(robot, snapshot, moduleLinks);
@@ -490,7 +500,7 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
               </div>
 
               <div className="absolute left-[-3px] top-[14px] z-[3]">
-                <OfficialMyRobotBadgeSvg unitNumber={String(getRobotNumber(robot.robotId))} roleLabel={getRobotRoleLabel(robot.robotId)} factionColor={factionHex} expRatio={expInfo?.ratio ?? 0} level={robot.level} showLevel={showLevel} />
+                <OfficialMyRobotBadgeSvg unitNumber={String(getRobotNumber(robot.robotId))} roleLabel={getRobotRoleLabel(robot.robotId)} factionColor={factionHex} expRatio={expInfo?.ratio ?? 0} level={robot.level} showLevel={showLevel} hideLevelBadge={isCustomOverride} />
               </div>
 
               {robot.yellowCards > 0 && (
