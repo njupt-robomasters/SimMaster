@@ -16,7 +16,7 @@ function peakNormalizedSrgbColor(hex: string): THREE.Color {
   return c.multiplyScalar(1 / peak);
 }
 
-// Pure saturated linear LED primaries matching SimRender/shaders/props.hlsli:75-77,
+// Pure saturated linear LED primaries matching backend/render/shaders/props.hlsli:75-77,
 // with green LED strips unified to the HUD `已脱战` (#1CE08A) crisp emerald palette.
 export const TEAM_RED = new THREE.Color(1.0, 0.006, 0.002);
 export const TEAM_BLUE = new THREE.Color(0.008, 0.055, 1.0);
@@ -213,7 +213,7 @@ export function createCrystalSleeveStrip(
 
 /**
  * Redraws optical polycarbonate scatter & end-cap light-coupling maps for `Crystal sleeve` (`role 10`),
- * porting `SimRender/shaders/forward.hlsl:4-42` vertical HP fill, exponential bleed, and end-coupling.
+ * porting `backend/render/shaders/forward.hlsl:4-42` vertical HP fill, exponential bleed, and end-coupling.
  */
 export function updateCrystalSleeveStrip(
   strip: CrystalSleeveStrip,
@@ -287,7 +287,7 @@ export function updateCrystalSleeveStrip(
 
 /**
  * Create pre-baked + animated Energy Rune target bullseye rings & flowing chevron arrow maps
- * ported from `SimRender/shaders/props.hlsli:188-235` as pure `DataTexture`s.
+ * ported from `backend/render/shaders/props.hlsli:188-235` as pure `DataTexture`s.
  */
 export function createEnergyRunePatternTextures(): EnergyRunePatternTextures {
   const W = 128;

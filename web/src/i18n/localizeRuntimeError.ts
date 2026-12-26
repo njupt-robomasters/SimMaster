@@ -22,10 +22,10 @@ const ERROR_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/invalid\s+zip|corrupt.*zip|end\s+of\s+central\s+directory|unzip|extract/i, '压缩包格式无效或已损坏，请检查文件后重试'],
   [/robot\.json|asset\s+manifest|manifest.*(?:invalid|missing|corrupt)/i, '配置清单缺失或格式无效，请检查资源包'],
 
-  // Rendering Backends (WebGPU / WebGL / SimRender)
+  // Rendering Backends (WebGPU / WebGL / Render)
   [/webgpu|gpudevice|requestadapter|adapter.*null|device\s+lost/i, 'WebGPU 渲染初始化失败，请切换至 WebGL2 或检查显卡驱动'],
   [/webgl2?|context\s+lost|shader|glsl|wgsl/i, '图形渲染上下文异常，请刷新页面或检查显卡驱动'],
-  [/simrender|shared\s+memory|\bshm\b|d3d12|vulkan/i, '光追渲染器不可用或初始化失败，请检查桌面端状态'],
+  [/\brender\.exe\b|shared\s+memory|\bshm\b|d3d12|vulkan/i, '光追渲染器不可用或初始化失败，请检查桌面端状态'],
 
   // MCU, Renode, OpenOCD, Firmware & Sensors
   [/openocd|\bgdb\b/i, '调试服务连接失败，请检查端口占用与桌面端状态'],

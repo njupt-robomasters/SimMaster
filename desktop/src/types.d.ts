@@ -76,16 +76,16 @@ export interface SimMasterDesktopBridge {
     pref: 'auto' | 'high-performance' | 'low-power',
     adapterId?: string | null,
   ): Promise<{ ok: boolean; relaunching: boolean }>;
-  openSimRenderShm(
+  openRenderShm(
     shmName: string,
     width: number,
     height: number,
     slotBytes: number,
     options?: { convertToRgba?: boolean; targetFps?: number },
   ): Promise<{ ok: boolean; error: string | null; status: DesktopShmStatus; targetFps?: number }>;
-  closeSimRenderShm(): Promise<{ ok: boolean }>;
-  getSimRenderShmStatus(): Promise<DesktopShmStatus>;
-  onSimRenderFrame(cb: (frame: DesktopShmFramePayload) => void): () => void;
+  closeRenderShm(): Promise<{ ok: boolean }>;
+  getRenderShmStatus(): Promise<DesktopShmStatus>;
+  onRenderFrame(cb: (frame: DesktopShmFramePayload) => void): () => void;
   toggleFullscreen(): Promise<{ fullscreen: boolean }>;
   registerProtocolStatus(): Promise<DesktopProtocolStatus>;
   onDeepLink(cb: (payload: DesktopDeepLinkPayload) => void): () => void;

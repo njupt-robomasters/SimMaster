@@ -1,6 +1,6 @@
 # desktop
 
-基于 Electron 35 的跨平台桌面壳（Windows / Linux，预留 macOS），承载统一前端窗口、本地引擎生命周期管理、`simmaster://` 协议唤醒、显卡偏好与原生 `SimRender` 共享内存桥。
+基于 Electron 35 的跨平台桌面壳（Windows / Linux，预留 macOS），承载统一前端窗口、本地引擎生命周期管理、`simmaster://` 协议唤醒、显卡偏好与原生 `render` 共享内存桥。
 
 ## 关键入口文件
 - `src/main.cjs`：Electron 主进程入口，实现单实例锁、禁用后台节流（Windows EcoQoS / 渲染器后台降频）、嵌入式 `SimMaster.Engine` 子进程拉起、用户级 `simmaster://` 深链注册与 IPC 路由。
@@ -10,7 +10,7 @@
 - `src/types.d.ts`：`window.simmasterDesktop` TypeScript 类型声明；`electron-builder.yml`：多端打包配置；`scripts/build-desktop.cjs`：语法与测试校验入口。
 
 ## 契约与不变量
-- 共享内存帧头严格对齐 `backend/SimRender/platform/platform.hpp`（64 字节 v2 `SMFB`，`0x534D4642`）。
+- 共享内存帧头严格对齐 `backend/render/platform/platform.hpp`（64 字节 v2 `SMFB`，`0x534D4642`）。
 - 桌面壳不承载物理、裁判或联机业务逻辑，所有重计算下沉至 `web/` 或 `backend/SimMaster.Engine`。
 
 ## 依赖边界与测试

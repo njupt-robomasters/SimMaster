@@ -1,5 +1,5 @@
 /**
- * Authoritative 1:1 TypeScript port of Native `SimRender/core/props.hpp`, `props.cpp`,
+ * Authoritative 1:1 TypeScript port of native `backend/render/core/props.hpp`, `props.cpp`,
  * and `SimMaster.Shell/Simulation/ArenaProps.cs`.
  *
  * Drives all 5 RMUC 2027 7V7 interactive arena props:

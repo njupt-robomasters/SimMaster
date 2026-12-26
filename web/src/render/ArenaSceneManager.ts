@@ -534,7 +534,7 @@ function buildStickerQuadMesh(
 
 /**
  * Build single-draw BufferGeometry for all patches in `floor-print.json`
- * matching `SimRender/assets/floor_print.cpp:25-44`.
+ * matching `backend/render/assets/floor_print.cpp:25-44`.
  */
 function buildFloorPrintGeometry(
   manifest: FloorPrintManifestJson,
@@ -579,7 +579,7 @@ function buildFloorPrintGeometry(
 }
 
 /**
- * Build WebGL2 SDF-antialiased `fieldPaint` decal material matching `SimRender/shaders/material.hlsli:57-71`
+ * Build WebGL2 SDF-antialiased `fieldPaint` decal material matching `backend/render/shaders/material.hlsli:57-71`
  * and `props.hlsli:80-83` (R -> red, G -> white, B -> blue, A -> signed edge distance), including
  * chart-gutter gradient clamping (`scale = 32 / max(32, span)` + `textureGrad`) and anti-noise thresholding.
  */
@@ -1734,7 +1734,7 @@ export class ArenaSceneManager {
 
     // Door-gated chamber interior warm lamp for supply / dart stations (Base core intentionally omits
     // an unshadowed PointLight so light never bleeds through solid housings onto lower armor plates,
-    // white Base stickers, dart crown underside, or concrete plinth — matching SimRender/assets/asset.cpp:271
+    // white Base stickers, dart crown underside, or concrete plinth — matching backend/render/assets/asset.cpp:271
     // and real RMUC Base photography). Both chamber lamps start at intensity 0 and open smoothly with
     // `stationDoorOpenRed` / `stationDoorOpenBlue` inside a tight <= 1.35 m chamber cutoff so zero
     // warm light bleeds through closed dart doors or solid exterior walls.
@@ -2037,7 +2037,7 @@ export class ArenaSceneManager {
               m.metalness = 0.0;
               m.envMapIntensity = 0.005;
             } else if (m.name === 'Grandstand tiers' || m.name === 'Stadium seats') {
-              // Pitch-dark broadcast stands reproducing SimRender's outside-court spill rolloff (p95 <= 5 sRGB);
+              // Pitch-dark broadcast stands reproducing native render's outside-court spill rolloff (p95 <= 5 sRGB);
               // high metalness with near-zero albedo suppresses dielectric F0=0.04 directional specular stripes.
               m.color.multiplyScalar(0.010);
               m.roughness = 1.0;

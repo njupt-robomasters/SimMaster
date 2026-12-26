@@ -2047,7 +2047,7 @@ describe('Adversarial Suite 4: Unified Room Deduplication (Public WebRTC) & Memb
                   localEngineConnected: true,
                   canRunRenodeMcu: true,
                   canBridgeWslSensors: true,
-                  canUseNativeSimRender: true,
+                  canUseNativeRender: true,
                   allowDirectControlInRoom: true,
                   availableRenderBackends: ['three-webgpu', 'three-webgl2'],
                 },

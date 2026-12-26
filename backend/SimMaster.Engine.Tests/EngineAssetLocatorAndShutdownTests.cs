@@ -17,7 +17,7 @@ public sealed class EngineAssetLocatorAndShutdownTests : IDisposable
     }
 
     [Fact]
-    public void ResolveSimRenderAssets_UsesPrimaryCompressedAssetsDirectly_WithZeroWarnings()
+    public void ResolveRenderAssets_UsesPrimaryCompressedAssetsDirectly_WithZeroWarnings()
     {
         var resourcesRoot = Path.Combine(_tempRoot, "packaged", "resources");
         var webAssetsRoot = Path.Combine(resourcesRoot, "app", "web", "assets");
@@ -29,9 +29,9 @@ public sealed class EngineAssetLocatorAndShutdownTests : IDisposable
         var primaryAssets = EngineAssetLocator.BuildAssetSlotPaths(webAssetsRoot);
         var warns = new List<string>();
 
-        var resolved = EngineAssetLocator.ResolveSimRenderAssets(
+        var resolved = EngineAssetLocator.ResolveRenderAssets(
             primaryAssets,
-            simRenderAvailable: true,
+            renderAvailable: true,
             logInfo: (_, _) => { },
             logWarn: (_, msg) => warns.Add(msg));
 
@@ -40,12 +40,12 @@ public sealed class EngineAssetLocatorAndShutdownTests : IDisposable
     }
 
     [Fact]
-    public void ResolveSimRenderAssets_ChecksSimRenderExeDirAssets_WhenPrimaryHasNoFieldGlb()
+    public void ResolveRenderAssets_ChecksRenderExeDirAssets_WhenPrimaryHasNoFieldGlb()
     {
         var emptyPrimaryRoot = Path.Combine(_tempRoot, "custom-layout", "empty-assets");
         var customExeDir = Path.Combine(_tempRoot, "custom-layout", "native-bin");
         var exeAssetsRoot = Path.Combine(customExeDir, "assets");
-        var fakeExe = Path.Combine(customExeDir, "SimRender.exe");
+        var fakeExe = Path.Combine(customExeDir, "render.exe");
 
         var fallbackField = Path.Combine(exeAssetsRoot, "arenas", "rmuc2027_7v7", "field.glb");
         Directory.CreateDirectory(emptyPrimaryRoot);
@@ -56,19 +56,19 @@ public sealed class EngineAssetLocatorAndShutdownTests : IDisposable
         var primaryAssets = EngineAssetLocator.BuildAssetSlotPaths(emptyPrimaryRoot);
         var warns = new List<string>();
 
-        var resolved = EngineAssetLocator.ResolveSimRenderAssets(
+        var resolved = EngineAssetLocator.ResolveRenderAssets(
             primaryAssets,
-            simRenderAvailable: true,
+            renderAvailable: true,
             logInfo: (_, _) => { },
             logWarn: (_, msg) => warns.Add(msg),
-            simRenderExecutablePath: fakeExe);
+            renderExecutablePath: fakeExe);
 
         Assert.Empty(warns);
         Assert.Equal(Path.GetFullPath(exeAssetsRoot), Path.GetFullPath(resolved.AssetsRootDir!));
     }
 
     [Fact]
-    public void ResolveSimRenderAssets_WarnsOnlyWhenFieldGlbIsTrulyMissing()
+    public void ResolveRenderAssets_WarnsOnlyWhenFieldGlbIsTrulyMissing()
     {
         var isolatedEmptyRoot = Path.Combine(_tempRoot, "isolated", "app", "web", "assets");
         Directory.CreateDirectory(isolatedEmptyRoot);
@@ -76,9 +76,9 @@ public sealed class EngineAssetLocatorAndShutdownTests : IDisposable
         var primaryAssets = EngineAssetLocator.BuildAssetSlotPaths(isolatedEmptyRoot);
         var warns = new List<string>();
 
-        var resolved = EngineAssetLocator.ResolveSimRenderAssets(
+        var resolved = EngineAssetLocator.ResolveRenderAssets(
             primaryAssets,
-            simRenderAvailable: true,
+            renderAvailable: true,
             logInfo: (_, _) => { },
             logWarn: (_, msg) => warns.Add(msg));
 

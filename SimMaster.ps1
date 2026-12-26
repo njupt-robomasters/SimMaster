@@ -161,7 +161,7 @@ Commands:
                                                release\unpacked\ and release\dist\
   build-assets [args...]                       Build shared compressed 3D assets and manifest
   test [engine args...]                        Run web, desktop, and backend unit tests
-  ci [--fast | --with-simrender | --only STEP,...]
+  ci [--fast | --with-render | --only STEP,...]
                                                Run local pre-push CI checks (tsc, vitest,
                                                web build, desktop, scripts, .NET 8 tests)
   package [args...]                            Package release\dist\ (*.zip + SHA256SUMS.txt)

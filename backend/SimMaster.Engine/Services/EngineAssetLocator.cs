@@ -9,7 +9,7 @@ namespace SimMaster.Engine.Services;
 
 /// <summary>
 /// Discovers shared assets (manifest.json, arenas, robots, venues), portable Renode runtime,
-/// and SimRender native asset compatibility.
+/// and native render asset compatibility.
 /// Catalog-driven robot resolution without hardcoded profile IDs.
 /// </summary>
 public static class EngineAssetLocator
@@ -146,24 +146,24 @@ public static class EngineAssetLocator
     }
 
     /// <summary>
-    /// Resolves the asset root for native SimRender (which decodes standard, EXT_meshopt_compression,
-    /// KHR_mesh_quantization, and EXT_texture_webp GLBs natively). Honors SIMMASTER_SIMRENDER_ASSETS_DIR
+    /// Resolves the asset root for native render (which decodes standard, EXT_meshopt_compression,
+    /// KHR_mesh_quantization, and EXT_texture_webp GLBs natively). Honors SIMMASTER_RENDER_ASSETS_DIR
     /// when set, prefers primary assets when arena geometry is present, and falls back to sibling asset
     /// directories otherwise.
     /// </summary>
-    public static AssetSlotPaths ResolveSimRenderAssets(
+    public static AssetSlotPaths ResolveRenderAssets(
         AssetSlotPaths primaryAssets,
-        bool simRenderAvailable,
+        bool renderAvailable,
         Action<string, string> logInfo,
         Action<string, string> logWarn,
         string? appRootDir = null,
-        string? simRenderExecutablePath = null)
+        string? renderExecutablePath = null)
     {
-        var overrideDir = Environment.GetEnvironmentVariable("SIMMASTER_SIMRENDER_ASSETS_DIR");
+        var overrideDir = Environment.GetEnvironmentVariable("SIMMASTER_RENDER_ASSETS_DIR");
         if (!string.IsNullOrWhiteSpace(overrideDir) && Directory.Exists(overrideDir))
         {
             var custom = BuildAssetSlotPaths(overrideDir);
-            logInfo("SIMRENDER", $"Using explicit SimRender assets directory: {custom.AssetsRootDir}");
+            logInfo("RENDER", $"Using explicit render assets directory: {custom.AssetsRootDir}");
             return custom;
         }
 
@@ -184,9 +184,9 @@ public static class EngineAssetLocator
             catch { }
         }
 
-        if (!string.IsNullOrWhiteSpace(simRenderExecutablePath))
+        if (!string.IsNullOrWhiteSpace(renderExecutablePath))
         {
-            var renderExeDir = Path.GetDirectoryName(simRenderExecutablePath);
+            var renderExeDir = Path.GetDirectoryName(renderExecutablePath);
             if (!string.IsNullOrWhiteSpace(renderExeDir))
                 AddCandidate(Path.Combine(renderExeDir, "assets"));
         }
@@ -213,16 +213,16 @@ public static class EngineAssetLocator
             if (candidateField is not null)
             {
                 var resolved = BuildAssetSlotPaths(candidate);
-                logInfo("SIMRENDER", $"Selected fallback assets for SimRender: {resolved.AssetsRootDir}");
+                logInfo("RENDER", $"Selected fallback assets for render: {resolved.AssetsRootDir}");
                 return resolved;
             }
         }
 
-        var message = $"Primary assets ({primaryAssets.AssetsRootDir ?? "<unresolved>"}) do not contain arena field.glb. Set SIMMASTER_SIMRENDER_ASSETS_DIR if launching native SimRender.";
-        if (simRenderAvailable)
-            logWarn("SIMRENDER", message);
+        var message = $"Primary assets ({primaryAssets.AssetsRootDir ?? "<unresolved>"}) do not contain arena field.glb. Set SIMMASTER_RENDER_ASSETS_DIR if launching native render.";
+        if (renderAvailable)
+            logWarn("RENDER", message);
         else
-            logInfo("SIMRENDER", message);
+            logInfo("RENDER", message);
 
         return primaryAssets;
     }

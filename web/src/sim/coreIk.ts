@@ -1,6 +1,6 @@
 /**
- * Exact 1:1 TypeScript port of Native `SimRender/core/core_ik.hpp` and `core_clearance.hpp`.
- * Solves 6-DOF Tech Core arm inverse kinematics (glTF/SimRender Y-up frame) and verifies
+ * Exact 1:1 TypeScript port of native `backend/render/core/core_ik.hpp` and `core_clearance.hpp`.
+ * Solves 6-DOF Tech Core arm inverse kinematics (glTF/render Y-up frame) and verifies
  * conservative OBB collision-free trajectories against the center assembly base and self/partner links.
  */
 
@@ -277,7 +277,7 @@ export function solveCoreIk(
 }
 
 // =============================================================================
-// Exact 1:1 Port of `SimRender/core/core_clearance.hpp` (OBB Clearance Checker)
+// Exact 1:1 Port of `backend/render/core/core_clearance.hpp` (OBB Clearance Checker)
 // =============================================================================
 
 interface ObbBox {

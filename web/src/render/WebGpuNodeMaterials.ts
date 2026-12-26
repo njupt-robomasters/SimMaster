@@ -6,13 +6,13 @@ import * as THREE from 'three';
  */
 
 // ACES-calibrated linear scene colors that display as exact sRGB #384557 (horizon) -> #142031 (zenith)
-// matching native SimRender/shaders/post.hlsl & 06-native-arena-lab-flat.png with zero horizon seam.
+// matching native backend/render/shaders/post.hlsl & 06-native-arena-lab-flat.png with zero horizon seam.
 const LAB_HORIZON_COL = new THREE.Color(0x444f5c);
 const LAB_ZENITH_COL = new THREE.Color(0x2a3544);
 
 /**
  * Analytic `fwidth()` infinite anti-aliased 1m/5m calibration grid for `lab_flat` on WebGPU.
- * Matches `SimRender/shaders/material.hlsli:158-194` & `06-native-arena-lab-flat.png` with shadow receiving
+ * Matches `backend/render/shaders/material.hlsli:158-194` & `06-native-arena-lab-flat.png` with shadow receiving
  * and seamless radial fog blend into the `#384557` horizon.
  */
 export async function createWebGpuLabGridMaterial(): Promise<THREE.Material> {
@@ -112,7 +112,7 @@ export async function createWebGpuLabGridMaterial(): Promise<THREE.Material> {
 
 /**
  * Seamless industrial studio sky-dome gradient (`zenith #142031` -> `horizon #384557`) for `lab_flat` on WebGPU.
- * Matches `SimRender/shaders/post.hlsl:343-351` & `06-native-arena-lab-flat.png`.
+ * Matches `backend/render/shaders/post.hlsl:343-351` & `06-native-arena-lab-flat.png`.
  */
 export async function createWebGpuLabSkyMaterial(): Promise<THREE.Material> {
   const [webgpu, tsl] = await Promise.all([import('three/webgpu'), import('three/tsl')]);
@@ -135,7 +135,7 @@ export async function createWebGpuLabSkyMaterial(): Promise<THREE.Material> {
 }
 
 /**
- * Port of `SimRender/shaders/material.hlsli:fieldPaint` + `props.hlsli:applyFieldPaint` for WebGPU.
+ * Port of `backend/render/shaders/material.hlsli:fieldPaint` + `props.hlsli:applyFieldPaint` for WebGPU.
  * Decodes the lossless linear 8192x4096 `floor-print.png` atlas where:
  *   R = Red markings coverage, G = White markings coverage, B = Blue markings coverage, A = SDF edge distance.
  * Applies native chart-gutter gradient clamping (`scale = 32 / max(32, span)` + `textureSampleGrad`)
@@ -253,7 +253,7 @@ export interface WebGpuPostSharpPipelineOptions {
  *   3. Custom `DrawingBufferPassNode` (replaces Three.js `RTTNode` whose `autoSize` freezes after frame 1!)
  *      running ACES Filmic + native `post.hlsl:236-243` emitter chroma preservation + GPU contrast/sat/gamma
  *   4. Optional full-resolution `SMAANode` (for A/B testing vs pure 4x MSAA)
- *   5. 5-tap AMD FSR 1.0 RCAS (port of native `SimRender/shaders/post.hlsl:126-152`) directly in the final
+ *   5. 5-tap AMD FSR 1.0 RCAS (port of native `backend/render/shaders/post.hlsl:126-152`) directly in the final
  *      PostProcessing quad — restores crisp fine detail with strict local `[min, max]` anti-ringing clamping.
  */
 export async function createWebGpuPostSharpPipeline(
@@ -304,7 +304,7 @@ export async function createWebGpuPostSharpPipeline(
   });
   const scenePassColor = scenePass.getTextureNode('output');
 
-  // Peak-channel soft-knee excess extractor (port of SimRender/shaders/post.hlsl:205-208)
+  // Peak-channel soft-knee excess extractor (port of backend/render/shaders/post.hlsl:205-208)
   // Avoids Rec.709 luminance() attenuation that killed pure Red/Blue LED bloom, while keeping
   // diffuse white paint (~1.02) and concrete decks (~0.55) strictly below knee start (1.3875).
   const bloomThresholdUniform = uniform(options.bloomThreshold);
@@ -334,7 +334,7 @@ export async function createWebGpuPostSharpPipeline(
   const gammaUniform = uniform(1.0);
   const sharpnessUniform = uniform(options.sharpness);
 
-  // Linear White Balance BEFORE tone mapping (port of SimRender/shaders/post.hlsl:297)
+  // Linear White Balance BEFORE tone mapping (port of backend/render/shaders/post.hlsl:297)
   const wbGain = vec3(
     float(1.0).add(temperatureUniform),
     float(1.0).sub(tintUniform),
@@ -347,7 +347,7 @@ export async function createWebGpuPostSharpPipeline(
   );
   const ldrOutput = renderOutput(hdrBalanced);
 
-  // Port of SimRender/shaders/post.hlsl:236-243 emitter chroma preservation + GPU imaging grade
+  // Port of backend/render/shaders/post.hlsl:236-243 emitter chroma preservation + GPU imaging grade
   const gradedLdr = Fn(() => {
     const lin = max(hdrBalanced.rgb, vec3(0.0, 0.0, 0.0)).mul(max(exposureUniform, float(0.0)));
     const peak = max(lin.r, max(lin.g, lin.b));
@@ -449,7 +449,7 @@ export async function createWebGpuPostSharpPipeline(
     smaaEnabled && smaaMod ? smaaMod.smaa(gradedTexNode) : null;
   const rcasSourceTexNode = smaaNode ? smaaNode.getTextureNode() : gradedTexNode;
 
-  // 5-tap AMD FSR 1.0 RCAS (port of SimRender/shaders/post.hlsl:146-166)
+  // 5-tap AMD FSR 1.0 RCAS (port of backend/render/shaders/post.hlsl:146-166)
   // Applies high-contrast edge damping + tight local neighbor clamping so bright LEDs & crisp stickers never ring.
   const rcasPass = Fn(() => {
     const uvCoord = uv();

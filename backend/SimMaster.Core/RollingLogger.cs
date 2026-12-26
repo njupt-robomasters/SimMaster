@@ -13,7 +13,7 @@ public sealed record LogStorageStats(
 /// Unified 4-level rolling file logger:
 /// - Format: [yyyy-MM-dd HH:mm:ss.fff][LEVEL][SimMaster] [Category] message
 /// - Single file roll: 10 MB (DefaultMaxFileBytes)
-/// - Unified directory cap: deletes oldest non-active *.log across ALL components (SimMaster and SimRender)
+/// - Unified directory cap: deletes oldest non-active *.log across ALL components (SimMaster and render)
 ///   when total directory size exceeds MaxTotalBytes (default 100 MB; 0 = unlimited).
 /// - Error lines are also mirrored to stderr so WinExe/headless sessions never swallow crashes.
 /// </summary>
@@ -296,7 +296,7 @@ public sealed class RollingLogger : IDisposable
             }
             catch
             {
-                // Held open by another active process (e.g. SimRender active log); skip and delete next oldest.
+                // Held open by another active process (e.g. render active log); skip and delete next oldest.
             }
         }
     }

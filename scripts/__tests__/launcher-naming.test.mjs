@@ -752,10 +752,10 @@ test('portable MuJoCo 3.17.0 download specs, CLI flags, staging, and validation 
 test('ci-check parses flags, selects steps, and resolves .NET 8+ SDK in priority order', () => {
   assert.deepEqual(
     CI_CHECK_STEPS.map((s) => s.id),
-    ['web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test', 'simrender-build'],
+    ['web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test', 'render-build'],
   );
 
-  // Full default skips opt-in simrender-build
+  // Full default skips opt-in render-build
   assert.deepEqual(
     selectCiSteps(parseCiCheckArgs([])).map((s) => s.id),
     ['web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test'],
@@ -767,10 +767,10 @@ test('ci-check parses flags, selects steps, and resolves .NET 8+ SDK in priority
     ['web-tsc', 'web-test', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test'],
   );
 
-  // --with-simrender appends simrender-build
+  // --with-render appends render-build
   assert.deepEqual(
-    selectCiSteps(parseCiCheckArgs(['--fast', '--with-simrender'])).map((s) => s.id),
-    ['web-tsc', 'web-test', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test', 'simrender-build'],
+    selectCiSteps(parseCiCheckArgs(['--fast', '--with-render'])).map((s) => s.id),
+    ['web-tsc', 'web-test', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test', 'render-build'],
   );
 
   // --only respects requested order and rejects unknown step names

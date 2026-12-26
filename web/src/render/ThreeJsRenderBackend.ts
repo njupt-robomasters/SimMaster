@@ -224,7 +224,7 @@ export function computeImagingExposure(imaging: CameraImagingPreset): number {
 
 /**
  * Pure reference evaluator matching the shared WebGPU TSL & WebGL2 GLSL peak-channel soft-knee
- * bloom excess extractor (port of `SimRender/shaders/post.hlsl:205-208`).
+ * bloom excess extractor (port of `backend/render/shaders/post.hlsl:205-208`).
  */
 export function computePeakBloomExcess(
   r: number,
@@ -278,7 +278,7 @@ export const WEBGL_EMITTER_OUTPUT_FRAG = /* glsl */ `
 
   void main() {
     vec4 hdrSample = texture2D(tDiffuse, vUv);
-    // Linear White Balance BEFORE tone mapping (port of SimRender/shaders/post.hlsl:297)
+    // Linear White Balance BEFORE tone mapping (port of backend/render/shaders/post.hlsl:297)
     vec3 wbGain = vec3(1.0 + uTemperature, 1.0 - uTint, 1.0 - uTemperature);
     vec3 hdrBalanced = max(hdrSample.rgb, vec3(0.0)) * wbGain;
     gl_FragColor = vec4(hdrBalanced, hdrSample.a);
@@ -303,7 +303,7 @@ export const WEBGL_EMITTER_OUTPUT_FRAG = /* glsl */ `
       gl_FragColor = sRGBTransferOETF(gl_FragColor);
     #endif
 
-    // Match WebGPU gradedLdr emitter chroma preservation (SimRender/shaders/post.hlsl:236-243)
+    // Match WebGPU gradedLdr emitter chroma preservation (backend/render/shaders/post.hlsl:236-243)
     vec3 lin = hdrBalanced * max(uExposure, 0.0);
     float peak = max(lin.r, max(lin.g, lin.b));
     vec3 chroma = lin / max(peak, 0.0001);

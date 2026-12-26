@@ -128,7 +128,7 @@ describe('Arena Theme, Scaling & DualSegmentUsageBar helpers', () => {
   it('formats render backend pills and WebRTC connection path badges accurately', () => {
     expect(formatBackendShortLabel('three-webgpu')).toBe('WebGPU');
     expect(formatBackendShortLabel('three-webgl2')).toBe('WebGL2');
-    expect(formatBackendShortLabel('simrender-shm')).toBe('光追渲染器');
+    expect(formatBackendShortLabel('render-shm')).toBe('光追渲染器');
 
     expect(formatConnectionPath('lan-direct').shortLabel).toBe('局域网直连');
     expect(formatConnectionPath('ipv6-direct').shortLabel).toBe('IPv6');
@@ -357,7 +357,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(gfxHtml).not.toContain('曝光时间');
     expect(gfxHtml).not.toContain('曝光补偿');
     expect(gfxHtml).toContain('光追渲染器');
-    expect(gfxHtml).not.toContain('SimRender');
+    expect(gfxHtml).not.toContain('Render ·');
     expect(gfxHtml).not.toContain('场地头顶血条');
     expect(gfxHtml).not.toContain('完整设置');
     expect(gfxHtml).not.toContain('simmaster://');
@@ -1507,12 +1507,12 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     for (const c of cases) {
       applyRayTracingMode(c.mode, useAppStore.getState().patchRenderQuality);
       useAppStore.getState().patchCapabilities({
-        canUseNativeSimRender: c.mode === 'hw',
+        canUseNativeRender: c.mode === 'hw',
         localEngineConnected: c.mode === 'hw',
       });
       useAppStore
         .getState()
-        .setActiveRenderBackendId(c.mode === 'hw' ? 'simrender-shm' : 'three-webgpu');
+        .setActiveRenderBackendId(c.mode === 'hw' ? 'render-shm' : 'three-webgpu');
       const q = useAppStore.getState().renderQuality;
       expect(q).toMatchObject(c.expectedPatch);
       expect(getRayTracingMode(q)).toBe(c.mode);
@@ -1522,9 +1522,9 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
           onClose: () => {},
           defaultRtDetailsOpen: true,
           renderQualityOverride: q,
-          activeRenderBackendIdOverride: c.mode === 'hw' ? 'simrender-shm' : 'three-webgpu',
+          activeRenderBackendIdOverride: c.mode === 'hw' ? 'render-shm' : 'three-webgpu',
           capabilitiesOverride: {
-            canUseNativeSimRender: c.mode === 'hw',
+            canUseNativeRender: c.mode === 'hw',
             localEngineConnected: c.mode === 'hw',
           },
         }),

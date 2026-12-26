@@ -2,7 +2,7 @@
 /**
  * Build, test, and RID-isolated publish script for the headless .NET 8 SimMaster.Engine backend.
  * Intermediate outputs and published binaries are isolated under `build/backend/<rid>/`
- * (publish output: `build/backend/<rid>/publish/`), and optional native SimRender builds live
+ * (publish output: `build/backend/<rid>/publish/`), and optional native Render builds live
  * under `build/render/<rid>/`, so Windows, WSL2/Linux, and macOS builds never collide.
  *
  * Defaults to `--self-contained` so `SimMaster.Engine` runs standalone without system .NET 8,
@@ -39,7 +39,7 @@ const OPENOCD_CSPROJ = path.join(BACKEND_DIR, 'SimMaster.OpenOcd', 'SimMaster.Op
 const TESTS_CSPROJ = path.join(BACKEND_DIR, 'SimMaster.Engine.Tests', 'SimMaster.Engine.Tests.csproj');
 const RENODE_PLUGINS_DIR = path.join(BACKEND_DIR, 'SimMaster.RenodePlugins');
 const RENODE_PLUGINS_CSPROJ = path.join(RENODE_PLUGINS_DIR, 'SimMaster.RenodePlugins.csproj');
-const SIMRENDER_SRC_DIR = path.join(BACKEND_DIR, 'SimRender');
+const RENDER_SRC_DIR = path.join(BACKEND_DIR, 'render');
 const USBIP_ATTACH_SRC = path.join(BACKEND_DIR, 'SimMaster.Sensors', 'runtime', 'usbip_attach.py');
 
 const RENODE_EXCLUDED_TOP_DIRS = new Set(['platforms', 'tests', 'tools', 'plugins', 'scripts']);
@@ -91,12 +91,12 @@ export const MUJOCO_DOWNLOADS = {
 };
 
 const RID_PLATFORMS = {
-  'win-x64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', mujocoLib: 'mujoco.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', openOcdBin: 'SimMaster.OpenOcd.exe', simRenderBin: 'SimRender.exe', isPosix: false },
-  'win-arm64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', mujocoLib: 'mujoco.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', openOcdBin: 'SimMaster.OpenOcd.exe', simRenderBin: 'SimRender.exe', isPosix: false },
-  'linux-x64': { platformDir: 'linux', hostfxrLib: 'libhostfxr.so', mujocoLib: 'libmujoco.so', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', simRenderBin: 'SimRender', isPosix: true },
-  'linux-arm64': { platformDir: 'linux', hostfxrLib: 'libhostfxr.so', mujocoLib: 'libmujoco.so', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', simRenderBin: 'SimRender', isPosix: true },
-  'osx-arm64': { platformDir: 'macos', hostfxrLib: 'libhostfxr.dylib', mujocoLib: 'libmujoco.dylib', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', simRenderBin: 'SimRender', isPosix: true },
-  'osx-x64': { platformDir: 'macos', hostfxrLib: 'libhostfxr.dylib', mujocoLib: 'libmujoco.dylib', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', simRenderBin: 'SimRender', isPosix: true },
+  'win-x64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', mujocoLib: 'mujoco.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', openOcdBin: 'SimMaster.OpenOcd.exe', renderBin: 'render.exe', isPosix: false },
+  'win-arm64': { platformDir: 'windows', hostfxrLib: 'hostfxr.dll', mujocoLib: 'mujoco.dll', renodeBin: 'renode.exe', engineBin: 'SimMaster.Engine.exe', openOcdBin: 'SimMaster.OpenOcd.exe', renderBin: 'render.exe', isPosix: false },
+  'linux-x64': { platformDir: 'linux', hostfxrLib: 'libhostfxr.so', mujocoLib: 'libmujoco.so', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', renderBin: 'render', isPosix: true },
+  'linux-arm64': { platformDir: 'linux', hostfxrLib: 'libhostfxr.so', mujocoLib: 'libmujoco.so', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', renderBin: 'render', isPosix: true },
+  'osx-arm64': { platformDir: 'macos', hostfxrLib: 'libhostfxr.dylib', mujocoLib: 'libmujoco.dylib', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', renderBin: 'render', isPosix: true },
+  'osx-x64': { platformDir: 'macos', hostfxrLib: 'libhostfxr.dylib', mujocoLib: 'libmujoco.dylib', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'SimMaster.OpenOcd', renderBin: 'render', isPosix: true },
 };
 
 function detectHostRid() {
@@ -113,7 +113,7 @@ export function parseArgs(argv) {
   let shouldPublish = true;
   let publishDir = null;
   let selfContained = true;
-  let buildSimRender = false;
+  let buildRender = false;
   let ensureRenodeOnly = false;
   let noDownloadRenode = false;
   let ensureMujocoOnly = false;
@@ -126,8 +126,8 @@ export function parseArgs(argv) {
       showHelp = true;
     } else if (arg === '--test') {
       runTests = true;
-    } else if (arg === '--build-simrender') {
-      buildSimRender = true;
+    } else if (arg === '--build-render') {
+      buildRender = true;
     } else if (arg === '--ensure-renode') {
       ensureRenodeOnly = true;
     } else if (arg === '--no-download-renode') {
@@ -178,7 +178,7 @@ export function parseArgs(argv) {
     shouldPublish,
     publishDir: resolvedPublishDir,
     selfContained,
-    buildSimRender,
+    buildRender,
     ensureRenodeOnly,
     noDownloadRenode,
     ensureMujocoOnly,
@@ -729,7 +729,7 @@ function cleanStaleEngineFiles(publishDir) {
     if (entry.name === 'runtime') continue;
     fs.rmSync(path.join(publishDir, entry.name), { recursive: true, force: true });
   }
-  // Native SimRender lives canonically under build/render/<rid>/out/ (and resources/runtime/render/
+  // Native render lives canonically under build/render/<rid>/ (and resources/runtime/render/
   // when packaged); never keep a duplicate copy inside publish/runtime/render/.
   fs.rmSync(path.join(publishDir, 'runtime', 'render'), { recursive: true, force: true });
 }
@@ -835,9 +835,9 @@ function verifySelfContainedPublish(publishDir, platInfo, rid) {
   }
 }
 
-function resolveSimRenderCacheRoot() {
-  if (process.env.SIMRENDER_CACHE_ROOT && fs.existsSync(process.env.SIMRENDER_CACHE_ROOT)) {
-    return process.env.SIMRENDER_CACHE_ROOT;
+function resolveRenderCacheRoot() {
+  if (process.env.RENDER_CACHE_ROOT && fs.existsSync(process.env.RENDER_CACHE_ROOT)) {
+    return process.env.RENDER_CACHE_ROOT;
   }
   const candidates = [
     path.join(REPO_ROOT, 'tools', 'cache'),
@@ -851,31 +851,31 @@ function resolveSimRenderCacheRoot() {
   return null;
 }
 
-function buildSimRenderNative(opts) {
+function buildRenderNative(opts) {
   const { rid, platInfo, configuration } = opts;
-  if (!fs.existsSync(path.join(SIMRENDER_SRC_DIR, 'CMakeLists.txt'))) {
-    throw new Error(`SimRender CMakeLists.txt not found under ${SIMRENDER_SRC_DIR}`);
+  if (!fs.existsSync(path.join(RENDER_SRC_DIR, 'CMakeLists.txt'))) {
+    throw new Error(`Render CMakeLists.txt not found under ${RENDER_SRC_DIR}`);
   }
   const hostRid = detectHostRid();
   if (rid !== hostRid) {
-    console.warn(`[build-engine] Skipping native SimRender build for cross-RID ${rid} on host ${hostRid}.`);
+    console.warn(`[build-engine] Skipping native render build for cross-RID ${rid} on host ${hostRid}.`);
     return null;
   }
 
   const buildDir = path.join(RENDER_BUILD_ROOT, rid, 'cmake');
-  const outDir = path.join(RENDER_BUILD_ROOT, rid, 'out');
+  const outDir = path.join(RENDER_BUILD_ROOT, rid);
   fs.mkdirSync(buildDir, { recursive: true });
   fs.mkdirSync(outDir, { recursive: true });
 
   const cmakeType = configuration.toLowerCase() === 'debug' ? 'Debug' : 'Release';
-  const cacheRoot = resolveSimRenderCacheRoot();
+  const cacheRoot = resolveRenderCacheRoot();
   const cmakeArgs = [
-    '-S', SIMRENDER_SRC_DIR,
+    '-S', RENDER_SRC_DIR,
     '-B', buildDir,
     '-G', 'Ninja',
     `-DCMAKE_BUILD_TYPE=${cmakeType}`,
     ...(process.platform === 'win32' ? ['-DCMAKE_C_COMPILER=cl', '-DCMAKE_CXX_COMPILER=cl'] : []),
-    ...(cacheRoot ? [`-DSIMRENDER_CACHE_ROOT=${cacheRoot.replace(/\\/g, '/')}`] : []),
+    ...(cacheRoot ? [`-DRENDER_CACHE_ROOT=${cacheRoot.replace(/\\/g, '/')}`] : []),
   ];
 
   if (process.platform === 'win32') {
@@ -913,30 +913,30 @@ function buildSimRenderNative(opts) {
     }
     const pathPrefix = extraPaths.length > 0 ? `set "PATH=${extraPaths.join(';')};!PATH!" && ` : '';
     const cmdLine = vcvars
-      ? `call "${vcvars}" && ${pathPrefix}cmake ${cmakeArgs.map((a) => `"${a}"`).join(' ')} && cmake --build "${buildDir}" --target SimRender`
-      : `${pathPrefix}cmake ${cmakeArgs.map((a) => `"${a}"`).join(' ')} && cmake --build "${buildDir}" --target SimRender`;
-    console.log(`[build-engine] Building SimRender (${cmakeType}) -> ${outDir}`);
+      ? `call "${vcvars}" && ${pathPrefix}cmake ${cmakeArgs.map((a) => `"${a}"`).join(' ')} && cmake --build "${buildDir}" --target render`
+      : `${pathPrefix}cmake ${cmakeArgs.map((a) => `"${a}"`).join(' ')} && cmake --build "${buildDir}" --target render`;
+    console.log(`[build-engine] Building render (${cmakeType}) -> ${outDir}`);
     const res = spawnSync('cmd.exe', ['/v:on', '/d', '/s', '/c', cmdLine], { cwd: REPO_ROOT, stdio: 'inherit' });
     if (res.status !== 0) {
-      throw new Error(`SimRender CMake/Ninja build failed (exit=${res.status}).`);
+      throw new Error(`Render CMake/Ninja build failed (exit=${res.status}).`);
     }
   } else {
-    console.log(`[build-engine] Building SimRender (${cmakeType}) -> ${outDir}`);
+    console.log(`[build-engine] Building render (${cmakeType}) -> ${outDir}`);
     const cfgRes = spawnSync('cmake', cmakeArgs, { cwd: REPO_ROOT, stdio: 'inherit' });
     if (cfgRes.status !== 0) {
-      throw new Error(`SimRender CMake configure failed (exit=${cfgRes.status}).`);
+      throw new Error(`Render CMake configure failed (exit=${cfgRes.status}).`);
     }
-    const bldRes = spawnSync('cmake', ['--build', buildDir, '--target', 'SimRender'], { cwd: REPO_ROOT, stdio: 'inherit' });
+    const bldRes = spawnSync('cmake', ['--build', buildDir, '--target', 'render'], { cwd: REPO_ROOT, stdio: 'inherit' });
     if (bldRes.status !== 0) {
-      throw new Error(`SimRender Ninja build failed (exit=${bldRes.status}).`);
+      throw new Error(`Render Ninja build failed (exit=${bldRes.status}).`);
     }
   }
 
-  const builtExe = path.join(buildDir, platInfo.simRenderBin);
+  const builtExe = path.join(buildDir, platInfo.renderBin);
   if (!fs.existsSync(builtExe)) {
-    throw new Error(`SimRender build succeeded but binary not found at ${builtExe}`);
+    throw new Error(`Render build succeeded but binary not found at ${builtExe}`);
   }
-  syncFile(builtExe, path.join(outDir, platInfo.simRenderBin));
+  syncFile(builtExe, path.join(outDir, platInfo.renderBin));
   if (process.platform === 'win32') {
     for (const dll of ['dxcompiler.dll', 'dxil.dll']) {
       const dllPath = path.join(buildDir, dll);
@@ -945,9 +945,9 @@ function buildSimRenderNative(opts) {
       }
     }
   } else {
-    fs.chmodSync(path.join(outDir, platInfo.simRenderBin), 0o755);
+    fs.chmodSync(path.join(outDir, platInfo.renderBin), 0o755);
   }
-  console.log(`[build-engine] Staged native SimRender -> ${outDir}`);
+  console.log(`[build-engine] Staged native render -> ${outDir}`);
   return outDir;
 }
 
@@ -1089,7 +1089,7 @@ async function main() {
         '  --no-download-renode        Disable automatic Renode download when local portable distribution is absent',
         `  --ensure-mujoco             Ensure portable MuJoCo ${MUJOCO_VERSION} is installed (auto-downloads with SHA-256) and exit`,
         '  --no-download-mujoco        Disable automatic MuJoCo download when local portable distribution is absent',
-        '  --build-simrender           Compile native SimRender C++17 binary into build/render/<rid>/',
+        '  --build-render              Compile native render C++17 binary into build/render/<rid>/',
         '  --help, -h                  Show this help message',
       ].join('\n'),
     );
@@ -1133,8 +1133,8 @@ async function main() {
     `[build-engine] RID=${opts.rid} Config=${opts.configuration} SelfContained=${opts.selfContained} Artifacts=${ridArtifactsDir}`,
   );
 
-  if (opts.buildSimRender) {
-    buildSimRenderNative(opts);
+  if (opts.buildRender) {
+    buildRenderNative(opts);
   }
 
   if (opts.runTests || opts.shouldPublish) {

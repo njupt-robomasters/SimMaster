@@ -88,7 +88,7 @@ const VALID_ISP_PROFILES = new Set<IspProfile>(['clean', 'fpv-link', 'hikvision-
 const VALID_RENDER_BACKENDS = new Set<RenderBackendId>([
   'three-webgpu',
   'three-webgl2',
-  'simrender-shm',
+  'render-shm',
   'wgpu-native',
 ]);
 const VALID_AUTO_AIM_MODES = new Set<AutoAimMode>(['off', 'enemy', 'both']);
@@ -408,11 +408,12 @@ function sanitizePreferencesRecord(raw: unknown): UserPreferencesV1 {
   const renderQuality = sanitizeRenderQuality(raw.renderQuality);
   if (renderQuality) out.renderQuality = renderQuality;
 
+  const rawBackendId = raw.activeRenderBackendId === 'simrender-shm' ? 'render-shm' : raw.activeRenderBackendId;
   if (
-    typeof raw.activeRenderBackendId === 'string' &&
-    VALID_RENDER_BACKENDS.has(raw.activeRenderBackendId as RenderBackendId)
+    typeof rawBackendId === 'string' &&
+    VALID_RENDER_BACKENDS.has(rawBackendId as RenderBackendId)
   ) {
-    out.activeRenderBackendId = raw.activeRenderBackendId as RenderBackendId;
+    out.activeRenderBackendId = rawBackendId as RenderBackendId;
   }
 
   const keyBindings = sanitizeKeyBindings(raw.keyBindings);

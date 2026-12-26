@@ -135,13 +135,13 @@ const ENGINE_WELCOME_WITH_USER: EngineWelcomePayload = {
     leaseEpoch: 1,
   },
   gpus: [],
-  simRender: {
+  render: {
     available: false,
     running: false,
     shmName: '',
     width: 1280,
     height: 720,
-    backendName: 'SimRender',
+    backendName: 'Render',
     activeGpu: '',
   },
   sensors: {

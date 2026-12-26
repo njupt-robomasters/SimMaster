@@ -900,18 +900,18 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
     const fakeEngine = {
       probeAndConnect: vi.fn().mockResolvedValue({ engineVersion: '0.13.0' }),
       launchDesktopEngine: vi.fn(),
-      configureSimRender: vi.fn(),
+      configureRender: vi.fn(),
       isConnected: vi.fn().mockReturnValue(false),
     };
     const bridge = new LocalEngineBridge({ localEngine: fakeEngine as never });
     await bridge.wakeupLocalEngine();
-    await bridge.switchRenderBackend('simrender-shm');
+    await bridge.switchRenderBackend('render-shm');
 
     const toasts = useAppStore.getState().toastNotifications.map((t) => t.message);
     // Pure Web one-way handoff parks Web directly in DesktopHandoffOverlay without echoing "桌面端已连接".
     expect(useAppStore.getState().desktopHandoffState.status).toBe('parked-in-desktop');
     expect(toasts.some((m) => m.includes('光追渲染器需使用桌面端'))).toBe(true);
-    expect(toasts.some((m) => m.includes('SimRender') || m.includes('SimMaster.Engine'))).toBe(false);
+    expect(toasts.some((m) => m.includes('render.exe') || m.includes('SimMaster.Engine'))).toBe(false);
 
     // Verify createRoom auto-enters arena as spectator and emits aligned toast
     const startSoloSpy = vi.fn().mockImplementation(async () => {
@@ -1074,7 +1074,7 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
 
   it('P0-2: QuickGraphicsPopover hides 当前显卡 on WebGPU/WebGL2 and unlocks legacy-formatted picker only when 光追渲染器 is active', () => {
     useAppStore.getState().setAvailableGpus(DEFAULT_WEB_GPU_ADAPTERS);
-    useAppStore.getState().patchCapabilities({ canUseNativeSimRender: false, localEngineConnected: false });
+    useAppStore.getState().patchCapabilities({ canUseNativeRender: false, localEngineConnected: false });
     useAppStore.getState().setActiveRenderBackendId('three-webgpu');
 
     const container = mount(
@@ -1093,8 +1093,8 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
 
     // When 光追渲染器 is active with real hardware GPU adapters, picker appears cleanly in legacy format
     act(() => {
-      useAppStore.getState().patchCapabilities({ canUseNativeSimRender: true, localEngineConnected: true });
-      useAppStore.getState().setActiveRenderBackendId('simrender-shm');
+      useAppStore.getState().patchCapabilities({ canUseNativeRender: true, localEngineConnected: true });
+      useAppStore.getState().setActiveRenderBackendId('render-shm');
       useAppStore.getState().setAvailableGpus([
         ...DEFAULT_WEB_GPU_ADAPTERS,
         { id: 'nv-4090', name: 'NVIDIA GeForce RTX 4090', vendor: 'NVIDIA', kind: 'discrete', hwRtCapable: true },
@@ -1740,7 +1740,7 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
       getPlatformLabel: () => 'electron-win32',
       queryGpuInfo: () => Promise.resolve({ adapters: [] }),
       subscribeDeepLinks: () => () => {},
-      hasSimRenderShmBridge: () => false,
+      hasRenderShmBridge: () => false,
       getBridge: () => ({
         isElectron: true,
         onIncomingHandoff: (cb: (payload: { url: string }) => void) => {
@@ -1833,12 +1833,12 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
   });
 });
 
-describe('Desktop SimRender UX & Layout Regression Fixes (WT-18)', () => {
+describe('Desktop native render UX & Layout Regression Fixes (WT-18)', () => {
   it('Fix 1: DesktopClientHoverTip preserves className inside Electron & QuickGraphicsPopover keeps equal flex-1 tabs even before engine connects', () => {
     useAppStore.getState().patchCapabilities({
       isElectronShell: true,
       localEngineConnected: false,
-      canUseNativeSimRender: false,
+      canUseNativeRender: false,
       availableRenderBackends: ['three-webgpu', 'three-webgl2'],
     });
 
@@ -1902,7 +1902,7 @@ describe('Desktop SimRender UX & Layout Regression Fixes (WT-18)', () => {
       isElectron: () => true,
       hasWebGpu: () => true,
       isSecureContext: () => true,
-      hasSimRenderShmBridge: () => true,
+      hasRenderShmBridge: () => true,
       getPlatformLabel: () => 'electron-win32',
       subscribeDeepLinks: () => null,
       queryGpuInfo: () => Promise.resolve({ adapters: [] }),
@@ -1943,13 +1943,13 @@ describe('Desktop SimRender UX & Layout Regression Fixes (WT-18)', () => {
       { id: 'win-gpu-0000', name: 'NVIDIA GeForce RTX 3060 Laptop GPU', vendor: 'NVIDIA', kind: 'discrete' as const, isActive: true },
       { id: 'win-gpu-0001', name: 'Intel(R) UHD Graphics', vendor: 'Intel', kind: 'integrated' as const, isActive: false },
     ];
-    const configureSimRender = vi.fn().mockResolvedValue({
+    const configureRender = vi.fn().mockResolvedValue({
       available: true,
       running: true,
       shmName: 'sm-live-2',
       width: 1920,
       height: 1080,
-      backendName: 'SimRender · D3D12',
+      backendName: 'Render · D3D12',
       activeGpu: 'Intel(R) UHD Graphics',
       activeAdapterIndex: 1,
     });
@@ -1959,13 +1959,13 @@ describe('Desktop SimRender UX & Layout Regression Fixes (WT-18)', () => {
       subscribe: () => () => {},
       onStatePush: () => () => {},
       onMcuHilStatus: () => () => {},
-      configureSimRender,
+      configureRender,
     };
     const fakeShell = {
       isElectron: () => true,
       hasWebGpu: () => true,
       isSecureContext: () => true,
-      hasSimRenderShmBridge: () => true,
+      hasRenderShmBridge: () => true,
       getPlatformLabel: () => 'electron-win32',
       subscribeDeepLinks: () => null,
       queryGpuInfo: () =>
@@ -1994,7 +1994,7 @@ describe('Desktop SimRender UX & Layout Regression Fixes (WT-18)', () => {
     useAppStore.getState().patchCapabilities({
       isElectronShell: true,
       localEngineConnected: true,
-      canUseNativeSimRender: true,
+      canUseNativeRender: true,
     });
     useAppStore.getState().setAvailableGpus(adapters);
     useAppStore.getState().setActiveRenderBackendId('three-webgpu');
@@ -2019,14 +2019,14 @@ describe('Desktop SimRender UX & Layout Regression Fixes (WT-18)', () => {
 
     // 2. Switching to 光追渲染器 reveals 当前显卡 and switches GPU LIVE with ZERO Electron restart
     act(() => {
-      useAppStore.getState().setActiveRenderBackendId('simrender-shm');
-      useAppStore.getState().setSimRenderStatus({
+      useAppStore.getState().setActiveRenderBackendId('render-shm');
+      useAppStore.getState().setRenderStatus({
         available: true,
         running: true,
         shmName: 'sm-live-1',
         width: 1920,
         height: 1080,
-        backendName: 'SimRender · D3D12',
+        backendName: 'Render · D3D12',
         activeGpu: 'NVIDIA GeForce RTX 4090',
         activeAdapterIndex: 0,
         adapterDetails: [
@@ -2045,7 +2045,7 @@ describe('Desktop SimRender UX & Layout Regression Fixes (WT-18)', () => {
     });
     expect(saveGpuPreference).not.toHaveBeenCalled();
     expect(setGpuPreferenceAndRestart).not.toHaveBeenCalled();
-    expect(configureSimRender).toHaveBeenCalledWith(
+    expect(configureRender).toHaveBeenCalledWith(
       expect.objectContaining({ enabled: true, adapterId: 'adapter-1' }),
     );
     expect(container.querySelector('[data-gpu-restart-notice]')).toBeNull();

@@ -37,7 +37,7 @@ describe('LocalEngineClient & SMIC framing', () => {
     expect(header?.payloadLength).toBe(jpegBytes.byteLength);
   });
 
-  it('auto-probes 127.0.0.1:18740..18744, completes handshake, takeover, SMIC, SimRender, logs, and relay', async () => {
+  it('auto-probes 127.0.0.1:18740..18744, completes handshake, takeover, SMIC, render, logs, and relay', async () => {
     const sentMessages: Array<string | Uint8Array> = [];
 
     class FakeEngineWs implements EngineWebSocketLike {
@@ -84,7 +84,7 @@ describe('LocalEngineClient & SMIC framing', () => {
               localEngineConnected: true,
               canRunRenodeMcu: true,
               canBridgeWslSensors: true,
-              canUseNativeSimRender: true,
+              canUseNativeRender: true,
             },
             lease: {
               activeControllerClientId: 'other-client',
@@ -95,13 +95,13 @@ describe('LocalEngineClient & SMIC framing', () => {
               leaseEpoch: 1,
             },
             gpus: [],
-            simRender: {
+            render: {
               available: true,
               running: false,
-              shmName: 'SimRenderShm',
+              shmName: 'RenderShm',
               width: 1920,
               height: 1080,
-              backendName: 'SimRender · D3D12',
+              backendName: 'Render · D3D12',
               activeGpu: 'RTX 4070',
             },
             sensors: {
@@ -145,19 +145,19 @@ describe('LocalEngineClient & SMIC framing', () => {
               }),
             });
           });
-        } else if (req.type === 'render.simRenderConfigure') {
+        } else if (req.type === 'render.configure') {
           queueMicrotask(() => {
             this.onmessage?.({
               data: JSON.stringify({
                 id: req.id,
-                type: 'simrender.status',
+                type: 'render.status',
                 payload: {
                   available: true,
                   running: true,
-                  shmName: 'SimRenderShm',
+                  shmName: 'RenderShm',
                   width: 1920,
                   height: 1080,
-                  backendName: 'SimRender · D3D12',
+                  backendName: 'Render · D3D12',
                   activeGpu: 'RTX 4070',
                 },
               }),
@@ -172,7 +172,7 @@ describe('LocalEngineClient & SMIC framing', () => {
                 payload: {
                   engineLogText: '[INFO] engine ok',
                   renodeLogText: '[INFO] renode ok',
-                  simRenderLogText: '[INFO] simrender ok',
+                  renderLogText: '[INFO] render ok',
                   generatedAtIso: '2026-12-25T18:00:00Z',
                 },
               }),
@@ -202,7 +202,7 @@ describe('LocalEngineClient & SMIC framing', () => {
     expect(lease.isSelfActiveController).toBe(true);
     expect(lease.leaseEpoch).toBe(2);
 
-    const srStatus = await client.configureSimRender({ enabled: true, width: 1920, height: 1080 });
+    const srStatus = await client.configureRender({ enabled: true, width: 1920, height: 1080 });
     expect(srStatus.running).toBe(true);
 
     const logs = await client.requestLogsBundle();
@@ -336,13 +336,13 @@ describe('LocalEngineClient & SMIC framing', () => {
                   leaseEpoch: 1,
                 },
                 gpus: [],
-                simRender: {
+                render: {
                   available: false,
                   running: false,
                   shmName: '',
                   width: 0,
                   height: 0,
-                  backendName: 'SimRender',
+                  backendName: 'Render',
                   activeGpu: '',
                 },
                 sensors: {
@@ -389,7 +389,7 @@ describe('LocalEngineClient & SMIC framing', () => {
 
     client.onStatePush((push) => {
       statePushes.push({
-        simRunning: push.simRender?.running,
+        simRunning: push.render?.running,
         boardCount: push.mcuBoards?.length,
       });
     });
@@ -402,7 +402,7 @@ describe('LocalEngineClient & SMIC framing', () => {
 
     // 1. Canonical "engine.statePush" works; removed legacy alias "engine.state" is ignored
     activeSocket!.emitServer('engine.statePush', {
-      simRender: { available: true, running: true, shmName: 'sm-shm', width: 1280, height: 720, backendName: 'D3D12', activeGpu: 'RTX' },
+      render: { available: true, running: true, shmName: 'sm-shm', width: 1280, height: 720, backendName: 'D3D12', activeGpu: 'RTX' },
     });
     activeSocket!.emitServer('engine.statePush', {
       mcuBoards: [
@@ -426,7 +426,7 @@ describe('LocalEngineClient & SMIC framing', () => {
     });
     activeSocket!.emitServer('engine.state', { mcuBoards: [] });
     expect(statePushes).toHaveLength(2);
-    expect(client.getSnapshot().simRender?.running).toBe(true);
+    expect(client.getSnapshot().render?.running).toBe(true);
     expect(client.getSnapshot().mcuBoards).toHaveLength(1);
 
     // 2. Canonical "net.relayFrame" works; removed legacy alias "net.relay" is ignored
@@ -526,7 +526,7 @@ describe('LocalEngineClient & SMIC framing', () => {
     client.disconnect();
     expect(client.getLatestMcuHilPose()).toBeNull();
     expect(client.getSnapshot().mcuHilStatus).toBeNull();
-    expect(client.getSnapshot().simRender).toBeNull();
+    expect(client.getSnapshot().render).toBeNull();
     expect(client.getSnapshot().mcuBoards).toEqual([]);
   });
 
@@ -570,13 +570,13 @@ describe('LocalEngineClient & SMIC framing', () => {
                     leaseEpoch: 1,
                   },
                   gpus: [],
-                  simRender: {
+                  render: {
                     available: false,
                     running: false,
                     shmName: '',
                     width: 0,
                     height: 0,
-                    backendName: 'SimRender',
+                    backendName: 'Render',
                     activeGpu: '',
                   },
                   sensors: {
@@ -603,14 +603,14 @@ describe('LocalEngineClient & SMIC framing', () => {
               }),
             });
           });
-        } else if (req.type === 'render.simRenderConfigure') {
+        } else if (req.type === 'render.configure') {
           queueMicrotask(() => {
             this.onmessage?.({
               data: JSON.stringify({
                 id: req.id,
                 type: 'control.rejected',
                 payload: {
-                  requestType: 'render.simRenderConfigure',
+                  requestType: 'render.configure',
                   reason: 'Client is in read-only follower mode.',
                   activeControllerClientId: 'other-tab',
                   leaseEpoch: 1,
@@ -664,9 +664,9 @@ describe('LocalEngineClient & SMIC framing', () => {
     });
 
     await client.connectToPort(18740);
-    await expect(client.configureSimRender({ enabled: true, width: 1280, height: 720 })).rejects.toThrow(/read-only follower/i);
-    // Snapshot simRender must remain intact (NOT overwritten by control.rejected payload)
-    expect(client.getSnapshot().simRender?.running).toBe(false);
+    await expect(client.configureRender({ enabled: true, width: 1280, height: 720 })).rejects.toThrow(/read-only follower/i);
+    // Snapshot render must remain intact (NOT overwritten by control.rejected payload)
+    expect(client.getSnapshot().render?.running).toBe(false);
 
     // Correlated sensors.status reply updates both snapshot and statePushListeners on caller!
     await client.sendRequest('sensors.configure', { enabled: true });
@@ -750,7 +750,7 @@ describe('LocalEngineClient & SMIC framing', () => {
                     leaseEpoch: 1,
                   },
                   gpus: [],
-                  simRender: { available: false, running: false, shmName: '', width: 0, height: 0, backendName: 'SimRender', activeGpu: '' },
+                  render: { available: false, running: false, shmName: '', width: 0, height: 0, backendName: 'Render', activeGpu: '' },
                   sensors: {
                     enabled: false,
                     usbipPort: 0,
@@ -911,7 +911,7 @@ describe('LocalEngineClient & SMIC framing', () => {
                     ...DEFAULT_WEB_CAPABILITIES,
                     localEngineConnected: true,
                     isElectronShell: true,
-                    canUseNativeSimRender: true,
+                    canUseNativeRender: true,
                   },
                   lease: {
                     activeControllerClientId: req.payload.clientId ?? 'cli-sf',
@@ -922,13 +922,13 @@ describe('LocalEngineClient & SMIC framing', () => {
                     leaseEpoch: 1,
                   },
                   gpus: [],
-                  simRender: {
+                  render: {
                     available: true,
                     running: false,
                     shmName: '',
                     width: 0,
                     height: 0,
-                    backendName: 'SimRender · D3D12',
+                    backendName: 'Render · D3D12',
                     activeGpu: 'RTX 3060',
                   },
                   sensors: {
@@ -983,13 +983,13 @@ describe('LocalEngineClient & SMIC framing', () => {
     expect(w2.enginePid).toBe(5555);
     expect(w3?.enginePid).toBe(5555);
     expect(client.isConnected()).toBe(true);
-    expect(client.getCapabilities().canUseNativeSimRender).toBe(true);
+    expect(client.getCapabilities().canUseNativeRender).toBe(true);
 
     // Calling connectToPort on the already-connected port is an idempotent no-op (never disconnects!)
     const w4 = await client.connectToPort(18740);
     expect(openedSockets).toBe(1);
     expect(w4.enginePid).toBe(5555);
-    expect(client.getCapabilities().canUseNativeSimRender).toBe(true);
+    expect(client.getCapabilities().canUseNativeRender).toBe(true);
 
     client.disconnect();
   });

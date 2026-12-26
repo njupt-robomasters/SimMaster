@@ -311,7 +311,7 @@ export type EngineCapabilityKey = keyof Pick<
   | 'isElectronShell'
   | 'canRunRenodeMcu'
   | 'canBridgeWslSensors'
-  | 'canUseNativeSimRender'
+  | 'canUseNativeRender'
   | 'allowDirectControlInRoom'
   | 'hasWebGpu'
   | 'isSecureContext'

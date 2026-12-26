@@ -19,7 +19,7 @@ public sealed record CacheManifestEntry(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? FileSha256 { get; init; }
 
-    // SimRender keeps backend-specific fields such as hardwareFingerprint and updatedEpochSec.
+    // Native render keeps backend-specific fields such as hardwareFingerprint and updatedEpochSec.
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? AdditionalFields { get; init; }
 }
@@ -62,7 +62,7 @@ public sealed class CacheManifestStore
         CleanupTemporaryFiles();
     }
 
-    // FileShare.None matches SimRender's exclusive sharing on Windows and flock on Unix.
+    // FileShare.None matches native render's exclusive sharing on Windows and flock on Unix.
     private FileStream AcquireLock()
     {
         Directory.CreateDirectory(CacheDir);

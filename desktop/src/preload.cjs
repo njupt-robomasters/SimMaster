@@ -22,7 +22,7 @@ try {
   directShmReader = null;
 }
 
-function openDirectSimRenderShm(shmName, width, height, slotBytes, options = {}) {
+function openDirectRenderShm(shmName, width, height, slotBytes, options = {}) {
   if (!directShmReader) {
     return { ok: false, direct: false, error: 'Direct renderer SHM reader is unavailable.' };
   }
@@ -57,7 +57,7 @@ function openDirectSimRenderShm(shmName, width, height, slotBytes, options = {})
   };
 }
 
-function closeDirectSimRenderShm() {
+function closeDirectRenderShm() {
   lastDirectShmFrame = null;
   if (directShmReader) {
     try {
@@ -69,7 +69,7 @@ function closeDirectSimRenderShm() {
   return { ok: true };
 }
 
-function pollSimRenderFrame(options = {}) {
+function pollRenderFrame(options = {}) {
   if (!directShmReader || !directShmReader.isOpen) return null;
   const frame = directShmReader.tryReadLatestFrame();
   if (frame) {
@@ -136,17 +136,17 @@ contextBridge.exposeInMainWorld('simmasterDesktop', {
       relaunch: true,
     }),
 
-  hasDirectSimRenderShm: Boolean(directShmReader),
+  hasDirectRenderShm: Boolean(directShmReader),
 
-  isDirectSimRenderShmOpen: () => Boolean(directShmReader && directShmReader.isOpen),
+  isDirectRenderShmOpen: () => Boolean(directShmReader && directShmReader.isOpen),
 
-  openDirectSimRenderShm,
+  openDirectRenderShm,
 
-  closeDirectSimRenderShm,
+  closeDirectRenderShm,
 
-  pollSimRenderFrame,
+  pollRenderFrame,
 
-  openSimRenderShm: (shmName, width, height, slotBytes, options = {}) =>
+  openRenderShm: (shmName, width, height, slotBytes, options = {}) =>
     ipcRenderer.invoke('simmaster:open-shm', {
       shmName,
       width,
@@ -155,30 +155,30 @@ contextBridge.exposeInMainWorld('simmasterDesktop', {
       options,
     }),
 
-  closeSimRenderShm: () => ipcRenderer.invoke('simmaster:close-shm'),
+  closeRenderShm: () => ipcRenderer.invoke('simmaster:close-shm'),
 
-  getSimRenderShmStatus: () => ipcRenderer.invoke('simmaster:shm-status'),
+  getRenderShmStatus: () => ipcRenderer.invoke('simmaster:shm-status'),
 
-  onSimRenderFrame: (cb) => subscribe('simmaster:shm-frame', cb),
+  onRenderFrame: (cb) => subscribe('simmaster:shm-frame', cb),
 
-  ackSimRenderFrame: () => {
+  ackRenderFrame: () => {
     ipcRenderer.send('simmaster:shm-frame-ack');
   },
 
-  requestSimRenderFrameReplay: () => {
+  requestRenderFrameReplay: () => {
     ipcRenderer.send('simmaster:shm-frame-replay');
   },
 
-  sendSimRenderFrameState: (frame) => {
-    ipcRenderer.send('simmaster:simrender-frame-state', frame);
+  sendRenderFrameState: (frame) => {
+    ipcRenderer.send('simmaster:render-frame-state', frame);
   },
 
-  configureSimRender: (cfg) => ipcRenderer.invoke('simmaster:simrender-configure', cfg),
+  configureRender: (cfg) => ipcRenderer.invoke('simmaster:render-configure', cfg),
 
-  onSimRenderRayFallback: (cb) => subscribe('simmaster:simrender-ray-fallback', cb),
+  onRenderRayFallback: (cb) => subscribe('simmaster:render-ray-fallback', cb),
 
-  notifySimRenderRayFallback: (event) => {
-    ipcRenderer.send('simmaster:simrender-ray-fallback-notify', event);
+  notifyRenderRayFallback: (event) => {
+    ipcRenderer.send('simmaster:render-ray-fallback-notify', event);
   },
 
   toggleFullscreen: () => ipcRenderer.invoke('simmaster:toggle-fullscreen'),

@@ -129,7 +129,7 @@ public sealed class LocalEngineProtocolParityTests : IDisposable
             "lan.stopHost",
             "lan.webServerToggle",
             "lan.webserver.toggle",
-            "simrender.configure",
+            "renderer.configure",
             "logs.bundle"
         ];
         foreach (var alias in removedAliases)
@@ -193,7 +193,7 @@ public sealed class LocalEngineProtocolParityTests : IDisposable
         Assert.NotEmpty(robots);
         Assert.Contains(robots, r => string.Equals(r.ProfileId, EngineAssetLocator.ResolveDefaultProfileId(assets), StringComparison.Ordinal));
 
-        // SimRender web-compressed GLB extension detection works cleanly
+        // Native render web-compressed GLB extension detection works cleanly
         var fieldGlb = assets.Rmuc2027FieldGlbPath;
         if (fieldGlb is not null && File.Exists(fieldGlb))
         {

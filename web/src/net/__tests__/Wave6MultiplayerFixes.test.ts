@@ -251,7 +251,7 @@ describe('P0-1: BroadcastChannel Same-Origin Transport & LAN WS Host/Join', () =
                     leaseEpoch: 1,
                   },
                   gpus: [],
-                  simRender: { available: false, running: false, shmName: '', width: 0, height: 0, backendName: '', activeGpu: '' },
+                  render: { available: false, running: false, shmName: '', width: 0, height: 0, backendName: '', activeGpu: '' },
                   sensors: {
                     enabled: false, usbipPort: 3240, usbipListening: false, cameraMode: 'uvc-mjpeg',
                     cameraWidth: 1280, cameraHeight: 720, cameraFps: 60, cameraSource: 'threejs-stream',

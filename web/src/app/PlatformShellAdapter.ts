@@ -1,5 +1,5 @@
 import type { GpuAdapterInfo, GpuPreference } from '@/contracts';
-import type { SimMasterDesktopBridge } from '@/render/SimRenderShmBackend';
+import type { SimMasterDesktopBridge } from '@/render/RenderShmBackend';
 import { useAppStore } from '@/store';
 
 type DesktopBridgeWithSystemUsername = SimMasterDesktopBridge & {
@@ -104,7 +104,7 @@ export function isSecureContextEnv(): boolean {
   return typeof window !== 'undefined' ? window.isSecureContext : true;
 }
 
-export function computeSimRenderSlotBytes(width: number, height: number): number {
+export function computeRenderSlotBytes(width: number, height: number): number {
   const w = Math.max(1, Math.round(width));
   const h = Math.max(1, Math.round(height));
   return (w * 4 * h + 63) & ~63;
@@ -131,7 +131,7 @@ export function togglePlatformFullscreen(): void {
 
 /**
  * Unified adapter encapsulating Electron desktop shell capabilities, fullscreen toggling,
- * GPU preference/adapter enumeration, deep-link subscriptions, and SimRender SHM handles.
+ * GPU preference/adapter enumeration, deep-link subscriptions, and native render SHM handles.
  */
 export class PlatformShellAdapter {
   private readonly bridgeResolver: () => SimMasterDesktopBridge | undefined;
@@ -193,12 +193,12 @@ export class PlatformShellAdapter {
     return isSecureContextEnv();
   }
 
-  hasSimRenderShmBridge(): boolean {
+  hasRenderShmBridge(): boolean {
     const bridge = this.bridgeResolver();
     return Boolean(
       bridge?.isElectron &&
-        (typeof bridge.openDirectSimRenderShm === 'function' ||
-          typeof bridge.openSimRenderShm === 'function'),
+        (typeof bridge.openDirectRenderShm === 'function' ||
+          typeof bridge.openRenderShm === 'function'),
     );
   }
 
@@ -248,7 +248,7 @@ export class PlatformShellAdapter {
     return bridge.setGpuPreferenceAndRestart(preference, adapterId);
   }
 
-  async openSimRenderShm(
+  async openRenderShm(
     shmName: string,
     width: number,
     height: number,
@@ -257,12 +257,12 @@ export class PlatformShellAdapter {
     if (!bridge?.isElectron || !shmName) return null;
     const w = width || 1280;
     const h = height || 720;
-    const slotBytes = computeSimRenderSlotBytes(w, h);
+    const slotBytes = computeRenderSlotBytes(w, h);
 
-    if (typeof bridge.openDirectSimRenderShm === 'function' && bridge.hasDirectSimRenderShm !== false) {
+    if (typeof bridge.openDirectRenderShm === 'function' && bridge.hasDirectRenderShm !== false) {
       try {
         const directRes = await Promise.resolve(
-          bridge.openDirectSimRenderShm(shmName, w, h, slotBytes, { convertToRgba: false }),
+          bridge.openDirectRenderShm(shmName, w, h, slotBytes, { convertToRgba: false }),
         );
         if (directRes?.ok) {
           return directRes;
@@ -272,22 +272,22 @@ export class PlatformShellAdapter {
       }
     }
 
-    if (!bridge.openSimRenderShm) return null;
-    return bridge.openSimRenderShm(shmName, w, h, slotBytes);
+    if (!bridge.openRenderShm) return null;
+    return bridge.openRenderShm(shmName, w, h, slotBytes);
   }
 
-  async closeSimRenderShm(): Promise<void> {
+  async closeRenderShm(): Promise<void> {
     const bridge = this.bridgeResolver();
     if (!bridge?.isElectron) return;
-    if (typeof bridge.closeDirectSimRenderShm === 'function') {
+    if (typeof bridge.closeDirectRenderShm === 'function') {
       try {
-        await Promise.resolve(bridge.closeDirectSimRenderShm());
+        await Promise.resolve(bridge.closeDirectRenderShm());
       } catch {
         // Ignore direct SHM close errors
       }
     }
-    if (bridge.closeSimRenderShm) {
-      await bridge.closeSimRenderShm().catch(() => {});
+    if (bridge.closeRenderShm) {
+      await bridge.closeRenderShm().catch(() => {});
     }
   }
 

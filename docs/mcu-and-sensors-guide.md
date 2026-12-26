@@ -1,6 +1,6 @@
 # 单片机仿真、SWD 调试与算法外设桥接指南
 
-连接本地无头引擎 `SimMaster.Engine`（桌面客户端自动拉起，亦可独立运行）后，即可使用真单片机硬件在环仿真（Renode 1.17.1 + 1 kHz 进程内 MuJoCo HIL）、OpenOCD 虚拟 SWD 调试、WSL2 / 原生 Linux 算法外设桥接以及可选的本地原生 `SimRender` 渲染器。
+连接本地无头引擎 `SimMaster.Engine`（桌面客户端自动拉起，亦可独立运行）后，即可使用真单片机硬件在环仿真（Renode 1.17.1 + 1 kHz 进程内 MuJoCo HIL）、OpenOCD 虚拟 SWD 调试、WSL2 / 原生 Linux 算法外设桥接以及可选的本地原生 `Render` 渲染器。
 
 ## 本地引擎连接与单一操作权租约
 
@@ -8,7 +8,7 @@
 - **命令行常用参数**：
   ```text
   SimMaster.Engine --port 18740 --assets-dir <assets> --web-dist-dir <web> \
-                   --renode-dir <renode> --simrender-path <SimRender> \
+                   --renode-dir <renode> --render-path <render> \
                    --config-dir <config> --log-dir <logs> [--loopback-only]
   ```
 - **单一操作权租约**：允许桌面端与多个浏览器标签页同时连接引擎。任意时刻仅一个活跃控制器拥有写入权限，其余连接自动处于只读跟随态；任意跟随端可发起一键接管（`control.takeover`），原子获得最新现场快照，接管期间 Renode 单片机、OpenOCD、WSL 外设与联机会话均保持不中断。
@@ -69,7 +69,7 @@
 
 ### 1. 工业相机（USB/IP `1-1`）
 
-- **画面来源**：支持前端 Three.js 副相机低曝光实时推流（32 字节小端 `SMIC` `0x534D4943` 二进制 WebSocket 帧，支持 MJPEG / H.264 / RGBA8）或本地 `SimRender` 离屏目标；主界面可一键切换预览自瞄相机画面并独立调节曝光（默认 `-4.0 EV`）与对比度。
+- **画面来源**：支持前端 Three.js 副相机低曝光实时推流（32 字节小端 `SMIC` `0x534D4943` 二进制 WebSocket 帧，支持 MJPEG / H.264 / RGBA8）或本地 `Render` 离屏目标；主界面可一键切换预览自瞄相机画面并独立调节曝光（默认 `-4.0 EV`）与对比度。
 - **标准 UVC 1.1 模式**：默认标识 `0c45:6366`，映射为 `/dev/video*`，支持自定义分辨率、帧率及固定软链（如 `/dev/video0`）。
 - **海康 USB3 Vision 1.2 模式**：默认型号 `MV-CS016-10UC`、序列号 `DA0000001`（`2bdf:0001`），挂载为标准 `/dev/bus/usb/BBB/DDD`，兼容海康官方 Linux MVS 与开源 Aravis（`arv-viewer-0.8` / `arv-tool-0.8`）。
 
@@ -117,10 +117,10 @@ python3 SimSensors.py serial hex -d /dev/ttyACM0 -b 115200 --send "AA 55 01 02"
 python3 SimSensors.py lidar check --duration 3
 ```
 
-## 可选本地原生 `SimRender` 渲染热切
+## 可选本地原生 `Render` 渲染热切
 
-桌面端包含 `SimRender`（Windows D3D12 / Linux Vulkan，支持硬件光线追踪）时，可在画质设置中热切至原生渲染后端：
+桌面端包含 `render`（Windows D3D12 / Linux Vulkan，支持硬件光线追踪）时，可在画质设置中热切至原生渲染后端：
 
-- `SimMaster.Engine` 通过 4 字节长度前缀 JSON-RPC 2.0 托管 `SimRender` 子进程。
+- `SimMaster.Engine` 通过 4 字节长度前缀 JSON-RPC 2.0 托管 `render` 子进程。
 - Electron 壳通过 `koffi` 直接只读映射 64 字节 v2 `SMFB` 双缓冲共享帧内存并同步至主视口，零重启即可与 Three.js WebGPU/WebGL2 双向切换。
-- 在系统设置中可随时导出包含前端日志、`SimMaster.Engine`、Renode 与 `SimRender` 日志的合并诊断 `.zip` 包。
+- 在系统设置中可随时导出包含前端日志、`SimMaster.Engine`、Renode 与 `render` 日志的合并诊断 `.zip` 包。

@@ -173,7 +173,7 @@ describe('1. localizeRuntimeError & formatKeybindActionLabelZh', () => {
     expect(localizeRuntimeError(new Error('SHA256 checksum mismatch'))).toContain('完整性校验失败');
     expect(localizeRuntimeError(new Error('WebSocket disconnected'))).toContain('连接已断开');
     expect(localizeRuntimeError(new Error('WebGPU requestAdapter returned null'))).toContain('WebGPU');
-    expect(localizeRuntimeError(new Error('SimRender shared memory open failed'))).toContain('光追渲染器');
+    expect(localizeRuntimeError(new Error('render.exe shared memory open failed'))).toContain('光追渲染器');
     expect(localizeRuntimeError(new Error('Renode process exited unexpectedly'))).toContain('单片机仿真');
     expect(localizeRuntimeError(new Error('Invalid ELF32 firmware header'))).toContain('固件');
     expect(localizeRuntimeError(new Error('OpenOCD GDB port busy'))).toContain('调试服务');
@@ -596,11 +596,11 @@ describe('4. PlayerSettingsPanelView, QuickGraphicsPopover, DesktopClientHoverTi
     expect(openDownloadSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('QuickGraphicsPopover switches to simrender-shm on 硬件光追 click and only displays 硬件光追（光追渲染器） when backend is simrender-shm', () => {
+  it('QuickGraphicsPopover switches to render-shm on 硬件光追 click and only displays 硬件光追（光追渲染器） when backend is render-shm', () => {
     const switchBackendSpy = vi.fn((id) => {
       useAppStore.getState().setActiveRenderBackendId(id);
     });
-    useAppStore.getState().patchCapabilities({ canUseNativeSimRender: true, localEngineConnected: true });
+    useAppStore.getState().patchCapabilities({ canUseNativeRender: true, localEngineConnected: true });
     useAppStore.getState().setActiveRenderBackendId('three-webgpu');
     useAppStore.getState().registerCommands({ switchRenderBackend: switchBackendSpy });
 
@@ -614,7 +614,7 @@ describe('4. PlayerSettingsPanelView, QuickGraphicsPopover, DesktopClientHoverTi
       '硬件光追（光追渲染器）',
     );
 
-    // Reset RT to off, click 硬件光追 -> switches backend to simrender-shm & now shows 硬件光追（光追渲染器）
+    // Reset RT to off, click 硬件光追 -> switches backend to render-shm & now shows 硬件光追（光追渲染器）
     act(() => {
       useAppStore.getState().patchRenderQuality({ rayTracing: false, simulatedRayTracing: false, planarReflections: false });
     });
@@ -622,8 +622,8 @@ describe('4. PlayerSettingsPanelView, QuickGraphicsPopover, DesktopClientHoverTi
       (b) => b.textContent?.trim() === '硬件光追',
     )!;
     click(hwTab);
-    expect(switchBackendSpy).toHaveBeenCalledWith('simrender-shm');
-    expect(useAppStore.getState().activeRenderBackendId).toBe('simrender-shm');
+    expect(switchBackendSpy).toHaveBeenCalledWith('render-shm');
+    expect(useAppStore.getState().activeRenderBackendId).toBe('render-shm');
     expect(container.querySelector('[data-rt-details-panel]')?.textContent).toContain(
       '硬件光追（光追渲染器）',
     );

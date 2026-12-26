@@ -178,7 +178,7 @@ describe('ProjectileTrailRenderer', () => {
     renderer.dispose();
   });
 
-  it('renders authentic SimRender mint-cyan phosphor glow (G > B > R) calibrated above LIVE bloom threshold (2.55) without white blowout', () => {
+  it('renders authentic native render mint-cyan phosphor glow (G > B > R) calibrated above LIVE bloom threshold (2.55) without white blowout', () => {
     const scene = new THREE.Scene();
     const renderer = new ProjectileTrailRenderer(scene);
     const camNear = new THREE.Vector3(0, 0.5, 0);

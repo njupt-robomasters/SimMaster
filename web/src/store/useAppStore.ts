@@ -28,11 +28,11 @@ import {
   type RenderBackendId,
   type RenderQualityConfig,
   type RenderStats,
+  type RenderStatus,
   type RoomDirectoryEntry,
   type RoomMemberView,
   type SensorsBridgeStatus,
   type SimPerformanceStats,
-  type SimRenderStatus,
   type TeamSide,
   type TurnConfig,
   type VenueId,
@@ -157,7 +157,7 @@ const INITIAL_PERF_STATS: SimPerformanceStats = {
   engineBackend: 'mujoco-wasm',
 };
 
-const INITIAL_SIM_RENDER: SimRenderStatus = {
+const INITIAL_RENDER_STATUS: RenderStatus = {
   available: false,
   running: false,
   shmName: '',
@@ -192,7 +192,7 @@ export interface AppStoreState {
   // Render Pipeline
   renderQuality: RenderQualityConfig;
   activeRenderBackendId: RenderBackendId;
-  simRenderStarting: boolean;
+  renderStarting: boolean;
   renderStats: RenderStats;
   availableGpus: GpuAdapterInfo[];
   pendingGpuRestart: PendingGpuRestartState | null;
@@ -214,7 +214,7 @@ export interface AppStoreState {
   mcuRuntime: McuRuntimeTelemetry;
   mcuBoards: McuBoardTelemetry[];
   sensorsStatus: SensorsBridgeStatus;
-  simRenderStatus: SimRenderStatus;
+  renderStatus: RenderStatus;
   oscilloscopeSamples: OscilloscopeSample[];
 
   // Identity & Multiplayer
@@ -285,7 +285,7 @@ export interface AppStoreState {
   togglePreviewAimbotCamera: () => void;
   setActiveRenderBackendId: (backendId: RenderBackendId) => void;
   requestRenderBackendSwitch: (backendId: RenderBackendId) => void;
-  setSimRenderStarting: (starting: boolean) => void;
+  setRenderStarting: (starting: boolean) => void;
   setRenderStats: (stats: RenderStats) => void;
   setAvailableGpus: (gpus: GpuAdapterInfo[]) => void;
   setPendingGpuRestart: (pending: PendingGpuRestartState | null) => void;
@@ -311,7 +311,7 @@ export interface AppStoreState {
   updateMcuBoard: (boardId: string, patch: Partial<McuBoardTelemetry>) => void;
   setSensorsStatus: (status: SensorsBridgeStatus) => void;
   patchSensorsStatus: (patch: Partial<SensorsBridgeStatus>) => void;
-  setSimRenderStatus: (status: SimRenderStatus) => void;
+  setRenderStatus: (status: RenderStatus) => void;
   pushOscilloscopeSample: (sample: OscilloscopeSample) => void;
   clearOscilloscopeSamples: () => void;
 
@@ -442,7 +442,7 @@ export function createInitialDataState(hydrateFromStorage = false) {
       ? resolveHydratedRenderQuality(savedPrefs.renderQuality)
       : cloneDefaultRenderQuality(),
     activeRenderBackendId: (savedPrefs?.activeRenderBackendId ?? 'three-webgpu') as RenderBackendId,
-    simRenderStarting: false,
+    renderStarting: false,
     renderStats: { ...INITIAL_RENDER_STATS, activeArenaId: initialArenaId },
     availableGpus: [] as GpuAdapterInfo[],
     pendingGpuRestart: null as PendingGpuRestartState | null,
@@ -460,7 +460,7 @@ export function createInitialDataState(hydrateFromStorage = false) {
     mcuRuntime: { ...DEFAULT_MCU_RUNTIME },
     mcuBoards: [] as McuBoardTelemetry[],
     sensorsStatus: { ...DEFAULT_SENSORS_STATUS, availableWslDistros: [...DEFAULT_SENSORS_STATUS.availableWslDistros] },
-    simRenderStatus: { ...INITIAL_SIM_RENDER },
+    renderStatus: { ...INITIAL_RENDER_STATUS },
     oscilloscopeSamples: [] as OscilloscopeSample[],
     identity: null as PlayerIdentityRecord | null,
     rooms: [] as RoomDirectoryEntry[],
@@ -766,7 +766,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         capabilities,
         lease: welcome.lease,
         availableGpus: welcome.gpus,
-        simRenderStatus: welcome.simRender,
+        renderStatus: welcome.render,
         sensorsStatus: welcome.sensors,
         mcuBoards: welcome.mcuBoards,
         desktopSystemUsername: normalizedSystemUser ?? s.desktopSystemUsername,
@@ -794,14 +794,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         availableRenderBackends: ['three-webgpu', 'three-webgl2'],
       };
       const fallbackBackend: RenderBackendId =
-        s.activeRenderBackendId === 'simrender-shm' ? 'three-webgpu' : s.activeRenderBackendId;
+        s.activeRenderBackendId === 'render-shm' ? 'three-webgpu' : s.activeRenderBackendId;
       const wasMcu = s.controlSource === 'mcu';
       return {
         capabilities: webCaps,
         lease: { ...INITIAL_LEASE },
         isEngineConnecting: false,
         activeRenderBackendId: fallbackBackend,
-        simRenderStarting: false,
+        renderStarting: false,
         controlSource: wasMcu ? 'direct' : s.controlSource,
         mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'idle' },
         ...(wasMcu
@@ -815,7 +815,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             }
           : {}),
         mcuBoards: [],
-        simRenderStatus: { ...INITIAL_SIM_RENDER },
+        renderStatus: { ...INITIAL_RENDER_STATUS },
         sensorsStatus: { ...s.sensorsStatus, enabled: false, usbipListening: false, cdcSerialAttached: false },
         desktopSystemUsername: null,
       };
@@ -909,8 +909,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((s) => (s.activeRenderBackendId === backendId ? s : { activeRenderBackendId: backendId }));
   },
 
-  setSimRenderStarting: (simRenderStarting) =>
-    set((s) => (s.simRenderStarting === simRenderStarting ? s : { simRenderStarting })),
+  setRenderStarting: (renderStarting) =>
+    set((s) => (s.renderStarting === renderStarting ? s : { renderStarting })),
 
   setRenderStats: (renderStats) => set({ renderStats }),
   setAvailableGpus: (availableGpus) => set({ availableGpus }),
@@ -1140,7 +1140,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       sensorsStatus: { ...s.sensorsStatus, ...patch },
     })),
 
-  setSimRenderStatus: (simRenderStatus) => set({ simRenderStatus }),
+  setRenderStatus: (renderStatus) => set({ renderStatus }),
 
   pushOscilloscopeSample: (sample) =>
     set((s) => {

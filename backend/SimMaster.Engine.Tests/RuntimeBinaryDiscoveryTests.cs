@@ -68,7 +68,7 @@ public sealed class RuntimeBinaryDiscoveryTests : IDisposable
     }
 
     [Fact]
-    public void UserDataPaths_Resolve_FindsPackagedSiblingSimRender_WithoutEngineSubdirDuplicate()
+    public void UserDataPaths_Resolve_FindsPackagedSiblingRender_WithoutEngineSubdirDuplicate()
     {
         var resourcesRoot = Path.Combine(_tempRoot, "packaged-render", "resources");
         var engineDir = Path.Combine(resourcesRoot, "runtime", "engine");
@@ -76,15 +76,15 @@ public sealed class RuntimeBinaryDiscoveryTests : IDisposable
         Directory.CreateDirectory(engineDir);
         Directory.CreateDirectory(renderDir);
 
-        var exeName = PlatformServices.Executable("SimRender");
-        var expectedSimRender = Path.Combine(renderDir, exeName);
-        File.WriteAllText(expectedSimRender, "stub");
+        var exeName = PlatformServices.Executable("render");
+        var expectedRender = Path.Combine(renderDir, exeName);
+        File.WriteAllText(expectedRender, "stub");
 
         var resolved = UserDataPaths.Resolve(appBaseDir: engineDir);
 
         Assert.Equal(Path.GetFullPath(resourcesRoot), Path.GetFullPath(resolved.AppRootDir));
-        Assert.NotNull(resolved.SimRenderExecutablePath);
-        Assert.Equal(Path.GetFullPath(expectedSimRender), Path.GetFullPath(resolved.SimRenderExecutablePath!));
+        Assert.NotNull(resolved.RenderExecutablePath);
+        Assert.Equal(Path.GetFullPath(expectedRender), Path.GetFullPath(resolved.RenderExecutablePath!));
     }
 
     [Fact]
@@ -102,7 +102,7 @@ public sealed class RuntimeBinaryDiscoveryTests : IDisposable
     }
 
     [Fact]
-    public void UserDataPaths_FindSimRenderExecutable_ResolvesDirectSiblingRenderDir()
+    public void UserDataPaths_FindRenderExecutable_ResolvesDirectSiblingRenderDir()
     {
         var customRoot = Path.Combine(_tempRoot, "sibling-render");
         var engineDir = Path.Combine(customRoot, "engine");
@@ -110,18 +110,18 @@ public sealed class RuntimeBinaryDiscoveryTests : IDisposable
         Directory.CreateDirectory(engineDir);
         Directory.CreateDirectory(renderDir);
 
-        var exeName = PlatformServices.Executable("SimRender");
-        var expectedSimRender = Path.Combine(renderDir, exeName);
-        File.WriteAllText(expectedSimRender, "stub");
+        var exeName = PlatformServices.Executable("render");
+        var expectedRender = Path.Combine(renderDir, exeName);
+        File.WriteAllText(expectedRender, "stub");
 
-        var found = UserDataPaths.FindSimRenderExecutable(engineDir, engineDir);
+        var found = UserDataPaths.FindRenderExecutable(engineDir, engineDir);
 
         Assert.NotNull(found);
-        Assert.Equal(Path.GetFullPath(expectedSimRender), Path.GetFullPath(found!));
+        Assert.Equal(Path.GetFullPath(expectedRender), Path.GetFullPath(found!));
     }
 
     [Fact]
-    public void UserDataPaths_FindSimRenderExecutable_ResolvesCanonicalRepoBuildRenderOutDir()
+    public void UserDataPaths_FindRenderExecutable_ResolvesCanonicalRepoBuildRenderOutDir()
     {
         var fakeRepo = Path.Combine(_tempRoot, "fake-repo");
         Directory.CreateDirectory(fakeRepo);
@@ -136,14 +136,14 @@ public sealed class RuntimeBinaryDiscoveryTests : IDisposable
         Directory.CreateDirectory(publishDir);
         Directory.CreateDirectory(renderOutDir);
 
-        var exeName = PlatformServices.Executable("SimRender");
-        var expectedSimRender = Path.Combine(renderOutDir, exeName);
-        File.WriteAllText(expectedSimRender, "stub");
+        var exeName = PlatformServices.Executable("render");
+        var expectedRender = Path.Combine(renderOutDir, exeName);
+        File.WriteAllText(expectedRender, "stub");
 
         var resolved = UserDataPaths.Resolve(appBaseDir: publishDir);
 
-        Assert.NotNull(resolved.SimRenderExecutablePath);
-        Assert.Equal(Path.GetFullPath(expectedSimRender), Path.GetFullPath(resolved.SimRenderExecutablePath!));
+        Assert.NotNull(resolved.RenderExecutablePath);
+        Assert.Equal(Path.GetFullPath(expectedRender), Path.GetFullPath(resolved.RenderExecutablePath!));
     }
 
     public void Dispose()

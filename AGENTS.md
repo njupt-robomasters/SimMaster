@@ -4,7 +4,7 @@
 
 ## 最高交付铁律
 
-- **先 1:1 抄明白原版再谈优化**：本项目永久取代旧版 `SimMaster`，绝非 Demo。UI 布局、按钮位置、控件形态、文案、配色与 2027 裁判交互须先与原版 `SimMaster` 及官方客户端 1:1 对齐；Three.js 发挥确定性光栅、紧致 Bloom 与抗闪烁优势，本地保留 `SimRender` 光追能力。
+- **先 1:1 抄明白原版再谈优化**：本项目永久取代旧版 `SimMaster`，绝非 Demo。UI 布局、按钮位置、控件形态、文案、配色与 2027 裁判交互须先与原版 `SimMaster` 及官方客户端 1:1 对齐；Three.js 发挥确定性光栅、紧致 Bloom 与抗闪烁优势，本地保留 `render` 光追能力。
 - **边界先确认，禁止越界魔改**：用户说“可发挥 / 可微调”默认仅限轻微配色与样式微调；改动按钮位置、控件形态（如下拉改网格）、登录流程或官方交互前须先确认。REA 发现原版与官方偏差须列出供拍板。
 - **极简克制零废话（去 AI 味）**：面向玩家的文案言简意赅，**严禁堆叠同义副标题**（如「房间与网络 + 本地房」）、**严禁写啰嗦空态占位**（如「暂无额外管理员…」）；当前模式不存在的功能（如单机下的组网拓扑）直接隐藏；绝不暴露开发历史、内部代号或否定式纠偏词。
 - **防打断遗漏与语音容错**：语音输入可能有同音错别字，须结合语境主动理解；随时简短确认收到并落盘至 `agents/TODO.md` 与 `notes/conventions.md`；发版前派独立 AI 逐条复查所有已定死需求。
@@ -16,7 +16,7 @@
 
 - `web/`：全端统一前端（Vite 6 + React 19 + TS 5 + Zustand 5 + Tailwind v4 + Three.js WebGPU/WebGL2 + Worker `mujoco-js` + 1:1 2027 裁判 + WebRTC + IndexedDB + 手游触控），产物 `web/dist/`。
 - `desktop/`：跨平台 Electron 壳（Win/Linux，预留 macOS），提供 `simmaster://` 唤醒、显卡偏好、禁用 Win11 EcoQoS 开关与 `koffi` 共享内存桥。
-- `backend/`：极薄无头 `.NET 8 SimMaster.Engine`（单车原生 MuJoCo 1 kHz HIL + Renode 1.17.1 + OpenOCD + WSL 算法外设/UVC/U3V/MID-360 UDP + 离线 mDNS + 手动局域网共享服），中间产物按 RID 隔离于 `backend/.artifacts/<rid>/`；`SimRender` 低优保留对齐原版。
+- `backend/`：极薄无头 `.NET 8 SimMaster.Engine`（单车原生 MuJoCo 1 kHz HIL + Renode 1.17.1 + OpenOCD + WSL 算法外设/UVC/U3V/MID-360 UDP + 离线 mDNS + 手动局域网共享服），中间产物按 RID 隔离于 `backend/.artifacts/<rid>/`；`render` 低优保留对齐原版。
 - `proto/`：联机唯一 Proto3 契约（握手强校验 `0.13.0`，C#/TS 同源）。坐标右手 Z-up，米，2027 实体 ID。
 - `assets/`：共享压缩资产（Meshopt + WebP，永久无损 `floor-print.png`，单文件 `< 25 MiB`）与 `manifest.json`（SHA-256）。生产源码禁引原仓 `refs/` 或 `experiments/`。
 - 根目录提供 `SimMaster.ps1`、`SimMaster.sh`、`SimSensors.py`。`scripts/` 仅存仓库工程脚本，**严禁打入发布包或被运行时调用**。便携工具复用 `E:\rm\code\potential\SimMaster\tools\`，禁改宿主全局工具。

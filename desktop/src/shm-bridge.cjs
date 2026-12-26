@@ -1,11 +1,11 @@
 'use strict';
 
 /**
- * Cross-platform native shared memory framebuffer reader for SimRender.
+ * Cross-platform native shared memory framebuffer reader for render.
  * Uses `koffi` FFI to map Windows named file mappings (`OpenFileMappingW` / `MapViewOfFile`)
  * and Linux POSIX shared memory (`shm_open` / `mmap`) with zero native compilation.
  *
- * Matches the byte-exact 64-byte v2 `SharedFrameHeader` in `backend/SimRender/platform/platform.hpp`:
+ * Matches the byte-exact 64-byte v2 `SharedFrameHeader` in `backend/render/platform/platform.hpp`:
  *   0..3:   uint32 magic      = 0x534D4642 ('SMFB')
  *   4..7:   uint32 version    = 2
  *   8..11:  uint32 width

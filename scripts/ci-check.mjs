@@ -9,7 +9,7 @@
  *
  * Options:
  *   --fast                 Skip web-build (runs tsc, vitest, desktop, scripts, .NET 8 tests)
- *   --with-simrender       Include native C++17 SimRender Release build
+ *   --with-render          Include native C++17 Render Release build
  *   --only <step1,step2>   Run only the specified step(s)
  *   --keep-going           Continue running remaining steps after a failure
  *   --help, -h             Show this help message
@@ -74,8 +74,8 @@ export const ALL_STEPS = [
     fastEnabled: true,
   },
   {
-    id: 'simrender-build',
-    label: 'Native SimRender C++17 Release build',
+    id: 'render-build',
+    label: 'Native Render C++17 Release build',
     defaultEnabled: false,
     fastEnabled: false,
   },
@@ -94,8 +94,8 @@ export function formatDuration(ms) {
 
 export function formatHelpText() {
   const stepLines = ALL_STEPS.map((step) => {
-    const tag = step.id === 'simrender-build'
-      ? ' (opt-in via --with-simrender)'
+    const tag = step.id === 'render-build'
+      ? ' (opt-in via --with-render)'
       : !step.fastEnabled
         ? ' (skipped by --fast)'
         : '';
@@ -112,7 +112,7 @@ export function formatHelpText() {
     '',
     'Options:',
     '  --fast                 Skip web-build for a fast pre-push verification pass',
-    '  --with-simrender       Also compile native C++17 SimRender (Release)',
+    '  --with-render          Also compile native C++17 Render (Release)',
     '  --only <s1,s2,...>     Run only the comma-separated step ID(s)',
     '  --keep-going           Run remaining steps even if a step fails',
     '  --help, -h             Show this help message',
@@ -123,14 +123,14 @@ export function formatHelpText() {
     'Examples:',
     '  node scripts/ci-check.mjs',
     '  node scripts/ci-check.mjs --fast',
-    '  node scripts/ci-check.mjs --with-simrender',
+    '  node scripts/ci-check.mjs --with-render',
     '  node scripts/ci-check.mjs --only scripts-test,desktop-build-test,engine-dotnet-test',
   ].join('\n');
 }
 
 export function parseArgs(argv) {
   let fast = false;
-  let withSimRender = false;
+  let withRender = false;
   let keepGoing = false;
   let showHelp = false;
   const only = [];
@@ -159,8 +159,8 @@ export function parseArgs(argv) {
       showHelp = true;
     } else if (arg === '--fast') {
       fast = true;
-    } else if (arg === '--with-simrender') {
-      withSimRender = true;
+    } else if (arg === '--with-render') {
+      withRender = true;
     } else if (arg === '--keep-going') {
       keepGoing = true;
     } else if (arg === '--only') {
@@ -175,20 +175,20 @@ export function parseArgs(argv) {
     }
   }
 
-  return { fast, withSimRender, keepGoing, showHelp, only };
+  return { fast, withRender, keepGoing, showHelp, only };
 }
 
 export function selectSteps(opts) {
   if (opts.only && opts.only.length > 0) {
     const selected = opts.only.map((id) => STEP_MAP.get(id)).filter(Boolean);
-    if (opts.withSimRender && !opts.only.includes('simrender-build')) {
-      selected.push(STEP_MAP.get('simrender-build'));
+    if (opts.withRender && !opts.only.includes('render-build')) {
+      selected.push(STEP_MAP.get('render-build'));
     }
     return selected;
   }
   return ALL_STEPS.filter((step) => {
-    if (step.id === 'simrender-build') {
-      return Boolean(opts.withSimRender);
+    if (step.id === 'render-build') {
+      return Boolean(opts.withRender);
     }
     return opts.fast ? step.fastEnabled : step.defaultEnabled;
   });
@@ -340,9 +340,9 @@ function executeStep(stepId) {
       );
     }
 
-    case 'simrender-build':
-      return runSubcommand(nodeExe, [path.join('scripts', 'build-simrender.mjs'), '--configuration', 'Release'], {
-        displayCmd: 'node scripts/build-simrender.mjs --configuration Release',
+    case 'render-build':
+      return runSubcommand(nodeExe, [path.join('scripts', 'build-render.mjs'), '--configuration', 'Release'], {
+        displayCmd: 'node scripts/build-render.mjs --configuration Release',
       });
 
     default:
@@ -395,8 +395,8 @@ function main() {
   const modeLabel = opts.only.length > 0
     ? `only (${opts.only.join(', ')})`
     : opts.fast
-      ? (opts.withSimRender ? 'fast + simrender' : 'fast')
-      : (opts.withSimRender ? 'full + simrender' : 'full');
+      ? (opts.withRender ? 'fast + render' : 'fast')
+      : (opts.withRender ? 'full + render' : 'full');
 
   console.log(`[ci-check] Mode: ${modeLabel} | Steps (${steps.length}): ${steps.map((s) => s.id).join(', ')}`);
 

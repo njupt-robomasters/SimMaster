@@ -17,7 +17,7 @@ import {
   type EngineLogsBundleResp,
   type EngineNetRelayPayload,
   type EngineSimInputPayload,
-  type EngineSimRenderConfigurePayload,
+  type EngineRenderConfigurePayload,
   type EngineStatePushPayload,
   type EngineWelcomePayload,
   type GpuAdapterInfo,
@@ -36,12 +36,12 @@ import {
   type McuTriggerHitPayload,
   type McuVt13Payload,
   type QuatTuple,
+  type RenderStatus,
   type SensorsBridgeStatus,
   type SensorsWslListResponse,
   type SightGraphicPrimitive,
   type SimPropSyncPayload,
   type SimRemotePosesPayload,
-  type SimRenderStatus,
   type Vec3Tuple,
 } from '@/contracts';
 import {
@@ -308,7 +308,7 @@ export interface LocalEngineSnapshot {
   capabilities: EngineCapabilities;
   lease: ControlLeaseState;
   gpus: GpuAdapterInfo[];
-  simRender: SimRenderStatus | null;
+  render: RenderStatus | null;
   sensors: SensorsBridgeStatus | null;
   mcuBoards: McuBoardTelemetry[];
   mcuHilStatus: McuHilStatusPayload | null;
@@ -486,7 +486,7 @@ export class LocalEngineClient {
       capabilities: buildDefaultCapabilities(this.clientKind === 'electron'),
       lease: { ...DEFAULT_CONTROL_LEASE },
       gpus: [],
-      simRender: null,
+      render: null,
       sensors: null,
       mcuBoards: [],
       mcuHilStatus: null,
@@ -844,7 +844,7 @@ export class LocalEngineClient {
       capabilities: buildDefaultCapabilities(this.clientKind === 'electron'),
       lease: { ...DEFAULT_CONTROL_LEASE },
       gpus: [],
-      simRender: null,
+      render: null,
       sensors: null,
       mcuBoards: [],
       mcuHilStatus: null,
@@ -891,14 +891,14 @@ export class LocalEngineClient {
     }
   }
 
-  async configureSimRender(
-    config: EngineSimRenderConfigurePayload
-  ): Promise<SimRenderStatus> {
-    const status = await this.sendRequest<EngineSimRenderConfigurePayload, SimRenderStatus>(
-      'render.simRenderConfigure',
+  async configureRender(
+    config: EngineRenderConfigurePayload
+  ): Promise<RenderStatus> {
+    const status = await this.sendRequest<EngineRenderConfigurePayload, RenderStatus>(
+      'render.configure',
       config
     );
-    this.updateSnapshot({ simRender: status });
+    this.updateSnapshot({ render: status });
     return status;
   }
 
@@ -1243,9 +1243,9 @@ export class LocalEngineClient {
         }
         break;
       }
-      case 'render.simRenderStatus': {
+      case 'render.status': {
         if (payload && typeof payload === 'object') {
-          this.applyStatePush({ simRender: payload as SimRenderStatus });
+          this.applyStatePush({ render: payload as RenderStatus });
         }
         break;
       }
@@ -1282,7 +1282,7 @@ export class LocalEngineClient {
     this.updateSnapshot({
       ...(push.mcuBoards ? { mcuBoards: push.mcuBoards } : {}),
       ...(push.sensors ? { sensors: push.sensors } : {}),
-      ...(push.simRender ? { simRender: push.simRender } : {}),
+      ...(push.render ? { render: push.render } : {}),
       ...(nextSystemUserName ? { systemUserName: nextSystemUserName } : {}),
     });
     for (const listener of this.statePushListeners) {
@@ -1349,7 +1349,7 @@ export class LocalEngineClient {
       capabilities: mergedCaps,
       lease: welcome.lease,
       gpus: Array.isArray(welcome.gpus) ? welcome.gpus : [],
-      simRender: welcome.simRender ?? null,
+      render: welcome.render ?? null,
       sensors: welcome.sensors ?? null,
       mcuBoards: Array.isArray(welcome.mcuBoards) ? welcome.mcuBoards : [],
       lastError: null,

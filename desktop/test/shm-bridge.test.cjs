@@ -37,7 +37,7 @@ const {
   saveDesktopConfig,
 } = require('../src/config.cjs');
 
-test('SharedFrameHeader v2 constants and exact 64-byte offsets match SimRender', () => {
+test('SharedFrameHeader v2 constants and exact 64-byte offsets match native render', () => {
   assert.equal(SHM_MAGIC, 0x534d4642);
   assert.equal(SHM_VERSION, 2);
   assert.equal(SHM_FORMAT_BGRA8, 1);
@@ -213,8 +213,8 @@ test('readLatestFrameFromMemory reads double buffers, converts BGRA->RGBA, and d
 });
 
 test('normalizePosixShmName sanitizes valid names and blocks traversal', () => {
-  assert.equal(normalizePosixShmName('simrender_fb_1'), '/simrender_fb_1');
-  assert.equal(normalizePosixShmName('/simrender_fb_2'), '/simrender_fb_2');
+  assert.equal(normalizePosixShmName('render_fb_1'), '/render_fb_1');
+  assert.equal(normalizePosixShmName('/render_fb_2'), '/render_fb_2');
   assert.throws(() => normalizePosixShmName(''));
   assert.throws(() => normalizePosixShmName('..'));
   assert.throws(() => normalizePosixShmName('nested/name'));
@@ -446,8 +446,8 @@ test('desktop/src/main.cjs, preload.cjs and config.cjs pass syntax check and P1 
   assert.doesNotMatch(mainSrc, /launchedSilentBg/);
   assert.doesNotMatch(configSrc, /--background-engine|backgroundEngine/);
   assert.doesNotMatch(mainSrc, /process\.kill\(pid,\s*'SIGTERM'\)[\s\S]{0,120}process\.kill\(pid,\s*'SIGKILL'\)/);
-  assert.match(mainSrc, /simmaster:simrender-frame-state/);
-  assert.match(mainSrc, /simmaster:simrender-configure/);
+  assert.match(mainSrc, /simmaster:render-frame-state/);
+  assert.match(mainSrc, /simmaster:render-configure/);
   assert.match(mainSrc, /simmaster:shm-frame-ack/);
   assert.match(mainSrc, /simmaster:shm-frame-replay/);
   assert.match(mainSrc, /reused:\s*true/);
@@ -457,16 +457,16 @@ test('desktop/src/main.cjs, preload.cjs and config.cjs pass syntax check and P1 
   assert.match(mainSrc, /nodeIntegration:\s*false/);
   assert.match(mainSrc, /sandbox:\s*false/);
   assert.match(mainSrc, /payload\.relaunch !== false/);
-  assert.match(preloadSrc, /hasDirectSimRenderShm:/);
-  assert.match(preloadSrc, /openDirectSimRenderShm/);
-  assert.match(preloadSrc, /closeDirectSimRenderShm/);
-  assert.match(preloadSrc, /pollSimRenderFrame/);
+  assert.match(preloadSrc, /hasDirectRenderShm:/);
+  assert.match(preloadSrc, /openDirectRenderShm/);
+  assert.match(preloadSrc, /closeDirectRenderShm/);
+  assert.match(preloadSrc, /pollRenderFrame/);
   assert.match(preloadSrc, /saveGpuPreference:/);
-  assert.match(preloadSrc, /sendSimRenderFrameState:/);
-  assert.match(preloadSrc, /configureSimRender:/);
-  assert.match(preloadSrc, /ackSimRenderFrame:/);
-  assert.match(preloadSrc, /requestSimRenderFrameReplay:/);
-  assert.match(preloadSrc, /onSimRenderRayFallback:/);
+  assert.match(preloadSrc, /sendRenderFrameState:/);
+  assert.match(preloadSrc, /configureRender:/);
+  assert.match(preloadSrc, /ackRenderFrame:/);
+  assert.match(preloadSrc, /requestRenderFrameReplay:/);
+  assert.match(preloadSrc, /onRenderRayFallback:/);
 });
 
 test('NativeSharedFramebufferReader startFrameLoop honors backpressure canSend gate', async () => {

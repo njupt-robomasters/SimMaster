@@ -107,8 +107,8 @@ const SHM_FRAME_ACK_WATCHDOG_MS = 250;
 const SHM_MAX_IN_FLIGHT = 2;
 const shmFrameSentTimes = [];
 let lastShmFrame = null;
-let lastSimRenderConfig = null;
-let lastSimRenderFrameState = null;
+let lastRenderConfig = null;
+let lastRenderFrameState = null;
 let shmTargetFps = 60;
 let protocolStatus = {
   scheme: PROTOCOL_SCHEME,
@@ -676,10 +676,10 @@ function startEmbeddedEngineIfAvailable() {
   ) {
     childArgs.push('--assets-dir', bundledAssetsDir);
   }
-  const simRenderBin = process.platform === 'win32' ? 'SimRender.exe' : 'SimRender';
-  const bundledSimRenderPath = path.join(resourcesPath, 'runtime', 'render', simRenderBin);
-  if (fs.existsSync(bundledSimRenderPath)) {
-    childArgs.push('--simrender-path', bundledSimRenderPath);
+  const renderBin = process.platform === 'win32' ? 'render.exe' : 'render';
+  const bundledRenderPath = path.join(resourcesPath, 'runtime', 'render', renderBin);
+  if (fs.existsSync(bundledRenderPath)) {
+    childArgs.push('--render-path', bundledRenderPath);
   }
   try {
     appendLog('INFO', `Spawning SimMaster.Engine: ${spec.command} ${childArgs.join(' ')}`);
@@ -1087,7 +1087,7 @@ function registerIpcHandlers() {
     const reqWidth = Number(width);
     const reqHeight = Number(height);
     const reqSlotBytes = Number(slotBytes);
-    // Skip redundant main-process CPU BGRA->RGBA swizzle by default: SimRenderShmBackend
+    // Skip redundant main-process CPU BGRA->RGBA swizzle by default: RenderShmBackend
     // swizzles BGRA8 on the GPU via WebGL2 (`uSwapBR`) at zero CPU cost.
     const resolvedOptions = { convertToRgba: false, ...options };
     const fps = Number(resolvedOptions.targetFps) || shmTargetFps || getTargetRefreshRate();
@@ -1141,16 +1141,16 @@ function registerIpcHandlers() {
 
   ipcMain.handle('simmaster:shm-status', async () => shmReader.getStatus());
 
-  ipcMain.on('simmaster:simrender-frame-state', (_event, frame) => {
+  ipcMain.on('simmaster:render-frame-state', (_event, frame) => {
     if (!frame || typeof frame !== 'object') return;
-    lastSimRenderFrameState = frame;
+    lastRenderFrameState = frame;
   });
 
-  ipcMain.handle('simmaster:simrender-configure', async (_event, cfg = {}) => {
+  ipcMain.handle('simmaster:render-configure', async (_event, cfg = {}) => {
     if (!cfg || typeof cfg !== 'object') {
-      return { ok: false, error: 'Invalid SimRender configuration payload.' };
+      return { ok: false, error: 'Invalid render configuration payload.' };
     }
-    lastSimRenderConfig = {
+    lastRenderConfig = {
       width: Number(cfg.width) || 1280,
       height: Number(cfg.height) || 720,
       arenaId: typeof cfg.arenaId === 'string' ? cfg.arenaId : undefined,
@@ -1158,7 +1158,7 @@ function registerIpcHandlers() {
       quality: cfg.quality && typeof cfg.quality === 'object' ? cfg.quality : undefined,
     };
 
-    const requestedMaxFps = Number(lastSimRenderConfig.quality?.maxFps);
+    const requestedMaxFps = Number(lastRenderConfig.quality?.maxFps);
     const desiredFps =
       Number.isFinite(requestedMaxFps) && requestedMaxFps >= 24
         ? Math.max(24, Math.min(144, Math.round(requestedMaxFps)))
@@ -1174,16 +1174,16 @@ function registerIpcHandlers() {
       engineRunning: engineEndpoint.running,
       shmOpen: shmReader.isOpen,
       targetFps: desiredFps,
-      hasFrameState: lastSimRenderFrameState !== null,
-      config: lastSimRenderConfig,
+      hasFrameState: lastRenderFrameState !== null,
+      config: lastRenderConfig,
     };
   });
 
-  ipcMain.on('simmaster:simrender-ray-fallback-notify', (_event, fallbackEvent) => {
+  ipcMain.on('simmaster:render-ray-fallback-notify', (_event, fallbackEvent) => {
     if (!fallbackEvent || typeof fallbackEvent !== 'object') return;
-    appendLog('WARN', `[SimRender] Hardware ray tracing fallback: ${fallbackEvent.reason || 'unknown'}`);
+    appendLog('WARN', `[render] Hardware ray tracing fallback: ${fallbackEvent.reason || 'unknown'}`);
     if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('simmaster:simrender-ray-fallback', fallbackEvent);
+      mainWindow.webContents.send('simmaster:render-ray-fallback', fallbackEvent);
     }
   });
 

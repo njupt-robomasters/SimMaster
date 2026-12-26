@@ -164,7 +164,7 @@ describe('OfflineLogger', () => {
     const backendLogs: EngineLogsBundleResp = {
       engineLogText: '[INFO] SimMaster.Engine online\n',
       renodeLogText: '[INFO] Renode 1.17.1 booted\n',
-      simRenderLogText: '[INFO] SimRender D3D12 initialized\n',
+      renderLogText: '[INFO] Render D3D12 initialized\n',
       generatedAtIso: '2026-12-25T17:40:12.000Z',
     };
 
@@ -175,13 +175,13 @@ describe('OfflineLogger', () => {
       'asset-cache.json',
       'engine.log',
       'renode.log',
-      'simrender.log',
+      'render.log',
     ]);
 
     const mergedZip = unzipSync(mergedBundle.zipBytes);
     expect(strFromU8(mergedZip['engine.log'])).toContain('SimMaster.Engine online');
     expect(strFromU8(mergedZip['renode.log'])).toContain('Renode 1.17.1 booted');
-    expect(strFromU8(mergedZip['simrender.log'])).toContain('SimRender D3D12 initialized');
+    expect(strFromU8(mergedZip['render.log'])).toContain('Render D3D12 initialized');
 
     logger.dispose();
   });

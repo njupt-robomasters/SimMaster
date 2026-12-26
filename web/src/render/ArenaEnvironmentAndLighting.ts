@@ -102,7 +102,7 @@ export function buildProceduralStudioEnvScene(): THREE.Scene {
   const mkPanelMat = (r: number, g: number, b: number) =>
     new THREE.MeshBasicMaterial({ color: new THREE.Color(r, g, b), side: THREE.DoubleSide });
 
-  // 3x5 broadcast ceiling softbox lamp bank matching SimRender/shaders/lighting.hlsli overhead grid
+  // 3x5 broadcast ceiling softbox lamp bank matching backend/render/shaders/lighting.hlsli overhead grid
   const panelGeo = new THREE.PlaneGeometry(3.8, 1.45);
   const centerLampMat = mkPanelMat(5.4, 5.8, 6.4);
   const outerLampMat = mkPanelMat(3.6, 3.9, 4.4);

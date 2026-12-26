@@ -86,7 +86,7 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
     });
     await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3);
 
-    // Expected prop world focus points in MuJoCo Z-up meters (converted from SimRender kCameraPresets)
+    // Expected prop world focus points in MuJoCo Z-up meters (converted from native render kCameraPresets)
     const expectedTargetsZUp: Record<ArenaPropLocateTarget, { red: ReturnType<typeof vec3>; blue: ReturnType<typeof vec3> }> = {
       base: { red: vec3(11.55, 0, 0.57), blue: vec3(-11.55, 0, 0.57) },
       station: { red: vec3(12.6, -6.7, 1.1), blue: vec3(-12.6, 6.7, 1.1) },

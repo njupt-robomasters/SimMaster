@@ -98,7 +98,7 @@ describe('CameraStateMachine — Native 1-5 Numbering, OrbitMenu & SpectatorCame
     expect(cam.currentMode).toBe(1);
     expect(distanceVec3(m1.mainCamera.position, robot.position)).toBeLessThan(0.5);
     expect(m1.mainCamera.fovDeg).toBeCloseTo(manifest.mounts.fpv.fovDeg, 4);
-    // Industrial aimbot camera defaults to 56 deg (native SimRender/core/quality.hpp:64)
+    // Industrial aimbot camera defaults to 56 deg (native backend/render/core/quality.hpp:64)
     expect(m1.industrialCamera).toBeDefined();
     expect(m1.industrialCamera!.fovDeg).toBeCloseTo(DEFAULT_INDUSTRIAL_CAMERA_FOV_DEG, 4);
     expect(DEFAULT_INDUSTRIAL_CAMERA_FOV_DEG).toBe(56.0);

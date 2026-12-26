@@ -23,7 +23,7 @@ public interface IClientMessenger
 
 /// <summary>
 /// Thin facade coordinating headless SimMaster.Engine subsystems (MCU HIL, Sensors/USB-IP/MID-360,
-/// loopback WebRTC relay, native SimRender child process, and unified logs).
+/// loopback WebRTC relay, native render child process, and unified logs).
 /// Subsystems remain uninterrupted across active controller lease handovers.
 /// </summary>
 public sealed class EngineSessionHost : IAsyncDisposable
@@ -33,14 +33,14 @@ public sealed class EngineSessionHost : IAsyncDisposable
     private readonly RollingLogger _logger;
     private readonly RollingLogBuffer _engineLogs = new(3000);
     private readonly RollingLogBuffer _renodeLogs = new(2000);
-    private readonly RollingLogBuffer _simRenderLogs = new(2000);
+    private readonly RollingLogBuffer _renderLogs = new(2000);
     private readonly ControlLeaseManager _lease = new();
     private readonly Stopwatch _uptime = Stopwatch.StartNew();
     private readonly object _stateGate = new();
     private readonly object _disconnectTimerGate = new();
 
     private readonly string? _renodeDir;
-    private readonly SimRenderProcessManager _simRender;
+    private readonly RenderProcessManager _render;
     private readonly SensorsBridgeCoordinator _sensors;
     private readonly McuHilSessionCoordinator _mcu;
     private readonly EngineEnvelopeRouter _router;
@@ -85,7 +85,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
     }
     public bool IsMcuHilRunning => _mcu.IsRunning;
     public double LocalRobotTimeScale => _mcu.LocalRobotTimeScale;
-    public SimRenderProcessManager SimRender => _simRender;
+    public RenderProcessManager Render => _render;
     public UserDataPaths Paths => _paths;
     public RollingLogger Logger => _logger;
     public long RelayedFrames => Interlocked.Read(ref _relayedFrames);
@@ -103,17 +103,17 @@ public sealed class EngineSessionHost : IAsyncDisposable
         _renodeDir = EngineAssetLocator.DiscoverRenodeDir(options.RenodeDir, _paths.AppRootDir, _assets.RepoRoot);
         _activeProfileId = EngineAssetLocator.ResolveDefaultProfileId(_assets);
 
-        var simRenderExe = !string.IsNullOrWhiteSpace(options.SimRenderPath) && File.Exists(options.SimRenderPath)
-            ? options.SimRenderPath
-            : _paths.SimRenderExecutablePath;
-        var simRenderAvailable = !string.IsNullOrWhiteSpace(simRenderExe) && File.Exists(simRenderExe);
-        var simRenderAssets = EngineAssetLocator.ResolveSimRenderAssets(_assets, simRenderAvailable, LogInfo, LogWarn);
+        var renderExe = !string.IsNullOrWhiteSpace(options.RenderPath) && File.Exists(options.RenderPath)
+            ? options.RenderPath
+            : _paths.RenderExecutablePath;
+        var renderAvailable = !string.IsNullOrWhiteSpace(renderExe) && File.Exists(renderExe);
+        var renderAssets = EngineAssetLocator.ResolveRenderAssets(_assets, renderAvailable, LogInfo, LogWarn);
 
-        _simRender = new SimRenderProcessManager(_paths, simRenderAssets, _logger, _simRenderLogs, options.SimRenderPath, options.LoopbackOnly);
-        _simRender.StatusChanged += status =>
+        _render = new RenderProcessManager(_paths, renderAssets, _logger, _renderLogs, options.RenderPath, options.LoopbackOnly);
+        _render.StatusChanged += status =>
         {
             if (_messenger is not null)
-                _ = _messenger.BroadcastAsync("render.simRenderStatus", status);
+                _ = _messenger.BroadcastAsync("render.status", status);
         };
 
         _matchSnapshot = McuHilBridgeSupport.CreateDefaultMatchSnapshot(_arenaMapId, _activeProfileId, _activeRobotId, _matchSequence, _resetSequence);
@@ -158,14 +158,14 @@ public sealed class EngineSessionHost : IAsyncDisposable
     public EngineCapabilitiesDto BuildCapabilities(string clientKind)
     {
         var backends = new List<string> { "three-webgpu", "three-webgl2" };
-        if (_simRender.IsAvailable) backends.Add("simrender-shm");
+        if (_render.IsAvailable) backends.Add("render-shm");
 
         return new EngineCapabilitiesDto(
             LocalEngineConnected: true,
             IsElectronShell: string.Equals(clientKind, "electron", StringComparison.OrdinalIgnoreCase),
             CanRunRenodeMcu: !string.IsNullOrEmpty(_renodeDir),
             CanBridgeWslSensors: SensorRoute.Supported,
-            CanUseNativeSimRender: _simRender.IsAvailable,
+            CanUseNativeRender: _render.IsAvailable,
             AllowDirectControlInRoom: _lobbyRules.AllowDirectControl,
             AvailableRenderBackends: backends,
             HasWebGpu: true,
@@ -182,8 +182,8 @@ public sealed class EngineSessionHost : IAsyncDisposable
             OsPlatform: OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux",
             Capabilities: BuildCapabilities(clientKind),
             Lease: _lease.GetStateForClient(clientId),
-            Gpus: GpuEnumerator.Enumerate(_simRender.AdapterDetails, _simRender.ActiveAdapterIndex),
-            SimRender: _simRender.GetStatus(),
+            Gpus: GpuEnumerator.Enumerate(_render.AdapterDetails, _render.ActiveAdapterIndex),
+            Render: _render.GetStatus(),
             Sensors: GetSensorsStatus(),
             McuBoards: GetMcuBoardsSnapshot(),
             SystemUserName: ResolveSystemUserName());
@@ -193,7 +193,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
         Match: BuildMatchSnapshot(),
         McuBoards: GetMcuBoardsSnapshot(),
         Sensors: GetSensorsStatus(),
-        SimRender: _simRender.GetStatus(),
+        Render: _render.GetStatus(),
         SystemUserName: ResolveSystemUserName());
 
     private static string? ResolveSystemUserName()
@@ -672,26 +672,26 @@ public sealed class EngineSessionHost : IAsyncDisposable
             await _messenger.SendToClientAsync(relay.PeerId, "net.relayFrame", outgoing, ct: ct).ConfigureAwait(false);
     }
 
-    internal async Task HandleSimRenderConfigureAsync(string clientId, EngineSimRenderConfigurePayload? req, string? reqId, CancellationToken ct)
+    internal async Task HandleRenderConfigureAsync(string clientId, EngineRenderConfigurePayload? req, string? reqId, CancellationToken ct)
     {
         if (req is null) return;
         string arenaId;
         lock (_stateGate) arenaId = ArenaMapMetadata.GetArenaIdString(_arenaMapId);
-        var status = await _simRender.ConfigureAsync(req, arenaId, ct).ConfigureAwait(false);
-        await SendReplyAsync(clientId, "render.simRenderStatus", status, reqId, ct).ConfigureAwait(false);
+        var status = await _render.ConfigureAsync(req, arenaId, ct).ConfigureAwait(false);
+        await SendReplyAsync(clientId, "render.status", status, reqId, ct).ConfigureAwait(false);
     }
 
     internal async Task HandleLogsBundleRequestAsync(string clientId, string? reqId, CancellationToken ct)
     {
         var engineFile = RollingLogBuffer.ReadLatestLogFileTail(_paths.LogsDir, "SimMasterEngine_*.log");
         var engineCombined = string.IsNullOrWhiteSpace(engineFile) ? _engineLogs.SnapshotText() : engineFile;
-        var simRenderMem = _simRenderLogs.SnapshotText();
-        var simRenderFile = RollingLogBuffer.ReadLatestLogFileTail(_paths.LogsDir, "SimRender_*.log");
-        var simRenderCombined = string.IsNullOrWhiteSpace(simRenderFile)
-            ? simRenderMem
-            : string.IsNullOrWhiteSpace(simRenderMem) ? simRenderFile : $"{simRenderFile}\n{simRenderMem}";
+        var renderMem = _renderLogs.SnapshotText();
+        var renderFile = RollingLogBuffer.ReadLatestLogFileTail(_paths.LogsDir, "render_*.log");
+        var renderCombined = string.IsNullOrWhiteSpace(renderFile)
+            ? renderMem
+            : string.IsNullOrWhiteSpace(renderMem) ? renderFile : $"{renderFile}\n{renderMem}";
 
-        var resp = new EngineLogsBundleResp(engineCombined, _renodeLogs.SnapshotText(), simRenderCombined, DateTimeOffset.UtcNow.ToString("O"));
+        var resp = new EngineLogsBundleResp(engineCombined, _renodeLogs.SnapshotText(), renderCombined, DateTimeOffset.UtcNow.ToString("O"));
         await SendReplyAsync(clientId, "logs.bundleResponse", resp, reqId, ct).ConfigureAwait(false);
     }
 
@@ -733,7 +733,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
         {
             DisposeSubsystemSafeAsync(() => _mcu.DisposeAsync(), "MCU"),
             DisposeSubsystemSafeAsync(() => _sensors.DisposeAsync(), "Sensors"),
-            DisposeSubsystemSafeAsync(() => _simRender.DisposeAsync(), "SimRender")
+            DisposeSubsystemSafeAsync(() => _render.DisposeAsync(), "render")
         };
 
         try

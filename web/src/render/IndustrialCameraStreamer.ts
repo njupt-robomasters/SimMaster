@@ -208,7 +208,7 @@ export function gradeLinearHdrPixelToSrgb(
   const srgbG = linearToSrgbChannel(tmG);
   const srgbB = linearToSrgbChannel(tmB);
 
-  // Emitter chroma preservation (matches SimRender/shaders/post.hlsl:236-243 & main aimbot preview)
+  // Emitter chroma preservation (matches backend/render/shaders/post.hlsl:236-243 & main aimbot preview)
   const exp = Math.max(0, params.exposure);
   const linR = hbR * exp;
   const linG = hbG * exp;
