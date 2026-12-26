@@ -126,6 +126,9 @@ export interface UnifiedMultiplayerOptions {
   broadcastChannelName?: string;
   BroadcastChannelImpl?: BroadcastChannelConstructorLike;
   mqttWebSocketImpl?: MqttLobbyWebSocketConstructorLike;
+  rtcPeerConnectionCtor?: typeof RTCPeerConnection;
+  /** Watchdog timeout (ms) while a joining guest awaits Host handshake. Default: 12000. */
+  joinTimeoutMs?: number;
   hostMigrationConfig?: Partial<
     Pick<
       HostMigrationControllerOptions,

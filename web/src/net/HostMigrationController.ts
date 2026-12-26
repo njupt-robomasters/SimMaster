@@ -479,6 +479,16 @@ export class HostMigrationController {
 
   triggerElection(reason: string): HostElectionResult {
     const s = this.state;
+    // A joining guest that has NEVER completed an authoritative Host handshake/checkpoint
+    // (`authorityEpoch === 0 && actingHostPeerId === null`) MUST NEVER self-elect as Acting Host.
+    if (!s.active || (s.authorityEpoch === 0 && s.actingHostPeerId === null)) {
+      return {
+        winner: null,
+        status: 'degraded-partial-mesh',
+        unreachablePeerIds: [],
+        rankings: [],
+      };
+    }
     const now = this.nowFn();
     s.status = 'electing';
     s.lastTransitionAtMs = now;

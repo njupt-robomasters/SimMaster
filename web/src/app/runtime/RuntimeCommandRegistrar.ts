@@ -1398,6 +1398,24 @@ export function formatMultiplayerErrorToast(rawError: string): {
   if (rawError.startsWith('APP_VERSION_MISMATCH')) {
     return { kind: 'error', message: '版本不一致，无法联机' };
   }
+  if (rawError === 'JOIN_TIMEOUT_NO_SIGNALING') {
+    return {
+      kind: 'error',
+      message: '无法连接联机信令服务器，请检查网络或切换中继节点后重试',
+    };
+  }
+  if (rawError === 'JOIN_TIMEOUT_HOST_NOT_FOUND') {
+    return {
+      kind: 'warning',
+      message: '未找到该房间或房主已离线，请核对 6 位房间号后重试',
+    };
+  }
+  if (rawError === 'JOIN_TIMEOUT_ICE_FAILED') {
+    return {
+      kind: 'error',
+      message: '已发现房主，但 P2P 连接穿透失败（可能受 NAT/防火墙限制），请配置 TURN 中继或更换网络后重试',
+    };
+  }
   if (rawError === 'JOIN_REJECTED_WRONG_PASSWORD') {
     return { kind: 'warning', message: '房间密码错误，请核对后重试' };
   }

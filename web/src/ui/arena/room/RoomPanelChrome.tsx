@@ -28,6 +28,16 @@ export function deriveHostMigrationStatus(
   if (!currentRoom || members.length === 0) {
     return { isMigrated: false, originalHostName: currentRoom?.hostName ?? null, originalHostOnline: true, actingHostName: null };
   }
+  // A joining guest that has not yet established contact with any Host (`authorityEpoch === 0` & no actingHostPeerId)
+  // MUST NEVER appear as migrated or synthesize an acting host from a local placeholder!
+  if (
+    hostMigrationSnap &&
+    hostMigrationSnap.authorityEpoch === 0 &&
+    !hostMigrationSnap.actingHostPeerId &&
+    !hostMigrationSnap.actingHostPublicId
+  ) {
+    return { isMigrated: false, originalHostName: currentRoom.hostName, originalHostOnline: true, actingHostName: null };
+  }
   if (
     hostMigrationSnap &&
     (hostMigrationSnap.status === 'migrated' ||
@@ -51,13 +61,28 @@ export function deriveHostMigrationStatus(
   if (owner && owner.isOnline) {
     return { isMigrated: false, originalHostName: owner.displayName, originalHostOnline: true, actingHostName: null };
   }
-  const acting = members.find((m) => m.isOnline && m.isActingHost) ?? members.find((m) => m.isOnline && m.isAdmin) ?? members.find((m) => m.isOnline) ?? null;
+  if (owner && !owner.isOnline) {
+    const acting =
+      members.find((m) => m.isOnline && m.isActingHost) ??
+      members.find((m) => m.isOnline && m.isAdmin) ??
+      members.find((m) => m.isOnline) ??
+      null;
+    return {
+      isMigrated: true,
+      originalHostName: owner.displayName,
+      originalHostOnline: false,
+      actingHostName: acting?.displayName ?? null,
+      reason: '原房主离线，当前由代理房主暂管房间权限',
+    };
+  }
+  // When no owner record exists at all, ONLY treat as migrated if an explicit actingHost exists!
+  const explicitActing = members.find((m) => m.isOnline && m.isActingHost) ?? null;
   return {
-    isMigrated: Boolean(owner && !owner.isOnline) || (!owner && Boolean(acting)),
-    originalHostName: owner?.displayName ?? currentRoom.hostName,
-    originalHostOnline: false,
-    actingHostName: acting?.displayName ?? null,
-    reason: '原房主离线，当前由代理房主暂管房间权限',
+    isMigrated: Boolean(explicitActing),
+    originalHostName: currentRoom.hostName,
+    originalHostOnline: !explicitActing,
+    actingHostName: explicitActing?.displayName ?? null,
+    ...(explicitActing ? { reason: '原房主离线，当前由代理房主暂管房间权限' } : {}),
   };
 }
 

@@ -31,7 +31,7 @@ export function deriveIsMultiplayerHost(params: {
   if (!params.currentRoom) return false;
   const selfId = params.localPublicPlayerId?.trim();
   if (!selfId) return false;
-  if (params.hostMigration?.actingHostPublicId) {
+  if (params.hostMigration?.actingHostPublicId && params.hostMigration.authorityEpoch > 0) {
     return params.hostMigration.actingHostPublicId === selfId;
   }
   const selfMember = params.roomMembers.find((m) => m.publicPlayerId === selfId);
