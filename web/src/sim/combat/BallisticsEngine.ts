@@ -197,8 +197,9 @@ export class BallisticsEngine {
     bounds: ArenaBounds,
   ): ArmorHitEvent0x0206[] {
     if (dt <= 0 || !Number.isFinite(dt)) return [];
+    const clampedDt = Math.min(dt, 0.25);
     const hits: ArmorHitEvent0x0206[] = [];
-    this.simClockSec += dt;
+    this.simClockSec += clampedDt;
 
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
@@ -209,8 +210,8 @@ export class BallisticsEngine {
 
       if (p.isResting) {
         p.velocity = vec3(0, 0, 0);
-        p.ageSeconds += dt;
-        p.restingAgeSeconds += dt;
+        p.ageSeconds += clampedDt;
+        p.restingAgeSeconds += clampedDt;
         if (p.restingAgeSeconds >= this.settings.maxRestingSeconds) {
           p.isExpired = true;
           this.projectiles.splice(i, 1);
@@ -218,7 +219,7 @@ export class BallisticsEngine {
         continue;
       }
 
-      const accumulated = p.substepRemainderSeconds + dt;
+      const accumulated = p.substepRemainderSeconds + clampedDt;
       const stepCount = Math.floor(accumulated / FIXED_BALLISTIC_STEP_SEC);
       p.substepRemainderSeconds = accumulated - stepCount * FIXED_BALLISTIC_STEP_SEC;
       const radius =
@@ -635,7 +636,7 @@ export class BallisticsEngine {
 
     const reportedSpeed =
       hit.kind === 'base-armor' ? Math.max(normalSpeed, totalSpeed) : normalSpeed;
-    const key = `${shot.shooterId}:${hit.targetId}:${hit.armorId}`;
+    const key = `${hit.targetId}:${hit.armorId}`;
     const absoluteTime = shot.spawnTimeSeconds + ageSeconds;
     const prev = this.lastArmorHitTime.get(key);
     if (prev !== undefined && absoluteTime - prev + 1e-8 < this.settings.minimumArmorIntervalSec) {

@@ -328,7 +328,8 @@ export function computeRobotPowerRails(
           robot.weaknessRemaining <= 0
         ? robot.ammoReserve
         : 0;
-  const availableAmmo = robot.ammoRemaining + reserve;
+  const reserveShots = isHeavyId(robot.id) ? Math.floor(reserve / 10) : reserve;
+  const availableAmmo = robot.ammoRemaining + reserveShots;
   const shooterPowerOn = baseOn && !shooterFireLocked && (!isInMatchStage(state) || availableAmmo > 0);
   return { chassisPowerOn, gimbalPowerOn, shooterPowerOn };
 }

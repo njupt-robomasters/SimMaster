@@ -1,4 +1,4 @@
-import { unzipSync } from 'fflate';
+import { Unzip, UnzipInflate, unzipSync } from 'fflate';
 import type { RobotManifest } from './types';
 
 export interface RobotZipValidationIssue {
@@ -32,7 +32,145 @@ export interface RobotZipValidationResult {
 
 const MAX_ARCHIVE_FILES = 256;
 const MAX_UNCOMPRESSED_BYTES = 128 * 1024 * 1024; // 128 MiB zip-bomb guard
+const STREAM_PUSH_CHUNK_BYTES = 4096;
 const PROFILE_ID_REGEX = /^[A-Za-z0-9_-]{1,64}$/;
+
+class ZipArchiveLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ZipArchiveLimitError';
+  }
+}
+
+/**
+ * Unpacks a ZIP archive with two-stage ZIP-bomb defense:
+ * 1) Zero-allocation central-directory pre-flight validating EOCD, file count, paths, and declared sizes.
+ * 2) Streaming `fflate.Unzip` + `UnzipInflate` fed in 4 KiB slices with a live emitted-byte cap so
+ *    forged-header ZIP bombs abort immediately before allocating more than `maxUncompressedBytes`.
+ */
+function unzipWithSafetyLimits(
+  zipBytes: Uint8Array,
+  maxFiles = MAX_ARCHIVE_FILES,
+  maxUncompressedBytes = MAX_UNCOMPRESSED_BYTES,
+): Record<string, Uint8Array> {
+  const limitMiB = Math.round(maxUncompressedBytes / (1024 * 1024));
+  let declaredFiles = 0;
+  let declaredBytes = 0;
+
+  unzipSync(zipBytes, {
+    filter(info) {
+      if (info.name.endsWith('/')) return false;
+      declaredFiles += 1;
+      if (declaredFiles > maxFiles) {
+        throw new ZipArchiveLimitError(`Zip archive exceeds maximum file limit (${maxFiles}).`);
+      }
+      if (!isSafeRelativePath(info.name)) {
+        throw new ZipArchiveLimitError(`Unsafe file path in zip: '${info.name}'.`);
+      }
+      declaredBytes += info.originalSize;
+      if (declaredBytes > maxUncompressedBytes) {
+        throw new ZipArchiveLimitError(`Uncompressed zip size exceeds safety limit (${limitMiB} MiB).`);
+      }
+      return false;
+    },
+  });
+
+  const entries: Record<string, Uint8Array> = Object.create(null);
+  let streamFiles = 0;
+  let streamBytes = 0;
+  let abortError: Error | null = null;
+
+  const unzipper = new Unzip((file) => {
+    if (abortError) return;
+    if (file.name.endsWith('/')) return;
+
+    streamFiles += 1;
+    if (streamFiles > maxFiles) {
+      abortError = new ZipArchiveLimitError(`Zip archive exceeds maximum file limit (${maxFiles}).`);
+      return;
+    }
+    if (!isSafeRelativePath(file.name)) {
+      abortError = new ZipArchiveLimitError(`Unsafe file path in zip: '${file.name}'.`);
+      return;
+    }
+    if (file.compression !== 0 && file.compression !== 8) {
+      abortError = new Error(`Unsupported zip compression method ${file.compression} for '${file.name}'.`);
+      return;
+    }
+    if (
+      typeof file.originalSize === 'number' &&
+      Number.isFinite(file.originalSize) &&
+      streamBytes + file.originalSize > maxUncompressedBytes
+    ) {
+      abortError = new ZipArchiveLimitError(
+        `Uncompressed zip size exceeds safety limit (${limitMiB} MiB).`,
+      );
+      return;
+    }
+
+    const chunks: Uint8Array[] = [];
+    let fileBytes = 0;
+
+    file.ondata = (err, data, final) => {
+      if (abortError) return;
+      if (err) {
+        abortError = err;
+        chunks.length = 0;
+        return;
+      }
+      if (data && data.byteLength > 0) {
+        streamBytes += data.byteLength;
+        if (streamBytes > maxUncompressedBytes) {
+          abortError = new ZipArchiveLimitError(
+            `Uncompressed zip size exceeds safety limit (${limitMiB} MiB).`,
+          );
+          chunks.length = 0;
+          file.terminate();
+          return;
+        }
+        chunks.push(data.slice());
+        fileBytes += data.byteLength;
+      }
+      if (final) {
+        if (chunks.length === 0) {
+          entries[file.name] = new Uint8Array(0);
+        } else if (chunks.length === 1) {
+          entries[file.name] = chunks[0];
+        } else {
+          const merged = new Uint8Array(fileBytes);
+          let offset = 0;
+          for (const chunk of chunks) {
+            merged.set(chunk, offset);
+            offset += chunk.byteLength;
+          }
+          entries[file.name] = merged;
+        }
+        chunks.length = 0;
+      }
+    };
+
+    try {
+      file.start();
+    } catch (err) {
+      abortError = err instanceof Error ? err : new Error(String(err));
+    }
+  });
+  unzipper.register(UnzipInflate);
+
+  for (let offset = 0; offset < zipBytes.byteLength; offset += STREAM_PUSH_CHUNK_BYTES) {
+    const end = Math.min(zipBytes.byteLength, offset + STREAM_PUSH_CHUNK_BYTES);
+    const isFinal = end >= zipBytes.byteLength;
+    unzipper.push(zipBytes.subarray(offset, end), isFinal);
+    if (abortError) {
+      throw abortError;
+    }
+  }
+  if (abortError) {
+    throw abortError;
+  }
+
+  return entries;
+}
 const GLB_MAGIC = 0x46546c67; // "glTF"
 const GLB_JSON_CHUNK = 0x4e4f534a; // "JSON"
 const GLB_BIN_CHUNK = 0x004e4942; // "BIN\0"
@@ -570,12 +708,15 @@ export function loadRobotZipPackageSync(zipBytes: Uint8Array): RobotZipValidatio
 
   let unzipped: Record<string, Uint8Array>;
   try {
-    unzipped = unzipSync(zipBytes);
+    unzipped = unzipWithSafetyLimits(zipBytes);
   } catch (err) {
     errors.push({
       stage: 'archive',
       severity: 'error',
-      message: `Failed to unzip package: ${err instanceof Error ? err.message : String(err)}`,
+      message:
+        err instanceof ZipArchiveLimitError
+          ? err.message
+          : `Failed to unzip package: ${err instanceof Error ? err.message : String(err)}`,
     });
     return { valid: false, errors, warnings };
   }

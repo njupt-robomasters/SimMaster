@@ -46,6 +46,8 @@ public static unsafe partial class MujocoNative
     public const int OffModelGeomConaffinity = 2432; // int*
     public const int OffModelGeomBodyId = 2448;      // int*
     public const int OffModelGeomSize = 2528;        // double* (3*ngeom)
+    public const int OffModelGeomAabb = 2536;        // double* (6*ngeom: center, half-size)
+    public const int OffModelGeomRbound = 2544;      // double* (ngeom)
     public const int OffModelGeomFriction = 2568;    // double* (3*ngeom)
     public const int OffModelActuatorTrnId = 4832;   // int* (2*nu)
     public const int OffModelActuatorCtrlLimited = 4984; // mjtBool* (nu)
@@ -55,6 +57,7 @@ public static unsafe partial class MujocoNative
     public const int OffDataTime = 160648;           // double
     public const int OffDataQpos = 160688;           // double*
     public const int OffDataQvel = 160696;           // double*
+    public const int OffDataQaccWarmstart = 160720;  // double* (nv)
     public const int OffDataCtrl = 160736;           // double*
     public const int OffDataMocapPos = 160768;       // double* (3*nmocap)
     public const int OffDataMocapQuat = 160776;      // double* (4*nmocap: w,x,y,z)

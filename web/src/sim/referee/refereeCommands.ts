@@ -4,6 +4,7 @@ import {
   getExperienceThreshold2027,
   getRobotBaseAttributes2027,
   INFANTRY_17MM_RAW_DAMAGE,
+  RuneStage,
 } from './RuleSet2027';
 import {
   applyRobotAttributes,
@@ -545,19 +546,61 @@ export function executeRefereeCommandState(
     case 'set_match_time': {
       const raw = Number(value ?? 0);
       if (!Number.isFinite(raw)) break;
-      const nextSec = Math.max(0, raw);
       const effectiveStage =
         state.stage === MATCH_STAGE.Paused ? state.pausedFrom : state.stage;
       if (effectiveStage === MATCH_STAGE.InProgress) {
+        const nextSec = clamp(raw, 0, state.rules.matchSeconds);
         state.matchRemaining = nextSec;
         state.phaseRemaining = nextSec;
         state.matchElapsed = Math.max(0, state.rules.matchSeconds - nextSec);
         state.milestone3MinNotified = state.matchElapsed >= 180 - 1e-8;
         state.milestone4MinNotified = state.matchElapsed >= 240 - 1e-8;
+        if (state.rules.arenaId === 'rmuc2027_7v7') {
+          const t = state.matchElapsed + 1e-8;
+          const due = t >= 330 ? 5 : t >= 255 ? 4 : t >= 180 ? 3 : t >= 90 ? 2 : 1;
+          if (due < state.runeGranted) {
+            const prevGranted = state.runeGranted;
+            state.runeGranted = due;
+            const maxOps = due >= 3 ? due - 2 : due;
+            for (let i = 0; i < 2; i++) {
+              const side = state.runes[i];
+              side.opportunities =
+                prevGranted >= 3 && due < 3 ? due : Math.min(side.opportunities, maxOps);
+              if (side.stage === RuneStage.Idle) {
+                side.large = due >= 3;
+              }
+            }
+          } else if (state.matchElapsed < 180 - 1e-8) {
+            for (let i = 0; i < 2; i++) {
+              if (state.runes[i].stage === RuneStage.Idle) {
+                state.runes[i].large = false;
+              }
+            }
+          }
+        }
         updateRuneOpportunitiesState(state);
+        const elapsedMinutes = Math.floor((state.matchElapsed + 1e-8) / 60);
+        for (const r of state.robots.values()) {
+          r.sentryMinutesCollected = Math.min(r.sentryMinutesCollected, elapsedMinutes);
+        }
         if (state.rules.arenaId === 'rmuc2027_7v7') {
           if (state.matchElapsed >= 180 - 1e-8) {
             stopOutpostRotationState(state, 'red', 'blue');
+          } else {
+            if (
+              state.red.outpostHp > 0 &&
+              state.rebuildCounts[0] === 0 &&
+              (state.openBaseMask & 2) === 0
+            ) {
+              state.outpostSpinStoppedMask &= ~1;
+            }
+            if (
+              state.blue.outpostHp > 0 &&
+              state.rebuildCounts[1] === 0 &&
+              (state.openBaseMask & 1) === 0
+            ) {
+              state.outpostSpinStoppedMask &= ~2;
+            }
           }
           updateFortressesState(state, createCombatCallbacks(state));
           for (const r of state.robots.values()) {
@@ -570,6 +613,7 @@ export function executeRefereeCommandState(
         effectiveStage === MATCH_STAGE.Countdown5s ||
         effectiveStage === MATCH_STAGE.NotStarted
       ) {
+        const nextSec = Math.max(0, raw);
         state.phaseRemaining = nextSec;
       }
       state.sequence++;

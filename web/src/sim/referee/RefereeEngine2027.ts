@@ -833,6 +833,7 @@ export class RefereeEngine2027 {
 
   private clearStaleFireLocks(): void {
     for (const robot of this.state.robots.values()) {
+      if (robot.ejected) continue;
       robot.heatLockActive = false;
       robot.heatAtLock = 0;
       robot.fireLockRemaining = 0;

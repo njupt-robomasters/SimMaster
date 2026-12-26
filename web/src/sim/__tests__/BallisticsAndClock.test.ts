@@ -840,4 +840,77 @@ describe('LocalClockIsolator & WebLocalSession — Slow-Host Local-Only Slowdown
     unsub();
     session.dispose();
   });
+
+  it('enforces per-plate 50 ms armor debounce across distinct shooters and clamps huge background-tab dt to 0.25 s', () => {
+    const engine = new BallisticsEngine();
+    const bounds = { halfWidthX: 20, halfDepthY: 20 };
+    const target: CombatTarget = {
+      targetId: 103,
+      kind: 'robot-armor',
+      team: 'blue',
+      position: vec3(4.0, 0.0, 0.35),
+      orientation: { x: 0, y: 0, z: 0, w: 1 },
+      linearVelocity: vec3(0, 0, 0),
+      angularVelocity: vec3(0, 0, 0),
+      hullRadiusM: 0.25,
+      hullHeightM: 0.5,
+      isAlive: true,
+      armorPlates: [
+        {
+          armorId: 2,
+          localCenterM: vec3(-0.3, 0, 0),
+          localNormal: vec3(-1, 0, 0),
+          widthM: 0.14,
+          heightM: 0.125,
+        },
+        {
+          armorId: 1,
+          localCenterM: vec3(0, 0.3, 0),
+          localNormal: vec3(0, 1, 0),
+          widthM: 0.14,
+          heightM: 0.125,
+        },
+      ],
+    };
+
+    // Two DIFFERENT shooters (Red 3 and Red 4) hit the SAME physical plate (target 103, armorId 2) within 10 ms (< 50 ms)
+    engine.spawnProjectile(3, vec3(3.1, 0, 0.355), vec3(1, 0, 0), 25.0, '17mm');
+    engine.spawnProjectile(4, vec3(2.9, 0, 0.355), vec3(1, 0, 0), 25.0, '17mm');
+    const burstHits = [];
+    for (let i = 0; i < 40; i++) {
+      burstHits.push(...engine.step(0.001, [target], bounds));
+    }
+    expect(burstHits).toHaveLength(1);
+    expect(burstHits[0].targetId).toBe(103);
+    expect(burstHits[0].armorId).toBe(2);
+
+    // Distinct plate (armorId 1) on the same target IS immediately hittable inside the 50 ms window
+    engine.spawnProjectile(4, vec3(4.0, 0.9, 0.355), vec3(0, -1, 0), 25.0, '17mm');
+    const otherPlateHits = [];
+    for (let i = 0; i < 30; i++) {
+      otherPlateHits.push(...engine.step(0.001, [target], bounds));
+    }
+    expect(otherPlateHits).toHaveLength(1);
+    expect(otherPlateHits[0].armorId).toBe(1);
+
+    // After >= 50 ms elapses, plate 2 accepts another hit cleanly
+    engine.step(0.06, [], bounds);
+    engine.spawnProjectile(4, vec3(3.1, 0, 0.355), vec3(1, 0, 0), 25.0, '17mm');
+    const afterCooldownHits = [];
+    for (let i = 0; i < 30; i++) {
+      afterCooldownHits.push(...engine.step(0.001, [target], bounds));
+    }
+    expect(afterCooldownHits).toHaveLength(1);
+    expect(afterCooldownHits[0].shooterId).toBe(4);
+    expect(afterCooldownHits[0].armorId).toBe(2);
+
+    // Background-tab huge dt (e.g. 3600s) MUST clamp to 0.25s without freezing main thread!
+    engine.clear();
+    const longShot = engine.spawnProjectile(3, vec3(0, 0, 5.0), vec3(1, 0, 0), 10.0, '17mm');
+    const t0 = performance.now();
+    engine.step(3600, [], bounds);
+    const elapsedMs = performance.now() - t0;
+    expect(elapsedMs).toBeLessThan(150);
+    expect(longShot.ageSeconds).toBeCloseTo(0.25, 5);
+  });
 });

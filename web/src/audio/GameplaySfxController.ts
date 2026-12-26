@@ -112,7 +112,9 @@ export class GameplaySfxController {
     const matchReset =
       snapshot.resetSequence !== prev.resetSequence ||
       snapshot.arenaId !== prev.arenaId ||
-      (prev.stage !== MatchStage.InProgress && snapshot.stage === MatchStage.InProgress) ||
+      (prev.stage !== MatchStage.InProgress &&
+        prev.stage !== MatchStage.Paused &&
+        snapshot.stage === MatchStage.InProgress) ||
       (prev.stage !== MatchStage.NotStarted && snapshot.stage === MatchStage.NotStarted);
 
     if (matchReset) {

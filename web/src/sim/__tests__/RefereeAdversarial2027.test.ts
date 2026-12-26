@@ -715,24 +715,24 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     expect(refFreeze.getRobotInternal(3)?.ammoRemaining).toBe(20); // pending remote +100 frozen in Settlement
     expect(refFreeze.applyRobotDamage(3, 103, 50)).toBe(0);
 
-    // 4. Practice mode decrements ammoRemaining cleanly into negative values (0 -> -1 -> -2...) even when heat
-    // reaches heatLimit, deducts debt on buyAmmo without exhausting RMUC 1000-round quota, resets cleanly on InProgress,
+    // 4. Practice mode allows free firing without decrementing ammoRemaining into negative debt,
+    // keeps heat capped at heatLimit without locking, allows buyAmmo without exhausting RMUC 1000-round quota,
     // and clears stale heat/overspeed/match fire locks on skipToStage to non-match stages; lab_flat never traps in weakness.
     const refPrac = new RefereeEngine2027('rmuc2027_7v7');
     for (let i = 1; i <= 12; i++) {
       expect(refPrac.tryFire(3, 24).allowed).toBe(true);
-      expect(getRobot(refPrac, 3).ammoRemaining).toBe(-i);
+      expect(getRobot(refPrac, 3).ammoRemaining).toBe(0);
     }
     expect(getRobot(refPrac, 3).currentHeat).toBe(getRobot(refPrac, 3).heatLimit);
     expect(getRobot(refPrac, 3).isHeatLocked).toBe(false);
     expect(refPrac.buyAmmo(3, { amount: 1000 })).toBe(true);
-    expect(getRobot(refPrac, 3).ammoRemaining).toBe(988);
+    expect(getRobot(refPrac, 3).ammoRemaining).toBe(1000);
     expect(refPrac.buyAmmo(3, { amount: 100 })).toBe(true); // quota not exhausted in practice
-    expect(getRobot(refPrac, 3).ammoRemaining).toBe(1088);
-    // Firing into negative practice ammo resets cleanly to 0 upon entering InProgress
+    expect(getRobot(refPrac, 3).ammoRemaining).toBe(1100);
+    // Warmup ammo never goes negative and resets cleanly to 0 upon entering InProgress
     const refPracToMatch = new RefereeEngine2027('rmuc2027_7v7');
     expect(refPracToMatch.tryFire(3, 24).allowed).toBe(true);
-    expect(getRobot(refPracToMatch, 3).ammoRemaining).toBe(-1);
+    expect(getRobot(refPracToMatch, 3).ammoRemaining).toBe(0);
     refPracToMatch.skipToStage(MATCH_STAGE.InProgress);
     expect(getRobot(refPracToMatch, 3).ammoRemaining).toBe(0);
 
@@ -1098,5 +1098,135 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     } finally {
       unregisterArenaBallisticsCollider('rmuc2027_7v7', collider);
     }
+  });
+
+  it('guards set-match-time rewind, ejected matchLockActive, friendly-fire credit, 42mm 10:1 reserve parity, and dual-yellow rules', () => {
+    // 1. set-match-time: clamps to [0, matchSeconds], recomputes runeGranted/large, unstops alive intact outposts, clamps sentryMinutesCollected
+    const refTime = new RefereeEngine2027('rmuc2027_7v7');
+    refTime.skipToStage(MATCH_STAGE.InProgress);
+    refTime.executeRefereeCommand('set-match-time', undefined, 9999);
+    expect(refTime.getSnapshot().phaseRemainingSeconds).toBe(420);
+    expect(refTime.getSnapshot().elapsedSeconds).toBe(0);
+
+    // Jump forward to elapsed = 200s (rem = 220s) -> Large Rune (granted=3), both outposts stopped, sentry collects 3 min
+    refTime.updateField(new Map([[7, { x: 12.0, y: 5.5, z: 0 }]]));
+    refTime.executeRefereeCommand('set-match-time', undefined, 220);
+    refTime.advance(0.1);
+    expect(refTime.getRuneMeta().granted).toBe(3);
+    expect(refTime.getRuneSides()[0].large).toBe(true);
+    expect(refTime.isOutpostRotationStopped('red')).toBe(true);
+    expect(refTime.isOutpostRotationStopped('blue')).toBe(true);
+    expect(refTime.getRobotInternal(7)?.sentryMinutesCollected).toBe(3);
+
+    // Destroy Blue outpost (0 HP) so only Red outpost remains alive & intact, then rewind back to elapsed = 100s (rem = 320s)
+    refTime.executeRefereeCommand('set-blue-outpost-hp', undefined, 0);
+    refTime.executeRefereeCommand('set-match-time', undefined, 320);
+    expect(refTime.getSnapshot().phaseRemainingSeconds).toBeCloseTo(320, 6);
+    expect(refTime.getSnapshot().elapsedSeconds).toBeCloseTo(100, 6);
+    expect(refTime.getRuneMeta().granted).toBe(2);
+    expect(refTime.getRuneSides()[0].large).toBe(false);
+    expect(refTime.isOutpostRotationStopped('red')).toBe(false); // alive & intact -> spinning resumed!
+    expect(refTime.isOutpostRotationStopped('blue')).toBe(true); // destroyed -> stays stopped!
+    expect(refTime.getRobotInternal(7)?.sentryMinutesCollected).toBe(1); // floor(100 / 60) = 1
+
+    // Advancing past 120s re-grants minute-2 sentry ammo, and past 180s re-opens Large Rune
+    const ammoBeforeMinute2 = getRobot(refTime, 7).ammoRemaining;
+    refTime.advance(21);
+    expect(getRobot(refTime, 7).ammoRemaining).toBe(ammoBeforeMinute2 + 100);
+    refTime.advance(60); // elapsed = 181s
+    expect(refTime.getRuneMeta().granted).toBe(3);
+    expect(refTime.getRuneSides()[0].large).toBe(true);
+
+    // 2. clearStaleFireLocks skips red-card ejected robots so matchLockActive persists across pre-match stage skips
+    const refEject = new RefereeEngine2027('rmuc2027_7v7');
+    refEject.skipToStage(MATCH_STAGE.InProgress);
+    refEject.issueRedCard(3);
+    expect(refEject.getRobotInternal(3)?.ejected).toBe(true);
+    expect(refEject.getRobotInternal(3)?.matchLockActive).toBe(true);
+    for (const stage of [MATCH_STAGE.Preparation, MATCH_STAGE.SelfCheck, MATCH_STAGE.Countdown5s]) {
+      refEject.skipToStage(stage);
+      expect(refEject.getRobotInternal(3)?.ejected).toBe(true);
+      expect(refEject.getRobotInternal(3)?.matchLockActive).toBe(true);
+    }
+
+    // 3. Friendly-fire armor hits & friendly kills NEVER credit damage or XP to the enemy team!
+    const refFriendly = new RefereeEngine2027('rmuc2027_7v7');
+    refFriendly.skipToStage(MATCH_STAGE.InProgress);
+    const dealtFriendly = refFriendly.applyRobotDamage(3, 4, 20);
+    expect(dealtFriendly).toBe(20); // piezo armor plate registers impact
+    expect(refFriendly.getTeamInternalStats('blue').damageDealt).toBe(0);
+    expect(refFriendly.getTeamInternalStats('red').damageDealt).toBe(0);
+    expect(getRobot(refFriendly, 103).experience).toBe(0);
+    expect(getRobot(refFriendly, 104).experience).toBe(0);
+    // Fatal friendly kill also grants ZERO enemy damage, ZERO enemy kill XP, and ZERO attacker kills
+    refFriendly.applyRobotDamage(3, 4, 500);
+    expect(getRobot(refFriendly, 4).isAlive).toBe(false);
+    expect(getRobot(refFriendly, 3).kills).toBe(0);
+    expect(refFriendly.getTeamInternalStats('blue').damageDealt).toBe(0);
+    expect(getRobot(refFriendly, 103).experience).toBe(0);
+    expect(getRobot(refFriendly, 104).experience).toBe(0);
+
+    // 4. 42mm Hero (#1 / #101) 10:1 fortress reserve conversion for shooterPowerOn
+    const refHero = new RefereeEngine2027('rmuc2027_7v7');
+    refHero.skipToStage(MATCH_STAGE.InProgress);
+    refHero.applyOutpostDamage('red', 1000, 103);
+    refHero.advance(5.0);
+    refHero.updateField(new Map([[1, { x: 7.45, y: 0, z: 0 }]])); // Hero #1 claims Red Fortress (reserve = 100)
+    expect(getRobot(refHero, 1).ammoReserve).toBe(100);
+    expect(getRobot(refHero, 1).shooterPowerOn).toBe(true);
+    // Fire 10 x 42mm rounds (consumes 100 reserve units -> reserve = 0, shooterPowerOn = false)
+    for (let i = 0; i < 10; i++) {
+      expect(refHero.tryFire(1, 15.5, { heavy: true }).allowed).toBe(true);
+      refHero.advance(10); // cool heat
+    }
+    expect(getRobot(refHero, 1).ammoReserve).toBe(0);
+    expect(getRobot(refHero, 1).shooterPowerOn).toBe(false);
+    // Base loses 135 HP -> floor(135/15) = +9 reserve units (< 10 needed for 1x 42mm shot!) -> shooterPowerOn MUST STAY false!
+    refHero.applyBaseDamage('red', 135, 103);
+    expect(getRobot(refHero, 1).ammoReserve).toBe(9);
+    expect(getRobot(refHero, 1).shooterPowerOn).toBe(false);
+    // Base loses 15 more HP (150 total -> +10 reserve units == 1x 42mm shot) -> shooterPowerOn turns true!
+    refHero.applyBaseDamage('red', 15, 103);
+    expect(getRobot(refHero, 1).ammoReserve).toBe(10);
+    expect(getRobot(refHero, 1).shooterPowerOn).toBe(true);
+
+    // 5. issueDualYellowCardState ('yellow-both'): skips dead/offline/ejected, Sentry gets 2s chassisCut, non-Sentry gets 2s screenBlock, all affected enter combat
+    const refDual = new RefereeEngine2027('rmuc2027_7v7');
+    refDual.skipToStage(MATCH_STAGE.InProgress);
+    refDual.setRobotOnline(4, false); // offline -> MUST be skipped
+    refDual.applyCommand('set-hp', 104, 0); // dead -> MUST be skipped
+    refDual.issueRedCard(101); // ejected -> MUST be skipped
+    refDual.advance(7.0); // ensure everyone starts out of combat
+
+    const r3HpBefore = getRobot(refDual, 3).hp;
+    const r7HpBefore = getRobot(refDual, 7).hp;
+    const r4HpBefore = getRobot(refDual, 4).hp;
+    refDual.executeRefereeCommand('yellow-both');
+
+    const r3After = getRobot(refDual, 3);
+    const r7After = getRobot(refDual, 7);
+    const r4After = getRobot(refDual, 4);
+    const b104After = getRobot(refDual, 104);
+
+    // Alive online Infantry Red 3 -> -5% HP, +2s screenBlock, enters combat
+    expect(r3After.hp).toBe(r3HpBefore - Math.round(r3After.maxHp * 0.05));
+    expect(r3After.screenBlockSeconds).toBeCloseTo(2.0, 5);
+    expect(r3After.chassisCutSeconds).toBe(0);
+    expect(r3After.penaltyPercent).toBe(5);
+    expect(r3After.penaltyOffenderId).toBe(0);
+    expect(r3After.outOfCombatSeconds).toBeGreaterThan(5.5);
+
+    // Alive online Sentry Red 7 -> -5% HP, +2s chassisCut (NO screenBlock), enters combat
+    expect(r7After.hp).toBe(r7HpBefore - Math.round(r7After.maxHp * 0.05));
+    expect(r7After.chassisCutSeconds).toBeCloseTo(2.0, 5);
+    expect(r7After.screenBlockSeconds).toBe(0);
+    expect(r7After.outOfCombatSeconds).toBeGreaterThan(5.5);
+
+    // Offline Red 4 & dead Blue 104 -> completely untouched!
+    expect(r4After.hp).toBe(r4HpBefore);
+    expect(r4After.screenBlockSeconds).toBe(0);
+    expect(r4After.outOfCombatSeconds).toBe(0);
+    expect(b104After.hp).toBe(0);
+    expect(b104After.screenBlockSeconds).toBe(0);
   });
 });

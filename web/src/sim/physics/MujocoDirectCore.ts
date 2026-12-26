@@ -225,9 +225,9 @@ export class MujocoDirectEngine {
       if (!loadedModel) {
         throw new Error('MjModel.loadFromXML returned null.');
       }
+      this.model = loadedModel;
       const loadedData = new mj.MjData(loadedModel);
 
-      this.model = loadedModel;
       this.data = loadedData;
       this.activeManifest = req.robotManifest;
       this.activeArenaId = (req.arenaId as ArenaId) || 'lab_flat';
