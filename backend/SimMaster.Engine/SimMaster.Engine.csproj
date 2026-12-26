@@ -4,9 +4,11 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
-    <Product>SimMaster.Engine</Product>
-    <AssemblyTitle>SimMaster.Engine</AssemblyTitle>
+    <Product>SimMaster</Product>
+    <AssemblyTitle>SimMaster</AssemblyTitle>
+    <FileDescription>SimMaster</FileDescription>
     <Company>SimMaster Contributors</Company>
+    <ApplicationIcon>..\..\desktop\resources\icon.ico</ApplicationIcon>
     <Version>0.13.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ServerGarbageCollection>true</ServerGarbageCollection>

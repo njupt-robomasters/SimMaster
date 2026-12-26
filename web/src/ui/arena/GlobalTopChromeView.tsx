@@ -46,11 +46,11 @@ export function formatBackendShortLabel(
   backendId: RenderBackendId,
   backendBadge?: string
 ): string {
-  if (backendId === 'simrender-shm') return '本地渲染器';
+  if (backendId === 'simrender-shm') return '光追渲染器';
   if (backendId === 'three-webgl2') return 'WebGL2';
   if (backendId === 'wgpu-native') return 'wgpu';
   if (backendBadge && /webgl2/i.test(backendBadge)) return 'WebGL2';
-  if (backendBadge && /simrender|本地渲染/i.test(backendBadge)) return '本地渲染器';
+  if (backendBadge && /simrender|本地渲染|光追渲染/i.test(backendBadge)) return '光追渲染器';
   return 'WebGPU';
 }
 

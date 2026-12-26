@@ -2,6 +2,86 @@
 
 const { contextBridge, ipcRenderer } = require('electron');
 
+let directShmReader = null;
+let lastDirectShmFrame = null;
+
+try {
+  const { NativeSharedFramebufferReader } = require('./shm-bridge.cjs');
+  directShmReader = new NativeSharedFramebufferReader();
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('beforeunload', () => {
+      lastDirectShmFrame = null;
+      try {
+        directShmReader?.close();
+      } catch {
+        // Ignore cleanup errors on unload
+      }
+    });
+  }
+} catch {
+  directShmReader = null;
+}
+
+function openDirectSimRenderShm(shmName, width, height, slotBytes, options = {}) {
+  if (!directShmReader) {
+    return { ok: false, direct: false, error: 'Direct renderer SHM reader is unavailable.' };
+  }
+  const reqWidth = Number(width);
+  const reqHeight = Number(height);
+  const reqSlotBytes = Number(slotBytes);
+  const resolvedOptions = { convertToRgba: false, ...(options || {}) };
+
+  if (
+    directShmReader.isOpen &&
+    directShmReader.name === shmName &&
+    directShmReader.width === reqWidth &&
+    directShmReader.height === reqHeight &&
+    directShmReader.slotBytes === reqSlotBytes
+  ) {
+    return {
+      ok: true,
+      direct: true,
+      reused: true,
+      error: null,
+      status: directShmReader.getStatus(),
+    };
+  }
+
+  lastDirectShmFrame = null;
+  const ok = directShmReader.open(shmName, reqWidth, reqHeight, reqSlotBytes, resolvedOptions);
+  return {
+    ok,
+    direct: true,
+    error: ok ? null : directShmReader.lastError,
+    status: directShmReader.getStatus(),
+  };
+}
+
+function closeDirectSimRenderShm() {
+  lastDirectShmFrame = null;
+  if (directShmReader) {
+    try {
+      directShmReader.close();
+    } catch {
+      // Ignore close cleanup errors
+    }
+  }
+  return { ok: true };
+}
+
+function pollSimRenderFrame(options = {}) {
+  if (!directShmReader || !directShmReader.isOpen) return null;
+  const frame = directShmReader.tryReadLatestFrame();
+  if (frame) {
+    lastDirectShmFrame = frame;
+    return frame;
+  }
+  if (options && options.replayIfNoNew && lastDirectShmFrame) {
+    return lastDirectShmFrame;
+  }
+  return null;
+}
+
 function subscribe(channel, callback) {
   if (typeof callback !== 'function') {
     return () => {};
@@ -55,6 +135,16 @@ contextBridge.exposeInMainWorld('simmasterDesktop', {
       selectedAdapterId: adapterId,
       relaunch: true,
     }),
+
+  hasDirectSimRenderShm: Boolean(directShmReader),
+
+  isDirectSimRenderShmOpen: () => Boolean(directShmReader && directShmReader.isOpen),
+
+  openDirectSimRenderShm,
+
+  closeDirectSimRenderShm,
+
+  pollSimRenderFrame,
 
   openSimRenderShm: (shmName, width, height, slotBytes, options = {}) =>
     ipcRenderer.invoke('simmaster:open-shm', {

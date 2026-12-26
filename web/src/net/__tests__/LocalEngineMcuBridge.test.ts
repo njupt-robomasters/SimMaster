@@ -559,6 +559,144 @@ describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Senso
     bridge.dispose();
     client.disconnect();
   });
+
+  it('caps oversized SimRender viewport to 1080p budget, cancels in-flight startup immediately on switch-back, and switches SimRender GPU live without Electron restart', async () => {
+    const { WsCtor } = createFakeLocalEngineWs();
+    const client = new LocalEngineClient({ clientId: 'wt58-cli', WebSocketImpl: WsCtor });
+    const closeShm = vi.fn().mockResolvedValue(undefined);
+    const saveGpuPreference = vi.fn().mockResolvedValue({ ok: true });
+    const fakeShell = {
+      isElectron: () => true,
+      hasWebGpu: () => true,
+      isSecureContext: () => true,
+      hasSimRenderShmBridge: () => true,
+      getPlatformLabel: () => 'electron-win32',
+      subscribeDeepLinks: () => null,
+      queryGpuInfo: () => Promise.resolve({ adapters: [] }),
+      saveGpuPreference,
+      setGpuPreferenceAndRestart: vi.fn(),
+      openSimRenderShm: vi.fn().mockResolvedValue({ ok: true, direct: true }),
+      closeSimRenderShm: closeShm,
+      getBridge: () => ({
+        isElectron: true,
+        hasDirectSimRenderShm: true,
+        isDirectSimRenderShmOpen: () => true,
+        pollSimRenderFrame: () => null,
+        notifyRendererReady: vi.fn(),
+      }),
+    };
+
+    const bridge = new LocalEngineBridge({ localEngine: client, shell: fakeShell as never });
+    bridge.bind();
+    await client.connectToPort(18740);
+    await new Promise((r) => setTimeout(r, 20));
+
+    useAppStore.getState().patchCapabilities({
+      isElectronShell: true,
+      canUseNativeSimRender: true,
+      availableRenderBackends: ['three-webgpu', 'three-webgl2', 'simrender-shm'],
+    });
+    useAppStore.getState().setActiveRenderBackendId('three-webgpu');
+
+    const pendingStartHolder: {
+      resolve: ((val: import('@/contracts').SimRenderStatus) => void) | null;
+    } = { resolve: null };
+    const configureSpy = vi.spyOn(client, 'configureSimRender').mockImplementation((payload) => {
+      if (!payload.enabled) {
+        return Promise.resolve({
+          available: true,
+          running: false,
+          shmName: '',
+          width: 1280,
+          height: 720,
+          backendName: 'SimRender · D3D12',
+          activeGpu: '',
+        });
+      }
+      return new Promise((resolve) => {
+        pendingStartHolder.resolve = resolve;
+      });
+    });
+
+    const origWindow = globalThis.window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { innerWidth: 2560, innerHeight: 1353, devicePixelRatio: 1 },
+    });
+    try {
+      // 1. Start 光追渲染器 -> immediately sets simRenderStarting=true and requests 1080p-budget size
+      const startPromise = bridge.switchRenderBackend('simrender-shm');
+      expect(useAppStore.getState().simRenderStarting).toBe(true);
+      expect(configureSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ enabled: true, width: 1980, height: 1046 }),
+      );
+
+      // 2. User immediately cancels by switching to WebGL2 while startup is still pending
+      await bridge.switchRenderBackend('three-webgl2');
+      expect(useAppStore.getState().simRenderStarting).toBe(false);
+      expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgl2');
+
+      // Resolving the stale start promise afterward MUST NOT flip backend back or emit an error toast
+      pendingStartHolder.resolve?.({
+        available: true,
+        running: true,
+        shmName: 'late-shm',
+        width: 1980,
+        height: 1046,
+        backendName: 'SimRender · D3D12',
+        activeGpu: 'RTX 4090',
+      });
+      await startPromise;
+      await new Promise((r) => setTimeout(r, 10));
+      expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgl2');
+      expect(closeShm).toHaveBeenCalled();
+      expect(configureSpy).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }));
+      expect(
+        useAppStore.getState().toastNotifications.some((t) => t.kind === 'error'),
+      ).toBe(false);
+
+      // 3. Live GPU switch while 光追渲染器 is active calls configureSimRender with ZERO Electron restart
+      configureSpy.mockClear();
+      configureSpy.mockResolvedValue({
+        available: true,
+        running: true,
+        shmName: 'live-shm-2',
+        width: 1980,
+        height: 1046,
+        backendName: 'SimRender · D3D12',
+        activeGpu: 'Intel UHD',
+        activeAdapterIndex: 0,
+      });
+      useAppStore.getState().setActiveRenderBackendId('simrender-shm');
+      useAppStore.getState().setSimRenderStatus({
+        available: true,
+        running: true,
+        shmName: 'live-shm-1',
+        width: 1980,
+        height: 1046,
+        backendName: 'SimRender · D3D12',
+        activeGpu: 'RTX 4090',
+        activeAdapterIndex: 1,
+      });
+      bridge.applyGpuPreference({
+        ...useAppStore.getState().renderQuality,
+        selectedAdapterId: 'adapter-0',
+      });
+      expect(saveGpuPreference).not.toHaveBeenCalled();
+      expect(useAppStore.getState().pendingGpuRestart).toBeNull();
+      expect(configureSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ enabled: true, adapterId: 'adapter-0' }),
+      );
+    } finally {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: origWindow,
+      });
+      configureSpy.mockRestore();
+      bridge.dispose();
+      client.disconnect();
+    }
+  });
 });
 
 describe('ArenaViewportController MCU HIL Consumption, Slowdown Banner & MID-360 Push', () => {

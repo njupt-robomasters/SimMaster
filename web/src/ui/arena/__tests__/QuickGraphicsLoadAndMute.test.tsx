@@ -264,3 +264,74 @@ describe('Part 3: Top-right muted speaker icon uses clean neutral cool-slate sty
     }
   });
 });
+
+describe('Part 4 (WT-58): 光追渲染器 label, instant 启动中… feedback, GPU selector visibility & legacy format', () => {
+  it('completely hides 当前显卡 and restart banner on WebGPU/WebGL2, and shows legacy-formatted SimRender adapters on 光追渲染器', () => {
+    useAppStore.getState().patchCapabilities({
+      isElectronShell: true,
+      localEngineConnected: true,
+      canUseNativeSimRender: true,
+      availableRenderBackends: ['three-webgpu', 'three-webgl2', 'simrender-shm'],
+    });
+    useAppStore.getState().setSimRenderStatus({
+      available: true,
+      running: true,
+      shmName: 'simmaster_fb_1',
+      width: 1920,
+      height: 1080,
+      backendName: 'SimRender · D3D12',
+      activeGpu: 'NVIDIA GeForce RTX 4090',
+      activeAdapterIndex: 1,
+      adapterDetails: [
+        { index: 0, name: 'Intel(R) UHD Graphics 770', type: 'integrated', vramMb: 128, hwRtCapable: false },
+        { index: 1, name: 'NVIDIA GeForce RTX 4090', type: 'discrete', vramMb: 24576, hwRtCapable: true },
+      ],
+    });
+    useAppStore.getState().setPendingGpuRestart({
+      adapterId: 'win-gpu-0001',
+      adapterLabel: 'Intel(R) UHD Graphics 770',
+      gpuPreference: 'low-power',
+      restarting: false,
+    });
+
+    // 1. On WebGPU: 当前显卡 section & restart notice are completely hidden; backend tab is 光追渲染器
+    useAppStore.getState().setActiveRenderBackendId('three-webgpu');
+    const container = mount(<QuickGraphicsPopover onClose={() => {}} />);
+    expect(container.textContent).toContain('光追渲染器');
+    expect(container.textContent).not.toContain('本地渲染器');
+    expect(container.querySelector('select[aria-label="当前显卡"]')).toBeNull();
+    expect(container.querySelector('[data-simrender-gpu-section]')).toBeNull();
+    expect(container.querySelector('[data-gpu-restart-notice]')).toBeNull();
+
+    // 2. While 光追渲染器 is starting: displays 光追渲染器 (启动中…) with WebGPU/WebGL2 still clickable
+    act(() => {
+      useAppStore.getState().setSimRenderStarting(true);
+    });
+    const startingTab = container.querySelector<HTMLButtonElement>('[data-backend-starting="true"]');
+    expect(startingTab).not.toBeNull();
+    expect(startingTab!.textContent).toContain('光追渲染器 (启动中…)');
+    const webgpuTab = Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(
+      (b) => b.textContent?.trim() === 'WebGPU',
+    )!;
+    expect(webgpuTab.disabled).toBe(false);
+
+    // 3. When 光追渲染器 is active: 当前显卡 appears with exact legacy format, defaults to discrete GPU, zero 自动选择显卡, zero restart banner
+    act(() => {
+      useAppStore.getState().setSimRenderStarting(false);
+      useAppStore.getState().setActiveRenderBackendId('simrender-shm');
+    });
+    const gpuSelect = container.querySelector<HTMLSelectElement>('select[aria-label="当前显卡"]');
+    expect(gpuSelect).not.toBeNull();
+    expect(gpuSelect!.disabled).toBe(false);
+    expect(gpuSelect!.value).toBe('adapter-1');
+    const optionTexts = Array.from(gpuSelect!.options).map((o) => o.textContent);
+    expect(optionTexts).toEqual([
+      'Intel(R) UHD Graphics 770 (仅光栅)',
+      'NVIDIA GeForce RTX 4090 (支持硬件光追)',
+    ]);
+    expect(optionTexts.join(' ')).not.toContain('独显');
+    expect(optionTexts.join(' ')).not.toContain('核显');
+    expect(optionTexts.join(' ')).not.toContain('自动选择显卡');
+    expect(container.querySelector('[data-gpu-restart-notice]')).toBeNull();
+  });
+});

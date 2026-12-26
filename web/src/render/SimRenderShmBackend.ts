@@ -98,6 +98,19 @@ export interface SimMasterDesktopBridge {
     preference: import('@/contracts').GpuPreference,
     adapterId?: string | null
   ) => Promise<{ ok: boolean; relaunching?: boolean }>;
+  readonly hasDirectSimRenderShm?: boolean;
+  isDirectSimRenderShmOpen?: () => boolean;
+  openDirectSimRenderShm?: (
+    shmName: string,
+    width: number,
+    height: number,
+    slotBytes: number,
+    options?: { convertToRgba?: boolean }
+  ) =>
+    | { ok: boolean; direct?: boolean; reused?: boolean; error?: string | null }
+    | Promise<{ ok: boolean; direct?: boolean; reused?: boolean; error?: string | null }>;
+  closeDirectSimRenderShm?: () => { ok: boolean } | Promise<{ ok: boolean }>;
+  pollSimRenderFrame?: (options?: { replayIfNoNew?: boolean }) => SimRenderShmFrame | null;
   openSimRenderShm?: (
     shmName: string,
     width: number,
@@ -164,8 +177,31 @@ function compileShader(gl: WebGL2RenderingContext, type: number, source: string)
   return shader;
 }
 
+const SIMRENDER_PIXEL_BUDGET = 1920 * 1080;
+
+/**
+ * Matches legacy `RenderSettings.ComputeInternalRenderSize` (1080p budget = 2,073,600 px).
+ * Viewports within budget render 1:1; higher-DPI displays cap the SHM surface to aspect-exact
+ * 1080p budget while WebGL2's `GL_LINEAR` full-screen quad upscales cleanly to physical canvas pixels.
+ */
+export function computeSimRenderSurfaceSize(
+  outputWidth: number,
+  outputHeight: number,
+): { width: number; height: number } {
+  const width = Math.min(7680, Math.max(64, Math.round(outputWidth || 1280)));
+  const height = Math.min(4320, Math.max(64, Math.round(outputHeight || 720)));
+  const pixels = width * height;
+  if (pixels <= SIMRENDER_PIXEL_BUDGET) {
+    return { width, height };
+  }
+  const scale = Math.sqrt(SIMRENDER_PIXEL_BUDGET / pixels);
+  const rw = Math.min(width, Math.max(64, Math.round(width * scale) & ~1));
+  const rh = Math.min(height, Math.max(64, Math.round(height * scale) & ~1));
+  return { width: rw, height: rh };
+}
+
 function sanitizeNativeBackendBadge(name: string): string {
-  return name.replace(/\bSimRender\b/gi, '本地渲染器');
+  return name.replace(/\bSimRender\b/gi, '光追渲染器');
 }
 
 function cloneQuality(quality: RenderQualityConfig): RenderQualityConfig {
@@ -212,11 +248,13 @@ export class SimRenderShmBackend implements IRenderBackend {
   private quality: RenderQualityConfig = cloneQuality(DEFAULT_RENDER_QUALITY);
   private activeArenaId = '';
   private activeVenueId = '';
+  private physicalCanvasWidth = 1280;
+  private physicalCanvasHeight = 720;
   private viewportWidth = 1280;
   private viewportHeight = 720;
 
-  private backendBadge = '本地渲染器 · D3D12/Vulkan';
-  private gpuName = '本地渲染器 GPU';
+  private backendBadge = '光追渲染器 · D3D12/Vulkan';
+  private gpuName = '光追渲染器 GPU';
   private smoothedFps = 0;
   private smoothedFrameMs = 0;
   private nativeGpuUtilizationPct: number | null = null;
@@ -255,21 +293,36 @@ export class SimRenderShmBackend implements IRenderBackend {
     const rect =
       typeof canvas.getBoundingClientRect === 'function' ? canvas.getBoundingClientRect() : null;
     if (rect && rect.width > 0 && rect.height > 0) {
-      this.viewportWidth = Math.max(1, Math.round(rect.width * dpr));
-      this.viewportHeight = Math.max(1, Math.round(rect.height * dpr));
+      this.physicalCanvasWidth = Math.max(1, Math.round(rect.width * dpr));
+      this.physicalCanvasHeight = Math.max(1, Math.round(rect.height * dpr));
     } else {
-      this.viewportWidth = Math.max(1, Math.round(canvas.width || 1280));
-      this.viewportHeight = Math.max(1, Math.round(canvas.height || 720));
+      this.physicalCanvasWidth = Math.max(1, Math.round(canvas.width || 1280));
+      this.physicalCanvasHeight = Math.max(1, Math.round(canvas.height || 720));
     }
+    const capped = computeSimRenderSurfaceSize(this.physicalCanvasWidth, this.physicalCanvasHeight);
+    this.viewportWidth = capped.width;
+    this.viewportHeight = capped.height;
 
     if (!this.tryInitWebGl2Blit(canvas)) {
       this.ctx2d = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
     }
 
     const bridge = typeof window !== 'undefined' ? window.simmasterDesktop : undefined;
-    if (bridge?.onSimRenderFrame) {
+    const directPollOpen = Boolean(
+      bridge &&
+        typeof bridge.pollSimRenderFrame === 'function' &&
+        (typeof bridge.isDirectSimRenderShmOpen === 'function'
+          ? bridge.isDirectSimRenderShmOpen()
+          : bridge.hasDirectSimRenderShm !== false),
+    );
+    if (directPollOpen && bridge?.pollSimRenderFrame) {
+      const initialFrame = bridge.pollSimRenderFrame({ replayIfNoNew: true });
+      if (initialFrame) {
+        this.pushFrame(initialFrame, false);
+      }
+    } else if (bridge?.onSimRenderFrame) {
       const unsub = bridge.onSimRenderFrame((shmFrame) => {
-        this.pushFrame(shmFrame);
+        this.pushFrame(shmFrame, true);
       });
       if (typeof unsub === 'function') {
         this.unsubscribeBridge = unsub;
@@ -380,9 +433,9 @@ export class SimRenderShmBackend implements IRenderBackend {
 
   /**
    * Present an incoming BGRA or RGBA frame directly to the canvas.
-   * Called automatically by the Electron `onSimRenderFrame` subscription or directly in tests.
+   * Called automatically by direct zero-IPC SHM polling, Electron `onSimRenderFrame`, or unit tests.
    */
-  pushFrame(frame: SimRenderShmFrame): void {
+  pushFrame(frame: SimRenderShmFrame, fromIpc = true): void {
     const bridge = typeof window !== 'undefined' ? window.simmasterDesktop : undefined;
     try {
       if (this.disposed || !frame) return;
@@ -449,7 +502,9 @@ export class SimRenderShmBackend implements IRenderBackend {
         this.presentCanvas2d(bytes, frame.width, frame.height, isBgra);
       }
     } finally {
-      bridge?.ackSimRenderFrame?.();
+      if (fromIpc) {
+        bridge?.ackSimRenderFrame?.();
+      }
     }
   }
 
@@ -492,9 +547,11 @@ export class SimRenderShmBackend implements IRenderBackend {
     isBgra: boolean,
   ): void {
     const gl = this.gl!;
-    if (this.canvas && (this.canvas.width !== width || this.canvas.height !== height)) {
-      this.canvas.width = width;
-      this.canvas.height = height;
+    const canvasW = this.physicalCanvasWidth > 0 ? this.physicalCanvasWidth : width;
+    const canvasH = this.physicalCanvasHeight > 0 ? this.physicalCanvasHeight : height;
+    if (this.canvas && (this.canvas.width !== canvasW || this.canvas.height !== canvasH)) {
+      this.canvas.width = canvasW;
+      this.canvas.height = canvasH;
     }
 
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
@@ -574,19 +631,20 @@ export class SimRenderShmBackend implements IRenderBackend {
   }
 
   /**
-   * Enforces exact 1:1 physical pixels (`Math.round(width * dpr)`), bypassing any CSS or
-   * non-integer `renderScale` multipliers so `SimRender`'s own 1080p budget + EASU/RCAS owns scaling.
+   * Tracks exact physical canvas pixels (`Math.round(width * dpr)`) for GPU presentation
+   * while capping the SimRender SHM surface to aspect-exact 1080p pixel budget (`<= 2,073,600 px`).
    */
   resize(width: number, height: number, dpr: number): void {
     const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
-    const nextWidth = Math.max(1, Math.round(width * safeDpr));
-    const nextHeight = Math.max(1, Math.round(height * safeDpr));
-    const changed = nextWidth !== this.viewportWidth || nextHeight !== this.viewportHeight;
-    this.viewportWidth = nextWidth;
-    this.viewportHeight = nextHeight;
+    this.physicalCanvasWidth = Math.max(1, Math.round(width * safeDpr));
+    this.physicalCanvasHeight = Math.max(1, Math.round(height * safeDpr));
+    const capped = computeSimRenderSurfaceSize(this.physicalCanvasWidth, this.physicalCanvasHeight);
+    const changed = capped.width !== this.viewportWidth || capped.height !== this.viewportHeight;
+    this.viewportWidth = capped.width;
+    this.viewportHeight = capped.height;
     if (this.canvas && this.receivedFrameCount === 0) {
-      this.canvas.width = this.viewportWidth;
-      this.canvas.height = this.viewportHeight;
+      this.canvas.width = this.physicalCanvasWidth;
+      this.canvas.height = this.physicalCanvasHeight;
     }
     if (changed) {
       this.notifyDesktopConfigure();
@@ -599,6 +657,12 @@ export class SimRenderShmBackend implements IRenderBackend {
     if (frame.venueId) this.activeVenueId = frame.venueId;
 
     const bridge = typeof window !== 'undefined' ? window.simmasterDesktop : undefined;
+    if (bridge?.pollSimRenderFrame) {
+      const polledFrame = bridge.pollSimRenderFrame();
+      if (polledFrame) {
+        this.pushFrame(polledFrame, false);
+      }
+    }
     if (bridge?.sendSimRenderFrameState) {
       // Avoid 60-120 Hz structured-clone IPC contention with 7.7 MB SHM video frames:
       // send immediately on first frame and throttle diagnostic IPC sync to 4 Hz.

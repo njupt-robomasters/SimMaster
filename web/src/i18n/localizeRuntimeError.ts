@@ -25,7 +25,7 @@ const ERROR_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   // Rendering Backends (WebGPU / WebGL / SimRender)
   [/webgpu|gpudevice|requestadapter|adapter.*null|device\s+lost/i, 'WebGPU 渲染初始化失败，请切换至 WebGL2 或检查显卡驱动'],
   [/webgl2?|context\s+lost|shader|glsl|wgsl/i, '图形渲染上下文异常，请刷新页面或检查显卡驱动'],
-  [/simrender|shared\s+memory|\bshm\b|d3d12|vulkan/i, '本地渲染器不可用或初始化失败，请检查桌面端状态'],
+  [/simrender|shared\s+memory|\bshm\b|d3d12|vulkan/i, '光追渲染器不可用或初始化失败，请检查桌面端状态'],
 
   // MCU, Renode, OpenOCD, Firmware & Sensors
   [/openocd|\bgdb\b/i, '调试服务连接失败，请检查端口占用与桌面端状态'],

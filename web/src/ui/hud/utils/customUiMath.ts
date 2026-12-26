@@ -163,7 +163,7 @@ export function formatRenderBackendBadge(
   customBadge?: string,
 ): string {
   if (customBadge && customBadge.includes('·')) {
-    return customBadge.replace(/\bSimRender\b/gi, '本地渲染器');
+    return customBadge.replace(/\bSimRender\b/gi, '光追渲染器');
   }
   switch (backendId) {
     case 'three-webgpu':
@@ -171,7 +171,7 @@ export function formatRenderBackendBadge(
     case 'three-webgl2':
       return 'Three.js · WebGL2';
     case 'simrender-shm':
-      return customBadge ? `本地渲染器 · ${customBadge}` : '本地渲染器 · D3D12';
+      return customBadge ? `光追渲染器 · ${customBadge}` : '光追渲染器 · D3D12';
     case 'wgpu-native':
       return 'wgpu · Native';
   }

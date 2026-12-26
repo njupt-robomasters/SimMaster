@@ -80,9 +80,9 @@ const ARENA_CARD_LIST: ArenaCardMeta[] = [
 const CONTROL_RULES: ReadonlyArray<{ key: keyof LobbyRules; zh: string; en: string }> = [
   { key: 'allowDirectControl', zh: '允许游戏直控', en: 'Allow Direct Control' },
   { key: 'allowManualSentryControl', zh: '哨兵手动控制', en: 'Manual Sentry Control' },
-  { key: 'followHostRobotParams', zh: '机器人参数跟随房主和管理员', en: 'Follow Host & Admin Robot Parameters' },
   { key: 'allowRobotUpright', zh: '允许一键扶正', en: 'Allow One-Key Upright' },
   { key: 'allowReturnToSpawn', zh: '允许一键回出生点', en: 'Allow Return to Spawn' },
+  { key: 'followHostRobotParams', zh: '机器人参数跟随房主和管理员', en: 'Follow Host & Admin Robot Parameters' },
 ];
 
 const VISION_RULES: ReadonlyArray<{ key: keyof LobbyRules; zh: string; en: string }> = [

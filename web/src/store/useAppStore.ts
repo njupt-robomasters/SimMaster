@@ -169,7 +169,7 @@ const INITIAL_SIM_RENDER: SimRenderStatus = {
   shmName: '',
   width: 1280,
   height: 720,
-  backendName: '本地渲染器',
+  backendName: '光追渲染器',
   activeGpu: '',
 };
 
@@ -198,6 +198,7 @@ export interface AppStoreState {
   // Render Pipeline
   renderQuality: RenderQualityConfig;
   activeRenderBackendId: RenderBackendId;
+  simRenderStarting: boolean;
   renderStats: RenderStats;
   availableGpus: GpuAdapterInfo[];
   pendingGpuRestart: PendingGpuRestartState | null;
@@ -291,6 +292,7 @@ export interface AppStoreState {
   togglePreviewAimbotCamera: () => void;
   setActiveRenderBackendId: (backendId: RenderBackendId) => void;
   requestRenderBackendSwitch: (backendId: RenderBackendId) => void;
+  setSimRenderStarting: (starting: boolean) => void;
   setRenderStats: (stats: RenderStats) => void;
   setAvailableGpus: (gpus: GpuAdapterInfo[]) => void;
   setPendingGpuRestart: (pending: PendingGpuRestartState | null) => void;
@@ -448,6 +450,7 @@ export function createInitialDataState(hydrateFromStorage = false) {
       ? resolveHydratedRenderQuality(savedPrefs.renderQuality)
       : cloneDefaultRenderQuality(),
     activeRenderBackendId: (savedPrefs?.activeRenderBackendId ?? 'three-webgpu') as RenderBackendId,
+    simRenderStarting: false,
     renderStats: { ...INITIAL_RENDER_STATS, activeArenaId: initialArenaId },
     availableGpus: [] as GpuAdapterInfo[],
     pendingGpuRestart: null as PendingGpuRestartState | null,
@@ -795,6 +798,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         lease: { ...INITIAL_LEASE },
         isEngineConnecting: false,
         activeRenderBackendId: fallbackBackend,
+        simRenderStarting: false,
         controlSource: wasMcu ? 'direct' : s.controlSource,
         mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'idle' },
         ...(wasMcu
@@ -902,6 +906,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     patchUserPreferences({ activeRenderBackendId: backendId });
     set((s) => (s.activeRenderBackendId === backendId ? s : { activeRenderBackendId: backendId }));
   },
+
+  setSimRenderStarting: (simRenderStarting) =>
+    set((s) => (s.simRenderStarting === simRenderStarting ? s : { simRenderStarting })),
 
   setRenderStats: (renderStats) => set({ renderStats }),
   setAvailableGpus: (availableGpus) => set({ availableGpus }),

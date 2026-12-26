@@ -47,7 +47,7 @@ export const CAMERA_MODE_NAMES: Record<CameraMode, string> = {
 const RENDER_BACKEND_LABELS: Record<RenderBackendId, string> = {
   'three-webgpu': 'WebGPU',
   'three-webgl2': 'WebGL2',
-  'simrender-shm': '本地渲染器',
+  'simrender-shm': '光追渲染器',
   'wgpu-native': 'WebGPU 原生',
 };
 

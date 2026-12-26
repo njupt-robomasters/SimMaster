@@ -73,7 +73,7 @@ describe('RenderBackendRegistry, SimRenderShmBackend & PropAssembly', () => {
     } as unknown as HTMLCanvasElement;
 
     await backend.init(fakeCanvas, DEFAULT_RENDER_QUALITY);
-    expect(backend.getStats().backendBadge).toBe('本地渲染器 · D3D12/Vulkan');
+    expect(backend.getStats().backendBadge).toBe('光追渲染器 · D3D12/Vulkan');
     expect(backend.getIndustrialCameraSource()).toBeNull();
 
     const frame: SimRenderShmFrame = {
@@ -91,7 +91,7 @@ describe('RenderBackendRegistry, SimRenderShmBackend & PropAssembly', () => {
 
     const stats = backend.getStats();
     expect(backend.getReceivedFrameCount()).toBe(1);
-    expect(stats.backendBadge).toBe('本地渲染器 · D3D12');
+    expect(stats.backendBadge).toBe('光追渲染器 · D3D12');
     expect(stats.gpuName).toBe('NVIDIA GeForce RTX 4090');
     expect(stats.drawCalls).toBe(120);
     expect(stats.triangles).toBe(250000);
@@ -167,7 +167,7 @@ describe('RenderBackendRegistry, SimRenderShmBackend & PropAssembly', () => {
         data: new Uint8Array([10, 20, 240, 255]),
       });
 
-      expect(backend.getStats().backendBadge).toBe('本地渲染器 · Vulkan');
+      expect(backend.getStats().backendBadge).toBe('光追渲染器 · Vulkan');
       expect(capturedImageData).not.toBeNull();
       expect(Array.from(capturedImageData!.data)).toEqual([240, 20, 10, 255]);
 
