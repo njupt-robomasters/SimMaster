@@ -19,16 +19,21 @@ import {
 } from '../build-engine.mjs';
 import {
   ALL_STEPS as CI_CHECK_STEPS,
+  detectHostRid as detectCiHostRid,
   parseArgs as parseCiCheckArgs,
   resolveDotnetExecutable as resolveCiDotnetExecutable,
   selectSteps as selectCiSteps,
 } from '../ci-check.mjs';
+import {
+  isX64DeveloperPrompt,
+} from '../build-render.mjs';
 import {
   formatLocalBuildTimestamp,
   isReleaseTagString,
   parseArgs as parsePackagerArgs,
   pruneOldDistArchives,
   publishUnpackedArtifact,
+  resolveEffectiveAppVersion,
   resolveReleaseVersion,
   resolveReleaseVersionInfo,
 } from '../package-desktop.mjs';
@@ -234,6 +239,21 @@ test('resolveReleaseVersion formats non-tag dev builds as YYYYMMDD-HHmm-<shortSh
     }),
     '20261226-2040-70383e4-dirty',
   );
+
+  // 9. resolveEffectiveAppVersion stamps release tag SemVer on tag builds (avoiding auto-update loops)
+  const tagInfo = resolveReleaseVersionInfo('0.1.0', {
+    env: { GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v0.14.0' },
+    now: fixedNow,
+    gitInfo: { isDirty: false, exactVTag: null, shortSha: '70383e4' },
+  });
+  assert.equal(resolveEffectiveAppVersion('0.1.0', tagInfo), '0.14.0');
+  const preTagInfo = resolveReleaseVersionInfo('0.1.0', {
+    env: { GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v0.14.0-rc.1' },
+    now: fixedNow,
+    gitInfo: { isDirty: false, exactVTag: null, shortSha: '70383e4' },
+  });
+  assert.equal(resolveEffectiveAppVersion('0.1.0', preTagInfo), '0.14.0-rc.1');
+  assert.equal(resolveEffectiveAppVersion('0.1.0', devInfo), '0.1.0');
 });
 
 test('publishUnpackedArtifact preserves history with -2/-3 suffix and pruneOldDistArchives removes only same-kind zips', async () => {
@@ -328,6 +348,14 @@ test('preview-server defaults to 127.0.0.1, supports --open/--no-open/--dir, and
       const indexRes = await fetch(`http://127.0.0.1:${port}/`);
       assert.equal(indexRes.status, 200);
       assert.equal(await indexRes.text(), '<h1>newer</h1>');
+
+      // Malformed percent-encoding returns HTTP 400 without crashing the server
+      const badRes1 = await fetch(`http://127.0.0.1:${port}/%ZZ`);
+      assert.equal(badRes1.status, 400);
+      const badRes2 = await fetch(`http://127.0.0.1:${port}/%E0%A4%A`);
+      assert.equal(badRes2.status, 400);
+      const stillAlive = await fetch(`http://127.0.0.1:${port}/__health`);
+      assert.equal(stillAlive.status, 200);
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
@@ -744,28 +772,39 @@ test('portable MuJoCo 3.17.0 download specs, CLI flags, staging, and validation 
   }
 });
 
+test('build-render isX64DeveloperPrompt rejects 32-bit x86 VS prompts and accepts x64', () => {
+  assert.equal(isX64DeveloperPrompt({}), false);
+  assert.equal(isX64DeveloperPrompt({ VSCMD_VER: '17.11', VSCMD_ARG_TGT_ARCH: 'x86' }), false);
+  assert.equal(isX64DeveloperPrompt({ VCINSTALLDIR: 'C:\\VS\\VC\\', VSCMD_ARG_TGT_ARCH: 'arm64' }), false);
+  assert.equal(isX64DeveloperPrompt({ VSCMD_VER: '17.11', VSCMD_ARG_TGT_ARCH: 'x64' }), true);
+  assert.equal(isX64DeveloperPrompt({ VCINSTALLDIR: 'C:\\VS\\VC\\', Platform: 'x64' }), true);
+  assert.equal(isX64DeveloperPrompt({ VCINSTALLDIR: 'C:\\VS\\VC\\', Platform: 'Win32' }), false);
+});
+
 test('ci-check parses flags, selects steps, and resolves .NET 8+ SDK in priority order', () => {
   assert.deepEqual(
     CI_CHECK_STEPS.map((s) => s.id),
-    ['web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test', 'render-build'],
+    ['proto-check', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test', 'render-build'],
   );
+  assert.equal(detectCiHostRid('win32', 'x64'), 'win-x64');
+  assert.equal(detectCiHostRid('linux', 'x64'), 'linux-x64');
 
   // Full default skips opt-in render-build
   assert.deepEqual(
     selectCiSteps(parseCiCheckArgs([])).map((s) => s.id),
-    ['web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test'],
+    ['proto-check', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test'],
   );
 
   // --fast skips web-build
   assert.deepEqual(
     selectCiSteps(parseCiCheckArgs(['--fast'])).map((s) => s.id),
-    ['web-tsc', 'web-test', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test'],
+    ['proto-check', 'web-tsc', 'web-test', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test'],
   );
 
   // --with-render appends render-build
   assert.deepEqual(
     selectCiSteps(parseCiCheckArgs(['--fast', '--with-render'])).map((s) => s.id),
-    ['web-tsc', 'web-test', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test', 'render-build'],
+    ['proto-check', 'web-tsc', 'web-test', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test', 'render-build'],
   );
 
   // --only respects requested order and rejects unknown step names

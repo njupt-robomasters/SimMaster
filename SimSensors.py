@@ -137,10 +137,14 @@ def patch_mvs_guide_config(text: str) -> str:
 
 
 def fix_mvs_config(config_path: Path = DEFAULT_MVS_CONFIG, *, dry_run: bool = False) -> bool:
+    cfg_q = shlex.quote(str(config_path))
+    parent_q = shlex.quote(str(config_path.parent))
     show_cmd(
-        f'mkdir -p {shlex.quote(str(config_path.parent))} && '
-        f"printf '[GuidePage]\\nShowPage=false\\n' > {shlex.quote(str(config_path))}",
-        '写入 MVS 配置以关闭新版功能引导弹窗',
+        f'mkdir -p {parent_q} && '
+        f'(grep -qi "^\\[GuidePage\\]" {cfg_q} 2>/dev/null '
+        f'&& sed -i -E "/^\\[GuidePage\\]/I,/^\\[/ s/^ShowPage=.*/ShowPage=false/I" {cfg_q} '
+        f'|| printf "\\n[GuidePage]\\nShowPage=false\\n" >> {cfg_q})',
+        '非破坏性更新 MVS 配置以关闭新版功能引导弹窗（保留其他配置段）',
     )
     if dry_run:
         print(f'[dry-run] 将更新 {config_path}')
@@ -160,7 +164,7 @@ def fix_mvs_config(config_path: Path = DEFAULT_MVS_CONFIG, *, dry_run: bool = Fa
                 f'cat > {shlex.quote(str(config_path))}'
             )
             if user and user != 'root':
-                script += f' && chown -R {shlex.quote(user)}:{shlex.quote(user)} {shlex.quote(str(config_path.parent))}'
+                script += f' && chown -R {shlex.quote(user)}: {shlex.quote(str(config_path.parent))}'
             show_cmd(['sudo', 'sh', '-c', script], '需要管理员权限写入 /opt/MVS 目录')
             proc = subprocess.run(['sudo', 'sh', '-c', script], input=updated, text=True)
             if proc.returncode == 0:
@@ -297,18 +301,30 @@ def cmd_uvc(args) -> int:
         width = args.width or 1440
         height = args.height or 1080
         fps = args.fps or 60
+        fmt = (args.format or 'MJPG').upper()
         if shutil.which('ffplay'):
+            ff_fmt = 'yuyv422' if fmt == 'YUYV' else 'mjpeg'
             return run_visible(
-                ['ffplay', '-f', 'v4l2', '-input_format', 'mjpeg',
+                ['ffplay', '-f', 'v4l2', '-input_format', ff_fmt,
                  '-video_size', f'{width}x{height}', '-framerate', str(fps), dev],
-                '使用 ffplay 实时预览 UVC 画面（按 q 退出）',
+                f'使用 ffplay 实时预览 UVC 画面（{fmt}，按 q 退出）',
             )
         if shutil.which('gst-launch-1.0'):
+            if fmt == 'YUYV':
+                gst_cmd = [
+                    'gst-launch-1.0', 'v4l2src', f'device={dev}', '!',
+                    f'video/x-raw,format=YUY2,width={width},height={height},framerate={fps}/1', '!',
+                    'videoconvert', '!', 'autovideosink',
+                ]
+            else:
+                gst_cmd = [
+                    'gst-launch-1.0', 'v4l2src', f'device={dev}', '!',
+                    f'image/jpeg,width={width},height={height},framerate={fps}/1', '!',
+                    'jpegdec', '!', 'videoconvert', '!', 'autovideosink',
+                ]
             return run_visible(
-                ['gst-launch-1.0', 'v4l2src', f'device={dev}', '!',
-                 f'image/jpeg,width={width},height={height},framerate={fps}/1', '!',
-                 'jpegdec', '!', 'videoconvert', '!', 'autovideosink'],
-                '使用 GStreamer 实时预览 UVC 画面（Ctrl+C 退出）',
+                gst_cmd,
+                f'使用 GStreamer 实时预览 UVC 画面（{fmt}，Ctrl+C 退出）',
             )
         print(style('未找到 ffplay 或 gst-launch-1.0，请运行 python3 SimSensors.py install-deps', '31'))
         return 1
@@ -488,6 +504,25 @@ def configure_raw_serial(fd: int, baud: int) -> None:
         fcntl.ioctl(fd, TIOCMBIS, struct.pack('I', TIOCM_DTR | TIOCM_RTS))
 
 
+def write_all_nonblocking(fd: int, data: bytes, timeout: float = 2.0) -> int:
+    view = memoryview(data)
+    written = 0
+    deadline = time.monotonic() + timeout
+    while written < len(view):
+        try:
+            n = os.write(fd, view[written:])
+        except BlockingIOError:
+            remain = deadline - time.monotonic()
+            if remain <= 0:
+                raise TimeoutError(f'串口写入超时（已写入 {written}/{len(view)} 字节）')
+            select.select([], [fd], [], min(0.1, remain))
+            continue
+        if n == 0:
+            raise OSError('串口写入返回 0 字节（设备可能已断开）')
+        written += n
+    return written
+
+
 def cmd_serial(args) -> int:
     action = args.serial_action or 'check'
     acms, links = find_serial_devices()
@@ -538,7 +573,7 @@ def cmd_serial(args) -> int:
             if args.send:
                 payload = parse_hex_input(args.send)
                 if payload:
-                    os.write(fd, payload)
+                    write_all_nonblocking(fd, payload)
                     tx_bytes += len(payload)
                     tx_frames += 1
                     print(style(f'[TX #{tx_frames} +0.000s {len(payload)}B] {format_hex_ascii(payload)}', '33'), flush=True)
@@ -557,8 +592,17 @@ def cmd_serial(args) -> int:
                     timeout = 0.2
                 readable, _, _ = select.select(watch_fds, [], [], timeout)
                 if fd in readable:
-                    chunk = os.read(fd, 4096)
-                    if chunk:
+                    try:
+                        chunk = os.read(fd, 4096)
+                    except BlockingIOError:
+                        chunk = None
+                    except OSError as err:
+                        print(style(f'串口设备已断开（{err}），退出收发终端。', '33'), flush=True)
+                        break
+                    if chunk is not None:
+                        if chunk == b'':
+                            print(style('串口设备已断开（EOF），退出收发终端。', '33'), flush=True)
+                            break
                         rx_bytes += len(chunk)
                         rx_frames += 1
                         elapsed = time.monotonic() - start
@@ -578,13 +622,16 @@ def cmd_serial(args) -> int:
                     try:
                         payload = parse_hex_input(cmd)
                         if payload:
-                            os.write(fd, payload)
+                            write_all_nonblocking(fd, payload)
                             tx_bytes += len(payload)
                             tx_frames += 1
                             elapsed = time.monotonic() - start
                             print(style(f'[TX #{tx_frames} +{elapsed:.3f}s {len(payload)}B] {format_hex_ascii(payload)}', '33'), flush=True)
                     except ValueError as err:
                         print(style(f'格式错误：{err}', '31'), flush=True)
+                    except (OSError, TimeoutError) as err:
+                        print(style(f'发送失败（{err}），退出收发终端。', '31'), flush=True)
+                        break
         except KeyboardInterrupt:
             pass
         finally:
@@ -697,15 +744,47 @@ def find_same_slash24_local_ip(lidar_ip: str, local_ips: list[str] | None = None
     return None
 
 
+def detect_active_interface(remote_ip: str = '', local_ip: str = '') -> str:
+    if not shutil.which('ip'):
+        return 'eth0'
+    if local_ip and not local_ip.startswith('127.'):
+        res = subprocess.run(['ip', '-o', '-4', 'addr', 'show'], capture_output=True, text=True)
+        if res.returncode == 0:
+            for line in res.stdout.splitlines():
+                parts = line.split()
+                if len(parts) >= 4 and parts[2] == 'inet' and parts[3].split('/', 1)[0] == local_ip:
+                    if parts[1] != 'lo':
+                        return parts[1]
+    if remote_ip and not remote_ip.startswith('127.'):
+        res = subprocess.run(['ip', '-o', '-4', 'route', 'get', remote_ip], capture_output=True, text=True)
+        if res.returncode == 0:
+            m = re.search(r'\bdev\s+(\S+)', res.stdout)
+            if m and m.group(1) != 'lo':
+                return m.group(1)
+    res = subprocess.run(['ip', '-o', '-4', 'route', 'show', 'default'], capture_output=True, text=True)
+    if res.returncode == 0:
+        m = re.search(r'\bdev\s+(\S+)', res.stdout)
+        if m and m.group(1) != 'lo':
+            return m.group(1)
+    res = subprocess.run(['ip', '-o', '-4', 'addr', 'show'], capture_output=True, text=True)
+    if res.returncode == 0:
+        for line in res.stdout.splitlines():
+            parts = line.split()
+            if len(parts) >= 4 and parts[2] == 'inet' and parts[1] != 'lo':
+                return parts[1]
+    return 'eth0'
+
+
 def print_lidar_subnet_hint(lidar_ip: str, my_ip: str) -> None:
     matched = find_same_slash24_local_ip(lidar_ip) or (my_ip if same_slash24(lidar_ip, my_ip) else None)
     if matched:
         print(style(f'检测到同 /24 网卡地址 {matched}（雷达 IP {lidar_ip}），在 Livox SDK2 / ROS2 MID-360 驱动中绑定 {matched} 即可发现雷达并接收点云。', '32'))
         return
     peer = suggest_slash24_ip(lidar_ip)
+    iface = detect_active_interface(lidar_ip, my_ip)
     print(style(f'提示：当前未检测到与雷达 IP {lidar_ip} 同 /24 的本地网卡地址。', '33'))
     print('请先在 SimMaster 桌面端 / 本地引擎外设面板中开启「MID-360 激光雷达」（开启后会自动为 WSL2 网卡配置同 /24 副地址），或手动临时添加：')
-    show_cmd(f'sudo ip addr replace {peer}/20 dev eth0', '添加同 /24 副地址并在 SimMaster「主机 IP」留空或填入该地址')
+    show_cmd(f'sudo ip addr replace {peer}/24 dev {shlex.quote(iface)}', '添加同 /24 副地址并在 SimMaster「主机 IP」留空或填入该地址')
 
 
 def discover_mid360(host: str | None, port: int, timeout: float = 2.5) -> list[dict[str, object]]:

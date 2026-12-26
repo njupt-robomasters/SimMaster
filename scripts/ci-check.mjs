@@ -26,16 +26,32 @@ const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 
 const SLN_REL_PATH = path.join('backend', 'SimMaster.Engine.sln');
+const PROTO_DIR = path.join(REPO_ROOT, 'proto');
+const PROTO_DESCRIPTOR_REL_PATH = path.join('web', 'src', 'contracts', 'proto-descriptor.json');
 const DESKTOP_TEST_FILES = [
   path.join('desktop', 'test', 'shm-bridge.test.cjs'),
   path.join('desktop', 'test', 'updater.test.cjs'),
+  path.join('desktop', 'test', 'logger.test.cjs'),
 ];
 const SCRIPTS_TEST_FILES = [
   path.join('scripts', '__tests__', 'launcher-naming.test.mjs'),
   path.join('scripts', '__tests__', 'package-slim.test.mjs'),
 ];
 
+export function detectHostRid(platform = process.platform, arch = process.arch) {
+  const normArch = arch === 'arm64' ? 'arm64' : 'x64';
+  if (platform === 'win32') return `win-${normArch}`;
+  if (platform === 'darwin') return `osx-${normArch}`;
+  return `linux-${normArch}`;
+}
+
 export const ALL_STEPS = [
+  {
+    id: 'proto-check',
+    label: 'Proto3 descriptor synchronization check',
+    defaultEnabled: true,
+    fastEnabled: true,
+  },
   {
     id: 'web-tsc',
     label: 'Web TypeScript type-check',
@@ -281,6 +297,20 @@ function executeStep(stepId) {
   const nodeExe = process.execPath;
 
   switch (stepId) {
+    case 'proto-check': {
+      if (!fs.existsSync(PROTO_DIR)) {
+        console.log('[ci-check] proto/ directory not present; skipping Proto3 descriptor check.');
+        return 0;
+      }
+      const genCode = runSubcommand(nodeExe, [path.join('scripts', 'gen-proto.mjs')], {
+        displayCmd: 'node scripts/gen-proto.mjs',
+      });
+      if (genCode !== 0) return genCode;
+      return runSubcommand('git', ['diff', '--exit-code', '--', PROTO_DESCRIPTOR_REL_PATH.replace(/\\/g, '/')], {
+        displayCmd: `git diff --exit-code -- ${PROTO_DESCRIPTOR_REL_PATH.replace(/\\/g, '/')}`,
+      });
+    }
+
     case 'web-tsc':
       return runSubcommand(pnpm, ['--filter', '@simmaster/web', 'exec', 'tsc', '--noEmit'], {
         useShellOnWin: true,
@@ -323,12 +353,15 @@ function executeStep(stepId) {
         console.error(`[ci-check] ${err.message}`);
         return 1;
       }
+      const rid = detectHostRid();
+      const ridArtifactsDir = path.join(REPO_ROOT, 'build', 'backend', rid);
+      const artifactsProp = `-p:ArtifactsPath=${ridArtifactsDir}`;
       console.log(`[ci-check] Resolved .NET SDK ${resolved.version} (${resolved.source}: ${resolved.executable})`);
       return runSubcommand(
         resolved.executable,
-        ['test', SLN_REL_PATH, '-c', 'Release', '-warnaserror', '--nologo'],
+        ['test', SLN_REL_PATH, '-c', 'Release', '-warnaserror', artifactsProp, '--nologo'],
         {
-          displayCmd: `dotnet test ${SLN_REL_PATH.replace(/\\/g, '/')} -c Release -warnaserror --nologo`,
+          displayCmd: `dotnet test ${SLN_REL_PATH.replace(/\\/g, '/')} -c Release -warnaserror -p:ArtifactsPath=build/backend/${rid} --nologo`,
         },
       );
     }

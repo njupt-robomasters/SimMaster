@@ -67,7 +67,7 @@ jobs:
       - name: Check desktop modules and run desktop unit tests
         run: |
           pnpm --filter @simmaster/desktop build
-          node --test desktop/test/shm-bridge.test.cjs desktop/test/updater.test.cjs
+          pnpm --filter @simmaster/desktop test
 
       - name: Run launcher and packager script tests
         run: node --test scripts/__tests__/launcher-naming.test.mjs scripts/__tests__/package-slim.test.mjs
@@ -449,7 +449,7 @@ jobs:
 
       - name: Assemble and archive desktop ZIP
         shell: bash
-        run: node scripts/package-desktop.mjs --rid ${{ matrix.rid }} --skip-web --no-electron-builder --output release
+        run: node scripts/package-desktop.mjs --rid ${{ matrix.rid }} --skip-web --output release
 
       - name: Verify desktop ZIP contents, Render, Renode, and MuJoCo runtime
         shell: bash
@@ -466,10 +466,10 @@ jobs:
             echo "::error::Python 3 with zipfile is required"
             exit 1
           fi
-          "$py_bin" - "${{ matrix.rid }}" "${{ matrix.renode_bin }}" "${{ matrix.mujoco_lib }}" "${{ matrix.render_bin }}" "${{ matrix.check_posix_exec }}" <<'PY'
-          import glob, sys, zipfile
-          rid, renode_bin, mujoco_lib, render_bin, check_posix = (
-              sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] == "1"
+          "$py_bin" - "${{ matrix.rid }}" "${{ matrix.renode_bin }}" "${{ matrix.mujoco_lib }}" "${{ matrix.render_bin }}" "${{ matrix.check_posix_exec }}" "${GITHUB_REF_NAME#v}" <<'PY'
+          import glob, json, sys, zipfile
+          rid, renode_bin, mujoco_lib, render_bin, check_posix, expected_ver = (
+              sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] == "1", sys.argv[6]
           )
           zips = sorted(glob.glob(f"release/dist/SimMaster-*-{rid}.zip"))
           if len(zips) != 1:
@@ -477,6 +477,21 @@ jobs:
           zip_path = zips[0]
           with zipfile.ZipFile(zip_path, "r") as zf:
               entries = {zi.filename: zi for zi in zf.infolist()}
+              if "resources/app/package.json" not in entries:
+                  raise SystemExit(f"{zip_path} missing resources/app/package.json")
+              app_pkg = json.loads(zf.read("resources/app/package.json").decode("utf-8"))
+              if expected_ver and app_pkg.get("version") != expected_ver:
+                  raise SystemExit(
+                      f"{zip_path} resources/app/package.json version mismatch: "
+                      f"got {app_pkg.get('version')!r}, expected {expected_ver!r}"
+                  )
+              if "resources/package-manifest.json" in entries:
+                  manifest = json.loads(zf.read("resources/package-manifest.json").decode("utf-8"))
+                  if expected_ver and manifest.get("version") != expected_ver:
+                      raise SystemExit(
+                          f"{zip_path} resources/package-manifest.json version mismatch: "
+                          f"got {manifest.get('version')!r}, expected {expected_ver!r}"
+                      )
           required = [
               "LICENSE",
               "THIRD-PARTY-LICENSES.md",

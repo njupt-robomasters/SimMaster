@@ -28,7 +28,7 @@ std::array<float, 3> vectorParam(const json::Value &params, const char *key) {
 
 json::Value IndustrialCamera::configure(platform::GraphicsContext &g, const json::Value &params) {
     if (!required(params, "enabled").asBool()) {
-        releaseDevice();
+        releaseDevice(&g);
         pixels.destroy();
         fps = 0;
         return json::Object{{"enabled", false}};
@@ -45,9 +45,18 @@ json::Value IndustrialCamera::configure(platform::GraphicsContext &g, const json
 
     auto next = std::make_unique<OffscreenTargets>();
     next->ensure(g, static_cast<unsigned>(w), static_cast<unsigned>(h), true);
-    const auto name = "simmaster_cam_" + std::to_string(platform::processId()) + "_" + std::to_string(++revision);
-    if (!pixels.create(name, next->width, next->height)) throw std::runtime_error("Camera framebuffer allocation failed");
+    const uint32_t nextRevision = revision + 1;
+    const auto name = "simmaster_cam_" + std::to_string(platform::processId()) + "_" + std::to_string(nextRevision);
+    platform::SharedFramebuffer nextPixels;
+    if (!nextPixels.create(name, next->width, next->height)) {
+        next->releaseAll(g);
+        throw std::runtime_error("Camera framebuffer allocation failed");
+    }
+    if (targets) targets->releaseAll(g);
     targets = std::move(next);
+    pixels.swap(nextPixels);
+    nextPixels.destroy();
+    revision = nextRevision;
     view.owner = owner;
     arena = arenaId;
     profile.imaging = Imaging::preset(2);
@@ -73,7 +82,8 @@ void IndustrialCamera::pose(const json::Value &params) {
     lastPose = Clock::now();
 }
 
-void IndustrialCamera::releaseDevice() {
+void IndustrialCamera::releaseDevice(platform::GraphicsContext *g) {
+    if (targets && g) targets->releaseAll(*g);
     targets.reset();
     pending = false;
     lastPose = {};
@@ -95,7 +105,12 @@ void IndustrialCamera::tick(platform::GraphicsContext &g, Scene &scene, const Pa
     // Poll the older slot first. Never wait on the sensor GPU fence in the viewport loop.
     for (const auto slot : {t.writeSlot, 1 - t.writeSlot}) {
         if (!t.slotPending[slot]) continue;
-        if (t.fence[slot]->GetCompletedValue() < t.fenceValue[slot]) break;
+        const uint64_t completed = t.fence[slot]->GetCompletedValue();
+        if (completed == UINT64_MAX) {
+            releaseDevice();
+            throw std::runtime_error("Industrial camera GPU DeviceRemoved");
+        }
+        if (completed < t.fenceValue[slot]) break;
         MappedTextureSubresource map{};
         g.context->MapTextureSubresource(t.staging[slot], 0, 0, MAP_READ, MAP_FLAG_DO_NOT_WAIT, nullptr, map);
         if (!map.pData) break;

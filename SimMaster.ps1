@@ -340,6 +340,11 @@ function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
                 Require-Tool 'pnpm'; Require-Tool 'node'
                 Invoke-Step 'pnpm' @('--filter', '@simmaster/web', 'test')
                 Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'build')
+                Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'test')
+                $scriptTests = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'scripts\__tests__') -Filter '*.test.mjs' -File | Sort-Object Name | ForEach-Object { "scripts/__tests__/$($_.Name)" })
+                if ($scriptTests.Count -gt 0) {
+                    Invoke-Step 'node' (@('--test') + $scriptTests)
+                }
                 Invoke-Step 'node' (@('scripts/build-engine.mjs', '--test', '--no-publish') + $Rest)
             }
             'ci' {

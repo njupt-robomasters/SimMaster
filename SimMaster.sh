@@ -416,6 +416,8 @@ dispatch_command() {
             require_tool pnpm; require_tool node; cd "$REPO_ROOT"
             pnpm --filter @simmaster/web test
             pnpm --filter @simmaster/desktop build
+            pnpm --filter @simmaster/desktop test
+            node --test scripts/__tests__/*.test.mjs
             node scripts/build-engine.mjs --test --no-publish "$@"
             ;;
         ci) require_tool node; cd "$REPO_ROOT"; exec node scripts/ci-check.mjs "$@" ;;

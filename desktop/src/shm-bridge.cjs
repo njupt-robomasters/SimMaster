@@ -1,5 +1,7 @@
 'use strict';
 
+const fs = require('node:fs');
+
 /**
  * Cross-platform native shared memory framebuffer reader for render.
  * Uses `koffi` FFI to map Windows named file mappings (`OpenFileMappingW` / `MapViewOfFile`)
@@ -26,6 +28,7 @@ const SHM_VERSION = 2;
 const SHM_FORMAT_BGRA8 = 1;
 const SHM_FORMAT_RGBA8 = 2;
 const SHM_HEADER_BYTES = 64;
+const MAX_SLOT_BYTES = 0x7fffffc0;
 
 const HEADER_OFFSETS = Object.freeze({
   magic: 0,
@@ -268,10 +271,11 @@ function loadKoffiSafe() {
 }
 
 class NativeSharedFramebufferReader {
-  constructor() {
-    this._koffi = null;
-    this._win32 = null;
-    this._posix = null;
+  constructor(deps = {}) {
+    this._koffi = deps.koffi || null;
+    this._win32 = deps.win32 || null;
+    this._posix = deps.posix || null;
+    this._fstatSync = typeof deps.fstatSync === 'function' ? deps.fstatSync : fs.fstatSync;
 
     this._handle = null;
     this._fd = -1;
@@ -292,7 +296,7 @@ class NativeSharedFramebufferReader {
     this.lastFrameSeq = 0n;
     this.lastError = null;
     this.isOpen = false;
-    this.platform = process.platform;
+    this.platform = deps.platform || process.platform;
     this._convertToRgba = true;
     this._frameBuf = null;
     this._timer = null;
@@ -314,7 +318,7 @@ class NativeSharedFramebufferReader {
       }
     }
 
-    if (process.platform === 'win32') {
+    if (this.platform === 'win32') {
       if (!this._win32) {
         const kernel32 = this._koffi.load('kernel32.dll');
         this._win32 = {
@@ -327,14 +331,14 @@ class NativeSharedFramebufferReader {
           UnmapViewOfFile: kernel32.func('int __stdcall UnmapViewOfFile(void* lpBaseAddress)'),
           CloseHandle: kernel32.func('int __stdcall CloseHandle(void* hObject)'),
           RtlMoveMemory: kernel32.func(
-            'void __stdcall RtlMoveMemory(void* dst, uintptr_t src, size_t len)',
+            'void* __stdcall RtlMoveMemory(void* dst, uintptr_t src, size_t len)',
           ),
         };
       }
       return true;
     }
 
-    if (process.platform === 'linux') {
+    if (this.platform === 'linux') {
       if (!this._posix) {
         const libc = this._koffi.load('libc.so.6');
         let rt;
@@ -356,15 +360,15 @@ class NativeSharedFramebufferReader {
       return true;
     }
 
-    this.lastError = `Native shared memory interface is reserved on platform: ${process.platform}`;
+    this.lastError = `Native shared memory interface is reserved on platform: ${this.platform}`;
     return false;
   }
 
   _copyFromMapped(dstUint8, byteOffset, byteLength) {
     const srcAddr = this._baseAddr + BigInt(byteOffset);
-    if (process.platform === 'win32' && this._win32) {
+    if (this.platform === 'win32' && this._win32) {
       this._win32.RtlMoveMemory(dstUint8, srcAddr, byteLength);
-    } else if (process.platform === 'linux' && this._posix) {
+    } else if (this.platform === 'linux' && this._posix) {
       this._posix.memcpy(dstUint8, srcAddr, byteLength);
     }
   }
@@ -374,18 +378,31 @@ class NativeSharedFramebufferReader {
     this.lastError = null;
     this._convertToRgba = options.convertToRgba !== false;
 
-    if (!name || expectedWidth <= 0 || expectedHeight <= 0 || expectedSlotBytes <= 0) {
+    if (
+      !name ||
+      !Number.isSafeInteger(expectedWidth) ||
+      !Number.isSafeInteger(expectedHeight) ||
+      !Number.isSafeInteger(expectedSlotBytes) ||
+      expectedWidth <= 0 ||
+      expectedHeight <= 0 ||
+      expectedSlotBytes <= 0 ||
+      expectedSlotBytes > MAX_SLOT_BYTES
+    ) {
       this.lastError = 'Invalid shared framebuffer parameters.';
+      return false;
+    }
+    const totalBytes = SHM_HEADER_BYTES + expectedSlotBytes * 2;
+    if (!Number.isSafeInteger(totalBytes) || totalBytes <= SHM_HEADER_BYTES) {
+      this.lastError = 'Invalid shared framebuffer size.';
       return false;
     }
     if (!this._ensureBindings()) {
       return false;
     }
 
-    const totalBytes = SHM_HEADER_BYTES + expectedSlotBytes * 2;
     try {
       let ptr = null;
-      if (process.platform === 'win32') {
+      if (this.platform === 'win32') {
         const handle = this._win32.OpenFileMappingW(FILE_MAP_READ, 0, name);
         if (!handle) {
           this.lastError = `OpenFileMappingW failed for "${name}".`;
@@ -398,15 +415,24 @@ class NativeSharedFramebufferReader {
           return false;
         }
         this._handle = handle;
-      } else if (process.platform === 'linux') {
+      } else if (this.platform === 'linux') {
         const posixName = normalizePosixShmName(name);
         const fd = this._posix.shm_open(posixName, POSIX_O_RDONLY, 0);
         if (fd < 0) {
           this.lastError = `shm_open failed for "${posixName}" (fd=${fd}).`;
           return false;
         }
-        ptr = this._posix.mmap(null, totalBytes, POSIX_PROT_READ, POSIX_MAP_SHARED, fd, 0);
-        this._posix.close(fd);
+        try {
+          const st = this._fstatSync(fd);
+          if (!st || typeof st.size !== 'number' || st.size < totalBytes) {
+            throw new Error(
+              `POSIX shared memory "${posixName}" is smaller than expected (${st ? st.size : 'unknown'} < ${totalBytes} bytes).`,
+            );
+          }
+          ptr = this._posix.mmap(null, totalBytes, POSIX_PROT_READ, POSIX_MAP_SHARED, fd, 0);
+        } finally {
+          this._posix.close(fd);
+        }
         const addr = ptr ? BigInt(this._koffi.address(ptr)) : 0n;
         if (!ptr || addr === 0n || addr === MAP_FAILED_UINT64) {
           this.lastError = `mmap failed for "${posixName}".`;
@@ -416,9 +442,9 @@ class NativeSharedFramebufferReader {
         return false;
       }
 
+      this._totalBytes = totalBytes;
       this._ptr = ptr;
       this._baseAddr = BigInt(this._koffi.address(ptr));
-      this._totalBytes = totalBytes;
 
       // V8-sandbox-safe copy of the 64-byte header (avoids napi_create_external_arraybuffer in Electron 35+)
       this._copyFromMapped(this._hdrBytes, 0, SHM_HEADER_BYTES);
@@ -603,9 +629,9 @@ class NativeSharedFramebufferReader {
 
     if (this._ptr) {
       try {
-        if (process.platform === 'win32' && this._win32) {
+        if (this.platform === 'win32' && this._win32) {
           this._win32.UnmapViewOfFile(this._ptr);
-        } else if (process.platform === 'linux' && this._posix) {
+        } else if (this.platform === 'linux' && this._posix) {
           this._posix.munmap(this._ptr, this._totalBytes);
         }
       } catch {
@@ -616,7 +642,7 @@ class NativeSharedFramebufferReader {
 
     if (this._handle) {
       try {
-        if (process.platform === 'win32' && this._win32) {
+        if (this.platform === 'win32' && this._win32) {
           this._win32.CloseHandle(this._handle);
         }
       } catch {
@@ -643,6 +669,7 @@ module.exports = {
   SHM_FORMAT_BGRA8,
   SHM_FORMAT_RGBA8,
   SHM_HEADER_BYTES,
+  MAX_SLOT_BYTES,
   HEADER_OFFSETS,
   computeSlotBytes,
   normalizePosixShmName,

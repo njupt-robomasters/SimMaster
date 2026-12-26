@@ -329,6 +329,25 @@ export function discoverVisualStudio(env = process.env) {
 
 function activateMsvcEnv(vcvarsPath, baseEnv) {
   const probeEnv = { ...baseEnv };
+  // Clear prior VS developer prompt variables so vcvars64.bat cleanly initializes x64 even from an x86 prompt
+  const preinitPath = getEnvValue(probeEnv, '__VSCMD_PREINIT_PATH');
+  if (preinitPath) {
+    setEnvValue(probeEnv, 'PATH', preinitPath);
+  }
+  for (const staleKey of [
+    'VSCMD_VER',
+    'VSCMD_ARG_TGT_ARCH',
+    'VSCMD_ARG_HOST_ARCH',
+    'VSCMD_ARG_APP_PLAT',
+    'VCINSTALLDIR',
+    'Platform',
+    'INCLUDE',
+    'LIB',
+    'LIBPATH',
+  ]) {
+    const actualKey = getEnvKey(probeEnv, staleKey);
+    delete probeEnv[actualKey];
+  }
   setEnvValue(probeEnv, 'SIMMASTER_VCVARS', vcvarsPath);
   const res = spawnSync(
     'cmd.exe',
@@ -396,13 +415,32 @@ function collectWindowsSdkX64Dirs() {
   return dirs;
 }
 
+export function isX64DeveloperPrompt(env = process.env) {
+  const hasVs = Boolean(getEnvValue(env, 'VSCMD_VER') || getEnvValue(env, 'VCINSTALLDIR'));
+  if (!hasVs) return false;
+  const tgtArch = String(getEnvValue(env, 'VSCMD_ARG_TGT_ARCH') || '').trim().toLowerCase();
+  if (tgtArch) {
+    return tgtArch === 'x64';
+  }
+  const platform = String(getEnvValue(env, 'Platform') || '').trim().toLowerCase();
+  if (platform) {
+    return platform === 'x64';
+  }
+  const cl = findExecutableInEnv(['cl.exe', 'cl'], env, 'win32');
+  if (cl) {
+    const norm = cl.replace(/\\/g, '/').toLowerCase();
+    return /\/host[^/]+\/x64\/cl\.exe$/.test(norm) || /\/amd64\/cl\.exe$/.test(norm);
+  }
+  return false;
+}
+
 function prepareWindowsToolchain(baseEnv) {
   let env = { ...baseEnv };
-  const inDeveloperPrompt = Boolean(getEnvValue(env, 'VSCMD_VER') || getEnvValue(env, 'VCINSTALLDIR'));
+  const inX64DeveloperPrompt = isX64DeveloperPrompt(env);
   const vsInfo = discoverVisualStudio(env);
-  let activationNote = 'already active in environment';
+  let activationNote = 'already active in environment (x64)';
 
-  if (!inDeveloperPrompt) {
+  if (!inX64DeveloperPrompt) {
     if (!vsInfo) {
       throw new Error(
         'Visual Studio with MSVC x64 (VC.Tools.x86.x64), C++ ATL, and Windows SDK was not found. ' +

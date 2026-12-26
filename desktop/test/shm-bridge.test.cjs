@@ -12,6 +12,7 @@ const {
   SHM_VERSION,
   SHM_FORMAT_BGRA8,
   SHM_HEADER_BYTES,
+  MAX_SLOT_BYTES,
   HEADER_OFFSETS,
   computeSlotBytes,
   normalizePosixShmName,
@@ -279,12 +280,12 @@ test('CLI arg parsing, GPU switches/env, and adapter normalization', () => {
     '--config-dir', 'tmp/cfg',
     '--log-dir=tmp/logs',
     'simmaster://join?code=XYZ999',
-    'simmaster://launch',
+    'SIMMASTER://launch',
   ]);
   assert.ok(parsed.configDir.endsWith('cfg'));
   assert.ok(parsed.logDir.endsWith('logs'));
   assert.equal('backgroundEngine' in parsed, false);
-  assert.deepEqual(parsed.deepLinks, ['simmaster://join?code=XYZ999', 'simmaster://launch']);
+  assert.deepEqual(parsed.deepLinks, ['simmaster://join?code=XYZ999', 'SIMMASTER://launch']);
 
   assert.deepEqual(buildGpuChromiumSwitches('high-performance'), ['force_high_performance_gpu']);
   assert.deepEqual(buildGpuChromiumSwitches('low-power'), ['force_low_power_gpu']);
@@ -466,6 +467,10 @@ test('desktop/src/main.cjs, preload.cjs, config.cjs and logger.cjs pass syntax c
   assert.match(mainSrc, /nodeIntegration:\s*false/);
   assert.match(mainSrc, /sandbox:\s*false/);
   assert.match(mainSrc, /payload\.relaunch !== false/);
+  assert.match(mainSrc, /stripUpdatedFromArgs\(buildRelaunchArgs\(process\.argv\.slice\(1\)\)\)/);
+  assert.match(mainSrc, /detached:\s*process\.platform === 'linux'/);
+  assert.match(mainSrc, /process\.kill\(-pid,\s*'SIGKILL'\)/);
+  assert.doesNotMatch(mainSrc, /lastRenderFrameState/);
   assert.doesNotMatch(mainSrc, /path\.join\(resourcesPath,\s*'app',\s*'resources'\)/);
   assert.match(mainSrc, /resolveWindowIconPathFromRoots/);
   assert.doesNotMatch(mainSrc, /simmaster:incoming-handoff|simmaster:handoff-ack|pendingIncomingHandoffs/);
@@ -567,6 +572,89 @@ test('NativeSharedFramebufferReader startFrameLoop honors backpressure canSend g
   reader.isOpen = false;
   assert.equal(readCalls, 1, 'exactly one frame should be read before backpressure closes the gate again');
   assert.equal(received.length, 1);
+});
+
+test('NativeSharedFramebufferReader Linux fstat size check, bounds validation, and munmap ordering', () => {
+  const width = 4;
+  const height = 2;
+  const slotBytes = computeSlotBytes(width, height);
+  const totalBytes = SHM_HEADER_BYTES + slotBytes * 2;
+
+  // 1. Rejects non-safe-integer or oversized expectedSlotBytes before touching native FFI
+  const boundsReader = new NativeSharedFramebufferReader({
+    platform: 'linux',
+    koffi: { address: () => 0n },
+    posix: {
+      shm_open: () => {
+        throw new Error('shm_open should not be called on invalid parameters');
+      },
+      mmap: () => null,
+      munmap: () => 0,
+      close: () => 0,
+      memcpy: () => null,
+    },
+  });
+  assert.equal(boundsReader.open('fb_bad', width, height, MAX_SLOT_BYTES + 64), false);
+  assert.equal(boundsReader.open('fb_bad', width, height, 1.5), false);
+  assert.equal(boundsReader.open('fb_bad', width, height, Number.MAX_SAFE_INTEGER), false);
+  assert.equal(boundsReader.open('fb_bad', width, height, NaN), false);
+  assert.equal(boundsReader.open('fb_bad', 4.5, height, slotBytes), false);
+
+  // 2. Rejects undersized POSIX SHM via fstatSync BEFORE mmap() and closes fd cleanly
+  let closedFds = [];
+  let mmapCalled = false;
+  const shortReader = new NativeSharedFramebufferReader({
+    platform: 'linux',
+    koffi: { address: () => 0x1000n },
+    fstatSync: (fd) => ({ size: totalBytes - 1, fd }),
+    posix: {
+      shm_open: () => 42,
+      mmap: () => {
+        mmapCalled = true;
+        return { mockPtr: true };
+      },
+      munmap: () => 0,
+      close: (fd) => {
+        closedFds.push(fd);
+        return 0;
+      },
+      memcpy: () => null,
+    },
+  });
+  assert.equal(shortReader.open('simmaster_fb_short', width, height, slotBytes), false);
+  assert.equal(mmapCalled, false, 'mmap must never be invoked when fstatSync reports size < totalBytes');
+  assert.deepEqual(closedFds, [42], 'fd must be closed when fstatSync size check fails');
+  assert.match(shortReader.lastError, /smaller than expected/i);
+
+  // 3. Assigns _totalBytes BEFORE _ptr so close() passes exact totalBytes (never 0) to munmap
+  const munmapCalls = [];
+  const fakePtr = { tag: 'mapped' };
+  let addressCallCount = 0;
+  const orderReader = new NativeSharedFramebufferReader({
+    platform: 'linux',
+    koffi: {
+      address: () => {
+        addressCallCount += 1;
+        if (addressCallCount === 1) return 0x2000n; // post-mmap null/MAP_FAILED check
+        throw new Error('simulated address lookup failure after _ptr assignment');
+      },
+    },
+    fstatSync: () => ({ size: totalBytes }),
+    posix: {
+      shm_open: () => 77,
+      mmap: () => fakePtr,
+      munmap: (ptr, len) => {
+        munmapCalls.push({ ptr, len });
+        return 0;
+      },
+      close: () => 0,
+      memcpy: () => null,
+    },
+  });
+  assert.equal(orderReader.open('simmaster_fb_order', width, height, slotBytes), false);
+  assert.equal(munmapCalls.length, 1, 'close() must unmap pointer after mid-open failure');
+  assert.equal(munmapCalls[0].ptr, fakePtr);
+  assert.equal(munmapCalls[0].len, totalBytes, 'munmap length must equal totalBytes, never 0');
 });
 
 test('NativeSharedFramebufferReader live Windows Win32 koffi roundtrip', { skip: process.platform !== 'win32' }, () => {

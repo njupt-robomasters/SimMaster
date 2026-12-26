@@ -675,9 +675,15 @@ test('buildSwapScript, launchDetachedSwapUpdater, parseUpdatedFromArg, and clean
     assert.match(winBuilt.scriptContent, /'\.update'/);
     assert.match(winBuilt.scriptContent, /--updated-from=0\.13\.0/);
     assert.match(winBuilt.scriptContent, /SimMaster''s App Dir/); // single quote safely escaped
-    // P0-1: $step3Started guard prevents deleting untouched install files during mid-Step-2 rollback
+    // P0-1 & P0-4: $step3Started guard, child-process wait, Move-Item retry backoff, updater log, and non-nesting Step-3 rollback
     assert.match(winBuilt.scriptContent, /\$step3Started = \$false/);
     assert.match(winBuilt.scriptContent, /if \(\$step3Started\)/);
+    assert.match(winBuilt.scriptContent, /simmaster-updater\.log/);
+    assert.match(winBuilt.scriptContent, /Win32_Process/);
+    assert.match(winBuilt.scriptContent, /ExecutablePath/);
+    assert.match(winBuilt.scriptContent, /function Move-ItemWithRetry/);
+    assert.match(winBuilt.scriptContent, /function Restore-DirectoryContents/);
+    assert.match(winBuilt.scriptContent, /Copy-Item -LiteralPath \$child\.FullName -Destination \$childDst -Force/);
     assert.ok(
       winBuilt.scriptContent.indexOf('$movedToBackup.Add($item.Name)') <
         winBuilt.scriptContent.indexOf('$step3Started = $true') &&
@@ -746,9 +752,12 @@ test('buildSwapScript, launchDetachedSwapUpdater, parseUpdatedFromArg, and clean
     assert.match(linuxLaunch.scriptContent, /rollback\(\)/);
     assert.match(linuxLaunch.scriptContent, /--updated-from=0\.13\.0/);
     assert.match(linuxLaunch.scriptContent, /SimMaster'\\''s App Dir/);
-    // P0-1: STEP3_STARTED guard in POSIX rollback script
+    // P0-1 & P0-4: STEP3_STARTED guard, /tmp/simmaster-updater.log, non-nesting copy rollback, and rollback relaunch
     assert.match(linuxLaunch.scriptContent, /STEP3_STARTED=0/);
     assert.match(linuxLaunch.scriptContent, /if \[ "\$STEP3_STARTED" -eq 1 \]; then/);
+    assert.match(linuxLaunch.scriptContent, /\/tmp\/simmaster-updater\.log/);
+    assert.match(linuxLaunch.scriptContent, /cp -a "\$entry\/\." "\$target\/"/);
+    assert.match(linuxLaunch.scriptContent, /ROLLBACK_OK/);
     assert.ok(
       linuxLaunch.scriptContent.indexOf('mv -f "$entry" "$BACKUP_DIR/" || rollback') <
         linuxLaunch.scriptContent.indexOf('STEP3_STARTED=1') &&
@@ -894,6 +903,7 @@ test('generated Windows swap script mid-Step-2 rollback preserves unbacked-up in
       parentPid: 0,
       platform: 'win32',
       currentVersion: '0.13.0',
+      moveRetrySeconds: 1,
       tempDir: tmpDir,
       dryRun: true,
     });
@@ -972,6 +982,119 @@ test('generated Windows swap script mid-Step-2 rollback preserves unbacked-up in
       await fsp.readFile(path.join(installDir, 'z_untouched.txt'), 'utf8'),
       'OLD-Z-UNTOUCHED',
     );
+  } finally {
+    if (locker && locker.exitCode === null) {
+      locker.kill();
+      await new Promise((resolve) => locker.once('exit', resolve));
+    }
+    await fsp.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('generated Windows swap script Step-3 rollback merges into surviving directory without nesting and relaunches previous executable', { skip: process.platform !== 'win32' }, async () => {
+  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-step3-rollback-'));
+  let locker = null;
+  try {
+    const installDir = path.join(tmpDir, 'app');
+    const stagedDir = path.join(installDir, UPDATE_STAGING_DIRNAME, 'staged');
+    const exePath = path.join(installDir, 'SimMaster.cmd');
+    const rollbackMarker = path.join(tmpDir, 'rollback-relaunched.txt');
+
+    // Existing installation with resources/app/version.txt and SimMaster.cmd
+    await fsp.mkdir(path.join(installDir, 'resources', 'app'), { recursive: true });
+    await fsp.writeFile(path.join(installDir, 'resources', 'app', 'version.txt'), 'OLD-0.13.0', 'utf8');
+    await fsp.writeFile(
+      exePath,
+      `@echo off\r\necho ROLLBACK_OK > "${rollbackMarker}"\r\nexit /b 0\r\n`,
+      'utf8',
+    );
+
+    // Staged update has a valid resources/ folder AND a second locked folder that forces Step 3 to fail halfway
+    const stagedResources = path.join(stagedDir, 'resources', 'app');
+    const stagedLocked = path.join(stagedDir, 'z_locked_stage');
+    await fsp.mkdir(stagedResources, { recursive: true });
+    await fsp.mkdir(stagedLocked, { recursive: true });
+    await fsp.writeFile(path.join(stagedResources, 'version.txt'), 'NEW-0.14.0', 'utf8');
+    await fsp.writeFile(path.join(stagedLocked, 'payload.txt'), 'STAGED-LOCKED', 'utf8');
+
+    // Lock z_locked_stage so Step 3 moves resources/ into installDir, then fails on z_locked_stage;
+    // simultaneously create a surviving dir in installDir by holding a lock on stagedResources? Wait:
+    // we can inject a hook or pre-test surviving target dir by locking a directory inside staged/resources AFTER move?
+    // Even cleaner: lock stagedLocked so Step 3 fails after moving resources/, AND verify Restore-DirectoryContents directly
+    // when installDir\resources survives (e.g. hold cwd lock on staged\resources\surviving -> moves? No, cwd blocks Move-Item).
+    // Instead, create a file inside installDir\resources via a tiny ReadOnly/surviving directory scenario or lock z_locked_stage:
+    locker = spawn(
+      process.execPath,
+      ['-e', 'process.stdout.write("LOCKED\\n"); setInterval(() => {}, 1000);'],
+      { cwd: stagedLocked, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true },
+    );
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timed out waiting for stage locker')), 5000);
+      locker.stdout.on('data', (chunk) => {
+        if (String(chunk).includes('LOCKED')) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+      locker.once('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+
+    const launch = launchDetachedSwapUpdater({
+      installDir,
+      stagedDir,
+      exePath,
+      parentPid: 0,
+      platform: 'win32',
+      currentVersion: '0.13.0',
+      moveRetrySeconds: 1,
+      tempDir: tmpDir,
+      dryRun: true,
+    });
+
+    // Inject a pre-existing surviving directory at $InstallDir\resources right before backup restore
+    // by simulating Remove-Item failing to remove resources\ (still present on disk) during Step-3 rollback.
+    const patchedScript = launch.scriptContent.replace(
+      '$rollbackOk = $true',
+      'New-Item -ItemType Directory -Path (Join-Path $InstallDir \'resources\\app\') -Force | Out-Null\r\n  $rollbackOk = $true',
+    );
+    await fsp.writeFile(launch.scriptPath, `\uFEFF${patchedScript}`, 'utf8');
+
+    let scriptFailed = false;
+    try {
+      execFileSync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', launch.scriptPath],
+        { stdio: 'pipe', windowsHide: true },
+      );
+    } catch (err) {
+      scriptFailed = err && err.status === 1;
+    }
+    assert.equal(scriptFailed, true, 'swap script should exit 1 when Step 3 fails');
+
+    // Wait briefly for rollback relaunch of previous SimMaster.cmd
+    for (let i = 0; i < 40 && !fs.existsSync(rollbackMarker); i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+
+    // 1. Old resources/app/version.txt restored at exact path (NO resources/resources nesting!)
+    assert.equal(
+      await fsp.readFile(path.join(installDir, 'resources', 'app', 'version.txt'), 'utf8'),
+      'OLD-0.13.0',
+    );
+    assert.equal(
+      fs.existsSync(path.join(installDir, 'resources', 'resources')),
+      false,
+      'Step-3 rollback must NEVER nest backup into resources/resources',
+    );
+    assert.equal(fs.existsSync(path.join(installDir, UPDATE_BACKUP_DIRNAME)), false);
+    // 2. Previous executable was relaunched after clean rollback
+    assert.ok(fs.existsSync(rollbackMarker), 'previous executable should be relaunched after rollback');
+    assert.match(await fsp.readFile(rollbackMarker, 'utf8'), /ROLLBACK_OK/);
+    // 3. Updater log written to %TEMP%\simmaster-updater.log
+    assert.equal(fs.existsSync(path.join(os.tmpdir(), 'simmaster-updater.log')), true);
   } finally {
     if (locker && locker.exitCode === null) {
       locker.kill();
