@@ -140,6 +140,8 @@ const INITIAL_RENDER_STATS: RenderStats = {
   gpuName: 'Auto',
   fps: 0,
   frameTimeMs: 0,
+  gpuUtilizationPct: null,
+  renderWorkMs: null,
   drawCalls: 0,
   triangles: 0,
   activeArenaId: 'rmuc2027_7v7',

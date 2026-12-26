@@ -50,7 +50,7 @@ export function QuickAudioPopover({ onClose, className = '' }: QuickAudioPopover
       <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#253852]">
         <div className="flex items-center gap-1.5">
           {isMuted ? (
-            <VolumeX className="w-3.5 h-3.5 text-[#E8848E]" />
+            <VolumeX className="w-3.5 h-3.5 text-[#94A3B8]" data-muted-speaker-icon />
           ) : (
             <Volume2 className="w-3.5 h-3.5 text-[#36D97C]" />
           )}

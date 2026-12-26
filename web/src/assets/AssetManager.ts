@@ -10,7 +10,7 @@ import {
   type AssetStorageBackend,
   type CachedAssetMeta,
 } from './assetDb';
-import { basenameOfPath, normalizeAssetPath } from './format';
+import { normalizeAssetPath } from './format';
 
 export interface AssetLoggerSink {
   debug?(category: string, message: string): void;
@@ -781,7 +781,7 @@ export class AssetManager {
       this.lastProgressEmitMs = 0;
     }
 
-    let currentFile = basenameOfPath(toFetch[0].entry.path);
+    let currentFile = toFetch[0].entry.path;
     const pushProgress = (force = false, error: string | null = null) => {
       if (!emitProgress) return;
       const clampedTotal = Math.max(totalBytesToDownload, downloadedBytes);

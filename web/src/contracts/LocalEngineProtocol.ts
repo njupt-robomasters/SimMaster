@@ -166,6 +166,10 @@ export interface SimRenderStatus {
   height: number;
   backendName: string; // e.g. "SimRender · D3D12" or "SimRender · Vulkan"
   activeGpu: string;
+  /** Optional real GPU utilization percentage (0..100) reported by native SimRender telemetry. */
+  gpuUtilizationPct?: number | null;
+  /** Optional real per-frame render work duration in ms reported by native SimRender telemetry. */
+  renderWorkMs?: number | null;
 }
 
 export interface EngineWelcomePayload {
