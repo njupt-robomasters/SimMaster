@@ -3,42 +3,150 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PREVIEW_DEFAULT_PORT=8080
-PREVIEW_URL="http://localhost:${PREVIEW_DEFAULT_PORT}"
+
+detect_rid() {
+    local os_name arch
+    os_name="$(uname -s)"
+    arch="$(uname -m)"
+    if [[ "$os_name" == "Darwin" ]]; then
+        [[ "$arch" == "arm64" ]] && printf 'osx-arm64\n' || printf 'osx-x64\n'
+    else
+        [[ "$arch" == "aarch64" || "$arch" == "arm64" ]] && printf 'linux-arm64\n' || printf 'linux-x64\n'
+    fi
+}
+
+find_desktop_bin_in_dir() {
+    local dir="$1"
+    if [[ "$(uname -s)" == "Darwin" ]]; then
+        if [[ -x "$dir/SimMaster.app/Contents/MacOS/SimMaster" ]]; then
+            printf '%s\n' "$dir/SimMaster.app/Contents/MacOS/SimMaster"
+            return 0
+        fi
+    fi
+    if [[ -x "$dir/SimMaster" ]]; then
+        printf '%s\n' "$dir/SimMaster"
+        return 0
+    fi
+    return 1
+}
+
+extract_dist_zip_to_unpacked() {
+    local zip_path="$1"
+    local kind="$2" # "web" or "desktop"
+    local unpacked_root="$REPO_ROOT/release/unpacked"
+    mkdir -p "$unpacked_root"
+
+    local zip_file base_name target_dir="" attempt cand_name
+    zip_file="$(basename "$zip_path")"
+    base_name="${zip_file%.zip}"
+    for attempt in $(seq 1 99); do
+        if [[ "$attempt" -eq 1 ]]; then
+            cand_name="$base_name"
+        else
+            cand_name="${base_name}-${attempt}"
+        fi
+        if [[ ! -e "$unpacked_root/$cand_name" ]]; then
+            target_dir="$unpacked_root/$cand_name"
+            break
+        fi
+    done
+    [[ -n "$target_dir" ]] || return 1
+
+    local tmp_dir="$unpacked_root/.extract-tmp-${base_name}-$$"
+    rm -rf "$tmp_dir"
+    mkdir -p "$tmp_dir"
+
+    if command -v unzip >/dev/null 2>&1; then
+        unzip -q "$zip_path" -d "$tmp_dir" || { rm -rf "$tmp_dir"; return 1; }
+    else
+        local py_bin=""
+        if command -v python3 >/dev/null 2>&1; then
+            py_bin="python3"
+        elif command -v python >/dev/null 2>&1; then
+            py_bin="python"
+        else
+            rm -rf "$tmp_dir"
+            echo "Missing unzip or python3 to extract $zip_file." >&2
+            return 1
+        fi
+        "$py_bin" - "$zip_path" "$tmp_dir" <<'PY' || { rm -rf "$tmp_dir"; return 1; }
+import os, stat, sys, zipfile
+zip_path, out_dir = sys.argv[1], sys.argv[2]
+out_real = os.path.realpath(out_dir)
+with zipfile.ZipFile(zip_path, "r") as zf:
+    for zi in zf.infolist():
+        dest = os.path.realpath(os.path.join(out_dir, zi.filename))
+        if not (dest == out_real or dest.startswith(out_real + os.sep)):
+            raise RuntimeError(f"Unsafe ZIP entry: {zi.filename}")
+        mode = (zi.external_attr >> 16) & 0o177777
+        if stat.S_ISLNK(mode):
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            os.symlink(zf.read(zi).decode("utf-8"), dest)
+            continue
+        zf.extract(zi, out_dir)
+        perm = mode & 0o777
+        if perm and not zi.is_dir():
+            os.chmod(dest, perm)
+PY
+    fi
+
+    local extract_root="$tmp_dir"
+    local has_entry=0
+    if [[ "$kind" == "web" ]]; then
+        [[ -f "$extract_root/index.html" ]] && has_entry=1
+    else
+        find_desktop_bin_in_dir "$extract_root" >/dev/null 2>&1 && has_entry=1
+    fi
+
+    if [[ "$has_entry" -eq 0 ]]; then
+        local top_entries=()
+        local entry
+        for entry in "$tmp_dir"/*; do
+            [[ -e "$entry" ]] && top_entries+=("$entry")
+        done
+        if [[ "${#top_entries[@]}" -eq 1 && -d "${top_entries[0]}" ]]; then
+            if [[ "$kind" == "web" && -f "${top_entries[0]}/index.html" ]]; then
+                extract_root="${top_entries[0]}"
+                has_entry=1
+            elif [[ "$kind" == "desktop" ]] && find_desktop_bin_in_dir "${top_entries[0]}" >/dev/null 2>&1; then
+                extract_root="${top_entries[0]}"
+                has_entry=1
+            fi
+        fi
+    fi
+
+    if [[ "$has_entry" -eq 0 ]]; then
+        rm -rf "$tmp_dir"
+        return 1
+    fi
+
+    mv "$extract_root" "$target_dir"
+    rm -rf "$tmp_dir"
+    touch "$target_dir"
+    echo "Extracted $zip_file -> $target_dir" >&2
+    printf '%s\n' "$target_dir"
+}
 
 resolve_desktop_bin() {
     local unpacked_root="$REPO_ROOT/release/unpacked"
     [[ -d "$unpacked_root" ]] || return 1
 
-    local os_name arch rid
-    os_name="$(uname -s)"
-    arch="$(uname -m)"
-    if [[ "$os_name" == "Darwin" ]]; then
-        [[ "$arch" == "arm64" ]] && rid="osx-arm64" || rid="osx-x64"
-    else
-        [[ "$arch" == "aarch64" || "$arch" == "arm64" ]] && rid="linux-arm64" || rid="linux-x64"
-    fi
+    local rid d base cand best_dir="" best_base="" best_bin=""
+    rid="$(detect_rid)"
+    local re="^SimMaster-.+-${rid}(-[0-9]+)?$"
+    local web_re="-web(-[0-9]+)?$"
 
-    local d base cand best_dir="" best_base="" best_bin=""
     for d in "$unpacked_root"/*; do
         [[ -d "$d" ]] || continue
         base="$(basename "$d")"
         [[ "$base" == .* ]] && continue
-        [[ "$base" == *-web || "$base" == *-web-* ]] && continue
-        [[ "$base" == SimMaster-*-"$rid" || "$base" == SimMaster-*-"$rid"-* ]] || continue
+        [[ "$base" =~ $web_re ]] && continue
+        [[ "$base" =~ $re ]] || continue
 
-        cand=""
-        if [[ "$os_name" == "Darwin" ]]; then
-            if [[ -x "$d/SimMaster.app/Contents/MacOS/SimMaster" ]]; then
-                cand="$d/SimMaster.app/Contents/MacOS/SimMaster"
-            elif [[ -x "$d/SimMaster" ]]; then
-                cand="$d/SimMaster"
-            fi
-        elif [[ -x "$d/SimMaster" ]]; then
-            cand="$d/SimMaster"
-        fi
+        cand="$(find_desktop_bin_in_dir "$d" || true)"
         [[ -n "$cand" ]] || continue
 
-        if [[ -z "$best_dir" || "$d" -nt "$best_dir" || ( ! "$best_dir" -nt "$d" && "$base" > "$best_base" ) ]]; then
+        if [[ -z "$best_dir" || "$d" -nt "$best_dir" ]] || { [[ ! "$best_dir" -nt "$d" ]] && [[ "$(LC_ALL=C printf '%s\n%s\n' "$base" "$best_base" | sort | tail -n 1)" == "$base" ]]; }; then
             best_dir="$d"
             best_base="$base"
             best_bin="$cand"
@@ -52,42 +160,119 @@ resolve_desktop_bin() {
     return 1
 }
 
-has_unpacked_web() {
+resolve_or_extract_desktop_bin() {
+    local bin
+    if bin="$(resolve_desktop_bin)"; then
+        printf '%s\n' "$bin"
+        return 0
+    fi
+
+    local dist_root="$REPO_ROOT/release/dist"
+    [[ -d "$dist_root" ]] || return 1
+
+    local rid f base best_zip="" best_base=""
+    rid="$(detect_rid)"
+    local zip_re="^SimMaster-.+-${rid}\.zip$"
+    for f in "$dist_root"/*; do
+        [[ -f "$f" ]] || continue
+        base="$(basename "$f")"
+        [[ "$base" == .* ]] && continue
+        [[ "$base" =~ $zip_re ]] || continue
+        if [[ -z "$best_zip" || "$f" -nt "$best_zip" ]] || { [[ ! "$best_zip" -nt "$f" ]] && [[ "$(LC_ALL=C printf '%s\n%s\n' "$base" "$best_base" | sort | tail -n 1)" == "$base" ]]; }; then
+            best_zip="$f"
+            best_base="$base"
+        fi
+    done
+
+    [[ -n "$best_zip" ]] || return 1
+    local extracted
+    if extracted="$(extract_dist_zip_to_unpacked "$best_zip" desktop)"; then
+        find_desktop_bin_in_dir "$extracted"
+        return $?
+    fi
+    return 1
+}
+
+resolve_unpacked_web_dir() {
     local unpacked_root="$REPO_ROOT/release/unpacked"
     [[ -d "$unpacked_root" ]] || return 1
-    local d base
+
+    local d base best_dir="" best_base=""
+    local web_re="^SimMaster-.+-web(-[0-9]+)?$"
     for d in "$unpacked_root"/*; do
         [[ -d "$d" ]] || continue
         base="$(basename "$d")"
         [[ "$base" == .* ]] && continue
-        if [[ "$base" == SimMaster-*-web || "$base" == SimMaster-*-web-* ]] && [[ -f "$d/index.html" ]]; then
-            return 0
+        [[ "$base" =~ $web_re ]] || continue
+        [[ -f "$d/index.html" ]] || continue
+
+        if [[ -z "$best_dir" || "$d" -nt "$best_dir" ]] || { [[ ! "$best_dir" -nt "$d" ]] && [[ "$(LC_ALL=C printf '%s\n%s\n' "$base" "$best_base" | sort | tail -n 1)" == "$base" ]]; }; then
+            best_dir="$d"
+            best_base="$base"
         fi
     done
+
+    if [[ -n "$best_dir" ]]; then
+        printf '%s\n' "$best_dir"
+        return 0
+    fi
     return 1
 }
 
-DESKTOP_BIN="$(resolve_desktop_bin || true)"
+resolve_or_extract_unpacked_web_dir() {
+    local dir
+    if dir="$(resolve_unpacked_web_dir)"; then
+        printf '%s\n' "$dir"
+        return 0
+    fi
+
+    local dist_root="$REPO_ROOT/release/dist"
+    [[ -d "$dist_root" ]] || return 1
+
+    local f base best_zip="" best_base=""
+    local zip_re="^SimMaster-.+-web\.zip$"
+    for f in "$dist_root"/*; do
+        [[ -f "$f" ]] || continue
+        base="$(basename "$f")"
+        [[ "$base" == .* ]] && continue
+        [[ "$base" =~ $zip_re ]] || continue
+        if [[ -z "$best_zip" || "$f" -nt "$best_zip" ]] || { [[ ! "$best_zip" -nt "$f" ]] && [[ "$(LC_ALL=C printf '%s\n%s\n' "$base" "$best_base" | sort | tail -n 1)" == "$base" ]]; }; then
+            best_zip="$f"
+            best_base="$base"
+        fi
+    done
+
+    [[ -n "$best_zip" ]] || return 1
+    extract_dist_zip_to_unpacked "$best_zip" web
+}
 
 show_help() {
     cat <<EOF
 SimMaster 2027 - Linux / macOS Entrypoint
 
 Usage:
-  ./SimMaster.sh                       Launch newest desktop app in release/unpacked/,
-                                       else start preview server and open $PREVIEW_URL
+  ./SimMaster.sh                               Launch newest desktop app from release/unpacked/
+                                               (auto-extracting release/dist/*.zip if needed),
+                                               else serve newest unpacked web build and open browser
   ./SimMaster.sh <command> [args...]
 
 Commands:
-  web [--dev | --port N | --dir PATH]  Serve build/web/ (or newest unpacked web, or Vite dev with --dev)
-  desktop [--dev | args...]            Launch newest packaged desktop app (or Electron dev)
-  build [engine args...]               Build web (build/web/), desktop shell, and .NET engine (build/backend/)
-  build-assets [args...]               Build shared compressed 3D assets and manifest
-  test [engine args...]                Run web, desktop, and backend unit tests
-  package [args...]                    Package release/dist/ (*.zip + SHA256SUMS.txt) and release/unpacked/
-  clean [--all]                        Remove build/ (pass --all to also remove release/ and tmp/)
-  install-deps [pnpm args...]          Install workspace dependencies and generate proto
-  help                                 Show this help message
+  web [--dev | --port N | --dir PATH | --lan | --no-open]
+                                               Serve newest release/unpacked/SimMaster-*-web/
+                                               (extracting from release/dist/ or building if absent)
+                                               and open the bound localhost URL, or run Vite with --dev
+  desktop [--dev | args...]                    Launch newest packaged desktop app (auto-extracting
+                                               from release/dist/ if needed), or run Electron with --dev
+  build [web | desktop | all] [args...]        Build and package ready-to-run artifacts into
+                                               release/unpacked/ and release/dist/
+  build-assets [args...]                       Build shared compressed 3D assets and manifest
+  test [engine args...]                        Run web, desktop, and backend unit tests
+  package [args...]                            Package release/dist/ (*.zip + SHA256SUMS.txt)
+                                               and release/unpacked/
+  clean [--all]                                Remove build/ (pass --all to also remove
+                                               release/ and tmp/)
+  install-deps [pnpm args...]                  Install workspace dependencies and generate proto
+  help                                         Show this help message
 EOF
 }
 
@@ -104,44 +289,109 @@ open_browser() {
 }
 
 find_running_preview_url() {
+    local expected_dir="${1:-}"
     command -v curl >/dev/null 2>&1 || return 1
-    local p
+    local p body
     for p in $(seq "$PREVIEW_DEFAULT_PORT" $((PREVIEW_DEFAULT_PORT + 9))); do
-        if curl -fsS --max-time 1 "http://127.0.0.1:${p}/__health" >/dev/null 2>&1; then
-            printf 'http://localhost:%s\n' "$p"
-            return 0
+        body="$(curl -fsS --max-time 1 "http://127.0.0.1:${p}/__health" 2>/dev/null || true)"
+        [[ -n "$body" ]] || continue
+        if [[ -n "$expected_dir" ]] && command -v node >/dev/null 2>&1; then
+            if ! node -e '
+const path = require("node:path");
+const data = JSON.parse(process.argv[1]);
+const expected = path.resolve(process.argv[2]);
+process.exit(data && data.ok && data.webDir && path.resolve(String(data.webDir)) === expected ? 0 : 1);
+' "$body" "$expected_dir" >/dev/null 2>&1; then
+                continue
+            fi
         fi
+        printf 'http://localhost:%s\n' "$p"
+        return 0
     done
     return 1
 }
 
-ensure_web_preview_ready() {
-    if [[ -f "$REPO_ROOT/build/web/index.html" ]] || has_unpacked_web; then
+ensure_unpacked_web_dir() {
+    local web_dir
+    if web_dir="$(resolve_or_extract_unpacked_web_dir)"; then
+        printf '%s\n' "$web_dir"
         return 0
     fi
-    require_tool pnpm
-    (cd "$REPO_ROOT" && pnpm --filter @simmaster/web build)
+
+    require_tool node
+    if [[ ! -f "$REPO_ROOT/build/web/index.html" ]]; then
+        require_tool pnpm
+        (cd "$REPO_ROOT" && pnpm --filter @simmaster/web build) >&2
+    fi
+    (cd "$REPO_ROOT" && node scripts/package-desktop.mjs --web-only) >&2
+
+    if web_dir="$(resolve_unpacked_web_dir)"; then
+        printf '%s\n' "$web_dir"
+        return 0
+    fi
+    echo "Failed to locate unpacked web build under release/unpacked/SimMaster-*-web/." >&2
+    exit 1
+}
+
+split_build_args() {
+    ENGINE_ARGS=()
+    PKG_ARGS=()
+    while [[ $# -gt 0 ]]; do
+        local arg="$1"; shift
+        case "$arg" in
+            --rid|-r)
+                if [[ $# -gt 0 ]]; then
+                    ENGINE_ARGS+=("$arg" "$1")
+                    PKG_ARGS+=("$arg" "$1")
+                    shift
+                fi
+                ;;
+            --rid=*)
+                ENGINE_ARGS+=("$arg")
+                PKG_ARGS+=("$arg")
+                ;;
+            --output|-o|--version)
+                if [[ $# -gt 0 ]]; then
+                    PKG_ARGS+=("$arg" "$1")
+                    shift
+                fi
+                ;;
+            --output=*|--version=*|--skip-zip|--no-electron-builder|--dry-run|--web-only|--skip-web)
+                PKG_ARGS+=("$arg")
+                ;;
+            *)
+                ENGINE_ARGS+=("$arg")
+                ;;
+        esac
+    done
 }
 
 if [[ $# -eq 0 ]]; then
-    [[ -x "$DESKTOP_BIN" ]] && exec "$DESKTOP_BIN"
-    if running_url="$(find_running_preview_url)"; then
-        echo "SimMaster web preview is running at $running_url"; open_browser "$running_url"; exit 0
+    if desktop_bin="$(resolve_or_extract_desktop_bin)"; then
+        exec "$desktop_bin"
     fi
-    ensure_web_preview_ready; require_tool node; open_browser "$PREVIEW_URL"
-    cd "$REPO_ROOT" && exec node scripts/preview-server.mjs
+    web_dir="$(ensure_unpacked_web_dir)"
+    if running_url="$(find_running_preview_url "$web_dir")"; then
+        echo "SimMaster web preview is running at $running_url"
+        open_browser "$running_url"
+        exit 0
+    fi
+    require_tool node
+    cd "$REPO_ROOT" && exec node scripts/preview-server.mjs --dir "$web_dir" --open
 fi
 
 cmd="$1"; shift
 case "$cmd" in
     help|-h|--help) show_help ;;
     web)
-        use_dev=0; has_explicit_dir=0; pass=()
+        use_dev=0; has_explicit_dir=0; has_open_ctrl=0; has_help=0; pass=()
         for arg in "$@"; do
             if [[ "$arg" == "--dev" ]]; then
                 use_dev=1
             else
                 [[ "$arg" == "--dir" || "$arg" == --dir=* ]] && has_explicit_dir=1
+                [[ "$arg" == "--open" || "$arg" == "--no-open" ]] && has_open_ctrl=1
+                [[ "$arg" == "--help" || "$arg" == "-h" ]] && has_help=1
                 pass+=("$arg")
             fi
         done
@@ -149,20 +399,58 @@ case "$cmd" in
         if [[ "$use_dev" -eq 1 ]]; then
             require_tool pnpm; exec pnpm --filter @simmaster/web dev ${pass[@]+"${pass[@]}"}
         fi
-        [[ "$has_explicit_dir" -eq 0 ]] && ensure_web_preview_ready
-        require_tool node; exec node scripts/preview-server.mjs ${pass[@]+"${pass[@]}"}
+        server_args=(scripts/preview-server.mjs)
+        if [[ "$has_explicit_dir" -eq 0 && "$has_help" -eq 0 ]]; then
+            web_dir="$(ensure_unpacked_web_dir)"
+            server_args+=(--dir "$web_dir")
+        fi
+        if [[ "$has_open_ctrl" -eq 0 && "$has_help" -eq 0 ]]; then
+            server_args+=(--open)
+        fi
+        require_tool node
+        exec node "${server_args[@]}" ${pass[@]+"${pass[@]}"}
         ;;
     desktop)
         use_dev=0; pass=()
         for arg in "$@"; do [[ "$arg" == "--dev" ]] && use_dev=1 || pass+=("$arg"); done
-        [[ "$use_dev" -eq 0 && -x "$DESKTOP_BIN" ]] && exec "$DESKTOP_BIN" ${pass[@]+"${pass[@]}"}
+        if [[ "$use_dev" -eq 0 ]]; then
+            if desktop_bin="$(resolve_or_extract_desktop_bin)"; then
+                exec "$desktop_bin" ${pass[@]+"${pass[@]}"}
+            fi
+            echo "No packaged desktop build found in release/unpacked/ or release/dist/; starting Electron dev mode (run './SimMaster.sh build desktop' to build a standalone package)."
+        fi
         require_tool pnpm; cd "$REPO_ROOT"; exec pnpm --filter @simmaster/desktop dev ${pass[@]+"${pass[@]}"}
         ;;
     build)
+        for arg in "$@"; do
+            if [[ "$arg" == "--help" || "$arg" == "-h" ]]; then
+                show_help
+                exit 0
+            fi
+        done
+        target="all"
+        if [[ $# -gt 0 ]]; then
+            case "$1" in
+                web|desktop|all) target="$1"; shift ;;
+            esac
+        fi
         require_tool pnpm; require_tool node; cd "$REPO_ROOT"
-        pnpm --filter @simmaster/web build
-        pnpm --filter @simmaster/desktop build
-        node scripts/build-engine.mjs "$@"
+        if [[ "$target" == "web" ]]; then
+            pnpm --filter @simmaster/web build
+            node scripts/package-desktop.mjs --web-only "$@"
+        elif [[ "$target" == "desktop" ]]; then
+            split_build_args "$@"
+            pnpm --filter @simmaster/web build
+            pnpm --filter @simmaster/desktop build
+            node scripts/build-engine.mjs ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"}
+            node scripts/package-desktop.mjs --skip-web ${PKG_ARGS[@]+"${PKG_ARGS[@]}"}
+        else
+            split_build_args "$@"
+            pnpm --filter @simmaster/web build
+            pnpm --filter @simmaster/desktop build
+            node scripts/build-engine.mjs ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"}
+            node scripts/package-desktop.mjs ${PKG_ARGS[@]+"${PKG_ARGS[@]}"}
+        fi
         ;;
     build-assets) require_tool node; cd "$REPO_ROOT"; exec node scripts/assets/build-assets.mjs "$@" ;;
     test)

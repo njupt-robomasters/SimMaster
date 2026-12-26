@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /**
- * Local and LAN static preview server (default port 8080 with automatic 8081..8089 fallback).
+ * Local static preview server (default 127.0.0.1:8080 with automatic 8081..8089 fallback;
+ * pass `--lan` or `--host 0.0.0.0` for LAN access).
  * Root resolution order:
  *   1. Explicit `--dir <path>` or `SIMMASTER_PREVIEW_DIR` (legacy `PREVIEW_DIR`)
  *   2. `build/web/` (when `build/web/index.html` exists; `/assets/*` falls back to repo `assets/`)
- *   3. Newest `release/unpacked/SimMaster-*-web/` directory by mtime (containing `index.html`)
+ *   3. Newest `release/unpacked/SimMaster-*-web/` directory by mtime then name (containing `index.html`)
  *
  * Usage:
- *   node scripts/preview-server.mjs [--port <port>] [--dir <path>] [--host <addr>]
+ *   node scripts/preview-server.mjs [--port <port>] [--dir <path>] [--host <addr>] [--lan] [--open | --no-open]
  */
 
 import http from 'node:http';
@@ -15,6 +16,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { spawn } from 'node:child_process';
 import { pipeline } from 'node:stream';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
@@ -61,7 +63,9 @@ export function findNewestUnpackedWebDir(repoRoot = REPO_ROOT) {
   candidates.sort((a, b) => {
     if (b.mtimeMs !== a.mtimeMs) return b.mtimeMs - a.mtimeMs;
     if (b.indexMtimeMs !== a.indexMtimeMs) return b.indexMtimeMs - a.indexMtimeMs;
-    return b.name.localeCompare(a.name);
+    if (b.name > a.name) return 1;
+    if (b.name < a.name) return -1;
+    return 0;
   });
 
   return candidates.length > 0 ? candidates[0].dir : null;
@@ -96,14 +100,21 @@ export function resolvePreviewWebDir({
 export function parseArgs(argv, { env = process.env, repoRoot = REPO_ROOT } = {}) {
   let port = env.PREVIEW_PORT ? Number(env.PREVIEW_PORT) : DEFAULT_PORT;
   let explicitPort = Boolean(env.PREVIEW_PORT);
-  let host = env.PREVIEW_HOST || '0.0.0.0';
+  let host = env.PREVIEW_HOST || '127.0.0.1';
   let explicitDir = null;
+  let openBrowser = false;
   let showHelp = false;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') {
       showHelp = true;
+    } else if (arg === '--open') {
+      openBrowser = true;
+    } else if (arg === '--no-open') {
+      openBrowser = false;
+    } else if (arg === '--lan') {
+      host = '0.0.0.0';
     } else if (arg === '--port' && i + 1 < argv.length) {
       port = Number(argv[++i]);
       explicitPort = true;
@@ -126,10 +137,38 @@ export function parseArgs(argv, { env = process.env, repoRoot = REPO_ROOT } = {}
     port,
     explicitPort,
     host,
+    openBrowser,
     webDir: resolved.dir,
     webDirSource: resolved.source,
     showHelp,
   };
+}
+
+export function openBrowserUrl(url, { platform = process.platform, env = process.env, spawnImpl = spawn } = {}) {
+  let child = null;
+  if (platform === 'win32') {
+    child = spawnImpl('cmd.exe', ['/d', '/c', 'start', '', url], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+  } else if (platform === 'darwin') {
+    child = spawnImpl('open', [url], {
+      detached: true,
+      stdio: 'ignore',
+    });
+  } else if (env.DISPLAY || env.WAYLAND_DISPLAY) {
+    child = spawnImpl('xdg-open', [url], {
+      detached: true,
+      stdio: 'ignore',
+    });
+  }
+  if (child) {
+    if (typeof child.on === 'function') child.on('error', () => {});
+    if (typeof child.unref === 'function') child.unref();
+    return true;
+  }
+  return false;
 }
 
 const MIME_TYPES = {
@@ -369,7 +408,8 @@ function runCli() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.showHelp) {
     console.log(
-      'Usage: node scripts/preview-server.mjs [--port <port>] [--dir <path>] [--host <addr>]\n' +
+      'Usage: node scripts/preview-server.mjs [--port <port>] [--dir <path>] [--host <addr>] [--lan] [--open | --no-open]\n' +
+        `  Default host: 127.0.0.1 (pass --lan or --host 0.0.0.0 for LAN access)\n` +
         `  Default port: ${DEFAULT_PORT} (auto-fallback ${DEFAULT_PORT + 1}..${DEFAULT_PORT + AUTO_PORT_MAX_OFFSET} if occupied)\n` +
         '  Root order:   --dir / SIMMASTER_PREVIEW_DIR -> build/web/ -> newest release/unpacked/SimMaster-*-web/\n' +
         `  Resolved dir: ${opts.webDir} (${opts.webDirSource})`,
@@ -396,12 +436,18 @@ function runCli() {
     server.listen(targetPort, opts.host, () => {
       server.off('error', onError);
       const actualPort = server.address().port;
+      const localUrl = `http://localhost:${actualPort}`;
       console.log(`[SimMaster Preview Server] Listening on http://${opts.host}:${actualPort} (PID ${process.pid})`);
-      console.log(`  Local: http://localhost:${actualPort}`);
-      for (const ip of getLanAddresses()) {
-        console.log(`  LAN:   http://${ip}:${actualPort}`);
+      console.log(`  Local: ${localUrl}`);
+      if (opts.host === '0.0.0.0' || opts.host === '::') {
+        for (const ip of getLanAddresses()) {
+          console.log(`  LAN:   http://${ip}:${actualPort}`);
+        }
       }
       console.log(`  Root:  ${opts.webDir} (${opts.webDirSource})`);
+      if (opts.openBrowser) {
+        openBrowserUrl(localUrl);
+      }
     });
   }
 

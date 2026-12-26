@@ -59,19 +59,19 @@ flowchart LR
 
 ### 唯一 CLI 入口
 
-Windows 使用 `.\SimMaster.ps1`，Linux / macOS 使用 `./SimMaster.sh`。无参运行将优先启动 `release/<rid>/` 下的桌面程序；若未打包则自动构建并启动本地网页预览服（默认 `http://localhost:8080`，端口被占用时自动顺延 `8081..8089`）。
+Windows 使用 `.\SimMaster.ps1`，Linux / macOS 使用 `./SimMaster.sh`。无参运行优先启动 `release/unpacked/` 下最新桌面客户端（若仅存在 `release/dist/` 压缩包则自动解包）；若无桌面产物，则启动最新解包网页预览服（默认 `http://localhost:8080`，端口冲突自动顺延 `8081..8089`）并自动打开浏览器。
 
 | 命令 | 说明 |
 | --- | --- |
-| `.\SimMaster.ps1` / `./SimMaster.sh` | 启动已打包桌面客户端，或启动本地网页预览服并打开浏览器 |
+| `.\SimMaster.ps1` / `./SimMaster.sh` | 启动最新解包桌面客户端，或启动最新解包网页预览服并打开浏览器 |
 | `... install-deps` | 安装工作区依赖并从 `proto/*.proto` 生成 Proto3 描述符 |
 | `... build-assets` | 运行声明式资产管线，生成压缩 3D 资产与 `assets/manifest.json` |
-| `... build` | 依次构建 `web/`、更新预览镜像、检查 `desktop/` 并发布 `.NET 8 SimMaster.Engine` |
-| `... web [--dev \| --port N \| --dir PATH]` | 启动静态预览服（默认 `tmp/preview/web/`，端口 `8080`，冲突顺延 `8081..8089`）或 Vite 热更开发服 |
-| `... desktop [--dev]` | 启动打包桌面端或 Electron 开发模式 |
+| `... build [web \| desktop \| all]` | 构建并打包至 `release/unpacked/` 与 `release/dist/`（支持仅构建网页端、仅构建桌面端或全量构建） |
+| `... web [--dev \| --port N \| --dir PATH \| --lan \| --no-open]` | 启动最新解包网页预览服（`release/unpacked/SimMaster-*-web/`，缺失时从 `release/dist/` 自动解包或构建打包）并打开浏览器，或 `--dev` 启动 Vite 开发服 |
+| `... desktop [--dev]` | 启动 `release/unpacked/` 最新桌面客户端（缺失时从 `release/dist/` 自动解包），或 `--dev` 启动 Electron 开发模式 |
 | `... test` | 运行 `web/` Vitest、`desktop/` 共享内存测试与 `backend/` xUnit 测试 |
-| `... package [--rid <rid> \| --web-only \| --skip-zip]` | 产出 `release/` 分发包与 `SHA256SUMS.txt` |
-| `... clean` | 清理构建产物、预览镜像与 `release/` 目录 |
+| `... package [--rid <rid> \| --web-only \| --skip-web \| --skip-zip \| --version <ver>]` | 产出 `release/dist/`（`*.zip` 与 `SHA256SUMS.txt`）与对称的 `release/unpacked/` 目录；`v*` 标签使用 `SimMaster-<tag>-*`，常规开发构建使用 `SimMaster-YYYYMMDD-HHmm-<sha>-*` |
+| `... clean [--all]` | 清理 `build/`（加 `--all` 同时清理 `release/` 与 `tmp/`） |
 | `python3 SimSensors.py [install-deps\|uvc\|hik\|serial\|lidar]` | Linux / WSL2 外设自检、预览与协议诊断工具（无参进入交互菜单） |
 
 ## 快捷键速查
@@ -89,7 +89,7 @@ Windows 使用 `.\SimMaster.ps1`，Linux / macOS 使用 `./SimMaster.sh`。无�
 ## 仓库目录与产物路径
 
 - **源码目录**：`web/`（统一前端）、`desktop/`（Electron 桌面壳）、`backend/`（`.NET 8 SimMaster.Engine` 与 `SimRender`）、`proto/`（Proto3 联机契约 `0.13.0`）、`assets/`（共享压缩资产与清单）、`functions/`（Cloudflare Pages Functions 模板）、`docs/`（专题文档）、`scripts/`（仓库工程与打包脚本）
-- **中间产物**：`build/web/`、`build/backend/<rid>/publish/`、`build/desktop/`、`tmp/preview/web/`
+- **中间产物**：`build/web/`、`build/backend/<rid>/publish/`、`build/desktop/`
 - **便携工具缓存**：`tools/<platform>/renode/`（构建引擎时自动获取并校验 SHA-256）
 - **统一发布目录**：`release/`
   - `release/dist/SimMaster-<ver>-web.zip`（纯静态网页与共享压缩资产包）

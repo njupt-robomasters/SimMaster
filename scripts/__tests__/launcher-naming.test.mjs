@@ -1,0 +1,462 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
+
+import {
+  formatLocalBuildTimestamp,
+  isReleaseTagString,
+  parseArgs as parsePackagerArgs,
+  pruneOldDistArchives,
+  publishUnpackedArtifact,
+  resolveReleaseVersion,
+  resolveReleaseVersionInfo,
+} from '../package-desktop.mjs';
+import {
+  createPreviewServer,
+  findNewestUnpackedWebDir,
+  parseArgs as parsePreviewArgs,
+} from '../preview-server.mjs';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+
+/**
+ * Pure-Node minimal ZIP builder (DEFLATE/STORE) for deterministic fixture archives.
+ */
+function buildZipBuffer(entries) {
+  const localParts = [];
+  const cdParts = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, 'utf8');
+    const isDir = Boolean(entry.isDir) || entry.name.endsWith('/');
+    const rawData = isDir
+      ? Buffer.alloc(0)
+      : Buffer.isBuffer(entry.content)
+        ? entry.content
+        : Buffer.from(String(entry.content ?? ''), 'utf8');
+    const method = !isDir && rawData.length > 0 ? 8 : 0;
+    const compData = method === 8 ? zlib.deflateRawSync(rawData) : rawData;
+    const crc = rawData.length > 0 ? zlib.crc32(rawData) >>> 0 : 0;
+
+    const lfh = Buffer.alloc(30);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt16LE(0x0800, 6);
+    lfh.writeUInt16LE(method, 8);
+    lfh.writeUInt32LE(crc, 14);
+    lfh.writeUInt32LE(compData.length, 18);
+    lfh.writeUInt32LE(rawData.length, 22);
+    lfh.writeUInt16LE(nameBuf.length, 26);
+    localParts.push(lfh, nameBuf, compData);
+
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02014b50, 0);
+    cd.writeUInt16LE((3 << 8) | 20, 4);
+    cd.writeUInt16LE(20, 6);
+    cd.writeUInt16LE(0x0800, 8);
+    cd.writeUInt16LE(method, 10);
+    cd.writeUInt32LE(crc, 16);
+    cd.writeUInt32LE(compData.length, 20);
+    cd.writeUInt32LE(rawData.length, 24);
+    cd.writeUInt16LE(nameBuf.length, 28);
+    const unixMode = isDir ? 0o040755 : entry.mode ?? 0o100644;
+    cd.writeUInt32LE((unixMode << 16) >>> 0, 38);
+    cd.writeUInt32LE(offset, 42);
+    cdParts.push(cd, nameBuf);
+
+    offset += lfh.length + nameBuf.length + compData.length;
+  }
+
+  const cdBuf = Buffer.concat(cdParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...localParts, cdBuf, eocd]);
+}
+
+function getHostWinRid() {
+  return process.env.PROCESSOR_ARCHITECTURE === 'ARM64' || process.env.PROCESSOR_ARCHITEW6432 === 'ARM64'
+    ? 'win-arm64'
+    : 'win-x64';
+}
+
+test('resolveReleaseVersion formats non-tag dev builds as YYYYMMDD-HHmm-<shortSha> and keeps tag builds clean', () => {
+  const fixedNow = new Date(2026, 11, 26, 20, 40, 0); // 2026-12-26 20:40 local time
+  assert.equal(formatLocalBuildTimestamp(fixedNow), '20261226-2040');
+  assert.equal(isReleaseTagString('v0.13.0'), true);
+  assert.equal(isReleaseTagString('v0.14.0-rc.1'), true);
+  assert.equal(isReleaseTagString('70383e4'), false);
+  assert.equal(isReleaseTagString(''), false);
+
+  // 1. Clean non-tag dev build -> YYYYMMDD-HHmm-<shortSha>
+  const devInfo = resolveReleaseVersionInfo('0.13.0', {
+    env: {},
+    now: fixedNow,
+    gitInfo: { isDirty: false, exactVTag: null, shortSha: '70383e4' },
+  });
+  assert.equal(devInfo.isTagBuild, false);
+  assert.equal(devInfo.releaseVersion, '20261226-2040-70383e4');
+  assert.match(devInfo.releaseVersion, /^\d{8}-\d{4}-[0-9a-f]{7,}$/);
+  assert.equal(devInfo.expectedWebStampVersion, '70383e4');
+
+  // 2. Dirty non-tag dev build -> appends -dirty, keeps expectedWebStampVersion matching vite stamp
+  const dirtyDevInfo = resolveReleaseVersionInfo('0.13.0', {
+    env: {},
+    now: fixedNow,
+    gitInfo: { isDirty: true, exactVTag: null, shortSha: '70383e4' },
+  });
+  assert.equal(dirtyDevInfo.isTagBuild, false);
+  assert.equal(dirtyDevInfo.releaseVersion, '20261226-2040-70383e4-dirty');
+  assert.equal(dirtyDevInfo.expectedWebStampVersion, '70383e4-dirty');
+
+  // 3. Tag release via --version v0.13.0 -> omits timestamp
+  const parsed = parsePackagerArgs(['--version', 'v0.13.0', '--web-only']);
+  assert.equal(parsed.versionOverride, 'v0.13.0');
+  assert.equal(parsed.webOnly, true);
+  assert.equal(
+    resolveReleaseVersion('0.13.0', {
+      versionOverride: parsed.versionOverride,
+      env: {},
+      now: fixedNow,
+      gitInfo: { isDirty: true, exactVTag: null, shortSha: '70383e4' },
+    }),
+    'v0.13.0',
+  );
+
+  // 4. Tag release via SIMMASTER_RELEASE_TAG -> omits timestamp
+  assert.equal(
+    resolveReleaseVersion('0.13.0', {
+      env: { SIMMASTER_RELEASE_TAG: 'v0.13.0' },
+      now: fixedNow,
+      gitInfo: { isDirty: false, exactVTag: null, shortSha: '70383e4' },
+    }),
+    'v0.13.0',
+  );
+
+  // 5. Tag release via GITHUB_REF_NAME starting with v -> omits timestamp
+  assert.equal(
+    resolveReleaseVersion('0.13.0', {
+      env: { GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v0.14.0-rc.1' },
+      now: fixedNow,
+      gitInfo: { isDirty: false, exactVTag: null, shortSha: '70383e4' },
+    }),
+    'v0.14.0-rc.1',
+  );
+
+  // 6. Branch named v2-dev with GITHUB_REF_TYPE=branch is NOT a tag build
+  assert.equal(
+    resolveReleaseVersion('0.13.0', {
+      env: { GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'v2-dev' },
+      now: fixedNow,
+      gitInfo: { isDirty: false, exactVTag: null, shortSha: '70383e4' },
+    }),
+    '20261226-2040-70383e4',
+  );
+
+  // 7. Exact v* git tag on clean HEAD -> omits timestamp
+  assert.equal(
+    resolveReleaseVersion('0.13.0', {
+      env: {},
+      now: fixedNow,
+      gitInfo: { isDirty: false, exactVTag: 'v0.13.0', shortSha: '70383e4' },
+    }),
+    'v0.13.0',
+  );
+
+  // 8. Exact v* git tag on DIRTY HEAD -> gets timestamp (not clean tag build)
+  assert.equal(
+    resolveReleaseVersion('0.13.0', {
+      env: {},
+      now: fixedNow,
+      gitInfo: { isDirty: true, exactVTag: 'v0.13.0', shortSha: '70383e4' },
+    }),
+    '20261226-2040-70383e4-dirty',
+  );
+});
+
+test('publishUnpackedArtifact preserves history with -2/-3 suffix and pruneOldDistArchives removes only same-kind zips', async () => {
+  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-unpacked-test-'));
+  try {
+    const unpackedRoot = path.join(tmpRoot, 'unpacked');
+    const stage1 = path.join(tmpRoot, 'stage-1');
+    const stage2 = path.join(tmpRoot, 'stage-2');
+    const stage3 = path.join(tmpRoot, 'stage-3');
+    for (const [dir, label] of [
+      [stage1, 'v1'],
+      [stage2, 'v2'],
+      [stage3, 'v3'],
+    ]) {
+      await fsp.mkdir(dir, { recursive: true });
+      await fsp.writeFile(path.join(dir, 'index.html'), label, 'utf8');
+    }
+
+    const baseName = 'SimMaster-20261226-2040-70383e4-web';
+    const r1 = await publishUnpackedArtifact(stage1, unpackedRoot, baseName, 'web');
+    const r2 = await publishUnpackedArtifact(stage2, unpackedRoot, baseName, 'web');
+    const r3 = await publishUnpackedArtifact(stage3, unpackedRoot, baseName, 'web');
+
+    assert.equal(path.basename(r1.targetDir), baseName);
+    assert.equal(path.basename(r2.targetDir), `${baseName}-2`);
+    assert.equal(path.basename(r3.targetDir), `${baseName}-3`);
+    // All historical unpacked builds remain intact!
+    assert.equal(await fsp.readFile(path.join(r1.targetDir, 'index.html'), 'utf8'), 'v1');
+    assert.equal(await fsp.readFile(path.join(r2.targetDir, 'index.html'), 'utf8'), 'v2');
+    assert.equal(await fsp.readFile(path.join(r3.targetDir, 'index.html'), 'utf8'), 'v3');
+
+    // Dist purity: remove older web zip while keeping latest web zip & desktop zip
+    const distDir = path.join(tmpRoot, 'dist');
+    await fsp.mkdir(distDir, { recursive: true });
+    await fsp.writeFile(path.join(distDir, 'SimMaster-20261226-2039-aaaaaaa-web.zip'), 'old-web');
+    await fsp.writeFile(path.join(distDir, 'SimMaster-20261226-2040-70383e4-web.zip'), 'new-web');
+    await fsp.writeFile(path.join(distDir, 'SimMaster-20261226-2039-aaaaaaa-win-x64.zip'), 'desktop');
+    await fsp.writeFile(path.join(distDir, 'SHA256SUMS.txt'), 'sums');
+
+    await pruneOldDistArchives(distDir, /^SimMaster-.+-web\.zip$/i, 'SimMaster-20261226-2040-70383e4-web.zip');
+    const remaining = (await fsp.readdir(distDir)).sort();
+    assert.deepEqual(remaining, [
+      'SHA256SUMS.txt',
+      'SimMaster-20261226-2039-aaaaaaa-win-x64.zip',
+      'SimMaster-20261226-2040-70383e4-web.zip',
+    ]);
+  } finally {
+    await fsp.rm(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('preview-server defaults to 127.0.0.1, supports --open/--no-open/--dir, and serves /__health', async () => {
+  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-preview-test-'));
+  try {
+    const unpackedRoot = path.join(tmpRoot, 'release', 'unpacked');
+    const olderDir = path.join(unpackedRoot, 'SimMaster-20261226-2030-aaaaaaa-web');
+    const newerDir = path.join(unpackedRoot, 'SimMaster-20261226-2040-70383e4-web');
+    const incompleteDir = path.join(unpackedRoot, 'SimMaster-20261226-2050-fffffff-web');
+    await fsp.mkdir(olderDir, { recursive: true });
+    await fsp.mkdir(newerDir, { recursive: true });
+    await fsp.mkdir(incompleteDir, { recursive: true });
+    await fsp.writeFile(path.join(olderDir, 'index.html'), '<h1>older</h1>', 'utf8');
+    await fsp.writeFile(path.join(newerDir, 'index.html'), '<h1>newer</h1>', 'utf8');
+    // Match mtime on olderDir and newerDir to test lexicographical name tie-break as well
+    const sameTime = new Date(2026, 11, 26, 20, 40, 0);
+    await fsp.utimes(olderDir, sameTime, sameTime);
+    await fsp.utimes(path.join(olderDir, 'index.html'), sameTime, sameTime);
+    await fsp.utimes(newerDir, sameTime, sameTime);
+    await fsp.utimes(path.join(newerDir, 'index.html'), sameTime, sameTime);
+
+    assert.equal(findNewestUnpackedWebDir(tmpRoot), newerDir);
+
+    const parsedDefault = parsePreviewArgs(['--dir', newerDir, '--open'], { env: {}, repoRoot: tmpRoot });
+    assert.equal(parsedDefault.host, '127.0.0.1');
+    assert.equal(parsedDefault.openBrowser, true);
+    assert.equal(parsedDefault.webDir, newerDir);
+
+    const parsedNoOpen = parsePreviewArgs(['--open', '--no-open'], { env: {}, repoRoot: tmpRoot });
+    assert.equal(parsedNoOpen.openBrowser, false);
+
+    // Live loopback HTTP check on port 0 (never binds 0.0.0.0)
+    const server = createPreviewServer({ webDir: newerDir });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = server.address();
+      const healthRes = await fetch(`http://127.0.0.1:${port}/__health`);
+      assert.equal(healthRes.status, 200);
+      const health = await healthRes.json();
+      assert.equal(health.ok, true);
+      assert.equal(health.webDir, newerDir);
+
+      const indexRes = await fetch(`http://127.0.0.1:${port}/`);
+      assert.equal(indexRes.status, 200);
+      assert.equal(await indexRes.text(), '<h1>newer</h1>');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  } finally {
+    await fsp.rm(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('SimMaster.ps1 parses cleanly and resolves/auto-extracts latest unpacked web & desktop without serving build/web', { skip: process.platform !== 'win32' }, async () => {
+  const ps1Path = path.join(REPO_ROOT, 'SimMaster.ps1');
+  const parseCmd = [
+    '$errors = $null;',
+    `[void][System.Management.Automation.Language.Parser]::ParseFile('${ps1Path.replace(/'/g, "''")}', [ref]$null, [ref]$errors);`,
+    'if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }',
+  ].join(' ');
+  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', parseCmd], {
+    stdio: 'pipe',
+    windowsHide: true,
+  });
+
+  // End-to-end sandboxed launcher verification in a temp repo copy
+  const tmpRepo = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-ps1-test-'));
+  try {
+    await fsp.copyFile(ps1Path, path.join(tmpRepo, 'SimMaster.ps1'));
+    await fsp.mkdir(path.join(tmpRepo, 'scripts'), { recursive: true });
+    const recordFile = path.join(tmpRepo, 'preview-args.json');
+    await fsp.writeFile(
+      path.join(tmpRepo, 'scripts', 'preview-server.mjs'),
+      `import fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(recordFile)}, JSON.stringify(process.argv.slice(2)), 'utf8');\n`,
+      'utf8',
+    );
+
+    // Place a decoy build/web/index.html with NEWER mtime — SimMaster.ps1 web MUST ignore it!
+    await fsp.mkdir(path.join(tmpRepo, 'build', 'web'), { recursive: true });
+    await fsp.writeFile(path.join(tmpRepo, 'build', 'web', 'index.html'), '<h1>BUILD-WEB-DECOY</h1>', 'utf8');
+
+    // Case 1: unpacked/ is empty, dist/ has two timestamped web zips -> must auto-extract newest into unpacked/
+    const distDir = path.join(tmpRepo, 'release', 'dist');
+    await fsp.mkdir(distDir, { recursive: true });
+    const oldZipName = 'SimMaster-20261226-2030-aaaaaaa-web.zip';
+    const newZipName = 'SimMaster-20261226-2040-70383e4-web.zip';
+    await fsp.writeFile(
+      path.join(distDir, oldZipName),
+      buildZipBuffer([{ name: 'index.html', content: '<h1>OLD-ZIP</h1>' }]),
+    );
+    await fsp.writeFile(
+      path.join(distDir, newZipName),
+      buildZipBuffer([{ name: 'index.html', content: '<h1>NEW-ZIP</h1>' }]),
+    );
+    const tOld = new Date(2026, 11, 26, 20, 30, 0);
+    const tNew = new Date(2026, 11, 26, 20, 40, 0);
+    await fsp.utimes(path.join(distDir, oldZipName), tOld, tOld);
+    await fsp.utimes(path.join(distDir, newZipName), tNew, tNew);
+
+    execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(tmpRepo, 'SimMaster.ps1'), 'web'],
+      { stdio: 'pipe', windowsHide: true },
+    );
+
+    const expectedUnpackedWeb = path.join(tmpRepo, 'release', 'unpacked', 'SimMaster-20261226-2040-70383e4-web');
+    assert.equal(fs.existsSync(path.join(expectedUnpackedWeb, 'index.html')), true);
+    assert.equal(await fsp.readFile(path.join(expectedUnpackedWeb, 'index.html'), 'utf8'), '<h1>NEW-ZIP</h1>');
+    const capturedArgs1 = JSON.parse(await fsp.readFile(recordFile, 'utf8'));
+    assert.deepEqual(capturedArgs1, ['--dir', expectedUnpackedWeb, '--open']);
+
+    // Case 2: Add an even newer unpacked web dir -> must select the newest unpacked dir directly
+    const newerUnpackedWeb = path.join(tmpRepo, 'release', 'unpacked', 'SimMaster-20261226-2045-bbbbbbb-web');
+    await fsp.mkdir(newerUnpackedWeb, { recursive: true });
+    await fsp.writeFile(path.join(newerUnpackedWeb, 'index.html'), '<h1>NEWER-UNPACKED</h1>', 'utf8');
+    const tFuture = new Date(Date.now() + 60_000);
+    await fsp.utimes(newerUnpackedWeb, tFuture, tFuture);
+
+    execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(tmpRepo, 'SimMaster.ps1'), 'web', '--no-open'],
+      { stdio: 'pipe', windowsHide: true },
+    );
+    const capturedArgs2 = JSON.parse(await fsp.readFile(recordFile, 'utf8'));
+    assert.deepEqual(capturedArgs2, ['--dir', newerUnpackedWeb, '--no-open']);
+
+    // Case 3: Desktop auto-extract from dist/<rid>.zip when unpacked desktop is absent
+    const rid = getHostWinRid();
+    const desktopBase = `SimMaster-20261226-2040-70383e4-${rid}`;
+    const desktopZipPath = path.join(distDir, `${desktopBase}.zip`);
+    await fsp.writeFile(
+      desktopZipPath,
+      buildZipBuffer([{ name: 'SimMaster.exe', content: 'FAKE-EXE-MARKER' }]),
+    );
+
+    // Dot-source helper functions from SimMaster.ps1 without executing top-level launcher
+    const desktopCheckScript = path.join(tmpRepo, 'check-desktop-resolver.ps1');
+    const ps1Text = await fsp.readFile(path.join(tmpRepo, 'SimMaster.ps1'), 'utf8');
+    const fnOnly = ps1Text.slice(0, ps1Text.indexOf('if ($args.Count -eq 0)'));
+    await fsp.writeFile(
+      desktopCheckScript,
+      [
+        fnOnly,
+        `$RepoRoot = '${tmpRepo.replace(/'/g, "''")}'`,
+        '$resolved = Resolve-OrExtractDesktopExe',
+        'if (-not ($resolved -is [string])) { throw "Expected string return value" }',
+        `Set-Content -LiteralPath '${path.join(tmpRepo, 'resolved-desktop.txt').replace(/'/g, "''")}' -Value $resolved -NoNewline`,
+      ].join('\n'),
+      'utf8',
+    );
+    execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', desktopCheckScript],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
+    );
+    const resolvedExe = (await fsp.readFile(path.join(tmpRepo, 'resolved-desktop.txt'), 'utf8')).trim();
+
+    const expectedDesktopExe = path.join(tmpRepo, 'release', 'unpacked', desktopBase, 'SimMaster.exe');
+    assert.equal(resolvedExe, expectedDesktopExe);
+    assert.equal(await fsp.readFile(expectedDesktopExe, 'utf8'), 'FAKE-EXE-MARKER');
+  } finally {
+    await fsp.rm(tmpRepo, { recursive: true, force: true });
+  }
+});
+
+test('SimMaster.sh passes bash -n syntax validation (and LF check on POSIX)', async () => {
+  const shPath = path.join(REPO_ROOT, 'SimMaster.sh');
+  const raw = await fsp.readFile(shPath, 'utf8');
+  if (process.platform !== 'win32') {
+    assert.equal(raw.includes('\r\n'), false, 'SimMaster.sh must use LF line endings on POSIX');
+  }
+
+  // On Windows with core.autocrlf=true, validate syntax on an LF-normalized temp copy if needed
+  const tmpCheckDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-sh-syntax-'));
+  const checkPath = raw.includes('\r\n') ? path.join(tmpCheckDir, 'SimMaster.sh') : shPath;
+  try {
+    if (checkPath !== shPath) {
+      await fsp.writeFile(checkPath, raw.replace(/\r\n/g, '\n'), 'utf8');
+    }
+
+    // Validate syntax using bash (Linux/macOS/Git Bash) or wsl bash on Windows
+    let runner = null;
+    const toWslPath = (p) => p.replace(/^([A-Za-z]):\\/, (_, d) => `/mnt/${d.toLowerCase()}/`).replace(/\\/g, '/');
+    try {
+      execFileSync('bash', ['-n', checkPath], { stdio: 'pipe', windowsHide: true });
+      runner = 'bash';
+    } catch {
+      if (process.platform === 'win32') {
+        try {
+          execFileSync('wsl.exe', ['bash', '-n', toWslPath(checkPath)], { stdio: 'pipe', windowsHide: true });
+          runner = 'wsl';
+        } catch {
+          // WSL not available
+        }
+      }
+    }
+    assert.ok(runner, 'Expected bash or wsl bash to validate SimMaster.sh syntax');
+
+    // If native bash (Linux/macOS) is available, test auto-extract & newest selection live
+    if (runner === 'bash' && process.platform !== 'win32') {
+      const tmpRepo = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-sh-test-'));
+      try {
+        await fsp.copyFile(shPath, path.join(tmpRepo, 'SimMaster.sh'));
+        await fsp.chmod(path.join(tmpRepo, 'SimMaster.sh'), 0o755);
+        await fsp.mkdir(path.join(tmpRepo, 'release', 'dist'), { recursive: true });
+        await fsp.writeFile(
+          path.join(tmpRepo, 'release', 'dist', 'SimMaster-20261226-2040-70383e4-web.zip'),
+          buildZipBuffer([{ name: 'index.html', content: '<h1>SH-WEB</h1>' }]),
+        );
+        const outDir = execFileSync(
+          'bash',
+          [
+            '-c',
+            `set -e; REPO_ROOT="${tmpRepo}"; source <(sed '/^if \\[\\[ \\$# -eq 0 \\]\\]; then/,$d' "${tmpRepo}/SimMaster.sh"); resolve_or_extract_unpacked_web_dir`,
+          ],
+          { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+        ).trim();
+        assert.equal(outDir, path.join(tmpRepo, 'release', 'unpacked', 'SimMaster-20261226-2040-70383e4-web'));
+        assert.equal(await fsp.readFile(path.join(outDir, 'index.html'), 'utf8'), '<h1>SH-WEB</h1>');
+      } finally {
+        await fsp.rm(tmpRepo, { recursive: true, force: true });
+      }
+    }
+  } finally {
+    await fsp.rm(tmpCheckDir, { recursive: true, force: true });
+  }
+});

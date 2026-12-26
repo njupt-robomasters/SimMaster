@@ -12,8 +12,8 @@
  *
  * Usage:
  *   node scripts/package-desktop.mjs [--rid win-x64|linux-x64|osx-arm64] [--output <dir>]
- *                                    [--skip-zip] [--web-only] [--skip-web] [--dry-run]
- *                                    [--no-electron-builder]
+ *                                    [--version <ver>] [--skip-zip] [--web-only] [--skip-web]
+ *                                    [--dry-run] [--no-electron-builder]
  */
 
 import crypto from 'node:crypto';
@@ -23,7 +23,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 const REF_SIMMASTER_ROOT = path.resolve(REPO_ROOT, '..', 'SimMaster');
 const DESKTOP_ROOT = path.join(REPO_ROOT, 'desktop');
@@ -149,9 +150,10 @@ function detectHostRid() {
   return `linux-${arch}`;
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   let rid = detectHostRid();
   let releaseDir = path.join(REPO_ROOT, 'release');
+  let versionOverride = null;
   let skipZip = false;
   let webOnly = false;
   let skipWeb = false;
@@ -181,6 +183,10 @@ function parseArgs(argv) {
       releaseDir = path.resolve(argv[++i]);
     } else if (arg.startsWith('--output=')) {
       releaseDir = path.resolve(arg.slice('--output='.length));
+    } else if (arg === '--version' && i + 1 < argv.length) {
+      versionOverride = argv[++i];
+    } else if (arg.startsWith('--version=')) {
+      versionOverride = arg.slice('--version='.length);
     }
   }
 
@@ -193,6 +199,7 @@ function parseArgs(argv) {
     rid: normalizedRid,
     spec: RID_SPECS[normalizedRid],
     releaseDir,
+    versionOverride: versionOverride?.trim() || null,
     skipZip,
     webOnly,
     skipWeb,
@@ -359,41 +366,121 @@ function resolveRceditBin() {
   return firstExistingFile(candidates);
 }
 
-function resolveReleaseVersion(appVersion) {
+export function formatLocalBuildTimestamp(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`;
+}
+
+export function isReleaseTagString(value) {
+  return typeof value === 'string' && /^v\S+/.test(value.trim());
+}
+
+function queryGitReleaseInfo(repoRoot = REPO_ROOT) {
   const statusRes = spawnSync('git', ['status', '--porcelain', '--', ':(exclude)agents/'], {
-    cwd: REPO_ROOT,
+    cwd: repoRoot,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
     windowsHide: true,
   });
   const isDirty = statusRes.status === 0 && statusRes.stdout.trim().length > 0;
-  const dirtySuffix = isDirty ? '-dirty' : '';
 
-  if (process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME?.trim()) {
-    return `${process.env.GITHUB_REF_NAME.trim()}${dirtySuffix}`;
-  }
-
-  const tagRes = spawnSync('git', ['describe', '--tags', '--exact-match'], {
-    cwd: REPO_ROOT,
+  const tagRes = spawnSync('git', ['describe', '--exact-match', '--tags', '--match', 'v*'], {
+    cwd: repoRoot,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
     windowsHide: true,
   });
-  if (tagRes.status === 0 && tagRes.stdout.trim()) {
-    return `${tagRes.stdout.trim()}${dirtySuffix}`;
-  }
+  const exactVTag = tagRes.status === 0 && tagRes.stdout.trim() ? tagRes.stdout.trim() : null;
 
   const shaRes = spawnSync('git', ['rev-parse', '--short', 'HEAD'], {
-    cwd: REPO_ROOT,
+    cwd: repoRoot,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
     windowsHide: true,
   });
-  if (shaRes.status === 0 && shaRes.stdout.trim()) {
-    return `${shaRes.stdout.trim()}${dirtySuffix}`;
+  const shortSha = shaRes.status === 0 && shaRes.stdout.trim() ? shaRes.stdout.trim() : null;
+
+  return { isDirty, exactVTag, shortSha };
+}
+
+export function resolveReleaseVersionInfo(
+  appVersion,
+  { versionOverride = null, env = process.env, now = new Date(), gitInfo = null, repoRoot = REPO_ROOT } = {},
+) {
+  const cliVersion = typeof versionOverride === 'string' ? versionOverride.trim() : '';
+  const envTag = typeof env?.SIMMASTER_RELEASE_TAG === 'string' ? env.SIMMASTER_RELEASE_TAG.trim() : '';
+  const ghRefType = typeof env?.GITHUB_REF_TYPE === 'string' ? env.GITHUB_REF_TYPE.trim().toLowerCase() : '';
+  const ghRefName =
+    ghRefType !== 'branch' && typeof env?.GITHUB_REF_NAME === 'string' ? env.GITHUB_REF_NAME.trim() : '';
+
+  // 1. Explicit release tag override (--version / SIMMASTER_RELEASE_TAG / GITHUB_REF_NAME starting with `v`)
+  const explicitTag = [cliVersion, envTag, ghRefName].find((cand) => isReleaseTagString(cand));
+  if (explicitTag) {
+    return {
+      releaseVersion: explicitTag,
+      expectedWebStampVersion: explicitTag,
+      isTagBuild: true,
+      isDirty: false,
+      shortSha: null,
+    };
   }
 
-  return `${appVersion}-local`;
+  const git = gitInfo || queryGitReleaseInfo(repoRoot);
+  const isDirty = Boolean(git.isDirty);
+  const dirtySuffix = isDirty ? '-dirty' : '';
+  const exactVTag = typeof git.exactVTag === 'string' && git.exactVTag.trim() ? git.exactVTag.trim() : null;
+  const shortSha = typeof git.shortSha === 'string' && git.shortSha.trim() ? git.shortSha.trim() : null;
+
+  // 2. Clean HEAD exactly matching a `v*` git tag -> clean release tag without timestamp
+  if (!cliVersion && !envTag && exactVTag && isReleaseTagString(exactVTag) && !isDirty) {
+    return {
+      releaseVersion: exactVTag,
+      expectedWebStampVersion: exactVTag,
+      isTagBuild: true,
+      isDirty: false,
+      shortSha,
+    };
+  }
+
+  // 3. Non-tag rolling dev/temp build -> prefix local compile timestamp YYYYMMDD-HHmm before short hash
+  const timestamp = formatLocalBuildTimestamp(now);
+  const explicitNonTag = cliVersion || envTag;
+  if (explicitNonTag) {
+    const releaseVersion = /^\d{8}-\d{4}-/.test(explicitNonTag)
+      ? explicitNonTag
+      : `${timestamp}-${explicitNonTag}`;
+    return {
+      releaseVersion,
+      expectedWebStampVersion: shortSha ? `${shortSha}${dirtySuffix}` : null,
+      isTagBuild: false,
+      isDirty,
+      shortSha,
+    };
+  }
+
+  if (shortSha) {
+    const webStampBase = exactVTag || shortSha;
+    return {
+      releaseVersion: `${timestamp}-${shortSha}${dirtySuffix}`,
+      expectedWebStampVersion: `${webStampBase}${dirtySuffix}`,
+      isTagBuild: false,
+      isDirty,
+      shortSha,
+    };
+  }
+
+  const fallbackStamp = appVersion.startsWith('v') ? appVersion : `v${appVersion}`;
+  return {
+    releaseVersion: `${timestamp}-${appVersion}-local`,
+    expectedWebStampVersion: fallbackStamp,
+    isTagBuild: false,
+    isDirty,
+    shortSha: null,
+  };
+}
+
+export function resolveReleaseVersion(appVersion, options = {}) {
+  return resolveReleaseVersionInfo(appVersion, options).releaseVersion;
 }
 
 function resolveElectronBuilderBin() {
@@ -1045,29 +1132,17 @@ async function createZipArchive(srcDir, destZip, { posixExec = false } = {}) {
   }
 }
 
-async function publishUnpackedArtifact(stageDir, unpackedRoot, baseName, label = 'unpacked artifact') {
+export async function publishUnpackedArtifact(stageDir, unpackedRoot, baseName, label = 'unpacked artifact') {
   await fs.mkdir(unpackedRoot, { recursive: true });
   const maxAttempts = 99;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const dirName = attempt === 1 ? baseName : `${baseName}-${attempt}`;
     const targetDir = path.join(unpackedRoot, dirName);
-    const backupDir = path.join(unpackedRoot, `.${dirName}-old-${Date.now()}`);
-    let movedOld = false;
 
     if (exists(targetDir)) {
-      try {
-        await fs.rename(targetDir, backupDir);
-        movedOld = true;
-      } catch (err) {
-        if (isLockError(err)) {
-          warnYellow(
-            `[package-desktop] WARNING: ${targetDir} is currently locked by a running process (${err.code}); falling back to next suffix.`,
-          );
-          continue;
-        }
-        throw err;
-      }
+      // Preserve historical or active unpacked directories; resolve same-minute collisions with -2/-3 suffix.
+      continue;
     }
 
     const tmpSyncDir = path.join(unpackedRoot, `.sync-tmp-${dirName}-${Date.now()}`);
@@ -1085,12 +1160,9 @@ async function publishUnpackedArtifact(stageDir, unpackedRoot, baseName, label =
       }
     } catch (err) {
       await fs.rm(tmpSyncDir, { recursive: true, force: true }).catch(() => {});
-      if (movedOld && !exists(targetDir) && exists(backupDir)) {
-        await fs.rename(backupDir, targetDir).catch(() => {});
-      }
-      if (isLockError(err)) {
+      if (isLockError(err) || (err && err.code === 'EEXIST')) {
         warnYellow(
-          `[package-desktop] WARNING: ${targetDir} is currently locked (${err.code}); falling back to next suffix.`,
+          `[package-desktop] WARNING: ${targetDir} is currently unavailable (${err.code}); falling back to next suffix.`,
         );
         continue;
       }
@@ -1100,22 +1172,12 @@ async function publishUnpackedArtifact(stageDir, unpackedRoot, baseName, label =
     const now = new Date();
     await fs.utimes(targetDir, now, now).catch(() => {});
 
-    if (movedOld && exists(backupDir)) {
-      await fs.rm(backupDir, { recursive: true, force: true }).catch((err) => {
-        if (isLockError(err)) {
-          warnYellow(
-            `[package-desktop] WARNING: Temporary backup ${backupDir} is locked (${err.code}); will clean on next run.`,
-          );
-        }
-      });
-    }
-
     console.log(`[package-desktop] Published ${label} -> ${targetDir}`);
     return { targetDir, suffixIndex: attempt };
   }
 
   throw new Error(
-    `Failed to publish ${label} under ${unpackedRoot}: all ${maxAttempts} suffixes for ${baseName} were locked.`,
+    `Failed to publish ${label} under ${unpackedRoot}: all ${maxAttempts} suffixes for ${baseName} were occupied.`,
   );
 }
 
@@ -1206,7 +1268,7 @@ async function cleanupObsoleteReleaseArtifacts(releaseDir) {
   }
 }
 
-async function pruneOldDistArchives(distDir, matchRegex, keepFileName) {
+export async function pruneOldDistArchives(distDir, matchRegex, keepFileName) {
   if (!exists(distDir)) return;
   const entries = await fs.readdir(distDir, { withFileTypes: true });
   for (const entry of entries) {
@@ -1864,6 +1926,7 @@ async function main() {
         'Options:',
         `  --rid, -r <rid>        Target RID: win-x64, linux-x64, osx-arm64 (default: ${detectHostRid()})`,
         `  --output, -o <dir>     Release output directory (default: ${path.join(REPO_ROOT, 'release')})`,
+        '  --version <ver>        Explicit release tag (e.g. v0.14.0 omits timestamp; non-tag dev builds use YYYYMMDD-HHmm-<sha>)',
         '  --skip-zip             Build unpacked directories only; skip creating .zip archives',
         '  --web-only             Package only release/unpacked/SimMaster-<ver>-web/, release/dist/SimMaster-<ver>-web.zip, and SHA256SUMS.txt',
         '  --skip-web             Skip updating release/unpacked/SimMaster-<ver>-web/ and release/dist/SimMaster-<ver>-web.zip',
@@ -1877,24 +1940,46 @@ async function main() {
 
   const pkgJson = JSON.parse(await fs.readFile(path.join(REPO_ROOT, 'package.json'), 'utf8'));
   const appVersion = pkgJson.version || '0.13.0';
-  const releaseVer = resolveReleaseVersion(appVersion);
-  if (releaseVer.endsWith('-dirty')) {
+  const versionInfo = resolveReleaseVersionInfo(appVersion, {
+    versionOverride: opts.versionOverride,
+  });
+  const releaseVer = versionInfo.releaseVersion;
+  if (versionInfo.isDirty) {
     console.warn(`[package-desktop] WARNING: packaging a dirty working tree (${releaseVer}); commit changes first for clean release hashes.`);
   }
   if (!opts.dryRun && !opts.skipWeb) {
     const webStampPath = path.join(BUILD_ROOT, 'web-build-version.txt');
     const stampedVer = exists(webStampPath) ? fsSync.readFileSync(webStampPath, 'utf8').trim() : '';
     const webBuilt = exists(path.join(BUILD_ROOT, 'web', 'index.html'));
-    if (!webBuilt || stampedVer !== releaseVer) {
+    const expectedStamp = versionInfo.expectedWebStampVersion;
+    if (!webBuilt || (expectedStamp && stampedVer !== expectedStamp)) {
       console.log(
-        `[package-desktop] Rebuilding build/web to match release version ${releaseVer} (was: ${stampedVer || 'unbuilt'})...`,
+        `[package-desktop] Rebuilding build/web to match build version ${expectedStamp || releaseVer} (was: ${stampedVer || 'unbuilt'})...`,
       );
-      const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-      const buildRes = spawnSync(npmBin, ['--prefix', 'web', 'run', 'build'], {
-        cwd: REPO_ROOT,
-        stdio: 'inherit',
+      const childEnv = { ...process.env };
+      if (versionInfo.isTagBuild) {
+        childEnv.GITHUB_REF_TYPE = 'tag';
+        childEnv.GITHUB_REF_NAME = releaseVer;
+      }
+      const pnpmBin = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+      const pnpmCheck = spawnSync(pnpmBin, ['--version'], {
+        stdio: 'ignore',
         shell: process.platform === 'win32',
+        windowsHide: true,
       });
+      const buildRes = pnpmCheck.status === 0
+        ? spawnSync(pnpmBin, ['--filter', '@simmaster/web', 'build'], {
+            cwd: REPO_ROOT,
+            env: childEnv,
+            stdio: 'inherit',
+            shell: process.platform === 'win32',
+          })
+        : spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['--prefix', 'web', 'run', 'build'], {
+            cwd: REPO_ROOT,
+            env: childEnv,
+            stdio: 'inherit',
+            shell: process.platform === 'win32',
+          });
       if (buildRes.status !== 0) {
         throw new Error(`Failed to rebuild build/web for release version ${releaseVer} (exit=${buildRes.status}).`);
       }
@@ -2036,14 +2121,17 @@ async function main() {
     }
   }
 
-  if (!opts.skipZip || opts.webOnly) {
+  if ((!opts.skipZip && !opts.webOnly && !opts.skipWeb && versionInfo.isTagBuild)) {
     await pruneStaleDistArchives(distDir, releaseVer);
   }
   const checksumLines = await writeSha256Sums(distDir);
   console.log(`[package-desktop] Updated ${path.join(distDir, 'SHA256SUMS.txt')} (${checksumLines.length} archive(s)).`);
 }
 
-main().catch((err) => {
-  console.error('[package-desktop] Failed:', err.message || err);
-  process.exit(1);
-});
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;
+if (isMain) {
+  main().catch((err) => {
+    console.error('[package-desktop] Failed:', err.message || err);
+    process.exit(1);
+  });
+}
