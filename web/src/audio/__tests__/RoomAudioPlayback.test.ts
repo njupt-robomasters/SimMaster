@@ -92,10 +92,11 @@ describe('room BGM drift control', () => {
     audio.setRoomAudioAnchor(anchor(MatchStage.InProgress, true));
     expect(el.playbackRate).toBe(1);
     expect(el.paused).toBe(true);
+    expect(el.currentTime).toBeCloseTo(0.05);
     expect(vi.getTimerCount()).toBe(0);
     audio.setRoomAudioAnchor(live);
     expect(el.paused).toBe(false);
-    expect(el.playbackRate).toBeGreaterThan(1);
+    expect(el.playbackRate).toBe(1);
     audio.setMuted(true, { persist: false });
     expect(el.playbackRate).toBe(1);
     expect(vi.getTimerCount()).toBe(0);
@@ -126,6 +127,17 @@ describe('room BGM drift control', () => {
     audio.setRoomAudioAnchor(anchor(MatchStage.Preparation));
     expect(Media.elements).toHaveLength(1);
     expect(Media.elements[0].currentTime).toBe(0);
+  });
+
+  it('cancels a pending switch when a reset returns to the previous track before asset loading finishes', async () => {
+    audio.setRoomAudioAnchor(anchor(MatchStage.NotStarted));
+    await vi.advanceTimersByTimeAsync(0);
+    audio.setRoomAudioAnchor(anchor(MatchStage.Preparation));
+    audio.setRoomAudioAnchor(anchor(MatchStage.NotStarted));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(audio.getState().activeBgm).toBe('robot_heart');
+    expect(Media.elements.filter((el) => !el.paused)).toHaveLength(1);
+    expect(Media.elements.at(-1)?.src).toContain('robot_heart');
   });
 
   it('recalculates the countdown cursor after decoding and suppresses stale or interrupted cues', async () => {
