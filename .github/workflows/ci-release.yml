@@ -636,11 +636,6 @@ jobs:
       - name: Checkout repository (for root functions/)
         uses: actions/checkout@v4
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: ${{ env.PNPM_VERSION }}
-
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -719,8 +714,14 @@ jobs:
           PY
 
       - name: Deploy web bundle and Pages Functions to Cloudflare Pages
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy build/pages-deploy --project-name=${{ vars.CF_PAGES_PROJECT || 'simmaster' }} --branch=${{ contains(github.ref_name, '-') && 'preview' || 'main' }} --commit-dirty=true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_PROJECT: ${{ vars.CF_PAGES_PROJECT || 'simmaster' }}
+          CF_BRANCH: ${{ contains(github.ref_name, '-') && 'preview' || 'main' }}
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@3 pages deploy build/pages-deploy \
+            --project-name="$CF_PROJECT" \
+            --branch="$CF_BRANCH" \
+            --commit-dirty=true
