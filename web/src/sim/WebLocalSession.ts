@@ -58,9 +58,9 @@ import {
   applyArmorHitsToReferee, applyDrivingModeGate, assembleCombatTargets, assembleRenderFrameState,
   assembleWebMatchSnapshot, buildAutoAimUpdateParams,
   collectOnlineRobotPositions, computeBallisticsWorldBounds, consumePendingDirectInput,
-  EMPTY_DIRECT_INPUT, mergeDirectControlInput,
+  EMPTY_DIRECT_INPUT, isSemiAutoLauncher, mergeDirectControlInput,
   resolveLocalChassisPowerPolicy, resolveMuzzleSpeedMps, resolveNonOverlappingSpawnPose,
-  resolveSessionSpawnPose,
+  resolveSessionSpawnPose, resolveWeaponAmmoType,
   type LocalChassisEnergyTelemetry, type WebMatchSnapshot,
 } from './sessionFrameAssembler';
 
@@ -173,6 +173,8 @@ export class WebLocalSession implements ISimulationSession {
   private wasAutoAimActiveLastStep = false;
   private fireCooldownSec = 0;
   private fireTriggerBufferSec = 0;
+  private wasFirePrimaryHeld = false;
+  private semiAutoAutoAimArmed = false;
   private pendingRuneMask = 0;
   private runeRetryClockSec = 0;
   private readonly propController: ArenaPropController;
@@ -542,8 +544,9 @@ export class WebLocalSession implements ISimulationSession {
     if (!Number.isFinite(rawSpeed) || rawSpeed <= 0.1) return null;
     const speed = Math.round(rawSpeed * 10000) / 10000;
 
-    const isHeavy = robotId % 100 === 1;
-    const ammoType: ProjectileAmmoType = isHeavy ? '42mm' : '17mm';
+    const profileId = this.referee.getRobotInternal(robotId)?.profileId ?? this.localProfileId;
+    const ammoType: ProjectileAmmoType = resolveWeaponAmmoType(robotId, this.registry.getSync(profileId));
+    const isHeavy = ammoType === '42mm';
     this.referee.tryFire(robotId, speed, {
       heavy: isHeavy,
       protectHeat: false,
@@ -1257,6 +1260,8 @@ export class WebLocalSession implements ISimulationSession {
     this.lastArmorHits = [];
     this.fireCooldownSec = 0;
     this.fireTriggerBufferSec = 0;
+    this.wasFirePrimaryHeld = false;
+    this.semiAutoAutoAimArmed = false;
     this.pendingRuneMask = 0;
     this.runeRetryClockSec = 0;
     this.powerRuneKeyHeld = false;
@@ -1276,6 +1281,8 @@ export class WebLocalSession implements ISimulationSession {
     this.pendingInput.wheelDelta = 0;
     this.pendingInput.jumpJustPressed = false;
     this.pendingInput.firePrimary = false;
+    this.wasFirePrimaryHeld = false;
+    this.semiAutoAutoAimArmed = false;
   }
 
   private placeRobotAtSpawn(robotId: number, avoidOverlap: boolean): void {
@@ -1428,6 +1435,8 @@ export class WebLocalSession implements ISimulationSession {
 
     this.fireCooldownSec = 0;
     this.fireTriggerBufferSec = 0;
+    this.wasFirePrimaryHeld = false;
+    this.semiAutoAutoAimArmed = false;
     this.pendingRuneMask = 0;
     this.runeRetryClockSec = 0;
     this.propController.matchReset();
@@ -1522,6 +1531,10 @@ export class WebLocalSession implements ISimulationSession {
     this.autoAimer.release();
     this.lastAutoAim = null;
     this.lastAutoAimTelemetry = this.autoAimer.telemetry;
+    this.fireCooldownSec = 0;
+    this.fireTriggerBufferSec = 0;
+    this.wasFirePrimaryHeld = false;
+    this.semiAutoAutoAimArmed = false;
     this.pendingRuneMask = 0;
     this.runeRetryClockSec = 0;
     this.externalChassisEnergy = null;
@@ -1788,6 +1801,9 @@ export class WebLocalSession implements ISimulationSession {
       this.lastAutoAim = null;
       this.lastAutoAimTelemetry = this.autoAimer.telemetry;
       this.lastArmorHits = [];
+      this.fireTriggerBufferSec = 0;
+      this.wasFirePrimaryHeld = false;
+      this.semiAutoAutoAimArmed = false;
       const { viewedRobotId, viewedState, viewedManifest } = this.resolveViewedCameraTarget();
       const activePhysicsId = this.localRobotId > 0 ? this.localRobotId : 0;
       const camOut = this.camera.update(realDtSec, rawInput, viewedState, viewedManifest, {
@@ -1973,17 +1989,40 @@ export class WebLocalSession implements ISimulationSession {
       this.lastAutoAimTelemetry = this.autoAimer.telemetry;
     }
 
+    const ammoType = resolveWeaponAmmoType(this.localRobotId, localManifest);
+    const isHeavy = ammoType === '42mm';
+    const isSemiAuto = isSemiAutoLauncher(ammoType);
+    const firePrimaryPressed = canDriveRobot && rawInput.firePrimary;
+    const firePrimaryRisingEdge = firePrimaryPressed && !this.wasFirePrimaryHeld;
+    this.wasFirePrimaryHeld = firePrimaryPressed;
+
     // Never fire a stale buffered LMB click right when RMB auto-aim is released without holding LMB
-    if (!autoAimActive && this.wasAutoAimActiveLastStep && !rawInput.firePrimary) {
+    if (!autoAimActive && this.wasAutoAimActiveLastStep && !firePrimaryPressed) {
       this.fireTriggerBufferSec = 0;
+      this.semiAutoAutoAimArmed = false;
     }
     this.wasAutoAimActiveLastStep = autoAimActive;
 
     this.fireCooldownSec = Math.max(0, this.fireCooldownSec - localRobotDtSec);
-    if (!postLocalRails.shooterPowerOn || postScreenBlocked) {
+    if (!canDriveRobot || !postLocalRails.shooterPowerOn || postScreenBlocked) {
       this.fireTriggerBufferSec = 0;
+      this.semiAutoAutoAimArmed = false;
+    } else if (isSemiAuto) {
+      // Heavy 42mm semi-auto gate: strictly 1 shot per rising edge of LMB press.
+      // When RMB auto-aim is active, holding LMB keeps a single shot armed until auto-aim
+      // converges and fires 1 shell, then requires releasing LMB before another shell can fire.
+      if (firePrimaryRisingEdge) {
+        this.fireTriggerBufferSec = 0.14;
+        this.semiAutoAutoAimArmed = autoAimActive;
+      } else {
+        this.fireTriggerBufferSec = Math.max(0, this.fireTriggerBufferSec - localRobotDtSec);
+        if (!firePrimaryPressed || !autoAimActive) {
+          this.semiAutoAutoAimArmed = false;
+        }
+      }
     } else {
-      this.fireTriggerBufferSec = canDriveRobot && rawInput.firePrimary
+      this.semiAutoAutoAimArmed = false;
+      this.fireTriggerBufferSec = firePrimaryPressed
         ? 0.14
         : Math.max(0, this.fireTriggerBufferSec - localRobotDtSec);
     }
@@ -2015,17 +2054,19 @@ export class WebLocalSession implements ISimulationSession {
       !autoAimActive ||
       (!runeBurstSuppressed &&
         Boolean(this.lastAutoAimTelemetry.locked && this.lastAutoAim?.firePermitted));
+    const triggerWantsFire = isSemiAuto
+      ? this.fireTriggerBufferSec > 0 || (autoAimActive && this.semiAutoAutoAimArmed)
+      : firePrimaryPressed || this.fireTriggerBufferSec > 0;
     if (
       canDriveRobot &&
       !postScreenBlocked &&
       postLocalRails.shooterPowerOn &&
-      (rawInput.firePrimary || this.fireTriggerBufferSec > 0) &&
+      triggerWantsFire &&
       localState &&
       camOut.mounts &&
       this.fireCooldownSec <= 1e-8 &&
       autoAimFireAllowed
     ) {
-      const isHeavy = this.localRobotId % 100 === 1;
       const nominalSpeed = resolveMuzzleSpeedMps(isHeavy, this.parameters);
       const sampledVelocity = sampleDispersedVelocity(
         camOut.mounts.muzzleForward,
@@ -2041,6 +2082,7 @@ export class WebLocalSession implements ISimulationSession {
       });
       if (perm.allowed) {
         this.fireTriggerBufferSec = 0;
+        this.semiAutoAutoAimArmed = false;
         this.lastShotSpeedByRobot.set(this.localRobotId, actualSpeedMps);
         if (autoAimActive && this.lastAutoAim?.kind === 'power-rune-blade') {
           this.pendingRuneMask = currentRuneLitMask;
@@ -2051,7 +2093,7 @@ export class WebLocalSession implements ISimulationSession {
           camOut.mounts.muzzlePosition,
           sampledVelocity,
           actualSpeedMps,
-          isHeavy ? '42mm' : '17mm',
+          ammoType,
         );
         spawnedShot.velocity = { ...sampledVelocity };
         for (const listener of this.shotFiredListeners) {

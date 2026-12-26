@@ -447,6 +447,7 @@ export class InputAdapter {
       return createIdleDirectControlInput(this.cameraMode);
     }
 
+    this.pointer.syncNativePointerLockIfLost(this.pointerCallbacks());
     this.latch.pollRuneHold(nowMs, this.latchCallbacks());
     const kb = this.keyBindings;
     // Last-key-wins opposing-key resolution (no dead-lock when holding A+D or W+S simultaneously).

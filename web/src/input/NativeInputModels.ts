@@ -87,25 +87,39 @@ export interface PointerButtonSyncResult {
 /**
  * 1:1 port of native `ViewportPointerButtonState` (`ViewportMouseCapturePolicy.cs`):
  * - Tracks simultaneous LMB/RMB edges cleanly across pointer events.
- * - Suppresses accidental LMB firing on the very click that acquires pointer lock
- *   (`suppressLeftUntilRelease`), while letting RMB immediately capture & auto-aim.
+ * - Suppresses accidental LMB firing AND premature RMB auto-aim on the very click that
+ *   acquires pointer lock (`suppressLeftUntilRelease` / `suppressRightUntilRelease`),
+ *   requiring a fresh press after pointer lock is active.
  */
 export class ViewportPointerButtonState {
   private leftPressed = false;
   private rightPressed = false;
   private suppressLeftUntilRelease = false;
+  private suppressRightUntilRelease = false;
   private pendingLeftClick = false;
 
   get isLeftPressed(): boolean {
-    return this.leftPressed;
+    return this.leftPressed && !this.suppressLeftUntilRelease;
   }
 
   get isRightPressed(): boolean {
+    return this.rightPressed && !this.suppressRightUntilRelease;
+  }
+
+  get isRawLeftPressed(): boolean {
+    return this.leftPressed;
+  }
+
+  get isRawRightPressed(): boolean {
     return this.rightPressed;
   }
 
   get isLeftSuppressedUntilRelease(): boolean {
     return this.suppressLeftUntilRelease;
+  }
+
+  get isRightSuppressedUntilRelease(): boolean {
+    return this.suppressRightUntilRelease;
   }
 
   get hasPendingLeftClick(): boolean {
@@ -116,7 +130,7 @@ export class ViewportPointerButtonState {
     isLeftButtonPressed: boolean,
     isRightButtonPressed: boolean,
     update: PointerButtonUpdate,
-    isMouseCaptured: boolean,
+    _isMouseCaptured: boolean,
   ): PointerButtonSyncResult {
     const prevLeft = this.leftPressed;
     const prevRight = this.rightPressed;
@@ -145,18 +159,24 @@ export class ViewportPointerButtonState {
     if (leftReleasedEdge || !nextLeft) {
       this.suppressLeftUntilRelease = false;
     }
+    if (rightReleasedEdge || !nextRight) {
+      this.suppressRightUntilRelease = false;
+    }
 
     if (leftPressedEdge && !this.suppressLeftUntilRelease) {
       this.pendingLeftClick = true;
     }
 
+    const effectiveLeft = nextLeft && !this.suppressLeftUntilRelease;
+    const effectiveRight = nextRight && !this.suppressRightUntilRelease;
+
     return {
-      leftPressedEdge,
+      leftPressedEdge: leftPressedEdge && !this.suppressLeftUntilRelease,
       leftReleasedEdge,
-      rightPressedEdge,
+      rightPressedEdge: rightPressedEdge && !this.suppressRightUntilRelease,
       rightReleasedEdge,
-      isLeftPressed: nextLeft,
-      isRightPressed: nextRight,
+      isLeftPressed: effectiveLeft,
+      isRightPressed: effectiveRight,
     };
   }
 
@@ -166,7 +186,15 @@ export class ViewportPointerButtonState {
   }
 
   markCaptureEnteredByRightButton(): void {
+    this.suppressRightUntilRelease = true;
+  }
+
+  clearLeftSuppression(): void {
     this.suppressLeftUntilRelease = false;
+  }
+
+  clearRightSuppression(): void {
+    this.suppressRightUntilRelease = false;
   }
 
   consumeLeftFireInput(): boolean {
@@ -180,17 +208,18 @@ export class ViewportPointerButtonState {
   }
 
   onPointerCaptureLost(): void {
-    const hadActive = this.leftPressed || this.rightPressed;
     this.leftPressed = false;
     this.rightPressed = false;
     this.suppressLeftUntilRelease = false;
-    if (hadActive) this.pendingLeftClick = false;
+    this.suppressRightUntilRelease = false;
+    this.pendingLeftClick = false;
   }
 
   reset(): void {
     this.leftPressed = false;
     this.rightPressed = false;
     this.suppressLeftUntilRelease = false;
+    this.suppressRightUntilRelease = false;
     this.pendingLeftClick = false;
   }
 }
