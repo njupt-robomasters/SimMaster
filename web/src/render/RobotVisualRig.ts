@@ -91,9 +91,26 @@ interface BoundLinkRuntime {
 
 interface OverheadBarHandle {
   sprite: THREE.Sprite;
-  canvas: HTMLCanvasElement;
-  ctx: CanvasRenderingContext2D | null;
+  canvases: [HTMLCanvasElement, HTMLCanvasElement];
+  ctxs: [CanvasRenderingContext2D | null, CanvasRenderingContext2D | null];
+  textures: [THREE.CanvasTexture, THREE.CanvasTexture];
+  activeSlot: 0 | 1;
   texture: THREE.CanvasTexture;
+  lastKey: string;
+}
+
+/**
+ * Double-buffered 128x4 RGBA `DataTexture` strip for each robot's LI01 rear `health_bar`.
+ * Ping-ponging two pre-allocated `DataTexture` slots on bucket change triggers synchronous GPU
+ * upload + bind-group refresh across Three.js r175 WebGPU and WebGL2 with zero CanvasTexture
+ * driver lag and zero cross-robot bind-group aliasing in multiplayer.
+ */
+interface RobotHealthStrip {
+  width: number;
+  height: number;
+  buffers: [Uint8Array, Uint8Array];
+  textures: [THREE.DataTexture, THREE.DataTexture];
+  activeSlot: 0 | 1;
   lastKey: string;
 }
 
@@ -134,10 +151,7 @@ interface RobotInstance {
   rearLedInverted: boolean;
   healthBarUvReversed: boolean;
   overheadBar: OverheadBarHandle;
-  healthStripCanvas: HTMLCanvasElement | null;
-  healthStripTex: THREE.CanvasTexture | null;
-  healthStripImageData: ImageData | null;
-  lastHealthStripKey: string;
+  healthStrip: RobotHealthStrip | null;
 }
 
 const VALID_STICKER_NUMBERS = new Set([1, 2, 3, 4, 5, 7]);
@@ -414,13 +428,109 @@ function hasUsableUvs(geo: THREE.BufferGeometry): boolean {
   return maxU - minU > 1e-4 || maxV - minV > 1e-4;
 }
 
+const HEALTH_STRIP_WIDTH = 128;
+const HEALTH_STRIP_HEIGHT = 4;
+
+function makeLinearHealthStripTexture(
+  data: Uint8Array,
+  width: number,
+  height: number,
+): THREE.DataTexture {
+  const tex = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.flipY = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createRobotHealthStrip(): RobotHealthStrip {
+  const byteLen = HEALTH_STRIP_WIDTH * HEALTH_STRIP_HEIGHT * 4;
+  // Pre-fill both buffers to full white (100% strip coverage) so Frame 0 before first redraw
+  // can never sample an all-zero transparent texture on WebGPU/WebGL2.
+  const buf0 = new Uint8Array(byteLen);
+  const buf1 = new Uint8Array(byteLen);
+  buf0.fill(255);
+  buf1.fill(255);
+  const tex0 = makeLinearHealthStripTexture(buf0, HEALTH_STRIP_WIDTH, HEALTH_STRIP_HEIGHT);
+  const tex1 = makeLinearHealthStripTexture(buf1, HEALTH_STRIP_WIDTH, HEALTH_STRIP_HEIGHT);
+  return {
+    width: HEALTH_STRIP_WIDTH,
+    height: HEALTH_STRIP_HEIGHT,
+    buffers: [buf0, buf1],
+    textures: [tex0, tex1],
+    activeSlot: 0,
+    lastKey: '',
+  };
+}
+
 /**
- * Synthesize `TEXCOORD_0` UVs on UV-less or zero-UV `health_bar` meshes from vertex local Z span
- * (`u = (z - minZ) / (maxZ - minZ)`, `v = 0.5`), matching `SimRender/assets/resident.cpp:222` & `props.hlsli:260`.
+ * Isolates dynamic per-robot emissive/sprite materials in Three.js r175 WebGPU's
+ * `Nodes.nodeBuilderCache` (where `RenderObject.getMaterialCacheKey()` hashes only
+ * `texture.mapping`, ignoring `texture.uuid` and `material.uuid`), preventing Red and Blue
+ * multiplayer robots from sharing one `NodeMaterialObserver` / `MaterialReferenceNode`.
+ */
+function tagRobotDynamicCacheKey(mat: THREE.Material, tag: string): void {
+  const prevCacheKey = mat.customProgramCacheKey.bind(mat);
+  mat.customProgramCacheKey = () => {
+    const base = prevCacheKey();
+    if (!base) return tag;
+    if (base.includes(tag)) return base;
+    return `${tag}|${base}`;
+  };
+}
+
+/**
+ * Verifies that an existing `health_bar` mesh UV channel actually covers the full `[0, 1]`
+ * lateral `u` range linearly along link-local `Z` (rejecting V-only, zero, or cropped/inset UVs
+ * that would truncate outer ends of the physical LI01 strip).
+ */
+function hasFullSpanHealthBarUvs(geo: THREE.BufferGeometry): boolean {
+  const posAttr = geo.getAttribute('position');
+  const uvAttr = geo.getAttribute('uv');
+  if (!posAttr || !uvAttr || posAttr.count < 2 || uvAttr.count !== posAttr.count) return false;
+
+  let minU = Infinity;
+  let maxU = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  let uAtMinZ = 0;
+  let uAtMaxZ = 0;
+
+  for (let i = 0; i < posAttr.count; i++) {
+    const u = uvAttr.getX(i);
+    const z = posAttr.getZ(i);
+    if (!Number.isFinite(u) || !Number.isFinite(z)) return false;
+    if (u < minU) minU = u;
+    if (u > maxU) maxU = u;
+    if (z < minZ) {
+      minZ = z;
+      uAtMinZ = u;
+    }
+    if (z > maxZ) {
+      maxZ = z;
+      uAtMaxZ = u;
+    }
+  }
+
+  if (maxZ - minZ <= 1e-5) return false;
+  if (minU > 0.02 || maxU < 0.98 || maxU - minU < 0.96) return false;
+  if (Math.abs(uAtMaxZ - uAtMinZ) < 0.85) return false;
+  return true;
+}
+
+/**
+ * Synthesize canonical full-span `[0, 1]` `TEXCOORD_0` UVs on UV-less, zero-UV, or cropped-UV
+ * `health_bar` meshes from vertex local Z span (`u = (z - minZ) / (maxZ - minZ)`, `v = 0.5`),
+ * matching `SimRender/assets/resident.cpp:222` & `props.hlsli:260` 1:1.
  */
 function synthesizeHealthBarUvs(mesh: THREE.Mesh, ownedGeometries: THREE.BufferGeometry[]): void {
   const geo = mesh.geometry;
-  if (!geo || hasUsableUvs(geo)) return;
+  if (!geo || hasFullSpanHealthBarUvs(geo)) return;
   const posAttr = geo.getAttribute('position');
   if (!posAttr || posAttr.count === 0) return;
 
@@ -435,7 +545,7 @@ function synthesizeHealthBarUvs(mesh: THREE.Mesh, ownedGeometries: THREE.BufferG
   const cloned = geo.clone();
   const uvs = new Float32Array(posAttr.count * 2);
   for (let i = 0; i < posAttr.count; i++) {
-    uvs[i * 2] = (posAttr.getZ(i) - minZ) / span;
+    uvs[i * 2] = THREE.MathUtils.clamp((posAttr.getZ(i) - minZ) / span, 0, 1);
     uvs[i * 2 + 1] = 0.5;
   }
   cloned.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
@@ -766,21 +876,28 @@ function tuneRobotMaterial(
   mat.needsUpdate = true;
 }
 
-function createOverheadBar(): OverheadBarHandle {
-  const canvas = createCanvas2D(320, 64);
-  const ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.minFilter = THREE.LinearFilter;
-  texture.magFilter = THREE.LinearFilter;
+function createOverheadBar(robotId: number): OverheadBarHandle {
+  const mkSlot = () => {
+    const canvas = createCanvas2D(320, 64);
+    const ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.minFilter = THREE.LinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    texture.generateMipmaps = false;
+    return { canvas, ctx, texture };
+  };
+  const s0 = mkSlot();
+  const s1 = mkSlot();
 
   const mat = new THREE.SpriteMaterial({
-    map: texture,
+    map: s0.texture,
     transparent: true,
     depthTest: true,
     depthWrite: false,
     toneMapped: false,
   });
+  tagRobotDynamicCacheKey(mat, `robot-overhead-hp:${robotId}`);
   const sprite = new THREE.Sprite(mat);
   sprite.name = 'RobotOverheadHealthBar';
   sprite.userData.isOverheadHealthBar = true;
@@ -789,7 +906,15 @@ function createOverheadBar(): OverheadBarHandle {
   sprite.scale.set(OVERHEAD_BAR_WIDTH_M, OVERHEAD_BAR_HEIGHT_M, 1);
   sprite.renderOrder = 20;
 
-  return { sprite, canvas, ctx, texture, lastKey: '' };
+  return {
+    sprite,
+    canvases: [s0.canvas, s1.canvas],
+    ctxs: [s0.ctx, s1.ctx],
+    textures: [s0.texture, s1.texture],
+    activeSlot: 0,
+    texture: s0.texture,
+    lastKey: '',
+  };
 }
 
 function redrawOverheadBar(handle: OverheadBarHandle, robot: RenderRobotState): void {
@@ -810,10 +935,14 @@ function redrawOverheadBar(handle: OverheadBarHandle, robot: RenderRobotState): 
   if (key === handle.lastKey) return;
   handle.lastKey = key;
 
-  const ctx = handle.ctx;
+  const nextSlot: 0 | 1 = handle.activeSlot === 0 ? 1 : 0;
+  const ctx = handle.ctxs[nextSlot];
   if (!ctx) return;
-  const w = handle.canvas.width;
-  const h = handle.canvas.height;
+  handle.activeSlot = nextSlot;
+  const canvas = handle.canvases[nextSlot];
+  const nextTex = handle.textures[nextSlot];
+  const w = canvas.width;
+  const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
 
   const isBlue = robot.team === 'blue';
@@ -899,7 +1028,11 @@ function redrawOverheadBar(handle: OverheadBarHandle, robot: RenderRobotState): 
     ctx.stroke();
   }
 
-  handle.texture.needsUpdate = true;
+  nextTex.needsUpdate = true;
+  handle.texture = nextTex;
+  const mat = handle.sprite.material as THREE.SpriteMaterial;
+  mat.map = nextTex;
+  mat.needsUpdate = true;
 }
 
 function buildWireframePlaceholder(
@@ -1391,7 +1524,7 @@ export class RobotVisualRigManager {
     const visualContainer = new THREE.Group();
     root.add(visualContainer);
 
-    const overheadBar = createOverheadBar();
+    const overheadBar = createOverheadBar(robot.robotId);
     root.add(overheadBar.sprite);
 
     const contactShadowMat = new THREE.MeshBasicMaterial({
@@ -1443,10 +1576,7 @@ export class RobotVisualRigManager {
       rearLedInverted: profile?.rearLedInverted ?? false,
       healthBarUvReversed: profile?.healthBarUvReversed ?? false,
       overheadBar,
-      healthStripCanvas: null,
-      healthStripTex: null,
-      healthStripImageData: null,
-      lastHealthStripKey: '',
+      healthStrip: null,
     };
 
     this.populateInstanceVisual(inst, robot, profile);
@@ -1495,7 +1625,9 @@ export class RobotVisualRigManager {
     inst.contactShadowDiameterM = Math.max(0.42, (profile?.collisionRadiusM ?? 0.3) * 2.6);
     inst.rearLedInverted = profile?.rearLedInverted ?? false;
     inst.healthBarUvReversed = profile?.healthBarUvReversed ?? false;
-    inst.lastHealthStripKey = '';
+    if (inst.healthStrip) {
+      inst.healthStrip.lastKey = '';
+    }
 
     this.populateInstanceVisual(inst, robot, profile);
   }
@@ -1534,6 +1666,15 @@ export class RobotVisualRigManager {
           const entry = matMap[copy.name];
           const group = entry?.materialGroup ?? inferMaterialGroupFromName(copy.name);
           tuneRobotMaterial(copy, group, this.plateFinish, this.cncFinish, finishTextures);
+          if (group === 'health_bar') {
+            // Clear any GLB dummy textures so Three.js r175 WebGPU TextureNode.getUniformHash()
+            // never aliases emissiveMap to a shared 1x1 white map, and isolate each robot instance's
+            // material cache key before bindMaterialEnvMap appends `|env:<id>`.
+            copy.map = null;
+            copy.roughnessMap = null;
+            copy.metalnessMap = null;
+            tagRobotDynamicCacheKey(copy, `robot-hp-strip:${inst.robotId}`);
+          }
           if (copy.map) {
             copy.map.anisotropy = this.maxAnisotropy;
           }
@@ -1564,22 +1705,14 @@ export class RobotVisualRigManager {
       }
     });
 
-    // Attach dynamic continuous health strip texture to health_bar materials
-    if (inst.healthBarMats.length > 0 && !inst.healthStripTex) {
-      const stripCanvas = createCanvas2D(128, 4);
-      const stripTex = new THREE.CanvasTexture(stripCanvas);
-      stripTex.colorSpace = THREE.NoColorSpace;
-      stripTex.minFilter = THREE.LinearFilter;
-      stripTex.magFilter = THREE.LinearFilter;
-      stripTex.wrapS = THREE.ClampToEdgeWrapping;
-      stripTex.wrapT = THREE.ClampToEdgeWrapping;
-      stripTex.generateMipmaps = false;
-      inst.healthStripCanvas = stripCanvas;
-      inst.healthStripTex = stripTex;
+    // Attach double-buffered DataTexture health strip to health_bar materials
+    if (inst.healthBarMats.length > 0 && !inst.healthStrip) {
+      inst.healthStrip = createRobotHealthStrip();
     }
-    if (inst.healthStripTex) {
+    if (inst.healthStrip) {
+      const activeTex = inst.healthStrip.textures[inst.healthStrip.activeSlot];
       for (const m of inst.healthBarMats) {
-        m.emissiveMap = inst.healthStripTex;
+        m.emissiveMap = activeTex;
         m.needsUpdate = true;
       }
     }
@@ -1867,60 +2000,42 @@ export class RobotVisualRigManager {
     unidirectional: boolean,
     uvReversed: boolean,
   ): void {
-    const canvas = inst.healthStripCanvas;
-    const tex = inst.healthStripTex;
-    if (!canvas || !tex) return;
-    const ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
-    if (!ctx) return;
+    const strip = inst.healthStrip;
+    if (!strip) return;
 
     const fracBucket = Math.round(THREE.MathUtils.clamp(fraction, 0, 1) * 100);
     const waveBucket = wavePhase >= 0 ? Math.round(wavePhase * 32) % 32 : -1;
     const key = `${fracBucket}|${waveBucket}|${unidirectional ? 1 : 0}|${uvReversed ? 1 : 0}`;
-    if (key === inst.lastHealthStripKey) return;
-    inst.lastHealthStripKey = key;
+    if (key === strip.lastKey) return;
+    strip.lastKey = key;
 
-    const w = canvas.width;
-    const h = canvas.height;
+    const nextSlot: 0 | 1 = strip.activeSlot === 0 ? 1 : 0;
+    strip.activeSlot = nextSlot;
+    const data = strip.buffers[nextSlot];
+    const w = strip.width;
+    const h = strip.height;
     const quantFrac = fracBucket / 100;
     const quantWave = waveBucket >= 0 ? waveBucket / 32 : -1;
 
-    if (typeof ctx.createImageData === 'function' && typeof ctx.putImageData === 'function') {
-      let img = inst.healthStripImageData;
-      if (!img || img.width !== w || img.height !== h) {
-        img = ctx.createImageData(w, h);
-        inst.healthStripImageData = img;
-      }
-      const data = img.data;
-      for (let x = 0; x < w; x++) {
-        const u = (x + 0.5) / w;
-        const mask = evaluateHealthStripMask(u, quantFrac, quantWave, unidirectional, uvReversed);
-        const byte = Math.round(THREE.MathUtils.clamp(mask, 0, 1) * 255);
-        for (let y = 0; y < h; y++) {
-          const idx = (y * w + x) * 4;
-          data[idx] = byte;
-          data[idx + 1] = byte;
-          data[idx + 2] = byte;
-          data[idx + 3] = 255;
-        }
-      }
-      ctx.putImageData(img, 0, 0);
-    } else {
-      ctx.fillStyle = '#000000';
-      ctx.fillRect(0, 0, w, h);
-      if (quantFrac > 0.001) {
-        for (let x = 0; x < w; x++) {
-          const u = (x + 0.5) / w;
-          const mask = evaluateHealthStripMask(u, quantFrac, quantWave, unidirectional, uvReversed);
-          if (mask > 0.004) {
-            const byte = Math.round(THREE.MathUtils.clamp(mask, 0, 1) * 255);
-            ctx.fillStyle = `rgb(${byte},${byte},${byte})`;
-            ctx.fillRect(x, 0, 1, h);
-          }
-        }
+    for (let x = 0; x < w; x++) {
+      const u = (x + 0.5) / w;
+      const mask = evaluateHealthStripMask(u, quantFrac, quantWave, unidirectional, uvReversed);
+      const byte = Math.round(THREE.MathUtils.clamp(mask, 0, 1) * 255);
+      for (let y = 0; y < h; y++) {
+        const idx = (y * w + x) * 4;
+        data[idx] = byte;
+        data[idx + 1] = byte;
+        data[idx + 2] = byte;
+        data[idx + 3] = 255;
       }
     }
 
-    tex.needsUpdate = true;
+    const nextTex = strip.textures[nextSlot];
+    nextTex.needsUpdate = true;
+    for (const mat of inst.healthBarMats) {
+      mat.emissiveMap = nextTex;
+      mat.needsUpdate = true;
+    }
   }
 
   private disposeInstance(inst: RobotInstance): void {
@@ -1937,11 +2052,15 @@ export class RobotVisualRigManager {
         }
       });
     }
-    inst.overheadBar.texture.dispose();
+    inst.overheadBar.textures[0].dispose();
+    inst.overheadBar.textures[1].dispose();
     (inst.overheadBar.sprite.material as THREE.SpriteMaterial).dispose();
     inst.contactShadowMat.dispose();
-    inst.healthStripTex?.dispose();
-    inst.healthStripImageData = null;
+    if (inst.healthStrip) {
+      inst.healthStrip.textures[0].dispose();
+      inst.healthStrip.textures[1].dispose();
+      inst.healthStrip = null;
+    }
   }
 
   dispose(): void {

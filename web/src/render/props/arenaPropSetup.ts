@@ -61,17 +61,19 @@ export function resolveEffectivePropLightRole(mesh: THREE.Mesh, lightRole: numbe
   return lightRole;
 }
 
-function tagDynamicEmissiveCacheKey(mat: THREE.MeshStandardMaterial): void {
+function tagDynamicEmissiveCacheKey(mat: THREE.MeshStandardMaterial, instanceKey = ''): void {
   const prevCacheKey = mat.customProgramCacheKey.bind(mat);
   mat.customProgramCacheKey = () => {
     const base = prevCacheKey();
-    // Include active emissiveMap.id so three@0.175.0 WebGPU RenderObjects (whose material cache key
-    // hashes only texture.mapping) never shares a stale 100%-HP bind group across Red/Blue outposts
-    // or across ping-pong DataTexture swaps (e.g. destroyed -> rebuilt 500/1000 = 50% HP bar).
+    // Include both per-prop instanceKey and active emissiveMap.id so three@0.175.0 WebGPU
+    // RenderObjects (whose material cache key hashes only texture.mapping) never share a stale
+    // bind group across Red/Blue props or across ping-pong DataTexture swaps.
     const emapId = mat.emissiveMap ? mat.emissiveMap.id : 0;
-    const tag = `${DYNAMIC_EMISSIVE_MAP_CACHE_TAG}:${emapId}`;
+    const tag = instanceKey
+      ? `${DYNAMIC_EMISSIVE_MAP_CACHE_TAG}:${instanceKey}:${emapId}`
+      : `${DYNAMIC_EMISSIVE_MAP_CACHE_TAG}:${emapId}`;
     if (!base) return tag;
-    if (base.includes(`${DYNAMIC_EMISSIVE_MAP_CACHE_TAG}:`)) return base;
+    if (base.includes(tag)) return base;
     return `${tag}|${base}`;
   };
 }
@@ -425,7 +427,7 @@ export function prepareInteractivePropLightTarget(
         hasVerticalHpStrip = true;
       }
     }
-    tagDynamicEmissiveCacheKey(cloned);
+    tagDynamicEmissiveCacheKey(cloned, `t${team}:r${lightRole}:s${slot}`);
     cloned.roughness = 0.24;
     cloned.metalness = 0.0;
     cloned.envMapIntensity = 0.45;
@@ -440,7 +442,7 @@ export function prepareInteractivePropLightTarget(
         hasVerticalHpStrip = true;
       }
     }
-    tagDynamicEmissiveCacheKey(cloned);
+    tagDynamicEmissiveCacheKey(cloned, `t${team}:r${lightRole}:s${slot}`);
     cloned.roughness = 0.28;
     cloned.metalness = 0.0;
     cloned.envMapIntensity = 0.45;
@@ -450,7 +452,7 @@ export function prepareInteractivePropLightTarget(
     // role 1 keeps contract-tested envMapIntensity = 0.55.
     hasRunePatternUvs = baked;
     cloned.emissiveMap = null;
-    tagDynamicEmissiveCacheKey(cloned);
+    tagDynamicEmissiveCacheKey(cloned, `t${team}:r${lightRole}:s${slot}`);
     cloned.roughness = lightRole === 14 ? 0.24 : 0.22;
     cloned.metalness = 0.02;
     cloned.envMapIntensity = lightRole === 14 ? 0.28 : 0.55;
