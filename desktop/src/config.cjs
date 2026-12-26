@@ -406,6 +406,41 @@ function saveDesktopConfig(configDir, config) {
   fs.renameSync(tmpPath, filePath);
 }
 
+/**
+ * Resolves the desktop window icon path, checking packaged `icons/` directories
+ * first and falling back to repo dev-mode `resources/` directories.
+ */
+function resolveWindowIconPath({
+  resourcesPath = null,
+  desktopRoot = null,
+  srcDir = null,
+  platform = process.platform,
+} = {}) {
+  const iconFiles = platform === 'win32'
+    ? ['icon.ico', 'icon.png']
+    : ['icon.png', 'icon.ico'];
+  const candidateDirs = [];
+  if (resourcesPath) candidateDirs.push(path.join(resourcesPath, 'app', 'icons'));
+  if (desktopRoot) candidateDirs.push(path.join(desktopRoot, 'icons'));
+  if (srcDir) candidateDirs.push(path.resolve(srcDir, '..', 'icons'));
+  if (desktopRoot) candidateDirs.push(path.join(desktopRoot, 'resources'));
+  if (srcDir) candidateDirs.push(path.resolve(srcDir, '..', 'resources'));
+
+  const seen = new Set();
+  for (const dir of candidateDirs) {
+    const resolvedDir = path.resolve(dir);
+    if (seen.has(resolvedDir)) continue;
+    seen.add(resolvedDir);
+    for (const file of iconFiles) {
+      const candidate = path.join(resolvedDir, file);
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+  }
+  return undefined;
+}
+
 module.exports = {
   DEFAULT_DESKTOP_CONFIG,
   MANAGED_GPU_ENV_KEYS,
@@ -421,4 +456,5 @@ module.exports = {
   normalizeGpuAdapters,
   loadDesktopConfig,
   saveDesktopConfig,
+  resolveWindowIconPath,
 };

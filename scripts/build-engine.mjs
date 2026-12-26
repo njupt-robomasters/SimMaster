@@ -7,7 +7,7 @@
  *
  * Defaults to `--self-contained` so `SimMaster.Engine` runs standalone without system .NET 8,
  * and stages `runtime/renode/` (trimmed portable Renode + `SimMaster.RenodePlugins.dll` + `.repl`s)
- * and `runtime/sensors/usbip_attach.py` alongside the published engine.
+ * and `runtime/scripts/usbip_attach.py` alongside the published engine.
  *
  * Usage:
  *   node scripts/build-engine.mjs [--rid win-x64|linux-x64|osx-arm64] [--configuration Release|Debug]
@@ -955,7 +955,11 @@ function stageSensorsRuntime(publishDir, platInfo) {
   if (!fs.existsSync(USBIP_ATTACH_SRC)) {
     throw new Error(`Missing sensor attach helper at ${USBIP_ATTACH_SRC}`);
   }
-  const dst = path.join(publishDir, 'runtime', 'sensors', 'usbip_attach.py');
+  const legacySensorsDir = path.join(publishDir, 'runtime', 'sensors');
+  if (fs.existsSync(legacySensorsDir)) {
+    fs.rmSync(legacySensorsDir, { recursive: true, force: true });
+  }
+  const dst = path.join(publishDir, 'runtime', 'scripts', 'usbip_attach.py');
   syncFile(USBIP_ATTACH_SRC, dst);
   if (platInfo.isPosix && process.platform !== 'win32') {
     fs.chmodSync(dst, 0o755);
@@ -963,7 +967,7 @@ function stageSensorsRuntime(publishDir, platInfo) {
   if (!fs.existsSync(dst) || fs.statSync(dst).size === 0) {
     throw new Error(`Failed to stage usbip_attach.py -> ${dst}`);
   }
-  console.log(`[build-engine] Staged runtime/sensors/usbip_attach.py -> ${dst}`);
+  console.log(`[build-engine] Staged runtime/scripts/usbip_attach.py -> ${dst}`);
 }
 
 async function stageRenodeRuntime(dotnet, opts, ridArtifactsDir) {

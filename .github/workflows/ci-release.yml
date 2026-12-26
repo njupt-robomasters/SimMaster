@@ -478,24 +478,67 @@ jobs:
           with zipfile.ZipFile(zip_path, "r") as zf:
               entries = {zi.filename: zi for zi in zf.infolist()}
           required = [
+              "LICENSE",
+              "THIRD-PARTY-LICENSES.md",
+              "licenses/chromium.html",
+              "licenses/electron-LICENSE.txt",
+              "resources/package-manifest.json",
+              "resources/app/icons/icon.png",
               f"resources/runtime/renode/{renode_bin}",
               "resources/runtime/renode/SimMaster.RenodePlugins.dll",
               "resources/runtime/renode/f407.repl",
               "resources/runtime/renode/h723.repl",
               "resources/runtime/renode/scripts/monitor.py",
-              "resources/runtime/sensors/usbip_attach.py",
+              "resources/runtime/scripts/usbip_attach.py",
               f"resources/runtime/mujoco/{mujoco_lib}",
               "resources/runtime/mujoco/VERSION",
               f"resources/runtime/render/{simrender_bin}",
           ]
           if rid == "win-x64":
               required.extend([
+                  "resources/app/icons/icon.ico",
                   "resources/runtime/render/dxcompiler.dll",
                   "resources/runtime/render/dxil.dll",
               ])
           missing = [p for p in required if p not in entries or entries[p].file_size == 0]
           if missing:
               raise SystemExit(f"{zip_path} missing required runtime entries: {missing}")
+          attach_entries = sorted(
+              name for name in entries
+              if name.rsplit("/", 1)[-1].lower() == "usbip_attach.py"
+          )
+          if attach_entries != ["resources/runtime/scripts/usbip_attach.py"]:
+              raise SystemExit(
+                  f"{zip_path} expected exactly one usbip_attach.py at resources/runtime/scripts/usbip_attach.py, found: {attach_entries}"
+              )
+          nested_engine_runtime = [
+              name for name in entries
+              if name == "resources/runtime/engine/runtime" or name.startswith("resources/runtime/engine/runtime/")
+          ]
+          if nested_engine_runtime:
+              raise SystemExit(
+                  f"{zip_path} contains nested resources/runtime/engine/runtime/: {nested_engine_runtime[:5]} (total {len(nested_engine_runtime)})"
+              )
+          forbidden_exact = [
+              p for p in (
+                  "Launch-SimMaster.cmd",
+                  "package-manifest.json",
+                  "licenses/LICENSE",
+                  "licenses/THIRD-PARTY-LICENSES.md",
+                  "licenses/NOTICE.txt",
+                  "LICENSES.chromium.html",
+              )
+              if p in entries
+          ]
+          if forbidden_exact:
+              raise SystemExit(f"{zip_path} contains forbidden legacy entries: {forbidden_exact}")
+          forbidden_prefixes = [
+              name for name in entries
+              if name == "resources/runtime/sensors" or name.startswith("resources/runtime/sensors/")
+              or name == "resources/app/resources" or name.startswith("resources/app/resources/")
+          ]
+          if forbidden_prefixes:
+              raise SystemExit(f"{zip_path} contains forbidden legacy directories: {forbidden_prefixes[:5]}")
           dup_render_assets = [
               name for name in entries
               if name == "resources/runtime/render/assets" or name.startswith("resources/runtime/render/assets/")
@@ -519,6 +562,7 @@ jobs:
                   "resources/runtime/engine/SimMaster.Engine",
                   f"resources/runtime/renode/{renode_bin}",
                   f"resources/runtime/render/{simrender_bin}",
+                  "resources/runtime/scripts/usbip_attach.py",
               ):
                   zi = entries.get(exec_path)
                   if not zi:
@@ -526,7 +570,7 @@ jobs:
                   mode = (zi.external_attr >> 16) & 0o777
                   if (mode & 0o111) == 0:
                       raise SystemExit(f"{zip_path} entry {exec_path} missing POSIX +x bits (mode={oct(mode)})")
-          print(f"Verified {zip_path} ({len(entries)} entries, SimRender + Renode + MuJoCo OK)")
+          print(f"Verified {zip_path} ({len(entries)} entries, SimRender + Renode + MuJoCo + clean layout OK)")
           PY
 
       - name: Upload desktop release archive
@@ -657,7 +701,7 @@ jobs:
           max_bytes = 25 * 1024 * 1024
           with zipfile.ZipFile(zip_path, "r") as zf:
               zf.extractall(out_dir)
-          for req in ("index.html", "_headers"):
+          for req in ("index.html", "_headers", "LICENSE", "THIRD-PARTY-LICENSES.md"):
               p = os.path.join(out_dir, req)
               if not os.path.isfile(p) or os.path.getsize(p) == 0:
                   raise SystemExit(f"Missing or empty required publish-root file: {p}")

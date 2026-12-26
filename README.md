@@ -121,7 +121,7 @@ Windows 使用 `.\SimMaster.ps1`，Linux / macOS 使用 `./SimMaster.sh`。无�
 
 在 Releases 页面下载对应平台压缩包并核对 `SHA256SUMS.txt`：
 
-- **Windows**：解压 `SimMaster-<ver>-win-x64.zip`，直接运行 `SimMaster.exe`（或 `Launch-SimMaster.cmd`）。
+- **Windows**：解压 `SimMaster-<ver>-win-x64.zip`，直接运行 `SimMaster.exe`。
 - **Linux**：解压 `SimMaster-<ver>-linux-x64.zip`，执行 `./SimMaster`。
 
 离线桌面包内嵌前端静态包、共享压缩资产、`.NET 8 SimMaster.Engine`、原生 `SimRender`（Windows D3D12 / Linux Vulkan）及对应平台便携运行时，无需互联网即可进行单人物理/单片机仿真、原生渲染热切与局域网联机。

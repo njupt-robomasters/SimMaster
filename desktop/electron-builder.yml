@@ -21,19 +21,23 @@ protocols:
 
 files:
   - src/**/*.cjs
-  - resources/icon.ico
-  - resources/icon.png
   - package.json
   - node_modules/koffi/index.js
   - node_modules/koffi/indirect.js
   - node_modules/koffi/package.json
   - node_modules/koffi/LICENSE.txt
   - "!**/*.d.ts"
+  - "!resources/**"
   - "!test/**"
   - "!scripts/**"
   - "!native/**"
 
 extraResources:
+  - from: resources
+    to: app/icons
+    filter:
+      - "icon.ico"
+      - "icon.png"
   - from: ../build/web
     to: app/web
     filter:
@@ -42,6 +46,10 @@ extraResources:
     to: app/web/assets
     filter:
       - "**/*"
+  - from: ../backend/SimMaster.Sensors/runtime
+    to: runtime/scripts
+    filter:
+      - "usbip_attach.py"
 
 win:
   icon: resources/icon.ico
@@ -60,6 +68,9 @@ win:
       to: runtime/engine
       filter:
         - "**/*"
+        - "!runtime"
+        - "!runtime/**"
+        - "!mujoco.dll"
     - from: ../tools/windows/renode
       to: runtime/renode
       filter:
@@ -99,6 +110,10 @@ linux:
       to: runtime/engine
       filter:
         - "**/*"
+        - "!runtime"
+        - "!runtime/**"
+        - "!libmujoco.so"
+        - "!libmujoco.so.*"
     - from: ../tools/linux/renode
       to: runtime/renode
       filter:
@@ -132,6 +147,10 @@ mac:
       to: runtime/engine
       filter:
         - "**/*"
+        - "!runtime"
+        - "!runtime/**"
+        - "!libmujoco.dylib"
+        - "!libmujoco.*.dylib"
     - from: ../tools/macos/renode
       to: runtime/renode
       filter:

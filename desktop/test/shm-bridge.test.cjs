@@ -35,6 +35,7 @@ const {
   normalizeGpuAdapters,
   loadDesktopConfig,
   saveDesktopConfig,
+  resolveWindowIconPath,
 } = require('../src/config.cjs');
 
 test('SharedFrameHeader v2 constants and exact 64-byte offsets match SimRender', () => {
@@ -457,6 +458,8 @@ test('desktop/src/main.cjs, preload.cjs and config.cjs pass syntax check and P1 
   assert.match(mainSrc, /nodeIntegration:\s*false/);
   assert.match(mainSrc, /sandbox:\s*false/);
   assert.match(mainSrc, /payload\.relaunch !== false/);
+  assert.doesNotMatch(mainSrc, /path\.join\(resourcesPath,\s*'app',\s*'resources'\)/);
+  assert.match(mainSrc, /resolveWindowIconPathFromRoots/);
   assert.match(preloadSrc, /hasDirectSimRenderShm:/);
   assert.match(preloadSrc, /openDirectSimRenderShm/);
   assert.match(preloadSrc, /closeDirectSimRenderShm/);
@@ -467,6 +470,60 @@ test('desktop/src/main.cjs, preload.cjs and config.cjs pass syntax check and P1 
   assert.match(preloadSrc, /ackSimRenderFrame:/);
   assert.match(preloadSrc, /requestSimRenderFrameReplay:/);
   assert.match(preloadSrc, /onSimRenderRayFallback:/);
+});
+
+test('resolveWindowIconPath prefers packaged resources/app/icons over repo dev fallback resources/', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'simmaster-icon-test-'));
+  try {
+    // 1. Packaged layout: resources/app/icons/icon.ico & icon.png (zero resources/app/resources/)
+    const resourcesPath = path.join(tmpRoot, 'packaged', 'resources');
+    const appDir = path.join(resourcesPath, 'app');
+    const iconsDir = path.join(appDir, 'icons');
+    const srcDir = path.join(appDir, 'src');
+    fs.mkdirSync(iconsDir, { recursive: true });
+    fs.mkdirSync(srcDir, { recursive: true });
+    fs.writeFileSync(path.join(iconsDir, 'icon.ico'), 'ICO', 'utf8');
+    fs.writeFileSync(path.join(iconsDir, 'icon.png'), 'PNG', 'utf8');
+
+    assert.equal(
+      resolveWindowIconPath({ resourcesPath, desktopRoot: appDir, srcDir, platform: 'win32' }),
+      path.join(iconsDir, 'icon.ico'),
+    );
+    assert.equal(
+      resolveWindowIconPath({ resourcesPath, desktopRoot: appDir, srcDir, platform: 'linux' }),
+      path.join(iconsDir, 'icon.png'),
+    );
+
+    // 2. Repo dev fallback: desktop/resources/icon.* used when icons/ is absent
+    const devDesktopRoot = path.join(tmpRoot, 'repo', 'desktop');
+    const devResourcesDir = path.join(devDesktopRoot, 'resources');
+    const devSrcDir = path.join(devDesktopRoot, 'src');
+    fs.mkdirSync(devResourcesDir, { recursive: true });
+    fs.mkdirSync(devSrcDir, { recursive: true });
+    fs.writeFileSync(path.join(devResourcesDir, 'icon.ico'), 'DEV-ICO', 'utf8');
+    fs.writeFileSync(path.join(devResourcesDir, 'icon.png'), 'DEV-PNG', 'utf8');
+
+    assert.equal(
+      resolveWindowIconPath({
+        resourcesPath: path.join(tmpRoot, 'electron', 'resources'),
+        desktopRoot: devDesktopRoot,
+        srcDir: devSrcDir,
+        platform: 'win32',
+      }),
+      path.join(devResourcesDir, 'icon.ico'),
+    );
+    assert.equal(
+      resolveWindowIconPath({
+        resourcesPath: path.join(tmpRoot, 'electron', 'resources'),
+        desktopRoot: devDesktopRoot,
+        srcDir: devSrcDir,
+        platform: 'linux',
+      }),
+      path.join(devResourcesDir, 'icon.png'),
+    );
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });
 
 test('NativeSharedFramebufferReader startFrameLoop honors backpressure canSend gate', async () => {

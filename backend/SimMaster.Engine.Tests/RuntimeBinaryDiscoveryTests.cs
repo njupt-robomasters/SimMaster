@@ -146,6 +146,81 @@ public sealed class RuntimeBinaryDiscoveryTests : IDisposable
         Assert.Equal(Path.GetFullPath(expectedSimRender), Path.GetFullPath(resolved.SimRenderExecutablePath!));
     }
 
+    [Fact]
+    public void SensorRoute_ResolveAttachScriptPath_PrefersRuntimeScriptsThenSiblingThenBaseDirThenLegacySensors()
+    {
+        Assert.Equal("runtime/scripts/usbip_attach.py", SensorRoute.RuntimeAttachRelativePath);
+
+        // 1. Canonical packaged path: <appRoot>/runtime/scripts/usbip_attach.py
+        var appRoot1 = Path.Combine(_tempRoot, "attach-canonical", "resources");
+        var engineDir1 = Path.Combine(appRoot1, "runtime", "engine");
+        var scriptsDir1 = Path.Combine(appRoot1, "runtime", "scripts");
+        var legacySensorsDir1 = Path.Combine(appRoot1, "runtime", "sensors");
+        Directory.CreateDirectory(engineDir1);
+        Directory.CreateDirectory(scriptsDir1);
+        Directory.CreateDirectory(legacySensorsDir1);
+        var canonicalPy = Path.Combine(scriptsDir1, "usbip_attach.py");
+        File.WriteAllText(canonicalPy, "#!/usr/bin/env python3\n");
+        File.WriteAllText(Path.Combine(legacySensorsDir1, "usbip_attach.py"), "# legacy\n");
+
+        Assert.Equal(
+            Path.GetFullPath(canonicalPy),
+            Path.GetFullPath(SensorRoute.ResolveAttachScriptPath(appRoot1, engineDir1)));
+
+        // 2. Sibling resolution from resources/runtime/engine -> resources/runtime/scripts/usbip_attach.py
+        var siblingBundleRoot = Path.Combine(_tempRoot, "attach-sibling");
+        var engineDir2 = Path.Combine(siblingBundleRoot, "engine");
+        var siblingScriptsDir2 = Path.Combine(siblingBundleRoot, "scripts");
+        Directory.CreateDirectory(engineDir2);
+        Directory.CreateDirectory(siblingScriptsDir2);
+        var siblingPy = Path.Combine(siblingScriptsDir2, "usbip_attach.py");
+        File.WriteAllText(siblingPy, "#!/usr/bin/env python3\n");
+
+        Assert.Equal(
+            Path.GetFullPath(siblingPy),
+            Path.GetFullPath(SensorRoute.ResolveAttachScriptPath(engineDir2, engineDir2)));
+
+        // 3. Standalone dev build: <baseDir>/runtime/scripts/usbip_attach.py
+        var devBaseDir = Path.Combine(_tempRoot, "attach-dev");
+        var devScriptsDir = Path.Combine(devBaseDir, "runtime", "scripts");
+        var otherAppRoot = Path.Combine(_tempRoot, "attach-dev-empty-root");
+        Directory.CreateDirectory(devScriptsDir);
+        Directory.CreateDirectory(otherAppRoot);
+        var devPy = Path.Combine(devScriptsDir, "usbip_attach.py");
+        File.WriteAllText(devPy, "#!/usr/bin/env python3\n");
+
+        Assert.Equal(
+            Path.GetFullPath(devPy),
+            Path.GetFullPath(SensorRoute.ResolveAttachScriptPath(otherAppRoot, devBaseDir)));
+
+        // 4. Graceful legacy fallback: <appRoot>/runtime/sensors/usbip_attach.py
+        var legacyRoot = Path.Combine(_tempRoot, "attach-legacy");
+        var legacyBaseDir = Path.Combine(_tempRoot, "attach-legacy-base");
+        var legacyDir = Path.Combine(legacyRoot, "runtime", "sensors");
+        Directory.CreateDirectory(legacyDir);
+        Directory.CreateDirectory(legacyBaseDir);
+        var legacyPy = Path.Combine(legacyDir, "usbip_attach.py");
+        File.WriteAllText(legacyPy, "#!/usr/bin/env python3\n");
+
+        Assert.Equal(
+            Path.GetFullPath(legacyPy),
+            Path.GetFullPath(SensorRoute.ResolveAttachScriptPath(legacyRoot, legacyBaseDir)));
+    }
+
+    [Fact]
+    public void UserDataPaths_ResolvePublishRoot_RecognizesRuntimeScriptsMarker()
+    {
+        var resourcesRoot = Path.Combine(_tempRoot, "scripts-only-layout", "resources");
+        var engineDir = Path.Combine(resourcesRoot, "runtime", "engine");
+        var scriptsDir = Path.Combine(resourcesRoot, "runtime", "scripts");
+        Directory.CreateDirectory(engineDir);
+        Directory.CreateDirectory(scriptsDir);
+
+        var appRoot = UserDataPaths.ResolvePublishRoot(engineDir);
+
+        Assert.Equal(Path.GetFullPath(resourcesRoot), Path.GetFullPath(appRoot));
+    }
+
     public void Dispose()
     {
         try

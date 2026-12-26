@@ -86,6 +86,7 @@ public sealed record UserDataPaths(
                     if (Directory.Exists(Path.Combine(grandParent, "runtime", "render"))
                         || Directory.Exists(Path.Combine(grandParent, "runtime", "renode"))
                         || Directory.Exists(Path.Combine(grandParent, "runtime", "mujoco"))
+                        || Directory.Exists(Path.Combine(grandParent, "runtime", "scripts"))
                         || Directory.Exists(Path.Combine(grandParent, "app", "web"))
                         || Directory.Exists(Path.Combine(grandParent, "assets"))
                         || File.Exists(Path.Combine(grandParent, PlatformServices.Executable("SimMaster"))))

@@ -202,18 +202,18 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         var renodeDir = Path.Combine(resourcesRoot, "runtime", "renode");
         var webDir = Path.Combine(resourcesRoot, "app", "web");
         var assetsDir = Path.Combine(webDir, "assets");
-        var sensorsDir = Path.Combine(resourcesRoot, "runtime", "sensors");
+        var scriptsDir = Path.Combine(resourcesRoot, "runtime", "scripts");
 
         Directory.CreateDirectory(engineDir);
         Directory.CreateDirectory(renodeDir);
         Directory.CreateDirectory(assetsDir);
-        Directory.CreateDirectory(sensorsDir);
+        Directory.CreateDirectory(scriptsDir);
 
         File.WriteAllText(Path.Combine(renodeDir, SimMaster.Core.Platform.PlatformServices.Executable("renode")), "");
         File.WriteAllText(Path.Combine(renodeDir, "f407.repl"), "");
         File.WriteAllText(Path.Combine(webDir, "index.html"), "<html></html>");
         File.WriteAllText(Path.Combine(assetsDir, "manifest.json"), "{}");
-        File.WriteAllText(Path.Combine(sensorsDir, "usbip_attach.py"), "#!/usr/bin/env python3");
+        File.WriteAllText(Path.Combine(scriptsDir, "usbip_attach.py"), "#!/usr/bin/env python3");
 
         var resolvedPaths = SimMaster.Core.UserDataPaths.Resolve(appBaseDir: engineDir);
         Assert.Equal(Path.GetFullPath(resourcesRoot), resolvedPaths.AppRootDir);
@@ -221,7 +221,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
 
         var discoveredAssets = SimMaster.Core.AssetSlotLocator.Discover(engineDir);
         Assert.Equal(Path.GetFullPath(assetsDir), discoveredAssets.AssetsRootDir);
-        Assert.Equal(Path.Combine(sensorsDir, "usbip_attach.py"), SimMaster.Core.Platform.SensorRoute.ResolveAttachScriptPath(resolvedPaths.AppRootDir));
+        Assert.Equal(Path.Combine(scriptsDir, "usbip_attach.py"), SimMaster.Core.Platform.SensorRoute.ResolveAttachScriptPath(resolvedPaths.AppRootDir));
 
         var cli = EngineCliOptions.Parse(["--exit-on-stdin-eof"]);
         Assert.True(cli.ExitOnStdinEof);

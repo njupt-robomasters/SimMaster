@@ -199,14 +199,29 @@ public sealed record SensorRoute(IPAddress Host, IPAddress Client)
         return path.Replace('\\', '/');
     }
 
-    public const string RuntimeAttachRelativePath = "runtime/sensors/usbip_attach.py";
+    public const string RuntimeAttachRelativePath = "runtime/scripts/usbip_attach.py";
 
-    public static string ResolveAttachScriptPath(string appRoot)
+    public static string ResolveAttachScriptPath(string appRoot) =>
+        ResolveAttachScriptPath(appRoot, AppContext.BaseDirectory);
+
+    public static string ResolveAttachScriptPath(string appRoot, string? baseDir)
     {
-        var underAppRoot = Path.Combine(appRoot, "runtime", "sensors", "usbip_attach.py");
+        var underAppRoot = Path.Combine(appRoot, "runtime", "scripts", "usbip_attach.py");
         if (File.Exists(underAppRoot)) return underAppRoot;
-        var underBaseDir = Path.Combine(AppContext.BaseDirectory, "runtime", "sensors", "usbip_attach.py");
-        return File.Exists(underBaseDir) ? underBaseDir : underAppRoot;
+
+        if (!string.IsNullOrWhiteSpace(baseDir))
+        {
+            var siblingUnderBaseDir = Path.GetFullPath(Path.Combine(baseDir, "..", "scripts", "usbip_attach.py"));
+            if (File.Exists(siblingUnderBaseDir)) return siblingUnderBaseDir;
+
+            var underBaseDir = Path.Combine(baseDir, "runtime", "scripts", "usbip_attach.py");
+            if (File.Exists(underBaseDir)) return underBaseDir;
+        }
+
+        var legacyUnderAppRoot = Path.Combine(appRoot, "runtime", "sensors", "usbip_attach.py");
+        if (File.Exists(legacyUnderAppRoot)) return legacyUnderAppRoot;
+
+        return underAppRoot;
     }
 
     public string AttachCommand(string appRoot, int port, string? distro = null, string? bus = null, string? symlink = null)

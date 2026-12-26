@@ -247,13 +247,9 @@ export function isExcludedEngineRelPath(relPath, spec = null) {
   if (!normalized) return false;
   const lower = normalized.toLowerCase();
 
-  // Exclude nested runtimes that are staged canonically under resources/runtime/{renode,render}/
-  if (
-    lower === 'runtime/renode' ||
-    lower.startsWith('runtime/renode/') ||
-    lower === 'runtime/render' ||
-    lower.startsWith('runtime/render/')
-  ) {
+  // Exclude nested runtime/ tree (renode, render, scripts, sensors) that is staged
+  // canonically under resources/runtime/{renode,render,scripts}/ while keeping .NET's `runtimes/` dir.
+  if (lower === 'runtime' || lower.startsWith('runtime/')) {
     return true;
   }
 
@@ -282,10 +278,16 @@ export function makeEngineStageFilter(engineRoot, spec = null) {
 
 export function getEngineElectronBuilderFilter(spec = null) {
   const excludes = [
+    '!runtime',
+    '!runtime/**',
     '!runtime/renode',
     '!runtime/renode/**',
     '!runtime/render',
     '!runtime/render/**',
+    '!runtime/scripts',
+    '!runtime/scripts/**',
+    '!runtime/sensors',
+    '!runtime/sensors/**',
     '!mujoco.dll',
     '!libmujoco.so',
     '!libmujoco.so.*',
@@ -666,11 +668,9 @@ function resolveSources(rid, spec) {
     mujocoDir: resolvePortableMujocoDir(spec.platformDir, spec.mujocoLib),
     licenseFile: firstExistingFile([
       path.join(REPO_ROOT, 'LICENSE'),
-      path.join(REF_SIMMASTER_ROOT, 'LICENSE'),
     ]),
     thirdPartyFile: firstExistingFile([
       path.join(REPO_ROOT, 'THIRD-PARTY-LICENSES.md'),
-      path.join(REF_SIMMASTER_ROOT, 'THIRD-PARTY-LICENSES.md'),
     ]),
   };
 }
@@ -1433,7 +1433,7 @@ export async function stageDesktopRuntimes({ stageDir, sources, spec }) {
   const engineDst = path.join(runtimeRoot, 'engine');
   const simRenderDst = path.join(runtimeRoot, 'render');
   const renodeDst = path.join(runtimeRoot, 'renode');
-  const sensorsDst = path.join(runtimeRoot, 'sensors');
+  const scriptsDst = path.join(runtimeRoot, 'scripts');
   const mujocoDst = path.join(runtimeRoot, 'mujoco');
 
   let engineBundled = false;
@@ -1452,8 +1452,8 @@ export async function stageDesktopRuntimes({ stageDir, sources, spec }) {
     await copyDir(sources.renodeDir, renodeDst);
   }
   if (sources.usbipAttachScript) {
-    await fs.mkdir(sensorsDst, { recursive: true });
-    await fs.copyFile(sources.usbipAttachScript, path.join(sensorsDst, 'usbip_attach.py'));
+    await fs.mkdir(scriptsDst, { recursive: true });
+    await fs.copyFile(sources.usbipAttachScript, path.join(scriptsDst, 'usbip_attach.py'));
   }
   await copyMujocoFiles(sources.mujocoDir, mujocoDst, spec);
 
@@ -1461,51 +1461,89 @@ export async function stageDesktopRuntimes({ stageDir, sources, spec }) {
     engineDst,
     simRenderDst,
     renodeDst,
-    sensorsDst,
+    scriptsDst,
     mujocoDst,
     engineBundled,
   };
 }
 
-async function copyDesktopIcons(sources, appDir) {
-  const resourcesDst = path.join(appDir, 'resources');
-  await fs.mkdir(resourcesDst, { recursive: true });
+export async function copyDesktopIcons(sources, appDir) {
+  const iconsDst = path.join(appDir, 'icons');
+  await fs.mkdir(iconsDst, { recursive: true });
   if (sources.iconIco && exists(sources.iconIco)) {
-    await fs.copyFile(sources.iconIco, path.join(resourcesDst, 'icon.ico'));
+    await fs.copyFile(sources.iconIco, path.join(iconsDst, 'icon.ico'));
   }
   if (sources.iconPng && exists(sources.iconPng)) {
-    await fs.copyFile(sources.iconPng, path.join(resourcesDst, 'icon.png'));
+    await fs.copyFile(sources.iconPng, path.join(iconsDst, 'icon.png'));
   }
+  return iconsDst;
 }
 
-async function writeComplianceNotices(stageDir, sources, appVersion) {
+export async function writeComplianceNotices(stageDir, sources = {}) {
   const licensesDst = path.join(stageDir, 'licenses');
   await fs.mkdir(licensesDst, { recursive: true });
-  if (sources.licenseFile) {
-    await fs.copyFile(sources.licenseFile, path.join(licensesDst, 'LICENSE'));
+
+  const rootLicensePath = path.join(stageDir, 'LICENSE');
+  const rootThirdPartyPath = path.join(stageDir, 'THIRD-PARTY-LICENSES.md');
+  const electronLicenseDst = path.join(licensesDst, 'electron-LICENSE.txt');
+  const electronDistLicense = sources.electronDist
+    ? path.join(sources.electronDist, 'LICENSE')
+    : null;
+
+  // 1. Preserve Electron's own MIT license under licenses/electron-LICENSE.txt before writing SimMaster's root LICENSE
+  if (electronDistLicense && exists(electronDistLicense)) {
+    await fs.copyFile(electronDistLicense, electronLicenseDst);
+  } else if (exists(rootLicensePath) && !exists(electronLicenseDst)) {
+    const existingRootLicense = await fs.readFile(rootLicensePath, 'utf8');
+    const projectLicenseContent =
+      sources.licenseFile && exists(sources.licenseFile)
+        ? await fs.readFile(sources.licenseFile, 'utf8')
+        : null;
+    if (projectLicenseContent === null || existingRootLicense !== projectLicenseContent) {
+      await fs.writeFile(electronLicenseDst, existingRootLicense, 'utf8');
+    }
   }
-  if (sources.thirdPartyFile) {
-    await fs.copyFile(sources.thirdPartyFile, path.join(licensesDst, 'THIRD-PARTY-LICENSES.md'));
+
+  // 2. Move Electron's root LICENSES.chromium.html into licenses/chromium.html
+  const rootChromiumHtml = path.join(stageDir, 'LICENSES.chromium.html');
+  const chromiumHtmlDst = path.join(licensesDst, 'chromium.html');
+  const electronDistChromiumHtml = sources.electronDist
+    ? path.join(sources.electronDist, 'LICENSES.chromium.html')
+    : null;
+  if (exists(rootChromiumHtml)) {
+    await fs.copyFile(rootChromiumHtml, chromiumHtmlDst);
+    await fs.rm(rootChromiumHtml, { force: true });
+  } else if (!exists(chromiumHtmlDst) && electronDistChromiumHtml && exists(electronDistChromiumHtml)) {
+    await fs.copyFile(electronDistChromiumHtml, chromiumHtmlDst);
   }
+
+  // 3. Keep SimMaster's LICENSE and THIRD-PARTY-LICENSES.md exclusively at app root
+  if (!sources.licenseFile || !exists(sources.licenseFile)) {
+    throw new Error(`Missing project LICENSE at ${path.join(REPO_ROOT, 'LICENSE')}`);
+  }
+  await fs.copyFile(sources.licenseFile, rootLicensePath);
+
+  if (!sources.thirdPartyFile || !exists(sources.thirdPartyFile)) {
+    throw new Error(`Missing THIRD-PARTY-LICENSES.md at ${path.join(REPO_ROOT, 'THIRD-PARTY-LICENSES.md')}`);
+  }
+  await fs.copyFile(sources.thirdPartyFile, rootThirdPartyPath);
+
+  // Ensure licenses/ contains ONLY raw third-party license texts (no duplicates or NOTICE.txt)
+  await fs.rm(path.join(licensesDst, 'LICENSE'), { force: true });
+  await fs.rm(path.join(licensesDst, 'THIRD-PARTY-LICENSES.md'), { force: true });
+  await fs.rm(path.join(licensesDst, 'NOTICE.txt'), { force: true });
+
+  // 4. Copy raw third-party license texts into licenses/
   if (sources.koffiDir && exists(path.join(sources.koffiDir, 'LICENSE.txt'))) {
     await fs.copyFile(path.join(sources.koffiDir, 'LICENSE.txt'), path.join(licensesDst, 'koffi-LICENSE.txt'));
   }
   if (sources.mujocoDir && exists(path.join(sources.mujocoDir, 'LICENSE'))) {
     await fs.copyFile(path.join(sources.mujocoDir, 'LICENSE'), path.join(licensesDst, 'mujoco-LICENSE.txt'));
   }
-  await fs.writeFile(
-    path.join(licensesDst, 'NOTICE.txt'),
-    [
-      `SimMaster 2027 Desktop (v${appVersion})`,
-      'Includes Electron, Chromium, koffi (MIT), MuJoCo (Apache-2.0), Renode (BSD-3-Clause), and DirectX Shader Compiler.',
-      'See accompanying LICENSE and THIRD-PARTY-LICENSES.md files for complete notices.',
-    ].join('\n') + '\n',
-    'utf8',
-  );
   return licensesDst;
 }
 
-async function packageWebRelease(sources, opts, releaseVer) {
+export async function packageWebRelease(sources, opts, releaseVer) {
   if (!sources.webSource) {
     throw new Error('Web build not found (expected build/web/). Run web build first.');
   }
@@ -1526,6 +1564,12 @@ async function packageWebRelease(sources, opts, releaseVer) {
     if (sources.sharedAssets) {
       await copyDir(sources.sharedAssets, path.join(stageDir, 'assets'));
     }
+    if (sources.licenseFile && exists(sources.licenseFile)) {
+      await fs.copyFile(sources.licenseFile, path.join(stageDir, 'LICENSE'));
+    }
+    if (sources.thirdPartyFile && exists(sources.thirdPartyFile)) {
+      await fs.copyFile(sources.thirdPartyFile, path.join(stageDir, 'THIRD-PARTY-LICENSES.md'));
+    }
     const stagedIndex = path.join(stageDir, 'index.html');
     if (!exists(stagedIndex)) {
       throw new Error(`Web release verification failed: missing ${stagedIndex}`);
@@ -1534,6 +1578,12 @@ async function packageWebRelease(sources, opts, releaseVer) {
       throw new Error(
         `Web release verification failed: missing non-empty _headers beside index.html in ${stageDir}`,
       );
+    }
+    for (const legalFile of ['LICENSE', 'THIRD-PARTY-LICENSES.md']) {
+      const legalPath = path.join(stageDir, legalFile);
+      if (!exists(legalPath) || (await fs.stat(legalPath)).size === 0) {
+        throw new Error(`Web release verification failed: missing non-empty ${legalPath}`);
+      }
     }
     await verifyNoRepoScriptsBundled(stageDir, { checkResourcesApp: false });
     const cfSizeStats = await assertCloudflarePagesFileSizeLimit(stageDir);
@@ -1563,48 +1613,54 @@ async function packageWebRelease(sources, opts, releaseVer) {
   }
 }
 
-async function finalizeDesktopStage(stageDir, opts, sources, appVersion, releaseVer) {
-  const { rid, spec, releaseDir, skipZip } = opts;
-  const distDir = path.join(releaseDir, 'dist');
-  const unpackedRoot = path.join(releaseDir, 'unpacked');
-  const unpackedBaseName = `SimMaster-${releaseVer}-${rid}`;
-
-  // 1. Ensure official window icon assets are in resources/app/resources/
-  const appDir = path.join(stageDir, 'resources', 'app');
-  await copyDesktopIcons(sources, appDir);
-
-  // 2. Trim unused Electron locales (keep ONLY zh-CN.pak, zh-TW.pak, en-US.pak)
-  const trimStats = await trimElectronLocales(stageDir);
-  if (trimStats.removedFiles > 0) {
-    console.log(
-      `[package-desktop] Trimmed ${trimStats.removedFiles} unused Electron locales (saved ${formatMB(trimStats.removedBytes)}; kept ${trimStats.keptFiles.join(', ')})`,
-    );
+async function findFilesByBasename(rootDir, targetLower) {
+  const matches = [];
+  async function walk(curDir) {
+    if (!exists(curDir)) return;
+    const entries = await fs.readdir(curDir, { withFileTypes: true });
+    for (const entry of entries) {
+      const full = path.join(curDir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(full);
+      } else if (entry.isFile() && entry.name.toLowerCase() === targetLower) {
+        matches.push(path.relative(rootDir, full).replace(/\\/g, '/'));
+      }
+    }
   }
+  await walk(rootDir);
+  matches.sort((a, b) => a.localeCompare(b));
+  return matches;
+}
 
-  // 3. Stamp official PE icon & version metadata on Windows executable
-  if (spec.platformDir === 'windows') {
-    const exePath = path.join(stageDir, spec.exeName);
-    stampWindowsPeResources(exePath, sources.iconIco, appVersion);
-  }
-
-  // 4. Strict build-script exclusion & standalone runtime completeness checks
+export async function verifyStandaloneDesktopStage(stageDir, { spec, sources = {} } = {}) {
   await verifyNoRepoScriptsBundled(stageDir);
+
   const stagedEngineDir = path.join(stageDir, 'resources', 'runtime', 'engine');
   if (exists(stagedEngineDir)) {
     if (!isSelfContainedEngineDir(stagedEngineDir, spec)) {
       throw new Error(`Standalone verification failed: ${stagedEngineDir} is not a self-contained .NET 8 publish.`);
     }
-    for (const dupRel of [
-      path.join('runtime', 'renode'),
-      path.join('runtime', 'render'),
-      spec.mujocoLib,
-    ]) {
-      const dupPath = path.join(stagedEngineDir, dupRel);
-      if (exists(dupPath)) {
-        throw new Error(`Package deduplication verification failed: unexpected duplicate ${dupPath}`);
+    const nestedEngineRuntime = path.join(stagedEngineDir, 'runtime');
+    if (exists(nestedEngineRuntime)) {
+      throw new Error(
+        `Package deduplication verification failed: unexpected nested engine runtime directory at ${nestedEngineRuntime}`,
+      );
+    }
+    const engineTopEntries = await fs.readdir(stagedEngineDir, { withFileTypes: true });
+    for (const entry of engineTopEntries) {
+      if (!entry.isFile()) continue;
+      const lower = entry.name.toLowerCase();
+      if (
+        DUPLICATE_ENGINE_MUJOCO_RE.test(lower) ||
+        (spec?.mujocoLib && (lower === spec.mujocoLib.toLowerCase() || lower.startsWith(`${spec.mujocoLib.toLowerCase()}.`)))
+      ) {
+        throw new Error(
+          `Package deduplication verification failed: unexpected duplicate MuJoCo library at ${path.join(stagedEngineDir, entry.name)}`,
+        );
       }
     }
   }
+
   const stagedRenodeDir = path.join(stageDir, 'resources', 'runtime', 'renode');
   if (exists(stagedRenodeDir)) {
     if (!isCompleteRenodeRuntimeDir(stagedRenodeDir, spec)) {
@@ -1618,27 +1674,46 @@ async function finalizeDesktopStage(stageDir, opts, sources, appVersion, release
       );
     }
   }
-  const stagedAttachPy = path.join(stageDir, 'resources', 'runtime', 'sensors', 'usbip_attach.py');
-  if (!exists(stagedAttachPy)) {
-    throw new Error(`Standalone verification failed: missing ${stagedAttachPy}`);
+
+  // Canonical usbip_attach.py MUST exist EXACTLY ONCE across the entire staged desktop tree
+  const expectedAttachRel = 'resources/runtime/scripts/usbip_attach.py';
+  const attachMatches = await findFilesByBasename(stageDir, 'usbip_attach.py');
+  if (attachMatches.length !== 1 || attachMatches[0] !== expectedAttachRel) {
+    throw new Error(
+      `Standalone verification failed: expected usbip_attach.py exactly once at ${expectedAttachRel}, found [${attachMatches.join(', ') || 'none'}].`,
+    );
   }
+  const stagedAttachPy = path.join(stageDir, 'resources', 'runtime', 'scripts', 'usbip_attach.py');
+  if (fsSync.statSync(stagedAttachPy).size === 0) {
+    throw new Error(`Standalone verification failed: empty ${stagedAttachPy}`);
+  }
+  const legacySensorsDir = path.join(stageDir, 'resources', 'runtime', 'sensors');
+  if (exists(legacySensorsDir)) {
+    throw new Error(
+      `Package layout verification failed: obsolete runtime/sensors/ directory exists at ${legacySensorsDir}`,
+    );
+  }
+
   if (sources.mujocoDir) {
     const stagedMujocoLib = path.join(stageDir, 'resources', 'runtime', 'mujoco', spec.mujocoLib);
     if (!exists(stagedMujocoLib) || fsSync.statSync(stagedMujocoLib).size === 0) {
       throw new Error(`Standalone verification failed: missing non-empty ${stagedMujocoLib}`);
     }
   }
+
   const stagedSimRenderDir = path.join(stageDir, 'resources', 'runtime', 'render');
   const stagedSimRenderBin = path.join(
     stagedSimRenderDir,
     spec.platformDir === 'windows' ? 'SimRender.exe' : 'SimRender',
   );
   if (exists(stagedSimRenderBin)) {
-    const duplicateRenderAssets = path.join(stagedSimRenderDir, 'assets');
-    if (exists(duplicateRenderAssets)) {
-      throw new Error(
-        `Package deduplication verification failed: unexpected duplicate SimRender assets directory at ${duplicateRenderAssets}`,
-      );
+    for (const forbiddenSubdir of ['assets', 'cmake', 'out']) {
+      const forbiddenPath = path.join(stagedSimRenderDir, forbiddenSubdir);
+      if (exists(forbiddenPath)) {
+        throw new Error(
+          `Package deduplication verification failed: unexpected SimRender directory at ${forbiddenPath}`,
+        );
+      }
     }
     const sharedFieldGlb = path.join(
       stageDir,
@@ -1658,7 +1733,104 @@ async function finalizeDesktopStage(stageDir, opts, sources, appVersion, release
       );
     }
   }
-  console.log('[package-desktop] Verified standalone engine, complete Renode, deduplicated runtimes, usbip_attach.py, and zero repo scripts bundled.');
+
+  // Clean resources/ and root layout checks
+  const appDir = path.join(stageDir, 'resources', 'app');
+  const legacyAppResources = path.join(appDir, 'resources');
+  if (exists(legacyAppResources)) {
+    throw new Error(
+      `Package layout verification failed: unexpected nested ${legacyAppResources} (window icons belong in resources/app/icons/)`,
+    );
+  }
+  if (exists(appDir)) {
+    const iconsDir = path.join(appDir, 'icons');
+    const hasIcon =
+      exists(path.join(iconsDir, 'icon.ico')) || exists(path.join(iconsDir, 'icon.png'));
+    if (!hasIcon) {
+      throw new Error(`Package layout verification failed: missing desktop icons under ${iconsDir}`);
+    }
+  }
+  const legacyLauncher = path.join(stageDir, 'Launch-SimMaster.cmd');
+  if (exists(legacyLauncher)) {
+    throw new Error(`Package layout verification failed: unexpected root launcher ${legacyLauncher}`);
+  }
+  const legacyRootManifest = path.join(stageDir, 'package-manifest.json');
+  if (exists(legacyRootManifest)) {
+    throw new Error(
+      `Package layout verification failed: ${legacyRootManifest} must be stored at resources/package-manifest.json`,
+    );
+  }
+  const stagedManifest = path.join(stageDir, 'resources', 'package-manifest.json');
+  if (!exists(stagedManifest) || fsSync.statSync(stagedManifest).size === 0) {
+    throw new Error(`Package layout verification failed: missing non-empty ${stagedManifest}`);
+  }
+
+  // Clean root LICENSE + THIRD-PARTY-LICENSES.md and raw third-party texts inside licenses/
+  const rootLicense = path.join(stageDir, 'LICENSE');
+  if (!exists(rootLicense) || fsSync.statSync(rootLicense).size === 0) {
+    throw new Error(`License layout verification failed: missing non-empty root LICENSE at ${rootLicense}`);
+  }
+  const rootThirdParty = path.join(stageDir, 'THIRD-PARTY-LICENSES.md');
+  if (!exists(rootThirdParty) || fsSync.statSync(rootThirdParty).size === 0) {
+    throw new Error(
+      `License layout verification failed: missing non-empty root THIRD-PARTY-LICENSES.md at ${rootThirdParty}`,
+    );
+  }
+  for (const forbiddenInner of ['LICENSE', 'THIRD-PARTY-LICENSES.md', 'NOTICE.txt']) {
+    const forbiddenPath = path.join(stageDir, 'licenses', forbiddenInner);
+    if (exists(forbiddenPath)) {
+      throw new Error(
+        `License layout verification failed: ${forbiddenPath} must not exist inside licenses/ (keep LICENSE & THIRD-PARTY-LICENSES.md at root and only raw third-party texts in licenses/)`,
+      );
+    }
+  }
+  const rootChromiumHtml = path.join(stageDir, 'LICENSES.chromium.html');
+  if (exists(rootChromiumHtml)) {
+    throw new Error(
+      `License layout verification failed: root ${rootChromiumHtml} must be moved to licenses/chromium.html`,
+    );
+  }
+  if (sources.electronDist && exists(path.join(sources.electronDist, 'LICENSES.chromium.html'))) {
+    const stagedChromiumHtml = path.join(stageDir, 'licenses', 'chromium.html');
+    if (!exists(stagedChromiumHtml) || fsSync.statSync(stagedChromiumHtml).size === 0) {
+      throw new Error(`License layout verification failed: missing non-empty ${stagedChromiumHtml}`);
+    }
+  }
+  if (sources.electronDist && exists(path.join(sources.electronDist, 'LICENSE'))) {
+    const stagedElectronLicense = path.join(stageDir, 'licenses', 'electron-LICENSE.txt');
+    if (!exists(stagedElectronLicense) || fsSync.statSync(stagedElectronLicense).size === 0) {
+      throw new Error(`License layout verification failed: missing non-empty ${stagedElectronLicense}`);
+    }
+  }
+}
+
+async function finalizeDesktopStage(stageDir, opts, sources, appVersion, releaseVer) {
+  const { rid, spec, releaseDir, skipZip } = opts;
+  const distDir = path.join(releaseDir, 'dist');
+  const unpackedRoot = path.join(releaseDir, 'unpacked');
+  const unpackedBaseName = `SimMaster-${releaseVer}-${rid}`;
+
+  // 1. Ensure official window icon assets are in resources/app/icons/
+  const appDir = path.join(stageDir, 'resources', 'app');
+  await copyDesktopIcons(sources, appDir);
+
+  // 2. Trim unused Electron locales (keep ONLY zh-CN.pak, zh-TW.pak, en-US.pak)
+  const trimStats = await trimElectronLocales(stageDir);
+  if (trimStats.removedFiles > 0) {
+    console.log(
+      `[package-desktop] Trimmed ${trimStats.removedFiles} unused Electron locales (saved ${formatMB(trimStats.removedBytes)}; kept ${trimStats.keptFiles.join(', ')})`,
+    );
+  }
+
+  // 3. Stamp official PE icon & version metadata on Windows executable
+  if (spec.platformDir === 'windows') {
+    const exePath = path.join(stageDir, spec.exeName);
+    stampWindowsPeResources(exePath, sources.iconIco, appVersion);
+  }
+
+  // 4. Strict layout, license, deduplication, and standalone runtime completeness checks
+  await verifyStandaloneDesktopStage(stageDir, { spec, sources });
+  console.log('[package-desktop] Verified standalone engine, complete Renode, deduplicated runtimes, single resources/runtime/scripts/usbip_attach.py, clean licenses/, and zero repo scripts bundled.');
 
   // 5. Create true DEFLATE ZIP into pure release/dist/ before publishing unpacked desktop folder
   if (!skipZip) {
@@ -1724,7 +1896,7 @@ async function tryRunElectronBuilder(ebBin, opts, sources, appVersion, releaseVe
   if (sources.usbipAttachScript) {
     extraResources.push({
       from: path.dirname(sources.usbipAttachScript),
-      to: 'runtime/sensors',
+      to: 'runtime/scripts',
       filter: ['usbip_attach.py'],
     });
   }
@@ -1785,7 +1957,30 @@ async function tryRunElectronBuilder(ebBin, opts, sources, appVersion, releaseVe
       path.join(stageDir, 'resources', 'runtime', 'mujoco'),
       spec,
     );
-    await writeComplianceNotices(stageDir, sources, appVersion);
+    await writeComplianceNotices(stageDir, sources);
+    await fs.writeFile(
+      path.join(stageDir, 'resources', 'package-manifest.json'),
+      JSON.stringify(
+        {
+          version: appVersion,
+          releaseVersion: releaseVer,
+          rid,
+          packagedAtIso: new Date().toISOString(),
+          webSource: path.relative(REPO_ROOT, sources.webSource).replace(/\\/g, '/'),
+          engineBundled: Boolean(sources.engineSource),
+          simRenderBundled: Boolean(sources.simRenderDir),
+          simRenderSharedAssets: Boolean(sources.simRenderDir),
+          renodeBundled: Boolean(sources.renodeDir),
+          mujocoBundled: Boolean(sources.mujocoDir),
+          deduplicatedRuntime: true,
+          keptLocales: Array.from(ALLOWED_ELECTRON_LOCALES).sort((a, b) => a.localeCompare(b)),
+          repoScriptsExcluded: true,
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
     await finalizeDesktopStage(stageDir, opts, sources, appVersion, releaseVer);
   } finally {
     await fs.rm(ebWorkDir, { recursive: true, force: true }).catch(() => {});
@@ -1848,25 +2043,26 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
       await copyDir(sources.sharedAssets, path.join(webDst, 'assets'));
     }
 
-    // 4. Runtime components (engine, render, renode, sensors, mujoco)
+    // 4. Runtime components (engine, render, renode, scripts, mujoco)
     const {
       engineDst,
       simRenderDst,
       renodeDst,
-      sensorsDst,
+      scriptsDst,
       mujocoDst,
       engineBundled,
     } = await stageDesktopRuntimes({ stageDir, sources, spec });
 
-    // 5. Compliance notices & Windows quick launcher
-    const licensesDst = await writeComplianceNotices(stageDir, sources, appVersion);
-    let launcherBytes = 0;
-    let launcherCount = 0;
-    if (spec.platformDir === 'windows') {
-      const launcherPath = path.join(stageDir, 'Launch-SimMaster.cmd');
-      await fs.writeFile(launcherPath, '@echo off\r\nstart "" "%~dp0SimMaster.exe" %*\r\n', 'utf8');
-      launcherBytes = (await fs.stat(launcherPath)).size;
-      launcherCount = 1;
+    // 5. Compliance notices (root LICENSE + THIRD-PARTY-LICENSES.md, raw third-party texts in licenses/)
+    const licensesDst = await writeComplianceNotices(stageDir, sources);
+    let rootLegalBytes = 0;
+    let rootLegalCount = 0;
+    for (const legalFile of ['LICENSE', 'THIRD-PARTY-LICENSES.md']) {
+      const p = path.join(stageDir, legalFile);
+      if (exists(p)) {
+        rootLegalBytes += (await fs.stat(p)).size;
+        rootLegalCount += 1;
+      }
     }
 
     // 6. Trim unused Electron locales BEFORE measuring final component sizes
@@ -1889,12 +2085,12 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
     const engineTotal = await measureDir(engineDst);
     const renderTotal = await measureDir(simRenderDst);
     const renodeTotal = await measureDir(renodeDst);
-    const sensorsTotal = await measureDir(sensorsDst);
+    const scriptsTotal = await measureDir(scriptsDst);
     const mujocoTotal = await measureDir(mujocoDst);
     const licensesDirTotal = await measureDir(licensesDst);
     const licensesTotal = {
-      bytes: licensesDirTotal.bytes + launcherBytes,
-      files: licensesDirTotal.files + launcherCount,
+      bytes: licensesDirTotal.bytes + rootLegalBytes,
+      files: licensesDirTotal.files + rootLegalCount,
     };
 
     const electronRuntimeOnly = {
@@ -1905,7 +2101,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
           engineTotal.bytes -
           renderTotal.bytes -
           renodeTotal.bytes -
-          sensorsTotal.bytes -
+          scriptsTotal.bytes -
           mujocoTotal.bytes -
           licensesTotal.bytes,
       ),
@@ -1916,7 +2112,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
           engineTotal.files -
           renderTotal.files -
           renodeTotal.files -
-          sensorsTotal.files -
+          scriptsTotal.files -
           mujocoTotal.files -
           licensesTotal.files,
       ),
@@ -1930,15 +2126,15 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
       { name: 'SimMaster.Engine', bytes: engineTotal.bytes, zipEst: Math.round(engineTotal.bytes * 0.44), files: engineTotal.files },
       { name: 'SimRender', bytes: renderTotal.bytes, zipEst: Math.round(renderTotal.bytes * 0.43), files: renderTotal.files },
       { name: 'Portable Renode', bytes: renodeTotal.bytes, zipEst: Math.round(renodeTotal.bytes * 0.38), files: renodeTotal.files },
-      { name: 'Sensor Runtime Helpers', bytes: sensorsTotal.bytes, zipEst: Math.round(sensorsTotal.bytes * 0.35), files: sensorsTotal.files },
+      { name: 'Runtime Scripts', bytes: scriptsTotal.bytes, zipEst: Math.round(scriptsTotal.bytes * 0.35), files: scriptsTotal.files },
       { name: 'Portable MuJoCo', bytes: mujocoTotal.bytes, zipEst: Math.round(mujocoTotal.bytes * 0.42), files: mujocoTotal.files },
-      { name: 'Licenses & Launcher', bytes: licensesTotal.bytes, zipEst: Math.round(licensesTotal.bytes * 0.30), files: licensesTotal.files },
+      { name: 'Licenses', bytes: licensesTotal.bytes, zipEst: Math.round(licensesTotal.bytes * 0.30), files: licensesTotal.files },
     ];
 
     const totals = printBreakdown(rid, rows);
 
     await fs.writeFile(
-      path.join(stageDir, 'package-manifest.json'),
+      path.join(stageDir, 'resources', 'package-manifest.json'),
       JSON.stringify(
         {
           version: appVersion,
@@ -2075,7 +2271,7 @@ async function main() {
   console.log(
     `[package-desktop] Renode:    ${sources.renodeDir ? `${sources.renodeDir} (${renodeComplete ? 'staged with plugins + .repl' : 'bare -> will build plugins & stage'})` : '(not found; skipped)'}`,
   );
-  console.log(`[package-desktop] Sensors:   ${sources.usbipAttachScript || '(missing usbip_attach.py)'}`);
+  console.log(`[package-desktop] Scripts:   ${sources.usbipAttachScript ? `${sources.usbipAttachScript} -> resources/runtime/scripts/usbip_attach.py` : '(missing usbip_attach.py)'}`);
   const mujocoAutoSpec = resolveMujocoDownloadSpec(opts.rid);
   console.log(
     `[package-desktop] MuJoCo:    ${sources.mujocoDir || (mujocoAutoSpec ? `(not found -> will auto-download MuJoCo ${MUJOCO_VERSION} into ${path.join(REPO_ROOT, 'tools', opts.spec.platformDir, 'mujoco')})` : '(not found; skipped)')}`,
@@ -2137,7 +2333,7 @@ async function main() {
       ? await measureDir(sources.simRenderDir, makeSimRenderStageFilter(sources.simRenderDir))
       : { bytes: 0, files: 0 };
     const renodeSize = sources.renodeDir ? await measureDir(sources.renodeDir) : { bytes: 0, files: 0 };
-    const sensorSize = sources.usbipAttachScript
+    const scriptSize = sources.usbipAttachScript
       ? { bytes: (await fs.stat(sources.usbipAttachScript)).size, files: 1 }
       : { bytes: 0, files: 0 };
     const mjLib = sources.mujocoDir ? path.join(sources.mujocoDir, opts.spec.mujocoLib) : null;
@@ -2153,7 +2349,7 @@ async function main() {
       { name: 'SimMaster.Engine', bytes: engSize.bytes, zipEst: Math.round(engSize.bytes * 0.44), files: engSize.files },
       { name: 'SimRender', bytes: rSize.bytes, zipEst: Math.round(rSize.bytes * 0.43), files: rSize.files },
       { name: 'Portable Renode', bytes: renodeSize.bytes, zipEst: Math.round(renodeSize.bytes * 0.38), files: renodeSize.files },
-      { name: 'Sensor Runtime Helpers', bytes: sensorSize.bytes, zipEst: Math.round(sensorSize.bytes * 0.35), files: sensorSize.files },
+      { name: 'Runtime Scripts', bytes: scriptSize.bytes, zipEst: Math.round(scriptSize.bytes * 0.35), files: scriptSize.files },
       { name: 'Portable MuJoCo', bytes: mjSize.bytes, zipEst: Math.round(mjSize.bytes * 0.42), files: mjSize.files },
     ]);
     console.log('[package-desktop] Dry run complete.');
