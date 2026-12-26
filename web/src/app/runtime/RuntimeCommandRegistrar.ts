@@ -1092,6 +1092,11 @@ export function bindMultiplayerStoreSync(
   let lastSurfacedError: string | null = null;
   let lastSyncedRoomArenaKey: string | null = null;
 
+  const initialSnap = multiplayer.getSnapshot?.();
+  if (Array.isArray(initialSnap?.directory) && initialSnap.directory.length > 0) {
+    useAppStore.getState().setRooms(initialSnap.directory);
+  }
+
   multiplayer.subscribe((mpSnap) => {
     const s = useAppStore.getState();
     s.setRooms(mpSnap.directory);

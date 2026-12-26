@@ -1123,10 +1123,15 @@ class DirectMqttLobbyClient {
   private readonly clientId: string;
   private readonly onPublish: (topic: string, payloadUtf8: string) => void;
   private readonly onConnected: () => void;
+  private readonly subackFallbackMs: number;
   private ws: MqttLobbyWebSocketLike | null = null;
   private connected = false;
+  private subscribed = false;
+  private readyNotified = false;
   private closed = false;
+  private lastConnectAttemptMs = 0;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private subackFallbackTimer: ReturnType<typeof setTimeout> | null = null;
   private rxBuf = new Uint8Array(0);
 
   constructor(params: {
@@ -1135,26 +1140,33 @@ class DirectMqttLobbyClient {
     clientId: string;
     onPublish: (topic: string, payloadUtf8: string) => void;
     onConnected: () => void;
+    subackFallbackMs?: number;
   }) {
     this.url = params.url;
     this.wsCtor = params.wsCtor;
     this.clientId = params.clientId;
     this.onPublish = params.onPublish;
     this.onConnected = params.onConnected;
+    this.subackFallbackMs = Math.max(50, params.subackFallbackMs ?? 250);
   }
 
   get isConnected(): boolean {
     return !this.closed && this.connected && this.ws?.readyState === 1;
   }
 
+  get isReady(): boolean {
+    return this.isConnected && this.subscribed;
+  }
+
   start(): void {
     if (this.closed || this.ws) return;
+    this.lastConnectAttemptMs = Date.now();
     try {
       const ws = new this.wsCtor(this.url, ['mqtt']);
       ws.binaryType = 'arraybuffer';
       this.ws = ws;
       ws.onopen = () => {
-        if (this.closed) return;
+        if (this.closed || this.ws !== ws) return;
         try {
           ws.send(buildMqttConnectPacket(this.clientId, 30));
         } catch {
@@ -1162,26 +1174,56 @@ class DirectMqttLobbyClient {
         }
       };
       ws.onmessage = (ev) => {
-        if (this.closed) return;
+        if (this.closed || this.ws !== ws) return;
         const chunk = toUint8Array(ev.data);
         if (chunk && chunk.byteLength > 0) {
           this.ingestBytes(chunk);
         }
       };
       ws.onerror = () => {
+        if (this.ws !== ws) return;
         this.connected = false;
+        this.subscribed = false;
+        this.readyNotified = false;
+        this.clearSubackFallback();
       };
       ws.onclose = () => {
+        if (this.ws !== ws) return;
+        this.ws = null;
         this.connected = false;
+        this.subscribed = false;
+        this.readyNotified = false;
+        this.rxBuf = new Uint8Array(0);
         this.clearPing();
+        this.clearSubackFallback();
       };
     } catch {
+      this.ws = null;
       this.connected = false;
+      this.subscribed = false;
+      this.readyNotified = false;
     }
   }
 
-  publish(topic: string, payloadUtf8: string): boolean {
-    if (!this.isConnected || !this.ws) return false;
+  reconnectIfNeeded(minCooldownMs = 2000): void {
+    if (this.closed) return;
+    if (this.ws && (this.ws.readyState === 0 || this.ws.readyState === 1)) return;
+    if (this.ws && this.ws.readyState > 1) {
+      this.ws = null;
+      this.connected = false;
+      this.subscribed = false;
+      this.readyNotified = false;
+      this.rxBuf = new Uint8Array(0);
+      this.clearPing();
+      this.clearSubackFallback();
+    }
+    if (Date.now() - this.lastConnectAttemptMs < minCooldownMs) return;
+    this.start();
+  }
+
+  publish(topic: string, payloadUtf8: string, options?: { allowBeforeSuback?: boolean }): boolean {
+    const canSend = options?.allowBeforeSuback ? this.isConnected : this.isReady;
+    if (!canSend || !this.ws) return false;
     try {
       this.ws.send(buildMqttPublishPacket(topic, payloadUtf8));
       return true;
@@ -1194,6 +1236,7 @@ class DirectMqttLobbyClient {
     if (this.closed) return;
     this.closed = true;
     this.clearPing();
+    this.clearSubackFallback();
     const ws = this.ws;
     this.ws = null;
     if (ws) {
@@ -1215,6 +1258,8 @@ class DirectMqttLobbyClient {
       }
     }
     this.connected = false;
+    this.subscribed = false;
+    this.readyNotified = false;
     this.rxBuf = new Uint8Array(0);
   }
 
@@ -1223,6 +1268,20 @@ class DirectMqttLobbyClient {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
     }
+  }
+
+  private clearSubackFallback(): void {
+    if (this.subackFallbackTimer !== null) {
+      clearTimeout(this.subackFallbackTimer);
+      this.subackFallbackTimer = null;
+    }
+  }
+
+  private markSubscribedAndReady(): void {
+    if (this.closed || !this.connected || this.readyNotified) return;
+    this.subscribed = true;
+    this.readyNotified = true;
+    this.onConnected();
   }
 
   private ingestBytes(chunk: Uint8Array): void {
@@ -1266,6 +1325,8 @@ class DirectMqttLobbyClient {
       // CONNACK
       if (body.byteLength >= 2 && body[1] === 0 && !this.connected) {
         this.connected = true;
+        this.subscribed = false;
+        this.readyNotified = false;
         try {
           this.ws?.send(buildMqttSubscribePacket(1, [MQTT_LOBBY_ROOMS_WILDCARD, MQTT_LOBBY_QUERY_TOPIC]));
         } catch {
@@ -1281,7 +1342,22 @@ class DirectMqttLobbyClient {
             }
           }
         }, 20_000);
-        this.onConnected();
+        // Wait for broker SUBACK before issuing initial query/announce so the broker
+        // does not drop host replies before our rooms/+ subscription is registered.
+        this.clearSubackFallback();
+        this.subackFallbackTimer = setTimeout(() => {
+          this.subackFallbackTimer = null;
+          this.markSubscribedAndReady();
+        }, this.subackFallbackMs);
+      }
+      return;
+    }
+
+    if (packetType === 9) {
+      // SUBACK — broker confirmed rooms/+ & query subscriptions are active.
+      if (this.connected && body.byteLength >= 2) {
+        this.clearSubackFallback();
+        this.markSubscribedAndReady();
       }
       return;
     }
@@ -1396,13 +1472,12 @@ export class WebRtcLobbyDirectory {
                 entry: { ...this.hostedEntry, lastSeenMs: Date.now() },
               } satisfies LobbyBeaconMessage);
               void sendBeacon(payload, peerId).catch(() => {});
-            } else {
-              const queryPayload = JSON.stringify({
-                kind: 'query',
-                fromId: this.instanceId,
-              } satisfies LobbyBeaconMessage);
-              void sendBeacon(queryPayload, peerId).catch(() => {});
             }
+            const queryPayload = JSON.stringify({
+              kind: 'query',
+              fromId: this.instanceId,
+            } satisfies LobbyBeaconMessage);
+            void sendBeacon(queryPayload, peerId).catch(() => {});
           });
           this.rooms.push({ kind: strat.kind, room, sendBeacon });
         } catch {
@@ -1430,6 +1505,7 @@ export class WebRtcLobbyDirectory {
     const queryMsg: LobbyBeaconMessage = { kind: 'query', fromId: this.instanceId };
     const serialized = JSON.stringify(queryMsg);
     for (const c of this.mqttClients) {
+      c.reconnectIfNeeded();
       c.publish(MQTT_LOBBY_QUERY_TOPIC, serialized);
     }
     this.broadcastTrysteroMessage(queryMsg);
@@ -1571,13 +1647,21 @@ export class WebRtcLobbyDirectory {
     if (msg.kind === 'announce' && msg.entry) {
       const safeRoomSeg = msg.entry.roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'room';
       const topic = `${MQTT_LOBBY_TOPIC_ROOT}/rooms/${safeRoomSeg}`;
-      for (const c of this.mqttClients) c.publish(topic, serialized);
+      for (const c of this.mqttClients) {
+        c.reconnectIfNeeded();
+        c.publish(topic, serialized, { allowBeforeSuback: true });
+      }
     } else if (msg.kind === 'withdraw' && msg.roomId) {
       const safeRoomSeg = msg.roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'room';
       const topic = `${MQTT_LOBBY_TOPIC_ROOT}/rooms/${safeRoomSeg}`;
-      for (const c of this.mqttClients) c.publish(topic, serialized);
+      for (const c of this.mqttClients) {
+        c.publish(topic, serialized, { allowBeforeSuback: true });
+      }
     } else if (msg.kind === 'query') {
-      for (const c of this.mqttClients) c.publish(MQTT_LOBBY_QUERY_TOPIC, serialized);
+      for (const c of this.mqttClients) {
+        c.reconnectIfNeeded();
+        c.publish(MQTT_LOBBY_QUERY_TOPIC, serialized);
+      }
     }
   }
 
