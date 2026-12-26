@@ -24,7 +24,16 @@
 ## 一、当前发布快照
 
 - **目录收口规范**：全部编译产物统一进根目录 `build/{web,backend/<rid>,render/<rid>,desktop}`；桌面图标源码迁至 `desktop/resources/`；发布区严格对称 2 目录——`release/dist/`（纯净最新 `.zip` + `SHA256SUMS.txt`）与 `release/unpacked/`（`SimMaster-<ver>-web/` 与 `SimMaster-<ver>-<rid>/`，不自动删历史版）；`scripts/preview-server.mjs` 直接服务 `build/web/`（零冗余镜像层），`clean` 默认只清 `build/`、`clean --all` 清全量。
-- **常驻 Web 体验服**：`http://localhost:8080`（局域网同端口，冲突自动顺延 `8081..8089`，预览脚本 `node scripts/preview-server.mjs` 直读 `build/web/`）→ **Wave 7 滚动迭代进行中（基线 `3da95a0` + 本轮已完成：MCU RTF `0.99-1.10x` 与 WSL 算法外设全链实测、OpenOCD 自包含修复、传感器 8 项 USB/噪声/实时速率、桌面 SimRender 黑屏根治、权威联机与公开房自动发现、首页 7V7 能量机关 `π/3 rad/s` 旋转、启动期切图防黑屏、目录收口与 8 路并行精修）**
+- **常驻 Web 体验服**：`http://localhost:8080`（局域网同端口，冲突自动顺延 `8081..8089`，预览脚本 `node scripts/preview-server.mjs` 直读 `build/web/`）→ **Wave 7A 基线 `541f38d` 已上线（Web 630/630 + 后端 Release 41/41 零警告全绿）**
+- **最新阶段性全流程 QA 核查结论（全部已归档并转施工）**：
+  - **单人真 Chrome 实测**：道具/右键精调/接触阴影/就近黄气泡/房间面板/3V3 静态小地图全过，`0 pageerror`；抓出 1 个「热刷新首屏 3D 未就绪时抢切 `3V3` 黑屏」已修进 `541f38d`；测得耗时基线（热刷新 HUD `1.07s` / 3D `4.22s`、缓存切图 `1.07s`、登录 `286ms`）并已拆出 3–5 倍加速方案（Meshopt Worker + LRU-2 + 零重载登录已进 `541f38d`，首屏拆包在 `WT-3`）。
+  - **双浏览器真联机实测**：6/6 核心流程全过（公开房 `465ms` 自动发现、输码直进观战无中间页、红3/蓝3 拓扑同步无卡观战、`wheel_leg→tunnel_sentry` 零陷地、连切 `7V7↔3V3` 零乒乓收敛、批量踢人保护房主/管理观众 + 房主迁移全中文）；唯一 2 条退房 `RTCErrorEvent` 噪音已修进 `541f38d`。
+  - **真 WSL2 后端与 SimRender 实测**：`wheel_leg` 稳态倍率 `0.99–1.10×`、`tunnel_sentry` `1.00–1.05×`；UVC `/dev/video0`、海康 U3V、CDC `/dev/ttyACM0`（实收 256B）、MID-360 UDP 全链实测打通；`SimRender.exe` 实测出真画面零警告；`SimMaster.OpenOcd.exe --version` 自包含冒烟通过。
+  - **原版留优去冗 + 新手纯鼠标盲测**：已完成首轮减脂（-1,235 行废弃联机页/空壳 WGPU/假示波器波形）与原版补齐（允许额外视角/FOV+碳板CNC/电池内阻/外设定位+dialout/右侧一键收起/i18n）；剩余体验项与用户刚指出的系统设置/术语/静音红底/桌面端按钮精修，已拆进以下 3 个外置 worktree 滚动合并：
+    - `🔄 WT-1 (SimMaster-Web-wt-settings)`：静音去红底、砍 AI 网络状态冗余、`资源缓存 / 信令服务器 / 运行日志` 术语全站纠偏、日志周期与上限可改、单清空按钮、`启动/下载桌面端` 深度优化；
+    - `🔄 WT-2 (SimMaster-Web-wt-novice-prefs)`：新手纯鼠标入口（可点 `[P]/[O]/[H]`、小地图展开大地图、密码错留窗重试、弹窗互斥与 `×`、右键菜单防底边裁切）+ 统一 `UserPreferencesStore`（画质/键位/灵敏度/示波器等全偏好 F5 同步保活）；
+    - `🔄 WT-3 (SimMaster-Web-wt-boot-split)`：首屏 3.18 MB JS 拆包懒加载（目标压低 HUD 显出 `1.07s → <300ms`）；
+    - `🔄 桌面端打包 (541f38d)`：正在输出 `release/dist/SimMaster-541f38d-{win-x64,web}.zip` + `release/unpacked/`（随后立刻跑 5/5 离线验收）。
 - **本地免安装桌面端**：`release/unpacked/SimMaster-<ver>-win-x64/SimMaster.exe`（与 `release/dist/SimMaster-<ver>-win-x64.zip` 一一对应，不自动删除历史版本；`release/dist/` 保持 100% 纯净仅放当次 `.zip` + `SHA256SUMS.txt`；根目录 `SimMaster.ps1`/`SimMaster.sh` 按修改时间自动挑最新目录启动）
 - **E 盘空间**：已彻底清空旧仓 `SimMaster\tmp`（释放 `41.1 GB`，当前可用约 `42.9 GB`）
 - **五态图例**：`✅ 已上线`（`:8080` 已可验）｜`📦 已编码待上线`（已改好待发版）｜`🔄 正在进行`（施工/实测中）｜`❓ 待确认`（需您拍板）｜`⏳ 未完成`（待排期/远期项）
