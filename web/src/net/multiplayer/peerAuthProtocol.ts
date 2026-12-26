@@ -65,6 +65,8 @@ export interface PeerAuthContext {
   members: readonly RoomMemberView[];
   actingHostPeerId: string | null;
   originalHostPublicId: string | null;
+  isPeerStale?: (peerId: string) => boolean;
+  onEvictStaleDuplicatePeer?: (stalePeerId: string) => void;
   sendCh3Bytes: (bytes: Uint8Array, peerId?: string) => void;
   updateMembersAndError: (patch: { members?: RoomMemberView[]; lastError?: string | null }) => void;
   onHostPeerAccepted: (peerId: string) => void;
@@ -232,19 +234,32 @@ export async function openLanWsClient(params: {
   lanAddress: string;
   lanPort: number;
   wsPath?: string;
+  autoReconnect?: boolean;
   identity: LocalIdentityRecord;
   roomCode: string;
   localEngineConnected: boolean;
   clientId: string;
   onChannelFrame: (channel: DataChannelIndex, payload: Uint8Array) => void;
   onRttUpdate: (rttMs: number) => void;
+  onReconnected?: (client: LanWsClient) => void;
   onDisconnected: (client: LanWsClient, err?: string) => void;
 }): Promise<LanWsClient> {
   const lanClient = new LanWsClient(
-    { ...(params.wsPath ? { wsPath: params.wsPath } : {}) },
+    {
+      ...(params.wsPath ? { wsPath: params.wsPath } : {}),
+      ...(params.autoReconnect ? { autoReconnect: true } : {}),
+    },
     {
       onChannelFrame: params.onChannelFrame,
       onRttUpdate: params.onRttUpdate,
+      onReconnected: () => {
+        lanClient.sendControl('lan.join', { roomCode: params.roomCode });
+        lanClient.sendEnvelope(
+          buildHelloReqPayload(params.identity, params.roomCode, params.localEngineConnected, params.clientId),
+          3,
+        );
+        params.onReconnected?.(lanClient);
+      },
       onStateChange: (state, err) => {
         if (state === 'disconnected') params.onDisconnected(lanClient, err);
       },
@@ -288,6 +303,10 @@ export class PeerAuthProtocol {
     this.rejectedPeers.delete(peerId);
   }
 
+  isRejectedPeer(peerId: string): boolean {
+    return this.rejectedPeers.has(peerId);
+  }
+
   private isAuthoritativeHostSender(
     ctx: InboundTransportDispatchContext,
     authCtx: PeerAuthContext,
@@ -310,15 +329,33 @@ export class PeerAuthProtocol {
     return !authCtx.actingHostPeerId || peerId === authCtx.actingHostPeerId;
   }
 
-  private hasDuplicateLiveIdentity(
+  private findDuplicateLiveIdentity(
     members: readonly RoomMemberView[],
     peerId: string,
     publicPlayerId: string | undefined,
-  ): boolean {
-    if (!publicPlayerId) return false;
-    return members.some(
+  ): RoomMemberView | undefined {
+    if (!publicPlayerId) return undefined;
+    return members.find(
       (m) => m.peerId !== peerId && m.isOnline && m.isVerifiedIdentity && m.publicPlayerId === publicPlayerId,
     );
+  }
+
+  private hasDuplicateLiveIdentity(
+    ctx: PeerAuthContext,
+    members: readonly RoomMemberView[],
+    peerId: string,
+    publicPlayerId: string | undefined,
+    evictIfStale = false,
+  ): boolean {
+    const dup = this.findDuplicateLiveIdentity(members, peerId, publicPlayerId);
+    if (!dup) return false;
+    if (ctx.isPeerStale && ctx.isPeerStale(dup.peerId)) {
+      if (evictIfStale) {
+        ctx.onEvictStaleDuplicatePeer?.(dup.peerId);
+      }
+      return false;
+    }
+    return true;
   }
 
   private isVerifiedPeer(authCtx: PeerAuthContext, peerId: string): boolean {
@@ -486,7 +523,7 @@ export class PeerAuthProtocol {
       }
     }
 
-    if (this.hasDuplicateLiveIdentity(ctx.members, peerId, req?.accountId)) {
+    if (this.hasDuplicateLiveIdentity(ctx, ctx.members, peerId, req?.accountId, false)) {
       this.rejectHello(ctx, peerId, HelloRejectCode.DUPLICATE_IDENTITY, `Rejected peer ${peerId}: DUPLICATE_IDENTITY`);
       return;
     }
@@ -631,31 +668,32 @@ export class PeerAuthProtocol {
       }
 
       const verifiedPublicId = msg.response.proof.publicPlayerId;
-      if (this.hasDuplicateLiveIdentity(freshCtx.members, peerId, verifiedPublicId)) {
+      if (this.hasDuplicateLiveIdentity(freshCtx, freshCtx.members, peerId, verifiedPublicId, true)) {
         this.rejectHello(freshCtx, peerId, HelloRejectCode.DUPLICATE_IDENTITY, `Rejected peer ${peerId}: DUPLICATE_IDENTITY`);
         return;
       }
+      const postEvictCtx = getCtx();
 
       const wasRejected = this.rejectedPeers.delete(peerId);
-      const hasMember = freshCtx.members.some((m) => m.peerId === peerId);
+      const hasMember = postEvictCtx.members.some((m) => m.peerId === peerId);
       const verifiedDisplayName = msg.response.proof.displayName || reauthMeta?.displayName || `Peer ${peerId.slice(0, 6)}`;
       const hasLocalEngine = reauthMeta?.hasLocalEngine ?? false;
-      const allowCombat = freshCtx.allowDirectControl || hasLocalEngine;
+      const allowCombat = postEvictCtx.allowDirectControl || hasLocalEngine;
 
       const updatedMembers: RoomMemberView[] = hasMember
-        ? freshCtx.members.map((m) =>
+        ? postEvictCtx.members.map((m) =>
             m.peerId === peerId
               ? {
                   ...m,
                   publicPlayerId: verifiedPublicId,
                   displayName: msg.response.proof.displayName || m.displayName,
                   isVerifiedIdentity: true,
-                  isOriginalOwner: verifiedPublicId === freshCtx.originalHostPublicId,
+                  isOriginalOwner: verifiedPublicId === postEvictCtx.originalHostPublicId,
                 }
               : m,
           )
         : [
-            ...freshCtx.members,
+            ...postEvictCtx.members,
             {
               peerId,
               publicPlayerId: verifiedPublicId,
@@ -665,7 +703,7 @@ export class PeerAuthProtocol {
               profileId: 'wheel_leg',
               isReady: false,
               isOwner: false,
-              isOriginalOwner: verifiedPublicId === freshCtx.originalHostPublicId,
+              isOriginalOwner: verifiedPublicId === postEvictCtx.originalHostPublicId,
               isActingHost: false,
               isAdmin: false,
               isOnline: true,
@@ -676,17 +714,17 @@ export class PeerAuthProtocol {
             },
           ];
 
-      freshCtx.updateMembersAndError({ members: updatedMembers });
+      postEvictCtx.updateMembersAndError({ members: updatedMembers });
       if (wasRejected) {
-        freshCtx.sendCh3Bytes(
+        postEvictCtx.sendCh3Bytes(
           encodeEnvelope({
             helloResp: { accepted: true, serverAppVersion: APP_VERSION, rejectCode: HelloRejectCode.NONE, assignedPeerId: peerId },
           }),
           peerId,
         );
-        freshCtx.onHostPeerAccepted(peerId);
+        postEvictCtx.onHostPeerAccepted(peerId);
       }
-      freshCtx.onHostPeerVerified(peerId);
+      postEvictCtx.onHostPeerVerified(peerId);
     }
   }
 
@@ -741,7 +779,7 @@ function mergeRoomMetaMembers(
       connectionPath: isLanWs ? m.connectionPath : prev.connectionPath,
       rttMs: prev.rttMs >= 0 ? prev.rttMs : m.rttMs,
       isOriginalOwner: prev.isOriginalOwner ?? m.isOriginalOwner,
-      isActingHost: prev.isActingHost ?? m.isActingHost,
+      isActingHost: m.isActingHost,
     };
   });
 }

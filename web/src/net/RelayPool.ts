@@ -267,10 +267,48 @@ export class RelayPool {
   private relays: RelayEndpointConfig[];
   private readonly listeners = new Set<(relays: RelayEndpointConfig[]) => void>();
   private readonly persist: boolean;
+  private readonly runtimeFailureCooldownUntil = new Map<string, number>();
 
   constructor(initialRelays?: readonly RelayEndpointConfig[], persist = true) {
     this.persist = persist;
     this.relays = initialRelays ? cloneEndpoints(initialRelays) : loadRelayPool();
+  }
+
+  /**
+   * Reports a transient runtime failure against a relay URL so `getEnabledUrls()` automatically
+   * deprioritizes unhealthy/stalled brokers behind healthy backups during failover.
+   */
+  reportRelayFailure(url: string, cooldownMs = 30_000, nowMs = Date.now()): void {
+    const key = url.trim().toLowerCase();
+    if (!key) return;
+    this.runtimeFailureCooldownUntil.set(key, nowMs + Math.max(1000, cooldownMs));
+  }
+
+  /**
+   * Clears runtime failure cooldown for a relay URL after a successful connection/handshake.
+   */
+  reportRelaySuccess(url: string, latencyMs?: number): void {
+    const key = url.trim().toLowerCase();
+    if (!key) return;
+    this.runtimeFailureCooldownUntil.delete(key);
+    const target = this.relays.find((r) => r.url.trim().toLowerCase() === key);
+    if (target) {
+      target.status = 'online';
+      if (typeof latencyMs === 'number' && Number.isFinite(latencyMs) && latencyMs >= 0) {
+        target.latencyMs = Math.max(1, Math.round(latencyMs));
+      }
+    }
+  }
+
+  isRelayCoolingDown(url: string, nowMs = Date.now()): boolean {
+    const key = url.trim().toLowerCase();
+    const until = this.runtimeFailureCooldownUntil.get(key);
+    if (until === undefined) return false;
+    if (nowMs >= until) {
+      this.runtimeFailureCooldownUntil.delete(key);
+      return false;
+    }
+    return true;
   }
 
   private notify(): void {
@@ -298,10 +336,13 @@ export class RelayPool {
     return cloneEndpoints(this.relays);
   }
 
-  getEnabledUrls(kind: 'mqtt' | 'nostr'): string[] {
+  getEnabledUrls(kind: 'mqtt' | 'nostr', nowMs = Date.now()): string[] {
     return this.relays
       .filter((r) => r.kind === kind && r.enabled)
       .sort((a, b) => {
+        const aCool = this.isRelayCoolingDown(a.url, nowMs) ? 1 : 0;
+        const bCool = this.isRelayCoolingDown(b.url, nowMs) ? 1 : 0;
+        if (aCool !== bCool) return aCool - bCool;
         // Prioritize online relays with lowest latency while retaining unknown relays ahead of offline.
         const rank = (s: RelayEndpointConfig['status']) =>
           s === 'online' ? 0 : s === 'unknown' || s === 'checking' ? 1 : 2;

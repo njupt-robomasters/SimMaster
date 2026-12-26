@@ -183,6 +183,22 @@ export class AuthoritativeRoomStore {
     }
   }
 
+  /**
+   * Resets the `metaRevision` fence baseline when a follower switches to a different
+   * acting host (e.g. equal-epoch split-brain step-down), because `metaRevision` is only
+   * monotonic within a single `(authorityEpoch, actingHostPeerId)` timeline.
+   */
+  rebaseForHostSwitch(authorityEpoch?: number): void {
+    if (
+      typeof authorityEpoch === 'number' &&
+      Number.isSafeInteger(authorityEpoch) &&
+      authorityEpoch > this.authorityEpoch
+    ) {
+      this.authorityEpoch = authorityEpoch;
+    }
+    this.metaRevision = 0;
+  }
+
   syncArenaEpoch(epoch: number): number {
     if (Number.isSafeInteger(epoch) && epoch > this.arenaEpoch) {
       this.arenaEpoch = epoch;
@@ -290,13 +306,22 @@ export class AuthoritativeRoomStore {
     venueId?: VenueId;
     format?: string;
     startingFormations?: MatchStartingFormations;
-  }): { arenaChanged: boolean; fence: RoomAuthorityFence } {
+  }): { arenaChanged: boolean; authorityEpochAdvanced: boolean; fence: RoomAuthorityFence } {
     const prevArenaId = this.arenaId;
+    const prevAuthorityEpoch = this.authorityEpoch;
+    let authorityEpochAdvanced = false;
     if (typeof params.authorityEpoch === 'number' && Number.isSafeInteger(params.authorityEpoch) && params.authorityEpoch > 0) {
+      if (prevAuthorityEpoch > 0 && params.authorityEpoch > prevAuthorityEpoch) {
+        authorityEpochAdvanced = true;
+      }
       this.authorityEpoch = Math.max(this.authorityEpoch, params.authorityEpoch);
     }
     if (typeof params.metaRevision === 'number' && Number.isSafeInteger(params.metaRevision) && params.metaRevision > 0) {
-      this.metaRevision = Math.max(this.metaRevision, params.metaRevision);
+      // When switching onto a strictly higher authorityEpoch (e.g., healed split-brain),
+      // rebase metaRevision to the winning epoch's revision so lower-epoch mutations can never lock out the new authority.
+      this.metaRevision = authorityEpochAdvanced
+        ? params.metaRevision
+        : Math.max(this.metaRevision, params.metaRevision);
     }
     if (params.arenaId && isValidArenaId(params.arenaId)) {
       this.arenaId = params.arenaId;
@@ -316,11 +341,13 @@ export class AuthoritativeRoomStore {
 
     const arenaChanged = this.arenaId !== prevArenaId;
     if (typeof params.arenaEpoch === 'number' && Number.isSafeInteger(params.arenaEpoch) && params.arenaEpoch >= 0) {
-      this.arenaEpoch = Math.max(this.arenaEpoch, params.arenaEpoch);
+      this.arenaEpoch = authorityEpochAdvanced
+        ? params.arenaEpoch
+        : Math.max(this.arenaEpoch, params.arenaEpoch);
     } else if (arenaChanged) {
       this.arenaEpoch += 1;
     }
-    return { arenaChanged, fence: this.getFence() };
+    return { arenaChanged, authorityEpochAdvanced, fence: this.getFence() };
   }
 
   /**

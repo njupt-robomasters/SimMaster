@@ -5,15 +5,16 @@ import {
   DEFAULT_GOSSIP_INTERVAL_MS, DEFAULT_HEARTBEAT_INTERVAL_MS,
   DEFAULT_HOST_TIMEOUT_MS, DEFAULT_OWNER_CHALLENGE_TTL_MS,
   buildCheckpointSnapshot, cloneCheckpoint, createInitialMigrationState,
-  encodeMigrationFrame, isValidEpoch, rewriteMembersForAuthority, snapshotFromState,
+  encodeMigrationFrame, recordKnownVerifiedMembers, recordKnownVerifiedPeer,
+  rewriteMembersForAuthority, snapshotFromState,
   type AuthoritativeRoomCheckpoint, type FormationUpdateMessage, type HostCheckpointMessage,
   type HostMigrationControllerCallbacks, type HostMigrationControllerOptions,
   type MeshReachabilityMessage, type MigrationControlMessage, type MigrationRuntimeState,
   type StateSyncRequestMessage,
 } from './migration/migrationFrames';
 import {
-  applyInboundHeartbeat, assumeActingHostAuthority, buildElectionCandidates,
-  electNextHost, ingestMeshReachability,
+  applyInboundHeartbeat, applyInboundHostStepDown, assumeActingHostAuthority,
+  buildElectionCandidates, electNextHost, ingestMeshReachability,
   type AuthorityOps, type HostElectionResult, type StoredGossipRecord,
 } from './migration/hostElection';
 import { OwnerReturnVerifier, applyInboundHostClaim, isValidCheckpointShape } from './migration/ownerReturnVerifier';
@@ -166,6 +167,15 @@ export class HostMigrationController {
     if (seq > this.state.lastWorldSeq) this.state.lastWorldSeq = seq;
   }
 
+  recordVerifiedMember(peerId: string, publicPlayerId: string): void {
+    if (!this.state.active) return;
+    recordKnownVerifiedPeer(this.state, peerId, publicPlayerId);
+  }
+
+  forgetVerifiedMember(peerId: string): void {
+    this.state.knownVerifiedPeers?.delete(peerId);
+  }
+
   /**
    * Updates `selfPeerId` (and matching host peer references if locally acting host) once the
    * underlying transport assigns its final peer identifier prior to any `onPeerJoin` delivery.
@@ -282,6 +292,7 @@ export class HostMigrationController {
     if (!s.active || !this.isLocalActingHost() || s.mutationFrozen) return null;
     s.checkpointSeq += 1;
     const cp = buildCheckpointSnapshot(s, s.authorityEpoch, this.nowFn(), this.callbacks.captureCheckpointState());
+    recordKnownVerifiedMembers(s, cp.members);
     s.latestCheckpoint = cp;
     this.sendControl(3, { type: 'host_checkpoint', checkpoint: cp }, targetPeerId);
     return cloneCheckpoint(cp);
@@ -414,15 +425,21 @@ export class HostMigrationController {
     if (s.ownerReturnRequestedToPeerId === peerId) s.ownerReturnRequestedToPeerId = null;
     if (s.originalHostPeerId === peerId && peerId !== s.selfPeerId) s.originalHostPeerId = null;
 
+    if (peerId !== s.selfPeerId) {
+      s.excludedElectionPeerIds.add(peerId);
+      s.departedPeerIds.add(peerId);
+    }
+
     if (peerId === s.actingHostPeerId && !this.isLocalActingHost()) {
-      s.excludedElectionPeerIds.add(peerId);
-      s.departedPeerIds.add(peerId);
       this.triggerElection('Acting host disconnected (peer-left)');
-    } else if (s.status === 'electing' && s.pendingElectionExpectedWinner === peerId && !this.isLocalActingHost()) {
-      s.excludedElectionPeerIds.add(peerId);
-      s.departedPeerIds.add(peerId);
-      s.pendingElectionExpectedWinner = null;
-      this.triggerElection('Expected election winner disconnected (peer-left)');
+    } else if (s.status === 'electing' && !this.isLocalActingHost()) {
+      const wasExpectedWinner = s.pendingElectionExpectedWinner === peerId;
+      if (wasExpectedWinner) s.pendingElectionExpectedWinner = null;
+      this.triggerElection(
+        wasExpectedWinner
+          ? 'Expected election winner disconnected (peer-left)'
+          : 'Mesh topology changed during election (peer-left)',
+      );
     }
   }
 
@@ -457,23 +474,11 @@ export class HostMigrationController {
     s.status = 'electing';
     s.lastTransitionAtMs = now;
     this.emitEvent('election-started', `Host election started: ${reason}`);
+    // Broadcast our fresh post-disconnect adjacency immediately so surviving peers
+    // never stall in a symmetric deadlock over stale pre-partition gossip!
+    this.broadcastReachabilityGossip();
 
-    const knownMembers = s.latestCheckpoint?.members ?? this.callbacks.captureCheckpointState().members ?? [];
-    const { candidates, gossipReportedPeerIds } = buildElectionCandidates({
-      state: s,
-      localHasEngine: this.callbacks.getLocalHasEngine(),
-      directReachablePeers: this.callbacks.getDirectReachablePeers(),
-      gossipByPeerId: this.gossipByPeerId,
-      knownMembers,
-      nowMs: now,
-      gossipMaxAgeMs: Math.max(this.hostTimeoutMs * 4, this.gossipIntervalMs * 8),
-    });
-    const requireLocalEngine = !(
-      s.latestCheckpoint?.lobbyRules.allowDirectControl ??
-      this.callbacks.captureCheckpointState().lobbyRules.allowDirectControl ??
-      true
-    );
-    const result = electNextHost({ candidates, requireLocalEngine, gossipReportedPeerIds });
+    const result = this.evaluateElection(now);
 
     if (!result.winner) {
       s.status = 'degraded-partial-mesh';
@@ -494,6 +499,26 @@ export class HostMigrationController {
     return result;
   }
 
+  private evaluateElection(now: number): HostElectionResult {
+    const s = this.state;
+    const knownMembers = s.latestCheckpoint?.members ?? this.callbacks.captureCheckpointState().members ?? [];
+    const { candidates, gossipReportedPeerIds } = buildElectionCandidates({
+      state: s,
+      localHasEngine: this.callbacks.getLocalHasEngine(),
+      directReachablePeers: this.callbacks.getDirectReachablePeers(),
+      gossipByPeerId: this.gossipByPeerId,
+      knownMembers,
+      nowMs: now,
+      gossipMaxAgeMs: Math.max(this.hostTimeoutMs * 4, this.gossipIntervalMs * 8),
+    });
+    const requireLocalEngine = !(
+      s.latestCheckpoint?.lobbyRules.allowDirectControl ??
+      this.callbacks.captureCheckpointState().lobbyRules.allowDirectControl ??
+      true
+    );
+    return electNextHost({ candidates, requireLocalEngine, gossipReportedPeerIds });
+  }
+
   async handleControlMessage(fromPeerId: string, msg: MigrationControlMessage): Promise<void> {
     const s = this.state;
     if (!s.active) return;
@@ -511,6 +536,17 @@ export class HostMigrationController {
           directReachablePeers: this.callbacks.getDirectReachablePeers(),
         });
         for (const r of relays) this.sendControl(1, r.message, r.targetPeerId);
+        // If we are actively waiting in an election and fresh post-partition gossip arrives,
+        // re-evaluate immediately so symmetric waits break in 1 RTT without waiting for grace timeout!
+        if (s.status === 'electing' && !this.isLocalActingHost()) {
+          const now = this.nowFn();
+          const reeval = this.evaluateElection(now);
+          if (reeval.winner?.peerId === s.selfPeerId) {
+            assumeActingHostAuthority(s, reeval, 'Fresh post-partition reachability gossip converged election', this.authorityOps());
+          } else if (reeval.winner) {
+            s.pendingElectionExpectedWinner = reeval.winner.peerId;
+          }
+        }
         return;
       }
       case 'host_heartbeat':
@@ -530,6 +566,8 @@ export class HostMigrationController {
         return this.emitEvent('owner-return-rejected', `Original host return rejected by acting host: ${msg.reason}`);
       case 'host_handover_snapshot':
         return this.ownerReturn.handleHandoverSnapshot(s, fromPeerId, msg, this.authorityOps());
+      case 'host_step_down':
+        return applyInboundHostStepDown(s, fromPeerId, msg, this.authorityOps());
       case 'state_sync_request':
         if (this.isLocalActingHost()) {
           this.callbacks.onStateSyncRequested?.(fromPeerId, msg);
@@ -562,6 +600,7 @@ export class HostMigrationController {
     }
     s.lastHostHeartbeatMs = this.nowFn();
     s.checkpointSeq = cp.seq;
+    recordKnownVerifiedMembers(s, cp.members);
     s.latestCheckpoint = cloneCheckpoint(cp);
     this.callbacks.applyCheckpointState(cloneCheckpoint(cp));
   }

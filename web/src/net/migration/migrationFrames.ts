@@ -33,6 +33,7 @@ export const DEFAULT_ELECTION_CLAIM_GRACE_MS = 2500;
 
 export const MAX_MIGRATION_FRAME_BYTES = 2 * 1024 * 1024;
 export const MAX_GOSSIP_PEERS = 128;
+export const MAX_KNOWN_VERIFIED_PEERS = 128;
 export const MAX_REACHABLE_ENTRIES_PER_PEER = 64;
 export const MAX_PENDING_OWNER_CHALLENGES = 32;
 
@@ -71,6 +72,7 @@ export interface HostMigrationControllerCallbacks {
   sendControlFrame: (channel: DataChannelIndex, bytes: Uint8Array, targetPeerId?: string) => void;
   getLocalIdentity: () => LocalIdentityRecord | null;
   getDirectReachablePeers: () => Record<string, number>;
+  getConnectedPeerIds?: () => readonly string[];
   getLocalHasEngine: () => boolean;
   getMemberCount?: () => number;
   getMetaRevision?: () => number;
@@ -79,6 +81,7 @@ export interface HostMigrationControllerCallbacks {
   onAuthorityChanged?: (snapshot: HostMigrationSnapshot, isLocalActingHost: boolean) => void;
   onMigrationEvent?: (event: HostMigrationEvent) => void;
   onRequestIceRestart?: (unreachablePeerIds: string[]) => void;
+  onStateDriftDetected?: (remoteMetaRevision: number, remoteCheckpointSeq: number) => void;
   onStateSyncRequested?: (fromPeerId: string, msg: StateSyncRequestMessage) => void;
   onFormationUpdateRequested?: (fromPeerId: string, msg: FormationUpdateMessage) => void;
 }
@@ -120,7 +123,9 @@ export interface MigrationRuntimeState {
   pendingElectionDeadlineMs: number;
   excludedElectionPeerIds: Set<string>;
   departedPeerIds: Set<string>;
+  knownVerifiedPeers?: Map<string, string>;
   ownerReturnRequestedToPeerId: string | null;
+  ownerReturnRequestedAtMs?: number;
 }
 
 export interface MeshReachabilityMessage {
@@ -221,8 +226,19 @@ export interface HostHandoverSnapshotMessage {
   targetOwnerPeerId: string;
   targetOwnerPublicId: string;
   fromActingHostPeerId: string;
+  fromStatus?: HostMigrationStatus;
   checkpoint: AuthoritativeRoomCheckpoint;
   ownerProof?: SignedIdentityResponse;
+}
+
+export interface HostStepDownMessage {
+  type: 'host_step_down';
+  fromPeerId: string;
+  newHostPeerId: string;
+  newHostPublicId: string;
+  authorityEpoch: number;
+  reason: string;
+  sentAtMs: number;
 }
 
 export type MigrationControlMessage =
@@ -235,6 +251,7 @@ export type MigrationControlMessage =
   | OwnerReturnProofMessage
   | OwnerReturnRejectedMessage
   | HostHandoverSnapshotMessage
+  | HostStepDownMessage
   | StateSyncRequestMessage
   | FormationUpdateMessage;
 
@@ -248,6 +265,7 @@ const VALID_MIGRATION_TYPES = new Set<MigrationControlMessage['type']>([
   'owner_return_proof',
   'owner_return_rejected',
   'host_handover_snapshot',
+  'host_step_down',
   'state_sync_request',
   'formation_update',
 ]);
@@ -277,8 +295,36 @@ export function createInitialMigrationState(): MigrationRuntimeState {
     pendingElectionDeadlineMs: 0,
     excludedElectionPeerIds: new Set<string>(),
     departedPeerIds: new Set<string>(),
+    knownVerifiedPeers: new Map<string, string>(),
     ownerReturnRequestedToPeerId: null,
+    ownerReturnRequestedAtMs: 0,
   };
+}
+
+export function recordKnownVerifiedPeer(
+  state: Pick<MigrationRuntimeState, 'knownVerifiedPeers'>,
+  peerId: string,
+  publicPlayerId: string,
+): void {
+  if (!peerId || !publicPlayerId) return;
+  if (!state.knownVerifiedPeers) state.knownVerifiedPeers = new Map<string, string>();
+  if (!state.knownVerifiedPeers.has(peerId) && state.knownVerifiedPeers.size >= MAX_KNOWN_VERIFIED_PEERS) {
+    const oldest = state.knownVerifiedPeers.keys().next().value;
+    if (oldest !== undefined) state.knownVerifiedPeers.delete(oldest);
+  }
+  state.knownVerifiedPeers.set(peerId, publicPlayerId);
+}
+
+export function recordKnownVerifiedMembers(
+  state: Pick<MigrationRuntimeState, 'knownVerifiedPeers'>,
+  members: readonly RoomMemberView[] | undefined,
+): void {
+  if (!Array.isArray(members)) return;
+  for (const m of members) {
+    if (m && m.isVerifiedIdentity && m.peerId && m.publicPlayerId) {
+      recordKnownVerifiedPeer(state, m.peerId, m.publicPlayerId);
+    }
+  }
 }
 
 export function snapshotFromState(s: MigrationRuntimeState): HostMigrationSnapshot {
@@ -457,9 +503,11 @@ export function rewriteMembersForAuthority(params: {
     }
     const isActing = m.peerId === newActingHostPeerId;
     if (isActing) foundActing = true;
-    const isOrig = Boolean(origPub && m.publicPlayerId === origPub);
+    const resolvedPublicId = isActing && newActingHostPublicId ? newActingHostPublicId : m.publicPlayerId;
+    const isOrig = Boolean(origPub && resolvedPublicId === origPub);
     deduped.push({
       ...m,
+      publicPlayerId: resolvedPublicId,
       ...(isActing && params.newActingHostDisplayName ? { displayName: params.newActingHostDisplayName } : {}),
       isOwner: isActing,
       isActingHost: isActing,

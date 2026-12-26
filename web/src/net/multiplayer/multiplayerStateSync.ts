@@ -312,19 +312,24 @@ export function createMigrationControllerCallbacks(deps: {
   getCapabilities: () => EngineCapabilities;
   getLocalIdentity: () => LocalIdentityRecord | null;
   getDirectReachablePeers: () => Record<string, number>;
+  getConnectedPeerIds?: () => readonly string[];
   sendControlFrame: (ch: 0 | 1 | 2 | 3, bytes: Uint8Array, target?: string) => void;
   requestIceRestart: (ids: string[]) => void;
   recordWorldSequence: (seq: number) => void;
   getMigrationSnapshot: () => HostMigrationSnapshot;
   updateSnapshot: (patch: Partial<MultiplayerSnapshot>) => void;
   notifyMigrationEvent: (ev: HostMigrationEvent) => void;
+  onAuthorityTransition?: (migSnap: HostMigrationSnapshot, isLocalActingHost: boolean, prevActingHostPeerId: string | null) => void;
+  onStateDriftDetected?: (remoteMetaRevision: number, remoteCheckpointSeq: number) => void;
   onStateSyncRequested?: (fromPeerId: string, msg: StateSyncRequestMessage) => void;
   onFormationUpdateRequested?: (fromPeerId: string, msg: FormationUpdateMessage) => void;
 }): HostMigrationControllerCallbacks {
+  let prevActingHostPeerId: string | null = null;
   return {
     sendControlFrame: deps.sendControlFrame,
     getLocalIdentity: deps.getLocalIdentity,
     getDirectReachablePeers: deps.getDirectReachablePeers,
+    getConnectedPeerIds: deps.getConnectedPeerIds,
     getLocalHasEngine: () => deps.getCapabilities().localEngineConnected,
     getMemberCount: () => deps.getSnapshot().members.filter((m) => m.isOnline).length,
     getMetaRevision: () => deps.stateSync.getAuthorityFence().metaRevision,
@@ -336,7 +341,18 @@ export function createMigrationControllerCallbacks(deps: {
       deps.updateSnapshot({ ...applied, hostMigration: deps.getMigrationSnapshot() });
     },
     onAuthorityChanged: (migSnap, isLocalActingHost) => {
-      deps.stateSync.syncAuthorityEpoch(migSnap.authorityEpoch);
+      const previous = prevActingHostPeerId;
+      prevActingHostPeerId = migSnap.actingHostPeerId;
+      if (
+        !isLocalActingHost &&
+        migSnap.actingHostPeerId &&
+        previous !== null &&
+        previous !== migSnap.actingHostPeerId
+      ) {
+        deps.stateSync.rebaseForHostSwitch(migSnap.authorityEpoch);
+      } else {
+        deps.stateSync.syncAuthorityEpoch(migSnap.authorityEpoch);
+      }
       const snap = deps.getSnapshot();
       deps.updateSnapshot({
         isHost: isLocalActingHost,
@@ -344,12 +360,14 @@ export function createMigrationControllerCallbacks(deps: {
         robotParameters: deps.stateSync.resolveEffectiveRobotParameters(isLocalActingHost, snap.rules.followHostRobotParams),
         hostMigration: migSnap,
       });
+      deps.onAuthorityTransition?.(migSnap, isLocalActingHost, previous);
     },
     onMigrationEvent: (ev) => {
       deps.updateSnapshot({ hostMigration: deps.getMigrationSnapshot() });
       deps.notifyMigrationEvent(ev);
     },
     onRequestIceRestart: deps.requestIceRestart,
+    onStateDriftDetected: deps.onStateDriftDetected,
     onStateSyncRequested: deps.onStateSyncRequested,
     onFormationUpdateRequested: deps.onFormationUpdateRequested,
   };
@@ -389,6 +407,11 @@ export class MultiplayerStateSync {
 
   syncAuthorityEpoch(epoch: number): void {
     this.roomStore.syncAuthorityEpoch(epoch);
+  }
+
+  rebaseForHostSwitch(authorityEpoch?: number): void {
+    this.roomStore.rebaseForHostSwitch(authorityEpoch);
+    this.lastMatchTickSequence = -1;
   }
 
   syncArenaEpoch(epoch: number): number {
@@ -664,6 +687,9 @@ export class MultiplayerStateSync {
       this.lastMatchTickSequence = -1;
       this.lastMatchResetSequence = Math.max(this.lastMatchResetSequence, committed.fence.arenaEpoch);
       this.latestPropStates = [];
+    } else if (committed.authorityEpochAdvanced) {
+      this.lastMatchTickSequence = -1;
+      this.lastMatchResetSequence = committed.fence.arenaEpoch;
     }
 
     const roomName =
@@ -801,7 +827,12 @@ export class MultiplayerStateSync {
       remoteSync.clear();
       this.latestMatchTick = null;
       this.lastMatchTickSequence = -1;
-      this.lastMatchResetSequence = Math.max(this.lastMatchResetSequence, committed.fence.arenaEpoch);
+      this.lastMatchResetSequence = committed.authorityEpochAdvanced
+        ? committed.fence.arenaEpoch
+        : Math.max(this.lastMatchResetSequence, committed.fence.arenaEpoch);
+    } else if (committed.authorityEpochAdvanced) {
+      this.lastMatchTickSequence = -1;
+      this.lastMatchResetSequence = committed.fence.arenaEpoch;
     }
 
     if (checkpoint.matchTick && isValidMatchTick(checkpoint.matchTick)) {

@@ -5,18 +5,21 @@ import {
   cloneCheckpoint,
   compareStringsLex,
   isValidEpoch,
+  recordKnownVerifiedMembers,
   rewriteMembersForAuthority,
   sanitizeReachablePeers,
   snapshotFromState,
   type HostClaimMessage,
   type HostHeartbeatMessage,
   type HostMigrationControllerCallbacks,
+  type HostStepDownMessage,
   type MeshReachabilityMessage,
   type MigrationControlMessage,
   type MigrationRuntimeState,
 } from './migrationFrames';
 
 const UNKNOWN_RTT_PENALTY_MS = 9999;
+const OWNER_RETURN_RETRY_INTERVAL_MS = 2500;
 
 export interface AuthorityTieBreakCandidate {
   peerId: string;
@@ -91,7 +94,7 @@ export function compareAuthorityPreference(a: AuthorityTieBreakCandidate, b: Aut
   if (a.unreachableCount !== b.unreachableCount) return a.unreachableCount - b.unreachableCount;
   const aEpoch = typeof a.authorityEpoch === 'number' && Number.isFinite(a.authorityEpoch) ? a.authorityEpoch : 0;
   const bEpoch = typeof b.authorityEpoch === 'number' && Number.isFinite(b.authorityEpoch) ? b.authorityEpoch : 0;
-  if (aEpoch > 0 && bEpoch > 0 && aEpoch !== bEpoch) return bEpoch - aEpoch;
+  if (aEpoch !== bEpoch) return bEpoch - aEpoch;
   const aMembers = typeof a.memberCount === 'number' && Number.isFinite(a.memberCount) ? a.memberCount : 0;
   const bMembers = typeof b.memberCount === 'number' && Number.isFinite(b.memberCount) ? b.memberCount : 0;
   if (aMembers !== bMembers) return bMembers - aMembers;
@@ -103,6 +106,94 @@ export function compareAuthorityPreference(a: AuthorityTieBreakCandidate, b: Aut
   if (aHasPub !== bHasPub) return aHasPub ? -1 : 1;
   const pubCmp = compareStringsLex(a.publicPlayerId, b.publicPlayerId);
   return pubCmp !== 0 ? pubCmp : compareStringsLex(a.peerId, b.peerId);
+}
+
+/**
+ * Returns true if `peerId` (or `publicPlayerId`) is a verified member in the current checkpoint OR
+ * was previously cryptographically verified in this room prior to a transient network partition.
+ * Unverified attackers (never authenticated in the room) strictly return false.
+ */
+export function isKnownVerifiedRoomPeer(
+  state: MigrationRuntimeState,
+  peerId: string,
+  publicPlayerId?: string,
+): boolean {
+  if (!peerId) return false;
+  if (state.knownVerifiedPeers) {
+    const knownPub = state.knownVerifiedPeers.get(peerId);
+    if (knownPub && (!publicPlayerId || knownPub === publicPlayerId)) {
+      return true;
+    }
+    if (publicPlayerId) {
+      for (const pub of state.knownVerifiedPeers.values()) {
+        if (pub === publicPlayerId) return true;
+      }
+    }
+  }
+  return Boolean(
+    state.latestCheckpoint?.members?.some(
+      (m) =>
+        m.isVerifiedIdentity &&
+        (m.peerId === peerId || (Boolean(publicPlayerId) && m.publicPlayerId === publicPlayerId)),
+    ),
+  );
+}
+
+/**
+ * Emits an authoritative `host_step_down` notice from a stepping-down host to its followers so they
+ * converge onto the winning host in 1 RTT without waiting for the 8-second heartbeat watchdog.
+ */
+export function broadcastHostStepDown(
+  state: MigrationRuntimeState,
+  newHostPeerId: string,
+  newHostPublicId: string,
+  authorityEpoch: number,
+  reason: string,
+  ops: AuthorityOps,
+): void {
+  const msg: HostStepDownMessage = {
+    type: 'host_step_down',
+    fromPeerId: state.selfPeerId,
+    newHostPeerId,
+    newHostPublicId,
+    authorityEpoch,
+    reason,
+    sentAtMs: ops.nowFn(),
+  };
+  ops.sendControl(3, msg);
+}
+
+export function applyInboundHostStepDown(
+  state: MigrationRuntimeState,
+  fromPeerId: string,
+  msg: HostStepDownMessage,
+  ops: AuthorityOps,
+): void {
+  if (!state.active || !fromPeerId) return;
+  if (state.actingHostPeerId === state.selfPeerId) return;
+  if (state.actingHostPeerId === null || fromPeerId !== state.actingHostPeerId) return;
+  if (msg.fromPeerId && msg.fromPeerId !== fromPeerId) return;
+  if (!isValidEpoch(msg.authorityEpoch) || msg.authorityEpoch < state.authorityEpoch) return;
+  if (!msg.newHostPeerId || msg.newHostPeerId === state.selfPeerId) return;
+
+  const now = ops.nowFn();
+  Object.assign(state, {
+    authorityEpoch: msg.authorityEpoch,
+    actingHostPeerId: msg.newHostPeerId,
+    actingHostPublicId: msg.newHostPublicId || null,
+    status: 'migrated',
+    unreachablePeerIds: [],
+    checkpointSeq: 0,
+    lastHostHeartbeatMs: now,
+    lastTransitionAtMs: now,
+    pendingElectionExpectedWinner: null,
+  });
+  ops.emitEvent(
+    'host-migrated',
+    msg.reason || `Previous acting host stepped down; following ${msg.newHostPublicId || msg.newHostPeerId} (epoch ${msg.authorityEpoch}).`,
+  );
+  ops.callbacks.onAuthorityChanged?.(snapshotFromState(state), false);
+  ops.callbacks.onStateDriftDetected?.(0, 0);
 }
 
 /** Pure, 100% deterministic full-mesh / degraded partial-mesh host election over candidate set `V`. */
@@ -313,11 +404,35 @@ export function applyInboundHeartbeat(
   ops: AuthorityOps,
 ): void {
   if (!fromPeerId || !isValidEpoch(msg.authorityEpoch) || (msg.hostPeerId && msg.hostPeerId !== fromPeerId)) return;
-  if (msg.authorityEpoch < state.authorityEpoch) return;
 
   const isLocalActing = () => state.active && state.actingHostPeerId === state.selfPeerId;
+  const isLocalOriginalOwner =
+    state.originalHostPublicId !== null && state.selfPublicId === state.originalHostPublicId;
   const now = ops.nowFn();
   const wasLocalActing = isLocalActing();
+
+  // Split-Brain Original-Owner Healing:
+  // If we ARE the live original owner and receive a heartbeat from another acting host in the same
+  // room (even at an equal or higher epoch after a network partition), initiate cryptographic
+  // `owner_return_hello` so the other acting host verifies our Ed25519 signature and hands over
+  // atomically at `maxEpoch + 1` with zero oscillation and zero unauthenticated step-down!
+  if (
+    wasLocalActing &&
+    isLocalOriginalOwner &&
+    fromPeerId !== state.selfPeerId &&
+    msg.originalHostPublicId === state.selfPublicId &&
+    msg.authorityEpoch >= state.authorityEpoch
+  ) {
+    const canInitiate =
+      state.ownerReturnRequestedToPeerId !== fromPeerId ||
+      now - (state.ownerReturnRequestedAtMs ?? 0) >= OWNER_RETURN_RETRY_INTERVAL_MS;
+    if (canInitiate) {
+      ops.requestOwnerReturn(fromPeerId);
+    }
+    return;
+  }
+
+  if (msg.authorityEpoch < state.authorityEpoch) return;
 
   // An unauthenticated host_heartbeat claiming originalHostPublicId from an unverified peer
   // must NEVER hijack authority or update originalHostPeerId.
@@ -354,33 +469,44 @@ export function applyInboundHeartbeat(
     unreachableCount: remoteUnreachableCount,
   };
 
-  // Dual-host split-brain resolution when a local acting host receives a higher-epoch heartbeat:
-  // Only allow step-down when the remote host is a verified original owner OR is a legitimate
-  // majority/reconnected room member (strictly higher memberCount or local degraded partition),
-  // blocking unauthenticated third-party spoofing (SEC-2.2).
-  if (wasLocalActing && fromPeerId !== state.selfPeerId && msg.authorityEpoch > state.authorityEpoch) {
-    const isKnownVerifiedPeer = Boolean(
-      state.latestCheckpoint?.members?.some(
-        (m) =>
-          (m.peerId === fromPeerId || (msg.hostPublicId && m.publicPlayerId === msg.hostPublicId)) &&
-          m.isVerifiedIdentity,
-      ),
-    );
-    const localMembers = localCandidate.memberCount ?? 0;
-    const isMajorityOrRecoveredPartition =
+  // Dual-host split-brain resolution when a local acting host receives a heartbeat from another host:
+  // Only allow conflict resolution with a verified original owner OR a previously verified room member
+  // (blocking unauthenticated third-party spoofing per SEC-2.2!), using ONE strict total order.
+  if (wasLocalActing && fromPeerId !== state.selfPeerId) {
+    const isKnownVerifiedPeer =
       remoteCandidate.isVerifiedOriginalOwner ||
-      (isKnownVerifiedPeer &&
-        (state.status === 'degraded-partial-mesh' ||
-          remoteMemberCount > localMembers ||
-          (remoteMemberCount > 0 && remoteMemberCount === localMembers && remoteMetaRevision > (localCandidate.metaRevision ?? 0))));
-    if (!isMajorityOrRecoveredPartition) {
+      isKnownVerifiedRoomPeer(state, fromPeerId, msg.hostPublicId);
+    if (!isKnownVerifiedPeer) {
       return;
     }
     const cmp = compareAuthorityPreference(remoteCandidate, localCandidate);
     if (cmp >= 0) {
+      if (msg.authorityEpoch > state.authorityEpoch) {
+        // Local host strictly outranks remote (e.g. healthy > degraded); advance epoch once so remote steps down cleanly.
+        state.authorityEpoch = msg.authorityEpoch + 1;
+        state.lastTransitionAtMs = now;
+      }
       reassertCurrentAuthority(state, fromPeerId, ops);
       return;
     }
+    // Remote host strictly wins the total order -> step down and notify followers in 1 RTT!
+    const stepDownReason = `Split-brain resolved in favor of ${msg.hostPublicId || fromPeerId} (epoch ${msg.authorityEpoch}).`;
+    broadcastHostStepDown(state, fromPeerId, msg.hostPublicId ?? '', msg.authorityEpoch, stepDownReason, ops);
+    Object.assign(state, {
+      authorityEpoch: msg.authorityEpoch,
+      actingHostPeerId: fromPeerId,
+      actingHostPublicId: msg.hostPublicId,
+      status: msg.status,
+      unreachablePeerIds: [],
+      checkpointSeq: 0,
+      lastHostHeartbeatMs: now,
+      lastTransitionAtMs: now,
+      pendingElectionExpectedWinner: null,
+    });
+    ops.emitEvent('host-migrated', stepDownReason);
+    ops.callbacks.onAuthorityChanged?.(snapshotFromState(state), false);
+    ops.callbacks.onStateDriftDetected?.(remoteMetaRevision, msg.seq);
+    return;
   }
 
   // Non-acting peers must NOT abandon a healthy current acting host on an unauthenticated higher-epoch heartbeat.
@@ -404,13 +530,18 @@ export function applyInboundHeartbeat(
   if (!shouldAccept && msg.authorityEpoch === state.authorityEpoch && state.actingHostPeerId !== null) {
     const cmp = compareAuthorityPreference(remoteCandidate, localCandidate);
     if (cmp < 0) shouldAccept = true;
-    else if (isLocalActing()) { reassertCurrentAuthority(state, fromPeerId, ops); return; }
   }
 
   if (shouldAccept) {
+    const epochOrHostChanged =
+      msg.authorityEpoch > state.authorityEpoch ||
+      (state.actingHostPeerId !== null && state.actingHostPeerId !== fromPeerId);
     state.authorityEpoch = msg.authorityEpoch;
     state.actingHostPeerId = fromPeerId;
     state.actingHostPublicId = msg.hostPublicId;
+    if (epochOrHostChanged) {
+      state.checkpointSeq = 0;
+    }
     if (!state.originalHostPublicId && msg.originalHostPublicId) state.originalHostPublicId = msg.originalHostPublicId;
     // SECURITY (SEC-2): NEVER set state.originalHostPeerId from an unverified host_heartbeat.
     state.lastHostHeartbeatMs = now;
@@ -419,12 +550,28 @@ export function applyInboundHeartbeat(
       state.pendingElectionExpectedWinner = null;
     }
     if (wasLocalActing && !isLocalActing()) ops.callbacks.onAuthorityChanged?.(snapshotFromState(state), false);
+
+    // Anti-entropy drift check: if authoritative host advertises newer metaRevision or checkpoint seq,
+    // request an immediate ordered Ch3 state resync so packet loss heals within 1 RTT.
+    if (!isLocalActing() && fromPeerId === state.actingHostPeerId) {
+      const localMetaRev = ops.callbacks.getMetaRevision?.() ?? 0;
+      if (
+        (remoteMetaRevision > 0 && remoteMetaRevision > localMetaRev) ||
+        (typeof msg.seq === 'number' && Number.isSafeInteger(msg.seq) && msg.seq > state.checkpointSeq)
+      ) {
+        ops.callbacks.onStateDriftDetected?.(remoteMetaRevision, msg.seq);
+      }
+    }
   }
 
+  const isNowOriginalOwner =
+    state.originalHostPublicId !== null && state.selfPublicId === state.originalHostPublicId;
   if (
-    !isLocalActing() && state.originalHostPublicId !== null &&
-    state.selfPublicId === state.originalHostPublicId && fromPeerId !== state.selfPeerId &&
-    state.ownerReturnRequestedToPeerId !== fromPeerId
+    !isLocalActing() &&
+    isNowOriginalOwner &&
+    fromPeerId !== state.selfPeerId &&
+    (state.ownerReturnRequestedToPeerId !== fromPeerId ||
+      now - (state.ownerReturnRequestedAtMs ?? 0) >= OWNER_RETURN_RETRY_INTERVAL_MS)
   ) {
     ops.requestOwnerReturn(fromPeerId);
   }
@@ -439,10 +586,9 @@ export function assumeActingHostAuthority(
   const now = ops.nowFn();
   const prevHost = state.actingHostPeerId;
   const nextEpoch = state.authorityEpoch + 1;
-  const directReachable = ops.callbacks.getDirectReachablePeers();
   const unreachableSet = new Set<string>(result.unreachablePeerIds);
   for (const id of state.excludedElectionPeerIds) {
-    if (id !== state.selfPeerId && id !== prevHost && !state.departedPeerIds.has(id) && !Object.prototype.hasOwnProperty.call(directReachable, id)) {
+    if (id !== state.selfPeerId && id !== prevHost && !state.departedPeerIds.has(id)) {
       unreachableSet.add(id);
     }
   }
@@ -464,6 +610,7 @@ export function assumeActingHostAuthority(
   state.departedPeerIds.clear();
 
   const checkpoint = buildCheckpointSnapshot(state, nextEpoch, now, ops.callbacks.captureCheckpointState());
+  recordKnownVerifiedMembers(state, checkpoint.members);
   const localIdentity = ops.callbacks.getLocalIdentity();
   checkpoint.members = rewriteMembersForAuthority({
     members: checkpoint.members,
