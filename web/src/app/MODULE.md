@@ -3,7 +3,14 @@
 前端应用运行时编排层与会话持久化恢复模块，负责启动引导、资产阶段加载、渲染/物理/联机/本地引擎联动及刷新状态恢复。
 
 ## 关键入口文件
-- `SimMasterRuntime.ts`：顶层运行时单例 `simMasterRuntime`，协调 `AssetManager`、`WebLocalSession`、`UnifiedMultiplayerManager`、`LocalEngineClient`、`audioManager`、`offlineLogger` 与 Zustand `useAppStore`；承载 4 阶段加载与 3D 视口就绪握手、拖拽 `.zip` 战车包注册、本地引擎探测与 `window.__SIMMASTER_DIAG__` 诊断钩子。
+- `SimMasterRuntime.ts`：顶层运行时单例 `simMasterRuntime`，协调 `AssetManager`、`WebLocalSession`、`UnifiedMultiplayerManager`、`LocalEngineClient`、`audioManager`、`offlineLogger` 与 Zustand `useAppStore`；承载 4 阶段加载与 3D 视口就绪握手、拖拽 `.zip` 战车包注册及本地引擎探测。
+- `ArenaViewportController.ts`：无 React 依赖的 3D 视口控制器，承载 60–120 FPS 仿真与渲染帧循环、`IRenderBackend` 生命周期与切换回退、工业相机推流及 MID-360 点云采样。
+- `runtime/LocalEngineBridge.ts`：`LocalEngineClient` 事件桥接、Electron SHM/GPU 偏好、MCU HIL / VT13、桌面端自动更新状态同步与引擎合并日志导出。
+- `runtime/RuntimeCommandRegistrar.ts`：按域向 Zustand Store 注册会话、联机、本地引擎与资产管理命令。
+- `runtime/bundleCatalogResolver.ts` & `runtime/RuntimeDiagnostics.ts`：赛场/场馆/战车资源分包解析与 `window.__SIMMASTER_DIAG__` 诊断钩子。
+- `desktopHandoff.ts`：`simmaster://launch` 桌面端唤醒、语义版本比对与网页端暂停/回退状态机。
+- `UserPreferencesStore.ts`：`simmaster.prefs.v1` 本地用户偏好持久化（画质、键鼠、战车参数、选手 UI 与示波器配置）。
+- `PlatformShellAdapter.ts`：统一封装 `window.simmasterDesktop` 桥接、全屏切换、系统用户名与 GPU 偏好探测。
 - `SessionPersistence.ts`：会话快照读写（`SIMMASTER_SESSION_V2`）、资产清单指纹 `computeManifestHash` 与启动决策 `evaluateBootRestore`（缓存一致时 `instant-restore` 跳过启动页，版本或资产变更时走完整更新流程）。
 
 ## 契约与不变量
@@ -13,4 +20,4 @@
 ## 依赖边界与测试
 - **上游依赖**：`@/contracts`、`@/assets`、`@/audio`、`@/identity`、`@/logging`、`@/net`、`@/render`、`@/sim`、`@/store`。
 - **禁止依赖**：不直接依赖 `ui/` 组件或操作 DOM 细节。
-- **测试**：`__tests__/SimMasterRuntime.test.ts`、`__tests__/SessionPersistence.test.ts`（`pnpm --filter @simmaster/web test`）。
+- **测试**：`__tests__/`（`SimMasterRuntime.test.ts`、`SessionPersistence.test.ts`、`DesktopHandoff.test.ts`、`UserPreferencesStore.test.ts`、`FpsCapPacer.test.ts`、`VersionUpdateAndLoginSmoothness.test.tsx`）与 `runtime/__tests__/DesktopFirstBootRender.test.tsx`（`pnpm --filter @simmaster/web test`）。

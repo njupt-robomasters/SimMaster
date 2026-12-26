@@ -6,4 +6,4 @@
 - Flash 由芯片控制器触发快照。ELF 使用物理地址，片上历史扇区与 W25Q64 分文件保存。
 - SWD 访问由本地调试选择器开关。FastTcl 与 GDB 并行，暂停和重置仅作用于选中板。
 - `DebugSelector` 对已选板及其他板分别提供原位复位。取消会话时主机在后台结束进程树并回收该车的存储锁。
-- 便携 Renode 1.17.1 从 `runtime/renode/` 自动发现同级插件。H723 经典帧复用该版 MCAN 私有寄存器映射，升级时须复核 FIFO、筛选、中断及复位行为。MC02 翻译预算 45 MIPS，DWT 和 SysTick 使用 520 MHz 时钟。构建与插件装配见[工具链说明](../../agents/shared/toolchain.md)。
+- 便携 Renode 1.17.1 从 `runtime/renode/` 自动发现同级插件。H723 经典帧复用该版 MCAN 私有寄存器映射，升级时须复核 FIFO、筛选、中断及复位行为。MC02 翻译预算 45 MIPS，DWT 和 SysTick 使用 520 MHz 时钟。引擎与插件构建装配见[引擎领域简报](../../agents/engine/BRIEF.md)、[电控与外设指南](../../docs/mcu-and-sensors-guide.md)与 [`build-engine.mjs`](../../scripts/build-engine.mjs)。

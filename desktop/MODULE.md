@@ -8,6 +8,7 @@
 - `src/shm-bridge.cjs`：基于 `koffi` FFI 的跨平台共享帧内存只读映射器（Windows `OpenFileMappingW`/`MapViewOfFile`、Linux `shm_open`/`mmap`），字节级解析 64 字节 v2 `SMFB` 双缓冲帧头并安全拷贝至 V8。
 - `src/config.cjs`：CLI 参数解析（`--config-dir`/`--log-dir`/`--url`/`--engine-port`/`--no-engine`）、`simmaster://` 深链解析、GPU 开关/环境变量构建与配置原子持久化。
 - `src/logger.cjs`：桌面壳滚动日志（对齐 `YYYY-MM-DD HH:mm:ss.SSS LEVEL [DESKTOP]` 格式，单文件 2 MB 轮转，默认 7 天 / 10 MB 自动清理）。
+- `src/updater.cjs`：GitHub Releases 自动更新检查、流式下载、SHA-256 校验、内置 ZIP 解压暂存（`.update/`）与安全备份替换（`.prev-backup/`）。
 - `src/types.d.ts`：`window.simmasterDesktop` TypeScript 类型声明；`electron-builder.yml`：多端打包配置；`scripts/build-desktop.cjs`：语法与测试校验入口。
 
 ## 契约与不变量
@@ -16,4 +17,4 @@
 
 ## 依赖边界与测试
 - **运行时依赖**：`electron`、`koffi`；图标资源归 `desktop/resources/`；加载构建后的 `build/web/` 与 `build/backend/<rid>/publish/`。
-- **测试**：`test/shm-bridge.test.cjs`（`pnpm --filter @simmaster/desktop build` 或 `pnpm --filter @simmaster/desktop test`）。
+- **测试**：`test/shm-bridge.test.cjs`、`test/updater.test.cjs`、`test/logger.test.cjs`（`pnpm --filter @simmaster/desktop build` 或 `pnpm --filter @simmaster/desktop test`）。
