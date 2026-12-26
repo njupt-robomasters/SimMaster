@@ -1,3 +1,12 @@
+# Local reference library & heavy CAD STEP sources (never committed to Git)
+/refs/
+/cad/*.stp
+/cad/*.step
+/cad/*.STP
+/cad/*.STEP
+/cad/raw/
+/cad/patched/
+
 # Build & dependencies
 node_modules/
 **/node_modules/

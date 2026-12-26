@@ -1,0 +1,8 @@
+# SimMaster Offline 3-Step CAD Pipeline Dependencies (Developer-Only; NOT shipped in build/)
+cadquery-ocp-novtk==8.0.1.1.0
+numpy>=2.0.0
+scipy>=1.14.0
+trimesh>=4.5.0
+Pillow>=10.0.0
+meshoptimizer>=0.2.30a0
+shapely>=2.1.0
