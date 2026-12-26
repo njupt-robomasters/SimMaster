@@ -13,7 +13,9 @@ import {
   APP_VERSION,
   HelloRejectCode,
   JoinRejectCode,
+  PACKED_ROBOT_POSE_BYTES,
   decodeEnvelope,
+  decodePackedRobotPose,
   encodeEnvelope,
   getEnvelopePayloadKind,
   validateHelloReq,
@@ -404,11 +406,41 @@ export class PeerAuthProtocol {
     if (isRejected && payloadKind !== 'helloReq') return;
 
     const isVerified = !isRejected && this.isVerifiedPeer(authCtx, peerId);
+    const syncSource: RemoteSyncSource = ctx.transportKind === 'lan-ws' ? 'lan-ws' : 'webrtc';
+
+    // Validate ClientFrame seat ownership BEFORE relaying to Desktop Engine or ingesting into remoteSync:
+    // a peer may ONLY update the exact combat robotId it CURRENTLY owns in room.members!
+    // Prevents delayed/out-of-order ClientFrames after a seat switch or spectator logout from creating ghost robots.
+    if (envelope.clientFrame) {
+      if (!ctx.isHost || !isVerified) return;
+      const packed = envelope.clientFrame.packedRobot;
+      if (!packed || packed.byteLength !== PACKED_ROBOT_POSE_BYTES) return;
+      let poseRobotId = 0;
+      try {
+        poseRobotId = decodePackedRobotPose(packed, 0).robotId;
+      } catch {
+        return;
+      }
+      const ownerMember = authCtx.members.find(
+        (m) =>
+          m.peerId === peerId &&
+          m.isVerifiedIdentity &&
+          m.isOnline &&
+          m.role === 0 &&
+          m.robotId === poseRobotId,
+      );
+      if (!ownerMember) return;
+      if (ctx.engineConnected) {
+        ctx.relayToEngine(peerId, channel, bytes);
+      }
+      if (!ctx.remoteSync.ingestClientFrame(envelope.clientFrame, Date.now(), syncSource, peerId)) return;
+      ctx.onEnvelope(peerId, channel, envelope);
+      return;
+    }
+
     if (ctx.isHost && ctx.engineConnected && isVerified) {
       ctx.relayToEngine(peerId, channel, bytes);
     }
-
-    const syncSource: RemoteSyncSource = ctx.transportKind === 'lan-ws' ? 'lan-ws' : 'webrtc';
 
     if (envelope.worldFrame) {
       if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
@@ -417,9 +449,6 @@ export class PeerAuthProtocol {
       const res = ctx.remoteSync.ingestWorldFrameChecked(envelope.worldFrame, Date.now(), syncSource, peerId);
       if (!res.accepted) return;
       ctx.onWorldFrame(envelope.worldFrame, res.robots, syncSource, peerId);
-    } else if (envelope.clientFrame) {
-      if (!ctx.isHost || !isVerified) return;
-      if (!ctx.remoteSync.ingestClientFrame(envelope.clientFrame, Date.now(), syncSource, peerId)) return;
     } else if (envelope.matchTick) {
       if (!this.isAuthoritativeHostSender(ctx, authCtx, peerId)) return;
       if (!ctx.acceptMatchTick(envelope.matchTick)) return;
@@ -671,6 +700,14 @@ export class PeerAuthProtocol {
       if (this.hasDuplicateLiveIdentity(freshCtx, freshCtx.members, peerId, verifiedPublicId, true)) {
         this.rejectHello(freshCtx, peerId, HelloRejectCode.DUPLICATE_IDENTITY, `Rejected peer ${peerId}: DUPLICATE_IDENTITY`);
         return;
+      }
+      // Clean up any leftover offline/stale duplicate entries for the same publicPlayerId
+      // so reconnecting under a new peerId never leaves behind a zombie seat entry in room.members.
+      const offlineDups = getCtx().members.filter(
+        (m) => m.peerId !== peerId && m.publicPlayerId === verifiedPublicId && !m.isOnline,
+      );
+      for (const dup of offlineDups) {
+        getCtx().onEvictStaleDuplicatePeer?.(dup.peerId);
       }
       const postEvictCtx = getCtx();
 

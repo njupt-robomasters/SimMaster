@@ -619,7 +619,11 @@ export class RefereeEngine2027 {
     if (robot) robot.profileId = profileId;
   }
 
-  setRobotOnline(robotId: number, online: boolean): void {
+  setRobotOnline(
+    robotId: number,
+    online: boolean,
+    options?: { forceUnjoined?: boolean },
+  ): void {
     const robot = this.state.robots.get(robotId);
     if (!robot) return;
     robot.isOnline = online;
@@ -643,10 +647,16 @@ export class RefereeEngine2027 {
       this.state.stage !== MATCH_STAGE.Settlement &&
       !(this.state.stage === MATCH_STAGE.Paused && this.state.pausedFrom === MATCH_STAGE.InProgress);
 
-    if (isNonMatchStage) {
-      // Non-match stages (NotStarted / Preparation / SelfCheck / Countdown5s):
+    if (options?.forceUnjoined || isNonMatchStage) {
+      // Non-match stages (NotStarted / Preparation / SelfCheck / Countdown5s) OR explicit orphan/ghost cleanup:
       // going offline reverts the seat cleanly to 未参战 (unjoined), clearing lingering death/respawn/heat/buffs.
       robot.participated = false;
+      if (options?.forceUnjoined) {
+        robot.ejected = false;
+        robot.yellowCards = 0;
+        robot.yellowWindowSeconds = 0;
+        robot.matchLockActive = false;
+      }
       robot.respawnRemaining = 0;
       robot.respawnTotal = 0;
       robot.invulnerableRemaining = 0;
@@ -858,7 +868,7 @@ export class RefereeEngine2027 {
     this.state.stage = MATCH_STAGE.NotStarted;
     this.state.pausedFrom = MATCH_STAGE.InProgress;
     this.state.phaseRemaining = 0;
-    resetRoundRuntimeState(this.state, this.defaultRobotsOffline);
+    resetRoundRuntimeState(this.state, this.defaultRobotsOffline || preservedOnlineRobotIds !== undefined);
     if (preservedOnlineRobotIds) {
       for (const id of preservedOnlineRobotIds) {
         const robot = this.state.robots.get(id);

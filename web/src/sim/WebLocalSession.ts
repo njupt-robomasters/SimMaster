@@ -145,6 +145,7 @@ export class WebLocalSession implements ISimulationSession {
   private readonly overpowerTrippedListeners = new Set<(robotId: number) => void>();
   private readonly lastShotSpeedByRobot = new Map<number, number>();
   private remoteMotionProvider: (() => readonly RemoteRobotMotionTarget[]) | null = null;
+  private authoritativeOnlineSeatsProvider: (() => ReadonlySet<number> | null) | null = null;
   private authoritativeMatchTick: MatchTickMsg | null = null;
   private monotonicResetSequence = 0;
   private hasStartedArenaOnce = false;
@@ -469,6 +470,27 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   /**
+   * Registers an authoritative multiplayer online seat provider (wired by `MultiplayerSessionBridge`).
+   * Used during `reset_match` so ONLY currently online seated members remain active and EVERY ghost,
+   * offline, or vacated robot is wiped cleanly back to `未参战` (`isOnline=false, participated=false`).
+   */
+  setAuthoritativeOnlineSeatsProvider(provider: (() => ReadonlySet<number> | null) | null): void {
+    this.authoritativeOnlineSeatsProvider = provider;
+  }
+
+  private syncAuthoritativeTickRobotPresence(robotId: number, online: boolean, participated: boolean): void {
+    const robots = this.authoritativeMatchTick?.robots;
+    if (!Array.isArray(robots)) return;
+    const entry = robots.find((r) => r.robotId === robotId);
+    if (!entry) return;
+    entry.online = online;
+    entry.hasEverJoined = participated;
+    const hp = entry.hp ?? 0;
+    const ejected = Boolean(entry.redCardEjected);
+    entry.disabled = !online || hp <= 0 || ejected;
+  }
+
+  /**
    * Optional pre-referee armor hit filter (used by `MultiplayerSessionBridge` to prevent
    * mirrored remote projectiles from double-applying damage after an authoritative `HitReport`).
    */
@@ -702,19 +724,27 @@ export class WebLocalSession implements ISimulationSession {
       }
     }
     if (tick?.robots) {
+      const fb = this.physics.getFallbackWorld();
+      let removedAny = false;
       for (const r of tick.robots) {
         const rid = r.robotId ?? 0;
         if (rid <= 0 || (!this.isSpectator && rid === this.localRobotId)) continue;
         const refRobot = this.referee.getRobotInternal(rid);
-        const currentlyOnline = Boolean(refRobot?.isOnline);
-        const hasPhysicsBody = this.physics.getFallbackWorld().hasRobot(rid);
+        const hasPhysicsBody = fb.hasRobot(rid);
         const wantOnline = Boolean(r.online);
-        if (wantOnline !== currentlyOnline || (wantOnline && !hasPhysicsBody)) {
-          const existingProfileId = wantOnline
-            ? this.physics.getRobotState(rid)?.profileId || refRobot?.profileId
-            : undefined;
-          this.setRemotePlayerOnline(rid, wantOnline, existingProfileId);
+        if (wantOnline) {
+          if (!hasPhysicsBody || !this.pilotedRobotIds.has(rid)) {
+            const existingProfileId = this.physics.getRobotState(rid)?.profileId || refRobot?.profileId;
+            this.setRemotePlayerOnline(rid, true, existingProfileId);
+          }
+        } else if (hasPhysicsBody || this.pilotedRobotIds.has(rid)) {
+          this.pilotedRobotIds.delete(rid);
+          fb.removeRobot(rid);
+          removedAny = true;
         }
+      }
+      if (removedAny) {
+        this.syncOnlinePositions();
       }
     }
     this.latestMatchSnapshot = this.buildMatchSnapshot();
@@ -1074,21 +1104,143 @@ export class WebLocalSession implements ISimulationSession {
     return resolveSessionSpawnPose(this.arenaId, robotId, this.formations);
   }
 
-  setRemotePlayerOnline(robotId: number, online: boolean, profileId?: string): void {
+  setRemotePlayerOnline(
+    robotId: number,
+    online: boolean,
+    profileId?: string,
+    options?: { forceUnjoined?: boolean },
+  ): void {
     if (!Number.isInteger(robotId) || robotId <= 0) return;
     if (online) {
       this.pilotedRobotIds.add(robotId);
       if (profileId) this.referee.setRobotProfile(robotId, profileId);
       this.referee.setRobotOnline(robotId, true);
       this.placeRobotAtSpawn(robotId, true);
+      this.syncAuthoritativeTickRobotPresence(robotId, true, true);
     } else {
       this.pilotedRobotIds.delete(robotId);
-      this.referee.setRobotOnline(robotId, false);
+      this.referee.setRobotOnline(robotId, false, options);
       this.physics.getFallbackWorld().removeRobot(robotId);
+      const refRobot = this.referee.getRobotInternal(robotId);
+      this.syncAuthoritativeTickRobotPresence(robotId, false, Boolean(refRobot?.participated));
     }
     this.syncOnlinePositions();
     this.latestMatchSnapshot = this.buildMatchSnapshot();
     this.latestRenderFrame = this.buildRenderFrame(Date.now());
+  }
+
+  /**
+   * Authoritatively reconciles ALL non-local robots in `RefereeEngine2027`, `pilotedRobotIds`,
+   * `PhysicsBridge`, and any cached `authoritativeMatchTick` overlay strictly against the live
+   * multiplayer `room.members` roster:
+   * - Online seated members (`onlineSeatIds`) -> online & spawned with matching profile;
+   * - Offline members (`offlineSeatIds` / `knownMatchParticipantSeatIds`) in active match -> `离线` (`isOnline=false, participated=true`);
+   * - Offline members in non-match stage (`NotStarted`, etc.) OR orphan/ghost robots (not owned by any member) -> `未参战` (`isOnline=false, participated=false`), physics body removed.
+   */
+  reconcileMultiplayerRobots(params: {
+    onlineSeatIds: ReadonlySet<number>;
+    offlineSeatIds: ReadonlySet<number>;
+    knownMatchParticipantSeatIds?: ReadonlySet<number>;
+    profileByRobotId?: ReadonlyMap<number, string | undefined>;
+    preserveForcedLogin?: boolean;
+    forceResetToOnlineOnly?: boolean;
+  }): { changed: boolean; removedRobotIds: number[]; spawnedRobotIds: number[] } {
+    const localRobotId = this.isSpectator ? 0 : this.localRobotId;
+    const stage = this.referee.currentStage;
+    const isMatchActive =
+      stage === MATCH_STAGE.InProgress ||
+      stage === MATCH_STAGE.Settlement ||
+      (stage === MATCH_STAGE.Paused && this.referee.pausedFromStage === MATCH_STAGE.InProgress);
+    const forceUnjoinedAllUnowned = Boolean(params.forceResetToOnlineOnly) || !isMatchActive;
+
+    const fb = this.physics.getFallbackWorld();
+    const candidateIds = new Set<number>();
+    for (const r of this.referee.getSnapshot().robots) candidateIds.add(r.robotId);
+    for (const phys of this.physics.getAllRobotStates()) candidateIds.add(phys.robotId);
+    for (const pid of this.pilotedRobotIds) candidateIds.add(pid);
+    for (const oid of params.onlineSeatIds) candidateIds.add(oid);
+
+    let changed = false;
+    const removedRobotIds: number[] = [];
+    const spawnedRobotIds: number[] = [];
+
+    for (const rid of candidateIds) {
+      if (!Number.isInteger(rid) || rid <= 0 || rid === localRobotId) continue;
+      const refRobot = this.referee.getRobotInternal(rid);
+      const isOnlineInRoster = params.onlineSeatIds.has(rid);
+      const isForcedLogin = Boolean(
+        params.preserveForcedLogin && !params.forceResetToOnlineOnly && refRobot?.forcedLogin,
+      );
+
+      if (isOnlineInRoster || isForcedLogin) {
+        if (isOnlineInRoster) this.pilotedRobotIds.add(rid);
+        const desiredProfile = params.profileByRobotId?.get(rid);
+        const hasPhys = fb.hasRobot(rid);
+        if (!refRobot?.isOnline || !hasPhys) {
+          if (desiredProfile) this.referee.setRobotProfile(rid, desiredProfile);
+          if (!refRobot?.isOnline) this.referee.setRobotOnline(rid, true);
+          this.placeRobotAtSpawn(rid, true);
+          this.syncAuthoritativeTickRobotPresence(rid, true, true);
+          changed = true;
+          spawnedRobotIds.push(rid);
+        } else if (desiredProfile && refRobot.profileId !== desiredProfile) {
+          this.syncRemoteRobotProfile(rid, desiredProfile);
+          changed = true;
+        }
+        continue;
+      }
+
+      // Not owned by any currently online member (and not a preserved forcedLogin robot):
+      const isKnownOfflineMember =
+        params.offlineSeatIds.has(rid) || Boolean(params.knownMatchParticipantSeatIds?.has(rid));
+      const keepAsOfflineMidMatch =
+        !forceUnjoinedAllUnowned &&
+        isMatchActive &&
+        isKnownOfflineMember &&
+        Boolean(refRobot?.participated);
+
+      const wasPiloted = this.pilotedRobotIds.delete(rid);
+      const hadPhys = fb.hasRobot(rid);
+      if (hadPhys) fb.removeRobot(rid);
+
+      const tickEntry = this.authoritativeMatchTick?.robots?.find((r) => r.robotId === rid);
+      const tickWasWrong = Boolean(
+        tickEntry &&
+          (Boolean(tickEntry.online) !== false ||
+            Boolean(tickEntry.hasEverJoined) !== keepAsOfflineMidMatch),
+      );
+
+      if (keepAsOfflineMidMatch) {
+        const wasOnline = Boolean(refRobot?.isOnline);
+        if (wasOnline) {
+          this.referee.setRobotOnline(rid, false, { forceUnjoined: false });
+        }
+        this.syncAuthoritativeTickRobotPresence(rid, false, true);
+        if (wasOnline || wasPiloted || hadPhys || tickWasWrong) {
+          changed = true;
+          removedRobotIds.push(rid);
+        }
+      } else {
+        const needsClear = Boolean(
+          refRobot && (refRobot.isOnline || refRobot.participated || refRobot.forcedLogin),
+        );
+        if (needsClear) {
+          this.referee.setRobotOnline(rid, false, { forceUnjoined: true });
+        }
+        this.syncAuthoritativeTickRobotPresence(rid, false, false);
+        if (needsClear || wasPiloted || hadPhys || tickWasWrong) {
+          changed = true;
+          removedRobotIds.push(rid);
+        }
+      }
+    }
+
+    if (changed) {
+      this.syncOnlinePositions();
+      this.latestMatchSnapshot = this.buildMatchSnapshot();
+      this.latestRenderFrame = this.buildRenderFrame(Date.now());
+    }
+    return { changed, removedRobotIds, spawnedRobotIds };
   }
 
   /**
@@ -1169,6 +1321,15 @@ export class WebLocalSession implements ISimulationSession {
       }
       this.syncOnlinePositions();
     } else if (normalizedAction === 'reset' || normalizedAction === 'reset_match' || normalizedAction === 'reset-match') {
+      // In multiplayer, reconcile `pilotedRobotIds` strictly against currently online seated members
+      // BEFORE resetting the referee so ZERO ghost/offline/vacated robots can ever survive `reset_match`!
+      const authoritativeOnlineSeats = this.authoritativeOnlineSeatsProvider?.() ?? null;
+      if (authoritativeOnlineSeats) {
+        this.pilotedRobotIds.clear();
+        for (const id of authoritativeOnlineSeats) {
+          if (Number.isInteger(id) && id > 0) this.pilotedRobotIds.add(id);
+        }
+      }
       const savedProfiles = new Map<number, string>();
       for (const id of this.pilotedRobotIds) {
         const prof = this.referee.getRobotInternal(id)?.profileId;
@@ -1520,6 +1681,11 @@ export class WebLocalSession implements ISimulationSession {
         this.pilotedRobotIds.delete(prevRobotId);
         this.referee.setRobotOnline(prevRobotId, false);
         this.physics.getFallbackWorld().removeRobot(prevRobotId);
+        this.syncAuthoritativeTickRobotPresence(
+          prevRobotId,
+          false,
+          Boolean(this.referee.getRobotInternal(prevRobotId)?.participated),
+        );
       }
       this.isSpectator = true;
       this.localRobotId = 0;
@@ -1533,18 +1699,25 @@ export class WebLocalSession implements ISimulationSession {
     }
 
     const nextManifest = await this.registry.resolve(nextProfileId);
+    const currentPrevRobotId = this.localRobotId;
+    const currentPrevIsSpectator = this.isSpectator;
     const existingAllStates = this.physics.getAllRobotStates();
     const existingLocalState =
-      prevRobotId === nextRobotId && !prevIsSpectator
+      currentPrevRobotId === nextRobotId && !currentPrevIsSpectator
         ? this.physics.getRobotState(nextRobotId)
         : null;
 
-    if (prevRobotId > 0 && prevRobotId !== nextRobotId) {
-      this.lastShotSpeedByRobot.delete(prevRobotId);
-      this.referee.clearRecordedShotSpeeds(prevRobotId);
-      this.pilotedRobotIds.delete(prevRobotId);
-      this.referee.setRobotOnline(prevRobotId, false);
-      this.physics.getFallbackWorld().removeRobot(prevRobotId);
+    if (currentPrevRobotId > 0 && currentPrevRobotId !== nextRobotId) {
+      this.lastShotSpeedByRobot.delete(currentPrevRobotId);
+      this.referee.clearRecordedShotSpeeds(currentPrevRobotId);
+      this.pilotedRobotIds.delete(currentPrevRobotId);
+      this.referee.setRobotOnline(currentPrevRobotId, false);
+      this.physics.getFallbackWorld().removeRobot(currentPrevRobotId);
+      this.syncAuthoritativeTickRobotPresence(
+        currentPrevRobotId,
+        false,
+        Boolean(this.referee.getRobotInternal(currentPrevRobotId)?.participated),
+      );
     }
 
     this.isSpectator = false;
@@ -1557,6 +1730,7 @@ export class WebLocalSession implements ISimulationSession {
     if (!this.referee.getRobotInternal(nextRobotId)?.isOnline) {
       this.referee.setRobotOnline(nextRobotId, true);
     }
+    this.syncAuthoritativeTickRobotPresence(nextRobotId, true, true);
 
     const targetSpawn: RobotSpawnPose = existingLocalState
       ? {
@@ -1576,7 +1750,7 @@ export class WebLocalSession implements ISimulationSession {
       .filter(
         (r) =>
           r.robotId !== nextRobotId &&
-          r.robotId !== prevRobotId &&
+          r.robotId !== currentPrevRobotId &&
           Boolean(this.referee.getRobotInternal(r.robotId)?.isOnline),
       )
       .map((r) => ({

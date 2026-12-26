@@ -389,7 +389,9 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
     expect(hostMgr.remoteSync.getLatestRobotPose(42)).toBeNull();
     expect(hostMgr.getSnapshot().members.some((m) => m.peerId === 'peer-attacker')).toBe(false);
 
-    // 4. Legitimate peer joins and completes full cryptographic handshake -> clientFrame IS accepted and relayed!
+    // 4. Legitimate peer joins, completes full cryptographic handshake, and claims seat 103:
+    //    - A spoofed ClientFrame for Host's seat (#3) MUST be rejected!
+    //    - A valid ClientFrame for its owned seat (#103) IS accepted and relayed!
     const goodMgr = new UnifiedMultiplayerManager({
       identityService: goodPeerIdSvc,
       localEngineClient: new LocalEngineClient(),
@@ -398,11 +400,27 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
     });
     await goodMgr.joinRoomByCode('818181');
     await new Promise((r) => setTimeout(r, 80));
+    expect(goodMgr.selectSeat(103, 0, 'wheel_leg').ok).toBe(true);
+    await new Promise((r) => setTimeout(r, 40));
 
     relaySpy.mockClear();
-    const validClientFrame = encodeEnvelope({
+    const spoofedSeatFrame = encodeEnvelope({
       clientFrame: hostMgr.remoteSync.encodeLocalClientFrame({
         robotId: 3,
+        clientTick: 4,
+        profileId: 'wheel_leg',
+        position: { x: 9.5, y: -9.5, z: 0.2 },
+        orientation: { x: 0, y: 0, z: 0, w: 1 },
+      }),
+    });
+    hostEp.receivers.get('ch0-pose')?.(spoofedSeatFrame, 'peer-good');
+    await new Promise((r) => setTimeout(r, 25));
+    expect(relaySpy).not.toHaveBeenCalled();
+    expect(hostMgr.remoteSync.getLatestRobotPose(3)).toBeNull();
+
+    const validClientFrame = encodeEnvelope({
+      clientFrame: hostMgr.remoteSync.encodeLocalClientFrame({
+        robotId: 103,
         clientTick: 5,
         profileId: 'wheel_leg',
         position: { x: 2.5, y: -1.5, z: 0.2 },
@@ -412,7 +430,7 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
     hostEp.receivers.get('ch0-pose')?.(validClientFrame, 'peer-good');
     await new Promise((r) => setTimeout(r, 25));
     expect(relaySpy).toHaveBeenCalledTimes(1);
-    expect(hostMgr.remoteSync.getLatestRobotPose(3)).not.toBeNull();
+    expect(hostMgr.remoteSync.getLatestRobotPose(103)).not.toBeNull();
 
     await goodMgr.dispose();
     await hostMgr.dispose();
