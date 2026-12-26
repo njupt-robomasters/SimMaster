@@ -97,7 +97,9 @@ export function computeIndustrialCameraExposure(
   fallbackExposureEv = -3.0,
 ): number {
   const isManual =
-    imaging.autoExposure === false || imaging.ispProfile === 'hikvision-low-exp';
+    imaging.autoExposure === true
+      ? false
+      : imaging.autoExposure === false || imaging.ispProfile === 'hikvision-low-exp';
   const safeFallbackEv = Number.isFinite(fallbackExposureEv) ? fallbackExposureEv : -3.0;
   const effectiveEv = Number.isFinite(imaging.exposureEv) ? imaging.exposureEv : safeFallbackEv;
 
@@ -108,9 +110,9 @@ export function computeIndustrialCameraExposure(
   const rawMs = Number.isFinite(imaging.exposureMs)
     ? imaging.exposureMs!
     : exposureEvToMs(effectiveEv);
-  const clampedMs = Math.max(0.1, Math.min(30.0, rawMs));
+  const clampedMs = Math.max(0.01, Math.min(1000.0, rawMs));
   const gainDb = Number.isFinite(imaging.gainDb)
-    ? Math.max(0.0, Math.min(24.0, imaging.gainDb!))
+    ? Math.max(0.0, Math.min(48.0, imaging.gainDb!))
     : 0.0;
   return (clampedMs / 16.0) * Math.pow(10, gainDb / 20.0);
 }
@@ -488,8 +490,8 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
   private disposed = false;
 
   configure(config: IndustrialCameraConfig): void {
-    const clampedW = Math.max(160, Math.min(1920, Math.round(config.width || 640)));
-    const clampedH = Math.max(120, Math.min(1200, Math.round(config.height || 480)));
+    const clampedW = Math.max(64, Math.min(1920, Math.round(config.width || 640))) & ~1;
+    const clampedH = Math.max(64, Math.min(1920, Math.round(config.height || 480))) & ~1;
     const sizeChanged = clampedW !== this.config.width || clampedH !== this.config.height;
 
     this.config = {

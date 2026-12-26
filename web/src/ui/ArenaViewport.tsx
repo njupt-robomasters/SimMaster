@@ -2,7 +2,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useStat
 import { MatchStage, type ArenaId, type CameraMode, type HostMigrationSnapshot, type MatchSnapshot, type PlayerActionKind, type RoomMemberView } from '@/contracts';
 import {
   ArenaViewportController, CAMERA_MODE_NAMES, deriveCanManageRoom,
-  derivePenaltyScreenState, resolveRobotInputCapabilities,
+  derivePenaltyScreenState, resolveIndustrialCameraConfigFromState, resolveRobotInputCapabilities,
   type ExtendedPenaltyRobotSnapshot,
 } from '@/app/ArenaViewportController';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
@@ -880,12 +880,15 @@ export function ArenaViewport() {
     });
   }, [renderQuality, lobbyRules.allowOverheadHealthBars]);
   useEffect(() => {
-    controllerRef.current?.configureIndustrialCamera({
-      enabled: capabilities.localEngineConnected && sensorsStatus.enabled,
-      width: sensorsStatus.cameraWidth || 640, height: sensorsStatus.cameraHeight || 480,
-      targetFps: Math.min(60, sensorsStatus.cameraFps || 30), exposureEv: renderQuality.aimbotImaging.exposureEv,
-    });
-  }, [activeRenderBackendId, capabilities.localEngineConnected, sensorsStatus.enabled, sensorsStatus.cameraWidth, sensorsStatus.cameraHeight, sensorsStatus.cameraFps, renderQuality.aimbotImaging.exposureEv]);
+    controllerRef.current?.configureIndustrialCamera(
+      resolveIndustrialCameraConfigFromState({ capabilities, sensorsStatus, renderQuality }),
+    );
+  }, [
+    activeRenderBackendId,
+    capabilities,
+    sensorsStatus,
+    renderQuality,
+  ]);
 
   useEffect(() => {
     controllerRef.current?.setVideoOrientation(hudUiPrefs.videoOrientation);

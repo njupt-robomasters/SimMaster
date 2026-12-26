@@ -117,7 +117,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
         };
 
         _matchSnapshot = McuHilBridgeSupport.CreateDefaultMatchSnapshot(_arenaMapId, _activeProfileId, _activeRobotId, _matchSequence, _resetSequence);
-        _sensors = new SensorsBridgeCoordinator(options, _assets, LogInfo, LogWarn, _lease);
+        _sensors = new SensorsBridgeCoordinator(options, _assets, LogInfo, LogWarn, _lease, getMessenger: () => _messenger);
         _mcu = new McuHilSessionCoordinator(
             _paths, _assets, _renodeDir, _logger, _renodeLogs, LogInfo, LogWarn,
             GetSessionContext, UpdateActiveArenaContext, () => _messenger);

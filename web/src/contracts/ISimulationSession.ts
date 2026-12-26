@@ -273,6 +273,17 @@ export interface SensorSerialNodeInfo {
   rxBytesPerSec?: number;
 }
 
+export interface CameraLiveSettings {
+  width: number;
+  height: number;
+  frameRate: number;
+  exposureUs: number;
+  gainDb: number;
+  autoExposure: boolean;
+  streaming: boolean;
+  revision: number;
+}
+
 export interface SensorsBridgeStatus {
   enabled: boolean;
   usbipPort: number;
@@ -310,6 +321,7 @@ export interface SensorsBridgeStatus {
   lidarPointHz?: number;
   lidarImuHz?: number;
   lidarNoiseMm?: number;
+  cameraLiveSettings?: CameraLiveSettings | null;
 }
 
 export interface SimPerformanceStats {

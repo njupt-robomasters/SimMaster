@@ -285,6 +285,13 @@ export interface AppStoreState {
   patchRenderQuality: (patch: Partial<RenderQualityConfig>) => void;
   patchMainImaging: (patch: Partial<CameraImagingPreset>) => void;
   patchAimbotImaging: (patch: Partial<CameraImagingPreset>) => void;
+  /** Live one-way sync from external GenICam / UVC camera registers (does not overwrite persisted preferences). */
+  applyCameraLiveImaging: (patch: {
+    exposureMs: number;
+    gainDb: number;
+    autoExposure: boolean;
+    exposureEv?: number;
+  }) => void;
   togglePreviewAimbotCamera: () => void;
   setActiveRenderBackendId: (backendId: RenderBackendId) => void;
   requestRenderBackendSwitch: (backendId: RenderBackendId) => void;
@@ -901,6 +908,44 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     };
     set({ renderQuality: next });
     patchUserPreferences({ renderQuality: next });
+    get().commands.applyRenderQuality?.(next);
+  },
+
+  applyCameraLiveImaging: (patch) => {
+    const current = get().renderQuality;
+    const clampedMs = Number.isFinite(patch.exposureMs)
+      ? Math.max(0.01, Math.min(1000, patch.exposureMs))
+      : (current.aimbotImaging.exposureMs ?? current.aimbotExposureMs ?? 2.0);
+    const clampedGain = Number.isFinite(patch.gainDb)
+      ? Math.max(0, Math.min(48, patch.gainDb))
+      : (current.aimbotImaging.gainDb ?? 0);
+    const nextAuto = Boolean(patch.autoExposure);
+    const nextEv =
+      typeof patch.exposureEv === 'number' && Number.isFinite(patch.exposureEv)
+        ? patch.exposureEv
+        : Number((Math.log2(clampedMs / 16.0) + clampedGain / 6.0206).toFixed(3));
+    const prevAimbot = current.aimbotImaging;
+    if (
+      prevAimbot.exposureMs === clampedMs &&
+      prevAimbot.gainDb === clampedGain &&
+      prevAimbot.autoExposure === nextAuto &&
+      prevAimbot.exposureEv === nextEv &&
+      current.aimbotExposureMs === clampedMs
+    ) {
+      return;
+    }
+    const next: RenderQualityConfig = {
+      ...current,
+      aimbotExposureMs: clampedMs,
+      aimbotImaging: {
+        ...prevAimbot,
+        exposureMs: clampedMs,
+        gainDb: clampedGain,
+        autoExposure: nextAuto,
+        exposureEv: nextEv,
+      },
+    };
+    set({ renderQuality: next });
     get().commands.applyRenderQuality?.(next);
   },
 

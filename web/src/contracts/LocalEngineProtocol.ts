@@ -1,6 +1,7 @@
 import type { ClientKind, ControlLeaseState, EngineCapabilities } from './EngineCapabilities';
 import type { GpuAdapterInfo, QuatTuple, RenderQualityConfig, Vec3Tuple } from './IRenderBackend';
 import type {
+  CameraLiveSettings,
   DirectControlInput,
   MatchSnapshot,
   McuBoardTelemetry,
@@ -8,6 +9,8 @@ import type {
   SensorSerialNodeInfo,
   SightGraphicPrimitive,
 } from './ISimulationSession';
+
+export type { CameraLiveSettings };
 
 export const LOCAL_ENGINE_DEFAULT_PORT = 18740;
 export const LOCAL_ENGINE_PORT_RANGE = [18740, 18741, 18742, 18743, 18744] as const;

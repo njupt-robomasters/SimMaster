@@ -286,6 +286,7 @@ export async function createWebGpuPostSharpPipeline(
     pow,
     renderOutput,
     smoothstep,
+    step,
     texture,
     uniform,
     uv,
@@ -356,12 +357,22 @@ export async function createWebGpuPostSharpPipeline(
     const emitter = smoothstep(float(1.1), float(4.2), peak).mul(
       smoothstep(float(0.58), float(0.94), purity),
     );
-    const chromaSrgb = pow(clamp(chroma, float(0.0), float(1.0)), vec3(1.0 / 2.2));
+    const chromaClamped = clamp(chroma, float(0.0), float(1.0));
+    const chromaSrgb = mix(
+      vec3(0.0, 0.0, 0.0),
+      pow(max(chromaClamped, vec3(1e-6, 1e-6, 1e-6)), vec3(1.0 / 2.2)),
+      step(vec3(1e-6, 1e-6, 1e-6), chromaClamped),
+    );
     let col = mix(ldrOutput.rgb, chromaSrgb, emitter.mul(0.78));
 
     // GPU-native gamma, saturation & contrast (bit-for-bit aligned with WebGL2 OutputPass)
     const safeGamma = max(gammaUniform, float(0.5));
-    col = pow(clamp(col, float(0.0), float(1.0)), vec3(float(1.0).div(safeGamma)));
+    const clampedCol = clamp(col, float(0.0), float(1.0));
+    col = mix(
+      vec3(0.0, 0.0, 0.0),
+      pow(max(clampedCol, vec3(1e-6, 1e-6, 1e-6)), vec3(float(1.0).div(safeGamma))),
+      step(vec3(1e-6, 1e-6, 1e-6), clampedCol),
+    );
     const lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
     col = mix(vec3(lum, lum, lum), col, saturationUniform);
     col = clamp(col.sub(0.5).mul(contrastUniform).add(0.5), float(0.0), float(1.0));

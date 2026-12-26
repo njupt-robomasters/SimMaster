@@ -11,7 +11,7 @@ internal static class U3vFeatures
     internal const int Width = 0x4000, Height = 0x4004, PixelFormat = 0x4008;
     internal const int FrameRate = 0x400c, RateEnable = 0x4010, Exposure = 0x4014, Gain = 0x4018;
     internal const int ExposureAuto = 0x401c, GainAuto = 0x4020, Acquisition = 0x4024;
-    internal const int PayloadSize = 0x4028, RateMeasured = 0x402c;
+    internal const int PayloadSize = 0x4028, RateMeasured = 0x402c, BalanceWhiteAuto = 0x4030;
     internal const string Model = SensorSettings.DefaultHikModel;
     internal const string Vendor = SensorSettings.DefaultHikVendor;
     internal const string Serial = SensorSettings.DefaultHikSerial;
@@ -99,7 +99,8 @@ internal static class U3vFeatures
             Number("AcquisitionFrameRate", FrameRate, 10, 240, "Hz"),
             Node("Float", "ResultingFrameRate", Reference("Measured", RateMeasured, "FloatReg", "RO"), Value("Unit", "Hz")),
             Auto("ExposureAuto", ExposureAuto), Number("ExposureTime", Exposure, 10, 1000000, "us"));
-        Category("AnalogControl", Auto("GainAuto", GainAuto), Number("Gain", Gain, 0, 48, "dB"));
+        Category("AnalogControl", Auto("GainAuto", GainAuto), Number("Gain", Gain, 0, 48, "dB"),
+            Auto("BalanceWhiteAuto", BalanceWhiteAuto));
         Category("TransportLayerControl", Node("Integer", "PayloadSize", Reference("Payload", PayloadSize, "IntReg", "RO")),
             Node("Integer", "TLParamsLocked", Value("Value", 0), Value("Min", 0), Value("Max", 1)));
         root.Add(Node("Category", "Root", groups.Select(g => Value("pFeature", g.Attribute("Name")!.Value))), groups,

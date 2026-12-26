@@ -56,12 +56,21 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
     private readonly Action<string, string> _logInfo;
     private readonly Action<string, string> _logWarn;
     private readonly ControlLeaseManager? _lease;
+    private readonly Func<IClientMessenger?>? _getMessenger;
     private readonly SensorsBridgeTestHooks? _testHooks;
     private readonly object _stateGate = new();
+    private readonly object _cameraNotifyGate = new();
     private readonly SemaphoreSlim _sensorGate = new(1, 1);
     private readonly CancellationTokenSource _disposeCts = new();
     private volatile bool _disposed;
     private int _disposeStarted;
+    private int _suppressCameraStreamEvents;
+    private long _cameraLiveRevision;
+    private Timer? _cameraBroadcastTimer;
+    private bool _cameraBroadcastScheduled;
+    private const int CameraLiveBroadcastCoalesceMs = 25;
+
+    public event Action<SensorsBridgeStatusDto>? StatusChanged;
 
     private readonly SensorSettings _sensorSettings = new();
     private readonly SensorTrafficMeter _trafficMeter = new();
@@ -134,8 +143,9 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         AssetSlotPaths assets,
         Action<string, string> logInfo,
         Action<string, string> logWarn,
-        ControlLeaseManager? lease = null)
-        : this(options, assets, logInfo, logWarn, lease, testHooks: null)
+        ControlLeaseManager? lease = null,
+        Func<IClientMessenger?>? getMessenger = null)
+        : this(options, assets, logInfo, logWarn, lease, testHooks: null, getMessenger: getMessenger)
     {
     }
 
@@ -145,7 +155,8 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         Action<string, string> logInfo,
         Action<string, string> logWarn,
         ControlLeaseManager? lease,
-        SensorsBridgeTestHooks? testHooks)
+        SensorsBridgeTestHooks? testHooks,
+        Func<IClientMessenger?>? getMessenger = null)
     {
         _options = options;
         _assets = assets;
@@ -153,10 +164,114 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         _logInfo = logInfo;
         _logWarn = logWarn;
         _lease = lease;
+        _getMessenger = getMessenger;
         _testHooks = testHooks;
         _sensorSettings.Normalize();
         _cameraStream = new CameraStream { Settings = _sensorSettings.ToCameraSettings() };
+        _cameraStream.Changed += OnCameraStreamChanged;
         _cameraBridge = new IndustrialCameraBridge(_cameraStream);
+    }
+
+    private void WithCameraStreamEventsSuppressed(Action action)
+    {
+        Interlocked.Increment(ref _suppressCameraStreamEvents);
+        try
+        {
+            action();
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _suppressCameraStreamEvents);
+        }
+    }
+
+    private void OnCameraStreamChanged()
+    {
+        if (_disposed || Volatile.Read(ref _suppressCameraStreamEvents) > 0)
+            return;
+
+        var streamSettings = _cameraStream.Settings;
+        lock (_stateGate)
+        {
+            if (_disposed) return;
+            _sensorSettings.UpdateCameraSettings(streamSettings);
+        }
+
+        Interlocked.Increment(ref _cameraLiveRevision);
+        ScheduleCameraLiveStatusBroadcast();
+    }
+
+    private void ScheduleCameraLiveStatusBroadcast()
+    {
+        lock (_cameraNotifyGate)
+        {
+            if (_disposed || _cameraBroadcastScheduled) return;
+            _cameraBroadcastScheduled = true;
+            _cameraBroadcastTimer ??= new Timer(OnCameraBroadcastTimerFired, null, Timeout.Infinite, Timeout.Infinite);
+            try
+            {
+                _cameraBroadcastTimer.Change(CameraLiveBroadcastCoalesceMs, Timeout.Infinite);
+            }
+            catch (ObjectDisposedException)
+            {
+                _cameraBroadcastScheduled = false;
+            }
+        }
+    }
+
+    private void OnCameraBroadcastTimerFired(object? state)
+    {
+        if (_disposed) return;
+        _ = Task.Run(FlushCameraLiveStatusBroadcastAsync);
+    }
+
+    private async Task FlushCameraLiveStatusBroadcastAsync()
+    {
+        while (!_disposed)
+        {
+            var status = GetStatus();
+            var sentRevision = status.CameraLiveSettings?.Revision ?? 0;
+
+            try
+            {
+                StatusChanged?.Invoke(status);
+            }
+            catch (Exception ex)
+            {
+                _logWarn("SENSORS", $"Camera live status listener failed: {ex.Message}");
+            }
+
+            var messenger = _getMessenger?.Invoke();
+            if (messenger is not null && !_disposed)
+            {
+                try
+                {
+                    await messenger.BroadcastAsync("sensors.status", status, ct: _disposeCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { return; }
+                catch (ObjectDisposedException) { return; }
+                catch (Exception ex)
+                {
+                    _logWarn("SENSORS", $"Camera live status broadcast failed: {ex.Message}");
+                }
+            }
+
+            lock (_cameraNotifyGate)
+            {
+                if (_disposed || Volatile.Read(ref _cameraLiveRevision) <= sentRevision)
+                {
+                    _cameraBroadcastScheduled = false;
+                    return;
+                }
+            }
+
+            try
+            {
+                await Task.Delay(CameraLiveBroadcastCoalesceMs, _disposeCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { return; }
+            catch (ObjectDisposedException) { return; }
+        }
     }
 
     public static string ClassifyBinaryFrameRequestType(ReadOnlySpan<byte> span)
@@ -191,8 +306,17 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             var effectiveFps = camStats.MeasuredFps > 0
                 ? camStats.MeasuredFps
                 : (_cameraStream.MeasuredFps > 0 ? _cameraStream.MeasuredFps : streamSettings.Fps);
-            var effectiveWidth = camStats.LastWidth > 0 ? camStats.LastWidth : streamSettings.Width;
-            var effectiveHeight = camStats.LastHeight > 0 ? camStats.LastHeight : streamSettings.Height;
+            var effectiveWidth = streamSettings.Width > 0 ? streamSettings.Width : camStats.LastWidth;
+            var effectiveHeight = streamSettings.Height > 0 ? streamSettings.Height : camStats.LastHeight;
+            var cameraLiveSettings = new CameraLiveSettingsDto(
+                Width: streamSettings.Width,
+                Height: streamSettings.Height,
+                FrameRate: streamSettings.Fps,
+                ExposureUs: Math.Round(streamSettings.ExposureUs, 2),
+                GainDb: Math.Round(streamSettings.GainDb, 2),
+                AutoExposure: _cameraStream.AutoExposure,
+                Streaming: _cameraStream.Streaming,
+                Revision: Volatile.Read(ref _cameraLiveRevision));
 
             var usbIp = _usbIpServer;
             var uvcId = UvcIdentity.FromSettings(_sensorSettings);
@@ -262,7 +386,8 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 LidarSourceIp: _mid360Bridge?.PrimarySourceAddress ?? string.Empty,
                 LidarPointHz: measuredLidarScanHz,
                 LidarImuHz: measuredLidarImuHz,
-                LidarNoiseMm: Math.Round(_sensorSettings.LidarNoiseMm, 2));
+                LidarNoiseMm: Math.Round(_sensorSettings.LidarNoiseMm, 2),
+                CameraLiveSettings: cameraLiveSettings);
         }
     }
 
@@ -666,17 +791,20 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 _sensorsLastError = null;
             }
 
-            _cameraStream.Update(s => s with
+            WithCameraStreamEventsSuppressed(() =>
             {
-                Width = width,
-                Height = height,
-                Fps = fps,
-                ExposureUs = _sensorSettings.CameraExposureUs,
-                GainDb = _sensorSettings.CameraGainDb
+                _cameraStream.Update(s => s with
+                {
+                    Width = width,
+                    Height = height,
+                    Fps = fps,
+                    ExposureUs = _sensorSettings.CameraExposureUs,
+                    GainDb = _sensorSettings.CameraGainDb
+                });
+                // Sync UVC default size BEFORE enabling streaming (UvcDevice.SyncDefaultSize skips when Streaming == true).
+                if (!enabled)
+                    _cameraStream.SetStreaming(false);
             });
-            // Sync UVC default size BEFORE enabling streaming (UvcDevice.SyncDefaultSize skips when Streaming == true).
-            if (!enabled)
-                _cameraStream.SetStreaming(false);
 
             var wslKeepaliveLost = ConsumeWslKeepaliveLossUnlocked();
             var distroChanged = !string.Equals(previousDistro, selectedDistro, StringComparison.Ordinal);
@@ -731,10 +859,13 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                     // In live USB/IP mode, let U3vDevice (AcquisitionStart) or UvcDevice (VS transfer) toggle
                     // CameraStream.Streaming on demand so idle camera bridges do not burn CPU decoding frames.
                     // In loopback-only test mode (no USB/IP consumer), mirror enabled directly.
-                    if (!enabled)
-                        _cameraStream.SetStreaming(false);
-                    else if (_options.LoopbackOnly)
-                        _cameraStream.SetStreaming(true);
+                    WithCameraStreamEventsSuppressed(() =>
+                    {
+                        if (!enabled)
+                            _cameraStream.SetStreaming(false);
+                        else if (_options.LoopbackOnly)
+                            _cameraStream.SetStreaming(true);
+                    });
 
                     if (_disposed) return;
                     await SyncSerialExportUnlockedAsync(route, selectedDistro, routeError, effectiveCdc, wslKeepaliveLost, linkedCts.Token).ConfigureAwait(false);
@@ -752,7 +883,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                         _sensorsEnabled = false;
                         _sensorsLastError = ex.Message;
                     }
-                    _cameraStream.SetStreaming(false);
+                    WithCameraStreamEventsSuppressed(() => _cameraStream.SetStreaming(false));
                     _logWarn("SENSORS", $"USB/IP server start failed: {ex.Message}");
                 }
             }
@@ -1120,10 +1251,13 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         }
         else if (desiredProtocol == CameraProtocol.Uvc)
         {
-            bool wasStreaming = _cameraStream.Streaming;
-            if (wasStreaming) _cameraStream.SetStreaming(false);
-            server.SyncUvcDefaultSize(width, height, fps);
-            if (wasStreaming) _cameraStream.SetStreaming(true);
+            WithCameraStreamEventsSuppressed(() =>
+            {
+                bool wasStreaming = _cameraStream.Streaming;
+                if (wasStreaming) _cameraStream.SetStreaming(false);
+                server.SyncUvcDefaultSize(width, height, fps);
+                if (wasStreaming) _cameraStream.SetStreaming(true);
+            });
         }
 
         bool isMounted;
@@ -2012,6 +2146,15 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             return;
 
         _disposed = true;
+        _cameraStream.Changed -= OnCameraStreamChanged;
+        Timer? broadcastTimer;
+        lock (_cameraNotifyGate)
+        {
+            broadcastTimer = _cameraBroadcastTimer;
+            _cameraBroadcastTimer = null;
+            _cameraBroadcastScheduled = false;
+        }
+        try { broadcastTimer?.Dispose(); } catch { }
         try { _disposeCts.Cancel(); } catch { }
 
         await _sensorGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);

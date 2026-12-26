@@ -225,7 +225,9 @@ const DEFAULT_RCAS_SHARPNESS = 0.26;
  */
 export function computeImagingExposure(imaging: CameraImagingPreset): number {
   const isManual =
-    imaging.autoExposure === false || imaging.ispProfile === 'hikvision-low-exp';
+    imaging.autoExposure === true
+      ? false
+      : imaging.autoExposure === false || imaging.ispProfile === 'hikvision-low-exp';
   if (!isManual) {
     const ev = Number.isFinite(imaging.exposureEv) ? imaging.exposureEv : LIVE_EXPOSURE_EV_REF;
     return Math.pow(2, ev - LIVE_EXPOSURE_EV_REF);
@@ -234,9 +236,9 @@ export function computeImagingExposure(imaging: CameraImagingPreset): number {
     ? exposureEvToMs(imaging.exposureEv)
     : 2.0;
   const rawMs = Number.isFinite(imaging.exposureMs) ? imaging.exposureMs! : fallbackMs;
-  const clampedMs = Math.max(0.1, Math.min(30.0, rawMs));
+  const clampedMs = Math.max(0.01, Math.min(1000.0, rawMs));
   const gainDb = Number.isFinite(imaging.gainDb)
-    ? Math.max(0.0, Math.min(24.0, imaging.gainDb!))
+    ? Math.max(0.0, Math.min(48.0, imaging.gainDb!))
     : 0.0;
   return (clampedMs / 16.0) * Math.pow(10, gainDb / 20.0);
 }
