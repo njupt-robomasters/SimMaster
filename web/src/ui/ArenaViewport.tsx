@@ -429,6 +429,7 @@ export function ArenaViewport() {
           groups: teamRuneSide.groups,
           minimumRing: teamRuneSide.large ? 1 + 3 * Math.min(2, teamRuneSide.completedLarge) : 1,
           opportunities: teamRuneSide.opportunities,
+          activatedCount: teamRuneSide.completedLarge,
           blanking: teamRuneSide.blanking > 0,
           noTimeout: teamRuneSide.noTimeout,
         }

@@ -245,6 +245,17 @@ export interface RenderPropState {
   /** Optional power rune large mode & hit progress (0..5) */
   powerRuneLargeMode?: boolean;
   powerRuneProgress?: number;
+  /** Optional independent per-team Power Rune visual states (RMUC §5.6.3 simultaneous Red & Blue activation) */
+  redPowerRuneStage?: number;
+  redPowerRuneLitMask?: number;
+  redPowerRuneLockedMask?: number;
+  redPowerRuneLargeMode?: boolean;
+  redPowerRuneProgress?: number;
+  bluePowerRuneStage?: number;
+  bluePowerRuneLitMask?: number;
+  bluePowerRuneLockedMask?: number;
+  bluePowerRuneLargeMode?: boolean;
+  bluePowerRuneProgress?: number;
 }
 
 export interface RenderCameraPose {

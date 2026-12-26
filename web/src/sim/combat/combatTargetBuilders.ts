@@ -55,6 +55,7 @@ export function buildPowerRuneTarget(
   motion: RuneMotionState,
   litMask: number,
   hitDeadlineSec = Number.POSITIVE_INFINITY,
+  runeBlanking = false,
 ): CombatTarget {
   const isRed = team === 'red';
   const normal = isRed ? RUNE_AXIS : scaleVec3(RUNE_AXIS, -1);
@@ -90,6 +91,7 @@ export function buildPowerRuneTarget(
     runeMotion: motion,
     litMask,
     hitDeadlineSec,
+    runeBlanking,
   };
 }
 

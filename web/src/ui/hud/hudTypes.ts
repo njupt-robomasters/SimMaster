@@ -159,6 +159,8 @@ export interface LargeRuneScoreState {
   minimumRing: number;
   /** Remaining activation opportunities */
   opportunities?: number;
+  /** Completed large rune activation count for this team */
+  activatedCount?: number;
   /** Whether currently in blanking gap between groups */
   blanking?: boolean;
   /** Manual / no-timeout practice mode */

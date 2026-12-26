@@ -47,6 +47,9 @@ export function PowerRuneHudCluster({
   const isBlue = robot ? robot.team === 'blue' : viewerTeam === 'blue';
   const stage = isBlue ? snapshot.rune.blueStage : snapshot.rune.redStage;
   const remainingSec = isBlue ? snapshot.rune.blueRemainingSec : snapshot.rune.redRemainingSec;
+  const snapshotTeamLarge = isBlue
+    ? (snapshot.rune.blueLarge ?? snapshot.rune.isLarge)
+    : (snapshot.rune.redLarge ?? snapshot.rune.isLarge);
   const isWaiting = snapshot.stage === MatchStage.NotStarted;
   const slotNumber = robot ? robot.robotId % 100 : 0;
   const isInfantry = slotNumber === 3 || slotNumber === 4 || slotNumber === 5;
@@ -59,11 +62,11 @@ export function PowerRuneHudCluster({
       isAliveOnlineInfantry &&
       snapshot.stage !== MatchStage.Settlement,
   );
-  const isLarge = isWaiting ? practiceLargeLocal : snapshot.rune.isLarge;
+  const isLarge = isWaiting ? practiceLargeLocal : snapshotTeamLarge;
 
   useEffect(() => {
-    setPracticeLargeLocal(snapshot.rune.isLarge);
-  }, [snapshot.rune.isLarge]);
+    setPracticeLargeLocal(snapshotTeamLarge);
+  }, [snapshotTeamLarge]);
 
   const stopHold = () => {
     holdStartRef.current = null;
@@ -75,9 +78,15 @@ export function PowerRuneHudCluster({
     }
   };
 
+  const opportunities =
+    largeRuneDetails?.opportunities ??
+    (isBlue ? snapshot.rune.blueOpportunities : snapshot.rune.redOpportunities) ??
+    1;
+
   const available = Boolean(
     isVisible &&
       stage === 0 &&
+      opportunities >= 1 &&
       (snapshot.stage === MatchStage.NotStarted || snapshot.stage === MatchStage.InProgress),
   );
 
@@ -132,10 +141,7 @@ export function PowerRuneHudCluster({
 
   const progress = Math.max(0, Math.min(1, externalHoldProgress ?? internalProgress));
   const open = stage !== 0;
-  const opportunities = largeRuneDetails?.opportunities ?? 1;
-  const explicitActivated = (
-    largeRuneDetails as (LargeRuneScoreState & { activatedCount?: number }) | null | undefined
-  )?.activatedCount;
+  const explicitActivated = largeRuneDetails?.activatedCount;
   const activatedCount =
     explicitActivated !== undefined
       ? Math.max(0, Math.trunc(explicitActivated))

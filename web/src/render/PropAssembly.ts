@@ -565,10 +565,30 @@ export function updatePropEmissiveMaterials(
 
     // Power rune rotor blades, center hub (role 1) & 5 target bullseyes (role 14)
     if (lightRole === 1 || lightRole === 14) {
-      const runeTeamMatch =
-        (props.powerRuneTeam === 'red' && team === 0) ||
-        (props.powerRuneTeam === 'blue' && team === 1);
-      if (!runeTeamMatch || !runeAnyActive) {
+      const hasPerTeam =
+        team === 0
+          ? props.redPowerRuneLitMask !== undefined ||
+            props.redPowerRuneLockedMask !== undefined ||
+            props.redPowerRuneStage !== undefined
+          : props.bluePowerRuneLitMask !== undefined ||
+            props.bluePowerRuneLockedMask !== undefined ||
+            props.bluePowerRuneStage !== undefined;
+      const sideLit5 = hasPerTeam
+        ? (team === 0 ? (props.redPowerRuneLitMask ?? 0) : (props.bluePowerRuneLitMask ?? 0)) & 0x1f
+        : litMask5;
+      const sideLocked5 = hasPerTeam
+        ? (team === 0 ? (props.redPowerRuneLockedMask ?? 0) : (props.bluePowerRuneLockedMask ?? 0)) & 0x1f
+        : lockedMask5;
+      const sideStage = hasPerTeam
+        ? (team === 0 ? (props.redPowerRuneStage ?? 0) : (props.bluePowerRuneStage ?? 0))
+        : 0;
+      const runeTeamMatch = hasPerTeam
+        ? sideStage !== 0 || sideLit5 !== 0 || sideLocked5 !== 0
+        : ((props.powerRuneTeam === 'red' && team === 0) ||
+            (props.powerRuneTeam === 'blue' && team === 1)) &&
+          runeAnyActive;
+      const sideAllCompleted = hasPerTeam ? sideLocked5 === 0x1f || sideStage === 2 : runeAllCompleted;
+      if (!runeTeamMatch) {
         // Idle / unactivated state (props.hlsli:195-196): ALL blades and center R hub completely dark
         material.emissive.copy(_tmpOff);
         material.emissiveIntensity = 0;
@@ -579,13 +599,13 @@ export function updatePropEmissiveMaterials(
       if (lightRole === 1 && slot === 5) {
         // Center hub R logo: restrained steady glow when activating (props.hlsli:195 .35 vs 1.35 completed)
         material.emissive.copy(teamCol);
-        material.emissiveIntensity = runeAllCompleted ? 11.5 : 6.5;
+        material.emissiveIntensity = sideAllCompleted ? 11.5 : 6.5;
         material.color.copy(teamCol).multiplyScalar(0.18);
       } else {
         const bit = 1 << Math.min(4, Math.max(0, slot));
-        const isLocked = (lockedMask5 & bit) !== 0;
-        const isLit = (litMask5 & bit) !== 0;
-        if (runeAllCompleted) {
+        const isLocked = (sideLocked5 & bit) !== 0;
+        const isLit = (sideLit5 & bit) !== 0;
+        if (sideAllCompleted) {
           // Completed rune steady victory illumination (props.hlsli:215 stage == 3)
           material.emissive.copy(teamCol);
           material.emissiveIntensity = lightRole === 14 ? 12.5 : 11.5;
