@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ArenaId, OscilloscopeSample } from '@/contracts';
+import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
 import { useAppStore } from '@/store';
 import { NativeSegmentedSelector } from '@/ui/arena';
 import { Oscilloscope3dMarkerTab } from './oscilloscope/Oscilloscope3dMarkerTab';
@@ -33,6 +34,30 @@ const SCOPE_MIN_HEIGHT = 380;
 const SCOPE_DEFAULT_WIDTH = 980;
 const SCOPE_DEFAULT_HEIGHT = 556;
 const SCOPE_VIEWPORT_MARGIN = 8;
+/** Keep oscilloscope bottom >= 44px above viewport bottom so it never covers the 36px ControlHintStrip. */
+const SCOPE_BOTTOM_CLEARANCE = 44;
+
+function clampScopePosToViewport(
+  posX: number,
+  posY: number,
+  width: number,
+  height: number,
+): { x: number; y: number } {
+  const vw = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280;
+  const vh = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 720;
+  const maxX = Math.max(
+    SCOPE_VIEWPORT_MARGIN,
+    vw - Math.min(width, vw) - SCOPE_VIEWPORT_MARGIN,
+  );
+  const maxY = Math.max(
+    SCOPE_VIEWPORT_MARGIN,
+    vh - Math.min(height, vh - SCOPE_BOTTOM_CLEARANCE) - SCOPE_BOTTOM_CLEARANCE,
+  );
+  return {
+    x: Math.round(Math.max(SCOPE_VIEWPORT_MARGIN, Math.min(maxX, posX))),
+    y: Math.round(Math.max(SCOPE_VIEWPORT_MARGIN, Math.min(maxY, posY))),
+  };
+}
 
 function clampScopeSizeToViewport(
   width: number,
@@ -43,20 +68,27 @@ function clampScopeSizeToViewport(
   const vw = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280;
   const vh = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 720;
   const maxW = Math.max(SCOPE_MIN_WIDTH, vw - posX - SCOPE_VIEWPORT_MARGIN);
-  const maxH = Math.max(SCOPE_MIN_HEIGHT, vh - posY - SCOPE_VIEWPORT_MARGIN);
+  const maxH = Math.max(SCOPE_MIN_HEIGHT, vh - posY - SCOPE_BOTTOM_CLEARANCE);
   return {
     width: Math.round(Math.max(SCOPE_MIN_WIDTH, Math.min(maxW, width))),
     height: Math.round(Math.max(SCOPE_MIN_HEIGHT, Math.min(maxH, height))),
   };
 }
 
-export interface OscilloscopeOverlayProps {
-  isOpen?: boolean;
-  onClose?: () => void;
-  defaultTab?: ScopeTabId;
-}
-
 function buildInitialSelectedChannels(): SelectedScopeChannel[] {
+  const savedChannels = readUserPreferences().oscilloscope?.selectedChannels;
+  if (savedChannels !== undefined) {
+    const valid: SelectedScopeChannel[] = [];
+    for (const ch of savedChannels) {
+      if (!getRefereeSignalById(ch.signalId)) continue;
+      valid.push({
+        signalId: ch.signalId,
+        visible: Boolean(ch.visible),
+        color: ch.color || allocateChannelColor(valid.map((c) => c.color)),
+      });
+    }
+    return valid;
+  }
   const list: SelectedScopeChannel[] = [];
   for (const id of DEFAULT_SCOPE_SIGNAL_IDS) {
     const sig = getRefereeSignalById(id);
@@ -65,6 +97,12 @@ function buildInitialSelectedChannels(): SelectedScopeChannel[] {
     list.push({ signalId: sig.id, visible: true, color });
   }
   return list;
+}
+
+export interface OscilloscopeOverlayProps {
+  isOpen?: boolean;
+  onClose?: () => void;
+  defaultTab?: ScopeTabId;
 }
 
 /**
@@ -129,16 +167,23 @@ export function OscilloscopeOverlay({
   };
 
   const [tab, setTab] = useState<ScopeTabId>(defaultTab);
-  const [panelPos, setPanelPos] = useState({ x: 56, y: 60 });
-  const [panelSize, setPanelSize] = useState(() =>
-    clampScopeSizeToViewport(SCOPE_DEFAULT_WIDTH, SCOPE_DEFAULT_HEIGHT, 56, 60),
-  );
+  const [panelPos, setPanelPos] = useState(() => {
+    const initialSize = clampScopeSizeToViewport(SCOPE_DEFAULT_WIDTH, SCOPE_DEFAULT_HEIGHT, 56, 60);
+    return clampScopePosToViewport(56, 60, initialSize.width, initialSize.height);
+  });
+  const [panelSize, setPanelSize] = useState(() => {
+    const initialSize = clampScopeSizeToViewport(SCOPE_DEFAULT_WIDTH, SCOPE_DEFAULT_HEIGHT, 56, 60);
+    const initialPos = clampScopePosToViewport(56, 60, initialSize.width, initialSize.height);
+    return clampScopeSizeToViewport(SCOPE_DEFAULT_WIDTH, SCOPE_DEFAULT_HEIGHT, initialPos.x, initialPos.y);
+  });
   const panelBoundsRef = useRef({ pos: panelPos, size: panelSize });
   panelBoundsRef.current = { pos: panelPos, size: panelSize };
   const [paused, setPaused] = useState(false);
-  const [autoScale, setAutoScale] = useState(true);
-  const [normalize, setNormalize] = useState(false);
-  const [timebaseSec, setTimebaseSec] = useState<number>(10);
+  const [autoScale, setAutoScale] = useState(() => readUserPreferences().oscilloscope?.autoScale ?? true);
+  const [normalize, setNormalize] = useState(() => readUserPreferences().oscilloscope?.normalize ?? false);
+  const [timebaseSec, setTimebaseSec] = useState<number>(
+    () => readUserPreferences().oscilloscope?.timebaseSec ?? 10,
+  );
   const [cursorRatio, setCursorRatio] = useState<number | null>(null);
   const [selectedChannels, setSelectedChannels] = useState<SelectedScopeChannel[]>(
     buildInitialSelectedChannels,
@@ -204,10 +249,20 @@ export function OscilloscopeOverlay({
     clearSamples();
   }, [arenaId, resetSequence, clearSamples]);
 
+  const updateSelectedChannels = (updater: (prev: SelectedScopeChannel[]) => SelectedScopeChannel[]) => {
+    setSelectedChannels((prev) => {
+      const next = updater(prev);
+      if (next !== prev) {
+        patchUserPreferences({ oscilloscope: { selectedChannels: next } });
+      }
+      return next;
+    });
+  };
+
   const handleAddChannel = (signalId: string) => {
     const sig = getRefereeSignalById(signalId);
     if (!sig) return;
-    setSelectedChannels((prev) => {
+    updateSelectedChannels((prev) => {
       const existing = prev.find((c) => c.signalId === sig.id);
       if (existing) {
         if (existing.visible) return prev;
@@ -219,13 +274,13 @@ export function OscilloscopeOverlay({
   };
 
   const handleToggleChannel = (signalId: string, visible: boolean) => {
-    setSelectedChannels((prev) =>
+    updateSelectedChannels((prev) =>
       prev.map((c) => (c.signalId === signalId ? { ...c, visible } : c)),
     );
   };
 
   const handleCycleChannelColor = (signalId: string) => {
-    setSelectedChannels((prev) =>
+    updateSelectedChannels((prev) =>
       prev.map((c) =>
         c.signalId === signalId ? { ...c, color: nextPaletteColor(c.color) } : c,
       ),
@@ -233,11 +288,32 @@ export function OscilloscopeOverlay({
   };
 
   const handleRemoveChannel = (signalId: string) => {
-    setSelectedChannels((prev) => prev.filter((c) => c.signalId !== signalId));
+    updateSelectedChannels((prev) => prev.filter((c) => c.signalId !== signalId));
   };
 
   const handleClearChannels = () => {
-    setSelectedChannels([]);
+    updateSelectedChannels(() => []);
+  };
+
+  const handleTimebaseChange = (nextSec: number) => {
+    setTimebaseSec(nextSec);
+    patchUserPreferences({ oscilloscope: { timebaseSec: nextSec } });
+  };
+
+  const handleToggleAutoScale = () => {
+    setAutoScale((prev) => {
+      const next = !prev;
+      patchUserPreferences({ oscilloscope: { autoScale: next } });
+      return next;
+    });
+  };
+
+  const handleToggleNormalize = () => {
+    setNormalize((prev) => {
+      const next = !prev;
+      patchUserPreferences({ oscilloscope: { normalize: next } });
+      return next;
+    });
   };
 
   useEffect(() => {
@@ -289,18 +365,14 @@ export function OscilloscopeOverlay({
       const drag = dragRef.current;
       if (drag) {
         const curSize = panelBoundsRef.current.size;
-        const maxX = Math.max(
-          SCOPE_VIEWPORT_MARGIN,
-          window.innerWidth - Math.min(curSize.width, window.innerWidth) - SCOPE_VIEWPORT_MARGIN,
+        setPanelPos(
+          clampScopePosToViewport(
+            drag.originX + e.clientX - drag.startX,
+            drag.originY + e.clientY - drag.startY,
+            curSize.width,
+            curSize.height,
+          ),
         );
-        const maxY = Math.max(
-          SCOPE_VIEWPORT_MARGIN,
-          window.innerHeight - Math.min(curSize.height, window.innerHeight) - SCOPE_VIEWPORT_MARGIN,
-        );
-        setPanelPos({
-          x: Math.round(Math.max(SCOPE_VIEWPORT_MARGIN, Math.min(maxX, drag.originX + e.clientX - drag.startX))),
-          y: Math.round(Math.max(SCOPE_VIEWPORT_MARGIN, Math.min(maxY, drag.originY + e.clientY - drag.startY))),
-        });
         return;
       }
       const resize = resizeRef.current;
@@ -322,21 +394,11 @@ export function OscilloscopeOverlay({
     };
     const onViewportResize = () => {
       const { pos, size } = panelBoundsRef.current;
-      const clampedSize = clampScopeSizeToViewport(size.width, size.height, pos.x, pos.y);
-      const maxX = Math.max(
-        SCOPE_VIEWPORT_MARGIN,
-        window.innerWidth - clampedSize.width - SCOPE_VIEWPORT_MARGIN,
-      );
-      const maxY = Math.max(
-        SCOPE_VIEWPORT_MARGIN,
-        window.innerHeight - clampedSize.height - SCOPE_VIEWPORT_MARGIN,
-      );
-      const clampedPos = {
-        x: Math.round(Math.max(SCOPE_VIEWPORT_MARGIN, Math.min(maxX, pos.x))),
-        y: Math.round(Math.max(SCOPE_VIEWPORT_MARGIN, Math.min(maxY, pos.y))),
-      };
+      const prelimSize = clampScopeSizeToViewport(size.width, size.height, SCOPE_VIEWPORT_MARGIN, SCOPE_VIEWPORT_MARGIN);
+      const clampedPos = clampScopePosToViewport(pos.x, pos.y, prelimSize.width, prelimSize.height);
+      const clampedSize = clampScopeSizeToViewport(prelimSize.width, prelimSize.height, clampedPos.x, clampedPos.y);
       setPanelPos(clampedPos);
-      setPanelSize(clampScopeSizeToViewport(clampedSize.width, clampedSize.height, clampedPos.x, clampedPos.y));
+      setPanelSize(clampedSize);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
@@ -438,7 +500,7 @@ export function OscilloscopeOverlay({
 
   return (
     <div
-      className="fixed z-40 max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] select-none"
+      className="fixed z-40 max-w-[calc(100vw-16px)] max-h-[calc(100vh-52px)] select-none"
       style={{ left: panelPos.x, top: panelPos.y, width: panelSize.width, height: panelSize.height }}
       data-scope-view
     >
@@ -561,7 +623,7 @@ export function OscilloscopeOverlay({
                       { value: 10, label: '10s' },
                       { value: 30, label: '30s' },
                     ]}
-                    onChange={setTimebaseSec}
+                    onChange={handleTimebaseChange}
                   />
                 </div>
                 <button
@@ -587,7 +649,7 @@ export function OscilloscopeOverlay({
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setAutoScale((v) => !v)}
+                  onClick={handleToggleAutoScale}
                   className={`h-[26px] px-2.5 rounded-[5px] border cursor-pointer transition-colors ${
                     autoScale
                       ? 'bg-[#194A67] border-[#00D4FF]/60 text-white'
@@ -598,7 +660,7 @@ export function OscilloscopeOverlay({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setNormalize((v) => !v)}
+                  onClick={handleToggleNormalize}
                   className={`h-[26px] px-2.5 rounded-[5px] border cursor-pointer transition-colors ${
                     normalize
                       ? 'bg-[#194A67] border-[#00D4FF]/60 text-white'

@@ -242,11 +242,16 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
       borderColor={CARD_BORDER}
       className="p-4 space-y-3"
     >
-      <div className="flex items-center gap-2">
-        <Upload className="w-4 h-4 text-[#38C8E8]" />
-        <h2 className="text-[13.5px] font-bold text-[#F1F6FC]">
-          {identity ? '从 .pem 私钥恢复 / 切换身份' : '导入已有身份 (.pem)'}
-        </h2>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Upload className="w-4 h-4 text-[#38C8E8]" />
+          <h2 className="text-[13.5px] font-bold text-[#F1F6FC]">
+            {identity ? '从身份备份 (.pem) 恢复 / 切换' : '导入身份备份 (.pem)'}
+          </h2>
+        </div>
+        <span className="px-1.5 py-0.5 rounded-[2px] bg-[#142336] border border-[#2B415C] text-[10px] font-mono text-[#89A5C4]">
+          PKCS#8
+        </span>
       </div>
 
       <div
@@ -294,7 +299,10 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
       </div>
 
       <div className="space-y-1">
-        <label className="text-[11.5px] text-[#95ABC6]">PKCS#8 PEM 私钥文本</label>
+        <label className="text-[11.5px] text-[#95ABC6]">
+          身份备份文本
+          <span className="ml-1.5 text-[10px] font-mono text-[#6E88A6]">PKCS#8 PEM</span>
+        </label>
         <textarea
           rows={3}
           data-system-identity-import-text
@@ -357,7 +365,7 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Fingerprint className="w-4 h-4 text-[#00B4D8]" />
-                  <h2 className="text-[13.5px] font-bold text-[#F1F6FC]">选手档案</h2>
+                  <h2 className="text-[13.5px] font-bold text-[#F1F6FC]">选手身份与备份</h2>
                 </div>
                 <span className="px-2 py-0.5 rounded-[2px] bg-[#00B4D8]/16 border border-[#00B4D8]/45 text-[10px] font-mono text-[#7CE6FC]">
                   {identity.algorithm}
@@ -503,8 +511,11 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
                 <div className="flex items-center gap-2">
                   <KeyRound className="w-4 h-4 text-[#F4C461]" />
                   <h2 className="text-[13.5px] font-bold text-[#F1F6FC]">
-                    Ed25519 私钥备份 (.pem)
+                    身份备份文件 (.pem)
                   </h2>
+                  <span className="px-1.5 py-0.5 rounded-[2px] bg-[#142336] border border-[#2B415C] text-[10px] font-mono text-[#89A5C4]">
+                    Ed25519 · PKCS#8
+                  </span>
                 </div>
                 <button
                   type="button"
@@ -513,7 +524,7 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
                   data-system-identity-toggle-pem-btn
                 >
                   {revealPem ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  <span>{revealPem ? '隐藏私钥' : '显示私钥'}</span>
+                  <span>{revealPem ? '隐藏内容' : '查看内容'}</span>
                 </button>
               </div>
 
@@ -568,10 +579,10 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <KeyRound className="w-4 h-4 text-[#00B4D8]" />
-                <h2 className="text-[13.5px] font-bold text-[#F1F6FC]">创建选手身份</h2>
+                <h2 className="text-[13.5px] font-bold text-[#F1F6FC]">选手身份与备份</h2>
               </div>
               <span className="px-2 py-0.5 rounded-[2px] bg-[#142336] border border-[#334964] text-[10px] font-mono text-[#9BB0C9]">
-                本机 Ed25519
+                Ed25519 · PKCS#8
               </span>
             </div>
 
@@ -613,7 +624,7 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
                 data-system-identity-create-btn
               >
                 <ShieldCheck className="w-4 h-4" />
-                <span>{busyAction === 'create' ? '生成中…' : '生成 Ed25519 身份密钥 (.pem)'}</span>
+                <span>{busyAction === 'create' ? '生成中…' : '生成选手身份 (.pem)'}</span>
               </TacticalActionBtn>
             </div>
           </ArenaChamferFrame>

@@ -67,6 +67,13 @@ function formatKeyCapLabel(code: string | undefined, fallback: string): string {
   return code;
 }
 
+function dispatchSyntheticKeyTap(code: string, key: string): void {
+  if (typeof window === 'undefined') return;
+  const init: KeyboardEventInit = { key, code, bubbles: true, cancelable: true };
+  window.dispatchEvent(new KeyboardEvent('keydown', init));
+  window.dispatchEvent(new KeyboardEvent('keyup', init));
+}
+
 function HintChip({ item }: { item: ControlHintItem }) {
   const isCyan = item.accent === 'cyan';
   const activeHex = isCyan ? '#00D4FF' : '#F4A261';
@@ -106,7 +113,10 @@ function HintChip({ item }: { item: ControlHintItem }) {
     return (
       <button
         type="button"
-        onClick={item.onClick}
+        onClick={(e) => {
+          e.currentTarget.blur();
+          item.onClick?.();
+        }}
         aria-pressed={item.highlight ? true : undefined}
         data-hint-chip={item.dataAttr}
         className={`relative inline-flex items-center px-1.5 py-[2px] rounded-[3px] border transition-colors cursor-pointer select-none ${
@@ -175,6 +185,29 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
     toggleOverlay('vt13');
   }, [toggleOverlay]);
   const handleVt13 = onOpenVt13 ?? defaultHandleVt13;
+  const handleOpenPlayerSettings = React.useCallback(() => {
+    toggleOverlay('playerSettings');
+  }, [toggleOverlay]);
+  const handleOpenSupply = React.useCallback(() => {
+    const code = keyBindings.quickBuyAmmo || 'KeyO';
+    const key = formatKeyCapLabel(code, 'O').toLowerCase();
+    dispatchSyntheticKeyTap(code, key);
+  }, [keyBindings.quickBuyAmmo]);
+  const handleOpenExchange = React.useCallback(() => {
+    const code = keyBindings.quickBuyHp || 'KeyH';
+    const key = formatKeyCapLabel(code, 'H').toLowerCase();
+    dispatchSyntheticKeyTap(code, key);
+  }, [keyBindings.quickBuyHp]);
+  const handleToggleBigMap = React.useCallback(() => {
+    dispatchSyntheticKeyTap('KeyM', 'm');
+  }, []);
+  const handleNextSpectatorTarget = React.useCallback(() => {
+    dispatchSyntheticKeyTap('Tab', 'Tab');
+  }, []);
+
+  const supplyKeyCap = formatKeyCapLabel(keyBindings.quickBuyAmmo, 'O');
+  const exchangeKeyCap = formatKeyCapLabel(keyBindings.quickBuyHp, 'H');
+  const playerSettingsKeyCap = formatKeyCapLabel(keyBindings.playerSettings, 'P');
 
   const resolvedLeftHints: ControlHintItem[] = React.useMemo(() => {
     if (leftHints) return leftHints;
@@ -213,16 +246,49 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
       hints.push(
         { keyCap: isEn ? 'LMB' : '左键', label: isEn ? 'Fire' : '射击', startGroup: true },
         { keyCap: isEn ? 'RMB' : '右键', label: isEn ? 'Auto-Aim' : '自瞄' },
-        { keyCap: 'O', label: isEn ? 'Supply' : '补给', startGroup: true },
-        { keyCap: 'H', label: isEn ? 'Exchange' : '兑换' },
-        { keyCap: 'P', label: isEn ? 'Settings' : '选手设置' },
+        {
+          keyCap: supplyKeyCap,
+          label: isEn ? 'Supply' : '补给',
+          startGroup: true,
+          onClick: handleOpenSupply,
+          dataAttr: 'supply',
+        },
+        {
+          keyCap: exchangeKeyCap,
+          label: isEn ? 'Exchange' : '兑换',
+          onClick: handleOpenExchange,
+          dataAttr: 'exchange',
+        },
+        {
+          keyCap: 'M',
+          label: isEn ? 'Map' : '大地图',
+          onClick: handleToggleBigMap,
+          dataAttr: 'bigmap',
+        },
+        {
+          keyCap: playerSettingsKeyCap,
+          label: isEn ? 'Settings' : '选手设置',
+          onClick: handleOpenPlayerSettings,
+          dataAttr: 'player-settings',
+        },
       );
       return hints;
     }
 
     if (!isSpectator) {
       return [
-        { keyCap: 'P', label: isEn ? 'Settings' : '选手设置' },
+        {
+          keyCap: playerSettingsKeyCap,
+          label: isEn ? 'Settings' : '选手设置',
+          onClick: handleOpenPlayerSettings,
+          dataAttr: 'player-settings',
+        },
+        {
+          keyCap: 'M',
+          label: isEn ? 'Map' : '大地图',
+          onClick: handleToggleBigMap,
+          dataAttr: 'bigmap',
+        },
         { keyCap: 'WASD', label: isEn ? 'Pan' : '平移', startGroup: true },
         { keyCap: isEn ? 'Drag' : '鼠标拖拽', label: isEn ? 'Orbit' : '环绕' },
         {
@@ -233,16 +299,52 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
     }
 
     return [
-      { keyCap: 'Tab', label: isEn ? 'Next Target' : '切换目标' },
+      {
+        keyCap: 'Tab',
+        label: isEn ? 'Next Target' : '切换目标',
+        onClick: handleNextSpectatorTarget,
+        dataAttr: 'next-target',
+      },
       { keyCap: 'WASD', label: isEn ? 'Move Camera' : '移动视角', startGroup: true },
       { keyCap: 'Shift/Ctrl', label: isEn ? 'Up / Down' : '升降' },
       {
         keyCap: isEn ? 'Wheel' : '滚轮',
         label: cameraMode === 5 ? (isEn ? 'Speed' : '调速') : isEn ? 'Zoom' : '缩放',
       },
-      { keyCap: 'P', label: isEn ? 'Login Robot' : '登录战车', startGroup: true },
+      {
+        keyCap: 'M',
+        label: isEn ? 'Map' : '大地图',
+        startGroup: true,
+        onClick: handleToggleBigMap,
+        dataAttr: 'bigmap',
+      },
+      {
+        keyCap: playerSettingsKeyCap,
+        label: isEn ? 'Login Robot' : '登录战车',
+        highlight: true,
+        accent: 'cyan',
+        onClick: handleOpenPlayerSettings,
+        dataAttr: 'login-robot',
+      },
     ];
-  }, [leftHints, context, isEn, isSpectator, cameraMode, canJump, hasFold, hasLegs]);
+  }, [
+    leftHints,
+    context,
+    isEn,
+    isSpectator,
+    cameraMode,
+    canJump,
+    hasFold,
+    hasLegs,
+    supplyKeyCap,
+    exchangeKeyCap,
+    playerSettingsKeyCap,
+    handleOpenSupply,
+    handleOpenExchange,
+    handleToggleBigMap,
+    handleOpenPlayerSettings,
+    handleNextSpectatorTarget,
+  ]);
 
   const shouldShowCameras = showCameraPills ?? context === 'arena';
 

@@ -286,7 +286,7 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
     (meta: RosterSlotMeta, rect: DOMRect) => {
       if (!canManageRoomRef.current) return;
       closeAllFloating();
-      setCtxMenu({ meta, pos: computeAnchoredPos(rect, 276) });
+      setCtxMenu({ meta, pos: computeAnchoredPos(rect, 276, 420) });
     },
     [closeAllFloating],
   );
@@ -351,7 +351,7 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
               redScore={snapshot.redScore}
               blueScore={snapshot.blueScore}
               clockText={clockText}
-              roundText={`Round ${Math.max(1, snapshot.currentRound)}/${Math.max(1, snapshot.totalRounds)}`}
+              roundText={`第 ${Math.max(1, snapshot.currentRound)}/${Math.max(1, snapshot.totalRounds)} 局`}
               phaseSubText={stageMeta.labelZh}
               phaseSubColor={stageMeta.color}
               isUrgent={urgent}

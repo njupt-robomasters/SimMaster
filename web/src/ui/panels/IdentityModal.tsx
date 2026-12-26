@@ -141,6 +141,21 @@ export function IdentityModal({
     }
   }, [isOpen, identity, platformSystemUsername, displayName, defaultTab]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' && e.code !== 'Escape') return;
+      if (busy) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      e.stopPropagation();
+      if (controlledClose) controlledClose();
+      else closeOverlayStore('identityModal');
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [isOpen, busy, controlledClose, closeOverlayStore]);
+
   if (!isOpen) return null;
 
   const currentPem = identity ? (exportIdentityPem(identity) ?? identity.identityCode) : '';
@@ -286,14 +301,32 @@ export function IdentityModal({
   const activeTab: IdentityTab = tab === 'profile' && !identity ? 'create' : tab;
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-[#070B12]/80 backdrop-blur-sm" role="dialog" aria-modal="true" data-identity-modal>
+    <div
+      className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-[#070B12]/80 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      data-identity-modal
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) closeOverlay('identityModal');
+      }}
+    >
       <ArenaChamferFrame cutSize={14} accentEdge="top" accentColor={SM_THEME.blue} showBrackets surfaceColor={SM_THEME.surfacePopover} borderColor={SM_THEME.borderBright} className="w-full max-w-[548px] overflow-hidden">
         <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-[#253852] bg-[#0B121F]/90">
           <div className="flex items-center gap-2 font-bold text-[13.5px] text-[#F1F6FC]">
             <KeyRound className="w-4 h-4 text-[#00B4D8]" />
-            <span>选手身份密钥 (PKCS#8 PEM)</span>
+            <span>选手身份与备份</span>
+            <span className="px-1.5 py-0.5 rounded-[2px] bg-[#142336] border border-[#2B415C] text-[10px] font-mono font-normal text-[#89A5C4]">
+              Ed25519 · PKCS#8
+            </span>
           </div>
-          <button type="button" onClick={() => closeOverlay('identityModal')} className="text-[#95ABC6] hover:text-white cursor-pointer" aria-label={t('web.common.close')}>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => closeOverlay('identityModal')}
+            data-identity-modal-close
+            className="inline-flex items-center justify-center w-7 h-7 rounded-[3px] text-[#95ABC6] hover:bg-[#1B2A3E] hover:text-white transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            aria-label={t('web.common.close')}
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -346,7 +379,7 @@ export function IdentityModal({
                 <TacticalActionBtn variant="ghost" onClick={() => closeOverlay('identityModal')}>{t('web.common.cancel')}</TacticalActionBtn>
                 <TacticalActionBtn variant="primary" disabled={busy} onClick={() => void handleCreate()} data-identity-create-btn>
                   <ShieldCheck className="w-4 h-4" />
-                  <span>{busy ? '生成中…' : hasContinuationAction ? '确认身份并继续' : '生成身份密钥 (.pem)'}</span>
+                  <span>{busy ? '生成中…' : hasContinuationAction ? '确认身份并继续' : '生成选手身份'}</span>
                 </TacticalActionBtn>
               </div>
             </div>
@@ -381,7 +414,10 @@ export function IdentityModal({
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-[#C2D4E8]">私钥文本</label>
+                <label className="text-xs font-semibold text-[#C2D4E8]">
+                  身份备份文本
+                  <span className="ml-1.5 text-[10px] font-mono font-normal text-[#6E88A6]">PKCS#8 PEM</span>
+                </label>
                 <textarea
                   rows={4}
                   data-identity-import-text
@@ -444,10 +480,13 @@ export function IdentityModal({
 
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] text-[#95ABC6]">
-                    <span>私钥备份 (PKCS#8 PEM)</span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span>身份备份文件 (.pem)</span>
+                      <span className="text-[10px] font-mono text-[#6E88A6]">PKCS#8</span>
+                    </span>
                     <button type="button" onClick={() => setRevealPem((v) => !v)} className="inline-flex items-center gap-1 text-[#7CE6FC] hover:text-white cursor-pointer">
                       {revealPem ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                      {revealPem ? '隐藏私钥' : '显示私钥'}
+                      {revealPem ? '隐藏内容' : '查看内容'}
                     </button>
                   </div>
                   <pre className="w-full px-2.5 py-2 rounded-[2px] bg-[#0C1422] border border-[#24364C] text-[11px] leading-snug font-mono text-[#F4C461] whitespace-pre-wrap break-all max-h-28 overflow-y-auto m-0">

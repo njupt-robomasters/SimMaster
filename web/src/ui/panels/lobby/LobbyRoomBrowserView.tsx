@@ -95,6 +95,8 @@ export function LobbyRoomBrowserView({
   const [quickCode, setQuickCode] = useState('');
   const [quickPassword, setQuickPassword] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [joiningKey, setJoiningKey] = useState<string | null>(null);
+  const joiningKeyRef = useRef<string | null>(null);
 
   // Sync inline nickname draft with store identity updates.
   useEffect(() => {
@@ -172,17 +174,29 @@ export function LobbyRoomBrowserView({
   };
 
   const handleJoinEntry = (entry: RoomDirectoryEntry) => {
+    if (joiningKeyRef.current !== null) return;
     if (entry.hasPassword) {
       onRequestRoomPassword(entry);
       return;
     }
+    const rowKey = `${entry.source}:${entry.roomId}`;
     runWithIdentity(async () => {
+      if (joiningKeyRef.current !== null) return;
+      joiningKeyRef.current = rowKey;
+      setJoiningKey(rowKey);
       try {
         await useAppStore.getState().commands.joinRoom?.(entry);
       } catch (err) {
-        useAppStore
-          .getState()
-          .pushToast('error', err instanceof Error ? err.message : String(err));
+        if (!(err as { __toasted?: boolean } | null)?.__toasted) {
+          useAppStore
+            .getState()
+            .pushToast('error', err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (joiningKeyRef.current === rowKey) {
+          joiningKeyRef.current = null;
+        }
+        setJoiningKey((cur) => (cur === rowKey ? null : cur));
       }
     });
   };
@@ -190,21 +204,33 @@ export function LobbyRoomBrowserView({
   const resolvedQuickCode = resolveDirectRoomCodeInput(quickCode);
 
   const handleJoinByCode = () => {
-    if (!resolvedQuickCode) return;
+    if (!resolvedQuickCode || joiningKeyRef.current !== null) return;
     const code = resolvedQuickCode;
     const password = quickPassword || undefined;
     runWithIdentity(async () => {
+      if (joiningKeyRef.current !== null) return;
+      joiningKeyRef.current = '__code__';
+      setJoiningKey('__code__');
       try {
         await useAppStore.getState().commands.joinRoomByCode?.(code, password);
       } catch (err) {
-        useAppStore
-          .getState()
-          .pushToast('error', err instanceof Error ? err.message : String(err));
+        if (!(err as { __toasted?: boolean } | null)?.__toasted) {
+          useAppStore
+            .getState()
+            .pushToast('error', err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (joiningKeyRef.current === '__code__') {
+          joiningKeyRef.current = null;
+        }
+        setJoiningKey((cur) => (cur === '__code__' ? null : cur));
       }
     });
   };
 
   const renderRoomRow = (room: RoomDirectoryEntry) => {
+    const rowKey = `${room.source}:${room.roomId}`;
+    const isJoiningThisRow = joiningKey === rowKey;
     const isLan = room.source !== 'webrtc-public';
     const rttColor =
       typeof room.rttMs !== 'number'
@@ -255,10 +281,12 @@ export function LobbyRoomBrowserView({
             variant="primary"
             size="sm"
             className="min-w-[74px]"
+            loading={isJoiningThisRow}
+            disabled={joiningKey !== null}
             data-lobby-join-room={room.roomId}
             onClick={() => handleJoinEntry(room)}
           >
-            {isEn ? 'Join' : '加入'}
+            {isJoiningThisRow ? (isEn ? 'Joining…' : '加入中…') : isEn ? 'Join' : '加入'}
           </TacticalButton>
         </div>
       </ChamferPanel>
@@ -498,11 +526,18 @@ export function LobbyRoomBrowserView({
               variant="primary"
               size="md"
               className="w-full"
+              loading={joiningKey === '__code__'}
               data-lobby-join-code-btn
-              disabled={!resolvedQuickCode}
+              disabled={!resolvedQuickCode || joiningKey !== null}
               onClick={handleJoinByCode}
             >
-              {isEn ? 'Connect & Enter Match' : '连接并进入赛场'}
+              {joiningKey === '__code__'
+                ? isEn
+                  ? 'Connecting…'
+                  : '连接中…'
+                : isEn
+                  ? 'Connect & Enter Match'
+                  : '连接并进入赛场'}
             </TacticalButton>
           </ChamferPanel>
         </div>
