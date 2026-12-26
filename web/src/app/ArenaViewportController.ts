@@ -1576,9 +1576,9 @@ export class ArenaViewportController {
       const sessionObsId = this.runtime.session.getObservedRobotId();
       if (st.cameraMode !== sessionCamMode) {
         st.setCameraMode(sessionCamMode);
-        this.inputAdapter?.setCameraMode(sessionCamMode);
+        this.inputAdapter?.setCameraMode?.(sessionCamMode);
       }
-      this.inputAdapter?.setDriverContext({
+      this.inputAdapter?.setDriverContext?.({
         hasSpectatorFollowTarget:
           sessionObsId > 0 && (sessionCamMode === 1 || sessionCamMode === 2),
       });

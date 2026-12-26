@@ -28,7 +28,6 @@ export const BUILTIN_FALLBACK_ZH: Record<string, string> = {
   'web.common.copied': '已复制到剪贴板',
 
   // Capability Gate & Control Lease
-  'web.capability.requiresLocalEngine': '需桌面端',
   'web.capability.wakeupEngine': '启动桌面端',
   'web.capability.downloadDesktop': '下载桌面端',
   'web.lease.title': '另一窗口正在使用桌面端',
@@ -191,7 +190,6 @@ export const BUILTIN_FALLBACK_EN: Record<string, string> = {
   'web.common.copied': 'Copied to clipboard',
 
   // Capability Gate & Control Lease
-  'web.capability.requiresLocalEngine': 'Requires Desktop App',
   'web.capability.wakeupEngine': 'Launch Desktop',
   'web.capability.downloadDesktop': 'Download Desktop',
   'web.lease.title': 'Another Window Is Using Desktop App',

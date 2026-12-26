@@ -96,6 +96,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT DEFINED CMAKE_PROJECT_SPIRV-Cross_
     set(CMAKE_PROJECT_SPIRV-Cross_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/cmake/spirv-cross.cmake")
 endif()
 FetchContent_MakeAvailable(DiligentCore)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # GCC 13+ / Clang 18+ libstdc++ no longer transitively includes <cstdint> in bundled glslang SPIRV headers.
+    foreach(_glslang_tgt IN ITEMS SPIRV MachineIndependent GenericCodeGen glslang SPVRemapper)
+        if(TARGET ${_glslang_tgt})
+            target_compile_options(${_glslang_tgt} PRIVATE -include cstdint)
+        endif()
+    endforeach()
+endif()
 
 FetchContent_Declare(imgui
     URL https://codeload.github.com/ocornut/imgui/tar.gz/v1.91.9b

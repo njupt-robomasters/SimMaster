@@ -685,7 +685,11 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     );
 
     // Mount and commit initial Frame 1 (waitForBootAssetsReady resolves immediately since runtime isn't bootstrapping)
-    ctrl.mount(createMockCanvas(), 'three-webgl2', { poll: () => null } as unknown as InputAdapter);
+    ctrl.mount(createMockCanvas(), 'three-webgl2', {
+      poll: () => null,
+      setCameraMode: vi.fn(),
+      setDriverContext: vi.fn(),
+    } as unknown as InputAdapter);
     await vi.waitFor(() => {
       expect(mockBackend.loadArena).toHaveBeenCalledTimes(1);
     });
