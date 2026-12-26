@@ -1,7 +1,5 @@
 import React, { useState } from 'react';
 import {
-  ChevronDown,
-  ChevronRight,
   Network,
   Radio,
   RefreshCw,
@@ -21,13 +19,44 @@ import {
   SM_THEME,
   TacticalActionBtn,
 } from '@/ui/arena/arenaTheme';
+import { NatDiagnostics } from './NatDiagnostics';
 
 const CARD_SURFACE = 'rgba(11, 18, 31, 0.86)';
 const CARD_BORDER = '#334964';
 
-/**
- * Tab 3 (`工具与网络`): Signaling servers (MQTT / Nostr) and collapsible TURN relay configuration.
- */
+const INPUT_CLASS = 'w-full min-w-0 h-[30px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]';
+
+function ServerUrlsInput({
+  urls, onChange, label, kind,
+}: {
+  urls: string[];
+  onChange: (urls: string[]) => void;
+  label: string;
+  kind: 'stun' | 'turn';
+}) {
+  // Preserve trailing separators while the next address is being typed.
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <label className="block space-y-1 text-[11px] text-[#95ABC6]">
+      <span>{label}</span>
+      <input
+        type="text"
+        data-ice-urls={kind}
+        value={draft ?? urls.join(', ')}
+        onChange={(e) => {
+          const raw = e.target.value;
+          setDraft(raw);
+          onChange(raw.split(/[,，]/).map((url) => url.trim()).filter(Boolean));
+        }}
+        onBlur={() => setDraft(null)}
+        spellCheck={false}
+        placeholder={kind === 'turn' ? 'turn:coturn.example.com:3478?transport=udp' : 'stun:stun.example.com:3478'}
+        className={INPUT_CLASS}
+      />
+    </label>
+  );
+}
+
 export function SystemNetworkAndToolsTab() {
   const { t } = useI18n();
 
@@ -45,7 +74,6 @@ export function SystemNetworkAndToolsTab() {
   const [newRelayKind, setNewRelayKind] = useState<'mqtt' | 'nostr'>('mqtt');
   const [newRelayUrl, setNewRelayUrl] = useState('');
   const [probingAll, setProbingAll] = useState(false);
-  const [turnExpanded, setTurnExpanded] = useState(() => turnConfig.mode !== 'none');
 
   const handleProbeRelay = async (id: string, url: string) => {
     updateRelayProbe(id, 'checking', null);
@@ -87,23 +115,9 @@ export function SystemNetworkAndToolsTab() {
     pushToast('success', t('web.network.savedToast'));
   };
 
-  const handleTurnModeChange = (mode: TurnConfig['mode']) => {
-    patchTurnConfig({ mode });
-    if (mode !== 'none') {
-      setTurnExpanded(true);
-    }
-  };
-
-  const turnModeLabel =
-    turnConfig.mode === 'cf-functions'
-      ? 'CF Functions'
-      : turnConfig.mode === 'host-local-secret'
-        ? t('web.network.turnModeHostSecret')
-        : t('web.network.turnModeStunOnly');
-
   return (
     <div
-      className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1.15fr_0.85fr] gap-5 overflow-hidden"
+      className="flex-1 min-h-0 grid grid-cols-1 grid-rows-[minmax(220px,40%)_auto] lg:grid-rows-1 lg:grid-cols-[1.15fr_0.85fr] gap-5 overflow-y-auto lg:overflow-hidden sm-scroll"
       data-system-tab-panel="network"
     >
       {/* Left column: Signaling Server List (MQTT / Nostr) */}
@@ -273,8 +287,7 @@ export function SystemNetworkAndToolsTab() {
         </ArenaChamferFrame>
       </div>
 
-      {/* Right column: Compact Collapsible TURN Relay Config */}
-      <div className="min-h-0 overflow-y-auto sm-scroll pr-1 space-y-4">
+      <div className="min-w-0 min-h-0 lg:overflow-y-auto sm-scroll pr-1 space-y-4 [scrollbar-gutter:stable]">
         <ArenaChamferFrame
           cutSize={10}
           accentEdge="left"
@@ -284,128 +297,82 @@ export function SystemNetworkAndToolsTab() {
           className="p-4 space-y-3"
           data-system-turn-section
         >
-          <button
-            type="button"
-            onClick={() => setTurnExpanded((v) => !v)}
-            aria-expanded={turnExpanded}
-            data-turn-collapse-btn
-            className="w-full flex items-center justify-between gap-2 text-left cursor-pointer group"
-          >
-            <div className="flex items-center gap-2">
-              <Network className="w-4 h-4 text-[#38C8E8]" />
-              <h2 className="text-[13.5px] font-bold text-[#F1F6FC]">
-                {t('web.network.turnTitle')}
-              </h2>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="font-mono text-[10.5px] text-[#7CE6FC]">{turnModeLabel}</span>
-              {turnExpanded ? (
-                <ChevronDown className="w-3.5 h-3.5 text-[#8AA5C2] group-hover:text-white" />
-              ) : (
-                <ChevronRight className="w-3.5 h-3.5 text-[#8AA5C2] group-hover:text-white" />
-              )}
-            </div>
-          </button>
-
-          <NativeSegmentedSelector<TurnConfig['mode']>
-            height={28}
-            value={turnConfig.mode}
-            options={[
-              { value: 'none', label: t('web.network.turnModeStunOnly') },
-              { value: 'cf-functions', label: 'CF Functions' },
-              { value: 'host-local-secret', label: t('web.network.turnModeHostSecret') },
-            ]}
-            onChange={handleTurnModeChange}
-          />
-
-          {turnExpanded && (
-            <div className="space-y-2.5 pt-1 border-t border-[#22354D]/80" data-turn-details>
-              {turnConfig.mode === 'cf-functions' && (
-                <div className="space-y-1">
-                  <label className="text-[11px] text-[#95ABC6]">
-                    {t('web.network.turnCfUrl')}
-                  </label>
-                  <input
-                    type="text"
-                    value={turnConfig.cfEndpointUrl}
-                    onChange={(e) => patchTurnConfig({ cfEndpointUrl: e.target.value })}
-                    className="w-full h-[30px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
-                  />
-                </div>
-              )}
-
-              {turnConfig.mode === 'host-local-secret' && (
-                <div className="space-y-2.5">
-                  <div className="space-y-1">
-                    <label className="text-[11px] text-[#95ABC6]">
-                      {t('web.network.turnUrlsLabel')}
-                    </label>
-                    <input
-                      type="text"
-                      value={turnConfig.turnUrls.join(', ')}
-                      onChange={(e) =>
-                        patchTurnConfig({
-                          turnUrls: e.target.value
-                            .split(',')
-                            .map((s) => s.trim())
-                            .filter(Boolean),
-                        })
-                      }
-                      placeholder="turn:coturn.example.com:3478?transport=udp"
-                      className="w-full h-[30px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
-                    />
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-[1fr_112px] gap-2">
-                    <div className="space-y-1">
-                      <label className="text-[11px] text-[#95ABC6]">
-                        {t('web.network.turnSecretLabel')}
-                      </label>
-                      <input
-                        type="password"
-                        value={turnConfig.sharedSecret}
-                        onChange={(e) => patchTurnConfig({ sharedSecret: e.target.value })}
-                        className="w-full h-[30px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[11px] text-[#95ABC6]">
-                        {t('web.network.turnTtlLabel')}
-                      </label>
-                      <input
-                        type="number"
-                        min={60}
-                        max={86400}
-                        value={turnConfig.ttlSeconds}
-                        onChange={(e) =>
-                          patchTurnConfig({ ttlSeconds: Number(e.target.value) || 3600 })
-                        }
-                        className="w-full h-[30px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div className="space-y-1">
-                <label className="text-[11px] text-[#95ABC6]">
-                  {t('web.network.stunUrlsLabel')}
-                </label>
+          <h2 className="flex items-center gap-2 text-[13.5px] font-bold text-[#F1F6FC]">
+            <Network className="w-4 h-4 text-[#38C8E8]" />
+            {t('web.network.turnTitle')}
+          </h2>
+          <div className="space-y-2.5" data-turn-details>
+            <ServerUrlsInput
+              kind="stun"
+              label={t('web.network.stunUrlsLabel')}
+              urls={turnConfig.stunUrls}
+              onChange={(stunUrls) => patchTurnConfig({ stunUrls })}
+            />
+            <NativeSegmentedSelector<TurnConfig['mode']>
+              height={28}
+              value={turnConfig.mode}
+              options={[
+                { value: 'none', label: t('web.network.turnModeStunOnly') },
+                { value: 'cf-functions', label: 'CF Functions' },
+                { value: 'host-local-secret', label: t('web.network.turnModeHostSecret') },
+              ]}
+              onChange={(mode) => patchTurnConfig({ mode })}
+            />
+            {turnConfig.mode === 'cf-functions' && (
+              <label className="block space-y-1 text-[11px] text-[#95ABC6]">
+                <span>{t('web.network.turnCfUrl')}</span>
                 <input
                   type="text"
-                  value={turnConfig.stunUrls.join(', ')}
-                  onChange={(e) =>
-                    patchTurnConfig({
-                      stunUrls: e.target.value
-                        .split(',')
-                        .map((s) => s.trim())
-                        .filter(Boolean),
-                    })
-                  }
-                  className="w-full h-[30px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
+                  value={turnConfig.cfEndpointUrl}
+                  onChange={(e) => patchTurnConfig({ cfEndpointUrl: e.target.value })}
+                  className={INPUT_CLASS}
                 />
-              </div>
-            </div>
-          )}
+              </label>
+            )}
+            {turnConfig.mode === 'host-local-secret' && (
+              <>
+                <ServerUrlsInput
+                  kind="turn"
+                  label={t('web.network.turnUrlsLabel')}
+                  urls={turnConfig.turnUrls}
+                  onChange={(turnUrls) => patchTurnConfig({ turnUrls })}
+                />
+                <div className="grid grid-cols-[minmax(0,1fr)_112px] gap-2 text-[11px] text-[#95ABC6]">
+                  <label className="space-y-1">
+                    <span>{t('web.network.turnSecretLabel')}</span>
+                    <input
+                      type="password"
+                      value={turnConfig.sharedSecret}
+                      onChange={(e) => patchTurnConfig({ sharedSecret: e.target.value })}
+                      className={INPUT_CLASS}
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span>{t('web.network.turnTtlLabel')}</span>
+                    <input
+                      type="number"
+                      min={60}
+                      max={86400}
+                      value={turnConfig.ttlSeconds}
+                      onChange={(e) => patchTurnConfig({ ttlSeconds: Number(e.target.value) || 3600 })}
+                      className={INPUT_CLASS}
+                    />
+                  </label>
+                </div>
+              </>
+            )}
+          </div>
+        </ArenaChamferFrame>
+        <ArenaChamferFrame
+          cutSize={10}
+          accentEdge="left"
+          accentColor="#38C8E8"
+          surfaceColor={CARD_SURFACE}
+          borderColor={CARD_BORDER}
+          className="p-4"
+          data-system-nat-section
+        >
+          <NatDiagnostics />
         </ArenaChamferFrame>
       </div>
     </div>
