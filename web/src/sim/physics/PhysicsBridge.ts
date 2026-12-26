@@ -799,10 +799,12 @@ export class PhysicsBridge {
   }
 
   dispose(): void {
+    this.activeLoadRequestId = ++this.requestCounter;
     if (this.activeArenaId && this.arenaCollider) {
       unregisterArenaBallisticsCollider(this.activeArenaId, this.arenaCollider);
     }
     this.arenaCollider = null;
+    this.activeArenaId = undefined;
     this.loadedArenaId = null;
     this.loadedProfileId = null;
     this.loadedCustomRobotXml = null;

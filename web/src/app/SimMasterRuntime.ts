@@ -229,6 +229,7 @@ export class SimMasterRuntime {
     this.engineBridge = new LocalEngineBridge({
       localEngine: this.localEngine, shell: this.shell,
       resolveSpawnPose: (robotId) => this.session.resolveSpawnPose(robotId),
+      onParkWebSession: () => this.parkWebSessionForDesktop(),
       onDeepLinkJoinCode: (code) => {
         void joinRoomByCodeAndSync(
           this.multiplayer,
@@ -1274,6 +1275,18 @@ export class SimMasterRuntime {
     }
   }
 
+  /**
+   * Stops active web simulation, physics worker, asset loads, lobby discovery,
+   * and any multiplayer room connection when handing off to the Desktop client.
+   */
+  parkWebSessionForDesktop(): void {
+    this.cancelActiveAssetLoad();
+    this.lastBgmStageKey = null;
+    void this.multiplayer.leaveRoom().catch(() => {});
+    void this.multiplayer.stopLobbyDiscovery().catch(() => {});
+    this.session.stopArena();
+  }
+
   private enableBgmContextSync(): void {
     if (this.unsubscribeBgmSync) return;
     this.unsubscribeBgmSync = useAppStore.subscribe(() => {
@@ -1292,6 +1305,10 @@ export class SimMasterRuntime {
    */
   private syncBgmForCurrentContext(): void {
     const s = useAppStore.getState();
+    if (s.desktopHandoffState.status === 'parked-in-desktop') {
+      this.lastBgmStageKey = null;
+      return;
+    }
     const stage = s.screen === 'arena' ? (s.matchSnapshot?.stage ?? 0) : -1;
     const key = `${s.screen}:${stage}`;
     if (key === this.lastBgmStageKey) return;

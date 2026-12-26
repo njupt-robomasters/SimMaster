@@ -398,24 +398,19 @@ function buildDefaultCapabilities(isElectronShell: boolean): EngineCapabilities 
 }
 
 /**
- * Builds the `simmaster://launch?returnUrl=...` protocol URI used to wake an installed
- * local desktop engine from a browser tab.
+ * Returns the plain zero-parameter `simmaster://launch` protocol URI used to open
+ * an installed local desktop client directly to its home menu.
  */
-export function buildDesktopLaunchUri(returnUrl?: string): string {
-  const targetUrl =
-    returnUrl ??
-    (typeof window !== 'undefined' && window.location?.href
-      ? window.location.href
-      : 'http://127.0.0.1/');
-  return `simmaster://launch?returnUrl=${encodeURIComponent(targetUrl)}`;
+export function buildDesktopLaunchUri(): string {
+  return 'simmaster://launch';
 }
 
 /**
- * Triggers the `simmaster://launch?returnUrl=...` custom protocol wakeup on user click
+ * Triggers the plain `simmaster://launch` custom protocol wakeup on user click
  * without navigating away from the current web application.
  */
-export function triggerDesktopEngineLaunch(returnUrl?: string): string {
-  const uri = buildDesktopLaunchUri(returnUrl);
+export function triggerDesktopEngineLaunch(): string {
+  const uri = buildDesktopLaunchUri();
   if (typeof document !== 'undefined' && document.body) {
     const anchor = document.createElement('a');
     anchor.href = uri;
@@ -1089,10 +1084,10 @@ export class LocalEngineClient {
   }
 
   /**
-   * Triggers user-level `simmaster://launch?returnUrl=...` wakeup on user click.
+   * Triggers user-level `simmaster://launch` wakeup on user click.
    */
-  launchDesktopEngine(returnUrl?: string): string {
-    return triggerDesktopEngineLaunch(returnUrl);
+  launchDesktopEngine(): string {
+    return triggerDesktopEngineLaunch();
   }
 
   sendRequest<TReq, TResp>(

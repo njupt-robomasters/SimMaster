@@ -163,6 +163,14 @@ function SimMasterShell() {
     st.resetDesktopHandoff();
   }, []);
 
+  const handleRetryDesktopWakeup = useCallback(() => {
+    const st = useAppStore.getState();
+    const fn = st.commands.launchLocalEngine ?? st.commands.wakeupLocalEngine;
+    if (fn) {
+      void fn();
+    }
+  }, []);
+
   useEffect(() => {
     const unsub = simMasterRuntime.subscribeLoadProgress(setLoadProgress);
     void simMasterRuntime.bootstrap();
@@ -509,13 +517,13 @@ function SimMasterShell() {
           />
         )}
 
-        {/* Global Web -> Desktop One-Way Session Handoff Overlay */}
+        {/* Global Web -> Desktop Launch / Parked Overlay */}
         {desktopHandoffState.status !== 'idle' && (
           <DesktopHandoffOverlay
             status={desktopHandoffState.status}
-            payload={desktopHandoffState.payload}
             onCancel={handleCancelDesktopHandoff}
             onReturnToMenu={handleReclaimFromDesktop}
+            onRetryWakeup={handleRetryDesktopWakeup}
             onContinueWeb={handleCancelDesktopHandoff}
             onDownloadDesktop={() => handleManualDownloadDesktop(DEFAULT_DESKTOP_RELEASES_URL)}
           />

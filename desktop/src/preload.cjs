@@ -203,9 +203,5 @@ contextBridge.exposeInMainWorld('simmasterDesktop', {
 
   onUpdateState: (cb) => subscribe('simmaster:update-state', cb),
 
-  sendHandoffAck: (handoffId) => ipcRenderer.send('simmaster:handoff-ack', handoffId),
-
-  onIncomingHandoff: (cb) => subscribe('simmaster:incoming-handoff', cb),
-
   notifyRendererReady: () => ipcRenderer.send('simmaster:renderer-ready'),
 });

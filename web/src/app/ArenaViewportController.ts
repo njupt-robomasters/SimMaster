@@ -586,6 +586,8 @@ export class ArenaViewportController {
   private unsubMcuHilPose: (() => void) | null = null;
   private unsubMcuHilStatus: (() => void) | null = null;
   private unsubMcuCaptureGuard: (() => void) | null = null;
+  private unsubHandoffPause: (() => void) | null = null;
+  private renderLoopFn: ((nowMs: number) => void) | null = null;
   private unsubShotFiredSfx: (() => void) | null = null;
   private unsubMatchSnapshotSfx: (() => void) | null = null;
   private lastSfxSnapshotRef: MatchSnapshot | null = null;
@@ -644,6 +646,24 @@ export class ArenaViewportController {
       this.latestMcuHilPose = existingPose;
     }
     this.unsubMcuCaptureGuard = useAppStore.subscribe(() => this.syncMcuInputCapturePolicy());
+    this.unsubHandoffPause = useAppStore.subscribe((state, prevState) => {
+      const parked = state.desktopHandoffState.status === 'parked-in-desktop';
+      const wasParked = prevState.desktopHandoffState.status === 'parked-in-desktop';
+      if (parked && !wasParked) {
+        if (this.rafId && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(this.rafId);
+        }
+        this.rafId = 0;
+        this.inputAdapter?.clearTransientInputs?.();
+        this.inputAdapter?.exitPointerLock?.();
+      } else if (!parked && wasParked && !this.disposed && this.backend && this.renderLoopFn) {
+        this.lastTickMs = this.nowFn();
+        this.fpsPacer.reset();
+        if (!this.rafId && typeof requestAnimationFrame === 'function') {
+          this.rafId = requestAnimationFrame(this.renderLoopFn);
+        }
+      }
+    });
     this.syncMcuInputCapturePolicy();
     this.bindGameplaySfx();
     if (typeof document !== 'undefined') {
@@ -683,6 +703,8 @@ export class ArenaViewportController {
     this.unsubMcuHilPose?.(); this.unsubMcuHilPose = null;
     this.unsubMcuHilStatus?.(); this.unsubMcuHilStatus = null;
     this.unsubMcuCaptureGuard?.(); this.unsubMcuCaptureGuard = null;
+    this.unsubHandoffPause?.(); this.unsubHandoffPause = null;
+    this.renderLoopFn = null;
     this.unsubShotFiredSfx?.(); this.unsubShotFiredSfx = null;
     this.unsubMatchSnapshotSfx?.(); this.unsubMatchSnapshotSfx = null;
     this.lastSfxSnapshotRef = null;
@@ -2128,13 +2150,25 @@ export class ArenaViewportController {
     if (stale()) return;
     this.lastTickMs = this.nowFn(); this.fpsPacer.reset(); this.lastUiSyncMs = 0; this.inputSeq = 0;
     const loop = (nowMs: number) => {
+      this.rafId = 0;
       if (this.disposed || token !== this.mountToken || this.backend !== backend) return;
+      if (useAppStore.getState().desktopHandoffState.status === 'parked-in-desktop') return;
       this.stepFrameTick(nowMs);
-      if (typeof requestAnimationFrame === 'function') {
+      if (
+        !this.disposed &&
+        token === this.mountToken &&
+        this.backend === backend &&
+        useAppStore.getState().desktopHandoffState.status !== 'parked-in-desktop' &&
+        typeof requestAnimationFrame === 'function'
+      ) {
         this.rafId = requestAnimationFrame(loop);
       }
     };
-    if (typeof requestAnimationFrame === 'function') {
+    this.renderLoopFn = loop;
+    if (
+      useAppStore.getState().desktopHandoffState.status !== 'parked-in-desktop' &&
+      typeof requestAnimationFrame === 'function'
+    ) {
       this.rafId = requestAnimationFrame(loop);
     }
   }

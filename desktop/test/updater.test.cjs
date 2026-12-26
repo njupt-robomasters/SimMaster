@@ -981,7 +981,7 @@ test('generated Windows swap script mid-Step-2 rollback preserves unbacked-up in
   }
 });
 
-test('desktop/src/main.cjs and preload.cjs wire Magpie auto-updater, handoff IPCs, and drop silent background mode', () => {
+test('desktop/src/main.cjs and preload.cjs wire Magpie auto-updater, plain simmaster://launch, and drop silent background mode', () => {
   const mainPath = path.resolve(__dirname, '../src/main.cjs');
   const preloadPath = path.resolve(__dirname, '../src/preload.cjs');
   execFileSync(process.execPath, ['--check', mainPath], { stdio: 'pipe' });
@@ -1002,9 +1002,10 @@ test('desktop/src/main.cjs and preload.cjs wire Magpie auto-updater, handoff IPC
   assert.match(mainSrc, /simmaster:open-manual-download/);
   assert.match(mainSrc, /simmaster:update-state/);
 
-  // Handoff deep-link IPCs
-  assert.match(mainSrc, /simmaster:incoming-handoff/);
-  assert.match(mainSrc, /simmaster:handoff-ack/);
+  // Obsolete parameterized handoff IPCs removed in favor of plain zero-parameter simmaster://launch
+  assert.doesNotMatch(mainSrc, /simmaster:incoming-handoff/);
+  assert.doesNotMatch(mainSrc, /simmaster:handoff-ack/);
+  assert.doesNotMatch(preloadSrc, /sendHandoffAck|onIncomingHandoff/);
 
   // Silent background-engine mode removed so waking Desktop always shows/focuses UI
   assert.doesNotMatch(mainSrc, /Launched in silent --background-engine mode/);
@@ -1013,15 +1014,13 @@ test('desktop/src/main.cjs and preload.cjs wire Magpie auto-updater, handoff IPC
   assert.doesNotMatch(mainSrc, /launchedSilentBg/);
   assert.match(mainSrc, /if \(!staged\.ok\)/);
 
-  // Preload exposes complete updater + handoff API on window.simmasterDesktop
+  // Preload exposes complete updater API on window.simmasterDesktop
   for (const method of [
     'getUpdateState',
     'checkForUpdates',
     'downloadAndInstallUpdate',
     'openManualDownload',
     'onUpdateState',
-    'sendHandoffAck',
-    'onIncomingHandoff',
   ]) {
     assert.match(preloadSrc, new RegExp(`${method}:`), `preload should expose ${method}`);
   }

@@ -102,7 +102,6 @@ const initialEnginePort = cli.enginePort ?? desktopConfig.lastEnginePort ?? 1874
 let engineEndpoint = makeEngineEndpoint(initialEnginePort);
 let rendererReady = false;
 const pendingDeepLinks = [];
-const pendingIncomingHandoffs = [];
 const shmReader = new NativeSharedFramebufferReader();
 const SHM_FRAME_ACK_WATCHDOG_MS = 250;
 const SHM_MAX_IN_FLIGHT = 2;
@@ -388,19 +387,11 @@ async function runDownloadAndInstallUpdate() {
   }
 }
 
-// Collect initial deep links passed via CLI
+// Collect initial deep links passed via CLI (cold-start `simmaster://launch` opens home menu directly)
 for (const rawLink of cli.deepLinks) {
   const parsed = parseDeepLinkUrl(rawLink);
-  if (parsed) {
-    if (parsed.action === 'handoff') {
-      pendingIncomingHandoffs.push({
-        url: parsed.url,
-        params: parsed.params,
-        receivedAtMs: Date.now(),
-      });
-    } else {
-      pendingDeepLinks.push(parsed);
-    }
+  if (parsed && parsed.action !== 'launch') {
+    pendingDeepLinks.push(parsed);
   }
 }
 
@@ -476,17 +467,8 @@ function registerProtocolClient() {
 }
 
 function enqueueDeepLink(parsed) {
-  if (parsed.action === 'handoff') {
-    const handoffEvent = {
-      url: parsed.url,
-      params: parsed.params,
-      receivedAtMs: Date.now(),
-    };
-    if (rendererReady && mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('simmaster:incoming-handoff', handoffEvent);
-    } else {
-      pendingIncomingHandoffs.push(handoffEvent);
-    }
+  if (parsed.action === 'launch') {
+    focusMainWindow();
     return;
   }
   if (rendererReady && mainWindow && !mainWindow.isDestroyed()) {
@@ -501,10 +483,6 @@ function flushPendingDeepLinks() {
   while (pendingDeepLinks.length > 0) {
     const next = pendingDeepLinks.shift();
     mainWindow.webContents.send('simmaster:deep-link', next);
-  }
-  while (pendingIncomingHandoffs.length > 0) {
-    const nextHandoff = pendingIncomingHandoffs.shift();
-    mainWindow.webContents.send('simmaster:incoming-handoff', nextHandoff);
   }
 }
 
@@ -1216,11 +1194,6 @@ function registerIpcHandlers() {
       appendLog('WARN', `Failed to open manual download URL (${safeUrl}): ${msg}`);
       return { ok: false, url: safeUrl, error: msg };
     }
-  });
-
-  ipcMain.on('simmaster:handoff-ack', (_event, handoffId) => {
-    appendLog('INFO', `Incoming handoff acknowledged by renderer: ${String(handoffId || '')}`);
-    focusMainWindow();
   });
 
   ipcMain.on('simmaster:renderer-ready', () => {

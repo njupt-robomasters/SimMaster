@@ -221,14 +221,22 @@ test('normalizePosixShmName sanitizes valid names and blocks traversal', () => {
   assert.throws(() => normalizePosixShmName('nested/name'));
 });
 
-test('parseDeepLinkUrl handles simmaster://launch, join, handoff, and rejects invalid schemes', () => {
+test('parseDeepLinkUrl handles zero-parameter simmaster://launch, join, and rejects unsupported actions/schemes', () => {
   const launch = parseDeepLinkUrl('simmaster://launch');
   assert.ok(launch);
   assert.equal(launch.url, 'simmaster://launch');
   assert.equal(launch.raw, 'simmaster://launch');
   assert.equal(launch.action, 'launch');
   assert.equal(launch.code, null);
+  assert.deepEqual(launch.params, {});
   assert.equal('backgroundEngine' in launch, false);
+
+  // Any stray query parameters on simmaster://launch are stripped so launch stays zero-parameter
+  const launchWithStrayParams = parseDeepLinkUrl('simmaster://launch?foo=1&bar=2');
+  assert.ok(launchWithStrayParams);
+  assert.equal(launchWithStrayParams.url, 'simmaster://launch');
+  assert.equal(launchWithStrayParams.action, 'launch');
+  assert.deepEqual(launchWithStrayParams.params, {});
 
   const join = parseDeepLinkUrl('simmaster://join?code=ab12cd&arena=rmuc2027_7v7&bg=1');
   assert.ok(join);
@@ -238,14 +246,7 @@ test('parseDeepLinkUrl handles simmaster://launch, join, handoff, and rejects in
   assert.equal(join.arena, 'rmuc2027_7v7');
   assert.equal('backgroundEngine' in join, false);
 
-  const handoff = parseDeepLinkUrl('simmaster://handoff?id=h-42&mode=local&background=1');
-  assert.ok(handoff);
-  assert.equal(handoff.url, 'simmaster://handoff?id=h-42&mode=local&background=1');
-  assert.equal(handoff.action, 'handoff');
-  assert.equal(handoff.params.id, 'h-42');
-  assert.equal(handoff.params.mode, 'local');
-  assert.equal('backgroundEngine' in handoff, false);
-
+  assert.equal(parseDeepLinkUrl('simmaster://handoff?id=h-42&mode=local'), null);
   assert.equal(parseDeepLinkUrl('https://example.com/join?code=123456'), null);
   assert.equal(parseDeepLinkUrl('javascript:alert(1)'), null);
   assert.equal(parseDeepLinkUrl('not a url'), null);
@@ -266,7 +267,7 @@ test('parseEngineListeningPort and buildRelaunchArgs handle fallback ports and s
       '--config-dir',
       'C:\\tmp\\cfg',
       'simmaster://join?code=XYZ123',
-      'simmaster://handoff?id=h-42',
+      'simmaster://launch',
       '--engine-port=18741',
     ]),
     ['--config-dir', 'C:\\tmp\\cfg', '--engine-port=18741'],
@@ -278,12 +279,12 @@ test('CLI arg parsing, GPU switches/env, and adapter normalization', () => {
     '--config-dir', 'tmp/cfg',
     '--log-dir=tmp/logs',
     'simmaster://join?code=XYZ999',
-    'simmaster://handoff?id=h-99',
+    'simmaster://launch',
   ]);
   assert.ok(parsed.configDir.endsWith('cfg'));
   assert.ok(parsed.logDir.endsWith('logs'));
   assert.equal('backgroundEngine' in parsed, false);
-  assert.deepEqual(parsed.deepLinks, ['simmaster://join?code=XYZ999', 'simmaster://handoff?id=h-99']);
+  assert.deepEqual(parsed.deepLinks, ['simmaster://join?code=XYZ999', 'simmaster://launch']);
 
   assert.deepEqual(buildGpuChromiumSwitches('high-performance'), ['force_high_performance_gpu']);
   assert.deepEqual(buildGpuChromiumSwitches('low-power'), ['force_low_power_gpu']);
@@ -460,6 +461,8 @@ test('desktop/src/main.cjs, preload.cjs and config.cjs pass syntax check and P1 
   assert.match(mainSrc, /payload\.relaunch !== false/);
   assert.doesNotMatch(mainSrc, /path\.join\(resourcesPath,\s*'app',\s*'resources'\)/);
   assert.match(mainSrc, /resolveWindowIconPathFromRoots/);
+  assert.doesNotMatch(mainSrc, /simmaster:incoming-handoff|simmaster:handoff-ack|pendingIncomingHandoffs/);
+  assert.doesNotMatch(preloadSrc, /sendHandoffAck|onIncomingHandoff|simmaster:incoming-handoff|simmaster:handoff-ack/);
   assert.match(preloadSrc, /hasDirectRenderShm:/);
   assert.match(preloadSrc, /openDirectRenderShm/);
   assert.match(preloadSrc, /closeDirectRenderShm/);

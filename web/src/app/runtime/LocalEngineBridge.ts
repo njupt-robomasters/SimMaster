@@ -33,13 +33,10 @@ import {
   beginDesktopHandoff,
   cancelOrResumeWebHandoff,
   compareProtocolOrAppVersion,
-  createDesktopHandoffId,
   DEFAULT_DESKTOP_RELEASES_URL,
+  DESKTOP_LAUNCH_URI,
   markDesktopHandoffNotInstalled,
   markDesktopHandoffParked,
-  parseDesktopHandoffUrl,
-  type DesktopHandoffPayload,
-  type DesktopHandoffTargetFeature,
 } from '../desktopHandoff';
 import { platformShellAdapter, type PlatformShellAdapter } from '../PlatformShellAdapter';
 
@@ -382,14 +379,6 @@ const HANDOFF_DETECT_TIMEOUT_MS = 6000;
 const DEFAULT_MCU_SUPPLY_VOLTAGE_V = 25.2;
 const DEFAULT_MCU_BATTERY_RESISTANCE_MOHM = 40;
 
-type IncomingHandoffIpcPayload =
-  | string
-  | {
-      url?: string;
-      params?: Record<string, string>;
-      receivedAtMs?: number;
-    };
-
 type ExtendedDesktopBridge = {
   notifyRendererReady?: () => void;
   getEngineEndpoint?: () => Promise<{ port?: number; ready?: boolean; running?: boolean }>;
@@ -399,8 +388,6 @@ type ExtendedDesktopBridge = {
   downloadAndInstallUpdate?: () => Promise<{ ok: boolean; error?: string; state?: DesktopUpdateState }>;
   openManualDownload?: (url?: string) => Promise<{ ok: boolean; url?: string }>;
   onUpdateState?: (cb: (state: DesktopUpdateState) => void) => () => void;
-  sendHandoffAck?: (handoffId: string) => void;
-  onIncomingHandoff?: (cb: (payload: IncomingHandoffIpcPayload) => void) => () => void;
 };
 
 const ELECTRON_BOOT_RETRY_DELAYS_MS = [250, 500, 1000, 1500, 2000, 2500] as const;
@@ -434,6 +421,8 @@ export interface LocalEngineBridgeOptions {
   localEngine: LocalEngineClient;
   shell?: PlatformShellAdapter;
   onDeepLinkJoinCode?: (roomCode: string) => void;
+  /** Invoked when pure Web parks into Desktop to shut down active multiplayer, lobby discovery & solo simulation. */
+  onParkWebSession?: () => void;
   /** Optional resolver for the active robot's configured starting formation spawn pose. */
   resolveSpawnPose?: (robotId: number) => { position: Vec3Tuple; yawRad: number } | null;
   /** Optional version override for testing low-version detection. */
@@ -452,6 +441,7 @@ export class LocalEngineBridge {
   private readonly localEngine: LocalEngineClient;
   private readonly shell: PlatformShellAdapter;
   private readonly onDeepLinkJoinCode?: (roomCode: string) => void;
+  private readonly onParkWebSession?: () => void;
   private readonly resolveSpawnPoseFn?: (robotId: number) => { position: Vec3Tuple; yawRad: number } | null;
   private readonly appVersionOverride?: string;
   private readonly handoffTimeoutMs: number;
@@ -465,7 +455,6 @@ export class LocalEngineBridge {
   private pendingReadyDrainScheduled = false;
   private reconnectAfterDisconnectScheduled = false;
   private electronProbeCompletedOnce = false;
-  private handledHandoffIds = new Set<string>();
   private parkedAudioByHandoff = false;
   private gpuInfoSynced = false;
   private bootElectronGpuPref: GpuPreference | null = null;
@@ -502,6 +491,7 @@ export class LocalEngineBridge {
     this.localEngine = options.localEngine;
     this.shell = options.shell ?? platformShellAdapter;
     this.onDeepLinkJoinCode = options.onDeepLinkJoinCode;
+    this.onParkWebSession = options.onParkWebSession;
     this.resolveSpawnPoseFn = options.resolveSpawnPose;
     this.appVersionOverride = options.appVersion;
     this.handoffTimeoutMs = options.handoffTimeoutMs ?? HANDOFF_DETECT_TIMEOUT_MS;
@@ -540,7 +530,8 @@ export class LocalEngineBridge {
 
     const store = useAppStore.getState();
     store.registerCommands({
-      launchLocalEngine: (targetFeature) => this.launchLocalEngine(targetFeature),
+      launchLocalEngine: () => this.launchLocalEngine(),
+      wakeupLocalEngine: () => this.wakeupLocalEngine(),
       reclaimFromDesktop: () => this.reclaimFromDesktop(),
       cancelDesktopHandoff: () => this.cancelDesktopHandoff(),
       checkDesktopUpdates: () => this.checkDesktopUpdates(),
@@ -549,7 +540,7 @@ export class LocalEngineBridge {
       restartDesktopForGpuChange: () => this.restartDesktopForGpuChange(),
     });
 
-    // 1. Desktop shell capability detection, GPU list enumeration, updater & deep links/handoff
+    // 1. Desktop shell capability detection, GPU list enumeration, updater & deep links
     if (this.shell.isElectron()) {
       store.setCapabilities({
         ...DEFAULT_WEB_CAPABILITIES,
@@ -562,10 +553,6 @@ export class LocalEngineBridge {
       const unsubDeepLink = this.shell.subscribeDeepLinks((dl) => {
         const rawUrl = dl.url ?? (dl as unknown as { raw?: string }).raw ?? '';
         offlineLogger.info('DESKTOP', `Deep link received: ${rawUrl}`);
-        if (dl.action === 'handoff' && rawUrl) {
-          this.handleIncomingDesktopHandoff(rawUrl);
-          return;
-        }
         const rawCode = dl.params?.code ?? (dl as unknown as { code?: string | null }).code ?? '';
         const normalizedCode = rawCode.trim().toUpperCase();
         if (dl.action === 'join' && normalizedCode) {
@@ -576,13 +563,6 @@ export class LocalEngineBridge {
       if (unsubDeepLink) this.cleanupFns.push(unsubDeepLink);
 
       const rawBridge = this.shell.getBridge() as ExtendedDesktopBridge | undefined;
-      if (rawBridge?.onIncomingHandoff) {
-        const unsubHandoff = rawBridge.onIncomingHandoff((incoming) => {
-          if (this.disposed) return;
-          this.handleIncomingDesktopHandoff(incoming);
-        });
-        this.cleanupFns.push(unsubHandoff);
-      }
       if (rawBridge?.onUpdateState) {
         const unsubUpdate = rawBridge.onUpdateState((nextState) => {
           if (this.disposed || !nextState) return;
@@ -1595,96 +1575,33 @@ export class LocalEngineBridge {
     }
   }
 
-  private handleIncomingDesktopHandoff(incoming: IncomingHandoffIpcPayload): void {
-    const rawUrl = typeof incoming === 'string' ? incoming : incoming?.url;
-    const payload = parseDesktopHandoffUrl(rawUrl);
-    if (!payload) {
-      offlineLogger.warn('DESKTOP', `Ignored invalid incoming handoff payload: ${String(rawUrl ?? '')}`);
-      return;
-    }
-    if (this.handledHandoffIds.has(payload.handoffId)) {
-      return;
-    }
-    this.handledHandoffIds.add(payload.handoffId);
-    if (this.handledHandoffIds.size > 32) {
-      const oldest = this.handledHandoffIds.values().next().value;
-      if (oldest) this.handledHandoffIds.delete(oldest);
-    }
-
-    const st = useAppStore.getState();
-    st.setArenaId(payload.arenaId);
-    st.setVenueId(payload.venueId);
-    st.setSelectedProfileId(payload.selectedProfileId);
-    st.setSelectedTeam(payload.selectedTeam);
-    st.setSelectedRobotId(payload.selectedTeam === 'spectator' ? 0 : payload.selectedRobotId);
-
-    const latest = useAppStore.getState();
-    if (payload.roomCode) {
-      if (latest.commands.joinRoomByCode) {
-        void latest.commands.joinRoomByCode(payload.roomCode, payload.roomPassword);
-      } else if (this.onDeepLinkJoinCode) {
-        this.onDeepLinkJoinCode(payload.roomCode);
-      } else {
-        latest.setScreen(payload.screen);
-      }
-    } else {
-      latest.setScreen(payload.screen);
-      if (payload.screen === 'arena' && latest.commands.switchPlayerRobot) {
-        void latest.commands.switchPlayerRobot({
-          team: payload.selectedTeam,
-          robotId: payload.selectedTeam === 'spectator' ? 0 : payload.selectedRobotId,
-          profileId: payload.selectedProfileId,
-          controlSource: latest.controlSource,
-        });
-      } else if (latest.commands.previewArena) {
-        void latest.commands.previewArena(payload.arenaId, payload.venueId);
-      }
-    }
-
-    const rawBridge = this.shell.getBridge() as ExtendedDesktopBridge | undefined;
-    rawBridge?.sendHandoffAck?.(payload.handoffId);
-    useAppStore.getState().pushToast('success', '已从网页端接管会话');
-    offlineLogger.info(
-      'DESKTOP',
-      `Hydrated incoming handoff ${payload.handoffId} (arena=${payload.arenaId}, screen=${payload.screen}, seat=${payload.selectedTeam}#${payload.selectedRobotId})`,
-    );
-  }
-
-  private buildHandoffPayload(targetFeature: DesktopHandoffTargetFeature = 'arena'): DesktopHandoffPayload {
-    const s = useAppStore.getState();
-    return {
-      handoffId: createDesktopHandoffId(),
-      arenaId: s.arenaId,
-      venueId: s.venueId,
-      screen: s.screen,
-      selectedTeam: s.selectedTeam,
-      selectedRobotId: s.selectedTeam === 'spectator' ? 0 : s.selectedRobotId,
-      selectedProfileId: s.selectedProfileId || 'wheel_leg',
-      ...(s.currentRoom?.roomCode ? { roomCode: s.currentRoom.roomCode } : {}),
-      ...(s.identity?.displayName ? { displayName: s.identity.displayName } : {}),
-      targetFeature,
-      createdAtMs: Date.now(),
-    };
-  }
-
   private parkWebSessionForDesktop(): void {
     this.clearRetryTimer();
     this.clearHandoffTimeoutTimer();
     this.clearMcuConfigDebounceTimer();
 
     const s = useAppStore.getState();
+    // Transition into parked-in-desktop FIRST so render loop, BGM sync, and leaveRoom guards observe it immediately.
     if (s.desktopHandoffState.status === 'requesting') {
       s.setDesktopHandoffState(markDesktopHandoffParked(s.desktopHandoffState));
     }
 
-    // Terminate ALL web session & multiplayer activity so Web and Desktop never double-connect.
+    // Stop Web audio immediately before changing screen, without clobbering saved user mute pref.
+    audioManager.stopCue();
+    audioManager.stopBgm(0);
+    audioManager.setMuted(true, { persist: false });
+    this.parkedAudioByHandoff = true;
+
+    // Stop active solo simulation, MuJoCo WASM worker, lobby discovery, and multiplayer connections.
+    this.onParkWebSession?.();
+
+    // Ensure multiplayer room state & commands are also torn down cleanly (including standalone bridge tests).
     if (s.currentRoom || s.roomMembers.length > 0) {
       if (s.commands.leaveRoom) {
         void s.commands.leaveRoom();
-      } else {
-        s.setCurrentRoom(null);
-        s.setRoomMembers([]);
       }
+      s.setCurrentRoom(null);
+      s.setRoomMembers([]);
     }
 
     s.setSelectedTeam('spectator');
@@ -1693,11 +1610,16 @@ export class LocalEngineBridge {
     s.setScreen('menu');
 
     // Close the probe WebSocket in pure Web mode (Web and Desktop run independently).
-    if (!this.shell.isElectron() && typeof this.localEngine.disconnect === 'function') {
-      try {
-        this.localEngine.disconnect();
-      } catch {
-        // Ignore disconnect errors on mock clients
+    if (!this.shell.isElectron()) {
+      if (typeof this.localEngine.disconnect === 'function') {
+        try {
+          this.localEngine.disconnect();
+        } catch {
+          // Ignore disconnect errors on mock clients
+        }
+      }
+      if (useAppStore.getState().capabilities.localEngineConnected) {
+        useAppStore.getState().clearLocalEngineConnection();
       }
     }
 
@@ -1708,11 +1630,6 @@ export class LocalEngineBridge {
         // Ignore pointer-lock exit errors in headless environments
       }
     }
-
-    // Stop Web audio cleanly after handing off to Desktop without clobbering saved user mute pref.
-    audioManager.stopBgm();
-    audioManager.setMuted(true, { persist: false });
-    this.parkedAudioByHandoff = true;
   }
 
   private startHandoffFallbackTimer(): void {
@@ -1775,8 +1692,8 @@ export class LocalEngineBridge {
     }
   }
 
-  async launchLocalEngine(targetFeature: DesktopHandoffTargetFeature = 'arena'): Promise<void> {
-    offlineLogger.info('ENGINE', `Attempting desktop handoff / connection (feature=${targetFeature})`);
+  async launchLocalEngine(): Promise<void> {
+    offlineLogger.info('ENGINE', 'Attempting desktop client launch');
 
     if (this.shell.isElectron()) {
       const connected = await this.ensureElectronEngineConnected(5000);
@@ -1786,13 +1703,13 @@ export class LocalEngineBridge {
       return;
     }
 
-    const payload = this.buildHandoffPayload(targetFeature);
-    const nextState = beginDesktopHandoff(useAppStore.getState().desktopHandoffState, payload);
+    this.clearRetryTimer();
+    this.clearHandoffTimeoutTimer();
+
+    const nextState = beginDesktopHandoff(useAppStore.getState().desktopHandoffState);
     useAppStore.getState().setDesktopHandoffState(nextState);
 
-    if (nextState.handoffUrl) {
-      this.triggerProtocolUriFn(nextState.handoffUrl);
-    }
+    this.triggerProtocolUriFn(DESKTOP_LAUNCH_URI);
 
     const welcome = await this.localEngine.probeAndConnect({ mode: 'manual-full' }).catch(() => null);
     if (this.disposed) return;
@@ -1810,8 +1727,8 @@ export class LocalEngineBridge {
     this.scheduleWakeupFollowup(0);
   }
 
-  async wakeupLocalEngine(targetFeature: DesktopHandoffTargetFeature = 'arena'): Promise<void> {
-    return this.launchLocalEngine(targetFeature);
+  async wakeupLocalEngine(): Promise<void> {
+    return this.launchLocalEngine();
   }
 
   reclaimFromDesktop(): void {
@@ -1820,13 +1737,13 @@ export class LocalEngineBridge {
     this.clearMcuConfigDebounceTimer();
     const st = useAppStore.getState();
     const wasParked = st.desktopHandoffState.status === 'parked-in-desktop';
-    st.setDesktopHandoffState(cancelOrResumeWebHandoff(st.desktopHandoffState));
-    if (wasParked) {
-      st.setScreen('menu');
-    }
     if (this.parkedAudioByHandoff) {
       this.parkedAudioByHandoff = false;
       audioManager.setMuted(!st.audioConfig.enabled, { persist: false });
+    }
+    st.setDesktopHandoffState(cancelOrResumeWebHandoff(st.desktopHandoffState));
+    if (wasParked) {
+      st.setScreen('menu');
     }
   }
 

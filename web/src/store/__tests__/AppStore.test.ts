@@ -395,8 +395,7 @@ describe('useAppStore capability gating & state transitions', () => {
 
     useAppStore.getState().setDesktopHandoffState({
       status: 'parked-in-desktop',
-      payload: null,
-      handoffUrl: 'simmaster://handoff?v=1',
+      launchUrl: 'simmaster://launch',
       startedAtMs: 1000,
       parkedAtMs: 2000,
       reason: null,

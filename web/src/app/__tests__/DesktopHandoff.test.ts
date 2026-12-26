@@ -1,25 +1,27 @@
-import React from 'react';
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { audioManager, AUDIO_STORAGE_KEY } from '@/audio';
+import { LocalEngineClient } from '@/net';
 import {
   beginDesktopHandoff,
-  buildDesktopHandoffUrl,
   cancelOrResumeWebHandoff,
   compareProtocolOrAppVersion,
-  createDesktopHandoffId,
   createInitialDesktopHandoffState,
-  DESKTOP_HANDOFF_URL_MAX_LENGTH,
+  DESKTOP_LAUNCH_URI,
   formatDesktopOutdatedNoticeZh,
-  formatHandoffArenaLabelZh,
-  formatHandoffFeatureLabelZh,
-  formatHandoffTeamLabelZh,
   formatVersionMismatchMessageZh,
   markDesktopHandoffNotInstalled,
   markDesktopHandoffParked,
-  parseDesktopHandoffUrl,
   transitionDesktopHandoffState,
-  type DesktopHandoffPayload,
 } from '../desktopHandoff';
+import { ArenaViewportController } from '../ArenaViewportController';
+import { LocalEngineBridge } from '../runtime/LocalEngineBridge';
+import { SimMasterRuntime } from '../SimMasterRuntime';
+import { WebLocalSession } from '@/sim';
+import { useAppStore } from '@/store';
 import { DesktopHandoffOverlay } from '@/ui/common/DesktopHandoffOverlay';
 import {
   DesktopUpdateBanner,
@@ -29,115 +31,63 @@ import {
   summarizeReleaseNotes,
 } from '@/ui/common/DesktopUpdateBanner';
 
-function makePayload(overrides: Partial<DesktopHandoffPayload> = {}): DesktopHandoffPayload {
-  return {
-    handoffId: 'hf_abc12345',
-    arenaId: 'rmuc2027_7v7',
-    venueId: 'default_studio',
-    screen: 'arena',
-    selectedTeam: 'red',
-    selectedRobotId: 3,
-    selectedProfileId: 'wheel_leg',
-    roomCode: 'RM2027',
-    roomPassword: 'p@ss&word=1#2',
-    displayName: '测试飞手 & 1号',
-    targetFeature: 'mcu',
-    createdAtMs: 1_735_000_000_000,
-    ...overrides,
-  };
+let mountedRoot: Root | null = null;
+let mountedContainer: HTMLDivElement | null = null;
+
+function mountElement(node: React.ReactElement): HTMLDivElement {
+  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  if (mountedRoot) {
+    act(() => {
+      mountedRoot!.unmount();
+    });
+    mountedRoot = null;
+  }
+  if (mountedContainer) {
+    mountedContainer.remove();
+    mountedContainer = null;
+  }
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  mountedContainer = container;
+  mountedRoot = createRoot(container);
+  act(() => {
+    mountedRoot!.render(node);
+  });
+  return container;
 }
 
-describe('desktopHandoff URL encoding & strict validation', () => {
-  it('round-trips a full DesktopHandoffPayload with Chinese & special characters cleanly', () => {
-    const payload = makePayload();
-    const url = buildDesktopHandoffUrl(payload);
-
-    expect(url.startsWith('simmaster://handoff?')).toBe(true);
-    expect(url.length).toBeLessThanOrEqual(DESKTOP_HANDOFF_URL_MAX_LENGTH);
-
-    const parsed = parseDesktopHandoffUrl(url);
-    expect(parsed).toEqual(payload);
-  });
-
-  it('round-trips a minimal payload without optional room fields', () => {
-    const payload = makePayload({
-      screen: 'solo-setup',
-      selectedTeam: 'spectator',
-      selectedRobotId: 0,
-      roomCode: undefined,
-      roomPassword: undefined,
-      displayName: undefined,
-      targetFeature: 'render',
+function unmountElement(): void {
+  if (mountedRoot) {
+    act(() => {
+      mountedRoot!.unmount();
     });
+    mountedRoot = null;
+  }
+  if (mountedContainer) {
+    mountedContainer.remove();
+    mountedContainer = null;
+  }
+}
 
-    const url = buildDesktopHandoffUrl(payload);
-    const parsed = parseDesktopHandoffUrl(url);
-    expect(parsed).toEqual(payload);
-    expect(parsed?.roomCode).toBeUndefined();
-    expect(parsed?.roomPassword).toBeUndefined();
-    expect(parsed?.displayName).toBeUndefined();
-  });
-
-  it('accepts readable long-key aliases and normalizes solo screen to solo-setup', () => {
-    const url =
-      'simmaster://handoff?handoffId=hf_001&arenaId=lab_flat&venueId=none&screen=solo' +
-      '&selectedTeam=blue&selectedRobotId=1&selectedProfileId=standard_infantry' +
-      '&targetFeature=sensors&createdAtMs=1735000001234';
-
-    const parsed = parseDesktopHandoffUrl(url);
-    expect(parsed).toEqual({
-      handoffId: 'hf_001',
-      arenaId: 'lab_flat',
-      venueId: 'none',
-      screen: 'solo-setup',
-      selectedTeam: 'blue',
-      selectedRobotId: 1,
-      selectedProfileId: 'standard_infantry',
-      targetFeature: 'sensors',
-      createdAtMs: 1735000001234,
-    });
-  });
-
-  it('rejects invalid schemes, wrong actions, bad enums, control chars, and oversized URLs', () => {
-    expect(parseDesktopHandoffUrl('')).toBeNull();
-    expect(parseDesktopHandoffUrl(null)).toBeNull();
-    expect(parseDesktopHandoffUrl('https://example.com/handoff?id=1')).toBeNull();
-    expect(parseDesktopHandoffUrl('javascript:alert(1)')).toBeNull();
-    expect(parseDesktopHandoffUrl('simmaster://join?code=123456')).toBeNull();
-    expect(parseDesktopHandoffUrl('simmaster://handoff?id=abc\n&a=lab_flat')).toBeNull();
-
-    // Missing required parameter
-    expect(parseDesktopHandoffUrl('simmaster://handoff?id=abc&a=lab_flat')).toBeNull();
-
-    // Invalid arenaId
-    const validUrl = buildDesktopHandoffUrl(makePayload());
-    expect(parseDesktopHandoffUrl(validUrl.replace('rmuc2027_7v7', 'evil_arena'))).toBeNull();
-    expect(parseDesktopHandoffUrl(validUrl.replace('feat=mcu', 'feat=shell_exec'))).toBeNull();
-    expect(parseDesktopHandoffUrl(validUrl.replace('rid=3', 'rid=-1'))).toBeNull();
-    expect(parseDesktopHandoffUrl(validUrl.replace('rid=3', 'rid=abc'))).toBeNull();
-
-    // Oversized URL rejected
-    const oversized = `${validUrl}&extra=${'x'.repeat(DESKTOP_HANDOFF_URL_MAX_LENGTH)}`;
-    expect(parseDesktopHandoffUrl(oversized)).toBeNull();
-
-    // Builder rejects invalid payload values
-    expect(() => buildDesktopHandoffUrl(makePayload({ handoffId: 'bad id!' }))).toThrow();
-    expect(() => buildDesktopHandoffUrl(makePayload({ selectedRobotId: -5 }))).toThrow();
-    expect(() =>
-      buildDesktopHandoffUrl(makePayload({ displayName: 'x'.repeat(80) })),
-    ).toThrow();
-  });
-
-  it('generates valid non-empty handoff IDs', () => {
-    const id1 = createDesktopHandoffId();
-    const id2 = createDesktopHandoffId();
-    expect(id1).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
-    expect(id2).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
-    expect(id1).not.toBe(id2);
-  });
+beforeEach(() => {
+  window.localStorage.clear();
+  useAppStore.getState().resetStore();
+  audioManager.setMuted(false, { persist: false });
 });
 
-describe('compareProtocolOrAppVersion & Chinese mismatch messages', () => {
+afterEach(() => {
+  unmountElement();
+  useAppStore.getState().resetStore();
+  audioManager.setMuted(false, { persist: false });
+  vi.restoreAllMocks();
+});
+
+describe('desktopHandoff zero-parameter launch URI & SemVer comparison', () => {
+  it('uses plain zero-parameter simmaster://launch URI', () => {
+    expect(DESKTOP_LAUNCH_URI).toBe('simmaster://launch');
+    expect(DESKTOP_LAUNCH_URI.includes('?')).toBe(false);
+  });
+
   it('compares versions cleanly across v-prefix, build metadata, and prereleases', () => {
     expect(compareProtocolOrAppVersion('0.13.0', '0.13.0')).toBe('match');
     expect(compareProtocolOrAppVersion('v0.13.0+sha.111', '0.13.0+sha.222')).toBe('match');
@@ -172,39 +122,36 @@ describe('compareProtocolOrAppVersion & Chinese mismatch messages', () => {
 });
 
 describe('DesktopHandoffState transitions', () => {
-  it('transitions idle -> requesting -> parked-in-desktop -> idle cleanly', () => {
-    const payload = makePayload();
+  it('transitions idle -> requesting -> parked-in-desktop -> idle cleanly with plain simmaster://launch', () => {
     const s0 = createInitialDesktopHandoffState();
     expect(s0.status).toBe('idle');
-    expect(s0.payload).toBeNull();
+    expect(s0.launchUrl).toBeNull();
 
     // Guard: parked or not-installed while idle is a no-op
     expect(markDesktopHandoffParked(s0)).toBe(s0);
     expect(markDesktopHandoffNotInstalled(s0)).toBe(s0);
 
-    const s1 = beginDesktopHandoff(s0, payload, 1000);
+    const s1 = beginDesktopHandoff(s0, 1000);
     expect(s1.status).toBe('requesting');
-    expect(s1.payload).toEqual(payload);
-    expect(s1.handoffUrl?.startsWith('simmaster://handoff?')).toBe(true);
+    expect(s1.launchUrl).toBe('simmaster://launch');
     expect(s1.startedAtMs).toBe(1000);
 
     const s2 = markDesktopHandoffParked(s1, 2500);
     expect(s2.status).toBe('parked-in-desktop');
     expect(s2.parkedAtMs).toBe(2500);
-    expect(s2.payload).toEqual(payload);
+    expect(s2.launchUrl).toBe('simmaster://launch');
 
     const s3 = cancelOrResumeWebHandoff(s2);
     expect(s3.status).toBe('idle');
-    expect(s3.payload).toBeNull();
-    expect(s3.handoffUrl).toBeNull();
+    expect(s3.launchUrl).toBeNull();
   });
 
   it('transitions idle -> requesting -> not-installed-fallback -> idle via unified reducer', () => {
-    const payload = makePayload({ targetFeature: 'sensors' });
     let state = createInitialDesktopHandoffState();
 
-    state = transitionDesktopHandoffState(state, { type: 'request', payload, nowMs: 5000 });
+    state = transitionDesktopHandoffState(state, { type: 'request', nowMs: 5000 });
     expect(state.status).toBe('requesting');
+    expect(state.launchUrl).toBe('simmaster://launch');
 
     state = transitionDesktopHandoffState(state, {
       type: 'not-installed',
@@ -217,14 +164,7 @@ describe('DesktopHandoffState transitions', () => {
     expect(state.status).toBe('idle');
   });
 
-  it('formats Chinese labels and update banner helpers cleanly', () => {
-    expect(formatHandoffFeatureLabelZh('mcu')).toBe('硬件电控仿真');
-    expect(formatHandoffFeatureLabelZh('sensors')).toBe('本地传感器接入');
-    expect(formatHandoffFeatureLabelZh('render')).toBe('光追渲染器');
-    expect(formatHandoffArenaLabelZh('rmuc2027_7v7')).toBe('RMUC 2027 7V7');
-    expect(formatHandoffTeamLabelZh('red', 3)).toBe('红方 · #3');
-    expect(formatHandoffTeamLabelZh('spectator')).toBe('观战席');
-
+  it('formats update banner helpers cleanly', () => {
     expect(formatVersionTag('0.14.0')).toBe('v0.14.0');
     expect(formatVersionTag('v0.14.0')).toBe('v0.14.0');
     expect(formatBytesMb(10 * 1024 * 1024)).toBe('10.0 MB');
@@ -235,37 +175,335 @@ describe('DesktopHandoffState transitions', () => {
 });
 
 describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
-  it('renders all DesktopHandoffOverlay states cleanly with rounded borders and zero chamfer clips', () => {
-    const payload = makePayload();
-
+  it('renders crisp DesktopHandoffOverlay states without summary cards or chamfer clips', () => {
     expect(renderToStaticMarkup(React.createElement(DesktopHandoffOverlay, { status: 'idle' }))).toBe('');
 
     const requestingHtml = renderToStaticMarkup(
-      React.createElement(DesktopHandoffOverlay, { status: 'requesting', payload }),
+      React.createElement(DesktopHandoffOverlay, { status: 'requesting' }),
     );
     expect(requestingHtml).toContain('正在唤起桌面端…');
-    expect(requestingHtml).toContain('尚未安装？前往下载');
+    expect(requestingHtml).toContain('请在浏览器或系统弹窗中允许打开 SimMaster 桌面端。');
+    expect(requestingHtml).toContain('下载桌面端');
     expect(requestingHtml).toContain('取消');
     expect(requestingHtml).not.toContain('clip-path');
 
     const parkedHtml = renderToStaticMarkup(
-      React.createElement(DesktopHandoffOverlay, { status: 'parked-in-desktop', payload }),
+      React.createElement(DesktopHandoffOverlay, { status: 'parked-in-desktop' }),
     );
-    expect(parkedHtml).toContain('当前会话已切至桌面端运行');
-    expect(parkedHtml).toContain('RMUC 2027 7V7');
-    expect(parkedHtml).toContain('红方 · #3');
-    expect(parkedHtml).toContain('RM2027');
-    expect(parkedHtml).toContain('返回主菜单');
-    expect(parkedHtml).not.toContain('切回网页端继续');
+    expect(parkedHtml).toContain('已切换至桌面端');
+    expect(parkedHtml).toContain('网页端已停止运行并断开联机，请在桌面端中继续使用。');
+    expect(parkedHtml).toContain('返回首页');
+    expect(parkedHtml).not.toContain('运行模块');
+    expect(parkedHtml).not.toContain('房间号');
     expect(parkedHtml).not.toContain('clip-path');
 
     const fallbackHtml = renderToStaticMarkup(
-      React.createElement(DesktopHandoffOverlay, { status: 'not-installed-fallback', payload }),
+      React.createElement(DesktopHandoffOverlay, { status: 'not-installed-fallback' }),
     );
-    expect(fallbackHtml).toContain('未检测到运行中的桌面端');
+    expect(fallbackHtml).toContain('未检测到 SimMaster 桌面端');
+    expect(fallbackHtml).toContain('请先下载安装桌面端，或重新尝试唤起；也可以继续使用网页端。');
     expect(fallbackHtml).toContain('下载桌面端');
-    expect(fallbackHtml).toContain('继续在网页端使用');
+    expect(fallbackHtml).toContain('重新唤起');
+    expect(fallbackHtml).toContain('继续使用网页端');
+    expect(fallbackHtml).not.toContain('当前请求模块');
     expect(fallbackHtml).not.toContain('clip-path');
+  });
+
+  it('guarantees zero-parameter simmaster://launch, full Web shutdown on parked-in-desktop, and button-only dismissal', async () => {
+    // Prepare active Web session: in arena + in multiplayer room + audio enabled + 3D render backend active
+    audioManager.setMuted(false, { persist: true });
+    expect(JSON.parse(window.localStorage.getItem(AUDIO_STORAGE_KEY) || '{}').muted).toBe(false);
+
+    const session = new WebLocalSession({
+      enableWasmWorker: false,
+      autoRunLoop: false,
+      initialArenaId: 'rmuc2027_7v7',
+      initialVenueId: 'default_studio',
+      initialProfileId: 'wheel_leg',
+      initialRobotId: 3,
+    });
+    await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3, 1);
+    expect(session.getLocalRobotId()).toBe(3);
+    expect(session.getPhysicsBridge().getAllRobotStates().length).toBeGreaterThan(0);
+
+    const leaveRoomSpy = vi.fn().mockResolvedValue(undefined);
+    const stopDiscoverySpy = vi.fn().mockResolvedValue(undefined);
+    const stopArenaSpy = vi.spyOn(session, 'stopArena');
+    const stepFrameSpy = vi.spyOn(session, 'stepFrame');
+    const disconnectSpy = vi.fn();
+    const triggeredUris: string[] = [];
+
+    useAppStore.getState().setScreen('arena');
+    useAppStore.getState().setSelectedTeam('red');
+    useAppStore.getState().setSelectedRobotId(3);
+    useAppStore.getState().openOverlay('settings');
+    useAppStore.getState().setCurrentRoom({
+      roomId: 'room-live',
+      roomCode: '654321',
+      roomName: 'Live Match Room',
+      hostName: 'Host',
+      arenaId: 'rmuc2027_7v7',
+      venueId: 'default_studio',
+      format: '7V7',
+      memberCount: 2,
+      maxMembers: 14,
+      hasPassword: false,
+      allowDirectControl: true,
+      source: 'webrtc-public',
+      lastSeenMs: Date.now(),
+    });
+    useAppStore.getState().registerCommands({
+      leaveRoom: leaveRoomSpy,
+    });
+
+    const renderSpy = vi.fn();
+    const fakeBackend = {
+      id: 'three-webgl2' as const,
+      init: vi.fn().mockResolvedValue(undefined),
+      resize: vi.fn(),
+      loadArena: vi.fn().mockResolvedValue(undefined),
+      ensureRobotModel: vi.fn().mockResolvedValue(undefined),
+      setQuality: vi.fn(),
+      render: renderSpy,
+      getStats: vi.fn().mockReturnValue({
+        fps: 60,
+        frameTimeMs: 16.6,
+        backendBadge: 'WebGL2',
+        gpuName: 'Test GPU',
+        drawCalls: 1,
+        triangles: 100,
+      }),
+      getIndustrialCameraSource: vi.fn().mockReturnValue(null),
+      dispose: vi.fn(),
+    };
+    const fakeRuntime = {
+      session,
+      localEngine: {
+        isConnected: () => false,
+        onMcuHilPose: () => () => {},
+        onMcuHilStatus: () => () => {},
+        getLatestMcuHilPose: () => null,
+      },
+      engineBridge: {
+        isMcuHilActive: () => false,
+      },
+      multiplayer: {
+        getSnapshot: () => ({ roomId: null, status: 'idle' }),
+      },
+      attachViewportBootDriver: () => () => {},
+      subscribeArenaAssetsReady: () => () => {},
+      waitForBootAssetsReady: () => Promise.resolve(),
+      resolveAssetUrl: (p: string) => Promise.resolve(p),
+      reportRestoreProgress: () => {},
+      notifyArenaVisualReady: () => {},
+      isTestSlowdownEnabled: () => false,
+    };
+
+    const canvas = document.createElement('canvas');
+    const fakeInput = {
+      poll: vi.fn().mockReturnValue(null),
+      clearTransientInputs: vi.fn(),
+      exitPointerLock: vi.fn(),
+      setDriverContext: vi.fn(),
+    };
+    let nextRafId = 1;
+    const rafCallbacks = new Map<number, FrameRequestCallback>();
+    const requestRafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback) => {
+        const id = nextRafId++;
+        rafCallbacks.set(id, cb);
+        return id;
+      });
+    const cancelRafSpy = vi
+      .spyOn(window, 'cancelAnimationFrame')
+      .mockImplementation((id: number) => {
+        rafCallbacks.delete(id);
+      });
+
+    const controller = new ArenaViewportController({}, {
+      runtime: fakeRuntime as never,
+      backendFactory: () => fakeBackend as never,
+    });
+    controller.mount(canvas, 'three-webgl2', fakeInput as never);
+    await new Promise((r) => setTimeout(r, 0));
+
+    // Confirm rendering & stepping work normally before parking (and rAF is actively scheduled)
+    expect(requestRafSpy).toHaveBeenCalledTimes(1);
+    expect(rafCallbacks.size).toBe(1);
+    controller.stepFrameTick(1000);
+    expect(renderSpy).toHaveBeenCalledTimes(1);
+    expect(stepFrameSpy).toHaveBeenCalledTimes(1);
+    renderSpy.mockClear();
+    stepFrameSpy.mockClear();
+    requestRafSpy.mockClear();
+
+    const fakeEngine = {
+      subscribe: vi.fn(() => () => {}),
+      onStatePush: vi.fn(() => () => {}),
+      onMcuHilStatus: vi.fn(() => () => {}),
+      probeAndConnect: vi.fn().mockResolvedValue({ engineVersion: '0.13.0' }),
+      disconnect: disconnectSpy,
+      isConnected: vi.fn().mockReturnValue(false),
+    };
+    const bridge = new LocalEngineBridge({
+      localEngine: fakeEngine as never,
+      triggerProtocolUri: (uri) => triggeredUris.push(uri),
+      onParkWebSession: () => {
+        void stopDiscoverySpy();
+        session.stopArena();
+      },
+    });
+    bridge.bind();
+
+    // Launch desktop -> must send plain `simmaster://launch` with ZERO query parameters
+    await bridge.launchLocalEngine();
+    expect(triggeredUris).toEqual(['simmaster://launch']);
+    expect(triggeredUris[0]).not.toContain('?');
+
+    // Verify COMPLETE Web shutdown upon entering parked-in-desktop
+    const parked = useAppStore.getState();
+    expect(parked.desktopHandoffState.status).toBe('parked-in-desktop');
+    expect(leaveRoomSpy).toHaveBeenCalledTimes(1);
+    expect(stopDiscoverySpy).toHaveBeenCalledTimes(1);
+    expect(stopArenaSpy).toHaveBeenCalledTimes(1);
+    expect(disconnectSpy).toHaveBeenCalledTimes(1);
+    expect(parked.currentRoom).toBeNull();
+    expect(parked.roomMembers).toEqual([]);
+    expect(parked.selectedTeam).toBe('spectator');
+    expect(parked.selectedRobotId).toBe(0);
+    expect(parked.openOverlays.settings).toBe(false);
+    expect(parked.screen).toBe('menu');
+    expect(session.getLocalRobotId()).toBe(0);
+    expect(session.getPhysicsBridge().getAllRobotStates()).toEqual([]);
+
+    // Audio is muted ephemerally without clobbering persisted user mute pref
+    expect(audioManager.getState().muted).toBe(true);
+    expect(JSON.parse(window.localStorage.getItem(AUDIO_STORAGE_KEY) || '{}').muted).toBe(false);
+
+    // 3D render, rAF loop & physics stepping are completely paused while parked
+    expect(cancelRafSpy).toHaveBeenCalled();
+    expect(rafCallbacks.size).toBe(0);
+    expect(fakeInput.clearTransientInputs).toHaveBeenCalled();
+    expect(fakeInput.exitPointerLock).toHaveBeenCalled();
+    controller.stepFrameTick(2000);
+    expect(renderSpy).not.toHaveBeenCalled();
+    expect(stepFrameSpy).not.toHaveBeenCalled();
+
+    // Mount overlay in parked-in-desktop -> Escape key AND backdrop click MUST NOT dismiss
+    const onReturnSpy = vi.fn(() => bridge.reclaimFromDesktop());
+    const container = mountElement(
+      React.createElement(DesktopHandoffOverlay, {
+        status: 'parked-in-desktop',
+        onReturnToMenu: onReturnSpy,
+      }),
+    );
+    const dialog = container.querySelector('[data-desktop-handoff-overlay="parked-in-desktop"]') as HTMLElement;
+    expect(dialog).not.toBeNull();
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+    });
+    expect(onReturnSpy).not.toHaveBeenCalled();
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('parked-in-desktop');
+
+    act(() => {
+      dialog.click();
+    });
+    expect(onReturnSpy).not.toHaveBeenCalled();
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('parked-in-desktop');
+
+    // ONLY clicking `返回首页` exits parked-in-desktop cleanly and restores audio + home rendering
+    const returnBtn = container.querySelector('[data-handoff-action="return-menu"]') as HTMLButtonElement;
+    expect(returnBtn).not.toBeNull();
+    expect(returnBtn.textContent).toContain('返回首页');
+    act(() => {
+      returnBtn.click();
+    });
+    expect(onReturnSpy).toHaveBeenCalledTimes(1);
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('idle');
+    expect(useAppStore.getState().screen).toBe('menu');
+    expect(audioManager.getState().muted).toBe(false);
+
+    // Menu orbit 3D render & rAF loop resume cleanly after returning home
+    expect(requestRafSpy).toHaveBeenCalledTimes(1);
+    expect(rafCallbacks.size).toBe(1);
+    controller.stepFrameTick(3000);
+    expect(renderSpy).toHaveBeenCalledTimes(1);
+    expect(stepFrameSpy).not.toHaveBeenCalled(); // Menu screen runs orbit render, not arena physics
+
+    controller.dispose();
+    bridge.dispose();
+    session.dispose();
+  });
+
+  it('wires SimMasterRuntime.parkWebSessionForDesktop to leaveRoom, stopLobbyDiscovery, stopArena, and mute without BGM restart', async () => {
+    const localEngine = new LocalEngineClient({ clientKind: 'browser' });
+    vi.spyOn(localEngine, 'probeAndConnect').mockResolvedValue({
+      protocolVersion: 1,
+      engineVersion: '0.13.0',
+      enginePid: 1234,
+      osPlatform: 'windows',
+      capabilities: useAppStore.getState().capabilities,
+      lease: useAppStore.getState().lease,
+      gpus: [],
+      render: useAppStore.getState().renderStatus,
+      sensors: useAppStore.getState().sensorsStatus,
+      mcuBoards: [],
+    });
+    const runtime = new SimMasterRuntime({
+      localEngine,
+      enableWasmWorker: false,
+      registerGlobalDiag: false,
+    });
+    const leaveRoomSpy = vi.spyOn(runtime.multiplayer, 'leaveRoom').mockResolvedValue(undefined);
+    const stopDiscoverySpy = vi
+      .spyOn(runtime.multiplayer, 'stopLobbyDiscovery')
+      .mockResolvedValue(undefined);
+    const stopArenaSpy = vi.spyOn(runtime.session, 'stopArena');
+    const playBgmSpy = vi.spyOn(audioManager, 'playBgm').mockResolvedValue(false);
+
+    useAppStore.getState().setScreen('arena');
+    useAppStore.getState().setSelectedTeam('red');
+    useAppStore.getState().setSelectedRobotId(3);
+
+    await runtime.engineBridge.launchLocalEngine();
+
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('parked-in-desktop');
+    expect(leaveRoomSpy).toHaveBeenCalledTimes(1);
+    expect(stopDiscoverySpy).toHaveBeenCalledTimes(1);
+    expect(stopArenaSpy).toHaveBeenCalledTimes(1);
+    expect(audioManager.getState().muted).toBe(true);
+    expect(playBgmSpy).not.toHaveBeenCalled();
+    expect(useAppStore.getState().screen).toBe('menu');
+
+    runtime.engineBridge.dispose();
+    runtime.session.dispose();
+  });
+
+  it('wires retry-wakeup and Escape/continue dismissal in not-installed-fallback state', () => {
+    const onRetry = vi.fn();
+    const onContinue = vi.fn();
+    const container = mountElement(
+      React.createElement(DesktopHandoffOverlay, {
+        status: 'not-installed-fallback',
+        onRetryWakeup: onRetry,
+        onContinueWeb: onContinue,
+      }),
+    );
+
+    const retryBtn = container.querySelector('[data-handoff-action="retry-wakeup"]') as HTMLButtonElement;
+    expect(retryBtn).not.toBeNull();
+    expect(retryBtn.textContent).toContain('重新唤起');
+    act(() => {
+      retryBtn.click();
+    });
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+    });
+    expect(onContinue).toHaveBeenCalledTimes(1);
   });
 
   it('renders DesktopUpdateBanner states (available, downloading, verifying, restarting, web outdated) without chamfer clips', () => {
