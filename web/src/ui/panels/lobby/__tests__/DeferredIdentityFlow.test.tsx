@@ -804,10 +804,44 @@ describe('Join Match Room Row Cleanup & IdentityModal Polish (WT-39)', () => {
     expect(noRttRow!.textContent).not.toContain('ms');
   });
 
+  it.each(['modal', 'settings'])('discards replaced backups and ignores late file reads after a paste in %s', async (which) => {
+    const view = await mount(which === 'modal'
+      ? <IdentityModal isOpen defaultTab="import" />
+      : <SystemIdentityTab onCopyText={async () => true} />);
+    const input = view.querySelector<HTMLInputElement>('input[type=file]')!;
+    const text = view.querySelector<HTMLTextAreaElement>('[data-identity-import-text], [data-system-identity-import-text]')!;
+    const name = view.querySelector<HTMLInputElement>('[data-identity-import-name-input], [data-system-identity-import-name]')!;
+    const submit = view.querySelector<HTMLButtonElement>('[data-identity-import-btn], [data-system-identity-import-btn]')!;
+    const selectFile = async (read: () => Promise<string>) => {
+      Object.defineProperty(input, 'files', { configurable: true, value: [{ name: 'pilot.pem', text: read }] });
+      await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+    };
+
+    await selectFile(async () => SAMPLE_PEM);
+    expect(submit.disabled).toBe(false);
+    await selectFile(async () => { throw new Error('read failed'); });
+    expect(view.textContent).toContain('无法读取身份备份');
+    expect(view.textContent).not.toContain('pilot.pem');
+    expect(text.value.length).toBe(0);
+    expect(name.value).toBe('');
+    expect(submit.disabled).toBe(true);
+
+    setInputValue(text, SAMPLE_PEM);
+    let finishRead!: (value: string) => void;
+    await selectFile(() => new Promise((resolve) => { finishRead = resolve; }));
+    expect(text.value.length).toBe(0);
+    expect(submit.disabled).toBe(true);
+    setInputValue(text, SAMPLE_PEM.replace('PemPilot', '刚粘贴'));
+    await act(async () => { finishRead(SAMPLE_PEM); });
+    expect(name.value).toBe('刚粘贴');
+    expect(submit.disabled).toBe(false);
+    expect(view.textContent).not.toContain('pilot.pem');
+  });
+
   it.each(['modal', 'settings'])('prefills and validates real backups via drop, file input, and paste in %s', async (which) => {
     const service = new IdentityService({ storage: localStorage, subtle: null });
     const original = await service.createIdentity('青蓝 3');
-    service.clearIdentity();
+    await service.clearIdentityAsync();
     useAppStore.getState().registerCommands({ importIdentity: service.importIdentityPem.bind(service) });
     const modal = which === 'modal';
     const view = await mount(modal

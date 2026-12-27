@@ -194,17 +194,12 @@ export class IdentityService {
     return target ? encodeIdentityBackup(target) : null;
   }
 
-  clearIdentity(): void {
-    this.cachedIdentity = null;
-    this.storage.removeItem(IDENTITY_STORAGE_KEY);
-    void deleteIdentityFromVault({ indexedDB: this.vaultIndexedDB });
-    this.emitChange(null);
-  }
-
   async clearIdentityAsync(): Promise<void> {
-    this.cachedIdentity = null;
+    if (!await deleteIdentityFromVault({ indexedDB: this.vaultIndexedDB })) {
+      throw new Error('无法删除本机身份备份，请重试');
+    }
     this.storage.removeItem(IDENTITY_STORAGE_KEY);
-    await deleteIdentityFromVault({ indexedDB: this.vaultIndexedDB });
+    this.cachedIdentity = null;
     this.emitChange(null);
   }
 
@@ -243,7 +238,6 @@ export const importIdentityPem = (pem: string, overrideName?: string): Promise<L
   identityService.importIdentityPem(pem, overrideName);
 export const exportIdentityPem = (record?: PlayerIdentityRecord | null): string | null =>
   identityService.exportIdentityPem(record);
-export const clearIdentity = (): void => identityService.clearIdentity();
 export const restoreIdentityFromVault = (): Promise<LocalIdentityRecord | null> => identityService.restoreFromVault();
 export const createChallenge = (roomId: string): IdentityChallenge => identityService.createChallenge(roomId);
 export const signChallenge = (identity: PlayerIdentityRecord, challenge: IdentityChallenge): Promise<SignedIdentityResponse> =>

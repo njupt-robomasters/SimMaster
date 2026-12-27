@@ -67,6 +67,15 @@ describe('IdentityService — Standard PKCS#8 PEM, 12-Digit UID & strict identit
     expect(storage.store.has(IDENTITY_STORAGE_KEY)).toBe(false);
   });
 
+  it('can delete a local-only identity without IndexedDB', async () => {
+    const storage = new MockStorage();
+    const service = new IdentityService({ storage, indexedDB: null });
+    await service.createIdentity('本地用户');
+    await service.clearIdentityAsync();
+    expect(service.hasIdentity()).toBe(false);
+    expect(storage.store.has(IDENTITY_STORAGE_KEY)).toBe(false);
+  });
+
   it('creates Ed25519 identity with headed PKCS#8 PEM (48-byte DER), 12-digit grouped UID, WebCrypto import compatibility, and challenge verification', async () => {
     const storageA = new MockStorage();
     const serviceA = new IdentityService({ storage: storageA });

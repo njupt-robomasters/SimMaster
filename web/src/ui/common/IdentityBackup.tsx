@@ -45,7 +45,9 @@ export function useIdentityImport(setError: (message: string | null) => void) {
 
   async function handleFileLoad(file?: File) {
     if (!file) return;
-    const token = ++revision.current;
+    // A previous backup must no longer be submittable while the replacement is read.
+    setImportText('');
+    const token = revision.current;
     try {
       const text = await file.text();
       if (token !== revision.current) return;

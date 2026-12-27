@@ -201,6 +201,7 @@ export function IdentityModal({
     }
   };
 
+  const canImport = !busy && !!importText.trim();
   const handleImport = async () => {
     setBusy(true);
     setError(null);
@@ -394,7 +395,7 @@ export function IdentityModal({
                     if (error) setError(null);
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !busy) {
+                    if (e.key === 'Enter' && canImport) {
                       e.preventDefault();
                       void handleImport();
                     }
@@ -406,7 +407,7 @@ export function IdentityModal({
 
               <div className="flex justify-end gap-2">
                 <TacticalActionBtn variant="ghost" onClick={() => closeOverlay('identityModal')}>{t('web.common.cancel')}</TacticalActionBtn>
-                <TacticalActionBtn variant="primary" disabled={busy} onClick={() => void handleImport()} data-identity-import-btn>
+                <TacticalActionBtn variant="primary" disabled={!canImport} onClick={() => void handleImport()} data-identity-import-btn>
                   {busy ? '导入中…' : t('web.identity.importBtn')}
                 </TacticalActionBtn>
               </div>

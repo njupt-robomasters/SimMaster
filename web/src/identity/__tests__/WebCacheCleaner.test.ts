@@ -49,6 +49,7 @@ class InMemoryCacheStorage implements CacheStorageLike {
  * and single-store `put`/`get`/`delete` for isolated vault & cache-cleaner tests.
  */
 class InMemoryIndexedDbFactory implements IndexedDbFactoryLike {
+  abortDelete = false;
   readonly dbs = new Map<string, Map<string, Map<string, unknown>>>();
   readonly deletedCalls: string[] = [];
 
@@ -127,6 +128,10 @@ class InMemoryIndexedDbFactory implements IndexedDbFactoryLike {
               return getReq;
             },
             delete: (key: string) => {
+              if (this.abortDelete) {
+                queueMicrotask(() => tx.onabort?.());
+                return;
+              }
               backing.delete(key);
               queueMicrotask(() => tx.oncomplete?.());
             },
@@ -322,6 +327,27 @@ describe('One-Click Clear All Web Caches (Hard-Exempting Identity Private Key)',
     expect(local.getItem(IDENTITY_STORAGE_KEY)).toBeNull();
     const vaultAfterDelete = await loadIdentityFromVault({ indexedDB: idb as unknown as IDBFactory });
     expect(vaultAfterDelete).toBeNull();
+  });
+
+  it('retains the identity on a vault delete abort and notifies subscribers only after retry succeeds', async () => {
+    const local = new InMemoryEnumerableStorage();
+    const idb = new InMemoryIndexedDbFactory();
+    const indexedDB = idb as unknown as IDBFactory;
+    const service = new IdentityService({ storage: local, indexedDB });
+    const created = await service.createIdentity('重试');
+    const onChange = vi.fn();
+    service.subscribe(onChange);
+    idb.abortDelete = true;
+    await expect(service.clearIdentityAsync()).rejects.toThrow('无法删除本机身份备份');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(service.getIdentity()?.publicPlayerId).toBe(created.publicPlayerId);
+    expect(new IdentityService({ storage: local }).getIdentity()?.publicPlayerId).toBe(created.publicPlayerId);
+    expect((await loadIdentityFromVault({ indexedDB }))?.publicPlayerId).toBe(created.publicPlayerId);
+    idb.abortDelete = false;
+    await service.clearIdentityAsync();
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(null);
+    expect(local.getItem(IDENTITY_STORAGE_KEY)).toBeNull();
+    expect(await service.restoreFromVault()).toBeNull();
   });
 
   it('does not read identities from other databases', async () => {

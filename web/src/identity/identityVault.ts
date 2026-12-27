@@ -24,15 +24,7 @@ export interface StoredVaultEntry {
 }
 
 function resolveIndexedDb(override?: IDBFactory | null): IDBFactory | null {
-  if (override !== undefined) return override;
-  try {
-    if (typeof globalThis !== 'undefined' && typeof globalThis.indexedDB !== 'undefined') {
-      return globalThis.indexedDB;
-    }
-  } catch {
-    // Restricted storage environment
-  }
-  return null;
+  return override !== undefined ? override : globalThis.indexedDB ?? null;
 }
 
 function openVaultDb(idb: IDBFactory): Promise<IDBDatabase> {
@@ -50,10 +42,10 @@ function openVaultDb(idb: IDBFactory): Promise<IDBDatabase> {
 }
 
 export async function loadIdentityFromVault(options?: { indexedDB?: IDBFactory | null }): Promise<PlayerIdentityRecord | null> {
-  const idb = resolveIndexedDb(options?.indexedDB);
-  if (!idb) return null;
   let db: IDBDatabase | null = null;
   try {
+    const idb = resolveIndexedDb(options?.indexedDB);
+    if (!idb) return null;
     db = await openVaultDb(idb);
     const entry = await new Promise<StoredVaultEntry | undefined>((resolve, reject) => {
       const tx = db!.transaction(IDENTITY_VAULT_STORE_NAME, 'readonly');
@@ -78,10 +70,10 @@ export async function saveIdentityToVault(
   record: StoredVaultEntry['record'],
   options?: { indexedDB?: IDBFactory | null },
 ): Promise<boolean> {
-  const idb = resolveIndexedDb(options?.indexedDB);
-  if (!idb) return false;
   let db: IDBDatabase | null = null;
   try {
+    const idb = resolveIndexedDb(options?.indexedDB);
+    if (!idb) return false;
     db = await openVaultDb(idb);
     await new Promise<void>((resolve, reject) => {
       const tx = db!.transaction(IDENTITY_VAULT_STORE_NAME, 'readwrite');
@@ -110,10 +102,11 @@ export async function saveIdentityToVault(
 
 // Only explicit identity deletion can remove this private key.
 export async function deleteIdentityFromVault(options?: { indexedDB?: IDBFactory | null }): Promise<boolean> {
-  const idb = resolveIndexedDb(options?.indexedDB);
-  if (!idb) return false;
   let db: IDBDatabase | null = null;
   try {
+    const idb = resolveIndexedDb(options?.indexedDB);
+    // No IndexedDB means local storage is the only copy. Access errors still fail deletion.
+    if (!idb) return true;
     db = await openVaultDb(idb);
     if (!db.objectStoreNames.contains(IDENTITY_VAULT_STORE_NAME)) {
       return true;
