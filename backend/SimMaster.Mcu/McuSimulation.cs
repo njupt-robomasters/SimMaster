@@ -9,7 +9,7 @@ using SimMaster.Physics;
 namespace SimMaster.Mcu;
 
 public sealed record McuInputs(RefereeState Referee, PowerControlProfile Power, BallisticDispersion Dispersion,
-    double Voltage, double Friction, bool WorldFrozen, string DebugBoard, double ResistanceMilliOhm);
+    double Voltage, double Friction, bool WorldFrozen, double ResistanceMilliOhm);
 
 public readonly record struct McuBoardOverride(string? FirmwarePath = null, int? Mips = null);
 
@@ -36,7 +36,6 @@ public sealed class McuSimulation : IDisposable
     private volatile McuSnapshot? snapshot;
     private volatile Exception? failure;
     private volatile int debugPort;
-    private volatile string activeDebugBoard = string.Empty;
     private double rate;
     private double cpuLoadPct = -1;
     private double memoryMb = -1;
@@ -49,7 +48,6 @@ public sealed class McuSimulation : IDisposable
     public double CpuLoadPct => Volatile.Read(ref cpuLoadPct);
     public double MemoryMb => Volatile.Read(ref memoryMb);
     public int DebugPort => debugPort;
-    public string ActiveDebugBoard => activeDebugBoard;
 
     public static string ResolveBoardFirmwarePath(string configDir, string profileId, RenodeBoard board) =>
         new BoardStorage(configDir, profileId, board).FirmwarePath;
@@ -158,7 +156,6 @@ public sealed class McuSimulation : IDisposable
             {
                 lock (bindingGate) activeHardware = null;
                 debugPort = 0;
-                activeDebugBoard = string.Empty;
                 scopeFrames.Writer.TryComplete();
             }
         });
@@ -178,14 +175,27 @@ public sealed class McuSimulation : IDisposable
         }
     }
 
-    public async Task ResetBoardAsync(string board, BoardAction action)
+    public Task ResetBoardAsync(string board, BoardAction action) =>
+        RunSessionCommandAsync(session => session.ResetBoard(board, action));
+
+    // Debug selection is ordered with firmware operations. A stale physics
+    // snapshot must never reopen a board after the user has switched it off.
+    public Task SetDebugBoardAsync(string? board) => RunSessionCommandAsync(session =>
+    {
+        session.SetDebugBoard(board);
+        debugPort = session.DebugPort;
+    });
+
+    public Task PublishDebugPortAsync() => RunSessionCommandAsync(session => session.PublishDebugPort());
+
+    private async Task RunSessionCommandAsync(Action<RenodeSession> execute)
     {
         var operation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         commands.Enqueue((_, session) =>
         {
             try
             {
-                session.ResetBoard(board, action);
+                execute(session);
                 operation.SetResult();
             }
             catch (Exception e) { operation.SetException(e); }
@@ -271,17 +281,9 @@ public sealed class McuSimulation : IDisposable
         var telemetry = new McuTelemetryTracker();
         long epochUs = 0, sampleUs = 0;
         double sampleWallUs = 0;
-        string debug = "";
         while (!stop.IsCancellationRequested)
         {
             var current = inputs;
-            if (debug != current.DebugBoard)
-            {
-                session.SetDebugBoard(current.DebugBoard);
-                debug = current.DebugBoard;
-                debugPort = session.DebugPort;
-                activeDebugBoard = debug;
-            }
             while (commands.TryDequeue(out var command)) command(hardware, session);
             if (current.WorldFrozen)
             {

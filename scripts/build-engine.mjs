@@ -714,25 +714,27 @@ export const OPENOCD_MANAGED_FILES = [
   'SimMaster.OpenOcd.runtimeconfig.json',
 ];
 
-export const OPENOCD_CONFIGS = [
-  'interface/simmaster.cfg',
-  'target/stm32f4x.cfg',
-  'target/stm32h7x.cfg',
-];
+const OPENOCD_SCRIPTS = path.join(path.dirname(OPENOCD_CSPROJ), 'scripts');
+// The native probe can source nested board scripts and shared Tcl helpers.
+// Enumerate the checked-in distribution, never a developer's installed copy.
+export const OPENOCD_CONFIGS = fs.readdirSync(OPENOCD_SCRIPTS, { recursive: true })
+  .filter((name) => /\.(cfg|tcl|txt)$/.test(name) || name === 'COPYING')
+  .map((name) => name.split(path.sep).join('/'))
+  .sort();
 
 function stageProxy(dir, launcher, platInfo) {
   const exe = path.join(dir, 'bin', platInfo.openOcdBin);
   syncFile(launcher, exe);
   if (platInfo.isPosix && process.platform !== 'win32') fs.chmodSync(exe, 0o755);
   for (const config of OPENOCD_CONFIGS) {
-    const source = path.join(path.dirname(OPENOCD_CSPROJ), 'scripts', config);
+    const source = path.join(OPENOCD_SCRIPTS, config);
     syncFile(source, path.join(dir, 'scripts', config));
   }
   return exe;
 }
 
 export function verifyOpenOcdLaunch(exe) {
-  const smoke = spawnSync(exe, ['--version'], {
+  const smoke = spawnSync(exe, ['-f', 'interface/simmaster.cfg', '--version'], {
     cwd: path.resolve(path.dirname(exe), '..', 'scripts'),
     windowsHide: true,
     encoding: 'utf8',
@@ -740,7 +742,7 @@ export function verifyOpenOcdLaunch(exe) {
   });
   if (smoke.error) throw smoke.error;
   const output = [smoke.stdout, smoke.stderr].join('').trim();
-  if (smoke.status !== 0 || !output.includes('Open On-Chip Debugger')) {
+  if (smoke.status !== 0 || !output.includes('Open On-Chip Debugger') || !output.includes('(SimMaster)')) {
     throw new Error(`OpenOCD smoke check failed for ${exe} (exit=${smoke.status}): ${output}`);
   }
   console.log(`[openocd_proxy] ${exe} --version -> ${output}`);
@@ -768,7 +770,7 @@ export function stageOpenOcdRuntime(dotnet, opts, ridArtifactsDir) {
     syncFile(src, path.join(publishDir, name));
   }
   // CI passes the publish directory between jobs. The desktop stage relocates this
-  // native apphost and the three scripts to the release root, outside the runtime.
+  // native apphost and the complete script tree to the release root.
   stageProxy(path.join(publishDir, 'runtime', 'openocd_proxy'), path.join(openOcdOutDir, 'desktop', platInfo.openOcdBin), platInfo);
   if (rid === detectHostRid()) {
     const sourceExe = stageProxy(proxyRoot, path.join(openOcdOutDir, 'source', platInfo.openOcdBin), platInfo);

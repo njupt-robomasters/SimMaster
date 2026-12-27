@@ -14,12 +14,24 @@ internal static class Program
     {
         try
         {
-            var files = Arguments(args, "-f", "--file");
-            var commands = Arguments(args, "-c", "--command");
-            bool simulator = files.Any(f => Path.GetFileName(f).Equals("simmaster.cfg", StringComparison.OrdinalIgnoreCase));
-            if (!simulator && files.Count > 0) return Forward(args);
+            var (files, commands) = ParseOptions(args);
+            if (!files.Any(IsVirtualProbe))
+            {
+                // EmberProbe queries the adapter list before selecting a .cfg file.
+                // Let a native installation report its actual drivers. A standalone
+                // simulator can still answer discovery queries without OpenOCD.
+                bool discovery = files.Count == 0 && (args is ["--version"] or ["-v"] ||
+                    (commands.Contains("noinit") && commands.Contains("adapter list")));
+                string? probe = FindHardwareProbe(Environment.GetEnvironmentVariable("SIMMASTER_REAL_OPENOCD"),
+                    Environment.ProcessPath, Environment.GetEnvironmentVariable("PATH"));
+                if (probe is not null) return Forward(probe, args);
+                if (!discovery)
+                    throw new FileNotFoundException("External OpenOCD not found. Set SIMMASTER_REAL_OPENOCD to the hardware probe executable.");
+            }
+            else if (files.Any(file => !IsVirtualProbe(file) && InDirectory(file, "interface")))
+                throw new ArgumentException("Select one OpenOCD interface per invocation.");
             Console.Error.WriteLine(Banner);
-            if (args.Contains("--version")) return 0;
+            if (args.Contains("--version") || args.Contains("-v")) return 0;
             int port = Discover();
             if (commands.Contains("noinit"))
             {
@@ -30,8 +42,7 @@ internal static class Program
             using var board = new SwdClient(port);
             foreach (var file in files)
             {
-                var directory = Path.GetFileName(Path.GetDirectoryName(file));
-                if (string.Equals(directory, "target", StringComparison.OrdinalIgnoreCase) &&
+                if (InDirectory(file, "target") &&
                     !string.Equals(Path.GetFileNameWithoutExtension(file), board.Profile.DebugTarget, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException($"Target {Path.GetFileName(file)} does not match the active SWD board {board.Profile.Chip}.");
             }
@@ -108,21 +119,39 @@ internal static class Program
         }
     }
 
-    private static List<string> Arguments(string[] args, string shortOption, string longOption)
+    private static bool IsVirtualProbe(string file) =>
+        Path.GetFileName(file).Equals("simmaster.cfg", StringComparison.OrdinalIgnoreCase);
+
+    private static bool InDirectory(string file, string name) =>
+        string.Equals(Path.GetFileName(Path.GetDirectoryName(file)), name, StringComparison.OrdinalIgnoreCase);
+
+    private static (List<string> Files, List<string> Commands) ParseOptions(string[] args)
     {
-        var values = new List<string>();
-        for (int i = 0; i + 1 < args.Length; i++)
-            if (args[i] == shortOption || args[i] == longOption) values.Add(args[++i]);
-        return values;
+        var files = new List<string>();
+        var commands = new List<string>();
+        for (int i = 0; i < args.Length; i++)
+        {
+            var arg = args[i];
+            if (arg == "--") break;
+            if (arg is "-f" or "--file" or "-c" or "--command" or "-s" or "--search" or "-l" or "--log_output")
+            {
+                if (++i == args.Length) throw new ArgumentException($"Missing argument for {arg}.");
+                if (arg is "-f" or "--file") files.Add(args[i]);
+                if (arg is "-c" or "--command") commands.Add(args[i]);
+            }
+            else if (arg.StartsWith("--file=", StringComparison.Ordinal)) files.Add(arg[7..]);
+            else if (arg.StartsWith("--command=", StringComparison.Ordinal)) commands.Add(arg[10..]);
+            else if (arg.StartsWith("-f", StringComparison.Ordinal)) files.Add(arg[2..]);
+            else if (arg.StartsWith("-c", StringComparison.Ordinal)) commands.Add(arg[2..]);
+        }
+        return (files, commands);
     }
 
-    private static int Forward(string[] args)
+    private static int Forward(string probe, string[] args)
     {
         if (Environment.GetEnvironmentVariable("SIMMASTER_OPENOCD_FORWARDING") == "1")
             throw new InvalidOperationException("Set SIMMASTER_REAL_OPENOCD to the external probe executable.");
-        string? configured = Environment.GetEnvironmentVariable("SIMMASTER_REAL_OPENOCD");
-        var start = new ProcessStartInfo(FindHardwareProbe(configured, Environment.ProcessPath,
-            Environment.GetEnvironmentVariable("PATH"))) { UseShellExecute = false };
+        var start = new ProcessStartInfo(probe) { UseShellExecute = false };
         start.Environment["SIMMASTER_OPENOCD_FORWARDING"] = "1";
         foreach (var arg in args) start.ArgumentList.Add(arg);
         using var child = ChildProcessGuard.Start(start);
@@ -130,7 +159,7 @@ internal static class Program
         return child.ExitCode;
     }
 
-    internal static string FindHardwareProbe(string? configured, string? self, string? searchPath)
+    private static string? FindHardwareProbe(string? configured, string? self, string? searchPath)
     {
         var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         string binary = string.IsNullOrWhiteSpace(configured) ? "openocd" : configured.Trim().Trim('"');
@@ -151,7 +180,7 @@ internal static class Program
                 File.Exists(Path.Combine(proxy.FullName, "scripts", "interface", "simmaster.cfg"))) continue;
             return path;
         }
-        throw new FileNotFoundException("External OpenOCD not found. Set SIMMASTER_REAL_OPENOCD to the hardware probe executable.");
+        return null;
     }
 
     private static int Discover()

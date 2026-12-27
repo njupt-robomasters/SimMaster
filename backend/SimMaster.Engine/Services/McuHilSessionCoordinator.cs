@@ -701,8 +701,6 @@ internal sealed class McuHilSessionCoordinator(
         if (!await TryAcquireGateAsync(ct).ConfigureAwait(false)) return;
         try
         {
-            StopOpenOcdSafe();
-
             string targetBoard;
             bool unknownTarget = false;
             lock (_stateGate)
@@ -737,6 +735,7 @@ internal sealed class McuHilSessionCoordinator(
                 return;
             }
 
+            StopOpenOcdSafe();
             int gdbPort = req.Enabled
                 ? (req.GdbPort is > 0 and <= 65535 ? req.GdbPort.Value : DefaultOpenOcdGdbPort)
                 : 0;
@@ -767,7 +766,6 @@ internal sealed class McuHilSessionCoordinator(
                 {
                     try
                     {
-                        sim.Update(BuildInputs());
                         (gdbConnected, fault) = await LaunchOpenOcdForRunningSimUnlockedAsync(sim, targetBoard, gdbPort, tclPort, ct).ConfigureAwait(false);
                     }
                     catch (Exception ex)
@@ -783,7 +781,8 @@ internal sealed class McuHilSessionCoordinator(
             }
             else
             {
-                if (sim is not null && !sim.IsCompleted) sim.Update(BuildInputs());
+                if (sim is { IsCompleted: false, DebugPort: > 0 })
+                    await sim.SetDebugBoardAsync(null).ConfigureAwait(false);
                 logInfo("OPENOCD", $"OpenOCD disabled for board '{targetBoard}'.");
             }
 
@@ -833,37 +832,34 @@ internal sealed class McuHilSessionCoordinator(
         int tclPort,
         CancellationToken ct)
     {
-        // Wait for RenodeSession.SetDebugBoard(targetBoard) to finish binding the SWD LiveMemServer
-        // and updating user_data/swd. Never overwrite gdbPort with sim.DebugPort (that is the SWD TCP port!).
-        var sw = Stopwatch.StartNew();
-        while ((!string.Equals(sim.ActiveDebugBoard, targetBoard, StringComparison.OrdinalIgnoreCase) || sim.DebugPort <= 0)
-               && sw.ElapsedMilliseconds < 2000
-               && !sim.IsCompleted
-               && !ct.IsCancellationRequested)
+        Process? pending = null;
+        bool connected = false;
+        try
         {
-            await Task.Delay(25, ct).ConfigureAwait(false);
+            await sim.SetDebugBoardAsync(targetBoard).ConfigureAwait(false);
+            var launch = await McuHilBridgeSupport.StartOpenOcdAsync(
+                paths, sim.DebugPort, gdbPort, tclPort, logWarn, ct).ConfigureAwait(false);
+            pending = launch.Process;
+            if (pending is null)
+            {
+                logWarn("OPENOCD", launch.Fault!);
+                return (false, launch.Fault);
+            }
+            ct.ThrowIfCancellationRequested();
+            await sim.PublishDebugPortAsync().ConfigureAwait(false);
+            lock (_stateGate) _openOcdProcess = pending;
+            connected = true;
+            logInfo("OPENOCD", $"OpenOCD active for board '{targetBoard}' on GDB port {gdbPort} (TCL {tclPort}, SWD 127.0.0.1:{sim.DebugPort}).");
+            return (true, null);
         }
-
-        ct.ThrowIfCancellationRequested();
-
-        if (!string.Equals(sim.ActiveDebugBoard, targetBoard, StringComparison.OrdinalIgnoreCase) || sim.DebugPort <= 0)
+        finally
         {
-            return (false, $"Timed out waiting for SWD debug endpoint on board '{targetBoard}'.");
+            if (!connected)
+            {
+                McuHilBridgeSupport.StopOpenOcd(ref pending);
+                if (!sim.IsCompleted && sim.DebugPort > 0) await sim.SetDebugBoardAsync(null).ConfigureAwait(false);
+            }
         }
-
-        var (proc, fault) = await McuHilBridgeSupport.StartOpenOcdAsync(
-            paths, sim.DebugPort, gdbPort, tclPort, logWarn, ct).ConfigureAwait(false);
-        if (proc is null)
-        {
-            logWarn("OPENOCD", fault!);
-            return (false, fault);
-        }
-
-        lock (_stateGate)
-            _openOcdProcess = proc;
-
-        logInfo("OPENOCD", $"OpenOCD active for board '{targetBoard}' on GDB port {gdbPort} (TCL {tclPort}, SWD 127.0.0.1:{sim.DebugPort}).");
-        return (true, null);
     }
 
     private async Task<McuHilStatusDto> StartOrRestartUnlockedAsync(
@@ -1242,6 +1238,22 @@ internal sealed class McuHilSessionCoordinator(
                     break;
                 }
 
+                // A debugger can also end the internal server with Tcl shutdown.
+                // Skip concurrent toggles and shutdowns, which own the MCU gate.
+                if (sim.DebugPort > 0 && _mcuGate.Wait(0))
+                {
+                    try
+                    {
+                        if (_openOcdProcess is { HasExited: true })
+                        {
+                            StopOpenOcdSafe();
+                            await sim.SetDebugBoardAsync(null).ConfigureAwait(false);
+                            lock (_stateGate) _debugBoard = string.Empty;
+                        }
+                    }
+                    finally { ReleaseGateSafe(); }
+                }
+
                 HilRobotPoseSnapshot pose;
                 try { pose = world.CapturePoseSnapshot(); } catch (ObjectDisposedException) { break; }
 
@@ -1550,7 +1562,6 @@ internal sealed class McuHilSessionCoordinator(
         double voltage, friction, resistanceMilliOhm, muzzleSpeedRangeMps;
         bool chassisUnlimitedPower, superCapEnabled;
         int ballisticDispersionDistM;
-        string debugBoard;
         MujocoArenaPhysicsWorld? world;
         RemoteRobotObstacle[] remoteObstacles;
         lock (_stateGate)
@@ -1562,12 +1573,11 @@ internal sealed class McuHilSessionCoordinator(
             superCapEnabled = _hilSuperCapEnabled;
             muzzleSpeedRangeMps = _hilMuzzleSpeedRangeMps;
             ballisticDispersionDistM = _hilBallisticDispersionDistM;
-            debugBoard = _debugBoard;
             world = worldOverride ?? _hilWorld;
             remoteObstacles = _lastRemoteObstacles;
         }
         return McuHilBridgeSupport.BuildMcuInputs(
-            ctx, world, voltage, friction, debugBoard, resistanceMilliOhm, remoteObstacles, preCapturedPose,
+            ctx, world, voltage, friction, resistanceMilliOhm, remoteObstacles, preCapturedPose,
             chassisUnlimitedPower, superCapEnabled, muzzleSpeedRangeMps, ballisticDispersionDistM);
     }
 

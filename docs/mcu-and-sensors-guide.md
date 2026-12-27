@@ -54,9 +54,19 @@
 | STM32H723 | `target/stm32h7x.cfg` |
 | 默认调试端口 | GDB `127.0.0.1:3333`、Tcl `127.0.0.1:6666` |
 
-将 `emberprobe.openocdPath` 设为上表可执行文件的绝对路径。EmberProbe 从可执行文件旁的 `../scripts/` 查找接口和芯片配置，选择 `simmaster.cfg` 及对应芯片。波形采样通过 Tcl 的 `emberprobe_read_scatter` 命令读取。
+将 `emberprobe.openocdPath` 设为上表可执行文件的绝对路径。EmberProbe 从可执行文件旁的 `../scripts/` 查找接口和芯片配置。仿真时选择 `simmaster.cfg` 及对应芯片。目标板的 GDB 和 Tcl 端口都就绪后，即可烧录、调试并通过 `emberprobe_read_scatter` 采样波形。关闭开关或切换目标板后，原调试连接断开。
 
-### 命令行
+### 连接实体探针
+
+选择 `stlink.cfg`、`jlink.cfg` 或 `cmsis-dap.cfg` 等接口及匹配的芯片。代理优先使用 `SIMMASTER_REAL_OPENOCD` 指定的可执行文件，默认从 `PATH` 查找系统 OpenOCD。驱动列表、调试和烧录由系统 OpenOCD 处理，可独立于 SimMaster 运行。接口与目标脚本应匹配所安装的 OpenOCD 版本。
+
+以下示例使用 ST-Link 调试实体 F407。需要烧录时，在命令末尾加上 `-c "program {D:/Robot Project/build/firmware.elf} verify reset exit"`。
+
+```powershell
+& ".\openocd_proxy\bin\openocd.exe" -s ".\openocd_proxy\scripts" -f interface/stlink.cfg -c "transport select swd" -f target/stm32f4x.cfg
+```
+
+### 仿真板命令行
 
 从桌面版解压根目录或项目根目录运行。以下 PowerShell 示例连接 F407，使用默认端口。
 
@@ -71,7 +81,6 @@
 ```
 
 - 自定义配置目录时，将调试器的 `SIMMASTER_CONFIG_DIR` 设为引擎的 `--config-dir` 路径。出现 `TARGET_NOT_CONNECTED` 时，核对仿真运行状态、目标板 SWD 开关与配置目录。
-- 连接实体下载器时，选择相应的硬件接口脚本。可用 `SIMMASTER_REAL_OPENOCD` 指定系统 OpenOCD 的绝对路径。
 - 持久化板载文件位于 `user_data/robots/<profileId>/boards/<boardId>/`：`firmware.elf`（用户烧录固件）、`flash_nv.bin`（片上非易失参数扇区）、`w25q64.bin`（MC02 外挂 8 MiB SPI Flash，JEDEC ID `EF 40 17`）。面板提供「重启」「还原默认固件」与「清空板载存储」操作。
 
 ## 算法外设桥接（Windows → WSL2 / 原生 Linux / Docker）

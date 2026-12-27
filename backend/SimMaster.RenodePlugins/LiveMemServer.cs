@@ -86,7 +86,7 @@ internal sealed class LiveMemServer : IDisposable
                         case 3:
                             writer.Write((byte)0);
                             writer.Write(board.Profile.Platform);
-                            writer.Write(board.Offline);
+                            writer.Write(board.DebugHalted);
                             writer.Write(board.Cpu.ExecutedInstructions);
                             writer.Write((uint)board.Cpu.PC.RawValue);
                             break;

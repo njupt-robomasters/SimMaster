@@ -465,6 +465,12 @@ jobs:
           zip_path = zips[0]
           with zipfile.ZipFile(zip_path, "r") as zf:
               entries = {zi.filename: zi for zi in zf.infolist()}
+              scripts = Path('backend/SimMaster.OpenOcd/scripts')
+              for source in scripts.rglob('*'):
+                  if source.is_file():
+                      entry = 'openocd_proxy/scripts/' + source.relative_to(scripts).as_posix()
+                      if entry not in entries or zf.read(entry) != source.read_bytes():
+                          raise SystemExit(f'{zip_path} missing or stale OpenOCD file: {entry}')
               if "resources/app/package.json" not in entries:
                   raise SystemExit(f"{zip_path} missing resources/app/package.json")
               app_pkg = json.loads(zf.read("resources/app/package.json").decode("utf-8"))

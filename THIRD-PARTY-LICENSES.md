@@ -85,7 +85,8 @@
 
 - **RMPP 出厂固件**：由战队提供，离线适配 2027 裁判通信协议并裁剪调试符号；机器人包内的 `firmware/*.elf` 由对应固件作者保留权利。
 - **Renode 1.17.1**：随桌面发行包提供完整便携运行时（`resources/runtime/renode/`）及其组件许可文件；Renode 主程序采用 BSD-3-Clause，Copyright © Antmicro，https://github.com/renode/renode 。
-- **SimMaster.OpenOcd**：本项目自研虚拟调试桥；连接实体调试探针时，通过进程外命令行与 TCP 接口调用用户本机自行安装的 **OpenOCD**（GPL-2.0-or-later，https://openocd.org/ ），不随发布包捆绑 OpenOCD 二进制。
+- **SimMaster.OpenOcd** 是本项目的虚拟调试桥。连接实体探针时由用户本机安装的 OpenOCD 执行命令。
+- **OpenOCD 配置脚本** 取自 Sysprogs OpenOCD 0.12.0（2025-12-11）。桌面包在 `openocd_proxy/scripts/` 内提供脚本源文件和 GPL-2.0-or-later 许可 `COPYING`。NanoXplore 的两份配置适用 `BSD-3-Clause.txt`。七份脚本已标注依赖路径修订，`interface/simmaster.cfg` 由本项目提供。[上游代码](https://github.com/sysprogs/openocd)
 
 ---
 

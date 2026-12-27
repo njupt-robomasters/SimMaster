@@ -235,11 +235,20 @@ public sealed partial class RenodeSession : IDisposable
             ObjectDisposedException.ThrowIf(disposed, this);
             int index = string.IsNullOrEmpty(boardId) ? 255 : Array.FindIndex(boards, b => b.BoardId == boardId);
             if (index < 0) throw new ArgumentException("Unknown debug board.", nameof(boardId));
-            var port = SelectTarget((byte)index);
             ClearDiscovery();
-            DebugPort = port;
-            if (port != 0)
-                FlashImage.ReplaceFile(discovery, Encoding.ASCII.GetBytes(port.ToString()));
+            DebugPort = SelectTarget((byte)index);
+        }
+    }
+
+    // The engine starts its own bridge via SIMMASTER_MEM_PORT. External tools
+    // may discover the board only once both GDB and Tcl have bound successfully.
+    internal void PublishDebugPort()
+    {
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (DebugPort == 0) throw new InvalidOperationException("SWD is disconnected.");
+            FlashImage.ReplaceFile(discovery, Encoding.ASCII.GetBytes(DebugPort.ToString()));
         }
     }
 

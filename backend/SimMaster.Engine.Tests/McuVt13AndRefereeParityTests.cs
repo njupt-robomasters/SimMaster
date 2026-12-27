@@ -347,7 +347,7 @@ public sealed class McuVt13AndRefereeParityTests : IDisposable
 
         var ctx = new SessionContextSnapshot(ArenaMapId.Arena7v7, "wheel_leg", 7, dto);
         var inputs = McuHilBridgeSupport.BuildMcuInputs(
-            ctx, world: null, voltage: 24.0, friction: 1.0, debugBoard: "",
+            ctx, world: null, voltage: 24.0, friction: 1.0,
             remoteObstacles: remoteObstacles, preCapturedPose: pose);
 
         Assert.True(inputs.Power.TripEnabled);
@@ -366,7 +366,7 @@ public sealed class McuVt13AndRefereeParityTests : IDisposable
         // Trigger finish for 0x0002 winner = Red (1)
         var endedInputs = McuHilBridgeSupport.BuildMcuInputs(
             ctx with { MatchSnapshot = dto with { Stage = 5, WinnerTeam = 1, WinReasonCode = 1 } },
-            world: null, voltage: 24.0, friction: 1.0, debugBoard: "", preCapturedPose: pose);
+            world: null, voltage: 24.0, friction: 1.0, preCapturedPose: pose);
         link.Update(endedInputs.Referee, nowUs: 100_000, serial, can);
         // Flush queued serial bytes through transport (~115200 baud)
         for (long t = 120_000; t <= 1_000_000; t += 20_000)
@@ -523,14 +523,14 @@ public sealed class McuVt13AndRefereeParityTests : IDisposable
         var labCtx = new SessionContextSnapshot(
             ArenaMapId.LabFlat, "wheel_leg", 3,
             baseDto with { ArenaId = "lab_flat", Stage = 4 });
-        var labInputs = McuHilBridgeSupport.BuildMcuInputs(labCtx, null, 24.0, 1.0, "");
+        var labInputs = McuHilBridgeSupport.BuildMcuInputs(labCtx, null, 24.0, 1.0);
         Assert.False(labInputs.Power.TripEnabled);
         Assert.False(labInputs.WorldFrozen);
 
         var pausedCtx = new SessionContextSnapshot(
             ArenaMapId.Arena7v7, "wheel_leg", 3,
             baseDto with { Stage = 6, PausedFromStage = 4 });
-        var pausedInputs = McuHilBridgeSupport.BuildMcuInputs(pausedCtx, null, 24.0, 1.0, "");
+        var pausedInputs = McuHilBridgeSupport.BuildMcuInputs(pausedCtx, null, 24.0, 1.0);
         Assert.True(pausedInputs.WorldFrozen);
         Assert.Equal(MatchPhase.Running, pausedInputs.Referee.Match.PausedFromPhase);
 
@@ -676,7 +676,6 @@ public sealed class McuVt13AndRefereeParityTests : IDisposable
             world: null,
             voltage: 23.2,
             friction: 1.4,
-            debugBoard: "",
             batteryResistanceMilliOhm: 65.0,
             chassisUnlimitedPower: true,
             superCapEnabled: false,

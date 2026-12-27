@@ -556,6 +556,8 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         var activeSim = server.Session.ActiveMcuSimulation;
         Assert.NotNull(activeSim);
         Assert.True(activeSim!.DebugPort > 0);
+        var swd = Path.Combine(options.ConfigDir!, "user_data", "swd");
+        Assert.Equal(activeSim.DebugPort.ToString(), File.ReadAllText(swd));
         Assert.NotEqual(activeSim.DebugPort, gdbPort);
         var upStarted = startStatus.Boards.First(b => b.BoardId == "up");
         var downStarted = startStatus.Boards.First(b => b.BoardId == "down");
@@ -573,6 +575,9 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
             "proc _ep_target_word {address count} {}; foreach {_ep_field _ep_value} {idcode 00000483} {}");
         Assert.StartsWith("EP_ERR:", mismatch);
         Assert.Equal("running", await QueryOpenOcdAsync(tclPort, "poll"));
+        // EmberProbe requests the new state in the same Tcl RPC as each action.
+        for (int i = 0; i < 12; i++)
+            Assert.Equal("halted\nrunning", await QueryOpenOcdAsync(tclPort, "halt; poll; resume; poll"));
 
         // A live helper process is not a ready proxy. Report the exact occupied
         // port and leave the MCU running so the next toggle can recover.
@@ -587,6 +592,8 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
             Assert.False(failed.GdbConnected);
             Assert.Contains($"Cannot bind Tcl on 127.0.0.1:{busyTclPort}", failed.FaultText);
             Assert.True(activeSim.IsRunning);
+            Assert.Equal(0, activeSim.DebugPort);
+            Assert.False(File.Exists(swd));
         }
 
         // Switch OpenOCD live from "up" -> "down": SWD port refreshes, OpenOCD rebinds gdbPort without AddressAlreadyInUse, and "up" clears.
@@ -599,6 +606,11 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         Assert.Equal(gdbPort2, switchedTel.Boards.First(b => b.BoardId == "down").GdbPort);
         Assert.True(switchedTel.Boards.First(b => b.BoardId == "down").GdbConnected, $"Expected OpenOCD on down board, fault={switchedTel.Boards.First(b => b.BoardId == "down").FaultText}");
         Assert.NotEqual(activeSim.DebugPort, gdbPort2);
+        Assert.Equal(activeSim.DebugPort.ToString(), File.ReadAllText(swd));
+        await SendEnvelopeAsync(ws1, "ocd-disable-live", "mcu.openOcdToggle", new McuOpenOcdTogglePayload(Enabled: false));
+        _ = await ReceiveTypeAsync(ws1, "mcu.telemetry", e => e.Id == "ocd-disable-live");
+        Assert.Equal(0, activeSim.DebugPort);
+        Assert.False(File.Exists(swd));
 
         // Invalid mcu.loadFirmware while HIL is running MUST NOT kill the healthy HIL session!
         var invalidBin = Path.Combine(_tempRoot, "not_an_elf.bin");

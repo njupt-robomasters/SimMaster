@@ -30,6 +30,12 @@ internal sealed class BoardClock
     public long Now => NowNs / 1000;
     public bool Stopped => Cpu.ExecutionMode == ExecutionMode.SingleStep || Cpu.IsPaused
         || Cpu.IsHalted || Cpu.HaltedByDebugger;
+    // Offline is latched for CAN/CDC at the last simulation boundary. A debugger
+    // polling synchronously after resume must see the current hold and CPU state.
+    public bool DebugHalted
+    {
+        get { lock (gate) return held || Stopped; }
+    }
 
     public BoardClock(IMachine machine, BoardProfile profile, string directory, string firmware)
     {

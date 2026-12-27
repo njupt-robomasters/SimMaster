@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { RENODE_VERSION, stagePortableRenode } from '../build-engine.mjs';
+import { OPENOCD_CONFIGS, RENODE_VERSION, stagePortableRenode } from '../build-engine.mjs';
 
 import {
   copyDesktopIcons,
@@ -32,6 +32,26 @@ async function writeFixtureFiles(rootDir, fileMap) {
   }
 }
 
+test('OpenOCD scripts include native adapters, target definitions and their Tcl dependencies', () => {
+  const root = path.join(REPO_ROOT, 'backend', 'SimMaster.OpenOcd', 'scripts');
+  const scripts = new Set(OPENOCD_CONFIGS);
+  for (const adapter of ['simmaster', 'stlink', 'jlink', 'cmsis-dap']) {
+    assert.ok(scripts.has('interface/' + adapter + '.cfg'), adapter);
+  }
+  for (const chip of ['stm32f4x', 'stm32h7x']) {
+    const contents = fs.readFileSync(path.join(root, 'target', chip + '.cfg'), 'utf8');
+    assert.match(contents, /target create/);
+    assert.match(contents, /flash bank/);
+  }
+  assert.ok(scripts.has('COPYING'));
+  for (const file of scripts) {
+    const contents = fs.readFileSync(path.join(root, file), 'utf8');
+    for (const match of contents.matchAll(/^\s*source\s+\[find\s+([\w./-]+)\]/gm)) {
+      assert.ok(scripts.has(match[1]), file + ' requires ' + match[1]);
+    }
+  }
+});
+
 function proxyFixture(isWin) {
   return {
     'SimMaster.OpenOcd.dll': 'OPENOCD-DLL',
@@ -39,9 +59,7 @@ function proxyFixture(isWin) {
     'SimMaster.OpenOcd.runtimeconfig.json': '{"runtimeOptions":{"includedFrameworks":[{"name":"Microsoft.NETCore.App"}]}}',
     [isWin ? 'SimMaster.OpenOcd.exe' : 'SimMaster.OpenOcd']: 'STALE-APPHOST',
     [isWin ? 'runtime/openocd_proxy/bin/openocd.exe' : 'runtime/openocd_proxy/bin/openocd']: 'NATIVE-APPHOST',
-    'runtime/openocd_proxy/scripts/interface/simmaster.cfg': 'interface simmaster',
-    'runtime/openocd_proxy/scripts/target/stm32f4x.cfg': 'target stm32f4x',
-    'runtime/openocd_proxy/scripts/target/stm32h7x.cfg': 'target stm32h7x',
+    ...Object.fromEntries(OPENOCD_CONFIGS.map((file) => ['runtime/openocd_proxy/scripts/' + file, file])),
     'runtime/openocd_proxy/bin/unused.dll': 'MUST-NOT-BUNDLE',
     ...(isWin ? {} : { 'sim-child': 'LINUX-CHILD' }),
   };
@@ -392,7 +410,7 @@ test('clean desktop layout stages app/icons, resources/package-manifest.json, ro
     }
     await checkRejects(
       async (dir) => {
-        await fsp.unlink(path.join(dir, 'openocd_proxy', 'scripts', 'target', 'stm32h7x.cfg'));
+        await fsp.unlink(path.join(dir, 'openocd_proxy', 'scripts', 'target', 'swj-dp.tcl'));
       },
       /missing openocd_proxy/i,
     );

@@ -1,7 +1,8 @@
 # SimMaster.OpenOcd
 
 - 启动器位于项目根目录和桌面包根目录的 `openocd_proxy/bin/openocd.exe`（Linux/macOS 为 `openocd`），与引擎共用 .NET 8 运行时。
-- `scripts/interface/simmaster.cfg` 选中仿真板。其他硬件探针调用系统 OpenOCD。
+- `scripts/interface/simmaster.cfg` 选中仿真板。其他探针与无配置驱动查询转发系统 OpenOCD，独立仿真可离线预检。
+- `scripts/` 为源码与桌面包共用的脚本树，含原生 target、共享 Tcl 依赖及许可。构建时按目录枚举，随包复核逐文件一致。
 - 本地 SWD 通过 user_data/swd 发现，可指定 SIMMASTER_CONFIG_DIR 或 SIMMASTER_MEM_PORT。
 - 监控命令和波形并行，GDB 入站连接到达时才创建板内调试器。
 - program 使用保留调试信息的完整 ELF。GDB vFlash 只传输可加载的段，保留各段地址与间隔。

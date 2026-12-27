@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using SimMaster.Core;
 using SimMaster.Core.Platform;
@@ -41,6 +42,43 @@ public sealed class RuntimeBinaryDiscoveryTests : IDisposable
             Assert.Null(target.DllPath);
             Assert.Equal(scripts, target.Scripts);
         }
+    }
+
+    [Fact]
+    public async Task OpenOcd_OnlyExplicitVirtualInterfaceMayAccessSimulation()
+    {
+        var tool = McuHilBridgeSupport.ResolveOpenOcdLaunchTarget(AppContext.BaseDirectory);
+        Assert.NotNull(tool.FileName);
+        async Task<string> Run(int expected, params string[] args)
+        {
+            var start = new ProcessStartInfo(tool.FileName)
+            {
+                WorkingDirectory = _tempRoot,
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardError = true
+            };
+            if (tool.DllPath is not null) start.ArgumentList.Add(tool.DllPath);
+            foreach (var argument in args) start.ArgumentList.Add(argument);
+            start.Environment["SIMMASTER_CONFIG_DIR"] = _tempRoot;
+            start.Environment.Remove("SIMMASTER_MEM_PORT");
+            start.Environment["SIMMASTER_REAL_OPENOCD"] = Path.Combine(_tempRoot, "missing");
+            using var process = Process.Start(start)!;
+            try
+            {
+                var log = process.StandardError.ReadToEndAsync();
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
+                Assert.Equal(expected, process.ExitCode);
+                return await log;
+            }
+            finally { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+        }
+
+        Assert.Contains("cmsis-dap", await Run(0, "-c", "noinit", "-c", "adapter list", "-c", "shutdown"));
+        Assert.Contains("TARGET_NOT_CONNECTED", await Run(1, "--file=interface/simmaster.cfg", "-ftarget/stm32f4x.cfg", "-cinit"));
+        Assert.Contains("External OpenOCD not found", await Run(1, "-finterface/stlink.cfg", "-cshutdown"));
+        Assert.Contains("External OpenOCD not found", await Run(1, "-c", "echo -finterface/simmaster.cfg", "-c", "shutdown"));
+        Assert.Contains("Select one", await Run(1, "-f", "interface/simmaster.cfg", "-f", "interface/jlink.cfg"));
     }
 
     [Fact]

@@ -365,7 +365,6 @@ internal static class McuHilBridgeSupport
         MujocoArenaPhysicsWorld? world,
         double voltage,
         double friction,
-        string debugBoard,
         double batteryResistanceMilliOhm = AppSettings.DefaultBatteryResistanceMilliOhm,
         ReadOnlySpan<RemoteRobotObstacle> remoteObstacles = default,
         HilRobotPoseSnapshot? preCapturedPose = null,
@@ -441,7 +440,6 @@ internal static class McuHilBridgeSupport
             Voltage: voltage,
             Friction: friction,
             WorldFrozen: refereeState.Match.Phase == MatchPhase.Paused,
-            DebugBoard: debugBoard,
             ResistanceMilliOhm: double.IsFinite(batteryResistanceMilliOhm) && batteryResistanceMilliOhm >= 0
                 ? batteryResistanceMilliOhm
                 : AppSettings.DefaultBatteryResistanceMilliOhm);
