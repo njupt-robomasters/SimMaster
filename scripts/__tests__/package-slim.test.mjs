@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { RENODE_VERSION, stagePortableRenode } from '../build-engine.mjs';
 
 import {
   copyDesktopIcons,
@@ -43,6 +44,26 @@ function proxyFixture(isWin) {
     'runtime/openocd_proxy/scripts/target/stm32h7x.cfg': 'target stm32h7x',
     'runtime/openocd_proxy/bin/unused.dll': 'MUST-NOT-BUNDLE',
     ...(isWin ? {} : { 'sim-child': 'LINUX-CHILD' }),
+  };
+}
+
+function portableRenodeFixture(spec) {
+  return {
+    '.renode-root': 'root',
+    [spec.renodeBin]: 'RENODE-BIN',
+    [spec.platformDir === 'windows' ? 'renode-test.bat' : 'renode-test']: 'RENODE-TEST',
+    'Infrastructure.dll': 'INFRA',
+    'Renode.dll': 'RENODE-DLL',
+    'Renode.deps.json': JSON.stringify({ libraries: { ['Renode/' + RENODE_VERSION]: {} } }),
+    'Renode.runtimeconfig.json': '{}',
+    'index.html': 'INDEX',
+    'scripts/monitor.py': '# monitor',
+    'scripts/single-node/stm32f4_discovery.resc': 'SCRIPT',
+    'platforms/boards/stm32f4_discovery.repl': 'BOARD',
+    'plugins/SystemCModule/CMakeLists.txt': 'PLUGIN',
+    'tests/example.robot': 'TEST',
+    'tools/dts2repl-version.sh': 'TOOL',
+    'tools/NativeInterface/example/.clang-format': 'HIDDEN',
   };
 }
 
@@ -159,20 +180,17 @@ test('stageDesktopRuntimes deduplicates engine/render/mujoco/scripts so usbip_at
         'out/render.exe': 'STALE-OUT-DO-NOT-STAGE',
       });
 
-      await writeFixtureFiles(renodeDir, {
-        '.renode-root': 'root',
-        [spec.renodeBin]: 'RENODE-BIN',
-        'Renode.dll': 'RENODE-DLL',
-        'Renode.deps.json': '{}',
-        'Renode.runtimeconfig.json': '{}',
-        'SimMaster.RenodePlugins.dll': 'PLUGINS',
-        'f407.repl': '// f407',
-        'h723.repl': '// h723',
-        'scripts/monitor.py': '# monitor',
+      const portable = path.join(srcRoot, 'portable');
+      const plugins = path.join(srcRoot, 'plugins');
+      const renodeFiles = {
+        ...portableRenodeFixture(spec),
         [coreClrLib]: 'CORECLR',
         [`platform-lib/${rid}/translate-arm-m-le.so`]: 'ARM-M-LE-KEEP',
         [`platform-lib/${rid}/translate-riscv64-le.so`]: 'RISCV-UNPRUNED',
-      });
+      };
+      await writeFixtureFiles(portable, renodeFiles);
+      await writeFixtureFiles(plugins, { 'SimMaster.RenodePlugins.dll': 'PLUGINS' });
+      stagePortableRenode(portable, plugins, renodeDir, spec.renodeBin);
 
       await writeFixtureFiles(mujocoDir, {
         [spec.mujocoLib]: 'CANONICAL-MUJOCO',
@@ -210,6 +228,9 @@ test('stageDesktopRuntimes deduplicates engine/render/mujoco/scripts so usbip_at
       if (!isWin && process.platform !== 'win32') {
         assert.equal((await fsp.stat(path.join(result.proxyDst, 'bin', exe))).mode & 0o777, 0o755);
         assert.equal((await fsp.stat(path.join(result.engineDst, 'sim-child'))).mode & 0o777, 0o755);
+        assert.equal((await fsp.stat(path.join(result.engineDst, spec.engineBin))).mode & 0o777, 0o755);
+        assert.equal((await fsp.stat(path.join(result.renodeDst, spec.renodeBin))).mode & 0o777, 0o755);
+        assert.equal((await fsp.stat(path.join(result.renodeDst, 'renode-test'))).mode & 0o777, 0o755);
       }
 
       // 2. usbip_attach.py appears EXACTLY ONCE at resources/runtime/scripts/usbip_attach.py (no runtime/sensors/)
@@ -237,14 +258,12 @@ test('stageDesktopRuntimes deduplicates engine/render/mujoco/scripts so usbip_at
       }
 
       // 5. Complete Portable Renode is copied intact without pruning
-      assert.equal(fs.existsSync(path.join(result.renodeDst, spec.renodeBin)), true);
+      for (const [name, content] of Object.entries(renodeFiles)) {
+        assert.equal(await fsp.readFile(path.join(result.renodeDst, name), 'utf8'), content, name);
+      }
       assert.equal(fs.existsSync(path.join(result.renodeDst, 'SimMaster.RenodePlugins.dll')), true);
       assert.equal(fs.existsSync(path.join(result.renodeDst, 'f407.repl')), true);
       assert.equal(fs.existsSync(path.join(result.renodeDst, 'h723.repl')), true);
-      assert.equal(fs.existsSync(path.join(result.renodeDst, 'scripts', 'monitor.py')), true);
-      assert.equal(fs.existsSync(path.join(result.renodeDst, 'platform-lib', rid, 'translate-arm-m-le.so')), true);
-      assert.equal(fs.existsSync(path.join(result.renodeDst, 'platform-lib', rid, 'translate-riscv64-le.so')), true);
-      assert.equal(fs.existsSync(path.join(result.renodeDst, coreClrLib)), true);
     }
   } finally {
     await fsp.rm(tmpRoot, { recursive: true, force: true });
@@ -261,6 +280,7 @@ test('clean desktop layout stages app/icons, resources/package-manifest.json, ro
     const koffiDir = path.join(srcRoot, 'koffi');
     const mujocoDir = path.join(srcRoot, 'mujoco');
     const engineSource = path.join(srcRoot, 'engine');
+    const renodeDir = path.join(srcRoot, 'renode');
     const iconIco = path.join(srcRoot, 'icons', 'icon.ico');
     const iconPng = path.join(srcRoot, 'icons', 'icon.png');
     const usbipAttachScript = path.join(srcRoot, 'usbip_attach.py');
@@ -272,6 +292,12 @@ test('clean desktop layout stages app/icons, resources/package-manifest.json, ro
       'LICENSES.chromium.html': '<html><body>Chromium Third Party Licenses</body></html>',
     });
     await writeFixtureFiles(koffiDir, { 'LICENSE.txt': 'koffi MIT License' });
+    await writeFixtureFiles(renodeDir, {
+      ...portableRenodeFixture(spec),
+      'SimMaster.RenodePlugins.dll': 'PLUGINS',
+      'f407.repl': '// f407',
+      'h723.repl': '// h723',
+    });
     await writeFixtureFiles(mujocoDir, {
       'mujoco.dll': 'MUJOCO-DLL',
       'VERSION': '3.17.0',
@@ -305,6 +331,7 @@ test('clean desktop layout stages app/icons, resources/package-manifest.json, ro
       koffiDir,
       mujocoDir,
       engineSource,
+      renodeDir,
       iconIco,
       iconPng,
       usbipAttachScript,
@@ -357,6 +384,12 @@ test('clean desktop layout stages app/icons, resources/package-manifest.json, ro
       await assert.rejects(() => verifyStandaloneDesktopStage(copyRoot, { spec, sources }), pattern);
     };
 
+    for (const file of ['.renode-root', 'plugins/SystemCModule/CMakeLists.txt', 'tests/example.robot']) {
+      await checkRejects(
+        (dir) => fsp.unlink(path.join(dir, 'resources', 'runtime', 'renode', file)),
+        /incomplete portable Renode/i,
+      );
+    }
     await checkRejects(
       async (dir) => {
         await fsp.unlink(path.join(dir, 'openocd_proxy', 'scripts', 'target', 'stm32h7x.cfg'));

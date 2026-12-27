@@ -142,7 +142,7 @@ jobs:
         run: |
           set -euo pipefail
           renode_dir="build/backend/${{ matrix.rid }}/publish/runtime/renode"
-          for req in "${{ matrix.renode_bin }}" "SimMaster.RenodePlugins.dll" "f407.repl" "h723.repl" "scripts/monitor.py"; do
+          for req in "${{ matrix.renode_bin }}" ".renode-root" "SimMaster.RenodePlugins.dll" "f407.repl" "h723.repl" "scripts/monitor.py"; do
             if [ ! -s "${renode_dir}/${req}" ]; then
               echo "::error::Missing or empty staged Renode runtime file: ${renode_dir}/${req}"
               exit 1
@@ -161,6 +161,7 @@ jobs:
         with:
           name: engine-${{ matrix.rid }}
           path: build/backend/${{ matrix.rid }}/publish
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
 
@@ -454,6 +455,7 @@ jobs:
           fi
           "$py_bin" - "${{ matrix.rid }}" "${{ matrix.renode_bin }}" "${{ matrix.mujoco_lib }}" "${{ matrix.render_bin }}" "${{ matrix.check_posix_exec }}" "${GITHUB_REF_NAME#v}" <<'PY'
           import glob, json, sys, zipfile
+          from pathlib import Path
           rid, renode_bin, mujoco_lib, render_bin, check_posix, expected_ver = (
               sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] == "1", sys.argv[6]
           )
@@ -493,6 +495,10 @@ jobs:
               "resources/runtime/engine/SimMaster.OpenOcd.deps.json",
               "resources/runtime/engine/SimMaster.OpenOcd.runtimeconfig.json",
               f"resources/runtime/renode/{renode_bin}",
+              "resources/runtime/renode/.renode-root",
+              "resources/runtime/renode/index.html",
+              "resources/runtime/renode/tests/example.robot",
+              "resources/runtime/renode/tools/NativeInterface/example/.clang-format",
               "resources/runtime/renode/SimMaster.RenodePlugins.dll",
               "resources/runtime/renode/f407.repl",
               "resources/runtime/renode/h723.repl",
@@ -511,6 +517,13 @@ jobs:
           missing = [p for p in required if p not in entries or entries[p].file_size == 0]
           if missing:
               raise SystemExit(f"{zip_path} missing required runtime entries: {missing}")
+          portable = Path("tools") / ("windows" if rid.startswith("win-") else "linux") / "renode"
+          if portable.is_dir():
+              for source in portable.rglob("*"):
+                  if source.is_file():
+                      name = "resources/runtime/renode/" + source.relative_to(portable).as_posix()
+                      if name not in entries or entries[name].file_size != source.stat().st_size:
+                          raise SystemExit(f"{zip_path} missing or truncated portable Renode entry: {name}")
           attach_entries = sorted(
               name for name in entries
               if name.rsplit("/", 1)[-1].lower() == "usbip_attach.py"
@@ -573,6 +586,7 @@ jobs:
                   "resources/runtime/engine/sim-child",
                   "openocd_proxy/bin/openocd",
                   f"resources/runtime/renode/{renode_bin}",
+                  "resources/runtime/renode/renode-test",
                   f"resources/runtime/render/{render_bin}",
                   "resources/runtime/scripts/usbip_attach.py",
               ):
