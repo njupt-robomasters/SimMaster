@@ -215,6 +215,10 @@ describe('Top-right QuickAudioPopover & GlobalTopChromeView', () => {
     click(popover!.querySelector('[data-audio-test="bgm"]'));
     expect(playSfxSpy).toHaveBeenCalledWith('level_up');
     expect(playBgmSpy).toHaveBeenCalledWith('robot_heart', { fadeMs: 0 });
+    const cue = vi.spyOn(audioManager, 'isCuePlaying').mockReturnValue(true);
+    click(popover!.querySelector('[data-audio-test="bgm"]'));
+    expect(playBgmSpy).toHaveBeenCalledTimes(1);
+    cue.mockRestore();
     playBgmSpy.mockRestore();
 
     // Toggle Global Mute ON -> audioConfig.enabled becomes false & crisp cool-slate muted speaker (zero red/yellow fill or muddy dark-red!)

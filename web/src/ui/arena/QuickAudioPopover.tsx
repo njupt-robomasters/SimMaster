@@ -1,6 +1,7 @@
 import React from 'react';
 import { Volume2, VolumeX, X } from 'lucide-react';
 import { audioManager } from '@/audio';
+import { MatchStage } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import { TacticalNumberSlider } from '@/ui/common/TacticalNumberSlider';
@@ -32,9 +33,15 @@ export function QuickAudioPopover({ onClose, className = '' }: QuickAudioPopover
   };
 
   const handleTestBgm = () => {
-    // The unlock path resumes the selected track while respecting match pauses and cue sequencing.
     audioManager.setBgmVolume(audioConfig.bgmVolume);
     audioManager.setMuted(!audioConfig.enabled);
+    // Unlock resumes an existing track. Only start a preview when the local timeline is idle.
+    const { currentRoom, matchSnapshot } = useAppStore.getState();
+    if (audioConfig.enabled && audioConfig.bgmVolume > 0 && !currentRoom &&
+        (!matchSnapshot || matchSnapshot.stage === MatchStage.NotStarted) &&
+        !audioManager.getState().activeBgm && !audioManager.isCuePlaying()) {
+      void audioManager.playBgm('robot_heart', { fadeMs: 0 });
+    }
   };
 
   return (
