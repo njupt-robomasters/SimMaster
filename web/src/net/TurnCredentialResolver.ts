@@ -8,6 +8,7 @@ export const DEFAULT_STUN_URLS: readonly string[] = [
   'stun:stun.miwifi.com:3478',
   'stun:stun.hitv.com:3478',
   'stun:stun.chat.bilibili.com:3478',
+  'stun:stun.cloudflare.com:3478',
 ];
 
 export const DEFAULT_TURN_TTL_SECONDS = 3600;

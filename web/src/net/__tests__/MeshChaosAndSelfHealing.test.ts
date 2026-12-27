@@ -1342,7 +1342,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
       expect(nostrPc.restartCount).toBe(1);
       await transport.close();
 
-      // 7B. DirectMqttLobbyClient PINGRESP dead-socket detection + WebRtcLobbyDirectory standby broker failover
+      // 7B. DirectMqttLobbyClient PINGRESP dead-socket detection + concurrent WebRtcLobbyDirectory brokers
       const openedUrls: string[] = [];
       const socketsByUrl = new Map<string, MockMqttSocket[]>();
 
@@ -1425,7 +1425,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
       expect(mqttConnectCount).toBeGreaterThanOrEqual(2);
       mqttClient.close();
 
-      // Test WebRtcLobbyDirectory promoting standby broker #4 when primary brokers drop + RelayPool cooldown
+      // All enabled MQTT brokers run in parallel. Failed brokers enter RelayPool cooldown.
       const pool = new RelayPool(
         [
           { id: 'm1', kind: 'mqtt', url: 'wss://m1.example/mqtt', enabled: true, latencyMs: 10, status: 'online' },
@@ -1449,13 +1449,15 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
         'wss://m1.example/mqtt',
         'wss://m2.example/mqtt',
         'wss://m3.example/mqtt',
+        'wss://m4-backup.example/mqtt',
       ]);
 
-      // Primary brokers m1 & m2 drop -> directory promotes standby m4-backup & RelayPool demotes failed brokers!
+      // m1 & m2 drop. The fourth broker is already active and is not opened twice.
       socketsByUrl.get('wss://m1.example/mqtt')?.[0]?.simulateDrop();
       socketsByUrl.get('wss://m2.example/mqtt')?.[0]?.simulateDrop();
       await vi.advanceTimersByTimeAsync(50);
       expect(dir.getActiveMqttUrls()).toContain('wss://m4-backup.example/mqtt');
+      expect(socketsByUrl.get('wss://m4-backup.example/mqtt')).toHaveLength(1);
       expect(pool.getEnabledUrls('mqtt')[0]).toBe('wss://m3.example/mqtt');
       await dir.stop();
 
