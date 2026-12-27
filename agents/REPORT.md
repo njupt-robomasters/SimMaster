@@ -1,5 +1,39 @@
 # SimMaster 完工汇报日志 (REPORT)
 
+## 2026-12-27 v0.1.0-alpha.7 预发布
+
+**阶段进度 · 20/21** · 核算至 23:17 · 预发布已完成，双运营商实网待排期。
+
+已按用户授权推送注释标签 `v0.1.0-alpha.7`，远端指向 `88f5b62323a0c21c9c7e53d06cc2ad9d0d1e9266`。GitHub Actions 23:05–23:13 首次运行 10/10 通过。Web 1119/1119、Windows 与 Linux .NET 各 120/120。两个平台的光追、Web 包和桌面包均构建成功。[工作流](https://github.com/njupt-robomasters/SimMaster/actions/runs/52127359587) · [预发布](https://github.com/njupt-robomasters/SimMaster/releases/tag/v0.1.0-alpha.7)
+
+GitHub Release 状态为预发布，Web、Windows x64、Linux x64 和 SHA256SUMS.txt 共四项均为 uploaded。三个 ZIP 在 [SHA256SUMS.txt](https://github.com/njupt-robomasters/SimMaster/releases/download/v0.1.0-alpha.7/SHA256SUMS.txt) 中的摘要与发布日志和 GitHub 附件摘要逐项一致。预览站与本次部署均指向 `index-BK5BRTr8.js`，入口引用的 `App-V9Lt1AzW.js` 返回 HTTP 200，实读版本 `v0.1.0-alpha.7`。[预览站](https://preview.simmaster.pages.dev/) · [本次部署](https://16705868.simmaster.pages.dev/)
+
+06:11 起累计 9h51m / 11h20m、1324.8M / 1354.4M，含缓存输入。发布与追加核查 19m / 35m、7.34M / 10.0M。GraphQL 一度返回 EOF，改用远端 Git 引用和 GitHub REST 核实结果。临时旧版解压目录清理被本机策略拦截，Windows 新包改为流式解压并逐项对照展开目录。预览站 POST `/api/turn-credentials` 于 23:15 返回 503 `TURN_NOT_CONFIGURED`。按本轮最后约定，原生 OpenOCD 配置与圆角桌面图标排入下一轮。
+
+## 2026-12-27 全链路攻坚与追加工单总对账
+
+本地成品 `88f5b62` 经中文空格路径、三端联机实测与看图验收。房主自己行 0 个管理按钮，NAT 和连接标签间隔 4 px，三端授权前后与撤销共 27 行。实测与复盘见下文和[实机矩阵](review/E2E-VERIFICATION-MATRIX.md)。
+
+### 各阶段耗时汇总
+
+- [联机](net/archive/2026-12-multiplayer-webrtc-and-identity.md) · MP-7 本机与 MP-6 诊断 26m，MP-1～5、MP-8 2h05m。覆盖刷新重开、身份互斥、移交、当事人权限通知、BGM、权限色、信令与 NAT。双 NAT3 仅反射候选路径由模拟测试覆盖。
+- [引擎](engine/archive/2026-12-engine-mcu-and-sensors.md) · 操控分源与 OpenOCD 1h31m，外设与 Renode 56m，随包复挂 12m。双板 VT13 登高后基地 50% 到期，高地 25%。F407 / H723 调试桥 65 项通过。
+- [渲染](render/archive/2026-12-migration-and-rt-polish.md) · 道具、冷启和限频 1h07m，蓝 3 接地 11m，并发 6m。两组实时段主视口均 59.998 FPS，工业相机 59.931 / 59.998 FPS。饱和推理负载下相机最低 56.78 FPS。
+- [仿真](physics/archive/2026-12-sim-referee-and-audio-parity.md) · 席位车型 34m、空中位 12m、射击 10m、资产 44m。四图、双车、空中位拦截、ZIP 重登与双后端点射均复核。[界面](hud/archive/2026-12-hud-parity-and-ui-polish.md) · 品牌 27m、名册 15m。
+- [合流](desktop/archive/2026-12-desktop-packaging-and-ci.md) · 审计 1h49m，接手 39m，规则与审图 15m，归档 6m，压缩交接 49m，合流 2h12m / 37.77M。全量基线 `41f69fb` 通过 build all --test，Web 1114/1114，.NET Release 120/120，原生渲染构建零警告、CTest 2/2，桌面 39/39、脚本 17/17。后续 HUD 变更按模块验证，最终类型检查与 7 套 74/74 通过。测试日志有 React act 和 Node DEP0190 提示。
+
+### 过程问题复盘
+
+前段三个并行会话共 1001.75M，长上下文重复输入用量较高，后续改为单会话。跨窗曾误报进度，已按 TODO 和去重台账恢复。名册将连接标签混入操作区并额外绘制禁用占位，旧断言固化了该表现。终验改量 NAT 间距和可用按钮数量。三人拓扑补测发现缓存旧节点、对径遮线和小窗星标重叠，已补真机截图和最小画布回归。
+
+双运营商实网需另一运营商机器和可用 TURN，预览站接口返回 503 TURN_NOT_CONFIGURED。正式发布另需 Linux 实机、Livox Viewer 2 和正式标签授权。架构提案及下一轮 OpenOCD 和图标需求见[后续清单](TODO.md)，pvision 提交待用户验收。
+
+## 2026-12-27 `88f5b62` 房间名册三端终验
+
+22:39–22:54 · 15m / 18m · 4.32M / 8.0M，含上节的成员行修改与测试。`SimMaster-20261227-2248-88f5b62-{web,win-x64}.zip` 通过魔数与 SHA-256。Web 中文空格路径解压 164 项，Windows 流式解压并逐项与 `release/unpacked/` 对账 2506 项，跨包 34 份 JS、CSS、HTML 相同，126 项资源、26 份原样音频、2152 份上游 Renode 与 3 项扩展齐全。见 `tmp/final-qa/ziproster.json`。
+
+三进程 Chrome 静音无头、禁用 BroadcastChannel，回环随机端口。蓝 3 刷新回席 5638 ms，24 条通道全开，红 3 血量三端均为 200 → 180 → 160。授权前、授权后、撤销后三端共 27 行，NAT 与连接标签均相隔 4 px，右侧操作距行边 9 px，溢出 0。房主本机行 0 按钮，自授权、自撤销、自移出均返回 false。实点连接标签选行、授权和撤销，悬停 NAT 提示在视口内。已目检 `tmp/drive-qa/rejoin-3-sVCi43/roster.png`，四态标签与操作分布正确，通知发给当事人。报错、残留进程均为 0，退出码 0/0/0。详见同目录 `report.json`。
+
 ## 2026-12-27 房间名册连接信息与本机管理按钮
 
 22:39–22:46 · 8m · 1.90M。参赛与观众列表共用的连接标签原先跟随右侧按钮组，造成 NAT 和链路类型之间留空。本机行另渲染两个禁用占位。将连接状态与时延放到 NAT 后面，有效操作独立靠右。房主、代理与管理员的本机行隐藏管理按钮，联机命令继续拦截自授权、自移出。旧断言先复现两处占位，改后类型检查与 7 套 74/74 通过，详见 `tmp/final-qa/roster-{before,after}.log`。

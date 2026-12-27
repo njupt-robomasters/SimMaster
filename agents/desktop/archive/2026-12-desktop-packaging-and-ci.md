@@ -2,6 +2,16 @@
 
 > 归档自 `agents/TODO.md` Wave 1–7D 及 2026-12-27 收口波次（已全部合入主线并实机验图）。当前有效桌面与打包约定见 [conventions.md](../notes/conventions.md)。
 
+## 2026-12-27 v0.1.0-alpha.7 预发布
+
+**阶段进度 · 20/21** · 核算至 23:17 · 预发布已完成，双运营商实网待排期。
+
+已按用户授权推送注释标签 `v0.1.0-alpha.7`，远端指向 `88f5b62323a0c21c9c7e53d06cc2ad9d0d1e9266`。GitHub Actions 23:05–23:13 首次运行 10/10 通过。Web 1119/1119、Windows 与 Linux .NET 各 120/120。两个平台的光追、Web 包和桌面包均构建成功。[工作流](https://github.com/njupt-robomasters/SimMaster/actions/runs/52127359587) · [预发布](https://github.com/njupt-robomasters/SimMaster/releases/tag/v0.1.0-alpha.7)
+
+GitHub Release 状态为预发布，Web、Windows x64、Linux x64 和 SHA256SUMS.txt 共四项均为 uploaded。三个 ZIP 在 [SHA256SUMS.txt](https://github.com/njupt-robomasters/SimMaster/releases/download/v0.1.0-alpha.7/SHA256SUMS.txt) 中的摘要与发布日志和 GitHub 附件摘要逐项一致。预览站与本次部署均指向 `index-BK5BRTr8.js`，入口引用的 `App-V9Lt1AzW.js` 返回 HTTP 200，实读版本 `v0.1.0-alpha.7`。[预览站](https://preview.simmaster.pages.dev/) · [本次部署](https://16705868.simmaster.pages.dev/)
+
+06:11 起累计 9h51m / 11h20m、1324.8M / 1354.4M，含缓存输入。发布与追加核查 19m / 35m、7.34M / 10.0M。GraphQL 一度返回 EOF，改用远端 Git 引用和 GitHub REST 核实结果。临时旧版解压目录清理被本机策略拦截，Windows 新包改为流式解压并逐项对照展开目录。预览站 POST `/api/turn-credentials` 于 23:15 返回 503 `TURN_NOT_CONFIGURED`。按本轮最后约定，原生 OpenOCD 配置与圆角桌面图标排入下一轮。
+
 ## 2026-12-27 `41f69fb` 合流与审图
 
 21:07:38–21:14:51 构建与交接 7m13s / 1.835949M，21:16:49–21:26:58 验证与审图 10m09s / 3.207141M。类型检查、Web 136 套 1114/1114、`build all --test`、.NET Release 120/120 零警告。中文空格目录解压 Web 和 Windows，164 / 2506 文件逐项对账。单机、导入与双端共 42 次车型核对，禁用空中位菜单 162 点，双后端各 15 组射击和桌面四图通过。原生锁鼠在无头环境返回错误，射击使用应用捕获分支。
