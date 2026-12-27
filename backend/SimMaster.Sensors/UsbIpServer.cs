@@ -22,6 +22,7 @@ public sealed class UsbIpServer : IDisposable, IAsyncDisposable
     public int Port { get; }
     public bool CameraAttached => camera?.Attached == true;
     public bool SerialAttached => serial?.Attached == true;
+    public event Action<UsbIpServer, string>? ImportDisconnected;
     public IReadOnlyList<SerialActivity> SerialActivity => serial?.Activity ?? [];
     internal UvcIdentity? ActiveUvcIdentity { get { lock (gate) return (camera as UvcDevice)?.Identity; } }
     internal U3vIdentity? ActiveU3vIdentity { get { lock (gate) return (camera as U3vDevice)?.Identity; } }
@@ -195,7 +196,12 @@ public sealed class UsbIpServer : IDisposable, IAsyncDisposable
                 using var session = CancellationTokenSource.CreateLinkedTokenSource(ct, device.Removed);
                 await new UsbImport(stream, device, session).RunAsync().ConfigureAwait(false);
             }
-            finally { device.Release(); }
+            finally
+            {
+                device.Release();
+                if (!ct.IsCancellationRequested && !device.Removed.IsCancellationRequested)
+                    ImportDisconnected?.Invoke(this, id);
+            }
         }
         catch (EndOfStreamException) { }
         catch (OperationCanceledException) { }
