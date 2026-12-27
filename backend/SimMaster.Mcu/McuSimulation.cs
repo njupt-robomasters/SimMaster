@@ -18,7 +18,7 @@ public sealed class McuSimulation : IDisposable
 {
     private readonly CancellationTokenSource stop = new();
     private readonly ConcurrentQueue<(Vector3 Origin, Vector3 Velocity)> shots = new();
-    private readonly ConcurrentQueue<Action<RobotHardware, RenodeSession>> commands = new();
+    private readonly ConcurrentQueue<Action<RobotHardware, IMcuEmulatorSession>> commands = new();
     private readonly object radioLock = new();
     private readonly object bindingGate = new();
     private MujocoArenaPhysicsWorld activeWorld;
@@ -102,14 +102,14 @@ public sealed class McuSimulation : IDisposable
 
     public McuSimulation(UserDataPaths paths, string packageDir, RobotPackageDescriptor package,
         MujocoArenaPhysicsWorld world, RobotSlotId slot, McuInputs initial, Action<string>? log,
-        Task? previousShutdown = null, string? renodeDir = null,
-        IReadOnlyDictionary<string, McuBoardOverride>? boardOverrides = null)
+        Task? previousShutdown = null, string? runtimeDir = null,
+        IReadOnlyDictionary<string, McuBoardOverride>? boardOverrides = null, string backend = "renode")
     {
         inputs = initial;
         activeWorld = world;
-        var effectiveRenodeDir = string.IsNullOrWhiteSpace(renodeDir)
-            ? Path.Combine(paths.AppRootDir, "runtime", "renode")
-            : renodeDir;
+        var effectiveRuntimeDir = string.IsNullOrWhiteSpace(runtimeDir)
+            ? Path.Combine(paths.AppRootDir, "runtime", backend)
+            : runtimeDir;
         worker = Task.Run(async () =>
         {
             try
@@ -139,7 +139,7 @@ public sealed class McuSimulation : IDisposable
                         return mips == b.MipsOverride ? b : b with { MipsOverride = mips };
                     }).ToArray();
                 }
-                using var session = await RenodeSession.StartAsync(effectiveRenodeDir,
+                using var session = await McuEmulatorSession.StartAsync(backend, effectiveRuntimeDir,
                     paths.ConfigDir, package.ProfileId, boards, ecu.Manifest.CanLinks, log, stop.Token).ConfigureAwait(false);
                 stop.Token.ThrowIfCancellationRequested();
                 lock (bindingGate)
@@ -167,7 +167,7 @@ public sealed class McuSimulation : IDisposable
     {
         lock (bindingGate)
         {
-            // Do not hold the UI behind Renode I/O. Only the solver and sensor
+            // Do not hold the UI behind emulator I/O. Only the solver and sensor
             // reads share this gate with the short pose transfer.
             migrate();
             activeWorld = next;
@@ -188,7 +188,7 @@ public sealed class McuSimulation : IDisposable
 
     public Task PublishDebugPortAsync() => RunSessionCommandAsync(session => session.PublishDebugPort());
 
-    private async Task RunSessionCommandAsync(Action<RenodeSession> execute)
+    private async Task RunSessionCommandAsync(Action<IMcuEmulatorSession> execute)
     {
         var operation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         commands.Enqueue((_, session) =>
@@ -258,7 +258,7 @@ public sealed class McuSimulation : IDisposable
         }
     }
 
-    private void Run(RobotHardware hardware, RenodeSession session)
+    private void Run(RobotHardware hardware, IMcuEmulatorSession session)
     {
         var previousPriority = Thread.CurrentThread.Priority;
         try { Thread.CurrentThread.Priority = ThreadPriority.AboveNormal; }
@@ -274,7 +274,7 @@ public sealed class McuSimulation : IDisposable
         }
     }
 
-    private void RunLoop(RobotHardware hardware, RenodeSession session)
+    private void RunLoop(RobotHardware hardware, IMcuEmulatorSession session)
     {
         using var waiter = PlatformServices.Current.CreateHighResWaiter();
         var clock = Stopwatch.StartNew();

@@ -1,0 +1,70 @@
+using SimMaster.Core.Platform;
+using System.Diagnostics;
+
+namespace SimMaster.Mcu;
+
+/// <summary>One independent TCG process per MCU, joined at the 1 ms wire boundary.</summary>
+public sealed class QemuSession : McuEmulatorSession
+{
+    private readonly QemuBusRouter? router;
+
+    internal QemuSession(string configDir, IReadOnlyList<RenodeBoard> boards,
+        IReadOnlyList<string[]> canLinks, Action<string>? log)
+        : base(boards.Select(b => new WireProcess("qemu", configDir, [b], [], log)).ToArray())
+    {
+        if (boards.Count > 1 || canLinks.Count != 0) router = new QemuBusRouter(boards, canLinks);
+    }
+
+    private protected override void ConfigureProcess(ProcessStartInfo info, string runtime, int port,
+        RenodeBoard[] boards, BoardStorage[] stores)
+    {
+        var board = boards[0];
+        string manifest = Path.Combine(info.WorkingDirectory, board.Profile.Platform + ".board.json");
+        using (var source = board.Profile.OpenManifest())
+        using (var target = File.Create(manifest)) source.CopyTo(target);
+        info.Environment["SIMMASTER_BOARD"] = manifest;
+        info.FileName = Path.Combine(runtime, PlatformServices.Executable("qemu-system-arm"));
+        foreach (string argument in new[] { "-M", $"simmaster-stm32,port={port},mips={board.Mips}",
+            "-nographic", "-monitor", "none", "-serial", "none", "-nodefaults",
+            "-icount", "shift=3,sleep=off", "-kernel", Path.GetFullPath(stores[0].FirmwarePath) })
+            info.ArgumentList.Add(argument);
+    }
+
+    private protected override RenodeTick StepCore(IReadOnlyList<BoardImu> imu,
+        IReadOnlyList<SerialPacket> serial, IReadOnlyList<BusFrame> can, Action<long, IReadOnlyList<BusFrame>>? advance)
+    {
+        if (router == null) return base.StepCore(imu, serial, can, advance);
+        router.Prepare(serial, can);
+        // Dispatch all quanta before reading ANY reply. Both CPUs run in parallel
+        // while the host consumes their already-arbitrated first packets.
+        for (int i = 0; i < Peers.Length; i++)
+        {
+            var channel = router.Channels[i];
+            Peers[i].Send(imu, channel.Serial, channel.Can, channel.Forwarded);
+        }
+
+        var arrivals = new List<BusFrame>();
+        foreach (var peer in Peers) arrivals.AddRange(peer.ReceiveCan());
+        arrivals.Sort(static (a, b) =>
+        {
+            var byTime = a.Frame.TimestampUs.CompareTo(b.Frame.TimestampUs);
+            if (byTime != 0) return byTime;
+            var byId = a.Frame.Id.CompareTo(b.Frame.Id);
+            return byId != 0 ? byId : string.CompareOrdinal(a.BoardId, b.BoardId);
+        });
+        router.Forward(arrivals);
+        long endUs = Peers[0].EndUs;
+        advance?.Invoke(endUs, arrivals);
+
+        var status = new BoardStatus[Peers.Length];
+        var received = new List<SerialPacket>();
+        for (int i = 0; i < Peers.Length; i++)
+        {
+            var state = Peers[i].ReceiveState([]);
+            if (state.TimeUs != endUs) throw new InvalidDataException("MCU clocks diverged.");
+            status[i] = state.Boards[0];
+            received.AddRange(state.Serial);
+        }
+        return new RenodeTick(endUs, arrivals, received, status);
+    }
+}
