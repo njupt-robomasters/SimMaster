@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_STUN_URLS,
   DEFAULT_TURN_CONFIG,
@@ -7,9 +7,38 @@ import {
   loadTurnConfig,
   mintLocalTurnCredentials,
   resolveIceServers,
+  saveTurnConfig,
 } from '../TurnCredentialResolver';
 
 describe('TurnCredentialResolver', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it.each(['preview.simmaster.pages.dev', 'simmaster.org'])('uses STUN on %s even after restoring old CF settings', async (hostname) => {
+    vi.stubEnv('VITE_ENABLE_CF_TURN', undefined);
+    vi.stubGlobal('location', new URL(`https://${hostname}/`));
+    vi.resetModules();
+    const fresh = await import('../TurnCredentialResolver');
+    expect(fresh.DEFAULT_TURN_CONFIG.mode).toBe('none');
+    const old = { ...DEFAULT_TURN_CONFIG, mode: 'cf-functions' as const, stunUrls: ['stun:team.example'] };
+    const storage = { getItem: () => JSON.stringify(old), setItem: vi.fn() };
+    vi.stubGlobal('localStorage', storage);
+    const fetchImpl = vi.fn();
+    expect(loadTurnConfig()).toMatchObject({ mode: 'none', stunUrls: old.stunUrls });
+    expect(storage.setItem).toHaveBeenCalledWith(TURN_CONFIG_STORAGE_KEY, expect.any(String));
+    expect(JSON.parse(storage.setItem.mock.calls[0][1])).toMatchObject({ mode: 'none', stunUrls: old.stunUrls });
+    expect(saveTurnConfig(old).mode).toBe('none');
+    const resolver = new TurnCredentialResolver(old);
+    expect(resolver.getConfig().mode).toBe('none');
+    expect(resolver.setConfig(old, false).mode).toBe('none');
+    for (const ice of [await resolveIceServers(old, { fetchImpl }), await resolver.resolve({ fetchImpl, forceRefresh: true })]) {
+      expect(ice).toEqual({ iceServers: [{ urls: old.stunUrls[0] }], mode: 'none', turnActive: false, expiresAtUnixSec: null });
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('provides live-verified domestic-friendly STUN defaults without dead stun.qq.com or stun.cloudflare.com', () => {
     expect(DEFAULT_STUN_URLS).toEqual([
       'stun:stun.miwifi.com:3478',
@@ -142,6 +171,7 @@ describe('TurnCredentialResolver', () => {
   });
 
   it('Mode 1 (cf-functions): fetches temporary credentials and degrades safely on 503', async () => {
+    vi.stubEnv('VITE_ENABLE_CF_TURN', 'true');
     const mockFetchOk = (async (url: string | URL | Request, init?: RequestInit) => {
       expect(String(url)).toBe('/api/turn-credentials');
       expect(init?.method).toBe('POST');

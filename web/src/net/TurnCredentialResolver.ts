@@ -26,14 +26,23 @@ export const DEFAULT_TURN_TTL_SECONDS = 3600;
 export const DEFAULT_TURN_FETCH_TIMEOUT_MS = 3500;
 
 export const DEFAULT_TURN_CONFIG: TurnConfig = {
-  mode: typeof location !== 'undefined' && location.protocol === 'https:' &&
-    /(^|\.)(simmaster\.pages\.dev|simmaster\.org)$/i.test(location.hostname) ? 'cf-functions' : 'none',
+  mode: 'none',
   cfEndpointUrl: '/api/turn-credentials',
   turnUrls: [],
   sharedSecret: '',
   ttlSeconds: DEFAULT_TURN_TTL_SECONDS,
   stunUrls: [...DEFAULT_STUN_URLS],
 };
+
+// Hosting the web client alone does not provision a TURN credential service.
+export function isCfTurnEnabled(): boolean {
+  return import.meta.env.VITE_ENABLE_CF_TURN === 'true';
+}
+
+export function availableTurnMode(mode: TurnConfig['mode'] | undefined): TurnConfig['mode'] {
+  if (mode === 'host-local-secret') return mode;
+  return mode === 'cf-functions' && isCfTurnEnabled() ? mode : 'none';
+}
 
 export interface MintedTurnCredential {
   urls: string[];
@@ -179,7 +188,7 @@ export async function resolveIceServers(
   const baseServers = buildStunIceServers(stunUrls);
   const peerId = options.peerId ?? 'guest';
 
-  if (config.mode === 'none') {
+  if (availableTurnMode(config.mode) === 'none') {
     return {
       iceServers: baseServers,
       mode: 'none',
@@ -335,12 +344,8 @@ export function loadTurnConfig(): TurnConfig {
     const raw = globalThis.localStorage?.getItem(TURN_CONFIG_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_TURN_CONFIG, stunUrls: [...DEFAULT_STUN_URLS], turnUrls: [] };
     const parsed = JSON.parse(raw) as Partial<TurnConfig>;
-    const mode =
-      parsed.mode === 'cf-functions' || parsed.mode === 'host-local-secret' || parsed.mode === 'none'
-        ? parsed.mode
-        : 'none';
-    return {
-      mode,
+    const config: TurnConfig = {
+      mode: availableTurnMode(parsed.mode),
       cfEndpointUrl:
         typeof parsed.cfEndpointUrl === 'string' && parsed.cfEndpointUrl.trim().length > 0
           ? parsed.cfEndpointUrl.trim()
@@ -356,6 +361,9 @@ export function loadTurnConfig(): TurnConfig {
           : undefined
       ),
     };
+    // Bootstrap can load this before the store's persistence commands are registered.
+    if (parsed.mode === 'cf-functions' && config.mode === 'none') return saveTurnConfig(config);
+    return config;
   } catch {
     return { ...DEFAULT_TURN_CONFIG, stunUrls: [...DEFAULT_STUN_URLS], turnUrls: [] };
   }
@@ -363,7 +371,7 @@ export function loadTurnConfig(): TurnConfig {
 
 export function saveTurnConfig(config: TurnConfig): TurnConfig {
   const sanitized: TurnConfig = {
-    mode: config.mode,
+    mode: availableTurnMode(config.mode),
     cfEndpointUrl: config.cfEndpointUrl.trim() || DEFAULT_TURN_CONFIG.cfEndpointUrl,
     turnUrls: normalizeTurnUrls(config.turnUrls),
     sharedSecret: config.sharedSecret,
@@ -384,7 +392,7 @@ export class TurnCredentialResolver {
   private readonly refreshLeadSeconds: number;
 
   constructor(initialConfig?: TurnConfig, refreshLeadSeconds = 60) {
-    this.config = initialConfig ? { ...initialConfig } : loadTurnConfig();
+    this.config = initialConfig ? { ...initialConfig, mode: availableTurnMode(initialConfig.mode) } : loadTurnConfig();
     this.refreshLeadSeconds = refreshLeadSeconds;
   }
 
@@ -397,7 +405,7 @@ export class TurnCredentialResolver {
   }
 
   setConfig(next: TurnConfig, persist = true): TurnConfig {
-    this.config = persist ? saveTurnConfig(next) : { ...next };
+    this.config = persist ? saveTurnConfig(next) : { ...next, mode: availableTurnMode(next.mode) };
     this.cached = null;
     return this.getConfig();
   }

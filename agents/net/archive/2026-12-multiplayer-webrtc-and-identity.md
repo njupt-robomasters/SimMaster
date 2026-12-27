@@ -2,6 +2,12 @@
 
 > 归档自 `agents/TODO.md` Wave 1–7D 及 2026-12-27 收口波次（已全部合入主线并实机验图）。当前有效联机约定见 [conventions.md](../notes/conventions.md)。
 
+## 2026-12-27 默认仅 STUN 与托管 TURN 暂停
+
+23:20–23:40 · 20m/28m · 8.74/10.5M。去掉按域名自动启用，统一归一化启动、恢复、设置写入与临时 ICE 请求。默认构建隐藏 CF Functions，用户手动配置的自建 TURN 可用。托管服务部署后可用 `VITE_ENABLE_CF_TURN=true` 构建，默认仍为仅 STUN。旧配置加载早于保存命令注册，回归发现未进设置的第三端虽零请求，存储仍是 CF。改为读取时迁移并保留自定义 STUN。
+
+预览和正式域名三项回归先复现，类型检查与 6 套 66/66 通过。Vite 成品静音无头三进程，回环 MQTT 与本地 STUN 超时样本，三端配置与持久化均为 none，56 次 RTC 配置仅有 STUN 地址，凭证请求 0，24 通道全开，蓝 3 刷新 8043 ms。实看四态，默认选中仅 STUN，切换自建 TURN 后首行稳定，诊断显示样本不足，房内名册正常。测试首轮临时预览缺少共享资产，改用仓库资产目录后无报错。见 `tmp/drive-qa/rejoin-3-jwiOft/{report.json,stun-overview.png}`。
+
 ## 2026-12-27 `e1edb7c` 名册与拓扑成品复验
 
 21:52:34–21:57:42，5m08s / 1.858593M。重建 Web，复用此前已验原生组件，`SimMaster-20261227-2154-e1edb7c-{web,win-x64}.zip` 逐项解压对账 164 / 2506 项，双包 34 份 JS、CSS 和 HTML 逐字节相同，126 项资源、26 项音频、2152 份上游 Renode 文件与 3 份扩展齐全。见 `tmp/final-qa/zipmesh.json`。

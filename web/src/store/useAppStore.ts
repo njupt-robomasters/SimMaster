@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { availableTurnMode } from '@/net/TurnCredentialResolver';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import {
   DEFAULT_LOBBY_RULES,
@@ -1218,14 +1219,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     })),
 
   setTurnConfig: (turnConfig) => {
-    set({ turnConfig });
-    get().commands.saveTurnConfig?.(turnConfig);
+    const next = { ...turnConfig, mode: availableTurnMode(turnConfig.mode) };
+    set({ turnConfig: next });
+    get().commands.saveTurnConfig?.(next);
   },
 
   patchTurnConfig: (patch) => {
-    const next: TurnConfig = { ...get().turnConfig, ...patch };
-    set({ turnConfig: next });
-    get().commands.saveTurnConfig?.(next);
+    get().setTurnConfig({ ...get().turnConfig, ...patch });
   },
 
   setKeyBinding: (action, code) => {

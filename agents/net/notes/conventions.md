@@ -25,7 +25,7 @@
 
 1. **统一多人大厅、直连 MQTT Trickle-ICE 信令与全局链路拓扑图**
    - **彻底移除 mDNS 与内嵌局域网 Web 服（WT-60）**：引擎仅绑定 `127.0.0.1` 回环，彻底杜绝 `0.0.0.0:5353` / `0.0.0.0:18088` 监听与 Windows 防火墙弹窗；全端统一经信令 + WebRTC 建连，利用 WebRTC ICE `host` 候选天然保留同局域网直连（`LAN 2ms`），不再人为拆分「局域网连接 / 公网连接」。
-   - **自研直连 MQTT Trickle-ICE 信令（WT-55）**：采用 `DirectMqttSignalingTransport`（基于直连 MQTT WebSocket 的 W3C Perfect Negotiation + 实时 Trickle ICE）配合国内可达 STUN 池与双模式 TURN，彻底规避 `trystero` 4.8s 裁剪导致的跨网握手自杀问题。
+   - **自研直连 MQTT Trickle-ICE 信令（WT-55）**：采用 `DirectMqttSignalingTransport`（基于直连 MQTT WebSocket 的 W3C Perfect Negotiation + 实时 Trickle ICE）默认仅使用 STUN，旧 CF 配置回写为仅 STUN，自建 TURN 显式启用。托管入口和凭证请求统一受 `VITE_ENABLE_CF_TURN=true` 控制，彻底规避 `trystero` 4.8s 裁剪导致的跨网握手自杀问题。
    - 左上角房间面板展开层必须位于 HUD 最顶层（严禁被能量机关 `F` 提示遮挡），展示**组网连接状态**，并支持独立打开/关闭、**可拖拽移动、可拉伸调整大小、支持滚轮缩放与画布平移**的全局链路拓扑图，与成员列表**双向高亮联动**（选成员高亮节点与多跳路径，选节点高亮成员并展示延迟与负载）；拓扑图**不放顶部图例条**，保留按连接类型分色连线，并在每条链路正上方直接标注连接类型与延迟（如 `LAN 12ms`、`IPv6 23ms`、`多跳 23ms`、`中继 48ms`）；将 `STUN/TURN/Coturn/MQTT` 技术项收纳进高级网络抽屉（术语区分「信令服务器」与「中继」）。
 2. **弱网/断连绝不冻屏、单调纪元防脑裂与混沌自愈校验（WT-55 / WT-61）**
    - **严禁客机未握手假冒房主**：当 `currentRoom` 生效但 `roomMembers=[]` 或尚未完成握手时，严禁伪造 `isOwner: true` 或提前标记 `connected`；未完成握手成员严禁参与房主选举。

@@ -1,6 +1,6 @@
 # WebRTC 多人联机部署指南
 
-SimMaster 浏览器端与桌面端共用统一的无服务器 WebRTC 联机架构：通过直连 MQTT WSS / Nostr 信令交换建连信息，优先建立同局域网直连（LAN ICE）或公网直连（IPv6 / IPv4 STUN），在受限网络下自动回退至核心成员转发或 TURN 中继。全端共享单一 Proto3 联机契约（[`proto/`](../proto/README.md)，握手强校验版本 `0.13.0`）。
+SimMaster 浏览器端与桌面端共用统一的无服务器 WebRTC 联机架构：通过直连 MQTT WSS / Nostr 信令交换建连信息，优先建立同局域网直连（LAN ICE）或公网直连（IPv6 / IPv4 STUN），默认仅使用 STUN。用户启用自建 TURN 后，可在受限网络下回退至中继。全端共享单一 Proto3 联机契约（[`proto/`](../proto/README.md)，握手强校验版本 `0.13.0`）。
 
 ## 联机协议与通道设计
 
@@ -87,7 +87,7 @@ max-port=65535
    - `TURN_SHARED_SECRET`：与 `coturn.conf` 一致的 `static-auth-secret`
    - `TURN_URLS`：逗号分隔的节点列表，如 `turn:turn.example.com:3478?transport=udp,turns:turn.example.com:5349?transport=tcp`
    - `TURNSTILE_SECRET_KEY`（可选）：启用 Cloudflare Turnstile 人机校验防止中继滥用
-3. 客户端网络设置选择模式 `cf-functions`，接口地址保持默认 `/api/turn-credentials`。
+3. 服务端部署完毕后，维护者可在构建 Web 时设置 `VITE_ENABLE_CF_TURN=true`，再从网络设置选择 `CF Functions`。默认构建隐藏此入口，旧版 `cf-functions` 设置自动转为「仅 STUN」。
 
 ### 模式 2：房主本地密钥签发（`host-local-secret`）
 

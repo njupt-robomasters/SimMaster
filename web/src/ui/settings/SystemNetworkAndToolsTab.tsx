@@ -11,6 +11,7 @@ import {
 import type { TurnConfig } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { DEFAULT_RELAY_ENDPOINTS } from '@/net/RelayPool';
+import { isCfTurnEnabled } from '@/net/TurnCredentialResolver';
 import { isValidRelayWebSocketUrl, probeRelayWebSocket } from '@/net/relayProbe';
 import { useAppStore } from '@/store';
 import {
@@ -313,12 +314,12 @@ export function SystemNetworkAndToolsTab() {
               value={turnConfig.mode}
               options={[
                 { value: 'none', label: t('web.network.turnModeStunOnly') },
-                { value: 'cf-functions', label: 'CF Functions' },
+                ...(isCfTurnEnabled() ? [{ value: 'cf-functions' as const, label: 'CF Functions' }] : []),
                 { value: 'host-local-secret', label: t('web.network.turnModeHostSecret') },
               ]}
               onChange={(mode) => patchTurnConfig({ mode })}
             />
-            {turnConfig.mode === 'cf-functions' && (
+            {isCfTurnEnabled() && turnConfig.mode === 'cf-functions' && (
               <label className="block space-y-1 text-[11px] text-[#95ABC6]">
                 <span>{t('web.network.turnCfUrl')}</span>
                 <input

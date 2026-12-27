@@ -1188,9 +1188,11 @@ describe('[P0-5 & P1-4] OverlayRelayPlane & LinkStateRouter — Asymmetric Failo
 describe('[P1-2 & Security P1-4] TurnCredentialResolver Timeout & /api/turn-credentials Hardening', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
   });
 
   it('aborts stalled /api/turn-credentials fetch via AbortController timeout and degrades cleanly to STUN defaults', async () => {
+    vi.stubEnv('VITE_ENABLE_CF_TURN', 'true');
     expect(DEFAULT_TURN_FETCH_TIMEOUT_MS).toBeGreaterThanOrEqual(3000);
     expect(DEFAULT_TURN_FETCH_TIMEOUT_MS).toBeLessThanOrEqual(4000);
 

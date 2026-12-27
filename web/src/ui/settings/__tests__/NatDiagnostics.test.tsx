@@ -61,6 +61,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   act(() => root.unmount());
   container.remove();
   vi.restoreAllMocks();
@@ -80,17 +81,20 @@ async function click(selector: string) {
 }
 
 describe('shared NAT diagnostics', () => {
-  it('keeps STUN first across all three modes and probes the edited list without dropping typed commas', async () => {
+  it('defaults to STUN, omits hosted TURN and probes the edited list without dropping typed commas', async () => {
+    vi.stubEnv('VITE_ENABLE_CF_TURN', undefined);
     await mount(<SystemNetworkAndToolsTab />);
     const section = container.querySelector('[data-system-turn-section]')!;
     const stun = section.querySelector<HTMLInputElement>('[data-ice-urls="stun"]')!;
     const tabs = section.querySelectorAll<HTMLButtonElement>('[role="tab"]');
-    expect(tabs).toHaveLength(3);
+    expect(tabs).toHaveLength(2);
+    expect(section.textContent).not.toContain('CF Functions');
+    expect(useAppStore.getState().turnConfig.mode).toBe('none');
     expect(section.querySelector('[data-turn-collapse-btn]')).toBeNull();
-    for (const index of [1, 2, 0]) {
+    for (const index of [1, 0]) {
       act(() => tabs[index].click());
       expect(section.querySelector('input')).toBe(stun);
-      expect(section.querySelectorAll('input')).toHaveLength([1, 2, 4][index]);
+      expect(section.querySelectorAll('input')).toHaveLength([1, 4][index]);
       expect(stun.value).toBe(urls.join(', '));
     }
     const input = (value: string) => act(() => {
@@ -110,13 +114,14 @@ describe('shared NAT diagnostics', () => {
     expect(details.querySelectorAll('[data-nat-stun]')).toHaveLength(2);
     expect(details.textContent).toContain('203.0.113.5:45200');
     expect(details.textContent).toContain('28 ms');
-    act(() => tabs[2].click());
+    act(() => tabs[1].click());
     expect(container.querySelector('[data-nat-results]')).toBeNull();
     await click('[data-nat-test-btn]');
     expect(container.querySelector('[data-nat-turn-status]')?.textContent).toContain('检查地址和密钥');
   });
 
   it('reports redacted socket evidence, concurrent ICE errors and unconfigured CF credentials separately', async () => {
+    vi.stubEnv('VITE_ENABLE_CF_TURN', 'true');
     useAppStore.getState().patchTurnConfig({ mode: 'cf-functions' });
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'TURN_NOT_CONFIGURED' }), { status: 503 })));
     vi.mocked(natTypeDetector.detect).mockImplementation(async () => publish({
