@@ -20,22 +20,6 @@ export const DEFAULT_RELAY_ENDPOINTS: readonly RelayEndpointConfig[] = [
     status: 'unknown',
   },
   {
-    id: 'mqtt-mosquitto',
-    kind: 'mqtt',
-    url: 'wss://test.mosquitto.org:8081/mqtt',
-    enabled: true,
-    latencyMs: null,
-    status: 'unknown',
-  },
-  {
-    id: 'nostr-damus',
-    kind: 'nostr',
-    url: 'wss://relay.damus.io',
-    enabled: true,
-    latencyMs: null,
-    status: 'unknown',
-  },
-  {
     id: 'nostr-noslol',
     kind: 'nostr',
     url: 'wss://nos.lol',
@@ -47,14 +31,6 @@ export const DEFAULT_RELAY_ENDPOINTS: readonly RelayEndpointConfig[] = [
     id: 'nostr-yabu',
     kind: 'nostr',
     url: 'wss://yabu.me/v2',
-    enabled: true,
-    latencyMs: null,
-    status: 'unknown',
-  },
-  {
-    id: 'nostr-nostrband',
-    kind: 'nostr',
-    url: 'wss://relay.nostr.band',
     enabled: true,
     latencyMs: null,
     status: 'unknown',
@@ -212,6 +188,9 @@ export async function probeAllRelays(
   return results;
 }
 
+// Custom servers can have either custom-* or <protocol>-<timestamp>-<suffix> IDs.
+const RETIRED_PRESET_IDS = new Set(['mqtt-mosquitto', 'nostr-damus', 'nostr-nostrband']);
+
 export function loadRelayPool(): RelayEndpointConfig[] {
   try {
     const raw = globalThis.localStorage?.getItem(RELAY_POOL_STORAGE_KEY);
@@ -231,6 +210,7 @@ export function loadRelayPool(): RelayEndpointConfig[] {
         typeof (item as RelayEndpointConfig).url === 'string'
       ) {
         const ep = item as RelayEndpointConfig;
+        if (RETIRED_PRESET_IDS.has(ep.id)) continue;
         valid.push({
           id: ep.id,
           kind: ep.kind,

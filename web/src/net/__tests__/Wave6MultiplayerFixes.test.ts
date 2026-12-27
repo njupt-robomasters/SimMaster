@@ -386,9 +386,8 @@ describe('P0-2: Plain HTTP LAN Guard & Pure-JS RFC 8032 Ed25519 Interoperability
     expect(ownerReturnOk).toBe(false);
   });
 
-  it('gracefully skips Trystero in WebRtcRoomTransport and WebRtcLobbyDirectory when crypto.subtle is undefined', async () => {
+  it('reports unavailable drivers independently of crypto.subtle and keeps the lobby usable', async () => {
     const origCrypto = globalThis.crypto;
-    const warnings: string[] = [];
     const loaderSpy = vi.fn(async () => null);
 
     Object.defineProperty(globalThis, 'crypto', {
@@ -396,19 +395,15 @@ describe('P0-2: Plain HTTP LAN Guard & Pure-JS RFC 8032 Ed25519 Interoperability
       configurable: true,
     });
     try {
-      const transport = new WebRtcRoomTransport(
-        { roomCode: '123456', iceServers: [], strategyLoader: loaderSpy },
-        { onWarning: (m) => warnings.push(m) },
-      );
-      await expect(transport.connect()).resolves.toBeUndefined();
+      const transport = new WebRtcRoomTransport({ roomCode: '123456', iceServers: [], strategyLoader: loaderSpy });
+      await expect(transport.connect()).rejects.toThrow('No WebRTC signaling strategy');
       expect(transport.activeStrategies).toEqual([]);
-      expect(loaderSpy).not.toHaveBeenCalled();
-      expect(warnings.some((w) => w.includes('crypto.subtle'))).toBe(true);
+      expect(loaderSpy.mock.calls).toEqual([['mqtt'], ['nostr']]);
       await transport.close();
 
       const lobby = new WebRtcLobbyDirectory({ mqttRelayUrls: [] });
       await expect(lobby.start()).resolves.toBeUndefined();
-      expect(loaderSpy).not.toHaveBeenCalled();
+      expect(loaderSpy).toHaveBeenCalledTimes(2);
       await lobby.stop();
     } finally {
       Object.defineProperty(globalThis, 'crypto', { value: origCrypto, configurable: true });

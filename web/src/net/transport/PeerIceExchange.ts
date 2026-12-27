@@ -95,9 +95,8 @@ export class PeerIceExchange {
   }
 
   replay(): void {
-    // Older peers only understand individual 'ice' messages.
+    if (this.localComplete) return this.sendCompletion();
     for (const candidate of this.local.values()) this.send({ t: 'ice', gen: this.generation, candidate });
-    if (this.localComplete) this.sendCompletion();
   }
 
   private scheduleReplay(): void {

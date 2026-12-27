@@ -1,3 +1,4 @@
+import { encryptedSignals } from './fixtures/EncryptedSignals';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DataChannelIndex } from '@/contracts';
 import { bytesToUtf8, utf8ToBytes } from '@/identity/cryptoPrimitives';
@@ -583,6 +584,7 @@ describe('[P0-7] DirectMqttSignalingTransport & WebRtcRoomTransport — WAN Sign
 
   it('unblocks asymmetric polite-peer WiFi->4G ICE restart via explicit ice-restart-req even when impolite pcState is still connected', async () => {
     let nowMs = 50_000;
+    const signals = encryptedSignals('111222', '', () => nowMs);
     const broker = new MiniMqttBroker();
     const rtc = new ControlledRtcFabric();
     const wsCtor = broker.createWsCtor();
@@ -634,7 +636,7 @@ describe('[P0-7] DirectMqttSignalingTransport & WebRtcRoomTransport — WAN Sign
     // Verify polite published explicit `ice-restart-req` and impolite immediately initiated an ICE restart offer (gen 2)!
     const restartReqMsgs = broker.published.filter((m) => {
       try {
-        return JSON.parse(m.payload).t === 'ice-restart-req';
+        return signals.read(m.topic, m.payload).t === 'ice-restart-req';
       } catch {
         return false;
       }
@@ -644,7 +646,7 @@ describe('[P0-7] DirectMqttSignalingTransport & WebRtcRoomTransport — WAN Sign
 
     const gen2Offers = broker.published.filter((m) => {
       try {
-        const p = JSON.parse(m.payload);
+        const p = signals.read(m.topic, m.payload);
         return p.t === 'offer' && p.gen === 2;
       } catch {
         return false;
@@ -658,6 +660,7 @@ describe('[P0-7] DirectMqttSignalingTransport & WebRtcRoomTransport — WAN Sign
 
   it('retransmits unacknowledged have-local-offer on joinedNotified sessions and tears down closed ch3 zombies cleanly', async () => {
     let nowMs = 80_000;
+    const signals = encryptedSignals('333444', '', () => nowMs);
     const broker = new MiniMqttBroker();
     const rtc = new ControlledRtcFabric();
     const wsCtor = broker.createWsCtor();
@@ -694,7 +697,7 @@ describe('[P0-7] DirectMqttSignalingTransport & WebRtcRoomTransport — WAN Sign
     let droppedFirstGen2Offer = false;
     broker.dropPredicate = (_topic, payload) => {
       try {
-        const p = JSON.parse(payload);
+        const p = signals.read(_topic, payload);
         if (p.t === 'offer' && p.gen === 2 && !droppedFirstGen2Offer) {
           droppedFirstGen2Offer = true;
           return true;
@@ -720,7 +723,7 @@ describe('[P0-7] DirectMqttSignalingTransport & WebRtcRoomTransport — WAN Sign
 
     const gen2Offers = broker.published.filter((m) => {
       try {
-        const p = JSON.parse(m.payload);
+        const p = signals.read(m.topic, m.payload);
         return p.t === 'offer' && p.gen === 2;
       } catch {
         return false;
@@ -745,6 +748,7 @@ describe('[P0-7] DirectMqttSignalingTransport & WebRtcRoomTransport — WAN Sign
   it('enforces Ch0/Ch1 bufferedAmount > 64KB backpressure guard, replays cached candidates while still gathering, supports disconnectPeer, and sends bye on pagehide', async () => {
     const broker = new MiniMqttBroker();
     const rtc = new ControlledRtcFabric();
+    const signals = encryptedSignals('555666');
     rtc.keepGatheringIncomplete = true; // Keep iceGatheringState === 'gathering' (never 'complete')!
     const wsCtor = broker.createWsCtor();
     const pcCtor = rtc.createCtor();
@@ -807,7 +811,7 @@ describe('[P0-7] DirectMqttSignalingTransport & WebRtcRoomTransport — WAN Sign
       expect(politePc.iceGatheringState).toBe('gathering');
       const iceCountBeforeRetry = broker.published.filter((m) => {
         try {
-          const p = JSON.parse(m.payload);
+          const p = signals.read(m.topic, m.payload);
           return p.t === 'ice' && p.from === 'peer_aaa';
         } catch {
           return false;
@@ -816,22 +820,22 @@ describe('[P0-7] DirectMqttSignalingTransport & WebRtcRoomTransport — WAN Sign
       // Re-inject a retried gen-1 offer into polite's inbox
       const impoliteOffer = broker.published.find((m) => {
         try {
-          return JSON.parse(m.payload).t === 'offer';
+          return signals.read(m.topic, m.payload).t === 'offer';
         } catch {
           return false;
         }
       })!;
-      const retryOfferObj = { ...JSON.parse(impoliteOffer.payload), id: 999_999 };
+      const retryOfferObj = { ...signals.read(impoliteOffer.topic, impoliteOffer.payload), id: 999_999 };
       // Publish retry offer via a throwaway client socket
       const inj = new wsCtor('wss://broker.local/mqtt');
       await settle(15);
-      inj.send(buildMqttPublishPacket(impoliteOffer.topic, JSON.stringify(retryOfferObj)));
+      inj.send(buildMqttPublishPacket(impoliteOffer.topic, signals.seal('peer/peer_aaa', retryOfferObj)));
       await settle(40);
       inj.close();
 
       const iceCountAfterRetry = broker.published.filter((m) => {
         try {
-          const p = JSON.parse(m.payload);
+          const p = signals.read(m.topic, m.payload);
           return p.t === 'ice' && p.from === 'peer_aaa';
         } catch {
           return false;
@@ -863,7 +867,7 @@ describe('[P0-7] DirectMqttSignalingTransport & WebRtcRoomTransport — WAN Sign
       // 3. pagehide fires bye on presence topic
       const byeCountBefore = broker.published.filter((m) => {
         try {
-          return JSON.parse(m.payload).t === 'bye';
+          return signals.read(m.topic, m.payload).t === 'bye';
         } catch {
           return false;
         }
@@ -872,7 +876,7 @@ describe('[P0-7] DirectMqttSignalingTransport & WebRtcRoomTransport — WAN Sign
       for (const fn of Array.from(windowListeners.get('pagehide') ?? [])) fn();
       const byeCountAfter = broker.published.filter((m) => {
         try {
-          return JSON.parse(m.payload).t === 'bye';
+          return signals.read(m.topic, m.payload).t === 'bye';
         } catch {
           return false;
         }

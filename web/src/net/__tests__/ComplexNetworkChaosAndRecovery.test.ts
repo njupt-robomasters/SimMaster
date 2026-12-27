@@ -1,3 +1,4 @@
+import { encryptedSignals } from './fixtures/EncryptedSignals';
 // @vitest-environment jsdom
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -286,7 +287,7 @@ class ChaosMqttBrokerNetwork {
 
           if (net.holdImpoliteOffer) {
             try {
-              const parsed = JSON.parse(payload) as { t?: string; from?: string };
+              const parsed = encryptedSignals('505050').read(topic, payload);
               if (parsed.t === 'offer' && parsed.from === 'peer_zzz') {
                 net.heldImpoliteOfferPackets.push(deliver);
                 return;
@@ -297,7 +298,7 @@ class ChaosMqttBrokerNetwork {
           }
           if (net.reorderGen2IceAheadOfSdp) {
             try {
-              const parsed = JSON.parse(payload) as { t?: string; gen?: number };
+              const parsed = encryptedSignals('515152').read(topic, payload);
               if ((parsed.t === 'offer' || parsed.t === 'answer') && parsed.gen === 2) {
                 // Delay gen-2 SDP behind gen-2 Trickle ICE candidates to simulate real WAN reordering!
                 net.heldGen2SdpPackets.push(deliver);
@@ -1389,10 +1390,11 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
         await politePc.setLocalDescription(politeGlareOffer);
         expect(politePc.signalingState).toBe('have-local-offer');
 
+        const signals = encryptedSignals('505050');
         inj.send(
           buildMqttPublishPacket(
-            impolite.selfInboxTopic,
-            JSON.stringify({
+            signals.route('peer/peer_zzz'),
+            signals.seal('peer/peer_zzz', {
               t: 'offer',
               id: 999901,
               from: 'peer_aaa',
