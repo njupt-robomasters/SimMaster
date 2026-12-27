@@ -79,7 +79,7 @@ function fetchSource(key, target, marker) {
   const file = path.join(cache, name ?? path.basename(url));
   if (!fs.existsSync(file)) {
     const tmp = file + '.part';
-    run('curl', ['--fail', '--location', '--retry', '3', '--output', tmp, url]);
+    run('curl', ['--fail', '--location', '--retry', '3', '--output', path.basename(tmp), url]);
     if (digest(tmp) !== expected) throw new Error('SHA-256 mismatch: ' + tmp);
     fs.renameSync(tmp, file);
   } else if (digest(file) !== expected) throw new Error('SHA-256 mismatch: ' + file);
@@ -87,7 +87,9 @@ function fetchSource(key, target, marker) {
   if (fs.existsSync(pending) || !fs.existsSync(path.join(target, marker))) {
     fs.mkdirSync(target, { recursive: true });
     fs.writeFileSync(pending, expected);
-    run('tar', ['xf', file, '-C', target, '--strip-components', '1']);
+    // MSYS tar treats the drive colon of an absolute archive as a remote host.
+    const dir = path.relative(cache, target).split(path.sep).join('/');
+    run('tar', ['xf', path.basename(file), '-C', dir, '--strip-components', '1']);
     if (!fs.existsSync(path.join(target, marker))) throw new Error('Incomplete source archive: ' + key);
     fs.unlinkSync(pending);
   }
@@ -172,10 +174,34 @@ function integrateMachine() {
   writeChanged(meson, original.replace(marker, 'arm_ss.add(files(' + list + '))\n' + marker));
 }
 
+// Match upstream configure before any network or toolchain work. MSYS2
+// converts the drive prefix to /c/... before configure sees the path.
+export function checkQemuBuildPath(dir, rid) {
+  const sourcePath = rid === 'win-x64' ? dir.replace(/^[A-Za-z]:/, '') : dir;
+  if (/[\s:]/.test(sourcePath)) {
+    throw new Error('QEMU configure requires a build path without spaces or colons: ' + dir);
+  }
+}
+
+function checkWindowsSymlinks() {
+  // Meson's symlink-install-tree.py requires native file symlinks. This
+  // local probe leaves no files and never changes system permissions.
+  const dir = fs.mkdtempSync(path.join(cache, '.symlink-check-'));
+  try {
+    fs.symlinkSync(fileURLToPath(import.meta.url), path.join(dir, 'probe'), 'file');
+  } catch (cause) {
+    throw new Error('QEMU requires a Windows builder with permission to create file symlinks in ' + cache, { cause });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 export function buildQemu(rid, reconfigure = false) {
   const plan = qemuPlan(rid);
   if (rid !== hostRid) throw new Error('QEMU requires a native ' + rid + ' builder');
+  checkQemuBuildPath(root, rid);
   fs.mkdirSync(cache, { recursive: true });
+  if (rid === 'win-x64') checkWindowsSymlinks();
   fetchSource('qemu', source, 'configure');
   fetchSource('dtc', path.join(source, 'subprojects', 'dtc'), 'meson.build');
   if (rid === 'osx-arm64') macDependencies();

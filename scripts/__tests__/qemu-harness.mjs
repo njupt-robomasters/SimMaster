@@ -38,7 +38,7 @@ function string(s) {
 
 // One ELF32 load segment with a Thumb WFI loop, optionally preceded by
 // one STR. The latter requests TX from the guest inside its first quantum.
-function elfImage(board, store) {
+export function elfImage(board, store) {
   const { base } = board.memory.find(m => m.name === 'flash');
   const elf = Buffer.alloc(0x140);
   elf.set([0x7f, 69, 76, 70, 1, 1, 1]);
@@ -106,7 +106,7 @@ export async function probe(t, board, { store, directory, linked = 0 } = {}) {
   fs.mkdirSync(temp, { recursive: true });
   const dir = directory ?? fs.mkdtempSync(path.join(temp, 'qemu 测试-'));
   const manifest = path.join(dir, 'board.json');
-  const elf = path.join(dir, 'test.elf');
+  const elf = path.join(dir, '出厂 固件.elf');
   fs.writeFileSync(manifest, JSON.stringify(board));
   fs.writeFileSync(elf, elfImage(board, store));
   const server = net.createServer();
@@ -136,7 +136,7 @@ export async function probe(t, board, { store, directory, linked = 0 } = {}) {
   const port = server.address().port;
   const machine = 'simmaster-stm32,port=' + port + (linked ? ',can-sync=' + linked : '');
   child = spawn(executable, ['-M', machine, '-nodefaults', '-nographic', '-serial', 'none',
-    '-monitor', 'none', '-icount', 'shift=3,sleep=off', '-kernel', elf], {
+    '-monitor', 'none', '-icount', 'shift=3,sleep=off'], {
     cwd: dir, env: { ...process.env, SIMMASTER_BOARD: manifest },
     stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true,
   });

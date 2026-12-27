@@ -2,7 +2,8 @@
 
 - `node scripts/build-qemu.mjs` 在本机按 RID 构建 QEMU 9.2.4。仅启用 `arm-softmmu`，并注册 `-M simmaster-stm32`。上游源码和构建目录仅在 `tools/cache/qemu/`，产物在 `build/qemu/<rid>/`。
 - Apple Silicon 需 Node 22、命令行开发工具及 uv。Python、Meson、Ninja、GLib 和其他库全部在工作树内准备。Linux x64 使用原生 QEMU 工具链，Windows x64 使用 MSYS2 UCRT64 的 shell、Python、Meson、Ninja、GLib 和静态库。
-- 运行期每板一个本机进程。宿主通过 `SIMMASTER_BOARD` 指向由 `*.board.json` 与 `ecu.json` 合成的清单。只在初始化时装载开启的外设。所有端口绑定回环随机端口，私有存储由宿主指定。
+- QEMU 上游 configure 要求构建路径无空白或冒号（MSYS2 盘符除外）。Windows 还需当前构建用户可建立原生文件符号链接。脚本在下载前校验，保留系统权限与配置。
+- 运行期每板一个本机进程。宿主通过 `SIMMASTER_BOARD` 指向由 `*.board.json` 与 `ecu.json` 合成的清单。只在初始化时装载开启的外设。所有端口绑定回环随机端口，板载存储目录与出厂 ELF 文件名只经 Wire v7 传输 UTF-8 字符串，安装路径及固件路径允许中文和空格。
 - `machine.c` 装配 QEMU 原生 ARMv7M、FPU、NVIC、SysTick、MPU、内存、共享中断线与 MMIO。寄存器按外设及硬件修订组织，车型、机器人控制与物理逻辑保留在宿主。
 - `wire.c` 使用 Wire v7。每个 1 ms 量子最多运行 `MIPS × 1000` 条指令，`-icount shift=3,sleep=off` 允许 WFI 跳至下个中断或量子边界。等待宿主期间停止虚拟时钟。调试暂停与时间围栏分开处理。帧起始时取回 socket，Windows 下恢复事件循环隐式切换的阻塞模式，接收固定字段和负载时允许 TCP 分段。
 - 宿主先向所有板写入一整包，再接收仲裁结果并推进 MuJoCo。虚拟 CAN 为 1 Mbit/s 经典 CAN，按帧格式与 DLC 算总线占用，不含数据相关位填充。只有显式协商 `can-sync` 时，状态包后附独立待仲裁帧包。双端在下一量子共同仲裁，接收帧不会再转发。

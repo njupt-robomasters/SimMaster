@@ -55,7 +55,7 @@ typedef struct {
     uint8_t *flash_data, *mram_data;
     uint32_t flash_size, mram_size;
     bool user_firmware, held, running, tracing;
-    char *store, *factory, *kernel;
+    char *store, *factory;
     int64_t tick, tick_start, tick_length;
     uint32_t overflows;
     uint8_t imu[12];

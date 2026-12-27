@@ -153,7 +153,9 @@ bool sm_storage_load(unsigned action, const uint8_t *elf, size_t size, Error **e
     }
     sm_storage_flush();
     bool user = program || (action != 0xa0 && g_file_test(elf_path, G_FILE_TEST_EXISTS));
-    const char *path = action == 0 ? sm.kernel : (user ? elf_path : sm.factory);
+    /* Both filenames come from the UTF-8 Wire handshake. Windows argv uses
+     * the process code page and cannot reliably carry a GLib filename. */
+    const char *path = user ? elf_path : sm.factory;
     g_autofree char *file = NULL;
     if (!elf) {
         if (!g_file_get_contents(path, &file, &size, NULL)) {

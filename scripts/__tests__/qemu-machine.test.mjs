@@ -2,12 +2,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { qemuPlan } from '../build-qemu.mjs';
-import { boards, native, probe, u32 } from './qemu-harness.mjs';
+import { checkQemuBuildPath, qemuPlan } from '../build-qemu.mjs';
+import { boards, elfImage, native, probe, u32 } from './qemu-harness.mjs';
 
 for (const rid of ['osx-arm64', 'linux-x64', 'win-x64']) {
   test('minimal native QEMU build for ' + rid, () => {
     const plan = qemuPlan(rid);
+    const base = rid === 'win-x64' ? 'C:/work' : '/work';
+    checkQemuBuildPath(base + '/单片机', rid);
+    assert.throws(() => checkQemuBuildPath(base + '/source build', rid), /spaces or colons/);
+    assert.throws(() => checkQemuBuildPath(base + '/source:build', rid), /spaces or colons/);
     assert.equal(plan.exe, rid === 'win-x64' ? 'qemu-system-arm.exe' : 'qemu-system-arm');
     assert.ok(plan.output.endsWith(path.join('build', 'qemu', rid)));
     assert.deepEqual(plan.configure.filter(k => k.startsWith('--target-list=')), ['--target-list=arm-softmmu']);
@@ -149,6 +153,34 @@ for (const board of boards) {
       await register(ispr + 0x80, bit);
       assert.equal((await register(ispr)) & bit, 0);
     }
+  });
+
+  test(name + ' Wire UTF-8 paths preserve programmed firmware across a cold start and factory reset', native, async t => {
+    const address = board.memory.find(m => m.name === 'sram' || m.name === 'axiSram').base;
+    const store = { address, value: 0x12345678 };
+    const factory = await probe(t, board, { store });
+    assert.match(factory.dir, /qemu 测试-/);
+    await factory.step();
+    assert.equal(await factory.register(address), store.value);
+
+    const programmed = 0xabcdef01;
+    const elf = elfImage(board, { address, value: programmed });
+    const override = path.join(factory.dir, 'firmware.elf');
+    factory.debug.send(Buffer.from([6, 1]), u32(elf.length), elf);
+    assert.deepEqual(await factory.debug.read(1), Buffer.from([0]));
+    assert.deepEqual(fs.readFileSync(override), elf);
+    await factory.step();
+    assert.equal(await factory.register(address), programmed);
+    await factory.close();
+
+    const reboot = await probe(t, board, { directory: factory.dir, store });
+    await reboot.step();
+    assert.equal(await reboot.register(address), programmed);
+    assert.equal(await reboot.select(0xa0), 1);
+    assert.equal(fs.existsSync(override), false);
+    await reboot.step();
+    assert.equal(await reboot.register(address), store.value);
+    await reboot.close();
   });
 
   test(name + ' flash sectors persist across exits and support board erase', native, async t => {

@@ -309,13 +309,12 @@ static void sm_init(MachineState *machine)
         sm_fail("SIMMASTER_BOARD must name a readable board profile");
     }
     sm.profile = qobject_to(QDict, qobject_from_json(json, &error_fatal));
-    if (!sm.profile || !machine->kernel_filename || !sm.port || sm.port > UINT16_MAX ||
+    if (!sm.profile || !sm.port || sm.port > UINT16_MAX ||
         !icount_enabled() || icount_to_ns(1) != 8) {
-        sm_fail("expected -kernel ELF, loopback port, -icount shift=3,sleep=off");
+        sm_fail("expected loopback port and -icount shift=3,sleep=off");
     }
     sm.platform = qdict_get_str(sm.profile, "platform");
     sm.frequency = qdict_get_int(sm.profile, "frequency");
-    sm.kernel = machine->kernel_filename;
     sm.tracing = g_getenv("SIMMASTER_QEMU_TRACE") != NULL;
     if (!sm.mips) {
         sm.mips = qdict_get_int(sm.profile, "defaultMips");
