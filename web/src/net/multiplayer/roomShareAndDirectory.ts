@@ -399,9 +399,15 @@ export function resolveCombinedRelays(
   customRelays: CustomRelayHints | undefined,
   relays: RelayPool,
 ): { mqttRelayUrls: string[]; nostrRelayUrls: string[] } {
+  const configured = relays.getRelays();
+  const enabled = (kind: 'mqtt' | 'nostr') => {
+    const disabled = new Set(normalizeRelayList(configured.filter((r) => r.kind === kind && !r.enabled).map((r) => r.url)));
+    const hints = normalizeRelayList(customRelays?.[kind]).filter((url) => !disabled.has(url));
+    return Array.from(new Set([...hints, ...relays.getEnabledUrls(kind)]));
+  };
   return {
-    mqttRelayUrls: Array.from(new Set([...(customRelays?.mqtt ?? []), ...relays.getEnabledUrls('mqtt')])),
-    nostrRelayUrls: Array.from(new Set([...(customRelays?.nostr ?? []), ...relays.getEnabledUrls('nostr')])),
+    mqttRelayUrls: enabled('mqtt'),
+    nostrRelayUrls: enabled('nostr'),
   };
 }
 

@@ -467,6 +467,10 @@ export class DirectMqttLobbyClient {
     const packetType = (header >> 4) & 0x0f;
     if (packetType === 2) {
       // CONNACK
+      if (body.byteLength >= 2 && body[1] !== 0 && this.ws) {
+        this.handleSocketDrop(this.ws, 'connection-refused');
+        return;
+      }
       if (body.byteLength >= 2 && body[1] === 0 && !this.connected) {
         const now = this.nowFn();
         this.connected = true;
@@ -511,6 +515,10 @@ export class DirectMqttLobbyClient {
     if (packetType === 9) {
       // SUBACK — broker confirmed subscriptions are active.
       if (this.connected && body.byteLength >= 2) {
+        if (body.subarray(2).includes(0x80) && this.ws) {
+          this.handleSocketDrop(this.ws, 'subscription-refused');
+          return;
+        }
         this.clearSubackFallback();
         this.markSubscribedAndReady();
       }

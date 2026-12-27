@@ -7,6 +7,7 @@ import {
   type MqttLobbyWebSocketConstructorLike,
 } from './DirectMqttLobbyClient';
 import { ExponentialBackoffScheduler, OnlineNetworkWatcher } from './ReconnectBackoff';
+import { NostrSignaling } from './NostrSignaling';
 import {
   DATA_CHANNEL_SPECS,
   getQuietRtcPeerConnectionCtor,
@@ -31,6 +32,8 @@ const MAX_UNRELIABLE_BUFFERED_BYTES = 64 * 1024;
 export interface DirectMqttSignalingDiagnostics {
   connectedBrokers: number;
   totalBrokers: number;
+  connectedNostrRelays?: number;
+  totalNostrRelays?: number;
   discoveredPeers: number;
   connectedPeers: number;
   failedIcePeers: number;
@@ -44,6 +47,9 @@ export interface DirectMqttSignalingOptions {
   password?: string;
   iceServers: RTCIceServer[];
   mqttRelayUrls: string[];
+  nostrRelayUrls?: string[];
+  /** A joining guest can reach a live MQTT broker that the host cannot reach. */
+  awaitingHost?: () => boolean;
   selfId?: string;
   presenceIntervalMs?: number;
   handshakeTimeoutMs?: number;
@@ -128,6 +134,10 @@ export class DirectMqttSignalingTransport {
   private readonly handshakeTimeoutMs: number;
   private readonly maxIceRestartAttempts: number;
   private readonly mqttClients: DirectMqttLobbyClient[] = [];
+  private nostr?: NostrSignaling;
+  private readonly nostrPeers = new Set<string>();
+  private mqttGraceTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastMqttDeliveryMs = -Infinity;
   private readonly sessions = new Map<string, PeerSession>();
   private localNatType: NatType = 'unknown';
   private iceServers: RTCIceServer[];
@@ -217,6 +227,8 @@ export class DirectMqttSignalingTransport {
     return {
       connectedBrokers,
       totalBrokers: brokerStates.length,
+      connectedNostrRelays: this.nostr?.connected ?? 0,
+      totalNostrRelays: this.nostr?.total ?? 0,
       discoveredPeers: this.discoveredPeers.size,
       connectedPeers: this.getPeerIds().length,
       failedIcePeers: this.failedIcePeers.size,
@@ -290,7 +302,8 @@ export class DirectMqttSignalingTransport {
           .filter((u) => u.startsWith('wss://') || u.startsWith('ws://')),
       ),
     );
-    if (uniqueUrls.length === 0) {
+    const nostrUrls = this.options.nostrRelayUrls ?? [];
+    if (uniqueUrls.length === 0 && (!nostrUrls.length || !globalThis.crypto?.subtle)) {
       throw new Error('No valid MQTT relay URLs configured for DirectMqttSignalingTransport');
     }
 
@@ -303,12 +316,14 @@ export class DirectMqttSignalingTransport {
         wsCtor,
         clientId: `sg_${bytesToHex(getRandomBytes(8))}`,
         subscribeTopics: [this.presenceTopic, this.selfInboxTopic],
-        onPublish: (_topic, payloadUtf8) => {
+        onPublish: (topic, payloadUtf8) => {
+          if (topic !== this.presenceTopic && topic !== this.selfInboxTopic) return;
+          this.lastMqttDeliveryMs = this.nowFn();
           this.handleInboundPayload(payloadUtf8);
         },
         onConnected: () => {
           this.callbacks.onBrokerStateChange?.(url, true);
-          this.publishPresenceToClient(client, false);
+          client.publish(this.presenceTopic, this.presencePayload());
         },
         onDisconnected: () => {
           this.callbacks.onBrokerStateChange?.(url, false);
@@ -318,6 +333,16 @@ export class DirectMqttSignalingTransport {
       this.mqttClients.push(client);
       client.start();
     }
+
+    // Both ends listen. Only the end missing MQTT sends a discovery probe. A healthy
+    // host must be able to reply to that probe without opening a second WebRTC room.
+    if (uniqueUrls.length && nostrUrls.length) {
+      this.mqttGraceTimer = setTimeout(() => {
+        this.mqttGraceTimer = null;
+        this.announceNostrIfNeeded();
+      }, 1_000);
+    }
+    this.setNostrRelays(nostrUrls);
 
     this.presenceTimer = setInterval(() => {
       if (this.closed) return;
@@ -350,6 +375,40 @@ export class DirectMqttSignalingTransport {
       };
       window.addEventListener('pagehide', this.pageHideListener);
     }
+  }
+
+  get activeStrategies(): ('mqtt' | 'nostr')[] {
+    const active: ('mqtt' | 'nostr')[] = [];
+    if (this.mqttClients.length) active.push('mqtt');
+    if (this.nostr?.total) active.push('nostr');
+    return active;
+  }
+
+  setNostrRelays(urls: string[]): void {
+    if (this.closed || !this.started || !globalThis.crypto?.subtle) return;
+    if (!urls.length) {
+      this.nostr?.setRelays([]);
+      this.nostrPeers.clear();
+      return;
+    }
+    this.nostr ??= new NostrSignaling({
+      wsCtor: this.options.wsCtor ?? (WebSocket as unknown as MqttLobbyWebSocketConstructorLike),
+      presenceTopic: this.presenceTopic,
+      inboxTopic: this.selfInboxTopic,
+      onReady: () => this.announceNostrIfNeeded(),
+      onSignal: (payload) => this.handleInboundPayload(payload, true),
+      onWarning: this.callbacks.onWarning,
+    }, this.options.roomCode, this.options.password);
+    this.nostr.setRelays(urls);
+  }
+
+  private announceNostrIfNeeded(): void {
+    if (this.closed || this.mqttGraceTimer !== null || !this.nostr?.total) return;
+    // A broker may accept CONNECT but silently drop SUBSCRIBE or PUBLISH. The
+    // subscribed MQTT 3.1.1 presence echo confirms both directions even in an empty room.
+    const recentDelivery = this.nowFn() - this.lastMqttDeliveryMs < 2 * this.presenceIntervalMs;
+    if (recentDelivery && this.mqttClients.some((client) => client.isReady) && !this.options.awaitingHost?.()) return;
+    void this.nostr.publish(this.presenceTopic, this.presencePayload());
   }
 
   send(channel: DataChannelIndex, payload: Uint8Array, targetPeerId?: string): void {
@@ -392,6 +451,7 @@ export class DirectMqttSignalingTransport {
     const session = this.sessions.get(peerId);
     if (!session) return;
     this.sendPeerSignal(peerId, { t: 'bye' });
+    this.nostrPeers.delete(peerId);
     this.discoveredPeers.delete(peerId);
     this.failedIcePeers.delete(peerId);
     this.lastPresenceReplyByPeer.delete(peerId);
@@ -475,6 +535,7 @@ export class DirectMqttSignalingTransport {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    if (this.mqttGraceTimer !== null) clearTimeout(this.mqttGraceTimer);
 
     if (this.presenceTimer !== null) {
       clearInterval(this.presenceTimer);
@@ -496,15 +557,9 @@ export class DirectMqttSignalingTransport {
     }
 
     // Best-effort bye notification so remote peers close cleanly without waiting for timeout.
-    this.publishToAllBrokers(
-      this.presenceTopic,
-      JSON.stringify({
-        t: 'bye',
-        id: this.nextMsgId++,
-        from: this.selfId,
-      } satisfies SignalingWireMessage),
-      true,
-    );
+    const bye = JSON.stringify({ t: 'bye', id: this.nextMsgId++, from: this.selfId } satisfies SignalingWireMessage);
+    this.publishToAllBrokers(this.presenceTopic, bye, true);
+    const notify = this.nostrPeers.size ? this.nostr?.publish(this.presenceTopic, bye) : undefined;
 
     const activeSessions = Array.from(this.sessions.values());
     this.sessions.clear();
@@ -520,30 +575,25 @@ export class DirectMqttSignalingTransport {
     this.failedIcePeers.clear();
     this.seenMsgIdsByPeer.clear();
     this.lastPresenceReplyByPeer.clear();
+    this.nostrPeers.clear();
+    if (notify) await notify;
+    this.nostr?.setRelays([]);
+    this.nostr = undefined;
   }
 
-  private publishPresenceToClient(client: DirectMqttLobbyClient, reply: boolean, targetPeerId?: string): void {
-    const msg: SignalingWireMessage = {
+  private presencePayload(): string {
+    return JSON.stringify({
       t: 'presence',
       id: this.nextMsgId++,
       from: this.selfId,
       ts: this.nowFn(),
       natType: this.localNatType,
-      ...(reply ? { reply: true } : {}),
-    };
-    const topic = targetPeerId ? this.peerInboxTopic(targetPeerId) : this.presenceTopic;
-    client.publish(topic, JSON.stringify(msg));
+    } satisfies SignalingWireMessage);
   }
 
   private broadcastPresence(): void {
-    const msg: SignalingWireMessage = {
-      t: 'presence',
-      id: this.nextMsgId++,
-      from: this.selfId,
-      ts: this.nowFn(),
-      natType: this.localNatType,
-    };
-    this.publishToAllBrokers(this.presenceTopic, JSON.stringify(msg));
+    this.publishToAllBrokers(this.presenceTopic, this.presencePayload());
+    this.announceNostrIfNeeded();
   }
 
   private sendPresenceReply(peerId: string, force = false): void {
@@ -576,7 +626,14 @@ export class DirectMqttSignalingTransport {
     const msg: SignalingWireMessage = body.t === 'presence'
       ? { ...header, ...body, natType: this.localNatType }
       : { ...header, to: peerId, ...body };
-    this.publishToAllBrokers(this.peerInboxTopic(peerId), JSON.stringify(msg));
+    const topic = this.peerInboxTopic(peerId);
+    const payload = JSON.stringify(msg);
+    const viaNostr = this.nostrPeers.has(peerId);
+    if (this.nostr?.connected && (viaNostr || !this.mqttClients.some((client) => client.isReady))) {
+      void this.nostr.publish(topic, payload);
+      return;
+    }
+    this.publishToAllBrokers(topic, payload);
   }
 
   private publishToAllBrokers(topic: string, payloadUtf8: string, allowBeforeSuback = false): void {
@@ -611,7 +668,7 @@ export class DirectMqttSignalingTransport {
     return false;
   }
 
-  private handleInboundPayload(payloadUtf8: string): void {
+  private handleInboundPayload(payloadUtf8: string, viaNostr = false): void {
     if (this.closed) return;
     let parsed: SignalingWireMessage;
     try {
@@ -624,6 +681,9 @@ export class DirectMqttSignalingTransport {
     if (!from || from === this.selfId) return;
     if ('to' in parsed && parsed.to && parsed.to !== this.selfId) return;
     if (this.isDuplicateMessage(from, parsed.id)) return;
+    // A peer that comes back over MQTT can use it immediately, even during ICE restart.
+    if (viaNostr) this.nostrPeers.add(from);
+    else if (parsed.t === 'presence' && !parsed.reply) this.nostrPeers.delete(from);
 
     switch (parsed.t) {
       case 'presence': {
@@ -790,6 +850,7 @@ export class DirectMqttSignalingTransport {
   }
 
   private handlePeerBye(peerId: string): void {
+    this.nostrPeers.delete(peerId);
     this.discoveredPeers.delete(peerId);
     this.failedIcePeers.delete(peerId);
     this.lastPresenceReplyByPeer.delete(peerId);

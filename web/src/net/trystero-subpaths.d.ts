@@ -17,6 +17,7 @@ declare module 'trystero/mqtt' {
 
 declare module 'trystero/nostr' {
   import type { BaseRoomConfig, RelayConfig, Room, TurnConfig } from 'trystero';
+  export function createEvent(topic: string, content: string): Promise<string>;
   export function joinRoom(
     config: BaseRoomConfig & RelayConfig & TurnConfig,
     roomId: string,
