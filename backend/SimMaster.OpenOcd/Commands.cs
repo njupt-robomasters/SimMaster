@@ -31,7 +31,22 @@ internal sealed class Commands(SwdClient board)
         const string wrapped = "set _ep_rc [catch {";
         int end = script.IndexOf("} _ep_msg]", StringComparison.Ordinal);
         if (script.StartsWith(wrapped, StringComparison.Ordinal) && end >= wrapped.Length)
-            return "EP_OK:" + Execute(script[wrapped.Length..end].Trim());
+        {
+            var body = script[wrapped.Length..end].Trim();
+            if (script.Contains("EP_CONTROL_OK", StringComparison.Ordinal))
+            {
+                var action = Regex.Match(body, @"\b(halt|resume|reset run); poll;");
+                if (!action.Success) throw new NotSupportedException("Unknown probe operation.");
+                var expected = Regex.Match(body, "curstate] ne \"(running|halted)\"");
+                if (expected.Success && State != expected.Groups[1].Value)
+                    return "EP_CONTROL_ERROR Target is no longer " + expected.Groups[1].Value;
+                Execute(action.Groups[1].Value);
+                return "EP_CONTROL_OK " + State;
+            }
+            return "EP_OK:" + Execute(body);
+        }
+        if (script.StartsWith("proc _ep_target_word ", StringComparison.Ordinal))
+            return CheckTargetIdentity(script);
         if (script.Contains("_ep_flash_check {", StringComparison.Ordinal))
         {
             var ranges = Regex.Matches(script, @"\{(\d+) (\d+)\}");
@@ -49,13 +64,6 @@ internal sealed class Commands(SwdClient board)
         if (program >= 0 && script.StartsWith("proc ", StringComparison.Ordinal))
             script = "program " + script[(program + "_ep_flash_program ".Length)..] + " verify reset exit";
         if (script.StartsWith("proc ", StringComparison.Ordinal)) return "";
-        if (script.Contains("EP_CONTROL_OK", StringComparison.Ordinal))
-        {
-            var action = Regex.Match(script, @"\b(halt|resume|reset run); poll;");
-            if (!action.Success) throw new NotSupportedException("Unknown probe operation.");
-            Execute(action.Groups[1].Value);
-            return "EP_CONTROL_OK " + State;
-        }
         if (script.StartsWith("if {$_ep_poll_ok}", StringComparison.Ordinal)) return "EP_KV state " + State;
         if (script.StartsWith("catch { if ", StringComparison.Ordinal))
             return board.Status().Halted ? Registers([]) : "";
@@ -67,6 +75,39 @@ internal sealed class Commands(SwdClient board)
             if (Shutdown) break;
         }
         return string.Join('\n', answers);
+    }
+
+    private string CheckTargetIdentity(string script)
+    {
+        // EmberProbe's automatic probe selection compares silicon family and
+        // unique ID before it runs any debug or flash commands. Read the same
+        // registers the selected board exposes to GDB and Tcl.
+        uint ReadWord(uint address) => BinaryPrimitives.ReadUInt32LittleEndian(board.Read(address, 4));
+        var cpuid = ReadWord(0xe000ed00);
+        var idcode = ReadWord(board.Profile.DebugIdAddress);
+        var uid = string.Concat(Enumerable.Range(0, board.Profile.Uid.Length)
+            .Select(i => ReadWord(board.Profile.UidAddress + (uint)i * 4).ToString("X8")));
+        Console.Error.WriteLine($"EP_TARGET_ID cpuid={cpuid:X8} idcode={idcode:X8} uid={uid}");
+
+        var check = Regex.Match(script, @"foreach \{_ep_field _ep_value\} \{([^}]+)\}");
+        if (!check.Success) return "";
+        var expected = check.Groups[1].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 0; i < expected.Length; i += 2)
+        {
+            // The probe masks CPU variant/revision and DBGMCU revision when
+            // generating the expected values, retaining the entire UID.
+            string actual = expected[i] switch
+            {
+                "cpuid" => (cpuid & 0xff0ffff0).ToString("X8"),
+                "idcode" => (idcode & 0x00000fff).ToString("X8"),
+                "uid" => uid,
+                _ => throw new InvalidDataException("Unknown target identity field.")
+            };
+            if (i + 1 < expected.Length && actual.Equals(expected[i + 1], StringComparison.OrdinalIgnoreCase)) continue;
+            Console.Error.WriteLine("EP_TARGET_MISMATCH " + expected[i]);
+            throw new InvalidOperationException("The active SWD board differs from the selected target.");
+        }
+        return "";
     }
 
     private static IEnumerable<string> Split(string input, bool commands = false)

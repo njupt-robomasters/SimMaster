@@ -565,6 +565,15 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         Assert.Equal(0, downStarted.GdbPort);
         Assert.False(downStarted.GdbConnected);
 
+        // Use the advertised Tcl listener immediately, with no startup delay.
+        Assert.Equal("1", await QueryOpenOcdAsync(tclPort, "emberprobe_read_scatter version"));
+        Assert.Equal("41c20f41\n13640710", await QueryOpenOcdAsync(tclPort,
+            "emberprobe_read_scatter {0xe000ed00 32 1} {0xe0042000 32 1}"));
+        var mismatch = await QueryOpenOcdAsync(tclPort,
+            "proc _ep_target_word {address count} {}; foreach {_ep_field _ep_value} {idcode 00000483} {}");
+        Assert.StartsWith("EP_ERR:", mismatch);
+        Assert.Equal("running", await QueryOpenOcdAsync(tclPort, "poll"));
+
         // A live helper process is not a ready proxy. Report the exact occupied
         // port and leave the MCU running so the next toggle can recover.
         using (var blocker = new TcpListener(IPAddress.Loopback, 0))
@@ -750,6 +759,25 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         gdb.Start();
         tcl.Start();
         return (((IPEndPoint)gdb.LocalEndpoint).Port, ((IPEndPoint)tcl.LocalEndpoint).Port);
+    }
+
+    private static async Task<string> QueryOpenOcdAsync(int port, string command)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, port, timeout.Token);
+        using var stream = client.GetStream();
+        await stream.WriteAsync(Encoding.UTF8.GetBytes(command + '\x1a'), timeout.Token);
+        var response = new byte[1024];
+        int size = 0;
+        while (size < response.Length)
+        {
+            int read = await stream.ReadAsync(response.AsMemory(size), timeout.Token);
+            if (read == 0) throw new EndOfStreamException("OpenOCD closed the Tcl connection.");
+            size += read;
+            if (response[size - 1] == 0x1a) return Encoding.UTF8.GetString(response, 0, size - 1);
+        }
+        throw new InvalidDataException("Unexpectedly long Tcl reply.");
     }
 
     private static async Task SendEnvelopeAsync<T>(ClientWebSocket ws, string? id, string type, T payload)
