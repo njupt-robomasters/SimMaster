@@ -513,8 +513,7 @@ export class SimMasterRuntime {
     const store = useAppStore.getState();
     const existingId = identityService.getIdentity();
     if (existingId) store.setIdentity(existingId);
-    store.setRelays(this.relayPool.getRelays());
-    store.setTurnConfig(this.turnResolver.getConfig());
+    useAppStore.setState({ relays: this.relayPool.getRelays(), turnConfig: this.turnResolver.getConfig() });
 
     audioManager.installUnlockHooks();
     audioManager.setAssetManager(this.assets);

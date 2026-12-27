@@ -191,6 +191,31 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     vi.unstubAllGlobals();
   });
 
+  it('saves a signaling list once per edit without dispatching another save while mirroring it', async () => {
+    const { manager } = makeMockAssetManager(makeTestManifest());
+    const runtime = new SimMasterRuntime({ assetManager: manager, enableWasmWorker: false, registerGlobalDiag: false });
+    runtime.subscribeArenaAssetsReady((arena, venue) => runtime.notifyArenaVisualReady(arena, venue));
+    const replace = vi.spyOn(runtime.relayPool, 'replaceRelays');
+    try {
+      await runtime.bootstrap();
+      const store = useAppStore.getState();
+      const defaults = store.relays;
+      expect(replace).not.toHaveBeenCalled();
+      const added = store.addRelay('mqtt', 'wss://Example.org/mqtt');
+      expect(replace).toHaveBeenCalledTimes(1);
+      expect(useAppStore.getState().relays.at(-1)?.url).toBe('wss://example.org/mqtt');
+      store.toggleRelay(added.id);
+      expect(runtime.relayPool.getRelays().at(-1)?.enabled).toBe(false);
+      store.removeRelay(added.id);
+      store.setRelays(defaults);
+      expect(replace).toHaveBeenCalledTimes(4);
+      expect(runtime.relayPool.getRelays()).toEqual(useAppStore.getState().relays);
+    } finally {
+      await runtime.dispose();
+      manager.dispose();
+    }
+  });
+
   it('finishes a fast code join on the host arena when the checkpoint arrives during the first visual commit', async () => {
     const { manager } = makeMockAssetManager(makeTestManifest());
     await manager.loadManifest();

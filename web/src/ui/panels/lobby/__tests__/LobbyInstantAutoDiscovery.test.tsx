@@ -421,6 +421,33 @@ describe('Join Match Instant Auto-Discovery', () => {
     expect(broker.clients.size).toBe(0);
   });
 
+  it('does not count an already failed menu connection as a pending broker on entry', async () => {
+    vi.useFakeTimers();
+    const broker = createStrictMqttBrokerMock({ openDelayMs: 1800, connackDelayMs: 100, subackDelayMs: 100 });
+    const dir = new WebRtcLobbyDirectory({
+      mqttRelayUrls: ['wss://a.example/mqtt', 'wss://b.example/mqtt'], mqttWebSocketImpl: broker.WsCtor,
+    });
+    try {
+      await dir.start();
+      const [first, second] = [...broker.clients];
+      first.simulateServerDrop();
+      dir.queryNow();
+      const done = vi.fn();
+      void dir.waitForInitialScan().then(done);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(done).not.toHaveBeenCalled();
+      second.simulateServerDrop();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(done).toHaveBeenCalledOnce();
+      dir.queryNow();
+      void dir.waitForInitialScan().then(done);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(done).toHaveBeenCalledTimes(2);
+    } finally {
+      await dir.stop();
+    }
+  });
+
   it('ends an empty scan only after the last failed broker or the post-query grace/deadline', async () => {
     vi.useFakeTimers();
     for (const mode of ['fail', 'grace', 'deadline'] as const) {

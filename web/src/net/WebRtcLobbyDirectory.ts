@@ -123,12 +123,17 @@ export class WebRtcLobbyDirectory {
   queryNow(): void {
     if (!this.started) return;
     this.beginScan();
+    // A menu preconnection can fail just before the lobby mounts. Only a live
+    // attempt can answer this scan. A broker in backoff must not hold it open.
+    if (this.finishScan) {
+      for (const client of this.mqttClients) this.pendingBrokers.add(client.url);
+    }
     for (const client of this.mqttClients) {
-      if (this.finishScan) this.pendingBrokers.add(client.url);
       client.reconnectIfNeeded();
+      if (!client.hasActiveSocket) this.pendingBrokers.delete(client.url);
       this.query(client);
     }
-    if (!this.mqttClients.length) this.finishScan?.();
+    if (!this.pendingBrokers.size && !this.queryGrace) this.finishScan?.();
     this.broadcastHostedEntry();
   }
 

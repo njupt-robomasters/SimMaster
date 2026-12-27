@@ -1122,11 +1122,11 @@ function buildMultiplayerCommands(
 
     saveRelays: (relays) => {
       if (deps.relayPool) {
-        const updated = deps.relayPool.replaceRelays(relays);
-        useAppStore.getState().setRelays(updated);
+        // setRelays dispatches this command. Only mirror the normalized result here.
+        useAppStore.setState({ relays: deps.relayPool.replaceRelays(relays) });
       } else {
         saveRelayPool(relays);
-        useAppStore.getState().setRelays(relays);
+        useAppStore.setState({ relays });
       }
     },
 

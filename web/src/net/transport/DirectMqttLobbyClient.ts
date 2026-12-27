@@ -202,6 +202,11 @@ export class DirectMqttLobbyClient {
     return this.isConnected && this.subscribed;
   }
 
+  /** Includes the WebSocket, CONNACK and SUBACK handshakes, but not reconnect backoff. */
+  get hasActiveSocket(): boolean {
+    return !this.closed && (this.ws?.readyState === 0 || this.ws?.readyState === 1);
+  }
+
   start(): void {
     if (this.closed || this.ws) return;
     this.reconnectBackoff.cancel();
@@ -251,7 +256,7 @@ export class DirectMqttLobbyClient {
 
   reconnectIfNeeded(minCooldownMs = 1500): void {
     if (this.closed) return;
-    if (this.ws && (this.ws.readyState === 0 || this.ws.readyState === 1)) {
+    if (this.hasActiveSocket) {
       // Detect dead half-open socket even when readyState === 1.
       if (
         this.awaitingPingRespSinceMs !== null &&
