@@ -510,6 +510,17 @@ test('clean desktop layout stages app/icons, resources/package-manifest.json, ro
   }
 });
 
+test('Pages deploys the static ZIP unless the web build enables hosted TURN', () => {
+  const release = fs.readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
+  const globals = release.split('\njobs:')[0];
+  assert.ok(globals.includes("VITE_ENABLE_CF_TURN: ${{ vars.VITE_ENABLE_CF_TURN == 'true' && 'true' || 'false' }}"));
+  const pages = release.split('\n  deploy-cloudflare-pages:')[1];
+  const checkouts = pages.split('\n      - ').filter(step => step.includes('actions/checkout@'));
+  assert.equal(checkouts.length, 1);
+  assert.ok(checkouts[0].includes("if: env.VITE_ENABLE_CF_TURN == 'true'"));
+  assert.ok(pages.includes('wrangler@3 pages deploy build/pages-deploy'));
+});
+
 test('packageWebRelease bundles repo-root LICENSE and THIRD-PARTY-LICENSES.md alongside index.html and _headers', async () => {
   const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-legal-'));
   try {

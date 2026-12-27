@@ -20,6 +20,7 @@ env:
   PNPM_VERSION: '9'
   RENODE_VERSION: '1.17.1'
   MUJOCO_VERSION: '3.17.0'
+  VITE_ENABLE_CF_TURN: ${{ vars.VITE_ENABLE_CF_TURN == 'true' && 'true' || 'false' }}
 
 jobs:
   web-and-desktop-build:
@@ -665,7 +666,9 @@ jobs:
     runs-on: ubuntu-latest
     environment: simmaster
     steps:
-      - name: Checkout repository (for root functions/)
+      # Wrangler discovers functions/ in the working directory. Static releases use only the ZIP.
+      - name: Checkout Pages Functions for hosted TURN
+        if: env.VITE_ENABLE_CF_TURN == 'true'
         uses: actions/checkout@v4
 
       - name: Setup Node.js
@@ -745,7 +748,7 @@ jobs:
           print(f"Verified {zip_path} -> {out_dir} (index.html + _headers present, all files <= 25 MiB)")
           PY
 
-      - name: Deploy web bundle and Pages Functions to Cloudflare Pages
+      - name: Deploy web bundle to Cloudflare Pages
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -756,4 +759,5 @@ jobs:
           npx --yes wrangler@3 pages deploy build/pages-deploy \
             --project-name="$CF_PROJECT" \
             --branch="$CF_BRANCH" \
+            --commit-hash="$GITHUB_SHA" \
             --commit-dirty=true

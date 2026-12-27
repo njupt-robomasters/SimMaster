@@ -82,12 +82,12 @@ max-port=65535
 
 适合公网托管站点，不在前端暴露 `static-auth-secret`。仓库内置 [`functions/api/turn-credentials.ts`](../functions/api/turn-credentials.ts) 实现了 `draft-uberti-behave-turn-rest`（HMAC-SHA1 临时凭证，默认 TTL 3600 秒）：
 
-1. 将站点部署至 Cloudflare Pages，保留仓库根目录 `functions/`。
+1. 默认发布仅上传静态 Web 包。自管部署启用签发服务时，从含有 `functions/` 的仓库根目录执行 Wrangler。
 2. 在 Cloudflare Pages 项目的 **Settings → Environment variables** 配置：
    - `TURN_SHARED_SECRET`：与 `coturn.conf` 一致的 `static-auth-secret`
    - `TURN_URLS`：逗号分隔的节点列表，如 `turn:turn.example.com:3478?transport=udp,turns:turn.example.com:5349?transport=tcp`
    - `TURNSTILE_SECRET_KEY`（可选）：启用 Cloudflare Turnstile 人机校验防止中继滥用
-3. 服务端部署完毕后，维护者可在构建 Web 时设置 `VITE_ENABLE_CF_TURN=true`，再从网络设置选择 `CF Functions`。默认构建隐藏此入口，旧版 `cf-functions` 设置自动转为「仅 STUN」。
+3. 中继服务就绪后，将 GitHub Actions 仓库变量 `VITE_ENABLE_CF_TURN` 设为 `true`。下次发布会同时启用网页入口和 Pages Functions 部署。手动构建 Web 时使用同名环境变量。玩家可在网络设置选择 `CF Functions`。默认构建隐藏此入口，旧版 `cf-functions` 设置自动转为「仅 STUN」。
 
 ### 模式 2：房主本地密钥签发（`host-local-secret`）
 
