@@ -11,6 +11,7 @@ import zlib from 'node:zlib';
 import {
   MUJOCO_DOWNLOADS,
   MUJOCO_VERSION,
+  RENODE_DOWNLOADS,
   isPortableMujocoInstalled,
   parseArgs as parseBuildEngineArgs,
   resolveMujocoDownloadSpec,
@@ -722,7 +723,7 @@ test('SimMaster.sh passes bash -n syntax validation, menu dispatch, and LF check
   }
 });
 
-test('portable MuJoCo 3.17.0 download specs, CLI flags, staging, and validation work cleanly for Windows and Linux', async () => {
+test('portable MuJoCo 3.17.0 and Renode download metadata, CLI flags and staging for Windows, Linux and macOS', async () => {
   assert.equal(MUJOCO_VERSION, '3.17.0');
   for (const rid of ['win-x64', 'linux-x64', 'linux-arm64']) {
     const spec = MUJOCO_DOWNLOADS[rid];
@@ -733,7 +734,12 @@ test('portable MuJoCo 3.17.0 download specs, CLI flags, staging, and validation 
   assert.equal(resolveMujocoDownloadSpec('windows')?.fileName, 'mujoco-3.17.0-windows-x86_64.zip');
   assert.equal(resolveMujocoDownloadSpec('linux')?.fileName, 'mujoco-3.17.0-linux-x86_64.tar.gz');
   assert.equal(resolveMujocoDownloadSpec('linux-arm64')?.fileName, 'mujoco-3.17.0-linux-aarch64.tar.gz');
-  assert.equal(resolveMujocoDownloadSpec('osx-arm64'), null);
+  const mac = resolveMujocoDownloadSpec('osx-arm64');
+  assert.equal(mac.fileName, 'mujoco-3.17.0-macos-universal2.dmg');
+  assert.equal(mac.sha256, 'f719172d3ee09012840812b2e06524c7e66cd46d9952fae26f5fcd3658f52833');
+  assert.equal(resolveMujocoDownloadSpec('macos'), mac);
+  assert.equal(RENODE_DOWNLOADS.macos.fileName, 'renode-1.17.1.osx-arm64-portable.dmg');
+  assert.equal(RENODE_DOWNLOADS.macos.sha256, '4582bf2e2e7b9e413559dac9c87839cd4067c7da37890765011c692e44561e60');
 
   const parsedArgs = parseBuildEngineArgs(['--rid', 'linux-x64', '--ensure-mujoco', '--no-download-mujoco']);
   assert.equal(parsedArgs.ensureMujocoOnly, true);
