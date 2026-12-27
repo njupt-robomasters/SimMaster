@@ -1564,7 +1564,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     const listeners: Array<(snap: unknown) => void> = [];
     const fakeMp = {
       leaveRoom: leaveRoomMock,
-      getSnapshot: () => ({ roomId: 'room-abc', status: 'joined' }),
+      getSnapshot: () => ({ roomId: 'room-abc', status: 'connected', members: [] }),
       subscribe: (cb: (snap: unknown) => void) => {
         listeners.push(cb);
         return () => {};
@@ -1622,7 +1622,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       roomId: 'room-abc',
       roomCode: '123456',
       roomName: 'Room',
-      status: 'joined',
+      status: 'connected',
       arenaId: 'rmul2027_3v3',
       venueId: 'default_studio',
       format: '3V3',
