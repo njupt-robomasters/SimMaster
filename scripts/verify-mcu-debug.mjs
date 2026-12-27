@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { firmwareSets, lab, readJson, root, run, scenarioImages, writeJson } from './mcu-lab.mjs';
-import { connectTcl, openEngine, sampleScope } from './mcu-debug-client.mjs';
+import { connectTcl, openEngine, runtimeEnvironment, sampleScope } from './mcu-debug-client.mjs';
 
 const settings = lab('mcu-debug', { 'both-firmware': { type: 'boolean' } });
 const { engine, proxy, spec, env, out, gdb, values, scenarios, backends } = settings;
@@ -56,8 +56,20 @@ async function exercise(scenario, backend, board, record) {
   const server = await openEngine(settings, dir);
   let tcl;
   try {
-    const caps = server.welcome.capabilities;
-    assert.ok(caps.canUseOpenOcd && caps.availableMcuBackends.includes(backend), JSON.stringify(caps));
+    const { osPlatform, capabilities } = server.welcome;
+    Object.assign(record, { osPlatform, capabilities, runtimeDiscovery: settings.desk ? 'package' : 'explicit' });
+    assert.equal(osPlatform, spec.platformDir);
+    assert.equal(capabilities.canUseOpenOcd, true);
+    assert.ok(capabilities.availableMcuBackends.includes(backend), JSON.stringify(capabilities));
+    if (settings.desk?.bundle) {
+      assert.equal(capabilities.localEngineConnected, true);
+      assert.equal(capabilities.isElectronShell, true);
+      assert.equal(capabilities.hasWebGpu, true);
+      assert.equal(capabilities.canUseNativeRender, false);
+      assert.equal(capabilities.canBridgeWslSensors, false);
+      assert.deepEqual(capabilities.availableRenderBackends.toSorted(), ['three-webgl2', 'three-webgpu']);
+      assert.deepEqual(capabilities.availableMcuBackends.toSorted(), ['qemu', 'renode']);
+    }
     const start = await server.call('mcu.startHil', {
       arenaId: 'lab_flat', profileId: scenario.profile, robotId: scenario.robotId,
       backend, boardId, publishHz: 100, gdbEnabled: true, tclPort: 0, gdbPort: 0,
@@ -77,7 +89,7 @@ async function exercise(scenario, backend, board, record) {
     const discovered = await run(openocd, ['-s', path.join(proxy, 'scripts'),
       '-f', 'interface/simmaster.cfg', '-f', `target/${chip.debugTarget}.cfg`,
       '-c', 'init; transport select; targets; mdw ' + hex(cpuid) + '; shutdown'],
-      { cwd: dir, env: { ...env, SIMMASTER_CONFIG_DIR: server.config }, log, timeout: 15000 });
+      { cwd: dir, env: { ...runtimeEnvironment(settings, dir), SIMMASTER_CONFIG_DIR: server.config }, log, timeout: 15000 });
     assert.ok(discovered.includes(`endpoint=127.0.0.1:${swdPort}`) && discovered.includes(chip.chip), discovered);
     assert.ok(discovered.includes(chip.cpuId.toString(16)), discovered);
     record.discovery = true;

@@ -5,17 +5,30 @@ import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import { launch } from './mcu-lab.mjs';
 
+// A shipped Engine and its proxy must resolve binaries relative to themselves.
+// Keep build tools and explicit library locations only for development runs.
+export function runtimeEnvironment(lab, cwd) {
+  if (!lab.desk) return lab.env;
+  const env = { ...lab.env };
+  for (const key of Object.keys(env)) {
+    if (/^(?:SIMMASTER_|DOTNET_|COREHOST_|DYLD_|LD_|PATH$)/i.test(key)) delete env[key];
+  }
+  return { ...env, HOME: cwd, USERPROFILE: cwd, XDG_CONFIG_HOME: cwd, DOTNET_EnableDiagnostics: '0' };
+}
+
 // The Engine supplies the actual port after binding. Avoid the race inherent
 // in temporarily reserving ports before starting a child.
 export async function openEngine(lab, cwd) {
   let resolve;
   const listening = new Promise(ok => { resolve = ok; });
   const config = path.join(cwd, 'config');
+  const runtimeArgs = lab.desk ? [] : ['--renode-dir', lab.runtimes.renode, '--qemu-dir', lab.runtimes.qemu];
+  const env = runtimeEnvironment(lab, cwd);
   const server = launch(lab.engine, [
     '--port', '0', '--loopback-only', '--exit-on-stdin-eof',
     '--assets-dir', lab.assets, '--config-dir', config, '--log-dir', path.join(cwd, 'log'),
-    '--cache-dir', path.join(cwd, 'cache'), '--renode-dir', lab.runtimes.renode, '--qemu-dir', lab.runtimes.qemu,
-  ], { cwd, env: lab.env, log: path.join(cwd, 'engine.log'), timeout: 180000, onText(text) {
+    '--cache-dir', path.join(cwd, 'cache'), ...runtimeArgs,
+  ], { cwd, env, log: path.join(cwd, 'engine.log'), timeout: 180000, onText(text) {
     const m = text.match(/listening on http:\/\/127\.0\.0\.1:(\d+)/);
     if (m) resolve(Number(m[1]));
   } });

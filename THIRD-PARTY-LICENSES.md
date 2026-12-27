@@ -1,9 +1,9 @@
 # Third-Party Licenses, Asset Attributions & Trademark Notices
 
-> **许可分界声明（Dual-Licensing Scope）**：
-> - **SimMaster 源代码、构建与打包脚本、通信协议与原创文档**采用 **MIT License**（见根目录 [LICENSE](./LICENSE)）。
+> **许可范围**
+> - 除另有许可标识的文件外，**SimMaster 源代码、构建与打包脚本、通信协议与原创文档**采用 **MIT License**（见根目录 [LICENSE](./LICENSE)）。`backend/qemu-mcu/` 中标注 `SPDX-License-Identifier: GPL-2.0-or-later` 的源码按 **GPL-2.0-or-later** 分发。
 > - **源自 DJI / RoboMaster 官方赛场图纸与高校战队开源机械结构的 3D 赛场、道具与标准战车衍生资产**（位于 `assets/arenas/`、`assets/robots/`）统一沿用原协议 **Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)**，**严禁用于商业用途**；二次衍生与再分发须保留原作者署名、来源链接与相同方式共享条款。
-> - **桌面发行包**随附的第三方原始许可全文统一归档于 `licenses/` 目录（`licenses/chromium.html`、`licenses/electron-LICENSE.txt`、`licenses/koffi-LICENSE.txt`、`licenses/mujoco-LICENSE.txt`）。
+> - **桌面发行包**将 Chromium、Electron、Koffi 和 MuJoCo 的许可归档于 `licenses/` 目录（`chromium.html`、`electron-LICENSE.txt`、`koffi-LICENSE.txt`、`mujoco-LICENSE.txt`）。Renode、QEMU 与 OpenOCD 脚本的许可随各组件分发，路径见[第 4 节](#4-单片机协同仿真与虚拟调试组件)。
 
 ---
 
