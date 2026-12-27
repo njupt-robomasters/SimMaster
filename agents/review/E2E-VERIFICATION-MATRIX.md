@@ -20,7 +20,7 @@
 | 多人 | 三进程 24 通道，蓝 3 刷新 5.646 s 回席，红 3 两次扣血 200 → 180 → 160 | drive-qa/rejoin-3-ugS9Vp/contact.png，三人、房主标识、席位与血量相符 | 本机已验，公网双机待测 |
 | 渲染 | D3D12 光追与 WebGL2 前哨站停转 1.8 s 角度恒定。独立渲染器关光追切四图，限 7V7 显示道具 | final-qa/rt.png、final-qa/gl2.png、drive-qa/native-panels-u2go3y2s/contact.png，红蓝灯、基地、能量机关、双臂和闸门正确 | 已验实 |
 | MCU | VT13 双跳 z=0.484 m，红 3 切红 4，停止 1 次，迟到帧 0。双板调试桥 65 项 | final-qa/hil.png，基地 50% 到期，高地 25%，切席 HUD 与图元恢复 | 已验实 |
-| 外设 | 回环桥接 WSL vhci，UVC、U3V、CDC 分别 1.511、1.508、1.763 s 复挂，雷达收发通过 | final-qa/blue3.png，修正固定测试摆位，双侧轮胎接地，UVC/U3V 复挂画面完整 | 传输与摆位已验，出厂反向脚本待测 |
+| 外设 | 回环桥接 WSL vhci，UVC、U3V、CDC 分别 1.511、1.508、1.763 s 复挂，雷达收发通过 | final-qa/blue3.png，修正固定测试摆位，双侧轮胎接地，UVC/U3V 复挂画面完整 | 41f69fb 原样脚本，测试进程指定回环路由，反向复挂 2.637/1.981/2.205 s，证据 `sensor-qa/all-3gex1puz/contact.png`。原生 NAT 网卡选择单测覆盖 |
 
 ## 历史验收 · 70383e4
 
