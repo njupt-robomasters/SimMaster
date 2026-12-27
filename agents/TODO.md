@@ -15,13 +15,12 @@
 ## 二、高优先级待修复 / 交接未完成项（⏳ 待完成）
 
 ### 1. 本轮实测新发现缺陷（最高优先）
-- [🔄 进行中] **联机复查**：自动回房瞬时超时须保留恢复记录，未验身份禁止接管，复核同席刷新后首发与单片机实测发弹的热量判定。非 7V7 道具面板已按四图验收，见 REPORT。
 - [🔄 进行中] **MP-7 双 NAT3 跨网实测**：候选重放、按代结束、超时预算、连接诊断、TURN 续期与回落已入主线。模拟双 NAT3 仅 srflx 通路和三独立 Chrome 24 通道、单发扣血通过。预览站凭据接口 HTTP 503 `TURN_NOT_CONFIGURED`，待真实双网和中继实测。
 - [🔄 进行中] **ARCH-DRIVE / MCU-OPENOCD**：真双板 VT13 连跳登高与红 3 → 红 4 切席退出通过。源码与桌面运行时均通过 GDB、Tcl、ELF 和 EmberProbe。待最终解压包回归。
 - [🔄 进行中] **渲染与外设**：五类道具、四图热切、光追与 CUDA 并发、相机与串口复挂和雷达收发通过。待完整 Renode 成品包验证。
 
 ### 2. 已拍板待执行结构优化与审查积压
-- [⏳ 待完成] **`assets/` 7 文件夹目录规整（用户已拍板方案）**：
+- [🔄 进行中] **`assets/` 7 文件夹目录规整（用户已拍板方案）**：
   - 根目录单一 `assets/manifest.json`（合并 SHA-256 索引与赛场/环境目录，移除 `catalog.json`）；
   - 七个顶层目录（原表列出六项，第七项取跨赛场与场馆共用的 `shared_arena_textures` 分包）：`textures/`、`i18n/`、`audio/{bgm,sfx}/`、`images/{ui,stickers}/`（移除 `wordmark.png`、`atlas.png`、`robots/common/`）、`environments/default_studio/{stadium.glb,env.hdr}`、`arenas/`（`physics/mujoco.xml`）、`robots/<id>/{robot.json,ecu.json,model/,physics/mujoco.xml,firmware/}`。
 - [🔄 进行中] **联机与缓存 P1**：Nostr 备用信令、MCU 过功率上报、清库并发和改名资源复用已合流，待资产规整后成品升级复测。
