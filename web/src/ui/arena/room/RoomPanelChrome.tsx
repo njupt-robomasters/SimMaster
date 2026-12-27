@@ -196,11 +196,9 @@ export function RoomMigrationBanner({ migration }: { migration: HostMigrationSta
 export function formatMeshStatusOneLine(summary: RoomTopologyModel['summary']): string {
   const transitCount = summary.multiHopCount + summary.relayCount;
   const base =
-    transitCount > 0
+    transitCount > 0 && summary.unreachableCount === 0
       ? `${summary.directCount} 直连 · ${transitCount} 中转`
-      : summary.unreachableCount > 0
-        ? '部分受限'
-        : '全直连组网';
+      : summary.modeLabel;
   return summary.avgRttMs !== null ? `${base} · 均 ${summary.avgRttMs}ms` : base;
 }
 

@@ -769,6 +769,63 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
 });
 
 describe('MeshTopologyWindow — LinkStateRouter Multi-Hop Paths, Controls & Bidirectional Linkage', () => {
+  it('drops the previous connection and its edges immediately when the same player rejoins', () => {
+    const members = makeMembers();
+    const oldPeer = { ...members[2], peerId: 'p-before-reload' };
+    const selfPeerId = 'p-self';
+    const { snapshot } = buildRoomTopologyModel({
+      members: [...members, oldPeer], selfPeerId,
+      meshLinks: [
+        MULTI_HOP_LINKS[0],
+        { fromId: selfPeerId, toId: 'p-remote', rttMs: 16, transport: 'lan' },
+        { fromId: 'p-relay', toId: 'p-remote', rttMs: 8, transport: 'lan' },
+      ],
+    });
+    expect(snapshot.unreachableIds).toEqual([oldPeer.peerId]);
+    const model = buildRoomTopologyModel({
+      members, selfPeerId,
+      topologyOverride: {
+        ...snapshot,
+        edges: [
+          ...snapshot.edges,
+          { ...snapshot.edges[0], fromId: oldPeer.peerId, toId: selfPeerId },
+          { ...snapshot.edges[0], fromId: selfPeerId, toId: oldPeer.peerId },
+        ],
+      },
+    });
+    expect(model.nodes.map(n => n.nodeId)).toEqual(members.map(m => m.peerId));
+    expect(model.edges).toHaveLength(3);
+    expect(model.nodes.map(n => n.directNeighborCount)).toEqual([2, 2, 2]);
+    expect(model.summary).toMatchObject({ onlineNodes: 3, directCount: 2, unreachableCount: 0, avgRttMs: 14 });
+    expect(formatMeshStatusOneLine(model.summary)).toBe('全直连组网 · 均 14ms');
+  });
+
+  it('distinguishes a mixed TURN and direct room from an all-direct room', () => {
+    const model = buildRoomTopologyModel({
+      members: makeMembers(), selfPeerId: 'p-self',
+      meshLinks: [MULTI_HOP_LINKS[0], { fromId: 'p-self', toId: 'p-remote', rttMs: 48, transport: 'turn' }],
+    });
+    expect(model.summary.modeLabel).toBe('混合组网');
+    expect(formatMeshStatusOneLine(model.summary)).toBe('1 直连 · 1 中转 · 均 30ms');
+  });
+
+  it('keeps active relay hops in the graph and counts only current online destinations', () => {
+    const members = makeMembers();
+    const selfPeerId = 'p-self';
+    const { snapshot } = buildRoomTopologyModel({ members, selfPeerId, meshLinks: MULTI_HOP_LINKS });
+    const reconnecting = { ...members[1], peerId: 'p-reconnecting' };
+    const model = buildRoomTopologyModel({
+      members: [members[0], members[2], reconnecting, { ...members[2], peerId: 'p-offline', isOnline: false }],
+      selfPeerId, topologyOverride: snapshot,
+    });
+    expect(model.nodes.find(n => n.nodeId === 'p-relay')?.relayLoadFlows).toBe(1);
+    expect(model.edges).toHaveLength(2);
+    expect(model.linkBadges['p-remote'].label).toBe('经[红4] 1跳 35ms');
+    expect(model.linkBadges[reconnecting.peerId].label).toBe('重连中');
+    expect(model.summary).toMatchObject({ directCount: 0, multiHopCount: 1, unreachableCount: 1, avgRttMs: 35 });
+    expect(formatMeshStatusOneLine(model.summary)).toBe('部分受限 · 均 35ms');
+  });
+
   it('computes real LinkStateRouter multi-hop routes and renders independent z-[46] window with zoom, resize & bidirectional highlight', () => {
     const members = makeMembers();
     const model = buildRoomTopologyModel({ members, selfPeerId: 'p-self', meshLinks: MULTI_HOP_LINKS });

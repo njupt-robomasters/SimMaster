@@ -143,9 +143,9 @@ export function formatDeviceClassLabel(deviceClass: DeviceRelayClass): string {
 const makeBadge = (tone: PeerLinkBadgeTone, label: string, rttMs: number | null, relayCount = 0): PeerLinkBadge =>
   ({ label, tone, rttMs, relayCount, ...BADGE_STYLES[tone] });
 
-function formatPeerBadgeFromRoute(member: RoomMemberView, isSelf: boolean, route?: RoutingTableEntry): PeerLinkBadge {
+function formatPeerBadgeFromRoute(isOnline: boolean, isSelf: boolean, route?: RoutingTableEntry): PeerLinkBadge {
   if (isSelf) return makeBadge('self', '本机', 0);
-  if (!member.isOnline) return makeBadge('offline', '离线', null);
+  if (!isOnline) return makeBadge('offline', '离线', null);
   if (!route) return makeBadge('offline', '重连中', null);
   const rtt = Math.max(0, Math.round(route.estimatedRttMs));
   if (route.relayCount > 0) return makeBadge('multihop', route.pathLabel, rtt, route.relayCount);
@@ -257,14 +257,20 @@ function runLinkStateRouter(
 
 export function buildRoomTopologyModel(input: RoomTopologyBuildInput): RoomTopologyModel {
   const { members, selfPeerId, actingHostPeerId, topologyOverride, meshLinks, unreachablePeerIds, nowMs = 1000 } = input;
-  const effectiveLinks = meshLinks ?? inferDefaultMeshLinks(members, selfPeerId, new Set(unreachablePeerIds ?? []));
-  const snapshot = topologyOverride ?? runLinkStateRouter(members, selfPeerId, effectiveLinks, nowMs);
+  const snapshot = topologyOverride ?? runLinkStateRouter(
+    members, selfPeerId, meshLinks ?? inferDefaultMeshLinks(members, selfPeerId, new Set(unreachablePeerIds)), nowMs,
+  );
 
   const memberById = new Map(members.map((m) => [m.peerId, m]));
   const snapNodeById = new Map(snapshot.nodes.map((n) => [n.nodeId, n]));
+  // LSAs can outlive a reconnect. Show the roster plus hops on its active routes.
+  const visibleIds = new Set(memberById.keys());
+  visibleIds.add(snapshot.selfId);
   const relayLoadByNode = new Map<string, number>();
   for (const route of snapshot.routes.values()) {
+    if (!memberById.get(route.targetId)?.isOnline) continue;
     for (let i = 1; i < route.path.length - 1; i++) {
+      visibleIds.add(route.path[i]);
       relayLoadByNode.set(route.path[i], (relayLoadByNode.get(route.path[i]) ?? 0) + 1);
     }
   }
@@ -272,6 +278,7 @@ export function buildRoomTopologyModel(input: RoomTopologyBuildInput): RoomTopol
   const neighborCountByNode = new Map<string, Set<string>>();
   const dedupEdges = new Map<string, RoomTopologyEdgeView>();
   for (const e of snapshot.edges) {
+    if (!visibleIds.has(e.fromId) || !visibleIds.has(e.toId)) continue;
     const nbrs = neighborCountByNode.get(e.fromId) ?? new Set<string>();
     nbrs.add(e.toId);
     neighborCountByNode.set(e.fromId, nbrs);
@@ -284,25 +291,20 @@ export function buildRoomTopologyModel(input: RoomTopologyBuildInput): RoomTopol
 
   const linkBadges: Record<string, PeerLinkBadge> = {};
   const nodes: RoomTopologyNodeView[] = [];
-  const orderedIds = Array.from(new Set([...members.map((m) => m.peerId), ...snapshot.nodes.map((n) => n.nodeId)]));
   let directCount = 0, multiHopCount = 0, relayCount = 0, unreachableCount = 0;
   const rtts: number[] = [];
 
-  for (const peerId of orderedIds) {
+  for (const peerId of visibleIds) {
     const snapNode = snapNodeById.get(peerId);
-    const member: RoomMemberView = memberById.get(peerId) ?? {
-      peerId, publicPlayerId: peerId, displayName: snapNode?.displayName ?? peerId,
-      role: 1, robotId: 0, profileId: 'wheel_leg', isReady: true, isOwner: false, isAdmin: false,
-      isOnline: true, isVerifiedIdentity: false, connectionPath: 'ipv4-stun', rttMs: 0,
-      hasLocalEngine: snapNode?.deviceClass === 'desktop',
-    };
+    const member = memberById.get(peerId);
     const isSelf = peerId === snapshot.selfId;
-    const isActingHost = isTemporaryRoomHost(member, actingHostPeerId);
+    const isOnline = member?.isOnline ?? true;
+    const isActingHost = !!member && isTemporaryRoomHost(member, actingHostPeerId);
     const route = snapshot.routes.get(peerId);
-    const badge = formatPeerBadgeFromRoute(member, isSelf, route);
+    const badge = formatPeerBadgeFromRoute(isOnline, isSelf, route);
     linkBadges[peerId] = badge;
 
-    if (!isSelf && member.isOnline) {
+    if (!isSelf && member?.isOnline) {
       if (!route) unreachableCount++;
       else {
         rtts.push(route.estimatedRttMs);
@@ -312,13 +314,16 @@ export function buildRoomTopologyModel(input: RoomTopologyBuildInput): RoomTopol
       }
     }
 
+    const roleLabel = member
+      ? isActingHost ? '代理房主' : member.isOwner ? '房主' : member.isAdmin ? '管理员' : '成员'
+      : isSelf ? '本机' : '中继';
     nodes.push({
       nodeId: peerId,
-      displayName: member.displayName,
-      seat: formatSeatBadge(member.robotId, member.role),
-      roleLabel: isActingHost ? '代理房主' : member.isOwner ? '房主' : member.isAdmin ? '管理员' : '成员',
-      isSelf, isOwner: member.isOwner && !isActingHost, isActingHost, isAdmin: member.isAdmin, isOnline: member.isOnline,
-      deviceClass: snapNode?.deviceClass ?? (member.hasLocalEngine ? 'desktop' : 'browser-pc'),
+      displayName: member?.displayName ?? snapNode?.displayName ?? peerId,
+      seat: member ? formatSeatBadge(member.robotId, member.role) : { ...formatSeatBadge(0, 1), short: roleLabel, full: roleLabel },
+      roleLabel,
+      isSelf, isOwner: !!member?.isOwner && !isActingHost, isActingHost, isAdmin: !!member?.isAdmin, isOnline,
+      deviceClass: snapNode?.deviceClass ?? (member?.hasLocalEngine ? 'desktop' : 'browser-pc'),
       directNeighborCount: neighborCountByNode.get(peerId)?.size ?? 0,
       relayLoadFlows: Math.max(snapNode?.activeRelayFlows ?? 0, relayLoadByNode.get(peerId) ?? 0),
       linkBadge: badge,
@@ -328,11 +333,11 @@ export function buildRoomTopologyModel(input: RoomTopologyBuildInput): RoomTopol
 
   const onlineNodes = nodes.filter((n) => n.isOnline).length;
   const avgRttMs = rtts.length > 0 ? Math.round(rtts.reduce((a, b) => a + b, 0) / rtts.length) : null;
-  const modeLabel =
-    onlineNodes <= 1 ? '单机本机'
-      : unreachableCount > 0 ? '部分受限'
-        : multiHopCount > 0 ? '多跳混合组网'
-          : relayCount > 0 && directCount === 0 ? '中继回退' : '全直连组网';
+  let modeLabel = '全直连组网';
+  if (onlineNodes <= 1) modeLabel = '本机';
+  else if (unreachableCount > 0) modeLabel = '部分受限';
+  else if (multiHopCount > 0) modeLabel = '多跳混合组网';
+  else if (relayCount > 0) modeLabel = directCount > 0 ? '混合组网' : '中继回退';
 
   return {
     snapshot,
