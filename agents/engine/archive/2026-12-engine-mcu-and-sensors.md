@@ -4,7 +4,7 @@
 
 ## 2026-12-27 反向挂载随包脚本复验
 
-21:14:51–21:16:48，1m57s / 0.639621M，外设合计 11m50s / 3.983183M。`41f69fb` 中文空格目录解压，随包原样脚本与仓库 SHA-256 相符。测试进程加载包内 EngineServer，仅指定 SensorRoute.Local，经本机 WSL NAT 的 localhost 转发连接 Ubuntu vhci，原生 NAT 网卡选址由单测覆盖。UVC、U3V、Renode CDC 复挂 2.637 / 1.981 / 2.205 s，前后各取 5 / 3 帧，串口前后均写 64、读 144 B。MID-360 点云 20/20、IMU 400/400 校验通过。禁用、退场卸载、端口回收通过，两个引擎退出 0，vhci 空闲，子进程残留 0。目检低曝光画面，原图、UVC 复挂前后及 U3V 的蓝 3 装甲、轮底与平台边界一致。证据 `tmp/sensor-qa/all-3gex1puz/{report.json,contact.png}`。
+21:14:51–21:16:49，1m58s / 0.639621M，外设合计 11m51s / 3.983183M。`41f69fb` 中文空格目录解压，随包原样脚本与仓库 SHA-256 相符。测试进程加载包内 EngineServer，仅指定 SensorRoute.Local，经本机 WSL NAT 的 localhost 转发连接 Ubuntu vhci，原生 NAT 网卡选址由单测覆盖。UVC、U3V、Renode CDC 复挂 2.637 / 1.981 / 2.205 s，前后各取 5 / 3 帧，串口前后均写 64、读 144 B。MID-360 点云 20/20、IMU 400/400 校验通过。禁用、退场卸载、端口回收通过，两个引擎退出 0，vhci 空闲，子进程残留 0。目检低曝光画面，原图、UVC 复挂前后及 U3V 的蓝 3 装甲、轮底与平台边界一致。证据 `tmp/sensor-qa/all-3gex1puz/{report.json,contact.png}`。
 
 ## 2026-12-27 WSL 反向挂载与断线复挂
 

@@ -2,6 +2,12 @@
 
 > 归档自 `agents/TODO.md` Wave 1–7D 及 2026-12-27 收口波次（已全部合入主线并实机验图）。当前有效桌面与打包约定见 [conventions.md](../notes/conventions.md)。
 
+## 2026-12-27 `41f69fb` 合流与审图
+
+21:07:38–21:14:51 构建与交接 7m13s / 1.835949M，21:16:49–21:26:58 验证与审图 10m09s / 3.207141M。类型检查、Web 136 套 1114/1114、`build all --test`、.NET Release 120/120 零警告。中文空格目录解压 Web 和 Windows，164 / 2506 文件逐项对账。单机、导入与双端共 42 次车型核对，禁用空中位菜单 162 点，双后端各 15 组射击和桌面四图通过。原生锁鼠在无头环境返回错误，射击使用应用捕获分支。
+
+三端蓝 3 刷新 5.832 s，24 通道全开，红 3 血量 200 → 180 → 160。目检 `tmp/final-qa/41-{seat,roster,shot}.jpg` 和 `tmp/drive-qa/rejoin-3-v59j5V/contact.png`，房主名册两条直连，组网汇总显示“部分受限”。加入刷新前后节点与汇总核对。见[实测矩阵](../../review/E2E-VERIFICATION-MATRIX.md)与 `tmp/final-qa/zip41.json`。
+
 ## 2026-12-27 全链路攻坚
 
 分时归属按工单切换估算，域内重叠时段取并集。Token 含缓存，分列依次为命中输入、未命中输入、输出。详见[完工报告](../../REPORT.md)与[实测矩阵](../../review/E2E-VERIFICATION-MATRIX.md)。

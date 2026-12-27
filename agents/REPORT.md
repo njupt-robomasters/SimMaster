@@ -1,8 +1,14 @@
 # SimMaster 完工汇报日志 (REPORT)
 
+## 2026-12-27 `41f69fb` 合流与审图
+
+21:07:38–21:14:51 构建与交接 7m13s / 1.835949M，21:16:49–21:26:58 验证与审图 10m09s / 3.207141M。类型检查、Web 136 套 1114/1114、`build all --test`、.NET Release 120/120 零警告。中文空格目录解压 Web 和 Windows，164 / 2506 文件逐项对账。单机、导入与双端共 42 次车型核对，禁用空中位菜单 162 点，双后端各 15 组射击和桌面四图通过。原生锁鼠在无头环境返回错误，射击使用应用捕获分支。
+
+三端蓝 3 刷新 5.832 s，24 通道全开，红 3 血量 200 → 180 → 160。目检 `tmp/final-qa/41-{seat,roster,shot}.jpg` 和 `tmp/drive-qa/rejoin-3-v59j5V/contact.png`，房主名册两条直连，组网汇总显示“部分受限”。加入刷新前后节点与汇总核对。见[实测矩阵](review/E2E-VERIFICATION-MATRIX.md)。
+
 ## 2026-12-27 反向挂载随包脚本复验
 
-21:14:51–21:16:48，1m57s / 0.639621M，外设合计 11m50s / 3.983183M。`41f69fb` 中文空格目录解压，随包原样脚本与仓库 SHA-256 相符。测试进程加载包内 EngineServer，仅指定 SensorRoute.Local，经本机 WSL NAT 的 localhost 转发连接 Ubuntu vhci，原生 NAT 网卡选址由单测覆盖。UVC、U3V、Renode CDC 复挂 2.637 / 1.981 / 2.205 s，前后各取 5 / 3 帧，串口前后均写 64、读 144 B。MID-360 点云 20/20、IMU 400/400 校验通过。禁用、退场卸载、端口回收通过，两个引擎退出 0，vhci 空闲，子进程残留 0。目检低曝光画面，原图、UVC 复挂前后及 U3V 的蓝 3 装甲、轮底与平台边界一致。证据 `tmp/sensor-qa/all-3gex1puz/{report.json,contact.png}`。
+21:14:51–21:16:49，1m58s / 0.639621M，外设合计 11m51s / 3.983183M。`41f69fb` 中文空格目录解压，随包原样脚本与仓库 SHA-256 相符。测试进程加载包内 EngineServer，仅指定 SensorRoute.Local，经本机 WSL NAT 的 localhost 转发连接 Ubuntu vhci，原生 NAT 网卡选址由单测覆盖。UVC、U3V、Renode CDC 复挂 2.637 / 1.981 / 2.205 s，前后各取 5 / 3 帧，串口前后均写 64、读 144 B。MID-360 点云 20/20、IMU 400/400 校验通过。禁用、退场卸载、端口回收通过，两个引擎退出 0，vhci 空闲，子进程残留 0。目检低曝光画面，原图、UVC 复挂前后及 U3V 的蓝 3 装甲、轮底与平台边界一致。证据 `tmp/sensor-qa/all-3gex1puz/{report.json,contact.png}`。
 
 ## 2026-12-27 WSL 反向挂载与断线复挂
 

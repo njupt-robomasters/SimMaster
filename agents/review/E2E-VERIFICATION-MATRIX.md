@@ -1,5 +1,22 @@
 # SimMaster-Web 全链路实机验证总表（书面铁律验收单）
 
+## 2026-12-27 · 41f69fb 双包实机验收
+
+成品取自 `release/dist/SimMaster-20261227-2112-41f69fb-{web,win-x64}.zip`，解压至 `tmp/final-qa/终验 成品/`。报告目录相对 `tmp/drive-qa/`，各项有 `report.json`。静音无头、独立配置、回环随机端口，八组自动断言通过，页面报错和本次进程残留均为 0。目检三端刷新后房主名册两条直连，组网底栏显示“部分受限”，待专项复核。
+
+| 路径 | 实测 | 记录目录 |
+|---|---|---|
+| 单机与 ZIP | 14 次切席及换型、4 次导入与重登，裁判、物理、车型与输入能力相符 | seats-bulBsK、ziptest-F1Yuey |
+| 双端 | 关 BroadcastChannel，MQTT 入房 243 ms。移交、重连、空席换人共 24 次核对 | models-2-9afANJ |
+| 空中位 | 7V7、LAB 双方保留 6 号卡，禁选和强制上线拦截，右键菜单 162/162 命中 | aerial-tD4Sdx |
+| 射击 | WebGPU 和 WebGL2 各 15 组。10 Hz 亚帧、50、80、250 ms 各 1/1/1/3 发，15/25 Hz、右键、自瞄松开及 42 mm 通过。无头锁鼠失败，使用应用捕获分支与 CDP 鼠标事件 | shotqa-KX32EV、shotqa-ni3hhV |
+| Windows | 四图往返，8 次展开或折叠，均在视口内，水平溢出 0 px。引擎退出 0 | panels-k93SKS |
+| 三端 | 关 BroadcastChannel，回环 MQTT，host ↔ host UDP，24 通道，蓝 3 刷新 5.832 s 复位。借输入适配器开火，前后弹号 196609 / 589825，红 3 三端均 200 → 180 → 160 HP，退出 0/0/0 | rejoin-3-v59j5V |
+
+已目检 `tmp/final-qa/{41-seat,41-roster,41-shot}.jpg` 与 `tmp/drive-qa/rejoin-3-v59j5V/contact.png`。红 7 过洞、蓝 7 轮腿和 ZIP 重登正确，7V7 / LAB 禁用态及菜单底部完整，裁判台收放正常，双后端十字线、热量、重装及蓝 3 清晰，三端红 3 扣至 160 HP。三端回环名册显示两个直连，底栏显示「部分受限」，需对照诊断源。
+
+MP-7 跨运营商直连和中继待验。21:22:03（UTC+8）向预览站 POST 合法 playerId 返回 503 `TURN_NOT_CONFIGURED`，本机仅 WLAN 存在默认网关。直连需第二条真实运营商线路和远端设备，中继还需可用 TURN。
+
 ## 2026-12-27 · 光追并发
 
 425650a 中文路径解压包，RTX 3060 Laptop 插电，D3D12 硬件光追高画质均衡，1980×1046 主视口和 1440×1080 工业相机，WSL pvision CUDA Graph。目检场地、蓝 3 轮底及完整装甲，低曝光与设置相符。默认 68° 和显式预设 1 的 60° 各连续 15 s，主视口均 59.998 FPS，相机 59.931 / 59.998 FPS，独立帧检出 899/899 和 901/901。实时段两路序号连续，零黑帧，主视口 P99 为 17.79 / 18.46 ms。饱和循环推理 161.44 / 157.00 Hz，主视口 59.998 / 59.999 FPS，相机 59.89 / 56.78 FPS，轮询各跳过 1 / 4 帧。渲染与推理退出码均为 0。见 `tmp/final-qa/rt-compare.jpg`、`tmp/drive-qa/pvision-rt/{load-d2ju1gfs,load-dboaz_xu}/summary.json`。
