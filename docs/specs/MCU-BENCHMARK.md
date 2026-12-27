@@ -42,7 +42,7 @@ Windows 用 `.\SimMaster.ps1 desktop` 启动。`--package latest` 选择本机 R
 
 ## 独立验证
 
-`verify-mcu-debug.mjs` 拉起成品引擎，在隔离配置目录逐板测量。出厂镜像在运行中打开 SWD，预装用户镜像在启动时打开。两种情况都校验烧录后遥测指向用户目录的镜像。调试服务仅使用 `127.0.0.1:0`，第二个代理从 SWD 文件发现端点，随后验证 `halt`、`mdw`、`resume`、带空格路径的 `program ... verify reset`、独立 `verify_image`、GDB 硬件断点、内存读写与还原。FastTcl 每 10 ms 读取 `uwTick` 和 DWT，1 秒内采 101 点，以首尾墙钟计算实测频率。界面示波器使用独立的仿真时间轴，CSV 按 WS 样本逐点复核。
+`verify-mcu-debug.mjs` 拉起成品引擎，在隔离配置目录逐板测量。出厂镜像在运行中打开 SWD，预装用户镜像在启动时打开。两种情况都校验烧录后遥测指向用户目录的镜像。调试服务仅使用 `127.0.0.1:0`，第二个代理从 SWD 文件发现端点，随后验证 `halt`、`mdw`、`resume`、带空格路径的 `program ... verify reset`、独立 `verify_image`、GDB 硬件断点、内存读写与还原。FastTcl 每 10 ms 读取 `uwTick` 和 DWT，1 秒内采 101 点，以首尾墙钟计算实测频率。另以 DWT 周期增量除以 `uwTick` 增量核对虚拟时钟，允许两个毫秒边界与 1% 散读偏差。界面示波器使用独立的仿真时间轴，CSV 按 WS 样本逐点复核。
 
 调试验收在连接前从本次 ELF 解析 `SysTick_Handler` 和 `uwTick`，去掉 Thumb 函数地址的状态位。每次连接须命中硬件断点，实际 PC 须等于该地址。`--gdb-repeat N` 在同一块运行中的板卡上重复连接、设置断点和分离，N 取 1 至 100，默认为 1。复测完整 DWARF 与 C++ 内联栈可用以下命令。
 

@@ -75,7 +75,12 @@ export function renderBoardDescription(board) {
         break;
       case 'rcc':
         if (revision === 1) emit('Miscellaneous.STM32F4_RCC', 'rtcPeripheral: rtc');
-        else emit('Miscellaneous.STM32H7_RCC', 'nvic: nvic');
+        else {
+          // RCC updates the NVIC clock when firmware switches to the PLL.
+          if (!Number.isSafeInteger(p.hseFrequency) || p.hseFrequency <= 0)
+            throw new Error(`Missing or invalid hseFrequency for ${name}`);
+          emit('Miscellaneous.STM32H7_RCC', 'nvic: nvic', 'hseFrequency: ' + p.hseFrequency);
+        }
         break;
       case 'crc':
         // Renode 1.17.1 rejects H7 CRC at construction. Its platform leaves that block unmapped.

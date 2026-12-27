@@ -43,6 +43,7 @@ export function checkMotion(result, expected) {
   assert.ok(degrees(result.finalSecondMaxTiltRad) < 5, 'Robot did not settle upright');
   if (expected.minRiseMm) assert.ok(m.riseMm >= expected.minRiseMm, 'Robot did not stand up');
   if (result.firmwareSet === 'factory') {
+    assert.equal(m.beforeTrigger, 0, 'Factory firmware fired before the trigger');
     if (expected.factoryPatrolDeg) assert.ok(m.patrolDeg >= expected.factoryPatrolDeg,
       'Missing autonomous patrol. Check the referee robot ID and CAN fragment ordering.');
     if (expected.factoryGraphics) assert.ok(result.graphics > 0, 'Missing 2027 custom UI');

@@ -26,6 +26,9 @@ test('factory checks detect lost referee ID even with shots and valid CDC stream
   const result = { motion: motionMetrics(trace(0.03), [8100]), firmwareSet: 'factory',
     cdc: [{}, {}], finalSecondMaxTiltRad: 0.01, finalSecondGroundedFraction: 1, shots: 18 };
   checkMotion(result, expected);
+  result.motion.beforeTrigger = 1;
+  assert.throws(() => checkMotion(result, expected), /before the trigger/);
+  result.motion.beforeTrigger = 0;
   result.motion.patrolDeg = 0;
   assert.throws(() => checkMotion(result, expected), /patrol/);
   result.firmwareSet = 'original';

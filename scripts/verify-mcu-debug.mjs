@@ -169,7 +169,7 @@ async function exercise(scenario, backend, board, record) {
     assert.equal(await cmd('resume; poll'), 'running');
     record.liveMemory = true;
 
-    record.scope = await sampleScope(tcl, hit.tickAddress, hex(dwtCounter),
+    record.scope = await sampleScope(tcl, hit.tickAddress, hex(dwtCounter), chip.frequency,
       samples => writeJson(path.join(dir, 'scope.json'), samples));
     record.hostCpu = server.pose?.hostCpuPct;
     tcl.close();

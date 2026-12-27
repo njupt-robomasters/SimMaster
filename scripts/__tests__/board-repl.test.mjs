@@ -13,6 +13,16 @@ for (const name of boardDescriptionNames()) {
     assert.ok(text.includes('systickFrequency: ' + board.frequency));
     assert.ok(text.includes('frequency: ' + board.frequency));
     assert.ok(!text.includes('undefined'));
+    for (const rcc of board.peripherals.filter(p => p.kind === 'rcc' && p.revision === 2)) {
+      assert.ok(Number.isSafeInteger(rcc.hseFrequency) && rcc.hseFrequency > 0);
+      assert.ok(text.includes('hseFrequency: ' + rcc.hseFrequency));
+      const alternate = structuredClone(board);
+      const oscillator = alternate.peripherals.find(p => p.name === rcc.name);
+      oscillator.hseFrequency = 12345000;
+      assert.ok(renderBoardDescription(alternate).includes('hseFrequency: 12345000'));
+      delete oscillator.hseFrequency;
+      assert.throws(() => renderBoardDescription(alternate), /hseFrequency/);
+    }
     const ram = board.memory.find(m => m.name === 'flash');
     assert.equal(ram.size, board.sectorSizesKiB.reduce((sum, n) => sum + n * 1024, 0));
     for (const item of [...board.memory, ...board.peripherals]) {

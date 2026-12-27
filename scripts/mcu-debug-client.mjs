@@ -112,7 +112,20 @@ export async function connectTcl(port) {
   return { command, scatter, close: () => socket.destroy() };
 }
 
-export async function sampleScope(tcl, tickAddress, cycleAddress, onSamples) {
+// Compare two firmware time sources. Wall time includes host load and is
+// unsuitable for detecting an incorrect PLL divisor at less than real time.
+export function verifyScopeClock(samples, frequency) {
+  const start = samples[0], end = samples.at(-1);
+  const ms = (end.tick - start.tick) >>> 0;
+  const cycles = (end.cycles - start.cycles) >>> 0;
+  const measured = cycles * 1000 / ms;
+  // Allow two adjacent HAL tick boundaries plus 1% for scatter-read skew.
+  assert.ok(ms > 0 && Math.abs(cycles * 1000 / frequency - ms) <= 2 + ms * 0.01,
+    `DWT advanced ${cycles} cycles in ${ms} HAL ms, expected ${frequency} Hz`);
+  return measured;
+}
+
+export async function sampleScope(tcl, tickAddress, cycleAddress, frequency, onSamples) {
   assert.equal(await tcl.scatter('version'), '1');
   const request = `{${tickAddress} 32 1} {${cycleAddress} 32 1}`;
   // SysTick can pause while the new image reconfigures its PLLs on boot.
@@ -143,5 +156,5 @@ export async function sampleScope(tcl, tickAddress, cycleAddress, onSamples) {
   onSamples(samples);
   assert.ok(hz >= 98 && hz <= 102 && uniqueTicks > 85 && uniqueCycles > 85,
     `Scope ${hz.toFixed(2)} Hz, ${uniqueTicks} unique uwTick, ${uniqueCycles} unique DWT samples`);
-  return { hz, uniqueTicks, uniqueCycles, p99Ms };
+  return { hz, uniqueTicks, uniqueCycles, p99Ms, dwtHz: verifyScopeClock(samples, frequency) };
 }
