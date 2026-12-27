@@ -2,6 +2,7 @@
 
 ## 2026-12-27 全量工单对账与六域归档
 
+- 18:40:30–18:41:45（1m15s / 0.636388M）换窗后曾误报 0/3。已将看板续接写入[根入口](../AGENTS.md)与[协作流程](shared/workflow.md)，压缩前带完整看板，缺失时按 TODO 与用量记录还原。复算 12/19，首个未验项为 SEAT-VEHICLE。根入口 4935 B。
 - [全目标清单](TODO.md) 以 19 个一级项跟踪原工单与追加要求，12 项已验。重复需求按最新约定合并。根入口和[协作流程](shared/workflow.md)约定先登记、随验收打钩、逐阶段归档、完工对账。核验 10 份文档的本次链接和一级计数。
 - 06:11:12–17:55:47（UTC+8）四会话有效时段并集 4h30m30s，3,501 次调用共 1233.979526M，含缓存 1214.740934M、未命中输入 17.799338M、输出 1.439254M。按工单切换时间估算归属，65 段各归一处，分域时间存在重叠。高用量主要来自多会话长上下文重复输入。17:55:47 以后按单会话核算。
 - [联机](net/archive/2026-12-multiplayer-webrtc-and-identity.md)、[引擎](engine/archive/2026-12-engine-mcu-and-sensors.md)、[渲染](render/archive/2026-12-migration-and-rt-polish.md)、[物理与资产](physics/archive/2026-12-sim-referee-and-audio-parity.md)、[界面](hud/archive/2026-12-hud-parity-and-ui-polish.md)、[桌面与合流](desktop/archive/2026-12-desktop-packaging-and-ci.md)已记录时间、用量、根因和复验数据。此前清单做完即删，换窗容易漏掉局部待验项。改为保留整单完成状态，按原工单和追加要求核对后再精简。

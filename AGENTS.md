@@ -1,13 +1,14 @@
 # SimMaster 协作入口
 
-依次读本页、[领域路由](agents/README.md)、[TODO.md](agents/TODO.md)、[协作铁律](agents/shared/workflow.md) 与 [技术契约](agents/shared/contract.md)，再查领域 `BRIEF.md` 与 `notes/conventions.md`。入口上限 5 KB。
+新会话依次读本页、[路由](agents/README.md)、[TODO](agents/TODO.md)、[流程](agents/shared/workflow.md)、[契约](agents/shared/contract.md)，再查领域 `BRIEF.md` 与 `notes/conventions.md`。上限 5 KB。
 
 ## 最高交付铁律
 
 - **真机实测与看图交付**：功能改动须对**实际构建产物**端到端真测并目检截图（含悬停/浮层态，零黑屏/错位/报错）；如实报告未验与异常。
-- **看板**：默认单会话，要求加速再评估并行。先估时、调用数与平均输入。进度下置顶全表总时间与总 Token，进行项末同格式「0m/25m 条 · 0.0/5.0M 条」。复杂项拆树，动态调整分项与总预算，父子只计一次。每 10 分钟及阶段末核算，80% 复核。上下文 0.10M、阶段末或审图后落字压缩。先断言再拼图。
+- **看板**：默认单会话，要求加速再评估并行。先估时、调用数与平均输入。置顶总时间和总 Token，进行项同格式「0m/25m 条 · 0.0/5.0M 条」。复杂项拆树，分项与总预算联调，父子去重。每 10 分钟及阶段末核算，80% 复核。先断言再拼图。
+- **压缩续接**：0.10M 上下文、阶段末或审图后带完整看板压缩。恢复先读交接、核对 TODO，缺失从 TODO 与用量记录还原。进度、计时、Token 和预算续计，禁归零重报。
 - **静默、清场与零弹窗**：自动化测试须静音（`--mute-audio`）、无头（`--headless=new`；必用实窗时 `--windowed --no-activate` 置底不抢焦、不动鼠标），仅监听 **`127.0.0.1:0` + 隔离 `tmp/`**，零防火墙弹窗；性能测试先清场，异常/超时必回收子进程。
-- **1:1 对齐原版，边界先确认**：UI/交互/2027 裁判先 对齐原版与官方端；“可微调”仅限轻微配色样式，改位置/形态/流程先确认；REA 差异先拍板。
+- **对齐**：UI/交互/2027 裁判 1:1 对齐原版与官方端。微调限配色样式，位置/形态/流程与 REA 差异先确认。
 - **极简去 AI 味**：面向玩家文案客观简练，禁堆副标题与啰嗦空态，无功能直隐；禁暴露开发历史、内部代号或否定式纠偏词。
 - **举一反三**：容错理解语音。修一处必提炼模式入 `LIVE-BUG-DOSSIER.md` 横扫全仓，合流与发版前按 `E2E-VERIFICATION-MATRIX.md` 单独复查。
 - **打包、命名与 Git 红线**：① **完整保留未裁剪便携 Renode**；② **禁压缩 `assets/audio/`**；③ 包用 **`ZIP_DEFLATED level 6`**（验 `PK\x03\x04` 与中文空格路径冷启）；④ 渲染器默认全小写 **`render` / `render.exe`**（仅语言规范大写用 `Render`，UI 称「光追渲染器」），品牌 `SimMaster`；⑤ **禁 `git add -A`，仅暂存职责内路径；允许自主本地 `git commit`，但 `git push`、`git tag`、推送 Tag 及发布必须经用户同意**。
@@ -31,6 +32,6 @@
 
 ## 交付与协作
 
-- **长工单**：开工先把全部任务、子项、验收条件记入 `agents/TODO.md`，追加或变更随时补齐，接续先对表。验收一项勾一项，同步看板；受阻留空写下一步。每阶段按工单归入对应领域 `archive/` 或 `notes/`，记录时间、耗时、Token、证据与复盘；完工答复同步到 [REPORT](agents/REPORT.md)，整单对账后精简清单。长期反馈入本页。
-- 产物入 `build/`，发布入 `release/dist/`（纯净 `*.zip` + `SHA256SUMS.txt`）与 `release/unpacked/`（`SimMaster-<ver>-{web,<rid>}/` 保历史、遇锁顺延 `-2`）。`SimMaster web` 默认 `:8080`（顺延 `8081..8089`）。
+- **长工单**：任务、子项、验收条件先入 TODO，随变更补齐。逐项验收打钩并同步看板，受阻留空写下一步。各阶段按工单入领域 `archive/` 或 `notes/`，记时间、耗时、Token、证据与复盘。完工答复同步到 [REPORT](agents/REPORT.md)，对账后精简清单。长期反馈入本页。
+- 产物入 `build/`，发布入 `release/dist/`（仅 ZIP + `SHA256SUMS.txt`）与 `release/unpacked/`（保历史，遇锁顺延 `-2`）。`SimMaster web` 默认 `:8080`（顺延至 8089）。
 - 非 Tag 构建名 `SimMaster-YYYYMMDD-HHmm-<sha>-*`，正式 `v*` Tag 直用标签；本地按里程碑提交。
