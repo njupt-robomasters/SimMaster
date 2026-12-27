@@ -10,7 +10,7 @@ interface HilEvents {
   setExternalChassisEnergy(energy: LocalChassisEnergyTelemetry | null): void;
   setMcuCustomUiGraphics(graphics: readonly SightGraphicPrimitive[]): void;
   applyMcuDischargedShot(robotId: number, origin: Vec3Tuple, velocity: Vec3Tuple): unknown;
-  getRefereeEngine(): { applyChassisOverpower(robotId: number): void };
+  applyLocalChassisOverpower(robotId: number): void;
 }
 
 /** Consume events on the 60–120 Hz engine stream, sample continuous state once per display frame. */
@@ -51,10 +51,7 @@ export class McuHilControlProvider implements LocalControlProvider {
       const capacitorJ = Number.isFinite(energy.capacitorJ) ? Math.max(0, energy.capacitorJ) : 0;
       const cutSeconds = Number.isFinite(energy.cutSeconds) ? Math.max(0, energy.cutSeconds) : 0;
       const cutActive = cutSeconds > 0.05;
-      if (cutActive && !this.cutActive && !seed) {
-        events.getRefereeEngine().applyChassisOverpower(pose.robotId);
-        notify = true;
-      }
+      const tripped = cutActive && !this.cutActive && !seed;
       this.cutActive = cutActive;
       events.setExternalChassisEnergy({
         robotId: pose.robotId,
@@ -64,6 +61,10 @@ export class McuHilControlProvider implements LocalControlProvider {
         capacitorEnabled: Boolean(energy.capacitorEnabled), limitEnabled: Boolean(energy.limitEnabled),
         limitW: Number.isFinite(energy.limitW) ? Math.max(0, energy.limitW) : 60,
       });
+      if (tripped) {
+        events.applyLocalChassisOverpower(pose.robotId);
+        notify = true;
+      }
     } else {
       events.setExternalChassisEnergy(null);
       this.cutActive = false;
