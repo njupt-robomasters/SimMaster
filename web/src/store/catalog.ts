@@ -2,6 +2,7 @@ import type {
   RelayEndpointConfig,
   SensorsBridgeStatus,
 } from '@/contracts';
+import { getRosterForArena } from '@/sim/referee/RuleSet2027';
 import type {
   ArenaCatalogEntry,
   AudioConfig,
@@ -10,43 +11,44 @@ import type {
   Vt13ControlState,
 } from './types';
 
+function arenaEntry(arena: Omit<ArenaCatalogEntry, 'redSeatIds' | 'blueSeatIds'>): ArenaCatalogEntry {
+  const roster = getRosterForArena(arena.id);
+  return {
+    ...arena,
+    redSeatIds: roster.filter((seat) => seat.team === 'red').map((seat) => seat.robotId),
+    blueSeatIds: roster.filter((seat) => seat.team === 'blue').map((seat) => seat.robotId),
+  };
+}
+
 export const DEFAULT_ARENAS: ArenaCatalogEntry[] = [
-  {
+  arenaEntry({
     id: 'rmuc2027_7v7',
     labelKey: 'arena.rmuc2027_7v7.label',
     format: '7V7',
     minimapPath: './assets/arenas/rmuc2027_7v7/minimap.png',
     maxMembers: 14,
-    redSeatIds: [1, 3, 4, 6, 7],
-    blueSeatIds: [101, 103, 104, 106, 107],
-  },
-  {
+  }),
+  arenaEntry({
     id: 'rmul2027_3v3',
     labelKey: 'arena.rmul2027_3v3.label',
     format: '3V3',
     minimapPath: './assets/arenas/rmul2027_3v3/minimap.png',
     maxMembers: 8,
-    redSeatIds: [1, 3, 7],
-    blueSeatIds: [101, 103, 107],
-  },
-  {
+  }),
+  arenaEntry({
     id: 'rmul2027_1v1',
     labelKey: 'arena.rmul2027_1v1.label',
     format: '1V1',
     minimapPath: './assets/arenas/rmul2027_1v1/minimap.png',
     maxMembers: 4,
-    redSeatIds: [3],
-    blueSeatIds: [103],
-  },
-  {
+  }),
+  arenaEntry({
     id: 'lab_flat',
     labelKey: 'arena.lab_flat.label',
     format: 'LAB',
     minimapPath: './assets/arenas/lab_flat/minimap.png',
     maxMembers: 8,
-    redSeatIds: [1, 3, 4, 7],
-    blueSeatIds: [101, 103, 104, 107],
-  },
+  }),
 ];
 
 export const DEFAULT_VENUES: VenueCatalogEntry[] = [

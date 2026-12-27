@@ -502,6 +502,25 @@ describe('3. Stale HUD/Overlay State Across Arena Switch & Rematch', () => {
 });
 
 describe('4. PlayerSettingsPanelView, QuickGraphicsPopover, DesktopClientHoverTip & ControlLeaseBanner Fixes', () => {
+  it.each(['rmuc2027_7v7', 'lab_flat'] as const)('keeps aerial seats visible and disabled in %s', (arenaId) => {
+    const store = useAppStore.getState();
+    store.setSelectedTeam('spectator');
+    store.setArenaId(arenaId);
+    const container = mount(<PlayerSettingsPanelView isOpen onClose={vi.fn()} />);
+    const seats = container.querySelector<HTMLSelectElement>('[data-login-seat-select]')!;
+    for (const id of ['6', '106']) {
+      const option = seats.querySelector<HTMLOptionElement>(`option[value="${id}"]`);
+      expect(option?.disabled).toBe(true);
+      expect(option?.textContent).toContain('暂未开放');
+      expect(seats.value).not.toBe(id);
+      act(() => {
+        seats.value = id;
+        seats.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      expect(container.querySelector<HTMLButtonElement>('[data-login-logout-btn]')?.disabled).toBe(true);
+    }
+  });
+
   it('PlayerSettingsPanelView enforces allowManualSentryControl=false, displays 不限 for maxFps=0, awaits async onApply, and drops undeclared vsync write', async () => {
     useAppStore.getState().patchLobbyRules({ allowManualSentryControl: false });
     useAppStore.getState().patchRenderQuality({ maxFps: 0 });

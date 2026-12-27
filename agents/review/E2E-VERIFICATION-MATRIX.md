@@ -1,5 +1,9 @@
 # SimMaster-Web 全链路实机验证总表（书面铁律验收单）
 
+## 2026-12-27 · 席位与开火
+
+- SEAT-AERIAL 已验。build/web，独立 Chrome WebGPU，7V7 / LAB 双方 6 号卡位、P 面板禁选、右键与裁判直接强制上线拦截。两图共 6 组 162 点命中，含蓝 7 菜单。`tmp/final-qa/aerial-fixed.jpg`，`tmp/drive-qa/aerial-y3r3xR/report.json`。
+
 ## 2026-12-27 · 8bfe733 Windows 与 Web 解压包复查
 
 下列证据均相对 tmp/，主会话逐组查看实拍图。

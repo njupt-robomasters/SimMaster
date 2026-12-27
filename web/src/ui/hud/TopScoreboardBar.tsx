@@ -368,7 +368,8 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
   );
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-col items-center">
+    // The bar owns the stacking context for all roster popovers, above the z-20 HUD docks.
+    <div className="pointer-events-none fixed inset-x-0 top-0 z-[21] flex flex-col items-center">
       {/* Top gradient scrim */}
       <div
         className="pointer-events-none absolute inset-x-0 top-0"

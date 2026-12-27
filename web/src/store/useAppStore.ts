@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import {
   DEFAULT_LOBBY_RULES,
   DEFAULT_RENDER_QUALITY,
@@ -519,7 +520,7 @@ function pickDefaultSeat(arenas: ArenaCatalogEntry[], arenaId: ArenaId, team: Te
   const arena = arenas.find((a) => a.id === arenaId) ?? arenas[0];
   if (!arena) return team === 'red' ? 3 : 103;
   const seats = team === 'red' ? arena.redSeatIds : arena.blueSeatIds;
-  return seats[0] ?? (team === 'red' ? 3 : 103);
+  return seats.find((id) => isRobotSeatAvailableInArena(arenaId, id)) ?? (team === 'red' ? 3 : 103);
 }
 
 interface PlayerSelection {
@@ -1058,7 +1059,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((s) => {
       const arena = s.arenaCatalog.find((a) => a.id === arenaId);
       const validSeats = s.selectedTeam === 'red' ? arena?.redSeatIds : arena?.blueSeatIds;
-      const keepSeat = s.selectedTeam === 'spectator' || validSeats?.includes(s.selectedRobotId);
+      const keepSeat = s.selectedTeam === 'spectator' || (validSeats?.includes(s.selectedRobotId)
+        && isRobotSeatAvailableInArena(arenaId, s.selectedRobotId, s.lobbyRules));
       const robotId = keepSeat ? s.selectedRobotId : pickDefaultSeat(s.arenaCatalog, arenaId, s.selectedTeam);
       return playerSelectionPatch(s, { arenaId, team: s.selectedTeam, robotId });
     }),
