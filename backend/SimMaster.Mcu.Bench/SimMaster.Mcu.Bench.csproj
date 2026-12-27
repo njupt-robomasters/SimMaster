@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../SimMaster.Mcu/SimMaster.Mcu.csproj" />
+  </ItemGroup>
+  <Target Name="BuildChildLauncher" AfterTargets="Build" Condition="$([MSBuild]::IsOSPlatform('Linux'))">
+    <Exec Command="cc -std=c11 -O2 ../SimMaster.Core/Platform/sim-child.c -o &quot;$(TargetDir)sim-child&quot;" />
+  </Target>
+</Project>

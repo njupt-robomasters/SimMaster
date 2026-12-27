@@ -39,7 +39,6 @@ public sealed class RobotHardware : IDisposable
     private double lastFriction = double.NaN;
     private bool disposed;
     public long TimeUs { get; private set; }
-    public long? FirstCanUs { get; private set; }
     public IReadOnlyList<CdcChannel> Cdc => session.Cdc;
     public RefereeLink Referee { get; }
     public BallisticDispersion Dispersion { get; set; }
@@ -156,7 +155,6 @@ public sealed class RobotHardware : IDisposable
             can.Add(new(capBus!.BoardId, capBus.CanBus, cap.Feedback(TimeUs)));
         var tick = session.Step(samples, serial, can, (endUs, frames) =>
         {
-            if (frames.Count > 0) FirstCanUs ??= endUs;
             foreach (var frame in frames)
             {
                 Referee.Receive(frame, endUs);

@@ -1,4 +1,28 @@
 [
-  { "profile": "wheel_leg", "robotId": 3, "visionPort": "CDC1", "rmppApps": { "up": "leg/leg_up", "down": "leg/leg_down" } },
-  { "profile": "tunnel_sentry", "robotId": 7, "visionPort": "CDC1", "rmppApps": { "main": "jelly_sentry" } }
+  {
+    "profile": "wheel_leg",
+    "robotId": 3,
+    "visionPort": "CDC1",
+    "rmppApps": {
+      "up": "leg/leg_up",
+      "down": "leg/leg_down"
+    },
+    "expected": {
+      "cdcPorts": 1,
+      "minRiseMm": 20,
+      "factoryGraphics": true
+    }
+  },
+  {
+    "profile": "tunnel_sentry",
+    "robotId": 7,
+    "visionPort": "CDC1",
+    "rmppApps": {
+      "main": "jelly_sentry"
+    },
+    "expected": {
+      "cdcPorts": 2,
+      "factoryPatrolDeg": 120
+    }
+  }
 ]
