@@ -83,9 +83,13 @@ function fetchSource(key, target, marker) {
     if (digest(tmp) !== expected) throw new Error('SHA-256 mismatch: ' + tmp);
     fs.renameSync(tmp, file);
   } else if (digest(file) !== expected) throw new Error('SHA-256 mismatch: ' + file);
-  if (!fs.existsSync(path.join(target, marker))) {
+  const pending = path.join(target, '.simmaster-extracting');
+  if (fs.existsSync(pending) || !fs.existsSync(path.join(target, marker))) {
     fs.mkdirSync(target, { recursive: true });
+    fs.writeFileSync(pending, expected);
     run('tar', ['xf', file, '-C', target, '--strip-components', '1']);
+    if (!fs.existsSync(path.join(target, marker))) throw new Error('Incomplete source archive: ' + key);
+    fs.unlinkSync(pending);
   }
 }
 
@@ -110,7 +114,9 @@ function macDependencies() {
   for (const [key, dir] of [['pkgconf', 'pkgconf-2.3.0'], ['pcre', 'pcre2-10.45'], ['ffi', 'libffi-3.4.8']]) {
     const cwd = path.join(cache, dir);
     fetchSource(key, cwd, 'configure');
-    run('./configure', ['--prefix=' + prefix, '--disable-shared', '--enable-static', '--disable-docs'], cwd);
+    const opts = ['--prefix=' + prefix, '--disable-shared', '--enable-static'];
+    if (key === 'ffi') opts.push('--disable-docs');
+    run('./configure', opts, cwd);
     run('make', ['-j', jobs], cwd);
     run('make', ['install'], cwd);
   }
@@ -173,6 +179,7 @@ export function buildQemu(rid, reconfigure = false) {
   fetchSource('qemu', source, 'configure');
   fetchSource('dtc', path.join(source, 'subprojects', 'dtc'), 'meson.build');
   if (rid === 'osx-arm64') macDependencies();
+  const sourceId = qemuSourcePlan(rid).id;
   integrateMachine();
   integrateClock();
   const build = path.join(cache, 'qemu-build');
@@ -187,6 +194,7 @@ export function buildQemu(rid, reconfigure = false) {
   run('ninja', ['-j', jobs, plan.exe], build);
   const compiled = path.join(build, plan.exe);
   if (!run(compiled, ['-machine', 'help'], build, true).includes('simmaster-stm32')) throw new Error('QEMU machine missing');
+  if (qemuSourcePlan(rid).id !== sourceId) throw new Error('QEMU inputs changed during compilation. Rebuild before packaging.');
   fs.mkdirSync(plan.output, { recursive: true });
   const dest = path.join(plan.output, plan.exe);
   const binary = path.join(build, 'simmaster-' + plan.exe);
@@ -202,7 +210,7 @@ export function buildQemu(rid, reconfigure = false) {
   const notices = ['QEMU ' + version + ' with SimMaster STM32 HIL, GPL-2.0-or-later.',
     'Build scripts and machine sources: scripts/build-qemu.mjs and backend/qemu-mcu/.',
     'Corresponding source: SimMaster-<same version>-qemu-source.zip',
-    'Source SHA-256 ' + qemuSourcePlan(rid).id];
+    'Source SHA-256 ' + sourceId];
   const licenses = path.join(plan.output, 'LICENSES');
   fs.mkdirSync(licenses, { recursive: true });
   const deps = { dtc: ['qemu-' + version + '/subprojects/dtc', 'GPL'] };

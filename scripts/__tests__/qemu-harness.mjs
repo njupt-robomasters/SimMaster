@@ -174,8 +174,13 @@ export async function probe(t, board, { store, directory, linked = 0 } = {}) {
     if (!bytes) return debug.read(n);
   }
   let tick = 0;
-  async function step({ imu = Buffer.alloc(12), uart = [], can = [] } = {}) {
-    bus.send(i64(tick), imu, u16(uart.length),
+  async function step({ imu = Buffer.alloc(12), uart = [], can = [], fragment = false } = {}) {
+    const time = i64(tick);
+    if (fragment) {
+      bus.send(time.subarray(0, 3));
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    bus.send(fragment ? time.subarray(3) : time, imu, u16(uart.length),
       ...uart.flatMap(p => [byte(p.port), u16(p.data.length), p.data]), u16(can.length),
       ...can.flatMap(p => [byte(p.port), i64(p.time ?? tick * 1000), u32(p.id),
         byte(p.extended), byte(p.data.length), p.data]));

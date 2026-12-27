@@ -21,8 +21,12 @@ function dmaFor(board, peripheral, register) {
     const status = dma.base + (!basic && index >= 4 ? 4 : 0);
     const flag = (basic ? 2 : 32) << shift;
     const clear = status + (basic ? 4 : 8);
+    const irq = dma.irq[index];
+    const pending = board.peripherals.find(d => d.kind === 'nvic').base + 0x200 + (irq >>> 5) * 4;
+    const irqBit = 1 << (irq & 31);
     await register(base, 0);
     await register(clear, (basic ? 15 : 61) << shift);
+    await register(pending + 0x80, irqBit);
     await register(base + 4, length);
     await register(base + 8, peripheral.base + offset);
     await register(base + 12, ram);
@@ -33,6 +37,7 @@ function dmaFor(board, peripheral, register) {
         assert.equal((await register(base)) & 1, 0, peripheral.name + ' EN');
         assert.equal(await register(base + 4), 0, peripheral.name + ' NDTR');
         assert.ok((await register(status)) & flag, peripheral.name + ' TC');
+        assert.ok((await register(pending)) & irqBit, peripheral.name + ' DMA IRQ ' + irq);
         await register(clear, flag);
         assert.equal((await register(status)) & flag, 0, peripheral.name + ' W1C');
       },
@@ -48,11 +53,15 @@ for (const board of boards) {
       const { base } = uart;
       const v2 = uart.revision === 2;
       const { arm, ram } = dmaFor(board, uart, register);
-      await register(base + (v2 ? 0 : 12), v2 ? 0x1d : 0x201c);
+      const cr1 = base + (v2 ? 0 : 12);
+      const enable = v2 ? 0x1d : 0x201c;
+      await register(cr1, enable & ~8);
       await register(base + (v2 ? 8 : 20), 0xc0);
       const data = Buffer.from([port, 0xc3, 0x5a, 0, 0x3a]);
       await write(ram + 64, data);
       const tx = await arm(true, v2 ? 0x28 : 4, ram + 64, data.length);
+      assert.equal(await tx.remaining(), data.length, 'DMA waits until TE is set');
+      await register(cr1, enable);
       await tx.done();
       const rx = await arm(false, v2 ? 0x24 : 4, ram, 16);
       const tick = await step({ uart: [{ port, data }] });
@@ -69,6 +78,29 @@ for (const board of boards) {
       await next.done();
       assert.deepEqual(await read(ram + 32, data.length), data, uart.name + ' rearm');
     }
+  });
+
+  test(board.platform + ' Wire v7 fragmented request and large UART response', native, async t => {
+    const { step, register, uarts, write } = await probe(t, board);
+    const peripheral = uarts[0];
+    const v2 = peripheral.revision === 2;
+    const { arm, ram } = dmaFor(board, peripheral, register);
+    await register(peripheral.base + (v2 ? 0 : 12), v2 ? 9 : 0x2008);
+    await register(peripheral.base + (v2 ? 8 : 20), 128);
+    const data = Buffer.alloc(32768, 0xea);
+    await write(ram, data);
+    const expected = [];
+    for (let i = 0; i < 8; ++i) {
+      const tx = await arm(true, v2 ? 0x28 : 4, ram, data.length);
+      await tx.done();
+      expected.push({ port: 0, data });
+    }
+    // Exercise both a short header and a body exceeding the receive buffer.
+    const uart = [{ port: 0, data: Buffer.alloc(16381) }];
+    const reply = await step({ fragment: true, uart });
+    assert.equal(reply.serial.length, expected.length);
+    assert.ok(reply.serial.every((s, i) => s.port === expected[i].port && s.data.equals(expected[i].data)));
+    assert.deepEqual((await step()).serial, []);
   });
 
   for (const spi of board.peripherals.filter(p => p.kind === 'spi')) {

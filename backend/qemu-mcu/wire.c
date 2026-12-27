@@ -120,6 +120,7 @@ static void read_inputs(void)
 
 static void step(void *opaque)
 {
+    sm_begin_packet(&wire_in);
     sm.tick_start = sm_now();
     read_inputs();
     sm_put32(&wire_out, 0);
@@ -127,9 +128,9 @@ static void step(void *opaque)
     send_packet(false);
     if (sm_offline()) {
         finish_tick();
+        qemu_set_fd_handler(wire_in.fd, step, NULL, NULL);
         return;
     }
-    qemu_set_fd_handler(wire_in.fd, NULL, NULL, NULL);
     sm.running = true;
     timer_mod(boundary, sm.tick_start + sm.tick_length);
     if (gated) {
