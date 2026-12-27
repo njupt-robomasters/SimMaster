@@ -1,5 +1,15 @@
 # SimMaster 完工汇报日志 (REPORT)
 
+## 2026-12-27 切图与切席、备用信令、外设复查
+
+- `f0a03ae` 修复 HIL 启动即丢控制标识、旧停止通知覆盖新席位、切席瞬间额外启动红 1。桌面 WebGPU、真 Renode 双板，裁判仅将红 3 放到高地前地面，VT13 两跳峰值 0.603 / 0.687 m，落地 x=3.424、z=0.484 m。离开基地后金盾 50% 倒计时消失，登高只显示 25%。P 面板红 3 → 红 4 的启动列表为 [3,4]，退出发送一次停止，1.25 秒迟到帧 78 → 0。见 `tmp/drive-qa/climb-Yu6pZ9/{drive,seat}.png` 和 `hil-key-llEDiW/report.json`。定向 58/58，音频浮层实点两次试听，2 个滑条、溢出 0、播放游标 6.89 → 8.60 秒且保调。见 `tmp/drive-qa/audio-k9EcWF/`。
+- `055a08b` 雷达遵守指定回环地址与临时端口，20 帧点云、400 包 IMU 校验通过，5 个 UDP 端口回收。成品引擎经隔离回环管道接入真实 WSL vhci，UVC 断流前后各 5 帧，误差 0.47，U3V 各 3 帧逐字节一致，曝光反控 4100 μs。真 Renode 上板 CDC1 各写 64、读 144 字节。三者自动复挂 1.854 / 1.585 / 1.749 秒。实拍蓝 3、装甲灯与朝向一致。见 `tmp/sensor-qa/{lidar-qdcj4ufc,camera-duxp6u5j,cdc-73aly7pg}/report.json`。出厂反向 helper 仅做静态复核。
+- 非 7V7 的裁判台隐藏道具标签、接管标记、调试面板与折叠提示并释放订阅。独立光追控制台按已装配场景决定道具入口。成品 Electron WebGPU 从打开的 7V7 道具页依次切 3V3、1V1、平地，再回 7V7，裁判操作可用，溢出 0 px，页面错误 0。独立渲染器强制开启道具面板复测四图，仅 7V7 显示。原图见 `tmp/drive-qa/panels-oQGRbl/`、`tmp/drive-qa/native-panels-ik5z65xq/`。
+- `f6f184b` 房间信令接入 Nostr 备选，双方需支持 WebCrypto 并启用共同可达的中继。两独立 Chrome 进程使用本地 MQTT、NIP-01 与 TURN-TCP，实测正常 MQTT 229 ms，Nostr 发布 0；房主、客机、两端 MQTT 不通及 broker 隔离时 1181～1242 ms 入房，四通道收发，注销 14/14，定向 90/90。见 `tmp/wt-mp1-room/tmp/nostr-V8stdc/report.json`。
+- `8f4c8dd` 采集权绑定控制租约，串口和相机失联至多重试三次，MID-360 独立开关。外设定向 8/8，Web 4/4。Windows 与 Linux 便携 Renode 分别 2152、2075 个原文件逐项 SHA-256 匹配，另含插件及两块板卡描述。见 `tmp/wt-mp2-host/tmp/renode-review/hashes.json`。
+- `c138fbf` HIL 过功率通过房主按席位、赛场和重置代号裁决。缓存改名、换包和并发清理定向 73/73，真实 Chrome 复用 51 个文件共 5,176,605 字节，回源 0，并发清理后剩余 0。见 `tmp/cache-idb-YjbSCc/report.json`。
+- RTX 3060 Laptop 6 GB，D3D12 硬件光追 + WSL pvision ONNX Runtime 1.32 CUDA Graph，对 1440×1080 实时 SHM 工业相机推理 15 秒，891 个独立帧中 889 帧检出蓝 3。主画面 59.998 FPS，相机 59.865 FPS，推理 59.398 Hz，主帧间隔 P95/P99 17.57/19.03 ms，900/898 双路序列连续。原始帧循环饱和推理 153.66 Hz 时主画面 59.999 FPS、P99 21.50 ms。目检低曝光横向画面和装甲板清晰。见 `tmp/drive-qa/pvision-rt/load-l4lt4t65/summary.json`。
+
 ## 2026-12-27 桌面操控、品牌与光追阶段验收
 
 - `6e16748` 接入直控、HIL 和远端操控服务，`d4778c4` 实现隔离配置的 Electron 持续离屏渲染。真实 Renode 轮腿车从基地起步并跳跃，基地增益从持续 50% 变为 2 s 倒计时再消失。独立用裁判开局位置复核高地，x=3.489 m 仅显示 25%，切回直控图元 44 → 0。见 `tmp/drive-qa/hil-rXKpfr/report.json`。
