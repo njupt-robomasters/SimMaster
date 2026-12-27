@@ -288,6 +288,10 @@ export interface McuHilPosePayload {
 
 export interface McuHilStatusPayload {
   running: boolean;
+  phase?: 'idle' | 'starting' | 'running' | 'stopping' | 'error';
+  cpuLoadPct?: number;
+  loadPct?: number;
+  systemCpuPct?: number;
   arenaId: string;
   profileId: string;
   robotId: number;
@@ -1306,7 +1310,10 @@ export class LocalEngineClient {
 
   private applyMcuHilStatus(status: McuHilStatusPayload | null | undefined): void {
     if (!status || typeof status !== 'object') return;
-    if (!status.running) {
+    const pose = this.latestMcuHilPose;
+    const sameSeat = pose && status.arenaId === pose.arenaId &&
+      status.profileId === pose.profileId && status.robotId === pose.robotId;
+    if (status.phase === 'starting' || (!status.running && sameSeat)) {
       this.latestMcuHilPose = null;
     }
     const boards = Array.isArray(status.boards) ? status.boards : undefined;

@@ -805,8 +805,7 @@ function buildSessionAndArenaCommands(
           }
         }
 
-        s.setSelectedTeam(nextTeam);
-        s.setSelectedRobotId(nextRobotId);
+        s.setPlayerSelection({ team: nextTeam, robotId: nextRobotId });
         logUserAction(isSpec ? 'robot.logout' : 'robot.login', {
           robotId: nextRobotId,
           team: nextTeam,
@@ -879,10 +878,7 @@ function buildSessionAndArenaCommands(
           }
         }
 
-        s.setSelectedTeam(nextTeam);
-        s.setSelectedRobotId(nextRobotId);
-        s.setSelectedProfileId(cfg.profileId);
-        s.setControlSource(cfg.controlSource);
+        s.setPlayerSelection({ ...cfg, team: nextTeam, robotId: nextRobotId });
         logUserAction(isSpec ? 'robot.logout' : 'robot.login', {
           robotId: nextRobotId,
           team: nextTeam,
@@ -1686,27 +1682,18 @@ export function bindMultiplayerStoreSync(
       if (lastSyncedRoomArenaKey !== nextArenaKey) {
         lastSyncedRoomArenaKey = nextArenaKey;
         const arenaChanged = s.arenaId !== mpSnap.arenaId || s.venueId !== mpSnap.venueId;
-        if (s.arenaId !== mpSnap.arenaId) s.setArenaId(mpSnap.arenaId);
-        if (s.venueId !== mpSnap.venueId) s.setVenueId(mpSnap.venueId);
-
         // Preserve valid local combat seat across arena switches; evict ONLY when invalid for
         // the new arena/rules or explicitly evicted to spectator by authoritative Host.
-        if (arenaChanged && s.selectedTeam !== 'spectator' && s.selectedRobotId > 0) {
-          const seatAvailable = isRobotSeatAvailableInArena(
-            mpSnap.arenaId,
-            s.selectedRobotId,
-            mpSnap.rules,
-          );
-          const evictedByHost = Boolean(
-            selfMember && (selfMember.role !== 0 || selfMember.robotId <= 0),
-          );
-          if (!seatAvailable || evictedByHost) {
-            s.setSelectedTeam('spectator');
-            s.setSelectedRobotId(0);
-            s.setCameraMode(3);
-          } else if (s.cameraMode === 3) {
-            s.setCameraMode(1);
-          }
+        if (arenaChanged) {
+          const seated = s.selectedTeam !== 'spectator' && s.selectedRobotId > 0;
+          const keepSeat = seated && isRobotSeatAvailableInArena(mpSnap.arenaId, s.selectedRobotId, mpSnap.rules) &&
+            (!selfMember || (selfMember.role === 0 && selfMember.robotId > 0));
+          s.setPlayerSelection({
+            arenaId: mpSnap.arenaId, venueId: mpSnap.venueId,
+            team: keepSeat ? s.selectedTeam : 'spectator', robotId: keepSeat ? s.selectedRobotId : 0,
+          });
+          if (seated && !keepSeat) s.setCameraMode(3);
+          else if (keepSeat && s.cameraMode === 3) s.setCameraMode(1);
         }
 
         if (arenaChanged && switchArenaPreview) {

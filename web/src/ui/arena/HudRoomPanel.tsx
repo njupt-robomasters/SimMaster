@@ -405,7 +405,7 @@ export function HudRoomPanel({
       return;
     }
 
-    setArenaId(nextArenaId);
+    if (st.screen !== 'arena') setArenaId(nextArenaId);
     if (currentRoom) {
       const nextFormat =
         nextArenaId === 'rmuc2027_7v7' ? '7V7' : nextArenaId === 'rmul2027_3v3' ? '3V3' : nextArenaId === 'rmul2027_1v1' ? '1V1' : 'LAB';
@@ -437,8 +437,7 @@ export function HudRoomPanel({
           initialCameraMode: nextCamMode,
         });
       } else {
-        st.setSelectedTeam(nextTeam);
-        st.setSelectedRobotId(nextRobotId);
+        st.setPlayerSelection({ arenaId: nextArenaId, team: nextTeam, robotId: nextRobotId });
         st.setCameraMode(nextCamMode);
         void activeSession
           .startArena(nextArenaId, st.venueId, st.selectedProfileId, nextRobotId, nextCamMode)

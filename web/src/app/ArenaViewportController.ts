@@ -693,7 +693,11 @@ export class ArenaViewportController {
     this.unsubArenaReady = this.runtime.subscribeArenaAssetsReady((a, v) => { void this.loadAndCommitArena(a, v); });
     this.unsubMcuHilPose = this.runtime.localEngine?.onMcuHilPose?.((pose) => this.handleMcuHilPose(pose)) ?? null;
     this.unsubMcuHilStatus = this.runtime.localEngine?.onMcuHilStatus?.((status) => {
-      if (!status.running) this.clearLatestMcuHilPose();
+      const st = useAppStore.getState();
+      if (!status.running && status.robotId === st.selectedRobotId &&
+          status.profileId === st.selectedProfileId && status.arenaId === st.arenaId) {
+        this.clearLatestMcuHilPose();
+      }
     }) ?? null;
     this.unsubMcuCaptureGuard = useAppStore.subscribe((state, previous) => {
       if (state.selectedRobotId !== previous.selectedRobotId || state.selectedProfileId !== previous.selectedProfileId ||
@@ -1132,8 +1136,7 @@ export class ArenaViewportController {
         session.setSpectatorMode(true);
         session.setCameraMode(3);
       }
-      st.setSelectedTeam('spectator');
-      st.setSelectedRobotId(0);
+      st.setPlayerSelection({ team: 'spectator', robotId: 0 });
       st.setCameraMode(3);
       this.syncMultiplayerSeatIfConnected(0, 1, cfg.profileId);
       st.setMatchSnapshot(session.getLatestMatchSnapshot());
@@ -1194,11 +1197,6 @@ export class ArenaViewportController {
             modelPromise,
             Promise.resolve(sessionExt.setLocalPlayerSeat(cfg.robotId, cfg.profileId, 1)),
           ]);
-          st.setSelectedTeam(cfg.team);
-          st.setSelectedRobotId(cfg.robotId);
-          st.setSelectedProfileId(cfg.profileId);
-          st.setControlSource(cfg.controlSource);
-          st.setCameraMode(1);
         } else {
           await modelPromise;
           if (prevRobotId > 0 && prevRobotId !== cfg.robotId) {
@@ -1210,12 +1208,9 @@ export class ArenaViewportController {
           session.setSpectatorMode(false);
           session.setObservedRobotId(cfg.robotId);
           session.setCameraMode(1);
-          st.setSelectedTeam(cfg.team);
-          st.setSelectedRobotId(cfg.robotId);
-          st.setSelectedProfileId(cfg.profileId);
-          st.setControlSource(cfg.controlSource);
-          st.setCameraMode(1);
         }
+        st.setPlayerSelection(cfg);
+        st.setCameraMode(1);
       }
 
       this.applyRobotPerformance(cfg.robotId, cfg.chassisPriority, cfg.weaponPriority);

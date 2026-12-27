@@ -313,6 +313,7 @@ export interface AppStoreState {
   setVenueId: (venueId: VenueId) => void;
   setSelectedProfileId: (profileId: string) => void;
   setSelectedTeam: (team: TeamSide) => void;
+  setPlayerSelection: (selection: PlayerSelection) => void;
   setSelectedRobotId: (robotId: number) => void;
   setControlSource: (source: ControlSource) => void;
 
@@ -519,6 +520,46 @@ function pickDefaultSeat(arenas: ArenaCatalogEntry[], arenaId: ArenaId, team: Te
   if (!arena) return team === 'red' ? 3 : 103;
   const seats = team === 'red' ? arena.redSeatIds : arena.blueSeatIds;
   return seats[0] ?? (team === 'red' ? 3 : 103);
+}
+
+interface PlayerSelection {
+  team: TeamSide;
+  robotId: number;
+  profileId?: string;
+  controlSource?: ControlSource;
+  arenaId?: ArenaId;
+  venueId?: VenueId;
+}
+
+/** HIL subscribes synchronously. Publish one complete selection, including changes of team and profile. */
+function playerSelectionPatch(s: AppStoreState, selection: PlayerSelection): Partial<AppStoreState> {
+  const { team, robotId, profileId = s.selectedProfileId, arenaId = s.arenaId, venueId = s.venueId } = selection;
+  const controlSource = selection.controlSource === 'mcu' && !s.capabilities.canRunRenodeMcu
+    ? s.controlSource : selection.controlSource ?? s.controlSource;
+  const patch: Partial<AppStoreState> = {
+    arenaId, venueId, controlSource, selectedTeam: team, selectedRobotId: robotId, selectedProfileId: profileId,
+  };
+  const spectator = team === 'spectator' || robotId <= 0;
+  if (spectator && (s.openOverlays.oscilloscope || s.openOverlays.positionIndicators || s.openOverlays.vt13)) {
+    patch.openOverlays = { ...s.openOverlays, oscilloscope: false, positionIndicators: false, vt13: false };
+  }
+  const seatChanged = robotId !== s.selectedRobotId || team !== s.selectedTeam ||
+    arenaId !== s.arenaId || profileId !== s.selectedProfileId;
+  const resetMcu = controlSource !== s.controlSource ||
+    (controlSource === 'mcu' && s.screen === 'arena' && seatChanged) ||
+    (selection.controlSource === 'direct' && s.mcuRuntime.phase !== 'idle');
+  if (resetMcu) {
+    const starting = controlSource === 'mcu' && !spectator;
+    patch.mcuRuntime = { ...DEFAULT_MCU_RUNTIME, phase: starting ? 'starting' : 'idle' };
+    patch.perfStats = {
+      ...s.perfStats,
+      localRobotTimeScale: starting ? 0 : 1,
+      isLocalSlowdownActive: false,
+      ...(controlSource === 'direct' && { engineBackend: 'mujoco-wasm' as const }),
+    };
+    patch.mcuBoards = s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 }));
+  }
+  return patch;
 }
 
 export const useAppStore = create<AppStoreState>((set, get) => ({
@@ -1017,186 +1058,25 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((s) => {
       const arena = s.arenaCatalog.find((a) => a.id === arenaId);
       const validSeats = s.selectedTeam === 'red' ? arena?.redSeatIds : arena?.blueSeatIds;
-      const keepSeat = s.selectedTeam === 'spectator' || (validSeats?.includes(s.selectedRobotId) ?? false);
-      const nextRobotId = keepSeat ? s.selectedRobotId : pickDefaultSeat(s.arenaCatalog, arenaId, s.selectedTeam);
-      const resetMcu =
-        arenaId !== s.arenaId &&
-        s.controlSource === 'mcu' &&
-        s.screen === 'arena' &&
-        s.selectedTeam !== 'spectator';
-      const closeRobotTools =
-        (s.selectedTeam === 'spectator' || nextRobotId <= 0) &&
-        (s.openOverlays.oscilloscope || s.openOverlays.positionIndicators || s.openOverlays.vt13)
-          ? {
-              openOverlays: {
-                ...s.openOverlays,
-                oscilloscope: false,
-                positionIndicators: false,
-                vt13: false,
-              },
-            }
-          : {};
-      return {
-        arenaId,
-        selectedRobotId: nextRobotId,
-        ...closeRobotTools,
-        ...(resetMcu
-          ? {
-              mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'starting' },
-              perfStats: {
-                ...s.perfStats,
-                localRobotTimeScale: 0,
-                isLocalSlowdownActive: false,
-              },
-              mcuBoards: s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 })),
-            }
-          : {}),
-      };
+      const keepSeat = s.selectedTeam === 'spectator' || validSeats?.includes(s.selectedRobotId);
+      const robotId = keepSeat ? s.selectedRobotId : pickDefaultSeat(s.arenaCatalog, arenaId, s.selectedTeam);
+      return playerSelectionPatch(s, { arenaId, team: s.selectedTeam, robotId });
     }),
 
   setVenueId: (venueId) => set({ venueId }),
 
-  setSelectedProfileId: (selectedProfileId) =>
-    set((s) => {
-      const resetMcu =
-        selectedProfileId !== s.selectedProfileId &&
-        s.controlSource === 'mcu' &&
-        s.screen === 'arena' &&
-        s.selectedTeam !== 'spectator';
-      if (!resetMcu) return { selectedProfileId };
-      return {
-        selectedProfileId,
-        mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'starting' },
-        perfStats: {
-          ...s.perfStats,
-          localRobotTimeScale: 0,
-          isLocalSlowdownActive: false,
-        },
-        mcuBoards: s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 })),
-      };
-    }),
+  setPlayerSelection: (selection) => set((s) => playerSelectionPatch(s, selection)),
 
-  setSelectedTeam: (selectedTeam) =>
-    set((s) => {
-      const nextRobotId = pickDefaultSeat(s.arenaCatalog, s.arenaId, selectedTeam);
-      const closeRobotTools =
-        (selectedTeam === 'spectator' || nextRobotId <= 0) &&
-        (s.openOverlays.oscilloscope || s.openOverlays.positionIndicators || s.openOverlays.vt13)
-          ? {
-              openOverlays: {
-                ...s.openOverlays,
-                oscilloscope: false,
-                positionIndicators: false,
-                vt13: false,
-              },
-            }
-          : {};
-      if (selectedTeam !== s.selectedTeam && s.controlSource === 'mcu' && s.screen === 'arena') {
-        if (selectedTeam === 'spectator') {
-          return {
-            selectedTeam,
-            selectedRobotId: nextRobotId,
-            ...closeRobotTools,
-            mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'idle' },
-            perfStats: {
-              ...s.perfStats,
-              localRobotTimeScale: 1,
-              isLocalSlowdownActive: false,
-            },
-            mcuBoards: s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 })),
-          };
-        }
-        return {
-          selectedTeam,
-          selectedRobotId: nextRobotId,
-          ...closeRobotTools,
-          mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'starting' },
-          perfStats: {
-            ...s.perfStats,
-            localRobotTimeScale: 0,
-            isLocalSlowdownActive: false,
-          },
-          mcuBoards: s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 })),
-        };
-      }
-      return {
-        selectedTeam,
-        selectedRobotId: nextRobotId,
-        ...closeRobotTools,
-      };
-    }),
+  setSelectedProfileId: (profileId) => set((s) =>
+    playerSelectionPatch(s, { profileId, team: s.selectedTeam, robotId: s.selectedRobotId })),
 
-  setSelectedRobotId: (selectedRobotId) =>
-    set((s) => {
-      const closeRobotTools =
-        selectedRobotId <= 0 &&
-        (s.openOverlays.oscilloscope || s.openOverlays.positionIndicators || s.openOverlays.vt13)
-          ? {
-              openOverlays: {
-                ...s.openOverlays,
-                oscilloscope: false,
-                positionIndicators: false,
-                vt13: false,
-              },
-            }
-          : {};
-      const resetMcu =
-        selectedRobotId !== s.selectedRobotId &&
-        s.controlSource === 'mcu' &&
-        s.screen === 'arena' &&
-        s.selectedTeam !== 'spectator';
-      if (!resetMcu) return { selectedRobotId, ...closeRobotTools };
-      return {
-        selectedRobotId,
-        ...closeRobotTools,
-        mcuRuntime: {
-          ...DEFAULT_MCU_RUNTIME,
-          phase: selectedRobotId > 0 ? 'starting' : 'idle',
-        },
-        perfStats: {
-          ...s.perfStats,
-          localRobotTimeScale: 0,
-          isLocalSlowdownActive: false,
-        },
-        mcuBoards: s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 })),
-      };
-    }),
+  setSelectedTeam: (team) => set((s) =>
+    playerSelectionPatch(s, { team, robotId: pickDefaultSeat(s.arenaCatalog, s.arenaId, team) })),
 
-  setControlSource: (controlSource) =>
-    set((s) => {
-      if (controlSource === 'mcu' && !s.capabilities.canRunRenodeMcu) {
-        return {};
-      }
-      if (controlSource === 'mcu') {
-        if (s.controlSource === 'mcu') {
-          return {};
-        }
-        return {
-          controlSource: 'mcu',
-          mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'starting' },
-          perfStats: {
-            ...s.perfStats,
-            localRobotTimeScale: 0,
-            isLocalSlowdownActive: false,
-          },
-          mcuBoards: s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 })),
-        };
-      }
-      if (s.controlSource === 'direct' && s.mcuRuntime.phase === 'idle') {
-        return {};
-      }
-      return {
-        controlSource: 'direct',
-        mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'idle' },
-        perfStats: {
-          ...s.perfStats,
-          localRobotTimeScale: 1,
-          isLocalSlowdownActive: false,
-          engineBackend: 'mujoco-wasm',
-        },
-        mcuBoards: s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 })),
-      };
-    }),
+  setSelectedRobotId: (robotId) => set((s) => playerSelectionPatch(s, { team: s.selectedTeam, robotId })),
+
+  setControlSource: (controlSource) => set((s) =>
+    playerSelectionPatch(s, { controlSource, team: s.selectedTeam, robotId: s.selectedRobotId })),
 
   setMatchSnapshot: (matchSnapshot) => set({ matchSnapshot }),
   setPerfStats: (perfStats) => set({ perfStats }),

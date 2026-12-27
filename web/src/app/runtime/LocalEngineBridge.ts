@@ -532,6 +532,7 @@ export class LocalEngineBridge {
   private autoMountedSerialKey: string | null = null;
   private activeHilKey: string | null = null;
   private hilSyncSeq = 0;
+  private hilStartPending = false;
   private mcuSupplyVoltageV = DEFAULT_MCU_SUPPLY_VOLTAGE_V;
   private mcuBatteryResistanceMilliOhm = DEFAULT_MCU_BATTERY_RESISTANCE_MOHM;
   private mcuWheelFriction: number | null = null;
@@ -819,6 +820,8 @@ export class LocalEngineBridge {
         this.wslListResolvedForConnection = false;
         this.autoMountedVisionLidarKey = null;
         this.autoMountedSerialKey = null;
+        this.hilSyncSeq++;
+        this.hilStartPending = false;
         this.activeHilKey = null;
         this.clearMcuConfigDebounceTimer();
         this.lastPropSyncMs = 0;
@@ -901,6 +904,9 @@ export class LocalEngineBridge {
 
     // 4. Live MCU HIL status notifications
     const unsubHilStatus = this.localEngine.onMcuHilStatus((status) => {
+      // An earlier stop may arrive while the same seat is starting again. Only the
+      // matching start request can settle that transition.
+      if (this.hilStartPending && status.phase !== 'starting') return;
       this.applyMcuHilStatusToRuntime(status);
     });
     this.cleanupFns.push(unsubHilStatus);
@@ -1072,27 +1078,28 @@ export class LocalEngineBridge {
   private applyMcuHilStatusToRuntime(status: McuHilStatusPayload | null | undefined): void {
     if (!status || this.disposed) return;
     const st = useAppStore.getState();
+    if (this.activeHilKey && this.activeHilKey !== `${status.arenaId}|${status.profileId}|${status.robotId}`) return;
     if (Array.isArray(status.boards)) {
       st.setMcuBoards(status.boards);
     }
-    const ext = status as McuHilStatusPayload & {
-      cpuLoadPct?: number;
-      loadPct?: number;
-      systemCpuPct?: number;
-    };
+    // A cold start and a firmware restart both broadcast running=false before the first pose.
+    if (status.phase === 'starting') {
+      if (this.activeHilKey) st.resetMcuRuntime('starting');
+      return;
+    }
     const rawLoad =
-      typeof ext.cpuLoadPct === 'number' && Number.isFinite(ext.cpuLoadPct)
-        ? ext.cpuLoadPct
-        : typeof ext.loadPct === 'number' && Number.isFinite(ext.loadPct)
-          ? ext.loadPct
+      typeof status.cpuLoadPct === 'number' && Number.isFinite(status.cpuLoadPct)
+        ? status.cpuLoadPct
+        : typeof status.loadPct === 'number' && Number.isFinite(status.loadPct)
+          ? status.loadPct
           : undefined;
     const rawSystemCpu =
-      typeof ext.systemCpuPct === 'number' && Number.isFinite(ext.systemCpuPct)
-        ? ext.systemCpuPct
+      typeof status.systemCpuPct === 'number' && Number.isFinite(status.systemCpuPct)
+        ? status.systemCpuPct
         : undefined;
 
     if (status.running) {
-      if (st.controlSource !== 'mcu') return;
+      if (st.controlSource !== 'mcu' || st.screen !== 'arena') return;
       const rtf = Number.isFinite(status.localRobotTimeScale)
         ? Math.max(0, status.localRobotTimeScale)
         : 0;
@@ -1124,6 +1131,7 @@ export class LocalEngineBridge {
   private dispatchMcuStartHil(desiredKey: string): void {
     const s = useAppStore.getState();
     const seq = ++this.hilSyncSeq;
+    this.hilStartPending = true;
     this.lastPropSyncMs = 0;
     this.lastRefereeSyncMs = 0;
     this.lastSyncedRefereeStage = null;
@@ -1165,10 +1173,8 @@ export class LocalEngineBridge {
       })
       .then((status) => {
         if (this.disposed || seq !== this.hilSyncSeq) return;
+        this.hilStartPending = false;
         this.applyMcuHilStatusToRuntime(status);
-        if (!status?.running && this.activeHilKey === desiredKey) {
-          this.activeHilKey = null;
-        }
         if (status?.running && useAppStore.getState().matchSnapshot) {
           this.syncRefereeSnapshot(useAppStore.getState().matchSnapshot!, true);
         } else if (status?.error) {
@@ -1185,6 +1191,7 @@ export class LocalEngineBridge {
       })
       .catch((err) => {
         if (this.disposed || seq !== this.hilSyncSeq) return;
+        this.hilStartPending = false;
         const msg = err instanceof Error ? err.message : String(err);
         offlineLogger.warn('MCU', `mcu.startHil failed: ${msg}`);
         if (this.activeHilKey === desiredKey) {
@@ -1237,6 +1244,7 @@ export class LocalEngineBridge {
     if (this.activeHilKey !== null) {
       this.clearMcuConfigDebounceTimer();
       this.activeHilKey = null;
+      this.hilStartPending = false;
       const stopSeq = ++this.hilSyncSeq;
       this.lastPropSyncMs = 0;
       this.lastRefereeSyncMs = 0;

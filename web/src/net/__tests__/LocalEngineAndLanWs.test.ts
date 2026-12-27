@@ -533,6 +533,13 @@ describe('LocalEngineClient & SMIC framing', () => {
     activeSocket!.emitServer('mcu.hilStatus', { ...statusPayload, running: false });
     expect(client.getLatestMcuHilPose()).toBeNull();
 
+    activeSocket!.emitServer('mcu.hilPose', posePayload);
+    activeSocket!.emitServer('mcu.hilStatus', { ...statusPayload, robotId: 4, running: false, phase: 'starting' });
+    expect(client.getLatestMcuHilPose()).toBeNull();
+    activeSocket!.emitServer('mcu.hilPose', { ...posePayload, robotId: 4 });
+    activeSocket!.emitServer('mcu.hilStatus', { ...statusPayload, running: false, phase: 'idle' });
+    expect(client.getLatestMcuHilPose()?.robotId).toBe(4);
+
     client.disconnect();
     expect(client.getLatestMcuHilPose()).toBeNull();
     expect(client.getSnapshot().mcuHilStatus).toBeNull();

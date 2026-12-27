@@ -128,6 +128,10 @@ function createFakeLocalEngineWs() {
           ),
         );
       } else if (env.type === 'mcu.startHil') {
+        // The engine broadcasts this intermediate state before replying to startHil.
+        queueMicrotask(() => this.emitServer('mcu.hilStatus', {
+          ...env.payload, running: false, phase: 'starting', boards: [], localRobotTimeScale: 0,
+        }));
         queueMicrotask(() =>
           this.emitServer(
             'mcu.hilStatus',
@@ -430,6 +434,12 @@ describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Senso
     expect(starts2).toHaveLength(2);
     expect(starts2[1].payload).toMatchObject({ profileId: 'tunnel_sentry' });
 
+    // A cross-team change including the model must start only the final seat.
+    st.setPlayerSelection({ team: 'blue', robotId: 104, profileId: 'wheel_leg', controlSource: 'mcu' });
+    await vi.waitFor(() => expect(useAppStore.getState().mcuRuntime.phase).toBe('running'));
+    expect(sentEnvelopes.filter((e) => e.type === 'mcu.startHil').map((e) => e.payload.robotId))
+      .toEqual([3, 3, 104]);
+
     // Switching back to 'direct' sends mcu.stopHil
     useAppStore.getState().setControlSource('direct');
     await new Promise((r) => setTimeout(r, 20));
@@ -449,6 +459,34 @@ describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Senso
 
     bridge.dispose();
     client.disconnect();
+  });
+
+  it('retains the pending seat across a late stop and stops it when leaving the arena', async () => {
+    const { WsCtor, getSocket, sentEnvelopes } = createFakeLocalEngineWs();
+    const client = new LocalEngineClient({ clientId: 'hil-swap', WebSocketImpl: WsCtor });
+    const bridge = new LocalEngineBridge({ localEngine: client });
+    bridge.bind();
+    try {
+      await client.connectToPort(18740);
+      useAppStore.setState({ screen: 'arena', selectedTeam: 'red', selectedRobotId: 3, controlSource: 'mcu' });
+      await vi.waitFor(() => expect(useAppStore.getState().mcuRuntime.phase).toBe('running'));
+      useAppStore.getState().setControlSource('direct');
+      useAppStore.getState().setControlSource('mcu');
+      useAppStore.getState().setSelectedRobotId(4);
+      await vi.waitFor(() => expect(useAppStore.getState().mcuRuntime.phase).toBe('running'));
+      getSocket()!.emitServer('mcu.hilStatus', {
+        running: false, phase: 'idle', robotId: 3, arenaId: 'rmuc2027_7v7', profileId: 'wheel_leg', boards: [],
+      });
+      expect(bridge.isMcuHilActive()).toBe(true);
+      expect(useAppStore.getState().mcuRuntime.phase).toBe('running');
+      useAppStore.getState().setScreen('menu');
+      expect(sentEnvelopes.filter((e) => e.type === 'mcu.stopHil').map((e) => e.payload.reason))
+        .toEqual(['switched-to-direct', 'left-arena']);
+      expect(bridge.isMcuHilActive()).toBe(false);
+    } finally {
+      bridge.dispose();
+      client.disconnect();
+    }
   });
 
   it('forwards supplyVoltage and wheelFriction via mcu.startHil and launches native render at HiDPI physical pixels', async () => {

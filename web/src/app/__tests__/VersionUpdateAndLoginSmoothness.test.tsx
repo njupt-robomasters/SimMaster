@@ -706,6 +706,10 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     const progressEvents: Array<AssetLoadProgress | null> = [];
     const unsubProgress = runtime.subscribeLoadProgress((p) => progressEvents.push(p));
 
+    const selectedSeats: number[] = [];
+    const stopTrackingSeats = useAppStore.subscribe((state, previous) => {
+      if (state.selectedRobotId !== previous.selectedRobotId) selectedSeats.push(state.selectedRobotId);
+    });
     const loginPromise = ctrl.applyPlayerVehicleConfig(
       {
         team: 'red',
@@ -743,6 +747,8 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
       cb(1032);
     }
     await loginPromise;
+    stopTrackingSeats();
+    expect(selectedSeats).toEqual([3]);
 
     expect(ensuredProfiles).toContain('wheel_leg');
     expect(

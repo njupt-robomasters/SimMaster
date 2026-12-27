@@ -756,8 +756,7 @@ export class SimMasterRuntime {
     const arenaLabel = getArenaDisplayLabel(params.arenaId);
 
     const st = useAppStore.getState();
-    st.setArenaId(params.arenaId); st.setVenueId(params.venueId); st.setSelectedProfileId(params.profileId);
-    st.setSelectedTeam(params.team); st.setSelectedRobotId(params.robotId); st.setControlSource(params.controlSource);
+    st.setPlayerSelection(params);
 
     try {
       const { roots, arenaBundle, primaryBundleId } = resolveArenaEntryBundleRoots(
@@ -1199,14 +1198,16 @@ export class SimMasterRuntime {
           ? { ...saved, selectedTeam: 'spectator' as const, selectedRobotId: 0, cameraMode: 3 as const }
           : saved;
         const st = useAppStore.getState();
-        st.setArenaId(t.arenaId); st.setVenueId(t.venueId); st.setSelectedProfileId(t.selectedProfileId);
-        st.setSelectedTeam(t.selectedTeam); st.setSelectedRobotId(t.selectedRobotId);
+        st.setPlayerSelection({
+          arenaId: t.arenaId, venueId: t.venueId, profileId: t.selectedProfileId,
+          team: t.selectedTeam, robotId: t.selectedRobotId, controlSource: t.controlSource,
+        });
         const restoredCamMode: CameraMode =
           (t.selectedTeam === 'spectator' || t.selectedRobotId <= 0) &&
           (t.cameraMode === 1 || t.cameraMode === 2)
             ? 3
             : t.cameraMode;
-        st.setControlSource(t.controlSource); st.setCameraMode(restoredCamMode);
+        st.setCameraMode(restoredCamMode);
 
         const targetKey = makeVisualKey(t.arenaId, t.venueId);
         const cachedCount = Math.max(1, preCache?.totalCachedFiles ?? 1);
