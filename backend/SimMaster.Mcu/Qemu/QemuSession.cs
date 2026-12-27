@@ -7,6 +7,7 @@ namespace SimMaster.Mcu;
 public sealed class QemuSession : McuEmulatorSession
 {
     private readonly QemuBusRouter? router;
+    private readonly List<BusFrame> submitted = [];
 
     internal QemuSession(string configDir, IReadOnlyList<RenodeBoard> boards,
         IReadOnlyList<string[]> canLinks, Action<string>? log)
@@ -24,7 +25,11 @@ public sealed class QemuSession : McuEmulatorSession
         using (var target = File.Create(manifest)) source.CopyTo(target);
         info.Environment["SIMMASTER_BOARD"] = manifest;
         info.FileName = Path.Combine(runtime, PlatformServices.Executable("qemu-system-arm"));
-        foreach (string argument in new[] { "-M", $"simmaster-stm32,port={port},mips={board.Mips}",
+        string machine = $"simmaster-stm32,port={port},mips={board.Mips}";
+        // Only linked ports opt in to the pre-arbitration batch. An emulator
+        // without this machine property rejects the launch before connecting.
+        if (router?.LinkedMask(board.BoardId) is > 0 and var mask) machine += $",can-sync={mask}";
+        foreach (string argument in new[] { "-M", machine,
             "-nographic", "-monitor", "none", "-serial", "none", "-nodefaults",
             "-icount", "shift=3,sleep=off", "-kernel", Path.GetFullPath(stores[0].FirmwarePath) })
             info.ArgumentList.Add(argument);
@@ -52,7 +57,7 @@ public sealed class QemuSession : McuEmulatorSession
             var byId = a.Frame.Id.CompareTo(b.Frame.Id);
             return byId != 0 ? byId : string.CompareOrdinal(a.BoardId, b.BoardId);
         });
-        router.Forward(arrivals);
+        submitted.Clear();
         long endUs = Peers[0].EndUs;
         advance?.Invoke(endUs, arrivals);
 
@@ -61,10 +66,12 @@ public sealed class QemuSession : McuEmulatorSession
         for (int i = 0; i < Peers.Length; i++)
         {
             var state = Peers[i].ReceiveState([]);
+            if (router.Channels[i].LinkedMask != 0) submitted.AddRange(Peers[i].ReceiveCan());
             if (state.TimeUs != endUs) throw new InvalidDataException("MCU clocks diverged.");
             status[i] = state.Boards[0];
             received.AddRange(state.Serial);
         }
+        router.Forward(submitted);
         return new RenodeTick(endUs, arrivals, received, status);
     }
 }

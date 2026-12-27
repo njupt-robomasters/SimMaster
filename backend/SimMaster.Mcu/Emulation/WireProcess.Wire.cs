@@ -109,18 +109,17 @@ internal sealed partial class WireProcess
         writer.Write(checked((ushort)total));
         for (int i = 0; i < total; i++)
         {
-            bool delivered = i >= can.Count;
-            var packet = delivered ? forwarded![i - can.Count] : can[i];
+            bool peer = i >= can.Count;
+            var packet = peer ? forwarded![i - can.Count] : can[i];
             var frame = packet.Frame;
             if (frame.Id > (frame.Extended ? 0x1fffffff : 0x7ff) || frame.Data.Length > 8)
                 throw new InvalidDataException("Invalid classical CAN frame.");
             if (!wireIndex.TryGetValue((packet.BoardId, packet.Bus), out byte wireId))
                 throw new InvalidDataException($"Unknown CAN bus {packet.BoardId}.{packet.Bus}");
             writer.Write(wireId);
-            // A peer's completed frame has already paid its wire time. Mark it
-            // as due before this boundary so QEMU does not arbitrate it twice.
-            long now = tick * 1000;
-            writer.Write(delivered ? Math.Min(frame.TimestampUs, now - 1) : Math.Max(frame.TimestampUs, now));
+            // A peer's pending TX competes with our own TX in this quantum.
+            // Its original submission timestamp breaks ties consistently.
+            writer.Write(peer ? frame.TimestampUs : Math.Max(frame.TimestampUs, tick * 1000));
             writer.Write(frame.Id);
             writer.Write(frame.Extended);
             writer.Write((byte)frame.Data.Length);

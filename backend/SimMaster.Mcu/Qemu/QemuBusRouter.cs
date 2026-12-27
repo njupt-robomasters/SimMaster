@@ -6,12 +6,13 @@ internal sealed class QemuBusRouter
 {
     internal sealed class Channel
     {
+        public uint LinkedMask;
         public readonly List<SerialPacket> Serial = [];
         public readonly List<BusFrame> Can = [];
         public readonly List<BusFrame> Forwarded = [];
     }
 
-    private sealed record Port(string BoardId, string Bus, Channel Channel)
+    private sealed record Port(string BoardId, string Bus, int Index, Channel Channel)
     {
         public Port[] Wire = [];
     }
@@ -29,9 +30,10 @@ internal sealed class QemuBusRouter
             var channel = Channels[i] = new Channel();
             var board = boards[i];
             serialRoutes.Add(board.BoardId, channel);
+            int index = 0;
             foreach (string bus in board.Profile.CanPorts)
             {
-                var port = new Port(board.BoardId, bus, channel);
+                var port = new Port(board.BoardId, bus, index++, channel);
                 ports.Add((board.BoardId, bus), port);
                 names.Add(board.BoardId + "." + bus, port);
             }
@@ -44,9 +46,12 @@ internal sealed class QemuBusRouter
             {
                 if (port.Wire.Length != 0) throw new InvalidDataException($"Repeated CAN endpoint: {port.BoardId}.{port.Bus}");
                 port.Wire = wire;
+                port.Channel.LinkedMask |= 1u << port.Index;
             }
         }
     }
+
+    internal uint LinkedMask(string boardId) => serialRoutes[boardId].LinkedMask;
 
     private Port Resolve(BusFrame frame) => ports.TryGetValue((frame.BoardId, frame.Bus), out var port)
         ? port : throw new InvalidDataException($"Unknown CAN bus {frame.BoardId}.{frame.Bus}");
@@ -73,12 +78,12 @@ internal sealed class QemuBusRouter
         }
     }
 
-    internal void Forward(IReadOnlyList<BusFrame> completed)
+    internal void Forward(IReadOnlyList<BusFrame> submitted)
     {
         foreach (var channel in Channels) channel.Forwarded.Clear();
-        for (int i = 0; i < completed.Count; i++)
+        for (int i = 0; i < submitted.Count; i++)
         {
-            var packet = completed[i];
+            var packet = submitted[i];
             var source = Resolve(packet);
             foreach (var target in source.Wire)
                 if (target != source)
