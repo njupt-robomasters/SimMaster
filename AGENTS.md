@@ -32,6 +32,6 @@
 
 ## 交付与协作
 
-- **长工单**：任务、子项、验收条件先入 TODO，随变更补齐。逐项验收打钩并同步看板，受阻留空写下一步。各阶段按工单入领域 `archive/` 或 `notes/`，记时间、耗时、Token、证据与复盘。完工答复同步到 [REPORT](agents/REPORT.md)，对账后精简清单。长期反馈入本页。
+- **长工单**：讨论阶段仅分析方案，待用户明确要求再整理工单与提示词。任务、子项、验收条件先入 TODO，随变更补齐。逐项验收打钩并同步看板，受阻留空写下一步。各阶段按工单入领域 `archive/` 或 `notes/`，记时间、耗时、Token、证据与复盘。完工答复同步到 [REPORT](agents/REPORT.md)，对账后精简清单。长期反馈入本页。
 - 产物入 `build/`，发布入 `release/dist/`（仅 ZIP + `SHA256SUMS.txt`）与 `release/unpacked/`（保历史，遇锁顺延 `-2`）。`SimMaster web` 默认 `:8080`（顺延至 8089）。
 - 非 Tag 构建名 `SimMaster-YYYYMMDD-HHmm-<sha>-*`，正式 `v*` Tag 直用标签；本地按里程碑提交。
