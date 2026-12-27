@@ -5,10 +5,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { firmwareSets, lab, readJson, root, run, scenarioImages, seedFirmwareSlot, writeJson } from './mcu-lab.mjs';
+import { firmwareSets, lab, readJson, root, run, scenarioImages, seedFirmwareSlot, stringOption, writeJson } from './mcu-lab.mjs';
 import { connectTcl, openEngine, runtimeEnvironment, sampleScope } from './mcu-debug-client.mjs';
 
-const settings = lab('mcu-debug', { 'both-firmware': { type: 'boolean' } });
+const settings = lab('mcu-debug', { 'both-firmware': { type: 'boolean' }, 'gdb-repeat': stringOption });
+const repeat = Number(settings.values['gdb-repeat'] ?? 1);
+assert.ok(Number.isInteger(repeat) && repeat >= 1 && repeat <= 100, '--gdb-repeat requires 1 to 100 attaches');
 const { engine, proxy, spec, env, out, gdb, values, scenarios, backends } = settings;
 const openocd = path.join(proxy, 'bin', spec.openOcdBin);
 const boardsRoot = path.join(root, 'backend', 'SimMaster.Core', 'Boards');
@@ -20,15 +22,20 @@ for (const file of [engine, openocd]) assert.ok(fs.existsSync(file), `Missing ${
 async function breakpoint(dir, elf, port, log) {
   const commands = [
     'set pagination off', 'set confirm off', 'set remotetimeout 8',
-    `target remote 127.0.0.1:${port}`, 'hbreak *SysTick_Handler', 'continue',
-    'printf "SIMMASTER_HIT=0x%x TICK_ADDR=0x%x\\n", (unsigned int)$pc, (unsigned int)&uwTick',
+    // Resolve both global symbols before GDB selects a possibly templated
+    // C++ frame. In Thumb function pointers bit 0 denotes the instruction set.
+    'set language c', 'set $sm_handler = ((unsigned int)&SysTick_Handler) & ~1u',
+    'set $sm_tick = (unsigned int)&uwTick', 'set language auto',
+    `target remote 127.0.0.1:${port}`, 'hbreak *$sm_handler', 'continue',
+    'printf "SIMMASTER_HIT=0x%x TICK_ADDR=0x%x EXPECTED=0x%x\\n", (unsigned int)$pc, $sm_tick, $sm_handler',
     'delete breakpoints', 'detach',
   ];
   const result = await run(gdb, ['-nx', '-q', '-batch', '-iex', 'set auto-load off', elf,
     ...commands.flatMap(c => ['-ex', c])], { env, cwd: dir, log, timeout: 30000 });
   assert.match(result, /Breakpoint 1, .*SysTick_Handler/i);
-  const m = result.match(/SIMMASTER_HIT=(0x[\da-f]+) TICK_ADDR=(0x[\da-f]+)/i);
+  const m = result.match(/SIMMASTER_HIT=(0x[\da-f]+) TICK_ADDR=(0x[\da-f]+) EXPECTED=(0x[\da-f]+)/i);
   assert.ok(m && /detached/i.test(result), result);
+  assert.equal(Number(m[1]), Number(m[3]), 'Stopped PC differs from the ELF SysTick handler');
   return { pc: m[1], tickAddress: m[2] };
 }
 
@@ -146,6 +153,13 @@ async function exercise(scenario, backend, board, record) {
     record.firmwareTelemetry = true;
     const hit = await breakpoint(dir, target, start.gdbPort, log);
     record.breakpoint = hit.pc;
+    record.gdbHits = 1;
+    while (record.gdbHits < repeat) {
+      await cmd('poll');
+      await delay(60);
+      assert.deepEqual(await breakpoint(dir, target, start.gdbPort, log), hit);
+      record.gdbHits++;
+    }
     assert.equal(await cmd('halt; poll'), 'halted');
     const saved = await cmd(`read_memory ${hit.tickAddress} 32 1`);
     const changed = Number(saved) ^ 1;
@@ -183,7 +197,7 @@ for (const { firmwareSet, scenario } of suites) for (const backend of backends) 
   results.push(record);
   try {
     await exercise(scenario, backend, board, record);
-    console.log(`PASS ${label} · SWD halt mdw resume · program/verify ${record.programMs.toFixed()} ms · GDB ${record.breakpoint} · ${record.scope.hz.toFixed(2)} Hz`);
+    console.log(`PASS ${label} · SWD halt mdw resume · program/verify ${record.programMs.toFixed()} ms · GDB ${record.breakpoint} × ${record.gdbHits} · ${record.scope.hz.toFixed(2)} Hz`);
   } catch (err) {
     process.exitCode = 1;
     record.error = String(err);
