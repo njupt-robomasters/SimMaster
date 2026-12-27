@@ -29,6 +29,9 @@ export async function resumeRoom(mp: UnifiedMultiplayerManager, saved: Persisted
     if (state.screen !== 'arena' || state.identity?.publicPlayerId !== roomPlayerId) cancel();
   });
   const stopRoom = mp.subscribe((snap) => {
+    // The join watchdog reports a timeout while the transport is still healing.
+    // Retain the saved seat and encrypted password through retries and another F5.
+    if (snap.status === 'error' && snap.roomCode === roomCode && snap.lastError?.startsWith('JOIN_TIMEOUT_')) return;
     if (snap.status === 'error' || snap.lastError?.startsWith('MEMBERSHIP_ENDED')) return finish();
     if (snap.status === 'idle') {
       if (joining) cancel();

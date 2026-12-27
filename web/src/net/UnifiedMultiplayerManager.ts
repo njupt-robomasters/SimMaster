@@ -189,7 +189,7 @@ export class UnifiedMultiplayerManager {
         getLocalIdentity: () => this.identity.getIdentity(),
         getDirectReachablePeers: () => this.getCombinedConnectedPeerRtts(),
         getConnectedPeerIds: () => this.getConnectedPeerIds(),
-        canAssumeAuthority: () => !this.resumeRoomId && !this.pendingPassword,
+        canAssumeAuthority: () => this.joinConfirmedByHost && this.hasVerifiedLocalMember(),
         shouldApplyCheckpoint: (cp) => this.acceptJoinCheckpoint(cp),
         sendControlFrame: (ch, bytes, target) => this.sendRawChannelBytes(ch, bytes, target),
         requestIceRestart: (ids) => this.webrtcTransport?.requestIceRestart(ids),
@@ -204,10 +204,8 @@ export class UnifiedMultiplayerManager {
           this.stateSync.syncCheckpointAudio(cp, this.audioAuthority());
           if (!this.snapshot.isHost && cp.authorityEpoch > 0) {
             this.rememberVerifiedPassword(cp);
-            const resumed = Boolean(this.resumeRoomId);
             this.resumeRoomId = undefined;
             this.markGuestJoinedByHost();
-            if (resumed && this.hostMigration.isLocalOriginalOwner()) this.requestOriginalHostReturn();
             this.syncLocalNatType();
           }
           safeNotifyListeners(this.checkpointListeners, (l) => l(cp, appliedMatchTick));
@@ -1544,6 +1542,14 @@ export class UnifiedMultiplayerManager {
     void this.passwordVault.save(this.resumeBinding, pending.value);
   }
 
+  private hasVerifiedLocalMember(members: readonly RoomMemberView[] = this.snapshot.members): boolean {
+    // An earlier tab may still appear in the roster with the same public ID.
+    const peerId = this.getSelfPeerId();
+    const publicId = this.identity.getIdentity()?.publicPlayerId;
+    return Boolean(publicId && members.some((member) => member?.peerId === peerId &&
+      member.publicPlayerId === publicId && member.isVerifiedIdentity && member.isOnline));
+  }
+
   private acceptJoinCheckpoint(cp: AuthoritativeRoomCheckpoint): boolean {
     if (!this.resumeRoomId && !this.pendingPassword) return true;
     if ((this.resumeRoomId && cp.roomId !== this.resumeRoomId) || cp.roomCode !== this.snapshot.roomCode) {
@@ -1551,9 +1557,7 @@ export class UnifiedMultiplayerManager {
       return false;
     }
     if (this.pendingPassword && !this.peerAuth.answeredChallenge(this.getActingHostTargetPeerId() ?? null, cp.roomId)) return false;
-    const peerId = this.getSelfPeerId();
-    const publicId = this.identity.getIdentity()?.publicPlayerId;
-    return cp.members.some((m) => m?.peerId === peerId && m.publicPlayerId === publicId && m.isVerifiedIdentity && m.isOnline);
+    return this.hasVerifiedLocalMember(cp.members);
   }
 
   private handleHandshakeError(reason: string, code?: number): void {
@@ -1575,7 +1579,8 @@ export class UnifiedMultiplayerManager {
   }
 
   private markGuestJoinedByHost(): void {
-    if (this.resumeRoomId || this.pendingPassword || this.snapshot.isHost || !this.isInActiveRoom()) return;
+    if (this.joinConfirmedByHost || this.resumeRoomId || this.pendingPassword || this.snapshot.isHost ||
+        !this.isInActiveRoom() || !this.hasVerifiedLocalMember()) return;
     this.joinConfirmedByHost = true;
     this.clearJoinWatchdog();
     const isJoinTimeoutError = Boolean(this.snapshot.lastError?.startsWith('JOIN_TIMEOUT_'));
@@ -1588,6 +1593,8 @@ export class UnifiedMultiplayerManager {
         ...(isJoinTimeoutError ? { lastError: null } : {}),
       });
     }
+    // The first heartbeat may have arrived before identity verification.
+    if (this.hostMigration.isLocalOriginalOwner()) this.requestOriginalHostReturn();
   }
 
   private requireIdentity(): LocalIdentityRecord {
@@ -1692,15 +1699,14 @@ export class UnifiedMultiplayerManager {
     const roomCode = this.snapshot.roomCode;
     if (!identity || !roomCode) return;
 
-    const selfMember = this.findSelfMember();
     let actingHost = this.hostMigration.getSnapshot().actingHostPeerId;
-    if (this.resumeRoomId && actingHost && this.isPeerStale(actingHost)) {
-      // The stale tab may itself have been the host. Wait for an elected host without
-      // allowing the unverified replacement tab to participate in the election.
+    if (!this.joinConfirmedByHost && actingHost && this.isPeerStale(actingHost)) {
+      // The first host can disappear mid-handshake. Find its successor without
+      // entering an election until our own membership is confirmed.
       this.startMemberMigration(roomCode, identity.publicPlayerId);
       actingHost = null;
     }
-    if (!this.resumeRoomId && selfMember?.isVerifiedIdentity && actingHost && this.snapshot.metaRevision > 0) {
+    if (this.joinConfirmedByHost && this.hasVerifiedLocalMember() && actingHost && this.snapshot.metaRevision > 0) {
       return;
     }
 
@@ -1747,7 +1753,7 @@ export class UnifiedMultiplayerManager {
     if (nextHost === prevActingHostPeerId) return;
 
     // Clear transient disconnect errors once we re-anchor onto a live acting host.
-    if (!this.resumeRoomId && this.snapshot.status === 'error' && !this.isPermanentJoinRejectionError(this.snapshot.lastError)) {
+    if (this.joinConfirmedByHost && this.snapshot.status === 'error' && !this.isPermanentJoinRejectionError(this.snapshot.lastError)) {
       this.updateSnapshot({ status: 'connected', lastError: null });
     }
 
@@ -1860,7 +1866,7 @@ export class UnifiedMultiplayerManager {
     try {
       await openWebRtcRoomTransport({
         roomCode, password, iceServers, mqttRelayUrls, nostrRelayUrls,
-        awaitingHost: () => this.snapshot.status === 'joining' && !this.joinConfirmedByHost,
+        awaitingHost: () => !this.joinConfirmedByHost && !this.isPermanentJoinRejectionError(this.snapshot.lastError),
         strategyLoader: this.webrtcStrategyLoader,
         mqttWebSocketImpl: this.mqttWebSocketImpl,
         rtcPeerConnectionCtor: this.rtcPeerConnectionCtor,

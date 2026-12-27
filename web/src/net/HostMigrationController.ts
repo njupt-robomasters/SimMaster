@@ -172,7 +172,7 @@ export class HostMigrationController {
    * or `null` when migration is inactive or no eligible candidate exists.
    */
   selectNextActingHostCandidate(): string | null {
-    if (!this.state.active) return null;
+    if (!this.state.active || this.callbacks.canAssumeAuthority?.() === false) return null;
     return this.evaluateElection(this.nowFn()).winner?.peerId ?? null;
   }
 

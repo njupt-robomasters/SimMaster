@@ -4,6 +4,7 @@ import { WebLocalSession } from '@/sim/WebLocalSession';
 import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
 import type { FireShotMsg, HitReportMsg, RestingShotsMsg } from '../ProtoCodec';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
+import { electNextHost } from '../HostMigrationController';
 import { LocalEngineClient } from '../LocalEngineClient';
 import { createFullMeshWebRtcBus, MemoryStorage } from './roomBus';
 
@@ -142,6 +143,44 @@ describe('Automatic room rejoin', () => {
     } finally {
       for (const stop of cleanup) stop();
     }
+  });
+
+  it('keeps a public-room guest pending if the host exits between HelloResp and identity verification', async () => {
+    const { host, guest, client, advance } = await room();
+    await guest.mp.leaveRoom();
+    const pending = await client('pending');
+    let release!: () => void;
+    const barrier = new Promise<void>((resolve) => { release = resolve; });
+    const sign = pending.id.signChallenge.bind(pending.id);
+    const delayed = vi.spyOn(pending.id, 'signChallenge').mockImplementation(async (...args) => {
+      await barrier;
+      return sign(...args);
+    });
+    try {
+      await pending.mp.joinRoomByCode(code);
+      await vi.waitFor(() => expect(delayed).toHaveBeenCalled());
+      const controller = pending.mp.getHostMigrationController();
+      expect(controller.getSnapshot().actingHostPeerId).toBe('host-A');
+      expect(controller.getLatestCheckpoint()).not.toBeNull();
+      expect(pending.mp.getSnapshot().status).toBe('joining');
+      await host.mp.leaveRoom();
+      expect(controller.selectNextActingHostCandidate()).toBeNull();
+      expect(controller.triggerElection('host left during verification').winner).toBeNull();
+      advance(13000);
+      pending.mp.tickSelfHealing();
+      expect(pending.mp.getSnapshot()).toMatchObject({ isHost: false, status: 'error', lastError: 'JOIN_TIMEOUT_HOST_NOT_FOUND' });
+    } finally {
+      release();
+      await Promise.all(delayed.mock.results.map((entry) => entry.value));
+    }
+    expect(pending.mp.getSnapshot().isHost).toBe(false);
+  });
+
+  it('does not elect the final unverified candidate after the verified roster has left', () => {
+    const election = electNextHost({ candidates: [{
+      peerId: 'pending', publicPlayerId: 'pending', isVerified: false, hasLocalEngine: true, reachablePeers: {},
+    }] });
+    expect(election.winner).toBeNull();
   });
 
   it('holds duplicate identity during refresh, then restores a verified administrator through locked admission', async () => {
