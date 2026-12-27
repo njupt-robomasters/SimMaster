@@ -61,7 +61,7 @@ void Overlay::alignField() {
 void Overlay::frame(unsigned w, unsigned h, float dt, const std::string &gpu, bool supported,
                     render::PanelState &s, float &speed, unsigned renderWidth, unsigned renderHeight,
                     unsigned windowWidth, unsigned windowHeight, const std::vector<std::string> &devices,
-                    const render::platform::SystemLoad &load, PropState &props) {
+                    const render::platform::SystemLoad &load, PropState &props, bool hasProps) {
     const float margin = std::round(std::min(w * .01f, h * .02f));
     const float fit = std::min((w - 2 * margin) / 500.f, (h - 2 * margin) / 684.f);
     const float desired = std::clamp(w / 2000.f, .72f, 2.4f);
@@ -227,12 +227,16 @@ void Overlay::frame(unsigned w, unsigned h, float dt, const std::string &gpu, bo
         comboChoices("venue", tr("globalTopChrome.Stadium"), s.venue, schema_.venues);
     }
 
-    if (props.panel) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.09f, .43f, .55f, 1));
-    const bool toggleProps = ImGui::Button(
-        props.panel ? tr("renderer.ClosePropsProps") : tr("renderer.OpenPropsProps"),
-        {-1, 0});
-    if (props.panel) ImGui::PopStyleColor();
-    if (toggleProps) props.panel = !props.panel;
+    if (hasProps) {
+        if (props.panel) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.09f, .43f, .55f, 1));
+        const bool toggleProps = ImGui::Button(
+            props.panel ? tr("renderer.ClosePropsProps") : tr("renderer.OpenPropsProps"),
+            {-1, 0});
+        if (props.panel) ImGui::PopStyleColor();
+        if (toggleProps) props.panel = !props.panel;
+    } else {
+        props.panel = false;
+    }
 
     if (section(tr("renderer.Rendering"))) {
         comboStrings("device", optLabel("device", tr("globalTopChrome.Gpu"), "Device"), s.device, devices);

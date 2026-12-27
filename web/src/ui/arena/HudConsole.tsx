@@ -72,15 +72,17 @@ export function HudConsole({
 }: HudConsoleProps) {
   const activeSession = session ?? simMasterRuntime.session;
   const matchSnapshot = useAppStore((s) => s.matchSnapshot);
+  const hasProps = useAppStore((s) => s.arenaCatalog.find((arena) => arena.id === s.arenaId)?.format === '7V7');
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
-  const [tab, setTab] = useState<'referee' | 'props'>(defaultTab);
+  const [selectedTab, setTab] = useState(defaultTab);
+  const tab = hasProps ? selectedTab : 'referee';
   const [verdictMenuOpen, setVerdictMenuOpen] = useState(defaultVerdictOpen);
   const [propsState, setPropsState] = useState<PropsConsoleState>(() => {
     const base = createInitialPropsConsoleState();
     try {
-      if (typeof activeSession.getArenaPropUiSnapshot === 'function') {
+      if (hasProps && typeof activeSession.getArenaPropUiSnapshot === 'function') {
         return syncPropsConsoleFromSnapshot(base, activeSession.getArenaPropUiSnapshot());
       }
       return base;
@@ -90,6 +92,10 @@ export function HudConsole({
   });
 
   useEffect(() => {
+    if (!hasProps) {
+      setTab('referee');
+      return;
+    }
     if (typeof activeSession.getArenaPropUiSnapshot === 'function') {
       setPropsState((prev) =>
         syncPropsConsoleFromSnapshot(prev, activeSession.getArenaPropUiSnapshot()),
@@ -101,16 +107,17 @@ export function HudConsole({
       });
     }
     return undefined;
-  }, [activeSession]);
+  }, [activeSession, hasProps]);
 
   // Keep HP sliders in sync when Referee / MatchSnapshot updates (e.g. battle damage or scoreboard edits)
   useEffect(() => {
-    if (!matchSnapshot || typeof activeSession.getArenaPropUiSnapshot !== 'function') return;
+    if (!hasProps || !matchSnapshot || typeof activeSession.getArenaPropUiSnapshot !== 'function') return;
     setPropsState((prev) =>
       syncPropsConsoleFromSnapshot(prev, activeSession.getArenaPropUiSnapshot()),
     );
   }, [
     activeSession,
+    hasProps,
     matchSnapshot?.redBaseHp,
     matchSnapshot?.blueBaseHp,
     matchSnapshot?.redOutpostHp,
@@ -234,10 +241,10 @@ export function HudConsole({
           type="button"
           onClick={() => setCollapsed(false)}
           className="px-3 py-1.5 rounded-[4px] bg-[rgba(24,29,37,0.89)] border border-[#4B5B70] text-[12.5px] font-semibold text-[#DAE2EC] hover:border-[#00B4D8] hover:text-white cursor-pointer flex items-center gap-1.5 shadow-lg"
-          title="展开裁判与场地道具控制台"
+          title={hasProps ? '展开裁判与场地道具控制台' : '展开裁判控制台'}
         >
           <span className="text-[#7CE6FC] font-bold">«</span>
-          <span>裁判 / 道具</span>
+          <span>{hasProps ? '裁判 / 道具' : '裁判操作'}</span>
         </button>
       </div>
     );
@@ -264,17 +271,19 @@ export function HudConsole({
           >
             裁判操作
           </button>
-          <button
-            type="button"
-            onClick={() => setTab('props')}
-            className={`px-3 py-[4px] rounded-[3px] text-[12.2px] font-bold cursor-pointer transition-colors ${
-              tab === 'props'
-                ? 'bg-[#D69848] text-[#141922] border border-[#E8AE60]'
-                : 'bg-[#2B3340] text-[#C4D1E0] border border-[#444F60] hover:text-white'
-            }`}
-          >
-            场地道具
-          </button>
+          {hasProps && (
+            <button
+              type="button"
+              onClick={() => setTab('props')}
+              className={`px-3 py-[4px] rounded-[3px] text-[12.2px] font-bold cursor-pointer transition-colors ${
+                tab === 'props'
+                  ? 'bg-[#D69848] text-[#141922] border border-[#E8AE60]'
+                  : 'bg-[#2B3340] text-[#C4D1E0] border border-[#444F60] hover:text-white'
+              }`}
+            >
+              场地道具
+            </button>
+          )}
           {manualOverride && tab === 'props' && (
             <span className="ml-1 text-[10.8px] font-semibold text-[#FFD79A]">已手动接管道具</span>
           )}

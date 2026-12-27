@@ -186,6 +186,29 @@ afterEach(() => {
 });
 
 describe('1. P-Key showMinimap <-> Minimap Collapse Bidirectional Sync (Never Hides HudConsole)', () => {
+  it.each(['rmul2027_3v3', 'rmul2027_1v1', 'lab_flat'] as const)(
+    'closes the props debugger and hides its entry and tooltip on %s', (arenaId) => {
+      const host = mount(
+        <I18nProvider language="zh-CN" loadDictionary={async () => ({})}>
+          <HudConsole defaultTab="props" />
+        </I18nProvider>,
+      );
+      expect(host.querySelector('[data-prop-locate-btn]')).not.toBeNull();
+      act(() => useAppStore.getState().setArenaId(arenaId));
+      expect(host.textContent).toContain('裁判操作');
+      expect(host.textContent).not.toContain('道具');
+      expect(host.querySelector('[data-prop-locate-btn]')).toBeNull();
+      act(() => host.querySelector<HTMLButtonElement>('button[title="收起到右侧边缘"]')!.click());
+      const collapsed = host.querySelector<HTMLButtonElement>('[data-hud-console-collapsed] button')!;
+      expect(collapsed.title).toBe('展开裁判控制台');
+      expect(collapsed.textContent).not.toContain('道具');
+      act(() => collapsed.click());
+      act(() => useAppStore.getState().setArenaId('rmuc2027_7v7'));
+      expect(host.textContent).toContain('场地道具');
+      expect(host.querySelector('[data-prop-locate-btn]')).toBeNull();
+    },
+  );
+
   it('keeps HudConsole (裁判操作 / 场地道具) fully visible when showMinimap=false and bidirectionally syncs P-key and minimap toggle', () => {
     function Harness() {
       const [uiPrefs, setUiPrefs] = useState<OfficialHudUiPrefs>({

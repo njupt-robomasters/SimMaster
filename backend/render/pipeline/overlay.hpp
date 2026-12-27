@@ -14,7 +14,7 @@ class Overlay {
     void frame(unsigned w, unsigned h, float dt, const std::string &gpu, bool supported,
                render::PanelState &state, float &speed, unsigned renderWidth, unsigned renderHeight,
                unsigned windowWidth, unsigned windowHeight, const std::vector<std::string> &devices,
-               const render::platform::SystemLoad &load, PropState &props);
+               const render::platform::SystemLoad &load, PropState &props, bool hasProps);
 
     void setRenderMs(float value) {
         if (value <= 0) return;

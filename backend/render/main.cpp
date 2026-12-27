@@ -168,6 +168,8 @@ int runStandaloneHeadless(const CliArgs &cli, const fs::path &assetsRoot,
     const fs::path arenaFile = resolveArenaAssetPath(assetsRoot, cli.arenaId, cli.assetPath);
     const std::string activeArenaId = arenaFile.parent_path().filename().u8string();
     const fs::path robotRoot = resolveRobotRoot(assetsRoot);
+    for (size_t i = 0; i < schema.arenas.size(); ++i)
+        if (schema.arenas[i].value == activeArenaId) state.arena = static_cast<int>(i);
     auto scene = std::make_unique<Scene>(g.device, g.context, kSessionColorFormat, arenaFile,
                                          state.limits.effective(state.quality), robotRoot,
                                          Scene::ProgressFn{}, adapterVramBytes(activeAdapter), cli.cacheDir);
@@ -209,7 +211,8 @@ int runStandaloneHeadless(const CliArgs &cli, const fs::path &assetsRoot,
         scene->draw(rtv, dsv, w, h, camera, state.view, prof, props);
         if (panel) {
             panel->setRenderMs(8.0f);
-            panel->frame(w, h, 1.f / 60.f, gpuName, hwRtSupported, state, camera.speed, w, h, w, h, devices, {}, props);
+            panel->frame(w, h, 1.f / 60.f, gpuName, hwRtSupported, state, camera.speed, w, h, w, h,
+                         devices, {}, props, scene->hasOfficialProps());
             panel->draw(g.context, rtv);
         }
         g.context->Flush();
@@ -392,7 +395,8 @@ int runStandaloneWindowed(const CliArgs &cli, const fs::path &assetsRoot,
 
         const auto old = state;
         if (uiVisible) {
-            panel->frame(w, h, dt, gpuName, hwRtSupported, state, camera.speed, rw, rh, w, h, devices, monitor->read(), props);
+            panel->frame(w, h, dt, gpuName, hwRtSupported, state, camera.speed, rw, rh, w, h,
+                         devices, monitor->read(), props, scene->hasOfficialProps());
             window.setUiPanelRects(panel->mainRect, panel->propsRect);
         }
         state.apply(hwRtSupported);
