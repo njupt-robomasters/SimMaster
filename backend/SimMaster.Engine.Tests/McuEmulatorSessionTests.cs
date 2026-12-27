@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text.Json;
 using SimMaster.Core;
 using SimMaster.Mcu;
@@ -32,7 +33,43 @@ public sealed class McuEmulatorSessionTests
         Assert.Equal(45, timers.Single(t => t.Name == "tim14").Irq[0]);
         var compiled = QemuBoardConfiguration.Create(new RenodeBoard("a", p, "test.elf"));
         Assert.All(compiled.Board.Profile.Peripherals, d => Assert.True(d.Enabled));
-        Assert.DoesNotContain(compiled.Board.Profile.Peripherals, d => d.Kind is "crc" or "i2c" or "adc");
+        Assert.DoesNotContain(compiled.Board.Profile.Peripherals, d => d.Kind is "crc" or "i2c" or "adc" or "rtc");
+    }
+
+    [Fact]
+    public void FirmwareLoaderUsesDeclaredFlashBoundsAndPhysicalAddresses()
+    {
+        // A valid ELF may carry initial RAM data whose physical load address is in flash.
+        const uint start = 0xfffe0000;
+        var profile = BoardProfile.Resolve("f407") with
+        {
+            Memory = [new("flash", start, 128 * 1024)],
+            SectorSizesKiB = [64, 64]
+        };
+        var image = new FlashImage(profile);
+        Assert.Equal(1L << 32, profile.Flash.End);
+        Assert.Equal(128 * 1024, image.Bytes.Length);
+        var elf = new byte[92];
+        new byte[] { 0x7f, 69, 76, 70, 1, 1 }.CopyTo(elf, 0);
+        elf[18] = 40;
+        elf[28] = 52;
+        elf[42] = 32;
+        elf[44] = 1;
+        elf[52] = 1;
+        elf[56] = 84;
+        BinaryPrimitives.WriteUInt32LittleEndian(elf.AsSpan(60), 0x20000000);
+        BinaryPrimitives.WriteUInt32LittleEndian(elf.AsSpan(64), 0xfffffff8);
+        elf[68] = elf[72] = 8;
+        elf[^1] = 0x5a;
+        image.OverlayElf(elf);
+        Assert.Equal(0xfffffff8u, image.VectorAddress);
+        Assert.Equal(0x5a, image.Bytes[^1]);
+        Assert.Equal(0xff, image.Bytes[0]);
+        BinaryPrimitives.WriteUInt32LittleEndian(elf.AsSpan(64), 0xfffffff9);
+        Assert.Throws<InvalidDataException>(() => image.OverlayElf(elf));
+        BinaryPrimitives.WriteUInt32LittleEndian(elf.AsSpan(64), start - 1);
+        Assert.Throws<InvalidDataException>(() => image.OverlayElf(elf));
+        Assert.Throws<InvalidDataException>(() => new FlashImage(profile with { SectorSizesKiB = [16] }));
     }
 
     [Fact]

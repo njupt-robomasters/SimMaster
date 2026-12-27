@@ -13,25 +13,28 @@ public enum BoardAction : byte { Restart = 0x80, Restore = 0xa0, Clear = 0xc0 }
 // physical flash addresses. A RAM .data VMA and a gap between LOADs are not erase ranges.
 internal sealed class FlashImage
 {
-    internal const uint Base = 0x08000000;
-    internal const int Size = 1024 * 1024;
+    internal uint Base { get; }
+    private long End => (long)Base + Bytes.Length;
     private const uint Magic = 0x31464D53; // SMF1
     private readonly byte storageId;
     private readonly int[] boundaries;
     private readonly SortedDictionary<int, byte[]> saved = new();
     private readonly HashSet<int> code = new();
-    public byte[] Bytes { get; } = new byte[Size];
+    public byte[] Bytes { get; }
     public uint VectorAddress { get; private set; }
     public List<(int Start, int Length)> Segments { get; } = [];
 
     public FlashImage(BoardProfile profile)
     {
+        var flash = profile.Flash;
+        Base = flash.Base;
+        Bytes = new byte[checked((int)flash.Size)];
         storageId = profile.StorageId;
         var sizes = profile.SectorSizesKiB;
         boundaries = new int[sizes.Length + 1];
         for (int i = 0; i < sizes.Length; i++)
             boundaries[i + 1] = checked(boundaries[i] + sizes[i] * 1024);
-        if (boundaries[^1] != Size) throw new InvalidDataException("Unexpected flash layout size.");
+        if (boundaries[^1] != Bytes.Length) throw new InvalidDataException("Unexpected flash layout size.");
         Array.Fill(Bytes, (byte)0xff);
     }
 
@@ -79,8 +82,8 @@ internal sealed class FlashImage
             if (length == 0) continue;
             if ((ulong)offset + length > (ulong)file.Length)
                 throw new InvalidDataException("Truncated ELF segment.");
-            if (address < Base || address >= Base + Size) continue;
-            if (length > Base + Size - address)
+            if (address < Base || address >= End) continue;
+            if (length > End - address)
                 throw new InvalidDataException("Firmware exceeds board flash size.");
             int start = (int)(address - Base);
             Segments.Add((start, (int)length));
@@ -92,7 +95,7 @@ internal sealed class FlashImage
             file.Slice((int)offset, (int)length).CopyTo(Bytes.AsSpan(start));
             lowest = Math.Min(lowest, address);
         }
-        if (lowest > Base + Size - 8)
+        if (lowest > End - 8)
             throw new InvalidDataException("ELF contains no loadable flash vector table.");
         VectorAddress = lowest;
     }

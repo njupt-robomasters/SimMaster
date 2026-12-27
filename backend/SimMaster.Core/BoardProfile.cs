@@ -6,7 +6,10 @@ using System.Text.Json;
 
 namespace SimMaster.Core;
 
-public sealed record BoardMemory(string Name, uint Base, uint Size, bool Ram = false, bool ReadOnly = false);
+public sealed record BoardMemory(string Name, uint Base, uint Size, bool Ram = false, bool ReadOnly = false)
+{
+    public long End => (long)Base + Size;
+}
 public sealed record BoardPeripheral(string Name, string Kind, uint Base, uint Size, int[] Irq, string Sensor = "",
     bool Enabled = true, uint Width = 0, uint Frequency = 0);
 
@@ -24,7 +27,7 @@ public sealed record BoardProfile(
     public string[] HighFreqTimerWhitelist { get; init; } = [];
     public string[] SerialPorts { get; } = Peripherals.Where(p => p.Enabled && p.Kind == "uart")
         .Select(p => p.Name.ToUpperInvariant()).ToArray();
-    public string[] CanPorts { get; } = Peripherals.Where(p => p.Enabled && p.Kind is "can" or "fdcan")
+    public string[] CanPorts { get; } = Peripherals.Where(p => p.Enabled && p.Kind is ("can" or "fdcan"))
         .Select(p => p.Name.ToUpperInvariant()).ToArray();
     public uint DebugIdAddress => Memory.Single(m => m.Name == "dbgmcu").Base;
     public BoardMemory Flash => Memory.Single(m => m.Name == "flash");
@@ -57,6 +60,7 @@ public sealed record BoardProfile(
                 ?? throw new InvalidDataException($"Missing board profile in {path}.");
             if (path != Prefix + p.Platform + ".board.json" || p.DefaultMips <= 0 || p.Frequency == 0 ||
                 p.Uid is not { Length: 3 } || !storageIds.Add(p.StorageId) ||
+                p.Memory.Any(m => m.Size == 0 || m.End > 1L << 32 || m.ReadOnly && m.Ram) ||
                 p.SectorSizesKiB.Any(n => n <= 0) || p.SectorSizesKiB.Sum() * 1024L != p.Flash.Size ||
                 p.Peripherals.Select(d => d.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != p.Peripherals.Length ||
                 p.Peripherals.Any(d => d.Size == 0 || d.Irq.Any(i => i < 0) || d.Kind == "timer" &&

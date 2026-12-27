@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
-using SimMaster.Mcu;
 
 namespace SimMaster.OpenOcd;
 
@@ -119,7 +118,7 @@ internal sealed class GdbRelay(Commands shell, SwdClient board)
                 using var data = new MemoryStream();
                 for (int i = index + 1; i < body.Length; i++)
                     data.WriteByte((byte)(body[i] == '}' ? body[++i] ^ 32 : body[i]));
-                if (address < FlashImage.Base || address + data.Length > FlashImage.Base + FlashImage.Size)
+                if (address < board.Profile.Flash.Base || address + data.Length > board.Profile.Flash.End)
                     throw new InvalidDataException("vFlash address outside chip");
                 blocks.Add((address, data.ToArray()));
             }
@@ -146,10 +145,15 @@ internal sealed class GdbRelay(Commands shell, SwdClient board)
         foreach (int size in board.Profile.SectorSizesKiB)
         {
             int bytes = size * 1024;
-            map.Append($"<memory type=\"flash\" start=\"0x{FlashImage.Base + offset:x}\" length=\"0x{bytes:x}\"><property name=\"blocksize\">0x{bytes:x}</property></memory>");
+            map.Append($"<memory type=\"flash\" start=\"0x{board.Profile.Flash.Base + offset:x}\" length=\"0x{bytes:x}\"><property name=\"blocksize\">0x{bytes:x}</property></memory>");
             offset += bytes;
         }
-        return map.Append("<memory type=\"ram\" start=\"0x10000000\" length=\"0x30000000\"/></memory-map>").ToString();
+        foreach (var memory in board.Profile.Memory.Where(m => m.Ram || m.ReadOnly))
+        {
+            var type = memory.ReadOnly ? "rom" : "ram";
+            map.Append($"<memory type=\"{type}\" start=\"0x{memory.Base:x}\" length=\"0x{memory.Size:x}\"/>");
+        }
+        return map.Append("</memory-map>").ToString();
     }
 
     // RSP transmits loadable sections only. Keep the physical addresses and
@@ -179,7 +183,7 @@ internal sealed class GdbRelay(Commands shell, SwdClient board)
             Set(header + 24, 5);
             data.CopyTo(elf, cursor);
             cursor += data.Length;
-            if (address == FlashImage.Base && data.Length >= 8) Set(24, BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4)));
+            if (address == board.Profile.Flash.Base && data.Length >= 8) Set(24, BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4)));
         }
         return elf;
     }

@@ -55,7 +55,7 @@ internal sealed class Commands(SwdClient board)
             {
                 var start = Number(match.Groups[1].Value);
                 var limit = Number(match.Groups[2].Value);
-                if (start < FlashImage.Base || limit <= start || limit > FlashImage.Base + FlashImage.Size)
+                if (start < board.Profile.Flash.Base || limit <= start || limit > board.Profile.Flash.End)
                     throw new InvalidDataException("EP_FLASH_BOUNDS_ERROR outside board flash");
             }
             Console.Error.WriteLine("EP_FLASH_BOUNDS_OK");
@@ -180,8 +180,8 @@ internal sealed class Commands(SwdClient board)
             case "flash" when args[0] == "write_image":
                 board.Program(File.ReadAllBytes(args.Skip(1).First(w => w is not ("erase" or "unlock"))), false, false);
                 return "";
-            case "flash" when args[0] == "probe": return "flash size = 1024 KiB";
-            case "flash" when args[0] == "list": return $"{{name flash target {board.Target} base 0x08000000 size 0x100000}}";
+            case "flash" when args[0] == "probe": return $"flash size = {board.Profile.Flash.Size / 1024} KiB";
+            case "flash" when args[0] == "list": return $"{{name flash target {board.Target} base 0x{board.Profile.Flash.Base:x8} size 0x{board.Profile.Flash.Size:x}}}";
             case "verify_image": board.Program(File.ReadAllBytes(args[0]), true, false, true); return "";
             case "load_image": board.Program(File.ReadAllBytes(args[0]), false, false); return "";
             case "mdw": case "mdh": case "mdb":

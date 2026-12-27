@@ -66,7 +66,7 @@ internal sealed class BoardClock
     {
         var bus = Machine.SystemBus;
         bus.WriteDoubleWord(Profile.DebugIdAddress, Profile.DebugId);
-        bus.WriteWord(Profile.FlashSizeAddress, FlashImage.Size / 1024);
+        bus.WriteWord(Profile.FlashSizeAddress, checked((ushort)(Profile.Flash.Size / 1024)));
         for (int i = 0; i < Profile.Uid.Length; i++)
             bus.WriteDoubleWord(Profile.UidAddress + (uint)i * 4, Profile.Uid[i]);
         Cpu.VectorTableOffset = vectorAddress;
