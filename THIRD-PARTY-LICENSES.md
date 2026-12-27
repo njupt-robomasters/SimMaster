@@ -83,8 +83,12 @@
 
 ## 4. 单片机协同仿真与虚拟调试组件
 
-- **RMPP 出厂固件**：由战队提供，离线适配 2027 裁判通信协议并裁剪调试符号；机器人包内的 `firmware/*.elf` 由对应固件作者保留权利。
-- **Renode 1.17.1**：随桌面发行包提供完整便携运行时（`resources/runtime/renode/`）及其组件许可文件；Renode 主程序采用 BSD-3-Clause，Copyright © Antmicro，https://github.com/renode/renode 。
+本节的 `runtime/` 目录位于桌面包的 `resources/` 下。macOS 对应 `SimMaster.app/Contents/Resources/`。
+
+- **rmpp 出厂固件** 由 [南京邮电大学 Potential 战队](https://github.com/njupt-robomasters/rmpp) 提供。2027 版适配裁判通信协议，打包时移除 DWARF 调试信息并保留 ELF 符号表。选装的原始 ELF 与哈希清单位于 `runtime/firmware/original/`。固件权利归对应作者所有。
+- **[QEMU](https://www.qemu.org/) 9.2.4**（选装）包含 SimMaster STM32 机器和 TCG，主程序采用 GPL-2.0-or-later。随包提供 `runtime/qemu/{COPYING,COPYING.LIB,NOTICE,LICENSES/}`。同版 `SimMaster-<version>-qemu-source.zip` 附对应源码、构建脚本、依赖及校验记录。
+- **QEMU 依赖** 包括 dtc `b6910bec`。Apple Silicon 包还静态链接 GLib 2.82.5、proxy-libintl 0.4、PCRE2 10.45 与 libffi 3.4.8。各组件的来源与哈希见 `runtime/qemu/NOTICE`，相应许可见 `runtime/qemu/LICENSES/`。
+- **[Renode](https://github.com/renode/renode) 1.17.1** 随桌面发行包提供完整便携运行时与组件许可（`runtime/renode/`）。主程序采用 BSD-3-Clause，Copyright © Antmicro。
 - **SimMaster.OpenOcd** 是本项目的虚拟调试桥。连接实体探针时由用户本机安装的 OpenOCD 执行命令。
 - **OpenOCD 配置脚本** 取自 Sysprogs OpenOCD 0.12.0（2025-12-11）。桌面包在 `openocd_proxy/scripts/` 内提供脚本源文件和 GPL-2.0-or-later 许可 `COPYING`。NanoXplore 的两份配置适用 `BSD-3-Clause.txt`。七份脚本已标注依赖路径修订，`interface/simmaster.cfg` 由本项目提供。[上游代码](https://github.com/sysprogs/openocd)
 

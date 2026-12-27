@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { stageDesktopFirmware, preserveLoads } from '../desktop-firmware.mjs';
+import { containsBoardProfiles, lockFactoryImages, stageDesktopFirmware, preserveLoads } from '../desktop-firmware.mjs';
 import { desktopLayout } from '../desktop-layout.mjs';
 import { copyKoffiForAbi, parseArgs, stageDesktopRuntimes } from '../package-desktop.mjs';
 
@@ -139,4 +139,32 @@ test('Koffi selects the native module for each RID and rejects missing binaries'
     assert.deepEqual(await fs.readdir(path.join(base, abi)), ['koffi.node']);
     assert.equal(await fs.readFile(path.join(base, abi, 'koffi.node'), 'utf8'), abi);
   }
+});
+
+test('a prebuilt engine must carry every current board manifest', async t => {
+  const { tmp, put } = await fixture(t);
+  const root = path.join(tmp, 'boards');
+  const engine = path.join(tmp, 'publish');
+  const a = '{"platform":"a","revision":1}';
+  const b = '{"platform":"b","revision":2}';
+  await put('boards/a.board.json', a);
+  await put('boards/b.board.json', b);
+  assert.equal(await containsBoardProfiles(engine, root), false);
+  await put('publish/SimMaster.Core.dll', 'payload' + a + '\0' + b + 'end');
+  assert.equal(await containsBoardProfiles(engine, root), true);
+  await put('boards/a.board.json', '{"platform":"a","revision":3}');
+  assert.equal(await containsBoardProfiles(engine, root), false);
+});
+
+test('tracked factory ELF files are read-only and below 500 KB even without overrides', async t => {
+  const { tmp, put } = await fixture(t);
+  const file = 'robots/demo/firmware/board.elf';
+  const target = await put(file, Buffer.alloc(64));
+  await put('manifest.json', JSON.stringify({ files: [{ path: file, sizeBytes: 64 }] }));
+  await lockFactoryImages(tmp);
+  assert.equal((await fs.stat(target)).mode & 0o200, 0);
+  await fs.chmod(target, 0o644);
+  await put(file, Buffer.alloc(500000));
+  await put('manifest.json', JSON.stringify({ files: [{ path: file, sizeBytes: 500000 }] }));
+  await assert.rejects(lockFactoryImages(tmp), /Invalid factory ELF size/);
 });

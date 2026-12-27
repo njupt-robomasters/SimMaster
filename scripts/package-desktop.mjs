@@ -22,7 +22,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { desktopLayout } from './desktop-layout.mjs';
-import { stageDesktopFirmware } from './desktop-firmware.mjs';
+import { containsBoardProfiles, lockFactoryImages, stageDesktopFirmware, verifyPackagedQemu } from './desktop-firmware.mjs';
 import { configureMacBundle, includeMacLocale, macLocaleDirs, macLocaleRoot, signMacBundle } from './macos-bundle.mjs';
 import { boardDescriptionNames } from './board-repl.mjs';
 import {
@@ -43,6 +43,7 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const DESKTOP_ROOT = path.join(REPO_ROOT, 'desktop');
 const BUILD_ROOT = path.join(REPO_ROOT, 'build');
 const DESKTOP_BUILD_ROOT = path.join(BUILD_ROOT, 'desktop');
+const BOARD_ROOT = path.join(REPO_ROOT, 'backend', 'SimMaster.Core', 'Boards');
 
 const ALLOWED_ELECTRON_LOCALES = new Set(['en-US.pak', 'zh-CN.pak', 'zh-TW.pak']);
 const CF_PAGES_MAX_FILE_BYTES = 25 * 1024 * 1024; // Cloudflare Pages hard single-file limit (25 MiB)
@@ -510,12 +511,14 @@ async function ensureSelfContainedEngineAndRuntimes(opts, sources) {
   const engineReady = isSelfContainedEngineDir(sources.engineSource, opts.spec);
   const proxyReady = sources.engineSource && hasOpenOcdProxy(path.join(sources.engineSource, 'runtime'), opts.spec);
   const renodeReady = isCompleteRenodeRuntimeDir(sources.renodeDir, opts.spec);
+  const boardsReady = !sources.qemuDir || (engineReady && await containsBoardProfiles(sources.engineSource, BOARD_ROOT));
   let currentSources = sources;
 
-  if (!engineReady || !renodeReady || !proxyReady) {
+  if (!engineReady || !renodeReady || !proxyReady || !boardsReady) {
     const reasons = [];
     if (!engineReady) reasons.push('self-contained .NET 8 engine');
     if (!proxyReady) reasons.push('OpenOCD launcher and scripts');
+    if (!boardsReady) reasons.push('current board profiles');
     if (!renodeReady) reasons.push('staged runtime/renode (SimMaster.RenodePlugins.dll + .repl)');
     console.log(`[package-desktop] Building ${reasons.join(' and ')} for ${opts.rid}...`);
 
@@ -554,6 +557,9 @@ async function ensureSelfContainedEngineAndRuntimes(opts, sources) {
 
   if (opts.withQemu && !currentSources.qemuDir) {
     throw new Error(`QEMU runtime missing. Run node scripts/build-qemu.mjs --rid ${opts.rid} before packaging.`);
+  }
+  if (currentSources.qemuDir && !await containsBoardProfiles(currentSources.engineSource, BOARD_ROOT)) {
+    throw new Error('Published SimMaster.Core.dll is missing the current board profiles.');
   }
   return currentSources;
 }
@@ -1874,6 +1880,7 @@ async function finalizeDesktopStage(stageDir, opts, sources, appVersion, release
       if (result.status !== 0 || !/^simmaster-stm32\s/m.test(result.stdout)) {
         throw new Error('Packaged QEMU missing simmaster-stm32: ' + (result.error || result.stderr || qemuBin));
       }
+      await verifyPackagedQemu(layout, spec);
     }
   }
   console.log('[package-desktop] Verified standalone engine, complete Renode, platform runtimes, licenses and build-script isolation.');
@@ -1961,6 +1968,8 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
         throw new Error('Missing original ELF for a packaged default firmware.');
       }
     }
+
+    await lockFactoryImages(assets);
 
     // 4. Native runtime components
     const {

@@ -139,3 +139,80 @@ export async function stageDesktopFirmware(assets, firmwareDir, originalDir = nu
   }
   return installed;
 }
+
+// Apply the same read-only contract to tracked factory files and partial overlays.
+export async function lockFactoryImages(assets) {
+  const manifest = await json(path.join(assets, 'manifest.json'));
+  for (const item of manifest.files) {
+    if (!/^robots\/[\w.-]+\/firmware\/[\w.-]+\.elf$/i.test(item.path)) continue;
+    const file = path.join(assets, item.path);
+    const { size } = await fs.stat(file);
+    if (!size || size >= factoryLimit || size !== item.sizeBytes) {
+      throw new Error('Invalid factory ELF size or asset manifest: ' + item.path);
+    }
+    await fs.chmod(file, 0o444);
+  }
+}
+
+// The Core assembly embeds the exact, unmodified JSON resources. A previously
+// published host may still name peripherals removed from the new QEMU binary.
+export async function containsBoardProfiles(engineDir, boardDir) {
+  const core = path.join(engineDir, 'SimMaster.Core.dll');
+  if (!existsSync(core)) return false;
+  const assembly = await fs.readFile(core);
+  const files = (await fs.readdir(boardDir)).filter(name => name.endsWith('.board.json'));
+  if (!files.length) throw new Error('No MCU board manifests found at ' + boardDir);
+  for (const file of files) {
+    if (!assembly.includes(await fs.readFile(path.join(boardDir, file)))) return false;
+  }
+  return true;
+}
+
+// Exercise the staged host and real factory firmware through their normal
+// loopback API. No synthetic firmware or pre-existing user storage is needed.
+export async function verifyPackagedQemu(layout, spec) {
+  const { openEngine } = await import('./mcu-debug-client.mjs');
+  const { setTimeout: delay } = await import('node:timers/promises');
+  const assets = path.join(layout.app, 'web', 'assets');
+  const manifest = await json(path.join(assets, 'manifest.json'));
+  const profiles = manifest.files.map(f => f.path).filter(p => /^robots\/[\w.-]+\/ecu\.json$/.test(p));
+  if (!profiles.length) throw new Error('QEMU verification requires at least one ECU manifest.');
+  const tmp = path.join(import.meta.dirname, '..', 'tmp', 'qemu-mcu-macos');
+  await fs.mkdir(tmp, { recursive: true });
+  const dir = await fs.mkdtemp(path.join(tmp, 'package-qemu-'));
+  const env = { ...process.env, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, TMP: dir,
+    DOTNET_EnableDiagnostics: '0' };
+  for (const key of ['SIMMASTER_MEM_PORT', 'SIMMASTER_CONFIG_DIR', 'SIMMASTER_MUJOCO_LIB', 'DOTNET_ROOT']) delete env[key];
+  const engine = path.join(layout.engine, spec.engineBin);
+  const runtimes = { renode: path.join(layout.runtime, 'renode'), qemu: path.join(layout.runtime, 'qemu') };
+  let server;
+  try {
+    server = await openEngine({ engine, runtimes, assets, env }, dir);
+    for (const file of profiles) {
+      const profileId = file.split('/')[1];
+      const { boards } = await json(path.join(assets, file));
+      const start = await server.call('mcu.startHil', {
+        profileId, arenaId: 'lab_flat', backend: 'qemu', gdbEnabled: false, gdbPort: 0, tclPort: 0,
+      }, 'mcu.hilStatus');
+      if (!start.running || start.backend !== 'qemu' || start.error) {
+        throw new Error(profileId + ' QEMU failed to start: ' + (start.error || JSON.stringify(start)));
+      }
+      const end = Date.now() + 10000;
+      while (Date.now() < end && (server.pose?.profileId !== profileId || !(server.pose.mcuTimeUs >= 1000))) {
+        await delay(20);
+      }
+      const pose = server.pose;
+      if (pose?.profileId !== profileId || pose.backend !== 'qemu' || !pose.running || pose.error ||
+          !(pose.mcuTimeUs >= 1000) || !boards.length || boards.length !== pose.boards.length ||
+          !boards.every(b => pose.boards.some(p => p.boardId === b.boardId && p.running &&
+            !p.faultText && !p.userFirmware && p.uptimeUs > 0))) {
+        throw new Error(profileId + ' QEMU did not advance every factory board: ' + JSON.stringify(pose?.boards));
+      }
+      await server.call('mcu.stopHil', {}, 'mcu.hilStatus');
+      console.log('[package-desktop] Verified QEMU HIL ' + profileId + ': ' + boards.length +
+        ' boards, ' + pose.mcuTimeUs + ' us');
+    }
+  } finally {
+    try { await server?.close(); } finally { await fs.rm(dir, { recursive: true, force: true, maxRetries: 3 }); }
+  }
+}
