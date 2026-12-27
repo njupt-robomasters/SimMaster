@@ -58,7 +58,7 @@
 
 ### 连接实体探针
 
-选择 `stlink.cfg`、`jlink.cfg` 或 `cmsis-dap.cfg` 等接口及匹配的芯片。代理优先使用 `SIMMASTER_REAL_OPENOCD` 指定的可执行文件，默认从 `PATH` 查找系统 OpenOCD。驱动列表、调试和烧录由系统 OpenOCD 处理，可独立于 SimMaster 运行。接口与目标脚本应匹配所安装的 OpenOCD 版本。
+选择 `stlink.cfg`、`jlink.cfg` 或 `cmsis-dap.cfg` 等接口及匹配的芯片。代理优先使用 `SIMMASTER_REAL_OPENOCD` 指定的可执行文件，默认从 `PATH` 查找系统 OpenOCD。驱动列表、调试和烧录由系统 OpenOCD 处理，可独立于 SimMaster 运行。随包 `stlink.cfg` 会识别 Ubuntu OpenOCD 0.12 的 `dapdirect_swd` 和 `dapdirect_jtag`。在 EmberProbe 中选择 `swd` 或 `jtag` 即可。
 
 以下示例使用 ST-Link 调试实体 F407。需要烧录时，在命令末尾加上 `-c "program {D:/Robot Project/build/firmware.elf} verify reset exit"`。
 
@@ -101,7 +101,7 @@
 ### 3. Livox MID-360 激光雷达（标准 UDP 协议）
 
 - 采用标准 Livox Ethernet v0 端口族：发现 `56000`、控制 `56100`、状态推送 `56200`、点云 `56300`、IMU `56400`，按 `1 Hz` 广播发现通告并接收前端或本地 `SMLD`（`0x534D4C44`）点云帧封包发送。
-- **WSL2 自动子网配置**：Windows → WSL2 环境下开启雷达开关时，引擎自动为目标 WSL2 网卡配置与雷达 IP 同 `/24` 的临时副地址，在 Livox SDK2 / ROS2 MID-360 驱动中绑定该网卡接口即可直接发现设备与点云；关闭开关或退出程序时自动清理。
+- **WSL2 自动子网配置**：Windows → WSL2 环境下开启雷达开关时，引擎自动为目标 WSL2 网卡配置与雷达 IP 同 `/24` 的临时副地址，在 Livox SDK2 / ROS2 MID-360 驱动中绑定面板显示的「主机 IP」，关闭开关或退出程序时自动清理。WSL2 的 NAT 模式下，Windows 与 Linux 的 `127.0.0.1` 各自独立。将 Linux 版引擎和算法都运行在同一发行版时，可直接使用本机回环。
 
 ### 4. 挂载机制与 Docker 透传
 

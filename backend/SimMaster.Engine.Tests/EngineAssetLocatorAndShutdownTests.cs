@@ -14,7 +14,7 @@ public sealed class EngineAssetLocatorAndShutdownTests : IDisposable
 
     public EngineAssetLocatorAndShutdownTests()
     {
-        _tempRoot = Path.Combine(Path.GetTempPath(), $"sm-locator-shutdown-{Guid.NewGuid():N}");
+        _tempRoot = Path.Combine(TestPaths.FindRepoRoot(), "tmp", "engine-test", $"locator-shutdown-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_tempRoot);
     }
 
@@ -144,8 +144,10 @@ public sealed class EngineAssetLocatorAndShutdownTests : IDisposable
         Assert.Equal(Path.GetFullPath(isolatedEmptyRoot), Path.GetFullPath(resolved.AssetsRootDir!));
     }
 
-    [Fact]
-    public async Task EngineProcess_FastStdinEofShutdown_ExitsZeroWithZeroFatalErrors()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EngineProcess_IgnoresCallerAppSettingsAndExitsCleanlyOnEof(bool closeImmediately)
     {
         var testOutDir = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         var configName = testOutDir.Name; // e.g. "release" or "debug"
@@ -173,10 +175,13 @@ public sealed class EngineAssetLocatorAndShutdownTests : IDisposable
         var logDir = Path.Combine(_tempRoot, "engine-logs");
         Directory.CreateDirectory(configDir);
         Directory.CreateDirectory(logDir);
+        // A launcher may run from an unrelated project with its own configuration.
+        await File.WriteAllTextAsync(Path.Combine(_tempRoot, "appsettings.json"), "{invalid json");
 
         var psi = new ProcessStartInfo
         {
             FileName = dotnetHost,
+            WorkingDirectory = _tempRoot,
             UseShellExecute = false,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
@@ -194,18 +199,28 @@ public sealed class EngineAssetLocatorAndShutdownTests : IDisposable
         psi.ArgumentList.Add(logDir);
 
         using var proc = Process.Start(psi)!;
-        // Close stdin IMMEDIATELY to simulate fast `--headless-check` cancellation race during startup!
-        proc.StandardInput.Close();
-
-        var stdoutTask = proc.StandardOutput.ReadToEndAsync();
-        var stderrTask = proc.StandardError.ReadToEndAsync();
-
         using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        await proc.WaitForExitAsync(timeoutCts.Token);
-        var stderr = await stderrTask;
-        _ = await stdoutTask;
+        string? startup = null;
+        var stderrTask = proc.StandardError.ReadToEndAsync();
+        try
+        {
+            if (!closeImmediately)
+                startup = await proc.StandardOutput.ReadLineAsync(timeoutCts.Token);
+            proc.StandardInput.Close();
+            await proc.WaitForExitAsync(timeoutCts.Token);
+        }
+        finally
+        {
+            if (!proc.HasExited)
+            {
+                proc.Kill(entireProcessTree: true);
+                await proc.WaitForExitAsync();
+            }
+        }
 
+        var stderr = await stderrTask;
         Assert.True(proc.ExitCode == 0, $"Expected exit code 0, got {proc.ExitCode}. stderr: {stderr}");
+        if (!closeImmediately) Assert.Contains("listening on http://127.0.0.1:", startup);
         Assert.DoesNotContain("Fatal startup error", stderr, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("operation was canceled", stderr, StringComparison.OrdinalIgnoreCase);
     }

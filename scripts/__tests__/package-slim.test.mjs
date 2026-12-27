@@ -38,6 +38,10 @@ test('OpenOCD scripts include native adapters, target definitions and their Tcl 
   for (const adapter of ['simmaster', 'stlink', 'jlink', 'cmsis-dap']) {
     assert.ok(scripts.has('interface/' + adapter + '.cfg'), adapter);
   }
+  // Replacing the script tree with a newer upstream snapshot can drop support
+  // for the ST-Link transport names in distribution builds of OpenOCD 0.12.
+  const stlink = fs.readFileSync(path.join(root, 'interface', 'stlink.cfg'), 'utf8');
+  assert.ok(stlink.includes('dapdirect_swd') && stlink.includes('transport list'));
   for (const chip of ['stm32f4x', 'stm32h7x']) {
     const contents = fs.readFileSync(path.join(root, 'target', chip + '.cfg'), 'utf8');
     assert.match(contents, /target create/);

@@ -158,7 +158,12 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
 
     private async Task<(WebApplication App, int BoundPort)> TryStartOnPortAsync(int port, CancellationToken ct)
     {
-        var builder = WebApplication.CreateSlimBuilder();
+        // A launcher can run from a large mounted workspace. Keep ASP.NET's
+        // configuration and file watchers local to the engine installation.
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
+        {
+            ContentRootPath = AppContext.BaseDirectory
+        });
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
