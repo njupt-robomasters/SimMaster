@@ -195,11 +195,21 @@ def _attach_connected_sock(sock, bus: str, avoid_ports: set[int] | None = None) 
     return rhport
 
 
+def reverse_bind_address(expected_host: str | None) -> str:
+    # Match the return route to the engine. Mirrored WSL uses loopback, NAT uses
+    # the guest address facing the Windows gateway. UDP connect sends no packet.
+    if not expected_host or expected_host == '127.0.0.1':
+        return '127.0.0.1'
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+        route.connect((expected_host, PREFERRED_PORT))
+        return route.getsockname()[0]
+
+
 def attach_reverse_sysfs(expected_host: str | None, bus: str, timeout: float = 15.0,
                          avoid_ports: set[int] | None = None) -> tuple[str, int]:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind(('0.0.0.0', 0))
+        listener.bind((reverse_bind_address(expected_host), 0))
         listener.listen(2)
         listener.settimeout(timeout)
         listen_port = listener.getsockname()[1]

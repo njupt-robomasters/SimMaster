@@ -1,5 +1,9 @@
 # SimMaster 完工汇报日志 (REPORT)
 
+## 2026-12-27 WSL 反向挂载与断线复挂
+
+20:57:45–21:07:38，9m53s / 3.343562M（预算 20m / 6.0M，含后续解压包复测）。反向脚本现随预期宿主选择本机接口。镜像模式绑定 127.0.0.1:0，NAT 模式取到 Windows 网关的出口地址，Python 2/2。此机 WSL 为 NAT，实测通过测试进程仅注入 SensorRoute.Local，加载 425650a 解压包的引擎组件与新版脚本，经 localhost 转发走真实反向握手和 Ubuntu vhci。UVC / U3V / CDC 强制断开后分别 2.535 / 2.045 / 2.846 s 自动复挂，重新配置次数均为零。UVC 前后各 5 帧，U3V 前后各 3 帧像素逐字节一致，曝光回传 4100 μs。Renode CDC 前后写 64 / 64、读 144 / 168 B。主动禁用与退出释放通过，vhci 占用归零。目检低曝光蓝 3、平台与朝向一致，见 `tmp/sensor-qa/camera-newxm0a_/contact.png` 和 `tmp/sensor-qa/cdc-qlx9g9cy/report.json`。下一步复核新包原样脚本。
+
 ## 2026-12-27 光追与 CUDA 并发复核
 
 20:50:10–20:55:56，5m46s / 1.671262M。425650a 中文路径解压包，RTX 3060 Laptop 插电，D3D12 硬件光追高画质均衡，1980×1046 主视口和 1440×1080 工业相机，WSL pvision CUDA Graph。目检场地、蓝 3 轮底及完整装甲，低曝光与设置相符。默认 68° 和显式预设 1 的 60° 各连续 15 s，主视口均 59.998 FPS，相机 59.931 / 59.998 FPS，独立帧检出 899/899 和 901/901。实时段两路序号连续，零黑帧，主视口 P99 为 17.79 / 18.46 ms。饱和循环推理 161.44 / 157.00 Hz，主视口 59.998 / 59.999 FPS，相机 59.89 / 56.78 FPS，轮询各跳过 1 / 4 帧。渲染与推理退出码均为 0。见 `tmp/final-qa/rt-compare.jpg`、`tmp/drive-qa/pvision-rt/{load-d2ju1gfs,load-dboaz_xu}/summary.json`。

@@ -2,6 +2,10 @@
 
 > 归档自 `agents/TODO.md` Wave 1–7D 及 2026-12-27 收口波次（已全部合入主线并实机验图）。当前有效引擎约定见 [conventions.md](../notes/conventions.md)。
 
+## 2026-12-27 WSL 反向挂载与断线复挂
+
+20:57:45–21:07:38，9m53s / 3.343562M（预算 20m / 6.0M，含后续解压包复测）。反向脚本现随预期宿主选择本机接口。镜像模式绑定 127.0.0.1:0，NAT 模式取到 Windows 网关的出口地址，Python 2/2。此机 WSL 为 NAT，实测通过测试进程仅注入 SensorRoute.Local，加载 425650a 解压包的引擎组件与新版脚本，经 localhost 转发走真实反向握手和 Ubuntu vhci。UVC / U3V / CDC 强制断开后分别 2.535 / 2.045 / 2.846 s 自动复挂，重新配置次数均为零。UVC 前后各 5 帧，U3V 前后各 3 帧像素逐字节一致，曝光回传 4100 μs。Renode CDC 前后写 64 / 64、读 144 / 168 B。主动禁用与退出释放通过，vhci 占用归零。目检低曝光蓝 3、平台与朝向一致，见 `tmp/sensor-qa/camera-newxm0a_/contact.png` 和 `tmp/sensor-qa/cdc-qlx9g9cy/report.json`。下一步复核新包原样脚本。
+
 ## 2026-12-27 全链路攻坚
 
 分时归属按工单切换估算，域内重叠时段取并集。Token 含缓存，分列依次为命中输入、未命中输入、输出。详见[完工报告](../../REPORT.md)与[实测矩阵](../../review/E2E-VERIFICATION-MATRIX.md)。
