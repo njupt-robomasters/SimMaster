@@ -34,7 +34,7 @@ internal sealed record SensorsBridgeTestHooks(
 /// decoupled MID-360 point-cloud feed (SMLD binary WS -> Livox UDP + WSL2 same-/24 alias),
 /// and WSL distro probing.
 /// </summary>
-public sealed class SensorsBridgeCoordinator : IAsyncDisposable
+public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
 {
     private sealed class BusMountState
     {
@@ -67,6 +67,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
     };
     private readonly ControlLeaseManager? _lease;
     private readonly Func<IClientMessenger?>? _getMessenger;
+    private readonly Func<string>? _getProfileId;
     private readonly SensorsBridgeTestHooks? _testHooks;
     private readonly object _stateGate = new();
     private readonly object _cameraNotifyGate = new();
@@ -114,6 +115,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
     private string _mid360ActiveTargetHost = string.Empty;
     private int _mid360ActiveTargetPort;
     private string _mid360ActiveDistro = string.Empty;
+    private string _mid360ProfileId = string.Empty;
     private string _mid360AutoWslHost = string.Empty;
     private bool _mid360HasExplicitTarget;
 
@@ -170,8 +172,9 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         Action<string, string> logInfo,
         Action<string, string> logWarn,
         ControlLeaseManager? lease = null,
-        Func<IClientMessenger?>? getMessenger = null)
-        : this(options, assets, logInfo, logWarn, lease, testHooks: null, getMessenger: getMessenger)
+        Func<IClientMessenger?>? getMessenger = null,
+        Func<string>? getProfileId = null)
+        : this(options, assets, logInfo, logWarn, lease, testHooks: null, getMessenger: getMessenger, getProfileId: getProfileId)
     {
     }
 
@@ -182,7 +185,8 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         Action<string, string> logWarn,
         ControlLeaseManager? lease,
         SensorsBridgeTestHooks? testHooks,
-        Func<IClientMessenger?>? getMessenger = null)
+        Func<IClientMessenger?>? getMessenger = null,
+        Func<string>? getProfileId = null)
     {
         _options = options;
         _assets = assets;
@@ -193,6 +197,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         _logWarn = logWarn;
         _lease = lease;
         _getMessenger = getMessenger;
+        _getProfileId = getProfileId;
         _testHooks = testHooks;
         LoadSensorSettingsFromDisk();
         _sensorSettings.Normalize();
@@ -523,7 +528,8 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 CameraSource: _cameraSource,
                 CameraBandwidthMbps: camStats.BandwidthMbps,
                 CdcSerialAttached: serialAttached,
-                Mid360UdpEnabled: _mid360UdpEnabled && _mid360Bridge is not null,
+                Mid360UdpEnabled: _mid360UdpEnabled && _mid360Bridge is not null
+                    && (!ShouldUseWslKeepalive(_selectedWslDistro) || _mid360ActiveDistro == _selectedWslDistro),
                 Mid360TargetHost: _mid360TargetHost,
                 Mid360TargetPort: _mid360TargetPort,
                 Mid360PointsPerSec: measuredMid360PtsPerSec,
@@ -568,6 +574,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         lock (_stateGate)
         {
             if (_disposed) return;
+            if (!_cdcChannels.SequenceEqual(next)) CancelReconnectLocked(LostDevice.Serial);
             _cdcChannels = next;
             _firmwareSerialDescriptor = firmwareDescriptor;
         }
@@ -588,6 +595,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         lock (_stateGate)
         {
             if (_disposed) return;
+            if (!_cdcChannels.SequenceEqual(next)) CancelReconnectLocked(LostDevice.Serial);
             _cdcChannels = next;
             _firmwareSerialDescriptor = firmwareDescriptor;
             existingServer = _usbIpServer;
@@ -800,6 +808,10 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         CancellationToken ct = default)
     {
         if (req is null || _disposed) return;
+
+        // An explicit configure supersedes any retry: it reconciles all three
+        // peripherals using the latest channels and requested settings below.
+        lock (_stateGate) CancelReconnectLocked(_pendingReconnect);
 
         CancellationTokenSource? linkedCts = null;
         var acquired = false;
@@ -1285,6 +1297,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
 
         lock (_stateGate)
         {
+            created.ImportDisconnected += OnImportDisconnected;
             _usbIpServer = created;
             _usbIpBoundHost = bindHost;
         }
@@ -1311,6 +1324,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
 
         if (stale is not null)
         {
+            stale.ImportDisconnected -= OnImportDisconnected;
             try { await stale.DisposeAsync().ConfigureAwait(false); }
             catch { }
         }
@@ -1864,6 +1878,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
         {
             noiseMm = _sensorSettings.LidarNoiseMm;
             if (_mid360Bridge is not null
+                && string.Equals(_mid360ProfileId, profileId, StringComparison.Ordinal)
                 && string.Equals(_mid360ActiveTargetHost, resolvedTargetText, StringComparison.Ordinal)
                 && _mid360ActiveTargetPort == targetPort
                 && string.Equals(_mid360ActiveDistro, selectedDistro, StringComparison.Ordinal))
@@ -1910,6 +1925,7 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
             {
                 _mid360Feed = feed;
                 _mid360Bridge = bridge;
+                _mid360ProfileId = profileId;
                 _mid360TargetHost = resolvedTargetText;
                 _mid360ActiveTargetHost = resolvedTargetText;
                 _mid360ActiveTargetPort = targetPort;
@@ -2131,16 +2147,28 @@ public sealed class SensorsBridgeCoordinator : IAsyncDisposable
                 _activeRouteDistro = string.Empty;
                 _hasCachedRoute = false;
 
+                var lost = LostDevice.None;
                 if (string.Equals(_cameraMount.MountedDistro, handle.Distro, StringComparison.Ordinal))
+                {
+                    if (_cameraMount.Mounted) lost |= LostDevice.Camera;
                     ClearMountStateLocked(_cameraMount);
+                }
                 if (string.Equals(_serialMount.MountedDistro, handle.Distro, StringComparison.Ordinal))
+                {
+                    if (_serialMount.Mounted) lost |= LostDevice.Serial;
                     ClearMountStateLocked(_serialMount);
+                }
+                if (_mid360Bridge is not null && _mid360ActiveDistro == handle.Distro)
+                {
+                    _mid360ActiveDistro = string.Empty;
+                    lost |= LostDevice.Lidar;
+                }
                 if (_activeWslLidarAlias is { } staleAlias
                     && string.Equals(staleAlias.Distro, handle.Distro, StringComparison.Ordinal))
                 {
                     _activeWslLidarAlias = null;
-                    _mid360ActiveDistro = string.Empty;
                 }
+                ScheduleReconnectLocked(lost);
             }
         }
 

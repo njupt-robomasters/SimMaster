@@ -833,7 +833,14 @@ describe('ArenaViewportController MCU HIL Consumption, Slowdown Banner & MID-360
     expect(vt13Msgs.length).toBeGreaterThanOrEqual(1);
     expect((vt13Msgs[0].payload.keys as number) & (0x0001 | 0x0200)).toBe(0x0001 | 0x0200);
 
-    // Throttled MID-360 scan+IMU frame was pushed while sensorsStatus.enabled === true
+    // Camera and MID-360 have independent switches. Enabling only the camera
+    // must not generate a 96-ray scan or queue IMU uploads on the engine WS.
+    expect(sentEnvelopes.filter((e) => e.type === 'sensors.mid360Frame')).toHaveLength(0);
+    useAppStore.getState().patchSensorsStatus({ enabled: false, mid360UdpEnabled: true });
+    ctrl.stepFrameTick(1400);
+    ctrl.stepFrameTick(1420);
+    useAppStore.getState().patchSensorsStatus({ mid360UdpEnabled: false });
+    ctrl.stepFrameTick(1600);
     const mid360Msgs = sentEnvelopes.filter((e) => e.type === 'sensors.mid360Frame');
     expect(mid360Msgs).toHaveLength(1);
     expect(typeof mid360Msgs[0].payload.smldBase64).toBe('string');

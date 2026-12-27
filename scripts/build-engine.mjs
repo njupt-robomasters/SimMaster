@@ -6,7 +6,7 @@
  * under `build/render/<rid>/`, so Windows, WSL2/Linux, and macOS builds never collide.
  *
  * Defaults to `--self-contained` so `SimMaster.Engine` runs standalone without system .NET 8,
- * and stages `runtime/renode/` (trimmed portable Renode + `SimMaster.RenodePlugins.dll` + `.repl`s)
+ * and stages `runtime/renode/` (complete portable Renode + `SimMaster.RenodePlugins.dll` + `.repl`s)
  * and `runtime/scripts/usbip_attach.py` alongside the published engine.
  *
  * Usage:
@@ -40,16 +40,6 @@ const RENODE_PLUGINS_DIR = path.join(BACKEND_DIR, 'SimMaster.RenodePlugins');
 const RENODE_PLUGINS_CSPROJ = path.join(RENODE_PLUGINS_DIR, 'SimMaster.RenodePlugins.csproj');
 const RENDER_SRC_DIR = path.join(BACKEND_DIR, 'render');
 const USBIP_ATTACH_SRC = path.join(BACKEND_DIR, 'SimMaster.Sensors', 'runtime', 'usbip_attach.py');
-
-const RENODE_EXCLUDED_TOP_DIRS = new Set(['platforms', 'tests', 'tools', 'plugins', 'scripts']);
-const RENODE_EXCLUDED_TOP_FILES = new Set([
-  'renode-test',
-  'renode-test.bat',
-  'createdump',
-  'createdump.exe',
-  'index.html',
-]);
-const RENODE_EXCLUDED_EXTS = new Set(['.pdb', '.pyc']);
 
 export const RENODE_VERSION = '1.17.1';
 export const RENODE_DOWNLOADS = {
@@ -212,10 +202,18 @@ export function isPortableRenodeInstalled(dir, renodeBin) {
     'Renode.runtimeconfig.json',
     path.join('scripts', 'monitor.py'),
     'Renode.deps.json',
+    'index.html',
+    renodeBin === 'renode.exe' ? 'renode-test.bat' : 'renode-test',
+    'platforms/boards/stm32f4_discovery.repl',
+    'scripts/single-node/stm32f4_discovery.resc',
+    'plugins/SystemCModule/CMakeLists.txt',
+    'tests/example.robot',
+    'tools/dts2repl-version.sh',
   ];
   for (const rel of required) {
     const full = path.join(dir, rel);
-    if (!fs.existsSync(full) || !fs.statSync(full).isFile()) {
+    const stat = fs.statSync(full, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.size === 0) {
       return false;
     }
   }
@@ -645,14 +643,13 @@ function syncFile(src, dst) {
   return true;
 }
 
-function collectFilesRecursive(rootDir, currentDir, relPrefix, outMap, filterFn) {
+function collectFilesRecursive(currentDir, relPrefix, outMap) {
   const entries = fs.readdirSync(currentDir, { withFileTypes: true });
   for (const entry of entries) {
     const abs = path.join(currentDir, entry.name);
     const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
-    if (filterFn && !filterFn(abs, rel, entry)) continue;
     if (entry.isDirectory()) {
-      collectFilesRecursive(rootDir, abs, rel, outMap, filterFn);
+      collectFilesRecursive(abs, rel, outMap);
     } else if (entry.isFile()) {
       outMap.set(rel, abs);
     }
@@ -885,33 +882,22 @@ async function stageRenodeRuntime(dotnet, opts, ridArtifactsDir) {
     '--nologo',
   ]);
 
+  const renodeDst = path.join(publishDir, 'runtime', 'renode');
+  const stats = stagePortableRenode(portableRenodeDir, pluginOutDir, renodeDst, platInfo.renodeBin);
+  console.log(
+    `[build-engine] Staged runtime/renode -> ${renodeDst} (${stats.total} files, ${stats.copied} updated, ${stats.removed} pruned)`,
+  );
+  return true;
+}
+
+export function stagePortableRenode(portableRenodeDir, pluginOutDir, renodeDst, renodeBin) {
   const pluginDll = path.join(pluginOutDir, 'SimMaster.RenodePlugins.dll');
   if (!fs.existsSync(pluginDll)) {
     throw new Error(`Expected built Renode plugin at ${pluginDll}`);
   }
 
   const fileMap = new Map();
-  // Mirror portable Renode runtime while excluding example platforms, tests, dev tools, and PDBs
-  // (matches SimMaster/scripts/renode.py stage_runtime).
-  for (const entry of fs.readdirSync(portableRenodeDir, { withFileTypes: true })) {
-    if (entry.isDirectory() && RENODE_EXCLUDED_TOP_DIRS.has(entry.name)) continue;
-    if (!entry.isDirectory() && RENODE_EXCLUDED_TOP_FILES.has(entry.name)) continue;
-    const abs = path.join(portableRenodeDir, entry.name);
-    if (entry.isDirectory()) {
-      collectFilesRecursive(portableRenodeDir, abs, entry.name, fileMap, (_full, _rel, sub) => {
-        if (sub.isDirectory()) return true;
-        return !RENODE_EXCLUDED_EXTS.has(path.extname(sub.name).toLowerCase());
-      });
-    } else if (entry.isFile() && !RENODE_EXCLUDED_EXTS.has(path.extname(entry.name).toLowerCase())) {
-      fileMap.set(entry.name, abs);
-    }
-  }
-
-  const monitorPy = path.join(portableRenodeDir, 'scripts', 'monitor.py');
-  if (!fs.existsSync(monitorPy)) {
-    throw new Error(`Missing required Renode monitor script at ${monitorPy}`);
-  }
-  fileMap.set('scripts/monitor.py', monitorPy);
+  collectFilesRecursive(portableRenodeDir, '', fileMap);
 
   // Copy board platform descriptions (f407.repl, h723.repl, ...)
   for (const entry of fs.readdirSync(RENODE_PLUGINS_DIR, { withFileTypes: true })) {
@@ -931,23 +917,22 @@ async function stageRenodeRuntime(dotnet, opts, ridArtifactsDir) {
     }
   }
 
-  const renodeDst = path.join(publishDir, 'runtime', 'renode');
   const stats = mirrorFiles(fileMap, renodeDst);
-  if (platInfo.isPosix && process.platform !== 'win32') {
-    fs.chmodSync(path.join(renodeDst, platInfo.renodeBin), 0o755);
+  if (renodeBin === 'renode' && process.platform !== 'win32') {
+    fs.chmodSync(path.join(renodeDst, renodeBin), 0o755);
   }
 
-  for (const req of [platInfo.renodeBin, 'SimMaster.RenodePlugins.dll', 'f407.repl', 'h723.repl', 'scripts/monitor.py']) {
+  if (!isPortableRenodeInstalled(renodeDst, renodeBin)) {
+    throw new Error(`Incomplete portable Renode ${RENODE_VERSION} at ${renodeDst}`);
+  }
+  for (const req of ['SimMaster.RenodePlugins.dll', 'f407.repl', 'h723.repl']) {
     const full = path.join(renodeDst, ...req.split('/'));
     if (!fs.existsSync(full) || fs.statSync(full).size === 0) {
       throw new Error(`Incomplete runtime/renode staging: missing ${full}`);
     }
   }
 
-  console.log(
-    `[build-engine] Staged runtime/renode -> ${renodeDst} (${stats.total} files, ${stats.copied} updated, ${stats.removed} pruned)`,
-  );
-  return true;
+  return stats;
 }
 
 async function main() {

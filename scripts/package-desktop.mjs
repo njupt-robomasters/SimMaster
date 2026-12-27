@@ -26,6 +26,7 @@ import {
   OPENOCD_CONFIGS,
   OPENOCD_MANAGED_FILES,
   verifyOpenOcdLaunch,
+  isPortableRenodeInstalled,
   ensurePortableMujoco,
   isPortableMujocoInstalled,
   resolveMujocoDownloadSpec,
@@ -449,13 +450,11 @@ function isSelfContainedEngineDir(engineDir, spec) {
 }
 
 function isCompleteRenodeRuntimeDir(renodeDir, spec) {
-  if (!renodeDir || !exists(renodeDir)) return false;
+  if (!isPortableRenodeInstalled(renodeDir, spec.renodeBin)) return false;
   const required = [
-    spec.renodeBin,
     'SimMaster.RenodePlugins.dll',
     'f407.repl',
     'h723.repl',
-    path.join('scripts', 'monitor.py'),
   ];
   return required.every((rel) => {
     const full = path.join(renodeDir, rel);
@@ -493,7 +492,7 @@ function hasOpenOcdProxy(root, spec) {
 async function ensureSelfContainedEngineAndRuntimes(opts, sources) {
   const engineReady = isSelfContainedEngineDir(sources.engineSource, opts.spec);
   const proxyReady = sources.engineSource && hasOpenOcdProxy(path.join(sources.engineSource, 'runtime'), opts.spec);
-  const renodeReady = !sources.portableRenodeDir || isCompleteRenodeRuntimeDir(sources.renodeDir, opts.spec);
+  const renodeReady = isCompleteRenodeRuntimeDir(sources.renodeDir, opts.spec);
   let currentSources = sources;
 
   if (!engineReady || !renodeReady || !proxyReady) {
@@ -519,9 +518,9 @@ async function ensureSelfContainedEngineAndRuntimes(opts, sources) {
         `Published engine at ${currentSources.engineSource || '(missing)'} is still not self-contained (missing ${opts.spec.hostfxrLib} or includedFrameworks).`,
       );
     }
-    if (currentSources.portableRenodeDir && !isCompleteRenodeRuntimeDir(currentSources.renodeDir, opts.spec)) {
+    if (!isCompleteRenodeRuntimeDir(currentSources.renodeDir, opts.spec)) {
       throw new Error(
-        `Staged Renode runtime at ${currentSources.renodeDir || '(missing)'} is missing SimMaster.RenodePlugins.dll, f407.repl, or h723.repl.`,
+        `Incomplete portable Renode runtime or board plugins at ${currentSources.renodeDir || '(missing)'}.`,
       );
     }
   }
@@ -631,7 +630,6 @@ function resolveSources(rid, spec) {
       path.join(REPO_ROOT, 'backend', '.artifacts', rid, 'bin', 'SimMaster.Engine', 'release'),
     ]),
     renderDir: resolveRenderDir(rid, spec),
-    portableRenodeDir,
     renodeDir: stagedRenodeDir || portableRenodeDir,
     usbipAttachScript: firstExistingFile([
       path.join(REPO_ROOT, 'backend', 'SimMaster.Sensors', 'runtime', 'usbip_attach.py'),
@@ -1425,6 +1423,7 @@ export async function stageDesktopRuntimes({ stageDir, sources, spec }) {
     }
     if (spec.isPosixTarget && process.platform !== 'win32') {
       await fs.chmod(path.join(proxyDst, 'bin', 'openocd'), 0o755);
+      await fs.chmod(path.join(engineDst, spec.engineBin), 0o755);
       if (spec.platformDir === 'linux') await fs.chmod(path.join(engineDst, 'sim-child'), 0o755);
     }
     engineBundled = true;
@@ -1434,6 +1433,11 @@ export async function stageDesktopRuntimes({ stageDir, sources, spec }) {
   }
   if (sources.renodeDir) {
     await copyDir(sources.renodeDir, renodeDst);
+    // Downloaded CI artifacts have lost the executable bits of native tools.
+    if (spec.platformDir === 'linux' && process.platform !== 'win32') {
+      await fs.chmod(path.join(renodeDst, spec.renodeBin), 0o755);
+      await fs.chmod(path.join(renodeDst, 'renode-test'), 0o755);
+    }
   }
   if (sources.usbipAttachScript) {
     await fs.mkdir(scriptsDst, { recursive: true });
@@ -1656,17 +1660,13 @@ export async function verifyStandaloneDesktopStage(stageDir, { spec, sources = {
   }
 
   const stagedRenodeDir = path.join(stageDir, 'resources', 'runtime', 'renode');
-  if (exists(stagedRenodeDir)) {
-    if (!isCompleteRenodeRuntimeDir(stagedRenodeDir, spec)) {
-      throw new Error(
-        `Standalone verification failed: ${stagedRenodeDir} is missing SimMaster.RenodePlugins.dll, f407.repl, h723.repl, or scripts/monitor.py.`,
-      );
-    }
-    if (!hasArmMTranslatorIfPlatformLibPresent(stagedRenodeDir)) {
-      throw new Error(
-        `Standalone verification failed: ${stagedRenodeDir} is missing required ARM Cortex-M translator (translate-arm-m-le.so).`,
-      );
-    }
+  if (!isCompleteRenodeRuntimeDir(stagedRenodeDir, spec)) {
+    throw new Error(`Standalone verification failed: incomplete portable Renode runtime or board plugins at ${stagedRenodeDir}.`);
+  }
+  if (!hasArmMTranslatorIfPlatformLibPresent(stagedRenodeDir)) {
+    throw new Error(
+      `Standalone verification failed: ${stagedRenodeDir} is missing required ARM Cortex-M translator (translate-arm-m-le.so).`,
+    );
   }
 
   // Canonical usbip_attach.py MUST exist EXACTLY ONCE across the entire staged desktop tree
@@ -2128,7 +2128,7 @@ async function main() {
   console.log(`[package-desktop] Render:    ${sources.renderDir || `(not built; expected ${path.join(BUILD_ROOT, 'render', opts.rid)})`}`);
   console.log(`[package-desktop] Render assets: ${sources.renderDir ? 'shared resources/app/web/assets/ (no duplicate runtime/render/assets/)' : '(skipped; render not built)'}`);
   console.log(
-    `[package-desktop] Renode:    ${sources.renodeDir ? `${sources.renodeDir} (${renodeComplete ? 'staged with plugins + .repl' : 'bare -> will build plugins & stage'})` : '(not found; skipped)'}`,
+    `[package-desktop] Renode:    ${sources.renodeDir ? `${sources.renodeDir} (${renodeComplete ? 'staged with plugins + .repl' : 'bare -> will build plugins & stage'})` : '(missing)'}`,
   );
   console.log(`[package-desktop] Scripts:   ${sources.usbipAttachScript ? `${sources.usbipAttachScript} -> resources/runtime/scripts/usbip_attach.py` : '(missing usbip_attach.py)'}`);
   const mujocoAutoSpec = resolveMujocoDownloadSpec(opts.rid);

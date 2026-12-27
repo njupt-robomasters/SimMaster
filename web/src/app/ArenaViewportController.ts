@@ -244,7 +244,7 @@ export function normalizeIndustrialCameraConfig(
 export function resolveIndustrialCameraConfigFromState(
   st: Pick<
     ReturnType<typeof useAppStore.getState>,
-    'capabilities' | 'sensorsStatus' | 'renderQuality'
+    'capabilities' | 'sensorsStatus' | 'renderQuality' | 'lease'
   >,
 ): ViewportIndustrialCameraConfig {
   const live = st.sensorsStatus.cameraLiveSettings;
@@ -261,7 +261,7 @@ export function resolveIndustrialCameraConfigFromState(
       ? live.frameRate
       : st.sensorsStatus.cameraFps || 30;
   return normalizeIndustrialCameraConfig({
-    enabled: Boolean(st.capabilities.localEngineConnected && st.sensorsStatus.enabled),
+    enabled: Boolean(st.capabilities.localEngineConnected && st.lease.isSelfActiveController && st.sensorsStatus.enabled),
     width,
     height,
     targetFps,
@@ -710,6 +710,7 @@ export class ArenaViewportController {
       const aimbotChanged = state.renderQuality.aimbotImaging !== prevState.renderQuality.aimbotImaging;
       const sensorsChanged =
         state.sensorsStatus !== prevState.sensorsStatus ||
+        state.lease.isSelfActiveController !== prevState.lease.isSelfActiveController ||
         state.capabilities.localEngineConnected !== prevState.capabilities.localEngineConnected;
       if (aimbotChanged) {
         this.applyRenderQuality({
@@ -1285,9 +1286,12 @@ export class ArenaViewportController {
     if (
       st.capabilities.localEngineConnected &&
       st.lease.isSelfActiveController &&
-      (st.sensorsStatus.enabled || st.sensorsStatus.mid360UdpEnabled)
+      st.sensorsStatus.mid360UdpEnabled
     ) {
       this.maybePushMid360Frame(nowMs, frame, activeHilPose);
+    } else {
+      this.prevMid360LinVel = null;
+      this.prevMid360TimeSec = 0;
     }
 
     if (shouldRender && !this.arenaSwitchInFlight) {
@@ -2020,7 +2024,9 @@ export class ArenaViewportController {
         this.unsubIndustrial = null;
         this.configureIndustrialCamera(this.resolveCurrentIndustrialCameraConfig());
         this.unsubIndustrial = camSrc.subscribe((pkt) => {
-          if (!this.runtime.localEngine.isConnected()) return;
+          // Readbacks started before a lease transfer can finish after capture stops.
+          const current = useAppStore.getState();
+          if (!this.runtime.localEngine.isConnected() || !current.lease.isSelfActiveController || !current.sensorsStatus.enabled) return;
           const packed = packSmicFrameInto(pkt, this.smicPackBuffer);
           this.smicPackBuffer = packed.buffer;
           this.runtime.localEngine.sendSmicFrame(packed.packet);

@@ -219,10 +219,9 @@ public sealed class SensorsBridgeWslLifecycleTests : IDisposable
             Assert.False(droppedStatus.CdcSerialAttached);
             Assert.Empty(droppedStatus.SerialNodes!);
 
-            // 3. Re-configuring with Enabled=true MUST detect stale mount state and remount both camera and serial!
-            await coord.HandleConfigureAsync("c1", new SensorsConfigurePayload(
-                Enabled: true,
-                SelectedWslDistro: "Ubuntu"), "wheel_leg", "r-remount", messenger: null);
+            // No new configure or HIL command is sent after the TCP connection drops.
+            await WaitUntilAsync(() => coord.ActiveUsbIpServer is { CameraAttached: true, SerialAttached: true },
+                TimeSpan.FromSeconds(3));
 
             Assert.Equal(2, camMountCalls);
             Assert.Equal(2, serMountCalls);
@@ -233,11 +232,109 @@ public sealed class SensorsBridgeWslLifecycleTests : IDisposable
             Assert.Equal(["/dev/video0"], remountedStatus.CameraNodes);
             Assert.True(remountedStatus.CdcSerialAttached);
             Assert.Single(remountedStatus.SerialNodes!);
+
+            // Disable the camera and replace the MCU before the next retry.
+            foreach (var c in openClients) c.Dispose();
+            openClients.Clear();
+            await WaitUntilAsync(() => coord.ActiveUsbIpServer is { CameraAttached: false, SerialAttached: false },
+                TimeSpan.FromSeconds(3));
+            await coord.AttachCdcSerialAsync([]);
+            await coord.HandleConfigureAsync("c1", new SensorsConfigurePayload(Enabled: false), "tunnel_sentry", "r-off", null);
+            await coord.AttachCdcSerialAsync([new CdcChannel("main", 1)]);
+            await Task.Delay(400);
+            Assert.Equal(2, camMountCalls);
+            Assert.Equal(3, serMountCalls);
+            Assert.False(coord.GetStatus().Enabled);
+            Assert.Equal("main", Assert.Single(coord.GetStatus().SerialNodes!).BoardName);
         }
         finally
         {
             foreach (var c in openClients) c.Dispose();
         }
+    }
+
+    [Fact]
+    public async Task LostCdc_CancelsPendingImportOnRobotSwitch_AndRestoresOnlyCurrentChannels()
+    {
+        int attempts = 0;
+        var importing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var clients = new List<TcpClient>();
+        var hooks = new SensorsBridgeTestHooks(
+            ForceAutoMountSupported: true,
+            ForceWslSupported: true,
+            DetectRouteAsync: (_, _) => Task.FromResult(SensorRoute.Local),
+            StartWslKeepalive: distro => new FakeKeepaliveHandle(distro),
+            RunMountCommandAsync: async (_, server, _, ct) =>
+            {
+                if (Interlocked.Increment(ref attempts) == 2)
+                {
+                    importing.SetResult();
+                    await Task.Delay(Timeout.Infinite, ct);
+                }
+                clients.Add(await ImportUsbIpDeviceAsync(server, SensorRoute.SerialBus, ct));
+                return (0, "{\"ok\":true}", string.Empty);
+            },
+            RunDetachCommandAsync: (_, _, _) => Task.FromResult((0, "", "")));
+        var options = new EngineCliOptions { Port = 0, ConfigDir = _tempRoot, LoopbackOnly = false };
+        await using var coord = new SensorsBridgeCoordinator(options, _assets, (_, _) => { }, (_, _) => { }, null, hooks);
+        try
+        {
+            coord.SetDesiredCdcSerial([new CdcChannel("up", 1)]);
+            await coord.HandleConfigureAsync("c1", new SensorsConfigurePayload(
+                CdcSerialEnabled: true, UsbipPort: 0, SelectedWslDistro: "Ubuntu"), "wheel_leg", "r1", null);
+            Assert.Single(clients).Dispose();
+            await importing.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            await coord.AttachCdcSerialAsync([new CdcChannel("main", 1)]).WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.Equal(3, attempts);
+            Assert.Equal("main", Assert.Single(coord.GetStatus().SerialNodes!).BoardName);
+        }
+        finally
+        {
+            foreach (var client in clients) client.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task LostCamera_StopsAfterThreeBackoffAttempts_AndManualDisableStaysOff()
+    {
+        int attempts = 0;
+        int keepalives = 0;
+        TcpClient? client = null;
+        var delays = new List<long>();
+        var watch = new Stopwatch();
+        var hooks = new SensorsBridgeTestHooks(
+            ForceAutoMountSupported: true,
+            ForceWslSupported: true,
+            DetectRouteAsync: (_, _) => Task.FromResult(SensorRoute.Local),
+            StartWslKeepalive: distro => { keepalives++; return new FakeKeepaliveHandle(distro); },
+            RunMountCommandAsync: async (_, server, _, ct) =>
+            {
+                if (Interlocked.Increment(ref attempts) == 1)
+                {
+                    client = await ImportUsbIpDeviceAsync(server, SensorRoute.CameraBus, ct);
+                    return (0, "{\"ok\":true}", string.Empty);
+                }
+                delays.Add(watch.ElapsedMilliseconds);
+                watch.Restart();
+                return (1, "", "test mount failure");
+            },
+            RunDetachCommandAsync: (_, _, _) => Task.FromResult((0, "", "")));
+        var options = new EngineCliOptions { Port = 0, ConfigDir = _tempRoot, LoopbackOnly = false };
+        await using var coord = new SensorsBridgeCoordinator(options, _assets, (_, _) => { }, (_, _) => { }, null, hooks);
+        await coord.HandleConfigureAsync("c1", new SensorsConfigurePayload(
+            Enabled: true, UsbipPort: 0, SelectedWslDistro: "Ubuntu"), "wheel_leg", "r1", null);
+        watch.Start();
+        Assert.NotNull(client);
+        client.Dispose();
+        await WaitUntilAsync(() => Volatile.Read(ref attempts) == 4, TimeSpan.FromSeconds(9));
+        await Task.Delay(400);
+        Assert.Equal(4, attempts);
+        Assert.Equal(1, keepalives);
+        Assert.True(delays[0] >= 200 && delays[1] >= 900 && delays[2] >= 3900);
+        Assert.Equal("test mount failure", coord.GetStatus().LastError);
+        await coord.HandleConfigureAsync("c1", new SensorsConfigurePayload(Enabled: false), "wheel_leg", "r2", null);
+        Assert.Null(coord.ActiveUsbIpServer);
+        Assert.Null(coord.ActiveWslKeepaliveDistro);
     }
 
     [Fact]
@@ -484,12 +581,14 @@ public sealed class SensorsBridgeWslLifecycleTests : IDisposable
                 Enabled: true), "wheel_leg", "k5", messenger: null);
             Assert.Equal(2, mountCalls);
 
+            var previousFeed = coord.Mid360Feed;
             started[1].SimulateUnexpectedExit();
             Assert.Null(coord.ActiveWslKeepaliveDistro);
+            Assert.False(coord.GetStatus().Mid360UdpEnabled);
 
-            // Next configure MUST re-detect route, start a brand-new keepalive, and remount camera!
-            await coord.HandleConfigureAsync("c1", new SensorsConfigurePayload(
-                Enabled: true), "wheel_leg", "k6", messenger: null);
+            await WaitUntilAsync(() => coord.GetStatus().Mid360UdpEnabled && coord.ActiveUsbIpServer?.CameraAttached == true,
+                TimeSpan.FromSeconds(3));
+            Assert.NotSame(previousFeed, coord.Mid360Feed);
 
             Assert.Equal(3, started.Count);
             Assert.Equal("Debian", coord.ActiveWslKeepaliveDistro);
