@@ -15,6 +15,7 @@ typedef struct {
     int fd, shell;
     GByteArray *input;
     bool waiting;
+    SmPending *pending;
 } TclClient;
 
 typedef struct {
@@ -27,13 +28,15 @@ static const char suffix[] =
     " else {set _ep_out \"EP_OK:${_ep_msg}\"}; return -code exit $_ep_out";
 static const char hex[] = "0123456789abcdef";
 
-static void close_tcl_client(TclClient *client)
+static void close_tcl_client(void *opaque)
 {
+    TclClient *client = opaque;
     SmTcl *owner = client->owner;
     owner->clients = g_list_remove(owner->clients, client);
     sm_close(client->fd);
     sm_close(client->shell);
     g_byte_array_unref(client->input);
+    g_free(client->pending);
     g_free(client);
 }
 
@@ -168,33 +171,55 @@ static bool fast_read(const char *cmd, size_t len, GString *out)
 static void receive_tcl(void *opaque);
 static void receive_shell(void *opaque);
 
-static bool forward_command(TclClient *client, size_t length)
+static void process_input(void *opaque);
+
+static void receive_reply(void *opaque)
 {
-    if (client->shell < 0) {
-        struct sockaddr_in addr = {
-            .sin_family = AF_INET,
-            .sin_port = htons(client->owner->fallback),
-            .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
-        };
-        client->shell = qemu_socket(AF_INET, SOCK_STREAM, 0);
-        if (client->shell < 0 ||
-            connect(client->shell, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-            return false;
-        }
-        socket_set_nodelay(client->shell);
-    }
-    if (qemu_send_full(client->shell, client->input->data, length) != length) {
-        return false;
-    }
-    qemu_set_fd_handler(client->fd, NULL, NULL, NULL);
+    TclClient *client = opaque;
     qemu_set_fd_handler(client->shell, receive_shell, NULL, client);
-    return true;
+}
+
+static void connected(void *opaque)
+{
+    TclClient *client = opaque;
+    int error = 0;
+    socklen_t len = sizeof(error);
+    qemu_set_fd_handler(client->shell, NULL, NULL, NULL);
+    if (getsockopt(client->shell, SOL_SOCKET, SO_ERROR, (void *)&error, &len) < 0 || error) {
+        close_tcl_client(client);
+        return;
+    }
+    process_input(client);
+}
+
+static void forward_command(TclClient *client, size_t length)
+{
+    qemu_set_fd_handler(client->fd, NULL, NULL, NULL);
+    if (client->shell < 0) {
+        client->shell = sm_debug_connect(client->owner->fallback);
+        if (client->shell < 0) {
+            close_tcl_client(client);
+            return;
+        }
+        qemu_set_fd_handler(client->shell, NULL, connected, client);
+        return;
+    }
+    if (!sm_debug_send(client->shell, client->input->data, length, &client->pending,
+                       receive_reply, close_tcl_client, client)) {
+        close_tcl_client(client);
+        return;
+    }
+    g_byte_array_remove_range(client->input, 0, length);
+    if (!client->pending) {
+        receive_reply(client);
+    }
 }
 
 /* One outstanding managed request per socket keeps responses in order when
  * a local read and a shell command arrive in a single TCP frame. */
-static void process_input(TclClient *client)
+static void process_input(void *opaque)
 {
+    TclClient *client = opaque;
     GByteArray *in = client->input;
     while (in->len) {
         uint8_t *end = memchr(in->data, 0x1a, in->len);
@@ -209,19 +234,19 @@ static void process_input(TclClient *client)
         size_t len = end - in->data;
         g_autoptr(GString) out = g_string_new(NULL);
         if (!fast_read((char *)in->data, len, out)) {
-            if (!forward_command(client, len + 1)) {
-                close_tcl_client(client);
-                return;
-            }
-            g_byte_array_remove_range(in, 0, len + 1);
+            forward_command(client, len + 1);
             return;
         }
         g_string_append_c(out, 0x1a);
-        if (qemu_send_full(client->fd, out->str, out->len) != out->len) {
+        if (!sm_debug_send(client->fd, out->str, out->len, &client->pending,
+                           process_input, close_tcl_client, client)) {
             close_tcl_client(client);
             return;
         }
         g_byte_array_remove_range(in, 0, len + 1);
+        if (client->pending) {
+            return;
+        }
     }
     qemu_set_fd_handler(client->fd, receive_tcl, NULL, client);
 }
@@ -230,13 +255,21 @@ static void receive_shell(void *opaque)
 {
     TclClient *client = opaque;
     char data[16384];
-    int n = recv(client->shell, data, sizeof(data), 0);
-    if (n <= 0 || qemu_send_full(client->fd, data, n) != n) {
+    int n = sm_debug_receive(client->shell, data, sizeof(data));
+    if (!n) {
+        return;
+    }
+    bool done = n > 0 && memchr(data, 0x1a, n);
+    if (n < 0 || !sm_debug_send(client->fd, data, n, &client->pending,
+                                done ? process_input : receive_reply,
+                                close_tcl_client, client)) {
         close_tcl_client(client);
         return;
     }
-    if (memchr(data, 0x1a, n)) {
+    if (done || client->pending) {
         qemu_set_fd_handler(client->shell, NULL, NULL, NULL);
+    }
+    if (done && !client->pending) {
         process_input(client);
     }
 }
@@ -245,8 +278,11 @@ static void receive_tcl(void *opaque)
 {
     TclClient *client = opaque;
     uint8_t buf[8192];
-    int n = recv(client->fd, (void *)buf, sizeof(buf), 0);
-    if (n <= 0 || client->input->len + n > MiB) {
+    int n = sm_debug_receive(client->fd, buf, sizeof(buf));
+    if (!n) {
+        return;
+    }
+    if (n < 0 || client->input->len + n > MiB) {
         close_tcl_client(client);
         return;
     }
@@ -257,11 +293,10 @@ static void receive_tcl(void *opaque)
 static void accept_tcl(void *opaque)
 {
     SmTcl *tcl = opaque;
-    int fd = qemu_accept(tcl->fd, NULL, NULL);
+    int fd = sm_debug_accept(tcl->fd);
     if (fd < 0) {
         return;
     }
-    socket_set_nodelay(fd);
     TclClient *client = g_new0(TclClient, 1);
     client->owner = tcl;
     client->fd = fd;

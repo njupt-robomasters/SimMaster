@@ -67,7 +67,7 @@ function elfImage(board, store) {
   return elf;
 }
 
-function stream(socket) {
+export function stream(socket) {
   socket.setNoDelay(true);
   socket.setTimeout(5000, () => socket.destroy(new Error('QEMU loopback timed out')));
   const chunks = socket[Symbol.asyncIterator]();
@@ -163,7 +163,8 @@ export async function probe(t, board, { store, directory, linked = 0 } = {}) {
       socket.destroy();
     }
   }
-  swd = net.createConnection(await select(0), host);
+  const swdPort = await select(0);
+  swd = net.createConnection(swdPort, host);
   const debug = stream(swd);
   async function transfer(addr, n, bytes) {
     debug.send(byte(bytes ? 2 : 1), u32(addr), u16(n), bytes ?? Buffer.alloc(0));
@@ -197,11 +198,11 @@ export async function probe(t, board, { store, directory, linked = 0 } = {}) {
     }
     assert.equal(pos, state.length);
     return { arrivals, serial, submitted: linked ? frames(await bus.packet()) : [],
-      instructions: Number(state.readBigUInt64LE(8)) };
+      offline: Boolean(state[24]), instructions: Number(state.readBigUInt64LE(8)) };
   }
   const read = (address, n) => transfer(address, n);
   const write = (address, data) => transfer(address, data.length, data);
   const register = async (addr, value) => value === undefined
     ? (await read(addr, 4)).readUInt32LE() : write(addr, u32(value));
-  return { step, read, write, register, can, uarts, dir, close, select };
+  return { step, read, write, register, can, uarts, dir, close, select, debug, swdPort };
 }

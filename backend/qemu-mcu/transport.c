@@ -178,3 +178,100 @@ bool sm_send(SmOutput *out, int fd)
     g_byte_array_set_size(out->data, 0);
     return n == size;
 }
+
+/* SWD and Tcl must never block the machine's I/O thread. The common case
+ * completes in send(2). An EAGAIN installs just one writable callback and
+ * holds the unread input until this reply is completely drained. */
+struct SmPending {
+    int fd;
+    size_t size, offset;
+    SmPending **slot;
+    IOHandler *resume, *failed;
+    void *opaque;
+    uint8_t bytes[];
+};
+
+static int debug_socket(int fd)
+{
+    if (fd < 0) {
+        return -1;
+    }
+    if (qemu_socket_try_set_nonblock(fd) < 0) {
+        close(fd);
+        return -1;
+    }
+    socket_set_nodelay(fd);
+    return fd;
+}
+
+int sm_debug_accept(int listener)
+{
+    return debug_socket(qemu_accept(listener, NULL, NULL));
+}
+
+static bool would_block(void)
+{
+    return errno == EAGAIN || errno == EWOULDBLOCK;
+}
+
+int sm_debug_connect(uint16_t port)
+{
+    int fd = debug_socket(qemu_socket(AF_INET, SOCK_STREAM, 0));
+    struct sockaddr_in addr = loopback(port);
+    if (fd >= 0 && connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0 &&
+        errno != EINPROGRESS && !would_block()) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+/* Return bytes read, zero for a stale notification, -1 for disconnect. */
+int sm_debug_receive(int fd, void *data, size_t size)
+{
+    int n;
+    do {
+        n = recv(fd, data, size, 0);
+    } while (n < 0 && errno == EINTR);
+    if (n < 0 && would_block()) {
+        return 0;
+    }
+    return n > 0 ? n : -1;
+}
+
+static void writable(void *opaque)
+{
+    SmPending *p = opaque;
+    p->offset += qemu_send_full(p->fd, p->bytes + p->offset, p->size - p->offset);
+    if (p->offset < p->size && would_block()) {
+        return;
+    }
+    qemu_set_fd_handler(p->fd, NULL, NULL, NULL);
+    IOHandler *callback = p->offset == p->size ? p->resume : p->failed;
+    void *owner = p->opaque;
+    *p->slot = NULL;
+    g_free(p);
+    callback(owner);
+}
+
+bool sm_debug_send(int fd, const void *data, size_t size, SmPending **slot,
+                   IOHandler *resume, IOHandler *failed, void *opaque)
+{
+    assert(!*slot);
+    size_t sent = qemu_send_full(fd, data, size);
+    if (sent == size) {
+        return true;
+    }
+    if (!would_block()) {
+        return false;
+    }
+    SmPending *p = g_malloc(sizeof(*p) + size - sent);
+    *p = (SmPending) {
+        .fd = fd, .size = size - sent, .slot = slot, .resume = resume,
+        .failed = failed, .opaque = opaque,
+    };
+    memcpy(p->bytes, (const uint8_t *)data + sent, p->size);
+    *slot = p;
+    qemu_set_fd_handler(fd, NULL, writable, p);
+    return true;
+}

@@ -11,6 +11,7 @@ typedef struct {
     bool waiting;
     GByteArray *input;
     SmTcl *tcl;
+    SmPending *pending;
 } SwdClient;
 
 static int selector = -1, listener = -1;
@@ -19,6 +20,7 @@ static SwdClient *gdb_owner, *stepping;
 static bool gdb_initialized;
 
 static void receive_command(void *opaque);
+static void resume_client(void *opaque);
 
 static bool transfer(uint32_t addr, uint8_t *dst, size_t size, bool write)
 {
@@ -96,8 +98,9 @@ static int start_gdb(SwdClient *client, Error **errp)
     return port;
 }
 
-static void close_client(SwdClient *client)
+static void close_client(void *opaque)
 {
+    SwdClient *client = opaque;
     clients = g_list_remove(clients, client);
     stop_gdb(client);
     if (stepping == client) {
@@ -107,6 +110,7 @@ static void close_client(SwdClient *client)
     sm_tcl_close(client->tcl);
     sm_close(client->fd);
     g_byte_array_unref(client->input);
+    g_free(client->pending);
     g_free(client);
 }
 
@@ -256,21 +260,34 @@ static bool execute(SwdClient *client)
             error_free(err);
         }
         g_byte_array_remove_range(in, 0, length);
-        bool sent = sm_send(&response, client->fd);
+        bool sent = sm_debug_send(client->fd, response.data->data, response.data->len,
+                                  &client->pending, resume_client, close_client, client);
         g_byte_array_unref(response.data);
-        if (!sent) {
-            return false;
+        if (!sent || client->pending) {
+            return sent;
         }
     }
     return true;
+}
+
+static void resume_client(void *opaque)
+{
+    SwdClient *client = opaque;
+    qemu_set_fd_handler(client->fd, receive_command, NULL, client);
+    if (!execute(client)) {
+        close_client(client);
+    }
 }
 
 static void receive_command(void *opaque)
 {
     SwdClient *client = opaque;
     uint8_t buffer[65536];
-    int size = recv(client->fd, (void *)buffer, sizeof(buffer), 0);
-    if (size <= 0) {
+    int size = sm_debug_receive(client->fd, buffer, sizeof(buffer));
+    if (!size) {
+        return;
+    }
+    if (size < 0) {
         close_client(client);
         return;
     }
@@ -287,8 +304,11 @@ void sm_debug_boundary(void)
         stepping = NULL;
         cpu_single_step(first_cpu, 0);
         g_byte_array_remove_range(client->input, 0, 1);
-        if (qemu_send_full(client->fd, "\0", 1) != 1) {
+        if (!sm_debug_send(client->fd, "\0", 1, &client->pending,
+                           resume_client, close_client, client)) {
             close_client(client);
+        } else if (client->pending) {
+            client->waiting = false;
         }
     }
     for (GList *node = clients, *next; node; node = next) {
@@ -299,21 +319,17 @@ void sm_debug_boundary(void)
         }
         if (client->waiting) {
             client->waiting = false;
-            qemu_set_fd_handler(client->fd, receive_command, NULL, client);
-            if (!execute(client)) {
-                close_client(client);
-            }
+            resume_client(client);
         }
     }
 }
 
 static void accept_swd(void *opaque)
 {
-    int fd = qemu_accept(listener, NULL, NULL);
+    int fd = sm_debug_accept(listener);
     if (fd < 0) {
         return;
     }
-    socket_set_nodelay(fd);
     SwdClient *client = g_new0(SwdClient, 1);
     client->fd = fd;
     client->input = g_byte_array_new();

@@ -27,6 +27,15 @@ static inline void sm_begin_packet(SmInput *in)
 #endif
 }
 
+/* Debugger traffic is independent of Wire. On a short write keep only the
+ * current suffix, suspend the reader and resume on the next writable event. */
+typedef struct SmPending SmPending;
+int sm_debug_accept(int listener);
+int sm_debug_connect(uint16_t port);
+int sm_debug_receive(int fd, void *data, size_t size);
+bool sm_debug_send(int fd, const void *data, size_t size, SmPending **slot,
+                   IOHandler *resume, IOHandler *failed, void *opaque);
+
 extern SmInput wire_in;
 extern SmOutput wire_out;
 int sm_connect(uint16_t port);
