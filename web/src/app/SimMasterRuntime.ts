@@ -737,11 +737,31 @@ export class SimMasterRuntime {
   preloadArenaForMenuBackground(arenaId: ArenaId, venueId: VenueId): Promise<void> { return this.switchArenaPreview(arenaId, venueId); }
 
   async handleStartSolo(params: StartSoloCommandParams): Promise<void> {
+    const seq = ++this.activeSwitchSeq;
+    if (!params.joiningRoomCode) return this.enterArena(params, seq);
+
+    // A fast host can publish the real map while the code-only join is loading
+    // a provisional arena. Preview requests are suppressed during this interval,
+    // so finish the pending entry against the most recent room snapshot.
+    while (seq === this.activeSwitchSeq && !this.lifetime.signal.aborted) {
+      const room = this.multiplayer.getSnapshot();
+      if (!room.roomId || room.roomCode !== params.joiningRoomCode) return;
+      const target = { ...params, arenaId: room.arenaId, venueId: room.venueId };
+      const isCurrent = () => {
+        const latest = this.multiplayer.getSnapshot();
+        return latest.roomCode === room.roomCode && latest.arenaId === room.arenaId &&
+          latest.venueId === room.venueId;
+      };
+      await this.enterArena(target, seq, isCurrent);
+      if (isCurrent()) return;
+    }
+  }
+
+  private async enterArena(params: StartSoloCommandParams, seq: number, isCurrent = () => true): Promise<void> {
     if (!params.silentRestore) this.stopRestoreVisualProgress(false);
     this.abortInFlightSwitch();
     this.arenaEntryInFlight = true;
 
-    const seq = ++this.activeSwitchSeq;
     const abortCtrl = new AbortController();
     this.activeAbortController = abortCtrl;
     const targetKey = makeVisualKey(params.arenaId, params.venueId);
@@ -783,7 +803,7 @@ export class SimMasterRuntime {
         this.getArenaAssetLoadLabel(arenaLabel),
         abortCtrl.signal,
       );
-      if (seq !== this.activeSwitchSeq || loadResult?.cancelled || abortCtrl.signal.aborted) return;
+      if (seq !== this.activeSwitchSeq || loadResult?.cancelled || abortCtrl.signal.aborted || !isCurrent()) return;
 
       if (showSwitchProgress) {
         const readyFiles = (loadResult?.cachedFileCount ?? 0) + (loadResult?.downloadedFileCount ?? 0);
@@ -814,13 +834,14 @@ export class SimMasterRuntime {
       const rawNextCamMode: CameraMode = params.initialCameraMode ?? (effectiveRobotId > 0 ? 1 : 3);
       const nextCamMode: CameraMode =
         effectiveRobotId <= 0 && (rawNextCamMode === 1 || rawNextCamMode === 2) ? 3 : rawNextCamMode;
-      await this.session.startArena(params.arenaId, params.venueId, params.profileId, effectiveRobotId, nextCamMode);
+      const options = params.joiningRoomCode ? { minResetSequence: this.multiplayer.getArenaEpoch() } : undefined;
+      await this.session.startArena(params.arenaId, params.venueId, params.profileId, effectiveRobotId, nextCamMode, options);
       this.resolveArenaSwitchSession();
 
       if (needsVisualWait) {
         await this.waitForArenaVisualReady(params.arenaId, params.venueId, this.visualReadyTimeoutMs);
       }
-      if (seq !== this.activeSwitchSeq) return;
+      if (seq !== this.activeSwitchSeq || abortCtrl.signal.aborted || !isCurrent()) return;
 
       const sNow = useAppStore.getState();
       this.session.setCameraMode(nextCamMode); sNow.setCameraMode(nextCamMode);
