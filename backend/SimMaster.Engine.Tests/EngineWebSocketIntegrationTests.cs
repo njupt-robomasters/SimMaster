@@ -504,10 +504,15 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
     public async Task RealRenodeHil_OpenOcdNoPortCollision_InvalidLoadPreservesHil_ArenaSwitchAndDisconnectCleanup_AndCompletedBroadcast()
     {
         var repoRoot = TestPaths.FindRepoRoot();
+        // The bare tools/ download has no board descriptions. Exercise the
+        // staged Renode plugin and .repl files when a local publish is available.
+        var staged = Path.Combine(repoRoot, "build", "backend", System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier,
+            "publish", "runtime", "renode");
         var options = new EngineCliOptions
         {
             Port = 0,
             AssetsDir = Path.Combine(repoRoot, "assets"),
+            RenodeDir = Directory.Exists(staged) ? staged : null,
             ConfigDir = Path.Combine(_tempRoot, "config"),
             LogDir = Path.Combine(_tempRoot, "logs"),
             LoopbackOnly = true
@@ -527,12 +532,11 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         await SendEnvelopeAsync(ws1, "h1", "engine.hello", new EngineHelloPayload(1, "0.13.0", "hil-ctrl-1", "browser", "HIL Integration"));
         var welcome = (await ReceiveTypeAsync(ws1, "engine.welcome", e => e.Id == "h1"))
             .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
-        if (!welcome.Capabilities.CanRunRenodeMcu)
+        if (options.RenodeDir is null && !welcome.Capabilities.CanRunRenodeMcu)
             return;
+        Assert.True(welcome.Capabilities.CanRunRenodeMcu);
 
-        // Pick free TCP ports for OpenOCD GDB/TCL so parallel tests never collide.
-        int gdbPort = ReserveEphemeralLoopbackPort();
-        int tclPort = ReserveEphemeralLoopbackPort();
+        var (gdbPort, tclPort) = ReserveOpenOcdPorts();
 
         // Arm OpenOCD BEFORE HIL starts -> MUST auto-launch once HIL finishes booting!
         await SendEnvelopeAsync(ws1, "arm-ocd", "mcu.openOcdToggle", new McuOpenOcdTogglePayload(Enabled: true, BoardId: "up", GdbPort: gdbPort, TclPort: tclPort));
@@ -545,7 +549,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         await SendEnvelopeAsync(ws1, "start-1", "mcu.startHil", new McuStartHilPayload(ArenaId: "lab_flat", ProfileId: "wheel_leg", RobotId: 3, PublishHz: 60));
         var startStatus = (await ReceiveTypeAsync(ws1, "mcu.hilStatus", e => e.Id == "start-1", timeoutSec: 20))
             .Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
-        if (!startStatus.Running && startStatus.Error is not null && startStatus.Error.Contains(".repl", StringComparison.OrdinalIgnoreCase))
+        if (options.RenodeDir is null && !startStatus.Running && startStatus.Error?.Contains(".repl", StringComparison.OrdinalIgnoreCase) == true)
             return;
 
         Assert.True(startStatus.Running, $"Expected HIL to start cleanly, got error: {startStatus.Error}");
@@ -561,9 +565,23 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         Assert.Equal(0, downStarted.GdbPort);
         Assert.False(downStarted.GdbConnected);
 
+        // A live helper process is not a ready proxy. Report the exact occupied
+        // port and leave the MCU running so the next toggle can recover.
+        using (var blocker = new TcpListener(IPAddress.Loopback, 0))
+        {
+            blocker.Start();
+            int busyTclPort = ((IPEndPoint)blocker.LocalEndpoint).Port;
+            var conflict = new McuOpenOcdTogglePayload(Enabled: true, BoardId: "up", GdbPort: gdbPort, TclPort: busyTclPort);
+            await SendEnvelopeAsync(ws1, "ocd-conflict", "mcu.openOcdToggle", conflict);
+            var failed = (await ReceiveTypeAsync(ws1, "mcu.telemetry", e => e.Id == "ocd-conflict", timeoutSec: 10))
+                .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!.Boards.First(b => b.BoardId == "up");
+            Assert.False(failed.GdbConnected);
+            Assert.Contains($"Cannot bind Tcl on 127.0.0.1:{busyTclPort}", failed.FaultText);
+            Assert.True(activeSim.IsRunning);
+        }
+
         // Switch OpenOCD live from "up" -> "down": SWD port refreshes, OpenOCD rebinds gdbPort without AddressAlreadyInUse, and "up" clears.
-        int gdbPort2 = ReserveEphemeralLoopbackPort();
-        int tclPort2 = ReserveEphemeralLoopbackPort();
+        var (gdbPort2, tclPort2) = ReserveOpenOcdPorts();
         await SendEnvelopeAsync(ws1, "ocd-switch", "mcu.openOcdToggle", new McuOpenOcdTogglePayload(Enabled: true, BoardId: "down", GdbPort: gdbPort2, TclPort: tclPort2));
         var switchedTel = (await ReceiveTypeAsync(ws1, "mcu.telemetry", e => e.Id == "ocd-switch", timeoutSec: 10))
             .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!;
@@ -725,11 +743,13 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         await followWs.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
     }
 
-    private static int ReserveEphemeralLoopbackPort()
+    private static (int Gdb, int Tcl) ReserveOpenOcdPorts()
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        return ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var gdb = new TcpListener(IPAddress.Loopback, 0);
+        using var tcl = new TcpListener(IPAddress.Loopback, 0);
+        gdb.Start();
+        tcl.Start();
+        return (((IPEndPoint)gdb.LocalEndpoint).Port, ((IPEndPoint)tcl.LocalEndpoint).Port);
     }
 
     private static async Task SendEnvelopeAsync<T>(ClientWebSocket ws, string? id, string type, T payload)

@@ -87,7 +87,6 @@ internal sealed class McuHilSessionCoordinator(
     private int _disposeStarted;
 
     internal int BootTimeoutMs { get; set; } = DefaultBootTimeoutMs;
-    internal int OpenOcdStartupVerifyMs { get; set; } = 150;
 
     public MujocoArenaPhysicsWorld? ActiveHilWorld { get { lock (_stateGate) return _hilWorld; } }
     public McuSimulation? ActiveMcuSimulation { get { lock (_stateGate) return _mcuSimulation; } }
@@ -852,37 +851,16 @@ internal sealed class McuHilSessionCoordinator(
             return (false, $"Timed out waiting for SWD debug endpoint on board '{targetBoard}'.");
         }
 
-        var proc = McuHilBridgeSupport.TryStartOpenOcd(paths, gdbPort, tclPort, logWarn);
+        var (proc, fault) = await McuHilBridgeSupport.StartOpenOcdAsync(
+            paths, sim.DebugPort, gdbPort, tclPort, logWarn, ct).ConfigureAwait(false);
         if (proc is null)
         {
-            return (false, "SimMaster.OpenOcd helper binary was not found or failed to start.");
+            logWarn("OPENOCD", fault!);
+            return (false, fault);
         }
 
         lock (_stateGate)
             _openOcdProcess = proc;
-
-        if (OpenOcdStartupVerifyMs > 0)
-            await Task.Delay(OpenOcdStartupVerifyMs, ct).ConfigureAwait(false);
-
-        bool alive;
-        int exitCode = 0;
-        try
-        {
-            alive = !proc.HasExited;
-            if (!alive) exitCode = proc.ExitCode;
-        }
-        catch
-        {
-            alive = false;
-        }
-
-        if (!alive)
-        {
-            StopOpenOcdSafe();
-            var err = $"SimMaster.OpenOcd exited prematurely (code {exitCode}) on GDB port {gdbPort}.";
-            logWarn("OPENOCD", err);
-            return (false, err);
-        }
 
         logInfo("OPENOCD", $"OpenOCD active for board '{targetBoard}' on GDB port {gdbPort} (TCL {tclPort}, SWD 127.0.0.1:{sim.DebugPort}).");
         return (true, null);

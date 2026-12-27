@@ -24,6 +24,10 @@ internal sealed class Commands(SwdClient board)
 
     public string Execute(string script)
     {
+        // The virtual board has no external adapter work area to save. EmberProbe
+        // starts both debug and flash sessions with this OpenOCD target setting.
+        if (script == "foreach _ep_target [target names] { $_ep_target configure -work-area-backup 1 }" ||
+            script == "if {[llength [info commands poll_interval]]} { poll_interval 500 }") return "";
         const string wrapped = "set _ep_rc [catch {";
         int end = script.IndexOf("} _ep_msg]", StringComparison.Ordinal);
         if (script.StartsWith(wrapped, StringComparison.Ordinal) && end >= wrapped.Length)
@@ -112,6 +116,11 @@ internal sealed class Commands(SwdClient board)
             case "cmsis-dap": case "reset_config": case "gdb_breakpoint_override": case "configure": return "";
             case "shutdown": case "exit": Shutdown = true; return "";
             case "version": return "Open On-Chip Debugger 0.12.0 (SimMaster)";
+            case "set" when args.Length == 2 && args[0] == "_ep_sync" && args[1].StartsWith("EP_SYNC_", StringComparison.Ordinal):
+                // EmberProbe verifies that only the sync marker, not the preceding
+                // return -code exit payload, appears on the server log stream.
+                Console.Error.WriteLine(args[1]);
+                return args[1];
             case "return": case "set": return args[^1];
             case "target": case "targets": return board.Target;
             case "transport": return "swd";

@@ -14,7 +14,15 @@ internal sealed class SwdClient : IDisposable
     private readonly object gate = new();
     public BoardProfile Profile { get; }
     public string Target => Profile.DebugTarget + ".cpu";
-    public bool Connected => !socket.Client.Poll(0, SelectMode.SelectRead) || socket.Available != 0;
+    public bool Connected
+    {
+        get
+        {
+            // A concurrent reply reader could drain the socket between Poll and
+            // Available, making a successful transfer look like a remote close.
+            lock (gate) return !socket.Client.Poll(0, SelectMode.SelectRead) || socket.Available != 0;
+        }
+    }
 
     public SwdClient(int port)
     {
