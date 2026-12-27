@@ -22,7 +22,7 @@ import { QuickSimPopover } from '@/ui/arena/QuickSimPopover';
 import { ControlHintStrip } from '@/ui/common/ControlHintStrip';
 import { MinimapOverlay } from '@/ui/hud/MinimapOverlay';
 import { BigMapOverlay } from '@/ui/hud/overlays/BigMapOverlay';
-import { F12ShortcutsHelpModal, OFFICIAL_SHORTCUTS_REFERENCE } from '@/ui/hud/overlays/F12ShortcutsHelpModal';
+import { F12ShortcutsHelpModal } from '@/ui/hud/overlays/F12ShortcutsHelpModal';
 import { TopScoreboardBar } from '@/ui/hud/TopScoreboardBar';
 import { OscilloscopeOverlay } from '@/ui/panels/OscilloscopeOverlay';
 import { PositionIndicatorsOverlay } from '@/ui/panels/PositionIndicatorsOverlay';
@@ -278,9 +278,8 @@ describe('WT-56 #2: Remove F9 Oscilloscope Hotkey & Gate Oscilloscope to Logged-
     expect('openOscilloscope' in NATIVE_KEY_BINDINGS).toBe(false);
     expect(Object.values(DEFAULT_KEY_BINDINGS)).not.toContain('F9');
     expect(Object.values(NATIVE_KEY_BINDINGS)).not.toContain('F9');
-    expect(OFFICIAL_SHORTCUTS_REFERENCE.some((s) => s.keyCap === 'F9')).toBe(false);
 
-    const f12Html = renderToStaticMarkup(React.createElement(F12ShortcutsHelpModal));
+    const f12Html = renderToStaticMarkup(React.createElement(F12ShortcutsHelpModal, { arenaId: 'rmuc2027_7v7' }));
     expect(f12Html).not.toContain('data-shortcut-key="F9"');
     expect(f12Html).not.toContain('>F9<');
     expect(f12Html).not.toContain('实时示波器');

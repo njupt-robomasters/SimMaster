@@ -346,7 +346,7 @@ export function OfficialAuxPanelsHost({
   }
 
   if (effectivePanel === 'f12') {
-    return <F12ShortcutsHelpModal hudScale={hudScale} />;
+    return <F12ShortcutsHelpModal arenaId={snapshot.arenaId} hudScale={hudScale} />;
   }
 
   if (effectivePanel === 'map') {

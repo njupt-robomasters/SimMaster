@@ -172,6 +172,41 @@ export function SystemNetworkAndToolsTab() {
             </div>
           </div>
 
+          {/* Add New Signaling Server Row */}
+          <div className="shrink-0 flex flex-wrap sm:flex-nowrap items-center gap-2 pt-1">
+            <select
+              value={newRelayKind}
+              onChange={(e) => setNewRelayKind(e.target.value as 'mqtt' | 'nostr')}
+              aria-label={t('web.network.protocolAria')}
+              className="sm-select text-xs h-[32px]"
+            >
+              <option value="mqtt">MQTT</option>
+              <option value="nostr">Nostr</option>
+            </select>
+            <input
+              type="text"
+              data-relay-url-input
+              value={newRelayUrl}
+              onChange={(e) => setNewRelayUrl(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAddRelay();
+                }
+              }}
+              placeholder="wss://broker.example.com:8084/mqtt"
+              className="flex-1 min-w-[160px] h-[32px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
+            />
+            <TacticalActionBtn
+              variant="primary"
+              className="py-1.5 px-3 text-[11.5px] shrink-0"
+              onClick={handleAddRelay}
+              data-add-relay-btn
+            >
+              {t('web.network.addBtn')}
+            </TacticalActionBtn>
+          </div>
+
           <div className="flex-1 min-h-0 overflow-y-auto sm-scroll pr-0.5 space-y-1.5">
             {relays.map((relay) => (
               <div
@@ -250,41 +285,6 @@ export function SystemNetworkAndToolsTab() {
               </div>
             ))}
           </div>
-
-          {/* Add New Signaling Server Row */}
-          <div className="shrink-0 flex flex-wrap sm:flex-nowrap items-center gap-2 pt-1">
-            <select
-              value={newRelayKind}
-              onChange={(e) => setNewRelayKind(e.target.value as 'mqtt' | 'nostr')}
-              aria-label={t('web.network.protocolAria')}
-              className="sm-select text-xs h-[32px]"
-            >
-              <option value="mqtt">MQTT</option>
-              <option value="nostr">Nostr</option>
-            </select>
-            <input
-              type="text"
-              data-relay-url-input
-              value={newRelayUrl}
-              onChange={(e) => setNewRelayUrl(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleAddRelay();
-                }
-              }}
-              placeholder="wss://broker.example.com:8084/mqtt"
-              className="flex-1 min-w-[160px] h-[32px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
-            />
-            <TacticalActionBtn
-              variant="primary"
-              className="py-1.5 px-3 text-[11.5px] shrink-0"
-              onClick={handleAddRelay}
-              data-add-relay-btn
-            >
-              {t('web.network.addBtn')}
-            </TacticalActionBtn>
-          </div>
         </ArenaChamferFrame>
       </div>
 
@@ -303,12 +303,6 @@ export function SystemNetworkAndToolsTab() {
             {t('web.network.turnTitle')}
           </h2>
           <div className="space-y-2.5" data-turn-details>
-            <ServerUrlsInput
-              kind="stun"
-              label={t('web.network.stunUrlsLabel')}
-              urls={turnConfig.stunUrls}
-              onChange={(stunUrls) => patchTurnConfig({ stunUrls })}
-            />
             <NativeSegmentedSelector<TurnConfig['mode']>
               height={28}
               value={turnConfig.mode}
@@ -318,6 +312,12 @@ export function SystemNetworkAndToolsTab() {
                 { value: 'host-local-secret', label: t('web.network.turnModeHostSecret') },
               ]}
               onChange={(mode) => patchTurnConfig({ mode })}
+            />
+            <ServerUrlsInput
+              kind="stun"
+              label={t('web.network.stunUrlsLabel')}
+              urls={turnConfig.stunUrls}
+              onChange={(stunUrls) => patchTurnConfig({ stunUrls })}
             />
             {isCfTurnEnabled() && turnConfig.mode === 'cf-functions' && (
               <label className="block space-y-1 text-[11px] text-[#95ABC6]">

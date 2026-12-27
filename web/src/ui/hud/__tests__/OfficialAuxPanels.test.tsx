@@ -20,7 +20,6 @@ import {
 } from '../overlays/TildeDiagnosticsModal';
 import {
   F12ShortcutsHelpModal,
-  OFFICIAL_SHORTCUTS_REFERENCE,
 } from '../overlays/F12ShortcutsHelpModal';
 import { OfficialAuxPanelsHost } from '../overlays/OfficialAuxPanelsHost';
 
@@ -434,31 +433,21 @@ describe('TildeDiagnosticsModal — Damage Breakdown & Strict Green/Red Referee 
   });
 });
 
-describe('F12ShortcutsHelpModal — Official Shortcuts Quick-Reference', () => {
-  it('renders all 12 official shortcuts including M Tactical Big Map (without F9 oscilloscope) concisely via SSR', () => {
-    expect(OFFICIAL_SHORTCUTS_REFERENCE).toHaveLength(12);
-    const html = renderToStaticMarkup(React.createElement(F12ShortcutsHelpModal));
-
-    expect(html).toContain('data-official-aux-panel="f12"');
-    expect(html).toContain('帮助提示');
-    expect(html).not.toContain('data-shortcut-key="F9"');
-    for (const [keyCap, title] of [
-      ['P', '设置面板'],
-      ['O / I', '17mm/42mm 补给兑换'],
-      ['H', '远程兑换'],
-      ['F', '长按开启能量机关'],
-      ['F1', '买活'],
-      ['Y / N', '确认/取消'],
-      ['Tab', '对局属性总览'],
-      ['~', '伤害与模块状态'],
-      ['M', '战术大地图'],
-      ['1-5', '切换视角'],
-      ['F11', '全屏'],
-      ['ESC', '返回菜单'],
-    ]) {
-      expect(html).toContain(`data-shortcut-key="${keyCap}"`);
-      expect(html).toContain(title);
-    }
+describe('F12ShortcutsHelpModal', () => {
+  it.each(['rmuc2027_7v7', 'rmul2027_3v3'] as const)('shows the four official controls for %s', (arenaId) => {
+    const container = document.createElement('div');
+    container.innerHTML = renderToStaticMarkup(<F12ShortcutsHelpModal arenaId={arenaId} />);
+    const region = container.querySelector('[data-official-aux-panel="f12"]')!;
+    const controls = Array.from(region.querySelectorAll('[data-shortcut-key]'));
+    expect(controls.map((e) => e.getAttribute('data-shortcut-key'))).toEqual(['P', '~', 'Tab', 'O / I']);
+    expect(controls[0].parentElement?.classList.contains('grid-cols-2')).toBe(true);
+    const damage = arenaId === 'rmuc2027_7v7' ? '总伤害量和发射飞镖数' : '总伤害量';
+    expect(region.textContent).toBe(
+      '帮助提示P设置面板，可设置客户端ID、鼠标灵敏度、自定义数据、准星等' +
+      '~显示机器人模块状态、各项扣血值及所占比例等' +
+      'Tab显示比赛中双方的机器人状态、性能体系属性、等级血量、' + damage + '等信息' +
+      'O / I加弹界面，需要识别补给区RFID卡',
+    );
   });
 });
 

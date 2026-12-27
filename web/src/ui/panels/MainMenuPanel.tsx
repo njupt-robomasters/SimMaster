@@ -43,7 +43,6 @@ export interface MainMenuPanelProps {
 interface MainMenuNavItemProps {
   title: string;
   subtitle: string;
-  badge?: React.ReactNode;
   dangerHover?: boolean;
   onPreload?: () => void;
   onClick: () => void;
@@ -52,7 +51,6 @@ interface MainMenuNavItemProps {
 function MainMenuNavItem({
   title,
   subtitle,
-  badge,
   dangerHover = false,
   onPreload,
   onClick,
@@ -112,9 +110,8 @@ function MainMenuNavItem({
         </span>
       </span>
 
-      {/* Optional count badge + subtle hover chevron */}
+      {/* Hover chevron */}
       <span className="relative z-10 flex items-center gap-2 shrink-0 pl-2">
-        {badge}
         <span
           aria-hidden="true"
           className={`text-[15px] font-bold opacity-0 -translate-x-1.5 group-hover:opacity-95 group-hover:translate-x-0 transition-all duration-200 ${
@@ -215,7 +212,6 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
 
   const arenaId = useAppStore((s) => s.arenaId);
   const capabilities = useAppStore((s) => s.capabilities);
-  const rooms = useAppStore((s) => s.rooms);
   const isDesktopApp = isRunningInsideDesktopApp(capabilities.isElectronShell);
   const setArenaId = useAppStore((s) => s.setArenaId);
   const setScreen = useAppStore((s) => s.setScreen);
@@ -365,13 +361,6 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
             <MainMenuNavItem
               title={isEn ? 'Join Match' : '加入比赛'}
               subtitle={isEn ? 'Room list · Room code' : '房间列表 · 房间号直连'}
-              badge={
-                rooms.length > 0 ? (
-                  <span className="px-1.5 py-0.5 text-[10.5px] sm-mono bg-[#00B4D8]/16 border border-[#00B4D8]/45 text-[#8CE7FB]">
-                    {rooms.length}
-                  </span>
-                ) : undefined
-              }
               onPreload={() => {
                 void preloadUnifiedMultiplayerLobby();
                 void preloadIdentityModal();

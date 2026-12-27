@@ -8,6 +8,7 @@ import { I18nProvider } from '@/i18n';
 import { natTypeDetector } from '@/net/NatTypeDetector';
 import { DEFAULT_TURN_CONFIG } from '@/net/TurnCredentialResolver';
 import { useAppStore } from '@/store';
+import { MainMenuPanel } from '@/ui/panels/MainMenuPanel';
 import { HudRoomPanel } from '@/ui/arena/HudRoomPanel';
 import { UnifiedMultiplayerLobby } from '@/ui/panels/UnifiedMultiplayerLobby';
 import { SystemNetworkAndToolsTab } from '../SystemNetworkAndToolsTab';
@@ -81,6 +82,31 @@ async function click(selector: string) {
 }
 
 describe('shared NAT diagnostics', () => {
+  it('keeps mode, STUN, mode-specific fields in order and puts add controls above the relay list', async () => {
+    vi.stubEnv('VITE_ENABLE_CF_TURN', 'true');
+    useAppStore.getState().setRelays([{ id: 'sample', kind: 'mqtt', url: 'wss://example.org', enabled: true, status: 'unknown', latencyMs: null }]);
+    await mount(<SystemNetworkAndToolsTab />);
+    const controls = container.querySelectorAll('[data-save-relays-btn], [data-relay-url-input], [data-relay-row]');
+    expect(Array.from(controls, (c) => c.tagName)).toEqual(['BUTTON', 'INPUT', 'DIV']);
+    const details = container.querySelector('[data-turn-details]')!;
+    const tabs = details.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    expect(tabs).toHaveLength(3);
+    const stun = details.querySelector('[data-ice-urls="stun"]');
+    for (const i of [1, 2, 0]) {
+      act(() => tabs[i].click());
+      expect(details.firstElementChild?.contains(tabs[i])).toBe(true);
+      expect(details.children[1].contains(stun)).toBe(true);
+      expect(details.querySelectorAll('input')).toHaveLength([1, 2, 4][i]);
+    }
+  });
+
+  it('omits the room count on the menu even when a preconnected directory is populated', async () => {
+    useAppStore.getState().setRooms([room, { ...room, roomId: 'two' }]);
+    await mount(<MainMenuPanel />);
+    const join = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('加入比赛'));
+    expect(join?.textContent).toBe('加入比赛房间列表 · 房间号直连▸');
+  });
+
   it('defaults to STUN, omits hosted TURN and probes the edited list without dropping typed commas', async () => {
     vi.stubEnv('VITE_ENABLE_CF_TURN', undefined);
     await mount(<SystemNetworkAndToolsTab />);

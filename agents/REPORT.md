@@ -4,6 +4,8 @@
 
 本轮仅 Web、联机和脚本，见[本轮记录](net/archive/2026-12-28-web.md)。Chrome 159 实测大厅及网络诊断均检出 NAT1-3，三条默认 STUN 返回 IPv4。初始实测计入所有 Web 请求共 124 个、79,978,474 B，菜单稳定后再等 3s。
 
+网络卡顺序、菜单悬停与双图四项 F12 在开启 CF 的实际构建通过，四套 36 项。
+
 ## 2026-12-28 v0.1.0-alpha.8 预发布
 
 经用户授权，推送注释标签 [v0.1.0-alpha.8](https://github.com/njupt-robomasters/SimMaster/releases/tag/v0.1.0-alpha.8)。远端提交 `c7dde2721de3415d628e8ff81eb5d360643fa94d` 与预定提交一致。该版含默认仅 STUN、原生 OpenOCD 转发与 SWD 就绪门禁、WSL 调试和桌面圆角图标。
