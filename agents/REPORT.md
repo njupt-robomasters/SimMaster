@@ -1,5 +1,12 @@
 # SimMaster 完工汇报日志 (REPORT)
 
+## 2026-12-27 全量工单对账与六域归档
+
+- [全目标清单](TODO.md) 以 19 个一级项跟踪原工单与追加要求，12 项已验。重复需求按最新约定合并。根入口和[协作流程](shared/workflow.md)约定先登记、随验收打钩、逐阶段归档、完工对账。核验 10 份文档的本次链接和一级计数。
+- 06:11:12–17:55:47（UTC+8）四会话有效时段并集 4h30m30s，3,501 次调用共 1233.979526M，含缓存 1214.740934M、未命中输入 17.799338M、输出 1.439254M。按工单切换时间估算归属，65 段各归一处，分域时间存在重叠。高用量主要来自多会话长上下文重复输入。17:55:47 以后按单会话核算。
+- [联机](net/archive/2026-12-multiplayer-webrtc-and-identity.md)、[引擎](engine/archive/2026-12-engine-mcu-and-sensors.md)、[渲染](render/archive/2026-12-migration-and-rt-polish.md)、[物理与资产](physics/archive/2026-12-sim-referee-and-audio-parity.md)、[界面](hud/archive/2026-12-hud-parity-and-ui-polish.md)、[桌面与合流](desktop/archive/2026-12-desktop-packaging-and-ci.md)已记录时间、用量、根因和复验数据。此前清单做完即删，换窗容易漏掉局部待验项。改为保留整单完成状态，按原工单和追加要求核对后再精简。
+- 17:55:47–18:10:24 用量、看板与审图 14m37s / 4.804495M，18:10:24–18:21:30 蓝 3 复查 11m06s / 3.455596M，18:32:39–18:37:07 全量归档 4m28s / 1.101780M（预算 8m / 2.0M）。席位、射击、光追并发、出厂外设与实网进度见活清单。
+
 ## 2026-12-27 七目录资产迁移与 `8bfe733` 解压包终验
 
 - 蓝 3 陷地源于并发测试固定底盘 z=0.20 m，左右轮底低于赛场 89.19 / 148.96 mm。临时脚本改为在平台中线按 MuJoCo 18 点射线与零关节几何摆放，底盘 z=0.348956 m。解压包光追实测双侧轮胎接地，装甲下缘完整，UVC / U3V 复挂 1.667 / 1.483 s。见 `tmp/final-qa/blue3.png`、`tmp/sensor-qa/camera-igztxida/report.json`。本次另测 CUDA 并发视口 / 相机 46.53 / 30 FPS，记录见 `tmp/drive-qa/pvision-rt/load-kawvkf9p/`。

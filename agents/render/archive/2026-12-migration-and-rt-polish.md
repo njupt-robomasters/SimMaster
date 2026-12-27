@@ -2,6 +2,13 @@
 
 > 归档自 `agents/TODO.md` Wave 1–7D 及 2026-12-27 收口波次（已全部合入主线并实机验图）。当前有效渲染规范见 [conventions.md](../notes/conventions.md)。
 
+## 2026-12-27 全链路攻坚
+
+分时归属按工单切换估算，域内重叠时段取并集。Token 含缓存，分列依次为命中输入、未命中输入、输出。详见[完工报告](../../REPORT.md)与[实测矩阵](../../review/E2E-VERIFICATION-MATRIX.md)。
+
+- **五类道具、光追冷启与相机限频** · 07:01:35–09:27:00 内累计 67m28s · 93.716479M（92.640112M / 0.972222M / 0.104145M）。`4ec4aa5`、`c278f49` 托管道具服从同一帧状态，停转 1.8 s 角度恒定。`d315792` 独立相机限频并延迟装配，冷/热启 6.416/4.614 s。高频更新挂点时复核相机 15 FPS 限速，记录取景、分辨率和 CUDA 负载。
+- **蓝 3 接地** · 18:10:24–18:21:30 · 11m06s/18m · 3.455596/3.6M（3.346539M / 0.093033M / 0.016024M）。测试把底盘固定在 z=0.20 m，改用场地 18 点射线和车轮几何得到 0.348956 m，复挂后双轮接地。见 `59d7e70`。
+
 ## 1. Three.js WebGPU / WebGL2 与演播厅光影基线（Wave 1–6）
 - **`IRenderBackend` 抽象与可插拔架构**：统一纯数据 `RenderFrameState`，落地 `ThreeJsRenderBackend`（`WebGPURenderer` 自动回退 `WebGL2`），保留 `render-shm` 热切与 `wgpu-native` 预留槽位。
 - **演播厅光影、Peak-Channel Bloom 与 AgX**：正顶主光垂直柔和落影、围网禁投阴影、`floor-print.png` 永久无损 PNG、按峰值通道 `max(R, G, B)` 提取 Bloom 配合 AgX 保色；修复 WebGPU `compileAsync` 目标格式错配（统一 `rgba16float`）与 4 档光线追踪（`关闭 | 平面反射 | 模拟光追 | 硬件光追`）。
