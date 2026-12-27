@@ -1,0 +1,4 @@
+[
+  { "profile": "wheel_leg", "robotId": 3, "visionPort": "CDC1", "rmppApps": { "up": "leg/leg_up", "down": "leg/leg_down" } },
+  { "profile": "tunnel_sentry", "robotId": 7, "visionPort": "CDC1", "rmppApps": { "main": "jelly_sentry" } }
+]
