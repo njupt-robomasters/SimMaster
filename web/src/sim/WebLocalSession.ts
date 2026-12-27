@@ -558,6 +558,18 @@ export class WebLocalSession implements ISimulationSession {
     };
   }
 
+  /** A guest reports the trip and takes its penalty from the host's next snapshot. */
+  applyLocalChassisOverpower(robotId: number): void {
+    if (this.isSpectator || robotId !== this.localRobotId) return;
+    if (!this.authoritativeMatchTick) {
+      if (!this.referee.applyChassisOverpower(robotId)) return;
+      this.latestMatchSnapshot = this.buildMatchSnapshot();
+    }
+    for (const listener of this.overpowerTrippedListeners) {
+      try { listener(robotId); } catch { /* isolate */ }
+    }
+  }
+
   /** Updates active 0x0301 MCU Custom UI primitives and refreshes the latest MatchSnapshot. */
   setMcuCustomUiGraphics(graphics: readonly SightGraphicPrimitive[]): void {
     this.referee.setCustomUiGraphics(graphics);
@@ -2225,12 +2237,7 @@ export class WebLocalSession implements ISimulationSession {
         this.localRobotId, localState.chassisPowerWatts, localState.superCapEnergyRatio,
       );
     }
-    if (physOut.localOverpowerTripped && this.localRobotId > 0) {
-      this.referee.applyChassisOverpower(this.localRobotId);
-      for (const listener of this.overpowerTrippedListeners) {
-        try { listener(this.localRobotId); } catch { /* isolate */ }
-      }
-    }
+    if (physOut.localOverpowerTripped) this.applyLocalChassisOverpower(this.localRobotId);
 
     // 5. Advance authoritative 2027 Referee at 1.0x `worldDtSec` (NEVER slowed by local host!)
     this.syncOnlinePositions();

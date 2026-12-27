@@ -27,6 +27,27 @@ function pose(): McuHilPosePayload {
 }
 
 describe('WebLocalSession drive providers', () => {
+  it('notifies the host with the updated HIL penalty and suppresses repeated cut telemetry', async () => {
+    const session = new WebLocalSession({ enableWasmWorker: false });
+    const penalties: number[] = [];
+    session.subscribeOverpowerTripped((id) => {
+      const robot = session.getLatestMatchSnapshot().robots.find(r => r.robotId === id)!;
+      penalties.push(robot.overpowerRemainingSeconds);
+    });
+    try {
+      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      session.applyRefereeCommand('start');
+      session.setControlSource('mcu');
+      const sample = pose();
+      const tripped = { ...sample, shots: [], energy: { ...sample.energy!, cutSeconds: 5 } };
+      session.ingestMcuHilPose(tripped);
+      session.ingestMcuHilPose({ ...tripped });
+      expect(penalties).toEqual([5]);
+    } finally {
+      session.dispose();
+    }
+  });
+
   it('uses one selected local provider alongside remote peers and excludes the local seat from peer motion', async () => {
     const direct = new DirectControlProvider();
     const mcu = new McuHilControlProvider();

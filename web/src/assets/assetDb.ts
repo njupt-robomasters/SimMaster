@@ -1,4 +1,5 @@
-import { validStoredAsset } from './assetIntegrity';
+import type { AssetFileEntry } from '@/contracts';
+import { sameAssetContent, validStoredAsset } from './assetIntegrity';
 
 export const ASSET_CACHE_DB_NAME = 'simmaster-assets';
 export const ASSET_CACHE_SCHEMA_VERSION = 2;
@@ -113,6 +114,7 @@ export class AssetStorage {
   private metaEpoch = 0;
   private readonly accessed = new Map<string, number>();
   private writes = Promise.resolve();
+  private disposed = false;
 
   constructor(options: AssetStorageOptions = {}) {
     this.dbName = options.dbName ?? ASSET_CACHE_DB_NAME;
@@ -129,6 +131,7 @@ export class AssetStorage {
   }
 
   async init(): Promise<void> {
+    if (this.disposed) return;
     if (!this.initPromise) {
       this.initPromise = this.doInit();
     }
@@ -149,6 +152,7 @@ export class AssetStorage {
 
     try {
       const db = await this.openDbOnce(idb);
+      if (this.disposed) return db.close();
       if (!db.objectStoreNames.contains(STORE_ASSETS)) {
         try {
           db.close();
@@ -163,9 +167,12 @@ export class AssetStorage {
     } catch {
       // Schema version mismatch (e.g. VersionError) or corrupted DB open:
       // silently delete and rebuild `simmaster-assets` once.
+      if (this.disposed) return;
       await deleteDatabaseSafe(idb, this.dbName);
+      if (this.disposed) return;
       try {
         const rebuilt = await this.openDbOnce(idb);
+        if (this.disposed) return rebuilt.close();
         if (rebuilt.objectStoreNames.contains(STORE_ASSETS)) {
           this.db = rebuilt;
           this.backend = 'indexeddb';
@@ -331,7 +338,9 @@ export class AssetStorage {
         });
       }
       if (invalid.length && this.metaEpoch === startEpoch) {
-        await this.deletePaths(invalid);
+        // A quota-recovery write may be waiting on this scan. Do the guarded cleanup
+        // directly, so it cannot queue behind its own caller.
+        await this.removeRecords(invalid);
         startEpoch++;
       }
       for (const mem of this.memRecords.values()) {
@@ -346,6 +355,7 @@ export class AssetStorage {
         this.metaCache = map;
         return map;
       }
+      if (this.disposed) return new Map();
       if (attempt < 2) {
         return this.loadMetaCacheOnce(attempt + 1);
       }
@@ -365,6 +375,7 @@ export class AssetStorage {
   }
 
   private ensureMetaCache(): Promise<Map<string, CachedAssetMeta>> {
+    if (this.disposed) return Promise.resolve(new Map());
     if (this.metaCache !== null) {
       return Promise.resolve(this.metaCache);
     }
@@ -391,31 +402,40 @@ export class AssetStorage {
     if (!this.db) return null;
     const readEpoch = this.metaEpoch;
     try {
-      const record = await new Promise<CachedAssetRecord | null>((resolve, reject) => {
-        const tx = this.db!.transaction(STORE_ASSETS, 'readonly');
-        const req = tx.objectStore(STORE_ASSETS).get(path);
-        req.onsuccess = () => resolve((req.result as CachedAssetRecord | undefined) ?? null);
-        req.onerror = () => reject(req.error);
-        tx.onabort = () => reject(tx.error ?? new Error('IDB read transaction aborted'));
-      });
+      const record = await this.readRecord(path);
       if (!record) {
         if (readEpoch === this.metaEpoch) this.metaCache?.delete(path);
         return null;
       }
       if (record.schemaVersion !== ASSET_CACHE_SCHEMA_VERSION) {
-        await this.clearStoreOnly();
+        await this.enqueueWrite(async () => {
+          if (readEpoch === this.metaEpoch) await this.clearStoreOnly();
+        });
         return null;
       }
       if (record.path !== path || !await validStoredAsset(record)) {
-        if (readEpoch === this.metaEpoch) await this.deletePath(path);
+        await this.enqueueWrite(async () => {
+          if (readEpoch === this.metaEpoch) await this.removeRecords([path]);
+        });
         return null;
       }
+      if (this.disposed) return null;
       if (readEpoch === this.metaEpoch) this.metaCache?.set(path, toMeta(record));
       this.accessed.set(path, Date.now());
       return record;
     } catch {
       return null;
     }
+  }
+
+  private readRecord(path: string): Promise<CachedAssetRecord | null> {
+    return new Promise((resolve, reject) => {
+      const tx = this.db!.transaction(STORE_ASSETS, 'readonly');
+      const req = tx.objectStore(STORE_ASSETS).get(path);
+      req.onsuccess = () => resolve(req.result ?? null);
+      req.onerror = () => reject(req.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IDB read transaction aborted'));
+    });
   }
 
   async getMeta(path: string): Promise<CachedAssetMeta | null> {
@@ -442,8 +462,17 @@ export class AssetStorage {
     return record?.blob ?? null;
   }
 
-  async put(meta: AssetPutMeta, blob: Blob, protectedPaths?: ReadonlySet<string>): Promise<void> {
-    await this.init();
+  /** Queue at call time, before waiting on an IndexedDB open. A clear fences all earlier writes. */
+  private enqueueWrite(action: () => Promise<void>): Promise<void> {
+    const task = this.writes.then(async () => {
+      await this.init();
+      if (!this.disposed) await action();
+    });
+    this.writes = task.catch(() => {});
+    return task;
+  }
+
+  put(meta: AssetPutMeta, blob: Blob, protectedPaths?: ReadonlySet<string>): Promise<void> {
     const record: CachedAssetRecord = {
       path: meta.path,
       sha256: meta.sha256,
@@ -454,15 +483,13 @@ export class AssetStorage {
       updatedAt: meta.updatedAt ?? meta.cachedAtMs ?? Date.now(),
       blob,
     };
-    // Serialize quota recovery so concurrent workers never choose the same victim twice.
-    const task = this.writes.then(() => this.commit(record, protectedPaths));
-    this.writes = task.catch(() => {});
-    return task;
+    return this.enqueueWrite(() => this.commit(record, protectedPaths));
   }
 
   private async commit(record: CachedAssetRecord, protectedPaths?: ReadonlySet<string>): Promise<void> {
     this.metaEpoch++;
     const persisted = this.db && await this.persist(record, protectedPaths);
+    if (this.disposed) return;
     if (persisted) this.memRecords.delete(record.path);
     else this.memRecords.set(record.path, record);
     this.accessed.set(record.path, Date.now());
@@ -472,7 +499,7 @@ export class AssetStorage {
 
   private async persist(record: CachedAssetRecord, protectedPaths?: ReadonlySet<string>): Promise<boolean> {
     try {
-      await this.writeRecord(record);
+      await this.writeRecords([record]);
       return true;
     } catch (error) {
       if ((error as DOMException)?.name !== 'QuotaExceededError') return false;
@@ -491,7 +518,7 @@ export class AssetStorage {
     }
     if (!victims.length) return false;
     try {
-      await this.writeRecord(record, victims);
+      await this.writeRecords([record], victims);
     } catch {
       // A second quota failure rolls back both write and deletions. Keep this version in memory.
       return false;
@@ -503,7 +530,7 @@ export class AssetStorage {
     return true;
   }
 
-  private writeRecord(record: CachedAssetRecord, victims: string[] = []): Promise<void> {
+  private writeRecords(records: CachedAssetRecord[], victims: string[] = []): Promise<void> {
     return new Promise((resolve, reject) => {
       const tx = this.db!.transaction(STORE_ASSETS, 'readwrite');
       const store = tx.objectStore(STORE_ASSETS);
@@ -512,11 +539,62 @@ export class AssetStorage {
       tx.onerror = (e) => reject((e?.target as IDBRequest)?.error ?? tx.error);
       try {
         for (const path of victims) store.delete(path);
-        store.put(record);
+        for (const record of records) store.put(record);
       } catch (error) {
         tx.abort?.();
         reject(error);
       }
+    });
+  }
+
+  /** Move retired paths and reassign bundles in a single transaction, including one-to-many renames. */
+  reconcileManifest(files: ReadonlyMap<string, AssetFileEntry>, signal: AbortSignal): Promise<void> {
+    return this.enqueueWrite(async () => {
+      const meta = await this.ensureMetaCache();
+      const retired = new Map<string, CachedAssetMeta[]>();
+      for (const item of meta.values()) {
+        if (files.has(item.path)) continue;
+        const candidates = retired.get(item.sha256) ?? [];
+        candidates.push(item);
+        retired.set(item.sha256, candidates);
+      }
+
+      const sources = new Map<string, CachedAssetRecord>();
+      const replacements: CachedAssetRecord[] = [];
+      for (const file of files.values()) {
+        signal.throwIfAborted();
+        const existing = meta.get(file.path);
+        const unchanged = existing && sameAssetContent(existing, file);
+        if (unchanged && existing.bundleId === file.bundleId) continue;
+        const source = unchanged ? existing : retired.get(file.sha256)?.find(item => sameAssetContent(item, file));
+        if (!source) continue;
+        let record = sources.get(source.path);
+        if (!record) {
+          const stored = this.memRecords.get(source.path) ?? (this.db && await this.readRecord(source.path));
+          if (!stored || stored.schemaVersion !== ASSET_CACHE_SCHEMA_VERSION || stored.path !== source.path ||
+              !sameAssetContent(stored, file) || !await validStoredAsset(stored)) continue;
+          sources.set(source.path, stored);
+          record = stored;
+        }
+        replacements.push({ ...record, path: file.path, bundleId: file.bundleId, contentType: file.contentType });
+      }
+      if (!replacements.length || this.disposed) return;
+      signal.throwIfAborted();
+      const moved = [...sources.keys()].filter(path => !files.has(path));
+      this.metaEpoch++;
+      if (this.db) await this.writeRecords(replacements, moved);
+      if (this.disposed) return;
+      for (const path of moved) {
+        this.accessed.delete(path);
+        this.memRecords.delete(path);
+        meta.delete(path);
+      }
+      for (const record of replacements) {
+        if (this.db) this.memRecords.delete(record.path);
+        else this.memRecords.set(record.path, record);
+        meta.set(record.path, toMeta(record));
+      }
+      this.metaEpoch++;
     });
   }
 
@@ -525,9 +603,20 @@ export class AssetStorage {
   }
 
   async deletePaths(paths: string[]): Promise<void> {
-    await this.init();
     if (paths.length === 0) return;
+    await this.enqueueWrite(() => this.removeRecords(paths));
+  }
 
+  async deleteMatching(matches: (meta: CachedAssetMeta) => boolean): Promise<string[]> {
+    let paths: string[] = [];
+    await this.enqueueWrite(async () => {
+      paths = (await this.getAllMeta()).filter(matches).map(meta => meta.path);
+      if (paths.length) await this.removeRecords(paths);
+    });
+    return paths;
+  }
+
+  private async removeRecords(paths: string[]): Promise<void> {
     this.metaEpoch += 1;
     if (this.db) {
       try {
@@ -554,7 +643,15 @@ export class AssetStorage {
   }
 
   async clearAll(): Promise<number> {
-    await this.init();
+    let removed = 0;
+    await this.enqueueWrite(async () => {
+      removed = await this.countRecords();
+      await this.clearStoreOnly();
+    });
+    return removed;
+  }
+
+  private async countRecords(): Promise<number> {
     let count = this.memRecords.size;
 
     if (this.metaCache !== null) {
@@ -587,11 +684,11 @@ export class AssetStorage {
       }
     }
 
-    await this.clearStoreOnly();
     return count;
   }
 
   dispose(): void {
+    this.disposed = true;
     this.metaEpoch += 1;
     this.accessed.clear();
     this.memRecords.clear();

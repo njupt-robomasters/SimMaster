@@ -9,7 +9,8 @@ import {
   type AssetStorageBackend,
 } from './assetDb';
 import { normalizeAssetPath } from './format';
-import { AssetIntegrityError, matchesAsset, readAssetResponse, validateEntry, verifyBytes } from './assetIntegrity';
+import { matchesAsset, readAssetResponse, sameAssetContent, verifyBytes } from './assetIntegrity';
+import { indexManifest, resolveDependencies } from './manifestIndex';
 
 export interface AssetLoggerSink {
   debug?(category: string, message: string): void;
@@ -163,6 +164,9 @@ export class AssetManager {
   private logger?: AssetLoggerSink;
 
   private manifest: AssetManifest | null = null;
+  private manifestRequest = 0;
+  private manifestReady: Promise<void> = Promise.resolve();
+  private migrationFailed = false;
   private filesByPath = new Map<string, AssetFileEntry>();
   private filesByBundle = new Map<string, AssetFileEntry[]>();
 
@@ -176,6 +180,7 @@ export class AssetManager {
   private activeDownloadAllPromise: Promise<BundleLoadResult> | null = null;
 
   private readonly objectUrls = new Map<string, ObjectUrlRecord>();
+  private cacheLifetime = new AbortController();
   private readonly speedSamples: SpeedSample[] = [];
   private lastProgressEmitMs = 0;
 
@@ -375,10 +380,14 @@ export class AssetManager {
   }
 
   async loadManifest(forceRefresh = true, signal?: AbortSignal): Promise<AssetManifest> {
+    const lifetime = this.cacheLifetime.signal;
+    lifetime.throwIfAborted();
     if (this.manifest && !forceRefresh) {
+      await this.manifestReady;
       return this.manifest;
     }
 
+    const request = ++this.manifestRequest;
     this.logger?.debug?.('AssetManager', `Fetching manifest: ${this.manifestUrl}`);
     const response = await this.fetchImpl(this.manifestUrl, {
       cache: 'no-store',
@@ -390,36 +399,29 @@ export class AssetManager {
     }
 
     const parsed = (await response.json()) as AssetManifest;
-    if (!parsed || parsed.schemaVersion !== 1 || !Array.isArray(parsed.files) || !parsed.bundles) {
-      throw new Error('Invalid asset manifest format');
-    }
-
-    if (!Number.isSafeInteger(parsed.maxSingleFileBytes) || parsed.maxSingleFileBytes <= 0) {
-      throw new AssetIntegrityError('Invalid asset size limit');
-    }
-    const filesByPath = new Map<string, AssetFileEntry>();
-    const filesByBundle = new Map<string, AssetFileEntry[]>();
-
-    for (const rawFile of parsed.files) {
-      validateEntry(rawFile, parsed.maxSingleFileBytes);
-      const normalized = normalizeAssetPath(rawFile.path);
-      if (!normalized || filesByPath.has(normalized)) throw new AssetIntegrityError('Invalid asset path: ' + normalized);
-      const entry: AssetFileEntry = {
-        ...rawFile,
-        path: normalized,
-      };
-      filesByPath.set(normalized, entry);
-      const list = filesByBundle.get(entry.bundleId);
-      if (list) {
-        list.push(entry);
-      } else {
-        filesByBundle.set(entry.bundleId, [entry]);
-      }
+    lifetime.throwIfAborted();
+    signal?.throwIfAborted();
+    if (request !== this.manifestRequest) throw createAbortError('Manifest refresh superseded');
+    const { filesByPath, filesByBundle } = indexManifest(parsed);
+    for (const [path, existing] of this.objectUrls) {
+      const next = filesByPath.get(path);
+      const previous = this.filesByPath.get(path);
+      if (!next || !previous || next.sha256 !== existing.sha256 || !sameAssetContent(previous, next)) this.revokeObjectUrl(path);
     }
 
     this.manifest = parsed;
     this.filesByPath = filesByPath;
     this.filesByBundle = filesByBundle;
+    if (!this.localBundledMode) {
+      this.migrationFailed = false;
+      this.manifestReady = this.storage.reconcileManifest(filesByPath, lifetime).catch(error => {
+        if (this.manifest === parsed) this.migrationFailed = true;
+        if (!isAbortError(error)) this.logger?.warn?.('AssetManager', 'Cache migration skipped: ' + String(error));
+      });
+      await this.manifestReady;
+      lifetime.throwIfAborted();
+      if (this.manifest !== parsed) throw createAbortError('Manifest refresh superseded');
+    }
     this.logger?.info?.(
       'AssetManager',
       `Manifest v${parsed.appVersion} loaded (${parsed.files.length} files, ${Object.keys(parsed.bundles).length} bundles)`,
@@ -435,41 +437,15 @@ export class AssetManager {
     if (!this.manifest) {
       throw new Error('Asset manifest not loaded');
     }
-    const ordered: string[] = [];
-    const visited = new Set<string>();
-    const visiting = new Set<string>();
-
-    const visit = (id: string) => {
-      if (visited.has(id)) return;
-      if (visiting.has(id)) {
-        throw new Error(`Circular bundle dependency detected involving "${id}"`);
-      }
-      const bundle = this.manifest!.bundles[id];
-      if (!bundle) {
-        throw new Error(`Unknown asset bundle "${id}"`);
-      }
-      visiting.add(id);
-      for (const dep of bundle.dependencies) {
-        visit(dep);
-      }
-      visiting.delete(id);
-      visited.add(id);
-      ordered.push(id);
-    };
-
-    for (const id of bundleIds) {
-      visit(id);
-    }
-    return ordered;
+    return resolveDependencies(this.manifest, bundleIds);
   }
 
   /** Stage 0: Blocking launch core assets (`i18n`, icons, brand, stickers, arena manifest, short SFX). */
   async loadStage0Core(options: LoadBundleOptions = {}): Promise<BundleLoadResult> {
-    if (!this.localBundledMode) {
-      await this.storage.init();
-    }
+    const lifetime = this.cacheLifetime.signal;
     const forceManifestRefresh = options.forceManifestRefresh ?? true;
     await this.loadManifest(forceManifestRefresh, options.signal);
+    lifetime.throwIfAborted();
 
     const coreBundles = Object.values(this.manifest!.bundles)
       .filter((bundle) => bundle.stage === 0)
@@ -501,11 +477,10 @@ export class AssetManager {
     bundleIds: readonly string[],
     options: LoadBundleOptions = {},
   ): Promise<BundleLoadResult> {
-    if (!this.localBundledMode) {
-      await this.storage.init();
-    }
+    const lifetime = this.cacheLifetime.signal;
     const forceManifestRefresh = options.forceManifestRefresh ?? true;
     await this.loadManifest(forceManifestRefresh, options.signal);
+    lifetime.throwIfAborted();
 
     const uniqueRoots = Array.from(new Set(bundleIds.filter(Boolean)));
     const resolvedIds = this.resolveBundlesDependencies(uniqueRoots);
@@ -545,12 +520,14 @@ export class AssetManager {
     if (this.localBundledMode) {
       return null;
     }
+    const lifetime = this.cacheLifetime.signal;
     const run = async (): Promise<BundleLoadResult | null> => {
       try {
-        await this.storage.init();
+        lifetime.throwIfAborted();
         if (!this.manifest) {
           await this.loadManifest(true, options.signal);
         }
+        lifetime.throwIfAborted();
         const audioBundles = Object.values(this.manifest!.bundles)
           .filter((bundle) => bundle.stage === 3)
           .map((bundle) => bundle.id);
@@ -640,9 +617,6 @@ export class AssetManager {
 
     const run = (async (): Promise<BundleLoadResult> => {
       try {
-        if (!this.localBundledMode) {
-          await this.storage.init();
-        }
         const manifest = await this.loadManifest(
           options.forceManifestRefresh ?? false,
           controller.signal,
@@ -725,6 +699,7 @@ export class AssetManager {
       skipEmitWhenFullyCached?: boolean;
     },
   ): Promise<BundleLoadResult> {
+    const lifetime = this.cacheLifetime.signal;
     const emitProgress = opts.emitProgress ?? true;
     const customOnProgress = opts.onProgress;
     const maxPercent = Math.max(1, Math.min(100, opts.maxPercent ?? 100));
@@ -915,8 +890,10 @@ export class AssetManager {
     // Abort previous active load only when emitting foreground progress.
     const controller = new AbortController();
     const unlinkExternal = linkAbortSignals(opts.signal, controller);
+    const unlinkLifetime = linkAbortSignals(lifetime, controller);
     if (controller.signal.aborted) {
       unlinkExternal();
+      unlinkLifetime();
       return {
         bundleIds,
         totalFileCount,
@@ -997,7 +974,7 @@ export class AssetManager {
             pushProgress(false);
           });
 
-          await this.cacheVerified(entry, bytes, seenPaths);
+          await this.cacheVerified(entry, bytes, controller.signal, seenPaths);
 
           // Invalidate cached blob URL if this file was updated so next read uses fresh bytes.
           if (isUpdate) {
@@ -1027,6 +1004,7 @@ export class AssetManager {
       await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
     } finally {
       unlinkExternal();
+      unlinkLifetime();
       if (ownsActiveController && this.activeLoadController === controller) {
         this.activeLoadController = null;
       }
@@ -1119,10 +1097,15 @@ export class AssetManager {
     return readAssetResponse(entry, response, signal, onChunkBytes);
   }
 
-  private async cacheVerified(entry: AssetFileEntry, bytes: ArrayBuffer, protectedPaths?: ReadonlySet<string>): Promise<Blob> {
+  private async cacheVerified(
+    entry: AssetFileEntry, bytes: ArrayBuffer, signal: AbortSignal, protectedPaths?: ReadonlySet<string>,
+  ): Promise<Blob> {
+    signal.throwIfAborted();
     const blob = new Blob([bytes], { type: entry.contentType });
-    if (this.filesByPath.get(entry.path)?.sha256 !== entry.sha256) throw createAbortError('Asset version changed');
-    await this.storage.put(entry, blob, protectedPaths);
+    const current = this.filesByPath.get(entry.path);
+    if (!current || !sameAssetContent(entry, current)) throw createAbortError('Asset version changed');
+    await this.storage.put(current, blob, protectedPaths);
+    signal.throwIfAborted();
     return blob;
   }
 
@@ -1170,16 +1153,22 @@ export class AssetManager {
   private async getRecordOrFetch(
     normalized: string,
   ): Promise<{ blob: Blob; sha256: string } | null> {
+    const signal = this.cacheLifetime.signal;
+    await this.manifestReady;
+    signal.throwIfAborted();
     const entry = this.filesByPath.get(normalized);
+    if (this.manifest && !entry) return null;
     const cachedRecord = await this.storage.getRecord(normalized);
+    signal.throwIfAborted();
+    if (this.filesByPath.get(normalized) !== entry) return this.getRecordOrFetch(normalized);
     if (cachedRecord && (!entry || matchesAsset(cachedRecord, entry))) {
       return { blob: cachedRecord.blob, sha256: cachedRecord.sha256 };
     }
     if (!entry) return null;
-    const response = await this.fetchImpl(this.getAssetUrl(normalized, entry.sha256), { cache: 'no-store' });
+    const response = await this.fetchImpl(this.getAssetUrl(normalized, entry.sha256), { cache: 'no-store', signal });
     if (!response.ok) return null;
-    const bytes = await readAssetResponse(entry, response);
-    const blob = await this.cacheVerified(entry, bytes);
+    const bytes = await readAssetResponse(entry, response, signal);
+    const blob = await this.cacheVerified(entry, bytes, signal);
     return { blob, sha256: entry.sha256 };
   }
 
@@ -1222,27 +1211,32 @@ export class AssetManager {
     const normalized = normalizeAssetPath(relPath);
     const entry = this.filesByPath.get(normalized);
     if (!entry) return;
+    const signal = this.cacheLifetime.signal;
     await verifyBytes(entry, bytes, contentType);
+    signal.throwIfAborted();
     this.revokeObjectUrl(normalized);
-    await this.cacheVerified(entry, bytes);
+    await this.cacheVerified(entry, bytes, signal);
   }
 
   private async refetchAssetInternal(
     relPath: string,
   ): Promise<{ url: string; blob: Blob } | null> {
+    const signal = this.cacheLifetime.signal;
     const normalized = normalizeAssetPath(relPath);
     await this.evictCachedAsset(normalized);
+    signal.throwIfAborted();
 
     const entry = this.filesByPath.get(normalized);
     const originUrl = this.getAssetUrl(normalized, entry?.sha256);
-    const response = await this.fetchImpl(originUrl, { cache: 'no-store' });
+    const response = await this.fetchImpl(originUrl, { cache: 'no-store', signal });
     if (!response.ok) {
       return null;
     }
 
     const blob = entry
-      ? await this.cacheVerified(entry, await readAssetResponse(entry, response))
+      ? await this.cacheVerified(entry, await readAssetResponse(entry, response, signal), signal)
       : await response.blob();
+    signal.throwIfAborted();
 
     if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
       return { url: originUrl, blob };
@@ -1302,10 +1296,14 @@ export class AssetManager {
       }
       return await decode(blob);
     }
-    const entry = this.filesByPath.get(normalized);
+    const signal = this.cacheLifetime.signal;
+    await this.manifestReady;
+    signal.throwIfAborted();
     const existingRecord = await this.storage.getRecord(normalized);
+    signal.throwIfAborted();
+    const entry = this.filesByPath.get(normalized);
     const servedFromCache = Boolean(
-      existingRecord && (!entry || matchesAsset(existingRecord, entry)),
+      existingRecord && (!this.manifest || (entry && matchesAsset(existingRecord, entry))),
     );
     const initialBlob = servedFromCache ? existingRecord!.blob : await this.getBlob(normalized);
     if (!initialBlob) {
@@ -1314,6 +1312,7 @@ export class AssetManager {
     try {
       return await decode(initialBlob);
     } catch (firstErr) {
+      signal.throwIfAborted();
       if (!servedFromCache) {
         throw firstErr;
       }
@@ -1363,7 +1362,9 @@ export class AssetManager {
     }
     const normalized = normalizeAssetPath(relPath);
     const entry = this.filesByPath.get(normalized);
+    const signal = this.cacheLifetime.signal;
     const existingMeta = await this.storage.getMeta(normalized);
+    signal.throwIfAborted();
     if (!existingMeta && !entry) return null;
     try {
       return await this.decodeWithSelfHeal<T>(normalized, async (blob) => {
@@ -1383,29 +1384,32 @@ export class AssetManager {
     if (this.localBundledMode) {
       return normalized ? this.getLocalBundledUrl(normalized) : null;
     }
-    const expected = this.filesByPath.get(normalized);
+    const signal = this.cacheLifetime.signal;
     const existing = this.objectUrls.get(normalized);
     if (existing) {
       const cachedMeta = await this.storage.getMeta(normalized);
+      signal.throwIfAborted();
+      const expected = this.filesByPath.get(normalized);
       if (
-        cachedMeta &&
+        cachedMeta && this.objectUrls.get(normalized) === existing &&
         existing.sha256 === cachedMeta.sha256 &&
-        (!expected || matchesAsset(cachedMeta, expected))
+        (!this.manifest || (expected && matchesAsset(cachedMeta, expected)))
       ) {
         return existing.url;
       }
     }
 
     const resolved = await this.getRecordOrFetch(normalized);
+    signal.throwIfAborted();
     if (!resolved) return null;
 
     if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
       return this.getAssetUrl(normalized);
     }
 
-    if (existing) {
-      URL.revokeObjectURL(existing.url);
-    }
+    const current = this.objectUrls.get(normalized);
+    if (current?.sha256 === resolved.sha256) return current.url;
+    this.revokeObjectUrl(normalized);
     const url = URL.createObjectURL(resolved.blob);
     this.objectUrls.set(normalized, { url, sha256: resolved.sha256 });
     return url;
@@ -1518,12 +1522,27 @@ export class AssetManager {
     return summary.bundles.filter((b) => b.isComplete && b.totalFiles > 0).map((b) => b.bundleId);
   }
 
-  async clearCache(bundleId?: string): Promise<number> {
+  async clearCache(bundleId?: string, options?: { staleOnly?: boolean }): Promise<number> {
+    if (this.cacheLifetime.signal.aborted) return 0;
     if (this.localBundledMode) {
       for (const path of Array.from(this.objectUrls.keys())) {
         this.revokeObjectUrl(path);
       }
       return 0;
+    }
+    this.cacheLifetime.abort();
+    this.cacheLifetime = new AbortController();
+    this.cancelDownloadAll();
+    if (options?.staleOnly && this.manifest) {
+      // A quota rollback leaves the source paths available for the next refresh.
+      if (this.migrationFailed) return 0;
+      const files = this.filesByPath;
+      const stale = await this.storage.deleteMatching(meta => {
+        const file = files.get(meta.path);
+        return !file || !sameAssetContent(meta, file);
+      });
+      for (const path of stale) this.revokeObjectUrl(path);
+      return stale.length;
     }
     if (!bundleId) {
       for (const path of Array.from(this.objectUrls.keys())) {
@@ -1534,20 +1553,18 @@ export class AssetManager {
       return removed;
     }
 
-    const allMeta = await this.storage.getAllMeta();
-    const pathsToDelete = allMeta
-      .filter((meta) => meta.bundleId === bundleId)
-      .map((meta) => meta.path);
+    const pathsToDelete = await this.storage.deleteMatching(meta =>
+      (this.filesByPath.get(meta.path)?.bundleId ?? meta.bundleId) === bundleId);
 
     for (const path of pathsToDelete) {
       this.revokeObjectUrl(path);
     }
-    await this.storage.deletePaths(pathsToDelete);
     this.logger?.info?.('AssetManager', `Cleared bundle "${bundleId}" (${pathsToDelete.length} entries)`);
     return pathsToDelete.length;
   }
 
   dispose(): void {
+    this.cacheLifetime.abort();
     this.cancelActiveLoad();
     this.cancelDownloadAll();
     for (const path of Array.from(this.objectUrls.keys())) {

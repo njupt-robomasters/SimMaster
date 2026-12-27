@@ -157,6 +157,18 @@ class InMemoryIndexedDbFactory implements IndexedDbFactoryLike {
 }
 
 describe('One-Click Clear All Web Caches (Hard-Exempting Identity Private Key)', () => {
+  it('retains the reconciled assets on upgrade, then deletes them on manual clear', async () => {
+    const indexedDB = new InMemoryIndexedDbFactory();
+    indexedDB.seedDatabase('simmaster-assets');
+    indexedDB.seedDatabase('simmaster-assets-v1');
+    indexedDB.seedDatabase('simmaster-logs');
+    const upgrade = await clearAllWebCachesPreservingIdentity({ indexedDB, preserveVerifiedAssets: true });
+    expect(upgrade.preservedIndexedDbNames).toContain('simmaster-assets');
+    expect([...indexedDB.dbs.keys()]).toEqual(['simmaster-assets']);
+    await clearAllWebCachesPreservingIdentity({ indexedDB });
+    expect(indexedDB.dbs.size).toBe(0);
+  });
+
   it('wipes all CacheStorage, asset/log IndexedDBs, non-identity localStorage/sessionStorage & SWs while preserving identity private key & publicPlayerId 100% intact', async () => {
     const local = new InMemoryEnumerableStorage();
     const session = new InMemoryEnumerableStorage();

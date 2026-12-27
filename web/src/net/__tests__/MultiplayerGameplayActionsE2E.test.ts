@@ -4,6 +4,7 @@ import {
   DEFAULT_LOBBY_RULES,
   MatchStage,
   type ArenaId,
+  type McuHilPosePayload,
   type VenueId,
 } from '@/contracts';
 import { IdentityService, type StorageLike } from '@/identity/IdentityService';
@@ -277,6 +278,50 @@ function stepDriveForward(
 }
 
 describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () => {
+  it('reports each live HIL power cut once and applies the host penalty to both peers', async () => {
+    const { host, guest, pumpBoth } = await setupHostAndGuest7v7();
+    try {
+      host.commands.applyRefereeCommand!('start-match');
+      host.commands.applyRefereeCommand!('skip-to-match');
+      await pumpBoth();
+      const robot = (peer: PeerRig) => peer.session.getLatestMatchSnapshot().robots.find(r => r.robotId === 103)!;
+      const hp = robot(host).hp;
+      const resetSequence = host.mp.getArenaEpoch();
+      for (const overpower of [{ mapId: 1, resetSequence }, { mapId: 0, resetSequence: resetSequence + 1 }]) {
+        guest.mp.sendPlayerActionIntent({ robotId: 103, action: PlayerActionType.CHASSIS_OVERPOWER, overpower });
+      }
+      await flushMicrotasks();
+      expect(robot(host).hp).toBe(hp);
+      const state = guest.session.getPhysicsBridge().getRobotState(103)!;
+      const telemetry = (cutSeconds: number): McuHilPosePayload => ({
+        ...state, running: true, arenaId: guest.session.getArenaId(), gimbalYawRad: state.gimbalWorldYawRad,
+        simTimeSec: 1, mcuTimeUs: 1_000_000, localRobotTimeScale: 1, physicsStepMs: 1,
+        cpuLoadPct: 30, memoryMb: 100, circuitBreakerTrips: 0, boards: [],
+        energy: { powerW: 90, bufferJ: 0, capacitorJ: 0, capacityJ: 2000, thrustScale: 1,
+          cutSeconds, capacitorEnabled: false, limitEnabled: true, limitW: 80 },
+      });
+      let reports = 0;
+      host.mp.onEnvelope((_peer, _channel, envelope) => {
+        if (envelope.playerAction?.action === PlayerActionType.CHASSIS_OVERPOWER) reports++;
+      });
+      guest.session.setControlSource('mcu');
+      guest.session.ingestMcuHilPose(telemetry(3), true);
+      guest.session.ingestMcuHilPose(telemetry(2));
+      guest.session.ingestMcuHilPose(telemetry(0));
+      guest.session.ingestMcuHilPose(telemetry(5));
+      guest.session.ingestMcuHilPose(telemetry(4.9));
+      await flushMicrotasks();
+      expect(reports).toBe(1);
+      for (const peer of [host, guest]) {
+        expect(robot(peer).hp).toBe(hp - 1);
+        expect(robot(peer).overpowerRemainingSeconds).toBe(5);
+      }
+    } finally {
+      await host.dispose();
+      await guest.dispose();
+    }
+  });
+
   it('sends a clock epoch through RoomMeta and checkpoints only on audio transitions', async () => {
     const { host, guest, pumpBoth } = await setupHostAndGuest7v7();
     try {

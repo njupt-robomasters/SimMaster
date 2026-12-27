@@ -1437,7 +1437,10 @@ export class MultiplayerSessionBridge {
         ref.selectPracticeRune(robotId, Boolean(req.amount));
         break;
       case PlayerActionType.CHASSIS_OVERPOWER:
-        ref.applyChassisOverpower(robotId);
+        if (!sender.isOnline || sender.role !== 0 || sender.robotId !== robotId || !req.overpower ||
+            (req.overpower.mapId ?? 0) !== arenaIdToWireMapId(this.session.getArenaId()) ||
+            (req.overpower.resetSequence ?? 0) !== Math.max(this.mp.getArenaEpoch(), this.session.getMonotonicResetSequence())) return;
+        if (!ref.applyChassisOverpower(robotId)) return;
         break;
       default:
         return;

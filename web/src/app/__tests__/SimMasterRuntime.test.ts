@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { createHash } from 'node:crypto';
+import { Blob as NodeBlob } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssetLoadProgress, AssetManifest } from '@/contracts';
 import { AssetManager } from '@/assets';
@@ -186,6 +187,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it('preloads core + default 7V7 arena + dependencies on cold boot Splash and waits for visual-ready handshake before closing Splash', async () => {
@@ -805,13 +807,18 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
   });
 
   it('silently drops legacy state on build change and restores a fresh arena after browser restart', async () => {
+    // jsdom Blob lacks arrayBuffer(), which is required for payload validation during migration.
+    vi.stubGlobal('Blob', NodeBlob);
     const manifest = makeTestManifest();
-    const { manager } = makeMockAssetManager(manifest);
+    const { manager, fetchedUrls } = makeMockAssetManager(manifest);
     const clearCacheSpy = vi.spyOn(manager, 'clearCache');
     const mockEngine = new LocalEngineClient({ clientKind: 'browser' });
     vi.spyOn(mockEngine, 'probeAndConnect').mockResolvedValue(null);
 
     await manager.loadBundlesWithDeps(['core', 'arena_rmuc2027_7v7', 'venue_default_studio']);
+    fetchedUrls.length = 0;
+    const field = manifest.files.find(file => file.bundleId === 'arena_rmuc2027_7v7')!;
+    field.path = 'arenas/rmuc2027_7v7/models/field.glb';
 
     // Case 1: Legacy pre-fix localStorage still contains an old 'arena' session while sessionStorage is empty (fresh tab)
     window.localStorage.setItem(
@@ -860,7 +867,9 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     if (decision1?.mode === 'full-reload-updated') {
       expect(decision1.silent).toBe(true);
     }
-    expect(clearCacheSpy).toHaveBeenCalledTimes(1);
+    expect(clearCacheSpy).toHaveBeenCalledWith(undefined, { staleOnly: true });
+    expect(fetchedUrls).toEqual([]);
+    expect((await manager.getCacheSummary()).bundles.find(b => b.bundleId === field.bundleId)?.isComplete).toBe(true);
     expect(window.localStorage.getItem('simmaster.legacy.pref')).toBeNull();
     expect(window.localStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
     expect(window.localStorage.getItem(BUILD_STAMP_STORAGE_KEY)).toBeTruthy();
