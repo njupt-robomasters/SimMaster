@@ -5,6 +5,7 @@ import { useI18n } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { useAppStore } from '@/store';
 import { GlobalTopChromeView } from '@/ui/arena';
+import { robotZipDrop } from '@/ui/common/robotZipDrop';
 import {
   ChamferPanel,
   ControlHintStrip,
@@ -200,6 +201,7 @@ export function SoloSetupPanel() {
   return (
     <div
       className="relative w-full h-full flex flex-col justify-between text-[#F0F4F8] overflow-hidden"
+      {...robotZipDrop(commands.importRobotZip)}
       style={{
         background:
           'linear-gradient(95deg, rgba(6, 10, 17, 0.84) 0%, rgba(6, 10, 17, 0.60) 52%, rgba(6, 10, 17, 0.78) 100%)',

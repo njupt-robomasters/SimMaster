@@ -20,6 +20,7 @@ import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
 import { useAppStore } from '@/store';
 import type { McuRuntimeTelemetry } from '@/store/types';
 import { DesktopClientHoverTip } from '@/ui/common/DesktopClientHoverTip';
+import { robotZipDrop } from '@/ui/common/robotZipDrop';
 import { TacticalNumberSlider } from '@/ui/common/TacticalNumberSlider';
 import {
   DESKTOP_CLIENT_REQUIRED_TIP,
@@ -557,6 +558,7 @@ export function QuickSimPopover({
       style={maxHeightPx ? { maxHeight: `${maxHeightPx}px` } : undefined}
       className={`w-[420px] max-w-[94vw] ${maxHeightPx ? '' : 'max-h-[calc(100vh-92px)]'} flex flex-col p-3 ${className}`}
       data-quick-sim-popover
+      {...robotZipDrop(commands.importRobotZip)}
       data-keybind-capturing={capturingKey ? 'true' : undefined}
     >
       {/* Header */}

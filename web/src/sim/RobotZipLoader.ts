@@ -390,6 +390,21 @@ interface ParsedGlbSummary {
   materials: string[];
 }
 
+// EXT_meshopt_compression reserves a virtual buffer for decoded data. Its bytes
+// live in the GLB's single BIN chunk, just like the uncompressed buffer views.
+function hasMeshoptFallback(gltf: Record<string, unknown>, buffers: unknown[]): boolean {
+  const ext = 'EXT_meshopt_compression';
+  if (buffers.length !== 2 || !Array.isArray(gltf.extensionsRequired) || !gltf.extensionsRequired.includes(ext)) {
+    return false;
+  }
+  const fallback = buffers[1] as { byteLength?: number; extensions?: Record<string, { fallback?: boolean }> };
+  if (!fallback || typeof fallback !== 'object' || 'uri' in fallback || fallback.extensions?.[ext]?.fallback !== true ||
+      !isFiniteNumber(fallback.byteLength, 1, MAX_UNCOMPRESSED_BYTES)) return false;
+  if (!Array.isArray(gltf.bufferViews)) return false;
+  const views = gltf.bufferViews.filter((view) => view?.buffer === 1);
+  return views.length > 0 && views.every((view) => view.extensions?.[ext]?.buffer === 0);
+}
+
 function inspectGlb(bytes: Uint8Array, errors: RobotZipValidationIssue[]): ParsedGlbSummary | null {
   const stage = 'model/robot.glb';
   if (bytes.byteLength < 28) {
@@ -417,7 +432,8 @@ function inspectGlb(bytes: Uint8Array, errors: RobotZipValidationIssue[]): Parse
   if (!gltf) return null;
 
   const buffers = gltf.buffers;
-  if (!Array.isArray(buffers) || buffers.length !== 1) {
+  if (!Array.isArray(buffers) || !buffers[0] || typeof buffers[0] !== 'object' ||
+      (buffers.length !== 1 && !hasMeshoptFallback(gltf, buffers))) {
     errors.push({ stage, severity: 'error', message: 'GLB must declare exactly one embedded buffer.' });
     return null;
   }

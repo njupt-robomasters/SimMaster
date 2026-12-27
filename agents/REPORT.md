@@ -1,5 +1,9 @@
 # SimMaster 完工汇报日志 (REPORT)
 
+## 2026-12-27 SEAT-VEHICLE 成品复验
+
+20:27:12–20:35:35，8m23s / 3.298034M。补回单人设置和战车面板的 ZIP 拖入。导入只注册目录，主动选车后变更当前席。兼容单个 BIN 对应的 Meshopt 虚拟缓冲，保持外部文件限制。2 套 16/16，类型检查通过。独立 Chrome WebGPU 拖入 6,414,072 B 过洞变体，换型、重登、切红 7 再回红 3，4 次均通过。两进程禁用 BroadcastChannel，回环 MQTT 入房 243 ms，四通道连通。红 7 / 蓝 7 登录、蓝 7 切轮腿留空、移交、刷新管理员、红 3 切过洞后换人，双端 24 次车型与物理核对通过，进程退出 0/0。目检 `tmp/final-qa/seat-zip-room.jpg`，详见 `tmp/drive-qa/{ziptest-8NPw8M,models-2-8UQdKc}/report.json`。
+
 ## 2026-12-27 SEAT-AERIAL 成品复验
 
 20:21:47–20:27:12 交接与层级修复 5m25s / 1.696586M，计入合流。裁判台和计分栏处于同一层，后绘制的裁判台遮住计分栏内的菜单。计分栏置于常驻 HUD 上方，7V7 与 LAB 各测红 6、蓝 6、蓝 7，162/162 命中，WebGPU 退出码 0。4 套 61/61 与类型检查通过。已目检 `tmp/final-qa/aerial-fixed.jpg`。

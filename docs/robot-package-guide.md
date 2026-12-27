@@ -28,7 +28,7 @@ SimMaster 采用清单驱动的机器人描述体系，能力、关节、挂点�
 
 ### 1. 网页与桌面端 `.zip` 拖拽热导入（零重启）
 
-将完整战车目录打包为 `.zip`（支持顶层单目录 `<profileId>/robot.json` 或根级直放 `robot.json`），在「单人设置」或「战车与操控」面板拖拽导入即可立即完成全套校验并上场驾驶：
+将完整战车目录打包为 `.zip`（支持顶层单目录 `<profileId>/robot.json` 或根级直放 `robot.json`），拖入「单人设置」或「战车与操控」面板。校验通过后，登录目标席位，在「战车与操控」的「当前战车」中选择导入的车型。
 
 - 归档安全限制：最多 `256` 个文件，解压总大小上限 `128 MiB`。
 - 校验器自动检查 `robot.json` Schema、MJCF 结构与执行器覆盖、STL 碰撞文件存在性、GLB 节点与材质表一致性以及可选 `ecu.json` 合法性；校验失败会按阶段给出精确报错。
@@ -70,7 +70,7 @@ SimMaster 采用清单驱动的机器人描述体系，能力、关节、挂点�
 
 ### `model/robot.glb` 与 `model/materials.json`（`schemaVersion: 2`）
 
-- **GLB**：符合 glTF 2.0 二进制规范，单内置 Buffer（不含外部 URI），包含 `base_link` 节点且总节点数 `<= 28`。
+- **GLB**：符合 glTF 2.0 二进制规范，单内置 Buffer（不含外部 URI），支持 `EXT_meshopt_compression` 的虚拟解压缓冲。包含 `base_link` 节点且总节点数 `<= 28`。
 - **`links`**：将可视化连杆名绑定到 `syncJoints` 中的关节、`axis` 旋转/平移轴、`scale`、`slide` 与 `rest`，必须覆盖 `syncJoints` 中的每一项。
 - **`materials`**：须覆盖 GLB 中的全部材质名，记录所属 `partId` 与 `materialGroup`（支持 `plate`、`cnc`、`armor_body`、`armor_led`、`sticker`、`motor`、`rubber`、`led_housing`、`health_bar`、`aux_led`）。
 - **可选 905 nm 近红外参数**：每个材质条目支持附加可选 `nir905` 对象（`rhoD`、`ks`、`sigmaS`、`alpha`、`gRetro`、`tGlass`），用于激光雷达反射率扩展。

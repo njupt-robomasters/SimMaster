@@ -10,12 +10,13 @@ function utf8(str: string): Uint8Array {
 }
 
 /** Constructs a valid minimal GLB 2.0 binary buffer containing specified node and material names */
-function buildMinimalValidGlb(nodeNames: string[], materialNames: string[]): Uint8Array {
+function buildMinimalValidGlb(nodeNames: string[], materialNames: string[], overrides = {}): Uint8Array {
   const gltfJson = JSON.stringify({
     asset: { version: '2.0' },
     buffers: [{ byteLength: 4 }],
     nodes: nodeNames.map((name) => ({ name })),
     materials: materialNames.map((name) => ({ name })),
+    ...overrides,
   });
   let jsonBytes = utf8(gltfJson);
   const jsonPad = (4 - (jsonBytes.byteLength % 4)) % 4;
@@ -178,6 +179,25 @@ function buildValidPackageFiles(prefix = ''): Record<string, Uint8Array> {
 }
 
 describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
+  it('accepts the Meshopt virtual fallback buffer only when backed by the embedded BIN', () => {
+    const files = buildValidPackageFiles();
+    const fallback = { byteLength: 64, extensions: { EXT_meshopt_compression: { fallback: true } } };
+    const validate = (buffer: object, source: number) => {
+      files['model/robot.glb'] = buildMinimalValidGlb(
+        ['base_link', 'wheel_l_link', 'wheel_r_link', 'yaw_link', 'pitch_link'], ['base_link.cnc'], {
+          extensionsRequired: ['EXT_meshopt_compression'],
+          buffers: [{ byteLength: 4 }, buffer],
+          bufferViews: [{ buffer: 1, extensions: { EXT_meshopt_compression: { buffer: source } } }],
+        },
+      );
+      return loadRobotZipPackageSync(zipSync(files)).valid;
+    };
+    expect(validate(fallback, 0)).toBe(true);
+    expect(validate({ byteLength: 64 }, 0)).toBe(false);
+    expect(validate({ ...fallback, uri: 'other.bin' }, 0)).toBe(false);
+    expect(validate(fallback, 1)).toBe(false);
+  });
+
   it.each(['robot.xml', 'mujoco.xml', 'custom.xml'])('resolves the imported manifest and its declared files locally with %s', async name => {
     const files = buildValidPackageFiles();
     const manifest = JSON.parse(new TextDecoder().decode(files['robot.json']));

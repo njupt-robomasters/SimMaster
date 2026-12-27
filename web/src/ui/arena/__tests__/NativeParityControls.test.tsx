@@ -67,6 +67,23 @@ afterEach(() => {
 });
 
 describe('Native Parity UI & Controls Suite', () => {
+  it.each(['solo', 'quick'])('imports a dropped robot ZIP in %s without changing vehicles', (panel) => {
+    const importRobotZip = vi.fn();
+    const switchPlayerRobot = vi.fn();
+    useAppStore.getState().registerCommands({ importRobotZip, switchPlayerRobot });
+    const container = mount(panel === 'solo' ? <SoloSetupPanel /> : <QuickSimPopover onClose={vi.fn()} />);
+    const target = container.querySelector('[data-quick-sim-popover]') ?? container.querySelector('[data-fairness-container]')!;
+    const zip = new File(['robot'], 'robot.ZIP');
+    for (const file of [new File(['skip'], 'notes.txt'), zip]) {
+      const drop = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(drop, 'dataTransfer', { value: { files: [file] } });
+      act(() => { target.dispatchEvent(drop); });
+      expect(drop.defaultPrevented).toBe(true);
+    }
+    expect(importRobotZip).toHaveBeenCalledExactlyOnceWith(zip);
+    expect(switchPlayerRobot).not.toHaveBeenCalled();
+  });
+
   it('1. SoloSetupPanel exposes 允许额外视角 (allowExtraCameras) and wires it into store & multiplayer createRoom', () => {
     const createRoomSpy = vi.fn().mockResolvedValue(undefined);
     useAppStore.getState().setIdentity({
