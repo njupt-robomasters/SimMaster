@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
+using SimMaster.Core;
 using SimMaster.Engine.Services;
 using Xunit;
 
@@ -14,6 +16,62 @@ public sealed class EngineAssetLocatorAndShutdownTests : IDisposable
     {
         _tempRoot = Path.Combine(Path.GetTempPath(), $"sm-locator-shutdown-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_tempRoot);
+    }
+
+    [Fact]
+    public void SharedAssetSlots_ResolveTheSameFilesForExplicitAndDiscoveredRoots()
+    {
+        var repoRoot = TestPaths.FindRepoRoot();
+        var root = Path.Combine(repoRoot, "assets");
+        var manifestPath = Path.Combine(root, "manifest.json");
+        using var manifest = JsonDocument.Parse(File.ReadAllBytes(manifestPath));
+        var catalog = manifest.RootElement;
+        var entries = catalog.GetProperty("files").EnumerateArray()
+            .Select(file => Path.GetFullPath(file.GetProperty("path").GetString()!, root))
+            .ToHashSet(StringComparer.Ordinal);
+        var studio = catalog.GetProperty("venues").EnumerateArray().Single(v => v.GetProperty("id").GetString() == "default_studio");
+
+        void CheckFile(string? path)
+        {
+            Assert.NotNull(path);
+            Assert.Contains(path, entries);
+            Assert.True(File.Exists(path), path);
+        }
+
+        foreach (var slots in new[] { AssetSlotLocator.Discover(repoRoot), EngineAssetLocator.DiscoverAssets(root) })
+        {
+            Assert.Equal(manifestPath, slots.AssetManifestPath);
+            Assert.Equal(manifestPath, slots.ArenaManifestPath);
+            Assert.Equal(Path.Combine(root, "images", "ui", "icons"), slots.RobotIconsDir);
+            CheckFile(slots.Vt13Faceplate);
+            CheckFile(slots.EmblemMarkPath);
+            CheckFile(slots.BrandWordmarkPath);
+            CheckFile(slots.BgmTrackPath);
+            CheckFile(slots.MatchPrepTrackPath);
+            CheckFile(slots.MatchStartCuePath);
+            CheckFile(slots.MatchBattleTrackPath);
+            CheckFile(slots.MatchFinishCuePath);
+            CheckFile(slots.DefaultVenueGlbPath);
+            CheckFile(slots.DefaultVenueEnvHdrPath);
+            Assert.Equal(Path.GetFullPath(studio.GetProperty("assetPath").GetString()!, root), slots.DefaultVenueGlbPath);
+            Assert.Equal(Path.GetFullPath(studio.GetProperty("envPath").GetString()!, root), slots.DefaultVenueEnvHdrPath);
+            foreach (var map in ArenaMapMetadata.AllMaps)
+            {
+                var id = ArenaMapMetadata.GetArenaIdString(map);
+                var arena = catalog.GetProperty("arenas").EnumerateArray().Single(a => a.GetProperty("id").GetString() == id);
+                Assert.Equal(Path.GetFullPath(arena.GetProperty("assetPath").GetString()!, root), slots.GetArenaFieldGlbPath(map));
+                CheckFile(slots.GetArenaFieldGlbPath(map));
+                CheckFile(slots.GetArenaMinimapTopPath(map));
+                CheckFile(slots.GetArenaPhysicsXmlPath(map));
+            }
+            foreach (var path in entries.Where(path => Path.GetFileName(path) == "robot.json"))
+            {
+                var profile = Directory.GetParent(path)!.Name;
+                var robot = EngineAssetLocator.ResolveRobotDescriptor(slots, profile);
+                Assert.Equal("physics/mujoco.xml", robot.PhysicsPath);
+                CheckFile(robot.PhysicsFile);
+            }
+        }
     }
 
     [Fact]

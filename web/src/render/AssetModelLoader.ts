@@ -650,7 +650,7 @@ export class AssetModelLoader {
       };
     });
 
-    // 2. Deduplicate standard non-WebP GLB textures (e.g. venue.glb / perimeter.glb shared textures)
+    // 2. Deduplicate standard non-WebP GLB textures (e.g. stadium.glb / perimeter.glb shared textures)
     loader.register((rawParser) => {
       const parser = rawParser as unknown as GltfParserLike;
       return {

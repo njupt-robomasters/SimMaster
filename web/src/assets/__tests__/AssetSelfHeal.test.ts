@@ -36,7 +36,7 @@ function buildMinimalGlbBuffer(images?: Array<{ uri: string }>): ArrayBuffer {
 function makeSelfHealManifest(payloads: Record<string, string | ArrayBuffer | Uint8Array>): AssetManifest {
   const files = [
     {
-      path: 'arenas/manifest.json',
+      path: 'i18n/en-US.json',
       contentType: 'application/json',
       bundleId: 'core',
       stage: 0 as const,
@@ -54,7 +54,7 @@ function makeSelfHealManifest(payloads: Record<string, string | ArrayBuffer | Ui
       stage: 1 as const,
     },
     {
-      path: 'venues/default_studio/env.hdr',
+      path: 'environments/default_studio/env.hdr',
       contentType: 'image/vnd.radiance',
       bundleId: 'arena_test',
       stage: 1 as const,
@@ -120,13 +120,13 @@ describe('AssetModelLoader + AssetManager end-to-end corrupt-blob self-heal', ()
     const repairedHdrBytes = new TextEncoder().encode('#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n');
     const repairedJsonText = JSON.stringify({ version: 2, ok: true });
     const repairedXmlText = '<mujoco model="healed"><worldbody/></mujoco>';
-    const healthySiblingText = JSON.stringify({ arenas: ['rmul2027_3v3'] });
+    const healthySiblingText = JSON.stringify({ greeting: 'hello' });
 
     const manifest = makeSelfHealManifest({
-      'arenas/manifest.json': healthySiblingText,
+      'i18n/en-US.json': healthySiblingText,
       'arenas/test/field.glb': validGlb,
       'arenas/test/floor-print.png': repairedPngBytes,
-      'venues/default_studio/env.hdr': repairedHdrBytes,
+      'environments/default_studio/env.hdr': repairedHdrBytes,
       'arenas/test/floor-print.json': repairedJsonText,
       'arenas/test/physics/props.xml': repairedXmlText,
       'arenas/test/ext-albedo.webp': new Uint8Array([0x52, 0x49, 0x46, 0x46]),
@@ -166,7 +166,7 @@ describe('AssetModelLoader + AssetManager end-to-end corrupt-blob self-heal', ()
 
       originFetchCalls.push({ url, cache: init?.cache });
 
-      if (url.startsWith('./assets/arenas/manifest.json')) {
+      if (url.startsWith('./assets/i18n/en-US.json')) {
         return new Response(healthySiblingText, {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
@@ -184,7 +184,7 @@ describe('AssetModelLoader + AssetManager end-to-end corrupt-blob self-heal', ()
           { status: 200, headers: { 'Content-Type': 'image/png' } },
         );
       }
-      if (url.startsWith('./assets/venues/default_studio/env.hdr')) {
+      if (url.startsWith('./assets/environments/default_studio/env.hdr')) {
         return new Response(
           repairedHdrBytes,
           { status: 200, headers: { 'Content-Type': 'image/vnd.radiance' } },
@@ -265,7 +265,7 @@ describe('AssetModelLoader + AssetManager end-to-end corrupt-blob self-heal', ()
       expect(tex).toBeInstanceOf(THREE.Texture);
 
       // 3) loadHdr self-heals & writes repaired HDR bytes back to AssetManager
-      const hdr = await loader.loadHdr('venues/default_studio/env.hdr');
+      const hdr = await loader.loadHdr('environments/default_studio/env.hdr');
       expect(hdr).toBeInstanceOf(THREE.DataTexture);
 
       // 4) loadJson self-heals & writes repaired JSON bytes back to AssetManager
@@ -285,8 +285,8 @@ describe('AssetModelLoader + AssetManager end-to-end corrupt-blob self-heal', ()
         }))),
       );
 
-      // Healthy sibling `arenas/manifest.json` was NEVER evicted or re-fetched
-      expect(originFetchCalls.some((c) => c.url.includes('arenas/manifest.json'))).toBe(false);
+      // Healthy sibling `i18n/en-US.json` was NEVER evicted or re-fetched
+      expect(originFetchCalls.some((c) => c.url.includes('i18n/en-US.json'))).toBe(false);
 
       // Verify repaired bytes are now stored back inside AssetManager (`simmaster-assets`)!
       const storedGlb = await manager.getArrayBuffer('arenas/test/field.glb');
@@ -295,7 +295,7 @@ describe('AssetModelLoader + AssetManager end-to-end corrupt-blob self-heal', ()
       const storedPng = new Uint8Array((await manager.getArrayBuffer('arenas/test/floor-print.png'))!);
       expect(Array.from(storedPng)).toEqual(Array.from(repairedPngBytes));
 
-      const storedHdr = await manager.getText('venues/default_studio/env.hdr');
+      const storedHdr = await manager.getText('environments/default_studio/env.hdr');
       expect(storedHdr).toContain('#?RADIANCE');
 
       expect(await manager.getJson('arenas/test/floor-print.json')).toEqual({

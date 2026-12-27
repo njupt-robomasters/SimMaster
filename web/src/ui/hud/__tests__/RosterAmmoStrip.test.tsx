@@ -18,7 +18,7 @@ function makeMeta(robotId: number, slotNumber: number, roleLabel: string): Roste
     roleLabel,
     fullLabel: `${sideZh} ${slotNumber} ${roleLabel}`,
     supportsLevel: slotNumber === 1 || slotNumber === 3 || slotNumber === 4 || slotNumber === 5,
-    iconUrl: `./assets/images/icons/${team}_infantry.png`,
+    iconUrl: `./assets/images/ui/icons/${team}_infantry.png`,
   };
 }
 

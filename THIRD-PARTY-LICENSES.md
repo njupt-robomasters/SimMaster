@@ -111,7 +111,7 @@
 - **官方开源链接**：https://bbs.robomaster.com/article/1970956
 - **协议**：CC BY-NC-SA 4.0
 - **SimMaster 所作修改摘要**：
-  1. 将官方 STEP 图纸转换并轻量化为运行时压缩渲染网格（`field.glb`、`props/*.glb`）、MuJoCo MJCF 碰撞模型（`assets/arenas/*/physics/arena.xml`）与俯视小地图（`minimap*.png`）；
+  1. 将官方 STEP 图纸转换并轻量化为运行时压缩渲染网格（`field.glb`、`props/*.glb`）、MuJoCo MJCF 碰撞模型（`assets/arenas/*/physics/mujoco.xml`）与俯视小地图（`minimap*.png`）；
   2. 将基地、前哨站、飞镖发射站、能量机关、科技核心拆分为可独立驱动关节姿态与灯效的子组件（`assets/arenas/rmuc2027_7v7/physics/props.xml`）；
   3. 修复地面漆线共面闪烁（Z-fighting），补充 PBR 纹理、贴纸挂接与暗场光照基准，并统一右手 Z-up（米）坐标系。
 
@@ -122,7 +122,7 @@
 - **协议**：CC BY-NC-SA 4.0
 - **SimMaster 所作修改摘要**：
   1. 基于开源 2026 串联腿步兵总装机械结构重建运行时压缩渲染网格（`model/robot.glb`），保留装甲受击平面，拆分锐边法线、灯条与碳板/CNC 材质；
-  2. 补充右手 Z-up（米）坐标系下的 MuJoCo 串联腿/轮毂/云台运动学关节、碰撞体与挂点描述（`physics/robot.xml`、`robot.json`）。
+  2. 补充右手 Z-up（米）坐标系下的 MuJoCo 串联腿/轮毂/云台运动学关节、碰撞体与挂点描述（`physics/mujoco.xml`、`robot.json`）。
 
 ### 6.3 过洞哨兵机器人（`assets/robots/tunnel_sentry/`）
 - **原作品**：【RM2026-元胤哨兵机器人机械结构开源】
@@ -130,7 +130,7 @@
 - **官方开源链接**：https://bbs.robomaster.com/article/1969791
 - **协议**：CC BY-NC-SA 4.0
 - **SimMaster 所作修改摘要**：
-  1. 基于华南虎战队开源的 2026 元胤哨兵机械结构图纸，经南京邮电大学 · Potential 战队进行模型格式转换，再由 SimMaster 重建分件材质、法线、装甲挂点、折叠/过洞关节与 MuJoCo 碰撞模型（`model/robot.glb`、`physics/robot.xml`、`robot.json`）；
+  1. 基于华南虎战队开源的 2026 元胤哨兵机械结构图纸，经南京邮电大学 · Potential 战队进行模型格式转换，再由 SimMaster 重建分件材质、法线、装甲挂点、折叠/过洞关节与 MuJoCo 碰撞模型（`model/robot.glb`、`physics/mujoco.xml`、`robot.json`）；
   2. 最终衍生三维模型资产整体延续原作品 **CC BY-NC-SA 4.0** 许可；模型转换辅助成果随附其 MIT 许可声明如下：
 
 ~~~text
@@ -159,7 +159,7 @@ SOFTWARE.
 
 ### 6.4 配套辅助视觉资产
 - 机器人装甲板数字贴纸图集按 RoboMaster 机器人制作规范安装尺寸，由 SimMaster 脚本程序化绘制生成。
-- 独立体育馆场馆外景（`assets/venues/default_studio/`）由 SimMaster 原创构建。
+- 独立体育馆场馆外景（`assets/environments/default_studio/`）由 SimMaster 原创构建。
 
 ---
 

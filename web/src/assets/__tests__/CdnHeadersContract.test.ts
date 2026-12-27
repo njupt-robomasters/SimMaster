@@ -115,12 +115,11 @@ describe('Cloudflare Pages web/_headers CDN anti-stale cache contract', () => {
     expect(existsSync(LEGACY_FUNCTIONS_HEADERS_PATH)).toBe(false);
   });
 
-  it('forces no-cache + must-revalidate (never immutable) on /, /index.html, manifests, and /assets/images/brand/*', () => {
+  it('forces no-cache + must-revalidate (never immutable) on /, /index.html, the root manifest, and /assets/images/brand/*', () => {
     const mustRevalidatePaths = [
       '/',
       '/index.html',
       '/assets/manifest.json',
-      '/assets/arenas/manifest.json',
       '/assets/images/brand/emblem.png',
       '/assets/images/brand/app-icon.png',
       '/assets/images/brand/wordmark.svg',

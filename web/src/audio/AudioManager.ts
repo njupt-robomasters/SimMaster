@@ -47,31 +47,31 @@ export interface AudioTrackDescriptor {
 export const AUDIO_TRACKS: Record<AudioTrackId, AudioTrackDescriptor> = {
   prep_3min: {
     id: 'prep_3min',
-    path: 'audio/prep_3min.mp3',
+    path: 'audio/bgm/prep_3min.mp3',
     channel: 'bgm',
     defaultLoop: true,
   },
   match_loop: {
     id: 'match_loop',
-    path: 'audio/match_loop.mp3',
+    path: 'audio/bgm/match_loop.mp3',
     channel: 'bgm',
     defaultLoop: true,
   },
   robot_heart: {
     id: 'robot_heart',
-    path: 'audio/robot_heart.mp3',
+    path: 'audio/bgm/robot_heart.mp3',
     channel: 'bgm',
     defaultLoop: true,
   },
   countdown_5s: {
     id: 'countdown_5s',
-    path: 'audio/countdown_5s.mp3',
+    path: 'audio/bgm/countdown_5s.mp3',
     channel: 'sfx',
     defaultLoop: false,
   },
   match_end: {
     id: 'match_end',
-    path: 'audio/match_end.mp3',
+    path: 'audio/bgm/match_end.mp3',
     channel: 'sfx',
     defaultLoop: false,
   },

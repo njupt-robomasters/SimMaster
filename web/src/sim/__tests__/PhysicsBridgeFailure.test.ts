@@ -378,7 +378,7 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
     }
   });
 
-  it('routes arena.xml, props.xml, robot.xml, and .stl collision mesh fetches through injected assetUrlResolver (with graceful fetchImpl fallback)', async () => {
+  it('routes arena and robot MJCF, props.xml, and .stl collision mesh fetches through injected assetUrlResolver (with graceful fetchImpl fallback)', async () => {
     const manifest = new RobotManifestRegistry().getSync('wheel_leg');
     const mockWorker = new MockWorker();
     const resolvedPaths: string[] = [];
@@ -400,7 +400,7 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
       fetchImpl: (async (input: RequestInfo | URL) => {
         const url = String(input);
         fetchedUrls.push(url);
-        if (url === 'blob:indexeddb/robots/wheel_leg/physics/robot.xml') {
+        if (url === 'blob:indexeddb/robots/wheel_leg/physics/mujoco.xml') {
           return new Response(blobRobotXml, { status: 200 });
         }
         if (url.endsWith('.xml')) {
@@ -418,16 +418,16 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
 
     expect(bridge.getPhysicsError()).toBeNull();
     expect(resolvedPaths).toEqual([
-      'arenas/rmuc2027_7v7/physics/arena.xml',
+      'arenas/rmuc2027_7v7/physics/mujoco.xml',
       'arenas/rmuc2027_7v7/physics/props.xml',
-      'robots/wheel_leg/physics/robot.xml',
+      'robots/wheel_leg/physics/mujoco.xml',
       'robots/wheel_leg/physics/collision/base_link_col.stl',
       'robots/wheel_leg/physics/collision/wheel_col.stl',
     ]);
     expect(fetchedUrls).toEqual([
-      'blob:indexeddb/arenas/rmuc2027_7v7/physics/arena.xml',
+      'blob:indexeddb/arenas/rmuc2027_7v7/physics/mujoco.xml',
       'blob:indexeddb/arenas/rmuc2027_7v7/physics/props.xml',
-      'blob:indexeddb/robots/wheel_leg/physics/robot.xml',
+      'blob:indexeddb/robots/wheel_leg/physics/mujoco.xml',
       'blob:indexeddb/robots/wheel_leg/physics/collision/base_link_col.stl',
       './assets/robots/wheel_leg/physics/collision/wheel_col.stl',
     ]);
@@ -442,7 +442,7 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
     bridge.dispose();
   });
 
-  it('fetches arena.xml, props.xml, robot.xml in parallel and fetches all collision .stl meshes concurrently', async () => {
+  it('fetches arena and robot MJCF, props.xml in parallel and fetches all collision .stl meshes concurrently', async () => {
     const manifest = new RobotManifestRegistry().getSync('wheel_leg');
     const mockWorker = new MockWorker();
     const blobRobotXml =
@@ -462,7 +462,7 @@ describe('PhysicsBridge & WebLocalSession — Strict MuJoCo WASM Failure Reporti
         if (url.endsWith('.stl')) maxStlConcurrency = Math.max(maxStlConcurrency, inFlight);
         await new Promise((r) => setTimeout(r, 15));
         inFlight -= 1;
-        if (url.endsWith('robot.xml')) return new Response(blobRobotXml, { status: 200 });
+        if (url.endsWith('robots/wheel_leg/physics/mujoco.xml')) return new Response(blobRobotXml, { status: 200 });
         if (url.endsWith('.xml')) return new Response('<mujoco><worldbody/></mujoco>', { status: 200 });
         return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 });
       }) as unknown as typeof fetch,

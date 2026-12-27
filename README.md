@@ -88,7 +88,7 @@
 
 ## 内置开源战车
 
-战车能力、关节、挂点、控制板与器件协议完全由清单（`robot.json`、`physics/robot.xml`、`model/robot.glb` 与可选 `ecu.json`）描述。出厂内置两款高完成度开源构型，并支持通过 `assets/robots/<profileId>/` 目录规范与 `cad/` STEP 离线管线接入战队自研车型。
+战车能力、关节、挂点、控制板与器件协议完全由清单（`robot.json`、`physics/mujoco.xml`、`model/robot.glb` 与可选 `ecu.json`）描述。出厂内置两款高完成度开源构型，并支持通过 `assets/robots/<profileId>/` 目录规范与 `cad/` STEP 离线管线接入战队自研车型。
 
 <div align="center">
   <img src="docs/media/showcase-robots.jpg" alt="SimMaster 内置开源战车：左为串联轮腿步兵，右为过洞双云台哨兵" width="100%" />
@@ -172,7 +172,7 @@ python3 SimSensors.py lidar check      # 校验 MID-360 UDP 发现、点云与 I
 
 | 文档 | 内容概览 |
 | :--- | :--- |
-| **[机器人包制作与配置指南](docs/robot-package-guide.md)** | 右手 Z-up 坐标系规范、`robot.json` / `robot.xml` / `materials.json` / `ecu.json` 结构与资产压缩管线 |
+| **[机器人包制作与配置指南](docs/robot-package-guide.md)** | 右手 Z-up 坐标系规范、`robot.json` / `mujoco.xml` / `materials.json` / `ecu.json` 结构与资产压缩管线 |
 | **[单片机仿真、SWD 调试与算法外设桥接指南](docs/mcu-and-sensors-guide.md)** | Renode 1 kHz 仿真、虚拟 VT13、100 Hz 示波器、OpenOCD SWD/GDB、WSL2/Linux USB/IP 相机与串口、MID-360 雷达与 `SimSensors.py` |
 | **[WebRTC 多人联机部署指南](docs/multiplayer-webrtc-guide.md)** | 4 通道 Proto3 契约、无账号 PKCS#8 身份、MQTT/Nostr 信令池配置、STUN 路径诊断与自建 `coturn` TURN 中继 |
 | **[CAD 源图纸与离线加工管线](cad/README.md)** | 官方 2027 STEP 图纸校验、OCCT 网格剖分、MJCF 碰撞生成与 `pnpm run assets:build` 压制流程 |

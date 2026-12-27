@@ -81,7 +81,7 @@ export function resolveVenueBundleId(
   if (!candidate) return null;
   if (!manifest) return candidate;
   if (manifest.bundles[candidate]) return candidate;
-  const match = manifest.files.find((f) => f.path.startsWith(`venues/${venueId}/`));
+  const match = manifest.files.find((f) => f.path.startsWith(`environments/${venueId}/`));
   return match && manifest.bundles[match.bundleId] ? match.bundleId : null;
 }
 
@@ -224,6 +224,17 @@ function getCachedManifestBlobUrl(manifest: AssetManifest): string | null {
   }
 }
 
+/** The GLB fast path runs before URL resolution and must prefer an imported package over a built-in profile. */
+export async function resolveImportedModelBuffer(
+  relPath: string,
+  customPackages: ReadonlyMap<string, LoadedRobotZipPackage>,
+): Promise<ArrayBuffer | null> {
+  if (!customPackages.size || !relPath.startsWith('robots/')) return null;
+  const pkg = customPackages.get(relPath.split('/', 3)[1]);
+  if (!pkg || relPath !== `robots/${pkg.profileId}/${pkg.manifest.visualPath}`) return null;
+  return pkg.visualBytes.slice().buffer;
+}
+
 export async function resolveAssetObjectUrl(
   relPath: string,
   customPackages: ReadonlyMap<string, LoadedRobotZipPackage>,
@@ -241,9 +252,10 @@ export async function resolveAssetObjectUrl(
     const prefix = `robots/${profileId}/`;
     if (clean.startsWith(prefix)) {
       const sub = clean.slice(prefix.length);
-      if (sub === 'model/robot.glb' && pkg.visualBlobUrl) return pkg.visualBlobUrl;
-      if (sub === 'model/materials.json' && pkg.materialsBlobUrl) return pkg.materialsBlobUrl;
-      if (sub === 'physics/robot.xml' && pkg.physicsBlobUrl) return pkg.physicsBlobUrl;
+      if (sub === 'robot.json' && pkg.manifestBlobUrl) return pkg.manifestBlobUrl;
+      if (sub === pkg.manifest.visualPath && pkg.visualBlobUrl) return pkg.visualBlobUrl;
+      if (sub === pkg.manifest.materialsPath && pkg.materialsBlobUrl) return pkg.materialsBlobUrl;
+      if (sub === pkg.manifest.physicsPath && pkg.physicsBlobUrl) return pkg.physicsBlobUrl;
     }
   }
   try {

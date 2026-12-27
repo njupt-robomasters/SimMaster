@@ -76,6 +76,13 @@ export function computeManifestHash(manifest: AssetManifest): string {
     `schema:${manifest.schemaVersion}`,
     `app:${manifest.appVersion}`,
   ];
+  // The scene catalog now lives outside files[] so its content has no separate SHA entry.
+  for (const arena of manifest.arenas ?? []) {
+    parts.push(JSON.stringify(['arena', arena.id, arena.labelKey, arena.enabled, arena.assetPath]));
+  }
+  for (const venue of manifest.venues ?? []) {
+    parts.push(JSON.stringify(['venue', venue.id, venue.labelKey, venue.assetPath, venue.envPath]));
+  }
 
   const sortedFiles = [...manifest.files].sort((a, b) => a.path.localeCompare(b.path));
   for (const file of sortedFiles) {

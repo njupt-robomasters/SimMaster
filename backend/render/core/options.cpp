@@ -143,7 +143,7 @@ RenderOptionsSchema RenderOptionsSchema::loadOrDefault(const fs::path &assetsDir
         const auto root = json::parse(kRenderSettings);
         if (auto *ver = root.find("schemaVersion")) out.schemaVersion = ver->asInt(2);
 
-        const fs::path manifestPath = assetsDir / "arenas" / "manifest.json";
+        const fs::path manifestPath = assetsDir / "manifest.json";
         json::Value manifestRoot;
         bool hasManifest = false;
         if (fs::is_regular_file(manifestPath, ec)) {
@@ -151,7 +151,7 @@ RenderOptionsSchema RenderOptionsSchema::loadOrDefault(const fs::path &assetsDir
                 manifestRoot = json::parse(readFileUtf8(manifestPath));
                 hasManifest = manifestRoot.isObject();
             } catch (const std::exception &ex) {
-                logMsg(LogLevel::Warn, "Invalid arena manifest: ", ex.what());
+                logMsg(LogLevel::Warn, "Invalid asset manifest: ", ex.what());
             }
         }
         const json::Value &arenaSrc = (hasManifest && manifestRoot.find("arenas")) ? manifestRoot : root;
@@ -451,7 +451,7 @@ fs::path findAssetsRoot(const fs::path &exeDir) {
     std::error_code ec;
     auto isValidAssets = [&](const fs::path &candidate) {
         return fs::is_regular_file(candidate / "i18n" / "zh-CN.json", ec) ||
-               fs::is_regular_file(candidate / "arenas" / "manifest.json", ec);
+               fs::is_regular_file(candidate / "manifest.json", ec);
     };
     const auto cwd = fs::current_path(ec);
     if (!cwd.empty()) {

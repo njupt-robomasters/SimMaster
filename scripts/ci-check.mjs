@@ -34,6 +34,7 @@ const DESKTOP_TEST_FILES = [
   path.join('desktop', 'test', 'logger.test.cjs'),
 ];
 const SCRIPTS_TEST_FILES = [
+  path.join('scripts', '__tests__', 'asset-layout.test.mjs'),
   path.join('scripts', '__tests__', 'launcher-naming.test.mjs'),
   path.join('scripts', '__tests__', 'package-slim.test.mjs'),
 ];

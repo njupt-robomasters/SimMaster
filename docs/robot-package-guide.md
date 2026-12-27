@@ -14,8 +14,8 @@ SimMaster 采用清单驱动的机器人描述体系，能力、关节、挂点�
 │   ├── robot.glb              # 必填，glTF 2.0 二进制单缓冲视觉模型（含 base_link，<= 28 节点）
 │   └── materials.json         # 必填，schemaVersion: 2（连杆关节绑定、材质组与可选 nir905）
 ├── physics/
-│   ├── robot.xml              # 必填，独立 MJCF（含 base_link 与 root_free 自由关节）
-│   └── collision/*.stl        # 必填，robot.xml 引用的米制凸包碰撞网格
+│   ├── mujoco.xml             # 必填，独立 MJCF（含 base_link 与 root_free 自由关节）
+│   └── collision/*.stl        # 必填，mujoco.xml 引用的米制凸包碰撞网格
 ├── ecu.json                   # 可选，schemaVersion: 2（真单片机板卡、总线与器件清单）
 ├── firmware/<boardId>.elf     # 可选，与 ecu.json 对应的出厂 ELF 固件
 ├── motors.json                # 可选，自定义/覆写电机参数库
@@ -40,7 +40,7 @@ SimMaster 采用清单驱动的机器人描述体系，能力、关节、挂点�
    ```bash
    pnpm run assets:build
    ```
-   管线会自动使用 Meshopt（14-bit 位置量化）与 WebP 压缩大型 GLB，合并可选近红外标定文件，并校验所有单文件 `< 25 MiB` 后写入 `assets/asset-manifest.json`。
+   管线使用 Meshopt（14-bit 位置量化）与 WebP 压缩大型 GLB，合并可选近红外标定文件，校验单文件 `≤ 25 MiB` 后更新 `assets/manifest.json`。已有 ZIP 包按 `robot.json` 声明的 `physicsPath`、`visualPath`、`materialsPath` 读取。
 3. 联机协议 `0.13.0` 按席位同步车型 `profileId`。战队多人联调自定义战车时，请确保成员本地安装一致的 `profileId` 与同版本包文件；比赛进行中锁定车型，非比赛时段切车保留当前位置与朝向。
 
 ## 核心清单规范
@@ -56,12 +56,12 @@ SimMaster 采用清单驱动的机器人描述体系，能力、关节、挂点�
 | `standingPose` | `baseHeightM`、`wheelRadiusM`、`collisionRadiusM`、`collisionHeightM`、`bodyHeightM` 及初始 `jointAnglesRad` |
 | `joints` | `gimbalYaw`、`gimbalPitch`（须声明 `minDeg`/`maxDeg`）与驱动轮关节及偏移 `offsetMj` |
 | `directDrive` | 直控最大速度、加减速、小陀螺速率/加速度、跳跃初速、爬坡/越障能力与限功配置 |
-| `syncJoints` | 1–64 个不重名同步关节，按网络传输顺序排列，均须存在于 `robot.xml` 且被 `materials.json` 的 `links` 覆盖 |
+| `syncJoints` | 1–64 个不重名同步关节，按网络传输顺序排列，均须存在于 `mujoco.xml` 且被 `materials.json` 的 `links` 覆盖 |
 | `kinematics` | 至少 2 个 `wheelJoints`；`canStrafe`（全向平移开关）；`canJump`；可选 `selfCollision: false`；轮腿声明 `thighLengthM`/`calfLengthM`/`lowLengthM`/`middleLengthM`/`highLengthM`；折叠机构声明 `fold`（`smallYawJoint`、`pitchJoint`、`followerJoint` 与折展几何参数） |
 | `transmissions` | 双轮五连杆按 `symmetric_five_bar` 声明左右 `wheelJoint`、可选 `tendon` 与 `[hip, knee]` 关节 |
 | `mounts` | `armor`（ID `0..3` 按前/左/后/右挂于 `base_link`，含 `localPosMj` 与非零 `outwardNormalMj`）；`muzzle` 与 `fpv` 同挂 `gimbalPitch.link`；`tpv`、`rearLed`（可选）、`industrialCameras`、`lidars`（按数组顺序分配雷达源地址） |
 
-### `physics/robot.xml`（MJCF）
+### `physics/mujoco.xml`（MJCF）
 
 - 必须为自包含 `<mujoco>` 文档，禁止 `<include>`。
 - 仅包含一个名为 `base_link` 的根体，其下挂载唯一的 `<freejoint name="root_free"/>`。

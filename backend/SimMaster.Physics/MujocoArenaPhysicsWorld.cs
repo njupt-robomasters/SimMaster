@@ -251,7 +251,7 @@ public sealed unsafe class MujocoArenaPhysicsWorld : IDisposable
                 }
             }
 
-            // Respect robot.xml conaffinity="1" (no spurious self-collision) while enabling bit 2 (remote mocap obstacles).
+            // Respect robot MJCF conaffinity="1" (no spurious self-collision) while enabling bit 2 (remote mocap obstacles).
             const int robotAffinity = 5;
             for (int g = 0; g < _ngeom; g++)
             {

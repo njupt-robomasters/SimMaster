@@ -1,17 +1,55 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.13.0",
-  "generatedAtIso": "2026-12-27T00:26:54.128Z",
+  "generatedAtIso": "2026-12-27T01:56:23.692Z",
   "maxSingleFileBytes": 15018504,
-  "totalBytes": 71299849,
+  "totalBytes": 71260252,
+  "arenas": [
+    {
+      "id": "rmuc2027_7v7",
+      "labelKey": "arena.rmuc2027_7v7.label",
+      "enabled": true,
+      "assetPath": "arenas/rmuc2027_7v7/field.glb"
+    },
+    {
+      "id": "rmul2027_3v3",
+      "labelKey": "arena.rmul2027_3v3.label",
+      "enabled": true,
+      "assetPath": "arenas/rmul2027_3v3/field.glb"
+    },
+    {
+      "id": "rmul2027_1v1",
+      "labelKey": "arena.rmul2027_1v1.label",
+      "enabled": true,
+      "assetPath": "arenas/rmul2027_1v1/field.glb"
+    },
+    {
+      "id": "lab_flat",
+      "labelKey": "arena.lab_flat.label",
+      "enabled": true,
+      "assetPath": "arenas/lab_flat/field.glb"
+    }
+  ],
+  "venues": [
+    {
+      "id": "default_studio",
+      "labelKey": "venue.default_studio.label",
+      "assetPath": "environments/default_studio/stadium.glb",
+      "envPath": "environments/default_studio/env.hdr"
+    },
+    {
+      "id": "none",
+      "labelKey": "venue.none.label"
+    }
+  ],
   "bundles": {
     "core": {
       "id": "core",
       "labelKey": "assetBundle.core",
       "stage": 0,
       "kind": "core",
-      "totalBytes": 1922631,
-      "fileCount": 50,
+      "totalBytes": 1883216,
+      "fileCount": 48,
       "dependencies": []
     },
     "shared_arena_textures": {
@@ -30,7 +68,7 @@
       "labelKey": "arena.lab_flat.label",
       "stage": 1,
       "kind": "arena",
-      "totalBytes": 39339,
+      "totalBytes": 39291,
       "fileCount": 4,
       "dependencies": [
         "core",
@@ -42,7 +80,7 @@
       "labelKey": "arena.rmul2027_1v1.label",
       "stage": 1,
       "kind": "arena",
-      "totalBytes": 296286,
+      "totalBytes": 296174,
       "fileCount": 4,
       "dependencies": [
         "core",
@@ -54,7 +92,7 @@
       "labelKey": "arena.rmul2027_3v3.label",
       "stage": 1,
       "kind": "arena",
-      "totalBytes": 511116,
+      "totalBytes": 511004,
       "fileCount": 4,
       "dependencies": [
         "core",
@@ -66,7 +104,7 @@
       "labelKey": "arena.rmuc2027_7v7.label",
       "stage": 1,
       "kind": "arena",
-      "totalBytes": 28501262,
+      "totalBytes": 28501302,
       "fileCount": 16,
       "dependencies": [
         "core",
@@ -79,10 +117,11 @@
       "labelKey": "venue.default_studio.label",
       "stage": 1,
       "kind": "venue",
-      "totalBytes": 3136094,
+      "totalBytes": 3136142,
       "fileCount": 2,
       "dependencies": [
-        "core"
+        "core",
+        "shared_arena_textures"
       ]
     },
     "robot_wheel_leg": {
@@ -90,7 +129,7 @@
       "labelKey": "robotPackage.WheelLeggedInfantry",
       "stage": 1,
       "kind": "robot",
-      "totalBytes": 13047886,
+      "totalBytes": 13047887,
       "fileCount": 14,
       "dependencies": [
         "core"
@@ -101,7 +140,7 @@
       "labelKey": "robotPackage.TunnelSentry",
       "stage": 1,
       "kind": "robot",
-      "totalBytes": 9027868,
+      "totalBytes": 9027869,
       "fileCount": 12,
       "dependencies": [
         "core"
@@ -122,8 +161,8 @@
   "files": [
     {
       "path": "arenas/lab_flat/field.glb",
-      "sizeBytes": 27432,
-      "sha256": "7e1ca179d61da46c6a0d0bbd6fec928343f39e6a8fc748c8aa65efc4180a5ea1",
+      "sizeBytes": 27384,
+      "sha256": "81a805b0ecdc5e0d05035b00ee83dea7e5f61fbd747abb9234390337595cde33",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_lab_flat",
       "stage": 1,
@@ -148,21 +187,12 @@
       "compression": "none"
     },
     {
-      "path": "arenas/lab_flat/physics/arena.xml",
+      "path": "arenas/lab_flat/physics/mujoco.xml",
       "sizeBytes": 428,
       "sha256": "5d417ee8bd4c8efdc60c65026602ddc45baa9cb99ca03bd3193e0b86402335e6",
       "contentType": "application/xml",
       "bundleId": "arena_lab_flat",
       "stage": 1,
-      "compression": "none"
-    },
-    {
-      "path": "arenas/manifest.json",
-      "sizeBytes": 957,
-      "sha256": "0467c532521246c78d3fcf43f9c3383227f921c513dc0f786fed4f54a5cae73e",
-      "contentType": "application/json",
-      "bundleId": "core",
-      "stage": 0,
       "compression": "none"
     },
     {
@@ -203,15 +233,15 @@
     },
     {
       "path": "arenas/rmuc2027_7v7/perimeter.glb",
-      "sizeBytes": 173164,
-      "sha256": "bd83c03c539caeecfbd95725036235fe3c841f006f05189f09b57cf2042cf122",
+      "sizeBytes": 173204,
+      "sha256": "2398c1ed4c198768b8d3aca58bc239b44470edb3db480617aa6adff6e668e7dc",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_rmuc2027_7v7",
       "stage": 1,
       "compression": "none"
     },
     {
-      "path": "arenas/rmuc2027_7v7/physics/arena.xml",
+      "path": "arenas/rmuc2027_7v7/physics/mujoco.xml",
       "sizeBytes": 532990,
       "sha256": "10f69b02ce920c29262d338ddada55ec28a606eeed4973292ceb1640ad021383",
       "contentType": "application/xml",
@@ -310,180 +340,9 @@
       "compression": "none"
     },
     {
-      "path": "arenas/rmuc2027_7v7/textures/cad-mr.webp",
-      "sizeBytes": 4680,
-      "sha256": "8a04ec82651d1a59dfd7f8f0e34ad7e34347eda3bc700a149540fe85276fc4d4",
-      "contentType": "image/webp",
-      "bundleId": "shared_arena_textures",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "arenas/rmuc2027_7v7/textures/concrete-color.webp",
-      "sizeBytes": 297602,
-      "sha256": "e9fe61d0b0cab16539fd38a2a22008244e73738877555d2e14e8aec47644b17a",
-      "contentType": "image/webp",
-      "bundleId": "shared_arena_textures",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "arenas/rmuc2027_7v7/textures/concrete-mr.webp",
-      "sizeBytes": 4338,
-      "sha256": "0787f5affad40de6b394d4e1da790756508e2a6ef9ecaa52e1ca4e7d98b7d637",
-      "contentType": "image/webp",
-      "bundleId": "shared_arena_textures",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "arenas/rmuc2027_7v7/textures/concrete-normal.webp",
-      "sizeBytes": 134870,
-      "sha256": "dd976e938eeb456e963065efdbdf7a736eb590cb667b67209e9d102add9ee2e1",
-      "contentType": "image/webp",
-      "bundleId": "shared_arena_textures",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "arenas/rmuc2027_7v7/textures/court-color.webp",
-      "sizeBytes": 134086,
-      "sha256": "ffaaf618b36585cbe0f84842bf9f8d803f094ed93cf77f26bfbf207019f546d8",
-      "contentType": "image/webp",
-      "bundleId": "shared_arena_textures",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "arenas/rmuc2027_7v7/textures/court-mr.webp",
-      "sizeBytes": 4338,
-      "sha256": "0787f5affad40de6b394d4e1da790756508e2a6ef9ecaa52e1ca4e7d98b7d637",
-      "contentType": "image/webp",
-      "bundleId": "shared_arena_textures",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "arenas/rmuc2027_7v7/textures/court-normal.webp",
-      "sizeBytes": 134870,
-      "sha256": "dd976e938eeb456e963065efdbdf7a736eb590cb667b67209e9d102add9ee2e1",
-      "contentType": "image/webp",
-      "bundleId": "shared_arena_textures",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "arenas/rmuc2027_7v7/textures/deck-color.webp",
-      "sizeBytes": 215472,
-      "sha256": "5d9d6cb77b919cccffb4e789fa5de2af608d1e65761ffed5ab15565df8220da6",
-      "contentType": "image/webp",
-      "bundleId": "shared_arena_textures",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "arenas/rmuc2027_7v7/textures/deck-mr.webp",
-      "sizeBytes": 4338,
-      "sha256": "0787f5affad40de6b394d4e1da790756508e2a6ef9ecaa52e1ca4e7d98b7d637",
-      "contentType": "image/webp",
-      "bundleId": "shared_arena_textures",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "arenas/rmuc2027_7v7/textures/deck-normal.webp",
-      "sizeBytes": 134870,
-      "sha256": "dd976e938eeb456e963065efdbdf7a736eb590cb667b67209e9d102add9ee2e1",
-      "contentType": "image/webp",
-      "bundleId": "shared_arena_textures",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "arenas/rmuc2027_7v7/textures/flat-normal.png",
-      "sizeBytes": 69,
-      "sha256": "b1ba25ca729a28c798a99a1a0bcf9310d0994a55b4f9d1a36f163fb31676cecf",
-      "contentType": "image/png",
-      "bundleId": "shared_arena_textures",
-      "stage": 1,
-      "compression": "none"
-    },
-    {
-      "path": "arenas/rmuc2027_7v7/textures/led-emission.png",
-      "sizeBytes": 76,
-      "sha256": "7d001f8fab18d1119fc5976ea2f716929d139013e9b4fcec48c9531b7ca4212c",
-      "contentType": "image/png",
-      "bundleId": "shared_arena_textures",
-      "stage": 1,
-      "compression": "none"
-    },
-    {
-      "path": "arenas/rmuc2027_7v7/textures/metal-color.webp",
-      "sizeBytes": 33914,
-      "sha256": "5ad28766ceb942044a1c4ad9a48c15b0667b588b1a3968e1238ceda72f97b06f",
-      "contentType": "image/webp",
-      "bundleId": "shared_arena_textures",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "arenas/rmuc2027_7v7/textures/metal-mr.webp",
-      "sizeBytes": 47550,
-      "sha256": "a7c5ef2d05116e6c0b637bf4153a3496764665999942f6f493fbb3f1b9633639",
-      "contentType": "image/webp",
-      "bundleId": "shared_arena_textures",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "arenas/rmuc2027_7v7/textures/metal-normal.webp",
-      "sizeBytes": 17250,
-      "sha256": "8906df84ddee8ab7d104ba113151e8bfd4e6e488adc103db3f87e3d2a2fc8f9e",
-      "contentType": "image/webp",
-      "bundleId": "shared_arena_textures",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "arenas/rmuc2027_7v7/textures/perimeter-net.png",
-      "sizeBytes": 457,
-      "sha256": "30222c80981d99c49a648e2f360fac4c7440dd32fc319a7182bb2ea1e9eb7618",
-      "contentType": "image/png",
-      "bundleId": "shared_arena_textures",
-      "stage": 1,
-      "compression": "none"
-    },
-    {
-      "path": "arenas/rmuc2027_7v7/textures/rubber-color.webp",
-      "sizeBytes": 5248,
-      "sha256": "ae23a6f28475e78013d9640938cb0c180f40df53014e9247c71199ff344391dc",
-      "contentType": "image/webp",
-      "bundleId": "shared_arena_textures",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "arenas/rmuc2027_7v7/textures/rubber-mr.webp",
-      "sizeBytes": 4306,
-      "sha256": "c5a81933a89714c7f202bb07b0e37e81b99b6c227af916dabee6ceb7e9d0113c",
-      "contentType": "image/webp",
-      "bundleId": "shared_arena_textures",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
-      "path": "arenas/rmuc2027_7v7/textures/rubber-normal.webp",
-      "sizeBytes": 333384,
-      "sha256": "cc9cf8147c4de27e87d1d96d8ff2aaafb745d89728bd26e3b42617e02ff48d8d",
-      "contentType": "image/webp",
-      "bundleId": "shared_arena_textures",
-      "stage": 1,
-      "compression": "webp"
-    },
-    {
       "path": "arenas/rmul2027_1v1/field.glb",
-      "sizeBytes": 242276,
-      "sha256": "3024f5522d3eea365e3abbdc131ed5fb97f15af21ccc93667bc61987e2c7f509",
+      "sizeBytes": 242124,
+      "sha256": "2dcb5340aef2b36ec4faf4ad54e9eadc8b739042a3479d72c63d51d8feb35685",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_rmul2027_1v1",
       "stage": 1,
@@ -500,15 +359,15 @@
     },
     {
       "path": "arenas/rmul2027_1v1/perimeter.glb",
-      "sizeBytes": 47296,
-      "sha256": "8446dc52bbe4bf7fff49a65675527def0f55f5bb2ea69109749fbcadf9543cc1",
+      "sizeBytes": 47336,
+      "sha256": "52c54aa8641e65bfd05075b4c0c41bd5be819adb0e13829d69e6811c2b549c0a",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_rmul2027_1v1",
       "stage": 1,
       "compression": "none"
     },
     {
-      "path": "arenas/rmul2027_1v1/physics/arena.xml",
+      "path": "arenas/rmul2027_1v1/physics/mujoco.xml",
       "sizeBytes": 1927,
       "sha256": "b1fc5cc0705e7ad60fd4e534358700e4bb4f0b8367abdbd20daf600d9418e326",
       "contentType": "application/xml",
@@ -518,8 +377,8 @@
     },
     {
       "path": "arenas/rmul2027_3v3/field.glb",
-      "sizeBytes": 398928,
-      "sha256": "f0ee6414353fa358db6c5cf4bc2cc09a7cf8c78e31b88948a1acae0e06dd836d",
+      "sizeBytes": 398776,
+      "sha256": "bbb6cd18f4868c2324278f84a72d77144f07cc5d4f260af8f97c893f61c47e14",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_rmul2027_3v3",
       "stage": 1,
@@ -536,15 +395,15 @@
     },
     {
       "path": "arenas/rmul2027_3v3/perimeter.glb",
-      "sizeBytes": 85604,
-      "sha256": "f59c178af975e77f599555ab084197a288270ca3b34192f8af2da57199bf7cc4",
+      "sizeBytes": 85644,
+      "sha256": "fa302e61b142f42fdd564d029d4d457534acd1fccd1e2d2bc411c7b21c36bcd3",
       "contentType": "model/gltf-binary",
       "bundleId": "arena_rmul2027_3v3",
       "stage": 1,
       "compression": "none"
     },
     {
-      "path": "arenas/rmul2027_3v3/physics/arena.xml",
+      "path": "arenas/rmul2027_3v3/physics/mujoco.xml",
       "sizeBytes": 9390,
       "sha256": "ab46a69719f15a0010ab07f37f45789e5cc8ee73422ac8639cf739fe5b7a12cb",
       "contentType": "application/xml",
@@ -553,7 +412,7 @@
       "compression": "none"
     },
     {
-      "path": "audio/countdown_5s.mp3",
+      "path": "audio/bgm/countdown_5s.mp3",
       "sizeBytes": 166181,
       "sha256": "3a0af22471bcb715c3e15450e98773880c2660573786eb75f1e5d9c7e5567795",
       "contentType": "audio/mpeg",
@@ -562,7 +421,7 @@
       "compression": "none"
     },
     {
-      "path": "audio/match_end.mp3",
+      "path": "audio/bgm/match_end.mp3",
       "sizeBytes": 461470,
       "sha256": "cdb7279f07e65a23f12e6046cafe4e9d2b883ee24a0e164943f30bad78118da1",
       "contentType": "audio/mpeg",
@@ -571,7 +430,7 @@
       "compression": "none"
     },
     {
-      "path": "audio/match_loop.mp3",
+      "path": "audio/bgm/match_loop.mp3",
       "sizeBytes": 2670802,
       "sha256": "29645c5082d4f9eaaac10e7e5c4c0114c514233072915284c273c1f041c3316f",
       "contentType": "audio/mpeg",
@@ -580,7 +439,7 @@
       "compression": "none"
     },
     {
-      "path": "audio/prep_3min.mp3",
+      "path": "audio/bgm/prep_3min.mp3",
       "sizeBytes": 6793551,
       "sha256": "abec0ec0e42ca7c9e68d822b040cbc04a404f51d8a883533e4b7a04fb72175ca",
       "contentType": "audio/mpeg",
@@ -589,7 +448,7 @@
       "compression": "none"
     },
     {
-      "path": "audio/robot_heart.mp3",
+      "path": "audio/bgm/robot_heart.mp3",
       "sizeBytes": 3841296,
       "sha256": "649ab00ca7dbfa95a2e5c584a26062af0f03c882017cc0b10f84d6bb86026f1e",
       "contentType": "audio/mpeg",
@@ -787,6 +646,24 @@
       "compression": "none"
     },
     {
+      "path": "environments/default_studio/env.hdr",
+      "sizeBytes": 2115634,
+      "sha256": "fbe4aca23a5d2736279d5c8a9c11a0e45157b9e99de37ef57c183fa71401ab8f",
+      "contentType": "image/vnd.radiance",
+      "bundleId": "venue_default_studio",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "environments/default_studio/stadium.glb",
+      "sizeBytes": 1020508,
+      "sha256": "acb7932278b8630905a0854937c8706e5dbbde378e79422e5a8cb40ea33bf608",
+      "contentType": "model/gltf-binary",
+      "bundleId": "venue_default_studio",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
       "path": "i18n/en-US.json",
       "sizeBytes": 74782,
       "sha256": "941561c0c129185705c99b1e21020b3a59b900e4d02e3ff4c9079092838752ae",
@@ -850,7 +727,61 @@
       "compression": "none"
     },
     {
-      "path": "images/icons/blue_drone.png",
+      "path": "images/stickers/1.png",
+      "sizeBytes": 2563,
+      "sha256": "ef455ce01be492f8ec4e5fcec08746315b2a24e6ef066c893d1033bdc7a7a016",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/stickers/2.png",
+      "sizeBytes": 7429,
+      "sha256": "8d7c042ca3b290917a3451a96d13a82436e55c8290243ae698907a59afdb61e9",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/stickers/3.png",
+      "sizeBytes": 8846,
+      "sha256": "453b0b73d52a98f1d7a410fbe744fe8d5290643d1b5615249e263d71329f2230",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/stickers/4.png",
+      "sizeBytes": 4210,
+      "sha256": "dd7e606ebd40ebedef52aa876a4cde875f891ee2a6857ad612161fa387db01ef",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/stickers/5.png",
+      "sizeBytes": 7148,
+      "sha256": "466cb74890541a7c6037c8405675b7cd377be540965353693626c8839e6f7658",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/stickers/7.png",
+      "sizeBytes": 9824,
+      "sha256": "0e8adc9ee02582d0a1c12a4d81d6d174d5890c3b5633b7df83e14afda8876a70",
+      "contentType": "image/png",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/ui/icons/blue_drone.png",
       "sizeBytes": 3404,
       "sha256": "2b24d027fc15ea129a5bbe9fa52ecf6ad9e88e69157ee23c32ecc899d7be1a21",
       "contentType": "image/png",
@@ -859,7 +790,7 @@
       "compression": "none"
     },
     {
-      "path": "images/icons/blue_engineer.png",
+      "path": "images/ui/icons/blue_engineer.png",
       "sizeBytes": 4893,
       "sha256": "da66806345b1673e1f5fc545f1a72559537a8dac627bd564bc443a59c908a08b",
       "contentType": "image/png",
@@ -868,7 +799,7 @@
       "compression": "none"
     },
     {
-      "path": "images/icons/blue_hero.png",
+      "path": "images/ui/icons/blue_hero.png",
       "sizeBytes": 3851,
       "sha256": "3ce1c603bb83da7d4f330d76d2a1654c0993b6324ac6575658b99667caf0e782",
       "contentType": "image/png",
@@ -877,7 +808,7 @@
       "compression": "none"
     },
     {
-      "path": "images/icons/blue_infantry.png",
+      "path": "images/ui/icons/blue_infantry.png",
       "sizeBytes": 4020,
       "sha256": "99cc811ea8469d3599c631052656546f87a5f7c27fea9899cd72ecf52dd0d02e",
       "contentType": "image/png",
@@ -886,7 +817,7 @@
       "compression": "none"
     },
     {
-      "path": "images/icons/blue_sentry.png",
+      "path": "images/ui/icons/blue_sentry.png",
       "sizeBytes": 4207,
       "sha256": "0422a3b1382cb5ec16281cd9556547ce6d72f04df35176e04165f5a915e7a666",
       "contentType": "image/png",
@@ -895,7 +826,7 @@
       "compression": "none"
     },
     {
-      "path": "images/icons/my_robot_portrait.png",
+      "path": "images/ui/icons/my_robot_portrait.png",
       "sizeBytes": 17416,
       "sha256": "3ee47281414b365c8dd97c97a0da85358e0e3047550aba172cac14dcf3057794",
       "contentType": "image/png",
@@ -904,7 +835,7 @@
       "compression": "none"
     },
     {
-      "path": "images/icons/red_drone.png",
+      "path": "images/ui/icons/red_drone.png",
       "sizeBytes": 3519,
       "sha256": "4e65ef546cc5d2754f6c6b29ba672d12f2f959cabb15f5a947bf0f151b9f8a36",
       "contentType": "image/png",
@@ -913,7 +844,7 @@
       "compression": "none"
     },
     {
-      "path": "images/icons/red_engineer.png",
+      "path": "images/ui/icons/red_engineer.png",
       "sizeBytes": 4703,
       "sha256": "a8932254829a26bbef900668db6736f2db9affd74c23668e467426525a13b0cf",
       "contentType": "image/png",
@@ -922,7 +853,7 @@
       "compression": "none"
     },
     {
-      "path": "images/icons/red_hero.png",
+      "path": "images/ui/icons/red_hero.png",
       "sizeBytes": 3917,
       "sha256": "7dd46027bfe3f5605645b45f054b50002f831991cbd53107523cb4798d3d365f",
       "contentType": "image/png",
@@ -931,7 +862,7 @@
       "compression": "none"
     },
     {
-      "path": "images/icons/red_infantry.png",
+      "path": "images/ui/icons/red_infantry.png",
       "sizeBytes": 4035,
       "sha256": "73f24ca50f79dffdb839175e56d9fa94d18f0eb2c40480f0179a0b6a40007723",
       "contentType": "image/png",
@@ -940,7 +871,7 @@
       "compression": "none"
     },
     {
-      "path": "images/icons/red_sentry.png",
+      "path": "images/ui/icons/red_sentry.png",
       "sizeBytes": 4119,
       "sha256": "50a1024f12a5a99e9a0227862d9c73fd2b5d6aceb1e232daa2b74ccbab40bd9b",
       "contentType": "image/png",
@@ -953,69 +884,6 @@
       "sizeBytes": 8200,
       "sha256": "c5050c4978c73d73f61b73752aa97c00503bd7da92b6844db460deec7e5259cb",
       "contentType": "image/svg+xml",
-      "bundleId": "core",
-      "stage": 0,
-      "compression": "none"
-    },
-    {
-      "path": "robots/common/stickers/1.png",
-      "sizeBytes": 2563,
-      "sha256": "ef455ce01be492f8ec4e5fcec08746315b2a24e6ef066c893d1033bdc7a7a016",
-      "contentType": "image/png",
-      "bundleId": "core",
-      "stage": 0,
-      "compression": "none"
-    },
-    {
-      "path": "robots/common/stickers/2.png",
-      "sizeBytes": 7429,
-      "sha256": "8d7c042ca3b290917a3451a96d13a82436e55c8290243ae698907a59afdb61e9",
-      "contentType": "image/png",
-      "bundleId": "core",
-      "stage": 0,
-      "compression": "none"
-    },
-    {
-      "path": "robots/common/stickers/3.png",
-      "sizeBytes": 8846,
-      "sha256": "453b0b73d52a98f1d7a410fbe744fe8d5290643d1b5615249e263d71329f2230",
-      "contentType": "image/png",
-      "bundleId": "core",
-      "stage": 0,
-      "compression": "none"
-    },
-    {
-      "path": "robots/common/stickers/4.png",
-      "sizeBytes": 4210,
-      "sha256": "dd7e606ebd40ebedef52aa876a4cde875f891ee2a6857ad612161fa387db01ef",
-      "contentType": "image/png",
-      "bundleId": "core",
-      "stage": 0,
-      "compression": "none"
-    },
-    {
-      "path": "robots/common/stickers/5.png",
-      "sizeBytes": 7148,
-      "sha256": "466cb74890541a7c6037c8405675b7cd377be540965353693626c8839e6f7658",
-      "contentType": "image/png",
-      "bundleId": "core",
-      "stage": 0,
-      "compression": "none"
-    },
-    {
-      "path": "robots/common/stickers/7.png",
-      "sizeBytes": 9824,
-      "sha256": "0e8adc9ee02582d0a1c12a4d81d6d174d5890c3b5633b7df83e14afda8876a70",
-      "contentType": "image/png",
-      "bundleId": "core",
-      "stage": 0,
-      "compression": "none"
-    },
-    {
-      "path": "robots/common/stickers/atlas.png",
-      "sizeBytes": 38458,
-      "sha256": "38e832ed890bc07cb35e41ca917b4dcca143206fe40f50f3650dd237a384e223",
-      "contentType": "image/png",
       "bundleId": "core",
       "stage": 0,
       "compression": "none"
@@ -1111,7 +979,7 @@
       "compression": "none"
     },
     {
-      "path": "robots/tunnel_sentry/physics/robot.xml",
+      "path": "robots/tunnel_sentry/physics/mujoco.xml",
       "sizeBytes": 50692,
       "sha256": "10ac488ac84f9735bfc059da82b57823fb0d50c87e155f09884d9a368ca65c0b",
       "contentType": "application/xml",
@@ -1121,8 +989,8 @@
     },
     {
       "path": "robots/tunnel_sentry/robot.json",
-      "sizeBytes": 5281,
-      "sha256": "604dbf265bd9919542aac5fba4f21dcb01b3531bc1c27682849bc299433adeef",
+      "sizeBytes": 5282,
+      "sha256": "99c950ef86a219499004efc41f079c8221be26a1e1024e6ea8e68524ca434a20",
       "contentType": "application/json",
       "bundleId": "robot_tunnel_sentry",
       "stage": 1,
@@ -1237,7 +1105,7 @@
       "compression": "none"
     },
     {
-      "path": "robots/wheel_leg/physics/robot.xml",
+      "path": "robots/wheel_leg/physics/mujoco.xml",
       "sizeBytes": 18830,
       "sha256": "718d337c20daf6f03d1ea281e9080f5a5b6a9fe1b6a876c7b71d5dfc2cc83af5",
       "contentType": "application/xml",
@@ -1247,30 +1115,183 @@
     },
     {
       "path": "robots/wheel_leg/robot.json",
-      "sizeBytes": 5754,
-      "sha256": "c2f52799cc02ce7695a7c4fb9854c2e0a079680dbac0bc88ade4c2905bab65ed",
+      "sizeBytes": 5755,
+      "sha256": "053efe7f94045f8fb0cd35377b3fb47d8383dd47f74e26e3f28f8719a7fcf390",
       "contentType": "application/json",
       "bundleId": "robot_wheel_leg",
       "stage": 1,
       "compression": "none"
     },
     {
-      "path": "venues/default_studio/env.hdr",
-      "sizeBytes": 2115634,
-      "sha256": "fbe4aca23a5d2736279d5c8a9c11a0e45157b9e99de37ef57c183fa71401ab8f",
-      "contentType": "image/vnd.radiance",
-      "bundleId": "venue_default_studio",
+      "path": "textures/cad-mr.webp",
+      "sizeBytes": 4680,
+      "sha256": "8a04ec82651d1a59dfd7f8f0e34ad7e34347eda3bc700a149540fe85276fc4d4",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "textures/concrete-color.webp",
+      "sizeBytes": 297602,
+      "sha256": "e9fe61d0b0cab16539fd38a2a22008244e73738877555d2e14e8aec47644b17a",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "textures/concrete-mr.webp",
+      "sizeBytes": 4338,
+      "sha256": "0787f5affad40de6b394d4e1da790756508e2a6ef9ecaa52e1ca4e7d98b7d637",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "textures/concrete-normal.webp",
+      "sizeBytes": 134870,
+      "sha256": "dd976e938eeb456e963065efdbdf7a736eb590cb667b67209e9d102add9ee2e1",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "textures/court-color.webp",
+      "sizeBytes": 134086,
+      "sha256": "ffaaf618b36585cbe0f84842bf9f8d803f094ed93cf77f26bfbf207019f546d8",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "textures/court-mr.webp",
+      "sizeBytes": 4338,
+      "sha256": "0787f5affad40de6b394d4e1da790756508e2a6ef9ecaa52e1ca4e7d98b7d637",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "textures/court-normal.webp",
+      "sizeBytes": 134870,
+      "sha256": "dd976e938eeb456e963065efdbdf7a736eb590cb667b67209e9d102add9ee2e1",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "textures/deck-color.webp",
+      "sizeBytes": 215472,
+      "sha256": "5d9d6cb77b919cccffb4e789fa5de2af608d1e65761ffed5ab15565df8220da6",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "textures/deck-mr.webp",
+      "sizeBytes": 4338,
+      "sha256": "0787f5affad40de6b394d4e1da790756508e2a6ef9ecaa52e1ca4e7d98b7d637",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "textures/deck-normal.webp",
+      "sizeBytes": 134870,
+      "sha256": "dd976e938eeb456e963065efdbdf7a736eb590cb667b67209e9d102add9ee2e1",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "textures/flat-normal.png",
+      "sizeBytes": 69,
+      "sha256": "b1ba25ca729a28c798a99a1a0bcf9310d0994a55b4f9d1a36f163fb31676cecf",
+      "contentType": "image/png",
+      "bundleId": "shared_arena_textures",
       "stage": 1,
       "compression": "none"
     },
     {
-      "path": "venues/default_studio/venue.glb",
-      "sizeBytes": 1020460,
-      "sha256": "1493a7305c04211f50c419b58c576068bcf3f677d5e18498353fadd18c2a46a9",
-      "contentType": "model/gltf-binary",
-      "bundleId": "venue_default_studio",
+      "path": "textures/led-emission.png",
+      "sizeBytes": 76,
+      "sha256": "7d001f8fab18d1119fc5976ea2f716929d139013e9b4fcec48c9531b7ca4212c",
+      "contentType": "image/png",
+      "bundleId": "shared_arena_textures",
       "stage": 1,
       "compression": "none"
+    },
+    {
+      "path": "textures/metal-color.webp",
+      "sizeBytes": 33914,
+      "sha256": "5ad28766ceb942044a1c4ad9a48c15b0667b588b1a3968e1238ceda72f97b06f",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "textures/metal-mr.webp",
+      "sizeBytes": 47550,
+      "sha256": "a7c5ef2d05116e6c0b637bf4153a3496764665999942f6f493fbb3f1b9633639",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "textures/metal-normal.webp",
+      "sizeBytes": 17250,
+      "sha256": "8906df84ddee8ab7d104ba113151e8bfd4e6e488adc103db3f87e3d2a2fc8f9e",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "textures/perimeter-net.png",
+      "sizeBytes": 457,
+      "sha256": "30222c80981d99c49a648e2f360fac4c7440dd32fc319a7182bb2ea1e9eb7618",
+      "contentType": "image/png",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "none"
+    },
+    {
+      "path": "textures/rubber-color.webp",
+      "sizeBytes": 5248,
+      "sha256": "ae23a6f28475e78013d9640938cb0c180f40df53014e9247c71199ff344391dc",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "textures/rubber-mr.webp",
+      "sizeBytes": 4306,
+      "sha256": "c5a81933a89714c7f202bb07b0e37e81b99b6c227af916dabee6ceb7e9d0113c",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
+    },
+    {
+      "path": "textures/rubber-normal.webp",
+      "sizeBytes": 333384,
+      "sha256": "cc9cf8147c4de27e87d1d96d8ff2aaafb745d89728bd26e3b42617e02ff48d8d",
+      "contentType": "image/webp",
+      "bundleId": "shared_arena_textures",
+      "stage": 1,
+      "compression": "webp"
     }
   ]
 }

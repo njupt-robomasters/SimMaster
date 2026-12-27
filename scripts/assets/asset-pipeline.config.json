@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "appVersion": "0.1.0",
+  "appVersion": "0.13.0",
   "maxSingleFileBytes": 26214400,
   "defaultSourceDir": "assets",
   "outputDir": "assets",
@@ -19,10 +19,7 @@
     "enabled": true,
     "minBytesToConvert": 262144,
     "quality": 85,
-    "includePrefixes": [
-      "arenas/rmuc2027_7v7/textures/",
-      "arenas/rmuc2027_7v7/floor-print.png"
-    ]
+    "includePrefixes": ["textures/"]
   },
   "bundles": {
     "core": {
@@ -65,7 +62,7 @@
       "labelKey": "venue.default_studio.label",
       "stage": 1,
       "kind": "venue",
-      "dependencies": ["core"]
+      "dependencies": ["core", "shared_arena_textures"]
     },
     "robot_wheel_leg": {
       "labelKey": "robotPackage.WheelLeggedInfantry",

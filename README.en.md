@@ -88,7 +88,7 @@ Switch seamlessly between First-Person, Third-Person, Broadcast, Top-Down, and F
 
 ## Built-in Open-Source Robots
 
-Every robot's capabilities, joints, mounts, MCU boards, and device protocols are defined declaratively (`robot.json`, `physics/robot.xml`, `model/robot.glb`, and optional `ecu.json`). SimMaster includes two production-ready open-source robots and supports adding custom team robots via `assets/robots/<profileId>/` and the `cad/` offline STEP pipeline.
+Every robot's capabilities, joints, mounts, MCU boards, and device protocols are defined declaratively (`robot.json`, `physics/mujoco.xml`, `model/robot.glb`, and optional `ecu.json`). SimMaster includes two production-ready open-source robots and supports adding custom team robots via `assets/robots/<profileId>/` and the `cad/` offline STEP pipeline.
 
 <div align="center">
   <img src="docs/media/showcase-robots.jpg" alt="SimMaster Built-in Open-Source Robots: Wheel-Legged Infantry (left) and Folding Tunnel Sentry (right)" width="100%" />
@@ -172,7 +172,7 @@ python3 SimSensors.py lidar check      # Verify MID-360 UDP discovery, point clo
 
 | Guide | Topics Covered |
 | :--- | :--- |
-| **[Robot Package Guide](docs/robot-package-guide.md)** | Right-handed Z-up conventions, `robot.json` / `robot.xml` / `materials.json` / `ecu.json` schemas & asset compression |
+| **[Robot Package Guide](docs/robot-package-guide.md)** | Right-handed Z-up conventions, `robot.json` / `mujoco.xml` / `materials.json` / `ecu.json` schemas & asset compression |
 | **[MCU Simulation & Algorithm Sensors Guide](docs/mcu-and-sensors-guide.md)** | Renode 1 kHz simulation, virtual VT13, 100 Hz oscilloscope, OpenOCD SWD/GDB, WSL2/Linux USB/IP cameras & serial, MID-360 LiDAR & `SimSensors.py` |
 | **[WebRTC Multiplayer Guide](docs/multiplayer-webrtc-guide.md)** | 4-channel Proto3 contract, zero-account PKCS#8 identity, MQTT/Nostr relays, STUN diagnostics & self-hosted `coturn` TURN |
 | **[CAD Source & Offline Pipeline](cad/README.md)** | Official 2027 STEP checksums, OCCT tessellation, MJCF collision generation & `pnpm run assets:build` |

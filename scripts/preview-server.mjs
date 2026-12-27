@@ -329,7 +329,6 @@ export function createPreviewServer({
     const isMustRevalidateDoc =
       baseName === 'index.html' ||
       normalizedPath.endsWith('/assets/manifest.json') ||
-      normalizedPath.endsWith('/assets/arenas/manifest.json') ||
       normalizedPath.includes('/assets/images/brand/');
     const isI18nAsset = normalizedPath.includes('/assets/i18n/') && (ext === '.json' || ext === '.txt');
 

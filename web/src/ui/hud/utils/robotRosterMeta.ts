@@ -66,7 +66,7 @@ export function getRobotIconUrl(robotId: number): string {
   const team = robotId < 100 ? 'red' : 'blue';
   const slot = robotId % 100;
   const iconKey = ROLE_BY_SLOT[slot]?.iconKey ?? 'infantry';
-  return `./assets/images/icons/${team}_${iconKey}.png`;
+  return `./assets/images/ui/icons/${team}_${iconKey}.png`;
 }
 
 export function getRosterForArena(arenaId: ArenaId, team: 'red' | 'blue'): RosterSlotMeta[] {

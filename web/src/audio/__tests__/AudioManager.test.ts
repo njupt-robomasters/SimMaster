@@ -192,11 +192,11 @@ describe('AudioManager & Official SFX Assets', () => {
     expect(await manager.playSfx('fire_17mm')).toBe(false);
     expect(await manager.playSfx('fire_42mm')).toBe(false);
     await manager.playCue('countdown_5s');
-    expect(AUDIO_TRACKS.prep_3min.path).toBe('audio/prep_3min.mp3');
-    expect(AUDIO_TRACKS.match_loop.path).toBe('audio/match_loop.mp3');
-    expect(AUDIO_TRACKS.robot_heart.path).toBe('audio/robot_heart.mp3');
-    expect(AUDIO_TRACKS.countdown_5s.path).toBe('audio/countdown_5s.mp3');
-    expect(AUDIO_TRACKS.match_end.path).toBe('audio/match_end.mp3');
+    expect(AUDIO_TRACKS.prep_3min.path).toBe('audio/bgm/prep_3min.mp3');
+    expect(AUDIO_TRACKS.match_loop.path).toBe('audio/bgm/match_loop.mp3');
+    expect(AUDIO_TRACKS.robot_heart.path).toBe('audio/bgm/robot_heart.mp3');
+    expect(AUDIO_TRACKS.countdown_5s.path).toBe('audio/bgm/countdown_5s.mp3');
+    expect(AUDIO_TRACKS.match_end.path).toBe('audio/bgm/match_end.mp3');
 
     unsubscribe();
     manager.dispose();

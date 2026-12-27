@@ -26,7 +26,7 @@ const SYNC_JOINTS = [
 /**
  * Verified backend Native MuJoCo 3.17.0 reference measurements from
  * `backend/SimMaster.Engine.Tests/PhysicsCrossEndParityTests.cs` on the exact same
- * shared `assets/robots/wheel_leg/physics/robot.xml` + `assets/arenas/lab_flat/physics/arena.xml`.
+ * shared `assets/robots/wheel_leg/physics/mujoco.xml` + `assets/arenas/lab_flat/physics/mujoco.xml`.
  *
  * Cross-end version note:
  * - Backend native library: MuJoCo 3.17.0 (mj_version = 3017000)
@@ -72,11 +72,11 @@ function extractInnerTag(xml: string, tag: string): string {
 describe('Cross-End MuJoCo Physics Parity (mujoco-js 3.3.8 WASM vs Native MuJoCo 3.17.0, < 2 mm Gate)', () => {
   it('matches Native MuJoCo 3.17.0 within < 2 mm on Scenario 1 (1.0s drop equilibrium) and Scenario 2 (0.25s fixed wheel torque pulse)', async () => {
     const arenaXml = fs.readFileSync(
-      path.join(ASSETS_ROOT, 'arenas', 'lab_flat', 'physics', 'arena.xml'),
+      path.join(ASSETS_ROOT, 'arenas', 'lab_flat', 'physics', 'mujoco.xml'),
       'utf8',
     );
     const robotPhysDir = path.join(ASSETS_ROOT, 'robots', 'wheel_leg', 'physics');
-    const robotXml = fs.readFileSync(path.join(robotPhysDir, 'robot.xml'), 'utf8');
+    const robotXml = fs.readFileSync(path.join(robotPhysDir, 'mujoco.xml'), 'utf8');
 
     const mj = await loadMujoco();
     const wasmVersion = typeof mj.mj_versionString === 'function' ? mj.mj_versionString() : 'unknown';

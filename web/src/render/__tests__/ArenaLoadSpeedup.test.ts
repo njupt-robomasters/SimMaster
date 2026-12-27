@@ -57,7 +57,7 @@ const FULL_RMUC_MANIFEST_FILES = [
   { path: 'arenas/rmuc2027_7v7/stickers/base_dart_sticker.png' },
   { path: 'arenas/rmuc2027_7v7/stickers/outpost_armor_sticker.png' },
   { path: 'arenas/rmuc2027_7v7/stickers/outpost_dart_sticker.png' },
-  { path: 'venues/default_studio/venue.glb' },
+  { path: 'environments/default_studio/stadium.glb' },
   { path: 'arenas/rmul2027_1v1/field.glb' },
   { path: 'arenas/rmul2027_1v1/perimeter.glb' },
 ];
@@ -113,7 +113,11 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
     globalThis.createImageBitmap = createBitmapSpy as unknown as typeof createImageBitmap;
 
     const mockAssets: ArenaAssetSource = {
-      getManifest: vi.fn(() => ({ files: FULL_RMUC_MANIFEST_FILES })),
+      getManifest: vi.fn(() => ({
+        files: FULL_RMUC_MANIFEST_FILES,
+        arenas: [{ id: 'rmuc2027_7v7', labelKey: 'arena.rmuc2027_7v7.label', enabled: true, assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
+        venues: [{ id: 'default_studio', labelKey: 'venue.default_studio.label', assetPath: 'environments/default_studio/stadium.glb' }],
+      })),
       getBlob: vi.fn(async (relPath: string) => {
         started.push(`blob:${relPath}`);
         if (relPath === 'arenas/rmuc2027_7v7/floor-print.png') {
@@ -126,12 +130,6 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
     const mockLoader = {
       loadJson: vi.fn(async (relPath: string) => {
         started.push(`json:${relPath}`);
-        if (relPath === 'arenas/manifest.json') {
-          return {
-            arenas: [{ id: 'rmuc2027_7v7', assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
-            venues: [{ id: 'default_studio', assetPath: 'venues/default_studio/venue.glb' }],
-          };
-        }
         if (relPath === 'arenas/rmuc2027_7v7/floor-print.json') {
           return SAMPLE_FLOOR_PRINT_JSON;
         }
@@ -165,12 +163,12 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
     await new Promise((r) => setTimeout(r, 15));
 
     // 1. manifest.json MUST NOT be reloaded over JSON/HTTP when in-memory manifest is already populated!
-    expect(started).not.toContain('json:manifest.json');
+    expect(started.filter((path) => path.endsWith('manifest.json'))).toEqual([]);
 
     // 2. ALL Stages 2/3/4 assets MUST have started concurrently BEFORE field.glb resolves!
     expect(started).toContain('glb:arenas/rmuc2027_7v7/field.glb');
     expect(started).toContain('glb:arenas/rmuc2027_7v7/perimeter.glb');
-    expect(started).toContain('glb:venues/default_studio/venue.glb');
+    expect(started).toContain('glb:environments/default_studio/stadium.glb');
     expect(started).toContain('text:arenas/rmuc2027_7v7/physics/props.xml');
     expect(started).toContain('json:arenas/rmuc2027_7v7/floor-print.json');
     expect(started).toContain('blob:arenas/rmuc2027_7v7/floor-print.png');
@@ -509,7 +507,7 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
     sharedGlbTex.dispose();
   });
 
-  it('reuses VenueRoot & skips redundant venue.glb load and PMREM re-bake across 7V7 -> 3V3 -> lab_flat -> 1V1 switches, and defers WebGPU arena disposal until 2 rAFs after Frame 1 commits', async () => {
+  it('reuses VenueRoot & skips redundant stadium.glb load and PMREM re-bake across 7V7 -> 3V3 -> lab_flat -> 1V1 switches, and defers WebGPU arena disposal until 2 rAFs after Frame 1 commits', async () => {
     const rafQueue = new Map<number, FrameRequestCallback>();
     let nextRafId = 1;
     const origRaf = globalThis.requestAnimationFrame;
@@ -582,7 +580,7 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
           { path: 'arenas/rmuc2027_7v7/floor-print.png' },
           { path: 'arenas/rmul2027_3v3/field.glb' },
           { path: 'arenas/rmul2027_1v1/field.glb' },
-          { path: 'venues/default_studio/venue.glb' },
+          { path: 'environments/default_studio/stadium.glb' },
         ],
       }),
       getBlob: vi.fn(async (relPath: string) =>
@@ -594,23 +592,13 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
 
     const mockLoader = {
       loadJson: vi.fn(async (relPath: string) => {
-        if (relPath === 'arenas/manifest.json') {
-          return {
-            arenas: [
-              { id: 'rmuc2027_7v7', assetPath: 'arenas/rmuc2027_7v7/field.glb' },
-              { id: 'rmul2027_3v3', assetPath: 'arenas/rmul2027_3v3/field.glb' },
-              { id: 'rmul2027_1v1', assetPath: 'arenas/rmul2027_1v1/field.glb' },
-            ],
-            venues: [{ id: 'default_studio', assetPath: 'venues/default_studio/venue.glb' }],
-          };
-        }
         if (relPath.endsWith('floor-print.json')) return SAMPLE_FLOOR_PRINT_JSON;
         return {};
       }),
       loadText: vi.fn(async () => ''),
       loadGlb: vi.fn(async (relPath: string) => {
         glbCalls.push(relPath);
-        if (relPath.endsWith('venue.glb')) return { scene: venueScene } as unknown as GLTF;
+        if (relPath.endsWith('stadium.glb')) return { scene: venueScene } as unknown as GLTF;
         if (relPath.includes('rmuc2027_7v7')) return { scene: field7v7Scene } as unknown as GLTF;
         if (relPath.includes('rmul2027_3v3')) return { scene: field3v3Scene } as unknown as GLTF;
         return { scene: field1v1Scene } as unknown as GLTF;
@@ -637,11 +625,11 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
       const initialVenueMat = initialVenueMesh.material as THREE.MeshStandardMaterial;
       const initialVenueMatVersion = initialVenueMat.version;
       const venueGen1 = mgr.getVenueGeneration();
-      expect(glbCalls.filter((p) => p.endsWith('venue.glb'))).toHaveLength(1);
+      expect(glbCalls.filter((p) => p.endsWith('stadium.glb'))).toHaveLength(1);
       expect(mgr.wasLastVenueReused()).toBe(false);
 
       // 2. Switch 7V7 -> 3V3 with IDENTICAL venueId ('default_studio'):
-      //    MUST reuse exact VenueRoot child & material (0 venue.glb loads, 0 PMREM re-bakes, 0 envMap version bumps!)
+      //    MUST reuse exact VenueRoot child & material (0 stadium.glb loads, 0 PMREM re-bakes, 0 envMap version bumps!)
       await mgr.loadArena('rmul2027_3v3', 'default_studio');
       expect(mgr.wasLastVenueReused()).toBe(true);
       expect(mgr.getVenueGeneration()).toBe(venueGen1);
@@ -650,7 +638,7 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
       expect((venueRoot.getObjectByName('VenueGrandstand') as THREE.Mesh).material).toBe(initialVenueMat);
       expect(initialVenueMat.envMap).toBe(pmremTex);
       expect(initialVenueMat.version).toBe(initialVenueMatVersion);
-      expect(glbCalls.filter((p) => p.endsWith('venue.glb'))).toHaveLength(1);
+      expect(glbCalls.filter((p) => p.endsWith('stadium.glb'))).toHaveLength(1);
       expect(pmremGen.fromScene).toHaveBeenCalledTimes(1);
       expect(pmremGen.fromEquirectangular).toHaveBeenCalledTimes(0);
 
@@ -663,7 +651,7 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
       expect(mockBitmap.close).toHaveBeenCalledTimes(0);
 
       // 3. Switch 3V3 -> lab_flat (hides VenueRoot without destroying it) -> 1V1 (default_studio):
-      //    STILL reuses exact VenueRoot child with ZERO redundant venue.glb loads!
+      //    STILL reuses exact VenueRoot child with ZERO redundant stadium.glb loads!
       await mgr.loadArena('lab_flat', 'none');
       expect(venueRoot.visible).toBe(false);
       expect(venueRoot.children[0]).toBe(initialVenueChild);
@@ -672,7 +660,7 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
       expect(mgr.wasLastVenueReused()).toBe(true);
       expect(venueRoot.visible).toBe(true);
       expect(venueRoot.children[0]).toBe(initialVenueChild);
-      expect(glbCalls.filter((p) => p.endsWith('venue.glb'))).toHaveLength(1);
+      expect(glbCalls.filter((p) => p.endsWith('stadium.glb'))).toHaveLength(1);
 
       mgr.dispose();
       expect(mockBitmap.close).toHaveBeenCalledTimes(1);

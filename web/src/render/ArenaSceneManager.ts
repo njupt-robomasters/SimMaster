@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { assetManager } from '@/assets';
 import type {
+  AssetManifest,
   RenderProjectileState,
   RenderPropState,
   RenderQualityConfig,
@@ -41,24 +42,7 @@ import {
   createWebGpuLabSkyMaterial,
 } from './WebGpuNodeMaterials';
 
-interface ArenaManifestEntry {
-  id: string;
-  assetPath?: string;
-  enabled?: boolean;
-}
-
-interface VenueManifestEntry {
-  id: string;
-  assetPath?: string;
-  envPath?: string;
-}
-
-interface ArenasManifestFile {
-  arenas?: ArenaManifestEntry[];
-  venues?: VenueManifestEntry[];
-}
-
-interface AssetManifestLite {
+interface AssetManifestLite extends Pick<AssetManifest, 'arenas' | 'venues'> {
   files?: Array<{ path: string }>;
 }
 
@@ -958,9 +942,8 @@ export class ArenaSceneManager {
 
   private arenaHalfW = 14;
   private arenaHalfD = 7.5;
-  private manifestCache: ArenasManifestFile | null = null;
+  private manifestCache: AssetManifestLite | null = null;
   private assetManifestPaths: Set<string> | null = null;
-  private assetManifestLoaded = false;
 
   constructor(
     scene: THREE.Scene,
@@ -1032,11 +1015,11 @@ export class ArenaSceneManager {
 
   /**
    * Initialize instant procedural PMREM studio environment lighting and asynchronously
-   * upgrade to `venues/<venueId>/env.hdr` if available.
+   * upgrade to the HDR map declared by the studio environment.
    */
   initEnvironment(
     pmremGenerator: PmremGeneratorLike | null,
-    envHdrPath = 'venues/default_studio/env.hdr',
+    envHdrPath = this.assets.getManifest?.()?.venues?.find((v) => v.id === 'default_studio')?.envPath,
   ): void {
     this.envAndLighting.initEnvironment(pmremGenerator, envHdrPath);
   }
@@ -1075,6 +1058,11 @@ export class ArenaSceneManager {
     return this.assetManifestPaths.has(relPath);
   }
 
+  private venueModelPath(venueId: string): string {
+    return this.manifestCache?.venues?.find((v) => v.id === venueId)?.assetPath
+      ?? `environments/${venueId}/stadium.glb`;
+  }
+
   private loadedVenueId = '';
 
   async loadArena(arenaId: string, venueId: string): Promise<void> {
@@ -1104,9 +1092,7 @@ export class ArenaSceneManager {
         return;
       }
       const venueEpoch = ++this.loadEpoch;
-      const venueEntry = this.manifestCache?.venues?.find((v) => v.id === targetVenue);
-      const venuePath = venueEntry?.assetPath ?? `venues/${targetVenue}/venue.glb`;
-      const venueGltf = await this.loader.loadGlb(venuePath).catch(() => null);
+      const venueGltf = await this.loader.loadGlb(this.venueModelPath(targetVenue)).catch(() => null);
       if (venueEpoch !== this.loadEpoch) return;
       this.clearVenueResources(this.isWebGpu);
       if (venueGltf) {
@@ -1157,9 +1143,7 @@ export class ArenaSceneManager {
         this.arenaGroup.visible = false;
         this.propsGroup.visible = false;
         this.venueGroup.visible = false;
-        const venueEntry = this.manifestCache?.venues?.find((v) => v.id === targetVenue);
-        const venuePath = venueEntry?.assetPath ?? `venues/${targetVenue}/venue.glb`;
-        const venueGltf = await this.loader.loadGlb(venuePath).catch(() => null);
+        const venueGltf = await this.loader.loadGlb(this.venueModelPath(targetVenue)).catch(() => null);
         if (epoch !== this.loadEpoch || this.disposed) return;
         if (venueGltf) {
           const venueClone = venueGltf.scene.clone(true);
@@ -1211,57 +1195,19 @@ export class ArenaSceneManager {
       return;
     }
 
-    // Reuse in-memory AssetManager manifest immediately when already populated (skips redundant HTTP manifest.json fetch).
-    if (!this.assetManifestLoaded) {
-      const liveManifest = this.assets.getManifest?.();
-      if (liveManifest && Array.isArray(liveManifest.files) && liveManifest.files.length > 0) {
-        this.assetManifestLoaded = true;
-        this.assetManifestPaths = new Set(liveManifest.files.map((f) => f.path));
-      }
-    }
-
-    const defaultFieldPath = `arenas/${arenaId}/field.glb`;
-    const defaultVenuePath = wantVenue && !reuseLoadedVenue ? `venues/${targetVenue}/venue.glb` : '';
-    const canStartWaveImmediately =
-      this.assetManifestLoaded &&
-      this.assetManifestPaths !== null &&
-      this.assetManifestPaths.has(defaultFieldPath) &&
-      (!defaultVenuePath || this.assetManifestPaths.has(defaultVenuePath));
-
-    let arenasManifestPromise: Promise<ArenasManifestFile | null> | null = null;
-    if (!this.manifestCache || !this.assetManifestLoaded) {
-      if (canStartWaveImmediately) {
-        // Populate arenas/manifest.json concurrently with the arena asset wave (zero serial Stage 1 stall).
-        arenasManifestPromise = this.loader
-          .loadJson<ArenasManifestFile>('arenas/manifest.json')
-          .catch(() => ({ arenas: [], venues: [] }));
-      } else {
-        const [arenasManifest, assetManifest] = await Promise.all([
-          this.manifestCache
-            ? Promise.resolve(this.manifestCache)
-            : this.loader
-                .loadJson<ArenasManifestFile>('arenas/manifest.json')
-                .catch(() => ({ arenas: [], venues: [] })),
-          this.assetManifestLoaded
-            ? Promise.resolve(null)
-            : this.loader.loadJson<AssetManifestLite>('manifest.json').catch(() => null),
-        ]);
-        if (epoch !== this.loadEpoch) return;
-        this.manifestCache = arenasManifest;
-        if (!this.assetManifestLoaded) {
-          this.assetManifestLoaded = true;
-          if (assetManifest && Array.isArray(assetManifest.files) && assetManifest.files.length > 0) {
-            this.assetManifestPaths = new Set(assetManifest.files.map((f) => f.path));
-          }
-        }
-      }
-    }
+    // One index supplies both scene paths and the set of available optional resources.
+    const manifest = this.assets.getManifest?.() ?? this.manifestCache
+      ?? await this.loader.loadJson<AssetManifestLite>('manifest.json').catch(() => null);
     if (epoch !== this.loadEpoch) return;
+    if (manifest && manifest !== this.manifestCache) {
+      this.manifestCache = manifest;
+      this.assetManifestPaths = manifest.files?.length ? new Set(manifest.files.map((f) => f.path)) : null;
+    }
 
     this.configureArenaLightingMode(false);
 
     const arenaEntry = this.manifestCache?.arenas?.find((a) => a.id === arenaId);
-    const fieldRelPath = arenaEntry?.assetPath ?? defaultFieldPath;
+    const fieldRelPath = arenaEntry?.assetPath ?? `arenas/${arenaId}/field.glb`;
     const arenaDir = fieldRelPath.slice(0, fieldRelPath.lastIndexOf('/'));
 
     const perimPath = `${arenaDir}/perimeter.glb`;
@@ -1269,9 +1215,7 @@ export class ArenaSceneManager {
     const floorPrintJsonPath = `${arenaDir}/floor-print.json`;
     const floorPrintPngPath = `${arenaDir}/floor-print.png`;
     const floorPrintWebpPath = `${arenaDir}/floor-print.webp`;
-    const venueEntry = this.manifestCache?.venues?.find((v) => v.id === targetVenue);
-    const venuePath =
-      wantVenue && !reuseLoadedVenue ? (venueEntry?.assetPath ?? defaultVenuePath) : '';
+    const venuePath = wantVenue && !reuseLoadedVenue ? this.venueModelPath(targetVenue) : '';
 
     const cachedFloorPrint = this.getCachedFloorPrint(arenaDir);
     const canPreloadFloorPrintTex =
@@ -1293,7 +1237,6 @@ export class ArenaSceneManager {
       preloadedFloorTex,
       preloadedPropGlbs,
       preloadedStickers,
-      resolvedArenasManifest,
     ] = await Promise.all([
       this.loader.loadGlb(fieldRelPath).catch((err) => {
         console.warn(`[ArenaSceneManager] Failed to load arena field '${fieldRelPath}':`, err);
@@ -1308,11 +1251,7 @@ export class ArenaSceneManager {
       canPreloadFloorPrintTex ? this.loadFloorPrintTexture(arenaDir) : Promise.resolve(null),
       canPreloadProps ? this.loadPropGlbs(arenaDir) : Promise.resolve(null),
       canPreloadProps ? this.loadArenaStickers(arenaDir) : Promise.resolve(null),
-      arenasManifestPromise ?? Promise.resolve(null),
     ]);
-    if (resolvedArenasManifest && !this.manifestCache) {
-      this.manifestCache = resolvedArenasManifest;
-    }
     if (epoch !== this.loadEpoch) {
       disposeOwnedTexture(preloadedFloorTex);
       return;

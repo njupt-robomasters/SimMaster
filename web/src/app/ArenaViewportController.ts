@@ -1865,6 +1865,7 @@ export class ArenaViewportController {
       const maybeBackend = this.backendFactory(backendId, {
         assetBaseUrl: './assets',
         assetUrlResolver: (rel) => this.runtime.resolveAssetUrl(rel),
+        assetArrayBufferResolver: (rel) => this.runtime.resolveRobotModelBuffer(rel),
       });
       const resolvedBackend =
         maybeBackend && typeof (maybeBackend as PromiseLike<IRenderBackend>).then === 'function'
@@ -1982,7 +1983,7 @@ export class ArenaViewportController {
         this.runtime.reportRestoreProgress({
           percent: 96,
           phaseLabel: `同步仿真物理与战车出生点 · ${arenaLabel}`,
-          currentFile: `arenas/${initArena}/physics/arena.xml`,
+          currentFile: `arenas/${initArena}/physics/mujoco.xml`,
         });
         await this.runtime.waitForArenaSessionReady?.();
         if (stale()) return;

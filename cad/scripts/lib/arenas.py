@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image
 import trimesh
 
-from .occt_gltf import DEFAULT_ASSETS_DIR, Geometry, field_material, make_flat_shaded_tris, write_simple_glb
+from .occt_gltf import DEFAULT_ASSETS_DIR, SHARED_TEXTURES, Geometry, field_material, make_flat_shaded_tris, write_simple_glb
 
 
 def frame_mesh(arena, points, steel):
@@ -43,7 +43,7 @@ def frame_mesh(arena, points, steel):
 
 def export_7v7_field(scene, assets_dir, digest):
     """Use the same dual-tolerance STEP mesh as the five articulated devices."""
-    arena = Geometry("textures/")
+    arena = Geometry()
 
     def walk(idx, assembly):
         node = scene.nodes[idx]
@@ -126,7 +126,7 @@ def export_3v3_field(scene, assets_dir: Path):
     print("\n[Step 2] Building RMUL 2027 3V3 field.glb from official STEP...", flush=True)
     # Official RMUL 3V3 STEP is Y-down -> 180 deg around X gives right-handed Y-up, Red +X, Blue -X, floor Y=0.
     aligned = _load_scene_with_transform(scene, np.diag([1.0, -1.0, -1.0, 1.0]))
-    tex = "../rmuc2027_7v7/textures/"
+    tex = SHARED_TEXTURES
     mats = [
         dict(name="Matte PVC court", baseColor=[0.162, 0.168, 0.182, 1.0], roughness=0.98, metallic=0.0, normalScale=0.04,
              baseTex=tex + "court-color.png", normalTex=tex + "court-normal.png", mrTex=tex + "court-mr.png"),
@@ -205,7 +205,7 @@ def export_1v1_field(scene, assets_dir: Path):
     print("\n[Step 2] Building RMUL 2027 1V1 field.glb from official STEP...", flush=True)
     # Official RMUL 1V1 STEP is already right-handed Y-up, floor Y=0, walls +0.42m.
     aligned = _load_scene_with_transform(scene, np.eye(4, dtype=np.float64))
-    tex = "../rmuc2027_7v7/textures/"
+    tex = SHARED_TEXTURES
     mats = [
         dict(name="Matte PVC court", baseColor=[0.162, 0.168, 0.182, 1.0], roughness=0.98, metallic=0.0, normalScale=0.04,
              baseTex=tex + "court-color.png", normalTex=tex + "court-normal.png", mrTex=tex + "court-mr.png"),
@@ -301,7 +301,7 @@ def export_lab_flat_field(assets_dir: Path):
     rgb = blend(rgb, maj, [0.56, 0.67, 0.78], 0.80)
     Image.fromarray(np.clip(rgb * 255.0, 0, 255).astype(np.uint8), mode="RGB").save(out_dir / "grid-color.png")
 
-    tex = "../rmuc2027_7v7/textures/"
+    tex = SHARED_TEXTURES
     mats = [
         dict(name="Lab calibration grid", baseColor=[0.78, 0.80, 0.84, 1.0], roughness=0.92, metallic=0.0, normalScale=0.0,
              baseTex="grid-color.png", normalTex=tex + "flat-normal.png", mrTex=tex + "cad-mr.png"),
@@ -361,11 +361,11 @@ def build_wire_texture(textures):
 
 def build_perimeters(assets_dir=DEFAULT_ASSETS_DIR, arenas=COURTS):
     root = assets_dir / "arenas"
-    build_wire_texture(root / "rmuc2027_7v7/textures")
+    build_wire_texture(assets_dir / "textures")
     for key, (folder, width, depth) in COURTS.items():
         if key not in arenas:
             continue
-        frame = Geometry("../rmuc2027_7v7/textures/")
+        frame = Geometry()
         steel = frame.material("Perimeter rails", "metal", (.022, .026, .032), .96, .08)
         mesh = frame.material("Perimeter filtered net", "metal", (1, 1, 1), .98, 0, 0, .74)
         # Small fields already have a 420 mm concrete curb. On the crowned UC

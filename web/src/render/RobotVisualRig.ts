@@ -1228,7 +1228,7 @@ export class RobotVisualRigManager {
     }
   }
 
-  /** Preload a robot profile (`robot.json`, `materials.json`, `physics/robot.xml`, `robot.glb`). */
+  /** Preload a robot profile (`robot.json`, `materials.json`, `physics/mujoco.xml`, `robot.glb`). */
   async ensureRobotModel(profileId: string): Promise<void> {
     if (!profileId || this.profiles.has(profileId)) return;
     await this.loadProfileInternal(profileId);
@@ -1251,7 +1251,7 @@ export class RobotVisualRigManager {
           `${baseDir}/${manifest.visualPath ?? 'model/robot.glb'}`,
         );
         const physicsRel = normalizeAssetPath(
-          `${baseDir}/${manifest.physicsPath ?? 'physics/robot.xml'}`,
+          `${baseDir}/${manifest.physicsPath ?? 'physics/mujoco.xml'}`,
         );
 
         const [materialsCfg, gltf, xmlText] = await Promise.all([
@@ -1347,7 +1347,7 @@ export class RobotVisualRigManager {
     if (!this.loadingStickers.has(normalized)) {
       this.loadingStickers.add(normalized);
       this.loader
-        .loadTexture(`robots/common/stickers/${normalized}.png`, {
+        .loadTexture(`images/stickers/${normalized}.png`, {
           srgb: true,
           flipY: false,
           anisotropy: this.maxAnisotropy,

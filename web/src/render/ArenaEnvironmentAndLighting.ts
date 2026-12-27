@@ -3,6 +3,7 @@ import type { QualityPreset, RenderQualityConfig } from '@/contracts';
 import type { AssetModelLoader } from './AssetModelLoader';
 
 export const STUDIO_BG_HEX = 0x05080d;
+export const DEFAULT_STUDIO_HDR = 'environments/default_studio/env.hdr';
 // ACES-calibrated linear scene colors displaying as sRGB #142031 (zenith) -> #384557 (horizon)
 export const LAB_ZENITH_HEX = 0x2a3544;
 export const LAB_HORIZON_HEX = 0x444f5c;
@@ -276,7 +277,7 @@ export class ArenaEnvironmentAndLighting {
 
   initEnvironment(
     pmremGenerator: PmremGeneratorLike | null,
-    envHdrPath = 'venues/default_studio/env.hdr',
+    envHdrPath = DEFAULT_STUDIO_HDR,
   ): void {
     if (!pmremGenerator || this.disposed) return;
     const epoch = ++this.envEpoch;

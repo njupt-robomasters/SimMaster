@@ -61,7 +61,7 @@ function makeTestManifest(appVersion = '0.14.0', fieldVersion = 'v2'): AssetMani
       contentType: 'application/json',
     },
     {
-      path: 'venues/default_studio/venue.glb',
+      path: 'environments/default_studio/stadium.glb',
       body: 'venue-studio-glb-payload',
       bundleId: 'venue_default_studio',
       stage: 1 as const,

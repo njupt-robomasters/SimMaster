@@ -19,10 +19,12 @@ import {
 } from '@/contracts';
 import { ArenaSceneManager } from './ArenaSceneManager';
 import {
+  DEFAULT_STUDIO_HDR,
   waitForSceneInitialHdrReady,
   type PmremGeneratorLike,
 } from './ArenaEnvironmentAndLighting';
-import { AssetModelLoader, type AssetUrlResolver } from './AssetModelLoader';
+import { AssetModelLoader } from './AssetModelLoader';
+import type { RenderBackendFactoryOptions } from './RenderBackendRegistry';
 import { mujocoCameraToThree } from './CoordinateTransform';
 import {
   IndustrialCameraStreamer,
@@ -38,13 +40,9 @@ import {
   type WebGpuPostSharpPipelineHandle,
 } from './WebGpuNodeMaterials';
 
-export interface ThreeJsRenderBackendOptions {
+export interface ThreeJsRenderBackendOptions extends RenderBackendFactoryOptions {
   /** Preferred Three.js backend ('three-webgpu' attempts WebGPU first with automatic WebGL2 fallback). */
   preferredBackend?: 'three-webgpu' | 'three-webgl2';
-  /** Base URL for standalone asset fetches when no assetUrlResolver is supplied (default: './assets'). */
-  assetBaseUrl?: string;
-  /** Optional IndexedDB AssetManager URL resolver hook. */
-  assetUrlResolver?: AssetUrlResolver;
 }
 
 interface UnifiedRenderer {
@@ -540,6 +538,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.loader = new AssetModelLoader({
       assetBaseUrl: options.assetBaseUrl,
       assetUrlResolver: options.assetUrlResolver,
+      assetArrayBufferResolver: options.assetArrayBufferResolver,
     });
   }
 
@@ -563,10 +562,9 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.viewportDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
 
     const powerPref = mapGpuPreference(this.quality.gpuPreference);
-    // Overlap 128 KB studio env.hdr fetch/parse with async WebGPU adapter/post-pipeline boot so
-    // initEnvironment() can bake HDR PMREM directly once without a throwaway procedural pass.
+    // Start the HDR load while the WebGPU adapter and post-processing pipeline initialize.
     if (this.preferredBackend === 'three-webgpu') {
-      void this.loader.loadHdr('venues/default_studio/env.hdr');
+      void this.loader.loadHdr(DEFAULT_STUDIO_HDR);
     }
     const initializedWebGpu =
       this.preferredBackend === 'three-webgpu'
@@ -622,7 +620,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
 
     this.applyQualityInternal();
     this.resize(this.viewportWidth, this.viewportHeight, this.viewportDpr);
-    this.arenaManager.initEnvironment(this.pmremGenerator, 'venues/default_studio/env.hdr');
+    this.arenaManager.initEnvironment(this.pmremGenerator);
   }
 
   private async tryInitWebGpu(

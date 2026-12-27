@@ -34,7 +34,7 @@ import {
 } from './SessionPersistence';
 import {
   arenaIdToBundle, createRestoreProgressTracker, getArenaDisplayLabel, makeVisualKey, parseVisualKey,
-  resolveArenaEntryBundleRoots, resolveArenaSwitchBundleRoots, resolveAssetObjectUrl,
+  resolveArenaEntryBundleRoots, resolveArenaSwitchBundleRoots, resolveAssetObjectUrl, resolveImportedModelBuffer,
   resolveTransitiveStartupBundleIds, runBlockingColdBootPreload, waitOneAnimationFrame,
   type RestoreProgressPatch, type RestoreProgressTracker,
 } from './runtime/bundleCatalogResolver';
@@ -346,6 +346,9 @@ export class SimMasterRuntime {
   isTestSlowdownEnabled(): boolean { return this.testSlowdownEnabled; }
   setTestSlowdownEnabled(enabled: boolean): void { this.testSlowdownEnabled = enabled; }
   resolveAssetUrl(relPath: string): Promise<string> { return resolveAssetObjectUrl(relPath, this.customPackages, this.assets); }
+  resolveRobotModelBuffer(relPath: string): Promise<ArrayBuffer | null> {
+    return resolveImportedModelBuffer(relPath, this.customPackages);
+  }
 
   /** Registers an active 3D viewport controller driving real monotonic boot progress milestones. */
   attachViewportBootDriver(): () => void {

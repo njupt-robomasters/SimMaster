@@ -35,7 +35,7 @@ let nextReqId = 500;
 
 function readArenaXmls(arenaId: ArenaId): { arenaXml: string; propsXml?: string } {
   const arenaDir = path.join(ASSETS_ROOT, 'arenas', arenaId, 'physics');
-  const arenaXml = fs.readFileSync(path.join(arenaDir, 'arena.xml'), 'utf8');
+  const arenaXml = fs.readFileSync(path.join(arenaDir, 'mujoco.xml'), 'utf8');
   const propsPath = path.join(arenaDir, 'props.xml');
   const propsXml = fs.existsSync(propsPath) ? fs.readFileSync(propsPath, 'utf8') : undefined;
   return { arenaXml, propsXml };
@@ -624,9 +624,9 @@ describe('Ballistics Wall Collision — 1:1 Native MuJoCo Parity & Zero Penetrat
     const mockWorker = new MockWorker();
     const fetchImpl = (async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.endsWith('arena.xml')) return new Response(arenaXml, { status: 200 });
+      if (url.endsWith('arenas/rmuc2027_7v7/physics/mujoco.xml')) return new Response(arenaXml, { status: 200 });
       if (url.endsWith('props.xml')) return new Response(propsXml ?? '', { status: 200 });
-      if (url.endsWith('robot.xml')) return new Response(robotXml, { status: 200 });
+      if (url.endsWith('robots/wheel_leg/physics/mujoco.xml')) return new Response(robotXml, { status: 200 });
       return new Response(new Uint8Array([0, 1, 2, 3]), { status: 200 });
     }) as unknown as typeof fetch;
 

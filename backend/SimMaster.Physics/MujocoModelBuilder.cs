@@ -147,10 +147,11 @@ public static unsafe class MujocoModelBuilder
                 AddBuffer(vfs, name, File.ReadAllBytes(file.Value));
                 file.Value = name;
             }
-            AddBuffer(vfs, "arena.xml", Encoding.UTF8.GetBytes(document.ToString(SaveOptions.DisableFormatting)));
+            const string sceneFile = "mujoco.xml";
+            AddBuffer(vfs, sceneFile, Encoding.UTF8.GetBytes(document.ToString(SaveOptions.DisableFormatting)));
             var error = stackalloc byte[1024];
             error[0] = 0;
-            var model = MujocoNative.mj_loadXML("arena.xml", vfs, error, 1024);
+            var model = MujocoNative.mj_loadXML(sceneFile, vfs, error, 1024);
             if (model != 0) return model;
             var message = Marshal.PtrToStringUTF8((nint)error);
             throw new InvalidOperationException($"MuJoCo mj_loadXML failed for HIL arena '{arenaId}': {message}");
@@ -331,7 +332,7 @@ public static unsafe class MujocoModelBuilder
 
             if (tag == "geom")
             {
-                // Preserve robot.xml solref/solimp/friction/margin/group verbatim so native & WASM contact physics align.
+                // Preserve the robot MJCF solref/solimp/friction/margin/group so native & WASM contacts align.
                 // Bit 0 = arena, Bit 1 = local HIL robot, Bit 2 = remote mocap obstacles.
                 el.SetAttributeValue("contype", "2");
                 el.SetAttributeValue("conaffinity", "5");
@@ -380,7 +381,7 @@ public static unsafe class MujocoModelBuilder
 
     private static XElement FallbackRobot()
     {
-        using var stream = typeof(MujocoModelBuilder).Assembly.GetManifestResourceStream("SimMaster.defaultRobot.xml")!;
+        using var stream = typeof(MujocoModelBuilder).Assembly.GetManifestResourceStream("SimMaster.defaultRobot.mujoco.xml")!;
         var robot = XElement.Load(stream);
         robot.Elements("asset").Remove();
         robot.Descendants("geom").Where(geom => geom.Attribute("mesh") != null).Remove();

@@ -42,7 +42,9 @@ export function indexManifest(manifest: AssetManifest) {
   for (const raw of manifest.files) {
     validateEntry(raw, manifest.maxSingleFileBytes);
     const path = normalizeAssetPath(raw.path);
-    if (!path || filesByPath.has(path)) throw new AssetIntegrityError('Invalid asset path: ' + path);
+    if (!path || path === 'manifest.json' || filesByPath.has(path)) {
+      throw new AssetIntegrityError('Invalid asset path: ' + path);
+    }
     const files = filesByBundle.get(raw.bundleId);
     if (!files) throw new AssetIntegrityError('Unknown asset bundle: ' + raw.bundleId);
     const entry = { ...raw, path };
@@ -58,5 +60,23 @@ export function indexManifest(manifest: AssetManifest) {
     }
   }
   resolveDependencies(manifest, Object.keys(manifest.bundles));
+  for (const key of ['arenas', 'venues'] as const) {
+    const entries = manifest[key];
+    if (entries === undefined) continue;
+    if (!Array.isArray(entries)) throw new AssetIntegrityError('Invalid scene catalog: ' + key);
+    const ids = new Set<string>();
+    for (const entry of entries) {
+      if (!entry || typeof entry.id !== 'string' || !entry.id || ids.has(entry.id)) {
+        throw new AssetIntegrityError('Invalid scene id in ' + key);
+      }
+      ids.add(entry.id);
+      if ((key === 'arenas' || entry.assetPath !== undefined) && !filesByPath.has(entry.assetPath ?? '')) {
+        throw new AssetIntegrityError('Unknown scene asset: ' + entry.assetPath);
+      }
+      if ('envPath' in entry && entry.envPath !== undefined && !filesByPath.has(entry.envPath)) {
+        throw new AssetIntegrityError('Unknown environment asset: ' + entry.envPath);
+      }
+    }
+  }
   return { filesByPath, filesByBundle };
 }

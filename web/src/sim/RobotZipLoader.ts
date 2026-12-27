@@ -15,6 +15,7 @@ export interface LoadedRobotZipPackage {
   robotXml: string;
   visualBytes: Uint8Array;
   collisionMeshes: Array<{ relativePath: string; bytes: Uint8Array }>;
+  manifestBlobUrl?: string;
   visualBlobUrl: string;
   materialsBlobUrl: string;
   physicsBlobUrl: string;
@@ -980,6 +981,7 @@ export function loadRobotZipPackageSync(zipBytes: Uint8Array): RobotZipValidatio
   }
 
   const revokeList: string[] = [];
+  const manifestBlobUrl = createSafeBlobUrl(manifestBytes, 'application/json', revokeList);
   const visualBlobUrl = createSafeBlobUrl(visualBytes, 'model/gltf-binary', revokeList);
   const materialsBlobUrl = createSafeBlobUrl(materialsBytes, 'application/json', revokeList);
   const physicsBlobUrl = createSafeBlobUrl(physicsBytes, 'application/xml', revokeList);
@@ -996,6 +998,7 @@ export function loadRobotZipPackageSync(zipBytes: Uint8Array): RobotZipValidatio
     robotXml,
     visualBytes,
     collisionMeshes,
+    manifestBlobUrl,
     visualBlobUrl,
     materialsBlobUrl,
     physicsBlobUrl,

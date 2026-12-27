@@ -217,7 +217,7 @@ public sealed class CacheManifestStore
     }
 
     /// <summary>
-    /// Computes a deterministic SHA-256 fingerprint across a set of source files (e.g. arena.xml + referenced mesh files).
+    /// Computes a deterministic SHA-256 fingerprint across source files such as mujoco.xml and its meshes.
     /// </summary>
     public static string ComputeFilesSha256(IEnumerable<string> filePaths, string? baseRootDir = null)
     {

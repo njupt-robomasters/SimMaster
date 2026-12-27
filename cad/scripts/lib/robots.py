@@ -1,9 +1,9 @@
 """Offline CAD to articulated GLB. MJCF owns the joint hierarchy and physics."""
 from collections import defaultdict
+from io import BytesIO
 from pathlib import Path
 import json
 import math
-import os
 import shutil
 import struct
 import xml.etree.ElementTree as ET
@@ -352,7 +352,7 @@ def outline_points(path, scale):
         x, y = end_x, end_y
 
 
-def stickers(directory):
+def stickers(directory: Path) -> bytes:
     directory.mkdir(parents=True, exist_ok=True)
     size, scale = 256, 8
     atlas = Image.new('RGB', (len(ARMOR_MARKS) * size, size))
@@ -364,7 +364,9 @@ def stickers(directory):
         image = image.resize((size, size), Image.Resampling.LANCZOS).convert('RGB')
         image.save(directory / f'{number}.png')
         atlas.paste(image, (index * size, 0))
-    atlas.save(directory / 'atlas.png')
+    encoded = BytesIO()
+    atlas.save(encoded, format='PNG')
+    return encoded.getvalue()
 
 
 def armor_overlays(mounts, lift):
@@ -467,7 +469,7 @@ class Model:
     def __init__(self):
         self.gltf = dict(asset=dict(version='2.0', generator='SimMaster CAD'), scene=0, scenes=[dict(nodes=[0])],
                          meshes=[], nodes=[], materials=[], bufferViews=[], accessors=[],
-                         images=[{}], textures=[dict(source=0)],
+                         textures=[dict(source=0)],
                          extensionsUsed=['KHR_materials_emissive_strength', 'KHR_mesh_quantization'],
                          extensionsRequired=['KHR_mesh_quantization'])
         self.data = bytearray()
@@ -521,8 +523,12 @@ class Model:
         materials = asset_path(target, profile['materialsPath'])
         glb.parent.mkdir(parents=True, exist_ok=True)
         materials.parent.mkdir(parents=True, exist_ok=True)
-        atlas = target.parent / 'common/stickers/atlas.png'
-        self.gltf['images'][0]['uri'] = Path(os.path.relpath(atlas, glb.parent)).as_posix()
+        atlas = stickers(target.parents[1] / 'images/stickers')
+        views = self.gltf['bufferViews']
+        self.gltf['images'] = [dict(bufferView=len(views), mimeType='image/png')]
+        views.append(dict(buffer=0, byteOffset=len(self.data), byteLength=len(atlas)))
+        self.data.extend(atlas)
+        self.data.extend(bytes(-len(self.data) % 4))
         self.gltf.update(buffers=[dict(byteLength=len(self.data))])
         text = json.dumps(self.gltf, separators=(',', ':')).encode()
         text += b' ' * (-len(text) % 4)
@@ -540,7 +546,7 @@ def build_robot(source: Path, profile_id: str, output: Path | None = None):
     """Regenerate visual mesh, PBR slots and colliders from external authoring files."""
     if not 1 <= len(profile_id) <= 64 or not all(c.isascii() and (c.isalnum() or c in '_-') for c in profile_id):
         raise ValueError(f'Invalid profile ID: {profile_id!r}')
-    target = asset_path(output or ROOT, profile_id)
+    target = asset_path((output or ROOT).resolve(), profile_id)
     template = asset_path(ROOT, profile_id)
     profile = json.loads((template / 'robot.json').read_bytes())
     if profile['profileId'] != profile_id or profile['schemaVersion'] != 4:
@@ -559,6 +565,14 @@ def build_robot(source: Path, profile_id: str, output: Path | None = None):
         import_mjcf(source, xml, reference, profile)
     if target != template:
         shutil.copyfile(template / 'robot.json', target / 'robot.json')
+        ecu = template / 'ecu.json'
+        if ecu.is_file():
+            shutil.copyfile(ecu, target / 'ecu.json')
+            for board in json.loads(ecu.read_bytes())['boards']:
+                if path := board.get('firmwarePath'):
+                    firmware = asset_path(target, path)
+                    firmware.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(asset_path(template, path), firmware)
     physics = ET.parse(xml)
     mimic = {j.get('joint1'): (j.get('joint2'), float(j.get('polycoef').split()[1]))
              for j in physics.findall('equality/joint')}
@@ -567,7 +581,6 @@ def build_robot(source: Path, profile_id: str, output: Path | None = None):
     model = Model()
     bindings = {}
     rear_led = profile['mounts'].get('rearLed')
-    stickers(target.parent / 'common/stickers')
 
     def build_link(body):
         name = body.get('name')

@@ -19,7 +19,7 @@ const BUILTIN_MANIFESTS: Record<string, RobotManifest> = {
     capabilitySlots: ['Chassis', 'Gimbal', 'Launcher17mm', 'Armor', 'Camera'],
     visualPath: 'model/robot.glb',
     materialsPath: 'model/materials.json',
-    physicsPath: 'physics/robot.xml',
+    physicsPath: 'physics/mujoco.xml',
     coordinateConvention: 'mujoco_z_up',
     standingPose: {
       baseHeightM: 0.2,
@@ -160,7 +160,7 @@ const BUILTIN_MANIFESTS: Record<string, RobotManifest> = {
     capabilitySlots: ['Chassis', 'Gimbal', 'Launcher17mm', 'Armor', 'Camera'],
     visualPath: 'model/robot.glb',
     materialsPath: 'model/materials.json',
-    physicsPath: 'physics/robot.xml',
+    physicsPath: 'physics/mujoco.xml',
     coordinateConvention: 'mujoco_z_up',
     standingPose: {
       baseHeightM: 0.04965083,

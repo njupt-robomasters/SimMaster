@@ -39,7 +39,7 @@ from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Shape
 
 from .derived import add_surface, add_hull, gltf_to_mj_pts, write_arena_xml
-from .occt_gltf import Geometry, field_material, bbox_of, explore, make_mesh_params, surface_normals
+from .occt_gltf import SHARED_TEXTURES, Geometry, field_material, bbox_of, explore, make_mesh_params, surface_normals
 
 
 SOURCE_7V7_SHA256 = "a5ad3ede3b7674fc98f2e73b71717216383cb2b4b5dcdbe900c2038918bea8e0"
@@ -563,7 +563,7 @@ def export_7v7_props(scene, assets_dir: Path):
     summary = {}
     axes = {}
     for name, records in NODES.items():
-        geometry = Geometry(tex_prefix="../textures/")
+        geometry = Geometry(tex_prefix="../" + SHARED_TEXTURES)
         pruned_for_prop = pruned_map.get(name, {})
 
         for node_id, reference in records:
@@ -709,7 +709,7 @@ def export_7v7_props(scene, assets_dir: Path):
     poses.sort(key=lambda item: -item[0][0, 3])
 
     joint = [0.0, float(np.median(coaxial[:, 1]) * 0.001 - origin[1]), 0.0]
-    geom_outpost = Geometry(tex_prefix="../textures/")
+    geom_outpost = Geometry(tex_prefix="../" + SHARED_TEXTURES)
     geom_outpost.nodes = [
         dict(name="outpost_root", children=[1, 2]),
         dict(name="static_base", mesh=0),

@@ -699,7 +699,7 @@ describe('GPU Lifecycle Guards, Leak Fixes & Video Orientation', () => {
       // Kick off in-flight GLB, Texture, and HDR before dispose()
       const lateGlbPromise = loader.loadGlb('arenas/test/inflight.glb');
       const lateTexPromise = loader.loadTexture('arenas/test/late.png');
-      const lateHdrPromise = loader.loadHdr('venues/default_studio/env.hdr');
+      const lateHdrPromise = loader.loadHdr('environments/default_studio/env.hdr');
 
       await vi.waitFor(() => {
         expect(resolveDeferredGlb).toBeTypeOf('function');
