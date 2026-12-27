@@ -2,6 +2,7 @@
 
 ## 2026-12-27 · 席位与开火
 
+- COMBAT-SINGLE-SHOT 已验。独立静音无头 Chrome，生产 WebGPU 和 WebGL2 各 15 组。无头原生锁鼠返回 pointerlockerror，测试仅在该页禁用原生锁鼠接口，使用应用自带捕获分支、CDP 可信鼠标事件和实发弹订阅。10 Hz 亚帧、50、80、250 ms 为 1/1/1/3 发，两后端分别连测三次长按均 3 发。15/25 Hz 亚帧与冷却内短按均 1 发。右键未锁定 0 发、锁蓝 3 点按 1 发、长按 3 发，双键松开 600 ms 无补发。红 1 重装 360、60 ms 各 1 发。目检十字线、热量环、蓝 3 与重装 HUD 正常，退出 0/0，见 `tmp/final-qa/shots.jpg`、`tmp/drive-qa/shotqa-{yJC5Dl,m1Wzzs}/report.json`。
 - SEAT-VEHICLE 已验。单机 14 次、拖入车包 4 次、双端 24 次。WebGPU 目检车型、输入能力、右键移交及重连状态。`tmp/final-qa/{seats,seat-zip-room}.jpg`。
 - SEAT-AERIAL 已验。build/web，独立 Chrome WebGPU，7V7 / LAB 双方 6 号卡位、P 面板禁选、右键与裁判直接强制上线拦截。两图共 6 组 162 点命中，含蓝 7 菜单。`tmp/final-qa/aerial-fixed.jpg`，`tmp/drive-qa/aerial-y3r3xR/report.json`。
 

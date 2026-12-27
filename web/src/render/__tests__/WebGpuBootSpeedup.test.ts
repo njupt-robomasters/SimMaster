@@ -37,6 +37,10 @@ interface CompileObservation {
 }
 
 const compileObservations: CompileObservation[] = [];
+const projectilePools = [
+  'ProjectileFlyingBalls', 'ProjectileRestingBalls', 'ProjectileMotionStreaks',
+  'ProjectileHeavy42mmFlyingBalls', 'ProjectileHeavy42mmRestingBalls', 'ProjectileHeavy42mmMotionStreaks',
+];
 const mockScenePassSizeCalls: Array<{ w: number; h: number }> = [];
 const mockScenePassPixelRatioCalls: number[] = [];
 let mockScenePassRt: THREE.RenderTarget | null = null;
@@ -335,8 +339,8 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
     expect(mockScenePassSizeCalls[0]).toEqual({ w: 1280, h: 720 });
     expect(mockScenePassPixelRatioCalls.length).toBeGreaterThanOrEqual(1);
 
-    // 4 batches: field, FloorPrintDecals, PropsRoot meshes, RobotsRoot
-    expect(compileObservations.length).toBe(4);
+    // Field, floor decals, props, robots, and the six pooled projectile meshes.
+    expect(compileObservations.length).toBe(5);
     const compiledMeshes = new Set<string>();
     for (const obs of compileObservations) {
       // Compiles this.scene directly with PassNode's rgba16float HalfFloatType + depthTexture + 4x MSAA target
@@ -356,7 +360,7 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
     }
 
     expect(compiledMeshes).toEqual(
-      new Set(['CourtMesh', 'FloorPrintMesh', 'BasePropMesh', 'HeroRobotMesh']),
+      new Set(['CourtMesh', 'FloorPrintMesh', 'BasePropMesh', 'HeroRobotMesh', ...projectilePools]),
     );
     expect(stageLabels).toContain('编译战车着色器管线');
 
@@ -976,11 +980,11 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
       robotMesh.name = 'WheelLeg';
       robotsRoot.add(robotMesh);
 
-      // Pass 1 (initial boot): compiles ArenaRoot, VenueRoot, and RobotsRoot
+      // Initial boot includes the projectile pools shared by all arenas.
       compileObservations.length = 0;
       await gpuBackend.prewarmSceneAsync();
       const pass1Meshes = new Set(compileObservations.flatMap((o) => o.visibleMeshNames));
-      expect(pass1Meshes).toEqual(new Set(['Court7v7', 'StudioVenue', 'WheelLeg']));
+      expect(pass1Meshes).toEqual(new Set(['Court7v7', 'StudioVenue', 'WheelLeg', ...projectilePools]));
 
       // Pass 2 (cached 7V7 -> 3V3 switch with reused VenueRoot & unchanged RobotsRoot):
       // ONLY compiles the new ArenaRoot mesh — skips VenueRoot & RobotsRoot!

@@ -2,6 +2,10 @@
 
 > 归档自 `agents/TODO.md` Wave 1–7D 及 2026-12-27 收口波次（已全部合入主线并实机验图）。当前有效约定见 [conventions.md](../notes/conventions.md)。
 
+## 2026-12-27 COMBAT-SINGLE-SHOT 首轮连发与弹丸预热
+
+实测与渲染预热计入渲染归档，8m36s / 3.334144M。独立静音无头 Chrome，生产 WebGPU 和 WebGL2 各 15 组。无头原生锁鼠返回 pointerlockerror，测试仅在该页禁用原生锁鼠接口，使用应用自带捕获分支、CDP 可信鼠标事件和实发弹订阅。10 Hz 亚帧、50、80、250 ms 为 1/1/1/3 发，两后端分别连测三次长按均 3 发。15/25 Hz 亚帧与冷却内短按均 1 发。右键未锁定 0 发、锁蓝 3 点按 1 发、长按 3 发，双键松开 600 ms 无补发。红 1 重装 360、60 ms 各 1 发。目检十字线、热量环、蓝 3 与重装 HUD 正常，退出 0/0，见 `tmp/final-qa/shots.jpg`、`tmp/drive-qa/shotqa-{yJC5Dl,m1Wzzs}/report.json`。
+
 ## 2026-12-27 SEAT-VEHICLE 成品复验
 
 20:27:12–20:35:35，8m23s / 3.298034M。补回单人设置和战车面板的 ZIP 拖入。导入只注册目录，主动选车后变更当前席。兼容单个 BIN 对应的 Meshopt 虚拟缓冲，保持外部文件限制。2 套 16/16，类型检查通过。独立 Chrome WebGPU 拖入 6,414,072 B 过洞变体，换型、重登、切红 7 再回红 3，4 次均通过。两进程禁用 BroadcastChannel，回环 MQTT 入房 243 ms，四通道连通。红 7 / 蓝 7 登录、蓝 7 切轮腿留空、移交、刷新管理员、红 3 切过洞后换人，双端 24 次车型与物理核对通过，进程退出 0/0。目检 `tmp/final-qa/seat-zip-room.jpg`，详见 `tmp/drive-qa/{ziptest-8NPw8M,models-2-8UQdKc}/report.json`。

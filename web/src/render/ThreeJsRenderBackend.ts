@@ -992,6 +992,18 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     const skippedMeshRoots: THREE.Object3D[] = [];
     for (const child of this.scene.children) {
       if (!child.visible || (child as THREE.Light).isLight) continue;
+      // Empty flight, streak and resting pools start hidden. Compile their actual
+      // instanced meshes as one batch, then restore each pool's visibility below.
+      if (child.name === 'ProjectilesRoot') {
+        if (this.lastPrewarmedPipelineSig === pipelineSig) {
+          skippedMeshRoots.push(child);
+        } else {
+          const nodes = child.children.filter((node) => (node as THREE.InstancedMesh).isInstancedMesh);
+          const { label, detail } = describePrewarmRoot(child.name);
+          if (nodes.length) batches.push({ nodes, label, file: detail });
+        }
+        continue;
+      }
       if (!objectContainsMesh(child)) continue;
 
       if (child.name === 'ArenaRoot' && skipCachedArenaRoots) {

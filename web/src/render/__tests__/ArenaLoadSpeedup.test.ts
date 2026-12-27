@@ -859,6 +859,30 @@ describe('Task 2 Forensic Bottlenecks: Meshopt Workers, Zero-Scan Bounds + LRU-2
     expect(disposedMats).toContain('Field1V1');
   });
 
+  it('compiles hidden projectile instances in one batch and restores visibility even on a driver error', async () => {
+    const backend = new ThreeJsRenderBackend({ preferredBackend: 'three-webgpu' });
+    const scene = new THREE.Scene();
+    const group = new THREE.Group();
+    group.name = 'ProjectilesRoot';
+    const pools = [false, false, true].map((visible) => {
+      const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial(), 4);
+      mesh.visible = visible;
+      return mesh;
+    });
+    group.add(...pools);
+    scene.add(group);
+    const observed: boolean[][] = [];
+    const compileAsync = vi.fn(async () => {
+      observed.push(pools.map((pool) => group.visible && pool.visible));
+      throw new Error('driver error');
+    });
+    Object.assign(backend, { scene, renderer: { compileAsync, dispose: vi.fn() } });
+    await backend.prewarmSceneAsync();
+    expect(observed).toEqual([[true, true, true]]);
+    expect(pools.map((pool) => pool.visible)).toEqual([false, false, true]);
+    backend.dispose();
+  });
+
   it('chunks PropsRoot compileAsync into <=16-wrapper sub-batches keeping lights visible, and skips ArenaRoot/PropsRoot compile on LRU cache hit', async () => {
     globalThis.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
       cb(0);
