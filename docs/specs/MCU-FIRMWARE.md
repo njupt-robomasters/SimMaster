@@ -59,6 +59,14 @@ node scripts/build-rmpp.mjs --source ../rmpp-baseline --protocol 2027 --clean
 - **哨兵发弹**。`app/jelly_sentry/app.hpp:44` 对比赛中的红 7、蓝 107 启用自主逻辑。`sentry.cpp:101–120` 要求展开、未返航且视觉许可。单独的 VT13 触发无法验证连续发弹。[测试输入](../../backend/SimMaster.Mcu.Bench/VisionInput.cs) 按 `lib/minipc/vision.hpp:25–35` 封装 17 字节帧，前缀 `A1 01 01`，小端 float32 的 yaw、pitch、距离为 −20°、0°、3 m，末尾为前 15 字节的 CRC16/MODBUS 小端值。两车都在 7400 至 9180 ms 每 20 ms 向声明的视觉 CDC 发送一帧，共 90 帧。另有 64 字节连通性探测，视觉口应确认接收 1594 字节。
 - **姿态与俯仰**。上游 `app/jelly_sentry/gimbal.hpp:51–96` 的折叠关节、俯仰轴展开与折叠状态的 PID 均待整定，第 145 行补偿也为零。应分开观察 yaw 响应、pitch 实测角和运动限制。电机在线或有发弹记录无法证明俯仰闭环已经整定。
 
+## 供弹计数与控制观察
+
+[供弹器](../../backend/SimMaster.Mcu/Devices/Launcher.cs) 从两侧摩擦轮就绪时的分度起算，记录拨盘带符号的净转角。每正向越过一个新齿位扣一发。反转再回到已空的齿位时保持计数。断电且不允许滑行、摩擦轮转速不足时清除余量。[回归测试](../../backend/SimMaster.Engine.Tests/LauncherTests.cs) 覆盖半齿与整齿反转、反复换向、连续供弹、停火滑行、断电和重新启动。
+
+上述 2027 固件在同一组 10,000 步输入下，逐步截断负余量的旧实现中，Renode 的过洞车在 4549 ms 拨盘角度仅 0.581 rad 时就计了一发，累计 18 发，QEMU 累计 19 发。改用净位移后，轮腿两端均为 17 发，过洞两端均为 18 发。过洞的首发时序仍有差异。Renode 在 6110 ms 已达到 0.699 rad，超过一齿 2π/9 rad，当时固件供弹目标为 0 Hz。QEMU 在 7454 ms 打出首发。统计连发性能时须同时检查指令时段与拨盘角度。
+
+上游 `lib/robot/feeder_17mm.cpp:94` 在机构已使能且拨盘目标为零时仍运行速度环。`app/jelly_sentry/feeder.hpp` 配置比例增益 3，输出限幅 6 N·m。[电机模型](../../backend/SimMaster.Mcu/Devices/EcuPackage.cs) 的默认惯量为 0.002 kg·m²，指令周期约 2 ms。两端在开火前都观测到速度振荡与力矩饱和。此次修复保留原有增益、电机参数和指令时序。
+
 ## USB 兼容性复验
 
 三份 rmpp 固件均链接上游自带的 CherryUSB 设备栈。运行 `node scripts/bench-mcu.mjs --firmware-dir build/rmpp-2027` 可在两套后端复验真实串口流量和发弹。独立的 STM32Cube 回归使用相同板卡工程内的 CubeMX 启动文件、USB 初始化、HAL PCD 与 DWC2 驱动。

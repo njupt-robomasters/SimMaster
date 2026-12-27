@@ -19,9 +19,11 @@ public sealed class Launcher(LauncherBinding config)
             pending = 0;
             return 0;
         }
-        pending = Math.Max(0, pending + feederDeltaRad * config.ShotsPerRev / Math.Tau);
-        var count = (int)Math.Floor(pending);
-        if (count == 0) return 0;
+        // Reversing the feeder moves empty pockets back under the wheels.
+        // Only travel beyond the last discharged pocket can feed another round.
+        pending += feederDeltaRad * config.ShotsPerRev / Math.Tau;
+        if (pending < 1) return 0;
+        int count = (int)pending;
         pending -= count;
         RateHz = (float)(count / (elapsed - lastShot));
         lastShot = elapsed;
