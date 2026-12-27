@@ -287,7 +287,10 @@ public sealed class Mid360Bridge : IDisposable
     private Device Bind(int index, IPAddress local, IPAddress target, int baseOffset, bool ephemeral,
         int? targetPointPort, int? targetImuPort)
     {
-        var address = IPAddress.IsLoopback(local) && index < 154 ? IPAddress.Parse($"127.0.0.{101 + index}") : local;
+        // Ephemeral sessions already distinguish devices by their assigned ports.
+        var address = !ephemeral && IPAddress.IsLoopback(local) && index < 154
+            ? IPAddress.Parse($"127.0.0.{101 + index}")
+            : local;
         for (int offset = baseOffset; ; offset += 10)
         {
             try { return new(source.Sensors[index], index, address, target, offset, ephemeral, targetPointPort, targetImuPort); }

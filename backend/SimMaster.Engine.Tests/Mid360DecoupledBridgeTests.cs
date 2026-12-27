@@ -117,6 +117,9 @@ public sealed class Mid360DecoupledBridgeTests : IDisposable
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         var udp1 = await receiver.ReceiveAsync(cts.Token);
         var udp2 = await receiver.ReceiveAsync(cts.Token);
+        Assert.Equal(IPAddress.Loopback, bridge.DiscoveryEndpoint(0).Address);
+        Assert.Equal(IPAddress.Loopback, bridge.CommandEndpoint(0).Address);
+        Assert.Equal(IPAddress.Loopback, udp1.RemoteEndPoint.Address);
 
         // 120 points split across 96 + 24 points in Livox format 1 (36B header + N * 14B)
         Assert.Equal(Mid360Protocol.DataHeader + 96 * 14, udp1.Buffer.Length);
