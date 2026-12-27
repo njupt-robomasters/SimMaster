@@ -4,8 +4,9 @@ import { execFileSync } from 'node:child_process';
 
 const bundleId = 'org.simmaster.desktop';
 const macLocales = ['en', 'zh_CN', 'zh_TW'];
-export const includeMacLocale = name =>
-  !name.endsWith('.lproj') || macLocales.includes(path.basename(name, '.lproj'));
+export const macLocaleDirs = macLocales.map(locale => locale + '.lproj');
+export const includeMacLocale = name => !name.endsWith('.lproj') || macLocaleDirs.includes(name);
+export const macLocaleRoot = contents => path.join(contents, 'Frameworks', 'Electron Framework.framework', 'Resources');
 
 // The Windows ICO already contains the hand-sized PNGs. Reuse them in the
 // macOS iconset to keep the Dock, Finder and menus crisp at either pixel scale.
@@ -57,6 +58,9 @@ export async function configureMacBundle(layout, sources, version, rid) {
     CFBundleLocalizations: macLocales,
     CFBundleURLTypes: [{ CFBundleURLName: bundleId, CFBundleURLSchemes: ['simmaster'] }],
   });
+  for (const locale of macLocaleDirs) {
+    await fs.access(path.join(macLocaleRoot(layout.contents), locale, 'locale.pak'));
+  }
   await makeAppIcon(layout, sources);
   await fs.rm(path.join(layout.resources, 'electron.icns'), { force: true });
 

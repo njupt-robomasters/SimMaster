@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { stageDesktopFirmware, preserveLoads } from '../desktop-firmware.mjs';
 import { desktopLayout } from '../desktop-layout.mjs';
-import { parseArgs, stageDesktopRuntimes } from '../package-desktop.mjs';
+import { copyKoffiForAbi, parseArgs, stageDesktopRuntimes } from '../package-desktop.mjs';
 
 async function fixture(t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), '桌面 包-'));
@@ -120,5 +120,23 @@ test('stripped firmware preserves each LOAD byte and separate zero-fill extents'
     const broken = Buffer.from(elf);
     broken[byte] ^= 1;
     assert.throws(() => preserveLoads(elf, broken), /PT_LOAD/);
+  }
+});
+
+test('Koffi selects the native module for each RID and rejects missing binaries', async t => {
+  const { tmp, put } = await fixture(t);
+  for (const file of ['LICENSE.txt', 'index.js', 'indirect.js', 'package.json']) await put('ffi/' + file, file);
+  const src = path.join(tmp, 'ffi');
+  for (const [rid, abi] of [['win-x64', 'win32_x64'], ['linux-x64', 'linux_x64'], ['osx-arm64', 'darwin_arm64']]) {
+    const { spec } = parseArgs(['--rid', rid]);
+    const dir = path.join(tmp, rid);
+    const base = path.join(dir, 'build', 'koffi');
+    await put('ffi/build/koffi/' + abi + '/koffi.lib', 'linker');
+    await assert.rejects(copyKoffiForAbi(src, dir, spec.koffiAbi), /koffi\.node/);
+    await put('ffi/build/koffi/' + abi + '/koffi.node', abi);
+    await copyKoffiForAbi(src, dir, spec.koffiAbi);
+    assert.deepEqual(await fs.readdir(base), [abi]);
+    assert.deepEqual(await fs.readdir(path.join(base, abi)), ['koffi.node']);
+    assert.equal(await fs.readFile(path.join(base, abi, 'koffi.node'), 'utf8'), abi);
   }
 });

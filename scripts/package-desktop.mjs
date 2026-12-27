@@ -23,7 +23,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { desktopLayout } from './desktop-layout.mjs';
 import { stageDesktopFirmware } from './desktop-firmware.mjs';
-import { configureMacBundle, includeMacLocale, signMacBundle } from './macos-bundle.mjs';
+import { configureMacBundle, includeMacLocale, macLocaleDirs, macLocaleRoot, signMacBundle } from './macos-bundle.mjs';
 import { boardDescriptionNames } from './board-repl.mjs';
 import {
   MUJOCO_VERSION,
@@ -1400,17 +1400,12 @@ function printBreakdown(rid, rows) {
   return { totalBytes, totalZip, totalFiles };
 }
 
-async function copyKoffiForAbi(koffiSrc, koffiDst, koffiAbi) {
-  await fs.mkdir(koffiDst, { recursive: true });
-  for (const f of ['index.js', 'indirect.js', 'package.json', 'LICENSE.txt']) {
-    const src = path.join(koffiSrc, f);
-    if (exists(src)) await fs.copyFile(src, path.join(koffiDst, f));
-  }
-  const prebuild = path.join(koffiSrc, 'build', 'koffi', koffiAbi);
-  if (exists(prebuild)) {
-    await copyDir(prebuild, path.join(koffiDst, 'build', 'koffi', koffiAbi));
-  } else {
-    throw new Error(`Missing koffi ${koffiAbi} prebuild at ${prebuild}`);
+export async function copyKoffiForAbi(koffiSrc, koffiDst, koffiAbi) {
+  const binary = path.join('build', 'koffi', koffiAbi, 'koffi.node');
+  await fs.mkdir(path.dirname(path.join(koffiDst, binary)), { recursive: true });
+  // Stage exactly one native ABI. Windows also ships linker-only .exp and .lib files.
+  for (const rel of ['index.js', 'indirect.js', 'package.json', 'LICENSE.txt', binary]) {
+    await fs.copyFile(path.join(koffiSrc, rel), path.join(koffiDst, rel));
   }
 }
 
@@ -2093,7 +2088,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
           usbipBundled: scriptsTotal.files > 0,
           mujocoBundled: mujocoTotal.files > 0,
           deduplicatedRuntime: true,
-          keptLocales: trimStats.keptFiles,
+          keptLocales: layout.bundle ? macLocaleDirs : trimStats.keptFiles,
           repoScriptsExcluded: true,
           totalUncompressedBytes: totals.totalBytes,
           estimatedArchiveBytes: totals.totalZip,
@@ -2253,20 +2248,23 @@ async function main() {
     }
     console.log(`  - ${path.join(distDir, 'SHA256SUMS.txt')}`);
 
-    const localesDir = path.join(sources.electronDist, 'locales');
+    const mac = opts.spec.platformDir === 'macos';
+    const localesDir = mac
+      ? macLocaleRoot(path.join(sources.electronDist, opts.spec.electronBin, 'Contents'))
+      : path.join(sources.electronDist, 'locales');
+    const keep = mac ? new Set(macLocaleDirs) : ALLOWED_ELECTRON_LOCALES;
     const eSize = await measureDir(sources.electronDist, (full, entry) => {
-      if (entry.name === 'default_app.asar' || (opts.spec.platformDir === 'macos' && !includeMacLocale(entry.name))) return false;
-      if (path.dirname(full) === localesDir && entry.isFile()) {
-        return ALLOWED_ELECTRON_LOCALES.has(entry.name);
-      }
-      return true;
+      if (entry.name === 'default_app.asar' || (mac && !includeMacLocale(entry.name))) return false;
+      return path.dirname(full) !== localesDir || keep.has(entry.name);
     });
-    const fullLocales = await measureDir(localesDir);
-    const keptLocales = await measureDir(localesDir, (_full, entry) => ALLOWED_ELECTRON_LOCALES.has(entry.name));
+    const fullLocales = await measureDir(localesDir, (full, entry) =>
+      !mac || path.dirname(full) !== localesDir || entry.name.endsWith('.lproj'));
+    const keptLocales = await measureDir(localesDir, (full, entry) =>
+      path.dirname(full) !== localesDir || keep.has(entry.name));
     const trimmedBytes = Math.max(0, fullLocales.bytes - keptLocales.bytes);
     const trimmedFiles = Math.max(0, fullLocales.files - keptLocales.files);
     console.log(
-      `[package-desktop] Locale trim estimate: remove ${trimmedFiles} files (save ${formatMB(trimmedBytes)}; keep ${Array.from(ALLOWED_ELECTRON_LOCALES).sort().join(', ')})`,
+      `[package-desktop] Locale trim estimate: remove ${trimmedFiles} files (save ${formatMB(trimmedBytes)}; keep ${Array.from(keep).sort().join(', ')})`,
     );
 
     const sSize = await measureDir(sources.desktopSrc);
