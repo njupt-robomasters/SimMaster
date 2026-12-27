@@ -32,11 +32,11 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     }
   });
 
-  it('matches the C# NAT vectors on Ch3, including a legacy hello', () => {
+  it('matches the C# NAT vectors on Ch3, including a hello without a measurement', () => {
     const vectors: [string, NetEnvelopePayload][] = [
-      ['0A100A06302E31332E3042064E4154312D33', { helloReq: { appVersion: APP_VERSION, natType: 'NAT1-3' } }],
-      ['5A0952078201044E415434', { roomMeta: { members: [{ natType: 'NAT4' }] } }],
-      ['BA03060A044E415433', { memberNetworkUpdate: { natType: 'NAT3' } }],
+      ['0A0E0A06302E31332E304204636F6E65', { helloReq: { appVersion: APP_VERSION, natType: 'cone' } }],
+      ['5A0E520C82010973796D6D6574726963', { roomMeta: { members: [{ natType: 'symmetric' }] } }],
+      ['BA03090A07756E6B6E6F776E', { memberNetworkUpdate: { natType: 'unknown' } }],
       ['0A080A06302E31332E30', { helloReq: { appVersion: APP_VERSION } }],
       ['0A0B0A06302E31332E304A0152', { helloReq: { appVersion: APP_VERSION, resumeRoomId: 'R' } }],
       ['0A0A0A06302E31332E305001', { helloReq: { appVersion: APP_VERSION, supportsPasswordProof: true } }],
@@ -52,7 +52,7 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     }
   });
 
-  it('discards unknown classifications without dropping the rest of a legacy handshake or roster', () => {
+  it('discards unknown classifications without dropping the rest of a handshake or roster', () => {
     const invalid = 'untrusted' as never;
     const hello = decodeEnvelope(encodeEnvelope({ helloReq: { appVersion: APP_VERSION, natType: invalid } }));
     expect(hello.helloReq?.natType).toBeUndefined();

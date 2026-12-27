@@ -7,6 +7,7 @@ import { isGlobalIpv6, isIpv4Address, isPrivateOrLinkLocalIpv4 } from './transpo
 export type { NatReport } from '@/contracts/NatTypes';
 
 const PROBE_TIMEOUT_MS = 4500;
+const SINGLE_REPLY_GRACE_MS = 150;
 const CACHE_MS = 5 * 60_000;
 const MAX_PARALLEL_PROBES = 4;
 
@@ -23,10 +24,15 @@ interface Observation {
 }
 
 interface Gathering {
+  finished: boolean;
   candidates: Observation[];
   errors: NatCandidateError[];
   elapsedMs: number;
   failure: string | null;
+}
+
+function gathering(): Gathering {
+  return { finished: false, candidates: [], errors: [], elapsedMs: 0, failure: null };
 }
 
 function publicIPv4(address: string): boolean {
@@ -81,9 +87,11 @@ function compareMappings(common: Gathering, urls: Set<string>, isolatedIPv4: Set
     if (key && urls.has(key)) servers.add(key);
     sockets.set(socket, { endpoint, servers });
   }
-  if (common.failure || !reflections.length) return null;
+  if (!common.finished || common.failure || !reflections.length) return null;
   // Chromium may emit just one srflx for the same mapping through several STUN servers.
-  return isolatedIPv4.size >= 2 || [...sockets.values()].some((s) => s.servers.size >= 2) ? true : null;
+  const deduplicated = isolatedIPv4.size >= 2 && reflections.every((c) =>
+    c.address === reflections[0].address && c.port === reflections[0].port);
+  return deduplicated || [...sockets.values()].some((s) => s.servers.size >= 2) ? true : null;
 }
 
 function validPort(port: number): boolean {
@@ -127,21 +135,25 @@ function addStats(candidates: Observation[], report: RTCStatsReport, elapsedMs: 
   });
 }
 
-function gather(iceServers: RTCIceServer[], signal: AbortSignal, relayOnly = false): Promise<Gathering> {
-  const candidates: Observation[] = [];
-  const errors: NatCandidateError[] = [];
+function gather(
+  iceServers: RTCIceServer[], signal: AbortSignal, state: Gathering, onProgress: () => void, relayOnly = false,
+): Promise<void> {
+  const { candidates, errors } = state;
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
   return new Promise((resolve) => {
     let pc: RTCPeerConnection | undefined;
-    let finished = false;
+    let grace: ReturnType<typeof setTimeout> | undefined;
     let readingStats = false;
     const cancel = () => finish('cancelled');
     // Optional stats may lag an already completed ICE gathering. Keep its events usable.
     const timer = setTimeout(() => finish(readingStats ? null : 'timeout'), PROBE_TIMEOUT_MS);
     function finish(failure: string | null = null): void {
-      if (finished) return;
-      finished = true;
+      if (state.finished) return;
+      state.finished = true;
+      state.failure = failure;
+      state.elapsedMs = elapsed();
+      clearTimeout(grace);
       clearTimeout(timer);
       signal.removeEventListener('abort', cancel);
       if (pc) {
@@ -150,15 +162,16 @@ function gather(iceServers: RTCIceServer[], signal: AbortSignal, relayOnly = fal
         pc.onicegatheringstatechange = null;
         pc.close();
       }
-      resolve({ candidates, errors, elapsedMs: elapsed(), failure });
+      resolve();
+      if (failure !== 'cancelled') onProgress();
     }
     async function complete(): Promise<void> {
-      if (finished || readingStats) return;
+      if (state.finished || readingStats) return;
       readingStats = true;
       if (pc && iceServers.length > 1 && !relayOnly && typeof pc.getStats === 'function') {
         try {
           const stats = await pc.getStats();
-          if (!finished) addStats(candidates, stats, elapsed());
+          if (!state.finished) addStats(candidates, stats, elapsed());
         } catch {
           // Candidate events are still usable when local stats are unavailable.
         }
@@ -182,14 +195,20 @@ function gather(iceServers: RTCIceServer[], signal: AbortSignal, relayOnly = fal
         const candidate = observe(event.candidate, elapsed(), (event as { url?: string }).url);
         if (!candidate.address || !validPort(candidate.port)) return;
         candidates.push(candidate);
-        if (relayOnly && candidate.type === 'relay') finish();
+        if (relayOnly && candidate.type === 'relay') return finish();
+        if (candidate.type !== 'srflx' && candidate.type !== 'host') return;
+        if (iceServers.length === 1 && !grace && isIPv4Reflection(candidate)) {
+          // Allow a second interface or IPv6 response without waiting for an idle server.
+          grace = setTimeout(() => finish(), SINGLE_REPLY_GRACE_MS);
+        }
+        if (candidate.type === 'srflx' || publicIPv4(candidate.address) || publicIPv6(candidate.address)) onProgress();
       };
       pc.onicegatheringstatechange = () => {
         if (pc?.iceGatheringState === 'complete') void complete();
       };
       pc.createDataChannel('diagnostics');
       void pc.createOffer().then((offer) => {
-        if (!finished) return pc?.setLocalDescription(offer);
+        if (!state.finished) return pc?.setLocalDescription(offer);
       }).catch((error) => finish(error instanceof Error ? error.name : 'no-srflx'));
     } catch (error) {
       finish(error instanceof Error && error.name === 'SyntaxError' ? 'invalid-url' : 'unsupported');
@@ -216,25 +235,9 @@ function splitServers(iceServers: RTCIceServer[]): ProbeConfig {
   return { stunUrls: stunUrls.size ? [...stunUrls] : [...DEFAULT_STUN_URLS], turnServers };
 }
 
-async function probe({ stunUrls, turnServers }: ProbeConfig, signal: AbortSignal): Promise<NatReport> {
-  const servers = stunUrls.filter(stunKey).map((urls) => ({ urls }));
-  const shared = gather(servers, signal);
-  const relay = turnServers.length ? gather(turnServers, signal, true) : null;
-  const isolated: Gathering[] = [];
-  let index = 0;
-  async function measureServers() {
-    while (index < stunUrls.length) {
-      const i = index++;
-      const url = stunUrls[i];
-      if (!stunKey(url)) {
-        isolated[i] = { candidates: [], errors: [], elapsedMs: 0, failure: 'invalid-url' };
-      } else {
-        isolated[i] = await (servers.length === 1 ? shared : gather([{ urls: url }], signal));
-      }
-    }
-  }
-  const workers = Array.from({ length: Math.min(MAX_PARALLEL_PROBES, stunUrls.length) }, measureServers);
-  const [common, turn] = await Promise.all([shared, relay, Promise.all(workers)]);
+function buildReport(
+  stunUrls: string[], common: Gathering, isolated: Gathering[], turn: Gathering | null, probing: boolean,
+): NatReport {
   const all = [common, ...isolated];
   const candidates = all.flatMap((g) => g.candidates);
   const publicHost = candidates.some((c) => c.type === 'host' && publicIPv4(c.address));
@@ -257,7 +260,7 @@ async function probe({ stunUrls, turnServers }: ProbeConfig, signal: AbortSignal
       elapsedMs: reply?.elapsedMs ?? single.elapsedMs,
       address: reply?.address ?? null,
       port: reply?.port ?? null,
-      error: reply ? null : failure ? failure.errorCode + ' ' + failure.errorText : single.failure ?? 'no-srflx',
+      error: reply || !single.finished ? null : failure ? failure.errorCode + ' ' + failure.errorText : single.failure ?? 'no-srflx',
     };
   });
   const errors = new Map<string, NatCandidateError>();
@@ -270,7 +273,8 @@ async function probe({ stunUrls, turnServers }: ProbeConfig, signal: AbortSignal
     }
   }
   return {
-    natType: publicHost ? 'NAT1' : mappingConsistent === null ? 'unknown' : mappingConsistent ? 'NAT1-3' : 'NAT4',
+    probing,
+    natType: mappingConsistent === false ? 'symmetric' : publicHost || mappingConsistent ? 'cone' : 'unknown',
     stunResults,
     hasPublicIPv6: candidates.some((c) => (c.type === 'host' || c.type === 'srflx') && publicIPv6(c.address)),
     relayAvailable: turn ? turn.candidates.some((c) => c.type === 'relay') : null,
@@ -280,7 +284,51 @@ async function probe({ stunUrls, turnServers }: ProbeConfig, signal: AbortSignal
   };
 }
 
+async function probe(
+  { stunUrls, turnServers }: ProbeConfig, signal: AbortSignal, onProgress: (report: NatReport) => void,
+): Promise<NatReport> {
+  const servers = stunUrls.filter(stunKey).map((urls) => ({ urls }));
+  const common = gathering();
+  const isolated = stunUrls.map((url) => servers.length === 1 && stunKey(url) ? common : gathering());
+  const turn = turnServers.length ? gathering() : null;
+  const stun = new AbortController();
+  const cancel = () => stun.abort();
+  signal.addEventListener('abort', cancel, { once: true });
+  const publish = () => {
+    if (signal.aborted) return;
+    const report = buildReport(stunUrls, common, isolated, turn, true);
+    // One socket with different mappings is conclusive. Leave an independent TURN check running.
+    if (report.natType === 'symmetric') stun.abort();
+    onProgress(report);
+  };
+  let index = 0;
+  async function measureServers() {
+    while (index < stunUrls.length) {
+      const i = index++;
+      const url = stunUrls[i];
+      if (!stunKey(url)) {
+        isolated[i].finished = true;
+        isolated[i].failure = 'invalid-url';
+      } else if (isolated[i] !== common) {
+        await gather([{ urls: url }], stun.signal, isolated[i], publish);
+      }
+    }
+  }
+  try {
+    await Promise.all([
+      gather(servers, stun.signal, common, publish),
+      turn && gather(turnServers, signal, turn, publish, true),
+      ...Array.from({ length: Math.min(MAX_PARALLEL_PROBES, stunUrls.length) }, measureServers),
+    ]);
+    return buildReport(stunUrls, common, isolated, turn, false);
+  } finally {
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
 export class NatTypeDetector {
+  private readonly liveListeners = new Set<(report: NatReport | null) => void>();
+  private liveSnapshot: NatReport | null = null;
   private readonly listeners = new Set<(report: NatReport) => void>();
   private readonly cache = new Map<string, NatReport>();
   private snapshot: NatReport | null = null;
@@ -289,13 +337,19 @@ export class NatTypeDetector {
   private watcher: OnlineNetworkWatcher | null = null;
   private connection?: EventTarget;
 
-  getSnapshot(): NatReport | null {
-    return this.snapshot;
+  /** Room subscribers only receive completed results. Diagnostic views opt in to live progress. */
+  getSnapshot(mode: 'result' | 'live' = 'result'): NatReport | null {
+    return mode === 'live' ? this.liveSnapshot : this.snapshot;
   }
 
   subscribe(listener: (report: NatReport) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  subscribeLive(listener: (report: NatReport | null) => void): () => void {
+    this.liveListeners.add(listener);
+    return () => this.liveListeners.delete(listener);
   }
 
   detect(iceServers: RTCIceServer[], force = false): Promise<NatReport> {
@@ -319,8 +373,9 @@ export class NatTypeDetector {
       return Promise.resolve(cached);
     }
     this.snapshot = null;
+    this.updateLive(null);
     const controller = new AbortController();
-    const task = probe(config, controller.signal).catch((error): NatReport => {
+    const task = probe(config, controller.signal, (report) => this.publish(report)).catch((error): NatReport => {
       const reason = error instanceof Error ? error.name : 'unsupported';
       return {
         natType: 'unknown', measuredAtMs: Date.now(), mappingConsistent: null,
@@ -343,7 +398,15 @@ export class NatTypeDetector {
     return task;
   }
 
+  private updateLive(report: NatReport | null): void {
+    if (this.liveSnapshot === report) return;
+    this.liveSnapshot = report;
+    safeNotifyListeners(this.liveListeners, (listener) => listener(report));
+  }
+
   private publish(report: NatReport): void {
+    this.updateLive(report);
+    if (report.probing) return;
     this.snapshot = report;
     safeNotifyListeners(this.listeners, (listener) => listener(report));
   }
@@ -353,6 +416,7 @@ export class NatTypeDetector {
     this.pending = null;
     this.cache.clear();
     this.snapshot = null;
+    this.updateLive(null);
   };
 
   private readonly refresh = () => {
@@ -367,6 +431,7 @@ export class NatTypeDetector {
     this.connection?.removeEventListener('change', this.refresh);
     this.config = null;
     this.listeners.clear();
+    this.liveListeners.clear();
   }
 }
 

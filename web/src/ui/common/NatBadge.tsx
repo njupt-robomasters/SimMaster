@@ -1,17 +1,35 @@
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { isNatType, type NatType } from '@/contracts/NatTypes';
+import { isNatType, type NatSummary, type NatType } from '@/contracts/NatTypes';
 import { useI18n } from '@/i18n';
 import { computeAnchoredPos } from './DesktopClientHoverTip';
 
 export const NAT_STYLES = {
-  NAT1: { color: '#69DBC2', hint: 'web.nat.open' },
-  NAT2: { color: '#69DBC2', hint: 'web.nat.restricted' },
-  NAT3: { color: '#80C7E8', hint: 'web.nat.portRestricted' },
-  'NAT1-3': { color: '#80C7E8', hint: 'web.nat.cone' },
-  NAT4: { color: '#E5AB77', hint: 'web.nat.symmetric' },
-  unknown: { color: '#9EB5CE', hint: 'web.nat.unknown' },
-} satisfies Record<NatType, { color: string; hint: string }>;
+  cone: { color: '#69DBC2', label: 'web.nat.coneLabel', hint: 'web.nat.cone' },
+  symmetric: { color: '#F4DB75', label: 'web.nat.symmetricLabel', hint: 'web.nat.symmetric' },
+  unknown: { color: '#9EB5CE', label: 'web.nat.inconclusive', hint: 'web.nat.unknown' },
+} satisfies Record<NatType, { color: string; label: string; hint: string }>;
+
+const NAT_CLASSES = ['cone', 'symmetric'] as const;
+
+export function NatCounts({ summary, ...props }: { summary?: NatSummary } & React.HTMLAttributes<HTMLSpanElement>) {
+  const { t } = useI18n();
+  if (!summary) return null;
+  const types = NAT_CLASSES.filter((type) => (summary[type] ?? 0) > 0);
+  if (types.length === 0) return null;
+  return (
+    <span data-nat-summary {...props}>
+      {types.map((type, index) => (
+        <React.Fragment key={type}>
+          {index > 0 && ' · '}
+          <span style={{ color: NAT_STYLES[type].color }}>
+            {t(type === 'cone' ? 'web.nat.coneCount' : 'web.nat.symmetricCount', summary[type])}
+          </span>
+        </React.Fragment>
+      ))}
+    </span>
+  );
+}
 
 export function NatBadge({ type: value, peerId }: { type?: NatType; peerId: string }) {
   const { t } = useI18n();
@@ -53,7 +71,7 @@ export function NatBadge({ type: value, peerId }: { type?: NatType; peerId: stri
       className="shrink-0 cursor-help whitespace-nowrap font-mono text-[10px] font-semibold rounded-[3px] px-1 py-[1px]"
       style={{ color, backgroundColor: color + '14', border: '1px solid ' + color + '4D' }}
     >
-      {type === 'unknown' ? 'NAT?' : type}
+      {t(NAT_STYLES[type].label)}
       {open && createPortal(
         <span
           role="tooltip"

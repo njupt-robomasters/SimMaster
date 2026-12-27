@@ -3,6 +3,8 @@ import { Check, Copy } from 'lucide-react';
 import type { MatchRobotSnapshot } from '@/contracts';
 import { useAppStore } from '@/store';
 import { resolveHoverMemberLinkInfo } from '@/ui/arena/room/meshTopologyAdapter';
+import { copyRoomText } from '@/ui/arena/room/roomClipboard';
+import { RoomAuthorityBadge } from '@/ui/arena/room/RoomAuthorityBadge';
 import { formatMemberDisplayUid } from '@/ui/arena/room/roomMemberHelpers';
 import type { ArenaHudMemberInfo } from '../hudTypes';
 import type { HoverPopoverState } from './ScoreboardPopovers';
@@ -91,21 +93,20 @@ export function RobotHoverPopup({
 
   const isUidCopied = Boolean(formattedUid && copiedUid === formattedUid);
 
-  const handleCopyUid = (e: React.MouseEvent<HTMLButtonElement>) => {
+  const handleCopyUid = async (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     if (!formattedUid) return;
+    const button = e.currentTarget;
+    const key = `scoreboard:copy-uid:${formattedUid}`;
     try {
-      const writeResult = navigator.clipboard?.writeText?.(formattedUid);
-      if (writeResult && typeof writeResult.catch === 'function') {
-        void writeResult.catch(() => {});
-      }
+      await copyRoomText(formattedUid);
     } catch {
-      // Ignore clipboard permission errors in restricted environments
+      useAppStore.getState().pushToast('info', `玩家 UID：${formattedUid}`, 3200, key);
+      return;
     }
+    useAppStore.getState().pushToast('success', `已复制玩家 UID：${formattedUid}`, 2200, key);
+    if (!button.isConnected) return;
     setCopiedUid(formattedUid);
-    useAppStore
-      .getState()
-      .pushToast('success', `已复制玩家 UID：${formattedUid}`, 2200, `scoreboard:copy-uid:${formattedUid}`);
     if (copyResetTimerRef.current !== null) {
       window.clearTimeout(copyResetTimerRef.current);
     }
@@ -128,15 +129,9 @@ export function RobotHoverPopup({
       ? { text: '离线', color: '#F4A261', bg: 'rgba(244, 162, 97, 0.14)', border: 'rgba(244, 162, 97, 0.45)' }
       : { text: '空闲', color: '#94A3B8', bg: 'rgba(148, 163, 184, 0.12)', border: 'rgba(148, 163, 184, 0.35)' };
 
-  const roleTag = effectiveMember
-    ? (effectiveMember.isOwner || effectiveMember.isHost) && !effectiveMember.isActingHost
-      ? { text: '房主', cls: 'bg-[#0E283D] border-[#38BDF8]/70 text-[#7CE6FC]' }
-      : effectiveMember.isActingHost
-        ? { text: '代理房主', cls: 'bg-[#3B2613] border-[#F4A261] text-[#FFE0B5]' }
-        : effectiveMember.isAdmin
-          ? { text: '管理', cls: 'bg-[#271F45] border-[#8B5CF6]/70 text-[#C4B5FD]' }
-          : null
-    : null;
+  const roleTag = effectiveMember?.isActingHost
+    ? '代理房主'
+    : effectiveMember?.isOwner || effectiveMember?.isHost ? '房主' : effectiveMember?.isAdmin ? '管理员' : null;
 
   const hasPlayerSection = Boolean(effectiveMember && linkDisplay);
   const showTelemetrySection = Boolean(canInspectTelemetry && unit);
@@ -203,13 +198,7 @@ export function RobotHoverPopup({
               >
                 {effectiveMember.displayName}
               </span>
-              {roleTag && (
-                <span
-                  className={`shrink-0 rounded-[3px] border px-1 py-[0.5px] text-[9.5px] font-semibold leading-tight ${roleTag.cls}`}
-                >
-                  {roleTag.text}
-                </span>
-              )}
+              {roleTag && <RoomAuthorityBadge data-hover-role>{roleTag}</RoomAuthorityBadge>}
               {isSelf && (
                 <span
                   className="shrink-0 rounded-[3px] border border-[#2ECC71]/60 bg-[#2ECC71]/16 px-1 py-[0.5px] text-[9.5px] font-semibold leading-tight text-[#6EE7A8]"

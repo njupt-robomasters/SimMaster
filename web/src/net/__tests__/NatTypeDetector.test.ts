@@ -60,19 +60,19 @@ afterEach(() => {
 
 describe('STUN mapping evidence', () => {
   it('accepts only the contract NAT values', () => {
-    const values = ['NAT1', 'NAT2', 'NAT3', 'NAT4', 'NAT1-3', 'unknown'];
-    expect([...values, '', 'NAT0', 'nat1', 'constructor', 3, null].filter(isNatType)).toEqual(values);
+    const values = ['cone', 'symmetric', 'unknown'];
+    expect([...values, '', 'NAT1', 'NAT2', 'NAT3', 'NAT4', 'NAT1-3', 'nat1', 'constructor', 3, null].filter(isNatType)).toEqual(values);
   });
 
   it.each([
-    [reflexive(B), 'NAT1-3', true],
-    [reflexive(B, 32002), 'NAT4', false],
-    [{ ...reflexive(B), address: '203.0.113.10' }, 'NAT4', false],
+    [reflexive(B), 'cone', true],
+    [reflexive(B, 32002), 'symmetric', false],
+    [{ ...reflexive(B), address: '203.0.113.10' }, 'symmetric', false],
     [reflexive(B, 32002, 54321), 'unknown', null],
     [reflexive(B, 32002, 12345, '192.168.2.9'), 'unknown', null],
     [reflexive(B, 32002, 0, '0.0.0.0'), 'unknown', null],
-    [reflexive('', 32002), 'NAT4', false],
-    [reflexive(A, 32002), 'NAT4', false],
+    [reflexive('', 32002), 'symmetric', false],
+    [reflexive(A, 32002), 'symmetric', false],
     [{ ...reflexive(B, 32002), protocol: 'tcp' }, 'unknown', null],
   ] as const)('classifies one UDP socket across two destinations %j', async (second, natType, consistent) => {
     FakePeer.respond = (pc) => {
@@ -103,7 +103,7 @@ describe('STUN mapping evidence', () => {
     const task = detector.detect(servers);
     await vi.advanceTimersByTimeAsync(50);
     const report = await task;
-    expect(report).toMatchObject({ natType: 'NAT1-3', mappingConsistent: true, relayAvailable: null });
+    expect(report).toMatchObject({ natType: 'cone', mappingConsistent: true, relayAvailable: null });
     expect(report.stunResults).toEqual([
       { url: A, reachable: true, elapsedMs: 24, address: external, port: 10001, error: null },
       { url: B, reachable: true, elapsedMs: 35, address: external, port: 10002, error: null },
@@ -111,9 +111,9 @@ describe('STUN mapping evidence', () => {
   });
 
   it.each([
-    ['200', 32100, 'NAT4'],
+    ['200', 32100, 'symmetric'],
     ['201', 32100, 'unknown'],
-    ['200', 32001, 'NAT1-3'],
+    ['200', 32001, 'cone'],
   ])('groups hidden SDP sockets by foundation %s and port %s', async (foundation, port, natType) => {
     FakePeer.respond = (pc) => {
       if (pc.urls.length > 1) {
@@ -134,7 +134,7 @@ describe('STUN mapping evidence', () => {
       }
       pc.complete();
     };
-    expect((await detector.detect(servers)).natType).toBe('NAT1-3');
+    expect((await detector.detect(servers)).natType).toBe('cone');
   });
 
   it('handles Chromium mDNS and duplicate suppression, counting only isolated IPv4 successes', async () => {
@@ -146,7 +146,7 @@ describe('STUN mapping evidence', () => {
     };
     expect((await detector.detect(servers)).natType).toBe('unknown');
     second = true;
-    expect((await detector.detect(servers, true)).natType).toBe('NAT1-3');
+    expect((await detector.detect(servers, true)).natType).toBe('cone');
     for (const alias of [A.toUpperCase(), 'stun:a.example.', 'stun:a.example:03478']) {
       expect((await detector.detect([{ urls: [A, alias] }])).natType).toBe('unknown');
     }
@@ -165,7 +165,7 @@ describe('STUN mapping evidence', () => {
     };
     const task = detector.detect(servers);
     await vi.advanceTimersByTimeAsync(4500);
-    expect((await task).natType).toBe('NAT1-3');
+    expect((await task).natType).toBe('cone');
     await vi.advanceTimersByTimeAsync(30);
     for (const peer of FakePeer.peers) expect(peer.close).toHaveBeenCalledOnce();
   });
@@ -212,7 +212,7 @@ describe('STUN mapping evidence', () => {
       pc.complete();
     };
     const report = await detector.detect(servers);
-    expect(report.natType).toBe('NAT1-3');
+    expect(report.natType).toBe('cone');
     expect(report.stunResults.map((row) => row.port)).toEqual([32001, 32001]);
   });
 
@@ -224,7 +224,7 @@ describe('STUN mapping evidence', () => {
     };
     expect((await detector.detect(servers)).natType).toBe('unknown');
     hosts.push('8.8.4.4');
-    expect((await detector.detect(servers, true)).natType).toBe('NAT1');
+    expect((await detector.detect(servers, true)).natType).toBe('cone');
   });
 
   it('separates non-relay IPv6 addresses and successful relay allocation without exposing credentials', async () => {
@@ -245,6 +245,131 @@ describe('STUN mapping evidence', () => {
     };
     const next = await detector.detect([{ urls: [A, 'turns:d.example'] }]);
     expect(next).toMatchObject({ relayAvailable: false, hasPublicIPv6: true, natType: 'unknown' });
+  });
+});
+
+describe('live STUN diagnostics', () => {
+  it('streams per-server replies in configuration order without sending partial counts to the room', async () => {
+    const room = vi.fn();
+    const live = vi.fn();
+    detector.subscribe(room);
+    detector.subscribeLive(live);
+    FakePeer.respond = (pc) => {
+      if (pc.urls.length > 1) {
+        setTimeout(() => { pc.emit(reflexive('')); pc.complete(); }, 90);
+      } else {
+        const first = pc.urls[0] === B;
+        setTimeout(() => pc.emit(reflexive('', first ? 41000 : 42000)), first ? 26 : 60);
+      }
+    };
+    const task = detector.detect(servers);
+    await vi.advanceTimersByTimeAsync(26);
+    const early = detector.getSnapshot('live');
+    expect(early).toMatchObject({
+      probing: true, natType: 'unknown',
+      stunResults: [
+        { url: A, reachable: false, error: null, address: null },
+        { url: B, reachable: true, elapsedMs: 26, address: external, port: 41000 },
+      ],
+    });
+    expect(live).toHaveBeenCalledWith(early);
+    expect(room).not.toHaveBeenCalled();
+    expect(detector.getSnapshot()).toBeNull();
+    expect(detector.detect(servers)).toBe(task);
+    await vi.advanceTimersByTimeAsync(34);
+    expect(detector.getSnapshot('live')?.stunResults[0]).toMatchObject({
+      url: A, reachable: true, elapsedMs: 60, address: external, port: 42000,
+    });
+    expect(early?.stunResults[0].reachable).toBe(false);
+    await vi.advanceTimersByTimeAsync(180);
+    const report = await task;
+    expect(report).toMatchObject({ probing: false, natType: 'cone', mappingConsistent: true });
+    expect(room).toHaveBeenCalledExactlyOnceWith(report);
+    expect(detector.getSnapshot('live')).toBe(report);
+    expect(await detector.detect(servers)).toBe(report);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('clears an in-flight UI snapshot on network loss without publishing a partial room result', async () => {
+    const room = vi.fn();
+    const live = vi.fn();
+    detector.subscribe(room);
+    detector.subscribeLive(live);
+    FakePeer.respond = (pc) => { if (pc.urls[0] === A) pc.emit(reflexive(A)); };
+    const task = detector.detect(servers);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(detector.getSnapshot('live')?.probing).toBe(true);
+    browser.dispatchEvent(new Event('offline'));
+    await task;
+    expect(detector.getSnapshot('live')).toBeNull();
+    expect(live).toHaveBeenLastCalledWith(null);
+    expect(room).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('settles on the second shared mapping immediately and closes even hung isolated probes', async () => {
+    FakePeer.respond = (pc) => {
+      if (pc.urls.length > 1) {
+        setTimeout(() => pc.emit(reflexive(A)), 10);
+        setTimeout(() => pc.emit(reflexive(B, 32002)), 35);
+      }
+    };
+    const task = detector.detect(servers);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(detector.getSnapshot('live')?.stunResults[0].address).toBe(external);
+    await vi.advanceTimersByTimeAsync(25);
+    expect(detector.getSnapshot()).toMatchObject({
+      natType: 'symmetric', mappingConsistent: false,
+      stunResults: [{ url: A, port: 32001, elapsedMs: 10 }, { url: B, port: 32002, elapsedMs: 35 }],
+    });
+    expect(await task).toBe(detector.getSnapshot());
+    expect(vi.getTimerCount()).toBe(0);
+    for (const pc of FakePeer.peers) expect(pc.close).toHaveBeenCalledOnce();
+  });
+
+  it('keeps TURN allocation independent when a symmetric result ends STUN early', async () => {
+    FakePeer.respond = (pc) => {
+      if (pc.config.iceTransportPolicy === 'relay') {
+        setTimeout(() => pc.emit({ type: 'relay', address: external, port: 5349 }), 100);
+      } else if (pc.urls.length > 1) {
+        pc.emit(reflexive(A));
+        pc.emit(reflexive(B, 32002));
+      }
+    };
+    const task = detector.detect([...servers, { urls: 'turn:c.example' }]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(detector.getSnapshot('live')?.natType).toBe('symmetric');
+    await vi.advanceTimersByTimeAsync(90);
+    expect(await task).toMatchObject({ natType: 'symmetric', relayAvailable: true });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('briefly collects IPv6 on a single STUN endpoint and finishes without guessing a mapping', async () => {
+    FakePeer.respond = (pc) => {
+      pc.emit(reflexive(''));
+      setTimeout(() => pc.emit({ ...reflexive(''), address: '240e:390::10' }), 25);
+    };
+    const task = detector.detect([{ urls: A }]);
+    await vi.advanceTimersByTimeAsync(30);
+    expect(detector.getSnapshot('live')).toMatchObject({ probing: true, hasPublicIPv6: true });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(detector.getSnapshot()).toMatchObject({
+      natType: 'unknown', hasPublicIPv6: true, stunResults: [{ url: A, address: external, port: 32001 }],
+    });
+    expect(await task).toBe(detector.getSnapshot());
+    expect(FakePeer.peers).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not classify different interfaces as a single mapping just because both servers responded', async () => {
+    FakePeer.respond = (pc) => {
+      if (pc.urls.length > 1) {
+        pc.emit(reflexive(A));
+        pc.emit(reflexive(B, 32111, 12345, '10.0.1.9'));
+      } else pc.emit(reflexive(''));
+      pc.complete();
+    };
+    expect(await detector.detect(servers)).toMatchObject({ natType: 'unknown', mappingConsistent: null });
   });
 });
 

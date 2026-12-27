@@ -3,8 +3,8 @@ import { natTypeDetector } from '@/net/NatTypeDetector';
 import { resolveIceServers } from '@/net/TurnCredentialResolver';
 import { useAppStore } from '@/store';
 
-const subscribe = (update: () => void) => natTypeDetector.subscribe(update);
-const readReport = () => natTypeDetector.getSnapshot();
+const subscribe = (update: () => void) => natTypeDetector.subscribeLive(update);
+const readReport = () => natTypeDetector.getSnapshot('live');
 
 export function useNatReport() {
   return useSyncExternalStore(subscribe, readReport, () => null);
@@ -24,9 +24,9 @@ export function useNatProbe(autoStart = false) {
     try {
       const ice = await resolveIceServers(turnConfig, { peerId: identity?.publicPlayerId ?? 'lobby' });
       if (useAppStore.getState().turnConfig === turnConfig) {
-        await natTypeDetector.detect(ice.iceServers, force);
         setTestedConfig(turnConfig);
         setTurnError(ice.error && ice.mode === 'host-local-secret' ? ice.mode : ice.error);
+        await natTypeDetector.detect(ice.iceServers, force);
       }
       setStatus('idle');
     } catch {
@@ -38,5 +38,6 @@ export function useNatProbe(autoStart = false) {
     if (autoStart) void run(false);
   }, [autoStart, run]);
 
-  return { report: testedConfig === config ? report : null, status, run, turnError };
+  const currentReport = testedConfig === config ? report : null;
+  return { report: currentReport, status: currentReport?.probing ? 'testing' : status, run, turnError };
 }

@@ -153,7 +153,7 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
     await transportBLeaveCheck.close();
   });
 
-  it.each([false, true])('recovers lost late srflx in both directions after stable SDP on NAT3 (reverse=%s)', async (reverse) => {
+  it.each([false, true])('recovers lost late srflx in both directions after stable SDP on cone NAT (reverse=%s)', async (reverse) => {
     vi.useFakeTimers();
     const net = new InMemoryMqttBrokerNetwork();
     const fabric = new MockTrickleRtcFabric();
@@ -176,7 +176,7 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
     if (reverse) peers.reverse();
     try {
       for (const peer of peers) {
-        peer.setLocalNatType('NAT3');
+        peer.setLocalNatType('cone');
         await peer.connect();
       }
       await vi.advanceTimersByTimeAsync(120);
@@ -195,7 +195,7 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
       for (const peer of peers) {
         expect(peer.getPeerIds()).toHaveLength(1);
         expect(peer.getDiagnostics().peers[0]).toMatchObject({
-          remoteNatType: 'NAT3', localComplete: true, remoteComplete: true,
+          remoteNatType: 'cone', localComplete: true, remoteComplete: true,
           localCandidates: { host: 1, srflx: 1, relay: 0 }, remoteCandidates: { host: 1, srflx: 1, relay: 0 },
           iceCandidateErrors: [{ code: 701 }], channels: ['open', 'open', 'open', 'open'],
         });

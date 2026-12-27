@@ -23,6 +23,7 @@ import {
   selectRevocableAdminPeerIds,
   sortRoomMembers,
 } from '../HudRoomPanel';
+import { copyRoomText } from '../room/roomClipboard';
 import { computeEdgeLabelPositions, computeTopologyLayout, type MeshEdgeHint } from '../room/meshTopologyAdapter';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -123,21 +124,27 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     st.setRoomMembers([owner, self, remote]);
     const host = mountElement(<HudRoomPanel inline defaultExpanded />);
     const capsule = host.querySelector<HTMLElement>('[data-room-capsule-trigger]')!;
-    const role = capsule.querySelector<HTMLElement>('[data-capsule-role-badge]')!;
-    expect(role.style.color).toBe('rgb(158, 181, 206)');
+    const role = () => capsule.querySelector<HTMLElement>('[data-capsule-role-badge]')!;
+    expect(role().style.color).toBe('rgb(158, 181, 206)');
     act(() => st.setRoomMembers([owner, { ...self, isAdmin: true }, remote]));
-    expect(role.textContent).toBe('管理员');
-    expect(role.style.color).toBe('rgb(224, 159, 90)');
+    expect(role().textContent).toBe('管理员');
+    expect(role().style.color).toBe('rgb(224, 159, 90)');
     act(() => st.setRoomMembers([
       { ...owner, isOnline: false, isOriginalOwner: true, isOwner: false },
       { ...self, isAdmin: true, isOwner: true, isActingHost: true, isOriginalOwner: false }, remote,
     ]));
-    expect(role.textContent).toBe('代理房主');
-    expect(role.style.color).toBe('rgb(224, 159, 90)');
+    expect(role().textContent).toBe('代理房主');
+    expect(role().style.borderColor).toContain('224, 159, 90');
+    expect(role().style.backgroundColor).toContain('224, 159, 90');
+    expect(role().style.color).toBe('rgb(224, 159, 90)');
     expect(capsule.style.borderColor).toBe('rgb(0, 212, 255)');
     expect(capsule.querySelector('span')?.style.backgroundColor).toBe('rgb(54, 217, 124)');
     expect(document.querySelector('[data-member-row="p-relay"]')?.textContent).toContain('代理房主');
     expect(document.querySelector('[data-member-row="p-relay"] button')).toBeNull();
+    clickEl(document.querySelector('[data-toggle-topology-btn]'));
+    const acting = document.querySelector('[data-topology-node="p-relay"]')!;
+    expect(acting.querySelector('circle')?.getAttribute('stroke')).toBe('#E09F5A');
+    expect(acting.querySelector('text[y="-25"]')?.getAttribute('fill')).toBe('#E09F5A');
   });
 
   it('portals dropdown to document.body at z-[45] above HUD and below blocking modals, removing legacy solo toy / LAN split copy', () => {
@@ -498,10 +505,41 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     expect(popover.querySelector('[data-member-batch-toolbar]')).toBeNull();
   });
 
+  it('copies the public UID on HTTP LAN origins and restores focus even if copy fails', async () => {
+    const field = document.createElement('input');
+    document.body.appendChild(field);
+    field.focus();
+    const uid = '1234-5678-9012';
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const execCommand = Object.getOwnPropertyDescriptor(document, 'execCommand');
+    const copy = vi.fn((command: string) => {
+      expect(command).toBe('copy');
+      expect(document.querySelector('textarea')?.value).toBe(uid);
+      return true;
+    });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: copy });
+    try {
+      await copyRoomText(uid);
+      expect(copy).toHaveBeenCalledOnce();
+      expect(document.querySelector('textarea')).toBeNull();
+      expect(document.activeElement).toBe(field);
+      copy.mockReturnValueOnce(false);
+      await expect(copyRoomText(uid)).rejects.toThrow('Clipboard unavailable');
+      expect(document.querySelector('textarea')).toBeNull();
+      expect(document.activeElement).toBe(field);
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+      if (execCommand) Object.defineProperty(document, 'execCommand', execCommand);
+      else Reflect.deleteProperty(document, 'execCommand');
+    }
+  });
+
   it('reveals formatted 12-digit player UID on hover and copies UID on click with toast feedback, and formats single-line mesh status cleanly', async () => {
     expect(formatMemberDisplayUid({ publicPlayerId: '123456789012', peerId: 'p-raw' })).toBe('1234-5678-9012');
     expect(formatMemberDisplayUid({ publicPlayerId: '4829-1034-7261', peerId: 'p-fmt' })).toBe('4829-1034-7261');
-    expect(formatMemberDisplayUid({ publicPlayerId: '', peerId: 'peer-fallback' })).toBe('peer-fallback');
+    expect(formatMemberDisplayUid({ publicPlayerId: '', peerId: 'sm_internal' })).toBe('');
 
     expect(
       formatMeshStatusOneLine({
@@ -510,7 +548,7 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     ).toBe('全直连组网 · 均 12ms');
     expect(
       formatMeshStatusOneLine({
-        totalNodes: 4, onlineNodes: 4, directCount: 2, multiHopCount: 1, relayCount: 0, unreachableCount: 0, avgRttMs: 28, modeLabel: '多跳混合组网',
+        totalNodes: 4, onlineNodes: 4, directCount: 2, multiHopCount: 1, relayCount: 0, unreachableCount: 0, avgRttMs: 28, modeLabel: '混合组网',
       }),
     ).toBe('2 直连 · 1 中转 · 均 28ms');
 
@@ -826,7 +864,7 @@ describe('MeshTopologyWindow — LinkStateRouter Multi-Hop Paths, Controls & Bid
     });
     expect(model.nodes.map(n => n.nodeId)).toEqual(members.map(m => m.peerId));
     expect(model.edges).toHaveLength(3);
-    expect(model.nodes.map(n => n.directNeighborCount)).toEqual([2, 2, 2]);
+    expect(model.edges.some(edge => edge.key.includes(oldPeer.peerId))).toBe(false);
     expect(model.summary).toMatchObject({ onlineNodes: 3, directCount: 2, unreachableCount: 0, avgRttMs: 14 });
     expect(formatMeshStatusOneLine(model.summary)).toBe('全直连组网 · 均 14ms');
   });
@@ -849,23 +887,23 @@ describe('MeshTopologyWindow — LinkStateRouter Multi-Hop Paths, Controls & Bid
       members: [members[0], members[2], reconnecting, { ...members[2], peerId: 'p-offline', isOnline: false }],
       selfPeerId, topologyOverride: snapshot,
     });
-    expect(model.nodes.find(n => n.nodeId === 'p-relay')?.relayLoadFlows).toBe(1);
+    expect(model.nodes.find(n => n.nodeId === 'p-relay')?.displayName).toBe('中继');
     expect(model.edges).toHaveLength(2);
-    expect(model.linkBadges['p-remote'].label).toBe('经[红4] 1跳 35ms');
+    expect(model.linkBadges['p-remote'].label).toBe('中继');
     expect(model.linkBadges[reconnecting.peerId].label).toBe('重连中');
-    expect(model.summary).toMatchObject({ directCount: 0, multiHopCount: 1, unreachableCount: 1, avgRttMs: 35 });
+    expect(model.summary).toMatchObject({ directCount: 0, multiHopCount: 1, unreachableCount: 2, avgRttMs: 35 });
     expect(formatMeshStatusOneLine(model.summary)).toBe('部分受限 · 均 35ms');
   });
 
-  it('computes real LinkStateRouter multi-hop routes and renders independent z-[46] window with zoom, resize & bidirectional highlight', () => {
+  it('computes real LinkStateRouter multi-hop routes and binds the topology window to the members tab with zoom, resize & bidirectional highlight', () => {
     const members = makeMembers();
     const model = buildRoomTopologyModel({ members, selfPeerId: 'p-self', meshLinks: MULTI_HOP_LINKS });
-    expect(model.summary.modeLabel).toBe('多跳混合组网');
+    expect(model.summary.modeLabel).toBe('混合组网');
     expect(model.summary.directCount).toBe(1);
     expect(model.summary.multiHopCount).toBe(1);
     expect(model.linkBadges['p-self'].label).toBe('本机');
     expect(model.linkBadges['p-relay'].label).toBe('直连·LAN 12ms');
-    expect(model.linkBadges['p-remote'].label).toBe('经[红4] 1跳 35ms');
+    expect(model.linkBadges['p-remote'].label).toBe('中继');
 
     useAppStore.getState().setIdentity({
       version: 1, algorithm: 'Ed25519', publicPlayerId: '1000-0000-0001', displayName: 'HostRed3',
@@ -918,24 +956,37 @@ describe('MeshTopologyWindow — LinkStateRouter Multi-Hop Paths, Controls & Bid
     expect(topoWin!.querySelector('[data-topology-edge="p-relay|p-self"]')?.getAttribute('data-edge-highlighted')).toBe('true');
     expect(topoWin!.querySelector('[data-topology-edge="p-relay|p-remote"]')?.getAttribute('data-edge-highlighted')).toBe('true');
     expect(topoWin!.querySelector('[data-topology-edge-label="p-relay|p-remote"]')?.textContent).toBe('多跳 23ms');
-    expect(topoWin!.querySelector('[data-topology-detail-bar]')?.textContent).toContain('经[红4] 1跳 35ms');
+    expect(topoWin!.querySelector('[data-topology-detail-bar]')?.textContent).toContain('中继');
 
     // Topology -> Member bidirectional highlight
     clickEl(topoWin!.querySelector('[data-topology-node="p-relay"]'));
     expect(document.body.querySelector('[data-member-row="p-relay"]')?.getAttribute('data-member-selected')).toBe('true');
     expect(topoWin!.querySelector('[data-topology-detail-bar]')?.textContent).toContain('直连·LAN 12ms');
-    expect(topoWin!.querySelector('[data-topology-detail-bar]')?.textContent).toContain('中继负载 1 流');
+    expect(topoWin!.textContent).not.toMatch(/中继负载|直连邻居|混合组网|节点|经\[/);
 
-    // Closing HudRoomPanel dropdown keeps MeshTopologyWindow open independently
-    clickEl(document.body.querySelector('button[aria-label="关闭房间面板"]'));
-    expect(document.body.querySelector('[data-room-popover]')).toBeNull();
-    expect(document.body.querySelector('[data-mesh-topology-window]')).not.toBeNull();
-
-    // Pressing Escape closes MeshTopologyWindow
+    // Switching tabs, collapsing and reopening the room panel must never leave a detached topology.
+    const windowEl = () => document.querySelector('[data-mesh-topology-window]');
+    const reopen = () => clickEl(document.querySelector('[data-toggle-topology-btn]'));
+    for (const tab of ['settings', 'formation']) {
+      clickEl(document.querySelector('[data-room-tab="' + tab + '"]'));
+      expect(windowEl()).toBeNull();
+      clickEl(document.querySelector('[data-room-tab="members"]'));
+      expect(windowEl()).toBeNull();
+      reopen();
+      expect(windowEl()).not.toBeNull();
+    }
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
-    expect(document.body.querySelector('[data-mesh-topology-window]')).toBeNull();
+    expect(windowEl()).toBeNull();
+    expect(document.querySelector('[data-room-popover]')).not.toBeNull();
+    reopen();
+    clickEl(document.querySelector('button[aria-label="关闭房间面板"]'));
+    expect(document.querySelector('[data-room-popover]')).toBeNull();
+    expect(windowEl()).toBeNull();
+    clickEl(document.querySelector('[data-room-capsule-trigger]'));
+    expect(document.querySelector('[data-room-popover]')).not.toBeNull();
+    expect(windowEl()).toBeNull();
   });
 
   it('hides topology window in solo mode, avoids edge label overlap on 2-node and 6-node meshes, and blocks admins from kicking host/acting-host/admins', () => {
