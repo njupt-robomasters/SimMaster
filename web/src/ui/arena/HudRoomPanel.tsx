@@ -330,10 +330,12 @@ export function HudRoomPanel({
       members: displayedMembers, selfPeerId, actingHostPeerId,
       topologyOverride: effectiveTopologyOverride, meshLinks,
       unreachablePeerIds: hostMigrationSnap?.unreachablePeerIds,
+      originalHostPublicId: migration.isMigrated ? hostMigrationSnap?.originalHostPublicId : null,
     });
   }, [
     displayedMembers, selfPeerId, actingHostPeerId, topologyOverride,
     liveOverlayRevisionKey, meshLinks, hostMigrationSnap?.unreachablePeerIds,
+    migration.isMigrated, hostMigrationSnap?.originalHostPublicId,
   ]);
 
   const playerCount = effectiveMembers.filter((m) => !isRoomMemberSpectator(m)).length;

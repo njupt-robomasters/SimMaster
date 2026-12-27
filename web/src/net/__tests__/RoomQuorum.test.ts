@@ -102,4 +102,90 @@ describe('Room quorum', () => {
       await room.dispose();
     }
   });
+
+  async function interruptPlayer(password?: string) {
+    const room = await recoveryRoom(undefined, ['pilot', 'teammate'], password);
+    const [pilot, teammate] = room.guests;
+    const member = () => room.host.getSnapshot().members.find(m => m.peerId === 'pilot');
+    expect(pilot.selectSeat(103, 0).ok).toBe(true);
+    await vi.waitFor(() => expect(member()?.robotId).toBe(103));
+    const endpoint = room.bus.endpoints.get('pilot')!;
+    room.bus.endpoints.delete('pilot');
+    for (const [id, remote] of room.bus.endpoints) {
+      for (const leave of remote.leaveListeners) leave('pilot');
+      for (const leave of endpoint.leaveListeners) leave(id);
+    }
+    await vi.waitFor(() => expect(member()).toBeUndefined());
+    const reconnect = async () => {
+      room.bus.endpoints.set('pilot', endpoint);
+      for (const [id, remote] of room.bus.endpoints) {
+        if (id === 'pilot') continue;
+        for (const join of remote.joinListeners) join('pilot');
+        for (const join of endpoint.joinListeners) join(id);
+      }
+      await vi.waitFor(() => expect(member()?.isVerifiedIdentity).toBe(true));
+    };
+    return { ...room, pilot, teammate, member, reconnect };
+  }
+
+  it('reattaches a verified pilot to a vacant seat after a partition, even if the room closed to new joins', async () => {
+    const room = await interruptPlayer('training');
+    try {
+      room.host.setRoomAccess({ allowJoin: false });
+      await room.reconnect();
+      for (const manager of [room.host, ...room.guests]) {
+        await vi.waitFor(() => {
+          expect(manager.getSnapshot().members.find(m => m.peerId === 'pilot')).toMatchObject({
+            isVerifiedIdentity: true, isOnline: true, role: 0, robotId: 103,
+          });
+          expect(manager.getHostMigrationController().isMutationFrozen()).toBe(false);
+        });
+      }
+    } finally { await room.dispose(); }
+  });
+
+  it('allows another pilot to claim an interrupted seat without losing it on recovery', async () => {
+    const room = await interruptPlayer();
+    try {
+      expect(room.teammate.selectSeat(103, 0).ok).toBe(true);
+      await vi.waitFor(() => expect(room.host.getSnapshot().members.find(m => m.peerId === 'teammate')?.robotId).toBe(103));
+      await room.reconnect();
+      expect(room.member()?.robotId).toBe(0);
+      expect(room.host.getSnapshot().members.filter(m => m.robotId === 103).map(m => m.peerId)).toEqual(['teammate']);
+    } finally { await room.dispose(); }
+  });
+
+  it('honors a change to engine-only driving while the pilot is disconnected', async () => {
+    const room = await interruptPlayer();
+    try {
+      room.host.applyLobbyRules({ allowDirectControl: false });
+      await room.reconnect();
+      expect(room.member()).toMatchObject({ robotId: 0, role: 1 });
+    } finally { await room.dispose(); }
+  });
+
+  it('never hands the old seat to a new identity reusing the same transport ID', async () => {
+    const room = await interruptPlayer();
+    try {
+      const other = await room.client('pilot');
+      await other.joinRoomByCode(room.code);
+      await vi.waitFor(() => expect(room.member()?.isVerifiedIdentity).toBe(true));
+      expect(room.member()?.robotId).toBe(0);
+    } finally { await room.dispose(); }
+  });
+
+  it('does not restore a seat after an explicit departure, even with the same peer and identity', async () => {
+    const room = await recoveryRoom(undefined, ['pilot']);
+    try {
+      const pilot = room.guests[0];
+      const member = () => room.host.getSnapshot().members.find(m => m.peerId === 'pilot');
+      expect(pilot.selectSeat(103, 0).ok).toBe(true);
+      await vi.waitFor(() => expect(member()?.robotId).toBe(103));
+      await pilot.leaveRoom();
+      await vi.waitFor(() => expect(member()).toBeUndefined());
+      await pilot.joinRoomByCode(room.code);
+      await vi.waitFor(() => expect(member()?.isVerifiedIdentity).toBe(true));
+      expect(member()?.robotId).toBe(0);
+    } finally { await room.dispose(); }
+  });
 });

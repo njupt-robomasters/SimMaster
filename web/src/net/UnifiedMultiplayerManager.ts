@@ -138,6 +138,8 @@ export class UnifiedMultiplayerManager {
   private joinStartedAtMs = 0;
   private joinWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
   private localPeerId = '';
+  // One hint per vacant seat, scoped to this host and arena. It never reserves a seat.
+  private readonly interruptedSeats = new Map<number, Pick<RoomMemberView, 'peerId' | 'publicPlayerId'>>();
   private activePeerIds = new Set<string>();
   private readonly lastPeerActivityMs = new Map<string, number>();
   private resumeRoomId?: string;
@@ -1269,6 +1271,7 @@ export class UnifiedMultiplayerManager {
     this.joinConfirmedByHost = false;
     this.joinStartedAtMs = 0;
     this.localPeerId = '';
+    this.interruptedSeats.clear();
     this.activePeerIds.clear();
     this.lastPeerActivityMs.clear();
     this.lastStateSyncReqMs = 0;
@@ -1786,7 +1789,7 @@ export class UnifiedMultiplayerManager {
     return false;
   }
 
-  private evictStalePeerInternal(peerId: string, broadcastImmediately: boolean): void {
+  private evictStalePeerInternal(peerId: string, broadcastImmediately: boolean, reason: 'loss' | 'departure' = 'loss'): void {
     this.roomTurn.forget(peerId);
     this.activePeerIds.delete(peerId);
     this.lastPeerActivityMs.delete(peerId);
@@ -1795,6 +1798,9 @@ export class UnifiedMultiplayerManager {
     this.overlayRelay?.onDirectPeerLeave(peerId);
     const departed = this.snapshot.members.find((m) => m.peerId === peerId);
     this.stateSync.membership.remember(departed);
+    if (reason === 'loss' && this.snapshot.isHost && departed?.isVerifiedIdentity && departed.role === 0 && departed.robotId > 0) {
+      this.interruptedSeats.set(departed.robotId, { peerId, publicPlayerId: departed.publicPlayerId });
+    }
     if (departed && departed.robotId > 0) {
       this.remoteSync.removeRobot(departed.robotId);
     }
@@ -1934,7 +1940,8 @@ export class UnifiedMultiplayerManager {
 
   private buildLocalHello(identity: LocalIdentityRecord, roomCode: string): NetEnvelopePayload {
     return buildHelloReqPayload(
-      identity, roomCode, this.engine.getCapabilities().localEngineConnected, this.engine.clientId, this.localNatType(), this.resumeRoomId,
+      identity, roomCode, this.engine.getCapabilities().localEngineConnected, this.engine.clientId, this.localNatType(),
+      this.resumeRoomId ?? (this.joinConfirmedByHost ? this.snapshot.roomId ?? undefined : undefined),
     );
   }
 
@@ -2482,6 +2489,21 @@ export class UnifiedMultiplayerManager {
     this.hostMigration.broadcastCheckpoint(fromPeerId);
   }
 
+  /** Reapply only after proof verification, before publishing the first rejoin checkpoint. */
+  private restoreInterruptedSeats(members: RoomMemberView[]): void {
+    for (const [robotId, previous] of this.interruptedSeats) {
+      const index = members.findIndex(m => m.isOnline && m.isVerifiedIdentity && m.peerId === previous.peerId);
+      if (index < 0) continue;
+      this.interruptedSeats.delete(robotId);
+      const member = members[index];
+      if (member.publicPlayerId !== previous.publicPlayerId || member.robotId ||
+          (!this.snapshot.rules.allowDirectControl && !member.hasLocalEngine) ||
+          !isRobotSeatAvailableInArena(this.snapshot.arenaId, robotId, this.snapshot.rules) ||
+          members.some(m => m.isOnline && m.robotId === robotId)) continue;
+      members[index] = { ...member, role: 0, robotId, profileId: this.getSeatProfile(robotId) ?? defaultSeatProfile(robotId) };
+    }
+  }
+
   private peerAuthContext(): PeerAuthContext {
     const mig = this.hostMigration.getSnapshot();
     return {
@@ -2501,7 +2523,10 @@ export class UnifiedMultiplayerManager {
       isPeerStale: (pid) => this.isPeerStale(pid),
       onEvictStaleDuplicatePeer: (stalePid) => this.evictStalePeerInternal(stalePid, false),
       sendCh3Bytes: (bytes, peerId) => this.sendRawChannelBytes(3, bytes, peerId, false),
-      updateMembersAndError: (patch) => this.updateSnapshot(patch),
+      updateMembersAndError: (patch) => {
+        if (patch.members && this.interruptedSeats.size) this.restoreInterruptedSeats(patch.members);
+        this.updateSnapshot(patch);
+      },
       onHostPeerAccepted: (peerId) => {
         this.recordPeerActivity(peerId);
         this.activePeerIds.add(peerId);
@@ -2614,7 +2639,7 @@ export class UnifiedMultiplayerManager {
                 m.authorityEpoch === this.hostMigration.getSnapshot().authorityEpoch &&
                 this.snapshot.members.some(member => member.peerId === p && member.isOnline && member.isVerifiedIdentity)) {
               this.hostMigration.forgetVerifiedMember(p);
-              this.evictStalePeerInternal(p, true);
+              this.evictStalePeerInternal(p, true, 'departure');
             }
             return;
           }
@@ -2878,10 +2903,14 @@ export class UnifiedMultiplayerManager {
 
   private updateSnapshot(patch: Partial<MultiplayerSnapshot>): void {
     const wasHost = this.snapshot.isHost;
+    if (patch.isHost === false || (patch.arenaEpoch !== undefined && patch.arenaEpoch !== this.snapshot.arenaEpoch)) {
+      this.interruptedSeats.clear();
+    }
     this.snapshot = { ...this.snapshot, ...patch };
     if (patch.members) {
       for (const m of this.snapshot.members) {
         if (m.isOnline && m.isVerifiedIdentity && m.peerId && m.publicPlayerId) {
+          if (m.robotId > 0) this.interruptedSeats.delete(m.robotId);
           this.hostMigration.recordVerifiedMember(m.peerId, m.publicPlayerId);
         }
       }

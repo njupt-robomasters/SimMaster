@@ -1093,6 +1093,20 @@ describe('MeshTopologyWindow — LinkStateRouter Multi-Hop Paths, Controls & Bid
     });
     expect(migStatus.isMigrated).toBe(true);
     expect(migStatus.actingHostName).toBe('ActingBravo');
+    const migration = {
+      selfPeerId: 'p-acting', actingHostPeerId: 'p-acting', originalHostPublicId: '1000-0000-0001',
+    };
+    const proxyView = buildRoomTopologyModel({ ...migration, members: migratedMembers });
+    expect(proxyView.summary.unreachableCount).toBe(1);
+    expect(proxyView.nodes).toHaveLength(4);
+    const owner = {
+      ...migratedMembers[3], peerId: 'p-owner', publicPlayerId: migration.originalHostPublicId,
+      isOriginalOwner: true, isOnline: false,
+    };
+    expect(buildRoomTopologyModel({ ...migration, members: [...migratedMembers, owner],
+      unreachablePeerIds: [owner.peerId] }).summary.unreachableCount).toBe(1);
+    expect(buildRoomTopologyModel({ ...migration, members: [...migratedMembers, { ...owner, isOnline: true }] })
+      .summary.unreachableCount).toBe(0);
 
     // 4. Admin can kick regular peer, but NEVER sees kick/revoke controls for Host, Acting Host, or other Admins
     act(() => {

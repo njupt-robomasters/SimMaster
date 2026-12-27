@@ -95,6 +95,7 @@ export interface RoomTopologyBuildInput {
   topologyOverride?: TopologyGraphSnapshot | null;
   meshLinks?: readonly MeshEdgeHint[];
   unreachablePeerIds?: readonly string[];
+  originalHostPublicId?: string | null;
   nowMs?: number;
 }
 
@@ -325,7 +326,11 @@ export function buildRoomTopologyModel(input: RoomTopologyBuildInput): RoomTopol
     });
   }
 
-  const unreachableCount = unreachable.size;
+  // A successful takeover drops the previous host from both the roster and
+  // election candidates. An offline owner still listed is already counted above.
+  const missingOwner = input.originalHostPublicId && actingHostPeerId &&
+    !members.some(m => m.publicPlayerId === input.originalHostPublicId);
+  const unreachableCount = unreachable.size + (missingOwner ? 1 : 0);
   const onlineNodes = nodes.filter((n) => n.isOnline).length;
   const avgRttMs = rtts.length > 0 ? Math.round(rtts.reduce((a, b) => a + b, 0) / rtts.length) : null;
   let modeLabel = '全直连组网';
@@ -729,6 +734,8 @@ export function buildHudMembersByRobotId(
     topologyOverride: effectiveTopologyOverride,
     meshLinks,
     unreachablePeerIds: hostMigration?.unreachablePeerIds,
+    originalHostPublicId: hostMigration?.status === 'migrated' || hostMigration?.status === 'degraded-partial-mesh'
+      ? hostMigration.originalHostPublicId : null,
   });
 
   for (const m of members) {
