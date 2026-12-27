@@ -2,6 +2,10 @@
 
 > 归档自 `agents/TODO.md` Wave 1–7D 及 2026-12-27 收口波次（已全部合入主线并实机验图）。当前有效引擎约定见 [conventions.md](../notes/conventions.md)。
 
+## 2026-12-28 Windows 成品随包复查
+
+01:21–01:24，耗时和 Token 计入[合流](../../REPORT.md)。`aad6456` 中文空格解压路径，1097 项脚本树一致。EmberProbe 预检、F407 / H723 仿真烧写、波形 3569 / 1839 点与并发 GDB、离线拒写、转发和清理共 90 项，见 `tmp/openocd-e2e/desktop-1798392090127868600/evidence.json`。真板到原生配置。Win → WSL2 仅注入回环选路，UVC / U3V / CDC 分别 2.886 / 2.097 / 2.869 s 恢复。MID-360 本地 UDP 20 帧和 400 包，另经测试管道跨系统后回环复验。生产网卡直发按代码推演。见 `tmp/sensor-qa/all-4upiuv72/report.json` 与 `tmp/final-qa/aad6456-wsl.jpg`。
+
 ## 2026-12-28 WSL OpenOCD 与 Windows、Linux 两条外设路径
 
 00:17–01:01 · 44m / 55m · 14.6M / 17M，含 14m 会话等待。提交 `b745f6d`。Ubuntu 24.04.1 的 OpenOCD 0.12 仅接受 ST-Link 的 `dapdirect_*`，按命令能力适配 EmberProbe 的 SWD、JTAG 参数。Windows、Ubuntu 各用原生 OpenOCD 载入 F4、H7 脚本。Linux x64 自包含 Release 零警告，原参数复验 90 项，ST-Link、J-Link、CMSIS-DAP 在 noinit 下完成配置，硬件烧录待接实板。Renode F407 / H723 运行中用 EmberProbe 代码预检、烧录校验、控制、Tcl 连续采样，与 GDB 多架构版同时读写并恢复内存，分别采样 4836 / 2435 点，3920 / 1824 个不同值。见 `tmp/openocd-e2e/linux4.log` 和 `linux-1798390568391739186/evidence.json`。

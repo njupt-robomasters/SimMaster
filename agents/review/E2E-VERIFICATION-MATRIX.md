@@ -1,5 +1,11 @@
 # SimMaster-Web 全链路实机验证总表（书面铁律验收单）
 
+## 2026-12-28 `aad6456` 合流与 `9b91f6b` 发布开关
+
+- 已验实。双包逐项、双 PE 六档、桌面离屏四赛场八态、仅 STUN 三进程 24 通道与刷新前后单发、仿真双板 90 项烧录及波形、Linux 自挂载和 Windows 解压包回环外设复挂。目检 `tmp/final-qa/icon-pe.png`、`aad6456-desktop.jpg`、`aad6456-stun.jpg`、`aad6456-wsl.jpg`。
+- 复核发现。默认 Pages 作业检出凭证函数，现与前端共用开关。三态离线核验通过，云端待下次授权部署。
+- 补验条件。双运营商联机、实体探针接板烧录、Windows → WSL 虚拟网卡直接传输雷达。详见[完工记录](../REPORT.md)。
+
 ## 2026-12-28 桌面图标
 
 `68e2d00` 打包定向 7/7，PE 六档与原始 ICO 一致，深浅主题和透明圆角已目检 `tmp/final-qa/icon-preview.png`。详见[桌面归档](../desktop/archive/2026-12-desktop-packaging-and-ci.md)。

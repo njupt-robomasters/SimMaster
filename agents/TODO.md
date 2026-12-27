@@ -7,16 +7,16 @@
 
 ## 一、当前版本基线
 
-- **版本基线**：`0.1.0` 主线（预发布 `v0.1.0-alpha.4`、`v0.1.0-alpha.5` 均已全绿通过云端 CI + GitHub Pre-release + Cloudflare Pages `https://preview.simmaster.pages.dev/`；当前预发布 [`v0.1.0-alpha.7`](https://github.com/njupt-robomasters/SimMaster/releases/tag/v0.1.0-alpha.7)，本地验收包 `88f5b62`；CI 与 Release 已拆分为 `.github/workflows/ci.yml` 和 `.github/workflows/release.yml`）。
+- **版本基线**：`0.1.0` 主线（预发布 `v0.1.0-alpha.4`、`v0.1.0-alpha.5` 均已全绿通过云端 CI + GitHub Pre-release + Cloudflare Pages `https://preview.simmaster.pages.dev/`；当前预发布 [`v0.1.0-alpha.7`](https://github.com/njupt-robomasters/SimMaster/releases/tag/v0.1.0-alpha.7)，对应验收包 `88f5b62`，后续本地包 `aad6456`；CI 与 Release 已拆分为 `.github/workflows/ci.yml` 和 `.github/workflows/release.yml`）。
 - **已完成归档**：Wave 1–7D、`WT-1..WT-92` 及 `pvision` `PV-W1..W5`（RTX 3060 CUDA 加速 + 5 路清理重构）均见 [REPORT.md](REPORT.md) 与下方各领域档案。
 
 ---
 
 ## 二、2026-12-27 全链路攻坚与追加工单
 
-**阶段进度 · 24/26** · 核算至 01:11 · 预计完成 01:37
+**阶段进度 · 25/26** · 核算至 01:33 · 本地验收完成，双运营商实网待排期
 
-06:11 起累计 11h43m/14h14m · 1373.6M/1426.4M。沿用上一轮 9h51m/11h20m · 1324.8/1354.4M。本轮于 23:20 续接，原增加 1h38m / 30.0M。23:50 用户追加旧版对照、EmberProbe、WSL OpenOCD 及 Windows → WSL、WSL 内 Linux 自挂载，追加 41m / 18.0M。历史核算按并行时段并集与调用去重，详见 [完工记录](REPORT.md)、[实机矩阵](review/E2E-VERIFICATION-MATRIX.md) 与本机 `tmp/final-qa/token-usage.md`。
+06:11 起累计 12h4m/14h14m · 1388.6M/1431.4M。沿用上一轮 9h51m/11h20m · 1324.8/1354.4M。本轮于 23:20 续接，原增加 1h38m / 30.0M。23:50 用户追加旧版对照、EmberProbe、WSL OpenOCD 及 Windows → WSL、WSL 内 Linux 自挂载，追加 41m / 18.0M。历史核算按并行时段并集与调用去重，详见 [完工记录](REPORT.md)、[实机矩阵](review/E2E-VERIFICATION-MATRIX.md) 与本机 `tmp/final-qa/token-usage.md`。
 
 - [x] **MP-7 本机链路、MP-6 网络诊断** · 26m · 104.8M
   - [x] 补发候选与结束帧、分段超时、失败诊断、双 NAT3 模拟、TURN 回落和续期。三进程 24 通道。
@@ -112,11 +112,13 @@
   - [x] WSL 内 Linux 原生自挂载（用户 23:51 澄清）。Ubuntu 内 Linux 版 SimMaster.Engine 直连本机 vhci，UVC / U3V / CDC 复挂 0.810 / 0.819 / 0.899 s，CDC 两次写 64 读 144 B。MID-360 20 帧点云、400 包 IMU。`tmp/sensor-qa/linux-all-79ja8b0n/`。
   - [x] 两路复挂、主动卸载、退出清理、端口及子进程释放，Linux 新构建复挂 0.816 / 0.897 / 0.906 s，六态图已目检。`tmp/sensor-qa/linux-all-9itist7x/`、`tmp/sensor-qa/wsl-rerun.jpg`。
 - [x] **桌面程序图标** · 10m/15m · 4.95M/6.5M。`68e2d00`。换窗核对和引擎共用图标复核，5.0M → 6.5M。定向 7/7，写入 PE、读回六档和目检通过，见 `tmp/final-qa/icon-preview.png`。参考用户附图 `codex-clipboard-97ac6ae9-1369-499a-9bf6-0d4c85182dfd.png`，保留闪电 S 轮廓。白色前景、深灰渐变底与斜切暗纹、圆角外透明，核验打包程序各档 PE 图标及深浅主题。
-- [ ] **新一轮双包合流复验** · 0m/26m · 0.1M/14.0M，预计 110 次，均输入 0.126M、输出 0.001M。原 20m / 5.5M，补引擎 PE、双板与两路外设核查。双端构建、测试、压缩包核对与桌面实测、分域归档及本地提交。解压 Windows 包复验 OpenOCD 烧录、EmberProbe 波形调试和 WSL 外设，校验脚本树及 PE 图标。`alpha.7` 已先发布，本轮追加修改仅本地交付，后续上线待授权。看板标题含核算和预计时间，末尾去掉「本机」，满 60m 转 h+m。压缩前和变更时同步本表及证据。
-  - [ ] Web、桌面、脚本、Release 与 C++ 构建复验，ZIP 中文空格解压对账。
-  - [ ] 两处 PE、桌面离屏、三端 STUN、随包固件烧录与波形、WSL 外设复验。
-  - [ ] 记入报告与领域归档，对账及本地提交。
-- [ ] **MP-7 双运营商实网** · 待外部条件。23:22 复查仅 WLAN 有默认网关。需两台不同运营商机器互换房主，记录 STUN 直连、首发、掉线及迁移，托管 TURN 暂停。
+- [x] **新一轮双包合流复验** · 22m/26m · 15.1M/19.0M，预计 110 次，均输入 0.126M、输出 0.001M。原 20m / 5.5M，补引擎 PE、双板与两路外设核查。双端构建、测试、压缩包核对与桌面实测、分域归档及本地提交。解压 Windows 包复验 OpenOCD 烧录、EmberProbe 波形调试和 WSL 外设，校验脚本树及 PE 图标。`alpha.7` 已先发布，本轮追加修改仅本地交付，后续上线待授权。看板标题含核算和预计时间，末尾去掉「本机」，满 60m 转 h+m。压缩前和变更时同步本表及证据。
+  - [x] `aad6456` Web 1121/1121、桌面 39/39、脚本 19/19、.NET Release 122/122、C++ 零警告与 CTest 2/2，build all --test --build-render，ZIP 中文空格解压 164 / 3600，34 项 Web 入口与脚本树 1097 项逐文件一致。见 `tmp/final-qa/zipaad6456.json`。· 9m
+  - [x] 双 PE 六档一致。三端仅 STUN，托管凭证请求 0，刷新 5896 ms，24 通道，红 3 血量 200 → 180 → 160。桌面离屏四图八态，控制台溢出 0。已目检 `tmp/final-qa/icon-pe.png`、`aad6456-stun.jpg` 和 `aad6456-desktop.jpg`。
+  - [x] Windows 随包 90 项，F407 / H723 波形 3569 / 1839 点。WSL2 复挂 UVC / U3V / CDC 2.886 / 2.097 / 2.869 s，雷达分段验 420 包，已目检 `tmp/final-qa/aad6456-wsl.jpg`。
+  - [x] `9b91f6b` Pages 与前端共用 `VITE_ENABLE_CF_TURN`。默认静态，离线核验未设置、false、true 三态，164 项均一致，定向 3/3。`tmp/final-qa/pages-dryrun.json`。14.0M → 19.0M，预计增加 32 次，均输入 0.155M、输出 0.001M。
+  - [x] 记入 [REPORT](REPORT.md)、桌面/联机/引擎归档及实测矩阵。`SimMaster-20261228-0117-aad6456` Windows 与 Web 本地交付，SHA-256 二次核对通过。
+- [ ] **MP-7 双运营商实网** · 待外部条件。01:23 复查仅 WLAN 有默认网关。需两台不同运营商机器互换房主，记录 STUN 直连、首发、掉线及迁移，托管 TURN 暂停。
 
 ### 外部项目待验收
 

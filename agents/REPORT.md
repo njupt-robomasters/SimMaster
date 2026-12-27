@@ -1,5 +1,29 @@
 # SimMaster 完工汇报日志 (REPORT)
 
+## 2026-12-28 STUN、桌面图标与调试外设合流验收
+
+本地成品 `SimMaster-20261228-0117-aad6456-{web,win-x64}.zip`，清单 `release/dist/SHA256SUMS.txt`。直接运行 `release/unpacked/SimMaster-20261228-0117-aad6456-win-x64/SimMaster.exe`。线上按本轮约定保留 `v0.1.0-alpha.7`。后续 `9b91f6b` 只涉及工作流、测试和文档。正式发布及双运营商实网条件见 [活跃清单](TODO.md)。
+
+### 验收结果
+
+- 构建 `.\SimMaster.ps1 build all --test --build-render`，TypeScript、Proto 校验、Web 136 套 1121/1121、桌面 39/39、脚本 19/19、.NET 8 Release `-warnaserror` 122/122、C++17 零编译警告、CTest 2/2。React 测试有 act 提示。MuJoCo 非法状态日志来自主动注入 NaN 的恢复测试。另加 Pages 回归后定向 3/3，日志在 `tmp/final-qa/aad6456-*.log` 与 `pages-after.log`。
+- 两包 SHA-256、ZIP 魔数、DEFLATE、中文空格路径解压逐文件通过。Web 164 项，Windows 3600 项，34 份 JS、CSS 和 HTML 跨包一致。126 项资源、26 份原音频、2152 份便携 Renode 原文件、3 项扩展齐全。源码、根目录和 Windows 包 OpenOCD 树 1097 项一致，其中 interface 161 个配置，target 402 个文件含 394 个配置。详见 `tmp/final-qa/zipaad6456.json`。
+- Windows 桌面及引擎两个 PE 资源组 ID 分别为 1、32512。两者六档逐帧与 ICO 相同。深浅底可辨，四角透明。离屏程序实切 7V7、3V3、1V1、平地，8 个展开收起状态溢出 0，场地道具仅 7V7 可用，程序退出码 0。已目检 `tmp/final-qa/icon-pe.png`、`aad6456-desktop.jpg`，详见 `tmp/drive-qa/panels-axPMEE/report.json`。
+- 三个独立静音无头 Chrome，回环 MQTT，禁用 BroadcastChannel。旧配置均写回 none，57 次 RTC 配置仅 STUN，CF 凭证请求 0 次，刷新 5896 ms 回席，24 个通道全开，红 3 三端一致 200 → 180 → 160 HP。已目检设置、诊断和房内浮层 `tmp/final-qa/aad6456-stun.jpg`。详见 `tmp/drive-qa/rejoin-3-Q6yw0c/report.json`。本机默认网关仅 WLAN，双运营商验证仍待另机。
+- Windows 解压包和 Ubuntu 24.04 内 Linux 原生引擎各通过 90 项。EmberProbe 预检、烧写校验、暂停继续和波形采样调用实际模块，GDB 并发读写后恢复 RAM。F407 / H723 分别验证 115444 / 157968 B。Windows 随包 3569 / 1839 个样本，Ubuntu 4836 / 2435 个样本。仿真仅 `simmaster.cfg` 且目标板 SWD 开且就绪时可用，关闭、离线、切板拒写。ST-Link、J-Link、CMSIS-DAP 走系统 OpenOCD，已实测原生转发及芯片配置加载到 noinit，实板烧录待接设备。见 `tmp/openocd-e2e/desktop-1798392090127868600/evidence.json`、`linux4.log` 与 [接线指南](../docs/mcu-and-sensors-guide.md#ide-与-emberprobe)。
+- Windows 解压包 → WSL2 与 Ubuntu 原生 Linux 引擎 → 同机 Linux 内核 vhci 均实测。前者仅在测试进程注入回环路由，使用原样挂载脚本。UVC、U3V、CDC 依次断开后自动复挂，Windows 2.886 / 2.097 / 2.869 s，Linux 0.816 / 0.897 / 0.906 s。前后 CDC 每次写 64 B，Windows 读 144 / 216 B，Linux 读 144 / 144 B。测试送入同一张 640×480 光追实拍帧，UVC 平均绝对误差 0.563，U3V 逐像素相同。已目检低曝光蓝 3 朝向、平台与轮底一致，`tmp/final-qa/aad6456-wsl.jpg`。退出释放设备、端口与测试子进程。原始报告见 `tmp/sensor-qa/all-4upiuv72/` 和 `linux-all-9itist7x/`。
+- MID-360 两端各实收 20 帧点云和 400 包 IMU。NAT 环境从 Windows 直发 WSL 回环为 0/10。另将 Windows 实发的 UDP 原包经测试管道交给 Ubuntu，再经 Linux UDP 回环验收 420 包，CRC、时间戳与整组摘要一致。生产环境虚拟网卡直发按选路代码推演。
+
+### 各阶段耗时汇总
+
+核算至 01:33。前轮 20 项合计 9h51m / 1324.7575M，23:20 续接至本次核算 2h13m / 63.8896M。STUN 20m / 8.7424M，Windows OpenOCD 37m / 20.4330M，WSL 44m / 14.6455M，桌面图标 10m / 4.9481M，01:11–01:33 双包合流 22m/26m · 15.1207M/19M。本机累计 12h4m/14h14m · 1388.6471M/1431.4M，含缓存输入。按响应去重，分项取整，见 `tmp/final-qa/token-usage.md`。
+
+### 过程问题复盘
+
+- 旧 OpenOCD 预检只列 CMSIS-DAP，虚拟板早于服务就绪开放，恢复后还会读到上一拍状态。现由系统程序响应原生探针，虚拟板等待 GDB、Tcl 就绪，读取当前运行态。Ubuntu ST-Link 按宿主版本选用支持的 transport 名称。
+- WSL 项目目录启动时的配置监听耗时最多。固定程序目录后，原 13.045 s 仍未就绪的样本降至 2.052 s，监听从 3612 降至 182。44m 含 14m 会话等待。换窗时曾误报阶段计数，已按会话、TODO 及去重记录续接。
+- 原桌面 ICO 复用了网站黑色标志，暗色背景下难辨，已独立导出桌面图标。终验又发现 Wrangler 会自动发现根目录函数。已让网页构建与函数检出共用显式开关，未设置、false、true 三种场景本地检查 164 项静态文件均一致。发布命令用参数记录器替代，证据 `tmp/final-qa/pages-dryrun.json`。
+
 ## 2026-12-28 桌面深浅主题图标
 
 01:01–01:11 · 10m/15m · 4.9481M/6.5M。`68e2d00`。原 ICO 的 256 px 帧与网站纯黑 favicon 逐字节相同。保留闪电 S 的两条路径，按参考图改为白标、灰色渐变斜纹与透明圆角。修前独立图标回归失败，修后打包定向 7/7。16、32、48、64、128、256 及 512 px 四角 alpha 全 0，白色采样 255/255/255。使用项目打包器写入 Electron 副本，按 PE 资源组读回六档逐帧比对，已目检深浅两组，16 px 可辨。见 `tmp/final-qa/icon-preview.png` 和 `icons-tests.log`。窗口与引擎共用桌面资源，最终解压包复核归合流。
