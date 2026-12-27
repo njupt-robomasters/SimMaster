@@ -111,6 +111,48 @@ describe('MCU controls', () => {
     expect(panel().textContent).not.toMatch(/\p{Script=Han}/u);
   });
 
+  it('tracks live SWD firmware until edited and discards cancelled drafts', async () => {
+    store().patchCapabilities({ isElectronShell: true, localEngineConnected: true,
+      availableMcuBackends: ['qemu'], canUseOpenOcd: true });
+    store().setControlSource('mcu');
+    store().setMcuRuntime({ phase: 'running' });
+    const factory = {
+      boardId: 'controller', boardName: 'Controller', role: 'C_BOARD', running: true,
+      firmwarePath: 'factory/control.elf', userFirmware: false, simSpeedRatio: 1, mips: 45,
+      gdbPort: 0, gdbConnected: false, canTxRateHz: 0, canRxRateHz: 0,
+      uartTxBytes: 0, uartRxBytes: 0, faultText: null,
+    };
+    const custom = { ...factory, firmwarePath: 'slot/firmware.elf', userFirmware: true };
+    store().setMcuBoards([factory]);
+    const load = vi.spyOn(simMasterRuntime.engineBridge, 'loadMcuFirmware')
+      .mockResolvedValueOnce(null).mockResolvedValueOnce([custom]);
+    await mount('en-US');
+    const input = () => document.querySelector<HTMLInputElement>('[data-mcu-firmware-input]');
+    const click = (suffix: string) => document.querySelector<HTMLButtonElement>('[data-mcu-' + suffix + '-btn]')!.click();
+    act(() => click('flash'));
+    expect(input()?.value).toBe(factory.firmwarePath);
+    act(() => store().setMcuBoards([custom]));
+    expect(input()?.value).toBe(custom.firmwarePath);
+    expect(document.querySelector('[data-mcu-board-card]')?.textContent).toContain('Custom');
+    act(() => {
+      const field = input()!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'my build.elf');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => store().setMcuBoards([factory]));
+    expect(input()?.value).toBe('my build.elf');
+    await act(async () => click('submit-flash'));
+    expect(load).toHaveBeenLastCalledWith(store().selectedProfileId, factory.boardId, 'my build.elf');
+    expect(input()?.value).toBe('my build.elf');
+    act(() => click('cancel-flash'));
+    act(() => click('flash'));
+    expect(input()?.value).toBe(factory.firmwarePath);
+    act(() => store().setMcuBoards([custom]));
+    await act(async () => click('submit-flash'));
+    expect(load).toHaveBeenLastCalledWith(store().selectedProfileId, factory.boardId, custom.firmwarePath);
+    expect(input()).toBeNull();
+  });
+
   it.each([
     ['zh-CN', '单片机仿真', '仿真后端', '切换后将重启单片机', '负载 123%'],
     ['en-US', 'MCU simulation', 'Backend', 'Switching backends restarts the MCU.', 'Load 123%'],

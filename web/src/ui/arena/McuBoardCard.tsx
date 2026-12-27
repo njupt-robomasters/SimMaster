@@ -234,6 +234,7 @@ export function McuBoardCard({
     <div
       className="bg-[#070C15]/85 border border-[#2C425E] rounded-[4px] px-2.5 py-2 space-y-1.5"
       data-mcu-board-card={board.boardId}
+      data-mcu-firmware-source={board.userFirmware ? 'user' : 'factory'}
       data-mcu-board-state={isStarting ? 'starting' : board.running ? 'running' : 'halted'}
     >
       {/* Row 1: 4-column native header */}

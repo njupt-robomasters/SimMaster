@@ -213,12 +213,14 @@ export function QuickSimPopover({
     sessionMcuBatteryResistanceMilliOhm = initial;
     return initial;
   });
-  const [flashingBoardId, setFlashingBoardId] = useState<string | null>(null);
-  const [firmwareDrafts, setFirmwareDrafts] = useState<Record<string, string>>({});
+  // Until the user edits, the path belongs to live board telemetry. SWD can
+  // replace the active image while this drawer is open.
+  const [flash, setFlash] = useState<{ profileId: string; boardId: string; path?: string } | null>(null);
+  const drawer = flash?.profileId === selectedProfileId ? flash : null;
   const [busyBoardId, setBusyBoardId] = useState<string | null>(null);
   const [refreshingWslDistros, setRefreshingWslDistros] = useState(false);
   const elfPickerRef = useRef<HTMLInputElement | null>(null);
-  const elfPickerBoardRef = useRef<string | null>(null);
+  const elfPickerBoardRef = useRef<{ profileId: string; boardId: string } | null>(null);
 
   const isLoggedInRobot = selectedTeam !== 'spectator' && selectedRobotId > 0;
   const activeRobot = robotCatalog.find((r) => r.profileId === selectedProfileId) ?? robotCatalog[0];
@@ -274,16 +276,19 @@ export function QuickSimPopover({
     }
   };
 
-  const handleFlashFirmware = async (boardId: string, pathOverride?: string) => {
-    const targetPath = (pathOverride ?? firmwareDrafts[boardId] ?? '').trim();
+  const handleFlashFirmware = async (boardId: string, path: string) => {
+    const targetPath = path.trim();
     if (!targetPath) {
       pushToast('warning', t('mcu.FirmwarePath'), 3000, 'mcu:firmware-path');
       return;
     }
     setBusyBoardId(boardId);
     try {
-      await simMasterRuntime.engineBridge.loadMcuFirmware(selectedProfileId, boardId, targetPath);
-      setFlashingBoardId((cur) => (cur === boardId ? null : cur));
+      const boards = await simMasterRuntime.engineBridge.loadMcuFirmware(selectedProfileId, boardId, targetPath);
+      const updated = boards?.find((board) => board.boardId === boardId);
+      if (updated && !updated.faultText) {
+        setFlash((cur) => cur?.profileId === selectedProfileId && cur.boardId === boardId ? null : cur);
+      }
     } finally {
       setBusyBoardId((cur) => (cur === boardId ? null : cur));
     }
@@ -291,16 +296,16 @@ export function QuickSimPopover({
 
   const handleElfFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    const targetBoardId = elfPickerBoardRef.current;
+    const target = elfPickerBoardRef.current;
+    elfPickerBoardRef.current = null;
     e.target.value = '';
-    if (!file || !targetBoardId) return;
+    if (!file || !target || target.profileId !== selectedProfileId || target.boardId !== drawer?.boardId) return;
     const resolvedPath = resolvePickedElfFilePath(file);
-    setFirmwareDrafts((prev) => ({ ...prev, [targetBoardId]: resolvedPath }));
+    setFlash({ ...target, path: resolvedPath });
     const looksLikeFullPath = /[\\/]/.test(resolvedPath);
     if (looksLikeFullPath) {
-      void handleFlashFirmware(targetBoardId, resolvedPath);
+      void handleFlashFirmware(target.boardId, resolvedPath);
     } else {
-      setFlashingBoardId(targetBoardId);
       pushToast('info', t('mcu.AbsolutePath'), 3600, 'mcu:firmware-path');
     }
   };
@@ -787,26 +792,17 @@ export function QuickSimPopover({
                     board={board}
                     isStarting={mcuRuntime.phase === 'starting' || mcuRuntime.phase === 'idle'}
                     disabled={busyBoardId === board.boardId}
-                    activeFlashBoardId={flashingBoardId}
-                    elfPathDraft={firmwareDrafts[board.boardId] ?? board.firmwarePath ?? ''}
-                    onElfPathChange={(v) =>
-                      setFirmwareDrafts((prev) => ({
-                        ...prev,
-                        [board.boardId]: v,
-                      }))
-                    }
+                    activeFlashBoardId={drawer?.boardId ?? null}
+                    elfPathDraft={drawer?.path ?? board.firmwarePath ?? ''}
+                    onElfPathChange={(path) => setFlash({ profileId: selectedProfileId, boardId: board.boardId, path })}
                     onToggleFlashDrawer={(boardId) => {
-                      setFirmwareDrafts((prev) => ({
-                        ...prev,
-                        [boardId]: prev[boardId] ?? board.firmwarePath ?? '',
-                      }));
-                      setFlashingBoardId((cur) => (cur === boardId ? null : boardId));
+                      setFlash(drawer?.boardId === boardId ? null : { profileId: selectedProfileId, boardId });
                     }}
                     onPickElfFile={(boardId) => {
-                      elfPickerBoardRef.current = boardId;
+                      elfPickerBoardRef.current = { profileId: selectedProfileId, boardId };
                       elfPickerRef.current?.click();
                     }}
-                    onSubmitFlashElf={(boardId) => void handleFlashFirmware(boardId)}
+                    onSubmitFlashElf={(boardId) => void handleFlashFirmware(boardId, drawer?.path ?? board.firmwarePath ?? '')}
                     onResetBoard={(boardId) => void commands.restartMcuBoard?.(boardId)}
                     onRestoreFirmware={(boardId) => void handleRestoreDefaultFirmware(boardId)}
                     onClearStorage={(boardId) => void handleClearBoardStorage(boardId)}
