@@ -11,6 +11,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../SimMaster.Core/Boards/*.board.json" LogicalName="SimMaster.Boards.%(Filename).json" WithCulture="false" />
     <EmbeddedResource Include="../../assets/robots/wheel_leg/robot.json" LogicalName="SimMaster.defaultRobot.json" />
     <EmbeddedResource Include="../../assets/i18n/*.json" LogicalName="SimMaster.i18n.%(Filename).json" WithCulture="false" />
   </ItemGroup>
