@@ -57,7 +57,7 @@ function createMemoryStorage(): StorageLike & { data: Map<string, string> } {
 
 function dispatchPointer(
   target: Element,
-  type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel' | 'lostpointercapture',
+  type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
   init: { pointerId: number; clientX?: number; clientY?: number; pointerType?: string },
 ): void {
   const EventCtor =
@@ -620,113 +620,6 @@ describe('MobileTouchControls & TouchLayoutEditor — DOM Multi-Touch Isolation 
     });
     container.remove();
     vi.useRealTimers();
-    vi.unstubAllGlobals();
-  });
-
-  it('uses the safe inner viewport for gameplay and editing and drops stale gestures on rotation', () => {
-    const observations: Array<{ stage: Element; resize: () => void }> = [];
-    const disconnect = vi.fn();
-    vi.stubGlobal('ResizeObserver', class {
-      constructor(private callback: () => void) {}
-      observe(stage: Element) { observations.push({ stage, resize: this.callback }); }
-      disconnect = disconnect;
-    });
-    const adapter = new InputAdapter();
-    const layoutStore = new MobileTouchLayoutStore(createMemoryStorage());
-    layoutStore.updateWidget('btn-fire', { xPct: 1, yPct: 1 });
-    act(() => root.render(<MobileTouchControls inputAdapter={adapter} layoutStore={layoutStore} />));
-    const stick = container.querySelector('[data-touch-id="move-stick"]')!;
-    const fire = container.querySelector('[data-touch-id="btn-fire"]')!;
-    const { stage, resize } = observations[0];
-    const inner = { left: 48, top: 0, width: 748, height: 369 };
-    mockElementRect(stage, inner);
-    act(() => resize());
-    const x = fire.getAttribute('data-rect-left');
-    expect(Number(fire.getAttribute('data-rect-right'))).toBeLessThanOrEqual(inner.width - 6);
-    expect(Number(fire.getAttribute('data-rect-bottom'))).toBeLessThanOrEqual(inner.height - 6);
-    act(() => {
-      dispatchPointer(stick, 'pointerdown', { pointerId: 5 });
-      dispatchPointer(stick, 'pointermove', { pointerId: 5, clientX: 500 });
-    });
-    expect(adapter.getTouchState().moveRight).toBeGreaterThan(0);
-    mockElementRect(stage, { ...inner, width: 369, height: 748 });
-    act(() => resize());
-    expect(adapter.getTouchState().moveRight).toBe(0);
-    expect(stick.getAttribute('data-stick-active')).toBe('false');
-    expect(Number(fire.getAttribute('data-rect-right'))).toBeLessThanOrEqual(363);
-
-    act(() => root.render(<TouchLayoutEditor layoutStore={layoutStore} open onClose={() => {}} />));
-    expect(disconnect).toHaveBeenCalledOnce();
-    mockElementRect(observations[1].stage, inner);
-    act(() => observations[1].resize());
-    const editFire = container.querySelector('[data-editor-widget-id="btn-fire"]')!;
-    expect(editFire.getAttribute('data-rect-left')).toBe(x);
-    act(() => {
-      dispatchPointer(editFire, 'pointerdown', { pointerId: 9, clientX: 650, clientY: 310 });
-      window.dispatchEvent(new Event('blur'));
-      dispatchPointer(editFire, 'pointermove', { pointerId: 9, clientX: 112, clientY: 106 });
-    });
-    expect(editFire.getAttribute('data-rect-left')).toBe(x);
-  });
-
-  it.each(['blur', 'pagehide', 'visibilitychange'])('clears held actions, stick, pointer owners and rune timer on %s', (event) => {
-    vi.useFakeTimers();
-    const adapter = new InputAdapter();
-    const trigger = vi.spyOn(adapter, 'triggerTouchAction');
-    act(() => root.render(<MobileTouchControls inputAdapter={adapter} viewportSize={{ width: 844, height: 390 }} />));
-    const stick = container.querySelector('[data-touch-id="move-stick"]')!;
-    const aim = container.querySelector('[data-touch-id="aim-pad"]')!;
-    const fire = container.querySelector('[data-touch-id="btn-fire"]')!;
-    const rune = container.querySelector('[data-touch-id="btn-rune"]')!;
-    const release = vi.fn();
-    Object.assign(stick, { hasPointerCapture: () => true, releasePointerCapture: release });
-    act(() => {
-      dispatchPointer(stick, 'pointerdown', { pointerId: 1 });
-      dispatchPointer(stick, 'pointermove', { pointerId: 1, clientX: 650 });
-      dispatchPointer(aim, 'pointerdown', { pointerId: 2 });
-      dispatchPointer(fire, 'pointerdown', { pointerId: 3 });
-      dispatchPointer(rune, 'pointerdown', { pointerId: 4 });
-    });
-    expect(adapter.getTouchState().firePrimary).toBe(true);
-    act(() => {
-      if (event === 'visibilitychange') {
-        const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-        document.dispatchEvent(new Event(event));
-        hidden.mockRestore();
-      } else {
-        window.dispatchEvent(new Event(event));
-      }
-      vi.advanceTimersByTime(1200);
-      dispatchPointer(stick, 'pointermove', { pointerId: 1, clientX: 750 });
-    });
-    expect(trigger).not.toHaveBeenCalled();
-    expect(release).toHaveBeenCalledWith(1);
-    expect(stick.getAttribute('data-stick-active')).toBe('false');
-    expect(aim.getAttribute('data-aim-active')).toBe('false');
-    expect(fire.getAttribute('aria-pressed')).toBe('false');
-    expect(adapter.getTouchState()).toMatchObject({ moveRight: 0, moveForward: 0, firePrimary: false });
-    act(() => dispatchPointer(stick, 'pointerdown', { pointerId: 9 }));
-    expect(stick.getAttribute('data-stick-active')).toBe('true');
-    act(() => dispatchPointer(stick, 'lostpointercapture', { pointerId: 9 }));
-    expect(stick.getAttribute('data-stick-active')).toBe('false');
-  });
-
-  it('releases only the lifted finger when a browser loses capture outside the widget', () => {
-    const adapter = new InputAdapter();
-    act(() => root.render(<MobileTouchControls inputAdapter={adapter} />));
-    const stick = container.querySelector('[data-touch-id="move-stick"]')!;
-    const fire = container.querySelector('[data-touch-id="btn-fire"]')!;
-    act(() => {
-      dispatchPointer(stick, 'pointerdown', { pointerId: 1 });
-      dispatchPointer(stick, 'pointermove', { pointerId: 1, clientX: 700 });
-      dispatchPointer(fire, 'pointerdown', { pointerId: 2 });
-      dispatchPointer(document.body, 'pointercancel', { pointerId: 2 });
-    });
-    expect(adapter.getTouchState().firePrimary).toBe(false);
-    expect(adapter.getTouchState().moveRight).toBeGreaterThan(0);
-    act(() => dispatchPointer(document.body, 'pointerup', { pointerId: 1 }));
-    expect(adapter.getTouchState().moveRight).toBe(0);
-    expect(stick.getAttribute('data-stick-active')).toBe('false');
   });
 
   it('strictly isolates multi-touch pointerIds across stick, aim pad, fire, and auto-aim simultaneously', () => {

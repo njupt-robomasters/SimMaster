@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ALL_MOBILE_CONTROL_IDS,
   AIM_SENSITIVITY_MAX,
@@ -18,7 +18,6 @@ import {
   type ResolvedWidgetRect,
 } from './MobileTouchLayoutConfig';
 import type { TouchLayoutStore } from './TouchLayoutStore';
-import { SAFE_AREA_STYLE, useGestureReset, useTouchViewport } from './useTouchViewport';
 
 export interface TouchLayoutEditorProps {
   open: boolean;
@@ -32,7 +31,6 @@ export interface TouchLayoutEditorProps {
 }
 
 interface DragState {
-  target: HTMLDivElement;
   id: MobileTouchControlId;
   pointerId: number;
   offsetX: number;
@@ -40,11 +38,53 @@ interface DragState {
   scale: number;
 }
 
+const SAFE_AREA_STYLE: React.CSSProperties = {
+  paddingTop: 'env(safe-area-inset-top, 0px)',
+  paddingRight: 'env(safe-area-inset-right, 0px)',
+  paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+  paddingLeft: 'env(safe-area-inset-left, 0px)',
+};
+
 const OCTAGON_CLIP =
   'polygon(22% 0%, 78% 0%, 100% 22%, 100% 78%, 78% 100%, 22% 100%, 0% 78%, 0% 22%)';
 
 const CHAMFER_PLATE_CLIP =
   'polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px))';
+
+function useEditorViewport(override?: { width: number; height: number }): {
+  width: number;
+  height: number;
+} {
+  const [size, setSize] = useState<{ width: number; height: number }>(() => {
+    if (override) return override;
+    if (typeof window !== 'undefined') {
+      return {
+        width: Math.max(320, window.innerWidth || 844),
+        height: Math.max(240, window.innerHeight || 390),
+      };
+    }
+    return { width: 844, height: 390 };
+  });
+
+  useEffect(() => {
+    if (override) {
+      setSize(override);
+      return;
+    }
+    if (typeof window === 'undefined') return;
+    const onResize = () => {
+      setSize({
+        width: Math.max(320, window.innerWidth || 844),
+        height: Math.max(240, window.innerHeight || 390),
+      });
+    };
+    onResize();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [override?.width, override?.height]);
+
+  return override ?? size;
+}
 
 function getWidgetClipPath(id: MobileTouchControlId): string | undefined {
   const shape = MOBILE_WIDGET_SPECS[id].shape;
@@ -74,20 +114,18 @@ export function TouchLayoutEditor({
     resetActivePresetToDefault,
   } = useMobileTouchLayout(layoutStore);
 
-  const { stageRef, viewport } = useTouchViewport(open, viewportSize);
+  const viewport = useEditorViewport(viewportSize);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
-  const endDrag = useCallback(() => {
-    const drag = dragRef.current;
-    dragRef.current = null;
-    if (drag?.target.hasPointerCapture?.(drag.pointerId)) drag.target.releasePointerCapture(drag.pointerId);
-  }, []);
-  useGestureReset(open, viewport, endDrag);
 
   const [selectedId, setSelectedId] = useState<MobileTouchControlId>('btn-fire');
   const [dockBottom, setDockBottom] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      dragRef.current = null;
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -141,7 +179,6 @@ export function TouchLayoutEditor({
     const centerY = top + resolved.cy;
 
     dragRef.current = {
-      target: e.currentTarget,
       id: widget.id,
       pointerId: e.pointerId,
       offsetX: e.clientX - centerX,
@@ -183,7 +220,14 @@ export function TouchLayoutEditor({
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     e.stopPropagation();
-    endDrag();
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture?.(e.pointerId);
+      }
+    } catch {
+      // Ignore
+    }
+    dragRef.current = null;
   };
 
   return (
