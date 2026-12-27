@@ -240,6 +240,7 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
             Port = 0,
             AssetsDir = Path.Combine(repoRoot, "assets"),
             RenodeDir = Path.Combine(_tempRoot, "no-such-renode"),
+            QemuDir = Path.Combine(_tempRoot, "no-such-qemu"),
             ConfigDir = Path.Combine(_tempRoot, "config"),
             LogDir = Path.Combine(_tempRoot, "logs"),
             LoopbackOnly = true
@@ -252,7 +253,7 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
         await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
         await SendEnvelopeAsync(ws, "h1", "engine.hello", new EngineHelloPayload(1, "0.13.0", "hil-ctrl", "browser", "HIL Test"));
         var welcome = (await ReceiveTypeAsync(ws, "engine.welcome")).Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
-        Assert.False(welcome.Capabilities.CanRunRenodeMcu);
+        Assert.Empty(welcome.Capabilities.AvailableMcuBackends);
         // Boards populated from shared wheel_leg/ecu.json even when GLB is Web Meshopt multi-buffer
         Assert.Contains(welcome.McuBoards, b => b.BoardId == "up");
         Assert.Contains(welcome.McuBoards, b => b.BoardId == "down");
@@ -266,7 +267,7 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
         var hilStatus = (await ReceiveTypeAsync(ws, "mcu.hilStatus", e => e.Id == "hil-start-1"))
             .Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
         Assert.False(hilStatus.Running);
-        Assert.False(hilStatus.RenodeAvailable);
+        Assert.Null(hilStatus.Backend);
         Assert.False(string.IsNullOrWhiteSpace(hilStatus.Error));
         Assert.All(hilStatus.Boards, b => Assert.False(b.Running));
 
@@ -321,7 +322,7 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
         await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
         await SendEnvelopeAsync(ws, "h-real", "engine.hello", new EngineHelloPayload(1, "0.13.0", "hil-real", "browser", "Real HIL"));
         var welcome = (await ReceiveTypeAsync(ws, "engine.welcome")).Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
-        if (!welcome.Capabilities.CanRunRenodeMcu)
+        if (!welcome.Capabilities.AvailableMcuBackends.Contains("renode"))
         {
             output.WriteLine("Skipping live Renode lockstep check: no portable Renode runtime on host.");
             return;

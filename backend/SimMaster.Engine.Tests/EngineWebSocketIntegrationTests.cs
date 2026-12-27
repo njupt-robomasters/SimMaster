@@ -255,7 +255,9 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
 
         var resolvedPaths = SimMaster.Core.UserDataPaths.Resolve(appBaseDir: engineDir);
         Assert.Equal(Path.GetFullPath(resourcesRoot), resolvedPaths.AppRootDir);
-        Assert.Equal(Path.GetFullPath(renodeDir), EngineAssetLocator.DiscoverRenodeDir(null, resolvedPaths.AppRootDir, null));
+        File.WriteAllText(Path.Combine(renodeDir, "SimMaster.RenodePlugins.dll"), "");
+        var runtimes = new McuRuntimeCatalog(new(), resolvedPaths.AppRootDir, null);
+        Assert.Equal(Path.GetFullPath(renodeDir), runtimes.Find("renode"));
 
         var discoveredAssets = SimMaster.Core.AssetSlotLocator.Discover(engineDir);
         Assert.Equal(Path.GetFullPath(assetsDir), discoveredAssets.AssetsRootDir);
@@ -360,6 +362,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
             Port = 0,
             AssetsDir = Path.Combine(repoRoot, "assets"),
             RenodeDir = Path.Combine(_tempRoot, "no-renode"),
+            QemuDir = Path.Combine(_tempRoot, "no-qemu"),
             ConfigDir = configDir,
             LogDir = Path.Combine(_tempRoot, "logs"),
             LoopbackOnly = true
@@ -456,6 +459,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
             Port = 0,
             AssetsDir = Path.Combine(repoRoot, "assets"),
             RenodeDir = Path.Combine(_tempRoot, "no-renode"),
+            QemuDir = Path.Combine(_tempRoot, "no-qemu"),
             ConfigDir = Path.Combine(_tempRoot, "config"),
             LogDir = Path.Combine(_tempRoot, "logs"),
             LoopbackOnly = true
@@ -532,9 +536,9 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         await SendEnvelopeAsync(ws1, "h1", "engine.hello", new EngineHelloPayload(1, "0.13.0", "hil-ctrl-1", "browser", "HIL Integration"));
         var welcome = (await ReceiveTypeAsync(ws1, "engine.welcome", e => e.Id == "h1"))
             .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
-        if (options.RenodeDir is null && !welcome.Capabilities.CanRunRenodeMcu)
+        if (options.RenodeDir is null && !welcome.Capabilities.AvailableMcuBackends.Contains("renode"))
             return;
-        Assert.True(welcome.Capabilities.CanRunRenodeMcu);
+        Assert.Contains("renode", welcome.Capabilities.AvailableMcuBackends);
 
         var (gdbPort, tclPort) = ReserveOpenOcdPorts();
 
@@ -546,7 +550,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         Assert.False(armedTel.Boards.First(b => b.BoardId == "up").GdbConnected);
 
         // Start real HIL -> boots cleanly and auto-launches OpenOCD on requested gdbPort (NEVER sim.DebugPort!).
-        await SendEnvelopeAsync(ws1, "start-1", "mcu.startHil", new McuStartHilPayload(ArenaId: "lab_flat", ProfileId: "wheel_leg", RobotId: 3, PublishHz: 60));
+        await SendEnvelopeAsync(ws1, "start-1", "mcu.startHil", new McuStartHilPayload(ArenaId: "lab_flat", ProfileId: "wheel_leg", RobotId: 3, PublishHz: 60, Backend: "renode", ScopeEnabled: true));
         var startStatus = (await ReceiveTypeAsync(ws1, "mcu.hilStatus", e => e.Id == "start-1", timeoutSec: 20))
             .Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
         if (options.RenodeDir is null && !startStatus.Running && startStatus.Error?.Contains(".repl", StringComparison.OrdinalIgnoreCase) == true)
@@ -567,6 +571,10 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         Assert.Equal(0, downStarted.GdbPort);
         Assert.False(downStarted.GdbConnected);
 
+        Assert.Equal("renode", startStatus.Backend);
+        Assert.Equal(tclPort, startStatus.TclPort);
+        Assert.True(welcome.Capabilities.CanUseOpenOcd);
+
         // Use the advertised Tcl listener immediately, with no startup delay.
         Assert.Equal("1", await QueryOpenOcdAsync(tclPort, "emberprobe_read_scatter version"));
         Assert.Equal("41c20f41\n13640710", await QueryOpenOcdAsync(tclPort,
@@ -578,6 +586,31 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         // EmberProbe requests the new state in the same Tcl RPC as each action.
         for (int i = 0; i < 12; i++)
             Assert.Equal("halted\nrunning", await QueryOpenOcdAsync(tclPort, "halt; poll; resume; poll"));
+
+        // Equal 10 ms timestamps over the slower pose stream, no interpolated samples.
+        long previousUs = 0;
+        for (int count = 0; count < 10;)
+        {
+            var streamed = (await ReceiveTypeAsync(ws1, "mcu.hilPose", e =>
+                e.Payload.TryGetProperty("scopeSamples", out var samples) && samples.ValueKind == JsonValueKind.Array))
+                .Payload.Deserialize<McuHilPosePayload>(EngineJson.Options)!;
+            Assert.Equal("renode", streamed.Backend);
+            foreach (var sample in streamed.ScopeSamples!)
+            {
+                Assert.InRange(sample.McuTimeUs, 10000L, streamed.McuTimeUs);
+                Assert.Equal(0L, sample.McuTimeUs % 10000);
+                if (count > 0) Assert.Equal(10000L, sample.McuTimeUs - previousUs);
+                Assert.True(double.IsFinite(sample.GimbalYawRad));
+                Assert.NotEmpty(sample.Motors);
+                previousUs = sample.McuTimeUs;
+                count++;
+            }
+        }
+        await SendEnvelopeAsync(ws1, "backend-invalid", "mcu.startHil", new McuStartHilPayload(Backend: "../qemu"));
+        var error = await ReceiveTypeAsync(ws1, "engine.error", e => e.Id == "backend-invalid");
+        Assert.Equal("MCU_BACKEND_UNAVAILABLE", error.Payload.GetProperty("code").GetString());
+        Assert.Same(activeSim, server.Session.ActiveMcuSimulation);
+        Assert.Equal("running", await QueryOpenOcdAsync(tclPort, "poll"));
 
         // A live helper process is not a ready proxy. Report the exact occupied
         // port and leave the MCU running so the next toggle can recover.
@@ -597,12 +630,19 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         }
 
         // Switch OpenOCD live from "up" -> "down": SWD port refreshes, OpenOCD rebinds gdbPort without AddressAlreadyInUse, and "up" clears.
-        var (gdbPort2, tclPort2) = ReserveOpenOcdPorts();
-        await SendEnvelopeAsync(ws1, "ocd-switch", "mcu.openOcdToggle", new McuOpenOcdTogglePayload(Enabled: true, BoardId: "down", GdbPort: gdbPort2, TclPort: tclPort2));
+        await SendEnvelopeAsync(ws1, "ocd-switch", "mcu.openOcdToggle", new McuOpenOcdTogglePayload(Enabled: true, BoardId: "down", GdbPort: 0, TclPort: 0));
         var switchedTel = (await ReceiveTypeAsync(ws1, "mcu.telemetry", e => e.Id == "ocd-switch", timeoutSec: 10))
             .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!;
         Assert.Equal(0, switchedTel.Boards.First(b => b.BoardId == "up").GdbPort);
         Assert.False(switchedTel.Boards.First(b => b.BoardId == "up").GdbConnected);
+        var bound = (await ReceiveTypeAsync(ws1, "mcu.hilStatus", e =>
+            e.Payload.TryGetProperty("gdbBoardId", out var board) && board.GetString() == "down"))
+            .Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
+        var gdbPort2 = bound.GdbPort;
+        Assert.InRange(gdbPort2, 1, 65535);
+        Assert.InRange(bound.TclPort, 1, 65535);
+        Assert.NotEqual(gdbPort2, bound.TclPort);
+        Assert.Equal("running", await QueryOpenOcdAsync(bound.TclPort, "poll"));
         Assert.Equal(gdbPort2, switchedTel.Boards.First(b => b.BoardId == "down").GdbPort);
         Assert.True(switchedTel.Boards.First(b => b.BoardId == "down").GdbConnected, $"Expected OpenOCD on down board, fault={switchedTel.Boards.First(b => b.BoardId == "down").FaultText}");
         Assert.NotEqual(activeSim.DebugPort, gdbPort2);
@@ -688,6 +728,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
             Port = 0,
             AssetsDir = Path.Combine(repoRoot, "assets"),
             RenodeDir = Path.Combine(_tempRoot, "no-renode"),
+            QemuDir = Path.Combine(_tempRoot, "no-qemu"),
             ConfigDir = Path.Combine(_tempRoot, "config"),
             LogDir = Path.Combine(_tempRoot, "logs"),
             LoopbackOnly = true

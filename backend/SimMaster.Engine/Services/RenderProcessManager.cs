@@ -131,7 +131,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
         (_assets, _hasCompatibleAssets) = ResolveCompatibleAssets(assets, paths, _executablePath, logger);
     }
 
-    public bool IsAvailable => !string.IsNullOrWhiteSpace(_executablePath) && File.Exists(_executablePath);
+    public bool IsAvailable => PlatformServices.SupportsNativeRender && !string.IsNullOrWhiteSpace(_executablePath) && File.Exists(_executablePath);
 
     public bool HasCompatibleAssets => _hasCompatibleAssets;
 

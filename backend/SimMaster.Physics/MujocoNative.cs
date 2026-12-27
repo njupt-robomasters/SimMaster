@@ -127,8 +127,13 @@ public static unsafe partial class MujocoNative
         var repoRoot = AssetSlotLocator.FindRepoRoot(baseDir);
         var envOverride = Environment.GetEnvironmentVariable("SIMMASTER_MUJOCO_LIB");
 
+        var seen = new HashSet<string>(PlatformServices.PathComparer);
         if (!string.IsNullOrWhiteSpace(envOverride))
-            yield return envOverride;
+        {
+            var preferred = Path.GetFullPath(envOverride);
+            seen.Add(preferred);
+            yield return preferred;
+        }
 
         var fileNames = PlatformServices.LibraryNames("mujoco", "3.17.0");
         var platformDir = PlatformServices.Name;
@@ -152,14 +157,15 @@ public static unsafe partial class MujocoNative
             dirs.Add(Path.Combine(repoRoot, "build", platformDir, "out", "app"));
         }
 
-        var seen = new HashSet<string>(PlatformServices.PathComparer);
         foreach (var dir in dirs)
         {
             if (string.IsNullOrWhiteSpace(dir)) continue;
             var fullDir = Path.GetFullPath(dir);
-            if (!seen.Add(fullDir)) continue;
             foreach (var name in fileNames)
-                yield return Path.Combine(fullDir, name);
+            {
+                var candidate = Path.Combine(fullDir, name);
+                if (seen.Add(candidate)) yield return candidate;
+            }
         }
     }
 

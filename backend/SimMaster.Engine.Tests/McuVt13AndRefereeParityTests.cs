@@ -47,6 +47,7 @@ public sealed class McuVt13AndRefereeParityTests : IDisposable
             Port = 0,
             AssetsDir = Path.Combine(repoRoot, "assets"),
             RenodeDir = Path.Combine(_tempRoot, "no-renode"),
+            QemuDir = Path.Combine(_tempRoot, "no-qemu"),
             ConfigDir = Path.Combine(_tempRoot, "config"),
             LogDir = Path.Combine(_tempRoot, "logs"),
             LoopbackOnly = true
@@ -723,6 +724,7 @@ public sealed class McuVt13AndRefereeParityTests : IDisposable
             Port = 0,
             AssetsDir = Path.Combine(repoRoot, "assets"),
             RenodeDir = Path.Combine(_tempRoot, "no-renode"),
+            QemuDir = Path.Combine(_tempRoot, "no-qemu"),
             ConfigDir = Path.Combine(_tempRoot, "config"),
             LogDir = Path.Combine(_tempRoot, "logs"),
             LoopbackOnly = true

@@ -85,6 +85,7 @@ public sealed record UserDataPaths(
                     var grandParent = di.Parent.Parent.FullName;
                     if (Directory.Exists(Path.Combine(grandParent, "runtime", "render"))
                         || Directory.Exists(Path.Combine(grandParent, "runtime", "renode"))
+                        || Directory.Exists(Path.Combine(grandParent, "runtime", "qemu"))
                         || Directory.Exists(Path.Combine(grandParent, "runtime", "mujoco"))
                         || Directory.Exists(Path.Combine(grandParent, "runtime", "scripts"))
                         || Directory.Exists(Path.Combine(grandParent, "app", "web"))

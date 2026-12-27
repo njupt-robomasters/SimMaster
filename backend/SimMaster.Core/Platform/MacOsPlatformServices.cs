@@ -6,7 +6,7 @@ namespace SimMaster.Core.Platform;
 
 /// <summary>
 /// macOS native service implementation with clean interfaces reserved for
-/// host_processor_info / CGGetActiveDisplayList / CGWarpMouseCursorPosition.
+/// CGGetActiveDisplayList / CGWarpMouseCursorPosition.
 /// </summary>
 internal sealed class MacOsPlatformServices : IPlatformServices
 {
@@ -71,7 +71,7 @@ internal sealed class MacOsPlatformServices : IPlatformServices
         }
     }
 
-    public ISystemCpuSampler CreateSystemCpuSampler() => new MacOsStubCpuSampler();
+    public ISystemCpuSampler CreateSystemCpuSampler() => new MacOsCpuSampler();
     public IHighResWaiter CreateHighResWaiter() => new SleepHighResWaiter();
 
     private sealed class SleepHighResWaiter : IHighResWaiter
@@ -136,16 +136,46 @@ internal sealed class MacOsPlatformServices : IPlatformServices
         return list.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    private sealed class MacOsStubCpuSampler : ISystemCpuSampler
+    private sealed class MacOsCpuSampler : ISystemCpuSampler
     {
-        // Reserved for host_processor_info(PROCESSOR_CPU_LOAD_INFO)
+        // Darwin host_cpu_load_info_t reports cumulative natural_t (uint32)
+        // ticks for user, system, idle and nice, summed over all logical cores.
+        private const int HostCpuLoadInfo = 3;
+        private const string LibSystem = "libSystem.B.dylib";
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Ticks { public uint User, System, Idle, Nice; }
+
+        [DllImport(LibSystem)] private static extern uint mach_host_self();
+        [DllImport(LibSystem)] private static extern uint mach_task_self();
+        [DllImport(LibSystem)] private static extern int mach_port_deallocate(uint task, uint name);
+        [DllImport(LibSystem)] private static extern int host_statistics(uint host, int flavor, out Ticks info, ref uint count);
+
+        private uint host = mach_host_self();
+        private Ticks? previous;
+
         public bool TrySampleSystemCpuPercent(out double systemCpuPercent, out double perfScaleFactor)
         {
-            systemCpuPercent = 0.0;
-            perfScaleFactor = 1.0;
-            return false;
+            systemCpuPercent = 0;
+            perfScaleFactor = 1;
+            uint count = 4;
+            if (host == 0 || host_statistics(host, HostCpuLoadInfo, out var next, ref count) != 0 || count != 4)
+                return false;
+            var saved = previous;
+            previous = next;
+            if (saved is not { } old) return false;
+            // Each individual counter can wrap between consecutive samples.
+            ulong busy = unchecked((ulong)(next.User - old.User) + (next.System - old.System) + (next.Nice - old.Nice));
+            ulong total = busy + unchecked(next.Idle - old.Idle);
+            if (total == 0) return false;
+            systemCpuPercent = busy * 100.0 / total;
+            return true;
         }
 
-        public void Dispose() { }
+        public void Dispose()
+        {
+            if (host != 0) mach_port_deallocate(mach_task_self(), host);
+            host = 0;
+        }
     }
 }

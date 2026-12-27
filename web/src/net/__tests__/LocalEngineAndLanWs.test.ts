@@ -82,7 +82,7 @@ describe('LocalEngineClient & SMIC framing', () => {
             capabilities: {
               ...DEFAULT_WEB_CAPABILITIES,
               localEngineConnected: true,
-              canRunRenodeMcu: true,
+              availableMcuBackends: ['renode'], canUseOpenOcd: true,
               canBridgeWslSensors: true,
               canUseNativeRender: true,
             },
@@ -171,7 +171,7 @@ describe('LocalEngineClient & SMIC framing', () => {
                 type: 'logs.bundle',
                 payload: {
                   engineLogText: '[INFO] engine ok',
-                  renodeLogText: '[INFO] renode ok',
+                  mcuLogText: '[INFO] renode ok',
                   renderLogText: '[INFO] render ok',
                   generatedAtIso: '2026-12-25T18:00:00Z',
                 },
@@ -195,7 +195,7 @@ describe('LocalEngineClient & SMIC framing', () => {
     const welcome = await client.probeAndConnect();
     expect(welcome).not.toBeNull();
     expect(client.getSnapshot().connectedPort).toBe(18742);
-    expect(client.getCapabilities().canRunRenodeMcu).toBe(true);
+    expect(client.getCapabilities().availableMcuBackends).toEqual(['renode']);
     expect(client.getControlLease().isSelfActiveController).toBe(false);
 
     const lease = await client.requestTakeover('user_clicked_takeover');
@@ -464,7 +464,7 @@ describe('LocalEngineClient & SMIC framing', () => {
       robotId: 3,
       localRobotTimeScale: 0.94,
       publishHz: 60,
-      renodeAvailable: true,
+      backend: 'renode',
       propJointCount: 4,
       activeRemoteCount: 1,
       boards: [
@@ -757,7 +757,7 @@ describe('LocalEngineClient & SMIC framing', () => {
                   engineVersion: APP_VERSION,
                   enginePid: 100,
                   osPlatform: 'windows',
-                  capabilities: { ...DEFAULT_WEB_CAPABILITIES, localEngineConnected: true, canRunRenodeMcu: true, canBridgeWslSensors: true },
+                  capabilities: { ...DEFAULT_WEB_CAPABILITIES, localEngineConnected: true, availableMcuBackends: ['renode'], canUseOpenOcd: true, canBridgeWslSensors: true },
                   lease: {
                     activeControllerClientId: 'helper-cli',
                     activeControllerKind: 'browser',
@@ -815,7 +815,7 @@ describe('LocalEngineClient & SMIC framing', () => {
                   robotId: 3,
                   localRobotTimeScale: 1.0,
                   publishHz: 60,
-                  renodeAvailable: true,
+                  backend: 'renode',
                   propJointCount: 0,
                   activeRemoteCount: 0,
                   boards: [],

@@ -32,14 +32,14 @@ public sealed class EngineSessionHost : IAsyncDisposable
     private readonly AssetSlotPaths _assets;
     private readonly RollingLogger _logger;
     private readonly RollingLogBuffer _engineLogs = new(3000);
-    private readonly RollingLogBuffer _renodeLogs = new(2000);
+    private readonly RollingLogBuffer _mcuLogs = new(2000);
     private readonly RollingLogBuffer _renderLogs = new(2000);
     private readonly ControlLeaseManager _lease = new();
     private readonly Stopwatch _uptime = Stopwatch.StartNew();
     private readonly object _stateGate = new();
     private readonly object _disconnectTimerGate = new();
 
-    private readonly string? _renodeDir;
+    private readonly McuRuntimeCatalog _mcuRuntimes;
     private readonly RenderProcessManager _render;
     private readonly SensorsBridgeCoordinator _sensors;
     private readonly McuHilSessionCoordinator _mcu;
@@ -103,7 +103,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
         LogInfo("BOOT", $"SimMaster.Engine v{EngineProtocolConstants.EngineVersion} initializing (PID={Environment.ProcessId}, config={_paths.ConfigDir}, logs={_paths.LogsDir}, cache={_paths.CacheDir})");
 
         _assets = EngineAssetLocator.DiscoverAssets(options.AssetsDir);
-        _renodeDir = EngineAssetLocator.DiscoverRenodeDir(options.RenodeDir, _paths.AppRootDir, _assets.RepoRoot);
+        _mcuRuntimes = new McuRuntimeCatalog(options, _paths.AppRootDir, _assets.RepoRoot);
         _activeProfileId = EngineAssetLocator.ResolveDefaultProfileId(_assets);
 
         var renderExe = !string.IsNullOrWhiteSpace(options.RenderPath) && File.Exists(options.RenderPath)
@@ -129,7 +129,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
             active => _sensors.SetNativeRenderCameraActive(active));
         _sensors.CameraConfigChanged += OnSensorsCameraConfigChanged;
         _mcu = new McuHilSessionCoordinator(
-            _paths, _assets, _renodeDir, _logger, _renodeLogs, LogInfo, LogWarn,
+            _paths, _assets, _mcuRuntimes, _logger, _mcuLogs, LogInfo, LogWarn,
             GetSessionContext, UpdateActiveArenaContext, () => _messenger);
         _mcu.CdcChannelsChanged += OnMcuCdcChannelsChanged;
         _router = new EngineEnvelopeRouter(this, _lease, _mcu, _sensors, _uptime);
@@ -180,7 +180,8 @@ public sealed class EngineSessionHost : IAsyncDisposable
         return new EngineCapabilitiesDto(
             LocalEngineConnected: true,
             IsElectronShell: string.Equals(clientKind, "electron", StringComparison.OrdinalIgnoreCase),
-            CanRunRenodeMcu: !string.IsNullOrEmpty(_renodeDir),
+            AvailableMcuBackends: _mcuRuntimes.Available,
+            CanUseOpenOcd: _mcuRuntimes.CanUseOpenOcd,
             CanBridgeWslSensors: SensorRoute.Supported,
             CanUseNativeRender: _render.IsAvailable,
             AllowDirectControlInRoom: _lobbyRules.AllowDirectControl,
@@ -196,7 +197,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
             ProtocolVersion: EngineProtocolConstants.ProtocolVersion,
             EngineVersion: EngineProtocolConstants.EngineVersion,
             EnginePid: Environment.ProcessId,
-            OsPlatform: OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux",
+            OsPlatform: PlatformServices.Name,
             Capabilities: BuildCapabilities(clientKind),
             Lease: _lease.GetStateForClient(clientId),
             Gpus: GpuEnumerator.Enumerate(_render.AdapterDetails, _render.ActiveAdapterIndex),
@@ -710,7 +711,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
 
         var resp = new EngineLogsBundleResp(
             engineCombined,
-            _renodeLogs.SnapshotText(),
+            _mcuLogs.SnapshotText(),
             renderCombined,
             DateTimeOffset.UtcNow.ToString("O"),
             desktopCombined);

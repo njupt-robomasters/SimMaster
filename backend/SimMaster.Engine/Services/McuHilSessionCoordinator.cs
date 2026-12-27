@@ -15,15 +15,15 @@ internal readonly record struct SessionContextSnapshot(
     MatchSnapshotDto MatchSnapshot);
 
 /// <summary>
-/// Coordinates single-robot 1 kHz native MuJoCo HIL + Renode lockstep execution,
+/// Coordinates single-robot 1 kHz native MuJoCo HIL + MCU lockstep execution,
 /// 60-120 Hz mcu.hilPose streaming, firmware loading, OpenOCD GDB bridging, and VT13 remote input.
 /// </summary>
 internal sealed class McuHilSessionCoordinator(
     UserDataPaths paths,
     AssetSlotPaths assets,
-    string? renodeDir,
+    McuRuntimeCatalog runtimes,
     RollingLogger logger,
-    RollingLogBuffer renodeLogs,
+    RollingLogBuffer mcuLogs,
     Action<string, string> logInfo,
     Action<string, string> logWarn,
     Func<SessionContextSnapshot> getContext,
@@ -48,7 +48,7 @@ internal sealed class McuHilSessionCoordinator(
                 StringComparer.OrdinalIgnoreCase.GetHashCode(obj.BoardId));
     }
 
-    private readonly record struct PendingFirmwareImport(string ProfileId, RenodeBoard Board, string SourceElfPath);
+    private readonly record struct PendingFirmwareImport(string ProfileId, McuBoard Board, string SourceElfPath);
 
     private readonly object _stateGate = new();
     private readonly SemaphoreSlim _mcuGate = new(1, 1);
@@ -66,13 +66,17 @@ internal sealed class McuHilSessionCoordinator(
     private double _hilSupplyVoltage = AppSettings.DefaultSupplyVoltage;
     private double _hilBatteryResistanceMilliOhm = AppSettings.DefaultBatteryResistanceMilliOhm;
     private bool _hilChassisUnlimitedPower;
+    private bool _hilScopeEnabled;
     private bool _hilSuperCapEnabled = true;
     private double _hilMuzzleSpeedRangeMps;
     private int _hilBallisticDispersionDistM;
     private string _phase = "idle";
+    private string? _backend = runtimes.Default;
     private double _cachedSystemCpuPct;
     private long _lastCpuSampleTicks;
     private string _debugBoard = string.Empty;
+    private int _requestedGdbPort = DefaultOpenOcdGdbPort;
+    private int _requestedTclPort = DefaultOpenOcdTclPort;
     private int _openOcdGdbPort = DefaultOpenOcdGdbPort;
     private int _openOcdTclPort = DefaultOpenOcdTclPort;
     private string? _openOcdLastError;
@@ -363,6 +367,7 @@ internal sealed class McuHilSessionCoordinator(
                 _hilSupplyVoltage = Math.Clamp(req.SupplyVoltage.Value, 18.0, 26.0);
             if (req.BatteryResistanceMilliOhm is >= 0 and <= 500 && double.IsFinite(req.BatteryResistanceMilliOhm.Value))
                 _hilBatteryResistanceMilliOhm = req.BatteryResistanceMilliOhm.Value;
+            if (req.ScopeEnabled.HasValue) _hilScopeEnabled = req.ScopeEnabled.Value;
             if (req.ChassisUnlimitedPower.HasValue)
                 _hilChassisUnlimitedPower = req.ChassisUnlimitedPower.Value;
             if (req.SuperCapEnabled.HasValue)
@@ -383,6 +388,14 @@ internal sealed class McuHilSessionCoordinator(
         if (!await TryAcquireGateAsync(ct).ConfigureAwait(false)) return;
         try
         {
+            if (req.Backend is not null && runtimes.Find(req.Backend) is null)
+            {
+                if (getMessenger() is { } messenger)
+                    await messenger.SendToClientAsync(clientId, "engine.error",
+                        new EngineErrorPayload("MCU_BACKEND_UNAVAILABLE", "Requested MCU backend is unavailable.", "mcu.startHil"),
+                        reqId, ct).ConfigureAwait(false);
+                return;
+            }
             var requestedProfile = string.IsNullOrWhiteSpace(req.ProfileId) ? getContext().ProfileId : req.ProfileId.Trim();
             PendingFirmwareImport? pendingImport = null;
             string? canonicalBoardId = null;
@@ -437,6 +450,7 @@ internal sealed class McuHilSessionCoordinator(
                     _hilMuzzleSpeedRangeMps = AppSettings.NormalizeProjectileSpeedRangeMps((float)req.MuzzleSpeedRangeMps.Value);
                 if (req.BallisticDispersionDistM.HasValue)
                     _hilBallisticDispersionDistM = Math.Clamp(req.BallisticDispersionDistM.Value, 0, 20);
+                _hilScopeEnabled = req.ScopeEnabled;
                 if (req.PublishHz is > 0) _hilPublishHz = Math.Clamp(req.PublishHz.Value, 60.0, 120.0);
                 if (TryExtractSpawnPose(req.SpawnPosition, req.SpawnYawRad, out var customPos, out var customYaw))
                 {
@@ -462,8 +476,8 @@ internal sealed class McuHilSessionCoordinator(
                                 ? req.BoardId.Trim()
                                 : _mcuBoards.Values.OrderBy(b => b.BoardId, StringComparer.Ordinal).FirstOrDefault()?.BoardId ?? string.Empty);
                         _debugBoard = requestedBoard;
-                        if (req.GdbPort is > 0 and <= 65535) _openOcdGdbPort = req.GdbPort.Value;
-                        if (req.TclPort is > 0 and <= 65535) _openOcdTclPort = req.TclPort.Value;
+                        if (req.GdbPort is >= 0 and <= 65535) _openOcdGdbPort = _requestedGdbPort = req.GdbPort.Value;
+                        if (req.TclPort is >= 0 and <= 65535) _openOcdTclPort = _requestedTclPort = req.TclPort.Value;
                     }
                     else
                     {
@@ -476,7 +490,7 @@ internal sealed class McuHilSessionCoordinator(
             if (req.GdbEnabled == false)
                 StopOpenOcdSafe();
 
-            var status = await StartOrRestartUnlockedAsync(canonicalBoardId ?? req.BoardId, pendingImport, req.GdbEnabled == true, ct).ConfigureAwait(false);
+            var status = await StartOrRestartUnlockedAsync(canonicalBoardId ?? req.BoardId, pendingImport, req.GdbEnabled == true, ct, req.Backend).ConfigureAwait(false);
             await BroadcastStatusAndTelemetryAsync(clientId, status, reqId, ct).ConfigureAwait(false);
         }
         finally { ReleaseGateSafe(); }
@@ -518,7 +532,7 @@ internal sealed class McuHilSessionCoordinator(
             // Validate board and ELF32 firmware upfront WITHOUT stopping a healthy running HIL session.
             string? fault = null;
             RobotPackageDescriptor? descriptor = null;
-            RenodeBoard? board = null;
+            McuBoard? board = null;
             if (!TryResolveBoard(targetProfile, requestedBoardId, out descriptor, out board, out var resolveFault))
             {
                 fault = resolveFault ?? $"Unknown board '{requestedBoardId}' for profile '{targetProfile}'.";
@@ -558,7 +572,7 @@ internal sealed class McuHilSessionCoordinator(
             bool wasRunning = IsRunning;
             if (wasRunning)
             {
-                // Release BoardStorage .lock held by active RenodeSession before importing firmware.
+                // Release BoardStorage .lock held by active MCU session before importing firmware.
                 await StopUnlockedAsync().ConfigureAwait(false);
                 var storedPath = McuSimulation.ImportBoardFirmware(paths.ConfigDir, descriptor.ProfileId, board, firmwarePath);
                 logInfo("MCU", $"Imported firmware for '{descriptor.ProfileId}/{board.BoardId}' into BoardStorage ({storedPath}); restarting HIL.");
@@ -737,9 +751,9 @@ internal sealed class McuHilSessionCoordinator(
 
             StopOpenOcdSafe();
             int gdbPort = req.Enabled
-                ? (req.GdbPort is > 0 and <= 65535 ? req.GdbPort.Value : DefaultOpenOcdGdbPort)
+                ? (req.GdbPort is >= 0 and <= 65535 ? req.GdbPort.Value : DefaultOpenOcdGdbPort)
                 : 0;
-            int tclPort = req.TclPort is > 0 and <= 65535 ? req.TclPort.Value : DefaultOpenOcdTclPort;
+            int tclPort = req.TclPort is >= 0 and <= 65535 ? req.TclPort.Value : DefaultOpenOcdTclPort;
             bool gdbConnected = false;
             string? fault = null;
             McuSimulation? sim;
@@ -749,8 +763,8 @@ internal sealed class McuHilSessionCoordinator(
                 if (req.Enabled)
                 {
                     _debugBoard = targetBoard;
-                    _openOcdGdbPort = gdbPort;
-                    _openOcdTclPort = tclPort;
+                    _openOcdGdbPort = _requestedGdbPort = gdbPort;
+                    _openOcdTclPort = _requestedTclPort = tclPort;
                 }
                 else
                 {
@@ -776,7 +790,7 @@ internal sealed class McuHilSessionCoordinator(
                 }
                 else
                 {
-                    logInfo("OPENOCD", $"OpenOCD armed on GDB port {gdbPort} for board '{targetBoard}' (awaiting active Renode MCU session).");
+                    logInfo("OPENOCD", $"OpenOCD armed on GDB port {gdbPort} for board '{targetBoard}' (awaiting active MCU session).");
                 }
             }
             else
@@ -797,7 +811,7 @@ internal sealed class McuHilSessionCoordinator(
                         if (fault is null) _boardFaultOverrides.Remove(key);
                         _mcuBoards[key] = cur with
                         {
-                            GdbPort = gdbPort,
+                            GdbPort = _openOcdGdbPort,
                             GdbConnected = gdbConnected,
                             GdbEnabled = true,
                             FaultText = fault
@@ -847,9 +861,14 @@ internal sealed class McuHilSessionCoordinator(
             }
             ct.ThrowIfCancellationRequested();
             await sim.PublishDebugPortAsync().ConfigureAwait(false);
-            lock (_stateGate) _openOcdProcess = pending;
+            lock (_stateGate)
+            {
+                _openOcdProcess = pending;
+                _openOcdGdbPort = launch.Gdb;
+                _openOcdTclPort = launch.Tcl;
+            }
             connected = true;
-            logInfo("OPENOCD", $"OpenOCD active for board '{targetBoard}' on GDB port {gdbPort} (TCL {tclPort}, SWD 127.0.0.1:{sim.DebugPort}).");
+            logInfo("OPENOCD", $"OpenOCD active for board '{targetBoard}' on GDB port {launch.Gdb} (TCL {launch.Tcl}, SWD 127.0.0.1:{sim.DebugPort}).");
             return (true, null);
         }
         finally
@@ -866,9 +885,10 @@ internal sealed class McuHilSessionCoordinator(
         string? targetBoardId,
         PendingFirmwareImport? pendingImport,
         bool armFirstBoardIfEmpty,
-        CancellationToken ct)
+        CancellationToken ct, string? backend = null)
     {
         await StopUnlockedAsync().ConfigureAwait(false);
+        lock (_stateGate) _backend = backend ?? _backend;
         var ctx = getContext();
 
         if (pendingImport is { } import)
@@ -923,9 +943,10 @@ internal sealed class McuHilSessionCoordinator(
         }
 
         string? fault = null;
-        if (string.IsNullOrWhiteSpace(renodeDir))
+        var runtimeDir = runtimes.Find(_backend);
+        if (runtimeDir is null || _backend is null)
         {
-            fault = "Portable Renode runtime directory was not found.";
+            fault = "No MCU runtime is available.";
         }
         else
         {
@@ -934,14 +955,14 @@ internal sealed class McuHilSessionCoordinator(
                 var descriptor = EngineAssetLocator.ResolveRobotDescriptor(assets, ctx.ProfileId);
                 lock (_stateGate)
                     mipsOverridesCopy = BuildProfileMipsOverridesLocked(descriptor.ProfileId);
-                fault = McuHilBridgeSupport.ValidateEcuPackage(descriptor, ctx.ProfileId, paths.ConfigDir, renodeDir, out var packageDir, out var ecu);
+                fault = McuHilBridgeSupport.ValidateEcuPackage(descriptor, ctx.ProfileId, paths.ConfigDir, _backend, runtimeDir, out var packageDir, out var ecu);
                 if (fault is null && packageDir is not null && ecu is not null)
-                    fault = await BootSimulationUnlockedAsync(ctx, packageDir, descriptor, ecu, mipsOverridesCopy, propSync, remoteObstacles, lastVt13, publishHz, ct).ConfigureAwait(false);
+                    fault = await BootSimulationUnlockedAsync(ctx, packageDir, descriptor, ecu, _backend, runtimeDir, mipsOverridesCopy, propSync, remoteObstacles, lastVt13, publishHz, ct).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
                 fault = ex.Message;
-                renodeLogs.AppendFormatted("ERROR", "MCU-HIL", ex.Message);
+                mcuLogs.AppendFormatted("ERROR", "MCU-HIL", ex.Message);
                 logWarn("MCU", $"MCU HIL startup failed for {ctx.ProfileId}: {ex.Message}");
             }
         }
@@ -951,6 +972,7 @@ internal sealed class McuHilSessionCoordinator(
 
     private async Task<string?> BootSimulationUnlockedAsync(
         SessionContextSnapshot ctx, string packageDir, RobotPackageDescriptor descriptor, EcuPackage ecu,
+        string backend, string runtimeDir,
         Dictionary<string, McuBoardOverride> mipsOverridesCopy, HilPropSyncState propSync,
         RemoteRobotObstacle[] remoteObstacles, Vt13State lastVt13, double publishHz, CancellationToken ct)
     {
@@ -965,8 +987,8 @@ internal sealed class McuHilSessionCoordinator(
                 : ecu.Boards.FirstOrDefault(b => string.Equals(b.BoardId, _debugBoard, StringComparison.OrdinalIgnoreCase));
             _debugBoard = matchedBoard?.BoardId ?? string.Empty;
             armedDebugBoard = _debugBoard;
-            gdbPort = _openOcdGdbPort;
-            tclPort = _openOcdTclPort;
+            gdbPort = _requestedGdbPort;
+            tclPort = _requestedTclPort;
         }
 
         var slot = Enum.IsDefined(typeof(RobotSlotId), ctx.RobotId) && ctx.RobotId > 0 ? (RobotSlotId)ctx.RobotId : RobotSlotId.Red3Infantry;
@@ -992,8 +1014,13 @@ internal sealed class McuHilSessionCoordinator(
 
             sim = new McuSimulation(
                 paths, packageDir, descriptor, world, slot, BuildInputs(world),
-                line => { renodeLogs.Append(line); logger.Debug("RENODE", line); },
-                previousShutdown: null, renodeDir: renodeDir, boardOverrides: mipsOverridesCopy);
+                line =>
+                {
+                    mcuLogs.Append(line);
+                    if (line.Contains("warning:", StringComparison.OrdinalIgnoreCase)) logWarn(backend.ToUpperInvariant(), line);
+                    else logger.Debug(backend.ToUpperInvariant(), line);
+                },
+                previousShutdown: null, runtimeDir: runtimeDir, boardOverrides: mipsOverridesCopy, backend: backend);
 
             if (!lastVt13.Equals(default))
             {
@@ -1054,7 +1081,7 @@ internal sealed class McuHilSessionCoordinator(
                     _phase = "running";
                     McuHilBridgeSupport.ApplyStartedBoardsLocked(
                         _mcuBoards, paths.ConfigDir, descriptor.ProfileId, ecu, mipsOverridesCopy,
-                        startedSim, armedDebugBoard, gdbPort, openOcdConnected, openOcdFault);
+                        startedSim, armedDebugBoard, _openOcdGdbPort, openOcdConnected, openOcdFault);
                     _hilWorld = world;
                     _mcuSimulation = startedSim;
                     _hilPublishCts = pubCts;
@@ -1201,7 +1228,7 @@ internal sealed class McuHilSessionCoordinator(
                 if (sim.Failure is { } failure)
                 {
                     logWarn("MCU", $"MCU HIL terminated with fault: {failure.Message}");
-                    renodeLogs.AppendFormatted("ERROR", "MCU-HIL", failure.Message);
+                    mcuLogs.AppendFormatted("ERROR", "MCU-HIL", failure.Message);
                     StopOpenOcdSafe();
                     ApplyBoardFault(null, failure.Message);
                     NotifyCdcChannelsChanged([]);
@@ -1406,7 +1433,7 @@ internal sealed class McuHilSessionCoordinator(
         string profileId,
         string boardId,
         out RobotPackageDescriptor? descriptor,
-        out RenodeBoard? board,
+        out McuBoard? board,
         out string? error)
     {
         descriptor = null;
@@ -1459,6 +1486,8 @@ internal sealed class McuHilSessionCoordinator(
         {
             proc = _openOcdProcess;
             _openOcdProcess = null;
+            _openOcdGdbPort = _requestedGdbPort;
+            _openOcdTclPort = _requestedTclPort;
             _openOcdLastError = null;
         }
         McuHilBridgeSupport.StopOpenOcd(ref proc);
@@ -1538,7 +1567,7 @@ internal sealed class McuHilSessionCoordinator(
                 RobotId: ctx.RobotId,
                 LocalRobotTimeScale: rtf,
                 PublishHz: _hilPublishHz,
-                RenodeAvailable: !string.IsNullOrEmpty(renodeDir),
+                Backend: _backend,
                 PropJointCount: _hilWorld?.PropJointCount ?? 0,
                 ActiveRemoteCount: _hilWorld?.ActiveRemoteCount ?? 0,
                 Boards: GetBoardsSnapshotLocked(),
@@ -1552,7 +1581,8 @@ internal sealed class McuHilSessionCoordinator(
                 CpuUsagePct: hostCpu,
                 GdbEnabled: gdbEnabled,
                 GdbBoardId: gdbEnabled ? _debugBoard : null,
-                GdbPort: gdbEnabled ? _openOcdGdbPort : 0);
+                GdbPort: gdbEnabled ? _openOcdGdbPort : 0,
+                TclPort: gdbEnabled ? _openOcdTclPort : 0);
         }
     }
 
@@ -1560,12 +1590,13 @@ internal sealed class McuHilSessionCoordinator(
     {
         var ctx = getContext();
         double voltage, friction, resistanceMilliOhm, muzzleSpeedRangeMps;
-        bool chassisUnlimitedPower, superCapEnabled;
+        bool chassisUnlimitedPower, superCapEnabled, scopeEnabled;
         int ballisticDispersionDistM;
         MujocoArenaPhysicsWorld? world;
         RemoteRobotObstacle[] remoteObstacles;
         lock (_stateGate)
         {
+            scopeEnabled = _hilScopeEnabled;
             voltage = _hilSupplyVoltage;
             friction = _hilWheelFriction;
             resistanceMilliOhm = _hilBatteryResistanceMilliOhm;
@@ -1578,7 +1609,8 @@ internal sealed class McuHilSessionCoordinator(
         }
         return McuHilBridgeSupport.BuildMcuInputs(
             ctx, world, voltage, friction, resistanceMilliOhm, remoteObstacles, preCapturedPose,
-            chassisUnlimitedPower, superCapEnabled, muzzleSpeedRangeMps, ballisticDispersionDistM);
+            chassisUnlimitedPower, superCapEnabled, muzzleSpeedRangeMps, ballisticDispersionDistM)
+            with { ScopeEnabled = scopeEnabled };
     }
 
     private async Task BroadcastStatusAndTelemetryAsync(string clientId, McuHilStatusDto status, string? reqId, CancellationToken ct)

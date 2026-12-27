@@ -24,10 +24,9 @@ import {
   type GpuAdapterInfo,
   type LocalEngineEnvelope,
   type MatchSnapshot,
-  type McuBatteryTelemetry,
+  type McuHilPosePayload,
   type McuBoardTelemetry,
-  type McuCapacitorTelemetry,
-  type McuEnergyTelemetry,
+  type McuHilStatusPayload,
   type McuLoadFirmwarePayload,
   type McuOpenOcdTogglePayload,
   type McuResetBoardPayload,
@@ -36,11 +35,9 @@ import {
   type McuTelemetryEventPayload,
   type McuTriggerHitPayload,
   type McuVt13Payload,
-  type QuatTuple,
   type RenderStatus,
   type SensorsBridgeStatus,
   type SensorsWslListResponse,
-  type SightGraphicPrimitive,
   type SimPropSyncPayload,
   type SimRemotePosesPayload,
   type Vec3Tuple,
@@ -234,75 +231,7 @@ export type LocalEngineConnectionStatus =
   | 'handshaking'
   | 'connected';
 
-export interface McuMotorTelemetry {
-  name: string;
-  boardId: string;
-  canBus: string;
-  online: boolean;
-  powered: boolean;
-  angleRad: number;
-  speedRadS: number;
-  torqueNm: number;
-  targetTorqueNm: number;
-  commandHz: number;
-  feedbackHz: number;
-}
-
-export interface HilShotEvent {
-  origin: Vec3Tuple;
-  velocity: Vec3Tuple;
-}
-
-export interface McuHilPosePayload {
-  running: boolean;
-  robotId: number;
-  profileId: string;
-  arenaId: string;
-  simTimeSec: number;
-  mcuTimeUs: number;
-  localRobotTimeScale: number;
-  position: Vec3Tuple;
-  orientation: QuatTuple;
-  linearVelocity: Vec3Tuple;
-  angularVelocity: Vec3Tuple;
-  gimbalYawRad: number;
-  gimbalPitchRad: number;
-  joints: Record<string, number>;
-  isGrounded: boolean;
-  physicsStepMs: number;
-  cpuLoadPct: number;
-  memoryMb: number;
-  circuitBreakerTrips: number;
-  boards: McuBoardTelemetry[];
-  motors?: McuMotorTelemetry[] | null;
-  shots?: HilShotEvent[] | null;
-  error?: string | null;
-  customUiGraphics?: SightGraphicPrimitive[] | null;
-  energy?: McuEnergyTelemetry | null;
-  battery?: McuBatteryTelemetry | null;
-  capacitor?: McuCapacitorTelemetry | null;
-  launcherSpeedMps?: number | null;
-  launcherRateHz?: number | null;
-  lastShotSpeedMps?: number | null;
-}
-
-export interface McuHilStatusPayload {
-  running: boolean;
-  phase?: 'idle' | 'starting' | 'running' | 'stopping' | 'error';
-  cpuLoadPct?: number;
-  loadPct?: number;
-  systemCpuPct?: number;
-  arenaId: string;
-  profileId: string;
-  robotId: number;
-  localRobotTimeScale: number;
-  publishHz: number;
-  renodeAvailable: boolean;
-  propJointCount: number;
-  activeRemoteCount: number;
-  boards: McuBoardTelemetry[];
-  error?: string | null;
-}
+export type { HilShotEvent, McuHilPosePayload, McuHilStatusPayload, McuMotorTelemetry } from '@/contracts';
 
 export interface LocalEngineSnapshot {
   status: LocalEngineConnectionStatus;
@@ -1312,7 +1241,8 @@ export class LocalEngineClient {
     if (!status || typeof status !== 'object') return;
     const pose = this.latestMcuHilPose;
     const sameSeat = pose && status.arenaId === pose.arenaId &&
-      status.profileId === pose.profileId && status.robotId === pose.robotId;
+      status.profileId === pose.profileId && status.robotId === pose.robotId &&
+      (!pose.backend || status.backend === pose.backend);
     if (status.phase === 'starting' || (!status.running && sameSeat)) {
       this.latestMcuHilPose = null;
     }
@@ -1332,6 +1262,9 @@ export class LocalEngineClient {
 
   private applyMcuHilPose(pose: McuHilPosePayload | null | undefined): void {
     if (!pose || typeof pose !== 'object') return;
+    // A queued packet from the previous emulator must not seed a new viewport.
+    const active = this.snapshot.mcuHilStatus;
+    if (active?.backend && pose.backend && active.backend !== pose.backend) return;
     this.latestMcuHilPose = pose;
     if (Array.isArray(pose.boards)) {
       this.snapshot = { ...this.snapshot, mcuBoards: pose.boards };

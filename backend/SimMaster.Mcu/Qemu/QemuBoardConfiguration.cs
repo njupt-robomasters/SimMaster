@@ -5,11 +5,11 @@ using SimMaster.Core;
 namespace SimMaster.Mcu;
 
 /// <summary>Compile the per-board QEMU manifest once, before the child process or Wire maps exist.</summary>
-internal sealed record QemuBoardConfiguration(RenodeBoard Board, byte[] Manifest)
+internal sealed record QemuBoardConfiguration(McuBoard Board, byte[] Manifest)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    internal static QemuBoardConfiguration Create(RenodeBoard board)
+    internal static QemuBoardConfiguration Create(McuBoard board)
     {
         var binding = board.Ecu?.Boards.Single(b => b.BoardId == board.BoardId);
         using var source = board.Profile.OpenManifest();
@@ -38,6 +38,9 @@ internal sealed record QemuBoardConfiguration(RenodeBoard Board, byte[] Manifest
                 device["enabled"] = setting.Enabled;
             }
         }
+
+        if (!byName.Values.Any(d => d["kind"]!.GetValue<string>() == "nvic" && d["enabled"]!.GetValue<bool>()))
+            throw new InvalidDataException($"Board '{board.BoardId}' requires the Cortex-M NVIC.");
 
         var whitelist = binding?.HighFreqTimerWhitelist ?? board.Profile.HighFreqTimerWhitelist;
         var timers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

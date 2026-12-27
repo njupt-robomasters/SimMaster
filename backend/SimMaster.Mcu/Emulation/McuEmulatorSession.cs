@@ -13,7 +13,7 @@ public interface IMcuEmulatorSession : IDisposable
     void SetDebugBoard(string? boardId);
     void PublishDebugPort();
     void ResetBoard(string boardId, BoardAction action = BoardAction.Restart);
-    RenodeTick Step(IReadOnlyList<BoardImu> imu, IReadOnlyList<SerialPacket> serial, IReadOnlyList<BusFrame> can,
+    McuTick Step(IReadOnlyList<BoardImu> imu, IReadOnlyList<SerialPacket> serial, IReadOnlyList<BusFrame> can,
         Action<long, IReadOnlyList<BusFrame>>? advance = null);
 }
 
@@ -43,7 +43,7 @@ public abstract class McuEmulatorSession : IMcuEmulatorSession
     }
 
     public static async Task<IMcuEmulatorSession> StartAsync(string backend, string runtimeDir, string configDir,
-        string profileId, IReadOnlyList<RenodeBoard> boards, IReadOnlyList<string[]> canLinks,
+        string profileId, IReadOnlyList<McuBoard> boards, IReadOnlyList<string[]> canLinks,
         Action<string>? log = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -72,9 +72,9 @@ public abstract class McuEmulatorSession : IMcuEmulatorSession
     }
 
     private protected abstract void ConfigureProcess(ProcessStartInfo info, string runtime, int port,
-        RenodeBoard[] boards, BoardStorage[] stores);
+        McuBoard[] boards, BoardStorage[] stores);
 
-    public RenodeTick Step(IReadOnlyList<BoardImu> imu, IReadOnlyList<SerialPacket> serial, IReadOnlyList<BusFrame> can,
+    public McuTick Step(IReadOnlyList<BoardImu> imu, IReadOnlyList<SerialPacket> serial, IReadOnlyList<BusFrame> can,
         Action<long, IReadOnlyList<BusFrame>>? advance = null)
     {
         lock (gate)
@@ -85,7 +85,7 @@ public abstract class McuEmulatorSession : IMcuEmulatorSession
     }
 
     // Renode handles all board clocks in one process. A single QEMU board follows the same path.
-    private protected virtual RenodeTick StepCore(IReadOnlyList<BoardImu> imu, IReadOnlyList<SerialPacket> serial,
+    private protected virtual McuTick StepCore(IReadOnlyList<BoardImu> imu, IReadOnlyList<SerialPacket> serial,
         IReadOnlyList<BusFrame> can, Action<long, IReadOnlyList<BusFrame>>? advance)
     {
         var peer = Peers[0];

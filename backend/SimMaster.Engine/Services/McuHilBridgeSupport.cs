@@ -479,6 +479,68 @@ internal static class McuHilBridgeSupport
         return obstacles;
     }
 
+    private static McuEnergyTelemetryDto MapEnergy(McuSnapshot snap) =>
+        new McuEnergyTelemetryDto(
+                PowerW: FiniteOrZero(snap.Energy.PowerW),
+                BufferJ: FiniteOrZero(snap.Energy.BufferJ),
+                CapacitorJ: FiniteOrZero(snap.Energy.CapacitorJ),
+                CapacityJ: FiniteOrZero(snap.Energy.CapacityJ),
+                ThrustScale: FiniteOrZero(snap.Energy.ThrustScale),
+                CutSeconds: FiniteNonNeg(snap.Energy.CutSeconds),
+                CapacitorEnabled: snap.Energy.CapacitorEnabled,
+                LimitEnabled: snap.Energy.LimitEnabled,
+                LimitW: FiniteNonNeg(snap.Energy.LimitW));
+
+    private static McuBatteryTelemetryDto MapBattery(McuSnapshot snap) =>
+        new McuBatteryTelemetryDto(
+                OpenCircuitV: FiniteOrZero(snap.Battery.OpenCircuitV),
+                ResistanceMilliOhm: FiniteOrZero(snap.Battery.ResistanceMilliOhm),
+                VoltageV: FiniteOrZero(snap.Battery.VoltageV),
+                CurrentA: FiniteOrZero(snap.Battery.CurrentA),
+                DropV: FiniteOrZero(snap.Battery.DropV),
+                PowerW: FiniteOrZero(snap.Battery.PowerW));
+
+    private static McuCapacitorTelemetryDto MapCapacitor(McuSnapshot snap) =>
+        new McuCapacitorTelemetryDto(
+                Connected: snap.Capacitor.Connected,
+                ConverterEnabled: snap.Capacitor.ConverterEnabled,
+                BusVoltageV: FiniteOrZero(snap.Capacitor.BusVoltageV),
+                BusCurrentA: FiniteOrZero(snap.Capacitor.BusCurrentA),
+                OutputCurrentA: FiniteOrZero(snap.Capacitor.OutputCurrentA),
+                TerminalV: FiniteOrZero(snap.Capacitor.TerminalV),
+                OpenCircuitV: FiniteOrZero(snap.Capacitor.OpenCircuitV),
+                CurrentA: FiniteOrZero(snap.Capacitor.CurrentA),
+                EnergyJ: FiniteOrZero(snap.Capacitor.EnergyJ),
+                CapacityJ: FiniteOrZero(snap.Capacitor.CapacityJ),
+                VirtualBufferJ: FiniteOrZero(snap.Capacitor.VirtualBufferJ),
+                TargetPowerW: FiniteOrZero(snap.Capacitor.TargetPowerW));
+
+    private static McuMotorTelemetryDto MapMotor(MotorDiagnostic m) =>
+        new McuMotorTelemetryDto(
+                m.Binding.Name, m.Binding.BoardId, m.Binding.CanBus, m.Online, m.Powered,
+                m.Actual.AngleRad, m.Actual.SpeedRadS, m.Actual.TorqueNm, m.TargetTorqueNm, m.CommandHz, m.FeedbackHz);
+
+    private static List<McuScopeSampleDto>? ReadScope(McuSimulation sim, long throughUs)
+    {
+        List<McuScopeSampleDto>? batch = null;
+        // The worker can cross the next 10 ms boundary while we serialize the outer pose.
+        // Leave future samples queued for the next snapshot, including during cold start.
+        while (sim.ScopeFrames.TryPeek(out var head) && head.Snapshot.TimeUs <= throughUs &&
+               sim.ScopeFrames.TryRead(out var frame))
+        {
+            var (snap, pose) = frame;
+            batch ??= [];
+            batch.Add(new McuScopeSampleDto(snap.TimeUs,
+                new(pose.PositionMj.X, pose.PositionMj.Y, pose.PositionMj.Z),
+                new(pose.OrientationMj.X, pose.OrientationMj.Y, pose.OrientationMj.Z, pose.OrientationMj.W),
+                new(pose.LinearVelocityMj.X, pose.LinearVelocityMj.Y, pose.LinearVelocityMj.Z),
+                new(pose.AngularVelocityMj.X, pose.AngularVelocityMj.Y, pose.AngularVelocityMj.Z),
+                pose.GimbalWorldYawRad, pose.GimbalPitchRad, snap.Motors.Select(MapMotor).ToArray(),
+                MapEnergy(snap), MapBattery(snap), MapCapacitor(snap), snap.RateHz, snap.LastShotSpeedMps, snap.Shots));
+        }
+        return batch;
+    }
+
     public static McuHilPosePayload BuildPosePayload(
         HilRobotPoseSnapshot pose,
         McuSimulation sim,
@@ -511,45 +573,6 @@ internal static class McuHilBridgeSupport
                 EndAngle: g.EndAngle,
                 FontSize: g.FontSize,
                 Text: g.Text ?? string.Empty)).ToArray()
-            : null;
-
-        McuEnergyTelemetryDto? energyDto = snap is not null
-            ? new McuEnergyTelemetryDto(
-                PowerW: FiniteOrZero(snap.Energy.PowerW),
-                BufferJ: FiniteOrZero(snap.Energy.BufferJ),
-                CapacitorJ: FiniteOrZero(snap.Energy.CapacitorJ),
-                CapacityJ: FiniteOrZero(snap.Energy.CapacityJ),
-                ThrustScale: FiniteOrZero(snap.Energy.ThrustScale),
-                CutSeconds: FiniteNonNeg(snap.Energy.CutSeconds),
-                CapacitorEnabled: snap.Energy.CapacitorEnabled,
-                LimitEnabled: snap.Energy.LimitEnabled,
-                LimitW: FiniteNonNeg(snap.Energy.LimitW))
-            : null;
-
-        McuBatteryTelemetryDto? batteryDto = snap is not null
-            ? new McuBatteryTelemetryDto(
-                OpenCircuitV: FiniteOrZero(snap.Battery.OpenCircuitV),
-                ResistanceMilliOhm: FiniteOrZero(snap.Battery.ResistanceMilliOhm),
-                VoltageV: FiniteOrZero(snap.Battery.VoltageV),
-                CurrentA: FiniteOrZero(snap.Battery.CurrentA),
-                DropV: FiniteOrZero(snap.Battery.DropV),
-                PowerW: FiniteOrZero(snap.Battery.PowerW))
-            : null;
-
-        McuCapacitorTelemetryDto? capDto = snap is not null
-            ? new McuCapacitorTelemetryDto(
-                Connected: snap.Capacitor.Connected,
-                ConverterEnabled: snap.Capacitor.ConverterEnabled,
-                BusVoltageV: FiniteOrZero(snap.Capacitor.BusVoltageV),
-                BusCurrentA: FiniteOrZero(snap.Capacitor.BusCurrentA),
-                OutputCurrentA: FiniteOrZero(snap.Capacitor.OutputCurrentA),
-                TerminalV: FiniteOrZero(snap.Capacitor.TerminalV),
-                OpenCircuitV: FiniteOrZero(snap.Capacitor.OpenCircuitV),
-                CurrentA: FiniteOrZero(snap.Capacitor.CurrentA),
-                EnergyJ: FiniteOrZero(snap.Capacitor.EnergyJ),
-                CapacityJ: FiniteOrZero(snap.Capacitor.CapacityJ),
-                VirtualBufferJ: FiniteOrZero(snap.Capacitor.VirtualBufferJ),
-                TargetPowerW: FiniteOrZero(snap.Capacitor.TargetPowerW))
             : null;
 
         return new(
@@ -586,12 +609,13 @@ internal static class McuHilBridgeSupport
             GdbBoardId: gdbEnabled ? debugBoard : null,
             GdbPort: gdbEnabled ? openOcdGdbPort : 0,
             CustomUiGraphics: customUiGraphics,
-            Energy: energyDto,
-            Battery: batteryDto,
-            Capacitor: capDto,
+            Energy: snap is null ? null : MapEnergy(snap),
+            Battery: snap is null ? null : MapBattery(snap),
+            Capacitor: snap is null ? null : MapCapacitor(snap),
             LauncherSpeedMps: snap is not null && float.IsFinite(snap.SpeedMps) ? snap.SpeedMps : null,
             LauncherRateHz: snap is not null && float.IsFinite(snap.RateHz) ? snap.RateHz : null,
-            LastShotSpeedMps: snap?.LastShotSpeedMps is { } lastSpeed && float.IsFinite(lastSpeed) ? lastSpeed : null);
+            LastShotSpeedMps: snap?.LastShotSpeedMps is { } lastSpeed && float.IsFinite(lastSpeed) ? lastSpeed : null,
+            Backend: sim.Backend, ScopeSamples: ReadScope(sim, snap?.TimeUs ?? 0));
     }
 
     public static IReadOnlyList<McuMotorTelemetryDto>? ApplySnapshotToBoardsLocked(
@@ -613,9 +637,7 @@ internal static class McuHilBridgeSupport
         {
             cmdHzByBoard[m.Binding.BoardId] = cmdHzByBoard.GetValueOrDefault(m.Binding.BoardId) + m.CommandHz;
             fbHzByBoard[m.Binding.BoardId] = fbHzByBoard.GetValueOrDefault(m.Binding.BoardId) + m.FeedbackHz;
-            return new McuMotorTelemetryDto(
-                m.Binding.Name, m.Binding.BoardId, m.Binding.CanBus, m.Online, m.Powered,
-                m.Actual.AngleRad, m.Actual.SpeedRadS, m.Actual.TorqueNm, m.TargetTorqueNm, m.CommandHz, m.FeedbackHz);
+            return MapMotor(m);
         }).ToArray();
 
         foreach (var b in snap.Boards)
@@ -646,12 +668,12 @@ internal static class McuHilBridgeSupport
         return motorsDto;
     }
 
-    public static async Task<(Process? Process, string? Fault)> StartOpenOcdAsync(
+    public static async Task<(Process? Process, int Gdb, int Tcl, string? Fault)> StartOpenOcdAsync(
         UserDataPaths paths, int swdPort, int gdbPort, int tclPort, Action<string, string> logWarn, CancellationToken ct)
     {
         var (fileName, openOcdDll, scripts) = ResolveOpenOcdLaunchTarget(AppContext.BaseDirectory);
         if (fileName is null)
-            return (null, "OpenOCD helper binary was not found.");
+            return (null, 0, 0, "OpenOCD helper binary was not found.");
 
         var psi = new ProcessStartInfo
         {
@@ -679,7 +701,7 @@ internal static class McuHilBridgeSupport
         // The process can be alive while a slow SWD handshake is still pending.
         // Publish it to telemetry only after both listeners confirm their ports.
         var startup = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        bool tclReady = false, gdbReady = false;
+        int boundTcl = 0, boundGdb = 0;
         Process? pending = null;
         try
         {
@@ -695,26 +717,32 @@ internal static class McuHilBridgeSupport
                 }
                 else if (!startup.Task.IsCompleted)
                 {
-                    tclReady |= e.Data == $"Info : Listening on port {tclPort} for tcl connections";
-                    gdbReady |= e.Data == $"Info : Listening on port {gdbPort} for gdb connections";
-                    if (tclReady && gdbReady) startup.TrySetResult(null);
+                    // A zero port requests an ephemeral loopback listener. Only
+                    // accept the proxy's final bound ports, never a probed port.
+                    if (e.Data.Split(' ') is ["Info", ":", "Listening", "on", "port", var value, "for", var kind, "connections"]
+                        && int.TryParse(value, out var port) && port is > 0 and <= 65535)
+                    {
+                        if (kind == "tcl" && (tclPort == 0 || port == tclPort)) boundTcl = port;
+                        if (kind == "gdb" && (gdbPort == 0 || port == gdbPort)) boundGdb = port;
+                        if (boundTcl != 0 && boundGdb != 0) startup.TrySetResult(null);
+                    }
                 }
             };
             pending.BeginOutputReadLine();
             pending.BeginErrorReadLine();
             var fault = await startup.Task.WaitAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
-            if (fault is not null) return (null, fault);
+            if (fault is not null) return (null, 0, 0, fault);
             var ready = pending;
             pending = null;
-            return (ready, null);
+            return (ready, boundGdb, boundTcl, null);
         }
         catch (TimeoutException)
         {
-            return (null, $"Timed out waiting for OpenOCD on GDB {gdbPort} and Tcl {tclPort}.");
+            return (null, 0, 0, $"Timed out waiting for OpenOCD on GDB {gdbPort} and Tcl {tclPort}.");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return (null, $"OpenOCD launch failed: {ex.Message}");
+            return (null, 0, 0, $"OpenOCD launch failed: {ex.Message}");
         }
         finally { StopOpenOcd(ref pending); }
     }
@@ -726,6 +754,7 @@ internal static class McuHilBridgeSupport
         // A packaged app extracted inside a checkout always runs its own proxy.
         var proxyRoot = engine switch
         {
+            { Name: "engine", Parent: { Name: "runtime", Parent.Name: "Resources" } runtime } => runtime,
             { Name: "engine", Parent: { Name: "runtime", Parent: { Name: "resources", Parent: { } root } } } => root,
             { Name: "publish", Parent.Parent: { Name: "backend", Parent: { Name: "build", Parent: { } root } } } => root,
             _ => null,
@@ -825,7 +854,7 @@ internal static class McuHilBridgeSupport
         RobotPackageDescriptor descriptor,
         string profileId,
         string configDir,
-        string renodeDir,
+        string backend, string runtimeDir,
         out string? packageDir,
         out EcuPackage? ecu)
     {
@@ -848,8 +877,8 @@ internal static class McuHilBridgeSupport
             {
                 return $"Invalid firmware for board '{board.BoardId}': {ex.Message}";
             }
-            if (!File.Exists(Path.Combine(renodeDir, board.Profile.Platform + ".repl")))
-                return $"Renode platform description missing ({board.Profile.Platform}.repl) in '{renodeDir}'.";
+            if (backend == "renode" && !File.Exists(Path.Combine(runtimeDir, board.Profile.Platform + ".repl")))
+                return $"Renode platform description missing ({board.Profile.Platform}.repl) in '{runtimeDir}'.";
         }
         return null;
     }

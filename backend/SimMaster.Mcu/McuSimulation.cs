@@ -9,7 +9,9 @@ using SimMaster.Physics;
 namespace SimMaster.Mcu;
 
 public sealed record McuInputs(RefereeState Referee, PowerControlProfile Power, BallisticDispersion Dispersion,
-    double Voltage, double Friction, bool WorldFrozen, double ResistanceMilliOhm);
+    double Voltage, double Friction, bool WorldFrozen, double ResistanceMilliOhm, bool ScopeEnabled = false);
+
+public sealed record McuScopeFrame(McuSnapshot Snapshot, HilRobotPoseSnapshot Pose);
 
 public readonly record struct McuBoardOverride(string? FirmwarePath = null, int? Mips = null);
 
@@ -28,10 +30,11 @@ public sealed class McuSimulation : IDisposable
     private Task? shutdown;
     private Vt13State radio, held, pending, tapped;
     public Vt13State LastRemote => snapshot?.RadioFrame ?? default;
-    // 100 Hz simulation snapshots. Bound the backlog even when the UI stalls or the scope is closed.
-    private readonly Channel<McuSnapshot> scopeFrames = Channel.CreateBounded<McuSnapshot>(
+    public string Backend { get; }
+    // Preserve the simulation clock across slower WS publishing and render cadences.
+    private readonly Channel<McuScopeFrame> scopeFrames = Channel.CreateBounded<McuScopeFrame>(
         new BoundedChannelOptions(50) { FullMode = BoundedChannelFullMode.DropOldest, SingleWriter = true, SingleReader = true });
-    public ChannelReader<McuSnapshot> ScopeFrames => scopeFrames.Reader;
+    public ChannelReader<McuScopeFrame> ScopeFrames => scopeFrames.Reader;
     private volatile McuInputs inputs;
     private volatile McuSnapshot? snapshot;
     private volatile Exception? failure;
@@ -49,10 +52,10 @@ public sealed class McuSimulation : IDisposable
     public double MemoryMb => Volatile.Read(ref memoryMb);
     public int DebugPort => debugPort;
 
-    public static string ResolveBoardFirmwarePath(string configDir, string profileId, RenodeBoard board) =>
+    public static string ResolveBoardFirmwarePath(string configDir, string profileId, McuBoard board) =>
         new BoardStorage(configDir, profileId, board).FirmwarePath;
 
-    public static bool HasUserBoardFirmware(string configDir, string profileId, RenodeBoard board) =>
+    public static bool HasUserBoardFirmware(string configDir, string profileId, McuBoard board) =>
         new BoardStorage(configDir, profileId, board).HasUserFirmware;
 
     public static void ValidateBoardFirmware(BoardProfile profile, string elfPath)
@@ -78,7 +81,7 @@ public sealed class McuSimulation : IDisposable
         image.OverlayElf(data);
     }
 
-    public static string ImportBoardFirmware(string configDir, string profileId, RenodeBoard board, string elfPath)
+    public static string ImportBoardFirmware(string configDir, string profileId, McuBoard board, string elfPath)
     {
         ValidateBoardFirmware(board.Profile, elfPath);
         var storage = new BoardStorage(configDir, profileId, board);
@@ -86,14 +89,14 @@ public sealed class McuSimulation : IDisposable
         return storage.FirmwarePath;
     }
 
-    public static string RestoreDefaultBoardFirmware(string configDir, string profileId, RenodeBoard board)
+    public static string RestoreDefaultBoardFirmware(string configDir, string profileId, McuBoard board)
     {
         var storage = new BoardStorage(configDir, profileId, board);
         storage.RestoreDefaultFirmware();
         return storage.FirmwarePath;
     }
 
-    public static string ClearBoardStorage(string configDir, string profileId, RenodeBoard board)
+    public static string ClearBoardStorage(string configDir, string profileId, McuBoard board)
     {
         var storage = new BoardStorage(configDir, profileId, board);
         storage.ClearStorage();
@@ -106,6 +109,7 @@ public sealed class McuSimulation : IDisposable
         IReadOnlyDictionary<string, McuBoardOverride>? boardOverrides = null, string backend = "renode")
     {
         inputs = initial;
+        Backend = backend;
         activeWorld = world;
         var effectiveRuntimeDir = string.IsNullOrWhiteSpace(runtimeDir)
             ? Path.Combine(paths.AppRootDir, "runtime", backend)
@@ -321,7 +325,11 @@ public sealed class McuSimulation : IDisposable
             if (hardware.TimeUs == 1000 || hardware.TimeUs % 10000 == 0)
             {
                 var next = hardware.Snapshot();
-                scopeFrames.Writer.TryWrite(next);
+                if (current.ScopeEnabled && next.TimeUs % 10000 == 0)
+                {
+                    lock (bindingGate)
+                        scopeFrames.Writer.TryWrite(new McuScopeFrame(next, activeWorld.CapturePoseSnapshot()));
+                }
                 snapshot = next;
             }
             if (windowDone)

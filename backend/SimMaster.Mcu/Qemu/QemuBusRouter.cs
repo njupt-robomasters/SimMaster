@@ -21,7 +21,7 @@ internal sealed class QemuBusRouter
     private readonly Dictionary<(string BoardId, string Bus), Port> ports = new(PairIgnoreCaseComparer.Instance);
     public Channel[] Channels { get; }
 
-    public QemuBusRouter(IReadOnlyList<RenodeBoard> boards, IReadOnlyList<string[]> links)
+    public QemuBusRouter(IReadOnlyList<McuBoard> boards, IReadOnlyList<string[]> links)
     {
         Channels = new Channel[boards.Count];
         var names = new Dictionary<string, Port>(StringComparer.OrdinalIgnoreCase);

@@ -13,14 +13,15 @@ internal sealed partial class WireProcess : IDisposable
 {
     private readonly List<FileStream> leases = [];
     private readonly string backend;
-    private readonly RenodeBoard[] boards;
-    internal IReadOnlyList<RenodeBoard> Boards => boards;
+    private readonly McuBoard[] boards;
+    internal IReadOnlyList<McuBoard> Boards => boards;
     private readonly long[] boardEpochUs;
     private readonly string work;
     private readonly string discovery;
     private readonly Process process = new();
     private readonly Queue<string> tail = new();
     private readonly Action<string>? log;
+    private readonly string logPrefix;
     private TcpClient? client;
     private BinaryReader input = null!;
     private int selector;
@@ -30,7 +31,7 @@ internal sealed partial class WireProcess : IDisposable
     public int DebugPort { get; private set; }
     public int ProcessId => process.Id;
 
-    internal WireProcess(string backend, string configDir, RenodeBoard[] machines, IReadOnlyList<string[]> links,
+    internal WireProcess(string backend, string configDir, McuBoard[] machines, IReadOnlyList<string[]> links,
         Action<string>? logger)
     {
         this.backend = backend;
@@ -38,13 +39,14 @@ internal sealed partial class WireProcess : IDisposable
         MapWires(links);
         boardEpochUs = new long[machines.Length];
         log = logger;
+        logPrefix = $"[{string.Join(',', boards.Select(b => b.BoardId))}] ";
         var data = Path.GetFullPath(Path.Combine(configDir, "user_data"));
         discovery = Path.Combine(data, "swd");
         work = Path.Combine(data, backend, $"{Environment.ProcessId}-{Guid.NewGuid():N}");
     }
 
     internal delegate void ConfigureLaunch(ProcessStartInfo info, string runtime, int port,
-        RenodeBoard[] boards, BoardStorage[] stores);
+        McuBoard[] boards, BoardStorage[] stores);
 
     internal async Task StartAsync(string runtime, string configDir, string profileId,
         ConfigureLaunch launch, CancellationToken cancellationToken)
@@ -167,7 +169,7 @@ internal sealed partial class WireProcess : IDisposable
             if (tail.Count == 10) tail.Dequeue();
             tail.Enqueue(e.Data);
         }
-        log?.Invoke(e.Data);
+        log?.Invoke(logPrefix + e.Data);
     }
 
     public void ResetBoard(string boardId, BoardAction action = BoardAction.Restart)

@@ -31,9 +31,33 @@ public sealed class McuEmulatorSessionTests
         Assert.Equal(54, timers.Single(t => t.Name == "tim6").Irq[0]);
         Assert.Equal(55, timers.Single(t => t.Name == "tim7").Irq[0]);
         Assert.Equal(45, timers.Single(t => t.Name == "tim14").Irq[0]);
-        var compiled = QemuBoardConfiguration.Create(new RenodeBoard("a", p, "test.elf"));
+        Assert.Equal([4], p.Peripherals.Single(d => d.Kind == "flash").Irq);
+        Assert.Equal([5], p.Peripherals.Single(d => d.Kind == "rcc").Irq);
+        var compiled = QemuBoardConfiguration.Create(new McuBoard("a", p, "test.elf"));
         Assert.All(compiled.Board.Profile.Peripherals, d => Assert.True(d.Enabled));
         Assert.DoesNotContain(compiled.Board.Profile.Peripherals, d => d.Kind is "crc" or "i2c" or "adc" or "rtc");
+    }
+
+    [Theory]
+    [InlineData("f407")]
+    [InlineData("h723")]
+    public void AllOptionalDevicesCanBeOmittedWithoutChangingTheGlobalProfile(string platform)
+    {
+        var profile = BoardProfile.Resolve(platform);
+        var board = new McuBoard("probe", profile, "device.elf") { CdcEndpoints = [1] };
+        var all = QemuBoardConfiguration.Create(board).Board.Profile.Peripherals;
+        var settings = new BoardBinding(board.BoardId, profile.Model, board.FactoryElf, "", new([0, 0, 0]),
+            new([0, 0, 0], 9.81f), new(), Peripherals: all.Where(d => d.Kind != "nvic")
+                .ToDictionary(d => d.Name, _ => new PeripheralOverride(false)));
+        var ecu = new EcuManifest(2, [settings], [], [], new("can", "peer", "CAN1"), null, null, null);
+        var disabled = QemuBoardConfiguration.Create(board with { Ecu = ecu }).Board;
+        Assert.Equal("nvic", Assert.Single(disabled.Profile.Peripherals, d => d.Enabled).Kind);
+        Assert.Empty(disabled.Profile.CanPorts);
+        Assert.Empty(disabled.Profile.SerialPorts);
+        Assert.Empty(disabled.CdcEndpoints);
+        Assert.All(profile.Peripherals, p => Assert.True(p.Enabled));
+        Assert.NotEmpty(profile.SerialPorts);
+        Assert.NotEmpty(profile.CanPorts);
     }
 
     [Fact]
@@ -102,6 +126,9 @@ public sealed class McuEmulatorSessionTests
 
     [Theory]
     [InlineData("""{"peripherals":{"bad":{"enabled":false}}}""")]
+    [InlineData("""{"peripherals":{"nvic":{"enabled":false}}}""")]
+    [InlineData("""{"peripherals":{"fdcan1":{"enabled":false}}}""")]
+    [InlineData("""{"peripherals":{"UART5":{"enabled":false},"uart5":{"enabled":true}}}""")]
     [InlineData("""{"peripherals":{"usart1":{"enabled":false}}}""")]
     [InlineData("""{"peripherals":{"tim6":{"enabled":false}},"highFreqTimerWhitelist":["tim6"]}""")]
     [InlineData("""{"highFreqTimerWhitelist":["tim1","TIM1"]}""")]
@@ -109,12 +136,12 @@ public sealed class McuEmulatorSessionTests
     public void InvalidOrConflictingConnectionsFailBeforeCpuLaunch(string json) =>
         Assert.Throws<InvalidDataException>(() => QemuBoardConfiguration.Create(FromSettings(json)));
 
-    private static RenodeBoard FromSettings(string json)
+    private static McuBoard FromSettings(string json)
     {
         var settings = JsonSerializer.Deserialize<BoardBinding>(json, new JsonSerializerOptions(JsonSerializerDefaults.Web))!
             with { BoardId = "controller", SerialBindings = new() { ["USART1"] = "VT13" } };
         var source = new EcuManifest(2, [settings], [], [], new("can", "controller", "FDCAN1"), null, null, null);
-        return new RenodeBoard("controller", BoardProfile.Resolve("h723"), "unused.elf")
+        return new McuBoard("controller", BoardProfile.Resolve("h723"), "unused.elf")
         {
             Ecu = source, CdcEndpoints = [1, 2]
         };
@@ -124,7 +151,7 @@ public sealed class McuEmulatorSessionTests
     public void LinkedCanPreservesSubmissionTimeAndNeverEchoesToOrigin()
     {
         var profile = BoardProfile.Resolve("f407");
-        RenodeBoard[] boards = [new("a", profile, "a.elf"), new("b", profile, "b.elf")];
+        McuBoard[] boards = [new("a", profile, "a.elf"), new("b", profile, "b.elf")];
         var router = new QemuBusRouter(boards, [["a.CAN1", "b.CAN2"]]);
         Assert.Equal(1u, router.LinkedMask("a"));
         Assert.Equal(2u, router.LinkedMask("b"));
@@ -165,7 +192,7 @@ public sealed class McuEmulatorSessionTests
     [Fact]
     public async Task RejectInvalidBackendAndDuplicateBoardsBeforeCreatingFiles()
     {
-        var board = new RenodeBoard("a", BoardProfile.Resolve("f407"), "a.elf");
+        var board = new McuBoard("a", BoardProfile.Resolve("f407"), "a.elf");
         await Assert.ThrowsAsync<ArgumentException>(() =>
             McuEmulatorSession.StartAsync("unsupported", "", "", "", [board], []));
         await Assert.ThrowsAsync<ArgumentException>(() =>

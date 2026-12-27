@@ -35,7 +35,7 @@ public sealed class EcuPackage
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public EcuManifest Manifest { get; }
-    public RenodeBoard[] Boards { get; }
+    public McuBoard[] Boards { get; }
     public IReadOnlyList<(string BoardId, string Peripheral)> CdcPorts { get; }
     public IReadOnlyDictionary<string, MotorSpec> Motors { get; }
     public IReadOnlyDictionary<string, CapacitorSpec> SuperCaps { get; }
@@ -65,7 +65,7 @@ public sealed class EcuPackage
                     throw new InvalidDataException($"Invalid USB channel {b.BoardId}.{name}.");
                 endpoints.Add(endpoint);
             }
-            return new RenodeBoard(b.BoardId, profile, elf, b.Mips) { CdcEndpoints = endpoints, Ecu = Manifest };
+            return new McuBoard(b.BoardId, profile, elf, b.Mips) { CdcEndpoints = endpoints, Ecu = Manifest };
         }).ToArray();
         CdcPorts = Boards.SelectMany(b => b.CdcEndpoints.Select(ep => (b.BoardId, $"CDC{ep}"))).ToArray();
         var ids = Boards.Select(board => board.BoardId).ToHashSet(StringComparer.Ordinal);

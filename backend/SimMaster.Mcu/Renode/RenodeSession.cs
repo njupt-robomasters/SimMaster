@@ -7,17 +7,11 @@ namespace SimMaster.Mcu;
 /// <summary>Renode owns a separate local clock per board and arbitrates shared CAN links internally.</summary>
 public sealed class RenodeSession : McuEmulatorSession
 {
-    internal RenodeSession(string configDir, IReadOnlyList<RenodeBoard> boards, IReadOnlyList<string[]> canLinks,
+    internal RenodeSession(string configDir, IReadOnlyList<McuBoard> boards, IReadOnlyList<string[]> canLinks,
         Action<string>? log) : base([new WireProcess("renode", configDir, boards.ToArray(), canLinks, log)]) { }
 
-    public static async Task<RenodeSession> StartAsync(string runtimeDir, string configDir, string profileId,
-        IReadOnlyList<RenodeBoard> boards, IReadOnlyList<string[]> canLinks, Action<string>? log = null,
-        CancellationToken cancellationToken = default) =>
-        (RenodeSession)await McuEmulatorSession.StartAsync("renode", runtimeDir, configDir, profileId,
-            boards, canLinks, log, cancellationToken).ConfigureAwait(false);
-
     private protected override void ConfigureProcess(ProcessStartInfo info, string runtime, int port,
-        RenodeBoard[] boards, BoardStorage[] stores)
+        McuBoard[] boards, BoardStorage[] stores)
     {
         var work = info.WorkingDirectory;
         var script = new StringBuilder("logLevel 3\nemulation SetSeed 1\n");

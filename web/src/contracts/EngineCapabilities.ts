@@ -2,6 +2,9 @@ import type { RenderBackendId } from './IRenderBackend';
 
 export type SessionMode = 'web-local' | 'web-multiplayer' | 'local-engine';
 
+export const MCU_BACKEND_LABELS = { renode: 'Renode 1.17.1', qemu: 'QEMU' } as const;
+export type McuBackend = keyof typeof MCU_BACKEND_LABELS;
+
 export type ClientKind = 'browser' | 'electron';
 
 export interface EngineCapabilities {
@@ -9,8 +12,9 @@ export interface EngineCapabilities {
   localEngineConnected: boolean;
   /** True when running inside Electron desktop shell */
   isElectronShell: boolean;
-  /** Renode 1.17.1 MCU simulation + OpenOCD SWD/GDB */
-  canRunRenodeMcu: boolean;
+  /** Host order sets the default when there is no saved choice. */
+  availableMcuBackends: McuBackend[];
+  canUseOpenOcd: boolean;
   /** WSL/Linux USB/IP UVC/Hikvision U3V + CDC + MID-360 UDP bridge */
   canBridgeWslSensors: boolean;
   /** Local native render hot-switch via N-API shared memory */
@@ -37,7 +41,8 @@ export interface ControlLeaseState {
 export const DEFAULT_WEB_CAPABILITIES: EngineCapabilities = {
   localEngineConnected: false,
   isElectronShell: false,
-  canRunRenodeMcu: false,
+  availableMcuBackends: [],
+  canUseOpenOcd: false,
   canBridgeWslSensors: false,
   canUseNativeRender: false,
   allowDirectControlInRoom: true,

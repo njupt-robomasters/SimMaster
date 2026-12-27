@@ -19,6 +19,52 @@ public sealed class RuntimeBinaryDiscoveryTests : IDisposable
     }
 
     [Fact]
+    public void McuCatalog_DeclaresOnlyUsableRuntimesAndRejectsPathSelectors()
+    {
+        var packaged = Path.Combine(_tempRoot, "app with spaces");
+        var renode = Directory.CreateDirectory(Path.Combine(packaged, "runtime", "renode")).FullName;
+        var qemu = Directory.CreateDirectory(Path.Combine(packaged, "runtime", "qemu")).FullName;
+        McuRuntimeCatalog Inspect(params string[] args) => new(EngineCliOptions.Parse(args), packaged, null);
+        Assert.Empty(Inspect().Available);
+        Assert.False(Inspect().CanUseOpenOcd);
+        File.WriteAllText(Path.Combine(renode, PlatformServices.Executable("renode")), "");
+        File.WriteAllText(Path.Combine(renode, "SimMaster.RenodePlugins.dll"), "");
+        Assert.Empty(Inspect().Available); // a bare download cannot boot a board
+        File.WriteAllText(Path.Combine(renode, "test.repl"), "");
+        Assert.Equal(new[] { "renode" }, Inspect().Available);
+
+        File.WriteAllText(Path.Combine(qemu, PlatformServices.Executable("qemu-system-arm")), "");
+        var both = Inspect();
+        Assert.Equal(new[] { "renode", "qemu" }, both.Available);
+        Assert.Equal("renode", both.Default);
+        Assert.Equal(qemu, both.Find("qemu"));
+        Assert.Null(both.Find(qemu));
+        Assert.Null(both.Find("../qemu"));
+
+        var missing = Path.Combine(_tempRoot, "missing");
+        var qemuOnly = Inspect("--renode-dir", missing);
+        Assert.Equal(new[] { "qemu" }, qemuOnly.Available);
+        Assert.Equal("qemu", qemuOnly.Default);
+        Assert.Null(Inspect("--qemu-dir", missing).Find("qemu"));
+        var explicitDir = Directory.CreateDirectory(Path.Combine(_tempRoot, "sdk")).FullName;
+        File.WriteAllText(Path.Combine(explicitDir, PlatformServices.Executable("qemu-system-arm")), "");
+        Assert.Equal(explicitDir, Inspect("--qemu-dir", explicitDir).Find("qemu"));
+    }
+
+    [Fact]
+    public void McuCatalog_PackagedAppDoesNotBorrowAnEmulatorFromItsParentCheckout()
+    {
+        var app = Path.Combine(_tempRoot, "release", "app");
+        var dev = Directory.CreateDirectory(Path.Combine(_tempRoot, "build", "qemu", RuntimeInformation.RuntimeIdentifier)).FullName;
+        File.WriteAllText(Path.Combine(dev, PlatformServices.Executable("qemu-system-arm")), "");
+        McuRuntimeCatalog Inspect(params string[] args) => new(EngineCliOptions.Parse(args), app, _tempRoot);
+        Assert.Equal(dev, Inspect().Find("qemu"));
+        Directory.CreateDirectory(Path.Combine(app, "runtime", "engine"));
+        Assert.Empty(Inspect().Available);
+        Assert.Equal(dev, Inspect("--qemu-dir", dev).Find("qemu"));
+    }
+
+    [Fact]
     public void OpenOcd_ResolvesNativeProxyForSourceAndPackagedLayoutsBeforeDeveloperFallbacks()
     {
         var repo = Path.Combine(_tempRoot, "项目 根目录");
@@ -27,6 +73,8 @@ public sealed class RuntimeBinaryDiscoveryTests : IDisposable
         {
             (repo, Path.Combine(repo, "build", "backend", "win-x64", "publish")),
             (desktop, Path.Combine(desktop, "resources", "runtime", "engine")),
+            (Path.Combine(desktop, "Contents", "Resources", "runtime"),
+                Path.Combine(desktop, "Contents", "Resources", "runtime", "engine")),
         })
         {
             var launcher = Path.Combine(root, "openocd_proxy", "bin", PlatformServices.Executable("openocd"));

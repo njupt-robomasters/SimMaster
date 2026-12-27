@@ -949,7 +949,7 @@ export class OfflineLogger {
    * Builds a timestamped AI-friendly `.zip` diagnostic bundle using `fflate.zipSync`:
    * - `summary.md` (environment, sanitized runtime state, error/warn summary, recent user actions)
    * - `events.jsonl` (structured NDJSON frontend log stream)
-   * - `logs/frontend.log` (+ `logs/engine.log`, `logs/render.log`, `logs/renode.log`, `logs/desktop.log` when attached)
+   * - `logs/frontend.log` (+ `logs/engine.log`, `logs/render.log`, `logs/mcu.log`, `logs/desktop.log` when attached)
    * - `state/environment.json`, `state/runtime-state.json`, `state/asset-cache.json`
    */
   async exportDiagnosticBundle(
@@ -1043,8 +1043,8 @@ export class OfflineLogger {
           typeof localEngineLogs.renderLogText === 'string' ? localEngineLogs.renderLogText : '',
         ],
         [
-          'logs/renode.log',
-          typeof localEngineLogs.renodeLogText === 'string' ? localEngineLogs.renodeLogText : '',
+          'logs/mcu.log',
+          typeof localEngineLogs.mcuLogText === 'string' ? localEngineLogs.mcuLogText : '',
         ],
       );
       if (typeof localEngineLogs.desktopLogText === 'string' && localEngineLogs.desktopLogText.length > 0) {

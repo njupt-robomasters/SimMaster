@@ -137,7 +137,7 @@ internal sealed partial class WireProcess
         return arrivals;
     }
 
-    internal RenodeTick ReceiveState(BusFrame[] arrivals)
+    internal McuTick ReceiveState(BusFrame[] arrivals)
     {
         ReadPacket();
         var state = ReadReply(arrivals);
@@ -179,7 +179,7 @@ internal sealed partial class WireProcess
         return can;
     }
 
-    private RenodeTick ReadReply(BusFrame[] can)
+    private McuTick ReadReply(BusFrame[] can)
     {
         var reader = rxReader ??= new BinaryReader(rxBuffer, System.Text.Encoding.UTF8, true);
         long time = reader.ReadInt64();
@@ -218,7 +218,7 @@ internal sealed partial class WireProcess
             for (int j = 0; j < count; j++) cdc[cdcIndex + j].ReadReply(reader, CdcEpochNs);
             cdcIndex += count;
         }
-        return new RenodeTick(time, can, serial, status);
+        return new McuTick(time, can, serial, status);
     }
 }
 

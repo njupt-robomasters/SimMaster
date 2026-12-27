@@ -10,7 +10,7 @@ public sealed class QemuSession : McuEmulatorSession
     private readonly QemuBusRouter? router;
     private readonly List<BusFrame> submitted = [];
 
-    internal QemuSession(string configDir, IReadOnlyList<RenodeBoard> boards,
+    internal QemuSession(string configDir, IReadOnlyList<McuBoard> boards,
         IReadOnlyList<string[]> canLinks, Action<string>? log)
         : this(configDir, boards.Select(QemuBoardConfiguration.Create).ToArray(), canLinks, log) { }
 
@@ -24,7 +24,7 @@ public sealed class QemuSession : McuEmulatorSession
     }
 
     private protected override void ConfigureProcess(ProcessStartInfo info, string runtime, int port,
-        RenodeBoard[] boards, BoardStorage[] stores)
+        McuBoard[] boards, BoardStorage[] stores)
     {
         var board = boards[0];
         string manifest = Path.Combine(info.WorkingDirectory, board.Profile.Platform + ".board.json");
@@ -41,7 +41,7 @@ public sealed class QemuSession : McuEmulatorSession
             info.ArgumentList.Add(argument);
     }
 
-    private protected override RenodeTick StepCore(IReadOnlyList<BoardImu> imu,
+    private protected override McuTick StepCore(IReadOnlyList<BoardImu> imu,
         IReadOnlyList<SerialPacket> serial, IReadOnlyList<BusFrame> can, Action<long, IReadOnlyList<BusFrame>>? advance)
     {
         if (router == null) return base.StepCore(imu, serial, can, advance);
@@ -78,6 +78,6 @@ public sealed class QemuSession : McuEmulatorSession
             received.AddRange(state.Serial);
         }
         router.Forward(submitted);
-        return new RenodeTick(endUs, arrivals, received, status);
+        return new McuTick(endUs, arrivals, received, status);
     }
 }
