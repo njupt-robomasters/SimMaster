@@ -697,26 +697,30 @@ export class ArenaPropController {
       return c.residualMm < 0.1;
     };
 
-    const maxAttempts = level === 4 ? 1024 : 512;
+    // The opposite socket is over a metre away. Alternate full-range samples
+    // with elevated, separated targets so the partner can reach across the base.
+    const maxAttempts = level === 4 ? 64 : 512;
     for (let attempt = 0; attempt < maxAttempts; ++attempt) {
+      const cooperative = level === 4 && attempt % 4 !== 0;
+      const reference = level === 4 && attempt === maxAttempts - 1;
       const own = createCoreSide(side);
       own.level = level;
-      own.goal = [
-        this.sampleInt(-100, 0),
-        this.sampleInt(100, 300),
-        this.sampleInt(500, 700),
-        0,
-        90,
-        0,
-      ];
-      if (level >= 2) {
-        const [yaw, pitch, roll] = this.sampleCoreCone(-90, 90, 0, 90);
-        own.goal[3] = yaw;
-        own.goal[4] = pitch;
-        own.goal[5] = roll;
-      }
-      if (level >= 3) {
-        own.targetDeg = this.sampleInt(-6, 18) * 5;
+      if (reference) {
+        // A reachable pair for exhausted samplers. Both arms still pass the
+        // same IK residual, single-arm and swept pair clearance checks below.
+        own.goal = [-98, 132, 675, 52, 90, -42];
+        own.targetDeg = -10;
+      } else {
+        own.goal = cooperative
+          ? [this.sampleInt(-100, -80), this.sampleInt(100, 160), this.sampleInt(690, 700), 0, 90, 0]
+          : [this.sampleInt(-100, 0), this.sampleInt(100, 300), this.sampleInt(500, 700), 0, 90, 0];
+        if (level >= 2) {
+          const orientation = cooperative
+            ? this.sampleCoreCone(-55, 55, 80, 90)
+            : this.sampleCoreCone(-90, 90, 0, 90);
+          [own.goal[3], own.goal[4], own.goal[5]] = orientation;
+        }
+        if (level >= 3) own.targetDeg = this.sampleInt(-6, 18) * 5;
       }
       if (!plan(own)) continue;
 
@@ -730,12 +734,12 @@ export class ArenaPropController {
       }
 
       if (!isTrajectoryClearSingle(own)) continue;
-      for (let sub = 0; sub < 96; ++sub) {
+      for (let sub = 0; sub < (reference ? 1 : 8); ++sub) {
         const other = cloneCoreSide(own);
         other.team = otherSide;
         other.partner = true;
-        other.targetDeg = this.sampleInt(-6, 18) * 5;
-        const gap = this.sampleInt(250, 400);
+        other.targetDeg = reference ? 0 : this.sampleInt(-6, 18) * 5;
+        const gap = reference ? 397 : this.sampleInt(cooperative ? 355 : 250, 400);
         for (let i = 0; i < 2; ++i) {
           const axis = i ? CORE_LOCAL_Y[side] : CORE_LOCAL_X[side];
           let delta = 0;
@@ -744,7 +748,9 @@ export class ArenaPropController {
           }
           other.goal[i] = (i ? 400 + gap : -400) - own.goal[i] - delta;
         }
-        const [partnerYaw, partnerPitch, partnerRoll] = this.sampleCoreCone(30, 59, 65, 90);
+        const [partnerYaw, partnerPitch, partnerRoll] = reference
+          ? [58, 88, -8]
+          : this.sampleCoreCone(cooperative ? 57 : 30, 59, cooperative ? 87 : 65, 90);
         other.goal[3] = -180 + partnerYaw;
         other.goal[4] = partnerPitch;
         other.goal[5] = partnerRoll;

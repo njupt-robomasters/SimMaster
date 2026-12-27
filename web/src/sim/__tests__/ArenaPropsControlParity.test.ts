@@ -666,6 +666,26 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
     session.dispose();
   });
 
+  it.each(['red', 'blue'] as const)('always plans both level 4 arms for %s even after a stalled sampler', async (team) => {
+    const session = new WebLocalSession({
+      enableWasmWorker: false,
+      allowKinematicFallback: true,
+      autoRunLoop: false,
+      rng: () => 0.5,
+    });
+    try {
+      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3);
+      session.applyPropCommand({ type: 'coreAuto', team, difficulty: 3 });
+      for (const arm of session.getArenaPropUiSnapshot().core) {
+        expect(arm.level).toBe(4);
+        expect(arm.stage).toBe(1);
+        expect(arm.residualMm).toBeLessThan(0.1);
+      }
+    } finally {
+      session.dispose();
+    }
+  });
+
   it('Dart Station: defaults 0% closed on boot/reset/match start, manual & smooth ~2.0s door, test dart launch without clobbering unrelated props', async () => {
     const assembly = loadRealPropsAssembly();
     const session = new WebLocalSession({
