@@ -1,9 +1,6 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/emblem.png" />
-  <img src="assets/images/brand/app-icon.png" alt="SimMaster" width="92" height="92" />
-</picture>
+<img src="desktop/resources/icon.png" alt="SimMaster" width="92" height="92" />
 
 <h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;机甲大师全流程仿真平台</h2>
 
