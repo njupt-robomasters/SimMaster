@@ -6,11 +6,12 @@ using System.Text.Json;
 
 namespace SimMaster.Core;
 
-public sealed record BoardMemory(string Name, uint Base, uint Size);
-public sealed record BoardPeripheral(string Name, string Kind, uint Base, uint Size, int[] Irq, string Sensor = "");
+public sealed record BoardMemory(string Name, uint Base, uint Size, bool Ram = false, bool ReadOnly = false);
+public sealed record BoardPeripheral(string Name, string Kind, uint Base, uint Size, int[] Irq, string Sensor = "",
+    bool Enabled = true, uint Width = 0, uint Frequency = 0);
 
 // Core, the portable Renode plugin and OpenOCD embed exactly the same board files.
-// QEMU consumes the original resource bytes, including peripheral-specific fields.
+// The QEMU host merges per-device settings into a private copy of the same manifest.
 // StorageId is part of the on-disk SMF1 format. Never reassign an existing value.
 public sealed record BoardProfile(
     string Platform, string Model, string Chip, string Core, string DebugTarget, int DefaultMips,
@@ -20,9 +21,10 @@ public sealed record BoardProfile(
 {
     public const uint WireVersion = 7;
 
-    public string[] SerialPorts { get; } = Peripherals.Where(p => p.Kind == "uart")
+    public string[] HighFreqTimerWhitelist { get; init; } = [];
+    public string[] SerialPorts { get; } = Peripherals.Where(p => p.Enabled && p.Kind == "uart")
         .Select(p => p.Name.ToUpperInvariant()).ToArray();
-    public string[] CanPorts { get; } = Peripherals.Where(p => p.Kind is "can" or "fdcan")
+    public string[] CanPorts { get; } = Peripherals.Where(p => p.Enabled && p.Kind is "can" or "fdcan")
         .Select(p => p.Name.ToUpperInvariant()).ToArray();
     public uint DebugIdAddress => Memory.Single(m => m.Name == "dbgmcu").Base;
     public BoardMemory Flash => Memory.Single(m => m.Name == "flash");
@@ -56,7 +58,9 @@ public sealed record BoardProfile(
             if (path != Prefix + p.Platform + ".board.json" || p.DefaultMips <= 0 || p.Frequency == 0 ||
                 p.Uid is not { Length: 3 } || !storageIds.Add(p.StorageId) ||
                 p.SectorSizesKiB.Any(n => n <= 0) || p.SectorSizesKiB.Sum() * 1024L != p.Flash.Size ||
-                p.Peripherals.Any(port => port.Size == 0 || port.Irq.Any(i => i < 0)))
+                p.Peripherals.Select(d => d.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != p.Peripherals.Length ||
+                p.Peripherals.Any(d => d.Size == 0 || d.Irq.Any(i => i < 0) || d.Kind == "timer" &&
+                    (d.Width is not (16 or 32) || d.Frequency == 0 || d.Irq.Length != 1)))
                 throw new InvalidDataException($"Invalid board profile in {path}.");
             entries.Add(p.Platform, p);
             entries.Add(p.Model, p);

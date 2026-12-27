@@ -5,6 +5,7 @@ namespace SimMaster.Mcu;
 
 public sealed record RenodeBoard(string BoardId, BoardProfile Profile, string FactoryElf, int? MipsOverride = null)
 {
+    internal EcuManifest? Ecu { get; init; }
     public int Mips => MipsOverride ?? Profile.DefaultMips;
     public IReadOnlyList<byte> CdcEndpoints { get; init; } = [];
 }

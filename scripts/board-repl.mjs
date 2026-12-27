@@ -31,11 +31,16 @@ export function renderBoardDescription(board) {
   const blocks = ['// Generated from ' + board.platform + '.board.json'];
   const add = (head, ...props) => blocks.push([head, ...props.filter(Boolean).map(s => '    ' + s)].join('\n'));
   const sensor = board.peripherals.find(p => p.sensor)?.sensor;
+  const useSyscfg = board.peripherals.some(p => p.kind === 'syscfg' && p.revision === 2);
   for (const m of board.memory) {
+    if (m.qemuOnly) continue;
     const span = m.base % 4096 ? `<${hex(m.base)}, +${hex(m.size)}>` : hex(m.base);
     add(`${m.name}: Memory.MappedMemory @ sysbus ${span}`, `size: ${hex(m.size)}`);
   }
-  for (const p of board.peripherals) {
+  for (const device of board.peripherals) {
+    if (device.qemuOnly) continue;
+    // Renode exposes only the timers fitted with its existing PWM models.
+    const p = { ...device, ...device.renode };
     const { name, base, irq, revision } = p;
     const address = hex(base);
     const range = `<${address}, +${hex(p.size)}>`;
@@ -91,7 +96,7 @@ export function renderBoardDescription(board) {
         if (revision === 2) emit('Miscellaneous.STM32_SYSCFG', '[0-15] -> exti@[0-15]');
         break;
       case 'gpio': {
-        const target = p.syscfg === undefined ? 'exti' : 'syscfg#' + p.syscfg;
+        const target = useSyscfg ? 'syscfg#' + p.syscfg : 'exti';
         const selects = [p.accelCs, p.gyroCs];
         const pins = Array.from({ length: 16 }, (_, i) => i).filter(i => !selects.includes(i));
         const reset = ['modeResetValue', 'outputSpeedResetValue', 'pullUpPullDownResetValue']
@@ -115,7 +120,7 @@ export function renderBoardDescription(board) {
       case 'uart':
         if (p.dma) mapped('UART.STM32_UART', frequency, interrupt, 'DMARequest -> dma' + p.dma + '@' + p.rx);
         else emit('UART.Stm32H7Usart', frequency, 'IRQ ' + interrupt, 'ReceiveDmaRequest -> dmamux1@' + p.rx,
-          p.tx !== undefined && 'TransmitDmaRequest -> dmamux1@' + p.tx);
+          p.tx != null && 'TransmitDmaRequest -> dmamux1@' + p.tx);
         break;
       case 'spi':
         emit(revision === 1 ? 'SPI.F407Spi' : 'SPI.STM32H7_SPI', 'IRQ ' + interrupt);

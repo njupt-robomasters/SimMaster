@@ -6,14 +6,21 @@ namespace SimMaster.Mcu;
 /// <summary>One independent TCG process per MCU, joined at the 1 ms wire boundary.</summary>
 public sealed class QemuSession : McuEmulatorSession
 {
+    private readonly Dictionary<string, byte[]> manifests;
     private readonly QemuBusRouter? router;
     private readonly List<BusFrame> submitted = [];
 
     internal QemuSession(string configDir, IReadOnlyList<RenodeBoard> boards,
         IReadOnlyList<string[]> canLinks, Action<string>? log)
-        : base(boards.Select(b => new WireProcess("qemu", configDir, [b], [], log)).ToArray())
+        : this(configDir, boards.Select(QemuBoardConfiguration.Create).ToArray(), canLinks, log) { }
+
+    private QemuSession(string configDir, QemuBoardConfiguration[] configs,
+        IReadOnlyList<string[]> canLinks, Action<string>? log)
+        : base(configs.Select(c => new WireProcess("qemu", configDir, [c.Board], [], log)).ToArray())
     {
-        if (boards.Count > 1 || canLinks.Count != 0) router = new QemuBusRouter(boards, canLinks);
+        manifests = configs.ToDictionary(c => c.Board.BoardId, c => c.Manifest);
+        if (configs.Length > 1 || canLinks.Count != 0)
+            router = new QemuBusRouter(configs.Select(c => c.Board).ToArray(), canLinks);
     }
 
     private protected override void ConfigureProcess(ProcessStartInfo info, string runtime, int port,
@@ -21,8 +28,7 @@ public sealed class QemuSession : McuEmulatorSession
     {
         var board = boards[0];
         string manifest = Path.Combine(info.WorkingDirectory, board.Profile.Platform + ".board.json");
-        using (var source = board.Profile.OpenManifest())
-        using (var target = File.Create(manifest)) source.CopyTo(target);
+        File.WriteAllBytes(manifest, manifests[board.BoardId]);
         info.Environment["SIMMASTER_BOARD"] = manifest;
         info.FileName = Path.Combine(runtime, PlatformServices.Executable("qemu-system-arm"));
         string machine = $"simmaster-stm32,port={port},mips={board.Mips}";

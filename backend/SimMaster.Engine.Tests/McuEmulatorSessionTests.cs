@@ -1,0 +1,139 @@
+using System.Text.Json;
+using SimMaster.Core;
+using SimMaster.Mcu;
+using Xunit;
+
+namespace SimMaster.Engine.Tests;
+
+public sealed class McuEmulatorSessionTests
+{
+    [Theory]
+    [InlineData("C_BOARD", "f407", 14, 168000000, "USART1,USART3,USART6")]
+    [InlineData("MC02", "h723", 16, 520000000, "USART1,UART5,UART7,USART10")]
+    public void ManifestMapsAllExposedPortsAndTimerUpdateLines(string model, string platform, int count,
+        uint clock, string serial)
+    {
+        var p = BoardProfile.Resolve(model);
+        Assert.Same(p, BoardProfile.Resolve(platform));
+        Assert.Equal(clock, p.Frequency);
+        Assert.Equal(serial.Split(','), p.SerialPorts);
+        Assert.Equal((long)p.Flash.Size, p.SectorSizesKiB.Sum() * 1024L);
+        var timers = p.Peripherals.Where(d => d.Kind == "timer").ToArray();
+        Assert.Equal(count, timers.Length);
+        Assert.All(timers, t =>
+        {
+            Assert.Single(t.Irq);
+            Assert.Equal(t.Name is "tim2" or "tim5" or "tim23" or "tim24" ? 32u : 16u, t.Width);
+            Assert.True(t.Frequency > 0);
+        });
+        Assert.Equal(25, timers.Single(t => t.Name == "tim1").Irq[0]);
+        Assert.Equal(54, timers.Single(t => t.Name == "tim6").Irq[0]);
+        Assert.Equal(55, timers.Single(t => t.Name == "tim7").Irq[0]);
+        Assert.Equal(45, timers.Single(t => t.Name == "tim14").Irq[0]);
+        var compiled = QemuBoardConfiguration.Create(new RenodeBoard("a", p, "test.elf"));
+        Assert.All(compiled.Board.Profile.Peripherals, d => Assert.True(d.Enabled));
+        Assert.DoesNotContain(compiled.Board.Profile.Peripherals, d => d.Kind is "crc" or "i2c" or "adc");
+    }
+
+    [Fact]
+    public void PerBoardOverridesAffectOnlyThePrivateQemuConfiguration()
+    {
+        const string json = """
+            {"peripherals":{"UART5":{"enabled":false},"fdcan2":{"enabled":false},"TIM2":{"enabled":false},
+             "otg_hs":{"enabled":false}},"highFreqTimerWhitelist":["TiM1","TIM24"]}
+            """;
+        var original = FromSettings(json);
+        var resolved = QemuBoardConfiguration.Create(original);
+        Assert.Equal(["USART1", "UART7", "USART10"], resolved.Board.Profile.SerialPorts);
+        Assert.Equal(["FDCAN1", "FDCAN3"], resolved.Board.Profile.CanPorts);
+        Assert.Empty(resolved.Board.CdcEndpoints);
+        Assert.Contains("UART5", original.Profile.SerialPorts);
+        Assert.Equal(2, original.CdcEndpoints.Count);
+        using var document = JsonDocument.Parse(resolved.Manifest);
+        var devices = document.RootElement.GetProperty("peripherals").EnumerateArray()
+            .ToDictionary(d => d.GetProperty("name").GetString()!);
+        Assert.False(devices["tim2"].GetProperty("enabled").GetBoolean());
+        Assert.True(devices["tim1"].GetProperty("highFreq").GetBoolean());
+        Assert.True(devices["tim24"].GetProperty("highFreq").GetBoolean());
+        Assert.False(devices["tim6"].TryGetProperty("highFreq", out _));
+        Assert.Equal(12, devices["spi6"].GetProperty("tx").GetInt32());
+        Assert.Equal(2, devices["spi6"].GetProperty("mux").GetInt32());
+        var untouched = QemuBoardConfiguration.Create(FromSettings("{}"));
+        Assert.Empty(untouched.Board.Profile.HighFreqTimerWhitelist);
+        Assert.Contains("UART5", untouched.Board.Profile.SerialPorts);
+    }
+
+    [Theory]
+    [InlineData("""{"peripherals":{"bad":{"enabled":false}}}""")]
+    [InlineData("""{"peripherals":{"usart1":{"enabled":false}}}""")]
+    [InlineData("""{"peripherals":{"tim6":{"enabled":false}},"highFreqTimerWhitelist":["tim6"]}""")]
+    [InlineData("""{"highFreqTimerWhitelist":["tim1","TIM1"]}""")]
+    [InlineData("""{"highFreqTimerWhitelist":["spi6"]}""")]
+    public void InvalidOrConflictingConnectionsFailBeforeCpuLaunch(string json) =>
+        Assert.Throws<InvalidDataException>(() => QemuBoardConfiguration.Create(FromSettings(json)));
+
+    private static RenodeBoard FromSettings(string json)
+    {
+        var settings = JsonSerializer.Deserialize<BoardBinding>(json, new JsonSerializerOptions(JsonSerializerDefaults.Web))!
+            with { BoardId = "controller", SerialBindings = new() { ["USART1"] = "VT13" } };
+        var source = new EcuManifest(2, [settings], [], [], new("can", "controller", "FDCAN1"), null, null, null);
+        return new RenodeBoard("controller", BoardProfile.Resolve("h723"), "unused.elf")
+        {
+            Ecu = source, CdcEndpoints = [1, 2]
+        };
+    }
+
+    [Fact]
+    public void LinkedCanPreservesSubmissionTimeAndNeverEchoesToOrigin()
+    {
+        var profile = BoardProfile.Resolve("f407");
+        RenodeBoard[] boards = [new("a", profile, "a.elf"), new("b", profile, "b.elf")];
+        var router = new QemuBusRouter(boards, [["a.CAN1", "b.CAN2"]]);
+        Assert.Equal(1u, router.LinkedMask("a"));
+        Assert.Equal(2u, router.LinkedMask("b"));
+        CanFrame frame = new(0x101, [1, 2], TimestampUs: 993);
+        BusFrame message = new("a", "CAN1", frame);
+        router.Prepare([], [message]);
+        Assert.Single(router.Channels[0].Can);
+        Assert.Single(router.Channels[1].Can);
+        router.Forward([message]);
+        Assert.Empty(router.Channels[0].Forwarded);
+        Assert.Equal(new BusFrame("b", "CAN2", frame), Assert.Single(router.Channels[1].Forwarded));
+        router.Forward([]);
+        Assert.Empty(router.Channels[1].Forwarded);
+        Assert.Throws<InvalidDataException>(() => new QemuBusRouter(boards, [["a.CAN1", "b.CAN9"]]));
+        Assert.Throws<InvalidDataException>(() => new QemuBusRouter(boards, [["a.CAN1", "a.can1"]]));
+    }
+
+    [Fact]
+    public void CdcAcknowledgesOnlyCurrentConnectionGeneration()
+    {
+        var cdc = new CdcChannel("a", 1) { Connected = true };
+        using var request = new BinaryWriter(Stream.Null);
+        static BinaryReader Reply(byte n) => new(new MemoryStream([n, 0, 0, 0]));
+        Assert.True(cdc.TryWrite([1, 2, 3]));
+        cdc.WriteRequest(request);
+        cdc.Connected = false;
+        cdc.Connected = true;
+        Assert.True(cdc.TryWrite([8, 9]));
+        cdc.ReadReply(Reply(3), 0);
+        Assert.Equal(0, cdc.BytesAccepted);
+        cdc.WriteRequest(request);
+        cdc.ReadReply(Reply(1), 0);
+        Assert.Equal(1, cdc.BytesAccepted);
+        cdc.WriteRequest(request);
+        Assert.Throws<InvalidDataException>(() => cdc.ReadReply(Reply(2), 0));
+    }
+
+    [Fact]
+    public async Task RejectInvalidBackendAndDuplicateBoardsBeforeCreatingFiles()
+    {
+        var board = new RenodeBoard("a", BoardProfile.Resolve("f407"), "a.elf");
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            McuEmulatorSession.StartAsync("unsupported", "", "", "", [board], []));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            McuEmulatorSession.StartAsync("qemu", "", "", "", [board, board], []));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            McuEmulatorSession.StartAsync("renode", "", "", "", [board], [], cancellationToken: new(true)));
+    }
+}
