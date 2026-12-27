@@ -7,6 +7,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import {
   DEFAULT_RENDER_QUALITY,
   exposureEvToMs,
+  type ArenaDecodeProgress,
   type CameraImagingPreset,
   type GpuPreference,
   type IIndustrialCameraSource,
@@ -19,7 +20,6 @@ import {
 } from '@/contracts';
 import { ArenaSceneManager } from './ArenaSceneManager';
 import {
-  DEFAULT_STUDIO_HDR,
   waitForSceneInitialHdrReady,
   type PmremGeneratorLike,
 } from './ArenaEnvironmentAndLighting';
@@ -134,6 +134,7 @@ function disposeWebGpuRendererCleanly(renderer: WebGpuRendererLike | null): void
 }
 
 export interface ScenePrewarmOptions {
+  coldBoot?: boolean;
   cameraPose?: RenderFrameState['mainCamera'];
   robots?: RenderFrameState['robots'];
   onStage?: (fraction01: number, stageLabel: string, currentFile?: string) => void;
@@ -489,6 +490,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   private renderedInCurrentTick = false;
 
   private pmremGenerator: PmremGeneratorLike | null = null;
+  private readonly bootAssetsReady?: Promise<void>;
 
   private scene: THREE.Scene | null = null;
   private mainCamera = new THREE.PerspectiveCamera(60, 16 / 9, 0.04, 240);
@@ -533,6 +535,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   };
 
   constructor(options: ThreeJsRenderBackendOptions = {}) {
+    this.bootAssetsReady = options.bootAssetsReady;
     this.preferredBackend = options.preferredBackend ?? 'three-webgpu';
     this._id = this.preferredBackend;
     this.loader = new AssetModelLoader({
@@ -562,10 +565,6 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.viewportDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
 
     const powerPref = mapGpuPreference(this.quality.gpuPreference);
-    // Start the HDR load while the WebGPU adapter and post-processing pipeline initialize.
-    if (this.preferredBackend === 'three-webgpu') {
-      void this.loader.loadHdr(DEFAULT_STUDIO_HDR);
-    }
     const initializedWebGpu =
       this.preferredBackend === 'three-webgpu'
         ? await this.tryInitWebGpu(canvas, powerPref)
@@ -620,6 +619,10 @@ export class ThreeJsRenderBackend implements IRenderBackend {
 
     this.applyQualityInternal();
     this.resize(this.viewportWidth, this.viewportHeight, this.viewportDpr);
+    // GPU initialization overlaps the download. Resolve the HDR from the completed
+    // bundle exactly once, in parallel with arena decoding.
+    if (this.bootAssetsReady) await this.bootAssetsReady;
+    if (this.disposed) return;
     this.arenaManager.initEnvironment(this.pmremGenerator);
   }
 
@@ -906,12 +909,12 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     }
   }
 
-  async loadArena(arenaId: string, venueId: string): Promise<void> {
+  async loadArena(arenaId: string, venueId: string, onDecode?: ArenaDecodeProgress): Promise<void> {
     if (this.disposed || !this.arenaManager) return;
     this.pendingArenaKey = `${arenaId}|${venueId}`;
     this.arenaLoadInFlight += 1;
     try {
-      await this.arenaManager.loadArena(arenaId, venueId);
+      await this.arenaManager.loadArena(arenaId, venueId, onDecode);
       if (this.disposed) return;
       this.floorReflector?.syncArenaBounds(arenaId);
       this.lastArenaQualityKey = '';
@@ -934,14 +937,9 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   async prewarmSceneAsync(options: ScenePrewarmOptions = {}): Promise<void> {
     if (this.disposed || this.contextLost || !this.renderer || !this.scene) return;
     const compileAsync = this.renderer.compileAsync;
-    if (typeof compileAsync !== 'function') {
-      options.onStage?.(1, '渲染管线已就绪');
-      return;
-    }
-
-    // 1. Wait up to 120 ms for fast locally-cached `env.hdr` PMREM upgrade so materials bind the
-    // final `envMap.id` BEFORE the single `compileAsync` pass (zero mid-boot WebGPU recompile churn).
-    await waitForSceneInitialHdrReady(this.scene, 120);
+    // 1. Give cold PMREM generation time to settle before binding the environment
+    // to every shader. Warm restores keep the short default wait.
+    await waitForSceneInitialHdrReady(this.scene, options.coldBoot ? 800 : undefined);
     if (this.disposed || this.contextLost || !this.renderer || !this.scene) return;
 
     if (this.webGpuBloomInitPromise) {
@@ -1109,8 +1107,8 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       }
     }
 
-    if (batches.length === 0) {
-      options.onStage?.(1, '渲染管线已就绪', '渲染管线已就绪');
+    if (!compileAsync || batches.length === 0) {
+      this.finishPrewarm(options);
       return;
     }
 
@@ -1218,7 +1216,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
         }
 
         if (this.disposed || this.contextLost) return;
-        const fraction = (i + 1) / (batches.length + 1);
+        const fraction = (i + 1) / (batches.length + 2);
         options.onStage?.(fraction, batch.label, batch.file);
         await waitAnimationFrame();
       }
@@ -1230,7 +1228,6 @@ export class ThreeJsRenderBackend implements IRenderBackend {
         if (compiledRobotsSigInThisPass) {
           this.lastPrewarmedRobotsSignature = compiledRobotsSigInThisPass;
         }
-        options.onStage?.(1, '渲染管线预热完成', '渲染管线已就绪');
       }
     } catch {
       // ignore prewarm cancellation
@@ -1240,6 +1237,19 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       }
       ownedFallbackRt?.dispose();
     }
+    if (!this.disposed && !this.contextLost) this.finishPrewarm(options);
+  }
+
+  private finishPrewarm(options: ScenePrewarmOptions): void {
+    // compileAsync covers the scene meshes but not the fullscreen post-processing passes.
+    if (this.webGpuBloom && !this.webGpuBloomFailed) {
+      options.onStage?.(0.96, '预热后处理管线', 'WebGPU');
+      this.webGpuBloom.postProcessing.render();
+    } else if (this.webglComposer) {
+      options.onStage?.(0.96, '预热后处理管线', 'WebGL2');
+      this.webglComposer.render();
+    }
+    options.onStage?.(1, '渲染管线预热完成', '渲染管线已就绪');
   }
 
   async ensureRobotModel(profileId: string): Promise<void> {

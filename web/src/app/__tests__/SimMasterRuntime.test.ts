@@ -2,10 +2,13 @@
 import { createHash } from 'node:crypto';
 import { Blob as NodeBlob } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AssetLoadProgress, AssetManifest } from '@/contracts';
+import type { AssetLoadProgress, AssetManifest, IRenderBackend } from '@/contracts';
 import { AssetManager } from '@/assets';
 import { IDENTITY_STORAGE_KEY, identityService } from '@/identity';
 import { LocalEngineClient } from '@/net';
+import type { InputAdapter } from '@/input';
+import type { ScenePrewarmOptions } from '@/render/ThreeJsRenderBackend';
+import { ArenaViewportController } from '../ArenaViewportController';
 import { PlatformShellAdapter } from '../PlatformShellAdapter';
 import { useAppStore } from '@/store';
 import { readHydratedSessionInitials } from '@/store/useAppStore';
@@ -269,17 +272,24 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     const runtime = new SimMasterRuntime({
       assetManager: manager,
       localEngine: mockEngine,
-      visualReadyTimeoutMs: 4000,
       registerGlobalDiag: false,
     });
 
     const events: Array<AssetLoadProgress | null> = [];
     runtime.subscribeLoadProgress((p) => events.push(p));
+    expect(events[0]).toMatchObject({ percent: 0, isBlocking: true });
 
-    // Simulate ArenaViewport waiting for boot assets, mounting 7V7, then reporting Frame 1 visual ready
+    const waitForVisual = vi.spyOn(runtime, 'waitForArenaVisualReady');
+    // Simulate decoded model, shader batches, then two submitted frames.
     let visualReadyNotified = false;
     const unsubReady = runtime.subscribeArenaAssetsReady((arenaId, venueId) => {
       if (arenaId === 'rmuc2027_7v7' && venueId === 'default_studio') {
+        runtime.reportRestoreProgress({ percent: 76, phaseLabel: '解码 3D 赛场与贴图' });
+        runtime.reportRestoreProgress({ percent: 30, phaseLabel: 'GPU 后端已就绪' });
+        runtime.reportRestoreProgress({ percent: 82, phaseLabel: '编译赛场着色器' });
+        runtime.reportRestoreProgress({ percent: 90, phaseLabel: '编译道具着色器' });
+        runtime.reportRestoreProgress({ percent: 96, phaseLabel: '渲染 3D 赛场首帧' });
+        runtime.reportRestoreProgress({ percent: 98, phaseLabel: '呈现 3D 赛场首帧' });
         setTimeout(() => {
           visualReadyNotified = true;
           runtime.notifyArenaVisualReady(arenaId, venueId);
@@ -289,6 +299,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
 
     await runtime.bootstrap();
     unsubReady();
+    expect(events.slice(0, -1).every((progress) => progress?.isBlocking)).toBe(true);
 
     // 1) Downloaded core + shared_arena_textures + venue_default_studio + arena_rmuc2027_7v7 during Splash!
     expect(fetchedUrls).toContain('./assets/i18n/zh-CN.json');
@@ -297,13 +308,19 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     expect(fetchedUrls).toContain('./assets/arenas/rmuc2027_7v7/field.glb');
     expect(fetchedUrls).not.toContain('./assets/arenas/rmul2027_3v3/field.glb');
 
-    // 2) Blocking Splash progressed through download (<=95%), transitioned to 96%..100% 3D assembly, waited for Frame 1, then cleared to null
+    // 2) Keep the cold download total throughout 3D assembly and never move backwards.
     expect(visualReadyNotified).toBe(true);
+    expect(waitForVisual).toHaveBeenCalledWith('rmuc2027_7v7', 'default_studio', 30_000);
     const blockingEvents = events.filter((e): e is AssetLoadProgress => Boolean(e && e.isBlocking));
     expect(blockingEvents.length).toBeGreaterThanOrEqual(3);
     expect(blockingEvents.some((e) => e.phaseLabel.includes('RMUC 2027 7V7'))).toBe(true);
-    expect(blockingEvents.some((e) => e.phaseLabel === '正在装配 3D 赛场...' && e.percent >= 96)).toBe(true);
-    expect(blockingEvents.some((e) => e.phaseLabel === '正在装配 3D 赛场...' && e.percent === 100)).toBe(true);
+    const assembly = blockingEvents.findIndex((e) => e.phaseLabel === '正在装配 3D 赛场...');
+    expect(assembly).toBeGreaterThan(0);
+    expect(blockingEvents.slice(0, assembly).every((e) => e.percent <= 70)).toBe(true);
+    const stages = blockingEvents.slice(assembly);
+    expect(stages.map((e) => e.percent)).toEqual([70, 76, 82, 90, 96, 98, 100]);
+    expect(stages.every((e) => e.totalBytes > 0 && e.downloadedBytes === e.totalBytes)).toBe(true);
+    expect(stages.at(-1)?.phaseLabel).toContain('首帧就绪');
     expect(events[events.length - 1]).toBeNull();
 
     // 3) Pure Web stays independent from Desktop on cold boot (zero silent localhost probe; only explicit handoff probes)
@@ -320,7 +337,146 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     manager.dispose();
   });
 
-  it('never blocks indefinitely if ArenaViewport visual-ready handshake times out on cold boot', async () => {
+  it('waits for slow downloads, follows real viewport work through a long compile, and counts two rendered menu frames', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('requestAnimationFrame', undefined);
+    const { manager } = makeMockAssetManager(makeTestManifest());
+    let releaseDownload!: () => void;
+    let releaseCompile!: () => void;
+    const pendingDownload = new Promise<void>((resolve) => { releaseDownload = resolve; });
+    const pendingCompile = new Promise<void>((resolve) => { releaseCompile = resolve; });
+    const originalLoad = manager.loadBundlesWithDeps.bind(manager);
+    const load = vi.spyOn(manager, 'loadBundlesWithDeps').mockImplementation(async (...args) => {
+      await pendingDownload;
+      return originalLoad(...args);
+    });
+    const runtime = new SimMasterRuntime({ assetManager: manager, enableWasmWorker: false, registerGlobalDiag: false });
+    const backend: IRenderBackend & { prewarmSceneAsync(options: ScenePrewarmOptions): Promise<void> } = {
+      id: 'three-webgl2',
+      init: async () => {},
+      loadArena: vi.fn(async (_arena, _venue, onDecode) => {
+        onDecode?.(0.5, 'arenas/rmuc2027_7v7/floor-print.png');
+      }),
+      prewarmSceneAsync: vi.fn(async ({ onStage }) => {
+        onStage?.(0.5, '编译着色器');
+        await pendingCompile;
+        onStage?.(1, '后处理管线就绪');
+      }),
+      setQuality: vi.fn(),
+      resize: vi.fn(),
+      render: vi.fn(),
+      dispose: vi.fn(),
+      ensureRobotModel: vi.fn(async () => {}),
+      getStats: () => useAppStore.getState().renderStats,
+      getIndustrialCameraSource: () => null,
+    };
+    const percentages: number[] = [];
+    runtime.subscribeLoadProgress((p) => { if (p?.isBlocking) percentages.push(p.percent); });
+    const controller = new ArenaViewportController({}, { runtime, backendFactory: () => backend });
+    try {
+      controller.mount(document.createElement('canvas'), backend.id, {} as InputAdapter);
+      const boot = runtime.bootstrap();
+      await vi.waitFor(() => expect(load).toHaveBeenCalled());
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect(backend.loadArena).not.toHaveBeenCalled();
+      releaseDownload();
+      await vi.waitFor(() => expect(backend.prewarmSceneAsync).toHaveBeenCalledWith(expect.objectContaining({ coldBoot: true })));
+      expect(percentages).toContain(76);
+      expect(percentages).toContain(82);
+      expect(runtime.getLastLoadProgress()?.percent).toBe(89);
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(runtime.getLastLoadProgress()?.percent).toBe(89);
+      releaseCompile();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(runtime.getLastLoadProgress()?.percent).toBe(96);
+      controller.stepFrameTick(26_000);
+      expect(runtime.getLastLoadProgress()?.percent).toBe(98);
+      expect(runtime.getActiveVisualReadyKey()).toBeNull();
+      controller.stepFrameTick(26_050);
+      await boot;
+      expect(backend.render).toHaveBeenCalledTimes(2);
+      expect(percentages.at(-1)).toBe(100);
+      expect(runtime.getActiveVisualReadyKey()).toBe('rmuc2027_7v7|default_studio');
+      expect(runtime.getLastLoadProgress()).toBeNull();
+    } finally {
+      controller.dispose();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+      await runtime.dispose();
+      manager.dispose();
+    }
+  });
+
+  it('keeps the splash on a slow GPU after the watchdog releases bootstrap, then fades on a late ready frame', async () => {
+    const { manager } = makeMockAssetManager(makeTestManifest());
+    const runtime = new SimMasterRuntime({
+      assetManager: manager, enableWasmWorker: false, visualReadyTimeoutMs: 60, registerGlobalDiag: false,
+    });
+    const detach = runtime.attachViewportBootDriver();
+    const events: Array<AssetLoadProgress | null> = [];
+    runtime.subscribeLoadProgress((p) => events.push(p));
+    runtime.subscribeArenaAssetsReady(() => {
+      runtime.reportRestoreProgress({ percent: 89, phaseLabel: '编译着色器' });
+    });
+    try {
+      await runtime.bootstrap();
+      expect(runtime.getLastLoadProgress()).toMatchObject({ isBlocking: true, percent: 89, error: expect.stringContaining('重试') });
+      expect(loadBuildStamp()).toBeNull();
+      expect(events.every((p) => p?.isBlocking && p.percent < 100)).toBe(true);
+      runtime.notifyArenaVisualReady('rmul2027_3v3', 'none');
+      expect(runtime.getLastLoadProgress()?.percent).toBe(89);
+      runtime.notifyArenaVisualReady('rmuc2027_7v7', 'default_studio');
+      expect(runtime.getLastLoadProgress()).toMatchObject({ percent: 100, isBlocking: true, error: null });
+      await vi.waitFor(() => expect(runtime.getLastLoadProgress()).toBeNull());
+      expect(loadBuildStamp()).not.toBeNull();
+    } finally {
+      detach();
+      await runtime.dispose();
+      manager.dispose();
+    }
+  });
+
+  it.each(['renderer', 'assets'])('keeps a retryable splash if %s fails before the first frame', async (source) => {
+    const { manager, fetchedUrls } = makeMockAssetManager(makeTestManifest());
+    const runtime = new SimMasterRuntime({ assetManager: manager, enableWasmWorker: false, registerGlobalDiag: false });
+    const detach = runtime.attachViewportBootDriver();
+    try {
+      if (source === 'renderer') {
+        runtime.notifyArenaVisualFailure('rmuc2027_7v7', 'default_studio', '渲染初始化失败');
+      } else {
+        vi.spyOn(manager, 'loadBundlesWithDeps').mockRejectedValueOnce(new Error('Failed to fetch'));
+      }
+      await runtime.bootstrap();
+      expect(runtime.getActiveVisualReadyKey()).toBeNull();
+      expect(runtime.getLastLoadProgress()).toMatchObject({
+        isBlocking: true,
+        percent: source === 'renderer' ? 70 : 0,
+        error: expect.stringContaining(source === 'renderer' ? '渲染初始化失败' : '网络请求失败'),
+      });
+      expect(loadBuildStamp()).toBeNull();
+      expect(window.localStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
+      expect(runtime.getInitialBlockingSplashProgress()?.isBlocking).toBe(true);
+      // Retrying reuses verified bytes but stays blocking until the first successful frame.
+      await runtime.dispose();
+      useAppStore.getState().resetStore();
+      const retry = new SimMasterRuntime({ assetManager: manager, enableWasmWorker: false, registerGlobalDiag: false });
+      retry.subscribeArenaAssetsReady((arena, venue) => retry.notifyArenaVisualReady(arena, venue));
+      try {
+        await retry.bootstrap();
+        expect(useAppStore.getState().bootDecision?.skipSplash).toBe(false);
+        expect(fetchedUrls.filter((url) => url.endsWith('field.glb'))).toHaveLength(1);
+        expect(loadBuildStamp()).not.toBeNull();
+      } finally {
+        await retry.dispose();
+      }
+    } finally {
+      detach();
+      await runtime.dispose();
+      manager.dispose();
+    }
+  });
+
+  it('finishes cold bootstrap on a headless client without an attached viewport or visual-ready signal', async () => {
     const manifest = makeTestManifest();
     const { manager } = makeMockAssetManager(manifest);
     const mockEngine = new LocalEngineClient({ clientKind: 'browser' });
@@ -337,7 +493,8 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     runtime.subscribeLoadProgress((p) => events.push(p));
 
     await runtime.bootstrap();
-    // Splash still closed cleanly after timeout fallback
+    // No UI is attached. Finish without ever reporting a successful visual handshake.
+    expect(events.some((event) => event?.percent === 100)).toBe(false);
     expect(events[events.length - 1]).toBeNull();
 
     await runtime.dispose();

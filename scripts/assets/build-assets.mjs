@@ -42,7 +42,9 @@ function classifyFile(relPath, bundles) {
   const [dir, id, subdir] = relPath.split('/');
   const category = { arenas: 'arena', environments: 'venue', robots: 'robot' }[dir];
   let bundleId = 'core';
-  if (category) {
+  if (dir === 'robots' && subdir === 'firmware' && relPath.endsWith('.elf')) {
+    bundleId = 'desktop_firmware';
+  } else if (category) {
     bundleId = category + '_' + id;
     if (!bundles[bundleId]) {
       const dependencies = category === 'robot' ? ['core'] : ['core', 'shared_arena_textures'];
@@ -50,8 +52,12 @@ function classifyFile(relPath, bundles) {
     }
   } else if (dir === 'textures') {
     bundleId = 'shared_arena_textures';
-  } else if (dir === 'audio' && id === 'bgm' && !['countdown_5s.mp3', 'match_end.mp3'].includes(subdir)) {
-    bundleId = 'audio_bgm';
+  } else if (dir === 'audio' && id === 'bgm') {
+    if (subdir === 'robot_heart.mp3') bundleId = 'audio_menu';
+    else if (['countdown_5s.mp3', 'match_end.mp3'].includes(subdir)) bundleId = 'audio_sfx_combat';
+    else bundleId = 'audio_bgm';
+  } else if (dir === 'audio' && id === 'sfx') {
+    bundleId = 'audio_sfx_combat';
   }
   const stage = dir === 'arenas' && subdir === 'props' ? 2 : bundles[bundleId].stage;
   return { bundleId, stage };

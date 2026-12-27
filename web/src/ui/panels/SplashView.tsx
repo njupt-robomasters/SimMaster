@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertTriangle, RefreshCw, X } from 'lucide-react';
 import type { AssetLoadProgress } from '@/contracts';
 import { isElectronShell } from '@/app/PlatformShellAdapter';
@@ -26,6 +26,7 @@ export interface SplashViewProps {
 }
 
 const ASSET_FILE_EXT_RE = /\.[a-z0-9]{1,8}(?:[?#].*)?$/i;
+const SPLASH_FADE_MS = 220;
 
 /**
  * Resolves a concrete loading asset path (e.g. `arenas/rmuc2027_7v7/field.glb`,
@@ -119,7 +120,7 @@ function resolveSplashUpdateReason(
  * and the current `assets/...` path.
  */
 export function SplashView({
-  progress,
+  progress: activeProgress,
   bootDecision,
   visible,
   updateReason,
@@ -133,6 +134,21 @@ export function SplashView({
   const { t, language } = useI18n();
   const isEn = language === 'en-US';
   const isElectron = isElectronShell();
+  const [readyProgress, setReadyProgress] = useState<AssetLoadProgress | null>(null);
+  // Only a completed visual handshake reaches 100%. Keep that final frame on top
+  // of the already opaque canvas while the runtime releases the blocking loader.
+  const fading = !activeProgress && Boolean(readyProgress) && !readyToEnter;
+  const progress = activeProgress ?? (fading ? readyProgress : null);
+  useEffect(() => {
+    if (activeProgress) {
+      setReadyProgress(activeProgress.isBlocking && activeProgress.percent === 100 && !activeProgress.error
+        ? activeProgress : null);
+      return;
+    }
+    if (!readyProgress) return;
+    const timer = setTimeout(() => setReadyProgress(null), SPLASH_FADE_MS);
+    return () => clearTimeout(timer);
+  }, [activeProgress, readyProgress]);
 
   const isVisible =
     visible !== undefined
@@ -178,7 +194,7 @@ export function SplashView({
 
   const isAssembling3d =
     !hasError &&
-    percent >= 96 &&
+    percent >= 70 && percent < 82 &&
     speedBytesPerSec <= 0 &&
     /装配|3D/i.test(phaseLabel);
   const statusRateText = isAssembling3d
@@ -231,6 +247,9 @@ export function SplashView({
     <div
       role="status"
       aria-live="polite"
+      data-splash-percent={percent}
+      data-splash-fading={fading}
+      style={{ opacity: fading ? 0 : 1, transition: `opacity ${SPLASH_FADE_MS}ms ease-out` }}
       className={`fixed inset-0 z-50 flex flex-col justify-between bg-[#050911]/90 backdrop-blur-sm text-[#F0F4F8] select-none ${className}`}
     >
       {/* Top 3px Red -> Gold -> Cyan tactical accent bar */}
@@ -332,7 +351,7 @@ export function SplashView({
             {/* Clean Slim Progress Bar */}
             <div className="h-[6px] w-full rounded-full bg-[#131C2B] border border-[#273B54] overflow-hidden">
               <div
-                className="h-full rounded-full transition-all duration-150"
+                className={`h-full rounded-full ${percent < 100 ? 'transition-[width] duration-150' : ''}`}
                 style={{
                   width: `${percent}%`,
                   background: hasError

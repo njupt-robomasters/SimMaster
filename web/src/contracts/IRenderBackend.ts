@@ -344,10 +344,13 @@ export interface IIndustrialCameraSource {
   getBandwidthMbps(): number;
 }
 
+/** Fraction of arena asset decode and assembly work completed, before shader compilation. */
+export type ArenaDecodeProgress = (fraction01: number, currentFile: string) => void;
+
 export interface IRenderBackend {
   readonly id: RenderBackendId;
   init(canvas: HTMLCanvasElement, quality: RenderQualityConfig): Promise<void>;
-  loadArena(arenaId: string, venueId: string): Promise<void>;
+  loadArena(arenaId: string, venueId: string, onDecode?: ArenaDecodeProgress): Promise<void>;
   ensureRobotModel(profileId: string): Promise<void>;
   setQuality(quality: RenderQualityConfig): void;
   resize(width: number, height: number, dpr: number): void;

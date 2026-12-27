@@ -11,6 +11,9 @@ import {
 import { normalizeAssetPath } from './format';
 import { matchesAsset, readAssetResponse, sameAssetContent, verifyBytes } from './assetIntegrity';
 import { indexManifest, resolveDependencies } from './manifestIndex';
+import { AssetTransfers } from './assetTransfers';
+
+class AssetHttpError extends Error {}
 
 export interface AssetLoggerSink {
   debug?(category: string, message: string): void;
@@ -180,6 +183,7 @@ export class AssetManager {
   private activeDownloadAllPromise: Promise<BundleLoadResult> | null = null;
 
   private readonly objectUrls = new Map<string, ObjectUrlRecord>();
+  private readonly transfers = new AssetTransfers();
   private cacheLifetime = new AbortController();
   private readonly speedSamples: SpeedSample[] = [];
   private lastProgressEmitMs = 0;
@@ -440,7 +444,7 @@ export class AssetManager {
     return resolveDependencies(this.manifest, bundleIds);
   }
 
-  /** Stage 0: Blocking launch core assets (`i18n`, icons, brand, stickers, arena manifest, short SFX). */
+  /** Stage 0: Blocking launch core assets (`i18n`, icons, brand, stickers). */
   async loadStage0Core(options: LoadBundleOptions = {}): Promise<BundleLoadResult> {
     const lifetime = this.cacheLifetime.signal;
     const forceManifestRefresh = options.forceManifestRefresh ?? true;
@@ -515,7 +519,7 @@ export class AssetManager {
     });
   }
 
-  /** Stage 3: Silent low-priority background prefetch of BGM MP3 bundles. */
+  /** Stage 3: Silent low-priority prefetch of arena music. Menu music is requested by playback. */
   async prefetchStage3Audio(options: PrefetchAudioOptions = {}): Promise<BundleLoadResult | null> {
     if (this.localBundledMode) {
       return null;
@@ -524,28 +528,18 @@ export class AssetManager {
     const run = async (): Promise<BundleLoadResult | null> => {
       try {
         lifetime.throwIfAborted();
+        options.signal?.throwIfAborted();
         if (!this.manifest) {
           await this.loadManifest(true, options.signal);
         }
         lifetime.throwIfAborted();
         const audioBundles = Object.values(this.manifest!.bundles)
-          .filter((bundle) => bundle.stage === 3)
+          .filter((bundle) => bundle.kind === 'audio' && bundle.stage === 3)
           .map((bundle) => bundle.id);
 
         if (audioBundles.length === 0) return null;
 
-        const allDeps: string[] = [];
-        const seen = new Set<string>();
-        for (const id of audioBundles) {
-          for (const dep of this.resolveBundleDependencies(id)) {
-            if (!seen.has(dep)) {
-              seen.add(dep);
-              allDeps.push(dep);
-            }
-          }
-        }
-
-        return await this.loadBundleIds(allDeps, {
+        return await this.loadBundleIds(this.resolveBundlesDependencies(audioBundles), {
           blocking: false,
           signal: options.signal,
           phaseLabel: '后台预取音频资源',
@@ -841,7 +835,7 @@ export class AssetManager {
       }
     }
 
-    const totalBytesToDownload = toFetch.reduce((sum, item) => sum + item.entry.sizeBytes, 0);
+    let totalBytesToDownload = toFetch.reduce((sum, item) => sum + item.entry.sizeBytes, 0);
     const totalBundleBytes = cachedBytes + totalBytesToDownload;
 
     // Fast path: 100% cache hit, 0 network requests for asset blobs.
@@ -964,17 +958,22 @@ export class AssetManager {
         const index = cursor;
         cursor += 1;
         const { entry, isUpdate } = toFetch[index];
+        // A preview may have finished writing this file while it waited in the queue.
+        if (matchesAsset(metaMap.get(entry.path), entry)) {
+          cachedFileCount += 1;
+          cachedBytes += entry.sizeBytes;
+          totalBytesToDownload -= entry.sizeBytes;
+          continue;
+        }
         currentFile = entry.path;
         pushProgress(false);
 
         try {
-          const bytes = await this.downloadWithStreaming(entry, controller.signal, (deltaBytes) => {
+          await this.downloadAndCache(entry, controller.signal, (deltaBytes) => {
             downloadedBytes += deltaBytes;
             recordSpeed(deltaBytes);
             pushProgress(false);
-          });
-
-          await this.cacheVerified(entry, bytes, controller.signal, seenPaths);
+          }, seenPaths, opts.silent && entry.stage === 3 ? 'low' : 'auto');
 
           // Invalidate cached blob URL if this file was updated so next read uses fresh bytes.
           if (isUpdate) {
@@ -1079,22 +1078,21 @@ export class AssetManager {
     };
   }
 
-  private async downloadWithStreaming(
+  private downloadAndCache(
     entry: AssetFileEntry,
     signal: AbortSignal,
-    onChunkBytes: (deltaBytes: number) => void,
-  ): Promise<ArrayBuffer> {
-    const url = this.getAssetUrl(entry.path, entry.sha256);
-    const response = await this.fetchImpl(url, {
-      cache: 'no-store',
-      signal,
-    });
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status} loading ${entry.path}`);
-    }
-
-    return readAssetResponse(entry, response, signal, onChunkBytes);
+    onChunkBytes?: (deltaBytes: number) => void,
+    protectedPaths?: ReadonlySet<string>,
+    priority: RequestPriority = 'auto',
+  ): Promise<Blob> {
+    return this.transfers.get(entry, signal, async (transferSignal, onChunk) => {
+      const response = await this.fetchImpl(this.getAssetUrl(entry.path, entry.sha256), {
+        cache: 'no-store', signal: transferSignal, priority,
+      });
+      if (!response.ok) throw new AssetHttpError(`HTTP ${response.status} loading ${entry.path}`);
+      const bytes = await readAssetResponse(entry, response, transferSignal, onChunk);
+      return this.cacheVerified(entry, bytes, transferSignal, protectedPaths);
+    }, onChunkBytes);
   }
 
   private async cacheVerified(
@@ -1165,11 +1163,13 @@ export class AssetManager {
       return { blob: cachedRecord.blob, sha256: cachedRecord.sha256 };
     }
     if (!entry) return null;
-    const response = await this.fetchImpl(this.getAssetUrl(normalized, entry.sha256), { cache: 'no-store', signal });
-    if (!response.ok) return null;
-    const bytes = await readAssetResponse(entry, response, signal);
-    const blob = await this.cacheVerified(entry, bytes, signal);
-    return { blob, sha256: entry.sha256 };
+    try {
+      const blob = await this.downloadAndCache(entry, signal);
+      return { blob, sha256: entry.sha256 };
+    } catch (error) {
+      if (error instanceof AssetHttpError) return null;
+      throw error;
+    }
   }
 
   async getBlob(relPath: string): Promise<Blob | null> {

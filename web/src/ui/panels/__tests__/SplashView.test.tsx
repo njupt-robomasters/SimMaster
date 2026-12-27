@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import React from 'react';
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AssetLoadProgress } from '@/contracts';
 import type { BootRestoreDecision } from '@/app/SessionPersistence';
 import { I18nProvider } from '@/i18n';
@@ -42,6 +43,42 @@ function renderSplash(node: React.ReactElement, language: 'zh-CN' | 'en-US' = 'z
 describe('SplashView Desktop vs Web version refresh wording, update indicator & plain asset path', () => {
   afterEach(() => {
     delete (window as { simmasterDesktop?: unknown }).simmasterDesktop;
+  });
+
+  it('holds the 100% splash for its 220 ms fade and never animates a timed-out or warm boot', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.useFakeTimers();
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const retry = vi.fn();
+    const update = (progress: AssetLoadProgress | null) => act(() => {
+      root.render(<I18nProvider language="zh-CN"><SplashView progress={progress} onRetry={retry} /></I18nProvider>);
+    });
+    try {
+      update({ ...BLOCKING_PROGRESS, percent: 98 });
+      update({ ...BLOCKING_PROGRESS, percent: 98, error: '等待赛场首帧' });
+      expect(container.querySelector('[data-splash-fading="false"]')).not.toBeNull();
+      const retryButton = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes('重试'));
+      act(() => retryButton!.click());
+      expect(retry).toHaveBeenCalledTimes(1);
+      update({ ...BLOCKING_PROGRESS, percent: 100, isBlocking: false });
+      update(null);
+      expect(container.querySelector('[data-splash-percent]')).toBeNull();
+      update({ ...BLOCKING_PROGRESS, percent: 100 });
+      const splash = container.querySelector<HTMLElement>('[data-splash-percent="100"]')!;
+      expect(splash.style.opacity).toBe('1');
+      update(null);
+      expect(splash.style.opacity).toBe('0');
+      expect(splash.style.transition).toContain('220ms');
+      act(() => { vi.advanceTimersByTime(219); });
+      expect(container.contains(splash)).toBe(true);
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(container.contains(splash)).toBe(false);
+    } finally {
+      act(() => root.unmount());
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('never displays 云端资源 in Electron Desktop and shows local initialization wording even if legacy updateReason is passed', () => {

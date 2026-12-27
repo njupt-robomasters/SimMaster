@@ -1,4 +1,5 @@
 import type {
+  ArenaDecodeProgress,
   EngineCapabilities,
   IIndustrialCameraSource,
   IRenderBackend,
@@ -11,7 +12,7 @@ import type { AssetModelLoaderOptions } from './AssetModelLoader';
 
 export type RenderBackendFactoryOptions = Pick<
   AssetModelLoaderOptions, 'assetBaseUrl' | 'assetUrlResolver' | 'assetArrayBufferResolver'
->;
+> & { bootAssetsReady?: Promise<void> };
 
 export type RenderBackendFactory = (options?: RenderBackendFactoryOptions) => IRenderBackend;
 export type RenderBackendAsyncFactory = (
@@ -83,9 +84,9 @@ class LazyRenderBackendProxy implements IRenderBackend {
     }
   }
 
-  async loadArena(arenaId: string, venueId: string): Promise<void> {
+  async loadArena(arenaId: string, venueId: string, onDecode?: ArenaDecodeProgress): Promise<void> {
     const inst = await this.ensureLoaded();
-    await inst.loadArena(arenaId, venueId);
+    await inst.loadArena(arenaId, venueId, onDecode);
   }
 
   async ensureRobotModel(profileId: string): Promise<void> {

@@ -785,7 +785,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
           currentFile: 'arenas/rmuc2027_7v7/field.glb',
           downloadedBytes: 28 * 1024 * 1024,
           totalBytes: 28 * 1024 * 1024,
-          percent: 96,
+          percent: 76,
           speedBytesPerSec: 0,
           cachedFileCount: 63,
           totalFileCount: 63,
@@ -797,7 +797,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       }),
     );
     expect(coldSplashHtml).toContain('正在装配 3D 赛场...');
-    expect(coldSplashHtml).toContain('96%');
+    expect(coldSplashHtml).toContain('76%');
     expect(coldSplashHtml).toContain('3D 装配中');
     expect(coldSplashHtml).toContain('缓存命中 63/63');
 

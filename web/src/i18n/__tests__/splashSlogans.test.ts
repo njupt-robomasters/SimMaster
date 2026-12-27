@@ -197,19 +197,18 @@ describe('splashSlogans parser, random picker & asset manifest contract', () => 
     expect(enList).toEqual([]);
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    // Offline cache fallback when fetch throws
+    // Core text is already downloaded and verified by the time the menu opens.
     const offlineList = await loadSplashSlogans('zh-CN', {
-      fetchImpl: vi.fn(async () => {
-        throw new Error('offline');
-      }) as unknown as typeof fetch,
-      readFallbackText: async () => '离线标语 A\n离线标语 B\n',
+      fetchImpl: fetchSpy,
+      readText: async () => '离线标语 A\n离线标语 B\n',
     });
+    expect(fetchSpy).not.toHaveBeenCalled();
     expect(offlineList).toEqual(['离线标语 A', '离线标语 B']);
 
     // Silent built-in default fallback when both fetch and offline cache fail
     const defaultList = await loadSplashSlogans('zh-CN', {
       fetchImpl: vi.fn(async () => new Response('Not Found', { status: 404 })) as unknown as typeof fetch,
-      readFallbackText: async () => null,
+      readText: async () => null,
     });
     expect(defaultList).toEqual(BUILTIN_FALLBACK_SPLASHES['zh-CN']);
   });

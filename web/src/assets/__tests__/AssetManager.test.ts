@@ -322,6 +322,67 @@ describe('AssetManager', () => {
     manager.dispose();
   });
 
+  it('shares a low-priority transfer with playback and lets playback finish when prefetch is cancelled', async () => {
+    const track = 'audio/bgm/match_loop.mp3';
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const musicRequests: RequestInit[] = [];
+    const manager = new AssetManager({
+      forceMemory: true,
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        if (url.endsWith('manifest.json')) return Response.json(makeManifest());
+        if (url.includes(track)) {
+          musicRequests.push(init!);
+          await gate;
+        }
+        return responseFor(url);
+      },
+    });
+    try {
+      await manager.loadStage0Core();
+      const controller = new AbortController();
+      const prefetch = manager.prefetchStage3Audio({ signal: controller.signal });
+      await vi.waitFor(() => expect(musicRequests).toHaveLength(1));
+      expect(musicRequests[0].priority).toBe('low');
+      const play = manager.getBlob(track);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      controller.abort();
+      expect((await prefetch)?.cancelled).toBe(true);
+      expect(musicRequests[0].signal?.aborted).toBe(false);
+      release();
+      expect(await (await play)?.text()).toBe(dataFor()[track].body);
+      expect(musicRequests).toHaveLength(1);
+    } finally {
+      release();
+      manager.dispose();
+    }
+  });
+
+  it('checks the cache again when a queued file has finished loading on demand', async () => {
+    const previewFile = 'arenas/rmuc2027_7v7/field.glb';
+    let fieldRequests = 0;
+    const manager = new AssetManager({
+      forceMemory: true,
+      concurrency: 1,
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.endsWith('manifest.json')) return Response.json(makeManifest());
+        if (url.includes('textures/floor.webp')) await manager.getArrayBuffer(previewFile);
+        if (url.includes(previewFile)) fieldRequests += 1;
+        return responseFor(url);
+      },
+    });
+    try {
+      const loaded = await manager.loadBundleWithDeps('arena_rmuc2027_7v7');
+      expect(fieldRequests).toBe(1);
+      expect(loaded).toMatchObject({ cachedFileCount: 1, downloadedFileCount: 4 });
+      expect(loaded.cachedBytes + loaded.downloadedBytes).toBe(loaded.totalBytes);
+    } finally {
+      manager.dispose();
+    }
+  });
+
   it('formats byte sizes and transfer speeds clearly', () => {
     expect(formatBytes(0)).toBe('0.00 MB');
     expect(formatBytes(512 * 1024)).toBe('512.0 KB');

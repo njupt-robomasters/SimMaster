@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { assetManager } from '@/assets';
 import type {
+  ArenaDecodeProgress,
   AssetManifest,
   RenderProjectileState,
   RenderPropState,
@@ -1065,7 +1066,7 @@ export class ArenaSceneManager {
 
   private loadedVenueId = '';
 
-  async loadArena(arenaId: string, venueId: string): Promise<void> {
+  async loadArena(arenaId: string, venueId: string, onDecode?: ArenaDecodeProgress): Promise<void> {
     const targetVenue = venueId || 'default_studio';
     if (this.activeArenaId === arenaId && this.activeVenueId === targetVenue) {
       return;
@@ -1226,6 +1227,19 @@ export class ArenaSceneManager {
     const canPreloadProps =
       this.assetManifestPaths !== null && this.hasAssetFile(propsXmlPath);
 
+    // Count only scheduled operations. Promise callbacks run after this entire wave is
+    // registered, with the final step reserved for attaching materials and scene objects.
+    let scheduled = 1;
+    let decoded = 0;
+    const track = <T>(task: Promise<T>, file: string): Promise<T> => {
+      if (!onDecode) return task;
+      scheduled += 1;
+      return task.then((value) => {
+        if (epoch === this.loadEpoch && !this.disposed) onDecode(++decoded / scheduled, file);
+        return value;
+      });
+    };
+
     // Load field, perimeter, venue, props.xml, floor-print.json, off-thread floor-print.png
     // ImageBitmap, all present prop GLBs, and all present sticker PNGs in ONE parallel wave!
     const [
@@ -1238,19 +1252,21 @@ export class ArenaSceneManager {
       preloadedPropGlbs,
       preloadedStickers,
     ] = await Promise.all([
-      this.loader.loadGlb(fieldRelPath).catch((err) => {
+      track(this.loader.loadGlb(fieldRelPath).catch((err) => {
         console.warn(`[ArenaSceneManager] Failed to load arena field '${fieldRelPath}':`, err);
         return null;
-      }),
-      this.hasAssetFile(perimPath) ? this.loader.loadGlb(perimPath).catch(() => null) : Promise.resolve(null),
-      this.hasAssetFile(propsXmlPath) ? this.loader.loadText(propsXmlPath).catch(() => '') : Promise.resolve(''),
+      }), fieldRelPath),
+      this.hasAssetFile(perimPath) ? track(this.loader.loadGlb(perimPath).catch(() => null), perimPath) : Promise.resolve(null),
+      this.hasAssetFile(propsXmlPath) ? track(this.loader.loadText(propsXmlPath).catch(() => ''), propsXmlPath) : Promise.resolve(''),
       this.hasAssetFile(floorPrintJsonPath)
-        ? this.loader.loadJson<FloorPrintManifestJson>(floorPrintJsonPath).catch(() => null)
+        ? track(this.loader.loadJson<FloorPrintManifestJson>(floorPrintJsonPath).catch(() => null), floorPrintJsonPath)
         : Promise.resolve(null),
-      venuePath ? this.loader.loadGlb(venuePath).catch(() => null) : Promise.resolve(null),
-      canPreloadFloorPrintTex ? this.loadFloorPrintTexture(arenaDir) : Promise.resolve(null),
-      canPreloadProps ? this.loadPropGlbs(arenaDir) : Promise.resolve(null),
-      canPreloadProps ? this.loadArenaStickers(arenaDir) : Promise.resolve(null),
+      venuePath ? track(this.loader.loadGlb(venuePath).catch(() => null), venuePath) : Promise.resolve(null),
+      canPreloadFloorPrintTex
+        ? track(this.loadFloorPrintTexture(arenaDir), this.hasAssetFile(floorPrintPngPath) ? floorPrintPngPath : floorPrintWebpPath)
+        : Promise.resolve(null),
+      canPreloadProps ? track(this.loadPropGlbs(arenaDir), '赛场道具模型') : Promise.resolve(null),
+      canPreloadProps ? track(this.loadArenaStickers(arenaDir), '赛场道具贴图') : Promise.resolve(null),
     ]);
     if (epoch !== this.loadEpoch) {
       disposeOwnedTexture(preloadedFloorTex);
@@ -1356,6 +1372,7 @@ export class ArenaSceneManager {
     this.arenaGroup.visible = true;
     this.propsGroup.visible = true;
     this.venueGroup.visible = wantVenue;
+    onDecode?.(1, fieldRelPath);
   }
 
   private configureRawLinearTexture(tex: THREE.Texture): THREE.Texture {

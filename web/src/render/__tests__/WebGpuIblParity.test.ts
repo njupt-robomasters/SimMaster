@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_RENDER_QUALITY, RobotLedState, type RenderRobotState } from '@/contracts';
@@ -238,8 +239,15 @@ describe('WebGPU IBL / PMREM Parity & Deferred RenderTarget Lifecycle', () => {
 
     // 2. WebGL2 path
     callTimeline.length = 0;
-    const webglBackend = new ThreeJsRenderBackend({ preferredBackend: 'three-webgl2' });
-    await webglBackend.init(createMockCanvas(), DEFAULT_RENDER_QUALITY);
+    const renderPost = vi.spyOn(EffectComposer.prototype, 'render').mockImplementation(() => {});
+    let release!: () => void;
+    const bootAssetsReady = new Promise<void>((resolve) => { release = resolve; });
+    const webglBackend = new ThreeJsRenderBackend({ preferredBackend: 'three-webgl2', bootAssetsReady });
+    const webglInit = webglBackend.init(createMockCanvas(), DEFAULT_RENDER_QUALITY);
+    expect(callTimeline).toContain('webgl.setSize');
+    expect(callTimeline).not.toContain('webgl.pmrem.fromScene');
+    release();
+    await webglInit;
 
     const glSetPixelRatioIdx = callTimeline.indexOf('webgl.setPixelRatio');
     const glSetSizeIdx = callTimeline.indexOf('webgl.setSize');
@@ -248,6 +256,9 @@ describe('WebGPU IBL / PMREM Parity & Deferred RenderTarget Lifecycle', () => {
     expect(glSetSizeIdx).toBeGreaterThanOrEqual(0);
     expect(glPmremIdx).toBeGreaterThan(glSetPixelRatioIdx);
     expect(glPmremIdx).toBeGreaterThan(glSetSizeIdx);
+    expect(renderPost).not.toHaveBeenCalled();
+    await webglBackend.prewarmSceneAsync({ coldBoot: true });
+    expect(renderPost).toHaveBeenCalledTimes(1);
     webglBackend.dispose();
   });
 

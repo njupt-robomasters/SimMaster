@@ -35,7 +35,7 @@ import {
 import {
   arenaIdToBundle, createRestoreProgressTracker, getArenaDisplayLabel, makeVisualKey, parseVisualKey,
   resolveArenaEntryBundleRoots, resolveArenaSwitchBundleRoots, resolveAssetObjectUrl, resolveImportedModelBuffer,
-  resolveTransitiveStartupBundleIds, runBlockingColdBootPreload, waitOneAnimationFrame,
+  presentReadySplash, resolveTransitiveStartupBundleIds, runBlockingColdBootPreload, waitOneAnimationFrame,
   type RestoreProgressPatch, type RestoreProgressTracker,
 } from './runtime/bundleCatalogResolver';
 import { LocalEngineBridge } from './runtime/LocalEngineBridge';
@@ -91,6 +91,7 @@ export class SimMasterRuntime {
   private readonly assets: AssetManager;
   private readonly shell: PlatformShellAdapter;
   private readonly visualReadyTimeoutMs: number;
+  private readonly coldBootVisualReadyTimeoutMs: number;
   private readonly registerGlobalDiag: boolean;
   private readonly buildVersion: string;
   private readonly explicitBuildVersion: boolean;
@@ -104,6 +105,8 @@ export class SimMasterRuntime {
   private pendingArenaSwitchSession = false;
   private arenaSwitchSessionResolvers: Array<() => void> = [];
   private activeVisualReadyKey: string | null = null;
+  private failedVisual: { key: string; message: string } | null = null;
+  private stalledSplash: { lateFrameKey: string | null; onReady?: () => void } | null = null;
   private visualReadyWaiters: Array<{ key: string; resolve: (r: boolean) => void; timer: ReturnType<typeof setTimeout> }> = [];
   private arenaAssetsReadyListeners = new Set<ArenaAssetsReadyListener>();
   private activeSwitchKey: string | null = null;
@@ -141,6 +144,7 @@ export class SimMasterRuntime {
       this.assets.setLocalBundledMode(true);
     }
     this.visualReadyTimeoutMs = Math.max(50, options.visualReadyTimeoutMs ?? 8000);
+    this.coldBootVisualReadyTimeoutMs = Math.max(50, options.visualReadyTimeoutMs ?? 30_000);
     this.registerGlobalDiag = options.registerGlobalDiag ?? true;
     this.explicitBuildVersion =
       typeof options.buildVersion === 'string' && options.buildVersion.trim().length > 0;
@@ -213,6 +217,10 @@ export class SimMasterRuntime {
         canCancel: false,
         error: null,
       };
+    } else {
+      // The first subscriber fires before async logger initialization. Seed it
+      // with the same frame-zero state as React so no idle null can hide the splash.
+      this.lastLoadProgress = this.getInitialBlockingSplashProgress();
     }
 
     this.localEngine = options.localEngine ?? new LocalEngineClient({ clientKind: this.shell.getClientKind() });
@@ -249,6 +257,12 @@ export class SimMasterRuntime {
   async dispose(): Promise<void> {
     if (this.lifetime.signal.aborted) return;
     this.lifetime.abort();
+    this.stalledSplash = null;
+    this.resolveBootAssetsReady();
+    for (const waiter of this.visualReadyWaiters.splice(0)) {
+      clearTimeout(waiter.timer);
+      waiter.resolve(false);
+    }
     this.unsubscribePersist?.();
     this.unsubscribeBgmSync?.();
     this.unsubscribeAssetProgress?.();
@@ -310,28 +324,65 @@ export class SimMasterRuntime {
     return () => { this.arenaAssetsReadyListeners.delete(listener); };
   }
 
-  async waitForBootAssetsReady(timeoutMs = 15000): Promise<void> {
+  async waitForBootAssetsReady(): Promise<void> {
     if (this.bootAssetsReady) return;
     await Promise.resolve();
     if (!this.initialized || this.bootAssetsReady) return;
-    await new Promise<void>((resolve) => {
-      const done = () => { clearTimeout(timer); resolve(); };
-      const timer = setTimeout(() => { const i = this.bootAssetsReadyResolvers.indexOf(done); if (i >= 0) this.bootAssetsReadyResolvers.splice(i, 1); resolve(); }, timeoutMs);
-      this.bootAssetsReadyResolvers.push(done);
-    });
+    // Startup always releases this gate in finally. A slow download must not trigger a
+    // second, uncached request for the same HDR or GLB from the viewport.
+    await new Promise<void>((resolve) => this.bootAssetsReadyResolvers.push(resolve));
+  }
+
+  private settleVisualWaiters(key: string, ready: boolean): void {
+    for (let i = this.visualReadyWaiters.length - 1; i >= 0; i -= 1) {
+      const w = this.visualReadyWaiters[i];
+      if (w.key === key) { clearTimeout(w.timer); this.visualReadyWaiters.splice(i, 1); w.resolve(ready); }
+    }
+  }
+
+  notifyArenaVisualFailure(arenaId: ArenaId, venueId: VenueId, message: string): void {
+    const key = makeVisualKey(arenaId, venueId);
+    this.failedVisual = { key, message };
+    this.settleVisualWaiters(key, false);
   }
 
   notifyArenaVisualReady(arenaId: ArenaId, venueId: VenueId): void {
     const key = makeVisualKey(arenaId, venueId);
     this.activeVisualReadyKey = key;
-    for (let i = this.visualReadyWaiters.length - 1; i >= 0; i -= 1) {
-      const w = this.visualReadyWaiters[i];
-      if (w.key === key) { clearTimeout(w.timer); this.visualReadyWaiters.splice(i, 1); w.resolve(true); }
+    this.failedVisual = null;
+    this.settleVisualWaiters(key, true);
+    const splash = this.lastLoadProgress;
+    if (this.stalledSplash?.lateFrameKey === key && splash?.error) {
+      void presentReadySplash(splash, (p) => this.emitLoadProgress(p)).then(() => {
+        const finish = this.stalledSplash?.onReady;
+        this.stalledSplash = null;
+        finish?.();
+      });
+    }
+  }
+
+  private holdSplashUntilRendered(arenaId: ArenaId, venueId: VenueId, assetError?: string): void {
+    const key = makeVisualKey(arenaId, venueId);
+    if (this.stalledSplash || this.activeVisualReadyKey === key || this.lifetime.signal.aborted) return;
+    const error = assetError ?? (this.failedVisual?.key === key ? this.failedVisual.message : null);
+    if (!error) offlineLogger.warn('RENDER', `Splash visual-ready wait timed out (${this.coldBootVisualReadyTimeoutMs}ms) for ${key}`);
+    // Finish bootstrap even on headless clients. An attached, slow viewport may
+    // still submit both frames later, so never expose its empty drawing buffer.
+    if (this.hasViewportBootDriver() && this.lastLoadProgress?.isBlocking) {
+      this.stalledSplash = { lateFrameKey: error ? null : key };
+      this.emitLoadProgress({
+        ...this.lastLoadProgress,
+        phaseLabel: assetError ? '资源加载失败' : error ? '赛场渲染失败' : '等待赛场首帧',
+        speedBytesPerSec: 0,
+        canCancel: false,
+        error: error ?? '渲染时间较长，可继续等待或重试加载。',
+      });
     }
   }
 
   waitForArenaVisualReady(arenaId: ArenaId, venueId: VenueId, timeoutMs = this.visualReadyTimeoutMs): Promise<boolean> {
     const key = makeVisualKey(arenaId, venueId);
+    if (this.failedVisual?.key === key) return Promise.resolve(false);
     if (this.activeVisualReadyKey === key) return Promise.resolve(true);
     return new Promise<boolean>((resolve) => {
       const waiter = {
@@ -365,8 +416,15 @@ export class SimMasterRuntime {
     return this.viewportBootDrivers > 0;
   }
 
-  /** Advances the active instant-restore progress bar monotonically from real GPU/asset milestones. */
+  /** The blocking splash and warm restore bar share the viewport's real GPU milestones. */
   reportRestoreProgress(patch: RestoreProgressPatch): void {
+    if (this.stalledSplash) return;
+    const splash = this.lastLoadProgress;
+    if (this.isBootstrapping && this.bootAssetsReady && splash?.isBlocking) {
+      const percent = Math.min(99, patch.percent ?? splash.percent);
+      if (percent >= splash.percent) this.emitLoadProgress({ ...splash, ...patch, percent });
+      return;
+    }
     if (this.restoreTracker) {
       this.restoreTracker.advance(patch);
       return;
@@ -402,6 +460,7 @@ export class SimMasterRuntime {
     this.activeSwitchProgress = null;
     this.activeTransientTask = null;
     this.activeVisualReadyKey = null;
+    this.failedVisual = null;
     this.pendingViewportRestorePatch = null;
     this.stopRestoreVisualProgress(false);
     this.restoreTracker = createRestoreProgressTracker({
@@ -561,6 +620,7 @@ export class SimMasterRuntime {
     let registeringAssetProgress = true;
     this.unsubscribeAssetProgress?.();
     this.unsubscribeAssetProgress = this.assets.onProgress((p) => {
+      if (this.stalledSplash || (this.isBootstrapping && this.bootAssetsReady && this.lastLoadProgress?.isBlocking)) return;
       if (
         p === null &&
         (registeringAssetProgress ||
@@ -876,7 +936,7 @@ export class SimMasterRuntime {
       }
       offlineLogger.info('ARENA', `Entered arena=${params.arenaId} venue=${params.venueId} robot=${params.profileId}#${effectiveRobotId} cam=${nextCamMode}`);
       void this.syncCacheSummary();
-      void this.assets.prefetchStage3Audio();
+      void this.assets.prefetchStage3Audio({ deferToIdle: true, signal: this.lifetime.signal });
       this.syncBgmForCurrentContext();
     } catch (err) {
       if ((err as Error)?.name !== 'AbortError') {
@@ -1101,10 +1161,6 @@ export class SimMasterRuntime {
     let shouldNotifyVersionUpdated = false;
     let roomToResume: PersistedSessionState | undefined;
     try {
-      const initialBlockingProgress = this.getInitialBlockingSplashProgress();
-      if (initialBlockingProgress && !this.lastLoadProgress) {
-        this.emitLoadProgress(initialBlockingProgress);
-      }
       const purgedLegacy = purgeLegacyLocalSession() ?? consumePurgedLegacyLocalSession();
       const persisted = loadPersistedSession();
       const freshPersisted = loadFreshPersistedSession();
@@ -1205,6 +1261,7 @@ export class SimMasterRuntime {
       );
       const warmCacheReopen = Boolean(
         !persisted &&
+          buildStamp?.buildVersion === this.buildVersion &&
           decision?.mode === 'cold-boot' &&
           manifest &&
           startupBundleIds.length > 0 &&
@@ -1426,11 +1483,11 @@ export class SimMasterRuntime {
           );
         } else {
           await runBlockingColdBootPreload({
-            assets: this.assets, manifest, arenaId, venueId, visualReadyTimeoutMs: this.visualReadyTimeoutMs,
+            assets: this.assets, manifest, arenaId, venueId, visualReadyTimeoutMs: this.coldBootVisualReadyTimeoutMs,
             emitProgress: (p) => this.emitLoadProgress(p),
             onBootAssetsReadyForViewport: () => { this.resolveBootAssetsReady(); this.emitArenaAssetsReady(arenaId, venueId); },
             waitForVisualReady: (a, v, t) => this.waitForArenaVisualReady(a, v, t),
-            onTimeoutWarn: (msg) => offlineLogger.warn('RENDER', msg),
+            onVisualUnavailable: () => this.holdSplashUntilRendered(arenaId, venueId),
           });
         }
       }
@@ -1441,28 +1498,39 @@ export class SimMasterRuntime {
       offlineLogger.info('ASSETS', `Startup bundles ready (${summary.totalCachedFiles} cached files)`);
     } catch (err) {
       offlineLogger.warn('ASSETS', `Startup preload fallback: ${err instanceof Error ? err.message : String(err)}`);
+      const { arenaId, venueId } = useAppStore.getState();
+      this.holdSplashUntilRendered(arenaId, venueId, localizeRuntimeError(err, '请检查网络连接后重试。'));
     } finally {
-      this.resolveBootAssetsReady(); this.resolveArenaRestoreSession(); this.isBootstrapping = false;
-      if (!this.restoreTracker) this.emitLoadProgress(null);
-      if (shouldNotifyVersionUpdated) {
-        useAppStore.getState().pushToast('info', '版本已更新，已返回主菜单');
-      }
-      saveBuildStamp({
-        schemaVersion: 1,
-        buildVersion: this.buildVersion,
-        appVersion: this.latestAppVersion,
-        manifestHash: this.latestManifestHash,
-        savedAtMs: Date.now(),
-      });
-      if (roomToResume && useAppStore.getState().screen === 'arena') {
-        // Retain the verified record through a second refresh while ICE or owner return is pending.
-        void resumeRoom(this.multiplayer, roomToResume, this.lifetime.signal).finally(() => this.enableSessionPersistence());
-      } else {
-        this.enableSessionPersistence();
-      }
-      void this.assets.prefetchStage3Audio();
-      this.syncBgmForCurrentContext();
+      this.resolveBootAssetsReady();
+      this.resolveArenaRestoreSession();
+      // A reload after failure must retry cold boot without a premature success stamp.
+      const finish = () => this.finishStartup(shouldNotifyVersionUpdated, roomToResume);
+      if (this.stalledSplash?.lateFrameKey) this.stalledSplash.onReady = finish;
+      else if (!this.stalledSplash) finish();
     }
+  }
+
+  private finishStartup(shouldNotifyVersionUpdated: boolean, roomToResume?: PersistedSessionState): void {
+    this.isBootstrapping = false;
+    if (this.lifetime.signal.aborted) return;
+    if (!this.restoreTracker) this.emitLoadProgress(null);
+    if (shouldNotifyVersionUpdated) {
+      useAppStore.getState().pushToast('info', '版本已更新，已返回主菜单');
+    }
+    saveBuildStamp({
+      schemaVersion: 1,
+      buildVersion: this.buildVersion,
+      appVersion: this.latestAppVersion,
+      manifestHash: this.latestManifestHash,
+      savedAtMs: Date.now(),
+    });
+    if (roomToResume && useAppStore.getState().screen === 'arena') {
+      // Retain the verified record through a second refresh while ICE or owner return is pending.
+      void resumeRoom(this.multiplayer, roomToResume, this.lifetime.signal).finally(() => this.enableSessionPersistence());
+    } else {
+      this.enableSessionPersistence();
+    }
+    this.syncBgmForCurrentContext();
   }
 
   /**
@@ -1481,6 +1549,8 @@ export class SimMasterRuntime {
   private enableBgmContextSync(): void {
     if (this.unsubscribeBgmSync) return;
     this.unsubscribeBgmSync = useAppStore.subscribe(() => {
+      // Wait for the manifest so playback uses a verified cached URL from the first request.
+      if (this.isBootstrapping) return;
       this.syncBgmForCurrentContext();
     });
   }

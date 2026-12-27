@@ -76,6 +76,24 @@
       "kind": "robot",
       "dependencies": ["core"]
     },
+    "desktop_firmware": {
+      "labelKey": "assetBundle.desktopFirmware",
+      "stage": 2,
+      "kind": "firmware",
+      "dependencies": []
+    },
+    "audio_menu": {
+      "labelKey": "assetBundle.audioMenu",
+      "stage": 1,
+      "kind": "audio",
+      "dependencies": ["core"]
+    },
+    "audio_sfx_combat": {
+      "labelKey": "assetBundle.audioCombat",
+      "stage": 2,
+      "kind": "audio",
+      "dependencies": ["core"]
+    },
     "audio_bgm": {
       "labelKey": "assetBundle.audioBgm",
       "stage": 3,

@@ -35,7 +35,7 @@ export interface AssetFileEntry {
   contentType: string;
   /** Logical bundle id this file belongs to */
   bundleId: string;
-  /** Loading stage: 0=Core Launch, 1=Arena/Robot on-demand, 2=Hot-switch props/remote, 3=Background audio */
+  /** 0=Core UI, 1=On demand, 2=Scene props/combat cues/optional firmware, 3=Idle match music */
   stage: AssetStage;
   /** Optional compression format metadata */
   compression?: 'none' | 'meshopt' | 'webp' | 'meshopt+webp';
@@ -45,7 +45,7 @@ export interface AssetBundleInfo {
   id: string;
   labelKey: string;
   stage: AssetStage;
-  kind: 'core' | 'arena' | 'venue' | 'robot' | 'audio';
+  kind: 'core' | 'arena' | 'venue' | 'robot' | 'audio' | 'firmware';
   totalBytes: number;
   fileCount: number;
   dependencies: string[];

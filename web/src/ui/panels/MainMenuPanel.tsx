@@ -38,6 +38,7 @@ import {
 export interface MainMenuPanelProps {
   /** Direct callback that opens SettingsOverlay with Stage 2 already expanded */
   onOpenSettings?: () => void;
+  readSplashText?: (path: string) => Promise<string | null>;
 }
 
 interface MainMenuNavItemProps {
@@ -130,7 +131,7 @@ function MainMenuNavItem({
  * Transparent overlay over live 3D arena, left cinematic scrim + stacked borderless hero rail,
  * top-right persistent graphics/audio chrome, bottom-right 4-arena switcher, and bottom keycap strip.
  */
-export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
+export function MainMenuPanel({ onOpenSettings, readSplashText }: MainMenuPanelProps = {}) {
   const { t, language } = useI18n();
   const isEn = language === 'en-US';
   const splashEnabled = isSplashEnabledForLanguage(language);
@@ -180,10 +181,7 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
       return;
     }
 
-    void loadSplashSlogans(language, {
-      readFallbackText: (relPath) =>
-        assetManager.getManifest() ? assetManager.getText(relPath) : Promise.resolve(null),
-    }).then((loaded) => {
+    void loadSplashSlogans(language, { readText: readSplashText }).then((loaded) => {
       if (cancelled) return;
       const effectivePool = loaded.length > 0 ? loaded : [defaultSplash];
       hydratedSplashLocaleRef.current = language;
@@ -201,7 +199,7 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
     return () => {
       cancelled = true;
     };
-  }, [language, splashEnabled]);
+  }, [language, splashEnabled, readSplashText]);
 
   const handleCycleSplash = useCallback(() => {
     if (!splashEnabled || splashPool.length <= 1) return;

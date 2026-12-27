@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import type { AssetLoadProgress } from '@/contracts';
-import { I18nProvider, loadSplashSlogans } from '@/i18n';
-import { AssetLoadingOverlay } from '@/assets';
+import { I18nProvider, loadLanguageDictionary, type SupportedLanguage } from '@/i18n';
+import { AssetLoadingOverlay, assetManager } from '@/assets';
 import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { useAppStore } from '@/store';
@@ -21,7 +21,7 @@ import {
   preloadUnifiedMultiplayerLobby,
   scheduleMenuSubpagePreload,
 } from '@/ui/panels/menuSubpagePreload';
-import { SplashView } from '@/ui/panels/SplashView';
+import { shouldDisplaySplash, SplashView } from '@/ui/panels/SplashView';
 import { ArenaViewport } from '@/ui/ArenaViewport';
 import { RayTracingStartupOverlay } from '@/ui/arena/RayTracingStartupOverlay';
 
@@ -83,10 +83,17 @@ type DesktopShellUpdateBridge = {
   openManualDownload?: (url?: string) => Promise<unknown>;
 };
 
+async function readCoreText(path: string): Promise<string | null> {
+  await simMasterRuntime.waitForBootAssetsReady();
+  return assetManager.getText(path);
+}
+
+async function loadCoreDictionary(language: SupportedLanguage): Promise<Record<string, string>> {
+  const text = await readCoreText(`i18n/${language}.json`);
+  return text === null ? loadLanguageDictionary(language) : JSON.parse(text);
+}
+
 function SimMasterShell() {
-  useEffect(() => {
-    void loadSplashSlogans('zh-CN');
-  }, []);
   const screen = useAppStore((s) => s.screen);
   const isLoggedInRobot = useAppStore(
     (s) => s.selectedTeam !== 'spectator' && s.selectedRobotId > 0,
@@ -105,10 +112,7 @@ function SimMasterShell() {
   const desktopHandoffState = useAppStore((s) => s.desktopHandoffState);
   const closeOverlay = useAppStore((s) => s.closeOverlay);
   const [loadProgress, setLoadProgress] = useState<AssetLoadProgress | null>(
-    () =>
-      simMasterRuntime.getLastLoadProgress?.() ??
-      simMasterRuntime.getInitialBlockingSplashProgress?.() ??
-      null,
+    () => simMasterRuntime.getLastLoadProgress?.() ?? null,
   );
 
   const handleOpenSystemPreferences = useCallback(() => {
@@ -441,12 +445,12 @@ function SimMasterShell() {
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#05080d] text-slate-100">
       {/* Layer 0: Persistent Live 3D Arena Canvas (OrbitMenu behind menus, Full Gameplay in Arena) */}
-      <ArenaViewport />
+      <ArenaViewport blockingSplash={shouldDisplaySplash(bootDecision, loadProgress)} />
 
       {/* Layer 10: Pre-Arena Native Views Transparently Mounted Over Live 3D Arena */}
       {screen !== 'arena' && !hidePreArenaLayerForSystemPrefs && (
         <div className="relative z-10 w-full h-full pointer-events-auto">
-          {screen === 'menu' && <MainMenuPanel onOpenSettings={handleOpenSystemPreferences} />}
+          {screen === 'menu' && <MainMenuPanel onOpenSettings={handleOpenSystemPreferences} readSplashText={readCoreText} />}
           <Suspense fallback={null}>
             {screen === 'solo-setup' && <SoloSetupPanel />}
             {(screen === 'lobby' || screen === 'room') && <UnifiedMultiplayerLobby />}
@@ -550,6 +554,7 @@ function SimMasterShell() {
             : undefined
         }
         onCancel={() => simMasterRuntime.cancelActiveAssetLoad()}
+        onRetry={() => window.location.reload()}
       />
 
       {/* Non-Blocking Stage 2 Mid-Match Arena Hot-Switch Progress Pill */}
@@ -574,7 +579,7 @@ export function App() {
   const setLanguage = useAppStore((s) => s.setLanguage);
 
   return (
-    <I18nProvider language={language} onLanguageChange={setLanguage}>
+    <I18nProvider language={language} onLanguageChange={setLanguage} loadDictionary={loadCoreDictionary}>
       <SimMasterShell />
     </I18nProvider>
   );

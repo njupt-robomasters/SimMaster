@@ -2,7 +2,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { NodeIO, PropertyType } from '@gltf-transform/core';
-import { ALL_EXTENSIONS, EXTTextureWebP } from '@gltf-transform/extensions';
+import { ALL_EXTENSIONS, EXTMeshoptCompression, EXTTextureWebP } from '@gltf-transform/extensions';
 import { dedup, prune, quantize, meshopt, weld } from '@gltf-transform/functions';
 import { MeshoptEncoder } from 'meshoptimizer';
 
@@ -88,8 +88,7 @@ async function compressEmbeddedTexturesWebp(document, webpClient, quality, maxSi
   }
 }
 
-function fixTexturePaths(buf, jsonObj, convertedPngSet, glbRelPosix) {
-  const jsonLen = buf.readUInt32LE(12);
+function fixTexturePaths(buf, jsonObj, convertedPngSet, glbRelPosix, binaryChunk) {
   let changed = false;
   const glbDir = path.posix.dirname(glbRelPosix);
   if (Array.isArray(jsonObj.images)) {
@@ -104,11 +103,11 @@ function fixTexturePaths(buf, jsonObj, convertedPngSet, glbRelPosix) {
       }
     }
   }
-  if (!changed) return buf;
+  if (!changed && !binaryChunk) return buf;
   const newJsonRaw = Buffer.from(JSON.stringify(jsonObj), 'utf8');
   const pad = (4 - (newJsonRaw.length % 4)) % 4;
   const newJsonPadded = Buffer.concat([newJsonRaw, Buffer.alloc(pad, 0x20)]);
-  const rest = buf.subarray(20 + jsonLen);
+  const rest = binaryChunk ?? buf.subarray(20 + buf.readUInt32LE(12));
   const totalLen = 12 + 8 + newJsonPadded.length + rest.length;
   const out = Buffer.alloc(totalLen);
   buf.copy(out, 0, 0, 12);
@@ -118,6 +117,24 @@ function fixTexturePaths(buf, jsonObj, convertedPngSet, glbRelPosix) {
   newJsonPadded.copy(out, 20);
   rest.copy(out, 20 + newJsonPadded.length);
   return out;
+}
+
+// writeBinary embeds shared images again. Keep their relative URIs and pack only
+// the compressed geometry, retaining the original scene scale and vertex precision.
+async function packExternalTextureModel(io, item, raw, convertedPngSet) {
+  const document = await io.read(item.fullPath);
+  document.createExtension(EXTMeshoptCompression).setRequired(true);
+  if (document.getRoot().listTextures().some((tex) => tex.getMimeType() === 'image/webp')) {
+    document.createExtension(EXTTextureWebP).setRequired(true);
+  }
+  const { json, resources } = await io.writeJSON(document);
+  const geometry = resources[json.buffers[0].uri];
+  delete json.buffers[0].uri;
+  const binaryChunk = Buffer.alloc(8 + Math.ceil(geometry.byteLength / 4) * 4);
+  binaryChunk.writeUInt32LE(binaryChunk.length - 8, 0);
+  binaryChunk.writeUInt32LE(0x004e4942, 4);
+  binaryChunk.set(geometry, 8);
+  return fixTexturePaths(raw, json, convertedPngSet, item.relPath, binaryChunk);
 }
 
 export async function createModelIO() {
@@ -140,10 +157,16 @@ export async function compressGlb(io, webpClient, item, raw, cfg, convertedPngSe
   const extensions = json.extensionsUsed ?? [];
   const packed = extensions.includes('EXT_meshopt_compression');
   const patched = fixTexturePaths(raw, json, convertedPngSet, item.relPath);
-  const sharedEnvironment = item.relPath.startsWith('environments/') && raw.length < cfg.aggressiveSizeThresholdBytes;
-  if (packed || unchanged || raw.length < 512 * 1024 || sharedEnvironment) {
+  const externalTextures = json.images?.length && json.images.every(({ uri }) => uri && !uri.startsWith('data:'));
+  if (packed || raw.length < 512 * 1024 || (unchanged && !externalTextures)) {
     const format = extensions.includes('EXT_texture_webp') ? 'meshopt+webp' : 'meshopt';
     return { bytes: patched, compression: packed ? format : 'none' };
+  }
+  if (externalTextures) {
+    const bytes = await packExternalTextureModel(io, item, raw, convertedPngSet);
+    if (bytes.length >= raw.length) return { bytes: patched, compression: 'none' };
+    const webp = readGlbJson(bytes, item.relPath).extensionsUsed?.includes('EXT_texture_webp');
+    return { bytes, compression: webp ? 'meshopt+webp' : 'meshopt' };
   }
 
   const document = await io.read(item.fullPath);

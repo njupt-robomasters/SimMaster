@@ -124,7 +124,7 @@ function formatActiveControlText(activeKeys: Record<string, boolean>): string {
  * Delegates render backend lifecycle, 60-120 FPS stepping, `maxFps` pacing,
  * and industrial camera streaming to headless `ArenaViewportController`.
  */
-export function ArenaViewport() {
+export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const freezeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const inputRef = useRef<InputAdapter | null>(null);
@@ -843,7 +843,7 @@ export function ArenaViewport() {
     }
     controllerRef.current?.requestArenaSwitch(arenaId, venueId);
   }, [arenaId, venueId]);
-  useEffect(() => { controllerRef.current?.ensureRobotModelIfInArena(isArenaScreen, selectedProfileId); }, [isArenaScreen, selectedProfileId]);
+  useEffect(() => { controllerRef.current?.ensureSelectedRobotModel(screen, selectedProfileId); }, [screen, selectedProfileId]);
   useEffect(() => {
     controllerRef.current?.applyRenderQuality({
       ...renderQuality,
@@ -1071,7 +1071,7 @@ export function ArenaViewport() {
         data-arena-visual-ready={arenaVisualReady ? 'true' : 'false'}
         data-video-orientation={hudUiPrefs.videoOrientation}
         data-pointer-captured={pointerCaptured ? 'true' : undefined}
-        className={`block w-full h-full transition-opacity duration-300 ease-out ${
+        className={`block w-full h-full ${blockingSplash ? 'transition-none' : 'transition-opacity duration-300 ease-out'} ${
           keepCanvasOpaque ? 'opacity-100' : 'opacity-0'
         } ${
           !isArenaScreen || !keepCanvasOpaque

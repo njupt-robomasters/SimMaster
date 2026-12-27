@@ -1,5 +1,5 @@
 import type { ArenaId, AssetLoadProgress, AssetManifest, VenueId } from '@/contracts';
-import type { AssetManager, BundleLoadResult } from '@/assets';
+import type { AssetManager } from '@/assets';
 import { AssetIntegrityError } from '@/assets/assetIntegrity';
 import type { LoadedRobotZipPackage } from '@/sim';
 import { DEFAULT_ARENAS } from '@/store/catalog';
@@ -25,6 +25,10 @@ export interface RestoreProgressTracker {
   advance: (patch: RestoreProgressPatch) => void;
   stop: () => void;
 }
+
+export const COLD_BOOT_DOWNLOAD_END = 70;
+export const COLD_BOOT_DECODE_END = 82;
+export const BOOT_PREWARM_END = 96;
 
 function makeProgressPayload(
   fields: Partial<AssetLoadProgress> & Pick<AssetLoadProgress, 'phaseLabel' | 'bundleId' | 'percent' | 'isBlocking'>,
@@ -99,7 +103,8 @@ export function resolveRobotBundleId(
   const candidate = `robot_${normalized}`;
   if (!manifest) return candidate;
   if (manifest.bundles[candidate]) return candidate;
-  const match = manifest.files.find((f) => f.path.startsWith(`robots/${normalized}/`));
+  const match = manifest.files.find((f) =>
+    f.path.startsWith(`robots/${normalized}/`) && manifest.bundles[f.bundleId]?.kind === 'robot');
   return match && manifest.bundles[match.bundleId] ? match.bundleId : null;
 }
 
@@ -173,6 +178,9 @@ export function resolveArenaEntryBundleRoots(
   if (arenaBundle) roots.push(arenaBundle);
   if (venueBundle && !roots.includes(venueBundle)) roots.push(venueBundle);
   if (robotBundle && !roots.includes(robotBundle)) roots.push(robotBundle);
+  for (const bundle of Object.values(manifest?.bundles ?? {})) {
+    if (bundle.kind === 'audio' && bundle.stage === 2) roots.push(bundle.id);
+  }
   const resolvedArena = arenaBundle ?? arenaIdToBundle(arenaId);
   return { roots, arenaBundle: resolvedArena, primaryBundleId: robotBundle ?? resolvedArena };
 }
@@ -278,7 +286,7 @@ export function createRestoreProgressTracker(params: {
   initialCounts?: { cachedFileCount?: number; totalFileCount?: number };
   /**
    * When `true`, real GPU backend / asset decode / yielded shader prewarm milestones drive
-   * monotonic progress (10% -> 15% -> 30% -> 45%..70% -> 75%..95% -> 100%) with zero synthetic
+   * monotonic progress (10% -> 15% -> 30% -> 45%..70% -> 70%..96% -> 100%) with zero synthetic
    * timers or premature jumps to 85%.
    */
   realPipelineDriven?: boolean;
@@ -418,6 +426,16 @@ export function createRestoreProgressTracker(params: {
   return tracker;
 }
 
+export async function presentReadySplash(
+  progress: AssetLoadProgress,
+  emitProgress: (progress: AssetLoadProgress) => void,
+): Promise<void> {
+  emitProgress({ ...progress, percent: 100, phaseLabel: '3D 赛场首帧就绪', error: null });
+  // Paint the opaque canvas and 100% before releasing the blocking layer.
+  await waitOneAnimationFrame();
+  await waitOneAnimationFrame();
+}
+
 export async function runBlockingColdBootPreload(params: {
   assets: AssetManager;
   manifest: AssetManifest | null;
@@ -427,7 +445,7 @@ export async function runBlockingColdBootPreload(params: {
   emitProgress: (progress: AssetLoadProgress | null) => void;
   onBootAssetsReadyForViewport: () => void;
   waitForVisualReady: (arenaId: ArenaId, venueId: VenueId, timeoutMs: number) => Promise<boolean>;
-  onTimeoutWarn: (message: string) => void;
+  onVisualUnavailable: () => void;
 }): Promise<void> {
   const { assets, manifest, arenaId, venueId, visualReadyTimeoutMs } = params;
   const arenaBundle = arenaIdToBundle(arenaId);
@@ -436,64 +454,44 @@ export async function runBlockingColdBootPreload(params: {
 
   params.emitProgress(makeProgressPayload({ phaseLabel: label, bundleId: arenaBundle, percent: 0, isBlocking: true }));
 
-  const loadResult: BundleLoadResult | null =
+  const loadResult =
     startupRoots.length > 0
       ? await assets.loadBundlesWithDeps(startupRoots, {
           blocking: true,
           forceManifestRefresh: false,
           primaryBundleId: arenaBundle,
           phaseLabel: label,
-          maxPercent: 95,
+          maxPercent: COLD_BOOT_DOWNLOAD_END,
           clearOnComplete: false,
         })
-      : await assets
-          .loadStage0Core({
-            blocking: true,
-            forceManifestRefresh: false,
-            maxPercent: 95,
-            clearOnComplete: false,
-          })
-          .catch(() => null);
+      : await assets.loadStage0Core({
+          blocking: true,
+          forceManifestRefresh: false,
+          maxPercent: COLD_BOOT_DOWNLOAD_END,
+          clearOnComplete: false,
+        });
 
-  const displayBytes =
-    loadResult && loadResult.downloadedBytes > 0 ? loadResult.downloadedBytes : loadResult?.cachedBytes ?? 0;
-  const readyFiles = (loadResult?.cachedFileCount ?? 0) + (loadResult?.downloadedFileCount ?? 0);
-  const totalFiles = loadResult?.totalFileCount ?? readyFiles;
+  const displayBytes = loadResult.downloadedBytes || loadResult.cachedBytes;
+  const readyFiles = loadResult.cachedFileCount + loadResult.downloadedFileCount;
 
-  let assemblyPct = 96;
-  const emitAssembly = (pct: number) => {
-    params.emitProgress(
-      makeProgressPayload({
-        phaseLabel: '正在装配 3D 赛场...',
-        bundleId: arenaBundle,
-        currentFile: `arenas/${arenaId}/field.glb`,
-        downloadedBytes: displayBytes,
-        totalBytes: displayBytes,
-        percent: pct,
-        cachedFileCount: readyFiles,
-        totalFileCount: totalFiles,
-        updatedFileCount: loadResult?.updatedFileCount ?? 0,
-        isBlocking: true,
-      }),
-    );
-  };
-
-  emitAssembly(assemblyPct);
+  const assembly = makeProgressPayload({
+    phaseLabel: '正在装配 3D 赛场...',
+    bundleId: arenaBundle,
+    currentFile: `arenas/${arenaId}/field.glb`,
+    downloadedBytes: displayBytes,
+    totalBytes: displayBytes,
+    percent: COLD_BOOT_DOWNLOAD_END,
+    cachedFileCount: readyFiles,
+    totalFileCount: loadResult.totalFileCount,
+    updatedFileCount: loadResult.updatedFileCount,
+    isBlocking: true,
+  });
+  params.emitProgress(assembly);
   params.onBootAssetsReadyForViewport();
-  const ticker = setInterval(() => {
-    if (assemblyPct < 99) {
-      assemblyPct += 1;
-      emitAssembly(assemblyPct);
-    }
-  }, 350);
-  try {
-    const ready = await params.waitForVisualReady(arenaId, venueId, visualReadyTimeoutMs);
-    if (!ready) {
-      params.onTimeoutWarn(`Splash visual-ready wait timed out (${visualReadyTimeoutMs}ms) for ${arenaId}, proceeding to menu`);
-    }
-  } finally {
-    clearInterval(ticker);
+  const ready = await params.waitForVisualReady(arenaId, venueId, visualReadyTimeoutMs);
+  if (!ready) {
+    params.onVisualUnavailable();
+    return;
   }
-  emitAssembly(100);
-  await waitOneAnimationFrame();
+  await presentReadySplash(assembly, params.emitProgress);
 }

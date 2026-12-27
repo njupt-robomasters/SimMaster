@@ -4,7 +4,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { NodeIO } from '@gltf-transform/core';
+import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
+import { MeshoptDecoder } from 'meshoptimizer';
 import { buildAssets } from '../assets/build-assets.mjs';
+import { readGlbJson } from '../assets/asset-media.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const assets = path.join(root, 'assets');
@@ -32,6 +36,27 @@ test('the seven asset directories reproduce one catalog and every deployed check
     const bytes = await fs.readFile(path.join(output, file.path));
     assert.equal(bytes.length, file.sizeBytes, file.path);
     assert.equal(createHash('sha256').update(bytes).digest('hex'), file.sha256, file.path);
+  }
+});
+
+test('the studio decodes with Meshopt, preserves the CAD triangle count and references shared textures', async () => {
+  const pathName = 'environments/default_studio/stadium.glb';
+  const file = path.join(assets, pathName);
+  const json = readGlbJson(await fs.readFile(file), pathName);
+  assert.ok(json.extensionsRequired.includes('EXT_meshopt_compression'));
+  assert.ok(json.images.length > 0);
+  for (const image of json.images) assert.match(image.uri, /^\.\.\/\.\.\/textures\//);
+  await MeshoptDecoder.ready;
+  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
+  const root = (await io.read(file)).getRoot();
+  const primitives = root.listMeshes().flatMap((mesh) => mesh.listPrimitives());
+  assert.equal(primitives.reduce((sum, p) => sum + p.getIndices().getCount() / 3, 0),
+    json.asset.extras.triangleCounts.venue.output);
+  for (const primitive of primitives) {
+    const count = primitive.getAttribute('POSITION').getCount();
+    assert.equal(primitive.getAttribute('NORMAL').getCount(), count);
+    assert.equal(primitive.getAttribute('TEXCOORD_0').getCount(), count);
+    assert.ok(primitive.getIndices().getArray().every((i) => i < count));
   }
 });
 

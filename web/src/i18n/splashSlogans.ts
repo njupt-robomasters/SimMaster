@@ -20,8 +20,8 @@ export interface LoadSplashSlogansOptions {
   baseUrl?: string;
   /** Custom `fetch` implementation for tests or embedded hosts. */
   fetchImpl?: typeof fetch;
-  /** Optional offline cache reader (e.g. `assetManager.getText`) tried if `fetch` fails. */
-  readFallbackText?: (relPath: string) => Promise<string | null>;
+  /** Prefer the verified core bundle when the application provides a reader. */
+  readText?: (relPath: string) => Promise<string | null>;
   /** Bypass the in-memory per-locale cache. */
   force?: boolean;
 }
@@ -132,8 +132,7 @@ export function getCachedSplashSlogans(lang: SupportedLanguage): readonly string
 }
 
 /**
- * Loads `splashes.<locale>.txt` for splash-enabled locales (`zh-CN`) with silent fallback
- * to an optional offline cache reader and finally `BUILTIN_FALLBACK_SPLASHES`.
+ * Reads `splashes.<locale>.txt` from the core bundle or the configured standalone URL.
  * Returns an empty array without issuing network requests for disabled locales (`en-US`).
  */
 export async function loadSplashSlogans(
@@ -161,23 +160,14 @@ export async function loadSplashSlogans(
   const run = (async (): Promise<readonly string[]> => {
     let rawText: string | null = null;
 
-    if (fetchFn) {
-      try {
+    try {
+      if (options.readText) rawText = await options.readText(relPath);
+      if (rawText === null && fetchFn) {
         const response = await fetchFn(url);
-        if (response.ok) {
-          rawText = await response.text();
-        }
-      } catch {
-        // Silently fall through to offline cache or built-in fallback
+        if (response.ok) rawText = await response.text();
       }
-    }
-
-    if (rawText === null && options.readFallbackText) {
-      try {
-        rawText = await options.readFallbackText(relPath);
-      } catch {
-        // Silently fall through to built-in fallback
-      }
+    } catch {
+      // Keep the built-in slogan when the source cannot be read or verified.
     }
 
     const parsed = rawText ? parseSplashLines(rawText) : [];

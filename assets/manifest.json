@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.13.0",
-  "generatedAtIso": "2026-12-27T01:56:23.692Z",
+  "generatedAtIso": "2026-12-27T19:11:56.481Z",
   "maxSingleFileBytes": 15018504,
-  "totalBytes": 71260252,
+  "totalBytes": 70572460,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -48,8 +48,8 @@
       "labelKey": "assetBundle.core",
       "stage": 0,
       "kind": "core",
-      "totalBytes": 1883216,
-      "fileCount": 48,
+      "totalBytes": 273368,
+      "fileCount": 25,
       "dependencies": []
     },
     "shared_arena_textures": {
@@ -117,7 +117,7 @@
       "labelKey": "venue.default_studio.label",
       "stage": 1,
       "kind": "venue",
-      "totalBytes": 3136142,
+      "totalBytes": 2448350,
       "fileCount": 2,
       "dependencies": [
         "core",
@@ -129,8 +129,8 @@
       "labelKey": "robotPackage.WheelLeggedInfantry",
       "stage": 1,
       "kind": "robot",
-      "totalBytes": 13047887,
-      "fileCount": 14,
+      "totalBytes": 12833455,
+      "fileCount": 12,
       "dependencies": [
         "core"
       ]
@@ -140,8 +140,39 @@
       "labelKey": "robotPackage.TunnelSentry",
       "stage": 1,
       "kind": "robot",
-      "totalBytes": 9027869,
-      "fileCount": 12,
+      "totalBytes": 8869901,
+      "fileCount": 11,
+      "dependencies": [
+        "core"
+      ]
+    },
+    "desktop_firmware": {
+      "id": "desktop_firmware",
+      "labelKey": "assetBundle.desktopFirmware",
+      "stage": 2,
+      "kind": "firmware",
+      "totalBytes": 372400,
+      "fileCount": 3,
+      "dependencies": []
+    },
+    "audio_menu": {
+      "id": "audio_menu",
+      "labelKey": "assetBundle.audioMenu",
+      "stage": 1,
+      "kind": "audio",
+      "totalBytes": 3841296,
+      "fileCount": 1,
+      "dependencies": [
+        "core"
+      ]
+    },
+    "audio_sfx_combat": {
+      "id": "audio_sfx_combat",
+      "labelKey": "assetBundle.audioCombat",
+      "stage": 2,
+      "kind": "audio",
+      "totalBytes": 1609848,
+      "fileCount": 23,
       "dependencies": [
         "core"
       ]
@@ -151,8 +182,8 @@
       "labelKey": "assetBundle.audioBgm",
       "stage": 3,
       "kind": "audio",
-      "totalBytes": 13305649,
-      "fileCount": 3,
+      "totalBytes": 9464353,
+      "fileCount": 2,
       "dependencies": [
         "core"
       ]
@@ -416,8 +447,8 @@
       "sizeBytes": 166181,
       "sha256": "3a0af22471bcb715c3e15450e98773880c2660573786eb75f1e5d9c7e5567795",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -425,8 +456,8 @@
       "sizeBytes": 461470,
       "sha256": "cdb7279f07e65a23f12e6046cafe4e9d2b883ee24a0e164943f30bad78118da1",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -452,8 +483,8 @@
       "sizeBytes": 3841296,
       "sha256": "649ab00ca7dbfa95a2e5c584a26062af0f03c882017cc0b10f84d6bb86026f1e",
       "contentType": "audio/mpeg",
-      "bundleId": "audio_bgm",
-      "stage": 3,
+      "bundleId": "audio_menu",
+      "stage": 1,
       "compression": "none"
     },
     {
@@ -461,8 +492,8 @@
       "sizeBytes": 45404,
       "sha256": "a6f88aedb14b2e0706d3b23531c7045acde39472da8c3ea8226575a05b0bd3b2",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -470,8 +501,8 @@
       "sizeBytes": 68252,
       "sha256": "bc8af722528575f56739f39259b184fb98edefbffdafc1c1dff8e8e33b0af88a",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -479,8 +510,8 @@
       "sizeBytes": 72455,
       "sha256": "63629470f34ee72899cedf0e5c1e07f7da08e379f79d19eaed274002e6e3a15d",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -488,8 +519,8 @@
       "sizeBytes": 31704,
       "sha256": "eb732b3cfc5cd2becd7c98b8d4710091d7cd4dfff3a00e2a25d7f3ea3e0ea1c3",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -497,8 +528,8 @@
       "sizeBytes": 113780,
       "sha256": "09c65555d7ea353b3c2bb3dd4b6f2f5c34826819ef3fcdbcd05ad70473c9eb38",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -506,8 +537,8 @@
       "sizeBytes": 29948,
       "sha256": "7e3d8b216feb8f87411e529519abc460b73ae4d6dbcf9d93d1dfe893f50e5f7d",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -515,8 +546,8 @@
       "sizeBytes": 53468,
       "sha256": "780aca6da4cb6dfbbddd592baa65be29d08db26dc4c7006f98a92bce6efd3fba",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -524,8 +555,8 @@
       "sizeBytes": 58172,
       "sha256": "cc0ef7f78f647b4cbeee116d0723052f4c6e808093d4279adb9b2435ccb86632",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -533,8 +564,8 @@
       "sizeBytes": 20204,
       "sha256": "2e0f80d0ec8c268ee13dab531508c23629be84428afa3c8a919f9adeb933ef21",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -542,8 +573,8 @@
       "sizeBytes": 9186,
       "sha256": "9c5357f9204cd0ddfa1a0d72ec4050f16d0be71312ae40e0de157a0099900c6d",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -551,8 +582,8 @@
       "sizeBytes": 53132,
       "sha256": "8ebac5a978215375f7b72a2c915138d0ff301443e4c6f5df50e68cf0fe44ba78",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -560,8 +591,8 @@
       "sizeBytes": 17180,
       "sha256": "40924f556d7dbf58e207cb5d7972f7014e61eff98227632db01afe21e0a63bf7",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -569,8 +600,8 @@
       "sizeBytes": 21548,
       "sha256": "e49f0c9c98642b3537daea1c80c448eabd7332ae60852691065e729439228d46",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -578,8 +609,8 @@
       "sizeBytes": 11328,
       "sha256": "af12fdd4ec48253286099394f3b0b1e3d35b66fe1f98823e2029a71dcf177ec4",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -587,8 +618,8 @@
       "sizeBytes": 77996,
       "sha256": "b9310eab929be54fafe8d56a523d279cb4c37c838b4265d87208c2b32b6968ef",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -596,8 +627,8 @@
       "sizeBytes": 51116,
       "sha256": "e1219b729987b9d5262287ca32f3389233816cb51983a07188b8b19198818acd",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -605,8 +636,8 @@
       "sizeBytes": 52796,
       "sha256": "bc981048a9e215d18210745462828ea63bcf9682f54f40b918a483c879e8162f",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -614,8 +645,8 @@
       "sizeBytes": 37004,
       "sha256": "684571722d6157ca4bb050d58c3259c3c52db4611d0b06640f00fd8fb455ed8d",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -623,8 +654,8 @@
       "sizeBytes": 53612,
       "sha256": "30c766b3d71bad10eecf78112b08cd37587be1305969cb7fa2d76118c5ff5b80",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -632,8 +663,8 @@
       "sizeBytes": 49772,
       "sha256": "4a33cb7ebee898b3190599aa371be4391872abdba931450bd04a044e59c65772",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -641,8 +672,8 @@
       "sizeBytes": 54140,
       "sha256": "30ba6d6371012f40d2c0fe27d7e79ca7671afe514de494c6df5c15e2ba7c1719",
       "contentType": "audio/mpeg",
-      "bundleId": "core",
-      "stage": 0,
+      "bundleId": "audio_sfx_combat",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -656,12 +687,12 @@
     },
     {
       "path": "environments/default_studio/stadium.glb",
-      "sizeBytes": 1020508,
-      "sha256": "acb7932278b8630905a0854937c8706e5dbbde378e79422e5a8cb40ea33bf608",
+      "sizeBytes": 332716,
+      "sha256": "5d0e56e6a2bd96eb4d031756981aa46433e633baa0aaf34e134d478a9c18be72",
       "contentType": "model/gltf-binary",
       "bundleId": "venue_default_studio",
       "stage": 1,
-      "compression": "none"
+      "compression": "meshopt+webp"
     },
     {
       "path": "i18n/en-US.json",
@@ -902,8 +933,8 @@
       "sizeBytes": 157968,
       "sha256": "548b740419f568abf4d9eb7355dfa4f09579b4e76455105fb4f45ae43ad140c8",
       "contentType": "application/octet-stream",
-      "bundleId": "robot_tunnel_sentry",
-      "stage": 1,
+      "bundleId": "desktop_firmware",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -1010,8 +1041,8 @@
       "sizeBytes": 98988,
       "sha256": "2f26ebe74d60084f589b677a211c353d60e131ad980dc5f49fa3cb8f4995a34c",
       "contentType": "application/octet-stream",
-      "bundleId": "robot_wheel_leg",
-      "stage": 1,
+      "bundleId": "desktop_firmware",
+      "stage": 2,
       "compression": "none"
     },
     {
@@ -1019,8 +1050,8 @@
       "sizeBytes": 115444,
       "sha256": "844a4e3a60725cdf78fbe691f337b85ec27bdbccf159f828bdc7625623cd7933",
       "contentType": "application/octet-stream",
-      "bundleId": "robot_wheel_leg",
-      "stage": 1,
+      "bundleId": "desktop_firmware",
+      "stage": 2,
       "compression": "none"
     },
     {

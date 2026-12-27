@@ -157,7 +157,10 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
 
     const scene = new THREE.Scene();
     const mgr = new ArenaSceneManager(scene, mockLoader, false, 16, mockAssets);
-    const loadTask = mgr.loadArena('rmuc2027_7v7', 'default_studio');
+    const progress: Array<{ fraction: number; file: string }> = [];
+    const loadTask = mgr.loadArena('rmuc2027_7v7', 'default_studio', (fraction, file) => {
+      progress.push({ fraction, file });
+    });
 
     // Allow microtasks to kick off — field.glb is STILL pending!
     await new Promise((r) => setTimeout(r, 15));
@@ -187,10 +190,14 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
 
     // Scene groups stay hidden until full wave finishes
     expect(scene.getObjectByName('ArenaRoot')!.visible).toBe(false);
+    expect(progress.some(({ file }) => file.endsWith('floor-print.png'))).toBe(true);
+    expect(progress.every(({ fraction }) => fraction > 0 && fraction < 1)).toBe(true);
 
     // Resolve field.glb -> full arena mounts & reveals atomically
     resolveField({ scene: new THREE.Group() } as unknown as GLTF);
     await loadTask;
+    expect(progress.at(-1)?.fraction).toBe(1);
+    expect(progress.every(({ fraction }, i) => !i || fraction > progress[i - 1].fraction)).toBe(true);
 
     expect(scene.getObjectByName('ArenaRoot')!.visible).toBe(true);
     expect(scene.getObjectByName('PropsRoot')!.visible).toBe(true);
@@ -970,7 +977,7 @@ describe('Task 2 Forensic Bottlenecks: Meshopt Workers, Zero-Scan Bounds + LRU-2
       onStage: (_f, label) => doneStages.push(label),
     });
     expect(compileAsync).not.toHaveBeenCalled();
-    expect(doneStages).toContain('渲染管线已就绪');
+    expect(doneStages).toContain('渲染管线预热完成');
 
     backend.dispose();
   });

@@ -297,8 +297,16 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
       return 1;
     });
 
-    const backend = new ThreeJsRenderBackend({ preferredBackend: 'three-webgpu' });
-    await backend.init(createMockCanvas(), { ...DEFAULT_RENDER_QUALITY, msaa: true });
+    let releaseAssets!: () => void;
+    const bootAssetsReady = new Promise<void>((resolve) => { releaseAssets = resolve; });
+    const loadHdr = vi.spyOn(AssetModelLoader.prototype, 'loadHdr').mockResolvedValue(null);
+    const backend = new ThreeJsRenderBackend({ preferredBackend: 'three-webgpu', bootAssetsReady });
+    const init = backend.init(createMockCanvas(), { ...DEFAULT_RENDER_QUALITY, msaa: true });
+    await vi.waitFor(() => expect(mockScenePassRt).not.toBeNull());
+    expect(loadHdr).not.toHaveBeenCalled();
+    releaseAssets();
+    await init;
+    expect(loadHdr).toHaveBeenCalledTimes(1);
 
     // Populate synthetic ArenaRoot, PropsRoot (with embedded PointLight), and RobotsRoot meshes
     const scene = (backend as unknown as { scene: THREE.Scene }).scene;
@@ -330,9 +338,15 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
     robotsRoot.add(robotMesh);
 
     const stageLabels: string[] = [];
+    const waitForHdr = vi.spyOn(ArenaEnvironmentAndLighting.prototype, 'waitForInitialHdrReady');
     await backend.prewarmSceneAsync({
+      coldBoot: true,
       onStage: (_frac, label) => stageLabels.push(label),
     });
+    expect(waitForHdr).toHaveBeenCalledWith(800);
+    const post = (backend as unknown as { webGpuBloom: { postProcessing: { render: () => void } } }).webGpuBloom;
+    expect(post.postProcessing.render).toHaveBeenCalledTimes(1);
+    expect(stageLabels.slice(-2)).toEqual(['预热后处理管线', '渲染管线预热完成']);
 
     // PassNode renderTarget must be pre-sized BEFORE compileAsync
     expect(mockScenePassSizeCalls.length).toBeGreaterThanOrEqual(1);
@@ -786,7 +800,7 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
     }
   });
 
-  it('FIX #5: ArenaViewportController pauses rendering during arena switches, runs prewarmSceneAsync with 55%->80% progress, commits on Frame 1, and skips redundant ensureRobotModel & VenueRoot/RobotsRoot recompile', async () => {
+  it('pauses rendering during arena switches, prewarms, and commits only after two rendered frames', async () => {
     const prevState = useAppStore.getState();
     useAppStore.setState({
       screen: 'arena',
@@ -912,8 +926,11 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
       await vi.waitFor(() => {
         expect(mockBackend.prewarmSceneAsync).toHaveBeenCalledTimes(1);
       });
-      // Commit initial 7V7 Frame 1
+      // A duplicate assets-ready event cannot bypass either frame.
+      arenaReadyCb!('rmuc2027_7v7', 'default_studio');
       ctrl.stepFrameTick(16);
+      expect(notifyVisualReady).not.toHaveBeenCalled();
+      ctrl.stepFrameTick(36);
       expect(notifyVisualReady).toHaveBeenCalledWith('rmuc2027_7v7', 'default_studio');
       expect(mockBackend.ensureRobotModel).toHaveBeenCalledTimes(1);
 
@@ -929,8 +946,8 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
       });
 
       // While arenaSwitchInFlight is true, stepFrameTick MUST NOT call backend.render() with stale 7V7 frame!
-      ctrl.stepFrameTick(32);
-      ctrl.stepFrameTick(48);
+      ctrl.stepFrameTick(56);
+      ctrl.stepFrameTick(76);
       expect(renderCalls).toHaveLength(0);
 
       // Resolve 3V3 loadArena -> prewarmSceneAsync runs and emits 55% -> 80%..96%
@@ -945,9 +962,11 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
       // Switching arenas MUST NOT re-parse the already-loaded robot GLB
       expect(mockBackend.ensureRobotModel).toHaveBeenCalledTimes(1);
 
-      // Exactly 1 rendered frame (Frame 1) commits visual ready immediately (zero 2-frame hold!)
-      ctrl.stepFrameTick(64);
+      ctrl.stepFrameTick(96);
       expect(renderCalls).toHaveLength(1);
+      expect(notifyVisualReady).not.toHaveBeenCalled();
+      ctrl.stepFrameTick(116);
+      expect(renderCalls).toHaveLength(2);
       expect(renderCalls[0]).toEqual({ arenaId: 'rmul2027_3v3', venueId: 'default_studio' });
       expect(notifyVisualReady).toHaveBeenCalledWith('rmul2027_3v3', 'default_studio');
       expect(visualReadyKeys[visualReadyKeys.length - 1]).toBe('rmul2027_3v3|default_studio');

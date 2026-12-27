@@ -14,7 +14,7 @@ vi.mock('@/app/ArenaViewportController', async (importOriginal) => {
     syncOrbitMenuMode() {}
     bindArmorHitFeedback() { return () => {}; }
     requestArenaSwitch() {}
-    ensureRobotModelIfInArena() {}
+    ensureSelectedRobotModel() {}
     applyRenderQuality() {}
     configureIndustrialCamera() {}
     setVideoOrientation() {}
@@ -66,11 +66,11 @@ import { Vt13Overlay } from '@/ui/panels/Vt13Overlay';
 let hostEl: HTMLDivElement | null = null;
 let root: Root | null = null;
 
-function mount(node: React.ReactElement): HTMLDivElement {
+async function mount(node: React.ReactElement): Promise<HTMLDivElement> {
   hostEl = document.createElement('div');
   document.body.appendChild(hostEl);
   root = createRoot(hostEl);
-  act(() => {
+  await act(async () => {
     root!.render(<I18nProvider language="zh-CN">{node}</I18nProvider>);
   });
   return hostEl;
@@ -136,7 +136,7 @@ afterEach(() => {
 });
 
 describe('VT13 RemoteDock Auto-Display, Collapse Tab, Momentary/Latch & MCU Input Guard', () => {
-  it('auto-shows VT13 expanded in MCU mode for logged-in robot, resets + re-opens on robot/profile switch, auto-hides on direct/spectator, and keeps MCU input capture enabled when allowDirectControl=false', () => {
+  it('auto-shows VT13 expanded in MCU mode for logged-in robot, resets + re-opens on robot/profile switch, auto-hides on direct/spectator, and keeps MCU input capture enabled when allowDirectControl=false', async () => {
     const driverCtxSpy = vi.spyOn(InputAdapter.prototype, 'setDriverContext');
 
     enableMcuCapabilities();
@@ -149,7 +149,7 @@ describe('VT13 RemoteDock Auto-Display, Collapse Tab, Momentary/Latch & MCU Inpu
     st.patchLobbyRules({ allowDirectControl: false });
     st.setControlSource('direct');
 
-    const container = mount(
+    const container = await mount(
       <>
         <ArenaViewport />
         <Vt13Overlay />
@@ -239,7 +239,7 @@ describe('VT13 RemoteDock Auto-Display, Collapse Tab, Momentary/Latch & MCU Inpu
     expect(container.querySelector('[data-vt13-collapsed-tab]')).toBeNull();
   });
 
-  it('collapses VT13 to centered VT13 ▴ tab, re-expands on click, and stops pointerDown propagation on both dock & tab', () => {
+  it('collapses VT13 to centered VT13 ▴ tab, re-expands on click, and stops pointerDown propagation on both dock & tab', async () => {
     enableMcuCapabilities();
     const st = useAppStore.getState();
     st.setScreen('arena');
@@ -249,7 +249,7 @@ describe('VT13 RemoteDock Auto-Display, Collapse Tab, Momentary/Latch & MCU Inpu
     st.openOverlay('vt13');
 
     const parentPointerDownSpy = vi.fn();
-    const container = mount(
+    const container = await mount(
       <div onPointerDown={parentPointerDownSpy}>
         <Vt13Overlay />
       </div>,
@@ -286,13 +286,13 @@ describe('VT13 RemoteDock Auto-Display, Collapse Tab, Momentary/Latch & MCU Inpu
     expect(container.querySelector('[data-vt13-collapsed-tab]')).toBeNull();
   });
 
-  it('supports momentary left-press + release, right-click amber latch on Trigger/Fn1/Fn2/Pause & wheel, reset center, and all 4 LEDs lit by default when powered ON', () => {
+  it('supports momentary left-press + release, right-click amber latch on Trigger/Fn1/Fn2/Pause & wheel, reset center, and all 4 LEDs lit by default when powered ON', async () => {
     // 1. Default catalog state has all 4 LEDs lit when powered ON
     expect(DEFAULT_VT13_STATE.power).toBe(true);
     expect(DEFAULT_VT13_STATE.leds).toEqual([true, true, true, true]);
     expect(DEFAULT_VT13_STATE.modeSwitch).toBe('N');
 
-    const container = mount(<Vt13Overlay isOpen={true} />);
+    const container = await mount(<Vt13Overlay isOpen={true} />);
 
     // Verify all 4 LEDs are lit (#5AF0C8) when powered ON
     const leds = Array.from(container.querySelectorAll<SVGCircleElement>('[data-vt13-led]'));

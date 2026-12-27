@@ -12,9 +12,10 @@ import {
   type IRenderBackend,
   type RenderFrameState,
 } from '@/contracts';
-import { AssetManager } from '@/assets';
+import { AssetManager, assetManager } from '@/assets';
 import { audioManager } from '@/audio';
 import { IDENTITY_STORAGE_KEY, identityService } from '@/identity';
+import { resetSplashSlogansStateForTests } from '@/i18n';
 import type { InputAdapter } from '@/input';
 import { LocalEngineClient, type McuHilPosePayload } from '@/net';
 import { WebLocalSession } from '@/sim';
@@ -41,11 +42,11 @@ import { App } from '@/App';
 let hostEl: HTMLDivElement | null = null;
 let root: Root | null = null;
 
-function mountApp(): HTMLDivElement {
+async function mountApp(): Promise<HTMLDivElement> {
   hostEl = document.createElement('div');
   document.body.appendChild(hostEl);
   root = createRoot(hostEl);
-  act(() => {
+  await act(async () => {
     root!.render(<App />);
   });
   return hostEl;
@@ -167,6 +168,9 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
   const origRaf = globalThis.requestAnimationFrame;
 
   beforeEach(() => {
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
     window.localStorage.clear();
     window.sessionStorage.clear();
     clearPersistedSession();
@@ -188,6 +192,28 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     window.localStorage.clear();
     window.sessionStorage.clear();
     useAppStore.getState().resetStore();
+  });
+
+  it('reads both dictionaries and the menu slogan from the verified core bundle without a second fetch', async () => {
+    resetSplashSlogansStateForTests();
+    let ready!: () => void;
+    const gate = new Promise<void>((resolve) => { ready = resolve; });
+    vi.spyOn(simMasterRuntime, 'bootstrap').mockResolvedValue();
+    vi.spyOn(simMasterRuntime, 'waitForBootAssetsReady').mockReturnValue(gate);
+    vi.spyOn(simMasterRuntime.multiplayer, 'startLobbyDiscovery').mockResolvedValue();
+    const read = vi.spyOn(assetManager, 'getText').mockImplementation(async (path) =>
+      path.endsWith('.txt') ? '一场比赛' : '{}');
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 404 }));
+    const menu = await mountApp();
+    expect(read).not.toHaveBeenCalled();
+    await act(async () => { ready(); });
+    expect(menu.querySelector('[data-main-menu-splash]')?.textContent).toBe('一场比赛');
+    await act(async () => { useAppStore.getState().setLanguage('en-US'); });
+    expect(read.mock.calls.map(([path]) => path).sort()).toEqual([
+      'i18n/en-US.json', 'i18n/splashes.zh-CN.txt', 'i18n/zh-CN.json',
+    ]);
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/i18n/'))).toBe(false);
+    resetSplashSlogansStateForTests();
   });
 
   it('1) Clean-slate version update from arena wipes non-identity caches, preserves Ed25519 identity/UID, returns directly to menu with zero confirmation modal', async () => {
@@ -343,7 +369,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
       return () => {};
     });
 
-    const container = mountApp();
+    const container = await mountApp();
     expect(container.querySelector('[data-version-updated-modal="true"]')).toBeNull();
 
     runtime.session.dispose();
@@ -621,7 +647,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     session.dispose();
   });
 
-  it('4) applyPlayerVehicleConfig yields 1 rAF with non-blocking progress, ensures robot model, syncs multiplayer.selectSeat for login & spectator logout, and pre-warms built-in robot GLBs after Frame 1', async () => {
+  it('4) applyPlayerVehicleConfig yields 1 rAF, loads only the selected model and syncs multiplayer seats on login and logout', async () => {
     const manifest = makeTestManifest('0.14.0', 'v2');
     const { manager } = makeMockAssetManager(manifest);
     const mockEngine = new LocalEngineClient({ clientKind: 'browser' });
@@ -684,7 +710,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
       { runtime, backendFactory: () => mockBackend, now: () => 1000 },
     );
 
-    // Mount and commit initial Frame 1 (waitForBootAssetsReady resolves immediately since runtime isn't bootstrapping)
+    // Commit both frames before changing the player's seat.
     ctrl.mount(createMockCanvas(), 'three-webgl2', {
       poll: () => null,
       setCameraMode: vi.fn(),
@@ -694,6 +720,8 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
       expect(mockBackend.loadArena).toHaveBeenCalledTimes(1);
     });
     ctrl.stepFrameTick(1016);
+    ctrl.stepFrameTick(1036);
+    expect(ensuredProfiles).toEqual(['wheel_leg']);
     ensuredProfiles.length = 0;
 
     // Intercept rAF to verify applyPlayerVehicleConfig yields 1 rAF BEFORE ensureRobotModel runs
@@ -744,7 +772,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     // Flush only the currently queued animation frame callbacks so a self-rescheduling render loop cannot spin
     const pendingRaf = rafQueue.splice(0, rafQueue.length);
     for (const cb of pendingRaf) {
-      cb(1032);
+      cb(1052);
     }
     await loginPromise;
     stopTrackingSeats();
@@ -786,18 +814,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     expect(useAppStore.getState().selectedTeam).toBe('spectator');
     expect(useAppStore.getState().selectedRobotId).toBe(0);
 
-    // Verify background idle pre-warm loads both built-in models (wheel_leg & tunnel_sentry) after 300ms.
-    // Restore async rAF (instead of invoking callbacks synchronously) so ArenaViewportController's
-    // self-rescheduling render loop never recurses synchronously into a stack overflow.
-    globalThis.requestAnimationFrame = origRaf;
-    ensuredProfiles.length = 0;
-    await vi.waitFor(
-      () => {
-        expect(ensuredProfiles).toContain('wheel_leg');
-        expect(ensuredProfiles).toContain('tunnel_sentry');
-      },
-      { timeout: 1000 },
-    );
+    expect(ensuredProfiles).toEqual(['wheel_leg']);
 
     unsubProgress();
     ctrl.dispose();

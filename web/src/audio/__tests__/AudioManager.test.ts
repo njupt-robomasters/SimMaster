@@ -153,12 +153,22 @@ describe('AudioManager & Official SFX Assets', () => {
       const mEntry = manifestByPath.get(desc.path);
       expect(mEntry, `Missing manifest entry for ${desc.path}`).toBeDefined();
       expect(mEntry!.sizeBytes).toBe(buf.byteLength);
-      expect(mEntry!.bundleId).toBe('core');
-      expect(mEntry!.stage).toBe(0);
+      expect(mEntry!.bundleId).toBe('audio_sfx_combat');
+      expect(mEntry!.stage).toBe(2);
     }
 
     // All 21 clips stay compact (< 1.5 MiB total)
     expect(totalBytes).toBeLessThan(1.5 * 1024 * 1024);
+    for (const track of Object.values(AUDIO_TRACKS)) {
+      const file = manifestByPath.get(track.path);
+      if (track.channel === 'sfx') {
+        expect(file).toMatchObject({ bundleId: 'audio_sfx_combat', stage: 2 });
+      } else if (track.id === 'robot_heart') {
+        expect(file).toMatchObject({ bundleId: 'audio_menu', stage: 1 });
+      } else {
+        expect(file).toMatchObject({ bundleId: 'audio_bgm', stage: 3 });
+      }
+    }
   });
 
   it('manages independent BGM/SFX volumes, mute toggle, and degrades cleanly without AudioContext or fabricated synth', async () => {
