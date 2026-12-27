@@ -14,9 +14,9 @@
 
 ## 二、2026-12-27 全链路攻坚与追加工单
 
-**阶段进度 · 22/26** · 核算至 00:17 · 预计完成 01:32
+**阶段进度 · 23/26** · 核算至 01:01 · 预计完成 01:36
 
-06:11 起累计 10h48m/13h43m · 1354.1/1410.4M。沿用上一轮 9h51m/11h20m · 1324.8/1354.4M。本轮于 23:20 续接，原增加 1h38m / 30.0M。23:50 用户追加旧版对照、EmberProbe、WSL OpenOCD 及 Windows → WSL、WSL 内 Linux 自挂载，追加 41m / 18.0M。历史核算按并行时段并集与调用去重，详见 [完工记录](REPORT.md)、[实机矩阵](review/E2E-VERIFICATION-MATRIX.md) 与本机 `tmp/final-qa/token-usage.md`。
+06:11 起累计 11h33m/14h08m · 1368.7M/1416.4M。沿用上一轮 9h51m/11h20m · 1324.8/1354.4M。本轮于 23:20 续接，原增加 1h38m / 30.0M。23:50 用户追加旧版对照、EmberProbe、WSL OpenOCD 及 Windows → WSL、WSL 内 Linux 自挂载，追加 41m / 18.0M。历史核算按并行时段并集与调用去重，详见 [完工记录](REPORT.md)、[实机矩阵](review/E2E-VERIFICATION-MATRIX.md) 与本机 `tmp/final-qa/token-usage.md`。
 
 - [x] **MP-7 本机链路、MP-6 网络诊断** · 26m · 104.8M
   - [x] 补发候选与结束帧、分段超时、失败诊断、双 NAT3 模拟、TURN 回落和续期。三进程 24 通道。
@@ -103,12 +103,15 @@
   - [x] 软件内目标板 SWD · OpenOCD 打开且可用时允许烧录与调试。关闭、切板、启动失败、退出后验证拒绝写入与回收。实板限配置加载与转发，记录实接设备条件。
   - [x] 实际调用 EmberProbe 预检、读取芯片信息、ELF 烧录校验与复位、暂停/继续、Tcl 波形连续采样，GDB 同时读写并恢复 RAM。Windows 两板同时采样与 GDB 读写恢复，1979 / 1982 点。WSL 另见下项。
   - [x] 同步打包门禁、手册、CI 与测试。`219153f`，.NET 16/16，打包 6/6，1097 项对账，`tmp/openocd-e2e/source-1798387914132529700/evidence.json` 共 90 项，实体板验证到配置加载。
-- [ ] **WSL OpenOCD 与两种外设挂载** · 30m / 11.0M，预计 100 次，均输入 0.109M、输出 0.001M。优先实测，用户允许代码核验及推演，具体区分实测、推演、待外设条件。
-  - [ ] Ubuntu 内运行 Linux 原生 OpenOCD 代理，验证仿真调试与系统 OpenOCD 转发，核对 ELF 路径、端口与启动用法。
-  - [ ] Windows → WSL2。验证原样挂载脚本、CDC 串口双向收发、UVC 及海康 U3V 取图、MID-360 点云和 IMU 校验。
-  - [ ] WSL 内 Linux 原生自挂载（用户 23:51 澄清）。Ubuntu 内运行 Linux 版 SimMaster.Engine，用本机 Linux 回环、vhci、CDC/UVC/U3V 与 MID-360 验证本机外设，目标为验证 Linux 自身能运行。
-  - [ ] 覆盖复挂、主动卸载、退出清理、端口及子进程释放。核验清单、实机图与日志存入 `tmp/sensor-qa/`、`tmp/openocd-e2e/`。
-- [ ] **桌面程序图标** · 15m / 5.0M，预计 45 次，均输入 0.11M、输出 0.001M。参考用户附图 `codex-clipboard-97ac6ae9-1369-499a-9bf6-0d4c85182dfd.png`，保留闪电 S 轮廓。白色前景、深灰渐变底与斜切暗纹、圆角外透明，核验打包程序各档 PE 图标及深浅主题。
+- [x] **WSL OpenOCD 与两种外设挂载** · 44m/55m · 14.6M/17.0M。00:18–00:32 会话等待计入累计，Linux 原生环境需要准备工具与依赖，30m / 11M → 55m / 15M。00:57 复核补测启动、旧驱动和跨系统雷达，15M → 17M。余下预计 34 次，均输入 0.12M、输出 0.001M。优先实测，用户允许代码核验及推演，具体区分实测、推演、待外设条件。
+  - [x] Ubuntu 24.04.1 Linux 原生 OpenOCD 转发及仿真调试 90 项，F407/H723 中文空格 ELF 与波形 1279 / 1162 点。`tmp/openocd-e2e/linux3.log`。
+  - [x] `b745f6d` Ubuntu OpenOCD 0.12.0 的 ST-Link 支持 EmberProbe `swd` 和 `jtag`。新旧两版配置载入通过，Linux F407/H723 原参数 90 项，4836 / 2435 点。见 `tmp/openocd-e2e/linux4.log`。
+  - [x] WSL 以大仓为工作目录启动超时。改为按程序目录加载宿主配置。13.045 s 未就绪、3612 个监听 → 2.052 s 就绪、182 个监听。异常配置回归先复现 2 项，修复后 6/6。`tmp/sensor-qa/boot_probe.log`。
+  - [x] Windows → WSL2。原样脚本，回环路由注入，UVC / U3V / CDC 复挂 2.101 / 1.979 / 2.200 s，CDC 写 64 读 144 / 216 B。雷达在 Windows 回环 20 帧点云及 400 包 IMU。`tmp/sensor-qa/all-qvaj3k65/`。
+  - [x] Windows → WSL 雷达分段实测。NAT 下直发对端回环 0/10。Windows 引擎 UDP 原包经测试标准输入传给 WSL 再走 Linux UDP 回环，20 帧点云、400 包 IMU 的 CRC、时间戳和整组摘要匹配。生产走 WSL 网卡同网段地址，跨网卡直发按代码推演。`tmp/sensor-qa/lidar-x32ukmdk/report.json`。
+  - [x] WSL 内 Linux 原生自挂载（用户 23:51 澄清）。Ubuntu 内 Linux 版 SimMaster.Engine 直连本机 vhci，UVC / U3V / CDC 复挂 0.810 / 0.819 / 0.899 s，CDC 两次写 64 读 144 B。MID-360 20 帧点云、400 包 IMU。`tmp/sensor-qa/linux-all-79ja8b0n/`。
+  - [x] 两路复挂、主动卸载、退出清理、端口及子进程释放，Linux 新构建复挂 0.816 / 0.897 / 0.906 s，六态图已目检。`tmp/sensor-qa/linux-all-9itist7x/`、`tmp/sensor-qa/wsl-rerun.jpg`。
+- [ ] **桌面程序图标** · 0m/15m · 0.1/5.0M，预计 45 次，均输入 0.11M、输出 0.001M。参考用户附图 `codex-clipboard-97ac6ae9-1369-499a-9bf6-0d4c85182dfd.png`，保留闪电 S 轮廓。白色前景、深灰渐变底与斜切暗纹、圆角外透明，核验打包程序各档 PE 图标及深浅主题。
 - [ ] **新一轮双包合流复验** · 20m / 5.5M，预计 60 次，均输入 0.09M、输出 0.001M。双端构建、测试、压缩包核对与桌面实测、分域归档及本地提交。解压 Windows 包复验 OpenOCD 烧录、EmberProbe 波形调试和 WSL 外设，校验脚本树及 PE 图标。`alpha.7` 已先发布，本轮追加修改仅本地交付，后续上线待授权。看板标题含核算和预计时间，末尾去掉「本机」，满 60m 转 h+m。压缩前和变更时同步本表及证据。
 - [ ] **MP-7 双运营商实网** · 待外部条件。23:22 复查仅 WLAN 有默认网关。需两台不同运营商机器互换房主，记录 STUN 直连、首发、掉线及迁移，托管 TURN 暂停。
 

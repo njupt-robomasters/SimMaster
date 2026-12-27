@@ -1,5 +1,9 @@
 # SimMaster-Web 全链路实机验证总表（书面铁律验收单）
 
+## 2026-12-28 WSL OpenOCD 与 Windows、Linux 两条外设路径
+
+`b745f6d` Linux 原生 OpenOCD 90 项，WSL 内 Linux 自挂载与 Windows → WSL 回环夹具分别复验 UVC、U3V、CDC、MID-360。真板到配置，雷达跨系统管道验包，跨网卡路径代码核验。见 [引擎记录](../engine/archive/2026-12-engine-mcu-and-sensors.md) 和 `tmp/sensor-qa/wsl-rerun.jpg`。
+
 ## 2026-12-28 OpenOCD 硬件转发、SWD 开关与 EmberProbe
 
 Windows 发布产物 `219153f`。6 组硬件配置 noinit、系统返回码、仿真离线与开启、F407/H723 烧录校验、波形与 GDB 同用、退出清场 90 项。见 `tmp/openocd-e2e/accept-win5.log`。实体下载器与板卡待硬件。

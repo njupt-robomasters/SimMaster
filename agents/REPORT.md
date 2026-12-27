@@ -1,5 +1,15 @@
 # SimMaster 完工汇报日志 (REPORT)
 
+## 2026-12-28 WSL OpenOCD 与 Windows、Linux 两条外设路径
+
+00:17–01:01 · 44m / 55m · 14.6M / 17M，含 14m 会话等待。提交 `b745f6d`。Ubuntu 24.04.1 的 OpenOCD 0.12 仅接受 ST-Link 的 `dapdirect_*`，按命令能力适配 EmberProbe 的 SWD、JTAG 参数。Windows、Ubuntu 各用原生 OpenOCD 载入 F4、H7 脚本。Linux x64 自包含 Release 零警告，原参数复验 90 项，ST-Link、J-Link、CMSIS-DAP 在 noinit 下完成配置，硬件烧录待接实板。Renode F407 / H723 运行中用 EmberProbe 代码预检、烧录校验、控制、Tcl 连续采样，与 GDB 多架构版同时读写并恢复内存，分别采样 4836 / 2435 点，3920 / 1824 个不同值。见 `tmp/openocd-e2e/linux4.log` 和 `linux-1798390568391739186/evidence.json`。
+
+复盘。WSL 从挂载盘大仓启动时，ASP.NET 遍历工作目录并监听用户工程。13.045 s 时 3612 个监听尚未就绪。固定应用目录后 2.052 s 就绪，182 个监听。工作目录含坏配置的两项测试先复现，修复后 6/6。见 `tmp/sensor-qa/boot-before.log`、`boot_probe.log`。首轮 GDB 缺 Python 数据目录，补齐同版本工具数据后复测通过。
+
+同一 Ubuntu 内运行 Linux 引擎并挂给本机 Linux，原生 vhci 路径 UVC、U3V、CDC 复挂 0.816 / 0.897 / 0.906 s，串口两次写 64 读 144 B。Windows → WSL2 仅注入回环选址，用原样挂载脚本复挂 2.101 / 1.979 / 2.200 s，写 64 读 144 / 216 B。画面同向，蓝 3、地面完整，UVC 平均绝对误差 0.563，U3V 逐像素一致。退出回收完成。见 `tmp/sensor-qa/linux-all-9itist7x/`、`all-qvaj3k65/`、`wsl-rerun.jpg`。
+
+MID-360 两端分别本地 UDP 实收点云 20 帧和 IMU 400 包。WSL2 NAT 下跨系统直发回环 0/10。将 Windows UDP 原包经测试管道交给 Ubuntu 后在 Linux 回环验证，420 包摘要、时间戳和 SimSensors CRC 均匹配。产品的虚拟网卡直发为代码核验，`SensorRoute` 选路及 `SensorsBridgeCoordinator` 临时同网段地址走独立链路。见 `tmp/sensor-qa/lidar-x32ukmdk/report.json`。
+
 ## 2026-12-28 OpenOCD 硬件转发、SWD 开关与 EmberProbe
 
 12-27 23:40 至 12-28 00:17，37m / 50m，20.4330M / 24M。提交 `219153f`。参考旧版早期启动器的驱动查询和参数转发。系统 OpenOCD 负责硬件接口，选择 `simmaster.cfg` 进入虚拟 SWD。共 1094 个上游文件，修正 7 处依赖路径，加仿真配置和两份许可共 1097 项。项目根目录与引擎发布目录逐字节一致。Windows Release 零警告，.NET 定向 16/16、打包测试 6/6。
