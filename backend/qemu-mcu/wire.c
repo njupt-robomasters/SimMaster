@@ -1,0 +1,197 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "transport.h"
+#include "sysemu/cpus.h"
+
+SmInput wire_in;
+SmOutput wire_out;
+static QEMUTimer *boundary;
+static bool gated;
+static void step(void *opaque);
+
+static void send_packet(bool end)
+{
+    stl_le_p(wire_out.data->data, wire_out.data->len - 4);
+    if (end && sm.can_sync) {
+        sm_can_publish();
+    }
+    if (!sm_send(&wire_out, wire_in.fd)) {
+        sm_storage_flush();
+        exit(EXIT_SUCCESS);
+    }
+}
+
+static void finish_tick(void)
+{
+    sm.running = false;
+    sm_storage_flush();
+    sm_put32(&wire_out, 0);
+    sm_put64(&wire_out, ++sm.tick * 1000);
+    sm_put64(&wire_out, icount_get_raw());
+    sm_put64(&wire_out, sm.arm->cpu->env.regs[15]);
+    sm_put8(&wire_out, sm_offline());
+    sm_put32(&wire_out, sm.overflows);
+    sm_put8(&wire_out, sm.user_firmware);
+    sm.overflows = 0;
+    sm_serial_output();
+    if (sm.ncdc) {
+        sm_usb_output();
+    }
+    send_packet(true);
+    sm.tick_start = sm_now();
+}
+
+/* A wire fence is not a debugger stop. Suppress idle-clock warp until
+ * the next input, without sending a spurious SIGINT through the GDB stub.
+ * A timer callback cannot call vm_stop: disabling its own clock deadlocks. */
+static void fence(void *opaque)
+{
+    if (runstate_is_running()) {
+        runstate_set(RUN_STATE_PAUSED);
+        cpu_pause(first_cpu);
+        gated = true;
+    }
+    if (sm.running) {
+        finish_tick();
+    }
+    qemu_set_fd_handler(wire_in.fd, step, NULL, NULL);
+    sm_debug_boundary();
+}
+
+static void vm_changed(void *opaque, bool running, RunState state)
+{
+    if (!running && (state == RUN_STATE_DEBUG || state == RUN_STATE_PAUSED)) {
+        gated = false;
+        sm.held = true;
+        timer_del(boundary);
+        fence(NULL);
+    } else if (running && sm.held) {
+        sm.held = false;
+        timer_mod(boundary, sm_now());
+    }
+}
+
+void sm_wire_resume(void)
+{
+    if (!gated && !runstate_is_running()) {
+        vm_start();
+    }
+    sm.held = false;
+}
+
+static void read_inputs(void)
+{
+    if (sm_i64(&wire_in) != sm.tick) {
+        sm_fail("unexpected host tick");
+    }
+    sm_read(&wire_in, sm.imu, sizeof(sm.imu));
+    unsigned count = sm_u16(&wire_in);
+    for (unsigned i = 0; i < count; ++i) {
+        unsigned index = sm_u8(&wire_in);
+        unsigned size = sm_u16(&wire_in);
+        if (index >= sm.nuarts) {
+            sm_fail("invalid UART index");
+        }
+        g_autofree uint8_t *bytes = g_malloc(size);
+        sm_read(&wire_in, bytes, size);
+        if (!sm_offline()) {
+            sm_serial_receive(sm.uart[index], bytes, size);
+        }
+    }
+    if (sm.ncdc) {
+        sm_usb_input();
+    }
+    count = sm_u16(&wire_in);
+    for (unsigned i = 0; i < count; ++i) {
+        uint8_t wire = sm_u8(&wire_in);
+        int64_t ready = sm_i64(&wire_in);
+        uint32_t id = sm_u32(&wire_in);
+        bool extended = sm_u8(&wire_in);
+        unsigned len = sm_u8(&wire_in);
+        uint8_t data[8] = { 0 };
+        if (len > sizeof(data)) {
+            sm_fail("invalid CAN DLC");
+        }
+        sm_read(&wire_in, data, len);
+        if (!sm_offline()) {
+            sm_can_input(wire, ready, id, extended, data, len);
+        }
+    }
+}
+
+static void step(void *opaque)
+{
+    sm.tick_start = sm_now();
+    read_inputs();
+    sm_put32(&wire_out, 0);
+    sm_can_schedule();
+    send_packet(false);
+    if (sm_offline()) {
+        finish_tick();
+        return;
+    }
+    qemu_set_fd_handler(wire_in.fd, NULL, NULL, NULL);
+    sm.running = true;
+    timer_mod(boundary, sm.tick_start + sm.tick_length);
+    if (gated) {
+        gated = false;
+        runstate_set(RUN_STATE_RUNNING);
+        cpu_resume(first_cpu);
+    }
+}
+
+static unsigned port_count(unsigned max)
+{
+    unsigned n = sm_u8(&wire_in);
+    if (n > max || n > SM_MAX_PORTS) {
+        sm_fail("invalid peripheral count");
+    }
+    return n;
+}
+
+void sm_wire_start(void)
+{
+    wire_in.fd = sm_connect(sm.port);
+    if (sm_u8(&wire_in) != 1) {
+        sm_fail("expected one board per process");
+    }
+    g_autofree char *board_id = sm_string(&wire_in);
+    g_autofree char *platform = sm_string(&wire_in);
+    if (g_ascii_strcasecmp(sm.platform, platform)) {
+        sm_fail("wire platform differs from board profile");
+    }
+    sm.store = sm_string(&wire_in);
+    sm.factory = sm_string(&wire_in);
+    sm.nuarts = port_count(SM_MAX_PORTS);
+    for (unsigned i = 0; i < sm.nuarts; ++i) {
+        g_autofree char *name = sm_string(&wire_in);
+        sm.uart[i] = sm_find(name);
+        sm.uart[i]->io_index = i;
+    }
+    sm.ncdc = port_count(qdict_get_int(sm.profile, "cdcCount"));
+    if (sm.ncdc && !sm.otg) {
+        sm_fail("CDC endpoints require an active USB controller");
+    }
+    sm_read(&wire_in, sm.ep, sm.ncdc);
+    sm.ncans = port_count(SM_MAX_PORTS);
+    for (unsigned i = 0; i < sm.ncans; ++i) {
+        g_autofree char *name = sm_string(&wire_in);
+        sm.can[i] = sm_find(name);
+        sm.can[i]->io_index = i;
+        sm.bus[i] = sm_u8(&wire_in);
+    }
+    if (sm.can_sync >> sm.ncans) {
+        sm_fail("linked CAN mask exceeds the board's ports");
+    }
+    sm_storage_load(0, NULL, 0, &error_fatal);
+    sm_can_start();
+    boundary = timer_new_ns(QEMU_CLOCK_VIRTUAL, fence, NULL);
+    qemu_add_vm_change_state_handler(vm_changed, NULL);
+    timer_mod(boundary, 0);
+    sm_put32(&wire_out, sm_debug_start());
+    sm_put32(&wire_out, 7);
+    sm_put32(&wire_out, 1000);
+    sm_put32(&wire_out, sm.mips);
+    if (!sm_send(&wire_out, wire_in.fd)) {
+        sm_fail("host closed during setup");
+    }
+}
