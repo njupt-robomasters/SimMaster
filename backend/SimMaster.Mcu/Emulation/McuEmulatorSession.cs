@@ -72,7 +72,7 @@ public abstract class McuEmulatorSession : IMcuEmulatorSession
     }
 
     private protected abstract void ConfigureProcess(ProcessStartInfo info, string runtime, int port,
-        McuBoard[] boards, BoardStorage[] stores);
+        McuBoard[] boards);
 
     public McuTick Step(IReadOnlyList<BoardImu> imu, IReadOnlyList<SerialPacket> serial, IReadOnlyList<BusFrame> can,
         Action<long, IReadOnlyList<BusFrame>>? advance = null)

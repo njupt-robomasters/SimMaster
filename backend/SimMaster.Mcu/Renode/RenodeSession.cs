@@ -11,7 +11,7 @@ public sealed class RenodeSession : McuEmulatorSession
         Action<string>? log) : base([new WireProcess("renode", configDir, boards.ToArray(), canLinks, log)]) { }
 
     private protected override void ConfigureProcess(ProcessStartInfo info, string runtime, int port,
-        McuBoard[] boards, BoardStorage[] stores)
+        McuBoard[] boards)
     {
         var work = info.WorkingDirectory;
         var script = new StringBuilder("logLevel 3\nemulation SetSeed 1\n");

@@ -24,7 +24,7 @@ public sealed class QemuSession : McuEmulatorSession
     }
 
     private protected override void ConfigureProcess(ProcessStartInfo info, string runtime, int port,
-        McuBoard[] boards, BoardStorage[] stores)
+        McuBoard[] boards)
     {
         var board = boards[0];
         string manifest = Path.Combine(info.WorkingDirectory, board.Profile.Platform + ".board.json");
@@ -37,7 +37,7 @@ public sealed class QemuSession : McuEmulatorSession
         if (router?.LinkedMask(board.BoardId) is > 0 and var mask) machine += $",can-sync={mask}";
         foreach (string argument in new[] { "-M", machine,
             "-nographic", "-monitor", "none", "-serial", "none", "-nodefaults",
-            "-icount", "shift=3,sleep=off", "-kernel", Path.GetFullPath(stores[0].FirmwarePath) })
+            "-icount", "shift=3,sleep=off" })
             info.ArgumentList.Add(argument);
     }
 

@@ -46,7 +46,7 @@ internal sealed partial class WireProcess : IDisposable
     }
 
     internal delegate void ConfigureLaunch(ProcessStartInfo info, string runtime, int port,
-        McuBoard[] boards, BoardStorage[] stores);
+        McuBoard[] boards);
 
     internal async Task StartAsync(string runtime, string configDir, string profileId,
         ConfigureLaunch launch, CancellationToken cancellationToken)
@@ -88,7 +88,7 @@ internal sealed partial class WireProcess : IDisposable
             StandardErrorEncoding = Encoding.UTF8
         };
         foreach (string variable in new[] { "TMPDIR", "TEMP", "TMP" }) process.StartInfo.Environment[variable] = work;
-        launch(process.StartInfo, runtime, ((IPEndPoint)listener.LocalEndpoint).Port, boards, stores);
+        launch(process.StartInfo, runtime, ((IPEndPoint)listener.LocalEndpoint).Port, boards);
         process.OutputDataReceived += Record;
         process.ErrorDataReceived += Record;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
