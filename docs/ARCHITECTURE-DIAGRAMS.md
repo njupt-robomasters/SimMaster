@@ -30,7 +30,13 @@ flowchart LR
   subgraph Backend["本地无头后端 (backend/)"]
     Engine["SimMaster.Engine (.NET 8)<br/>127.0.0.1:18740 WS + 租约"]
     Phys["SimMaster.Physics<br/>(原生 MuJoCo 1 kHz)"]
-    Mcu["SimMaster.Mcu + Renode 1.17.1<br/>(STM32F407 / H723)"]
+    Boards["*.board.json + ecu.json"]
+    Mcu["SimMaster.Mcu · Wire v7<br/>IMcuEmulatorSession"]
+    Renode["Renode 1.17.1<br/>one process per vehicle"]
+    Qemu["QEMU · simmaster-stm32<br/>one process per board"]
+    Boards --> Mcu
+    Mcu <--> Renode
+    Mcu <--> Qemu
     Ocd["SimMaster.OpenOcd<br/>(SWD/GDB :3333)"]
     Sensors["SimMaster.Sensors<br/>(USB/IP :3241 & MID-360 UDP)"]
     Render["render / render.exe (C++17)<br/>(Diligent D3D12 / Vulkan RT)"]

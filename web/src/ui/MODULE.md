@@ -12,6 +12,7 @@
 - `common/`：通用战术风格组件（`ChamferPanel.tsx`、`TacticalButton.tsx`、`SegmentedControl.tsx`、`ControlLeaseBanner.tsx`、`ToastStack.tsx`、`DesktopHandoffOverlay.tsx`、`DesktopUpdateBanner.tsx` 等）。
 
 ## 契约与不变量
+- `arena/QuickSimPopover.tsx` 依据能力清单显示仿真后端、SWD 与外设项。`McuBoardCard` 仅触发命令，不访问本地进程。
 - 视图层仅负责渲染展示与事件转发，严禁在组件内编写物理步进、裁判结算或网络协议状态机；功能门禁统一读取 `EngineCapabilities`。
 
 ## 依赖边界与测试

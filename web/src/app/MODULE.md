@@ -15,6 +15,7 @@
 - `SessionPersistence.ts`：会话快照读写（`SIMMASTER_SESSION_V2`）、资产清单指纹 `computeManifestHash` 与启动决策 `evaluateBootRestore`（缓存一致时 `instant-restore` 跳过启动页，版本或资产变更时走完整更新流程）。
 
 ## 契约与不变量
+- `LocalEngineBridge` 按赛场、车型、席位和后端标识 HIL 会话。`runtime/ScopeSamples.ts` 将 100 Hz 原生采样按仿真时钟送给示波器，切换时清队列。
 - 冷启按下载、解码、预热和提交分配 0–70–82–96–100%。画布连续提交两帧后才报就绪，超时保留重试，遮罩自行淡出。
 - 菜单只按需播放当前曲目。选车预览随当前选择加载，进赛场再加载战斗音效并空闲预取比赛曲目。
 - 依赖 `SessionPersistence` 校验所需分包 SHA-256，防止刷新后读取陈旧前端或未缓存赛场。

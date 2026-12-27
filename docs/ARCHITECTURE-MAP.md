@@ -38,7 +38,7 @@ markmap:
   - 键鼠 / 手柄 / 移动触控输入 + 联机同步 BGM 与无损音效
 
 ## 2. 桌面壳 (`desktop/`)
-- **架构**：Electron 35（Windows / Linux，预留 macOS），不承载物理/裁判/联机业务逻辑
+- **架构**：Electron 35（Windows / Linux / macOS arm64），不承载物理/裁判/联机业务逻辑
 - **核心模块**
   - `main.cjs`：单实例锁、禁 Windows EcoQoS、拉起嵌入式 `SimMaster.Engine`、`simmaster://` 深链
   - `preload.cjs`：经 `contextBridge` 暴露 `window.simmasterDesktop`（GPU 选择、SHM 帧、缓存清理）
@@ -48,12 +48,15 @@ markmap:
 ## 3. 无头本地引擎 (`backend/`)
 - **宿主 (`SimMaster.Engine`)**：.NET 8 Kestrel 严格回环 `127.0.0.1:18740`（无 mDNS / 无局域网 Web 服）
   - 单一控制权租约（`ActiveControllerClientId` + 原子接管 `control.takeover`）
-  - 托管本地 C++ 光追进程、MCU 会话、外设桥与合并诊断日志
+  - `EngineCapabilities` 声明 `availableMcuBackends`、`canUseOpenOcd`、`canUseNativeRender` 与 `canBridgeWslSensors`。macOS 使用 WebGPU / WebGL2，支持 MCU 与 OpenOCD
+  - 单车 HIL 切换后端时重启会话，串行释放旧板卡与调试端点。可选的 100 Hz 采样按仿真时钟分批随 `mcu.hilPose` 下发
 - **核心与物理 (`SimMaster.Core`, `SimMaster.Physics`)**
   - 2027 赛规模型、声明式机器人/板卡包校验
   - 进程内原生 MuJoCo 3.17.0 单车 1 kHz 锁步物理
 - **单片机仿真 (`SimMaster.Mcu`, `SimMaster.RenodePlugins`, `SimMaster.OpenOcd`)**
-  - 完整便携 Renode 1.17.1 运行真实 STM32F407 / STM32H723 `.elf` 固件
+  - `SimMaster.Core/Boards/*.board.json` 是存储、总线、IRQ 和芯片标识的公用声明，`ecu.json` 连接板卡、执行器与裁判
+  - `IMcuEmulatorSession` 统一 Wire v7 与虚拟 SWD。每车一个完整便携 Renode 1.17.1 进程，或每板一个 [QEMU](../backend/qemu-mcu/MODULE.md) ARM TCG 进程
+  - 双板并行派发 1 ms 时间片，共享 CAN 仲裁，宿主同时推进物理。定时器与外设开关在装载时解析
   - 外设插件：bxCAN / FDCAN(MCAN) / SPI / UART / DWC2 USB OTG / Flash / W25Q64 / 虚拟 VT13 & 裁判链路
   - 虚拟 OpenOCD（`openocd_proxy`）：SWD / GDB `:3333` + FastTcl `:6666` 断点调试与 100 Hz 示波器
 - **算法外设桥 (`SimMaster.Sensors` + `SimSensors.py`)**
@@ -75,12 +78,14 @@ markmap:
 - **双端统一 CLI**：`SimMaster.ps1` / `SimMaster.sh`
   - `setup <web|desktop|engine|all>`（纯 CLI 按需装工具链，无参打印引导）
   - `doctor`（工具链体检）、`build` / `test` / `ci`（按模块细分）、`web` / `desktop` / `package` / `clean`
+- `build qemu` 只编译 `arm-softmmu`。上游缓存在 `tools/cache/qemu/`，输出到 `build/qemu/<rid>/`，配套源码归档按成品指纹校验
 - **本地与云端同源 CI**：`scripts/ci-check.mjs` + `.github/workflows/ci.yml`（按改动路径自动过滤 `web` / `engine` / `render`）
 - **PR 短哈希预览**：`.github/workflows/pr-preview.yml`（同仓库分支 PR 自动推 Cloudflare Pages 短哈希快照，Bot 原地刷新同一条评论）
 - **发版管线**：`.github/workflows/release.yml`（`v*` Tag 触发三端构建、`ZIP_DEFLATED level 6` 打包、GitHub Release 与 Pages 部署）
 
 ## 7. 架构规范与远期 RFC (`docs/`)
 - **工程规格与领域约定 (`docs/specs/`)**
+  - [固件构建](./specs/MCU-FIRMWARE.md) · [双后端打包](./specs/MCU-DESKTOP.md) · [A/B 与调试](./specs/MCU-BENCHMARK.md)
   - [跨模块硬契约](./specs/ARCHITECTURE-CONTRACT.md)
   - [官方客户端 REA 规格](./specs/OFFICIAL-CLIENT-REA-SPEC.md)
   - [渲染光照与材质规范](./specs/RENDER-LIGHTING-MATERIAL-SPEC.md)

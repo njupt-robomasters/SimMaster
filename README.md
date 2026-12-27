@@ -8,11 +8,11 @@
 <h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;机甲大师全流程仿真平台</h2>
 
 面向 **RoboMaster 2027** 的开源仿真平台，覆盖 **游戏直控、单片机仿真、自瞄仿真与导航仿真** 四大场景。<br />
-**网页端**打开浏览器即可体验 3D 赛场直控与跨网联机；**桌面端**内置便携 Renode 直接运行真实电控固件（STM32F407 / STM32H723），并通过 USB/IP 与 UDP 虚拟海康 U3V / UVC 工业相机、USB CDC 串口与 MID-360 激光雷达，无缝接入战队现有的自瞄与导航算法。
+**网页端**支持 3D 赛场直控和跨网联机。**桌面端**可用 Renode 1.17.1 或 QEMU 运行 STM32F407 / STM32H723 电控固件，与原生 MuJoCo 以 1 kHz 锁步。Windows 与 Linux 还可通过 USB/IP、UDP 将相机、USB CDC 串口与 MID-360 接入战队的视觉和导航程序。
 
 <p>
   <a href="https://preview.simmaster.pages.dev/"><img src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-preview.simmaster.pages.dev-2ea44f?style=flat" alt="在线体验" /></a>
-  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E7%AB%AF-Windows%20%7C%20Linux-0969da?style=flat" alt="下载桌面端" /></a>
+  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E7%AB%AF-Windows%20%7C%20Linux%20%7C%20macOS-0969da?style=flat" alt="下载桌面端" /></a>
   <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/version-v0.1.0-blue?style=flat" alt="Version v0.1.0" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT%20%2F%20CC%20BY--NC--SA%204.0-brightgreen?style=flat" alt="License" /></a>
 </p>
@@ -113,7 +113,7 @@
 | 仿真场景 | 运行形态 | 数据与外设链路 | 典型用途 |
 | :--- | :--- | :--- | :--- |
 | **游戏直控** | 网页端 / 桌面端 | 键鼠 · 手柄 · 触控 → MuJoCo 物理与 2027 裁判 → Direct-MQTT + WebRTC 跨网联机（4 通道 Proto3 `0.13.0`） | 7V7 / 3V3 / 1V1 战术对抗、操作手训练、跨网组队 |
-| **单片机仿真** | 桌面端（便携 Renode 1.17.1） | 真实 `.elf` 固件（STM32F407 / H723）↔ 1 kHz 原生 MuJoCo 锁步 · CAN / FDCAN / UART / IMU · 虚拟 VT13 & 裁判链路 · OpenOCD 虚拟 SWD/GDB & 100 Hz 示波器 | 不接实车跑通电控固件、IDE 断点调试与控制参数整定 |
+| **单片机仿真** | 桌面端（Renode 1.17.1 / QEMU） | 真实 `.elf` 固件（STM32F407 / H723）↔ 1 kHz 原生 MuJoCo 锁步 · CAN / FDCAN / UART / IMU · 虚拟 VT13 & 裁判链路 · OpenOCD 虚拟 SWD/GDB & 100 Hz 示波器 | 不接实车跑通电控固件、IDE 断点调试与控制参数整定 |
 | **自瞄仿真** | 桌面端 → WSL2 / Linux / Docker | 低曝光工业相机实时渲染 → USB/IP 虚拟海康 U3V（`2bdf:0001`，支持 GenICam 曝光/增益同步）与 UVC（`/dev/video*`）→ 视觉自瞄 → USB CDC 串口（`/dev/ttyACM*`）回传电控 | 装甲板识别、预测跟踪、曝光联动与弹道闭环联调 |
 | **导航仿真** | 桌面端 → WSL2 / Linux / Docker | 3D 场景扫描点云与 IMU → 标准 Livox MID-360 UDP 协议（点云 `:56300` / IMU `:56400`）→ SLAM 定位与路径规划 → USB CDC 串口下发底盘指令 | 建图重定位、过洞/爬坡避障规划与自主哨兵联调 |
 
@@ -129,10 +129,13 @@
 
 ### 方式 2：下载便携桌面端（解压即用）
 
-前往 **[GitHub Releases][releases]** 下载对应平台便携压缩包，核对 `SHA256SUMS.txt` 后解压运行（内置前端、共享资产、`.NET 8` 本地引擎、硬件光追渲染器与便携 Renode 运行时）：
+核对 `SHA256SUMS.txt` 后解压对应平台的便携包。已发布的版本见 **[GitHub Releases][releases]**，本机构建见 `release/dist/`。
 
 - **Windows (`x64`)**：解压 `SimMaster-<version>-win-x64.zip`，运行 **`SimMaster.exe`**
 - **Linux (`x64`)**：解压 `SimMaster-<version>-linux-x64.zip`，终端执行 **`./SimMaster`**
+- **macOS（Apple Silicon）** 解压 `SimMaster-<version>-osx-arm64.zip`，打开 **`SimMaster.app`**。
+
+双后端包在「战车与操控 → 单片机仿真 → 仿真后端」切换。macOS 使用 WebGPU / WebGL2，提供 OpenOCD 虚拟调试。原生光追与 USB/IP 外设挂载适用于 Windows 和 Linux。参见[固件](docs/specs/MCU-FIRMWARE.md)、[桌面组装](docs/specs/MCU-DESKTOP.md)与[同机 A/B 和调试](docs/specs/MCU-BENCHMARK.md)。
 
 ### 方式 3：从源码构建与外设联调
 
@@ -152,7 +155,7 @@ Windows 使用 **`.\SimMaster.ps1`**，Linux / macOS 使用 **`./SimMaster.sh`**
 | `... doctor` | 体检本机已装/缺失工具链及当前可开发范围 |
 | `... web` | 启动本地解包网页版预览服务并打开浏览器（加 `--dev` 进入 Vite 热重载） |
 | `... desktop` | 启动本地便携桌面端（加 `--dev` 进入 Electron 开发模式） |
-| `... build [web\|desktop\|engine\|render\|all]` | 按目标构建（`web`/`desktop`/`all` 同步打包至 `release/`） |
+| `... build [web\|desktop\|engine\|qemu\|render\|all]` | 按目标构建（`web`/`desktop`/`all` 同步打包至 `release/`） |
 | `... test [web\|desktop\|scripts\|engine\|all]` | 按模块运行单元测试 |
 | `... ci [web\|engine\|render\|all] [--fast]` | 运行本地与云端同源 CI 校验 |
 | `... clean [--all]` | 清理 `build/` 中间产物（加 `--all` 一并清理 `release/` 与 `tmp/`） |
@@ -176,7 +179,7 @@ python3 SimSensors.py lidar check      # 校验 MID-360 UDP 发现、点云与 I
 | :--- | :--- |
 | **[全景架构思维导图与数据流图](docs/ARCHITECTURE-MAP.md)** | Markmap 全仓模块导图、[Mermaid 拓扑与 CI/PR 闭环图](docs/ARCHITECTURE-DIAGRAMS.md)、[硬契约](docs/specs/ARCHITECTURE-CONTRACT.md)与远期 [RFC](docs/rfcs/) |
 | **[机器人包制作与配置指南](docs/robot-package-guide.md)** | 右手 Z-up 坐标系规范、`robot.json` / `mujoco.xml` / `materials.json` / `ecu.json` 结构与资产压缩管线 |
-| **[单片机仿真、SWD 调试与算法外设桥接指南](docs/mcu-and-sensors-guide.md)** | Renode 1 kHz 仿真、虚拟 VT13、100 Hz 示波器、OpenOCD SWD/GDB、WSL2/Linux USB/IP 相机与串口、MID-360 雷达与 `SimSensors.py` |
+| **[单片机仿真、SWD 调试与算法外设桥接指南](docs/mcu-and-sensors-guide.md)** | Renode / QEMU 1 kHz 仿真、虚拟 VT13、100 Hz 示波器、OpenOCD SWD/GDB、WSL2/Linux USB/IP 相机与串口、MID-360 雷达与 `SimSensors.py` |
 | **[WebRTC 多人联机部署指南](docs/multiplayer-webrtc-guide.md)** | 4 通道 Proto3 契约、无账号 PKCS#8 身份、MQTT/Nostr 信令池配置、STUN 路径诊断与自建 `coturn` TURN 中继 |
 | **[CAD 源图纸与离线加工管线](cad/README.md)** | 官方 2027 STEP 图纸校验、OCCT 网格剖分、MJCF 碰撞生成与 `pnpm run assets:build` 压制流程 |
 

@@ -8,11 +8,11 @@
 <h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;机甲大师全流程仿真平台</h2>
 
 An open-source simulation platform for **RoboMaster 2027** covering **direct gameplay, MCU firmware emulation, auto-aim vision, and SLAM navigation**.<br />
-Launch the **Web edition** in your browser for instant 3D play and cross-network multiplayer; run the **Desktop edition** with bundled portable Renode to execute real STM32F407 / STM32H723 firmware and expose virtual Hikvision U3V / UVC industrial cameras, USB CDC serial ports, and Livox MID-360 LiDAR over USB/IP & UDP straight into your team's existing vision and navigation stacks.
+The **Web edition** supports direct control in a 3D arena and online play. The **Desktop edition** runs STM32F407 and STM32H723 firmware on Renode 1.17.1 or QEMU in lockstep with native MuJoCo at 1 kHz. Windows and Linux also support virtual cameras, USB CDC and MID-360 through USB/IP and UDP.
 
 <p>
   <a href="https://preview.simmaster.pages.dev/"><img src="https://img.shields.io/badge/web%20demo-preview.simmaster.pages.dev-2ea44f?style=flat" alt="Web Demo" /></a>
-  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/desktop-Windows%20%7C%20Linux-0969da?style=flat" alt="Desktop Downloads" /></a>
+  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/desktop-Windows%20%7C%20Linux%20%7C%20macOS-0969da?style=flat" alt="Desktop Downloads" /></a>
   <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/version-v0.1.0-blue?style=flat" alt="Version v0.1.0" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT%20%2F%20CC%20BY--NC--SA%204.0-brightgreen?style=flat" alt="License" /></a>
 </p>
@@ -113,7 +113,7 @@ One shared 3D arena and official 2027 referee ruleset connects direct gameplay, 
 | Workflow | Runtime | Data & Peripheral Pipeline | Typical Use Cases |
 | :--- | :--- | :--- | :--- |
 | **Direct Gameplay** | Web / Desktop | Keyboard/Mouse · Gamepad · Touch → MuJoCo physics & 2027 Referee → Direct-MQTT + WebRTC peer-to-peer multiplayer (4-ch Proto3 `0.13.0`) | 7V7 / 3V3 / 1V1 scrimmages, operator training, zero-install online rooms |
-| **MCU Firmware** | Desktop (Portable Renode 1.17.1) | Real `.elf` binaries (STM32F407 / H723) ↔ 1 kHz native MuJoCo lockstep · CAN / FDCAN / UART / IMU · Virtual VT13 & Referee · OpenOCD SWD/GDB & 100 Hz Oscilloscope | Run real embedded firmware without physical hardware, step-debug in IDE, tune controllers |
+| **MCU Firmware** | Desktop (Renode 1.17.1 / QEMU) | Real `.elf` binaries (STM32F407 / H723) ↔ 1 kHz native MuJoCo lockstep · CAN / FDCAN / UART / IMU · Virtual VT13 & Referee · OpenOCD SWD/GDB & 100 Hz Oscilloscope | Run real embedded firmware without physical hardware, step-debug in IDE, tune controllers |
 | **Auto-Aim Vision** | Desktop → WSL2 / Linux / Docker | Low-exposure industrial camera → USB/IP virtual Hikvision U3V (`2bdf:0001`, live GenICam exposure/gain sync) & UVC (`/dev/video*`) → Vision pipeline → USB CDC (`/dev/ttyACM*`) back to MCU | Armor detection, target prediction, exposure control & ballistic closed-loop tuning |
 | **SLAM Navigation** | Desktop → WSL2 / Linux / Docker | 3D scene point cloud & IMU → Standard Livox MID-360 UDP (`:56300` point cloud / `:56400` IMU) → SLAM & path planner → USB CDC chassis commands | Mapping, relocalization, tunnel/ramp planning & autonomous sentry validation |
 
@@ -129,10 +129,13 @@ Launch the Web edition directly for instant 3D arenas, physics simulation, and W
 
 ### Option 2: Download Portable Desktop Edition
 
-Download the portable archive from **[GitHub Releases][releases]**, verify `SHA256SUMS.txt`, extract, and launch — frontend, shared assets, `.NET 8` Engine, native Ray-Tracing renderer, and portable Renode are all bundled:
+Verify the archive against `SHA256SUMS.txt` before extracting. Published builds are on **[GitHub Releases][releases]**. Local builds go to `release/dist/`.
 
 - **Windows (`x64`)**: Extract `SimMaster-<version>-win-x64.zip` and run **`SimMaster.exe`**
 - **Linux (`x64`)**: Extract `SimMaster-<version>-linux-x64.zip` and run **`./SimMaster`**
+- **macOS (Apple silicon)** Extract `SimMaster-<version>-osx-arm64.zip` and open **`SimMaster.app`**.
+
+In a dual-backend build, select **Robot & Control → MCU simulation → Backend**. macOS supports WebGPU, WebGL2 and virtual OpenOCD. Native ray tracing and USB/IP mounting are available on Windows and Linux. See [firmware](docs/specs/MCU-FIRMWARE.md), [packaging](docs/specs/MCU-DESKTOP.md) and [A/B tests and debugging](docs/specs/MCU-BENCHMARK.md).
 
 ### Option 3: Build from Source & Peripheral Verification
 
@@ -152,7 +155,7 @@ Use **`.\SimMaster.ps1`** on Windows or **`./SimMaster.sh`** on Linux / macOS. R
 | `... doctor` | Inspect installed runtimes and ready development scopes |
 | `... web` | Serve the latest unpacked Web build in your browser (`--dev` for Vite HMR) |
 | `... desktop` | Launch the portable Desktop app (`--dev` for Electron dev mode) |
-| `... build [web\|desktop\|engine\|render\|all]` | Build selected target (`web`/`desktop`/`all` also package into `release/`) |
+| `... build [web\|desktop\|engine\|qemu\|render\|all]` | Build selected target (`web`/`desktop`/`all` also package into `release/`) |
 | `... test [web\|desktop\|scripts\|engine\|all]` | Run unit tests for the selected scope |
 | `... ci [web\|engine\|render\|all] [--fast]` | Run the shared local/CI verification suite |
 | `... clean [--all]` | Remove `build/` intermediates (`--all` also clears `release/` and `tmp/`) |
@@ -176,7 +179,7 @@ python3 SimSensors.py lidar check      # Verify MID-360 UDP discovery, point clo
 | :--- | :--- |
 | **[Architecture Map & Diagrams](docs/ARCHITECTURE-MAP.md)** | Markmap full-repo mindmap, [Mermaid topology & CI/PR workflows](docs/ARCHITECTURE-DIAGRAMS.md), [hard contracts](docs/specs/ARCHITECTURE-CONTRACT.md) & [RFCs](docs/rfcs/) |
 | **[Robot Package Guide](docs/robot-package-guide.md)** | Right-handed Z-up conventions, `robot.json` / `mujoco.xml` / `materials.json` / `ecu.json` schemas & asset compression |
-| **[MCU Simulation & Algorithm Sensors Guide](docs/mcu-and-sensors-guide.md)** | Renode 1 kHz simulation, virtual VT13, 100 Hz oscilloscope, OpenOCD SWD/GDB, WSL2/Linux USB/IP cameras & serial, MID-360 LiDAR & `SimSensors.py` |
+| **[MCU Simulation & Algorithm Sensors Guide](docs/mcu-and-sensors-guide.md)** | Renode / QEMU 1 kHz simulation, virtual VT13, 100 Hz oscilloscope, OpenOCD SWD/GDB, WSL2/Linux USB/IP cameras & serial, MID-360 LiDAR & `SimSensors.py` |
 | **[WebRTC Multiplayer Guide](docs/multiplayer-webrtc-guide.md)** | 4-channel Proto3 contract, zero-account PKCS#8 identity, MQTT/Nostr relays, STUN diagnostics & self-hosted `coturn` TURN |
 | **[CAD Source & Offline Pipeline](cad/README.md)** | Official 2027 STEP checksums, OCCT tessellation, MJCF collision generation & `pnpm run assets:build` |
 
