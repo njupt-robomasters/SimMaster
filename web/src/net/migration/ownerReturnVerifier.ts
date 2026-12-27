@@ -53,6 +53,8 @@ export function isValidCheckpointShape(cp: unknown): cp is AuthoritativeRoomChec
   if (!Array.isArray(candidate.propState)) return false;
   if (!Array.isArray(candidate.robotStates)) return false;
   if (!Array.isArray(candidate.members)) return false;
+  if (candidate.unreachablePeerIds !== undefined && (!Array.isArray(candidate.unreachablePeerIds) ||
+      !candidate.unreachablePeerIds.every(id => typeof id === 'string' && id.length > 0))) return false;
   if (
     candidate.lobbyRules !== undefined &&
     (candidate.lobbyRules === null || typeof candidate.lobbyRules !== 'object' || Array.isArray(candidate.lobbyRules))
@@ -263,6 +265,8 @@ export async function applyInboundHostClaim(
   );
   if (!ownerCheck.allowed || !state.active || msg.authorityEpoch < state.authorityEpoch) return;
 
+  if ((state.mutationFrozen || state.status === 'electing') && fromPeerId !== state.actingHostPeerId && !ownerCheck.verifiedOwnerClaim &&
+      !isKnownVerifiedRoomPeer(state, fromPeerId, msg.claimedByPublicId)) return;
   const now = ops.nowFn();
   const localActingNow = isLocalActing();
   const isLocalOriginalOwner =
@@ -337,7 +341,7 @@ export async function applyInboundHostClaim(
     // Non-acting peers must reject unauthenticated higher-epoch claims while the current acting host
     // heartbeat is still fresh and no election is underway (unless this is a cryptographically verified owner return).
     const isCurrentHostHealthy =
-      state.actingHostPeerId !== null &&
+      state.actingHostPeerId !== null && !state.mutationFrozen &&
       state.status !== 'electing' &&
       now - state.lastHostHeartbeatMs < ops.hostTimeoutMs;
     if (isCurrentHostHealthy && !ownerCheck.verifiedOwnerClaim) {
@@ -360,7 +364,7 @@ export async function applyInboundHostClaim(
   if (!hostOrEpochChanged && msg.checkpoint && msg.checkpoint.seq <= state.checkpointSeq) return;
   Object.assign(state, {
     authorityEpoch: msg.authorityEpoch, actingHostPeerId: fromPeerId, actingHostPublicId: msg.claimedByPublicId,
-    status: msg.status, unreachablePeerIds: [...remoteUnreachable], lastHostHeartbeatMs: now,
+    status: msg.status, unreachablePeerIds: [...remoteUnreachable], lastHostHeartbeatMs: now, mutationFrozen: false,
     lastTransitionAtMs: now, pendingElectionExpectedWinner: null, ownerReturnRequestedToPeerId: null,
   });
   if (!state.originalHostPublicId && msg.originalHostPublicId) state.originalHostPublicId = msg.originalHostPublicId;
@@ -786,6 +790,7 @@ export class OwnerReturnVerifier {
       actingHostPublicId: identity.publicPlayerId,
       authorityEpoch: msg.authorityEpoch,
       status: 'normal',
+      mutationFrozen: false,
       unreachablePeerIds: [],
       lastHostHeartbeatMs: now,
       lastTransitionAtMs: now,

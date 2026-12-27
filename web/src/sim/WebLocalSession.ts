@@ -168,6 +168,7 @@ export class WebLocalSession implements ISimulationSession {
   private controlSource: ControlSource = 'direct';
   private authoritativeOnlineSeatsProvider: (() => ReadonlySet<number> | null) | null = null;
   private authoritativeMatchTick: MatchTickMsg | null = null;
+  private adjudicationSuspended = false;
   private monotonicResetSequence = 0;
   private hasStartedArenaOnce = false;
   private transitionToken = 0;
@@ -527,6 +528,11 @@ export class WebLocalSession implements ISimulationSession {
     if (this.isSpectator && this.observedRobotId === robotId) this.latestMatchSnapshot = this.buildMatchSnapshot();
   }
 
+  /** Keep rendering, camera and local driving alive while an isolated peer has no authority. */
+  setAdjudicationSuspended(suspended: boolean): void {
+    this.adjudicationSuspended = suspended;
+  }
+
   /**
    * Registers an authoritative multiplayer online seat provider (wired by `MultiplayerSessionBridge`).
    * Used during `reset_match` so ONLY currently online seated members remain active and EVERY ghost,
@@ -592,7 +598,7 @@ export class WebLocalSession implements ISimulationSession {
 
   /** A guest reports the trip and takes its penalty from the host's next snapshot. */
   applyLocalChassisOverpower(robotId: number): void {
-    if (this.isSpectator || robotId !== this.localRobotId) return;
+    if (this.adjudicationSuspended || this.isSpectator || robotId !== this.localRobotId) return;
     if (!this.authoritativeMatchTick) {
       if (!this.referee.applyChassisOverpower(robotId)) return;
       this.latestMatchSnapshot = this.buildMatchSnapshot();
@@ -693,6 +699,7 @@ export class WebLocalSession implements ISimulationSession {
     origin: Vec3Tuple,
     velocity: Vec3Tuple,
   ): ProjectileInstance | null {
+    if (this.adjudicationSuspended) return null;
     const vx = Number.isFinite(velocity.x) ? velocity.x : 0;
     const vy = Number.isFinite(velocity.y) ? velocity.y : 0;
     const vz = Number.isFinite(velocity.z) ? velocity.z : 0;
@@ -824,7 +831,9 @@ export class WebLocalSession implements ISimulationSession {
    */
   applyAuthoritativeMatchTick(tick: MatchTickMsg | null): void {
     const prevStage = this.referee.currentStage;
+    const previous = this.authoritativeMatchTick;
     this.authoritativeMatchTick = tick;
+    if (!tick) this.referee.clearRuneCorrection();
     if (tick) {
       const preserveOnlineRobotId =
         !this.isSpectator && this.localRobotId > 0 && this.pilotedRobotIds.has(this.localRobotId)
@@ -847,7 +856,10 @@ export class WebLocalSession implements ISimulationSession {
           }
         }
       }
-      this.referee.hydrateFromMatchTick(tick, { preserveOnlineRobotId });
+      this.referee.hydrateFromMatchTick(tick, {
+        preserveOnlineRobotId,
+        smoothRune: Boolean(previous?.rune && previous.resetSequence === tick.resetSequence),
+      });
       if (prevStage !== MATCH_STAGE.InProgress && tick.stage === MATCH_STAGE.InProgress) {
         this.clearRecordedShotSpeeds();
       }
@@ -1480,6 +1492,7 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   applyRefereeCommand(action: string, targetId?: number, value?: number): void {
+    if (this.adjudicationSuspended) return;
     const normalizedAction =
       action === 'set-robot-hp' || action === 'set_robot_hp' ? 'set-hp' : action;
     const resolvedTarget = targetId ?? (this.localRobotId > 0 ? this.localRobotId : 3);
@@ -2084,7 +2097,7 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   sendPlayerAction(action: PlayerActionKind, amount?: number): void {
-    if (this.isSpectator || this.localRobotId <= 0) return;
+    if (this.adjudicationSuspended || this.isSpectator || this.localRobotId <= 0) return;
     let respawned = false;
     switch (action) {
       case 'buy-ammo':
@@ -2276,13 +2289,13 @@ export class WebLocalSession implements ISimulationSession {
     if (physOut.localOverpowerTripped) this.applyLocalChassisOverpower(this.localRobotId);
 
     // 5. Advance authoritative 2027 Referee at 1.0x `worldDtSec` (NEVER slowed by local host!)
-    this.syncOnlinePositions();
-    if (this.localRobotId > 0) {
-      if (this.referee.updatePowerRuneHold(this.localRobotId, this.powerRuneKeyHeld, worldDtSec)) {
+    if (!this.adjudicationSuspended) {
+      this.syncOnlinePositions();
+      if (this.localRobotId > 0 && this.referee.updatePowerRuneHold(this.localRobotId, this.powerRuneKeyHeld, worldDtSec)) {
         this.propController.clearEnergyOverrideForLiveRune();
       }
+      this.referee.advance(worldDtSec);
     }
-    this.referee.advance(worldDtSec);
     if (stage !== MATCH_STAGE.InProgress && this.referee.currentStage === MATCH_STAGE.InProgress) {
       this.resetTransientFieldRuntime(false);
     }
@@ -2418,6 +2431,7 @@ export class WebLocalSession implements ISimulationSession {
       canDriveRobot &&
       !postScreenBlocked &&
       postLocalRails.shooterPowerOn &&
+      !this.adjudicationSuspended &&
       triggerWantsFire &&
       localState &&
       camOut.mounts &&
@@ -2461,7 +2475,7 @@ export class WebLocalSession implements ISimulationSession {
 
     // 9. Step 1 ms Ballistics at 1.0x `worldDtSec` and apply 2027 0x0206 hits to Referee
     const rawArmorHits = this.ballistics.step(worldDtSec, targets, computeBallisticsWorldBounds(this.arenaId));
-    const armorHits = this.armorHitFilter
+    const armorHits = this.adjudicationSuspended ? [] : this.armorHitFilter
       ? rawArmorHits.filter((hit) => this.armorHitFilter!(hit))
       : rawArmorHits;
     this.lastArmorHits = armorHits;
@@ -2656,7 +2670,7 @@ export class WebLocalSession implements ISimulationSession {
 
     const rune = tick.rune
       ? {
-          angleRad: tick.rune.angle ?? base.rune.angleRad,
+          angleRad: base.rune.angleRad,
           direction: (tick.rune.direction === -1 ? -1 : 1) as 1 | -1,
           redStage: tick.rune.red?.stage ?? base.rune.redStage,
           blueStage: tick.rune.blue?.stage ?? base.rune.blueStage,

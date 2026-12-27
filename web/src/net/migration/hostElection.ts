@@ -45,6 +45,10 @@ export interface ElectionCandidateInput {
 
 export interface HostElectionInput {
   candidates: readonly ElectionCandidateInput[];
+  /** Last verified online roster, before transport failures removed local candidates. */
+  totalOnline?: number;
+  localPeerId?: string;
+  originalHostPublicId?: string | null;
   requireLocalEngine?: boolean;
   gossipReportedPeerIds?: ReadonlySet<string>;
 }
@@ -180,6 +184,7 @@ export function applyInboundHostStepDown(
     actingHostPeerId: msg.newHostPeerId,
     actingHostPublicId: msg.newHostPublicId || null,
     status: 'migrated',
+    mutationFrozen: false,
     unreachablePeerIds: [],
     checkpointSeq: 0,
     lastHostHeartbeatMs: now,
@@ -194,16 +199,25 @@ export function applyInboundHostStepDown(
   ops.callbacks.onStateDriftDetected?.(0, 0);
 }
 
+/** A partition needs an actual teammate plus a strict majority or the original owner. */
+export function coversRoomQuorum(covered: number, electorate: number, withOwner: boolean): boolean {
+  return covered > 1 && (covered * 2 > electorate || withOwner);
+}
+
 /** Pure, 100% deterministic full-mesh / degraded partial-mesh host election over candidate set `V`. */
 export function electNextHost(input: HostElectionInput): HostElectionResult {
   const uniqueMap = new Map<string, ElectionCandidateInput>();
-  for (const cand of input.candidates) if (cand.peerId) uniqueMap.set(cand.peerId, cand);
+  for (const cand of input.candidates) {
+    if (cand.peerId && cand.isVerified !== false) uniqueMap.set(cand.peerId, cand);
+  }
   const candidates = Array.from(uniqueMap.values());
   if (candidates.length === 0) {
     return { winner: null, status: 'degraded-partial-mesh', unreachablePeerIds: [], rankings: [] };
   }
 
   const total = candidates.length;
+  const electorate = Math.max(total, input.totalOnline ?? total);
+  const owner = candidates.find(c => c.publicPlayerId === input.originalHostPublicId);
   const entries = candidates.map((c) => {
     let coveredCount = 1, maxRttMs = 0, rttSum = 0, rttCount = 0;
     const unreachablePeerIds: string[] = [];
@@ -226,16 +240,11 @@ export function electNextHost(input: HostElectionInput): HostElectionResult {
       coveredCount, totalCandidates: total, isFullMesh: coveredCount === total,
       maxRttMs, avgRttMs: rttCount > 0 ? rttSum / rttCount : 0, unreachablePeerIds,
     };
-    return { summary, isVerified: c.isVerified !== false };
+    return summary;
   });
 
   const requireEngine = Boolean(input.requireLocalEngine);
-  entries.sort((ea, eb) => {
-    // Cryptographically verified room members strictly outrank unverified newcomers
-    // so a mid-handshake partition can never elect an unverified peer that other halves reject (SEC-2.2).
-    if (ea.isVerified !== eb.isVerified) return ea.isVerified ? -1 : 1;
-    const a = ea.summary;
-    const b = eb.summary;
+  entries.sort((a, b) => {
     if (a.coveredCount !== b.coveredCount) return b.coveredCount - a.coveredCount;
     if (requireEngine && a.hasLocalEngine !== b.hasLocalEngine) return a.hasLocalEngine ? -1 : 1;
     // Combat players (`role === 0`) are strictly prioritized over spectators (`role !== 0`).
@@ -249,16 +258,22 @@ export function electNextHost(input: HostElectionInput): HostElectionResult {
     return pubCmp !== 0 ? pubCmp : compareStringsLex(a.peerId, b.peerId);
   });
 
-  const summaries = entries.map((e) => e.summary);
-  // Pending peers still count toward mesh coverage, but cannot take authority
-  // when the last verified member leaves before their challenge completes.
-  const winner = entries.find((entry) => entry.isVerified)?.summary;
-  if (!winner) return { winner: null, status: 'degraded-partial-mesh', unreachablePeerIds: [], rankings: summaries };
+  // Losing links (including the old host) cannot shrink the denominator. A stale report
+  // from an inaccessible majority is never evidence that this partition may host.
+  const local = entries.find(c => c.peerId === input.localPeerId);
+  const winner = entries.find(c => {
+    if (input.localPeerId && (!local || c.unreachablePeerIds.includes(input.localPeerId))) return false;
+    if (c.coveredCount === 1) return electorate === 1 && c.peerId === owner?.peerId;
+    return coversRoomQuorum(c.coveredCount, electorate, Boolean(owner && !c.unreachablePeerIds.includes(owner.peerId)));
+  });
+  if (!winner) {
+    return { winner: null, status: 'degraded-partial-mesh', unreachablePeerIds: local?.unreachablePeerIds ?? [], rankings: entries };
+  }
   return {
     winner,
     status: winner.isFullMesh ? 'migrated' : 'degraded-partial-mesh',
     unreachablePeerIds: [...winner.unreachablePeerIds],
-    rankings: summaries,
+    rankings: entries,
   };
 }
 
@@ -354,12 +369,9 @@ export function buildElectionCandidates(params: {
     if (m.peerId) memberByPeer.set(m.peerId, m);
   }
 
-  const hasVerifiedRoster =
-    params.knownMembers.some((m) => m.isVerifiedIdentity) ||
-    Boolean(state.knownVerifiedPeers && state.knownVerifiedPeers.size > 0);
   const isCandidateVerified = (peerId: string, publicPlayerId: string, member?: RoomMemberView): boolean => {
-    if (!hasVerifiedRoster) return true;
-    if (member?.isVerifiedIdentity) return true;
+    if (member) return Boolean(member.isVerifiedIdentity && member.isOnline &&
+      (!publicPlayerId || member.publicPlayerId === publicPlayerId));
     if (
       peerId === state.selfPeerId &&
       state.originalHostPublicId !== null &&
@@ -367,7 +379,7 @@ export function buildElectionCandidates(params: {
     ) {
       return true;
     }
-    return isKnownVerifiedRoomPeer(state, peerId, publicPlayerId || undefined);
+    return false;
   };
 
   const filteredSelf = filterReachable(params.directReachablePeers, state.selfPeerId);
@@ -389,7 +401,7 @@ export function buildElectionCandidates(params: {
     }
     if (isExcluded(peerId) || peerId === state.selfPeerId) continue;
     const knownMember = memberByPeer.get(peerId);
-    const pubId = rec.msg.publicPlayerId || knownMember?.publicPlayerId || '';
+    const pubId = knownMember?.publicPlayerId || rec.msg.publicPlayerId || '';
     candidateMap.set(peerId, {
       peerId,
       publicPlayerId: pubId,
@@ -477,6 +489,8 @@ export function applyInboundHeartbeat(
     return;
   }
 
+  if ((state.mutationFrozen || state.status === 'electing') && fromPeerId !== state.actingHostPeerId &&
+      !isKnownVerifiedRoomPeer(state, fromPeerId, msg.hostPublicId)) return;
   const localCandidate = currentAuthorityCandidate(state, ops.callbacks);
   const remoteUnreachableCount =
     typeof msg.unreachableCount === 'number' && Number.isSafeInteger(msg.unreachableCount) && msg.unreachableCount >= 0
@@ -526,6 +540,7 @@ export function applyInboundHeartbeat(
       actingHostPeerId: fromPeerId,
       actingHostPublicId: msg.hostPublicId,
       status: msg.status,
+      mutationFrozen: false,
       unreachablePeerIds: [],
       checkpointSeq: 0,
       lastHostHeartbeatMs: now,
@@ -540,7 +555,7 @@ export function applyInboundHeartbeat(
 
   // Non-acting peers must NOT abandon a healthy current acting host on an unauthenticated higher-epoch heartbeat.
   const isCurrentHostHealthy =
-    state.actingHostPeerId !== null &&
+    state.actingHostPeerId !== null && !state.mutationFrozen &&
     state.status !== 'electing' &&
     now - state.lastHostHeartbeatMs < ops.hostTimeoutMs;
   if (
@@ -574,11 +589,19 @@ export function applyInboundHeartbeat(
     if (!state.originalHostPublicId && msg.originalHostPublicId) state.originalHostPublicId = msg.originalHostPublicId;
     // SECURITY (SEC-2): NEVER set state.originalHostPeerId from an unverified host_heartbeat.
     state.lastHostHeartbeatMs = now;
-    if ((state.status === 'electing' || isInitialUnattached || epochOrHostChanged) && fromPeerId !== state.selfPeerId) {
+    const recovered = state.mutationFrozen && fromPeerId !== state.selfPeerId;
+    if ((recovered || state.status === 'electing' || isInitialUnattached || epochOrHostChanged) && fromPeerId !== state.selfPeerId) {
       state.status = msg.status;
       state.pendingElectionExpectedWinner = null;
+      state.mutationFrozen = false;
+      state.unreachablePeerIds = [];
+      state.excludedElectionPeerIds.clear();
+      state.departedPeerIds.clear();
+      if (recovered) state.lastEventMessage = null;
     }
-    if (wasLocalActing && !isLocalActing()) ops.callbacks.onAuthorityChanged?.(snapshotFromState(state), false);
+    if ((wasLocalActing || recovered || epochOrHostChanged) && !isLocalActing()) {
+      ops.callbacks.onAuthorityChanged?.(snapshotFromState(state), false);
+    }
 
     // Anti-entropy drift check: if authoritative host advertises newer metaRevision or checkpoint seq,
     // request an immediate ordered Ch3 state resync so packet loss heals within 1 RTT.
@@ -629,6 +652,7 @@ export function assumeActingHostAuthority(
     actingHostPeerId: state.selfPeerId,
     actingHostPublicId: state.selfPublicId,
     status: isDegraded ? 'degraded-partial-mesh' : 'migrated',
+    mutationFrozen: false,
     unreachablePeerIds: unreachable,
     lastHostHeartbeatMs: now,
     lastTransitionAtMs: now,

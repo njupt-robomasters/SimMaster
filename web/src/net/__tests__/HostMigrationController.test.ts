@@ -18,6 +18,7 @@ import {
 } from '../HostMigrationController';
 import { LocalEngineClient } from '../LocalEngineClient';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
+import { electionMember, joinElectionWitness } from './roomRecoveryFixture';
 
 class MemoryStorage implements StorageLike {
   private readonly map = new Map<string, string>();
@@ -810,7 +811,7 @@ describe('HostMigrationController — Full-Mesh Election, Partial-Mesh Fallback 
           outboundToImpostor.push({ ch, bytes });
         },
         getLocalIdentity: () => actingIdentity,
-        getDirectReachablePeers: () => ({ 'peer-impostor': 12 }),
+        getDirectReachablePeers: () => ({ 'peer-impostor': 12, witness: 8 }),
         getLocalHasEngine: () => false,
         captureCheckpointState: () => ({
           matchTick: { sequence: 55, redScore: 10, blueScore: 9 },
@@ -820,7 +821,7 @@ describe('HostMigrationController — Full-Mesh Election, Partial-Mesh Fallback 
           robotParameters: null,
           propState: [],
           robotStates: [],
-          members: [],
+          members: [electionMember('peer-acting', actingIdentity.publicPlayerId), electionMember('witness', 'spectator', 1)],
         }),
         applyCheckpointState: () => {},
         onMigrationEvent: (ev) => actingEvents.push(ev),
@@ -1086,6 +1087,7 @@ describe('HostMigrationController — Full-Mesh Election, Partial-Mesh Fallback 
     await peerBMgr.joinRoomByCode('SMROOM-778899');
     await new Promise((r) => setTimeout(r, 80));
 
+    const witness = await joinElectionWitness(peerBMgr, '778899', { webrtcStrategyLoader: makeLoader('peer-witness') });
     // Host publishes authoritative match tick with controlRemainder & checkpoint
     hostMgr1.publishAuthoritativeMatchTick({
       stage: 4,
@@ -1143,5 +1145,6 @@ describe('HostMigrationController — Full-Mesh Election, Partial-Mesh Fallback 
 
     await hostMgr2.dispose();
     await peerBMgr.dispose();
+    await witness.dispose();
   });
 });

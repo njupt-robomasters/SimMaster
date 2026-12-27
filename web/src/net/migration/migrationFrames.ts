@@ -72,6 +72,8 @@ export interface AuthoritativeRoomCheckpoint {
   propState: PropPoseStateMsg[];
   robotStates: RemoteRobotSyncSnapshotEntry[];
   members: RoomMemberView[];
+  /** Verified peers absent from the current transport roster, retained until they rejoin. */
+  unreachablePeerIds?: string[];
   membership?: {
     departed: { publicPlayerId: string; isAdmin: boolean; remainingMs: number }[];
     kicked: string[];
@@ -196,6 +198,22 @@ export interface HostClaimMessage {
   ownerProof?: SignedIdentityResponse;
 }
 
+/** Ordered, direct Ch3 only. No configuration or issuer key belongs on the wire. */
+export interface RoomTurnMessage {
+  type: 'room_turn_credentials';
+  roomId: string;
+  authorityEpoch: number;
+  targetPeerId: string;
+  lease: { urls: string[]; username: string; credential: string; expiresAtUnixSec: number } | null;
+}
+
+/** An authenticated, explicit departure is distinct from a transport timeout. */
+export interface MemberDepartureMessage {
+  type: 'member_departure';
+  roomId: string;
+  authorityEpoch: number;
+}
+
 export interface StateSyncRequestMessage {
   type: 'state_sync_request';
   fromPeerId: string;
@@ -276,6 +294,8 @@ export type MigrationControlMessage =
   | HostHandoverSnapshotMessage
   | HostStepDownMessage
   | StateSyncRequestMessage
+  | RoomTurnMessage
+  | MemberDepartureMessage
   | FormationUpdateMessage;
 
 const VALID_MIGRATION_TYPES = new Set<MigrationControlMessage['type']>([
@@ -290,6 +310,8 @@ const VALID_MIGRATION_TYPES = new Set<MigrationControlMessage['type']>([
   'host_handover_snapshot',
   'host_step_down',
   'state_sync_request',
+  'room_turn_credentials',
+  'member_departure',
   'formation_update',
 ]);
 
@@ -693,6 +715,7 @@ export function buildCheckpointSnapshot(
       joints: { ...r.joints },
     })),
     members: members.map((m) => ({ ...m })),
+    ...(state.unreachablePeerIds.length ? { unreachablePeerIds: [...state.unreachablePeerIds] } : {}),
     ...(live.membership ? { membership: live.membership } : {}),
   };
 }
