@@ -20,6 +20,25 @@ const MANAGED_GPU_ENV_KEYS = Object.freeze([
   '__GLX_VENDOR_LIBRARY_NAME',
 ]);
 
+function resolveDotnetExecutable(repoRoot, resourcesPath, platform = process.platform) {
+  const bin = platform === 'win32' ? 'dotnet.exe' : 'dotnet';
+  const toolsDir = { win32: 'windows', darwin: 'macos', linux: 'linux' }[platform] || platform;
+  return [
+    path.join(resourcesPath, 'runtime', 'dotnet', bin),
+    path.join(repoRoot, 'tools', toolsDir, 'dotnet', bin),
+  ].find(file => fs.existsSync(file)) || 'dotnet';
+}
+
+function bundledMcuArgs(resourcesPath, platform = process.platform) {
+  const args = [];
+  for (const [backend, command] of [['renode', 'renode'], ['qemu', 'qemu-system-arm']]) {
+    const dir = path.join(resourcesPath, 'runtime', backend);
+    const binary = platform === 'win32' ? command + '.exe' : command;
+    if (fs.existsSync(path.join(dir, binary))) args.push('--' + backend + '-dir', dir);
+  }
+  return args;
+}
+
 function parseCliArgs(argv) {
   const result = {
     configDir: null,
@@ -448,6 +467,8 @@ module.exports = {
   DEFAULT_DESKTOP_CONFIG,
   MANAGED_GPU_ENV_KEYS,
   parseCliArgs,
+  resolveDotnetExecutable,
+  bundledMcuArgs,
   parseDeepLinkUrl,
   buildRelaunchArgs,
   parseEngineListeningPort,

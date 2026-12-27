@@ -55,7 +55,9 @@ extract_dist_zip_to_unpacked() {
     rm -rf "$tmp_dir"
     mkdir -p "$tmp_dir"
 
-    if command -v unzip >/dev/null 2>&1; then
+    if [[ "$(uname -s)" == "Darwin" ]] && command -v ditto >/dev/null 2>&1; then
+        ditto -x -k "$zip_path" "$tmp_dir" || { rm -rf "$tmp_dir"; return 1; }
+    elif command -v unzip >/dev/null 2>&1; then
         unzip -q "$zip_path" -d "$tmp_dir" || { rm -rf "$tmp_dir"; return 1; }
     else
         local py_bin=""
@@ -262,7 +264,7 @@ Commands:
                                                from release/dist/ if needed), or run Electron with --dev
   setup <web | desktop | engine | all>         Install scoped dependencies/tools on demand
                                                (prints usage guide when called without a target)
-  build [web | desktop | engine | render | all] [args...]
+  build [web | desktop | engine | qemu | render | all] [args...]
                                                Build target artifacts (web/desktop/all also package
                                                into release/unpacked/ and release/dist/)
   build-assets [args...]                       Build shared compressed 3D assets and manifest
@@ -285,9 +287,9 @@ Usage: ./SimMaster.sh setup <web | desktop | engine | all> [extra args...]
 
 Targets:
   web        Install Web + root workspace dependencies (sets ELECTRON_SKIP_BINARY_DOWNLOAD=1)
-             and generate Proto3 descriptors. Recommended for frontend / macOS work.
+             and generate Proto3 descriptors. Recommended for frontend work.
   desktop    Install full Node workspace dependencies (including Electron) and generate Proto3.
-  engine     Ensure repo-local portable Renode & MuJoCo (Win/Linux) and verify .NET 8+ SDK.
+  engine     Ensure repo-local portable Renode & MuJoCo and verify .NET 8+ SDK.
   all        Run both 'desktop' and 'engine' setup steps.
 EOF
 }
@@ -335,13 +337,13 @@ split_build_args() {
                 ENGINE_ARGS+=("$arg")
                 PKG_ARGS+=("$arg")
                 ;;
-            --output|-o|--version)
+            --output|-o|--version|--firmware-dir|--extra-firmware-dir)
                 if [[ $# -gt 0 ]]; then
                     PKG_ARGS+=("$arg" "$1")
                     shift
                 fi
                 ;;
-            --output=*|--version=*|--skip-zip|--no-electron-builder|--dry-run|--web-only|--skip-web)
+            --output=*|--version=*|--firmware-dir=*|--extra-firmware-dir=*|--with-qemu|--skip-zip|--no-electron-builder|--dry-run|--web-only|--skip-web)
                 PKG_ARGS+=("$arg")
                 ;;
             *)
@@ -415,22 +417,15 @@ dispatch_command() {
                     ;;
                 engine)
                     require_tool node; cd "$REPO_ROOT"
-                    if [[ "$(uname -s)" == "Darwin" ]]; then
-                        echo "[setup] macOS does not auto-download portable Renode/MuJoCo; inspect available tools below:"
-                        node scripts/doctor.mjs
-                    else
-                        node scripts/build-engine.mjs --ensure-renode "$@"
-                        node scripts/build-engine.mjs --ensure-mujoco "$@"
-                        node scripts/doctor.mjs
-                    fi
+                    node scripts/build-engine.mjs --ensure-renode "$@"
+                    node scripts/build-engine.mjs --ensure-mujoco "$@"
+                    node scripts/doctor.mjs
                     ;;
                 all)
                     require_tool node; require_tool pnpm; cd "$REPO_ROOT"
                     pnpm install "$@" && node scripts/gen-proto.mjs
-                    if [[ "$(uname -s)" != "Darwin" ]]; then
-                        node scripts/build-engine.mjs --ensure-renode
-                        node scripts/build-engine.mjs --ensure-mujoco
-                    fi
+                    node scripts/build-engine.mjs --ensure-renode
+                    node scripts/build-engine.mjs --ensure-mujoco
                     node scripts/doctor.mjs
                     ;;
                 *)
@@ -451,7 +446,7 @@ dispatch_command() {
             done
             if [[ $# -gt 0 ]]; then
                 case "$1" in
-                    web|desktop|engine|render|all) target="$1"; shift ;;
+                    web|desktop|engine|qemu|render|all) target="$1"; shift ;;
                 esac
             fi
             require_tool node; cd "$REPO_ROOT"
@@ -461,6 +456,8 @@ dispatch_command() {
                 node scripts/package-desktop.mjs --web-only "$@"
             elif [[ "$target" == "engine" ]]; then
                 node scripts/build-engine.mjs "$@"
+            elif [[ "$target" == "qemu" ]]; then
+                node scripts/build-qemu.mjs "$@"
             elif [[ "$target" == "render" ]]; then
                 node scripts/build-render.mjs "$@"
             elif [[ "$target" == "desktop" ]]; then

@@ -75,6 +75,9 @@ export function inspectEnvironment({
   const mujocoDir = path.join(repoRoot, 'tools', platDir, 'mujoco');
   const mujocoOk = isPortableMujocoInstalled(mujocoDir, mujocoLib);
 
+  const qemuBin = path.join('build', 'qemu', rid, isWin ? 'qemu-system-arm.exe' : 'qemu-system-arm');
+  const qemuOk = fs.existsSync(path.join(repoRoot, qemuBin));
+
   const pythonVer = isWin
     ? (runVersion('python', ['--version']) || runVersion('py', ['-3', '--version']))
     : (runVersion('python3', ['--version']) || runVersion('python', ['--version']));
@@ -87,6 +90,7 @@ export function inspectEnvironment({
   if (nodeOk && pnpmOk) readyScopes.push('web');
   if (nodeOk && pnpmOk && electronBinOk) readyScopes.push('desktop');
   if (dotnetInfo) readyScopes.push('engine');
+  if (qemuOk) readyScopes.push('qemu');
   if (renderSupported && cmakeVer && ninjaVer) readyScopes.push('render');
 
   return {
@@ -105,13 +109,14 @@ export function inspectEnvironment({
       {
         name: `Portable Renode ${RENODE_VERSION}`,
         ok: renodeOk,
-        detail: renodeOk ? `tools/${platDir}/renode` : (renderSupported ? 'not installed (setup engine)' : 'not auto-downloaded on macOS'),
+        detail: renodeOk ? `tools/${platDir}/renode` : 'not installed (setup engine)',
       },
       {
         name: `Portable MuJoCo ${MUJOCO_VERSION}`,
         ok: mujocoOk,
-        detail: mujocoOk ? `tools/${platDir}/mujoco` : (renderSupported ? 'not installed (setup engine)' : 'not auto-downloaded on macOS'),
+        detail: mujocoOk ? `tools/${platDir}/mujoco` : 'not installed (setup engine)',
       },
+      { name: 'QEMU MCU (optional)', ok: qemuOk, detail: qemuOk ? qemuBin : 'not built (build qemu)' },
       { name: 'Python 3 (optional)', ok: Boolean(pythonVer), detail: pythonVer || 'not found (only needed for assets/CAD)' },
       {
         name: 'CMake + Ninja (optional)',

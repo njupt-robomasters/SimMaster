@@ -26,6 +26,8 @@ const {
 const {
   MANAGED_GPU_ENV_KEYS,
   parseCliArgs,
+  resolveDotnetExecutable,
+  bundledMcuArgs,
   parseDeepLinkUrl,
   buildRelaunchArgs,
   parseEngineListeningPort,
@@ -440,6 +442,35 @@ test('resolveEffectiveGpuPreference derives boot preference from selectedAdapter
   }
 });
 
+for (const [platform, folder, suffix] of [['win32', 'windows', '.exe'], ['darwin', 'macos', ''], ['linux', 'linux', '']]) {
+  test(`${platform} uses only the host SDK and bundled emulators, preferring packaged dotnet`, () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop engine '));
+    const resources = path.join(root, 'Resources');
+    const touch = (...parts) => {
+      const file = path.join(...parts) + suffix;
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, '');
+      return file;
+    };
+    try {
+      assert.equal(resolveDotnetExecutable(root, resources, platform), 'dotnet');
+      const sdk = touch(root, 'tools', folder, 'dotnet', 'dotnet');
+      assert.equal(resolveDotnetExecutable(root, resources, platform), sdk);
+      const packaged = touch(resources, 'runtime', 'dotnet', 'dotnet');
+      assert.equal(resolveDotnetExecutable(root, resources, platform), packaged);
+      assert.deepEqual(bundledMcuArgs(resources, platform), []);
+      const qemu = touch(resources, 'runtime', 'qemu', 'qemu-system-arm');
+      assert.deepEqual(bundledMcuArgs(resources, platform), ['--qemu-dir', path.dirname(qemu)]);
+      const renode = touch(resources, 'runtime', 'renode', 'renode');
+      assert.deepEqual(bundledMcuArgs(resources, platform), [
+        '--renode-dir', path.dirname(renode), '--qemu-dir', path.dirname(qemu),
+      ]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
 test('desktop/src/main.cjs, preload.cjs, config.cjs and logger.cjs pass syntax check and P1 regression invariants', () => {
   const mainPath = path.resolve(__dirname, '../src/main.cjs');
   const preloadPath = path.resolve(__dirname, '../src/preload.cjs');
@@ -454,8 +485,6 @@ test('desktop/src/main.cjs, preload.cjs, config.cjs and logger.cjs pass syntax c
   const preloadSrc = fs.readFileSync(preloadPath, 'utf8');
   const configSrc = fs.readFileSync(configPath, 'utf8');
   assert.doesNotMatch(mainSrc, /['"]\.\.['"],\s*['"]SimMaster['"]/);
-  assert.match(mainSrc, /path\.join\(repoRoot,\s*'tools',\s*'windows',\s*'dotnet',\s*'dotnet\.exe'\)/);
-  assert.match(mainSrc, /path\.join\(repoRoot,\s*'tools',\s*'linux',\s*'dotnet',\s*'dotnet'\)/);
   assert.match(mainSrc, /require\('\.\/logger\.cjs'\)/);
   assert.match(mainSrc, /createDesktopLogger\(\{\s*logDir\s*\}\)/);
   assert.match(mainSrc, /const ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS = 4000;/);

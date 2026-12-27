@@ -15,6 +15,8 @@ const {
 
 const {
   parseCliArgs,
+  resolveDotnetExecutable,
+  bundledMcuArgs,
   parseDeepLinkUrl,
   buildRelaunchArgs,
   parseEngineListeningPort,
@@ -604,19 +606,6 @@ function resolveEngineLaunchSpec() {
   return null;
 }
 
-function resolveDotnetExecutable(repoRoot, resourcesPath) {
-  const candidates = [
-    path.join(resourcesPath, 'runtime', 'dotnet', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet'),
-    path.join(repoRoot, 'tools', 'windows', 'dotnet', 'dotnet.exe'),
-    path.join(repoRoot, 'tools', 'linux', 'dotnet', 'dotnet'),
-    'dotnet',
-  ];
-  for (const cand of candidates) {
-    if (cand === 'dotnet' || fs.existsSync(cand)) return cand;
-  }
-  return null;
-}
-
 function startEmbeddedEngineIfAvailable() {
   if (cli.noEngine || engineProcess) return;
   const spec = resolveEngineLaunchSpec();
@@ -638,11 +627,7 @@ function startEmbeddedEngineIfAvailable() {
   if (cli.enginePort !== null) {
     childArgs.push('--port', String(cli.enginePort));
   }
-  const renodeBin = process.platform === 'win32' ? 'renode.exe' : 'renode';
-  const bundledRenodeDir = path.join(resourcesPath, 'runtime', 'renode');
-  if (fs.existsSync(path.join(bundledRenodeDir, renodeBin))) {
-    childArgs.push('--renode-dir', bundledRenodeDir);
-  }
+  childArgs.push(...bundledMcuArgs(resourcesPath));
   const bundledAssetsDir = path.join(resourcesPath, 'app', 'web', 'assets');
   if (
     fs.existsSync(path.join(bundledAssetsDir, 'manifest.json')) ||

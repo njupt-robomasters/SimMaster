@@ -159,7 +159,7 @@ Commands:
                                                from release\dist\ if needed), or run Electron with --dev
   setup <web | desktop | engine | all>         Install scoped dependencies/tools on demand
                                                (prints usage guide when called without a target)
-  build [web | desktop | engine | render | all] [args...]
+  build [web | desktop | engine | qemu | render | all] [args...]
                                                Build target artifacts (web/desktop/all also package
                                                into release\unpacked\ and release\dist\)
   build-assets [args...]                       Build shared compressed 3D assets and manifest
@@ -275,10 +275,10 @@ function Split-BuildArgs([string[]]$InputArgs) {
         } elseif ($arg -like '--rid=*') {
             $engineArgs.Add($arg)
             $pkgArgs.Add($arg)
-        } elseif (($arg -in '--output', '-o', '--version') -and ($i + 1 -lt $InputArgs.Count)) {
+        } elseif (($arg -in '--output', '-o', '--version', '--firmware-dir', '--extra-firmware-dir') -and ($i + 1 -lt $InputArgs.Count)) {
             $val = $InputArgs[++$i]
             $pkgArgs.Add($arg); $pkgArgs.Add($val)
-        } elseif ($arg -like '--output=*' -or $arg -like '--version=*' -or ($arg -in '--skip-zip', '--no-electron-builder', '--dry-run', '--web-only', '--skip-web')) {
+        } elseif ($arg -like '--output=*' -or $arg -like '--version=*' -or $arg -like '--firmware-dir=*' -or $arg -like '--extra-firmware-dir=*' -or ($arg -in '--with-qemu', '--skip-zip', '--no-electron-builder', '--dry-run', '--web-only', '--skip-web')) {
             $pkgArgs.Add($arg)
         } else {
             $engineArgs.Add($arg)
@@ -386,7 +386,7 @@ function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
                 }
                 $target = 'all'
                 $buildRest = $Rest
-                if ($Rest.Count -gt 0 -and ($Rest[0].ToLowerInvariant() -in 'web', 'desktop', 'engine', 'render', 'all')) {
+                if ($Rest.Count -gt 0 -and ($Rest[0].ToLowerInvariant() -in 'web', 'desktop', 'engine', 'qemu', 'render', 'all')) {
                     $target = $Rest[0].ToLowerInvariant()
                     $buildRest = if ($Rest.Count -gt 1) { @($Rest[1..($Rest.Count - 1)]) } else { @() }
                 }
@@ -397,6 +397,8 @@ function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
                     Invoke-Step 'node' (@('scripts/package-desktop.mjs', '--web-only') + $buildRest)
                 } elseif ($target -eq 'engine') {
                     Invoke-Step 'node' (@('scripts/build-engine.mjs') + $buildRest)
+                } elseif ($target -eq 'qemu') {
+                    Invoke-Step 'node' (@('scripts/build-qemu.mjs') + $buildRest)
                 } elseif ($target -eq 'render') {
                     Invoke-Step 'node' (@('scripts/build-render.mjs') + $buildRest)
                 } elseif ($target -eq 'desktop') {

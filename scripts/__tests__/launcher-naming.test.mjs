@@ -905,7 +905,7 @@ test('SimMaster.ps1 and SimMaster.sh expose 1:1 parity for commands, targets, me
 
   for (const targetPattern of [
     /setup <web \| desktop \| engine \| all>/,
-    /build \[web \| desktop \| engine \| render \| all\]/,
+    /build \[web \| desktop \| engine \| qemu \| render \| all\]/,
     /test \[web \| desktop \| scripts \| engine \| all\]/,
     /ci \[web \| engine \| render \| all\]/,
   ]) {
@@ -922,7 +922,12 @@ test('SimMaster.ps1 and SimMaster.sh expose 1:1 parity for commands, targets, me
   assert.equal(ps1Raw.includes('install-deps'), false, 'SimMaster.ps1 must not retain obsolete install-deps command');
   assert.equal(shRaw.includes('install-deps'), false, 'SimMaster.sh must not retain obsolete install-deps command');
 
+  for (const flag of ['scripts/build-qemu.mjs', '--with-qemu', '--firmware-dir', '--extra-firmware-dir']) {
+    for (const launcher of [shRaw, ps1Raw]) assert.ok(launcher.includes(flag), flag);
+  }
+  assert.doesNotMatch(shRaw, /macOS does not auto-download/);
   const doctorReport = inspectDoctorEnv({ repoRoot: REPO_ROOT });
+  assert.ok(doctorReport.checks.some(c => c.name.startsWith('QEMU MCU')));
   assert.ok(doctorReport.rid.length > 0);
   assert.ok(Array.isArray(doctorReport.checks) && doctorReport.checks.length >= 6);
   assert.ok(Array.isArray(doctorReport.readyScopes));
