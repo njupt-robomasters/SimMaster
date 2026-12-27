@@ -1,30 +1,28 @@
 # SimMaster 活跃待办清单（TODO）
 
 > **导航**：全局铁律与发版红线已下沉至 [AGENTS.md](../AGENTS.md) 与 [协作与验证铁律](shared/workflow.md)；技术契约见 [contract.md](shared/contract.md)；领域约定见各域 `notes/conventions.md`；已完成历史全部归档至各领域 `archive/` 与 [REPORT.md](REPORT.md)。  
-> **本清单仅保留当前真正未闭环事项**（五态：`🔄 进行中` ｜ `❓ 待确认` ｜ `⏳ 待完成`）。
+> **本清单仅保留当前真正未闭环事项**（三态：`🔄 进行中` ｜ `❓ 待确认` ｜ `⏳ 待完成`）。
 
 ---
 
 ## 一、当前版本基线
 
-- **版本基线**：`0.1.0` 主线（预发布 `v0.1.0-alpha.4`、`v0.1.0-alpha.5` 均已全绿通过云端 CI + GitHub Pre-release + Cloudflare Pages `https://preview.simmaster.pages.dev/`；本次收尾发布 `v0.1.0-alpha.6`；CI 与 Release 已拆分为 `.github/workflows/ci.yml` 和 `.github/workflows/release.yml`）。
+- **版本基线**：`0.1.0` 主线（预发布 `v0.1.0-alpha.4`、`v0.1.0-alpha.5` 均已全绿通过云端 CI + GitHub Pre-release + Cloudflare Pages `https://preview.simmaster.pages.dev/`；当前预发布 `v0.1.0-alpha.6`，本地验收包 `8bfe733`；CI 与 Release 已拆分为 `.github/workflows/ci.yml` 和 `.github/workflows/release.yml`）。
 - **已完成归档**：Wave 1–7D、`WT-1..WT-92` 及 `pvision` `PV-W1..W5`（RTX 3060 CUDA 加速 + 5 路清理重构）均见 [REPORT.md](REPORT.md) 与下方各领域档案。
 
 ---
 
-## 二、高优先级待修复 / 交接未完成项（⏳ 待完成）
+## 二、待实测与待确认项
 
-### 1. 本轮实测新发现缺陷（最高优先）
-- [🔄 进行中] **MP-7 双 NAT3 跨网实测**：候选重放、按代结束、超时预算、连接诊断、TURN 续期与回落已入主线。模拟双 NAT3 仅 srflx 通路和三独立 Chrome 24 通道、单发扣血通过。预览站凭据接口 HTTP 503 `TURN_NOT_CONFIGURED`，待真实双网和中继实测。
-- [🔄 进行中] **ARCH-DRIVE / MCU-OPENOCD**：真双板 VT13 连跳登高与红 3 → 红 4 切席退出通过。源码与桌面运行时均通过 GDB、Tcl、ELF 和 EmberProbe。待最终解压包回归。
-- [🔄 进行中] **渲染与外设**：五类道具、四图热切、光追与 CUDA 并发、相机与串口复挂和雷达收发通过。待完整 Renode 成品包验证。
+- [🔄 进行中] **SEAT-VEHICLE**：P 面板、运行命令、单机与联机、恢复登录读取目标席位车型，主动换车才写入该席位，复核过洞、轮腿、自定义 ZIP 与输入能力。
+- [🔄 进行中] **SEAT-AERIAL**：6/106 计分卡保留，禁登录、恢复、强制上线，按赛场统一校验，复核房主与成员。
+- [🔄 进行中] **COMBAT-SINGLE-SHOT**：17 mm 去掉尾随补发，复测短按、亚帧、长按、高弹频、右键自瞄与 42 mm 半自动。
 
-### 2. 已拍板待执行结构优化与审查积压
-- [🔄 进行中] **`assets/` 7 文件夹目录规整（用户已拍板方案）**：
-  - 根目录单一 `assets/manifest.json`（合并 SHA-256 索引与赛场/环境目录，移除 `catalog.json`）；
-  - 七个顶层目录（原表列出六项，第七项取跨赛场与场馆共用的 `shared_arena_textures` 分包）：`textures/`、`i18n/`、`audio/{bgm,sfx}/`、`images/{ui,stickers}/`（移除 `wordmark.png`、`atlas.png`、`robots/common/`）、`environments/default_studio/{stadium.glb,env.hdr}`、`arenas/`（`physics/mujoco.xml`）、`robots/<id>/{robot.json,ecu.json,model/,physics/mujoco.xml,firmware/}`。
-- [🔄 进行中] **联机与缓存 P1**：Nostr 备用信令、MCU 过功率上报、清库并发和改名资源复用已合流，待资产规整后成品升级复测。
-- **本轮范围更新**：移动端适配另期处理，`4542c80` 已回到 `95eddcd` 的触控基线。
+- [🔄 进行中] **光追并发复核**：蓝 3 复验同时跑 CUDA 推理测得视口 46.53、相机 30 FPS，核查默认视角、频率和负载。
+
+- [🔄 进行中] **MP-7 双 NAT3 跨网**：模拟双 NAT3 仅 srflx、回环 TURN-TCP 与三进程 Chrome 24 通道已验。预览站 `/api/turn-credentials` 返回 HTTP 503 `TURN_NOT_CONFIGURED`。待配置预览站 TURN 后，以两台不同运营商网络的机器互换房主，分别记录直连和强制中继的候选对、首发与恢复结果。
+- [⏳ 待完成] **外设出厂路径**：解压包引擎经隔离回环接入 WSL vhci 复挂已验。待用随包反向挂载脚本完成默认启动路径复测。
+- **范围约定**：移动端适配另期处理，`4542c80` 已回到 `95eddcd` 的触控基线。
 - [⏳ 待完成] **外部 `pvision` 仓库（`E:\rm\code\potential\pvision`）工作区提交**：
   - 本轮已完成 `PV-W1 ~ PV-W5`（RTX 3060 ONNX Runtime 1.32 CUDA EP + 深大 `szu_v8n.onnx` + 保留 OpenVINO 回落 + 全部 C++/Web Bug 修复与清理，`ctest 8/8 PASS`），当前改动留在工作区待用户实测确认后提交。
 

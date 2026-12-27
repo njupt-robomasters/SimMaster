@@ -1,5 +1,14 @@
 # SimMaster 完工汇报日志 (REPORT)
 
+## 2026-12-27 七目录资产迁移与 `8bfe733` 解压包终验
+
+- 蓝 3 陷地源于并发测试固定底盘 z=0.20 m，左右轮底低于赛场 89.19 / 148.96 mm。临时脚本改为在平台中线按 MuJoCo 18 点射线与零关节几何摆放，底盘 z=0.348956 m。解压包光追实测双侧轮胎接地，装甲下缘完整，UVC / U3V 复挂 1.667 / 1.483 s。见 `tmp/final-qa/blue3.png`、`tmp/sensor-qa/camera-igztxida/report.json`。本次另测 CUDA 并发视口 / 相机 46.53 / 30 FPS，记录见 `tmp/drive-qa/pvision-rt/load-kawvkf9p/`。
+- 已目检 [五模块成品复查](review/E2E-VERIFICATION-MATRIX.md) 的 8 组拼图。三端刷新回席 5.646 s，两发后红 3 为 160 HP。两种后端前哨停转后均保持角度，四图面板可见性正确。临时测试脚本调整制动和车身姿态后，双板 VT13 连跳着地 x=3.102、z=0.484 m，高地金盾 25%。WSL 的 UVC 与 U3V 断开前后分别各 5 和 3 帧，CDC 写 64、读 144 字节，三路复挂均低于 1.8 s。外设测试用隔离回环桥，随包反向脚本已静态复查。
+- `8ef3ca0`、`c93f0f7`、`d175440`、`9cbc6ac` 合并目录和文件索引。七目录的第七项采用跨场馆共享的 `textures/`。单份 `assets/manifest.json` 覆盖 126 个文件共 71,260,252 B。修正 15 份 GLB 的 57 个引用，26 份音频逐项同源。四图两车 MuJoCo 各跑 100 步。Chrome 从 `4b07722` 原地升级，IndexedDB 128 → 126，旧条目 0，第二次全量预缓存 126 次命中、下载 0 B。
+- `.\SimMaster.ps1 build all --test --build-render` 通过。TypeScript、协议校验通过，C++ 与 .NET Release 零编译警告，.NET 115/115、桌面 39/39、脚本 17/17、CTest 2/2。Web 全量 1091/1094，`8bfe733` 更新赛场原子选择与已确认暖橙色的三条旧断言，两套受影响测试复跑 24/24。测试日志保留 jsdom act 与 Node DEP0190 提示。
+- `release/dist/SimMaster-20261227-1031-8bfe733-{web,win-x64}.zip` 的文件数 164 / 2506，魔数、散列、资源均匹配。Windows 包含完整 Renode 原文件 2152 份及插件、板卡描述 3 份。中文空格目录解压启动，`openocd_proxy/bin/openocd.exe` 运行 F407 / H723 的 GDB、Tcl、EmberProbe、ELF、离线及透传共 65 条检查。见 `tmp/final-qa/zip.json`、`tmp/openocd-e2e/desktop-1798338866708456800/evidence.json`。
+- 复查转由主会话执行。阶段结束、审图后与 0.10M 上下文触发压缩，工单按 10 分钟与 80% 预算检查点核算。用量和分时归属见本地 `tmp/final-qa/token-usage.md`。
+
 ## 2026-12-27 断线恢复、快速入场与同席首发复验
 
 - `5f20287`、`4b07722` 使未完成身份验证的成员保持等待，临时断线保留恢复资料。快速加入 7V7 时按房主最新场景完成加载，五处赛场值一致。两独立 Chrome 实测，密码房断信令 13.019 秒后再次刷新，恢复信令 612 ms 回蓝 3，主动退出清空记录。普通房在身份应答前房主退出，客机保持等待并超时退出选举。目检 7V7 小地图、7:00、蓝 3 和 3V3 观战态。见 `tmp/drive-qa/room-recovery.png`。
