@@ -2,7 +2,7 @@
   "name": "@simmaster/desktop",
   "productName": "SimMaster",
   "version": "0.1.0",
-  "description": "SimMaster 2027 cross-platform desktop client",
+  "description": "SimMaster — RoboMaster Embedded & Algorithm Simulation Platform (Desktop)",
   "private": true,
   "main": "src/main.cjs",
   "build": {
