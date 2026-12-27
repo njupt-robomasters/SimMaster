@@ -1,5 +1,4 @@
 import type { StorageLike } from '@/identity/IdentityService';
-import { PUBLIC_LOBBY_ROOM_ID } from '../WebRtcRoomTransport';
 
 export class MemoryStorage implements StorageLike {
   private readonly map = new Map<string, string>();
@@ -32,9 +31,6 @@ interface SentWireRecord {
 
 export function createFullMeshWebRtcBus() {
   const endpoints = new Map<string, MeshBusEndpoint>();
-  // Lobby discovery and room traffic have separate subscriptions, even for the
-  // same peer. A public beacon must never displace an in-flight room handshake.
-  const lobby = new Map<string, MeshBusEndpoint>();
   const sentWire: SentWireRecord[] = [];
 
   const makeLoader = (selfId: string) => async (kind: 'mqtt' | 'nostr') => {
@@ -42,8 +38,8 @@ export function createFullMeshWebRtcBus() {
     return {
       kind,
       selfId,
-      joinRoom: (_config: unknown, roomId: string) => {
-        const peers = roomId === PUBLIC_LOBBY_ROOM_ID ? lobby : endpoints;
+      joinRoom: () => {
+        const peers = endpoints;
         const ep: MeshBusEndpoint = {
           selfId,
           receivers: new Map(),

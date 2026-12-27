@@ -1407,9 +1407,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
         false,
       );
       const dir = new WebRtcLobbyDirectory({
-        iceServers: [],
         mqttRelayUrls: pool.getEnabledUrls('mqtt'),
-        strategies: [],
         mqttWebSocketImpl: MockMqttSocket as unknown as MqttLobbyWebSocketConstructorLike,
         onMqttRelayHealthChange: (url, healthy) => {
           if (healthy) pool.reportRelaySuccess(url);

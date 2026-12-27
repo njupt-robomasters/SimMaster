@@ -12,6 +12,7 @@ const MAX_PARALLEL_PROBES = 4;
 
 interface Observation {
   type: string;
+  foundation: string;
   address: string;
   port: number;
   protocol: string;
@@ -55,31 +56,37 @@ function stunHost(url: string): string {
   return match[1].toLowerCase().replace(/\.$/, '');
 }
 
-/** Only compare observations from a single ICE transport. A redacted socket or server is inconclusive. */
-function compareMappings(candidates: Observation[], urls: string[]): boolean | null {
-  const hosts = new Set(urls.map(stunHost));
-  const sockets = new Map<string, Map<string, Set<string>>>();
-  for (const c of candidates) {
-    if (c.type !== 'srflx' || c.protocol !== 'udp' || !isIpv4Address(c.address)) continue;
-    if (!isIpv4Address(c.relatedAddress) || c.relatedAddress === '0.0.0.0' || !validPort(c.relatedPort)) continue;
-    const host = stunHost(c.url);
-    if (!host || !hosts.has(host)) continue;
-    const socket = c.relatedAddress + ':' + c.relatedPort;
-    const servers = sockets.get(socket) ?? new Map<string, Set<string>>();
-    const mappings = servers.get(host) ?? new Set<string>();
-    mappings.add(c.address + ':' + c.port);
-    servers.set(host, mappings);
-    sockets.set(socket, servers);
+function stunKey(url: string): string {
+  if (!stunHost(url)) return '';
+  const [base] = url.toLowerCase().split('?');
+  return /\]:\d+$|^[^:]+:[^:]+:\d+$/.test(base) ? base : base + (base.startsWith('stuns:') ? ':5349' : ':3478');
+}
+
+function isIPv4Reflection(c: Observation): boolean {
+  return c.type === 'srflx' && c.protocol === 'udp' && isIpv4Address(c.address) &&
+    c.address !== '0.0.0.0' && validPort(c.port);
+}
+
+/** A foundation is meaningful only within the common PeerConnection. Never compare isolated ports. */
+function compareMappings(common: Gathering, urls: Set<string>, isolatedIPv4: Set<string>): boolean | null {
+  const sockets = new Map<string, { endpoint: string; servers: Set<string> }>();
+  const reflections = common.candidates.filter(isIPv4Reflection);
+  for (const c of reflections) {
+    const socket = isIpv4Address(c.relatedAddress) && c.relatedAddress !== '0.0.0.0' && validPort(c.relatedPort)
+      ? c.relatedAddress + ':' + c.relatedPort
+      : c.foundation && 'foundation:' + c.foundation;
+    if (!socket) continue;
+    const endpoint = c.address + ':' + c.port;
+    const previous = sockets.get(socket);
+    if (previous && previous.endpoint !== endpoint) return false;
+    const servers = previous?.servers ?? new Set<string>();
+    const key = stunKey(c.url);
+    if (key && urls.has(key)) servers.add(key);
+    sockets.set(socket, { endpoint, servers });
   }
-  let consistent: boolean | null = null;
-  for (const servers of sockets.values()) {
-    if (servers.size < 2) continue;
-    const mappings = [...servers.values()];
-    if (mappings.some((values) => values.size !== 1)) continue;
-    if (new Set(mappings.flatMap((values) => [...values])).size > 1) return false;
-    consistent = true;
-  }
-  return consistent;
+  if (common.failure || !reflections.length) return null;
+  // Chromium may emit just one srflx for the same mapping through several STUN servers.
+  return isolatedIPv4.size >= 2 || [...sockets.values()].some((s) => s.servers.size >= 2) ? true : null;
 }
 
 function validPort(port: number): boolean {
@@ -92,6 +99,7 @@ function observe(candidate: RTCIceCandidate, elapsedMs: number, eventUrl?: strin
   const relatedPort = fields.indexOf('rport');
   return {
     type: candidate.type ?? fields[7],
+    foundation: candidate.foundation || /^(?:a=)?candidate:(.+)$/i.exec(fields[0])?.[1] || '',
     address: candidate.address ?? fields[4] ?? '',
     port: candidate.port ?? Number(fields[5]),
     protocol: (candidate.protocol ?? fields[2] ?? '').toLowerCase(),
@@ -113,7 +121,8 @@ function addStats(candidates: Observation[], report: RTCStatsReport, elapsedMs: 
     // A unique local socket must be identifiable even when two interfaces share the same public IP.
     const base = matches.length === 1 ? matches[0] : undefined;
     candidates.push({
-      type: 'srflx', address, port: s.port, protocol: s.protocol ?? base?.protocol ?? '',
+      type: 'srflx', address, port: s.port, protocol: (s.protocol ?? base?.protocol ?? '').toLowerCase(),
+      foundation: s.foundation || base?.foundation || '',
       relatedAddress: s.relatedAddress ?? base?.relatedAddress ?? '',
       relatedPort: s.relatedPort ?? base?.relatedPort ?? 0,
       url: s.url, elapsedMs: base?.elapsedMs ?? elapsedMs,
@@ -167,10 +176,11 @@ function gather(iceServers: RTCIceServer[], signal: AbortSignal, relayOnly = fal
         errors.push({ url, errorCode, errorText });
       };
       pc.onicecandidate = (event) => {
-        if (!event.candidate || event.candidate.candidate === '') {
+        if (!event.candidate) {
           void complete();
           return;
         }
+        if (event.candidate.candidate === '') return;
         const candidate = observe(event.candidate, elapsed(), (event as { url?: string }).url);
         if (!candidate.address || !validPort(candidate.port)) return;
         candidates.push(candidate);
@@ -229,13 +239,18 @@ async function probe({ stunUrls, turnServers }: ProbeConfig, signal: AbortSignal
   const [common, turn] = await Promise.all([shared, relay, Promise.all(workers)]);
   const all = [common, ...isolated];
   const candidates = all.flatMap((g) => g.candidates);
-  const publicHost = candidates.some((c) => publicIPv4(c.address) &&
-    (c.type === 'host' || (c.type === 'srflx' && c.relatedAddress === c.address)));
-  const mappingConsistent = compareMappings(common.candidates, stunUrls);
+  const publicHost = candidates.some((c) => c.type === 'host' && publicIPv4(c.address));
+  const isolatedIPv4 = new Set(stunUrls.filter((_, i) => isolated[i].candidates.some(isIPv4Reflection)).map(stunKey));
+  const mappingConsistent = compareMappings(common, new Set(stunUrls.map(stunKey)), isolatedIPv4);
+  const reachableIPv4 = new Set(isolatedIPv4);
+  for (const c of common.candidates) {
+    if (isIPv4Reflection(c) && stunKey(c.url)) reachableIPv4.add(stunKey(c.url));
+  }
   const stunResults = stunUrls.map((url, i): StunProbeResult => {
     const single = isolated[i];
     // Prefer the shared endpoint for display, so the displayed ports describe the comparison.
-    const sharedForServer = common.candidates.filter((c) => c.url.toLowerCase() === url.toLowerCase());
+    const key = stunKey(url);
+    const sharedForServer = common.candidates.filter((c) => key && stunKey(c.url) === key);
     const replies = [...sharedForServer, ...single.candidates].filter((c) => c.type === 'srflx');
     const reply = replies.find((c) => isIpv4Address(c.address)) ?? replies[0];
     const failure = single.errors[0];
@@ -250,7 +265,11 @@ async function probe({ stunUrls, turnServers }: ProbeConfig, signal: AbortSignal
   const errors = new Map<string, NatCandidateError>();
   if (turn) all.push(turn);
   for (const gathering of all) {
-    for (const error of gathering.errors) errors.set(JSON.stringify(error), error);
+    for (const error of gathering.errors) {
+      if (error.errorCode === 701 && /STUN host lookup received error/i.test(error.errorText) &&
+          reachableIPv4.has(stunKey(error.url))) continue;
+      errors.set(JSON.stringify(error), error);
+    }
   }
   return {
     natType: publicHost ? 'NAT1' : mappingConsistent === null ? 'unknown' : mappingConsistent ? 'NAT1-3' : 'NAT4',

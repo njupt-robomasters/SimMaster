@@ -125,7 +125,6 @@ export class UnifiedMultiplayerManager {
   private roomOpEpoch = 0;
   private lobbyDirectory: WebRtcLobbyDirectory | null = null;
   private bcLobbyDirectory: BroadcastChannelLobbyDirectory | null = null;
-  private webrtcLobbyInitPromise: Promise<void> | null = null;
   private lobbyDiscoveryActive = false;
   private readonly natDetector: NonNullable<UnifiedMultiplayerOptions['natDetector']>;
   private unsubscribeRoomNat?: () => void;
@@ -436,32 +435,22 @@ export class UnifiedMultiplayerManager {
 
   async refreshDiscovery(): Promise<void> {
     await this.startLobbyDiscovery();
+    if (!this.snapshot.directory.length) await this.lobbyDirectory?.waitForInitialScan();
   }
 
   async startLobbyDiscovery(): Promise<void> {
     this.lobbyDiscoveryActive = true;
     this.rebuildDirectory();
-
-    // 1. BroadcastChannel local directory runs IMMEDIATELY and NEVER awaits TURN / WebRTC!
-    const bcTask = this.ensureBcLobbyDirectory();
-
-    // 2. WebRTC + Direct MQTT WebSocket lobby directory runs in its own isolated try/catch
-    //    so a TURN failure or slow WAN never blocks local BroadcastChannel scanning.
-    const webrtcTask = this.ensureWebRtcLobbyDirectory().catch(() => {});
-
-    await Promise.all([bcTask, webrtcTask]);
+    await Promise.all([this.ensureBcLobbyDirectory(), this.ensureWebRtcLobbyDirectory()]);
   }
 
   async stopLobbyDiscovery(): Promise<void> {
     this.lobbyDiscoveryActive = false;
-    if (this.lobbyDirectory) {
-      await this.lobbyDirectory.stop();
-      this.lobbyDirectory = null;
-    }
-    if (this.bcLobbyDirectory) {
-      await this.bcLobbyDirectory.stop();
-      this.bcLobbyDirectory = null;
-    }
+    const mqtt = this.lobbyDirectory;
+    const bc = this.bcLobbyDirectory;
+    this.lobbyDirectory = null;
+    this.bcLobbyDirectory = null;
+    await Promise.all([mqtt?.stop(), bc?.stop()]);
     this.webrtcRooms = [];
     this.bcRooms = [];
     this.rebuildDirectory();
@@ -532,14 +521,8 @@ export class UnifiedMultiplayerManager {
       if (opEpoch !== this.roomOpEpoch) return this.getSnapshot();
       const hostedEntry = this.buildCurrentHostedLobbyEntry();
       this.bcLobbyDirectory?.setHostedRoom(hostedEntry);
-      // Ensure WebRTC + direct MQTT lobby directory is started and receives the hosted beacon.
-      void this.ensureWebRtcLobbyDirectory()
-        .then(() => {
-          if (opEpoch === this.roomOpEpoch && this.snapshot.isHost && this.snapshot.roomId === roomId && this.snapshot.allowJoin && this.snapshot.publicVisible) {
-            this.lobbyDirectory?.setHostedRoom(this.buildCurrentHostedLobbyEntry());
-          }
-        })
-        .catch(() => {});
+      await this.ensureWebRtcLobbyDirectory();
+      if (opEpoch !== this.roomOpEpoch) return this.getSnapshot();
       this.lobbyDirectory?.setHostedRoom(hostedEntry);
     }
 
@@ -2629,88 +2612,24 @@ export class UnifiedMultiplayerManager {
     }
   }
 
-  private getLobbyDirectory(): WebRtcLobbyDirectory | null {
-    return this.lobbyDirectory;
-  }
-
   private async ensureWebRtcLobbyDirectory(): Promise<void> {
+    if (!this.lobbyDiscoveryActive && !this.snapshot.isHost) return;
     if (this.lobbyDirectory) {
       this.lobbyDirectory.queryNow();
       return;
     }
-    if (this.webrtcLobbyInitPromise) {
-      await this.webrtcLobbyInitPromise;
-      this.getLobbyDirectory()?.queryNow();
-      return;
-    }
-
-    const initTask = (async () => {
-      let iceServers: RTCIceServer[] = [];
-      try {
-        const turnPromise = this.turn.resolve({
-          peerId: this.identity.getIdentity()?.publicPlayerId ?? 'lobby',
-        });
-        const iceConfig = await new Promise<{ iceServers: RTCIceServer[] }>((resolve) => {
-          let settled = false;
-          const timer = setTimeout(() => {
-            if (!settled) {
-              settled = true;
-              resolve({ iceServers: [] });
-            }
-          }, 1500);
-          void turnPromise
-            .then((cfg) => {
-              if (!settled) {
-                settled = true;
-                clearTimeout(timer);
-                resolve(cfg);
-              }
-            })
-            .catch(() => {
-              if (!settled) {
-                settled = true;
-                clearTimeout(timer);
-                resolve({ iceServers: [] });
-              }
-            });
-        });
-        iceServers = iceConfig.iceServers;
-      } catch {
-        // Even if TURN resolution fails, direct MQTT WS lobby discovery can still operate cleanly!
-        iceServers = [];
-      }
-      if (!this.lobbyDiscoveryActive && !this.snapshot.isHost) {
-        return;
-      }
-      const existingAfterAwait = this.getLobbyDirectory();
-      if (existingAfterAwait) {
-        existingAfterAwait.queryNow();
-        return;
-      }
-      const dir = new WebRtcLobbyDirectory({
-        iceServers,
-        mqttRelayUrls: this.relays.getEnabledUrls('mqtt'),
-        nostrRelayUrls: this.relays.getEnabledUrls('nostr'),
-        strategyLoader: this.webrtcStrategyLoader,
-        mqttWebSocketImpl: this.mqttWebSocketImpl,
-        onMqttRelayHealthChange: (url, healthy) => {
-          if (healthy) this.relays.reportRelaySuccess(url);
-          else this.relays.reportRelayFailure(url);
-        },
-      });
-      this.lobbyDirectory = dir;
-      dir.subscribe((rooms) => { this.webrtcRooms = rooms; this.rebuildDirectory(); });
-      await dir.start();
-    })();
-
-    this.webrtcLobbyInitPromise = initTask;
-    try {
-      await initTask;
-    } finally {
-      if (this.webrtcLobbyInitPromise === initTask) {
-        this.webrtcLobbyInitPromise = null;
-      }
-    }
+    const dir = new WebRtcLobbyDirectory({
+      mqttRelayUrls: this.webrtcStrategyLoader && !this.mqttWebSocketImpl ? [] : this.relays.getEnabledUrls('mqtt'),
+      mqttWebSocketImpl: this.mqttWebSocketImpl,
+      onMqttRelayHealthChange: (url, healthy) => {
+        if (healthy) this.relays.reportRelaySuccess(url);
+        else this.relays.reportRelayFailure(url);
+      },
+    });
+    this.lobbyDirectory = dir;
+    dir.subscribe((rooms) => { this.webrtcRooms = rooms; this.rebuildDirectory(); });
+    await dir.start();
+    if (this.bcRooms.length) dir.notifyRoomFound();
   }
 
   private computeRelaySignature(): string {
@@ -2723,9 +2642,11 @@ export class UnifiedMultiplayerManager {
     if (!this.lobbyDirectory) return;
     const prev = this.lobbyDirectory;
     this.lobbyDirectory = null;
-    await prev.stop().catch(() => {});
+    this.webrtcRooms = [];
+    this.rebuildDirectory();
+    await prev.stop();
     await this.ensureWebRtcLobbyDirectory().catch(() => {});
-    const restarted = this.getLobbyDirectory();
+    const restarted = this.lobbyDirectory as WebRtcLobbyDirectory | null;
     if (restarted && this.snapshot.isHost && this.snapshot.allowJoin && this.snapshot.publicVisible) {
       restarted.setHostedRoom(this.buildCurrentHostedLobbyEntry());
     }
@@ -2737,9 +2658,9 @@ export class UnifiedMultiplayerManager {
   }
 
   private rebuildDirectory(): void {
-    this.updateSnapshot({
-      directory: mergeRoomDirectories([...this.webrtcRooms, ...this.bcRooms]),
-    });
+    const directory = mergeRoomDirectories([...this.webrtcRooms, ...this.bcRooms]);
+    this.updateSnapshot({ directory });
+    if (directory.length) this.lobbyDirectory?.notifyRoomFound();
   }
 
   private updateSnapshot(patch: Partial<MultiplayerSnapshot>): void {

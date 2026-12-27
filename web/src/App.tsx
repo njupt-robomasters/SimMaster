@@ -186,9 +186,12 @@ function SimMasterShell() {
 
   // Warm main-menu sub-page chunks after initial paint so clicking 「开始比赛」/「加入比赛」/「系统设置」 is instant
   useEffect(() => {
-    if (screen !== 'menu') return;
-    return scheduleMenuSubpagePreload();
-  }, [screen]);
+    if (screen !== 'menu' || loadProgress?.isBlocking || desktopHandoffState.status !== 'idle') return;
+    return scheduleMenuSubpagePreload(() => {
+      void preloadMenuSubpages();
+      void simMasterRuntime.multiplayer.startLobbyDiscovery();
+    });
+  }, [screen, loadProgress?.isBlocking, desktopHandoffState.status]);
 
   // Unified screen-aware ESC router strictly following visual z-index priority:
   // 1. Keybind capture (`[data-keybind-capturing="true"]`) always cancels capture first

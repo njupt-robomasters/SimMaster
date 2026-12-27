@@ -25,7 +25,6 @@ import { useAppStore } from '@/store';
 import { UnifiedMultiplayerLobby } from '@/ui/panels/UnifiedMultiplayerLobby';
 import {
   LOBBY_AUTO_REFRESH_INTERVAL_MS,
-  LOBBY_INITIAL_SCAN_MIN_MS,
 } from '@/ui/panels/lobby/LobbyRoomBrowserView';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -290,7 +289,8 @@ describe('Join Match Instant Auto-Discovery', () => {
   it('auto-discovers immediately on entering UnifiedMultiplayerLobby, shows scanning state without flashing empty, auto-polls, and cleans up timers on unmount', async () => {
     vi.useFakeTimers();
 
-    const refreshRoomsSpy = vi.fn().mockResolvedValue(undefined);
+    let finish!: () => void;
+    const refreshRoomsSpy = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
     useAppStore.getState().registerCommands({ refreshRooms: refreshRoomsSpy });
     useAppStore.getState().enterMultiplayer();
 
@@ -307,7 +307,7 @@ describe('Join Match Instant Auto-Discovery', () => {
 
     // 3. After the initial scan grace window with no rooms, transitions cleanly to empty state
     await act(async () => {
-      vi.advanceTimersByTime(LOBBY_INITIAL_SCAN_MIN_MS + 50);
+      finish();
       await Promise.resolve();
     });
     expect(
@@ -382,6 +382,77 @@ describe('Join Match Instant Auto-Discovery', () => {
     expect(container.querySelector(`[data-lobby-join-room="${SAMPLE_ROOM.roomId}"]`)).not.toBeNull();
   });
 
+  it('keeps scanning across slow WS and SUBACK, reuses preconnection and renders the first response immediately', async () => {
+    vi.useFakeTimers();
+    const broker = createStrictMqttBrokerMock({ openDelayMs: 1800, connackDelayMs: 100, subackDelayMs: 1200 });
+    const url = 'wss://slow.example/mqtt';
+    const host = new WebRtcLobbyDirectory({ mqttRelayUrls: [url], mqttWebSocketImpl: broker.WsCtor });
+    const manager = new UnifiedMultiplayerManager({
+      relayPool: new RelayPool([{ id: 'slow', kind: 'mqtt', url, enabled: true, latencyMs: null, status: 'unknown' }], false),
+      mqttWebSocketImpl: broker.WsCtor, enableBroadcastChannel: false,
+      webrtcStrategyLoader: vi.fn(() => { throw new Error('no public WebRTC room'); }),
+    });
+    bindMultiplayerStoreSync(manager);
+    const turn = vi.spyOn(manager['turn'], 'resolve');
+    try {
+      await host.start();
+      await vi.advanceTimersByTimeAsync(3100);
+      host.setHostedRoom(SAMPLE_ROOM);
+      await manager.startLobbyDiscovery();
+      useAppStore.getState().registerCommands({ refreshRooms: () => manager.refreshDiscovery() });
+      useAppStore.getState().enterMultiplayer();
+      const view = await mount(<UnifiedMultiplayerLobby />);
+      expect(broker.clients.size).toBe(2);
+      for (const ms of [1700, 1399]) {
+        await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+        expect(view.querySelector('[data-lobby-empty-state="scanning"]')).toBeTruthy();
+        expect(view.textContent).not.toContain('暂未发现可用公开房间');
+      }
+      expect(broker.publishedBeforeSuback).toHaveLength(0);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(view.textContent).toContain(SAMPLE_ROOM.roomName);
+      expect(view.querySelector('[data-lobby-empty-state]')).toBeNull();
+      expect(turn).not.toHaveBeenCalled();
+    } finally {
+      unmountMounted();
+      await manager.dispose();
+      await host.stop();
+    }
+    expect(broker.clients.size).toBe(0);
+  });
+
+  it('ends an empty scan only after the last failed broker or the post-query grace/deadline', async () => {
+    vi.useFakeTimers();
+    for (const mode of ['fail', 'grace', 'deadline'] as const) {
+      const broker = createStrictMqttBrokerMock({
+        openDelayMs: 500, connackDelayMs: 100, subackDelayMs: mode === 'deadline' ? 6000 : 1000,
+      });
+      const dir = new WebRtcLobbyDirectory({
+        mqttRelayUrls: ['wss://a.example/mqtt', 'wss://b.example/mqtt'], mqttWebSocketImpl: broker.WsCtor,
+      });
+      try {
+        await dir.start();
+        useAppStore.getState().registerCommands({ refreshRooms: () => dir.waitForInitialScan() });
+        useAppStore.getState().enterMultiplayer();
+        const view = await mount(<UnifiedMultiplayerLobby />);
+        const sockets = [...broker.clients];
+        await act(async () => {
+          if (mode === 'fail') sockets[0].simulateServerDrop();
+          else await vi.advanceTimersByTimeAsync(mode === 'grace' ? 2399 : 4499);
+        });
+        expect(view.querySelector('[data-lobby-empty-state="scanning"]')).toBeTruthy();
+        await act(async () => {
+          if (mode === 'fail') sockets[1].simulateServerDrop();
+          else await vi.advanceTimersByTimeAsync(1);
+        });
+        expect(view.querySelector('[data-lobby-empty-state="empty"]')).toBeTruthy();
+      } finally {
+        unmountMounted();
+        await dir.stop();
+      }
+    }
+  });
+
   it('waits for MQTT SUBACK on delayed async WebSocket connect so cold-start query is never dropped and delivers existing rooms automatically', async () => {
     const broker = createStrictMqttBrokerMock({
       openDelayMs: 25,
@@ -392,10 +463,7 @@ describe('Join Match Instant Auto-Discovery', () => {
 
     // 1. Host opens and advertises a public room BEFORE Guest enters the lobby
     const hostDir = new WebRtcLobbyDirectory({
-      iceServers: [],
       mqttRelayUrls: [mqttUrl],
-      strategies: [],
-      strategyLoader: async () => null,
       mqttWebSocketImpl: broker.WsCtor,
       announceIntervalMs: 60_000, // disable periodic announce so discovery MUST succeed via Guest's SUBACK query!
     });

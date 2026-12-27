@@ -10,18 +10,6 @@ export const DEFAULT_STUN_URLS: readonly string[] = [
   'stun:stun.chat.bilibili.com:3478',
 ];
 
-const LEGACY_DEAD_STUN_URLS = new Set<string>([
-  'stun:stun.qq.com:3478',
-  'stun:stun.cloudflare.com:3478',
-]);
-
-const LEGACY_DEFAULT_STUN_URLS = new Set<string>([
-  'stun:stun.miwifi.com:3478',
-  'stun:stun.qq.com:3478',
-  'stun:stun.cloudflare.com:3478',
-  'stun:stun.l.google.com:19302',
-]);
-
 export const DEFAULT_TURN_TTL_SECONDS = 3600;
 export const DEFAULT_TURN_FETCH_TIMEOUT_MS = 3500;
 
@@ -84,25 +72,6 @@ function normalizeStunUrls(urls: string[] | undefined): string[] {
     .map((u) => u.trim())
     .filter((u) => u.startsWith('stun:') || u.startsWith('stuns:'));
   return list.length > 0 ? Array.from(new Set(list)) : [...DEFAULT_STUN_URLS];
-}
-
-function migratePersistedStunUrls(urls: string[] | undefined): string[] {
-  const normalized = normalizeStunUrls(urls);
-  if (normalized.length === DEFAULT_STUN_URLS.length + 1 &&
-    DEFAULT_STUN_URLS.every((url) => normalized.includes(url)) && normalized.includes('stun:stun.l.google.com:19302')) {
-    return [...DEFAULT_STUN_URLS];
-  }
-  const hasLegacyDead = normalized.some((u) => LEGACY_DEAD_STUN_URLS.has(u.toLowerCase()));
-  if (!hasLegacyDead) return normalized;
-
-  const stripped = normalized.filter((u) => !LEGACY_DEAD_STUN_URLS.has(u.toLowerCase()));
-  const allRemainingWereLegacyDefaults =
-    stripped.length === 0 ||
-    stripped.every((u) => LEGACY_DEFAULT_STUN_URLS.has(u.toLowerCase()));
-  if (allRemainingWereLegacyDefaults) {
-    return [...DEFAULT_STUN_URLS];
-  }
-  return stripped;
 }
 
 function normalizeTurnUrls(urls: string[] | undefined): string[] {
@@ -355,7 +324,7 @@ export function loadTurnConfig(): TurnConfig {
         : [],
       sharedSecret: typeof parsed.sharedSecret === 'string' ? parsed.sharedSecret : '',
       ttlSeconds: clampTtlSeconds(parsed.ttlSeconds),
-      stunUrls: migratePersistedStunUrls(
+      stunUrls: normalizeStunUrls(
         Array.isArray(parsed.stunUrls)
           ? parsed.stunUrls.filter((u): u is string => typeof u === 'string')
           : undefined

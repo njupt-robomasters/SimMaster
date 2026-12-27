@@ -417,7 +417,7 @@ describe('P0-2: Plain HTTP LAN Guard & Pure-JS RFC 8032 Ed25519 Interoperability
       expect(warnings.some((w) => w.includes('crypto.subtle'))).toBe(true);
       await transport.close();
 
-      const lobby = new WebRtcLobbyDirectory({ iceServers: [], strategyLoader: loaderSpy });
+      const lobby = new WebRtcLobbyDirectory({ mqttRelayUrls: [] });
       await expect(lobby.start()).resolves.toBeUndefined();
       expect(loaderSpy).not.toHaveBeenCalled();
       await lobby.stop();

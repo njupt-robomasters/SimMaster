@@ -111,7 +111,8 @@ export interface DirectMqttLobbyClientOptions {
   onPublish: (topic: string, payloadUtf8: string) => void;
   onConnected: () => void;
   onDisconnected?: (reason: string) => void;
-  subackFallbackMs?: number;
+  /** A directory query must wait for a real SUBACK. */
+  subackFallbackMs?: number | null;
   pingIntervalMs?: number;
   pingTimeoutMs?: number;
   autoReconnect?: boolean;
@@ -136,7 +137,7 @@ export class DirectMqttLobbyClient {
   private readonly onPublish: (topic: string, payloadUtf8: string) => void;
   private readonly onConnected: () => void;
   private readonly onDisconnected?: (reason: string) => void;
-  private readonly subackFallbackMs: number;
+  private readonly subackFallbackMs: number | null;
   private readonly pingIntervalMs: number;
   private readonly pingTimeoutMs: number;
   private readonly autoReconnect: boolean;
@@ -165,7 +166,7 @@ export class DirectMqttLobbyClient {
     this.onPublish = params.onPublish;
     this.onConnected = params.onConnected;
     this.onDisconnected = params.onDisconnected;
-    this.subackFallbackMs = Math.max(50, params.subackFallbackMs ?? 250);
+    this.subackFallbackMs = params.subackFallbackMs === null ? null : Math.max(50, params.subackFallbackMs ?? 250);
     this.pingIntervalMs = Math.max(100, params.pingIntervalMs ?? 15_000);
     this.pingTimeoutMs = Math.max(100, params.pingTimeoutMs ?? Math.min(10_000, Math.max(2000, this.pingIntervalMs)));
     this.autoReconnect = params.autoReconnect !== false;
@@ -243,6 +244,7 @@ export class DirectMqttLobbyClient {
       this.connected = false;
       this.subscribed = false;
       this.readyNotified = false;
+      this.onDisconnected?.('ws-construction-error');
       this.scheduleReconnectIfEnabled();
     }
   }
@@ -504,7 +506,7 @@ export class DirectMqttLobbyClient {
           }
         }, checkIntervalMs);
         this.clearSubackFallback();
-        this.subackFallbackTimer = setTimeout(() => {
+        if (this.subackFallbackMs !== null) this.subackFallbackTimer = setTimeout(() => {
           this.subackFallbackTimer = null;
           this.markSubscribedAndReady();
         }, this.subackFallbackMs);

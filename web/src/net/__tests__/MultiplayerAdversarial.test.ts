@@ -1,3 +1,4 @@
+import { buildMqttPublishPacket, type MqttLobbyWebSocketLike } from '../transport/DirectMqttLobbyClient';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_LOBBY_RULES,
@@ -2074,41 +2075,29 @@ describe('Adversarial Suite 4: Unified Room Deduplication (Public WebRTC) & Memb
     const engine = new LocalEngineClient({ WebSocketImpl: FakeEngineWs });
     await engine.connectToPort(18740);
 
-    // Create a fake WebRTC lobby strategy announcing the room via public WebRTC
-    type Receiver = (data: unknown, peerId: string) => void;
-    const lobbyHolder: { cb: Receiver | null } = { cb: null };
-    const lobbyLoader = async (kind: 'mqtt' | 'nostr') => {
-      if (kind !== 'mqtt') return null;
-      return {
-        kind,
-        selfId: 'lobby-listener',
-        joinRoom: () =>
-          ({
-            makeAction: () => [
-              async () => [],
-              (cb: Receiver) => {
-                lobbyHolder.cb = cb;
-              },
-              () => {},
-            ],
-            onPeerJoin: () => {},
-            onPeerLeave: () => {},
-            getPeers: () => ({}),
-            leave: async () => {},
-          }) as unknown as import('trystero').Room,
-      };
-    };
+    const sockets: MqttLobbyWebSocketLike[] = [];
+    class LobbySocket implements MqttLobbyWebSocketLike {
+      readyState = 1;
+      binaryType = 'arraybuffer';
+      onopen = null;
+      onmessage = null;
+      onerror = null;
+      onclose = null;
+      constructor() { sockets.push(this); }
+      send() {}
+      close() { this.readyState = 3; }
+    }
 
     const idSvc = new IdentityService({ storage: new MemoryStorage() });
     await idSvc.createIdentity('LobbyObserver');
     const mgr = new UnifiedMultiplayerManager({
       identityService: idSvc,
       localEngineClient: engine,
-      webrtcStrategyLoader: lobbyLoader,
+      mqttWebSocketImpl: LobbySocket,
     });
 
     await mgr.startLobbyDiscovery();
-    lobbyHolder.cb?.(
+    sockets[0].onmessage?.({ data: buildMqttPublishPacket('simmaster/v1/lobby/rooms/room_739104_webrtc',
       JSON.stringify({
         kind: 'announce',
         entry: {
@@ -2127,9 +2116,8 @@ describe('Adversarial Suite 4: Unified Room Deduplication (Public WebRTC) & Memb
           rttMs: 42,
           lastSeenMs: now - 500,
         },
-      }),
-      'remote-host'
-    );
+      })),
+    });
 
     const dir = mgr.getSnapshot().directory;
     expect(dir).toHaveLength(1);

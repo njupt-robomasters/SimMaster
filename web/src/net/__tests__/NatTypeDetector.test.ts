@@ -71,8 +71,8 @@ describe('STUN mapping evidence', () => {
     [reflexive(B, 32002, 54321), 'unknown', null],
     [reflexive(B, 32002, 12345, '192.168.2.9'), 'unknown', null],
     [reflexive(B, 32002, 0, '0.0.0.0'), 'unknown', null],
-    [reflexive('', 32002), 'unknown', null],
-    [reflexive(A, 32002), 'unknown', null],
+    [reflexive('', 32002), 'NAT4', false],
+    [reflexive(A, 32002), 'NAT4', false],
     [{ ...reflexive(B, 32002), protocol: 'tcp' }, 'unknown', null],
   ] as const)('classifies one UDP socket across two destinations %j', async (second, natType, consistent) => {
     FakePeer.respond = (pc) => {
@@ -87,7 +87,7 @@ describe('STUN mapping evidence', () => {
     expect(report.mappingConsistent).toBe(consistent);
   });
 
-  it('isolated probes report their own endpoint and latency but never provide cross-socket evidence', async () => {
+  it('uses isolated reachability for a deduplicated common mapping without comparing isolated ports', async () => {
     FakePeer.respond = (pc) => {
       if (pc.urls.length === 1) {
         const first = pc.urls[0] === A;
@@ -103,10 +103,81 @@ describe('STUN mapping evidence', () => {
     const task = detector.detect(servers);
     await vi.advanceTimersByTimeAsync(50);
     const report = await task;
-    expect(report).toMatchObject({ natType: 'unknown', mappingConsistent: null, relayAvailable: null });
+    expect(report).toMatchObject({ natType: 'NAT1-3', mappingConsistent: true, relayAvailable: null });
     expect(report.stunResults).toEqual([
       { url: A, reachable: true, elapsedMs: 24, address: external, port: 10001, error: null },
       { url: B, reachable: true, elapsedMs: 35, address: external, port: 10002, error: null },
+    ]);
+  });
+
+  it.each([
+    ['200', 32100, 'NAT4'],
+    ['201', 32100, 'unknown'],
+    ['200', 32001, 'NAT1-3'],
+  ])('groups hidden SDP sockets by foundation %s and port %s', async (foundation, port, natType) => {
+    FakePeer.respond = (pc) => {
+      if (pc.urls.length > 1) {
+        pc.emit({ url: A, candidate: 'candidate:200 1 UDP 100 203.0.113.9 32001 typ srflx raddr 0.0.0.0 rport 0' });
+        pc.emit({ ...reflexive(B, Number(port), 0, '0.0.0.0'), foundation });
+      }
+      pc.complete();
+    };
+    expect((await detector.detect(servers)).natType).toBe(natType);
+  });
+
+  it('keeps real related sockets separate even with a shared foundation, including dual NICs', async () => {
+    FakePeer.respond = (pc) => {
+      if (pc.urls.length > 1) {
+        pc.emit({ ...reflexive(A), foundation: 'same' });
+        pc.emit({ ...reflexive(B, 43001, 12345, '10.0.0.2'), foundation: 'same' });
+        pc.emit({ ...reflexive(B), foundation: 'other' });
+      }
+      pc.complete();
+    };
+    expect((await detector.detect(servers)).natType).toBe('NAT1-3');
+  });
+
+  it('handles Chromium mDNS and duplicate suppression, counting only isolated IPv4 successes', async () => {
+    let second = false;
+    FakePeer.respond = (pc) => {
+      const address = pc.urls[0] === B && !second ? '240e:390::10' : external;
+      pc.emit({ ...reflexive('', 32001, 0, '0.0.0.0'), address, foundation: 'aa' });
+      pc.complete();
+    };
+    expect((await detector.detect(servers)).natType).toBe('unknown');
+    second = true;
+    expect((await detector.detect(servers, true)).natType).toBe('NAT1-3');
+    expect((await detector.detect([{ urls: [A, A.toUpperCase()] }])).natType).toBe('unknown');
+  });
+
+  it('rejects isolated-only success and times out without inferring a cone from partial samples', async () => {
+    let hang = false;
+    FakePeer.respond = (pc) => {
+      if (pc.urls.length === 1) pc.emit(reflexive(''));
+      else if (hang) {
+        pc.emit(reflexive(A));
+        pc.emit(reflexive(B));
+        return;
+      }
+      pc.complete();
+    };
+    expect((await detector.detect(servers)).natType).toBe('unknown');
+    hang = true;
+    const task = detector.detect(servers, true);
+    await vi.advanceTimersByTimeAsync(4500);
+    expect((await task).natType).toBe('unknown');
+  });
+
+  it('suppresses only 701 host lookup errors for the URL which already returned IPv4', async () => {
+    const dns = { errorCode: 701, errorText: 'STUN host lookup received error.' };
+    FakePeer.respond = (pc) => {
+      if (pc.urls.includes(A)) pc.emit(reflexive(A));
+      for (const url of pc.urls) pc.onicecandidateerror?.({ url, ...dns });
+      if (pc.urls.length > 1) pc.onicecandidateerror?.({ url: A, errorCode: 701, errorText: 'Binding timed out' });
+      pc.complete();
+    };
+    expect((await detector.detect(servers)).iceCandidateErrors).toEqual([
+      { url: B, ...dns }, { url: A, errorCode: 701, errorText: 'Binding timed out' },
     ]);
   });
 

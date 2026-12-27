@@ -236,6 +236,9 @@ function createMockMqttBrokerWebSocket(): MqttLobbyWebSocketConstructorLike {
           p += len + 1;
           set.add(topic);
         }
+        queueMicrotask(() => this.onmessage?.({
+          data: new Uint8Array([0x90, 4, body[0], body[1], 0, 0]),
+        }));
         return;
       }
 
@@ -1078,15 +1081,11 @@ describe('Authoritative Full-State Multiplayer Sync (Phases 0–2) & Public Room
     // 6. Direct MQTT WebSocket pub/sub lobby discovery (<50ms without ANY WebRTC handshake!)
     const MockMqttWs = createMockMqttBrokerWebSocket();
     const mqttHostDir = new WebRtcLobbyDirectory({
-      iceServers: [],
       mqttRelayUrls: ['wss://mock.broker.local:8084/mqtt'],
-      strategyLoader: blockedWebRtcLoader,
       mqttWebSocketImpl: MockMqttWs,
     });
     const mqttGuestDir = new WebRtcLobbyDirectory({
-      iceServers: [],
       mqttRelayUrls: ['wss://mock.broker.local:8084/mqtt'],
-      strategyLoader: blockedWebRtcLoader,
       mqttWebSocketImpl: MockMqttWs,
     });
 

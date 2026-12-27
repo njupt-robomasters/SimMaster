@@ -28,7 +28,6 @@ import {
   formatArenaBadge,
 } from './lobbyBadges';
 
-export const LOBBY_INITIAL_SCAN_MIN_MS = 1600;
 export const LOBBY_AUTO_REFRESH_INTERVAL_MS = 4000;
 
 function versionHint(room: RoomDirectoryEntry, isEn: boolean): string | null {
@@ -115,7 +114,6 @@ export function LobbyRoomBrowserView({
   const [initialScanning, setInitialScanning] = useState(
     () => useAppStore.getState().rooms.length === 0,
   );
-  const discoveryInFlightRef = useRef(false);
   const [joiningKey, setJoiningKey] = useState<string | null>(null);
   const joiningKeyRef = useRef<string | null>(null);
 
@@ -140,63 +138,28 @@ export function LobbyRoomBrowserView({
   // (re-arming immediately if `commands.refreshRooms` registers shortly after mount),
   // keep a clean scanning state during the initial sweep, and gently auto-poll while open.
   useEffect(() => {
+    if (!refreshRoomsCmd) return;
     let disposed = false;
-    const needsInitialScan = useAppStore.getState().rooms.length === 0;
-    let initialTimerDone = !needsInitialScan;
-    let initialPromiseDone = !needsInitialScan;
-
-    const finishInitialScanIfReady = () => {
-      if (!disposed && initialTimerDone && initialPromiseDone) {
-        setInitialScanning((cur) => (cur ? false : cur));
+    let pending = false;
+    const runDiscovery = async () => {
+      if (disposed || pending) return;
+      pending = true;
+      try {
+        await refreshRoomsCmd();
+      } catch (err) {
+        if (!disposed) pushToast('error', localizeRuntimeError(err, '刷新房间列表失败，请稍后重试'));
+      } finally {
+        pending = false;
+        if (!disposed) setInitialScanning(false);
       }
     };
-
-    const initialScanTimer = needsInitialScan
-      ? window.setTimeout(() => {
-          initialTimerDone = true;
-          finishInitialScanIfReady();
-        }, LOBBY_INITIAL_SCAN_MIN_MS)
-      : null;
-
-    if (!refreshRoomsCmd) {
-      initialPromiseDone = true;
-      return () => {
-        disposed = true;
-        if (initialScanTimer !== null) window.clearTimeout(initialScanTimer);
-      };
-    }
-
-    if (needsInitialScan) {
-      setInitialScanning((cur) => (cur ? cur : true));
-    }
-
-    const runDiscovery = (isInitial: boolean) => {
-      if (disposed || discoveryInFlightRef.current) return;
-      discoveryInFlightRef.current = true;
-      void Promise.resolve(refreshRoomsCmd())
-        .catch(() => {})
-        .finally(() => {
-          discoveryInFlightRef.current = false;
-          if (isInitial && needsInitialScan) {
-            initialPromiseDone = true;
-            finishInitialScanIfReady();
-          }
-        });
-    };
-
-    runDiscovery(true);
-
-    const autoPollTimer = window.setInterval(() => {
-      runDiscovery(false);
-    }, LOBBY_AUTO_REFRESH_INTERVAL_MS);
-
+    void runDiscovery();
+    const autoPollTimer = window.setInterval(runDiscovery, LOBBY_AUTO_REFRESH_INTERVAL_MS);
     return () => {
       disposed = true;
-      discoveryInFlightRef.current = false;
-      if (initialScanTimer !== null) window.clearTimeout(initialScanTimer);
       window.clearInterval(autoPollTimer);
     };
-  }, [refreshRoomsCmd]);
+  }, [refreshRoomsCmd, pushToast]);
 
   const handleRefresh = async () => {
     setRefreshing(true);

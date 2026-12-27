@@ -5,6 +5,39 @@
 
 ---
 
+## 2026-12-28 Web 冷启、联机与身份八项
+
+**阶段进度 · 1/8** · 核算至 03:02 · 预计完成 07:30
+
+累计 9m/4h37m ░░░░░░░░░░ 3% · Token 估计 1.7/32.0M █░░░░░░░░░ 5%。本机 +08，自 02:53 开始。单会话 400 次 × 均输入 0.079M、输出 0.001M。无缓存计量接口，按上下文和调用估算，命中/未命中待补。实耗去重留在 `tmp/web-1228/`。
+仅 Web、联机、脚本，不改 MQTT/Nostr 传输加密，不留旧路径，不压音频。已查 Node 24.24.0，仓内 Corepack pnpm 9.15.9，跳过 Electron 二进制并生成 Proto。只跑指定五项 CI、定向回归及成品实测，分路径本地提交，不推送、不打标签。
+
+- [ ] LOBBY-FAST-DISCOVERY · 6m/28m ██░░░░░░░░ 21% · 1.2/3.2M ████░░░░░░ 37% · 40 次
+  - [x] 大厅直连 MQTT + BroadcastChannel，去 TURN、Trystero 公共房，菜单空闲预连、托管/销毁回收。
+  - [ ] 回包、SUBACK 后 query + 800ms、全失败、4500ms 首轮退出，慢握手及空态单测与实测。
+- [x] NAT-MDNS-AND-DEDUP · 3m/20m ██░░░░░░░░ 15% · 0.5/2.4M ██░░░░░░░░ 21% · 30 次
+  - [x] 真实关联地址优先，隐藏时按 foundation 分组，去重与网卡隔离、701 过滤测试。
+  - [x] 真实 Chrome 大厅及设置诊断取样、截图。
+- [ ] BOOT-SPLASH-ZERO-BLACK-FLASH · 36m / 4.0M · 50 次
+  - [ ] 70/82/96/100 真进度，延后 HDR、800ms、预热后处理、2 帧提交、超时和 220ms 揭幕。
+  - [ ] 测试与双后端冷启分段截图、亮度/透明度断言。
+- [ ] BOOT-ASSET-TRIM · 32m / 3.6M · 45 次
+  - [ ] 战车、战斗音效与 BGM 按需、固件分离、清单与契约测试，核实单次 HDR。
+  - [ ] 场馆 Meshopt，验证 WebGPU / WebGL2 及统一光追解码路径，成品菜单稳定 3s 统计请求/字节。光追真机留 Win/Linux。
+- [ ] UI-NETWORK-AND-MENU-POLISH · 16m / 2.0M · 25 次
+  - [ ] 三模式、STUN 常驻及信令添加行排序，去菜单徽章，布局单测与成品目检。
+- [ ] IDENTITY-PEM-STRICT-AND-UI · 34m / 4.0M · 50 次
+  - [ ] 统一两处身份 UI、昵称和大小写，严格头部与公钥推导 UID 比对，去裸 PEM 和 SMID-1。
+  - [ ] 预填、可改名、复制/下载/导入单测，标准解析与成品四态截图。
+- [ ] HUD-F12-OFFICIAL-PARITY · 12m / 1.6M · 20 次
+  - [ ] 按工单 2×2、双图文案，按住松开与组合键回归，实机截图。
+- [ ] ROOM-OWNER-REFRESH-AND-HEAL · 1h39m / 11.2M · 140 次，含合流验收
+  - [ ] 有效原房主快照和单/多人回归窗口、同 ID/号/密码重建、密库、席位视角与成员超时收口。
+  - [ ] 密码房心跳，Ed25519 回归、配置与成员合并、纪元、双代理收敛，补自动化与实机多端。
+  - [ ] 五项 Web CI，实际构建无头静音回环、先断言再审图、清场，缺陷库/矩阵复核、归档与报告。
+
+---
+
 ## 一、当前版本基线
 
 - **版本基线**：`0.1.0` 主线（预发布 `v0.1.0-alpha.4`、`v0.1.0-alpha.5` 均已全绿通过云端 CI + GitHub Pre-release + Cloudflare Pages `https://preview.simmaster.pages.dev/`；当前预发布 [`v0.1.0-alpha.8`](https://github.com/njupt-robomasters/SimMaster/releases/tag/v0.1.0-alpha.8)，标签提交 `c7dde27`，本地验收包 `aad6456`；CI 与 Release 已拆分为 `.github/workflows/ci.yml` 和 `.github/workflows/release.yml`）。
