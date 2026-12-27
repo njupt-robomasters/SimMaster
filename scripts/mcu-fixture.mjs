@@ -1,5 +1,6 @@
 // Shared Arm GCC + OpenOCD SWD readback harness for Cortex-M integration tests.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -7,6 +8,39 @@ import { connectTcl, openEngine } from './mcu-debug-client.mjs';
 import { root, readJson, run, writeJson } from './mcu-lab.mjs';
 
 export const mcuSources = path.join(root, 'scripts', 'fixtures', 'mcu');
+
+export async function digest(file) {
+  const hash = createHash('sha256');
+  for await (const bytes of fs.createReadStream(file)) hash.update(bytes);
+  return hash.digest('hex');
+}
+
+export async function fetchFixture(cache, env, { repository, tag, sha256, files }) {
+  const name = repository.split('/')[1];
+  const folder = name + '-' + tag.replace(/^v(?=\d)/i, '');
+  const archive = path.join(cache, name + '-' + tag + '.tar.gz');
+  const source = path.join(cache, folder);
+  const marker = path.join(source, '.simmaster-origin');
+  fs.mkdirSync(cache, { recursive: true });
+  if (!fs.existsSync(archive)) {
+    const partial = archive + '.' + process.pid + '.part';
+    try {
+      await run('curl', ['-fLsS', '--retry', '2', '--output', partial,
+        'https://codeload.github.com/' + repository + '/tar.gz/refs/tags/' + tag], { env, timeout: 300000 });
+      assert.equal(await digest(partial), sha256, 'Unexpected upstream SHA-256: ' + name);
+      fs.renameSync(partial, archive);
+    } finally { fs.rmSync(partial, { force: true }); }
+  } else {
+    assert.equal(await digest(archive), sha256, 'Unexpected cached SHA-256: ' + name);
+  }
+  if (!fs.existsSync(marker) || fs.readFileSync(marker, 'utf8') !== sha256 ||
+      files.some(rel => !fs.existsSync(path.join(source, rel)))) {
+    await run('tar', ['-xzf', archive, ...files.map(rel => folder + '/' + rel)], { cwd: cache, env, timeout: 120000 });
+    fs.writeFileSync(marker, sha256);
+  }
+  return source;
+}
+
 export function targets(settings) {
   const dir = path.join(root, 'backend', 'SimMaster.Core', 'Boards');
   const profiles = fs.readdirSync(dir).filter(file => file.endsWith('.board.json')).map(file => readJson(path.join(dir, file)));

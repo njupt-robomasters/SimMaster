@@ -1,11 +1,9 @@
 #!/usr/bin/env node
 // node scripts/verify-mcu-rtos.mjs [--package latest|path] [--backend qemu] [--kernel bare|freertos|rt-thread]
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
-import { lab, root, run, stringOption, writeJson } from './mcu-lab.mjs';
-import { compileFixture, mcuSources, runFixture, targets } from './mcu-fixture.mjs';
+import { lab, root, stringOption, writeJson } from './mcu-lab.mjs';
+import { compileFixture, digest, fetchFixture, mcuSources, runFixture, targets } from './mcu-fixture.mjs';
 
 const settings = lab('mcu-rtos', { kernel: stringOption });
 const { env, out, backends, values } = settings;
@@ -22,42 +20,12 @@ const upstreams = {
     files: ['include', 'src', 'libcpu/arm/cortex-m4', 'libcpu/arm/cortex-m7', 'libcpu/arm/common', 'LICENSE'],
   },
 };
-async function digest(file) {
-  const hash = createHash('sha256');
-  for await (const bytes of fs.createReadStream(file)) hash.update(bytes);
-  return hash.digest('hex');
-}
-
-async function fetchKernel({ repository, tag, sha256, files }) {
-  const name = repository.split('/')[1];
-  const folder = name + '-' + tag.slice(1);
-  const archive = path.join(cache, name + '-' + tag + '.tar.gz');
-  const source = path.join(cache, folder);
-  const marker = path.join(source, '.simmaster-origin');
-  fs.mkdirSync(cache, { recursive: true });
-  if (!fs.existsSync(archive)) {
-    const partial = archive + '.' + process.pid + '.part';
-    try {
-      await run('curl', ['-fLsS', '--retry', '2', '--output', partial,
-        'https://codeload.github.com/' + repository + '/tar.gz/refs/tags/' + tag], { env, timeout: 300000 });
-      assert.equal(await digest(partial), sha256, 'Unexpected upstream SHA-256: ' + name);
-      fs.renameSync(partial, archive);
-    } finally { fs.rmSync(partial, { force: true }); }
-  } else {
-    assert.equal(await digest(archive), sha256, 'Unexpected cached SHA-256: ' + name);
-  }
-  if (!fs.existsSync(marker) || fs.readFileSync(marker, 'utf8') !== sha256) {
-    await run('tar', ['-xzf', archive, ...files.map(rel => folder + '/' + rel)], { cwd: cache, env, timeout: 120000 });
-    fs.writeFileSync(marker, sha256);
-  }
-  return source;
-}
 
 async function recipe(name) {
   const flags = ['-DVECTOR_SVC=trace_svc', '-DVECTOR_PENDSV=trace_pendsv'];
   const sources = [path.join(mcuSources, 'rtos.c')];
   if (name === 'bare') return () => ({ name, flags, sources });
-  const dir = await fetchKernel(upstreams[name]);
+  const dir = await fetchFixture(cache, env, upstreams[name]);
   flags.push('-I' + path.join(dir, 'include'));
   if (name === 'freertos') {
     // The Cortex-M4F port is shared by ARMv7E-M FP cores except M7 r0p1
