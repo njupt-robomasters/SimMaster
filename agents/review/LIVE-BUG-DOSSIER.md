@@ -7,6 +7,9 @@
 ## 一、历史真实 Bug 分类档案（举一反三必查模式）
 
 ### A. WebGPU / Three.js / 3D 渲染与材质陷阱
+
+- **托管快照与两路节拍**。前哨站停止后最后一帧常被去重。权威机械角度、颜色、双臂位姿和灯条由同一快照控制，冻结期间仅推进灯效时钟。四级双臂覆盖固定随机源与双方全轨迹净空。工业相机按挂点、帧率与围栏决定提交，测满速挂点配低帧率、旧场景在途回读、断流与恢复。冷启动核对首帧日志、切图与落盘缓存。
+
 1. **WebGPU `InstancedMeshNode` 首发射击 UBO 长度锁死**：`count = 1` 时首次编译锁死 UBO 数组长度，导致连发弹丸只见远处 1 颗 → **举一反三**：检查所有 `InstancedMesh` / 动态缓冲是否在首次渲染前初始化固定容量或正确 `count` 更新。
 2. **WebGPU `ShadowNode` 阴影图误销毁报错**：`ArenaEnvironmentAndLighting` 在切换 `2048 → 4096`（如切「模拟光追」）时手动 `shadow.map.dispose()` 销毁了 `ShadowNode` 内部持久持有的 `shadowMap`，触发 `Bindings._update: binding should be available: false` 并引发材质发白 → **举一反三**：WebGPU 下禁止手动销毁引擎内部持有的 `RenderTarget`，须交由 `setSize` 原地调整或延迟 2 rAF 仅销毁外部自建目标。
 3. **WebGPU `TextureNode.getUniformHash()` 占位贴图着色器投毒**：多个 GLB 材质共享同一 `1×1` 白图作为 `map` 与 `emissiveMap` 时，静态 LED 先编译生成采样 `map` 的 WGSL，导致同缓存键的动态 `emissiveMap`（前哨灯柱 `role 16`、基地外侧血条 `role 2`、基地内芯 `role 3`、能量机关 `role 1/14`）全被锁死满亮，唯独 `MeshPhysicalMaterial` 的外层水晶罩 `role 10` 能收缩 → **举一反三**：任何动态 `DataTexture` 材质必须剥离共享 `1×1` 占位贴图并具备独立 `customProgramCacheKey`。
@@ -17,6 +20,9 @@
 8. **机器人/道具材质对比度发白 & 成像预设多余曝光**：PBR 粗糙度/环境光过高导致碳纤维与场地道具发白；折叠态暴露多余曝光滑块 → **举一反三**：WebGPU / WebGL2 / 模拟光追三档同机位比对暗部炭黑与金属高光。
 
 ### B. 物理、弹道与操控陷阱
+
+- **同一车辆被多个来源写回**。先取唯一操控源快照再判区，核对 HIL 位置、功率、实测发弹、联机观众图元与本地裁判。用 VT13 离开基地，核对持续 → 限时 → 消失，切席、切源、退房和掉线清理旧帧。OpenOCD 以 GDB、Tcl 均已监听为就绪，覆盖双板、板型错配、代理并发、断开 SWD 和含空格 ELF。
+
 9. **弹丸穿墙**：早期仅靠简化边界未用真实赛场 XML 凸包 BVH，导致高速 30 m/s 弹丸穿透 2.1 cm 围墙与飞镖门 → **举一反三**：在 7V7 / 3V3 / 1V1 各典型墙体、掩体、飞镖门开闭态实测射击零穿墙，且自动瞄准必须过 `hasClearLineOfSight` 视线遮挡校验。
 10. **直控按键绑定漏洞**：`Space` 绑定跳跃被忽略、`superCap` 键盘未转发 `boostCap`、7 个扩展原生键位（`spinTopCcw`/`spinTopCw`/`fold`/`unfold`/`legLow`/`legMiddle`/`legHigh`）在换绑冲突时把原键写成 `undefined` 且「恢复默认」未清 `InputAdapter` 旧覆写 → **举一反三**：全量遍历每一个可改按键的绑定、冲突互换、实机触发与恢复默认。
 11. **`A/D` 平移瞬间突变 & 轮腿/四轮斜坡力矩错乱**：`A/D` 转弯未受 `旋转加速度` 约束显突兀；直立力矩误加在四轮车上导致爬坡异常 → **举一反三**：验证轮腿（低/中/高腿姿 + 跳跃）与过洞车（折展）在平地/斜坡/小陀螺/A-D 切换下的平稳性。
