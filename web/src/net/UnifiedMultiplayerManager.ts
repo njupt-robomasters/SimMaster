@@ -143,6 +143,7 @@ export class UnifiedMultiplayerManager {
   private lastStateSyncReqMs = 0;
   private lastHandshakeRetryMs = 0;
   private relayUrlSignature = '';
+  private roomRelayHints?: CustomRelayHints;
   private webrtcRooms: RoomDirectoryEntry[] = [];
   private bcRooms: RoomDirectoryEntry[] = [];
   private snapshot: MultiplayerSnapshot;
@@ -235,6 +236,7 @@ export class UnifiedMultiplayerManager {
         const nextSig = this.computeRelaySignature();
         if (nextSig !== this.relayUrlSignature) {
           this.relayUrlSignature = nextSig;
+          this.webrtcTransport?.setNostrRelays(resolveCombinedRelays(this.roomRelayHints, this.relays).nostrRelayUrls);
           void this.restartWebRtcLobbyDirectoryIfActive();
         }
       }),
@@ -1211,6 +1213,7 @@ export class UnifiedMultiplayerManager {
     this.ch3ChunkReassembler.clear();
     this.unsubscribeRoomNat?.();
     this.unsubscribeRoomNat = undefined;
+    this.roomRelayHints = undefined;
     this.lastNatReport = undefined;
     this.joinConfirmedByHost = false;
     this.joinStartedAtMs = 0;
@@ -1517,7 +1520,7 @@ export class UnifiedMultiplayerManager {
       if (diag.failedIcePeers > 0 || (diag.discoveredPeers > 0 && this.activePeerIds.size === 0)) {
         return 'JOIN_TIMEOUT_ICE_FAILED';
       }
-      if (diag.connectedBrokers === 0 && this.activePeerIds.size === 0) {
+      if (!diag.connectedBrokers && !diag.connectedNostrRelays && this.activePeerIds.size === 0) {
         return 'JOIN_TIMEOUT_NO_SIGNALING';
       }
       return 'JOIN_TIMEOUT_HOST_NOT_FOUND';
@@ -1808,6 +1811,7 @@ export class UnifiedMultiplayerManager {
     opEpoch: number,
   ): Promise<string> {
     const { mqttRelayUrls, nostrRelayUrls } = resolveCombinedRelays(customRelays, this.relays);
+    this.roomRelayHints = customRelays;
     this.unsubscribeRoomNat = this.natDetector.subscribe(({ natType }) => {
       if (opEpoch !== this.roomOpEpoch) return;
       this.webrtcTransport?.setLocalNatType(natType);
@@ -1856,6 +1860,7 @@ export class UnifiedMultiplayerManager {
     try {
       await openWebRtcRoomTransport({
         roomCode, password, iceServers, mqttRelayUrls, nostrRelayUrls,
+        awaitingHost: () => this.snapshot.status === 'joining' && !this.joinConfirmedByHost,
         strategyLoader: this.webrtcStrategyLoader,
         mqttWebSocketImpl: this.mqttWebSocketImpl,
         rtcPeerConnectionCtor: this.rtcPeerConnectionCtor,

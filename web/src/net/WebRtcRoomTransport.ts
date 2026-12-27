@@ -103,6 +103,19 @@ export function generateRoomCode(): string {
 
 type SignalingStrategyKind = 'mqtt' | 'nostr';
 
+// An omitted relay list retains the legacy strategy defaults. An explicitly empty
+// list comes from user settings and must never reactivate third-party defaults.
+function enabledStrategies(
+  options: WebRtcRoomTransportOptions | WebRtcLobbyDirectoryOptions,
+  kinds: SignalingStrategyKind[],
+): SignalingStrategyKind[] {
+  if (options.strategyLoader) return kinds;
+  return kinds.filter((kind) => {
+    const urls = kind === 'mqtt' ? options.mqttRelayUrls : options.nostrRelayUrls;
+    return urls === undefined || urls.length > 0;
+  });
+}
+
 interface LoadedStrategy {
   kind: SignalingStrategyKind;
   selfId: string;
@@ -147,6 +160,7 @@ export interface WebRtcRoomTransportOptions {
   iceServers: RTCIceServer[];
   mqttRelayUrls?: string[];
   nostrRelayUrls?: string[];
+  awaitingHost?: () => boolean;
   /** Strategies to activate in parallel for signaling redundancy. Default: ['mqtt', 'nostr']. */
   strategies?: SignalingStrategyKind[];
   statsPollIntervalMs?: number;
@@ -224,7 +238,7 @@ export class WebRtcRoomTransport {
   }
 
   get activeStrategies(): SignalingStrategyKind[] {
-    if (this.directMqttTransport) return ['mqtt'];
+    if (this.directMqttTransport) return this.directMqttTransport.activeStrategies;
     return this.attachedRooms.map((r) => r.kind);
   }
 
@@ -268,6 +282,11 @@ export class WebRtcRoomTransport {
    */
   reannouncePresence(): void {
     this.directMqttTransport?.reannouncePresence();
+  }
+
+  setNostrRelays(urls: string[]): void {
+    if (this.options.strategies && !this.options.strategies.includes('nostr')) return;
+    this.directMqttTransport?.setNostrRelays(urls);
   }
 
   /**
@@ -329,10 +348,10 @@ export class WebRtcRoomTransport {
     // Primary production runtime path: native Direct-MQTT W3C Perfect Negotiation + real-time Trickle ICE
     // (works in BOTH HTTPS and plain HTTP LAN without `crypto.subtle`, eliminates Trystero's 4.8s prune bug
     // and 20-RTCPeerConnection offer pool spam).
-    const wantsMqtt = strategyKinds.includes('mqtt');
-    const mqttUrls = (this.options.mqttRelayUrls ?? []).filter(
-      (u) => typeof u === 'string' && (u.startsWith('wss://') || u.startsWith('ws://')),
-    );
+    const relayUrls = (kind: SignalingStrategyKind, urls?: string[]) =>
+      strategyKinds.includes(kind) ? (urls ?? []).filter((url) => /^wss?:\/\//.test(url)) : [];
+    const mqttUrls = relayUrls('mqtt', this.options.mqttRelayUrls);
+    const nostrUrls = isWebCryptoSubtleAvailable() ? relayUrls('nostr', this.options.nostrRelayUrls) : [];
     const hasCustomStrategyLoader = this.options.strategyLoader !== undefined;
     const wsCtor =
       this.options.mqttWebSocketImpl ??
@@ -345,13 +364,15 @@ export class WebRtcRoomTransport {
         ? globalThis.RTCPeerConnection
         : undefined);
 
-    if (!hasCustomStrategyLoader && wantsMqtt && mqttUrls.length > 0 && wsCtor && pcCtor) {
+    if (!hasCustomStrategyLoader && (mqttUrls.length || nostrUrls.length) && wsCtor && pcCtor) {
       const direct = new DirectMqttSignalingTransport(
         {
           roomCode: this.options.roomCode,
           password: this.options.password,
           iceServers: this.options.iceServers,
           mqttRelayUrls: mqttUrls,
+          nostrRelayUrls: nostrUrls,
+          awaitingHost: this.options.awaitingHost,
           selfId: this.options.selfId,
           handshakeTimeoutMs: this.options.handshakeTimeoutMs,
           statsPollIntervalMs: this.options.statsPollIntervalMs,
@@ -403,7 +424,7 @@ export class WebRtcRoomTransport {
     }
 
     const loader = this.options.strategyLoader ?? loadSignalingStrategy;
-    const loaded = await Promise.all(strategyKinds.map((kind) => loader(kind)));
+    const loaded = await Promise.all(enabledStrategies(this.options, strategyKinds).map((kind) => loader(kind)));
     if (this.closed) return;
 
     const rtcConfig: RTCConfiguration = {
@@ -964,7 +985,7 @@ export class WebRtcLobbyDirectory {
     if (isWebCryptoSubtleAvailable()) {
       const strategyKinds = this.options.strategies ?? ['mqtt', 'nostr'];
       const loader = this.options.strategyLoader ?? loadSignalingStrategy;
-      const loaded = await Promise.all(strategyKinds.map((k) => loader(k)));
+      const loaded = await Promise.all(enabledStrategies(this.options, strategyKinds).map((k) => loader(k)));
       if (!this.started) return;
       const rtcPolyfill = getQuietRtcPeerConnectionCtor();
 

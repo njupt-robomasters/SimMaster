@@ -14,6 +14,9 @@ import type {
   MqttLobbyWebSocketLike,
 } from '../transport/DirectMqttLobbyClient';
 import { bytesToUtf8, utf8ToBytes } from '@/identity/cryptoPrimitives';
+import { NostrRelayFixture } from './fixtures/NostrRelayFixture';
+import { WebRtcRoomTransport } from '../WebRtcRoomTransport';
+import { resolveCombinedRelays } from '../multiplayer/roomShareAndDirectory';
 
 class MemoryStorage implements StorageLike {
   private map = new Map<string, string>();
@@ -63,6 +66,7 @@ interface MockMqttClientSocket {
 
 class InMemoryMqttBrokerNetwork {
   dropMessage?: (message: { t: string; from: string; candidate?: RTCIceCandidateInit }) => boolean;
+  rejectSubscription?: (url: string) => boolean;
   private readonly brokers = new Map<string, Set<MockMqttClientSocket>>();
   private readonly offlineBrokers = new Set<string>();
   public readonly publishedMessages: Array<{ url: string; topic: string; payload: string }> = [];
@@ -143,8 +147,9 @@ class InMemoryMqttBrokerNetwork {
           while (cursor + 2 <= body.byteLength) {
             const len = (body[cursor] << 8) | body[cursor + 1];
             const topic = bytesToUtf8(body.subarray(cursor + 2, cursor + 2 + len));
-            this.record.subscriptions.add(topic);
-            returnCodes.push(0x00);
+            const rejected = net.rejectSubscription?.(this.url);
+            if (!rejected) this.record.subscriptions.add(topic);
+            returnCodes.push(rejected ? 0x80 : 0x00);
             cursor += 2 + len + 1;
           }
           const suback = new Uint8Array([0x90, 2 + returnCodes.length, packetIdHi, packetIdLo, ...returnCodes]);
@@ -852,40 +857,126 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
     await polite.close();
   });
 
-  it('joins a protected room through the normal MQTT signaling and signed SMA1 response', async () => {
+  it.each([
+    { host: 'live', guest: 'live' },
+    { host: 'dead', guest: 'live' },
+    { host: 'live', guest: 'dead' },
+    { host: 'dead', guest: 'dead' },
+    { host: 'disabled', guest: 'live' },
+    { host: 'live', guest: 'refused' },
+    { host: 'silent', guest: 'silent' },
+    { host: 'broker-a', guest: 'broker-b' },
+  ])('joins a protected room with MQTT host=$host guest=$guest and one signed SMA1 session', async (route) => {
     const network = new InMemoryMqttBrokerNetwork();
+    network.setBrokerOffline('wss://dead.local/mqtt', true);
+    network.rejectSubscription = (url) => url === 'wss://refused.local/mqtt';
+    if (route.host === 'silent') network.dropMessage = () => true;
+    const nostr = new NostrRelayFixture();
     const fabric = new MockTrickleRtcFabric();
     const roomCode = '672319';
     const password = 'local-fixture';
-    const client = async (name: string) => {
+    const client = async (name: string, broker: string) => {
       const identityService = new IdentityService({ storage: new MemoryStorage() });
       await identityService.createIdentity(name);
       return new UnifiedMultiplayerManager({
         identityService,
         relayPool: new RelayPool([{
-          id: 'mqtt-test', kind: 'mqtt', url: 'wss://test-emqx.local:8084/mqtt', enabled: true,
+          id: 'mqtt-test', kind: 'mqtt', url: 'wss://' + broker + '.local/mqtt', enabled: broker !== 'disabled',
+          latencyMs: null, status: 'unknown',
+        }, {
+          id: 'nostr-test', kind: 'nostr', url: 'wss://nostr.local', enabled: true,
           latencyMs: null, status: 'unknown',
         }], false),
         localEngineClient: new LocalEngineClient(), enableBroadcastChannel: false,
-        mqttWebSocketImpl: network.createWebSocketCtor(), rtcPeerConnectionCtor: fabric.createCtor(),
+        mqttWebSocketImpl: nostr.combine(network.createWebSocketCtor()), rtcPeerConnectionCtor: fabric.createCtor(),
         hostMigrationConfig: { enableTimers: false },
       });
     };
-    const host = await client('RoomHost');
-    const guest = await client('RoomGuest');
+    const host = await client('RoomHost', route.host);
+    const guest = await client('RoomGuest', route.guest);
     try {
       const created = await host.hostRoom({
         roomName: 'Protected', arenaId: 'rmul2027_3v3', venueId: 'default_studio',
         roomCode, password, broadcastInLobby: false,
       });
       await guest.joinRoomByCode(roomCode, { password });
-      await settle(250);
+      await vi.waitFor(() => expect(guest.getSnapshot().status).toBe('connected'), { timeout: 4500 });
       expect(guest.getSnapshot()).toMatchObject({ status: 'connected', roomId: created.roomId, hasPassword: true });
       expect(host.getSnapshot().members.find(m => m.displayName === 'RoomGuest')?.isVerifiedIdentity).toBe(true);
       expect(guest.getConnectedPeerIds()).toEqual([host.getSelfPeerId()]);
+      expect(fabric.createdPcs).toHaveLength(2);
+      for (const peer of [host, guest]) {
+        expect(peer.getSignalingDiagnostics()?.peers[0].channels).toEqual(['open', 'open', 'open', 'open']);
+      }
+      if (route.host === 'live' && route.guest === 'live') {
+        expect(nostr.events).toHaveLength(0);
+      } else {
+        expect(nostr.events.length).toBeGreaterThan(2);
+        const wire = nostr.events.join('');
+        for (const value of [password, host.getSelfPeerId(), guest.getSelfPeerId(), 'candidate:', 'pcid:', deriveDirectMqttRoomHash(roomCode, password)]) {
+          expect(wire).not.toContain(value);
+        }
+      }
     } finally {
       await guest.dispose();
       await host.dispose();
+    }
+    expect(nostr.sockets.size).toBe(0);
+    expect(nostr.unsubscribed).toBe(nostr.opened);
+  }, 7000);
+
+  it('honors disabled relays including share hints and closes Nostr during a live MQTT session', async () => {
+    const nostr = new NostrRelayFixture();
+    const url = 'wss://nostr.local';
+    const pool = new RelayPool([{ id: 'n', kind: 'nostr', url, enabled: false, status: 'unknown', latencyMs: null }], false);
+    expect(resolveCombinedRelays({ nostr: [url] }, pool).nostrRelayUrls).toEqual([]);
+    const transport = new WebRtcRoomTransport({
+      roomCode: '672319', iceServers: [], mqttRelayUrls: ['wss://live.local/mqtt'], nostrRelayUrls: [],
+      mqttWebSocketImpl: nostr.combine(new InMemoryMqttBrokerNetwork().createWebSocketCtor()),
+      rtcPeerConnectionCtor: new MockTrickleRtcFabric().createCtor(),
+    });
+    try {
+      await transport.connect();
+      expect(transport.activeStrategies).toEqual(['mqtt']);
+      expect(nostr.opened).toBe(0);
+      transport.setNostrRelays([url]);
+      await vi.waitFor(() => expect(nostr.subscriptions.size).toBe(1));
+      transport.setNostrRelays([]);
+      expect(nostr.unsubscribed).toBe(1);
+      expect(nostr.sockets.size).toBe(0);
+      expect(transport.getSignalingDiagnostics()?.connectedBrokers).toBe(1);
+    } finally {
+      await transport.close();
+    }
+  });
+
+  it('resubscribes after a relay drop and cancels queued retries when the room closes', async () => {
+    vi.useFakeTimers();
+    const nostr = new NostrRelayFixture();
+    const transport = new WebRtcRoomTransport({
+      roomCode: '123456', iceServers: [], strategies: ['nostr'],
+      mqttRelayUrls: ['wss://unused.local'], nostrRelayUrls: ['wss://nostr.local'],
+      mqttWebSocketImpl: nostr.combine(new InMemoryMqttBrokerNetwork().createWebSocketCtor()),
+      rtcPeerConnectionCtor: new MockTrickleRtcFabric().createCtor(),
+    });
+    try {
+      await transport.connect();
+      expect(transport.activeStrategies).toEqual(['nostr']);
+      await vi.waitFor(() => expect(nostr.subscriptions.size).toBe(1));
+      const drop = () => [...nostr.sockets][0].close();
+      drop();
+      expect(transport.getSignalingDiagnostics()?.connectedNostrRelays).toBe(0);
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(transport.getSignalingDiagnostics()?.connectedNostrRelays).toBe(1);
+      drop();
+      await transport.close();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(nostr.opened).toBe(2);
+      expect(nostr.sockets.size).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      await transport.close();
     }
   });
 
