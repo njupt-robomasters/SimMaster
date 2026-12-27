@@ -1,5 +1,9 @@
 # SimMaster-Web 全链路实机验证总表（书面铁律验收单）
 
+## 2026-12-28 桌面图标
+
+`68e2d00` 打包定向 7/7，PE 六档与原始 ICO 一致，深浅主题和透明圆角已目检 `tmp/final-qa/icon-preview.png`。详见[桌面归档](../desktop/archive/2026-12-desktop-packaging-and-ci.md)。
+
 ## 2026-12-28 WSL OpenOCD 与 Windows、Linux 两条外设路径
 
 `b745f6d` Linux 原生 OpenOCD 90 项，WSL 内 Linux 自挂载与 Windows → WSL 回环夹具分别复验 UVC、U3V、CDC、MID-360。真板到配置，雷达跨系统管道验包，跨网卡路径代码核验。见 [引擎记录](../engine/archive/2026-12-engine-mcu-and-sensors.md) 和 `tmp/sensor-qa/wsl-rerun.jpg`。

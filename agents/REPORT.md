@@ -1,5 +1,9 @@
 # SimMaster 完工汇报日志 (REPORT)
 
+## 2026-12-28 桌面深浅主题图标
+
+01:01–01:11 · 10m/15m · 4.9481M/6.5M。`68e2d00`。原 ICO 的 256 px 帧与网站纯黑 favicon 逐字节相同。保留闪电 S 的两条路径，按参考图改为白标、灰色渐变斜纹与透明圆角。修前独立图标回归失败，修后打包定向 7/7。16、32、48、64、128、256 及 512 px 四角 alpha 全 0，白色采样 255/255/255。使用项目打包器写入 Electron 副本，按 PE 资源组读回六档逐帧比对，已目检深浅两组，16 px 可辨。见 `tmp/final-qa/icon-preview.png` 和 `icons-tests.log`。窗口与引擎共用桌面资源，最终解压包复核归合流。
+
 ## 2026-12-28 WSL OpenOCD 与 Windows、Linux 两条外设路径
 
 00:17–01:01 · 44m / 55m · 14.6M / 17M，含 14m 会话等待。提交 `b745f6d`。Ubuntu 24.04.1 的 OpenOCD 0.12 仅接受 ST-Link 的 `dapdirect_*`，按命令能力适配 EmberProbe 的 SWD、JTAG 参数。Windows、Ubuntu 各用原生 OpenOCD 载入 F4、H7 脚本。Linux x64 自包含 Release 零警告，原参数复验 90 项，ST-Link、J-Link、CMSIS-DAP 在 noinit 下完成配置，硬件烧录待接实板。Renode F407 / H723 运行中用 EmberProbe 代码预检、烧录校验、控制、Tcl 连续采样，与 GDB 多架构版同时读写并恢复内存，分别采样 4836 / 2435 点，3920 / 1824 个不同值。见 `tmp/openocd-e2e/linux4.log` 和 `linux-1798390568391739186/evidence.json`。
