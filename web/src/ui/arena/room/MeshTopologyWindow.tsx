@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Maximize2, Minus, Network, Plus, X } from 'lucide-react';
+import { useI18n } from '@/i18n';
+import { NatCounts } from '@/ui/common/NatBadge';
+import { RoomAuthorityBadge } from './RoomAuthorityBadge';
 import { ArenaChamferFrame, SM_THEME } from '../arenaTheme';
 import {
   TRANSPORT_STROKE_COLORS,
@@ -36,29 +39,33 @@ const TRANSPORT_EDGE_LABELS = {
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const getViewportBounds = () =>
-  typeof window === 'undefined' ? { vw: 1280, vh: 720 } : { vw: Math.max(640, window.innerWidth), vh: Math.max(480, window.innerHeight) };
+  typeof window === 'undefined' ? { vw: 1280, vh: 720 } : { vw: window.innerWidth, vh: window.innerHeight };
 const getNodeRingColor = (n: RoomTopologyNodeView) =>
-  n.isSelf ? '#00D4FF' : n.isOwner ? '#38BDF8' : n.isActingHost ? '#F4A261' : n.isAdmin ? '#A78BFA' : '#64748B';
+  n.isOwner || n.isActingHost || n.isAdmin ? SM_THEME.roomAuthority : n.isSelf ? '#00D4FF' : '#64748B';
 const getDeviceShortTag = (cls: RoomTopologyNodeView['deviceClass']) =>
   cls === 'desktop' ? 'PC引擎' : cls === 'mobile' ? '移动' : '网页';
 
 /**
- * Standalone, draggable, resizable, zoomable/pannable Mesh Topology Window.
+ * Draggable, resizable topology for the room members tab.
  * Portaled to `document.body` at `z-[46]` so it floats above HUD overlays & room popover (`z-[45]`)
  * while staying strictly below blocking modals (`z-50`/`z-[60]`).
  */
 export function MeshTopologyWindow({
   open, model, selectedPeerId, hoveredPeerId, onSelectPeer, onHoverPeer, onClose,
 }: MeshTopologyWindowProps) {
-  const initBounds = getViewportBounds();
-  const [size, setSize] = useState(() => ({
-    w: clamp(Math.round(initBounds.vw * 0.46), MIN_W, Math.min(680, Math.round(initBounds.vw * 0.92))),
-    h: clamp(Math.round(initBounds.vh * 0.56), MIN_H, Math.min(470, Math.round(initBounds.vh * 0.86))),
-  }));
-  const [pos, setPos] = useState(() => ({
-    x: clamp(462, 16, Math.max(16, initBounds.vw - 620)),
-    y: clamp(54, 16, Math.max(16, initBounds.vh - 460)),
-  }));
+  const { t, language } = useI18n();
+  const [bounds, setBounds] = useState(getViewportBounds);
+  const [customSize, setSize] = useState<{ w: number; h: number } | null>(null);
+  const desiredSize = customSize ?? {
+    w: clamp(Math.round(bounds.vw * 0.46), MIN_W, 680),
+    h: clamp(Math.round(bounds.vh * 0.56), 420, 470),
+  };
+  const size = { w: Math.min(desiredSize.w, bounds.vw - 16), h: Math.min(desiredSize.h, bounds.vh - 16) };
+  const [desiredPos, setPos] = useState({ x: 482, y: 54 });
+  const pos = {
+    x: clamp(desiredPos.x, 8, bounds.vw - size.w - 8),
+    y: clamp(desiredPos.y, 8, bounds.vh - size.h - 8),
+  };
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const canvasWrapRef = useRef<HTMLDivElement>(null);
@@ -89,12 +96,14 @@ export function MeshTopologyWindow({
 
   useEffect(() => {
     if (!open || typeof window === 'undefined') return;
+    const onResize = () => setBounds(getViewportBounds());
+    onResize();
     const onMove = (e: PointerEvent) => {
       const cur = dragRef.current;
       if (!cur) return;
       const { vw, vh } = getViewportBounds();
       if (cur.mode === 'drag') {
-        setPos({ x: clamp(cur.ox + e.clientX - cur.sx, 8, Math.max(8, vw - 160)), y: clamp(cur.oy + e.clientY - cur.sy, 8, Math.max(8, vh - 64)) });
+        setPos({ x: cur.ox + e.clientX - cur.sx, y: cur.oy + e.clientY - cur.sy });
       } else if (cur.mode === 'resize') {
         setSize({
           w: clamp(cur.ow + e.clientX - cur.sx, MIN_W, Math.max(MIN_W, Math.round(vw * 0.92))),
@@ -105,10 +114,13 @@ export function MeshTopologyWindow({
       }
     };
     const onUp = () => { dragRef.current = null; };
+    window.addEventListener('resize', onResize);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
     return () => {
+      dragRef.current = null;
+      window.removeEventListener('resize', onResize);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
@@ -128,7 +140,12 @@ export function MeshTopologyWindow({
   }, [open]);
 
   const canvasW = Math.max(360, size.w - 2);
-  const viewportH = size.h - 90;
+  const { avgRttMs, unreachableCount } = model.summary;
+  const hasCounts = Boolean(model.natSummary.cone || model.natSummary.symmetric);
+  const hasMetrics = hasCounts || avgRttMs !== null || unreachableCount > 0;
+  const compact = hasMetrics && size.w < (language === 'en-US' ? 660 : 600);
+  const headerH = compact ? 58 : 38;
+  const viewportH = Math.max(1, size.h - headerH - 52);
   // Fit the SVG as a unit once the name above the central star runs out of space.
   const canvasH = Math.max(260, viewportH);
   const unitsPerPixel = canvasH / viewportH;
@@ -171,15 +188,27 @@ export function MeshTopologyWindow({
             if ((e.target as HTMLElement).closest('button')) return;
             dragRef.current = { mode: 'drag', sx: e.clientX, sy: e.clientY, ox: pos.x, oy: pos.y };
           }}
-          className="h-[38px] px-3 flex items-center justify-between gap-2 border-b border-[#253D59] bg-[#0D1A2B]/90 cursor-move shrink-0"
+          style={{ height: headerH }}
+          className="px-3 flex flex-wrap items-center justify-between gap-x-2 border-b border-[#253D59] bg-[#0D1A2B]/90 cursor-move shrink-0"
         >
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2 shrink-0">
             <Network className="w-4 h-4 text-[#00D4FF] shrink-0" />
-            <span className="text-[12.8px] font-bold text-[#F1F6FC] truncate">组网拓扑图</span>
-            <span className="px-1.5 py-[1px] rounded-[2px] bg-[#13293F] border border-[#2B5378] text-[10px] font-mono text-[#7CE6FC] shrink-0">
-              {model.summary.modeLabel} · {model.summary.onlineNodes}/{model.summary.totalNodes} 节点
-            </span>
+            <span className="text-[12.8px] font-bold text-[#F1F6FC]">组网拓扑图</span>
           </div>
+          {hasMetrics && (
+            <div
+              data-topology-metrics
+              className={(compact ? 'order-last w-full ' : 'flex-1 ') + 'text-[10.5px] tabular-nums text-[#B8CCE0] whitespace-nowrap'}
+            >
+              <NatCounts summary={model.natSummary} />
+              {avgRttMs !== null && <>{hasCounts && ' · '}{t('web.topology.latency', avgRttMs)}</>}
+              {unreachableCount > 0 && (
+                <span data-topology-disconnected className="ml-2 font-semibold text-[#FF737E]">
+                  {t('web.topology.disconnected', unreachableCount)}
+                </span>
+              )}
+            </div>
+          )}
           <div className="flex items-center gap-1 shrink-0">
             <button type="button" onClick={() => stepZoom(-0.2)} aria-label="缩小拓扑图" title="缩小"
               className="w-6 h-6 inline-flex items-center justify-center rounded-[3px] bg-[#142337] border border-[#314E70] text-[#C8DDF2] hover:text-white cursor-pointer">
@@ -267,14 +296,14 @@ export function MeshTopologyWindow({
                     onMouseLeave={() => onHoverPeer(null)}
                   >
                     {(isFocused || isRelayHop) && (
-                      <circle r={isFocused ? 28 : 25} fill="none" stroke={isRelayHop ? '#818CF8' : '#00D4FF'}
+                      <circle r={isFocused ? 28 : 25} fill="none" stroke={node.isOwner || node.isActingHost || node.isAdmin ? ringColor : isRelayHop ? '#818CF8' : '#00D4FF'}
                         strokeWidth={isFocused ? 2.2 : 1.8} strokeDasharray={isRelayHop ? '4 3' : undefined} opacity={0.9} />
                     )}
                     <circle r="21" fill={isFocused ? '#12304A' : '#0D1B2D'} stroke={ringColor} strokeWidth={node.isSelf || node.isOwner || node.isActingHost ? 2.6 : 1.9} />
                     <text y="-1" textAnchor="middle" fill="#F1F6FC" fontSize="11" fontWeight="700">{node.seat.short}</text>
                     <text y="11" textAnchor="middle" fill={ringColor} fontSize="8.2" fontFamily="Consolas, Menlo, monospace">{getDeviceShortTag(node.deviceClass)}</text>
                     <g paintOrder="stroke" stroke="#070E18" strokeWidth="3" strokeLinejoin="round">
-                      {(node.isOwner || node.isActingHost) && <text y="-25" textAnchor="middle" fill={node.isOwner ? '#7CE6FC' : '#F4A261'} fontSize="11">★</text>}
+                      {(node.isOwner || node.isActingHost) && <text y="-25" textAnchor="middle" fill={ringColor} fontSize="11">★</text>}
                       <text y="34" textAnchor="middle" fill="#E5F0FA" fontSize="10.5" fontWeight={isFocused || node.isSelf ? '700' : '500'}>
                         {node.displayName.length > 12 ? `${node.displayName.slice(0, 11)}…` : node.displayName}
                       </text>
@@ -297,14 +326,13 @@ export function MeshTopologyWindow({
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
                     <span className="font-bold text-[#F1F6FC] truncate">{detailNode.displayName}</span>
-                    <span className="text-[10px] text-[#95ABC6] shrink-0">{detailNode.roleLabel} · {formatDeviceClassLabel(detailNode.deviceClass)}</span>
+                    {detailNode.isOwner || detailNode.isActingHost || detailNode.isAdmin
+                      ? <RoomAuthorityBadge>{detailNode.roleLabel}</RoomAuthorityBadge>
+                      : <span className="text-[10px] text-[#95ABC6] shrink-0">{detailNode.roleLabel}</span>}
+                    <span className="text-[10px] text-[#95ABC6] shrink-0">{formatDeviceClassLabel(detailNode.deviceClass)}</span>
                   </div>
                   <div className="text-[10.2px] font-mono text-[#7CE6FC] truncate">路径：{detailNode.linkBadge.label}</div>
                 </div>
-              </div>
-              <div className="flex items-center gap-3 shrink-0 font-mono text-[10.5px] text-[#B8CCE0]">
-                <span>直连邻居 {detailNode.directNeighborCount}</span>
-                <span>中继负载 {detailNode.relayLoadFlows} 流</span>
               </div>
             </>
           ) : (

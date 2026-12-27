@@ -43,9 +43,9 @@ public sealed class RoomNetworkProtocolTests
 
     // Identical vectors are encoded and decoded by protobufjs in ProtoCodec.test.ts.
     [Theory]
-    [InlineData("0A100A06302E31332E3042064E4154312D33", "NAT1-3")]
-    [InlineData("5A0952078201044E415434", "NAT4")]
-    [InlineData("BA03060A044E415433", "NAT3")]
+    [InlineData("0A0E0A06302E31332E304204636F6E65", "cone")]
+    [InlineData("5A0E520C82010973796D6D6574726963", "symmetric")]
+    [InlineData("BA03090A07756E6B6E6F776E", "unknown")]
     [InlineData("0A080A06302E31332E30", "")]
     public void RoundTripsMemberNetworkClassification(string wireHex, string expected)
     {

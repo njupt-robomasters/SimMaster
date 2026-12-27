@@ -314,8 +314,8 @@ describe('Room NAT synchronization', () => {
     }
 
     try {
-      const host = await client('Host', 'NAT1');
-      const guest = await client('Guest', 'NAT3');
+      const host = await client('Host', 'symmetric');
+      const guest = await client('Guest', 'cone');
       const viewer = await client('Viewer', 'unknown');
       const scanner = await client('Scanner', 'unknown', false);
       await scanner.mp.startLobbyDiscovery();
@@ -325,14 +325,14 @@ describe('Room NAT synchronization', () => {
         roomCode: '185923', broadcastInLobby: true, password: 'test',
       });
       const lobby = (mp: UnifiedMultiplayerManager) => mp.getSnapshot().directory.find((r) => r.roomCode === '185923');
-      await vi.waitFor(() => expect(lobby(scanner.mp)?.natSummary).toEqual({ NAT1: 1 }));
+      await vi.waitFor(() => expect(lobby(scanner.mp)?.natSummary).toEqual({ symmetric: 1 }));
       await guest.mp.joinRoomByCode('185923', { password: 'test' });
-      await vi.waitFor(() => expect(lobby(viewer.mp)?.natSummary).toEqual({ NAT1: 1, NAT3: 1 }));
+      await vi.waitFor(() => expect(lobby(viewer.mp)?.natSummary).toEqual({ symmetric: 1, cone: 1 }));
 
       // Simulate a probe finishing just after HelloReq, with the identity proof still outstanding.
       const sign = viewer.identityService.signChallenge.bind(viewer.identityService);
       vi.spyOn(viewer.identityService, 'signChallenge').mockImplementationOnce(async (...args) => {
-        viewer.probe.update('NAT1-3');
+        viewer.probe.update('cone');
         expect(lobby(viewer.mp)?.memberCount).toBe(2);
         return sign(...args);
       });
@@ -340,20 +340,20 @@ describe('Room NAT synchronization', () => {
       const connected = [host, guest, viewer];
       const types = (mp: UnifiedMultiplayerManager) => Object.fromEntries(mp.getSnapshot().members.map((m) => [m.displayName, m.natType]));
       await vi.waitFor(() => {
-        for (const { mp } of connected) expect(types(mp)).toEqual({ Host: 'NAT1', Guest: 'NAT3', Viewer: 'NAT1-3' });
+        for (const { mp } of connected) expect(types(mp)).toEqual({ Host: 'symmetric', Guest: 'cone', Viewer: 'cone' });
       });
       expect(viewer.mp.selectSeat(0, 1).ok).toBe(true);
       host.mp.setMemberAdmin(guest.mp.getSelfPeerId(), true);
-      guest.probe.update('NAT4');
-      host.probe.update('NAT2');
-      const updated = { NAT2: 1, NAT4: 1, 'NAT1-3': 1 };
+      guest.probe.update('symmetric');
+      host.probe.update('cone');
+      const updated = { cone: 2, symmetric: 1 };
       await vi.waitFor(() => {
-        for (const { mp } of connected) expect(types(mp)).toEqual({ Host: 'NAT2', Guest: 'NAT4', Viewer: 'NAT1-3' });
+        for (const { mp } of connected) expect(types(mp)).toEqual({ Host: 'cone', Guest: 'symmetric', Viewer: 'cone' });
         expect(lobby(scanner.mp)?.natSummary).toEqual(updated);
       });
       const revision = host.mp.getSnapshot().metaRevision;
-      guest.probe.update('NAT4');
-      host.probe.update('NAT2');
+      guest.probe.update('symmetric');
+      host.probe.update('cone');
       await wait(20);
       expect(host.mp.getSnapshot().metaRevision).toBe(revision);
 
@@ -361,12 +361,12 @@ describe('Room NAT synchronization', () => {
       expect(host.probe.listeners.size).toBe(0);
       await vi.waitFor(() => {
         expect(guest.mp.getSnapshot().isHost).toBe(true);
-        expect(lobby(scanner.mp)).toMatchObject({ hasPassword: true, memberCount: 2, natSummary: { NAT4: 1, 'NAT1-3': 1 } });
+        expect(lobby(scanner.mp)).toMatchObject({ hasPassword: true, memberCount: 2, natSummary: { symmetric: 1, cone: 1 } });
       });
-      viewer.probe.update('NAT4');
-      await vi.waitFor(() => expect(lobby(scanner.mp)?.natSummary).toEqual({ NAT4: 2 }));
+      viewer.probe.update('symmetric');
+      await vi.waitFor(() => expect(lobby(scanner.mp)?.natSummary).toEqual({ symmetric: 2 }));
       await viewer.mp.leaveRoom();
-      await vi.waitFor(() => expect(lobby(scanner.mp)?.natSummary).toEqual({ NAT4: 1 }));
+      await vi.waitFor(() => expect(lobby(scanner.mp)?.natSummary).toEqual({ symmetric: 1 }));
     } finally {
       await Promise.all(managers.map((mp) => mp.dispose()));
     }

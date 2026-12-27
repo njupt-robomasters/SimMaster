@@ -2,9 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { ArrowRightLeft, Check, Copy, Crown, Search, ShieldOff, UserMinus, Users } from 'lucide-react';
 import { canReceiveHostTransfer, type RoomMemberView } from '@/contracts';
-import { NatBadge } from '@/ui/common/NatBadge';
-import { useNatReport } from '@/ui/common/useNatProbe';
-import { SM_THEME } from '../arenaTheme';
+import type { NatSummary } from '@/contracts/NatTypes';
+import { NatBadge, NatCounts } from '@/ui/common/NatBadge';
+import { RoomAuthorityBadge } from './RoomAuthorityBadge';
 import { formatSeatBadge, type PeerLinkBadge } from './meshTopologyAdapter';
 import {
   formatMemberDisplayUid,
@@ -37,6 +37,7 @@ export interface RoomMembersAndAdminsSectionProps {
   isLocalHost: boolean;
   isLocalAdmin: boolean;
   showAuthoritySection?: boolean;
+  natSummary?: NatSummary;
   linkBadges: Readonly<Record<string, PeerLinkBadge>>;
   remarkDraft: string;
   onRemarkDraftChange: (value: string) => void;
@@ -60,7 +61,7 @@ export interface RoomMembersAndAdminsSectionProps {
  * and `观众` (Host -> Acting Host -> Admins -> Regular spectators), with Host/Admin batch management toolbar.
  */
 export function RoomMembersAndAdminsSection({
-  members, selfPeerId, actingHostPeerId, isMigrated, isLocalHost, isLocalAdmin, showAuthoritySection = true, linkBadges,
+  members, selfPeerId, actingHostPeerId, isMigrated, isLocalHost, isLocalAdmin, showAuthoritySection = true, natSummary, linkBadges,
   remarkDraft, onRemarkDraftChange, onSaveRemark,
   selectedPeerId, hoveredPeerId, onSelectPeer, onHoverPeer,
   onToggleAdmin, onTransferHost, onKickMember,
@@ -68,7 +69,6 @@ export function RoomMembersAndAdminsSection({
   onKickRegularMembers, onKickSpectators, onRevokeAllAdmins,
 }: RoomMembersAndAdminsSectionProps) {
   const [searchQuery, setSearchQuery] = useState('');
-  const localNat = useNatReport()?.natType;
   const [uidPopoverState, setUidPopoverState] = useState<{
     peerId: string;
     left: number;
@@ -76,6 +76,10 @@ export function RoomMembersAndAdminsSection({
   } | null>(null);
   const hideUidTimerRef = useRef<number | null>(null);
   const nameElRefs = useRef<Map<string, HTMLElement>>(new Map());
+
+  useEffect(() => {
+    if (selectedPeerId) nameElRefs.current.get(selectedPeerId)?.closest('[data-member-row]')?.scrollIntoView?.({ block: 'nearest' });
+  }, [selectedPeerId]);
 
   const cancelHideUidTimer = useCallback(() => {
     if (hideUidTimerRef.current !== null) {
@@ -203,7 +207,7 @@ export function RoomMembersAndAdminsSection({
           data-member-selected={isSelected ? 'true' : 'false'}
           data-member-hovered={isHovered ? 'true' : 'false'}
           onClick={() => onSelectPeer(isSelected ? null : m.peerId)}
-          className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-[5px] border cursor-pointer transition-colors flex-nowrap focus:outline-none focus:border-[#38BDF8] ${
+          className={`flex items-center justify-between gap-1 px-1.5 py-1.5 rounded-[5px] border cursor-pointer transition-colors flex-nowrap focus:outline-none focus:border-[#38BDF8] ${
             isSelected ? 'bg-[#14324C] border-[#38BDF8] shadow-[0_0_0_1px_rgba(56,189,248,0.28)]'
               : isHovered ? 'bg-[#16273D] border-[#4A80B0]'
                 : isSelf ? 'bg-[#112236]/95 border-[#2C4E73]' : 'bg-[#111C2D]/90 border-[#253A54]'
@@ -211,7 +215,7 @@ export function RoomMembersAndAdminsSection({
         >
           <div className="flex items-center gap-1 min-w-0 flex-1 flex-nowrap">
             <span className="w-[3px] h-[20px] rounded-[1px] shrink-0" style={{ backgroundColor: seat.color }} />
-            <span className="px-1.5 py-[1px] rounded-[3px] text-[9.8px] font-bold text-white shrink-0 whitespace-nowrap" style={{ backgroundColor: `${seat.color}33`, border: `1px solid ${seat.color}88` }}>
+            <span className="px-1 py-[1px] rounded-[3px] text-[9.8px] font-bold text-white shrink-0 whitespace-nowrap" style={{ backgroundColor: `${seat.color}33`, border: `1px solid ${seat.color}88` }}>
               {seat.full}
             </span>
             <span
@@ -230,17 +234,16 @@ export function RoomMembersAndAdminsSection({
               {m.displayName}
             </span>
             {roleLabel && (
-              <span
+              <RoomAuthorityBadge
                 data-member-owner-badge={m.isOwner && !isActing ? m.peerId : undefined}
                 data-member-acting-badge={isActing ? m.peerId : undefined}
-                className="inline-flex items-center gap-0.5 px-1.5 py-[0.5px] rounded-[4px] bg-[#0E283D] border border-[#38BDF8]/50 text-[9.5px] font-semibold shrink-0 whitespace-nowrap"
-                style={{ color: SM_THEME.roomAuthority }}
+                data-member-admin-badge={!m.isOwner && !isActing && m.isAdmin ? m.peerId : undefined}
               >
                 {m.isOwner && !isActing && <Crown className="w-2.5 h-2.5" />}{roleLabel}
-              </span>
+              </RoomAuthorityBadge>
             )}
             {showAuthoritySection && (
-              <NatBadge peerId={m.peerId} type={isSelf ? localNat ?? m.natType : m.natType} />
+              <NatBadge peerId={m.peerId} type={m.natType} />
             )}
             {isSelf && (
               <span
@@ -263,14 +266,14 @@ export function RoomMembersAndAdminsSection({
           </div>
 
           {(canToggleAdmin || canTransfer || canKick) && (
-            <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
               {canToggleAdmin && (
                 <button
                   type="button"
                   data-member-admin-btn={m.peerId}
                   onClick={() => onToggleAdmin(m.peerId, !m.isAdmin)}
                   title={m.isAdmin ? '撤销管理员' : '设为管理员'}
-                  className="px-1.5 py-0.5 rounded-[4px] bg-[#1A2B40] border border-[#355275] text-[9.8px] font-semibold text-[#A8D0F5] hover:border-[#38BDF8] hover:text-white cursor-pointer whitespace-nowrap"
+                  className="px-1 py-0.5 rounded-[4px] bg-[#1A2B40] border border-[#355275] text-[9.8px] font-semibold text-[#A8D0F5] hover:border-[#38BDF8] hover:text-white cursor-pointer whitespace-nowrap"
                 >
                   {m.isAdmin ? '撤销管理员' : '设为管理员'}
                 </button>
@@ -281,7 +284,7 @@ export function RoomMembersAndAdminsSection({
                   onClick={() => onTransferHost(m.peerId)}
                   title="移交房主"
                   aria-label={`移交房主给 ${m.displayName}`}
-                  className="p-1 rounded-[4px] bg-[#10263B] border border-[#38BDF8]/65 text-[#7CE6FC] hover:brightness-125 cursor-pointer"
+                  className="p-[3px] rounded-[4px] bg-[#10263B] border border-[#38BDF8]/65 text-[#7CE6FC] hover:brightness-125 cursor-pointer"
                 >
                   <ArrowRightLeft className="w-3 h-3" />
                 </button>
@@ -293,7 +296,7 @@ export function RoomMembersAndAdminsSection({
                   onClick={() => onKickMember(m.peerId)}
                   title="移出房间"
                   aria-label={`将 ${m.displayName} 移出房间`}
-                  className="p-1 rounded-[4px] bg-[#2D171D] border border-[#A83842] text-[#FF9BA4] hover:brightness-125 cursor-pointer"
+                  className="p-[3px] rounded-[4px] bg-[#2D171D] border border-[#A83842] text-[#FF9BA4] hover:brightness-125 cursor-pointer"
                 >
                   <UserMinus className="w-3 h-3" />
                 </button>
@@ -308,6 +311,7 @@ export function RoomMembersAndAdminsSection({
   const floatingUidPopover =
     uidPopoverState && activeUidMember ? (() => {
       const formattedUid = formatMemberDisplayUid(activeUidMember);
+      if (!formattedUid) return null;
       const isUidCopied = copiedKey === `uid:${activeUidMember.peerId}`;
       const pill = (
         <div
@@ -320,7 +324,9 @@ export function RoomMembersAndAdminsSection({
             transform: 'translateY(-100%)',
           }}
           className="z-[47] pb-1.5 pointer-events-auto select-none"
-          onMouseEnter={() => cancelHideUidTimer()}
+          onMouseEnter={cancelHideUidTimer}
+          onFocus={cancelHideUidTimer}
+          onBlur={() => scheduleHideMemberUid(activeUidMember.peerId)}
           onMouseLeave={() => scheduleHideMemberUid(activeUidMember.peerId)}
           onClick={(e) => e.stopPropagation()}
         >
@@ -371,8 +377,9 @@ export function RoomMembersAndAdminsSection({
         </button>
       </div>
 
-      <div className="flex items-center justify-between text-[11px]">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px]">
         <span className="font-semibold text-[#95ABC6]">成员列表</span>
+        {showAuthoritySection && <NatCounts summary={natSummary} className="text-[10.5px] tabular-nums text-[#9EB5CE]" />}
         <span className="text-[#7CE6FC] font-mono text-[10.5px]">共 {members.length} 人 · 参赛 {players.length} / 观众 {spectators.length}</span>
       </div>
 

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Check, Copy } from 'lucide-react';
 import { SM_THEME } from '../arenaTheme';
+import { RoomAuthorityBadge } from './RoomAuthorityBadge';
 
 export interface RoomCapsuleTriggerProps {
   expanded: boolean;
@@ -33,7 +34,7 @@ export function RoomCapsuleTrigger({
   const isErrorBadge = roleBadgeText === '未连接';
   const roleBadgeColor = isErrorBadge ? '#FCA5A5'
     : isConnectingBadge ? SM_THEME.blueBright
-      : canManageRoom ? SM_THEME.roomAuthority : SM_THEME.roomMember;
+      : SM_THEME.roomMember;
   const statusDotColor = isErrorBadge
     ? SM_THEME.red
     : hasRoom && !isConnectingBadge ? SM_THEME.greenBright : SM_THEME.blue;
@@ -75,7 +76,9 @@ export function RoomCapsuleTrigger({
           {hasRoom && (
             <>
               <span className="text-[#58708C]">·</span>
-              <span data-capsule-role-badge className="font-medium" style={{ color: roleBadgeColor }}>{roleBadgeText}</span>
+              {canManageRoom && !isErrorBadge && !isConnectingBadge
+                ? <RoomAuthorityBadge data-capsule-role-badge>{roleBadgeText}</RoomAuthorityBadge>
+                : <span data-capsule-role-badge className="font-medium" style={{ color: roleBadgeColor }}>{roleBadgeText}</span>}
             </>
           )}
         </div>

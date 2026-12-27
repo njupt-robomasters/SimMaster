@@ -23,11 +23,7 @@ export function isRoomMemberSpectator(member: Pick<RoomMemberView, 'role' | 'rob
   return member.role !== 0 || member.robotId <= 0;
 }
 
-/**
- * Formats a room member's player UID as a 12-digit grouped numeric string (`XXXX-XXXX-XXXX`).
- * Accepts already-grouped `1234-5678-9012`, bare 12-digit `123456789012`, or falls back cleanly
- * to `publicPlayerId` / `peerId` when non-numeric.
- */
+/** Never substitute an internal peer ID for a missing public UID. */
 export function formatMemberDisplayUid(
   member: Pick<RoomMemberView, 'publicPlayerId' | 'peerId'>,
 ): string {
@@ -37,8 +33,7 @@ export function formatMemberDisplayUid(
   if (/^\d{12}$/.test(compactDigits)) {
     return `${compactDigits.slice(0, 4)}-${compactDigits.slice(4, 8)}-${compactDigits.slice(8, 12)}`;
   }
-  if (raw.length > 0) return raw;
-  return member.peerId;
+  return '';
 }
 
 /** RoomMeta also flags an acting host as owner because it carries the room authority. */

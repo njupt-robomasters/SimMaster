@@ -30,6 +30,7 @@ import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import type { TopologyGraphSnapshot } from '@/net/mesh';
 import type { WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
+import { useNatReport } from '@/ui/common/useNatProbe';
 import { ArenaChamferFrame, SM_THEME, useHudScale } from './arenaTheme';
 import {
   buildRoomTopologyModel,
@@ -37,6 +38,7 @@ import {
   resolveSelfRoomMember,
   type MeshEdgeHint,
 } from './room/meshTopologyAdapter';
+import { copyRoomText } from './room/roomClipboard';
 import { RoomCapsuleTrigger } from './room/RoomCapsuleTrigger';
 import { RoomFairnessSection } from './room/RoomFairnessSection';
 import { RoomFormationSection, resolveFormationPermissions } from './room/RoomFormationSection';
@@ -103,7 +105,7 @@ export interface HudRoomPanelProps {
 
 /**
  * Top-left native-parity Room, Fairness, Admin Management & Mesh Topology control hub.
- * Popover portals to `document.body` at `z-[45]`; standalone `MeshTopologyWindow` portals at `z-[46]`,
+ * Popover portals to `document.body` at `z-[45]`; the members tab’s `MeshTopologyWindow` portals at `z-[46]`,
  * staying above HUD overlays (`z-20`/`z-30`) and strictly below blocking modals (`z-50`/`z-[60]`).
  */
 export function HudRoomPanel({
@@ -197,8 +199,7 @@ export function HudRoomPanel({
 
   useEffect(() => {
     if (!currentRoom && confirmLeaveSolo) setConfirmLeaveSolo(false);
-    if (!currentRoom && topologyOpen) setTopologyOpen(false);
-  }, [currentRoom, confirmLeaveSolo, topologyOpen]);
+  }, [currentRoom, confirmLeaveSolo]);
 
   useEffect(() => {
     if (identity?.displayName) setRemarkDraft(identity.displayName);
@@ -273,6 +274,19 @@ export function HudRoomPanel({
   }, [roomMembers, effectiveMembers, identity?.publicPlayerId, activeMpSelfPeerId]);
   const selfPeerId = selfMember?.peerId ?? activeMpSelfPeerId ?? 'local-self';
 
+  const natReport = useNatReport();
+  const localNat = natReport?.probing && natReport.natType === 'unknown' ? undefined : natReport?.natType;
+  const displayedMembers = useMemo(() => localNat && selfMember?.natType !== localNat
+    ? effectiveMembers.map((m) => m.peerId === selfPeerId ? { ...m, natType: localNat } : m)
+    : effectiveMembers, [effectiveMembers, selfPeerId, selfMember, localNat]);
+  const showTopology = Boolean(currentRoom && expanded && activeTab === 'members' && !isGuestPendingConnection);
+  useEffect(() => {
+    if (showTopology) return;
+    setTopologyOpen(false);
+    setSelectedPeerId(null);
+    setHoveredPeerId(null);
+  }, [showTopology]);
+
   const migration = useMemo(
     () => {
       if (isGuestPendingConnection) {
@@ -313,12 +327,12 @@ export function HudRoomPanel({
           ? liveSnap
           : null;
     return buildRoomTopologyModel({
-      members: effectiveMembers, selfPeerId, actingHostPeerId,
+      members: displayedMembers, selfPeerId, actingHostPeerId,
       topologyOverride: effectiveTopologyOverride, meshLinks,
       unreachablePeerIds: hostMigrationSnap?.unreachablePeerIds,
     });
   }, [
-    effectiveMembers, selfPeerId, actingHostPeerId, topologyOverride,
+    displayedMembers, selfPeerId, actingHostPeerId, topologyOverride,
     liveOverlayRevisionKey, meshLinks, hostMigrationSnap?.unreachablePeerIds,
   ]);
 
@@ -356,7 +370,7 @@ export function HudRoomPanel({
 
   const copyValue = async (val: string, key: string, label: string, toastMessage?: string) => {
     try {
-      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(val);
+      await copyRoomText(val);
       setCopiedKey(key);
       pushToast('success', toastMessage ?? `已复制${label}`, 2200, `room:copy:${key}`);
       window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500);
@@ -767,7 +781,7 @@ export function HudRoomPanel({
           {activeTab === 'members' ? (
             <div className="space-y-2">
               <RoomMembersAndAdminsSection
-                members={effectiveMembers} selfPeerId={selfPeerId} actingHostPeerId={actingHostPeerId}
+                members={displayedMembers} natSummary={topologyModel.natSummary} selfPeerId={selfPeerId} actingHostPeerId={actingHostPeerId}
                 isMigrated={migration.isMigrated}
                 isLocalHost={isLocalHost || isLocalActingHost} isLocalAdmin={isLocalAdmin}
                 showAuthoritySection={Boolean(currentRoom)}
@@ -780,7 +794,7 @@ export function HudRoomPanel({
                 copiedKey={copiedKey}
                 onKickRegularMembers={() => handleKickBatch(false)} onKickSpectators={() => handleKickBatch(true)} onRevokeAllAdmins={handleRevokeAllAdmins}
               />
-              {currentRoom && !isGuestPendingConnection && (
+              {showTopology && (
                 <RoomMeshStatusCard summary={topologyModel.summary} topologyOpen={topologyOpen} onToggleTopology={() => setTopologyOpen((v) => !v)} />
               )}
             </div>
@@ -817,7 +831,7 @@ export function HudRoomPanel({
       />
       {popoverContent && (typeof document !== 'undefined' && document.body ? createPortal(popoverContent, document.body) : popoverContent)}
       <MeshTopologyWindow
-        open={Boolean(currentRoom) && topologyOpen} model={topologyModel}
+        open={showTopology && topologyOpen} model={topologyModel}
         selectedPeerId={selectedPeerId} hoveredPeerId={hoveredPeerId}
         onSelectPeer={setSelectedPeerId} onHoverPeer={setHoveredPeerId}
         onClose={() => setTopologyOpen(false)}
