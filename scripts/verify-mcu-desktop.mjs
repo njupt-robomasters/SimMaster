@@ -172,7 +172,7 @@ async function screenshot(name, check = true) {
 }
 
 const panel = '[data-quick-sim-popover]';
-const profileSelect = panel + ' select[aria-label="当前战车"]';
+const profileSelect = panel + ' select[data-quick-sim-profile]';
 const backendTabs = '[data-mcu-backends] [role=tab]';
 const toolbar = '[data-top-chrome-capsule] > button:first-child';
 async function openPanel() {
@@ -224,7 +224,7 @@ async function enterSeat(robotId) {
   await openPanel();
 }
 
-const closePanel = () => point(panel + ' button[aria-label="关闭战车与操控面板"]');
+const closePanel = () => point(panel + ' button[data-quick-sim-close]');
 const vt = control => '[data-vt13-control="' + control + '"]';
 const waitUs = time => waitFor('simulated time ' + time, () => {
   if (status?.error || pose?.error) throw new Error(status?.error || pose?.error);
@@ -386,11 +386,11 @@ try {
   for (const { profile, robotId, boards } of scenarios) {
     await enterSeat(robotId);
     await select(profileSelect, profile);
-    await point(panel + ' button', '^单片机仿真$');
+    await point(panel + ' [data-quick-sim-mode="mcu"]');
     await waitFor('MCU controls', () => exists('[data-mcu-telemetry-pill]'));
     for (const backend of order) await runCase(profile, backend, boards.map(b => b.boardId), robotId);
     order = [...order].reverse();
-    await point(panel + ' button', '^游戏直控$');
+    await point(panel + ' [data-quick-sim-mode="direct"]');
     await waitFor('stopped MCU', () => status && !status.running && status.phase !== 'stopping');
     await closePanel();
   }
