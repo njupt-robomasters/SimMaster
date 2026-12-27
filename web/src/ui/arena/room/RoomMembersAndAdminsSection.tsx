@@ -185,11 +185,10 @@ export function RoomMembersAndAdminsSection({
     const badge = linkBadges[m.peerId];
     const isSelected = selectedPeerId === m.peerId;
     const isHovered = hoveredPeerId === m.peerId;
-    const canToggleAdmin = isLocalHost && !isAuthorityTarget && !isSelf;
-    const canTransfer = showAuthoritySection && isLocalHost && !isAuthorityTarget && canReceiveHostTransfer(m, selfPeerId);
-    const canKick = (isLocalHost || isLocalAdmin) && !isAuthorityTarget && !isSelf && (isLocalHost || !m.isAdmin);
-    const showDisabledSelfOrHostAdminBtn = showAuthoritySection && isLocalHost && (isSelf || isAuthorityTarget);
-    const showDisabledSelfOrHostKickBtn = showAuthoritySection && (isLocalHost || isLocalAdmin) && (isSelf || isAuthorityTarget);
+    const canManageTarget = showAuthoritySection && !isSelf && !isAuthorityTarget;
+    const canToggleAdmin = canManageTarget && isLocalHost;
+    const canTransfer = canManageTarget && isLocalHost && canReceiveHostTransfer(m, selfPeerId);
+    const canKick = canManageTarget && (isLocalHost || (isLocalAdmin && !m.isAdmin));
 
     return (
       <div
@@ -252,20 +251,20 @@ export function RoomMembersAndAdminsSection({
                 本机
               </span>
             )}
+            {!isSelf && badge && (
+              <span
+                className="inline-flex shrink-0 items-center rounded-[4px] px-1 py-[0.5px] text-[9.6px] font-semibold font-mono whitespace-nowrap"
+                style={{ color: badge.color, backgroundColor: badge.bg, border: `1px solid ${badge.border}` }}
+                data-member-link-badge={m.peerId}
+              >
+                <span className="max-w-[90px] truncate" title={badge.label}>{badge.label}</span>
+              </span>
+            )}
           </div>
 
-          {((!isSelf && badge) || canToggleAdmin || canTransfer || canKick || showDisabledSelfOrHostAdminBtn || showDisabledSelfOrHostKickBtn) && (
+          {(canToggleAdmin || canTransfer || canKick) && (
             <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-              {!isSelf && badge && (
-                <span
-                  className="inline-flex items-center rounded-[4px] px-1 py-[0.5px] text-[9.6px] font-semibold font-mono whitespace-nowrap"
-                  style={{ color: badge.color, backgroundColor: badge.bg, border: `1px solid ${badge.border}` }}
-                  data-member-link-badge={m.peerId}
-                >
-                  <span className="max-w-[90px] truncate" title={badge.label}>{badge.label}</span>
-                </span>
-              )}
-              {canToggleAdmin ? (
+              {canToggleAdmin && (
                 <button
                   type="button"
                   data-member-admin-btn={m.peerId}
@@ -275,18 +274,7 @@ export function RoomMembersAndAdminsSection({
                 >
                   {m.isAdmin ? '撤销管理员' : '设为管理员'}
                 </button>
-              ) : showDisabledSelfOrHostAdminBtn ? (
-                <button
-                  type="button"
-                  disabled
-                  data-member-admin-btn={m.peerId}
-                  title={isSelf ? '不可修改自己的管理员状态' : '不可修改房主的管理员状态'}
-                  aria-label={isSelf ? '不可修改自己的管理员状态' : '不可修改房主的管理员状态'}
-                  className="px-1.5 py-0.5 rounded-[4px] bg-[#141D2A] border border-[#29384D] text-[9.8px] font-semibold text-[#6B7E96] opacity-50 cursor-not-allowed whitespace-nowrap"
-                >
-                  设为管理员
-                </button>
-              ) : null}
+              )}
               {canTransfer && (
                 <button
                   type="button"
@@ -298,7 +286,7 @@ export function RoomMembersAndAdminsSection({
                   <ArrowRightLeft className="w-3 h-3" />
                 </button>
               )}
-              {canKick ? (
+              {canKick && (
                 <button
                   type="button"
                   data-member-kick-btn={m.peerId}
@@ -309,18 +297,7 @@ export function RoomMembersAndAdminsSection({
                 >
                   <UserMinus className="w-3 h-3" />
                 </button>
-              ) : showDisabledSelfOrHostKickBtn ? (
-                <button
-                  type="button"
-                  disabled
-                  data-member-kick-btn={m.peerId}
-                  title={isSelf ? '不可将自己移出房间' : '不可将房主移出房间'}
-                  aria-label={isSelf ? '不可将自己移出房间' : '不可将房主移出房间'}
-                  className="p-1 rounded-[4px] bg-[#141D2A] border border-[#29384D] text-[#6B7E96] opacity-50 cursor-not-allowed"
-                >
-                  <UserMinus className="w-3 h-3" />
-                </button>
-              ) : null}
+              )}
             </div>
           )}
         </div>

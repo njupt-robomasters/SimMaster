@@ -137,6 +137,7 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     expect(capsule.style.borderColor).toBe('rgb(0, 212, 255)');
     expect(capsule.querySelector('span')?.style.backgroundColor).toBe('rgb(54, 217, 124)');
     expect(document.querySelector('[data-member-row="p-relay"]')?.textContent).toContain('代理房主');
+    expect(document.querySelector('[data-member-row="p-relay"] button')).toBeNull();
   });
 
   it('portals dropdown to document.body at z-[45] above HUD and below blocking modals, removing legacy solo toy / LAN split copy', () => {
@@ -1039,7 +1040,8 @@ describe('MeshTopologyWindow — LinkStateRouter Multi-Hop Paths, Controls & Bid
       useAppStore.getState().setRoomMembers(migratedMembers);
     });
     const popover = document.body.querySelector('[data-room-popover]')!;
-    expect(popover.querySelector('[data-member-row="p-acting"] button[title="移出房间"]')).toBeNull();
+    expect(popover.querySelector('[data-member-row="p-acting"] button')).toBeNull();
+    expect(popover.querySelector('[data-member-row="p-admin-1"] button')).toBeNull();
     expect(popover.querySelector('[data-member-acting-badge="p-acting"]')?.textContent).toBe('代理房主');
     expect(popover.querySelector('button[title="移交房主"]')).toBeNull();
     expect(popover.querySelector('[data-member-row="p-admin-2"] button[title="移出房间"]')).toBeNull();

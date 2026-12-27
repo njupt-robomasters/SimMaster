@@ -300,7 +300,7 @@ describe('WT-23: Zero 「开房」 Copy, Pinned Top-Left Room Code, Non-Yellow H
     expect(soloEl.textContent).not.toContain('开房');
   });
 
-  it('pins the room code, uses the same warm orange for both host badges and disables self moderation', async () => {
+  it('pins the room code, uses the same warm orange for both host badges and shows only permitted member actions', async () => {
     const kickSpy = vi.fn();
     const setAdminSpy = vi.fn();
     const toggleAdminPropSpy = vi.fn();
@@ -340,25 +340,21 @@ describe('WT-23: Zero 「开房」 Copy, Pinned Top-Left Room Code, Non-Yellow H
     expect(ownerBadge.textContent).toContain('房主');
     expect(ownerBadge.style.color).toBe(capsuleRoleBadge.style.color);
 
-    // 3. Host/Self row explicitly renders greyed-out disabled 设为管理员 & kick buttons (cursor-not-allowed)
-    const selfAdminBtn = popover.querySelector<HTMLButtonElement>('[data-member-admin-btn="p-host"]');
-    const selfKickBtn = popover.querySelector<HTMLButtonElement>('[data-member-kick-btn="p-host"]');
-    expect(selfAdminBtn).not.toBeNull();
-    expect(selfAdminBtn!.disabled).toBe(true);
-    expect(selfAdminBtn!.className).toContain('cursor-not-allowed');
-    expect(selfKickBtn).not.toBeNull();
-    expect(selfKickBtn!.disabled).toBe(true);
-    expect(selfKickBtn!.className).toContain('cursor-not-allowed');
-
-    // Clicking disabled self buttons refuses mutation
-    click(selfAdminBtn);
-    click(selfKickBtn);
+    const selfRow = popover.querySelector<HTMLElement>('[data-member-row="p-host"]')!;
+    expect(selfRow.querySelector('button')).toBeNull();
+    for (const { peerId } of SAMPLE_MEMBERS) {
+      const nat = popover.querySelector(`[data-member-nat="${peerId}"]`)!;
+      const link = popover.querySelector(`[data-member-link-badge="${peerId}"]`)!;
+      expect(nat.nextElementSibling).toBe(link);
+    }
+    click(selfRow);
     expect(kickSpy).not.toHaveBeenCalled();
     expect(setAdminSpy).not.toHaveBeenCalled();
     expect(toggleAdminPropSpy).not.toHaveBeenCalled();
     expect(useAppStore.getState().roomMembers).toHaveLength(3);
 
-    // Non-host guest row still has active enabled 设为管理员 & 移出房间 controls
+    const guestAdminBtn = popover.querySelector<HTMLButtonElement>('[data-member-admin-btn="p-guest"]')!;
+    expect(guestAdminBtn.disabled).toBe(false);
     const guestKickBtn = popover.querySelector<HTMLButtonElement>('[data-member-kick-btn="p-guest"]');
     expect(guestKickBtn).not.toBeNull();
     expect(guestKickBtn!.disabled).toBe(false);
