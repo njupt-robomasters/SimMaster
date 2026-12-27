@@ -2372,27 +2372,16 @@ export class WebLocalSession implements ISimulationSession {
     this.wasAutoAimActiveLastStep = autoAimActive;
 
     this.fireCooldownSec = Math.max(0, this.fireCooldownSec - localRobotDtSec);
-    if (!canDriveRobot || !postLocalRails.shooterPowerOn || postScreenBlocked) {
+    // Only semi-auto launchers may keep an edge armed beyond this input frame.
+    if (!isSemiAuto || !canDriveRobot || !postLocalRails.shooterPowerOn || postScreenBlocked) {
       this.fireTriggerBufferSec = 0;
       this.semiAutoAutoAimArmed = false;
-    } else if (isSemiAuto) {
-      // Heavy 42mm semi-auto gate: strictly 1 shot per rising edge of LMB press.
-      // When RMB auto-aim is active, holding LMB keeps a single shot armed until auto-aim
-      // converges and fires 1 shell, then requires releasing LMB before another shell can fire.
-      if (firePrimaryRisingEdge) {
-        this.fireTriggerBufferSec = 0.14;
-        this.semiAutoAutoAimArmed = autoAimActive;
-      } else {
-        this.fireTriggerBufferSec = Math.max(0, this.fireTriggerBufferSec - localRobotDtSec);
-        if (!firePrimaryPressed || !autoAimActive) {
-          this.semiAutoAutoAimArmed = false;
-        }
-      }
+    } else if (firePrimaryRisingEdge) {
+      this.fireTriggerBufferSec = 0.14;
+      this.semiAutoAutoAimArmed = autoAimActive;
     } else {
-      this.semiAutoAutoAimArmed = false;
-      this.fireTriggerBufferSec = firePrimaryPressed
-        ? 0.14
-        : Math.max(0, this.fireTriggerBufferSec - localRobotDtSec);
+      this.fireTriggerBufferSec = Math.max(0, this.fireTriggerBufferSec - localRobotDtSec);
+      if (!firePrimaryPressed || !autoAimActive) this.semiAutoAutoAimArmed = false;
     }
     // Native ArenaCombatController.cs:204,224,242 parity:
     // Hold Auto-Aim bursts while a Power Rune shot is already in flight for the current `lit` mask
@@ -2424,7 +2413,7 @@ export class WebLocalSession implements ISimulationSession {
         Boolean(this.lastAutoAimTelemetry.locked && this.lastAutoAim?.firePermitted));
     const triggerWantsFire = isSemiAuto
       ? this.fireTriggerBufferSec > 0 || (autoAimActive && this.semiAutoAutoAimArmed)
-      : firePrimaryPressed || this.fireTriggerBufferSec > 0;
+      : firePrimaryPressed;
     if (
       canDriveRobot &&
       !postScreenBlocked &&

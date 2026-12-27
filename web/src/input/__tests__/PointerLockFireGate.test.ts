@@ -644,6 +644,34 @@ describe('Heavy 42mm Semi-Auto Single-Shot Gate vs 17mm Full-Auto', () => {
     }
   });
 
+  it.each([
+    [10, 0, 1], [10, 50, 1], [10, 80, 1], [10, 250, 3],
+    [15, 0, 1], [15, 50, 1], [25, 0, 1], [25, 30, 1],
+  ])('fires 17mm at %i Hz for %i ms with exactly %i shots and no release tail', async (rate, heldMs, expected) => {
+    const session = new WebLocalSession({
+      enableWasmWorker: false, autoRunLoop: false, allowKinematicFallback: true,
+      robotParameters: { directControlFireRateHz: rate },
+    });
+    try {
+      await session.startArena('lab_flat', 'default_studio', 'wheel_leg', 3, 1);
+      let shots = 0;
+      session.subscribeShotFired(() => { shots++; });
+      // The press and release of a sub-frame click arrive before the first simulation step.
+      session.pushInput(makeDrivingInput({ firePrimary: true }));
+      for (let ms = 0; ms < heldMs; ms += 10) {
+        if (ms > 0) session.pushInput(makeDrivingInput({ firePrimary: true }));
+        session.stepFrame(0.01);
+      }
+      session.pushInput(makeDrivingInput({ firePrimary: false }));
+      session.stepFrame(0.01);
+      expect(shots).toBe(expected);
+      for (let i = 0; i < 25; i++) session.stepFrame(0.01);
+      expect(shots).toBe(expected);
+    } finally {
+      session.dispose();
+    }
+  });
+
   it('keeps Infantry (17mm) full-auto hold-to-fire firing multiple shots across 1.0s', async () => {
     const session = new WebLocalSession({
       enableWasmWorker: false,
