@@ -4,6 +4,7 @@ import { WebLocalSession } from '@/sim/WebLocalSession';
 import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
 import type { FireShotMsg, HitReportMsg, RestingShotsMsg } from '../ProtoCodec';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
+import { joinElectionWitness } from './roomRecoveryFixture';
 import { electNextHost } from '../HostMigrationController';
 import { LocalEngineClient } from '../LocalEngineClient';
 import { createFullMeshWebRtcBus, MemoryStorage } from './roomBus';
@@ -43,7 +44,15 @@ async function room(maxMembers = 6) {
     await mp.joinRoomByCode(code, { resumeRoomId });
     return mp;
   }
-  return { host, guest, client, bus, resumeRoomId, rejoin, advance: (ms: number) => { clock += ms; } };
+  async function addWitness(deputy = guest.mp) {
+    const witness = await joinElectionWitness(deputy, code, {
+      webrtcStrategyLoader: bus.makeLoader('witness'),
+      hostMigrationConfig: { enableTimers: false, nowFn: () => clock },
+    });
+    managers.push(witness);
+    return witness;
+  }
+  return { host, guest, client, bus, resumeRoomId, rejoin, addWitness, advance: (ms: number) => { clock += ms; } };
 }
 
 function member(mp: UnifiedMultiplayerManager, peerId: string) {
@@ -247,7 +256,8 @@ describe('Automatic room rejoin', () => {
   });
 
   it('waits for the outgoing owner transport to leave, then returns through the newly elected host', async () => {
-    const { host, guest, rejoin, advance } = await room();
+    const { host, guest, rejoin, advance, addWitness } = await room();
+    await addWitness();
     const owner = await rejoin('refresh-owner', host.id);
     expect(owner.getSnapshot().status).toBe('joining');
     expect(owner.getSnapshot().isHost).toBe(false);
@@ -261,11 +271,17 @@ describe('Automatic room rejoin', () => {
   });
 
   it('expires a lost owner peer without stealing its successor’s seat or leaving a duplicate UID after refresh', async () => {
-    const { host, guest, bus, rejoin, advance } = await room();
+    const { host, guest, bus, rejoin, advance, addWitness } = await room();
+    const witness = await addWitness();
     const ownerId = host.id.getIdentity()!.publicPlayerId;
     expect(member(guest.mp, 'host-A')?.robotId).toBe(3);
     bus.endpoints.delete('host-A'); // Abrupt tab loss: the observer still has the old peer and seat.
-    advance(8500);
+    for (let i = 0; i < 2; ++i) {
+      advance(4250);
+      guest.mp.getHostMigrationController().broadcastReachabilityGossip();
+      witness.getHostMigrationController().broadcastReachabilityGossip();
+      await Promise.resolve();
+    }
     guest.mp.tickSelfHealing();
     await vi.waitFor(() => expect(guest.mp.getSnapshot().isHost).toBe(true));
     expect(member(guest.mp, 'host-A')).toBeUndefined();
@@ -351,7 +367,7 @@ describe('Automatic room rejoin', () => {
   });
 
   it('carries offline grants and kick decisions through acting-host checkpoints, then admits the verified original owner', async () => {
-    const { host, guest, client, rejoin } = await room();
+    const { host, guest, client, rejoin, addWitness } = await room();
     const promoted = await client('promoted');
     await promoted.mp.joinRoomByCode(code);
     await vi.waitFor(() => expect(member(host.mp, 'promoted')?.isVerifiedIdentity).toBe(true));
@@ -361,6 +377,7 @@ describe('Automatic room rejoin', () => {
     await ban.mp.joinRoomByCode(code);
     await vi.waitFor(() => expect(member(host.mp, 'removed')?.isVerifiedIdentity).toBe(true));
     expect(host.mp.kickPeer('removed')).toBe(true);
+    await addWitness(promoted.mp);
     host.mp.setRoomAccess({ allowJoin: false });
     await vi.waitFor(() => expect(promoted.mp.getSnapshot().allowJoin).toBe(false));
     await host.mp.leaveRoom();

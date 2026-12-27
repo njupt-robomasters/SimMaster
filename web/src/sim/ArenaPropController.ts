@@ -1527,7 +1527,7 @@ export class ArenaPropController {
     let powerRuneLockedMask = 0;
     let powerRuneLargeMode = this.energySpec === 1;
     let powerRuneProgress = 0;
-    let powerRuneAngleRad = this.energyAngleRad;
+    const powerRuneAngleRad = useManualEnergy ? this.energyAngleRad : matchSnap.rune.angleRad;
 
     let redPowerRuneStage = 0;
     let redPowerRuneLitMask = 0;
@@ -1562,7 +1562,6 @@ export class ArenaPropController {
         powerRuneLockedMask = blanking ? 0 : activeSide.locked;
         powerRuneLargeMode = activeSide.large;
         powerRuneProgress = activeSide.groups;
-        powerRuneAngleRad = matchSnap.rune.angleRad;
       }
     } else if (this.energyActiveTeam !== 'none') {
       const s = teamIdx(this.energyActiveTeam);

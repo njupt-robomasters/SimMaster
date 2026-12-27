@@ -1,7 +1,7 @@
 import type { ArenaId, MatchSnapshot, MatchStage, SightGraphicPrimitive, Vec3Tuple } from '@/contracts';
 import type { MatchTickMsg } from '@/net/ProtoCodec';
 import type { ChassisPriority, RuneMotionState, WeaponPriority } from '../types';
-import { clamp } from '../math3d';
+import { TWO_PI, clamp, wrapAngleRad } from '../math3d';
 import {
   getExperienceThreshold2027,
   getInfantryAttributes2027,
@@ -87,6 +87,11 @@ import {
   resetRobotToRuleDefaultsState,
 } from './refereeCommands';
 
+// 260 ms of relay jitter at the large rune's peak 2.09 rad/s plus a 30 FPS frame fits this window.
+const RUNE_PHASE_SNAP_RAD = 0.7;
+const RUNE_DAMPING_SECONDS = 0.25;
+const RUNE_RATE_ADJUSTMENT = 0.15;
+
 export interface RefereeEngineOptions {
   /**
    * When true, all roster robots initialize offline (`isOnline = false`, `participated = false`)
@@ -106,6 +111,7 @@ export interface RefereeEngineOptions {
 export class RefereeEngine2027 {
   private readonly state: RefereeRuntimeState;
   private readonly defaultRobotsOffline: boolean;
+  private runeCorrection: { angle: number; time: number } | null = null;
 
   constructor(
     arenaId: ArenaId,
@@ -138,6 +144,7 @@ export class RefereeEngine2027 {
   get openBaseBitmask(): number { return this.state.openBaseMask; }
   get outpostSpinStoppedMask(): number { return this.state.outpostSpinStoppedMask; }
   get isPractice(): boolean { return isPracticeStage(this.state); }
+  clearRuneCorrection(): void { this.runeCorrection = null; }
   getRuneMotion(): RuneMotionState { return { ...this.state.runeMotion }; }
   getRuneMeta(): { granted: number; stopped: boolean; practiceLarge: boolean } {
     return {
@@ -215,7 +222,7 @@ export class RefereeEngine2027 {
    */
   hydrateFromMatchTick(
     tick: MatchTickMsg,
-    options?: { preserveOnlineRobotId?: number },
+    options?: { preserveOnlineRobotId?: number; smoothRune?: boolean },
   ): void {
     if (!tick || typeof tick !== 'object') return;
     const s = this.state;
@@ -384,9 +391,24 @@ export class RefereeEngine2027 {
     }
 
     if (tick.rune) {
-      if (typeof tick.rune.angle === 'number' && Number.isFinite(tick.rune.angle)) s.runeMotion.angle = tick.rune.angle;
-      if (tick.rune.direction === -1 || tick.rune.direction === 1) s.runeMotion.direction = tick.rune.direction;
-      if (typeof tick.rune.time === 'number' && Number.isFinite(tick.rune.time)) s.runeMotion.time = tick.rune.time;
+      const { angle, direction, time, stopped } = tick.rune;
+      const motion = s.runeMotion;
+      const phase = angle !== undefined && Number.isFinite(angle) ? wrapAngleRad(angle - motion.angle) : 0;
+      const continuous = options?.smoothRune && !stopped && !s.runeStopped &&
+        s.stage !== MATCH_STAGE.Paused && s.stage !== MATCH_STAGE.Settlement &&
+        (direction === undefined || motion.direction === direction) && Math.abs(phase) < RUNE_PHASE_SNAP_RAD;
+      // Keep the guest's phase continuous across packet arrivals, including the 2π seam.
+      // A changed motion profile starts a new oscillator clock even if the arm angle is continuous.
+      this.runeCorrection = continuous ? { angle: phase, time: 0 } : null;
+      if (!continuous && angle !== undefined && Number.isFinite(angle)) motion.angle = angle;
+      if (direction === -1 || direction === 1) motion.direction = direction;
+      if (time !== undefined && Number.isFinite(time)) {
+        if (this.runeCorrection && motion.frequency === tick.rune.frequency && Math.abs(time - motion.time) < 0.7) {
+          this.runeCorrection.time = time - motion.time;
+        } else {
+          motion.time = time;
+        }
+      }
       if (typeof tick.rune.amplitude === 'number' && Number.isFinite(tick.rune.amplitude)) s.runeMotion.amplitude = tick.rune.amplitude;
       if (typeof tick.rune.frequency === 'number' && Number.isFinite(tick.rune.frequency)) s.runeMotion.frequency = tick.rune.frequency;
       if (typeof tick.rune.granted === 'number' && Number.isFinite(tick.rune.granted)) s.runeGranted = tick.rune.granted;
@@ -908,6 +930,7 @@ export class RefereeEngine2027 {
     this.state.stage = MATCH_STAGE.NotStarted;
     this.state.pausedFrom = MATCH_STAGE.InProgress;
     this.state.phaseRemaining = 0;
+    this.runeCorrection = null;
     resetRoundRuntimeState(this.state, this.defaultRobotsOffline || preservedOnlineRobotIds !== undefined);
     if (preservedOnlineRobotIds) {
       for (const id of preservedOnlineRobotIds) {
@@ -1043,7 +1066,23 @@ export class RefereeEngine2027 {
             .filter((r) => r.participated && !r.isOnline && isRobotAlive(r))
             .map((r) => ({ robot: r, hp: r.hp }))
         : null;
+    const before = this.state.runeMotion;
     advanceRefereeState(this.state, elapsedSeconds);
+    const motion = this.state.runeMotion;
+    if (this.runeCorrection && motion !== before && motion.time > before.time && motion.direction === before.direction) {
+      // Exponential convergence in simulation time, limited to 15% of the actual step.
+      // Even at the slowest point of a large rune this cannot reverse the arm.
+      const dt = motion.time - before.time;
+      const gain = 1 - Math.exp(-dt / RUNE_DAMPING_SECONDS);
+      const limit = Math.abs(wrapAngleRad(motion.angle - before.angle)) * RUNE_RATE_ADJUSTMENT;
+      const timeLimit = dt * RUNE_RATE_ADJUSTMENT;
+      const angle = clamp(this.runeCorrection.angle * gain, -limit, limit);
+      const time = clamp(this.runeCorrection.time * gain, -timeLimit, timeLimit);
+      motion.angle = (motion.angle + angle + TWO_PI) % TWO_PI;
+      motion.time += time;
+      this.runeCorrection.angle -= angle;
+      this.runeCorrection.time -= time;
+    }
     if (offlineBefore && offlineBefore.length > 0) {
       for (const entry of offlineBefore) {
         const current = this.state.robots.get(entry.robot.id);

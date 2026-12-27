@@ -46,6 +46,7 @@ import {
   type MigrationControlMessage,
 } from '../HostMigrationController';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
+import { joinElectionWitness } from './roomRecoveryFixture';
 import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
 import { arenaIdToWireMapId, wireMapIdToArenaId } from '../sync/ArenaMapCodec';
 import { AuthoritativeRoomStore } from '../sync/AuthoritativeRoomStore';
@@ -866,7 +867,13 @@ describe('Authoritative Full-State Multiplayer Sync (Phases 0–2) & Public Room
     expect(adminSession.getArenaPropUiSnapshot().base[0].opening).toBeCloseTo(0.75, 2);
     expect(adminSession.getArenaPropUiSnapshot().base[0].offsetMm).toBeCloseTo(120, 1);
 
-    // Advance match clock 15 seconds on Host and publish tick + checkpoint before Host drops!
+    const witness = await joinElectionWitness(adminMgr, '737373', {
+      webrtcStrategyLoader: blockedWebRtcLoader,
+      enableBroadcastChannel: true,
+      broadcastChannelName: 'simmaster-test-fullstate',
+      BroadcastChannelImpl: MockBc,
+    });
+    // Advance match clock and publish tick + checkpoint before host drops.
     hostSession.stepFrame(0.5);
     hostBridge.pumpNow(Date.now() + 500, true);
     hostMgr.getHostMigrationController().broadcastCheckpoint();
@@ -894,6 +901,7 @@ describe('Authoritative Full-State Multiplayer Sync (Phases 0–2) & Public Room
     hostSession.dispose();
     adminSession.dispose();
     await adminMgr.dispose();
+    await witness.dispose();
   });
 
   it('4. Phase 2 resilience: DEFAULT_HOST_TIMEOUT_MS=8000 and dual-host split-brain deterministic step-down', async () => {

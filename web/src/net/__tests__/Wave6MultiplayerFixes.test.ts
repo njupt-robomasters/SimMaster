@@ -1531,10 +1531,10 @@ describe('Part A: Seat Sync, Remote Profile Hot-Swap, Topology & Non-Wiping Mid-
     expect(toastsAfter[toastsAfter.length - 1].message).not.toMatch(/[A-Za-z]{4,}/);
 
     // Live HostMigrationController verification:
-    // 1) Sole remaining peer (self is top candidate) -> triggerElection emits ONLY `host-migrated` (ZERO `election-started`!)
+    // 1) Sole remaining guest emits only a disconnect notice and never announces a promotion.
     const migIdSvc = new IdentityService({ storage: new MemoryStorage() });
     await migIdSvc.createIdentity('云台手小明');
-    const selfWinsEvents: HostMigrationEvent[] = [];
+    const isolatedEvents: HostMigrationEvent[] = [];
     const { HostMigrationController } = await import('@/net/HostMigrationController');
     const soleCtrl = new HostMigrationController({
       identityService: migIdSvc,
@@ -1560,7 +1560,7 @@ describe('Part A: Seat Sync, Remote Profile Hot-Swap, Topology & Non-Wiping Mid-
           members: sampleMembers,
         }),
         applyCheckpointState: () => {},
-        onMigrationEvent: (ev) => selfWinsEvents.push(ev),
+        onMigrationEvent: (ev) => isolatedEvents.push(ev),
       },
     });
     soleCtrl.startAsMember({
@@ -1574,7 +1574,10 @@ describe('Part A: Seat Sync, Remote Profile Hot-Swap, Topology & Non-Wiping Mid-
       authorityEpoch: 1,
     });
     soleCtrl.handlePeerLeave('peer-old-host');
-    expect(selfWinsEvents.map((e) => e.kind)).toEqual(['host-migrated']);
+    expect(isolatedEvents.map((e) => e.kind)).toEqual(['degraded-partial-mesh']);
+    expect(isolatedEvents[0].message).toBe('ROOM_QUORUM_LOST');
+    expect(soleCtrl.isLocalActingHost()).toBe(false);
+    expect(soleCtrl.isMutationFrozen()).toBe(true);
     soleCtrl.stop();
 
     // 2) Remote peer is higher-priority candidate (e.g. lex-smaller publicPlayerId with identical full-mesh RTT) -> emits `election-started`
