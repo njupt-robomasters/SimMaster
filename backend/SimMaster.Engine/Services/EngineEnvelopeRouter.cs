@@ -30,6 +30,7 @@ public sealed class EngineEnvelopeRouter
         "mcu.startHil",
         "mcu.stopHil",
         "mcu.updateConfig",
+        "mcu.scopeSubscribe",
         "mcu.loadFirmware",
         "mcu.resetBoard",
         "mcu.openOcdToggle",
@@ -207,6 +208,11 @@ public sealed class EngineEnvelopeRouter
                     _mcu.HandleUpdateConfig(DeserializeOrDefault<McuUpdateConfigPayload>(envelope.Payload));
                     if (!string.IsNullOrEmpty(reqId))
                         await _host.SendReplyAsync(connectionClientId, "mcu.hilStatus", _mcu.GetStatusSnapshot(), reqId, ct).ConfigureAwait(false);
+                    break;
+
+                case "mcu.scopeSubscribe":
+                    if (DeserializeOrDefault<McuScopeSubscribePayload>(envelope.Payload) is { } subscription)
+                        _lease.SetMcuScopeSubscription(connectionClientId, connectionOwnerToken, subscription.Enabled);
                     break;
 
                 case "mcu.loadFirmware":

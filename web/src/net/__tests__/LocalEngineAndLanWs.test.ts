@@ -847,9 +847,17 @@ describe('LocalEngineClient & SMIC framing', () => {
         WebSocketImpl: FakeHelpersWs,
         requestTimeoutMs: 5000,
       });
+      expect(client.sendMcuScopeSubscription(true)).toBe(false);
       await client.connectToPort(18740);
 
       seenTimeoutMs.length = 0;
+      expect(client.sendMcuScopeSubscription(true)).toBe(true);
+      expect(client.sendMcuScopeSubscription(false)).toBe(true);
+      expect(sentJson.slice(-2)).toEqual([
+        { type: 'mcu.scopeSubscribe', payload: { enabled: true } },
+        { type: 'mcu.scopeSubscribe', payload: { enabled: false } },
+      ]);
+      expect(seenTimeoutMs).toEqual([]);
       await client.mcuStartHil({ arenaId: 'lab_flat', profileId: 'wheel_leg', robotId: 3 });
       await client.mcuLoadFirmware({ profileId: 'wheel_leg', boardId: 'up', firmwarePath: 'C:\\fw\\up.elf' });
       expect(seenTimeoutMs).toEqual([MCU_LONG_REQUEST_TIMEOUT_MS, MCU_LONG_REQUEST_TIMEOUT_MS]);

@@ -74,6 +74,7 @@ export const LOCAL_ENGINE_CLIENT_MESSAGE_TYPES = [
   'mcu.startHil',
   'mcu.stopHil',
   'mcu.updateConfig',
+  'mcu.scopeSubscribe',
   'mcu.loadFirmware',
   'mcu.resetBoard',
   'mcu.openOcdToggle',
@@ -266,7 +267,6 @@ export interface SimRemotePosesPayload {
 }
 
 export interface McuStartHilPayload {
-  scopeEnabled?: boolean;
   backend?: McuBackend | null;
   gdbEnabled?: boolean | null;
   gdbPort?: number | null;
@@ -289,8 +289,11 @@ export interface McuStartHilPayload {
   ballisticDispersionDistM?: number | null;
 }
 
+export interface McuScopeSubscribePayload {
+  enabled: boolean;
+}
+
 export interface McuUpdateConfigPayload {
-  scopeEnabled?: boolean;
   wheelFriction?: number | null;
   supplyVoltage?: number | null;
   batteryResistanceMilliOhm?: number | null;
@@ -588,6 +591,7 @@ export interface LocalEngineClientPayloadMap {
   'mcu.startHil': McuStartHilPayload;
   'mcu.stopHil': McuStopHilPayload;
   'mcu.updateConfig': McuUpdateConfigPayload;
+  'mcu.scopeSubscribe': McuScopeSubscribePayload;
   'mcu.loadFirmware': McuLoadFirmwarePayload;
   'mcu.resetBoard': McuResetBoardPayload;
   'mcu.openOcdToggle': McuOpenOcdTogglePayload;

@@ -28,7 +28,8 @@ internal sealed class McuHilSessionCoordinator(
     Action<string, string> logWarn,
     Func<SessionContextSnapshot> getContext,
     Action<ArenaMapId?, string?, int?> updateContext,
-    Func<IClientMessenger?> getMessenger) : IAsyncDisposable
+    Func<IClientMessenger?> getMessenger,
+    Func<bool> hasScopeSubscribers) : IAsyncDisposable
 {
     internal const int DefaultBootTimeoutMs = 45_000;
     private const int DefaultOpenOcdGdbPort = 3333;
@@ -66,7 +67,6 @@ internal sealed class McuHilSessionCoordinator(
     private double _hilSupplyVoltage = AppSettings.DefaultSupplyVoltage;
     private double _hilBatteryResistanceMilliOhm = AppSettings.DefaultBatteryResistanceMilliOhm;
     private bool _hilChassisUnlimitedPower;
-    private bool _hilScopeEnabled;
     private bool _hilSuperCapEnabled = true;
     private double _hilMuzzleSpeedRangeMps;
     private int _hilBallisticDispersionDistM;
@@ -367,7 +367,6 @@ internal sealed class McuHilSessionCoordinator(
                 _hilSupplyVoltage = Math.Clamp(req.SupplyVoltage.Value, 18.0, 26.0);
             if (req.BatteryResistanceMilliOhm is >= 0 and <= 500 && double.IsFinite(req.BatteryResistanceMilliOhm.Value))
                 _hilBatteryResistanceMilliOhm = req.BatteryResistanceMilliOhm.Value;
-            if (req.ScopeEnabled.HasValue) _hilScopeEnabled = req.ScopeEnabled.Value;
             if (req.ChassisUnlimitedPower.HasValue)
                 _hilChassisUnlimitedPower = req.ChassisUnlimitedPower.Value;
             if (req.SuperCapEnabled.HasValue)
@@ -450,7 +449,6 @@ internal sealed class McuHilSessionCoordinator(
                     _hilMuzzleSpeedRangeMps = AppSettings.NormalizeProjectileSpeedRangeMps((float)req.MuzzleSpeedRangeMps.Value);
                 if (req.BallisticDispersionDistM.HasValue)
                     _hilBallisticDispersionDistM = Math.Clamp(req.BallisticDispersionDistM.Value, 0, 20);
-                _hilScopeEnabled = req.ScopeEnabled;
                 if (req.PublishHz is > 0) _hilPublishHz = Math.Clamp(req.PublishHz.Value, 60.0, 120.0);
                 if (TryExtractSpawnPose(req.SpawnPosition, req.SpawnYawRad, out var customPos, out var customYaw))
                 {
@@ -1590,13 +1588,12 @@ internal sealed class McuHilSessionCoordinator(
     {
         var ctx = getContext();
         double voltage, friction, resistanceMilliOhm, muzzleSpeedRangeMps;
-        bool chassisUnlimitedPower, superCapEnabled, scopeEnabled;
+        bool chassisUnlimitedPower, superCapEnabled;
         int ballisticDispersionDistM;
         MujocoArenaPhysicsWorld? world;
         RemoteRobotObstacle[] remoteObstacles;
         lock (_stateGate)
         {
-            scopeEnabled = _hilScopeEnabled;
             voltage = _hilSupplyVoltage;
             friction = _hilWheelFriction;
             resistanceMilliOhm = _hilBatteryResistanceMilliOhm;
@@ -1610,7 +1607,7 @@ internal sealed class McuHilSessionCoordinator(
         return McuHilBridgeSupport.BuildMcuInputs(
             ctx, world, voltage, friction, resistanceMilliOhm, remoteObstacles, preCapturedPose,
             chassisUnlimitedPower, superCapEnabled, muzzleSpeedRangeMps, ballisticDispersionDistM)
-            with { ScopeEnabled = scopeEnabled };
+            with { ScopeEnabled = hasScopeSubscribers() };
     }
 
     private async Task BroadcastStatusAndTelemetryAsync(string clientId, McuHilStatusDto status, string? reqId, CancellationToken ct)

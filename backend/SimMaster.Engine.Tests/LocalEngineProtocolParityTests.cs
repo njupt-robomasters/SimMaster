@@ -31,6 +31,7 @@ public sealed class LocalEngineProtocolParityTests : IDisposable
     [InlineData(typeof(EngineLogsBundleResp), "EngineLogsBundleResp")]
     [InlineData(typeof(McuStartHilPayload), "McuStartHilPayload")]
     [InlineData(typeof(McuUpdateConfigPayload), "McuUpdateConfigPayload")]
+    [InlineData(typeof(McuScopeSubscribePayload), "McuScopeSubscribePayload")]
     [InlineData(typeof(McuOpenOcdTogglePayload), "McuOpenOcdTogglePayload")]
     [InlineData(typeof(McuHilStatusDto), "McuHilStatusPayload")]
     [InlineData(typeof(McuHilPosePayload), "McuHilPosePayload")]

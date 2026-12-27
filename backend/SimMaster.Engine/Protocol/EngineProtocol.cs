@@ -571,8 +571,7 @@ public sealed record McuStartHilPayload(
     bool? SuperCapEnabled = null,
     double? MuzzleSpeedRangeMps = null,
     int? BallisticDispersionDistM = null,
-    string? Backend = null,
-    bool ScopeEnabled = false);
+    string? Backend = null);
 
 public sealed record McuUpdateConfigPayload(
     double? WheelFriction = null,
@@ -581,8 +580,9 @@ public sealed record McuUpdateConfigPayload(
     bool? ChassisUnlimitedPower = null,
     bool? SuperCapEnabled = null,
     double? MuzzleSpeedRangeMps = null,
-    int? BallisticDispersionDistM = null,
-    bool? ScopeEnabled = null);
+    int? BallisticDispersionDistM = null);
+
+public sealed record McuScopeSubscribePayload(bool Enabled);
 
 public sealed record McuStopHilPayload(
     string? Reason = null);

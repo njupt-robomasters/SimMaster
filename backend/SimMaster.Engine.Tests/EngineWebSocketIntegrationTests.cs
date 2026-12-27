@@ -14,7 +14,7 @@ using Xunit;
 
 namespace SimMaster.Engine.Tests;
 
-public sealed class EngineWebSocketIntegrationTests : IDisposable
+public sealed partial class EngineWebSocketIntegrationTests : IDisposable
 {
     private readonly string _tempRoot;
 
@@ -550,7 +550,8 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         Assert.False(armedTel.Boards.First(b => b.BoardId == "up").GdbConnected);
 
         // Start real HIL -> boots cleanly and auto-launches OpenOCD on requested gdbPort (NEVER sim.DebugPort!).
-        await SendEnvelopeAsync(ws1, "start-1", "mcu.startHil", new McuStartHilPayload(ArenaId: "lab_flat", ProfileId: "wheel_leg", RobotId: 3, PublishHz: 60, Backend: "renode", ScopeEnabled: true));
+        await SendEnvelopeAsync(ws1, null, "mcu.scopeSubscribe", new McuScopeSubscribePayload(true));
+        await SendEnvelopeAsync(ws1, "start-1", "mcu.startHil", new McuStartHilPayload(ArenaId: "lab_flat", ProfileId: "wheel_leg", RobotId: 3, PublishHz: 60, Backend: "renode"));
         var startStatus = (await ReceiveTypeAsync(ws1, "mcu.hilStatus", e => e.Id == "start-1", timeoutSec: 20))
             .Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
         if (options.RenodeDir is null && !startStatus.Running && startStatus.Error?.Contains(".repl", StringComparison.OrdinalIgnoreCase) == true)
@@ -841,7 +842,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
 
     private static async Task<IncomingEngineEnvelope> ReceiveTypeAsync(
         ClientWebSocket ws,
-        string expectedType,
+        string? expectedType,
         Func<IncomingEngineEnvelope, bool>? predicate = null,
         int timeoutSec = 5)
     {
@@ -865,7 +866,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
             var text = Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
             var env = JsonSerializer.Deserialize<IncomingEngineEnvelope>(text, EngineJson.Options);
             if (env is not null
-                && string.Equals(env.Type, expectedType, StringComparison.Ordinal)
+                && (expectedType is null || string.Equals(env.Type, expectedType, StringComparison.Ordinal))
                 && (predicate is null || predicate(env)))
             {
                 return env;

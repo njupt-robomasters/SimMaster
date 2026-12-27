@@ -30,6 +30,7 @@ import {
   type McuLoadFirmwarePayload,
   type McuOpenOcdTogglePayload,
   type McuResetBoardPayload,
+  type McuScopeSubscribePayload,
   type McuStartHilPayload,
   type McuUpdateConfigPayload,
   type McuTelemetryEventPayload,
@@ -885,6 +886,11 @@ export class LocalEngineClient {
     return this.sendEnvelope({ type: 'mcu.updateConfig', payload });
   }
 
+  /** Both the controller and read-only followers can request 100 Hz samples. */
+  sendMcuScopeSubscription(enabled: boolean): boolean {
+    return this.sendEnvelope<McuScopeSubscribePayload>({ type: 'mcu.scopeSubscribe', payload: { enabled } });
+  }
+
   async mcuLoadFirmware(payload: McuLoadFirmwarePayload): Promise<McuTelemetryEventPayload> {
     return this.sendRequest<McuLoadFirmwarePayload, McuTelemetryEventPayload>(
       'mcu.loadFirmware',
@@ -1239,6 +1245,12 @@ export class LocalEngineClient {
 
   private applyMcuHilStatus(status: McuHilStatusPayload | null | undefined): void {
     if (!status || typeof status !== 'object') return;
+    const active = this.snapshot.mcuHilStatus;
+    // A previous emulator can finish stopping after its replacement has started.
+    // Keep the new status as the source for the pose filter below.
+    if (!status.running && status.phase !== 'starting' && status.phase !== 'error' &&
+        active?.backend && status.backend && status.backend !== active.backend &&
+        (active.running || active.phase === 'starting')) return;
     const pose = this.latestMcuHilPose;
     const sameSeat = pose && status.arenaId === pose.arenaId &&
       status.profileId === pose.profileId && status.robotId === pose.robotId &&

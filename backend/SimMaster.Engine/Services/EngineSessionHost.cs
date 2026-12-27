@@ -130,7 +130,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
         _sensors.CameraConfigChanged += OnSensorsCameraConfigChanged;
         _mcu = new McuHilSessionCoordinator(
             _paths, _assets, _mcuRuntimes, _logger, _mcuLogs, LogInfo, LogWarn,
-            GetSessionContext, UpdateActiveArenaContext, () => _messenger);
+            GetSessionContext, UpdateActiveArenaContext, () => _messenger, () => _lease.HasMcuScopeSubscribers);
         _mcu.CdcChannelsChanged += OnMcuCdcChannelsChanged;
         _router = new EngineEnvelopeRouter(this, _lease, _mcu, _sensors, _uptime);
 
