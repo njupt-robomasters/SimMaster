@@ -300,7 +300,7 @@ describe('WT-23: Zero 「开房」 Copy, Pinned Top-Left Room Code, Non-Yellow H
     expect(soloEl.textContent).not.toContain('开房');
   });
 
-  it('pins top-left #roomCode when expanded (zero duplicate popover bar), styles Host badge cyan (non-yellow), and greys out self/host kick & admin controls', async () => {
+  it('pins the room code, uses the same warm orange for both host badges and disables self moderation', async () => {
     const kickSpy = vi.fn();
     const setAdminSpy = vi.fn();
     const toggleAdminPropSpy = vi.fn();
@@ -332,16 +332,13 @@ describe('WT-23: Zero 「开房」 Copy, Pinned Top-Left Room Code, Non-Yellow H
     expect(popover.querySelector('[data-room-code-bar]')).toBeNull();
     expect(popover.textContent).not.toContain('882027');
 
-    // 2. Non-yellow Host role badge on capsule & member row (cyan #7CE6FC, zero #E8C37D / #F4C461)
-    const capsuleRoleBadge = document.body.querySelector('[data-capsule-role-badge]')!;
+    const capsuleRoleBadge = document.body.querySelector<HTMLElement>('[data-capsule-role-badge]')!;
     expect(capsuleRoleBadge.textContent?.trim()).toBe('房主');
-    expect(capsuleRoleBadge.className).toContain('text-[#7CE6FC]');
-    expect(capsuleRoleBadge.className).not.toContain('E8C37D');
+    expect(capsuleRoleBadge.style.color).toBe('rgb(224, 159, 90)');
 
-    const ownerBadge = popover.querySelector('[data-member-owner-badge="p-host"]')!;
+    const ownerBadge = popover.querySelector<HTMLElement>('[data-member-owner-badge="p-host"]')!;
     expect(ownerBadge.textContent).toContain('房主');
-    expect(ownerBadge.className).toContain('text-[#7CE6FC]');
-    expect(ownerBadge.className).not.toContain('F4C461');
+    expect(ownerBadge.style.color).toBe(capsuleRoleBadge.style.color);
 
     // 3. Host/Self row explicitly renders greyed-out disabled 设为管理员 & kick buttons (cursor-not-allowed)
     const selfAdminBtn = popover.querySelector<HTMLButtonElement>('[data-member-admin-btn="p-host"]');

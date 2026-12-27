@@ -2,7 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { bindMultiplayerStoreSync } from '@/app/runtime/RuntimeCommandRegistrar';
+import { bindMultiplayerStoreSync, type StartSoloCommandParams } from '@/app/runtime/RuntimeCommandRegistrar';
 import type { LobbyRules, RoomDirectoryEntry, RoomMemberView } from '@/contracts';
 import { DEFAULT_BLUE_FORMATION, DEFAULT_RED_FORMATION } from '@/contracts';
 import { IdentityService } from '@/identity/IdentityService';
@@ -945,9 +945,14 @@ describe('MeshTopologyWindow — LinkStateRouter Multi-Hop Paths, Controls & Bid
   });
 });
 
+// Mirror the runtime's single selection commit without booting the physics worker in jsdom.
+function startArenaSelection(params: StartSoloCommandParams) {
+  useAppStore.getState().setPlayerSelection(params);
+}
+
 describe('P0-2 In-Arena Map Switch — Session, Referee & Fairness Matrix Reset', () => {
   it('invokes startSoloSession & resets mode-specific fairness matrix when switching maps in solo & multiplayer arena', () => {
-    const startSoloSpy = vi.fn().mockResolvedValue(undefined);
+    const startSoloSpy = vi.fn(startArenaSelection);
     const updateRulesSpy = vi.fn();
     const store = useAppStore.getState();
     store.setScreen('arena');
@@ -967,8 +972,15 @@ describe('P0-2 In-Arena Map Switch — Session, Referee & Fairness Matrix Reset'
     const btn3v3 = Array.from(popover.querySelectorAll('button[role="tab"]')).find(
       (b) => b.textContent?.trim() === '3V3',
     )!;
+    const selected: number[] = [];
+    const stopObserving = useAppStore.subscribe((current, previous) => {
+      if (current.arenaId !== previous.arenaId || current.selectedRobotId !== previous.selectedRobotId) {
+        selected.push(current.selectedRobotId);
+      }
+    });
     clickEl(btn3v3);
-
+    stopObserving();
+    expect(selected).toEqual([3]);
     expect(useAppStore.getState().arenaId).toBe('rmul2027_3v3');
     expect(startSoloSpy).toHaveBeenCalledTimes(1);
     expect(startSoloSpy).toHaveBeenCalledWith(
@@ -1171,7 +1183,7 @@ const blockedWebRtcLoader = async () => null;
 
 describe('WT-45: In-Room Room-Settings Transitions Reset Fairness Defaults Atomically', () => {
   it('Solo in-room: resets EVERY fairness rule on arena switches (7V7 -> 3V3 -> 7V7) and on enabling multiplayer', async () => {
-    const startSoloSpy = vi.fn().mockResolvedValue(undefined);
+    const startSoloSpy = vi.fn(startArenaSelection);
     const updateRulesSpy = vi.fn();
     const createRoomSpy = vi.fn().mockResolvedValue(undefined);
 
