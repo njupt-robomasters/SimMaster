@@ -38,7 +38,7 @@
 
 ## OpenOCD 虚拟 SWD、烧录与板载存储
 
-在运行中的目标板卡打开「SWD · OpenOCD」。每次选中一块板。引擎自动启动调试桥，IDE 可以直接连接已启用的 GDB 和 Tcl 端口。由 IDE 另行拉起代理时，请为该实例选择空闲调试端口。
+在运行中的目标板卡打开「SWD · OpenOCD」。每次选中一块板。引擎自动启动调试桥，IDE 可以直接连接已启用的 GDB 和 Tcl 端口。同一 SWD 端点、芯片及端口组合下，第二次启动会提示复用并退出，原服务继续运行。需要自行管理代理进程的 IDE 请使用独立端口。
 
 ### IDE 与 EmberProbe
 
@@ -58,13 +58,13 @@
 
 ### 命令行
 
-从桌面版解压根目录或项目根目录运行。以下 PowerShell 示例连接 F407，使用独立端口 3334 和 6667。
+从桌面版解压根目录或项目根目录运行。以下 PowerShell 示例连接 F407，使用默认端口。
 
 ```powershell
-& ".\openocd_proxy\bin\openocd.exe" -s ".\openocd_proxy\scripts" -f interface/simmaster.cfg -f target/stm32f4x.cfg -c "gdb_port 3334" -c "tcl_port 6667"
+& ".\openocd_proxy\bin\openocd.exe" -s ".\openocd_proxy\scripts" -f interface/simmaster.cfg -f target/stm32f4x.cfg
 ```
 
-烧录 H723 的完整 ELF 时，用花括号包住固件路径，保留其中的空格。Linux 和 macOS 使用 `./openocd_proxy/bin/openocd`，参数相同。
+如需独立端口，可追加 `-c "gdb_port 3334" -c "tcl_port 6667"`。烧录 H723 的完整 ELF 时，用花括号包住固件路径，保留其中的空格。Linux 和 macOS 使用 `./openocd_proxy/bin/openocd`，参数相同。
 
 ```powershell
 & ".\openocd_proxy\bin\openocd.exe" -s ".\openocd_proxy\scripts" -f interface/simmaster.cfg -f target/stm32h7x.cfg -c "program {D:/Robot Project/build/firmware.elf} verify reset exit"

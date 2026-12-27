@@ -648,11 +648,12 @@ internal static class McuHilBridgeSupport
         return motorsDto;
     }
 
-    public static Process? TryStartOpenOcd(UserDataPaths paths, int gdbPort, int tclPort, Action<string, string> logWarn)
+    public static async Task<(Process? Process, string? Fault)> StartOpenOcdAsync(
+        UserDataPaths paths, int swdPort, int gdbPort, int tclPort, Action<string, string> logWarn, CancellationToken ct)
     {
         var (fileName, openOcdDll, scripts) = ResolveOpenOcdLaunchTarget(AppContext.BaseDirectory);
         if (fileName is null)
-            return null;
+            return (null, "OpenOCD helper binary was not found.");
 
         var psi = new ProcessStartInfo
         {
@@ -663,6 +664,7 @@ internal static class McuHilBridgeSupport
             RedirectStandardError = true
         };
         psi.Environment["SIMMASTER_CONFIG_DIR"] = paths.ConfigDir;
+        psi.Environment["SIMMASTER_MEM_PORT"] = swdPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (openOcdDll is not null) psi.ArgumentList.Add(openOcdDll);
         if (scripts is not null)
         {
@@ -676,25 +678,47 @@ internal static class McuHilBridgeSupport
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add($"tcl_port {tclPort}");
 
+        // The process can be alive while a slow SWD handshake is still pending.
+        // Publish it to telemetry only after both listeners confirm their ports.
+        var startup = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool tclReady = false, gdbReady = false;
+        Process? pending = null;
         try
         {
-            var proc = ChildProcessGuard.Start(psi);
-            // Drain redirected pipes asynchronously so OpenOCD never deadlocks on a full OS pipe buffer.
-            proc.OutputDataReceived += (_, _) => { };
-            proc.ErrorDataReceived += (_, e) =>
+            pending = ChildProcessGuard.Start(psi);
+            pending.OutputDataReceived += (_, _) => { };
+            pending.ErrorDataReceived += (_, e) =>
             {
-                if (!string.IsNullOrWhiteSpace(e.Data) && e.Data.StartsWith("Error:", StringComparison.OrdinalIgnoreCase))
-                    logWarn("OPENOCD", e.Data);
+                if (e.Data is null)
+                    startup.TrySetResult($"OpenOCD exited before listening on GDB {gdbPort} and Tcl {tclPort}.");
+                else if (e.Data.StartsWith("Error:", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!startup.TrySetResult(e.Data)) logWarn("OPENOCD", e.Data);
+                }
+                else if (!startup.Task.IsCompleted)
+                {
+                    tclReady |= e.Data == $"Info : Listening on port {tclPort} for tcl connections";
+                    gdbReady |= e.Data == $"Info : Listening on port {gdbPort} for gdb connections";
+                    if (tclReady && gdbReady) startup.TrySetResult(null);
+                }
             };
-            proc.BeginOutputReadLine();
-            proc.BeginErrorReadLine();
-            return proc;
+            pending.BeginOutputReadLine();
+            pending.BeginErrorReadLine();
+            var fault = await startup.Task.WaitAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+            if (fault is not null) return (null, fault);
+            var ready = pending;
+            pending = null;
+            return (ready, null);
         }
-        catch (Exception ex)
+        catch (TimeoutException)
         {
-            logWarn("OPENOCD", $"OpenOCD helper launch skipped: {ex.Message}");
-            return null;
+            return (null, $"Timed out waiting for OpenOCD on GDB {gdbPort} and Tcl {tclPort}.");
         }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return (null, $"OpenOCD launch failed: {ex.Message}");
+        }
+        finally { StopOpenOcd(ref pending); }
     }
 
     internal static (string? FileName, string? DllPath, string? Scripts) ResolveOpenOcdLaunchTarget(string engineDir)

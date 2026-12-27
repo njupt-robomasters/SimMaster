@@ -28,6 +28,13 @@ internal static class Program
             }
             if (port == 0) return Disconnected(port);
             using var board = new SwdClient(port);
+            foreach (var file in files)
+            {
+                var directory = Path.GetFileName(Path.GetDirectoryName(file));
+                if (string.Equals(directory, "target", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(Path.GetFileNameWithoutExtension(file), board.Profile.DebugTarget, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Target {Path.GetFileName(file)} does not match the active SWD board {board.Profile.Chip}.");
+            }
             string model = $"{board.Profile.Model}, chip={board.Profile.Chip}";
             Console.Error.WriteLine($"Info : SimMaster virtual SWD: board={model}, endpoint=127.0.0.1:{port}");
             string core = board.Profile.Core;
@@ -40,27 +47,55 @@ internal static class Program
                 if (response.Length != 0) Console.Error.WriteLine(response);
                 if (shell.Shutdown) return 0;
             }
+            if (shell.TclPort is null && shell.GdbPort is null) return 0;
+            // Only a fully bound proxy for this exact SWD endpoint, chip and pair
+            // of fixed ports can satisfy a second launch. A caller requesting an
+            // ephemeral port always gets a separate server and lifetime.
+            string? markerName = shell.GdbPort is > 0 && shell.TclPort is > 0
+                ? $"SimMaster.OpenOcd.{port}.{board.Target}.{shell.GdbPort}.{shell.TclPort}" : null;
+            if (markerName is not null && Mutex.TryOpenExisting(markerName, out var existing))
+            {
+                existing.Dispose();
+                Console.Error.WriteLine($"Info : Reusing GDB 127.0.0.1:{shell.GdbPort} and Tcl 127.0.0.1:{shell.TclPort} for {board.Target}.");
+                return 0;
+            }
             using var cancellation = new CancellationTokenSource();
             Console.CancelKeyPress += (_, e) => { e.Cancel = true; cancellation.Cancel(); };
             using var fallback = new TcpListener(IPAddress.Loopback, 0);
             using var debugger = new TcpListener(IPAddress.Loopback, shell.GdbPort ?? 0);
+            int? tclPort = null;
+            if (shell.GdbPort.HasValue)
+            {
+                try { debugger.Start(); }
+                catch (SocketException e)
+                {
+                    throw new IOException($"Cannot bind GDB on 127.0.0.1:{shell.GdbPort}: {e.Message}", e);
+                }
+            }
             if (shell.TclPort is int tcl)
             {
                 fallback.Start();
-                int actual = board.StartFastTcl(tcl, ((IPEndPoint)fallback.LocalEndpoint).Port);
-                Console.Error.WriteLine($"Info : Listening on port {actual} for tcl connections");
+                try { tclPort = board.StartFastTcl(tcl, ((IPEndPoint)fallback.LocalEndpoint).Port); }
+                catch (InvalidOperationException e)
+                {
+                    throw new IOException($"Cannot bind Tcl on 127.0.0.1:{tcl}: {e.Message}", e);
+                }
                 Serve(fallback, client => Tcl(shell, client), cancellation.Token);
             }
+            using var marker = markerName is null ? null : new Mutex(false, markerName);
+            if (tclPort.HasValue) Console.Error.WriteLine($"Info : Listening on port {tclPort} for tcl connections");
             if (shell.GdbPort.HasValue)
             {
-                debugger.Start();
                 int actual = ((IPEndPoint)debugger.LocalEndpoint).Port;
                 Console.Error.WriteLine($"Info : starting gdb server for {board.Target} on {actual}");
                 Console.Error.WriteLine($"Info : Listening on port {actual} for gdb connections");
                 Serve(debugger, client => new GdbRelay(shell, board).Run(client), cancellation.Token);
             }
-            if (shell.TclPort is null && shell.GdbPort is null) return 0;
-            while (!cancellation.IsCancellationRequested && !shell.Shutdown && board.Connected) Thread.Sleep(100);
+            while (!cancellation.IsCancellationRequested && !shell.Shutdown)
+            {
+                if (!board.Connected) return Disconnected(port);
+                Thread.Sleep(100);
+            }
             cancellation.Cancel();
             return 0;
         }
@@ -83,24 +118,67 @@ internal static class Program
 
     private static int Forward(string[] args)
     {
-        string executable = Environment.GetEnvironmentVariable("SIMMASTER_REAL_OPENOCD") ?? "openocd";
-        if (Path.GetFullPath(executable).Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
+        if (Environment.GetEnvironmentVariable("SIMMASTER_OPENOCD_FORWARDING") == "1")
             throw new InvalidOperationException("Set SIMMASTER_REAL_OPENOCD to the external probe executable.");
-        var start = new ProcessStartInfo(executable) { UseShellExecute = false };
+        string? configured = Environment.GetEnvironmentVariable("SIMMASTER_REAL_OPENOCD");
+        var start = new ProcessStartInfo(FindHardwareProbe(configured, Environment.ProcessPath,
+            Environment.GetEnvironmentVariable("PATH"))) { UseShellExecute = false };
+        start.Environment["SIMMASTER_OPENOCD_FORWARDING"] = "1";
         foreach (var arg in args) start.ArgumentList.Add(arg);
         using var child = ChildProcessGuard.Start(start);
         child.WaitForExit();
         return child.ExitCode;
     }
 
+    internal static string FindHardwareProbe(string? configured, string? self, string? searchPath)
+    {
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        string binary = string.IsNullOrWhiteSpace(configured) ? "openocd" : configured.Trim().Trim('"');
+        if (OperatingSystem.IsWindows() && !binary.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) binary += ".exe";
+        var candidates = Path.GetFileName(binary) == binary
+            ? (searchPath ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+                .Select(dir => Path.Combine(dir.Trim('"'), binary))
+            : new[] { binary };
+        foreach (string candidate in candidates)
+        {
+            if (!File.Exists(candidate)) continue;
+            var file = new FileInfo(candidate);
+            string path = file.ResolveLinkTarget(true)?.FullName ?? file.FullName;
+            if (comparer.Equals(path, self)) continue;
+            if (!OperatingSystem.IsWindows() && (File.GetUnixFileMode(path) &
+                (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) == 0) continue;
+            if (file.Directory?.Parent is { Name: "openocd_proxy" } proxy &&
+                File.Exists(Path.Combine(proxy.FullName, "scripts", "interface", "simmaster.cfg"))) continue;
+            return path;
+        }
+        throw new FileNotFoundException("External OpenOCD not found. Set SIMMASTER_REAL_OPENOCD to the hardware probe executable.");
+    }
+
     private static int Discover()
     {
-        string config = Environment.GetEnvironmentVariable("SIMMASTER_CONFIG_DIR")
-            ?? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../.."));
+        if (Environment.GetEnvironmentVariable("SIMMASTER_MEM_PORT") is { } endpoint)
+            return ushort.TryParse(endpoint, out var port) ? port : 0;
+        if (Environment.GetEnvironmentVariable("SIMMASTER_CONFIG_DIR") is { Length: > 0 } config)
+            return ReadEndpoint(config);
+
+        // The desktop uses Electron's userData. A directly launched Engine defaults
+        // to the publish folder or the packaged resources directory.
+        string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        int desktopPort = ReadEndpoint(Path.Combine(appData, "SimMaster"));
+        if (desktopPort != 0) return desktopPort;
+        var engine = new DirectoryInfo(AppContext.BaseDirectory);
+        var root = engine.Parent is { Name: "runtime", Parent: { } resources } ? resources : engine;
+        return ReadEndpoint(root.FullName);
+    }
+
+    private static int ReadEndpoint(string config)
+    {
         string file = Path.Combine(config, "user_data", "swd");
-        string? value = Environment.GetEnvironmentVariable("SIMMASTER_MEM_PORT");
-        if (value == null && File.Exists(file)) value = File.ReadAllText(file);
-        return ushort.TryParse(value, out var port) ? port : 0;
+        try
+        {
+            return File.Exists(file) && ushort.TryParse(File.ReadAllText(file), out var port) ? port : 0;
+        }
+        catch (FileNotFoundException) { return 0; } // SWD was toggled off during discovery.
     }
 
     private static int Disconnected(int port)
