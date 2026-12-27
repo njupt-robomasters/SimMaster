@@ -38,7 +38,7 @@
     {"name": "dwt", "kind": "dwt", "base": 3758100480, "size": 4096, "irq": [], "revision": 2, "lockAccess": true, "enabled": true},
     {"name": "pwr", "kind": "pwr", "base": 1476544512, "size": 1024, "irq": [], "revision": 2, "enabled": true},
     {"name": "rcc", "kind": "rcc", "base": 1476543488, "size": 1024, "irq": [], "revision": 2, "enabled": true},
-    {"name": "rtc", "kind": "rtc", "base": 1476411392, "size": 1024, "irq": [], "exti": [17, 19], "enabled": true},
+    {"name": "rtc", "kind": "rtc", "renodeOnly": true, "base": 1476411392, "size": 1024, "irq": [], "exti": [17, 19], "enabled": true},
     {"name": "exti", "kind": "exti", "base": 1476395008, "size": 1024, "irq": [6, 7, 8, 9, 10, 23, 40, 1, 41, 2, 3, 37, 38, 39, 71, 52, 53, 82, 83], "revision": 2, "extraLines": [16, 17, 18, 19, 26, 27, 28, 29, 30, 31, 32, 33], "enabled": true},
     {"name": "syscfg", "kind": "syscfg", "base": 1476396032, "size": 1024, "irq": [], "revision": 2, "enabled": true},
     {"name": "gpioPortA", "kind": "gpio", "base": 1476526080, "size": 1024, "irq": [], "syscfg": 0, "enabled": true},

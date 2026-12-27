@@ -33,7 +33,7 @@
     {"name": "nvic", "kind": "nvic", "base": 3758153728, "size": 4096, "irq": [], "priorityMask": 240, "enabled": true},
     {"name": "dwt", "kind": "dwt", "base": 3758100480, "size": 4096, "irq": [], "revision": 1, "lockAccess": false, "enabled": true},
     {"name": "pwr", "kind": "pwr", "base": 1073770496, "size": 1024, "irq": [], "revision": 1, "enabled": true},
-    {"name": "rtc", "kind": "rtc", "base": 1073752064, "size": 1024, "irq": [41], "enabled": true},
+    {"name": "rtc", "kind": "rtc", "renodeOnly": true, "base": 1073752064, "size": 1024, "irq": [41], "enabled": true},
     {"name": "rcc", "kind": "rcc", "base": 1073887232, "size": 1024, "irq": [], "revision": 1, "enabled": true},
     {"name": "crc", "kind": "crc", "base": 1073885184, "size": 1024, "irq": [], "revision": 1, "renodeOnly": true, "enabled": true},
     {"name": "syscfg", "kind": "syscfg", "base": 1073821696, "size": 1024, "irq": [], "revision": 1, "enabled": true},
