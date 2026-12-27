@@ -40,11 +40,13 @@ export async function openEngine(lab, cwd) {
     ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
     await Promise.race([closed, once(ws, 'open', { signal: AbortSignal.timeout(10000) })]);
     const waiting = new Map();
-    let index = 0, pose;
+    let index = 0, pose, boards, status;
     ws.addEventListener('message', event => {
       if (typeof event.data !== 'string') return;
       const { id, type, payload } = JSON.parse(event.data);
       if (type === 'mcu.hilPose') pose = payload;
+      if (type === 'mcu.hilStatus') status = payload;
+      if (type === 'mcu.telemetry') boards = payload.boards;
       waiting.get(id)?.({ type, payload });
     });
     async function call(type, payload, expected) {
@@ -63,6 +65,7 @@ export async function openEngine(lab, cwd) {
       clientKind: 'electron', clientLabel: 'MCU debug test',
     }, 'engine.welcome');
     return { config, call, welcome, get pose() { return pose; },
+      get boards() { return boards; }, get status() { return status; },
       async close() { ws.close(); await server.stop(); } };
   } catch (err) {
     ws?.close();

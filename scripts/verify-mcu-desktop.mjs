@@ -4,7 +4,7 @@
  * injection, custom URLs, fake transports or host mouse/keyboard events.
  *
  * node scripts/verify-mcu-desktop.mjs --package path/to/SimMaster.app
- *   [--profile name] [--backend renode|qemu] [--seconds 10] [--language zh-CN|en-US]
+ *   [--profile name] [--backend renode|qemu] [--seconds 10] [--language zh-CN|en-US] [--both-firmware]
  */
 import { once } from 'node:events';
 import fs from 'node:fs/promises';
@@ -14,7 +14,7 @@ import { lab, launch } from './mcu-lab.mjs';
 
 const { values, out: work, desk: pkg, scenarios, backends } = lab('verify-mcu-desktop', {
   package: { type: 'string', default: 'latest' }, seconds: { type: 'string', default: '10' },
-  language: { type: 'string' },
+  language: { type: 'string' }, 'both-firmware': { type: 'boolean' },
 });
 const seconds = Number(values.seconds);
 if (values.language && !['zh-CN', 'en-US'].includes(values.language)) throw new Error('Expected --language zh-CN or en-US.');
@@ -336,6 +336,44 @@ async function checkControlWidths(name) {
   if (clipped.length) throw new Error(name + ': clipped control labels ' + clipped.join(', '));
 }
 
+// Import via the visible path input. Use the shipped backup image and the
+// isolated desktop storage so the test never touches a player's overrides.
+async function verifyFirmware(name, profile, boardId) {
+  const card = '[data-mcu-board-card="' + boardId + '"] ';
+  const input = card + '[data-mcu-firmware-input]';
+  const board = () => pose?.boards?.find(b => b.boardId === boardId);
+  const factory = board().firmwarePath;
+  const backup = path.join(pkg.runtime, 'firmware', 'original', profile, path.basename(factory));
+  const slot = path.join(work, 'config', 'user_data', 'robots', profile, 'boards', boardId, 'firmware.elf');
+  const read = sel => evaluate(s => document.querySelector(s)?.value, sel);
+  const check = async (expected, custom) => {
+    const b = board();
+    if (!b?.running || !!b.userFirmware !== custom || path.relative(expected, b.firmwarePath)) return false;
+    const source = await evaluate(s => document.querySelector(s)?.dataset.mcuFirmwareSource, card.trim());
+    return source === (custom ? 'user' : 'factory');
+  };
+  await fs.access(backup);
+  await point(card + '[data-mcu-flash-btn]');
+  await waitFor('factory path', async () => await read(input) === factory);
+  await point(input);
+  await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'a', code: 'KeyA', commands: ['selectAll'] });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA' });
+  await call('Input.insertText', { text: backup });
+  await waitFor('entered backup path', async () => await read(input) === backup);
+  await point(card + '[data-mcu-submit-flash-btn]');
+  await waitFor('imported image', async () => await check(slot, true) && !await exists(input), 40000);
+  if (!(await fs.readFile(backup)).equals(await fs.readFile(slot))) throw new Error('Imported ELF differs');
+  await point(card + '[data-mcu-flash-btn]');
+  await waitFor('custom path', async () => !path.relative(slot, await read(input) || '.'));
+  await screenshot(name + '-' + boardId + '-imported');
+  await point(card + '[data-mcu-restore-btn]');
+  await point(card + '[data-mcu-restore-btn][data-confirming=true]');
+  await waitFor('restored path', async () => await check(factory, false) && await read(input) === factory);
+  await screenshot(name + '-' + boardId + '-restored');
+  await point(card + '[data-mcu-cancel-flash-btn]');
+  return { boardId, factory, backup, slot, restored: true };
+}
+
 async function runCase(profile, backend, expectedBoards, robotId) {
   const name = profile + '-' + backend;
   const selection = await evaluate(sel =>
@@ -398,6 +436,10 @@ async function runCase(profile, backend, expectedBoards, robotId) {
   }
   if (!result.motors || result.breakerTrips) throw new Error(name + ': missing motors or circuit breaker tripped');
   await openPanel();
+  if (values['both-firmware']) {
+    result.firmware = [];
+    for (const boardId of expectedBoards) result.firmware.push(await verifyFirmware(name, profile, boardId));
+  }
 }
 
 try {

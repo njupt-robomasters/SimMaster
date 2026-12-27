@@ -142,6 +142,16 @@ export function lab(name, extra = {}) {
   return { values, rid, spec, desk, engine, proxy, assets, firmware, runtimes, env, out, backends, scenarios, dotnet, gdb };
 }
 
+// Package ELFs are read-only. A user firmware slot must be independently
+// writable for another program/verify pass, including on Windows.
+export function seedFirmwareSlot(slot, source) {
+  fs.mkdirSync(slot, { recursive: true });
+  const target = path.join(slot, 'firmware.elf');
+  fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
+  fs.chmodSync(target, 0o600);
+  return target;
+}
+
 // Keep the two firmware sets separate without replacing any factory assets.
 export function firmwareSets({ values, firmware, desk }) {
   const sets = [{

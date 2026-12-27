@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { connectTcl, openEngine } from './mcu-debug-client.mjs';
-import { root, readJson, run, writeJson } from './mcu-lab.mjs';
+import { root, readJson, run, seedFirmwareSlot, writeJson } from './mcu-lab.mjs';
 
 export const mcuSources = path.join(root, 'scripts', 'fixtures', 'mcu');
 
@@ -108,8 +108,7 @@ export async function runFixture(settings, target, backend, elf, {
   for (const peer of scenario.boards) {
     if (peer.profile !== board.profile) continue;
     const slot = path.join(dir, 'config', 'user_data', 'robots', scenario.profile, 'boards', peer.boardId);
-    fs.mkdirSync(slot, { recursive: true });
-    fs.copyFileSync(elf, path.join(slot, 'firmware.elf'));
+    seedFirmwareSlot(slot, elf);
   }
   const server = await openEngine(settings, dir);
   let tcl;

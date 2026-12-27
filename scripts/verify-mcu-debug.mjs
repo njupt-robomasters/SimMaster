@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { firmwareSets, lab, readJson, root, run, scenarioImages, writeJson } from './mcu-lab.mjs';
+import { firmwareSets, lab, readJson, root, run, scenarioImages, seedFirmwareSlot, writeJson } from './mcu-lab.mjs';
 import { connectTcl, openEngine, runtimeEnvironment, sampleScope } from './mcu-debug-client.mjs';
 
 const settings = lab('mcu-debug', { 'both-firmware': { type: 'boolean' } });
@@ -48,9 +48,7 @@ async function exercise(scenario, backend, board, record) {
   // Dev runs import all peer ELFs, packaged runs boot the shipped defaults.
   if (record.firmwareSet !== 'factory') {
     for (const target of scenario.boards) {
-      const slot = path.join(overrides, target.boardId);
-      fs.mkdirSync(slot, { recursive: true });
-      fs.copyFileSync(target.elf, path.join(slot, 'firmware.elf'));
+      seedFirmwareSlot(path.join(overrides, target.boardId), target.elf);
     }
   }
   const server = await openEngine(settings, dir);
@@ -70,10 +68,24 @@ async function exercise(scenario, backend, board, record) {
       assert.deepEqual(capabilities.availableRenderBackends.toSorted(), ['three-webgl2', 'three-webgpu']);
       assert.deepEqual(capabilities.availableMcuBackends.toSorted(), ['qemu', 'renode']);
     }
-    const start = await server.call('mcu.startHil', {
+    // Exercise both the desktop switch on a running session and pre-armed debugging.
+    const toggle = record.firmwareSet === 'factory';
+    const setDebug = enabled => server.call('mcu.openOcdToggle',
+      { enabled, boardId, tclPort: 0, gdbPort: 0 }, 'mcu.telemetry');
+    let start = await server.call('mcu.startHil', {
       arenaId: 'lab_flat', profileId: scenario.profile, robotId: scenario.robotId,
-      backend, boardId, publishHz: 100, gdbEnabled: true, tclPort: 0, gdbPort: 0,
+      backend, boardId, publishHz: 100, gdbEnabled: !toggle, tclPort: 0, gdbPort: 0,
     }, 'mcu.hilStatus');
+    if (toggle) {
+      assert.ok(start.running && !start.gdbEnabled, JSON.stringify(start));
+      const enabled = await setDebug(true);
+      assert.ok(enabled.boards.find(b => b.boardId === boardId)?.gdbConnected, JSON.stringify(enabled));
+      const deadline = performance.now() + 5000;
+      while (!server.status?.gdbEnabled && performance.now() < deadline) await delay(10);
+      start = server.status;
+      assert.equal(start?.gdbBoardId, boardId);
+    }
+    record.debugMode = toggle ? 'toggle' : 'start';
     writeJson(path.join(dir, 'start.json'), start);
     assert.equal(start.backend, backend);
     assert.ok(start.running && start.boards.find(b => b.boardId === boardId)?.gdbConnected, JSON.stringify(start));
@@ -121,6 +133,17 @@ async function exercise(scenario, backend, board, record) {
     record.programMs = performance.now() - before;
     assert.equal(await cmd('resume; poll'), 'running');
     await delay(350);
+    const slot = path.join(overrides, boardId, 'firmware.elf');
+    const deadline = performance.now() + 5000;
+    let active;
+    do {
+      active = server.boards?.find(b => b.boardId === boardId);
+      if (active?.userFirmware && active.firmwarePath && !path.relative(slot, active.firmwarePath)) break;
+      await delay(20);
+    } while (performance.now() < deadline);
+    assert.ok(active?.userFirmware, JSON.stringify(active));
+    assert.equal(path.relative(slot, active.firmwarePath), '', 'SWD flash left a stale firmware path');
+    record.firmwareTelemetry = true;
     const hit = await breakpoint(dir, target, start.gdbPort, log);
     record.breakpoint = hit.pc;
     assert.equal(await cmd('halt; poll'), 'halted');
@@ -136,6 +159,11 @@ async function exercise(scenario, backend, board, record) {
       samples => writeJson(path.join(dir, 'scope.json'), samples));
     record.hostCpu = server.pose?.hostCpuPct;
     tcl.close();
+    if (toggle) {
+      const disabled = await setDebug(false);
+      assert.ok(disabled.boards.every(b => !b.gdbEnabled && !b.gdbConnected));
+      assert.equal(fs.existsSync(endpoint), false, 'Stale SWD endpoint after disabling debug');
+    }
     const stop = await server.call('mcu.stopHil', {}, 'mcu.hilStatus');
     assert.equal(stop.running, false);
     assert.equal(fs.existsSync(endpoint), false, 'Stale SWD endpoint after stop');
