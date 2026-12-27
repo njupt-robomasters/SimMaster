@@ -29,6 +29,11 @@ static bool enabled(SmDevice *u)
     return cr1(u) & (u->rev == 1 ? 0x2000 : 1);
 }
 
+static bool transmitting(SmDevice *u)
+{
+    return enabled(u) && (cr1(u) & 8);
+}
+
 static void uart_irq(SmDevice *u)
 {
     Uart *s = u->state;
@@ -92,7 +97,7 @@ void sm_uart_drain(SmDevice *u)
 {
     SmDma *tx = u->dma[1];
     unsigned length = sm_dma_length(tx);
-    if (!length || !(cr3(u) & 128)) {
+    if (!length || !(cr3(u) & 128) || !transmitting(u)) {
         return;
     }
     g_autofree uint8_t *data = g_malloc(length);
@@ -155,7 +160,9 @@ void sm_serial_write(SmDevice *u, uint32_t off, uint32_t value)
     Uart *s = u->state;
     if (off == (v2 ? 0x28 : 4)) {
         uint8_t b = value;
-        emit(u, &b, 1);
+        if (transmitting(u)) {
+            emit(u, &b, 1);
+        }
     } else if (v2 && off == 0x20) {
         if (value & 16) {
             s->idle = false;
@@ -168,13 +175,10 @@ void sm_serial_write(SmDevice *u, uint32_t off, uint32_t value)
     } else if (!v2 && off == 0) {
         s->tc &= !!(value & 64);
     } else {
-        uint32_t before = cr3(u);
+        bool before = transmitting(u) && (cr3(u) & 128);
         REG(u, off) = value;
-        if (!(before & 128) && (cr3(u) & 128)) {
+        if (!before && transmitting(u) && (cr3(u) & 128)) {
             sm_uart_drain(u);
-            if (!v2) {
-                s->tc = true;
-            }
         }
     }
     uart_irq(u);

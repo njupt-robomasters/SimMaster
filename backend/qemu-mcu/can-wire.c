@@ -135,19 +135,38 @@ void sm_can_send(SmDevice *d, const SmFrame *frame)
     }
 }
 
-/* Remaining ties must have the same order on both sides of a shared wire. */
+/* The host may submit several fragments at exactly the same instant.
+ * Equal-priority frames in one stream must retain insertion order. */
 static bool precedes(const Packet *a, const Packet *b)
 {
-    if (a->priority != b->priority) {
-        return a->priority < b->priority;
+    return a->priority == b->priority ? a->ready < b->ready :
+           a->priority < b->priority;
+}
+
+static int winner(const Packet *items, unsigned n, int64_t begin)
+{
+    int head[2] = { -1, -1 };
+    for (unsigned i = 0; i < n; ++i) {
+        const Packet *p = &items[i];
+        int *best = &head[p->source != NULL];
+        if (p->ready <= begin && (*best < 0 || precedes(p, &items[*best]))) {
+            *best = i;
+        }
     }
-    if (a->ready != b->ready) {
-        return a->ready < b->ready;
+    if (head[0] < 0 || head[1] < 0) {
+        return MAX(head[0], head[1]);
     }
-    if (a->frame.size != b->frame.size) {
-        return a->frame.size < b->frame.size;
+    const Packet *rx = &items[head[0]], *tx = &items[head[1]];
+    if (rx->priority != tx->priority || rx->ready != tx->ready) {
+        return precedes(rx, tx) ? head[0] : head[1];
     }
-    return memcmp(a->frame.data, b->frame.data, sizeof(a->frame.data)) < 0;
+    /* Two transmitters using the same ID simultaneously would collide.
+     * Serialize the two heads consistently on both sides of a shared wire.
+     * Never compare the payloads of subsequent fragments within a stream. */
+    if (rx->frame.size != tx->frame.size) {
+        return head[rx->frame.size > tx->frame.size];
+    }
+    return head[memcmp(rx->frame.data, tx->frame.data, rx->frame.size) > 0];
 }
 
 static void arbitrate(Wire *wire)
@@ -164,13 +183,7 @@ static void arbitrate(Wire *wire)
         if (begin >= now + 1000) {
             return;
         }
-        int best = -1;
-        for (unsigned i = 0; i < queue->len; ++i) {
-            if (items[i].ready <= begin &&
-                (best < 0 || precedes(&items[i], &items[best]))) {
-                best = i;
-            }
-        }
+        int best = winner(items, queue->len, begin);
         Packet p = items[best];
         g_array_remove_index(queue, best);
         p.end = wire->free = begin + (p.frame.extended ? 67 : 47) + p.frame.size * 8;

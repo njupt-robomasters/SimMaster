@@ -22,12 +22,37 @@ static uint8_t *element(uint32_t config, unsigned index, unsigned width)
     return sm.mram_data + addr;
 }
 
-static int route(SmDevice *d, const SmFrame *frame, uint32_t *meta)
+static void store_frame(uint8_t *slot, const SmFrame *frame, uint32_t meta)
+{
+    stl_le_p(slot, frame->extended ? frame->id | (1u << 30) : frame->id << 18);
+    stl_le_p(slot + 4, meta);
+    memcpy(slot + 8, frame->data, frame->size);
+}
+
+/* A set NDAT bit locks a dedicated buffer. Keep matching subsequent filters
+ * until software has read and acknowledged the current contents. */
+static bool store_buffer(SmDevice *d, const SmFrame *frame, unsigned n, uint32_t meta)
+{
+    uint32_t *ndat = &R(0x98 + 4 * (n / 32)), bit = 1u << (n % 32);
+    if (*ndat & bit) {
+        return false;
+    }
+    uint8_t *slot = element(R(0xac), n, element_size[(R(0xbc) >> 8) & 7]);
+    if (slot) {
+        store_frame(slot, frame, meta);
+        *ndat |= bit;
+        R(0x50) |= 1u << 19;
+        lines(d);
+    }
+    return true;
+}
+
+static int route(SmDevice *d, const SmFrame *frame, uint32_t *meta, bool *priority)
 {
     bool ext = frame->extended;
     uint32_t cfg = R(ext ? 0x88 : 0x84);
     unsigned count = (cfg >> 16) & (ext ? 0x7f : 0xff);
-    uint32_t id = frame->id;
+    count = MIN(count, ext ? 64 : 128);
     for (unsigned i = 0; i < count; ++i) {
         uint8_t *ptr = element(cfg, i, ext ? 8 : 4);
         if (!ptr) {
@@ -41,11 +66,29 @@ static int route(SmDevice *d, const SmFrame *frame, uint32_t *meta)
         if (!action) {
             continue;
         }
+        uint32_t id = frame->id;
+        if (action == 7) {
+            if (id == hi && store_buffer(d, frame, lo & 63, *meta | (i << 24))) {
+                return -1;
+            }
+            continue;
+        }
+        if (ext && type != 3) {
+            id &= R(0x90);
+        }
         bool accept = type == 1 ? (id == hi || id == lo) :
                       type == 2 ? !((id ^ hi) & lo) :
                       (type != 3 || ext) && id >= hi && id <= lo;
         if (accept) {
             *meta |= i << 24;
+            if (action >= 4) {
+                *priority = true;
+                R(0x94) = (ext << 15) | (i << 8);
+                R(0x50) |= 1u << 8;
+                if (action == 4) {
+                    lines(d);
+                }
+            }
             return (action == 1 || action == 5) ? 0 :
                    (action == 2 || action == 6) ? 1 : -1;
         }
@@ -61,7 +104,8 @@ void sm_mcan_receive(SmDevice *d, const SmFrame *frame)
         return;
     }
     uint32_t meta = (uint32_t)frame->size << 16;
-    int fifo = route(d, frame, &meta);
+    bool priority = false;
+    int fifo = route(d, frame, &meta, &priority);
     if (fifo < 0) {
         return;
     }
@@ -72,6 +116,7 @@ void sm_mcan_receive(SmDevice *d, const SmFrame *frame)
     unsigned width = element_size[(R(0xbc) >> (fifo * 4)) & 7];
     uint8_t *slot = element(cfg, put, width);
     if (!slot || !depth || depth > 64 || put >= depth) {
+        lines(d);
         return;
     }
     if (fill >= depth) {
@@ -80,6 +125,9 @@ void sm_mcan_receive(SmDevice *d, const SmFrame *frame)
         ++sm.overflows;
         if (!(cfg & (1u << 31))) {
             R(offset + 4) = state;
+            if (priority) {
+                R(0x94) |= 1u << 6;
+            }
             lines(d);
             return;
         }
@@ -87,15 +135,41 @@ void sm_mcan_receive(SmDevice *d, const SmFrame *frame)
     } else {
         ++fill;
     }
-    stl_le_p(slot, frame->extended ? frame->id | (1u << 30) : frame->id << 18);
-    stl_le_p(slot + 4, meta);
-    memcpy(slot + 8, frame->data, 8);
+    if (priority) {
+        R(0x94) |= ((fifo + 2) << 6) | put;
+    }
+    store_frame(slot, frame, meta);
     put = (put + 1) % depth;
     R(offset + 4) = (state & (1u << 25)) | fill | (get << 8) | (put << 16) |
                     ((fill == depth) << 24);
     R(0x50) |= (1u | (watermark && fill >= watermark ? 2 : 0) |
                 (fill == depth ? 4 : 0)) << (fifo * 4);
     lines(d);
+}
+
+/* Tx Event FIFO entries are two words, independent of TXESC. With zero
+ * event slots Renode 1.17.1 always latches TEFL on successful transmission. */
+static void tx_event(SmDevice *d, uint32_t id, uint32_t meta)
+{
+    uint32_t cfg = R(0xf0), state = R(0xf4);
+    unsigned depth = (cfg >> 16) & 63, watermark = (cfg >> 24) & 63;
+    if (depth && !(meta & (1u << 23))) {
+        return;
+    }
+    unsigned fill = state & 63, put = (state >> 16) & 31;
+    uint8_t *slot = element(cfg, put, 8);
+    if (!slot || fill >= depth || put >= depth || depth > 32) {
+        R(0xf4) |= 1u << 25;
+        R(0x50) |= 1u << 15;
+        return;
+    }
+    stl_le_p(slot, id);
+    stl_le_p(slot + 4, (meta & 0xff3f0000) | (1u << 22));
+    ++fill;
+    put = (put + 1) % depth;
+    R(0xf4) = (state & 0x02001f00) | fill | (put << 16) | ((fill == depth) << 24);
+    R(0x50) |= (1u | (watermark && fill >= watermark ? 2 : 0) |
+                (fill == depth ? 4 : 0)) << 12;
 }
 
 static void transmit(SmDevice *d, uint32_t request)
@@ -130,10 +204,7 @@ static void transmit(SmDevice *d, uint32_t request)
         R(0xdc) &= ~(1u << index);
         R(0x44) &= ~7u;
         R(0x50) |= 1u << 9;
-        if (!(R(0xf0) & 0x3f0000)) {
-            R(0xf4) |= 1u << 25;
-            R(0x50) |= 1u << 15;
-        }
+        tx_event(d, id, meta);
     }
 }
 
@@ -148,19 +219,30 @@ void sm_mcan_write(SmDevice *d, unsigned off, uint32_t value)
         break;
     case 0x50:
         R(off) &= ~value;
+        if (value & (1u << 15)) {
+            R(0xf4) &= ~(1u << 25);
+        }
         for (unsigned i = 0; i < 2; ++i) {
             if (value & (8u << (4 * i))) {
                 R(0xa4 + i * 16) &= ~(1u << 25);
             }
         }
         break;
-    case 0xa8: case 0xb8: {
-        unsigned depth = (R(off - 8) >> 16) & 0x7f;
-        if (depth && depth <= 64) {
+    case 0x98: case 0x9c:
+        R(off) &= ~value;
+        break;
+    case 0xa8: case 0xb8: case 0xf8: {
+        unsigned max = off == 0xf8 ? 32 : 64;
+        unsigned depth = (R(off - 8) >> 16) & (max * 2 - 1);
+        unsigned ack = value & (max - 1);
+        if (ack < depth && depth <= max) {
             uint32_t state = R(off - 4);
-            unsigned get = ((value & 63) + 1) % depth;
-            unsigned put = (state >> 16) & 63;
-            R(off - 4) = (state & 0x023f0000) | (get << 8) | ((put + depth - get) % depth);
+            unsigned get = (state >> 8) & 63, fill = state & 127;
+            unsigned used = (ack + depth - get) % depth + 1;
+            if (used <= fill) {
+                get = (ack + 1) % depth;
+                R(off - 4) = (state & 0x023f0000) | (get << 8) | (fill - used);
+            }
         }
         break;
     }

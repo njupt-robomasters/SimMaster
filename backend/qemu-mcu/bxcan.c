@@ -31,6 +31,7 @@ void sm_can_reset(SmDevice *d)
         R(d, 4) = 0x87654321;
         R(d, 0x18) = 1;
         R(d, 0x44) = 0x707;
+        R(d, 0x90) = 0x1fffffff;
         return;
     }
     if (!d->state) {
