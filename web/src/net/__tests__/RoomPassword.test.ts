@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IdentityService } from '@/identity/IdentityService';
+import { resumeRoom } from '@/app/runtime/RoomRestore';
+import { useAppStore } from '@/store';
 import { LocalEngineClient } from '../LocalEngineClient';
 import { APP_VERSION } from '../ProtoCodec';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
@@ -52,6 +54,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await Promise.all(clients.splice(0).map((mp) => mp.dispose()));
+  useAppStore.getState().resetStore();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -91,6 +94,52 @@ async function admitted(mp: UnifiedMultiplayerManager) {
 }
 
 describe('SMA1 password admission and automatic rejoin', () => {
+  it('keeps a pending auto-resume through a signaling timeout, recovers the seat and clears the password on leave', async () => {
+    const { host, client, binding, resume, bus, advance } = await network();
+    const guest = await client('offline-guest');
+    const vault = new RoomPasswordVault();
+    const record = binding(guest.id);
+    await vault.save(record, password);
+    const endpoint = bus.endpoints.get('host')!;
+    bus.endpoints.delete('host');
+    const st = useAppStore.getState();
+    st.setIdentity(guest.id.getIdentity());
+    st.setScreen('arena');
+    st.setSelectedTeam('spectator');
+    st.setSelectedRobotId(0);
+    const seat = vi.fn(() => { guest.mp.selectSeat(103, 0, 'wheel_leg'); });
+    st.registerCommands({ switchPlayerRobot: seat });
+    const lifetime = new AbortController();
+    const restoring = resumeRoom(guest.mp, {
+      schemaVersion: 2, appVersion: APP_VERSION, manifestHash: 'version', savedAtMs: Date.now(),
+      screen: 'arena', arenaId: 'rmul2027_3v3', venueId: 'default_studio', selectedTeam: 'blue',
+      selectedRobotId: 103, selectedProfileId: 'wheel_leg', cameraMode: 1, controlSource: 'direct',
+      hadCompletedInitialLoad: true, roomId: resume.resumeRoomId, roomCode: code, hasPassword: true,
+      roomPlayerId: guest.id.getIdentity()!.publicPlayerId,
+    }, lifetime.signal);
+    try {
+      await vi.waitFor(() => expect(bus.endpoints.has('offline-guest')).toBe(true));
+      advance(13000);
+      expect(guest.mp.checkJoinWatchdog()).toBe('JOIN_TIMEOUT_HOST_NOT_FOUND');
+      await Promise.resolve();
+      expect(await vault.read(record)).toBe(password);
+      expect(useAppStore.getState().screen).toBe('arena');
+      expect(seat).not.toHaveBeenCalled();
+      bus.endpoints.set('host', endpoint);
+      for (const join of endpoint.joinListeners) join('offline-guest');
+      for (const join of bus.endpoints.get('offline-guest')!.joinListeners) join('host');
+      await admitted(guest.mp);
+      await restoring;
+      expect(seat).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(host.mp.getSnapshot().members.find(m => m.peerId === 'offline-guest')?.robotId).toBe(103));
+      await guest.mp.leaveRoom();
+      expect(await vault.read(record)).toBeNull();
+    } finally {
+      lifetime.abort();
+      await restoring;
+    }
+  });
+
   it('uses interoperable WebCrypto and non-secure LAN proofs scoped to their signed exchange', async () => {
     const id = new IdentityService({ storage: new MemoryStorage() });
     await id.createIdentity('Test');

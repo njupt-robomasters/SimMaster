@@ -992,13 +992,13 @@ describe('P0-10 & P1-6: kickPeer rejoin ban & authority-transition lobby beacon 
         broadcastInLobby: true,
       });
       await backupMgr.joinRoomByCode('676767');
-      await wait(100);
+      await vi.waitFor(() => expect(backupMgr.getSnapshot().status).toBe('connected'));
+      expect(backupMgr.getSnapshot().members.find(m => m.peerId === 'peer-backup')?.isVerifiedIdentity).toBe(true);
       expect(scannerMgr.getSnapshot().directory.some((r) => r.roomCode === '676767')).toBe(true);
 
       // Original owner leaves -> Backup takes over as Acting Host and automatically advertises the public room!
       await hostMgr.dispose();
-      await wait(100);
-      expect(backupMgr.getSnapshot().isHost).toBe(true);
+      await vi.waitFor(() => expect(backupMgr.getSnapshot().isHost).toBe(true));
       expect(backupMgr.getSnapshot().publicVisible).toBe(true);
       await scannerMgr.refreshDiscovery();
       await wait(60);

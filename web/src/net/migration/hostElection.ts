@@ -252,7 +252,10 @@ export function electNextHost(input: HostElectionInput): HostElectionResult {
   });
 
   const summaries = entries.map((e) => e.summary);
-  const winner = summaries[0];
+  // Pending peers still count toward mesh coverage, but cannot take authority
+  // when the last verified member leaves before their challenge completes.
+  const winner = entries.find((entry) => entry.isVerified)?.summary;
+  if (!winner) return { winner: null, status: 'degraded-partial-mesh', unreachablePeerIds: [], rankings: summaries };
   return {
     winner,
     status: winner.isFullMesh ? 'migrated' : 'degraded-partial-mesh',
