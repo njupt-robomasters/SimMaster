@@ -2,9 +2,9 @@
 
 <img src="desktop/resources/icon.png" alt="SimMaster" width="92" height="92" />
 
-<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;机甲大师电控 &amp; 算法仿真平台</h2>
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;机甲大师模拟器 · 电控 &amp; 算法仿真</h2>
 
-面向 **RoboMaster 2027** 的开源电控 & 算法仿真平台，覆盖 **游戏直控、单片机仿真、自瞄仿真与导航仿真** 四大场景。<br />
+面向 **RoboMaster 2027** 的开源机甲大师模拟器与电控 & 算法仿真平台，覆盖 **游戏直控、单片机仿真、自瞄仿真与导航仿真** 四大场景。<br />
 **网页端**打开浏览器即可体验 3D 赛场直控与跨网联机；**桌面端**内置便携 Renode 直接运行真实电控固件（STM32F407 / STM32H723），并通过 USB/IP 与 UDP 虚拟海康 U3V / UVC 工业相机、USB CDC 串口与 MID-360 激光雷达，无缝接入战队现有的自瞄与导航算法。
 
 <p>

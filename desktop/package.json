@@ -2,7 +2,7 @@
   "name": "@simmaster/desktop",
   "productName": "SimMaster",
   "version": "0.1.0",
-  "description": "SimMaster — RoboMaster Embedded & Algorithm Simulation Platform (Desktop)",
+  "description": "SimMaster — RoboMaster Simulator & Embedded/Algorithm Platform (Desktop)",
   "private": true,
   "main": "src/main.cjs",
   "build": {
