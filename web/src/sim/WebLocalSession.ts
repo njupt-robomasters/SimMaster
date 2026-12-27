@@ -81,6 +81,13 @@ export type {
 };
 export { ArenaPropController, arenaPropCommandToProto };
 
+export interface ShotPolicy {
+  readonly protectHeat: boolean;
+  readonly measuredDischarge: boolean;
+}
+
+type ShotListener = (shot: ProjectileInstance, policy: ShotPolicy) => void;
+
 interface SessionControlProviders {
   direct: LocalControlProvider;
   mcu: Pick<McuHilControlProvider, 'step' | 'reset' | 'routeInput' | 'ingest' | 'setPose' | 'hasPose' | 'getTelemetry'>;
@@ -152,7 +159,7 @@ export class WebLocalSession implements ISimulationSession {
   private readonly matchResetListeners = new Set<(resetSequence: number) => void>();
   private readonly propListeners = new Set<(snapshot: ArenaPropUiSnapshot) => void>();
   private readonly stepFrameListeners = new Set<(worldClockSec: number) => void>();
-  private readonly shotFiredListeners = new Set<(shot: ProjectileInstance) => void>();
+  private readonly shotFiredListeners = new Set<ShotListener>();
   private readonly armorHitListeners = new Set<(hit: ArmorHitEvent0x0206) => void>();
   private readonly overpowerTrippedListeners = new Set<(robotId: number) => void>();
   private readonly lastShotSpeedByRobot = new Map<number, number>();
@@ -537,11 +544,17 @@ export class WebLocalSession implements ISimulationSession {
     };
   }
 
-  subscribeShotFired(listener: (shot: ProjectileInstance) => void): () => void {
+  subscribeShotFired(listener: ShotListener): () => void {
     this.shotFiredListeners.add(listener);
     return () => {
       this.shotFiredListeners.delete(listener);
     };
+  }
+
+  private notifyShotFired(shot: ProjectileInstance, policy: ShotPolicy): void {
+    for (const listener of this.shotFiredListeners) {
+      try { listener(shot, policy); } catch { /* isolate */ }
+    }
   }
 
   subscribeArmorHit(listener: (hit: ArmorHitEvent0x0206) => void): () => void {
@@ -670,12 +683,8 @@ export class WebLocalSession implements ISimulationSession {
 
     const profileId = this.referee.getRobotInternal(robotId)?.profileId ?? this.localProfileId;
     const ammoType: ProjectileAmmoType = resolveWeaponAmmoType(robotId, this.registry.getSync(profileId));
-    const isHeavy = ammoType === '42mm';
-    this.referee.tryFire(robotId, speed, {
-      heavy: isHeavy,
-      protectHeat: false,
-      measuredDischarge: true,
-    });
+    const policy = { protectHeat: false, measuredDischarge: true };
+    this.referee.tryFire(robotId, speed, { heavy: ammoType === '42mm', ...policy });
     if (robotId > 0) {
       this.lastShotSpeedByRobot.set(robotId, speed);
     }
@@ -688,9 +697,7 @@ export class WebLocalSession implements ISimulationSession {
       ammoType,
     );
     shot.velocity = { x: vx, y: vy, z: vz };
-    for (const listener of this.shotFiredListeners) {
-      try { listener(shot); } catch { /* isolate */ }
-    }
+    this.notifyShotFired(shot, policy);
     this.latestMatchSnapshot = this.buildMatchSnapshot();
     this.latestRenderFrame = this.buildRenderFrame(Math.round(this.clockIsolator.worldClockSec * 1000));
     return shot;
@@ -735,14 +742,15 @@ export class WebLocalSession implements ISimulationSession {
     shooterId: number;
     position: Vec3Tuple;
     ammoType?: ProjectileAmmoType;
-  }): ProjectileInstance {
-    const shot = this.ballistics.spawnProjectile(
+  }, existing?: ProjectileInstance): ProjectileInstance {
+    const shot = existing ?? this.ballistics.spawnProjectile(
       params.shooterId,
       params.position,
       { x: 1, y: 0, z: 0 },
       0,
       params.ammoType ?? '17mm',
     );
+    shot.position = { ...params.position };
     shot.isResting = true;
     shot.hasImpacted = true;
     shot.velocity = { x: 0, y: 0, z: 0 };
@@ -2408,10 +2416,11 @@ export class WebLocalSession implements ISimulationSession {
       );
       // 1:1 native RoomCombat.cs:453 — round actual sampled speed to 4 decimals before referee check/recording.
       const actualSpeedMps = Math.round(lengthVec3(sampledVelocity) * 10000) / 10000;
-      const perm = this.referee.tryFire(this.localRobotId, actualSpeedMps, {
-        heavy: isHeavy,
+      const policy = {
         protectHeat: this.parameters.directControlHeatProtectionEnabled,
-      });
+        measuredDischarge: false,
+      };
+      const perm = this.referee.tryFire(this.localRobotId, actualSpeedMps, { heavy: isHeavy, ...policy });
       if (perm.allowed) {
         this.fireTriggerBufferSec = 0;
         this.semiAutoAutoAimArmed = false;
@@ -2428,9 +2437,7 @@ export class WebLocalSession implements ISimulationSession {
           ammoType,
         );
         spawnedShot.velocity = { ...sampledVelocity };
-        for (const listener of this.shotFiredListeners) {
-          try { listener(spawnedShot); } catch { /* isolate */ }
-        }
+        this.notifyShotFired(spawnedShot, policy);
         this.fireCooldownSec = 1.0 / Math.max(0.5, this.parameters.directControlFireRateHz);
       }
     }

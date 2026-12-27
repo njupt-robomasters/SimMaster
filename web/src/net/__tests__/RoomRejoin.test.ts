@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IdentityService } from '@/identity/IdentityService';
+import { WebLocalSession } from '@/sim/WebLocalSession';
+import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
+import type { FireShotMsg, HitReportMsg, RestingShotsMsg } from '../ProtoCodec';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
 import { LocalEngineClient } from '../LocalEngineClient';
 import { createFullMeshWebRtcBus, MemoryStorage } from './roomBus';
@@ -47,6 +50,100 @@ function member(mp: UnifiedMultiplayerManager, peerId: string) {
 }
 
 describe('Automatic room rejoin', () => {
+  it('keeps in-flight hits and floor pellets distinct when the same seat fires local shot 1 again after refresh', async () => {
+    const { host, guest, client, rejoin } = await room();
+    const viewer = await client('viewer');
+    await viewer.mp.joinRoomByCode(code);
+    await vi.waitFor(() => expect(member(viewer.mp, 'viewer')?.isVerifiedIdentity).toBe(true));
+    const cleanup: Array<() => void> = [];
+    async function play(mp: UnifiedMultiplayerManager, robotId: number) {
+      const session = new WebLocalSession({ enableWasmWorker: false });
+      const bridge = new MultiplayerSessionBridge(mp, session, { enableFallbackTimer: false });
+      cleanup.push(() => { bridge.stop(); session.dispose(); });
+      expect(mp.selectSeat(robotId, robotId ? 0 : 1, 'wheel_leg').ok).toBe(true);
+      await vi.waitFor(() => expect(member(host.mp, mp.getSelfPeerId())?.robotId).toBe(robotId));
+      await session.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', robotId);
+      bridge.start();
+      return { session, bridge, shots: session.getBallisticsEngine().activeProjectiles };
+    }
+    try {
+      const authority = await play(host.mp, 3);
+      const spectator = await play(viewer.mp, 0);
+      const pilot = await play(guest.mp, 103);
+      const fires: FireShotMsg[] = [];
+      const hits: HitReportMsg[] = [];
+      const resting: RestingShotsMsg[] = [];
+      viewer.mp.onEnvelope((_sender, _ch, e) => {
+        if (e.fireShot) fires.push(e.fireShot);
+        if (e.hitReport) hits.push(e.hitReport);
+        if (e.restingShots) resting.push(e.restingShots);
+      });
+      const hp = () => authority.session.getLatestMatchSnapshot().robots.find(r => r.robotId === 3)!.hp;
+      const before = hp();
+      const target = { x: 0, y: 2, z: 0.2 };
+      authority.session.getPhysicsBridge().getFallbackWorld().setRobotPoseDirect(3, target, { x: 0, y: 0, z: 0, w: 1 });
+      // Let the initial supply-zone protection expire before measuring raw damage.
+      for (let i = 0; i < 45; i++) authority.session.stepFrame(0.05);
+      const shoot = (s: WebLocalSession) => s.applyMcuDischargedShot(103,
+        { x: target.x - 1.1, y: target.y, z: target.z - 0.025 }, { x: 24, y: 0, z: 0 })!;
+      expect(shoot(pilot.session).id).toBe(1);
+      await vi.waitFor(() => expect(fires).toHaveLength(1));
+      expect(authority.shots).toHaveLength(1);
+      await guest.mp.leaveRoom();
+      const refreshed = await rejoin('refreshed');
+      await vi.waitFor(() => expect(refreshed.getSnapshot().status).toBe('connected'));
+      const next = await play(refreshed, 103);
+      // Host still owns the previous projectile when the seat is reoccupied.
+      for (let i = 0; i < 5; i++) authority.session.stepFrame(0.02);
+      await vi.waitFor(() => expect(hits).toHaveLength(1));
+      expect(hits[0].shotId).toBe(fires[0].shotId);
+      expect(hp()).toBe(before - 20);
+
+      const shot = shoot(next.session);
+      expect(shot.id).toBe(1);
+      await vi.waitFor(() => expect(fires).toHaveLength(2));
+      expect(fires[1].shotId).not.toBe(fires[0].shotId);
+      expect(authority.shots).toHaveLength(2);
+      expect(spectator.shots).toHaveLength(2);
+      // Let the shooter report first and the host compute its mirrored impact second.
+      for (let i = 0; i < 5; i++) next.session.stepFrame(0.02);
+      await vi.waitFor(() => expect(hits).toHaveLength(2));
+      expect(hits[1].shotId).toBe(fires[1].shotId);
+      for (let i = 0; i < 5; i++) authority.session.stepFrame(0.02);
+      expect(hp()).toBe(before - 40);
+
+      for (let i = 0; i < 120 && !shot.isResting && !shot.isExpired; i++) next.session.stepFrame(0.05);
+      expect(shot.isResting).toBe(true);
+      next.bridge.pumpNow(undefined, true);
+      await vi.waitFor(() => expect(resting).toHaveLength(1));
+      expect(resting[0].contacts?.[0].shotId).toBe(fires[1].shotId);
+      for (const message of [{ fireShot: fires[0] }, { hitReport: hits[0] }, { hitReport: hits[1] }, { restingShots: resting[0] }]) {
+        refreshed.sendEnvelope(message, host.mp.getSelfPeerId());
+      }
+      await new Promise(resolve => setTimeout(resolve, 25));
+      expect(hp()).toBe(before - 40);
+      expect(fires).toHaveLength(2);
+      expect(resting).toHaveLength(1);
+      for (const peer of [authority, spectator]) {
+        expect(peer.shots).toHaveLength(2);
+        expect(peer.shots[1].isResting).toBe(true);
+      }
+
+      // Ch1 floor state can beat Ch2 fire across channels. Keep one visual in either order.
+      const early = { ...resting[0].contacts![0], shotId: 8005 };
+      refreshed.sendEnvelope({ restingShots: { ...resting[0], contacts: [early] } }, host.mp.getSelfPeerId());
+      await vi.waitFor(() => expect(resting).toHaveLength(2));
+      refreshed.sendEnvelope({ fireShot: { ...fires[1], shotId: early.shotId } }, host.mp.getSelfPeerId());
+      await vi.waitFor(() => expect(fires).toHaveLength(3));
+      for (const peer of [authority, spectator]) {
+        expect(peer.shots).toHaveLength(3);
+        expect(peer.shots[2].isResting).toBe(true);
+      }
+    } finally {
+      for (const stop of cleanup) stop();
+    }
+  });
+
   it('holds duplicate identity during refresh, then restores a verified administrator through locked admission', async () => {
     const { host, guest, client, resumeRoomId, advance } = await room(2);
     expect(host.id.getLastSession()).toBeNull();

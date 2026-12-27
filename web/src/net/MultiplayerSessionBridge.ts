@@ -1,8 +1,9 @@
 import { MatchStage, resolveRobotPowerRails, type ArenaId, type DataChannelIndex, type MatchSnapshot } from '@/contracts';
+import { getRandomBytes } from '@/identity/cryptoPrimitives';
 import type { ArmorHitEvent0x0206, ProjectileInstance } from '@/sim/combat/BallisticsEngine';
 import type { RemoteRobotMotionTarget } from '@/sim/physics/KinematicFallbackWorld';
 import type { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
-import type { WebLocalSession, WebMatchSnapshot } from '@/sim/WebLocalSession';
+import type { ShotPolicy, WebLocalSession, WebMatchSnapshot } from '@/sim/WebLocalSession';
 import {
   AmmoType,
   HitTargetType,
@@ -354,13 +355,13 @@ export class MultiplayerSessionBridge {
   private readonly lastMemberProfileByRobotId = new Map<number, string>();
   private readonly knownMatchParticipantSeats = new Set<number>();
   private lastObservedStage: MatchStage = MatchStage.NotStarted;
-  private readonly localShotIds = new Set<number>();
-  private readonly remoteProjectileShotId = new Map<number, number>();
+  private readonly projectiles = new Map<number, { wireId: number; local: boolean; sentResting: boolean }>();
+  private localShotSequence = 0;
+  private readonly fallbackShotPrefix = new DataView(getRandomBytes(2).buffer).getUint16(0);
   private readonly acceptedHostShots = new Set<string>();
   private readonly seenFireShotKeys = new Set<string>();
   private readonly seenHitKeys = new Set<string>();
   private readonly seenRestingKeys = new Set<string>();
-  private readonly sentRestingIds = new Set<number>();
   private outboundPlayerActionReqId = 0;
 
   private unsubMpState: (() => void) | null = null;
@@ -480,13 +481,13 @@ export class MultiplayerSessionBridge {
     this.session.setRemoteMotionProvider(() => this.sampleRemoteMotionTargets());
     this.session.setAuthoritativeOnlineSeatsProvider(() => this.resolveAuthoritativeOnlineSeatsForReset());
     this.session.setArmorHitFilter((hit) => {
-      const canonicalShotId = this.remoteProjectileShotId.get(hit.shotId) ?? hit.shotId;
+      const canonicalShotId = this.projectiles.get(hit.shotId)?.wireId ?? hit.shotId;
       return !this.seenHitKeys.has(`${hit.shooterId}:${canonicalShotId}`);
     });
 
     this.roomUnsubs = [
       this.session.subscribeStepFrame(() => this.pumpNow(this.nowFn())),
-      this.session.subscribeShotFired((shot) => this.handleLocalShotFired(shot)),
+      this.session.subscribeShotFired((shot, policy) => this.handleLocalShotFired(shot, policy)),
       this.session.subscribeArmorHit((hit) => this.handleLocalArmorHit(hit)),
       this.session.subscribeOverpowerTripped((robotId) => this.handleLocalOverpowerTripped(robotId)),
       this.session.subscribeArenaStarted((arenaId) => this.handleSessionArenaStarted(arenaId)),
@@ -647,13 +648,11 @@ export class MultiplayerSessionBridge {
   }
 
   private clearCombatDedupCaches(): void {
-    this.localShotIds.clear();
-    this.remoteProjectileShotId.clear();
+    this.projectiles.clear();
     this.acceptedHostShots.clear();
     this.seenFireShotKeys.clear();
     this.seenHitKeys.clear();
     this.seenRestingKeys.clear();
-    this.sentRestingIds.clear();
   }
 
   private syncRemoteTracksToSessionPoses(nowMs = this.nowFn()): void {
@@ -1136,17 +1135,14 @@ export class MultiplayerSessionBridge {
     for (const p of active) {
       if (contacts.length >= MAX_RESTING_SHOTS_PER_PACKET) break;
       if (!p.isResting) continue;
-      if (!this.localShotIds.has(p.id) || this.sentRestingIds.has(p.id)) continue;
-      if (this.sentRestingIds.size >= MAX_DEDUP_ENTRIES) {
-        const oldest = this.sentRestingIds.values().next().value;
-        if (oldest !== undefined) this.sentRestingIds.delete(oldest);
-      }
-      this.sentRestingIds.add(p.id);
-      const key = `${p.shooterId}:${p.id}`;
+      const tracked = this.projectiles.get(p.id);
+      if (!tracked?.local || tracked.sentResting) continue;
+      tracked.sentResting = true;
+      const key = `${p.shooterId}:${tracked.wireId}`;
       addBoundedKey(this.seenRestingKeys, key);
       contacts.push({
         shooterId: p.shooterId,
-        shotId: p.id,
+        shotId: tracked.wireId,
         position: { x: p.position.x, y: p.position.y, z: p.position.z },
         firedAtMs: nowMs,
       });
@@ -1168,28 +1164,37 @@ export class MultiplayerSessionBridge {
     }
   }
 
-  private handleLocalShotFired(shot: ProjectileInstance): void {
-    if (!this.activeRoomId) return;
-    if (this.localShotIds.size >= MAX_DEDUP_ENTRIES) {
-      const oldest = this.localShotIds.values().next().value;
-      if (oldest !== undefined) this.localShotIds.delete(oldest);
+  private trackProjectile(projectileId: number, wireId: number, local: boolean): void {
+    if (this.projectiles.size >= MAX_DEDUP_ENTRIES) {
+      const oldest = this.projectiles.keys().next().value;
+      if (oldest !== undefined) this.projectiles.delete(oldest);
     }
-    this.localShotIds.add(shot.id);
+    this.projectiles.set(projectileId, { wireId, local, sentResting: false });
+  }
 
-    addBoundedKey(this.seenFireShotKeys, `${shot.shooterId}:${shot.id}`);
-    if (this.activeIsHost && shot.id > 0) {
-      addBoundedKey(this.acceptedHostShots, `${shot.shooterId}:${shot.id}`);
-    }
+  private handleLocalShotFired(shot: ProjectileInstance, policy: ShotPolicy): void {
+    if (!this.activeRoomId) return;
+    // The upper 16 bits identify this admission. Advance the low bits only on local
+    // fire, so mirrored projectiles cannot consume the sequence or shorten its wrap.
+    const member = this.findSelfMemberInSnap(this.mp.getSnapshot());
+    const prefix = member?.joinSeq || this.fallbackShotPrefix;
+    this.localShotSequence = (this.localShotSequence % 0xffff) + 1;
+    const shotId = (prefix & 0xffff) * 0x10000 + this.localShotSequence;
+    this.trackProjectile(shot.id, shotId, true);
+    const key = `${shot.shooterId}:${shotId}`;
+    addBoundedKey(this.seenFireShotKeys, key);
+    if (this.activeIsHost) addBoundedKey(this.acceptedHostShots, key);
 
     const msg: FireShotMsg = {
-      shotId: shot.id,
+      shotId,
       shooterId: shot.shooterId,
       delayMs: 0,
       muzzlePos: { x: shot.position.x, y: shot.position.y, z: shot.position.z },
       muzzleVel: { x: shot.velocity.x, y: shot.velocity.y, z: shot.velocity.z },
       ammoType: shot.ammoType === '42mm' ? AmmoType.AMMO_42MM : AmmoType.AMMO_17MM,
       serverTimeMs: this.nowFn(),
-      protectHeat: this.session.getRobotParameters().directControlHeatProtectionEnabled,
+      protectHeat: policy.protectHeat,
+      measuredDischarge: policy.measuredDischarge,
     };
     if (this.activeIsHost) {
       this.mp.sendEnvelope({ fireShot: msg });
@@ -1222,8 +1227,9 @@ export class MultiplayerSessionBridge {
   private handleLocalArmorHit(hit: ArmorHitEvent0x0206): void {
     if (!this.activeRoomId) return;
     // Only report hits for locally originated shots (or authoritative host hits) once per (attackerId, canonicalShotId).
-    if (!this.localShotIds.has(hit.shotId) && !this.activeIsHost) return;
-    const canonicalShotId = this.remoteProjectileShotId.get(hit.shotId) ?? hit.shotId;
+    const tracked = this.projectiles.get(hit.shotId);
+    if (!tracked?.local && !this.activeIsHost) return;
+    const canonicalShotId = tracked?.wireId ?? hit.shotId;
     const hitKey = `${hit.shooterId}:${canonicalShotId}`;
     if (!addBoundedKey(this.seenHitKeys, hitKey)) return;
 
@@ -1553,13 +1559,10 @@ export class MultiplayerSessionBridge {
       }
     }
 
-    const spawned = this.session.spawnRemoteProjectile({ shooterId, position: pos, velocity: vel, ammoType });
-    if (shotId > 0) {
-      if (this.remoteProjectileShotId.size >= MAX_DEDUP_ENTRIES) {
-        const oldest = this.remoteProjectileShotId.keys().next().value;
-        if (oldest !== undefined) this.remoteProjectileShotId.delete(oldest);
-      }
-      this.remoteProjectileShotId.set(spawned.id, shotId);
+    // Ch1 may already have delivered the final position before this Ch2 fire event.
+    if (!this.seenRestingKeys.has(dedupKey)) {
+      const spawned = this.session.spawnRemoteProjectile({ shooterId, position: pos, velocity: vel, ammoType });
+      if (shotId > 0) this.trackProjectile(spawned.id, shotId, false);
     }
 
     // Host relays remote peer's FireShot to all OTHER peers, strictly excluding senderPeerId (zero echo).
@@ -1691,11 +1694,13 @@ export class MultiplayerSessionBridge {
       const key = `${shooterId}:${shotId}`;
       if (!addBoundedKey(this.seenRestingKeys, key)) continue;
 
+      const existing = this.session.getBallisticsEngine().activeProjectiles.find(p =>
+        p.shooterId === shooterId && this.projectiles.get(p.id)?.wireId === shotId);
       this.session.addRemoteRestingShot({
         shooterId,
         position: { x, y, z },
         ammoType: shooterId % 100 === 1 ? '42mm' : '17mm',
-      });
+      }, existing);
       freshContacts.push(c);
     }
 
