@@ -20,6 +20,12 @@ for (const name of boardDescriptionNames()) {
       assert.ok(text.includes((item.renode?.name ?? item.name) + ':'), item.name);
       assert.ok(text.includes('0x' + item.base.toString(16).toUpperCase()), item.name);
     }
+    assert.deepEqual(board.highFreqTimerWhitelist, []);
+    assert.ok(board.peripherals.every(p => p.enabled === true));
+    assert.ok(board.peripherals.every(p => p.irq.every(n => Number.isInteger(n) && n >= 0)));
+    for (const timer of board.peripherals.filter(p => p.kind === 'timer')) {
+      assert.equal(timer.width === 32 ? 0xffffffff : 0xffff, timer.initialLimit, timer.name);
+    }
     const otg = board.peripherals.find(p => p.kind === 'otg');
     const uart = board.peripherals.find(p => p.kind === 'uart');
     uart.irq[0] = 222;

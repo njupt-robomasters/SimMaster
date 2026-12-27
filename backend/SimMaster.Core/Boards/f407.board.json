@@ -29,12 +29,12 @@
     {"name": "dbgmcu", "base": 3758366720, "size": 4096, "readOnly": true}
   ],
   "peripherals": [
-    {"name": "flash_controller", "kind": "flash", "base": 1073888256, "size": 1024, "irq": [], "revision": 1, "optionBase": 536854528, "optionSize": 256, "enabled": true},
+    {"name": "flash_controller", "kind": "flash", "base": 1073888256, "size": 1024, "irq": [4], "revision": 1, "optionBase": 536854528, "optionSize": 256, "enabled": true},
     {"name": "nvic", "kind": "nvic", "base": 3758153728, "size": 4096, "irq": [], "priorityMask": 240, "enabled": true},
     {"name": "dwt", "kind": "dwt", "base": 3758100480, "size": 4096, "irq": [], "revision": 1, "lockAccess": false, "enabled": true},
     {"name": "pwr", "kind": "pwr", "base": 1073770496, "size": 1024, "irq": [], "revision": 1, "enabled": true},
     {"name": "rtc", "kind": "rtc", "renodeOnly": true, "base": 1073752064, "size": 1024, "irq": [41], "enabled": true},
-    {"name": "rcc", "kind": "rcc", "base": 1073887232, "size": 1024, "irq": [], "revision": 1, "enabled": true},
+    {"name": "rcc", "kind": "rcc", "base": 1073887232, "size": 1024, "irq": [5], "revision": 1, "enabled": true},
     {"name": "crc", "kind": "crc", "base": 1073885184, "size": 1024, "irq": [], "revision": 1, "renodeOnly": true, "enabled": true},
     {"name": "syscfg", "kind": "syscfg", "base": 1073821696, "size": 1024, "irq": [], "revision": 1, "enabled": true},
     {"name": "exti", "kind": "exti", "base": 1073822720, "size": 1024, "irq": [6, 7, 8, 9, 10, 23, 40, 1, 41, 42, 3], "revision": 1, "extraLines": [16, 17, 18, 22], "enabled": true},
