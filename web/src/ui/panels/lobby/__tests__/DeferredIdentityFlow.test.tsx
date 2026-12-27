@@ -16,6 +16,8 @@ import {
 } from '@/app/runtime/RuntimeCommandRegistrar';
 import { I18nProvider, BUILTIN_FALLBACK_EN, BUILTIN_FALLBACK_ZH } from '@/i18n';
 import { LocalEngineClient, type EngineWebSocketLike } from '@/net/LocalEngineClient';
+import { IdentityService } from '@/identity';
+import { SystemIdentityTab } from '@/ui/settings/SystemIdentityTab';
 import { useAppStore } from '@/store';
 import { IdentityModal } from '@/ui/panels/IdentityModal';
 import { MainMenuPanel } from '@/ui/panels/MainMenuPanel';
@@ -71,6 +73,9 @@ function setInputValue(el: HTMLInputElement | HTMLTextAreaElement | null, value:
 }
 
 const SAMPLE_PEM = [
+  '# SimMaster Identity Backup',
+  '# DisplayName: PemPilot',
+  '# UID: 4829-1034-7261',
   '-----BEGIN PRIVATE KEY-----',
   'MC4CAQAwBQYDK2VwBCIEIK9n3mG0Q7w0j8cB4j8m2nV0x5f6p7r8s9t0u1v2w3x4',
   '-----END PRIVATE KEY-----',
@@ -240,7 +245,7 @@ describe('Deferred Multiplayer Identity Flow', () => {
     // Pure web: nickname starts empty and uses neutral placeholder (no team name)
     const nameInput = container.querySelector<HTMLInputElement>('[data-identity-display-name-input]');
     expect(nameInput?.value).toBe('');
-    expect(nameInput?.placeholder).toBe('请输入昵称');
+    expect(nameInput?.placeholder).toBe('输入联机显示的昵称');
     expect(nameInput?.placeholder).not.toContain('华南虎');
 
     useAppStore.getState().clearToasts();
@@ -799,9 +804,48 @@ describe('Join Match Room Row Cleanup & IdentityModal Polish (WT-39)', () => {
     expect(noRttRow!.textContent).not.toContain('ms');
   });
 
-  it('uses neutral placeholder without 华南虎, requires non-empty nickname on PEM import, and suppresses 身份已创建 toast on create', async () => {
-    expect(BUILTIN_FALLBACK_ZH['web.identity.displayNamePlaceholder']).toBe('请输入昵称');
-    expect(BUILTIN_FALLBACK_EN['web.identity.displayNamePlaceholder']).toBe('Enter nickname');
+  it.each(['modal', 'settings'])('prefills and validates real backups via drop, file input, and paste in %s', async (which) => {
+    const service = new IdentityService({ storage: localStorage, subtle: null });
+    const original = await service.createIdentity('青蓝 3');
+    service.clearIdentity();
+    useAppStore.getState().registerCommands({ importIdentity: service.importIdentityPem.bind(service) });
+    const modal = which === 'modal';
+    const view = await mount(modal
+      ? <IdentityModal isOpen defaultTab="import" />
+      : <SystemIdentityTab onCopyText={async () => true} />);
+    const zone = view.querySelector(modal ? '[data-pem-dropzone]' : '[data-system-pem-dropzone]')!;
+    const name = view.querySelector<HTMLInputElement>(modal ? '[data-identity-import-name-input]' : '[data-system-identity-import-name]')!;
+    const text = view.querySelector<HTMLTextAreaElement>(modal ? '[data-identity-import-text]' : '[data-system-identity-import-text]')!;
+    const submit = view.querySelector(modal ? '[data-identity-import-btn]' : '[data-system-identity-import-btn]')!;
+    const badUid = original.publicPlayerId === '0000-0000-0000' ? '1111-1111-1111' : '0000-0000-0000';
+    const file = { name: 'pilot.pem', text: async () => original.identityCode };
+    const input = zone.querySelector('input[type=file]')!;
+    Object.defineProperty(input, 'files', { value: [file] });
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(name.value).toBe(original.displayName);
+    setInputValue(text, original.identityCode.replace(original.publicPlayerId, badUid));
+    await clickAsync(submit);
+    expect(view.textContent).toContain('UID 与私钥不匹配');
+    expect(service.getIdentity()).toBeNull();
+    setInputValue(text, original.identityCode.split('\n').slice(3).join('\n'));
+    expect(name.value).toBe('');
+    await clickAsync(submit);
+    expect(view.textContent).toContain('备份标识');
+    const drop = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, 'dataTransfer', { value: { files: [file] } });
+    await act(async () => { zone.dispatchEvent(drop); });
+    expect(name.value).toBe(original.displayName);
+    setInputValue(name, modal ? '' : '新昵称');
+    await clickAsync(submit);
+    expect(service.getIdentity()?.publicPlayerId).toBe(original.publicPlayerId);
+    expect(useAppStore.getState().identity?.displayName).toBe(modal ? original.displayName : '新昵称');
+    expect(view.textContent).not.toContain(original.identityCode.split('\n')[4]);
+    expect(view.textContent).not.toContain('UID 与私钥不匹配');
+  });
+
+  it('uses neutral placeholder without 华南虎, prefills the backup nickname on PEM import, and suppresses 身份已创建 toast on create', async () => {
+    expect(BUILTIN_FALLBACK_ZH['web.identity.displayNamePlaceholder']).toBe('输入联机显示的昵称');
+    expect(BUILTIN_FALLBACK_EN['web.identity.displayNamePlaceholder']).toBe('Enter your multiplayer nickname');
     expect(Object.values(BUILTIN_FALLBACK_ZH).join('\n')).not.toContain('华南虎');
     expect(Object.values(BUILTIN_FALLBACK_EN).join('\n')).not.toContain('Tiger-Infantry');
 
@@ -824,7 +868,7 @@ describe('Join Match Room Row Cleanup & IdentityModal Polish (WT-39)', () => {
     useAppStore.getState().clearToasts();
     const container = await mount(<IdentityModal isOpen defaultTab="create" />);
     const createInput = container.querySelector<HTMLInputElement>('[data-identity-display-name-input]');
-    expect(createInput?.placeholder).toBe('请输入昵称');
+    expect(createInput?.placeholder).toBe('输入联机显示的昵称');
     setInputValue(createInput, 'CleanPilot');
     await clickAsync(container.querySelector('[data-identity-create-btn]'));
     expect(createIdentitySpy).toHaveBeenCalledWith('CleanPilot');
@@ -832,7 +876,7 @@ describe('Join Match Room Row Cleanup & IdentityModal Polish (WT-39)', () => {
       useAppStore.getState().toastNotifications.some((t) => t.message.includes('身份已创建')),
     ).toBe(false);
 
-    // Unmount and reset identity to test Import tab with required nickname validation
+    // Unmount and reset identity to test import with an optional override
     act(() => root!.unmount());
     root = null;
     hostEl!.remove();
@@ -840,28 +884,22 @@ describe('Join Match Room Row Cleanup & IdentityModal Polish (WT-39)', () => {
     useAppStore.getState().setIdentity(null);
     useAppStore.getState().clearToasts();
 
-    // 2. Import Private Key tab labels nickname as required (never 可选) and blocks empty/whitespace submit
+    // 2. Import pre-fills the header name and a blank override adopts it.
     const importContainer = await mount(<IdentityModal isOpen defaultTab="import" />);
     const importModalText = importContainer.textContent ?? '';
-    expect(importModalText).toContain('必填');
-    expect(importModalText).not.toContain('可选');
+    expect(importModalText).not.toContain('必填');
 
     const importTextEl = importContainer.querySelector<HTMLTextAreaElement>('[data-identity-import-text]');
     const importNameEl = importContainer.querySelector<HTMLInputElement>('[data-identity-import-name-input]');
-    expect(importNameEl?.placeholder).toBe('请输入昵称');
-    expect(importNameEl?.required).toBe(true);
+    expect(importNameEl?.placeholder).toBe('输入联机显示的昵称');
+    expect(importNameEl?.required).toBe(false);
 
     setInputValue(importTextEl, SAMPLE_PEM);
+    expect(importNameEl?.value).toBe('PemPilot');
     setInputValue(importNameEl, '   ');
     await clickAsync(importContainer.querySelector('[data-identity-import-btn]'));
 
-    expect(importIdentitySpy).not.toHaveBeenCalled();
-    expect(importContainer.querySelector('[data-identity-error]')?.textContent).toBe('请输入昵称');
-
-    // Entering a valid nickname clears the block and completes import cleanly
-    setInputValue(importNameEl, 'RequiredNickPilot');
-    await clickAsync(importContainer.querySelector('[data-identity-import-btn]'));
     expect(importIdentitySpy).toHaveBeenCalledTimes(1);
-    expect(importIdentitySpy).toHaveBeenCalledWith(SAMPLE_PEM, 'RequiredNickPilot');
+    expect(importIdentitySpy).toHaveBeenCalledWith(SAMPLE_PEM, undefined);
   });
 });

@@ -1,18 +1,14 @@
 import {
-  IDENTITY_CODE_PREFIX,
   type IdentityChallenge,
   type PlayerIdentityRecord,
-  type RoomSourceKind,
   type SignedIdentityResponse,
 } from '@/contracts';
 import { base64UrlToBytes, bytesToBase64Url } from './cryptoPrimitives';
-import { isPkcs8Pem, PEM_PRIVATE_KEY_HEADER } from './pemCodec';
+import { encodeIdentityBackup, normalizeDisplayName, parseIdentityBackup } from './identityBackup';
 import {
   deleteIdentityFromVault,
   IDENTITY_STORAGE_KEY,
   IDENTITY_VAULT_DB_NAME,
-  LEGACY_IDENTITY_STORAGE_KEY,
-  LEGACY_IDENTITY_VAULT_DB_NAME,
   loadIdentityFromVault,
   saveIdentityToVault,
 } from './identityVault';
@@ -20,51 +16,29 @@ import {
   createIdentityChallenge,
   derivePublicPlayerId,
   derivePublicPlayerIdSync,
-  detectIdentityCryptoKind,
-  encodeIdentityPem,
   formatUidFromSha256,
   generateIdentityKeyMaterial,
   importPkcs8KeyMaterial,
-  isLanFallbackKeyBytes,
   isValidPublicPlayerId,
   PUBLIC_PLAYER_ID_PATTERN,
   signIdentityChallenge,
   verifyIdentityChallengeDetailed,
   type ChallengeVerificationResult,
   type IdentityCryptoKind,
+  type IdentityKeyMaterial,
   type LocalIdentityRecord,
 } from './identityCrypto';
-import { importLegacySmid1Record, normalizeAndMigrateStoredRecord } from './legacySmid1Migration';
 
 export {
   IDENTITY_STORAGE_KEY,
   IDENTITY_VAULT_DB_NAME,
-  LEGACY_IDENTITY_STORAGE_KEY,
-  LEGACY_IDENTITY_VAULT_DB_NAME,
   PUBLIC_PLAYER_ID_PATTERN,
   derivePublicPlayerId,
   derivePublicPlayerIdSync,
-  detectIdentityCryptoKind,
   formatUidFromSha256,
-  isLanFallbackKeyBytes,
   isValidPublicPlayerId,
 };
 export type { ChallengeVerificationResult, IdentityCryptoKind, LocalIdentityRecord };
-
-export const LAST_SESSION_STORAGE_KEY = 'simmaster.lastSession';
-export const LEGACY_LAST_SESSION_STORAGE_KEY = 'simmaster.lastSession.v1';
-
-export interface LastRoomSession {
-  roomId: string;
-  roomCode: string;
-  roomName: string;
-  role: number; // 0 = player, 1 = spectator
-  robotId: number;
-  profileId: string;
-  source: RoomSourceKind;
-  hostPeerId?: string;
-  savedAtMs: number;
-}
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -99,14 +73,16 @@ function resolveDefaultStorage(): StorageLike {
   return new MemoryStorage();
 }
 
-function normalizeDisplayName(name: string): string {
-  const trimmed = name.trim().replace(/\s+/g, ' ');
-  if (trimmed.length === 0) throw new Error('Display name cannot be empty');
-  return trimmed.slice(0, 32);
-}
-
-function defaultDisplayNameForUid(publicPlayerId: string): string {
-  return `Pilot-${publicPlayerId.replace(/\D/g, '').slice(-4) || '0000'}`;
+function readStoredIdentity(record: PlayerIdentityRecord | null): LocalIdentityRecord | null {
+  if (!record || record.version !== 1 || !['Ed25519', 'ECDSA-P256'].includes(record.algorithm) ||
+      !record.privateKeyB64 || !record.publicKeyB64 || !record.createdAtIso) return null;
+  try {
+    if (derivePublicPlayerIdSync(base64UrlToBytes(record.publicKeyB64)) !== record.publicPlayerId ||
+        record.identityCode !== encodeIdentityBackup(record)) return null;
+    return { ...record, cryptoKind: record.algorithm };
+  } catch {
+    return null;
+  }
 }
 
 export class IdentityService {
@@ -142,53 +118,23 @@ export class IdentityService {
     return () => { this.listeners.delete(listener); };
   }
 
-  /** Returns persisted identity or null; silently migrates legacy keys, `sm1_` UIDs, and `SMID-1` wrappers. */
   getIdentity(): LocalIdentityRecord | null {
     if (this.cachedIdentity !== undefined) return this.cachedIdentity;
-
-    let raw = this.storage.getItem(IDENTITY_STORAGE_KEY);
-    let fromLegacyKey = false;
-    if (!raw) {
-      raw = this.storage.getItem(LEGACY_IDENTITY_STORAGE_KEY);
-      fromLegacyKey = Boolean(raw);
-    }
-    if (!raw) {
-      this.cachedIdentity = null;
-      return null;
-    }
-
+    const raw = this.storage.getItem(IDENTITY_STORAGE_KEY);
     try {
-      const normalized = normalizeAndMigrateStoredRecord(JSON.parse(raw) as Partial<LocalIdentityRecord>);
-      if (!normalized) {
-        this.cachedIdentity = null;
-        return null;
-      }
-      this.cachedIdentity = normalized.record;
-      if (normalized.migrated || fromLegacyKey) {
-        this.storage.setItem(IDENTITY_STORAGE_KEY, JSON.stringify(normalized.record));
-        if (fromLegacyKey) this.storage.removeItem(LEGACY_IDENTITY_STORAGE_KEY);
-        void saveIdentityToVault(normalized.record, { indexedDB: this.vaultIndexedDB });
-      }
-      return normalized.record;
+      this.cachedIdentity = raw ? readStoredIdentity(JSON.parse(raw)) : null;
     } catch {
       this.cachedIdentity = null;
-      return null;
     }
+    return this.cachedIdentity;
   }
 
-  /** Recovers persisted identity from the isolated `simmaster-identity` vault (including legacy vault migration). */
   async restoreFromVault(): Promise<LocalIdentityRecord | null> {
     const existing = this.getIdentity();
     if (existing) return existing;
-
-    const fromVault = await loadIdentityFromVault({ indexedDB: this.vaultIndexedDB });
-    if (!fromVault) return null;
-
-    const normalized = normalizeAndMigrateStoredRecord(fromVault as Partial<LocalIdentityRecord>);
-    if (!normalized) return null;
-
-    this.persistIdentity(normalized.record);
-    return normalized.record;
+    const record = readStoredIdentity(await loadIdentityFromVault({ indexedDB: this.vaultIndexedDB }));
+    if (record) this.persistIdentity(record);
+    return record;
   }
 
   hasIdentity(): boolean {
@@ -199,94 +145,58 @@ export class IdentityService {
     const cleanName = normalizeDisplayName(displayName);
     const subtle = this.getSubtle();
     const material = await generateIdentityKeyMaterial(subtle);
+    const uid = await derivePublicPlayerId(material.publicKeyBytes, subtle);
+    return this.saveKey(material, cleanName, uid);
+  }
+
+  async importIdentityPem(text: string, overrideName?: string): Promise<LocalIdentityRecord> {
+    const { displayName, headerUid, privateKeyPem } = parseIdentityBackup(text);
+    const subtle = this.getSubtle();
+    let material: IdentityKeyMaterial;
+    try {
+      material = await importPkcs8KeyMaterial(privateKeyPem, subtle);
+    } catch {
+      throw new Error('备份中的 PKCS#8 私钥无效或当前浏览器不支持该密钥');
+    }
+    const computedUid = await derivePublicPlayerId(material.publicKeyBytes, subtle);
+    if (headerUid !== computedUid) throw new Error('备份中的 UID 与私钥不匹配');
+    const name = overrideName?.trim() ? normalizeDisplayName(overrideName) : displayName;
+    return this.saveKey(material, name, computedUid);
+  }
+
+  private saveKey(material: IdentityKeyMaterial, displayName: string, publicPlayerId: string): LocalIdentityRecord {
+    const publicKeyB64 = bytesToBase64Url(material.publicKeyBytes);
+    const privateKeyB64 = bytesToBase64Url(material.privateKeyBytes);
+    const existing = this.getIdentity();
     const record: LocalIdentityRecord = {
       version: 1,
       algorithm: material.algorithm,
       cryptoKind: material.cryptoKind,
-      isNonSecureLanFallback: material.cryptoKind === 'HMAC-SHA256-LAN',
-      publicPlayerId: await derivePublicPlayerId(material.publicKeyBytes, subtle),
-      displayName: cleanName,
-      publicKeyB64: bytesToBase64Url(material.publicKeyBytes),
-      privateKeyB64: bytesToBase64Url(material.privateKeyBytes),
-      identityCode: encodeIdentityPem(material.cryptoKind, material.privateKeyBytes),
-      createdAtIso: new Date().toISOString(),
+      publicPlayerId, displayName, publicKeyB64, privateKeyB64,
+      identityCode: encodeIdentityBackup({ publicPlayerId, displayName, privateKeyB64 }),
+      createdAtIso: existing?.publicKeyB64 === publicKeyB64 ? existing.createdAtIso : new Date().toISOString(),
     };
     this.persistIdentity(record);
     return record;
   }
 
-  async importIdentityCode(codeOrPem: string, overrideName?: string): Promise<LocalIdentityRecord> {
-    const trimmed = codeOrPem.replace(/^\uFEFF/, '').trim();
-    if (!trimmed) throw new Error('请输入标准 PKCS#8 PEM 私钥或 SMID-1 身份码');
-
-    if (isPkcs8Pem(trimmed) || trimmed.includes('-----BEGIN ')) {
-      const subtle = this.getSubtle();
-      const material = await importPkcs8KeyMaterial(trimmed, subtle);
-      const publicPlayerId = await derivePublicPlayerId(material.publicKeyBytes, subtle);
-      const existing = this.getIdentity();
-      const sameUser = existing !== null && existing.publicPlayerId === publicPlayerId;
-      const resolvedName = overrideName?.trim()
-        ? normalizeDisplayName(overrideName)
-        : sameUser
-          ? existing.displayName
-          : defaultDisplayNameForUid(publicPlayerId);
-
-      const record: LocalIdentityRecord = {
-        version: 1,
-        algorithm: material.algorithm,
-        cryptoKind: material.cryptoKind,
-        isNonSecureLanFallback: material.cryptoKind === 'HMAC-SHA256-LAN',
-        publicPlayerId,
-        displayName: resolvedName,
-        publicKeyB64: bytesToBase64Url(material.publicKeyBytes),
-        privateKeyB64: bytesToBase64Url(material.privateKeyBytes),
-        identityCode: encodeIdentityPem(material.cryptoKind, material.privateKeyBytes),
-        createdAtIso: sameUser ? existing.createdAtIso : new Date().toISOString(),
-      };
-      this.persistIdentity(record);
-      return record;
-    }
-
-    if (trimmed.startsWith(IDENTITY_CODE_PREFIX)) {
-      const record = await importLegacySmid1Record(trimmed, this.getSubtle(), normalizeDisplayName, overrideName);
-      this.persistIdentity(record);
-      return record;
-    }
-
-    throw new Error(`无效的身份私钥格式：请提供标准 PKCS#8 PEM (${PEM_PRIVATE_KEY_HEADER}) 或 ${IDENTITY_CODE_PREFIX} 身份码`);
-  }
-
-  importIdentityPem(pemOrCode: string, overrideName?: string): Promise<LocalIdentityRecord> {
-    return this.importIdentityCode(pemOrCode, overrideName);
-  }
-
   updateDisplayName(displayName: string): LocalIdentityRecord | null {
     const current = this.getIdentity();
     if (!current) return null;
-    const updated: LocalIdentityRecord = { ...current, displayName: normalizeDisplayName(displayName) };
+    const updated = { ...current, displayName: normalizeDisplayName(displayName) };
+    updated.identityCode = encodeIdentityBackup(updated);
     this.persistIdentity(updated);
     return updated;
   }
 
   exportIdentityPem(record?: PlayerIdentityRecord | null): string | null {
     const target = record ?? this.getIdentity();
-    if (!target) return null;
-    if (isPkcs8Pem(target.identityCode)) return target.identityCode;
-    try {
-      return encodeIdentityPem(detectIdentityCryptoKind(target), base64UrlToBytes(target.privateKeyB64));
-    } catch {
-      return target.identityCode;
-    }
-  }
-
-  exportIdentityCode(record?: PlayerIdentityRecord | null): string | null {
-    return this.exportIdentityPem(record);
+    return target ? encodeIdentityBackup(target) : null;
   }
 
   clearIdentity(): void {
     this.cachedIdentity = null;
     this.storage.removeItem(IDENTITY_STORAGE_KEY);
-    this.storage.removeItem(LEGACY_IDENTITY_STORAGE_KEY);
     void deleteIdentityFromVault({ indexedDB: this.vaultIndexedDB });
     this.emitChange(null);
   }
@@ -294,7 +204,6 @@ export class IdentityService {
   async clearIdentityAsync(): Promise<void> {
     this.cachedIdentity = null;
     this.storage.removeItem(IDENTITY_STORAGE_KEY);
-    this.storage.removeItem(LEGACY_IDENTITY_STORAGE_KEY);
     await deleteIdentityFromVault({ indexedDB: this.vaultIndexedDB });
     this.emitChange(null);
   }
@@ -318,58 +227,9 @@ export class IdentityService {
     return (await this.verifyChallengeSignatureDetailed(signedResp, expectedNonce)).valid;
   }
 
-  saveLastSession(session: Omit<LastRoomSession, 'savedAtMs'> & { savedAtMs?: number }): LastRoomSession {
-    const record: LastRoomSession = { ...session, savedAtMs: session.savedAtMs ?? Date.now() };
-    this.storage.setItem(LAST_SESSION_STORAGE_KEY, JSON.stringify(record));
-    return record;
-  }
-
-  getLastSession(maxAgeMs = 24 * 60 * 60 * 1000): LastRoomSession | null {
-    let raw = this.storage.getItem(LAST_SESSION_STORAGE_KEY);
-    let fromLegacy = false;
-    if (!raw) {
-      raw = this.storage.getItem(LEGACY_LAST_SESSION_STORAGE_KEY);
-      fromLegacy = Boolean(raw);
-    }
-    if (!raw) return null;
-
-    try {
-      const p = JSON.parse(raw) as Partial<LastRoomSession>;
-      if (typeof p.roomId !== 'string' || typeof p.roomCode !== 'string' || typeof p.savedAtMs !== 'number') {
-        return null;
-      }
-      if (maxAgeMs > 0 && Date.now() - p.savedAtMs > maxAgeMs) return null;
-
-      const result: LastRoomSession = {
-        roomId: p.roomId,
-        roomCode: p.roomCode,
-        roomName: typeof p.roomName === 'string' ? p.roomName : '',
-        role: typeof p.role === 'number' ? p.role : 0,
-        robotId: typeof p.robotId === 'number' ? p.robotId : 0,
-        profileId: typeof p.profileId === 'string' ? p.profileId : '',
-        // Migrate any legacy persisted room source values cleanly to WebRTC signaling
-        source: 'webrtc-public',
-        hostPeerId: p.hostPeerId,
-        savedAtMs: p.savedAtMs,
-      };
-      if (fromLegacy) {
-        this.storage.setItem(LAST_SESSION_STORAGE_KEY, JSON.stringify(result));
-        this.storage.removeItem(LEGACY_LAST_SESSION_STORAGE_KEY);
-      }
-      return result;
-    } catch {
-      return null;
-    }
-  }
-
-  clearLastSession(): void {
-    this.storage.removeItem(LAST_SESSION_STORAGE_KEY);
-    this.storage.removeItem(LEGACY_LAST_SESSION_STORAGE_KEY);
-  }
-
   private persistIdentity(record: LocalIdentityRecord): void {
-    this.cachedIdentity = record;
     this.storage.setItem(IDENTITY_STORAGE_KEY, JSON.stringify(record));
+    this.cachedIdentity = record;
     void saveIdentityToVault(record, { indexedDB: this.vaultIndexedDB });
     this.emitChange(record);
   }
@@ -379,10 +239,8 @@ export const identityService = new IdentityService();
 
 export const getIdentity = (): LocalIdentityRecord | null => identityService.getIdentity();
 export const createIdentity = (displayName: string): Promise<LocalIdentityRecord> => identityService.createIdentity(displayName);
-export const importIdentityCode = (code: string, overrideName?: string): Promise<LocalIdentityRecord> =>
-  identityService.importIdentityCode(code, overrideName);
-export const importIdentityPem = (pemOrCode: string, overrideName?: string): Promise<LocalIdentityRecord> =>
-  identityService.importIdentityPem(pemOrCode, overrideName);
+export const importIdentityPem = (pem: string, overrideName?: string): Promise<LocalIdentityRecord> =>
+  identityService.importIdentityPem(pem, overrideName);
 export const exportIdentityPem = (record?: PlayerIdentityRecord | null): string | null =>
   identityService.exportIdentityPem(record);
 export const clearIdentity = (): void => identityService.clearIdentity();
@@ -392,7 +250,3 @@ export const signChallenge = (identity: PlayerIdentityRecord, challenge: Identit
   identityService.signChallenge(identity, challenge);
 export const verifyChallengeSignature = (signedResp: SignedIdentityResponse, expectedNonce: string): Promise<boolean> =>
   identityService.verifyChallengeSignature(signedResp, expectedNonce);
-export const saveLastSession = (session: Omit<LastRoomSession, 'savedAtMs'> & { savedAtMs?: number }): LastRoomSession =>
-  identityService.saveLastSession(session);
-export const getLastSession = (maxAgeMs?: number): LastRoomSession | null => identityService.getLastSession(maxAgeMs);
-export const clearLastSession = (): void => identityService.clearLastSession();

@@ -5,16 +5,15 @@ import {
   IDENTITY_STORAGE_KEY,
   IDENTITY_VAULT_DB_NAME,
   IdentityService,
-  isPkcs8Pem,
-  LAST_SESSION_STORAGE_KEY,
-  LEGACY_IDENTITY_VAULT_DB_NAME,
+  parseIdentityBackup,
   loadIdentityFromVault,
-  saveIdentityToVault,
   type CacheStorageLike,
   type DesktopClearCacheResult,
   type EnumerableStorageLike,
   type IndexedDbFactoryLike,
 } from '../index';
+
+const PRIVATE_DB = 'simmaster-identity-protected';
 
 class InMemoryEnumerableStorage implements EnumerableStorageLike {
   readonly map = new Map<string, string>();
@@ -177,7 +176,6 @@ describe('One-Click Clear All Web Caches (Hard-Exempting Identity Private Key)',
 
     // 1. Create a real user identity backed by both protected localStorage & isolated simmaster-identity IDB
     expect(IDENTITY_VAULT_DB_NAME).toBe('simmaster-identity');
-    expect(LEGACY_IDENTITY_VAULT_DB_NAME).toBe('simmaster-identity-vault');
     const serviceA = new IdentityService({
       storage: local,
       indexedDB: idb as unknown as IDBFactory,
@@ -186,8 +184,8 @@ describe('One-Click Clear All Web Caches (Hard-Exempting Identity Private Key)',
     // Allow async vault mirror write to flush
     await new Promise((r) => setTimeout(r, 15));
 
-    // Also seed legacy vault DB to prove BOTH `simmaster-identity` and `simmaster-identity-vault` are hard-exempted
-    idb.seedDatabase(LEGACY_IDENTITY_VAULT_DB_NAME, 'identities', 'primary', {
+    // All identity storage is protected from general cache cleaning.
+    idb.seedDatabase(PRIVATE_DB, 'identities', 'primary', {
       id: 'primary',
       record: created,
       updatedAtMs: Date.now(),
@@ -195,7 +193,7 @@ describe('One-Click Clear All Web Caches (Hard-Exempting Identity Private Key)',
 
     // 2. Populate non-identity caches, logs, session state, relays, language, etc.
     local.setItem('SIMMASTER_SESSION_V2', JSON.stringify({ screen: 'arena' }));
-    local.setItem(LAST_SESSION_STORAGE_KEY, JSON.stringify({ roomCode: '123456' }));
+    local.setItem('SIMMASTER_RESUME_V1', JSON.stringify({ roomCode: '123456' }));
     local.setItem('simmaster.log.level.v1', 'Debug');
     local.setItem('simmaster.relays.v1', '[]');
     local.setItem('simmaster.turnConfig.v1', '{}');
@@ -248,7 +246,7 @@ describe('One-Click Clear All Web Caches (Hard-Exempting Identity Private Key)',
     expect(idb.dbs.has('custom-stale-cache-db')).toBe(false);
 
     expect(local.getItem('SIMMASTER_SESSION_V2')).toBeNull();
-    expect(local.getItem(LAST_SESSION_STORAGE_KEY)).toBeNull();
+    expect(local.getItem('SIMMASTER_RESUME_V1')).toBeNull();
     expect(local.getItem('simmaster.log.level.v1')).toBeNull();
     expect(local.getItem('simmaster.relays.v1')).toBeNull();
     expect(local.getItem('simmaster.language')).toBeNull();
@@ -265,12 +263,12 @@ describe('One-Click Clear All Web Caches (Hard-Exempting Identity Private Key)',
     expect(result.preservedLocalStorageKeys).toEqual([IDENTITY_STORAGE_KEY]);
     expect(result.preservedIndexedDbNames.sort()).toEqual([
       IDENTITY_VAULT_DB_NAME,
-      LEGACY_IDENTITY_VAULT_DB_NAME,
+      PRIVATE_DB,
     ]);
     expect(idb.deletedCalls).not.toContain(IDENTITY_VAULT_DB_NAME);
-    expect(idb.deletedCalls).not.toContain(LEGACY_IDENTITY_VAULT_DB_NAME);
+    expect(idb.deletedCalls).not.toContain(PRIVATE_DB);
     expect(idb.dbs.has(IDENTITY_VAULT_DB_NAME)).toBe(true);
-    expect(idb.dbs.has(LEGACY_IDENTITY_VAULT_DB_NAME)).toBe(true);
+    expect(idb.dbs.has(PRIVATE_DB)).toBe(true);
 
     const vaultAfter = await loadIdentityFromVault({ indexedDB: idb as unknown as IDBFactory });
     expect(vaultAfter?.publicPlayerId).toBe(created.publicPlayerId);
@@ -286,7 +284,7 @@ describe('One-Click Clear All Web Caches (Hard-Exempting Identity Private Key)',
     expect(afterReload!.publicPlayerId).toBe(created.publicPlayerId);
     expect(afterReload!.publicKeyB64).toBe(created.publicKeyB64);
     expect(afterReload!.privateKeyB64).toBe(created.privateKeyB64);
-    expect(isPkcs8Pem(afterReload!.identityCode)).toBe(true);
+    expect(parseIdentityBackup(afterReload!.identityCode).headerUid).toBe(created.publicPlayerId);
 
     const challenge = reloadedService.createChallenge('post_cache_clear');
     const signed = await reloadedService.signChallenge(afterReload!, challenge);
@@ -326,32 +324,12 @@ describe('One-Click Clear All Web Caches (Hard-Exempting Identity Private Key)',
     expect(vaultAfterDelete).toBeNull();
   });
 
-  it('silently performs 1-time read migration from legacy simmaster-identity-vault into simmaster-identity', async () => {
+  it('does not read identities from other databases', async () => {
     const idb = new InMemoryIndexedDbFactory();
-    const created = await new IdentityService({ storage: new InMemoryEnumerableStorage() }).createIdentity(
-      'Legacy Vault Pilot'
-    );
-
-    // Seed ONLY legacy `simmaster-identity-vault` (new `simmaster-identity` does not exist yet)
-    await saveIdentityToVault(created, {
-      indexedDB: idb as unknown as IDBFactory,
-      dbName: LEGACY_IDENTITY_VAULT_DB_NAME,
-    });
-    expect(idb.dbs.has(LEGACY_IDENTITY_VAULT_DB_NAME)).toBe(true);
-    expect(idb.dbs.has(IDENTITY_VAULT_DB_NAME)).toBe(false);
-
-    // Load via default vault -> migrates silently into `simmaster-identity`
-    const loaded = await loadIdentityFromVault({ indexedDB: idb as unknown as IDBFactory });
-    expect(loaded).not.toBeNull();
-    expect(loaded!.publicPlayerId).toBe(created.publicPlayerId);
-    expect(loaded!.privateKeyB64).toBe(created.privateKeyB64);
-    expect(idb.dbs.has(IDENTITY_VAULT_DB_NAME)).toBe(true);
-
-    // Verify new `simmaster-identity` DB now holds the migrated key directly (even if legacy is removed)
-    idb.dbs.delete(LEGACY_IDENTITY_VAULT_DB_NAME);
-    const secondRead = await loadIdentityFromVault({ indexedDB: idb as unknown as IDBFactory });
-    expect(secondRead?.publicPlayerId).toBe(created.publicPlayerId);
-    expect(secondRead?.privateKeyB64).toBe(created.privateKeyB64);
+    const created = await new IdentityService({ storage: new InMemoryEnumerableStorage() }).createIdentity('Private Pilot');
+    idb.seedDatabase(PRIVATE_DB, 'identities', 'primary', { id: 'primary', record: created, updatedAtMs: Date.now() });
+    expect(await loadIdentityFromVault({ indexedDB: idb as unknown as IDBFactory })).toBeNull();
+    expect(idb.dbs.has(PRIVATE_DB)).toBe(true);
   });
 
   it('invokes Desktop IPC clearCache() (deleting render shader cache), preserves Ed25519 identity, and formats user-facing feedback', async () => {

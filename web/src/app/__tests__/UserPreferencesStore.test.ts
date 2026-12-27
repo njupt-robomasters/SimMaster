@@ -22,7 +22,7 @@ import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
 import { registerRuntimeCommands } from '@/app/runtime/RuntimeCommandRegistrar';
 import { I18nProvider } from '@/i18n';
 import { clearAllWebCachesPreservingIdentity } from '@/identity';
-import { PROTECTED_IDENTITY_STORAGE_KEYS } from '@/identity/identityVault';
+import { IDENTITY_STORAGE_KEY } from '@/identity/identityVault';
 import { createInitialDataState, useAppStore } from '@/store/useAppStore';
 import { PlayerSettingsPanelView } from '@/ui/arena/PlayerSettingsPanelView';
 import { QuickGraphicsPopover } from '@/ui/arena/QuickGraphicsPopover';
@@ -376,7 +376,7 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
   });
 
   it('wipes simmaster.prefs.v1 on Clear Cache while strictly preserving Tier-1 Ed25519 identity', async () => {
-    const protectedKey = Array.from(PROTECTED_IDENTITY_STORAGE_KEYS)[0];
+    const protectedKey = IDENTITY_STORAGE_KEY;
     window.localStorage.setItem(protectedKey, JSON.stringify(SAMPLE_IDENTITY));
     patchUserPreferences({
       activeRenderBackendId: 'three-webgl2',
@@ -845,7 +845,7 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
     expect(respawnHtml).not.toContain('>TIPS<');
 
     const sysIdHtml = renderToStaticMarkup(
-      React.createElement(SystemIdentityTab, { onCopyText: () => {} }),
+      React.createElement(SystemIdentityTab, { onCopyText: async () => true }),
     );
     expect(sysIdHtml).toContain('选手身份与备份');
   });

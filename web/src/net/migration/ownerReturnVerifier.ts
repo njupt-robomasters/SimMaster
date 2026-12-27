@@ -5,7 +5,7 @@ import type {
   SignedIdentityResponse,
 } from '@/contracts';
 import { base64UrlToBytes, bytesToHex, getRandomBytes } from '@/identity/cryptoPrimitives';
-import { IdentityService, derivePublicPlayerId, isLanFallbackKeyBytes } from '@/identity/IdentityService';
+import { IdentityService, derivePublicPlayerId } from '@/identity/IdentityService';
 import {
   DEFAULT_OWNER_CHALLENGE_TTL_MS,
   MAX_PENDING_OWNER_CHALLENGES,
@@ -151,9 +151,8 @@ export async function verifyClaimOwnerProof(
 
   try {
     const pubKeyBytes = base64UrlToBytes(ownerProof.proof.publicKeyB64);
-    if (isLanFallbackKeyBytes(pubKeyBytes)) return false;
     const verifyRes = await identityService.verifyChallengeSignatureDetailed(ownerProof, nonce);
-    if (!verifyRes.valid || verifyRes.isNonSecureLanFallback || verifyRes.cryptoKind === 'HMAC-SHA256-LAN') {
+    if (!verifyRes.valid) {
       return false;
     }
     const derived = await derivePublicPlayerId(pubKeyBytes);
@@ -579,7 +578,7 @@ export class OwnerReturnVerifier {
       state.authorityEpoch === expectedEpoch &&
       state.originalHostPublicId === expectedOriginalHostPublicId;
 
-    let verifyRes: { valid: boolean; reason?: string; cryptoKind?: string; isNonSecureLanFallback?: boolean };
+    let verifyRes;
     try {
       verifyRes = await this.identityService.verifyChallengeSignatureDetailed(msg.response, pending.challenge.nonce);
     } catch {
@@ -587,14 +586,10 @@ export class OwnerReturnVerifier {
     }
     if (!isStillAuthoritative()) return;
     if (!verifyRes.valid) return reject(verifyRes.reason ?? 'INVALID_SIGNATURE');
-    if (verifyRes.isNonSecureLanFallback || verifyRes.cryptoKind === 'HMAC-SHA256-LAN') {
-      return reject('UNSUPPORTED_LEGACY_HMAC_LAN');
-    }
 
     let derivedPublicId = '';
     try {
       const pubBytes = base64UrlToBytes(msg.response.proof.publicKeyB64);
-      if (isLanFallbackKeyBytes(pubBytes)) return reject('UNSUPPORTED_LEGACY_HMAC_LAN');
       derivedPublicId = await derivePublicPlayerId(pubBytes);
     } catch {
       return reject('INVALID_PUBLIC_KEY');

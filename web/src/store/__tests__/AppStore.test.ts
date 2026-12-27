@@ -21,7 +21,7 @@ const MOCK_IDENTITY: PlayerIdentityRecord = {
   displayName: 'TestPilot',
   publicKeyB64: 'pub',
   privateKeyB64: 'priv',
-  identityCode: 'SMID-1-testcode',
+  identityCode: 'test-backup',
   createdAtIso: '2026-12-25T00:00:00.000Z',
 };
 

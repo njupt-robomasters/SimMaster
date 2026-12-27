@@ -6,7 +6,6 @@ import {
   Eye,
   EyeOff,
   FileKey2,
-  KeyRound,
   ShieldAlert,
   ShieldCheck,
   Trash2,
@@ -14,50 +13,15 @@ import {
   X,
 } from 'lucide-react';
 import { getPlatformSystemUsername } from '@/app/PlatformShellAdapter';
-import { IDENTITY_CODE_PREFIX, type PlayerIdentityRecord } from '@/contracts';
-import {
-  exportIdentityPem,
-  identityService,
-  isPkcs8Pem,
-  PEM_PRIVATE_KEY_FOOTER,
-  PEM_PRIVATE_KEY_HEADER,
-} from '@/identity';
+import type { PlayerIdentityRecord } from '@/contracts';
+import { identityService, parseIdentityBackup } from '@/identity';
+import { downloadPemBackup, IdentityHeading, MASKED_PEM_PREVIEW, useIdentityImport } from '@/ui/common/IdentityBackup';
 import { useI18n } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { useAppStore } from '@/store';
 import { ArenaChamferFrame, NativeSegmentedSelector, SM_THEME, TacticalActionBtn } from '@/ui/arena';
 
 type IdentityTab = 'create' | 'import' | 'profile';
-
-const MASKED_PEM_PREVIEW = [
-  PEM_PRIVATE_KEY_HEADER,
-  '••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••',
-  PEM_PRIVATE_KEY_FOOTER,
-].join('\n');
-
-function downloadPemFile(pemText: string, publicPlayerId: string): void {
-  const safeUid = publicPlayerId.replace(/[^0-9A-Za-z_-]/g, '') || 'key';
-  const blob = new Blob([`${pemText.trim()}\n`], { type: 'application/x-pem-file;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `simmaster-identity-${safeUid}.pem`;
-  a.rel = 'noopener';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-async function readTextFile(file: File): Promise<string> {
-  if (typeof file.text === 'function') return file.text();
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-    reader.onerror = () => reject(reader.error ?? new Error('读取文件失败'));
-    reader.readAsText(file);
-  });
-}
 
 export interface IdentityModalProps {
   isOpen?: boolean;
@@ -68,7 +32,7 @@ export interface IdentityModalProps {
 }
 
 /**
- * Identity Modal: standard 3-line PKCS#8 PEM private keys (`.pem` export/import),
+ * Identity Modal: headed PKCS#8 PEM private keys (`.pem` export/import),
  * 12-digit grouped numeric UID (`XXXX-XXXX-XXXX`), and 2-step Delete Identity.
  */
 export function IdentityModal({
@@ -78,8 +42,7 @@ export function IdentityModal({
   identityOverride,
   onIdentityReady,
 }: IdentityModalProps) {
-  const { t, language } = useI18n();
-  const isEn = language === 'en-US';
+  const { t } = useI18n();
   const storeOpen = useAppStore((s) => s.openOverlays.identityModal);
   const isOpen = controlledOpen ?? storeOpen;
   const storeIdentity = useAppStore((s) => s.identity);
@@ -102,24 +65,20 @@ export function IdentityModal({
   const closeOverlay = (id: 'identityModal') =>
     controlledClose ? controlledClose() : closeOverlayStore(id);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const hasUserEditedNameRef = useRef(false);
-  const hasUserEditedImportNameRef = useRef(false);
   const prevOpenRef = useRef(isOpen);
   const [tab, setTab] = useState<IdentityTab>(() => defaultTab ?? (identity ? 'profile' : 'create'));
   const [displayName, setDisplayName] = useState(
     () => identity?.displayName ?? platformSystemUsername ?? '',
   );
-  const [importText, setImportText] = useState('');
-  const [importName, setImportName] = useState(
-    () => identity?.displayName ?? platformSystemUsername ?? '',
-  );
-  const [loadedFileName, setLoadedFileName] = useState<string | null>(null);
-  const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [revealPem, setRevealPem] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const {
+    importText, setImportText, importName, setImportName, loadedFileName, isDraggingFile,
+    setIsDraggingFile, fileInputRef, handleFileLoad, placeholder,
+  } = useIdentityImport(setError);
   const [copiedField, setCopiedField] = useState<'id' | 'pem' | null>(null);
 
   useEffect(() => {
@@ -128,16 +87,15 @@ export function IdentityModal({
 
     if (!isOpen) {
       hasUserEditedNameRef.current = false;
-      hasUserEditedImportNameRef.current = false;
       return;
     }
 
     if (!wasOpen) {
       hasUserEditedNameRef.current = false;
-      hasUserEditedImportNameRef.current = false;
       const initialName = identity?.displayName ?? platformSystemUsername ?? '';
       setDisplayName(initialName);
-      setImportName(initialName);
+      setImportText('');
+      setRevealPem(false);
       setTab(defaultTab ?? (identity ? 'profile' : 'create'));
       setError(null);
       setConfirmDelete(false);
@@ -148,11 +106,8 @@ export function IdentityModal({
       if (!hasUserEditedNameRef.current && !displayName) {
         setDisplayName(platformSystemUsername);
       }
-      if (!hasUserEditedImportNameRef.current && !importName) {
-        setImportName(platformSystemUsername);
-      }
     }
-  }, [isOpen, identity, platformSystemUsername, displayName, importName, defaultTab]);
+  }, [isOpen, identity, platformSystemUsername, displayName, defaultTab]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -171,7 +126,7 @@ export function IdentityModal({
 
   if (!isOpen) return null;
 
-  const currentPem = identity ? (exportIdentityPem(identity) ?? identity.identityCode) : '';
+  const currentPem = identity?.identityCode ?? '';
 
   const completeIdentityReady = async (
     record: PlayerIdentityRecord,
@@ -211,14 +166,14 @@ export function IdentityModal({
       pushToast('success', field === 'pem' ? '已复制 PKCS#8 PEM 私钥' : t('web.common.copied'));
       window.setTimeout(() => setCopiedField(null), 1600);
     } catch {
-      pushToast('info', text);
+      pushToast('error', '无法访问剪贴板');
     }
   };
 
   const handleDownloadPem = () => {
     if (!identity || !currentPem) return;
     try {
-      downloadPemFile(currentPem, identity.publicPlayerId);
+      downloadPemBackup(currentPem, identity.publicPlayerId);
       pushToast('success', `已下载私钥备份：simmaster-identity-${identity.publicPlayerId}.pem`);
     } catch (err) {
       setError(localizeRuntimeError(err));
@@ -236,7 +191,7 @@ export function IdentityModal({
         : await identityService.createIdentity(cleanName);
       const resumed = await completeIdentityReady(record);
       if (!resumed) {
-        setRevealPem(true);
+        setRevealPem(false);
         setTab('profile');
       }
     } catch (err) {
@@ -246,46 +201,18 @@ export function IdentityModal({
     }
   };
 
-  const handleFileLoad = async (file: File | null | undefined) => {
-    if (!file) return;
-    setError(null);
-    try {
-      const text = (await readTextFile(file)).trim();
-      if (!text) {
-        setError('所选文件内容为空，请选择有效的 .pem 密钥文件');
-        return;
-      }
-      setImportText(text);
-      setLoadedFileName(file.name);
-    } catch (err) {
-      setError(localizeRuntimeError(err));
-    }
-  };
-
   const handleImport = async () => {
-    const clean = importText.replace(/^\uFEFF/, '').trim();
-    if (!isPkcs8Pem(clean) && !clean.startsWith(IDENTITY_CODE_PREFIX)) {
-      setError(
-        isEn
-          ? 'Invalid format: provide a .pem private key file or identity code'
-          : '格式无效：支持 .pem 密钥文件或身份码导入',
-      );
-      return;
-    }
-    const cleanImportName = importName.trim().slice(0, 32);
-    if (!cleanImportName) {
-      setError(t('web.identity.nicknameRequired'));
-      return;
-    }
     setBusy(true);
     setError(null);
     setConfirmDelete(false);
     try {
+      parseIdentityBackup(importText);
+      const overrideName = importName.trim() || undefined;
       const record = commands.importIdentity
-        ? await commands.importIdentity(clean, cleanImportName)
-        : await identityService.importIdentityPem(clean, cleanImportName);
+        ? await commands.importIdentity(importText, overrideName)
+        : await identityService.importIdentityPem(importText, overrideName);
       setImportText('');
-      setLoadedFileName(null);
+      setRevealPem(false);
       const resumed = await completeIdentityReady(
         record,
         t('web.identity.importedToast', record.displayName),
@@ -309,9 +236,8 @@ export function IdentityModal({
       setConfirmDelete(false);
       setRevealPem(false);
       hasUserEditedNameRef.current = false;
-      hasUserEditedImportNameRef.current = false;
       setDisplayName(platformSystemUsername ?? '');
-      setImportName(platformSystemUsername ?? '');
+      setImportText('');
       setTab('create');
       pushToast('info', '已从本机删除身份私钥');
     } catch (err) {
@@ -335,13 +261,7 @@ export function IdentityModal({
     >
       <ArenaChamferFrame cutSize={14} accentEdge="top" accentColor={SM_THEME.blue} showBrackets surfaceColor={SM_THEME.surfacePopover} borderColor={SM_THEME.borderBright} className="w-full max-w-[548px] overflow-hidden">
         <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-[#253852] bg-[#0B121F]/90">
-          <div className="flex items-center gap-2 font-bold text-[13.5px] text-[#F1F6FC]">
-            <KeyRound className="w-4 h-4 text-[#00B4D8]" />
-            <span>选手身份与备份</span>
-            <span className="px-1.5 py-0.5 rounded-[2px] bg-[#142336] border border-[#2B415C] text-[10px] font-mono font-normal text-[#89A5C4]">
-              Ed25519 · PKCS#8
-            </span>
-          </div>
+          <IdentityHeading>选手身份与备份</IdentityHeading>
           <button
             type="button"
             disabled={busy}
@@ -354,7 +274,7 @@ export function IdentityModal({
           </button>
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="p-5 space-y-4 max-h-[calc(100dvh-88px)] overflow-y-auto sm-scroll">
           <p className="text-xs text-[#95ABC6] leading-relaxed">{t('web.identity.subtitle')}</p>
 
           <NativeSegmentedSelector<IdentityTab>
@@ -426,13 +346,13 @@ export function IdentityModal({
                 <div className="flex items-center gap-2.5 min-w-0">
                   <FileKey2 className="w-4 h-4 shrink-0 text-[#7CE6FC]" />
                   <div className="text-xs text-[#C2D4E8] truncate">
-                    {loadedFileName ? `已载入：${loadedFileName}` : '支持 .pem 密钥文件或身份码导入'}
+                    {loadedFileName ? `已载入：${loadedFileName}` : '拖拽或选择 .pem 私钥文件'}
                   </div>
                 </div>
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".pem,.key,.txt,application/x-pem-file,text/plain"
+                  accept=".pem,application/x-pem-file"
                   className="hidden"
                   onChange={(e) => { void handleFileLoad(e.target.files?.[0]); e.target.value = ''; }}
                 />
@@ -445,14 +365,13 @@ export function IdentityModal({
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-[#C2D4E8]">
                   身份备份文本
-                  <span className="ml-1.5 text-[10px] font-mono font-normal text-[#6E88A6]">PKCS#8 PEM</span>
                 </label>
                 <textarea
-                  rows={4}
+                  rows={3}
                   data-identity-import-text
                   value={importText}
                   onChange={(e) => setImportText(e.target.value)}
-                  placeholder={`${PEM_PRIVATE_KEY_HEADER}\n...\n${PEM_PRIVATE_KEY_FOOTER}\n支持 .pem 密钥文件或身份码导入`}
+                  placeholder={placeholder}
                   className="w-full px-3 py-2 rounded-[2px] bg-[#090F18] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
                 />
               </div>
@@ -463,20 +382,14 @@ export function IdentityModal({
                   className="text-xs font-semibold text-[#C2D4E8]"
                 >
                   {t('web.identity.displayName')}
-                  <span className="ml-1 text-[#FF6B74]" aria-hidden="true">*</span>
-                  <span className="ml-1 text-[10.5px] font-normal text-[#8FA8C4]">
-                    {isEn ? '(Required)' : '（必填）'}
-                  </span>
                 </label>
                 <input
                   id="identity-import-name-input"
                   type="text"
-                  required
                   maxLength={32}
                   data-identity-import-name-input
                   value={importName}
                   onChange={(e) => {
-                    hasUserEditedImportNameRef.current = true;
                     setImportName(e.target.value);
                     if (error) setError(null);
                   }}
@@ -508,9 +421,6 @@ export function IdentityModal({
                     <ShieldCheck className="w-4 h-4 text-[#2ECC71]" />
                     <span>{identity.displayName}</span>
                   </div>
-                  <span className="px-2 py-0.5 rounded-[2px] bg-[#00B4D8]/15 border border-[#00B4D8]/40 text-[10px] font-mono text-[#7CE6FC]">
-                    {identity.algorithm}
-                  </span>
                 </div>
 
                 <div className="space-y-1">
@@ -533,7 +443,6 @@ export function IdentityModal({
                   <div className="flex items-center justify-between text-[11px] text-[#95ABC6]">
                     <span className="inline-flex items-center gap-1.5">
                       <span>身份备份文件 (.pem)</span>
-                      <span className="text-[10px] font-mono text-[#6E88A6]">PKCS#8</span>
                     </span>
                     <button type="button" onClick={() => setRevealPem((v) => !v)} className="inline-flex items-center gap-1 text-[#7CE6FC] hover:text-white cursor-pointer">
                       {revealPem ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}

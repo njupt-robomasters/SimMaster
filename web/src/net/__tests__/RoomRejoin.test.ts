@@ -185,8 +185,6 @@ describe('Automatic room rejoin', () => {
 
   it('holds duplicate identity during refresh, then restores a verified administrator through locked admission', async () => {
     const { host, guest, client, resumeRoomId, advance } = await room(2);
-    expect(host.id.getLastSession()).toBeNull();
-    expect(guest.id.getLastSession()).toBeNull();
     expect(host.mp.setMemberAdmin('peer-B', true)).toBe(true);
     host.mp.setRoomAccess({ allowJoin: false });
     const { mp } = await client('refresh', guest.id);

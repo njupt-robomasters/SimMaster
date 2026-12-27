@@ -1,7 +1,7 @@
 import { ASSET_CACHE_DB_NAME } from '@/assets/assetDb';
 import {
-  PROTECTED_IDENTITY_DB_NAMES,
-  PROTECTED_IDENTITY_STORAGE_KEYS,
+  isIdentityDatabase,
+  isIdentityStorageKey,
 } from './identityVault';
 
 /** Known non-identity IndexedDB databases (current & legacy) created by SimMaster. */
@@ -213,7 +213,7 @@ export async function clearAllWebCachesPreservingIdentity(
   // 0. Snapshot protected localStorage identity keys as a hard belt-and-suspenders guard
   const identitySnapshot = new Map<string, string>();
   if (localStore) {
-    for (const protectedKey of PROTECTED_IDENTITY_STORAGE_KEYS) {
+    for (const protectedKey of collectStorageKeys(localStore).filter(isIdentityStorageKey)) {
       try {
         const val = localStore.getItem(protectedKey);
         if (val !== null) {
@@ -271,7 +271,7 @@ export async function clearAllWebCachesPreservingIdentity(
     }
 
     for (const dbName of candidateNames) {
-      if (PROTECTED_IDENTITY_DB_NAMES.has(dbName) || (options.preserveVerifiedAssets && dbName === ASSET_CACHE_DB_NAME)) {
+      if (isIdentityDatabase(dbName) || (options.preserveVerifiedAssets && dbName === ASSET_CACHE_DB_NAME)) {
         preservedIndexedDbNames.push(dbName);
         continue;
       }
@@ -289,7 +289,7 @@ export async function clearAllWebCachesPreservingIdentity(
     try {
       const allKeys = collectStorageKeys(localStore);
       for (const key of allKeys) {
-        if (PROTECTED_IDENTITY_STORAGE_KEYS.has(key)) {
+        if (isIdentityStorageKey(key)) {
           preservedLocalStorageKeys.push(key);
           continue;
         }
@@ -316,7 +316,7 @@ export async function clearAllWebCachesPreservingIdentity(
     try {
       const allSessionKeys = collectStorageKeys(sessionStore);
       for (const key of allSessionKeys) {
-        if (PROTECTED_IDENTITY_STORAGE_KEYS.has(key)) continue;
+        if (isIdentityStorageKey(key)) continue;
         sessionStore.removeItem(key);
         removedSessionStorageKeys.push(key);
       }

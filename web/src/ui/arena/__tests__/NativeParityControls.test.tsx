@@ -93,7 +93,7 @@ describe('Native Parity UI & Controls Suite', () => {
       displayName: 'Pilot',
       publicKeyB64: 'pub',
       privateKeyB64: 'priv',
-      identityCode: 'SMID-1-TEST',
+      identityCode: 'test-backup',
       createdAtIso: new Date().toISOString(),
     });
     useAppStore.getState().registerCommands({ createRoom: createRoomSpy });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { IDENTITY_CODE_PREFIX } from '@/contracts';
+import { createPrivateKey } from 'node:crypto';
+import { parseIdentityBackup } from '../identityBackup';
 import {
-  bytesToBase64Url,
   bytesToHex,
   hmacSha1Sync,
   hmacSha256Sync,
@@ -12,18 +12,12 @@ import {
 } from '../cryptoPrimitives';
 import {
   decodePkcs8Pem,
-  encodePkcs8Pem,
-  isPkcs8Pem,
   PEM_PRIVATE_KEY_FOOTER,
   PEM_PRIVATE_KEY_HEADER,
-  wrapLanSecretAsPkcs8Der,
 } from '../pemCodec';
 import {
   IDENTITY_STORAGE_KEY,
   IdentityService,
-  LAST_SESSION_STORAGE_KEY,
-  LEGACY_IDENTITY_STORAGE_KEY,
-  LEGACY_LAST_SESSION_STORAGE_KEY,
   PUBLIC_PLAYER_ID_PATTERN,
   type StorageLike,
 } from '../IdentityService';
@@ -62,19 +56,18 @@ describe('cryptoPrimitives (FIPS 180-4 & RFC 2104 test vectors)', () => {
   });
 });
 
-describe('IdentityService — Standard PKCS#8 PEM, 12-Digit UID & Legacy SMID-1 Migration', () => {
+describe('IdentityService — Standard PKCS#8 PEM, 12-Digit UID & strict identity backup', () => {
   it('never auto-creates an identity on solo startup', () => {
     const storage = new MockStorage();
     const service = new IdentityService({ storage });
 
     expect(service.getIdentity()).toBeNull();
     expect(service.hasIdentity()).toBe(false);
-    expect(service.exportIdentityCode()).toBeNull();
     expect(service.exportIdentityPem()).toBeNull();
     expect(storage.store.has(IDENTITY_STORAGE_KEY)).toBe(false);
   });
 
-  it('creates Ed25519 identity with 3-line PKCS#8 PEM (48-byte DER), 12-digit grouped UID, WebCrypto import compatibility, and challenge verification', async () => {
+  it('creates Ed25519 identity with headed PKCS#8 PEM (48-byte DER), 12-digit grouped UID, WebCrypto import compatibility, and challenge verification', async () => {
     const storageA = new MockStorage();
     const serviceA = new IdentityService({ storage: storageA });
 
@@ -82,23 +75,22 @@ describe('IdentityService — Standard PKCS#8 PEM, 12-Digit UID & Legacy SMID-1 
     expect(created.version).toBe(1);
     expect(created.algorithm).toBe('Ed25519');
     expect(created.cryptoKind).toBe('Ed25519');
-    expect(created.isNonSecureLanFallback).toBe(false);
 
-    // 12-digit grouped numeric UID without sm1_ prefix
     expect(created.publicPlayerId).toMatch(PUBLIC_PLAYER_ID_PATTERN);
-    expect(created.publicPlayerId.startsWith('sm1_')).toBe(false);
-
-    // Standard 3-line PKCS#8 PEM (48-byte Ed25519 DER -> 64 base64 chars -> 3 lines total!)
-    expect(isPkcs8Pem(created.identityCode)).toBe(true);
-    expect(created.identityCode.startsWith(PEM_PRIVATE_KEY_HEADER)).toBe(true);
-    expect(created.identityCode.endsWith(PEM_PRIVATE_KEY_FOOTER)).toBe(true);
     const pemLines = created.identityCode.split('\n');
-    expect(pemLines).toHaveLength(3);
-    expect(pemLines[1]).toHaveLength(64);
+    expect(pemLines).toEqual([
+      '# SimMaster Identity Backup',
+      '# DisplayName: RoboPilot Alpha',
+      '# UID: ' + created.publicPlayerId,
+      PEM_PRIVATE_KEY_HEADER,
+      expect.stringMatching(/^[A-Za-z0-9+/]{64}$/),
+      PEM_PRIVATE_KEY_FOOTER,
+    ]);
+    expect(createPrivateKey(created.identityCode).asymmetricKeyType).toBe('ed25519');
     expect(serviceA.exportIdentityPem()).toBe(created.identityCode);
 
     // Directly compatible with standard WebCrypto importKey('pkcs8', ...)
-    const der = decodePkcs8Pem(created.identityCode);
+    const der = decodePkcs8Pem(parseIdentityBackup(created.identityCode).privateKeyPem);
     expect(der.byteLength).toBe(48);
     const webCryptoKey = await globalThis.crypto.subtle.importKey(
       'pkcs8',
@@ -110,7 +102,7 @@ describe('IdentityService — Standard PKCS#8 PEM, 12-Digit UID & Legacy SMID-1 
     expect(webCryptoKey.type).toBe('private');
     expect(storageA.store.has(IDENTITY_STORAGE_KEY)).toBe(true);
 
-    // Import pure PEM into a brand-new browser/storage instance (with nickname override)
+    // Import a backup into a brand-new browser/storage instance (with nickname override)
     const storageB = new MockStorage();
     const serviceB = new IdentityService({ storage: storageB });
     const imported = await serviceB.importIdentityPem(created.identityCode, 'Renamed Pilot');
@@ -118,14 +110,14 @@ describe('IdentityService — Standard PKCS#8 PEM, 12-Digit UID & Legacy SMID-1 
     expect(imported.publicPlayerId).toBe(created.publicPlayerId);
     expect(imported.publicKeyB64).toBe(created.publicKeyB64);
     expect(imported.privateKeyB64).toBe(created.privateKeyB64);
-    expect(imported.identityCode).toBe(created.identityCode);
+    expect(imported.identityCode).toBe(created.identityCode.replace('RoboPilot Alpha', 'Renamed Pilot'));
     expect(imported.displayName).toBe('Renamed Pilot');
 
-    // Import pure PEM WITHOUT nickname override -> derives default nickname and identical UID
+    // The backup's nickname is the default.
     const serviceC = new IdentityService({ storage: new MockStorage() });
-    const importedNoName = await serviceC.importIdentityCode(created.identityCode);
+    const importedNoName = await serviceC.importIdentityPem(created.identityCode);
     expect(importedNoName.publicPlayerId).toBe(created.publicPlayerId);
-    expect(importedNoName.displayName).toMatch(/^Pilot-\d{4}$/);
+    expect(importedNoName.displayName).toBe(created.displayName);
 
     // Anti-impersonation challenge sign & verify (bound to full public key & 12-digit UID)
     const challenge = serviceA.createChallenge('room_482913');
@@ -177,12 +169,11 @@ describe('IdentityService — Standard PKCS#8 PEM, 12-Digit UID & Legacy SMID-1 
 
     expect(created.algorithm).toBe('ECDSA-P256');
     expect(created.cryptoKind).toBe('ECDSA-P256');
-    expect(created.isNonSecureLanFallback).toBe(false);
     expect(created.publicPlayerId).toMatch(PUBLIC_PLAYER_ID_PATTERN);
-    expect(isPkcs8Pem(created.identityCode)).toBe(true);
+    expect(parseIdentityBackup(created.identityCode).headerUid).toBe(created.publicPlayerId);
 
     const serviceB = new IdentityService({ storage: new MockStorage(), subtle: ecdsaOnlySubtle });
-    const imported = await serviceB.importIdentityCode(created.identityCode);
+    const imported = await serviceB.importIdentityPem(created.identityCode);
     expect(imported.publicPlayerId).toBe(created.publicPlayerId);
     expect(imported.publicKeyB64).toBe(created.publicKeyB64);
 
@@ -198,10 +189,8 @@ describe('IdentityService — Standard PKCS#8 PEM, 12-Digit UID & Legacy SMID-1 
 
     expect(created.algorithm).toBe('Ed25519');
     expect(created.cryptoKind).toBe('Ed25519');
-    expect(created.isNonSecureLanFallback).toBe(false);
     expect(created.publicPlayerId).toMatch(PUBLIC_PLAYER_ID_PATTERN);
-    expect(isPkcs8Pem(created.identityCode)).toBe(true);
-    expect(created.identityCode.startsWith(IDENTITY_CODE_PREFIX)).toBe(false);
+    expect(parseIdentityBackup(created.identityCode).headerUid).toBe(created.publicPlayerId);
 
     // Import PKCS#8 PEM into another non-HTTPS LAN instance -> exact same 12-digit UID
     const lanServiceB = new IdentityService({ storage: new MockStorage(), subtle: null });
@@ -209,7 +198,6 @@ describe('IdentityService — Standard PKCS#8 PEM, 12-Digit UID & Legacy SMID-1 
     expect(imported.publicPlayerId).toBe(created.publicPlayerId);
     expect(imported.publicKeyB64).toBe(created.publicKeyB64);
     expect(imported.cryptoKind).toBe('Ed25519');
-    expect(imported.isNonSecureLanFallback).toBe(false);
 
     // Challenge verification works and cross-verifies with WebCrypto (localhost <-> plain HTTP LAN)
     const subtleService = new IdentityService({ storage: new MockStorage() });
@@ -217,229 +205,79 @@ describe('IdentityService — Standard PKCS#8 PEM, 12-Digit UID & Legacy SMID-1 
     const signedByPureJs = await lanServiceB.signChallenge(imported, challenge);
     const resultPure = await lanServiceA.verifyChallengeSignatureDetailed(signedByPureJs, challenge.nonce);
     expect(resultPure.valid).toBe(true);
-    expect(resultPure.isNonSecureLanFallback).toBe(false);
     expect(await subtleService.verifyChallengeSignature(signedByPureJs, challenge.nonce)).toBe(true);
 
     const tampered = { ...signedByPureJs, signatureB64: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' };
     expect(await lanServiceA.verifyChallengeSignature(tampered, challenge.nonce)).toBe(false);
   });
 
-  it('seamlessly imports legacy SMID-1 codes (service & modal schemas) and silently migrates them to PKCS#8 PEM + 12-digit UID', async () => {
-    const srcService = new IdentityService({ storage: new MockStorage() });
-    const ed = await srcService.createIdentity('Legacy Ed25519');
-
-    // Construct a legacy SMID-1 compact code (exact historical format)
-    const legacyCompactCode = `${IDENTITY_CODE_PREFIX}${bytesToBase64Url(
-      utf8ToBytes(
-        JSON.stringify({
-          v: 1,
-          a: 'e',
-          n: 'Legacy Compact Pilot',
-          k: ed.privateKeyB64,
-          p: ed.publicKeyB64,
-          c: ed.createdAtIso,
-        })
-      )
-    )}`;
-
-    const targetStorage = new MockStorage();
-    const targetService = new IdentityService({ storage: targetStorage });
-    const migrated = await targetService.importIdentityCode(legacyCompactCode);
-
-    expect(migrated.publicPlayerId).toBe(ed.publicPlayerId);
-    expect(migrated.publicPlayerId).toMatch(PUBLIC_PLAYER_ID_PATTERN);
-    expect(migrated.displayName).toBe('Legacy Compact Pilot');
-    expect(isPkcs8Pem(migrated.identityCode)).toBe(true);
-    expect(migrated.identityCode).toBe(ed.identityCode);
-
-    // Persisted storage MUST already be migrated to PKCS#8 PEM (no SMID-1 leftover!)
-    const persistedRaw = targetStorage.getItem(IDENTITY_STORAGE_KEY);
-    expect(persistedRaw).toBeTruthy();
-    const persisted = JSON.parse(persistedRaw!);
-    expect(isPkcs8Pem(persisted.identityCode)).toBe(true);
-    expect(persisted.publicPlayerId).toBe(ed.publicPlayerId);
-
-    // Also verify legacy modal fallback SMID-1 schema (`{ v: 1, alg, pub, priv, name }`)
-    const legacyModalCode = `${IDENTITY_CODE_PREFIX}${bytesToBase64Url(
-      utf8ToBytes(
-        JSON.stringify({
-          v: 1,
-          alg: 'Ed25519',
-          pub: ed.publicKeyB64,
-          priv: ed.privateKeyB64,
-          name: 'Legacy Modal Pilot',
-        })
-      )
-    )}`;
-    const modalTarget = new IdentityService({ storage: new MockStorage() });
-    const migratedModal = await modalTarget.importIdentityPem(legacyModalCode);
-    expect(migratedModal.publicPlayerId).toBe(ed.publicPlayerId);
-    expect(migratedModal.displayName).toBe('Legacy Modal Pilot');
-    expect(isPkcs8Pem(migratedModal.identityCode)).toBe(true);
-
-    // Also verify plain-HTTP (`subtle: null`) Ed25519 SMID-1 lossless migration
-    const lanSrc = new IdentityService({ storage: new MockStorage(), subtle: null });
-    const lanRec = await lanSrc.createIdentity('Legacy LAN');
-    const legacyLanCode = `${IDENTITY_CODE_PREFIX}${bytesToBase64Url(
-      utf8ToBytes(
-        JSON.stringify({
-          v: 1,
-          a: 'e',
-          n: 'Legacy LAN Pilot',
-          k: lanRec.privateKeyB64,
-          p: lanRec.publicKeyB64,
-          c: lanRec.createdAtIso,
-        })
-      )
-    )}`;
-    const lanDst = new IdentityService({ storage: new MockStorage(), subtle: null });
-    const migratedLan = await lanDst.importIdentityCode(legacyLanCode);
-    expect(migratedLan.publicPlayerId).toBe(lanRec.publicPlayerId);
-    expect(isPkcs8Pem(migratedLan.identityCode)).toBe(true);
-  });
-
-  it('silently upgrades previously persisted sm1_/SMID-1 records in localStorage on first getIdentity()', async () => {
-    const helper = new IdentityService({ storage: new MockStorage() });
-    const fresh = await helper.createIdentity('Existing Browser User');
-
-    const legacyStorage = new MockStorage();
-    legacyStorage.setItem(
-      IDENTITY_STORAGE_KEY,
-      JSON.stringify({
-        version: 1,
-        algorithm: fresh.algorithm,
-        cryptoKind: fresh.cryptoKind,
-        isNonSecureLanFallback: false,
-        publicPlayerId: 'sm1_deadbeef1234',
-        displayName: 'Existing Browser User',
-        publicKeyB64: fresh.publicKeyB64,
-        privateKeyB64: fresh.privateKeyB64,
-        identityCode: 'SMID-1-legacy-placeholder',
-        createdAtIso: fresh.createdAtIso,
-      })
-    );
-
-    const upgradedService = new IdentityService({ storage: legacyStorage });
-    const loaded = upgradedService.getIdentity();
-    expect(loaded).not.toBeNull();
-    expect(loaded!.publicPlayerId).toBe(fresh.publicPlayerId);
-    expect(loaded!.publicPlayerId).toMatch(PUBLIC_PLAYER_ID_PATTERN);
-    expect(isPkcs8Pem(loaded!.identityCode)).toBe(true);
-    expect(loaded!.identityCode).toBe(fresh.identityCode);
-
-    // Written back to storage silently
-    const rewritten = JSON.parse(legacyStorage.getItem(IDENTITY_STORAGE_KEY)!);
-    expect(rewritten.publicPlayerId).toBe(fresh.publicPlayerId);
-    expect(isPkcs8Pem(rewritten.identityCode)).toBe(true);
-  });
-
-  it('rejects PUBLIC KEY PEM, encrypted PEM, corrupted PEM, and forged SMID-1 codes on import', async () => {
-    const service = new IdentityService({ storage: new MockStorage() });
-    const id1 = await service.createIdentity('User 1');
-    const id2 = await new IdentityService({ storage: new MockStorage() }).createIdentity('User 2');
-
-    // Mix id1 private key with id2 public key inside a forged SMID-1 payload
-    const forgedPayload = Buffer.from(
-      JSON.stringify({
-        v: 1,
-        a: id1.algorithm === 'Ed25519' ? 'e' : 'p',
-        n: 'Forged',
-        k: id1.privateKeyB64,
-        p: id2.publicKeyB64,
-        c: id1.createdAtIso,
-      })
-    ).toString('base64url');
-
-    await expect(service.importIdentityCode(`${IDENTITY_CODE_PREFIX}${forgedPayload}`)).rejects.toThrow();
-    await expect(service.importIdentityCode('INVALID-CODE')).rejects.toThrow();
-    await expect(
-      service.importIdentityPem('-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA1234\n-----END PUBLIC KEY-----')
-    ).rejects.toThrow(/PUBLIC KEY/);
-    await expect(
-      service.importIdentityPem(
-        '-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIFDjBABgkqhkiG9w0BBQ0wMzAb\n-----END ENCRYPTED PRIVATE KEY-----'
-      )
-    ).rejects.toThrow(/加密/);
-    await expect(
-      service.importIdentityPem(`${PEM_PRIVATE_KEY_HEADER}\nAAAA\n${PEM_PRIVATE_KEY_FOOTER}`)
-    ).rejects.toThrow();
-
-    const unsupportedHmacPem = encodePkcs8Pem(wrapLanSecretAsPkcs8Der(new Uint8Array(32).fill(7)));
-    await expect(service.importIdentityPem(unsupportedHmacPem)).rejects.toThrow(
-      '不支持该密钥格式，请重新生成标准 Ed25519 身份密钥'
-    );
-  });
-
-  it('persists and recovers last room session cleanly', () => {
+  it('imports CRLF and Unicode, adopts the header when the override is blank and exports the current name after renaming', async () => {
     const storage = new MockStorage();
     const service = new IdentityService({ storage });
-
-    expect(service.getLastSession()).toBeNull();
-
-    service.saveLastSession({
-      roomId: 'room_482913_abc',
-      roomCode: '482913',
-      roomName: 'RMUC Finals',
-      role: 0,
-      robotId: 3,
-      profileId: 'standard_infantry',
-      source: 'webrtc-public',
-      savedAtMs: Date.now(),
-    });
-
-    expect(storage.store.has(LAST_SESSION_STORAGE_KEY)).toBe(true);
-    const restored = service.getLastSession();
-    expect(restored?.roomCode).toBe('482913');
-    expect(restored?.robotId).toBe(3);
-
-    // Expired session returns null
-    service.saveLastSession({
-      roomId: 'old_room',
-      roomCode: '111111',
-      roomName: 'Old',
-      role: 1,
-      robotId: 0,
-      profileId: 'standard_infantry',
-      source: 'webrtc-public',
-      savedAtMs: Date.now() - 48 * 60 * 60 * 1000,
-    });
-    expect(service.getLastSession(24 * 60 * 60 * 1000)).toBeNull();
+    const source = await service.createIdentity('蓝方 3 号');
+    const saved = '\uFEFF' + source.identityCode.replace(/\n/g, '\r\n') + '\r\n';
+    const restored = await service.importIdentityPem(saved, '   ');
+    expect(restored).toEqual(source);
+    const name = '机'.repeat(32);
+    const renamed = service.updateDisplayName(name)!;
+    expect(renamed.publicPlayerId).toBe(source.publicPlayerId);
+    expect(renamed.identityCode).toBe(source.identityCode.replace('蓝方 3 号', name));
+    expect(new IdentityService({ storage }).exportIdentityPem()).toBe(renamed.identityCode);
+    expect(() => service.updateDisplayName('a\n# UID: 0000-0000-0000')).toThrow(/昵称/);
+    expect(() => service.updateDisplayName('a'.repeat(33))).toThrow(/昵称/);
+    expect(service.exportIdentityPem()).toBe(renamed.identityCode);
   });
 
-  it('silently migrates legacy simmaster.identity.v1 and simmaster.lastSession.v1 keys on first read', async () => {
-    expect(IDENTITY_STORAGE_KEY).toBe('simmaster.identity');
-    expect(LAST_SESSION_STORAGE_KEY).toBe('simmaster.lastSession');
-
-    const fresh = await new IdentityService({ storage: new MockStorage() }).createIdentity(
-      'Legacy Key Pilot'
-    );
+  it.each([true, false])('rejects an unrelated UID derived from another key without replacing the active identity (WebCrypto %s)', async (native) => {
     const storage = new MockStorage();
-    storage.setItem(LEGACY_IDENTITY_STORAGE_KEY, JSON.stringify(fresh));
-    storage.setItem(
-      LEGACY_LAST_SESSION_STORAGE_KEY,
-      JSON.stringify({
-        roomId: 'room_legacy',
-        roomCode: '654321',
-        roomName: 'Legacy Room',
-        role: 0,
-        robotId: 1,
-        profileId: 'wheel_leg',
-        source: 'lan-ws',
-        savedAtMs: Date.now(),
-      })
-    );
+    const service = new IdentityService({ storage, subtle: native ? globalThis.crypto.subtle : null });
+    const current = await service.createIdentity('Pilot');
+    const other = await new IdentityService({ storage: new MockStorage() }).createIdentity('Other');
+    const mismatch = other.identityCode.replace(other.publicPlayerId, current.publicPlayerId);
+    await expect(service.importIdentityPem(mismatch, 'Alice')).rejects.toThrow('UID 与私钥不匹配');
+    expect(service.getIdentity()).toEqual(current);
+    expect(new IdentityService({ storage }).getIdentity()).toEqual(current);
+  });
 
+  it('requires an exact header and one complete PKCS#8 key even with a name override', async () => {
+    const storage = new MockStorage();
     const service = new IdentityService({ storage });
-    const migratedId = service.getIdentity();
-    expect(migratedId?.publicPlayerId).toBe(fresh.publicPlayerId);
-    expect(migratedId?.privateKeyB64).toBe(fresh.privateKeyB64);
-    expect(storage.getItem(IDENTITY_STORAGE_KEY)).toBeTruthy();
-    expect(storage.getItem(LEGACY_IDENTITY_STORAGE_KEY)).toBeNull();
+    const { identityCode, publicPlayerId } = await new IdentityService({ storage: new MockStorage() }).createIdentity('Pilot');
+    const body = parseIdentityBackup(identityCode).privateKeyPem;
+    const invalid: [string, RegExp][] = [
+      [body, /标识/],
+      ['SMID-1-invalid', /标识/],
+      [identityCode.replace('SimMaster', 'Other'), /标识/],
+      [identityCode.replace('# DisplayName: Pilot\n', ''), /昵称/],
+      [identityCode.replace('Pilot', ''), /昵称/],
+      [identityCode.replace('Pilot', '   '), /昵称/],
+      [identityCode.replace('Pilot', 'x'.repeat(33)), /昵称/],
+      [identityCode.replace('Pilot', 'x\u0000'), /昵称/],
+      [identityCode.replace('# UID: ' + publicPlayerId + '\n', ''), /UID/],
+      [identityCode.replace(publicPlayerId, '1234-1234-123A'), /UID/],
+      [identityCode.replace(publicPlayerId, '123456789012'), /UID/],
+      [identityCode.replace(publicPlayerId, publicPlayerId + '\n# UID: ' + publicPlayerId), /PKCS/],
+      [identityCode + '\n' + body, /PKCS/],
+      [identityCode.replaceAll('PRIVATE KEY', 'PUBLIC KEY'), /PKCS/],
+      [identityCode.replaceAll('PRIVATE KEY', 'ENCRYPTED PRIVATE KEY'), /PKCS/],
+      [identityCode.replace(body.split('\n')[1], 'AAAA'), /PKCS/],
+      [identityCode.replace(body.split('\n')[1], '!!!'), /PKCS/],
+    ];
+    for (const [text, error] of invalid) {
+      await expect(service.importIdentityPem(text, 'Override')).rejects.toThrow(error);
+    }
+    expect(service.hasIdentity()).toBe(false);
+    expect(storage.store.size).toBe(0);
+  });
 
-    const migratedSession = service.getLastSession();
-    expect(migratedSession?.roomCode).toBe('654321');
-    expect(migratedSession?.source).toBe('webrtc-public');
-    expect(storage.getItem(LAST_SESSION_STORAGE_KEY)).toBeTruthy();
-    expect(storage.getItem(LEGACY_LAST_SESSION_STORAGE_KEY)).toBeNull();
+  it('never accepts or rewrites stored identities with an unverified or missing header', async () => {
+    const storage = new MockStorage();
+    const record = await new IdentityService({ storage }).createIdentity('Pilot');
+    for (const identityCode of [parseIdentityBackup(record.identityCode).privateKeyPem, 'SMID-1-test', record.identityCode.replace('Pilot', 'Other')]) {
+      const raw = JSON.stringify({ ...record, identityCode });
+      storage.setItem(IDENTITY_STORAGE_KEY, raw);
+      expect(new IdentityService({ storage }).getIdentity()).toBeNull();
+      expect(storage.getItem(IDENTITY_STORAGE_KEY)).toBe(raw);
+    }
   });
 });

@@ -352,9 +352,6 @@ export function unwrapEd25519SeedFromPkcs8Der(derBytes: Uint8Array): Uint8Array 
   if (privateKeyOctets.length === 34 && privateKeyOctets[0] === 0x04 && privateKeyOctets[1] === 0x20) {
     return privateKeyOctets.slice(2, 34);
   }
-  if (privateKeyOctets.length === 32) {
-    return privateKeyOctets.slice();
-  }
   throw new Error(`Invalid Ed25519 PKCS#8 privateKey octets length: ${privateKeyOctets.length}`);
 }
 

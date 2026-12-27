@@ -363,7 +363,7 @@ export function RoomMembersAndAdminsSection({
           value={remarkDraft}
           onChange={(e) => onRemarkDraftChange(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') onSaveRemark(); }}
-          placeholder="输入局内昵称"
+          placeholder="输入联机显示的昵称"
           className="flex-1 h-[27px] px-2 rounded-[4px] bg-[#08101C] border border-[#2D425C] text-[11.2px] text-[#F1F6FC] focus:outline-none focus:border-[#38BDF8]"
         />
         <button type="button" onClick={onSaveRemark} className="h-[27px] px-2.5 rounded-[4px] bg-[#102236] border border-[#355478] text-[10.8px] font-semibold text-[#DCE8F5] hover:border-[#38BDF8] hover:text-white cursor-pointer">

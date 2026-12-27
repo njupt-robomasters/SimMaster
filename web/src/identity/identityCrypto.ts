@@ -9,7 +9,6 @@ import {
   base64UrlToBytes,
   bytesToBase64Url,
   bytesToHex,
-  concatBytes,
   getRandomBytes,
   sha256,
   sha256Sync,
@@ -27,33 +26,25 @@ import {
 } from './ed25519Pure';
 import {
   decodePkcs8Pem,
-  encodePkcs8Pem,
   inspectPkcs8Der,
-  unwrapLanSecretFromPkcs8Der,
-  wrapLanSecretAsPkcs8Der,
 } from './pemCodec';
 
 export const PUBLIC_PLAYER_ID_PATTERN = /^\d{4}-\d{4}-\d{4}$/;
 
 const UID_MODULUS = 1_000_000_000_000n; // 10^12 -> 12-digit decimal UID
-/** 8-byte marker distinguishing non-HTTPS LAN fallback keys from DER SPKI/PKCS8 keys (0x30). */
-export const LAN_HMAC_KEY_MAGIC = utf8ToBytes('SM-HMAC1');
-const LAN_HMAC_PUB_DOMAIN = utf8ToBytes('simmaster:lan-hmac-pub:v1:');
 const CHALLENGE_DOMAIN = 'simmaster:identity-auth:v1';
 const SELF_CHECK_MSG = utf8ToBytes('simmaster:keypair-selfcheck:v1');
 
-export type IdentityCryptoKind = IdentityAlgorithm | 'HMAC-SHA256-LAN';
+export type IdentityCryptoKind = IdentityAlgorithm;
 
 export interface LocalIdentityRecord extends PlayerIdentityRecord {
   cryptoKind: IdentityCryptoKind;
-  isNonSecureLanFallback: boolean;
 }
 
 export interface ChallengeVerificationResult {
   valid: boolean;
   reason?: string;
   cryptoKind?: IdentityCryptoKind;
-  isNonSecureLanFallback?: boolean;
 }
 
 export interface IdentityKeyMaterial {
@@ -63,29 +54,8 @@ export interface IdentityKeyMaterial {
   privateKeyBytes: Uint8Array;
 }
 
-function startsWithMagic(bytes: Uint8Array, magic: Uint8Array): boolean {
-  if (bytes.length < magic.length) return false;
-  for (let i = 0; i < magic.length; i++) if (bytes[i] !== magic[i]) return false;
-  return true;
-}
-
-export function isLanFallbackKeyBytes(keyBytes: Uint8Array): boolean {
-  return keyBytes.length === LAN_HMAC_KEY_MAGIC.length + 32 && startsWithMagic(keyBytes, LAN_HMAC_KEY_MAGIC);
-}
-
 export function isValidPublicPlayerId(id: string): boolean {
   return PUBLIC_PLAYER_ID_PATTERN.test(id);
-}
-
-export function detectIdentityCryptoKind(
-  recordOrProof: Pick<PlayerIdentityRecord, 'algorithm' | 'publicKeyB64'>
-): IdentityCryptoKind {
-  try {
-    if (isLanFallbackKeyBytes(base64UrlToBytes(recordOrProof.publicKeyB64))) return 'HMAC-SHA256-LAN';
-  } catch {
-    // Fall through to declared algorithm.
-  }
-  return recordOrProof.algorithm;
 }
 
 /** Deterministic 12-digit grouped UID (`XXXX-XXXX-XXXX`) from full SHA-256 mod 10^12. */
@@ -105,25 +75,6 @@ export async function derivePublicPlayerId(
 
 export function derivePublicPlayerIdSync(publicKeyBytes: Uint8Array): string {
   return formatUidFromSha256(sha256Sync(publicKeyBytes));
-}
-
-export function unwrapLanFallbackSecret(privateKeyBytes: Uint8Array): Uint8Array {
-  if (isLanFallbackKeyBytes(privateKeyBytes)) return privateKeyBytes.slice(LAN_HMAC_KEY_MAGIC.length);
-  if (privateKeyBytes.length >= 16 && privateKeyBytes[0] === 0x30) {
-    return unwrapLanSecretFromPkcs8Der(privateKeyBytes);
-  }
-  throw new Error('Invalid LAN fallback private key format');
-}
-
-export function deriveLanFallbackPublicBytes(secret32: Uint8Array): Uint8Array {
-  return concatBytes(LAN_HMAC_KEY_MAGIC, sha256Sync(concatBytes(LAN_HMAC_PUB_DOMAIN, secret32)));
-}
-
-export function encodeIdentityPem(cryptoKind: IdentityCryptoKind, privateKeyBytes: Uint8Array): string {
-  if (cryptoKind === 'HMAC-SHA256-LAN') {
-    return encodePkcs8Pem(wrapLanSecretAsPkcs8Der(unwrapLanFallbackSecret(privateKeyBytes)));
-  }
-  return encodePkcs8Pem(privateKeyBytes);
 }
 
 function buildCanonicalChallengeBytes(publicPlayerId: string, publicKeyB64: string, nonce: string): Uint8Array {
@@ -153,18 +104,6 @@ async function verifyAsymmetricKeypairObjects(
   if (!(await subtle.verify(opAlg, pubKey, sig, toArrayBuffer(SELF_CHECK_MSG)))) {
     throw new Error(`${algorithm} keypair integrity check failed`);
   }
-}
-
-export async function verifyAsymmetricKeypairIntegrity(
-  algorithm: IdentityAlgorithm,
-  privateKeyBytes: Uint8Array,
-  publicKeyBytes: Uint8Array,
-  subtle: SubtleCrypto
-): Promise<void> {
-  const keyAlg = getKeyAlgorithm(algorithm);
-  const privKey = await subtle.importKey('pkcs8', toArrayBuffer(privateKeyBytes), keyAlg, false, ['sign']);
-  const pubKey = await subtle.importKey('spki', toArrayBuffer(publicKeyBytes), keyAlg, false, ['verify']);
-  await verifyAsymmetricKeypairObjects(algorithm, privKey, pubKey, subtle);
 }
 
 async function derivePublicSpkiFromPkcs8(
@@ -235,9 +174,7 @@ export async function importPkcs8KeyMaterial(
   const derBytes = decodePkcs8Pem(pemText);
   const { algorithm: detected } = inspectPkcs8Der(derBytes);
 
-  if (detected === 'HMAC-SHA256-LAN') {
-    throw new Error('不支持该密钥格式，请重新生成标准 Ed25519 身份密钥');
-  }
+  if (!detected) throw new Error('不支持该私钥类型，请使用 Ed25519 或 ECDSA P-256 身份备份');
 
   // Pure-JS Ed25519 supports importing and verifying Ed25519 PKCS#8 PEM even on plain HTTP LAN!
   if (detected === 'Ed25519') {
@@ -270,21 +207,12 @@ export async function importPkcs8KeyMaterial(
   }
 
   if (!subtle) {
-    throw new Error(`导入 ${detected ?? 'PKCS#8'} 私钥需要 WebCrypto 安全上下文（HTTPS 或 localhost）`);
+    throw new Error(`导入 ${detected} 私钥需要 WebCrypto 安全上下文（HTTPS 或 localhost）`);
   }
 
-  const candidates: IdentityAlgorithm[] = detected ? [detected] : ['Ed25519', 'ECDSA-P256'];
-  let lastErr: unknown = null;
-  for (const candidate of candidates) {
-    try {
-      const derived = await derivePublicSpkiFromPkcs8(candidate, derBytes, subtle);
-      await verifyAsymmetricKeypairObjects(candidate, derived.privKey, derived.pubKey, subtle);
-      return { algorithm: candidate, cryptoKind: candidate, privateKeyBytes: derBytes, publicKeyBytes: derived.publicKeyBytes };
-    } catch (err) {
-      lastErr = err;
-    }
-  }
-  throw new Error(`无法解析 PKCS#8 私钥：${lastErr instanceof Error ? lastErr.message : String(lastErr)}`);
+  const derived = await derivePublicSpkiFromPkcs8(detected, derBytes, subtle);
+  await verifyAsymmetricKeypairObjects(detected, derived.privKey, derived.pubKey, subtle);
+  return { algorithm: detected, cryptoKind: detected, privateKeyBytes: derBytes, publicKeyBytes: derived.publicKeyBytes };
 }
 
 export function createIdentityChallenge(roomId: string): IdentityChallenge {
@@ -297,13 +225,11 @@ export async function signIdentityChallenge(
   challenge: IdentityChallenge,
   subtle: SubtleCrypto | null
 ): Promise<SignedIdentityResponse> {
-  const cryptoKind = detectIdentityCryptoKind(identity);
+  const cryptoKind = identity.algorithm;
   const message = buildCanonicalChallengeBytes(identity.publicPlayerId, identity.publicKeyB64, challenge.nonce);
 
   let signatureBytes: Uint8Array;
-  if (cryptoKind === 'HMAC-SHA256-LAN') {
-    throw new Error('UNSUPPORTED_LEGACY_HMAC_LAN: Legacy HMAC-SHA256-LAN signing has been removed; recreate an Ed25519 identity.');
-  } else if (cryptoKind === 'Ed25519') {
+  if (cryptoKind === 'Ed25519') {
     const privBytes = base64UrlToBytes(identity.privateKeyB64);
     let signedWithSubtle: Uint8Array | null = null;
     if (subtle && typeof subtle.importKey === 'function' && typeof subtle.sign === 'function') {
@@ -369,15 +295,9 @@ export async function verifyIdentityChallengeDetailed(
     signedResp.proof.publicKeyB64,
     signedResp.nonce
   );
-  const cryptoKind = detectIdentityCryptoKind(signedResp.proof);
-
-  if (cryptoKind === 'HMAC-SHA256-LAN' || isLanFallbackKeyBytes(publicKeyBytes)) {
-    return {
-      valid: false,
-      reason: 'UNSUPPORTED_LEGACY_HMAC_LAN',
-      cryptoKind: 'HMAC-SHA256-LAN',
-      isNonSecureLanFallback: true,
-    };
+  const cryptoKind = signedResp.proof.algorithm;
+  if (cryptoKind !== 'Ed25519' && cryptoKind !== 'ECDSA-P256') {
+    return { valid: false, reason: 'UNSUPPORTED_ALGORITHM' };
   }
 
   if (cryptoKind === 'Ed25519') {
@@ -390,7 +310,7 @@ export async function verifyIdentityChallengeDetailed(
           toArrayBuffer(signatureBytes),
           toArrayBuffer(message)
         );
-        return { valid, reason: valid ? undefined : 'INVALID_SIGNATURE', cryptoKind, isNonSecureLanFallback: false };
+        return { valid, reason: valid ? undefined : 'INVALID_SIGNATURE', cryptoKind };
       } catch {
         // Fall through to pure-JS Ed25519 verification if WebCrypto lacks Ed25519.
       }
@@ -398,14 +318,14 @@ export async function verifyIdentityChallengeDetailed(
     try {
       const pub32 = unwrapEd25519PublicKeyFromSpkiDer(publicKeyBytes);
       const valid = ed25519Verify(signatureBytes, message, pub32);
-      return { valid, reason: valid ? undefined : 'INVALID_SIGNATURE', cryptoKind, isNonSecureLanFallback: false };
+      return { valid, reason: valid ? undefined : 'INVALID_SIGNATURE', cryptoKind };
     } catch {
-      return { valid: false, reason: 'VERIFICATION_ERROR', cryptoKind, isNonSecureLanFallback: false };
+      return { valid: false, reason: 'VERIFICATION_ERROR', cryptoKind };
     }
   }
 
   if (!subtle) {
-    return { valid: false, reason: 'WEBCRYPTO_UNAVAILABLE', cryptoKind, isNonSecureLanFallback: false };
+    return { valid: false, reason: 'WEBCRYPTO_UNAVAILABLE', cryptoKind };
   }
 
   try {
@@ -416,8 +336,8 @@ export async function verifyIdentityChallengeDetailed(
       toArrayBuffer(signatureBytes),
       toArrayBuffer(message)
     );
-    return { valid, reason: valid ? undefined : 'INVALID_SIGNATURE', cryptoKind, isNonSecureLanFallback: false };
+    return { valid, reason: valid ? undefined : 'INVALID_SIGNATURE', cryptoKind };
   } catch {
-    return { valid: false, reason: 'VERIFICATION_ERROR', cryptoKind, isNonSecureLanFallback: false };
+    return { valid: false, reason: 'VERIFICATION_ERROR', cryptoKind };
   }
 }

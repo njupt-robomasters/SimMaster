@@ -1,36 +1,14 @@
-import { base64ToBytes, bytesToBase64, concatBytes } from './cryptoPrimitives';
+import { base64ToBytes, bytesToBase64 } from './cryptoPrimitives';
 
 export const PEM_PRIVATE_KEY_HEADER = '-----BEGIN PRIVATE KEY-----';
 export const PEM_PRIVATE_KEY_FOOTER = '-----END PRIVATE KEY-----';
 
-export type Pkcs8DetectedAlgorithm = 'Ed25519' | 'ECDSA-P256' | 'HMAC-SHA256-LAN';
+export type Pkcs8DetectedAlgorithm = 'Ed25519' | 'ECDSA-P256';
 
 // Standard ASN.1 DER OID value bytes (without tag/length)
 const OID_ED25519 = new Uint8Array([0x2b, 0x65, 0x70]); // 1.3.101.112
 const OID_EC_PUBLIC_KEY = new Uint8Array([0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]); // 1.2.840.10045.2.1
 const OID_PRIME256V1 = new Uint8Array([0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07]); // 1.2.840.10045.3.1.7
-const OID_HMAC_WITH_SHA256 = new Uint8Array([0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x09]); // 1.2.840.113549.2.9
-
-/**
- * Fixed DER prefix for RFC 5958 PrivateKeyInfo wrapping a 32-byte HMAC-SHA256-LAN secret:
- *   SEQUENCE (0x33 = 51 bytes) {
- *     INTEGER 0                 (02 01 00)
- *     SEQUENCE (0x0c = 12 bytes) {
- *       OID 1.2.840.113549.2.9  (06 08 2a 86 48 86 f7 0d 02 09)
- *       NULL                    (05 00)
- *     }
- *     OCTET STRING (0x20 = 32 bytes) <secret32>
- *   }
- */
-const LAN_HMAC_PKCS8_PREFIX = new Uint8Array([
-  0x30, 0x33,
-  0x02, 0x01, 0x00,
-  0x30, 0x0c,
-  0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x09,
-  0x05, 0x00,
-  0x04, 0x20,
-]);
-
 interface DerTlv {
   tag: number;
   valueStart: number;
@@ -55,7 +33,7 @@ function readDerTlv(bytes: Uint8Array, offset: number, limit = bytes.length): De
       throw new Error('密钥 ASN.1 DER 长度编码无效');
     }
     for (let i = 0; i < numBytes; i++) {
-      length = (length << 8) | bytes[valueStart + i];
+      length = length * 256 + bytes[valueStart + i];
     }
     valueStart += numBytes;
   }
@@ -91,14 +69,6 @@ export function encodePkcs8Pem(derBytes: Uint8Array): string {
   return `${PEM_PRIVATE_KEY_HEADER}\n${lines.join('\n')}\n${PEM_PRIVATE_KEY_FOOTER}`;
 }
 
-export function isPkcs8Pem(input: string): boolean {
-  const normalized = input.replace(/^\uFEFF/, '').trim();
-  return (
-    normalized.includes(PEM_PRIVATE_KEY_HEADER) &&
-    normalized.includes(PEM_PRIVATE_KEY_FOOTER)
-  );
-}
-
 /**
  * Decodes a standard RFC 7468 PKCS#8 PEM private key string into DER bytes.
  */
@@ -111,7 +81,7 @@ export function decodePkcs8Pem(pemText: string): Uint8Array {
     throw new Error('检测到公钥 (PUBLIC KEY)，请导入本机私钥文件或文本 (PRIVATE KEY)');
   }
 
-  const match = /-----BEGIN PRIVATE KEY-----([\s\S]*?)-----END PRIVATE KEY-----/.exec(normalized);
+  const match = /^-----BEGIN PRIVATE KEY-----\n([A-Za-z0-9+/=\n]+)\n-----END PRIVATE KEY-----$/.exec(normalized);
   if (!match) {
     throw new Error('无效的 PKCS#8 PEM 格式：缺少 BEGIN/END PRIVATE KEY 标记');
   }
@@ -120,7 +90,7 @@ export function decodePkcs8Pem(pemText: string): Uint8Array {
     throw new Error('PKCS#8 PEM 私钥内容不完整');
   }
   const der = base64ToBytes(body);
-  if (der.length < 16 || der[0] !== 0x30) {
+  if (bytesToBase64(der) !== body || der.length < 16 || der[0] !== 0x30) {
     throw new Error('PKCS#8 PEM 解码后的 ASN.1 DER 数据无效');
   }
   return der;
@@ -134,13 +104,13 @@ export function inspectPkcs8Der(derBytes: Uint8Array): {
   privateKeyOctets: Uint8Array;
 } {
   const outer = readDerTlv(derBytes, 0);
-  if (outer.tag !== 0x30) {
+  if (outer.tag !== 0x30 || outer.valueEnd !== derBytes.length) {
     throw new Error('PKCS#8 密钥结构无效：外层元素必须为 SEQUENCE');
   }
 
   // 1. version INTEGER
   const version = readDerTlv(derBytes, outer.valueStart, outer.valueEnd);
-  if (version.tag !== 0x02) {
+  if (version.tag !== 0x02 || version.valueEnd !== version.valueStart + 1 || derBytes[version.valueStart] !== 0) {
     throw new Error('PKCS#8 密钥结构无效：缺少版本号字段');
   }
 
@@ -157,20 +127,18 @@ export function inspectPkcs8Der(derBytes: Uint8Array): {
 
   // 3. privateKey OCTET STRING
   const keyOctetsTlv = readDerTlv(derBytes, algSeq.nextOffset, outer.valueEnd);
-  if (keyOctetsTlv.tag !== 0x04) {
+  if (keyOctetsTlv.tag !== 0x04 || keyOctetsTlv.nextOffset !== outer.valueEnd) {
     throw new Error('PKCS#8 密钥结构无效：缺少私钥字节段');
   }
   const privateKeyOctets = derBytes.slice(keyOctetsTlv.valueStart, keyOctetsTlv.valueEnd);
 
   let algorithm: Pkcs8DetectedAlgorithm | null = null;
-  if (bytesEqual(oidBytes, OID_ED25519)) {
+  if (bytesEqual(oidBytes, OID_ED25519) && oidTlv.nextOffset === algSeq.valueEnd) {
     algorithm = 'Ed25519';
-  } else if (bytesEqual(oidBytes, OID_HMAC_WITH_SHA256)) {
-    algorithm = 'HMAC-SHA256-LAN';
   } else if (bytesEqual(oidBytes, OID_EC_PUBLIC_KEY)) {
     if (oidTlv.nextOffset < algSeq.valueEnd) {
       const paramTlv = readDerTlv(derBytes, oidTlv.nextOffset, algSeq.valueEnd);
-      if (paramTlv.tag === 0x06) {
+      if (paramTlv.tag === 0x06 && paramTlv.nextOffset === algSeq.valueEnd) {
         const curveOid = derBytes.slice(paramTlv.valueStart, paramTlv.valueEnd);
         if (bytesEqual(curveOid, OID_PRIME256V1)) {
           algorithm = 'ECDSA-P256';
@@ -184,26 +152,4 @@ export function inspectPkcs8Der(derBytes: Uint8Array): {
 
 export function detectPkcs8Algorithm(derBytes: Uint8Array): Pkcs8DetectedAlgorithm | null {
   return inspectPkcs8Der(derBytes).algorithm;
-}
-
-/**
- * Encodes a 32-byte non-HTTPS LAN fallback secret into standard PKCS#8 DER
- * using the RFC 4231 `id-hmacWithSHA256` (1.2.840.113549.2.9) algorithm OID.
- */
-export function wrapLanSecretAsPkcs8Der(secret32: Uint8Array): Uint8Array {
-  if (secret32.length !== 32) {
-    throw new Error(`局域网密钥长度无效：需要 32 字节，当前为 ${secret32.length} 字节`);
-  }
-  return concatBytes(LAN_HMAC_PKCS8_PREFIX, secret32);
-}
-
-/**
- * Extracts the 32-byte LAN fallback secret from a PKCS#8 DER buffer.
- */
-export function unwrapLanSecretFromPkcs8Der(derBytes: Uint8Array): Uint8Array {
-  const { algorithm, privateKeyOctets } = inspectPkcs8Der(derBytes);
-  if (algorithm !== 'HMAC-SHA256-LAN' || privateKeyOctets.length !== 32) {
-    throw new Error('无效的局域网 HMAC-SHA256 PKCS#8 私钥');
-  }
-  return privateKeyOctets;
 }

@@ -107,7 +107,7 @@ export function installRuntimeDiagnostics(deps: RuntimeDiagnosticsDeps): void {
 
     verifyIdentityRoundTrip: async (name: string) => {
       const created = await identityService.createIdentity(name);
-      const imported = await identityService.importIdentityCode(created.identityCode);
+      const imported = await identityService.importIdentityPem(created.identityCode);
       useAppStore.getState().setIdentity(imported);
       return {
         publicPlayerId: created.publicPlayerId,

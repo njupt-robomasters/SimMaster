@@ -1149,16 +1149,15 @@ function buildIdentityAndSystemCommands(
     },
 
     importIdentity: async (identityCode, displayNameOverride) => {
-      const rec = await identityService.importIdentityCode(identityCode, displayNameOverride);
+      const rec = await identityService.importIdentityPem(identityCode, displayNameOverride);
       useAppStore.getState().setIdentity(rec);
       offlineLogger.info('IDENTITY', `Imported identity ${rec.publicPlayerId}`);
       return rec;
     },
 
     renameIdentity: async (displayName) => {
-      const current = identityService.getIdentity();
-      if (!current) return;
-      const rec = await identityService.importIdentityCode(current.identityCode, displayName);
+      const rec = identityService.updateDisplayName(displayName);
+      if (!rec) return;
       useAppStore.getState().setIdentity(rec);
       deps.multiplayer.renameSelf(rec.displayName);
       return rec;

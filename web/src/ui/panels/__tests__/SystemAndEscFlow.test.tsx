@@ -690,6 +690,9 @@ describe('Standalone SystemPreferencesPage & Recursive Indented Asset Tree', () 
 
   it('switches cleanly across 常规与缓存 | 选手身份 | 工具与网络 tabs, edits nickname/PEM/relays/LAN share, and keeps Arena ESC untouched', async () => {
     const samplePem = [
+      '# SimMaster Identity Backup',
+      '# DisplayName: PemPilot',
+      '# UID: 4829-1034-7261',
       '-----BEGIN PRIVATE KEY-----',
       'MC4CAQAwBQYDK2VwBCIEIK9n3mG0Q7w0j8cB4j8m2nV0x5f6p7r8s9t0u1v2w3x4',
       '-----END PRIVATE KEY-----',

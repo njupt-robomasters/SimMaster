@@ -412,7 +412,7 @@ export function LobbyRoomBrowserView({
                     void handleSaveNickname();
                   }
                 }}
-                placeholder={isEn ? 'Enter display name' : '输入显示昵称'}
+                placeholder={t('web.identity.displayNamePlaceholder')}
                 className="w-[152px] sm:w-[176px] h-[28px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D4561] text-[12px] text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]"
               />
               <TacticalButton

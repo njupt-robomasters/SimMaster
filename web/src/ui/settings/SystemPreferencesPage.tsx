@@ -70,15 +70,15 @@ export function SystemPreferencesPage({
   const enabledRelaysCount = relays.filter((r) => r.enabled).length;
 
   const handleCopyText = useCallback(
-    (text: string, toastMsg: string) => {
-      void (async () => {
-        try {
-          await navigator.clipboard.writeText(text);
-          pushToast('success', toastMsg);
-        } catch {
-          pushToast('info', text);
-        }
-      })();
+    async (text: string, toastMsg: string) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        pushToast('success', toastMsg);
+        return true;
+      } catch {
+        pushToast('error', '无法访问剪贴板');
+        return false;
+      }
     },
     [pushToast],
   );
