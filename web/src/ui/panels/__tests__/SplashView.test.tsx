@@ -188,7 +188,7 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
     expect(nonAssetHtml).not.toMatch(/PropsRoot|VenueRoot|RobotsRoot|ArenaRoot/);
   });
 
-  it('renders unified bilingual brand tagline above SimMaster without RoboMaster emblem logo', () => {
+  it('renders the white SimMaster emblem and wordmark around the bilingual tagline', () => {
     const zhHtml = renderSplash(
       React.createElement(SplashView, {
         progress: BLOCKING_PROGRESS,
@@ -198,7 +198,8 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
     expect(zhHtml).toContain('data-splash-tagline');
     expect(zhHtml).toContain('机甲大师软件全流程仿真');
     expect(zhHtml).toContain('SimMaster');
-    expect(zhHtml).not.toContain('emblem.png');
+    expect(zhHtml).toContain('images/brand/emblem.png');
+    expect(zhHtml).toContain('images/brand/wordmark-white.svg');
     expect(zhHtml).not.toContain('ROBOMASTER');
     expect(zhHtml.indexOf('机甲大师软件全流程仿真')).toBeLessThan(zhHtml.indexOf('SimMaster'));
 
@@ -211,7 +212,8 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
     expect(enHtml).toContain('data-splash-tagline');
     expect(enHtml).toContain('Full-Stack RoboMaster Software Simulation');
     expect(enHtml).toContain('SimMaster');
-    expect(enHtml).not.toContain('emblem.png');
+    expect(enHtml).toContain('images/brand/emblem.png');
+    expect(enHtml).toContain('images/brand/wordmark-white.svg');
     expect(enHtml).not.toContain('ROBOMASTER');
     expect(enHtml.indexOf('Full-Stack RoboMaster Software Simulation')).toBeLessThan(
       enHtml.indexOf('SimMaster'),

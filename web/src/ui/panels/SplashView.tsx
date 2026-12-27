@@ -258,6 +258,13 @@ export function SplashView({
           {/* Brand Title Lockup */}
           <div className="flex flex-col items-center gap-3 text-center">
             <div className="flex flex-col items-center">
+              <img
+                src={`${assetBaseUrl}/images/brand/emblem.png`}
+                width="76"
+                height="76"
+                alt=""
+                className="mb-3 h-14 w-14 sm:h-[76px] sm:w-[76px]"
+              />
               <span
                 data-brand-tagline
                 data-splash-tagline
@@ -272,8 +279,14 @@ export function SplashView({
               >
                 {t('web.brand.tagline')}
               </span>
-              <h1 className="text-[44px] sm:text-[50px] font-black leading-[1.04] tracking-[0.05em] pl-[0.05em] text-[#F5F9FD] mt-1">
-                SimMaster
+              <h1 className="mt-1 flex h-[46px] sm:h-[52px] items-center">
+                <img
+                  src={`${assetBaseUrl}/images/brand/wordmark-white.svg`}
+                  width="300"
+                  height="44"
+                  alt="SimMaster"
+                  className="w-[260px] max-w-full sm:w-[300px]"
+                />
               </h1>
               <div
                 aria-hidden="true"

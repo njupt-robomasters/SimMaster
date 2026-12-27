@@ -829,7 +829,7 @@ export function SettlementOverlay({
                   className="h-10 w-10 object-contain"
                 />
               ) : (
-                <span className="font-mono text-2xl font-black text-white">R</span>
+                <span className="font-mono text-2xl font-black italic text-white">S</span>
               )}
             </div>
 
@@ -860,7 +860,7 @@ export function SettlementOverlay({
                   className="h-10 w-10 object-contain"
                 />
               ) : (
-                <span className="font-mono text-2xl font-black text-white">R</span>
+                <span className="font-mono text-2xl font-black italic text-white">S</span>
               )}
             </div>
 

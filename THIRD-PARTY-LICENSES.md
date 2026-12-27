@@ -165,7 +165,7 @@ SOFTWARE.
 
 ## 7. 商标与官方视觉归属声明
 
-- `assets/images/brand/` 下的官方标志（`emblem.png`、`wordmark.png`）以及 **RoboMaster / RMUC / RMUL** 名称与商标归 **SZ DJI Technology Co., Ltd.（深圳市大疆创新科技有限公司）/ RoboMaster 组委会** 所有。
+- **RoboMaster / RMUC / RMUL** 名称与商标归 **SZ DJI Technology Co., Ltd.（深圳市大疆创新科技有限公司）/ RoboMaster 组委会** 所有。
 - SimMaster 为社区开源非商业仿真项目，与大疆创新 / RoboMaster 组委会无官方从属或背书关系；上述视觉素材仅用于非商业 RoboMaster 赛事仿真界面展示。
 
 ---
