@@ -128,7 +128,10 @@ export function MeshTopologyWindow({
   }, [open]);
 
   const canvasW = Math.max(360, size.w - 2);
-  const canvasH = Math.max(180, size.h - 90);
+  const viewportH = size.h - 90;
+  // Fit the SVG as a unit once the name above the central star runs out of space.
+  const canvasH = Math.max(260, viewportH);
+  const unitsPerPixel = canvasH / viewportH;
   const layout = useMemo(() => computeTopologyLayout(model.nodes, canvasW, canvasH), [model.nodes, canvasW, canvasH]);
   const activePeerId = hoveredPeerId ?? selectedPeerId;
   const highlighted = useMemo(() => getHighlightedRouteElements(model.snapshot, activePeerId), [model.snapshot, activePeerId]);
@@ -209,7 +212,7 @@ export function MeshTopologyWindow({
             dragRef.current = { mode: 'pan', sx: e.clientX, sy: e.clientY, ox: pan.x, oy: pan.y };
           }}
         >
-          <svg width={canvasW} height={canvasH} viewBox={`0 0 ${canvasW} ${canvasH}`} className="block w-full h-full" data-topology-svg>
+          <svg width={canvasW} height={viewportH} viewBox={`0 0 ${canvasW} ${canvasH}`} className="block w-full h-full" data-topology-svg>
             <defs>
               <pattern id="sm-topo-grid" width="28" height="28" patternUnits="userSpaceOnUse">
                 <path d="M 28 0 L 0 0 0 28" fill="none" stroke="rgba(48, 79, 114, 0.22)" strokeWidth="1" />
@@ -217,7 +220,7 @@ export function MeshTopologyWindow({
             </defs>
             <rect width={canvasW} height={canvasH} fill="url(#sm-topo-grid)" />
 
-            <g transform={`translate(${canvasW / 2 + pan.x}, ${canvasH / 2 + pan.y}) scale(${zoom}) translate(${-canvasW / 2}, ${-canvasH / 2})`}>
+            <g transform={`translate(${canvasW / 2 + pan.x * unitsPerPixel}, ${canvasH / 2 + pan.y * unitsPerPixel}) scale(${zoom}) translate(${-canvasW / 2}, ${-canvasH / 2})`}>
               {edgeMeta.entries.map(({ edge, isRouteEdge, isMultiHop, edgeKind, edgeLabelText }) => {
                 const labelPos = edgeMeta.labelPositions.get(edge.key);
                 if (!labelPos) return null;

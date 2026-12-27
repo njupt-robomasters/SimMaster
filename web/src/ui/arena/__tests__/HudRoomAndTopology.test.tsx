@@ -895,6 +895,20 @@ describe('MeshTopologyWindow — LinkStateRouter Multi-Hop Paths, Controls & Bid
     clickEl(topoWin!.querySelector('button[aria-label="适应画面"]'));
     expect(zoomReadout()).toBe('100%');
 
+    // Shrink to the minimum viewport. The name above the owner needs space for its star.
+    act(() => {
+      topoWin!.querySelector('[data-topology-resize-handle]')!.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, clientX: 800, clientY: 600 }),
+      );
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: 20, clientY: 20 }));
+      window.dispatchEvent(new MouseEvent('pointerup'));
+    });
+    const viewBox = topoWin!.querySelector('[data-topology-svg]')!.getAttribute('viewBox')!.split(' ').map(Number);
+    const compact = computeTopologyLayout(model.nodes, viewBox[2], viewBox[3]);
+    const owner = compact.get('p-self')!;
+    const top = Math.min(...Array.from(compact.values(), point => point.y));
+    expect(top + 40).toBeLessThan(owner.y - 36);
+
     // Member -> Topology bidirectional highlight across BOTH multi-hop edges & relay hop
     clickEl(document.body.querySelector('[data-member-row="p-remote"]'));
     expect(document.body.querySelector('[data-member-row="p-remote"]')?.getAttribute('data-member-selected')).toBe('true');
