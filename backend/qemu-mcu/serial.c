@@ -56,6 +56,9 @@ static void idle(void *opaque)
 void sm_serial_reset(SmDevice *d)
 {
     if (!d->state) {
+        if (sm_number(d, "frequency", 0) <= 0) {
+            sm_fail("missing UART clock frequency");
+        }
         d->state = g_new0(Uart, 1);
     }
     Uart *s = d->state;
@@ -105,6 +108,31 @@ void sm_uart_drain(SmDevice *u)
     emit(u, data, length);
 }
 
+/* IDLE follows one complete frame of silence. Express the stop field in
+ * half-bits to keep 0.5/1.5 stops and the fractional BRR divider exact. */
+static int64_t idle_delay(SmDevice *u)
+{
+    static const uint16_t prescaler[] = {1, 2, 4, 6, 8, 10, 12, 16, 32, 64, 128, 256};
+    static const uint8_t stop[] = {2, 1, 4, 3};
+    bool v2 = u->rev == 2;
+    uint32_t ctl = cr1(u);
+    unsigned word = v2 && (ctl & (1u << 28)) ? 7 : (ctl & (1u << 12)) ? 9 : 8;
+    unsigned half_bits = 2 * (1 + word) + stop[(REG(u, v2 ? 4 : 16) >> 12) & 3];
+    uint32_t div = REG(u, v2 ? 12 : 8) & 0xffff;
+    if (ctl & (1u << 15)) {
+        div = ((div & ~15u) >> 1) | (div & 7);
+    }
+    unsigned index = v2 ? REG(u, 0x2c) & 15 : 0;
+    uint64_t ticks = sm.tick_length * 500 * half_bits;
+    if (!div) {
+        return DIV_ROUND_UP(ticks, 115200);
+    }
+    if (index < ARRAY_SIZE(prescaler)) {
+        div *= prescaler[index];
+    }
+    return DIV_ROUND_UP(ticks * div, sm_number(u, "frequency", 0));
+}
+
 void sm_serial_receive(SmDevice *u, const uint8_t *data, unsigned len)
 {
     if (!enabled(u) || !(cr1(u) & 4) || !len) {
@@ -119,11 +147,7 @@ void sm_serial_receive(SmDevice *u, const uint8_t *data, unsigned len)
             s->rx[(s->read_at + s->rx_count++) & 255] = data[n];
         }
     }
-    uint32_t brr = REG(u, u->rev == 1 ? 8 : 12);
-    uint32_t hz = sm_number(u, "frequency", 0);
-    uint32_t baud = brr ? hz / brr : 115200;
-    uint32_t us = MAX(15u, 10000000u / MAX(baud, 9600u));
-    timer_mod(s->idle_timer, sm_now() + (sm.tick_length * us) / 1000);
+    timer_mod(s->idle_timer, sm_now() + idle_delay(u));
     uart_irq(u);
 }
 

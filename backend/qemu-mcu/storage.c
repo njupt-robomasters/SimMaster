@@ -13,7 +13,9 @@ typedef struct {
 } FlashImage;
 
 static FlashImage image;
-static bool dirty, unlocked_step;
+static bool unlocked_step;
+static unsigned pending;
+static QEMUTimer *writeback;
 static char *nv_path, *elf_path, *spi_path;
 
 static void init_layout(void)
@@ -217,15 +219,38 @@ rollback:
     return false;
 }
 
+static void commit_writes(void *opaque)
+{
+    sm_storage_flush();
+}
+
+/* Collect all writes in a quantum in one event, just ahead of the Wire
+ * fence. Idle devices have neither a timer nor a per-tick dirty check. */
+void sm_storage_changed(SmWriteback device)
+{
+    if (!pending) {
+        if (!writeback) {
+            writeback = timer_new_ns(QEMU_CLOCK_VIRTUAL, commit_writes, NULL);
+        }
+        timer_mod(writeback, sm.tick_start + sm.tick_length - 1);
+    }
+    pending |= device;
+}
+
 void sm_storage_flush(void)
 {
-    if (sm_nor_dirty()) {
-        install(spi_path, sm_nor_bytes(), 8 * MiB, &error_fatal);
-    }
-    if (!dirty) {
+    unsigned changed_devices = pending;
+    if (!changed_devices) {
         return;
     }
-    dirty = false;
+    timer_del(writeback);
+    pending = 0;
+    if (changed_devices & SM_SERIAL_FLASH) {
+        install(spi_path, sm_nor_bytes(), 8 * MiB, &error_fatal);
+    }
+    if (!(changed_devices & SM_INTERNAL_FLASH)) {
+        return;
+    }
     bool changed = false;
     for (unsigned i = 0; i < image.n; ++i) {
         unsigned begin = image.boundary[i], size = image.boundary[i + 1] - begin;
@@ -269,7 +294,7 @@ static void flash_changed(SmDevice *d, unsigned start, unsigned size)
     memory_region_flush_rom_device(sm.flash, start, size);
     bool v2 = d->rev == 2;
     REG(d, v2 ? 0x10 : 0x0c) |= v2 ? 1u << 16 : 1;
-    dirty = true;
+    sm_storage_changed(SM_INTERNAL_FLASH);
     flash_irq(d);
 }
 

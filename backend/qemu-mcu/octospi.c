@@ -8,7 +8,7 @@ static struct {
     uint8_t *data, cmd, status[2];
     uint32_t pos, addr;
     uint64_t left;
-    bool enabled, asleep, armed, dirty;
+    bool enabled, asleep, armed;
 } nor;
 
 void sm_nor_reset(void)
@@ -22,7 +22,6 @@ void sm_nor_clear(void)
     if (nor.data) {
         memset(nor.data, 0xff, CAPACITY);
     }
-    nor.dirty = false;
     nor.status[0] = nor.status[1] = 0;
     sm_nor_reset();
 }
@@ -42,14 +41,8 @@ void sm_nor_init(const char *path)
     }
 }
 
-bool sm_nor_dirty(void)
-{
-    return nor.dirty;
-}
-
 uint8_t *sm_nor_bytes(void)
 {
-    nor.dirty = false;
     return nor.data;
 }
 
@@ -87,7 +80,7 @@ static void write_byte(uint8_t data)
     }
     if (nor.cmd == 2 || nor.cmd == 0x32) {
         nor.data[(nor.addr & ~255u) | ((nor.addr + nor.pos) & 255)] &= data;
-        nor.dirty = true;
+        sm_storage_changed(SM_SERIAL_FLASH);
     } else if (nor.cmd == 0x31 || (nor.cmd == 1 && nor.pos == 1)) {
         nor.status[0] = data;
     } else if (nor.cmd == 0x11) {
@@ -157,7 +150,7 @@ void sm_nor_write(SmDevice *d, uint32_t off, uint32_t value)
     nor.armed = nor.cmd == 0x66;
     if (length && nor.enabled) {
         memset(nor.data + (nor.addr & -length), 0xff, length);
-        nor.dirty = true;
+        sm_storage_changed(SM_SERIAL_FLASH);
         nor.enabled = false;
     }
     nor.left = (cfg & 0x07000000) ? (uint64_t)REG(d, 0x40) + 1 : 0;

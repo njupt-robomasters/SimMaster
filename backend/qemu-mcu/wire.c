@@ -23,7 +23,6 @@ static void send_packet(bool end)
 static void finish_tick(void)
 {
     sm.running = false;
-    sm_storage_flush();
     sm_put32(&wire_out, 0);
     sm_put64(&wire_out, ++sm.tick * 1000);
     sm_put64(&wire_out, icount_get_raw());
@@ -63,6 +62,7 @@ static void vm_changed(void *opaque, bool running, RunState state)
         gated = false;
         sm.held = true;
         timer_del(boundary);
+        sm_storage_flush();
         fence(NULL);
     } else if (running && sm.held) {
         sm.held = false;

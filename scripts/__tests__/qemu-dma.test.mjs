@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { boards, native, probe } from './qemu-harness.mjs';
+import { boards, native, probe, u32 } from './qemu-harness.mjs';
 
 function dmaFor(board, peripheral, register) {
   const basic = peripheral.mux === 2;
@@ -77,6 +77,44 @@ for (const board of boards) {
       await step({ uart: [{ port, data }] });
       await next.done();
       assert.deepEqual(await read(ram + 32, data.length), data, uart.name + ' rearm');
+    }
+  });
+
+  test(board.platform + ' UART IDLE follows the baud divisor above and below 9600 baud', native, async t => {
+    const uart = board.peripherals.find(d => d.kind === 'uart');
+    const dwt = board.peripherals.find(d => d.kind === 'dwt');
+    const nvic = board.peripherals.find(d => d.kind === 'nvic');
+    const ram = board.memory.find(m => m.name === 'axiSram' || m.name === 'sram');
+    const v2 = uart.revision === 2;
+    const status = uart.base + (v2 ? 0x1c : 0);
+    const code = Buffer.concat([Buffer.from([
+      4, 0x48, 5, 0x49, 5, 0x4a,   // r0 = ISR, r1 = CYCCNT, r2 = sample
+      3, 0x68, 0xdb, 6, 0xfc, 0xd5, // wait: ldr r3,[r0]; lsls r3,#27; bpl wait
+      0x0b, 0x68, 0x13, 0x60,       // store CYCCNT when IDLE rises
+      0x30, 0xbf, 0xfd, 0xe7,       // wfi; b .-2
+    ]), u32(status), u32(dwt.base + 4), u32(ram.base)]);
+    // 8N1 at both extremes, then 8E2 with OVER8 and (on v2) a prescaler.
+    for (const [baud, sbus] of [[1_000_000, false], [4800, false], [100_000, true]]) {
+      const { register, step, close } = await probe(t, board, { store: { code } });
+      await register(nvic.base + 0xdfc, 1 << 24);
+      if (dwt.lockAccess) await register(dwt.base + 0xfb0, 0xc5acce55);
+      await register(dwt.base, 1);
+      const prescaler = v2 && sbus ? 4 : 1;
+      const divisor = Math.round(uart.frequency / (prescaler * baud));
+      if (prescaler > 1) await register(uart.base + 0x2c, 2);
+      await register(uart.base + (v2 ? 12 : 8), sbus ? ((divisor & ~7) << 1) | (divisor & 7) : divisor);
+      if (sbus) await register(uart.base + (v2 ? 4 : 16), 2 << 12);
+      await register(uart.base + (v2 ? 0 : 12), (v2 ? 5 : 0x2004) | (sbus ? 0x9400 : 0));
+      await step({ uart: [{ port: 0, data: Buffer.from([1]) }] });
+      if (baud < 9600) {
+        await step();
+        assert.equal((await register(status)) & 16, 0);
+        await step();
+      }
+      const elapsedUs = (await register(ram.base)) * 1e6 / board.frequency;
+      const expectedUs = (sbus ? 12 : 10) * 1e6 * prescaler * divisor / uart.frequency;
+      assert.ok(Math.abs(elapsedUs - expectedUs) < 1.5, `${elapsedUs} us vs ${expectedUs} us`);
+      await close();
     }
   });
 

@@ -26,17 +26,17 @@ typedef struct {
     uint8_t *data;
     unsigned capacity, length, sent;
     int64_t timestamp;
-    bool pending;
 } InTransfer;
 
 typedef struct {
     uint8_t data[MAX_OUT];
     unsigned length, accepted;
-    bool connected, ready;
+    bool ready;
 } HostPort;
 
 typedef struct {
     unsigned last_ep, fifo_words, next_port, frame;
+    uint32_t pending_in, connected, ep_irqs;
     UsbPhase phase;
     HostPort ports[SM_MAX_PORTS];
     InTransfer in[SM_MAX_PORTS];
@@ -54,21 +54,25 @@ typedef struct {
     char strings[3][65];
 } UsbState;
 
+/* The contiguous IN/OUT register banks use the same bit order as DAINT.
+ * Keep raw interrupt flags, including masked ones, until firmware clears them. */
+static void set_epint(SmDevice *dev, unsigned offset, uint32_t flags)
+{
+    UsbState *s = dev->state;
+    unsigned i = (offset - DIEP) / STRIDE;
+    REG(offset) = flags;
+    s->ep_irqs = deposit32(s->ep_irqs, i, 1, flags && (i & 15) <= s->last_ep);
+}
+
 static void interrupt_update(SmDevice *dev)
 {
     UsbState *s = dev->state;
     uint32_t bits = 0;
-    for (unsigned i = 0; i <= s->last_ep; i++) {
-        uint32_t mask = REG(DIEPMSK);
-        if (REG(DIEPEMPMSK) & (1u << i)) {
-            mask |= TXFE;
-        }
-        if (REG(IN_EP(i) + EPINT) & mask) {
-            bits |= 1u << i;
-        }
-        if (REG(OUT_EP(i) + EPINT) & REG(DOEPMSK)) {
-            bits |= 1u << (i + 16);
-        }
+    for (uint32_t active = s->ep_irqs; active; active &= active - 1) {
+        unsigned i = ctz32(active);
+        uint32_t mask = i < 16 ? REG(DIEPMSK) : REG(DOEPMSK);
+        mask |= i < 16 && (REG(DIEPEMPMSK) & (1u << i)) ? TXFE : 0;
+        bits |= (REG(DIEP + i * STRIDE + EPINT) & mask) ? 1u << i : 0;
     }
     REG(DAINT) = bits;
     bits &= REG(DAINTMSK);
@@ -81,11 +85,10 @@ static void clear_transfers(SmDevice *dev)
 {
     UsbState *s = dev->state;
     s->phase = DETACHED;
-    s->status = 0;
+    s->pending_in = s->ep_irqs = s->status = 0;
     s->receiving = s->status_out = s->status_sent = false;
     REG(GINT) = REG(DAINT) = REG(DIEPEMPMSK) = 0;
     for (unsigned i = 0; i <= s->last_ep; i++) {
-        s->in[i].pending = false;
         REG(IN_EP(i) + EPINT) = REG(OUT_EP(i) + EPINT) = 0;
     }
     sm_irq(dev, 0, false);
@@ -94,22 +97,26 @@ static void clear_transfers(SmDevice *dev)
 void sm_usb_reset(SmDevice *dev)
 {
     UsbState *s = dev->state;
-    bool clear_desc = false;
     if (s) {
-        clear_desc = s->probed || s->vid || s->pid;
+        bool clear_desc = s->probed || s->vid || s->pid;
         for (unsigned i = 0; i <= s->last_ep; i++) {
             g_free(s->in[i].data);
         }
         memset(s, 0, sizeof(*s));
+        s->report = clear_desc;
     } else {
         dev->state = s = g_new0(UsbState, 1);
     }
-    s->report = clear_desc;
     s->last_ep = sm_number(dev, "numDevEp", 0);
     s->fifo_words = sm_number(dev, "totalFifoWords", 0);
     if (!s->last_ep || s->last_ep >= SM_MAX_PORTS || !s->fifo_words ||
         s->fifo_words > UINT16_MAX || dev->size < FIFO) {
         sm_fail("invalid OTG device configuration");
+    }
+    for (unsigned i = 0; i < sm.ncdc; i++) {
+        if (!sm.ep[i] || sm.ep[i] > s->last_ep) {
+            sm_fail("invalid USB bulk endpoint");
+        }
     }
     REG(0x024) = s->fifo_words;
     REG(0x028) = REG(0x04c) = s->fifo_words << 16;
@@ -137,10 +144,8 @@ static void queue_packet(SmDevice *dev)
     uint32_t size = REG(out + EPTSIZ);
     unsigned bytes = size & XFRSIZ, slots = (size >> 29) & 3;
     uint32_t remaining = bytes - MIN(bytes, len);
-    if (s->setup && slots) {
-        remaining |= (slots - 1u) << 29;
-    }
-    REG(out + EPTSIZ) = remaining;
+    unsigned setups = s->setup && slots ? slots - 1 : 0;
+    REG(out + EPTSIZ) = remaining | (setups << 29);
 }
 
 static void receive_packet(SmDevice *dev, unsigned ep, const uint8_t *data,
@@ -163,7 +168,7 @@ static void finish_out(SmDevice *dev)
     UsbState *s = dev->state;
     unsigned out = OUT_EP(s->rx_ep);
     REG(out) &= ~EPENA;
-    REG(out + EPINT) |= s->setup ? STUP : XFRC;
+    set_epint(dev, out + EPINT, REG(out + EPINT) | (s->setup ? STUP : XFRC));
     s->receiving = false;
 }
 
@@ -204,10 +209,10 @@ uint32_t sm_usb_read(SmDevice *dev, uint32_t offset)
 static void complete_in(SmDevice *dev, unsigned ep)
 {
     UsbState *s = dev->state;
-    s->in[ep].pending = false;
+    s->pending_in &= ~(1u << ep);
     REG(IN_EP(ep)) &= ~EPENA;
     REG(IN_EP(ep) + EPTSIZ) = 0;
-    REG(IN_EP(ep) + EPINT) = XFRC;
+    set_epint(dev, IN_EP(ep) + EPINT, XFRC);
 }
 
 static bool probing(UsbState *s)
@@ -221,7 +226,7 @@ static void push_word(SmDevice *dev, unsigned ep, uint32_t val)
     InTransfer *tx = &s->in[ep];
     unsigned in = IN_EP(ep);
     unsigned count = MIN(4u, REG(in + EPTSIZ) & XFRSIZ);
-    if (!(REG(in) & EPENA) || tx->pending || !count ||
+    if (!(REG(in) & EPENA) || (s->pending_in & (1u << ep)) || !count ||
         tx->length + count > tx->capacity) {
         return;
     }
@@ -232,10 +237,10 @@ static void push_word(SmDevice *dev, unsigned ep, uint32_t val)
     if (REG(in + EPTSIZ) & XFRSIZ) {
         return;
     }
-    REG(in + EPINT) &= ~TXFE;
+    set_epint(dev, in + EPINT, REG(in + EPINT) & ~TXFE);
     tx->sent = 0;
     if (ep) {
-        tx->pending = true;
+        s->pending_in |= 1u << ep;
         tx->timestamp = sm_time_ns();
     } else {
         if (probing(s)) {
@@ -262,19 +267,18 @@ void sm_usb_write(SmDevice *dev, uint32_t offset, uint32_t val)
     } else if (offset == GINT) {
         REG(GINT) &= ~val;
     } else if (offset >= DIEP && offset < 0xd00 && (offset & 31) == EPINT) {
-        REG(offset) &= ~(val & ~TXFE);
+        set_epint(dev, offset, REG(offset) & ~(val & ~TXFE));
     } else if (offset >= DIEP && offset < 0xd00 && !(offset & 31)) {
-        unsigned ep = (offset - (offset < DOEP ? DIEP : DOEP)) / STRIDE;
+        unsigned ep = (offset - DIEP) / STRIDE; /* OUT occupies bits 16..31 */
         REG(offset) = val;
         if (val & EPDIS) {
             REG(offset) &= ~(EPENA | EPDIS);
-            REG(offset + EPINT) = 2;
-        } else if (offset < DOEP && ep <= s->last_ep && (val & EPENA)) {
+            s->pending_in &= ~(1u << ep);
+            set_epint(dev, offset + EPINT, 2);
+        } else if (ep <= s->last_ep && (val & EPENA)) {
             unsigned len = REG(offset + EPTSIZ) & XFRSIZ;
             if (!len) {
-                if (!ep && probing(s)) {
-                    s->status_out = true;
-                }
+                s->status_out |= !ep && probing(s);
                 complete_in(dev, ep);
             } else {
                 InTransfer *tx = &s->in[ep];
@@ -283,8 +287,8 @@ void sm_usb_write(SmDevice *dev, uint32_t offset, uint32_t val)
                     tx->capacity = len;
                 }
                 tx->length = 0;
-                tx->pending = false;
-                REG(offset + EPINT) = TXFE;
+                s->pending_in &= ~(1u << ep);
+                set_epint(dev, offset + EPINT, TXFE);
             }
         }
     } else {
@@ -336,15 +340,10 @@ static void descriptor_done(UsbState *s)
     s->status_out = false;
 }
 
-static void host_frame(SmDevice *dev, bool attached)
+static void control_frame(SmDevice *dev, bool attached)
 {
     UsbState *s = dev->state;
     bool ready = REG(DOEP + EPTSIZ) & (3u << 29);
-    if (!(REG(AHB) & 1) || (REG(DCTL) & 2) ||
-        (!attached && s->probed && (s->phase == DETACHED || s->phase == PROBED))) {
-        return;
-    }
-    REG(DSTS) = 6 | ((s->frame++ & 0x3fff) << 8);
     if (s->phase == DETACHED || (!attached && s->phase >= CONFIGURE)) {
         clear_transfers(dev);
         REG(GINT) = USBRST;
@@ -403,39 +402,48 @@ static void host_frame(SmDevice *dev, bool attached)
 void sm_usb_input(void)
 {
     SmDevice *dev = sm.otg;
-    if (!dev || !dev->state) {
-        sm_fail("no OTG controller for CDC");
-    }
     UsbState *s = dev->state;
-    bool attached = false;
+    uint32_t out = 0;
+    bool changed = false;
+    s->connected = 0;
     for (unsigned i = 0; i < sm.ncdc; i++) {
         HostPort *p = &s->ports[i];
         unsigned ep = sm.ep[i];
-        if (!ep || ep > s->last_ep) {
-            sm_fail("invalid USB bulk endpoint");
-        }
-        p->accepted = p->length = 0;
-        p->connected = sm_u8(&wire_in);
-        if (sm_u8(&wire_in) && !sm_offline() && s->in[ep].pending) {
+        bool connected = sm_u8(&wire_in);
+        p->accepted = 0;
+        if (sm_u8(&wire_in) && !sm_offline() && (s->pending_in & (1u << ep))) {
             complete_in(dev, ep);
+            changed = true;
         }
-        if (p->connected) {
-            attached = true;
+        if (connected) {
+            s->connected |= 1u << ep;
             p->ready = sm_u8(&wire_in);
             p->length = sm_u16(&wire_in);
             if (p->length > sizeof(p->data)) {
                 sm_fail("oversized CDC host request");
             }
             sm_read(&wire_in, p->data, p->length);
+            out |= p->length ? 1u << i : 0;
         }
     }
     if (sm_offline()) {
         return;
     }
-    host_frame(dev, attached);
-    for (unsigned k = 0; s->phase == ACTIVE && !s->receiving && k < sm.ncdc; k++) {
-        unsigned i = (k + s->next_port) % sm.ncdc, ep = sm.ep[i];
+    /* An attached host supplies SOF even without bulk tokens. An idle,
+     * already probed device with no host has no frame or endpoint work. */
+    bool idle = !s->connected && s->probed && (s->phase == DETACHED || s->phase == PROBED);
+    if (!idle && (REG(AHB) & 1) && !(REG(DCTL) & 2)) {
+        REG(DSTS) = 6 | ((s->frame++ & 0x3fff) << 8);
+        if (s->phase != ACTIVE || !s->connected) {
+            control_frame(dev, s->connected != 0);
+            changed = true;
+        }
+    }
+    while (out && s->phase == ACTIVE && !s->receiving) {
+        uint32_t next = out & (UINT32_MAX << s->next_port);
+        unsigned i = ctz32(next ? next : out), ep = sm.ep[i];
         HostPort *p = &s->ports[i];
+        out &= ~(1u << i);
         if ((REG(OUT_EP(ep)) & (EPENA | STALL)) != EPENA) {
             continue;
         }
@@ -443,17 +451,21 @@ void sm_usb_input(void)
         if (p->accepted) {
             receive_packet(dev, ep, p->data, p->accepted, false);
             s->next_port = (i + 1) % sm.ncdc;
-            break;
+            changed = true;
         }
     }
-    interrupt_update(dev);
+    if (changed) {
+        interrupt_update(dev);
+    }
 }
 
 void sm_usb_output(void)
 {
     SmDevice *dev = sm.otg;
     UsbState *s = dev->state;
-    uint32_t connected = 0;
+    uint32_t pending = s->connected && !sm_offline() ? s->pending_in : 0;
+    /* An unopened function must not stall other composite functions. */
+    uint32_t complete = pending & ~s->connected;
     sm_put8(&wire_out, s->report);
     if (s->report) {
         sm_put16(&wire_out, s->vid);
@@ -466,30 +478,22 @@ void sm_usb_output(void)
     for (unsigned i = 0; i < sm.ncdc; i++) {
         unsigned ep = sm.ep[i];
         HostPort *p = &s->ports[i];
-        InTransfer *tx = &s->in[ep];
         sm_put16(&wire_out, p->accepted);
-        if (p->connected) {
-            connected |= 1u << ep;
-        }
-        if (!p->connected || !p->ready || !tx->pending || sm_offline()) {
+        if (!(pending & s->connected & (1u << ep)) || !p->ready) {
             sm_put16(&wire_out, 0);
             continue;
         }
+        InTransfer *tx = &s->in[ep];
         unsigned n = MIN(tx->length - tx->sent, UINT16_MAX);
         sm_put16(&wire_out, n);
         sm_put64(&wire_out, tx->timestamp);
         sm_put(&wire_out, tx->data + tx->sent, n);
         tx->sent += n;
-        if (tx->sent == tx->length) {
-            complete_in(dev, ep);
-        }
+        complete |= tx->sent == tx->length ? 1u << ep : 0;
     }
-    /* Don't let an unopened port block other composite device functions. */
-    if (connected && !sm_offline()) {
-        for (unsigned i = 1; i <= s->last_ep; i++) {
-            if (!(connected & (1u << i)) && s->in[i].pending) {
-                complete_in(dev, i);
-            }
+    if (complete) {
+        for (; complete; complete &= complete - 1) {
+            complete_in(dev, ctz32(complete));
         }
         interrupt_update(dev);
     }

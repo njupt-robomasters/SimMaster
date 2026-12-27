@@ -10,8 +10,9 @@
 - 同总线排队先比较标准或扩展仲裁字段，时间相同且 ID 相同的同源分片必须保序。Wire 允许不同长度的相邻分片落在同一时刻，按 DLC 或数据重排会破坏字节流。跨进程相同 ID 的同时发送按双方队首确定次序，不模拟碰撞错误帧。
 - `bxcan.c` 实现共享滤波器和可容纳 3 帧的 RX FIFO。`mcan.c` 通过单块 10 KiB 消息 RAM 提供双 FIFO、高优先级过滤、专用接收缓冲和 TX 事件队列。为与 Renode 1.17.1 一致，未分配 TX 事件槽时发送置 TEFL。线上负载符合 Wire v7 的经典 CAN 0–8 字节范围。
 - `dwt.c` 在 TRCENA、CYCCNTENA 有效时按核频换算虚拟周期。仅 CYCCNT 的无副作用对齐 32 位读可通过 `clock-read.inc` 使用 QEMU 的翻译块元数据还原精确读取时刻，保留 TCG 直链。调试、写操作和其他地址走常规 MMIO。
-- `timer.c` 按需调度更新 IRQ，PWM 保留计数器及寄存器。只有非白名单 TIM 的高频更新中断封顶 2 kHz。DMA 与 BDMA 在 EN 上升沿绑定当前缓冲，串口在 UE、TE、DMAT 就绪后触发 DMA 发送，支持 IDLE，SPI 支持 BMI088 和完整 TX 缓冲回调。
-- `storage.c` 按 ELF 物理地址载入 Flash，非代码扇区沿用 SMF1 格式。`octospi.c` 保存 W25Q64。恢复出厂固件与清空板载存储相互独立。热烧录前后均在量子边界切换。
+- `timer.c` 按需调度更新 IRQ，PWM 保留计数器及寄存器。只有非白名单 TIM 的高频更新中断封顶 2 kHz。DMA 与 BDMA 在 EN 上升沿绑定当前缓冲，串口在 UE、TE、DMAT 就绪后触发 DMA 发送，IDLE 按时钟、预分频、BRR、OVER8、字长和停止位确定，SPI 支持 BMI088 和完整 TX 缓冲回调。
+- `storage.c` 按 ELF 物理地址载入 Flash，非代码扇区沿用 SMF1 格式。`octospi.c` 保存 W25Q64。首次修改时预约一次提交，同量子写入合并，空闲时没有写回定时事件。恢复出厂固件与清空板载存储相互独立。热烧录前后均在量子边界切换。
+- `usb.c` 以位图跟踪待收发与中断端点。无连接且已完成描述符探测时只解析必要的 Wire 字段，连接后主机帧继续计数。
 - `debug.c` 与 `fast-tcl.c` 对接 SWD、原生 GDB 及实时内存。正常运行时禁止挂指令钩子、关闭翻译块直链、按固件地址或车型专门优化。
 - `node --test scripts/__tests__/qemu*.test.mjs` 在有本机构建时通过真实 Wire 与 SWD 运行微型 ELF，验证同一时刻的仲裁和保序、跨毫秒时序、所有引出串口和 SPI、Flash、GPIO、DMA 和 NVIC 的中断行为，以及不同指令预算下的 DWT 回绕。再用 `scripts/verify-mcu-rtos.mjs`、`scripts/verify-mcu-timers.mjs` 验证系统与中断。
 - 桌面打包完成后运行 `node scripts/package-qemu-source.mjs`。脚本校验桌面包内来源指纹，单独打出同版本源码 ZIP 并更新 SHA256SUMS，应用内不带构建脚本。
