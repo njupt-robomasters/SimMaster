@@ -1,5 +1,9 @@
 # SimMaster-Web 全链路实机验证总表（书面铁律验收单）
 
+## 2026-12-28 OpenOCD 硬件转发、SWD 开关与 EmberProbe
+
+Windows 发布产物 `219153f`。6 组硬件配置 noinit、系统返回码、仿真离线与开启、F407/H723 烧录校验、波形与 GDB 同用、退出清场 90 项。见 `tmp/openocd-e2e/accept-win5.log`。实体下载器与板卡待硬件。
+
 ## 2026-12-27 默认仅 STUN 与托管 TURN 暂停
 
 23:20–23:40 · 20m/28m · 8.74/10.5M。去掉按域名自动启用，统一归一化启动、恢复、设置写入与临时 ICE 请求。默认构建隐藏 CF Functions，用户手动配置的自建 TURN 可用。托管服务部署后可用 `VITE_ENABLE_CF_TURN=true` 构建，默认仍为仅 STUN。旧配置加载早于保存命令注册，回归发现未进设置的第三端虽零请求，存储仍是 CF。改为读取时迁移并保留自定义 STUN。

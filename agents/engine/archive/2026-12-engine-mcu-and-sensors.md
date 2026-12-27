@@ -2,6 +2,10 @@
 
 > 归档自 `agents/TODO.md` Wave 1–7D 及 2026-12-27 收口波次（已全部合入主线并实机验图）。当前有效引擎约定见 [conventions.md](../notes/conventions.md)。
 
+## 2026-12-28 OpenOCD 硬件转发、SWD 开关与 EmberProbe
+
+23:40–00:17，37m / 50m，20.4330M / 24M。`219153f` 原生脚本与查询、端口就绪后公布 SWD、恢复命令读取即时状态。原生 3 探针 × 2 目标，仿真两板烧录和波形调试 90 项。过程、口径与实测见 [REPORT](../../REPORT.md) 及 `tmp/openocd-e2e/source-1798387914132529700/evidence.json`。
+
 ## 2026-12-27 反向挂载随包脚本复验
 
 21:14:51–21:16:49，1m58s / 0.639621M，外设合计 11m51s / 3.983183M。`41f69fb` 中文空格目录解压，随包原样脚本与仓库 SHA-256 相符。测试进程加载包内 EngineServer，仅指定 SensorRoute.Local，经本机 WSL NAT 的 localhost 转发连接 Ubuntu vhci，原生 NAT 网卡选址由单测覆盖。UVC、U3V、Renode CDC 复挂 2.637 / 1.981 / 2.205 s，前后各取 5 / 3 帧，串口前后均写 64、读 144 B。MID-360 点云 20/20、IMU 400/400 校验通过。禁用、退场卸载、端口回收通过，两个引擎退出 0，vhci 空闲，子进程残留 0。目检低曝光画面，原图、UVC 复挂前后及 U3V 的蓝 3 装甲、轮底与平台边界一致。证据 `tmp/sensor-qa/all-3gex1puz/{report.json,contact.png}`。

@@ -1,5 +1,13 @@
 # SimMaster 完工汇报日志 (REPORT)
 
+## 2026-12-28 OpenOCD 硬件转发、SWD 开关与 EmberProbe
+
+12-27 23:40 至 12-28 00:17，37m / 50m，20.4330M / 24M。提交 `219153f`。参考旧版早期启动器的驱动查询和参数转发。系统 OpenOCD 负责硬件接口，选择 `simmaster.cfg` 进入虚拟 SWD。共 1094 个上游文件，修正 7 处依赖路径，加仿真配置和两份许可共 1097 项。项目根目录与引擎发布目录逐字节一致。Windows Release 零警告，.NET 定向 16/16、打包测试 6/6。
+
+EmberProbe 真实预检由只返回 CMSIS-DAP 恢复为系统 14 个驱动。ST-Link、J-Link、CMSIS-DAP 分别加载原生 F4/H7 目标，含路径优先级、离线、错误退出码。原生验证止于 noinit 配置加载，实体板写入待接实物。Windows Renode F407、H723 覆盖 90 项记录，包括 ELF 烧录与校验、暂停/继续/复位、错板、断开、端口冲突和退出拒写。EmberProbe 调试模式与 ARM GDB 同时读写并恢复 RAM，分别取到 1979 / 1982 个周期样本，其中 629 / 728 个不同值。使用 EmberProbe 源码的启动、烧录、控制与 Tcl 采样模块。详见 `tmp/openocd-e2e/source-1798387914132529700/evidence.json`、`accept-win5.log`、`regression-before.log`、`regression-after.log`。
+
+复盘。最早的代理转发无配置查询，后期把查询直接交给仿真分支，挡住了真板预检。原 SWD 发现文件早于端口绑定，启动失败仍能找到板。改为串行切板和双端口就绪后公布。连续调试发现上一拍 Offline 在恢复后短暂保留。即时读取调试状态，连续 12 次 `halt; poll; resume; poll` 回归通过。Linux 自挂载和最终包另记。
+
 ## 2026-12-27 默认仅 STUN 与托管 TURN 暂停
 
 23:20–23:40 · 20m/28m · 8.74/10.5M。去掉按域名自动启用，统一归一化启动、恢复、设置写入与临时 ICE 请求。默认构建隐藏 CF Functions，用户手动配置的自建 TURN 可用。托管服务部署后可用 `VITE_ENABLE_CF_TURN=true` 构建，默认仍为仅 STUN。旧配置加载早于保存命令注册，回归发现未进设置的第三端虽零请求，存储仍是 CF。改为读取时迁移并保留自定义 STUN。
