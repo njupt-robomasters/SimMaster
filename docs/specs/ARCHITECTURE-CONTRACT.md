@@ -13,13 +13,16 @@
 ## 2. 联机协议与通道分工（`proto/*.proto`，版本 `0.13.0`）
 - 沿用 5 份 Proto3 源文件（`common/room/match/combat/envelope.proto`），握手强校验 `app_version == "0.13.0"`；展示版本号与联机协议版本解耦。
 - MQTT 大厅使用 `simmaster/v1/lobby/rooms/<roomId>` 和 `simmaster/v1/lobby/query`，房间条目携带 `protocolVersion`。跨版本可见并提示升级。信令使用 `simmaster/v1/sig/<roomHash>/presence` 与同级 `peer/<peerId>`，哈希取 UTF-8 编码的 `simmaster-v1:<六位房间号>:<密码或空串>` 完整 SHA-256 小写十六进制。
-- **信令与纯 WebRTC 架构**：采用自研直连 MQTT WebSocket 实时 Trickle-ICE（`DirectMqttSignalingTransport`，W3C Perfect Negotiation）+ 国内可达 STUN 池 + 双模式 TURN；**无 mDNS / 无内嵌局域网 Web 服**，同局域网节点经 WebRTC ICE `host` 候选自然直连。
+- 房间信令统一用纯 JS XChaCha20-Poly1305。密钥为 `SHA-256(UTF8(JSON.stringify(["simmaster:signal:aead:v1", roomCode.trim(), password])))`，与路由摘要分域。AAD 为逻辑话题 `presence` 或 `peer/<peerId>` 的 UTF-8 字节。线上负载为 `base64(24 字节随机 nonce || 密文 || 标签)`，明文为 `[timestampMs, innerJson]` 的 UTF-8 JSON。仅接收时差不超过 120 秒的认证包，按 `(from, id)` 跨适配器去重。无密码公开房的房号可见，需保密的房间应设置强密码。
+- MQTT / Nostr 传递同一信令，WebRTC 采用 Perfect Negotiation 与 Trickle ICE，同网通过 `host` 候选直连。禁用 mDNS 和内嵌局域网 Web 服。仅同步 `cone`、`symmetric` 或 `unknown` 及计数，探测地址留在本机。
 - 4 条 WebRTC DataChannel：
   - `ch0-pose`：不可靠无序（`ordered: false, maxRetransmits: 0`），30 Hz 位姿 + 10 Hz 关节
   - `ch1-state`：不可靠无序（`ordered: false, maxRetransmits: 0`），裁判 `MatchTick` / Ping / `RestingShots`
   - `ch2-combat`：可靠无序（`ordered: false`），`FireShot` / `HitReport`
   - `ch3-control`：可靠有序（`ordered: true`），握手、身份验签、房管、元数据、`RoomEvent`、`SightState`
 - **权威收敛与本机慢速隔离**：房主维护全局权威实时时钟与单调 `(authorityEpoch, metaVersion, arenaEpoch)`；未完成握手成员严禁假冒房主或参与选举；各客户端独立驱动本机机器人并上报位姿，本机算力或 MCU 掉速仅放慢本车步进，严禁阻塞或拉慢全场。
+- 失联保留上次已验证在线名册作为选举分母。多人房的孤岛冻结裁决并重连，确知他人正常退出的原房主可继续。其余分区须含原房主或覆盖严格多数，原房主回归需验签。客机按权威代次过滤 `MatchTick` 与检查点的重复和旧序号。
+- 自建 TURN 的长期密钥仅限房主本机。向已验身份的客人定向下发一小时临时凭证并提前续签，客机仅在本次房间的 ICE 配置使用。
 - 管理员通过 `UpdateConfig.change_map` 区分主动选图和当前地图上的房规、参数更新。值为假时房主丢弃跨地图迟到的更新。道具指令携带 `PropOverrideCommand.arena_epoch`，接收端比对当前赛场代数。两个字段均为可选，缺失时按原语义处理。
 
 ## 3. 渲染抽象层（`IRenderBackend`）

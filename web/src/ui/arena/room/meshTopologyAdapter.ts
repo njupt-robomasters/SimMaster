@@ -251,8 +251,12 @@ function runLinkStateRouter(
 
 export function buildRoomTopologyModel(input: RoomTopologyBuildInput): RoomTopologyModel {
   const { members, selfPeerId, actingHostPeerId, topologyOverride, meshLinks, unreachablePeerIds, nowMs = 1000 } = input;
+  // The verified election roster survives a transport loss. Count its missing
+  // peers once, without reviving stale LSA nodes or exposing their identifiers.
+  const unreachable = new Set(unreachablePeerIds);
+  unreachable.delete(selfPeerId);
   const snapshot = topologyOverride ?? runLinkStateRouter(
-    members, selfPeerId, meshLinks ?? inferDefaultMeshLinks(members, selfPeerId, new Set(unreachablePeerIds)), nowMs,
+    members, selfPeerId, meshLinks ?? inferDefaultMeshLinks(members, selfPeerId, unreachable), nowMs,
   );
 
   const memberById = new Map(members.map((m) => [m.peerId, m]));
@@ -279,7 +283,7 @@ export function buildRoomTopologyModel(input: RoomTopologyBuildInput): RoomTopol
 
   const linkBadges: Record<string, PeerLinkBadge> = {};
   const nodes: RoomTopologyNodeView[] = [];
-  let directCount = 0, multiHopCount = 0, relayCount = 0, unreachableCount = 0;
+  let directCount = 0, multiHopCount = 0, relayCount = 0;
   const rtts: number[] = [];
   const natSummary: NatSummary = {};
 
@@ -297,7 +301,7 @@ export function buildRoomTopologyModel(input: RoomTopologyBuildInput): RoomTopol
       natSummary[member.natType] = (natSummary[member.natType] ?? 0) + 1;
     }
     if (!isSelf && member) {
-      if (!isOnline || !route || unreachablePeerIds?.includes(peerId)) unreachableCount++;
+      if (!isOnline || !route || unreachable.has(peerId)) unreachable.add(peerId);
       else {
         rtts.push(route.estimatedRttMs);
         if (route.relayCount > 0) multiHopCount++;
@@ -321,6 +325,7 @@ export function buildRoomTopologyModel(input: RoomTopologyBuildInput): RoomTopol
     });
   }
 
+  const unreachableCount = unreachable.size;
   const onlineNodes = nodes.filter((n) => n.isOnline).length;
   const avgRttMs = rtts.length > 0 ? Math.round(rtts.reduce((a, b) => a + b, 0) / rtts.length) : null;
   let modeLabel = '全直连组网';

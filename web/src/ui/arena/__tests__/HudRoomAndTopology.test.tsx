@@ -869,6 +869,19 @@ describe('MeshTopologyWindow — LinkStateRouter Multi-Hop Paths, Controls & Bid
     expect(formatMeshStatusOneLine(model.summary)).toBe('全直连组网 · 均 14ms');
   });
 
+  it('counts missing verified members once after the live roster drops them, without ghost nodes', () => {
+    const members = makeMembers();
+    const selfPeerId = 'p-self';
+    const lost = members[2].peerId;
+    const input = { members: members.slice(0, 2), selfPeerId, meshLinks: [MULTI_HOP_LINKS[0]] };
+    const model = buildRoomTopologyModel({ ...input, unreachablePeerIds: [lost, lost, selfPeerId] });
+    expect(model.summary).toMatchObject({ unreachableCount: 1, onlineNodes: 2 });
+    expect(model.nodes.map(n => n.nodeId)).not.toContain(lost);
+    const listed = buildRoomTopologyModel({ ...input, members, unreachablePeerIds: [lost] });
+    expect(listed.summary.unreachableCount).toBe(1);
+    expect(buildRoomTopologyModel(input).summary.unreachableCount).toBe(0);
+  });
+
   it('distinguishes a mixed TURN and direct room from an all-direct room', () => {
     const model = buildRoomTopologyModel({
       members: makeMembers(), selfPeerId: 'p-self',

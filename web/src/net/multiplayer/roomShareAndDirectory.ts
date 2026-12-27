@@ -1,6 +1,7 @@
 import { defaultSeatProfile, type SeatVehicles } from '@/sim/seatVehicles';
 import {
   DEFAULT_LOBBY_RULES,
+  LOBBY_STALE_MS,
   createDefaultMatchFormations,
   type ArenaId,
   type EngineCapabilities,
@@ -231,7 +232,7 @@ export function mergeRoomDirectories(
   options: MergeDirectoryOptions = {},
 ): RoomDirectoryEntry[] {
   const nowMs = options.nowMs ?? Date.now();
-  const staleMs = options.staleMs ?? 20_000;
+  const staleMs = options.staleMs ?? LOBBY_STALE_MS;
 
   const byKey = new Map<string, RoomDirectoryEntry>();
   const keyByRoomCode = new Map<string, string>();
@@ -240,7 +241,7 @@ export function mergeRoomDirectories(
   for (const entry of entries) {
     if (!entry || typeof entry.roomId !== 'string' || !entry.roomId) continue;
     if (typeof entry.lastSeenMs !== 'number' || !Number.isFinite(entry.lastSeenMs)) continue;
-    if (staleMs > 0 && nowMs - entry.lastSeenMs > staleMs) continue;
+    if (staleMs > 0 && nowMs - entry.lastSeenMs >= staleMs) continue;
 
     let mergeKey = entry.roomId;
     if (!byKey.has(mergeKey) && isMergeableCode(entry.roomCode)) {

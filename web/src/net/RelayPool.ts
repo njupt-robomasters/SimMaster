@@ -1,49 +1,8 @@
-import type { RelayEndpointConfig } from '@/contracts';
+import { DEFAULT_RELAY_ENDPOINTS, type RelayEndpointConfig } from '@/contracts/NetworkTypes';
 
 export const RELAY_POOL_STORAGE_KEY = 'simmaster.relays.v1';
 
-export const DEFAULT_RELAY_ENDPOINTS: readonly RelayEndpointConfig[] = [
-  {
-    id: 'mqtt-emqx',
-    kind: 'mqtt',
-    url: 'wss://broker.emqx.io:8084/mqtt',
-    enabled: true,
-    latencyMs: null,
-    status: 'unknown',
-  },
-  {
-    id: 'mqtt-hivemq',
-    kind: 'mqtt',
-    url: 'wss://broker.hivemq.com:8884/mqtt',
-    enabled: true,
-    latencyMs: null,
-    status: 'unknown',
-  },
-  {
-    id: 'nostr-noslol',
-    kind: 'nostr',
-    url: 'wss://nos.lol',
-    enabled: true,
-    latencyMs: null,
-    status: 'unknown',
-  },
-  {
-    id: 'nostr-yabu',
-    kind: 'nostr',
-    url: 'wss://yabu.me/v2',
-    enabled: true,
-    latencyMs: null,
-    status: 'unknown',
-  },
-  {
-    id: 'nostr-primal',
-    kind: 'nostr',
-    url: 'wss://relay.primal.net',
-    enabled: true,
-    latencyMs: null,
-    status: 'unknown',
-  },
-];
+export { DEFAULT_RELAY_ENDPOINTS };
 
 export interface WebSocketLike {
   readonly readyState: number;

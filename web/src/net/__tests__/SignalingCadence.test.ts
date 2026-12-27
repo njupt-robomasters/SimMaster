@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RoomDirectoryEntry } from '@/contracts';
 import { DEFAULT_RELAY_ENDPOINTS, loadRelayPool } from '../RelayPool';
+import { mergeRoomDirectories } from '../multiplayer/roomShareAndDirectory';
 import { WebRtcLobbyDirectory } from '../WebRtcLobbyDirectory';
 import { DirectMqttSignalingTransport } from '../transport/DirectMqttSignalingTransport';
 import { RoomSignaling } from '../transport/RoomSignaling';
@@ -70,6 +71,11 @@ describe('relay selection and room broadcast cadence', () => {
       await Promise.all([host.stop(), guest.stop(), newcomer.stop()]);
     }
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('keeps the same expiration boundary when merging the lobby after missed announcements', () => {
+    expect(mergeRoomDirectories([entry], { nowMs: 44_999 })).toHaveLength(1);
+    expect(mergeRoomDirectories([entry], { nowMs: 45_000 })).toEqual([]);
   });
 
   it('publishes actual metadata changes immediately, keeps alive every 15s and expires at 45s', async () => {

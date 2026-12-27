@@ -42,7 +42,8 @@
 | meshoptimizer (JS/WASM) | 0.22.x | MIT | Copyright (c) Arseny Kapoulkine · https://github.com/zeux/meshoptimizer |
 | mujoco-js | 0.0.7 | MIT (wraps MuJoCo Apache-2.0) | https://github.com/zalo/mujoco_wasm |
 | fflate | 0.8.x | MIT | Copyright (c) Arjun Barrett · https://github.com/101arrowz/fflate |
-| Trystero | 0.21.x | MIT | Copyright (c) Dan Motzenbecker · https://github.com/dmotz/trystero |
+| `@noble/ciphers` | 2.5.0 | MIT | Copyright (c) 2022 Paul Miller, Copyright (c) 2016 Thomas Pornin · https://github.com/paulmillr/noble-ciphers |
+| `@noble/secp256k1` | 3.3.0 | MIT | Copyright (c) 2019 Paul Miller · https://github.com/paulmillr/noble-secp256k1 |
 | node-qrcode (`qrcode`) | 1.5.x | MIT | Copyright (c) Ryan Day · https://github.com/soldair/node-qrcode |
 | Chakra Petch SemiBold | 1.000 | SIL OFL 1.1 (see §8) | Copyright 2018 The Chakra Petch Project Authors · https://github.com/google/fonts/tree/main/ofl/chakrapetch |
 
@@ -92,6 +93,7 @@
 
 ## 5. 开发与构建工具（不随发行包分发）
 
+- **Trystero** (0.21.x, MIT) · Copyright (c) Dan Motzenbecker · https://github.com/dmotz/trystero
 - **Vite** (`6.x`, MIT) / **TypeScript** (`5.7.x`, Apache-2.0) / **Tailwind CSS** (`4.x`, MIT) / **Vitest** (`3.x`, MIT) / **jsdom** (`26.x`, MIT)
 - **electron-builder** (`25.x`, MIT) / **@gltf-transform** (`4.x`, MIT) / **sharp** (`0.34.x`, Apache-2.0)
 - **xUnit** (`2.9.2`, Apache-2.0) / **Microsoft.NET.Test.Sdk** (`17.11.1`, MIT)

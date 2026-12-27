@@ -29,10 +29,11 @@ markmap:
   - 虚拟传感器预览（工业相机成像预设、MID-360 点云预览）
 - **跨网联机与身份 (`src/net/`, `src/identity/`)**
   - 无账号 Ed25519 PKCS#8 身份（`.pem` 头部校验 + 公钥派生 12 位 UID）
-  - Direct-MQTT + Nostr 中继信令（`simmaster/v1/lobby/*` 与 `sig/<roomHash>/*`）
+  - MQTT 大厅发现，房间逻辑话题经 `SignalingEnvelope` 加密后交给 MQTT / Nostr 适配器
   - 纯 WebRTC 4 通道 Proto3 `0.13.0`（`ch0-pose` / `ch1-state` / `ch2-combat` / `ch3-control`）
-  - NAT 探测（RFC 5780/8828 兼容）+ 国内 STUN 池 + CF Functions / 自建 `coturn` TURN
-  - 权威房主、原房主回归核验、代理房主接管与脑裂和解（`reconcileSplitBrainCheckpoints`）
+  - STUN 映射流式探测（锥形 / 对称）、CF Functions / 自建 TURN 逐客短效凭证、队友中继择路
+  - 已验证名册与过半选举、孤岛冻结裁决、原房主验签回归与脑裂和解（`reconcileSplitBrainCheckpoints`）
+  - `MatchTick` 与检查点共用单调序号，客机平滑校正能量机关相位
 - **HUD 与交互 (`src/ui/`, `src/input/`, `src/audio/`)**
   - 1:1 对齐 2027 官方选手端 HUD（小地图、准星、状态栏、极简 4 项 `F12` 帮助、设置面板）
   - 键鼠 / 手柄 / 移动触控输入 + 联机同步 BGM 与无损音效

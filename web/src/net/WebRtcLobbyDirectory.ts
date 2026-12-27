@@ -1,9 +1,8 @@
-import type { RoomDirectoryEntry } from '@/contracts';
+import { LOBBY_STALE_MS, type RoomDirectoryEntry } from '@/contracts/NetworkTypes';
 import { bytesToHex, getRandomBytes } from '@/identity/cryptoPrimitives';
 import { APP_VERSION } from './ProtoCodec';
 import { DirectMqttLobbyClient, type MqttLobbyWebSocketConstructorLike } from './transport/DirectMqttLobbyClient';
 
-export const LOBBY_STALE_MS = 45_000;
 const ANNOUNCE_INTERVAL_MS = 15_000;
 const QUERY_DEBOUNCE_MS = 250;
 const FIRST_QUERY_GRACE_MS = 800;

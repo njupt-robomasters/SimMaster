@@ -1,14 +1,15 @@
 # web/src/net
 
-全端统一联机与本地引擎通信层，涵盖 Proto3 编解码、Direct-MQTT / WebRTC 4 通道 P2P 传输、信令池、双模式 TURN、全网格路由与房主迁移、同源 `BroadcastChannel` 与本地引擎客户端。
+全端统一联机与本地引擎通信层，涵盖 Proto3 编解码、MQTT / Nostr 加密信令、WebRTC 4 通道 P2P 传输、信令池、双模式 TURN、全网格路由与房主迁移、同源 `BroadcastChannel` 与本地引擎客户端。
 
 ## 关键入口文件
 - `UnifiedMultiplayerManager.ts`：联机总编排器，整合 WebRTC 房间、Direct-MQTT 公共大厅目录、`BroadcastChannel` 同机房间去重、`SMROOM-` 分享码解析、Ch3 `SMA1` 身份握手与直控规则门禁。
 - `MultiplayerSessionBridge.ts`：桥接 `UnifiedMultiplayerManager` 与 `WebLocalSession` / `RefereeEngine2027`，驱动 30 Hz 位姿、10 Hz 权威 `MatchTick`、2 Hz 静置弹丸、开火/命中、道具与玩家动作同步。
 - `WebRtcLobbyDirectory.ts` 与 `transport/DirectMqttLobbyClient.ts` 处理大厅预连、真实订阅确认、首轮查询和重连。房间目录独立于 TURN 和 WebRTC。
-- `WebRtcRoomTransport.ts` 与 `transport/DirectMqttSignalingTransport.ts` 承载房间信令和 4 条 DataChannel（`ch0-pose`..`ch3-control`）。订阅确认与可提前发送的信令区分计时。
+- `WebRtcRoomTransport.ts` 与 `transport/DirectMqttSignalingTransport.ts` 承载房间信令和 4 条 DataChannel（`ch0-pose`..`ch3-control`）。
+- `transport/RoomSignaling.ts` 通过 `SignalingEnvelope.ts` 统一认证与去重，由 `MqttSignalingAdapter` 和 `NostrSignalingAdapter` 收发逻辑话题。
 - `WebRtcPathDiagnosis.ts`：基于 `RTCPeerConnection.getStats()` 的路径诊断（`lan-direct`/`ipv6-direct`/`ipv4-stun`/`turn-relay`）。
-- `HostMigrationController.ts` & `migration/`（`hostElection.ts`、`migrationFrames.ts`、`ownerReturnVerifier.ts`、`splitBrainReconciler.ts`）：全网格可达性探测（`SMM1`）、心跳/检查点同步、代理房主确定性选举、原房主验签回归与脑裂和解。
+- `HostMigrationController.ts` & `migration/`（`hostElection.ts`、`migrationFrames.ts`、`ownerReturnVerifier.ts`、`splitBrainReconciler.ts`）：全网格可达性探测（`SMM1`）、心跳/检查点同步、已验证成员的过半选举、孤岛裁决冻结、原房主验签回归与脑裂和解。
 - `multiplayer/`（`roomShareAndDirectory.ts`、`peerAuthProtocol.ts`、`multiplayerStateSync.ts`）& `sync/`（`ArenaMapCodec.ts`、`AuthoritativeRoomStore.ts`）：分享码与大厅融合、Ch3 身份鉴权、权威房间状态与赛场/席位线格式映射。
 - [`mesh/`](mesh/MODULE.md)：双层信任覆盖网络路由、只读观战分发树与三段式降级诊断。
 - `ProtoCodec.ts`：基于 `../contracts/proto-descriptor.json` 的 Proto3 `0.13.0` 编解码与通道路由。
@@ -20,6 +21,6 @@
 - WebRTC 仅传输纯 Proto3 / 控制帧，严禁阻塞房主实时时钟。
 
 ## 依赖边界与测试
-- **上游依赖**：`@/contracts`、`@/identity`、`protobufjs`、`trystero`。
+- **上游依赖**：`@/contracts`、`@/identity`、`protobufjs`、`@noble/ciphers`、`@noble/secp256k1`（`trystero` 仅开发期类型）。
 - **禁止依赖**：不依赖 `render/`、`ui/` 或 `store/`。
 - **测试**：`__tests__/*.test.ts` 与 `mesh/__tests__/*.test.ts`。
