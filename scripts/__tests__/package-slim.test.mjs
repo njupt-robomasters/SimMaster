@@ -292,6 +292,33 @@ test('stageDesktopRuntimes deduplicates engine/render/mujoco/scripts so usbip_at
   }
 });
 
+test('desktop icons ship a dedicated RGBA design at every Windows and Linux size', () => {
+  const resources = path.join(REPO_ROOT, 'desktop', 'resources');
+  const favicon = fs.readFileSync(path.join(REPO_ROOT, 'assets', 'images', 'brand', 'app-icon.png'));
+  const ico = fs.readFileSync(path.join(resources, 'icon.ico'));
+  const sizes = [16, 32, 48, 64, 128, 256];
+  assert.equal(ico.readUInt16LE(2), 1);
+  assert.equal(ico.readUInt16LE(4), sizes.length);
+
+  function checkPng(bytes, size) {
+    assert.equal(bytes.toString('hex', 0, 8), '89504e470d0a1a0a');
+    assert.equal(bytes.readUInt32BE(16), size);
+    assert.equal(bytes.readUInt32BE(20), size);
+    assert.equal(bytes[25], 6, 'PNG must include an alpha channel for rounded corners');
+    assert.ok(!bytes.equals(favicon), 'desktop backgrounds must be independent of the black favicon');
+  }
+
+  for (const [index, size] of sizes.entries()) {
+    const entry = 6 + index * 16;
+    const length = ico.readUInt32LE(entry + 8);
+    const offset = ico.readUInt32LE(entry + 12);
+    assert.equal(ico[entry] || 256, size);
+    assert.equal(ico[entry + 1] || 256, size);
+    checkPng(ico.subarray(offset, offset + length), size);
+  }
+  checkPng(fs.readFileSync(path.join(resources, 'icon.png')), 512);
+});
+
 test('clean desktop layout stages app/icons, resources/package-manifest.json, root LICENSE + THIRD-PARTY-LICENSES.md, and raw licenses/ texts without duplicates or NOTICE.txt', async () => {
   const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-layout-verify-'));
   try {

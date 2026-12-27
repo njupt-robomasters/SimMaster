@@ -7,7 +7,7 @@
 ## 零、全局视觉品味、四色语义与纯鼠标新手门禁（不可违背红线）
 
 1. **视觉品味、色义、品牌大小写与像素级对齐**
-   - 首页保留红金竖条和标题排版，品牌名严格按 **`SimMaster`** 混合大小写。独立无框闪电 `S` 用于桌面 `desktop/resources/icon.*` 和网站黑色 `assets/images/brand/app-icon.png`。比赛队徽与启动页用白色 `emblem.png`，斜体字标按背景使用 `wordmark.svg` 或 `wordmark-white.svg`。
+   - 首页保留红金竖条和标题排版，品牌名严格按 **`SimMaster`** 混合大小写。闪电 `S` 共用轮廓。桌面 `desktop/resources/icon.*` 采用白色前景、灰色斜纹渐变和透明圆角，网站 `assets/images/brand/app-icon.png` 使用透明底黑色标志。比赛队徽与启动页用白色 `emblem.png`，斜体字标按背景使用 `wordmark.svg` 或 `wordmark-white.svg`。
    - **色义严格克制**：UID、6 位房间号等标识符统一亮青蓝 **`#7CE6FC`**，绿色仅留给在线/健康/成功状态；静音图标保持清爽中性冷灰（零暗黄/暗红底）；所有行内「标签 + 等宽数字/UID/复制按钮」必须像素级共水平线对齐。
    - **居中浮层防双重偏移**：凡带内联 `style.transform`（如 `translateX(-50%) scale(...)`）的居中浮层，严禁在 Tailwind v4 混写 `-translate-x-1/2`/`-translate-y-1/2`（会叠加产生 `-100%` 左偏）。
 2. **零快捷键「纯鼠标新手旅程」门禁**

@@ -30,7 +30,7 @@
    - 桌面端首次建档读取系统用户名（`os.userInfo().username`）作可编辑默认昵称。
 3. **官方图标、许可证布局、品牌大小写与语言包瘦身**
    - 全平台用户可见位置（PE `ProductName / FileDescription / OriginalFilename`、任务管理器、防火墙弹窗、窗口标题、任务栏、favicon）一律统一标准 **`SimMaster`**（绝不出现全小写 `simmaster.exe` 或 `SimMaster-Web`）。
-   - 用官方 `desktop/resources/icon.ico` / `icon.png` 替换 Electron 默认图标（写入 PE 资源 + `BrowserWindow({ icon })` + `web/index.html` favicon），包内归口 **`resources/app/icons/`**；打包裁剪 Electron `locales/` **仅留 `zh-CN.pak`、`zh-TW.pak`、`en-US.pak`**。
+   - `desktop/resources/icon.svg` 的白色闪电 S 配深灰渐变底、斜切纹理和透明圆角。导出 16/32/48/64/128/256 px `icon.ico` 和 512 px `icon.png`，用于桌面 PE 和 `BrowserWindow({ icon })`，包内归口 **`resources/app/icons/`**。网站独立使用黑色 `app-icon.png`；打包裁剪 Electron `locales/` **仅留 `zh-CN.pak`、`zh-TW.pak`、`en-US.pak`**。
    - **统一许可证与脚本布局（WT-64）**：包根目录放置统一 **`LICENSE`** + **`THIRD-PARTY-LICENSES.md`**，Electron 原始 MIT 许可归档于 `licenses/electron-LICENSE.txt`；运行时外设挂载脚本唯一归口 **`resources/runtime/scripts/usbip_attach.py`**；各运行时分置 `resources/runtime/{engine,mujoco,renode,render}/` 零重复拷贝。
    - **Magpie 风格 GitHub Releases 自动更新**：强制校验 `SHA256SUMS.txt`、备份中断安全回滚不误删、支持 Win32 带空格路径安全重启。
    - 跨平台打包收口为标准 **`electron-builder`**（`desktop/electron-builder.yml`，覆盖 Windows / Linux，预留 macOS）。
