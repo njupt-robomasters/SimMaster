@@ -19,6 +19,7 @@ import {
   SESSION_STORAGE_KEY,
 } from '../SessionPersistence';
 import { SimMasterRuntime } from '../SimMasterRuntime';
+import { joinRoomByCodeAndSync } from '../runtime/RuntimeCommandRegistrar';
 
 function makeTestManifest(): AssetManifest {
   const entries = [
@@ -188,6 +189,50 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('finishes a fast code join on the host arena when the checkpoint arrives during the first visual commit', async () => {
+    const { manager } = makeMockAssetManager(makeTestManifest());
+    await manager.loadManifest();
+    const runtime = new SimMasterRuntime({ assetManager: manager, enableWasmWorker: false, registerGlobalDiag: false });
+    const roomCode = '612403';
+    const provisional = {
+      ...runtime.multiplayer.getSnapshot(), roomCode, roomId: 'room_' + roomCode,
+      status: 'joining' as const, arenaId: 'rmul2027_3v3' as const,
+    };
+    const authoritative = {
+      ...provisional, roomId: provisional.roomId + '_confirmed', status: 'connected' as const,
+      arenaId: 'rmuc2027_7v7' as const, format: '7V7', arenaEpoch: 5,
+    };
+    const snapshot = vi.spyOn(runtime.multiplayer, 'getSnapshot').mockReturnValue(provisional);
+    vi.spyOn(runtime.multiplayer, 'joinRoomByCode').mockResolvedValue(provisional);
+    vi.spyOn(runtime.multiplayer, 'getArenaEpoch').mockReturnValue(authoritative.arenaEpoch);
+    const visualCommits: string[] = [];
+    runtime.subscribeArenaAssetsReady((arena, venue) => {
+      visualCommits.push(arena);
+      if (arena === provisional.arenaId) {
+        snapshot.mockReturnValue(authoritative);
+        useAppStore.getState().setArenaId(authoritative.arenaId);
+        void runtime.switchArenaPreview(authoritative.arenaId, authoritative.venueId);
+      }
+      runtime.notifyArenaVisualReady(arena, venue);
+    });
+    try {
+      useAppStore.getState().setScreen('lobby');
+      await joinRoomByCodeAndSync(runtime.multiplayer, (a, v) => runtime.switchArenaPreview(a, v), roomCode,
+        undefined, (params) => runtime.handleStartSolo(params));
+      expect(visualCommits).toEqual([provisional.arenaId, authoritative.arenaId]);
+      expect(runtime.getActiveVisualReadyKey()).toBe('rmuc2027_7v7|default_studio');
+      expect(runtime.session.getArenaId()).toBe(authoritative.arenaId);
+      expect(runtime.session.getMonotonicResetSequence()).toBe(authoritative.arenaEpoch);
+      expect(useAppStore.getState()).toMatchObject({
+        screen: 'arena', selectedTeam: 'spectator', selectedRobotId: 0,
+        arenaId: authoritative.arenaId, matchSnapshot: { arenaId: authoritative.arenaId },
+      });
+    } finally {
+      await runtime.dispose();
+      manager.dispose();
+    }
   });
 
   it('preloads core + default 7V7 arena + dependencies on cold boot Splash and waits for visual-ready handshake before closing Splash', async () => {

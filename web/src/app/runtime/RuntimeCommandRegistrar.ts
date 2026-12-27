@@ -57,6 +57,8 @@ export interface StartSoloCommandParams {
   controlSource: 'direct' | 'mcu';
   silentRestore?: boolean;
   initialCameraMode?: CameraMode;
+  /** The lobby may only know a provisional arena until the first host checkpoint. */
+  joiningRoomCode?: string;
 }
 
 export interface RuntimeCommandRegistrarDeps {
@@ -1024,6 +1026,7 @@ function buildMultiplayerCommands(
     joinRoom: async (entry, password) => {
       try {
         const snap = await deps.multiplayer.joinDirectoryRoom(entry, { password });
+        if (!snap.roomId) return;
         const st = useAppStore.getState();
         st.setArenaId(snap.arenaId);
         st.setVenueId(snap.venueId);
@@ -1052,6 +1055,7 @@ function buildMultiplayerCommands(
           });
         }
         await deps.startSoloSession({
+          joiningRoomCode: snap.roomCode ?? entry.roomCode,
           arenaId: snap.arenaId,
           venueId: snap.venueId,
           profileId: st.selectedProfileId,
@@ -1281,6 +1285,7 @@ export async function joinRoomByCodeAndSync(
 ): Promise<void> {
   try {
     const snap = await multiplayer.joinRoomByCode(roomCode, { password });
+    if (!snap.roomId) return;
     const st = useAppStore.getState();
     st.setArenaId(snap.arenaId);
     st.setVenueId(snap.venueId);
@@ -1310,6 +1315,7 @@ export async function joinRoomByCodeAndSync(
     }
     if (startSoloSession) {
       await startSoloSession({
+        joiningRoomCode: snap.roomCode ?? undefined,
         arenaId: snap.arenaId,
         venueId: snap.venueId,
         profileId: st.selectedProfileId,
