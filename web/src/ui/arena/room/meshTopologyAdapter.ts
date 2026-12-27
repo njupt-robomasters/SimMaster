@@ -353,6 +353,7 @@ export interface EdgeLabelPlacement {
   y: number;
   width: number;
   height: number;
+  path: string;
 }
 
 export function computeTopologyLayout(
@@ -379,7 +380,7 @@ export function computeTopologyLayout(
 
   pos.set(selfNode.nodeId, { x: cx, y: cy });
   const rx = Math.max(96, Math.min(width * 0.36, 230));
-  const ry = Math.max(76, Math.min(height * 0.34, 155));
+  const ry = Math.min(height * 0.34, cy - 43, 155);
   const step = (Math.PI * 2) / others.length;
   others.forEach((node, idx) => {
     const angle = -Math.PI / 2 + idx * step;
@@ -397,8 +398,8 @@ function boxOverlapArea(a: Box2D, b: Box2D, pad = 0): number {
 }
 
 /**
- * Computes collision-free edge label centers for any graph topology (2-node, 6-node full mesh, etc.),
- * avoiding both node circles/nameplates and previously placed edge label pills.
+ * Use the same curve for the SVG link and its label so a link between opposite
+ * peers clears the local node and stays identifiable beside both radial links.
  */
 export function computeEdgeLabelPositions(
   edges: ReadonlyArray<{ key: string; fromId: MeshNodeId; toId: MeshNodeId; labelWidth: number }>,
@@ -409,16 +410,16 @@ export function computeEdgeLabelPositions(
 ): Map<string, EdgeLabelPlacement> {
   const placements = new Map<string, EdgeLabelPlacement>();
   const placedBoxes: Box2D[] = [];
+  // Include the owner star and the 12-character nameplate below the ring.
   const nodeBoxes: Box2D[] = Array.from(layout.values(), (pt) => ({
-    x: pt.x - 28,
-    y: pt.y - 26,
-    w: 56,
-    h: 66,
+    x: pt.x - 65,
+    y: pt.y - 36,
+    w: 130,
+    h: 76,
   }));
   const cx = canvasW / 2;
   const cy = canvasH / 2;
   const tCandidates = [0.5, 0.36, 0.64, 0.27, 0.73, 0.43, 0.57, 0.21, 0.79];
-  const perpCandidates = [13, -13, 24, -24, 0, 35, -35];
 
   for (const edge of edges) {
     const a = layout.get(edge.fromId);
@@ -436,17 +437,33 @@ export function computeEdgeLabelPositions(
     const mx = (a.x + b.x) / 2;
     const my = (a.y + b.y) / 2;
     const distCenter = Math.hypot(mx - cx, my - cy);
-    if (distCenter > 10) {
+    if (distCenter > 10 && Math.abs(dx) < 1 && Math.abs(mx - cx) < 1) {
+      // Stack vertical spoke labels on the side opposite the bypass.
+      nx = -1;
+      ny = 0;
+    } else if (distCenter > 10) {
       if ((mx - cx) * nx + (my - cy) * ny < 0) { nx = -nx; ny = -ny; }
-    } else if (ny > 0 || (Math.abs(ny) < 1e-3 && nx < 0)) {
+    } else if (ny > 1e-3 || (Math.abs(ny) < 1e-3 && nx < 0)) {
       nx = -nx; ny = -ny;
     }
 
+    // Only layouts with a central peer need a detour. At t=0.5 the quadratic
+    // reaches half of the control point's offset from the straight chord.
+    const bend = layout.size > 2 && distCenter < 1
+      ? Math.min(120, Math.hypot(canvasW * nx, canvasH * ny) * 0.24)
+      : 0;
+    const path = bend
+      ? `M ${a.x} ${a.y} Q ${mx + 2 * bend * nx} ${my + 2 * bend * ny} ${b.x} ${b.y}`
+      : `M ${a.x} ${a.y} L ${b.x} ${b.y}`;
+    const clearance = (Math.abs(nx) * w + Math.abs(ny) * h) / 2 + 5;
+    const besideNode = w / 2 + 70;
+    const perpCandidates = [clearance, -clearance, 24, -24, 0, 35, -35, besideNode, -besideNode];
     let best: { x: number; y: number; box: Box2D; penalty: number } | null = null;
     outer: for (const t of tCandidates) {
+      const offset = 4 * t * (1 - t) * bend;
       for (const perp of perpCandidates) {
-        const rawX = a.x + dx * t + nx * perp;
-        const rawY = a.y + dy * t + ny * perp;
+        const rawX = a.x + dx * t + nx * (offset + perp);
+        const rawY = a.y + dy * t + ny * (offset + perp);
         const x = Math.max(w / 2 + 4, Math.min(canvasW - w / 2 - 4, rawX));
         const y = Math.max(h / 2 + 4, Math.min(canvasH - h / 2 - 4, rawY));
         const box: Box2D = { x: x - w / 2, y: y - h / 2, w, h };
@@ -454,17 +471,17 @@ export function computeEdgeLabelPositions(
         let overlap = 0;
         for (const nb of nodeBoxes) overlap += boxOverlapArea(box, nb, 3) * 4;
         for (const pb of placedBoxes) overlap += boxOverlapArea(box, pb, 4) * 3;
-        const deviation = Math.abs(t - 0.5) * 40 + Math.abs(perp - 13) * 0.4;
+        const deviation = Math.abs(t - 0.5) * 40 + Math.abs(perp - clearance) * 0.4;
         const penalty = overlap + deviation;
 
-        if (!best || penalty < best.penalty) best = { x, y, box, penalty };
+        if (!best || overlap === 0 || penalty < best.penalty) best = { x, y, box, penalty };
         if (overlap === 0) break outer;
       }
     }
 
     const chosen = best!;
     placedBoxes.push(chosen.box);
-    placements.set(edge.key, { x: chosen.x, y: chosen.y, width: w, height: h });
+    placements.set(edge.key, { x: chosen.x, y: chosen.y, width: w, height: h, path });
   }
   return placements;
 }

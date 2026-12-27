@@ -769,6 +769,36 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
 });
 
 describe('MeshTopologyWindow — LinkStateRouter Multi-Hop Paths, Controls & Bidirectional Linkage', () => {
+  it.each([[587, 313], [418, 210]])('keeps the third link and its label clear of the local peer at %i × %i', (width, height) => {
+    const selfPeerId = 'p-self';
+    const model = buildRoomTopologyModel({
+      members: makeMembers(), selfPeerId,
+      meshLinks: [...MULTI_HOP_LINKS, { fromId: selfPeerId, toId: 'p-remote', rttMs: 15, transport: 'lan' }],
+    });
+    const layout = computeTopologyLayout(model.nodes, width, height);
+    const links = model.edges.map(edge => ({ ...edge, labelWidth: 78 }));
+    const labels = computeEdgeLabelPositions(links, layout, width, height);
+    const self = layout.get(selfPeerId)!;
+    const opposite = labels.get('p-relay|p-remote')!;
+    expect(opposite.path).toContain(' Q ');
+    expect(Math.abs(opposite.x - self.x)).toBeGreaterThan(28 + opposite.width / 2);
+    expect(labels.size).toBe(3);
+    for (const point of layout.values()) {
+      expect(point.y).toBeGreaterThanOrEqual(36);
+      expect(point.y + 40).toBeLessThanOrEqual(height);
+    }
+    for (const [key, label] of labels) {
+      expect(label.x - label.width / 2).toBeGreaterThanOrEqual(0);
+      expect(label.x + label.width / 2).toBeLessThanOrEqual(width);
+      for (const [otherKey, other] of labels) {
+        if (otherKey === key) continue;
+        const horizontalGap = Math.abs(label.x - other.x) - (label.width + other.width) / 2;
+        const verticalGap = Math.abs(label.y - other.y) - (label.height + other.height) / 2;
+        expect(Math.max(horizontalGap, verticalGap)).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+
   it('drops the previous connection and its edges immediately when the same player rejoins', () => {
     const members = makeMembers();
     const oldPeer = { ...members[2], peerId: 'p-before-reload' };
@@ -899,7 +929,7 @@ describe('MeshTopologyWindow — LinkStateRouter Multi-Hop Paths, Controls & Bid
     expect(document.body.querySelector('[data-mesh-status-card]')).toBeNull();
     expect(document.body.querySelector('[data-mesh-topology-window]')).toBeNull();
 
-    // 2. 2-node and 6-node full-mesh label placements have ZERO label-label and label-node overlaps
+    // Include the two opposite pairs of leaves in a five-node mesh.
     const makeFullMesh = (n: number) => {
       const members: RoomMemberView[] = Array.from({ length: n }, (_, i) => ({
         peerId: `p-${i}`, publicPlayerId: `1000-0000-000${i}`, displayName: `Node${i}`,
@@ -919,6 +949,9 @@ describe('MeshTopologyWindow — LinkStateRouter Multi-Hop Paths, Controls & Bid
         model.edges.map((e) => ({ key: e.key, fromId: e.fromId, toId: e.toId, labelWidth: 64 })),
         layout, 640, 380,
       );
+      if (n === 5) {
+        expect([...placements.values()].filter(link => link.path.includes(' Q '))).toHaveLength(2);
+      }
       const rects = Array.from(placements.values()).map((p) => ({
         x1: p.x - p.width / 2, y1: p.y - p.height / 2, x2: p.x + p.width / 2, y2: p.y + p.height / 2,
       }));
@@ -938,6 +971,7 @@ describe('MeshTopologyWindow — LinkStateRouter Multi-Hop Paths, Controls & Bid
       }
     };
     makeFullMesh(2);
+    makeFullMesh(5);
     makeFullMesh(6);
 
     // 3. deriveHostMigrationStatus recognizes real HostMigrationSnapshot where acting host holds isOwner=true

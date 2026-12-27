@@ -218,26 +218,20 @@ export function MeshTopologyWindow({
             <rect width={canvasW} height={canvasH} fill="url(#sm-topo-grid)" />
 
             <g transform={`translate(${canvasW / 2 + pan.x}, ${canvasH / 2 + pan.y}) scale(${zoom}) translate(${-canvasW / 2}, ${-canvasH / 2})`}>
-              {edgeMeta.entries.map(({ edge, isRouteEdge, isMultiHop, edgeKind, edgeLabelText, pillW }) => {
-                const a = layout.get(edge.fromId), b = layout.get(edge.toId);
-                if (!a || !b) return null;
+              {edgeMeta.entries.map(({ edge, isRouteEdge, isMultiHop, edgeKind, edgeLabelText }) => {
+                const labelPos = edgeMeta.labelPositions.get(edge.key);
+                if (!labelPos) return null;
                 const strokeColor = TRANSPORT_STROKE_COLORS[edgeKind];
                 const isDashed = isMultiHop || edge.transport === 'turn' || !edge.bidirectional;
-                const labelPos = edgeMeta.labelPositions.get(edge.key) ?? {
-                  x: (a.x + b.x) / 2,
-                  y: (a.y + b.y) / 2 - 11,
-                  width: pillW,
-                  height: 17,
-                };
 
                 return (
                   <g key={edge.key} data-topology-edge={edge.key} data-edge-highlighted={isRouteEdge ? 'true' : 'false'}
                     opacity={hasFocus ? (isRouteEdge ? 1 : 0.22) : edge.onSelfSpt ? 0.92 : 0.45}>
-                    <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={strokeColor}
+                    <path d={labelPos.path} fill="none" stroke={strokeColor}
                       strokeWidth={isRouteEdge ? 3.2 : edge.onSelfSpt ? 2 : 1.3}
                       strokeDasharray={isDashed ? '6 4' : undefined} strokeLinecap="round">
                       {isRouteEdge && <animate attributeName="stroke-dashoffset" from="20" to="0" dur="0.9s" repeatCount="indefinite" />}
-                    </line>
+                    </path>
                     <rect x={labelPos.x - labelPos.width / 2} y={labelPos.y - labelPos.height / 2} width={labelPos.width} height={labelPos.height} rx="3" fill="rgba(7, 13, 24, 0.92)"
                       stroke={strokeColor} strokeWidth={isRouteEdge ? 1.3 : 0.85} />
                     <text x={labelPos.x} y={labelPos.y + 3} textAnchor="middle" fill={isRouteEdge ? '#FFFFFF' : strokeColor}
@@ -276,10 +270,12 @@ export function MeshTopologyWindow({
                     <circle r="21" fill={isFocused ? '#12304A' : '#0D1B2D'} stroke={ringColor} strokeWidth={node.isSelf || node.isOwner || node.isActingHost ? 2.6 : 1.9} />
                     <text y="-1" textAnchor="middle" fill="#F1F6FC" fontSize="11" fontWeight="700">{node.seat.short}</text>
                     <text y="11" textAnchor="middle" fill={ringColor} fontSize="8.2" fontFamily="Consolas, Menlo, monospace">{getDeviceShortTag(node.deviceClass)}</text>
-                    {(node.isOwner || node.isActingHost) && <text y="-25" textAnchor="middle" fill={node.isOwner ? '#7CE6FC' : '#F4A261'} fontSize="11">★</text>}
-                    <text y="34" textAnchor="middle" fill="#E5F0FA" fontSize="10.5" fontWeight={isFocused || node.isSelf ? '700' : '500'}>
-                      {node.displayName.length > 12 ? `${node.displayName.slice(0, 11)}…` : node.displayName}
-                    </text>
+                    <g paintOrder="stroke" stroke="#070E18" strokeWidth="3" strokeLinejoin="round">
+                      {(node.isOwner || node.isActingHost) && <text y="-25" textAnchor="middle" fill={node.isOwner ? '#7CE6FC' : '#F4A261'} fontSize="11">★</text>}
+                      <text y="34" textAnchor="middle" fill="#E5F0FA" fontSize="10.5" fontWeight={isFocused || node.isSelf ? '700' : '500'}>
+                        {node.displayName.length > 12 ? `${node.displayName.slice(0, 11)}…` : node.displayName}
+                      </text>
+                    </g>
                   </g>
                 );
               })}
