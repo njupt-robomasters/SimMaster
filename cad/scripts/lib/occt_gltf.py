@@ -27,6 +27,17 @@ from OCP.TopoDS import TopoDS
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_STEP_DIR = REPO_ROOT / "cad" / "raw"
 DEFAULT_ASSETS_DIR = REPO_ROOT / "assets"
+SHARED_TEXTURES = "../../textures/"
+
+
+def external_image(glb: Path, uri: str) -> dict:
+    """Use the original PNG when present, or the packed WebP from an existing asset tree."""
+    source = (glb.parent / uri).resolve()
+    if source.is_file():
+        return {"uri": uri}
+    if source.with_suffix(".webp").is_file():
+        return {"uri": Path(uri).with_suffix(".webp").as_posix(), "mimeType": "image/webp"}
+    raise FileNotFoundError(f"Missing texture {uri} for {glb}")
 
 
 def sha256_file(path: Path) -> str:
@@ -104,7 +115,7 @@ def smooth_finish(name: str) -> bool:
 class Geometry:
     """Lossless glTF 2.0 binary scene builder preserving exact analytic normals, hard edges & material extras."""
 
-    def __init__(self, tex_prefix: str = "../textures/"):
+    def __init__(self, tex_prefix: str = SHARED_TEXTURES):
         self.tex_prefix = tex_prefix
         self.parts = defaultdict(list)
         self.triangle_counts = defaultdict(
@@ -224,7 +235,7 @@ class Geometry:
 
         def tex(name):
             uri = self.tex_prefix + name + ".png"
-            item = {"uri": uri}
+            item = external_image(out, uri)
             if item not in images:
                 images.append(item)
                 textures.append(dict(source=len(images) - 1, sampler=0))
@@ -507,7 +518,7 @@ def write_simple_glb(out_path: Path, materials_spec: list, primitives_data: list
     def get_tex(uri: str) -> int:
         if uri not in uri_to_tex:
             img_idx = len(images)
-            images.append({"uri": uri})
+            images.append(external_image(out_path, uri))
             tex_idx = len(textures)
             textures.append({"source": img_idx})
             uri_to_tex[uri] = tex_idx

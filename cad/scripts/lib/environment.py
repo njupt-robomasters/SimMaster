@@ -124,8 +124,15 @@ def prepare_textures(assets, archives):
     Image.new("RGB", (1, 1), (128, 128, 255)).save(assets / "flat-normal.png")
 
 
+def has_textures(assets_dir):
+    required = {f"{kind}-{channel}" for kind in (*SETS, "court", "deck") for channel in ("color", "normal", "mr")}
+    required.update({"cad-mr", "led-emission", "flat-normal"})
+    available = {p.stem for p in (assets_dir / "textures").glob("*") if p.suffix in (".png", ".webp") and p.is_file()}
+    return required <= available
+
+
 def build_textures(assets_dir=DEFAULT_ASSETS_DIR, archives=REPO_ROOT / "cad/patched/ambientcg"):
-    assets = assets_dir / "arenas/rmuc2027_7v7/textures"
+    assets = assets_dir / "textures"
     assets.mkdir(parents=True, exist_ok=True)
     archives.mkdir(parents=True, exist_ok=True)
     digests = [
@@ -238,8 +245,8 @@ def add_venue(a):
 
 
 def build_venue(assets_dir=DEFAULT_ASSETS_DIR):
-    output = assets_dir / "venues/default_studio"
-    hall = Geometry("../../arenas/rmuc2027_7v7/textures/")
+    output = assets_dir / "environments/default_studio"
+    hall = Geometry()
     add_venue(hall)
-    hall.save(output / "venue.glb", node_name="Studio")
+    hall.save(output / "stadium.glb", node_name="Studio")
     make_stadium_environment(output / "env.hdr")

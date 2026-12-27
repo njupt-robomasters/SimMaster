@@ -6,16 +6,16 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def run_step2(scenes, assets_dir: Path):
+def run_step2(scenes, assets_dir: Path, cad_dir: Path = REPO_ROOT / "cad"):
     from lib.arenas import (
         export_1v1_field, export_3v3_field, export_lab_flat_field, export_7v7_field, build_perimeters,
     )
     from lib.props import SOURCE_7V7_SHA256, export_7v7_props
-    from lib.environment import build_textures, build_venue
+    from lib.environment import build_textures, build_venue, has_textures
 
     results = {}
-    if not (assets_dir / "arenas/rmuc2027_7v7/textures/court-color.png").is_file():
-        build_textures(assets_dir)
+    if not has_textures(assets_dir):
+        build_textures(assets_dir, cad_dir / "patched/ambientcg")
     build_venue(assets_dir)
     build_perimeters(assets_dir, scenes)
     if "7v7" in scenes:
@@ -61,7 +61,7 @@ def main():
         from lib.step_import import import_arena
         scenes = {key: import_arena(key, args.step_dir, work) if key != "lab_flat" else None for key in arenas}
         if 2 in steps:
-            step2_res = run_step2(scenes, args.assets_dir)
+            step2_res = run_step2(scenes, args.assets_dir, args.cad_dir)
         del scenes
     if 3 in steps:
         from lib.derived import run_step3

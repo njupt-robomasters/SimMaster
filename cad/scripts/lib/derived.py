@@ -277,7 +277,7 @@ def export_arena_physics_7v7(assets_dir: Path):
     if not (arena / 'physics' / 'props.xml').is_file():
         raise FileNotFoundError('Generate the official prop assembly with --arena 7v7 --steps 2 first.')
     ET.SubElement(mj, "include", file="props.xml")
-    write_arena_xml(mj, arena / "physics" / "arena.xml")
+    write_arena_xml(mj, arena / "physics" / "mujoco.xml")
 
 
 def render_tactical_minimap(out_path: Path, buckets: dict, half_w: float, half_d: float, out_w: int, out_h: int, palette: dict):
@@ -364,7 +364,7 @@ def export_arena_physics_lab_flat(assets_dir: Path):
         contype="1", conaffinity="2", friction="1.0 0.01 0.002",
         solref="0.008 1.2", solimp="0.9 0.95 0.002", rgba="0.22 0.25 0.29 1",
     )
-    write_arena_xml(mj, assets_dir / "arenas" / "lab_flat" / "physics" / "arena.xml")
+    write_arena_xml(mj, assets_dir / "arenas" / "lab_flat" / "physics" / "mujoco.xml")
 
 
 def add_mat(wb, name, x, y, half_x, half_y, height):
@@ -462,7 +462,7 @@ def export_arena_physics_1v1(assets_dir: Path):
             idx += 1
         print(f"[Step 3] 1V1 extracted {idx} exact oriented barrier boxes", flush=True)
 
-    write_arena_xml(mj, assets_dir / "arenas" / "rmul2027_1v1" / "physics" / "arena.xml")
+    write_arena_xml(mj, assets_dir / "arenas" / "rmul2027_1v1" / "physics" / "mujoco.xml")
 
 
 def export_arena_physics_3v3(assets_dir: Path):
@@ -508,7 +508,7 @@ def export_arena_physics_3v3(assets_dir: Path):
         solid('supply', .403, [(5.3,-4), (5.95,-4), (6,-3.95), (6,-3.6),
                                (5.95,-3.55), (5.3,-3.55), (5.25,-3.6), (5.25,-3.95)])
 
-    write_arena_xml(mj, assets_dir / "arenas" / "rmul2027_3v3" / "physics" / "arena.xml")
+    write_arena_xml(mj, assets_dir / "arenas" / "rmul2027_3v3" / "physics" / "mujoco.xml")
 
 
 def run_step3(arenas, assets_dir: Path, step2_results=None):
