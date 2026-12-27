@@ -44,6 +44,8 @@ Windows 用 `.\SimMaster.ps1 desktop` 启动。`--package latest` 选择本机 R
 
 `verify-mcu-debug.mjs` 拉起成品引擎，在隔离配置目录逐板测量。调试服务仅使用 `127.0.0.1:0`，第二个代理从 SWD 文件发现端点，随后验证 `halt`、`mdw`、`resume`、带空格路径的 `program ... verify reset`、独立 `verify_image`、GDB 硬件断点、内存读写与还原。FastTcl 每 10 ms 读取 `uwTick` 和 DWT，1 秒内采 101 点，以首尾墙钟计算实测频率。界面示波器使用独立的仿真时间轴，CSV 按 WS 样本逐点复核。
 
+握手后每个 WebSocket 连接可发 `mcu.scopeSubscribe`，载荷为 `{"enabled":true}` 或 `{"enabled":false}`，无需等待回包。最后一个订阅者关闭或断开后停止采样。订阅跟随连接跨后端保留，其他配置仍要求控制租约。同席位跟随窗口显示活动后端，接管时沿用当前会话，用户主动切换时才修改本地启动偏好。
+
 ```sh
 node scripts/verify-mcu-desktop.mjs --package latest
 node scripts/verify-mcu-rtos.mjs --package latest

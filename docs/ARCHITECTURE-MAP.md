@@ -49,7 +49,7 @@ markmap:
 - **宿主 (`SimMaster.Engine`)**：.NET 8 Kestrel 严格回环 `127.0.0.1:18740`（无 mDNS / 无局域网 Web 服）
   - 单一控制权租约（`ActiveControllerClientId` + 原子接管 `control.takeover`）
   - `EngineCapabilities` 声明 `availableMcuBackends`、`canUseOpenOcd`、`canUseNativeRender` 与 `canBridgeWslSensors`。macOS 使用 WebGPU / WebGL2，支持 MCU 与 OpenOCD
-  - 单车 HIL 切换后端时重启会话，串行释放旧板卡与调试端点。可选的 100 Hz 采样按仿真时钟分批随 `mcu.hilPose` 下发
+  - 单车 HIL 切换后端时重启会话，串行释放旧板卡与调试端点。控制端与同席位跟随端通过 `mcu.scopeSubscribe` 分别订阅。任一连接订阅时，100 Hz 样本按仿真时钟随 `mcu.hilPose` 分批下发。跟随及接管复用当前后端，保留本地偏好
 - **核心与物理 (`SimMaster.Core`, `SimMaster.Physics`)**
   - 2027 赛规模型、声明式机器人/板卡包校验
   - 进程内原生 MuJoCo 3.17.0 单车 1 kHz 锁步物理
