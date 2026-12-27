@@ -3,6 +3,35 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 const bundleId = 'org.simmaster.desktop';
+const macLocales = ['en', 'zh_CN', 'zh_TW'];
+export const includeMacLocale = name =>
+  !name.endsWith('.lproj') || macLocales.includes(path.basename(name, '.lproj'));
+
+// The Windows ICO already contains the hand-sized PNGs. Reuse them in the
+// macOS iconset to keep the Dock, Finder and menus crisp at either pixel scale.
+async function makeAppIcon(layout, sources) {
+  const iconset = path.join(layout.resources, 'SimMaster.iconset');
+  const ico = await fs.readFile(sources.iconIco);
+  const sizes = new Map([[512, await fs.readFile(sources.iconPng)]]);
+  for (let i = 0; i < ico.readUInt16LE(4); i++) {
+    const entry = 6 + i * 16;
+    const offset = ico.readUInt32LE(entry + 12);
+    const data = ico.subarray(offset, offset + ico.readUInt32LE(entry + 8));
+    if (data.readUInt32BE() === 0x89504e47) sizes.set(ico[entry] || 256, data);
+  }
+  await fs.mkdir(iconset);
+  try {
+    for (const size of [16, 32, 128, 256, 512]) for (const scale of [1, 2]) {
+      const image = sizes.get(size * scale);
+      if (!image) continue;
+      const file = 'icon_' + size + 'x' + size + (scale === 2 ? '@2x.png' : '.png');
+      await fs.writeFile(path.join(iconset, file), image);
+    }
+    execFileSync('iconutil', ['-c', 'icns', iconset, '-o', path.join(layout.resources, 'SimMaster.icns')]);
+  } finally {
+    await fs.rm(iconset, { recursive: true, force: true });
+  }
+}
 
 async function brandExecutable(contents, original, name, metadata) {
   const binaries = path.join(contents, 'MacOS');
@@ -25,9 +54,10 @@ export async function configureMacBundle(layout, sources, version, rid) {
     CFBundleShortVersionString: version,
     CFBundleVersion: version.split('-')[0],
     CFBundleIconFile: 'SimMaster.icns',
+    CFBundleLocalizations: macLocales,
     CFBundleURLTypes: [{ CFBundleURLName: bundleId, CFBundleURLSchemes: ['simmaster'] }],
   });
-  execFileSync('sips', ['-s', 'format', 'icns', sources.iconPng, '--out', path.join(layout.resources, 'SimMaster.icns')]);
+  await makeAppIcon(layout, sources);
   await fs.rm(path.join(layout.resources, 'electron.icns'), { force: true });
 
   // Chromium computes helper paths from the main executable name.

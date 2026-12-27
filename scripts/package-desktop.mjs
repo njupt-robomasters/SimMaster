@@ -23,7 +23,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { desktopLayout } from './desktop-layout.mjs';
 import { stageDesktopFirmware } from './desktop-firmware.mjs';
-import { configureMacBundle, signMacBundle } from './macos-bundle.mjs';
+import { configureMacBundle, includeMacLocale, signMacBundle } from './macos-bundle.mjs';
 import { boardDescriptionNames } from './board-repl.mjs';
 import {
   MUJOCO_VERSION,
@@ -279,7 +279,7 @@ export function makeEngineStageFilter(engineRoot, spec = null) {
   };
 }
 
-function resolvePythonCommand() {
+export function resolvePythonCommand() {
   if (cachedPythonCmd) return cachedPythonCmd;
   const candidates = process.platform === 'win32'
     ? [
@@ -1061,7 +1061,7 @@ async function assertTrueZipMagic(zipPath) {
   }
 }
 
-async function createZipArchive(srcDir, destZip, { posixExec = false } = {}) {
+export async function createZipArchive(srcDir, destZip, { posixExec = false } = {}) {
   await fs.mkdir(path.dirname(destZip), { recursive: true });
   const tmpZip = path.join(path.dirname(destZip), `.${path.basename(destZip)}.tmp-${Date.now()}`);
   await fs.rm(tmpZip, { force: true });
@@ -1110,6 +1110,9 @@ async function createZipArchive(srcDir, destZip, { posixExec = false } = {}) {
     '            compression = zipfile.ZIP_STORED if "/assets/audio/" in ("/" + rel) else zipfile.ZIP_DEFLATED',
     '            if os.path.islink(full) and posix_flag:',
     '                target = os.readlink(full)',
+    '                base = os.path.realpath(src)',
+    '                if os.path.isabs(target) or os.path.commonpath([base, os.path.realpath(full)]) != base:',
+    '                    raise ValueError("Unsafe archive symlink: " + rel)',
     '                zi = zipfile.ZipInfo(rel)',
     '                zi.create_system = 3',
     '                zi.compress_type = zipfile.ZIP_STORED',
@@ -1122,7 +1125,8 @@ async function createZipArchive(srcDir, destZip, { posixExec = false } = {}) {
     '                zi.compress_type = compression',
     '                zi.create_system = 3',
     '                mode = 0o100755 if is_exec_entry(full, rel, st) else 0o100644',
-    '                if "/runtime/firmware/original/" in ("/" + rel): mode = 0o100444',
+    '                if "/runtime/firmware/original/" in ("/" + rel) or ("/firmware/" in rel and rel.lower().endswith(".elf")):',
+    '                    mode = 0o100444',
     '                zi.external_attr = (mode << 16)',
     '                with open(full, "rb") as src_f, zf.open(zi, "w") as dst_f:',
     '                    shutil.copyfileobj(src_f, dst_f, 1024 * 1024)',
@@ -1341,7 +1345,7 @@ async function sha256File(filePath) {
   });
 }
 
-async function writeSha256Sums(distDir) {
+export async function writeSha256Sums(distDir) {
   await fs.mkdir(distDir, { recursive: true });
   const entries = await fs.readdir(distDir, { withFileTypes: true });
   const zipFiles = entries
@@ -1452,6 +1456,11 @@ export async function stageDesktopRuntimes({ stageDir, sources, spec }) {
       await fs.chmod(path.join(proxyDst, 'bin', 'openocd'), 0o755);
       await fs.chmod(path.join(engineDst, spec.engineBin), 0o755);
       if (spec.platformDir === 'linux') await fs.chmod(path.join(engineDst, 'sim-child'), 0o755);
+    }
+    if (layout.bundle) {
+      // Match the package-root OpenOCD entry on every platform, while keeping
+      // the actual proxy and its runtime self-contained in the relocatable .app.
+      await fs.symlink(path.relative(stageDir, proxyDst), path.join(stageDir, 'openocd_proxy'), 'dir');
     }
     engineBundled = true;
   }
@@ -1661,7 +1670,7 @@ export async function verifyStandaloneDesktopStage(stageDir, { spec, sources = {
     if (!isSelfContainedEngineDir(stagedEngineDir, spec)) {
       throw new Error(`Standalone verification failed: ${stagedEngineDir} is not a self-contained .NET 8 publish.`);
     }
-    if (!hasOpenOcdProxy(layout.proxyRoot, spec)) {
+    if (!hasOpenOcdProxy(layout.proxyRoot, spec) || (layout.bundle && !hasOpenOcdProxy(stageDir, spec))) {
       throw new Error('Standalone verification failed: missing openocd_proxy executable or scripts.');
     }
     const proxyBin = path.join(layout.proxy, 'bin');
@@ -1863,6 +1872,7 @@ async function finalizeDesktopStage(stageDir, opts, sources, appVersion, release
   if (layout.bundle) signMacBundle(layout);
   if (rid === detectHostRid()) {
     verifyOpenOcdLaunch(path.join(layout.proxy, proxyFiles(spec)[0]));
+    if (layout.bundle) verifyOpenOcdLaunch(path.join(stageDir, 'openocd_proxy', proxyFiles(spec)[0]));
     if (sources.qemuDir) {
       const qemuBin = path.join(layout.runtime, 'qemu', layout.qemuBin);
       const result = spawnSync(qemuBin, ['-machine', 'help'], { encoding: 'utf8', timeout: 10000, windowsHide: true });
@@ -1907,7 +1917,8 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
     await fs.mkdir(stageDir, { recursive: true });
 
     const layout = desktopLayout(stageDir, spec);
-    const includeRuntime = (_src, entry) => entry.name !== 'default_app.asar';
+    const includeRuntime = (_src, entry) => entry.name !== 'default_app.asar' &&
+      (!layout.bundle || includeMacLocale(entry.name));
     if (layout.bundle) {
       await copyDir(path.join(sources.electronDist, spec.electronBin), layout.bundle, includeRuntime);
       await configureMacBundle(layout, sources, appVersion, rid);
@@ -2114,7 +2125,7 @@ async function main() {
         `  --rid, -r <rid>        Target RID: win-x64, linux-x64, osx-arm64 (default: ${detectHostRid()})`,
         `  --output, -o <dir>     Release output directory (default: ${path.join(REPO_ROOT, 'release')})`,
         '  --version <ver>        Explicit release tag (e.g. v0.14.0 omits timestamp; non-tag dev builds use YYYYMMDD-HHmm-<sha>)',
-        '  --firmware-dir <dir>   Stage <profile>/<firmware>.elf for desktop and refresh asset hashes',
+        '  --firmware-dir <dir>   Stage stripped factory <profile>/<firmware>.elf and refresh asset hashes',
         '  --extra-firmware-dir <dir>  Archive original ELF images in runtime/firmware/original',
         '  --with-qemu            Require a built build/qemu/<rid>/ runtime in the desktop package',
         '  --skip-zip             Build unpacked directories only; skip creating .zip archives',
@@ -2244,7 +2255,7 @@ async function main() {
 
     const localesDir = path.join(sources.electronDist, 'locales');
     const eSize = await measureDir(sources.electronDist, (full, entry) => {
-      if (entry.name === 'default_app.asar') return false;
+      if (entry.name === 'default_app.asar' || (opts.spec.platformDir === 'macos' && !includeMacLocale(entry.name))) return false;
       if (path.dirname(full) === localesDir && entry.isFile()) {
         return ALLOWED_ELECTRON_LOCALES.has(entry.name);
       }

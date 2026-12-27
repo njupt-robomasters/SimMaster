@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { stageDesktopFirmware } from '../desktop-firmware.mjs';
+import { stageDesktopFirmware, preserveLoads } from '../desktop-firmware.mjs';
 import { desktopLayout } from '../desktop-layout.mjs';
 import { parseArgs, stageDesktopRuntimes } from '../package-desktop.mjs';
 
@@ -40,6 +40,7 @@ test('desktop ECU overlay updates the file, bundle and manifest digests and only
   assert.equal(staged.files[0].sha256, crypto.createHash('sha256').update(elf).digest('hex'));
   assert.equal(staged.files[0].sizeBytes, 52);
   assert.deepEqual(await fs.readFile(target), elf);
+  assert.equal((await fs.stat(target)).mode & 0o200, 0);
   assert.equal(staged.totalBytes, 61);
   assert.equal(staged.maxSingleFileBytes, 52);
   assert.equal(staged.bundles.demo.totalBytes, 52);
@@ -97,3 +98,27 @@ for (const rid of ['osx-arm64', 'linux-x64', 'win-x64']) {
     }
   });
 }
+
+test('stripped firmware preserves each LOAD byte and separate zero-fill extents', () => {
+  const elf = Buffer.alloc(124);
+  elf.writeUInt32LE(0x8000001, 24);
+  elf.writeUInt32LE(52, 28);
+  elf.writeUInt16LE(32, 42);
+  elf.writeUInt16LE(2, 44);
+  elf.writeUInt32LE(1, 52);
+  elf.writeUInt32LE(116, 56);
+  elf.writeUInt32LE(8, 68);
+  elf.writeUInt32LE(8, 72);
+  elf.writeUInt32LE(1, 84);
+  elf.writeUInt32LE(0x20000000, 92);
+  elf.writeUInt32LE(256, 104);
+  const factory = Buffer.from(elf);
+  factory.writeUInt32LE(2048, 104);
+  preserveLoads(elf, factory);
+  assert.deepEqual(factory, elf);
+  for (const byte of [24, 60, 64, 68, 72, 76, 92, 116, 123]) {
+    const broken = Buffer.from(elf);
+    broken[byte] ^= 1;
+    assert.throws(() => preserveLoads(elf, broken), /PT_LOAD/);
+  }
+});
