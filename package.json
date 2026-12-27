@@ -1,7 +1,7 @@
 {
   "name": "simmaster",
   "version": "0.1.0",
-  "description": "SimMaster 2027 cross-platform robotics simulation platform",
+  "description": "SimMaster — RoboMaster Embedded & Algorithm Simulation Platform",
   "repository": {
     "type": "git",
     "url": "https://github.com/njupt-robomasters/SimMaster.git"

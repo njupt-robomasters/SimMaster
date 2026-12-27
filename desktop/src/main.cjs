@@ -975,7 +975,7 @@ function createMainWindow() {
     minWidth: 800,
     minHeight: 540,
     backgroundColor: '#090d14',
-    title: 'SimMaster 2027',
+    title: 'SimMaster',
     ...(windowIcon ? { icon: windowIcon } : {}),
     autoHideMenuBar: true,
     show: !cli.headless,

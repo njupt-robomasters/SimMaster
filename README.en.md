@@ -2,9 +2,9 @@
 
 <img src="desktop/resources/icon.png" alt="SimMaster" width="92" height="92" />
 
-<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;机甲大师全流程仿真平台</h2>
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;RoboMaster Embedded &amp; Algorithm Simulation Platform</h2>
 
-An open-source simulation platform for **RoboMaster 2027** covering **direct gameplay, MCU firmware emulation, auto-aim vision, and SLAM navigation**.<br />
+An open-source embedded & algorithm simulation platform for **RoboMaster 2027** covering **direct gameplay, MCU firmware emulation, auto-aim vision, and SLAM navigation**.<br />
 The **Web edition** supports direct control in a 3D arena and online play. The **Desktop edition** runs STM32F407 and STM32H723 firmware on Renode 1.17.1 or QEMU in lockstep with native MuJoCo at 1 kHz. Windows and Linux also support virtual cameras, USB CDC and MID-360 through USB/IP and UDP.
 
 <p>
@@ -191,13 +191,13 @@ python3 SimSensors.py lidar check      # Verify MID-360 UDP discovery, point clo
 
 ### Open-Source 3D Arena & Robot Assets (CC BY-NC-SA 4.0)
 
-Derived 3D arena, prop, and standard robot assets remain under **[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)** (Attribution-NonCommercial-ShareAlike 4.0 International):
+The bundled 2027 arena and standard robot 3D derivative assets are adapted from the open-source mechanical works below with **secondary modifications and simulation reconstruction**, remaining under **[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)** (Attribution-NonCommercial-ShareAlike 4.0 International). Note that both built-in robots have **modified motor models, gear ratios, selected mechanical details, and sensor/MCU configurations** for simulation and bundled firmware—they do not represent 1:1 stock hardware of the original teams; always refer to each robot's `robot.json`, `ecu.json`, and `physics/mujoco.xml` (see [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) for modification details):
 
 | # | Category | Original Open-Source Work | Authors / Teams | Source |
 | :---: | :--- | :--- | :--- | :--- |
 | **1** | **Official Arena** | `RMU 2027 场地图纸 & 可移动道具开源` | DJI / RoboMaster Organizing Committee | [RoboMaster BBS #1970956](https://bbs.robomaster.com/article/1970956) |
 | **2** | **Wheel-Legged Infantry** | `【RM2026-串联腿步兵机械结构开源】` | Nanjing University of Aeronautics and Astronautics Jincheng College · Born of Fire | [RoboMaster BBS #1938192](https://bbs.robomaster.com/article/1938192) |
-| **3** | **Tunnel Sentry** | `【RM2026-元胤哨兵机器人机械结构开源】` | South China University of Technology · South China Tigers (converted by NJUPT · Potential Team) | [RoboMaster BBS #1969791](https://bbs.robomaster.com/article/1969791) |
+| **3** | **Tunnel Sentry** | `【RM2026-元胤哨兵机器人机械结构开源】` | South China University of Technology · South China Tigers | [RoboMaster BBS #1969791](https://bbs.robomaster.com/article/1969791) |
 
 <sub>Notice: RoboMaster / RMUC / RMUL names and official marks belong to SZ DJI Technology Co., Ltd. / RoboMaster Organizing Committee. SimMaster is an independent non-commercial open-source community project.</sub>
 

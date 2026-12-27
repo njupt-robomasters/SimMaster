@@ -2,9 +2,9 @@
 
 <img src="desktop/resources/icon.png" alt="SimMaster" width="92" height="92" />
 
-<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;机甲大师全流程仿真平台</h2>
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;机甲大师电控 &amp; 算法仿真平台</h2>
 
-面向 **RoboMaster 2027** 的开源仿真平台，覆盖 **游戏直控、单片机仿真、自瞄仿真与导航仿真** 四大场景。<br />
+面向 **RoboMaster 2027** 的开源电控 & 算法仿真平台，覆盖 **游戏直控、单片机仿真、自瞄仿真与导航仿真** 四大场景。<br />
 **网页端**支持 3D 赛场直控和跨网联机。**桌面端**可用 Renode 1.17.1 或 QEMU 运行 STM32F407 / STM32H723 电控固件，与原生 MuJoCo 以 1 kHz 锁步。Windows 与 Linux 还可通过 USB/IP、UDP 将相机、USB CDC 串口与 MID-360 接入战队的视觉和导航程序。
 
 <p>
@@ -191,13 +191,13 @@ python3 SimSensors.py lidar check      # 校验 MID-360 UDP 发现、点云与 I
 
 ### 开源 3D 赛场与机器人资产致谢（CC BY-NC-SA 4.0）
 
-本项目内置的 2027 赛场与标准战车 3D 衍生资产源自 RoboMaster 官方与高校战队开源成果，沿用 **[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)**（署名-非商业性使用-相同方式共享）许可协议：
+本项目内置的 2027 赛场与标准战车 3D 衍生资产均基于以下开源结构进行**二次修改与仿真重建**，沿用 **[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)**（署名-非商业性使用-相同方式共享）许可协议。其中两款内置战车已针对仿真与配套固件**调整了电机型号、减速比、局部机械结构及传感器/控制板配置**，并非原开源战队的 1:1 实车参数；请以各车型目录内的 `robot.json`、`ecu.json` 与 `physics/mujoco.xml` 为准（修改明细见 [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md)）：
 
 | 序号 | 资产类别 | 原开源作品 | 原作者 / 开源战队 | 来源链接 |
 | :---: | :--- | :--- | :--- | :--- |
 | **1** | **官方场地开源** | `RMU 2027 场地图纸 & 可移动道具开源` | DJI / RoboMaster 组委会 | [RoboMaster 论坛 #1970956](https://bbs.robomaster.com/article/1970956) |
 | **2** | **轮腿步兵开源** | `【RM2026-串联腿步兵机械结构开源】` | 南京航空航天大学金城学院 · Born of Fire 战队 | [RoboMaster 论坛 #1938192](https://bbs.robomaster.com/article/1938192) |
-| **3** | **过洞哨兵开源** | `【RM2026-元胤哨兵机器人机械结构开源】` | 华南理工大学 · 华南虎战队（经南京邮电大学 · Potential 战队模型转换） | [RoboMaster 论坛 #1969791](https://bbs.robomaster.com/article/1969791) |
+| **3** | **过洞哨兵开源** | `【RM2026-元胤哨兵机器人机械结构开源】` | 华南理工大学 · 华南虎战队 | [RoboMaster 论坛 #1969791](https://bbs.robomaster.com/article/1969791) |
 
 <sub>声明：RoboMaster / RMUC / RMUL 名称与官方标识归深圳市大疆创新科技有限公司 / RoboMaster 组委会所有；SimMaster 为社区非商业开源仿真项目。</sub>
 

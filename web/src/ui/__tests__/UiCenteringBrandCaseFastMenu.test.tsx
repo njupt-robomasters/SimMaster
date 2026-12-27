@@ -201,25 +201,25 @@ describe('2. Exact Mixed-Case Brand "SimMaster" Across All Sub-Pages & Static Sc
     expect(violations).toEqual([]);
   });
 
-  it('sets web/index.html page title and MainMenuPanel tagline to SimMaster 机甲大师软件全流程仿真 without ROBOMASTER logo', () => {
+  it('sets web/index.html page title and MainMenuPanel tagline to SimMaster 机甲大师电控 & 算法仿真 without ROBOMASTER logo', () => {
     const indexHtmlPath = path.resolve(__dirname, '../../../index.html');
     const indexHtml = fs.readFileSync(indexHtmlPath, 'utf8');
-    expect(indexHtml).toContain('<title>SimMaster 机甲大师软件全流程仿真</title>');
+    expect(indexHtml).toContain('<title>SimMaster 机甲大师电控 &amp; 算法仿真</title>');
     expect(indexHtml).toContain('href="./assets/images/brand/app-icon.png"');
 
     const zhMenuHtml = renderWithI18n(<MainMenuPanel />, 'zh-CN');
     expect(zhMenuHtml).toContain('data-brand-tagline');
-    expect(zhMenuHtml).toContain('机甲大师软件全流程仿真');
+    expect(zhMenuHtml).toContain('机甲大师电控 &amp; 算法仿真');
     expect(zhMenuHtml).toContain('SimMaster');
     expect(zhMenuHtml).toContain('images/brand/wordmark-white.svg');
     expect(zhMenuHtml).not.toContain('ROBOMASTER');
     expect(zhMenuHtml).not.toContain('emblem.png');
-    expect(zhMenuHtml.indexOf('机甲大师软件全流程仿真')).toBeLessThan(zhMenuHtml.indexOf('SimMaster'));
+    expect(zhMenuHtml.indexOf('机甲大师电控 &amp; 算法仿真')).toBeLessThan(zhMenuHtml.indexOf('SimMaster'));
 
     const enMenuHtml = renderWithI18n(<MainMenuPanel />, 'en-US');
-    expect(enMenuHtml).toContain('Full-Stack RoboMaster Software Simulation');
+    expect(enMenuHtml).toContain('RoboMaster Embedded &amp; Algorithm Simulation');
     expect(enMenuHtml).not.toContain('ROBOMASTER');
-    expect(enMenuHtml.indexOf('Full-Stack RoboMaster Software Simulation')).toBeLessThan(
+    expect(enMenuHtml.indexOf('RoboMaster Embedded &amp; Algorithm Simulation')).toBeLessThan(
       enMenuHtml.indexOf('SimMaster'),
     );
   });
