@@ -8,55 +8,23 @@ using SimMaster.Physics;
 namespace SimMaster.Engine.Services;
 
 /// <summary>
-/// Discovers shared assets (manifest.json, arenas, robots, venues), portable Renode runtime,
+/// Discovers shared assets (manifest.json, arenas, robots, environments), portable Renode runtime,
 /// and native render asset compatibility.
 /// Catalog-driven robot resolution without hardcoded profile IDs.
 /// </summary>
 public static class EngineAssetLocator
 {
-    public const string RootAssetManifestFileName = "manifest.json";
+    public const string RootAssetManifestFileName = AssetSlotLocator.RootAssetManifestFileName;
 
     public static AssetSlotPaths DiscoverAssets(string? explicitAssetsDir)
     {
         if (!string.IsNullOrWhiteSpace(explicitAssetsDir) && Directory.Exists(explicitAssetsDir))
-            return BuildAssetSlotPaths(Path.GetFullPath(explicitAssetsDir));
+            return BuildAssetSlotPaths(explicitAssetsDir);
 
         return AssetSlotLocator.Discover();
     }
 
-    public static AssetSlotPaths BuildAssetSlotPaths(string assetsRootDir)
-    {
-        var root = Path.GetFullPath(assetsRootDir);
-        var robotsDir = Path.Combine(root, "robots");
-        return new AssetSlotPaths(
-            RepoRoot: Directory.GetParent(root)?.FullName,
-            AssetsRootDir: root,
-            Rmuc2027FieldGlbPath: ExistingFile(root, "arenas", "rmuc2027_7v7", "field.glb"),
-            BgmTrackPath: ExistingFile(root, "audio", "robot_heart.mp3") ?? ExistingFile(root, "audio", "robot_heart.wav"),
-            MatchPrepTrackPath: ExistingFile(root, "audio", "prep_3min.mp3") ?? ExistingFile(root, "audio", "prep_3min.wav"),
-            MatchStartCuePath: ExistingFile(root, "audio", "countdown_5s.mp3") ?? ExistingFile(root, "audio", "countdown_5s.wav"),
-            MatchBattleTrackPath: ExistingFile(root, "audio", "match_loop.mp3") ?? ExistingFile(root, "audio", "match_loop.wav"),
-            MatchFinishCuePath: ExistingFile(root, "audio", "match_end.mp3") ?? ExistingFile(root, "audio", "match_end.wav"),
-            EmblemMarkPath: ExistingFile(root, "images", "brand", "emblem.png"),
-            BrandWordmarkPath: ExistingFile(root, "images", "brand", "wordmark-white.svg"),
-            RobotIconsDir: ExistingDir(root, "images", "icons"),
-            Rmuc2027MinimapTopPath: ExistingFile(root, "arenas", "rmuc2027_7v7", "minimap.png"),
-            Rmul3v3FieldGlbPath: ExistingFile(root, "arenas", "rmul2027_3v3", "field.glb"),
-            Rmul1v1FieldGlbPath: ExistingFile(root, "arenas", "rmul2027_1v1", "field.glb"),
-            LabFlatFieldGlbPath: ExistingFile(root, "arenas", "lab_flat", "field.glb"),
-            Rmul3v3MinimapTopPath: ExistingFile(root, "arenas", "rmul2027_3v3", "minimap.png"),
-            Rmul1v1MinimapTopPath: ExistingFile(root, "arenas", "rmul2027_1v1", "minimap.png"),
-            LabFlatMinimapTopPath: ExistingFile(root, "arenas", "lab_flat", "minimap.png"),
-            DefaultVenueGlbPath: ExistingFile(root, "venues", "default_studio", "venue.glb"),
-            DefaultVenueEnvHdrPath: ExistingFile(root, "venues", "default_studio", "env.hdr"),
-            I18nDir: ExistingDir(root, "i18n"),
-            ArenaManifestPath: ExistingFile(root, "arenas", "manifest.json"),
-            AssetManifestPath: ExistingFile(root, RootAssetManifestFileName))
-        {
-            Vt13Faceplate = ExistingFile(root, "images", "ui", "vt13.svg"),
-            RobotRoots = Directory.Exists(robotsDir) ? [robotsDir] : []
-        };
-    }
+    public static AssetSlotPaths BuildAssetSlotPaths(string assetsRootDir) => AssetSlotLocator.FromRoot(assetsRootDir);
 
     public static string? DiscoverRenodeDir(string? explicitRenodeDir, string appRoot, string? repoRoot)
     {
@@ -208,11 +176,9 @@ public static class EngineAssetLocator
         foreach (var candidate in fallbackCandidates)
         {
             if (!Directory.Exists(candidate)) continue;
-            var candidateField = ExistingFile(candidate, "arenas", "rmuc2027_7v7", "field.glb")
-                ?? ExistingFile(candidate, "arenas", "lab_flat", "field.glb");
-            if (candidateField is not null)
+            var resolved = BuildAssetSlotPaths(candidate);
+            if (resolved.Rmuc2027FieldGlbPath is not null || resolved.LabFlatFieldGlbPath is not null)
             {
-                var resolved = BuildAssetSlotPaths(candidate);
                 logInfo("RENDER", $"Selected fallback assets for render: {resolved.AssetsRootDir}");
                 return resolved;
             }
@@ -263,17 +229,5 @@ public static class EngineAssetLocator
         catch { }
 
         return false;
-    }
-
-    private static string? ExistingFile(string root, params string[] parts)
-    {
-        var full = Path.Combine(new[] { root }.Concat(parts).ToArray());
-        return File.Exists(full) ? full : null;
-    }
-
-    private static string? ExistingDir(string root, params string[] parts)
-    {
-        var full = Path.Combine(new[] { root }.Concat(parts).ToArray());
-        return Directory.Exists(full) ? full : null;
     }
 }

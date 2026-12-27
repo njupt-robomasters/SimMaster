@@ -142,8 +142,8 @@ void RobotReader::add(const fs::path &folder) {
             return fallbackTexIdx;
         if (img->uri) {
             const auto resolvedPath = resolveImageUriPath(file.parent_path(), img->uri);
-            // Shared stickers live alongside complete profiles in robots/common.
-            if (!isInside(folder, resolvedPath) && !isInside(folder.parent_path() / "common", resolvedPath))
+            const auto stickerDir = folder.parent_path().parent_path() / "images" / "stickers";
+            if (!isInside(folder, resolvedPath) && !isInside(stickerDir, resolvedPath))
                 throw std::runtime_error("Robot texture outside package: " + resolvedPath.u8string());
             std::error_code ec;
             if (!fs::is_regular_file(resolvedPath, ec))
@@ -602,14 +602,15 @@ SharedRenderAssets::SharedRenderAssets(IRenderDevice *device, IDeviceContext *co
     const auto arenasDir = arenaDir.parent_path();
     const auto assetsRoot = arenasDir.parent_path();
 
-    fs::path venueFile = assetsRoot / "venues" / "default_studio" / "venue.glb";
+    const auto studio = assetsRoot / "environments" / "default_studio";
+    const auto venueFile = studio / "stadium.glb";
     if (fs::is_regular_file(venueFile)) {
         venue.load(device, context, venueFile, onProgress);
     }
 
     robot.load(device, context, robotRoot, onProgress);
 
-    fs::path hdrPath = assetsRoot / "venues" / "default_studio" / "env.hdr";
+    fs::path hdrPath = studio / "env.hdr";
     if (!fs::is_regular_file(hdrPath)) hdrPath = arenaDir / "env.hdr";
     if (!fs::is_regular_file(hdrPath)) hdrPath = arenaDir / "stadium.hdr";
     environment = loadImage(device, context, hdrPath, false, true);

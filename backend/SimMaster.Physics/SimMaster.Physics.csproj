@@ -7,7 +7,7 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
-    <EmbeddedResource Include="../../assets/robots/wheel_leg/physics/robot.xml" LogicalName="SimMaster.defaultRobot.xml" />
+    <EmbeddedResource Include="../../assets/robots/wheel_leg/physics/mujoco.xml" LogicalName="SimMaster.defaultRobot.mujoco.xml" />
     <InternalsVisibleTo Include="SimMaster.Engine.Tests" />
     <ProjectReference Include="..\SimMaster.Core\SimMaster.Core.csproj" />
   </ItemGroup>

@@ -20,7 +20,7 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
     private readonly string _tempRoot = Path.Combine(
         TestPaths.FindRepoRoot(), "tmp", "engine-test", $"hil-parity-{Guid.NewGuid():N}");
 
-    // Verified frontend mujoco-js@0.0.7 (MuJoCo 3.3.8 WASM) parity reference on shared assets/robots/wheel_leg/physics/robot.xml + lab_flat.
+    // Verified frontend mujoco-js@0.0.7 (MuJoCo 3.3.8 WASM) parity reference on shared assets/robots/wheel_leg/physics/mujoco.xml + lab_flat.
     // Verified symmetrically by web/src/sim/physics/__tests__/CrossEndPhysicsParity.test.ts.
     private const double WasmStandS1X = -0.005432;
     private const double WasmStandS1Y = -0.000033;
@@ -70,12 +70,21 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
     }
 
     [Fact]
+    public void SingleRobotHilWorld_EmbeddedMjcfLoadsWithoutAnAssetDirectory()
+    {
+        using var world = MujocoArenaPhysicsWorld.CreateFlatForTests();
+        Assert.Equal(ArenaMapId.LabFlat, world.MapId);
+        Assert.Equal("physics/mujoco.xml", world.Package.PhysicsPath);
+        Assert.True(float.IsFinite(world.CapturePoseSnapshot().PositionMj.Z));
+    }
+
+    [Fact]
     public void CrossEndParity_WheelLegOnLabFlat_DropEquilibriumAndTorquePulse_Within2mmGate()
     {
         var repoRoot = TestPaths.FindRepoRoot();
-        var arenaXml = Path.Combine(repoRoot, "assets", "arenas", "lab_flat", "physics", "arena.xml");
+        var arenaXml = Path.Combine(repoRoot, "assets", "arenas", "lab_flat", "physics", "mujoco.xml");
         var robotJson = Path.Combine(repoRoot, "assets", "robots", "wheel_leg", "robot.json");
-        var robotXml = Path.Combine(repoRoot, "assets", "robots", "wheel_leg", "physics", "robot.xml");
+        var robotXml = Path.Combine(repoRoot, "assets", "robots", "wheel_leg", "physics", "mujoco.xml");
         Assert.True(File.Exists(arenaXml));
         Assert.True(File.Exists(robotJson));
         Assert.True(File.Exists(robotXml));
@@ -378,9 +387,9 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
     public void SingleRobotHilWorld_UpdatesRemoteGeomRboundAndAabb_AndCircuitBreakerZerosWarmstartAndCtrl()
     {
         var repoRoot = TestPaths.FindRepoRoot();
-        var arenaXml = Path.Combine(repoRoot, "assets", "arenas", "lab_flat", "physics", "arena.xml");
+        var arenaXml = Path.Combine(repoRoot, "assets", "arenas", "lab_flat", "physics", "mujoco.xml");
         var robotJson = Path.Combine(repoRoot, "assets", "robots", "wheel_leg", "robot.json");
-        var robotXml = Path.Combine(repoRoot, "assets", "robots", "wheel_leg", "physics", "robot.xml");
+        var robotXml = Path.Combine(repoRoot, "assets", "robots", "wheel_leg", "physics", "mujoco.xml");
         var pkg = HilRobotManifestLoader.Load(robotJson);
 
         using var world = MujocoArenaPhysicsWorld.CreateFlatForTests(
