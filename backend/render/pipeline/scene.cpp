@@ -103,18 +103,6 @@ LoadProgressCallback Scene::Impl::makeArenaProgressAdapter(int basePercent, int 
     };
 }
 
-void Scene::Impl::beginStartupShaderBatch(int total, int basePercent, int spanPercent) {
-    startupShaderCurrent = 0;
-    startupShaderTotal = std::max(0, total);
-    startupShaderPctBase = basePercent;
-    startupShaderPctSpan = spanPercent;
-}
-
-void Scene::Impl::endStartupShaderBatch() {
-    startupShaderCurrent = 0;
-    startupShaderTotal = 0;
-}
-
 Scene::Impl::Impl(IRenderDevice *d, IDeviceContext *c, TEXTURE_FORMAT fmt, const fs::path &initialArenaPath,
                   Quality q, const fs::path &robotRoot, const ProgressFn &onProgress, uint64_t dedicatedVramBytes,
                   const fs::path &cacheDir)
@@ -129,8 +117,23 @@ Scene::Impl::Impl(IRenderDevice *d, IDeviceContext *c, TEXTURE_FORMAT fmt, const
       keepHeavyArenaCached(dedicatedVramBytes == 0 || dedicatedVramBytes >= 4096ull * 1024ull * 1024ull),
       quality(q), shadowSize(desiredShadowSize(q.shadow)) {
     const auto shaderStart = std::chrono::steady_clock::now();
-    const int coreShaderTotal = quality.pbr ? (quality.samples > 1 ? 9 : 7) : 5;
-    beginStartupShaderBatch(coreShaderTotal, 22, 34);
+    std::vector<std::pair<SHADER_TYPE, const char *>> coreShaders{
+        {SHADER_TYPE_PIXEL, "GeometryPS"}, {SHADER_TYPE_VERTEX, "GeometryVS"},
+        {SHADER_TYPE_PIXEL, "TransparentPS"},
+    };
+    if (quality.pbr) {
+        if (quality.samples > 1) {
+            coreShaders.emplace_back(SHADER_TYPE_PIXEL, "StudioPS");
+            coreShaders.emplace_back(SHADER_TYPE_PIXEL, "ResolvePS");
+        }
+        coreShaders.emplace_back(SHADER_TYPE_VERTEX, "FullVS");
+        for (const char *entry : {"MeterPS", "BloomPS", "OutputPS"})
+            coreShaders.emplace_back(SHADER_TYPE_PIXEL, entry);
+    } else {
+        coreShaders.emplace_back(SHADER_TYPE_VERTEX, "ForwardVS");
+        coreShaders.emplace_back(SHADER_TYPE_PIXEL, "ForwardPS");
+    }
+    compileShaderBatch(coreShaders, 22, 34);
 
     BufferDesc b{};
     b.Size = sizeof(Frame);
@@ -175,10 +178,6 @@ Scene::Impl::Impl(IRenderDevice *d, IDeviceContext *c, TEXTURE_FORMAT fmt, const
     } else {
         forward = make("ForwardVS", "ForwardPS", &colorFormat, 1, true, true, false, samples, true);
     }
-
-    reportStartupProgress("shaders", "splash.CompilingShadersAndLighting", 56,
-                          startupShaderCurrent, startupShaderTotal);
-    endStartupShaderBatch();
 
     if (shared.venue.loaded) {
         createMaterialConstantBuffers(shared.venue.materials, venueBindings);
@@ -260,27 +259,6 @@ void Scene::Impl::ensureEntryAcceleration(ArenaCacheEntry &entry, const Progress
                       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - bvhStart).count());
 }
 
-void Scene::Impl::preloadArenas(const std::vector<fs::path> &arenaPaths) {
-    std::vector<fs::path> pending;
-    pending.reserve(arenaPaths.size());
-    for (const auto &p : arenaPaths) {
-        if (p.empty() || !fs::is_regular_file(p)) continue;
-        const std::string id = p.parent_path().filename().u8string();
-        if (arenaCache.find(id) != arenaCache.end()) continue;
-        if (!keepHeavyArenaCached && isHeavyArenaId(id)) continue;
-        pending.push_back(p);
-    }
-    const int total = static_cast<int>(pending.size());
-    for (int i = 0; i < total; ++i) {
-        reportStartupProgress("arenas", "splash.LoadingArenaAndProps",
-                              83 + (2 * i) / std::max(1, total), i + 1, total);
-        auto *entry = loadOrGetArena(pending[static_cast<size_t>(i)]);
-        if (rt >= 2) initializeRays([&] { ensureEntryAcceleration(*entry); });
-    }
-    render::logMsg(render::LogLevel::Info, "resident_arena_cache count=", arenaCache.size(),
-                      " keep_heavy=", keepHeavyArenaCached);
-}
-
 double Scene::Impl::switchArena(const fs::path &arenaPath) {
     const auto t0 = std::chrono::steady_clock::now();
     const std::string nextId = arenaPath.parent_path().filename().u8string();
@@ -347,7 +325,6 @@ catch (...) {
 
 Scene::~Scene() = default;
 
-void Scene::preloadArenas(const std::vector<fs::path> &arenaPaths) { impl->preloadArenas(arenaPaths); }
 double Scene::switchArena(const fs::path &arenaPath) { return impl->switchArena(arenaPath); }
 
 QualityLimits Scene::limits(IRenderDevice *device, TEXTURE_FORMAT format) {
@@ -400,7 +377,6 @@ void Scene::onRayFailure(std::function<void(const std::string &)> callback) {
 }
 
 void Scene::Impl::disableRays(const std::string &reason) {
-    endStartupShaderBatch();
     rayFailed = true;
     rt = 0;
     history = false;
@@ -433,6 +409,10 @@ void Scene::rays(int mode, const ProgressFn &onProgress) {
     if (mode == impl->rt || (mode >= 2 && impl->rayFailed)) return;
     if (mode >= 2) {
         impl->initializeRays([&] {
+            // Let DXC work on the compute shaders while the GPU builds the BLAS/TLAS.
+            if (!impl->trace.pipeline) {
+                for (const auto *entry : Impl::rayShaders) impl->shader(SHADER_TYPE_COMPUTE, entry);
+            }
             impl->ensureEntryAcceleration(*impl->active, onProgress);
             impl->accel = impl->active->acceleration.get();
             if (impl->outWidth && impl->width) {
@@ -486,7 +466,6 @@ size_t Scene::rayTriangleCount() const { return impl->active ? impl->active->ass
 void Scene::setStartupProgressCallback(ProgressFn onProgress) {
     if (impl) {
         impl->startupProgress = std::move(onProgress);
-        if (!impl->startupProgress) impl->endStartupShaderBatch();
     }
 }
 bool Scene::isColdShaderCompile() const {

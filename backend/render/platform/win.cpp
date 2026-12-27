@@ -521,7 +521,8 @@ void createGraphicsDevice(const AdapterInfo &adapter, bool /*enableDebugLayer*/,
     ci.GPUDescriptorHeapDynamicSize[0] = 32 * 1024;
     ci.AdapterId = adapter.id;
     ci.Features.DurationQueries = DEVICE_FEATURE_STATE_OPTIONAL;
-    ci.NumAsyncShaderCompilationThreads = 0;
+    ci.Features.AsyncShaderCompilation = DEVICE_FEATURE_STATE_OPTIONAL;
+    ci.NumAsyncShaderCompilationThreads = 4;
     ci.GraphicsAPIVersion = Version{11, 0};
     ci.Features.RayTracing = adapter.info.Type != ADAPTER_TYPE_SOFTWARE &&
                              adapter.info.Features.RayTracing != DEVICE_FEATURE_STATE_DISABLED

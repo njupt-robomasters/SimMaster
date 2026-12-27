@@ -61,7 +61,7 @@ class ShaderPsoCache {
     Diligent::RefCntAutoPtr<Diligent::IPipelineStateCache> psoCache_;
 
     std::map<std::string, std::string> checksums_;
-    std::map<std::string, std::vector<uint8_t>> pendingShaders_;
+    std::map<std::string, Diligent::RefCntAutoPtr<Diligent::IShader>> pendingShaders_;
     std::vector<uint8_t> psoBytes_;
     bool loadManifest();
     void createNativeCache(Diligent::IRenderDevice *device);

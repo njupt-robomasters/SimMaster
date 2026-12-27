@@ -112,7 +112,6 @@ std::filesystem::path resolveArenaAssetPath(const std::filesystem::path &assetsR
                                             const std::filesystem::path &overridePath);
 std::filesystem::path resolveRobotRoot(const std::filesystem::path &assetsRoot);
 uint64_t adapterVramBytes(const platform::AdapterInfo &a);
-std::vector<std::filesystem::path> lightweightArenaPaths(const std::filesystem::path &assetsRoot);
 void applyArenaOverviewCamera(Camera &camera, const std::string &arenaId, float fovDeg);
 
 int runHosted(const CliArgs &cli, const std::filesystem::path &assetsRoot, const RenderOptionsSchema &schema);

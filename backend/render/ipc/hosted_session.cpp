@@ -197,7 +197,6 @@ int runHosted(const CliArgs &cli, const fs::path &assetsRoot, const RenderOption
     targets.ensure(g, vpW, vpH, true);
     scene->rays(state.rt, progressCb);
     emitProgress("arenas", "splash.LoadingArenaAndProps", 83, false, 0, 0, 0, scene->isColdShaderCompile());
-    scene->preloadArenas(lightweightArenaPaths(assetsRoot));
 
     emitProgress("shaders", "splash.CompilingShadersAndLighting", 86, false, 0, 0, 0, scene->isColdShaderCompile());
     Camera camera;
@@ -285,7 +284,6 @@ int runHosted(const CliArgs &cli, const fs::path &assetsRoot, const RenderOption
         for (unsigned slot = 0; slot < restingCount; ++slot)
             scene->setRestingSlot(slot, restingSlots[slot]);
         scene->rays(state.rt);
-        scene->preloadArenas(lightweightArenaPaths(assetsRoot));
         targets.ensure(g, vpW, vpH, true);
         createShm(vpW, vpH, true);
         monitor = std::make_unique<platform::SystemMonitor>(activeAdapter.luid, 350);
@@ -610,7 +608,7 @@ int runHosted(const CliArgs &cli, const fs::path &assetsRoot, const RenderOption
         // Run additional camera-only ticks between viewport frames. Keep telemetry,
         // viewport delay buffers and temporal history on their own frame clock.
         const int viewportFps = state.effectiveHostedFps();
-        const int cadence = industrial.cadence(viewportFps);
+        const int cadence = industrial.cadence(state);
         if (cadence != previousCadence) {
             previousCadence = cadence;
             pacer.reset();
@@ -663,8 +661,12 @@ int runHosted(const CliArgs &cli, const fs::path &assetsRoot, const RenderOption
             } else {
                 consecutiveFenceTimeouts = 0;
             }
-            captureSensor();
-            if (industrial.enabled()) g.context->Flush();
+            if (industrial.enabled()) {
+                const double workMs = std::chrono::duration<double, std::milli>(Clock::now() - renderStart).count();
+                if (workMs > 1000.0 / viewportFps) industrial.viewportOverrun();
+                captureSensor();
+                g.context->Flush();
+            }
             g.context->FinishFrame();
             if (rb.result == platform::FenceWaitResult::Completed && rb.readbackMs > 0) scene->flushShaderCache();
             g.device->ReleaseStaleResources();

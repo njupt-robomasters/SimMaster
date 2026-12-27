@@ -20,7 +20,7 @@ namespace render {
 
 namespace {
 
-constexpr const char *kEngineCacheVersion = "Render-3.4-Diligent-PSO-v2";
+constexpr const char *kEngineCacheVersion = "Render-3.4-Diligent-PSO-v3";
 
 // Self-contained RFC 6234 SHA-256 (zero external/OS dependencies, cross-platform).
 struct Sha256 {
@@ -289,16 +289,18 @@ bool ShaderPsoCache::createOrLoadShader(IRenderDevice *device,
             std::vector<uint8_t> bytes;
             if (loadChecked(blobPath, bytes)) {
                 ShaderCreateInfo bcCi = sourceCreateInfo;
+                bcCi.CompileFlags = SHADER_COMPILE_FLAG_NONE;
                 bcCi.Source = nullptr;
                 bcCi.SourceLength = 0;
                 bcCi.FilePath = nullptr;
                 bcCi.ByteCode = bytes.data();
                 bcCi.ByteCodeSize = bytes.size();
                 device->CreateShader(bcCi, &outShader);
-                if (outShader) {
+                if (outShader && outShader->GetStatus(true) == SHADER_STATUS_READY) {
                     ++shaderHits_;
                     return true;
                 }
+                outShader.Release();
             }
             retryCold(device);
         }
@@ -308,15 +310,8 @@ bool ShaderPsoCache::createOrLoadShader(IRenderDevice *device,
     if (!outShader) return false;
     ++shaderMisses_;
 
-    if (enabled_ && !blobPath.empty()) {
-        const void *bcPtr = nullptr;
-        Uint64 bcSize = 0;
-        outShader->GetBytecode(&bcPtr, bcSize);
-        if (bcPtr && bcSize > 0) {
-            const auto *begin = static_cast<const uint8_t *>(bcPtr);
-            pendingShaders_[blobPath.filename().u8string()].assign(begin, begin + bcSize);
-        }
-    }
+    // Do not read bytecode here: cold shaders can still be compiling on the worker pool.
+    if (enabled_) pendingShaders_[blobPath.filename().u8string()] = outShader;
     return true;
 }
 
@@ -365,9 +360,13 @@ void ShaderPsoCache::commitRenderedFrame() {
     platform::ManifestLock guard(cacheRoot_);
     if (!guard) return;
     // The manifest is the commit record. Until a frame succeeds all new bytecode lives in memory.
-    for (const auto &[file, bytes] : pendingShaders_) {
-        if (platform::writeBinaryFileAtomic(shadersDir_ / file, bytes.data(), bytes.size()))
-            checksums_[file] = sha256Hex(bytes.data(), bytes.size());
+    for (const auto &[file, shader] : pendingShaders_) {
+        if (shader->GetStatus(false) != SHADER_STATUS_READY) continue;
+        const void *bytes = nullptr;
+        Uint64 size = 0;
+        shader->GetBytecode(&bytes, size);
+        if (bytes && size && platform::writeBinaryFileAtomic(shadersDir_ / file, bytes, size))
+            checksums_[file] = sha256Hex(bytes, size);
     }
     pendingShaders_.clear();
     if (blob && platform::writeBinaryFileAtomic(psoCachePath_, blob->GetConstDataPtr(), blob->GetSize()))

@@ -33,6 +33,7 @@ json::Value IndustrialCamera::configure(platform::GraphicsContext &g, const json
         releaseDevice(&g);
         pixels.destroy();
         fps = 0;
+        pacer.configure(0);
         return json::Object{{"enabled", false}};
     }
     const int w = required(params, "width").asInt(), h = required(params, "height").asInt();
@@ -64,8 +65,11 @@ json::Value IndustrialCamera::configure(platform::GraphicsContext &g, const json
         pixels.swap(nextPixels);
         nextPixels.destroy();
         revision = nextRevision;
-        pending = false;
     }
+    // Old transfers must drain even when a new camera reuses the same dimensions.
+    discard = targets->slotPending;
+    pending = false;
+    pacer.configure(rate);
     view.owner = owner;
     arena = arenaId;
     profile.imaging = Imaging::preset(2);
@@ -109,19 +113,15 @@ void IndustrialCamera::pose(const json::Value &params) {
         }
     }
     pending = true;
-    lastPose = Clock::now();
+    pacer.pose(Clock::now());
 }
 
 void IndustrialCamera::releaseDevice(platform::GraphicsContext *g) {
     if (targets && g) targets->releaseAll(*g);
     targets.reset();
     pending = false;
-    lastPose = {};
-}
-
-int IndustrialCamera::cadence(int viewportFps) const {
-    if (fps <= viewportFps || Clock::now() - lastPose > std::chrono::milliseconds(250)) return viewportFps;
-    return ((fps + viewportFps - 1) / viewportFps) * viewportFps;
+    discard = {};
+    pacer.configure(fps);
 }
 
 void IndustrialCamera::tick(platform::GraphicsContext &g, Scene &scene, const PanelState &state, const PropState &props) {
@@ -141,6 +141,11 @@ void IndustrialCamera::tick(platform::GraphicsContext &g, Scene &scene, const Pa
             throw std::runtime_error("Industrial camera GPU DeviceRemoved");
         }
         if (completed < t.fenceValue[slot]) break;
+        if (discard[slot] || scene.arenaId() != arena) {
+            discard[slot] = false;
+            t.slotPending[slot] = false;
+            continue;
+        }
         MappedTextureSubresource map{};
         g.context->MapTextureSubresource(t.staging[slot], 0, 0, MAP_READ, MAP_FLAG_DO_NOT_WAIT, nullptr, map);
         if (!map.pData) break;
@@ -149,7 +154,13 @@ void IndustrialCamera::tick(platform::GraphicsContext &g, Scene &scene, const Pa
         t.slotPending[slot] = false;
     }
     const int slot = t.writeSlot;
-    if (!pending || t.slotPending[slot] || scene.arenaId() != arena) return;
+    if (!pending || scene.arenaId() != arena) return;
+    const auto now = Clock::now();
+    if (t.slotPending[slot]) {
+        pacer.backPressure(now);
+        return;
+    }
+    if (!pacer.consume(now, state.rt >= 2)) return;
     profile.stadium = state.venue == 0;
     profile.plateMaterial = state.plateMaterial;
     profile.cncMaterial = state.cncMaterial;

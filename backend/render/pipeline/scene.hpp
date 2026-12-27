@@ -105,7 +105,6 @@ class Scene {
           uint64_t dedicatedVramBytes = 0, const std::filesystem::path &cacheDir = {});
     ~Scene();
 
-    void preloadArenas(const std::vector<std::filesystem::path> &arenaPaths);
     double switchArena(const std::filesystem::path &arenaPath);
     void draw(Diligent::ITextureView *target, Diligent::ITextureView *depth, unsigned w, unsigned h,
               const Camera &, int view, const CameraProfile &, const PropState &, const IndustrialView *sensor = nullptr);

@@ -246,14 +246,12 @@ void Scene::Impl::rayTargets() {
     if (!trace.pipeline) {
         const auto rtPipeStart = std::chrono::steady_clock::now();
         // Commit a complete set only after all three shader and PSO status checks pass.
-        if (startupProgress) beginStartupShaderBatch(3, 86, 9);
+        std::vector<std::pair<SHADER_TYPE, const char *>> batch;
+        for (const auto *entry : rayShaders) batch.emplace_back(SHADER_TYPE_COMPUTE, entry);
+        compileShaderBatch(batch, 86, 9);
         auto lights = compute("CompactLightCellsCS");
         auto tracing = compute("TraceCS", true);
         auto filter = compute("FilterCS");
-        if (startupProgress) {
-            reportStartupProgress("shaders", "splash.CompilingShadersAndLighting", 95, 3, 3);
-            endStartupShaderBatch();
-        }
         compactLights = std::move(lights);
         trace = std::move(tracing);
         filters[0] = std::move(filter);

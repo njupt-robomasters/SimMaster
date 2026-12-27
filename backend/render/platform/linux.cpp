@@ -343,7 +343,8 @@ void createGraphicsDevice(const AdapterInfo &adapter, bool /*enableDebugLayer*/,
         EngineVkCreateInfo ci{};
         ci.AdapterId = adapter.id;
         ci.Features.DurationQueries = DEVICE_FEATURE_STATE_OPTIONAL;
-        ci.NumAsyncShaderCompilationThreads = 0;
+        ci.Features.AsyncShaderCompilation = DEVICE_FEATURE_STATE_OPTIONAL;
+        ci.NumAsyncShaderCompilationThreads = 4;
         ci.GraphicsAPIVersion = Version{1, minor};
         const bool tryRays = minor == 3 && adapter.info.Type != ADAPTER_TYPE_SOFTWARE &&
                              (adapter.info.RayTracing.CapFlags & RAY_TRACING_CAP_FLAG_INLINE_RAY_TRACING);

@@ -174,7 +174,6 @@ int runStandaloneHeadless(const CliArgs &cli, const fs::path &assetsRoot,
     scene->setFullResRt(cli.rtFullRes);
     scene->onRayFailure([&](const std::string &) { hwRtSupported = false; state.apply(false); });
     scene->rays(state.rt);
-    scene->preloadArenas(lightweightArenaPaths(assetsRoot));
 
     const auto [w, h] = renderSize(cli.width, cli.height);
     OffscreenTargets targets;
@@ -284,7 +283,6 @@ int runStandaloneWindowed(const CliArgs &cli, const fs::path &assetsRoot,
     scene->setFullResRt(cli.rtFullRes);
     scene->onRayFailure([&](const std::string &) { hwRtSupported = false; state.apply(false); });
     scene->rays(state.rt);
-    scene->preloadArenas(lightweightArenaPaths(assetsRoot));
 
     auto panel = std::make_unique<Overlay>(g.device, kSessionColorFormat, schema);
     auto monitor = std::make_unique<platform::SystemMonitor>(activeAdapter.luid);
@@ -348,7 +346,6 @@ int runStandaloneWindowed(const CliArgs &cli, const fs::path &assetsRoot,
         scene->setFullResRt(cli.rtFullRes);
         scene->onRayFailure([&](const std::string &) { hwRtSupported = false; state.apply(false); });
         scene->rays(state.rt);
-        scene->preloadArenas(lightweightArenaPaths(assetsRoot));
         needsWarmup = true;
         gpuName = devices[idx];
         panel = std::make_unique<Overlay>(g.device, kSessionColorFormat, schema);

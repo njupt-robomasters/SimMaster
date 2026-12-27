@@ -244,14 +244,6 @@ uint64_t adapterVramBytes(const platform::AdapterInfo &a) {
                : (a.info.Memory.LocalMemory ? a.info.Memory.LocalMemory : a.info.Memory.UnifiedMemory);
 }
 
-std::vector<fs::path> lightweightArenaPaths(const fs::path &assetsRoot) {
-    return {
-        assetsRoot / "arenas" / "rmul2027_3v3" / "field.glb",
-        assetsRoot / "arenas" / "rmul2027_1v1" / "field.glb",
-        assetsRoot / "arenas" / "lab_flat" / "field.glb",
-    };
-}
-
 void applyArenaOverviewCamera(Camera &camera, const std::string &arenaId, float fovDeg) {
     camera.setFovDeg(fovDeg);
     if (arenaId == "rmul2027_3v3") {

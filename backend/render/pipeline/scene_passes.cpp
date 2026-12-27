@@ -89,25 +89,27 @@ RefCntAutoPtr<IShader> Scene::Impl::shader(SHADER_TYPE stage, const char *entry)
     ShaderCreateInfo ci{};
     ci.Desc.Name = entry;
     ci.Desc.ShaderType = stage;
-    ci.Desc.UseCombinedTextureSamplers = True;
-    const bool integrated = dev->GetAdapterInfo().Type == ADAPTER_TYPE_INTEGRATED;
-    std::string source = integrated ? "static const bool integratedGpu = true;\n" : "static const bool integratedGpu = false;\n";
-    source += "#define RESOLVE_COUNT " + std::to_string(std::max(2u, quality.samples)) + "\n";
-    source += render::shaders::source(entry);
-    ci.Source = source.c_str();
     ci.EntryPoint = entry;
     ci.SourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
-    if (startupProgress) {
-        if (startupShaderTotal > 0) {
-            startupShaderCurrent = std::min(startupShaderCurrent + 1, startupShaderTotal);
-            const int pct = startupShaderPctBase +
-                            (startupShaderPctSpan * (startupShaderCurrent - 1)) / startupShaderTotal;
-            reportStartupProgress("shaders", "splash.CompilingShadersAndLighting",
-                                  pct, startupShaderCurrent, startupShaderTotal);
-        } else {
-            reportStartupProgress("shaders", "splash.CompilingShadersAndLighting",
-                                  std::max(startupLastPercent, 96));
+    if (dev->GetDeviceInfo().Features.AsyncShaderCompilation == DEVICE_FEATURE_STATE_ENABLED)
+        ci.CompileFlags = SHADER_COMPILE_FLAG_ASYNCHRONOUS;
+    std::string source;
+    if (stage == SHADER_TYPE_COMPUTE) {
+        ci.Source = render::shaders::source(entry);
+        ci.ShaderCompiler = SHADER_COMPILER_DXC;
+        ci.HLSLVersion = {6, 5};
+    } else {
+        ci.Desc.UseCombinedTextureSamplers = True;
+        const auto &device = dev->GetDeviceInfo();
+        if (device.Type == RENDER_DEVICE_TYPE_D3D12 && device.MaxShaderVersion.HLSL.Major >= 6) {
+            ci.ShaderCompiler = SHADER_COMPILER_DXC;
+            ci.HLSLVersion = {6, 0};
         }
+        const bool integrated = dev->GetAdapterInfo().Type == ADAPTER_TYPE_INTEGRATED;
+        source = integrated ? "static const bool integratedGpu = true;\n" : "static const bool integratedGpu = false;\n";
+        source += "#define RESOLVE_COUNT " + std::to_string(std::max(2u, quality.samples)) + "\n";
+        source += render::shaders::source(entry);
+        ci.Source = source.c_str();
     }
     RefCntAutoPtr<IShader> result;
     if (shaderCache) {
@@ -118,6 +120,22 @@ RefCntAutoPtr<IShader> Scene::Impl::shader(SHADER_TYPE stage, const char *entry)
     if (!result) throw std::runtime_error(std::string("Shader compilation failed: ") + entry);
     shaders.emplace(key, result);
     return result;
+}
+
+// Schedule the full batch before waiting. Device/context uploads, PSOs, progress
+// callbacks and the on-disk cache stay serialized on the render thread.
+void Scene::Impl::compileShaderBatch(const std::vector<std::pair<SHADER_TYPE, const char *>> &entries,
+                                     int basePercent, int spanPercent) {
+    const int total = static_cast<int>(entries.size());
+    for (const auto &[stage, entry] : entries) shader(stage, entry);
+    int completed = 0;
+    for (const auto &[stage, entry] : entries) {
+        if (shader(stage, entry)->GetStatus(true) != SHADER_STATUS_READY)
+            throw std::runtime_error(std::string("Shader compilation failed: ") + entry);
+        ++completed;
+        reportStartupProgress("shaders", "splash.CompilingShadersAndLighting",
+                              basePercent + spanPercent * completed / total, completed, total);
+    }
 }
 
 Scene::Impl::Pass Scene::Impl::make(const char *vsName, const char *psName, const TEXTURE_FORMAT *fmt, unsigned count,
@@ -133,6 +151,8 @@ Scene::Impl::Pass Scene::Impl::make(const char *vsName, const char *psName, cons
     auto vs = shader(SHADER_TYPE_VERTEX, vsName);
     RefCntAutoPtr<IShader> ps;
     if (psName) ps = shader(SHADER_TYPE_PIXEL, psName);
+    if (vs->GetStatus(true) != SHADER_STATUS_READY || (ps && ps->GetStatus(true) != SHADER_STATUS_READY))
+        throw std::runtime_error("Shader compilation failed for pass " + passName);
     const std::string psoUniqueName = passName + "_s" + std::to_string(samples) +
                                       "_f" + std::to_string(tiled ? quality.filter : 0u) +
                                       "_r" + std::to_string(count ? int(*fmt) : 0) +
@@ -240,32 +260,7 @@ Scene::Impl::Pass Scene::Impl::make(const char *vsName, const char *psName, cons
 }
 
 Scene::Impl::Pass Scene::Impl::compute(const char *entry, bool ray) {
-    ShaderCreateInfo ci{};
-    ci.Desc.Name = entry;
-    ci.Desc.ShaderType = SHADER_TYPE_COMPUTE;
-    ci.SourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
-    ci.EntryPoint = entry;
-    ci.Source = render::shaders::source(entry);
-    ci.ShaderCompiler = SHADER_COMPILER_DXC;
-    ci.HLSLVersion = {6, 5};
-    if (startupProgress) {
-        if (startupShaderTotal > 0) {
-            startupShaderCurrent = std::min(startupShaderCurrent + 1, startupShaderTotal);
-            const int pct = startupShaderPctBase +
-                            (startupShaderPctSpan * (startupShaderCurrent - 1)) / startupShaderTotal;
-            reportStartupProgress("shaders", "splash.CompilingShadersAndLighting",
-                                  pct, startupShaderCurrent, startupShaderTotal);
-        } else {
-            reportStartupProgress("shaders", "splash.CompilingShadersAndLighting",
-                                  std::max(startupLastPercent, 90));
-        }
-    }
-    RefCntAutoPtr<IShader> cs;
-    if (shaderCache) {
-        shaderCache->createOrLoadShader(dev, ci, std::string(ray ? "ray_" : "filter_") + entry, cs);
-    } else {
-        dev->CreateShader(ci, &cs);
-    }
+    auto cs = shader(SHADER_TYPE_COMPUTE, entry);
     if (!cs || cs->GetStatus(true) != SHADER_STATUS_READY)
         throw std::runtime_error(pipelineFailure(dev, entry, "DXC SM=cs_6_5"));
     ComputePipelineStateCreateInfo desc{entry};
@@ -286,7 +281,10 @@ Scene::Impl::Pass Scene::Impl::compute(const char *entry, bool ray) {
         throw std::runtime_error(pipelineFailure(dev, entry, "DXC SM=cs_6_5 (injected)"));
     dev->CreateComputePipelineState(desc, &pass.pipeline);
     if (!pass.pipeline || pass.pipeline->GetStatus(true) != PIPELINE_STATE_STATUS_READY) {
-        if (shaderCache && shaderCache->retryCold(dev)) return compute(entry, ray);
+        if (shaderCache && shaderCache->retryCold(dev)) {
+            shaders.erase(entry);
+            return compute(entry, ray);
+        }
         throw std::runtime_error(pipelineFailure(dev, entry, "DXC SM=cs_6_5"));
     }
     if (shaderCache) shaderCache->markPsoUpdated();

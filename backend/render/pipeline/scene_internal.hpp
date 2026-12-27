@@ -168,11 +168,7 @@ struct Scene::Impl {
     Diligent::TEXTURE_FORMAT colorFormat;
     std::unique_ptr<render::ShaderPsoCache> shaderCache;
     Scene::ProgressFn startupProgress;
-    int startupShaderCurrent = 0;
-    int startupShaderTotal = 0;
     int startupLastPercent = 0;
-    int startupShaderPctBase = 22;
-    int startupShaderPctSpan = 34;
     SharedRenderAssets shared;
     SharedAcceleration sharedAccel;
     MaterialBindings venueBindings;
@@ -285,6 +281,8 @@ struct Scene::Impl {
                                                         Diligent::TEXTURE_FORMAT fmt, Diligent::BIND_FLAGS flags,
                                                         unsigned samples = 1);
     Diligent::RefCntAutoPtr<Diligent::IShader> shader(Diligent::SHADER_TYPE stage, const char *entry);
+    void compileShaderBatch(const std::vector<std::pair<Diligent::SHADER_TYPE, const char *>> &entries,
+                            int basePercent, int spanPercent);
     Pass make(const char *vsName, const char *psName, const Diligent::TEXTURE_FORMAT *fmt, unsigned count,
               bool depth, bool mesh, bool blend = false, unsigned samples = 1, bool depthEqual = false,
               bool alphaToCoverage = false);
@@ -335,6 +333,7 @@ struct Scene::Impl {
     void changeQuality(Quality next);
     void resize(unsigned ow, unsigned oh);
     void bindRayComputeResources();
+    static constexpr const char *rayShaders[] = {"TraceCS", "CompactLightCellsCS", "FilterCS"};
     void rayTargets();
     void dispatchBound(Pass &pass, unsigned w, unsigned h);
     void allocateGeometry(unsigned w, unsigned h);
@@ -358,11 +357,8 @@ struct Scene::Impl {
     void reportStartupProgress(const std::string &stage, const std::string &label, int percent,
                                int current = 0, int total = 0);
     LoadProgressCallback makeArenaProgressAdapter(int basePercent, int spanPercent);
-    void beginStartupShaderBatch(int total, int basePercent, int spanPercent);
-    void endStartupShaderBatch();
     ArenaCacheEntry *loadOrGetArena(const std::filesystem::path &arenaPath, const ProgressFn &onProgress = {});
     void ensureEntryAcceleration(ArenaCacheEntry &entry, const ProgressFn &onProgress = {});
-    void preloadArenas(const std::vector<std::filesystem::path> &arenaPaths);
     double switchArena(const std::filesystem::path &arenaPath);
     bool outside(const Primitive &part, const Diligent::InstanceMatrix &matrix) const;
     void drawParts(const std::vector<Primitive> &parts, const std::vector<Material> &srcMats, Pass &pass,

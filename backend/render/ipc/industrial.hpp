@@ -1,4 +1,5 @@
 #pragma once
+#include "camera_pacer.hpp"
 #include "session_common.hpp"
 
 namespace render {
@@ -12,7 +13,10 @@ class IndustrialCamera {
     void releaseDevice(platform::GraphicsContext *g = nullptr);
     void tick(platform::GraphicsContext &g, Scene &scene, const PanelState &state, const PropState &props);
     bool enabled() const { return fps > 0; }
-    int cadence(int viewportFps) const;
+    int cadence(const PanelState &state) const {
+        return pacer.cadence(Clock::now(), state.effectiveHostedFps(), state.rt >= 2);
+    }
+    void viewportOverrun() { pacer.backPressure(Clock::now()); }
 
   private:
     platform::SharedFramebuffer pixels;
@@ -26,7 +30,8 @@ class IndustrialCamera {
     std::array<uint64_t, 2> slotTimes{};
     uint64_t timestamp = 0;
     bool pending = false;
-    Clock::time_point lastPose{};
+    CameraPacer pacer;
+    std::array<bool, 2> discard{};
 };
 
 } // namespace render
