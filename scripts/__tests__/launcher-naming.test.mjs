@@ -676,7 +676,7 @@ test('SimMaster.sh passes bash -n syntax validation, menu dispatch, and LF check
           'Explicit CLI mode must preserve non-zero exit code 7',
         );
 
-        // 6. On native POSIX, also verify helper sourcing + dist zip auto-extract
+        // 6. Exercise actual CLI auto-extraction. Bash 3.2 on macOS cannot source a process substitution.
         if (runner === 'native') {
           await fsp.rm(unpackedWeb, { recursive: true, force: true });
           await fsp.mkdir(path.join(tmpRepo, 'release', 'dist'), { recursive: true });
@@ -684,14 +684,10 @@ test('SimMaster.sh passes bash -n syntax validation, menu dispatch, and LF check
             path.join(tmpRepo, 'release', 'dist', 'SimMaster-20261226-2040-70383e4-web.zip'),
             buildZipBuffer([{ name: 'index.html', content: '<h1>SH-WEB</h1>' }]),
           );
-          const outDir = execFileSync(
-            'bash',
-            [
-              '-c',
-              `set -e; source <(sed '/^if \\[\\[ \\$# -eq 0 \\]\\]; then/,$d' "${tmpShPath}"); REPO_ROOT="${tmpRepo}"; resolve_or_extract_unpacked_web_dir`,
-            ],
-            { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-          ).trim();
+          await fsp.writeFile(previewScriptPath, 'console.log(JSON.stringify(process.argv.slice(2)));\n', 'utf8');
+          const [flag, outDir, openFlag] = JSON.parse(runSh(['web', '--no-open'], ''));
+          assert.equal(flag, '--dir');
+          assert.equal(openFlag, '--no-open');
           assert.equal(outDir, path.join(tmpRepo, 'release', 'unpacked', 'SimMaster-20261226-2040-70383e4-web'));
           assert.equal(await fsp.readFile(path.join(outDir, 'index.html'), 'utf8'), '<h1>SH-WEB</h1>');
         }
