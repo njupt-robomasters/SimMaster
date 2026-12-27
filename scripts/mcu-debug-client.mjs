@@ -4,6 +4,32 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import { launch } from './mcu-lab.mjs';
+import { loadSegments } from './desktop-firmware.mjs';
+
+// Compare only bytes that both ELFs actually program. A .data segment can
+// have a RAM VMA but a flash LMA. Neither gaps nor NOBITS imply an erase.
+export function flashDifference(source, target, { base, size }) {
+  function image(elf) {
+    const bytes = new Int16Array(size).fill(-1);
+    for (const { header, data } of loadSegments(elf)) {
+      const offset = header.readUInt32LE(12) - base; // p_paddr
+      if (!data.length || offset < 0 || offset >= size) continue;
+      assert.ok(offset + data.length <= size, 'ELF segment exceeds board flash');
+      bytes.set(data, offset);
+    }
+    return bytes;
+  }
+  const a = image(source), b = image(target);
+  const different = i => a[i] >= 0 && b[i] >= 0 && a[i] !== b[i];
+  // Prefer evidence independent of the two words already sampled by mdw.
+  let start = a.findIndex((_, i) => i >= 8 && different(i));
+  if (start < 0) start = a.subarray(0, 8).findIndex((_, i) => different(i));
+  if (start < 0) return null;
+  let end = start + 1;
+  while (end < start + 16 && end < size && a[end] >= 0 && b[end] >= 0) end++;
+  const sample = bytes => Buffer.from(bytes.subarray(start, end)).toString('hex');
+  return { address: base + start, before: sample(a), after: sample(b) };
+}
 
 // A shipped Engine and its proxy must resolve binaries relative to themselves.
 // Keep build tools and explicit library locations only for development runs.

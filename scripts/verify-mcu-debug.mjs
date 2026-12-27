@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { firmwareSets, lab, readJson, root, run, scenarioImages, seedFirmwareSlot, stringOption, writeJson } from './mcu-lab.mjs';
-import { connectTcl, openEngine, runtimeEnvironment, sampleScope } from './mcu-debug-client.mjs';
+import { connectTcl, flashDifference, openEngine, runtimeEnvironment, sampleScope } from './mcu-debug-client.mjs';
 
 const settings = lab('mcu-debug', { 'both-firmware': { type: 'boolean' }, 'gdb-repeat': stringOption });
 const repeat = Number(settings.values['gdb-repeat'] ?? 1);
@@ -17,6 +17,7 @@ const boardsRoot = path.join(root, 'backend', 'SimMaster.Core', 'Boards');
 const chips = fs.readdirSync(boardsRoot).filter(f => f.endsWith('.board.json')).map(f => readJson(path.join(boardsRoot, f)));
 const hash = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const hex = n => '0x' + n.toString(16);
+const tclPath = file => '{' + file.replaceAll('\\', '/') + '}';
 for (const file of [engine, openocd]) assert.ok(fs.existsSync(file), `Missing ${file}`);
 
 async function breakpoint(dir, elf, port, log) {
@@ -40,11 +41,12 @@ async function breakpoint(dir, elf, port, log) {
 }
 
 const results = [];
-async function exercise(scenario, backend, board, record) {
+async function exercise(scenario, backend, board, record, alternate) {
   const { boardId, elf } = board;
   const chip = chips.find(c => c.platform === board.profile || c.model === board.type);
   assert.ok(chip, `Missing board description for ${board.type}`);
-  const flash = chip.memory.find(m => m.name === 'flash').base;
+  const memory = chip.memory.find(m => m.name === 'flash');
+  const flash = memory.base;
   const vectorRead = 'mdw ' + hex(flash) + ' 2';
   const cpuid = chip.peripherals.find(p => p.kind === 'nvic').base + 0xd00;
   const dwtCounter = chip.peripherals.find(p => p.kind === 'dwt').base + 4;
@@ -52,11 +54,14 @@ async function exercise(scenario, backend, board, record) {
   fs.mkdirSync(dir, { recursive: true });
   const log = path.join(dir, 'debug.log');
   const overrides = path.join(dir, 'config', 'user_data', 'robots', scenario.profile, 'boards');
-  // Dev runs import all peer ELFs, packaged runs boot the shipped defaults.
-  if (record.firmwareSet !== 'factory') {
-    for (const target of scenario.boards) {
-      seedFirmwareSlot(path.join(overrides, target.boardId), target.elf);
-    }
+  // In a two-set run only the selected board boots the opposite image.
+  // Peers stay on the target version so the whole robot matches after program.
+  const boot = alternate ? alternate.scenario.boards.find(b => b.boardId === boardId) : board;
+  const bootSet = alternate?.firmwareSet ?? record.firmwareSet;
+  for (const peer of scenario.boards) {
+    const selected = peer.boardId === boardId;
+    if ((selected ? bootSet : record.firmwareSet) !== 'factory')
+      seedFirmwareSlot(path.join(overrides, peer.boardId), selected ? boot.elf : peer.elf);
   }
   const server = await openEngine(settings, dir);
   let tcl;
@@ -120,21 +125,42 @@ async function exercise(scenario, backend, board, record) {
     };
     assert.equal(await cmd('halt; poll'), 'halted');
     record.halt = true;
-    const vector = await cmd(vectorRead);
-    assert.match(vector, /^0x[\da-f]+: [\da-f]{8} [\da-f]{8}$/i);
-    assert.equal(Number(vector.split(':', 1)[0]), flash);
-    assert.ok(!/ffffffff ffffffff|00000000 00000000/i.test(vector), vector);
-    record.mdw = vector;
+    const readVector = async () => {
+      const vector = await cmd(vectorRead);
+      assert.match(vector, /^0x[\da-f]+: [\da-f]{8} [\da-f]{8}$/i);
+      assert.equal(Number(vector.split(':', 1)[0]), flash);
+      assert.ok(!/ffffffff ffffffff|00000000 00000000/i.test(vector), vector);
+      return vector;
+    };
+    const checkProbe = async phase => {
+      const probe = record.crossProgram?.probe;
+      if (!probe) return;
+      const bytes = probe[phase];
+      assert.equal(await cmd(`emberprobe_read_scatter {${hex(probe.address)} 8 ${bytes.length / 2}}`), bytes);
+    };
+    record.mdw = await readVector();
+    if (alternate) {
+      const initial = start.boards.find(b => b.boardId === boardId);
+      assert.equal(initial.userFirmware, bootSet !== 'factory');
+      const sha256 = hash(boot.elf);
+      assert.equal(hash(initial.firmwarePath), sha256);
+      const probe = flashDifference(fs.readFileSync(boot.elf), fs.readFileSync(elf), memory);
+      record.crossProgram = { from: bootSet, sha256, probe };
+      assert.equal(await cmd(`verify_image ${tclPath(boot.elf)}`), '');
+      await checkProbe('before');
+    }
     assert.equal(await cmd('resume; poll'), 'running');
     record.resume = true;
 
     const target = path.join(dir, '固件 verify.elf');
     fs.copyFileSync(elf, target);
-    const escaped = '{' + target.replaceAll('\\', '/') + '}';
+    const escaped = tclPath(target);
     const before = performance.now();
     assert.match(await cmd(`program ${escaped} verify reset`), /Programming Finished/);
     assert.equal(await cmd(`verify_image ${escaped}`), '');
-    assert.equal(await cmd(vectorRead), vector);
+    record.mdwAfter = await readVector();
+    if (!alternate) assert.equal(record.mdwAfter, record.mdw);
+    await checkProbe('after');
     record.sha256 = hash(target);
     assert.equal(hash(path.join(overrides, boardId, 'firmware.elf')), record.sha256);
     record.programMs = performance.now() - before;
@@ -196,8 +222,11 @@ for (const { firmwareSet, scenario } of suites) for (const backend of backends) 
   const label = `${firmwareSet} ${backend} ${record.profile}/${record.boardId}`;
   results.push(record);
   try {
-    await exercise(scenario, backend, board, record);
-    console.log(`PASS ${label} · SWD halt mdw resume · program/verify ${record.programMs.toFixed()} ms · GDB ${record.breakpoint} × ${record.gdbHits} · ${record.scope.hz.toFixed(2)} Hz`);
+    const alternate = suites.find(s => s.firmwareSet !== firmwareSet && s.scenario.profile === scenario.profile);
+    await exercise(scenario, backend, board, record, alternate);
+    const probe = record.crossProgram?.probe;
+    const proof = alternate ? ` · from ${alternate.firmwareSet} · ${probe ? 'flash ' + hex(probe.address) : 'no distinct shared flash bytes'}` : '';
+    console.log(`PASS ${label}${proof} · SWD halt mdw resume · program/verify ${record.programMs.toFixed()} ms · GDB ${record.breakpoint} × ${record.gdbHits} · ${record.scope.hz.toFixed(2)} Hz`);
   } catch (err) {
     process.exitCode = 1;
     record.error = String(err);

@@ -18,7 +18,7 @@ function stripTool() {
   return existsSync(tool) ? tool : binary;
 }
 
-function loadSegments(elf) {
+export function loadSegments(elf) {
   const start = elf.readUInt32LE(28);
   const stride = elf.readUInt16LE(42);
   const count = elf.readUInt16LE(44);
