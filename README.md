@@ -2,9 +2,9 @@
 
 <img src="desktop/resources/icon.png" alt="SimMaster" width="92" height="92" />
 
-<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;机甲大师电控 &amp; 算法仿真平台</h2>
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;机甲大师模拟器 · 电控 &amp; 算法仿真</h2>
 
-面向 **RoboMaster 2027** 的开源电控 & 算法仿真平台，覆盖 **游戏直控、单片机仿真、自瞄仿真与导航仿真** 四大场景。<br />
+面向 **RoboMaster 2027** 的开源机甲大师模拟器与电控 & 算法仿真平台，覆盖 **游戏直控、单片机仿真、自瞄仿真与导航仿真** 四大场景。<br />
 **网页端**支持 3D 赛场直控和跨网联机。**桌面端**可用 Renode 1.17.1 或 QEMU 运行 STM32F407 / STM32H723 电控固件，与原生 MuJoCo 以 1 kHz 锁步。Windows 与 Linux 还可通过 USB/IP、UDP 将相机、USB CDC 串口与 MID-360 接入战队的视觉和导航程序。
 
 <p>

@@ -2,9 +2,9 @@
 
 <img src="desktop/resources/icon.png" alt="SimMaster" width="92" height="92" />
 
-<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;RoboMaster Embedded &amp; Algorithm Simulation Platform</h2>
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;RoboMaster Simulator · Embedded &amp; Algorithm</h2>
 
-An open-source embedded & algorithm simulation platform for **RoboMaster 2027** covering **direct gameplay, MCU firmware emulation, auto-aim vision, and SLAM navigation**.<br />
+An open-source **RoboMaster 2027** simulator and embedded & algorithm simulation platform covering **direct gameplay, MCU firmware emulation, auto-aim vision, and SLAM navigation**.<br />
 The **Web edition** supports direct control in a 3D arena and online play. The **Desktop edition** runs STM32F407 and STM32H723 firmware on Renode 1.17.1 or QEMU in lockstep with native MuJoCo at 1 kHz. Windows and Linux also support virtual cameras, USB CDC and MID-360 through USB/IP and UDP.
 
 <p>
