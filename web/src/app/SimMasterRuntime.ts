@@ -1260,13 +1260,14 @@ export class SimMasterRuntime {
         this.resolveArenaRestoreSession();
         this.stopRestoreVisualProgress(false);
         if (decision?.mode === 'full-reload-updated') {
-          // Clean-slate version update: wipe ALL non-identity configs, caches & storage
-          // (strictly preserving ONLY Ed25519 identity vault & UID) and return straight to
-          // Main Menu without any blocking confirmation modal.
+          // The validated manifest already reconciled asset paths. Drop obsolete files and
+          // reset the previous build's session and preferences before opening the menu.
           clearPersistedSession();
+          const preserveVerifiedAssets = Boolean(manifest && preCache && !this.assets.isLocalBundledMode());
           await useAppStore.getState().clearNonIdentityWebCaches({
+            preserveVerifiedAssets,
             beforeClear: async () => {
-              await this.assets.clearCache();
+              await this.assets.clearCache(undefined, { staleOnly: preserveVerifiedAssets });
             },
             reload: false,
           });

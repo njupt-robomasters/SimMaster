@@ -1,3 +1,4 @@
+import { ASSET_CACHE_DB_NAME } from '@/assets/assetDb';
 import {
   PROTECTED_IDENTITY_DB_NAMES,
   PROTECTED_IDENTITY_STORAGE_KEYS,
@@ -5,7 +6,7 @@ import {
 
 /** Known non-identity IndexedDB databases (current & legacy) created by SimMaster. */
 export const KNOWN_CACHE_INDEXED_DB_NAMES: readonly string[] = [
-  'simmaster-assets',
+  ASSET_CACHE_DB_NAME,
   'simmaster-logs',
   'simmaster-assets-v1',
   'simmaster-logs-v1',
@@ -48,6 +49,8 @@ export interface DesktopClearCacheResult {
 }
 
 export interface ClearWebCachesOptions {
+  /** Startup verified the active asset manifest and pruned obsolete records. */
+  preserveVerifiedAssets?: boolean;
   /** Optional hook to flush/clear open asset/log caches before deleting IndexedDBs. */
   beforeClear?: () => Promise<void> | void;
   /** Whether to reload the page after clearing all non-identity caches (default: false). */
@@ -268,7 +271,7 @@ export async function clearAllWebCachesPreservingIdentity(
     }
 
     for (const dbName of candidateNames) {
-      if (PROTECTED_IDENTITY_DB_NAMES.has(dbName)) {
+      if (PROTECTED_IDENTITY_DB_NAMES.has(dbName) || (options.preserveVerifiedAssets && dbName === ASSET_CACHE_DB_NAME)) {
         preservedIndexedDbNames.push(dbName);
         continue;
       }

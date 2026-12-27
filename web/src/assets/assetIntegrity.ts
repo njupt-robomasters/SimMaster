@@ -36,6 +36,12 @@ export function matchesAsset(meta: CachedAssetMeta | undefined, entry: AssetFile
     meta.contentType && matchesMime(entry.contentType, meta.contentType));
 }
 
+/** Server MIME aliases are allowed on download. A renamed local file must match the declared type. */
+export function sameAssetContent(meta: IntegrityEntry, entry: AssetFileEntry): boolean {
+  return meta.sha256 === entry.sha256 && meta.sizeBytes === entry.sizeBytes &&
+    mime(meta.contentType) === mime(entry.contentType);
+}
+
 export function validateEntry(entry: IntegrityEntry, maxBytes = MAX_ASSET_BYTES): void {
   if (!Number.isSafeInteger(entry.sizeBytes) || entry.sizeBytes < 0 || entry.sizeBytes > Math.min(MAX_ASSET_BYTES, maxBytes)) {
     throw new AssetIntegrityError('Invalid asset size: ' + entry.path);
