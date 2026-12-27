@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { motionMetrics, compareTraces, checkMotion } from '../mcu-bench-stats.mjs';
+import { motionMetrics, compareTraces, checkMotion, summaryMarkdown } from '../mcu-bench-stats.mjs';
 
 function trace(rate) {
   return Array.from({ length: 1000 }, (_, i) => ({
@@ -34,4 +34,16 @@ test('factory checks detect lost referee ID even with shots and valid CDC stream
   result.firmwareSet = 'original';
   checkMotion(result, expected);
   assert.throws(() => checkMotion(result, { ...expected, minRiseMm: 55 }), /stand up/);
+});
+
+test('diagnostic rows retain measured execution, per-phase cost and uncapped steady speed', () => {
+  const row = {
+    firmwareSet: 'repository', profile: 'pair', backend: 'qemu', rtf: 1.6, steadyRtf: 2.1,
+    range: [1.5, 1.7], relative: 'repository/pair/qemu/2', p50Ms: 0.4, p95Ms: 0.8, p99Ms: 1.5,
+    jitterMs: 0.35, overrunPct: 4, firstCanMs: 666, peakRssMiB: 60, runtimeMiB: 8,
+    boards: [{ boardId: 'a', instructions: 251200000 }, { boardId: 'b', instructions: 10000 }],
+    waitForCanMs: 0.06, physicsMs: 0.03, waitForStateMs: 0.53, cpuCores: 1.8,
+  };
+  const report = summaryMarkdown({ cpu: 'cpu', rid: 'test', steps: 10000, repeat: 3 }, [row], []);
+  assert.ok(report.includes('| repository | pair | qemu | 2.100 | a 251.20, b 0.01 | 0.060 | 0.030 | 0.530 | 1.800 |'));
 });

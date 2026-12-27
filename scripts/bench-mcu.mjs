@@ -11,6 +11,7 @@ import { firmwareSets, lab, root, readJson, run, stringOption, writeJson } from 
 
 const settings = lab('mcu-bench', {
   steps: stringOption, mips: stringOption, repeat: stringOption, 'both-firmware': { type: 'boolean' },
+  'include-repository': { type: 'boolean' },
 });
 const { values, runtimes, assets, backends, out, env, scenarios, rid, dotnet, spec } = settings;
 function integer(value, max) {
@@ -23,6 +24,21 @@ const repeat = integer(values.repeat ?? 1, 99);
 const mips = values.mips ? integer(values.mips, 1000) : '-';
 const runs = [];
 const sets = firmwareSets(settings);
+if (values['include-repository']) {
+  // Keep the project's bundled images separate from freshly built firmware.
+  // The same packaged world, board manifest and runtimes serve every set.
+  const dir = path.join(out, 'inputs');
+  for (const { profile, boards } of scenarios) {
+    const target = path.join(dir, profile);
+    fs.mkdirSync(target, { recursive: true });
+    for (const { firmwarePath } of boards) {
+      const name = path.basename(firmwarePath);
+      const source = path.join(root, 'assets', 'robots', profile, firmwarePath);
+      fs.copyFileSync(source, path.join(target, name), fs.constants.COPYFILE_EXCL);
+    }
+  }
+  sets.push({ name: 'repository', dir });
+}
 
 function installedBytes(dir) {
   let total = 0;

@@ -85,6 +85,15 @@ export function summaryMarkdown(machine, rows, comparisons) {
     const range = r.range.map(x => x.toFixed(3)).join('–');
     lines.push(`| ${r.firmwareSet} | ${r.profile} | [${r.backend}](${link}) | ${r.rtf.toFixed(3)} (${range}) | ${r.speedup?.toFixed(2) ?? '—'} | ${step} | ${r.jitterMs.toFixed(3)} | ${r.overrunPct.toFixed(1)}% | ${r.firstCanMs.toFixed(0)} | ${r.peakRssMiB.toFixed(1)} | ${r.runtimeMiB.toFixed(1)} |`);
   }
+  lines.push('', '## Where the time goes', '',
+    'Steady RTF excludes the first simulated second. The instruction totals are actual counts in millions, not the MIPS setting. CAN wait, host update and state wait are consecutive mean times inside the session. Guest execution overlaps the host update.',
+    '', '| Firmware | Profile | Backend | Steady RTF | Instructions (M) | CAN wait ms | Host update ms | State wait ms | CPU cores |',
+    '|---|---|---|---:|---|---:|---:|---:|---:|');
+  for (const r of rows) {
+    const executed = r.boards.map(b => b.boardId + ' ' + (b.instructions / 1e6).toFixed(2)).join(', ');
+    const phases = [r.waitForCanMs, r.physicsMs, r.waitForStateMs, r.cpuCores].map(v => v.toFixed(3));
+    lines.push(`| ${r.firmwareSet} | ${r.profile} | ${r.backend} | ${r.steadyRtf?.toFixed(3) ?? '—'} | ${executed} | ${phases.join(' | ')} |`);
+  }
   if (!rows.some(r => r.motion)) return lines;
   lines.push('', '## Firmware observations', '',
     'Rise uses 1.8 s and 4.4 s. Patrol uses accumulated yaw travel from 3–4 s. Aim measures signed yaw and pitch changes from 4.4–5.3 s. The trigger and 90 vision commands start at 7.4 s. Shots include any movement before this point.',

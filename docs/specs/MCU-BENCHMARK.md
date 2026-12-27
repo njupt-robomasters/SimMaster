@@ -14,6 +14,7 @@ Windows 用 `.\SimMaster.ps1 desktop` 启动。`--package latest` 选择本机 R
 
 - 双固件包的 `factory` 是按 2027 重编且只移除调试信息的出厂镜像，`original` 是保留全部符号的上游原版。单测原版可用 `--firmware-dir original`。
 - `--backend renode|qemu`、`--profile <profile>`、`--board <boardId>` 可筛选。基准的 `--board` 断开同车其他板，`--mips <n>` 会替换指令预算，两种结果仅供诊断。
+- `--include-repository` 额外复测当前树 `assets/robots/` 中随仓分发的 ELF，逐板从 `ecu.json` 解析路径并复制到本次 `inputs/`。这一组标为 `repository`，不改变默认固件。轮腿随仓版本使用 WFI 等待下一拍。对照最新 rmpp 时应同时查看实际指令数和稳态 RTF。
 - `--steps` 默认 10000。`--repeat` 每轮颠倒仿真器顺序。正式对比建议奇数次重复，报告取 RTF 居中的完整一轮，保留所有轮次和范围。
 
 ## 统一输入与观测
@@ -40,9 +41,15 @@ Windows 用 `.\SimMaster.ps1 desktop` 启动。`--package latest` 选择本机 R
 | 运行时体积 | 各自 `runtime/<backend>/` 目录的常规文件逻辑长度之和，不含共用引擎、固件、MuJoCo 及单独的源码 ZIP。内存与体积用 MiB |
 | 可复现性 | `runs.json` 含每轮读数，`summary.json` 含代表轮和轨迹误差，`summary.md` 为对照表。每轮 `trace.json` 保留全部步时与 100 Hz 姿态 |
 
+### 定位倍率差异
+
+先比较两份 `environment.json` 和 `summary.json` 中的仿真器版本、固件散列、板数、每板 MIPS 及实际指令数。MCU 核频决定周期计数，MIPS 决定每个量子能执行多少条指令。改变后者可能改变控制行为。桌面稳态读数有实时上限，需同时对照不限速的整段 `rtf` 和去掉首个仿真秒的 `steadyRtf`。
+
+逐轮的 `result.json` 含三个连续时间段。`waitForCanMs` 从发起步进到接收已仲裁 CAN，`physicsMs` 覆盖外设和物理回调，`waitForStateMs` 从回调结束到板状态收齐。处理器仿真和物理重叠，第三段只能说明宿主仍需等待多久。可用 `--board` 分别测每块板的执行成本，断开其他板后的姿态与输出不能作为整车效果。
+
 ## 独立验证
 
-`verify-mcu-debug.mjs` 拉起成品引擎，在隔离配置目录逐板测量。出厂镜像在运行中打开 SWD，预装用户镜像在启动时打开。两种情况都校验烧录后遥测指向用户目录的镜像。调试服务仅使用 `127.0.0.1:0`，第二个代理从 SWD 文件发现端点，随后验证 `halt`、`mdw`、`resume`、带空格路径的 `program ... verify reset`、独立 `verify_image`、GDB 硬件断点、内存读写与还原。FastTcl 每 10 ms 读取 `uwTick` 和 DWT，1 秒内采 101 点，以首尾墙钟计算实测频率。另以 DWT 周期增量除以 `uwTick` 增量核对虚拟时钟，允许两个毫秒边界与 1% 散读偏差。界面示波器使用独立的仿真时间轴，CSV 按 WS 样本逐点复核。
+`verify-mcu-debug.mjs` 拉起成品引擎，在隔离配置目录逐板测量。目标为出厂镜像时在运行中打开 SWD，目标为用户镜像时在启动时打开。两种情况都校验烧录后遥测指向用户目录的镜像。指定 `--both-firmware` 时目标板先启动另一套固件，其余板保持目标版本。按 ELF 的 PT_LOAD 物理地址在共同覆盖区域寻找不同字节，烧录前后分别执行全段核对与同址读回，再比对持久化文件的 SHA-256。若没有可区分的共同字节，报告会明确标注。调试服务仅使用 `127.0.0.1:0`，第二个代理从 SWD 文件发现端点，随后验证 `halt`、`mdw`、`resume`、带空格路径的 `program ... verify reset`、独立 `verify_image`、GDB 硬件断点、内存读写与还原。FastTcl 每 10 ms 读取 `uwTick` 和 DWT，1 秒内采 101 点，以首尾墙钟计算实测频率。另以 DWT 周期增量除以 `uwTick` 增量核对虚拟时钟，允许两个毫秒边界与 1% 散读偏差。界面示波器使用独立的仿真时间轴，CSV 按 WS 样本逐点复核。
 
 调试验收在连接前从本次 ELF 解析 `SysTick_Handler` 和 `uwTick`，去掉 Thumb 函数地址的状态位。每次连接须命中硬件断点，实际 PC 须等于该地址。`--gdb-repeat N` 在同一块运行中的板卡上重复连接、设置断点和分离，N 取 1 至 100，默认为 1。复测完整 DWARF 与 C++ 内联栈可用以下命令。
 
