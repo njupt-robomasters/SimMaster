@@ -132,7 +132,15 @@ static void queue_packet(SmDevice *dev)
     s->packet_end = s->pos + len;
     s->status = s->rx_ep | (len << 4) | ((s->setup ? 6u : 2u) << 17);
     REG(GINT) |= RXFLVL;
-    REG(out + EPTSIZ) = (REG(out + EPTSIZ) & XFRSIZ) - len;
+    /* EP0 can be armed for three SETUPs at once. Cube's non-DMA PCD
+     * reuses the remaining slots after a control write (SET_ADDRESS). */
+    uint32_t size = REG(out + EPTSIZ);
+    unsigned bytes = size & XFRSIZ, slots = (size >> 29) & 3;
+    uint32_t remaining = bytes - MIN(bytes, len);
+    if (s->setup && slots) {
+        remaining |= (slots - 1u) << 29;
+    }
+    REG(out + EPTSIZ) = remaining;
 }
 
 static void receive_packet(SmDevice *dev, unsigned ep, const uint8_t *data,
