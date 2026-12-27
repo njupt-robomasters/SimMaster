@@ -7,6 +7,7 @@
 - `ArenaViewportController.ts`：无 React 依赖的 3D 视口控制器，承载 60–120 FPS 仿真与渲染帧循环、`IRenderBackend` 生命周期与切换回退、工业相机推流及 MID-360 点云采样。
 - `runtime/LocalEngineBridge.ts`：`LocalEngineClient` 事件桥接、Electron SHM/GPU 偏好、MCU HIL / VT13、桌面端自动更新状态同步与引擎合并日志导出。
 - `runtime/RuntimeCommandRegistrar.ts`：按域向 Zustand Store 注册会话、联机、本地引擎与资产管理命令。
+- `runtime/RoomRestore.ts` 以观众身份探测保存的房间。先核对成员和实例，原房主可在无人应答时复用原房间，确认后再恢复席位和视角。
 - `runtime/bundleCatalogResolver.ts` & `runtime/RuntimeDiagnostics.ts`：赛场/场馆/战车资源分包解析与 `window.__SIMMASTER_DIAG__` 诊断钩子。
 - `desktopHandoff.ts`：`simmaster://launch` 桌面端唤醒、语义版本比对与网页端暂停/回退状态机。
 - `UserPreferencesStore.ts`：`simmaster.prefs.v1` 本地用户偏好持久化（画质、键鼠、战车参数、选手 UI 与示波器配置）。

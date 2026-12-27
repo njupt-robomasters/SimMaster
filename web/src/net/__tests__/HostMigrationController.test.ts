@@ -238,7 +238,7 @@ function makeMember(
 }
 
 describe('HostMigrationController — Full-Mesh Election, Partial-Mesh Fallback & Cryptographic Original-Host Return', () => {
-  it('accepts a legacy targeted snapshot only from the current authority and ignores replay or a standalone claim', async () => {
+  it('accepts only explicit transfers from the current authority and ignores replay or a standalone claim', async () => {
     const mesh = new SimulatedMeshNetwork();
     const owner = await mesh.addNode({ peerId: 'owner', displayName: 'Owner' });
     const next = await mesh.addNode({ peerId: 'next', displayName: 'Next' });
@@ -255,10 +255,11 @@ describe('HostMigrationController — Full-Mesh Election, Partial-Mesh Fallback 
     const checkpoint = { ...initial, members: [makeMember(owner, false, false), makeMember(next, true, true)],
       originalHostPublicId: publicId, authorityEpoch: 2, seq: initial.seq + 1 };
     const msg = {
-      type: 'host_handover_snapshot', targetOwnerPeerId: next.peerId, targetOwnerPublicId: publicId,
+      type: 'host_handover_snapshot', transferKind: 'voluntary-transfer', targetOwnerPeerId: next.peerId, targetOwnerPublicId: publicId,
       fromActingHostPeerId: owner.peerId, authorityEpoch: 2, checkpoint,
     } as const;
     await next.controller.handleControlMessage('other', msg);
+    await next.controller.handleControlMessage(owner.peerId, { ...msg, transferKind: undefined as never });
     await next.controller.handleControlMessage(owner.peerId, { ...msg, checkpoint: { ...checkpoint, roomId: 'old' } });
     await next.controller.handleControlMessage(owner.peerId, { ...msg, authorityEpoch: 3 });
     await next.controller.handleControlMessage(owner.peerId, { ...msg, transferKind: 'owner-return' });

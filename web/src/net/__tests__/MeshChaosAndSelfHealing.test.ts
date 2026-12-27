@@ -21,6 +21,7 @@ import {
 } from '../transport/DirectMqttLobbyClient';
 import { isOverlayRelayFrame, tryDecodeOverlayFrame } from '../mesh/OverlayRelayPlane';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
+import { compareAuthorityPreference } from '../migration/hostElection';
 
 // ============================================================================
 // Deterministic Seeded PRNG + In-Memory Storage
@@ -1017,6 +1018,25 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
     expect([b, e].filter((n) => n.manager.getSnapshot().isHost)).toHaveLength(1);
     expect([c, d].filter((n) => n.manager.getSnapshot().isHost)).toHaveLength(1);
 
+    const left = [b, e].find((n) => n.manager.getSnapshot().isHost)!;
+    const right = [c, d].find((n) => n.manager.getSnapshot().isHost)!;
+    left.manager.applyLobbyRules({ allowDebugMode: false, showEnemyInfo: true });
+    right.manager.applyLobbyRules({ allowDebugMode: true, showEnemyInfo: false });
+    right.manager.applyLobbyRules({ allowExtraCameras: true });
+    await fabric.pump(250);
+    const rank = ({ manager }: ManagedChaosNode) => {
+      const { members, hostMigration, metaRevision } = manager.getSnapshot();
+      return {
+        peerId: manager.getSelfPeerId(), publicPlayerId: manager.getActiveIdentity()!.publicPlayerId,
+        isVerifiedOriginalOwner: false, status: hostMigration.status, authorityEpoch: hostMigration.authorityEpoch,
+        memberCount: members.filter((m) => m.isOnline && m.isVerifiedIdentity).length,
+        unreachableCount: hostMigration.unreachablePeerIds.length, metaRevision,
+      };
+    };
+    expect(left.manager.getSnapshot().rules).not.toEqual(right.manager.getSnapshot().rules);
+    const winner = compareAuthorityPreference(rank(left), rank(right)) < 0 ? left : right;
+    const winningRules = winner.manager.getSnapshot().rules;
+
     // Heal non-owner partition -> deterministic total-order convergence + host_step_down in 1 RTT!
     fabric.healPartition(['peer-B', 'peer-E'], ['peer-C', 'peer-D'], { rttMs: 10 });
     await fabric.pump(450);
@@ -1027,6 +1047,8 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
     await fabric.runSelfHealingRounds(5, 300);
     for (const node of [b, c, d, e]) {
       expect(node.manager.getHostMigrationSnapshot().authorityEpoch).toBe(finalEpoch);
+      expect(node.manager.getHostMigrationSnapshot().actingHostPeerId).toBe(winner.peerId);
+      expect(node.manager.getSnapshot().rules).toEqual(winningRules);
     }
   });
 
@@ -1358,8 +1380,15 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
             // Reply CONNACK OK
             setTimeout(() => this.onmessage?.({ data: new Uint8Array([0x20, 0x02, 0x00, 0x00]) }), 5);
           } else if (pktType === 8) {
-            // Reply SUBACK
-            setTimeout(() => this.onmessage?.({ data: new Uint8Array([0x90, 0x04, 0x00, 0x01, 0x00, 0x00]) }), 5);
+            // The ping probe subscribes to one topic and the room directory to two.
+            let offset = 1;
+            while (bytes[offset++] & 0x80) { /* MQTT remaining length */ }
+            const ack = [bytes[offset++], bytes[offset++]];
+            while (offset < bytes.length) {
+              offset += 3 + (bytes[offset] << 8) + bytes[offset + 1];
+              ack.push(0);
+            }
+            setTimeout(() => this.onmessage?.({ data: new Uint8Array([0x90, ack.length, ...ack]) }), 5);
           }
           // Intentionally DO NOT reply PINGRESP to simulate silent half-open TCP socket!
         }

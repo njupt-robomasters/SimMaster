@@ -90,7 +90,13 @@ export interface PendingOwnerReturnChallenge {
   claimedPublicId: string;
   challenge: IdentityChallenge;
   authorityEpoch: number;
+  challengeEpoch: number;
   expiresAtMs: number;
+}
+
+/** Separate the deputy's proof from a guest login and from the owner's transferable signature. */
+function deputyChallenge(roomId: string, peerId: string, authorityEpoch: number, nonce: string): string {
+  return `${sanitizeRoomNonceSegment(roomId)}:acting-host:${authorityEpoch}:${sanitizeNonceSegment(peerId)}:${nonce}`;
 }
 
 export interface OwnerReturnOps {
@@ -403,6 +409,7 @@ export async function applyInboundHostClaim(
 export class OwnerReturnVerifier {
   private readonly pendingChallenges = new Map<string, PendingOwnerReturnChallenge>();
   private readonly usedProofNonces = new Map<string, number>();
+  private reclaim?: { peerId: string; nonce: string; deputyId?: string; response?: SignedIdentityResponse; epoch?: number };
 
   constructor(
     private readonly identityService: IdentityService,
@@ -419,11 +426,13 @@ export class OwnerReturnVerifier {
   }
 
   clear(): void {
+    this.reclaim = undefined;
     this.pendingChallenges.clear();
     this.usedProofNonces.clear();
   }
 
   deletePeer(peerId: string): void {
+    if (this.reclaim?.peerId === peerId) this.reclaim = undefined;
     this.pendingChallenges.delete(peerId);
   }
 
@@ -441,6 +450,7 @@ export class OwnerReturnVerifier {
     const now = this.nowFn();
     state.ownerReturnRequestedToPeerId = targetPeer;
     state.ownerReturnRequestedAtMs = now;
+    this.reclaim = isSplitBrainOwnerReclaim ? { peerId: targetPeer, nonce: bytesToHex(getRandomBytes(32)) } : undefined;
     ops.sendControl(
       3,
       {
@@ -449,18 +459,19 @@ export class OwnerReturnVerifier {
         publicPlayerId: identity.publicPlayerId,
         displayName: identity.displayName,
         requestedAtMs: now,
+        reclaim: this.reclaim && { authorityEpoch: state.authorityEpoch, nonce: this.reclaim.nonce },
       },
       targetPeer,
     );
     return true;
   }
 
-  handleHello(
+  async handleHello(
     state: MigrationRuntimeState,
     fromPeerId: string,
     msg: OwnerReturnHelloMessage,
     ops: OwnerReturnOps,
-  ): void {
+  ): Promise<void> {
     if (!state.active || state.actingHostPeerId !== state.selfPeerId) return;
     if (!fromPeerId || fromPeerId === state.selfPeerId || (msg.peerId && msg.peerId !== fromPeerId)) return;
 
@@ -488,9 +499,12 @@ export class OwnerReturnVerifier {
     }
 
     const safeRoom = sanitizeRoomNonceSegment(state.roomId);
+    if (msg.reclaim && (!isValidEpoch(msg.reclaim.authorityEpoch) || !HEX_64_RE.test(msg.reclaim.nonce))) return;
+    const challengeEpoch = Math.max(state.authorityEpoch, msg.reclaim?.authorityEpoch ?? 0);
+    if (!Number.isSafeInteger(challengeEpoch + 1)) return;
     const challenge: IdentityChallenge = {
       roomId: safeRoom,
-      nonce: `${safeRoom}:owner-return:${state.authorityEpoch}:${sanitizeNonceSegment(fromPeerId)}:${now}:${bytesToHex(getRandomBytes(32))}`,
+      nonce: `${safeRoom}:owner-return:${challengeEpoch}:${sanitizeNonceSegment(fromPeerId)}:${now}:${bytesToHex(getRandomBytes(32))}`,
       issuedAtMs: now,
     };
 
@@ -499,12 +513,23 @@ export class OwnerReturnVerifier {
       claimedPublicId: msg.publicPlayerId,
       challenge,
       authorityEpoch: state.authorityEpoch,
+      challengeEpoch,
       expiresAtMs: now + this.challengeTtlMs,
     });
 
+    let actingHostProof: SignedIdentityResponse | undefined;
+    if (msg.reclaim) {
+      const local = ops.callbacks.getLocalIdentity();
+      if (!local || local.publicPlayerId !== state.selfPublicId) return;
+      actingHostProof = await this.identityService.signChallenge(local, {
+        roomId: safeRoom, issuedAtMs: now,
+        nonce: deputyChallenge(safeRoom, state.selfPeerId, challengeEpoch, msg.reclaim.nonce),
+      });
+      if (!state.active || this.pendingChallenges.get(fromPeerId)?.challenge !== challenge) return;
+    }
     ops.sendControl(
       3,
-      { type: 'owner_return_challenge', challenge, authorityEpoch: state.authorityEpoch, fromActingHostPeerId: state.selfPeerId },
+      { type: 'owner_return_challenge', challenge, authorityEpoch: challengeEpoch, fromActingHostPeerId: state.selfPeerId, actingHostProof },
       fromPeerId,
     );
   }
@@ -523,25 +548,37 @@ export class OwnerReturnVerifier {
 
     const parts = msg.challenge.nonce.split(':');
     if (parts.length !== 6 || parts[1] !== 'owner-return' || parts[3] !== sanitizeNonceSegment(state.selfPeerId)) return;
+    if (msg.fromActingHostPeerId !== fromPeerId || msg.challenge.roomId !== parts[0] ||
+        !isValidEpoch(msg.authorityEpoch) || parts[2] !== String(msg.authorityEpoch)) return;
     if (!HEX_64_RE.test(parts[5])) return;
-    const expectedRoomSeg = sanitizeRoomNonceSegment(state.roomId);
-    const isSyntheticRoomId = Boolean(state.roomCode) && state.roomId === `room_${state.roomCode}`;
-    const roomMatches =
-      parts[0] === expectedRoomSeg || (isSyntheticRoomId && parts[0].startsWith(`${expectedRoomSeg}_`));
-    if (!roomMatches) return;
+    if (parts[0] !== sanitizeRoomNonceSegment(state.roomId)) return;
 
     const identity = ops.callbacks.getLocalIdentity();
     if (!identity) return;
 
+    const reclaim = this.reclaim;
+    if (isSplitBrainReclaim) {
+      const proof = msg.actingHostProof;
+      if (!reclaim || reclaim.peerId !== fromPeerId || !proof || msg.authorityEpoch < state.authorityEpoch) return;
+      const expected = deputyChallenge(state.roomId, fromPeerId, msg.authorityEpoch, reclaim.nonce);
+      if (!await this.identityService.verifyChallengeSignature(proof, expected)) return;
+      const known = state.knownVerifiedPeers?.get(fromPeerId);
+      if (this.reclaim !== reclaim || (known && known !== proof.proof.publicPlayerId)) return;
+      reclaim.deputyId = proof.proof.publicPlayerId;
+    }
     const response = await this.identityService.signChallenge(identity, msg.challenge);
     const stillActing = state.active && state.actingHostPeerId === state.selfPeerId;
     const stillSplitBrainReclaim = stillActing && fromPeerId === state.ownerReturnRequestedToPeerId;
     if (
       !state.active ||
-      (stillActing && !stillSplitBrainReclaim) ||
+      (stillActing && (!stillSplitBrainReclaim || !reclaim || this.reclaim !== reclaim)) ||
       state.originalHostPublicId !== state.selfPublicId
     ) {
       return;
+    }
+    if (reclaim) {
+      reclaim.response = response;
+      reclaim.epoch = msg.authorityEpoch + 1;
     }
     ops.sendControl(3, { type: 'owner_return_proof', response, authorityEpoch: msg.authorityEpoch }, fromPeerId);
   }
@@ -564,13 +601,13 @@ export class OwnerReturnVerifier {
 
     if (!pending) return reject('NO_PENDING_CHALLENGE');
     if (this.nowFn() > pending.expiresAtMs) return reject('CHALLENGE_EXPIRED');
-    if (!isValidEpoch(msg.authorityEpoch) || msg.authorityEpoch !== state.authorityEpoch || pending.authorityEpoch !== state.authorityEpoch) {
+    if (!isValidEpoch(msg.authorityEpoch) || msg.authorityEpoch !== pending.challengeEpoch || pending.authorityEpoch !== state.authorityEpoch) {
       return reject('AUTHORITY_EPOCH_MISMATCH');
     }
     if (!state.originalHostPublicId) return reject('MISSING_ORIGINAL_HOST_ID');
     if (msg.response?.proof?.publicPlayerId !== state.originalHostPublicId) return reject('OWNER_PUBLIC_ID_MISMATCH');
 
-    const expectedEpoch = msg.authorityEpoch;
+    const expectedEpoch = pending.authorityEpoch;
     const expectedOriginalHostPublicId = state.originalHostPublicId;
     const isStillAuthoritative = (): boolean =>
       state.active &&
@@ -609,7 +646,7 @@ export class OwnerReturnVerifier {
       `Verified original host (${state.originalHostPublicId}) on peer ${fromPeerId}; transferring authoritative state.`,
     );
 
-    const nextEpoch = state.authorityEpoch + 1;
+    const nextEpoch = pending.challengeEpoch + 1;
     state.checkpointSeq += 1;
     const handoverCheckpoint = buildCheckpointSnapshot(state, nextEpoch, now, ops.callbacks.captureCheckpointState());
     handoverCheckpoint.members = rewriteMembersForAuthority({
@@ -671,20 +708,23 @@ export class OwnerReturnVerifier {
       state.originalHostPublicId !== identity.publicPlayerId
     ) return;
     if (msg.checkpoint.roomCode !== state.roomCode || msg.checkpoint.authorityEpoch !== msg.authorityEpoch) return;
-    if (msg.checkpoint.roomId !== state.roomId && state.roomId !== `room_${state.roomCode}`) return;
+    if (msg.checkpoint.roomId !== state.roomId) return;
     if (msg.authorityEpoch <= state.authorityEpoch && state.authorityEpoch > 0) return;
 
     const now = this.nowFn();
     const wasLocalActingHost = state.actingHostPeerId === state.selfPeerId;
-    let restored = cloneCheckpoint(msg.checkpoint);
-    recordKnownVerifiedMembers(state, restored.members);
-    if (
-      typeof restored.roomId === 'string' &&
-      restored.roomId.trim().length > 0 &&
-      (!state.roomId || state.roomId === `room_${state.roomCode}`)
-    ) {
-      state.roomId = restored.roomId.trim();
+    if (wasLocalActingHost) {
+      // A pending host-to-host transport is not yet a member. Bind its snapshot to
+      // both signatures and the exact instance before adding any peer to the roster.
+      const claim = this.reclaim;
+      if (!claim?.response || !claim.deputyId || claim.peerId !== fromPeerId || claim.epoch !== msg.authorityEpoch ||
+          msg.ownerProof.nonce !== claim.response.nonce || msg.ownerProof.signatureB64 !== claim.response.signatureB64 ||
+          msg.checkpoint.originalHostPublicId !== state.selfPublicId ||
+          !msg.checkpoint.members.some((m) => m?.peerId === fromPeerId && m.isVerifiedIdentity && m.isOnline &&
+            m.publicPlayerId === claim.deputyId)) return;
     }
+    this.reclaim = undefined;
+    let restored = cloneCheckpoint(msg.checkpoint);
 
     if (wasLocalActingHost) {
       // Split-brain partition heal where the Original Owner stayed live in its own partition:
@@ -703,6 +743,15 @@ export class OwnerReturnVerifier {
           : Object.keys(ops.callbacks.getDirectReachablePeers()),
       );
       connectedPeers.add(fromPeerId);
+      // The deputy added a provisional seat for this owner when handing over. It
+      // is not another voter and must not overwrite the owner's live seat.
+      restored.members = restored.members.filter((m) =>
+        m.peerId !== state.selfPeerId && m.publicPlayerId !== state.selfPublicId);
+      for (const member of restored.members) {
+        // The rest of the authenticated partition may still be negotiating its
+        // individual links to us. Preserve its verified members and their seats.
+        if (member.isOnline && member.isVerifiedIdentity) connectedPeers.add(member.peerId);
+      }
       restored = reconcileSplitBrainCheckpoints({
         localCheckpoint: localLiveCheckpoint,
         localStatus: state.status,
@@ -748,6 +797,7 @@ export class OwnerReturnVerifier {
     state.excludedElectionPeerIds.clear();
     state.departedPeerIds.clear();
     restored.seq = state.checkpointSeq;
+    recordKnownVerifiedMembers(state, restored.members);
     state.latestCheckpoint = cloneCheckpoint(restored);
 
     ops.callbacks.applyCheckpointState(cloneCheckpoint(restored));

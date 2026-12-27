@@ -199,6 +199,11 @@ export class DirectMqttLobbyClient {
   }
 
   get isReady(): boolean {
+    return this.isConnected && this.readyNotified;
+  }
+
+  /** A speculative publish after the signaling timer does not prove we can receive peers. */
+  get hasSubscriptionAck(): boolean {
     return this.isConnected && this.subscribed;
   }
 
@@ -420,9 +425,8 @@ export class DirectMqttLobbyClient {
     }
   }
 
-  private markSubscribedAndReady(): void {
+  private notifyReady(): void {
     if (this.closed || !this.connected || this.readyNotified) return;
-    this.subscribed = true;
     this.readyNotified = true;
     this.reconnectBackoff.reset();
     this.onConnected();
@@ -513,7 +517,7 @@ export class DirectMqttLobbyClient {
         this.clearSubackFallback();
         if (this.subackFallbackMs !== null) this.subackFallbackTimer = setTimeout(() => {
           this.subackFallbackTimer = null;
-          this.markSubscribedAndReady();
+          this.notifyReady();
         }, this.subackFallbackMs);
       }
       return;
@@ -521,13 +525,14 @@ export class DirectMqttLobbyClient {
 
     if (packetType === 9) {
       // SUBACK — broker confirmed subscriptions are active.
-      if (this.connected && body.byteLength >= 2) {
+      if (this.connected && body.byteLength === this.subscribeTopics.length + 2 && body[0] === 0 && body[1] === 1) {
         if (body.subarray(2).includes(0x80) && this.ws) {
           this.handleSocketDrop(this.ws, 'subscription-refused');
           return;
         }
         this.clearSubackFallback();
-        this.markSubscribedAndReady();
+        this.subscribed = true;
+        this.notifyReady();
       }
       return;
     }

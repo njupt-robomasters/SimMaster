@@ -1698,7 +1698,11 @@ export function bindMultiplayerStoreSync(
           stForSeat.selectedRobotId > 0 &&
           !isRobotSeatAvailableInArena(mpSnap.arenaId, stForSeat.selectedRobotId, mpSnap.rules),
       );
-      if (freshSeatReject || directControlRevoked || seatDisallowedInRoom) {
+      // A healed partition can retain a majority-side driver in our previous seat.
+      const reassignedSeat = mpSnap.isHost && selfMember?.isVerifiedIdentity && selfMember.role === 1 &&
+        stForSeat.selectedRobotId > 0 && mpSnap.members.some((member) => member.isOnline && member.isVerifiedIdentity &&
+          member.role === 0 && member.robotId === stForSeat.selectedRobotId);
+      if (freshSeatReject || directControlRevoked || seatDisallowedInRoom || reassignedSeat) {
         const authoritativeSpectator = !selfMember || selfMember.role !== 0 || selfMember.robotId <= 0;
         if (authoritativeSpectator && (stForSeat.selectedTeam !== 'spectator' || stForSeat.selectedRobotId > 0)) {
           stForSeat.setSelectedTeam('spectator');

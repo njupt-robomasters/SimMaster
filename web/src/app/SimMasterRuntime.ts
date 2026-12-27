@@ -27,9 +27,9 @@ import {
 } from './UserPreferencesStore';
 import {
   attachSessionPersistence, clearPersistedSession, computeManifestHash,
-  consumePurgedLegacyLocalSession, evaluateBootRestore, fromPersistedScreen,
+  evaluateBootRestore, fromPersistedScreen,
   getRequiredBundleIdsForSession, loadBuildStamp, loadFreshPersistedSession,
-  loadPersistedSession, purgeLegacyLocalSession, saveBuildStamp, toPersistedScreen,
+  loadPersistedSession, saveBuildStamp, toPersistedScreen,
   type BootRestoreDecision, type PersistedSessionState,
 } from './SessionPersistence';
 import {
@@ -151,7 +151,6 @@ export class SimMasterRuntime {
     this.buildVersion = this.explicitBuildVersion ? options.buildVersion!.trim() : APP_BUILD_ID;
 
     // Hydrate the saved arena synchronously. A network seat must first be accepted by the room.
-    purgeLegacyLocalSession();
     const rawPersisted = loadFreshPersistedSession();
     const rawBuildVersion = rawPersisted?.buildVersion;
     const isBuildMismatched = Boolean(
@@ -1161,7 +1160,6 @@ export class SimMasterRuntime {
     let shouldNotifyVersionUpdated = false;
     let roomToResume: PersistedSessionState | undefined;
     try {
-      const purgedLegacy = purgeLegacyLocalSession() ?? consumePurgedLegacyLocalSession();
       const persisted = loadPersistedSession();
       const freshPersisted = loadFreshPersistedSession();
       const buildStamp = loadBuildStamp();
@@ -1202,27 +1200,11 @@ export class SimMasterRuntime {
               })()
             : null;
       } else {
-        const stampBaseline = buildStamp
-          ? {
-              buildVersion: buildStamp.buildVersion,
-              appVersion: buildStamp.appVersion,
-              manifestHash: buildStamp.manifestHash,
-            }
-          : purgedLegacy
-            ? {
-                buildVersion: purgedLegacy.buildVersion ?? purgedLegacy.appVersion,
-                appVersion: purgedLegacy.appVersion,
-                manifestHash: purgedLegacy.manifestHash,
-              }
-            : null;
         const manifestHash = this.latestManifestHash;
-        const crossVisitUpdated = Boolean(
-          stampBaseline &&
-            (stampBaseline.buildVersion !== this.buildVersion ||
-              (manifest &&
-                (stampBaseline.appVersion !== manifest.appVersion ||
-                  (stampBaseline.manifestHash.length > 0 &&
-                    stampBaseline.manifestHash !== manifestHash)))),
+        const crossVisitUpdated = buildStamp && (
+          buildStamp.buildVersion !== this.buildVersion ||
+          (manifest && (buildStamp.appVersion !== manifest.appVersion ||
+            (buildStamp.manifestHash.length > 0 && buildStamp.manifestHash !== manifestHash)))
         );
         decision = crossVisitUpdated
           ? {
@@ -1230,7 +1212,7 @@ export class SimMasterRuntime {
               skipSplash: false,
               reason: 'app-or-assets-updated',
               fallbackScreen: 'menu',
-              previousVersion: stampBaseline!.buildVersion,
+              previousVersion: buildStamp.buildVersion,
               nextVersion: this.buildVersion,
               manifestHash,
               silent: true,
@@ -1648,6 +1630,8 @@ export class SimMasterRuntime {
     let lastRobotId = loadFreshPersistedSession()?.lastRobotId;
     let lastSeatKey = '';
     let slotVehicles: Record<string, string> | undefined;
+    let lastRoom: ReturnType<typeof useAppStore.getState>['currentRoom'] = null;
+    let owner: ReturnType<typeof this.multiplayer.getOwnerResumeSnapshot> = null;
     this.unsubscribePersist = attachSessionPersistence(
       () => {
         const s = useAppStore.getState();
@@ -1656,8 +1640,11 @@ export class SimMasterRuntime {
         const playerId = s.identity?.publicPlayerId;
         const member = room && playerId && s.roomMembers.find((m) => m.publicPlayerId === playerId && m.isVerifiedIdentity && m.isOnline);
         const verifiedRoom = member && room && room.roomId !== 'room_' + room.roomCode ? room : null;
-        const wasRoomOwner = Boolean(member && (s.hostMigration?.originalHostPublicId
-          ? s.hostMigration.originalHostPublicId === playerId : member.isOriginalOwner));
+        // The room mirror changes on multiplayer updates. Do not clone the roster on every simulation tick.
+        if (verifiedRoom !== lastRoom) {
+          lastRoom = verifiedRoom;
+          owner = verifiedRoom && playerId ? this.multiplayer.getOwnerResumeSnapshot(verifiedRoom.roomId, playerId) : null;
+        }
         if (inArena && s.selectedTeam !== 'spectator' && s.selectedRobotId > 0 &&
             (!room || (member && member.robotId === s.selectedRobotId))) lastRobotId = s.selectedRobotId;
         // Snapshot the seat map only on selection changes, never on the render loop.
@@ -1672,7 +1659,8 @@ export class SimMasterRuntime {
         }
         const key = [s.screen, s.arenaId, s.venueId, s.selectedProfileId, s.selectedTeam, s.selectedRobotId,
           s.controlSource, s.cameraMode, lastRobotId, verifiedRoom?.roomId, verifiedRoom?.roomName,
-          verifiedRoom?.hasPassword, playerId, wasRoomOwner, this.buildVersion].join('|');
+          verifiedRoom?.hasPassword, playerId, owner?.wasSoloOwner, owner?.authorityEpoch, owner?.metaRevision,
+          owner?.arenaEpoch, this.buildVersion].join('|');
         const state: PersistedSessionState = {
           schemaVersion: 2,
           appVersion: this.latestAppVersion,
@@ -1692,7 +1680,8 @@ export class SimMasterRuntime {
           hadCompletedInitialLoad: true,
           ...(verifiedRoom && {
             roomId: verifiedRoom.roomId, roomCode: verifiedRoom.roomCode, roomName: verifiedRoom.roomName,
-            hasPassword: verifiedRoom.hasPassword, roomPlayerId: playerId, wasRoomOwner,
+            hasPassword: verifiedRoom.hasPassword, roomPlayerId: playerId, wasRoomOwner: Boolean(owner),
+            ...owner,
           }),
         };
         return { key, state };

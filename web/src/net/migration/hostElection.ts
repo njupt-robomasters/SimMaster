@@ -168,8 +168,6 @@ export function applyInboundHostStepDown(
   ops: AuthorityOps,
 ): void {
   if (!state.active || !fromPeerId) return;
-  // Updated peers consume the full transfer decision instead of this legacy redirect.
-  if (msg.transferKind === 'voluntary-transfer') return;
   if (state.actingHostPeerId === state.selfPeerId) return;
   if (state.actingHostPeerId === null || fromPeerId !== state.actingHostPeerId) return;
   if (msg.fromPeerId && msg.fromPeerId !== fromPeerId) return;
@@ -452,7 +450,7 @@ export function applyInboundHeartbeat(
     isLocalOriginalOwner &&
     fromPeerId !== state.selfPeerId &&
     msg.originalHostPublicId === state.selfPublicId &&
-    msg.authorityEpoch >= state.authorityEpoch
+    msg.hostPublicId !== state.selfPublicId
   ) {
     const canInitiate =
       state.ownerReturnRequestedToPeerId !== fromPeerId ||

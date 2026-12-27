@@ -3,6 +3,9 @@ import { isRobotSeatAvailableInArena, type UnifiedMultiplayerManager } from '@/n
 import { useAppStore } from '@/store';
 import { ownsResumeSession } from '../SessionTab';
 
+const SOLO_PROBE_MS = 1800;
+const GROUP_PROBE_MS = 7000;
+
 /** Start as a spectator and wait for the instance, identity and current authority before requesting a seat. */
 export async function resumeRoom(mp: UnifiedMultiplayerManager, saved: PersistedSessionState, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return;
@@ -18,6 +21,8 @@ export async function resumeRoom(mp: UnifiedMultiplayerManager, saved: Persisted
   let joining = false;
   let confirmed = false;
   let cancelled = false;
+  let emptyProbe = false;
+  let probeTimer: ReturnType<typeof setTimeout> | undefined;
   let finish!: () => void;
   const done = new Promise<void>((resolve) => { finish = resolve; });
   const cancel = () => {
@@ -29,9 +34,6 @@ export async function resumeRoom(mp: UnifiedMultiplayerManager, saved: Persisted
     if (state.screen !== 'arena' || state.identity?.publicPlayerId !== roomPlayerId) cancel();
   });
   const stopRoom = mp.subscribe((snap) => {
-    // The join watchdog reports a timeout while the transport is still healing.
-    // Retain the saved seat and encrypted password through retries and another F5.
-    if (snap.status === 'error' && snap.roomCode === roomCode && snap.lastError?.startsWith('JOIN_TIMEOUT_')) return;
     if (snap.status === 'error' || snap.lastError?.startsWith('MEMBERSHIP_ENDED')) return finish();
     if (snap.status === 'idle') {
       if (joining) cancel();
@@ -41,6 +43,23 @@ export async function resumeRoom(mp: UnifiedMultiplayerManager, saved: Persisted
     joining = true;
     if (confirmed && snap.isHost) finish();
   });
+  // Only count uninterrupted time with a live signaling subscription. Once a peer has
+  // answered, leave the rest of the attempt to the normal ICE + identity watchdog.
+  let readyAt: number | undefined;
+  const probe = () => {
+    if (cancelled || confirmed || mp.getSnapshot().status !== 'joining') return;
+    const status = mp.pollOwnerResumeProbe();
+    if (status === 'answered') return;
+    if (status === 'waiting') readyAt = undefined;
+    else {
+      readyAt ??= Date.now();
+      if (Date.now() - readyAt >= (saved.wasSoloOwner ? SOLO_PROBE_MS : GROUP_PROBE_MS)) {
+        emptyProbe = true;
+        return finish();
+      }
+    }
+    probeTimer = setTimeout(probe, 100);
+  };
   let ownerTimer: ReturnType<typeof setTimeout> | undefined;
   const stopCheckpoint = mp.onAuthoritativeCheckpoint((checkpoint) => {
     if (confirmed || checkpoint.roomId !== roomId || !checkpoint.members.some((member) =>
@@ -57,11 +76,24 @@ export async function resumeRoom(mp: UnifiedMultiplayerManager, saved: Persisted
       resumeRoomId: roomId,
       initialRoomMeta: {
         arenaId: saved.arenaId, venueId: saved.venueId, roomName: saved.roomName, hasPassword: saved.hasPassword,
+        rules: saved.rules,
       },
     });
     if (initial.status === 'idle') return;
+    if (saved.wasRoomOwner && initial.status === 'joining') probe();
     await done;
     if (cancelled || !ownsResumeSession()) return;
+    if (emptyProbe && !confirmed && saved.roomName && mp.getSnapshot().status === 'joining') {
+      const rebuilt = await mp.hostRoom({
+        roomId, roomCode, roomName: saved.roomName, arenaId: saved.arenaId, venueId: saved.venueId,
+        allowJoin: saved.allowJoin, broadcastInLobby: saved.publicVisible, rules: saved.rules,
+        startingFormations: saved.startingFormations, slotVehicles: saved.slotVehicles,
+        authorityEpoch: saved.authorityEpoch, metaRevision: saved.metaRevision, arenaEpoch: saved.arenaEpoch,
+        role: 1, robotId: 0,
+      });
+      if (cancelled || !ownsResumeSession()) return;
+      confirmed = rebuilt.isHost && rebuilt.roomId === roomId;
+    }
     const latest = mp.getSnapshot();
     if (!confirmed || latest.status !== 'connected' || latest.roomId !== roomId) {
       if (latest.roomCode === roomCode) await mp.leaveRoom();
@@ -69,7 +101,11 @@ export async function resumeRoom(mp: UnifiedMultiplayerManager, saved: Persisted
       return;
     }
     const robotId = saved.selectedRobotId;
-    if (saved.selectedTeam === 'spectator' || !robotId || useAppStore.getState().selectedRobotId > 0) return;
+    if (useAppStore.getState().selectedRobotId > 0) return;
+    if (saved.selectedTeam === 'spectator' || !robotId) {
+      store.commands.selectCameraMode?.(saved.cameraMode);
+      return;
+    }
     if (!isRobotSeatAvailableInArena(latest.arenaId, robotId, latest.rules)) {
       store.pushToast('info', '上次的席位在当前赛场不可用，已进入观战');
       return;
@@ -88,6 +124,7 @@ export async function resumeRoom(mp: UnifiedMultiplayerManager, saved: Persisted
   } finally {
     signal.removeEventListener('abort', cancel);
     clearTimeout(ownerTimer);
+    clearTimeout(probeTimer);
     stopCheckpoint();
     stopRoom();
     stopNavigation();

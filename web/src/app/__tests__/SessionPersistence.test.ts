@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AssetManifest } from '@/contracts';
+import { DEFAULT_LOBBY_RULES, createDefaultMatchFormations, type AssetManifest } from '@/contracts';
 import {
   BUILD_STAMP_STORAGE_KEY,
   clearBuildStamp,
@@ -14,7 +14,6 @@ import {
   loadFreshPersistedSession,
   loadPersistedSession,
   parsePersistedSession,
-  purgeLegacyLocalSession,
   saveBuildStamp,
   savePersistedSession,
   RESUME_STORAGE_KEY,
@@ -165,13 +164,29 @@ function makePersistedState(
     cameraMode: 2,
     roomCode: '482916',
     roomName: 'RMUC Scrim',
-    wasRoomOwner: true,
+    wasRoomOwner: false,
     hadCompletedInitialLoad: true,
     ...overrides,
   };
 }
 
 describe('SessionPersistence & Zero-Splash Boot Restore', () => {
+  it('stores a complete owner recovery record and only carries permitted vehicle slots and settings', () => {
+    const state = makePersistedState(makeManifest(), {
+      roomId: 'room_482916_live', roomPlayerId: 'owner', hasPassword: true, wasRoomOwner: true, wasSoloOwner: false,
+      rules: { ...DEFAULT_LOBBY_RULES, allowExtraCameras: false }, startingFormations: createDefaultMatchFormations(),
+      allowJoin: false, publicVisible: false, slotVehicles: { 3: 'tunnel_sentry' },
+      authorityEpoch: 7, metaRevision: 11, arenaEpoch: 5,
+    });
+    expect(parsePersistedSession(JSON.stringify({
+      ...state, slotVehicles: { ...state.slotVehicles, 999: 'invalid' }, password: 'untrusted',
+    }))).toEqual(state);
+    for (const patch of [{ hasPassword: undefined }, { roomId: 'room_482916' }, { authorityEpoch: 0 },
+      { metaRevision: 1.5 }, { arenaEpoch: -1 }, { wasSoloOwner: undefined }, { rules: [] }]) {
+      expect(parsePersistedSession(JSON.stringify({ ...state, ...patch }))).toBeNull();
+    }
+  });
+
   it('restores solo vehicles per seat and defers room vehicles to the host', () => {
     const saved = makePersistedState(makeManifest(), { slotVehicles: { 3: 'tunnel_sentry', 7: 'wheel_leg' } });
     expect(parsePersistedSession(JSON.stringify(saved))?.slotVehicles).toBeUndefined();
@@ -376,13 +391,6 @@ describe('SessionPersistence & Zero-Splash Boot Restore', () => {
     expect(loadPersistedSession({ local, session })).toBeNull();
     expect(loadFreshPersistedSession({ local, session }, { nowMs: stateArena.savedAtMs + 1000 })).toBeNull();
 
-    // purgeLegacyLocalSession removes legacy localStorage entry and returns metadata for version check only
-    const purged = purgeLegacyLocalSession({ local, session });
-    expect(purged?.screen).toBe('arena');
-    expect(local.getItem(SESSION_STORAGE_KEY)).toBeNull();
-
-    // The new resume key is distinct from the old cross-tab slot.
-    local.setItem(SESSION_STORAGE_KEY, JSON.stringify(stateArena));
     expect(savePersistedSession(stateMenu, { local, session })).toBe(true);
     expect(session.getItem(SESSION_STORAGE_KEY)).toBeTruthy();
     expect(local.getItem(SESSION_STORAGE_KEY)).toBeNull();

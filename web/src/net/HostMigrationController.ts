@@ -82,6 +82,7 @@ export class HostMigrationController {
     roomCode: string;
     selfPeerId: string;
     selfPublicId: string;
+    authorityEpoch?: number;
   }): void {
     this.stop();
     const now = this.nowFn();
@@ -95,14 +96,14 @@ export class HostMigrationController {
       originalHostPeerId: params.selfPeerId,
       actingHostPeerId: params.selfPeerId,
       actingHostPublicId: params.selfPublicId,
-      authorityEpoch: 1,
+      authorityEpoch: params.authorityEpoch ?? 1,
       lastTransitionAtMs: now,
       lastHostHeartbeatMs: now,
       checkpointSeq: 1,
     });
     this.state.latestCheckpoint = buildCheckpointSnapshot(
       this.state,
-      1,
+      this.state.authorityEpoch,
       now,
       this.callbacks.captureCheckpointState(),
     );
@@ -536,11 +537,10 @@ export class HostMigrationController {
         s.ownerReturnRequestedToPeerId = null;
         return this.emitEvent('owner-return-rejected', `Original host return rejected by acting host: ${msg.reason}`);
       case 'host_handover_snapshot':
-        // Earlier peers sent a targeted snapshot without a transferKind or owner proof.
-        if (msg.transferKind === 'voluntary-transfer' || (msg.transferKind === undefined && !msg.ownerProof)) {
+        if (msg.transferKind === 'voluntary-transfer') {
           return acceptHostTransfer(s, fromPeerId, msg, this.authorityOps());
         }
-        if (msg.transferKind !== undefined && msg.transferKind !== 'owner-return') return;
+        if (msg.transferKind !== 'owner-return') return;
         return this.ownerReturn.handleHandoverSnapshot(s, fromPeerId, msg, this.authorityOps());
       case 'host_step_down':
         return applyInboundHostStepDown(s, fromPeerId, msg, this.authorityOps());

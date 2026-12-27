@@ -1,5 +1,7 @@
 import type { CameraMode } from './IRenderBackend';
 import type { ArenaId, ControlSource, TeamSide, VenueId } from './ISimulationSession';
+import type { LobbyRules } from './NetworkTypes';
+import type { MatchStartingFormations } from './StartingFormation';
 
 export type AppScreen = 'menu' | 'solo-setup' | 'lobby' | 'room' | 'arena';
 
@@ -27,6 +29,14 @@ export interface PersistedSessionState {
   roomPlayerId?: string;
   hasPassword?: boolean;
   wasRoomOwner?: boolean;
+  wasSoloOwner?: boolean;
+  rules?: LobbyRules;
+  allowJoin?: boolean;
+  publicVisible?: boolean;
+  startingFormations?: MatchStartingFormations;
+  authorityEpoch?: number;
+  metaRevision?: number;
+  arenaEpoch?: number;
   hadCompletedInitialLoad: boolean;
 }
 

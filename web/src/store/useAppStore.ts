@@ -45,7 +45,6 @@ import {
 import {
   fromPersistedScreen,
   loadFreshPersistedSession,
-  purgeLegacyLocalSession,
   type BootRestoreDecision,
 } from '@/app/SessionPersistence';
 import {
@@ -401,7 +400,6 @@ function cloneDefaultRenderQuality(): RenderQualityConfig {
 
 export function readHydratedSessionInitials() {
   if (typeof window === 'undefined') return null;
-  purgeLegacyLocalSession();
   const persisted = loadFreshPersistedSession();
   if (!persisted) return null;
   if (persisted.buildVersion && persisted.buildVersion !== APP_BUILD_ID) {

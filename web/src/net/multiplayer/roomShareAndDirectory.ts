@@ -82,6 +82,11 @@ export interface MultiplayerSnapshot {
 }
 
 export interface HostRoomOptions {
+  /** Reuse the exact room instance and authority fence after an unanswered owner probe. */
+  roomId?: string;
+  authorityEpoch?: number;
+  metaRevision?: number;
+  arenaEpoch?: number;
   slotVehicles?: SeatVehicles;
   roomName: string;
   arenaId: ArenaId;

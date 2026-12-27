@@ -1,10 +1,16 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { IdentityService } from '@/identity/IdentityService';
+import { WebLocalSession } from '@/sim/WebLocalSession';
+import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
 import { resumeRoom } from '@/app/runtime/RoomRestore';
+import { bindMultiplayerStoreSync } from '@/app/runtime/RuntimeCommandRegistrar';
+import { parsePersistedSession, type PersistedSessionState } from '@/app/SessionPersistence';
 import { useAppStore } from '@/store';
 import { LocalEngineClient } from '../LocalEngineClient';
 import { APP_VERSION } from '../ProtoCodec';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
+import { WebRtcRoomTransport } from '../WebRtcRoomTransport';
+import { tryDecodeMigrationFrame } from '../HostMigrationController';
 import { PeerAuthProtocol, tryDecodeAuthFrame, type PeerAuthContext } from '../multiplayer/peerAuthProtocol';
 import { RoomMembership } from '../multiplayer/RoomMembership';
 import { RoomPassword, bindPasswordChallenge } from '../multiplayer/RoomPassword';
@@ -53,13 +59,14 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   await Promise.all(clients.splice(0).map((mp) => mp.dispose()));
   useAppStore.getState().resetStore();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-async function network() {
+async function network(protectedRoom = true) {
   const bus = createFullMeshWebRtcBus();
   let now = Date.now();
   async function client(peerId: string, service?: IdentityService) {
@@ -76,13 +83,51 @@ async function network() {
   const host = await client('host');
   const { roomId } = await host.mp.hostRoom({
     roomCode: code, roomName: 'Protected', arenaId: 'rmul2027_3v3', venueId: 'default_studio',
-    broadcastInLobby: false, password,
+    broadcastInLobby: false, password: protectedRoom ? password : undefined,
   });
   const binding = (id: IdentityService): RoomBinding => ({
     roomCode: code, roomId: roomId!, publicKeyB64: id.getIdentity()!.publicKeyB64,
   });
   const resume = { resumeRoomId: roomId!, initialRoomMeta: { hasPassword: true } };
   return { host, client, bus, resume, binding, advance: (ms: number) => { now += ms; } };
+}
+
+function saveOwner(mp: UnifiedMultiplayerManager): PersistedSessionState {
+  const room = mp.getSnapshot();
+  const roomPlayerId = mp.getActiveIdentity()!.publicPlayerId;
+  const owner = mp.getOwnerResumeSnapshot(room.roomId!, roomPlayerId);
+  expect(owner).not.toBeNull();
+  const saved = parsePersistedSession(JSON.stringify({
+    schemaVersion: 2, appVersion: APP_VERSION, manifestHash: 'version', savedAtMs: Date.now(),
+    screen: 'arena', arenaId: room.arenaId, venueId: room.venueId, selectedTeam: 'red',
+    selectedRobotId: 3, selectedProfileId: mp.getSeatProfile(3), cameraMode: 2, controlSource: 'direct',
+    hadCompletedInitialLoad: true, roomId: room.roomId, roomCode: room.roomCode, roomName: room.roomName,
+    roomPlayerId, hasPassword: room.hasPassword, wasRoomOwner: true, ...owner,
+  }));
+  expect(saved).not.toBeNull();
+  expect(JSON.stringify(saved)).not.toContain(password);
+  return saved!;
+}
+
+function startRestore(mp: UnifiedMultiplayerManager, saved: PersistedSessionState) {
+  const st = useAppStore.getState();
+  st.setIdentity(mp.getActiveIdentity());
+  st.setScreen('arena');
+  st.setPlayerSelection({ team: 'spectator', robotId: 0 });
+  st.setCameraMode(3);
+  const seat = vi.fn((robotId: number, role: 0 | 1) => {
+    expect(mp.selectSeat(robotId, role).ok).toBe(true);
+    const room = mp.getSnapshot();
+    st.setCurrentRoom({
+      ...room, roomId: room.roomId!, roomCode: room.roomCode!, hostName: 'owner', memberCount: room.members.length,
+      allowDirectControl: room.rules.allowDirectControl, source: 'webrtc-public', lastSeenMs: Date.now(),
+    });
+    st.setPlayerSelection({ team: 'red', robotId });
+  });
+  st.registerCommands({ selectSeat: seat, selectCameraMode: st.setCameraMode });
+  const lifetime = new AbortController();
+  const done = resumeRoom(mp, saved, lifetime.signal);
+  return { seat, done, lifetime };
 }
 
 async function admitted(mp: UnifiedMultiplayerManager) {
@@ -93,52 +138,236 @@ async function admitted(mp: UnifiedMultiplayerManager) {
   });
 }
 
+async function play(mp: UnifiedMultiplayerManager, robotId: number) {
+  const session = new WebLocalSession({ enableWasmWorker: false });
+  const bridge = new MultiplayerSessionBridge(mp, session, { enableFallbackTimer: false });
+  onTestFinished(() => { bridge.stop(); session.dispose(); });
+  await session.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', robotId);
+  bridge.start();
+  bridge.pumpNow(Date.now(), true);
+  return { session, bridge };
+}
+
 describe('SMA1 password admission and automatic rejoin', () => {
-  it('keeps a pending auto-resume through a signaling timeout, recovers the seat and clears the password on leave', async () => {
-    const { host, client, binding, resume, bus, advance } = await network();
+  it('ends a failed member resume in the lobby without starting a second room', async () => {
+    const { client, binding, resume, bus, advance } = await network();
     const guest = await client('offline-guest');
     const vault = new RoomPasswordVault();
     const record = binding(guest.id);
     await vault.save(record, password);
-    const endpoint = bus.endpoints.get('host')!;
     bus.endpoints.delete('host');
-    const st = useAppStore.getState();
-    st.setIdentity(guest.id.getIdentity());
-    st.setScreen('arena');
-    st.setSelectedTeam('spectator');
-    st.setSelectedRobotId(0);
-    const seat = vi.fn((robotId: number, role: 0 | 1) => { guest.mp.selectSeat(robotId, role); });
-    st.registerCommands({ selectSeat: seat });
-    const lifetime = new AbortController();
-    const restoring = resumeRoom(guest.mp, {
+    const { seat, done } = startRestore(guest.mp, {
       schemaVersion: 2, appVersion: APP_VERSION, manifestHash: 'version', savedAtMs: Date.now(),
       screen: 'arena', arenaId: 'rmul2027_3v3', venueId: 'default_studio', selectedTeam: 'blue',
       selectedRobotId: 103, selectedProfileId: 'wheel_leg', cameraMode: 1, controlSource: 'direct',
       hadCompletedInitialLoad: true, roomId: resume.resumeRoomId, roomCode: code, hasPassword: true,
       roomPlayerId: guest.id.getIdentity()!.publicPlayerId,
-    }, lifetime.signal);
-    try {
-      await vi.waitFor(() => expect(bus.endpoints.has('offline-guest')).toBe(true));
-      advance(13000);
-      expect(guest.mp.checkJoinWatchdog()).toBe('JOIN_TIMEOUT_HOST_NOT_FOUND');
-      await Promise.resolve();
-      expect(await vault.read(record)).toBe(password);
-      expect(useAppStore.getState().screen).toBe('arena');
-      expect(seat).not.toHaveBeenCalled();
-      bus.endpoints.set('host', endpoint);
-      for (const join of endpoint.joinListeners) join('offline-guest');
-      for (const join of bus.endpoints.get('offline-guest')!.joinListeners) join('host');
-      await admitted(guest.mp);
-      await restoring;
-      expect(seat).toHaveBeenCalledOnce();
-      expect(seat).toHaveBeenCalledWith(103, 0, 'direct');
-      await vi.waitFor(() => expect(host.mp.getSnapshot().members.find(m => m.peerId === 'offline-guest')?.robotId).toBe(103));
-      await guest.mp.leaveRoom();
-      expect(await vault.read(record)).toBeNull();
-    } finally {
-      lifetime.abort();
-      await restoring;
+    });
+    await vi.waitFor(() => expect(bus.endpoints.has('offline-guest')).toBe(true));
+    advance(13000);
+    expect(guest.mp.checkJoinWatchdog()).toBe('JOIN_TIMEOUT_HOST_NOT_FOUND');
+    await done;
+    expect(useAppStore.getState().screen).toBe('lobby');
+    expect(seat).not.toHaveBeenCalled();
+    expect(guest.mp.getSnapshot()).toMatchObject({ status: 'idle', isHost: false });
+    expect(await vault.read(record)).toBeNull();
+  });
+
+  it.each([false, true])('rebuilds an empty room on two reloads after SUBACK and restores its seat, camera, rules and vault (password=%s)', async (locked) => {
+    const { host, client, bus, binding, advance } = await network(locked);
+    host.mp.setRoomAccess({ allowJoin: false });
+    host.mp.applyLobbyRules({ showEnemyInfo: true, allowExtraCameras: true });
+    host.mp.bumpArenaEpoch(6);
+    expect(host.mp.selectVehicle('tunnel_sentry', 3)).toBe(true);
+    let saved = saveOwner(host.mp);
+    expect(saved.wasSoloOwner).toBe(true);
+    const vault = new RoomPasswordVault();
+    const remove = vi.spyOn(RoomPasswordVault.prototype, 'remove');
+    const announce = vi.spyOn(WebRtcRoomTransport.prototype, 'reannouncePresence');
+    bus.endpoints.delete('host');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    for (const peer of ['reopened', 'reopened-again']) {
+      announce.mockClear();
+      const { mp } = await client(peer, host.id);
+      const diagnostics = {
+        connectedBrokers: 1, readyBrokers: 0, totalBrokers: 1, discoveredPeers: 0, connectedPeers: 0,
+        failedIcePeers: 0, localNatType: 'unknown' as const, peers: [], brokerStates: [],
+      };
+      const signal = vi.spyOn(mp, 'getSignalingDiagnostics').mockReturnValue(diagnostics);
+      const { done, seat } = startRestore(mp, saved);
+      await vi.waitFor(() => expect(signal).toHaveBeenCalled());
+      advance(11000);
+      await vi.advanceTimersByTimeAsync(11000);
+      expect(announce).not.toHaveBeenCalled();
+      expect(mp.getSnapshot().status).toBe('joining');
+      diagnostics.readyBrokers = 1;
+      await vi.advanceTimersByTimeAsync(1700);
+      expect(announce).toHaveBeenCalledOnce();
+      advance(1700);
+      expect(mp.checkJoinWatchdog()).toBeNull();
+      expect(mp.getSnapshot().isHost).toBe(false);
+      await vi.advanceTimersByTimeAsync(250);
+      await done;
+      expect(seat).toHaveBeenCalledWith(3, 0, 'direct');
+      expect(useAppStore.getState()).toMatchObject({ selectedRobotId: 3, cameraMode: 2, screen: 'arena' });
+      expect(mp.getSnapshot()).toMatchObject({
+        roomId: saved.roomId, roomCode: code, roomName: saved.roomName, status: 'connected', isHost: true,
+        hasPassword: locked, rules: saved.rules, allowJoin: false, publicVisible: false, startingFormations: saved.startingFormations,
+        arenaEpoch: 6, metaRevision: saved.metaRevision! + 1, hostMigration: { authorityEpoch: saved.authorityEpoch },
+      });
+      expect(mp.getSeatProfile(3)).toBe('tunnel_sentry');
+      expect(await vault.read(binding(host.id))).toBe(locked ? password : null);
+      expect(remove).not.toHaveBeenCalled();
+      saved = saveOwner(mp);
+      bus.endpoints.delete(peer);
     }
+  });
+
+  it('waits seven seconds after a group room emptied and never recreates while a peer is authenticating', async () => {
+    const { host, client, bus } = await network();
+    const guest = await client('member');
+    await guest.mp.joinRoomByCode(code, { password });
+    await admitted(guest.mp);
+    const saved = saveOwner(host.mp);
+    expect(saved.wasSoloOwner).toBe(false);
+    bus.endpoints.clear();
+    const { mp } = await client('back', host.id);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const probe = vi.spyOn(mp, 'pollOwnerResumeProbe');
+    const { done } = startRestore(mp, saved);
+    await vi.waitFor(() => expect(probe).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(6800);
+    expect(mp.getSnapshot().isHost).toBe(false);
+    await vi.advanceTimersByTimeAsync(250);
+    await done;
+    expect(mp.getSnapshot()).toMatchObject({ roomId: saved.roomId, isHost: true });
+    const next = await client('second', host.id);
+    bus.endpoints.clear();
+    const pending = startRestore(next.mp, saved);
+    await vi.waitFor(() => expect(bus.endpoints.has('second')).toBe(true));
+    const endpoint = bus.endpoints.get('second')!;
+    for (const join of endpoint.joinListeners) join('pending-identity');
+    for (const leave of endpoint.leaveListeners) leave('pending-identity');
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(next.mp.getSnapshot()).toMatchObject({ status: 'joining', isHost: false });
+    pending.lifetime.abort();
+    await pending.done;
+  });
+
+  it.each([
+    { epoch: 1, teammateSeat: 0 },
+    { epoch: 2, teammateSeat: 103 },
+    { epoch: 6, teammateSeat: 3 },
+  ])('heals a late protected deputy at epoch $epoch with teammate seat $teammateSeat', async ({ epoch, teammateSeat }) => {
+    const { host, client, bus, advance, resume } = await network();
+    const deputy = await client('deputy');
+    await deputy.mp.joinRoomByCode(code, { password });
+    await admitted(deputy.mp);
+    bus.endpoints.delete('host');
+    for (const leave of bus.endpoints.get('deputy')!.leaveListeners) leave('host');
+    advance(9100);
+    deputy.mp.tickSelfHealing();
+    await vi.waitFor(() => expect(deputy.mp.getSnapshot().isHost).toBe(true));
+    const other = await client('teammate');
+    await other.mp.joinRoomByCode(code, { password });
+    await admitted(other.mp);
+    expect(other.mp.selectSeat(teammateSeat, teammateSeat ? 0 : 1).ok).toBe(true);
+    await vi.waitFor(() => expect(deputy.mp.getSnapshot().members.find((m) => m.peerId === 'teammate')?.robotId).toBe(teammateSeat));
+    deputy.mp.applyLobbyRules({ allowDebugMode: true, allowExtraCameras: true });
+    deputy.mp.setRoomAccess({ allowJoin: false });
+    const observer = await play(other.mp, teammateSeat);
+    const acting = await play(deputy.mp, 0);
+    expect(acting.session.getRefereeEngine().getRobotInternal(3)?.isOnline).toBe(teammateSeat === 3);
+    const before = deputy.mp.getSnapshot();
+    const partition = new Map(bus.endpoints);
+    bus.endpoints.clear();
+    const { mp } = await client('reopened', host.id);
+    await mp.hostRoom({
+      roomId: resume.resumeRoomId, roomCode: code, roomName: 'stale', arenaId: before.arenaId, venueId: before.venueId,
+      robotId: 3, broadcastInLobby: false, password, authorityEpoch: epoch, metaRevision: 50,
+      rules: { allowDebugMode: false, allowExtraCameras: false },
+    });
+    const verify = vi.spyOn(deputy.id, 'verifyChallengeSignatureDetailed');
+    const ownerVerify = vi.spyOn(host.id, 'verifyChallengeSignatureDetailed');
+    const store = useAppStore.getState();
+    store.setIdentity(host.id.getIdentity());
+    store.setScreen('arena');
+    store.setPlayerSelection({ arenaId: before.arenaId, team: 'red', robotId: 3 });
+    const owner = await play(mp, 3);
+    bindMultiplayerStoreSync(mp, undefined, owner.session);
+    const position = { x: 0, y: 2, z: 0.2 };
+    owner.session.getPhysicsBridge().getFallbackWorld().setRobotPoseDirect(3, position, { x: 0, y: 0, z: 0, w: 1 });
+    const checkpoints: boolean[] = [];
+    mp.onAuthoritativeCheckpoint((cp) => {
+      const robot = cp.matchTick?.robots?.find((r) => r.robotId === 3);
+      if (robot) checkpoints.push(Boolean(robot.online));
+    });
+    bus.sentWire.length = 0;
+    for (const [id, ep] of partition) bus.endpoints.set(id, ep);
+    for (const [id, ep] of partition) {
+      for (const join of ep.joinListeners) join('reopened');
+      for (const join of bus.endpoints.get('reopened')!.joinListeners) join(id);
+    }
+    // No timers or anti-entropy ticks. A single attach must initiate the handover.
+    const targetEpoch = Math.max(epoch, before.hostMigration.authorityEpoch) + 1;
+    await vi.waitFor(() => {
+      for (const manager of [mp, deputy.mp, other.mp]) {
+        const room = manager.getSnapshot();
+        expect(room.hostMigration).toMatchObject({ authorityEpoch: targetEpoch, actingHostPeerId: 'reopened' });
+        expect(room).toMatchObject({
+          isHost: manager === mp, roomId: resume.resumeRoomId, roomName: before.roomName, hasPassword: true,
+          rules: before.rules, allowJoin: false,
+        });
+        expect(room.metaRevision).toBeGreaterThan(50);
+        const roster = room.members.filter((m) => m.isVerifiedIdentity && m.isOnline);
+        expect(roster).toHaveLength(3);
+        expect(new Set(roster.map((m) => m.publicPlayerId)).size).toBe(3);
+        expect(roster.find((m) => m.peerId === 'teammate')?.robotId).toBe(teammateSeat);
+        expect(roster.find((m) => m.peerId === 'reopened')?.robotId).toBe(teammateSeat === 3 ? 0 : 3);
+      }
+    });
+    expect(useAppStore.getState().selectedRobotId).toBe(teammateSeat === 3 ? 0 : 3);
+    expect(owner.session.isSpectatorMode()).toBe(teammateSeat === 3);
+    if (teammateSeat !== 3) {
+      expect(checkpoints).toContain(false);
+      expect(owner.session.getPhysicsBridge().getRobotState(3)?.position).toEqual(position);
+    }
+    const received = new Set<string>();
+    for (const guest of [deputy.mp, other.mp]) guest.onMatchTick((tick, from) => {
+      const red3 = tick.robots?.find((r) => r.robotId === 3);
+      if (from === 'reopened' && red3?.online && !red3.isLoggedOut) received.add(guest.getSelfPeerId());
+    });
+    owner.bridge.pumpNow(Date.now(), true);
+    await vi.waitFor(() => expect(received.size).toBe(2));
+    for (const { session } of [owner, acting, observer]) {
+      expect(session.getRefereeEngine().getRobotInternal(3)).toMatchObject({ isOnline: true, participated: true });
+      expect(session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)?.isOnline).toBe(true);
+      expect(session.getPhysicsBridge().getRobotState(3)).not.toBeNull();
+    }
+    expect(verify.mock.calls.some(([proof, nonce]) =>
+      proof.proof.algorithm === 'Ed25519' && nonce.includes(':owner-return:'))).toBe(true);
+    expect(ownerVerify.mock.calls.some(([, nonce]) => nonce.includes(':acting-host:'))).toBe(true);
+    const wire = bus.sentWire.map((r) => tryDecodeMigrationFrame(r.bytes)?.type);
+    expect(wire).toContain('host_heartbeat');
+    expect(wire.indexOf('host_heartbeat')).toBeLessThan(wire.indexOf('owner_return_hello'));
+    expect(wire).toContain('owner_return_proof');
+    expect(wire).toContain('host_handover_snapshot');
+  });
+
+  it('rejects a same-room handover that echoes an unrelated owner proof before the deputy is verified', async () => {
+    const { host } = await network();
+    const migration = host.mp.getHostMigrationController();
+    const checkpoint = migration.getLatestCheckpoint()!;
+    const owner = host.id.getIdentity()!;
+    expect(migration.requestOriginalHostReturn('impostor')).toBe(true);
+    const ownerProof = await host.id.signChallenge(owner, host.id.createChallenge(checkpoint.roomId));
+    await migration.handleControlMessage('impostor', {
+      type: 'host_handover_snapshot', transferKind: 'owner-return', authorityEpoch: 20, ownerProof,
+      targetOwnerPeerId: host.mp.getSelfPeerId(), targetOwnerPublicId: owner.publicPlayerId,
+      fromActingHostPeerId: 'impostor', checkpoint: { ...checkpoint, authorityEpoch: 20, metaRevision: 9000 },
+    });
+    expect(migration.getSnapshot().authorityEpoch).toBe(1);
+    expect(host.mp.getSnapshot().metaRevision).toBe(1);
   });
 
   it('uses interoperable WebCrypto and non-secure LAN proofs scoped to their signed exchange', async () => {
@@ -281,9 +510,9 @@ describe('SMA1 password admission and automatic rejoin', () => {
     expect(db.size).toBe(1);
   });
 
-  it('honors a legacy 0.13.0 hello and keeps a negotiated peer on signed password challenges', async () => {
+  it('always requires signed password challenges in both directions, regardless of hello flags', async () => {
     const identity = new IdentityService({ storage: new MemoryStorage() });
-    await identity.createIdentity('Legacy');
+    await identity.createIdentity('Member');
     const protocol = new PeerAuthProtocol(identity);
     const frames: Uint8Array[] = [];
     const ctx: PeerAuthContext = {
@@ -296,17 +525,20 @@ describe('SMA1 password admission and automatic rejoin', () => {
     };
     const hello = { appVersion: APP_VERSION, accountId: identity.getIdentity()!.publicPlayerId, roomCode: code };
     await protocol.handleInboundHelloReq(ctx, 'member', { helloReq: hello });
-    const legacy = tryDecodeAuthFrame(frames.at(-1)!)!;
-    if (legacy.type !== 'auth.challenge') throw new Error('challenge expected');
-    expect(legacy.passwordProof).toBeUndefined();
-    await protocol.handleAuthFrame(ctx, 'member', {
-      type: 'auth.response', response: await identity.signChallenge(identity.getIdentity()!, legacy.challenge),
-    });
-    expect(ctx.onHostPeerVerified).toHaveBeenCalledOnce();
+    const request = tryDecodeAuthFrame(frames.at(-1)!)!;
+    if (request.type !== 'auth.challenge') throw new Error('challenge expected');
+    expect(request.passwordProof).toHaveLength(43);
     await protocol.handleInboundHelloReq(ctx, 'member', { helloReq: { ...hello, supportsPasswordProof: true } });
-    const negotiated = tryDecodeAuthFrame(frames.at(-1)!)!;
-    expect(negotiated.passwordProof).toHaveLength(43);
-    await protocol.handleInboundHelloReq(ctx, 'member', { helloReq: hello });
-    expect(tryDecodeAuthFrame(frames.at(-1)!)).toEqual(negotiated);
+    expect(tryDecodeAuthFrame(frames.at(-1)!)).toEqual(request);
+    await protocol.handleAuthFrame(ctx, 'member', {
+      type: 'auth.response', response: await identity.signChallenge(identity.getIdentity()!, request.challenge),
+    });
+    expect(ctx.onHostPeerVerified).not.toHaveBeenCalled();
+    const sendCh3Bytes = vi.fn();
+    await protocol.handleAuthFrame({ ...ctx, isHost: false, selfPeerId: 'member', sendCh3Bytes }, 'host', {
+      type: 'auth.challenge', challenge: identity.createChallenge('protected'),
+    });
+    expect(ctx.onPasswordMismatch).toHaveBeenCalledOnce();
+    expect(sendCh3Bytes).not.toHaveBeenCalled();
   });
 });

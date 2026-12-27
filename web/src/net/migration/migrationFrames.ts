@@ -218,6 +218,8 @@ export interface OwnerReturnHelloMessage {
   publicPlayerId: string;
   displayName: string;
   requestedAtMs: number;
+  /** Live owner partition asks the deputy to identify itself before reconciling its state. */
+  reclaim?: { authorityEpoch: number; nonce: string };
 }
 
 export interface OwnerReturnChallengeMessage {
@@ -225,6 +227,7 @@ export interface OwnerReturnChallengeMessage {
   challenge: IdentityChallenge;
   authorityEpoch: number;
   fromActingHostPeerId: string;
+  actingHostProof?: SignedIdentityResponse;
 }
 
 export interface OwnerReturnProofMessage {
@@ -241,7 +244,7 @@ export interface OwnerReturnRejectedMessage {
 
 export interface HostHandoverSnapshotMessage {
   type: 'host_handover_snapshot';
-  transferKind?: HandoverKind;
+  transferKind: HandoverKind;
   authorityEpoch: number;
   targetOwnerPeerId: string;
   targetOwnerPublicId: string;
@@ -253,7 +256,6 @@ export interface HostHandoverSnapshotMessage {
 
 export interface HostStepDownMessage {
   type: 'host_step_down';
-  transferKind?: 'voluntary-transfer';
   fromPeerId: string;
   newHostPeerId: string;
   newHostPublicId: string;

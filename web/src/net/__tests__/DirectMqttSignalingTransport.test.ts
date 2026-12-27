@@ -65,6 +65,7 @@ interface MockMqttClientSocket {
 }
 
 class InMemoryMqttBrokerNetwork {
+  deferSuback?: (send: () => void) => void;
   dropMessage?: (message: { t: string; from: string; candidate?: RTCIceCandidateInit }) => boolean;
   rejectSubscription?: (url: string) => boolean;
   private readonly brokers = new Map<string, Set<MockMqttClientSocket>>();
@@ -153,7 +154,7 @@ class InMemoryMqttBrokerNetwork {
             cursor += 2 + len + 1;
           }
           const suback = new Uint8Array([0x90, 2 + returnCodes.length, packetIdHi, packetIdLo, ...returnCodes]);
-          queueMicrotask(() => {
+          (net.deferSuback ?? queueMicrotask)(() => {
             if (this.readyState === 1) this.onmessage?.({ data: suback });
           });
         } else if (type === 3) {
@@ -520,6 +521,28 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
     expect(transport.peerInboxTopic('receiver')).toBe(root + '/peer/receiver');
   });
 
+  it('does not count a speculative presence publish as a live owner probe subscription', async () => {
+    const network = new InMemoryMqttBrokerNetwork();
+    const acks: Array<() => void> = [];
+    network.deferSuback = send => acks.push(send);
+    const transport = new DirectMqttSignalingTransport({
+      roomCode: '654321', selfId: 'owner', iceServers: [], mqttRelayUrls: ['wss://slow.local/mqtt'],
+      wsCtor: network.createWebSocketCtor(), rtcPeerConnectionCtor: new MockTrickleRtcFabric().createCtor(),
+    });
+    vi.useFakeTimers();
+    try {
+      await transport.connect();
+      await vi.advanceTimersByTimeAsync(2200);
+      expect(transport.getDiagnostics()).toMatchObject({ connectedBrokers: 1, readyBrokers: 0 });
+      expect(acks).toHaveLength(1);
+      acks[0]();
+      expect(transport.getDiagnostics().readyBrokers).toBe(1);
+    } finally {
+      await transport.close();
+      vi.useRealTimers();
+    }
+  });
+
   it('connects two peers via immediate Trickle ICE + 4 negotiated DataChannels (IDs 10..13), tolerating 1 dead broker and deduplicating 2 live brokers', async () => {
     const brokerNet = new InMemoryMqttBrokerNetwork();
     brokerNet.setBrokerOffline('wss://dead.broker.local:8884/mqtt', true);
@@ -575,6 +598,7 @@ describe('DirectMqttSignalingTransport — Trickle ICE, Perfect Negotiation & Un
     expect(rtcFabric.totalIceCandidatesAdded).toBeGreaterThanOrEqual(2);
     expect(transportA.getDiagnostics()).toMatchObject({
       connectedBrokers: 2,
+      readyBrokers: 2,
       totalBrokers: 3,
       discoveredPeers: 1,
       connectedPeers: 1,

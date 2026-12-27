@@ -260,6 +260,33 @@ describe('Automatic room rejoin', () => {
     expect(guest.mp.getSnapshot().isHost).toBe(false);
   });
 
+  it('expires a lost owner peer without stealing its successor’s seat or leaving a duplicate UID after refresh', async () => {
+    const { host, guest, bus, rejoin, advance } = await room();
+    const ownerId = host.id.getIdentity()!.publicPlayerId;
+    expect(member(guest.mp, 'host-A')?.robotId).toBe(3);
+    bus.endpoints.delete('host-A'); // Abrupt tab loss: the observer still has the old peer and seat.
+    advance(8500);
+    guest.mp.tickSelfHealing();
+    await vi.waitFor(() => expect(guest.mp.getSnapshot().isHost).toBe(true));
+    expect(member(guest.mp, 'host-A')).toBeUndefined();
+    expect(guest.mp.selectSeat(3, 0).ok).toBe(true);
+    const returned = await rejoin('owner-new', host.id);
+    await vi.waitFor(() => expect(returned.getSnapshot().isHost).toBe(true));
+    expect(returned.selectSeat(3, 0).ok).toBe(false);
+    for (const mp of [returned, guest.mp]) {
+      expect(member(mp, 'peer-B')?.robotId).toBe(3);
+      expect(mp.getSnapshot().members.filter((m) => m.publicPlayerId === ownerId)).toMatchObject([
+        { peerId: 'owner-new', robotId: 0, isVerifiedIdentity: true },
+      ]);
+    }
+    expect(guest.mp.selectSeat(103, 0).ok).toBe(true);
+    await vi.waitFor(() => expect(member(returned, 'peer-B')?.robotId).toBe(103));
+    expect(returned.selectSeat(3, 0).ok).toBe(true);
+    await vi.waitFor(() => expect(member(guest.mp, 'owner-new')?.robotId).toBe(3));
+    for (const leave of bus.endpoints.get('peer-B')!.leaveListeners) leave('host-A');
+    expect(member(guest.mp, 'owner-new')?.robotId).toBe(3);
+  });
+
   it('expires an offline grant and denies a locked room to an unknown identity', async () => {
     const { host, guest, rejoin, client, resumeRoomId, advance } = await room();
     expect(host.mp.setMemberAdmin('peer-B', true)).toBe(true);

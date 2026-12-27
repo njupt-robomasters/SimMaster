@@ -6,6 +6,7 @@ import type { AssetLoadProgress, AssetManifest, IRenderBackend } from '@/contrac
 import { AssetManager } from '@/assets';
 import { IDENTITY_STORAGE_KEY, identityService } from '@/identity';
 import { LocalEngineClient } from '@/net';
+import { WebRtcRoomTransport } from '@/net/WebRtcRoomTransport';
 import type { InputAdapter } from '@/input';
 import type { ScenePrewarmOptions } from '@/render/ThreeJsRenderBackend';
 import { ArenaViewportController } from '../ArenaViewportController';
@@ -17,6 +18,7 @@ import {
   clearPersistedSession,
   computeManifestHash,
   loadBuildStamp,
+  loadPersistedSession,
   saveBuildStamp,
   savePersistedSession,
   SESSION_STORAGE_KEY,
@@ -1033,7 +1035,51 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     manager.dispose();
   });
 
-  it('silently drops legacy state on build change and restores a fresh arena after browser restart', async () => {
+  it('persists the verified owner and follows authority changes independently of navigation and seat changes', async () => {
+    const player = await identityService.createIdentity('Owner');
+    const { manager } = makeMockAssetManager(makeTestManifest());
+    const mockEngine = new LocalEngineClient({ clientKind: 'browser' });
+    vi.spyOn(mockEngine, 'probeAndConnect').mockResolvedValue(null);
+    vi.spyOn(WebRtcRoomTransport.prototype, 'connect').mockResolvedValue();
+    const runtime = new SimMasterRuntime({
+      assetManager: manager, localEngine: mockEngine, enableWasmWorker: false, registerGlobalDiag: false,
+    });
+    runtime.subscribeArenaAssetsReady((arena, venue) => runtime.notifyArenaVisualReady(arena, venue));
+    try {
+      await runtime.bootstrap();
+      const st = useAppStore.getState();
+      const mp = runtime.multiplayer;
+      const room = await mp.hostRoom({
+        roomId: 'room_986201_live', roomCode: '986201', roomName: 'owner', arenaId: 'rmuc2027_7v7',
+        venueId: 'default_studio', broadcastInLobby: false, authorityEpoch: 4, metaRevision: 15, arenaEpoch: 3,
+        slotVehicles: { 7: 'tunnel_sentry' }, robotId: 3, profileId: 'wheel_leg',
+      });
+      st.setScreen('arena');
+      st.setPlayerSelection({ robotId: 3, team: 'red', profileId: 'wheel_leg' });
+      st.setCameraMode(2);
+      expect(loadPersistedSession()).toMatchObject({
+        wasRoomOwner: true, wasSoloOwner: true, roomCode: room.roomCode, roomId: room.roomId,
+        roomPlayerId: player.publicPlayerId, roomName: 'owner', hasPassword: false, rules: room.rules,
+        allowJoin: true, publicVisible: false, startingFormations: room.startingFormations,
+        slotVehicles: { 3: 'wheel_leg', 7: 'tunnel_sentry' }, selectedRobotId: 3, cameraMode: 2,
+        authorityEpoch: 4, metaRevision: 15, arenaEpoch: 3,
+      });
+      mp.setRoomAccess({ allowJoin: false });
+      mp.applyLobbyRules({ allowDebugMode: true });
+      mp.bumpArenaEpoch(8);
+      expect(loadPersistedSession()).toMatchObject({
+        allowJoin: false, rules: { allowDebugMode: true }, arenaEpoch: 8, metaRevision: mp.getSnapshot().metaRevision,
+      });
+      await mp.leaveRoom();
+      expect(loadPersistedSession()?.wasRoomOwner).toBeUndefined();
+    } finally {
+      await runtime.dispose();
+      manager.dispose();
+      await identityService.clearIdentityAsync();
+    }
+  });
+
+  it('uses the build stamp for silent updates and restores a fresh arena after browser restart', async () => {
     // jsdom Blob lacks arrayBuffer(), which is required for payload validation during migration.
     vi.stubGlobal('Blob', NodeBlob);
     const manifest = makeTestManifest();
@@ -1047,29 +1093,13 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     const field = manifest.files.find(file => file.bundleId === 'arena_rmuc2027_7v7')!;
     field.path = 'arenas/rmuc2027_7v7/models/field.glb';
 
-    // Case 1: Legacy pre-fix localStorage still contains an old 'arena' session while sessionStorage is empty (fresh tab)
-    window.localStorage.setItem(
-      SESSION_STORAGE_KEY,
-      JSON.stringify({
-        schemaVersion: 2,
-        appVersion: manifest.appVersion,
-        buildVersion: 'old-build#1',
-        manifestHash: computeManifestHash(manifest),
-        savedAtMs: Date.now(),
-        screen: 'arena',
-        arenaId: 'rmul2027_3v3',
-        venueId: 'none',
-        selectedProfileId: 'wheel_leg',
-        selectedTeam: 'red',
-        selectedRobotId: 3,
-        controlSource: 'direct',
-        cameraMode: 1,
-        hadCompletedInitialLoad: true,
-      }),
-    );
+    saveBuildStamp({
+      schemaVersion: 1, appVersion: manifest.appVersion, buildVersion: 'old-build#1',
+      manifestHash: computeManifestHash(manifest), savedAtMs: Date.now(),
+    });
     window.localStorage.setItem('simmaster.legacy.pref', 'stale');
 
-    // Synchronous store hydration MUST return null (stays on Main Menu) and scrub legacy localStorage key
+    // A stamp has no active screen or seat.
     expect(readHydratedSessionInitials()).toBeNull();
     expect(window.localStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
 

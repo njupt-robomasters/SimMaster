@@ -1,5 +1,7 @@
 import { ownsResumeSession } from './SessionTab';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
+import { sanitizeStartingFormations } from '@/net/sync/AuthoritativeRoomStore';
+import { sanitizeLobbyRules } from '@/net/multiplayer/multiplayerStateSync';
 import { readSeatVehicles } from '@/sim/seatVehicles';
 import type {
   ArenaId,
@@ -42,8 +44,6 @@ export const RESUME_STORAGE_KEY = 'SIMMASTER_RESUME_V1';
 export const BUILD_STAMP_STORAGE_KEY = 'SIMMASTER_BUILD_STAMP_V1';
 export const DEFAULT_SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
 const MAX_FUTURE_CLOCK_SKEW_MS = 5 * 60 * 1000; // 5 minutes tolerance
-
-let lastPurgedLegacyLocalSession: PersistedSessionState | null = null;
 
 const VALID_SCREENS = new Set<string>(['menu', 'solo', 'lobby', 'room', 'arena']);
 const VALID_ARENAS = new Set<string>(['lab_flat', 'rmul2027_1v1', 'rmul2027_3v3', 'rmuc2027_7v7']);
@@ -372,8 +372,28 @@ export function parsePersistedSession(raw: string | null | undefined): Persisted
   if (typeof r.roomName === 'string' && r.roomName.length > 0) {
     state.roomName = r.roomName;
   }
-  if (typeof r.wasRoomOwner === 'boolean') {
-    state.wasRoomOwner = r.wasRoomOwner;
+  if (r.wasRoomOwner === true) {
+    // An incomplete owner record must never recreate a protected room as an open one.
+    if (!state.roomCode || !state.roomId || state.roomId === 'room_' + state.roomCode ||
+        !state.roomName || !state.roomPlayerId || state.hasPassword === undefined ||
+        typeof r.wasSoloOwner !== 'boolean' || typeof r.allowJoin !== 'boolean' || typeof r.publicVisible !== 'boolean' ||
+        !r.rules || typeof r.rules !== 'object' || Array.isArray(r.rules) ||
+        !r.startingFormations || typeof r.startingFormations !== 'object' || Array.isArray(r.startingFormations) ||
+        typeof r.authorityEpoch !== 'number' || !Number.isSafeInteger(r.authorityEpoch) || r.authorityEpoch < 1 ||
+        typeof r.metaRevision !== 'number' || !Number.isSafeInteger(r.metaRevision) || r.metaRevision < 1 ||
+        typeof r.arenaEpoch !== 'number' || !Number.isSafeInteger(r.arenaEpoch) || r.arenaEpoch < 0) return null;
+    state.wasRoomOwner = true;
+    state.wasSoloOwner = r.wasSoloOwner;
+    state.allowJoin = r.allowJoin;
+    state.publicVisible = r.publicVisible;
+    state.rules = sanitizeLobbyRules(r.rules);
+    state.startingFormations = sanitizeStartingFormations(r.startingFormations);
+    state.slotVehicles = vehicles;
+    state.authorityEpoch = r.authorityEpoch;
+    state.metaRevision = r.metaRevision;
+    state.arenaEpoch = r.arenaEpoch;
+  } else if (r.wasRoomOwner === false) {
+    state.wasRoomOwner = false;
   }
   if (typeof r.buildVersion === 'string' && r.buildVersion.trim().length > 0) {
     state.buildVersion = r.buildVersion.trim();
@@ -468,41 +488,6 @@ function resolveStorages(adapter?: SessionStorageAdapter): {
     session = null;
   }
   return { local, session };
-}
-
-/**
- * Purges any legacy active-session key (`SIMMASTER_SESSION_V2`) from `localStorage` so
- * opening a fresh tab/window never inherits a stale match. Returns the parsed legacy record
- * strictly for silent version-update cache cleanup checks — NEVER for restoring `screen`.
- */
-export function purgeLegacyLocalSession(
-  adapter?: SessionStorageAdapter,
-): PersistedSessionState | null {
-  const { local } = resolveStorages(adapter);
-  if (!local) return null;
-  let legacy: PersistedSessionState | null = null;
-  try {
-    const raw = local.getItem(SESSION_STORAGE_KEY);
-    if (raw !== null) {
-      legacy = parsePersistedSession(raw);
-      local.removeItem(SESSION_STORAGE_KEY);
-      if (!adapter && legacy) {
-        lastPurgedLegacyLocalSession = legacy;
-      }
-    }
-  } catch {
-    // Ignore storage access errors
-  }
-  return legacy;
-}
-
-/**
- * Consumes any legacy `localStorage` session metadata captured earlier during synchronous boot purge.
- */
-export function consumePurgedLegacyLocalSession(): PersistedSessionState | null {
-  const captured = lastPurgedLegacyLocalSession;
-  lastPurgedLegacyLocalSession = null;
-  return captured;
 }
 
 /**
@@ -625,9 +610,6 @@ export function loadFreshPersistedSession(
  * Clear the current tab and its owned cross-visit record.
  */
 export function clearPersistedSession(adapter?: SessionStorageAdapter): void {
-  if (!adapter) {
-    lastPurgedLegacyLocalSession = null;
-  }
   const { local, session } = resolveStorages(adapter);
   try {
     session?.removeItem(SESSION_STORAGE_KEY);

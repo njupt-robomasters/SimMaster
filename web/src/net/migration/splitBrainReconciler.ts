@@ -74,6 +74,9 @@ export function mergePartitionMembers(params: {
 
   for (const m of params.primaryMembers) {
     if (!m.peerId || seenPeerIds.has(m.peerId)) continue;
+    if (m.publicPlayerId && seenPublicIds.has(m.publicPlayerId)) continue;
+    const known = params.knownVerifiedPeers?.get(m.peerId);
+    if (m.isVerifiedIdentity && known && m.publicPlayerId !== known) continue;
     if (!isLivePeer(m.peerId)) continue;
     // Never let a freshly-arrived unverified or identity-less pending stub in primaryMembers
     // shadow a genuinely verified member record from secondaryMembers (e.g. partition-heal race!).

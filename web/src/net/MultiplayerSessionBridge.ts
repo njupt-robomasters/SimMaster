@@ -447,7 +447,7 @@ export class MultiplayerSessionBridge {
     }
 
     if (this.activeIsHost !== snap.isHost) {
-      this.handleHostRoleChanged(snap.isHost);
+      this.handleHostRoleChanged(snap);
     }
 
     this.syncAuthoritativeSessionState(snap);
@@ -535,9 +535,24 @@ export class MultiplayerSessionBridge {
     this.activeIsHost = false;
   }
 
-  private handleHostRoleChanged(nextIsHost: boolean): void {
-    this.activeIsHost = nextIsHost;
-    if (nextIsHost) {
+  private hydrateHostMatchTick(snap: MultiplayerSnapshot, tick: MatchTickMsg): void {
+    // The winning partition can predate our return. Its match data is authoritative,
+    // but the merged roster decides whether we still pilot this local physics body.
+    const self = this.findSelfMemberInSnap(snap);
+    const preserveOnlineRobotId =
+      self?.isOnline && self.role === 0 && self.robotId > 0 &&
+      !this.session.isSpectatorMode() && self.robotId === this.session.getLocalRobotId()
+        ? self.robotId
+        : undefined;
+    this.recordParticipantsFromMatchTick(tick);
+    this.session.getRefereeEngine().hydrateFromMatchTick(tick, { preserveOnlineRobotId });
+    if (typeof tick.resetSequence === 'number') this.session.syncResetSequence(tick.resetSequence);
+    this.outboundMatchTickSeq = Math.max(this.outboundMatchTickSeq, tick.sequence ?? 0);
+  }
+
+  private handleHostRoleChanged(snap: MultiplayerSnapshot): void {
+    this.activeIsHost = snap.isHost;
+    if (snap.isHost) {
       // Promoted to Acting Host: ensure local RefereeEngine2027, props & formations are hydrated from
       // the latest authoritative checkpoint before releasing the client overlay so active matches NEVER reset!
       const cp = this.mp.getHostMigrationController().getLatestCheckpoint();
@@ -545,24 +560,14 @@ export class MultiplayerSessionBridge {
         this.lastHydratedHostAuthorityEpoch,
         cp?.authorityEpoch ?? this.mp.getHostMigrationSnapshot().authorityEpoch,
       );
-      if (cp?.matchTick) {
-        this.recordParticipantsFromMatchTick(cp.matchTick);
-        this.session.getRefereeEngine().hydrateFromMatchTick(cp.matchTick);
-        if (typeof cp.matchTick.resetSequence === 'number') {
-          this.session.syncResetSequence(cp.matchTick.resetSequence);
-        }
-      }
+      if (cp?.matchTick) this.hydrateHostMatchTick(snap, cp.matchTick);
       if (cp?.propState && cp.propState.length > 0) {
         this.session.hydrateFromPropStates(cp.propState);
       }
       if (cp?.startingFormations) {
         this.session.setStartingFormations(cp.startingFormations);
       }
-      const latestSeq = Math.max(
-        this.session.getLatestMatchSnapshot().sequence,
-        cp?.matchTick?.sequence ?? 0,
-      );
-      this.outboundMatchTickSeq = Math.max(this.outboundMatchTickSeq, latestSeq);
+      this.outboundMatchTickSeq = Math.max(this.outboundMatchTickSeq, this.session.getLatestMatchSnapshot().sequence);
       this.session.applyAuthoritativeMatchTick(null);
       this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
       this.pumpNow(this.nowFn(), true);
@@ -603,16 +608,7 @@ export class MultiplayerSessionBridge {
       if (cp.authorityEpoch <= this.lastHydratedHostAuthorityEpoch) return;
       this.lastHydratedHostAuthorityEpoch = cp.authorityEpoch;
       const tickToHydrate = appliedMatchTick ?? cp.matchTick;
-      if (tickToHydrate) {
-        this.recordParticipantsFromMatchTick(tickToHydrate);
-        this.session.getRefereeEngine().hydrateFromMatchTick(tickToHydrate);
-        if (typeof tickToHydrate.resetSequence === 'number') {
-          this.session.syncResetSequence(tickToHydrate.resetSequence);
-        }
-        if (typeof tickToHydrate.sequence === 'number' && tickToHydrate.sequence > this.outboundMatchTickSeq) {
-          this.outboundMatchTickSeq = tickToHydrate.sequence;
-        }
-      }
+      if (tickToHydrate) this.hydrateHostMatchTick(snap, tickToHydrate);
       if (Array.isArray(cp.propState) && cp.propState.length > 0) {
         this.session.hydrateFromPropStates(cp.propState);
       }

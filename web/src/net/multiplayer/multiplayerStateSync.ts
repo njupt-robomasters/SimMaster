@@ -239,6 +239,7 @@ export function buildHostedLobbyEntry(snapshot: MultiplayerSnapshot, hostName: s
 }
 
 export function buildHostedSnapshotPatch(params: {
+  fence: RoomAuthorityFence;
   roomId: string; roomCode: string; format: string; maxMembers: number;
   allowJoin: boolean; publicVisible: boolean; rules: LobbyRules;
   seatEligibility: SeatEligibility; hostMember: RoomMemberView;
@@ -256,8 +257,8 @@ export function buildHostedSnapshotPatch(params: {
     rules: params.rules, seatEligibility: params.seatEligibility, members: [params.hostMember],
     activeIceConfig: params.iceConfig, localConnectionPath: 'local-host', lastError: null,
     robotParameters: params.robotParameters,
-    metaRevision: 1,
-    arenaEpoch: 0,
+    metaRevision: params.fence.metaRevision,
+    arenaEpoch: params.fence.arenaEpoch,
     startingFormations: params.startingFormations
       ? cloneStartingFormations(params.startingFormations)
       : createDefaultMatchFormations(),
@@ -347,7 +348,7 @@ export function createMigrationControllerCallbacks(deps: {
     getConnectedPeerIds: deps.getConnectedPeerIds,
     canAssumeAuthority: deps.canAssumeAuthority,
     getLocalHasEngine: () => deps.getCapabilities().localEngineConnected,
-    getMemberCount: () => deps.getSnapshot().members.filter((m) => m.isOnline).length,
+    getMemberCount: () => deps.getSnapshot().members.filter((m) => m.isOnline && m.isVerifiedIdentity).length,
     getMetaRevision: () => deps.stateSync.getAuthorityFence().metaRevision,
     captureCheckpointState: () => deps.stateSync.captureCheckpointState(deps.getSnapshot(), deps.remoteSync),
     applyCheckpointState: (cp) => {
@@ -495,6 +496,9 @@ export class MultiplayerStateSync {
       format?: string;
       startingFormations?: MatchStartingFormations;
       slotVehicles?: SeatVehicles;
+      authorityEpoch?: number;
+      metaRevision?: number;
+      arenaEpoch?: number;
     },
   ): RobotParametersStateMsg | null {
     const initial = robotParameters ? { ...robotParameters } : this.localRobotParameters ? { ...this.localRobotParameters } : null;
@@ -509,9 +513,9 @@ export class MultiplayerStateSync {
       arenaId: initArena?.arenaId ?? 'rmul2027_3v3',
       venueId: initArena?.venueId ?? 'default_studio',
       format: initArena?.format,
-      authorityEpoch: 1,
-      metaRevision: 1,
-      arenaEpoch: 0,
+      authorityEpoch: initArena?.authorityEpoch,
+      metaRevision: initArena?.metaRevision,
+      arenaEpoch: initArena?.arenaEpoch,
       startingFormations: initArena?.startingFormations,
     });
     return this.getRobotParametersCopy();
@@ -1038,6 +1042,10 @@ export class MultiplayerStateSync {
     };
   }
 
+  getSeatVehicles(): Record<string, string> {
+    return readSeatVehicles(this.latestRoomMeta?.simConfig?.slotVehicles);
+  }
+
   getSeatProfile(robotId: number): string | undefined {
     const profile = this.latestRoomMeta?.simConfig?.slotVehicles?.[robotId];
     return typeof profile === 'string' && profile.length <= 64 ? profile.trim() || undefined : undefined;
@@ -1045,7 +1053,7 @@ export class MultiplayerStateSync {
 
   buildRoomMeta(snapshot: MultiplayerSnapshot): RoomMetaMsg {
     // Vacating a seat releases the driver, while the vehicle stays with the seat.
-    const slotVehicles = readSeatVehicles(this.latestRoomMeta?.simConfig?.slotVehicles);
+    const slotVehicles = this.getSeatVehicles();
     for (const m of snapshot.members) {
       if (m.isOnline && m.role === 0 && m.robotId > 0) {
         const pid = typeof m.profileId === 'string' ? m.profileId.trim() : '';

@@ -31,6 +31,8 @@ const MAX_UNRELIABLE_BUFFERED_BYTES = 64 * 1024;
 
 export interface DirectMqttSignalingDiagnostics {
   connectedBrokers: number;
+  /** MQTT subscriptions acknowledged, presence announced. */
+  readyBrokers: number;
   totalBrokers: number;
   connectedNostrRelays?: number;
   totalNostrRelays?: number;
@@ -226,6 +228,7 @@ export class DirectMqttSignalingTransport {
     }
     return {
       connectedBrokers,
+      readyBrokers: this.mqttClients.filter((client) => client.hasSubscriptionAck).length,
       totalBrokers: brokerStates.length,
       connectedNostrRelays: this.nostr?.connected ?? 0,
       totalNostrRelays: this.nostr?.total ?? 0,

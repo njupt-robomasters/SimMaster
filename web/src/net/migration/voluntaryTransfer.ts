@@ -49,18 +49,9 @@ export function transferAuthority(
     authorityEpoch: epoch, targetOwnerPeerId: targetPeerId, targetOwnerPublicId: targetPublicId,
     fromActingHostPeerId: state.selfPeerId, checkpoint,
   };
-  // Ch3 is ordered per sender. Send the decision before the legacy step-down notice
-  // so old followers can also follow the successor without a heartbeat timeout.
   for (const member of checkpoint.members) {
     if (member.peerId !== state.selfPeerId && member.isOnline && member.isVerifiedIdentity) {
       ops.sendControl(3, msg, member.peerId);
-      if (member.peerId !== targetPeerId) {
-        ops.sendControl(3, {
-          type: 'host_step_down', transferKind: 'voluntary-transfer', fromPeerId: state.selfPeerId,
-          newHostPeerId: targetPeerId, newHostPublicId: targetPublicId,
-          authorityEpoch: epoch, reason: 'Voluntary host transfer', sentAtMs: checkpoint.capturedAtMs,
-        }, member.peerId);
-      }
     }
   }
   commitTransfer(state, msg, ops);
@@ -80,7 +71,6 @@ export function acceptHostTransfer(
   if (checkpoint.roomCode !== state.roomCode || checkpoint.roomId !== state.roomId) return;
   if (!peerId || !publicId || peerId === fromPeerId || publicId === state.originalHostPublicId) return;
   if (peerId === state.selfPeerId && (publicId !== state.selfPublicId || publicId !== ops.callbacks.getLocalIdentity()?.publicPlayerId)) return;
-  if (msg.transferKind === undefined && peerId !== state.selfPeerId) return;
   const knownTarget = state.latestCheckpoint?.members.find((m) => m?.peerId === peerId);
   if (!knownTarget?.isVerifiedIdentity || knownTarget.publicPlayerId !== publicId) return;
   const target = checkpoint.members.find((m) => m?.peerId === peerId);
@@ -90,15 +80,7 @@ export function acceptHostTransfer(
   const currentPublicId = previous?.isVerifiedIdentity ? previous.publicPlayerId : state.actingHostPublicId;
   if (!currentPublicId || !state.originalHostPublicId) return;
   const permanentOwner = currentPublicId === state.originalHostPublicId ? publicId : state.originalHostPublicId;
-  if (checkpoint.originalHostPublicId !== permanentOwner) {
-    // An earlier acting host rewrote the owner field on every handover. Restore the
-    // locally established owner before accepting a legacy transfer addressed to us.
-    if (msg.transferKind !== undefined || checkpoint.originalHostPublicId !== publicId) return;
-    const restored = cloneCheckpoint(checkpoint);
-    restored.originalHostPublicId = permanentOwner;
-    restored.members = restored.members.map((m) => ({ ...m, isOriginalOwner: m.publicPlayerId === permanentOwner }));
-    return commitTransfer(state, { ...msg, checkpoint: restored }, ops);
-  }
+  if (checkpoint.originalHostPublicId !== permanentOwner) return;
   commitTransfer(state, msg, ops);
 }
 
