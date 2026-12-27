@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { defaultSeatProfile } from '@/sim/seatVehicles';
 import {
   DEFAULT_RENDER_QUALITY,
   MatchStage,
@@ -54,7 +55,7 @@ export interface PlayerVehicleConfig {
 export interface PlayerSettingsPanelViewProps {
   isOpen: boolean;
   onClose: () => void;
-  onApply?: (config: PlayerVehicleConfig) => void | Promise<void>;
+  onApply?: (config: PlayerVehicleConfig) => void | Promise<boolean | void>;
   onSensitivityChange?: (sensitivity: number) => void;
   onPerformanceChange?: (
     robotId: number,
@@ -422,7 +423,7 @@ export function PlayerSettingsPanelView({
     team: TeamSide,
     robotId: number,
     overrides?: Partial<{ chassisPriority: ChassisPriority; weaponPriority: WeaponPriority; sensitivity: number }>,
-  ): void | Promise<void> => {
+  ): void | Promise<boolean | void> => {
     const isSpec = team === 'spectator' || robotId <= 0;
     const effectiveId = isSpec ? 0 : robotId;
     const nextChassis = overrides?.chassisPriority ?? chassisPriority;
@@ -439,7 +440,8 @@ export function PlayerSettingsPanelView({
       return onApply({
         team: isSpec ? 'spectator' : team,
         robotId: effectiveId,
-        profileId: selectedProfileId,
+        profileId: isSpec ? selectedProfileId : simMasterRuntime?.multiplayer?.getSeatProfile?.(effectiveId)
+          ?? simMasterRuntime?.session?.getSeatProfile?.(effectiveId) ?? defaultSeatProfile(effectiveId),
         controlSource,
         autoAimMode: lastAppliedPrefs.autoAimMode,
         sensitivity: nextSens,
@@ -479,7 +481,7 @@ export function PlayerSettingsPanelView({
         if (isPromiseLike(res)) {
           setLoginBusy(true);
           Promise.resolve(res)
-            .then(() => finalizeSuccess('info', '已登出战车 · 返回观战席'))
+            .then((ok) => { if (ok !== false) finalizeSuccess('info', '已登出战车 · 返回观战席'); })
             .catch((err) => handleApplyError(err, '登出战车失败，请稍后重试'))
             .finally(() => setLoginBusy(false));
           return;
@@ -506,7 +508,7 @@ export function PlayerSettingsPanelView({
       if (isPromiseLike(res)) {
         setLoginBusy(true);
         Promise.resolve(res)
-          .then(() => finalizeSuccess('success', `已登录成功：${seatLabel}`))
+          .then((ok) => { if (ok !== false) finalizeSuccess('success', `已登录成功：${seatLabel}`); })
           .catch((err) => handleApplyError(err, '登录席位失败，请稍后重试'))
           .finally(() => setLoginBusy(false));
         return;

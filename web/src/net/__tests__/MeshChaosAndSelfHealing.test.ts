@@ -727,7 +727,8 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
     a.manager.updateRobotParameters({ directControlMoveSpeedMps: 4.75, projectileMuzzleSpeedMps: 27.0 });
     await fabric.pump(300);
 
-    expect(d.manager.selectSeat(104, 0, 'tunnel_sentry').ok).toBe(true);
+    expect(d.manager.selectSeat(104, 0).ok).toBe(true);
+    expect(d.manager.selectVehicle('tunnel_sentry', 104)).toBe(true);
     expect(d.manager.setReady(true)).toBe(true);
     expect(c.manager.selectSeat(103, 0, 'wheel_leg').ok).toBe(true);
     await fabric.pump(350);

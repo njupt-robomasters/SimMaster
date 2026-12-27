@@ -1,3 +1,4 @@
+import { defaultSeatProfile, type SeatVehicles } from '@/sim/seatVehicles';
 import {
   DEFAULT_LOBBY_RULES,
   createDefaultMatchFormations,
@@ -81,6 +82,7 @@ export interface MultiplayerSnapshot {
 }
 
 export interface HostRoomOptions {
+  slotVehicles?: SeatVehicles;
   roomName: string;
   arenaId: ArenaId;
   venueId: VenueId;
@@ -317,7 +319,7 @@ export function createHostMember(
   const profileId =
     typeof initialSeat?.profileId === 'string' && initialSeat.profileId.trim().length > 0
       ? initialSeat.profileId.trim()
-      : 'wheel_leg';
+      : defaultSeatProfile(robotId);
 
   return {
     peerId: 'host',

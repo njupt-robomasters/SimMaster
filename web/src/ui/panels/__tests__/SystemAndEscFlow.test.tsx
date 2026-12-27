@@ -1592,7 +1592,8 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
       profileSelect.value = otherProfile;
       profileSelect.dispatchEvent(new Event('change', { bubbles: true }));
     });
-    expect(useAppStore.getState().selectedProfileId).toBe(otherProfile);
+    // The serialized command owns the selection change once the seat is accepted.
+    expect(useAppStore.getState().selectedProfileId).toBe('wheel_leg');
     expect(switchSpy).toHaveBeenCalledWith(expect.objectContaining({ robotId: 3, profileId: otherProfile }));
 
     // Lock vehicle switching during MatchStage.InProgress

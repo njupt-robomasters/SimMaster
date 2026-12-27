@@ -74,9 +74,7 @@ export async function resumeRoom(mp: UnifiedMultiplayerManager, saved: Persisted
       store.pushToast('info', '上次的席位在当前赛场不可用，已进入观战');
       return;
     }
-    await store.commands.switchPlayerRobot?.({
-      team: saved.selectedTeam, robotId, profileId: saved.selectedProfileId, controlSource: saved.controlSource,
-    });
+    await store.commands.selectSeat?.(robotId, 0, saved.controlSource);
     const current = useAppStore.getState();
     if (current.currentRoom?.roomId === roomId && current.selectedRobotId === robotId) {
       current.commands.selectCameraMode?.(saved.cameraMode);

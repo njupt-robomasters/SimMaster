@@ -275,6 +275,18 @@ describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
     expect(localRobot.profileId).toBe('custom_omni');
     expect(Math.abs(localRobot.position.x - beforeX)).toBeGreaterThan(0.5);
     expect(frame.industrialCamera).toBeDefined();
+    session.applyRefereeCommand('force_login_robot', 7);
+    await session.setLocalPlayerSeat(7, 'custom_omni');
+    expect(session.getLocalProfileId()).toBe('tunnel_sentry');
+    await session.setLocalPlayerSeat(7, 'wheel_leg');
+    await session.setLocalPlayerSeat(107, 'wheel_leg');
+    expect(session.getLocalProfileId()).toBe('tunnel_sentry');
+    await session.setLocalPlayerSeat(0);
+    await session.setLocalPlayerSeat(7);
+    expect(session.getLocalProfileId()).toBe('wheel_leg');
+    await session.setLocalPlayerSeat(3);
+    expect(session.getLocalProfileId()).toBe('custom_omni');
+    expect(session.getSeatVehicles()).toEqual({ 3: 'custom_omni', 7: 'wheel_leg' });
     session.dispose();
   });
 

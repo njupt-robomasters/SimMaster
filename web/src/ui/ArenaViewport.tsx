@@ -724,15 +724,8 @@ export function ArenaViewport() {
   useEffect(() => {
     if (typeof window === 'undefined' || !window.__SIMMASTER_DIAG__) return;
     const diag = window.__SIMMASTER_DIAG__ as Record<string, unknown>;
-    const loginSeat = async (robotId: number, profileId?: string) => {
-      const st = useAppStore.getState();
-      const isSpec = robotId <= 0;
-      await st.commands.switchPlayerRobot?.({
-        team: isSpec ? 'spectator' : robotId >= 100 ? 'blue' : 'red',
-        robotId: isSpec ? 0 : robotId,
-        profileId: profileId ?? st.selectedProfileId,
-        controlSource: st.controlSource,
-      });
+    const loginSeat = async (robotId: number) => {
+      await useAppStore.getState().commands.selectSeat?.(robotId, robotId <= 0 ? 1 : 0);
     };
     diag.selectRobot = loginSeat;
     diag.loginRobot = loginSeat;
@@ -893,8 +886,15 @@ export function ArenaViewport() {
   }, []);
 
   const handleApplyPlayerConfig = useCallback(
-    (cfg: PlayerVehicleConfig) => {
+    async (cfg: PlayerVehicleConfig) => {
       const isSpec = cfg.team === 'spectator' || cfg.robotId <= 0;
+      const ctrl = controllerRef.current;
+      if (!ctrl) return false;
+      useAppStore.getState().closeOverlay('playerSettings');
+      await ctrl.applyPlayerVehicleConfig(cfg, inputRef.current);
+      const appState = useAppStore.getState();
+      if (ctrl !== controllerRef.current || appState.selectedRobotId !== cfg.robotId ||
+          appState.selectedTeam !== cfg.team) return false;
       if (isSpec) {
         setSpectatorObservedRobotId(0);
         inputRef.current?.setDriverContext({ hasSpectatorFollowTarget: false });
@@ -904,9 +904,6 @@ export function ArenaViewport() {
         setSpectatorObservedRobotId(0);
         inputRef.current?.setCameraMode(1);
       }
-      void controllerRef.current?.applyPlayerVehicleConfig(cfg, inputRef.current);
-      useAppStore.getState().closeOverlay('playerSettings');
-      const appState = useAppStore.getState();
       pushNotice(
         formatSeatLoginNotice({
           isSpectator: isSpec,
@@ -916,6 +913,7 @@ export function ArenaViewport() {
         }),
         'success',
       );
+      return true;
     },
     [pushNotice],
   );

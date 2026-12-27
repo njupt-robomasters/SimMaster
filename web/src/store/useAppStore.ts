@@ -1051,7 +1051,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       } else {
         next.push({ ...robot, isCustomImported: true });
       }
-      return { robotCatalog: next, selectedProfileId: robot.profileId };
+      return { robotCatalog: next };
     }),
 
   setArenaId: (arenaId) =>

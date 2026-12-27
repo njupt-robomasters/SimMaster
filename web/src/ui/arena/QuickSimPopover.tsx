@@ -321,10 +321,9 @@ export function QuickSimPopover({
 
   const handleProfileChange = (nextProfileId: string) => {
     if (isVehicleSwitchLocked || nextProfileId === selectedProfileId) return;
-    setSelectedProfileId(nextProfileId);
     const isLoggedIn = selectedTeam !== 'spectator' && selectedRobotId > 0;
     if (screen !== 'arena' || !isLoggedIn) {
-      simMasterRuntime?.multiplayer?.selectVehicle?.(nextProfileId, isLoggedIn ? selectedRobotId : 0);
+      setSelectedProfileId(nextProfileId);
       return;
     }
 
@@ -343,6 +342,7 @@ export function QuickSimPopover({
       return;
     }
 
+    setSelectedProfileId(nextProfileId);
     simMasterRuntime?.multiplayer?.selectVehicle?.(nextProfileId, selectedRobotId);
     if (typeof session?.setLocalPlayerSeat === 'function') {
       void session.setLocalPlayerSeat(selectedRobotId, nextProfileId).then(() => {

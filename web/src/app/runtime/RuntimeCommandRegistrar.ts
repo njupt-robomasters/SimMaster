@@ -56,6 +56,7 @@ export interface StartSoloCommandParams {
   team: 'red' | 'blue' | 'spectator';
   controlSource: 'direct' | 'mcu';
   silentRestore?: boolean;
+  slotVehicles?: Record<string, string>;
   initialCameraMode?: CameraMode;
   /** The lobby may only know a provisional arena until the first host checkpoint. */
   joiningRoomCode?: string;
@@ -209,6 +210,65 @@ function buildSessionAndArenaCommands(
     publishHostMatchTickNow(deps);
   };
 
+  function changeSeat(robotId: number, source?: StartSoloCommandParams['controlSource'], vehicle?: string) {
+    return runSerializedSeatSwitch(async () => {
+      const state = useAppStore.getState();
+      const room = deps.multiplayer.getSnapshot();
+      const inRoom = Boolean(room.roomId && room.status !== 'idle');
+      const isSpec = robotId <= 0;
+      const team = isSpec ? 'spectator' : robotId >= 100 ? 'blue' : 'red';
+      const nextId = isSpec ? 0 : robotId;
+      const cameraMode: CameraMode = isSpec ? 3 : 1;
+      const controlSource = source ?? state.controlSource;
+      if (!isSpec && !isRobotSeatAvailableInArena(inRoom ? room.arenaId : state.arenaId, robotId,
+        inRoom ? room.rules : state.lobbyRules)) {
+        state.pushToast('warning', '该席位暂未开放');
+        return;
+      }
+      const sameSeat = !isSpec && state.selectedTeam !== 'spectator' && state.selectedRobotId === robotId;
+      const changingVehicle = sameSeat && vehicle !== undefined && vehicle !== deps.session.getLocalProfileId();
+      const roomProfile = inRoom ? deps.multiplayer.getSeatProfile(nextId) : undefined;
+      const profileId = changingVehicle ? vehicle : roomProfile ?? deps.session.getSeatProfile(nextId);
+      if (!isSpec && !deps.session.hasVehicle(profileId)) {
+        state.pushToast('warning', '请先导入该席位的战车包');
+        return;
+      }
+      if (inRoom) {
+        if (!isSpec && !room.seatEligibility.canJoinCombatSeat) {
+          state.pushToast('warning', room.seatEligibility.guidanceMessage ??
+            '该房间已关闭游戏直控，仅允许通过桌面端运行单片机控制参战', 3600, 'seat:direct-disabled');
+          return;
+        }
+        if (changingVehicle) {
+          if (!deps.multiplayer.selectVehicle(profileId, nextId)) {
+            state.pushToast('warning', '未能切换战车，请检查房间连接');
+            return;
+          }
+        } else {
+          const result = deps.multiplayer.selectSeat(nextId, isSpec ? 1 : 0, profileId);
+          if (!result.ok) {
+            state.pushToast('warning', formatSeatRejectReasonZh(result.reason));
+            return;
+          }
+        }
+      }
+      const selection = { team, robotId: nextId, profileId, controlSource } as const;
+      state.setPlayerSelection(selection);
+      logUserAction(isSpec ? 'robot.logout' : 'robot.login', selection);
+      if (state.screen === 'arena' && deps.session.getArenaId() === state.arenaId) {
+        await deps.session.setLocalPlayerSeat(nextId, profileId, cameraMode, changingVehicle ? undefined : roomProfile);
+        state.setCameraMode(cameraMode);
+        state.setMatchSnapshot(deps.session.getLatestMatchSnapshot());
+        publishHostMatchTickIfHost();
+      } else if (state.screen === 'arena' || vehicle) {
+        await deps.startSoloSession({
+          ...selection, arenaId: state.arenaId, venueId: state.venueId,
+          silentRestore: true, initialCameraMode: cameraMode,
+        });
+      }
+    });
+  }
+
   return {
     previewArena: (arenaId, venueId) => deps.switchArenaPreview(arenaId, venueId),
     // Official UX: enter arena in Spectator Broadcast overview (Mode 3) by default,
@@ -280,7 +340,6 @@ function buildSessionAndArenaCommands(
         };
         const st = useAppStore.getState();
         st.registerCustomRobot(entry);
-        st.setSelectedProfileId(pkg.profileId);
         st.pushToast('success', `已导入战车包：${pkg.profileId}`);
         offlineLogger.info('ROBOT', `Imported custom robot package: ${pkg.profileId}`);
         return entry;
@@ -779,139 +838,8 @@ function buildSessionAndArenaCommands(
       }
     },
 
-    selectSeat: async (robotId, role) => {
-      await runSerializedSeatSwitch(async () => {
-        const s = useAppStore.getState();
-        const isSpec = role === 1 || robotId <= 0;
-        const nextTeam = isSpec ? 'spectator' : robotId >= 100 ? 'blue' : 'red';
-        const nextRobotId = isSpec ? 0 : robotId;
-        const profileId = s.selectedProfileId;
-        const nextCamMode: CameraMode = isSpec ? 3 : 1;
-
-        const mpSnap = deps.multiplayer.getSnapshot();
-        if (mpSnap.roomId && mpSnap.status !== 'idle') {
-          if (!isSpec && !mpSnap.seatEligibility.canJoinCombatSeat) {
-            s.pushToast(
-              'warning',
-              mpSnap.seatEligibility.guidanceMessage ??
-                '该房间已关闭游戏直控，仅允许通过桌面端运行单片机控制参战',
-              3600,
-              'seat:direct-disabled',
-            );
-            return;
-          }
-          const seatRes = deps.multiplayer.selectSeat(nextRobotId, isSpec ? 1 : 0, profileId);
-          if (!seatRes.ok) {
-            s.pushToast('warning', formatSeatRejectReasonZh(seatRes.reason));
-            return;
-          }
-        }
-
-        s.setPlayerSelection({ team: nextTeam, robotId: nextRobotId });
-        logUserAction(isSpec ? 'robot.logout' : 'robot.login', {
-          robotId: nextRobotId,
-          team: nextTeam,
-          profileId,
-        });
-        if (s.screen === 'arena') {
-          if (
-            deps.session.getArenaId?.() === s.arenaId &&
-            typeof deps.session.setLocalPlayerSeat === 'function'
-          ) {
-            await deps.session.setLocalPlayerSeat(nextRobotId, profileId, nextCamMode);
-            s.setCameraMode(nextCamMode);
-            s.setMatchSnapshot(deps.session.getLatestMatchSnapshot());
-            publishHostMatchTickIfHost();
-          } else {
-            await deps.startSoloSession({
-              arenaId: s.arenaId,
-              venueId: s.venueId,
-              profileId,
-              robotId: nextRobotId,
-              team: nextTeam,
-              controlSource: s.controlSource,
-              silentRestore: true,
-              initialCameraMode: nextCamMode,
-            });
-          }
-        }
-      });
-    },
-
-    switchPlayerRobot: async (cfg) => {
-      await runSerializedSeatSwitch(async () => {
-        const s = useAppStore.getState();
-        const isSpec = cfg.team === 'spectator' || cfg.robotId <= 0;
-        const nextRobotId = isSpec ? 0 : cfg.robotId;
-        const nextTeam = isSpec ? 'spectator' : cfg.team;
-        const nextCamMode: CameraMode = isSpec ? 3 : 1;
-
-        const mpSnap = deps.multiplayer.getSnapshot();
-        if (mpSnap.roomId && mpSnap.status !== 'idle') {
-          if (!isSpec && !mpSnap.seatEligibility.canJoinCombatSeat) {
-            s.pushToast(
-              'warning',
-              mpSnap.seatEligibility.guidanceMessage ??
-                '该房间已关闭游戏直控，仅允许通过桌面端运行单片机控制参战',
-              3600,
-              'seat:direct-disabled',
-            );
-            return;
-          }
-          const selfPeerId = deps.multiplayer.getSelfPeerId?.();
-          const selfPublicId =
-            deps.multiplayer.getActiveIdentity?.()?.publicPlayerId ?? s.identity?.publicPlayerId;
-          const selfMember = mpSnap.members.find(
-            (m) =>
-              (selfPeerId && m.peerId === selfPeerId) ||
-              (selfPublicId && m.publicPlayerId === selfPublicId),
-          );
-          const alreadySeatedOnTarget = Boolean(
-            !isSpec && selfMember && selfMember.role === 0 && selfMember.robotId === nextRobotId,
-          );
-          if (alreadySeatedOnTarget && typeof deps.multiplayer.selectVehicle === 'function') {
-            deps.multiplayer.selectVehicle(cfg.profileId, nextRobotId);
-          } else {
-            const seatRes = deps.multiplayer.selectSeat(nextRobotId, isSpec ? 1 : 0, cfg.profileId);
-            if (!seatRes.ok) {
-              s.pushToast('warning', formatSeatRejectReasonZh(seatRes.reason));
-              return;
-            }
-          }
-        }
-
-        s.setPlayerSelection({ ...cfg, team: nextTeam, robotId: nextRobotId });
-        logUserAction(isSpec ? 'robot.logout' : 'robot.login', {
-          robotId: nextRobotId,
-          team: nextTeam,
-          profileId: cfg.profileId,
-          controlSource: cfg.controlSource,
-        });
-
-        if (
-          s.screen === 'arena' &&
-          deps.session.getArenaId?.() === s.arenaId &&
-          typeof deps.session.setLocalPlayerSeat === 'function'
-        ) {
-          await deps.session.setLocalPlayerSeat(nextRobotId, cfg.profileId, nextCamMode);
-          s.setCameraMode(nextCamMode);
-          s.setMatchSnapshot(deps.session.getLatestMatchSnapshot());
-          publishHostMatchTickIfHost();
-          return;
-        }
-
-        await deps.startSoloSession({
-          arenaId: s.arenaId,
-          venueId: s.venueId,
-          profileId: cfg.profileId,
-          robotId: nextRobotId,
-          team: nextTeam,
-          controlSource: cfg.controlSource,
-          silentRestore: true,
-          initialCameraMode: nextCamMode,
-        });
-      });
-    },
+    selectSeat: (robotId, role, source) => changeSeat(role === 1 ? 0 : robotId, source),
+    switchPlayerRobot: (cfg) => changeSeat(cfg.team === 'spectator' ? 0 : cfg.robotId, cfg.controlSource, cfg.profileId),
   };
 }
 
@@ -957,6 +885,7 @@ function buildMultiplayerCommands(
           role: initialRole,
           robotId: initialRobotId,
           profileId: initialProfileId,
+          slotVehicles: params.preserveArenaSession ? deps.session.getSeatVehicles() : undefined,
         });
         const st = useAppStore.getState();
         st.setArenaId(params.arenaId);
@@ -1789,6 +1718,17 @@ export function bindMultiplayerStoreSync(
         }
       }
 
+      // A seat may have changed vehicle between the local selection and the host's reply.
+      const hostProfile = selfMember?.profileId;
+      if (!mpSnap.isHost && selfMember?.isOnline && selfMember.role === 0 && hostProfile &&
+          stForSeat.screen === 'arena' && stForSeat.selectedRobotId === selfMember.robotId &&
+          stForSeat.selectedProfileId !== hostProfile && activeSession?.hasVehicle(hostProfile) &&
+          activeSession.getLocalRobotId() === selfMember.robotId) {
+        stForSeat.setSelectedProfileId(hostProfile);
+        void activeSession.setLocalPlayerSeat(selfMember.robotId, hostProfile, stForSeat.cameraMode, hostProfile)
+          .then(() => useAppStore.getState().setMatchSnapshot(activeSession.getLatestMatchSnapshot()))
+          .catch((err) => stForSeat.pushToast('error', localizeRuntimeError(err, '战车加载失败')));
+      }
       s.setCurrentRoom({
         roomId: mpSnap.roomId,
         roomCode: mpSnap.roomCode ?? '000000',

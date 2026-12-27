@@ -1150,6 +1150,16 @@ describe('Part A: Seat Sync, Remote Profile Hot-Swap, Topology & Non-Wiping Mid-
     expect(guestBlue3Swapped?.joints).toHaveProperty('yaw1_joint');
     expect(guestBlue3Swapped?.joints).not.toHaveProperty('left_hip_joint');
 
+    expect(guestMgr.selectSeat(0, 1).ok).toBe(true);
+    await new Promise((r) => setTimeout(r, 70));
+    expect(hostMgr.getSeatProfile(3)).toBe('tunnel_sentry');
+    expect(guestMgr.selectVehicle('wheel_leg', 3)).toBe(false);
+    expect(guestMgr.selectSeat(3, 0, 'wheel_leg').ok).toBe(true);
+    await new Promise((r) => setTimeout(r, 70));
+    for (const manager of [hostMgr, guestMgr]) {
+      expect(manager.getSnapshot().members.find((m) => m.robotId === 3)?.profileId).toBe('tunnel_sentry');
+    }
+
     hostBridge.stop();
     guestBridge.stop();
     hostSession.dispose();
@@ -1371,6 +1381,18 @@ describe('Part A: Seat Sync, Remote Profile Hot-Swap, Topology & Non-Wiping Mid-
     expect(remote103?.position.x).toBeCloseTo(-2.4, 2);
     expect(remote103?.position.y).toBeCloseTo(1.6, 2);
     expect(session.getLatestRenderFrame().robots.some((r) => r.robotId === 103)).toBe(true);
+
+    const commands = useAppStore.getState().commands;
+    expect(mp.getSeatProfile(103)).toBe('tunnel_sentry');
+    await commands.selectSeat?.(0, 1);
+    await commands.selectSeat?.(7, 0);
+    expect(useAppStore.getState().selectedProfileId).toBe('tunnel_sentry');
+    await commands.switchPlayerRobot?.({ team: 'red', robotId: 7, profileId: 'wheel_leg', controlSource: 'direct' });
+    await commands.selectSeat?.(3, 0);
+    expect(session.getLocalProfileId()).toBe('tunnel_sentry');
+    await commands.selectSeat?.(7, 0);
+    expect(session.getPhysicsBridge().getRobotState(7)?.profileId).toBe('wheel_leg');
+    expect(mp.getSeatProfile(3)).toBe('tunnel_sentry');
 
     // Verify formatHostMigrationToastZh formats ALL HostMigrationEvent kinds into crisp Chinese (ZERO raw English)
     const sampleMembers: RoomMemberView[] = [

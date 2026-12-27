@@ -15,6 +15,7 @@ export interface PersistedSessionState {
   arenaId: ArenaId;
   venueId: VenueId;
   selectedProfileId: string;
+  slotVehicles?: Record<string, string>;
   selectedTeam: TeamSide;
   selectedRobotId: number;
   controlSource: ControlSource;

@@ -1,4 +1,5 @@
 import type { ArenaId } from '@/contracts';
+import { defaultSeatProfile } from '../seatVehicles';
 import {
   getRobotBaseAttributes2027,
   getRosterForArena,
@@ -34,7 +35,7 @@ export function createRobotInternal(
   return {
     id,
     team,
-    profileId: isSentryId(id) ? 'tunnel_sentry' : 'wheel_leg',
+    profileId: defaultSeatProfile(id),
     hp: attrs.maxHp,
     maxHp: attrs.maxHp,
     maxHpOverride: null,

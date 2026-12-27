@@ -837,7 +837,8 @@ export class SimMasterRuntime {
       const rawNextCamMode: CameraMode = params.initialCameraMode ?? (effectiveRobotId > 0 ? 1 : 3);
       const nextCamMode: CameraMode =
         effectiveRobotId <= 0 && (rawNextCamMode === 1 || rawNextCamMode === 2) ? 3 : rawNextCamMode;
-      const options = params.joiningRoomCode ? { minResetSequence: this.multiplayer.getArenaEpoch() } : undefined;
+      const options = params.joiningRoomCode ? { minResetSequence: this.multiplayer.getArenaEpoch() }
+        : params.slotVehicles ? { slotVehicles: params.slotVehicles } : undefined;
       await this.session.startArena(params.arenaId, params.venueId, params.profileId, effectiveRobotId, nextCamMode, options);
       this.resolveArenaSwitchSession();
 
@@ -1273,6 +1274,7 @@ export class SimMasterRuntime {
           await this.handleStartSolo({
             arenaId: t.arenaId, venueId: t.venueId, profileId: t.selectedProfileId,
             robotId: t.selectedTeam === 'spectator' ? 0 : t.selectedRobotId, team: t.selectedTeam,
+            slotVehicles: t.slotVehicles,
             controlSource: t.controlSource, silentRestore: true, initialCameraMode: restoredCamMode,
           });
           this.resolveArenaRestoreSession();
@@ -1575,6 +1577,8 @@ export class SimMasterRuntime {
   private enableSessionPersistence(): void {
     if (this.unsubscribePersist || this.lifetime.signal.aborted) return;
     let lastRobotId = loadFreshPersistedSession()?.lastRobotId;
+    let lastSeatKey = '';
+    let slotVehicles: Record<string, string> | undefined;
     this.unsubscribePersist = attachSessionPersistence(
       () => {
         const s = useAppStore.getState();
@@ -1587,6 +1591,16 @@ export class SimMasterRuntime {
           ? s.hostMigration.originalHostPublicId === playerId : member.isOriginalOwner));
         if (inArena && s.selectedTeam !== 'spectator' && s.selectedRobotId > 0 &&
             (!room || (member && member.robotId === s.selectedRobotId))) lastRobotId = s.selectedRobotId;
+        // Snapshot the seat map only on selection changes, never on the render loop.
+        const seatKey = [s.screen, s.arenaId, room?.roomId, s.selectedRobotId, s.selectedProfileId].join('|');
+        if (seatKey !== lastSeatKey) {
+          lastSeatKey = seatKey;
+          slotVehicles = inArena && !room && s.arenaId === this.session.getArenaId()
+            ? this.session.getSeatVehicles() : undefined;
+          if (slotVehicles && s.selectedTeam !== 'spectator' && s.selectedRobotId > 0) {
+            slotVehicles[s.selectedRobotId] = s.selectedProfileId;
+          }
+        }
         const key = [s.screen, s.arenaId, s.venueId, s.selectedProfileId, s.selectedTeam, s.selectedRobotId,
           s.controlSource, s.cameraMode, lastRobotId, verifiedRoom?.roomId, verifiedRoom?.roomName,
           verifiedRoom?.hasPassword, playerId, wasRoomOwner, this.buildVersion].join('|');
@@ -1605,6 +1619,7 @@ export class SimMasterRuntime {
           controlSource: s.controlSource,
           cameraMode: s.cameraMode,
           lastRobotId,
+          slotVehicles,
           hadCompletedInitialLoad: true,
           ...(verifiedRoom && {
             roomId: verifiedRoom.roomId, roomCode: verifiedRoom.roomCode, roomName: verifiedRoom.roomName,

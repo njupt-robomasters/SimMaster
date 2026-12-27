@@ -172,6 +172,14 @@ function makePersistedState(
 }
 
 describe('SessionPersistence & Zero-Splash Boot Restore', () => {
+  it('restores solo vehicles per seat and defers room vehicles to the host', () => {
+    const saved = makePersistedState(makeManifest(), { slotVehicles: { 3: 'tunnel_sentry', 7: 'wheel_leg' } });
+    expect(parsePersistedSession(JSON.stringify(saved))?.slotVehicles).toBeUndefined();
+    const solo = parsePersistedSession(JSON.stringify({ ...saved, roomCode: undefined }));
+    expect(solo?.selectedProfileId).toBe('tunnel_sentry');
+    expect(solo?.slotVehicles).toEqual(saved.slotVehicles);
+  });
+
   it('Case 1: returns instant-restore with skipSplash=true when appVersion, manifestHash, and cache match', () => {
     const manifest = makeManifest();
     const persisted = makePersistedState(manifest);

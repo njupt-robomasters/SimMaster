@@ -1,3 +1,4 @@
+import { defaultSeatProfile, type SeatVehicles } from './seatVehicles';
 import {
   assign3v3FormationSlotWithSwap, assignFormationSlotWithSwap,
   createDefaultMatchFormations, createDefaultTeamFormation,
@@ -246,7 +247,7 @@ export class WebLocalSession implements ISimulationSession {
 
     this.arenaId = options.initialArenaId ?? 'rmuc2027_7v7';
     this.venueId = options.initialVenueId ?? 'default_studio';
-    this.localProfileId = options.initialProfileId ?? 'wheel_leg';
+    this.localProfileId = options.initialProfileId ?? defaultSeatProfile(options.initialRobotId ?? 0);
     if (options.initialRobotId !== undefined) {
       this.isSpectator = options.initialRobotId <= 0;
       this.localRobotId = options.initialRobotId > 0 ? options.initialRobotId : 0;
@@ -382,6 +383,24 @@ export class WebLocalSession implements ISimulationSession {
 
   getLocalProfileId(): string {
     return this.localProfileId;
+  }
+
+  hasVehicle(profileId: string): boolean {
+    return this.registry.has(profileId);
+  }
+
+  getSeatProfile(robotId: number): string {
+    if (robotId <= 0) return this.localProfileId;
+    return this.referee.getRobotInternal(robotId)?.profileId || defaultSeatProfile(robotId);
+  }
+
+  getSeatVehicles(): Record<string, string> {
+    const vehicles: Record<string, string> = {};
+    for (const { robotId } of getRosterForArena(this.arenaId)) {
+      const profile = this.getSeatProfile(robotId);
+      if (profile !== defaultSeatProfile(robotId)) vehicles[robotId] = profile;
+    }
+    return vehicles;
   }
 
   getArenaId(): ArenaId {
@@ -1298,6 +1317,7 @@ export class WebLocalSession implements ISimulationSession {
     offlineSeatIds: ReadonlySet<number>;
     knownMatchParticipantSeatIds?: ReadonlySet<number>;
     profileByRobotId?: ReadonlyMap<number, string | undefined>;
+    vacantSeatProfile?: (robotId: number) => string | undefined;
     preserveForcedLogin?: boolean;
     forceResetToOnlineOnly?: boolean;
   }): { changed: boolean; removedRobotIds: number[]; spawnedRobotIds: number[] } {
@@ -1328,9 +1348,9 @@ export class WebLocalSession implements ISimulationSession {
         params.preserveForcedLogin && !params.forceResetToOnlineOnly && refRobot?.forcedLogin,
       );
 
+      const desiredProfile = isOnlineInRoster ? params.profileByRobotId?.get(rid) : params.vacantSeatProfile?.(rid);
       if (isOnlineInRoster || isForcedLogin) {
         if (isOnlineInRoster) this.pilotedRobotIds.add(rid);
-        const desiredProfile = params.profileByRobotId?.get(rid);
         const hasPhys = fb.hasRobot(rid);
         if (!refRobot?.isOnline || !hasPhys) {
           if (desiredProfile) this.referee.setRobotProfile(rid, desiredProfile);
@@ -1347,6 +1367,10 @@ export class WebLocalSession implements ISimulationSession {
       }
 
       // Not owned by any currently online member (and not a preserved forcedLogin robot):
+      if (desiredProfile && refRobot && desiredProfile !== refRobot.profileId) {
+        this.referee.setRobotProfile(rid, desiredProfile);
+        changed = true;
+      }
       const isKnownOfflineMember =
         params.offlineSeatIds.has(rid) || Boolean(params.knownMatchParticipantSeatIds?.has(rid));
       const keepAsOfflineMidMatch =
@@ -1621,8 +1645,7 @@ export class WebLocalSession implements ISimulationSession {
       this.arenaId, robotId, this.resolveSpawnPose(robotId),
       avoidOverlap, this.physics.getAllRobotStates(), this.referee,
     );
-    const refRobot = this.referee.getRobotInternal(robotId);
-    const profileId = refRobot?.profileId ?? (robotId % 100 === 7 ? 'tunnel_sentry' : 'wheel_leg');
+    const profileId = this.getSeatProfile(robotId);
     this.physics.spawnRobot(robotId, this.registry.getSync(profileId), spawn);
   }
 
@@ -1697,7 +1720,7 @@ export class WebLocalSession implements ISimulationSession {
     profileId: string,
     robotId: number,
     initialCameraMode?: CameraMode,
-    options?: { minResetSequence?: number },
+    options?: { minResetSequence?: number; slotVehicles?: SeatVehicles },
   ): Promise<void> {
     const token = ++this.transitionToken;
     const wasPlayer = !this.isSpectator && this.localRobotId > 0;
@@ -1732,6 +1755,9 @@ export class WebLocalSession implements ISimulationSession {
       defaultRobotsOffline: true,
       initialResetSequence: nextResetSeq,
     });
+    for (const [id, profile] of Object.entries(options?.slotVehicles ?? {})) {
+      if (this.registry.has(profile)) this.referee.setRobotProfile(Number(id), profile);
+    }
     if (this.localRobotId > 0) {
       this.pilotedRobotIds.add(this.localRobotId);
       this.referee.setRobotProfile(this.localRobotId, localManifest.profileId);
@@ -1853,15 +1879,14 @@ export class WebLocalSession implements ISimulationSession {
     robotId: number,
     profileId?: string,
     cameraMode?: CameraMode,
+    roomProfile?: string,
   ): Promise<void> {
     const token = ++this.transitionToken;
     const nextIsSpectator = !Number.isInteger(robotId) || robotId <= 0;
     const nextRobotId = nextIsSpectator ? 0 : robotId;
-    const nextProfileId =
-      profileId && profileId.trim().length > 0 ? profileId.trim() : this.localProfileId;
+    const changingVehicle = nextRobotId > 0 && !this.isSpectator && this.localRobotId === nextRobotId;
+    const nextProfileId = roomProfile || (changingVehicle && profileId?.trim()) || this.getSeatProfile(nextRobotId);
     const prevRobotId = this.localRobotId;
-    const prevIsSpectator = this.isSpectator;
-
     if (nextIsSpectator && this.controlSource === 'mcu') this.setControlSource('direct');
     else this.resetLocalControl();
     this.fireCooldownSec = 0;

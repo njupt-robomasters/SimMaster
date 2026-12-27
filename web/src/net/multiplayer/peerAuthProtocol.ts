@@ -8,6 +8,7 @@ import type {
   SignedIdentityResponse,
 } from '@/contracts';
 import type { NatType } from '@/contracts/NatTypes';
+import { defaultSeatProfile } from '@/sim/seatVehicles';
 import { bytesToUtf8, utf8ToBytes } from '@/identity/cryptoPrimitives';
 import type { IdentityService, LocalIdentityRecord } from '@/identity/IdentityService';
 import {
@@ -859,7 +860,7 @@ function mergeRoomMetaMembers(
     const resolvedProfileId =
       typeof m.profileId === 'string' && m.profileId.trim().length > 0
         ? m.profileId.trim()
-        : prev?.profileId || 'wheel_leg';
+        : (prev?.robotId === m.robotId && prev.profileId) || defaultSeatProfile(m.robotId);
     if (!prev) {
       return {
         ...m,

@@ -1,4 +1,5 @@
 import { ownsResumeSession } from './SessionTab';
+import { readSeatVehicles } from '@/sim/seatVehicles';
 import type {
   ArenaId,
   AssetManifest,
@@ -345,6 +346,13 @@ export function parsePersistedSession(raw: string | null | undefined): Persisted
     hadCompletedInitialLoad: r.hadCompletedInitialLoad,
   };
 
+  const vehicles = readSeatVehicles(r.slotVehicles);
+  if (!r.roomCode && Object.keys(vehicles).length) {
+    state.slotVehicles = vehicles;
+    if (state.selectedTeam !== 'spectator' && vehicles[state.selectedRobotId]) {
+      state.selectedProfileId = vehicles[state.selectedRobotId];
+    }
+  }
   if (typeof r.lastRobotId === 'number' && Number.isInteger(r.lastRobotId) && r.lastRobotId > 0) {
     state.lastRobotId = r.lastRobotId;
   }

@@ -253,7 +253,7 @@ export interface AppCommandBus {
   copyRoomShareCode?: () => Promise<string | void> | string | void;
   leaveRoom?: () => Promise<void> | void;
   setReady?: (ready: boolean) => Promise<void> | void;
-  selectSeat?: (robotId: number, role: 0 | 1) => Promise<void> | void;
+  selectSeat?: (robotId: number, role: 0 | 1, controlSource?: ControlSource) => Promise<void> | void;
   setMemberAdmin?: (peerId: string, isAdmin: boolean) => Promise<void> | void;
   revokeAllAdmins?: () => boolean;
   transferHost?: (peerId: string) => boolean;

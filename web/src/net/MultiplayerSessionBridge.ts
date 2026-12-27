@@ -352,7 +352,6 @@ export class MultiplayerSessionBridge {
   private lastRestingSendMs = 0;
 
   private readonly onlineRemoteRobotProfiles = new Map<number, string>();
-  private readonly lastMemberProfileByRobotId = new Map<number, string>();
   private readonly knownMatchParticipantSeats = new Set<number>();
   private lastObservedStage: MatchStage = MatchStage.NotStarted;
   private readonly projectiles = new Map<number, { wireId: number; local: boolean; sentResting: boolean }>();
@@ -849,7 +848,6 @@ export class MultiplayerSessionBridge {
 
   private clearTrackingSets(): void {
     this.onlineRemoteRobotProfiles.clear();
-    this.lastMemberProfileByRobotId.clear();
     this.knownMatchParticipantSeats.clear();
     this.lastObservedStage = MatchStage.NotStarted;
     this.clearCombatDedupCaches();
@@ -924,7 +922,6 @@ export class MultiplayerSessionBridge {
       typeof frameProfileId === 'string' && frameProfileId.trim().length > 0
         ? frameProfileId.trim()
         : undefined;
-    if (fromFrame) return fromFrame;
     const mpSnap = snap ?? this.mp.getSnapshot();
     const seatedMember = mpSnap.members.find(
       (m) => m.isOnline && m.role === 0 && m.robotId === robotId,
@@ -933,7 +930,8 @@ export class MultiplayerSessionBridge {
       typeof seatedMember?.profileId === 'string' && seatedMember.profileId.trim().length > 0
         ? seatedMember.profileId.trim()
         : undefined;
-    return fromMeta;
+    // Unordered pose frames may predate a vehicle change on the control channel.
+    return fromMeta ?? this.mp.getSeatProfile(robotId) ?? fromFrame;
   }
 
   private ensureRemoteRobotSynced(robotId: number, desiredProfileId: string | undefined): void {
@@ -1013,6 +1011,7 @@ export class MultiplayerSessionBridge {
       offlineSeatIds,
       knownMatchParticipantSeatIds: this.knownMatchParticipantSeats,
       profileByRobotId,
+      vacantSeatProfile: (robotId) => this.mp.getSeatProfile(robotId),
       preserveForcedLogin:
         this.activeIsHost && !options?.forceResetToOnlineOnly && !transitionedToNotStarted,
       forceResetToOnlineOnly: Boolean(options?.forceResetToOnlineOnly || transitionedToNotStarted),
@@ -1027,19 +1026,11 @@ export class MultiplayerSessionBridge {
     for (const rid of onlineSeatIds) {
       if (rid === localRobotId) continue;
       const memberProfileId = profileByRobotId.get(rid);
-      if (memberProfileId) {
-        this.lastMemberProfileByRobotId.set(rid, memberProfileId);
-      }
       const actualProfile =
         this.session.getPhysicsBridge().getRobotState(rid)?.profileId ||
         memberProfileId ||
         'wheel_leg';
       this.onlineRemoteRobotProfiles.set(rid, actualProfile);
-    }
-    for (const rid of Array.from(this.lastMemberProfileByRobotId.keys())) {
-      if (!onlineSeatIds.has(rid)) {
-        this.lastMemberProfileByRobotId.delete(rid);
-      }
     }
 
     if (reconcileRes.changed || prunedTracks.length > 0) {

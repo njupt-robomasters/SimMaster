@@ -1,3 +1,4 @@
+import { defaultSeatProfile } from '@/sim/seatVehicles';
 import {
   DEFAULT_LOBBY_RULES,
   getDefaultLobbyRulesForMode,
@@ -499,6 +500,7 @@ export class UnifiedMultiplayerManager {
 
     const hostedRobotParameters = this.stateSync.initForHostedRoom(options.robotParameters, {
       arenaId: options.arenaId,
+      slotVehicles: options.slotVehicles,
       venueId: options.venueId,
       format,
       startingFormations: options.startingFormations,
@@ -813,12 +815,17 @@ export class UnifiedMultiplayerManager {
     return this.sendRoomCommandToHost({ kind: RoomCommandKind.SET_READY, flag: ready });
   }
 
-  selectSeat(robotId: number, role: number, profileId?: string): { ok: boolean; reason?: string } {
+  getSeatProfile(robotId: number): string | undefined {
+    if (!this.snapshot.roomId || !robotId) return undefined;
+    const seated = this.snapshot.members.find((m) => m.isOnline && m.role === 0 && m.robotId === robotId);
+    return seated?.profileId || this.stateSync.getSeatProfile(robotId);
+  }
+
+  selectSeat(robotId: number, role: number, _profileId?: string): { ok: boolean; reason?: string } {
     const isSpec = role !== 0 || robotId <= 0;
     const targetRole: 0 | 1 = isSpec ? 1 : 0;
     const targetRobotId = isSpec ? 0 : Math.floor(robotId);
-    const cleanProfileId =
-      typeof profileId === 'string' && profileId.trim().length > 0 ? profileId.trim() : undefined;
+    const targetProfile = this.getSeatProfile(targetRobotId) ?? defaultSeatProfile(targetRobotId);
 
     if (targetRole === 0 && !this.snapshot.seatEligibility.canJoinCombatSeat) {
       return {
@@ -853,7 +860,7 @@ export class UnifiedMultiplayerManager {
           ...m,
           role: targetRole,
           robotId: targetRobotId,
-          ...(cleanProfileId ? { profileId: cleanProfileId } : {}),
+          profileId: targetRole === 0 ? targetProfile : m.profileId,
         };
       }
       // If an offline member still held this seat, clear its stale robotId assignment so no duplicate seat ownership exists.
@@ -875,13 +882,6 @@ export class UnifiedMultiplayerManager {
       value: targetRobotId,
       flag: targetRole === 1,
     });
-    if (targetRole === 0 && targetRobotId > 0 && cleanProfileId) {
-      this.sendRoomCommandToHost({
-        kind: RoomCommandKind.SELECT_VEHICLE,
-        value: targetRobotId,
-        text: cleanProfileId,
-      });
-    }
     return { ok: true };
   }
 
@@ -895,22 +895,20 @@ export class UnifiedMultiplayerManager {
         ? robotId
         : (selfMember?.robotId ?? 0);
 
+    if (!selfMember?.isOnline || selfMember.role !== 0 || !targetRobotId || selfMember.robotId !== targetRobotId) return false;
+    if (!this.snapshot.isHost && !this.sendRoomCommandToHost({
+      kind: RoomCommandKind.SELECT_VEHICLE,
+      value: targetRobotId,
+      text: cleanProfileId,
+    })) return false;
     this.updateSnapshot({
       members: this.snapshot.members.map((m) =>
         this.isSelfMember(m) ? { ...m, profileId: cleanProfileId } : m,
       ),
     });
 
-    if (this.snapshot.isHost) {
-      this.broadcastHostRoomMetaAndCheckpoint();
-      return true;
-    }
-
-    return this.sendRoomCommandToHost({
-      kind: RoomCommandKind.SELECT_VEHICLE,
-      value: targetRobotId > 0 ? targetRobotId : 0,
-      text: cleanProfileId,
-    });
+    if (this.snapshot.isHost) this.broadcastHostRoomMetaAndCheckpoint();
+    return true;
   }
 
   renameSelf(displayName: string): boolean {
@@ -2158,7 +2156,10 @@ export class UnifiedMultiplayerManager {
         }
         const updatedMembers = this.snapshot.members.map((m) => {
           if (m.peerId === senderPeerId) {
-            return { ...m, role: targetRole, robotId: targetRobotId };
+            const profileId = targetRole === 0
+              ? this.getSeatProfile(targetRobotId) ?? defaultSeatProfile(targetRobotId)
+              : m.profileId;
+            return { ...m, role: targetRole, robotId: targetRobotId, profileId };
           }
           if (targetRole === 0 && targetRobotId > 0 && !m.isOnline && m.robotId === targetRobotId) {
             return { ...m, role: 1 as const, robotId: 0 };
@@ -2175,7 +2176,7 @@ export class UnifiedMultiplayerManager {
         if (!nextProfileId) return;
         const requestedRobotId =
           typeof cmd.value === 'number' && cmd.value > 0 ? Math.floor(cmd.value) : 0;
-        if (requestedRobotId > 0 && sender.robotId > 0 && requestedRobotId !== sender.robotId) {
+        if (sender.role !== 0 || !sender.isOnline || !requestedRobotId || requestedRobotId !== sender.robotId) {
           return;
         }
         this.updateSnapshot({

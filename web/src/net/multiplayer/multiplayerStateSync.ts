@@ -1,3 +1,4 @@
+import { readSeatVehicles, type SeatVehicles } from '@/sim/seatVehicles';
 import {
   DEFAULT_LOBBY_RULES,
   MatchStage,
@@ -493,10 +494,12 @@ export class MultiplayerStateSync {
       venueId: VenueId;
       format?: string;
       startingFormations?: MatchStartingFormations;
+      slotVehicles?: SeatVehicles;
     },
   ): RobotParametersStateMsg | null {
     const initial = robotParameters ? { ...robotParameters } : this.localRobotParameters ? { ...this.localRobotParameters } : null;
     this.latestRobotParameters = initial ? { ...initial } : null;
+    this.latestRoomMeta = initArena?.slotVehicles ? { simConfig: { slotVehicles: { ...initArena.slotVehicles } } } : null;
     if (initial) this.localRobotParameters = { ...initial };
     this.latestMatchTick = null;
     this.lastMatchTickSequence = -1;
@@ -757,19 +760,14 @@ export class MultiplayerStateSync {
     const hasPassword = typeof meta.hasPassword === 'boolean' ? meta.hasPassword : undefined;
     const allowJoin = typeof meta.acceptsNewConnections === 'boolean' ? meta.acceptsNewConnections : undefined;
     const publicVisible = typeof meta.broadcastInLobby === 'boolean' ? meta.broadcastInLobby : undefined;
-    const slotVehicles = meta.simConfig?.slotVehicles;
+    const slotVehicles = readSeatVehicles(meta.simConfig?.slotVehicles);
     const members: InboundRoomMetaMember[] | undefined = Array.isArray(meta.members) && meta.members.length > 0
       ? meta.members
           .filter((m) => Boolean(m) && typeof m.peerId === 'string' && m.peerId.length > 0)
           .map((m) => {
             const robotId = typeof m.robotId === 'number' ? m.robotId : 0;
             const role = typeof m.role === 'number' ? m.role : robotId > 0 ? 0 : 1;
-            const rawSlotVehicle =
-              role === 0 && robotId > 0 ? slotVehicles?.[String(robotId)] : undefined;
-            const profileId =
-              typeof rawSlotVehicle === 'string' && rawSlotVehicle.trim().length > 0
-                ? rawSlotVehicle.trim()
-                : undefined;
+            const profileId = role === 0 && robotId > 0 ? slotVehicles[robotId] : undefined;
             return {
               peerId: m.peerId!,
               joinSeq: m.joinSeq,
@@ -1038,8 +1036,14 @@ export class MultiplayerStateSync {
     };
   }
 
+  getSeatProfile(robotId: number): string | undefined {
+    const profile = this.latestRoomMeta?.simConfig?.slotVehicles?.[robotId];
+    return typeof profile === 'string' && profile.length <= 64 ? profile.trim() || undefined : undefined;
+  }
+
   buildRoomMeta(snapshot: MultiplayerSnapshot): RoomMetaMsg {
-    const slotVehicles: Record<string, string> = {};
+    // Vacating a seat releases the driver, while the vehicle stays with the seat.
+    const slotVehicles = readSeatVehicles(this.latestRoomMeta?.simConfig?.slotVehicles);
     for (const m of snapshot.members) {
       if (m.isOnline && m.role === 0 && m.robotId > 0) {
         const pid = typeof m.profileId === 'string' ? m.profileId.trim() : '';
