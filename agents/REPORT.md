@@ -1,5 +1,15 @@
 # SimMaster 完工汇报日志 (REPORT)
 
+## 2026-12-28 v0.1.0-alpha.8 预发布
+
+经用户授权，推送注释标签 [v0.1.0-alpha.8](https://github.com/njupt-robomasters/SimMaster/releases/tag/v0.1.0-alpha.8)。远端提交 `c7dde2721de3415d628e8ff81eb5d360643fa94d` 与预定提交一致。该版含默认仅 STUN、原生 OpenOCD 转发与 SWD 就绪门禁、WSL 调试和桌面圆角图标。
+
+[Release 工作流](https://github.com/njupt-robomasters/SimMaster/actions/runs/52149898726) 首次运行 10/10，Web 136 套 1121/1121，Windows、Linux .NET 各 122/122，D3D12 和 Vulkan 光追均构建成功。Ubuntu 上桌面 35 项和脚本 16 项通过，6 项 Windows 专属测试按平台跳过，已由本地 Windows 验收覆盖。
+
+Windows 291.78 MiB、Linux 242.29 MiB、Web 50.89 MiB，三个 ZIP 和 [SHA256SUMS.txt](https://github.com/njupt-robomasters/SimMaster/releases/download/v0.1.0-alpha.8/SHA256SUMS.txt) 均已上传。清单三项与发布日志及 GitHub 附件摘要全部一致，记录见 `tmp/final-qa/alpha8-assets.json`。Pages 已跳过托管 TURN 函数检出。[预览站](https://preview.simmaster.pages.dev/) 和[本次部署](https://f12a8d27.simmaster.pages.dev/) 均返回 `index-Corursdx.js` 和 `App-D3Og1NQC.js`，实读版本 `v0.1.0-alpha.8`。
+
+耗时与复盘。02:06–02:15 共 9m/20m、6.9953M/10.0M，含缓存输入。约 1m 核对、1m 推送与回读、7m 云端构建和校验。主要耗时在 Web 测试和双端原生编译，首轮成功。累计 12h13m / 1395.6424M。
+
 ## 2026-12-28 STUN、桌面图标与调试外设合流验收
 
 本地成品 `SimMaster-20261228-0117-aad6456-{web,win-x64}.zip`，清单 `release/dist/SHA256SUMS.txt`。直接运行 `release/unpacked/SimMaster-20261228-0117-aad6456-win-x64/SimMaster.exe`。线上按本轮约定保留 `v0.1.0-alpha.7`。后续 `9b91f6b` 只涉及工作流、测试和文档。正式发布及双运营商实网条件见 [活跃清单](TODO.md)。

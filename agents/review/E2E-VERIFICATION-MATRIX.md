@@ -1,5 +1,9 @@
 # SimMaster-Web 全链路实机验证总表（书面铁律验收单）
 
+## 2026-12-28 v0.1.0-alpha.8 发布复核
+
+`c7dde27` 远端标签一致，云端首轮 10/10，Windows、Linux、Web ZIP 与清单及发布日志相符。Pages 跳过托管函数，预览和部署入口版本均为 `v0.1.0-alpha.8`。见[发布记录](../REPORT.md)及 `tmp/final-qa/alpha8-assets.json`。
+
 ## 2026-12-28 `aad6456` 合流与 `9b91f6b` 发布开关
 
 - 已验实。双包逐项、双 PE 六档、桌面离屏四赛场八态、仅 STUN 三进程 24 通道与刷新前后单发、仿真双板 90 项烧录及波形、Linux 自挂载和 Windows 解压包回环外设复挂。目检 `tmp/final-qa/icon-pe.png`、`aad6456-desktop.jpg`、`aad6456-stun.jpg`、`aad6456-wsl.jpg`。

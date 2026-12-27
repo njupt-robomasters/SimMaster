@@ -2,6 +2,16 @@
 
 > 归档自 `agents/TODO.md` Wave 1–7D 及 2026-12-27 收口波次（已全部合入主线并实机验图）。当前有效桌面与打包约定见 [conventions.md](../notes/conventions.md)。
 
+## 2026-12-28 v0.1.0-alpha.8 预发布
+
+经用户授权，推送注释标签 [v0.1.0-alpha.8](https://github.com/njupt-robomasters/SimMaster/releases/tag/v0.1.0-alpha.8)。远端提交 `c7dde2721de3415d628e8ff81eb5d360643fa94d` 与预定提交一致。该版含默认仅 STUN、原生 OpenOCD 转发与 SWD 就绪门禁、WSL 调试和桌面圆角图标。
+
+[Release 工作流](https://github.com/njupt-robomasters/SimMaster/actions/runs/52149898726) 首次运行 10/10，Web 136 套 1121/1121，Windows、Linux .NET 各 122/122，D3D12 和 Vulkan 光追均构建成功。Ubuntu 上桌面 35 项和脚本 16 项通过，6 项 Windows 专属测试按平台跳过，已由本地 Windows 验收覆盖。
+
+Windows 291.78 MiB、Linux 242.29 MiB、Web 50.89 MiB，三个 ZIP 和 [SHA256SUMS.txt](https://github.com/njupt-robomasters/SimMaster/releases/download/v0.1.0-alpha.8/SHA256SUMS.txt) 均已上传。清单三项与发布日志及 GitHub 附件摘要全部一致，记录见 `tmp/final-qa/alpha8-assets.json`。Pages 已跳过托管 TURN 函数检出。[预览站](https://preview.simmaster.pages.dev/) 和[本次部署](https://f12a8d27.simmaster.pages.dev/) 均返回 `index-Corursdx.js` 和 `App-D3Og1NQC.js`，实读版本 `v0.1.0-alpha.8`。
+
+耗时与复盘。02:06–02:15 共 9m/20m、6.9953M/10.0M，含缓存输入。约 1m 核对、1m 推送与回读、7m 云端构建和校验。主要耗时在 Web 测试和双端原生编译，首轮成功。累计 12h13m / 1395.6424M。
+
 ## 2026-12-28 STUN、桌面图标与调试外设合流验收
 
 核算至 01:33。前轮 20 项合计 9h51m / 1324.7575M，23:20 续接至本次核算 2h13m / 63.8896M。STUN 20m / 8.7424M，Windows OpenOCD 37m / 20.4330M，WSL 44m / 14.6455M，桌面图标 10m / 4.9481M，01:11–01:33 双包合流 22m/26m · 15.1207M/19M。本机累计 12h4m/14h14m · 1388.6471M/1431.4M，含缓存输入。按响应去重，分项取整，见 `tmp/final-qa/token-usage.md`。
