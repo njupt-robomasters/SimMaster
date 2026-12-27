@@ -113,6 +113,7 @@ export class AssetStorage {
   private metaEpoch = 0;
   private readonly accessed = new Map<string, number>();
   private writes = Promise.resolve();
+  private disposed = false;
 
   constructor(options: AssetStorageOptions = {}) {
     this.dbName = options.dbName ?? ASSET_CACHE_DB_NAME;
@@ -129,6 +130,7 @@ export class AssetStorage {
   }
 
   async init(): Promise<void> {
+    if (this.disposed) return;
     if (!this.initPromise) {
       this.initPromise = this.doInit();
     }
@@ -149,6 +151,7 @@ export class AssetStorage {
 
     try {
       const db = await this.openDbOnce(idb);
+      if (this.disposed) return db.close();
       if (!db.objectStoreNames.contains(STORE_ASSETS)) {
         try {
           db.close();
@@ -163,9 +166,12 @@ export class AssetStorage {
     } catch {
       // Schema version mismatch (e.g. VersionError) or corrupted DB open:
       // silently delete and rebuild `simmaster-assets` once.
+      if (this.disposed) return;
       await deleteDatabaseSafe(idb, this.dbName);
+      if (this.disposed) return;
       try {
         const rebuilt = await this.openDbOnce(idb);
+        if (this.disposed) return rebuilt.close();
         if (rebuilt.objectStoreNames.contains(STORE_ASSETS)) {
           this.db = rebuilt;
           this.backend = 'indexeddb';
@@ -331,7 +337,9 @@ export class AssetStorage {
         });
       }
       if (invalid.length && this.metaEpoch === startEpoch) {
-        await this.deletePaths(invalid);
+        // A quota-recovery write may be waiting on this scan. Do the guarded cleanup
+        // directly, so it cannot queue behind its own caller.
+        await this.removeRecords(invalid);
         startEpoch++;
       }
       for (const mem of this.memRecords.values()) {
@@ -346,6 +354,7 @@ export class AssetStorage {
         this.metaCache = map;
         return map;
       }
+      if (this.disposed) return new Map();
       if (attempt < 2) {
         return this.loadMetaCacheOnce(attempt + 1);
       }
@@ -365,6 +374,7 @@ export class AssetStorage {
   }
 
   private ensureMetaCache(): Promise<Map<string, CachedAssetMeta>> {
+    if (this.disposed) return Promise.resolve(new Map());
     if (this.metaCache !== null) {
       return Promise.resolve(this.metaCache);
     }
@@ -403,13 +413,18 @@ export class AssetStorage {
         return null;
       }
       if (record.schemaVersion !== ASSET_CACHE_SCHEMA_VERSION) {
-        await this.clearStoreOnly();
+        await this.enqueueWrite(async () => {
+          if (readEpoch === this.metaEpoch) await this.clearStoreOnly();
+        });
         return null;
       }
       if (record.path !== path || !await validStoredAsset(record)) {
-        if (readEpoch === this.metaEpoch) await this.deletePath(path);
+        await this.enqueueWrite(async () => {
+          if (readEpoch === this.metaEpoch) await this.removeRecords([path]);
+        });
         return null;
       }
+      if (this.disposed) return null;
       if (readEpoch === this.metaEpoch) this.metaCache?.set(path, toMeta(record));
       this.accessed.set(path, Date.now());
       return record;
@@ -442,8 +457,17 @@ export class AssetStorage {
     return record?.blob ?? null;
   }
 
-  async put(meta: AssetPutMeta, blob: Blob, protectedPaths?: ReadonlySet<string>): Promise<void> {
-    await this.init();
+  /** Queue at call time, before waiting on an IndexedDB open. A clear fences all earlier writes. */
+  private enqueueWrite(action: () => Promise<void>): Promise<void> {
+    const task = this.writes.then(async () => {
+      await this.init();
+      if (!this.disposed) await action();
+    });
+    this.writes = task.catch(() => {});
+    return task;
+  }
+
+  put(meta: AssetPutMeta, blob: Blob, protectedPaths?: ReadonlySet<string>): Promise<void> {
     const record: CachedAssetRecord = {
       path: meta.path,
       sha256: meta.sha256,
@@ -454,15 +478,13 @@ export class AssetStorage {
       updatedAt: meta.updatedAt ?? meta.cachedAtMs ?? Date.now(),
       blob,
     };
-    // Serialize quota recovery so concurrent workers never choose the same victim twice.
-    const task = this.writes.then(() => this.commit(record, protectedPaths));
-    this.writes = task.catch(() => {});
-    return task;
+    return this.enqueueWrite(() => this.commit(record, protectedPaths));
   }
 
   private async commit(record: CachedAssetRecord, protectedPaths?: ReadonlySet<string>): Promise<void> {
     this.metaEpoch++;
     const persisted = this.db && await this.persist(record, protectedPaths);
+    if (this.disposed) return;
     if (persisted) this.memRecords.delete(record.path);
     else this.memRecords.set(record.path, record);
     this.accessed.set(record.path, Date.now());
@@ -525,9 +547,20 @@ export class AssetStorage {
   }
 
   async deletePaths(paths: string[]): Promise<void> {
-    await this.init();
     if (paths.length === 0) return;
+    await this.enqueueWrite(() => this.removeRecords(paths));
+  }
 
+  async deleteMatching(matches: (meta: CachedAssetMeta) => boolean): Promise<string[]> {
+    let paths: string[] = [];
+    await this.enqueueWrite(async () => {
+      paths = (await this.getAllMeta()).filter(matches).map(meta => meta.path);
+      if (paths.length) await this.removeRecords(paths);
+    });
+    return paths;
+  }
+
+  private async removeRecords(paths: string[]): Promise<void> {
     this.metaEpoch += 1;
     if (this.db) {
       try {
@@ -554,7 +587,15 @@ export class AssetStorage {
   }
 
   async clearAll(): Promise<number> {
-    await this.init();
+    let removed = 0;
+    await this.enqueueWrite(async () => {
+      removed = await this.countRecords();
+      await this.clearStoreOnly();
+    });
+    return removed;
+  }
+
+  private async countRecords(): Promise<number> {
     let count = this.memRecords.size;
 
     if (this.metaCache !== null) {
@@ -587,11 +628,11 @@ export class AssetStorage {
       }
     }
 
-    await this.clearStoreOnly();
     return count;
   }
 
   dispose(): void {
+    this.disposed = true;
     this.metaEpoch += 1;
     this.accessed.clear();
     this.memRecords.clear();

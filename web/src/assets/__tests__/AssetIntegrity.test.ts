@@ -32,27 +32,31 @@ function manifest(): AssetManifest {
 /** Small transaction model that commits all staged changes together and can reject a quota write. */
 function storeFixture(initial: CachedAssetRecord[] = []) {
   const data = new Map(initial.map(r => [r.path, r]));
-  const state = { failures: 0, writes: 0, evicted: [] as string[] };
+  const state = { failures: 0, writes: 0, evicted: [] as string[], closed: false, onPut: () => {} };
   const db = {
-    objectStoreNames: { contains: (name: string) => name === 'assets' }, close() {},
+    objectStoreNames: { contains: (name: string) => name === 'assets' }, close() { state.closed = true; },
     transaction() {
       const deletes: string[] = [];
+      const puts: CachedAssetRecord[] = [];
       const tx = { oncomplete: () => {}, onabort: () => {}, error: null as DOMException | null,
         objectStore: () => ({
           getAll: () => read([...data.values()]), get: (name: string) => read(data.get(name)),
           delete(name: string) { deletes.push(name); },
+          clear() { deletes.push(...data.keys()); },
           put(r: CachedAssetRecord) {
             state.writes++;
+            state.onPut();
             if (state.failures > 0) {
               --state.failures;
               tx.error = new DOMException('storage full', 'QuotaExceededError');
-            } else data.set(r.path, r);
+            } else puts.push(r);
           },
         }),
       };
       queueMicrotask(() => {
         if (tx.error) return tx.onabort();
         for (const name of deletes) { data.delete(name); state.evicted.push(name); }
+        for (const r of puts) data.set(r.path, r);
         tx.oncomplete();
       });
       return tx;
@@ -76,6 +80,62 @@ function managerFor(serve: () => Response, indexedDB?: IDBFactory, files = manif
 afterEach(() => vi.unstubAllGlobals());
 
 describe('manifest integrity across preload, lazy reads, cache repair and quota pressure', () => {
+  it('orders clears and evictions after queued writes and allows subsequent downloads', async () => {
+    const { idb, data } = storeFixture();
+    const storage = new AssetStorage({ indexedDB: idb });
+    const write = (name: string) => storage.put(entry(name), record(name).blob);
+    const results = await Promise.all([write('a'), write('b'), storage.clearAll(), write('c'), write('d'), storage.deletePath('d')]);
+    expect(results[2]).toBe(2);
+    expect([...data.keys()]).toEqual(['c']);
+    expect((await storage.getAllMeta()).map(m => m.path)).toEqual(['c']);
+    storage.dispose();
+  });
+
+  it('drops pending writes and releases an IndexedDB connection opened after disposal', async () => {
+    const { idb, state, data } = storeFixture();
+    const storage = new AssetStorage({ indexedDB: idb });
+    const opening = storage.init();
+    const putting = storage.put(entry(), record().blob);
+    storage.dispose();
+    await Promise.all([opening, putting]);
+    expect(state.closed).toBe(true);
+    expect(data.size).toBe(0);
+    expect(await storage.getRecord(path)).toBeNull();
+    expect(await storage.getAllMeta()).toEqual([]);
+  });
+
+  it('keeps a failed quota write out of memory after disposal', async () => {
+    const { idb, state } = storeFixture();
+    state.failures = 1;
+    const storage = new AssetStorage({ indexedDB: idb });
+    state.onPut = () => storage.dispose();
+    await storage.put(entry(), record().blob);
+    expect(state.writes).toBe(1);
+    expect(await storage.getRecord(path)).toBeNull();
+  });
+
+  it.each(['clear', 'dispose'])('does not restore a late lazy download or URL after %s', async operation => {
+    const { idb, data } = storeFixture();
+    let finish!: (response: Response) => void;
+    const late = new Promise<Response>(resolve => { finish = resolve; });
+    let fetched!: () => void;
+    const started = new Promise<void>(resolve => { fetched = resolve; });
+    const manager = new AssetManager({ indexedDB: idb, fetchImpl: async input => {
+      if (String(input).endsWith('/manifest.json')) return Response.json(manifest());
+      fetched();
+      return late;
+    } });
+    await manager.loadManifest();
+    const pending = manager.getObjectUrl(path);
+    await started;
+    if (operation === 'clear') await manager.clearCache();
+    else manager.dispose();
+    finish(Response.json({ n: 1 }));
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(data.size).toBe(0);
+    manager.dispose();
+  });
+
   it.each([
     ['short', payload.slice(1), 'application/json', /Size mismatch/],
     ['long', payload + '!', 'application/json', /Size mismatch/],
