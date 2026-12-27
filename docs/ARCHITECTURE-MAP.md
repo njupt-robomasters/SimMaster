@@ -80,12 +80,13 @@ markmap:
 - **发版管线**：`.github/workflows/release.yml`（`v*` Tag 触发三端构建、`ZIP_DEFLATED level 6` 打包、GitHub Release 与 Pages 部署）
 
 ## 7. 架构规范与远期 RFC (`docs/`)
-- **工程规格 (`docs/specs/`)**
+- **工程规格与领域约定 (`docs/specs/`)**
   - [跨模块硬契约](./specs/ARCHITECTURE-CONTRACT.md)
   - [官方客户端 REA 规格](./specs/OFFICIAL-CLIENT-REA-SPEC.md)
   - [渲染光照与材质规范](./specs/RENDER-LIGHTING-MATERIAL-SPEC.md)
   - [端到端验收矩阵](./specs/E2E-VERIFICATION-MATRIX.md)
   - [高频排坑手册](./specs/LIVE-BUG-DOSSIER.md) · [1 kHz WS 基准](./specs/BENCHMARK-WS-1KHZ.md)
+  - **六大领域硬约定与防再犯清单 (`docs/specs/conventions/`)**：[desktop](./specs/conventions/desktop.md) · [engine](./specs/conventions/engine.md) · [hud](./specs/conventions/hud.md) · [net](./specs/conventions/net.md) · [physics](./specs/conventions/physics.md) · [render](./specs/conventions/render.md)
 - **远期蓝图与预研 (`docs/rfcs/`)**
   - **独立无头引擎 (`v0.2`)**：[standalone-headless-engine-rfc.md](./rfcs/standalone-headless-engine-rfc.md)（单可执行文件唤起、浏览器直连本地计算/渲染引擎）
   - **网络与弹丸物理**：[overlay-mesh-routing-rfc.md](./rfcs/overlay-mesh-routing-rfc.md) · [projectile-sync-and-tire-slip-rfc.md](./rfcs/projectile-sync-and-tire-slip-rfc.md)
