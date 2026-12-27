@@ -17,7 +17,7 @@ import {
 import { LocalEngineClient } from '../LocalEngineClient';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
 import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
-import { isRobotSeatAvailableInArena } from '../sync/ArenaMapCodec';
+import { isRobotSeatAvailableInArena, isValidRobotSeatForArena } from '../sync/ArenaMapCodec';
 import { WebLocalSession } from '@/sim/WebLocalSession';
 import { yawFromQuat } from '@/sim/math3d';
 import { useAppStore } from '@/store';
@@ -135,9 +135,15 @@ afterEach(() => {
 
 describe('isRobotSeatAvailableInArena — Authoritative Seat Validity Helper', () => {
   it('validates exact robot IDs across 7V7, 3V3, 1V1, and lab_flat', () => {
-    for (const id of [1, 3, 4, 6, 7, 101, 103, 104, 106, 107]) {
+    for (const id of [1, 3, 4, 7, 101, 103, 104, 107]) {
       expect(isRobotSeatAvailableInArena('rmuc2027_7v7', id)).toBe(true);
       expect(isRobotSeatAvailableInArena('lab_flat', id)).toBe(true);
+    }
+    for (const id of [6, 106]) {
+      for (const arenaId of ['rmuc2027_7v7', 'lab_flat'] as const) {
+        expect(isValidRobotSeatForArena(arenaId, id)).toBe(true);
+        expect(isRobotSeatAvailableInArena(arenaId, id, { allowManualSentryControl: true })).toBe(false);
+      }
     }
     for (const id of [0, -1, 2, 5, 8, 102, 105]) {
       expect(isRobotSeatAvailableInArena('rmuc2027_7v7', id)).toBe(false);
@@ -471,6 +477,8 @@ describe('Multiplayer Arena Switch — Host + Guests Seat Preservation & Sentry 
       await guest3Mgr.joinRoomByCode('337733');
       await settleAsync(100);
 
+      expect(hostMgr.selectSeat(6, 0).ok).toBe(false);
+      expect(guest1Mgr.selectSeat(106, 0).ok).toBe(false);
       expect(guest1Mgr.selectSeat(103, 0, 'wheel_leg').ok).toBe(true);
       expect(guest2Mgr.selectSeat(104, 0, 'wheel_leg').ok).toBe(true);
       expect(guest3Mgr.selectSeat(7, 0, 'tunnel_sentry').ok).toBe(true);

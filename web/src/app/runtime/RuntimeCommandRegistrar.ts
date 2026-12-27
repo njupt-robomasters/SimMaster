@@ -579,6 +579,8 @@ function buildSessionAndArenaCommands(
       const inMp = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
       const stBefore = useAppStore.getState();
       const fallbackRobotId = stBefore.selectedRobotId > 0 ? stBefore.selectedRobotId : 3;
+      if ((action === 'force_login_robot' || action === 'force-login-robot') &&
+          !isRobotSeatAvailableInArena(inMp ? mpSnap.arenaId : stBefore.arenaId, targetId ?? fallbackRobotId)) return;
       const preSnapshot = deps.session.getLatestMatchSnapshot();
       let normalizedAction =
         action === 'set-robot-hp' || action === 'set_robot_hp' ? 'set-hp' : action;

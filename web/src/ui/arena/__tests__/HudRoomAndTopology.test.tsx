@@ -325,7 +325,6 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     const rosterSeatedHost: RoomMemberView[] = [
       mk({ peerId: 'spec-reg-b', displayName: 'SpecZeta', role: 1, robotId: 0 }),
       mk({ peerId: 'b-7-host', displayName: 'HostBlue7', role: 0, robotId: 107, isOwner: true, isAdmin: true }),
-      mk({ peerId: 'r-6', displayName: 'RedSix', role: 0, robotId: 6 }),
       mk({ peerId: 'b-1', displayName: 'BlueOne', role: 0, robotId: 101 }),
       mk({ peerId: 'spec-admin-b', displayName: 'AdminSpecB', role: 1, robotId: 0, isAdmin: true }),
       mk({ peerId: 'r-4-admin', displayName: 'AdminRed4', role: 0, robotId: 4, isAdmin: true }),
@@ -335,14 +334,13 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
       mk({ peerId: 'spec-admin-a', displayName: 'AdminSpecA', role: 1, robotId: 0, isAdmin: true }),
       mk({ peerId: 'r-7', displayName: 'RedSeven', role: 0, robotId: 7 }),
       mk({ peerId: 'r-3', displayName: 'RedThree', role: 0, robotId: 3 }),
-      mk({ peerId: 'b-6', displayName: 'BlueSix', role: 0, robotId: 106 }),
       mk({ peerId: 'b-4', displayName: 'BlueFour', role: 0, robotId: 104 }),
     ];
 
     const sorted1 = sortRoomMembers(rosterSeatedHost);
     expect(sorted1.map((m) => m.peerId)).toEqual([
-      'r-1', 'r-3', 'r-4-admin', 'r-6', 'r-7',
-      'b-1', 'b-3', 'b-4', 'b-6', 'b-7-host',
+      'r-1', 'r-3', 'r-4-admin', 'r-7',
+      'b-1', 'b-3', 'b-4', 'b-7-host',
       'spec-admin-a', 'spec-admin-b', 'spec-unassigned', 'spec-reg-b',
     ]);
 

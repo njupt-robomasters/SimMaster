@@ -1,4 +1,5 @@
 import { ownsResumeSession } from './SessionTab';
+import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import { readSeatVehicles } from '@/sim/seatVehicles';
 import type {
   ArenaId,
@@ -346,6 +347,12 @@ export function parsePersistedSession(raw: string | null | undefined): Persisted
     hadCompletedInitialLoad: r.hadCompletedInitialLoad,
   };
 
+  if (state.selectedRobotId > 0 && !isRobotSeatAvailableInArena(state.arenaId, state.selectedRobotId)) {
+    state.selectedTeam = 'spectator';
+    state.selectedRobotId = 0;
+    state.controlSource = 'direct';
+    state.cameraMode = 3;
+  }
   const vehicles = readSeatVehicles(r.slotVehicles);
   if (!r.roomCode && Object.keys(vehicles).length) {
     state.slotVehicles = vehicles;
@@ -353,7 +360,7 @@ export function parsePersistedSession(raw: string | null | undefined): Persisted
       state.selectedProfileId = vehicles[state.selectedRobotId];
     }
   }
-  if (typeof r.lastRobotId === 'number' && Number.isInteger(r.lastRobotId) && r.lastRobotId > 0) {
+  if (typeof r.lastRobotId === 'number' && isRobotSeatAvailableInArena(state.arenaId, r.lastRobotId)) {
     state.lastRobotId = r.lastRobotId;
   }
   if (typeof r.roomCode === 'string' && /^\d{6}$/.test(r.roomCode)) {

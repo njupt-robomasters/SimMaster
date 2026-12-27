@@ -1,5 +1,5 @@
 import type { ArenaId, LobbyRules, VenueId } from '@/contracts';
-import { getRosterForArena } from '@/sim/referee/RuleSet2027';
+import { getRosterForArena, isReservedAerialSeat } from '@/sim/referee/RuleSet2027';
 
 /**
  * Canonical Desktop `0.13.0` wire map/format enum (`ArenaMapId` / `MatchFormat` in `SimMaster.Core`):
@@ -107,7 +107,7 @@ export function isRobotSeatAvailableInArena(
   robotId: number,
   rules?: Partial<Pick<LobbyRules, 'allowManualSentryControl'>> | null,
 ): boolean {
-  if (!isValidRobotSeatForArena(arenaId, robotId)) return false;
+  if (isReservedAerialSeat(robotId) || !isValidRobotSeatForArena(arenaId, robotId)) return false;
   if (rules?.allowManualSentryControl === false && robotId % 100 === 7) return false;
   return true;
 }

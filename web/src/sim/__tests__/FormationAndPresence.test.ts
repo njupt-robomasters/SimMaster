@@ -358,6 +358,25 @@ describe('Default Offline Presence, Force Login, Reset & Formation Spawn in WebL
     session.dispose();
   });
 
+  it.each([6, 106])('keeps the aerial slot %i offline through seat and referee commands', async (id) => {
+    const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false, initialRobotId: id });
+    try {
+      expect(session.isSpectatorMode()).toBe(true);
+      await session.startArena('lab_flat', 'default_studio', 'wheel_leg', id);
+      expect(session.getLocalRobotId()).toBe(0);
+      await session.setLocalPlayerSeat(3);
+      await session.setLocalPlayerSeat(id);
+      session.setRemotePlayerOnline(id, true);
+      session.applyRefereeCommand('force_login_robot', id);
+      session.getRefereeEngine().applyCommand('force-login-robot', id);
+      expect(session.getLocalRobotId()).toBe(3);
+      expect(session.getRefereeEngine().getRobotInternal(id)?.isOnline).toBe(false);
+      expect(session.getLatestRenderFrame().robots.some((robot) => robot.robotId === id)).toBe(false);
+    } finally {
+      session.dispose();
+    }
+  });
+
   it('spawns player login and Host force_login_robot at exact configured Starting Formation slots', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
 

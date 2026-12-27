@@ -756,6 +756,11 @@ export function splitRfidMask(mask: bigint): { rfidMask1: number; rfidMask2: num
   return { rfidMask1: low, rfidMask2: high };
 }
 
+/** Aerial slots stay on the scoreboard while ground vehicles use the other slots. */
+export function isReservedAerialSeat(robotId: number): boolean {
+  return robotId % 100 === 6;
+}
+
 export function getRosterForArena(arenaId: ArenaId): Array<{ robotId: number; team: 'red' | 'blue' }> {
   if (arenaId === 'rmul2027_1v1') {
     return [

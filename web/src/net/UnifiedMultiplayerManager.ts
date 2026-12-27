@@ -493,7 +493,8 @@ export class UnifiedMultiplayerManager {
     const seatEligibility = evaluateSeatEligibility(rules, caps);
     const hostMember = createHostMember(id, seatEligibility, caps.localEngineConnected, {
       role: options.role,
-      robotId: options.robotId,
+      robotId: options.robotId === undefined || isRobotSeatAvailableInArena(options.arenaId, options.robotId, rules)
+        ? options.robotId : 0,
       profileId: options.profileId,
     });
     hostMember.natType = this.localNatType();
@@ -825,6 +826,9 @@ export class UnifiedMultiplayerManager {
     const isSpec = role !== 0 || robotId <= 0;
     const targetRole: 0 | 1 = isSpec ? 1 : 0;
     const targetRobotId = isSpec ? 0 : Math.floor(robotId);
+    if (!isSpec && !isRobotSeatAvailableInArena(this.snapshot.arenaId, targetRobotId, this.snapshot.rules)) {
+      return { ok: false, reason: '该席位暂未开放' };
+    }
     const targetProfile = this.getSeatProfile(targetRobotId) ?? defaultSeatProfile(targetRobotId);
 
     if (targetRole === 0 && !this.snapshot.seatEligibility.canJoinCombatSeat) {

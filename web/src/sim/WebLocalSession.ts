@@ -22,7 +22,7 @@ import { clamp, lengthVec3, yawFromQuat } from './math3d';
 import { RobotManifestRegistry } from './RobotManifestRegistry';
 import type { LoadedRobotZipPackage } from './RobotZipLoader';
 import {
-  getRosterForArena, HERO_42MM_RAW_DAMAGE, INFANTRY_17MM_RAW_DAMAGE, RuneStage,
+  getRosterForArena, HERO_42MM_RAW_DAMAGE, INFANTRY_17MM_RAW_DAMAGE, isReservedAerialSeat, RuneStage,
 } from './referee/RuleSet2027';
 import { MATCH_STAGE, RefereeEngine2027, type RefereeEvent } from './referee/RefereeEngine2027';
 import {
@@ -249,8 +249,8 @@ export class WebLocalSession implements ISimulationSession {
     this.venueId = options.initialVenueId ?? 'default_studio';
     this.localProfileId = options.initialProfileId ?? defaultSeatProfile(options.initialRobotId ?? 0);
     if (options.initialRobotId !== undefined) {
-      this.isSpectator = options.initialRobotId <= 0;
-      this.localRobotId = options.initialRobotId > 0 ? options.initialRobotId : 0;
+      this.isSpectator = options.initialRobotId <= 0 || isReservedAerialSeat(options.initialRobotId);
+      this.localRobotId = this.isSpectator ? 0 : options.initialRobotId;
       this.observedRobotId = this.isSpectator ? 0 : this.localRobotId;
     }
 
@@ -1284,7 +1284,7 @@ export class WebLocalSession implements ISimulationSession {
     profileId?: string,
     options?: { forceUnjoined?: boolean },
   ): void {
-    if (!Number.isInteger(robotId) || robotId <= 0) return;
+    if (!Number.isInteger(robotId) || robotId <= 0 || (online && isReservedAerialSeat(robotId))) return;
     if (online) {
       this.pilotedRobotIds.add(robotId);
       if (profileId) this.referee.setRobotProfile(robotId, profileId);
@@ -1502,6 +1502,7 @@ export class WebLocalSession implements ISimulationSession {
       this.placeRobotAtSpawn(resolvedTarget, false);
       this.syncOnlinePositions();
     } else if (normalizedAction === 'force_login_robot' || normalizedAction === 'force-login-robot') {
+      if (isReservedAerialSeat(resolvedTarget)) return;
       this.referee.applyCommand(normalizedAction, resolvedTarget, value);
       this.placeRobotAtSpawn(resolvedTarget, true);
       this.syncOnlinePositions();
@@ -1722,6 +1723,7 @@ export class WebLocalSession implements ISimulationSession {
     initialCameraMode?: CameraMode,
     options?: { minResetSequence?: number; slotVehicles?: SeatVehicles },
   ): Promise<void> {
+    if (isReservedAerialSeat(robotId)) robotId = 0;
     const token = ++this.transitionToken;
     const wasPlayer = !this.isSpectator && this.localRobotId > 0;
     const prevResetSeq = Math.max(
@@ -1881,6 +1883,7 @@ export class WebLocalSession implements ISimulationSession {
     cameraMode?: CameraMode,
     roomProfile?: string,
   ): Promise<void> {
+    if (isReservedAerialSeat(robotId)) return;
     const token = ++this.transitionToken;
     const nextIsSpectator = !Number.isInteger(robotId) || robotId <= 0;
     const nextRobotId = nextIsSpectator ? 0 : robotId;

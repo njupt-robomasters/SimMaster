@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { defaultSeatProfile } from '@/sim/seatVehicles';
+import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import {
   DEFAULT_RENDER_QUALITY,
   MatchStage,
@@ -316,17 +317,16 @@ export function PlayerSettingsPanelView({
   const allSeats = useMemo(() => [...redSeats, ...blueSeats], [redSeats, blueSeats]);
   const loggedIn = selectedTeam !== 'spectator' && selectedRobotId > 0;
   const allowManualSentryControl = lobbyRules.allowManualSentryControl;
-  const isSentryBlocked = (robotId: number) => !allowManualSentryControl && robotId % 100 === 7;
+  const canLogin = (robotId: number) => isRobotSeatAvailableInArena(arenaId, robotId, lobbyRules);
+  const seatRestriction = (robotId: number) => robotId % 100 === 7 ? '房间已关闭手动操作哨兵' : '暂未开放';
   const hasSentrySeat = allSeats.some((id) => id % 100 === 7);
 
   const pickDefaultSeat = () => {
-    if (loggedIn) return selectedRobotId;
+    if (loggedIn && canLogin(selectedRobotId)) return selectedRobotId;
     const last = loadFreshPersistedSession()?.lastRobotId;
-    if (last && allSeats.includes(last) && !isSentryBlocked(last)) return last;
-    const preferred = redSeats.find((id) => id === 3 && !isSentryBlocked(id));
-    if (preferred !== undefined) return preferred;
-    const firstAllowed = allSeats.find((id) => !isSentryBlocked(id));
-    return firstAllowed ?? redSeats[0] ?? 3;
+    if (last && allSeats.includes(last) && canLogin(last)) return last;
+    if (redSeats.includes(3) && canLogin(3)) return 3;
+    return allSeats.find(canLogin) ?? 0;
   };
 
   const [selectedSlotId, setSelectedSlotId] = useState<number>(pickDefaultSeat);
@@ -459,7 +459,7 @@ export function PlayerSettingsPanelView({
 
   const isSelectedCurrentSeat = loggedIn && selectedSlotId === selectedRobotId;
   const selectedOccupant = getSeatOccupant(selectedSlotId);
-  const selectedSentryBlocked = !isSelectedCurrentSeat && isSentryBlocked(selectedSlotId);
+  const selectedSeatBlocked = !isSelectedCurrentSeat && !canLogin(selectedSlotId);
 
   const handleLoginLogoutClick = () => {
     if (loginBusy) return;
@@ -492,8 +492,8 @@ export function PlayerSettingsPanelView({
       }
       return;
     }
-    if (selectedSentryBlocked) {
-      setConflictMsg('房间已关闭手动操作哨兵');
+    if (selectedSeatBlocked) {
+      setConflictMsg(seatRestriction(selectedSlotId));
       return;
     }
     if (selectedOccupant) {
@@ -698,19 +698,19 @@ export function PlayerSettingsPanelView({
                 {allSeats.map((id) => {
                   const occ = getSeatOccupant(id);
                   const isCurrent = loggedIn && id === selectedRobotId;
-                  const sentryDisabled = !isCurrent && isSentryBlocked(id);
+                  const seatDisabled = !isCurrent && !canLogin(id);
                   const tag = isCurrent
                     ? '（当前已登录）'
                     : occ
                       ? `（${occ.displayName}）`
-                      : sentryDisabled
-                        ? '（房间已关闭手动操作哨兵）'
+                      : seatDisabled
+                        ? `（${seatRestriction(id)}）`
                         : '';
                   return (
                     <option
                       key={id}
                       value={String(id)}
-                      disabled={Boolean(occ) || sentryDisabled}
+                      disabled={Boolean(occ) || seatDisabled}
                       className="bg-[#1D2026] text-[#F0F4F8]"
                     >
                       {`${formatSeatFull(id)}${tag}`}
@@ -731,7 +731,7 @@ export function PlayerSettingsPanelView({
               <button
                 type="button"
                 data-login-logout-btn
-                disabled={loginBusy || (!isSelectedCurrentSeat && (Boolean(selectedOccupant) || selectedSentryBlocked))}
+                disabled={loginBusy || selectedSeatBlocked || (!isSelectedCurrentSeat && Boolean(selectedOccupant))}
                 onClick={handleLoginLogoutClick}
                 className="h-[38px] w-full rounded-[3px] border-[1.2px] border-[#3CA8BC] bg-[#233E4A]/40 hover:bg-[#233E4A]/70 text-[13.5px] font-semibold text-[#EBF7FA] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               >

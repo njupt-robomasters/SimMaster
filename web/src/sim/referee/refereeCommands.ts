@@ -4,6 +4,7 @@ import {
   getExperienceThreshold2027,
   getRobotBaseAttributes2027,
   INFANTRY_17MM_RAW_DAMAGE,
+  isReservedAerialSeat,
   RuneStage,
 } from './RuleSet2027';
 import {
@@ -280,7 +281,7 @@ export function forceLoginRobotState(
   state: RefereeRuntimeState,
   robotId: number,
 ): RobotInternalState | null {
-  if (!Number.isInteger(robotId) || robotId <= 0) return null;
+  if (!Number.isInteger(robotId) || robotId <= 0 || isReservedAerialSeat(robotId)) return null;
   let robot = state.robots.get(robotId);
   if (!robot) {
     const team: 'red' | 'blue' = robotId < 100 ? 'red' : 'blue';

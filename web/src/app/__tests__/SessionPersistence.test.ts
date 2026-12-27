@@ -346,6 +346,21 @@ describe('SessionPersistence & Zero-Splash Boot Restore', () => {
     }
   });
 
+  it.each([6, 106])('restores a legacy aerial seat %i as a spectator in the same room', (robotId) => {
+    const session = createMemoryStorage();
+    const local = createMemoryStorage();
+    const saved = makePersistedState(makeManifest(), {
+      selectedRobotId: robotId, lastRobotId: robotId, selectedTeam: robotId === 6 ? 'red' : 'blue',
+      controlSource: 'mcu',
+    });
+    session.setItem(SESSION_STORAGE_KEY, JSON.stringify(saved));
+    const restored = loadPersistedSession({ local, session });
+    expect(restored).toMatchObject({
+      selectedRobotId: 0, selectedTeam: 'spectator', controlSource: 'direct', cameraMode: 3, roomCode: saved.roomCode,
+    });
+    expect(restored?.lastRobotId).toBeUndefined();
+  });
+
   it('prefers the current tab, restores completed visits after closing the browser and discards stale legacy data', () => {
     const manifest = makeManifest();
     const local = createMemoryStorage();

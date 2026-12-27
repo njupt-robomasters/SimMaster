@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Crosshair, RotateCcw, UserPlus, X } from 'lucide-react';
 import type { MatchRobotSnapshot } from '@/contracts';
+import { isReservedAerialSeat } from '@/sim/referee/RuleSet2027';
 import {
   CUSTOM_COOLING_RATE_MAX,
   CUSTOM_COOLING_RATE_MIN,
@@ -155,8 +156,9 @@ export function RobotPrecisionRefereeMenu({
             <button
               type="button"
               data-action="force_login_robot"
+              disabled={isReservedAerialSeat(robotId)}
               onClick={() => onRefereeAction?.('force_login_robot', robotId)}
-              className="inline-flex items-center justify-center gap-1 rounded-[3px] border border-emerald-400/60 bg-emerald-950/75 py-1 text-[10.6px] font-bold text-emerald-200 hover:bg-emerald-900/70"
+              className="inline-flex items-center justify-center gap-1 rounded-[3px] border border-emerald-400/60 bg-emerald-950/75 py-1 text-[10.6px] font-bold text-emerald-200 enabled:hover:bg-emerald-900/70 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <UserPlus className="h-3 w-3" />
               强制上线
