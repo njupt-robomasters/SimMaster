@@ -27,8 +27,71 @@ env:
   MUJOCO_VERSION: '3.17.0'
 
 jobs:
+  changes:
+    name: Detect changed scopes
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    outputs:
+      web: ${{ steps.mode.outputs.web }}
+      engine: ${{ steps.mode.outputs.engine }}
+      render: ${{ steps.mode.outputs.render }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Filter changed paths
+        id: filter
+        if: github.event_name != 'workflow_dispatch'
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            web:
+              - 'web/**'
+              - 'desktop/**'
+              - 'scripts/**'
+              - 'assets/**'
+              - 'proto/**'
+              - 'functions/**'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
+              - '.npmrc'
+              - 'SimMaster.ps1'
+              - 'SimMaster.sh'
+              - '.github/workflows/ci.yml'
+            engine:
+              - 'backend/**'
+              - '!backend/render/**'
+              - 'proto/**'
+              - 'scripts/build-engine.mjs'
+              - 'scripts/ci-check.mjs'
+              - '.github/workflows/ci.yml'
+            render:
+              - 'backend/render/**'
+              - 'scripts/build-render.mjs'
+              - 'scripts/ci-check.mjs'
+              - '.github/workflows/ci.yml'
+
+      - name: Resolve active CI jobs
+        id: mode
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "web=true" >> "$GITHUB_OUTPUT"
+            echo "engine=true" >> "$GITHUB_OUTPUT"
+            echo "render=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "web=${{ steps.filter.outputs.web || 'false' }}" >> "$GITHUB_OUTPUT"
+            echo "engine=${{ steps.filter.outputs.engine || 'false' }}" >> "$GITHUB_OUTPUT"
+            echo "render=${{ steps.filter.outputs.render || 'false' }}" >> "$GITHUB_OUTPUT"
+          fi
+
   web-and-desktop-ci:
     name: Web & Desktop (tsc / test / build)
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
@@ -48,30 +111,18 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
 
-      - name: Install workspace dependencies
+      - name: Install workspace dependencies (skip Electron binary download)
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
         run: pnpm install --frozen-lockfile
 
-      - name: Verify Proto3 descriptor synchronization
-        run: |
-          pnpm run proto:gen
-          git diff --exit-code -- web/src/contracts/proto-descriptor.json
-
-      - name: Type-check and build web frontend
-        run: pnpm --filter @simmaster/web build
-
-      - name: Run web unit tests
-        run: pnpm --filter @simmaster/web test
-
-      - name: Check desktop modules and run desktop unit tests
-        run: |
-          pnpm --filter @simmaster/desktop build
-          pnpm --filter @simmaster/desktop test
-
-      - name: Run launcher and packager script tests
-        run: node --test scripts/__tests__/launcher-naming.test.mjs scripts/__tests__/package-slim.test.mjs
+      - name: Run shared local/CI Web & Desktop verification profile
+        run: node scripts/ci-check.mjs --profile web
 
   engine-ci:
     name: Engine .NET 8 (${{ matrix.rid }})
+    needs: changes
+    if: needs.changes.outputs.engine == 'true'
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -124,6 +175,8 @@ jobs:
 
   render-ci:
     name: Render C++17 (${{ matrix.rid }})
+    needs: changes
+    if: needs.changes.outputs.render == 'true'
     timeout-minutes: 45
     strategy:
       fail-fast: false

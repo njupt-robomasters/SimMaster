@@ -1,0 +1,193 @@
+name: PR Web Preview
+
+on:
+  pull_request:
+    branches:
+      - main
+      - master
+    paths:
+      - 'web/**'
+      - 'assets/**'
+      - 'proto/**'
+      - 'functions/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'scripts/package-desktop.mjs'
+      - 'scripts/gen-proto.mjs'
+      - '.github/workflows/pr-preview.yml'
+
+concurrency:
+  group: pr-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  NODE_VERSION: '22'
+  PNPM_VERSION: '9'
+  VITE_ENABLE_CF_TURN: ${{ vars.VITE_ENABLE_CF_TURN == 'true' && 'true' || 'false' }}
+
+jobs:
+  deploy-pr-preview:
+    name: Cloudflare Pages Preview (Short Hash)
+    # Only deploy automatically for same-repo branch PRs so secrets are never exposed to external forks.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    environment: simmaster
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Verify Cloudflare Pages credentials
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CF_API_TOKEN" ] || [ -z "$CF_ACCOUNT_ID" ]; then
+            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID in environment 'simmaster'."
+            exit 1
+          fi
+
+      - name: Install workspace dependencies (skip Electron binary download)
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: pnpm install --frozen-lockfile
+
+      - name: Build static web bundle
+        run: |
+          pnpm --filter @simmaster/web build
+          node scripts/package-desktop.mjs --web-only --skip-zip
+
+      - name: Locate and verify staged web bundle
+        id: stage
+        shell: bash
+        run: |
+          set -euo pipefail
+          web_dir="$(find release/unpacked -maxdepth 1 -mindepth 1 -type d -name 'SimMaster-*-web*' | sort | tail -n 1)"
+          if [ -z "$web_dir" ] || [ ! -s "${web_dir}/index.html" ]; then
+            echo "::error::Failed to locate staged web bundle under release/unpacked/"
+            ls -la release/unpacked || true
+            exit 1
+          fi
+          python3 - "$web_dir" <<'PY'
+          import os, sys
+          root_dir = sys.argv[1]
+          max_bytes = 25 * 1024 * 1024
+          for req in ("index.html", "_headers", "LICENSE", "THIRD-PARTY-LICENSES.md"):
+              p = os.path.join(root_dir, req)
+              if not os.path.isfile(p) or os.path.getsize(p) == 0:
+                  raise SystemExit(f"Missing or empty required preview file: {p}")
+          oversized = []
+          for r, _, files in os.walk(root_dir):
+              for name in files:
+                  full = os.path.join(r, name)
+                  sz = os.path.getsize(full)
+                  if sz > max_bytes:
+                      oversized.append((os.path.relpath(full, root_dir), sz))
+          if oversized:
+              raise SystemExit(f"Cloudflare Pages 25 MiB limit exceeded: {oversized}")
+          print(f"Verified staged preview bundle -> {root_dir}")
+          PY
+          echo "web_dir=${web_dir}" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy short-hash preview to Cloudflare Pages
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_PROJECT: ${{ vars.CF_PAGES_PROJECT || 'simmaster' }}
+        run: |
+          set -euo pipefail
+          # Keep functions/ disabled unless VITE_ENABLE_CF_TURN == 'true' so static deploys stay isolated.
+          if [ "${VITE_ENABLE_CF_TURN}" != "true" ] && [ -d functions ]; then
+            mv functions .functions-disabled
+          fi
+          log_file="$(mktemp)"
+          npx --yes wrangler@3 pages deploy "${{ steps.stage.outputs.web_dir }}" \
+            --project-name="$CF_PROJECT" \
+            --branch="pr-preview" \
+            --commit-hash="${{ github.event.pull_request.head.sha }}" \
+            --commit-dirty=true 2>&1 | tee "$log_file"
+
+          preview_url="$(python3 - "$log_file" "$CF_PROJECT" <<'PY'
+          import re, sys
+          text = open(sys.argv[1], encoding="utf-8", errors="ignore").read()
+          proj = re.escape(sys.argv[2])
+          urls = re.findall(rf"https://[a-z0-9-]+\.{proj}\.pages\.dev\b", text, re.I)
+          # Prefer immutable deployment short-hash URL over the shared 'pr-preview' branch alias.
+          hash_urls = [u for u in urls if not u.lower().startswith(f"https://pr-preview.")]
+          chosen = hash_urls[0] if hash_urls else (urls[0] if urls else "")
+          if not chosen:
+              fallback = re.findall(r"https://[a-z0-9-]+\.pages\.dev\b", text, re.I)
+              chosen = fallback[0] if fallback else ""
+          print(chosen)
+          PY
+          )"
+          rm -f "$log_file"
+          if [ -z "$preview_url" ]; then
+            echo "::error::Failed to parse Cloudflare Pages preview URL from wrangler output."
+            exit 1
+          fi
+          echo "url=${preview_url}" >> "$GITHUB_OUTPUT"
+
+      - name: Upsert PR preview comment in-place
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const marker = '<!-- simmaster-pr-preview -->';
+            const url = '${{ steps.deploy.outputs.url }}';
+            const sha = '${{ github.event.pull_request.head.sha }}';
+            const shortSha = sha.slice(0, 7);
+            const updatedAt = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+            const body = [
+              marker,
+              '### Web Preview Ready',
+              '',
+              `- **Preview URL**: ${url}`,
+              `- **Commit**: \`${shortSha}\``,
+              `- **Updated**: ${updatedAt}`,
+              '',
+              '<sub>Immutable Cloudflare Pages short-hash snapshot. New commits to this PR update this comment in-place without creating extra branch subdomains.</sub>',
+            ].join('\n');
+
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number,
+              per_page: 100,
+            });
+            const existing = comments.find((c) => typeof c.body === 'string' && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body,
+              });
+            }

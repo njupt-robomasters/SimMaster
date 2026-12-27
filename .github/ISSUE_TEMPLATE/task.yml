@@ -1,0 +1,36 @@
+name: Task / Bug
+description: Concise engineering task or bug ticket (AI & contributor friendly)
+labels:
+  - triage
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - web
+        - desktop
+        - engine
+        - render
+        - proto
+        - assets
+        - ci/scripts
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal / Problem
+      description: Concise description of the bug, reproduction steps, or desired change.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      description: Concrete checklist items (build/test/visual checks) required before merging.
+      placeholder: |
+        - [ ] ...
+        - [ ] Local CI green
+    validations:
+      required: true

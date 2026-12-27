@@ -312,7 +312,7 @@ export function isReleaseTagString(value) {
 }
 
 function queryGitReleaseInfo(repoRoot = REPO_ROOT) {
-  const statusRes = spawnSync('git', ['status', '--porcelain', '--', ':(exclude)agents/'], {
+  const statusRes = spawnSync('git', ['status', '--porcelain'], {
     cwd: repoRoot,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],

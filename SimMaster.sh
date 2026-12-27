@@ -260,19 +260,35 @@ Commands:
                                                and open the bound localhost URL, or run Vite with --dev
   desktop [--dev | args...]                    Launch newest packaged desktop app (auto-extracting
                                                from release/dist/ if needed), or run Electron with --dev
-  build [web | desktop | all] [args...]        Build and package ready-to-run artifacts into
-                                               release/unpacked/ and release/dist/
+  setup <web | desktop | engine | all>         Install scoped dependencies/tools on demand
+                                               (prints usage guide when called without a target)
+  build [web | desktop | engine | render | all] [args...]
+                                               Build target artifacts (web/desktop/all also package
+                                               into release/unpacked/ and release/dist/)
   build-assets [args...]                       Build shared compressed 3D assets and manifest
-  test [engine args...]                        Run web, desktop, and backend unit tests
-  ci [--fast | --with-render | --only STEP,...]
-                                               Run local pre-push CI checks (tsc, vitest,
-                                               web build, desktop, scripts, .NET 8 tests)
+  test [web | desktop | scripts | engine | all] [args...]
+                                               Run unit tests for the selected scope (default: all)
+  ci [web | engine | render | all] [--fast | --with-render | --only STEP,...]
+                                               Run shared local/CI verification checks
+  doctor                                       Inspect installed runtimes and ready dev scopes
   package [args...]                            Package release/dist/ (*.zip + SHA256SUMS.txt)
                                                and release/unpacked/
   clean [--all]                                Remove build/ (pass --all to also remove
                                                release/ and tmp/)
-  install-deps [pnpm args...]                  Install workspace dependencies and generate proto
   help                                         Show this help message
+EOF
+}
+
+show_setup_usage() {
+    cat <<EOF
+Usage: ./SimMaster.sh setup <web | desktop | engine | all> [extra args...]
+
+Targets:
+  web        Install Web + root workspace dependencies (sets ELECTRON_SKIP_BINARY_DOWNLOAD=1)
+             and generate Proto3 descriptors. Recommended for frontend / macOS work.
+  desktop    Install full Node workspace dependencies (including Electron) and generate Proto3.
+  engine     Ensure repo-local portable Renode & MuJoCo (Win/Linux) and verify .NET 8+ SDK.
+  all        Run both 'desktop' and 'engine' setup steps.
 EOF
 }
 
@@ -379,6 +395,51 @@ dispatch_command() {
             fi
             require_tool pnpm; cd "$REPO_ROOT"; exec pnpm --filter @simmaster/desktop dev ${pass[@]+"${pass[@]}"}
             ;;
+        setup)
+            if [[ $# -eq 0 ]]; then
+                show_setup_usage >&2
+                exit 1
+            fi
+            local setup_target="$1"; shift
+            case "$setup_target" in
+                -h|--help|help)
+                    show_setup_usage
+                    ;;
+                web)
+                    require_tool node; require_tool pnpm; cd "$REPO_ROOT"
+                    ELECTRON_SKIP_BINARY_DOWNLOAD=1 pnpm install "$@" && node scripts/gen-proto.mjs
+                    ;;
+                desktop)
+                    require_tool node; require_tool pnpm; cd "$REPO_ROOT"
+                    pnpm install "$@" && node scripts/gen-proto.mjs
+                    ;;
+                engine)
+                    require_tool node; cd "$REPO_ROOT"
+                    if [[ "$(uname -s)" == "Darwin" ]]; then
+                        echo "[setup] macOS does not auto-download portable Renode/MuJoCo; inspect available tools below:"
+                        node scripts/doctor.mjs
+                    else
+                        node scripts/build-engine.mjs --ensure-renode "$@"
+                        node scripts/build-engine.mjs --ensure-mujoco "$@"
+                        node scripts/doctor.mjs
+                    fi
+                    ;;
+                all)
+                    require_tool node; require_tool pnpm; cd "$REPO_ROOT"
+                    pnpm install "$@" && node scripts/gen-proto.mjs
+                    if [[ "$(uname -s)" != "Darwin" ]]; then
+                        node scripts/build-engine.mjs --ensure-renode
+                        node scripts/build-engine.mjs --ensure-mujoco
+                    fi
+                    node scripts/doctor.mjs
+                    ;;
+                *)
+                    echo "Unknown setup target '$setup_target'." >&2
+                    show_setup_usage >&2
+                    exit 1
+                    ;;
+            esac
+            ;;
         build)
             local arg target="all"
             local ENGINE_ARGS=() PKG_ARGS=()
@@ -390,20 +451,27 @@ dispatch_command() {
             done
             if [[ $# -gt 0 ]]; then
                 case "$1" in
-                    web|desktop|all) target="$1"; shift ;;
+                    web|desktop|engine|render|all) target="$1"; shift ;;
                 esac
             fi
-            require_tool pnpm; require_tool node; cd "$REPO_ROOT"
+            require_tool node; cd "$REPO_ROOT"
             if [[ "$target" == "web" ]]; then
+                require_tool pnpm
                 pnpm --filter @simmaster/web build
                 node scripts/package-desktop.mjs --web-only "$@"
+            elif [[ "$target" == "engine" ]]; then
+                node scripts/build-engine.mjs "$@"
+            elif [[ "$target" == "render" ]]; then
+                node scripts/build-render.mjs "$@"
             elif [[ "$target" == "desktop" ]]; then
+                require_tool pnpm
                 split_build_args "$@"
                 pnpm --filter @simmaster/web build
                 pnpm --filter @simmaster/desktop build
                 node scripts/build-engine.mjs ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"}
                 node scripts/package-desktop.mjs --skip-web ${PKG_ARGS[@]+"${PKG_ARGS[@]}"}
             else
+                require_tool pnpm
                 split_build_args "$@"
                 pnpm --filter @simmaster/web build
                 pnpm --filter @simmaster/desktop build
@@ -413,14 +481,41 @@ dispatch_command() {
             ;;
         build-assets) require_tool node; cd "$REPO_ROOT"; exec node scripts/assets/build-assets.mjs "$@" ;;
         test)
-            require_tool pnpm; require_tool node; cd "$REPO_ROOT"
-            pnpm --filter @simmaster/web test
-            pnpm --filter @simmaster/desktop build
-            pnpm --filter @simmaster/desktop test
-            node --test scripts/__tests__/*.test.mjs
-            node scripts/build-engine.mjs --test --no-publish "$@"
+            local test_target="all"
+            if [[ $# -gt 0 ]]; then
+                case "$1" in
+                    web|desktop|scripts|engine|all) test_target="$1"; shift ;;
+                esac
+            fi
+            require_tool node; cd "$REPO_ROOT"
+            case "$test_target" in
+                web)
+                    require_tool pnpm
+                    pnpm --filter @simmaster/web test "$@"
+                    ;;
+                desktop)
+                    require_tool pnpm
+                    pnpm --filter @simmaster/desktop build
+                    pnpm --filter @simmaster/desktop test "$@"
+                    ;;
+                scripts)
+                    node --test scripts/__tests__/*.test.mjs "$@"
+                    ;;
+                engine)
+                    node scripts/build-engine.mjs --test --no-publish "$@"
+                    ;;
+                all)
+                    require_tool pnpm
+                    pnpm --filter @simmaster/web test
+                    pnpm --filter @simmaster/desktop build
+                    pnpm --filter @simmaster/desktop test
+                    node --test scripts/__tests__/*.test.mjs
+                    node scripts/build-engine.mjs --test --no-publish "$@"
+                    ;;
+            esac
             ;;
         ci) require_tool node; cd "$REPO_ROOT"; exec node scripts/ci-check.mjs "$@" ;;
+        doctor) require_tool node; cd "$REPO_ROOT"; exec node scripts/doctor.mjs "$@" ;;
         package) require_tool node; cd "$REPO_ROOT"; exec node scripts/package-desktop.mjs "$@" ;;
         clean)
             local clean_all=0 arg rel removed_any=0
@@ -444,10 +539,6 @@ dispatch_command() {
             if [[ "$removed_any" -eq 0 ]]; then
                 echo "Nothing to clean (${targets[*]})."
             fi
-            ;;
-        install-deps)
-            require_tool node; require_tool pnpm; cd "$REPO_ROOT"
-            pnpm install "$@" && node scripts/gen-proto.mjs
             ;;
         *) echo "Unknown command '$cmd'. Run ./SimMaster.sh help for usage." >&2; exit 1 ;;
     esac
@@ -487,10 +578,11 @@ interactive_menu() {
         printf '  7. desktop --dev    启动桌面端 Electron 开发模式\n'
         printf '  8. test             运行 web / desktop / backend 单元测试\n'
         printf '  9. clean            清理 build/ 中间编译产物\n'
-        printf ' 10. install-deps     安装工作区依赖并生成 Proto3 描述符\n'
+        printf ' 10. setup web        安装 Web 依赖并生成 Proto3 描述符\n'
         printf ' 11. ci --fast        本地预跑 CI 检查（tsc / vitest / desktop / scripts / .NET 8）\n'
+        printf ' 12. doctor           检查本机工具链与可开发范围\n'
         printf '  0. 退出\n'
-        printf '\n请选择编号 [0-11]: '
+        printf '\n请选择编号 [0-12]: '
 
         if ! IFS= read -r choice && [[ -z "$choice" ]]; then
             printf '\n'
@@ -511,8 +603,9 @@ interactive_menu() {
             7) mapped=(desktop --dev) ;;
             8) mapped=(test) ;;
             9) mapped=(clean) ;;
-            10) mapped=(install-deps) ;;
+            10) mapped=(setup web) ;;
             11) mapped=(ci --fast) ;;
+            12) mapped=(doctor) ;;
             *)
                 printf '无效编号，请重试。\n'
                 continue

@@ -5,10 +5,11 @@
  * per-step timing and a summary table.
  *
  * Usage:
- *   node scripts/ci-check.mjs [options]
+ *   node scripts/ci-check.mjs [web|engine|render|all] [options]
  *
  * Options:
- *   --fast                 Skip web-build (runs tsc, vitest, desktop, scripts, .NET 8 tests)
+ *   --profile <name>       Preset step group: web | engine | render | all
+ *   --fast                 Skip web-build for a fast pre-push verification pass
  *   --with-render          Include native C++17 Render Release build
  *   --only <step1,step2>   Run only the specified step(s)
  *   --keep-going           Continue running remaining steps after a failure
@@ -28,16 +29,14 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const SLN_REL_PATH = path.join('backend', 'SimMaster.Engine.sln');
 const PROTO_DIR = path.join(REPO_ROOT, 'proto');
 const PROTO_DESCRIPTOR_REL_PATH = path.join('web', 'src', 'contracts', 'proto-descriptor.json');
-const DESKTOP_TEST_FILES = [
-  path.join('desktop', 'test', 'shm-bridge.test.cjs'),
-  path.join('desktop', 'test', 'updater.test.cjs'),
-  path.join('desktop', 'test', 'logger.test.cjs'),
-];
-const SCRIPTS_TEST_FILES = [
-  path.join('scripts', '__tests__', 'asset-layout.test.mjs'),
-  path.join('scripts', '__tests__', 'launcher-naming.test.mjs'),
-  path.join('scripts', '__tests__', 'package-slim.test.mjs'),
-];
+const SCRIPTS_TESTS_DIR = path.join(REPO_ROOT, 'scripts', '__tests__');
+
+export const PROFILES = {
+  web: ['proto-check', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test'],
+  engine: ['engine-dotnet-test'],
+  render: ['render-build'],
+  all: ['proto-check', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test'],
+};
 
 export function detectHostRid(platform = process.platform, arch = process.arch) {
   const normArch = arch === 'arm64' ? 'arm64' : 'x64';
@@ -119,25 +118,32 @@ export function formatHelpText() {
   });
 
   return [
-    'SimMaster Local Pre-Push CI Runner',
+    'SimMaster Local & Cloud Shared CI Runner',
     '',
     'Usage:',
-    '  node scripts/ci-check.mjs [options]',
-    '  .\\SimMaster.ps1 ci [options]',
-    '  ./SimMaster.sh ci [options]',
+    '  node scripts/ci-check.mjs [web|engine|render|all] [options]',
+    '  .\\SimMaster.ps1 ci [web|engine|render|all] [options]',
+    '  ./SimMaster.sh ci [web|engine|render|all] [options]',
     '',
     'Options:',
+    '  --profile <name>       Preset step group: web | engine | render | all',
     '  --fast                 Skip web-build for a fast pre-push verification pass',
     '  --with-render          Also compile native C++17 Render (Release)',
     '  --only <s1,s2,...>     Run only the comma-separated step ID(s)',
     '  --keep-going           Run remaining steps even if a step fails',
     '  --help, -h             Show this help message',
     '',
+    'Profiles:',
+    '  web                    proto-check, web-tsc, web-test, web-build, desktop-build-test, scripts-test',
+    '  engine                 engine-dotnet-test',
+    '  render                 render-build',
+    '  all                    All default steps (default when omitted)',
+    '',
     'Steps:',
     ...stepLines,
     '',
     'Examples:',
-    '  node scripts/ci-check.mjs',
+    '  node scripts/ci-check.mjs web',
     '  node scripts/ci-check.mjs --fast',
     '  node scripts/ci-check.mjs --with-render',
     '  node scripts/ci-check.mjs --only scripts-test,desktop-build-test,engine-dotnet-test',
@@ -145,11 +151,20 @@ export function formatHelpText() {
 }
 
 export function parseArgs(argv) {
+  let profile = null;
   let fast = false;
   let withRender = false;
   let keepGoing = false;
   let showHelp = false;
   const only = [];
+
+  const setProfile = (raw) => {
+    const norm = String(raw || '').trim().toLowerCase();
+    if (!Object.prototype.hasOwnProperty.call(PROFILES, norm)) {
+      throw new Error(`Unknown CI profile "${raw}". Valid profiles: ${Object.keys(PROFILES).join(', ')}`);
+    }
+    profile = norm;
+  };
 
   const pushOnlyList = (raw) => {
     const items = String(raw || '')
@@ -179,6 +194,13 @@ export function parseArgs(argv) {
       withRender = true;
     } else if (arg === '--keep-going') {
       keepGoing = true;
+    } else if (arg === '--profile') {
+      if (i + 1 >= argv.length || argv[i + 1].startsWith('-')) {
+        throw new Error(`--profile requires a profile name. Valid profiles: ${Object.keys(PROFILES).join(', ')}`);
+      }
+      setProfile(argv[++i]);
+    } else if (arg.startsWith('--profile=')) {
+      setProfile(arg.slice('--profile='.length));
     } else if (arg === '--only') {
       if (i + 1 >= argv.length || argv[i + 1].startsWith('-')) {
         throw new Error(`--only requires a comma-separated step list. Valid steps: ${ALL_STEPS.map((s) => s.id).join(', ')}`);
@@ -186,12 +208,14 @@ export function parseArgs(argv) {
       pushOnlyList(argv[++i]);
     } else if (arg.startsWith('--only=')) {
       pushOnlyList(arg.slice('--only='.length));
+    } else if (!arg.startsWith('-') && Object.prototype.hasOwnProperty.call(PROFILES, arg.trim().toLowerCase())) {
+      setProfile(arg);
     } else {
       throw new Error(`Unknown option "${arg}". Run with --help to see available options.`);
     }
   }
 
-  return { fast, withRender, keepGoing, showHelp, only };
+  return { profile, fast, withRender, keepGoing, showHelp, only };
 }
 
 export function selectSteps(opts) {
@@ -202,12 +226,14 @@ export function selectSteps(opts) {
     }
     return selected;
   }
-  return ALL_STEPS.filter((step) => {
-    if (step.id === 'render-build') {
-      return Boolean(opts.withRender);
-    }
-    return opts.fast ? step.fastEnabled : step.defaultEnabled;
-  });
+  const baseIds = opts.profile ? PROFILES[opts.profile] : PROFILES.all;
+  const selected = baseIds
+    .map((id) => STEP_MAP.get(id))
+    .filter((step) => step && (!opts.fast || step.fastEnabled));
+  if (opts.withRender && !selected.some((s) => s.id === 'render-build')) {
+    selected.push(STEP_MAP.get('render-build'));
+  }
+  return selected;
 }
 
 export function parseDotnetMajorVersion(versionOutput) {
@@ -336,15 +362,21 @@ function executeStep(stepId) {
         displayCmd: 'pnpm --filter @simmaster/desktop build',
       });
       if (buildCode !== 0) return buildCode;
-      return runSubcommand(nodeExe, ['--test', ...DESKTOP_TEST_FILES], {
-        displayCmd: `node --test ${DESKTOP_TEST_FILES.map((p) => p.replace(/\\/g, '/')).join(' ')}`,
+      return runSubcommand(pnpm, ['--filter', '@simmaster/desktop', 'test'], {
+        useShellOnWin: true,
+        displayCmd: 'pnpm --filter @simmaster/desktop test',
       });
     }
 
-    case 'scripts-test':
-      return runSubcommand(nodeExe, ['--test', ...SCRIPTS_TEST_FILES], {
-        displayCmd: `node --test ${SCRIPTS_TEST_FILES.map((p) => p.replace(/\\/g, '/')).join(' ')}`,
+    case 'scripts-test': {
+      const testFiles = fs.readdirSync(SCRIPTS_TESTS_DIR)
+        .filter((name) => name.endsWith('.test.mjs'))
+        .sort()
+        .map((name) => path.join('scripts', '__tests__', name));
+      return runSubcommand(nodeExe, ['--test', ...testFiles], {
+        displayCmd: `node --test ${testFiles.map((p) => p.replace(/\\/g, '/')).join(' ')}`,
       });
+    }
 
     case 'engine-dotnet-test': {
       let resolved;
@@ -421,9 +453,11 @@ function main() {
   const steps = selectSteps(opts);
   const modeLabel = opts.only.length > 0
     ? `only (${opts.only.join(', ')})`
-    : opts.fast
-      ? (opts.withRender ? 'fast + render' : 'fast')
-      : (opts.withRender ? 'full + render' : 'full');
+    : opts.profile
+      ? (opts.fast ? `${opts.profile} (fast)` : opts.profile)
+      : opts.fast
+        ? (opts.withRender ? 'fast + render' : 'fast')
+        : (opts.withRender ? 'full + render' : 'full');
 
   console.log(`[ci-check] Mode: ${modeLabel} | Steps (${steps.length}): ${steps.map((s) => s.id).join(', ')}`);
 

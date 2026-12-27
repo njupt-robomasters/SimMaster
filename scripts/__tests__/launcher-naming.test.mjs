@@ -19,11 +19,13 @@ import {
 } from '../build-engine.mjs';
 import {
   ALL_STEPS as CI_CHECK_STEPS,
+  PROFILES as CI_CHECK_PROFILES,
   detectHostRid as detectCiHostRid,
   parseArgs as parseCiCheckArgs,
   resolveDotnetExecutable as resolveCiDotnetExecutable,
   selectSteps as selectCiSteps,
 } from '../ci-check.mjs';
+import { inspectEnvironment as inspectDoctorEnv } from '../doctor.mjs';
 import {
   isX64DeveloperPrompt,
 } from '../build-render.mjs';
@@ -527,11 +529,21 @@ test('SimMaster.ps1 no-arg opens numbered interactive menu, handles EOF/invalid 
     assert.match(outZero, /=== SimMaster 2027 操作菜单 \(Windows\) ===/);
     assert.match(outZero, /1\. web\s+启动最新解包网页版/);
     assert.match(outZero, /2\. desktop\s+启动最新解包桌面客户端/);
-    assert.match(outZero, /10\. install-deps\s+安装工作区依赖并生成 Proto3 描述符/);
+    assert.match(outZero, /10\. setup web\s+安装 Web 依赖并生成 Proto3 描述符/);
     assert.match(outZero, /11\. ci --fast\s+本地预跑 CI 检查/);
+    assert.match(outZero, /12\. doctor\s+检查本机工具链与可开发范围/);
     assert.match(outZero, /0\. 退出/);
-    assert.match(outZero, /请选择编号 \[0-11\]:/);
+    assert.match(outZero, /请选择编号 \[0-12\]:/);
     assert.equal(fs.existsSync(recordFile), false, 'Entering 0 must not launch web preview');
+
+    // 1b. setup without arguments prints non-interactive CLI usage guide and exits 1; --help exits 0
+    assert.throws(
+      () => runPs1(['setup'], ''),
+      (err) => err && err.status === 1 && /Usage: \.\\SimMaster\.ps1 setup <web \| desktop \| engine \| all>/.test(String(err.stderr)),
+      'setup without target must print usage guide and exit 1 without interactive prompt',
+    );
+    const outSetupHelp = runPs1(['setup', '--help'], '');
+    assert.match(outSetupHelp, /Usage: \.\\SimMaster\.ps1 setup <web \| desktop \| engine \| all>/);
 
     // 2. No args + empty EOF stdin exits 0 cleanly without hanging or launching anything
     const outEof = runPs1([], '');
@@ -640,11 +652,21 @@ test('SimMaster.sh passes bash -n syntax validation, menu dispatch, and LF check
         assert.match(outZero, /=== SimMaster 2027 操作菜单 \(Linux \/ macOS\) ===/);
         assert.match(outZero, /1\. web\s+启动最新解包网页版/);
         assert.match(outZero, /2\. desktop\s+启动最新解包桌面客户端/);
-        assert.match(outZero, /10\. install-deps\s+安装工作区依赖并生成 Proto3 描述符/);
+        assert.match(outZero, /10\. setup web\s+安装 Web 依赖并生成 Proto3 描述符/);
         assert.match(outZero, /11\. ci --fast\s+本地预跑 CI 检查/);
+        assert.match(outZero, /12\. doctor\s+检查本机工具链与可开发范围/);
         assert.match(outZero, /0\. 退出/);
-        assert.match(outZero, /请选择编号 \[0-11\]:/);
+        assert.match(outZero, /请选择编号 \[0-12\]:/);
         assert.equal(fs.existsSync(recordFile), false, 'Entering 0 must not launch web preview');
+
+        // 1b. setup without arguments prints non-interactive CLI usage guide and exits 1; --help exits 0
+        assert.throws(
+          () => runSh(['setup'], ''),
+          (err) => err && err.status === 1 && /Usage: \.\/SimMaster\.sh setup <web \| desktop \| engine \| all>/.test(String(err.stderr)),
+          'setup without target must print usage guide and exit 1 without interactive prompt',
+        );
+        const outSetupHelp = runSh(['setup', '--help'], '');
+        assert.match(outSetupHelp, /Usage: \.\/SimMaster\.sh setup <web \| desktop \| engine \| all>/);
 
         // 2. No args + empty EOF stdin exits 0 cleanly without launching anything
         const outEof = runSh([], '');
@@ -811,6 +833,26 @@ test('ci-check parses flags, selects steps, and resolves .NET 8+ SDK in priority
   assert.throws(() => parseCiCheckArgs(['--only', 'nonexistent-step']), /Unknown CI step/);
   assert.throws(() => parseCiCheckArgs(['--bogus-flag']), /Unknown option/);
 
+  // --profile and positional profile select shared local/cloud CI slices
+  assert.deepEqual(Object.keys(CI_CHECK_PROFILES), ['web', 'engine', 'render', 'all']);
+  assert.deepEqual(
+    selectCiSteps(parseCiCheckArgs(['web'])).map((s) => s.id),
+    ['proto-check', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test'],
+  );
+  assert.deepEqual(
+    selectCiSteps(parseCiCheckArgs(['--profile', 'web', '--fast'])).map((s) => s.id),
+    ['proto-check', 'web-tsc', 'web-test', 'desktop-build-test', 'scripts-test'],
+  );
+  assert.deepEqual(
+    selectCiSteps(parseCiCheckArgs(['--profile=engine'])).map((s) => s.id),
+    ['engine-dotnet-test'],
+  );
+  assert.deepEqual(
+    selectCiSteps(parseCiCheckArgs(['render'])).map((s) => s.id),
+    ['render-build'],
+  );
+  assert.throws(() => parseCiCheckArgs(['--profile', 'unknown']), /Unknown CI profile/);
+
   // .NET 8+ resolution order: DOTNET_EXE -> repo tools/<platform>/dotnet -> PATH (skips < 8)
   const fakeRepo = path.join(os.tmpdir(), 'fake-ci-repo');
   const repoDotnet = path.join(fakeRepo, 'tools', 'windows', 'dotnet', 'dotnet.exe');
@@ -841,4 +883,41 @@ test('ci-check parses flags, selects steps, and resolves .NET 8+ SDK in priority
   assert.equal(resolvedLocal.executable, repoDotnet);
   assert.equal(resolvedLocal.source, 'tools/windows/dotnet');
   assert.equal(resolvedLocal.version, '8.0.428');
+});
+
+test('SimMaster.ps1 and SimMaster.sh expose 1:1 parity for commands, targets, menu items, and doctor', async () => {
+  const [ps1Raw, shRaw] = await Promise.all([
+    fsp.readFile(path.join(REPO_ROOT, 'SimMaster.ps1'), 'utf8'),
+    fsp.readFile(path.join(REPO_ROOT, 'SimMaster.sh'), 'utf8'),
+  ]);
+
+  const sharedCommands = ['web', 'desktop', 'setup', 'build', 'build-assets', 'test', 'ci', 'doctor', 'package', 'clean', 'help'];
+  for (const cmd of sharedCommands) {
+    assert.ok(ps1Raw.includes(`  ${cmd}`), `SimMaster.ps1 help must document '${cmd}'`);
+    assert.ok(shRaw.includes(`  ${cmd}`), `SimMaster.sh help must document '${cmd}'`);
+  }
+
+  for (const targetPattern of [
+    /setup <web \| desktop \| engine \| all>/,
+    /build \[web \| desktop \| engine \| render \| all\]/,
+    /test \[web \| desktop \| scripts \| engine \| all\]/,
+    /ci \[web \| engine \| render \| all\]/,
+  ]) {
+    assert.match(ps1Raw, targetPattern, `SimMaster.ps1 must match ${targetPattern}`);
+    assert.match(shRaw, targetPattern, `SimMaster.sh must match ${targetPattern}`);
+  }
+
+  for (let i = 1; i <= 12; i++) {
+    const labelRe = new RegExp(`\\b${i}\\.\\s+`);
+    assert.match(ps1Raw, labelRe, `SimMaster.ps1 menu must include item ${i}`);
+    assert.match(shRaw, labelRe, `SimMaster.sh menu must include item ${i}`);
+  }
+
+  assert.equal(ps1Raw.includes('install-deps'), false, 'SimMaster.ps1 must not retain obsolete install-deps command');
+  assert.equal(shRaw.includes('install-deps'), false, 'SimMaster.sh must not retain obsolete install-deps command');
+
+  const doctorReport = inspectDoctorEnv({ repoRoot: REPO_ROOT });
+  assert.ok(doctorReport.rid.length > 0);
+  assert.ok(Array.isArray(doctorReport.checks) && doctorReport.checks.length >= 6);
+  assert.ok(Array.isArray(doctorReport.readyScopes));
 });

@@ -3,7 +3,8 @@
 仓库级工程编排、声明式资产管线、协议生成、发布打包与自动化验证脚本目录。**严禁打入发布归档或被运行时代码调用。**
 
 ## 关键入口文件
-- `ci-check.mjs`：本地推送前 CI 门禁编排器，串联 `web`（`tsc`/Vitest/构建）、`desktop` 与 `scripts` 单测、`.NET 8` 测试及可选 `--with-render` 原生渲染器构建，输出分步耗时汇总。
+- `ci-check.mjs`：本地与 GitHub Actions 共用的 CI 门禁编排器，支持 `web`/`engine`/`render`/`all` 档位、`--fast`、`--with-render` 与 `--only`，输出分步耗时汇总。
+- `doctor.mjs`：只读工具链体检脚本（`./SimMaster.sh doctor` / `.\SimMaster.ps1 doctor`），报告 Node/pnpm/`.NET 8`/Renode/MuJoCo/Python/CMake 与当前机器可开发范围。
 - `gen-proto.mjs`：由 `proto/*.proto` 生成前端运行时描述符 `web/src/contracts/proto-descriptor.json`（`pnpm run proto:gen`）。
 - `assets/build-assets.mjs`、`assets/asset-pipeline.config.json`、`assets/webp_worker.py`：声明式共享资产压缩管线（Meshopt 14-bit + WebP，合并可选 `assets/nir905-materials.json` 标定，强制单文件 `< 25 MiB` 并生成 SHA-256 `assets/manifest.json`）。
 - `build-engine.mjs`：按 RID 隔离构建、测试与发布 `.NET 8 SimMaster.Engine` 至 `build/backend/<rid>/publish/`，并可选联动原生 `render` 构建。
@@ -14,7 +15,8 @@
 - `__tests__/launcher-naming.test.mjs`、`__tests__/package-slim.test.mjs`：启动脚本命名与发布包精简/零泄漏回归测试。
 
 ## 契约与不变量
-- 由顶层入口 `SimMaster.ps1` / `SimMaster.sh` 与根 `package.json` 统一编排调用。
+- 顶层入口 `SimMaster.ps1` 与 `SimMaster.sh` 必须保持子命令、位置参数（`setup` / `build` / `test` / `ci` / `doctor`）及菜单编号 1:1 行为一致，变更须同步更新双方并跑过 `__tests__/launcher-naming.test.mjs`。
+- `setup` 为纯 CLI 命令，无参数时仅打印使用引导并退出，不做交互式安装，也不擅自默认装全量工具链。
 - `package-desktop.mjs` 在发布前强校验归档中不含 `scripts/` 及任何 `.mjs`/`.py` 构建脚本。
 
 ## 依赖边界

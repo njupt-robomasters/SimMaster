@@ -43,7 +43,7 @@ function resolveGitBuildVersion(): string {
   const exactTag = ciTag || runGit(repoRoot, ['describe', '--tags', '--exact-match'])?.trim() || null;
   const shortCommit = exactTag ? null : runGit(repoRoot, ['rev-parse', '--short', 'HEAD'])?.trim() || null;
   const hasGitCommit = Boolean(exactTag || shortCommit);
-  const porcelain = hasGitCommit ? runGit(repoRoot, ['status', '--porcelain', '--', ':(exclude)agents/']) : null;
+  const porcelain = hasGitCommit ? runGit(repoRoot, ['status', '--porcelain']) : null;
   const dirty = Boolean(porcelain && porcelain.trim().length > 0);
   const fallbackPackageVersion = readFallbackPackageVersion();
 

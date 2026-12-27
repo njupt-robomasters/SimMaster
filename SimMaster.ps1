@@ -157,20 +157,41 @@ Commands:
                                                and open the bound localhost URL, or run Vite with --dev
   desktop [--dev | args...]                    Launch newest packaged SimMaster.exe (auto-extracting
                                                from release\dist\ if needed), or run Electron with --dev
-  build [web | desktop | all] [args...]        Build and package ready-to-run artifacts into
-                                               release\unpacked\ and release\dist\
+  setup <web | desktop | engine | all>         Install scoped dependencies/tools on demand
+                                               (prints usage guide when called without a target)
+  build [web | desktop | engine | render | all] [args...]
+                                               Build target artifacts (web/desktop/all also package
+                                               into release\unpacked\ and release\dist\)
   build-assets [args...]                       Build shared compressed 3D assets and manifest
-  test [engine args...]                        Run web, desktop, and backend unit tests
-  ci [--fast | --with-render | --only STEP,...]
-                                               Run local pre-push CI checks (tsc, vitest,
-                                               web build, desktop, scripts, .NET 8 tests)
+  test [web | desktop | scripts | engine | all] [args...]
+                                               Run unit tests for the selected scope (default: all)
+  ci [web | engine | render | all] [--fast | --with-render | --only STEP,...]
+                                               Run shared local/CI verification checks
+  doctor                                       Inspect installed runtimes and ready dev scopes
   package [args...]                            Package release\dist\ (*.zip + SHA256SUMS.txt)
                                                and release\unpacked\
   clean [--all | -All]                         Remove build\ (pass --all / -All to also remove
                                                release\ and tmp\)
-  install-deps [pnpm args...]                  Install workspace dependencies and generate proto
   help                                         Show this help message
 "@
+}
+
+function Show-SetupUsage([switch]$ToError) {
+    $msg = @"
+Usage: .\SimMaster.ps1 setup <web | desktop | engine | all> [extra args...]
+
+Targets:
+  web        Install Web + root workspace dependencies (sets ELECTRON_SKIP_BINARY_DOWNLOAD=1)
+             and generate Proto3 descriptors. Recommended for frontend work.
+  desktop    Install full Node workspace dependencies (including Electron) and generate Proto3.
+  engine     Ensure repo-local portable Renode & MuJoCo and verify .NET 8+ SDK.
+  all        Run both 'desktop' and 'engine' setup steps.
+"@
+    if ($ToError) {
+        [Console]::Error.WriteLine($msg)
+    } else {
+        Write-Output $msg
+    }
 }
 
 function Throw-CommandExit([int]$Code) {
@@ -306,6 +327,58 @@ function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
                     Invoke-Step 'pnpm' (@('--filter', '@simmaster/desktop', 'dev') + $Rest)
                 }
             }
+            'setup' {
+                if ($Rest.Count -eq 0) {
+                    Show-SetupUsage -ToError
+                    Throw-CommandExit 1
+                }
+                $setupTarget = $Rest[0].ToLowerInvariant()
+                $setupRest = if ($Rest.Count -gt 1) { @($Rest[1..($Rest.Count - 1)]) } else { @() }
+                switch ($setupTarget) {
+                    { $_ -in '-h', '--help', 'help' } {
+                        Show-SetupUsage
+                    }
+                    'web' {
+                        Require-Tool 'node'; Require-Tool 'pnpm'
+                        $prevSkip = $env:ELECTRON_SKIP_BINARY_DOWNLOAD
+                        try {
+                            $env:ELECTRON_SKIP_BINARY_DOWNLOAD = '1'
+                            Invoke-Step 'pnpm' (@('install') + $setupRest)
+                        } finally {
+                            if ($null -eq $prevSkip) {
+                                Remove-Item Env:ELECTRON_SKIP_BINARY_DOWNLOAD -ErrorAction SilentlyContinue
+                            } else {
+                                $env:ELECTRON_SKIP_BINARY_DOWNLOAD = $prevSkip
+                            }
+                        }
+                        Invoke-Step 'node' @('scripts/gen-proto.mjs')
+                    }
+                    'desktop' {
+                        Require-Tool 'node'; Require-Tool 'pnpm'
+                        Invoke-Step 'pnpm' (@('install') + $setupRest)
+                        Invoke-Step 'node' @('scripts/gen-proto.mjs')
+                    }
+                    'engine' {
+                        Require-Tool 'node'
+                        Invoke-Step 'node' (@('scripts/build-engine.mjs', '--ensure-renode') + $setupRest)
+                        Invoke-Step 'node' (@('scripts/build-engine.mjs', '--ensure-mujoco') + $setupRest)
+                        Invoke-Step 'node' @('scripts/doctor.mjs')
+                    }
+                    'all' {
+                        Require-Tool 'node'; Require-Tool 'pnpm'
+                        Invoke-Step 'pnpm' (@('install') + $setupRest)
+                        Invoke-Step 'node' @('scripts/gen-proto.mjs')
+                        Invoke-Step 'node' @('scripts/build-engine.mjs', '--ensure-renode')
+                        Invoke-Step 'node' @('scripts/build-engine.mjs', '--ensure-mujoco')
+                        Invoke-Step 'node' @('scripts/doctor.mjs')
+                    }
+                    default {
+                        [Console]::Error.WriteLine("Unknown setup target '$setupTarget'.")
+                        Show-SetupUsage -ToError
+                        Throw-CommandExit 1
+                    }
+                }
+            }
             'build' {
                 if (($Rest -contains '--help') -or ($Rest -contains '-h')) {
                     Show-Help
@@ -313,21 +386,28 @@ function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
                 }
                 $target = 'all'
                 $buildRest = $Rest
-                if ($Rest.Count -gt 0 -and ($Rest[0].ToLowerInvariant() -in 'web', 'desktop', 'all')) {
+                if ($Rest.Count -gt 0 -and ($Rest[0].ToLowerInvariant() -in 'web', 'desktop', 'engine', 'render', 'all')) {
                     $target = $Rest[0].ToLowerInvariant()
                     $buildRest = if ($Rest.Count -gt 1) { @($Rest[1..($Rest.Count - 1)]) } else { @() }
                 }
-                Require-Tool 'pnpm'; Require-Tool 'node'
+                Require-Tool 'node'
                 if ($target -eq 'web') {
+                    Require-Tool 'pnpm'
                     Invoke-Step 'pnpm' @('--filter', '@simmaster/web', 'build')
                     Invoke-Step 'node' (@('scripts/package-desktop.mjs', '--web-only') + $buildRest)
+                } elseif ($target -eq 'engine') {
+                    Invoke-Step 'node' (@('scripts/build-engine.mjs') + $buildRest)
+                } elseif ($target -eq 'render') {
+                    Invoke-Step 'node' (@('scripts/build-render.mjs') + $buildRest)
                 } elseif ($target -eq 'desktop') {
+                    Require-Tool 'pnpm'
                     $split = Split-BuildArgs $buildRest
                     Invoke-Step 'pnpm' @('--filter', '@simmaster/web', 'build')
                     Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'build')
                     Invoke-Step 'node' (@('scripts/build-engine.mjs') + $split.EngineArgs)
                     Invoke-Step 'node' (@('scripts/package-desktop.mjs', '--skip-web') + $split.PackageArgs)
                 } else {
+                    Require-Tool 'pnpm'
                     $split = Split-BuildArgs $buildRest
                     Invoke-Step 'pnpm' @('--filter', '@simmaster/web', 'build')
                     Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'build')
@@ -337,19 +417,52 @@ function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
             }
             'build-assets' { Require-Tool 'node'; Invoke-Step 'node' (@('scripts/assets/build-assets.mjs') + $Rest) }
             'test' {
-                Require-Tool 'pnpm'; Require-Tool 'node'
-                Invoke-Step 'pnpm' @('--filter', '@simmaster/web', 'test')
-                Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'build')
-                Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'test')
-                $scriptTests = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'scripts\__tests__') -Filter '*.test.mjs' -File | Sort-Object Name | ForEach-Object { "scripts/__tests__/$($_.Name)" })
-                if ($scriptTests.Count -gt 0) {
-                    Invoke-Step 'node' (@('--test') + $scriptTests)
+                $testTarget = 'all'
+                $testRest = $Rest
+                if ($Rest.Count -gt 0 -and ($Rest[0].ToLowerInvariant() -in 'web', 'desktop', 'scripts', 'engine', 'all')) {
+                    $testTarget = $Rest[0].ToLowerInvariant()
+                    $testRest = if ($Rest.Count -gt 1) { @($Rest[1..($Rest.Count - 1)]) } else { @() }
                 }
-                Invoke-Step 'node' (@('scripts/build-engine.mjs', '--test', '--no-publish') + $Rest)
+                Require-Tool 'node'
+                switch ($testTarget) {
+                    'web' {
+                        Require-Tool 'pnpm'
+                        Invoke-Step 'pnpm' (@('--filter', '@simmaster/web', 'test') + $testRest)
+                    }
+                    'desktop' {
+                        Require-Tool 'pnpm'
+                        Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'build')
+                        Invoke-Step 'pnpm' (@('--filter', '@simmaster/desktop', 'test') + $testRest)
+                    }
+                    'scripts' {
+                        $scriptTests = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'scripts\__tests__') -Filter '*.test.mjs' -File | Sort-Object Name | ForEach-Object { "scripts/__tests__/$($_.Name)" })
+                        if ($scriptTests.Count -gt 0) {
+                            Invoke-Step 'node' (@('--test') + $scriptTests + $testRest)
+                        }
+                    }
+                    'engine' {
+                        Invoke-Step 'node' (@('scripts/build-engine.mjs', '--test', '--no-publish') + $testRest)
+                    }
+                    'all' {
+                        Require-Tool 'pnpm'
+                        Invoke-Step 'pnpm' @('--filter', '@simmaster/web', 'test')
+                        Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'build')
+                        Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'test')
+                        $scriptTests = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'scripts\__tests__') -Filter '*.test.mjs' -File | Sort-Object Name | ForEach-Object { "scripts/__tests__/$($_.Name)" })
+                        if ($scriptTests.Count -gt 0) {
+                            Invoke-Step 'node' (@('--test') + $scriptTests)
+                        }
+                        Invoke-Step 'node' (@('scripts/build-engine.mjs', '--test', '--no-publish') + $testRest)
+                    }
+                }
             }
             'ci' {
                 Require-Tool 'node'
                 Invoke-Step 'node' (@('scripts/ci-check.mjs') + $Rest)
+            }
+            'doctor' {
+                Require-Tool 'node'
+                Invoke-Step 'node' (@('scripts/doctor.mjs') + $Rest)
             }
             'package' { Require-Tool 'node'; Invoke-Step 'node' (@('scripts/package-desktop.mjs') + $Rest) }
             'clean' {
@@ -375,11 +488,6 @@ function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
                 if (-not $removedAny) {
                     Write-Host "Nothing to clean ($(($targets -join ', ')))."
                 }
-            }
-            'install-deps' {
-                Require-Tool 'node'; Require-Tool 'pnpm'
-                Invoke-Step 'pnpm' (@('install') + $Rest)
-                Invoke-Step 'node' @('scripts/gen-proto.mjs')
             }
             default {
                 [Console]::Error.WriteLine("Unknown command '$normalizedCmd'. Run .\SimMaster.ps1 help for usage.")
@@ -412,8 +520,9 @@ function Start-InteractiveMenu {
         '7'  = @('desktop', '--dev')
         '8'  = @('test')
         '9'  = @('clean')
-        '10' = @('install-deps')
+        '10' = @('setup', 'web')
         '11' = @('ci', '--fast')
+        '12' = @('doctor')
     }
 
     while ($true) {
@@ -428,14 +537,15 @@ function Start-InteractiveMenu {
         Write-Host '  7. desktop --dev    启动桌面端 Electron 开发模式'
         Write-Host '  8. test             运行 web / desktop / backend 单元测试'
         Write-Host '  9. clean            清理 build/ 中间编译产物'
-        Write-Host ' 10. install-deps     安装工作区依赖并生成 Proto3 描述符'
+        Write-Host ' 10. setup web        安装 Web 依赖并生成 Proto3 描述符'
         Write-Host ' 11. ci --fast        本地预跑 CI 检查（tsc / vitest / desktop / scripts / .NET 8）'
+        Write-Host ' 12. doctor           检查本机工具链与可开发范围'
         Write-Host '  0. 退出'
         Write-Host ''
 
         $rawChoice = $null
         if (Test-ConsoleInputRedirected) {
-            Write-Host -NoNewline '请选择编号 [0-11]: '
+            Write-Host -NoNewline '请选择编号 [0-12]: '
             $rawChoice = [Console]::In.ReadLine()
             if ($null -eq $rawChoice) {
                 Write-Host ''
@@ -443,7 +553,7 @@ function Start-InteractiveMenu {
             }
         } else {
             try {
-                $rawChoice = Read-Host '请选择编号 [0-11]'
+                $rawChoice = Read-Host '请选择编号 [0-12]'
             } catch {
                 return
             }

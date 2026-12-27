@@ -148,11 +148,13 @@ Windows 使用 **`.\SimMaster.ps1`**，Linux / macOS 使用 **`./SimMaster.sh`**
 | 命令 | 用途 |
 | :--- | :--- |
 | `.\SimMaster.ps1` / `./SimMaster.sh` | 打开编号交互菜单，快速启动、构建或测试 |
-| `... install-deps` | 安装工作区依赖并生成 Proto3 通信描述符 |
+| `... setup <web\|desktop\|engine\|all>` | 按职责安装对应依赖与仓内工具链（如 `setup web` 免下 Electron） |
+| `... doctor` | 体检本机已装/缺失工具链及当前可开发范围 |
 | `... web` | 启动本地解包网页版预览服务并打开浏览器（加 `--dev` 进入 Vite 热重载） |
 | `... desktop` | 启动本地便携桌面端（加 `--dev` 进入 Electron 开发模式） |
-| `... build all` | 构建并打包网页版与桌面端至 `release/unpacked/` 与 `release/dist/`（亦可单选 `build web` / `build desktop`） |
-| `... ci --fast` | 运行类型检查、前端/桌面/脚本测试与 `.NET 8` 引擎测试 |
+| `... build [web\|desktop\|engine\|render\|all]` | 按目标构建（`web`/`desktop`/`all` 同步打包至 `release/`） |
+| `... test [web\|desktop\|scripts\|engine\|all]` | 按模块运行单元测试 |
+| `... ci [web\|engine\|render\|all] [--fast]` | 运行本地与云端同源 CI 校验 |
 | `... clean [--all]` | 清理 `build/` 中间产物（加 `--all` 一并清理 `release/` 与 `tmp/`） |
 
 桌面端开启算法外设桥接后，可在 WSL2 / Linux 侧使用根目录零依赖工具 **`SimSensors.py`**（无参进入交互菜单）完成自检与预览：
@@ -172,6 +174,7 @@ python3 SimSensors.py lidar check      # 校验 MID-360 UDP 发现、点云与 I
 
 | 文档 | 内容概览 |
 | :--- | :--- |
+| **[全景架构思维导图与数据流图](docs/ARCHITECTURE-MAP.md)** | Markmap 全仓模块导图、[Mermaid 拓扑与 CI/PR 闭环图](docs/ARCHITECTURE-DIAGRAMS.md)、[硬契约](docs/specs/ARCHITECTURE-CONTRACT.md)与远期 [RFC](docs/rfcs/) |
 | **[机器人包制作与配置指南](docs/robot-package-guide.md)** | 右手 Z-up 坐标系规范、`robot.json` / `mujoco.xml` / `materials.json` / `ecu.json` 结构与资产压缩管线 |
 | **[单片机仿真、SWD 调试与算法外设桥接指南](docs/mcu-and-sensors-guide.md)** | Renode 1 kHz 仿真、虚拟 VT13、100 Hz 示波器、OpenOCD SWD/GDB、WSL2/Linux USB/IP 相机与串口、MID-360 雷达与 `SimSensors.py` |
 | **[WebRTC 多人联机部署指南](docs/multiplayer-webrtc-guide.md)** | 4 通道 Proto3 契约、无账号 PKCS#8 身份、MQTT/Nostr 信令池配置、STUN 路径诊断与自建 `coturn` TURN 中继 |

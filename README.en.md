@@ -148,11 +148,13 @@ Use **`.\SimMaster.ps1`** on Windows or **`./SimMaster.sh`** on Linux / macOS. R
 | Command | Description |
 | :--- | :--- |
 | `.\SimMaster.ps1` / `./SimMaster.sh` | Open the interactive numbered launcher menu |
-| `... install-deps` | Install workspace dependencies and generate Proto3 descriptors |
+| `... setup <web\|desktop\|engine\|all>` | Install scoped dependencies/tools on demand (`setup web` skips Electron download) |
+| `... doctor` | Inspect installed runtimes and ready development scopes |
 | `... web` | Serve the latest unpacked Web build in your browser (`--dev` for Vite HMR) |
 | `... desktop` | Launch the portable Desktop app (`--dev` for Electron dev mode) |
-| `... build all` | Build & package Web and Desktop bundles into `release/` (or `build web` / `build desktop`) |
-| `... ci --fast` | Run type checks, Web/Desktop/script tests, and `.NET 8` Engine tests |
+| `... build [web\|desktop\|engine\|render\|all]` | Build selected target (`web`/`desktop`/`all` also package into `release/`) |
+| `... test [web\|desktop\|scripts\|engine\|all]` | Run unit tests for the selected scope |
+| `... ci [web\|engine\|render\|all] [--fast]` | Run the shared local/CI verification suite |
 | `... clean [--all]` | Remove `build/` intermediates (`--all` also clears `release/` and `tmp/`) |
 
 After enabling peripheral bridges in Desktop, run the zero-dependency **`SimSensors.py`** tool inside WSL2 / Linux (no arguments opens the interactive menu):
@@ -172,6 +174,7 @@ python3 SimSensors.py lidar check      # Verify MID-360 UDP discovery, point clo
 
 | Guide | Topics Covered |
 | :--- | :--- |
+| **[Architecture Map & Diagrams](docs/ARCHITECTURE-MAP.md)** | Markmap full-repo mindmap, [Mermaid topology & CI/PR workflows](docs/ARCHITECTURE-DIAGRAMS.md), [hard contracts](docs/specs/ARCHITECTURE-CONTRACT.md) & [RFCs](docs/rfcs/) |
 | **[Robot Package Guide](docs/robot-package-guide.md)** | Right-handed Z-up conventions, `robot.json` / `mujoco.xml` / `materials.json` / `ecu.json` schemas & asset compression |
 | **[MCU Simulation & Algorithm Sensors Guide](docs/mcu-and-sensors-guide.md)** | Renode 1 kHz simulation, virtual VT13, 100 Hz oscilloscope, OpenOCD SWD/GDB, WSL2/Linux USB/IP cameras & serial, MID-360 LiDAR & `SimSensors.py` |
 | **[WebRTC Multiplayer Guide](docs/multiplayer-webrtc-guide.md)** | 4-channel Proto3 contract, zero-account PKCS#8 identity, MQTT/Nostr relays, STUN diagnostics & self-hosted `coturn` TURN |
