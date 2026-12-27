@@ -4,22 +4,22 @@
 
 ## 最高交付铁律
 
-- **实测交付**：改动须对**实际构建产物**端到端真测并目检截图（含悬停/浮层，零黑屏/错位/报错）；如实报告未验与异常。
-- **看板与续接**：长任务首行「**阶段进度 · X/Y** · 核算至 HH:mm · 预计完成 HH:mm」（末无括注，到分，满 60m 转 h+m），估工时/调用，置顶总耗时与 Token，进行项列实耗/预算与进度条，拆树去重，每 10m/阶段末核算，80% 复核；压缩后读 `tmp/<task>/TODO.md` 续计进度与耗时。
+- **实测交付**：改动须对**实际产物**端到端真测并目检截图（含悬停/浮层，零黑屏/错位/报错）；如实报未验与异常。
+- **看板与续接**：长任务阶段末/每 10m 输出「**阶段进度 · X/Y** · HH:mm 更新 · 预计 HH:mm 完成」，总时间与总 Token 分两行配进度条；`- [x]` 仅记实耗与 Token，`- [ ]` 展开进行中子项列实耗/预估与进度条，未开项写计划（动态调预估、保质量优先，非硬上限）；有子代理时派单给预估、完工报实耗（超时才问）；不干扰日常自然播报与总结；压缩后读 `tmp/<task>/TODO.md` 续计。
 - **静默清场**：自测静音（`--mute-audio`）、无头（`--headless=new`；实窗 `--windowed --no-activate` 置底不抢焦/不动鼠标），仅绑 **`127.0.0.1:0`+`tmp/`** 零弹窗；压测先清场，异常/超时必收子进程。
 - **对齐**：UI/交互/2027 裁判 1:1 对齐原版与官方端（[REA](docs/specs/OFFICIAL-CLIENT-REA-SPEC.md)）；微调限配色样式，位置/形态/流程差异先确认。
-- **极简文案**：面向玩家简练客观，禁堆副标题与啰嗦空态，无功能直隐；禁暴露开发史、内部代号或纠偏词。
-- **举一反三**：容错理解语音。修一处提炼模式入 [排坑手册](docs/specs/LIVE-BUG-DOSSIER.md) 横扫全仓，合流发版按 [验收矩阵](docs/specs/E2E-VERIFICATION-MATRIX.md) 单独复查。
-- **按需装工具链**：按开发职责装工具链，禁盲目全装；先跑 `setup web`/`doctor`（Web 仅需 Node 22+ 与 pnpm 9+，免下 Electron 与 .NET/C++/Renode/Python），优先 `tools/` 或用户目录隔离，禁污染系统。
-- **打包与 Git 红线**：① **保留完整便携 Renode**；② **禁压 `assets/audio/`**；③ **`ZIP_DEFLATED level 6`**（验 `PK\x03\x04` 与中文空格路径冷启）；④ 渲染器小写 **`render`/`render.exe`**（句首 `Render`，UI「光追渲染器」），品牌 `SimMaster`；⑤ **禁 `git add -A`，仅暂存职责路径；可本地 `commit`，非 `master` 功能分支完工自测可自主 `push` 并保 CI 通过；建 PR 听用户；直推 `master`/合 PR/打标/发布须经用户同意**。
+- **极简文案**：面向玩家简练客观，禁堆副标题/啰嗦空态，无功能直隐；禁露开发史、内部代号或纠偏词。
+- **举一反三**：容错理解语音。修一处提炼模式入 [排坑手册](docs/specs/LIVE-BUG-DOSSIER.md) 扫全仓，合流发版按 [验收矩阵](docs/specs/E2E-VERIFICATION-MATRIX.md) 复查。
+- **按需装工具链**：按职责装工具链，禁全装；先跑 `setup web`/`doctor`（Web 仅需 Node 22+ 与 pnpm 9+，免 Electron/.NET/C++/Renode/Python），优先 `tools/` 或用户目录，禁污染系统。
+- **打包与 Git 红线**：① **保留完整便携 Renode**；② **禁压 `assets/audio/`**；③ **`ZIP_DEFLATED level 6`**（验 `PK\x03\x04` 与中文空格路径冷启）；④ 渲染器小写 **`render`/`render.exe`**（句首 `Render`，UI「光追渲染器」），品牌 `SimMaster`；⑤ **禁 `git add -A`，仅暂存职责路径；可本地 `commit`，非 `master` 功能分支完工自测可自主 `push` 并保 CI 绿；建 PR 听用户；直推 `master`/合 PR/打标/发布须经用户同意**。
 
 ## 工程边界
 
 - `web/`：Vite 6/React 19/TS 5/Zustand 5/Tailwind v4，Three.js WebGPU/WebGL2、Worker `mujoco-js`、2027 裁判、MQTT/Nostr+WebRTC、IndexedDB、触控，产物 `build/web/`。
-- `desktop/`：Electron（Win/Linux，预留 macOS），`simmaster://`、禁 EcoQoS、`koffi` 零拷贝 SHM；含 `resources/app/icons/`、`resources/runtime/scripts/usbip_attach.py`、`LICENSE` 与 `THIRD-PARTY-LICENSES.md`。
+- `desktop/`：Electron（Win/Linux，预留 macOS），`simmaster://`、禁 EcoQoS、`koffi` SHM；含 `resources/app/icons/`、`resources/runtime/scripts/usbip_attach.py`、`LICENSE` 与 `THIRD-PARTY-LICENSES.md`。
 - `backend/`：无头 `.NET 8 SimMaster.Engine`（仅 `127.0.0.1`，**无 mDNS/局域网 Web 服**；1 kHz MuJoCo HIL+Renode 1.17.1+OpenOCD+WSL 桥），产物 `build/backend/<rid>/`；C++17 光追 `backend/render/`（`build/render/<rid>/`）。
-- `proto/`：唯一 Proto3（握手强校验 `0.13.0`，C#/TS 同源）；右手 Z-up，米，2027 实体 ID。
-- `assets/`：Meshopt+WebP（无损 `floor-print.png`，音频不压，单文件 `≤25 MiB`）与 SHA-256 `manifest.json`；生产源码禁引 `refs/`/`experiments/`。
+- `proto/`：唯一 Proto3（握手强校验 `0.13.0`，C#/TS 同源）；右手 Z-up，米，2027 ID。
+- `assets/`：Meshopt+WebP（无损 `floor-print.png`，音频不压，单文件 `≤25 MiB`）与 SHA-256 `manifest.json`；生产码禁引 `refs/`/`experiments/`。
 - 根入口 `SimMaster.ps1`/`SimMaster.sh`（`setup`/`doctor`/`build`/`test`/`ci`/`web`/`desktop`/`package`/`clean`）与 `SimSensors.py`；`scripts/` 禁入包或运行时调用。
 
 ## 五条维护门禁
@@ -32,5 +32,5 @@
 
 ## 交付与协作
 
-- **讨论与工单**：讨论期仅分析方案，待用户要求再出工单与提示词。任务以 GitHub Issue/PR Checkbox 为真源（会话暂存 `tmp/<task>/TODO.md`，禁散放 `tmp/` 根）；PR 打回在原分支补交；架构变动更新 [架构图](docs/ARCHITECTURE-MAP.md)，长期反馈入本页。
-- **CI 与产物**：本地与云端共用 `scripts/ci-check.mjs`（如 `ci web`）；同仓 PR 改 Web 自动推 CF Pages 短哈希快照并原地刷评。产物入 `build/`，发布入 `release/dist/`（仅 ZIP+`SHA256SUMS.txt`）与 `release/unpacked/`（保历史，遇锁顺延 `-2`）；`web` 默认 `:8080`（顺延至 8089）；非 Tag 名 `SimMaster-YYYYMMDD-HHmm-<sha>-*`，`v*` Tag 直用标签。
+- **讨论与工单**：讨论期仅分析，待要求再出工单与提示词。任务以 GitHub Issue/PR Checkbox 为真源（会话暂存 `tmp/<task>/TODO.md`，禁散放 `tmp/` 根）；PR 打回原分支补交；架构变动更新 [架构图](docs/ARCHITECTURE-MAP.md)，长期反馈入本页。
+- **CI 与产物**：本地与云端共用 `scripts/ci-check.mjs`（如 `ci web`）；同仓 PR 改 Web 自动推 CF Pages 短哈希预览并原地刷评。产物入 `build/`，发布入 `release/dist/`（仅 ZIP+`SHA256SUMS.txt`）与 `release/unpacked/`（保历史，遇锁 `-2`）；`web` 默认 `:8080`（顺延至 8089）；非 Tag 名 `SimMaster-YYYYMMDD-HHmm-<sha>-*`，`v*` Tag 直用。
