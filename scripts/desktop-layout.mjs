@@ -14,7 +14,7 @@ export function desktopLayout(stageDir, spec) {
     engine: path.join(runtime, 'engine'),
     legal: isBundle ? resources : stageDir,
     proxy: path.join(proxyRoot, 'openocd_proxy'),
-    executable: path.join(contents, ...(isBundle ? ['MacOS'] : []), spec.exeName || 'SimMaster'),
+    executable: path.join(contents, ...(isBundle ? ['MacOS'] : []), spec.exeName || (spec.platformDir === 'windows' ? 'SimMaster.exe' : 'SimMaster')),
     usbip: !isBundle,
     nativeRender: !isBundle,
     qemuBin: spec.platformDir === 'windows' ? 'qemu-system-arm.exe' : 'qemu-system-arm',

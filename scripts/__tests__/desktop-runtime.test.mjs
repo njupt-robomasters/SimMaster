@@ -1,0 +1,99 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { stageDesktopFirmware } from '../desktop-firmware.mjs';
+import { desktopLayout } from '../desktop-layout.mjs';
+import { parseArgs, stageDesktopRuntimes } from '../package-desktop.mjs';
+
+async function fixture(t) {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), '桌面 包-'));
+  t.after(() => fs.rm(tmp, { recursive: true, force: true }));
+  const put = async (relative, value) => {
+    const target = path.join(tmp, relative);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, value);
+    return target;
+  };
+  return { tmp, put };
+}
+
+test('desktop ECU overlay updates the file, bundle and manifest digests and only listed paths', async t => {
+  const { tmp, put } = await fixture(t);
+  const root = path.join(tmp, 'assets');
+  const firmware = path.join(tmp, 'build', 'fw');
+  const elf = Buffer.alloc(52);
+  elf.set([127, 69, 76, 70, 1, 1]);
+  elf.writeUInt16LE(40, 18);
+  const relative = 'robots/demo/firmware/u.elf';
+  const source = await put('build/fw/demo/u.elf', elf);
+  const target = await put('assets/' + relative, 'x');
+  const ecu = await put('assets/robots/demo/ecu.json', JSON.stringify({ boards: [{ firmwarePath: 'firmware/u.elf' }] }));
+  const manifest = await put('assets/manifest.json', JSON.stringify({
+    files: [{ path: relative, bundleId: 'demo', sizeBytes: 1 }, { path: 'extra', bundleId: 'extra', sizeBytes: 9 }],
+    bundles: { demo: { id: 'demo' }, extra: { id: 'extra' } },
+  }));
+  assert.deepEqual(await stageDesktopFirmware(root, firmware), [relative]);
+  const staged = JSON.parse(await fs.readFile(manifest, 'utf8'));
+  assert.equal(staged.files[0].sha256, crypto.createHash('sha256').update(elf).digest('hex'));
+  assert.equal(staged.files[0].sizeBytes, 52);
+  assert.deepEqual(await fs.readFile(target), elf);
+  assert.equal(staged.totalBytes, 61);
+  assert.equal(staged.maxSingleFileBytes, 52);
+  assert.equal(staged.bundles.demo.totalBytes, 52);
+  assert.equal(staged.bundles.extra.totalBytes, 9);
+  const archive = path.join(tmp, 'original');
+  await put('build/fw/obj/extra.elf', elf);
+  await put('build/fw/demo/not-a-board.elf', elf);
+  const original = Buffer.from(elf);
+  original[51] = 1;
+  await fs.writeFile(source, original);
+  await stageDesktopFirmware(root, firmware, archive);
+  const extras = JSON.parse(await fs.readFile(path.join(archive, 'manifest.json'), 'utf8'));
+  assert.equal(extras.files.length, 1);
+  assert.equal(extras.files[0].sha256, crypto.createHash('sha256').update(original).digest('hex'));
+  assert.deepEqual(await fs.readdir(path.join(archive, 'demo')), ['u.elf']);
+  const archived = path.join(archive, 'demo', 'u.elf');
+  assert.deepEqual(await fs.readFile(archived), original);
+  assert.equal((await fs.stat(archived)).mode & 0o200, 0);
+  assert.deepEqual(await fs.readFile(target), elf);
+  assert.deepEqual(JSON.parse(await fs.readFile(manifest, 'utf8')), staged);
+  await fs.writeFile(source, 'broken');
+  await assert.rejects(stageDesktopFirmware(root, firmware), /ARM ELF32/);
+  await fs.writeFile(ecu, JSON.stringify({ boards: [{ firmwarePath: '../u.elf' }] }));
+  await assert.rejects(stageDesktopFirmware(root, firmware), /Invalid or unlisted/);
+  await assert.rejects(stageDesktopFirmware(root, path.join(tmp, 'build')), /No ECU firmware/);
+});
+
+for (const rid of ['osx-arm64', 'linux-x64', 'win-x64']) {
+  test(rid + ' stages QEMU, licenses, MuJoCo, and only supported platform helpers', async t => {
+    const { tmp, put } = await fixture(t);
+    const { spec, withQemu, firmwareDir, extraFirmwareDir } = parseArgs(['--rid', rid, '--with-qemu', '--firmware-dir', tmp, '--extra-firmware-dir=' + tmp]);
+    assert.equal(withQemu, true);
+    assert.equal(firmwareDir, tmp);
+    assert.equal(extraFirmwareDir, tmp);
+    const stageDir = path.join(tmp, 'stage');
+    const layout = desktopLayout(stageDir, spec);
+    const exe = rid === 'win-x64' ? 'qemu-system-arm.exe' : 'qemu-system-arm';
+    const qemuDir = path.dirname(await put('qemu/' + exe, 'qemu'));
+    await put('qemu/COPYING', 'license');
+    await put('qemu/LICENSES/dtc.txt', 'device tree license');
+    const mujocoDir = path.dirname(await put('mujoco/' + spec.mujocoLib, 'lib'));
+    const renderDir = path.dirname(await put('render/render', 'render'));
+    const usbipAttachScript = await put('scripts/usbip_attach.py', 'usbip');
+    await stageDesktopRuntimes({ stageDir, spec, sources: { qemuDir, renderDir, usbipAttachScript, mujocoDir } });
+    const read = rel => fs.readFile(path.join(layout.runtime, rel), 'utf8');
+    assert.equal(await read('qemu/' + exe), 'qemu');
+    assert.equal(await read('qemu/LICENSES/dtc.txt'), 'device tree license');
+    assert.equal(await read('mujoco/' + spec.mujocoLib), 'lib');
+    if (rid === 'osx-arm64') {
+      await assert.rejects(read('render/render'), { code: 'ENOENT' });
+      await assert.rejects(read('scripts/usbip_attach.py'), { code: 'ENOENT' });
+    } else {
+      assert.equal(await read('render/render'), 'render');
+      assert.equal(await read('scripts/usbip_attach.py'), 'usbip');
+    }
+  });
+}
