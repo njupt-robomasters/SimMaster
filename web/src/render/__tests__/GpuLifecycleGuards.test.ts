@@ -767,6 +767,7 @@ describe('GPU Lifecycle Guards, Leak Fixes & Video Orientation', () => {
     const prevState = useAppStore.getState();
     useAppStore.setState({
       capabilities: { ...prevState.capabilities, localEngineConnected: true },
+      lease: { ...prevState.lease, isSelfActiveController: true },
       sensorsStatus: {
         ...prevState.sensorsStatus,
         enabled: true,
@@ -847,6 +848,7 @@ describe('GPU Lifecycle Guards, Leak Fixes & Video Orientation', () => {
     } finally {
       useAppStore.setState({
         capabilities: prevState.capabilities,
+        lease: prevState.lease,
         sensorsStatus: prevState.sensorsStatus,
         renderQuality: prevState.renderQuality,
       });

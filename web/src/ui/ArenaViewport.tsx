@@ -859,11 +859,12 @@ export function ArenaViewport() {
   }, [renderQuality, lobbyRules.allowOverheadHealthBars]);
   useEffect(() => {
     controllerRef.current?.configureIndustrialCamera(
-      resolveIndustrialCameraConfigFromState({ capabilities, sensorsStatus, renderQuality }),
+      resolveIndustrialCameraConfigFromState({ capabilities, lease, sensorsStatus, renderQuality }),
     );
   }, [
     activeRenderBackendId,
     capabilities,
+    lease,
     sensorsStatus,
     renderQuality,
   ]);

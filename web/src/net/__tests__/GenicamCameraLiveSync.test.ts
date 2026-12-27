@@ -6,6 +6,7 @@ import {
   type IIndustrialCameraSource,
   type IRenderBackend,
   type IndustrialCameraConfig,
+  type IndustrialFramePacket,
   type RenderQualityConfig,
   type SensorsBridgeStatus,
 } from '@/contracts';
@@ -181,9 +182,10 @@ describe('Hikrobot GenICam live exposure/gain/resolution back-propagation & pre-
 
     const configuredCalls: IndustrialCameraConfig[] = [];
     const qualityCalls: RenderQualityConfig[] = [];
+    let deliverFrame!: (packet: IndustrialFramePacket) => void;
     const mockIndustrialSource: IIndustrialCameraSource = {
       configure: (cfg) => configuredCalls.push({ ...cfg }),
-      subscribe: () => () => {},
+      subscribe: (listener) => { deliverFrame = listener; return () => {}; },
       getBandwidthMbps: () => 0,
     };
     const mockBackend: IRenderBackend = {
@@ -329,6 +331,20 @@ describe('Hikrobot GenICam live exposure/gain/resolution back-propagation & pre-
     expect(lastCfg2.height).toBe(64);  // min 64 even
     expect(lastCfg2.targetFps).toBe(120); // 240 clamped to 120fps ceiling
 
+    const packet: IndustrialFramePacket = {
+      seq: 1, timestampNs: 123n, width: 2, height: 2, codec: 'bayer_rg8', payload: new Uint8Array(4),
+    };
+    const send = vi.spyOn(client, 'sendSmicFrame');
+    const lease = useAppStore.getState().lease;
+    useAppStore.getState().setLease({ ...lease, isSelfActiveController: false });
+    expect(configuredCalls.at(-1)?.enabled).toBe(false);
+    deliverFrame(packet);
+    expect(send).not.toHaveBeenCalled();
+    useAppStore.getState().setLease(lease);
+    expect(configuredCalls.at(-1)?.enabled).toBe(true);
+    deliverFrame(packet);
+    expect(send).toHaveBeenCalledOnce();
+
     // STRICT ONE-WAY GUARANTEE: zero sensors.configure messages bounced back to Engine!
     const sensorsConfigureAfter = activeSocket!.sentEnvelopes.filter((e) => e.type === 'sensors.configure').length;
     expect(sensorsConfigureAfter).toBe(0);
@@ -382,6 +398,7 @@ describe('Hikrobot GenICam live exposure/gain/resolution back-propagation & pre-
 
     const resolved = resolveIndustrialCameraConfigFromState({
       capabilities: { ...useAppStore.getState().capabilities, localEngineConnected: true },
+      lease: { ...useAppStore.getState().lease, isSelfActiveController: true },
       sensorsStatus: makeSensorsStatus({
         enabled: true,
         cameraWidth: 640,
