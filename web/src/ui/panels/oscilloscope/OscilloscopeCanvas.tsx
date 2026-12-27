@@ -103,14 +103,15 @@ function drawScopeCanvas(
   ctx.font = '10px monospace';
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
+  // Use the grid spacing, not the signal magnitude. Stationary yaw can span
+  // less than 0.001 rad even though all readings are near 1 rad.
+  const decimals = Math.min(6, Math.max(0, Math.ceil(-Math.log10(spanY / 5))));
   for (let i = 0; i <= 5; i += 1) {
     const val = globalMax - (spanY * i) / 5;
     const text = normalize
       ? `${Math.round(val * 100)}%`
-      : Math.abs(val) >= 10
-        ? val.toFixed(0)
-        : val.toFixed(2);
-    ctx.fillText(text, padLeft - 6, padTop + (plotH * i) / 5);
+      : val.toFixed(decimals);
+    ctx.fillText(text, padLeft - 6, padTop + (plotH * i) / 5, padLeft - 8);
   }
 
   ctx.textAlign = 'center';

@@ -16,6 +16,7 @@ import {
   projectRobotMarkerWireframesTo2D,
   projectRobotMarkersTo2D,
 } from '@/ui/hud/Robot3dMarkerOverlay';
+import { OscilloscopeCanvas } from '../OscilloscopeCanvas';
 import { OscilloscopeOverlay } from '@/ui/panels/OscilloscopeOverlay';
 import { PositionIndicatorsOverlay } from '@/ui/panels/PositionIndicatorsOverlay';
 import {
@@ -410,6 +411,26 @@ describe('OscilloscopeOverlay — Empty Default, 3-Column Right-Side Manager, Di
     clearMarkers();
     clearUserPreferences();
     vi.restoreAllMocks();
+  });
+
+  it('distinguishes the six Y ticks of a sub-milliradian MCU yaw trace', () => {
+    const { ctx } = createMockCanvas2dContext();
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(ctx as never);
+    const signal = getRefereeSignalById('motor.gimbal_yaw_rad')!;
+    const samples = [1.2631, 1.2636].map((yaw, i) => ({
+      timestampS: 1 + i / 100, values: { [signal.fieldName]: yaw },
+    }));
+    act(() => root.render(
+      <OscilloscopeCanvas
+        visibleSamples={samples}
+        activeChannels={[{ signal, signalId: signal.id, color: '#38bdf8', visible: true }]}
+        timebaseSec={5} autoScale normalize={false}
+        cursorRatio={null} cursorSample={null} onCursorRatioChange={vi.fn()}
+      />,
+    ));
+    const ticks = ctx.fillText.mock.calls.slice(0, 6).map(([value]) => Number(value));
+    expect(ticks).toHaveLength(6);
+    expect(ticks.every((v, i) => Number.isFinite(v) && (!i || v < ticks[i - 1]))).toBe(true);
   });
 
   it('organizes categories with 裁判系统 first, defaults to EMPTY channels ([]), and formats every 2027 referee packet as 中文 (0xXXXX 英文) with exact Hz & wireType metadata', () => {

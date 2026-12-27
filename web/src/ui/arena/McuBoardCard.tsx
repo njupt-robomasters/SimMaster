@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import type { McuBoardTelemetry } from '@/contracts';
+import { useI18n, type I18nContextValue } from '@/i18n';
 import { TacticalToggleSwitch } from './arenaTheme';
 
 export interface McuBoardCardProps {
@@ -16,7 +17,7 @@ export interface McuBoardCardProps {
   onResetBoard: (boardId: string) => void;
   onRestoreFirmware: (boardId: string) => void;
   onClearStorage: (boardId: string) => void;
-  onToggleGdb: (boardId: string, enabled: boolean) => void;
+  onToggleGdb?: (boardId: string, enabled: boolean) => void;
 }
 
 type ConfirmAction = 'restore' | 'clear';
@@ -75,6 +76,7 @@ export function sortMcuBoardsUpperFirst(
 
 export function formatMcuBoardName(
   board: Pick<McuBoardTelemetry, 'boardId' | 'boardName'>,
+  t: I18nContextValue['t'],
 ): string {
   const id = (board.boardId || '').trim().toLowerCase();
   const name = (board.boardName || '').trim();
@@ -92,7 +94,7 @@ export function formatMcuBoardName(
     lowerName === 'turret' ||
     lowerName === 'turret board'
   ) {
-    return '上板';
+    return t('roomModels.UpperBoard');
   }
   if (
     id === 'down' ||
@@ -107,25 +109,25 @@ export function formatMcuBoardName(
     lowerName === 'base' ||
     lowerName === 'base board'
   ) {
-    return '下板';
+    return t('roomModels.LowerBoard');
   }
   if (id === 'main' || lowerName === 'main' || lowerName === 'main board') {
-    return '主控板';
+    return t('roomModels.MainBoard');
   }
   return name || board.boardId;
 }
 
-export function formatMcuBoardType(rawType: string | null | undefined): string {
+export function formatMcuBoardType(rawType: string | null | undefined, t: I18nContextValue['t']): string {
   const trimmed = (rawType ?? '').trim();
   if (!trimmed) return '';
   const normalized = trimmed.toLowerCase().replace(/[\s-]+/g, '_');
   if (normalized === 'c_board' || normalized === 'cboard' || normalized === 'robomaster_c_board') {
-    return 'C板';
+    return t('roomModels.TypeC');
   }
   if (normalized === 'dm_mc02' || normalized === 'dmmc02') {
     return 'DM-MC02';
   }
-  return trimmed.replace(/\bc[_ -]?board\b/gi, 'C板');
+  return trimmed.replace(/\bc[_ -]?board\b/gi, t('roomModels.TypeC'));
 }
 
 /**
@@ -162,6 +164,7 @@ export function McuBoardCard({
   onClearStorage,
   onToggleGdb,
 }: McuBoardCardProps) {
+  const { t } = useI18n();
   const [pendingConfirm, setPendingConfirm] = useState<ConfirmAction | null>(null);
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -202,19 +205,19 @@ export function McuBoardCard({
   };
 
   const boardExt = board as McuBoardTelemetry & { boardType?: string; chip?: string };
-  const displayName = formatMcuBoardName(board);
-  const displayType = formatMcuBoardType(boardExt.boardType || board.role || boardExt.chip);
+  const displayName = formatMcuBoardName(board, t);
+  const displayType = formatMcuBoardType(boardExt.boardType || board.role || boardExt.chip, t);
   const titleText = displayType ? `${displayName} · ${displayType}` : displayName;
-  const firmwareSourceText = board.userFirmware ? '自定义固件' : '出厂固件';
+  const firmwareSourceText = board.userFirmware ? t('mcu.CustomFirmware') : t('mcu.Factory');
   const uptimeText = formatBoardUptime(isStarting || !board.running ? 0 : (board.uptimeUs ?? 0));
-  const statusText = isStarting ? '启动中' : board.running ? '运行中' : '已停核';
+  const statusText = isStarting ? t('globalTopChrome.Starting') : board.running ? t('globalTopChrome.Running') : t('globalTopChrome.Halted');
   const statusColor = isStarting ? '#7CE6FC' : board.running ? '#36D97C' : '#95ABC6';
 
   const gdbEnabled = board.gdbEnabled ?? (board.gdbConnected || board.gdbPort > 0);
   const gdbTooltip =
     gdbEnabled && board.gdbPort > 0
-      ? `OpenOCD / GDB 端口 ${board.gdbPort}`
-      : '开启 SWD 调试接口';
+      ? t('mcu.GdbPort', board.gdbPort)
+      : t('mcu.EnableSwd');
 
   const isFlashOpen = activeFlashBoardId === board.boardId;
   const isRestoreConfirming = pendingConfirm === 'restore';
@@ -231,6 +234,7 @@ export function McuBoardCard({
     <div
       className="bg-[#070C15]/85 border border-[#2C425E] rounded-[4px] px-2.5 py-2 space-y-1.5"
       data-mcu-board-card={board.boardId}
+      data-mcu-board-state={isStarting ? 'starting' : board.running ? 'running' : 'halted'}
     >
       {/* Row 1: 4-column native header */}
       <div className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-2">
@@ -254,7 +258,7 @@ export function McuBoardCard({
       </div>
 
       {/* Row 2: SWD · OpenOCD toggle */}
-      <div className="w-full" title={gdbTooltip} data-mcu-board-gdb={board.boardId}>
+      {onToggleGdb && <div className="w-full" title={gdbTooltip} data-mcu-board-gdb={board.boardId}>
         <TacticalToggleSwitch
           compact
           title="SWD · OpenOCD"
@@ -262,7 +266,7 @@ export function McuBoardCard({
           disabled={disabled}
           onChange={(on) => onToggleGdb(board.boardId, on)}
         />
-      </div>
+      </div>}
 
       {/* Row 3: 4 equal-width crisp action buttons */}
       <div className="grid grid-cols-4 gap-1.5">
@@ -276,7 +280,7 @@ export function McuBoardCard({
           className={defaultActionBtnClass}
           data-mcu-reset-btn={board.boardId}
         >
-          重启
+          {t('globalTopChrome.Restart')}
         </button>
 
         <button
@@ -289,7 +293,7 @@ export function McuBoardCard({
           className={isFlashOpen ? flashActiveBtnClass : defaultActionBtnClass}
           data-mcu-flash-btn={board.boardId}
         >
-          刷入
+          {t('mcu.Flash')}
         </button>
 
         <button
@@ -300,7 +304,7 @@ export function McuBoardCard({
           data-mcu-restore-btn={board.boardId}
           data-confirming={isRestoreConfirming ? 'true' : undefined}
         >
-          {isRestoreConfirming ? '确认还原' : '还原默认'}
+          {isRestoreConfirming ? t('mcu.ConfirmRestore') : t('mcu.Restore')}
         </button>
 
         <button
@@ -311,7 +315,7 @@ export function McuBoardCard({
           data-mcu-clear-storage-btn={board.boardId}
           data-confirming={isClearConfirming ? 'true' : undefined}
         >
-          {isClearConfirming ? '确认清空' : '清存储'}
+          {isClearConfirming ? t('mcu.ConfirmErase') : t('mcu.Erase')}
         </button>
       </div>
 
@@ -337,8 +341,8 @@ export function McuBoardCard({
                 onToggleFlashDrawer(board.boardId);
               }
             }}
-            placeholder="输入或选择本地 .elf 固件路径"
-            aria-label="固件 ELF 路径"
+            placeholder={t('mcu.ElfPathHint')}
+            aria-label={t('mcu.ElfPath')}
             className="w-full h-[25px] px-2 rounded-[3px] bg-[#0D1624] border border-[#35506F] text-[10.5px] font-mono text-[#EEF4FC] placeholder:text-[#6E86A3] focus:outline-none focus:border-[#00D4FF] disabled:opacity-50"
             data-mcu-firmware-input={board.boardId}
           />
@@ -350,7 +354,7 @@ export function McuBoardCard({
               className="h-[24px] px-2 rounded-[3px] bg-[#16273B] border border-[#35506F] text-[10.5px] text-[#DCE8F5] hover:border-[#00D4FF] hover:text-white cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               data-mcu-pick-elf-btn={board.boardId}
             >
-              选择文件
+              {t('mcu.Browse')}
             </button>
             <button
               type="button"
@@ -359,7 +363,7 @@ export function McuBoardCard({
               className="h-[24px] px-2.5 rounded-[3px] bg-[#009EC0] border border-[#7EE7FC] text-[10.5px] font-bold text-[#060B12] hover:bg-[#14C6EB] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               data-mcu-submit-flash-btn={board.boardId}
             >
-              立即刷入
+              {t('mcu.FlashNow')}
             </button>
             <button
               type="button"
@@ -368,7 +372,7 @@ export function McuBoardCard({
               className="h-[24px] px-2 rounded-[3px] bg-[#142031] border border-[#2E435E] text-[10.5px] text-[#95ABC6] hover:border-[#4A6B92] hover:text-[#DCE8F5] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               data-mcu-cancel-flash-btn={board.boardId}
             >
-              取消
+              {t('web.common.cancel')}
             </button>
           </div>
         </div>

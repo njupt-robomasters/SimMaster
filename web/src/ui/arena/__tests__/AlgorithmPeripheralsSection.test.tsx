@@ -87,7 +87,7 @@ class MockPeripheralsSocket implements EngineWebSocketLike {
           capabilities: {
             localEngineConnected: true,
             isElectronShell: true,
-            canRunRenodeMcu: true,
+            availableMcuBackends: ['renode'], canUseOpenOcd: true,
             canBridgeWslSensors: true,
             canUseNativeRender: false,
             allowDirectControlInRoom: true,

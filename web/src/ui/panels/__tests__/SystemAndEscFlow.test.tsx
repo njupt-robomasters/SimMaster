@@ -1340,7 +1340,16 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
     const simContainer = mount(
       React.createElement(QuickSimPopover, { onClose: () => {}, controlSourceOverride: 'mcu' }),
     );
-    const switches = Array.from(simContainer.querySelectorAll('button[role="switch"]'));
+    expect(simContainer.querySelector('[data-sim-sensors-section]')).toBeNull();
+    act(() => {
+      const state = useAppStore.getState();
+      state.patchCapabilities({ canBridgeWslSensors: true });
+      state.setSensorPending('serial', 'mounting');
+      state.setSensorPending('camera', 'unmounting');
+    });
+    const sensors = simContainer.querySelector('[data-sim-sensors-section]');
+    expect(sensors).not.toBeNull();
+    const switches = Array.from(sensors!.querySelectorAll('button[role="switch"]'));
     const disabledSwitches = switches.filter((sw) => (sw as HTMLButtonElement).disabled);
     expect(disabledSwitches.length).toBeGreaterThanOrEqual(2);
     for (const sw of disabledSwitches) {

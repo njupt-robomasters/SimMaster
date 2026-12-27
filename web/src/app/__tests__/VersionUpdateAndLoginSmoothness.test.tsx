@@ -444,7 +444,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     st.patchCapabilities({
       ...DEFAULT_WEB_CAPABILITIES,
       localEngineConnected: true,
-      canRunRenodeMcu: true,
+      availableMcuBackends: ['renode'], canUseOpenOcd: true,
     });
     st.setScreen('arena');
     st.setArenaId('lab_flat');

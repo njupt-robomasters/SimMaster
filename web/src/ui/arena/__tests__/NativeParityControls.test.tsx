@@ -215,7 +215,7 @@ describe('Native Parity UI & Controls Suite', () => {
         controlSourceOverride="mcu"
         capabilitiesOverride={{
           localEngineConnected: true,
-          canRunRenodeMcu: true,
+          availableMcuBackends: ['renode'], canUseOpenOcd: true,
           canBridgeWslSensors: true,
         }}
       />,

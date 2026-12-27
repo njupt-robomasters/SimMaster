@@ -8,6 +8,7 @@ import {
   LOCAL_ENGINE_PROTOCOL_VERSION,
   type AssetManifest,
   type EngineWelcomePayload,
+  type McuHilStatusPayload,
 } from '@/contracts';
 import { AssetManager } from '@/assets';
 import { I18nProvider } from '@/i18n';
@@ -42,7 +43,7 @@ function makeWelcomePayload(overrides: Partial<EngineWelcomePayload> = {}): Engi
       ...DEFAULT_WEB_CAPABILITIES,
       isElectronShell: true,
       localEngineConnected: true,
-      canRunRenodeMcu: true,
+      availableMcuBackends: ['renode'], canUseOpenOcd: true,
       canBridgeWslSensors: true,
       canUseNativeRender: true,
       availableRenderBackends: ['three-webgpu', 'three-webgl2', 'render-shm'],
@@ -678,6 +679,68 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     manager.dispose();
   });
 
+  it('switches within one seat, ignores delayed old status and streams scope only on demand', async () => {
+    const server = createFakeServer({ openPorts: [18740] });
+    const client = new LocalEngineClient({
+      clientKind: 'electron', WebSocketImpl: server.WsCtor, probeTimeoutMs: 250,
+    });
+    const ready: McuHilStatusPayload = {
+      running: true, phase: 'running', backend: 'renode',
+      arenaId: 'lab_flat', profileId: 'wheel_leg', robotId: 3,
+      localRobotTimeScale: 0.55, publishHz: 60, propJointCount: 0, activeRemoteCount: 0, boards: [],
+    };
+    const start = vi.spyOn(client, 'mcuStartHil')
+      .mockResolvedValueOnce(ready)
+      .mockResolvedValueOnce({ ...ready, backend: 'qemu', localRobotTimeScale: 1 });
+    const config = vi.spyOn(client, 'sendMcuUpdateConfig');
+    const bridge = new LocalEngineBridge({ localEngine: client, shell: new PlatformShellAdapter(() => undefined) });
+    bridge.bind();
+    try {
+      await client.connectToPort(18740, 500);
+      useAppStore.setState({
+        screen: 'arena', arenaId: 'lab_flat', selectedTeam: 'red',
+        selectedRobotId: 3, selectedProfileId: 'wheel_leg',
+      });
+      const store = useAppStore.getState();
+      store.patchCapabilities({ availableMcuBackends: ['renode', 'qemu'], canBridgeWslSensors: false });
+      store.setControlSource('mcu');
+      await vi.waitFor(() => expect(useAppStore.getState().mcuRuntime.rtf).toBe(0.55));
+      expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ backend: 'renode', scopeEnabled: false }));
+      store.openOverlay('oscilloscope');
+      expect(config).toHaveBeenLastCalledWith({ scopeEnabled: true });
+      store.pushOscilloscopeSample({ timestampS: 1, values: {} });
+      hostEl = document.createElement('div');
+      document.body.appendChild(hostEl);
+      root = createRoot(hostEl);
+      act(() => {
+        root!.render(<I18nProvider language="zh-CN"><QuickSimPopover onClose={() => {}} /></I18nProvider>);
+      });
+      const choices = Array.from(hostEl.querySelectorAll<HTMLButtonElement>('[data-mcu-backends] button'));
+      expect(choices.map(b => b.textContent?.trim())).toEqual(['Renode 1.17.1', 'QEMU']);
+      await act(async () => { choices[1].click(); });
+      expect(start).toHaveBeenCalledTimes(2);
+      expect(start).toHaveBeenLastCalledWith(expect.objectContaining({
+        backend: 'qemu', profileId: 'wheel_leg', robotId: 3, arenaId: 'lab_flat', scopeEnabled: true,
+      }));
+      expect(useAppStore.getState().oscilloscopeSamples).toEqual([]);
+      act(() => {
+        server.activeSockets[0].onmessage?.({ data: JSON.stringify({
+          type: 'mcu.hilStatus', payload: { ...ready, running: false, phase: 'idle' },
+        }) });
+      });
+      expect(bridge.isMcuHilActive()).toBe(true);
+      expect(useAppStore.getState().mcuRuntime).toMatchObject({ phase: 'running', rtf: 1 });
+      act(() => { store.closeOverlay('oscilloscope'); });
+      expect(config).toHaveBeenLastCalledWith({ scopeEnabled: false });
+      act(() => { store.patchCapabilities({ availableMcuBackends: ['qemu'] }); });
+      expect(hostEl.querySelector('[data-mcu-backends]')).toBeNull();
+      expect(start).toHaveBeenCalledTimes(2);
+    } finally {
+      bridge.dispose();
+      client.disconnect();
+    }
+  });
+
   it('7) MCU HIL timeout is 35s, activeHilKey clears when mcuStartHil returns running=false so retry succeeds, upper board renders before lower board with C板 formatting, MCU button uses cyan-blue style, and dialout hint is removed', async () => {
     expect(MCU_LONG_REQUEST_TIMEOUT_MS).toBe(35_000);
 
@@ -697,7 +760,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
         robotId: 3,
         localRobotTimeScale: 0,
         publishHz: 60,
-        renodeAvailable: true,
+        backend: 'renode',
         propJointCount: 0,
         activeRemoteCount: 0,
         boards: [],
@@ -710,7 +773,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
         robotId: 3,
         localRobotTimeScale: 1.0,
         publishHz: 60,
-        renodeAvailable: true,
+        backend: 'renode',
         propJointCount: 0,
         activeRemoteCount: 0,
         boards: [],
@@ -805,7 +868,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
               capabilitiesOverride={{
                 isElectronShell: true,
                 localEngineConnected: true,
-                canRunRenodeMcu: true,
+                availableMcuBackends: ['renode'], canUseOpenOcd: true,
                 canBridgeWslSensors: true,
               }}
             />

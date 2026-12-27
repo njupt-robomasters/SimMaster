@@ -314,7 +314,7 @@ export type EngineCapabilityKey = keyof Pick<
   EngineCapabilities,
   | 'localEngineConnected'
   | 'isElectronShell'
-  | 'canRunRenodeMcu'
+  | 'canUseOpenOcd'
   | 'canBridgeWslSensors'
   | 'canUseNativeRender'
   | 'allowDirectControlInRoom'

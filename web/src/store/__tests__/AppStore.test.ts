@@ -33,7 +33,7 @@ const MOCK_WELCOME: EngineWelcomePayload = {
   capabilities: {
     localEngineConnected: true,
     isElectronShell: true,
-    canRunRenodeMcu: true,
+    availableMcuBackends: ['renode'], canUseOpenOcd: true,
     canBridgeWslSensors: true,
     canUseNativeRender: true,
     allowDirectControlInRoom: true,
@@ -107,16 +107,38 @@ describe('useAppStore capability gating & state transitions', () => {
     useAppStore.getState().resetStore();
   });
 
-  it('blocks MCU control source until EngineCapabilities.canRunRenodeMcu is true and falls back on disconnect', () => {
+  it('restricts backend selection to the lease holder and the discovered runtimes', () => {
     const store = useAppStore.getState();
-    expect(store.capabilities.canRunRenodeMcu).toBe(false);
+    store.applyEngineWelcome(MOCK_WELCOME);
+    store.patchCapabilities({ availableMcuBackends: ['renode', 'qemu'] });
+    store.setMcuBackend('qemu');
+    expect(useAppStore.getState().mcuBackend).toBe('renode');
+    store.setLease({ ...MOCK_WELCOME.lease, isSelfActiveController: true });
+    store.setMcuBackend('qemu');
+    expect(useAppStore.getState().mcuBackend).toBe('qemu');
+    store.patchCapabilities({ availableMcuBackends: ['renode'] });
+    store.setMcuBackend('qemu');
+    expect(useAppStore.getState().mcuBackend).toBe('renode');
+    store.patchCapabilities({ availableMcuBackends: ['qemu'] });
+    store.setControlSource('mcu');
+    expect(useAppStore.getState()).toMatchObject({ controlSource: 'mcu', mcuBackend: 'qemu' });
+    store.pushOscilloscopeSamples([{ timestampS: 1, values: {} }, { timestampS: 1.01, values: {} }]);
+    store.pushOscilloscopeSamples([{ timestampS: 0.01, values: {} }, { timestampS: 0.02, values: {} }]);
+    expect(useAppStore.getState().oscilloscopeSamples.map(s => s.timestampS)).toEqual([0.01, 0.02]);
+    store.patchCapabilities({ availableMcuBackends: [] });
+    expect(useAppStore.getState()).toMatchObject({ controlSource: 'direct', oscilloscopeSamples: [] });
+  });
+
+  it('blocks MCU control source until the engine advertises an MCU backend and falls back on disconnect', () => {
+    const store = useAppStore.getState();
+    expect(store.capabilities.availableMcuBackends).toEqual([]);
     expect(store.controlSource).toBe('direct');
 
     store.setControlSource('mcu');
     expect(useAppStore.getState().controlSource).toBe('direct');
 
     store.applyEngineWelcome(MOCK_WELCOME);
-    expect(useAppStore.getState().capabilities.canRunRenodeMcu).toBe(true);
+    expect(useAppStore.getState().capabilities.availableMcuBackends).toEqual(['renode']);
     expect(useAppStore.getState().availableGpus).toHaveLength(2);
     expect(useAppStore.getState().mcuBoards).toHaveLength(1);
     expect(useAppStore.getState().lease.isSelfActiveController).toBe(false);
@@ -131,7 +153,7 @@ describe('useAppStore capability gating & state transitions', () => {
     useAppStore.getState().clearLocalEngineConnection();
     const after = useAppStore.getState();
     expect(after.capabilities.localEngineConnected).toBe(false);
-    expect(after.capabilities.canRunRenodeMcu).toBe(false);
+    expect(after.capabilities.availableMcuBackends).toEqual([]);
     expect(after.controlSource).toBe('direct');
     expect(after.activeRenderBackendId).toBe('three-webgpu');
     expect(after.mcuBoards).toHaveLength(0);

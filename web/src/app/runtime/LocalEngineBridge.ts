@@ -922,11 +922,17 @@ export class LocalEngineBridge {
         state.selectedProfileId !== prevState.selectedProfileId ||
         state.arenaId !== prevState.arenaId ||
         state.capabilities.localEngineConnected !== prevState.capabilities.localEngineConnected ||
-        state.capabilities.canRunRenodeMcu !== prevState.capabilities.canRunRenodeMcu ||
+        state.mcuBackend !== prevState.mcuBackend ||
+        state.capabilities.availableMcuBackends.length !== prevState.capabilities.availableMcuBackends.length ||
         state.lease.isSelfActiveController !== prevState.lease.isSelfActiveController;
 
       if (hilInputsChanged) {
         this.reconcileMcuHilLifecycle();
+      }
+
+      if (state.openOverlays.oscilloscope !== prevState.openOverlays.oscilloscope &&
+          this.isMcuHilActive() && state.lease.isSelfActiveController) {
+        this.localEngine.sendMcuUpdateConfig({ scopeEnabled: state.openOverlays.oscilloscope });
       }
 
       const sensorsAutoMountInputsChanged =
@@ -1078,7 +1084,7 @@ export class LocalEngineBridge {
   private applyMcuHilStatusToRuntime(status: McuHilStatusPayload | null | undefined): void {
     if (!status || this.disposed) return;
     const st = useAppStore.getState();
-    if (this.activeHilKey && this.activeHilKey !== `${status.arenaId}|${status.profileId}|${status.robotId}`) return;
+    if (this.activeHilKey && this.activeHilKey !== `${status.arenaId}|${status.profileId}|${status.robotId}|${status.backend}`) return;
     if (Array.isArray(status.boards)) {
       st.setMcuBoards(status.boards);
     }
@@ -1153,11 +1159,13 @@ export class LocalEngineBridge {
     });
     offlineLogger.info(
       'MCU',
-      `Starting MCU HIL: arena=${s.arenaId} profile=${s.selectedProfileId} robotId=${s.selectedRobotId} voltage=${this.mcuSupplyVoltageV}V`,
+      `Starting MCU HIL: backend=${s.mcuBackend} arena=${s.arenaId} profile=${s.selectedProfileId} robotId=${s.selectedRobotId} voltage=${this.mcuSupplyVoltageV}V`,
     );
     const spawnPose = s.selectedRobotId > 0 ? this.resolveSpawnPoseFn?.(s.selectedRobotId) ?? null : null;
     void this.localEngine
       .mcuStartHil({
+        backend: s.mcuBackend,
+        scopeEnabled: s.openOverlays.oscilloscope,
         arenaId: s.arenaId,
         profileId: s.selectedProfileId,
         robotId: s.selectedRobotId,
@@ -1227,12 +1235,12 @@ export class LocalEngineBridge {
       s.selectedTeam !== 'spectator' &&
       s.selectedRobotId > 0 &&
       s.capabilities.localEngineConnected &&
-      s.capabilities.canRunRenodeMcu &&
+      s.capabilities.availableMcuBackends.includes(s.mcuBackend) &&
       s.lease.isSelfActiveController &&
       this.localEngine.isConnected();
 
     if (canRunHil) {
-      const desiredKey = `${s.arenaId}|${s.selectedProfileId}|${s.selectedRobotId}`;
+      const desiredKey = `${s.arenaId}|${s.selectedProfileId}|${s.selectedRobotId}|${s.mcuBackend}`;
       if (this.activeHilKey === desiredKey) return;
 
       this.clearMcuConfigDebounceTimer();
