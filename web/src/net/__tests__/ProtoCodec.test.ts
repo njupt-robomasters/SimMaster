@@ -15,6 +15,23 @@ import {
 } from '../ProtoCodec';
 
 describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
+  it('preserves update intent and arena epoch presence, including explicit false and zero', () => {
+    const vectors: [string, NetEnvelopePayload][] = [
+      ['BA020408016000', { updateConfig: { mapId: 1, changeMap: false } }],
+      ['BA02026001', { updateConfig: { changeMap: true } }],
+      ['BA02020801', { updateConfig: { mapId: 1 } }],
+      ['C201021800', { propOverride: { arenaEpoch: 0 } }],
+      ['C20100', { propOverride: {} }],
+    ];
+    for (const [hex, payload] of vectors) {
+      const bytes = Uint8Array.from(hex.match(/../g)!, pair => parseInt(pair, 16));
+      expect(Array.from(encodeEnvelope(payload))).toEqual(Array.from(bytes));
+      const decoded = decodeEnvelope(bytes);
+      expect(decoded.updateConfig?.changeMap).toBe(payload.updateConfig?.changeMap);
+      expect(decoded.propOverride?.arenaEpoch).toBe(payload.propOverride?.arenaEpoch);
+    }
+  });
+
   it('matches the C# NAT vectors on Ch3, including a legacy hello', () => {
     const vectors: [string, NetEnvelopePayload][] = [
       ['0A100A06302E31332E3042064E4154312D33', { helloReq: { appVersion: APP_VERSION, natType: 'NAT1-3' } }],

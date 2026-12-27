@@ -923,6 +923,11 @@
               "oneof": [
                 "allowWanJoin"
               ]
+            },
+            "_changeMap": {
+              "oneof": [
+                "changeMap"
+              ]
             }
           },
           "fields": {
@@ -990,6 +995,13 @@
             "robotParameters": {
               "type": "RobotParametersState",
               "id": 11
+            },
+            "changeMap": {
+              "type": "bool",
+              "id": 12,
+              "options": {
+                "proto3_optional": true
+              }
             }
           }
         },
@@ -2248,10 +2260,24 @@
           }
         },
         "PropOverrideCommand": {
+          "oneofs": {
+            "_arenaEpoch": {
+              "oneof": [
+                "arenaEpoch"
+              ]
+            }
+          },
           "fields": {
             "state": {
               "type": "PropPoseState",
               "id": 2
+            },
+            "arenaEpoch": {
+              "type": "uint32",
+              "id": 3,
+              "options": {
+                "proto3_optional": true
+              }
             }
           }
         },

@@ -88,6 +88,7 @@ export interface InboundTransportDispatchContext {
   isHost: boolean;
   transportKind: 'none' | 'webrtc';
   localArenaId: ArenaId;
+  arenaEpoch: number;
   authorityEpoch: number;
   engineConnected: boolean;
   relayToEngine: (peerId: string, channel: DataChannelIndex, bytes: Uint8Array) => void;
@@ -461,6 +462,8 @@ export class PeerAuthProtocol {
       if (!ctx.acceptMatchTick(envelope.matchTick)) return;
       ctx.onMatchTick(envelope.matchTick, peerId);
     } else if (envelope.propOverride?.state) {
+      const { arenaEpoch } = envelope.propOverride;
+      if (arenaEpoch !== undefined && arenaEpoch !== ctx.arenaEpoch) return;
       if (ctx.isHost) {
         // Verified Admin prop override intent -> forwarded via onEnvelope to Host authority handler.
         if (!isVerified) return;

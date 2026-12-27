@@ -112,7 +112,10 @@ message PropPoseState {
   optional double core_pose_value = 17;
 }
 
-message PropOverrideCommand { PropPoseState state = 2; }
+message PropOverrideCommand {
+  PropPoseState state = 2;
+  optional uint32 arena_epoch = 3;
+}
 
 message RestingShot {
   uint32 shooter_id = 1;

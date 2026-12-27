@@ -20,6 +20,7 @@
   - `ch2-combat`：可靠无序（`ordered: false`），`FireShot` / `HitReport`
   - `ch3-control`：可靠有序（`ordered: true`），握手、身份验签、房管、元数据、`RoomEvent`、`SightState`
 - **权威收敛与本机慢速隔离**：房主维护全局权威实时时钟与单调 `(authorityEpoch, metaVersion, arenaEpoch)`；未完成握手成员严禁假冒房主或参与选举；各客户端独立驱动本机机器人并上报位姿，本机算力或 MCU 掉速仅放慢本车步进，严禁阻塞或拉慢全场。
+- 管理员通过 `UpdateConfig.change_map` 区分主动选图和当前地图上的房规、参数更新。值为假时房主丢弃跨地图迟到的更新。道具指令携带 `PropOverrideCommand.arena_epoch`，接收端比对当前赛场代数。两个字段均为可选，缺失时按原语义处理。
 
 ## 3. 渲染抽象层（`IRenderBackend`）
 - 定义位置：`web/src/contracts/IRenderBackend.ts`。

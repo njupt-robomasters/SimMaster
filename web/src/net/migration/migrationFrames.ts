@@ -625,7 +625,8 @@ export function buildCheckpointSnapshot(
   live: CheckpointCapturePayload,
 ): AuthoritativeRoomCheckpoint {
   const fallback = state.latestCheckpoint;
-  const matchTick = live.matchTick ?? fallback?.matchTick ?? null;
+  // A map switch or reset explicitly clears the tick, poses and device overrides.
+  const { matchTick, robotStates, propState, members } = live;
   const controlRemainder: ControlRemainderSnapshot = {
     red: live.controlRemainder?.red ?? matchTick?.red?.controlRemainder ?? fallback?.controlRemainder.red ?? 0,
     blue: live.controlRemainder?.blue ?? matchTick?.blue?.controlRemainder ?? fallback?.controlRemainder.blue ?? 0,
@@ -640,10 +641,6 @@ export function buildCheckpointSnapshot(
       syncedMatchTick.blue = { ...(syncedMatchTick.blue ?? {}), controlRemainder: controlRemainder.blue };
     }
   }
-
-  const robotStates = live.robotStates?.length ? live.robotStates : (fallback?.robotStates ?? []);
-  const propState = live.propState?.length ? live.propState : (fallback?.propState ?? []);
-  const members = live.members?.length ? live.members : (fallback?.members ?? []);
 
   const resolvedRoomMeta = live.roomMeta ?? fallback?.roomMeta ?? null;
   const resolvedMetaRevision =
@@ -684,7 +681,7 @@ export function buildCheckpointSnapshot(
     controlRemainder,
     roomMeta: resolvedRoomMeta,
     lobbyRules: { ...DEFAULT_LOBBY_RULES, ...(fallback?.lobbyRules ?? {}), ...(live.lobbyRules ?? {}) },
-    robotParameters: live.robotParameters ?? fallback?.robotParameters ?? null,
+    robotParameters: live.robotParameters,
     propState: propState.map((p) => ({ ...p })),
     robotStates: robotStates.map((r) => ({
       ...r,

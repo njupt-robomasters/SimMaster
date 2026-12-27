@@ -7,6 +7,21 @@ namespace SimMaster.Engine.Tests;
 public sealed class RoomNetworkProtocolTests
 {
     [Theory]
+    [InlineData("BA020408016000", false, null)]
+    [InlineData("BA02026001", true, null)]
+    [InlineData("BA02020801", null, null)]
+    [InlineData("C201021800", null, 0)]
+    [InlineData("C20100", null, null)]
+    public void PreservesMapIntentAndArenaEpoch(string wireHex, bool? changeMap, int? arenaEpoch)
+    {
+        var bytes = Convert.FromHexString(wireHex);
+        var packet = NetEnvelope.Parser.ParseFrom(bytes);
+        Assert.Equal(changeMap, packet.UpdateConfig?.HasChangeMap == true ? packet.UpdateConfig.ChangeMap : (bool?)null);
+        Assert.Equal(arenaEpoch, packet.PropOverride?.HasArenaEpoch == true ? (int)packet.PropOverride.ArenaEpoch : (int?)null);
+        Assert.Equal(bytes, packet.ToByteArray());
+    }
+
+    [Theory]
     [InlineData("0A0A0A06302E31332E305001", true)]
     [InlineData("0A080A06302E31332E30", false)]
     public void NegotiatesRoomPasswordProof(string wireHex, bool supported)

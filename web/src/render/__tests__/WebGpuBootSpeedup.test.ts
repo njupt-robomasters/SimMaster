@@ -589,12 +589,19 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
       prop: [],
     }));
     envB.initEnvironment(pmremGen);
-    const t0 = performance.now();
-    const slowOk = await waitForSceneInitialHdrReady(sceneB, 25);
-    const elapsed = performance.now() - t0;
-    expect(slowOk).toBe(false);
-    expect(elapsed).toBeLessThan(120);
-    envB.dispose();
+    vi.useFakeTimers();
+    try {
+      const settled = vi.fn();
+      const slowWait = waitForSceneInitialHdrReady(sceneB, 25).then(settled);
+      await vi.advanceTimersByTimeAsync(24);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toHaveBeenCalledWith(false);
+      await slowWait;
+    } finally {
+      vi.useRealTimers();
+      envB.dispose();
+    }
 
     hdrData.dispose();
     procTex.dispose();

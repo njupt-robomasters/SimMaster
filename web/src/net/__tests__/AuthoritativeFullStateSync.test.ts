@@ -436,16 +436,25 @@ describe('Authoritative Full-State Multiplayer Sync (Phases 0–2) & Public Room
     expect(guestMgr.selectSeat(4, 0, 'wheel_leg').ok).toBe(true);
     await wait(60);
 
+    const oldBase = { team: 1, device: FieldDevice.BASE, operation: FieldOperation.EDIT, revision: 3, baseHp: 4400 };
+    hostMgr.publishAuthoritativePropOverride(oldBase);
     // Capture a stale 7V7 checkpoint BEFORE switching to 3V3
     const stale7v7Checkpoint = hostMgr.getHostMigrationController().getLatestCheckpoint()!;
     const stale7v7Rev = hostMgr.getAuthorityFence().metaRevision;
     expect(stale7v7Checkpoint.roomMeta?.mapId).toBe('rmuc2027_7v7');
+    expect(stale7v7Checkpoint.propState).toEqual([oldBase]);
 
     // Host switches 7V7 -> 3V3!
     expect(hostMgr.updateArena('rmul2027_3v3')).toBe(true);
+    // The admin still sees 7V7 until the host announcement arrives.
+    adminMgr.applyLobbyRules({ showEnemyInfo: true });
+    adminMgr.updateRobotParameters({ directControlMoveSpeedMps: 4.2 });
     await wait(60);
 
     const fenceAfter3v3 = hostMgr.getAuthorityFence();
+    expect(hostMgr.getHostMigrationController().getLatestCheckpoint()?.propState).toEqual([]);
+    expect(hostMgr.getSnapshot().arenaId).toBe('rmul2027_3v3');
+    expect(hostMgr.getSnapshot().rules.minimapVisibility).toBe(0);
     expect(fenceAfter3v3.metaRevision).toBeGreaterThan(stale7v7Rev);
     expect(fenceAfter3v3.arenaEpoch).toBe(1);
     expect(guestMgr.getSnapshot().arenaId).toBe('rmul2027_3v3');
@@ -463,6 +472,10 @@ describe('Authoritative Full-State Multiplayer Sync (Phases 0–2) & Public Room
 
     // Inject out-of-order STALE 7V7 checkpoint (higher seq, OLDER metaRevision!) -> MUST BE REJECTED!
     const guestEp = endpoints.get('peer-guest')!;
+    guestEp.receivers.get('ch3-control')?.(
+      encodeEnvelope({ propOverride: { state: oldBase, arenaEpoch: 0 } }), 'peer-host',
+    );
+    expect(guestMgr.getSnapshot().propStates).toEqual([]);
     const staleCpPacket = encodeMigrationFrame({
       type: 'host_checkpoint',
       checkpoint: {

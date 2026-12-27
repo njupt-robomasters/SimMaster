@@ -245,6 +245,8 @@ message UpdateConfig {
   optional bool allow_lan_join = 9;
   optional bool allow_wan_join = 10;
   RobotParametersState robot_parameters = 11;
+  // Legacy peers always send their current map, even for rule and parameter edits.
+  optional bool change_map = 12;
 }
 
 message MembershipEnded {

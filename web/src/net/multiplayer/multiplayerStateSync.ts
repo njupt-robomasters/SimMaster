@@ -588,6 +588,7 @@ export class MultiplayerStateSync {
     });
     if (res.arenaChanged || options?.bumpArenaEpoch) {
       this.latestMatchTick = null;
+      this.latestControlRemainder = { red: 0, blue: 0 };
       this.lastMatchTickSequence = -1;
       this.lastMatchResetSequence = Math.max(this.lastMatchResetSequence, res.fence.arenaEpoch);
       if (res.arenaChanged) {
@@ -747,6 +748,7 @@ export class MultiplayerStateSync {
     });
     if (committed.arenaChanged) {
       this.latestMatchTick = null;
+      this.latestControlRemainder = { red: 0, blue: 0 };
       this.lastMatchTickSequence = -1;
       this.lastMatchResetSequence = Math.max(this.lastMatchResetSequence, committed.fence.arenaEpoch);
       this.latestPropStates = [];

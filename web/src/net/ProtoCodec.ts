@@ -340,6 +340,7 @@ export interface SeatRejectedMsg {
 
 export interface UpdateConfigMsg {
   mapId?: number;
+  changeMap?: boolean;
   rules?: LobbyRulesStateMsg;
   simConfig?: SimulationConfigStateMsg;
   roomName?: string;
@@ -638,6 +639,7 @@ export interface PropPoseStateMsg {
 
 export interface PropOverrideCommandMsg {
   state?: PropPoseStateMsg;
+  arenaEpoch?: number;
 }
 
 export interface RestingShotMsg {

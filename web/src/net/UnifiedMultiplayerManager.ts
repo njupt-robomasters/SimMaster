@@ -636,10 +636,7 @@ export class UnifiedMultiplayerManager {
     if (this.isInActiveRoom() && !this.snapshot.isHost) {
       // STRICT HOST-ONLY MUTATION: non-host Admins dispatch UpdateConfig over Ch3 without local mutation!
       if (this.isSelfAdmin()) {
-        this.sendUpdateConfigToHost({
-          mapId: arenaIdToWireMapId(this.snapshot.arenaId),
-          rules: merged,
-        });
+        this.sendUpdateConfigToHost({ rules: merged });
       }
       return this.snapshot.seatEligibility;
     }
@@ -801,7 +798,7 @@ export class UnifiedMultiplayerManager {
     }
     if (!this.isSelfAdmin()) return false;
     const target = this.getActingHostTargetPeerId();
-    return this.sendEnvelope({ propOverride: { state: prop } }, target);
+    return this.sendEnvelope({ propOverride: { state: prop, arenaEpoch: this.getArenaEpoch() } }, target);
   }
 
   setReady(ready: boolean): boolean {
@@ -1055,10 +1052,7 @@ export class UnifiedMultiplayerManager {
         this.updateSnapshot({ robotParameters: effective });
       }
       if (this.isSelfAdmin()) {
-        return this.sendUpdateConfigToHost({
-          mapId: arenaIdToWireMapId(this.snapshot.arenaId),
-          robotParameters: params,
-        });
+        return this.sendUpdateConfigToHost({ robotParameters: params });
       }
       return false;
     }
@@ -1151,7 +1145,7 @@ export class UnifiedMultiplayerManager {
     this.stateSync.mergePropState(prop);
     this.updateSnapshot({ propStates: this.stateSync.getPropStatesCopy() });
     if (this.snapshot.isHost && this.hasActiveRoomTransport() && !this.hostMigration.isMutationFrozen()) {
-      const ok = this.sendEnvelope({ propOverride: { state: prop } });
+      const ok = this.sendEnvelope({ propOverride: { state: prop, arenaEpoch: this.getArenaEpoch() } });
       this.hostMigration.broadcastCheckpoint();
       return ok;
     }
@@ -1297,7 +1291,13 @@ export class UnifiedMultiplayerManager {
   }
 
   private sendUpdateConfigToHost(cfg: UpdateConfigMsg): boolean {
-    return this.sendEnvelope({ updateConfig: cfg }, this.getActingHostTargetPeerId());
+    // Keep mapId for older hosts that decode an omitted map as 7V7.
+    const updateConfig = {
+      ...cfg,
+      mapId: cfg.mapId ?? arenaIdToWireMapId(this.snapshot.arenaId),
+      changeMap: cfg.mapId !== undefined,
+    };
+    return this.sendEnvelope({ updateConfig }, this.getActingHostTargetPeerId());
   }
 
   private commitAndBroadcastHostState(options?: {
@@ -2239,6 +2239,8 @@ export class UnifiedMultiplayerManager {
 
     const targetArenaId = decodeWireMapIdDefaultZero(cfg.mapId);
     if (!targetArenaId) return;
+    // A rule snapshot for an earlier map also contains that map's defaults.
+    if (cfg.changeMap === false && targetArenaId !== this.snapshot.arenaId) return;
 
     const isOwnerOrActing = Boolean(sender.isOwner || sender.isActingHost);
     const nextRoomName =
@@ -2416,6 +2418,7 @@ export class UnifiedMultiplayerManager {
         isHost: this.snapshot.isHost,
         transportKind: this.snapshot.transportKind,
         localArenaId: this.snapshot.arenaId,
+        arenaEpoch: this.getArenaEpoch(),
         authorityEpoch: this.hostMigration.getSnapshot().authorityEpoch,
         engineConnected: this.engine.isConnected(),
         relayToEngine: (p, ch, b) => this.engine.relayWebRtcFrame(p, ch, b),

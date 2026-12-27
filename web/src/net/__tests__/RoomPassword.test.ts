@@ -107,8 +107,8 @@ describe('SMA1 password admission and automatic rejoin', () => {
     st.setScreen('arena');
     st.setSelectedTeam('spectator');
     st.setSelectedRobotId(0);
-    const seat = vi.fn(() => { guest.mp.selectSeat(103, 0, 'wheel_leg'); });
-    st.registerCommands({ switchPlayerRobot: seat });
+    const seat = vi.fn((robotId: number, role: 0 | 1) => { guest.mp.selectSeat(robotId, role); });
+    st.registerCommands({ selectSeat: seat });
     const lifetime = new AbortController();
     const restoring = resumeRoom(guest.mp, {
       schemaVersion: 2, appVersion: APP_VERSION, manifestHash: 'version', savedAtMs: Date.now(),
@@ -131,6 +131,7 @@ describe('SMA1 password admission and automatic rejoin', () => {
       await admitted(guest.mp);
       await restoring;
       expect(seat).toHaveBeenCalledOnce();
+      expect(seat).toHaveBeenCalledWith(103, 0, 'direct');
       await vi.waitFor(() => expect(host.mp.getSnapshot().members.find(m => m.peerId === 'offline-guest')?.robotId).toBe(103));
       await guest.mp.leaveRoom();
       expect(await vault.read(record)).toBeNull();
