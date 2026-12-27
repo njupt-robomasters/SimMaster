@@ -18,7 +18,7 @@ import {
 import { useI18n } from '@/i18n';
 import type { AutoAimMode, RobotParameters } from '@/sim/types';
 import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
-import { useAppStore } from '@/store';
+import { selectSessionMcuBackend, useAppStore } from '@/store';
 import type { McuRuntimeTelemetry } from '@/store/types';
 import { DesktopClientHoverTip } from '@/ui/common/DesktopClientHoverTip';
 import { robotZipDrop } from '@/ui/common/robotZipDrop';
@@ -167,7 +167,7 @@ export function QuickSimPopover({
   const capabilities = capabilitiesOverride
     ? { ...storeCapabilities, ...capabilitiesOverride }
     : storeCapabilities;
-  const mcuBackend = useAppStore((s) => s.mcuBackend);
+  const mcuBackend = useAppStore(selectSessionMcuBackend);
   const setMcuBackend = useAppStore((s) => s.setMcuBackend);
   const canControl = useAppStore((s) => s.lease.isSelfActiveController);
   const storeMcuRuntime = useAppStore((s) => s.mcuRuntime);

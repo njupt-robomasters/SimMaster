@@ -528,6 +528,10 @@ function pickDefaultSeat(arenas: ArenaCatalogEntry[], arenaId: ArenaId, team: Te
   return seats.find((id) => isRobotSeatAvailableInArena(arenaId, id)) ?? (team === 'red' ? 3 : 103);
 }
 
+export function selectSessionMcuBackend(s: AppStoreState): McuBackend {
+  return s.mcuRuntime.backend ?? s.mcuBackend;
+}
+
 interface PlayerSelection {
   team: TeamSide;
   robotId: number;
@@ -542,7 +546,8 @@ function capabilityPatch(s: AppStoreState, capabilities: EngineCapabilities): Pa
   const available = capabilities.availableMcuBackends;
   const mcuBackend = available.includes(s.mcuBackend) ? s.mcuBackend : available[0] ?? s.mcuBackend;
   const dropMcu = available.length === 0 && s.controlSource === 'mcu';
-  if (!dropMcu && mcuBackend === s.mcuBackend) return { capabilities };
+  if (!dropMcu && mcuBackend === s.mcuBackend &&
+      (!s.mcuRuntime.backend || available.includes(s.mcuRuntime.backend))) return { capabilities };
   return {
     capabilities,
     ...playerSelectionPatch(s, {
@@ -570,7 +575,7 @@ function playerSelectionPatch(s: AppStoreState, selection: PlayerSelection): Par
     arenaId !== s.arenaId || profileId !== s.selectedProfileId;
   if (selection.mcuBackend) patch.mcuBackend = selection.mcuBackend;
   const resetMcu = controlSource !== s.controlSource ||
-    (controlSource === 'mcu' && !!selection.mcuBackend && selection.mcuBackend !== s.mcuBackend) ||
+    (controlSource === 'mcu' && !!selection.mcuBackend && selection.mcuBackend !== selectSessionMcuBackend(s)) ||
     (controlSource === 'mcu' && s.screen === 'arena' && seatChanged) ||
     (selection.controlSource === 'direct' && s.mcuRuntime.phase !== 'idle');
   if (resetMcu) {
@@ -1055,7 +1060,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   setMcuBackend: (mcuBackend) => {
     const s = get();
-    if (mcuBackend === s.mcuBackend || !s.capabilities.availableMcuBackends.includes(mcuBackend) ||
+    if (mcuBackend === selectSessionMcuBackend(s) || !s.capabilities.availableMcuBackends.includes(mcuBackend) ||
       !s.lease.isSelfActiveController) return;
     patchUserPreferences({ mcuBackend });
     set(playerSelectionPatch(s, { mcuBackend, team: s.selectedTeam, robotId: s.selectedRobotId }));
@@ -1065,6 +1070,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setMcuRuntime: (patch) =>
     set((s) => ({
       mcuRuntime: { ...s.mcuRuntime, ...patch },
+      ...(patch.backend && patch.backend !== selectSessionMcuBackend(s) && { oscilloscopeSamples: [] }),
     })),
   resetMcuRuntime: (phase = 'idle') =>
     set({

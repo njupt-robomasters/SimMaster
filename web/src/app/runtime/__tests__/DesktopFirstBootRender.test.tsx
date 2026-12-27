@@ -17,7 +17,7 @@ import {
   MCU_LONG_REQUEST_TIMEOUT_MS,
   type EngineWebSocketLike,
 } from '@/net';
-import { useAppStore } from '@/store';
+import { selectSessionMcuBackend, useAppStore } from '@/store';
 import { AlgorithmPeripheralsSection } from '@/ui/arena/AlgorithmPeripheralsSection';
 import { McuBoardCard, sortMcuBoardsUpperFirst } from '@/ui/arena/McuBoardCard';
 import { QuickGraphicsPopover } from '@/ui/arena/QuickGraphicsPopover';
@@ -692,7 +692,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     const start = vi.spyOn(client, 'mcuStartHil')
       .mockResolvedValueOnce(ready)
       .mockResolvedValueOnce({ ...ready, backend: 'qemu', localRobotTimeScale: 1 });
-    const config = vi.spyOn(client, 'sendMcuUpdateConfig');
+    const subscription = vi.spyOn(client, 'sendMcuScopeSubscription');
     const bridge = new LocalEngineBridge({ localEngine: client, shell: new PlatformShellAdapter(() => undefined) });
     bridge.bind();
     try {
@@ -705,14 +705,14 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
       store.patchCapabilities({ availableMcuBackends: ['renode', 'qemu'], canBridgeWslSensors: false });
       store.setControlSource('mcu');
       await vi.waitFor(() => expect(useAppStore.getState().mcuRuntime.rtf).toBe(0.55));
-      expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ backend: 'renode', scopeEnabled: false }));
+      expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ backend: 'renode' }));
       store.openOverlay('oscilloscope');
-      expect(config).toHaveBeenLastCalledWith({ scopeEnabled: true });
+      expect(subscription).toHaveBeenLastCalledWith(true);
       store.pushOscilloscopeSample({ timestampS: 1, values: {} });
       hostEl = document.createElement('div');
       document.body.appendChild(hostEl);
       root = createRoot(hostEl);
-      act(() => {
+      await act(async () => {
         root!.render(<I18nProvider language="zh-CN"><QuickSimPopover onClose={() => {}} /></I18nProvider>);
       });
       const choices = Array.from(hostEl.querySelectorAll<HTMLButtonElement>('[data-mcu-backends] button'));
@@ -720,21 +720,92 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
       await act(async () => { choices[1].click(); });
       expect(start).toHaveBeenCalledTimes(2);
       expect(start).toHaveBeenLastCalledWith(expect.objectContaining({
-        backend: 'qemu', profileId: 'wheel_leg', robotId: 3, arenaId: 'lab_flat', scopeEnabled: true,
+        backend: 'qemu', profileId: 'wheel_leg', robotId: 3, arenaId: 'lab_flat',
       }));
       expect(useAppStore.getState().oscilloscopeSamples).toEqual([]);
+      expect(subscription.mock.calls).toEqual([[true]]);
       act(() => {
-        server.activeSockets[0].onmessage?.({ data: JSON.stringify({
-          type: 'mcu.hilStatus', payload: { ...ready, running: false, phase: 'idle' },
-        }) });
+        const emit = (type: string, payload: unknown) =>
+          server.activeSockets[0].onmessage?.({ data: JSON.stringify({ type, payload }) });
+        emit('mcu.hilStatus', { ...ready, backend: 'qemu', localRobotTimeScale: 1 });
+        emit('mcu.hilStatus', { ...ready, running: false, phase: 'idle' });
+        emit('mcu.hilPose', { ...ready, backend: 'qemu', mcuTimeUs: 10000 });
       });
+      expect(client.getLatestMcuHilPose()?.backend).toBe('qemu');
       expect(bridge.isMcuHilActive()).toBe(true);
       expect(useAppStore.getState().mcuRuntime).toMatchObject({ phase: 'running', rtf: 1 });
       act(() => { store.closeOverlay('oscilloscope'); });
-      expect(config).toHaveBeenLastCalledWith({ scopeEnabled: false });
+      expect(subscription.mock.calls).toEqual([[true], [false]]);
       act(() => { store.patchCapabilities({ availableMcuBackends: ['qemu'] }); });
       expect(hostEl.querySelector('[data-mcu-backends]')).toBeNull();
       expect(start).toHaveBeenCalledTimes(2);
+    } finally {
+      bridge.dispose();
+      client.disconnect();
+    }
+  });
+
+  it('follows the same seat with a private scope subscription and preserves the local backend preference', async () => {
+    const server = createFakeServer({ openPorts: [18740] });
+    const client = new LocalEngineClient({
+      clientKind: 'electron', WebSocketImpl: server.WsCtor, probeTimeoutMs: 250,
+    });
+    const start = vi.spyOn(client, 'mcuStartHil');
+    const config = vi.spyOn(client, 'sendMcuUpdateConfig');
+    const subscription = vi.spyOn(client, 'sendMcuScopeSubscription');
+    const bridge = new LocalEngineBridge({ localEngine: client, shell: new PlatformShellAdapter(() => undefined) });
+    bridge.bind();
+    try {
+      await client.connectToPort(18740, 500);
+      const emit = (type: string, payload: unknown) =>
+        server.activeSockets[0].onmessage?.({ data: JSON.stringify({ type, payload }) });
+      emit('control.leaseChanged', { ...makeWelcomePayload().lease, isSelfActiveController: false,
+        connectedClientsCount: 2, leaseEpoch: 2 });
+      useAppStore.setState({
+        screen: 'arena', arenaId: 'lab_flat', selectedTeam: 'red',
+        selectedRobotId: 3, selectedProfileId: 'wheel_leg', mcuBackend: 'renode',
+      });
+      const store = useAppStore.getState();
+      store.patchCapabilities({ availableMcuBackends: ['renode', 'qemu'], canBridgeWslSensors: false });
+      store.setControlSource('mcu');
+      store.openOverlay('oscilloscope');
+      const active = {
+        running: true, phase: 'running', backend: 'qemu', arenaId: 'lab_flat',
+        profileId: 'wheel_leg', robotId: 3, localRobotTimeScale: 1, boards: [],
+      };
+      store.pushOscilloscopeSample({ timestampS: 5, values: {} });
+      emit('mcu.hilStatus', { ...active, robotId: 4 });
+      expect(selectSessionMcuBackend(useAppStore.getState())).toBe('renode');
+      emit('mcu.hilStatus', { ...active, running: false, phase: 'starting' });
+      expect(useAppStore.getState().oscilloscopeSamples).toEqual([]);
+      emit('mcu.hilStatus', active);
+      expect(selectSessionMcuBackend(useAppStore.getState())).toBe('qemu');
+      expect(useAppStore.getState().mcuBackend).toBe('renode');
+      hostEl = document.createElement('div');
+      document.body.appendChild(hostEl);
+      root = createRoot(hostEl);
+      await act(async () => {
+        root!.render(<I18nProvider language="zh-CN"><QuickSimPopover onClose={() => {}} /></I18nProvider>);
+      });
+      const selected = hostEl.querySelector<HTMLButtonElement>('[data-mcu-backends] [aria-selected="true"]');
+      expect(selected?.textContent?.trim()).toBe('QEMU');
+      expect(selected?.disabled).toBe(true);
+      expect(subscription.mock.calls).toEqual([[true]]);
+      expect(config).not.toHaveBeenCalled();
+      const control = makeWelcomePayload().lease;
+      act(() => emit('control.leaseChanged', { ...control, connectedClientsCount: 2, leaseEpoch: 3 }));
+      expect(bridge.isMcuHilActive()).toBe(true);
+      expect(selectSessionMcuBackend(useAppStore.getState())).toBe('qemu');
+      expect(useAppStore.getState().mcuBackend).toBe('renode');
+      expect(start).not.toHaveBeenCalled();
+      // Switching back to the saved preference is an explicit change even though it matches storage.
+      start.mockResolvedValue({ ...active, backend: 'renode', phase: 'running', publishHz: 60,
+        propJointCount: 0, activeRemoteCount: 0 });
+      await act(async () => store.setMcuBackend('renode'));
+      expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ backend: 'renode' }));
+      expect(selectSessionMcuBackend(useAppStore.getState())).toBe('renode');
+      act(() => bridge.dispose());
+      expect(subscription.mock.calls).toEqual([[true], [false]]);
     } finally {
       bridge.dispose();
       client.disconnect();

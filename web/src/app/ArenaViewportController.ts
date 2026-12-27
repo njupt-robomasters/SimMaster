@@ -20,7 +20,7 @@ import {
   type AutoAimMode, type ChassisPriority, type ControlInputSink, type WeaponPriority,
 } from '@/sim';
 import { Mid360ReflectivityModel } from '@/sim/sensors/Mid360ReflectivityModel';
-import { useAppStore, type AppScreen, type RobotCatalogEntry } from '@/store';
+import { selectSessionMcuBackend, useAppStore, type AppScreen, type RobotCatalogEntry } from '@/store';
 import {
   BOOT_PREWARM_END, COLD_BOOT_DECODE_END, COLD_BOOT_DOWNLOAD_END,
   getArenaDisplayLabel, waitOneAnimationFrame,
@@ -697,13 +697,14 @@ export class ArenaViewportController {
     this.unsubMcuHilPose = this.runtime.localEngine?.onMcuHilPose?.((pose) => this.handleMcuHilPose(pose)) ?? null;
     this.unsubMcuHilStatus = this.runtime.localEngine?.onMcuHilStatus?.((status) => {
       const st = useAppStore.getState();
-      if (!status.running && (!status.backend || status.backend === st.mcuBackend) && status.robotId === st.selectedRobotId &&
+      if (!status.running && (!status.backend || status.backend === selectSessionMcuBackend(st)) && status.robotId === st.selectedRobotId &&
           status.profileId === st.selectedProfileId && status.arenaId === st.arenaId) {
         this.clearLatestMcuHilPose();
       }
     }) ?? null;
     this.unsubMcuCaptureGuard = useAppStore.subscribe((state, previous) => {
-      if (state.mcuBackend !== previous.mcuBackend || state.selectedRobotId !== previous.selectedRobotId ||
+      if (selectSessionMcuBackend(state) !== selectSessionMcuBackend(previous) ||
+          state.selectedRobotId !== previous.selectedRobotId ||
           state.selectedProfileId !== previous.selectedProfileId || state.arenaId !== previous.arenaId || (previous.capabilities.localEngineConnected && !state.capabilities.localEngineConnected)) {
         this.clearLatestMcuHilPose();
       }
@@ -1259,7 +1260,10 @@ export class ArenaViewportController {
     if (!this.mcuCaptureOverrideActive) return;
     const st = useAppStore.getState();
     if (pose.robotId !== st.selectedRobotId || pose.profileId !== st.selectedProfileId || pose.arenaId !== st.arenaId) return;
-    if (pose.backend && pose.backend !== st.mcuBackend) return;
+    // A viewer joining mid-session may receive a pose before the first status.
+    if (pose.backend && !st.lease.isSelfActiveController && !st.mcuRuntime.backend && pose.running) {
+      st.setMcuRuntime({ backend: pose.backend });
+    } else if (pose.backend && pose.backend !== selectSessionMcuBackend(st)) return;
     if (st.openOverlays.oscilloscope && !seed) this.scope.push(pose);
     else this.scope.clear();
     if (this.runtime.session.ingestMcuHilPose(pose, seed)) {
@@ -1403,7 +1407,9 @@ export class ArenaViewportController {
           error: null,
         });
       } else {
-        if (st.mcuRuntime.phase === 'running') st.resetMcuRuntime('starting');
+        if (st.mcuRuntime.phase === 'running') {
+          st.setMcuRuntime({ phase: 'starting', rtf: 0, loadPct: -1, systemCpuPct: -1, error: null });
+        }
         effectivePerf = {
           ...perf,
           localRobotTimeScale: 0,

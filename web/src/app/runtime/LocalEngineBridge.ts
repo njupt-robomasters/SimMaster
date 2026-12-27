@@ -6,6 +6,7 @@ import {
   type GpuPreference,
   type LogLevel,
   type MatchSnapshot,
+  type McuBackend,
   type McuBoardTelemetry,
   type McuTriggerHitPayload,
   type McuVt13Payload,
@@ -29,7 +30,7 @@ import {
   setDefaultRenderEngineTransport,
 } from '@/render/RenderShmBackend';
 import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
-import { useAppStore } from '@/store';
+import { selectSessionMcuBackend, useAppStore } from '@/store';
 import type {
   DesktopUpdateState,
   SensorPendingAction,
@@ -533,6 +534,7 @@ export class LocalEngineBridge {
   private activeHilKey: string | null = null;
   private hilSyncSeq = 0;
   private hilStartPending = false;
+  private scopeSubscribed = false;
   private mcuSupplyVoltageV = DEFAULT_MCU_SUPPLY_VOLTAGE_V;
   private mcuBatteryResistanceMilliOhm = DEFAULT_MCU_BATTERY_RESISTANCE_MOHM;
   private mcuWheelFriction: number | null = null;
@@ -816,6 +818,7 @@ export class LocalEngineBridge {
       } else if (snap.status === 'disconnected') {
         const wasPreviouslyConnected = this.wasEngineConnected;
         this.wasEngineConnected = false;
+        this.scopeSubscribed = false;
         this.wslListFetchedForConnection = false;
         this.wslListResolvedForConnection = false;
         this.autoMountedVisionLidarKey = null;
@@ -923,6 +926,8 @@ export class LocalEngineBridge {
         state.arenaId !== prevState.arenaId ||
         state.capabilities.localEngineConnected !== prevState.capabilities.localEngineConnected ||
         state.mcuBackend !== prevState.mcuBackend ||
+        (state.mcuRuntime.phase === 'starting' && !state.mcuRuntime.backend &&
+          selectSessionMcuBackend(state) !== selectSessionMcuBackend(prevState)) ||
         state.capabilities.availableMcuBackends.length !== prevState.capabilities.availableMcuBackends.length ||
         state.lease.isSelfActiveController !== prevState.lease.isSelfActiveController;
 
@@ -930,9 +935,8 @@ export class LocalEngineBridge {
         this.reconcileMcuHilLifecycle();
       }
 
-      if (state.openOverlays.oscilloscope !== prevState.openOverlays.oscilloscope &&
-          this.isMcuHilActive() && state.lease.isSelfActiveController) {
-        this.localEngine.sendMcuUpdateConfig({ scopeEnabled: state.openOverlays.oscilloscope });
+      if (!hilInputsChanged && state.openOverlays.oscilloscope !== prevState.openOverlays.oscilloscope) {
+        this.syncScopeSubscription();
       }
 
       const sensorsAutoMountInputsChanged =
@@ -1085,12 +1089,18 @@ export class LocalEngineBridge {
     if (!status || this.disposed) return;
     const st = useAppStore.getState();
     if (this.activeHilKey && this.activeHilKey !== `${status.arenaId}|${status.profileId}|${status.robotId}|${status.backend}`) return;
+    if (!st.lease.isSelfActiveController &&
+        (st.controlSource !== 'mcu' || st.screen !== 'arena' || status.robotId !== st.selectedRobotId ||
+          status.profileId !== st.selectedProfileId || status.arenaId !== st.arenaId)) return;
     if (Array.isArray(status.boards)) {
       st.setMcuBoards(status.boards);
     }
     // A cold start and a firmware restart both broadcast running=false before the first pose.
     if (status.phase === 'starting') {
-      if (this.activeHilKey) st.resetMcuRuntime('starting');
+      st.setMcuRuntime({
+        backend: status.backend ?? undefined, phase: 'starting', rtf: 0, loadPct: -1, systemCpuPct: -1, error: null,
+      });
+      st.clearOscilloscopeSamples();
       return;
     }
     const rawLoad =
@@ -1110,6 +1120,7 @@ export class LocalEngineBridge {
         ? Math.max(0, status.localRobotTimeScale)
         : 0;
       st.setMcuRuntime({
+        backend: status.backend ?? undefined,
         phase: 'running',
         rtf,
         loadPct: rawLoad ?? st.mcuRuntime.loadPct,
@@ -1134,7 +1145,7 @@ export class LocalEngineBridge {
     }
   }
 
-  private dispatchMcuStartHil(desiredKey: string): void {
+  private dispatchMcuStartHil(desiredKey: string, backend: McuBackend): void {
     const s = useAppStore.getState();
     const seq = ++this.hilSyncSeq;
     this.hilStartPending = true;
@@ -1159,13 +1170,12 @@ export class LocalEngineBridge {
     });
     offlineLogger.info(
       'MCU',
-      `Starting MCU HIL: backend=${s.mcuBackend} arena=${s.arenaId} profile=${s.selectedProfileId} robotId=${s.selectedRobotId} voltage=${this.mcuSupplyVoltageV}V`,
+      `Starting MCU HIL: backend=${backend} arena=${s.arenaId} profile=${s.selectedProfileId} robotId=${s.selectedRobotId} voltage=${this.mcuSupplyVoltageV}V`,
     );
     const spawnPose = s.selectedRobotId > 0 ? this.resolveSpawnPoseFn?.(s.selectedRobotId) ?? null : null;
     void this.localEngine
       .mcuStartHil({
-        backend: s.mcuBackend,
-        scopeEnabled: s.openOverlays.oscilloscope,
+        backend,
         arenaId: s.arenaId,
         profileId: s.selectedProfileId,
         robotId: s.selectedRobotId,
@@ -1222,30 +1232,44 @@ export class LocalEngineBridge {
       });
   }
 
+  private syncScopeSubscription(): void {
+    const s = useAppStore.getState();
+    const subscribe = !this.disposed && s.screen === 'arena' && s.controlSource === 'mcu' &&
+      s.selectedTeam !== 'spectator' && s.selectedRobotId > 0 && s.openOverlays.oscilloscope;
+    if (subscribe === this.scopeSubscribed || !this.localEngine.isConnected()) return;
+    if (this.localEngine.sendMcuScopeSubscription(subscribe)) this.scopeSubscribed = subscribe;
+  }
+
   /**
    * Reconciles `mcu.startHil` / `mcu.stopHil` against the live store selection
    * (`screen`, `controlSource`, `arenaId`, `selectedProfileId`, `selectedRobotId`, `localEngineConnected`).
    */
   reconcileMcuHilLifecycle(): void {
     if (this.disposed) return;
+    this.syncScopeSubscription();
     const s = useAppStore.getState();
+    const backend = selectSessionMcuBackend(s);
     const canRunHil =
       s.screen === 'arena' &&
       s.controlSource === 'mcu' &&
       s.selectedTeam !== 'spectator' &&
       s.selectedRobotId > 0 &&
       s.capabilities.localEngineConnected &&
-      s.capabilities.availableMcuBackends.includes(s.mcuBackend) &&
+      s.capabilities.availableMcuBackends.includes(backend) &&
       s.lease.isSelfActiveController &&
       this.localEngine.isConnected();
 
     if (canRunHil) {
-      const desiredKey = `${s.arenaId}|${s.selectedProfileId}|${s.selectedRobotId}|${s.mcuBackend}`;
+      const desiredKey = `${s.arenaId}|${s.selectedProfileId}|${s.selectedRobotId}|${backend}`;
       if (this.activeHilKey === desiredKey) return;
 
+      // A viewer taking over the very same seat already has a live session.
+      // Keep the running boards and scope timeline until an explicit new selection.
+      const adopt = !this.activeHilKey && s.mcuRuntime.backend === backend &&
+        (s.mcuRuntime.phase === 'running' || s.mcuRuntime.phase === 'starting');
       this.clearMcuConfigDebounceTimer();
       this.activeHilKey = desiredKey;
-      this.dispatchMcuStartHil(desiredKey);
+      if (!adopt) this.dispatchMcuStartHil(desiredKey, backend);
       return;
     }
 
@@ -1258,6 +1282,8 @@ export class LocalEngineBridge {
       this.lastRefereeSyncMs = 0;
       this.lastSyncedRefereeStage = null;
       this.lastSyncedRefereeResetSeq = null;
+      if (!s.lease.isSelfActiveController && s.capabilities.localEngineConnected &&
+          s.screen === 'arena' && s.controlSource === 'mcu' && s.selectedRobotId > 0) return;
       this.clearCachedMcuHilPose();
       if (s.mcuRuntime.phase !== 'idle') {
         s.resetMcuRuntime('idle');
@@ -3144,6 +3170,8 @@ export class LocalEngineBridge {
 
   dispose(): void {
     this.disposed = true;
+    this.syncScopeSubscription();
+    this.scopeSubscribed = false;
     this.wasEngineConnected = false;
     this.knownReadyEnginePort = null;
     this.pendingReadyEndpointPort = null;
