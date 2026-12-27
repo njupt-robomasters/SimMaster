@@ -129,7 +129,7 @@ public static class AssetSlotLocator
         var finishCue = FindFirstFile(Path.Combine("audio", "match_end.mp3"), Path.Combine("audio", "match_end.wav"));
 
         var emblem = FindFirstFile(Path.Combine("images", "brand", "emblem.png"));
-        var wordmark = FindFirstFile(Path.Combine("images", "brand", "wordmark.png"));
+        var wordmark = FindFirstFile(Path.Combine("images", "brand", "wordmark-white.svg"));
 
         var robotIconsDir = FindFirstDir(Path.Combine("images", "icons"));
 

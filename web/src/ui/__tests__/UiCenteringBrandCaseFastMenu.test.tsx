@@ -205,11 +205,13 @@ describe('2. Exact Mixed-Case Brand "SimMaster" Across All Sub-Pages & Static Sc
     const indexHtmlPath = path.resolve(__dirname, '../../../index.html');
     const indexHtml = fs.readFileSync(indexHtmlPath, 'utf8');
     expect(indexHtml).toContain('<title>SimMaster 机甲大师软件全流程仿真</title>');
+    expect(indexHtml).toContain('href="./assets/images/brand/app-icon.png"');
 
     const zhMenuHtml = renderWithI18n(<MainMenuPanel />, 'zh-CN');
     expect(zhMenuHtml).toContain('data-brand-tagline');
     expect(zhMenuHtml).toContain('机甲大师软件全流程仿真');
     expect(zhMenuHtml).toContain('SimMaster');
+    expect(zhMenuHtml).toContain('images/brand/wordmark-white.svg');
     expect(zhMenuHtml).not.toContain('ROBOMASTER');
     expect(zhMenuHtml).not.toContain('emblem.png');
     expect(zhMenuHtml.indexOf('机甲大师软件全流程仿真')).toBeLessThan(zhMenuHtml.indexOf('SimMaster'));

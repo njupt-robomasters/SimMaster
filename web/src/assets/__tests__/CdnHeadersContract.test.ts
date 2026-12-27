@@ -122,7 +122,9 @@ describe('Cloudflare Pages web/_headers CDN anti-stale cache contract', () => {
       '/assets/manifest.json',
       '/assets/arenas/manifest.json',
       '/assets/images/brand/emblem.png',
-      '/assets/images/brand/wordmark.png',
+      '/assets/images/brand/app-icon.png',
+      '/assets/images/brand/wordmark.svg',
+      '/assets/images/brand/wordmark-white.svg',
     ];
 
     for (const pathname of mustRevalidatePaths) {

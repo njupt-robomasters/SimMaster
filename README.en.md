@@ -1,10 +1,11 @@
 <div align="center">
 
-<img src="desktop/resources/icon.png" alt="SimMaster Logo" width="92" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/emblem.png" />
+  <img src="assets/images/brand/app-icon.png" alt="SimMaster" width="92" height="92" />
+</picture>
 
-# SimMaster
-
-### Full-Pipeline RoboMaster Software Simulation
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/images/brand/wordmark-white.svg" /><img src="assets/images/brand/wordmark.svg" alt="SimMaster" width="206" align="top" /></picture>&nbsp;&nbsp;机甲大师全流程仿真平台</h2>
 
 An open-source simulation platform for **RoboMaster 2027** covering **direct gameplay, MCU firmware emulation, auto-aim vision, and SLAM navigation**.<br />
 Launch the **Web edition** in your browser for instant 3D play and cross-network multiplayer; run the **Desktop edition** with bundled portable Renode to execute real STM32F407 / STM32H723 firmware and expose virtual Hikvision U3V / UVC industrial cameras, USB CDC serial ports, and Livox MID-360 LiDAR over USB/IP & UDP straight into your team's existing vision and navigation stacks.

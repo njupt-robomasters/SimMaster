@@ -348,7 +348,7 @@ export function TeamEmblem({
             className="h-[32px] w-[32px] object-contain"
           />
         ) : (
-          <span className="font-mono text-[24px] font-black text-white">R</span>
+          <span className="font-mono text-[24px] font-black italic text-white">S</span>
         )}
       </div>
     </div>

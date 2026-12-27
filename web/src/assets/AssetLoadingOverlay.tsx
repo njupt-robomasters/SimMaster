@@ -16,18 +16,7 @@ function EmblemMark({ emblemUrl }: { emblemUrl: string }) {
 
   if (imgFailed) {
     return (
-      <svg
-        viewBox="0 0 64 64"
-        className="w-12 h-12 text-sky-400"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={2.2}
-        aria-hidden="true"
-      >
-        <polygon points="32,6 56,20 56,44 32,58 8,44 8,20" className="fill-sky-500/10" />
-        <polygon points="32,16 46,24 46,40 32,48 18,40 18,24" className="stroke-sky-300/70" />
-        <circle cx="32" cy="32" r="5" className="fill-sky-400 stroke-none" />
-      </svg>
+      <span aria-hidden="true" className="text-5xl font-black italic text-white">S</span>
     );
   }
 

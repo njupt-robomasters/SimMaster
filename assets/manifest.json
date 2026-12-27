@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.13.0",
-  "generatedAtIso": "2026-12-26T23:45:41.166Z",
+  "generatedAtIso": "2026-12-27T00:26:54.128Z",
   "maxSingleFileBytes": 15018504,
-  "totalBytes": 71417729,
+  "totalBytes": 71299849,
   "bundles": {
     "core": {
       "id": "core",
       "labelKey": "assetBundle.core",
       "stage": 0,
       "kind": "core",
-      "totalBytes": 2040511,
-      "fileCount": 49,
+      "totalBytes": 1922631,
+      "fileCount": 50,
       "dependencies": []
     },
     "shared_arena_textures": {
@@ -815,8 +815,8 @@
     },
     {
       "path": "images/brand/app-icon.png",
-      "sizeBytes": 26258,
-      "sha256": "0510f8b9b28b5d540aa7251fb0eb3417ed12f6b0ec24fa491bdd64ef5699a36b",
+      "sizeBytes": 2942,
+      "sha256": "871452dd8f39b7167f9599416fdae0e0ef9be76350bacd5a1865d343a1ad969f",
       "contentType": "image/png",
       "bundleId": "core",
       "stage": 0,
@@ -824,18 +824,27 @@
     },
     {
       "path": "images/brand/emblem.png",
-      "sizeBytes": 26857,
-      "sha256": "3cffe89d7ce119b1feb5aabafe7f306a4e54f126e4e406a9d94f7a7aac4a9dc6",
+      "sizeBytes": 6602,
+      "sha256": "fa29b419bd781f0f6c0d367fcebbc3d45325badcc2ebd98e2cd4836474ae0c3e",
       "contentType": "image/png",
       "bundleId": "core",
       "stage": 0,
       "compression": "none"
     },
     {
-      "path": "images/brand/wordmark.png",
-      "sizeBytes": 76643,
-      "sha256": "e66151553a7701a5e19879776571b9804355e7bf380d077856acf586456a6912",
-      "contentType": "image/png",
+      "path": "images/brand/wordmark-white.svg",
+      "sizeBytes": 1167,
+      "sha256": "49e356d1fd58763ac5722fc19efae5fcb75774443f36d9dd93057a3bf1e42580",
+      "contentType": "image/svg+xml",
+      "bundleId": "core",
+      "stage": 0,
+      "compression": "none"
+    },
+    {
+      "path": "images/brand/wordmark.svg",
+      "sizeBytes": 1167,
+      "sha256": "70695017f9a782c0437e185d0aa0fe37eadb27ef62165b158877cd82db7aa57f",
+      "contentType": "image/svg+xml",
       "bundleId": "core",
       "stage": 0,
       "compression": "none"

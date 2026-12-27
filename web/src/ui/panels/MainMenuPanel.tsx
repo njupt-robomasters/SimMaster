@@ -324,8 +324,14 @@ export function MainMenuPanel({ onOpenSettings }: MainMenuPanelProps = {}) {
                 >
                   {t('web.brand.tagline')}
                 </span>
-                <h1 className="text-[48px] sm:text-[54px] font-black leading-[1.02] tracking-[0.03em] text-[#F5F9FD] mt-0.5">
-                  SimMaster
+                <h1 className="mt-0.5 flex h-[49px] sm:h-[55px] items-center">
+                  <img
+                    src="./assets/images/brand/wordmark-white.svg"
+                    width="315"
+                    height="46"
+                    alt="SimMaster"
+                    className="w-[280px] max-w-full sm:w-[315px]"
+                  />
                 </h1>
               </div>
             </div>

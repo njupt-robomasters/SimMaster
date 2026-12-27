@@ -38,7 +38,7 @@ public static class EngineAssetLocator
             MatchBattleTrackPath: ExistingFile(root, "audio", "match_loop.mp3") ?? ExistingFile(root, "audio", "match_loop.wav"),
             MatchFinishCuePath: ExistingFile(root, "audio", "match_end.mp3") ?? ExistingFile(root, "audio", "match_end.wav"),
             EmblemMarkPath: ExistingFile(root, "images", "brand", "emblem.png"),
-            BrandWordmarkPath: ExistingFile(root, "images", "brand", "wordmark.png"),
+            BrandWordmarkPath: ExistingFile(root, "images", "brand", "wordmark-white.svg"),
             RobotIconsDir: ExistingDir(root, "images", "icons"),
             Rmuc2027MinimapTopPath: ExistingFile(root, "arenas", "rmuc2027_7v7", "minimap.png"),
             Rmul3v3FieldGlbPath: ExistingFile(root, "arenas", "rmul2027_3v3", "field.glb"),
