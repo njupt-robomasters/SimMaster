@@ -147,7 +147,27 @@ describe('STUN mapping evidence', () => {
     expect((await detector.detect(servers)).natType).toBe('unknown');
     second = true;
     expect((await detector.detect(servers, true)).natType).toBe('NAT1-3');
-    expect((await detector.detect([{ urls: [A, A.toUpperCase()] }])).natType).toBe('unknown');
+    for (const alias of [A.toUpperCase(), 'stun:a.example.', 'stun:a.example:03478']) {
+      expect((await detector.detect([{ urls: [A, alias] }])).natType).toBe('unknown');
+    }
+  });
+
+  it('uses completed ICE events even when optional local stats miss the deadline', async () => {
+    FakePeer.respond = (pc) => {
+      if (pc.urls.length > 1) {
+        pc.getStats = async () => new Promise((resolve) => setTimeout(() => resolve(pc.stats), 30));
+        setTimeout(() => {
+          pc.emit(reflexive(A));
+          pc.emit(reflexive(B));
+          pc.complete();
+        }, 4490);
+      } else pc.complete();
+    };
+    const task = detector.detect(servers);
+    await vi.advanceTimersByTimeAsync(4500);
+    expect((await task).natType).toBe('NAT1-3');
+    await vi.advanceTimersByTimeAsync(30);
+    for (const peer of FakePeer.peers) expect(peer.close).toHaveBeenCalledOnce();
   });
 
   it('rejects isolated-only success and times out without inferring a cone from partial samples', async () => {

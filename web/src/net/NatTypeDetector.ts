@@ -50,16 +50,13 @@ function publicIPv6(address: string): boolean {
   }
 }
 
-function stunHost(url: string): string {
-  const match = /^stuns?:(\[[^\]]+\]|[^:/?\s@]+)(?::(\d+))?(?:\?.*)?$/i.exec(url);
-  if (!match || (match[2] && !validPort(Number(match[2])))) return '';
-  return match[1].toLowerCase().replace(/\.$/, '');
-}
-
 function stunKey(url: string): string {
-  if (!stunHost(url)) return '';
-  const [base] = url.toLowerCase().split('?');
-  return /\]:\d+$|^[^:]+:[^:]+:\d+$/.test(base) ? base : base + (base.startsWith('stuns:') ? ':5349' : ':3478');
+  const match = /^(stuns?):(\[[^\]]+\]|[^:/?\s@]+)(?::(\d+))?(?:\?.*)?$/.exec(url.toLowerCase());
+  if (!match) return '';
+  const [, scheme, hostname, portText] = match;
+  const host = hostname.replace(/\.$/, '');
+  const port = portText ? Number(portText) : scheme === 'stuns' ? 5349 : 3478;
+  return host && validPort(port) ? scheme + ':' + host + ':' + port : '';
 }
 
 function isIPv4Reflection(c: Observation): boolean {
@@ -140,7 +137,8 @@ function gather(iceServers: RTCIceServer[], signal: AbortSignal, relayOnly = fal
     let finished = false;
     let readingStats = false;
     const cancel = () => finish('cancelled');
-    const timer = setTimeout(() => finish('timeout'), PROBE_TIMEOUT_MS);
+    // Optional stats may lag an already completed ICE gathering. Keep its events usable.
+    const timer = setTimeout(() => finish(readingStats ? null : 'timeout'), PROBE_TIMEOUT_MS);
     function finish(failure: string | null = null): void {
       if (finished) return;
       finished = true;
@@ -219,7 +217,7 @@ function splitServers(iceServers: RTCIceServer[]): ProbeConfig {
 }
 
 async function probe({ stunUrls, turnServers }: ProbeConfig, signal: AbortSignal): Promise<NatReport> {
-  const servers = stunUrls.filter(stunHost).map((urls) => ({ urls }));
+  const servers = stunUrls.filter(stunKey).map((urls) => ({ urls }));
   const shared = gather(servers, signal);
   const relay = turnServers.length ? gather(turnServers, signal, true) : null;
   const isolated: Gathering[] = [];
@@ -228,7 +226,7 @@ async function probe({ stunUrls, turnServers }: ProbeConfig, signal: AbortSignal
     while (index < stunUrls.length) {
       const i = index++;
       const url = stunUrls[i];
-      if (!stunHost(url)) {
+      if (!stunKey(url)) {
         isolated[i] = { candidates: [], errors: [], elapsedMs: 0, failure: 'invalid-url' };
       } else {
         isolated[i] = await (servers.length === 1 ? shared : gather([{ urls: url }], signal));

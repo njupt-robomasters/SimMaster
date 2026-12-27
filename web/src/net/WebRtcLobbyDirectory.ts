@@ -34,10 +34,9 @@ export interface WebRtcLobbyDirectoryOptions {
 export class WebRtcLobbyDirectory {
   private readonly options: WebRtcLobbyDirectoryOptions;
   private readonly instanceId = `wld_${bytesToHex(getRandomBytes(6))}`;
-  private scan = Promise.resolve();
+  private scan?: Promise<void>;
   private finishScan?: () => void;
   private queryGrace?: ReturnType<typeof setTimeout>;
-  private readonly pendingBrokers = new Set<string>();
   private readonly mqttClients: DirectMqttLobbyClient[] = [];
   private readonly standbyMqttUrls: string[] = [];
   private readonly activeMqttUrlSet = new Set<string>();
@@ -74,7 +73,6 @@ export class WebRtcLobbyDirectory {
     }
     this.started = true;
 
-    this.beginScan();
     this.startDirectMqttLobbyClients();
 
     const announceMs = Math.max(1500, this.options.announceIntervalMs ?? 5000);
@@ -88,17 +86,12 @@ export class WebRtcLobbyDirectory {
     }, 3000);
   }
 
-  /** The UI waits on this separately from startup, so hosts can publish at once. */
+  /** Start the budget on foreground entry, never during the menu preconnection. */
   waitForInitialScan(): Promise<void> {
-    return this.scan;
-  }
-
-  notifyRoomFound(): void {
-    this.finishScan?.();
-  }
-
-  private beginScan(): void {
-    if (this.finishScan || this.discovered.size) return;
+    if (this.scan) return this.scan;
+    if (!this.started || this.discovered.size || !this.mqttClients.some((c) => c.hasActiveSocket)) {
+      return Promise.resolve();
+    }
     this.scan = new Promise<void>((resolve) => {
       const limit = setTimeout(() => this.finishScan?.(), INITIAL_SCAN_LIMIT_MS);
       this.finishScan = () => {
@@ -106,34 +99,37 @@ export class WebRtcLobbyDirectory {
         clearTimeout(this.queryGrace);
         this.queryGrace = undefined;
         this.finishScan = undefined;
-        this.pendingBrokers.clear();
         resolve();
       };
     });
+    // queryNow() already sent the foreground query if SUBACK arrived in the menu.
+    if (this.mqttClients.some((c) => c.isReady)) this.startQueryGrace();
+    return this.scan;
+  }
+
+  notifyRoomFound(): void {
+    this.finishScan?.();
+  }
+
+  private startQueryGrace(): void {
+    if (this.finishScan && !this.queryGrace) {
+      this.queryGrace = setTimeout(() => this.finishScan?.(), FIRST_QUERY_GRACE_MS);
+    }
   }
 
   private query(client: DirectMqttLobbyClient): void {
     const sent = client.publish(MQTT_LOBBY_QUERY_TOPIC,
       JSON.stringify({ kind: 'query', fromId: this.instanceId } satisfies LobbyBeaconMessage));
-    if (sent && this.finishScan && !this.queryGrace) {
-      this.queryGrace = setTimeout(() => this.finishScan?.(), FIRST_QUERY_GRACE_MS);
-    }
+    if (sent) this.startQueryGrace();
   }
 
   queryNow(): void {
     if (!this.started) return;
-    this.beginScan();
-    // A menu preconnection can fail just before the lobby mounts. Only a live
-    // attempt can answer this scan. A broker in backoff must not hold it open.
-    if (this.finishScan) {
-      for (const client of this.mqttClients) this.pendingBrokers.add(client.url);
-    }
+    if (!this.finishScan) this.scan = undefined;
     for (const client of this.mqttClients) {
       client.reconnectIfNeeded();
-      if (!client.hasActiveSocket) this.pendingBrokers.delete(client.url);
       this.query(client);
     }
-    if (!this.pendingBrokers.size && !this.queryGrace) this.finishScan?.();
     this.broadcastHostedEntry();
   }
 
@@ -157,6 +153,7 @@ export class WebRtcLobbyDirectory {
     this.started = false;
 
     this.finishScan?.();
+    this.scan = undefined;
 
     if (this.hostedEntry) {
       this.broadcastMessage({ kind: 'withdraw', fromId: this.instanceId, roomId: this.hostedEntry.roomId });
@@ -184,10 +181,7 @@ export class WebRtcLobbyDirectory {
 
   private startDirectMqttLobbyClients(): void {
     const wsCtor = this.options.mqttWebSocketImpl ?? (typeof window !== 'undefined' ? window.WebSocket as unknown as MqttLobbyWebSocketConstructorLike : undefined);
-    if (!wsCtor) {
-      this.finishScan?.();
-      return;
-    }
+    if (!wsCtor) return;
 
     const allUrls = Array.from(
       new Set(
@@ -200,8 +194,6 @@ export class WebRtcLobbyDirectory {
     this.standbyMqttUrls.length = 0;
     this.standbyMqttUrls.push(...allUrls.slice(3));
 
-    if (!initialUrls.length) this.finishScan?.();
-    for (const url of initialUrls) this.pendingBrokers.add(url);
     for (const url of initialUrls) {
       this.attachMqttLobbyClient(url, wsCtor);
     }
@@ -210,7 +202,6 @@ export class WebRtcLobbyDirectory {
   private attachMqttLobbyClient(url: string, wsCtor: MqttLobbyWebSocketConstructorLike): void {
     if (!this.started || this.activeMqttUrlSet.has(url)) return;
     this.activeMqttUrlSet.add(url);
-    if (this.finishScan) this.pendingBrokers.add(url);
     const client = new DirectMqttLobbyClient({
       subackFallbackMs: null,
       url,
@@ -229,9 +220,8 @@ export class WebRtcLobbyDirectory {
       },
       onDisconnected: () => {
         this.options.onMqttRelayHealthChange?.(url, false);
-        this.pendingBrokers.delete(url);
         this.promoteStandbyMqttBrokerIfAvailable(wsCtor);
-        if (!this.pendingBrokers.size && !this.queryGrace) this.finishScan?.();
+        if (!this.queryGrace && !this.mqttClients.some((c) => c.hasActiveSocket)) this.finishScan?.();
       },
     });
     this.mqttClients.push(client);

@@ -421,6 +421,67 @@ describe('Join Match Instant Auto-Discovery', () => {
     expect(broker.clients.size).toBe(0);
   });
 
+  it.each([
+    { entryMs: 4400, subackMs: 4450 },
+    { entryMs: 1090, subackMs: 300 },
+  ])('starts the scan budget at entry ($entryMs ms), even near a menu deadline or query expiry', async ({ entryMs, subackMs }) => {
+    vi.useFakeTimers();
+    const broker = createStrictMqttBrokerMock({ openDelayMs: 100, connackDelayMs: 100, subackDelayMs: subackMs - 200 });
+    const url = 'wss://menu.example/mqtt';
+    const manager = new UnifiedMultiplayerManager({
+      relayPool: new RelayPool([{ id: 'menu', kind: 'mqtt', url, enabled: true, latencyMs: null, status: 'unknown' }], false),
+      mqttWebSocketImpl: broker.WsCtor, enableBroadcastChannel: false,
+    });
+    bindMultiplayerStoreSync(manager);
+    try {
+      await manager.startLobbyDiscovery();
+      await vi.advanceTimersByTimeAsync(entryMs);
+      useAppStore.getState().registerCommands({ refreshRooms: () => manager.refreshDiscovery() });
+      useAppStore.getState().enterMultiplayer();
+      const view = await mount(<UnifiedMultiplayerLobby />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(broker.clients.size).toBe(1);
+      expect(broker.publishedBeforeSuback).toHaveLength(0);
+      expect(broker.publishedAfterSuback.filter(({ topic }) => topic.endsWith('/query'))).toHaveLength(subackMs < entryMs ? 2 : 1);
+      expect(view.querySelector('[data-lobby-empty-state="scanning"]')).toBeTruthy();
+      expect(view.textContent).not.toContain('暂未发现可用公开房间');
+      await act(async () => {
+        const [socket] = broker.clients;
+        socket.onmessage?.({ data: buildMqttPublish('simmaster/v1/lobby/rooms/' + SAMPLE_ROOM.roomId,
+          JSON.stringify({ kind: 'announce', entry: SAMPLE_ROOM })) });
+      });
+      expect(view.textContent).toContain(SAMPLE_ROOM.roomName);
+      expect(view.querySelector('[data-lobby-empty-state]')).toBeNull();
+    } finally {
+      unmountMounted();
+      await manager.dispose();
+    }
+  });
+
+  it('gives a preconnected empty lobby only one query grace, including overlapping refreshes', async () => {
+    vi.useFakeTimers();
+    const broker = createStrictMqttBrokerMock({ openDelayMs: 100, connackDelayMs: 100, subackDelayMs: 100 });
+    const dir = new WebRtcLobbyDirectory({ mqttRelayUrls: ['wss://a.example/mqtt'], mqttWebSocketImpl: broker.WsCtor });
+    try {
+      await dir.start();
+      await vi.advanceTimersByTimeAsync(1000);
+      for (let scan = 0; scan < 2; scan++) {
+        dir.queryNow();
+        const done = vi.fn();
+        const pending = dir.waitForInitialScan();
+        void pending.then(done);
+        await vi.advanceTimersByTimeAsync(799);
+        expect(done).not.toHaveBeenCalled();
+        dir.queryNow();
+        expect(dir.waitForInitialScan()).toBe(pending);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(done).toHaveBeenCalledOnce();
+      }
+    } finally {
+      await dir.stop();
+    }
+  });
+
   it('does not count an already failed menu connection as a pending broker on entry', async () => {
     vi.useFakeTimers();
     const broker = createStrictMqttBrokerMock({ openDelayMs: 1800, connackDelayMs: 100, subackDelayMs: 100 });
