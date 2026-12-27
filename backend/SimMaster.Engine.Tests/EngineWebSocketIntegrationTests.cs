@@ -377,6 +377,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         var welcome = (await ReceiveTypeAsync(ws, "engine.welcome", e => e.Id == "h-fw"))
             .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
         var initialUp = welcome.McuBoards.First(b => b.BoardId == "up");
+        Assert.False(initialUp.UserFirmware);
         var factoryUpElf = initialUp.FirmwarePath;
         Assert.True(File.Exists(factoryUpElf));
 
@@ -395,15 +396,32 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
 
         // 2. Valid ARM ELF32 persists via BoardStorage.ImportFirmware and records profile-scoped MIPS override.
         var customElf = Path.Combine(_tempRoot, "custom_up.elf");
-        File.Copy(factoryUpElf, customElf, overwrite: true);
+        byte[] original = await File.ReadAllBytesAsync(factoryUpElf);
+        await File.WriteAllBytesAsync(customElf, original);
         await SendEnvelopeAsync(ws, "fw-ok", "mcu.loadFirmware", new McuLoadFirmwarePayload("wheel_leg", "up", customElf, Mips: 62));
         var okResp = (await ReceiveTypeAsync(ws, "mcu.telemetry", e => e.Id == "fw-ok"))
             .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!;
         var upAfterImport = okResp.Boards.First(b => b.BoardId == "up");
+        Assert.True(upAfterImport.UserFirmware);
         Assert.Null(upAfterImport.FaultText);
         Assert.Equal(expectedOverridePath, Path.GetFullPath(upAfterImport.FirmwarePath));
         Assert.True(File.Exists(expectedOverridePath));
         Assert.Equal(62, upAfterImport.Mips);
+
+        byte[] rewritten = [.. original, 1];
+        await File.WriteAllBytesAsync(customElf, rewritten);
+        await SendEnvelopeAsync(ws, "fw-update", "mcu.loadFirmware", new McuLoadFirmwarePayload("wheel_leg", "up", customElf));
+        var updated = (await ReceiveTypeAsync(ws, "mcu.telemetry", e => e.Id == "fw-update"))
+            .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!.Boards.First(b => b.BoardId == "up");
+        Assert.True(updated.UserFirmware);
+        Assert.Equal(expectedOverridePath, updated.FirmwarePath);
+        Assert.Equal(rewritten, await File.ReadAllBytesAsync(updated.FirmwarePath));
+
+        await SendEnvelopeAsync(ws, "rst-restart", "mcu.resetBoard", new McuResetBoardPayload("up", "Restart"));
+        var restarted = (await ReceiveTypeAsync(ws, "mcu.telemetry", e => e.Id == "rst-restart"))
+            .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!.Boards.First(b => b.BoardId == "up");
+        Assert.True(restarted.UserFirmware);
+        Assert.Equal(expectedOverridePath, restarted.FirmwarePath);
 
         // 3. Offline Clear removes flash_nv.bin & w25q64.bin while preserving imported firmware.elf and refreshing FirmwarePath.
         var boardStorageDir = Path.GetDirectoryName(expectedOverridePath)!;
@@ -416,6 +434,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         var clearResp = (await ReceiveTypeAsync(ws, "mcu.telemetry", e => e.Id == "rst-clear"))
             .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!;
         var upAfterClear = clearResp.Boards.First(b => b.BoardId == "up");
+        Assert.True(upAfterClear.UserFirmware);
         Assert.False(File.Exists(nvFile));
         Assert.False(File.Exists(extFile));
         Assert.True(File.Exists(expectedOverridePath));
@@ -427,6 +446,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         var restoreResp = (await ReceiveTypeAsync(ws, "mcu.telemetry", e => e.Id == "rst-restore"))
             .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!;
         var upAfterRestore = restoreResp.Boards.First(b => b.BoardId == "up");
+        Assert.False(upAfterRestore.UserFirmware);
         Assert.False(File.Exists(expectedOverridePath));
         Assert.Equal(Path.GetFullPath(factoryUpElf), Path.GetFullPath(upAfterRestore.FirmwarePath));
         Assert.Null(upAfterRestore.FaultText);

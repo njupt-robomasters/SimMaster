@@ -54,6 +54,7 @@ internal sealed class McuHilSessionCoordinator(
     private readonly object _stateGate = new();
     private readonly SemaphoreSlim _mcuGate = new(1, 1);
     private readonly Dictionary<string, McuBoardTelemetryDto> _mcuBoards = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, BoardFirmwarePaths> _firmwarePaths = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<BoardMipsKey, int> _boardMipsOverrides = new(BoardMipsKeyComparer.Instance);
     private readonly Dictionary<string, string> _boardFaultOverrides = new(StringComparer.OrdinalIgnoreCase);
     private readonly ISystemCpuSampler _systemCpuSampler = PlatformServices.Current.CreateSystemCpuSampler();
@@ -570,11 +571,9 @@ internal sealed class McuHilSessionCoordinator(
             bool wasRunning = IsRunning;
             if (wasRunning)
             {
-                // Release BoardStorage .lock held by active MCU session before importing firmware.
-                await StopUnlockedAsync().ConfigureAwait(false);
-                var storedPath = McuSimulation.ImportBoardFirmware(paths.ConfigDir, descriptor.ProfileId, board, firmwarePath);
-                logInfo("MCU", $"Imported firmware for '{descriptor.ProfileId}/{board.BoardId}' into BoardStorage ({storedPath}); restarting HIL.");
-                var status = await StartOrRestartUnlockedAsync(board.BoardId, pendingImport: null, armFirstBoardIfEmpty: false, ct).ConfigureAwait(false);
+                // Import only after the current backend has released BoardStorage.
+                var import = new PendingFirmwareImport(descriptor.ProfileId, board, firmwarePath);
+                var status = await StartOrRestartUnlockedAsync(board.BoardId, import, armFirstBoardIfEmpty: false, ct).ConfigureAwait(false);
                 if (getMessenger() is { } messenger)
                     await messenger.BroadcastAsync("mcu.hilStatus", status, ct: ct).ConfigureAwait(false);
                 await BroadcastTelemetryAsync(clientId, reqId, ct).ConfigureAwait(false);
@@ -599,6 +598,7 @@ internal sealed class McuHilSessionCoordinator(
                         _mcuBoards[board.BoardId] = cur with
                         {
                             FirmwarePath = storedPath,
+                            UserFirmware = true,
                             Mips = mips,
                             FaultText = null
                         };
@@ -608,6 +608,16 @@ internal sealed class McuHilSessionCoordinator(
             }
         }
         finally { ReleaseGateSafe(); }
+    }
+
+    private void RefreshBoardFirmwareLocked(string boardId, long resetThroughUs = 0)
+    {
+        _boardFaultOverrides.Remove(boardId);
+        if (!_mcuBoards.TryGetValue(boardId, out var current) || !_firmwarePaths.TryGetValue(boardId, out var firmware))
+            return;
+        firmware.ResetThroughUs = resetThroughUs;
+        var (user, path) = firmware.ReadStorage();
+        _mcuBoards[boardId] = current with { UserFirmware = user, FirmwarePath = path, FaultText = null };
     }
 
     public async Task HandleResetBoardAsync(string clientId, McuResetBoardPayload? req, string? reqId, CancellationToken ct)
@@ -632,21 +642,8 @@ internal sealed class McuHilSessionCoordinator(
                 {
                     await sim.ResetBoardAsync(canonicalBoardId, action).ConfigureAwait(false);
                     logInfo("MCU", $"Board '{canonicalBoardId}' reset ({action}).");
-                    var refreshedPath = descriptor is not null && board is not null
-                        ? McuSimulation.ResolveBoardFirmwarePath(paths.ConfigDir, descriptor.ProfileId, board)
-                        : null;
                     lock (_stateGate)
-                    {
-                        _boardFaultOverrides.Remove(canonicalBoardId);
-                        if (_mcuBoards.TryGetValue(canonicalBoardId, out var cur))
-                        {
-                            _mcuBoards[canonicalBoardId] = cur with
-                            {
-                                FirmwarePath = refreshedPath ?? cur.FirmwarePath,
-                                FaultText = null
-                            };
-                        }
-                    }
+                        RefreshBoardFirmwareLocked(canonicalBoardId, sim.Snapshot?.TimeUs ?? 0);
                 }
                 catch (Exception ex)
                 {
@@ -671,17 +668,7 @@ internal sealed class McuHilSessionCoordinator(
                             : McuSimulation.ClearBoardStorage(paths.ConfigDir, descriptor.ProfileId, board);
                         logInfo("MCU", $"Board '{board.BoardId}' {action} completed offline (firmware={refreshedPath}).");
                         lock (_stateGate)
-                        {
-                            _boardFaultOverrides.Remove(board.BoardId);
-                            if (_mcuBoards.TryGetValue(board.BoardId, out var cur))
-                            {
-                                _mcuBoards[board.BoardId] = cur with
-                                {
-                                    FirmwarePath = refreshedPath,
-                                    FaultText = null
-                                };
-                            }
-                        }
+                            RefreshBoardFirmwareLocked(board.BoardId);
                     }
                     catch (Exception ex)
                     {
@@ -692,13 +679,8 @@ internal sealed class McuHilSessionCoordinator(
             }
             else if (descriptor is not null && board is not null)
             {
-                var refreshedPath = McuSimulation.ResolveBoardFirmwarePath(paths.ConfigDir, descriptor.ProfileId, board);
                 lock (_stateGate)
-                {
-                    _boardFaultOverrides.Remove(board.BoardId);
-                    if (_mcuBoards.TryGetValue(board.BoardId, out var cur))
-                        _mcuBoards[board.BoardId] = cur with { FirmwarePath = refreshedPath, FaultText = null };
-                }
+                    RefreshBoardFirmwareLocked(board.BoardId);
             }
 
             await BroadcastTelemetryAsync(clientId, reqId, ct).ConfigureAwait(false);
@@ -893,7 +875,8 @@ internal sealed class McuHilSessionCoordinator(
         {
             try
             {
-                McuSimulation.ImportBoardFirmware(paths.ConfigDir, import.ProfileId, import.Board, import.SourceElfPath);
+                var storedPath = McuSimulation.ImportBoardFirmware(paths.ConfigDir, import.ProfileId, import.Board, import.SourceElfPath);
+                logInfo("MCU", $"Imported firmware for '{import.ProfileId}/{import.Board.BoardId}' into BoardStorage ({storedPath}); restarting HIL.");
             }
             catch (Exception ex)
             {
@@ -1078,7 +1061,7 @@ internal sealed class McuHilSessionCoordinator(
                     _openOcdLastError = openOcdFault;
                     _phase = "running";
                     McuHilBridgeSupport.ApplyStartedBoardsLocked(
-                        _mcuBoards, paths.ConfigDir, descriptor.ProfileId, ecu, mipsOverridesCopy,
+                        _mcuBoards, _firmwarePaths, ecu, mipsOverridesCopy,
                         startedSim, armedDebugBoard, _openOcdGdbPort, openOcdConnected, openOcdFault);
                     _hilWorld = world;
                     _mcuSimulation = startedSim;
@@ -1116,12 +1099,20 @@ internal sealed class McuHilSessionCoordinator(
         catch (Exception ex) { logWarn("MCU", $"Error stopping McuSimulation: {ex.Message}"); }
     }
 
-    private void ResetBoardsToStoppedLocked()
+    private void ResetBoardsToStoppedLocked(bool refreshFirmware = false)
     {
         foreach (var key in _mcuBoards.Keys.ToArray())
         {
-            _mcuBoards[key] = _mcuBoards[key] with
+            var board = _mcuBoards[key];
+            // A debugger can program while the world is paused, or just
+            // before shutdown, without another Wire sample reaching us.
+            var (user, path) = refreshFirmware && _firmwarePaths.TryGetValue(key, out var paths)
+                ? paths.ReadStorage()
+                : (board.UserFirmware, board.FirmwarePath);
+            _mcuBoards[key] = board with
             {
+                UserFirmware = user,
+                FirmwarePath = path,
                 Running = false,
                 SimSpeedRatio = 0.0,
                 GdbConnected = false,
@@ -1210,7 +1201,7 @@ internal sealed class McuHilSessionCoordinator(
         lock (_stateGate)
         {
             _phase = "idle";
-            ResetBoardsToStoppedLocked();
+            ResetBoardsToStoppedLocked(refreshFirmware: hadSim);
         }
         if (hadSim) NotifyCdcChannelsChanged([]);
     }
@@ -1228,6 +1219,7 @@ internal sealed class McuHilSessionCoordinator(
                     logWarn("MCU", $"MCU HIL terminated with fault: {failure.Message}");
                     mcuLogs.AppendFormatted("ERROR", "MCU-HIL", failure.Message);
                     StopOpenOcdSafe();
+                    lock (_stateGate) ResetBoardsToStoppedLocked(refreshFirmware: true);
                     ApplyBoardFault(null, failure.Message);
                     NotifyCdcChannelsChanged([]);
                     if (getMessenger() is { } errMessenger)
@@ -1249,7 +1241,7 @@ internal sealed class McuHilSessionCoordinator(
                         lock (_stateGate)
                         {
                             _phase = "idle";
-                            ResetBoardsToStoppedLocked();
+                            ResetBoardsToStoppedLocked(refreshFirmware: true);
                         }
                         NotifyCdcChannelsChanged([]);
                         if (getMessenger() is { } doneMessenger)
@@ -1304,8 +1296,9 @@ internal sealed class McuHilSessionCoordinator(
                 int gdbPort;
                 lock (_stateGate)
                 {
+                    if (!ReferenceEquals(_mcuSimulation, sim)) break;
                     motorsDto = McuHilBridgeSupport.ApplySnapshotToBoardsLocked(
-                        _mcuBoards, snap, sim.IsRunning, localScale,
+                        _mcuBoards, _firmwarePaths, snap, sim.IsRunning, localScale,
                         _debugBoard, _openOcdGdbPort, IsOpenOcdAliveLocked(), _openOcdLastError,
                         _boardFaultOverrides);
                     boardsSnapshot = GetBoardsSnapshotLocked();
@@ -1383,7 +1376,7 @@ internal sealed class McuHilSessionCoordinator(
     {
         var profileMips = BuildProfileMipsMapLocked(profileId);
         _boardFaultOverrides.Clear();
-        McuHilBridgeSupport.InitializeBoardsLocked(_mcuBoards, assets, paths.ConfigDir, profileId, profileMips, logWarn);
+        McuHilBridgeSupport.InitializeBoardsLocked(_mcuBoards, _firmwarePaths, assets, paths.ConfigDir, profileId, profileMips, logWarn);
 
         if (!string.IsNullOrEmpty(_debugBoard))
         {

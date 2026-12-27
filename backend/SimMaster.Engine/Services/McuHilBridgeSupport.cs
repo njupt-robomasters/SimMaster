@@ -9,6 +9,21 @@ using SimMaster.Referee;
 
 namespace SimMaster.Engine.Services;
 
+// The MCU reports the source bit, never a path. Bind both paths to the same
+// profile and board once, including before the first OpenOCD program.
+internal sealed class BoardFirmwarePaths(string configDir, string profileId, McuBoard board)
+{
+    private readonly string _userPath = new BoardStorage(configDir, profileId, board).OverridePath;
+    public long ResetThroughUs { get; set; }
+    public string Select(bool user) => user ? _userPath : board.FactoryElf;
+
+    public (bool User, string Path) ReadStorage()
+    {
+        bool user = McuSimulation.HasUserBoardFirmware(configDir, profileId, board);
+        return (user, Select(user));
+    }
+}
+
 /// <summary>
 /// Pure HIL DTO mappers (MatchSnapshot -> RefereeState, McuSnapshot -> telemetry/pose DTOs,
 /// prop/remote-obstacle conversions) and OpenOCD child-process lifecycle helper.
@@ -620,6 +635,7 @@ internal static class McuHilBridgeSupport
 
     public static IReadOnlyList<McuMotorTelemetryDto>? ApplySnapshotToBoardsLocked(
         Dictionary<string, McuBoardTelemetryDto> boards,
+        IReadOnlyDictionary<string, BoardFirmwarePaths> firmware,
         McuSnapshot? snap,
         bool isRunning,
         double localScale,
@@ -650,6 +666,19 @@ internal static class McuHilBridgeSupport
                 : (boardFaultOverrides is not null && boardFaultOverrides.TryGetValue(b.BoardId, out var loadErr)
                     ? loadErr
                     : (isDebugTarget ? openOcdError : null));
+            bool userFirmware = existing.UserFirmware;
+            string firmwarePath = existing.FirmwarePath;
+            if (userFirmware != b.UserFirmware)
+            {
+                // A reset can complete between two 100 Hz samples, or while
+                // the world is frozen. Never replay a pre-reset source bit.
+                var paths = firmware[b.BoardId];
+                if (snap.TimeUs > paths.ResetThroughUs)
+                {
+                    userFirmware = b.UserFirmware;
+                    firmwarePath = paths.Select(userFirmware);
+                }
+            }
             boards[b.BoardId] = existing with
             {
                 Running = !b.Offline && isRunning,
@@ -661,7 +690,8 @@ internal static class McuHilBridgeSupport
                 CanRxRateHz = Math.Round(fbHzByBoard.GetValueOrDefault(b.BoardId), 1),
                 FaultText = fault,
                 UptimeUs = b.UptimeUs,
-                UserFirmware = b.UserFirmware
+                UserFirmware = userFirmware,
+                FirmwarePath = firmwarePath
             };
         }
 
@@ -818,6 +848,7 @@ internal static class McuHilBridgeSupport
 
     public static void InitializeBoardsLocked(
         Dictionary<string, McuBoardTelemetryDto> boards,
+        Dictionary<string, BoardFirmwarePaths> firmware,
         AssetSlotPaths assets,
         string configDir,
         string profileId,
@@ -825,6 +856,7 @@ internal static class McuHilBridgeSupport
         Action<string, string> logWarn)
     {
         boards.Clear();
+        firmware.Clear();
         try
         {
             var desc = EngineAssetLocator.ResolveRobotDescriptor(assets, profileId);
@@ -835,8 +867,9 @@ internal static class McuHilBridgeSupport
                 foreach (var board in ecu.Boards)
                 {
                     var spec = desc.Boards.FirstOrDefault(s => string.Equals(s.Id, board.BoardId, StringComparison.OrdinalIgnoreCase));
-                    var firmwarePath = McuSimulation.ResolveBoardFirmwarePath(configDir, desc.ProfileId, board);
-                    var hasUserFirmware = McuSimulation.HasUserBoardFirmware(configDir, desc.ProfileId, board);
+                    var paths = new BoardFirmwarePaths(configDir, desc.ProfileId, board);
+                    firmware[board.BoardId] = paths;
+                    var (hasUserFirmware, firmwarePath) = paths.ReadStorage();
                     var mips = profileMipsOverrides is not null && profileMipsOverrides.TryGetValue(board.BoardId, out var ovMips) && ovMips > 0
                         ? ovMips
                         : board.Mips;
@@ -885,8 +918,7 @@ internal static class McuHilBridgeSupport
 
     public static void ApplyStartedBoardsLocked(
         Dictionary<string, McuBoardTelemetryDto> boards,
-        string configDir,
-        string profileId,
+        IReadOnlyDictionary<string, BoardFirmwarePaths> firmware,
         EcuPackage ecu,
         IReadOnlyDictionary<string, McuBoardOverride> profileMipsOverrides,
         McuSimulation sim,
@@ -897,8 +929,7 @@ internal static class McuHilBridgeSupport
     {
         foreach (var b in ecu.Boards)
         {
-            var elf = McuSimulation.ResolveBoardFirmwarePath(configDir, profileId, b);
-            var hasUserFirmware = McuSimulation.HasUserBoardFirmware(configDir, profileId, b);
+            var (hasUserFirmware, elf) = firmware[b.BoardId].ReadStorage();
             var mips = profileMipsOverrides.TryGetValue(b.BoardId, out var ovM) && ovM.Mips is > 0 ? ovM.Mips.Value : b.Mips;
             bool isDebugTarget = !string.IsNullOrEmpty(debugBoard)
                 && string.Equals(debugBoard, b.BoardId, StringComparison.OrdinalIgnoreCase);

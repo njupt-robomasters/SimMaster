@@ -6,7 +6,7 @@ public sealed class BoardStorage
 {
     private readonly McuBoard board;
     internal string DirectoryPath { get; }
-    private string OverridePath => Path.Combine(DirectoryPath, "firmware.elf");
+    public string OverridePath => Path.Combine(DirectoryPath, "firmware.elf");
     public string FirmwarePath => File.Exists(OverridePath) ? OverridePath : board.FactoryElf;
     public bool HasUserFirmware => File.Exists(OverridePath);
 
