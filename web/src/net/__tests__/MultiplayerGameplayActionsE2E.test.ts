@@ -19,6 +19,7 @@ import {
   TurnCredentialResolver,
   type BroadcastChannelConstructorLike,
   type BroadcastChannelLike,
+  type FireShotMsg,
 } from '@/net';
 import {
   createRuntimeCommandBus,
@@ -278,6 +279,38 @@ function stepDriveForward(
 }
 
 describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () => {
+  it('relays the measured discharge policy and charges residual 17 mm shots past zero ammo and the heat limit', async () => {
+    const { host, guest, pumpBoth } = await setupHostAndGuest7v7();
+    try {
+      const received: FireShotMsg[] = [];
+      host.mp.onEnvelope((_sender, _channel, envelope) => {
+        if (envelope.fireShot) received.push(envelope.fireShot);
+      });
+      guest.session.setRobotParameters({ directControlHeatProtectionEnabled: true });
+      host.commands.applyRefereeCommand!('start-match');
+      host.commands.applyRefereeCommand!('skip-to-match');
+      await pumpBoth();
+      const robot = () => host.session.getLatestMatchSnapshot().robots.find(r => r.robotId === 103)!;
+      expect(robot().ammoRemaining).toBe(0);
+      const count = Math.floor(robot().heatLimit / 10) + 1;
+      guest.session.setControlSource('mcu');
+      for (let i = 0; i < count; i++) {
+        guest.session.applyMcuDischargedShot(103, { x: -4, y: 0, z: 1 }, { x: 0, y: 0, z: 24 });
+      }
+      await flushMicrotasks();
+      expect(received).toHaveLength(count);
+      expect(received.every(shot => shot.measuredDischarge && !shot.protectHeat)).toBe(true);
+      expect(robot()).toMatchObject({ ammoRemaining: -count, currentHeat: 10 * count, isHeatLocked: true });
+      expect(host.session.getBallisticsEngine().activeProjectiles).toHaveLength(count);
+      host.bridge.pumpNow(undefined, true);
+      await flushMicrotasks();
+      expect(guest.session.getLatestMatchSnapshot().robots.find(r => r.robotId === 103)?.ammoRemaining).toBe(-count);
+    } finally {
+      await host.dispose();
+      await guest.dispose();
+    }
+  });
+
   it('reports each live HIL power cut once and applies the host penalty to both peers', async () => {
     const { host, guest, pumpBoth } = await setupHostAndGuest7v7();
     try {
@@ -661,6 +694,10 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       const blueShotsBefore = host.session.getRefereeEngine().getTeamInternalStats('blue').ammoFired;
 
       // Guest fires 1 shot straight at Host Red 3
+      const directShots: FireShotMsg[] = [];
+      host.mp.onEnvelope((_sender, _channel, envelope) => {
+        if (envelope.fireShot) directShots.push(envelope.fireShot);
+      });
       nowRef.now += 34;
       guest.session.pushInput({
         moveForward: 0,
@@ -681,6 +718,9 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       await flushMicrotasks();
 
       // Host immediately accounted shot & heat when inbound FireShot arrived (without accumulating negative warmup ammo debt)
+      expect(directShots).toHaveLength(1);
+      expect(directShots[0].protectHeat).toBe(true);
+      expect(Boolean(directShots[0].measuredDischarge)).toBe(false);
       const hostBlue3RightAfterFire = host.session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)!;
       expect(host.session.getRefereeEngine().getTeamInternalStats('blue').ammoFired).toBe(blueShotsBefore + 1);
       expect(hostBlue3RightAfterFire.ammoRemaining).toBe(ammoBefore);

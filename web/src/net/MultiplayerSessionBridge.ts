@@ -2,7 +2,7 @@ import { MatchStage, resolveRobotPowerRails, type ArenaId, type DataChannelIndex
 import type { ArmorHitEvent0x0206, ProjectileInstance } from '@/sim/combat/BallisticsEngine';
 import type { RemoteRobotMotionTarget } from '@/sim/physics/KinematicFallbackWorld';
 import type { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
-import type { WebLocalSession, WebMatchSnapshot } from '@/sim/WebLocalSession';
+import type { ShotPolicy, WebLocalSession, WebMatchSnapshot } from '@/sim/WebLocalSession';
 import {
   AmmoType,
   HitTargetType,
@@ -486,7 +486,7 @@ export class MultiplayerSessionBridge {
 
     this.roomUnsubs = [
       this.session.subscribeStepFrame(() => this.pumpNow(this.nowFn())),
-      this.session.subscribeShotFired((shot) => this.handleLocalShotFired(shot)),
+      this.session.subscribeShotFired((shot, policy) => this.handleLocalShotFired(shot, policy)),
       this.session.subscribeArmorHit((hit) => this.handleLocalArmorHit(hit)),
       this.session.subscribeOverpowerTripped((robotId) => this.handleLocalOverpowerTripped(robotId)),
       this.session.subscribeArenaStarted((arenaId) => this.handleSessionArenaStarted(arenaId)),
@@ -1168,7 +1168,7 @@ export class MultiplayerSessionBridge {
     }
   }
 
-  private handleLocalShotFired(shot: ProjectileInstance): void {
+  private handleLocalShotFired(shot: ProjectileInstance, policy: ShotPolicy): void {
     if (!this.activeRoomId) return;
     if (this.localShotIds.size >= MAX_DEDUP_ENTRIES) {
       const oldest = this.localShotIds.values().next().value;
@@ -1189,7 +1189,8 @@ export class MultiplayerSessionBridge {
       muzzleVel: { x: shot.velocity.x, y: shot.velocity.y, z: shot.velocity.z },
       ammoType: shot.ammoType === '42mm' ? AmmoType.AMMO_42MM : AmmoType.AMMO_17MM,
       serverTimeMs: this.nowFn(),
-      protectHeat: this.session.getRobotParameters().directControlHeatProtectionEnabled,
+      protectHeat: policy.protectHeat,
+      measuredDischarge: policy.measuredDischarge,
     };
     if (this.activeIsHost) {
       this.mp.sendEnvelope({ fireShot: msg });
