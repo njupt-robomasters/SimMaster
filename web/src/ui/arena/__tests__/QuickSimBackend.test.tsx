@@ -79,6 +79,38 @@ describe('MCU controls', () => {
     expect(document.querySelector('[data-keybind-cap]')).not.toBeNull();
   });
 
+  it('keeps the board status, SWD, firmware drawer and both parameter groups in English', async () => {
+    const panel = () => document.querySelector('[data-quick-sim-popover]')!;
+    const click = (selector: string) => {
+      act(() => panel().querySelector<HTMLButtonElement>(selector)!.click());
+    };
+    store().patchCapabilities({ isElectronShell: true, localEngineConnected: true,
+      availableMcuBackends: ['renode'], canUseOpenOcd: true });
+    await mount('en-US');
+    expect(panel().textContent).toContain('Key bindings');
+    expect(panel().textContent).not.toMatch(/\p{Script=Han}/u);
+    click('[data-quick-sim-mode="mcu"]');
+    act(() => {
+      store().setMcuRuntime({ phase: 'running' });
+      store().setMcuBoards([{
+        boardId: 'controller', boardName: 'Upper Board', role: 'C_BOARD', running: true,
+        firmwarePath: 'firmware/control.elf', simSpeedRatio: 1, mips: 45, gdbPort: 0, gdbConnected: false,
+        canTxRateHz: 0, canRxRateHz: 0, uartTxBytes: 0, uartRxBytes: 0, faultText: null,
+      }]);
+    });
+    expect(panel().querySelector('[data-mcu-board-status]')?.textContent).toBe('Running');
+    expect(panel().querySelector('[data-mcu-board-gdb]')?.getAttribute('title')).toMatch(/SWD/);
+    expect(panel().textContent).toContain('Upper Board · Type C');
+    expect(panel().textContent).toContain('Chassis & energy');
+    expect(panel().textContent).toContain('Oscilloscope');
+    click('[data-mcu-restore-btn]');
+    expect(panel().querySelector('[data-confirming]')?.textContent).toBe('Restore?');
+    click('[data-mcu-flash-btn]');
+    expect(panel().querySelector('[data-mcu-firmware-input]')?.getAttribute('aria-label')).toBe('ELF firmware path');
+    expect(panel().querySelector('[data-mcu-submit-flash-btn]')?.textContent).toBe('Flash now');
+    expect(panel().textContent).not.toMatch(/\p{Script=Han}/u);
+  });
+
   it.each([
     ['zh-CN', '单片机仿真', '仿真后端', '切换后将重启单片机', '负载 123%'],
     ['en-US', 'MCU simulation', 'Backend', 'Switching backends restarts the MCU.', 'Load 123%'],

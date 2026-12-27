@@ -4,7 +4,7 @@
  * injection, custom URLs, fake transports or host mouse/keyboard events.
  *
  * node scripts/verify-mcu-desktop.mjs --package path/to/SimMaster.app
- *   [--profile name] [--backend renode|qemu] [--seconds 10]
+ *   [--profile name] [--backend renode|qemu] [--seconds 10] [--language zh-CN|en-US]
  */
 import { once } from 'node:events';
 import fs from 'node:fs/promises';
@@ -14,8 +14,10 @@ import { lab, launch } from './mcu-lab.mjs';
 
 const { values, out: work, desk: pkg, scenarios, backends } = lab('verify-mcu-desktop', {
   package: { type: 'string', default: 'latest' }, seconds: { type: 'string', default: '10' },
+  language: { type: 'string' },
 });
 const seconds = Number(values.seconds);
+if (values.language && !['zh-CN', 'en-US'].includes(values.language)) throw new Error('Expected --language zh-CN or en-US.');
 if (!(seconds >= 5 && seconds <= 120)) throw new Error('--seconds must be in [5, 120].');
 if (values.board || values['firmware-dir']) throw new Error('The desktop verification uses complete packaged robot defaults.');
 await fs.access(pkg.executable);
@@ -182,6 +184,13 @@ async function openPanel() {
 async function enterArena() {
   await waitFor('Start Match menu', () => exists('[data-app-version]'));
   await waitFor('rendered menu', () => exists('[data-arena-visual-ready=true]'));
+  if (values.language) {
+    await point('nav[aria-label="Main Menu"] button', '^(Settings|系统设置)');
+    await point('[data-system-tab-panel="general"] [role=tab]', values.language === 'zh-CN' ? '^简体中文$' : '^English$');
+    await waitFor('selected locale', () => evaluate(lang => document.documentElement.lang === lang, values.language));
+    await point('[data-system-preferences-page] [data-page-breadcrumb-bar] button');
+    await waitFor('return to menu', async () => !await exists('[data-system-preferences-page]'));
+  }
   await screenshot('menu');
   await point('button', '^(Start Match|开始比赛)');
   await waitFor('offline setup', () => exists('[data-start-match-minimap-preview]'));
@@ -320,6 +329,13 @@ async function verifyScope(name) {
   return scope;
 }
 
+async function checkControlWidths(name) {
+  const clipped = await evaluate(root => Array.from(document.querySelector(root).querySelectorAll(
+    '[data-tactical-number-slider] > span, [data-mcu-board-card] button, [data-mcu-backends] button, [data-quick-sim-mode]',
+  )).filter(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1).map(el => el.innerText), panel);
+  if (clipped.length) throw new Error(name + ': clipped control labels ' + clipped.join(', '));
+}
+
 async function runCase(profile, backend, expectedBoards, robotId) {
   const name = profile + '-' + backend;
   const selection = await evaluate(sel =>
@@ -345,8 +361,11 @@ async function runCase(profile, backend, expectedBoards, robotId) {
     rate: document.querySelector('[data-mcu-header-rate]')?.innerText,
     load: document.querySelector('[data-mcu-header-load]')?.innerText,
     cpu: document.querySelector('[data-mcu-header-cpu]')?.innerText,
-    boards: Array.from(document.querySelectorAll('[data-mcu-board-status]'), el =>
-      ({ id: el.dataset.mcuBoardStatus, status: el.innerText })),
+    language: document.documentElement.lang,
+    boards: Array.from(document.querySelectorAll('[data-mcu-board-card]'), el => ({
+      id: el.dataset.mcuBoardCard, state: el.dataset.mcuBoardState,
+      status: el.querySelector('[data-mcu-board-status]')?.innerText,
+    })),
     debugSwitches: document.querySelectorAll('[data-mcu-board-gdb]').length,
   }), backendTabs);
   const { x, y } = pose.orientation;
@@ -362,16 +381,18 @@ async function runCase(profile, backend, expectedBoards, robotId) {
   await point('[data-mcu-flash-btn]');
   await waitFor('firmware drawer', () => exists('[data-mcu-flash-panel]'));
   await screenshot(name + '-drawer');
+  await checkControlWidths(name);
   await point('[data-mcu-cancel-flash-btn]');
   result.scope = await verifyScope(name);
   await delay(400);
   await screenshot(name + '-arena');
   if (!(Math.abs(vt13.yawChange) > .05)) throw new Error(name + ': VT13 yaw control had no effect');
   if (!Number.isFinite(tilt) || tilt > 60) throw new Error(name + ': unstable final pose');
+  if (values.language && ui.language !== values.language) throw new Error(name + ': unexpected UI language ' + ui.language);
   if (ui.selected && !ui.selected.toLowerCase().startsWith(backend)) throw new Error(name + ': renderer backend mismatch');
   if (!(parseFloat(ui.rate) > 0) || !ui.load?.includes('%') || !ui.cpu?.includes('%')) throw new Error(name + ': missing telemetry');
   if (ui.boards.length !== expectedBoards.length || ui.debugSwitches !== expectedBoards.length ||
-      !expectedBoards.every(id => ui.boards.some(b => b.id === id && b.status === '运行中') &&
+      !expectedBoards.every(id => ui.boards.some(b => b.id === id && b.state === 'running' && b.status?.trim()) &&
         result.boards.some(b => b.boardId === id && b.running && !b.faultText && b.uptimeUs > 0))) {
     throw new Error(name + ': board or SWD controls unavailable');
   }
@@ -386,6 +407,8 @@ try {
   for (const { profile, robotId, boards } of scenarios) {
     await enterSeat(robotId);
     await select(profileSelect, profile);
+    await screenshot(profile + '-direct');
+    await checkControlWidths(profile);
     await point(panel + ' [data-quick-sim-mode="mcu"]');
     await waitFor('MCU controls', () => exists('[data-mcu-telemetry-pill]'));
     for (const backend of order) await runCase(profile, backend, boards.map(b => b.boardId), robotId);
