@@ -120,6 +120,12 @@ describe('manifest integrity across preload, lazy reads, cache repair and quota 
     files.bundles.core.fileCount--;
     files.bundles.core.dependencies.push('missing');
     await expect(manager.loadManifest()).rejects.toThrow(AssetIntegrityError);
+    files.bundles.core.dependencies = [];
+    files.venues = [{ id: 'studio', labelKey: 'studio', envPath: 'missing.hdr' }];
+    await expect(manager.loadManifest()).rejects.toThrow(AssetIntegrityError);
+    files.venues = [{ id: 'none', labelKey: 'none' }];
+    files.files[0].path = 'manifest.json';
+    await expect(manager.loadManifest()).rejects.toThrow(AssetIntegrityError);
     expect(state.writes).toBe(0);
     expect([...data.keys()]).toEqual(['old']);
     expect(manager.getManifest()).toBeNull();

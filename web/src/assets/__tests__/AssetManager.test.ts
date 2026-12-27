@@ -22,11 +22,11 @@ function dataFor(hello = 'world') {
       contentType: 'application/json',
       body: JSON.stringify({ hello }),
     },
-    'arenas/manifest.json': {
+    'i18n/en-US.json': {
       bundleId: 'core',
       stage: 0 as const,
       contentType: 'application/json',
-      body: JSON.stringify({ arenas: ['rmul2027_3v3'] }),
+      body: JSON.stringify({ greeting: 'hello' }),
     },
     'textures/floor.webp': {
       bundleId: 'shared_arena_textures',
@@ -34,7 +34,7 @@ function dataFor(hello = 'world') {
       contentType: 'image/webp',
       body: 'tex-bytes-0123456789',
     },
-    'venues/studio.glb': {
+    'environments/default_studio/stadium.glb': {
       bundleId: 'venue_default_studio',
       stage: 1 as const,
       contentType: 'model/gltf-binary',
@@ -46,7 +46,7 @@ function dataFor(hello = 'world') {
       contentType: 'model/gltf-binary',
       body: 'rmuc-field-bytes-payload',
     },
-    'audio/match_loop.mp3': {
+    'audio/bgm/match_loop.mp3': {
       bundleId: 'audio_bgm',
       stage: 3 as const,
       contentType: 'audio/mpeg',
@@ -155,7 +155,7 @@ describe('AssetManager', () => {
     let activeManifest = makeManifest();
     const filePayloads = new Map<string, string>([
       ['./assets/i18n/zh-CN.json', JSON.stringify({ hello: 'world' })],
-      ['./assets/arenas/manifest.json', JSON.stringify({ arenas: ['rmul2027_3v3'] })],
+      ['./assets/i18n/en-US.json', JSON.stringify({ greeting: 'hello' })],
     ]);
     const manifestCacheModes: Array<RequestCache | undefined> = [];
     const fetchedAssetUrls: string[] = [];
@@ -301,7 +301,7 @@ describe('AssetManager', () => {
 
     // Silent Stage 3 prefetch does not throw when audio fails.
     const failedPrefetch = await manager.prefetchStage3Audio({ deferToIdle: false });
-    expect(failedPrefetch?.failedFiles).toEqual(['audio/match_loop.mp3']);
+    expect(failedPrefetch?.failedFiles).toEqual(['audio/bgm/match_loop.mp3']);
 
     // Retry succeeds cleanly.
     shouldFailAudio = false;
@@ -576,7 +576,7 @@ describe('AssetManager', () => {
         return new Response(JSON.stringify(manifest), { status: 200 });
       }
       fetchedUrls.push(url);
-      if (!url.includes('i18n')) return responseFor(url);
+      if (!url.includes('i18n/zh-CN.json')) return responseFor(url);
       return makeStreamingResponse(
         JSON.stringify({ hello: version === 1 ? 'corrupt-v1' : 'healed-v2' }),
         'application/json',
@@ -592,7 +592,7 @@ describe('AssetManager', () => {
     await manager.loadStage0Core();
     expect(await manager.getJson('i18n/zh-CN.json')).toEqual({ hello: 'corrupt-v1' });
 
-    // Evict ONLY i18n/zh-CN.json — arenas/manifest.json stays cached
+    // Evict ONLY i18n/zh-CN.json — i18n/en-US.json stays cached
     await manager.evictCachedAsset('i18n/zh-CN.json');
     const summaryAfterEvict = await manager.getCacheSummary();
     expect(summaryAfterEvict.totalCachedFiles).toBe(1);
@@ -626,7 +626,7 @@ describe('AssetManager', () => {
           'application/json',
         );
       }
-      return makeStreamingResponse(JSON.stringify({ arenas: ['rmul2027_3v3'] }), 'application/json');
+      return makeStreamingResponse(JSON.stringify({ greeting: 'hello' }), 'application/json');
     });
 
     const manager = new AssetManager({
@@ -650,7 +650,7 @@ describe('AssetManager', () => {
     // Subsequent reads hit repaired cache with 0 network fetches, and sibling stayed cached throughout
     fetchedUrls.length = 0;
     expect(await manager.getJson('i18n/zh-CN.json')).toEqual({ hello: 'repaired-ok' });
-    expect(await manager.getJson('arenas/manifest.json')).toEqual({ arenas: ['rmul2027_3v3'] });
+    expect(await manager.getJson('i18n/en-US.json')).toEqual({ greeting: 'hello' });
     expect(fetchedUrls).toHaveLength(0);
 
     manager.dispose();
@@ -979,19 +979,19 @@ describe('AssetManager', () => {
       onProgress: (p) => inlineEvents.push(p),
     });
 
-    // Wait until the slow last file (audio/match_loop.mp3) begins streaming, then cancel!
+    // Wait until the slow last file (audio/bgm/match_loop.mp3) begins streaming, then cancel!
     await slowChunkStartedPromise;
     abortCtrl.abort();
     const cancelledResult = await firstRunPromise;
 
     expect(cancelledResult.cancelled).toBe(true);
     expect(cancelledResult.cachedFileCount).toBe(2); // core files skipped!
-    expect(cancelledResult.downloadedFileCount).toBe(3); // floor.webp, studio.glb, field.glb completed before cancel
+    expect(cancelledResult.downloadedFileCount).toBe(3); // floor.webp, stadium.glb, field.glb completed before cancel
     expect(globalEvents).toHaveLength(0);
     expect(inlineEvents.length).toBeGreaterThan(0);
     // Stage 0 core files were NOT re-fetched
     expect(fetchedUrls.some((u) => u.includes('i18n/zh-CN.json'))).toBe(false);
-    expect(fetchedUrls.some((u) => u.includes('arenas/manifest.json'))).toBe(false);
+    expect(fetchedUrls.some((u) => u.includes('i18n/en-US.json'))).toBe(false);
 
     // Partial aborted match_loop.mp3 MUST NOT be stored in cache; completed 5 files ARE cached cleanly!
     const summaryAfterCancel = await manager.getCacheSummary();
@@ -1000,7 +1000,7 @@ describe('AssetManager', () => {
       false,
     );
 
-    // 3) Re-run downloadAllBundles -> skips all 5 cached files and downloads ONLY audio/match_loop.mp3!
+    // 3) Re-run downloadAllBundles -> skips all 5 cached files and downloads ONLY audio/bgm/match_loop.mp3!
     slowFileShouldBlock = false;
     fetchedUrls.length = 0;
     inlineEvents.length = 0;
@@ -1012,7 +1012,7 @@ describe('AssetManager', () => {
     expect(finalResult.cancelled).toBe(false);
     expect(finalResult.cachedFileCount).toBe(5);
     expect(finalResult.downloadedFileCount).toBe(1);
-    expect(fetchedUrls).toEqual(['./assets/audio/match_loop.mp3?v=' + manifest.files.at(-1)!.sha256.slice(0, 8)]);
+    expect(fetchedUrls).toEqual(['./assets/audio/bgm/match_loop.mp3?v=' + manifest.files.at(-1)!.sha256.slice(0, 8)]);
     expect(inlineEvents[inlineEvents.length - 1]?.percent).toBe(100);
     expect(globalEvents).toHaveLength(0);
 

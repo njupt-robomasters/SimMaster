@@ -499,15 +499,12 @@ describe('WebGPU IBL / PMREM Parity & Deferred RenderTarget Lifecycle', () => {
 
     const mockLoader = {
       loadJson: vi.fn(async (relPath: string) => {
-        if (relPath === 'arenas/manifest.json') {
-          return {
-            arenas: [{ id: 'rmuc2027_7v7', assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
-            venues: [{ id: 'default_studio', assetPath: 'venues/default_studio/venue.glb' }],
-          };
-        }
         if (relPath === 'manifest.json') {
           return {
+            arenas: [{ id: 'rmuc2027_7v7', assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
+            venues: [{ id: 'default_studio', assetPath: 'environments/default_studio/stadium.glb' }],
             files: [
+              { path: 'environments/default_studio/stadium.glb' },
               { path: 'arenas/rmuc2027_7v7/field.glb' },
               { path: 'arenas/rmuc2027_7v7/perimeter.glb' },
               { path: 'arenas/rmuc2027_7v7/physics/props.xml' },
@@ -531,7 +528,7 @@ describe('WebGPU IBL / PMREM Parity & Deferred RenderTarget Lifecycle', () => {
       loadGlb: vi.fn(async (relPath: string) => {
         if (relPath.endsWith('field.glb')) return { scene: fieldScene } as unknown as GLTF;
         if (relPath.endsWith('perimeter.glb')) return { scene: perimScene } as unknown as GLTF;
-        if (relPath.endsWith('venue.glb')) return { scene: venueScene } as unknown as GLTF;
+        if (relPath.endsWith('stadium.glb')) return { scene: venueScene } as unknown as GLTF;
         if (relPath.endsWith('base.glb')) return { scene: basePropScene } as unknown as GLTF;
         return { scene: robotGlbScene } as unknown as GLTF;
       }),
@@ -1033,13 +1030,9 @@ describe('WebGPU IBL / PMREM Parity & Deferred RenderTarget Lifecycle', () => {
 
     const mockLoader = {
       loadJson: vi.fn(async (relPath: string) => {
-        if (relPath === 'arenas/manifest.json') {
-          return {
-            arenas: [{ id: 'rmuc2027_7v7', assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
-            venues: [],
-          };
-        }
         return {
+          arenas: [{ id: 'rmuc2027_7v7', assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
+          venues: [],
           files: [
             { path: 'arenas/rmuc2027_7v7/field.glb' },
             { path: 'arenas/rmuc2027_7v7/physics/props.xml' },

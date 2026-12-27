@@ -7,14 +7,11 @@ import type {
   RenderQualityConfig,
   RenderStats,
 } from '@/contracts';
-import type { AssetUrlResolver } from './AssetModelLoader';
+import type { AssetModelLoaderOptions } from './AssetModelLoader';
 
-export interface RenderBackendFactoryOptions {
-  /** Base URL for standalone asset loading (default: './assets'). */
-  assetBaseUrl?: string;
-  /** Optional IndexedDB AssetManager resolver hook. */
-  assetUrlResolver?: AssetUrlResolver;
-}
+export type RenderBackendFactoryOptions = Pick<
+  AssetModelLoaderOptions, 'assetBaseUrl' | 'assetUrlResolver' | 'assetArrayBufferResolver'
+>;
 
 export type RenderBackendFactory = (options?: RenderBackendFactoryOptions) => IRenderBackend;
 export type RenderBackendAsyncFactory = (
@@ -152,9 +149,8 @@ export class RenderBackendRegistry {
       asyncFactory: async (opts) => {
         const { ThreeJsRenderBackend } = await import('./ThreeJsRenderBackend');
         return new ThreeJsRenderBackend({
+          ...opts,
           preferredBackend: 'three-webgpu',
-          assetBaseUrl: opts?.assetBaseUrl,
-          assetUrlResolver: opts?.assetUrlResolver,
         });
       },
     });
@@ -165,9 +161,8 @@ export class RenderBackendRegistry {
       asyncFactory: async (opts) => {
         const { ThreeJsRenderBackend } = await import('./ThreeJsRenderBackend');
         return new ThreeJsRenderBackend({
+          ...opts,
           preferredBackend: 'three-webgl2',
-          assetBaseUrl: opts?.assetBaseUrl,
-          assetUrlResolver: opts?.assetUrlResolver,
         });
       },
     });

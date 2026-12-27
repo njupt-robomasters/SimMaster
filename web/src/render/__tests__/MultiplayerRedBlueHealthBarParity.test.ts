@@ -99,7 +99,7 @@ async function createHealthBarRigFixture(options: {
           profileId,
           visualPath: 'model/robot.glb',
           materialsPath: 'model/materials.json',
-          physicsPath: 'physics/robot.xml',
+          physicsPath: 'physics/mujoco.xml',
           standingPose: { baseHeightM: 0.2, bodyHeightM: 0.568, collisionRadiusM: 0.3 },
           mounts: { rearLed: { mountLink: 'base_link', inverted: rearLedInverted } },
         };

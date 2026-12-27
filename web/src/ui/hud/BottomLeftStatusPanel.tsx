@@ -180,7 +180,7 @@ function OfficialMyRobotBadgeSvg({
       <circle cx={cx} cy={cy} r={r} fill="url(#badge-bg)" stroke={factionColor} strokeOpacity="0.57" strokeWidth="1.65" />
       <g clipPath="url(#badge-portrait-clip)">
         {!portraitErr ? (
-          <image href="./assets/images/icons/my_robot_portrait.png" x={cx - r * 0.96} y={cy - r * 0.96 - 1} width={r * 1.92} height={r * 1.92} preserveAspectRatio="xMidYMid slice" onError={() => setPortraitErr(true)} />
+          <image href="./assets/images/ui/icons/my_robot_portrait.png" x={cx - r * 0.96} y={cy - r * 0.96 - 1} width={r * 1.92} height={r * 1.92} preserveAspectRatio="xMidYMid slice" onError={() => setPortraitErr(true)} />
         ) : (
           <text x={cx} y={cy} textAnchor="middle" dominantBaseline="central" fill="#DCE8F5" fontSize="14" fontWeight="700">{roleLabel}</text>
         )}

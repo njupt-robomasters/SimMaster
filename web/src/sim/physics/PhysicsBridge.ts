@@ -1070,7 +1070,7 @@ export class PhysicsBridge {
     if (!worker || isStale()) return;
 
     try {
-      const arenaRelPath = `arenas/${arenaId}/physics/arena.xml`;
+      const arenaRelPath = `arenas/${arenaId}/physics/mujoco.xml`;
       const propsRelPath = arenaId === 'rmuc2027_7v7' ? `arenas/${arenaId}/physics/props.xml` : null;
       const robotRelBase = customPhysicsAssets
         ? ''
@@ -1078,7 +1078,7 @@ export class PhysicsBridge {
       const cleanPhysicsPath = customPhysicsAssets ? '' : manifest.physicsPath.replace(/^\/+/, '');
       const robotRelPath = customPhysicsAssets ? null : `${robotRelBase}/${cleanPhysicsPath}`;
 
-      // Fetch arena.xml, props.xml, and robot.xml in parallel instead of sequentially.
+      // Fetch the arena and robot MJCF files alongside the optional props include.
       const [arenaXmlResp, propsResp, robotXmlResp] = await Promise.all([
         this.fetchPhysicsAsset(arenaRelPath, fetchImpl),
         propsRelPath ? this.fetchPhysicsAsset(propsRelPath, fetchImpl) : Promise.resolve(null),

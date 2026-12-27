@@ -332,7 +332,7 @@ describe('AudioManager F5 persistence & strict zero-leak mute gate', () => {
     await vi.waitFor(() => {
       expect(mocks.playCalls).toBe(1);
     });
-    expect(mocks.audioElements[0]?.src).toContain('audio/match_loop.mp3');
+    expect(mocks.audioElements[0]?.src).toContain('audio/bgm/match_loop.mp3');
     expect(mocks.audioElements[0]?.muted).toBe(false);
     expect(readPersistedAudioSettings(TEST_KEY).muted).toBe(false);
 

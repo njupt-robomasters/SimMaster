@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Zip, ZipDeflate, zipSync } from 'fflate';
+import { resolveAssetObjectUrl, resolveImportedModelBuffer } from '@/app/runtime/bundleCatalogResolver';
+import { AssetManager } from '@/assets';
+import { AssetModelLoader } from '@/render/AssetModelLoader';
 import { loadRobotZipPackageSync, WebLocalSession } from '../index';
 
 function utf8(str: string): Uint8Array {
@@ -175,6 +178,49 @@ function buildValidPackageFiles(prefix = ''): Record<string, Uint8Array> {
 }
 
 describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
+  it.each(['robot.xml', 'mujoco.xml', 'custom.xml'])('resolves the imported manifest and its declared files locally with %s', async name => {
+    const files = buildValidPackageFiles();
+    const manifest = JSON.parse(new TextDecoder().decode(files['robot.json']));
+    const paths = {
+      visualPath: 'visual/main.glb',
+      materialsPath: 'visual/slots.json',
+      physicsPath: 'physics/' + name,
+    };
+    for (const [key, path] of Object.entries(paths)) {
+      const bytes = files[manifest[key]];
+      delete files[manifest[key]];
+      manifest[key] = path;
+      files[path] = bytes;
+    }
+    files['robot.json'] = utf8(JSON.stringify(manifest));
+    const { valid, package: pkg } = loadRobotZipPackageSync(zipSync(files));
+    expect(valid).toBe(true);
+    if (!pkg?.manifestBlobUrl) throw new Error('Missing imported robot.json URL');
+    const packages = new Map([[pkg.profileId, pkg]]);
+    const fetchImpl = vi.fn(async () => new Response('absent', { status: 404 }));
+    const manager = new AssetManager({ fetchImpl, localBundledMode: true });
+    const loader = new AssetModelLoader({
+      assetUrlResolver: (path) => resolveAssetObjectUrl(path, packages, manager),
+      assetArrayBufferResolver: (path) => resolveImportedModelBuffer(path, packages),
+      corruptAssetRecovery: manager,
+    });
+    const root = 'robots/' + pkg.profileId + '/';
+    try {
+      const resolved = await loader.loadJson<typeof paths>(root + 'robot.json');
+      expect(resolved).toMatchObject(paths);
+      expect(await loader.loadText(root + resolved.physicsPath)).toBe(pkg.robotXml);
+      expect(await loader.loadJson(root + resolved.materialsPath)).toEqual(pkg.materialsJson);
+      expect(new Uint8Array(await loader.loadArrayBuffer(root + resolved.visualPath))).toEqual(pkg.visualBytes);
+      expect(await loader.resolveUrl(root + resolved.visualPath)).toBe(pkg.visualBlobUrl);
+      expect(fetchImpl).not.toHaveBeenCalled();
+    } finally {
+      loader.dispose();
+      manager.dispose();
+      pkg.dispose();
+    }
+    await expect(fetch(pkg.manifestBlobUrl)).rejects.toThrow();
+  });
+
   it('validates and unpacks a compliant robot .zip (both flat and folder-wrapped) and creates blob URLs', () => {
     const flatZip = zipSync(buildValidPackageFiles(''));
     const flatRes = loadRobotZipPackageSync(flatZip);

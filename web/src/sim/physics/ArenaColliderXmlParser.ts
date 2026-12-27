@@ -20,7 +20,7 @@ const IDENTITY_MAT3: Mat3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
 /**
  * Pure-TypeScript MJCF XML Arena Collider Parser & Exact 3D Convex Hull Builder.
- * Parses `arena.xml` + optional `props.xml` (including nested `<body>` hierarchies,
+ * Parses `mujoco.xml` + optional `props.xml` (including nested `<body>` hierarchies,
  * `pos`, `quat`, `euler`, `zaxis`, `axisangle`, `xyaxes`, all MuJoCo geom types, and
  * inline `vertex="..."` convex meshes) so ballistics wall collision is active immediately
  * upon XML fetch and in headless/non-WASM environments.

@@ -114,15 +114,11 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
     const manifestJson = JSON.parse(
       fs.readFileSync(path.join(ASSETS_ROOT, 'manifest.json'), 'utf8'),
     );
-    const arenasManifestJson = JSON.parse(
-      fs.readFileSync(path.join(ASSETS_ROOT, 'arenas/manifest.json'), 'utf8'),
-    );
 
     const requestedPaths: string[] = [];
     const mockLoader = {
       loadJson: vi.fn(async (relPath: string) => {
         requestedPaths.push(relPath);
-        if (relPath === 'arenas/manifest.json') return arenasManifestJson;
         if (relPath === 'manifest.json') return manifestJson;
         throw new Error(`Unexpected 404 JSON fetch: ${relPath}`);
       }),
@@ -149,6 +145,7 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
     await mgr.loadArena('rmul2027_3v3', 'none');
     await mgr.loadArena('rmul2027_1v1', 'none');
 
+    expect(requestedPaths.filter((path) => path.endsWith('manifest.json'))).toEqual(['manifest.json']);
     expect(requestedPaths).not.toContain('arenas/rmul2027_3v3/physics/props.xml');
     expect(requestedPaths).not.toContain('arenas/rmul2027_3v3/floor-print.json');
     expect(requestedPaths).not.toContain('arenas/rmul2027_1v1/physics/props.xml');
@@ -173,16 +170,16 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
 
     const fpUrl = await loader.resolveTextureUrl('arenas/rmuc2027_7v7/floor-print.png');
     const nirUrl = await loader.resolveTextureUrl('arenas/rmuc2027_7v7/floor-nir905.png');
-    const courtUrl = await loader.resolveTextureUrl('arenas/rmuc2027_7v7/textures/court-color.png');
+    const courtUrl = await loader.resolveTextureUrl('textures/court-color.png');
 
     expect(fpUrl).toBe('blob://arenas/rmuc2027_7v7/floor-print.png');
     expect(nirUrl).toBe('blob://arenas/rmuc2027_7v7/floor-nir905.png');
-    expect(courtUrl).toBe('blob://arenas/rmuc2027_7v7/textures/court-color.webp');
+    expect(courtUrl).toBe('blob://textures/court-color.webp');
     expect(requested).not.toContain('arenas/rmuc2027_7v7/floor-print.webp');
     expect(requested).not.toContain('arenas/rmuc2027_7v7/floor-nir905.webp');
     loader.dispose();
 
-    // Verify atomic reveal: ArenaRoot/PropsRoot/VenueRoot stay hidden while venue.glb is still pending,
+    // Verify atomic reveal: ArenaRoot/PropsRoot/VenueRoot stay hidden while stadium.glb is still pending,
     // and flip visible together once venue + field finish loading!
     let resolveVenue!: (v: { scene: THREE.Group }) => void;
     const venuePromise = new Promise<{ scene: THREE.Group }>((r) => {
@@ -190,17 +187,18 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
     });
     const mockLoader = {
       loadJson: vi.fn(async (relPath: string) => {
-        if (relPath === 'arenas/manifest.json') {
+        if (relPath === 'manifest.json') {
           return {
             arenas: [{ id: 'rmul2027_1v1', assetPath: 'arenas/rmul2027_1v1/field.glb' }],
-            venues: [{ id: 'default_studio', assetPath: 'venues/default_studio/venue.glb' }],
+            venues: [{ id: 'default_studio', assetPath: 'environments/default_studio/stadium.glb' }],
+            files: [{ path: 'arenas/rmul2027_1v1/field.glb' }, { path: 'environments/default_studio/stadium.glb' }],
           };
         }
-        return { files: [{ path: 'arenas/rmul2027_1v1/field.glb' }] };
+        throw new Error('Unexpected JSON request: ' + relPath);
       }),
       loadText: vi.fn(async () => ''),
       loadGlb: vi.fn((relPath: string) => {
-        if (relPath.includes('venue.glb')) return venuePromise;
+        if (relPath.includes('stadium.glb')) return venuePromise;
         return Promise.resolve({ scene: new THREE.Group() });
       }),
       loadTexture: vi.fn(async () => new THREE.Texture()),
@@ -494,14 +492,11 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
 
     const mockLoader = {
       loadJson: vi.fn(async (relPath: string) => {
-        if (relPath === 'arenas/manifest.json') {
-          return {
-            arenas: [{ id: 'rmuc2027_7v7', assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
-            venues: [{ id: 'default_studio', assetPath: 'venues/default_studio/venue.glb' }],
-          };
-        }
         return {
+          arenas: [{ id: 'rmuc2027_7v7', assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
+          venues: [{ id: 'default_studio', assetPath: 'environments/default_studio/stadium.glb' }],
           files: [
+            { path: 'environments/default_studio/stadium.glb' },
             { path: 'arenas/rmuc2027_7v7/field.glb' },
             { path: 'arenas/rmuc2027_7v7/perimeter.glb' },
             { path: 'arenas/rmuc2027_7v7/physics/props.xml' },
@@ -513,7 +508,7 @@ describe('Lossless floor-print asset integrity & legacy marking suppression', ()
       loadGlb: vi.fn(async (relPath: string) => {
         if (relPath.endsWith('field.glb')) return { scene: fieldScene };
         if (relPath.endsWith('perimeter.glb')) return { scene: perimScene };
-        if (relPath.endsWith('venue.glb')) return { scene: venueScene };
+        if (relPath.endsWith('stadium.glb')) return { scene: venueScene };
         if (relPath.endsWith('base.glb')) return { scene: basePropScene };
         return { scene: new THREE.Group() };
       }),

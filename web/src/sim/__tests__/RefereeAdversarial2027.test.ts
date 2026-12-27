@@ -986,7 +986,7 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     const thisDir = path.dirname(fileURLToPath(import.meta.url));
     const assetsRoot = path.resolve(thisDir, '../../../../assets');
     const arenaDir = path.join(assetsRoot, 'arenas', 'rmuc2027_7v7', 'physics');
-    const arenaXml = fs.readFileSync(path.join(arenaDir, 'arena.xml'), 'utf8');
+    const arenaXml = fs.readFileSync(path.join(arenaDir, 'mujoco.xml'), 'utf8');
     const propsXml = fs.readFileSync(path.join(arenaDir, 'props.xml'), 'utf8');
     const collider = buildArenaColliderFromXml('rmuc2027_7v7', arenaXml, propsXml);
     registerArenaBallisticsCollider('rmuc2027_7v7', collider);

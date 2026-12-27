@@ -56,7 +56,7 @@ function loadRealSceneRequest(
 ): WorkerLoadSceneRequest {
   const arenaDir = path.join(ASSETS_ROOT, 'arenas', arenaId, 'physics');
   const arenaXml =
-    options?.arenaXmlOverride ?? fs.readFileSync(path.join(arenaDir, 'arena.xml'), 'utf8');
+    options?.arenaXmlOverride ?? fs.readFileSync(path.join(arenaDir, 'mujoco.xml'), 'utf8');
   const propsPath = path.join(arenaDir, 'props.xml');
   const propsXml =
     !options?.arenaXmlOverride && fs.existsSync(propsPath)

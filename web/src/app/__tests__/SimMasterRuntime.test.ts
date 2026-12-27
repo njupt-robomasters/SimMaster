@@ -38,7 +38,7 @@ function makeTestManifest(): AssetManifest {
       contentType: 'image/webp',
     },
     {
-      path: 'venues/default_studio/venue.glb',
+      path: 'environments/default_studio/stadium.glb',
       body: 'venue-studio-glb-payload-abcdef',
       bundleId: 'venue_default_studio',
       stage: 1 as const,
@@ -268,7 +268,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     // 1) Downloaded core + shared_arena_textures + venue_default_studio + arena_rmuc2027_7v7 during Splash!
     expect(fetchedUrls).toContain('./assets/i18n/zh-CN.json');
     expect(fetchedUrls).toContain('./assets/textures/floor.webp');
-    expect(fetchedUrls).toContain('./assets/venues/default_studio/venue.glb');
+    expect(fetchedUrls).toContain('./assets/environments/default_studio/stadium.glb');
     expect(fetchedUrls).toContain('./assets/arenas/rmuc2027_7v7/field.glb');
     expect(fetchedUrls).not.toContain('./assets/arenas/rmul2027_3v3/field.glb');
 

@@ -61,6 +61,9 @@ export interface AssetManifest {
   totalBytes: number;
   bundles: Record<string, AssetBundleInfo>;
   files: AssetFileEntry[];
+  /** Older file-only indexes omit the scene catalog. */
+  arenas?: Array<{ id: string; labelKey: string; enabled: boolean; assetPath: string }>;
+  venues?: Array<{ id: string; labelKey: string; assetPath?: string; envPath?: string }>;
 }
 
 export interface AssetLoadProgress {

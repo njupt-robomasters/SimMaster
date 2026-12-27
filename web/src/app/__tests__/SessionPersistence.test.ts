@@ -126,7 +126,7 @@ function makeManifest(overrides: Partial<AssetManifest> = {}): AssetManifest {
         stage: 1,
       },
       {
-        path: 'venues/default_studio/venue.glb',
+        path: 'environments/default_studio/stadium.glb',
         sizeBytes: 3_000_000,
         sha256: 'eeee5555',
         contentType: 'model/gltf-binary',
@@ -238,6 +238,17 @@ describe('SessionPersistence & Zero-Splash Boot Restore', () => {
       expect(decision.reason).toBe('app-or-assets-updated');
       expect(decision.fallbackScreen).toBe('menu');
     }
+  });
+
+  it('includes catalog changes in the boot fingerprint even when all file digests match', () => {
+    const initial = makeManifest({
+      arenas: [{ id: 'rmuc2027_7v7', labelKey: 'arena.rmuc2027_7v7.label', enabled: true, assetPath: 'arenas/rmuc2027_7v7/field.glb' }],
+      venues: [{ id: 'default_studio', labelKey: 'venue.default_studio.label', assetPath: 'environments/default_studio/stadium.glb' }],
+    });
+    const before = computeManifestHash(initial);
+    expect(computeManifestHash({ ...initial, generatedAtIso: 'later' })).toBe(before);
+    expect(computeManifestHash({ ...initial, arenas: [] })).not.toBe(before);
+    expect(computeManifestHash({ ...initial, venues: [] })).not.toBe(before);
   });
 
   it('Case 2c: detects per-file cached SHA-256 mismatch and triggers full-reload-updated', () => {

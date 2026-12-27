@@ -38,7 +38,7 @@ function loadRealSceneRequest(
   spawnYawOverride?: number,
 ): WorkerLoadSceneRequest {
   const arenaDir = path.join(ASSETS_ROOT, 'arenas', arenaId, 'physics');
-  const arenaXml = fs.readFileSync(path.join(arenaDir, 'arena.xml'), 'utf8');
+  const arenaXml = fs.readFileSync(path.join(arenaDir, 'mujoco.xml'), 'utf8');
   const propsPath = path.join(arenaDir, 'props.xml');
   const propsXml = fs.existsSync(propsPath) ? fs.readFileSync(propsPath, 'utf8') : undefined;
 
