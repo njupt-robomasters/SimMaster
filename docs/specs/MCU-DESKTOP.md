@@ -42,13 +42,14 @@ Apple Silicon 运行时从官方 `renode-1.17.1.osx-arm64-portable.dmg` 和 `muj
 (cd release/dist && shasum -a 256 -c SHA256SUMS.txt)
 mkdir -p tmp/qemu-mcu-macos
 target=$(mktemp -d "$PWD/tmp/qemu-mcu-macos/桌面 验收-XXXXXX")
-ditto -x -k release/dist/SimMaster-*-osx-arm64.zip "$target"
+archive=$(ls -t release/dist/SimMaster-*-osx-arm64.zip | head -1)
+ditto -x -k "$archive" "$target"
 codesign --verify --deep --strict "$target/SimMaster.app"
 "$target/openocd_proxy/bin/openocd" -f interface/simmaster.cfg --version
 node scripts/verify-mcu-desktop.mjs --package "$target/SimMaster.app"
 ```
 
-桌面验收使用静音无头窗口，依次操作真实后端切换、VT13、固件抽屉和示波器。报告、截图与 CSV 存在 `tmp/qemu-mcu-macos/verify-mcu-desktop-*/`。脚本逐点对照引擎发出的云台偏航样本，检查时间戳间隔为 10 ms。
+若包内附有原始固件，加 `--both-firmware` 逐板验证固件导入与还原。桌面验收使用静音无头窗口，依次操作真实后端切换、VT13、固件抽屉和示波器。报告、截图与 CSV 存在 `tmp/qemu-mcu-macos/verify-mcu-desktop-*/`。脚本逐点对照引擎发出的云台偏航样本，检查时间戳间隔为 10 ms。
 
 其他复验可将 `--package latest` 换成实际成品目录或应用路径。性能测试应单独运行，先停止其余测试实例。
 

@@ -42,7 +42,7 @@ Windows 用 `.\SimMaster.ps1 desktop` 启动。`--package latest` 选择本机 R
 
 ## 独立验证
 
-`verify-mcu-debug.mjs` 拉起成品引擎，在隔离配置目录逐板测量。调试服务仅使用 `127.0.0.1:0`，第二个代理从 SWD 文件发现端点，随后验证 `halt`、`mdw`、`resume`、带空格路径的 `program ... verify reset`、独立 `verify_image`、GDB 硬件断点、内存读写与还原。FastTcl 每 10 ms 读取 `uwTick` 和 DWT，1 秒内采 101 点，以首尾墙钟计算实测频率。界面示波器使用独立的仿真时间轴，CSV 按 WS 样本逐点复核。
+`verify-mcu-debug.mjs` 拉起成品引擎，在隔离配置目录逐板测量。出厂镜像在运行中打开 SWD，预装用户镜像在启动时打开。两种情况都校验烧录后遥测指向用户目录的镜像。调试服务仅使用 `127.0.0.1:0`，第二个代理从 SWD 文件发现端点，随后验证 `halt`、`mdw`、`resume`、带空格路径的 `program ... verify reset`、独立 `verify_image`、GDB 硬件断点、内存读写与还原。FastTcl 每 10 ms 读取 `uwTick` 和 DWT，1 秒内采 101 点，以首尾墙钟计算实测频率。界面示波器使用独立的仿真时间轴，CSV 按 WS 样本逐点复核。
 
 握手后每个 WebSocket 连接可发 `mcu.scopeSubscribe`，载荷为 `{"enabled":true}` 或 `{"enabled":false}`，无需等待回包。最后一个订阅者关闭或断开后停止采样。订阅跟随连接跨后端保留，其他配置仍要求控制租约。同席位跟随窗口显示活动后端，接管时沿用当前会话，用户主动切换时才修改本地启动偏好。
 
@@ -52,5 +52,7 @@ node scripts/verify-mcu-rtos.mjs --package latest
 node scripts/verify-mcu-timers.mjs --package latest
 node scripts/verify-mcu-usb.mjs --package latest
 ```
+
+随包附有原版 ELF 时，可给第一条命令增加 `--both-firmware`。此时还会使用独立存档逐板输入原版路径，核对实际导入文件、面板标签和遥测，在抽屉打开时还原默认固件。
 
 后三项使用 Arm 交叉编译器编译独立探针。首次运行会获取校验过的上游依赖。覆盖裸机、FreeRTOS、RT-Thread、两芯片 TIM 更新频率与 PWM DMA、STM32Cube 单路与双路 CDC 回环。CherryUSB 由真实 rmpp 固件覆盖。外设边界与低层测试见 [QEMU 模块](../../backend/qemu-mcu/MODULE.md)。
