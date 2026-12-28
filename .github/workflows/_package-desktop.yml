@@ -158,7 +158,10 @@ jobs:
         shell: bash
         env:
           SIMMASTER_REQUIRE_QEMU: '1'
-        run: node --test --test-concurrency=1 scripts/__tests__/qemu-*.test.mjs
+        run: |
+          set -euo pipefail
+          node --test --test-concurrency=1 desktop/test/shm-bridge.test.cjs desktop/test/shm-frames.test.cjs
+          node --test --test-concurrency=1 scripts/__tests__/qemu-*.test.mjs
 
       - name: Switch real MCU backends with scope, Flash and OpenOCD
         if: inputs.with_qemu

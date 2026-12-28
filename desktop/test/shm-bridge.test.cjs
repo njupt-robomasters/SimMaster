@@ -695,7 +695,7 @@ test('NativeSharedFramebufferReader Linux fstat size check, bounds validation, a
   assert.equal(munmapCalls[0].len, totalBytes, 'munmap length must equal totalBytes, never 0');
 });
 
-test('NativeSharedFramebufferReader live Windows Win32 koffi roundtrip', { skip: process.platform !== 'win32' }, () => {
+test('NativeSharedFramebufferReader live Windows Win32 koffi roundtrip at 1080p', { skip: process.platform !== 'win32' }, () => {
   const koffi = require('koffi');
   const kernel32 = koffi.load('kernel32.dll');
   const CreateFileMappingW = kernel32.func(
@@ -708,8 +708,8 @@ test('NativeSharedFramebufferReader live Windows Win32 koffi roundtrip', { skip:
   const CloseHandle = kernel32.func('int __stdcall CloseHandle(void* h)');
   const RtlMoveMemory = kernel32.func('void __stdcall RtlMoveMemory(void* dst, void* src, size_t len)');
 
-  const width = 4;
-  const height = 2;
+  const width = 1920;
+  const height = 1080;
   const stride = width * 4;
   const slotBytes = computeSlotBytes(width, height);
   const totalBytes = SHM_HEADER_BYTES + slotBytes * 2;
@@ -765,6 +765,35 @@ test('NativeSharedFramebufferReader live Windows Win32 koffi roundtrip', { skip:
     assert.ok(rawFrame);
     assert.equal(rawFrame.format, 'bgra8');
     assert.deepEqual(Array.from(rawFrame.pixels.slice(0, 4)), [10, 20, 200, 255]);
+    assert.equal(rawFrame.pixels.byteLength, stride * height);
+    assert.deepEqual(Array.from(rawFrame.pixels.subarray(-4)), [10, 20, 200, 255]);
+    assert.equal(reader.tryReadLatestFrame(), null);
+
+    function publish(seq, slot) {
+      writeSharedFrameHeader(staging, {
+        magic: SHM_MAGIC, version: SHM_VERSION, width, height, stride, format: SHM_FORMAT_BGRA8,
+        slotBytes, frameSeq: seq, activeSlot: slot, flags: 1, timestamp0: 1000000n, timestamp1: 1000001n,
+      });
+      RtlMoveMemory(ptr, staging, totalBytes);
+    }
+    staging.fill(77, SHM_HEADER_BYTES, slot1);
+    publish(2n, 1);
+    assert.equal(reader.tryReadLatestFrame(), null, 'slot switch has not completed');
+    publish(2n, 0);
+    const next = reader.tryReadLatestFrame();
+    assert.equal(next.timestampNs, '1000000');
+    assert.equal(next.pixels[0], 77);
+    assert.equal(next.pixels.at(-1), 77);
+    assert.notEqual(next.pixels.buffer, rawFrame.pixels.buffer);
+    assert.equal(rawFrame.pixels[0], 10);
+    staging.fill(88, slot1);
+    publish(3n, 1);
+    const third = reader.tryReadLatestFrame();
+    assert.equal(third.timestampNs, '1000001');
+    assert.equal(third.pixels[0], 88);
+    assert.equal(third.pixels.at(-1), 88);
+    assert.equal(third.pixels.buffer, rawFrame.pixels.buffer);
+    assert.equal(reader.tryReadLatestFrame(), null);
   } finally {
     reader.close();
     UnmapViewOfFile(ptr);
