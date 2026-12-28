@@ -394,7 +394,3 @@ jobs:
           path: release/dist/SimMaster-*-${{ matrix.rid }}.zip
           if-no-files-found: error
           retention-days: ${{ inputs.retention_days }}
-
-      - name: Measure worker availability at the Windows twin-board handshake
-        if: inputs.with_qemu && runner.os == 'Windows' && github.ref == 'refs/heads/perf/mcu-desktop-and-qemu'
-        run: node scripts/ci-launch-mcu.mjs --package latest
