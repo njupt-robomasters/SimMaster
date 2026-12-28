@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { flashDifference, verifyScopeClock } from '../mcu-debug-client.mjs';
+import { flashDifference, scopeCounter, sysTickProbe, verifyScopeClock } from '../mcu-debug-client.mjs';
 import { root, seedFirmwareSlot, verifyMcuSelection } from '../mcu-lab.mjs';
 
 test('a read-only release image seeds a writable, independent firmware slot', (t) => {
@@ -34,6 +34,63 @@ test('compare DWT to the simulated HAL time even at low RTF and counter wrap', (
   assert.equal(verifyScopeClock([first, after(1000, 520000000)], 520000000), 520000000);
   assert.throws(() => verifyScopeClock([first, after(333, 520000000)], 520000000), /DWT/);
   assert.throws(() => verifyScopeClock([first, first], 520000000), /DWT/);
+});
+
+test('SysTick uses vector 15, checks stripped HAL literals, and preserves named ELF breakpoints', () => {
+  const base = 0x8000000;
+  const memory = [{ name: 'flash', base, size: 256 }, { ram: true, base: 0x20000000, size: 1024 }];
+  const elf = Buffer.alloc(380);
+  elf.writeUInt32LE(52, 28);
+  elf.writeUInt16LE(32, 42);
+  elf.writeUInt16LE(1, 44);
+  [1, 84, base, base, 256, 256, 5, 4].forEach((v, i) => elf.writeUInt32LE(v, 52 + i * 4));
+  const code = elf.subarray(84);
+  code.writeUInt32LE(base + 0x81, 15 * 4);
+  code.writeUInt16LE(0xf7ff, 0x80);
+  code.writeUInt16LE(0xbfee, 0x82); // B.W 0x60
+  code.writeUInt16LE(0x4801, 0x60); // LDR r0, [pc, #4]
+  code.writeUInt32LE(0x2000000c, 0x68);
+  assert.deepEqual(sysTickProbe(elf, memory), { handler: base + 0x80, tick: 0x2000000c });
+  code.writeUInt32LE(0x40000000, 0x68);
+  assert.throws(() => sysTickProbe(elf, memory), /outside board RAM/);
+  code.writeUInt16LE(0, 0x60);
+  assert.throws(() => sysTickProbe(elf, memory), /literal load/);
+  code.writeUInt16LE(0, 0x80);
+  assert.throws(() => sysTickProbe(elf, memory), /B.W/);
+  elf.writeUInt32LE(340, 32);
+  elf.writeUInt16LE(40, 46);
+  elf.writeUInt16LE(1, 48);
+  elf.writeUInt32LE(2, 344);
+  assert.deepEqual(sysTickProbe(elf, memory), { handler: base + 0x80 });
+  code.writeUInt32LE(base + 0x80, 15 * 4);
+  assert.throws(() => sysTickProbe(elf, memory), /Thumb/);
+});
+
+test('the scope borrows an inactive cycle counter and leaves a running one alone', async () => {
+  const peripherals = [{ kind: 'nvic', base: 0x1000 }, { kind: 'dwt', base: 0x3000 }];
+  const initial = new Map([[0x3000, 0x40000000], [0x3004, 17], [0x1dfc, 4], [0x3fb4, 3]]);
+  const state = new Map(initial);
+  const writes = [];
+  const cmd = async command => {
+    const [op, raw, value] = command.split(' ');
+    const addr = Number(raw);
+    if (op === 'read_memory') return '0x' + state.get(addr).toString(16);
+    assert.equal(op, 'mww');
+    writes.push(addr);
+    if (addr === 0x3fb0) state.set(0x3fb4, Number(value) === 0xc5acce55 ? 1 : 3);
+    else if (addr < 0x3000 || state.get(0x3fb4) === 1) state.set(addr, Number(value));
+    return '';
+  };
+  const restore = await scopeCounter(cmd, peripherals);
+  assert.equal(state.get(0x1dfc), 0x1000004);
+  assert.equal(state.get(0x3000), 0x40000001);
+  state.set(0x3004, 1234);
+  await restore();
+  assert.deepEqual(state, initial);
+  writes.length = 0;
+  state.set(0x3000, 0x40000001);
+  assert.equal(await scopeCounter(cmd, peripherals), null);
+  assert.deepEqual(writes, []);
 });
 
 test('cross-programming probes shared PT_LOAD file bytes at flash LMAs, not RAM VMAs', () => {

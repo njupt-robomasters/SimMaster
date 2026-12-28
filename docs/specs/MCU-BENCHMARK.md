@@ -26,7 +26,7 @@ node scripts/bench-mcu.mjs --package latest --both-firmware --repeat 3
 
 Windows 用 `.\SimMaster.ps1 desktop` 启动。`--package latest` 选择本机 RID 最近解包的产物。也可指定解包目录，macOS 可直接指向 `SimMaster.app`。建议关闭游戏再跑基准，避免 GPU 和 CPU 争用。脚本不结束其他用户的进程。每次测试在 `tmp/qemu-mcu-macos/` 新建子目录，标准输出的第二行给出路径。
 
-- 双固件包的 `factory` 是按 2027 重编且只移除调试信息的出厂镜像，`original` 是保留全部符号的上游原版。单测原版可用 `--firmware-dir original`。
+- `factory` 使用包中实际出厂镜像，默认来自仓内资产。显式指定 `--firmware-dir build/rmpp-2027` 打包时才换成重编的 2027 镜像。`--extra-firmware-dir build/rmpp` 另存保留全部符号的上游 `original`，单测原版可用 `--firmware-dir original`。
 - `--backend renode|qemu`、`--profile <profile>`、`--board <boardId>` 可筛选。基准的 `--board` 断开同车其他板，`--mips <n>` 会替换指令预算，两种结果仅供诊断。
 - `--include-repository` 额外复测当前树 `assets/robots/` 中随仓分发的 ELF，逐板从 `ecu.json` 解析路径并复制到本次 `inputs/`。这一组标为 `repository`，不改变默认固件。轮腿随仓版本使用 WFI 等待下一拍。对照最新 rmpp 时应同时查看实际指令数和稳态 RTF。
 - `--steps` 默认 10000。`--repeat` 每轮颠倒仿真器顺序。正式对比建议奇数次重复，报告取 RTF 居中的完整一轮，保留所有轮次和范围。
@@ -69,7 +69,7 @@ Windows 用 `.\SimMaster.ps1 desktop` 启动。`--package latest` 选择本机 R
 
 `verify-mcu-debug.mjs` 拉起成品引擎，在隔离配置目录逐板测量。目标为出厂镜像时在运行中打开 SWD，目标为用户镜像时在启动时打开。两种情况都校验烧录后遥测指向用户目录的镜像。指定 `--both-firmware` 时目标板先启动另一套固件，其余板保持目标版本。按 ELF 的 PT_LOAD 物理地址在共同覆盖区域寻找不同字节，烧录前后分别执行全段核对与同址读回，再比对持久化文件的 SHA-256。若没有可区分的共同字节，报告会明确标注。调试服务仅使用 `127.0.0.1:0`，第二个代理从 SWD 文件发现端点，随后验证 `halt`、`mdw`、`resume`、带空格路径的 `program ... verify reset`、独立 `verify_image`、GDB 硬件断点、内存读写与还原。FastTcl 每 10 ms 读取 `uwTick` 和 DWT，1 秒内采 101 点，以首尾墙钟计算实测频率。另以 DWT 周期增量除以 `uwTick` 增量核对虚拟时钟，允许两个毫秒边界与 1% 散读偏差。界面示波器使用独立的仿真时间轴，CSV 按 WS 样本逐点复核。
 
-调试验收在连接前从本次 ELF 解析 `SysTick_Handler` 和 `uwTick`，去掉 Thumb 函数地址的状态位。每次连接须命中硬件断点，实际 PC 须等于该地址。`--gdb-repeat N` 在同一块运行中的板卡上重复连接、设置断点和分离，N 取 1 至 100，默认为 1。复测完整 DWARF 与 C++ 内联栈可用以下命令。
+每次 GDB 连接均要命中硬件断点，将实际 PC 对照本次 ELF 的第 15 号异常向量并去掉 Thumb 状态位。有符号表时额外按名称核对 `SysTick_Handler` 与 `uwTick`。随仓出厂镜像已剥离符号，探针只识别这套 HAL 的 Thumb 跳转与计数器加载序列，核对地址属于板上 RAM，要求连续两次硬件命中间增量为 1，再测试写入和恢复。无法识别时直接报错。`--gdb-repeat N` 在同一块运行中的板卡上重复连接、设置断点和分离，N 取 1 至 100，默认为 1。复测完整 DWARF 与 C++ 内联栈可用以下命令。
 
 ```sh
 node scripts/verify-mcu-debug.mjs --package latest --firmware-dir original --profile tunnel_sentry --gdb-repeat 100
