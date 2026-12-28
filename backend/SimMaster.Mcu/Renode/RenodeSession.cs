@@ -36,6 +36,11 @@ public sealed class RenodeSession : McuEmulatorSession
         foreach (var arg in new[] { "--disable-gui", "--plain", "--port", "-1", "--config",
             Path.Combine(work, "renode.ini"), "-e", "include @boot.resc" })
             info.ArgumentList.Add(arg);
+        // Start counting calls while the portable runtime loads the board.
+        // Promote recurrent MMIO paths early without optimizing one-off
+        // startup helpers. Scope both CoreCLR hints to the Renode process.
+        info.Environment["DOTNET_TC_CallCountingDelayMs"] = "0";
+        info.Environment["DOTNET_TC_CallCountThreshold"] = "100";
         // A single board has one execution stream. A workstation heap gave
         // it lower CPU time per step and shorter tail latency. Parallel
         // boards keep the portable runtime's server GC with bounded heaps.
