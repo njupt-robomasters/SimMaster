@@ -17,14 +17,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
-  DOTNET_NOLOGO: '1'
-  NODE_VERSION: '22'
-  PNPM_VERSION: '9'
-  RENODE_VERSION: '1.17.1'
-  MUJOCO_VERSION: '3.17.0'
-
 jobs:
   changes:
     name: Detect changed scopes
@@ -59,7 +51,9 @@ jobs:
               - '.npmrc'
               - 'SimMaster.ps1'
               - 'SimMaster.sh'
+              - 'THIRD-PARTY-LICENSES.md'
               - '.github/workflows/ci.yml'
+              - '.github/workflows/_build-web.yml'
             engine:
               - 'backend/**'
               - '!backend/render/**'
@@ -67,11 +61,13 @@ jobs:
               - 'scripts/build-engine.mjs'
               - 'scripts/ci-check.mjs'
               - '.github/workflows/ci.yml'
+              - '.github/workflows/_build-engine.yml'
             render:
               - 'backend/render/**'
               - 'scripts/build-render.mjs'
               - 'scripts/ci-check.mjs'
               - '.github/workflows/ci.yml'
+              - '.github/workflows/_build-render.yml'
 
       - name: Resolve active CI jobs
         id: mode
@@ -88,231 +84,26 @@ jobs:
           fi
 
   web-and-desktop-ci:
-    name: Web & Desktop (tsc / test / build)
+    name: Web & Desktop
     needs: changes
     if: needs.changes.outputs.web == 'true'
-    timeout-minutes: 15
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: ${{ env.PNPM_VERSION }}
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-
-      - name: Install workspace dependencies (skip Electron binary download)
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-        run: pnpm install --frozen-lockfile
-
-      - name: Run shared local/CI Web & Desktop verification profile
-        run: node scripts/ci-check.mjs --profile web
+    uses: ./.github/workflows/_build-web.yml
+    with:
+      run_tests: true
+      upload_artifact: false
 
   engine-ci:
-    name: Engine .NET 8 (${{ matrix.rid }})
+    name: Engine .NET 8
     needs: changes
     if: needs.changes.outputs.engine == 'true'
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - rid: win-x64
-            os: windows-latest
-            platform: windows
-          - rid: linux-x64
-            os: ubuntu-latest
-            platform: linux
-    runs-on: ${{ matrix.os }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup .NET 8 SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - name: Cache NuGet packages (${{ matrix.rid }})
-        uses: actions/cache@v4
-        with:
-          path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ hashFiles('backend/**/*.csproj', 'backend/Directory.Build.props') }}
-          restore-keys: |
-            nuget-${{ runner.os }}-
-
-      - name: Cache portable Renode ${{ env.RENODE_VERSION }} (${{ matrix.platform }})
-        uses: actions/cache@v4
-        with:
-          path: tools/${{ matrix.platform }}/renode
-          key: renode-${{ matrix.platform }}-${{ env.RENODE_VERSION }}
-
-      - name: Cache portable MuJoCo ${{ env.MUJOCO_VERSION }} (${{ matrix.platform }})
-        uses: actions/cache@v4
-        with:
-          path: tools/${{ matrix.platform }}/mujoco
-          key: mujoco-${{ matrix.platform }}-${{ env.MUJOCO_VERSION }}
-
-      - name: Build, test, and publish SimMaster.Engine (Release)
-        shell: bash
-        run: node scripts/build-engine.mjs --rid ${{ matrix.rid }} --configuration Release --test --publish build/backend/${{ matrix.rid }}/publish
+    uses: ./.github/workflows/_build-engine.yml
+    with:
+      upload_artifact: false
 
   render-ci:
-    name: Render C++17 (${{ matrix.rid }})
+    name: Render C++17
     needs: changes
     if: needs.changes.outputs.render == 'true'
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - rid: win-x64
-            os: windows-latest
-            platform: windows
-            backend: D3D12
-            render_bin: render.exe
-          - rid: linux-x64
-            os: ubuntu-latest
-            platform: linux
-            backend: Vulkan
-            render_bin: render
-    runs-on: ${{ matrix.os }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - name: Install Linux Vulkan, XCB, Clang, Ninja, and ccache toolchain
-        if: matrix.platform == 'linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            clang \
-            lld \
-            ninja-build \
-            ccache \
-            pkg-config \
-            libvulkan-dev \
-            libxcb1-dev \
-            libx11-dev \
-            libx11-xcb-dev
-
-      - name: Setup MSVC x64 developer environment
-        if: matrix.platform == 'windows'
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-
-      - name: Ensure Ninja is available on Windows
-        if: matrix.platform == 'windows'
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! command -v ninja >/dev/null 2>&1; then
-            choco install ninja -y --no-progress
-          fi
-          cmake --version
-          ninja --version
-
-      - name: Restore Render third-party sources cache (${{ matrix.rid }})
-        id: cache-render-deps
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            tools/cache
-            build/render/${{ matrix.rid }}/cmake/_deps/*-src
-            build/render/${{ matrix.rid }}/cmake/_deps/render-cmake-sha256.txt
-            build/render/${{ matrix.rid }}/cmake/render-headers
-          key: render-deps-v1-${{ runner.os }}-${{ matrix.rid }}-${{ hashFiles('backend/render/CMakeLists.txt') }}
-          restore-keys: |
-            render-deps-v1-${{ runner.os }}-${{ matrix.rid }}-
-
-      - name: Restore Linux ccache (${{ matrix.rid }})
-        id: cache-render-ccache
-        if: matrix.platform == 'linux'
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.cache/ccache
-          key: render-ccache-v1-${{ runner.os }}-${{ matrix.rid }}-${{ hashFiles('backend/render/CMakeLists.txt') }}-${{ github.sha }}
-          restore-keys: |
-            render-ccache-v1-${{ runner.os }}-${{ matrix.rid }}-${{ hashFiles('backend/render/CMakeLists.txt') }}-
-            render-ccache-v1-${{ runner.os }}-${{ matrix.rid }}-
-
-      - name: Configure Linux ccache
-        if: matrix.platform == 'linux'
-        run: |
-          mkdir -p "$HOME/.cache/ccache"
-          ccache --set-config=cache_dir="$HOME/.cache/ccache"
-          ccache --set-config=max_size=2G
-          ccache --zero-stats
-
-      - name: Build and stage Render (${{ matrix.rid }} / ${{ matrix.backend }} / Release)
-        shell: bash
-        run: node scripts/build-render.mjs --rid ${{ matrix.rid }} --configuration Release
-
-      - name: Save Render third-party sources cache (${{ matrix.rid }})
-        if: always() && steps.cache-render-deps.outputs.cache-primary-key != '' && steps.cache-render-deps.outputs.cache-hit != 'true' && hashFiles('build/render/*/cmake/_deps/render-cmake-sha256.txt') != ''
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            tools/cache
-            build/render/${{ matrix.rid }}/cmake/_deps/*-src
-            build/render/${{ matrix.rid }}/cmake/_deps/render-cmake-sha256.txt
-            build/render/${{ matrix.rid }}/cmake/render-headers
-          key: ${{ steps.cache-render-deps.outputs.cache-primary-key }}
-
-      - name: Save Linux ccache (${{ matrix.rid }})
-        if: always() && matrix.platform == 'linux' && steps.cache-render-ccache.outputs.cache-primary-key != '' && steps.cache-render-ccache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.cache/ccache
-          key: ${{ steps.cache-render-ccache.outputs.cache-primary-key }}
-
-      - name: Verify staged Render deliverables (${{ matrix.rid }})
-        shell: bash
-        run: |
-          set -euo pipefail
-          out_dir="build/render/${{ matrix.rid }}"
-          if [ "${{ matrix.platform }}" = "windows" ]; then
-            for req in "render.exe" "dxcompiler.dll" "dxil.dll"; do
-              if [ ! -s "${out_dir}/${req}" ]; then
-                echo "::error::Missing or empty staged Render Windows deliverable: ${out_dir}/${req}"
-                exit 1
-              fi
-            done
-            ls -lh "${out_dir}/render.exe" "${out_dir}/dxcompiler.dll" "${out_dir}/dxil.dll"
-          else
-            bin="${out_dir}/render"
-            if [ ! -s "${bin}" ]; then
-              echo "::error::Missing or empty staged Render Linux binary: ${bin}"
-              exit 1
-            fi
-            if [ ! -x "${bin}" ]; then
-              echo "::error::Staged Render Linux binary is missing +x permission: ${bin}"
-              exit 1
-            fi
-            file "${bin}" || true
-            ls -lh "${bin}"
-            ccache --show-stats || true
-          fi
+    uses: ./.github/workflows/_build-render.yml
+    with:
+      upload_artifact: false

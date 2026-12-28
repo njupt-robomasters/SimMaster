@@ -1,0 +1,81 @@
+name: Build Web & Desktop (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      run_tests:
+        description: 'Run full shared local/CI Web & Desktop verification via scripts/ci-check.mjs'
+        type: boolean
+        default: true
+      upload_artifact:
+        description: 'Upload build/web as a workflow artifact'
+        type: boolean
+        default: false
+      retention_days:
+        description: 'Artifact retention in days'
+        type: number
+        default: 1
+      vite_enable_cf_turn:
+        description: 'Enable hosted Cloudflare Calls TURN client flow'
+        type: string
+        default: 'false'
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '22'
+  PNPM_VERSION: '9'
+  VITE_ENABLE_CF_TURN: ${{ inputs.vite_enable_cf_turn }}
+
+jobs:
+  build:
+    name: Web & Desktop (${{ inputs.run_tests && 'ci-check' || 'build' }})
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install workspace dependencies (skip Electron binary download)
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: pnpm install --frozen-lockfile
+
+      - name: Run shared local/CI Web & Desktop verification profile
+        if: inputs.run_tests
+        run: node scripts/ci-check.mjs --profile web
+
+      - name: Build web frontend (fast package path)
+        if: ${{ !inputs.run_tests }}
+        run: pnpm --filter @simmaster/web build
+
+      - name: Verify web build outputs
+        run: |
+          test -s build/web/index.html
+          test -s build/web/_headers
+          test -s build/web-build-version.txt
+
+      - name: Upload web build artifact
+        if: inputs.upload_artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-build
+          path: |
+            build/web
+            build/web-build-version.txt
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention_days }}
