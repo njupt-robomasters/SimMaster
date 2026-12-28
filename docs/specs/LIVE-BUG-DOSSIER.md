@@ -17,6 +17,8 @@
 
 ## 2026-12-28 CI / 缓存隔离与跨环境安装
 
+- **子项目可单独启用严格编译。** Linux 打包时，固定版 libfdt 用可写指针接收只读字符串的 `memchr` 结果，遇到保留 `const` 的系统头就会失败。应保留分隔符的只读限定和 `strtoul` 的可写尾指针，保留警告等级。让修补脚本同时验证全新解包、增量重编与对应源码包。
+
 - **pnpm `side-effects-cache` 跨环境变量污染**：`ELECTRON_SKIP_BINARY_DOWNLOAD=1 pnpm install` 若未禁写副作用缓存，会把「跳过下载 Electron 的空结果」存入共享 pnpm store，导致同 lockfile 下后续 `setup desktop` 或 Linux 桌面打包复用到空结果而缺少 `desktop/node_modules/electron/dist`。全仓所有带跳过标志的 Web 安装（`SimMaster.ps1`/`SimMaster.sh`、`_build-web.yml`、`pr-preview.yml`）须带 `--config.side-effects-cache=false`，桌面安装须校验并在缺失 `electron/dist` 时补跑 `install.js`；海外 GitHub Runner 安装 Electron 显式覆盖走官方源以避开 `.npmrc` 国内镜像跨洋回源；原生二进制缓存 key 须包含 Runner 系统镜像版本（`ImageOS`）防 glibc/ABI 漂移。
 
 ## 2026-12-28 MCU 双后端、固件与 USB

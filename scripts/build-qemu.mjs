@@ -164,7 +164,7 @@ function integrateClock() {
 
 // Keep the hooks tied to the pinned QEMU revision. Match exactly one site
 // on both a fresh tree and an incremental build with the CYCCNT hook.
-function integrateTiming() {
+function integrateNativeSources() {
   const change = (file, edits) => {
     const target = path.join(source, file);
     let input = fs.readFileSync(target, 'utf8');
@@ -175,6 +175,11 @@ function integrateTiming() {
     }
     writeChanged(target, input);
   };
+  // Newer glibc preserves const in memchr's result. libfdt only reads the
+  // delimiter, while strtoul needs a mutable char ** for its end pointer.
+  change('subprojects/dtc/libfdt/fdt_overlay.c', [
+    ['\t\tchar *sep, *endptr;', '\t\tconst char *sep;\n\t\tchar *endptr;'],
+  ]);
   const start = 'static void *rr_cpu_thread_fn(void *arg)';
   const wait = [
     '        if (icount_enabled() && all_cpu_threads_idle()) {',
@@ -309,7 +314,7 @@ export function buildQemu(rid, reconfigure = false) {
   const sourceId = qemuSourcePlan(rid).id;
   integrateMachine();
   integrateClock();
-  integrateTiming();
+  integrateNativeSources();
   const build = path.join(cache, 'qemu-build');
   fs.mkdirSync(build, { recursive: true });
   const stamp = path.join(build, '.simmaster-configure');
