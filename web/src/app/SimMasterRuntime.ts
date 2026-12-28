@@ -235,6 +235,11 @@ export class SimMasterRuntime {
     });
     this.engineBridge = new LocalEngineBridge({
       localEngine: this.localEngine, shell: this.shell,
+      waitForInitialViewport: async () => {
+        if (!this.hasViewportBootDriver()) return;
+        const { arenaId, venueId } = useAppStore.getState();
+        await this.waitForArenaVisualReady(arenaId, venueId);
+      },
       resolveSpawnPose: (robotId) => this.session.resolveSpawnPose(robotId),
       onParkWebSession: () => this.parkWebSessionForDesktop(),
       onDeepLinkJoinCode: (code) => {

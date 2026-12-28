@@ -446,11 +446,17 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
       openRenderShm,
       pollRenderFrame: () => frameReady ? { width: 1, height: 1, pixels: new Uint8Array(4) } : null,
     }) as never);
-    const bridge = new LocalEngineBridge({ localEngine: client, shell });
+    let showScene!: () => void;
+    const scene = new Promise<void>(resolve => { showScene = resolve; });
+    const waitForInitialViewport = vi.fn(() => scene);
+    const bridge = new LocalEngineBridge({ localEngine: client, shell, waitForInitialViewport });
     bridge.bind();
     try {
       expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgpu');
       await client.connectToPort(18740, 250);
+      expect(waitForInitialViewport).toHaveBeenCalledTimes(boot === 'cold' ? 1 : 0);
+      expect(configure).not.toHaveBeenCalled();
+      showScene();
       await vi.waitFor(() => expect(openRenderShm).toHaveBeenCalledOnce());
       expect(configure).toHaveBeenCalledTimes(boot === 'cold' ? 1 : 0);
       expect(useAppStore.getState().renderStarting).toBe(true);

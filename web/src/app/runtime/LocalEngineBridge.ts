@@ -439,6 +439,7 @@ function defaultTriggerProtocolUri(uri: string): void {
 export interface LocalEngineBridgeOptions {
   localEngine: LocalEngineClient;
   shell?: PlatformShellAdapter;
+  waitForInitialViewport?: () => Promise<void>;
   onDeepLinkJoinCode?: (roomCode: string) => void;
   /** Invoked when pure Web parks into Desktop to shut down active multiplayer, lobby discovery & solo simulation. */
   onParkWebSession?: () => void;
@@ -505,6 +506,7 @@ export function normalizeCameraLiveSettings(
 export class LocalEngineBridge {
   private readonly localEngine: LocalEngineClient;
   private readonly shell: PlatformShellAdapter;
+  private readonly waitForInitialViewport?: () => Promise<void>;
   private readonly onDeepLinkJoinCode?: (roomCode: string) => void;
   private readonly onParkWebSession?: () => void;
   private readonly resolveSpawnPoseFn?: (robotId: number) => { position: Vec3Tuple; yawRad: number } | null;
@@ -570,6 +572,7 @@ export class LocalEngineBridge {
   constructor(options: LocalEngineBridgeOptions) {
     this.localEngine = options.localEngine;
     this.shell = options.shell ?? platformShellAdapter;
+    this.waitForInitialViewport = options.waitForInitialViewport;
     this.onDeepLinkJoinCode = options.onDeepLinkJoinCode;
     this.onParkWebSession = options.onParkWebSession;
     this.resolveSpawnPoseFn = options.resolveSpawnPose;
@@ -794,12 +797,8 @@ export class LocalEngineBridge {
           if (snap.sensors) {
             this.syncCameraLiveSettingsFromEngine(snap.sensors);
           }
-          // Restore through the same cancellable first-frame handshake as a manual switch.
-          if (
-            mergedCaps.canUseNativeRender && snap.lease.isSelfActiveController &&
-            this.shell.hasRenderShmBridge() && readUserPreferences().activeRenderBackendId === 'render-shm'
-          ) {
-            void this.switchRenderBackend('render-shm', snap.render);
+          if (mergedCaps.canUseNativeRender && snap.lease.isSelfActiveController && this.shell.hasRenderShmBridge()) {
+            void this.restoreNativeRender(snap.render);
           }
           offlineLogger.updateEnvironment({ sessionMode: 'local-engine' });
           this.syncLogPolicyToEngine();
@@ -2454,6 +2453,20 @@ export class LocalEngineBridge {
     })();
     this.pendingRenderStopPromise = stopPromise;
     return stopPromise;
+  }
+
+  private async restoreNativeRender(surface: RenderStatus | null): Promise<void> {
+    if (readUserPreferences().activeRenderBackendId !== 'render-shm') return;
+    // Give the initial scene the GPU before cold shader compilation. F5 can
+    // immediately attach to the surface still owned by the desktop engine.
+    if (!surface?.running && this.waitForInitialViewport) {
+      const connection = this.engineConnectionSeq;
+      const epoch = this.renderSwitchEpoch;
+      await this.waitForInitialViewport();
+      if (this.disposed || connection !== this.engineConnectionSeq || epoch !== this.renderSwitchEpoch ||
+          !useAppStore.getState().lease.isSelfActiveController || readUserPreferences().activeRenderBackendId !== 'render-shm') return;
+    }
+    await this.switchRenderBackend('render-shm', surface);
   }
 
   async switchRenderBackend(backendId: RenderBackendId, existingSurface?: RenderStatus | null): Promise<void> {
