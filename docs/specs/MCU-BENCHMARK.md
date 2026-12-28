@@ -1,5 +1,7 @@
 # MCU 闭环与调试验收
 
+[2026-12-28 性能报告](MCU-PERF-20261228.md)记录了出厂固件在 macOS 上的核心和 7V7 桌面对照、逐步计时、指令差异与 Windows 和 Linux 的原生验证。
+
 ## 重编并比较两种后端
 
 在具备桌面工具链的原生构建机上关闭其他仿真会话，在仓库根目录运行以下命令。Windows 使用现有 MSYS2 UCRT64 和支持原生文件符号链接的构建目录。若安装目录不是 `C:\msys64`，将当前终端的 `MSYS2_ROOT` 指向它。脚本只在编译 QEMU 的子进程中设置 MSYS2 搜索路径。
@@ -14,7 +16,7 @@ node scripts/bench-mcu-suite.mjs
 
 整机 CPU 取应用遥测，Windows 优先使用 PDH 利用率。应用各进程 CPU 取窗口两端的累计进程时间差，单位为逻辑核。应用占比为核数之和除以机器逻辑核数。两种 CPU 口径在变频时不可直接相减。位姿 P95/P99 为 WebSocket 到达间隔，单步分位数另见独立基准。
 
-一键复测还会在正式计时后单独跑一轮 QEMU 分段诊断。可用 `node scripts/bench-mcu.mjs --package latest --qemu-profile` 单独重跑核心和诊断。每块板每千步写一次增量，逐板校验步数、连续性和指令总数。事件循环含休眠，执行含 MMIO，等待命令含宿主工作。它们在不同线程上重叠，不能加总。诊断轮不参与速度排名，结果在 `summary.json` 的 `profiles` 和各板 `profile/emulator.log`。
+一键复测还会在正式计时后单独跑一轮 QEMU 分段诊断。可用 `node scripts/bench-mcu.mjs --package latest --qemu-profile` 单独重跑核心和诊断。每块板每千步写一次增量，逐板校验步数、连续性和指令总数。`All` 包含初始 Wire 握手，`Steady` 排除首个千步，比较每步收发应看后者。事件循环含休眠，执行含 MMIO，等待命令含宿主工作。它们在不同线程上重叠，不能加总。诊断轮不参与速度排名，结果在 `summary.json` 的 `profiles` 和各板 `profile/emulator.log`。
 
 ## 从打包目录复测
 
