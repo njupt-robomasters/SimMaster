@@ -91,4 +91,4 @@ node scripts/verify-mcu-usb.mjs --package latest
 
 为第一条命令增加 `--live-fire` 可独立核验实弹。探针切换到第一人称，用 VT13 的 S 挡、Trigger 和左摇杆驱动实际机构，检查新发射事件与初速。对发送 0x0301 的出厂镜像，还要比对自绘画布与板卡的图元数，并检测非透明像素。若与 `--steady-seconds 60` 同用，实弹环节在该场景的性能采样结束后进行。
 
-后三项使用 Arm 交叉编译器编译独立探针。首次运行会获取校验过的上游依赖。覆盖裸机、FreeRTOS、RT-Thread、两芯片 TIM 更新频率与 PWM DMA、STM32Cube 单路与双路 CDC 回环。裸机在运行中重装 SysTick，用中断计数、CVR 与 ICSR 还原连续时钟，检查 8 ms 忙等和相邻读数。CherryUSB 由真实 rmpp 固件覆盖。外设边界与低层测试见 [QEMU 模块](../../backend/qemu-mcu/MODULE.md)。
+后三项使用 Arm 交叉编译器编译独立探针。首次运行会获取校验过的上游依赖。覆盖裸机、FreeRTOS、RT-Thread、两芯片 TIM 更新频率与 PWM DMA、STM32Cube 单路与双路 CDC 回环。裸机在运行中重装 SysTick，用 DWT 测量重装至首次中断的周期，再用中断计数、CVR 与 ICSR 还原连续时钟，检查 8 ms 忙等和相邻读数。CherryUSB 由真实 rmpp 固件覆盖。外设边界与低层测试见 [QEMU 模块](../../backend/qemu-mcu/MODULE.md)。

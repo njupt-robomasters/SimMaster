@@ -6,7 +6,8 @@ enum {
     MAGIC, TICKS, SVC_COUNT, PEND_COUNT, IDLE_COUNT, TASK_A, TASK_B, FPU_ERRORS,
     FIRST_CYCLES, LAST_CYCLES, MIN_DELTA, MAX_DELTA, A_CHECKS, B_CHECKS, FAULT, MPU_REGIONS,
     RESET_LOCK, OPEN_LOCK, CLOSED_LOCK, LOCKED_WRITE, GATED_DELTA, WRAPPED,
-    PAUSED_DELTA, MPU_VALID, DEBUG_ID, FLASH_SIZE, UID, POLL_TICKS = UID + 3, POLL_JUMPS, REPORT_WORDS
+    PAUSED_DELTA, MPU_VALID, DEBUG_ID, FLASH_SIZE, UID, POLL_TICKS = UID + 3, POLL_JUMPS,
+    RELOAD_CYCLES, REPORT_WORDS
 };
 __attribute__((section(".report"))) volatile uint32_t report[REPORT_WORDS];
 
@@ -109,7 +110,9 @@ static void probe_delay(void)
     for (volatile unsigned i = 0; i < 256; i++) __asm volatile("nop");
     REG(0xE000E014) = CORE_HZ / 1000 - 1;
     REG(0xE000E018) = 0;
+    uint32_t reload = REG(DWT_BASE + 4);
     while (!report[TICKS]) idle();
+    report[RELOAD_CYCLES] = report[FIRST_CYCLES] - reload;
     uint32_t before = report[TICKS], start = timestamp(), previous = start;
     do {
         uint32_t now = timestamp();
