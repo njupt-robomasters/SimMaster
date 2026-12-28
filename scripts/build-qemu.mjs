@@ -40,7 +40,8 @@ export function qemuPlan(rid = hostRid) {
       '--disable-docs', '--disable-plugins', '--disable-tools', '--disable-guest-agent',
       '--disable-user', '--disable-download', '--disable-install-blobs',
       '--disable-qom-cast-debug', '--extra-cflags=-O3',
-      ...(rid === 'win-x64' ? ['--static'] : []),
+      // UCRT64's glib-2.0.pc lists libintl but omits its static dependency on libiconv.
+      ...(rid === 'win-x64' ? ['--static', '--extra-ldflags=-liconv'] : []),
     ],
   };
 }
@@ -87,9 +88,11 @@ function fetchSource(key, target, marker) {
   if (fs.existsSync(pending) || !fs.existsSync(path.join(target, marker))) {
     fs.mkdirSync(target, { recursive: true });
     fs.writeFileSync(pending, expected);
-    // MSYS tar treats the drive colon of an absolute archive as a remote host.
+    // MSYS tar copies symlink targets and fails when a target occurs later in
+    // the archive. Windows bsdtar creates the native link in archive order.
+    const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
     const dir = path.relative(cache, target).split(path.sep).join('/');
-    run('tar', ['xf', path.basename(file), '-C', dir, '--strip-components', '1']);
+    run(tar, ['xf', path.basename(file), '-C', dir, '--strip-components', '1']);
     if (!fs.existsSync(path.join(target, marker))) throw new Error('Incomplete source archive: ' + key);
     fs.unlinkSync(pending);
   }
@@ -201,7 +204,11 @@ export function buildQemu(rid, reconfigure = false) {
   if (rid !== hostRid) throw new Error('QEMU requires a native ' + rid + ' builder');
   checkQemuBuildPath(root, rid);
   fs.mkdirSync(cache, { recursive: true });
-  if (rid === 'win-x64') checkWindowsSymlinks();
+  if (rid === 'win-x64') {
+    checkWindowsSymlinks();
+    // QEMU 9.2's mkvenv passes file://C:/... to pip, which ignores the drive.
+    env.PIP_FIND_LINKS = pathToFileURL(path.join(source, 'python', 'wheels')).href;
+  }
   fetchSource('qemu', source, 'configure');
   fetchSource('dtc', path.join(source, 'subprojects', 'dtc'), 'meson.build');
   if (rid === 'osx-arm64') macDependencies();
