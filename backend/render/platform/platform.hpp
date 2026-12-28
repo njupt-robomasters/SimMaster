@@ -7,6 +7,7 @@
 #include "Platforms/interface/NativeWindow.h"
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <ctime>
 #include <filesystem>
@@ -114,7 +115,7 @@ struct SharedFrameHeader {
     uint32_t stride;      // width * 4 (BGRA8)
     uint32_t format;      // 1 = BGRA8_UNORM
     uint32_t slotBytes;   // stride * height aligned to 64 bytes
-    uint32_t reserved0;
+    std::atomic<uint32_t> writeBeginSeq; // Low 32 bits of the last frame whose slot write began.
     std::atomic<uint64_t> frameSeq;
     std::atomic<uint32_t> activeSlot;
     std::atomic<uint32_t> flags;
@@ -122,6 +123,7 @@ struct SharedFrameHeader {
     std::atomic<uint64_t> timestamp1;
 };
 static_assert(sizeof(SharedFrameHeader) == 64, "SharedFrameHeader must be 64 bytes");
+static_assert(offsetof(SharedFrameHeader, writeBeginSeq) == 28 && offsetof(SharedFrameHeader, frameSeq) == 32);
 
 class SharedFramebuffer {
   public:

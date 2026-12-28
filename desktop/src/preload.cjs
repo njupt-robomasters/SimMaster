@@ -71,7 +71,7 @@ function closeDirectRenderShm() {
 
 function readRenderFrame(replayIfNoNew) {
   if (!directShmReader || !directShmReader.isOpen) return null;
-  const frame = directShmReader.tryReadLatestFrame();
+  const frame = directShmReader.tryReadLatestFrame(!replayIfNoNew);
   if (frame) lastDirectShmFrame = frame;
   return replayIfNoNew ? lastDirectShmFrame : frame;
 }

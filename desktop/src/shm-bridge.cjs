@@ -15,7 +15,7 @@ const fs = require('node:fs');
  *   16..19: uint32 stride     (width * 4)
  *   20..23: uint32 format     (1 = BGRA8_UNORM)
  *   24..27: uint32 slotBytes  (stride * height aligned to 64 bytes)
- *   28..31: uint32 reserved0
+ *   28..31: uint32 writeBeginSeq (low 32 bits, announced before touching a slot)
  *   32..39: uint64 frameSeq   (atomic monotonic sequence)
  *   40..43: uint32 activeSlot (0 or 1; matches frameSeq & 1)
  *   44..47: uint32 flags
@@ -38,7 +38,7 @@ const HEADER_OFFSETS = Object.freeze({
   stride: 16,
   format: 20,
   slotBytes: 24,
-  reserved0: 28,
+  writeBeginSeq: 28,
   frameSeq: 32,
   activeSlot: 40,
   flags: 44,
@@ -94,7 +94,7 @@ function parseSharedFrameHeader(input) {
     stride: dv.getUint32(HEADER_OFFSETS.stride, true),
     format: dv.getUint32(HEADER_OFFSETS.format, true),
     slotBytes: dv.getUint32(HEADER_OFFSETS.slotBytes, true),
-    reserved0: dv.getUint32(HEADER_OFFSETS.reserved0, true),
+    writeBeginSeq: dv.getUint32(HEADER_OFFSETS.writeBeginSeq, true),
     frameSeq: dv.getBigUint64(HEADER_OFFSETS.frameSeq, true),
     activeSlot: dv.getUint32(HEADER_OFFSETS.activeSlot, true),
     flags: dv.getUint32(HEADER_OFFSETS.flags, true),
@@ -120,8 +120,9 @@ function writeSharedFrameHeader(target, header) {
   dv.setUint32(HEADER_OFFSETS.stride, header.stride >>> 0, true);
   dv.setUint32(HEADER_OFFSETS.format, header.format >>> 0, true);
   dv.setUint32(HEADER_OFFSETS.slotBytes, header.slotBytes >>> 0, true);
-  dv.setUint32(HEADER_OFFSETS.reserved0, (header.reserved0 || 0) >>> 0, true);
-  dv.setBigUint64(HEADER_OFFSETS.frameSeq, BigInt(header.frameSeq || 0), true);
+  const frameSeq = BigInt(header.frameSeq ?? 0);
+  dv.setUint32(HEADER_OFFSETS.writeBeginSeq, header.writeBeginSeq ?? Number(frameSeq & 0xffffffffn), true);
+  dv.setBigUint64(HEADER_OFFSETS.frameSeq, frameSeq, true);
   dv.setUint32(HEADER_OFFSETS.activeSlot, (header.activeSlot || 0) >>> 0, true);
   dv.setUint32(HEADER_OFFSETS.flags, (header.flags || 0) >>> 0, true);
   dv.setBigUint64(HEADER_OFFSETS.timestamp0, BigInt(header.timestamp0 || 0), true);
@@ -189,12 +190,24 @@ function packRows(src, offset, dst, width, height, stride, convertToRgba) {
   }
 }
 
-/**
- * Lock-free double-buffered frame reader using double-sequence verification.
- * Discards torn frames whenever `seqBefore !== seqAfter` or `(seqAfter & 1n) !== BigInt(slot)`.
- *
- * `options.readSeqOverride(attempt)` is an optional test hook simulating concurrent producer updates.
- */
+// K+1 uses the other slot. K+2 can already be overwriting K before its publication.
+// Compare the full publication sequence as well as the wrapping 32-bit write marker.
+function slotStillValid(seqBefore, seqAfter, header) {
+  const writeBegin = header.getUint32(HEADER_OFFSETS.writeBeginSeq, true);
+  const distance = (writeBegin - Number(seqBefore & 0xffffffffn)) >>> 0;
+  return distance <= 1 && (seqAfter === seqBefore || seqAfter === seqBefore + 1n);
+}
+
+// A display poll just after publication can see two new frames, then none on
+// the next tick. Keep their order only while both slots are still complete.
+function selectFrameSeq(header, published, lastSeq, preferNext) {
+  if (preferNext && lastSeq !== 0n && published === lastSeq + 2n &&
+      header.getUint32(HEADER_OFFSETS.writeBeginSeq, true) === Number(published & 0xffffffffn)) {
+    return lastSeq + 1n;
+  }
+  return published;
+}
+
 function readLatestFrameFromMemory(memBytes, lastSeq, destBytes, options = {}) {
   if (!(memBytes instanceof Uint8Array)) {
     throw new TypeError('memBytes must be a Uint8Array.');
@@ -226,8 +239,10 @@ function readLatestFrameFromMemory(memBytes, lastSeq, destBytes, options = {}) {
     }
 
     // Read active slot index and matching simulation timestamp
-    const slot = dv.getUint32(HEADER_OFFSETS.activeSlot, true) & 1;
-    if (checkSlotParity && Number(seqBefore & 1n) !== slot) continue;
+    const activeSlot = dv.getUint32(HEADER_OFFSETS.activeSlot, true) & 1;
+    if (checkSlotParity && Number(seqBefore & 1n) !== activeSlot) continue;
+    const copiedSeq = selectFrameSeq(dv, seqBefore, BigInt(lastSeq), options.preferNext && attempt === 0);
+    const slot = copiedSeq === seqBefore ? activeSlot : 1 - activeSlot;
     const slotOffset = SHM_HEADER_BYTES + slot * slotBytes;
     if (slotOffset + neededBytes > memBytes.byteLength) {
       return null;
@@ -241,9 +256,9 @@ function readLatestFrameFromMemory(memBytes, lastSeq, destBytes, options = {}) {
       ? BigInt(seqReader(attempt, 'after'))
       : dv.getBigUint64(HEADER_OFFSETS.frameSeq, true);
 
-    if (seqAfter === seqBefore) {
+    if (slotStillValid(copiedSeq, seqAfter, dv)) {
       return {
-        seq: seqAfter,
+        seq: copiedSeq,
         slot,
         width,
         height,
@@ -472,7 +487,7 @@ class NativeSharedFramebufferReader {
     }
   }
 
-  tryReadLatestFrame() {
+  tryReadLatestFrame(preferNext = false) {
     if (!this.isOpen || !this._ptr || !this._slotBufs) return null;
 
     const neededBytes = this.stride * this.height;
@@ -487,8 +502,10 @@ class NativeSharedFramebufferReader {
         return null;
       }
 
-      const slot = this._hdrDv.getUint32(HEADER_OFFSETS.activeSlot, true) & 1;
-      if (Number(seqBefore & 1n) !== slot) continue;
+      const activeSlot = this._hdrDv.getUint32(HEADER_OFFSETS.activeSlot, true) & 1;
+      if (Number(seqBefore & 1n) !== activeSlot) continue;
+      const copiedSeq = selectFrameSeq(this._hdrDv, seqBefore, this.lastFrameSeq, preferNext && attempt === 0);
+      const slot = copiedSeq === seqBefore ? activeSlot : 1 - activeSlot;
       const slotOffset = SHM_HEADER_BYTES + slot * this.slotBytes;
       if (slotOffset + neededBytes > this._totalBytes) {
         return null;
@@ -499,22 +516,22 @@ class NativeSharedFramebufferReader {
       // Copy pixels out of shared memory into pre-allocated V8-managed ping-pong buffer
       this._copyFromMapped(this._unpackSource ?? pixels, slotOffset, neededBytes);
 
-      // Re-read header to confirm sequence did not advance mid-copy (torn-frame guard)
+      // Validate the copied slot and leave a concurrent publication for the next poll.
       this._copyFromMapped(this._hdrBytes, 0, SHM_HEADER_BYTES);
       const seqAfter = this._hdrDv.getBigUint64(HEADER_OFFSETS.frameSeq, true);
-      if (seqAfter === seqBefore) {
+      if (slotStillValid(copiedSeq, seqAfter, this._hdrDv)) {
         if (this._unpackSource) {
           packRows(this._unpackSource, 0, pixels, this.width, this.height, this.stride, this._convertToRgba);
         }
         this._slotBufIdx ^= 1;
 
-        this.lastFrameSeq = seqAfter;
+        this.lastFrameSeq = copiedSeq;
         this._stats.framesRead += 1;
         this._stats.tearRetries += attempt;
         this._stats.lastTimestampNs = timestampNs;
 
         return {
-          seq: seqAfter.toString(),
+          seq: copiedSeq.toString(),
           width: this.width,
           height: this.height,
           stride: rowBytes,

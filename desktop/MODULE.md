@@ -15,7 +15,7 @@
 - 引擎按 `EngineCapabilities` 暴露可用 MCU 后端、调试和渲染能力。桌面壳从包内 `runtime/` 解析 Renode、QEMU 与引擎，只有存在相应可执行文件时才传入运行时目录。
 - macOS 使用 WebGPU 或 WebGL2。`SimMaster.app/Contents/Resources/` 内含 `app/web/`、`runtime/` 与许可证。包根 `openocd_proxy` 为指向应用内调试桥的相对符号链接。
 - 共享内存帧头严格对齐 `backend/render/platform/platform.hpp`（64 字节 v2 `SMFB`，`0x534D4642`）。
-- 直读路径用 V8 双槽缓存，经槽位与序号复验后，在隔离世界同步上传到页面已经绑定的 WebGL2 纹理。页面只收到尺寸、格式和上传状态。Canvas2D 与 IPC 保留像素路径。
+- 直读路径用 V8 双槽缓存，以发布序号和写入起始序号复验槽位。显示轮询恰有两帧可读时依次消费，覆盖开始或积压更多时追最新。隔离世界上传到页面已绑定的 WebGL2 纹理，页面只收尺寸、格式和上传状态。Canvas2D 与 IPC 保留像素路径。
 - 桌面壳不承载物理、裁判或联机业务逻辑，所有重计算下沉至 `web/` 或 `backend/SimMaster.Engine`。
 
 ## 依赖边界与测试

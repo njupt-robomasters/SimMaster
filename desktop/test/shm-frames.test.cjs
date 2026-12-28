@@ -87,6 +87,28 @@ test('preload primes without cloning pixels and uploads once per verified sequen
   assert.equal(bridge.pollRenderFrame({ replayIfNoNew: true }, canvas), null);
 });
 
+test('direct polls keep consecutive frames across a 2/0 publication cadence and catch up after a stall', () => {
+  const { bridge, publish, width, height, slotBytes } = fixture(8);
+  assert.ok(bridge.openDirectRenderShm('fb', width, height, slotBytes).ok);
+  publish(1n);
+  assert.equal(bridge.pollRenderFrame().seq, '1');
+  for (let seq = 2n; seq <= 10n; seq += 2n) {
+    publish(seq);
+    publish(seq + 1n);
+    const first = bridge.pollRenderFrame();
+    assert.equal(first.seq, String(seq));
+    assert.equal(first.pixels[0], Number(seq));
+    assert.equal(bridge.pollRenderFrame().seq, String(seq + 1n));
+  }
+  assert.equal(bridge.pollRenderFrame(), null);
+  publish(15n);
+  assert.equal(bridge.pollRenderFrame().seq, '15');
+  publish(16n);
+  publish(17n);
+  assert.equal(bridge.pollRenderFrame({ replayIfNoNew: true }).seq, '17');
+  bridge.closeDirectRenderShm();
+});
+
 test('preload does not call getContext on a page object masquerading as a canvas', () => {
   const { bridge, publish, width, height, slotBytes, uploads } = fixture(8);
   assert.ok(bridge.openDirectRenderShm('fb', width, height, slotBytes).ok);
