@@ -122,6 +122,34 @@ public sealed class SensorsBridgeWslLifecycleTests : IDisposable
         int camMountCalls = 0;
         int serMountCalls = 0;
         var keepalives = new List<FakeKeepaliveHandle>();
+        Task importReady = Task.CompletedTask;
+
+        // Capture both real disconnects. A slow test continuation can miss the
+        // entire 250 ms retry window if it polls Attached after closing the clients.
+        async Task<TaskCompletionSource> DropBothAsync(UsbIpServer server)
+        {
+            var camera = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var serial = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Disconnected(UsbIpServer _, string bus)
+            {
+                if (bus == SensorRoute.CameraBus) camera.TrySetResult();
+                if (bus == SensorRoute.SerialBus) serial.TrySetResult();
+            }
+            Assert.Equal(2, openClients.Count);
+            Volatile.Write(ref importReady, resume.Task);
+            server.ImportDisconnected += Disconnected;
+            try
+            {
+                foreach (var client in openClients) client.Dispose();
+                openClients.Clear();
+                await Task.WhenAll(camera.Task, serial.Task).WaitAsync(TimeSpan.FromSeconds(3));
+                Assert.False(server.CameraAttached);
+                Assert.False(server.SerialAttached);
+                return resume;
+            }
+            finally { server.ImportDisconnected -= Disconnected; }
+        }
 
         var hooks = new SensorsBridgeTestHooks(
             ForceAutoMountSupported: true,
@@ -138,17 +166,20 @@ public sealed class SensorsBridgeWslLifecycleTests : IDisposable
             {
                 var busIdx = spec.Arguments.ToList().IndexOf("--bus");
                 var bus = busIdx >= 0 ? spec.Arguments[busIdx + 1] : SensorRoute.CameraBus;
+                // The simulated WSL host can reconnect only after its outage ends.
+                // The coordinator's real backoff and cancellation still run.
+                await Volatile.Read(ref importReady).WaitAsync(TimeSpan.FromSeconds(3), ct);
                 var client = await ImportUsbIpDeviceAsync(server, bus, ct);
                 openClients.Add(client);
                 int rhPort;
                 if (bus == SensorRoute.CameraBus)
                 {
-                    camMountCalls++;
+                    Interlocked.Increment(ref camMountCalls);
                     rhPort = 0;
                 }
                 else
                 {
-                    serMountCalls++;
+                    Interlocked.Increment(ref serMountCalls);
                     rhPort = 1;
                 }
                 return (0, $"{{\"ok\":true,\"attached\":[{{\"rhport\":{rhPort},\"symlinks\":[]}}]}}", string.Empty);
@@ -206,12 +237,7 @@ public sealed class SensorsBridgeWslLifecycleTests : IDisposable
             Assert.Equal(1, infoLogs.Count(m => m.StartsWith("Sensor bridge enabled:", StringComparison.Ordinal)));
 
             // 2. Drop both USB/IP TCP connections externally (simulating WSL2 drop / vhci reset).
-            foreach (var c in openClients) c.Dispose();
-            openClients.Clear();
-
-            await WaitUntilAsync(
-                () => coord.ActiveUsbIpServer is { CameraAttached: false, SerialAttached: false },
-                TimeSpan.FromSeconds(3));
+            var firstOutage = await DropBothAsync(coord.ActiveUsbIpServer!);
 
             // GetStatus() MUST immediately stop lying about /dev/video0 and /dev/ttyACM0!
             var droppedStatus = coord.GetStatus();
@@ -220,7 +246,10 @@ public sealed class SensorsBridgeWslLifecycleTests : IDisposable
             Assert.Empty(droppedStatus.SerialNodes!);
 
             // No new configure or HIL command is sent after the TCP connection drops.
-            await WaitUntilAsync(() => coord.ActiveUsbIpServer is { CameraAttached: true, SerialAttached: true },
+            firstOutage.SetResult();
+            // Claim precedes the import reply. Wait for both clients to read it.
+            await WaitUntilAsync(() => Volatile.Read(ref camMountCalls) >= 2 && Volatile.Read(ref serMountCalls) >= 2 &&
+                coord.ActiveUsbIpServer is { CameraAttached: true, SerialAttached: true },
                 TimeSpan.FromSeconds(3));
 
             Assert.Equal(2, camMountCalls);
@@ -234,12 +263,10 @@ public sealed class SensorsBridgeWslLifecycleTests : IDisposable
             Assert.Single(remountedStatus.SerialNodes!);
 
             // Disable the camera and replace the MCU before the next retry.
-            foreach (var c in openClients) c.Dispose();
-            openClients.Clear();
-            await WaitUntilAsync(() => coord.ActiveUsbIpServer is { CameraAttached: false, SerialAttached: false },
-                TimeSpan.FromSeconds(3));
+            var secondOutage = await DropBothAsync(coord.ActiveUsbIpServer!);
             await coord.AttachCdcSerialAsync([]);
             await coord.HandleConfigureAsync("c1", new SensorsConfigurePayload(Enabled: false), "tunnel_sentry", "r-off", null);
+            secondOutage.SetResult();
             await coord.AttachCdcSerialAsync([new CdcChannel("main", 1)]);
             await Task.Delay(400);
             Assert.Equal(2, camMountCalls);
