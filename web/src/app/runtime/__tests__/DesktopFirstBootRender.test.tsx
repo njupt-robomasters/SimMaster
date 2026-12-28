@@ -17,8 +17,8 @@ import {
   MCU_LONG_REQUEST_TIMEOUT_MS,
   type EngineWebSocketLike,
 } from '@/net';
-import { patchUserPreferences } from '@/app/UserPreferencesStore';
-import { selectSessionMcuBackend, useAppStore } from '@/store';
+import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
+import { createInitialDataState, selectSessionMcuBackend, useAppStore } from '@/store';
 import { AlgorithmPeripheralsSection } from '@/ui/arena/AlgorithmPeripheralsSection';
 import { McuBoardCard, sortMcuBoardsUpperFirst } from '@/ui/arena/McuBoardCard';
 import { QuickGraphicsPopover } from '@/ui/arena/QuickGraphicsPopover';
@@ -100,6 +100,7 @@ function makeWelcomePayload(overrides: Partial<EngineWelcomePayload> = {}): Engi
 }
 
 interface FakeServerController {
+  initialRender?: EngineWelcomePayload['render'];
   openPorts: Set<number>;
   refuseDelayMs: number;
   attemptedPorts: number[];
@@ -162,7 +163,7 @@ class FakeEngineWs implements EngineWebSocketLike {
           data: JSON.stringify({
             id: req.id,
             type: 'engine.welcome',
-            payload: makeWelcomePayload(),
+            payload: makeWelcomePayload(this.ctrl.initialRender ? { render: this.ctrl.initialRender } : {}),
           }),
         });
       });
@@ -427,6 +428,41 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
 
     bridge.dispose();
     client.disconnect();
+  });
+
+  it.each(['cold', 'reload'])('waits for a native frame before restoring the saved backend on %s', async (boot) => {
+    patchUserPreferences({ activeRenderBackendId: 'render-shm' });
+    useAppStore.setState(createInitialDataState(true));
+    const server = createFakeServer({ openPorts: [18740] });
+    if (boot === 'reload') {
+      server.initialRender = { ...makeWelcomePayload().render, running: true, shmName: 'live', width: 1280, height: 720 };
+    }
+    const client = new LocalEngineClient({ clientKind: 'electron', WebSocketImpl: server.WsCtor });
+    const configure = vi.spyOn(client, 'configureRender');
+    const openRenderShm = vi.fn(async () => ({ ok: true }));
+    let frameReady = false;
+    const shell = new PlatformShellAdapter(() => ({
+      isElectron: true,
+      openRenderShm,
+      pollRenderFrame: () => frameReady ? { width: 1, height: 1, pixels: new Uint8Array(4) } : null,
+    }) as never);
+    const bridge = new LocalEngineBridge({ localEngine: client, shell });
+    bridge.bind();
+    try {
+      expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgpu');
+      await client.connectToPort(18740, 250);
+      await vi.waitFor(() => expect(openRenderShm).toHaveBeenCalledOnce());
+      expect(configure).toHaveBeenCalledTimes(boot === 'cold' ? 1 : 0);
+      expect(useAppStore.getState().renderStarting).toBe(true);
+      expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgpu');
+      expect(readUserPreferences().activeRenderBackendId).toBe('render-shm');
+      frameReady = true;
+      await vi.waitFor(() => expect(useAppStore.getState().activeRenderBackendId).toBe('render-shm'));
+      expect(useAppStore.getState().toastNotifications.some(t => t.kind === 'error')).toBe(false);
+    } finally {
+      bridge.dispose();
+      client.disconnect();
+    }
   });
 
   it('4) Clicking switchRenderBackend(render-shm) in Electron while WS is still cold-connecting awaits on-demand engine connect and succeeds', async () => {

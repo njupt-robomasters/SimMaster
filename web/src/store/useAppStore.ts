@@ -442,6 +442,10 @@ const DEFAULT_MCU_BACKEND: McuBackend = 'qemu';
 export function createInitialDataState(hydrateFromStorage = false) {
   const hydrated = hydrateFromStorage ? readHydratedSessionInitials() : null;
   const savedPrefs = hydrateFromStorage ? readUserPreferences() : null;
+  // A saved SHM preference still needs a live engine and a first frame.
+  const savedBackend = savedPrefs?.activeRenderBackendId;
+  const activeRenderBackendId: RenderBackendId =
+    savedBackend === 'render-shm' ? 'three-webgpu' : savedBackend ?? 'three-webgpu';
   const initialArenaId = (hydrated?.arenaId ?? 'rmuc2027_7v7') as ArenaId;
   return {
     screen: (hydrated?.screen ?? 'menu') as AppScreen,
@@ -466,7 +470,7 @@ export function createInitialDataState(hydrateFromStorage = false) {
     renderQuality: savedPrefs?.renderQuality
       ? resolveHydratedRenderQuality(savedPrefs.renderQuality)
       : cloneDefaultRenderQuality(),
-    activeRenderBackendId: (savedPrefs?.activeRenderBackendId ?? 'three-webgpu') as RenderBackendId,
+    activeRenderBackendId,
     renderStarting: false,
     renderStats: { ...INITIAL_RENDER_STATS, activeArenaId: initialArenaId },
     availableGpus: [] as GpuAdapterInfo[],

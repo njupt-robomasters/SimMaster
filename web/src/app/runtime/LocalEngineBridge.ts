@@ -14,6 +14,7 @@ import {
   type RenderBackendId,
   type RenderPropState,
   type RenderQualityConfig,
+  type RenderStatus,
   type SensorsBridgeStatus,
   type SensorsWslListResponse,
   type SimPropSyncPayload,
@@ -792,6 +793,13 @@ export class LocalEngineBridge {
           });
           if (snap.sensors) {
             this.syncCameraLiveSettingsFromEngine(snap.sensors);
+          }
+          // Restore through the same cancellable first-frame handshake as a manual switch.
+          if (
+            mergedCaps.canUseNativeRender && snap.lease.isSelfActiveController &&
+            this.shell.hasRenderShmBridge() && readUserPreferences().activeRenderBackendId === 'render-shm'
+          ) {
+            void this.switchRenderBackend('render-shm', snap.render);
           }
           offlineLogger.updateEnvironment({ sessionMode: 'local-engine' });
           this.syncLogPolicyToEngine();
@@ -2448,7 +2456,7 @@ export class LocalEngineBridge {
     return stopPromise;
   }
 
-  async switchRenderBackend(backendId: RenderBackendId): Promise<void> {
+  async switchRenderBackend(backendId: RenderBackendId, existingSurface?: RenderStatus | null): Promise<void> {
     let store = useAppStore.getState();
     const prevBackendId = store.activeRenderBackendId;
     const wasStarting = this.renderSwitchInFlight || store.renderStarting;
@@ -2530,12 +2538,16 @@ export class LocalEngineBridge {
           quality: store.renderQuality,
         };
 
+        // A page reload keeps the engine alive. Attach to its current surface
+        // before the viewport starts sending resize and scene updates again.
         let res;
         try {
-          res = await LocalEngineBridge.raceWithAbort(
-            this.localEngine.configureRender(configurePayload),
-            abortCtrl.signal,
-          );
+          res = existingSurface?.running && existingSurface.shmName
+            ? existingSurface
+            : await LocalEngineBridge.raceWithAbort(
+                this.localEngine.configureRender(configurePayload),
+                abortCtrl.signal,
+              );
         } catch (cfgErr) {
           if (isAborted()) return;
           const msg = cfgErr instanceof Error ? cfgErr.message : String(cfgErr);
@@ -2650,6 +2662,9 @@ export class LocalEngineBridge {
 
     const resolved = defaultRenderBackendRegistry.selectBestBackend(backendId, store.capabilities);
     if (!wasStarting && resolved === prevBackendId) {
+      if (readUserPreferences().activeRenderBackendId === 'render-shm') {
+        store.setActiveRenderBackendId(resolved);
+      }
       return;
     }
 
@@ -2660,9 +2675,7 @@ export class LocalEngineBridge {
       this.renderAbortController = null;
       this.renderSwitchInFlight = false;
       store.setRenderStarting(false);
-      if (store.activeRenderBackendId !== resolved) {
-        store.setActiveRenderBackendId(resolved);
-      }
+      store.setActiveRenderBackendId(resolved);
       void this.stopRenderResources(cancelEpoch);
       logUserAction('render.backend', { from: prevBackendId, to: resolved, canceledNativeStart: true });
       offlineLogger.info('RENDER', `Canceled native render startup; switched -> ${resolved}`);
