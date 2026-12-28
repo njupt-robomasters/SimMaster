@@ -394,10 +394,3 @@ jobs:
           path: release/dist/SimMaster-*-${{ matrix.rid }}.zip
           if-no-files-found: error
           retention-days: ${{ inputs.retention_days }}
-
-      - name: Paired same-host comparison with the pre-optimization build
-        if: inputs.with_qemu && runner.os == 'Windows' && github.ref == 'refs/heads/perf/mcu-desktop-and-qemu'
-        shell: pwsh
-        env:
-          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
-        run: node scripts/ci-paired-mcu.mjs
