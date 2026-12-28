@@ -87,20 +87,20 @@ sequenceDiagram
 
 ---
 
-## 3. 开发协作、路径过滤 CI 与短哈希预览闭环
+## 3. 开发协作、路径过滤 CI 与预览/发布闭环
 
 ```mermaid
 flowchart LR
   Dev["开发 AI / 贡献者<br/>(功能分支)"] -->|"本地同源校验<br/>./SimMaster.sh ci web"| Push["git push origin <branch>"]
   Push --> PR["Pull Request (Closes #xx)"]
-  PR --> Filter["ci.yml 路径过滤"]
+  PR --> Filter["ci.yml 路径过滤（调用 _build-*.yml）"]
   Filter -->|"web/desktop/scripts/proto"| WebCI["Web & Desktop CI (~2m)<br/>node scripts/ci-check.mjs --profile web"]
   Filter -->|"backend/.NET/proto"| EngCI["Engine .NET 8 CI (~3m)<br/>Win + Linux"]
-  Filter -->|"backend/render"| RtCI["Render C++17 CI (~5-10m)<br/>D3D12 + Vulkan"]
-  PR -->|"同仓库分支 web/assets/proto 改动"| Prev["pr-preview.yml<br/>wrangler pages deploy --branch=pr-preview"]
-  Prev -->|"原地更新 PR 评论"| URL["短哈希预览 URL<br/>https://<hash>.simmaster.pages.dev"]
+  Filter -->|"backend/render"| RtCI["Render C++17 CI<br/>源码哈希二进制缓存 (~15s 命中)"]
+  PR -->|"pr-preview.yml（同仓 PR）"| Prev["CF Pages 短哈希网页预览<br/>+ 桌面/后端改动或 package-preview 标签打 Win/Linux ZIP"]
+  Prev -->|"原地更新 PR 评论"| URL["短哈希预览 URL + 临时桌面 Artifact"]
   URL --> Review["维护者实测预览 + 独立审稿"]
   Review -->|"不满意：原地追加 commit"| Push
-  Review -->|"通过：维护者点击 Squash and Merge"| Master["master（自动关闭关联 Issue）"]
-  Master -->|"维护者同意打 v* Tag"| Rel["release.yml → GitHub Release + CF Pages"]
+  Review -->|"通过：维护者合入 master"| Master["master（自动更新 master.simmaster.pages.dev）"]
+  Master -->|"维护者同意打 v* Tag"| Rel["release.yml（复用 _build-*.yml / _package-desktop.yml）<br/>→ GitHub Release + preview/根域名 CF Pages"]
 ```
