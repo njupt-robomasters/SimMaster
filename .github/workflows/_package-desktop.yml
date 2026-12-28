@@ -198,6 +198,7 @@ jobs:
             tmp/qemu-mcu-macos/mcu-bench-*/summary.*
             tmp/qemu-mcu-macos/mcu-bench-*/environment.json
             tmp/qemu-mcu-macos/mcu-bench-*/runs.json
+            tmp/qemu-mcu-macos/mcu-bench-*/**/result.json
             tmp/qemu-mcu-macos/mcu-bench-*/**/*.log
           retention-days: ${{ inputs.retention_days }}
 

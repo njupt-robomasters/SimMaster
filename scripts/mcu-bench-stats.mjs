@@ -113,6 +113,7 @@ export function summaryMarkdown(machine, rows, comparisons) {
     const cpu = r.emulatorCpuCores.map(v => v.toFixed(3)).join(' + ');
     lines.push(`| ${r.firmwareSet} | ${r.profile} | ${r.backend} | ${r.startupMs.toFixed(1)} | ${r.firstSecondMs?.toFixed(1) ?? '—'} | ${stats} | ${cpu} |`);
   }
+  lines.push('', '[All runs](./runs.json) · [Machine and runtime hashes](./environment.json) · [Full comparison](./summary.json)');
   if (!rows.some(r => r.motion)) return lines;
   lines.push('', '## Firmware observations', '',
     'Rise uses 1.8 s and 4.4 s. Patrol uses accumulated yaw travel from 3–4 s. Aim measures signed yaw and pitch changes from 4.4–5.3 s. The trigger and 90 vision commands start at 7.4 s. Shots include any movement before this point.',
@@ -130,6 +131,5 @@ export function summaryMarkdown(machine, rows, comparisons) {
       '|---|---|---:|---:|---:|---:|---:|---:|---:|');
     for (const c of comparisons) lines.push(`| ${c.firmwareSet} | ${c.profile} | ${c.points} | ${c.yawMaeDeg.toFixed(3)} | ${c.maxYawDeg.toFixed(3)} | ${c.maxPitchDeg.toFixed(3)} | ${c.maxChassisAngleDeg.toFixed(3)} | ${c.maxHeightMm.toFixed(3)} | ${c.shotDifference} |`);
   }
-  lines.push('', '[All runs](runs.json) · [Machine and runtime hashes](environment.json) · [Full comparison](summary.json)');
   return lines;
 }

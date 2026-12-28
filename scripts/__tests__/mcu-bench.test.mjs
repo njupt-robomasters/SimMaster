@@ -53,5 +53,7 @@ test('diagnostic rows retain measured execution, per-phase cost and uncapped ste
   const report = summaryMarkdown({ cpu: 'cpu', rid: 'test', steps: 10000, repeat: 3 }, [row], []);
   assert.ok(report.some(line => line.includes('| 52.0 / 60.0 |')));
   assert.ok(report.some(line => line.endsWith('| 58.0 | 830.0 | 0.500 / 0.950 / 0.990 | 0.930 + 0.870 |')));
+  const links = [...report.join('\n').matchAll(/\]\(([^)]+)\)/g)].map(m => m[1]);
+  assert.deepEqual(links, ['./repository/pair/qemu/2/result.json', './runs.json', './environment.json', './summary.json']);
   assert.ok(report.includes('| repository | pair | qemu | 2.100 | a 251.20, b 0.01 | 0.060 | 0.030 | 0.530 | 1.800 | 0.200 | 4096 |'));
 });
