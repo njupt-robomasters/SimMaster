@@ -41,10 +41,10 @@ public sealed class RenodeSession : McuEmulatorSession
         // startup helpers. Scope both CoreCLR hints to the Renode process.
         info.Environment["DOTNET_TC_CallCountingDelayMs"] = "0";
         info.Environment["DOTNET_TC_CallCountThreshold"] = "100";
-        // A single board has one execution stream. A workstation heap gave
-        // it lower CPU time per step and shorter tail latency. Parallel
-        // boards keep the portable runtime's server GC with bounded heaps.
-        if (boards.Length == 1) info.Environment["DOTNET_gcServer"] = "0";
-        else info.Environment["DOTNET_GCHeapCount"] = Math.Min(boards.Length, 4).ToString();
+        // Even a parallel board must rendezvous at each 1 ms boundary.
+        // Workstation GC avoids multi-heap barriers. A 32 MiB minimum
+        // gen0 budget (hex) amortizes the portable runtime's MMIO garbage.
+        info.Environment["DOTNET_gcServer"] = "0";
+        info.Environment["DOTNET_GCgen0size"] = "2000000";
     }
 }
