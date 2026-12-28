@@ -28,6 +28,61 @@ export async function captureScene({ call, evaluate, work, report }, name, check
   if (stats.mean < 8 || stats.deviation < 3) throw new Error('Scene may be blank: ' + name);
 }
 
+export async function checkControlWidths(evaluate, panel, name) {
+  const clipped = await evaluate(root => Array.from(document.querySelector(root).querySelectorAll(
+    '[data-tactical-number-slider] > span, [data-mcu-board-card] button, [data-mcu-backends] button, [data-quick-sim-mode]',
+  )).filter(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1).map(el => el.innerText), panel);
+  if (clipped.length) throw new Error(name + ': clipped control labels ' + clipped.join(', '));
+}
+
+// Exercise the visible VT13's latched trigger and feed axis. Run after
+// performance sampling so no camera change or shot alters the timed window.
+export async function verifyFire(name, expected, {
+  call, point, targetPoint, waitFor, evaluate, screenshot, vt, waitUs, holdRadio, read,
+}) {
+  await point('button[data-hint-chip="camera-1"]');
+  await point('[data-vt13-collapsed-tab]');
+  await point(vt('mode_S'));
+  await waitFor('VT13 S', () => read().radio.mode === 2);
+  await waitUs(read().pose.mcuTimeUs + 1900000);
+  let graphics;
+  if (expected.factoryGraphics) {
+    graphics = await waitFor('visible 0x0301 graphics', () => evaluate(() => {
+      const canvas = document.querySelector('[data-custom-ui-canvas]');
+      if (!canvas || !canvas.getClientRects().length) return;
+      const count = Number(canvas.dataset.customUiCount);
+      const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      let ink = 0;
+      for (let i = 3; i < pixels.length; i += 4) if (pixels[i]) ink++;
+      if (ink && count) return { count, ink };
+    }));
+    if (graphics.count !== read().pose.customUiGraphics.length) throw new Error(name + ': missing sight graphics');
+  }
+  async function trigger(active) {
+    const coords = await targetPoint(vt('btn_Trigger'));
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await call('Input.dispatchMouseEvent', { type, ...coords, button: 'right', clickCount: 1 });
+    }
+    await waitFor('VT13 trigger ' + active, () => read().radio.trigger === active, 3000, 12);
+  }
+  const before = read().shots;
+  await trigger(true);
+  try {
+    await holdRadio('stick_left', 1700, input => input.leftY > .4, 0, -.4);
+    await screenshot(name + '-fire');
+  } finally {
+    await trigger(false);
+    await point(vt('mode_N'));
+    await point('[data-vt13-collapse-btn]');
+    await point('button[data-hint-chip="camera-2"]');
+  }
+  const { pose, shots } = read();
+  const fired = shots - before;
+  console.log('[fire]', name, fired, 'shots', graphics, pose.lastShotSpeedMps);
+  if (!(fired > 0) || !(pose.lastShotSpeedMps > 0)) throw new Error(name + ': missing physical launcher event');
+  return { fired, graphics, lastShotSpeedMps: pose.lastShotSpeedMps };
+}
+
 export async function exportScopeCsv({ evaluate, point, work, scopeYaw }, name) {
   // Intercept only the completed CSV download in this isolated renderer.
   // This avoids invoking the macOS Save As dialog and captures actual UI data.

@@ -10,7 +10,9 @@ node scripts/bench-mcu-suite.mjs
 
 脚本重新配置并编译本机 QEMU，运行全部原生测试，构建 Engine、Web 与 Desktop，在 Windows 还构建光追渲染器。随后用新解包的双后端桌面和仓内出厂固件各跑三轮 10,000 步，串行测量 7V7 WebGPU，Windows 另测高画质硬件光追（均衡）。复用已有成品可加 `--package latest`。只复测单一路径可用 `--renderer three-webgpu` 或 `--renderer render-shm`。结果在 `tmp/mcu-suite/run-*/summary.md`，同目录保存分项日志与桌面原始读数。
 
-每组由静音无头的成品应用切换后端、登录席位、驱动 VT13，切回第三人称并预热到至少 10 个仿真秒。画面上限设为 60 FPS，连续记录 60 墙钟秒。探针每 500 ms 读取最新状态，保留每 10 秒 RTF。首次位姿从匹配车型、机器人和后端的启动请求算到首个非零板卡时刻。整机 CPU 取应用遥测，应用各进程 CPU 取窗口两端的累计进程时间差，单位为逻辑核。应用占比为核数之和除以机器逻辑核数。位姿 P95/P99 为 WebSocket 到达间隔，单步分位数另见独立基准。
+每组由静音无头的成品应用切换后端、登录席位、驱动 VT13，切回第三人称并预热到至少 10 个仿真秒。画面上限设为 60 FPS，连续记录 60 墙钟秒。探针每 500 ms 读取最新状态，保留每 10 秒 RTF。首次位姿从匹配车型、机器人和后端的启动请求算到首个非零板卡时刻。光追场景同时核对 `render.configure`、`render.status` 与实际渲染后端。发生光追回退或 Windows 没有运行 D3D12 时，本轮失败。
+
+整机 CPU 取应用遥测，Windows 优先使用 PDH 利用率。应用各进程 CPU 取窗口两端的累计进程时间差，单位为逻辑核。应用占比为核数之和除以机器逻辑核数。两种 CPU 口径在变频时不可直接相减。位姿 P95/P99 为 WebSocket 到达间隔，单步分位数另见独立基准。
 
 一键复测还会在正式计时后单独跑一轮 QEMU 分段诊断。可用 `node scripts/bench-mcu.mjs --package latest --qemu-profile` 单独重跑核心和诊断。每块板每千步写一次增量，逐板校验步数、连续性和指令总数。事件循环含休眠，执行含 MMIO，等待命令含宿主工作。它们在不同线程上重叠，不能加总。诊断轮不参与速度排名，结果在 `summary.json` 的 `profiles` 和各板 `profile/emulator.log`。
 
@@ -86,5 +88,7 @@ node scripts/verify-mcu-usb.mjs --package latest
 ```
 
 随包附有原版 ELF 时，可给第一条命令增加 `--both-firmware`。此时还会使用独立存档逐板输入原版路径，核对实际导入文件、面板标签和遥测，在抽屉打开时还原默认固件。
+
+为第一条命令增加 `--live-fire` 可独立核验实弹。探针切换到第一人称，用 VT13 的 S 挡、Trigger 和左摇杆驱动实际机构，检查新发射事件与初速。对发送 0x0301 的出厂镜像，还要比对自绘画布与板卡的图元数，并检测非透明像素。若与 `--steady-seconds 60` 同用，实弹环节在该场景的性能采样结束后进行。
 
 后三项使用 Arm 交叉编译器编译独立探针。首次运行会获取校验过的上游依赖。覆盖裸机、FreeRTOS、RT-Thread、两芯片 TIM 更新频率与 PWM DMA、STM32Cube 单路与双路 CDC 回环。裸机在运行中重装 SysTick，用中断计数、CVR 与 ICSR 还原连续时钟，检查 8 ms 忙等和相邻读数。CherryUSB 由真实 rmpp 固件覆盖。外设边界与低层测试见 [QEMU 模块](../../backend/qemu-mcu/MODULE.md)。

@@ -9,6 +9,33 @@ import os from 'node:os';
 const execute = promisify(execFile);
 const win = process.platform === 'win32';
 
+// Read only control messages. The same socket carries large per-frame
+// render.configure payloads which the benchmark must not decode or retain.
+export function observeNativeRender(state, raw) {
+  if (!raw.includes('"render.status"') &&
+      !(raw.includes('"render.configure"') && raw.includes('"quality"'))) return;
+  const { type, payload } = JSON.parse(raw);
+  if (type === 'render.configure' && payload?.enabled && payload.quality) {
+    const { preset, maxFps, rayTracing, rayTracingMode } = payload.quality;
+    state.request = { preset, maxFps, rayTracing, rayTracingMode };
+  } else if (type === 'render.status' && payload) {
+    if (payload.rayFallback) state.fallback = payload.rayFallback;
+    const { running, backendName, activeGpu, width, height } = payload;
+    state.status = { running, backendName, activeGpu, width, height };
+  }
+}
+
+export function verifyNativeRender(state, expectD3D12 = win) {
+  const { request, status, fallback } = state;
+  if (!request?.rayTracing || request.maxFps !== 60 || request.preset !== 'high' ||
+      (request.rayTracingMode && request.rayTracingMode !== 'balanced') ||
+      !status?.running || !(status.width > 0 && status.height > 0) || !status.backendName ||
+      (expectD3D12 && !/D3D12/i.test(status.backendName)) || fallback) {
+    throw new Error('Expected active balanced hardware ray tracing at a 60 FPS cap: ' + JSON.stringify(state));
+  }
+  return { ...request, ...status };
+}
+
 export function parseProcessTime(value) {
   const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$/.exec(value);
   if (!m) throw new Error('Invalid ps CPU time ' + value);

@@ -5,19 +5,19 @@
  *
  * node scripts/verify-mcu-desktop.mjs --package path/to/SimMaster.app
  *   [--profile name] [--backend renode|qemu] [--seconds 10] [--language zh-CN|en-US] [--both-firmware]
- *   [--steady-seconds 60] [--renderer three-webgpu|render-shm]
+ *   [--steady-seconds 60] [--renderer three-webgpu|render-shm] [--live-fire]
  */
 import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { lab, launch, verifyMcuSelection } from './mcu-lab.mjs';
-import { captureScene, exportScopeCsv } from './mcu-desktop-captures.mjs';
-import { measureDesktop } from './mcu-desktop-bench.mjs';
+import { captureScene, checkControlWidths, exportScopeCsv, verifyFire } from './mcu-desktop-captures.mjs';
+import { measureDesktop, observeNativeRender, verifyNativeRender } from './mcu-desktop-bench.mjs';
 
 const { values, out: work, desk: pkg, scenarios, backends, installed } = lab('verify-mcu-desktop', {
   package: { type: 'string', default: 'latest' }, seconds: { type: 'string', default: '10' },
-  language: { type: 'string' }, 'both-firmware': { type: 'boolean' },
+  language: { type: 'string' }, 'both-firmware': { type: 'boolean' }, 'live-fire': { type: 'boolean' },
   'steady-seconds': { type: 'string' }, renderer: { type: 'string', default: 'three-webgpu' },
 }, { installedOnly: true });
 const seconds = Number(values.seconds);
@@ -32,9 +32,10 @@ const profiles = scenarios.map(s => s.profile);
 const report = { app: pkg.executable, profiles, backends, installed, seconds, starts: [], cases: [], captures: [], errors: [] };
 const start = Date.now();
 let output = '', exit, socket, requestId = 0;
-let status, pose, frames = 0, radio, firstStart;
+let status, pose, frames = 0, shots = 0, radio, firstStart;
 let requestAt, requested, firstPoseAt;
 const arrivalTimes = [];
+const native = {};
 const pending = new Map();
 const scopeYaw = new Map();
 const env = { ...process.env, HOME: work, XDG_CONFIG_HOME: work, TMPDIR: work, TEMP: work, TMP: work };
@@ -102,6 +103,7 @@ function observe(event) {
   if (method === 'Runtime.consoleAPICalled' && params.type === 'error') {
     report.errors.push(params.args.map(arg => arg.value ?? arg.description).join(' '));
   }
+  if (values.renderer === 'render-shm' && params?.response?.opcode === 1) observeNativeRender(native, params.response.payloadData);
   if (method === 'Network.webSocketFrameSent' && params.response.opcode === 1 &&
       params.response.payloadData.includes('"mcu.')) {
     const { type, payload } = JSON.parse(params.response.payloadData);
@@ -126,6 +128,7 @@ function observe(event) {
       frames = 0;
     }
     pose = payload;
+    shots += pose.shots?.length ?? 0;
     if (steadySeconds) {
       arrivalTimes.push(performance.now());
       // A final pose from the old backend may still be on the socket.
@@ -255,13 +258,13 @@ const waitUs = time => waitFor('simulated time ' + time, () => {
   if (status?.error || pose?.error) throw new Error(status?.error || pose?.error);
   return pose?.mcuTimeUs >= time;
 }, 20000 + seconds * 12000, 12);
-async function holdRadio(control, milliseconds, active, offset = 0) {
+async function holdRadio(control, milliseconds, active, offset = 0, dy = 0) {
   const origin = await targetPoint(vt(control));
   const width = await evaluate(selector => document.querySelector(selector).getBoundingClientRect().width, vt(control));
-  const position = { x: origin.x + width * offset, y: origin.y };
+  const position = { x: origin.x + width * offset, y: origin.y + width * dy };
   await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...origin, button: 'left', buttons: 1, clickCount: 1 });
   try {
-    if (offset) await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...position, buttons: 1 });
+    if (offset || dy) await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...position, buttons: 1 });
     await waitFor(control + ' input', () => radio && active(radio), 3000, 12);
     await waitUs(pose.mcuTimeUs + milliseconds * 1000);
   } finally {
@@ -269,7 +272,7 @@ async function holdRadio(control, milliseconds, active, offset = 0) {
   }
   await waitFor(control + ' release', () => !active(radio), 3000, 12);
 }
-async function driveRadio(name, motorCount) {
+async function driveRadio(name, motorCount, expected) {
   await closePanel();
   if (await exists('[data-vt13-collapsed-tab]')) await point('[data-vt13-collapsed-tab]');
   await point(vt('mode_C'));
@@ -304,12 +307,17 @@ async function driveRadio(name, motorCount) {
       pid: app.child.pid, seconds: steadySeconds, call, evaluate, expectedRenderer: values.renderer, motorCount,
       read: () => ({ pose, frames, arrivalTimes }),
     }) };
+    if (values.renderer === 'render-shm') steady.native = verifyNativeRender(native);
     await fs.writeFile(path.join(work, name + '-steady.json'), JSON.stringify(steady, null, 2) + '\n');
     console.log('[steady]', name, steady.rtf, steady.loadPct, steady.fps, steady.processes);
     await screenshot(name + '-steady');
   }
+  const fire = values['live-fire'] ? await verifyFire(name, expected, {
+    call, point, targetPoint, waitFor, evaluate, screenshot, vt, waitUs, holdRadio,
+    read: () => ({ pose, radio, shots }),
+  }) : undefined;
   await openPanel();
-  return { before, after, yawChange, steady };
+  return { before, after, yawChange, steady, fire };
 }
 
 async function verifyScope(name) {
@@ -325,13 +333,6 @@ async function verifyScope(name) {
   await waitUs(pose.mcuTimeUs + 1200000);
   await screenshot(name + '-scope');
   return exportScopeCsv({ evaluate, point, work, scopeYaw }, name);
-}
-
-async function checkControlWidths(name) {
-  const clipped = await evaluate(root => Array.from(document.querySelector(root).querySelectorAll(
-    '[data-tactical-number-slider] > span, [data-mcu-board-card] button, [data-mcu-backends] button, [data-quick-sim-mode]',
-  )).filter(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1).map(el => el.innerText), panel);
-  if (clipped.length) throw new Error(name + ': clipped control labels ' + clipped.join(', '));
 }
 
 // Import via the visible path input. Use the shipped backup image and the
@@ -384,7 +385,7 @@ async function waitRunning(profile, robotId, backend) {
   }, 40000);
 }
 
-async function runCase(profile, backend, expectedBoards, robotId, motorCount) {
+async function runCase(profile, backend, expectedBoards, robotId, motorCount, expected) {
   const name = profile + '-' + backend;
   const selection = await evaluate(sel =>
     document.querySelector(sel + '[aria-selected=true]')?.innerText.trim(), backendTabs);
@@ -396,7 +397,7 @@ async function runCase(profile, backend, expectedBoards, robotId, motorCount) {
     await waitRunning(profile, robotId, backend);
   }
   if (pose.backend !== backend || status.backend !== backend) throw new Error(name + ': engine backend mismatch');
-  const vt13 = await driveRadio(name, motorCount);
+  const vt13 = await driveRadio(name, motorCount, expected);
   const ui = await evaluate(sel => ({
     selected: document.querySelector(sel + '[aria-selected=true]')?.innerText,
     rate: document.querySelector('[data-mcu-header-rate]')?.innerText,
@@ -422,7 +423,7 @@ async function runCase(profile, backend, expectedBoards, robotId, motorCount) {
   await point('[data-mcu-flash-btn]');
   await waitFor('firmware drawer', () => exists('[data-mcu-flash-panel]'));
   await screenshot(name + '-drawer');
-  await checkControlWidths(name);
+  await checkControlWidths(evaluate, panel, name);
   await point('[data-mcu-cancel-flash-btn]');
   result.scope = await verifyScope(name);
   await delay(400);
@@ -451,11 +452,11 @@ try {
   await connect();
   await enterArena();
   let order = backends;
-  for (const { profile, robotId, boards, motorCount } of scenarios) {
+  for (const { profile, robotId, boards, motorCount, expected } of scenarios) {
     await enterSeat(robotId);
     await select(profileSelect, profile);
     await screenshot(profile + '-direct');
-    await checkControlWidths(profile);
+    await checkControlWidths(evaluate, panel, profile);
     const previous = report.cases.at(-1)?.backend;
     const saved = await evaluate(() => JSON.parse(localStorage.getItem('simmaster.prefs.v1'))?.mcuBackend ?? null);
     firstStart = undefined;
@@ -468,7 +469,7 @@ try {
     const start = { profile, previous, saved, requested: firstStart?.backend, status: status.backend, pose: pose.backend, tabs };
     report.starts.push(start);
     console.log('[MCU start]', profile, verifyMcuSelection({ installed, ...start }), saved);
-    for (const backend of order) await runCase(profile, backend, boards.map(b => b.boardId), robotId, motorCount);
+    for (const backend of order) await runCase(profile, backend, boards.map(b => b.boardId), robotId, motorCount, expected);
     order = [...order].reverse();
     await point(panel + ' [data-quick-sim-mode="direct"]');
     await waitFor('stopped MCU', () => status && !status.running && status.phase !== 'stopping');

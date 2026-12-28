@@ -1,6 +1,30 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseProcessTime, processDeltas, processRole, processTree } from '../mcu-desktop-bench.mjs';
+import { observeNativeRender, parseProcessTime, processDeltas, processRole, processTree, verifyNativeRender } from '../mcu-desktop-bench.mjs';
+
+test('native benchmark requires a running renderer and a balanced hardware RT request without fallback', () => {
+  const state = {};
+  const send = (type, payload) => observeNativeRender(state, JSON.stringify({ type, payload }));
+  const quality = { maxFps: 60, preset: 'high', rayTracing: true };
+  const status = { running: true, backendName: 'Render · D3D12', width: 1920, height: 1080, activeGpu: 'adapter' };
+  send('render.configure', { enabled: true, quality });
+  send('render.configure', { enabled: true, frame: {} });
+  assert.throws(() => verifyNativeRender(state, true));
+  send('render.status', status);
+  assert.equal(verifyNativeRender(state, true).width, 1920);
+  send('render.status', { ...status, backendName: 'Render · Vulkan' });
+  assert.throws(() => verifyNativeRender(state, true));
+  assert.equal(verifyNativeRender(state, false).maxFps, 60);
+  send('render.status', status);
+  for (const patch of [{ maxFps: 30 }, { rayTracing: false }, { preset: 'ultra' }, { rayTracingMode: 'off' }]) {
+    send('render.configure', { enabled: true, quality: { ...quality, ...patch } });
+    assert.throws(() => verifyNativeRender(state, true));
+  }
+  send('render.configure', { enabled: true, quality });
+  send('render.status', { ...status, event: 'render.rayFallback', rayFallback: { reason: 'unsupported' } });
+  send('render.status', status);
+  assert.throws(() => verifyNativeRender(state, true), /unsupported/);
+});
 
 test('desktop process times handle Darwin fractions and procps days', () => {
   assert.equal(parseProcessTime('1:02.25'), 62.25);
