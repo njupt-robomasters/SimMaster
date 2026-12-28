@@ -433,6 +433,12 @@ export class HostMigrationController {
     return msg;
   }
 
+  handleDirectPromotion(peerId: string): void {
+    if (!this.state.active) return;
+    this.ownerReturn.onDirectPromotion(this.state, peerId, this.authorityOps());
+    if (this.isLocalActingHost()) this.broadcastHostHeartbeat(peerId, 3);
+  }
+
   handlePeerJoin(peerId: string): void {
     const s = this.state;
     if (!s.active) return;
@@ -492,6 +498,8 @@ export class HostMigrationController {
     const s = this.state;
     if (!s.active) return;
     const now = this.nowFn();
+    const retryPeerId = this.ownerReturn.takeDirectRetry(s, now);
+    if (retryPeerId) this.requestOriginalHostReturn(retryPeerId);
     if (s.mutationFrozen && s.status === 'degraded-partial-mesh') {
       if (now < this.nextRecoveryAtMs) return;
       if (this.isLocalActingHost()) {

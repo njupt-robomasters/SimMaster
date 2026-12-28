@@ -28,6 +28,7 @@ import {
 } from './migrationFrames';
 
 import {
+  OWNER_RETURN_RETRY_INTERVAL_MS,
   broadcastHostStepDown,
   compareAuthorityPreference,
   currentAuthorityCandidate,
@@ -303,7 +304,7 @@ export async function applyInboundHostClaim(
   ) {
     if (
       state.ownerReturnRequestedToPeerId !== fromPeerId ||
-      now - (state.ownerReturnRequestedAtMs ?? 0) >= 2500
+      now - (state.ownerReturnRequestedAtMs ?? 0) >= OWNER_RETURN_RETRY_INTERVAL_MS
     ) {
       ops.requestOwnerReturn(fromPeerId);
     }
@@ -413,7 +414,15 @@ export async function applyInboundHostClaim(
 export class OwnerReturnVerifier {
   private readonly pendingChallenges = new Map<string, PendingOwnerReturnChallenge>();
   private readonly usedProofNonces = new Map<string, number>();
-  private reclaim?: { peerId: string; nonce: string; deputyId?: string; response?: SignedIdentityResponse; epoch?: number };
+  private reclaim?: {
+    peerId: string;
+    nonce: string;
+    deputyId?: string;
+    response?: SignedIdentityResponse;
+    epoch?: number;
+    retryDirectAtMs?: number;
+  };
+  private handover?: { message: HostHandoverSnapshotMessage; expiresAtMs: number };
 
   constructor(
     private readonly identityService: IdentityService,
@@ -430,14 +439,49 @@ export class OwnerReturnVerifier {
   }
 
   clear(): void {
+    this.handover = undefined;
     this.reclaim = undefined;
     this.pendingChallenges.clear();
     this.usedProofNonces.clear();
   }
 
   deletePeer(peerId: string): void {
+    if (this.handover?.message.targetOwnerPeerId === peerId) this.handover = undefined;
     if (this.reclaim?.peerId === peerId) this.reclaim = undefined;
     this.pendingChallenges.delete(peerId);
+  }
+
+  // Opening a direct channel invalidates in-flight relay frames from that peer.
+  // Retry only the existing signed transfer, never a newer room snapshot.
+  onDirectPromotion(state: MigrationRuntimeState, peerId: string, ops: OwnerReturnOps): void {
+    const now = this.nowFn();
+    if (this.reclaim?.peerId === peerId) this.reclaim.retryDirectAtMs = now + OWNER_RETURN_RETRY_INTERVAL_MS;
+    this.expireHandover(state, now);
+    const pending = this.handover;
+    if (!pending || pending.message.targetOwnerPeerId !== peerId) return;
+    this.handover = undefined;
+    ops.sendControl(3, pending.message, peerId);
+  }
+
+  private expireHandover(state: MigrationRuntimeState, now: number): void {
+    if (!this.handover) return;
+    const { message, expiresAtMs } = this.handover;
+    if (now >= expiresAtMs || state.actingHostPeerId !== message.targetOwnerPeerId ||
+        state.authorityEpoch !== message.authorityEpoch || state.roomId !== message.checkpoint.roomId ||
+        state.checkpointSeq !== message.checkpoint.seq || state.lastHostHeartbeatMs > message.checkpoint.capturedAtMs) {
+      this.handover = undefined;
+    }
+  }
+
+  takeDirectRetry(state: MigrationRuntimeState, now: number): string | undefined {
+    this.expireHandover(state, now);
+    // Let a signed response already in flight finish before replacing its nonce.
+    const claim = this.reclaim;
+    if (claim?.retryDirectAtMs === undefined || now < claim.retryDirectAtMs) return;
+    claim.retryDirectAtMs = undefined;
+    if (state.actingHostPeerId === state.selfPeerId && state.ownerReturnRequestedToPeerId === claim.peerId) {
+      return claim.peerId;
+    }
   }
 
   requestReturn(state: MigrationRuntimeState, ops: OwnerReturnOps, actingHostPeerId?: string): boolean {
@@ -676,21 +720,14 @@ export class OwnerReturnVerifier {
       mutationFrozen: false,
     });
 
-    ops.sendControl(
-      3,
-      {
-        type: 'host_handover_snapshot',
-        transferKind: 'owner-return',
-        authorityEpoch: nextEpoch,
-        targetOwnerPeerId: fromPeerId,
-        targetOwnerPublicId: state.originalHostPublicId,
-        fromActingHostPeerId: state.selfPeerId,
-        fromStatus: prevStatusBeforeReturn,
-        checkpoint: handoverCheckpoint,
-        ownerProof: msg.response,
-      },
-      fromPeerId,
-    );
+    const message: HostHandoverSnapshotMessage = {
+      type: 'host_handover_snapshot', transferKind: 'owner-return', authorityEpoch: nextEpoch,
+      targetOwnerPeerId: fromPeerId, targetOwnerPublicId: state.originalHostPublicId,
+      fromActingHostPeerId: state.selfPeerId, fromStatus: prevStatusBeforeReturn,
+      checkpoint: handoverCheckpoint, ownerProof: msg.response,
+    };
+    this.handover = { message, expiresAtMs: pending.expiresAtMs };
+    ops.sendControl(3, message, fromPeerId);
     ops.callbacks.onAuthorityChanged?.(snapshotFromState(state), false);
     ops.callbacks.applyCheckpointState(cloneCheckpoint(handoverCheckpoint));
     ops.emitEvent('owner-return-completed', `Verified owner resumed authority at epoch ${nextEpoch}.`);

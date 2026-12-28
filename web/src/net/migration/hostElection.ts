@@ -19,7 +19,7 @@ import {
 } from './migrationFrames';
 
 const UNKNOWN_RTT_PENALTY_MS = 9999;
-const OWNER_RETURN_RETRY_INTERVAL_MS = 2500;
+export const OWNER_RETURN_RETRY_INTERVAL_MS = 2500;
 
 export interface AuthorityTieBreakCandidate {
   peerId: string;

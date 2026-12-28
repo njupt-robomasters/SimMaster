@@ -11,7 +11,8 @@ import { APP_VERSION } from '../ProtoCodec';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
 import { joinElectionWitness } from './roomRecoveryFixture';
 import { WebRtcRoomTransport } from '../WebRtcRoomTransport';
-import { tryDecodeMigrationFrame } from '../HostMigrationController';
+import { tryDecodeOverlayFrame } from '../mesh/OverlayRelayPlane';
+import { DEFAULT_OWNER_CHALLENGE_TTL_MS, tryDecodeMigrationFrame } from '../HostMigrationController';
 import { PeerAuthProtocol, tryDecodeAuthFrame, type PeerAuthContext } from '../multiplayer/peerAuthProtocol';
 import { RoomMembership } from '../multiplayer/RoomMembership';
 import { RoomPassword, bindPasswordChallenge } from '../multiplayer/RoomPassword';
@@ -357,6 +358,89 @@ describe('SMA1 password admission and automatic rejoin', () => {
     expect(wire.indexOf('host_heartbeat')).toBeLessThan(wire.indexOf('owner_return_hello'));
     expect(wire).toContain('owner_return_proof');
     expect(wire).toContain('host_handover_snapshot');
+  });
+
+  async function promoteDuringHandover(phase: string, expired = false) {
+    const { host, client, bus, resume, advance } = await network();
+    const deputy = await client('deputy');
+    await deputy.mp.joinRoomByCode(code, { password });
+    await admitted(deputy.mp);
+    const pilot = await client('pilot');
+    await pilot.mp.joinRoomByCode(code, { password });
+    await admitted(pilot.mp);
+    expect(pilot.mp.selectSeat(0, 1).ok).toBe(true);
+    await vi.waitFor(() => expect(deputy.mp.getSnapshot().members.find(m => m.peerId === 'pilot')?.role).toBe(1));
+    bus.endpoints.delete('host');
+    for (const leave of bus.endpoints.get('deputy')!.leaveListeners) leave('host');
+    await vi.waitFor(() => expect(deputy.mp.getSnapshot().isHost).toBe(true));
+    advance(9100);
+    pilot.mp.getHostMigrationController().broadcastReachabilityGossip();
+    await Promise.resolve();
+    deputy.mp.tickSelfHealing();
+    expect(pilot.mp.selectSeat(103, 0).ok).toBe(true);
+    await vi.waitFor(() => expect(deputy.mp.getSnapshot().members.find(m => m.peerId === 'pilot')?.robotId).toBe(103));
+    const isolated = new Map(bus.endpoints);
+    bus.endpoints.clear();
+    const { mp } = await client('reopened', host.id);
+    await mp.hostRoom({
+      roomId: resume.resumeRoomId, roomCode: code, roomName: 'Reopened', arenaId: 'rmul2027_3v3', venueId: 'default_studio',
+      robotId: 3, broadcastInLobby: false, password,
+    });
+    const owner = bus.endpoints.get('reopened')!;
+    for (const [id, ep] of isolated) bus.endpoints.set(id, ep);
+    const attach = (id: string) => {
+      for (const join of isolated.get(id)!.joinListeners) join('reopened');
+      for (const join of owner.joinListeners) join(id);
+    };
+    // Deliver the relayed frame only after direct Ch3 has opened. The receiver
+    // must still discard third-party frames that impersonate a direct peer.
+    let relayed: Uint8Array | undefined;
+    for (const endpoint of [owner, isolated.get('deputy')!]) {
+      for (const [name, receive] of endpoint.receivers) {
+        endpoint.receivers.set(name, (bytes, from) => {
+          const frame = tryDecodeOverlayFrame(bytes as Uint8Array);
+          if (!relayed && frame?.kind === 'unicast' && frame.channel === 3 &&
+              (phase !== 'host_heartbeat' || frame.originId === 'deputy') && tryDecodeMigrationFrame(frame.payload)?.type === phase) {
+            relayed = frame.payload;
+            if (expired) advance(DEFAULT_OWNER_CHALLENGE_TTL_MS + 1);
+            if (phase === 'host_handover_snapshot') deputy.mp.getHostMigrationController().handleDirectPromotion('pilot');
+            attach('deputy');
+          }
+          receive(bytes, from);
+        });
+      }
+    }
+    attach('pilot');
+    await vi.waitFor(() => expect(relayed).toBeDefined());
+    const handovers = () => bus.sentWire.filter(r =>
+      r.from === 'deputy' && tryDecodeMigrationFrame(r.bytes)?.type === 'host_handover_snapshot');
+    return { advance, nodes: [mp, deputy.mp, pilot.mp], migration: deputy.mp.getHostMigrationController(), handovers, relayed };
+  }
+
+  it('never replays an expired owner handover on a new direct route', async () => {
+    const { nodes, handovers } = await promoteDuringHandover('host_handover_snapshot', true);
+    expect(handovers()).toHaveLength(0);
+    expect(nodes[0].getHostMigrationSnapshot().authorityEpoch).toBe(1);
+  });
+
+  it.each([
+    'host_heartbeat', 'owner_return_hello', 'owner_return_challenge', 'owner_return_proof', 'host_handover_snapshot',
+  ])('recovers %s in flight while the route switches from teammate to direct', async (phase) => {
+    const { nodes, advance, migration, handovers, relayed } = await promoteDuringHandover(phase);
+    advance(3100);
+    for (const node of nodes) node.tickSelfHealing();
+    await vi.waitFor(() => {
+      for (const node of nodes) {
+        expect(node.getHostMigrationSnapshot()).toMatchObject({ actingHostPeerId: 'reopened', authorityEpoch: 3 });
+        expect(node.getSnapshot().members.filter(m => m.isVerifiedIdentity && m.isOnline)).toHaveLength(3);
+      }
+    });
+    // Another route change cannot replay a completed transfer or leak it to another member.
+    migration.handleDirectPromotion('pilot');
+    migration.handleDirectPromotion('reopened');
+    await Promise.resolve();
+    expect(handovers().map(r => r.to)).toEqual(['reopened']);
+    if (phase === 'host_handover_snapshot') expect(handovers()[0].bytes).toEqual(relayed);
   });
 
   it('rejects a same-room handover that echoes an unrelated owner proof before the deputy is verified', async () => {

@@ -52,6 +52,7 @@ import { LocalEngineClient, localEngineClient as defaultLocalEngineClient } from
 import { diagnoseMemberConnectionPath, type MemberPathBadgeSummary } from './WebRtcPathDiagnosis';
 import {
   OverlayRelayPlane,
+  mapPeerPathToOverlayTransport,
   type MeshNodeRole,
   type RouterForwardStats,
   type TopologyGraphSnapshot,
@@ -2248,6 +2249,16 @@ export class UnifiedMultiplayerManager {
     }
   }
 
+  // An early packet, admission or the transport callback can be the first sign of a direct path.
+  private registerDirectPeer(peerId: string): void {
+    const overlay = this.overlayRelay;
+    if (!overlay) return;
+    const promoted = overlay.hasIndirectPeer(peerId);
+    const diag = this.webrtcTransport?.getPeerDiagnosis?.(peerId);
+    overlay.onDirectPeerJoin(peerId, diag?.rttMs, diag ? mapPeerPathToOverlayTransport(diag.path) : undefined);
+    if (promoted) this.hostMigration.handleDirectPromotion(peerId);
+  }
+
   private handleTransportPeerJoin(
     peerId: string,
     roomCode: string,
@@ -2256,14 +2267,7 @@ export class UnifiedMultiplayerManager {
     indirectRttMs?: number,
   ): void {
     this.recordPeerActivity(peerId);
-    if (!isIndirect) {
-      const diag = this.webrtcTransport?.getPeerDiagnosis(peerId);
-      this.overlayRelay?.onDirectPeerJoin(
-        peerId,
-        diag && diag.rttMs >= 0 ? diag.rttMs : 15,
-        diag ? (diag.path === 'lan-direct' ? 'lan' : diag.path === 'ipv6-direct' ? 'ipv6' : diag.path === 'turn-relay' ? 'turn' : 'ipv4-direct') : 'ipv4-direct',
-      );
-    }
+    if (!isIndirect) this.registerDirectPeer(peerId);
     // An early packet may have registered the transport before its attach callback.
     if (this.activePeerIds.has(peerId) &&
         (!this.snapshot.isHost || this.snapshot.members.some((m) => m.peerId === peerId))) return;
@@ -2531,20 +2535,7 @@ export class UnifiedMultiplayerManager {
         this.recordPeerActivity(peerId);
         this.activePeerIds.add(peerId);
         if (this.isDirectConnectedPeer(peerId) && !this.overlayRelay?.hasDirectPeer(peerId)) {
-          const diag = this.webrtcTransport?.getPeerDiagnosis(peerId);
-          this.overlayRelay?.onDirectPeerJoin(
-            peerId,
-            diag && diag.rttMs >= 0 ? diag.rttMs : 15,
-            diag
-              ? diag.path === 'lan-direct'
-                ? 'lan'
-                : diag.path === 'ipv6-direct'
-                  ? 'ipv6'
-                  : diag.path === 'turn-relay'
-                    ? 'turn'
-                    : 'ipv4-direct'
-              : 'ipv4-direct',
-          );
+          this.registerDirectPeer(peerId);
         }
         // Ordered Ch3 heartbeat + checkpoint guarantees client binds actingHostPeerId before first checkpoint/roomMeta.
         if (this.password) {
@@ -2589,20 +2580,7 @@ export class UnifiedMultiplayerManager {
     if (!fromOverlay) {
       if (!this.activePeerIds.has(peerId) && !this.peerAuth.isRejectedPeer(peerId) && this.isDirectConnectedPeer(peerId)) {
         this.activePeerIds.add(peerId);
-        const diag = this.webrtcTransport?.getPeerDiagnosis?.(peerId);
-        this.overlayRelay?.onDirectPeerJoin(
-          peerId,
-          diag && diag.rttMs >= 0 ? diag.rttMs : 15,
-          diag
-            ? diag.path === 'lan-direct'
-              ? 'lan'
-              : diag.path === 'ipv6-direct'
-                ? 'ipv6'
-                : diag.path === 'turn-relay'
-                  ? 'turn'
-                  : 'ipv4-direct'
-            : 'ipv4-direct',
-        );
+        this.registerDirectPeer(peerId);
       }
       this.overlayRelay?.recordDirectActivity(peerId);
       if (this.overlayRelay?.handleInboundBytes(peerId, channel, bytes)) {
