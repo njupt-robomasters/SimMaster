@@ -239,6 +239,36 @@ function makeMember(
 }
 
 describe('HostMigrationController — Full-Mesh Election, Partial-Mesh Fallback & Cryptographic Original-Host Return', () => {
+  it('clears a partial-mesh heartbeat when the first recovery checkpoint already has every member', async () => {
+    const mesh = new SimulatedMeshNetwork();
+    const owner = await mesh.addNode({ peerId: 'owner', displayName: 'Owner' });
+    const guest = await mesh.addNode({ peerId: 'guest', displayName: 'Guest' });
+    const room = { roomId: 'room_700123', roomCode: '700123' };
+    const ownerId = owner.identity.publicPlayerId;
+    owner.members = [makeMember(owner, true, true), makeMember(guest, false, false)];
+    owner.controller.startAsOriginalHost({ ...room, selfPeerId: owner.peerId, selfPublicId: ownerId });
+    guest.controller.startAsMember({
+      ...room, selfPeerId: guest.peerId, selfPublicId: guest.identity.publicPlayerId, actingHostPeerId: owner.peerId,
+      actingHostPublicId: ownerId, originalHostPublicId: ownerId, authorityEpoch: 1,
+    });
+    const send = (checkpoint: AuthoritativeRoomCheckpoint) =>
+      guest.controller.handleControlMessage(owner.peerId, { type: 'host_checkpoint', checkpoint });
+    const initial = owner.controller.broadcastCheckpoint()!;
+    await send(initial);
+    guest.controller.handlePeerLeave(owner.peerId);
+    expect(guest.controller.isMutationFrozen()).toBe(true);
+    await guest.controller.handleControlMessage(owner.peerId, {
+      type: 'host_heartbeat', hostPeerId: owner.peerId, hostPublicId: ownerId, originalHostPublicId: ownerId,
+      authorityEpoch: 1, seq: initial.seq, status: 'degraded-partial-mesh', unreachableCount: 1, sentAtMs: mesh.nowMs,
+    });
+    expect(guest.controller.getSnapshot().status).toBe('degraded-partial-mesh');
+    await send(initial);
+    expect(guest.controller.getSnapshot().status).toBe('degraded-partial-mesh');
+    await send(owner.controller.broadcastCheckpoint()!);
+    expect(guest.controller.getSnapshot()).toMatchObject({ status: 'normal', unreachablePeerIds: [], authorityEpoch: 1 });
+    expect(guest.controller.isMutationFrozen()).toBe(false);
+  });
+
   it('accepts only explicit transfers from the current authority and ignores replay or a standalone claim', async () => {
     const mesh = new SimulatedMeshNetwork();
     const owner = await mesh.addNode({ peerId: 'owner', displayName: 'Owner' });

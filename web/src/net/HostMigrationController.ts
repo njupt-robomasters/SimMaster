@@ -675,7 +675,10 @@ export class HostMigrationController {
     this.replaceVoters(cp.members);
     const missing = cp.unreachablePeerIds ?? [];
     const changed = missing.length !== s.unreachablePeerIds.length || missing.some(id => !s.unreachablePeerIds.includes(id));
-    if (s.mutationFrozen || changed) {
+    // A recovery heartbeat can report degradation before its ordered checkpoint
+    // arrives. The checkpoint may already be healthy even if both ID lists are empty.
+    const recoveredMesh = s.status === 'degraded-partial-mesh' && missing.length === 0;
+    if (s.mutationFrozen || changed || recoveredMesh) {
       if (s.mutationFrozen) {
         s.mutationFrozen = false;
         s.excludedElectionPeerIds.clear();
