@@ -49,6 +49,7 @@ jobs:
           filters: |
             web:
               - 'web/**'
+              - '!web/**/*.md'
               - 'assets/**'
               - 'proto/**'
               - 'functions/**'
@@ -60,7 +61,10 @@ jobs:
               - '.github/workflows/pr-preview.yml'
             desktop:
               - 'desktop/**'
+              - '!desktop/**/*.md'
               - 'backend/**'
+              - '!backend/**/*.md'
+              - '!backend/SimMaster.Engine.Tests/**'
               - 'scripts/package-desktop.mjs'
               - 'scripts/build-engine.mjs'
               - 'scripts/build-render.mjs'
@@ -145,7 +149,7 @@ jobs:
       - name: Install workspace dependencies (skip Electron binary download)
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --config.side-effects-cache=false
 
       - name: Build static web bundle
         run: |

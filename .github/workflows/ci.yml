@@ -40,8 +40,11 @@ jobs:
           filters: |
             web:
               - 'web/**'
+              - '!web/**/*.md'
               - 'desktop/**'
+              - '!desktop/**/*.md'
               - 'scripts/**'
+              - '!scripts/**/*.md'
               - 'assets/**'
               - 'proto/**'
               - 'functions/**'
@@ -57,6 +60,7 @@ jobs:
             engine:
               - 'backend/**'
               - '!backend/render/**'
+              - '!backend/**/*.md'
               - 'proto/**'
               - 'scripts/build-engine.mjs'
               - 'scripts/ci-check.mjs'
@@ -64,6 +68,7 @@ jobs:
               - '.github/workflows/_build-engine.yml'
             render:
               - 'backend/render/**'
+              - '!backend/render/**/*.md'
               - 'scripts/build-render.mjs'
               - 'scripts/ci-check.mjs'
               - '.github/workflows/ci.yml'

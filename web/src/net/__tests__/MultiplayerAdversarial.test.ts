@@ -506,7 +506,7 @@ describe('Adversarial Suite 1: 6-Peer Full-Mesh Host Migration, Zero Split-Brain
     }
   });
 
-  it('1.3: Partition-induced simultaneous same-epoch dual claims heal deterministically -> full-mesh beats degraded-partial-mesh, ZERO split-brain', async () => {
+  it('1.3: A two-of-four partition and an isolated peer freeze until three can elect a single host', async () => {
     const mesh = new AdversarialMeshNetwork();
     const hostA = await mesh.addNode({ peerId: 'peer-A', displayName: 'HostA' });
     const peerB = await mesh.addNode({ peerId: 'peer-B', displayName: 'FullMeshB' });
@@ -546,8 +546,7 @@ describe('Adversarial Suite 1: 6-Peer Full-Mesh Host Migration, Zero Split-Brain
     await mesh.flush();
 
     // Host A drops while D is partitioned!
-    // Partition {B, C} elects B (or C) with unreachable = ['peer-D'] (1 unreachable);
-    // Isolated {D} elects D with unreachable = ['peer-B', 'peer-C'] (2 unreachable)!
+    // Neither {B, C} nor {D} covers more than half the verified roster.
     mesh.disconnectPeer('peer-A');
     await mesh.flush();
     // Advance watchdog in case D waited for another candidate during isolation
@@ -557,17 +556,21 @@ describe('Adversarial Suite 1: 6-Peer Full-Mesh Host Migration, Zero Split-Brain
     peerD.controller.checkWatchdog();
     await mesh.flush();
 
+    for (const p of [peerB, peerC, peerD]) {
+      expect(p.controller.isLocalActingHost()).toBe(false);
+      expect(p.controller.isMutationFrozen()).toBe(true);
+    }
     // Now the partition HEALS: link D <-> B and D <-> C come up!
     mesh.setLink('peer-D', 'peer-B', 20);
     mesh.setLink('peer-D', 'peer-C', 22);
 
-    // Exchange heartbeats across healed links!
-    for (const n of [peerB, peerC, peerD]) {
-      n.controller.broadcastHostHeartbeat();
-    }
+    mesh.broadcastAllGossip();
+    await mesh.flush();
+    mesh.nowMs += 3000;
+    for (const n of [peerB, peerC, peerD]) n.controller.checkWatchdog();
     await mesh.flush();
 
-    // MUST converge on a SINGLE unique acting host (the 2-peer partition winner with fewer unreachable peers, NOT isolated D!)
+    // Recovered B and C have lower worst-case RTT than D.
     const acting = mesh.getActingHosts();
     expect(acting).toHaveLength(1);
     expect(acting[0].peerId).not.toBe('peer-D');
@@ -930,19 +933,24 @@ describe('Adversarial Suite 2: Asymmetric NAT Partition Degradation, ICE Restart
     const peerC = await mesh.addNode({ peerId: 'peer-C', displayName: 'FallbackC' });
     const peerD = await mesh.addNode({ peerId: 'peer-D', displayName: 'FallbackD' });
 
-    for (const p of [peerB, peerC, peerD]) mesh.setLink('peer-A', p.peerId, 10);
+    const peerE = await mesh.addNode({ peerId: 'peer-E', displayName: 'WitnessE' });
+    mesh.setLink('peer-B', 'peer-E', 7);
+    mesh.setLink('peer-C', 'peer-E', 40);
+    mesh.setLink('peer-D', 'peer-E', 41);
+
+    for (const p of [peerB, peerC, peerD, peerE]) mesh.setLink('peer-A', p.peerId, 10);
     mesh.setLink('peer-B', 'peer-C', 5);
     mesh.setLink('peer-B', 'peer-D', 6);
     mesh.setLink('peer-C', 'peer-D', 30);
 
-    hostA.members = [hostA, peerB, peerC, peerD].map((n, i) => makeMemberView(n, i === 0, i === 0));
+    hostA.members = [hostA, peerB, peerC, peerD, peerE].map((n, i) => makeMemberView(n, i === 0, i === 0));
     hostA.controller.startAsOriginalHost({
       roomId: 'room_dbl_drop',
       roomCode: '600006',
       selfPeerId: 'peer-A',
       selfPublicId: hostA.identity.publicPlayerId,
     });
-    for (const p of [peerB, peerC, peerD]) {
+    for (const p of [peerB, peerC, peerD, peerE]) {
       p.controller.startAsMember({
         roomId: 'room_dbl_drop',
         roomCode: '600006',
@@ -966,12 +974,13 @@ describe('Adversarial Suite 2: Asymmetric NAT Partition Degradation, ICE Restart
     mesh.disconnectPeer('peer-B');
     await mesh.flush();
 
-    // C and D MUST have already converged on a unique acting host immediately (zero 2500ms stall)!
+    // C, D and E retain a verified majority and MUST have already converged on a unique acting host immediately (zero 2500ms stall)!
     const acting = mesh.getActingHosts();
     expect(acting).toHaveLength(1);
     expect(['peer-C', 'peer-D']).toContain(acting[0].peerId);
     expect(peerC.controller.getSnapshot().actingHostPeerId).toBe(acting[0].peerId);
     expect(peerD.controller.getSnapshot().actingHostPeerId).toBe(acting[0].peerId);
+    expect(peerE.controller.getSnapshot().actingHostPeerId).toBe(acting[0].peerId);
   });
 
   it('2.3: Completely isolated 6-peer silent host blackhole (0 inter-peer links) -> watchdog cleanly degrades to degraded-partial-mesh + ICE restart with zero exceptions or deadlock', async () => {
@@ -1019,16 +1028,19 @@ describe('Adversarial Suite 2: Asymmetric NAT Partition Degradation, ICE Restart
     }).not.toThrow();
     await mesh.flush();
 
-    // Deterministic smallest publicPlayerId peer immediately assumes degraded-partial-mesh & requests ICE restart for all 4 unreachable peers
-    const sortedByPub = [...peers].sort((a, b) =>
-      a.identity.publicPlayerId < b.identity.publicPlayerId ? -1 : 1
-    );
-    const expectedLeader = sortedByPub[0];
-    expect(expectedLeader.controller.isLocalActingHost()).toBe(true);
-    expect(expectedLeader.controller.getSnapshot().status).toBe('degraded-partial-mesh');
-    expect(expectedLeader.controller.getSnapshot().unreachablePeerIds).toHaveLength(4);
-    expect(expectedLeader.iceRestarts).toHaveLength(1);
-    expect(expectedLeader.iceRestarts[0]).toHaveLength(4);
+    for (const p of peers) {
+      expect(p.controller.isLocalActingHost()).toBe(false);
+      expect(p.controller.isMutationFrozen()).toBe(true);
+      expect(p.controller.getSnapshot()).toMatchObject({ status: 'degraded-partial-mesh', lastEventMessage: 'ROOM_QUORUM_LOST' });
+      expect(p.iceRestarts).toHaveLength(1);
+      expect(p.iceRestarts[0]).toHaveLength(5);
+    }
+    mesh.nowMs += 10000;
+    for (const p of peers) {
+      p.controller.checkWatchdog();
+      expect(p.iceRestarts).toHaveLength(2);
+      expect(p.controller.isLocalActingHost()).toBe(false);
+    }
   });
 
   it('2.4: Owner-return expired TTL, wrong epoch, single-use replay rejection, and challenge/gossip flood DoS resilience', async () => {
@@ -1037,6 +1049,9 @@ describe('Adversarial Suite 2: Asymmetric NAT Partition Degradation, ICE Restart
     const origId = await origIdSvc.createIdentity('OrigOwner');
     const acting = await mesh.addNode({ peerId: 'peer-acting', displayName: 'ActingHost' });
 
+    const witness = await mesh.addNode({ peerId: 'peer-witness', displayName: 'Witness' });
+    mesh.setLink(acting.peerId, witness.peerId, 10);
+    acting.members = [makeMemberView(acting, false, false), { ...makeMemberView(witness, false, false), role: 1 }];
     acting.controller.startAsMember({
       roomId: 'room_dos',
       roomCode: '600008',

@@ -1,21 +1,9 @@
 import { bytesToUtf8, utf8ToBytes } from '@/identity/cryptoPrimitives';
 import { ExponentialBackoffScheduler, OnlineNetworkWatcher } from './ReconnectBackoff';
+import type { SignalingSocket, SignalingSocketConstructor } from './SignalingTransportAdapter';
 
-export interface MqttLobbyWebSocketLike {
-  readonly readyState: number;
-  binaryType: string;
-  onopen: ((ev: unknown) => void) | null;
-  onmessage: ((ev: { data: unknown }) => void) | null;
-  onerror: ((ev: unknown) => void) | null;
-  onclose: ((ev: unknown) => void) | null;
-  send(data: Uint8Array | ArrayBuffer | string): void;
-  close(code?: number, reason?: string): void;
-}
-
-export type MqttLobbyWebSocketConstructorLike = new (
-  url: string,
-  protocols?: string | string[],
-) => MqttLobbyWebSocketLike;
+export type MqttLobbyWebSocketLike = SignalingSocket;
+export type MqttLobbyWebSocketConstructorLike = SignalingSocketConstructor;
 
 function toUint8Array(data: unknown): Uint8Array | null {
   if (data instanceof Uint8Array) return data;

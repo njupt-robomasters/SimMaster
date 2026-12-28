@@ -342,6 +342,7 @@ export class MultiplayerSessionBridge {
   private lastSyncedArenaId: string | null = null;
   private lastSyncedArenaEpoch = -1;
   private lastHydratedHostAuthorityEpoch = 0;
+  private lastGuestTick: { authority: number; reset: number; sequence: number } | null = null;
   private lastAppliedRobotParamsJson = '';
   private lastAppliedFormationsJson = '';
   private lastAppliedPropStatesJson = '';
@@ -431,6 +432,7 @@ export class MultiplayerSessionBridge {
   }
 
   private reconcileRoomLifecycle(snap: MultiplayerSnapshot): void {
+    this.session.setAdjudicationSuspended(this.mp.getHostMigrationController().isMutationFrozen());
     this.sight.reconcile(snap, this.nowFn());
     const inRoom = Boolean(snap.roomId && snap.status !== 'idle');
     if (!inRoom) {
@@ -456,6 +458,7 @@ export class MultiplayerSessionBridge {
 
   private bindRoom(roomId: string, isHost: boolean): void {
     this.activeRoomId = roomId;
+    this.session.setAdjudicationSuspended(this.mp.getHostMigrationController().isMutationFrozen());
     this.activeIsHost = isHost;
     this.clientTickSeq = 0;
     this.outboundMatchTickSeq = Math.max(1, this.session.getLatestMatchSnapshot().sequence);
@@ -517,6 +520,7 @@ export class MultiplayerSessionBridge {
     this.roomUnsubs = [];
 
     this.sight.clear();
+    this.session.setAdjudicationSuspended(false);
     this.mp.remoteSync.setMotionConstraint(undefined);
     this.session.setRemoteMotionProvider(null);
     this.session.setAuthoritativeOnlineSeatsProvider(null);
@@ -592,6 +596,19 @@ export class MultiplayerSessionBridge {
     }
   }
 
+  /** Ch1 samples and the tick inside Ch3 checkpoints share one sequence space per authority and reset. */
+  private acceptGuestTick(tick: MatchTickMsg, authority: number): boolean {
+    const { sequence, resetSequence: reset = 0 } = tick;
+    if (sequence === undefined || !Number.isSafeInteger(sequence) || sequence < 0 ||
+        !Number.isSafeInteger(reset) || reset < this.mp.getArenaEpoch()) return false;
+    const last = this.lastGuestTick;
+    if (last && (authority < last.authority || (authority === last.authority &&
+        (reset < last.reset || (reset === last.reset && sequence <= last.sequence))))) return false;
+    this.lastGuestTick = { authority, reset, sequence };
+    this.outboundMatchTickSeq = Math.max(this.outboundMatchTickSeq, sequence);
+    return true;
+  }
+
   private handleAuthoritativeCheckpointApplied(
     cp: AuthoritativeRoomCheckpoint,
     appliedMatchTick?: MatchTickMsg,
@@ -628,9 +645,8 @@ export class MultiplayerSessionBridge {
       const tickArena = wireFormatToArenaId(appliedMatchTick.format);
       if (tickArena && tickArena !== localArenaId) return;
     }
-    if (typeof appliedMatchTick.sequence === 'number' && appliedMatchTick.sequence > this.outboundMatchTickSeq) {
-      this.outboundMatchTickSeq = appliedMatchTick.sequence;
-    }
+    if (cp.authorityEpoch !== this.mp.getAuthorityFence().authorityEpoch ||
+        !this.acceptGuestTick(appliedMatchTick, cp.authorityEpoch)) return;
     const tickResetSeq = typeof appliedMatchTick.resetSequence === 'number' ? appliedMatchTick.resetSequence : 0;
     this.hasReceivedAuthoritativeMeta = true;
     if (tickResetSeq > this.lastHandledResetEpoch) {
@@ -852,6 +868,7 @@ export class MultiplayerSessionBridge {
     this.lastSyncedArenaId = null;
     this.lastSyncedArenaEpoch = -1;
     this.lastHydratedHostAuthorityEpoch = 0;
+    this.lastGuestTick = null;
     this.lastAppliedRobotParamsJson = '';
     this.lastAppliedFormationsJson = '';
     this.lastAppliedPropStatesJson = '';
@@ -1101,6 +1118,7 @@ export class MultiplayerSessionBridge {
   }
 
   private pumpAuthoritativeMatchTick(nowMs: number): void {
+    if (this.mp.getHostMigrationController().isMutationFrozen()) return;
     const matchSnap = this.session.getLatestMatchSnapshot();
     const fence = this.mp.getAuthorityFence();
     const effectiveArenaEpoch = Math.max(fence.arenaEpoch, matchSnap.resetSequence, this.session.getMonotonicResetSequence());
@@ -1278,7 +1296,7 @@ export class MultiplayerSessionBridge {
   }
 
   private handleInboundMatchTick(tick: MatchTickMsg, _peerId: string): void {
-    if (!this.activeRoomId || this.activeIsHost) return;
+    if (!this.activeRoomId || this.activeIsHost || this.mp.getHostMigrationController().isMutationFrozen()) return;
     const fence = this.mp.getAuthorityFence();
     const localArenaId = this.session.getArenaId();
 
@@ -1300,9 +1318,7 @@ export class MultiplayerSessionBridge {
       }
     }
 
-    if (typeof tick.sequence === 'number' && tick.sequence > this.outboundMatchTickSeq) {
-      this.outboundMatchTickSeq = tick.sequence;
-    }
+    if (!this.acceptGuestTick(tick, fence.authorityEpoch)) return;
     const tickResetSeq = typeof tick.resetSequence === 'number' ? tick.resetSequence : 0;
     const isRemoteMatchReset =
       tickResetSeq > this.lastHandledResetEpoch &&
@@ -1327,7 +1343,7 @@ export class MultiplayerSessionBridge {
     channel: DataChannelIndex,
     envelope: DecodedNetEnvelope,
   ): void {
-    if (!this.activeRoomId) return;
+    if (!this.activeRoomId || this.mp.getHostMigrationController().isMutationFrozen()) return;
     const selfPeerId = this.mp.getSelfPeerId();
     // Strict echo exclusion by senderPeerId!
     if (!senderPeerId || senderPeerId === selfPeerId || senderPeerId === 'local') return;

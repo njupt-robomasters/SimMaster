@@ -124,6 +124,17 @@ export interface RelayEndpointConfig {
   status: 'unknown' | 'online' | 'offline' | 'checking';
 }
 
+/** Shared by the relay pool and the UI before saved settings load. */
+export const DEFAULT_RELAY_ENDPOINTS: readonly RelayEndpointConfig[] = [
+  { id: 'mqtt-emqx', kind: 'mqtt', url: 'wss://broker.emqx.io:8084/mqtt', enabled: true, latencyMs: null, status: 'unknown' },
+  { id: 'mqtt-hivemq', kind: 'mqtt', url: 'wss://broker.hivemq.com:8884/mqtt', enabled: true, latencyMs: null, status: 'unknown' },
+  { id: 'nostr-noslol', kind: 'nostr', url: 'wss://nos.lol', enabled: true, latencyMs: null, status: 'unknown' },
+  { id: 'nostr-yabu', kind: 'nostr', url: 'wss://yabu.me/v2', enabled: true, latencyMs: null, status: 'unknown' },
+  { id: 'nostr-primal', kind: 'nostr', url: 'wss://relay.primal.net', enabled: true, latencyMs: null, status: 'unknown' },
+];
+
+export const LOBBY_STALE_MS = 45_000;
+
 export interface TurnConfig {
   mode: 'none' | 'cf-functions' | 'host-local-secret';
   /** Mode 1: Cloudflare Pages Function endpoint (e.g. /api/turn-credentials) */

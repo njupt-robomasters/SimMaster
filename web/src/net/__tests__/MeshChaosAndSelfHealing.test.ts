@@ -21,7 +21,6 @@ import {
 } from '../transport/DirectMqttLobbyClient';
 import { isOverlayRelayFrame, tryDecodeOverlayFrame } from '../mesh/OverlayRelayPlane';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
-import { compareAuthorityPreference } from '../migration/hostElection';
 
 // ============================================================================
 // Deterministic Seeded PRNG + In-Memory Storage
@@ -924,6 +923,45 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
     expect(aReturned.manager.getHostMigrationSnapshot().authorityEpoch).toBe(3);
   });
 
+  it.each(['disconnect', 'blackhole'])('neither symmetric NAT guest promotes itself after its common relay suffers a %s', async fault => {
+    const fabric = new VirtualChaosMeshFabric(3377);
+    activeFabrics.push(fabric);
+    const c = await fabric.addNode({ peerId: 'peer-C', displayName: 'RelayHost' });
+    const a = await fabric.addNode({ peerId: 'peer-A', displayName: 'SymmetricA' });
+    const b = await fabric.addNode({ peerId: 'peer-B', displayName: 'SymmetricB' });
+    for (const node of [a, b]) fabric.setLink(c.peerId, node.peerId, { rttMs: 15 });
+    await c.manager.hostRoom({
+      roomName: 'Relay', arenaId: 'rmuc2027_7v7', venueId: 'default_studio',
+      roomCode: '337733', broadcastInLobby: false,
+    });
+    for (const node of [a, b]) await node.manager.joinRoomByCode('337733');
+    await fabric.pump(500);
+    await fabric.runSelfHealingRounds(2, 300);
+    assertAllConverged([a.manager, b.manager, c.manager]);
+    expect(a.manager.getOverlayTopologySnapshot()?.routes.get(b.peerId)?.path).toEqual([a.peerId, c.peerId, b.peerId]);
+    expect(b.manager.getOverlayTopologySnapshot()?.routes.get(a.peerId)?.path).toEqual([b.peerId, c.peerId, a.peerId]);
+
+    const restart = vi.spyOn(WebRtcRoomTransport.prototype, 'triggerSelfHeal');
+    const presence = vi.spyOn(WebRtcRoomTransport.prototype, 'reannouncePresence');
+    if (fault === 'disconnect') await fabric.hardCrashNode(c.peerId);
+    else fabric.setBlackhole(c.peerId, true);
+    await fabric.runSelfHealingRounds(24, 1000);
+    for (const node of [a, b]) {
+      expect(node.hostTransitions.some(t => t.isHost)).toBe(false);
+      expect(node.manager.getSnapshot()).toMatchObject({
+        isHost: false, status: 'error', lastError: 'ROOM_QUORUM_LOST', localConnectionPath: 'connecting',
+      });
+      const migration = node.manager.getHostMigrationController();
+      expect(migration.isMutationFrozen()).toBe(true);
+      expect(migration.selectNextActingHostCandidate()).toBeNull();
+      expect(migration.getSnapshot().authorityEpoch).toBe(1);
+      expect(node.migrationEvents.filter(e => e.message === 'ROOM_QUORUM_LOST')).toHaveLength(1);
+    }
+    expect(restart.mock.calls.length).toBeGreaterThanOrEqual(4);
+    expect(restart.mock.calls.length).toBeLessThanOrEqual(6);
+    expect(presence).toHaveBeenCalled();
+  });
+
   it('Scenario 4: Split-Brain Partition ({A, B} vs {C, D}) & Partition Heal — ZERO oscillation, 100% deterministic convergence across all 4 nodes (both Original-Owner & Non-Owner partitions)', async () => {
     const fabric = new VirtualChaosMeshFabric(4004);
     activeFabrics.push(fabric);
@@ -958,37 +996,41 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
     fabric.partition(['peer-A', 'peer-B'], ['peer-C', 'peer-D']);
     await fabric.pump(350);
 
-    // Verify split-brain occurred cleanly: A stays Host (epoch 1) in {A, B}; {C, D} elects single Acting Host (epoch 2)
+    // Only the original owner's half may continue this match.
     expect(a.manager.getSnapshot().isHost).toBe(true);
-    expect(a.manager.getHostMigrationSnapshot().authorityEpoch).toBe(1);
-    const cdHosts = [c, d].filter((n) => n.manager.getSnapshot().isHost);
-    expect(cdHosts).toHaveLength(1);
-    const actingCD = cdHosts[0];
-    expect(actingCD.manager.getHostMigrationSnapshot().authorityEpoch).toBe(2);
-
-    // BOTH partitions mutate independently during the split!
-    a.manager.applyLobbyRules({ allowExtraCameras: false });
-    actingCD.manager.updateArena('rmuc2027_7v7', undefined, { allowDebugMode: true, followHostRobotParams: true, allowManualSentryControl: true });
-    actingCD.manager.updateRobotParameters({ directControlMoveSpeedMps: 4.85 });
+    expect(a.manager.getHostMigrationSnapshot()).toMatchObject({
+      authorityEpoch: 1, status: 'degraded-partial-mesh', lastEventMessage: 'ROOM_MEMBERS_DISCONNECTED',
+    });
+    expect(a.manager.getHostMigrationController().isMutationFrozen()).toBe(false);
+    for (const node of [a, b]) {
+      expect(node.manager.getHostMigrationSnapshot().unreachablePeerIds.slice().sort()).toEqual(['peer-C', 'peer-D']);
+    }
+    for (const node of [c, d]) {
+      expect(node.manager.getSnapshot()).toMatchObject({ isHost: false, status: 'error', lastError: 'ROOM_QUORUM_LOST' });
+      expect(node.manager.getHostMigrationController().isMutationFrozen()).toBe(true);
+      expect(node.manager.publishAuthoritativeMatchTick({ sequence: 10, redScore: 9 })).toBe(false);
+    }
+    a.manager.updateArena('rmuc2027_7v7', undefined, { allowDebugMode: true, followHostRobotParams: true, allowManualSentryControl: true });
+    a.manager.updateRobotParameters({ directControlMoveSpeedMps: 4.85 });
     await fabric.pump(300);
-
-    expect(a.manager.getSnapshot().arenaId).toBe('rmul2027_3v3');
-    expect(actingCD.manager.getSnapshot().arenaId).toBe('rmuc2027_7v7');
+    expect(a.manager.getSnapshot().arenaId).toBe('rmuc2027_7v7');
+    expect(c.manager.getSnapshot().arenaId).toBe('rmul2027_3v3');
 
     // HEAL PARTITION: restore full connectivity between {A, B} and {C, D}!
     fabric.healPartition(['peer-A', 'peer-B'], ['peer-C', 'peer-D'], { rttMs: 12 });
     await fabric.pump(500);
     await fabric.runSelfHealingRounds(4, 300);
 
-    // Assert 100% deterministic convergence to single Host (OwnerA at epoch 3) with ALL 4 members intact!
     assertAllConverged([a.manager, b.manager, c.manager, d.manager]);
     expect(a.manager.getSnapshot().isHost).toBe(true);
-    expect(a.manager.getHostMigrationSnapshot().authorityEpoch).toBe(3);
+    expect(a.manager.getHostMigrationSnapshot().authorityEpoch).toBe(1);
     expect(a.manager.getHostMigrationSnapshot().status).toBe('normal');
-    expect(a.manager.getSnapshot().members.filter((m) => m.isOnline && m.isVerifiedIdentity)).toHaveLength(4);
-    // Partition {C, D} had higher arenaEpoch (1 > 0) and metaRevision, so reconciled canonical arena is rmuc2027_7v7!
-    expect(a.manager.getSnapshot().arenaId).toBe('rmuc2027_7v7');
-    expect(b.manager.getSnapshot().arenaId).toBe('rmuc2027_7v7');
+    expect(a.manager.getSnapshot().members.filter(m => m.isOnline && m.isVerifiedIdentity)).toHaveLength(4);
+    for (const node of [a, b, c, d]) {
+      expect(node.manager.getSnapshot().arenaId).toBe('rmuc2027_7v7');
+      expect(node.manager.getHostMigrationSnapshot().unreachablePeerIds).toEqual([]);
+      expect(node.manager.getHostMigrationController().isMutationFrozen()).toBe(false);
+    }
 
     // Run 8 additional self-healing ticks -> ZERO oscillation / ZERO epoch drift!
     const stableEpoch = a.manager.getHostMigrationSnapshot().authorityEpoch;
@@ -1000,7 +1042,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
     }
     assertAllConverged([a.manager, b.manager, c.manager, d.manager]);
 
-    // Sub-case 4b: Non-owner split-brain after OwnerA leaves ({B} vs {C, D} at equal/different epochs)
+    // Sub-case 4b: the elected deputy loses quorum after OwnerA leaves.
     await fabric.hardCrashNode('peer-A');
     await fabric.pump(350);
     const e = await fabric.addNode({ peerId: 'peer-E', displayName: 'PeerE' });
@@ -1012,37 +1054,22 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
     assertAllConverged([b.manager, c.manager, d.manager, e.manager]);
     expect(b.manager.getSnapshot().members.filter((m) => m.isOnline && m.isVerifiedIdentity)).toHaveLength(4);
 
-    // Partition non-owners into {B, E} | {C, D} so BOTH sides have an acting host
+    const survivors = [b, c, d, e];
+    const winningRules = b.manager.getSnapshot().rules;
     fabric.partition(['peer-B', 'peer-E'], ['peer-C', 'peer-D']);
-    await fabric.pump(400);
-    expect([b, e].filter((n) => n.manager.getSnapshot().isHost)).toHaveLength(1);
-    expect([c, d].filter((n) => n.manager.getSnapshot().isHost)).toHaveLength(1);
+    await fabric.runSelfHealingRounds(12, 900);
+    for (const node of survivors) {
+      expect(node.manager.getSnapshot()).toMatchObject({ isHost: false, status: 'error', lastError: 'ROOM_QUORUM_LOST' });
+      expect(node.manager.getHostMigrationController().isMutationFrozen()).toBe(true);
+    }
 
-    const left = [b, e].find((n) => n.manager.getSnapshot().isHost)!;
-    const right = [c, d].find((n) => n.manager.getSnapshot().isHost)!;
-    left.manager.applyLobbyRules({ allowDebugMode: false, showEnemyInfo: true });
-    right.manager.applyLobbyRules({ allowDebugMode: true, showEnemyInfo: false });
-    right.manager.applyLobbyRules({ allowExtraCameras: true });
-    await fabric.pump(250);
-    const rank = ({ manager }: ManagedChaosNode) => {
-      const { members, hostMigration, metaRevision } = manager.getSnapshot();
-      return {
-        peerId: manager.getSelfPeerId(), publicPlayerId: manager.getActiveIdentity()!.publicPlayerId,
-        isVerifiedOriginalOwner: false, status: hostMigration.status, authorityEpoch: hostMigration.authorityEpoch,
-        memberCount: members.filter((m) => m.isOnline && m.isVerifiedIdentity).length,
-        unreachableCount: hostMigration.unreachablePeerIds.length, metaRevision,
-      };
-    };
-    expect(left.manager.getSnapshot().rules).not.toEqual(right.manager.getSnapshot().rules);
-    const winner = compareAuthorityPreference(rank(left), rank(right)) < 0 ? left : right;
-    const winningRules = winner.manager.getSnapshot().rules;
-
-    // Heal non-owner partition -> deterministic total-order convergence + host_step_down in 1 RTT!
     fabric.healPartition(['peer-B', 'peer-E'], ['peer-C', 'peer-D'], { rttMs: 10 });
     await fabric.pump(450);
-    await fabric.runSelfHealingRounds(4, 300);
-
+    await fabric.runSelfHealingRounds(12, 400);
     assertAllConverged([b.manager, c.manager, d.manager, e.manager]);
+    const hosts = survivors.filter(n => n.manager.getSnapshot().isHost);
+    expect(hosts).toHaveLength(1);
+    const winner = hosts[0];
     const finalEpoch = b.manager.getHostMigrationSnapshot().authorityEpoch;
     await fabric.runSelfHealingRounds(5, 300);
     for (const node of [b, c, d, e]) {
@@ -1116,22 +1143,22 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
     });
     await fabric.pump(250);
 
-    // Meanwhile isolated D's watchdog runs through its election grace windows during the outage ->
-    // D degrades into an isolated single-node Acting Host at epoch 2!
+    // D continues retrying without electing itself or changing the match epoch.
     for (let step = 0; step < 4; step++) {
       d.manager.getHostMigrationController().checkWatchdog();
       fabric.nowMs += 1600;
       await fabric.pump(50);
-      if (d.manager.getSnapshot().isHost) break;
+      expect(d.manager.getSnapshot().isHost).toBe(false);
     }
-    expect(d.manager.getSnapshot().isHost).toBe(true);
+    expect(d.manager.getSnapshot()).toMatchObject({ status: 'error', lastError: 'ROOM_QUORUM_LOST' });
+    expect(d.manager.getHostMigrationController().isMutationFrozen()).toBe(true);
     expect(d.manager.getHostMigrationSnapshot().status).toBe('degraded-partial-mesh');
 
     // 3. Wi-Fi returns! D comes back online (first same peerId reconnect, then fresh session rejoin with same publicPlayerId!)
     fabric.setBlackhole('peer-D', false);
     await fabric.runSelfHealingRounds(5, 350);
 
-    // Assert: D stepped down cleanly, NEVER rolled back live Host A's 7V7 arena/rules/seats,
+    // D reattached cleanly, NEVER rolled back live Host A's 7V7 arena/rules/seats,
     // reconciled FULL authoritative state with ZERO false DUPLICATE_IDENTITY lockout!
     assertAllConverged([a.manager, b.manager, c.manager, d.manager]);
     expect(a.manager.getSnapshot().isHost).toBe(true);
@@ -1342,7 +1369,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
       expect(nostrPc.restartCount).toBe(1);
       await transport.close();
 
-      // 7B. DirectMqttLobbyClient PINGRESP dead-socket detection + WebRtcLobbyDirectory standby broker failover
+      // 7B. DirectMqttLobbyClient PINGRESP dead-socket detection + concurrent WebRtcLobbyDirectory brokers
       const openedUrls: string[] = [];
       const socketsByUrl = new Map<string, MockMqttSocket[]>();
 
@@ -1425,7 +1452,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
       expect(mqttConnectCount).toBeGreaterThanOrEqual(2);
       mqttClient.close();
 
-      // Test WebRtcLobbyDirectory promoting standby broker #4 when primary brokers drop + RelayPool cooldown
+      // All enabled MQTT brokers run in parallel. Failed brokers enter RelayPool cooldown.
       const pool = new RelayPool(
         [
           { id: 'm1', kind: 'mqtt', url: 'wss://m1.example/mqtt', enabled: true, latencyMs: 10, status: 'online' },
@@ -1449,13 +1476,15 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
         'wss://m1.example/mqtt',
         'wss://m2.example/mqtt',
         'wss://m3.example/mqtt',
+        'wss://m4-backup.example/mqtt',
       ]);
 
-      // Primary brokers m1 & m2 drop -> directory promotes standby m4-backup & RelayPool demotes failed brokers!
+      // m1 & m2 drop. The fourth broker is already active and is not opened twice.
       socketsByUrl.get('wss://m1.example/mqtt')?.[0]?.simulateDrop();
       socketsByUrl.get('wss://m2.example/mqtt')?.[0]?.simulateDrop();
       await vi.advanceTimersByTimeAsync(50);
       expect(dir.getActiveMqttUrls()).toContain('wss://m4-backup.example/mqtt');
+      expect(socketsByUrl.get('wss://m4-backup.example/mqtt')).toHaveLength(1);
       expect(pool.getEnabledUrls('mqtt')[0]).toBe('wss://m3.example/mqtt');
       await dir.stop();
 

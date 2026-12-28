@@ -1,6 +1,5 @@
 import React from 'react';
 import { RefreshCw } from 'lucide-react';
-import type { NatSummary, NatType } from '@/contracts/NatTypes';
 import { useI18n } from '@/i18n';
 import { NAT_STYLES } from '@/ui/common/NatBadge';
 import { useNatProbe } from '@/ui/common/useNatProbe';
@@ -10,8 +9,7 @@ export function LobbyNatStatus() {
   const { report, status, run } = useNatProbe(true);
   const type = report?.natType ?? 'unknown';
   const testing = status === 'testing';
-  const unknown = report ? t('web.nat.inconclusive') : t('web.nat.pending');
-  const name = type === 'unknown' ? unknown : type;
+  const name = !report ? t('web.nat.pending') : t(NAT_STYLES[type].label);
   const hint = status === 'failed' ? t('web.nat.detectFailed') : t(NAT_STYLES[type].hint);
 
   return (
@@ -28,32 +26,9 @@ export function LobbyNatStatus() {
     >
       {t('web.nat.local')}
       <span className="font-mono font-semibold" style={{ color: NAT_STYLES[type].color }}>
-        {testing && !report ? t('web.nat.testing') : name}
+        {testing && type === 'unknown' ? t('web.nat.testing') : name}
       </span>
       <RefreshCw aria-hidden className={testing ? 'w-3 h-3 animate-spin' : 'w-3 h-3'} />
     </button>
-  );
-}
-
-const NAT_ORDER = Object.keys(NAT_STYLES) as NatType[];
-
-export function RoomNatSummary({ summary = {} }: { summary?: NatSummary }) {
-  const { t } = useI18n();
-  const types = NAT_ORDER.filter((type) => (summary[type] ?? 0) > 0);
-  const labels = types.map((type) => t('web.nat.count', type === 'unknown' ? t('web.nat.inconclusive') : type, summary[type]));
-  return (
-    <div
-      data-lobby-nat-summary
-      className="truncate font-mono text-[10.5px] text-[#9EB5CE] leading-tight"
-      title={labels.join(' · ')}
-    >
-      {types.length === 0 && t('web.nat.pending')}
-      {types.map((type, index) => (
-        <React.Fragment key={type}>
-          {index > 0 && ' · '}
-          <span style={{ color: NAT_STYLES[type].color }}>{labels[index]}</span>
-        </React.Fragment>
-      ))}
-    </div>
   );
 }

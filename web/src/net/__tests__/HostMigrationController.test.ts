@@ -18,6 +18,7 @@ import {
 } from '../HostMigrationController';
 import { LocalEngineClient } from '../LocalEngineClient';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
+import { electionMember, joinElectionWitness } from './roomRecoveryFixture';
 
 class MemoryStorage implements StorageLike {
   private readonly map = new Map<string, string>();
@@ -238,6 +239,36 @@ function makeMember(
 }
 
 describe('HostMigrationController — Full-Mesh Election, Partial-Mesh Fallback & Cryptographic Original-Host Return', () => {
+  it('clears a partial-mesh heartbeat when the first recovery checkpoint already has every member', async () => {
+    const mesh = new SimulatedMeshNetwork();
+    const owner = await mesh.addNode({ peerId: 'owner', displayName: 'Owner' });
+    const guest = await mesh.addNode({ peerId: 'guest', displayName: 'Guest' });
+    const room = { roomId: 'room_700123', roomCode: '700123' };
+    const ownerId = owner.identity.publicPlayerId;
+    owner.members = [makeMember(owner, true, true), makeMember(guest, false, false)];
+    owner.controller.startAsOriginalHost({ ...room, selfPeerId: owner.peerId, selfPublicId: ownerId });
+    guest.controller.startAsMember({
+      ...room, selfPeerId: guest.peerId, selfPublicId: guest.identity.publicPlayerId, actingHostPeerId: owner.peerId,
+      actingHostPublicId: ownerId, originalHostPublicId: ownerId, authorityEpoch: 1,
+    });
+    const send = (checkpoint: AuthoritativeRoomCheckpoint) =>
+      guest.controller.handleControlMessage(owner.peerId, { type: 'host_checkpoint', checkpoint });
+    const initial = owner.controller.broadcastCheckpoint()!;
+    await send(initial);
+    guest.controller.handlePeerLeave(owner.peerId);
+    expect(guest.controller.isMutationFrozen()).toBe(true);
+    await guest.controller.handleControlMessage(owner.peerId, {
+      type: 'host_heartbeat', hostPeerId: owner.peerId, hostPublicId: ownerId, originalHostPublicId: ownerId,
+      authorityEpoch: 1, seq: initial.seq, status: 'degraded-partial-mesh', unreachableCount: 1, sentAtMs: mesh.nowMs,
+    });
+    expect(guest.controller.getSnapshot().status).toBe('degraded-partial-mesh');
+    await send(initial);
+    expect(guest.controller.getSnapshot().status).toBe('degraded-partial-mesh');
+    await send(owner.controller.broadcastCheckpoint()!);
+    expect(guest.controller.getSnapshot()).toMatchObject({ status: 'normal', unreachablePeerIds: [], authorityEpoch: 1 });
+    expect(guest.controller.isMutationFrozen()).toBe(false);
+  });
+
   it('accepts only explicit transfers from the current authority and ignores replay or a standalone claim', async () => {
     const mesh = new SimulatedMeshNetwork();
     const owner = await mesh.addNode({ peerId: 'owner', displayName: 'Owner' });
@@ -810,7 +841,7 @@ describe('HostMigrationController — Full-Mesh Election, Partial-Mesh Fallback 
           outboundToImpostor.push({ ch, bytes });
         },
         getLocalIdentity: () => actingIdentity,
-        getDirectReachablePeers: () => ({ 'peer-impostor': 12 }),
+        getDirectReachablePeers: () => ({ 'peer-impostor': 12, witness: 8 }),
         getLocalHasEngine: () => false,
         captureCheckpointState: () => ({
           matchTick: { sequence: 55, redScore: 10, blueScore: 9 },
@@ -820,7 +851,7 @@ describe('HostMigrationController — Full-Mesh Election, Partial-Mesh Fallback 
           robotParameters: null,
           propState: [],
           robotStates: [],
-          members: [],
+          members: [electionMember('peer-acting', actingIdentity.publicPlayerId), electionMember('witness', 'spectator', 1)],
         }),
         applyCheckpointState: () => {},
         onMigrationEvent: (ev) => actingEvents.push(ev),
@@ -1086,6 +1117,7 @@ describe('HostMigrationController — Full-Mesh Election, Partial-Mesh Fallback 
     await peerBMgr.joinRoomByCode('SMROOM-778899');
     await new Promise((r) => setTimeout(r, 80));
 
+    const witness = await joinElectionWitness(peerBMgr, '778899', { webrtcStrategyLoader: makeLoader('peer-witness') });
     // Host publishes authoritative match tick with controlRemainder & checkpoint
     hostMgr1.publishAuthoritativeMatchTick({
       stage: 4,
@@ -1143,5 +1175,6 @@ describe('HostMigrationController — Full-Mesh Election, Partial-Mesh Fallback 
 
     await hostMgr2.dispose();
     await peerBMgr.dispose();
+    await witness.dispose();
   });
 });

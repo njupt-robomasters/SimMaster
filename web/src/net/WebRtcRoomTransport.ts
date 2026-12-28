@@ -1,37 +1,23 @@
 import type { ActionSender, Room as TrysteroRoom } from 'trystero';
 import type { NatType } from '@/contracts/NatTypes';
-import type {
-  DataChannelIndex,
-} from '@/contracts';
-import { bytesToHex, getRandomBytes } from '@/identity/cryptoPrimitives';
+import type { DataChannelIndex } from '@/contracts';
+import { getRandomBytes } from '@/identity/cryptoPrimitives';
 import type { MqttLobbyWebSocketConstructorLike } from './transport/DirectMqttLobbyClient';
 export { WebRtcLobbyDirectory, type WebRtcLobbyDirectoryOptions } from './WebRtcLobbyDirectory';
 import {
   DirectMqttSignalingTransport,
-  deriveDirectMqttRoomHash,
   type DirectMqttSignalingDiagnostics,
-  type DirectMqttSignalingOptions,
 } from './transport/DirectMqttSignalingTransport';
 import { ExponentialBackoffScheduler, OnlineNetworkWatcher } from './transport/ReconnectBackoff';
 import {
   DATA_CHANNEL_SPECS,
-  classifyCandidatePair,
-  createQuietRtcPeerConnectionClass,
   getQuietRtcPeerConnectionCtor,
   inspectPeerConnectionPath,
   isBenignRtcCloseError,
-  isGlobalIpv6,
-  isIpv4Address,
-  isMdnsHostname,
-  isPrivateOrLinkLocalIpv4,
-  isPrivateOrLinkLocalIpv6,
   markPeerConnectionClosing,
   registerQuietDataChannel,
   silenceAndDetachDataChannel,
   toUint8Array,
-  type CandidatePairStatsLike,
-  type DataChannelSpec,
-  type IceCandidateStatsLike,
   type PeerPathDiagnosis,
 } from './transport/webRtcChannelHelpers';
 
@@ -65,15 +51,7 @@ export {
   type PeerPathDiagnosis,
 } from './transport/webRtcChannelHelpers';
 
-export function isWebCryptoSubtleAvailable(): boolean {
-  return (
-    typeof globalThis.crypto !== 'undefined' &&
-    typeof globalThis.crypto.subtle !== 'undefined' &&
-    typeof globalThis.crypto.subtle.digest === 'function'
-  );
-}
-
-export const TRYSTERO_APP_ID = 'simmaster-v1';
+const SIGNALING_APP_ID = 'simmaster-v1';
 export const ROOM_TOPIC_PREFIX = 'simmaster-v1-';
 
 export function formatRoomTopic(roomCode: string): string {
@@ -92,23 +70,10 @@ export function generateRoomCode(): string {
 }
 
 // ============================================================================
-// Trystero Dynamic Strategy Loader & 4-Channel WebRTC Room Transport
+// Four-channel WebRTC transport and injected strategy types for in-memory rooms
 // ============================================================================
 
 type SignalingStrategyKind = 'mqtt' | 'nostr';
-
-// An omitted relay list retains the legacy strategy defaults. An explicitly empty
-// list comes from user settings and must never reactivate third-party defaults.
-function enabledStrategies(
-  options: WebRtcRoomTransportOptions,
-  kinds: SignalingStrategyKind[],
-): SignalingStrategyKind[] {
-  if (options.strategyLoader) return kinds;
-  return kinds.filter((kind) => {
-    const urls = kind === 'mqtt' ? options.mqttRelayUrls : options.nostrRelayUrls;
-    return urls === undefined || urls.length > 0;
-  });
-}
 
 interface LoadedStrategy {
   kind: SignalingStrategyKind;
@@ -125,27 +90,6 @@ interface LoadedStrategy {
     roomId: string,
     onJoinError?: (details: { error: string; appId: string; roomId: string; peerId: string }) => void
   ) => TrysteroRoom;
-}
-
-async function loadSignalingStrategy(kind: SignalingStrategyKind): Promise<LoadedStrategy | null> {
-  try {
-    if (kind === 'mqtt') {
-      const mod = await import('trystero/mqtt');
-      return {
-        kind: 'mqtt',
-        selfId: mod.selfId,
-        joinRoom: mod.joinRoom as LoadedStrategy['joinRoom'],
-      };
-    }
-    const mod = await import('trystero/nostr');
-    return {
-      kind: 'nostr',
-      selfId: mod.selfId,
-      joinRoom: mod.joinRoom as LoadedStrategy['joinRoom'],
-    };
-  } catch {
-    return null;
-  }
 }
 
 export interface WebRtcRoomTransportOptions {
@@ -167,15 +111,15 @@ export interface WebRtcRoomTransportOptions {
   appId?: string;
   /** Optional custom strategy loader for tests. */
   strategyLoader?: (kind: SignalingStrategyKind) => Promise<LoadedStrategy | null>;
-  /** Optional WebSocket constructor override for Direct MQTT Trickle-ICE signaling. */
+  /** Optional WebSocket constructor override for room Trickle-ICE signaling. */
   mqttWebSocketImpl?: MqttLobbyWebSocketConstructorLike;
-  /** Optional RTCPeerConnection constructor override for Direct MQTT Trickle-ICE tests. */
+  /** Optional RTCPeerConnection constructor override for room Trickle-ICE tests. */
   rtcPeerConnectionCtor?: typeof RTCPeerConnection;
-  /** Optional explicit selfId for Direct MQTT Trickle-ICE signaling. */
+  /** Optional explicit selfId for room Trickle-ICE signaling. */
   selfId?: string;
-  /** Generous Trickle-ICE handshake timeout in ms (default 25000). */
+  /** Trickle-ICE attempt timeout, in milliseconds. */
   handshakeTimeoutMs?: number;
-  /** Optional broker health callback for Direct MQTT Trickle-ICE signaling. */
+  /** Optional broker health callback for room Trickle-ICE signaling. */
   onMqttRelayHealthChange?: (url: string, healthy: boolean) => void;
 }
 
@@ -256,8 +200,7 @@ export class WebRtcRoomTransport {
   }
 
   /**
-   * Exposes real-time MQTT signaling & ICE diagnostics when Direct MQTT Trickle-ICE
-   * transport is active (used by `UnifiedMultiplayerManager` join watchdog).
+   * Exposes live adapter and ICE diagnostics to the join watchdog.
    */
   getSignalingDiagnostics(): DirectMqttSignalingDiagnostics | null {
     return this.directMqttTransport?.getDiagnostics() ?? null;
@@ -337,16 +280,14 @@ export class WebRtcRoomTransport {
 
     const strategyKinds = this.options.strategies ?? ['mqtt', 'nostr'];
     const topic = this.roomTopic;
-    const appId = this.options.appId ?? TRYSTERO_APP_ID;
+    const appId = this.options.appId ?? SIGNALING_APP_ID;
 
-    // Primary production runtime path: native Direct-MQTT W3C Perfect Negotiation + real-time Trickle ICE
-    // (works in BOTH HTTPS and plain HTTP LAN without `crypto.subtle`, eliminates Trystero's 4.8s prune bug
-    // and 20-RTCPeerConnection offer pool spam).
+    // Production always uses the same authenticated room signaling on HTTPS and plain HTTP.
     const relayUrls = (kind: SignalingStrategyKind, urls?: string[]) =>
       strategyKinds.includes(kind) ? (urls ?? []).filter((url) => /^wss?:\/\//.test(url)) : [];
     const mqttUrls = relayUrls('mqtt', this.options.mqttRelayUrls);
-    const nostrUrls = isWebCryptoSubtleAvailable() ? relayUrls('nostr', this.options.nostrRelayUrls) : [];
-    const hasCustomStrategyLoader = this.options.strategyLoader !== undefined;
+    const nostrUrls = relayUrls('nostr', this.options.nostrRelayUrls);
+    const loader = this.options.strategyLoader;
     const wsCtor =
       this.options.mqttWebSocketImpl ??
       (typeof WebSocket !== 'undefined'
@@ -358,7 +299,9 @@ export class WebRtcRoomTransport {
         ? globalThis.RTCPeerConnection
         : undefined);
 
-    if (!hasCustomStrategyLoader && (mqttUrls.length || nostrUrls.length) && wsCtor && pcCtor) {
+    if (!loader) {
+      if (!pcCtor) throw new Error('RTCPeerConnection unavailable in this environment');
+      if (!wsCtor) throw new Error('WebSocket unavailable in this environment');
       const direct = new DirectMqttSignalingTransport(
         {
           roomCode: this.options.roomCode,
@@ -402,23 +345,8 @@ export class WebRtcRoomTransport {
       return;
     }
 
-    if (!hasCustomStrategyLoader && !pcCtor) {
-      throw new Error('RTCPeerConnection unavailable in this environment');
-    }
-
-    if (!isWebCryptoSubtleAvailable()) {
-      if (!this.localSelfId) {
-        this.localSelfId = `lan_${bytesToHex(getRandomBytes(8))}`;
-        this.callbacks.onSelfIdReady?.(this.localSelfId);
-      }
-      this.callbacks.onWarning?.(
-        'WebCrypto crypto.subtle unavailable (plain HTTP context); skipping Trystero WebRTC signaling and falling back to BroadcastChannel.'
-      );
-      return;
-    }
-
-    const loader = this.options.strategyLoader ?? loadSignalingStrategy;
-    const loaded = await Promise.all(enabledStrategies(this.options, strategyKinds).map((kind) => loader(kind)));
+    // Injected in-memory rooms for tests bypass public relay connections.
+    const loaded = await Promise.all(strategyKinds.map(kind => loader(kind)));
     if (this.closed) return;
 
     const rtcConfig: RTCConfiguration = {
@@ -454,7 +382,7 @@ export class WebRtcRoomTransport {
           }
         );
 
-        const senders = this.bindTrysteroActions(room);
+        const senders = this.bindInjectedActions(room);
         this.attachedRooms.push({ kind: strat.kind, room, senders });
 
         room.onPeerJoin((peerId) => {
@@ -550,7 +478,7 @@ export class WebRtcRoomTransport {
   /**
    * Sends a binary payload on logical channel 0..3.
    * Uses the native pre-negotiated `RTCDataChannel` (`ordered`/`maxRetransmits` exact match)
-   * when open, falling back seamlessly to Trystero's channel action if still opening.
+   * when open, falling back seamlessly to the injected room action if still opening.
    */
   send(channel: DataChannelIndex, payload: Uint8Array, targetPeerId?: string): void {
     if (this.closed) return;
@@ -588,7 +516,7 @@ export class WebRtcRoomTransport {
         nativeDc.send(copy);
         return;
       } catch {
-        // Fall through to Trystero action transport if the negotiated DC closed unexpectedly.
+        // Fall through to injected room action transport if the negotiated DC closed unexpectedly.
       }
     }
 
@@ -671,7 +599,7 @@ export class WebRtcRoomTransport {
     );
   }
 
-  private bindTrysteroActions(
+  private bindInjectedActions(
     room: TrysteroRoom
   ): Record<DataChannelIndex, ActionSender<Uint8Array>> {
     const senders = {} as Record<DataChannelIndex, ActionSender<Uint8Array>>;
@@ -725,7 +653,7 @@ export class WebRtcRoomTransport {
           };
           channels[ch] = dc;
         } catch {
-          // Negotiated DataChannel creation is optional; Trystero action fallback remains active.
+          // Negotiated DataChannel creation is optional; injected room action fallback remains active.
         }
       }
     }

@@ -343,7 +343,7 @@ function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
                         $prevSkip = $env:ELECTRON_SKIP_BINARY_DOWNLOAD
                         try {
                             $env:ELECTRON_SKIP_BINARY_DOWNLOAD = '1'
-                            Invoke-Step 'pnpm' (@('install') + $setupRest)
+                            Invoke-Step 'pnpm' (@('install', '--config.side-effects-cache=false') + $setupRest)
                         } finally {
                             if ($null -eq $prevSkip) {
                                 Remove-Item Env:ELECTRON_SKIP_BINARY_DOWNLOAD -ErrorAction SilentlyContinue
@@ -355,7 +355,10 @@ function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
                     }
                     'desktop' {
                         Require-Tool 'node'; Require-Tool 'pnpm'
-                        Invoke-Step 'pnpm' (@('install') + $setupRest)
+                        Invoke-Step 'pnpm' (@('install', '--config.side-effects-cache=false') + $setupRest)
+                        if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot 'desktop\node_modules\electron\dist') -PathType Container) -and (Test-Path -LiteralPath (Join-Path $RepoRoot 'desktop\node_modules\electron\install.js') -PathType Leaf)) {
+                            Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'exec', 'node', 'node_modules/electron/install.js')
+                        }
                         Invoke-Step 'node' @('scripts/gen-proto.mjs')
                     }
                     'engine' {
@@ -366,7 +369,10 @@ function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
                     }
                     'all' {
                         Require-Tool 'node'; Require-Tool 'pnpm'
-                        Invoke-Step 'pnpm' (@('install') + $setupRest)
+                        Invoke-Step 'pnpm' (@('install', '--config.side-effects-cache=false') + $setupRest)
+                        if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot 'desktop\node_modules\electron\dist') -PathType Container) -and (Test-Path -LiteralPath (Join-Path $RepoRoot 'desktop\node_modules\electron\install.js') -PathType Leaf)) {
+                            Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'exec', 'node', 'node_modules/electron/install.js')
+                        }
                         Invoke-Step 'node' @('scripts/gen-proto.mjs')
                         Invoke-Step 'node' @('scripts/build-engine.mjs', '--ensure-renode')
                         Invoke-Step 'node' @('scripts/build-engine.mjs', '--ensure-mujoco')

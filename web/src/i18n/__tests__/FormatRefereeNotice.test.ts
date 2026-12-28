@@ -269,6 +269,15 @@ describe('Strict 4-level semantic color policy across toasts & notices', () => {
       formatHostMigrationToastZh({ ...baseMigration, kind: 'owner-return-completed', message: '' })?.kind,
     ).toBe('success');
 
+    const partition = { ...baseMigration, kind: 'degraded-partial-mesh' as const };
+    expect(formatHostMigrationToastZh({ ...partition, message: 'ROOM_MEMBERS_DISCONNECTED' })).toEqual({
+      kind: 'warning', message: '部分成员断连，正在重连…',
+    });
+    expect(formatHostMigrationToastZh({ ...partition, message: 'ROOM_QUORUM_LOST' })).toBeNull();
+    expect(formatMultiplayerErrorToast('ROOM_QUORUM_LOST')).toEqual({
+      kind: 'error', message: '已与房间断开连接，正在重连…',
+    });
+
     // Room disconnect & critical errors -> Red (`error`)
     expect(formatMultiplayerErrorToast('LAN_TRANSPORT_DISCONNECTED').kind).toBe('error');
     expect(formatMultiplayerErrorToast('ROOM_DISCONNECTED').kind).toBe('error');

@@ -17,7 +17,7 @@ import { SystemNetworkAndToolsTab } from '../SystemNetworkAndToolsTab';
 
 const urls = ['stun:one.example:3478', 'stun:two.example:3478'];
 const sample: NatReport = {
-  natType: 'NAT1-3',
+  natType: 'cone',
   mappingConsistent: true,
   hasPublicIPv6: true,
   relayAvailable: null,
@@ -54,7 +54,7 @@ beforeEach(() => {
   useAppStore.getState().setTurnConfig({ ...DEFAULT_TURN_CONFIG, stunUrls: urls });
   snapshot = null;
   vi.spyOn(natTypeDetector, 'getSnapshot').mockImplementation(() => snapshot);
-  vi.spyOn(natTypeDetector, 'subscribe').mockImplementation((listener) => {
+  vi.spyOn(natTypeDetector, 'subscribeLive').mockImplementation((listener) => {
     listeners.add(listener);
     return () => listeners.delete(listener);
   });
@@ -134,8 +134,8 @@ describe('shared NAT diagnostics', () => {
     await click('[data-nat-test-btn]');
     expect(natTypeDetector.detect).toHaveBeenCalledWith(urls.map((url) => ({ urls: url })), true);
     const details = container.querySelector('[data-nat-results]')!;
-    expect(details.textContent).toContain('NAT1-3');
-    expect(details.textContent).toContain('浏览器无法细分');
+    expect(details.textContent).toContain('锥形 NAT');
+    expect(details.textContent).toContain('可优先尝试直连');
     expect(details.textContent).toContain('公网 IPv6已检测到');
     expect(details.querySelectorAll('[data-nat-stun]')).toHaveLength(2);
     expect(details.textContent).toContain('203.0.113.5:45200');
@@ -144,6 +144,31 @@ describe('shared NAT diagnostics', () => {
     expect(container.querySelector('[data-nat-results]')).toBeNull();
     await click('[data-nat-test-btn]');
     expect(container.querySelector('[data-nat-turn-status]')?.textContent).toContain('检查地址和密钥');
+  });
+
+  it('renders the first reply during a retest after editing the STUN list, without stale failure labels', async () => {
+    await mount(<SystemNetworkAndToolsTab />);
+    act(() => useAppStore.getState().patchTurnConfig({ stunUrls: [...urls] }));
+    let finish!: (report: NatReport) => void;
+    vi.mocked(natTypeDetector.detect).mockImplementationOnce(() => new Promise((resolve) => {
+      finish = resolve;
+      publish({
+        ...sample, natType: 'unknown', probing: true, mappingConsistent: null,
+        stunResults: [sample.stunResults[0], {
+          url: urls[1], reachable: false, elapsedMs: 0, error: null, address: null, port: null,
+        }],
+      });
+    }));
+    await click('[data-nat-test-btn]');
+    expect(container.querySelector<HTMLButtonElement>('[data-nat-test-btn]')?.disabled).toBe(true);
+    const progress = container.querySelector('[data-nat-results]')!;
+    expect(progress.textContent).toContain('203.0.113.5:45200');
+    expect(progress.textContent).toContain('28 ms');
+    expect(progress.textContent).toContain('已响应 1/2');
+    expect(progress.textContent).not.toMatch(/超时|离线|NAT 待定|0 ms/);
+    await act(async () => finish(publish({ ...sample, natType: 'symmetric', mappingConsistent: false })));
+    expect(container.querySelector('[data-nat-results]')?.textContent).toContain('对称 NAT');
+    expect(container.querySelector<HTMLButtonElement>('[data-nat-test-btn]')?.disabled).toBe(false);
   });
 
   it('reports redacted socket evidence, concurrent ICE errors and unconfigured CF credentials separately', async () => {
@@ -169,7 +194,7 @@ describe('shared NAT diagnostics', () => {
   it('shows a TURN allocation and a failed STUN server independently', async () => {
     useAppStore.getState().patchTurnConfig({ mode: 'host-local-secret', turnUrls: ['turn:relay.example:3478'], sharedSecret: 'test' });
     vi.mocked(natTypeDetector.detect).mockImplementation(async () => publish({
-      ...sample, natType: 'NAT4', mappingConsistent: false, relayAvailable: true,
+      ...sample, natType: 'symmetric', mappingConsistent: false, relayAvailable: true,
       stunResults: [...sample.stunResults, {
         url: 'stun:slow.example', reachable: false, elapsedMs: 4500, error: 'timeout', address: null, port: null,
       }],
@@ -181,26 +206,28 @@ describe('shared NAT diagnostics', () => {
     });
     expect(vi.mocked(natTypeDetector.detect).mock.calls[0][0][2].urls).toEqual(['turn:relay.example:3478']);
     const result = container.querySelector('[data-nat-results]')!;
-    expect(result.textContent).toContain('跨网联机建议使用 TURN 中继');
+    expect(result.textContent).toContain('跨网联机可能需要中继');
     expect(result.textContent).toContain('TURN 中继可用');
     expect(result.textContent).toContain('4500 ms超时');
   });
 
   it('probes once on entering the lobby, refreshes on request, and renders only the reported counts per room', async () => {
     useAppStore.getState().setRooms([
-      { ...room, natSummary: { NAT1: 1, NAT2: 0, NAT3: 2, NAT4: 1 } },
-      { ...room, roomId: 'legacy' },
+      { ...room, natSummary: { cone: 2, symmetric: 1, unknown: 1 } },
+      { ...room, roomId: 'pending', natSummary: { unknown: 2 } },
+      { ...room, roomId: 'cone', natSummary: { cone: 3, symmetric: 0 } },
     ]);
     await mount(<UnifiedMultiplayerLobby />);
     const rows = container.querySelectorAll('[data-lobby-nat-summary]');
-    expect(rows[0].textContent).toBe('NAT1 1人 · NAT3 2人 · NAT4 1人');
-    expect(rows[1].textContent).toBe('NAT 待测');
+    expect(rows[0].textContent).toBe('锥形NAT 2 · 对称NAT 1');
+    expect(rows).toHaveLength(2);
+    expect(rows[1].textContent).toBe('锥形NAT 3');
     expect(natTypeDetector.detect).toHaveBeenCalledTimes(1);
     expect(natTypeDetector.detect).toHaveBeenCalledWith(expect.any(Array), false);
-    vi.mocked(natTypeDetector.detect).mockImplementationOnce(async () => publish({ ...sample, natType: 'NAT1' }));
+    vi.mocked(natTypeDetector.detect).mockImplementationOnce(async () => publish({ ...sample, natType: 'cone' }));
     await click('[data-lobby-nat-retest]');
     expect(natTypeDetector.detect).toHaveBeenLastCalledWith(expect.any(Array), true);
-    expect(container.querySelector('[data-lobby-nat-retest]')?.textContent).toContain('NAT1');
+    expect(container.querySelector('[data-lobby-nat-retest]')?.textContent).toContain('锥形 NAT');
     expect(container.textContent).not.toContain('203.0.113.5');
   });
 
@@ -213,23 +240,32 @@ describe('shared NAT diagnostics', () => {
     };
     const users: RoomMemberView[] = [
       member,
-      { ...member, peerId: 'host', publicPlayerId: '1000-0000-0002', robotId: 4, isOwner: true, natType: 'NAT1' },
-      { ...member, peerId: 'spectator', publicPlayerId: '1000-0000-0003', role: 1, robotId: 0, natType: 'NAT4' },
+      { ...member, peerId: 'host', publicPlayerId: '1000-0000-0002', robotId: 4, isOwner: true, natType: 'cone' },
+      { ...member, peerId: 'spectator', publicPlayerId: '1000-0000-0003', role: 1, robotId: 0, natType: 'symmetric' },
     ];
     useAppStore.getState().setCurrentRoom(room);
     useAppStore.getState().setRoomMembers(users);
     await mount(<HudRoomPanel defaultExpanded />);
     expect(document.querySelectorAll('[data-member-nat]')).toHaveLength(3);
-    expect(document.querySelector('[data-member-nat="host"]')?.textContent).toBe('NAT1');
+    expect(document.querySelector('[data-member-nat="host"]')?.textContent).toBe('锥形 NAT');
     act(() => { publish(sample); });
-    expect(document.querySelector('[data-member-nat="local"]')?.textContent).toBe('NAT1-3');
+    expect(document.querySelector('[data-member-nat="local"]')?.textContent).toBe('锥形 NAT');
     const badge = document.querySelector('[data-member-nat="spectator"]')!;
-    expect(badge.textContent).toBe('NAT4');
+    expect(badge.textContent).toBe('对称 NAT');
+    expect((badge as HTMLElement).style.color).toBe('rgb(244, 219, 117)');
+    const counts = '锥形NAT 2 · 对称NAT 1';
+    expect(document.querySelector('[data-room-members-section] [data-nat-summary]')?.textContent).toBe(counts);
+    act(() => document.querySelector<HTMLButtonElement>('[data-toggle-topology-btn]')!.click());
+    expect(document.querySelector('[data-topology-metrics] [data-nat-summary]')?.textContent).toBe(counts);
+    act(() => useAppStore.getState().setRoomMembers(users.map((m) => m.peerId === 'spectator' ? { ...m, isOnline: false } : m)));
+    expect(document.querySelector('[data-topology-disconnected]')?.textContent).toBe('1 人断连');
+    expect(document.querySelector('[data-topology-metrics] [data-nat-summary]')?.textContent).toBe('锥形NAT 2');
+    expect(document.querySelector('[data-topology-metrics]')?.textContent).toContain('均延迟 8ms');
     act(() => { badge.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); });
     const tip = document.querySelector('[role="tooltip"]')!;
     expect(tip.parentElement).toBe(document.body);
-    expect(tip.textContent).toContain('对称型网络');
-    expect(tip.textContent).toContain('TURN');
+    expect(tip.textContent).toContain('跨网联机可能需要中继');
+    expect(tip.textContent).not.toContain('TURN');
     act(() => { window.dispatchEvent(new Event('scroll')); });
     expect(document.querySelector('[role="tooltip"]')).toBeNull();
     expect(natTypeDetector.detect).not.toHaveBeenCalled();

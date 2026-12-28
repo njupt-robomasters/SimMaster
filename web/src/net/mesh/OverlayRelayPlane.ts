@@ -3,8 +3,10 @@ import { bytesToUtf8, utf8ToBytes } from '@/identity/cryptoPrimitives';
 import { LinkStateRouter } from './LinkStateRouter';
 import {
   DEFAULT_MESH_NODE_ROLE,
+  DEFAULT_ROUTER_WEIGHTS,
   MAX_FORWARD_TTL,
   canRelayCoreTraffic,
+  computeLinkCostMs,
   computeNodeTag16,
   type DeviceRelayClass,
   type LinkLossTier,
@@ -255,7 +257,7 @@ export interface OverlayRelayPlaneOptions {
 
 /**
  * Production Multi-Hop Overlay Relay Plane wired directly onto `LinkStateRouter`:
- * - Direct peers are ALWAYS sent raw un-encapsulated frames (zero overhead on direct links).
+ * - Direct links carry raw frames unless a cheaper teammate path avoids TURN.
  * - Indirect peers in partial meshes (`A <-> B <-> C <-> D`) are reached via loop-free SPT
  *   multi-hop `SMR1` forwarding (`TTL <= 4`, LRU dedup, split-horizon, `spectator` relay ban).
  * - Bridge failures immediately trigger urgent LSA flooding & deterministic Dijkstra rerouting
@@ -483,18 +485,25 @@ export class OverlayRelayPlane {
     this.reconcileIndirectPeers();
   }
 
-  /**
-   * Sends a payload to a specific non-direct target peer over the shortest trusted core path.
-   * Returns `true` if a multi-hop route was available and the frame was dispatched.
-   */
+  /** Use the router's hysteresis-selected path, keeping TURN connected for immediate fallback. */
+  private relayRoute(peerId: string) {
+    const route = this.router.getRoute(peerId);
+    if (!route || route.relayCount <= 0 || !this.directPeers.has(route.nextHopId)) return;
+    if (!this.directPeers.has(peerId)) return route;
+    const direct = this.router.getDirectNeighbors().get(peerId);
+    if (direct?.transport !== 'turn' || route.usesTurn) return;
+    const cost = computeLinkCostMs(direct.rttMs, direct.transport, direct.lossTier, DEFAULT_ROUTER_WEIGHTS);
+    if (route.totalCostMs < cost) return route;
+  }
+
+  /** Returns false when the caller should use the direct channel. */
   sendIndirectUnicast(channel: DataChannelIndex, payload: Uint8Array, targetPeerId: string): boolean {
-    if (this.stopped || !targetPeerId || targetPeerId === this.router.selfId || this.directPeers.has(targetPeerId)) {
-      return false;
-    }
-    const route = this.router.getRoute(targetPeerId);
-    if (!route || route.relayCount <= 0 || !this.directPeers.has(route.nextHopId)) {
-      return false;
-    }
+    if (this.stopped || !targetPeerId || targetPeerId === this.router.selfId) return false;
+    const route = this.relayRoute(targetPeerId);
+    if (!route) return false;
+    // A peer's link-state advertisement alone cannot establish room membership.
+    if (this.directPeers.has(targetPeerId) &&
+        this.callbacks.isIngressRelayAllowed?.(route.nextHopId, targetPeerId) === false) return false;
 
     const packetId = this.nextPacketId++ >>> 0;
     const decision = this.router.decideForward(
@@ -545,7 +554,7 @@ export class OverlayRelayPlane {
    * Processes an inbound `SMR1` overlay frame arriving from `ingressPeerId`.
    * Returns `true` if the bytes were an overlay frame (consumed), `false` for normal payloads.
    */
-  handleInboundBytes(ingressPeerId: string, _channel: DataChannelIndex, bytes: Uint8Array): boolean {
+  handleInboundBytes(ingressPeerId: string, channel: DataChannelIndex, bytes: Uint8Array): boolean {
     if (this.stopped) return false;
     this.recordDirectActivity(ingressPeerId);
     if (!isOverlayRelayFrame(bytes)) return false;
@@ -568,7 +577,13 @@ export class OverlayRelayPlane {
       !this.directPeers.has(decoded.originId) ||
       this.degradedDirectPeers.has(decoded.originId) ||
       !this.router.hasDirectNeighbor(decoded.originId);
-    if (decoded.originId !== ingressPeerId && !allowRelayedFromOrigin) return true;
+    if (decoded.originId !== ingressPeerId && !allowRelayedFromOrigin) {
+      // A live TURN neighbor can send via the chosen teammate. Never extend this
+      // exception to transit packets or a frame arriving from another neighbor.
+      const reverse = this.relayRoute(decoded.originId);
+      if (decoded.targetId !== this.router.selfId || decoded.channel !== channel ||
+          reverse?.nextHopId !== ingressPeerId || reverse.hops !== decoded.hops) return true;
+    }
     // 3. Respect caller-supplied security/rejection gate (e.g., rejected peers / spectators).
     if (this.callbacks.isIngressRelayAllowed && !this.callbacks.isIngressRelayAllowed(ingressPeerId, decoded.originId)) {
       return true;

@@ -1,8 +1,10 @@
-import type { RoomDirectoryEntry } from '@/contracts';
+import { LOBBY_STALE_MS, type RoomDirectoryEntry } from '@/contracts/NetworkTypes';
 import { bytesToHex, getRandomBytes } from '@/identity/cryptoPrimitives';
 import { APP_VERSION } from './ProtoCodec';
 import { DirectMqttLobbyClient, type MqttLobbyWebSocketConstructorLike } from './transport/DirectMqttLobbyClient';
 
+const ANNOUNCE_INTERVAL_MS = 15_000;
+const QUERY_DEBOUNCE_MS = 250;
 const FIRST_QUERY_GRACE_MS = 800;
 const INITIAL_SCAN_LIMIT_MS = 4500;
 const MQTT_LOBBY_TOPIC_ROOT = 'simmaster/v1/lobby';
@@ -38,17 +40,20 @@ export class WebRtcLobbyDirectory {
   private finishScan?: () => void;
   private queryGrace?: ReturnType<typeof setTimeout>;
   private readonly mqttClients: DirectMqttLobbyClient[] = [];
-  private readonly standbyMqttUrls: string[] = [];
-  private readonly activeMqttUrlSet = new Set<string>();
   private readonly discovered = new Map<string, RoomDirectoryEntry>();
   private readonly listeners = new Set<(entries: RoomDirectoryEntry[]) => void>();
   private hostedEntry: RoomDirectoryEntry | null = null;
+  private lastReplyMs = -Infinity;
+  private lastRequester?: string;
+  private queryReply?: ReturnType<typeof setTimeout>;
   private announceTimer: ReturnType<typeof setInterval> | null = null;
-  private pruneTimer: ReturnType<typeof setInterval> | null = null;
+  private pruneTimer?: ReturnType<typeof setTimeout>;
+  private readonly staleMs: number;
   private started = false;
 
   constructor(options: WebRtcLobbyDirectoryOptions) {
     this.options = options;
+    this.staleMs = Math.max(5000, options.staleThresholdMs ?? LOBBY_STALE_MS);
   }
 
   subscribe(listener: (entries: RoomDirectoryEntry[]) => void): () => void {
@@ -75,15 +80,10 @@ export class WebRtcLobbyDirectory {
 
     this.startDirectMqttLobbyClients();
 
-    const announceMs = Math.max(1500, this.options.announceIntervalMs ?? 5000);
+    const announceMs = Math.max(1500, this.options.announceIntervalMs ?? ANNOUNCE_INTERVAL_MS);
     this.announceTimer = setInterval(() => {
       this.broadcastHostedEntry();
     }, announceMs);
-
-    const staleMs = Math.max(5000, this.options.staleThresholdMs ?? 15000);
-    this.pruneTimer = setInterval(() => {
-      this.pruneStale(staleMs);
-    }, 3000);
   }
 
   /** Start the budget on foreground entry, never during the menu preconnection. */
@@ -130,12 +130,17 @@ export class WebRtcLobbyDirectory {
       client.reconnectIfNeeded();
       this.query(client);
     }
-    this.broadcastHostedEntry();
   }
 
   setHostedRoom(entry: RoomDirectoryEntry | null): void {
     const previousRoomId = this.hostedEntry?.roomId;
-    this.hostedEntry = entry ? { ...entry, protocolVersion: entry.protocolVersion ?? APP_VERSION, source: 'webrtc-public' } : null;
+    const next: RoomDirectoryEntry | null = entry
+      ? { ...entry, protocolVersion: entry.protocolVersion ?? APP_VERSION, source: 'webrtc-public' }
+      : null;
+    // The broadcaster stamps each transmission. Local timestamp churn is not a room change.
+    const signature = (room: RoomDirectoryEntry | null) => room && JSON.stringify({ ...room, lastSeenMs: 0 });
+    if (signature(next) === signature(this.hostedEntry)) return;
+    this.hostedEntry = next;
 
     if (previousRoomId && (!entry || entry.roomId !== previousRoomId)) {
       this.broadcastMessage({ kind: 'withdraw', fromId: this.instanceId, roomId: previousRoomId });
@@ -151,6 +156,10 @@ export class WebRtcLobbyDirectory {
   async stop(): Promise<void> {
     if (!this.started) return;
     this.started = false;
+    clearTimeout(this.queryReply);
+    this.queryReply = undefined;
+    this.lastReplyMs = -Infinity;
+    this.lastRequester = undefined;
 
     this.finishScan?.();
     this.scan = undefined;
@@ -164,17 +173,13 @@ export class WebRtcLobbyDirectory {
       clearInterval(this.announceTimer);
       this.announceTimer = null;
     }
-    if (this.pruneTimer !== null) {
-      clearInterval(this.pruneTimer);
-      this.pruneTimer = null;
-    }
+    clearTimeout(this.pruneTimer);
+    this.pruneTimer = undefined;
 
     for (const client of this.mqttClients) {
       client.close();
     }
     this.mqttClients.length = 0;
-    this.standbyMqttUrls.length = 0;
-    this.activeMqttUrlSet.clear();
 
     this.discovered.clear();
   }
@@ -190,18 +195,10 @@ export class WebRtcLobbyDirectory {
         ),
       ),
     );
-    const initialUrls = allUrls.slice(0, 3);
-    this.standbyMqttUrls.length = 0;
-    this.standbyMqttUrls.push(...allUrls.slice(3));
-
-    for (const url of initialUrls) {
-      this.attachMqttLobbyClient(url, wsCtor);
-    }
+    for (const url of allUrls) this.attachMqttLobbyClient(url, wsCtor);
   }
 
   private attachMqttLobbyClient(url: string, wsCtor: MqttLobbyWebSocketConstructorLike): void {
-    if (!this.started || this.activeMqttUrlSet.has(url)) return;
-    this.activeMqttUrlSet.add(url);
     const client = new DirectMqttLobbyClient({
       subackFallbackMs: null,
       url,
@@ -220,7 +217,6 @@ export class WebRtcLobbyDirectory {
       },
       onDisconnected: () => {
         this.options.onMqttRelayHealthChange?.(url, false);
-        this.promoteStandbyMqttBrokerIfAvailable(wsCtor);
         if (!this.queryGrace && !this.mqttClients.some((c) => c.hasActiveSocket)) this.finishScan?.();
       },
     });
@@ -228,13 +224,22 @@ export class WebRtcLobbyDirectory {
     client.start();
   }
 
-  private promoteStandbyMqttBrokerIfAvailable(wsCtor: MqttLobbyWebSocketConstructorLike): void {
-    if (!this.started || this.standbyMqttUrls.length === 0) return;
-    const healthyCount = this.mqttClients.filter((c) => c.isConnected).length;
-    if (healthyCount >= 2) return;
-    const nextUrl = this.standbyMqttUrls.shift();
-    if (nextUrl) {
-      this.attachMqttLobbyClient(nextUrl, wsCtor);
+  private answerQuery(requester?: string): void {
+    if (!this.hostedEntry) return;
+    const now = Date.now();
+    const remaining = this.lastReplyMs + QUERY_DEBOUNCE_MS - now;
+    if (remaining <= 0) {
+      clearTimeout(this.queryReply);
+      this.queryReply = undefined;
+      this.lastReplyMs = now;
+      this.lastRequester = requester;
+      this.broadcastHostedEntry();
+    } else if (requester !== this.lastRequester && this.queryReply === undefined) {
+      // Multiple brokers repeat the same query. A different newcomer still needs a response.
+      this.queryReply = setTimeout(() => {
+        this.queryReply = undefined;
+        this.answerQuery(requester);
+      }, remaining);
     }
   }
 
@@ -279,7 +284,7 @@ export class WebRtcLobbyDirectory {
       const parsed = JSON.parse(rawJson) as LobbyBeaconMessage;
       if (parsed.fromId && parsed.fromId === this.instanceId) return;
       if (parsed.kind === 'query') {
-        if (this.hostedEntry) this.broadcastHostedEntry();
+        this.answerQuery(parsed.fromId);
         return;
       }
       if (parsed.kind === 'withdraw' && typeof parsed.roomId === 'string') {
@@ -300,6 +305,7 @@ export class WebRtcLobbyDirectory {
           source: 'webrtc-public',
           lastSeenMs: Date.now(),
         });
+        this.pruneTimer ??= setTimeout(() => this.pruneStale(), this.staleMs);
         this.emit();
         this.notifyRoomFound();
       }
@@ -308,18 +314,22 @@ export class WebRtcLobbyDirectory {
     }
   }
 
-  private pruneStale(staleMs: number): void {
+  private pruneStale(): void {
     const now = Date.now();
+    this.pruneTimer = undefined;
+    let nextExpiry = Infinity;
     let changed = false;
-    for (const [roomId, entry] of this.discovered.entries()) {
-      if (now - entry.lastSeenMs > staleMs) {
+    for (const [roomId, entry] of this.discovered) {
+      const expiry = entry.lastSeenMs + this.staleMs;
+      if (expiry <= now) {
         this.discovered.delete(roomId);
         changed = true;
+      } else {
+        nextExpiry = Math.min(nextExpiry, expiry);
       }
     }
-    if (changed) {
-      this.emit();
-    }
+    if (nextExpiry < Infinity) this.pruneTimer = setTimeout(() => this.pruneStale(), nextExpiry - now);
+    if (changed) this.emit();
   }
 
   private emit(): void {

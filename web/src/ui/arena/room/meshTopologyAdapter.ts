@@ -1,4 +1,5 @@
 import { canReceiveHostTransfer, type HostMigrationSnapshot, type PeerConnectionPath, type RoomMemberView } from '@/contracts';
+import type { NatSummary } from '@/contracts/NatTypes';
 import { isTemporaryRoomHost } from './roomMemberHelpers';
 import {
   LinkStateRouter,
@@ -64,8 +65,6 @@ export interface RoomTopologyNodeView {
   isAdmin: boolean;
   isOnline: boolean;
   deviceClass: DeviceRelayClass;
-  directNeighborCount: number;
-  relayLoadFlows: number;
   linkBadge: PeerLinkBadge;
   route: RoutingTableEntry | null;
 }
@@ -86,6 +85,7 @@ export interface RoomTopologyModel {
   edges: readonly RoomTopologyEdgeView[];
   linkBadges: Readonly<Record<string, PeerLinkBadge>>;
   summary: RoomTopologySummary;
+  natSummary: NatSummary;
 }
 
 export interface RoomTopologyBuildInput {
@@ -95,6 +95,7 @@ export interface RoomTopologyBuildInput {
   topologyOverride?: TopologyGraphSnapshot | null;
   meshLinks?: readonly MeshEdgeHint[];
   unreachablePeerIds?: readonly string[];
+  originalHostPublicId?: string | null;
   nowMs?: number;
 }
 
@@ -148,8 +149,8 @@ function formatPeerBadgeFromRoute(isOnline: boolean, isSelf: boolean, route?: Ro
   if (!isOnline) return makeBadge('offline', '离线', null);
   if (!route) return makeBadge('offline', '重连中', null);
   const rtt = Math.max(0, Math.round(route.estimatedRttMs));
-  if (route.relayCount > 0) return makeBadge('multihop', route.pathLabel, rtt, route.relayCount);
-  if (route.usesTurn || route.directTransport === 'turn') return makeBadge('relay', `中继 ${rtt}ms`, rtt);
+  if (route.relayCount > 0) return makeBadge('multihop', '中继', rtt, route.relayCount);
+  if (route.usesTurn || route.directTransport === 'turn') return makeBadge('relay', '中继', rtt);
   if (route.directTransport === 'lan') return makeBadge('lan', `直连·LAN ${rtt}ms`, rtt);
   if (route.directTransport === 'ipv6') return makeBadge('ipv6', `直连·IPv6 ${rtt}ms`, rtt);
   return makeBadge('ipv4', `直连·IPv4 ${rtt}ms`, rtt);
@@ -160,7 +161,7 @@ function inferDefaultMeshLinks(
   selfPeerId: string,
   unreachableSet: ReadonlySet<string>
 ): MeshEdgeHint[] {
-  const online = members.filter((m) => m.isOnline && m.connectionPath !== 'connecting');
+  const online = members.filter((m) => m.isOnline && m.connectionPath !== 'connecting' && !unreachableSet.has(m.peerId));
   if (online.length <= 1) return [];
   const links: MeshEdgeHint[] = [];
   const seen = new Set<string>();
@@ -173,20 +174,14 @@ function inferDefaultMeshLinks(
   };
 
   const bridge =
-    online.find((m) => m.peerId !== selfPeerId && !unreachableSet.has(m.peerId) && m.hasLocalEngine) ??
-    online.find((m) => m.peerId !== selfPeerId && !unreachableSet.has(m.peerId) && m.connectionPath !== 'turn-relay') ??
+    online.find((m) => m.peerId !== selfPeerId && m.hasLocalEngine) ??
+    online.find((m) => m.peerId !== selfPeerId && m.connectionPath !== 'turn-relay') ??
     null;
 
   for (const m of online) {
     if (m.peerId === selfPeerId) continue;
     const tr = mapConnectionPathToTransport(m.connectionPath);
     const rtt = m.rttMs > 0 ? m.rttMs : tr === 'lan' ? 2 : tr === 'ipv6' ? 14 : tr === 'ipv4-direct' ? 24 : 62;
-    if (unreachableSet.has(m.peerId)) {
-      if (bridge && bridge.peerId !== m.peerId) {
-        addLink(bridge.peerId, m.peerId, Math.max(8, Math.round(rtt * 0.65)), tr === 'turn' ? 'ipv4-direct' : tr);
-      }
-      continue;
-    }
     addLink(selfPeerId, m.peerId, rtt, tr);
   }
 
@@ -257,8 +252,12 @@ function runLinkStateRouter(
 
 export function buildRoomTopologyModel(input: RoomTopologyBuildInput): RoomTopologyModel {
   const { members, selfPeerId, actingHostPeerId, topologyOverride, meshLinks, unreachablePeerIds, nowMs = 1000 } = input;
+  // The verified election roster survives a transport loss. Count its missing
+  // peers once, without reviving stale LSA nodes or exposing their identifiers.
+  const unreachable = new Set(unreachablePeerIds);
+  unreachable.delete(selfPeerId);
   const snapshot = topologyOverride ?? runLinkStateRouter(
-    members, selfPeerId, meshLinks ?? inferDefaultMeshLinks(members, selfPeerId, new Set(unreachablePeerIds)), nowMs,
+    members, selfPeerId, meshLinks ?? inferDefaultMeshLinks(members, selfPeerId, unreachable), nowMs,
   );
 
   const memberById = new Map(members.map((m) => [m.peerId, m]));
@@ -266,22 +265,16 @@ export function buildRoomTopologyModel(input: RoomTopologyBuildInput): RoomTopol
   // LSAs can outlive a reconnect. Show the roster plus hops on its active routes.
   const visibleIds = new Set(memberById.keys());
   visibleIds.add(snapshot.selfId);
-  const relayLoadByNode = new Map<string, number>();
   for (const route of snapshot.routes.values()) {
     if (!memberById.get(route.targetId)?.isOnline) continue;
     for (let i = 1; i < route.path.length - 1; i++) {
       visibleIds.add(route.path[i]);
-      relayLoadByNode.set(route.path[i], (relayLoadByNode.get(route.path[i]) ?? 0) + 1);
     }
   }
 
-  const neighborCountByNode = new Map<string, Set<string>>();
   const dedupEdges = new Map<string, RoomTopologyEdgeView>();
   for (const e of snapshot.edges) {
     if (!visibleIds.has(e.fromId) || !visibleIds.has(e.toId)) continue;
-    const nbrs = neighborCountByNode.get(e.fromId) ?? new Set<string>();
-    nbrs.add(e.toId);
-    neighborCountByNode.set(e.fromId, nbrs);
     const key = undirectedEdgeKey(e.fromId, e.toId);
     const prev = dedupEdges.get(key);
     dedupEdges.set(key, prev
@@ -291,8 +284,9 @@ export function buildRoomTopologyModel(input: RoomTopologyBuildInput): RoomTopol
 
   const linkBadges: Record<string, PeerLinkBadge> = {};
   const nodes: RoomTopologyNodeView[] = [];
-  let directCount = 0, multiHopCount = 0, relayCount = 0, unreachableCount = 0;
+  let directCount = 0, multiHopCount = 0, relayCount = 0;
   const rtts: number[] = [];
+  const natSummary: NatSummary = {};
 
   for (const peerId of visibleIds) {
     const snapNode = snapNodeById.get(peerId);
@@ -304,8 +298,11 @@ export function buildRoomTopologyModel(input: RoomTopologyBuildInput): RoomTopol
     const badge = formatPeerBadgeFromRoute(isOnline, isSelf, route);
     linkBadges[peerId] = badge;
 
-    if (!isSelf && member?.isOnline) {
-      if (!route) unreachableCount++;
+    if (member?.isOnline && member.isVerifiedIdentity && member.natType && member.natType !== 'unknown') {
+      natSummary[member.natType] = (natSummary[member.natType] ?? 0) + 1;
+    }
+    if (!isSelf && member) {
+      if (!isOnline || !route || unreachable.has(peerId)) unreachable.add(peerId);
       else {
         rtts.push(route.estimatedRttMs);
         if (route.relayCount > 0) multiHopCount++;
@@ -319,31 +316,34 @@ export function buildRoomTopologyModel(input: RoomTopologyBuildInput): RoomTopol
       : isSelf ? '本机' : '中继';
     nodes.push({
       nodeId: peerId,
-      displayName: member?.displayName ?? snapNode?.displayName ?? peerId,
+      displayName: member?.displayName || roleLabel,
       seat: member ? formatSeatBadge(member.robotId, member.role) : { ...formatSeatBadge(0, 1), short: roleLabel, full: roleLabel },
       roleLabel,
       isSelf, isOwner: !!member?.isOwner && !isActingHost, isActingHost, isAdmin: !!member?.isAdmin, isOnline,
       deviceClass: snapNode?.deviceClass ?? (member?.hasLocalEngine ? 'desktop' : 'browser-pc'),
-      directNeighborCount: neighborCountByNode.get(peerId)?.size ?? 0,
-      relayLoadFlows: Math.max(snapNode?.activeRelayFlows ?? 0, relayLoadByNode.get(peerId) ?? 0),
       linkBadge: badge,
       route: route ?? null,
     });
   }
 
+  // A successful takeover drops the previous host from both the roster and
+  // election candidates. An offline owner still listed is already counted above.
+  const missingOwner = input.originalHostPublicId && actingHostPeerId &&
+    !members.some(m => m.publicPlayerId === input.originalHostPublicId);
+  const unreachableCount = unreachable.size + (missingOwner ? 1 : 0);
   const onlineNodes = nodes.filter((n) => n.isOnline).length;
   const avgRttMs = rtts.length > 0 ? Math.round(rtts.reduce((a, b) => a + b, 0) / rtts.length) : null;
   let modeLabel = '全直连组网';
-  if (onlineNodes <= 1) modeLabel = '本机';
-  else if (unreachableCount > 0) modeLabel = '部分受限';
-  else if (multiHopCount > 0) modeLabel = '多跳混合组网';
-  else if (relayCount > 0) modeLabel = directCount > 0 ? '混合组网' : '中继回退';
+  if (unreachableCount > 0) modeLabel = '部分受限';
+  else if (onlineNodes <= 1) modeLabel = '本机';
+  else if (multiHopCount + relayCount > 0) modeLabel = directCount > 0 ? '混合组网' : '中继回退';
 
   return {
     snapshot,
     nodes,
     edges: Array.from(dedupEdges.values()),
     linkBadges,
+    natSummary,
     summary: { totalNodes: nodes.length, onlineNodes, directCount, multiHopCount, relayCount, unreachableCount, avgRttMs, modeLabel },
   };
 }
@@ -568,14 +568,6 @@ function formatHoverRttValue(rttMs: number | null, isSelf: boolean): { text: str
   return { text, color };
 }
 
-function formatMultiHopRelationLabel(badge: PeerLinkBadge): string {
-  const hopDetail = badge.label.replace(/\s+\d+\s*ms$/i, '').trim();
-  if (hopDetail.startsWith('经[')) {
-    return `多跳中继 · ${hopDetail}`;
-  }
-  return badge.relayCount > 0 ? `多跳中继 (${badge.relayCount}跳)` : '多跳中继';
-}
-
 /**
  * Single source of truth converting topology `PeerLinkBadge` / `PeerConnectionPath` into
  * human-readable Chinese connection relation & RTT display for the scoreboard hover card.
@@ -645,9 +637,7 @@ export function resolveHoverMemberLinkInfo(input: {
           ? 'IPv6 直连'
           : badge.tone === 'ipv4'
             ? 'P2P 直连'
-            : badge.tone === 'relay'
-              ? 'TURN 中继'
-              : formatMultiHopRelationLabel(badge);
+            : '中继';
 
     return {
       relationLabel,
@@ -692,7 +682,7 @@ export function resolveHoverMemberLinkInfo(input: {
         ? 'IPv6 直连'
         : tone === 'ipv4'
           ? 'P2P 直连'
-          : 'TURN 中继';
+          : '中继';
   const rtt = formatHoverRttValue(measuredRtt, false);
   return {
     relationLabel,
@@ -744,6 +734,8 @@ export function buildHudMembersByRobotId(
     topologyOverride: effectiveTopologyOverride,
     meshLinks,
     unreachablePeerIds: hostMigration?.unreachablePeerIds,
+    originalHostPublicId: hostMigration?.status === 'migrated' || hostMigration?.status === 'degraded-partial-mesh'
+      ? hostMigration.originalHostPublicId : null,
   });
 
   for (const m of members) {

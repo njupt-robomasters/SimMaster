@@ -386,9 +386,8 @@ describe('P0-2: Plain HTTP LAN Guard & Pure-JS RFC 8032 Ed25519 Interoperability
     expect(ownerReturnOk).toBe(false);
   });
 
-  it('gracefully skips Trystero in WebRtcRoomTransport and WebRtcLobbyDirectory when crypto.subtle is undefined', async () => {
+  it('reports unavailable drivers independently of crypto.subtle and keeps the lobby usable', async () => {
     const origCrypto = globalThis.crypto;
-    const warnings: string[] = [];
     const loaderSpy = vi.fn(async () => null);
 
     Object.defineProperty(globalThis, 'crypto', {
@@ -396,19 +395,15 @@ describe('P0-2: Plain HTTP LAN Guard & Pure-JS RFC 8032 Ed25519 Interoperability
       configurable: true,
     });
     try {
-      const transport = new WebRtcRoomTransport(
-        { roomCode: '123456', iceServers: [], strategyLoader: loaderSpy },
-        { onWarning: (m) => warnings.push(m) },
-      );
-      await expect(transport.connect()).resolves.toBeUndefined();
+      const transport = new WebRtcRoomTransport({ roomCode: '123456', iceServers: [], strategyLoader: loaderSpy });
+      await expect(transport.connect()).rejects.toThrow('No WebRTC signaling strategy');
       expect(transport.activeStrategies).toEqual([]);
-      expect(loaderSpy).not.toHaveBeenCalled();
-      expect(warnings.some((w) => w.includes('crypto.subtle'))).toBe(true);
+      expect(loaderSpy.mock.calls).toEqual([['mqtt'], ['nostr']]);
       await transport.close();
 
       const lobby = new WebRtcLobbyDirectory({ mqttRelayUrls: [] });
       await expect(lobby.start()).resolves.toBeUndefined();
-      expect(loaderSpy).not.toHaveBeenCalled();
+      expect(loaderSpy).toHaveBeenCalledTimes(2);
       await lobby.stop();
     } finally {
       Object.defineProperty(globalThis, 'crypto', { value: origCrypto, configurable: true });
@@ -1536,10 +1531,10 @@ describe('Part A: Seat Sync, Remote Profile Hot-Swap, Topology & Non-Wiping Mid-
     expect(toastsAfter[toastsAfter.length - 1].message).not.toMatch(/[A-Za-z]{4,}/);
 
     // Live HostMigrationController verification:
-    // 1) Sole remaining peer (self is top candidate) -> triggerElection emits ONLY `host-migrated` (ZERO `election-started`!)
+    // 1) Sole remaining guest emits only a disconnect notice and never announces a promotion.
     const migIdSvc = new IdentityService({ storage: new MemoryStorage() });
     await migIdSvc.createIdentity('云台手小明');
-    const selfWinsEvents: HostMigrationEvent[] = [];
+    const isolatedEvents: HostMigrationEvent[] = [];
     const { HostMigrationController } = await import('@/net/HostMigrationController');
     const soleCtrl = new HostMigrationController({
       identityService: migIdSvc,
@@ -1565,7 +1560,7 @@ describe('Part A: Seat Sync, Remote Profile Hot-Swap, Topology & Non-Wiping Mid-
           members: sampleMembers,
         }),
         applyCheckpointState: () => {},
-        onMigrationEvent: (ev) => selfWinsEvents.push(ev),
+        onMigrationEvent: (ev) => isolatedEvents.push(ev),
       },
     });
     soleCtrl.startAsMember({
@@ -1579,7 +1574,10 @@ describe('Part A: Seat Sync, Remote Profile Hot-Swap, Topology & Non-Wiping Mid-
       authorityEpoch: 1,
     });
     soleCtrl.handlePeerLeave('peer-old-host');
-    expect(selfWinsEvents.map((e) => e.kind)).toEqual(['host-migrated']);
+    expect(isolatedEvents.map((e) => e.kind)).toEqual(['degraded-partial-mesh']);
+    expect(isolatedEvents[0].message).toBe('ROOM_QUORUM_LOST');
+    expect(soleCtrl.isLocalActingHost()).toBe(false);
+    expect(soleCtrl.isMutationFrozen()).toBe(true);
     soleCtrl.stop();
 
     // 2) Remote peer is higher-priority candidate (e.g. lex-smaller publicPlayerId with identical full-mesh RTT) -> emits `election-started`

@@ -95,6 +95,7 @@ function commitTransfer(state: MigrationRuntimeState, msg: HostHandoverSnapshotM
   state.actingHostPublicId = publicId;
   state.authorityEpoch = msg.authorityEpoch;
   state.status = permanent ? 'normal' : 'migrated';
+  state.mutationFrozen = false;
   state.unreachablePeerIds = [];
   state.pendingElectionExpectedWinner = null;
   state.ownerReturnRequestedToPeerId = null;
