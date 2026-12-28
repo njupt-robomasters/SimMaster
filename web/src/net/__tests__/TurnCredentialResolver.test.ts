@@ -39,14 +39,14 @@ describe('TurnCredentialResolver', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it('provides live-verified domestic-friendly STUN defaults without dead stun.qq.com or stun.cloudflare.com', () => {
+  it('uses three domestic STUN endpoints followed by the Cloudflare anycast fallback', () => {
     expect(DEFAULT_STUN_URLS).toEqual([
       'stun:stun.miwifi.com:3478',
       'stun:stun.hitv.com:3478',
       'stun:stun.chat.bilibili.com:3478',
+      'stun:stun.cloudflare.com:3478',
     ]);
     expect(DEFAULT_STUN_URLS).not.toContain('stun:stun.qq.com:3478');
-    expect(DEFAULT_STUN_URLS).not.toContain('stun:stun.cloudflare.com:3478');
   });
 
   it('preserves explicitly configured STUN URLs and deduplicates exact repeats', () => {

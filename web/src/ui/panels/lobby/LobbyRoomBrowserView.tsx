@@ -16,7 +16,8 @@ import { APP_VERSION, classifyVersionMismatch } from '@/net/ProtoCodec';
 import { parseRoomShareCode } from '@/net/multiplayer/roomShareAndDirectory';
 import { useAppStore, type PendingIdentityAction } from '@/store';
 import { GlobalTopChromeView } from '@/ui/arena';
-import { LobbyNatStatus, RoomNatSummary } from './LobbyNatStatus';
+import { NatCounts } from '@/ui/common/NatBadge';
+import { LobbyNatStatus } from './LobbyNatStatus';
 import {
   ChamferPanel,
   ControlHintStrip,
@@ -333,7 +334,7 @@ export function LobbyRoomBrowserView({
                 : t('web.lobby.directLocked')}
             </span>
           </div>
-          <RoomNatSummary summary={room.natSummary} />
+          <NatCounts summary={room.natSummary} data-lobby-nat-summary className="block text-[10.5px] tabular-nums text-[#9EB5CE] leading-tight" />
           {hint && <div className="text-[11px] text-[#E09F5A]">{hint}</div>}
         </div>
 

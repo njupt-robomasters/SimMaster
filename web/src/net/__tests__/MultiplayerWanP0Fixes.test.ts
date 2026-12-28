@@ -41,6 +41,7 @@ import {
 import { LocalEngineClient } from '../LocalEngineClient';
 import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
+import { joinElectionWitness } from './roomRecoveryFixture';
 import type {
   BroadcastChannelConstructorLike,
   BroadcastChannelLike,
@@ -982,6 +983,7 @@ describe('P0-10 & P1-6: kickPeer rejoin ban & authority-transition lobby beacon 
       hostMigrationConfig: { enableTimers: false },
     });
 
+    let witness: UnifiedMultiplayerManager | undefined;
     try {
       await scannerMgr.startLobbyDiscovery();
       await hostMgr.hostRoom({
@@ -996,6 +998,7 @@ describe('P0-10 & P1-6: kickPeer rejoin ban & authority-transition lobby beacon 
       expect(backupMgr.getSnapshot().members.find(m => m.peerId === 'peer-backup')?.isVerifiedIdentity).toBe(true);
       expect(scannerMgr.getSnapshot().directory.some((r) => r.roomCode === '676767')).toBe(true);
 
+      witness = await joinElectionWitness(backupMgr, '676767', { webrtcStrategyLoader: makeLoader('peer-witness') });
       // Original owner leaves -> Backup takes over as Acting Host and automatically advertises the public room!
       await hostMgr.dispose();
       await vi.waitFor(() => expect(backupMgr.getSnapshot().isHost).toBe(true));
@@ -1008,6 +1011,7 @@ describe('P0-10 & P1-6: kickPeer rejoin ban & authority-transition lobby beacon 
         ),
       ).toBe(true);
     } finally {
+      await witness?.dispose();
       await scannerMgr.dispose();
       await backupMgr.dispose();
       await hostMgr.dispose();

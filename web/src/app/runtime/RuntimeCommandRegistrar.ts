@@ -1377,6 +1377,11 @@ export function formatHostMigrationToastZh(
     case 'owner-return-rejected':
       return { kind: 'warning', message: '房主身份校验未通过，已保持当前房主' };
     case 'degraded-partial-mesh':
+      // The local disconnect is already surfaced by lastError.
+      if (evt.message === 'ROOM_QUORUM_LOST') return null;
+      if (evt.message === 'ROOM_MEMBERS_DISCONNECTED') {
+        return { kind: 'warning', message: '部分成员断连，正在重连…' };
+      }
       return { kind: 'warning', message: '部分成员连接不稳定，正在尝试重连' };
     case 'ice-restart-requested':
       return null;
@@ -1403,6 +1408,9 @@ export function formatMultiplayerErrorToast(rawError: string): {
   }
   if (rawError.startsWith('APP_VERSION_MISMATCH')) {
     return { kind: 'error', message: '版本不一致，无法联机' };
+  }
+  if (rawError === 'ROOM_QUORUM_LOST') {
+    return { kind: 'error', message: '已与房间断开连接，正在重连…' };
   }
   if (rawError === 'JOIN_TIMEOUT_NO_SIGNALING') {
     return {

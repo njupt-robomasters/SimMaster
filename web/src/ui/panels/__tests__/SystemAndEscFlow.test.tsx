@@ -40,6 +40,7 @@ vi.mock('@/app/SimMasterRuntime', () => ({
   simMasterRuntime: {
     subscribeLoadProgress: () => () => {},
     bootstrap: () => Promise.resolve(),
+    multiplayer: { startLobbyDiscovery: () => Promise.resolve() },
     cancelActiveAssetLoad: () => {},
   },
 }));
@@ -895,6 +896,7 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
       subscribeFormations: () => () => {},
     };
     useAppStore.getState().setCurrentRoom(SAMPLE_ROOM);
+    useAppStore.getState().setRoomMembers(SAMPLE_MEMBERS);
     const container = mount(
       React.createElement(
         React.Fragment,
@@ -939,7 +941,8 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
     expect(simPopover!.textContent).not.toContain('完整设置');
     expect(simPopover!.textContent).not.toContain('席位与切车');
 
-    // Opening SystemPreferencesPage (blocking modal) auto-dismisses both QuickSimPopover and HudRoomPanel popover!
+    // A blocking modal closes both popovers and the topology attached to the members tab.
+    expect(document.body.querySelector('[data-mesh-topology-window]')).not.toBeNull();
     await act(async () => {
       useAppStore.getState().openSystemPreferences();
       await vi.dynamicImportSettled();
@@ -947,19 +950,16 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
     expect(container.querySelector('[data-quick-sim-popover]')).toBeNull();
     expect(container.querySelector('[data-system-preferences-page]')).not.toBeNull();
     expect(container.querySelector('[data-arena-esc-modal]')).toBeNull();
-    // Opening blocking modal auto-dismissed HudRoomPanel popover too!
     expect(document.body.querySelector('[data-room-popover]')).toBeNull();
-
-    // 1st ESC closes SystemPreferencesPage (highest blocking modal z-50), NOT MeshTopologyWindow (z-46) underneath
-    pressEscape();
-    expect(container.querySelector('[data-system-preferences-page]')).toBeNull();
-    expect(document.body.querySelector('[data-mesh-topology-window]')).not.toBeNull();
-
-    // 2nd ESC closes MeshTopologyWindow (z-46)
-    pressEscape();
     expect(document.body.querySelector('[data-mesh-topology-window]')).toBeNull();
 
-    // 3rd ESC inside Arena opens ArenaEscConfirmModal cleanly
+    // Escape closes settings without bringing back the topology or opening arena controls.
+    pressEscape();
+    expect(container.querySelector('[data-system-preferences-page]')).toBeNull();
+    expect(document.body.querySelector('[data-mesh-topology-window]')).toBeNull();
+    expect(container.querySelector('[data-arena-esc-modal]')).toBeNull();
+
+    // The next Escape goes straight to the arena confirmation.
     pressEscape();
     expect(container.querySelector('[data-arena-esc-modal]')).not.toBeNull();
   });

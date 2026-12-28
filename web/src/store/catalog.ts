@@ -1,7 +1,4 @@
-import type {
-  RelayEndpointConfig,
-  SensorsBridgeStatus,
-} from '@/contracts';
+import type { SensorsBridgeStatus } from '@/contracts';
 import { getRosterForArena } from '@/sim/referee/RuleSet2027';
 import type {
   ArenaCatalogEntry,
@@ -83,32 +80,7 @@ export const DEFAULT_ROBOTS: RobotCatalogEntry[] = [
   },
 ];
 
-export const DEFAULT_RELAYS: RelayEndpointConfig[] = [
-  {
-    id: 'mqtt-emqx',
-    kind: 'mqtt',
-    url: 'wss://broker.emqx.io:8084/mqtt',
-    enabled: true,
-    latencyMs: null,
-    status: 'unknown',
-  },
-  {
-    id: 'nostr-damus',
-    kind: 'nostr',
-    url: 'wss://relay.damus.io',
-    enabled: true,
-    latencyMs: null,
-    status: 'unknown',
-  },
-  {
-    id: 'nostr-primal',
-    kind: 'nostr',
-    url: 'wss://relay.primal.net',
-    enabled: true,
-    latencyMs: null,
-    status: 'unknown',
-  },
-];
+export { DEFAULT_RELAY_ENDPOINTS as DEFAULT_RELAYS } from '@/contracts/NetworkTypes';
 
 export { DEFAULT_TURN_CONFIG } from '@/net/TurnCredentialResolver';
 

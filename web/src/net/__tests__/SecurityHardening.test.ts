@@ -37,6 +37,7 @@ import { createInitialMultiplayerSnapshot } from '../multiplayer/roomShareAndDir
 import { RemoteRobotSyncAdapter } from '../RemoteRobotSyncAdapter';
 import { LocalEngineClient } from '../LocalEngineClient';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
+import { electionMember } from './roomRecoveryFixture';
 
 class MemoryStorage implements StorageLike {
   private readonly map = new Map<string, string>();
@@ -473,7 +474,7 @@ describe('SEC-2: Host Heartbeat / Claim / Checkpoint Hijack Defense', () => {
           robotParameters: null,
           propState: [],
           robotStates: [],
-          members: [],
+          members: [electionMember('peer-B', actingId.publicPlayerId), electionMember('peer-C', memberId.publicPlayerId, 1)],
         }),
         applyCheckpointState: () => {},
         onMigrationEvent: (e) => actingEvents.push(e),
@@ -497,7 +498,7 @@ describe('SEC-2: Host Heartbeat / Claim / Checkpoint Hijack Defense', () => {
           robotParameters: null,
           propState: [],
           robotStates: [],
-          members: [],
+          members: [electionMember('peer-C', memberId.publicPlayerId, 1), electionMember('peer-D', 'sm1_000000000000')],
         }),
         applyCheckpointState: () => {
           memberAppliedCount++;
@@ -896,7 +897,7 @@ describe('SEC-6: OwnerReturnVerifier Post-Await Authority Re-Check & Proof Scope
           if (decoded) sentFrames.push({ ch, msg: decoded, target });
         },
         getLocalIdentity: () => actingId,
-        getDirectReachablePeers: () => ({ 'peer-owner-new': 10 }),
+        getDirectReachablePeers: () => ({ 'peer-owner-new': 10, witness: 8 }),
         getLocalHasEngine: () => false,
         captureCheckpointState: () => ({
           matchTick: { stage: 4, sequence: 55 },
@@ -906,7 +907,7 @@ describe('SEC-6: OwnerReturnVerifier Post-Await Authority Re-Check & Proof Scope
           robotParameters: null,
           propState: [],
           robotStates: [],
-          members: [],
+          members: [electionMember('peer-acting', actingId.publicPlayerId), electionMember('witness', 'spectator', 1)],
         }),
         applyCheckpointState: () => {},
       },

@@ -33,6 +33,12 @@ importers:
 
   web:
     dependencies:
+      '@noble/ciphers':
+        specifier: ^2.5.0
+        version: 2.5.0
+      '@noble/secp256k1':
+        specifier: ^3.3.0
+        version: 3.3.0
       fflate:
         specifier: ^0.8.2
         version: 0.8.4
@@ -57,9 +63,6 @@ importers:
       three:
         specifier: ^0.175.0
         version: 0.175.0
-      trystero:
-        specifier: ^0.21.0
-        version: 0.21.8(@multiformats/multiaddr@12.5.1)
       zustand:
         specifier: ^5.0.3
         version: 5.1.1(@types/react@19.3.4)(react@19.3.1)
@@ -85,6 +88,9 @@ importers:
       tailwindcss:
         specifier: ^4.0.9
         version: 4.3.5
+      trystero:
+        specifier: ^0.21.0
+        version: 0.21.8(@multiformats/multiaddr@12.5.1)
       typescript:
         specifier: ^5.7.3
         version: 5.9.3
@@ -889,6 +895,10 @@ packages:
 
   '@noble/ciphers@0.6.0':
     resolution: {integrity: sha512-mIbq/R9QXk5/cTfESb1OKtyFnk7oc1Om/8onA1158K9/OZUQFDEVy55jVTato+xmp3XX6F6Qh0zz0Nc1AxAlRQ==}
+
+  '@noble/ciphers@2.5.0':
+    resolution: {integrity: sha512-8GB6VZwFrAex77/Mu3UBHhoTKxod8lc0yXxoGyhhyp9uXDLBVE4LoIQCJyOcQInmU7s7GcT0jqa3Vm7aTu7Xww==}
+    engines: {node: '>= 20.19.0'}
 
   '@noble/curves@1.9.8':
     resolution: {integrity: sha512-TguATpochbk7GqXasVogpMFl19U9bflgy5P8XWCo1LXwAieDrKaA4vh5/vkolYqfrdSkqcCfWFxyD4MVGDE+Sg==}
@@ -3699,6 +3709,8 @@ snapshots:
       uint8arrays: 6.1.1
 
   '@noble/ciphers@0.6.0': {}
+
+  '@noble/ciphers@2.5.0': {}
 
   '@noble/curves@1.9.8':
     dependencies:

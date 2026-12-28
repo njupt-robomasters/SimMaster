@@ -1,10 +1,9 @@
 /** ICE can observe mapping behavior, but not the filtering policy of a cone NAT. */
-export type NatType = 'NAT1' | 'NAT2' | 'NAT3' | 'NAT4' | 'NAT1-3' | 'unknown';
+export type NatType = 'cone' | 'symmetric' | 'unknown';
 export type NatSummary = Partial<Record<NatType, number>>;
 
 export function isNatType(value: unknown): value is NatType {
-  return value === 'NAT1' || value === 'NAT2' || value === 'NAT3' ||
-    value === 'NAT4' || value === 'NAT1-3' || value === 'unknown';
+  return value === 'cone' || value === 'symmetric' || value === 'unknown';
 }
 
 export interface StunProbeResult {
@@ -24,6 +23,8 @@ export interface NatCandidateError {
 
 /** Local diagnostics. Only natType and aggregate counts belong in room messages. */
 export interface NatReport {
+  /** Live UI snapshot, excluded from the result cache and network announcements. */
+  probing?: boolean;
   natType: NatType;
   stunResults: StunProbeResult[];
   hasPublicIPv6: boolean;

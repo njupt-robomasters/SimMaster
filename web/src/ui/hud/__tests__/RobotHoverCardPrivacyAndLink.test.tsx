@@ -239,7 +239,7 @@ afterEach(() => {
 });
 
 describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Strict Anti-Cheat Telemetry Gate', () => {
-  it('shows normal seated player nickname, copyable UID, RTT & link relation on enemy/ally/self while STRICTLY hiding HP, heat, cooling, power, ammo, level & buffs', () => {
+  it('shows normal seated player nickname, copyable UID, RTT & link relation on enemy/ally/self while STRICTLY hiding HP, heat, cooling, power, ammo, level & buffs', async () => {
     const writeTextMock = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       value: { writeText: writeTextMock },
@@ -299,7 +299,7 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
     const copyBtn = popup.querySelector<HTMLButtonElement>('[data-hover-copy-uid]')!;
     expect(copyBtn).not.toBeNull();
     expect(copyBtn.textContent).toContain('复制');
-    act(() => {
+    await act(async () => {
       copyBtn.click();
     });
     expect(writeTextMock).toHaveBeenCalledTimes(1);
@@ -333,8 +333,8 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
     const linkExpectations: Array<[number, string, string, string]> = [
       [4, '8 ms', '局域网直连', 'lan'],
       [101, '34 ms', 'P2P 直连', 'ipv4'],
-      [104, '68 ms', 'TURN 中继', 'relay'],
-      [107, '35 ms', '多跳中继 · 经[红4] 1跳', 'multihop'],
+      [104, '68 ms', '中继', 'relay'],
+      [107, '35 ms', '中继', 'multihop'],
     ];
     for (const [robotId, expectedRtt, expectedRelation, expectedTone] of linkExpectations) {
       const card = container.querySelector<HTMLButtonElement>(`[data-roster-card="${robotId}"]`)!;
@@ -343,7 +343,7 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
       });
       const p = container.querySelector<HTMLElement>('[data-robot-hover-popup]')!;
       expect(p.querySelector('[data-hover-member-rtt]')?.textContent).toBe(expectedRtt);
-      expect(p.querySelector('[data-hover-member-link]')?.textContent).toContain(expectedRelation);
+      expect(p.querySelector('[data-hover-member-link]')?.textContent).toBe(expectedRelation);
       expect(p.querySelector('[data-hover-member-link]')?.getAttribute('data-hover-link-tone')).toBe(expectedTone);
       expect(p.querySelector('[data-hover-referee-telemetry]')).toBeNull();
       for (const rawEnum of INTERNAL_ENUM_NAMES) {
@@ -352,7 +352,7 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
     }
   });
 
-  it('keeps hover card open via 180ms leave debounce when moving pointer onto popup to click Copy UID, then closes cleanly after leaving popup', () => {
+  it('keeps hover card open via 180ms leave debounce when moving pointer onto popup to click Copy UID, then closes cleanly after leaving popup', async () => {
     vi.useFakeTimers();
     const writeTextMock = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
@@ -409,7 +409,7 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
     expect(container.querySelector('[data-robot-hover-popup]')).not.toBeNull();
 
     // Click Copy UID while hovering popup
-    act(() => {
+    await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-hover-copy-uid]')!.click();
     });
     expect(writeTextMock).toHaveBeenCalledWith('1000-0000-0103');
@@ -573,6 +573,19 @@ describe('WT-37: Robot Hover Card — Player/UID/Copy/RTT/Link Visibility & Stri
     const telemetry = specPopup.querySelector<HTMLElement>('[data-hover-referee-telemetry="true"]');
     expect(telemetry).not.toBeNull();
     expect(telemetry!.className).not.toContain('border-t');
+  });
+
+  it('never uses a diagnostic path or relay peer id for the player-facing relation', () => {
+    const link = resolveHoverMemberLinkInfo({
+      isOnline: true, rttMs: 12,
+      linkBadge: {
+        tone: 'multihop', rttMs: 37, relayCount: 2, label: '经[sm_internal] 2跳 37ms',
+        color: '#fff', bg: '#000', border: '#ddd',
+      },
+    });
+    expect(link.relationLabel).toBe('中继');
+    expect(link.rttText).toBe('37 ms');
+    expect(resolveHoverMemberLinkInfo({ connectionPath: 'turn-relay' }).relationLabel).toBe('中继');
   });
 
   it('clamps hover card horizontally inside the viewport for left/right edge robots and formats offline/connecting/unreachable states cleanly', () => {

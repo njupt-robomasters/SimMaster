@@ -1,6 +1,7 @@
 import React from 'react';
 import { Info, Network, X } from 'lucide-react';
 import type { HostMigrationSnapshot, RoomDirectoryEntry, RoomMemberView } from '@/contracts';
+import { SM_THEME } from '../arenaTheme';
 import type { RoomTopologyModel } from './meshTopologyAdapter';
 import { isTemporaryRoomHost } from './roomMemberHelpers';
 
@@ -182,9 +183,11 @@ export function RoomPopoverHeader({
 
 export function RoomMigrationBanner({ migration }: { migration: HostMigrationStatus }) {
   if (!migration.isMigrated) return null;
+  const color = SM_THEME.roomAuthority;
   return (
-    <div className="mb-2 px-2.5 py-1.5 rounded-md bg-[#102438]/90 border border-[#38BDF8]/55 flex items-start gap-2 text-[10.6px] text-[#CBEBFF] shrink-0">
-      <Info className="w-3.5 h-3.5 text-[#7CE6FC] shrink-0 mt-0.5" />
+    <div className="mb-2 px-2.5 py-1.5 rounded-md border flex items-start gap-2 text-[10.6px] shrink-0"
+      style={{ color, borderColor: color + '99', backgroundColor: color + '1F' }}>
+      <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
       <div className="space-y-0.5 min-w-0">
         <div className="font-semibold">代理房主已接管：{migration.actingHostName ?? '选举中'}</div>
         <div className="text-[10px] text-[#B8CCE0]">原房主{migration.originalHostName && ` ${migration.originalHostName} `}离线，重连后自动恢复。</div>

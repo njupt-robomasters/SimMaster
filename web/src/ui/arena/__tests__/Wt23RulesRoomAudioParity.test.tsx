@@ -377,7 +377,7 @@ describe('WT-23: Zero 「开房」 Copy, Pinned Top-Left Room Code, Non-Yellow H
     expect(useAppStore.getState().lobbyRules.followHostRobotParams).toBe(false);
   });
 
-  it('uses cyan (non-yellow) Owner styling in MeshTopologyWindow', () => {
+  it('uses orange for the host ring and star in MeshTopologyWindow', () => {
     const model = buildRoomTopologyModel({
       members: SAMPLE_MEMBERS,
       selfPeerId: 'p-guest',
@@ -394,8 +394,9 @@ describe('WT-23: Zero 「开房」 Copy, Pinned Top-Left Room Code, Non-Yellow H
       />,
     );
     const hostNode = document.body.querySelector('[data-topology-node="p-host"]')!;
-    expect(hostNode.innerHTML).toContain('#38BDF8');
-    expect(hostNode.innerHTML).toContain('#7CE6FC');
+    expect(hostNode.querySelector('circle[r="21"]')?.getAttribute('stroke')).toBe('#E09F5A');
+    expect(hostNode.querySelector('text[y="-25"]')?.getAttribute('fill')).toBe('#E09F5A');
+    expect(hostNode.innerHTML).not.toContain('#7CE6FC');
     expect(hostNode.innerHTML).not.toContain('#F4C461');
   });
 });

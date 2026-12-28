@@ -29,7 +29,8 @@
 | meshoptimizer (JS/WASM) | 0.22.x | MIT | Copyright (c) Arseny Kapoulkine · https://github.com/zeux/meshoptimizer |
 | mujoco-js | 0.0.7 | MIT (wraps MuJoCo Apache-2.0) | https://github.com/zalo/mujoco_wasm |
 | fflate | 0.8.x | MIT | Copyright (c) Arjun Barrett · https://github.com/101arrowz/fflate |
-| Trystero | 0.21.x | MIT | Copyright (c) Dan Motzenbecker · https://github.com/dmotz/trystero |
+| `@noble/ciphers` | 2.5.0 | MIT | Copyright (c) 2022 Paul Miller, Copyright (c) 2016 Thomas Pornin · https://github.com/paulmillr/noble-ciphers |
+| `@noble/secp256k1` | 3.3.0 | MIT | Copyright (c) 2019 Paul Miller · https://github.com/paulmillr/noble-secp256k1 |
 | Chakra Petch SemiBold | 1.000 | SIL OFL 1.1 (见 §6) | Copyright 2018 The Chakra Petch Project Authors · https://github.com/google/fonts/tree/main/ofl/chakrapetch |
 
 ### 1.3 本地引擎与物理（.NET 8 / C# / Native C）
