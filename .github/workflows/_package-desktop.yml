@@ -61,8 +61,18 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
 
-      - name: Install desktop dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Install desktop dependencies (official Electron mirror, no stale side-effects cache)
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile \
+            --config.side-effects-cache=false \
+            --config.electron_mirror=https://github.com/electron/electron/releases/download/
+          if [ ! -d "desktop/node_modules/electron/dist" ] && [ -f "desktop/node_modules/electron/install.js" ]; then
+            echo "Electron dist missing after pnpm install; running install.js via official mirror..."
+            pnpm --config.electron_mirror=https://github.com/electron/electron/releases/download/ \
+              --filter @simmaster/desktop exec node node_modules/electron/install.js
+          fi
 
       - name: Restore portable Renode cache (${{ matrix.platform }})
         uses: actions/cache@v4

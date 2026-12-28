@@ -407,11 +407,15 @@ dispatch_command() {
                     ;;
                 web)
                     require_tool node; require_tool pnpm; cd "$REPO_ROOT"
-                    ELECTRON_SKIP_BINARY_DOWNLOAD=1 pnpm install "$@" && node scripts/gen-proto.mjs
+                    ELECTRON_SKIP_BINARY_DOWNLOAD=1 pnpm install --config.side-effects-cache=false "$@" && node scripts/gen-proto.mjs
                     ;;
                 desktop)
                     require_tool node; require_tool pnpm; cd "$REPO_ROOT"
-                    pnpm install "$@" && node scripts/gen-proto.mjs
+                    pnpm install --config.side-effects-cache=false "$@"
+                    if [[ ! -d "$REPO_ROOT/desktop/node_modules/electron/dist" && -f "$REPO_ROOT/desktop/node_modules/electron/install.js" ]]; then
+                        pnpm --filter @simmaster/desktop exec node node_modules/electron/install.js
+                    fi
+                    node scripts/gen-proto.mjs
                     ;;
                 engine)
                     require_tool node; cd "$REPO_ROOT"
@@ -426,7 +430,11 @@ dispatch_command() {
                     ;;
                 all)
                     require_tool node; require_tool pnpm; cd "$REPO_ROOT"
-                    pnpm install "$@" && node scripts/gen-proto.mjs
+                    pnpm install --config.side-effects-cache=false "$@"
+                    if [[ ! -d "$REPO_ROOT/desktop/node_modules/electron/dist" && -f "$REPO_ROOT/desktop/node_modules/electron/install.js" ]]; then
+                        pnpm --filter @simmaster/desktop exec node node_modules/electron/install.js
+                    fi
+                    node scripts/gen-proto.mjs
                     if [[ "$(uname -s)" != "Darwin" ]]; then
                         node scripts/build-engine.mjs --ensure-renode
                         node scripts/build-engine.mjs --ensure-mujoco

@@ -41,6 +41,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Resolve runner image identity
+        id: runner-env
+        shell: bash
+        run: echo "image_os=${ImageOS:-${RUNNER_OS}}" >> "$GITHUB_OUTPUT"
+
       - name: Restore content-addressed Render binary cache (${{ matrix.rid }})
         id: cache-render-bin
         uses: actions/cache/restore@v4
@@ -49,7 +54,7 @@ jobs:
             build/render/${{ matrix.rid }}/${{ matrix.render_bin }}
             build/render/${{ matrix.rid }}/dxcompiler.dll
             build/render/${{ matrix.rid }}/dxil.dll
-          key: render-bin-v1-${{ runner.os }}-${{ matrix.rid }}-${{ hashFiles('backend/render/**', 'scripts/build-render.mjs') }}
+          key: render-bin-v1-${{ steps.runner-env.outputs.image_os }}-${{ matrix.rid }}-${{ hashFiles('backend/render/**', 'scripts/build-render.mjs') }}
 
       - name: Setup Node.js
         if: steps.cache-render-bin.outputs.cache-hit != 'true'
