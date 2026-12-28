@@ -155,22 +155,24 @@ public sealed class Mid360DecoupledBridgeTests : IDisposable
         Assert.False(Mid360Bridge.ShouldBindWildcardBroadcastDiscovery(ephemeral: false, IPAddress.Parse("172.22.16.1"), isWindows: true));
         Assert.True(Mid360Bridge.ShouldBindWildcardBroadcastDiscovery(ephemeral: false, IPAddress.Parse("192.168.1.10"), isWindows: false));
 
+        // The policy matrix covers fixed ports. Use kernel-assigned loopback
+        // ports for the real exchange so a reserved UDP range cannot break it.
         var feed = new Mid360Feed();
         using var bridge = new Mid360Bridge(
             feed,
             count: 1,
             target: IPAddress.Loopback,
             local: IPAddress.Loopback,
-            ephemeral: false,
-            basePortOffset: 3100,
+            ephemeral: true,
             ownsSource: true);
 
         Assert.False(bridge.BroadcastListening);
         Assert.Null(bridge.BroadcastDiscoveryEndpoint);
-        Assert.True(IPAddress.IsLoopback(bridge.DiscoveryEndpoint(0).Address));
-        Assert.NotEqual(IPAddress.Any, bridge.DiscoveryEndpoint(0).Address);
-        Assert.True(IPAddress.IsLoopback(bridge.CommandEndpoint(0).Address));
-        Assert.NotEqual(IPAddress.Any, bridge.CommandEndpoint(0).Address);
+        Assert.Equal(IPAddress.Loopback, bridge.DiscoveryEndpoint(0).Address);
+        Assert.Equal(IPAddress.Loopback, bridge.CommandEndpoint(0).Address);
+        int[] ports = [bridge.DiscoveryPort, bridge.CommandPort, bridge.StatePort, bridge.PointPort, bridge.ImuPort];
+        Assert.All(ports, p => Assert.InRange(p, 1, 65535));
+        Assert.Equal(ports.Length, ports.Distinct().Count());
 
         // Send a standards-compliant Livox Ethernet v0 0x0000 discovery request directly to the loopback discovery socket.
         var req = new byte[24];
