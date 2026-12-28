@@ -78,7 +78,8 @@ public sealed record EngineHelloPayload(
 public sealed record EngineCapabilitiesDto(
     bool LocalEngineConnected,
     bool IsElectronShell,
-    bool CanRunRenodeMcu,
+    IReadOnlyList<string> AvailableMcuBackends,
+    bool CanUseOpenOcd,
     bool CanBridgeWslSensors,
     bool CanUseNativeRender,
     bool AllowDirectControlInRoom,
@@ -379,7 +380,7 @@ public sealed record EngineRenderConfigurePayload(
 
 public sealed record EngineLogsBundleResp(
     string EngineLogText,
-    string RenodeLogText,
+    string McuLogText,
     string RenderLogText,
     string GeneratedAtIso,
     string? DesktopLogText = null);
@@ -569,7 +570,8 @@ public sealed record McuStartHilPayload(
     bool? ChassisUnlimitedPower = null,
     bool? SuperCapEnabled = null,
     double? MuzzleSpeedRangeMps = null,
-    int? BallisticDispersionDistM = null);
+    int? BallisticDispersionDistM = null,
+    string? Backend = null);
 
 public sealed record McuUpdateConfigPayload(
     double? WheelFriction = null,
@@ -579,6 +581,8 @@ public sealed record McuUpdateConfigPayload(
     bool? SuperCapEnabled = null,
     double? MuzzleSpeedRangeMps = null,
     int? BallisticDispersionDistM = null);
+
+public sealed record McuScopeSubscribePayload(bool Enabled);
 
 public sealed record McuStopHilPayload(
     string? Reason = null);
@@ -705,7 +709,15 @@ public sealed record McuHilPosePayload(
     McuCapacitorTelemetryDto? Capacitor = null,
     double? LauncherSpeedMps = null,
     double? LauncherRateHz = null,
-    double? LastShotSpeedMps = null);
+    double? LastShotSpeedMps = null,
+    string? Backend = null,
+    IReadOnlyList<McuScopeSampleDto>? ScopeSamples = null);
+
+public sealed record McuScopeSampleDto(
+    long McuTimeUs, Vec3Dto Position, QuatDto Orientation, Vec3Dto LinearVelocity, Vec3Dto AngularVelocity,
+    double GimbalYawRad, double GimbalPitchRad, IReadOnlyList<McuMotorTelemetryDto> Motors,
+    McuEnergyTelemetryDto Energy, McuBatteryTelemetryDto Battery, McuCapacitorTelemetryDto Capacitor,
+    double LauncherRateHz, double? LastShotSpeedMps, long ShotCount);
 
 public sealed record McuHilStatusDto(
     bool Running,
@@ -714,7 +726,7 @@ public sealed record McuHilStatusDto(
     int RobotId,
     double LocalRobotTimeScale,
     double PublishHz,
-    bool RenodeAvailable,
+    string? Backend,
     int PropJointCount,
     int ActiveRemoteCount,
     IReadOnlyList<McuBoardTelemetryDto> Boards,
@@ -728,4 +740,5 @@ public sealed record McuHilStatusDto(
     double CpuUsagePct = -1,
     bool GdbEnabled = false,
     string? GdbBoardId = null,
-    int GdbPort = 0);
+    int GdbPort = 0,
+    int TclPort = 0);

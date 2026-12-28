@@ -367,7 +367,7 @@ export function OscilloscopeOverlay({
 
   // Fallback live sampler when matchSnapshot is active (e.g. spectator seat) without ArenaViewport pushes.
   useEffect(() => {
-    if (!isOpen || paused) return;
+    if (!isOpen || paused || controlSource === 'mcu') return;
     const timer = window.setInterval(() => {
       const ctx = latestTelemetryRef.current;
       if (!ctx.matchSnapshot) return;
@@ -397,7 +397,7 @@ export function OscilloscopeOverlay({
       pushSample(nextSample);
     }, 50);
     return () => window.clearInterval(timer);
-  }, [isOpen, paused, pushSample]);
+  }, [isOpen, paused, pushSample, controlSource]);
 
   useEffect(() => {
     const onMove = (e: PointerEvent) => {

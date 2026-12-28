@@ -9,7 +9,7 @@ public interface ISystemCpuSampler : IDisposable
 {
     /// <summary>
     /// Samples overall host CPU utilization (0..100%) matching the OS system monitor
-    /// (Windows Task Manager % Processor Utility via PDH; Linux /proc/stat; macOS fallback),
+    /// (Windows Task Manager % Processor Utility via PDH; Linux /proc/stat; macOS Mach host_statistics),
     /// and returns an optional frequency/utility performance scale factor (1.0 when unavailable)
     /// for calibrating process CPU share against host utilization.
     /// </summary>

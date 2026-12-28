@@ -22,6 +22,7 @@ import {
   type LogLevel,
   type LogStorageStats,
   type MatchSnapshot,
+  type McuBackend,
   type McuBoardTelemetry,
   type NativeKeyBindingsConfig,
   type OscilloscopeSample,
@@ -105,7 +106,8 @@ import {
 
 export { DEFAULT_MCU_RUNTIME };
 
-export const MAX_OSCILLOSCOPE_SAMPLES = 1200;
+// Include both endpoints of the 60 s diagnostic history on the 100 Hz MCU clock.
+export const MAX_OSCILLOSCOPE_SAMPLES = 60 * 100 + 1;
 
 export type PendingIdentityAction = (identity: PlayerIdentityRecord) => void | Promise<void>;
 
@@ -217,6 +219,7 @@ export interface AppStoreState {
   // Simulation Telemetry
   matchSnapshot: MatchSnapshot | null;
   perfStats: SimPerformanceStats;
+  mcuBackend: McuBackend;
   mcuRuntime: McuRuntimeTelemetry;
   mcuBoards: McuBoardTelemetry[];
   sensorsStatus: SensorsBridgeStatus;
@@ -321,6 +324,7 @@ export interface AppStoreState {
   // Actions — Telemetry & Simulation
   setMatchSnapshot: (snapshot: MatchSnapshot | null) => void;
   setPerfStats: (stats: SimPerformanceStats) => void;
+  setMcuBackend: (backend: McuBackend) => void;
   setMcuRuntime: (patch: Partial<McuRuntimeTelemetry>) => void;
   resetMcuRuntime: (phase?: McuRuntimePhase) => void;
   setMcuBoards: (boards: McuBoardTelemetry[]) => void;
@@ -331,6 +335,7 @@ export interface AppStoreState {
   clearSensorsPending: () => void;
   setRenderStatus: (status: RenderStatus) => void;
   pushOscilloscopeSample: (sample: OscilloscopeSample) => void;
+  pushOscilloscopeSamples: (samples: readonly OscilloscopeSample[]) => void;
   clearOscilloscopeSamples: () => void;
 
   // Actions — Identity & Multiplayer
@@ -432,9 +437,15 @@ function readInitialLogLevel(): LogLevel {
   return offlineLogger.getLevel();
 }
 
+const DEFAULT_MCU_BACKEND: McuBackend = 'qemu';
+
 export function createInitialDataState(hydrateFromStorage = false) {
   const hydrated = hydrateFromStorage ? readHydratedSessionInitials() : null;
   const savedPrefs = hydrateFromStorage ? readUserPreferences() : null;
+  // A saved SHM preference still needs a live engine and a first frame.
+  const savedBackend = savedPrefs?.activeRenderBackendId;
+  const activeRenderBackendId: RenderBackendId =
+    savedBackend === 'render-shm' ? 'three-webgpu' : savedBackend ?? 'three-webgpu';
   const initialArenaId = (hydrated?.arenaId ?? 'rmuc2027_7v7') as ArenaId;
   return {
     screen: (hydrated?.screen ?? 'menu') as AppScreen,
@@ -459,7 +470,7 @@ export function createInitialDataState(hydrateFromStorage = false) {
     renderQuality: savedPrefs?.renderQuality
       ? resolveHydratedRenderQuality(savedPrefs.renderQuality)
       : cloneDefaultRenderQuality(),
-    activeRenderBackendId: (savedPrefs?.activeRenderBackendId ?? 'three-webgpu') as RenderBackendId,
+    activeRenderBackendId,
     renderStarting: false,
     renderStats: { ...INITIAL_RENDER_STATS, activeArenaId: initialArenaId },
     availableGpus: [] as GpuAdapterInfo[],
@@ -473,6 +484,7 @@ export function createInitialDataState(hydrateFromStorage = false) {
     selectedTeam: (hydrated?.selectedTeam ?? 'red') as TeamSide,
     selectedRobotId: hydrated?.selectedRobotId ?? 3,
     controlSource: (hydrated?.controlSource ?? 'direct') as ControlSource,
+    mcuBackend: savedPrefs?.mcuBackend ?? DEFAULT_MCU_BACKEND,
     matchSnapshot: null as MatchSnapshot | null,
     perfStats: { ...INITIAL_PERF_STATS },
     mcuRuntime: { ...DEFAULT_MCU_RUNTIME },
@@ -522,19 +534,46 @@ function pickDefaultSeat(arenas: ArenaCatalogEntry[], arenaId: ArenaId, team: Te
   return seats.find((id) => isRobotSeatAvailableInArena(arenaId, id)) ?? (team === 'red' ? 3 : 103);
 }
 
+export function selectSessionMcuBackend(s: AppStoreState): McuBackend {
+  return s.mcuRuntime.backend ?? s.mcuBackend;
+}
+
 interface PlayerSelection {
   team: TeamSide;
   robotId: number;
   profileId?: string;
   controlSource?: ControlSource;
+  mcuBackend?: McuBackend;
   arenaId?: ArenaId;
   venueId?: VenueId;
+}
+
+function capabilityPatch(s: AppStoreState, capabilities: EngineCapabilities): Partial<AppStoreState> {
+  const available = capabilities.availableMcuBackends;
+  // A single-runtime host may have temporarily displaced the user's selection.
+  const regainedChoice = available.length > 1 &&
+    available.some(backend => !s.capabilities.availableMcuBackends.includes(backend));
+  const preferred = regainedChoice ? readUserPreferences().mcuBackend ?? DEFAULT_MCU_BACKEND : s.mcuBackend;
+  const mcuBackend = available.includes(preferred) ? preferred : available[0] ?? s.mcuBackend;
+  // Restoring the local choice must not restart a live or followed session.
+  if (s.mcuRuntime.backend && available.includes(s.mcuRuntime.backend)) return { capabilities, mcuBackend };
+  const dropMcu = available.length === 0 && s.controlSource === 'mcu';
+  if (!dropMcu && !s.mcuRuntime.backend && mcuBackend === s.mcuBackend) return { capabilities };
+  return {
+    capabilities,
+    ...playerSelectionPatch(s, {
+      team: s.selectedTeam,
+      robotId: s.selectedRobotId,
+      mcuBackend,
+      controlSource: dropMcu ? 'direct' : s.controlSource,
+    }),
+  };
 }
 
 /** HIL subscribes synchronously. Publish one complete selection, including changes of team and profile. */
 function playerSelectionPatch(s: AppStoreState, selection: PlayerSelection): Partial<AppStoreState> {
   const { team, robotId, profileId = s.selectedProfileId, arenaId = s.arenaId, venueId = s.venueId } = selection;
-  const controlSource = selection.controlSource === 'mcu' && !s.capabilities.canRunRenodeMcu
+  const controlSource = selection.controlSource === 'mcu' && s.capabilities.availableMcuBackends.length === 0
     ? s.controlSource : selection.controlSource ?? s.controlSource;
   const patch: Partial<AppStoreState> = {
     arenaId, venueId, controlSource, selectedTeam: team, selectedRobotId: robotId, selectedProfileId: profileId,
@@ -545,11 +584,14 @@ function playerSelectionPatch(s: AppStoreState, selection: PlayerSelection): Par
   }
   const seatChanged = robotId !== s.selectedRobotId || team !== s.selectedTeam ||
     arenaId !== s.arenaId || profileId !== s.selectedProfileId;
+  if (selection.mcuBackend) patch.mcuBackend = selection.mcuBackend;
   const resetMcu = controlSource !== s.controlSource ||
+    (controlSource === 'mcu' && !!selection.mcuBackend && selection.mcuBackend !== selectSessionMcuBackend(s)) ||
     (controlSource === 'mcu' && s.screen === 'arena' && seatChanged) ||
     (selection.controlSource === 'direct' && s.mcuRuntime.phase !== 'idle');
   if (resetMcu) {
     const starting = controlSource === 'mcu' && !spectator;
+    patch.oscilloscopeSamples = [];
     patch.mcuRuntime = { ...DEFAULT_MCU_RUNTIME, phase: starting ? 'starting' : 'idle' };
     patch.perfStats = {
       ...s.perfStats,
@@ -745,48 +787,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     get().setLanguage(next);
   },
 
-  setCapabilities: (capabilities) =>
-    set((s) => {
-      const dropMcu = !capabilities.canRunRenodeMcu && s.controlSource === 'mcu';
-      return {
-        capabilities,
-        controlSource: dropMcu ? 'direct' : s.controlSource,
-        ...(dropMcu
-          ? {
-              mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'idle' },
-              perfStats: {
-                ...s.perfStats,
-                localRobotTimeScale: 1,
-                isLocalSlowdownActive: false,
-                engineBackend: 'mujoco-wasm',
-              },
-              mcuBoards: s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 })),
-            }
-          : {}),
-      };
-    }),
+  setCapabilities: (capabilities) => set((s) => capabilityPatch(s, capabilities)),
 
-  patchCapabilities: (patch) =>
-    set((s) => {
-      const capabilities = { ...s.capabilities, ...patch };
-      const dropMcu = !capabilities.canRunRenodeMcu && s.controlSource === 'mcu';
-      return {
-        capabilities,
-        controlSource: dropMcu ? 'direct' : s.controlSource,
-        ...(dropMcu
-          ? {
-              mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'idle' },
-              perfStats: {
-                ...s.perfStats,
-                localRobotTimeScale: 1,
-                isLocalSlowdownActive: false,
-                engineBackend: 'mujoco-wasm',
-              },
-              mcuBoards: s.mcuBoards.map((b) => ({ ...b, running: false, simSpeedRatio: 0 })),
-            }
-          : {}),
-      };
-    }),
+  patchCapabilities: (patch) => set((s) => capabilityPatch(s, { ...s.capabilities, ...patch })),
 
   setLease: (lease) =>
     set((s) => ({
@@ -830,9 +833,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         typeof welcome.systemUserName === 'string' && welcome.systemUserName.trim().length > 0
           ? welcome.systemUserName.trim()
           : null;
-      const dropMcu = !capabilities.canRunRenodeMcu && s.controlSource === 'mcu';
       return {
-        capabilities,
+        ...capabilityPatch(s, capabilities),
         lease: welcome.lease,
         availableGpus: welcome.gpus,
         renderStatus: welcome.render,
@@ -840,18 +842,6 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         mcuBoards: welcome.mcuBoards,
         desktopSystemUsername: normalizedSystemUser ?? s.desktopSystemUsername,
         isEngineConnecting: false,
-        controlSource: dropMcu ? 'direct' : s.controlSource,
-        ...(dropMcu
-          ? {
-              mcuRuntime: { ...DEFAULT_MCU_RUNTIME, phase: 'idle' },
-              perfStats: {
-                ...s.perfStats,
-                localRobotTimeScale: 1,
-                isLocalSlowdownActive: false,
-                engineBackend: 'mujoco-wasm',
-              },
-            }
-          : {}),
       };
     }),
 
@@ -1079,11 +1069,19 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setControlSource: (controlSource) => set((s) =>
     playerSelectionPatch(s, { controlSource, team: s.selectedTeam, robotId: s.selectedRobotId })),
 
+  setMcuBackend: (mcuBackend) => {
+    const s = get();
+    if (mcuBackend === selectSessionMcuBackend(s) || !s.capabilities.availableMcuBackends.includes(mcuBackend) ||
+      !s.lease.isSelfActiveController) return;
+    patchUserPreferences({ mcuBackend });
+    set(playerSelectionPatch(s, { mcuBackend, team: s.selectedTeam, robotId: s.selectedRobotId }));
+  },
   setMatchSnapshot: (matchSnapshot) => set({ matchSnapshot }),
   setPerfStats: (perfStats) => set({ perfStats }),
   setMcuRuntime: (patch) =>
     set((s) => ({
       mcuRuntime: { ...s.mcuRuntime, ...patch },
+      ...(patch.backend && patch.backend !== selectSessionMcuBackend(s) && { oscilloscopeSamples: [] }),
     })),
   resetMcuRuntime: (phase = 'idle') =>
     set({
@@ -1137,9 +1135,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   setRenderStatus: (renderStatus) => set({ renderStatus }),
 
-  pushOscilloscopeSample: (sample) =>
+  pushOscilloscopeSample: (sample) => get().pushOscilloscopeSamples([sample]),
+  pushOscilloscopeSamples: (samples) =>
     set((s) => {
-      const next = [...s.oscilloscopeSamples, sample];
+      if (samples.length === 0) return s;
+      const reset = samples[0].timestampS < (s.oscilloscopeSamples.at(-1)?.timestampS ?? 0);
+      const next = reset ? [...samples] : [...s.oscilloscopeSamples, ...samples];
       if (next.length > MAX_OSCILLOSCOPE_SAMPLES) {
         next.splice(0, next.length - MAX_OSCILLOSCOPE_SAMPLES);
       }

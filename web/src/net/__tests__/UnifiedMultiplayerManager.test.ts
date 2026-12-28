@@ -125,7 +125,7 @@ describe('UnifiedMultiplayerManager helpers', () => {
     const webOnlyCaps: EngineCapabilities = {
       ...DEFAULT_WEB_CAPABILITIES,
       localEngineConnected: false,
-      canRunRenodeMcu: false,
+      availableMcuBackends: [], canUseOpenOcd: false,
     };
 
     const locked = evaluateSeatEligibility({ allowDirectControl: false }, webOnlyCaps);
@@ -138,7 +138,7 @@ describe('UnifiedMultiplayerManager helpers', () => {
     const localMcuCaps: EngineCapabilities = {
       ...DEFAULT_WEB_CAPABILITIES,
       localEngineConnected: true,
-      canRunRenodeMcu: true,
+      availableMcuBackends: ['renode'], canUseOpenOcd: true,
     };
     const allowedMcu = evaluateSeatEligibility({ allowDirectControl: false }, localMcuCaps);
     expect(allowedMcu.canJoinCombatSeat).toBe(true);

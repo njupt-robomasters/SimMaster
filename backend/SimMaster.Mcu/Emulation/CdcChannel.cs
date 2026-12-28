@@ -16,6 +16,7 @@ public sealed class CdcChannel
     private readonly SemaphoreSlim txSignal = new(0, 1);
     private int offset, outgoingBytes, incomingBytes;
     private bool connected, closed;
+    private long bytesAccepted;
     private int generation, sentGeneration, sentLength;
     private FirmwareUsbDescriptor? firmwareDescriptor;
 
@@ -29,6 +30,7 @@ public sealed class CdcChannel
     internal byte Endpoint { get; }
     public string BoardId { get; }
     public string Peripheral { get; }
+    public long BytesAccepted { get { lock (gate) return bytesAccepted; } }
     public bool IsClosed { get { lock (gate) return closed; } }
     public FirmwareUsbDescriptor? FirmwareDescriptor
     {
@@ -149,10 +151,11 @@ public sealed class CdcChannel
         bool rxAvailable = false;
         lock (gate)
         {
-            // Unplug/replug can happen while Renode is executing the current quantum.
+            // Unplug/replug can happen while the emulator is executing the current quantum.
             if (!connected || sentGeneration != generation) return;
             if (consumed > 0)
             {
+                bytesAccepted += consumed;
                 int remaining = consumed;
                 outgoingBytes = Math.Max(0, outgoingBytes - consumed);
                 while (remaining > 0 && outgoing.Count > 0)

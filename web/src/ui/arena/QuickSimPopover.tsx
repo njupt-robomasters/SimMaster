@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Activity, AlertTriangle, Crosshair, Sliders, X } from 'lucide-react';
 import {
   MatchStage,
+  MCU_BACKEND_LABELS,
   NATIVE_KEY_BINDINGS,
   type ControlSource,
   type EngineCapabilities,
@@ -17,13 +18,12 @@ import {
 import { useI18n } from '@/i18n';
 import type { AutoAimMode, RobotParameters } from '@/sim/types';
 import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
-import { useAppStore } from '@/store';
+import { selectSessionMcuBackend, useAppStore } from '@/store';
 import type { McuRuntimeTelemetry } from '@/store/types';
 import { DesktopClientHoverTip } from '@/ui/common/DesktopClientHoverTip';
 import { robotZipDrop } from '@/ui/common/robotZipDrop';
 import { TacticalNumberSlider } from '@/ui/common/TacticalNumberSlider';
 import {
-  DESKTOP_CLIENT_REQUIRED_TIP,
   invokeLocalClientWakeup,
   notifyDesktopClientDownload,
 } from '@/ui/settings/graphicsPresetUtils';
@@ -66,33 +66,34 @@ let sessionMcuBatteryResistanceMilliOhm =
 
 type QuickKeybindAction = keyof Omit<NativeKeyBindingsConfig, 'openOscilloscope'>;
 
-const KEYBIND_ACTION_LABELS: Record<QuickKeybindAction, string> = {
-  moveForward: '前进',
-  moveBackward: '后退',
-  moveLeft: '左移',
-  moveRight: '右移',
-  spinTop: '逆时针小陀螺',
-  spinTopCcw: '逆时针小陀螺',
-  spinTopCw: '顺时针小陀螺',
-  jump: '跳跃',
-  crouchFold: '折叠',
-  fold: '折叠',
-  unfold: '展开',
-  legLow: '低腿姿',
-  legMiddle: '中腿姿',
-  legHigh: '高腿姿',
-  superCap: '超级电容',
-  powerRuneInteract: '能量机关交互',
-  quickBuyAmmo: '快速补弹',
-  quickBuyHp: '快速回血',
-  quickRespawn: '快速复活',
-  uprightRobot: '一键扶正',
-  toggleCursor: '切换光标',
-  openSettings: '打开设置',
-  openVt13: 'VT13 遥控器',
-  playerSettings: '选手设置',
-  confirmAction: '确认操作',
-  cancelAction: '取消操作',
+const KEYBIND_ACTION_KEYS: Record<keyof NativeKeyBindingsConfig, string> = {
+  moveForward: 'keyBindings.Forward',
+  moveBackward: 'keyBindings.Backward',
+  moveLeft: 'keyBindings.StrafeLeft',
+  moveRight: 'keyBindings.StrafeRight',
+  spinTop: 'keyBindings.SpinCcw',
+  spinTopCcw: 'keyBindings.SpinCcw',
+  spinTopCw: 'keyBindings.SpinCw',
+  jump: 'keyBindings.Jump',
+  crouchFold: 'keyBindings.Fold',
+  fold: 'keyBindings.Fold',
+  unfold: 'keyBindings.Unfold',
+  legLow: 'keyBindings.LegLow',
+  legMiddle: 'keyBindings.LegMiddle',
+  legHigh: 'keyBindings.LegHigh',
+  superCap: 'globalTopChrome.SuperCap',
+  powerRuneInteract: 'keyBindings.PowerRune',
+  quickBuyAmmo: 'keyBindings.QuickBuyAmmo',
+  quickBuyHp: 'keyBindings.QuickBuyHp',
+  quickRespawn: 'keyBindings.QuickRespawn',
+  uprightRobot: 'globalTopChrome.RightRobot',
+  toggleCursor: 'keyBindings.ToggleCursor',
+  openSettings: 'keyBindings.OpenSettings',
+  openVt13: 'keyBindings.OpenVt13',
+  playerSettings: 'keyBindings.PlayerSettings',
+  confirmAction: 'keyBindings.Confirm',
+  cancelAction: 'keyBindings.Cancel',
+  openOscilloscope: 'globalTopChrome.Oscilloscope',
 };
 
 /**
@@ -152,7 +153,7 @@ export function QuickSimPopover({
   maxHeightPx,
   className = '',
 }: QuickSimPopoverProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const screen = useAppStore((s) => s.screen);
   const robotCatalog = useAppStore((s) => s.robotCatalog);
   const storeProfileId = useAppStore((s) => s.selectedProfileId);
@@ -166,6 +167,9 @@ export function QuickSimPopover({
   const capabilities = capabilitiesOverride
     ? { ...storeCapabilities, ...capabilitiesOverride }
     : storeCapabilities;
+  const mcuBackend = useAppStore(selectSessionMcuBackend);
+  const setMcuBackend = useAppStore((s) => s.setMcuBackend);
+  const canControl = useAppStore((s) => s.lease.isSelfActiveController);
   const storeMcuRuntime = useAppStore((s) => s.mcuRuntime);
   const mcuRuntime = mcuRuntimeOverride ?? storeMcuRuntime;
   const storeMcuBoards = useAppStore((s) => s.mcuBoards);
@@ -209,12 +213,14 @@ export function QuickSimPopover({
     sessionMcuBatteryResistanceMilliOhm = initial;
     return initial;
   });
-  const [flashingBoardId, setFlashingBoardId] = useState<string | null>(null);
-  const [firmwareDrafts, setFirmwareDrafts] = useState<Record<string, string>>({});
+  // Until the user edits, the path belongs to live board telemetry. SWD can
+  // replace the active image while this drawer is open.
+  const [flash, setFlash] = useState<{ profileId: string; boardId: string; path?: string } | null>(null);
+  const drawer = flash?.profileId === selectedProfileId ? flash : null;
   const [busyBoardId, setBusyBoardId] = useState<string | null>(null);
   const [refreshingWslDistros, setRefreshingWslDistros] = useState(false);
   const elfPickerRef = useRef<HTMLInputElement | null>(null);
-  const elfPickerBoardRef = useRef<string | null>(null);
+  const elfPickerBoardRef = useRef<{ profileId: string; boardId: string } | null>(null);
 
   const isLoggedInRobot = selectedTeam !== 'spectator' && selectedRobotId > 0;
   const activeRobot = robotCatalog.find((r) => r.profileId === selectedProfileId) ?? robotCatalog[0];
@@ -222,11 +228,13 @@ export function QuickSimPopover({
   const hasFoldCap = Boolean(activeRobot?.hasFold);
   const hasLegsCap = Boolean(activeRobot?.hasLegs);
   const sensorsUnlocked = capabilities.canBridgeWslSensors;
-  const mcuUnlocked = capabilities.canRunRenodeMcu;
+  const mcuUnlocked = capabilities.availableMcuBackends.length > 0;
   const electronEngineConnecting = Boolean(
     capabilities.isElectronShell && !capabilities.localEngineConnected,
   );
   const mcuClickable = mcuUnlocked || electronEngineConnecting;
+  // Browsers keep the desktop handoff. A connecting shell can still retry.
+  const showModeSelector = mcuClickable || !capabilities.isElectronShell;
   const orderedMcuBoards = sortMcuBoardsUpperFirst(mcuBoards);
   const isVehicleSwitchLocked =
     matchSnapshot?.stage === MatchStage.InProgress ||
@@ -238,16 +246,13 @@ export function QuickSimPopover({
       ? engineOsPlatform === 'windows' || sensorsStatus.availableWslDistros.length > 0
       : undefined;
 
-  let headerRateText = '启动中…';
+  let headerRateText = t('web.topChrome.mcuStarting');
   let headerRateColor: string = SM_THEME.gold;
-  if (mcuRuntime.phase === 'starting') {
-    headerRateText = '启动中…';
-    headerRateColor = SM_THEME.gold;
-  } else if (mcuRuntime.phase === 'running') {
+  if (mcuRuntime.phase === 'running') {
     headerRateText = `${mcuRuntime.rtf.toFixed(2)}×`;
     headerRateColor = getMcuRtfColor(mcuRuntime.rtf);
   } else if (mcuRuntime.phase === 'error') {
-    headerRateText = '异常';
+    headerRateText = t('web.topChrome.mcuError');
     headerRateColor = SM_THEME.red;
   } else if (!mcuRuntimeOverride && mcuBoardsOverride) {
     const runningBoardOverride = mcuBoardsOverride.find((b) => b.running);
@@ -257,7 +262,7 @@ export function QuickSimPopover({
     }
   }
   const headerLoadText =
-    mcuRuntime.loadPct >= 0 ? `负载 ${Math.round(mcuRuntime.loadPct)}%` : '负载 --';
+    mcuRuntime.loadPct >= 0 ? t('globalTopChrome.LoadPct', mcuRuntime.loadPct) : t('globalTopChrome.LoadEmpty');
   const headerCpuText =
     mcuRuntime.systemCpuPct >= 0 ? `CPU ${Math.round(mcuRuntime.systemCpuPct)}%` : 'CPU --';
 
@@ -271,16 +276,19 @@ export function QuickSimPopover({
     }
   };
 
-  const handleFlashFirmware = async (boardId: string, pathOverride?: string) => {
-    const targetPath = (pathOverride ?? firmwareDrafts[boardId] ?? '').trim();
+  const handleFlashFirmware = async (boardId: string, path: string) => {
+    const targetPath = path.trim();
     if (!targetPath) {
-      pushToast('warning', '请选择或输入 .elf 固件路径', 3000, 'mcu:firmware-path');
+      pushToast('warning', t('mcu.FirmwarePath'), 3000, 'mcu:firmware-path');
       return;
     }
     setBusyBoardId(boardId);
     try {
-      await simMasterRuntime.engineBridge.loadMcuFirmware(selectedProfileId, boardId, targetPath);
-      setFlashingBoardId((cur) => (cur === boardId ? null : cur));
+      const boards = await simMasterRuntime.engineBridge.loadMcuFirmware(selectedProfileId, boardId, targetPath);
+      const updated = boards?.find((board) => board.boardId === boardId);
+      if (updated && !updated.faultText) {
+        setFlash((cur) => cur?.profileId === selectedProfileId && cur.boardId === boardId ? null : cur);
+      }
     } finally {
       setBusyBoardId((cur) => (cur === boardId ? null : cur));
     }
@@ -288,17 +296,17 @@ export function QuickSimPopover({
 
   const handleElfFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    const targetBoardId = elfPickerBoardRef.current;
+    const target = elfPickerBoardRef.current;
+    elfPickerBoardRef.current = null;
     e.target.value = '';
-    if (!file || !targetBoardId) return;
+    if (!file || !target || target.profileId !== selectedProfileId || target.boardId !== drawer?.boardId) return;
     const resolvedPath = resolvePickedElfFilePath(file);
-    setFirmwareDrafts((prev) => ({ ...prev, [targetBoardId]: resolvedPath }));
+    setFlash({ ...target, path: resolvedPath });
     const looksLikeFullPath = /[\\/]/.test(resolvedPath);
     if (looksLikeFullPath) {
-      void handleFlashFirmware(targetBoardId, resolvedPath);
+      void handleFlashFirmware(target.boardId, resolvedPath);
     } else {
-      setFlashingBoardId(targetBoardId);
-      pushToast('info', '请补全该 .elf 固件的本地绝对路径后再刷入', 3600, 'mcu:firmware-path');
+      pushToast('info', t('mcu.AbsolutePath'), 3600, 'mcu:firmware-path');
     }
   };
 
@@ -360,8 +368,8 @@ export function QuickSimPopover({
     }
   };
 
-  const handleWakeup = () => invokeLocalClientWakeup(commands, pushToast);
-  const handleDownload = () => notifyDesktopClientDownload(pushToast);
+  const handleWakeup = () => invokeLocalClientWakeup(commands, pushToast, language === 'en-US');
+  const handleDownload = () => notifyDesktopClientDownload(pushToast, language === 'en-US');
 
   useEffect(() => {
     if (!capturingKey) return;
@@ -375,15 +383,14 @@ export function QuickSimPopover({
       }
       const { swappedWith } = setKeyBinding(capturingKey, e.code);
       if (swappedWith) {
-        const swappedLabel =
-          (KEYBIND_ACTION_LABELS as Record<string, string>)[swappedWith] ?? '该按键功能';
-        pushToast('info', `已交换冲突键位：${swappedLabel}`, 2400, 'settings:keybind');
+        const labelKey = KEYBIND_ACTION_KEYS[swappedWith];
+        pushToast('info', t('keyBindings.Swapped', t(labelKey)), 2400, 'settings:keybind');
       }
       setCapturingKey(null);
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [capturingKey, setKeyBinding, pushToast]);
+  }, [capturingKey, setKeyBinding, pushToast, t]);
 
   const patchParams = (patch: Partial<RobotParameters>) => {
     setParams((prev) => {
@@ -542,9 +549,9 @@ export function QuickSimPopover({
             : 'bg-[#172436] border-[#446284] hover:border-[#00B4D8]'
         }`}
         style={{ minWidth, color: listening ? undefined : color }}
-        title="点击后按键重绑定"
+        title={t('keyBindings.Remap')}
       >
-        {listening ? '按键…' : formatKeyShort(resolveKeyCode(action))}
+        {listening ? t('settings.PressKey') : formatKeyShort(resolveKeyCode(action))}
       </button>
     );
   };
@@ -563,7 +570,7 @@ export function QuickSimPopover({
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#253852]">
-        <span className="text-[13px] font-bold text-[#F1F6FC] whitespace-nowrap">战车与操控</span>
+        <span className="text-[13px] font-bold text-[#F1F6FC] whitespace-nowrap">{t('globalTopChrome.RobotControls')}</span>
         <div className="flex items-center gap-2 min-w-0">
           {controlSource === 'mcu' && (
             <div
@@ -587,7 +594,7 @@ export function QuickSimPopover({
               </span>
             </div>
           )}
-          <button type="button" onClick={onClose} className="p-0.5 text-[#95ABC6] hover:text-white cursor-pointer shrink-0" aria-label="关闭战车与操控面板">
+          <button type="button" onClick={onClose} className="p-0.5 text-[#95ABC6] hover:text-white cursor-pointer shrink-0" data-quick-sim-close aria-label={t('globalTopChrome.CloseRobotControls')}>
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -599,14 +606,15 @@ export function QuickSimPopover({
         <section className="space-y-1">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5">
-              <span className="text-[11px] font-semibold text-[#DCE8F5]">当前战车</span>
+              <span className="text-[11px] font-semibold text-[#DCE8F5]">{t('globalTopChrome.CurrentRobot')}</span>
               {isVehicleSwitchLocked && (
-                <span className="text-[10px] text-[#F4A261]">比赛中锁定</span>
+                <span className="text-[10px] text-[#F4A261]">{t('globalTopChrome.MatchLock')}</span>
               )}
             </div>
           </div>
           <select
-            aria-label="当前战车"
+            data-quick-sim-profile
+            aria-label={t('globalTopChrome.CurrentRobot')}
             value={selectedProfileId}
             disabled={isVehicleSwitchLocked}
             onChange={(e) => handleProfileChange(e.target.value)}
@@ -624,78 +632,84 @@ export function QuickSimPopover({
 
         {/* SECTION 2: Control Mode & Keybinds / Boards */}
         <section className="space-y-1.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-[#DCE8F5]">操控模式</span>
-            {!lobbyRules.allowDirectControl && <span className="text-[10px] text-[#F4A261]">房间规则已禁用直控</span>}
-          </div>
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={() => setControlSource('direct' as ControlSource)}
-              className={`h-[28px] rounded-[3px] border text-[11.5px] font-semibold cursor-pointer transition-colors ${
-                controlSource === 'direct'
-                  ? 'bg-[#00B4D8]/24 border-[#00B4D8] text-white shadow-[inset_0_1px_0_rgba(124,230,252,0.28),0_0_10px_rgba(0,180,216,0.22)]'
-                  : 'bg-[#070C15]/60 border-[#2E435E] text-[#A6BCD4] hover:border-[#4A6B92] hover:text-white'
-              }`}
-            >
-              游戏直控
-            </button>
-            <div className="w-full min-w-0 flex">
-              <DesktopClientHoverTip
-                disabled={!mcuUnlocked && !capabilities.isElectronShell}
-                placement="left"
-                description={DESKTOP_CLIENT_REQUIRED_TIP}
-                onWakeup={handleWakeup}
-                onDownload={handleDownload}
-                className="w-full"
-              >
+          {showModeSelector && (
+            <>
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-[#DCE8F5]">{t('globalTopChrome.InputMode')}</span>
+                {!lobbyRules.allowDirectControl && <span className="text-[10px] text-[#F4A261]">{t('globalTopChrome.DirectControlDisabled')}</span>}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
-                  aria-disabled={!mcuClickable ? true : undefined}
-                  title={electronEngineConnecting ? '桌面端引擎连接中… 点击立即尝试连接' : undefined}
-                  onClick={() => {
-                    if (mcuUnlocked) {
-                      setControlSource('mcu');
-                      return;
-                    }
-                    if (electronEngineConnecting) {
-                      pushToast('info', '正在连接桌面端本地引擎…', 3000, 'mcu:hil-status');
-                      void simMasterRuntime?.engineBridge
-                        ?.ensureElectronEngineConnected?.(8000)
-                        .then((connected) => {
-                          const latest = useAppStore.getState();
-                          if (connected && latest.capabilities.canRunRenodeMcu) {
-                            latest.setControlSource('mcu');
-                          } else {
-                            latest.pushToast(
-                              'warning',
-                              '桌面端本地引擎尚未就绪，请稍候重试',
-                              3200,
-                              'mcu:hil-status',
-                            );
-                          }
-                        });
-                    }
-                  }}
-                  className={`w-full h-[28px] rounded-[3px] border text-[11.5px] font-semibold transition-colors ${
-                    !mcuClickable
-                      ? 'bg-[#181E29]/80 border-[#2B3544] text-[#687A90] opacity-60 cursor-not-allowed'
-                      : controlSource === 'mcu'
-                        ? 'bg-[#00B4D8]/24 border-[#00B4D8] text-white shadow-[inset_0_1px_0_rgba(124,230,252,0.28),0_0_10px_rgba(0,180,216,0.22)] cursor-pointer'
-                        : 'bg-[#070C15]/60 border-[#2E435E] text-[#A6BCD4] hover:border-[#4A6B92] hover:text-white cursor-pointer'
+                  data-quick-sim-mode="direct"
+                  onClick={() => setControlSource('direct')}
+                  className={`h-[28px] rounded-[3px] border text-[11.5px] font-semibold cursor-pointer transition-colors ${
+                    controlSource === 'direct'
+                      ? 'bg-[#00B4D8]/24 border-[#00B4D8] text-white shadow-[inset_0_1px_0_rgba(124,230,252,0.28),0_0_10px_rgba(0,180,216,0.22)]'
+                      : 'bg-[#070C15]/60 border-[#2E435E] text-[#A6BCD4] hover:border-[#4A6B92] hover:text-white'
                   }`}
                 >
-                  单片机仿真
+                  {t('createRoom.DirectControl')}
                 </button>
-              </DesktopClientHoverTip>
-            </div>
-          </div>
+                <div className="w-full min-w-0 flex">
+                  <DesktopClientHoverTip
+                    disabled={!mcuUnlocked && !capabilities.isElectronShell}
+                    placement="left"
+                    description={t('mcu.DesktopRequired')}
+                    onWakeup={handleWakeup}
+                    onDownload={handleDownload}
+                    className="w-full"
+                  >
+                    <button
+                      type="button"
+                      data-quick-sim-mode="mcu"
+                      aria-disabled={!mcuClickable ? true : undefined}
+                      title={electronEngineConnecting ? t('mcu.Connect') : undefined}
+                      onClick={() => {
+                        if (mcuUnlocked) {
+                          setControlSource('mcu');
+                          return;
+                        }
+                        if (electronEngineConnecting) {
+                          pushToast('info', t('mcu.Connecting'), 3000, 'mcu:hil-status');
+                          void simMasterRuntime?.engineBridge
+                            ?.ensureElectronEngineConnected?.(8000)
+                            .then((connected) => {
+                              const latest = useAppStore.getState();
+                              if (connected && latest.capabilities.availableMcuBackends.length > 0) {
+                                latest.setControlSource('mcu');
+                              } else {
+                                latest.pushToast(
+                                  'warning',
+                                  t('mcu.EngineUnavailable'),
+                                  3200,
+                                  'mcu:hil-status',
+                                );
+                              }
+                            });
+                        }
+                      }}
+                      className={`w-full h-[28px] rounded-[3px] border text-[11.5px] font-semibold transition-colors ${
+                        !mcuClickable
+                          ? 'bg-[#181E29]/80 border-[#2B3544] text-[#687A90] opacity-60 cursor-not-allowed'
+                          : controlSource === 'mcu'
+                            ? 'bg-[#00B4D8]/24 border-[#00B4D8] text-white shadow-[inset_0_1px_0_rgba(124,230,252,0.28),0_0_10px_rgba(0,180,216,0.22)] cursor-pointer'
+                            : 'bg-[#070C15]/60 border-[#2E435E] text-[#A6BCD4] hover:border-[#4A6B92] hover:text-white cursor-pointer'
+                      }`}
+                    >
+                      {t('globalTopChrome.McuSimulation')}
+                    </button>
+                  </DesktopClientHoverTip>
+                </div>
+              </div>
+            </>
+          )}
 
           {controlSource === 'direct' ? (
             <div className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="text-[11.5px] font-semibold text-[#EEF4FC]">快捷键位绑定</span>
-                <button type="button" onClick={resetKeyBindings} className="text-[10.5px] text-[#7CE6FC] hover:underline cursor-pointer">恢复默认</button>
+                <span className="text-[11.5px] font-semibold text-[#EEF4FC]">{t('globalTopChrome.KeyBindings')}</span>
+                <button type="button" onClick={resetKeyBindings} className="text-[10.5px] text-[#7CE6FC] hover:underline cursor-pointer">{t('settings.Defaults')}</button>
               </div>
               <div className="grid grid-cols-2 gap-2 items-center">
                 <div className="flex flex-col items-center gap-1">
@@ -705,36 +719,52 @@ export function QuickSimPopover({
                     {renderKeyCap('moveBackward', 'primary', 32)}
                     {renderKeyCap('moveRight', 'primary', 32)}
                   </div>
-                  <span className="text-[10px] text-[#95ABC6]">底盘移动</span>
+                  <span className="text-[10px] text-[#95ABC6]">{t('globalTopChrome.Movement')}</span>
                 </div>
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2"><span className="text-[11px] text-[#B4C6DA]">逆时针小陀螺</span>{renderKeyCap('spinTopCcw', 'cyan', 58)}</div>
-                  <div className="flex items-center justify-between gap-2"><span className="text-[11px] text-[#B4C6DA]">顺时针小陀螺</span>{renderKeyCap('spinTopCw', 'cyan', 58)}</div>
-                  {hasJumpCap && <div className="flex items-center justify-between gap-2"><span className="text-[11px] text-[#B4C6DA]">跳跃</span>{renderKeyCap('jump', 'gold', 58)}</div>}
+                  <div className="flex items-center justify-between gap-2"><span className="text-[11px] text-[#B4C6DA]">{t('keyBindings.SpinCcw')}</span>{renderKeyCap('spinTopCcw', 'cyan', 58)}</div>
+                  <div className="flex items-center justify-between gap-2"><span className="text-[11px] text-[#B4C6DA]">{t('keyBindings.SpinCw')}</span>{renderKeyCap('spinTopCw', 'cyan', 58)}</div>
+                  {hasJumpCap && <div className="flex items-center justify-between gap-2"><span className="text-[11px] text-[#B4C6DA]">{t('keyBindings.Jump')}</span>{renderKeyCap('jump', 'gold', 58)}</div>}
                 </div>
               </div>
               {hasFoldCap && (
                 <div className="grid grid-cols-2 gap-2 pt-1 border-t border-[#1C2F47]">
-                  <div className="flex items-center justify-center gap-2"><span className="text-[11px] text-[#B4C6DA]">折叠</span>{renderKeyCap('fold', 'gold', 38)}</div>
-                  <div className="flex items-center justify-center gap-2"><span className="text-[11px] text-[#B4C6DA]">展开</span>{renderKeyCap('unfold', 'gold', 38)}</div>
+                  <div className="flex items-center justify-center gap-2"><span className="text-[11px] text-[#B4C6DA]">{t('keyBindings.Fold')}</span>{renderKeyCap('fold', 'gold', 38)}</div>
+                  <div className="flex items-center justify-center gap-2"><span className="text-[11px] text-[#B4C6DA]">{t('keyBindings.Unfold')}</span>{renderKeyCap('unfold', 'gold', 38)}</div>
                 </div>
               )}
               {hasLegsCap && (
                 <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-[#1C2F47]">
-                  <div className="flex items-center justify-center gap-1.5"><span className="text-[11px] text-[#B4C6DA]">低腿姿</span>{renderKeyCap('legLow', 'gold', 34)}</div>
-                  <div className="flex items-center justify-center gap-1.5"><span className="text-[11px] text-[#B4C6DA]">中腿姿</span>{renderKeyCap('legMiddle', 'gold', 34)}</div>
-                  <div className="flex items-center justify-center gap-1.5"><span className="text-[11px] text-[#B4C6DA]">高腿姿</span>{renderKeyCap('legHigh', 'gold', 34)}</div>
+                  <div className="flex items-center justify-center gap-1.5"><span className="text-[11px] text-[#B4C6DA]">{t('keyBindings.LegLow')}</span>{renderKeyCap('legLow', 'gold', 34)}</div>
+                  <div className="flex items-center justify-center gap-1.5"><span className="text-[11px] text-[#B4C6DA]">{t('keyBindings.LegMiddle')}</span>{renderKeyCap('legMiddle', 'gold', 34)}</div>
+                  <div className="flex items-center justify-center gap-1.5"><span className="text-[11px] text-[#B4C6DA]">{t('keyBindings.LegHigh')}</span>{renderKeyCap('legHigh', 'gold', 34)}</div>
                 </div>
               )}
             </div>
           ) : (
             <div className="space-y-1.5">
+              {capabilities.availableMcuBackends.length > 1 && (
+                <div className="flex items-center gap-3" data-mcu-backends>
+                  <span className="shrink-0 text-[11px] font-semibold text-[#DCE8F5]">{t('mcu.Backend')}</span>
+                  <NativeSegmentedSelector
+                    value={mcuBackend}
+                    height={28}
+                    options={capabilities.availableMcuBackends.map((id) => ({
+                      value: id,
+                      label: MCU_BACKEND_LABELS[id],
+                      disabled: !canControl || !!busyBoardId || mcuRuntime.phase === 'starting',
+                      title: id === mcuBackend ? undefined : t('mcu.RestartOnSwitch'),
+                    }))}
+                    onChange={setMcuBackend}
+                  />
+                </div>
+              )}
               <input
                 ref={elfPickerRef}
                 type="file"
                 accept=".elf"
                 className="hidden"
-                aria-label="选择固件 ELF 文件"
+                aria-label={t('mcu.ChooseElf')}
                 onChange={handleElfFileSelected}
               />
               {orderedMcuBoards.length === 0 ? (
@@ -744,7 +774,7 @@ export function QuickSimPopover({
                     data-mcu-error-banner
                   >
                     <AlertTriangle className="w-3.5 h-3.5 text-[#E63946] shrink-0 mt-0.5" />
-                    <span>{mcuRuntime.error || '单片机仿真启动异常'}</span>
+                    <span>{mcuRuntime.error || t('mcu.StartFailed')}</span>
                   </div>
                 ) : (
                   <div
@@ -752,7 +782,7 @@ export function QuickSimPopover({
                     data-mcu-starting-banner
                   >
                     <span className="w-2 h-2 rounded-full bg-[#F4C461] animate-pulse shrink-0" />
-                    <span>单片机仿真启动中…</span>
+                    <span>{t('mcu.Starting')}</span>
                   </div>
                 )
               ) : (
@@ -762,30 +792,21 @@ export function QuickSimPopover({
                     board={board}
                     isStarting={mcuRuntime.phase === 'starting' || mcuRuntime.phase === 'idle'}
                     disabled={busyBoardId === board.boardId}
-                    activeFlashBoardId={flashingBoardId}
-                    elfPathDraft={firmwareDrafts[board.boardId] ?? board.firmwarePath ?? ''}
-                    onElfPathChange={(v) =>
-                      setFirmwareDrafts((prev) => ({
-                        ...prev,
-                        [board.boardId]: v,
-                      }))
-                    }
+                    activeFlashBoardId={drawer?.boardId ?? null}
+                    elfPathDraft={drawer?.path ?? board.firmwarePath ?? ''}
+                    onElfPathChange={(path) => setFlash({ profileId: selectedProfileId, boardId: board.boardId, path })}
                     onToggleFlashDrawer={(boardId) => {
-                      setFirmwareDrafts((prev) => ({
-                        ...prev,
-                        [boardId]: prev[boardId] ?? board.firmwarePath ?? '',
-                      }));
-                      setFlashingBoardId((cur) => (cur === boardId ? null : boardId));
+                      setFlash(drawer?.boardId === boardId ? null : { profileId: selectedProfileId, boardId });
                     }}
                     onPickElfFile={(boardId) => {
-                      elfPickerBoardRef.current = boardId;
+                      elfPickerBoardRef.current = { profileId: selectedProfileId, boardId };
                       elfPickerRef.current?.click();
                     }}
-                    onSubmitFlashElf={(boardId) => void handleFlashFirmware(boardId)}
+                    onSubmitFlashElf={(boardId) => void handleFlashFirmware(boardId, drawer?.path ?? board.firmwarePath ?? '')}
                     onResetBoard={(boardId) => void commands.restartMcuBoard?.(boardId)}
                     onRestoreFirmware={(boardId) => void handleRestoreDefaultFirmware(boardId)}
                     onClearStorage={(boardId) => void handleClearBoardStorage(boardId)}
-                    onToggleGdb={(boardId, enabled) => void commands.toggleMcuGdb?.(boardId, enabled)}
+                    onToggleGdb={capabilities.canUseOpenOcd ? (boardId, enabled) => void commands.toggleMcuGdb?.(boardId, enabled) : undefined}
                   />
                 ))
               )}
@@ -794,7 +815,7 @@ export function QuickSimPopover({
         </section>
 
         {/* SECTION 3: Algorithm Peripherals (MCU simulation mode ONLY; hidden in direct control) */}
-        {controlSource === 'mcu' && (
+        {controlSource === 'mcu' && sensorsUnlocked && (
           <>
             <div className="h-px bg-[#253852]" />
 
@@ -809,7 +830,7 @@ export function QuickSimPopover({
               onRefreshWslDistros={() => void handleRefreshWslDistros()}
               onWakeupDesktop={handleWakeup}
               onDownloadDesktop={handleDownload}
-              onCopyNotice={(txt) => pushToast('success', `已复制：${txt}`, 2200, 'sim:copy')}
+              onCopyNotice={(txt) => pushToast('success', t('globalTopChrome.Copied', txt), 2200, 'sim:copy')}
             />
           </>
         )}
@@ -820,7 +841,7 @@ export function QuickSimPopover({
         <section className="space-y-2">
           <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[#EEF4FC]">
             <Sliders className="w-3.5 h-3.5 text-[#7CE6FC]" />
-            <span>{controlSource === 'direct' ? '直控参数设置' : '仿真参数设置'}</span>
+            <span>{controlSource === 'direct' ? t('globalTopChrome.DirectParamSettings') : t('globalTopChrome.SimParamSettings')}</span>
           </div>
 
           {controlSource === 'direct' ? (
@@ -831,17 +852,17 @@ export function QuickSimPopover({
                 data-sim-card="drive"
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-[11.5px] font-semibold text-[#EEF4FC]">直控运动</span>
+                  <span className="text-[11.5px] font-semibold text-[#EEF4FC]">{t('globalTopChrome.DirectControl')}</span>
                   <button
                     type="button"
                     onClick={resetDriveParams}
                     className="text-[10.5px] text-[#7CE6FC] hover:underline cursor-pointer"
                   >
-                    恢复默认
+                    {t('settings.Defaults')}
                   </button>
                 </div>
                 <TacticalNumberSlider
-                  label="最大速度"
+                  label={t('globalTopChrome.MaxSpeed')}
                   labelClassName="!w-[76px]"
                   min={0.5}
                   max={6.0}
@@ -852,7 +873,7 @@ export function QuickSimPopover({
                   onChange={(directControlMoveSpeedMps) => patchParams({ directControlMoveSpeedMps })}
                 />
                 <TacticalNumberSlider
-                  label="小陀螺转速"
+                  label={t('globalTopChrome.SpinRate')}
                   labelClassName="!w-[76px]"
                   min={0}
                   max={25}
@@ -863,7 +884,7 @@ export function QuickSimPopover({
                   onChange={(directControlSpinRateRadS) => patchParams({ directControlSpinRateRadS })}
                 />
                 <TacticalNumberSlider
-                  label="移动加速度"
+                  label={t('globalTopChrome.MoveAccel')}
                   labelClassName="!w-[76px]"
                   min={1}
                   max={50}
@@ -874,7 +895,7 @@ export function QuickSimPopover({
                   onChange={(directControlMoveAccelMps2) => patchParams({ directControlMoveAccelMps2 })}
                 />
                 <TacticalNumberSlider
-                  label="旋转加速度"
+                  label={t('globalTopChrome.SpinAccel')}
                   labelClassName="!w-[76px]"
                   min={5}
                   max={300}
@@ -886,7 +907,7 @@ export function QuickSimPopover({
                 />
                 {hasJumpCap && (
                   <TacticalNumberSlider
-                    label="跳跃高度"
+                    label={t('globalTopChrome.JumpHeight')}
                     labelClassName="!w-[76px]"
                     min={0.1}
                     max={1.0}
@@ -898,7 +919,7 @@ export function QuickSimPopover({
                   />
                 )}
                 <TacticalNumberSlider
-                  label="车轮摩擦"
+                  label={t('globalTopChrome.WheelFriction')}
                   labelClassName="!w-[76px]"
                   min={0.01}
                   max={3.0}
@@ -910,13 +931,13 @@ export function QuickSimPopover({
                 />
                 <div className="pt-0.5 space-y-0.5">
                   <TacticalToggleSwitch
-                    title="超级电容"
+                    title={t('globalTopChrome.SuperCap')}
                     compact
                     checked={params.superCapEnabled}
                     onChange={(superCapEnabled) => patchParams({ superCapEnabled })}
                   />
                   <TacticalToggleSwitch
-                    title="无限功率"
+                    title={t('globalTopChrome.UnlimitedPower')}
                     compact
                     checked={params.chassisUnlimitedPower}
                     onChange={(chassisUnlimitedPower) => patchParams({ chassisUnlimitedPower })}
@@ -930,17 +951,17 @@ export function QuickSimPopover({
                 data-sim-card="launcher"
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-[11.5px] font-semibold text-[#EEF4FC]">发射机构</span>
+                  <span className="text-[11.5px] font-semibold text-[#EEF4FC]">{t('globalTopChrome.Launcher')}</span>
                   <button
                     type="button"
                     onClick={resetLauncherParams}
                     className="text-[10.5px] text-[#7CE6FC] hover:underline cursor-pointer"
                   >
-                    恢复默认
+                    {t('settings.Defaults')}
                   </button>
                 </div>
                 <TacticalNumberSlider
-                  label="弹丸初速"
+                  label={t('globalTopChrome.MuzzleSpeed')}
                   labelClassName="!w-[76px]"
                   min={10}
                   max={35}
@@ -951,7 +972,7 @@ export function QuickSimPopover({
                   onChange={(projectileMuzzleSpeedMps) => patchParams({ projectileMuzzleSpeedMps })}
                 />
                 <TacticalNumberSlider
-                  label="射击频率"
+                  label={t('globalTopChrome.FireRate')}
                   labelClassName="!w-[76px]"
                   min={1}
                   max={30}
@@ -962,7 +983,7 @@ export function QuickSimPopover({
                   onChange={(directControlFireRateHz) => patchParams({ directControlFireRateHz })}
                 />
                 <TacticalNumberSlider
-                  label="弹速极差"
+                  label={t('globalTopChrome.SpeedRange')}
                   labelClassName="!w-[76px]"
                   min={0}
                   max={5}
@@ -973,7 +994,7 @@ export function QuickSimPopover({
                   onChange={(projectileSpeedRangeMps) => patchParams({ projectileSpeedRangeMps })}
                 />
                 <TacticalNumberSlider
-                  label="弹道散布"
+                  label={t('globalTopChrome.Dispersion')}
                   labelClassName="!w-[76px]"
                   valueBoxClassName="w-[116px]"
                   min={0}
@@ -981,11 +1002,11 @@ export function QuickSimPopover({
                   step={1}
                   precision={0}
                   value={params.dispersionDistanceM}
-                  formatDisplayValue={(v) => (v <= 0 ? '无散布' : `${Math.round(v)}m - 小装甲板`)}
+                  formatDisplayValue={(v) => (v <= 0 ? t('globalTopChrome.NoSpread') : t('globalTopChrome.SmallPlateDistance', Math.round(v)))}
                   onChange={(dispersionDistanceM) => patchParams({ dispersionDistanceM })}
                 />
                 <TacticalToggleSwitch
-                  title="枪口热量保护"
+                  title={t('globalTopChrome.HeatProtection')}
                   compact
                   checked={params.directControlHeatProtectionEnabled}
                   onChange={(directControlHeatProtectionEnabled) =>
@@ -1000,27 +1021,27 @@ export function QuickSimPopover({
                 data-sim-card="aim"
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-[11.5px] font-semibold text-[#EEF4FC]">瞄准设置</span>
+                  <span className="text-[11.5px] font-semibold text-[#EEF4FC]">{t('globalTopChrome.AimSettings')}</span>
                   <button
                     type="button"
                     onClick={resetAimParams}
                     className="text-[10.5px] text-[#7CE6FC] hover:underline cursor-pointer"
                   >
-                    恢复默认
+                    {t('settings.Defaults')}
                   </button>
                 </div>
                 <div className="flex items-center gap-2 min-h-[26px]">
                   <span className="shrink-0 w-[76px] text-[11.5px] text-[#C5D8EC] whitespace-nowrap">
-                    辅助自瞄
+                    {t('globalTopChrome.AutoAim')}
                   </span>
                   <div className="flex-1 min-w-0">
                     <NativeSegmentedSelector<AutoAimMode>
                       height={24}
                       value={params.autoAimMode}
                       options={[
-                        { value: 'off', label: '关闭' },
-                        { value: 'enemy', label: '仅敌方' },
-                        { value: 'both', label: '全部' },
+                        { value: 'off', label: t('roomModels.Off') },
+                        { value: 'enemy', label: t('globalTopChrome.Enemy') },
+                        { value: 'both', label: t('globalTopChrome.Both') },
                       ]}
                       onChange={(autoAimMode) => patchParams({ autoAimMode })}
                     />
@@ -1028,7 +1049,7 @@ export function QuickSimPopover({
                 </div>
                 {params.autoAimMode !== 'off' && (
                   <TacticalNumberSlider
-                    label="自瞄视场"
+                    label={t('globalTopChrome.AutoAimFov')}
                     labelClassName="!w-[76px]"
                     min={10}
                     max={120}
@@ -1049,17 +1070,17 @@ export function QuickSimPopover({
                 data-sim-card="mcu-energy"
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-[11.5px] font-semibold text-[#EEF4FC]">底盘与能量</span>
+                  <span className="text-[11.5px] font-semibold text-[#EEF4FC]">{t('mcu.ChassisEnergy')}</span>
                   <button
                     type="button"
                     onClick={resetMcuEnergyParams}
                     className="text-[10.5px] text-[#7CE6FC] hover:underline cursor-pointer"
                   >
-                    恢复默认
+                    {t('settings.Defaults')}
                   </button>
                 </div>
                 <TacticalNumberSlider
-                  label="车轮摩擦"
+                  label={t('globalTopChrome.WheelFriction')}
                   labelClassName="!w-[76px]"
                   min={0.01}
                   max={3.0}
@@ -1070,7 +1091,7 @@ export function QuickSimPopover({
                   onChange={updateMcuWheelFriction}
                 />
                 <TacticalNumberSlider
-                  label="供电电压"
+                  label={t('mcu.SupplyVoltage')}
                   labelClassName="!w-[76px]"
                   min={18}
                   max={26}
@@ -1081,7 +1102,7 @@ export function QuickSimPopover({
                   onChange={updateMcuSupplyVoltage}
                 />
                 <TacticalNumberSlider
-                  label="电池内阻"
+                  label={t('mcu.BatteryResistance')}
                   labelClassName="!w-[76px]"
                   min={0}
                   max={100}
@@ -1093,13 +1114,13 @@ export function QuickSimPopover({
                 />
                 <div className="pt-0.5 space-y-0.5">
                   <TacticalToggleSwitch
-                    title="超级电容"
+                    title={t('globalTopChrome.SuperCap')}
                     compact
                     checked={params.superCapEnabled}
                     onChange={(superCapEnabled) => patchParams({ superCapEnabled })}
                   />
                   <TacticalToggleSwitch
-                    title="无限功率"
+                    title={t('globalTopChrome.UnlimitedPower')}
                     compact
                     checked={params.chassisUnlimitedPower}
                     onChange={(chassisUnlimitedPower) => patchParams({ chassisUnlimitedPower })}
@@ -1113,17 +1134,17 @@ export function QuickSimPopover({
                 data-sim-card="mcu-spread"
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-[11.5px] font-semibold text-[#EEF4FC]">弹道散布</span>
+                  <span className="text-[11.5px] font-semibold text-[#EEF4FC]">{t('globalTopChrome.Dispersion')}</span>
                   <button
                     type="button"
                     onClick={resetMcuSpreadParams}
                     className="text-[10.5px] text-[#7CE6FC] hover:underline cursor-pointer"
                   >
-                    恢复默认
+                    {t('settings.Defaults')}
                   </button>
                 </div>
                 <TacticalNumberSlider
-                  label="弹速极差"
+                  label={t('globalTopChrome.SpeedRange')}
                   labelClassName="!w-[76px]"
                   min={0}
                   max={5}
@@ -1134,7 +1155,7 @@ export function QuickSimPopover({
                   onChange={(projectileSpeedRangeMps) => patchParams({ projectileSpeedRangeMps })}
                 />
                 <TacticalNumberSlider
-                  label="弹道散布"
+                  label={t('globalTopChrome.Dispersion')}
                   labelClassName="!w-[76px]"
                   valueBoxClassName="w-[116px]"
                   min={0}
@@ -1142,7 +1163,7 @@ export function QuickSimPopover({
                   step={1}
                   precision={0}
                   value={params.dispersionDistanceM}
-                  formatDisplayValue={(v) => (v <= 0 ? '无散布' : `${Math.round(v)}m - 小装甲板`)}
+                  formatDisplayValue={(v) => (v <= 0 ? t('globalTopChrome.NoSpread') : t('globalTopChrome.SmallPlateDistance', Math.round(v)))}
                   onChange={(dispersionDistanceM) => patchParams({ dispersionDistanceM })}
                 />
               </div>
@@ -1159,7 +1180,7 @@ export function QuickSimPopover({
               variant="secondary"
               active={isLoggedInRobot && openOverlays.oscilloscope}
               disabled={!isLoggedInRobot}
-              title={!isLoggedInRobot ? '请先登录机器人后再打开实时示波器' : undefined}
+              title={!isLoggedInRobot ? t('globalTopChrome.ScopeRequiresRobot') : undefined}
               className="w-full"
               data-quick-sim-oscilloscope-btn
               onClick={() => {
@@ -1168,13 +1189,13 @@ export function QuickSimPopover({
               }}
             >
               <Activity className="w-3.5 h-3.5" />
-              <span>{isLoggedInRobot && openOverlays.oscilloscope ? '关闭示波器' : '实时示波器'}</span>
+              <span>{isLoggedInRobot && openOverlays.oscilloscope ? t('globalTopChrome.CloseScope') : t('globalTopChrome.Oscilloscope')}</span>
             </TacticalActionBtn>
             <TacticalActionBtn
               variant="secondary"
               active={isLoggedInRobot && openOverlays.positionIndicators}
               disabled={!isLoggedInRobot}
-              title={!isLoggedInRobot ? '请先登录机器人后再打开 3D 位置指示' : undefined}
+              title={!isLoggedInRobot ? t('globalTopChrome.IndicatorsRequireRobot') : undefined}
               className="w-full"
               data-quick-sim-position-indicators-btn
               onClick={() => {
@@ -1185,8 +1206,8 @@ export function QuickSimPopover({
               <Crosshair className="w-3.5 h-3.5" />
               <span>
                 {isLoggedInRobot && openOverlays.positionIndicators
-                  ? '关闭位置指示'
-                  : '3D 位置指示'}
+                  ? t('globalTopChrome.CloseIndicators')
+                  : t('diagnostics.TabIndicators')}
               </span>
             </TacticalActionBtn>
           </div>
@@ -1201,7 +1222,7 @@ export function QuickSimPopover({
                 }
               }}
             >
-              一键扶正
+              {t('globalTopChrome.RightRobot')}
             </TacticalActionBtn>
             <TacticalActionBtn
               variant="primary"
@@ -1213,7 +1234,7 @@ export function QuickSimPopover({
                 }
               }}
             >
-              回到出生点
+              {t('globalTopChrome.ReturnToSpawn')}
             </TacticalActionBtn>
           </div>
         </section>

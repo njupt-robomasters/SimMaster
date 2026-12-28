@@ -1,9 +1,9 @@
 # Third-Party Licenses, Asset Attributions & Trademark Notices
 
-> **许可分界声明（Dual-Licensing Scope）**：
-> - **SimMaster 源代码、构建与打包脚本、通信协议与原创文档**采用 **MIT License**（见根目录 [LICENSE](./LICENSE)）。
+> **许可范围**
+> - 除另有标注外，**SimMaster 源代码、构建与打包脚本、通信协议与原创文档**采用 [MIT License](./LICENSE)。`backend/qemu-mcu/` 中标有 `SPDX-License-Identifier: GPL-2.0-or-later` 的源码按 **GPL-2.0-or-later** 分发。
 > - **源自 DJI / RoboMaster 官方图纸与高校战队开源机械结构的 3D 赛场、道具与战车衍生资产**（`assets/arenas/`、`assets/robots/`）沿用 **CC BY-NC-SA 4.0**（署名-非商业-相同方式共享），**严禁商用**。
-> - **桌面发行包**随附的第三方原始许可全文归档于 `licenses/`（`chromium.html`、`electron-LICENSE.txt`、`koffi-LICENSE.txt`、`mujoco-LICENSE.txt`）。下表仅列随仓库或发行包分发的运行时组件与资产；开发期构建/测试工具不随发行包分发。
+> - **桌面发行包**在 `licenses/` 提供 Chromium、Electron、Koffi 和 MuJoCo 许可。QEMU、Renode 与 OpenOCD 脚本的许可位置见[第 3 节](#3-单片机协同仿真与虚拟调试组件)。下表仅列随仓库或发行包分发的组件与资产。
 
 ---
 
@@ -61,8 +61,12 @@
 
 ## 3. 单片机协同仿真与虚拟调试组件
 
-- **RMPP 出厂固件**：由战队提供，离线适配 2027 裁判通信协议并裁剪调试符号；机器人包内的 `firmware/*.elf` 由对应固件作者保留权利。
-- **Renode 1.17.1**：随桌面发行包提供完整便携运行时（`resources/runtime/renode/`）及其组件许可文件；主程序采用 BSD-3-Clause，Copyright © Antmicro，https://github.com/renode/renode 。
+本节的 `runtime/` 目录位于桌面包的 `resources/` 下。macOS 对应 `SimMaster.app/Contents/Resources/`。
+
+- **rmpp 出厂固件** 由 [南京邮电大学 Potential 战队](https://github.com/njupt-robomasters/rmpp) 提供。2027 版适配裁判通信协议，打包时移除 DWARF 调试信息并保留 ELF 符号表。选装的原始 ELF 与哈希清单位于 `runtime/firmware/original/`。固件权利归对应作者所有。
+- **[QEMU](https://www.qemu.org/) 9.2.4**（选装）包含 SimMaster STM32 机器和 TCG，主程序采用 GPL-2.0-or-later。随包提供 `runtime/qemu/{COPYING,COPYING.LIB,NOTICE,LICENSES/}`。同版 `SimMaster-<version>-qemu-source.zip` 附对应源码、构建脚本、依赖及校验记录。
+- **QEMU 依赖** 包括 dtc `b6910bec`。Apple Silicon 包还静态链接 GLib 2.82.5、proxy-libintl 0.4、PCRE2 10.45 与 libffi 3.4.8。各组件的来源与哈希见 `runtime/qemu/NOTICE`，相应许可见 `runtime/qemu/LICENSES/`。
+- **[Renode](https://github.com/renode/renode) 1.17.1** 随桌面发行包提供完整便携运行时与组件许可（`runtime/renode/`）。主程序采用 BSD-3-Clause，Copyright © Antmicro。
 - **SimMaster.OpenOcd & OpenOCD 配置脚本**：`SimMaster.OpenOcd` 为本项目虚拟调试桥；`openocd_proxy/scripts/` 脚本取自 [Sysprogs OpenOCD 0.12.0](https://github.com/sysprogs/openocd)（2025-12-11），随附 GPL-2.0-or-later 许可 `COPYING`（其中 NanoXplore 两份配置适用 `BSD-3-Clause.txt`，7 份脚本已标注依赖路径修订，`interface/simmaster.cfg` 为本项目原创）。
 
 ---

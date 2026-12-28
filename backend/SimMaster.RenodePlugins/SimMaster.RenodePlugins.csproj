@@ -16,8 +16,10 @@
     <Renode>$(MSBuildProjectDirectory)\..\..\tools\$(RenodePlatform)\renode</Renode>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../SimMaster.Core/Boards/*.board.json" LogicalName="SimMaster.Boards.%(Filename).json" WithCulture="false" />
     <Compile Include="../SimMaster.Core/BoardProfile.cs" />
     <Compile Include="*.cs" />
+    <Reference Include="$(Renode)\System.Text.Json.dll" Private="false" />
     <Reference Include="$(Renode)\Microsoft.Win32.Primitives.dll" Private="false" />
     <Compile Include="..\SimMaster.Mcu\Storage\FlashImage.cs;..\SimMaster.Mcu\Storage\W25Q64.cs" />
     <Reference Include="$(Renode)\Infrastructure.dll;$(Renode)\System.Private.CoreLib.dll;$(Renode)\System.Runtime.dll;$(Renode)\System.ComponentModel.Primitives.dll;$(Renode)\System.Net.*.dll;$(Renode)\System.Collections*.dll;$(Renode)\System.Linq.dll;$(Renode)\System.Console.dll;$(Renode)\System.Diagnostics.Process.dll;$(Renode)\System.Numerics.Vectors.dll;$(Renode)\Migrant.dll;$(Renode)\System.Memory.dll;$(Renode)\System.Threading*.dll;$(Renode)\System.Text.Encoding*.dll;$(Renode)\System.Runtime.InteropServices.dll" Private="false" />

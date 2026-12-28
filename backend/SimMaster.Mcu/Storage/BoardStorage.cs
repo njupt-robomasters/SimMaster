@@ -4,13 +4,13 @@ namespace SimMaster.Mcu;
 
 public sealed class BoardStorage
 {
-    private readonly RenodeBoard board;
+    private readonly McuBoard board;
     internal string DirectoryPath { get; }
-    private string OverridePath => Path.Combine(DirectoryPath, "firmware.elf");
+    public string OverridePath => Path.Combine(DirectoryPath, "firmware.elf");
     public string FirmwarePath => File.Exists(OverridePath) ? OverridePath : board.FactoryElf;
     public bool HasUserFirmware => File.Exists(OverridePath);
 
-    public BoardStorage(string configDir, string profileId, RenodeBoard board)
+    public BoardStorage(string configDir, string profileId, McuBoard board)
     {
         CheckId(profileId);
         CheckId(board.BoardId);

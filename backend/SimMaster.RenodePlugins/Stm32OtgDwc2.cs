@@ -396,7 +396,11 @@ public sealed class Stm32OtgDwc2 : IDoubleWordPeripheral, IKnownSize
         packetEnd = rxOffset + length;
         rxStatus = (uint)rxTarget | (uint)length << 4 | (setup ? 6u : 2u) << 17;
         Reg(Global) |= RxLevel;
-        uint remaining = (Reg(control + Transfer) & SizeMask) - (uint)length;
+        // Cube's non-DMA PCD can reuse the remaining EP0 SETUP slots after SET_ADDRESS.
+        uint size = Reg(control + Transfer), slots = (size >> 29) & 3;
+        uint bytes = size & SizeMask;
+        uint remaining = bytes - Math.Min(bytes, (uint)length);
+        if (setup && slots > 0) remaining |= (slots - 1) << 29;
         Reg(control + Transfer) = remaining;
     }
 

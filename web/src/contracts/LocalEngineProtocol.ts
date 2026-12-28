@@ -1,4 +1,4 @@
-import type { ClientKind, ControlLeaseState, EngineCapabilities } from './EngineCapabilities';
+import type { ClientKind, ControlLeaseState, EngineCapabilities, McuBackend } from './EngineCapabilities';
 import type { GpuAdapterInfo, QuatTuple, RenderQualityConfig, Vec3Tuple } from './IRenderBackend';
 import type {
   CameraLiveSettings,
@@ -74,6 +74,7 @@ export const LOCAL_ENGINE_CLIENT_MESSAGE_TYPES = [
   'mcu.startHil',
   'mcu.stopHil',
   'mcu.updateConfig',
+  'mcu.scopeSubscribe',
   'mcu.loadFirmware',
   'mcu.resetBoard',
   'mcu.openOcdToggle',
@@ -266,6 +267,10 @@ export interface SimRemotePosesPayload {
 }
 
 export interface McuStartHilPayload {
+  backend?: McuBackend | null;
+  gdbEnabled?: boolean | null;
+  gdbPort?: number | null;
+  tclPort?: number | null;
   arenaId?: string | null;
   profileId?: string | null;
   robotId?: number | null;
@@ -282,6 +287,10 @@ export interface McuStartHilPayload {
   superCapEnabled?: boolean | null;
   muzzleSpeedRangeMps?: number | null;
   ballisticDispersionDistM?: number | null;
+}
+
+export interface McuScopeSubscribePayload {
+  enabled: boolean;
 }
 
 export interface McuUpdateConfigPayload {
@@ -406,7 +415,34 @@ export interface McuCapacitorTelemetry {
   targetPowerW: number;
 }
 
+export interface McuScopeSample {
+  mcuTimeUs: number;
+  position: Vec3Tuple;
+  orientation: QuatTuple;
+  linearVelocity: Vec3Tuple;
+  angularVelocity: Vec3Tuple;
+  gimbalYawRad: number;
+  gimbalPitchRad: number;
+  motors: McuMotorTelemetry[];
+  energy: McuEnergyTelemetry;
+  battery: McuBatteryTelemetry;
+  capacitor: McuCapacitorTelemetry;
+  launcherRateHz: number;
+  lastShotSpeedMps?: number | null;
+  shotCount: number;
+}
+
 export interface McuHilPosePayload {
+  phase?: McuHilStatusPayload['phase'];
+  rtf?: number;
+  loadPct?: number;
+  hostCpuPct?: number;
+  cpuUsagePct?: number;
+  gdbEnabled?: boolean;
+  gdbBoardId?: string | null;
+  gdbPort?: number;
+  backend?: McuBackend | null;
+  scopeSamples?: McuScopeSample[] | null;
   running: boolean;
   robotId: number;
   profileId: string;
@@ -447,7 +483,17 @@ export interface McuHilStatusPayload {
   robotId: number;
   localRobotTimeScale: number;
   publishHz: number;
-  renodeAvailable: boolean;
+  backend: McuBackend | null;
+  phase?: 'idle' | 'starting' | 'running' | 'stopping' | 'error';
+  cpuLoadPct?: number;
+  loadPct?: number;
+  hostCpuPct?: number;
+  cpuUsagePct?: number;
+  rtf?: number;
+  gdbEnabled?: boolean;
+  gdbBoardId?: string | null;
+  gdbPort?: number;
+  tclPort?: number;
   propJointCount: number;
   activeRemoteCount: number;
   systemCpuPct?: number;
@@ -501,7 +547,7 @@ export interface EngineNetRelayPayload {
 
 export interface EngineLogsBundleResp {
   engineLogText: string;
-  renodeLogText: string;
+  mcuLogText: string;
   renderLogText: string;
   generatedAtIso: string;
   desktopLogText?: string;
@@ -545,6 +591,7 @@ export interface LocalEngineClientPayloadMap {
   'mcu.startHil': McuStartHilPayload;
   'mcu.stopHil': McuStopHilPayload;
   'mcu.updateConfig': McuUpdateConfigPayload;
+  'mcu.scopeSubscribe': McuScopeSubscribePayload;
   'mcu.loadFirmware': McuLoadFirmwarePayload;
   'mcu.resetBoard': McuResetBoardPayload;
   'mcu.openOcdToggle': McuOpenOcdTogglePayload;

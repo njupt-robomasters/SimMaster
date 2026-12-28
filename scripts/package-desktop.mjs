@@ -12,7 +12,7 @@
  * Usage:
  *   node scripts/package-desktop.mjs [--rid win-x64|linux-x64|osx-arm64] [--output <dir>]
  *                                    [--version <ver>] [--skip-zip] [--web-only] [--skip-web]
- *                                    [--dry-run]
+ *                                    [--dry-run] [--firmware-dir <dir>] [--extra-firmware-dir <dir>] [--with-qemu]
  */
 
 import crypto from 'node:crypto';
@@ -21,6 +21,10 @@ import fsSync from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { desktopLayout } from './desktop-layout.mjs';
+import { containsBoardProfiles, lockFactoryImages, stageDesktopFirmware, verifyPackagedQemu } from './desktop-firmware.mjs';
+import { configureMacBundle, includeMacLocale, macLocaleDirs, macLocaleRoot, signMacBundle } from './macos-bundle.mjs';
+import { boardDescriptionNames } from './board-repl.mjs';
 import {
   MUJOCO_VERSION,
   OPENOCD_CONFIGS,
@@ -39,6 +43,7 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const DESKTOP_ROOT = path.join(REPO_ROOT, 'desktop');
 const BUILD_ROOT = path.join(REPO_ROOT, 'build');
 const DESKTOP_BUILD_ROOT = path.join(BUILD_ROOT, 'desktop');
+const BOARD_ROOT = path.join(REPO_ROOT, 'backend', 'SimMaster.Core', 'Boards');
 
 const ALLOWED_ELECTRON_LOCALES = new Set(['en-US.pak', 'zh-CN.pak', 'zh-TW.pak']);
 const CF_PAGES_MAX_FILE_BYTES = 25 * 1024 * 1024; // Cloudflare Pages hard single-file limit (25 MiB)
@@ -145,6 +150,9 @@ export function parseArgs(argv) {
   let rid = detectHostRid();
   let releaseDir = path.join(REPO_ROOT, 'release');
   let versionOverride = null;
+  let firmwareDir = null;
+  let extraFirmwareDir = null;
+  let withQemu = false;
   let skipZip = false;
   let webOnly = false;
   let skipWeb = false;
@@ -162,6 +170,14 @@ export function parseArgs(argv) {
       webOnly = true;
     } else if (arg === '--skip-web') {
       skipWeb = true;
+    } else if (arg === '--with-qemu') {
+      withQemu = true;
+    } else if (/^--(?:extra-)?firmware-dir(?:=|$)/.test(arg)) {
+      const option = arg.split('=', 1)[0];
+      const dir = arg === option ? argv[++i] : arg.slice(option.length + 1);
+      if (!dir || dir.startsWith('-')) throw new Error(option + ' requires a directory.');
+      if (option === '--firmware-dir') firmwareDir = path.resolve(dir);
+      else extraFirmwareDir = path.resolve(dir);
     } else if (arg === '--dry-run') {
       dryRun = true;
     } else if (arg === '--no-electron-builder') {
@@ -191,6 +207,9 @@ export function parseArgs(argv) {
     spec: RID_SPECS[normalizedRid],
     releaseDir,
     versionOverride: versionOverride?.trim() || null,
+    firmwareDir,
+    extraFirmwareDir,
+    withQemu,
     skipZip,
     webOnly,
     skipWeb,
@@ -261,7 +280,7 @@ export function makeEngineStageFilter(engineRoot, spec = null) {
   };
 }
 
-function resolvePythonCommand() {
+export function resolvePythonCommand() {
   if (cachedPythonCmd) return cachedPythonCmd;
   const candidates = process.platform === 'win32'
     ? [
@@ -453,8 +472,7 @@ function isCompleteRenodeRuntimeDir(renodeDir, spec) {
   if (!isPortableRenodeInstalled(renodeDir, spec.renodeBin)) return false;
   const required = [
     'SimMaster.RenodePlugins.dll',
-    'f407.repl',
-    'h723.repl',
+    ...boardDescriptionNames(),
   ];
   return required.every((rel) => {
     const full = path.join(renodeDir, rel);
@@ -493,12 +511,14 @@ async function ensureSelfContainedEngineAndRuntimes(opts, sources) {
   const engineReady = isSelfContainedEngineDir(sources.engineSource, opts.spec);
   const proxyReady = sources.engineSource && hasOpenOcdProxy(path.join(sources.engineSource, 'runtime'), opts.spec);
   const renodeReady = isCompleteRenodeRuntimeDir(sources.renodeDir, opts.spec);
+  const boardsReady = !sources.qemuDir || (engineReady && await containsBoardProfiles(sources.engineSource, BOARD_ROOT));
   let currentSources = sources;
 
-  if (!engineReady || !renodeReady || !proxyReady) {
+  if (!engineReady || !renodeReady || !proxyReady || !boardsReady) {
     const reasons = [];
     if (!engineReady) reasons.push('self-contained .NET 8 engine');
     if (!proxyReady) reasons.push('OpenOCD launcher and scripts');
+    if (!boardsReady) reasons.push('current board profiles');
     if (!renodeReady) reasons.push('staged runtime/renode (SimMaster.RenodePlugins.dll + .repl)');
     console.log(`[package-desktop] Building ${reasons.join(' and ')} for ${opts.rid}...`);
 
@@ -535,6 +555,12 @@ async function ensureSelfContainedEngineAndRuntimes(opts, sources) {
     }
   }
 
+  if (opts.withQemu && !currentSources.qemuDir) {
+    throw new Error(`QEMU runtime missing. Run node scripts/build-qemu.mjs --rid ${opts.rid} before packaging.`);
+  }
+  if (currentSources.qemuDir && !await containsBoardProfiles(currentSources.engineSource, BOARD_ROOT)) {
+    throw new Error('Published SimMaster.Core.dll is missing the current board profiles.');
+  }
   return currentSources;
 }
 
@@ -594,6 +620,8 @@ function resolveRenderDir(rid, spec) {
 }
 
 function resolveSources(rid, spec) {
+  const layout = desktopLayout('.', spec);
+  const qemuDir = path.join(BUILD_ROOT, 'qemu', rid);
   const stagedRenodeCandidates = [
     path.join(BUILD_ROOT, 'backend', rid, 'publish', 'runtime', 'renode'),
     path.join(REPO_ROOT, 'backend', '.artifacts', 'publish', rid, 'runtime', 'renode'),
@@ -629,11 +657,12 @@ function resolveSources(rid, spec) {
       path.join(REPO_ROOT, 'backend', '.artifacts', rid, 'publish', 'SimMaster.Engine', 'release'),
       path.join(REPO_ROOT, 'backend', '.artifacts', rid, 'bin', 'SimMaster.Engine', 'release'),
     ]),
-    renderDir: resolveRenderDir(rid, spec),
+    renderDir: layout.nativeRender ? resolveRenderDir(rid, spec) : null,
+    qemuDir: exists(path.join(qemuDir, layout.qemuBin)) ? qemuDir : null,
     renodeDir: stagedRenodeDir || portableRenodeDir,
-    usbipAttachScript: firstExistingFile([
+    usbipAttachScript: layout.usbip ? firstExistingFile([
       path.join(REPO_ROOT, 'backend', 'SimMaster.Sensors', 'runtime', 'usbip_attach.py'),
-    ]),
+    ]) : null,
     mujocoDir: resolvePortableMujocoDir(spec.platformDir, spec.mujocoLib),
     licenseFile: firstExistingFile([
       path.join(REPO_ROOT, 'LICENSE'),
@@ -924,11 +953,11 @@ function stampWindowsPeResources(exePath, iconIcoPath, appVersion) {
   return 'skipped';
 }
 
-async function verifyNoRepoScriptsBundled(rootDir, { checkResourcesApp = true } = {}) {
+async function verifyNoRepoScriptsBundled(rootDir, { checkResourcesApp = true, appDir = path.join(rootDir, 'resources', 'app') } = {}) {
   const violations = [];
   const forbiddenDirs = [
     path.join(rootDir, 'scripts'),
-    ...(checkResourcesApp ? [path.join(rootDir, 'resources', 'app', 'scripts')] : []),
+    ...(checkResourcesApp ? [path.join(appDir, 'scripts')] : []),
   ];
   for (const d of forbiddenDirs) {
     if (exists(d)) violations.push(path.relative(rootDir, d));
@@ -964,7 +993,7 @@ async function verifyNoRepoScriptsBundled(rootDir, { checkResourcesApp = true } 
     }
   }
   if (checkResourcesApp) {
-    await scanDir(path.join(rootDir, 'resources', 'app'));
+    await scanDir(appDir);
   } else {
     await scanDir(rootDir);
   }
@@ -1038,7 +1067,7 @@ async function assertTrueZipMagic(zipPath) {
   }
 }
 
-async function createZipArchive(srcDir, destZip, { posixExec = false } = {}) {
+export async function createZipArchive(srcDir, destZip, { posixExec = false } = {}) {
   await fs.mkdir(path.dirname(destZip), { recursive: true });
   const tmpZip = path.join(path.dirname(destZip), `.${path.basename(destZip)}.tmp-${Date.now()}`);
   await fs.rm(tmpZip, { force: true });
@@ -1048,7 +1077,7 @@ async function createZipArchive(srcDir, destZip, { posixExec = false } = {}) {
     'import os, shutil, stat, sys, zipfile',
     'src, out, posix_flag = sys.argv[1], sys.argv[2], sys.argv[3] == "1"',
     'EXACT_EXEC_NAMES = {',
-    '    "SimMaster", "SimMaster.Engine", "openocd", "sim-child", "render",',
+    '    "SimMaster", "SimMaster.Engine", "openocd", "sim-child", "render", "qemu-system-arm",',
     '    "chrome_crashpad_handler", "chrome-sandbox",',
     '    "renode", "renode-test", "dotnet", "mono", "dxc", "glslangValidator",',
     '    "usbip_attach.py",',
@@ -1078,29 +1107,37 @@ async function createZipArchive(srcDir, destZip, { posixExec = false } = {}) {
     'with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:',
     '    for root, dirs, files in os.walk(src):',
     '        dirs.sort()',
-    '        files.sort()',
-    '        for name in files:',
+    // os.walk lists symlinks to directories in dirs, including Versions/Current
+    // and Framework.resources. Dropping them makes a signed Electron ZIP unusable.
+    '        links = [d for d in dirs if os.path.islink(os.path.join(root, d))] if posix_flag else []',
+    '        for name in sorted(files + links):',
     '            full = os.path.join(root, name)',
     '            rel = os.path.relpath(full, src).replace(os.sep, "/")',
+    '            compression = zipfile.ZIP_STORED if "/assets/audio/" in ("/" + rel) else zipfile.ZIP_DEFLATED',
     '            if os.path.islink(full) and posix_flag:',
     '                target = os.readlink(full)',
+    '                base = os.path.realpath(src)',
+    '                if os.path.isabs(target) or os.path.commonpath([base, os.path.realpath(full)]) != base:',
+    '                    raise ValueError("Unsafe archive symlink: " + rel)',
     '                zi = zipfile.ZipInfo(rel)',
     '                zi.create_system = 3',
-    '                zi.compress_type = zipfile.ZIP_DEFLATED',
+    '                zi.compress_type = zipfile.ZIP_STORED',
     '                zi.external_attr = (0o120777 << 16)',
     '                zf.writestr(zi, target.encode("utf-8"))',
     '                continue',
     '            if posix_flag:',
     '                st = os.stat(full)',
     '                zi = zipfile.ZipInfo.from_file(full, rel)',
-    '                zi.compress_type = zipfile.ZIP_DEFLATED',
+    '                zi.compress_type = compression',
     '                zi.create_system = 3',
     '                mode = 0o100755 if is_exec_entry(full, rel, st) else 0o100644',
+    '                if "/runtime/firmware/original/" in ("/" + rel) or ("/firmware/" in rel and rel.lower().endswith(".elf")):',
+    '                    mode = 0o100444',
     '                zi.external_attr = (mode << 16)',
     '                with open(full, "rb") as src_f, zf.open(zi, "w") as dst_f:',
     '                    shutil.copyfileobj(src_f, dst_f, 1024 * 1024)',
     '            else:',
-    '                zf.write(full, rel, compress_type=zipfile.ZIP_DEFLATED)',
+    '                zf.write(full, rel, compress_type=compression)',
   ].join('\n');
 
   try {
@@ -1314,7 +1351,7 @@ async function sha256File(filePath) {
   });
 }
 
-async function writeSha256Sums(distDir) {
+export async function writeSha256Sums(distDir) {
   await fs.mkdir(distDir, { recursive: true });
   const entries = await fs.readdir(distDir, { withFileTypes: true });
   const zipFiles = entries
@@ -1369,17 +1406,12 @@ function printBreakdown(rid, rows) {
   return { totalBytes, totalZip, totalFiles };
 }
 
-async function copyKoffiForAbi(koffiSrc, koffiDst, koffiAbi) {
-  await fs.mkdir(koffiDst, { recursive: true });
-  for (const f of ['index.js', 'indirect.js', 'package.json', 'LICENSE.txt']) {
-    const src = path.join(koffiSrc, f);
-    if (exists(src)) await fs.copyFile(src, path.join(koffiDst, f));
-  }
-  const prebuild = path.join(koffiSrc, 'build', 'koffi', koffiAbi);
-  if (exists(prebuild)) {
-    await copyDir(prebuild, path.join(koffiDst, 'build', 'koffi', koffiAbi));
-  } else {
-    throw new Error(`Missing koffi ${koffiAbi} prebuild at ${prebuild}`);
+export async function copyKoffiForAbi(koffiSrc, koffiDst, koffiAbi) {
+  const binary = path.join('build', 'koffi', koffiAbi, 'koffi.node');
+  await fs.mkdir(path.dirname(path.join(koffiDst, binary)), { recursive: true });
+  // Stage exactly one native ABI. Windows also ships linker-only .exp and .lib files.
+  for (const rel of ['index.js', 'indirect.js', 'package.json', 'LICENSE.txt', binary]) {
+    await fs.copyFile(path.join(koffiSrc, rel), path.join(koffiDst, rel));
   }
 }
 
@@ -1390,7 +1422,7 @@ async function copyMujocoFiles(mujocoSrc, mujocoDst, spec) {
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     const isLib = entry.name === spec.mujocoLib || entry.name.startsWith(`${spec.mujocoLib}.`);
-    const isMeta = entry.name === 'LICENSE' || entry.name === 'VERSION';
+    const isMeta = ['LICENSE', 'VERSION', 'THIRD_PARTY_NOTICES'].includes(entry.name);
     if (!isLib && !isMeta) continue;
     const src = path.join(mujocoSrc, entry.name);
     await fs.copyFile(src, path.join(mujocoDst, entry.name));
@@ -1398,9 +1430,9 @@ async function copyMujocoFiles(mujocoSrc, mujocoDst, spec) {
 }
 
 export async function stageDesktopRuntimes({ stageDir, sources, spec }) {
-  const runtimeRoot = path.join(stageDir, 'resources', 'runtime');
-  const engineDst = path.join(runtimeRoot, 'engine');
-  const proxyDst = path.join(stageDir, 'openocd_proxy');
+  const layout = desktopLayout(stageDir, spec);
+  const { runtime: runtimeRoot, engine: engineDst, proxy: proxyDst } = layout;
+  const qemuDst = path.join(runtimeRoot, 'qemu');
   const renderDst = path.join(runtimeRoot, 'render');
   const renodeDst = path.join(runtimeRoot, 'renode');
   const scriptsDst = path.join(runtimeRoot, 'scripts');
@@ -1426,9 +1458,18 @@ export async function stageDesktopRuntimes({ stageDir, sources, spec }) {
       await fs.chmod(path.join(engineDst, spec.engineBin), 0o755);
       if (spec.platformDir === 'linux') await fs.chmod(path.join(engineDst, 'sim-child'), 0o755);
     }
+    if (layout.bundle) {
+      // Match the package-root OpenOCD entry on every platform, while keeping
+      // the actual proxy and its runtime self-contained in the relocatable .app.
+      await fs.symlink(path.relative(stageDir, proxyDst), path.join(stageDir, 'openocd_proxy'), 'dir');
+    }
     engineBundled = true;
   }
-  if (sources.renderDir) {
+  if (sources.qemuDir) {
+    await copyDir(sources.qemuDir, qemuDst);
+    if (spec.isPosixTarget && process.platform !== 'win32') await fs.chmod(path.join(qemuDst, layout.qemuBin), 0o755);
+  }
+  if (layout.nativeRender && sources.renderDir) {
     await copyDir(sources.renderDir, renderDst, makeRenderStageFilter(sources.renderDir));
   }
   if (sources.renodeDir) {
@@ -1439,7 +1480,7 @@ export async function stageDesktopRuntimes({ stageDir, sources, spec }) {
       await fs.chmod(path.join(renodeDst, 'renode-test'), 0o755);
     }
   }
-  if (sources.usbipAttachScript) {
+  if (layout.usbip && sources.usbipAttachScript) {
     await fs.mkdir(scriptsDst, { recursive: true });
     await fs.copyFile(sources.usbipAttachScript, path.join(scriptsDst, 'usbip_attach.py'));
   }
@@ -1447,6 +1488,7 @@ export async function stageDesktopRuntimes({ stageDir, sources, spec }) {
 
   return {
     engineDst,
+    qemuDst,
     proxyDst,
     renderDst,
     renodeDst,
@@ -1622,17 +1664,17 @@ async function findFilesByBasename(rootDir, targetLower) {
 }
 
 export async function verifyStandaloneDesktopStage(stageDir, { spec, sources = {} } = {}) {
-  await verifyNoRepoScriptsBundled(stageDir);
-
-  const stagedEngineDir = path.join(stageDir, 'resources', 'runtime', 'engine');
+  const layout = desktopLayout(stageDir, spec);
+  await verifyNoRepoScriptsBundled(layout.legal, { appDir: layout.app });
+  const stagedEngineDir = layout.engine;
   if (exists(stagedEngineDir)) {
     if (!isSelfContainedEngineDir(stagedEngineDir, spec)) {
       throw new Error(`Standalone verification failed: ${stagedEngineDir} is not a self-contained .NET 8 publish.`);
     }
-    if (!hasOpenOcdProxy(stageDir, spec)) {
+    if (!hasOpenOcdProxy(layout.proxyRoot, spec) || (layout.bundle && !hasOpenOcdProxy(stageDir, spec))) {
       throw new Error('Standalone verification failed: missing openocd_proxy executable or scripts.');
     }
-    const proxyBin = path.join(stageDir, 'openocd_proxy', 'bin');
+    const proxyBin = path.join(layout.proxy, 'bin');
     const proxyEntries = await fs.readdir(proxyBin);
     if (proxyEntries.length !== 1 || exists(path.join(stagedEngineDir, 'SimMaster.OpenOcd.exe')) ||
         exists(path.join(stagedEngineDir, 'SimMaster.OpenOcd'))) {
@@ -1659,7 +1701,7 @@ export async function verifyStandaloneDesktopStage(stageDir, { spec, sources = {
     }
   }
 
-  const stagedRenodeDir = path.join(stageDir, 'resources', 'runtime', 'renode');
+  const stagedRenodeDir = path.join(layout.runtime, 'renode');
   if (!isCompleteRenodeRuntimeDir(stagedRenodeDir, spec)) {
     throw new Error(`Standalone verification failed: incomplete portable Renode runtime or board plugins at ${stagedRenodeDir}.`);
   }
@@ -1669,19 +1711,24 @@ export async function verifyStandaloneDesktopStage(stageDir, { spec, sources = {
     );
   }
 
-  // Canonical usbip_attach.py MUST exist EXACTLY ONCE across the entire staged desktop tree
-  const expectedAttachRel = 'resources/runtime/scripts/usbip_attach.py';
+  if (sources.qemuDir) {
+    for (const rel of [layout.qemuBin, 'COPYING', 'COPYING.LIB', 'NOTICE', 'LICENSES/dtc.txt']) {
+      const file = path.join(layout.runtime, 'qemu', rel);
+      if (!exists(file) || fsSync.statSync(file).size === 0) throw new Error('Missing QEMU runtime file: ' + file);
+    }
+  }
+  const stagedAttachPy = path.join(layout.runtime, 'scripts', 'usbip_attach.py');
   const attachMatches = await findFilesByBasename(stageDir, 'usbip_attach.py');
-  if (attachMatches.length !== 1 || attachMatches[0] !== expectedAttachRel) {
-    throw new Error(
-      `Standalone verification failed: expected usbip_attach.py exactly once at ${expectedAttachRel}, found [${attachMatches.join(', ') || 'none'}].`,
-    );
+  if (layout.usbip) {
+    const expectedAttachRel = path.relative(stageDir, stagedAttachPy).split(path.sep).join('/');
+    if (attachMatches.length !== 1 || attachMatches[0] !== expectedAttachRel) {
+      throw new Error(`Standalone verification failed: expected usbip_attach.py exactly once at ${expectedAttachRel}, found [${attachMatches.join(', ')}].`);
+    }
+    if (fsSync.statSync(stagedAttachPy).size === 0) throw new Error(`Standalone verification failed: empty ${stagedAttachPy}`);
+  } else if (attachMatches.length) {
+    throw new Error('USB/IP helper included on an unsupported platform.');
   }
-  const stagedAttachPy = path.join(stageDir, 'resources', 'runtime', 'scripts', 'usbip_attach.py');
-  if (fsSync.statSync(stagedAttachPy).size === 0) {
-    throw new Error(`Standalone verification failed: empty ${stagedAttachPy}`);
-  }
-  const legacySensorsDir = path.join(stageDir, 'resources', 'runtime', 'sensors');
+  const legacySensorsDir = path.join(layout.runtime, 'sensors');
   if (exists(legacySensorsDir)) {
     throw new Error(
       `Package layout verification failed: obsolete runtime/sensors/ directory exists at ${legacySensorsDir}`,
@@ -1689,13 +1736,13 @@ export async function verifyStandaloneDesktopStage(stageDir, { spec, sources = {
   }
 
   if (sources.mujocoDir) {
-    const stagedMujocoLib = path.join(stageDir, 'resources', 'runtime', 'mujoco', spec.mujocoLib);
+    const stagedMujocoLib = path.join(layout.runtime, 'mujoco', spec.mujocoLib);
     if (!exists(stagedMujocoLib) || fsSync.statSync(stagedMujocoLib).size === 0) {
       throw new Error(`Standalone verification failed: missing non-empty ${stagedMujocoLib}`);
     }
   }
 
-  const stagedRenderDir = path.join(stageDir, 'resources', 'runtime', 'render');
+  const stagedRenderDir = path.join(layout.runtime, 'render');
   const stagedRenderBin = path.join(
     stagedRenderDir,
     spec.platformDir === 'windows' ? 'render.exe' : 'render',
@@ -1710,9 +1757,7 @@ export async function verifyStandaloneDesktopStage(stageDir, { spec, sources = {
       }
     }
     const sharedFieldGlb = path.join(
-      stageDir,
-      'resources',
-      'app',
+      layout.app,
       'web',
       'assets',
       'arenas',
@@ -1729,7 +1774,7 @@ export async function verifyStandaloneDesktopStage(stageDir, { spec, sources = {
   }
 
   // Clean resources/ and root layout checks
-  const appDir = path.join(stageDir, 'resources', 'app');
+  const appDir = layout.app;
   const legacyAppResources = path.join(appDir, 'resources');
   if (exists(legacyAppResources)) {
     throw new Error(
@@ -1754,44 +1799,44 @@ export async function verifyStandaloneDesktopStage(stageDir, { spec, sources = {
       `Package layout verification failed: ${legacyRootManifest} must be stored at resources/package-manifest.json`,
     );
   }
-  const stagedManifest = path.join(stageDir, 'resources', 'package-manifest.json');
+  const stagedManifest = path.join(layout.resources, 'package-manifest.json');
   if (!exists(stagedManifest) || fsSync.statSync(stagedManifest).size === 0) {
     throw new Error(`Package layout verification failed: missing non-empty ${stagedManifest}`);
   }
 
   // Clean root LICENSE + THIRD-PARTY-LICENSES.md and raw third-party texts inside licenses/
-  const rootLicense = path.join(stageDir, 'LICENSE');
+  const rootLicense = path.join(layout.legal, 'LICENSE');
   if (!exists(rootLicense) || fsSync.statSync(rootLicense).size === 0) {
     throw new Error(`License layout verification failed: missing non-empty root LICENSE at ${rootLicense}`);
   }
-  const rootThirdParty = path.join(stageDir, 'THIRD-PARTY-LICENSES.md');
+  const rootThirdParty = path.join(layout.legal, 'THIRD-PARTY-LICENSES.md');
   if (!exists(rootThirdParty) || fsSync.statSync(rootThirdParty).size === 0) {
     throw new Error(
       `License layout verification failed: missing non-empty root THIRD-PARTY-LICENSES.md at ${rootThirdParty}`,
     );
   }
   for (const forbiddenInner of ['LICENSE', 'THIRD-PARTY-LICENSES.md', 'NOTICE.txt']) {
-    const forbiddenPath = path.join(stageDir, 'licenses', forbiddenInner);
+    const forbiddenPath = path.join(layout.legal, 'licenses', forbiddenInner);
     if (exists(forbiddenPath)) {
       throw new Error(
         `License layout verification failed: ${forbiddenPath} must not exist inside licenses/ (keep LICENSE & THIRD-PARTY-LICENSES.md at root and only raw third-party texts in licenses/)`,
       );
     }
   }
-  const rootChromiumHtml = path.join(stageDir, 'LICENSES.chromium.html');
+  const rootChromiumHtml = path.join(layout.legal, 'LICENSES.chromium.html');
   if (exists(rootChromiumHtml)) {
     throw new Error(
       `License layout verification failed: root ${rootChromiumHtml} must be moved to licenses/chromium.html`,
     );
   }
   if (sources.electronDist && exists(path.join(sources.electronDist, 'LICENSES.chromium.html'))) {
-    const stagedChromiumHtml = path.join(stageDir, 'licenses', 'chromium.html');
+    const stagedChromiumHtml = path.join(layout.legal, 'licenses', 'chromium.html');
     if (!exists(stagedChromiumHtml) || fsSync.statSync(stagedChromiumHtml).size === 0) {
       throw new Error(`License layout verification failed: missing non-empty ${stagedChromiumHtml}`);
     }
   }
   if (sources.electronDist && exists(path.join(sources.electronDist, 'LICENSE'))) {
-    const stagedElectronLicense = path.join(stageDir, 'licenses', 'electron-LICENSE.txt');
+    const stagedElectronLicense = path.join(layout.legal, 'licenses', 'electron-LICENSE.txt');
     if (!exists(stagedElectronLicense) || fsSync.statSync(stagedElectronLicense).size === 0) {
       throw new Error(`License layout verification failed: missing non-empty ${stagedElectronLicense}`);
     }
@@ -1800,12 +1845,13 @@ export async function verifyStandaloneDesktopStage(stageDir, { spec, sources = {
 
 async function finalizeDesktopStage(stageDir, opts, sources, appVersion, releaseVer) {
   const { rid, spec, releaseDir, skipZip } = opts;
+  const layout = desktopLayout(stageDir, spec);
   const distDir = path.join(releaseDir, 'dist');
   const unpackedRoot = path.join(releaseDir, 'unpacked');
   const unpackedBaseName = `SimMaster-${releaseVer}-${rid}`;
 
   // 1. Ensure official window icon assets are in resources/app/icons/
-  const appDir = path.join(stageDir, 'resources', 'app');
+  const appDir = layout.app;
   await copyDesktopIcons(sources, appDir);
 
   // 2. Trim unused Electron locales (keep ONLY zh-CN.pak, zh-TW.pak, en-US.pak)
@@ -1824,8 +1870,20 @@ async function finalizeDesktopStage(stageDir, opts, sources, appVersion, release
 
   // 4. Strict layout, license, deduplication, and standalone runtime completeness checks
   await verifyStandaloneDesktopStage(stageDir, { spec, sources });
-  if (rid === detectHostRid()) verifyOpenOcdLaunch(path.join(stageDir, 'openocd_proxy', proxyFiles(spec)[0]));
-  console.log('[package-desktop] Verified standalone engine, complete Renode, deduplicated runtimes, single resources/runtime/scripts/usbip_attach.py, clean licenses/, and zero repo scripts bundled.');
+  if (layout.bundle) signMacBundle(layout);
+  if (rid === detectHostRid()) {
+    verifyOpenOcdLaunch(path.join(layout.proxy, proxyFiles(spec)[0]));
+    if (layout.bundle) verifyOpenOcdLaunch(path.join(stageDir, 'openocd_proxy', proxyFiles(spec)[0]));
+    if (sources.qemuDir) {
+      const qemuBin = path.join(layout.runtime, 'qemu', layout.qemuBin);
+      const result = spawnSync(qemuBin, ['-machine', 'help'], { encoding: 'utf8', timeout: 10000, windowsHide: true });
+      if (result.status !== 0 || !/^simmaster-stm32\s/m.test(result.stdout)) {
+        throw new Error('Packaged QEMU missing simmaster-stm32: ' + (result.error || result.stderr || qemuBin));
+      }
+      await verifyPackagedQemu(layout, spec);
+    }
+  }
+  console.log('[package-desktop] Verified standalone engine, complete Renode, platform runtimes, licenses and build-script isolation.');
 
   // 5. Create true DEFLATE ZIP into pure release/dist/ before publishing unpacked desktop folder
   if (!skipZip) {
@@ -1860,16 +1918,19 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
     await fs.rm(stageDir, { recursive: true, force: true });
     await fs.mkdir(stageDir, { recursive: true });
 
-    // 1. Electron runtime (exclude default_app.asar and rename executable to SimMaster / SimMaster.exe)
-    await copyDir(sources.electronDist, stageDir, (_src, entry) => entry.name !== 'default_app.asar');
-    const srcBin = path.join(stageDir, spec.electronBin);
-    const dstBin = path.join(stageDir, spec.exeName);
-    if (exists(srcBin) && srcBin !== dstBin) {
-      await fs.rename(srcBin, dstBin);
+    const layout = desktopLayout(stageDir, spec);
+    const includeRuntime = (_src, entry) => entry.name !== 'default_app.asar' &&
+      (!layout.bundle || includeMacLocale(entry.name));
+    if (layout.bundle) {
+      await copyDir(path.join(sources.electronDist, spec.electronBin), layout.bundle, includeRuntime);
+      await configureMacBundle(layout, sources, appVersion, rid);
+    } else {
+      await copyDir(sources.electronDist, stageDir, includeRuntime);
+      await fs.rename(path.join(stageDir, spec.electronBin), layout.executable);
     }
 
     // 2. Desktop shell app code + icons + minimal package.json + koffi prebuild
-    const appDir = path.join(stageDir, 'resources', 'app');
+    const appDir = layout.app;
     await fs.mkdir(appDir, { recursive: true });
     await copyDir(sources.desktopSrc, path.join(appDir, 'src'), (_src, entry) => !entry.name.endsWith('.d.ts'));
     await copyDesktopIcons(sources, appDir);
@@ -1898,9 +1959,22 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
       await copyDir(sources.sharedAssets, path.join(webDst, 'assets'));
     }
 
-    // 4. Runtime components (engine, render, renode, scripts, mujoco)
+    const assets = path.join(webDst, 'assets');
+    const originalDir = path.join(layout.runtime, 'firmware', 'original');
+    const defaults = opts.firmwareDir ? await stageDesktopFirmware(assets, opts.firmwareDir) : [];
+    if (opts.extraFirmwareDir) {
+      const originals = await stageDesktopFirmware(assets, opts.extraFirmwareDir, originalDir);
+      if (defaults.some(file => !originals.includes(file))) {
+        throw new Error('Missing original ELF for a packaged default firmware.');
+      }
+    }
+
+    await lockFactoryImages(assets);
+
+    // 4. Native runtime components
     const {
       engineDst,
+      qemuDst,
       proxyDst,
       renderDst,
       renodeDst,
@@ -1910,11 +1984,11 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
     } = await stageDesktopRuntimes({ stageDir, sources, spec });
 
     // 5. Compliance notices (root LICENSE + THIRD-PARTY-LICENSES.md, raw third-party texts in licenses/)
-    const licensesDst = await writeComplianceNotices(stageDir, sources);
+    const licensesDst = await writeComplianceNotices(layout.legal, sources);
     let rootLegalBytes = 0;
     let rootLegalCount = 0;
     for (const legalFile of ['LICENSE', 'THIRD-PARTY-LICENSES.md']) {
-      const p = path.join(stageDir, legalFile);
+      const p = path.join(layout.legal, legalFile);
       if (exists(p)) {
         rootLegalBytes += (await fs.stat(p)).size;
         rootLegalCount += 1;
@@ -1933,7 +2007,11 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
     const stageTotal = await measureDir(stageDir);
     const appTotal = await measureDir(appDir);
     const webSourceTotal = await measureDir(sources.webSource);
-    const sharedAssetsTotal = sources.sharedAssets ? await measureDir(sources.sharedAssets) : { bytes: 0, files: 0 };
+    const stagedWebTotal = await measureDir(webDst);
+    const sharedAssetsTotal = {
+      bytes: stagedWebTotal.bytes - webSourceTotal.bytes,
+      files: stagedWebTotal.files - webSourceTotal.files,
+    };
     const desktopCodeTotal = {
       bytes: Math.max(0, appTotal.bytes - webSourceTotal.bytes - sharedAssetsTotal.bytes),
       files: Math.max(0, appTotal.files - webSourceTotal.files - sharedAssetsTotal.files),
@@ -1942,6 +2020,8 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
     const proxyTotal = await measureDir(proxyDst);
     const renderTotal = await measureDir(renderDst);
     const renodeTotal = await measureDir(renodeDst);
+    const qemuTotal = await measureDir(qemuDst);
+    const originalTotal = await measureDir(originalDir);
     const scriptsTotal = await measureDir(scriptsDst);
     const mujocoTotal = await measureDir(mujocoDst);
     const licensesDirTotal = await measureDir(licensesDst);
@@ -1959,6 +2039,8 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
           proxyTotal.bytes -
           renderTotal.bytes -
           renodeTotal.bytes -
+          qemuTotal.bytes -
+          originalTotal.bytes -
           scriptsTotal.bytes -
           mujocoTotal.bytes -
           licensesTotal.bytes,
@@ -1971,6 +2053,8 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
           proxyTotal.files -
           renderTotal.files -
           renodeTotal.files -
+          qemuTotal.files -
+          originalTotal.files -
           scriptsTotal.files -
           mujocoTotal.files -
           licensesTotal.files,
@@ -1986,6 +2070,8 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
       { name: 'OpenOCD Proxy', bytes: proxyTotal.bytes, zipEst: Math.round(proxyTotal.bytes * 0.44), files: proxyTotal.files },
       { name: 'Render', bytes: renderTotal.bytes, zipEst: Math.round(renderTotal.bytes * 0.43), files: renderTotal.files },
       { name: 'Portable Renode', bytes: renodeTotal.bytes, zipEst: Math.round(renodeTotal.bytes * 0.38), files: renodeTotal.files },
+      { name: 'QEMU MCU', bytes: qemuTotal.bytes, zipEst: Math.round(qemuTotal.bytes * 0.42), files: qemuTotal.files },
+      { name: 'Original firmware', bytes: originalTotal.bytes, zipEst: Math.round(originalTotal.bytes * 0.36), files: originalTotal.files },
       { name: 'Runtime Scripts', bytes: scriptsTotal.bytes, zipEst: Math.round(scriptsTotal.bytes * 0.35), files: scriptsTotal.files },
       { name: 'Portable MuJoCo', bytes: mujocoTotal.bytes, zipEst: Math.round(mujocoTotal.bytes * 0.42), files: mujocoTotal.files },
       { name: 'Licenses', bytes: licensesTotal.bytes, zipEst: Math.round(licensesTotal.bytes * 0.30), files: licensesTotal.files },
@@ -1994,7 +2080,7 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
     const totals = printBreakdown(rid, rows);
 
     await fs.writeFile(
-      path.join(stageDir, 'resources', 'package-manifest.json'),
+      path.join(layout.resources, 'package-manifest.json'),
       JSON.stringify(
         {
           version: appVersion,
@@ -2006,9 +2092,12 @@ async function runDeterministicAssembler(opts, sources, appVersion, releaseVer) 
           renderBundled: renderTotal.files > 0,
           renderSharedAssets: renderTotal.files > 0,
           renodeBundled: renodeTotal.files > 0,
+          qemuBundled: qemuTotal.files > 0,
+          originalFirmwareBundled: originalTotal.files > 0,
+          usbipBundled: scriptsTotal.files > 0,
           mujocoBundled: mujocoTotal.files > 0,
           deduplicatedRuntime: true,
-          keptLocales: trimStats.keptFiles,
+          keptLocales: layout.bundle ? macLocaleDirs : trimStats.keptFiles,
           repoScriptsExcluded: true,
           totalUncompressedBytes: totals.totalBytes,
           estimatedArchiveBytes: totals.totalZip,
@@ -2040,6 +2129,9 @@ async function main() {
         `  --rid, -r <rid>        Target RID: win-x64, linux-x64, osx-arm64 (default: ${detectHostRid()})`,
         `  --output, -o <dir>     Release output directory (default: ${path.join(REPO_ROOT, 'release')})`,
         '  --version <ver>        Explicit release tag (e.g. v0.14.0 omits timestamp; non-tag dev builds use YYYYMMDD-HHmm-<sha>)',
+        '  --firmware-dir <dir>   Stage stripped factory <profile>/<firmware>.elf and refresh asset hashes',
+        '  --extra-firmware-dir <dir>  Archive original ELF images in runtime/firmware/original',
+        '  --with-qemu            Require a built build/qemu/<rid>/ runtime in the desktop package',
         '  --skip-zip             Build unpacked directories only; skip creating .zip archives',
         '  --web-only             Package only release/unpacked/SimMaster-<ver>-web/, release/dist/SimMaster-<ver>-web.zip, and SHA256SUMS.txt',
         '  --skip-web             Skip updating release/unpacked/SimMaster-<ver>-web/ and release/dist/SimMaster-<ver>-web.zip',
@@ -2130,7 +2222,8 @@ async function main() {
   console.log(
     `[package-desktop] Renode:    ${sources.renodeDir ? `${sources.renodeDir} (${renodeComplete ? 'staged with plugins + .repl' : 'bare -> will build plugins & stage'})` : '(missing)'}`,
   );
-  console.log(`[package-desktop] Scripts:   ${sources.usbipAttachScript ? `${sources.usbipAttachScript} -> resources/runtime/scripts/usbip_attach.py` : '(missing usbip_attach.py)'}`);
+  console.log(`[package-desktop] QEMU:      ${sources.qemuDir || '(not built)'}`);
+  if (desktopLayout('.', opts.spec).usbip) console.log(`[package-desktop] USB/IP:    ${sources.usbipAttachScript || '(missing)'}`);
   const mujocoAutoSpec = resolveMujocoDownloadSpec(opts.rid);
   console.log(
     `[package-desktop] MuJoCo:    ${sources.mujocoDir || (mujocoAutoSpec ? `(not found -> will auto-download MuJoCo ${MUJOCO_VERSION} into ${path.join(REPO_ROOT, 'tools', opts.spec.platformDir, 'mujoco')})` : '(not found; skipped)')}`,
@@ -2157,27 +2250,30 @@ async function main() {
       }
     }
     if (!opts.webOnly) {
-      console.log(`  - ${path.join(desktopUnpackedDir, opts.spec.exeName)} (lock-safe suffix -2/-3 if in use)`);
+      console.log(`  - ${desktopLayout(desktopUnpackedDir, opts.spec).executable} (lock-safe suffix -2/-3 if in use)`);
       if (!opts.skipZip) {
         console.log(`  - ${path.join(distDir, desktopArchiveName)}`);
       }
     }
     console.log(`  - ${path.join(distDir, 'SHA256SUMS.txt')}`);
 
-    const localesDir = path.join(sources.electronDist, 'locales');
+    const mac = opts.spec.platformDir === 'macos';
+    const localesDir = mac
+      ? macLocaleRoot(path.join(sources.electronDist, opts.spec.electronBin, 'Contents'))
+      : path.join(sources.electronDist, 'locales');
+    const keep = mac ? new Set(macLocaleDirs) : ALLOWED_ELECTRON_LOCALES;
     const eSize = await measureDir(sources.electronDist, (full, entry) => {
-      if (entry.name === 'default_app.asar') return false;
-      if (path.dirname(full) === localesDir && entry.isFile()) {
-        return ALLOWED_ELECTRON_LOCALES.has(entry.name);
-      }
-      return true;
+      if (entry.name === 'default_app.asar' || (mac && !includeMacLocale(entry.name))) return false;
+      return path.dirname(full) !== localesDir || keep.has(entry.name);
     });
-    const fullLocales = await measureDir(localesDir);
-    const keptLocales = await measureDir(localesDir, (_full, entry) => ALLOWED_ELECTRON_LOCALES.has(entry.name));
+    const fullLocales = await measureDir(localesDir, (full, entry) =>
+      !mac || path.dirname(full) !== localesDir || entry.name.endsWith('.lproj'));
+    const keptLocales = await measureDir(localesDir, (full, entry) =>
+      path.dirname(full) !== localesDir || keep.has(entry.name));
     const trimmedBytes = Math.max(0, fullLocales.bytes - keptLocales.bytes);
     const trimmedFiles = Math.max(0, fullLocales.files - keptLocales.files);
     console.log(
-      `[package-desktop] Locale trim estimate: remove ${trimmedFiles} files (save ${formatMB(trimmedBytes)}; keep ${Array.from(ALLOWED_ELECTRON_LOCALES).sort().join(', ')})`,
+      `[package-desktop] Locale trim estimate: remove ${trimmedFiles} files (save ${formatMB(trimmedBytes)}; keep ${Array.from(keep).sort().join(', ')})`,
     );
 
     const sSize = await measureDir(sources.desktopSrc);
@@ -2192,6 +2288,7 @@ async function main() {
       ? await measureDir(sources.renderDir, makeRenderStageFilter(sources.renderDir))
       : { bytes: 0, files: 0 };
     const renodeSize = sources.renodeDir ? await measureDir(sources.renodeDir) : { bytes: 0, files: 0 };
+    const qemuSize = sources.qemuDir ? await measureDir(sources.qemuDir) : { bytes: 0, files: 0 };
     const scriptSize = sources.usbipAttachScript
       ? { bytes: (await fs.stat(sources.usbipAttachScript)).size, files: 1 }
       : { bytes: 0, files: 0 };
@@ -2208,6 +2305,7 @@ async function main() {
       { name: 'SimMaster.Engine', bytes: engSize.bytes, zipEst: Math.round(engSize.bytes * 0.44), files: engSize.files },
       { name: 'Render', bytes: rSize.bytes, zipEst: Math.round(rSize.bytes * 0.43), files: rSize.files },
       { name: 'Portable Renode', bytes: renodeSize.bytes, zipEst: Math.round(renodeSize.bytes * 0.38), files: renodeSize.files },
+      { name: 'QEMU MCU', bytes: qemuSize.bytes, zipEst: Math.round(qemuSize.bytes * 0.42), files: qemuSize.files },
       { name: 'Runtime Scripts', bytes: scriptSize.bytes, zipEst: Math.round(scriptSize.bytes * 0.35), files: scriptSize.files },
       { name: 'Portable MuJoCo', bytes: mjSize.bytes, zipEst: Math.round(mjSize.bytes * 0.42), files: mjSize.files },
     ]);

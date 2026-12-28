@@ -12,6 +12,7 @@
 - `index.ts`：统一聚合导出全部契约。
 
 ## 契约与不变量
+- `EngineCapabilities.availableMcuBackends` 按 QEMU、Renode 的顺序列出可用后端。新会话沿用可用的本地偏好，否则选择首项。`canUseOpenOcd` 控制调试入口。`LocalEngineProtocolParityTests` 对拍启动、状态、位姿、采样与日志字段。
 - 任何对 `LocalEngineProtocol.ts` 或 `proto/*.proto` 的修改须同步更新 `backend/SimMaster.Engine/Protocol/EngineProtocol.cs` 与对应契约测试。
 
 ## 依赖边界与测试

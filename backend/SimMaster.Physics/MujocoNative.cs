@@ -9,7 +9,7 @@ namespace SimMaster.Physics;
 /// <summary>
 /// Cross-platform .NET 8 P/Invoke bindings to the official Apache-2.0 MuJoCo 3.17.0 C library
 /// for the ultra-thin single-robot MCU HIL physics kernel.
-/// Struct byte offsets were verified bit-identical on Windows x64 (MSVC) and Linux x64 (GCC) against MuJoCo 3.17.0 headers.
+/// Struct offsets match the official 64-bit headers on Windows x64, Linux x64 and macOS arm64.
 /// </summary>
 public static unsafe partial class MujocoNative
 {
@@ -25,7 +25,8 @@ public static unsafe partial class MujocoNative
     public const int ObjTendon = 18;
     public const int ObjActuator = 19;
 
-    // Verified 64-bit byte offsets for mjModel (sizeof = 5680, MuJoCo 3.17.0)
+    // Verified against the native SDK by scripts/verify-mujoco-abi.mjs.
+    public const int SizeOfModel = 5680;
     public const int OffModelNq = 0;                 // int64 (mjtSize)
     public const int OffModelNv = 8;                 // int64
     public const int OffModelNu = 16;                // int64
@@ -52,7 +53,7 @@ public static unsafe partial class MujocoNative
     public const int OffModelActuatorTrnId = 4832;   // int* (2*nu)
     public const int OffModelActuatorCtrlLimited = 4984; // mjtBool* (nu)
 
-    // Verified 64-bit byte offsets for mjData (sizeof = 162104, MuJoCo 3.17.0)
+    public const int SizeOfData = 162104;
     public const int OffDataNCon = 160560;           // int32
     public const int OffDataTime = 160648;           // double
     public const int OffDataQpos = 160688;           // double*
@@ -66,7 +67,6 @@ public static unsafe partial class MujocoNative
     public const int OffDataXmat = 160856;           // double* (9*nbody row-major)
     public const int OffDataContact = 161472;        // mjContact*
 
-    // Verified 64-bit byte offsets for mjContact (sizeof = 584, MuJoCo 3.17.0)
     public const int SizeOfContact = 584;
     public const int OffContactDist = 0;             // double
     public const int OffContactFrame = 32;           // double[9] (first 3 = contact normal geom1 -> geom2)
@@ -127,8 +127,13 @@ public static unsafe partial class MujocoNative
         var repoRoot = AssetSlotLocator.FindRepoRoot(baseDir);
         var envOverride = Environment.GetEnvironmentVariable("SIMMASTER_MUJOCO_LIB");
 
+        var seen = new HashSet<string>(PlatformServices.PathComparer);
         if (!string.IsNullOrWhiteSpace(envOverride))
-            yield return envOverride;
+        {
+            var preferred = Path.GetFullPath(envOverride);
+            seen.Add(preferred);
+            yield return preferred;
+        }
 
         var fileNames = PlatformServices.LibraryNames("mujoco", "3.17.0");
         var platformDir = PlatformServices.Name;
@@ -150,22 +155,17 @@ public static unsafe partial class MujocoNative
             dirs.Add(Path.Combine(repoRoot, "tools", platformDir, "mujoco"));
             dirs.Add(Path.Combine(repoRoot, "build", platformDir, "out", "runtime", "app"));
             dirs.Add(Path.Combine(repoRoot, "build", platformDir, "out", "app"));
-            var parent = Directory.GetParent(repoRoot)?.FullName;
-            if (!string.IsNullOrWhiteSpace(parent))
-            {
-                dirs.Add(Path.Combine(parent, "SimMaster", "tools", platformDir, "mujoco"));
-                dirs.Add(Path.Combine(parent, "SimMaster", "build", platformDir, "out", "runtime", "app"));
-            }
         }
 
-        var seen = new HashSet<string>(PlatformServices.PathComparer);
         foreach (var dir in dirs)
         {
             if (string.IsNullOrWhiteSpace(dir)) continue;
             var fullDir = Path.GetFullPath(dir);
-            if (!seen.Add(fullDir)) continue;
             foreach (var name in fileNames)
-                yield return Path.Combine(fullDir, name);
+            {
+                var candidate = Path.Combine(fullDir, name);
+                if (seen.Add(candidate)) yield return candidate;
+            }
         }
     }
 

@@ -1,40 +1,83 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Text.Json;
 
 namespace SimMaster.Core;
 
-// The same silicon description is linked into the host, Renode plugin and SWD tool.
+public sealed record BoardMemory(string Name, uint Base, uint Size, bool Ram = false, bool ReadOnly = false)
+{
+    public long End => (long)Base + Size;
+}
+public sealed record BoardPeripheral(string Name, string Kind, uint Base, uint Size, int[] Irq, string Sensor = "",
+    bool Enabled = true, uint Width = 0, uint Frequency = 0);
+
+// Core, the portable Renode plugin and OpenOCD embed exactly the same board files.
+// The QEMU host merges per-device settings into a private copy of the same manifest.
 // StorageId is part of the on-disk SMF1 format. Never reassign an existing value.
 public sealed record BoardProfile(
     string Platform, string Model, string Chip, string Core, string DebugTarget, int DefaultMips,
-    string[] SerialPorts, string[] CanPorts, string SensorPath, string FlashController, string ExternalFlash,
-    byte StorageId, int[] SectorSizesKiB, uint CpuId, uint RomComponent, uint DebugIdAddress, uint DebugId,
-    uint FlashSizeAddress, uint UidAddress, uint[] Uid, string UsbPath, int CdcCount)
+    string CpuType, uint Frequency, byte StorageId, int[] SectorSizesKiB, uint CpuId, uint RomComponent,
+    uint DebugId, uint FlashSizeAddress, uint UidAddress, uint[] Uid, int CdcCount,
+    BoardMemory[] Memory, BoardPeripheral[] Peripherals)
 {
     public const uint WireVersion = 7;
 
-    public static BoardProfile F407 { get; } = new(
-        "f407", "C_BOARD", "STM32F407IGH6", "M4", "stm32f4x", 168,
-        ["USART1", "USART3", "USART6"], ["CAN1", "CAN2"], "sysbus.spi1.bmi088", "sysbus.flash_controller", "",
-        0, [16, 16, 16, 16, 64, 128, 128, 128, 128, 128, 128, 128],
-        0x410fc241, 0xc4, 0xe0042000, 0x10076413, 0x1fff7a22, 0x1fff7a10, [0x30303031, 0x43424f41, 0x53494d34],
-        "sysbus.otg_fs", 1);
-
-    // Translated instruction budget is independent of peripheral and DWT clock rates.
-    public static BoardProfile H723 { get; } = new(
-        "h723", "MC02", "STM32H723VGT6", "M7", "stm32h7x", 45,
-        ["USART1", "UART5", "UART7", "USART10"], ["FDCAN1", "FDCAN2", "FDCAN3"], "sysbus.spi2.bmi088",
-        "sysbus.flashController", "sysbus.octospi1", 1, [128, 128, 128, 128, 128, 128, 128, 128],
-        0x411fc272, 0xc7, 0x5c001000, 0x10016483, 0x1ff1e880, 0x1ff1e800, [0x30303032, 0x4d433032, 0x53494d37],
-        "sysbus.otg_hs", 2);
-
-    private static readonly BoardProfile[] Supported = [F407, H723];
-
-    public static BoardProfile Resolve(string identifier)
+    public string[] HighFreqTimerWhitelist { get; init; } = [];
+    public string[] SerialPorts { get; } = Peripherals.Where(p => p.Enabled && p.Kind == "uart")
+        .Select(p => p.Name.ToUpperInvariant()).ToArray();
+    public string[] CanPorts { get; } = Peripherals.Where(p => p.Enabled && p.Kind is ("can" or "fdcan"))
+        .Select(p => p.Name.ToUpperInvariant()).ToArray();
+    public uint DebugIdAddress => Memory.Single(m => m.Name == "dbgmcu").Base;
+    public BoardMemory Flash => Memory.Single(m => m.Name == "flash");
+    public string FlashController => "sysbus." + Peripherals.Single(p => p.Kind == "flash").Name;
+    public string ExternalFlash => Peripherals.SingleOrDefault(p => p.Kind == "octospi") is { } chip
+        ? "sysbus." + chip.Name : "";
+    public string UsbPath => "sysbus." + Peripherals.Single(p => p.Kind == "otg").Name;
+    public string SensorPath
     {
-        foreach (var profile in Supported)
-            if (string.Equals(identifier, profile.Platform, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(identifier, profile.Model, StringComparison.OrdinalIgnoreCase)) return profile;
-        throw new InvalidDataException($"Unknown board profile '{identifier}'. Specify a supported Renode platform in ecu.json.");
+        get
+        {
+            var spi = Peripherals.Single(p => !string.IsNullOrEmpty(p.Sensor));
+            return $"sysbus.{spi.Name}.{spi.Sensor}";
+        }
     }
+
+    private const string Prefix = "SimMaster.Boards.";
+    private static readonly Dictionary<string, BoardProfile> Supported = Load();
+
+    private static Dictionary<string, BoardProfile> Load()
+    {
+        var entries = new Dictionary<string, BoardProfile>(StringComparer.OrdinalIgnoreCase);
+        var storageIds = new HashSet<byte>();
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        foreach (var path in typeof(BoardProfile).Assembly.GetManifestResourceNames())
+        {
+            if (!path.StartsWith(Prefix, StringComparison.Ordinal) || !path.EndsWith(".board.json", StringComparison.Ordinal)) continue;
+            using var stream = OpenResource(path);
+            var p = JsonSerializer.Deserialize<BoardProfile>(stream, options)
+                ?? throw new InvalidDataException($"Missing board profile in {path}.");
+            if (path != Prefix + p.Platform + ".board.json" || p.DefaultMips <= 0 || p.Frequency == 0 ||
+                p.Uid is not { Length: 3 } || !storageIds.Add(p.StorageId) ||
+                p.Memory.Any(m => m.Size == 0 || m.End > 1L << 32 || m.ReadOnly && m.Ram) ||
+                p.SectorSizesKiB.Any(n => n <= 0) || p.SectorSizesKiB.Sum() * 1024L != p.Flash.Size ||
+                p.Peripherals.Select(d => d.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != p.Peripherals.Length ||
+                p.Peripherals.Any(d => d.Size == 0 || d.Irq.Any(i => i < 0) || d.Kind == "timer" &&
+                    (d.Width is not (16 or 32) || d.Frequency == 0 || d.Irq.Length != 1)))
+                throw new InvalidDataException($"Invalid board profile in {path}.");
+            entries.Add(p.Platform, p);
+            entries.Add(p.Model, p);
+        }
+        if (entries.Count == 0) throw new InvalidDataException("No embedded board profiles.");
+        return entries;
+    }
+
+    private static Stream OpenResource(string path) => typeof(BoardProfile).Assembly.GetManifestResourceStream(path)
+        ?? throw new InvalidDataException($"Missing embedded board profile '{path}'.");
+
+    public Stream OpenManifest() => OpenResource(Prefix + Platform + ".board.json");
+
+    public static BoardProfile Resolve(string identifier) => Supported.TryGetValue(identifier, out var profile)
+        ? profile : throw new InvalidDataException($"Unknown board profile '{identifier}'. Check the platform in ecu.json.");
 }

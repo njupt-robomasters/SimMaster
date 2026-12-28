@@ -2,13 +2,12 @@ using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json;
 using SimMaster.Core;
-using SimMaster.Core.Platform;
 using SimMaster.Physics;
 
 namespace SimMaster.Engine.Services;
 
 /// <summary>
-/// Discovers shared assets (manifest.json, arenas, robots, environments), portable Renode runtime,
+/// Discovers shared assets (manifest.json, arenas, robots, environments)
 /// and native render asset compatibility.
 /// Catalog-driven robot resolution without hardcoded profile IDs.
 /// </summary>
@@ -25,40 +24,6 @@ public static class EngineAssetLocator
     }
 
     public static AssetSlotPaths BuildAssetSlotPaths(string assetsRootDir) => AssetSlotLocator.FromRoot(assetsRootDir);
-
-    public static string? DiscoverRenodeDir(string? explicitRenodeDir, string appRoot, string? repoRoot)
-    {
-        var exe = PlatformServices.Executable("renode");
-        var platform = PlatformServices.Name;
-        if (!string.IsNullOrWhiteSpace(explicitRenodeDir))
-            return File.Exists(Path.Combine(explicitRenodeDir, exe)) ? Path.GetFullPath(explicitRenodeDir) : null;
-
-        var candidates = new List<string>
-        {
-            Path.Combine(appRoot, "runtime", "renode")
-        };
-        if (!string.IsNullOrWhiteSpace(repoRoot))
-        {
-            candidates.Add(Path.Combine(repoRoot, "build", platform, "out", "runtime", "renode"));
-            var parent = Directory.GetParent(repoRoot)?.FullName;
-            if (!string.IsNullOrWhiteSpace(parent))
-                candidates.Add(Path.Combine(parent, "SimMaster", "build", platform, "out", "runtime", "renode"));
-            candidates.Add(Path.Combine(repoRoot, "tools", platform, "renode"));
-            if (!string.IsNullOrWhiteSpace(parent))
-                candidates.Add(Path.Combine(parent, "SimMaster", "tools", platform, "renode"));
-        }
-
-        string? fallbackBare = null;
-        foreach (var dir in candidates)
-        {
-            if (string.IsNullOrWhiteSpace(dir) || !File.Exists(Path.Combine(dir, exe))) continue;
-            var full = Path.GetFullPath(dir);
-            if (File.Exists(Path.Combine(full, "f407.repl")))
-                return full;
-            fallbackBare ??= full;
-        }
-        return fallbackBare;
-    }
 
     public static IReadOnlyList<RobotPackageDescriptor> EnumerateRobotDescriptors(AssetSlotPaths assets)
     {

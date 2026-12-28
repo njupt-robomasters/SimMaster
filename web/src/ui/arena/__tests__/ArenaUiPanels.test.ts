@@ -1263,7 +1263,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
 
     const mcuCaps = {
       localEngineConnected: true,
-      canRunRenodeMcu: true,
+      availableMcuBackends: ['renode' as const], canUseOpenOcd: true,
       canBridgeWslSensors: true,
     };
     const boards = [

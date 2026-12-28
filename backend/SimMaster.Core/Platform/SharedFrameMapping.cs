@@ -37,6 +37,8 @@ internal static class SharedFrameMapping
     {
         var leaf = name.TrimStart('/');
         if (leaf is "" or "." or ".." || leaf.Contains('/')) throw new InvalidDataException("Invalid POSIX shm name.");
-        return Path.Combine("/dev/shm", leaf);
+        // Linux exposes POSIX shared memory as a filesystem. macOS has no
+        // /dev/shm. Its local mapped-file transport uses the user temp directory.
+        return Path.Combine(OperatingSystem.IsMacOS() ? Path.GetTempPath() : "/dev/shm", leaf);
     }
 }

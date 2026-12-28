@@ -129,7 +129,7 @@ const ENGINE_WELCOME_WITH_USER: EngineWelcomePayload = {
   capabilities: {
     ...DEFAULT_WEB_CAPABILITIES,
     localEngineConnected: true,
-    canRunRenodeMcu: true,
+    availableMcuBackends: ['renode'], canUseOpenOcd: true,
   },
   lease: {
     activeControllerClientId: 'self',

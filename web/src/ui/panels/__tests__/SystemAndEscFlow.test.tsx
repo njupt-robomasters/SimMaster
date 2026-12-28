@@ -36,11 +36,13 @@ vi.mock('@/ui/ArenaViewport', () => ({
   ArenaViewport: () => React.createElement('div', { 'data-mock-arena-viewport': 'true' }),
 }));
 
+const startLobbyDiscovery = vi.hoisted(() => vi.fn(async () => {}));
+
 vi.mock('@/app/SimMasterRuntime', () => ({
   simMasterRuntime: {
     subscribeLoadProgress: () => () => {},
     bootstrap: () => Promise.resolve(),
-    multiplayer: { startLobbyDiscovery: () => Promise.resolve() },
+    multiplayer: { startLobbyDiscovery },
     cancelActiveAssetLoad: () => {},
   },
 }));
@@ -380,6 +382,26 @@ describe('Screen-specific ESC flow matrix & ArenaEscConfirmModal', () => {
     click(hostModal!.querySelector('[data-arena-esc-confirm]'));
     expect(leaveSpy).toHaveBeenCalledTimes(1);
     expect(useAppStore.getState().openOverlays.settings).toBe(false);
+  });
+
+  it('cancels pending lobby discovery when leaving the menu and starts it once on idle return', async () => {
+    vi.useFakeTimers();
+    startLobbyDiscovery.mockClear();
+    try {
+      mount(<App />);
+      act(() => useAppStore.getState().setScreen('arena'));
+      act(() => { vi.advanceTimersByTime(80); });
+      expect(startLobbyDiscovery).not.toHaveBeenCalled();
+
+      act(() => useAppStore.getState().setScreen('menu'));
+      await act(async () => {
+        vi.advanceTimersByTime(80);
+        await vi.dynamicImportSettled();
+      });
+      expect(startLobbyDiscovery).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('omits ESC chip in ControlHintStrip for menu context while keeping it for arena & sub-pages', () => {
@@ -1340,7 +1362,16 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
     const simContainer = mount(
       React.createElement(QuickSimPopover, { onClose: () => {}, controlSourceOverride: 'mcu' }),
     );
-    const switches = Array.from(simContainer.querySelectorAll('button[role="switch"]'));
+    expect(simContainer.querySelector('[data-sim-sensors-section]')).toBeNull();
+    act(() => {
+      const state = useAppStore.getState();
+      state.patchCapabilities({ canBridgeWslSensors: true });
+      state.setSensorPending('serial', 'mounting');
+      state.setSensorPending('camera', 'unmounting');
+    });
+    const sensors = simContainer.querySelector('[data-sim-sensors-section]');
+    expect(sensors).not.toBeNull();
+    const switches = Array.from(sensors!.querySelectorAll('button[role="switch"]'));
     const disabledSwitches = switches.filter((sw) => (sw as HTMLButtonElement).disabled);
     expect(disabledSwitches.length).toBeGreaterThanOrEqual(2);
     for (const sw of disabledSwitches) {

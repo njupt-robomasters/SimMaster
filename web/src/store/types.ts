@@ -11,6 +11,7 @@ import type {
   LogLevel,
   LogStorageStats,
   MatchSnapshot,
+  McuBackend,
   McuBoardTelemetry,
   NativeKeyBindingsConfig,
   OscilloscopeSample,
@@ -59,6 +60,8 @@ export type DesktopUpdateMode = 'desktop-release' | 'web-desktop-outdated';
 export type McuRuntimePhase = 'idle' | 'starting' | 'running' | 'error';
 
 export interface McuRuntimeTelemetry {
+  /** Observed backend for this seat, independent of the local controller preference. */
+  backend?: McuBackend;
   phase: McuRuntimePhase;
   /** Real-time factor (0 while idle/starting/error). */
   rtf: number;
@@ -314,7 +317,7 @@ export type EngineCapabilityKey = keyof Pick<
   EngineCapabilities,
   | 'localEngineConnected'
   | 'isElectronShell'
-  | 'canRunRenodeMcu'
+  | 'canUseOpenOcd'
   | 'canBridgeWslSensors'
   | 'canUseNativeRender'
   | 'allowDirectControlInRoom'

@@ -1,3 +1,4 @@
+/SimMaster.sh text eol=lf
 # The asset manifest indexes exact bytes on Windows, Linux, and the static host.
 assets/** -text
 assets/**/*.json text eol=lf

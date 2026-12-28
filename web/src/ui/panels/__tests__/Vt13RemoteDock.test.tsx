@@ -105,7 +105,7 @@ function click(el: Element | null): void {
 function enableMcuCapabilities(): void {
   useAppStore.getState().patchCapabilities({
     localEngineConnected: true,
-    canRunRenodeMcu: true,
+    availableMcuBackends: ['renode'], canUseOpenOcd: true,
   });
 }
 

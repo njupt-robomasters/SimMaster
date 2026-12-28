@@ -10,6 +10,7 @@ public static class PlatformServices
     public static IPlatformServices Current => Instance.Value;
 
     public static string Name => OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux";
+    public static bool SupportsNativeRender => OperatingSystem.IsWindows() || OperatingSystem.IsLinux();
     public static string LibraryPlatform => OperatingSystem.IsWindows() ? "win" : Name;
     public static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     public static string Executable(string name) => OperatingSystem.IsWindows() ? name + ".exe" : name;

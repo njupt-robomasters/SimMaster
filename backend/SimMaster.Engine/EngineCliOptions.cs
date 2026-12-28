@@ -11,6 +11,7 @@ public sealed record EngineCliOptions
     public int? Port { get; init; }
     public string? AssetsDir { get; init; }
     public string? RenodeDir { get; init; }
+    public string? QemuDir { get; init; }
     public string? RenderPath { get; init; }
     public string? ConfigDir { get; init; }
     public string? LogDir { get; init; }
@@ -27,6 +28,7 @@ public sealed record EngineCliOptions
         int? port = null;
         string? assetsDir = null;
         string? renodeDir = null;
+        string? qemuDir = null;
         string? renderPath = null;
         string? configDir = null;
         string? logDir = null;
@@ -68,6 +70,9 @@ public sealed record EngineCliOptions
                 case "--renode-dir":
                     if (TryReadNext(args, ref i, out var r)) renodeDir = Path.GetFullPath(r);
                     break;
+                case "--qemu-dir":
+                    if (TryReadNext(args, ref i, out var q)) qemuDir = Path.GetFullPath(q);
+                    break;
                 case "--render-path":
                     if (TryReadNext(args, ref i, out var s)) renderPath = Path.GetFullPath(s);
                     break;
@@ -91,6 +96,8 @@ public sealed record EngineCliOptions
                         assetsDir = Path.GetFullPath(arg["--assets-dir=".Length..]);
                     else if (arg.StartsWith("--renode-dir=", StringComparison.Ordinal))
                         renodeDir = Path.GetFullPath(arg["--renode-dir=".Length..]);
+                    else if (arg.StartsWith("--qemu-dir=", StringComparison.Ordinal))
+                        qemuDir = Path.GetFullPath(arg["--qemu-dir=".Length..]);
                     else if (arg.StartsWith("--render-path=", StringComparison.Ordinal))
                         renderPath = Path.GetFullPath(arg["--render-path=".Length..]);
                     else if (arg.StartsWith("--config-dir=", StringComparison.Ordinal))
@@ -108,6 +115,7 @@ public sealed record EngineCliOptions
             Port = port,
             AssetsDir = assetsDir,
             RenodeDir = renodeDir,
+            QemuDir = qemuDir,
             RenderPath = renderPath,
             ConfigDir = configDir,
             LogDir = logDir,
@@ -141,6 +149,7 @@ public sealed record EngineCliOptions
           --port <port>             Loopback HTTP/WebSocket port (default: 18740, fallback 18740..18744; 0 for ephemeral)
           --assets-dir <path>       Path to shared simulation assets directory
           --renode-dir <path>       Path to portable Renode runtime directory
+          --qemu-dir <path>         Directory containing the SimMaster qemu-system-arm build
           --render-path <path>      Path to native render executable
           --config-dir <path>       Directory for persisted configuration and runtime state
           --log-dir <path>          Directory for rolling engine and subsystem log files

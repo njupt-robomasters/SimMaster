@@ -14,7 +14,7 @@ using Xunit;
 
 namespace SimMaster.Engine.Tests;
 
-public sealed class EngineWebSocketIntegrationTests : IDisposable
+public sealed partial class EngineWebSocketIntegrationTests : IDisposable
 {
     private readonly string _tempRoot;
 
@@ -255,7 +255,9 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
 
         var resolvedPaths = SimMaster.Core.UserDataPaths.Resolve(appBaseDir: engineDir);
         Assert.Equal(Path.GetFullPath(resourcesRoot), resolvedPaths.AppRootDir);
-        Assert.Equal(Path.GetFullPath(renodeDir), EngineAssetLocator.DiscoverRenodeDir(null, resolvedPaths.AppRootDir, null));
+        File.WriteAllText(Path.Combine(renodeDir, "SimMaster.RenodePlugins.dll"), "");
+        var runtimes = new McuRuntimeCatalog(new(), resolvedPaths.AppRootDir, null);
+        Assert.Equal(Path.GetFullPath(renodeDir), runtimes.Find("renode"));
 
         var discoveredAssets = SimMaster.Core.AssetSlotLocator.Discover(engineDir);
         Assert.Equal(Path.GetFullPath(assetsDir), discoveredAssets.AssetsRootDir);
@@ -360,6 +362,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
             Port = 0,
             AssetsDir = Path.Combine(repoRoot, "assets"),
             RenodeDir = Path.Combine(_tempRoot, "no-renode"),
+            QemuDir = Path.Combine(_tempRoot, "no-qemu"),
             ConfigDir = configDir,
             LogDir = Path.Combine(_tempRoot, "logs"),
             LoopbackOnly = true
@@ -374,6 +377,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         var welcome = (await ReceiveTypeAsync(ws, "engine.welcome", e => e.Id == "h-fw"))
             .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
         var initialUp = welcome.McuBoards.First(b => b.BoardId == "up");
+        Assert.False(initialUp.UserFirmware);
         var factoryUpElf = initialUp.FirmwarePath;
         Assert.True(File.Exists(factoryUpElf));
 
@@ -392,15 +396,32 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
 
         // 2. Valid ARM ELF32 persists via BoardStorage.ImportFirmware and records profile-scoped MIPS override.
         var customElf = Path.Combine(_tempRoot, "custom_up.elf");
-        File.Copy(factoryUpElf, customElf, overwrite: true);
+        byte[] original = await File.ReadAllBytesAsync(factoryUpElf);
+        await File.WriteAllBytesAsync(customElf, original);
         await SendEnvelopeAsync(ws, "fw-ok", "mcu.loadFirmware", new McuLoadFirmwarePayload("wheel_leg", "up", customElf, Mips: 62));
         var okResp = (await ReceiveTypeAsync(ws, "mcu.telemetry", e => e.Id == "fw-ok"))
             .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!;
         var upAfterImport = okResp.Boards.First(b => b.BoardId == "up");
+        Assert.True(upAfterImport.UserFirmware);
         Assert.Null(upAfterImport.FaultText);
         Assert.Equal(expectedOverridePath, Path.GetFullPath(upAfterImport.FirmwarePath));
         Assert.True(File.Exists(expectedOverridePath));
         Assert.Equal(62, upAfterImport.Mips);
+
+        byte[] rewritten = [.. original, 1];
+        await File.WriteAllBytesAsync(customElf, rewritten);
+        await SendEnvelopeAsync(ws, "fw-update", "mcu.loadFirmware", new McuLoadFirmwarePayload("wheel_leg", "up", customElf));
+        var updated = (await ReceiveTypeAsync(ws, "mcu.telemetry", e => e.Id == "fw-update"))
+            .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!.Boards.First(b => b.BoardId == "up");
+        Assert.True(updated.UserFirmware);
+        Assert.Equal(expectedOverridePath, updated.FirmwarePath);
+        Assert.Equal(rewritten, await File.ReadAllBytesAsync(updated.FirmwarePath));
+
+        await SendEnvelopeAsync(ws, "rst-restart", "mcu.resetBoard", new McuResetBoardPayload("up", "Restart"));
+        var restarted = (await ReceiveTypeAsync(ws, "mcu.telemetry", e => e.Id == "rst-restart"))
+            .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!.Boards.First(b => b.BoardId == "up");
+        Assert.True(restarted.UserFirmware);
+        Assert.Equal(expectedOverridePath, restarted.FirmwarePath);
 
         // 3. Offline Clear removes flash_nv.bin & w25q64.bin while preserving imported firmware.elf and refreshing FirmwarePath.
         var boardStorageDir = Path.GetDirectoryName(expectedOverridePath)!;
@@ -413,6 +434,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         var clearResp = (await ReceiveTypeAsync(ws, "mcu.telemetry", e => e.Id == "rst-clear"))
             .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!;
         var upAfterClear = clearResp.Boards.First(b => b.BoardId == "up");
+        Assert.True(upAfterClear.UserFirmware);
         Assert.False(File.Exists(nvFile));
         Assert.False(File.Exists(extFile));
         Assert.True(File.Exists(expectedOverridePath));
@@ -424,6 +446,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         var restoreResp = (await ReceiveTypeAsync(ws, "mcu.telemetry", e => e.Id == "rst-restore"))
             .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!;
         var upAfterRestore = restoreResp.Boards.First(b => b.BoardId == "up");
+        Assert.False(upAfterRestore.UserFirmware);
         Assert.False(File.Exists(expectedOverridePath));
         Assert.Equal(Path.GetFullPath(factoryUpElf), Path.GetFullPath(upAfterRestore.FirmwarePath));
         Assert.Null(upAfterRestore.FaultText);
@@ -456,6 +479,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
             Port = 0,
             AssetsDir = Path.Combine(repoRoot, "assets"),
             RenodeDir = Path.Combine(_tempRoot, "no-renode"),
+            QemuDir = Path.Combine(_tempRoot, "no-qemu"),
             ConfigDir = Path.Combine(_tempRoot, "config"),
             LogDir = Path.Combine(_tempRoot, "logs"),
             LoopbackOnly = true
@@ -532,9 +556,9 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         await SendEnvelopeAsync(ws1, "h1", "engine.hello", new EngineHelloPayload(1, "0.13.0", "hil-ctrl-1", "browser", "HIL Integration"));
         var welcome = (await ReceiveTypeAsync(ws1, "engine.welcome", e => e.Id == "h1"))
             .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
-        if (options.RenodeDir is null && !welcome.Capabilities.CanRunRenodeMcu)
+        if (options.RenodeDir is null && !welcome.Capabilities.AvailableMcuBackends.Contains("renode"))
             return;
-        Assert.True(welcome.Capabilities.CanRunRenodeMcu);
+        Assert.Contains("renode", welcome.Capabilities.AvailableMcuBackends);
 
         var (gdbPort, tclPort) = ReserveOpenOcdPorts();
 
@@ -546,7 +570,8 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         Assert.False(armedTel.Boards.First(b => b.BoardId == "up").GdbConnected);
 
         // Start real HIL -> boots cleanly and auto-launches OpenOCD on requested gdbPort (NEVER sim.DebugPort!).
-        await SendEnvelopeAsync(ws1, "start-1", "mcu.startHil", new McuStartHilPayload(ArenaId: "lab_flat", ProfileId: "wheel_leg", RobotId: 3, PublishHz: 60));
+        await SendEnvelopeAsync(ws1, null, "mcu.scopeSubscribe", new McuScopeSubscribePayload(true));
+        await SendEnvelopeAsync(ws1, "start-1", "mcu.startHil", new McuStartHilPayload(ArenaId: "lab_flat", ProfileId: "wheel_leg", RobotId: 3, PublishHz: 60, Backend: "renode"));
         var startStatus = (await ReceiveTypeAsync(ws1, "mcu.hilStatus", e => e.Id == "start-1", timeoutSec: 20))
             .Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
         if (options.RenodeDir is null && !startStatus.Running && startStatus.Error?.Contains(".repl", StringComparison.OrdinalIgnoreCase) == true)
@@ -567,6 +592,10 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         Assert.Equal(0, downStarted.GdbPort);
         Assert.False(downStarted.GdbConnected);
 
+        Assert.Equal("renode", startStatus.Backend);
+        Assert.Equal(tclPort, startStatus.TclPort);
+        Assert.True(welcome.Capabilities.CanUseOpenOcd);
+
         // Use the advertised Tcl listener immediately, with no startup delay.
         Assert.Equal("1", await QueryOpenOcdAsync(tclPort, "emberprobe_read_scatter version"));
         Assert.Equal("41c20f41\n13640710", await QueryOpenOcdAsync(tclPort,
@@ -578,6 +607,31 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         // EmberProbe requests the new state in the same Tcl RPC as each action.
         for (int i = 0; i < 12; i++)
             Assert.Equal("halted\nrunning", await QueryOpenOcdAsync(tclPort, "halt; poll; resume; poll"));
+
+        // Equal 10 ms timestamps over the slower pose stream, no interpolated samples.
+        long previousUs = 0;
+        for (int count = 0; count < 10;)
+        {
+            var streamed = (await ReceiveTypeAsync(ws1, "mcu.hilPose", e =>
+                e.Payload.TryGetProperty("scopeSamples", out var samples) && samples.ValueKind == JsonValueKind.Array))
+                .Payload.Deserialize<McuHilPosePayload>(EngineJson.Options)!;
+            Assert.Equal("renode", streamed.Backend);
+            foreach (var sample in streamed.ScopeSamples!)
+            {
+                Assert.InRange(sample.McuTimeUs, 10000L, streamed.McuTimeUs);
+                Assert.Equal(0L, sample.McuTimeUs % 10000);
+                if (count > 0) Assert.Equal(10000L, sample.McuTimeUs - previousUs);
+                Assert.True(double.IsFinite(sample.GimbalYawRad));
+                Assert.NotEmpty(sample.Motors);
+                previousUs = sample.McuTimeUs;
+                count++;
+            }
+        }
+        await SendEnvelopeAsync(ws1, "backend-invalid", "mcu.startHil", new McuStartHilPayload(Backend: "../qemu"));
+        var error = await ReceiveTypeAsync(ws1, "engine.error", e => e.Id == "backend-invalid");
+        Assert.Equal("MCU_BACKEND_UNAVAILABLE", error.Payload.GetProperty("code").GetString());
+        Assert.Same(activeSim, server.Session.ActiveMcuSimulation);
+        Assert.Equal("running", await QueryOpenOcdAsync(tclPort, "poll"));
 
         // A live helper process is not a ready proxy. Report the exact occupied
         // port and leave the MCU running so the next toggle can recover.
@@ -597,12 +651,19 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         }
 
         // Switch OpenOCD live from "up" -> "down": SWD port refreshes, OpenOCD rebinds gdbPort without AddressAlreadyInUse, and "up" clears.
-        var (gdbPort2, tclPort2) = ReserveOpenOcdPorts();
-        await SendEnvelopeAsync(ws1, "ocd-switch", "mcu.openOcdToggle", new McuOpenOcdTogglePayload(Enabled: true, BoardId: "down", GdbPort: gdbPort2, TclPort: tclPort2));
+        await SendEnvelopeAsync(ws1, "ocd-switch", "mcu.openOcdToggle", new McuOpenOcdTogglePayload(Enabled: true, BoardId: "down", GdbPort: 0, TclPort: 0));
         var switchedTel = (await ReceiveTypeAsync(ws1, "mcu.telemetry", e => e.Id == "ocd-switch", timeoutSec: 10))
             .Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!;
         Assert.Equal(0, switchedTel.Boards.First(b => b.BoardId == "up").GdbPort);
         Assert.False(switchedTel.Boards.First(b => b.BoardId == "up").GdbConnected);
+        var bound = (await ReceiveTypeAsync(ws1, "mcu.hilStatus", e =>
+            e.Payload.TryGetProperty("gdbBoardId", out var board) && board.GetString() == "down"))
+            .Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
+        var gdbPort2 = bound.GdbPort;
+        Assert.InRange(gdbPort2, 1, 65535);
+        Assert.InRange(bound.TclPort, 1, 65535);
+        Assert.NotEqual(gdbPort2, bound.TclPort);
+        Assert.Equal("running", await QueryOpenOcdAsync(bound.TclPort, "poll"));
         Assert.Equal(gdbPort2, switchedTel.Boards.First(b => b.BoardId == "down").GdbPort);
         Assert.True(switchedTel.Boards.First(b => b.BoardId == "down").GdbConnected, $"Expected OpenOCD on down board, fault={switchedTel.Boards.First(b => b.BoardId == "down").FaultText}");
         Assert.NotEqual(activeSim.DebugPort, gdbPort2);
@@ -639,6 +700,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
         var start2 = (await ReceiveTypeAsync(ws1, "mcu.hilStatus", e => e.Id == "start-2", timeoutSec: 20))
             .Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
         Assert.True(start2.Running);
+        Assert.Equal("renode", start2.Backend);
         Assert.True(server.Session.IsMcuHilRunning);
 
         await SendEnvelopeAsync(ws1, "arena-switch", "sim.startArena", new SimStartArenaPayload("lab_flat", "default_studio", "tunnel_sentry", 7));
@@ -688,6 +750,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
             Port = 0,
             AssetsDir = Path.Combine(repoRoot, "assets"),
             RenodeDir = Path.Combine(_tempRoot, "no-renode"),
+            QemuDir = Path.Combine(_tempRoot, "no-qemu"),
             ConfigDir = Path.Combine(_tempRoot, "config"),
             LogDir = Path.Combine(_tempRoot, "logs"),
             LoopbackOnly = true
@@ -800,7 +863,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
 
     private static async Task<IncomingEngineEnvelope> ReceiveTypeAsync(
         ClientWebSocket ws,
-        string expectedType,
+        string? expectedType,
         Func<IncomingEngineEnvelope, bool>? predicate = null,
         int timeoutSec = 5)
     {
@@ -824,7 +887,7 @@ public sealed class EngineWebSocketIntegrationTests : IDisposable
             var text = Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
             var env = JsonSerializer.Deserialize<IncomingEngineEnvelope>(text, EngineJson.Options);
             if (env is not null
-                && string.Equals(env.Type, expectedType, StringComparison.Ordinal)
+                && (expectedType is null || string.Equals(env.Type, expectedType, StringComparison.Ordinal))
                 && (predicate is null || predicate(env)))
             {
                 return env;

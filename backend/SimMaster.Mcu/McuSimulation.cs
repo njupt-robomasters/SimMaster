@@ -9,7 +9,9 @@ using SimMaster.Physics;
 namespace SimMaster.Mcu;
 
 public sealed record McuInputs(RefereeState Referee, PowerControlProfile Power, BallisticDispersion Dispersion,
-    double Voltage, double Friction, bool WorldFrozen, double ResistanceMilliOhm);
+    double Voltage, double Friction, bool WorldFrozen, double ResistanceMilliOhm, bool ScopeEnabled = false);
+
+public sealed record McuScopeFrame(McuSnapshot Snapshot, HilRobotPoseSnapshot Pose);
 
 public readonly record struct McuBoardOverride(string? FirmwarePath = null, int? Mips = null);
 
@@ -18,7 +20,7 @@ public sealed class McuSimulation : IDisposable
 {
     private readonly CancellationTokenSource stop = new();
     private readonly ConcurrentQueue<(Vector3 Origin, Vector3 Velocity)> shots = new();
-    private readonly ConcurrentQueue<Action<RobotHardware, RenodeSession>> commands = new();
+    private readonly ConcurrentQueue<Action<RobotHardware, IMcuEmulatorSession>> commands = new();
     private readonly object radioLock = new();
     private readonly object bindingGate = new();
     private MujocoArenaPhysicsWorld activeWorld;
@@ -28,10 +30,11 @@ public sealed class McuSimulation : IDisposable
     private Task? shutdown;
     private Vt13State radio, held, pending, tapped;
     public Vt13State LastRemote => snapshot?.RadioFrame ?? default;
-    // 100 Hz simulation snapshots. Bound the backlog even when the UI stalls or the scope is closed.
-    private readonly Channel<McuSnapshot> scopeFrames = Channel.CreateBounded<McuSnapshot>(
+    public string Backend { get; }
+    // Preserve the simulation clock across slower WS publishing and render cadences.
+    private readonly Channel<McuScopeFrame> scopeFrames = Channel.CreateBounded<McuScopeFrame>(
         new BoundedChannelOptions(50) { FullMode = BoundedChannelFullMode.DropOldest, SingleWriter = true, SingleReader = true });
-    public ChannelReader<McuSnapshot> ScopeFrames => scopeFrames.Reader;
+    public ChannelReader<McuScopeFrame> ScopeFrames => scopeFrames.Reader;
     private volatile McuInputs inputs;
     private volatile McuSnapshot? snapshot;
     private volatile Exception? failure;
@@ -49,10 +52,10 @@ public sealed class McuSimulation : IDisposable
     public double MemoryMb => Volatile.Read(ref memoryMb);
     public int DebugPort => debugPort;
 
-    public static string ResolveBoardFirmwarePath(string configDir, string profileId, RenodeBoard board) =>
+    public static string ResolveBoardFirmwarePath(string configDir, string profileId, McuBoard board) =>
         new BoardStorage(configDir, profileId, board).FirmwarePath;
 
-    public static bool HasUserBoardFirmware(string configDir, string profileId, RenodeBoard board) =>
+    public static bool HasUserBoardFirmware(string configDir, string profileId, McuBoard board) =>
         new BoardStorage(configDir, profileId, board).HasUserFirmware;
 
     public static void ValidateBoardFirmware(BoardProfile profile, string elfPath)
@@ -78,7 +81,7 @@ public sealed class McuSimulation : IDisposable
         image.OverlayElf(data);
     }
 
-    public static string ImportBoardFirmware(string configDir, string profileId, RenodeBoard board, string elfPath)
+    public static string ImportBoardFirmware(string configDir, string profileId, McuBoard board, string elfPath)
     {
         ValidateBoardFirmware(board.Profile, elfPath);
         var storage = new BoardStorage(configDir, profileId, board);
@@ -86,14 +89,14 @@ public sealed class McuSimulation : IDisposable
         return storage.FirmwarePath;
     }
 
-    public static string RestoreDefaultBoardFirmware(string configDir, string profileId, RenodeBoard board)
+    public static string RestoreDefaultBoardFirmware(string configDir, string profileId, McuBoard board)
     {
         var storage = new BoardStorage(configDir, profileId, board);
         storage.RestoreDefaultFirmware();
         return storage.FirmwarePath;
     }
 
-    public static string ClearBoardStorage(string configDir, string profileId, RenodeBoard board)
+    public static string ClearBoardStorage(string configDir, string profileId, McuBoard board)
     {
         var storage = new BoardStorage(configDir, profileId, board);
         storage.ClearStorage();
@@ -102,14 +105,15 @@ public sealed class McuSimulation : IDisposable
 
     public McuSimulation(UserDataPaths paths, string packageDir, RobotPackageDescriptor package,
         MujocoArenaPhysicsWorld world, RobotSlotId slot, McuInputs initial, Action<string>? log,
-        Task? previousShutdown = null, string? renodeDir = null,
+        string backend, Task? previousShutdown = null, string? runtimeDir = null,
         IReadOnlyDictionary<string, McuBoardOverride>? boardOverrides = null)
     {
         inputs = initial;
+        Backend = backend;
         activeWorld = world;
-        var effectiveRenodeDir = string.IsNullOrWhiteSpace(renodeDir)
-            ? Path.Combine(paths.AppRootDir, "runtime", "renode")
-            : renodeDir;
+        var effectiveRuntimeDir = string.IsNullOrWhiteSpace(runtimeDir)
+            ? Path.Combine(paths.AppRootDir, "runtime", backend)
+            : runtimeDir;
         worker = Task.Run(async () =>
         {
             try
@@ -139,7 +143,7 @@ public sealed class McuSimulation : IDisposable
                         return mips == b.MipsOverride ? b : b with { MipsOverride = mips };
                     }).ToArray();
                 }
-                using var session = await RenodeSession.StartAsync(effectiveRenodeDir,
+                using var session = await McuEmulatorSession.StartAsync(backend, effectiveRuntimeDir,
                     paths.ConfigDir, package.ProfileId, boards, ecu.Manifest.CanLinks, log, stop.Token).ConfigureAwait(false);
                 stop.Token.ThrowIfCancellationRequested();
                 lock (bindingGate)
@@ -167,7 +171,7 @@ public sealed class McuSimulation : IDisposable
     {
         lock (bindingGate)
         {
-            // Do not hold the UI behind Renode I/O. Only the solver and sensor
+            // Do not hold the UI behind emulator I/O. Only the solver and sensor
             // reads share this gate with the short pose transfer.
             migrate();
             activeWorld = next;
@@ -188,7 +192,7 @@ public sealed class McuSimulation : IDisposable
 
     public Task PublishDebugPortAsync() => RunSessionCommandAsync(session => session.PublishDebugPort());
 
-    private async Task RunSessionCommandAsync(Action<RenodeSession> execute)
+    private async Task RunSessionCommandAsync(Action<IMcuEmulatorSession> execute)
     {
         var operation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         commands.Enqueue((_, session) =>
@@ -258,7 +262,7 @@ public sealed class McuSimulation : IDisposable
         }
     }
 
-    private void Run(RobotHardware hardware, RenodeSession session)
+    private void Run(RobotHardware hardware, IMcuEmulatorSession session)
     {
         var previousPriority = Thread.CurrentThread.Priority;
         try { Thread.CurrentThread.Priority = ThreadPriority.AboveNormal; }
@@ -274,7 +278,7 @@ public sealed class McuSimulation : IDisposable
         }
     }
 
-    private void RunLoop(RobotHardware hardware, RenodeSession session)
+    private void RunLoop(RobotHardware hardware, IMcuEmulatorSession session)
     {
         using var waiter = PlatformServices.Current.CreateHighResWaiter();
         var clock = Stopwatch.StartNew();
@@ -321,7 +325,11 @@ public sealed class McuSimulation : IDisposable
             if (hardware.TimeUs == 1000 || hardware.TimeUs % 10000 == 0)
             {
                 var next = hardware.Snapshot();
-                scopeFrames.Writer.TryWrite(next);
+                if (current.ScopeEnabled && next.TimeUs % 10000 == 0)
+                {
+                    lock (bindingGate)
+                        scopeFrames.Writer.TryWrite(new McuScopeFrame(next, activeWorld.CapturePoseSnapshot()));
+                }
                 snapshot = next;
             }
             if (windowDone)

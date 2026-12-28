@@ -26,6 +26,34 @@ public sealed class LocalEngineProtocolParityTests : IDisposable
         Directory.CreateDirectory(_tempRoot);
     }
 
+    [Theory]
+    [InlineData(typeof(EngineCapabilitiesDto), "EngineCapabilities")]
+    [InlineData(typeof(EngineLogsBundleResp), "EngineLogsBundleResp")]
+    [InlineData(typeof(McuStartHilPayload), "McuStartHilPayload")]
+    [InlineData(typeof(McuUpdateConfigPayload), "McuUpdateConfigPayload")]
+    [InlineData(typeof(McuScopeSubscribePayload), "McuScopeSubscribePayload")]
+    [InlineData(typeof(McuOpenOcdTogglePayload), "McuOpenOcdTogglePayload")]
+    [InlineData(typeof(McuHilStatusDto), "McuHilStatusPayload")]
+    [InlineData(typeof(McuHilPosePayload), "McuHilPosePayload")]
+    [InlineData(typeof(McuScopeSampleDto), "McuScopeSample")]
+    [InlineData(typeof(McuMotorTelemetryDto), "McuMotorTelemetry")]
+    [InlineData(typeof(McuEnergyTelemetryDto), "McuEnergyTelemetry")]
+    [InlineData(typeof(McuBatteryTelemetryDto), "McuBatteryTelemetry")]
+    [InlineData(typeof(McuCapacitorTelemetryDto), "McuCapacitorTelemetry")]
+    public void McuWireFields_MatchPublicTypeScriptContract(Type dto, string name)
+    {
+        var file = name == "EngineCapabilities" ? "EngineCapabilities.ts" : "LocalEngineProtocol.ts";
+        var path = Path.Combine(TestPaths.FindRepoRoot(), "web", "src", "contracts", file);
+        var declaration = Regex.Match(File.ReadAllText(path),
+            @"export interface " + name + @"\s*\{(?<fields>.*?)\r?\n\}", RegexOptions.Singleline);
+        Assert.True(declaration.Success, $"Missing {name} in {file}");
+        var web = Regex.Matches(declaration.Groups["fields"].Value, @"^[ \t]+(\w+)\??\s*:", RegexOptions.Multiline)
+            .Select(match => match.Groups[1].Value).Order(StringComparer.Ordinal).ToArray();
+        var engine = dto.GetProperties().Select(p => JsonNamingPolicy.CamelCase.ConvertName(p.Name))
+            .Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(engine, web);
+    }
+
     [Fact]
     public void CanonicalWsTypes_MatchTypeScriptContract_OneToOne()
     {

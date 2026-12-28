@@ -539,7 +539,7 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
           controlSourceOverride="mcu"
           capabilitiesOverride={{
             localEngineConnected: true,
-            canRunRenodeMcu: true,
+            availableMcuBackends: ['renode'], canUseOpenOcd: true,
             canBridgeWslSensors: true,
           }}
         />,

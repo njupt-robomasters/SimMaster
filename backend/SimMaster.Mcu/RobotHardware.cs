@@ -3,12 +3,12 @@ using SimMaster.Physics;
 
 namespace SimMaster.Mcu;
 
-/// <summary>One tick samples the mechanism, exchanges one Renode quantum and advances the same MuJoCo world.</summary>
+/// <summary>One tick samples the mechanism, exchanges one emulator quantum and advances the same MuJoCo world.</summary>
 public sealed class RobotHardware : IDisposable
 {
     public const int RadioPeriodUs = 14000;
     private const double Dt = .001;
-    private readonly RenodeSession session;
+    private readonly IMcuEmulatorSession session;
     private MujocoArenaPhysicsWorld world;
     private long solvedUs;
     internal object WorldGate { get; init; } = new();
@@ -52,7 +52,7 @@ public sealed class RobotHardware : IDisposable
         cap?.MaintainFullCharge();
     }
 
-    public RobotHardware(RenodeSession session, EcuPackage ecu, RobotPackageDescriptor package,
+    public RobotHardware(IMcuEmulatorSession session, EcuPackage ecu, RobotPackageDescriptor package,
         MujocoArenaPhysicsWorld world, RobotSlotId slot, CancellationToken ownership = default)
     {
         this.session = session;
@@ -100,7 +100,7 @@ public sealed class RobotHardware : IDisposable
         }
     }
 
-    // Called under WorldGate between solver accesses. A Renode response may
+    // Called under WorldGate between solver accesses. An emulator response may
     // still be in flight, so use the time already integrated by the solver.
     internal void RebindWorld(MujocoArenaPhysicsWorld next)
     {

@@ -32,6 +32,7 @@ public sealed class ControlLeaseManager
     private readonly object _gate = new();
     private readonly List<ConnectedClientInfo> _clients = [];
     private readonly Dictionary<string, string> _clientOwnerTokens = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _scopeSubscribers = new(StringComparer.Ordinal);
     private string? _activeControllerClientId;
     private long _leaseEpoch;
     private string? _lastTakeoverReason;
@@ -50,6 +51,23 @@ public sealed class ControlLeaseManager
     public int ConnectedClientsCount
     {
         get { lock (_gate) return _clients.Count; }
+    }
+
+    internal bool HasMcuScopeSubscribers
+    {
+        get { lock (_gate) return _scopeSubscribers.Count != 0; }
+    }
+
+    // A subscription belongs to one registered socket. Controller leases can
+    // move independently and a replacement desktop socket may reuse its ID.
+    internal void SetMcuScopeSubscription(string clientId, string ownerToken, bool enabled)
+    {
+        lock (_gate)
+        {
+            if (!_clientOwnerTokens.TryGetValue(clientId, out var owner) || owner != ownerToken) return;
+            if (enabled) _scopeSubscribers.Add(ownerToken);
+            else _scopeSubscribers.Remove(ownerToken);
+        }
     }
 
     public string? LastTakeoverReason
@@ -127,6 +145,9 @@ public sealed class ControlLeaseManager
 
             if (!string.IsNullOrWhiteSpace(ownerToken))
             {
+                // A superseded socket no longer owns the slot when it closes.
+                if (_clientOwnerTokens.TryGetValue(id, out var previous) && previous != ownerToken)
+                    _scopeSubscribers.Remove(previous);
                 _clientOwnerTokens[id] = ownerToken;
             }
 
@@ -202,7 +223,8 @@ public sealed class ControlLeaseManager
             }
 
             var removed = _clients.RemoveAll(c => string.Equals(c.ClientId, id, StringComparison.Ordinal)) > 0;
-            _clientOwnerTokens.Remove(id);
+            if (_clientOwnerTokens.Remove(id, out var token))
+                _scopeSubscribers.Remove(token);
             if (!removed)
             {
                 return new LeaseChangeResult(false, _leaseEpoch, prev, _activeControllerClientId, _clients.Count);

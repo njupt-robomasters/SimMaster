@@ -30,6 +30,8 @@ internal sealed class BoardClock
     public long Now => NowNs / 1000;
     public bool Stopped => Cpu.ExecutionMode == ExecutionMode.SingleStep || Cpu.IsPaused
         || Cpu.IsHalted || Cpu.HaltedByDebugger;
+    private bool StepRequested => Cpu.ExecutionMode == ExecutionMode.SingleStep
+        && Cpu.TimeHandle.DeferredEnabled && !Cpu.IsPaused;
     // Offline is latched for CAN/CDC at the last simulation boundary. A debugger
     // polling synchronously after resume must see the current hold and CPU state.
     public bool DebugHalted
@@ -57,6 +59,10 @@ internal sealed class BoardClock
         {
             var handle = Cpu.TimeHandle;
             if (handle.IsReadyForNewTimeGrant || handle.SinkSideActive || !Stopped) return;
+            // Renode requests a time grant before its stepping thread wakes.
+            // Clearing Enabled in that gap also clears DeferredEnabled and
+            // strands GDB waiting for the instruction to complete.
+            if (Cpu.DebuggerConnected && StepRequested) return;
             handle.Enabled = false;
             machine.LocalTimeSource.ReportHandleActive();
         };
@@ -66,7 +72,7 @@ internal sealed class BoardClock
     {
         var bus = Machine.SystemBus;
         bus.WriteDoubleWord(Profile.DebugIdAddress, Profile.DebugId);
-        bus.WriteWord(Profile.FlashSizeAddress, FlashImage.Size / 1024);
+        bus.WriteWord(Profile.FlashSizeAddress, checked((ushort)(Profile.Flash.Size / 1024)));
         for (int i = 0; i < Profile.Uid.Length; i++)
             bus.WriteDoubleWord(Profile.UidAddress + (uint)i * 4, Profile.Uid[i]);
         Cpu.VectorTableOffset = vectorAddress;
@@ -96,9 +102,7 @@ internal sealed class BoardClock
         }
         if (offline || ResumeUs == boundaryUs)
             offsetNs = boundaryUs * 1000 - (long)Machine.LocalTimeSource.ElapsedVirtualTime.TotalNanoseconds;
-        bool stepping = !held && Cpu.ExecutionMode == ExecutionMode.SingleStep
-            && Cpu.TimeHandle.DeferredEnabled && !Cpu.IsPaused;
-        bool run = !offline || stepping;
+        bool run = !offline || (!held && StepRequested);
         if (Machine.LocalTimeSource is SlaveTimeSource local)
         {
             if (run) Cpu.TimeHandle.Enabled = true;

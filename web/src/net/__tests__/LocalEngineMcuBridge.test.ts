@@ -59,7 +59,7 @@ function createFakeLocalEngineWs() {
           capabilities: {
             ...DEFAULT_WEB_CAPABILITIES,
             localEngineConnected: true,
-            canRunRenodeMcu: true,
+            availableMcuBackends: ['renode'], canUseOpenOcd: true,
             canBridgeWslSensors: true,
           },
           lease: {
@@ -142,7 +142,7 @@ function createFakeLocalEngineWs() {
               robotId: Number(env.payload.robotId ?? 3),
               localRobotTimeScale: 1.0,
               publishHz: 60,
-              renodeAvailable: true,
+              backend: env.payload.backend ?? 'renode',
               propJointCount: 40,
               activeRemoteCount: 0,
               boards: [
@@ -178,7 +178,7 @@ function createFakeLocalEngineWs() {
               robotId: 3,
               localRobotTimeScale: 0,
               publishHz: 60,
-              renodeAvailable: true,
+              backend: 'renode',
               propJointCount: 0,
               activeRemoteCount: 0,
               boards: [],
@@ -836,7 +836,9 @@ describe('ArenaViewportController MCU HIL Consumption, Slowdown Banner & MID-360
       boards: [],
       shots: [{ origin: { x: 2.9, y: -1.25, z: 0.45 }, velocity: { x: 24, y: 0, z: 1 } }],
     };
-    getSocket()!.emitServer('mcu.hilPose', hilPose);
+    getSocket()!.emitServer('mcu.hilPose', { ...hilPose, backend: 'qemu' });
+    expect(client.getLatestMcuHilPose()).toBeNull();
+    getSocket()!.emitServer('mcu.hilPose', { ...hilPose, backend: 'renode' });
 
     // Shot was immediately spawned into BallisticsEngine
     expect(runtime.session.getBallisticsEngine().activeProjectiles.length).toBeGreaterThanOrEqual(1);

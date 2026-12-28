@@ -7,6 +7,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../SimMaster.Core/Boards/*.board.json" LogicalName="SimMaster.Boards.%(Filename).json" WithCulture="false" />
     <Compile Include="../SimMaster.Core/BoardProfile.cs" />
     <Compile Include="../SimMaster.Core/Platform/ChildProcessGuard.cs" />
     <Compile Include="../SimMaster.Mcu/Storage/FlashImage.cs" />
@@ -24,7 +25,7 @@
                    EnableMacOSCodeSign="$(_EnableMacOSCodeSign)" />
     <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
                    AppHostDestinationPath="$(TargetDir)desktop/openocd$(_NativeExecutableExtension)"
-                   AppBinaryName="../../resources/runtime/engine/$(TargetFileName)"
+                   AppBinaryName="$(OpenOcdDesktopAssembly)"
                    IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
                    EnableMacOSCodeSign="$(_EnableMacOSCodeSign)" />
   </Target>

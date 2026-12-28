@@ -17,6 +17,7 @@
 - `LocalEngineClient.ts` / `BroadcastChannelRoomTransport.ts` / `RemoteRobotSyncAdapter.ts`：本机 `SimMaster.Engine` WS（`18740..18744`、操作权租约、`SMIC`/`SMLD` 二进制帧）、同机多标签页传输与远端车平滑插值同步（`remotePosePacking.ts`）。
 
 ## 契约与不变量
+- `LocalEngineClient` 与引擎协议共用 MCU DTO。切换后端时丢弃旧会话的迟到位姿，防止错用旧板卡与采样。
 - 握手强校验 `app_version == "0.13.0"`；所有通道索引严格遵循 `proto/README.md`。
 - WebRTC 仅传输纯 Proto3 / 控制帧，严禁阻塞房主实时时钟。
 

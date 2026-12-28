@@ -444,7 +444,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     st.patchCapabilities({
       ...DEFAULT_WEB_CAPABILITIES,
       localEngineConnected: true,
-      canRunRenodeMcu: true,
+      availableMcuBackends: ['renode'], canUseOpenOcd: true,
     });
     st.setScreen('arena');
     st.setArenaId('lab_flat');
@@ -590,7 +590,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     // Deliver live HIL pose -> updates mcuRuntime & perfStats
     const emitHilPose = hilPoseListener as ((pose: McuHilPosePayload) => void) | null;
     expect(emitHilPose).not.toBeNull();
-    emitHilPose!({
+    const pose = {
       running: true,
       robotId: 4,
       profileId: 'tunnel_sentry',
@@ -612,7 +612,8 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
       memoryMb: 120,
       circuitBreakerTrips: 0,
       boards: [],
-    } as McuHilPosePayload & { systemCpuPct: number });
+    } as McuHilPosePayload & { systemCpuPct: number };
+    emitHilPose!(pose);
     ctrl.stepFrameTick(1200);
     expect(useAppStore.getState().mcuRuntime).toEqual({
       phase: 'running',
@@ -622,6 +623,18 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
       error: null,
     });
     expect(useAppStore.getState().perfStats.localRobotTimeScale).toBeCloseTo(0.84, 5);
+
+    // Late joiners receive poses immediately, even if the last backend change preceded their connection.
+    const state = useAppStore.getState();
+    state.patchCapabilities({ availableMcuBackends: ['qemu', 'renode'] });
+    state.setLease({ ...state.lease, isSelfActiveController: false });
+    expect(useAppStore.getState().mcuBackend).toBe('qemu');
+    emitHilPose!({ ...pose, backend: 'renode', localRobotTimeScale: 0.96, mcuTimeUs: 2_010_000 });
+    expect(useAppStore.getState().mcuRuntime.backend).toBe('renode');
+    expect(useAppStore.getState().mcuBackend).toBe('qemu');
+    expect(session.getMcuHilTelemetry()?.localRobotTimeScale).toBe(0.96);
+    emitHilPose!({ ...pose, backend: 'qemu', mcuTimeUs: 2_020_000 });
+    expect(session.getMcuHilTelemetry()?.localRobotTimeScale).toBe(0.96);
 
     // clearLatestMcuHilPose() prevents stale pose from continuing to report running RTF
     ctrl.clearLatestMcuHilPose();

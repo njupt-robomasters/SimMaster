@@ -289,7 +289,7 @@ export function evaluateSeatEligibility(
   rules: Pick<LobbyRules, 'allowDirectControl'>,
   capabilities: EngineCapabilities,
 ): SeatEligibility {
-  if (rules.allowDirectControl || (capabilities.localEngineConnected && capabilities.canRunRenodeMcu)) {
+  if (rules.allowDirectControl || (capabilities.localEngineConnected && capabilities.availableMcuBackends.length > 0)) {
     return { canJoinCombatSeat: true, forcedRole: 0, lockReason: null, guidanceAction: 'none', guidanceMessage: null };
   }
   return {

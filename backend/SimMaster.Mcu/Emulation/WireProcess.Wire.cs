@@ -3,7 +3,7 @@ using SimMaster.Core;
 
 namespace SimMaster.Mcu;
 
-public sealed partial class RenodeSession
+internal sealed partial class WireProcess
 {
     private readonly Dictionary<string, byte> wires = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string Board, string Bus), byte> wireIndex = new(PairIgnoreCaseComparer.Instance);
@@ -18,18 +18,6 @@ public sealed partial class RenodeSession
     private BinaryWriter? txWriter;
     private BinaryReader? rxReader;
     private long tick;
-
-    private sealed class PairIgnoreCaseComparer : IEqualityComparer<(string A, string B)>
-    {
-        public static readonly PairIgnoreCaseComparer Instance = new();
-        public bool Equals((string A, string B) x, (string A, string B) y) =>
-            string.Equals(x.A, y.A, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(x.B, y.B, StringComparison.OrdinalIgnoreCase);
-        public int GetHashCode((string A, string B) obj) =>
-            HashCode.Combine(
-                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.A),
-                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.B));
-    }
 
     private void MapWires(IReadOnlyList<string[]> links)
     {
@@ -90,67 +78,72 @@ public sealed partial class RenodeSession
         setup.Flush();
     }
 
-    public RenodeTick Step(IReadOnlyList<BoardImu> imu, IReadOnlyList<SerialPacket> serial, IReadOnlyList<BusFrame> can)
-        => Step(imu, serial, can, null);
+    internal long EndUs => (tick + 1) * 1000;
 
-    internal RenodeTick Step(IReadOnlyList<BoardImu> imu, IReadOnlyList<SerialPacket> serial, IReadOnlyList<BusFrame> can,
-        Action<long, IReadOnlyList<BusFrame>>? advance)
+    internal void Send(IReadOnlyList<BoardImu> imu, IReadOnlyList<SerialPacket> serial,
+        IReadOnlyList<BusFrame> can, IReadOnlyList<BusFrame>? forwarded = null)
     {
-        lock (gate)
+        txBuffer.Position = 0;
+        var writer = txWriter ??= new BinaryWriter(txBuffer, System.Text.Encoding.UTF8, true);
+        writer.Write(tick);
+        foreach (var board in boards)
         {
-            ObjectDisposedException.ThrowIf(disposed, this);
-            txBuffer.Position = 0;
-            var writer = txWriter ??= new BinaryWriter(txBuffer, System.Text.Encoding.UTF8, true);
-            writer.Write(tick);
-            foreach (var board in boards)
-            {
-                var sample = new BoardImu(board.BoardId, Vector3.UnitZ * 9.81f, Vector3.Zero);
-                for (int i = 0; i < imu.Count; i++)
-                    if (imu[i].BoardId == board.BoardId) { sample = imu[i]; break; }
-                WriteVector(writer, sample.Acceleration, 0.00179443359375);
-                WriteVector(writer, sample.AngularVelocity, 0.0010652644360316953);
-            }
-            writer.Write(checked((ushort)serial.Count));
-            for (int i = 0; i < serial.Count; i++)
-            {
-                var packet = serial[i];
-                if (!uartIndex.TryGetValue((packet.BoardId, packet.Peripheral), out byte index))
-                    throw new InvalidDataException($"Unknown UART {packet.BoardId}.{packet.Peripheral}");
-                writer.Write(index);
-                writer.Write(checked((ushort)packet.Data.Length));
-                writer.Write(packet.Data);
-            }
-            for (int i = 0; i < cdc.Count; i++) cdc[i].WriteRequest(writer);
-            writer.Write(checked((ushort)can.Count));
-            for (int i = 0; i < can.Count; i++)
-            {
-                var packet = can[i];
-                var frame = packet.Frame;
-                if (frame.Id > (frame.Extended ? 0x1fffffff : 0x7ff) || frame.Data.Length > 8)
-                    throw new InvalidDataException("Invalid classical CAN frame.");
-                if (!wireIndex.TryGetValue((packet.BoardId, packet.Bus), out byte wireId))
-                    throw new InvalidDataException($"Unknown CAN bus {packet.BoardId}.{packet.Bus}");
-                writer.Write(wireId);
-                writer.Write(Math.Max(frame.TimestampUs, tick * 1000));
-                writer.Write(frame.Id);
-                writer.Write(frame.Extended);
-                writer.Write((byte)frame.Data.Length);
-                writer.Write(frame.Data);
-            }
-            var stream = client!.GetStream();
-            stream.Write(txBuffer.GetBuffer(), 0, (int)txBuffer.Position);
-            // The wire schedule for this millisecond is already final. Run the
-            // plant in parallel with the CPUs, joining before the next sample.
-            ReadPacket();
-            var arrivals = ReadArrivals();
-            if (rxBuffer.Position != rxBuffer.Length) throw new InvalidDataException("Unexpected CAN batch size.");
-            advance?.Invoke((tick + 1) * 1000, arrivals);
-            ReadPacket();
-            var state = ReadReply(arrivals);
-            if (state.TimeUs != (++tick) * 1000 || rxBuffer.Position != rxBuffer.Length)
-                throw new InvalidDataException("Unexpected board response or clock drift.");
-            return state;
+            var sample = new BoardImu(board.BoardId, Vector3.UnitZ * 9.81f, Vector3.Zero);
+            for (int i = 0; i < imu.Count; i++)
+                if (imu[i].BoardId == board.BoardId) { sample = imu[i]; break; }
+            WriteVector(writer, sample.Acceleration, 0.00179443359375);
+            WriteVector(writer, sample.AngularVelocity, 0.0010652644360316953);
         }
+        writer.Write(checked((ushort)serial.Count));
+        for (int i = 0; i < serial.Count; i++)
+        {
+            var packet = serial[i];
+            if (!uartIndex.TryGetValue((packet.BoardId, packet.Peripheral), out byte index))
+                throw new InvalidDataException($"Unknown UART {packet.BoardId}.{packet.Peripheral}");
+            writer.Write(index);
+            writer.Write(checked((ushort)packet.Data.Length));
+            writer.Write(packet.Data);
+        }
+        for (int i = 0; i < cdc.Count; i++) cdc[i].WriteRequest(writer);
+        int total = can.Count + (forwarded?.Count ?? 0);
+        writer.Write(checked((ushort)total));
+        for (int i = 0; i < total; i++)
+        {
+            bool peer = i >= can.Count;
+            var packet = peer ? forwarded![i - can.Count] : can[i];
+            var frame = packet.Frame;
+            if (frame.Id > (frame.Extended ? 0x1fffffff : 0x7ff) || frame.Data.Length > 8)
+                throw new InvalidDataException("Invalid classical CAN frame.");
+            if (!wireIndex.TryGetValue((packet.BoardId, packet.Bus), out byte wireId))
+                throw new InvalidDataException($"Unknown CAN bus {packet.BoardId}.{packet.Bus}");
+            writer.Write(wireId);
+            // A peer's pending TX competes with our own TX in this quantum.
+            // Its original submission timestamp breaks ties consistently.
+            writer.Write(peer ? frame.TimestampUs : Math.Max(frame.TimestampUs, tick * 1000));
+            writer.Write(frame.Id);
+            writer.Write(frame.Extended);
+            writer.Write((byte)frame.Data.Length);
+            writer.Write(frame.Data);
+        }
+        var stream = client!.GetStream();
+        stream.Write(txBuffer.GetBuffer(), 0, (int)txBuffer.Position);
+    }
+
+    internal BusFrame[] ReceiveCan()
+    {
+        ReadPacket();
+        var arrivals = ReadArrivals();
+        if (rxBuffer.Position != rxBuffer.Length) throw new InvalidDataException("Unexpected CAN batch size.");
+        return arrivals;
+    }
+
+    internal McuTick ReceiveState(BusFrame[] arrivals)
+    {
+        ReadPacket();
+        var state = ReadReply(arrivals);
+        if (state.TimeUs != (++tick) * 1000 || rxBuffer.Position != rxBuffer.Length)
+            throw new InvalidDataException("Unexpected board response or clock drift.");
+        return state;
     }
 
     private void ReadPacket()
@@ -186,7 +179,7 @@ public sealed partial class RenodeSession
         return can;
     }
 
-    private RenodeTick ReadReply(BusFrame[] can)
+    private McuTick ReadReply(BusFrame[] can)
     {
         var reader = rxReader ??= new BinaryReader(rxBuffer, System.Text.Encoding.UTF8, true);
         long time = reader.ReadInt64();
@@ -225,6 +218,18 @@ public sealed partial class RenodeSession
             for (int j = 0; j < count; j++) cdc[cdcIndex + j].ReadReply(reader, CdcEpochNs);
             cdcIndex += count;
         }
-        return new RenodeTick(time, can, serial, status);
+        return new McuTick(time, can, serial, status);
     }
+}
+
+internal sealed class PairIgnoreCaseComparer : IEqualityComparer<(string A, string B)>
+{
+    public static readonly PairIgnoreCaseComparer Instance = new();
+    public bool Equals((string A, string B) x, (string A, string B) y) =>
+        string.Equals(x.A, y.A, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(x.B, y.B, StringComparison.OrdinalIgnoreCase);
+    public int GetHashCode((string A, string B) obj) =>
+        HashCode.Combine(
+            StringComparer.OrdinalIgnoreCase.GetHashCode(obj.A),
+            StringComparer.OrdinalIgnoreCase.GetHashCode(obj.B));
 }

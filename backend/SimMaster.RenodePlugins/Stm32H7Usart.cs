@@ -16,7 +16,9 @@ namespace Antmicro.Renode.Peripherals.UART
         private readonly Queue<byte> rxQueue = new Queue<byte>();
         private readonly object sync = new object();
 
-        private uint cr1, cr2, cr3, brr, gtpr, rtor;
+        private static readonly uint[] Prescalers = { 1, 2, 4, 6, 8, 10, 12, 16, 32, 64, 128, 256 };
+        private static readonly uint[] StopHalfBits = { 2, 1, 4, 3 };
+        private uint cr1, cr2, cr3, brr, gtpr, rtor, presc;
         private bool idleFlag;
         private bool rxneFlag;
         private int idleGeneration;
@@ -27,7 +29,27 @@ namespace Antmicro.Renode.Peripherals.UART
 
         public event Action<byte> CharReceived;
         public long Size => 0x400;
-        public uint BaudRate => brr == 0 ? 115200u : (uint)Math.Max(1UL, clockFrequency / brr);
+        private uint Divider
+        {
+            get
+            {
+                uint div = brr & 0xffff;
+                if ((cr1 & (1u << 15)) != 0)
+                    div = ((div & ~15u) >> 1) | (div & 7);
+                return div * (presc < Prescalers.Length ? Prescalers[presc] : 1);
+            }
+        }
+
+        public uint BaudRate => Divider == 0 ? 115200u : (uint)Math.Max(1UL, clockFrequency / Divider);
+
+        private ulong FrameNanoseconds()
+        {
+            uint word = (cr1 & (1u << 28)) != 0 ? 7u : (cr1 & (1u << 12)) != 0 ? 9u : 8u;
+            uint halfBits = 2 * (1 + word) + StopHalfBits[(cr2 >> 12) & 3];
+            uint div = Divider;
+            ulong frequency = div == 0 ? 115200UL : clockFrequency;
+            return (500000000UL * halfBits * Math.Max(1u, div) + frequency - 1) / frequency;
+        }
         public Bits StopBits => Bits.One;
         public Parity ParityBit => Parity.None;
 
@@ -42,7 +64,7 @@ namespace Antmicro.Renode.Peripherals.UART
         {
             lock (sync)
             {
-                cr1 = cr2 = cr3 = brr = gtpr = rtor = 0;
+                cr1 = cr2 = cr3 = brr = gtpr = rtor = presc = 0;
                 rxQueue.Clear();
                 idleFlag = false;
                 rxneFlag = false;
@@ -82,9 +104,8 @@ namespace Antmicro.Renode.Peripherals.UART
             }
             UpdateInterrupt();
 
-            // Schedule IDLE line flag after ~1 frame-byte quiet interval (min 15 us virtual time)
-            ulong idleUs = Math.Max(15UL, (10UL * 1000000UL) / Math.Max(9600UL, BaudRate));
-            machine.ScheduleAction(TimeInterval.FromMicroseconds(idleUs), _ =>
+            // IDLE follows one quiet frame at the configured line rate.
+            machine.ScheduleAction(TimeInterval.FromNanoseconds(FrameNanoseconds()), _ =>
             {
                 lock (sync)
                 {
@@ -110,6 +131,7 @@ namespace Antmicro.Renode.Peripherals.UART
                 case 0x0C: return brr;
                 case 0x10: return gtpr;
                 case 0x14: return rtor;
+                case 0x2C: return presc;
                 case 0x1C: // ISR
                     lock (sync)
                     {
@@ -160,6 +182,7 @@ namespace Antmicro.Renode.Peripherals.UART
                 case 0x0C: brr = value; break;
                 case 0x10: gtpr = value; break;
                 case 0x14: rtor = value; break;
+                case 0x2C: presc = value & 15; break;
                 case 0x18: // RQR
                     if ((value & (1u << 3)) != 0u) // RXFRQ
                     {

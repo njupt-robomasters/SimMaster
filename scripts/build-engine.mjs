@@ -24,6 +24,10 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { desktopLayout, desktopProxyAssembly } from './desktop-layout.mjs';
+import { extractMujocoFramework, extractRenodeBundle, withReadOnlyDiskImage } from './portable-dmg.mjs';
+import { stageBoardDescriptions } from './board-repl.mjs';
+import { verifyMujocoAbi } from './verify-mujoco-abi.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -43,6 +47,13 @@ const USBIP_ATTACH_SRC = path.join(BACKEND_DIR, 'SimMaster.Sensors', 'runtime', 
 
 export const RENODE_VERSION = '1.17.1';
 export const RENODE_DOWNLOADS = {
+  macos: {
+    rid: 'osx-arm64',
+    url: `https://github.com/renode/renode/releases/download/v${RENODE_VERSION}/renode-${RENODE_VERSION}.osx-arm64-portable.dmg`,
+    fileName: `renode-${RENODE_VERSION}.osx-arm64-portable.dmg`,
+    archiveType: 'dmg',
+    sha256: '4582bf2e2e7b9e413559dac9c87839cd4067c7da37890765011c692e44561e60',
+  },
   windows: {
     url: `https://github.com/renode/renode/releases/download/v${RENODE_VERSION}/renode-${RENODE_VERSION}.windows-portable.zip`,
     fileName: `renode-${RENODE_VERSION}.windows-portable.zip`,
@@ -59,6 +70,12 @@ export const RENODE_DOWNLOADS = {
 
 export const MUJOCO_VERSION = '3.17.0';
 export const MUJOCO_DOWNLOADS = {
+  'osx-arm64': {
+    url: `https://github.com/google-deepmind/mujoco/releases/download/${MUJOCO_VERSION}/mujoco-${MUJOCO_VERSION}-macos-universal2.dmg`,
+    fileName: `mujoco-${MUJOCO_VERSION}-macos-universal2.dmg`,
+    archiveType: 'dmg',
+    sha256: 'f719172d3ee09012840812b2e06524c7e66cd46d9952fae26f5fcd3658f52833',
+  },
   'win-x64': {
     url: `https://github.com/google-deepmind/mujoco/releases/download/${MUJOCO_VERSION}/mujoco-${MUJOCO_VERSION}-windows-x86_64.zip`,
     fileName: `mujoco-${MUJOCO_VERSION}-windows-x86_64.zip`,
@@ -295,6 +312,23 @@ async function downloadFileAtomic(url, destPath) {
   throw new Error(`Failed to download ${url} after 3 attempts: ${lastErr?.message || lastErr}`);
 }
 
+async function verifiedArchive(component, spec, tempDir) {
+  const cache = path.join(REPO_ROOT, 'tools', 'cache', component);
+  const archive = path.join(cache, spec.fileName);
+  fs.mkdirSync(cache, { recursive: true });
+  if (!fs.existsSync(archive)) {
+    const download = path.join(tempDir, spec.fileName);
+    console.log(`[build-engine] Downloading ${spec.url}...`);
+    await downloadFileAtomic(spec.url, download);
+    await verifyFileSha256(download, spec.sha256, spec.fileName);
+    fs.renameSync(download, archive);
+  } else {
+    await verifyFileSha256(archive, spec.sha256, spec.fileName);
+  }
+  console.log(`[build-engine] Verified SHA-256 for ${spec.fileName} (${spec.sha256})`);
+  return archive;
+}
+
 function extractArchive(archivePath, archiveType, extractDir) {
   fs.mkdirSync(extractDir, { recursive: true });
   if (archiveType === 'tar.gz') {
@@ -358,7 +392,11 @@ function findRenodeRootInExtracted(rootDir, renodeBin, maxDepth = 3) {
   return walk(rootDir, 0);
 }
 
-export async function ensurePortableRenode(platformDir, renodeBin, { autoDownload = true } = {}) {
+export async function ensurePortableRenode(platformDir, renodeBin, { rid = detectHostRid(), autoDownload = true } = {}) {
+  const downloadSpec = RENODE_DOWNLOADS[platformDir];
+  if (downloadSpec?.rid && downloadSpec.rid !== rid) {
+    throw new Error(`Portable Renode ${RENODE_VERSION} for ${platformDir} requires RID ${downloadSpec.rid}, got ${rid}.`);
+  }
   const existing = resolvePortableRenodeDir(platformDir, renodeBin);
   if (existing) {
     return existing;
@@ -367,7 +405,6 @@ export async function ensurePortableRenode(platformDir, renodeBin, { autoDownloa
     return null;
   }
 
-  const downloadSpec = RENODE_DOWNLOADS[platformDir];
   if (!downloadSpec) {
     console.warn(
       `[build-engine] WARNING: Portable Renode ${RENODE_VERSION} auto-download is not available for ${platformDir}; place a portable distribution in ${path.join(REPO_ROOT, 'tools', platformDir, 'renode')}.`,
@@ -378,19 +415,16 @@ export async function ensurePortableRenode(platformDir, renodeBin, { autoDownloa
   const platformToolsDir = path.join(REPO_ROOT, 'tools', platformDir);
   const targetDir = path.join(platformToolsDir, 'renode');
   const tmpRoot = path.join(platformToolsDir, `.renode-download-${process.pid}-${Date.now()}`);
-  const archivePath = path.join(tmpRoot, downloadSpec.fileName);
   const extractDir = path.join(tmpRoot, 'extracted');
 
   fs.mkdirSync(tmpRoot, { recursive: true });
   try {
-    console.log(
-      `[build-engine] Downloading portable Renode ${RENODE_VERSION} (${platformDir}) from ${downloadSpec.url}...`,
-    );
-    await downloadFileAtomic(downloadSpec.url, archivePath);
-    const digest = await verifyFileSha256(archivePath, downloadSpec.sha256, downloadSpec.fileName);
-    console.log(`[build-engine] Verified SHA-256 for ${downloadSpec.fileName} (${digest})`);
-
-    extractArchive(archivePath, downloadSpec.archiveType, extractDir);
+    const archivePath = await verifiedArchive('renode', downloadSpec, tmpRoot);
+    if (downloadSpec.archiveType === 'dmg') {
+      withReadOnlyDiskImage(archivePath, volume => extractRenodeBundle(volume, extractDir));
+    } else {
+      extractArchive(archivePath, downloadSpec.archiveType, extractDir);
+    }
     const extractedRoot = findRenodeRootInExtracted(extractDir, renodeBin);
     if (!extractedRoot) {
       throw new Error(`Downloaded archive ${downloadSpec.fileName} did not contain a valid portable Renode ${RENODE_VERSION} layout.`);
@@ -432,6 +466,7 @@ export function resolveMujocoDownloadSpec(ridOrPlatform) {
   if (MUJOCO_DOWNLOADS[ridOrPlatform]) return MUJOCO_DOWNLOADS[ridOrPlatform];
   if (ridOrPlatform === 'windows') return MUJOCO_DOWNLOADS['win-x64'];
   if (ridOrPlatform === 'linux') return MUJOCO_DOWNLOADS['linux-x64'];
+  if (ridOrPlatform === 'macos' || ridOrPlatform === 'osx-x64') return MUJOCO_DOWNLOADS['osx-arm64'];
   return null;
 }
 
@@ -529,6 +564,11 @@ export function stageExtractedMujoco(extractDir, stageDir, platformDir, mujocoLi
 
   if (licenseSrc) {
     fs.copyFileSync(licenseSrc, path.join(stageDir, 'LICENSE'));
+    const sdk = path.dirname(licenseSrc);
+    for (const name of ['THIRD_PARTY_NOTICES', 'include']) {
+      const src = path.join(sdk, name);
+      if (fs.existsSync(src)) fs.cpSync(src, path.join(stageDir, name), { recursive: true, verbatimSymlinks: true });
+    }
   }
   fs.writeFileSync(path.join(stageDir, 'VERSION'), MUJOCO_VERSION, 'ascii');
   return stageDir;
@@ -554,22 +594,17 @@ export async function ensurePortableMujoco(platformDir, mujocoLib, { rid = null,
   const platformToolsDir = path.join(REPO_ROOT, 'tools', platformDir);
   const targetDir = path.join(platformToolsDir, 'mujoco');
   const tmpRoot = path.join(platformToolsDir, `.mujoco-download-${process.pid}-${Date.now()}`);
-  const archivePath = path.join(tmpRoot, downloadSpec.fileName);
   const extractDir = path.join(tmpRoot, 'extracted');
   const stagedDir = path.join(tmpRoot, 'staged');
 
   fs.mkdirSync(tmpRoot, { recursive: true });
   try {
-    console.log(
-      `[build-engine] Downloading portable MuJoCo ${MUJOCO_VERSION} (${rid || platformDir}) from ${downloadSpec.url}...`,
-    );
-    await downloadFileAtomic(downloadSpec.url, archivePath);
-    if (downloadSpec.sha256) {
-      const digest = await verifyFileSha256(archivePath, downloadSpec.sha256, downloadSpec.fileName);
-      console.log(`[build-engine] Verified SHA-256 for ${downloadSpec.fileName} (${digest})`);
+    const archivePath = await verifiedArchive('mujoco', downloadSpec, tmpRoot);
+    if (downloadSpec.archiveType === 'dmg') {
+      withReadOnlyDiskImage(archivePath, volume => extractMujocoFramework(volume, extractDir, MUJOCO_VERSION));
+    } else {
+      extractArchive(archivePath, downloadSpec.archiveType, extractDir);
     }
-
-    extractArchive(archivePath, downloadSpec.archiveType, extractDir);
     stageExtractedMujoco(extractDir, stagedDir, platformDir, mujocoLib);
 
     const backupDir = path.join(platformToolsDir, `.mujoco-old-${process.pid}-${Date.now()}`);
@@ -608,6 +643,7 @@ function runDotnet(dotnetExe, args) {
     stdio: 'inherit',
     env: {
       ...process.env,
+      DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false',
       DOTNET_CLI_TELEMETRY_OPTOUT: '1',
       DOTNET_NOLOGO: '1',
     },
@@ -622,7 +658,17 @@ function runDotnet(dotnetExe, args) {
 }
 
 function syncFile(src, dst) {
-  const srcStat = fs.statSync(src);
+  const srcStat = fs.lstatSync(src);
+  const existing = fs.lstatSync(dst, { throwIfNoEntry: false });
+  if (srcStat.isSymbolicLink()) {
+    const target = fs.readlinkSync(src);
+    if (existing?.isSymbolicLink() && fs.readlinkSync(dst) === target) return false;
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    if (existing) fs.unlinkSync(dst);
+    fs.symlinkSync(target, dst);
+    return true;
+  }
+  if (existing?.isSymbolicLink()) fs.unlinkSync(dst);
   if (fs.existsSync(dst)) {
     const dstStat = fs.statSync(dst);
     if (
@@ -650,7 +696,7 @@ function collectFilesRecursive(currentDir, relPrefix, outMap) {
     const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
     if (entry.isDirectory()) {
       collectFilesRecursive(abs, rel, outMap);
-    } else if (entry.isFile()) {
+    } else if (entry.isFile() || entry.isSymbolicLink()) {
       outMap.set(rel, abs);
     }
   }
@@ -759,6 +805,7 @@ export function stageOpenOcdRuntime(dotnet, opts, ridArtifactsDir) {
     '--self-contained', selfContained ? 'true' : 'false',
     '-p:UseAppHost=true', '-p:CopyLocalLockFileAssemblies=false',
     `-p:OpenOcdSourceAssembly=${sourceAssembly.split(path.sep).join('/')}`,
+    `-p:OpenOcdDesktopAssembly=${desktopProxyAssembly(platInfo)}`,
     `-p:ArtifactsPath=${ridArtifactsDir}`,
     ...(isRelease ? ['-p:DebugType=None', '-p:DebugSymbols=false'] : []),
     '-warnaserror', '-o', openOcdOutDir, '--nologo',
@@ -855,7 +902,7 @@ function stageSensorsRuntime(publishDir, platInfo) {
 async function stageRenodeRuntime(dotnet, opts, ridArtifactsDir) {
   const { platInfo, publishDir, configuration, noDownloadRenode } = opts;
   const portableRenodeDir = await ensurePortableRenode(platInfo.platformDir, platInfo.renodeBin, {
-    autoDownload: !noDownloadRenode,
+    rid: opts.rid, autoDownload: !noDownloadRenode,
   });
   if (!portableRenodeDir) {
     console.warn(
@@ -901,13 +948,6 @@ export function stagePortableRenode(portableRenodeDir, pluginOutDir, renodeDst, 
   const fileMap = new Map();
   collectFilesRecursive(portableRenodeDir, '', fileMap);
 
-  // Copy board platform descriptions (f407.repl, h723.repl, ...)
-  for (const entry of fs.readdirSync(RENODE_PLUGINS_DIR, { withFileTypes: true })) {
-    if (entry.isFile() && entry.name.toLowerCase().endsWith('.repl')) {
-      fileMap.set(entry.name, path.join(RENODE_PLUGINS_DIR, entry.name));
-    }
-  }
-
   // Copy SimMaster.RenodePlugins.dll (+ any non-conflicting managed dependencies if emitted)
   fileMap.set('SimMaster.RenodePlugins.dll', pluginDll);
   for (const entry of fs.readdirSync(pluginOutDir, { withFileTypes: true })) {
@@ -919,6 +959,8 @@ export function stagePortableRenode(portableRenodeDir, pluginOutDir, renodeDst, 
     }
   }
 
+  const descriptions = stageBoardDescriptions(pluginOutDir);
+  for (const name of descriptions) fileMap.set(name, path.join(pluginOutDir, name));
   const stats = mirrorFiles(fileMap, renodeDst);
   if (renodeBin === 'renode' && process.platform !== 'win32') {
     fs.chmodSync(path.join(renodeDst, renodeBin), 0o755);
@@ -927,7 +969,7 @@ export function stagePortableRenode(portableRenodeDir, pluginOutDir, renodeDst, 
   if (!isPortableRenodeInstalled(renodeDst, renodeBin)) {
     throw new Error(`Incomplete portable Renode ${RENODE_VERSION} at ${renodeDst}`);
   }
-  for (const req of ['SimMaster.RenodePlugins.dll', 'f407.repl', 'h723.repl']) {
+  for (const req of ['SimMaster.RenodePlugins.dll', ...descriptions]) {
     const full = path.join(renodeDst, ...req.split('/'));
     if (!fs.existsSync(full) || fs.statSync(full).size === 0) {
       throw new Error(`Incomplete runtime/renode staging: missing ${full}`);
@@ -972,7 +1014,7 @@ async function main() {
 
   if (opts.ensureRenodeOnly) {
     const dir = await ensurePortableRenode(opts.platInfo.platformDir, opts.platInfo.renodeBin, {
-      autoDownload: !opts.noDownloadRenode,
+      rid: opts.rid, autoDownload: !opts.noDownloadRenode,
     });
     if (!dir) {
       console.error(
@@ -1012,10 +1054,14 @@ async function main() {
   }
 
   if (opts.runTests || opts.shouldPublish) {
-    await ensurePortableMujoco(opts.platInfo.platformDir, opts.platInfo.mujocoLib, {
+    const sdk = await ensurePortableMujoco(opts.platInfo.platformDir, opts.platInfo.mujocoLib, {
       rid: opts.rid,
       autoDownload: !opts.noDownloadMujoco,
     });
+    // Test the official headers with the host C compiler when the SDK provides
+    // them. The xUnit tests also exercise the loaded native library directly.
+    if (opts.runTests && opts.rid === detectHostRid() && sdk && process.platform !== 'win32' &&
+        fs.existsSync(path.join(sdk, 'include', 'mujoco', 'mujoco.h'))) verifyMujocoAbi(sdk);
   }
 
   runDotnet(dotnet, ['build', SLN_PATH, '-c', opts.configuration, '-warnaserror', artifactsProp, '--nologo']);
@@ -1057,7 +1103,7 @@ async function main() {
       verifySelfContainedPublish(opts.publishDir, opts.platInfo, opts.rid);
     }
 
-    stageSensorsRuntime(opts.publishDir, opts.platInfo);
+    if (desktopLayout('.', opts.platInfo).usbip) stageSensorsRuntime(opts.publishDir, opts.platInfo);
     await stageRenodeRuntime(dotnet, opts, ridArtifactsDir);
 
     console.log(`[build-engine] Published (${opts.selfContained ? 'self-contained' : 'framework-dependent'}) -> ${opts.publishDir}`);

@@ -19,6 +19,7 @@ vi.mock('@/app/SimMasterRuntime', () => ({
   simMasterRuntime: {
     subscribeLoadProgress: () => () => {},
     bootstrap: () => Promise.resolve(),
+    multiplayer: { startLobbyDiscovery: () => Promise.resolve() },
     cancelActiveAssetLoad: () => {},
   },
 }));

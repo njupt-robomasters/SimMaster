@@ -65,7 +65,7 @@ function createFakeLocalEngineWs() {
           capabilities: {
             ...DEFAULT_WEB_CAPABILITIES,
             localEngineConnected: true,
-            canRunRenodeMcu: true,
+            availableMcuBackends: ['renode'], canUseOpenOcd: true,
             canBridgeWslSensors: true,
           },
           lease: {
@@ -119,7 +119,7 @@ function createFakeLocalEngineWs() {
               robotId: Number(env.payload.robotId ?? 3),
               localRobotTimeScale: 1.0,
               publishHz: 60,
-              renodeAvailable: true,
+              backend: 'renode',
               propJointCount: 40,
               activeRemoteCount: 0,
               boards: [],

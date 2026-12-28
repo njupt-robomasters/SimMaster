@@ -35,7 +35,7 @@ public sealed class PersistentH723Flash : STM32H7_FlashController, ITrackedFlash
     // The H723 has one bank. An unregistered second bank keeps the stock H7
     // dual-bank controller from treating writes as a second programming stream.
     public PersistentH723Flash(IMachine machine, MappedMemory flash)
-        : base(machine, flash, new MappedMemory(machine, FlashImage.Size)) { }
+        : base(machine, flash, new MappedMemory(machine, flash.Size)) { }
     public bool Changed { get; set; }
     public override void WriteDoubleWord(long offset, uint value)
     {
@@ -85,7 +85,7 @@ internal sealed class BoardFlash
         return next;
     }
 
-    private byte[] Read() => flash.ReadBytes(0, FlashImage.Size);
+    private byte[] Read() => flash.ReadBytes(0, image.Bytes.Length);
     private void Write(byte[] data) => flash.WriteBytes(0, data, data.Length);
 
     public void Program(byte[] elf, Action<uint> reset, Func<bool> connected)

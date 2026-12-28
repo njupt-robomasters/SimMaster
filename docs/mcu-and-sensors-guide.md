@@ -1,6 +1,6 @@
 # 单片机仿真、SWD 调试与算法外设桥接指南
 
-连接本地无头引擎 `SimMaster.Engine`（桌面客户端自动拉起，亦可独立运行）后，即可使用真单片机硬件在环仿真（Renode 1.17.1 + 1 kHz 进程内 MuJoCo HIL）、OpenOCD 虚拟 SWD 调试、WSL2 / 原生 Linux 算法外设桥接以及可选的本地原生 `Render` 渲染器。
+连接本地无头引擎 `SimMaster.Engine`（桌面客户端自动拉起，亦可独立运行）后，即可使用真单片机硬件在环仿真（QEMU 9.2.4 或 Renode 1.17.1 与原生 MuJoCo 3.17.0 以 1 kHz 锁步）、OpenOCD 虚拟 SWD 调试、WSL2 / 原生 Linux 算法外设桥接以及可选的本地原生 `Render` 渲染器。
 
 ## 本地引擎连接与单一操作权租约
 
@@ -8,12 +8,20 @@
 - **命令行常用参数**：
   ```text
   SimMaster.Engine --port 18740 --assets-dir <assets> --web-dist-dir <web> \
-                   --renode-dir <renode> --render-path <render> \
+                   [--renode-dir <renode>] [--qemu-dir <qemu>] [--render-path <render>] \
                    --config-dir <config> --log-dir <logs> [--loopback-only]
   ```
-- **单一操作权租约**：允许桌面端与多个浏览器标签页同时连接引擎。任意时刻仅一个活跃控制器拥有写入权限，其余连接自动处于只读跟随态；任意跟随端可发起一键接管（`control.takeover`），原子获得最新现场快照，接管期间 Renode 单片机、OpenOCD、WSL 外设与联机会话均保持不中断。
+- **单一操作权租约**：允许桌面端与多个浏览器标签页同时连接引擎。任意时刻仅一个活跃控制器拥有写入权限，其余连接自动处于只读跟随态；任意跟随端可发起一键接管（`control.takeover`），原子获得最新现场快照，接管期间仿真单片机、OpenOCD、WSL 外设与联机会话均保持不中断。
 
-## 真单片机实时仿真（Renode + 1 kHz HIL）
+## 单片机仿真与后端切换
+
+在「战车与操控」选择「单片机仿真」。首次使用优先选择 **QEMU**，缺少 QEMU 时自动使用 **Renode 1.17.1**。手动选择的后端会保存在本机。临时回退不会覆盖这项偏好。
+
+切换后端会重启当前车的固件。调试会话会断开，板载存储与自定义固件按车和板保留。切换前先结束烧录，切换后等待板卡运行，再按需连接 GDB。仅有一个后端时隐藏选择器。
+
+macOS arm64 的双后端包支持原生 MuJoCo、虚拟 SWD、GDB 和实时示波器。场景由 WebGPU / WebGL2 绘制。板内 CDC 可由固件和仿真端收发，挂载到外部系统的 USB/IP 设备需要 Windows 或 Linux。参见[桌面组装](specs/MCU-DESKTOP.md)和[自动验证](specs/MCU-BENCHMARK.md)。
+
+双固件包默认使用 [rmpp 内置 2027 协议头构建的版本](specs/MCU-FIRMWARE.md)，原版 ELF 位于 `runtime/firmware/original/`。原版裁判状态包长度与 2027 不同，会影响自绘 UI 和自主巡航。过洞车的自主射击还取决于 CDC1 视觉许可。
 
 ### 快速上手出厂固件
 
@@ -34,7 +42,7 @@
 
 ### 100 Hz 调试示波器
 
-登录机器人后，在右上角「战车与操控」面板中点击「实时示波器」可开启独立浮窗，以 `10 ms`（100 Hz）仿真时间采样电机、裁判报文（如 `0x0201`/`0x0202`/`0x0207`/`0x0301`）、电池供电与超级电容变量；支持 5/10/30/60 秒时间窗、滚轮缩放、暂停回看、以及「独立 Y 轴归一化」对照不同量纲曲线。
+登录机器人后，在右上角「战车与操控」面板中点击「实时示波器」可开启独立浮窗，以 `10 ms`（100 Hz）仿真时间采样电机、裁判报文（如 `0x0201`/`0x0202`/`0x0207`/`0x0301`）、电池供电与超级电容变量；可选择 5、10、30 秒时间窗，暂停回看并导出 CSV。引擎每 10 个物理步记录一次，界面按原始采样时刻显示。报文类信号按各自发送周期保持。OpenOCD 也可独立按墙钟 100 Hz 读取固件变量。
 
 ## OpenOCD 虚拟 SWD、烧录与板载存储
 
@@ -143,4 +151,4 @@ python3 SimSensors.py lidar check --duration 3
 
 - `SimMaster.Engine` 通过 4 字节长度前缀 JSON-RPC 2.0 托管 `render` 子进程。
 - Electron 壳通过 `koffi` 直接只读映射 64 字节 v2 `SMFB` 双缓冲共享帧内存并同步至主视口，零重启即可与 Three.js WebGPU/WebGL2 双向切换。
-- 在系统设置中可随时导出包含前端日志、桌面壳日志、`SimMaster.Engine`、Renode 与 `render` 日志的合并诊断 `.zip` 包。
+- 在系统设置中可随时导出包含前端日志、桌面壳日志、`SimMaster.Engine`、MCU（`logs/mcu.log`）与 `render` 日志的合并诊断 `.zip` 包。

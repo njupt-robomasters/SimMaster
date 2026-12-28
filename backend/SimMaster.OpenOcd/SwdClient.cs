@@ -129,9 +129,9 @@ internal sealed class SwdClient : IDisposable
             {
                 foreach (var (start, length) in image.Segments)
                 {
-                    var bytes = Read(FlashImage.Base + (uint)start, length);
+                    var bytes = Read(image.Base + (uint)start, length);
                     if (!bytes.AsSpan().SequenceEqual(image.Bytes.AsSpan(start, length)))
-                        throw new IOException($"Flash verification failed at 0x{FlashImage.Base + start:x8}");
+                        throw new IOException($"Flash verification failed at 0x{image.Base + start:x8}");
                 }
             }
             if (verify || verifyOnly) Console.Error.WriteLine("** Verified OK **");

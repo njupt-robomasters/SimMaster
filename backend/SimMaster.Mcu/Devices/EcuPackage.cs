@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using SimMaster.Core;
 
 namespace SimMaster.Mcu;
@@ -20,9 +21,12 @@ public sealed record CapacitorBinding(string Model, string BoardId, string CanBu
 public sealed record RefereeBinding(string Type, string BoardId, string Peripheral, uint RxId = 0, uint TxId = 1);
 public sealed record SensorMount(float[] RpyDeg);
 public sealed record ImuCalibration(float[] GyroBiasRadS, float GravityMps2);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record PeripheralOverride([property: JsonRequired] bool Enabled);
 public sealed record BoardBinding(string BoardId, string Type, string FirmwarePath, string MountLink,
     SensorMount LocalPose, ImuCalibration Imu, Dictionary<string, string> SerialBindings,
-    string? Profile = null, int? Mips = null);
+    string? Profile = null, int? Mips = null, Dictionary<string, PeripheralOverride>? Peripherals = null,
+    string[]? HighFreqTimerWhitelist = null);
 
 public sealed record EcuManifest(int SchemaVersion, BoardBinding[] Boards, string[][] CanLinks, MotorBinding[] Actuators,
     RefereeBinding Referee, CapacitorBinding? SuperCap, LauncherBinding? Launcher, FiveBarBinding[]? Transmissions);
@@ -31,7 +35,7 @@ public sealed class EcuPackage
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public EcuManifest Manifest { get; }
-    public RenodeBoard[] Boards { get; }
+    public McuBoard[] Boards { get; }
     public IReadOnlyList<(string BoardId, string Peripheral)> CdcPorts { get; }
     public IReadOnlyDictionary<string, MotorSpec> Motors { get; }
     public IReadOnlyDictionary<string, CapacitorSpec> SuperCaps { get; }
@@ -61,7 +65,7 @@ public sealed class EcuPackage
                     throw new InvalidDataException($"Invalid USB channel {b.BoardId}.{name}.");
                 endpoints.Add(endpoint);
             }
-            return new RenodeBoard(b.BoardId, profile, elf, b.Mips) { CdcEndpoints = endpoints };
+            return new McuBoard(b.BoardId, profile, elf, b.Mips) { CdcEndpoints = endpoints, Ecu = Manifest };
         }).ToArray();
         CdcPorts = Boards.SelectMany(b => b.CdcEndpoints.Select(ep => (b.BoardId, $"CDC{ep}"))).ToArray();
         var ids = Boards.Select(board => board.BoardId).ToHashSet(StringComparer.Ordinal);

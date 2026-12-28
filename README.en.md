@@ -9,9 +9,9 @@ Play 3D multiplayer in your browser, or run real STM32 firmware with virtual cam
 
 <p>
   <a href="https://preview.simmaster.pages.dev/"><img src="https://img.shields.io/badge/web%20demo-preview.simmaster.pages.dev-2ea44f?style=flat" alt="Web Demo" /></a>
-  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/desktop-Windows%20%7C%20Linux-0969da?style=flat" alt="Desktop Downloads" /></a>
+  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/desktop-Windows%20%7C%20Linux%20%7C%20macOS-0969da?style=flat" alt="Desktop Downloads" /></a>
   <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/github/v/release/njupt-robomasters/SimMaster?include_prereleases&label=version&color=blue&style=flat" alt="Latest Release" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT%20%2F%20CC%20BY--NC--SA%204.0-brightgreen?style=flat" alt="License" /></a>
+  <a href="#licenses--credits"><img src="https://img.shields.io/badge/license-MIT%20%2F%20GPL--2.0%2B%20%2F%20CC%20BY--NC--SA%204.0-brightgreen?style=flat" alt="License" /></a>
 </p>
 
 <p>
@@ -64,7 +64,7 @@ Ships with **RMUC 2027 7V7**, **RMUL 2027 3V3**, **RMUL 2027 1V1**, and **Flat L
 
 ### Raster & Hardware Ray Tracing · Multi-Camera Views
 
-Switch seamlessly between First-Person, Third-Person, Broadcast, Top-Down, and Free-Fly cameras. The Web edition renders via **Three.js WebGPU / WebGL2 rasterization** with zero setup; the Desktop edition adds a native **Diligent Engine C++17 Hardware Ray-Tracing renderer (D3D12 / Vulkan)** with discrete/integrated GPU selection, RT quality presets, and zero-restart shared-memory hot-switching.
+Switch between first-person, third-person, broadcast, top-down and free-fly views. The Web and desktop editions use **Three.js WebGPU / WebGL2**. Windows and Linux also support **Diligent Engine C++17 hardware ray tracing (D3D12 / Vulkan)** with GPU selection, quality presets and shared-memory switching without a restart.
 
 <table>
   <tr>
@@ -110,7 +110,7 @@ One shared 3D arena and official 2027 referee ruleset connects direct gameplay, 
 | Workflow | Runtime | Data & Peripheral Pipeline | Typical Use Cases |
 | :--- | :--- | :--- | :--- |
 | **Direct Gameplay** | Web / Desktop | Keyboard/Mouse · Gamepad · Touch → MuJoCo physics & 2027 Referee → Direct-MQTT + WebRTC peer-to-peer multiplayer (4-ch Proto3 `0.13.0`) | 7V7 / 3V3 / 1V1 scrimmages, operator training, zero-install online rooms |
-| **MCU Firmware** | Desktop (Portable Renode 1.17.1) | Real `.elf` binaries (STM32F407 / H723) ↔ 1 kHz native MuJoCo lockstep · CAN / FDCAN / UART / IMU · Virtual VT13 & Referee · OpenOCD SWD/GDB & 100 Hz Oscilloscope | Run real embedded firmware without physical hardware, step-debug in IDE, tune controllers |
+| **MCU Firmware** | Desktop (QEMU 9.2.4 / Renode 1.17.1) | Real `.elf` binaries (STM32F407 / H723) ↔ 1 kHz native MuJoCo lockstep · CAN / FDCAN / UART / IMU · Virtual VT13 & Referee · OpenOCD SWD/GDB & 100 Hz Oscilloscope | Run real embedded firmware without physical hardware, step-debug in IDE, tune controllers |
 | **Auto-Aim Vision** | Desktop → WSL2 / Linux / Docker | Low-exposure industrial camera → USB/IP virtual Hikvision U3V (`2bdf:0001`, live GenICam exposure/gain sync) & UVC (`/dev/video*`) → Vision pipeline → USB CDC (`/dev/ttyACM*`) back to MCU | Armor detection, target prediction, exposure control & ballistic closed-loop tuning |
 | **SLAM Navigation** | Desktop → WSL2 / Linux / Docker | 3D scene point cloud & IMU → Standard Livox MID-360 UDP (`:56300` point cloud / `:56400` IMU) → SLAM & path planner → USB CDC chassis commands | Mapping, relocalization, tunnel/ramp planning & autonomous sentry validation |
 
@@ -127,10 +127,13 @@ Launch the Web edition directly for instant 3D arenas, physics simulation, and W
 
 ### Option 2: Download Portable Desktop Edition
 
-Download the portable archive from **[GitHub Releases][releases]**, verify `SHA256SUMS.txt`, extract, and launch — frontend, shared assets, `.NET 8` Engine, native Ray-Tracing renderer, and portable Renode are all bundled:
+Find published builds on **[GitHub Releases][releases]** and local builds in `release/dist/`. Verify the archive against `SHA256SUMS.txt` before extracting it.
 
 - **Windows (`x64`)**: Extract `SimMaster-<version>-win-x64.zip` and run **`SimMaster.exe`**
 - **Linux (`x64`)**: Extract `SimMaster-<version>-linux-x64.zip` and run **`./SimMaster`**
+- **macOS (Apple silicon)** Extract `SimMaster-<version>-osx-arm64.zip` and open **`SimMaster.app`**.
+
+Under **Robot & Control → MCU simulation**, dual-backend builds default to QEMU and remember your selection. Builds with only Renode select it automatically. macOS supports WebGPU / WebGL2 and virtual OpenOCD debugging. USB/IP mounting requires Windows or Linux.
 
 ### Option 3: Run & Build from Source
 
@@ -154,7 +157,7 @@ cd SimMaster
 | :--- | :--- |
 | **[Architecture Map & Contracts](docs/ARCHITECTURE-MAP.md)** | Full-repo Markmap, [Mermaid topology & CI/PR workflows](docs/ARCHITECTURE-DIAGRAMS.md), [hard contracts](docs/specs/ARCHITECTURE-CONTRACT.md) & [RFCs](docs/rfcs/) |
 | **[Robot Package Guide](docs/robot-package-guide.md)** | Coordinate conventions, custom robot manifests, firmware bindings & asset compression |
-| **[MCU & Algorithm Sensors Guide](docs/mcu-and-sensors-guide.md)** | 1 kHz MCU simulation, OpenOCD SWD/GDB, virtual cameras/serial, MID-360 & `SimSensors.py` |
+| **[MCU & Algorithm Sensors Guide](docs/mcu-and-sensors-guide.md)** | 1 kHz QEMU / Renode simulation, OpenOCD SWD/GDB, virtual cameras/serial, MID-360 & `SimSensors.py` |
 | **[WebRTC Multiplayer Guide](docs/multiplayer-webrtc-guide.md)** | Zero-account PKCS#8 identity, MQTT/Nostr relays, STUN diagnostics & self-hosted TURN |
 | **[CAD Offline Pipeline](cad/README.md)** | Official 2027 STEP checksums, mesh tessellation & collision generation |
 
@@ -162,7 +165,7 @@ cd SimMaster
 
 ## Licenses & Credits
 
-- **Source code & original docs**: **[MIT License](LICENSE)**; full third-party runtime notices are listed in **[THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md)**.
+- **Code and original documentation** use the [MIT License](LICENSE) unless marked otherwise. **GPL-2.0-or-later** covers the QEMU 9.2.4 executable and the [STM32 machine sources](backend/qemu-mcu/) bearing that identifier. See [third-party notices](THIRD-PARTY-LICENSES.md) for source archives and component licenses.
 - **3D arena & robot derivative assets**: adapted from the open-source works below under **[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)** (Attribution-NonCommercial-ShareAlike). Both built-in robots have **modified motor models, gear ratios, selected mechanical details, and sensor/MCU configurations** for simulation and bundled firmware—they are not 1:1 stock hardware of the original teams; always refer to each robot's `robot.json`, `ecu.json`, and `physics/mujoco.xml`.
 
 | Category | Original Open-Source Work | Authors / Teams | Source |

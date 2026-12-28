@@ -290,7 +290,7 @@ describe('OfflineLogger', () => {
     // Merged Local Engine export (with Electron desktop.log attached)
     const backendLogs: EngineLogsBundleResp = {
       engineLogText: '2026-12-25 17:40:12.000 INFO  [BOOT] SimMaster.Engine online\n',
-      renodeLogText: '2026-12-25 17:40:12.000 INFO  [RENODE] Renode 1.17.1 booted\n',
+      mcuLogText: '2026-12-25 17:40:12.000 INFO  [RENODE] Renode 1.17.1 booted\n',
       renderLogText: '2026-12-25 17:40:12.000 INFO  [RENDER] Render D3D12 initialized\n',
       desktopLogText: '2026-12-25 17:40:11.500 INFO  [DESKTOP] Spawning SimMaster.Engine\n',
       generatedAtIso: '2026-12-25T17:40:12.000Z',
@@ -303,7 +303,7 @@ describe('OfflineLogger', () => {
       'logs/frontend.log',
       'logs/engine.log',
       'logs/render.log',
-      'logs/renode.log',
+      'logs/mcu.log',
       'logs/desktop.log',
       'state/environment.json',
       'state/runtime-state.json',
@@ -312,7 +312,7 @@ describe('OfflineLogger', () => {
 
     const mergedZip = unzipSync(mergedBundle.zipBytes);
     expect(strFromU8(mergedZip['logs/engine.log'])).toContain('SimMaster.Engine online');
-    expect(strFromU8(mergedZip['logs/renode.log'])).toContain('Renode 1.17.1 booted');
+    expect(strFromU8(mergedZip['logs/mcu.log'])).toContain('Renode 1.17.1 booted');
     expect(strFromU8(mergedZip['logs/render.log'])).toContain('Render D3D12 initialized');
     expect(strFromU8(mergedZip['logs/desktop.log'])).toContain('Spawning SimMaster.Engine');
 

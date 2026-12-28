@@ -9,9 +9,9 @@
 
 <p>
   <a href="https://preview.simmaster.pages.dev/"><img src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-preview.simmaster.pages.dev-2ea44f?style=flat" alt="在线体验" /></a>
-  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E7%AB%AF-Windows%20%7C%20Linux-0969da?style=flat" alt="下载桌面端" /></a>
+  <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E7%AB%AF-Windows%20%7C%20Linux%20%7C%20macOS-0969da?style=flat" alt="下载桌面端" /></a>
   <a href="https://github.com/njupt-robomasters/SimMaster/releases"><img src="https://img.shields.io/github/v/release/njupt-robomasters/SimMaster?include_prereleases&label=version&color=blue&style=flat" alt="Latest Release" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT%20%2F%20CC%20BY--NC--SA%204.0-brightgreen?style=flat" alt="License" /></a>
+  <a href="#开源许可与致谢"><img src="https://img.shields.io/badge/license-MIT%20%2F%20GPL--2.0%2B%20%2F%20CC%20BY--NC--SA%204.0-brightgreen?style=flat" alt="License" /></a>
 </p>
 
 <p>
@@ -64,7 +64,7 @@
 
 ### 光栅与光追双引擎 · 多视角切换
 
-支持第一人称、第三人称、导播、俯视与自由视角切换：网页端采用 **Three.js WebGPU / WebGL2 实时光栅** 打开即用；桌面端额外随附 **Diligent Engine C++17 硬件光线追踪（D3D12 / Vulkan）**，支持独显 / 核显选择、光追分档与共享内存零重启热切。
+支持第一人称、第三人称、导播、俯视与自由视角。网页端和桌面端均可使用 **Three.js WebGPU / WebGL2 实时光栅**。Windows 与 Linux 另提供 **Diligent Engine C++17 硬件光线追踪（D3D12 / Vulkan）**，支持选择显卡、调整光追档位和共享内存热切换。
 
 <table>
   <tr>
@@ -110,7 +110,7 @@
 | 仿真场景 | 运行形态 | 数据与外设链路 | 典型用途 |
 | :--- | :--- | :--- | :--- |
 | **游戏直控** | 网页端 / 桌面端 | 键鼠 · 手柄 · 触控 → MuJoCo 物理与 2027 裁判 → Direct-MQTT + WebRTC 跨网联机（4 通道 Proto3 `0.13.0`） | 7V7 / 3V3 / 1V1 战术对抗、操作手训练、跨网组队 |
-| **单片机仿真** | 桌面端（便携 Renode 1.17.1） | 真实 `.elf` 固件（STM32F407 / H723）↔ 1 kHz 原生 MuJoCo 锁步 · CAN / FDCAN / UART / IMU · 虚拟 VT13 & 裁判链路 · OpenOCD 虚拟 SWD/GDB & 100 Hz 示波器 | 不接实车跑通电控固件、IDE 断点调试与控制参数整定 |
+| **单片机仿真** | 桌面端（QEMU 9.2.4 / Renode 1.17.1） | 真实 `.elf` 固件（STM32F407 / H723）↔ 1 kHz 原生 MuJoCo 锁步 · CAN / FDCAN / UART / IMU · 虚拟 VT13 & 裁判链路 · OpenOCD 虚拟 SWD/GDB & 100 Hz 示波器 | 不接实车跑通电控固件、IDE 断点调试与控制参数整定 |
 | **自瞄仿真** | 桌面端 → WSL2 / Linux / Docker | 低曝光工业相机实时渲染 → USB/IP 虚拟海康 U3V（`2bdf:0001`，支持 GenICam 曝光/增益同步）与 UVC（`/dev/video*`）→ 视觉自瞄 → USB CDC 串口（`/dev/ttyACM*`）回传电控 | 装甲板识别、预测跟踪、曝光联动与弹道闭环联调 |
 | **导航仿真** | 桌面端 → WSL2 / Linux / Docker | 3D 场景扫描点云与 IMU → 标准 Livox MID-360 UDP 协议（点云 `:56300` / IMU `:56400`）→ SLAM 定位与路径规划 → USB CDC 串口下发底盘指令 | 建图重定位、过洞/爬坡避障规划与自主哨兵联调 |
 
@@ -127,10 +127,13 @@
 
 ### 方式 2：下载便携桌面端（解压即用）
 
-前往 **[GitHub Releases][releases]** 下载对应平台便携包，核对 `SHA256SUMS.txt` 后解压运行（内置前端、共享资产、`.NET 8` 引擎、硬件光追渲染器与便携 Renode）：
+已发布的版本见 **[GitHub Releases][releases]**，本机构建见 `release/dist/`。核对 `SHA256SUMS.txt` 后解压对应平台的便携包。
 
 - **Windows (`x64`)**：解压 `SimMaster-<version>-win-x64.zip`，运行 **`SimMaster.exe`**
 - **Linux (`x64`)**：解压 `SimMaster-<version>-linux-x64.zip`，终端执行 **`./SimMaster`**
+- **macOS（Apple Silicon）** 解压 `SimMaster-<version>-osx-arm64.zip`，打开 **`SimMaster.app`**。
+
+在「战车与操控 → 单片机仿真」中，双后端包默认使用 QEMU，切换后记住你的选择。仅含 Renode 时自动使用 Renode。macOS 支持 WebGPU / WebGL2 与 OpenOCD 虚拟调试。USB/IP 外设挂载需要 Windows 或 Linux。
 
 ### 方式 3：从源码运行与构建
 
@@ -154,7 +157,7 @@ cd SimMaster
 | :--- | :--- |
 | **[架构导图与设计契约](docs/ARCHITECTURE-MAP.md)** | 全仓模块思维导图、[拓扑与 CI/PR 闭环图](docs/ARCHITECTURE-DIAGRAMS.md)、[架构硬契约](docs/specs/ARCHITECTURE-CONTRACT.md)与 [RFC](docs/rfcs/) |
 | **[机器人包制作与配置指南](docs/robot-package-guide.md)** | 坐标系规范、自研战车清单结构、固件绑定与资产压制流程 |
-| **[单片机仿真与外设桥接指南](docs/mcu-and-sensors-guide.md)** | 1 kHz 单片机仿真、OpenOCD SWD/GDB、虚拟相机/串口、MID-360 与 `SimSensors.py` |
+| **[单片机仿真与外设桥接指南](docs/mcu-and-sensors-guide.md)** | QEMU / Renode 1 kHz 仿真、OpenOCD SWD/GDB、虚拟相机/串口、MID-360 与 `SimSensors.py` |
 | **[WebRTC 多人联机部署指南](docs/multiplayer-webrtc-guide.md)** | 无账号 PKCS#8 身份、MQTT/Nostr 信令池、STUN 诊断与自建 TURN 中继 |
 | **[CAD 离线加工管线](cad/README.md)** | 官方 2027 STEP 图纸校验、网格剖分与碰撞生成管线 |
 
@@ -162,7 +165,7 @@ cd SimMaster
 
 ## 开源许可与致谢
 
-- **代码与原创文档**：采用 **[MIT License](LICENSE)** 开源；第三方运行时与组件许可清单见 **[THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md)**。
+- **代码与原创文档**除另有标注外采用 [MIT License](LICENSE)。QEMU 9.2.4 主程序和 [STM32 仿真模块](backend/qemu-mcu/)中标注 **GPL-2.0-or-later** 的源码采用该许可。源码包与组件许可见 [第三方许可清单](THIRD-PARTY-LICENSES.md)。
 - **3D 赛场与内置战车衍生资产**：基于以下开源图纸二次修改与仿真重建，沿用 **[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)**（署名-非商业-相同方式共享）。两款内置战车已针对仿真与配套固件**调整了电机型号、减速比、局部机械结构及传感器/控制板配置**，并非原开源战队 1:1 实车参数，具体参数以各车型目录内的 `robot.json`、`ecu.json` 与 `physics/mujoco.xml` 为准。
 
 | 资产类别 | 原开源作品 | 原作者 / 开源战队 | 来源 |

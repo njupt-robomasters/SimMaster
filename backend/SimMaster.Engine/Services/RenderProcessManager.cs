@@ -131,7 +131,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
         (_assets, _hasCompatibleAssets) = ResolveCompatibleAssets(assets, paths, _executablePath, logger);
     }
 
-    public bool IsAvailable => !string.IsNullOrWhiteSpace(_executablePath) && File.Exists(_executablePath);
+    public bool IsAvailable => PlatformServices.SupportsNativeRender && !string.IsNullOrWhiteSpace(_executablePath) && File.Exists(_executablePath);
 
     public bool HasCompatibleAssets => _hasCompatibleAssets;
 
@@ -1269,6 +1269,9 @@ public sealed class RenderProcessManager : IAsyncDisposable
             try { exitCode = proc.ExitCode; } catch { }
             lock (_stateGate)
             {
+                // StopUnlockedAsync owns intentional stops. A late exit from an
+                // old renderer must not clear the new session's shared surface.
+                if (_sessionCts != sessionCts) return;
                 if (_running || !_sceneReady)
                 {
                     _lastError ??= $"光追渲染器进程意外退出 (exitCode={exitCode})。";
@@ -2166,11 +2169,8 @@ public sealed class RenderProcessManager : IAsyncDisposable
             _framePumpTask = null;
         }
 
-        try { _stream?.Dispose(); } catch { }
-        _stream = null;
-        try { _client?.Dispose(); } catch { }
-        _client = null;
-
+        // Signal EOF first. Keep RPC open until the renderer finishes its last
+        // frame, including any telemetry it is still publishing.
         if (_process is { } proc)
         {
             try
@@ -2192,6 +2192,11 @@ public sealed class RenderProcessManager : IAsyncDisposable
                 _process = null;
             }
         }
+
+        try { _stream?.Dispose(); } catch { }
+        _stream = null;
+        try { _client?.Dispose(); } catch { }
+        _client = null;
 
         if (framePumpTask is not null)
         {

@@ -1,0 +1,71 @@
+# MCU 闭环与调试验收
+
+## 从打包目录复测
+
+在仓库根目录执行。桌面程序独立运行。自动化脚本需要 Node.js 22+，基准使用 .NET 8 SDK 编译验收工具，调试使用 Arm GNU Toolchain 的 `arm-none-eabi-gdb`。脚本优先查找仓内工具。固件来源和包内路径见[固件](MCU-FIRMWARE.md)与[桌面包](MCU-DESKTOP.md)。
+
+```sh
+./SimMaster.sh desktop
+node scripts/verify-mcu-debug.mjs --package latest --both-firmware
+node scripts/bench-mcu.mjs --package latest --both-firmware --repeat 3
+```
+
+Windows 用 `.\SimMaster.ps1 desktop` 启动。`--package latest` 选择本机 RID 最近解包的产物。也可指定解包目录，macOS 可直接指向 `SimMaster.app`。建议关闭游戏再跑基准，避免 GPU 和 CPU 争用。脚本不结束其他用户的进程。每次测试在 `tmp/qemu-mcu-macos/` 新建子目录，标准输出的第二行给出路径。
+
+- 双固件包的 `factory` 是按 2027 重编且只移除调试信息的出厂镜像，`original` 是保留全部符号的上游原版。单测原版可用 `--firmware-dir original`。
+- `--backend renode|qemu`、`--profile <profile>`、`--board <boardId>` 可筛选。基准的 `--board` 断开同车其他板，`--mips <n>` 会替换指令预算，两种结果仅供诊断。
+- `--include-repository` 额外复测当前树 `assets/robots/` 中随仓分发的 ELF，逐板从 `ecu.json` 解析路径并复制到本次 `inputs/`。这一组标为 `repository`，不改变默认固件。轮腿随仓版本使用 WFI 等待下一拍。对照最新 rmpp 时应同时查看实际指令数和稳态 RTF。
+- `--steps` 默认 10000。`--repeat` 每轮颠倒仿真器顺序。正式对比建议奇数次重复，报告取 RTF 居中的完整一轮，保留所有轮次和范围。
+
+## 统一输入与观测
+
+在 `lab_flat` 加载同一车的物理模型和 ECU，比较时校验 ELF 的 SHA-256、板卡、MIPS 和物理步数。验收进程使用本工作树的 `SimMaster.Mcu.Bench`、包内资产、原生 MuJoCo 及两个包内仿真器。两板并发，同一台主机上的 A/B 组串行。桌面帧率和实时限速不进入基准。
+
+| 仿真时间 | 输入与检查 |
+| --- | --- |
+| 0–1.8 s | C 档冷启，记录首个来自固件的 CAN 批次 |
+| 1.8–4.4 s | 切 N 档，2.2–2.34 s 按 Pause。检查起身高度变化、稳定性及自主巡航 |
+| 4.5–5.2 s | 依次给 VT13 两轴输入。5 s 向每路 CDC 写入 64 字节 |
+| 5.5–10 s | 切 S 档。7.4–9.2 s 持续扳机并向视觉端点送 90 个数据包。统计触发前后的实际发弹、反馈、电量、裁判和串口 |
+
+触发前的发弹单独列出。每 10 ms 对齐姿态时，按相邻点的最短带符号角差处理 ±π 跨越。巡航用 3–4 s 的偏航累计行程衡量。原版 13 字节裁判状态结构与仿真端 17 字节载荷不匹配，不能据此要求 2027 自绘 UI 或哨兵自主巡航。`factory` 额外检查这两项。阈值只在 [测试场景](../../scripts/fixtures/mcu-scenarios.json) 中声明，仿真器不读取场景表。
+
+## 报表口径
+
+| 指标 | 计算方式 |
+| --- | --- |
+| RTF | 仿真秒数除以整个无节流循环的墙钟秒数，含输入、采样和物理。加速倍数为同组 QEMU RTF 除以 Renode RTF |
+| 单步 | 生产 `RobotHardware.Tick` 前后取单调时钟。按最近秩计算 P50、P95、P99，抖动用总体标准差，另列超过 1 ms 的比例 |
+| 首帧 CAN | 物理世界加载完毕，启动仿真器前开始计时，收到第一批固件 CAN 时结束。另列板名、总线、ID 和仿真时间 |
+| 峰值 RSS | 启动后及每 100 步采样一次，取同时在运行的仿真器进程 RSS 之和的最高值。共享页可能重复计数，不含宿主与 Electron |
+| 运行时体积 | 各自 `runtime/<backend>/` 目录的常规文件逻辑长度之和，不含共用引擎、固件、MuJoCo 及单独的源码 ZIP。内存与体积用 MiB |
+| 可复现性 | `runs.json` 含每轮读数，`summary.json` 含代表轮和轨迹误差，`summary.md` 为对照表。每轮 `trace.json` 保留全部步时与 100 Hz 姿态 |
+
+### 定位倍率差异
+
+先比较两份 `environment.json` 和 `summary.json` 中的仿真器版本、固件散列、板数、每板 MIPS 及实际指令数。MCU 核频决定周期计数，MIPS 决定每个量子能执行多少条指令。改变后者可能改变控制行为。桌面稳态读数有实时上限，需同时对照不限速的整段 `rtf` 和去掉首个仿真秒的 `steadyRtf`。
+
+逐轮的 `result.json` 含三个连续时间段。`waitForCanMs` 从发起步进到接收已仲裁 CAN，`physicsMs` 覆盖外设和物理回调，`waitForStateMs` 从回调结束到板状态收齐。处理器仿真和物理重叠，第三段只能说明宿主仍需等待多久。可用 `--board` 分别测每块板的执行成本，断开其他板后的姿态与输出不能作为整车效果。
+
+## 独立验证
+
+`verify-mcu-debug.mjs` 拉起成品引擎，在隔离配置目录逐板测量。目标为出厂镜像时在运行中打开 SWD，目标为用户镜像时在启动时打开。两种情况都校验烧录后遥测指向用户目录的镜像。指定 `--both-firmware` 时目标板先启动另一套固件，其余板保持目标版本。按 ELF 的 PT_LOAD 物理地址在共同覆盖区域寻找不同字节，烧录前后分别执行全段核对与同址读回，再比对持久化文件的 SHA-256。若没有可区分的共同字节，报告会明确标注。调试服务仅使用 `127.0.0.1:0`，第二个代理从 SWD 文件发现端点，随后验证 `halt`、`mdw`、`resume`、带空格路径的 `program ... verify reset`、独立 `verify_image`、GDB 硬件断点、内存读写与还原。FastTcl 每 10 ms 读取 `uwTick` 和 DWT，1 秒内采 101 点，以首尾墙钟计算实测频率。另以 DWT 周期增量除以 `uwTick` 增量核对虚拟时钟，允许两个毫秒边界与 1% 散读偏差。界面示波器使用独立的仿真时间轴，CSV 按 WS 样本逐点复核。
+
+调试验收在连接前从本次 ELF 解析 `SysTick_Handler` 和 `uwTick`，去掉 Thumb 函数地址的状态位。每次连接须命中硬件断点，实际 PC 须等于该地址。`--gdb-repeat N` 在同一块运行中的板卡上重复连接、设置断点和分离，N 取 1 至 100，默认为 1。复测完整 DWARF 与 C++ 内联栈可用以下命令。
+
+```sh
+node scripts/verify-mcu-debug.mjs --package latest --firmware-dir original --profile tunnel_sentry --gdb-repeat 100
+```
+
+握手后每个 WebSocket 连接可发 `mcu.scopeSubscribe`，载荷为 `{"enabled":true}` 或 `{"enabled":false}`，无需等待回包。最后一个订阅者关闭或断开后停止采样。订阅跟随连接跨后端保留，其他配置仍要求控制租约。同席位跟随窗口显示活动后端，接管时沿用当前会话，用户主动切换时才修改本地启动偏好。
+
+```sh
+node scripts/verify-mcu-desktop.mjs --package latest
+node scripts/verify-mcu-rtos.mjs --package latest
+node scripts/verify-mcu-timers.mjs --package latest
+node scripts/verify-mcu-usb.mjs --package latest
+```
+
+随包附有原版 ELF 时，可给第一条命令增加 `--both-firmware`。此时还会使用独立存档逐板输入原版路径，核对实际导入文件、面板标签和遥测，在抽屉打开时还原默认固件。
+
+后三项使用 Arm 交叉编译器编译独立探针。首次运行会获取校验过的上游依赖。覆盖裸机、FreeRTOS、RT-Thread、两芯片 TIM 更新频率与 PWM DMA、STM32Cube 单路与双路 CDC 回环。CherryUSB 由真实 rmpp 固件覆盖。外设边界与低层测试见 [QEMU 模块](../../backend/qemu-mcu/MODULE.md)。
