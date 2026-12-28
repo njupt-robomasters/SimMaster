@@ -12,6 +12,9 @@ const manifests = path.join(root, 'backend', 'SimMaster.Core', 'Boards');
 const rid = { darwin: 'osx-arm64', win32: 'win-x64', linux: 'linux-x64' }[process.platform];
 const plan = rid && qemuPlan(rid);
 const executable = plan && path.join(process.env.SIMMASTER_TEST_QEMU_DIR ?? plan.output, plan.exe);
+if (process.env.SIMMASTER_REQUIRE_QEMU === '1') {
+  assert.ok(executable && fs.existsSync(executable), 'Required native QEMU is missing: ' + executable);
+}
 export const native = {
   skip: executable && fs.existsSync(executable) ? false : 'Build the native QEMU machine first',
   timeout: 30000,
@@ -101,7 +104,7 @@ function frames(packet) {
   return result;
 }
 
-export async function probe(t, board, { store, directory, linked = 0 } = {}) {
+export async function probe(t, board, { store, directory, linked = 0, trace, profile = false } = {}) {
   const temp = path.join(root, 'tmp', 'qemu-mcu-macos', 'qemu');
   fs.mkdirSync(temp, { recursive: true });
   const dir = directory ?? fs.mkdtempSync(path.join(temp, 'qemu 测试-'));
@@ -135,12 +138,18 @@ export async function probe(t, board, { store, directory, linked = 0 } = {}) {
   await once(server, 'listening');
   const port = server.address().port;
   const machine = 'simmaster-stm32,port=' + port + (linked ? ',can-sync=' + linked : '');
+  const env = { ...process.env, SIMMASTER_BOARD: manifest };
+  if (trace === true) env.SIMMASTER_QEMU_TRACE = '1';
+  if (trace === false) delete env.SIMMASTER_QEMU_TRACE;
+  if (profile) env.SIMMASTER_QEMU_PROFILE = '1';
   child = spawn(executable, ['-M', machine, '-nodefaults', '-nographic', '-serial', 'none',
     '-monitor', 'none', '-icount', 'shift=3,sleep=off'], {
-    cwd: dir, env: { ...process.env, SIMMASTER_BOARD: manifest },
-    stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true,
+    cwd: dir, env,
+    stdio: ['ignore', 'ignore', profile ? 'pipe' : 'inherit'], windowsHide: true,
   });
-  exit = once(child, 'exit');
+  const stderr = [];
+  if (profile) child.stderr.setEncoding('utf8').on('data', s => stderr.push(s));
+  exit = once(child, 'close');
   const ready = once(server, 'connection', { signal: AbortSignal.timeout(5000) });
   [wire] = await Promise.race([ready, exit.then(() => { throw new Error('QEMU did not start'); })]);
   server.close();
@@ -204,5 +213,5 @@ export async function probe(t, board, { store, directory, linked = 0 } = {}) {
   const write = (address, data) => transfer(address, data.length, data);
   const register = async (addr, value) => value === undefined
     ? (await read(addr, 4)).readUInt32LE() : write(addr, u32(value));
-  return { step, read, write, register, can, uarts, dir, close, select, debug, swdPort };
+  return { step, read, write, register, can, uarts, dir, close, select, debug, swdPort, stderr };
 }

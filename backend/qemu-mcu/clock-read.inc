@@ -6,15 +6,40 @@
 #include "qemu/seqlock.h"
 #include "sysemu/cpu-timers-internal.h"
 #include "clock-read.h"
+#include "profile.h"
 
-int64_t sm_clock_ns(CPUState *cpu, uintptr_t ra)
+/* TCG's generated code is append-only until tcg_region_reset_all() in
+ * do_tb_flush(). A load at the same host return PC therefore has the same
+ * instruction index within that generation. Cache the index alone, never
+ * the TB, guest state, or clock. Only our single vCPU calls this accessor. */
+static int sm_clock_remaining(uintptr_t ra)
 {
+    static struct {
+        uintptr_t pc;
+        unsigned generation;
+        int remaining;
+    } cache[64];
+    unsigned slot = (ra >> 2) % ARRAY_SIZE(cache);
+    unsigned generation = qatomic_read(&tb_ctx.tb_flush_count);
+    if (cache[slot].pc == ra && cache[slot].generation == generation) {
+        return cache[slot].remaining;
+    }
     TranslationBlock *tb = tcg_tb_lookup(ra);
     uint64_t data[TARGET_INSN_START_WORDS];
     if (!tb || !(tb_cflags(tb) & CF_USE_ICOUNT)) {
         return -1;
     }
     int remaining = cpu_unwind_data_from_tb(tb, ra, data);
+    sm_count(SM_UNWIND);
+    cache[slot].pc = ra;
+    cache[slot].generation = generation;
+    cache[slot].remaining = remaining;
+    return remaining;
+}
+
+int64_t sm_clock_ns(CPUState *cpu, uintptr_t ra)
+{
+    int remaining = sm_clock_remaining(ra);
     if (remaining < 1) {
         return -1;
     }

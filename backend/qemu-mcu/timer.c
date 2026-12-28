@@ -172,9 +172,11 @@ static void schedule(SmDevice *d)
 
 static void expire(void *opaque)
 {
+    int64_t start = sm_stamp();
     SmDevice *d = opaque;
     sync_counter(d);
     schedule(d);
+    sm_elapsed(SM_TIM, start);
 }
 
 void sm_timer_reset(SmDevice *d)

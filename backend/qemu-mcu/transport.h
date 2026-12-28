@@ -14,18 +14,10 @@ typedef struct {
     GByteArray *data;
 } SmOutput;
 
-/* While waiting at a fence the fd belongs to QEMU's event loop. Once the
- * next packet starts, its entire request and both replies belong to Wire.
- * WSAEventSelect makes sockets nonblocking and removing the handler alone
- * does not undo that. Restore blocking I/O so recv and qemu_send_full can
- * span multiple TCP segments without treating WSAEWOULDBLOCK as EOF. */
-static inline void sm_begin_packet(SmInput *in)
-{
-    qemu_set_fd_handler(in->fd, NULL, NULL, NULL);
-#ifdef _WIN32
-    qemu_socket_set_block(in->fd);
-#endif
-}
+/* Keep the read watcher installed across quanta. A fragmented request,
+ * backpressure, or an explicit SWD step may borrow the blocking socket. */
+bool sm_wire_suspend(void);
+bool sm_begin_packet(SmInput *in);
 
 /* Debugger traffic is independent of Wire. On a short write keep only the
  * current suffix, suspend the reader and resume on the next writable event. */

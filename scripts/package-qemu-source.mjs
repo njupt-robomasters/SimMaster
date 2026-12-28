@@ -55,6 +55,8 @@ async function stageSources(dir, plan, notice) {
     }
   }
   const runtime = qemuPlan(plan.rid).output;
+  const nativeTests = (await fs.readdir(path.join(dir, 'scripts/__tests__')))
+    .filter(name => /^qemu-[\w.-]+\.test\.mjs$/.test(name)).sort();
   for (const name of ['COPYING', 'COPYING.LIB', 'LICENSES']) {
     await fs.cp(path.join(runtime, name), path.join(dir, name), { recursive: true });
   }
@@ -78,7 +80,7 @@ async function stageSources(dir, plan, notice) {
     'Run from the unpacked directory on a ' + plan.rid + ' host.',
     '',
     '    node scripts/build-qemu.mjs --rid ' + plan.rid,
-    '    node --test scripts/__tests__/qemu-machine.test.mjs scripts/__tests__/qemu-can.test.mjs scripts/__tests__/qemu-dma.test.mjs scripts/__tests__/qemu-debug.test.mjs',
+    '    node --test --test-concurrency=1 ' + nativeTests.map(name => 'scripts/__tests__/' + name).join(' '),
     '',
     'The executable and notices are in build/qemu/' + plan.rid + '/. The tests use ephemeral loopback ports.',
   ].join('\n') + '\n');

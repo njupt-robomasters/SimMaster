@@ -170,6 +170,14 @@ void sm_spi_dma(SmDevice *d)
     spi_irq(d);
 }
 
+bool sm_spi_read_is_pure(SmDevice *d, uint32_t offset)
+{
+    Spi *s = d->state;
+    /* RX data consumes the FIFO. Reading SR after DR also clears OVR. */
+    return d->rev == 2 ? offset != 0x30 :
+           offset != 0x0c && !(offset == 8 && s->data_read);
+}
+
 uint32_t sm_spi_read(SmDevice *d, uint32_t offset)
 {
     Spi *s = d->state;

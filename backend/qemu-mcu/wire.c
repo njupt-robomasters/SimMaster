@@ -5,8 +5,33 @@
 SmInput wire_in;
 SmOutput wire_out;
 static QEMUTimer *boundary;
-static bool gated;
+static bool watching;
+static int64_t last_reply;
 static void step(void *opaque);
+
+static void watch_input(void)
+{
+    if (!watching) {
+        int64_t start = sm_stamp();
+        qemu_set_fd_handler(wire_in.fd, step, NULL, NULL);
+        watching = true;
+        sm_elapsed(SM_FD, start);
+    }
+}
+
+bool sm_wire_suspend(void)
+{
+    if (!watching) {
+        return false;
+    }
+    int64_t start = sm_stamp();
+    qemu_set_fd_handler(wire_in.fd, NULL, NULL, NULL);
+    /* Also cancels Winsock event selection before enabling blocking I/O. */
+    qemu_socket_set_block(wire_in.fd);
+    watching = false;
+    sm_elapsed(SM_FD, start);
+    return true;
+}
 
 static void send_packet(bool end)
 {
@@ -37,6 +62,10 @@ static void finish_tick(void)
     }
     send_packet(true);
     sm.tick_start = sm_now();
+    if (unlikely(sm_profiling)) {
+        sm_profile_report();
+        last_reply = get_clock();
+    }
 }
 
 /* A wire fence is not a debugger stop. Suppress idle-clock warp until
@@ -45,21 +74,25 @@ static void finish_tick(void)
 static void fence(void *opaque)
 {
     if (runstate_is_running()) {
+        int64_t start = sm_stamp();
         runstate_set(RUN_STATE_PAUSED);
-        cpu_pause(first_cpu);
-        gated = true;
+        /* In icount mode our timer runs on the sole vCPU under the BQL.
+         * cpu_can_run() tests runstate, so no stop request or kick is
+         * needed. Real debugger stops still belong to QEMU. */
+        sm_elapsed(SM_PAUSE, start);
+        sm.gated = true;
     }
     if (sm.running) {
         finish_tick();
     }
-    qemu_set_fd_handler(wire_in.fd, step, NULL, NULL);
+    watch_input();
     sm_debug_boundary();
 }
 
 static void vm_changed(void *opaque, bool running, RunState state)
 {
     if (!running && (state == RUN_STATE_DEBUG || state == RUN_STATE_PAUSED)) {
-        gated = false;
+        sm.gated = false;
         sm.held = true;
         timer_del(boundary);
         sm_storage_flush();
@@ -72,7 +105,7 @@ static void vm_changed(void *opaque, bool running, RunState state)
 
 void sm_wire_resume(void)
 {
-    if (!gated && !runstate_is_running()) {
+    if (!sm.gated && !runstate_is_running()) {
         vm_start();
     }
     sm.held = false;
@@ -120,7 +153,21 @@ static void read_inputs(void)
 
 static void step(void *opaque)
 {
-    sm_begin_packet(&wire_in);
+    if (sm.running) {
+        /* Unexpected pipelining or a disconnect. Finish the current
+         * quantum before processing more input or flushing storage. */
+        sm_wire_suspend();
+        return;
+    }
+    int64_t arrival = sm_stamp();
+    if (!sm_begin_packet(&wire_in)) {
+        return;
+    }
+    if (unlikely(last_reply)) {
+        ++sm_cost[SM_WAIT_INPUT].calls;
+        sm_cost[SM_WAIT_INPUT].ns += arrival - last_reply;
+        last_reply = 0;
+    }
     sm.tick_start = sm_now();
     read_inputs();
     sm_put32(&wire_out, 0);
@@ -128,15 +175,24 @@ static void step(void *opaque)
     send_packet(false);
     if (sm_offline()) {
         finish_tick();
-        qemu_set_fd_handler(wire_in.fd, step, NULL, NULL);
+        watch_input();
         return;
     }
     sm.running = true;
     timer_mod(boundary, sm.tick_start + sm.tick_length);
-    if (gated) {
-        gated = false;
+    if (sm.gated) {
+        sm.gated = false;
+        int64_t start = sm_stamp();
         runstate_set(RUN_STATE_RUNNING);
-        cpu_resume(first_cpu);
+        if (first_cpu->stop || first_cpu->stopped) {
+            cpu_resume(first_cpu);
+        } else {
+            qemu_cond_signal(first_cpu->halt_cond);
+        }
+        sm_elapsed(SM_RESUME, start);
+        if (unlikely(sm_profiling)) {
+            sm_resume_stamp = get_clock();
+        }
     }
 }
 
