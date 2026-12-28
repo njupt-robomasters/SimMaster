@@ -16,7 +16,12 @@ test('profiling keeps per-board totals and checks completed steps against the Wi
   assert.deepEqual(timing[0].metrics.pause, { us: 1.5, calls: 1.5 });
   assert.deepEqual(timing[1].metrics.exec, { us: 4, calls: 1.5 });
   const lines = timingMarkdown([{ firmwareSet: 'factory', profile: 'pair', boards: timing }]);
-  assert.ok(lines.some(s => s.startsWith('| factory | pair | b | 4.00 / 4.00 |')));
+  assert.deepEqual(timing[0].steady.recv, { us: 2, calls: 1.5 });
+  assert.ok(lines.some(s => s.startsWith('| factory | pair | b | All | 4.00 / 4.00 |')));
+  assert.ok(lines.some(s => s.startsWith('| factory | pair | b | Steady | 5.00 / 5.00 |')));
+  const single = qemuTimings(line('a', 1000, 3000, 111), boards.slice(0, 1), 1000);
+  assert.equal(single[0].steady, null);
+  assert.equal(timingMarkdown([{ boards: single }]).filter(x => x.includes('| Steady |')).length, 0);
   assert.throws(() => qemuTimings(log, boards, 3000), /Incomplete/);
   assert.throws(() => qemuTimings(log + '\n' + log, boards, 2000), /Discontinuous/);
   assert.throws(() => qemuTimings(log.replace('"instructions":900', '"instructions":899'), boards, 2000), /Instruction mismatch/);
