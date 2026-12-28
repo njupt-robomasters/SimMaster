@@ -989,7 +989,12 @@ function createMainWindow() {
     },
   });
 
-  if (win.webContents.isOffscreen()) win.webContents.setFrameRate(getTargetRefreshRate());
+  if (win.webContents.isOffscreen()) {
+    // A remote or headless display can report 30 Hz even in a 60 FPS test.
+    // This only controls Electron's offscreen clock, never the game's FPS cap.
+    const hz = Number(app.commandLine.getSwitchValue('headless-fps'));
+    win.webContents.setFrameRate(Number.isInteger(hz) && hz > 0 && hz <= 240 ? hz : getTargetRefreshRate());
+  }
 
   // Route target="_blank" external https:// links (e.g. open-source attribution URLs) to the system browser
   win.webContents.setWindowOpenHandler(({ url }) => {

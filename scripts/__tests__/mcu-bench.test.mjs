@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { motionMetrics, compareTraces, checkMotion, summaryMarkdown } from '../mcu-bench-stats.mjs';
+import { motionMetrics, compareTraces, checkMotion, steadyStepStats, summaryMarkdown } from '../mcu-bench-stats.mjs';
 
 function trace(rate) {
   return Array.from({ length: 1000 }, (_, i) => ({
@@ -37,13 +37,21 @@ test('factory checks detect lost referee ID even with shots and valid CDC stream
 });
 
 test('diagnostic rows retain measured execution, per-phase cost and uncapped steady speed', () => {
+  const cold = Array(1000).fill(10);
+  assert.equal(steadyStepStats(cold), null);
+  const steadySteps = steadyStepStats([...cold, ...Array.from({length: 100}, (_, i) => (100 - i) / 100)]);
+  assert.deepEqual(steadySteps, { p50Ms: .5, p95Ms: .95, p99Ms: .99 });
   const row = {
+    startupMs: 58, firstSecondMs: 830, steadySteps, emulatorCpuCores: [.93, .87],
     firmwareSet: 'repository', profile: 'pair', backend: 'qemu', rtf: 1.6, steadyRtf: 2.1,
     range: [1.5, 1.7], relative: 'repository/pair/qemu/2', p50Ms: 0.4, p95Ms: 0.8, p99Ms: 1.5,
-    jitterMs: 0.35, overrunPct: 4, firstCanMs: 666, peakRssMiB: 60, runtimeMiB: 8,
+    jitterMs: 0.35, overrunPct: 4, firstCanMs: 666, rssStartMiB: 52, rssEndMiB: 60, runtimeMiB: 8,
+    hostCpuCores: .2, allocatedBytesPerStep: 4096,
     boards: [{ boardId: 'a', instructions: 251200000 }, { boardId: 'b', instructions: 10000 }],
     waitForCanMs: 0.06, physicsMs: 0.03, waitForStateMs: 0.53, cpuCores: 1.8,
   };
   const report = summaryMarkdown({ cpu: 'cpu', rid: 'test', steps: 10000, repeat: 3 }, [row], []);
-  assert.ok(report.includes('| repository | pair | qemu | 2.100 | a 251.20, b 0.01 | 0.060 | 0.030 | 0.530 | 1.800 |'));
+  assert.ok(report.some(line => line.includes('| 52.0 / 60.0 |')));
+  assert.ok(report.some(line => line.endsWith('| 58.0 | 830.0 | 0.500 / 0.950 / 0.990 | 0.930 + 0.870 |')));
+  assert.ok(report.includes('| repository | pair | qemu | 2.100 | a 251.20, b 0.01 | 0.060 | 0.030 | 0.530 | 1.800 | 0.200 | 4096 |'));
 });

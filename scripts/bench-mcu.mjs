@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // node scripts/bench-mcu.mjs --package latest --both-firmware --repeat 3
 // Diagnostics: --backend renode --profile wheel_leg [--board up] [--mips 84]
-import { checkMotion, compareTraces, motionMetrics, summaryMarkdown } from './mcu-bench-stats.mjs';
+import { checkMotion, compareTraces, motionMetrics, steadyStepStats, summaryMarkdown } from './mcu-bench-stats.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -84,12 +84,15 @@ async function measure(backend, scenario, set, attempt) {
     assert.equal(r.steps, steps);
     assert.ok(Math.abs(r.simSeconds - steps / 1000) < 1e-6);
     if (!values.board && steps >= 10000) {
+      assert.equal(r.motors.length, scenario.motorCount, 'Unexpected number of motors');
       assert.ok(r.visionFrames === 90 && r.motors.every(m => m.online), 'Missing visual trigger or motor feedback');
+      assert.equal(r.canOverflows, 0);
       assert.equal(r.circuitBreakerTrips, 0);
     }
     Object.assign(result, r);
     const { samplesMs, trace } = readJson(path.join(dir, 'trace.json'));
     assert.equal(samplesMs.length, steps);
+    result.steadySteps = steadyStepStats(samplesMs);
     assert.equal(trace.length, Math.floor(steps / 10));
     if (steps >= 10000 && !values.board) {
       result.motion = motionMetrics(trace, r.shotTimesMs);

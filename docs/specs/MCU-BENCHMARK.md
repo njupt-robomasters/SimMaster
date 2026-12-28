@@ -1,5 +1,17 @@
 # MCU 闭环与调试验收
 
+## 重编并比较两种后端
+
+在具备桌面工具链的原生构建机上关闭其他仿真会话，在仓库根目录运行以下命令。Windows 使用现有 MSYS2 UCRT64 和支持原生文件符号链接的构建目录。若安装目录不是 `C:\msys64`，将当前终端的 `MSYS2_ROOT` 指向它。脚本只在编译 QEMU 的子进程中设置 MSYS2 搜索路径。
+
+```sh
+node scripts/bench-mcu-suite.mjs
+```
+
+脚本重新配置并编译本机 QEMU，运行全部原生测试，构建 Engine、Web 与 Desktop，在 Windows 还构建光追渲染器。随后用新解包的双后端桌面和仓内出厂固件各跑三轮 10,000 步，串行测量 7V7 WebGPU，Windows 另测高画质硬件光追（均衡）。复用已有成品可加 `--package latest`。只复测单一路径可用 `--renderer three-webgpu` 或 `--renderer render-shm`。结果在 `tmp/mcu-suite/run-*/summary.md`，同目录保存分项日志与桌面原始读数。
+
+每组由静音无头的成品应用切换后端、登录席位、驱动 VT13，切回第三人称并预热到至少 10 个仿真秒。画面上限设为 60 FPS，连续记录 60 墙钟秒。探针每 500 ms 读取最新状态，保留每 10 秒 RTF。首次位姿从匹配车型、机器人和后端的启动请求算到首个非零板卡时刻。整机 CPU 取应用遥测，应用各进程 CPU 取窗口两端的累计进程时间差，单位为逻辑核。应用占比为核数之和除以机器逻辑核数。位姿 P95/P99 为 WebSocket 到达间隔，单步分位数另见独立基准。
+
 ## 从打包目录复测
 
 在仓库根目录执行。桌面程序独立运行。自动化脚本需要 Node.js 22+，基准使用 .NET 8 SDK 编译验收工具，调试使用 Arm GNU Toolchain 的 `arm-none-eabi-gdb`。脚本优先查找仓内工具。固件来源和包内路径见[固件](MCU-FIRMWARE.md)与[桌面包](MCU-DESKTOP.md)。
@@ -37,7 +49,8 @@ Windows 用 `.\SimMaster.ps1 desktop` 启动。`--package latest` 选择本机 R
 | RTF | 仿真秒数除以整个无节流循环的墙钟秒数，含输入、采样和物理。加速倍数为同组 QEMU RTF 除以 Renode RTF |
 | 单步 | 生产 `RobotHardware.Tick` 前后取单调时钟。按最近秩计算 P50、P95、P99，抖动用总体标准差，另列超过 1 ms 的比例 |
 | 首帧 CAN | 物理世界加载完毕，启动仿真器前开始计时，收到第一批固件 CAN 时结束。另列板名、总线、ID 和仿真时间 |
-| 峰值 RSS | 启动后及每 100 步采样一次，取同时在运行的仿真器进程 RSS 之和的最高值。共享页可能重复计数，不含宿主与 Electron |
+| RSS 起点和终点 | 计时区间外各采集一次仿真进程常驻内存之和。共享页可能重复计数，不含宿主与 Electron。两次观测无法推断峰值 |
+| CPU 与分配 | 仿真器逐进程及宿主总 CPU 秒数除以循环墙钟秒数。宿主分配取步进线程累计分配字节差除以步数，另列宿主各代 GC 次数 |
 | 运行时体积 | 各自 `runtime/<backend>/` 目录的常规文件逻辑长度之和，不含共用引擎、固件、MuJoCo 及单独的源码 ZIP。内存与体积用 MiB |
 | 可复现性 | `runs.json` 含每轮读数，`summary.json` 含代表轮和轨迹误差，`summary.md` 为对照表。每轮 `trace.json` 保留全部步时与 100 Hz 姿态 |
 
@@ -46,6 +59,8 @@ Windows 用 `.\SimMaster.ps1 desktop` 启动。`--package latest` 选择本机 R
 先比较两份 `environment.json` 和 `summary.json` 中的仿真器版本、固件散列、板数、每板 MIPS 及实际指令数。MCU 核频决定周期计数，MIPS 决定每个量子能执行多少条指令。改变后者可能改变控制行为。桌面稳态读数有实时上限，需同时对照不限速的整段 `rtf` 和去掉首个仿真秒的 `steadyRtf`。
 
 逐轮的 `result.json` 含三个连续时间段。`waitForCanMs` 从发起步进到接收已仲裁 CAN，`physicsMs` 覆盖外设和物理回调，`waitForStateMs` 从回调结束到板状态收齐。处理器仿真和物理重叠，第三段只能说明宿主仍需等待多久。可用 `--board` 分别测每块板的执行成本，断开其他板后的姿态与输出不能作为整车效果。
+
+单独定位 QEMU 可为 `node scripts/bench-mcu.mjs --package latest --backend qemu` 设置进程环境变量 `SIMMASTER_QEMU_PROFILE=1`。每板每 1,000 步输出一行 `SIMMASTER_QEMU_PROFILE` 到本轮 `emulator.log`，字段见 [QEMU 模块](../../backend/qemu-mcu/MODULE.md)。计数器和日志本身消耗 CPU，正式测量前撤销该变量。
 
 ## 独立验证
 
@@ -61,6 +76,7 @@ node scripts/verify-mcu-debug.mjs --package latest --firmware-dir original --pro
 
 ```sh
 node scripts/verify-mcu-desktop.mjs --package latest
+node scripts/verify-mcu-ranges.mjs --package latest
 node scripts/verify-mcu-rtos.mjs --package latest
 node scripts/verify-mcu-timers.mjs --package latest
 node scripts/verify-mcu-usb.mjs --package latest
@@ -68,4 +84,4 @@ node scripts/verify-mcu-usb.mjs --package latest
 
 随包附有原版 ELF 时，可给第一条命令增加 `--both-firmware`。此时还会使用独立存档逐板输入原版路径，核对实际导入文件、面板标签和遥测，在抽屉打开时还原默认固件。
 
-后三项使用 Arm 交叉编译器编译独立探针。首次运行会获取校验过的上游依赖。覆盖裸机、FreeRTOS、RT-Thread、两芯片 TIM 更新频率与 PWM DMA、STM32Cube 单路与双路 CDC 回环。CherryUSB 由真实 rmpp 固件覆盖。外设边界与低层测试见 [QEMU 模块](../../backend/qemu-mcu/MODULE.md)。
+后三项使用 Arm 交叉编译器编译独立探针。首次运行会获取校验过的上游依赖。覆盖裸机、FreeRTOS、RT-Thread、两芯片 TIM 更新频率与 PWM DMA、STM32Cube 单路与双路 CDC 回环。裸机在运行中重装 SysTick，用中断计数、CVR 与 ICSR 还原连续时钟，检查 8 ms 忙等和相邻读数。CherryUSB 由真实 rmpp 固件覆盖。外设边界与低层测试见 [QEMU 模块](../../backend/qemu-mcu/MODULE.md)。

@@ -155,7 +155,9 @@ export function lab(name, extra = {}, { installedOnly = false } = {}) {
   if (!fs.existsSync(env.SIMMASTER_MUJOCO_LIB)) throw new Error(`Missing ${env.SIMMASTER_MUJOCO_LIB}`);
   for (const scenario of scenarios) {
     const dir = join(assets, 'robots', scenario.profile);
-    scenario.boards = readJson(join(dir, 'ecu.json')).boards.map(b => ({
+    const manifest = readJson(join(dir, 'ecu.json'));
+    scenario.motorCount = manifest.actuators.length;
+    scenario.boards = manifest.boards.map(b => ({
       ...b, elf: firmware === '-' ? join(dir, b.firmwarePath) :
         join(firmware, scenario.profile, path.basename(b.firmwarePath)),
     }));

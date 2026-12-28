@@ -5,18 +5,25 @@
  *
  * node scripts/verify-mcu-desktop.mjs --package path/to/SimMaster.app
  *   [--profile name] [--backend renode|qemu] [--seconds 10] [--language zh-CN|en-US] [--both-firmware]
+ *   [--steady-seconds 60] [--renderer three-webgpu|render-shm]
  */
 import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { lab, launch, verifyMcuSelection } from './mcu-lab.mjs';
+import { captureScene, exportScopeCsv } from './mcu-desktop-captures.mjs';
+import { measureDesktop } from './mcu-desktop-bench.mjs';
 
 const { values, out: work, desk: pkg, scenarios, backends, installed } = lab('verify-mcu-desktop', {
   package: { type: 'string', default: 'latest' }, seconds: { type: 'string', default: '10' },
   language: { type: 'string' }, 'both-firmware': { type: 'boolean' },
+  'steady-seconds': { type: 'string' }, renderer: { type: 'string', default: 'three-webgpu' },
 }, { installedOnly: true });
 const seconds = Number(values.seconds);
+const steadySeconds = Number(values['steady-seconds'] ?? 0);
+if (!Number.isInteger(steadySeconds) || steadySeconds < 0 || steadySeconds > 600) throw new Error('Invalid steady seconds');
+if (!['three-webgpu', 'render-shm'].includes(values.renderer)) throw new Error('Invalid renderer');
 if (values.language && !['zh-CN', 'en-US'].includes(values.language)) throw new Error('Expected --language zh-CN or en-US.');
 if (!(seconds >= 5 && seconds <= 120)) throw new Error('--seconds must be in [5, 120].');
 if (values.board || values['firmware-dir']) throw new Error('The desktop verification uses complete packaged robot defaults.');
@@ -26,18 +33,21 @@ const report = { app: pkg.executable, profiles, backends, installed, seconds, st
 const start = Date.now();
 let output = '', exit, socket, requestId = 0;
 let status, pose, frames = 0, radio, firstStart;
+let requestAt, requested, firstPoseAt;
+const arrivalTimes = [];
 const pending = new Map();
 const scopeYaw = new Map();
 const env = { ...process.env, HOME: work, XDG_CONFIG_HOME: work, TMPDIR: work, TEMP: work, TMP: work };
 for (const key of ['SIMMASTER_MEM_PORT', 'SIMMASTER_CONFIG_DIR', 'SIMMASTER_MUJOCO_LIB', 'DOTNET_ROOT']) delete env[key];
 const app = launch(pkg.executable, [
   '--headless=new', '--windowed', '--no-activate', '--mute-audio', '--engine-port', '0',
+  ...(steadySeconds ? ['--headless-fps=60'] : []),
   '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
   '--config-dir', path.join(work, 'config'), '--cache-dir', path.join(work, 'cache'),
   '--log-dir', path.join(work, 'logs'),
 ], {
   env, cwd: work, log: path.join(work, 'console.log'), onText(text) { output = text; },
-  timeout: 60000 + profiles.length * backends.length * (60000 + seconds * 12000),
+  timeout: 90000 + profiles.length * backends.length * (60000 + seconds * 12000 + steadySeconds * 1000),
 });
 app.done.then(() => { exit = 0; }, err => { exit = err.message; });
 async function stop() {
@@ -96,7 +106,12 @@ function observe(event) {
       params.response.payloadData.includes('"mcu.')) {
     const { type, payload } = JSON.parse(params.response.payloadData);
     if (type === 'mcu.vt13') radio = payload;
-    if (type === 'mcu.startHil') firstStart ??= payload;
+    if (type === 'mcu.startHil') {
+      firstStart ??= payload;
+      requested = payload;
+      requestAt = performance.now();
+      firstPoseAt = undefined;
+    }
   }
   if (method !== 'Network.webSocketFrameReceived' || params.response.opcode !== 1) return;
   const raw = params.response.payloadData;
@@ -111,6 +126,14 @@ function observe(event) {
       frames = 0;
     }
     pose = payload;
+    if (steadySeconds) {
+      arrivalTimes.push(performance.now());
+      // A final pose from the old backend may still be on the socket.
+      if (payload.running && payload.mcuTimeUs > 0 && requested?.backend === payload.backend &&
+          requested.profileId === payload.profileId && requested.robotId === payload.robotId) {
+        firstPoseAt ??= arrivalTimes.at(-1);
+      }
+    }
     for (const sample of pose.scopeSamples ?? []) scopeYaw.set(sample.mcuTimeUs, sample.gimbalYawRad);
     frames++;
   }
@@ -149,31 +172,7 @@ async function point(selector, text = '', hover = false) {
   await send('mousePressed', { button: 'left', buttons: 1, clickCount: 1 });
   await send('mouseReleased', { button: 'left', clickCount: 1 });
 }
-async function screenshot(name, check = true) {
-  const { data } = await call('Page.captureScreenshot', { format: 'png' });
-  await fs.writeFile(path.join(work, name + '.png'), Buffer.from(data, 'base64'));
-  if (!check) return;
-  // Sample the central scene region, excluding the bright HUD and the right-hand popover.
-  const stats = await evaluate(async encoded => {
-    const bytes = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
-    const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
-    const ctx = new OffscreenCanvas(96, 54).getContext('2d');
-    const { width, height } = bitmap;
-    ctx.drawImage(bitmap, width * .24, height * .3, width * .46, height * .45, 0, 0, 96, 54);
-    bitmap.close();
-    const pixels = ctx.getImageData(0, 0, 96, 54).data;
-    let sum = 0, square = 0;
-    for (let i = 0; i < pixels.length; i += 4) {
-      const y = .2126 * pixels[i] + .7152 * pixels[i + 1] + .0722 * pixels[i + 2];
-      sum += y;
-      square += y * y;
-    }
-    const count = pixels.length / 4, mean = sum / count;
-    return { width, height, mean, deviation: Math.sqrt(square / count - mean * mean) };
-  }, data);
-  report.captures.push({ name, ...stats });
-  if (stats.mean < 8 || stats.deviation < 3) throw new Error('Scene may be blank: ' + name);
-}
+const screenshot = (name, check) => captureScene({ call, evaluate, work, report }, name, check);
 
 const panel = '[data-quick-sim-popover]';
 const profileSelect = panel + ' select[data-quick-sim-profile]';
@@ -199,6 +198,21 @@ async function enterArena() {
   await point('button', '^(Start Match|开始进入)$');
   await waitFor('spectator HUD', () => exists('[data-arena-hud-root]'));
   await waitFor('arena', () => exists('[data-arena-visual-ready=true]'));
+  if (steadySeconds || values.renderer === 'render-shm') {
+    await point('[data-top-chrome-fps]');
+    const menu = '[data-quick-graphics-popover]';
+    await point(menu + ' button', '^60$');
+    if (values.renderer === 'render-shm') {
+      // High + hardware RT maps to the native renderer's balanced preset.
+      await point(menu + ' button', '^(高|High)$');
+      await point(menu + ' [role=tab]', '^(硬件光追|Hardware)');
+    }
+    else await point(menu + ' [role=tab]', '^WebGPU');
+    await waitFor('requested renderer ' + values.renderer, () => evaluate(expected =>
+      window.__SIMMASTER_DIAG__.getState().renderStats?.backendId === expected, values.renderer), 90000);
+    await screenshot('quality');
+    await point('[data-top-chrome-fps]');
+  }
 }
 
 async function select(selector, value) {
@@ -255,7 +269,7 @@ async function holdRadio(control, milliseconds, active, offset = 0) {
   }
   await waitFor(control + ' release', () => !active(radio), 3000, 12);
 }
-async function driveRadio(name) {
+async function driveRadio(name, motorCount) {
   await closePanel();
   if (await exists('[data-vt13-collapsed-tab]')) await point('[data-vt13-collapsed-tab]');
   await point(vt('mode_C'));
@@ -280,8 +294,22 @@ async function driveRadio(name) {
   await waitUs(Math.round(seconds * 1e6));
   await delay(400);
   await screenshot(name + '-vehicle');
+  let steady;
+  if (steadySeconds) {
+    if (firstPoseAt === undefined) throw new Error('Missing first running MCU pose for ' + name);
+    const warmupMs = performance.now() - firstPoseAt;
+    const startMs = firstPoseAt - requestAt;
+    arrivalTimes.length = 0;
+    steady = { startMs, warmupMs, ...await measureDesktop({
+      pid: app.child.pid, seconds: steadySeconds, call, evaluate, expectedRenderer: values.renderer, motorCount,
+      read: () => ({ pose, frames, arrivalTimes }),
+    }) };
+    await fs.writeFile(path.join(work, name + '-steady.json'), JSON.stringify(steady, null, 2) + '\n');
+    console.log('[steady]', name, steady.rtf, steady.loadPct, steady.fps, steady.processes);
+    await screenshot(name + '-steady');
+  }
   await openPanel();
-  return { before, after, yawChange };
+  return { before, after, yawChange, steady };
 }
 
 async function verifyScope(name) {
@@ -296,39 +324,7 @@ async function verifyScope(name) {
   await point('[data-scope-clear-samples]');
   await waitUs(pose.mcuTimeUs + 1200000);
   await screenshot(name + '-scope');
-  // Intercept only the completed CSV download in this isolated renderer.
-  // This avoids invoking the macOS Save As dialog and captures actual UI data.
-  const capture = evaluate(() => new Promise((resolve, reject) => {
-    const original = HTMLAnchorElement.prototype.click;
-    const timeout = setTimeout(() => {
-      HTMLAnchorElement.prototype.click = original;
-      reject(new Error('No scope CSV was exported.'));
-    }, 7000);
-    HTMLAnchorElement.prototype.click = function () {
-      if (!this.download.startsWith('simmaster-scope-') || !this.href.startsWith('blob:')) {
-        return original.call(this);
-      }
-      HTMLAnchorElement.prototype.click = original;
-      clearTimeout(timeout);
-      fetch(this.href).then(response => response.text()).then(resolve, reject);
-    };
-  }));
-  const [csv] = await Promise.all([capture, point('[data-scope-view] button', 'CSV')]);
-  await fs.writeFile(path.join(work, name + '-scope.csv'), csv);
-  const [header, ...rows] = csv.trim().split(/\r?\n/);
-  const column = header.split(',').indexOf('gimbal_yaw_rad');
-  const samples = rows.map(row => row.split(','));
-  const times = samples.map(row => Math.round(Number(row[0]) * 1e6));
-  const deltas = times.slice(1).map((t, i) => t - times[i]);
-  const matches = samples.filter((row, i) =>
-    row[column] && Number(row[column]) === scopeYaw.get(times[i])).length;
-  const scope = { rows: rows.length, matches, header, spanSec: (times.at(-1) - times[0]) / 1e6,
-    minStepMs: Math.min(...deltas) / 1000, maxStepMs: Math.max(...deltas) / 1000 };
-  console.log('[scope]', name, scope);
-  await point('[data-scope-view] button[aria-label="关闭示波器"]');
-  if (!header.startsWith('timestamp_s,') || matches !== rows.length || rows.length < 100 ||
-      deltas.some(us => us !== 10000)) throw new Error(name + ': expected continuous 100 Hz MCU yaw samples');
-  return scope;
+  return exportScopeCsv({ evaluate, point, work, scopeYaw }, name);
 }
 
 async function checkControlWidths(name) {
@@ -388,7 +384,7 @@ async function waitRunning(profile, robotId, backend) {
   }, 40000);
 }
 
-async function runCase(profile, backend, expectedBoards, robotId) {
+async function runCase(profile, backend, expectedBoards, robotId, motorCount) {
   const name = profile + '-' + backend;
   const selection = await evaluate(sel =>
     document.querySelector(sel + '[aria-selected=true]')?.innerText.trim(), backendTabs);
@@ -400,7 +396,7 @@ async function runCase(profile, backend, expectedBoards, robotId) {
     await waitRunning(profile, robotId, backend);
   }
   if (pose.backend !== backend || status.backend !== backend) throw new Error(name + ': engine backend mismatch');
-  const vt13 = await driveRadio(name);
+  const vt13 = await driveRadio(name, motorCount);
   const ui = await evaluate(sel => ({
     selected: document.querySelector(sel + '[aria-selected=true]')?.innerText,
     rate: document.querySelector('[data-mcu-header-rate]')?.innerText,
@@ -419,7 +415,7 @@ async function runCase(profile, backend, expectedBoards, robotId) {
     mcuTimeUs: pose.mcuTimeUs, pose: pose.position, rtf: pose.rtf, motors: pose.motors?.length,
     boards: pose.boards, breakerTrips: pose.circuitBreakerTrips };
   report.cases.push(result);
-  console.log('[MCU]', name, ui.rate, 'tilt', tilt.toFixed(2), 'motors', result.motors, vt13);
+  console.log('[MCU]', name, ui.rate, 'tilt', tilt.toFixed(2), 'motors', result.motors, 'VT13 yaw', vt13.yawChange);
   await point('[data-mcu-flash-btn]', '', true);
   await delay(220);
   await screenshot(name + '-controls');
@@ -441,7 +437,9 @@ async function runCase(profile, backend, expectedBoards, robotId) {
         result.boards.some(b => b.boardId === id && b.running && !b.faultText && b.uptimeUs > 0))) {
     throw new Error(name + ': board or SWD controls unavailable');
   }
-  if (!result.motors || result.breakerTrips) throw new Error(name + ': missing motors or circuit breaker tripped');
+  if (result.motors !== motorCount || pose.motors.some(m => !m.online) || result.breakerTrips) {
+    throw new Error(name + ': missing or offline motors or circuit breaker tripped');
+  }
   await openPanel();
   if (values['both-firmware']) {
     result.firmware = [];
@@ -453,7 +451,7 @@ try {
   await connect();
   await enterArena();
   let order = backends;
-  for (const { profile, robotId, boards } of scenarios) {
+  for (const { profile, robotId, boards, motorCount } of scenarios) {
     await enterSeat(robotId);
     await select(profileSelect, profile);
     await screenshot(profile + '-direct');
@@ -470,7 +468,7 @@ try {
     const start = { profile, previous, saved, requested: firstStart?.backend, status: status.backend, pose: pose.backend, tabs };
     report.starts.push(start);
     console.log('[MCU start]', profile, verifyMcuSelection({ installed, ...start }), saved);
-    for (const backend of order) await runCase(profile, backend, boards.map(b => b.boardId), robotId);
+    for (const backend of order) await runCase(profile, backend, boards.map(b => b.boardId), robotId, motorCount);
     order = [...order].reverse();
     await point(panel + ' [data-quick-sim-mode="direct"]');
     await waitFor('stopped MCU', () => status && !status.running && status.phase !== 'stopping');
