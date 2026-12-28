@@ -1,0 +1,285 @@
+name: Package Desktop (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      retention_days:
+        description: 'Desktop archive artifact retention in days'
+        type: number
+        default: 1
+      verify_tag_version:
+        description: 'Enforce package version matches v* tag name'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '22'
+  PNPM_VERSION: '9'
+  RENODE_VERSION: '1.17.1'
+  MUJOCO_VERSION: '3.17.0'
+
+jobs:
+  package:
+    name: Package Desktop (${{ matrix.rid }})
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            os: windows-latest
+            platform: windows
+            renode_bin: renode.exe
+            mujoco_lib: mujoco.dll
+            render_bin: render.exe
+            check_posix_exec: '0'
+          - rid: linux-x64
+            os: ubuntu-latest
+            platform: linux
+            renode_bin: renode
+            mujoco_lib: libmujoco.so
+            render_bin: render
+            check_posix_exec: '1'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install desktop dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Restore portable Renode cache (${{ matrix.platform }})
+        uses: actions/cache@v4
+        with:
+          path: tools/${{ matrix.platform }}/renode
+          key: renode-${{ matrix.platform }}-${{ env.RENODE_VERSION }}
+
+      - name: Restore portable MuJoCo cache (${{ matrix.platform }})
+        uses: actions/cache@v4
+        with:
+          path: tools/${{ matrix.platform }}/mujoco
+          key: mujoco-${{ matrix.platform }}-${{ env.MUJOCO_VERSION }}
+
+      - name: Download web build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web-build
+          path: build
+
+      - name: Download published engine artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: engine-${{ matrix.rid }}
+          path: build/backend/${{ matrix.rid }}/publish
+
+      - name: Download Render artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: render-${{ matrix.rid }}
+          path: build/render/${{ matrix.rid }}
+
+      - name: Ensure Linux render executable bit
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: chmod +x "build/render/${{ matrix.rid }}/render"
+
+      - name: Assemble and archive desktop ZIP
+        shell: bash
+        run: node scripts/package-desktop.mjs --rid ${{ matrix.rid }} --skip-web --output release
+
+      - name: Verify desktop ZIP contents, Render, Renode, and MuJoCo runtime
+        shell: bash
+        env:
+          VERIFY_TAG_VERSION: ${{ inputs.verify_tag_version && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          py_bin=""
+          for cand in python3 python; do
+            if "$cand" -c "import sys, zipfile" >/dev/null 2>&1; then
+              py_bin="$cand"
+              break
+            fi
+          done
+          if [ -z "$py_bin" ]; then
+            echo "::error::Python 3 with zipfile is required"
+            exit 1
+          fi
+          expected_ver=""
+          if [ "${VERIFY_TAG_VERSION}" = "1" ]; then
+            expected_ver="${GITHUB_REF_NAME#v}"
+          fi
+          "$py_bin" - "${{ matrix.rid }}" "${{ matrix.renode_bin }}" "${{ matrix.mujoco_lib }}" "${{ matrix.render_bin }}" "${{ matrix.check_posix_exec }}" "${expected_ver}" <<'PY'
+          import glob, json, sys, zipfile
+          from pathlib import Path
+          rid, renode_bin, mujoco_lib, render_bin, check_posix, expected_ver = (
+              sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] == "1", sys.argv[6]
+          )
+          zips = sorted(glob.glob(f"release/dist/SimMaster-*-{rid}.zip"))
+          if len(zips) != 1:
+              raise SystemExit(f"Expected 1 desktop archive for {rid}, found: {zips}")
+          zip_path = zips[0]
+          with zipfile.ZipFile(zip_path, "r") as zf:
+              entries = {zi.filename: zi for zi in zf.infolist()}
+              scripts = Path('backend/SimMaster.OpenOcd/scripts')
+              for source in scripts.rglob('*'):
+                  if source.is_file():
+                      entry = 'openocd_proxy/scripts/' + source.relative_to(scripts).as_posix()
+                      if entry not in entries or zf.read(entry) != source.read_bytes():
+                          raise SystemExit(f'{zip_path} missing or stale OpenOCD file: {entry}')
+              if "resources/app/package.json" not in entries:
+                  raise SystemExit(f"{zip_path} missing resources/app/package.json")
+              app_pkg = json.loads(zf.read("resources/app/package.json").decode("utf-8"))
+              if expected_ver and app_pkg.get("version") != expected_ver:
+                  raise SystemExit(
+                      f"{zip_path} resources/app/package.json version mismatch: "
+                      f"got {app_pkg.get('version')!r}, expected {expected_ver!r}"
+                  )
+              if "resources/package-manifest.json" in entries:
+                  manifest = json.loads(zf.read("resources/package-manifest.json").decode("utf-8"))
+                  if expected_ver and manifest.get("version") != expected_ver:
+                      raise SystemExit(
+                          f"{zip_path} resources/package-manifest.json version mismatch: "
+                          f"got {manifest.get('version')!r}, expected {expected_ver!r}"
+                      )
+          required = [
+              "LICENSE",
+              "THIRD-PARTY-LICENSES.md",
+              "licenses/chromium.html",
+              "licenses/electron-LICENSE.txt",
+              "resources/package-manifest.json",
+              "resources/app/icons/icon.png",
+              "openocd_proxy/bin/openocd.exe" if rid.startswith("win-") else "openocd_proxy/bin/openocd",
+              "openocd_proxy/scripts/interface/simmaster.cfg",
+              "openocd_proxy/scripts/target/stm32f4x.cfg",
+              "openocd_proxy/scripts/target/stm32h7x.cfg",
+              "resources/runtime/engine/SimMaster.OpenOcd.dll",
+              "resources/runtime/engine/SimMaster.OpenOcd.deps.json",
+              "resources/runtime/engine/SimMaster.OpenOcd.runtimeconfig.json",
+              f"resources/runtime/renode/{renode_bin}",
+              "resources/runtime/renode/.renode-root",
+              "resources/runtime/renode/index.html",
+              "resources/runtime/renode/tests/example.robot",
+              "resources/runtime/renode/tools/NativeInterface/example/.clang-format",
+              "resources/runtime/renode/SimMaster.RenodePlugins.dll",
+              "resources/runtime/renode/f407.repl",
+              "resources/runtime/renode/h723.repl",
+              "resources/runtime/renode/scripts/monitor.py",
+              "resources/runtime/scripts/usbip_attach.py",
+              f"resources/runtime/mujoco/{mujoco_lib}",
+              "resources/runtime/mujoco/VERSION",
+              f"resources/runtime/render/{render_bin}",
+          ]
+          if rid == "win-x64":
+              required.extend([
+                  "resources/app/icons/icon.ico",
+                  "resources/runtime/render/dxcompiler.dll",
+                  "resources/runtime/render/dxil.dll",
+              ])
+          missing = [p for p in required if p not in entries or entries[p].file_size == 0]
+          if missing:
+              raise SystemExit(f"{zip_path} missing required runtime entries: {missing}")
+          portable = Path("tools") / ("windows" if rid.startswith("win-") else "linux") / "renode"
+          if portable.is_dir():
+              for source in portable.rglob("*"):
+                  if source.is_file():
+                      name = "resources/runtime/renode/" + source.relative_to(portable).as_posix()
+                      if name not in entries or entries[name].file_size != source.stat().st_size:
+                          raise SystemExit(f"{zip_path} missing or truncated portable Renode entry: {name}")
+          attach_entries = sorted(
+              name for name in entries
+              if name.rsplit("/", 1)[-1].lower() == "usbip_attach.py"
+          )
+          if attach_entries != ["resources/runtime/scripts/usbip_attach.py"]:
+              raise SystemExit(
+                  f"{zip_path} expected exactly one usbip_attach.py at resources/runtime/scripts/usbip_attach.py, found: {attach_entries}"
+              )
+          nested_engine_runtime = [
+              name for name in entries
+              if name == "resources/runtime/engine/runtime" or name.startswith("resources/runtime/engine/runtime/")
+          ]
+          if nested_engine_runtime:
+              raise SystemExit(
+                  f"{zip_path} contains nested resources/runtime/engine/runtime/: {nested_engine_runtime[:5]} (total {len(nested_engine_runtime)})"
+              )
+          forbidden_exact = [
+              p for p in (
+                  "Launch-SimMaster.cmd",
+                  "resources/runtime/engine/SimMaster.OpenOcd.exe",
+                  "resources/runtime/engine/SimMaster.OpenOcd",
+                  "package-manifest.json",
+                  "licenses/LICENSE",
+                  "licenses/THIRD-PARTY-LICENSES.md",
+                  "licenses/NOTICE.txt",
+                  "LICENSES.chromium.html",
+              )
+              if p in entries
+          ]
+          if forbidden_exact:
+              raise SystemExit(f"{zip_path} contains forbidden legacy entries: {forbidden_exact}")
+          forbidden_prefixes = [
+              name for name in entries
+              if name == "resources/runtime/sensors" or name.startswith("resources/runtime/sensors/")
+              or name == "resources/app/resources" or name.startswith("resources/app/resources/")
+          ]
+          if forbidden_prefixes:
+              raise SystemExit(f"{zip_path} contains forbidden legacy directories: {forbidden_prefixes[:5]}")
+          dup_render_assets = [
+              name for name in entries
+              if name == "resources/runtime/render/assets" or name.startswith("resources/runtime/render/assets/")
+          ]
+          if dup_render_assets:
+              raise SystemExit(
+                  f"{zip_path} contains duplicated assets under resources/runtime/render/assets/: "
+                  f"{dup_render_assets[:5]} (total {len(dup_render_assets)})"
+              )
+          leaked_cmake = [
+              name for name in entries
+              if name.startswith("resources/runtime/render/cmake/") or name == "resources/runtime/render/CMakeCache.txt"
+          ]
+          if leaked_cmake:
+              raise SystemExit(
+                  f"{zip_path} leaked CMake build files under resources/runtime/render/: {leaked_cmake[:5]}"
+              )
+          if check_posix:
+              for exec_path in (
+                  "SimMaster",
+                  "resources/runtime/engine/SimMaster.Engine",
+                  "resources/runtime/engine/sim-child",
+                  "openocd_proxy/bin/openocd",
+                  f"resources/runtime/renode/{renode_bin}",
+                  "resources/runtime/renode/renode-test",
+                  f"resources/runtime/render/{render_bin}",
+                  "resources/runtime/scripts/usbip_attach.py",
+              ):
+                  zi = entries.get(exec_path)
+                  if not zi:
+                      raise SystemExit(f"{zip_path} missing Linux executable: {exec_path}")
+                  mode = (zi.external_attr >> 16) & 0o777
+                  if (mode & 0o111) == 0:
+                      raise SystemExit(f"{zip_path} entry {exec_path} missing POSIX +x bits (mode={oct(mode)})")
+          print(f"Verified {zip_path} ({len(entries)} entries, render + Renode + MuJoCo + clean layout OK)")
+          PY
+
+      - name: Upload desktop release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.rid }}
+          path: release/dist/SimMaster-*-${{ matrix.rid }}.zip
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention_days }}

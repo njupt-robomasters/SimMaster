@@ -2,25 +2,12 @@
 
 > **许可分界声明（Dual-Licensing Scope）**：
 > - **SimMaster 源代码、构建与打包脚本、通信协议与原创文档**采用 **MIT License**（见根目录 [LICENSE](./LICENSE)）。
-> - **源自 DJI / RoboMaster 官方赛场图纸与高校战队开源机械结构的 3D 赛场、道具与标准战车衍生资产**（位于 `assets/arenas/`、`assets/robots/`）统一沿用原协议 **Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)**，**严禁用于商业用途**；二次衍生与再分发须保留原作者署名、来源链接与相同方式共享条款。
-> - **桌面发行包**随附的第三方原始许可全文统一归档于 `licenses/` 目录（`licenses/chromium.html`、`licenses/electron-LICENSE.txt`、`licenses/koffi-LICENSE.txt`、`licenses/mujoco-LICENSE.txt`）。
+> - **源自 DJI / RoboMaster 官方图纸与高校战队开源机械结构的 3D 赛场、道具与战车衍生资产**（`assets/arenas/`、`assets/robots/`）沿用 **CC BY-NC-SA 4.0**（署名-非商业-相同方式共享），**严禁商用**。
+> - **桌面发行包**随附的第三方原始许可全文归档于 `licenses/`（`chromium.html`、`electron-LICENSE.txt`、`koffi-LICENSE.txt`、`mujoco-LICENSE.txt`）。下表仅列随仓库或发行包分发的运行时组件与资产；开发期构建/测试工具不随发行包分发。
 
 ---
 
-## 目录
-
-1. [Web 前端、桌面外壳与本地引擎依赖](#1-web-前端桌面外壳与本地引擎依赖)
-2. [原生 3D 光追渲染器 (`render` · C++17 / HLSL)](#2-原生-3d-光追渲染器-render--c17--hlsl)
-3. [物理引擎 (`SimMaster.Physics` · Native C Library)](#3-物理引擎-simmasterphysics--native-c-library)
-4. [单片机协同仿真与虚拟调试组件](#4-单片机协同仿真与虚拟调试组件)
-5. [开发与构建工具（不随发行包分发）](#5-开发与构建工具不随发行包分发)
-6. [开源赛场、道具与战车衍生资产归属（CC BY-NC-SA 4.0）](#6-开源赛场道具与战车衍生资产归属cc-by-nc-sa-40)
-7. [商标与官方视觉归属声明](#7-商标与官方视觉归属声明)
-8. [Chakra Petch SemiBold 字体许可（SIL OFL 1.1）](#8-chakra-petch-semibold-字体许可sil-ofl-11)
-
----
-
-## 1. Web 前端、桌面外壳与本地引擎依赖
+## 1. 桌面外壳、Web 前端与本地引擎依赖
 
 ### 1.1 桌面外壳（Electron / Node.js）
 
@@ -35,121 +22,76 @@
 | Component | Version | License | Source / Copyright |
 | :--- | :--- | :--- | :--- |
 | Three.js (`three`) | 0.175.x | MIT | Copyright (c) Three.js Authors · https://github.com/mrdoob/three.js |
-| React & React DOM (`react`, `react-dom`) | 19.x | MIT | Copyright (c) Meta Platforms, Inc. and affiliates · https://github.com/facebook/react |
+| React & React DOM | 19.x | MIT | Copyright (c) Meta Platforms, Inc. and affiliates · https://github.com/facebook/react |
 | Zustand | 5.x | MIT | Copyright (c) Paul Henschel · https://github.com/pmndrs/zustand |
-| Lucide React (`lucide-react`) | 0.475.x | ISC | Copyright (c) Lucide Contributors · https://github.com/lucide-icons/lucide |
+| Lucide React | 0.475.x | ISC | Copyright (c) Lucide Contributors · https://github.com/lucide-icons/lucide |
 | protobufjs | 7.4.x | BSD-3-Clause | Copyright (c) Daniel Wirtz · https://github.com/protobufjs/protobuf.js |
 | meshoptimizer (JS/WASM) | 0.22.x | MIT | Copyright (c) Arseny Kapoulkine · https://github.com/zeux/meshoptimizer |
 | mujoco-js | 0.0.7 | MIT (wraps MuJoCo Apache-2.0) | https://github.com/zalo/mujoco_wasm |
 | fflate | 0.8.x | MIT | Copyright (c) Arjun Barrett · https://github.com/101arrowz/fflate |
 | `@noble/ciphers` | 2.5.0 | MIT | Copyright (c) 2022 Paul Miller, Copyright (c) 2016 Thomas Pornin · https://github.com/paulmillr/noble-ciphers |
 | `@noble/secp256k1` | 3.3.0 | MIT | Copyright (c) 2019 Paul Miller · https://github.com/paulmillr/noble-secp256k1 |
-| node-qrcode (`qrcode`) | 1.5.x | MIT | Copyright (c) Ryan Day · https://github.com/soldair/node-qrcode |
-| Chakra Petch SemiBold | 1.000 | SIL OFL 1.1 (see §8) | Copyright 2018 The Chakra Petch Project Authors · https://github.com/google/fonts/tree/main/ofl/chakrapetch |
+| Chakra Petch SemiBold | 1.000 | SIL OFL 1.1 (见 §6) | Copyright 2018 The Chakra Petch Project Authors · https://github.com/google/fonts/tree/main/ofl/chakrapetch |
 
-### 1.3 本地仿真与传感器引擎（.NET 8 / C#）
+### 1.3 本地引擎与物理（.NET 8 / C# / Native C）
 
 | Component | Version | License | Source / Copyright |
 | :--- | :--- | :--- | :--- |
 | .NET Runtime & Libraries | 8.0.x | MIT | Copyright (c) .NET Foundation and Contributors · https://github.com/dotnet/runtime |
-| SkiaSharp & `SkiaSharp.NativeAssets.Linux.NoDependencies` | 2.88.9 | MIT | Copyright (c) Microsoft Corporation · https://github.com/mono/SkiaSharp |
+| SkiaSharp & Linux NativeAssets | 2.88.9 | MIT | Copyright (c) Microsoft Corporation · https://github.com/mono/SkiaSharp |
+| MuJoCo (`mujoco.dll` / `libmujoco.so` / `libmujoco.dylib`) | 3.17.0 | Apache-2.0 (`licenses/mujoco-LICENSE.txt`) | Copyright (c) DeepMind Technologies Limited · https://github.com/google-deepmind/mujoco |
 
 ---
 
-## 2. 原生 3D 光追渲染器 (`render` · C++17 / HLSL)
+## 2. 原生 3D 光追渲染器（`render` · C++17 / HLSL）
 
 | Component | Version | License | Source / Copyright |
 | :--- | :--- | :--- | :--- |
 | DiligentCore (Diligent Engine) | v2.5.6 | Apache-2.0 | Copyright (c) 2019-2026 Diligent Graphics LLC · https://github.com/DiligentGraphics/DiligentCore |
 | Dear ImGui | v1.91.9b | MIT | Copyright (c) 2014-2026 Omar Cornut · https://github.com/ocornut/imgui |
 | cgltf | v1.15 | MIT | Copyright (c) 2018-2026 Johannes Kuhlmann · https://github.com/jkuhlmann/cgltf |
-| meshoptimizer (C++ static decoder) | v0.22 | MIT | Copyright (c) Arseny Kapoulkine · https://github.com/zeux/meshoptimizer |
+| meshoptimizer (C++ decoder) | v0.22 | MIT | Copyright (c) Arseny Kapoulkine · https://github.com/zeux/meshoptimizer |
 | libwebp (`webpdecoder`) | v1.5.0 | BSD-3-Clause | Copyright (c) Google Inc. · https://chromium.googlesource.com/webm/libwebp |
 | stb_image | f056911 | MIT / Public Domain | Copyright (c) 2017 Sean Barrett · https://github.com/nothings/stb |
-| DirectX Shader Compiler (`dxcompiler.dll`, `dxil.dll`, Windows only) | Windows SDK 10.0.26100 | NCSA / MIT-style | Copyright (c) Microsoft Corporation · https://github.com/microsoft/DirectXShaderCompiler |
+| DirectX Shader Compiler (`dxcompiler.dll`, `dxil.dll`, Windows) | Windows SDK 10.0.26100 | NCSA / MIT-style | Copyright (c) Microsoft Corporation · https://github.com/microsoft/DirectXShaderCompiler |
 
-> **Apache-2.0 Notice (DiligentCore)**：`render` 静态链接了基于 Apache License 2.0 发布的 DiligentCore，完整协议文本见 https://www.apache.org/licenses/LICENSE-2.0 。
-
----
-
-## 3. 物理引擎 (`SimMaster.Physics` · Native C Library)
-
-| Component | Version | License | Source / Copyright |
-| :--- | :--- | :--- | :--- |
-| MuJoCo (`mujoco.dll` / `libmujoco.so` / `libmujoco.dylib`) | 3.17.0 | Apache-2.0 (`licenses/mujoco-LICENSE.txt`) | Copyright (c) DeepMind Technologies Limited · https://github.com/google-deepmind/mujoco |
-
-> **Apache-2.0 Notice (MuJoCo)**：SimMaster 本地引擎在进程内通过原生 C 动态库调用基于 Apache License 2.0 发布的 MuJoCo 物理引擎，完整协议文本见随附的 `licenses/mujoco-LICENSE.txt` 或 https://www.apache.org/licenses/LICENSE-2.0 。
+> **Apache-2.0 Notice**：`render` 与本地物理引擎分别集成基于 Apache License 2.0 发布的 DiligentCore 与 MuJoCo，完整协议文本见随附 `licenses/mujoco-LICENSE.txt` 或 https://www.apache.org/licenses/LICENSE-2.0 。
 
 ---
 
-## 4. 单片机协同仿真与虚拟调试组件
+## 3. 单片机协同仿真与虚拟调试组件
 
 - **RMPP 出厂固件**：由战队提供，离线适配 2027 裁判通信协议并裁剪调试符号；机器人包内的 `firmware/*.elf` 由对应固件作者保留权利。
-- **Renode 1.17.1**：随桌面发行包提供完整便携运行时（`resources/runtime/renode/`）及其组件许可文件；Renode 主程序采用 BSD-3-Clause，Copyright © Antmicro，https://github.com/renode/renode 。
-- **SimMaster.OpenOcd** 是本项目的虚拟调试桥。连接实体探针时由用户本机安装的 OpenOCD 执行命令。
-- **OpenOCD 配置脚本** 取自 Sysprogs OpenOCD 0.12.0（2025-12-11）。桌面包在 `openocd_proxy/scripts/` 内提供脚本源文件和 GPL-2.0-or-later 许可 `COPYING`。NanoXplore 的两份配置适用 `BSD-3-Clause.txt`。七份脚本已标注依赖路径修订，`interface/simmaster.cfg` 由本项目提供。[上游代码](https://github.com/sysprogs/openocd)
+- **Renode 1.17.1**：随桌面发行包提供完整便携运行时（`resources/runtime/renode/`）及其组件许可文件；主程序采用 BSD-3-Clause，Copyright © Antmicro，https://github.com/renode/renode 。
+- **SimMaster.OpenOcd & OpenOCD 配置脚本**：`SimMaster.OpenOcd` 为本项目虚拟调试桥；`openocd_proxy/scripts/` 脚本取自 [Sysprogs OpenOCD 0.12.0](https://github.com/sysprogs/openocd)（2025-12-11），随附 GPL-2.0-or-later 许可 `COPYING`（其中 NanoXplore 两份配置适用 `BSD-3-Clause.txt`，7 份脚本已标注依赖路径修订，`interface/simmaster.cfg` 为本项目原创）。
 
 ---
 
-## 5. 开发与构建工具（不随发行包分发）
+## 4. 开源赛场、道具与战车衍生资产归属（CC BY-NC-SA 4.0）
 
-- **Trystero** (0.21.x, MIT) · Copyright (c) Dan Motzenbecker · https://github.com/dmotz/trystero
-- **Vite** (`6.x`, MIT) / **TypeScript** (`5.7.x`, Apache-2.0) / **Tailwind CSS** (`4.x`, MIT) / **Vitest** (`3.x`, MIT) / **jsdom** (`26.x`, MIT)
-- **electron-builder** (`25.x`, MIT) / **@gltf-transform** (`4.x`, MIT) / **sharp** (`0.34.x`, Apache-2.0)
-- **xUnit** (`2.9.2`, Apache-2.0) / **Microsoft.NET.Test.Sdk** (`17.11.1`, MIT)
-- **CMake** (BSD-3-Clause) / **Ninja** (Apache-2.0)
-- **Microsoft Visual Studio Build Tools & Windows SDK**（仅 Windows 源码编译期由开发者按微软条款本机安装，不随仓库或发行包再分发）
+以下源自 RoboMaster 官方图纸与高校战队开源机械结构的 3D 衍生资产统一适用 **[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)**（[法律正文](https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode)）：
 
----
+| 衍生资产 | 原开源作品与作者 | 来源链接 | SimMaster 修改摘要 |
+| :--- | :--- | :--- | :--- |
+| **2027 官方赛场与道具**<br>(`assets/arenas/`) | `RMU 2027 场地图纸 & 可移动道具开源`<br>DJI / RoboMaster 组委会 | [论坛 #1970956](https://bbs.robomaster.com/article/1970956) | STEP 轻量化压制为 `field.glb` / `props/*.glb`、MJCF 碰撞体与小地图；拆分可驱动关节与灯效子组件；修复漆线共面闪烁并统一右手 Z-up（米）坐标系。 |
+| **轮腿步兵**<br>(`assets/robots/wheel_leg/`) | `【RM2026-串联腿步兵机械结构开源】`<br>南京航空航天大学金城学院 · Born of Fire 战队 | [论坛 #1938192](https://bbs.robomaster.com/article/1938192) | 二次修改与仿真适配：**调整电机型号、减速比、局部机械结构及控制板/传感器配置**（非原战队 1:1 实车参数，以 `robot.json` / `ecu.json` / `physics/mujoco.xml` 为准）；重建压缩网格、法线材质与运动学关节碰撞体。 |
+| **过洞哨兵**<br>(`assets/robots/tunnel_sentry/`) | `【RM2026-元胤哨兵机器人机械结构开源】`<br>华南理工大学 · 华南虎战队 | [论坛 #1969791](https://bbs.robomaster.com/article/1969791) | 二次修改与仿真适配：**调整电机型号、减速比、局部机械结构及控制板/传感器配置**（非原战队 1:1 实车参数，以 `robot.json` / `ecu.json` / `physics/mujoco.xml` 为准）；重建分件材质、装甲挂点、折叠关节与碰撞体。 |
 
-## 6. 开源赛场、道具与战车衍生资产归属（CC BY-NC-SA 4.0）
-
-以下源自 RoboMaster 官方赛场图纸与高校战队开源机械结构的 3D 衍生资产统一适用 **Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)**：
-- 协议摘要：https://creativecommons.org/licenses/by-nc-sa/4.0/
-- 法律正文：https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode
-
-### 6.1 2027 官方赛场与可移动道具（`assets/arenas/`）
-- **原作品**：RMU 2027 场地图纸 & 可移动道具开源（RMUC 7V7 / RMUL 3V3 / RMUL 1V1）
-- **原作者 / 许可方**：DJI / RoboMaster Organizing Committee（大疆创新 / RoboMaster 组委会）
-- **官方开源链接**：https://bbs.robomaster.com/article/1970956
-- **协议**：CC BY-NC-SA 4.0
-- **SimMaster 所作修改摘要**：
-  1. 将官方 STEP 图纸转换并轻量化为运行时压缩渲染网格（`field.glb`、`props/*.glb`）、MuJoCo MJCF 碰撞模型（`assets/arenas/*/physics/mujoco.xml`）与俯视小地图（`minimap*.png`）；
-  2. 将基地、前哨站、飞镖发射站、能量机关、科技核心拆分为可独立驱动关节姿态与灯效的子组件（`assets/arenas/rmuc2027_7v7/physics/props.xml`）；
-  3. 修复地面漆线共面闪烁（Z-fighting），补充 PBR 纹理、贴纸挂接与暗场光照基准，并统一右手 Z-up（米）坐标系。
-
-### 6.2 轮腿步兵机器人（`assets/robots/wheel_leg/`）
-- **原作品**：【RM2026-串联腿步兵机械结构开源】
-- **原作者 / 开源战队**：南京航空航天大学金城学院 · Born of Fire 战队
-- **官方开源链接**：https://bbs.robomaster.com/article/1938192
-- **协议**：CC BY-NC-SA 4.0
-- **SimMaster 所作修改摘要**：
-  1. 基于开源 2026 串联腿步兵机械结构进行了二次修改与仿真适配，**调整了电机型号、减速比、局部机械结构及控制板/传感器配置**（并非原开源战队的 1:1 实车参数，具体参数以 `robot.json`、`ecu.json` 与 `physics/mujoco.xml` 为准）；
-  2. 重建运行时压缩渲染网格（`model/robot.glb`），保留装甲受击平面，拆分锐边法线、灯条与碳板/CNC 材质，并补充右手 Z-up（米）坐标系下的 MuJoCo 串联腿/轮毂/云台运动学关节、碰撞体与挂点描述。
-
-### 6.3 过洞哨兵机器人（`assets/robots/tunnel_sentry/`）
-- **原作品**：【RM2026-元胤哨兵机器人机械结构开源】
-- **原作者 / 开源战队**：华南理工大学 · 华南虎战队
-- **官方开源链接**：https://bbs.robomaster.com/article/1969791
-- **协议**：CC BY-NC-SA 4.0
-- **SimMaster 所作修改摘要**：
-  1. 基于华南虎战队开源的 2026 元胤哨兵机械结构进行了二次修改与仿真适配，**调整了电机型号、减速比、局部机械结构及控制板/传感器配置**（并非原开源战队的 1:1 实车参数，具体参数以 `robot.json`、`ecu.json` 与 `physics/mujoco.xml` 为准）；
-  2. 重建分件材质、法线、装甲挂点、折叠/过洞关节与 MuJoCo 碰撞模型（`model/robot.glb`、`physics/mujoco.xml`、`robot.json`），最终衍生三维模型资产整体延续原作品 **CC BY-NC-SA 4.0** 许可。
-
-### 6.4 配套辅助视觉资产
-- 机器人装甲板数字贴纸图集按 RoboMaster 机器人制作规范安装尺寸，由 SimMaster 脚本程序化绘制生成。
-- 独立体育馆场馆外景（`assets/environments/default_studio/`）由 SimMaster 原创构建。
+- **原创辅助资产**：机器人装甲板数字贴纸图集由脚本程序化绘制；独立体育馆外景（`assets/environments/default_studio/`）由 SimMaster 原创构建。
 
 ---
 
-## 7. 商标与官方视觉归属声明
+## 5. 商标与官方视觉归属声明
 
 - **RoboMaster / RMUC / RMUL** 名称与商标归 **SZ DJI Technology Co., Ltd.（深圳市大疆创新科技有限公司）/ RoboMaster 组委会** 所有。
-- SimMaster 为社区开源非商业仿真项目，与大疆创新 / RoboMaster 组委会无官方从属或背书关系；上述视觉素材仅用于非商业 RoboMaster 赛事仿真界面展示。
+- SimMaster 为社区非商业开源仿真项目，与大疆创新 / RoboMaster 组委会无官方从属或背书关系。
 
 ---
 
-## 8. Chakra Petch SemiBold 字体许可（SIL OFL 1.1）
+## 6. Chakra Petch SemiBold 字体许可（SIL OFL 1.1）
+
+<details>
+<summary>展开 SIL Open Font License 1.1 完整协议文本</summary>
 
 ~~~text
 Copyright 2018 The Chakra Petch Project Authors (https://github.com/m4rc1e/Chakra-Petch.git)
@@ -246,3 +188,5 @@ OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
 ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 ~~~
+
+</details>
