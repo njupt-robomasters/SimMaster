@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useLayoutEffect, useState } from 'react';
 import { MatchStage, type RenderPropState } from '@/contracts';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { arenaPropCommandToProto, type ArenaPropCommand, type WebLocalSession } from '@/sim';
@@ -71,18 +71,19 @@ export function HudConsole({
   className = '',
 }: HudConsoleProps) {
   const activeSession = session ?? simMasterRuntime.session;
-  const matchSnapshot = useAppStore((s) => s.matchSnapshot);
+  const matchStage = useAppStore((s) => s.matchSnapshot?.stage);
   const hasProps = useAppStore((s) => s.arenaCatalog.find((arena) => arena.id === s.arenaId)?.format === '7V7');
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [selectedTab, setTab] = useState(defaultTab);
   const tab = hasProps ? selectedTab : 'referee';
+  const showProps = !collapsed && tab === 'props';
   const [verdictMenuOpen, setVerdictMenuOpen] = useState(defaultVerdictOpen);
   const [propsState, setPropsState] = useState<PropsConsoleState>(() => {
     const base = createInitialPropsConsoleState();
     try {
-      if (hasProps && typeof activeSession.getArenaPropUiSnapshot === 'function') {
+      if (showProps && typeof activeSession.getArenaPropUiSnapshot === 'function') {
         return syncPropsConsoleFromSnapshot(base, activeSession.getArenaPropUiSnapshot());
       }
       return base;
@@ -91,40 +92,29 @@ export function HudConsole({
     }
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!hasProps) {
       setTab('referee');
       return;
     }
-    if (typeof activeSession.getArenaPropUiSnapshot === 'function') {
-      setPropsState((prev) =>
-        syncPropsConsoleFromSnapshot(prev, activeSession.getArenaPropUiSnapshot()),
-      );
-    }
-    if (typeof activeSession.subscribeArenaProps === 'function') {
-      return activeSession.subscribeArenaProps((snap) => {
-        setPropsState((prev) => syncPropsConsoleFromSnapshot(prev, snap));
-      });
-    }
-    return undefined;
-  }, [activeSession, hasProps]);
-
-  // Keep HP sliders in sync when Referee / MatchSnapshot updates (e.g. battle damage or scoreboard edits)
-  useEffect(() => {
-    if (!hasProps || !matchSnapshot || typeof activeSession.getArenaPropUiSnapshot !== 'function') return;
-    setPropsState((prev) =>
-      syncPropsConsoleFromSnapshot(prev, activeSession.getArenaPropUiSnapshot()),
-    );
-  }, [
-    activeSession,
-    hasProps,
-    matchSnapshot?.redBaseHp,
-    matchSnapshot?.blueBaseHp,
-    matchSnapshot?.redOutpostHp,
-    matchSnapshot?.blueOutpostHp,
-    matchSnapshot?.resetSequence,
-    matchSnapshot?.stage,
-  ]);
+    // Avoid projecting the full animated mechanism debugger for the default referee tab.
+    // Read once before painting the revealed tab, then follow motion and HP edits.
+    if (!showProps) return;
+    const refresh = () => {
+      const snap = activeSession.getArenaPropUiSnapshot?.();
+      if (snap) setPropsState((prev) => syncPropsConsoleFromSnapshot(prev, snap));
+    };
+    refresh();
+    const unsubscribe = activeSession.subscribeArenaProps?.((snap) => {
+      setPropsState((prev) => syncPropsConsoleFromSnapshot(prev, snap));
+    });
+    const unsubscribeHp = useAppStore.subscribe(({ matchSnapshot: next }, { matchSnapshot: prev }) => {
+      if (next && next !== prev && (next.redBaseHp !== prev?.redBaseHp || next.blueBaseHp !== prev?.blueBaseHp ||
+          next.redOutpostHp !== prev?.redOutpostHp || next.blueOutpostHp !== prev?.blueOutpostHp ||
+          next.resetSequence !== prev?.resetSequence || next.stage !== prev?.stage)) refresh();
+    });
+    return () => { unsubscribe?.(); unsubscribeHp(); };
+  }, [activeSession, hasProps, showProps]);
 
   const dispatchRef = (action: string, targetId?: number, value?: number) => {
     if (action === 'verdict-menu') {
@@ -134,7 +124,7 @@ export function HudConsole({
     const refHandler = onRefereeCommand ?? useAppStore.getState().commands.applyRefereeCommand;
     const resolvedAction =
       action === 'pause-toggle'
-        ? matchSnapshot?.stage === MatchStage.Paused
+        ? matchStage === MatchStage.Paused
           ? 'resume'
           : 'pause'
         : action;
@@ -300,7 +290,7 @@ export function HudConsole({
 
       {tab === 'referee' ? (
         <RefereeActionGrid
-          matchStage={matchSnapshot?.stage}
+          matchStage={matchStage}
           verdictMenuOpen={verdictMenuOpen}
           onDispatch={dispatchRef}
           onVerdictChoice={handleVerdictChoice}

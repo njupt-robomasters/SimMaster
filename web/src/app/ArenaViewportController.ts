@@ -80,17 +80,6 @@ export interface ViewportPenaltyScreenState {
   isTeammateOffender?: boolean;
 }
 
-export interface ViewportMinimapRobotPose {
-  robotId: number;
-  team: 'red' | 'blue';
-  x: number;
-  y: number;
-  yawRad: number;
-  gimbalYawRad?: number;
-  isAlive: boolean;
-  isLocalPlayer?: boolean;
-}
-
 export interface ViewportHitMarker {
   timestampMs: number;
   isKill?: boolean;
@@ -115,7 +104,6 @@ export interface ViewportPlayerVehicleApplyConfig {
 
 export interface ArenaViewportControllerCallbacks {
   onVisualReadyKeyChange?: (key: string | null) => void;
-  onHudFrameSync?: (sync: { minimapRobots: ViewportMinimapRobotPose[]; observerPose?: { x: number; y: number; yawRad: number } }) => void;
   onArmorHit?: (hit: ViewportHitMarker) => void;
 }
 
@@ -1378,6 +1366,7 @@ export class ArenaViewportController {
     const isMcuDriver = this.mcuCaptureOverrideActive;
     const activeHilPose = isMcuDriver ? this.runtime.session.getMcuHilTelemetry() : null;
     let effectivePerf: SimPerformanceStats;
+    let mcuRuntime = st.mcuRuntime;
     if (isMcuDriver) {
       if (activeHilPose) {
         const rtf = Number.isFinite(activeHilPose.localRobotTimeScale)
@@ -1397,18 +1386,15 @@ export class ArenaViewportController {
           isLocalSlowdownActive: rtf > 0 && rtf < 0.95,
           engineBackend: 'local-dotnet-mujoco',
         };
-        useAppStore.getState().setMcuRuntime({
-          phase: 'running',
-          rtf,
-          loadPct,
-          ...(typeof systemCpuPct === 'number' && Number.isFinite(systemCpuPct)
-            ? { systemCpuPct }
-            : {}),
-          error: null,
-        });
+        const cpu = typeof systemCpuPct === 'number' && Number.isFinite(systemCpuPct)
+          ? systemCpuPct : mcuRuntime.systemCpuPct;
+        if (mcuRuntime.phase !== 'running' || mcuRuntime.rtf !== rtf || mcuRuntime.loadPct !== loadPct ||
+            mcuRuntime.systemCpuPct !== cpu || mcuRuntime.error !== null) {
+          mcuRuntime = { ...mcuRuntime, phase: 'running', rtf, loadPct, systemCpuPct: cpu, error: null };
+        }
       } else {
         if (st.mcuRuntime.phase === 'running') {
-          st.setMcuRuntime({ phase: 'starting', rtf: 0, loadPct: -1, systemCpuPct: -1, error: null });
+          mcuRuntime = { ...mcuRuntime, phase: 'starting', rtf: 0, loadPct: -1, systemCpuPct: -1, error: null };
         }
         effectivePerf = {
           ...perf,
@@ -1419,9 +1405,20 @@ export class ArenaViewportController {
     } else {
       effectivePerf = perf;
     }
-    st.setMatchSnapshot(snap);
-    st.setPerfStats(effectivePerf);
-    st.setRenderStats(backend.getStats());
+    const poses = frame.robots.map((r) => ({
+      robotId: r.robotId, team: r.team, x: r.position.x, y: r.position.y,
+      yawRad: yawFromQuatZUp(r.orientation), gimbalYawRad: r.gimbalYawRad, isAlive: r.isAlive, isLocalPlayer: r.isLocalPlayer,
+    }));
+    const minimapRobots = poses.length === st.minimapRobots.length && poses.every((p, i) => {
+      const previous = st.minimapRobots[i];
+      return p.robotId === previous.robotId && p.team === previous.team && p.x === previous.x && p.y === previous.y &&
+        p.yawRad === previous.yawRad && p.gimbalYawRad === previous.gimbalYawRad &&
+        p.isAlive === previous.isAlive && p.isLocalPlayer === previous.isLocalPlayer;
+    }) ? st.minimapRobots : poses;
+    // Publish a coherent display tick. No backend selection or scope subscription changes here.
+    useAppStore.setState({
+      matchSnapshot: snap, perfStats: effectivePerf, renderStats: backend.getStats(), minimapRobots, mcuRuntime,
+    });
 
     const isSpectatorNow = st.selectedTeam === 'spectator' || st.selectedRobotId <= 0;
     if (isSpectatorNow) {
@@ -1437,22 +1434,13 @@ export class ArenaViewportController {
       });
     }
 
-    const poses: ViewportMinimapRobotPose[] = frame.robots.map((r) => ({
-      robotId: r.robotId, team: r.team, x: r.position.x, y: r.position.y,
-      yawRad: yawFromQuatZUp(r.orientation), gimbalYawRad: r.gimbalYawRad, isAlive: r.isAlive, isLocalPlayer: r.isLocalPlayer,
-    }));
-    const selfPose = !isSpectatorNow ? poses.find((p) => p.robotId === st.selectedRobotId) : undefined;
-    this.callbacks.onHudFrameSync?.({
-      minimapRobots: poses,
-      observerPose: selfPose ? { x: selfPose.x, y: selfPose.y, yawRad: selfPose.gimbalYawRad ?? selfPose.yawRad } : undefined,
-    });
-
-    const selfMatch = !isSpectatorNow
+    const selfMatch = !isSpectatorNow && st.openOverlays.oscilloscope
       ? snap.robots.find((r) => r.robotId === st.selectedRobotId)
       : undefined;
-    if (selfMatch && st.openOverlays.oscilloscope) {
+    if (selfMatch) {
       const pending = isMcuDriver ? this.scope.drain() : [null];
       if (pending.length) {
+        const selfPose = minimapRobots.find((p) => p.robotId === st.selectedRobotId);
         st.pushOscilloscopeSamples(collectScopeSamples({
           pending, session: this.runtime.session, manifestRegistry: this.manifestRegistry,
           selfMatch, selfYawRad: selfPose?.yawRad ?? 0, frame, snap, effectivePerf, nowMs,

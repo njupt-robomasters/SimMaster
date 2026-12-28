@@ -19,6 +19,7 @@ export const OFFICIAL_MINIMAP_WIDTH = 400;
 export const OFFICIAL_MINIMAP_HEIGHT = 214;
 export const OFFICIAL_MINIMAP_RIGHT_PX = 18;
 export const OFFICIAL_MINIMAP_BOTTOM_PX = 94;
+const NO_PINGS: readonly MinimapPing[] = [];
 
 export interface MinimapOverlayProps {
   snapshot: MatchSnapshot;
@@ -120,7 +121,7 @@ function drawRmucTerrainFallback(ctx: CanvasRenderingContext2D, rect: ReturnType
  * with unobtrusive corner collapse control and zero bulky title-bar chrome.
  */
 export function MinimapOverlay({
-  snapshot, viewerTeam, minimapVisibility, robots, spottedRobotIds, observerPose: _observerPose, pings = [],
+  snapshot, viewerTeam, minimapVisibility, robots, spottedRobotIds, observerPose: _observerPose, pings = NO_PINGS,
   collapsed: controlledCollapsed, defaultCollapsed = false, onCollapsedChange,
   onPing, onTacticalMove, onToggleBigMap, embedded = false,
   canvasWidth = OFFICIAL_MINIMAP_WIDTH, canvasHeight = OFFICIAL_MINIMAP_HEIGHT,
@@ -164,23 +165,34 @@ export function MinimapOverlay({
     img.src = imgUrl;
   }, [imgUrl]);
 
+  const pingDeadline = allPings.reduce((end, ping) => Math.max(end, ping.createdAtMs + (ping.ttlMs ?? 3200)), 0);
   useEffect(() => {
-    if (allPings.length === 0) return;
+    if (collapsed || pingDeadline <= Date.now()) return;
     const timer = window.setInterval(() => {
       const now = Date.now();
+      if (now >= pingDeadline) window.clearInterval(timer);
       if (!isControlledPings) {
         setLocalPings((prev) => prev.filter((p) => now - p.createdAtMs < (p.ttlMs ?? 3200)));
       }
       setPingAnimTick((t) => (t + 1) % 10000);
     }, 100);
     return () => window.clearInterval(timer);
-  }, [allPings.length, isControlledPings]);
+  }, [pingDeadline, isControlledPings, collapsed]);
 
+  // Only ownership and fortress highlighting affect the map. The referee rebuilds
+  // territory records every tick, including while the map is completely still.
+  const redOutpostOwner = snapshot.territories.find((t) => t.team === 'red' && t.kind === 0)?.fullOwner ?? 'red';
+  const blueOutpostOwner = snapshot.territories.find((t) => t.team === 'blue' && t.kind === 0)?.fullOwner ?? 'blue';
+  const highlightFortress = (team: 'red' | 'blue') => {
+    const ft = snapshot.territories.find((t) => t.team === team && t.kind === 1);
+    return Boolean(ft && (ft.captureProgressSeconds > 0 || ft.temporaryOwner !== 'none'));
+  };
+  const redHighlight = highlightFortress('red'), blueHighlight = highlightFortress('blue');
+  const dpr = typeof window === 'undefined' ? 1 : Math.min(window.devicePixelRatio || 1, 2);
   useEffect(() => {
     if (collapsed) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const cssW = canvas.clientWidth || canvasWidth;
     const cssH = canvas.clientHeight || canvasHeight;
     const targetW = Math.max(1, Math.round(cssW * dpr));
@@ -230,9 +242,8 @@ export function MinimapOverlay({
       drawBaseHex(rb.x, rb.y, snapshot.redBaseHp, OFFICIAL_RED);
       drawBaseHex(bb.x, bb.y, snapshot.blueBaseHp, OFFICIAL_BLUE);
 
-      for (const [team, pt] of [['red', rf], ['blue', bf]] as const) {
-        const ft = snapshot.territories.find((t) => t.team === team && t.kind === 1);
-        if (ft && (ft.captureProgressSeconds > 0 || ft.temporaryOwner !== 'none')) {
+      for (const [highlight, pt] of [[redHighlight, rf], [blueHighlight, bf]] as const) {
+        if (highlight) {
           drawRegularPoly(ctx, pt.x, pt.y, 1.15 * rect.scale, 6, 0, '#F4C461', 'rgba(244,196,97,0.22)', 1.5);
         }
       }
@@ -248,10 +259,6 @@ export function MinimapOverlay({
           ctx.strokeStyle = col; ctx.lineWidth = 2.2; ctx.stroke();
         }
       };
-      const redOutpostOwner =
-        snapshot.territories.find((t) => t.team === 'red' && t.kind === 0)?.fullOwner ?? 'red';
-      const blueOutpostOwner =
-        snapshot.territories.find((t) => t.team === 'blue' && t.kind === 0)?.fullOwner ?? 'blue';
       drawOutpost(
         ro.x,
         ro.y,
@@ -304,7 +311,8 @@ export function MinimapOverlay({
   }, [
     arenaId, canvasHeight, canvasWidth, collapsed, imgTick, imgUrl, minimapVisibility,
     allPings, pingAnimTick, robots, snapshot.blueBaseHp, snapshot.blueOutpostHp,
-    snapshot.redBaseHp, snapshot.redOutpostHp, snapshot.territories, spottedRobotIds, viewerTeam,
+    snapshot.redBaseHp, snapshot.redOutpostHp, redOutpostOwner, blueOutpostOwner,
+    redHighlight, blueHighlight, dpr, spottedRobotIds, viewerTeam,
   ]);
 
   const toWorldCoords = (e: React.MouseEvent<HTMLCanvasElement>) => {

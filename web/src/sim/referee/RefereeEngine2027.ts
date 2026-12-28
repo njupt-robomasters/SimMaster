@@ -1,4 +1,5 @@
 import type { ArenaId, MatchSnapshot, MatchStage, SightGraphicPrimitive, Vec3Tuple } from '@/contracts';
+import { sameSightGraphics } from '@/contracts';
 import type { MatchTickMsg } from '@/net/ProtoCodec';
 import type { ChassisPriority, RuneMotionState, WeaponPriority } from '../types';
 import { TWO_PI, clamp, wrapAngleRad } from '../math3d';
@@ -65,7 +66,7 @@ import {
   updatePowerRuneHoldState,
   updateRuneOpportunitiesState,
 } from './refereePowerRune';
-import { buildMatchSnapshot, emitMatchEndEvent } from './refereeSnapshots';
+import { buildMatchSnapshot, buildRobotSnapshot, emitMatchEndEvent } from './refereeSnapshots';
 import {
   recordOutpostDestroyedState,
   repairOutpostState,
@@ -1105,17 +1106,42 @@ export class RefereeEngine2027 {
     return buildMatchSnapshot(this.state);
   }
 
-  /** Replaces the active 0x0301 Custom UI graphics layer (sourced from MCU HIL RefereeLink.Graphics). */
-  setCustomUiGraphics(graphics: readonly SightGraphicPrimitive[]): void {
-    this.state.customUiGraphics.length = 0;
-    for (const g of graphics) {
-      this.state.customUiGraphics.push({ ...g });
+  /** Physics consumes a few fields before the authoritative step. Project the full HUD only at publication. */
+  getRobotSnapshot(robotId: number) {
+    const robot = this.state.robots.get(robotId);
+    return robot && buildRobotSnapshot(this.state, robot);
+  }
+
+  getCollidableRobotIds(): Set<number> {
+    const ids = new Set<number>();
+    for (const robot of this.state.robots.values()) {
+      if (robot.isOnline && isRobotAlive(robot) && !robot.ejected) ids.add(robot.id);
     }
+    return ids;
+  }
+
+  getArenaPropState(): Pick<MatchSnapshot,
+    'redBaseHp' | 'blueBaseHp' | 'redOutpostHp' | 'blueOutpostHp' | 'redOutpostRebuilds' | 'blueOutpostRebuilds'
+  > & { rune: Pick<MatchSnapshot['rune'], 'angleRad' | 'isStopped'> } {
+    const state = this.state;
+    return {
+      redBaseHp: state.red.baseHp, blueBaseHp: state.blue.baseHp,
+      redOutpostHp: state.red.outpostHp, blueOutpostHp: state.blue.outpostHp,
+      redOutpostRebuilds: state.rebuildCounts[0], blueOutpostRebuilds: state.rebuildCounts[1],
+      rune: { angleRad: state.runeMotion.angle, isStopped: state.runeStopped },
+    };
+  }
+
+  /** Replaces the active 0x0301 Custom UI graphics layer (sourced from MCU HIL RefereeLink.Graphics). */
+  setCustomUiGraphics(graphics: readonly SightGraphicPrimitive[]): boolean {
+    if (sameSightGraphics(this.state.customUiGraphics, graphics)) return false;
+    this.state.customUiGraphics = Object.freeze(graphics.map((g) => Object.freeze({ ...g })));
+    return true;
   }
 
   /** Clears all active 0x0301 Custom UI graphics. */
   clearCustomUiGraphics(): void {
-    this.state.customUiGraphics.length = 0;
+    this.setCustomUiGraphics([]);
   }
 
   /** Clears recorded last-shot muzzle speed(s) back to unfired (0 -> '-' on HUD). */

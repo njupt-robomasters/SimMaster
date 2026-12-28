@@ -523,6 +523,8 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
       initialProfileId: 'tunnel_sentry',
       initialRobotId: 4,
     });
+    await session.startArena('rmuc2027_7v7', 'default_studio', 'tunnel_sentry', 4);
+    session.setControlSource('mcu');
     let hilPoseListener: ((pose: McuHilPosePayload) => void) | null = null;
     const mockBackend: IRenderBackend = {
       id: 'three-webgl2',
@@ -614,7 +616,19 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
       boards: [],
     } as McuHilPosePayload & { systemCpuPct: number };
     emitHilPose!(pose);
-    ctrl.stepFrameTick(1200);
+    const published = vi.fn();
+    const unsub = useAppStore.subscribe(published);
+    try {
+      ctrl.stepFrameTick(1200);
+    } finally {
+      unsub();
+    }
+    expect(published).toHaveBeenCalledTimes(1);
+    expect(published.mock.calls[0][0]).toMatchObject({
+      matchSnapshot: { arenaId: 'rmuc2027_7v7' },
+      minimapRobots: expect.arrayContaining([expect.objectContaining({ robotId: 4, x: 0, y: 0 })]),
+      perfStats: { localRobotTimeScale: 0.84 }, renderStats: { fps: 60 }, mcuRuntime: { rtf: 0.84 },
+    });
     expect(useAppStore.getState().mcuRuntime).toEqual({
       phase: 'running',
       rtf: 0.84,

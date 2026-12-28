@@ -1339,7 +1339,7 @@ export class ArenaPropController {
   step(arenaId: ArenaId, worldDtSec: number, referee: RefereeEngine2027): void {
     if (arenaId !== 'rmuc2027_7v7' || worldDtSec <= 0 || !Number.isFinite(worldDtSec)) return;
 
-    const snap = referee.getSnapshot();
+    const snap = referee.getArenaPropState();
     const redOwner = referee.getOutpostOwner('red');
     const blueOwner = referee.getOutpostOwner('blue');
 
@@ -1512,7 +1512,7 @@ export class ArenaPropController {
     return { opening: b.opening, hp: b.hp, offsetMm: b.offsetMm };
   }
 
-  toRenderPropState(matchSnap: MatchSnapshot, referee: RefereeEngine2027): RenderPropState {
+  toRenderPropState(matchSnap: ReturnType<RefereeEngine2027['getArenaPropState']>, referee: RefereeEngine2027): RenderPropState {
     const [redRune, blueRune] = referee.getRuneSides();
     const refActiveTeam: 'none' | 'red' | 'blue' =
       redRune.stage !== RuneStage.Idle

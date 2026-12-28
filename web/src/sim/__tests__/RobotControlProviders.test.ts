@@ -27,6 +27,53 @@ function pose(): McuHilPosePayload {
 }
 
 describe('WebLocalSession drive providers', () => {
+  it('merges continuous HIL updates and projects a single immutable snapshot at the read boundary', async () => {
+    const session = new WebLocalSession({ enableWasmWorker: false });
+    try {
+      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      session.setControlSource('mcu');
+      const referee = session.getRefereeEngine();
+      const projected = vi.spyOn(referee, 'getSnapshot');
+      const sample = { ...pose(), shots: [] };
+      session.ingestMcuHilPose(sample);
+      session.ingestMcuHilPose({ ...sample, energy: { ...sample.energy!, powerW: 45 } });
+      expect(projected).not.toHaveBeenCalled();
+      const first = session.getLatestMatchSnapshot();
+      expect(projected).toHaveBeenCalledTimes(1);
+      expect(first.localChassisEnergy?.powerW).toBe(45);
+      expect(first.customUiGraphics).toEqual(sample.customUiGraphics);
+      session.ingestMcuHilPose({ ...pose(), shots: [], energy: { ...sample.energy!, powerW: 45 } });
+      expect(session.getLatestMatchSnapshot()).toBe(first);
+      expect(projected).toHaveBeenCalledTimes(1);
+
+      projected.mockClear();
+      session.ingestMcuHilPose({ ...sample, customUiGraphics: null });
+      session.stepFrame(1 / 60);
+      expect(projected).toHaveBeenCalledTimes(1);
+      const second = session.getLatestMatchSnapshot();
+      expect(second.customUiGraphics).toBe(first.customUiGraphics);
+      expect(second.localChassisEnergy?.powerW).toBe(71);
+      const graphic = sample.customUiGraphics![0];
+      for (const field of Object.keys(graphic) as Array<keyof typeof graphic>) {
+        const next = { ...graphic, [field]: field === 'text' ? 'abc' : graphic[field] + 1 };
+        session.ingestMcuHilPose({ ...sample, customUiGraphics: [next] });
+        const changed = session.getLatestMatchSnapshot().customUiGraphics;
+        expect(changed[0]).toEqual(next);
+        next.x = 999;
+        expect(changed[0].x).not.toBe(999);
+        session.ingestMcuHilPose({ ...sample });
+        expect(session.getLatestMatchSnapshot().customUiGraphics[0]).toEqual(graphic);
+      }
+      session.ingestMcuHilPose({ ...sample, customUiGraphics: [] });
+      expect(session.getLatestMatchSnapshot().customUiGraphics).toEqual([]);
+      expect(first.customUiGraphics).toEqual([graphic]);
+      session.clearMcuHilPose();
+      expect(session.getLatestMatchSnapshot().localChassisEnergy).toBeUndefined();
+    } finally {
+      session.dispose();
+    }
+  });
+
   it('notifies the host with the updated HIL penalty and suppresses repeated cut telemetry', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false });
     const penalties: number[] = [];

@@ -15,9 +15,10 @@
 - 引擎按 `EngineCapabilities` 暴露可用 MCU 后端、调试和渲染能力。桌面壳从包内 `runtime/` 解析 Renode、QEMU 与引擎，只有存在相应可执行文件时才传入运行时目录。
 - macOS 使用 WebGPU 或 WebGL2。`SimMaster.app/Contents/Resources/` 内含 `app/web/`、`runtime/` 与许可证。包根 `openocd_proxy` 为指向应用内调试桥的相对符号链接。
 - 共享内存帧头严格对齐 `backend/render/platform/platform.hpp`（64 字节 v2 `SMFB`，`0x534D4642`）。
+- 直读路径用 V8 双槽缓存，经槽位与序号复验后，在隔离世界同步上传到页面已经绑定的 WebGL2 纹理。页面只收到尺寸、格式和上传状态。Canvas2D 与 IPC 保留像素路径。
 - 桌面壳不承载物理、裁判或联机业务逻辑，所有重计算下沉至 `web/` 或 `backend/SimMaster.Engine`。
 
 ## 依赖边界与测试
 - **运行时依赖**：`electron`、`koffi`；图标资源归 `desktop/resources/`；加载构建后的 `build/web/` 与 `build/backend/<rid>/publish/`。
-- **测试**：`test/shm-bridge.test.cjs`、`test/updater.test.cjs`、`test/logger.test.cjs`（`pnpm --filter @simmaster/desktop build` 或 `pnpm --filter @simmaster/desktop test`）。
+- 通过 `pnpm --filter @simmaster/desktop test` 覆盖 `test/shm-bridge.test.cjs`、`test/shm-frames.test.cjs`、`test/updater.test.cjs` 与 `test/logger.test.cjs`。
 - [打包与验收](../docs/specs/MCU-DESKTOP.md)使用 `scripts/package-desktop.mjs`。在已打包桌面执行 `node scripts/verify-mcu-desktop.mjs --package latest`，核验后端热切、VT13、闭环遥测和示波器 CSV。

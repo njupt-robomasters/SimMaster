@@ -1,5 +1,6 @@
 import type { MainModule, MjData, MjModel } from 'mujoco-js';
-import type { Vec3Tuple } from '@/contracts';
+import type { RenderPropState, Vec3Tuple } from '@/contracts';
+import { PropColliderKinematics, type SerializedPropKinematics } from './PropColliderKinematics';
 import { clamp, dotVec3, lengthVec3, lerpVec3, normalizeVec3, subVec3, vec3 } from '../math3d';
 
 /** MuJoCo 3.x mjtGeom numeric enum values (matches mujoco_wasm.d.ts). */
@@ -48,6 +49,7 @@ export interface SerializedArenaColliderSnapshot {
   arenaId: string;
   geoms: SerializedArenaGeom[];
   meshes: SerializedArenaMesh[];
+  propKinematics?: SerializedPropKinematics;
 }
 
 export interface ArenaRaycastHit {
@@ -149,6 +151,8 @@ export class ArenaBallisticsCollider implements IArenaBallisticsCollider {
   private readonly staticGeoms: InternalGeom[] = [];
   private readonly dynamicGeoms: InternalGeom[] = [];
   private readonly dynamicByGeomId = new Map<number, InternalGeom>();
+  private readonly propKinematics?: PropColliderKinematics;
+  private pendingProps?: RenderPropState;
   private readonly bvhNodes: BvhNode[] = [];
   private readonly bvhGeomOrder: number[] = [];
   private readonly stack = new Int32Array(64);
@@ -156,6 +160,9 @@ export class ArenaBallisticsCollider implements IArenaBallisticsCollider {
 
   constructor(snapshot: SerializedArenaColliderSnapshot) {
     this.arenaId = snapshot.arenaId;
+    if (snapshot.propKinematics) {
+      this.propKinematics = new PropColliderKinematics(snapshot.propKinematics, snapshot.geoms);
+    }
     for (const g of snapshot.geoms) {
       if (!isBallisticGeomGroup(g.group)) continue;
       const mesh = g.type === ArenaGeomType.Mesh && g.meshIndex >= 0
@@ -218,10 +225,12 @@ export class ArenaBallisticsCollider implements IArenaBallisticsCollider {
     return this.planeGeoms.length + this.staticGeoms.length + this.dynamicGeoms.length;
   }
 
-  /**
-   * Applies packed `[geomId, px, py, pz, r0..r8]` (13 floats/geom) live transforms from
-   * MuJoCo worker for moving dart-station doors, tech core arms, and energy mechanism hub.
-   */
+  setExternalProps(props: RenderPropState | undefined): void {
+    this.pendingProps = props;
+    if (!props) this.propKinematics?.invalidate();
+  }
+
+  /** Applies packed [geomId, px, py, pz, r0..r8] from the worker or HIL joint frames. */
   updateDynamicPropTransforms(packed: Float32Array | Float64Array): void {
     const stride = 13;
     const count = Math.floor(packed.length / stride);
@@ -284,6 +293,11 @@ export class ArenaBallisticsCollider implements IArenaBallisticsCollider {
     }
 
     // 2. Dynamic prop geoms (typically <= 21 in 7v7, 0 in other arenas)
+    if (this.pendingProps) {
+      const transforms = this.propKinematics?.evaluate(this.pendingProps);
+      this.pendingProps = undefined;
+      if (transforms) this.updateDynamicPropTransforms(transforms);
+    }
     const invDx = Math.abs(dx) > 1e-12 ? 1 / dx : (dx >= 0 ? 1e12 : -1e12);
     const invDy = Math.abs(dy) > 1e-12 ? 1 / dy : (dy >= 0 ? 1e12 : -1e12);
     const invDz = Math.abs(dz) > 1e-12 ? 1 / dz : (dz >= 0 ? 1e12 : -1e12);
@@ -1289,16 +1303,17 @@ export function packDynamicPropTransforms(
   dynamicPropGeomIds: readonly number[],
 ): Float32Array {
   const out = new Float32Array(dynamicPropGeomIds.length * 13);
+  const { geom_xpos: positions, geom_xmat: rotations } = data;
   for (let i = 0; i < dynamicPropGeomIds.length; i++) {
     const g = dynamicPropGeomIds[i];
     const off = i * 13;
     const pOff = g * 3;
     const mOff = g * 9;
     out[off] = g;
-    out[off + 1] = data.geom_xpos[pOff];
-    out[off + 2] = data.geom_xpos[pOff + 1];
-    out[off + 3] = data.geom_xpos[pOff + 2];
-    for (let k = 0; k < 9; k++) out[off + 4 + k] = data.geom_xmat[mOff + k];
+    out[off + 1] = positions[pOff];
+    out[off + 2] = positions[pOff + 1];
+    out[off + 3] = positions[pOff + 2];
+    for (let k = 0; k < 9; k++) out[off + 4 + k] = rotations[mOff + k];
   }
   return out;
 }

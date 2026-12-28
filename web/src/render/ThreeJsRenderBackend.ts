@@ -588,6 +588,9 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     canvas.addEventListener('webglcontextrestored', this.handleContextRestored, false);
 
     this.scene = new THREE.Scene();
+    // The world origin is fixed. Re-composing it forces every descendant to
+    // recompute its world matrix, including on the shadow and camera passes.
+    this.scene.matrixAutoUpdate = false;
     this.arenaManager = new ArenaSceneManager(
       this.scene,
       this.loader,

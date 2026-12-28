@@ -19,6 +19,7 @@ import {
   outOfCombatRemaining,
   teamIndex,
   type RefereeRuntimeState,
+  type RobotInternalState,
 } from './refereeInternalTypes';
 
 function sumLivingHp(state: RefereeRuntimeState, team: 'red' | 'blue'): number {
@@ -190,6 +191,90 @@ export function determineTimedWinnerState(state: RefereeRuntimeState): 'red' | '
   return null;
 }
 
+export function buildRobotSnapshot(state: RefereeRuntimeState, r: RobotInternalState): MatchRobotSnapshot {
+  const { rfidMask1, rfidMask2 } = splitRfidMask(r.rfidMask);
+  const alive = isRobotAlive(r);
+  const fireLocked =
+    isFireLocked(r) || r.weaknessRemaining > 0 || (r.participated && !r.isOnline);
+  const reserve =
+    state.stage !== MATCH_STAGE.Settlement &&
+    state.fortressOwner[teamIndex(r.team)] === r.id &&
+    alive &&
+    r.weaknessRemaining <= 0
+      ? r.ammoReserve
+      : 0;
+  const { chassisPowerOn, gimbalPowerOn, shooterPowerOn } = computeRobotPowerRails(
+    state,
+    r,
+    reserve,
+  );
+  const robotSnap: MatchRobotSnapshot = {
+    robotId: r.id,
+    team: r.team,
+    profileId: r.profileId,
+    hp: r.hp,
+    maxHp: r.maxHp,
+    level: r.level,
+    experience: r.experience,
+    ammoRemaining: state.stage === MATCH_STAGE.Settlement ? 0 : r.ammoRemaining,
+    ammoReserve: reserve,
+    currentHeat: r.heat,
+    heatLimit: r.heatLimit,
+    coolingRate: effectiveCoolingRate(r),
+    baseCoolingRate: r.coolingPerSecond,
+    chassisPowerWatts: r.measuredPowerWatts,
+    chassisPowerLimitWatts: effectiveChassisPowerLimit(r),
+    superCapEnergyRatio: r.superCapEnergyRatio,
+    chassisCutSeconds: r.chassisCutSeconds,
+    overpowerRemainingSeconds: r.overpowerRemainingSeconds,
+    respawnRemainingSeconds: r.respawnRemaining,
+    respawnTotalSeconds: r.respawnTotal,
+    invulnerableSeconds: r.invulnerableRemaining,
+    weaknessRemainingSeconds: r.weaknessRemaining,
+    fireLockRemainingSeconds: r.matchLockActive ? state.matchRemaining : r.fireLockRemaining,
+    isAlive: alive,
+    isOnline: r.isOnline,
+    hasParticipated: r.participated,
+    hasCustomPerformanceOverride: r.customPerformanceOverride,
+    isDisabled: !alive || !r.isOnline || r.ejected || fireLocked || r.chassisCutSeconds > 0,
+    isHeatLocked: r.heatLockActive,
+    isMatchFireLocked: r.matchLockActive,
+    isRedCardEjected: r.ejected,
+    chassisPowerOn,
+    gimbalPowerOn,
+    shooterPowerOn,
+    yellowCards: r.yellowCards,
+    yellowWindowSeconds: r.ejected ? 0 : r.yellowWindowSeconds,
+    screenBlockSeconds: r.ejected ? 0 : r.screenBlockSeconds,
+    penaltyPercent: !r.ejected && r.screenBlockSeconds > 0 ? (r.penaltyPercent > 0 ? r.penaltyPercent : 15) : 0,
+    ...(!r.ejected && r.screenBlockSeconds > 0 ? { penaltyOffenderId: r.penaltyOffenderId } : {}),
+    lastShotSpeedMps: r.lastShotSpeedMps,
+    inSupplyZone: r.atSupply,
+    damageDealt: r.damageDealt,
+    kills: r.kills,
+    rfidMask1,
+    rfidMask2,
+    captureSeconds: r.captureSeconds,
+    captureHoldSeconds: r.captureHoldSeconds,
+    outOfCombatSeconds: outOfCombatRemaining(state, r),
+    pendingAmmoDelaySeconds: r.pendingAmmoDelay,
+    pendingAmmoAmount: r.pendingAmmo,
+    pendingHealDelaySeconds: r.pendingHealDelay,
+    pendingHealAmount: r.pendingHealAmount,
+    deliverySeconds: Math.max(r.pendingAmmoDelay, r.pendingHealDelay),
+    damageBreakdown: getRobotDamageBreakdown(r),
+    buffs: r.buffs.map((b) => ({
+      kind: b.kind,
+      value: b.value,
+      remainingSeconds: b.remainingSeconds,
+      totalSeconds: b.totalSeconds,
+      sourceCode: b.sourceCode,
+      isSustainedActive: b.isSustainedActive,
+    })),
+  };
+  return robotSnap;
+}
+
 /** Projects internal referee runtime state into an immutable `MatchSnapshot` for HUD & sync. */
 export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
   const phaseTime =
@@ -199,89 +284,7 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
 
   const robots: MatchRobotSnapshot[] = Array.from(state.robots.values())
     .sort((a, b) => a.id - b.id)
-    .map((r) => {
-      const { rfidMask1, rfidMask2 } = splitRfidMask(r.rfidMask);
-      const alive = isRobotAlive(r);
-      const fireLocked =
-        isFireLocked(r) || r.weaknessRemaining > 0 || (r.participated && !r.isOnline);
-      const reserve =
-        state.stage !== MATCH_STAGE.Settlement &&
-        state.fortressOwner[teamIndex(r.team)] === r.id &&
-        alive &&
-        r.weaknessRemaining <= 0
-          ? r.ammoReserve
-          : 0;
-      const { chassisPowerOn, gimbalPowerOn, shooterPowerOn } = computeRobotPowerRails(
-        state,
-        r,
-        reserve,
-      );
-      const robotSnap: MatchRobotSnapshot = {
-        robotId: r.id,
-        team: r.team,
-        profileId: r.profileId,
-        hp: r.hp,
-        maxHp: r.maxHp,
-        level: r.level,
-        experience: r.experience,
-        ammoRemaining: state.stage === MATCH_STAGE.Settlement ? 0 : r.ammoRemaining,
-        ammoReserve: reserve,
-        currentHeat: r.heat,
-        heatLimit: r.heatLimit,
-        coolingRate: effectiveCoolingRate(r),
-        baseCoolingRate: r.coolingPerSecond,
-        chassisPowerWatts: r.measuredPowerWatts,
-        chassisPowerLimitWatts: effectiveChassisPowerLimit(r),
-        superCapEnergyRatio: r.superCapEnergyRatio,
-        chassisCutSeconds: r.chassisCutSeconds,
-        overpowerRemainingSeconds: r.overpowerRemainingSeconds,
-        respawnRemainingSeconds: r.respawnRemaining,
-        respawnTotalSeconds: r.respawnTotal,
-        invulnerableSeconds: r.invulnerableRemaining,
-        weaknessRemainingSeconds: r.weaknessRemaining,
-        fireLockRemainingSeconds: r.matchLockActive ? state.matchRemaining : r.fireLockRemaining,
-        isAlive: alive,
-        isOnline: r.isOnline,
-        hasParticipated: r.participated,
-        hasCustomPerformanceOverride: r.customPerformanceOverride,
-        isDisabled: !alive || !r.isOnline || r.ejected || fireLocked || r.chassisCutSeconds > 0,
-        isHeatLocked: r.heatLockActive,
-        isMatchFireLocked: r.matchLockActive,
-        isRedCardEjected: r.ejected,
-        chassisPowerOn,
-        gimbalPowerOn,
-        shooterPowerOn,
-        yellowCards: r.yellowCards,
-        yellowWindowSeconds: r.ejected ? 0 : r.yellowWindowSeconds,
-        screenBlockSeconds: r.ejected ? 0 : r.screenBlockSeconds,
-        penaltyPercent: !r.ejected && r.screenBlockSeconds > 0 ? (r.penaltyPercent > 0 ? r.penaltyPercent : 15) : 0,
-        ...(!r.ejected && r.screenBlockSeconds > 0 ? { penaltyOffenderId: r.penaltyOffenderId } : {}),
-        lastShotSpeedMps: r.lastShotSpeedMps,
-        inSupplyZone: r.atSupply,
-        damageDealt: r.damageDealt,
-        kills: r.kills,
-        rfidMask1,
-        rfidMask2,
-        captureSeconds: r.captureSeconds,
-        captureHoldSeconds: r.captureHoldSeconds,
-        outOfCombatSeconds: outOfCombatRemaining(state, r),
-        pendingAmmoDelaySeconds: r.pendingAmmoDelay,
-        pendingAmmoAmount: r.pendingAmmo,
-        pendingHealDelaySeconds: r.pendingHealDelay,
-        pendingHealAmount: r.pendingHealAmount,
-        deliverySeconds: Math.max(r.pendingAmmoDelay, r.pendingHealDelay),
-        damageBreakdown: getRobotDamageBreakdown(r),
-        buffs: r.buffs.map((b) => ({
-          kind: b.kind,
-          value: b.value,
-          remainingSeconds: b.remainingSeconds,
-          totalSeconds: b.totalSeconds,
-          sourceCode: b.sourceCode,
-          isSustainedActive: b.isSustainedActive,
-        })),
-      };
-      return robotSnap;
-    });
+    .map((r) => buildRobotSnapshot(state, r));
 
   const territories: MatchTerritorySnapshot[] = state.territories.map((t) => ({
     team: t.team,
@@ -367,7 +370,7 @@ export function buildMatchSnapshot(state: RefereeRuntimeState): MatchSnapshot {
       targetTeam: evt.targetTeam,
     })),
     rune,
-    customUiGraphics: state.customUiGraphics.slice(),
+    customUiGraphics: state.customUiGraphics,
     muzzleSpeedMps: state.lastMuzzleSpeedMps,
     pausedFromStage: state.pausedFrom,
     redDamageDealt: state.red.damageDealt,

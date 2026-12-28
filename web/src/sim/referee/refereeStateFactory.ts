@@ -142,7 +142,7 @@ export function createRefereeRuntimeState(
     pendingEvents: [],
     recentEvents: [],
     eventSequence: 0,
-    customUiGraphics: [],
+    customUiGraphics: Object.freeze([]),
     baseShields: [false, false],
     rebuildCounts: [0, 0],
     fortressOwner: [null, null],
@@ -211,7 +211,7 @@ export function resetRoundRuntimeState(
   state.lastCard.clear();
   state.roadCooldown.clear();
   state.terrainAwards.clear();
-  state.customUiGraphics.length = 0;
+  state.customUiGraphics = Object.freeze([]);
   state.fortressQueue.length = 0;
   state.fortressOwner[0] = state.fortressOwner[1] = null;
   state.fortressSpent[0] = state.fortressSpent[1] = 0;

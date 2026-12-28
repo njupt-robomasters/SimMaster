@@ -362,7 +362,7 @@ describe('RenderShmBackend', () => {
     backend.dispose();
   });
 
-  it('uses preserveDrawingBuffer:false, always acks even invalid frames, and throttles diagnostic desktop frame IPC', async () => {
+  it('uses preserveDrawingBuffer:false, always acks invalid frames, and sends one diagnostic desktop frame', async () => {
     const ackMock = vi.fn();
     const sendFrameDesktop = vi.fn();
     let capturedContextAttrs: Record<string, unknown> | null = null;
@@ -407,7 +407,7 @@ describe('RenderShmBackend', () => {
     backend.pushFrame({ width: 100, height: 100, pixels: new Uint8Array(8), format: 'bgra8' });
     expect(ackMock).toHaveBeenCalledTimes(1);
 
-    // Rapid 60Hz render() calls send diagnostic desktop IPC on first call then throttle (< 250ms skipped)
+    // The main process only needs one readiness notification.
     const sample = createSampleFrame('rmuc2027_7v7');
     backend.render(sample);
     backend.render(sample);

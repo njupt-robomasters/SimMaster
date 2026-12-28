@@ -99,6 +99,11 @@ export interface SimMasterDesktopBridge {
   ): Promise<{ ok: boolean; error: string | null; status: DesktopShmStatus; targetFps?: number }>;
   closeRenderShm(): Promise<{ ok: boolean }>;
   getRenderShmStatus(): Promise<DesktopShmStatus>;
+  primeRenderFrame(): boolean;
+  pollRenderFrame(
+    options?: { replayIfNoNew?: boolean; textureWidth?: number; textureHeight?: number },
+    canvas?: HTMLCanvasElement,
+  ): DesktopShmFramePayload | (Pick<DesktopShmFramePayload, 'width' | 'height' | 'format'> & { textureUploaded: true }) | null;
   onRenderFrame(cb: (frame: DesktopShmFramePayload) => void): () => void;
   toggleFullscreen(): Promise<{ fullscreen: boolean }>;
   registerProtocolStatus(): Promise<DesktopProtocolStatus>;

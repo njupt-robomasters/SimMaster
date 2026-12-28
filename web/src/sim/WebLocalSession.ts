@@ -213,6 +213,7 @@ export class WebLocalSession implements ISimulationSession {
 
   private latestRenderFrame: RenderFrameState;
   private latestMatchSnapshot: WebMatchSnapshot;
+  private telemetryDirty = false;
   private rafHandle: number | null = null;
   private lastRafTimeMs = 0;
   private disposed = false;
@@ -608,16 +609,13 @@ export class WebLocalSession implements ISimulationSession {
     }
   }
 
-  /** Updates active 0x0301 MCU Custom UI primitives and refreshes the latest MatchSnapshot. */
+  /** Keep the layer immutable so an unchanged packet does not repaint the sight canvas. */
   setMcuCustomUiGraphics(graphics: readonly SightGraphicPrimitive[]): void {
-    this.referee.setCustomUiGraphics(graphics);
-    this.latestMatchSnapshot = this.buildMatchSnapshot();
+    if (this.referee.setCustomUiGraphics(graphics)) this.telemetryDirty = true;
   }
 
-  /** Clears active 0x0301 MCU Custom UI primitives and refreshes the latest MatchSnapshot. */
   clearMcuCustomUiGraphics(): void {
-    this.referee.clearCustomUiGraphics();
-    this.latestMatchSnapshot = this.buildMatchSnapshot();
+    this.setMcuCustomUiGraphics([]);
   }
 
   setControlSource(source: ControlSource): void {
@@ -651,8 +649,7 @@ export class WebLocalSession implements ISimulationSession {
     if (this.controlSource !== 'mcu') return;
     this.providers.mcu.reset();
     this.physics.setExternalLocalPose(null, true);
-    this.physics.setExternalEnergy(null);
-    this.clearMcuCustomUiGraphics();
+    this.setMcuTelemetry(null, []);
   }
 
   getMcuHilTelemetry(): McuHilPosePayload | null {
@@ -679,14 +676,14 @@ export class WebLocalSession implements ISimulationSession {
     return this.providers.mcu.ingest(pose, this, seed);
   }
 
-  /** Overrides local chassis energy telemetry with authoritative MCU HIL EnergySnapshot (null clears). */
-  setExternalChassisEnergy(energy: LocalChassisEnergyTelemetry | null): void {
+  /** Commit both continuous fields before any discrete trip/shot event. Project on demand or at frame end. */
+  setMcuTelemetry(energy: LocalChassisEnergyTelemetry | null, graphics?: readonly SightGraphicPrimitive[] | null): void {
     if (energy && energy.robotId !== this.localRobotId) return;
-    this.physics.setExternalEnergy(energy);
+    if (this.physics.setExternalEnergy(energy)) this.telemetryDirty = true;
     if (energy && energy.robotId > 0) {
       this.referee.setRobotChassisTelemetry(energy.robotId, energy.powerW, energy.capacitorRatio);
     }
-    this.latestMatchSnapshot = this.buildMatchSnapshot();
+    if (graphics) this.setMcuCustomUiGraphics(graphics);
   }
 
   /**
@@ -1475,13 +1472,7 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   private syncCollidableRobotsToPhysics(): void {
-    const collidableIds = new Set<number>();
-    for (const r of this.referee.getSnapshot().robots) {
-      if (r.isOnline && r.isAlive && !r.isRedCardEjected) {
-        collidableIds.add(r.robotId);
-      }
-    }
-    this.physics.setCollidableRobotIds(collidableIds);
+    this.physics.setCollidableRobotIds(this.referee.getCollidableRobotIds());
   }
 
   private resolveViewedCameraTarget() {
@@ -2224,16 +2215,8 @@ export class WebLocalSession implements ISimulationSession {
     const { worldDtSec, localRobotDtSec } = tick;
 
     // 2. Sync referee 3-rail power state, power limit, cut timer, collidable robot mask & live arena prop states before stepping
-    const preSnap = this.referee.getSnapshot();
-    const collidableIds = new Set<number>();
-    for (const r of preSnap.robots) {
-      if (r.isOnline && r.isAlive && !r.isRedCardEjected) {
-        collidableIds.add(r.robotId);
-      }
-    }
-    this.physics.setCollidableRobotIds(collidableIds);
-    const localRef =
-      this.localRobotId > 0 ? preSnap.robots.find((r) => r.robotId === this.localRobotId) : undefined;
+    this.syncCollidableRobotsToPhysics();
+    const localRef = this.localRobotId > 0 ? this.referee.getRobotSnapshot(this.localRobotId) : undefined;
     const stage = this.referee.currentStage;
     const powerPolicy = resolveLocalChassisPowerPolicy(
       this.arenaId,
@@ -2262,7 +2245,7 @@ export class WebLocalSession implements ISimulationSession {
       );
     }
     this.physics.setPropsState(
-      this.propController.toRenderPropState(preSnap, this.referee),
+      this.propController.toRenderPropState(this.referee.getArenaPropState(), this.referee),
     );
 
     // 4. Step PhysicsBridge (local robot at localRobotDtSec, remote robots at worldDtSec!)
@@ -2302,10 +2285,6 @@ export class WebLocalSession implements ISimulationSession {
 
     // 6. Update 7V7 rotating outpost, base petals, station doors, energy rune & tech core at 1.0x `worldDtSec`
     this.propController.step(this.arenaId, worldDtSec, this.referee);
-    const matchSnap = this.referee.getSnapshot();
-    const targets = assembleCombatTargets(
-      this.arenaId, matchSnap, this.physics.getAllRobotStates(), this.registry, this.propController, this.referee,
-    );
 
     // 7. Determine viewed robot (local player or spectator observed target) & compute mounts
     const { viewedRobotId, viewedState, viewedManifest } = this.resolveViewedCameraTarget();
@@ -2319,10 +2298,11 @@ export class WebLocalSession implements ISimulationSession {
 
     // 8. Web Simple Auto-Aim (RMB hold or Auto-Aim toggle) & Primary Launcher Firing — Driving Modes ONLY!
     // Exact native ArenaCombatController.cs:206 parity: RMB only engages Auto-Aim gating when AutoAimMode != Off.
-    const postLocalRef =
-      this.localRobotId > 0 ? matchSnap.robots.find((r) => r.robotId === this.localRobotId) : undefined;
+    const postLocalRef = canDriveRobot ? this.referee.getRobotSnapshot(this.localRobotId) : undefined;
     const postLocalRails = postLocalRef
-      ? resolveRobotPowerRails(postLocalRef, matchSnap)
+      ? resolveRobotPowerRails(postLocalRef, {
+          arenaId: this.referee.arenaId, stage: this.referee.currentStage, pausedFromStage: this.referee.pausedFromStage,
+        })
       : { chassisPowerOn: false, gimbalPowerOn: false, shooterPowerOn: false };
     const postScreenBlocked = Boolean(postLocalRef && (postLocalRef.screenBlockSeconds ?? 0) > 0);
     const autoAimActive =
@@ -2332,6 +2312,20 @@ export class WebLocalSession implements ISimulationSession {
       this.parameters.autoAimMode !== 'off' &&
       Boolean(localState && camOut.mounts) &&
       (rawInput.fireSecondary || this.autoAimToggled);
+
+    // Keep advancing the ballistic clock and resting rounds every frame. Only flight, aim
+    // and a possible new discharge require armor plates, rune geometry and robot transforms.
+    const needsTargets = autoAimActive ||
+      (canDriveRobot && (rawInput.firePrimary || this.fireTriggerBufferSec > 0 || this.semiAutoAutoAimArmed)) ||
+      this.ballistics.activeProjectiles.some((shot) => !shot.isResting && !shot.isExpired);
+    const targets = needsTargets ? assembleCombatTargets(
+      this.arenaId, this.referee.getSnapshot(), this.physics.getAllRobotStates(), this.registry,
+      this.propController, this.referee,
+    ) : [];
+    if (needsTargets && this.controlSource === 'mcu') {
+      // A first shot after a quiet interval must see the current, already advanced gate/arm pose.
+      this.physics.setPropsState(this.propController.toRenderPropState(this.referee.getArenaPropState(), this.referee));
+    }
 
     if (autoAimActive && localState && camOut.mounts) {
       const viewportAspect =
@@ -2511,6 +2505,7 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   private buildMatchSnapshot(): WebMatchSnapshot {
+    this.telemetryDirty = false;
     const localEnergy = !this.isSpectator && this.localRobotId > 0
       ? this.physics.getLocalEnergyTelemetry(this.localRobotId) : null;
     const rawBase = assembleWebMatchSnapshot(
@@ -2520,10 +2515,10 @@ export class WebLocalSession implements ISimulationSession {
       localEnergy,
     );
     const viewedRobotId = this.isSpectator ? this.observedRobotId : this.localRobotId;
-    const enrichedBaseRobots = rawBase.robots.map((r) => ({
-      ...r,
-      lastShotSpeedMps: this.resolveRobotLastShotSpeed(r.robotId, r.lastShotSpeedMps),
-    }));
+    const enrichedBaseRobots = rawBase.robots.map((r) => {
+      const lastShotSpeedMps = this.resolveRobotLastShotSpeed(r.robotId, r.lastShotSpeedMps);
+      return lastShotSpeedMps === r.lastShotSpeedMps ? r : { ...r, lastShotSpeedMps };
+    });
     const viewedRobotBase =
       viewedRobotId > 0 ? enrichedBaseRobots.find((r) => r.robotId === viewedRobotId) : undefined;
     const resolvedMuzzleSpeedMps =
@@ -2724,6 +2719,7 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   getLatestMatchSnapshot(): WebMatchSnapshot {
+    if (this.telemetryDirty) this.latestMatchSnapshot = this.buildMatchSnapshot();
     return this.latestMatchSnapshot;
   }
 

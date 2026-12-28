@@ -207,7 +207,7 @@ export interface RefereeRuntimeState {
   readonly pendingEvents: RefereeEvent[];
   readonly recentEvents: RefereeEvent[];
   eventSequence: number;
-  readonly customUiGraphics: SightGraphicPrimitive[];
+  customUiGraphics: readonly SightGraphicPrimitive[];
   readonly baseShields: [boolean, boolean];
   readonly rebuildCounts: [number, number];
   readonly fortressOwner: [number | null, number | null];

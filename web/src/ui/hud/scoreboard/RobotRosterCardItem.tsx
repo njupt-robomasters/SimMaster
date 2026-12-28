@@ -54,8 +54,11 @@ function areRosterCardPropsEqual(
   ) {
     return false;
   }
-  const pu = prev.unit;
-  const nu = next.unit;
+  return sameRosterDisplay(prev.unit, next.unit);
+}
+
+/** Shared by the row and individual card so hover details can still follow the live match. */
+export function sameRosterDisplay(pu?: MatchRobotSnapshot, nu?: MatchRobotSnapshot): boolean {
   if (pu === nu) return true;
   if (!pu || !nu) return false;
   const prevShooterOff =

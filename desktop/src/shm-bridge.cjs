@@ -175,6 +175,20 @@ function convertBgraToRgba(src, srcOffset, dst, dstOffset, pixelCount) {
   }
 }
 
+function packRows(src, offset, dst, width, height, stride, convertToRgba) {
+  const rowBytes = width * 4;
+  if (stride === rowBytes) {
+    if (convertToRgba) convertBgraToRgba(src, offset, dst, 0, width * height);
+    else dst.set(src.subarray(offset, offset + rowBytes * height));
+    return;
+  }
+  for (let y = 0; y < height; y++) {
+    const start = offset + y * stride;
+    if (convertToRgba) convertBgraToRgba(src, start, dst, y * rowBytes, width);
+    else dst.set(src.subarray(start, start + rowBytes), y * rowBytes);
+  }
+}
+
 /**
  * Lock-free double-buffered frame reader using double-sequence verification.
  * Discards torn frames whenever `seqBefore !== seqAfter` or `(seqAfter & 1n) !== BigInt(slot)`.
@@ -213,6 +227,7 @@ function readLatestFrameFromMemory(memBytes, lastSeq, destBytes, options = {}) {
 
     // Read active slot index and matching simulation timestamp
     const slot = dv.getUint32(HEADER_OFFSETS.activeSlot, true) & 1;
+    if (checkSlotParity && Number(seqBefore & 1n) !== slot) continue;
     const slotOffset = SHM_HEADER_BYTES + slot * slotBytes;
     if (slotOffset + neededBytes > memBytes.byteLength) {
       return null;
@@ -220,32 +235,13 @@ function readLatestFrameFromMemory(memBytes, lastSeq, destBytes, options = {}) {
     const tsOffset = slot === 0 ? HEADER_OFFSETS.timestamp0 : HEADER_OFFSETS.timestamp1;
     const timestampNs = dv.getBigUint64(tsOffset, true);
 
-    if (convertToRgba) {
-      if (stride === width * 4) {
-        convertBgraToRgba(memBytes, slotOffset, destBytes, 0, width * height);
-      } else {
-        for (let y = 0; y < height; y++) {
-          convertBgraToRgba(memBytes, slotOffset + y * stride, destBytes, y * width * 4, width);
-        }
-      }
-    } else if (stride === width * 4) {
-      destBytes.set(memBytes.subarray(slotOffset, slotOffset + neededBytes), 0);
-    } else {
-      const rowBytes = width * 4;
-      for (let y = 0; y < height; y++) {
-        destBytes.set(
-          memBytes.subarray(slotOffset + y * stride, slotOffset + y * stride + rowBytes),
-          y * rowBytes,
-        );
-      }
-    }
+    packRows(memBytes, slotOffset, destBytes, width, height, stride, convertToRgba);
 
     const seqAfter = seqReader
       ? BigInt(seqReader(attempt, 'after'))
       : dv.getBigUint64(HEADER_OFFSETS.frameSeq, true);
 
-    const parityOk = !checkSlotParity || Number(seqAfter & 1n) === slot;
-    if (seqAfter === seqBefore && parityOk) {
+    if (seqAfter === seqBefore) {
       return {
         seq: seqAfter,
         slot,
@@ -283,7 +279,6 @@ class NativeSharedFramebufferReader {
     this._baseAddr = 0n;
     this._hdrBytes = new Uint8Array(SHM_HEADER_BYTES);
     this._hdrDv = new DataView(this._hdrBytes.buffer);
-    this._slotBuf = null;
     this._slotBufs = null;
     this._slotBufIdx = 0;
     this._totalBytes = 0;
@@ -298,7 +293,7 @@ class NativeSharedFramebufferReader {
     this.isOpen = false;
     this.platform = deps.platform || process.platform;
     this._convertToRgba = true;
-    this._frameBuf = null;
+    this._unpackSource = null;
     this._timer = null;
     this._onFrame = null;
     this._canSend = null;
@@ -462,15 +457,12 @@ class NativeSharedFramebufferReader {
       this.stride = hdr.stride;
       this.slotBytes = hdr.slotBytes;
       this.lastFrameSeq = 0n;
-      const slotNeeded = hdr.stride * hdr.height;
-      // Pre-allocate 2-slot ping-pong staging buffers to eliminate per-frame multi-MB .slice() copies & GC churn.
-      this._slotBufs = [new Uint8Array(slotNeeded), new Uint8Array(slotNeeded)];
-      this._slotBufIdx = 0;
-      this._slotBuf = this._slotBufs[0];
+      // Keep the last complete frame alive for replay even while retrying a torn copy.
       const tightBytes = hdr.width * hdr.height * 4;
-      // Only allocate secondary conversion buffer when CPU swizzle or row-unpack is needed.
-      this._frameBuf =
-        this._convertToRgba || hdr.stride !== hdr.width * 4 ? new Uint8Array(tightBytes) : null;
+      this._slotBufs = [new Uint8Array(tightBytes), new Uint8Array(tightBytes)];
+      this._slotBufIdx = 0;
+      this._unpackSource = this._convertToRgba || hdr.stride !== hdr.width * 4
+        ? new Uint8Array(hdr.stride * hdr.height) : null;
       this.isOpen = true;
       return true;
     } catch (err) {
@@ -485,7 +477,7 @@ class NativeSharedFramebufferReader {
 
     const neededBytes = this.stride * this.height;
     const rowBytes = this.width * 4;
-    const stagingBuf = this._slotBufs[this._slotBufIdx];
+    const pixels = this._slotBufs[this._slotBufIdx];
 
     for (let attempt = 0; attempt < 3; attempt++) {
       // Check sequence before reading pixels
@@ -496,6 +488,7 @@ class NativeSharedFramebufferReader {
       }
 
       const slot = this._hdrDv.getUint32(HEADER_OFFSETS.activeSlot, true) & 1;
+      if (Number(seqBefore & 1n) !== slot) continue;
       const slotOffset = SHM_HEADER_BYTES + slot * this.slotBytes;
       if (slotOffset + neededBytes > this._totalBytes) {
         return null;
@@ -504,46 +497,16 @@ class NativeSharedFramebufferReader {
       const timestampNs = this._hdrDv.getBigUint64(tsOffset, true);
 
       // Copy pixels out of shared memory into pre-allocated V8-managed ping-pong buffer
-      this._copyFromMapped(stagingBuf, slotOffset, neededBytes);
+      this._copyFromMapped(this._unpackSource ?? pixels, slotOffset, neededBytes);
 
       // Re-read header to confirm sequence did not advance mid-copy (torn-frame guard)
       this._copyFromMapped(this._hdrBytes, 0, SHM_HEADER_BYTES);
       const seqAfter = this._hdrDv.getBigUint64(HEADER_OFFSETS.frameSeq, true);
-      if (seqAfter === seqBefore && Number(seqAfter & 1n) === slot) {
-        let pixels;
-        if (!this._convertToRgba && this.stride === rowBytes) {
-          // Zero-swizzle, zero-allocation path: hand off pre-allocated ping-pong buffer directly.
-          pixels = stagingBuf;
-          this._slotBufIdx ^= 1;
-          this._slotBuf = this._slotBufs[this._slotBufIdx];
-        } else {
-          if (!this._frameBuf) {
-            this._frameBuf = new Uint8Array(rowBytes * this.height);
-          }
-          if (this._convertToRgba) {
-            if (this.stride === rowBytes) {
-              convertBgraToRgba(stagingBuf, 0, this._frameBuf, 0, this.width * this.height);
-            } else {
-              for (let y = 0; y < this.height; y++) {
-                convertBgraToRgba(
-                  stagingBuf,
-                  y * this.stride,
-                  this._frameBuf,
-                  y * rowBytes,
-                  this.width,
-                );
-              }
-            }
-          } else {
-            for (let y = 0; y < this.height; y++) {
-              this._frameBuf.set(
-                stagingBuf.subarray(y * this.stride, y * this.stride + rowBytes),
-                y * rowBytes,
-              );
-            }
-          }
-          pixels = this._frameBuf.slice();
+      if (seqAfter === seqBefore) {
+        if (this._unpackSource) {
+          packRows(this._unpackSource, 0, pixels, this.width, this.height, this.stride, this._convertToRgba);
         }
+        this._slotBufIdx ^= 1;
 
         this.lastFrameSeq = seqAfter;
         this._stats.framesRead += 1;
@@ -621,10 +584,9 @@ class NativeSharedFramebufferReader {
 
   close() {
     this.stopFrameLoop();
-    this._slotBuf = null;
     this._slotBufs = null;
     this._slotBufIdx = 0;
-    this._frameBuf = null;
+    this._unpackSource = null;
     this._baseAddr = 0n;
 
     if (this._ptr) {

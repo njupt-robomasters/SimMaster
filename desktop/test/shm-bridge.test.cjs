@@ -758,7 +758,7 @@ test('NativeSharedFramebufferReader live Windows Win32 koffi roundtrip', { skip:
     assert.deepEqual(Array.from(frame.pixels.slice(0, 4)), [200, 20, 10, 255]);
     assert.equal(reader.tryReadLatestFrame(), null);
 
-    // Zero-swizzle BGRA8 passthrough skips CPU swizzle and secondary _frameBuf allocation
+    // Tightly packed BGRA8 skips CPU swizzle and the unpack buffer
     const openedRaw = reader.open(shmName, width, height, slotBytes, { convertToRgba: false });
     assert.equal(openedRaw, true, reader.lastError || 'reader.open(bgra8) failed');
     const rawFrame = reader.tryReadLatestFrame();

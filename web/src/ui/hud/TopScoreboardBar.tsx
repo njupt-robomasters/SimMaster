@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   MatchSnapshot,
   RenderStats,
@@ -134,6 +134,8 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
 }: TopScoreboardBarProps) {
   const [redEmblemErr, setRedEmblemErr] = useState(false);
   const [blueEmblemErr, setBlueEmblemErr] = useState(false);
+  const onRedEmblemError = useCallback(() => setRedEmblemErr(true), []);
+  const onBlueEmblemError = useCallback(() => setBlueEmblemErr(true), []);
   const [hoverInfo, setHoverInfo] = useState<HoverPopoverState | null>(null);
   const [ctxMenu, setCtxMenu] = useState<RobotContextMenuState | null>(null);
   const [valEditor, setValEditor] = useState<ValueEditorState | null>(null);
@@ -236,8 +238,8 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
         snapshot.blueOutpostHp > 0 &&
         !blueOutpostTemp &&
         (!blueOutpostTerritory || blueOutpostTerritory.fullOwner === 'blue'));
-  const redRoster = getRosterForArena(snapshot.arenaId, 'red');
-  const blueRoster = getRosterForArena(snapshot.arenaId, 'blue');
+  const redRoster = useMemo(() => getRosterForArena(snapshot.arenaId, 'red'), [snapshot.arenaId]);
+  const blueRoster = useMemo(() => getRosterForArena(snapshot.arenaId, 'blue'), [snapshot.arenaId]);
 
   const resolvedIsSpectator =
     isSpectator !== undefined
@@ -262,8 +264,12 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
   const canSeeBlue = canSeeBoth || viewerTeam === 'blue';
   const resolved3v3Zones = is3v3 ? derive3v3ControlZones(snapshot, controlZones) : [];
 
-  const openValueEditorAt = (target: ScoreboardEditTarget, rect: DOMRect) => {
-    if (!canManageRoom) return;
+  // RTF and pose changes should not rebuild the SVG plates. Resolve edit bounds on click.
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
+  const openValueEditorAt = useCallback((target: ScoreboardEditTarget, rect: DOMRect) => {
+    if (!canManageRoomRef.current) return;
+    const snapshot = snapshotRef.current;
     closeAllFloating();
     if (target === 'rounds') {
       setRoundEditor({
@@ -279,7 +285,7 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
       pos: computeAnchoredPos(rect, 236),
       draft: String(bounds.current),
     });
-  };
+  }, [closeAllFloating]);
 
   const commitValueEditor = (closeAfter: boolean, overrideVal?: number) => {
     if (!valEditor) return;
@@ -409,7 +415,7 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
                   hp={snapshot.redOutpostHp}
                   territory={redOutpostTerritory}
                   canEdit={canManageRoom}
-                  onEdit={(rect) => openValueEditorAt('red-outpost-hp', rect)}
+                  onEdit={openValueEditorAt}
                 />
               )}
 
@@ -418,10 +424,10 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
                 metric={redMetric}
                 showInvincible={redBaseInvincible}
                 canEdit={canManageRoom}
-                onEdit={(rect) => openValueEditorAt('red-base-hp', rect)}
+                onEdit={openValueEditorAt}
               />
 
-              <TeamEmblem team="red" imgError={redEmblemErr} onImgError={() => setRedEmblemErr(true)} />
+              <TeamEmblem team="red" imgError={redEmblemErr} onImgError={onRedEmblemError} />
             </div>
 
             <OfficialScoreboardPlateSvg
@@ -433,18 +439,18 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
               phaseSubColor={stageMeta.color}
               isUrgent={urgent}
               canEdit={canManageRoom}
-              onRightClickRegion={(region, rect) => openValueEditorAt(region, rect)}
+              onRightClickRegion={openValueEditorAt}
             />
 
             <div className="flex h-[60px] items-center" data-scoreboard-wing="blue">
-              <TeamEmblem team="blue" imgError={blueEmblemErr} onImgError={() => setBlueEmblemErr(true)} />
+              <TeamEmblem team="blue" imgError={blueEmblemErr} onImgError={onBlueEmblemError} />
 
               <BaseMetricBar
                 team="blue"
                 metric={blueMetric}
                 showInvincible={blueBaseInvincible}
                 canEdit={canManageRoom}
-                onEdit={(rect) => openValueEditorAt('blue-base-hp', rect)}
+                onEdit={openValueEditorAt}
               />
 
               {is7v7 && (
@@ -453,7 +459,7 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
                   hp={snapshot.blueOutpostHp}
                   territory={blueOutpostTerritory}
                   canEdit={canManageRoom}
-                  onEdit={(rect) => openValueEditorAt('blue-outpost-hp', rect)}
+                  onEdit={openValueEditorAt}
                 />
               )}
             </div>
@@ -487,7 +493,7 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
                   redControl={snapshot.redControl}
                   blueControl={snapshot.blueControl}
                   canEdit={canManageRoom}
-                  onRightClickHalf={(side, rect) => openValueEditorAt(side, rect)}
+                  onRightClickHalf={openValueEditorAt}
                 />
               )}
 
@@ -500,7 +506,7 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
                 redFortressState={resolveFortressState(snapshot, 'red')}
                 blueFortressState={resolveFortressState(snapshot, 'blue')}
                 canEdit={canManageRoom}
-                onRightClickHalf={(side, rect) => openValueEditorAt(side, rect)}
+                onRightClickHalf={openValueEditorAt}
               />
 
               {is3v3 && (
