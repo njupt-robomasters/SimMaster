@@ -605,20 +605,34 @@ internal static class McuHilBridgeSupport
         try
         {
             pending = ChildProcessGuard.Start(psi);
-            pending.OutputDataReceived += (_, _) => { };
-            pending.ErrorDataReceived += (_, e) =>
+            _ = ReadOutputAsync(pending.StandardOutput, errors: false);
+            _ = ReadOutputAsync(pending.StandardError, errors: true);
+
+            async Task ReadOutputAsync(StreamReader reader, bool errors)
             {
-                if (e.Data is null)
-                    startup.TrySetResult($"OpenOCD exited before listening on GDB {gdbPort} and Tcl {tclPort}.");
-                else if (e.Data.StartsWith("Error:", StringComparison.OrdinalIgnoreCase))
+                try
                 {
-                    if (!startup.TrySetResult(e.Data)) logWarn("OPENOCD", e.Data);
+                    await ChildProcessGuard.DrainLinesAsync(reader, errors ? OnErrorLine : static _ => { })
+                        .ConfigureAwait(false);
+                    if (errors) startup.TrySetResult($"OpenOCD exited before listening on GDB {gdbPort} and Tcl {tclPort}.");
+                }
+                catch (Exception e) when (e is IOException or ObjectDisposedException)
+                {
+                    if (!startup.TrySetResult(e.Message)) logWarn("OPENOCD", e.Message);
+                }
+            }
+
+            void OnErrorLine(string line)
+            {
+                if (line.StartsWith("Error:", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!startup.TrySetResult(line)) logWarn("OPENOCD", line);
                 }
                 else if (!startup.Task.IsCompleted)
                 {
                     // A zero port requests an ephemeral loopback listener. Only
                     // accept the proxy's final bound ports, never a probed port.
-                    if (e.Data.Split(' ') is ["Info", ":", "Listening", "on", "port", var value, "for", var kind, "connections"]
+                    if (line.Split(' ') is ["Info", ":", "Listening", "on", "port", var value, "for", var kind, "connections"]
                         && int.TryParse(value, out var port) && port is > 0 and <= 65535)
                     {
                         if (kind == "tcl" && (tclPort == 0 || port == tclPort)) boundTcl = port;
@@ -626,9 +640,7 @@ internal static class McuHilBridgeSupport
                         if (boundTcl != 0 && boundGdb != 0) startup.TrySetResult(null);
                     }
                 }
-            };
-            pending.BeginOutputReadLine();
-            pending.BeginErrorReadLine();
+            }
             var fault = await startup.Task.WaitAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
             if (fault is not null) return (null, 0, 0, fault);
             var ready = pending;

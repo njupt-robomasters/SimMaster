@@ -958,7 +958,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
         };
         _process = proc;
 
-        _ = Task.Run(() => PumpStderrAsync(proc), CancellationToken.None);
+        _ = PumpStderrAsync(proc);
 
         using var acceptCts = CancellationTokenSource.CreateLinkedTokenSource(startupAbortCts.Token);
         acceptCts.CancelAfter(TimeSpan.FromSeconds(15));
@@ -1742,7 +1742,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
     {
         try
         {
-            while (await proc.StandardError.ReadLineAsync().ConfigureAwait(false) is { } line)
+            await ChildProcessGuard.DrainLinesAsync(proc.StandardError, line =>
             {
                 if (!string.IsNullOrWhiteSpace(line))
                 {
@@ -1750,12 +1750,16 @@ public sealed class RenderProcessManager : IAsyncDisposable
                     if (line.Contains("[FATAL]", StringComparison.OrdinalIgnoreCase)
                         || line.Contains("Unhandled exception:", StringComparison.OrdinalIgnoreCase))
                     {
-                        lock (_stateGate) _lastError = line.Trim();
+                        lock (_stateGate)
+                            if (_process == proc) _lastError = line.Trim();
                     }
                 }
-            }
+            }).ConfigureAwait(false);
         }
-        catch { }
+        catch (Exception e) when (e is IOException or ObjectDisposedException)
+        {
+            _renderLogs.AppendFormatted("WARN", "render", e.Message);
+        }
     }
 
     private async Task StopUnlockedAsync()

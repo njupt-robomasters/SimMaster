@@ -6,6 +6,7 @@
 - `Referee/` 按 115200 8N1 仿真串口或 CAN 中继，校验帧头与整帧。`0x0301` 在合法帧尾应用 30 Hz 接受门限。
 - `Emulation/` 通过 `IMcuEmulatorSession` 统一两个后端的 Wire v7 锁步、SWD 选择与单板复位。单个 `WireProcess` 管理独立子进程、回环连接和存储锁，随会话回收。
 - `WireInput` 在同一缓冲内处理拆包、合包与定长握手，消费字段时受当前包边界约束。跨量子的帧及已发布快照拥有各自的数据。
+- MCU、OpenOCD 和光追子进程通过 `ChildProcessGuard.DrainLinesAsync` 消费日志。同步文件句柄使用独立阻塞读取，异步管道保持异步，避免挤占 Wire 握手所需的线程池。
 - `Renode/` 为每车启动一个便携进程。`Qemu/` 按板启动一个进程，共享 CAN 在线内交换。启动时从 [板卡清单](../SimMaster.Core/Boards/) 和 `ecu.json` 合成每板私有清单，静态裁剪禁用端口并解析定时器白名单。
 - `RenodeSession` 只在便携子进程内提前统计分层编译调用，并使用 Workstation GC 和 32 MiB 第 0 代最小预算。更换 Renode 运行时须复测首个 CAN、暂停、工作集和逐板指令。Engine 的 GC 单独配置。
 - 两个后端的[真实电控固件与 USB 回归](../../docs/specs/MCU-FIRMWARE.md)使用相同物理加载段和 CDC 端点。

@@ -93,6 +93,29 @@ public static class ChildProcessGuard
         { log?.Invoke(e.Message); }
     }
 
+    // The reader belongs to this pump until EOF. On Windows .NET 8 redirects
+    // stdout/stderr to synchronous files. ReadLineAsync on each of them would
+    // park a pool worker for the lifetime of the child, starving socket accepts.
+    // Keep true asynchronous pipes on their native completion path.
+    public static Task DrainLinesAsync(StreamReader reader, Action<string> receive)
+    {
+        if (reader.BaseStream is FileStream { IsAsync: false })
+        {
+            return Task.Factory.StartNew(() =>
+            {
+                using (reader)
+                    while (reader.ReadLine() is { } line) receive(line);
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+        return ReadPipeAsync();
+
+        async Task ReadPipeAsync()
+        {
+            using (reader)
+                while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line) receive(line);
+        }
+    }
+
     // On Windows Process.Refresh + WorkingSet64 can rebuild the system process
     // snapshot. The lockstep worker only needs RSS for a single, known child.
     public static long ReadWorkingSetBytes(Process process)
