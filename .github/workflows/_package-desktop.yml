@@ -3,6 +3,10 @@ name: Package Desktop (Reusable)
 on:
   workflow_call:
     inputs:
+      with_qemu:
+        description: 'Compile native QEMU, test the wire, and verify both packaged MCU backends'
+        type: boolean
+        default: false
       retention_days:
         description: 'Desktop archive artifact retention in days'
         type: number
@@ -24,7 +28,7 @@ env:
 jobs:
   package:
     name: Package Desktop (${{ matrix.rid }})
-    timeout-minutes: 25
+    timeout-minutes: ${{ inputs.with_qemu && 50 || 25 }}
     strategy:
       fail-fast: false
       matrix:
@@ -109,14 +113,99 @@ jobs:
         shell: bash
         run: chmod +x "build/render/${{ matrix.rid }}/render"
 
+      - name: Setup .NET 8 SDK for the MCU bench
+        if: inputs.with_qemu
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Setup native Linux QEMU toolchain
+        if: inputs.with_qemu && runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential ninja-build pkg-config libglib2.0-dev zlib1g-dev python3-venv python3-distlib flex bison
+
+      - name: Setup MSYS2 UCRT64 QEMU toolchain
+        if: inputs.with_qemu && runner.os == 'Windows'
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make diffutils grep sed flex bison
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils
+            mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-glib2
+            mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-libiconv
+            mingw-w64-ucrt-x86_64-python-pip mingw-w64-ucrt-x86_64-python-distlib
+
+      - name: Compile native QEMU STM32 machine
+        if: inputs.with_qemu
+        shell: pwsh
+        env:
+          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          if ($IsWindows) {
+            $env:Path = "$env:MSYS2_LOCATION\ucrt64\bin;$env:MSYS2_LOCATION\usr\bin;$env:Path"
+            $env:MSYSTEM = 'UCRT64'
+            $env:MSYS = 'winsymlinks:native'
+          }
+          node scripts/build-qemu.mjs --rid ${{ matrix.rid }}
+
+      - name: Run native board, peripheral, debug and lockstep tests
+        if: inputs.with_qemu
+        shell: bash
+        env:
+          SIMMASTER_REQUIRE_QEMU: '1'
+        run: node --test --test-concurrency=1 scripts/__tests__/qemu-*.test.mjs
+
+      - name: Switch real MCU backends with scope, Flash and OpenOCD
+        if: inputs.with_qemu
+        shell: pwsh
+        run: |
+          if ($IsLinux) {
+            chmod +x "build/backend/${{ matrix.rid }}/publish/runtime/renode/renode"
+          }
+          dotnet test backend/SimMaster.Engine.Tests -c Release --filter Category=DualMcu --logger "trx;LogFileName=dual.trx" --results-directory tmp/dual
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          [xml]$result = Get-Content tmp/dual/dual.trx -Raw
+          $counts = $result.TestRun.ResultSummary.Counters
+          if ([int]$counts.passed -lt 3 -or $counts.total -ne $counts.passed) { throw "Incomplete backend switch coverage" }
+
       - name: Assemble and archive desktop ZIP
         shell: bash
-        run: node scripts/package-desktop.mjs --rid ${{ matrix.rid }} --skip-web --output release
+        run: node scripts/package-desktop.mjs --rid ${{ matrix.rid }} --skip-web --output release ${{ inputs.with_qemu && '--with-qemu' || '' }}
+
+      - name: Match QEMU sources and exercise both packaged MCU runtimes
+        if: inputs.with_qemu
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/package-qemu-source.mjs --rid ${{ matrix.rid }}
+          node scripts/verify-mcu-ranges.mjs --package latest
+          node scripts/bench-mcu.mjs --package latest --steps 10000
+          cat tmp/qemu-mcu-macos/mcu-bench-*/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload corresponding QEMU source and MCU results
+        if: inputs.with_qemu && !cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcu-${{ matrix.rid }}
+          path: |
+            release/dist/SimMaster-*-qemu-source.zip
+            tmp/dual/dual.trx
+            tmp/qemu-mcu-macos/mcu-bench-*/summary.*
+            tmp/qemu-mcu-macos/mcu-bench-*/environment.json
+            tmp/qemu-mcu-macos/mcu-bench-*/runs.json
+            tmp/qemu-mcu-macos/mcu-bench-*/**/*.log
+          retention-days: ${{ inputs.retention_days }}
 
       - name: Verify desktop ZIP contents, Render, Renode, and MuJoCo runtime
         shell: bash
         env:
           VERIFY_TAG_VERSION: ${{ inputs.verify_tag_version && '1' || '0' }}
+          WITH_QEMU: ${{ inputs.with_qemu && '1' || '0' }}
         run: |
           set -euo pipefail
           py_bin=""
@@ -135,7 +224,7 @@ jobs:
             expected_ver="${GITHUB_REF_NAME#v}"
           fi
           "$py_bin" - "${{ matrix.rid }}" "${{ matrix.renode_bin }}" "${{ matrix.mujoco_lib }}" "${{ matrix.render_bin }}" "${{ matrix.check_posix_exec }}" "${expected_ver}" <<'PY'
-          import glob, json, sys, zipfile
+          import glob, json, os, sys, zipfile
           from pathlib import Path
           rid, renode_bin, mujoco_lib, render_bin, check_posix, expected_ver = (
               sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] == "1", sys.argv[6]
@@ -144,6 +233,11 @@ jobs:
           if len(zips) != 1:
               raise SystemExit(f"Expected 1 desktop archive for {rid}, found: {zips}")
           zip_path = zips[0]
+          with_qemu = os.environ["WITH_QEMU"] == "1"
+          qemu = "resources/runtime/qemu/qemu-system-arm" + (".exe" if rid.startswith("win-") else "")
+          with open(zip_path, "rb") as archive:
+              if archive.read(4) != b"PK\x03\x04":
+                  raise SystemExit(f"{zip_path} missing ZIP local file header")
           with zipfile.ZipFile(zip_path, "r") as zf:
               entries = {zi.filename: zi for zi in zf.infolist()}
               scripts = Path('backend/SimMaster.OpenOcd/scripts')
@@ -195,6 +289,8 @@ jobs:
               "resources/runtime/mujoco/VERSION",
               f"resources/runtime/render/{render_bin}",
           ]
+          if with_qemu:
+              required.extend([qemu, "resources/runtime/qemu/NOTICE", "resources/runtime/qemu/COPYING"])
           if rid == "win-x64":
               required.extend([
                   "resources/app/icons/icon.ico",
@@ -269,6 +365,7 @@ jobs:
           if check_posix:
               for exec_path in (
                   "SimMaster",
+                  *([qemu] if with_qemu else []),
                   "resources/runtime/engine/SimMaster.Engine",
                   "resources/runtime/engine/sim-child",
                   "openocd_proxy/bin/openocd",

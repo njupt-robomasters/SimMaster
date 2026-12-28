@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 5
     runs-on: ubuntu-latest
     outputs:
+      mcu: ${{ steps.mode.outputs.mcu }}
       web: ${{ steps.mode.outputs.web }}
       engine: ${{ steps.mode.outputs.engine }}
       render: ${{ steps.mode.outputs.render }}
@@ -38,6 +39,16 @@ jobs:
         uses: dorny/paths-filter@v3
         with:
           filters: |
+            mcu:
+              - 'backend/qemu-mcu/**'
+              - 'backend/SimMaster.Core/Boards/**'
+              - 'backend/SimMaster.Mcu*/**'
+              - 'backend/SimMaster.RenodePlugins/**'
+              - 'scripts/*qemu*.mjs'
+              - 'scripts/*mcu*.mjs'
+              - 'scripts/__tests__/qemu-*.mjs'
+              - '.github/workflows/_package-desktop.yml'
+              - '.github/workflows/ci.yml'
             web:
               - 'web/**'
               - '!web/**/*.md'
@@ -78,11 +89,14 @@ jobs:
         id: mode
         shell: bash
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          # A board or wire change needs real native executables in both packages.
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ steps.filter.outputs.mcu }}" = true ]; then
+            echo "mcu=true" >> "$GITHUB_OUTPUT"
             echo "web=true" >> "$GITHUB_OUTPUT"
             echo "engine=true" >> "$GITHUB_OUTPUT"
             echo "render=true" >> "$GITHUB_OUTPUT"
           else
+            echo "mcu=false" >> "$GITHUB_OUTPUT"
             echo "web=${{ steps.filter.outputs.web || 'false' }}" >> "$GITHUB_OUTPUT"
             echo "engine=${{ steps.filter.outputs.engine || 'false' }}" >> "$GITHUB_OUTPUT"
             echo "render=${{ steps.filter.outputs.render || 'false' }}" >> "$GITHUB_OUTPUT"
@@ -95,7 +109,7 @@ jobs:
     uses: ./.github/workflows/_build-web.yml
     with:
       run_tests: true
-      upload_artifact: false
+      upload_artifact: ${{ needs.changes.outputs.mcu == 'true' }}
 
   engine-ci:
     name: Engine .NET 8
@@ -103,7 +117,7 @@ jobs:
     if: needs.changes.outputs.engine == 'true'
     uses: ./.github/workflows/_build-engine.yml
     with:
-      upload_artifact: false
+      upload_artifact: ${{ needs.changes.outputs.mcu == 'true' }}
 
   render-ci:
     name: Render C++17
@@ -111,4 +125,12 @@ jobs:
     if: needs.changes.outputs.render == 'true'
     uses: ./.github/workflows/_build-render.yml
     with:
-      upload_artifact: false
+      upload_artifact: ${{ needs.changes.outputs.mcu == 'true' }}
+
+  mcu-packages:
+    name: Native MCU and Desktop
+    needs: [changes, web-and-desktop-ci, engine-ci, render-ci]
+    if: needs.changes.outputs.mcu == 'true'
+    uses: ./.github/workflows/_package-desktop.yml
+    with:
+      with_qemu: true
