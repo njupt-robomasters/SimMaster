@@ -15,20 +15,35 @@ internal static class BatteryBus
     {
         double resistance = resistanceMilliOhm * .001;
         double low = openCircuitV / 2, high = openCircuitV;
+        double load = 0;
+        bool constantLoad = false;
         // Select the high-voltage root of V² - Voc V + R P(V) = 0. At demand above
         // maximum transfer, clamp at the double root. P(V) includes back-EMF and copper loss.
         while (resistance > 0 && high - low > 1e-7)
         {
             double trial = (low + high) * .5;
-            double drive = 0, auxiliary = 0;
-            foreach (var motor in motors)
+            bool atTargets = true;
+            if (!constantLoad)
             {
-                if (motor.Binding.PowerPort == "chassis") drive += motor.EstimatePower(trial);
-                else auxiliary += motor.EstimatePower(trial);
+                double drive = 0, auxiliary = 0;
+                foreach (var motor in motors)
+                {
+                    double power = motor.EstimatePower(trial, out bool atTarget);
+                    atTargets &= atTarget;
+                    if (motor.Binding.PowerPort == "chassis") drive += power;
+                    else auxiliary += power;
+                }
+                if (converter != null) drive = converter.Evaluate(drive, dt).BatteryW;
+                load = drive + auxiliary;
             }
-            if (converter != null) drive = converter.Evaluate(drive, dt).BatteryW;
-            if (resistance * (drive + auxiliary) > trial * (openCircuitV - trial)) high = trial;
-            else low = trial;
+            // Once the lower bound supplies every requested torque, increasing
+            // voltage can never clip it. Keep bisecting on the same FP grid.
+            if (resistance * load > trial * (openCircuitV - trial)) high = trial;
+            else
+            {
+                low = trial;
+                constantLoad = atTargets;
+            }
         }
 
         double voltage = high;

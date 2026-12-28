@@ -796,6 +796,17 @@ public sealed class McuVt13AndRefereeParityTests : IDisposable
         Assert.Equal(30, graphics.Single(g => g.Type == 4).StartAngle);
         Assert.Equal(210, graphics.Single(g => g.Type == 4).EndAngle);
 
+        // Duplicate accepted packets do not invalidate the sorted snapshot. Old
+        // poses stay valid when the next accepted frame removes an entire layer.
+        link.Receive(new SerialPacket("up", "usart6", Build0301Frame(0x0110, 3, 0x0103, textPayload)), nowUs: 500_000);
+        link.Update(state, nowUs: 550_000, serial, can);
+        Assert.Same(graphics, link.Graphics);
+        link.Receive(new SerialPacket("up", "usart6", Build0301Frame(0x0100, 3, 0x0103, [1, 9])), nowUs: 600_000);
+        link.Update(state, nowUs: 650_000, serial, can);
+        Assert.Equal(7, link.Graphics.Count);
+        Assert.DoesNotContain(link.Graphics, g => g.Layer == 9);
+        Assert.Equal(8, graphics.Count);
+
         // ClearGraphics wipes all primitives cleanly
         link.ClearGraphics();
         Assert.Empty(link.Graphics);
@@ -939,22 +950,22 @@ public sealed class McuVt13AndRefereeParityTests : IDisposable
         {
             djiMotor.Step(angleRad: angle, speedRadS: 0, voltage: 24.0, powered: true, dt: 0.001);
             var djiFrame = djiMotor.Feedback(1000);
-            ushort djiTicks = BinaryPrimitives.ReadUInt16BigEndian(djiFrame.Data.AsSpan(0, 2));
+            ushort djiTicks = BinaryPrimitives.ReadUInt16BigEndian(djiFrame.Data[..2]);
             Assert.InRange(djiTicks, (ushort)0, (ushort)8191);
 
             rmdMotor.Step(angleRad: angle, speedRadS: 0, voltage: 24.0, powered: true, dt: 0.001);
             var rmdFrame = rmdMotor.Feedback(1000);
             Assert.Equal((byte)0x94, rmdFrame.Data[0]);
-            ushort rmdTicks = BinaryPrimitives.ReadUInt16LittleEndian(rmdFrame.Data.AsSpan(6, 2));
+            ushort rmdTicks = BinaryPrimitives.ReadUInt16LittleEndian(rmdFrame.Data[6..]);
             Assert.InRange(rmdTicks, (ushort)0, (ushort)35999);
         }
 
         // Explicitly verify -1e-17 wraps cleanly to 0 (never 8192 or 36000)
         djiMotor.Step(angleRad: -1e-17, speedRadS: 0, voltage: 24.0, powered: true, dt: 0.001);
-        Assert.Equal((ushort)0, BinaryPrimitives.ReadUInt16BigEndian(djiMotor.Feedback(2000).Data.AsSpan(0, 2)));
+        Assert.Equal((ushort)0, BinaryPrimitives.ReadUInt16BigEndian(djiMotor.Feedback(2000).Data[..2]));
 
         rmdMotor.Step(angleRad: -1e-17, speedRadS: 0, voltage: 24.0, powered: true, dt: 0.001);
-        Assert.Equal((ushort)0, BinaryPrimitives.ReadUInt16LittleEndian(rmdMotor.Feedback(2000).Data.AsSpan(6, 2)));
+        Assert.Equal((ushort)0, BinaryPrimitives.ReadUInt16LittleEndian(rmdMotor.Feedback(2000).Data[6..]));
     }
 
     [Fact]

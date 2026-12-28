@@ -23,7 +23,7 @@ internal sealed partial class WireProcess : IDisposable
     private readonly Action<string>? log;
     private readonly string logPrefix;
     private TcpClient? client;
-    private BinaryReader input = null!;
+    private WireInput input = null!;
     private int selector;
     private bool started;
     private CancellationTokenRegistration killRegistration;
@@ -110,9 +110,11 @@ internal sealed partial class WireProcess : IDisposable
         client.NoDelay = true;
         using var cancellation = deadline.Token.Register(client.Dispose);
         var stream = client.GetStream();
-        input = new BinaryReader(new BufferedStream(stream, 8192));
-        using var setup = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
-        Configure(setup, stores);
+        input = new WireInput(stream);
+        txWriter = new BinaryWriter(txBuffer, Encoding.UTF8, leaveOpen: true);
+        Configure(txWriter, stores);
+        stream.Write(txBuffer.GetBuffer(), 0, (int)txBuffer.Position);
+        input.BeginFixed(12 + sizeof(uint) * boards.Length);
         selector = input.ReadInt32();
         if (selector is < 1 or > 65535) throw new InvalidDataException("Invalid board selector port.");
         if (input.ReadUInt32() != BoardProfile.WireVersion)
@@ -195,8 +197,7 @@ internal sealed partial class WireProcess : IDisposable
                 if (File.Exists(statusPath) && McuTelemetryTracker.ParseLinuxVmRssMb(File.ReadAllText(statusPath)) is { } rssMb)
                     return rssMb;
             }
-            process.Refresh();
-            return process.WorkingSet64 / (1024.0 * 1024.0);
+            return ChildProcessGuard.ReadWorkingSetBytes(process) / (1024.0 * 1024.0);
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
         {

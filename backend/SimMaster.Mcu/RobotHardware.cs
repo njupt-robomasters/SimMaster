@@ -9,6 +9,10 @@ public sealed class RobotHardware : IDisposable
     public const int RadioPeriodUs = 14000;
     private const double Dt = .001;
     private readonly IMcuEmulatorSession session;
+    private readonly Action<long, IReadOnlyList<BusFrame>> advance;
+    private readonly record struct StepInputs(PowerControlProfile Policy, bool Chassis, bool Connected,
+        double Voltage, double ResistanceMilliOhm, double Friction);
+    private StepInputs step;
     private MujocoArenaPhysicsWorld world;
     private long solvedUs;
     internal object WorldGate { get; init; } = new();
@@ -56,6 +60,7 @@ public sealed class RobotHardware : IDisposable
         MujocoArenaPhysicsWorld world, RobotSlotId slot, CancellationToken ownership = default)
     {
         this.session = session;
+        advance = AdvancePhysics;
         this.world = world;
         worldEpoch = world.SimulationSeconds;
         session.CdcEpochNs = (long)Math.Round(worldEpoch * 1e9);
@@ -141,40 +146,17 @@ public sealed class RobotHardware : IDisposable
         if (unlimited) cap?.MaintainFullCharge();
         var ports = state.Ports with { Chassis = state.Ports.Chassis && (unlimited || previous.CutSeconds <= 0) };
         double buffer = unlimited ? ChassisEnergy.BufferCapacity : previous.BufferJ;
-        Referee.Update(state with
-        {
-            BufferJ = buffer,
-            PowerLimitW = unlimited ? ushort.MaxValue : state.PowerLimitW,
-            Ports = ports
-        }, TimeUs, serial, can);
+        Referee.Update(state, TimeUs, serial, can,
+            new RefereePower(ports, unlimited ? ushort.MaxValue : state.PowerLimitW, buffer));
         SampleMechanism(ports);
         bool connected = policy.SuperCapEnabled && ports.Chassis && capBus != null;
         if (!connected) cap?.Bypass(buffer);
         foreach (var motor in motors) motor.Advance(TimeUs + 1000, can);
         if (connected && TimeUs % cap!.FeedbackPeriodUs == 0)
             can.Add(new(capBus!.BoardId, capBus.CanBus, cap.Feedback(TimeUs)));
-        var tick = session.Step(samples, serial, can, (endUs, frames) =>
-        {
-            foreach (var frame in frames)
-            {
-                Referee.Receive(frame, endUs);
-                if (connected && frame.BoardId == capBus!.BoardId && frame.Bus == capBus.CanBus) cap!.Receive(frame.Frame);
-                foreach (var motor in motors)
-                    if (frame.BoardId == motor.Binding.BoardId && frame.Bus == motor.Binding.CanBus) motor.Receive(frame.Frame);
-            }
-            foreach (var motor in motors) motor.ResolveCommand();
-            battery = BatteryBus.Step(motors, connected ? cap : null, voltage, resistanceMilliOhm,
-                policy.MaxPowerW, Dt, out double load);
-            if (unlimited && connected) cap!.MaintainFullCharge();
-            ApplyTorques();
-            energy.Settle(load, policy, cap?.EnergyJ ?? 0, cap?.CapacityJ ?? 0, ports.Chassis ? 1 : 0, Dt);
-            lock (WorldGate)
-            {
-                ConfigureTires(friction);
-                world.StepHardware(slot, torques, worldEpoch, endUs, ownership);
-                solvedUs = endUs;
-            }
-        });
+        // Step invokes the physics callback synchronously on the sole tick owner.
+        step = new(policy, ports.Chassis, connected, voltage, resistanceMilliOhm, friction);
+        var tick = session.Step(samples, serial, can, advance);
         TimeUs = tick.TimeUs;
         boards = tick.Boards;
         foreach (var packet in tick.Serial) Referee.Receive(packet, TimeUs);
@@ -194,6 +176,31 @@ public sealed class RobotHardware : IDisposable
             Fired?.Invoke(muzzle.Position, velocity);
         }
         return shots;
+    }
+
+    private void AdvancePhysics(long endUs, IReadOnlyList<BusFrame> frames)
+    {
+        var (policy, chassis, connected, voltage, resistanceMilliOhm, friction) = step;
+        for (int i = 0; i < frames.Count; i++)
+        {
+            var frame = frames[i];
+            Referee.Receive(frame, endUs);
+            if (connected && frame.BoardId == capBus!.BoardId && frame.Bus == capBus.CanBus) cap!.Receive(frame.Frame);
+            foreach (var motor in motors)
+                if (frame.BoardId == motor.Binding.BoardId && frame.Bus == motor.Binding.CanBus) motor.Receive(frame.Frame);
+        }
+        foreach (var motor in motors) motor.ResolveCommand();
+        battery = BatteryBus.Step(motors, connected ? cap : null, voltage, resistanceMilliOhm,
+            policy.MaxPowerW, Dt, out double load);
+        if (!policy.Enabled && connected) cap!.MaintainFullCharge();
+        ApplyTorques();
+        energy.Settle(load, policy, cap?.EnergyJ ?? 0, cap?.CapacityJ ?? 0, chassis ? 1 : 0, Dt);
+        lock (WorldGate)
+        {
+            ConfigureTires(friction);
+            world.StepHardware(slot, torques, worldEpoch, endUs, ownership);
+            solvedUs = endUs;
+        }
     }
 
     private void SampleMechanism(PowerPorts ports)

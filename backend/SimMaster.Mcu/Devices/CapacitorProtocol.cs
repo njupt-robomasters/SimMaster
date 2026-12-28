@@ -50,16 +50,17 @@ public sealed record CapacitorProtocol(string ByteOrder, int EnableByte, byte En
         ? BinaryPrimitives.ReadInt16BigEndian(bytes[PowerByte..])
         : BinaryPrimitives.ReadInt16LittleEndian(bytes[PowerByte..]));
 
-    internal byte[] Encode(in CapacitorSnapshot state)
+    internal CanFrame Encode(in CapacitorSnapshot state, uint id, long timeUs)
     {
-        var data = new byte[FeedbackLength];
+        Span<byte> data = stackalloc byte[FeedbackLength];
+        data.Clear();
         foreach (var field in Feedback)
         {
             var value = CanMotor.Signed(field.Read(state) * field.CountsPerUnit);
-            var bytes = data.AsSpan(field.Offset);
+            var bytes = data[field.Offset..];
             if (ByteOrder == "big") BinaryPrimitives.WriteInt16BigEndian(bytes, value);
             else BinaryPrimitives.WriteInt16LittleEndian(bytes, value);
         }
-        return data;
+        return new(id, data, Extended, timeUs);
     }
 }

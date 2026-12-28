@@ -33,7 +33,7 @@ internal sealed class RefereeTransport(string boardId, string peripheral, uint? 
                 int size = Math.Min(remaining, 8);
                 if (ready < size) break;
                 long tail = output.NextByte + (size - 1) * ByteTicks;
-                var part = output.Bytes.AsSpan(output.Offset, size).ToArray();
+                var part = output.Bytes.AsSpan(output.Offset, size);
                 var frame = new CanFrame(relayId.Value, part, false, (tail + TicksPerUs - 1) / TicksPerUs);
                 can.Add(new BusFrame(boardId, peripheral, frame));
                 ready = size;

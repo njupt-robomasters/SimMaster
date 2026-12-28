@@ -10,6 +10,7 @@ public sealed class CanMotor : IMotorEndpoint
     private readonly int direction;
     private readonly VoltageControl? voltageControl;
     private readonly double encoderRatio;
+    private readonly double torqueConstant;
     private bool enabled;
     private double? speedTarget;
     private double requested;
@@ -52,6 +53,7 @@ public sealed class CanMotor : IMotorEndpoint
         }
         direction = binding.InvertDir ? -1 : 1;
         encoderRatio = direction * binding.Reduction;
+        torqueConstant = model.MaxTorqueNm / model.MaxCurrentA;
         NextFeedbackUs = binding.FeedbackPhaseUs;
         if (model.Protocol is not ("VESC" or "EL05"))
         {
@@ -66,7 +68,7 @@ public sealed class CanMotor : IMotorEndpoint
 
     public bool Receive(in CanFrame command)
     {
-        var data = command.Data.AsSpan();
+        var data = command.Data;
         if (!Powered || command.Extended != (model.Protocol is "VESC" or "EL05")) return false;
         if ((command.Extended ? command.Id & 255 : command.Id) != Binding.CommandId) return false;
         if (data.Length != 8 && !(model.Protocol == "VESC" && data.Length == 4)) return false;
@@ -156,12 +158,16 @@ public sealed class CanMotor : IMotorEndpoint
 
     internal void ResolveCommand()
     {
+        if (!enabled || !Online)
+        {
+            TargetTorqueNm = 0;
+            return;
+        }
         var effort = speedTarget.HasValue ? .006 * (speedTarget.Value - EncoderSpeed) / Binding.Reduction
-            : requested + kp * (targetPosition - Math.IEEERemainder(EncoderAngle, Math.Tau)) + kd * (targetSpeed - EncoderSpeed);
-        TargetTorqueNm = enabled && Online ? direction * Math.Clamp(effort, -model.MaxTorqueNm, model.MaxTorqueNm) : 0;
+            : requested + (kp == 0 ? 0 : kp * (targetPosition - Math.IEEERemainder(EncoderAngle, Math.Tau)))
+                + kd * (targetSpeed - EncoderSpeed);
+        TargetTorqueNm = direction * Math.Clamp(effort, -model.MaxTorqueNm, model.MaxTorqueNm);
     }
-
-    private double TorqueConstant => model.MaxTorqueNm / model.MaxCurrentA;
 
     private MotorSample AtVoltage(double voltage)
     {
@@ -171,17 +177,22 @@ public sealed class CanMotor : IMotorEndpoint
         double torque = Math.Clamp(TargetTorqueNm, -maximum, maximum);
         if (torque * Actual.SpeedRadS > 0)
         {
-            double headroom = Math.Max(0, voltage - Math.Abs(Actual.SpeedRadS) * TorqueConstant);
-            double available = TorqueConstant * headroom / Math.Max(1e-6, model.ResistanceOhm);
+            double headroom = Math.Max(0, voltage - Math.Abs(Actual.SpeedRadS) * torqueConstant);
+            double available = torqueConstant * headroom / Math.Max(1e-6, model.ResistanceOhm);
             torque = Math.Clamp(torque, -available, available);
         }
-        return Actual with { TorqueNm = torque, CurrentA = torque / TorqueConstant };
+        return Actual with { TorqueNm = torque, CurrentA = torque / torqueConstant };
     }
 
     private double Power(in MotorSample sample) => Powered
         ? Math.Max(0, sample.TorqueNm * sample.SpeedRadS) + sample.CurrentA * sample.CurrentA * model.ResistanceOhm + 1 : 0;
 
-    internal double EstimatePower(double voltage) => Power(AtVoltage(voltage));
+    internal double EstimatePower(double voltage, out bool atTarget)
+    {
+        var sample = AtVoltage(voltage);
+        atTarget = sample.TorqueNm == TargetTorqueNm;
+        return Power(sample);
+    }
 
     internal void ApplyVoltage(double voltage)
     {
@@ -198,7 +209,7 @@ public sealed class CanMotor : IMotorEndpoint
     internal void IntegrateRotor(double voltage, double dt)
     {
         double speed = Actual.SpeedRadS + (Actual.TorqueNm - model.Viscosity * Actual.SpeedRadS) * dt / model.Inertia;
-        double ceiling = Math.Max(Math.Abs(Actual.SpeedRadS), voltage / TorqueConstant);
+        double ceiling = Math.Max(Math.Abs(Actual.SpeedRadS), voltage / torqueConstant);
         speed = Math.Clamp(speed, -ceiling, ceiling);
         Actual = Actual with { AngleRad = Actual.AngleRad + speed * dt, SpeedRadS = speed };
     }
@@ -223,8 +234,8 @@ public sealed class CanMotor : IMotorEndpoint
 
     public CanFrame Feedback(long timeUs)
     {
-        var data = new byte[8];
-        var span = data.AsSpan();
+        Span<byte> span = stackalloc byte[8];
+        span.Clear();
         var id = Binding.FeedbackId;
         double positive = EncoderAngle - Math.Floor(EncoderAngle / Math.Tau) * Math.Tau;
         double current = Actual.CurrentA * direction;
@@ -234,20 +245,20 @@ public sealed class CanMotor : IMotorEndpoint
                 WriteUInt16BigEndian(span, (ushort)((int)Math.Floor(positive / Math.Tau * 8192) & 8191));
                 WriteInt16BigEndian(span[2..], Signed(EncoderSpeed * 60 / Math.Tau));
                 WriteInt16BigEndian(span[4..], Signed(current / model.MaxCurrentA * model.RawCurrent));
-                data[6] = 30;
+                span[6] = 30;
                 break;
             case "DM_MIT":
-                data[0] = (byte)((enabled ? 16u : 0) | (Binding.CommandId & 15));
+                span[0] = (byte)((enabled ? 16u : 0) | (Binding.CommandId & 15));
                 WriteUInt16BigEndian(span[1..], Encode(Math.IEEERemainder(EncoderAngle, Math.Tau), model.AngleRange));
                 var v = Encode(EncoderSpeed, model.SpeedRange, 4095);
                 var t = Encode(Actual.TorqueNm * direction, model.TorqueRange, 4095);
-                data[3] = (byte)(v >> 4);
-                data[4] = (byte)((v << 4) | (t >> 8));
-                data[5] = (byte)t;
-                data[6] = data[7] = 30;
+                span[3] = (byte)(v >> 4);
+                span[4] = (byte)((v << 4) | (t >> 8));
+                span[5] = (byte)t;
+                span[6] = span[7] = 30;
                 break;
             case "RMD":
-                data[0] = rmdCommand;
+                span[0] = rmdCommand;
                 if (rmdCommand == 0x94)
                 {
                     int rmdTicks = (int)Math.Floor(positive * 36000 / Math.Tau) % 36000;
@@ -256,7 +267,7 @@ public sealed class CanMotor : IMotorEndpoint
                 }
                 else
                 {
-                    data[1] = 30;
+                    span[1] = 30;
                     WriteInt16LittleEndian(span[2..], Signed(current * 100));
                     WriteInt16LittleEndian(span[4..], Signed(EncoderSpeed * 360 / Math.Tau));
                 }
@@ -276,7 +287,7 @@ public sealed class CanMotor : IMotorEndpoint
                 break;
         }
         feedbackId = id;
-        return new(id, data, model.Protocol is "VESC" or "EL05", timeUs);
+        return new(id, span, model.Protocol is "VESC" or "EL05", timeUs);
     }
 
     private static double Decode(int value, double range, int levels = 65535) => range * (2d * value / levels - 1);

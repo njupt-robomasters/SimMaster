@@ -14,9 +14,7 @@ internal sealed partial class WireProcess
     public IReadOnlyList<CdcChannel> Cdc => cdc;
     internal long CdcEpochNs { get; set; }
     private readonly MemoryStream txBuffer = new(1024);
-    private readonly MemoryStream rxBuffer = new(4096);
-    private BinaryWriter? txWriter;
-    private BinaryReader? rxReader;
+    private BinaryWriter txWriter = null!;
     private long tick;
 
     private void MapWires(IReadOnlyList<string[]> links)
@@ -84,7 +82,7 @@ internal sealed partial class WireProcess
         IReadOnlyList<BusFrame> can, IReadOnlyList<BusFrame>? forwarded = null)
     {
         txBuffer.Position = 0;
-        var writer = txWriter ??= new BinaryWriter(txBuffer, System.Text.Encoding.UTF8, true);
+        var writer = txWriter;
         writer.Write(tick);
         foreach (var board in boards)
         {
@@ -112,7 +110,7 @@ internal sealed partial class WireProcess
             bool peer = i >= can.Count;
             var packet = peer ? forwarded![i - can.Count] : can[i];
             var frame = packet.Frame;
-            if (frame.Id > (frame.Extended ? 0x1fffffff : 0x7ff) || frame.Data.Length > 8)
+            if (frame.Id > (frame.Extended ? 0x1fffffff : 0x7ff))
                 throw new InvalidDataException("Invalid classical CAN frame.");
             if (!wireIndex.TryGetValue((packet.BoardId, packet.Bus), out byte wireId))
                 throw new InvalidDataException($"Unknown CAN bus {packet.BoardId}.{packet.Bus}");
@@ -131,28 +129,37 @@ internal sealed partial class WireProcess
 
     internal BusFrame[] ReceiveCan()
     {
-        ReadPacket();
-        var arrivals = ReadArrivals();
-        if (rxBuffer.Position != rxBuffer.Length) throw new InvalidDataException("Unexpected CAN batch size.");
-        return arrivals;
+        int count = ReadFrameCount();
+        var frames = count == 0 ? Array.Empty<BusFrame>() : new BusFrame[count];
+        for (int i = 0; i < count; i++) frames[i] = ReadFrame();
+        input.Finish();
+        return frames;
     }
 
-    internal McuTick ReceiveState(BusFrame[] arrivals)
+    internal void ReceiveCan(List<BusFrame> frames)
     {
-        ReadPacket();
-        var state = ReadReply(arrivals);
-        if (state.TimeUs != (++tick) * 1000 || rxBuffer.Position != rxBuffer.Length)
-            throw new InvalidDataException("Unexpected board response or clock drift.");
-        return state;
+        int count = ReadFrameCount();
+        for (int i = 0; i < count; i++) frames.Add(ReadFrame());
+        input.Finish();
     }
 
-    private void ReadPacket()
+    private int ReadFrameCount()
     {
-        int length = input.ReadInt32();
-        if (length < 2 || length > 1024 * 1024) throw new InvalidDataException("Invalid board reply length.");
-        rxBuffer.SetLength(length);
-        rxBuffer.Position = 0;
-        input.BaseStream.ReadExactly(rxBuffer.GetBuffer().AsSpan(0, length));
+        input.BeginPacket();
+        int count = input.ReadUInt16();
+        if (count > input.Remaining / 15) throw new InvalidDataException("Invalid CAN batch size.");
+        return count;
+    }
+
+    private BusFrame ReadFrame()
+    {
+        var port = canPorts[input.ReadByte()];
+        long sent = input.ReadInt64();
+        uint id = input.ReadUInt32();
+        bool extended = input.ReadBoolean();
+        int size = input.ReadByte();
+        if (size > 8) throw new InvalidDataException("Invalid classical CAN length.");
+        return new BusFrame(port.Board, port.Name, new CanFrame(id, input.Take(size), extended, sent));
     }
 
     private static void WriteVector(BinaryWriter writer, Vector3 v, double scale)
@@ -161,42 +168,25 @@ internal sealed partial class WireProcess
             writer.Write((short)Math.Clamp(Math.Round(v[axis] / scale), short.MinValue, short.MaxValue));
     }
 
-    private BusFrame[] ReadArrivals()
+    internal SerialPacket[] ReceiveState(Span<BoardStatus> status)
     {
-        var reader = rxReader ??= new BinaryReader(rxBuffer, System.Text.Encoding.UTF8, true);
-        int count = reader.ReadUInt16();
-        if (count == 0) return [];
-        var can = new BusFrame[count];
-        for (int i = 0; i < can.Length; i++)
-        {
-            var port = canPorts[reader.ReadByte()];
-            long sent = reader.ReadInt64();
-            uint id = reader.ReadUInt32();
-            bool extended = reader.ReadBoolean();
-            var data = reader.ReadBytes(reader.ReadByte());
-            can[i] = new BusFrame(port.Board, port.Name, new CanFrame(id, data, extended, sent));
-        }
-        return can;
-    }
-
-    private McuTick ReadReply(BusFrame[] can)
-    {
-        var reader = rxReader ??= new BinaryReader(rxBuffer, System.Text.Encoding.UTF8, true);
+        var reader = input;
+        reader.BeginPacket();
         long time = reader.ReadInt64();
-        var status = new BoardStatus[boards.Length];
+        if (time != EndUs) throw new InvalidDataException("Unexpected board clock.");
         for (int i = 0; i < status.Length; i++)
             status[i] = new BoardStatus(boards[i].BoardId, reader.ReadUInt64(), reader.ReadUInt64(),
                 reader.ReadBoolean(), reader.ReadUInt32(), reader.ReadBoolean(), Math.Max(0L, time - boardEpochUs[i]));
         int bursts = reader.ReadInt32();
-        if (bursts < 0 || bursts > (rxBuffer.Length - rxBuffer.Position) / 12)
+        if (bursts < 0 || bursts > reader.Remaining / 12)
             throw new InvalidDataException("Invalid UART burst count.");
-        var serial = new SerialPacket[bursts];
+        var serial = bursts == 0 ? Array.Empty<SerialPacket>() : new SerialPacket[bursts];
         for (int i = 0; i < serial.Length; i++)
         {
             var port = uartPorts[reader.ReadByte()];
             long timestampNs = reader.ReadInt64();
             int size = reader.ReadUInt16();
-            if (size == 0 || size > rxBuffer.Length - rxBuffer.Position)
+            if (size == 0 || size > reader.Remaining)
                 throw new InvalidDataException("Invalid UART burst length.");
             serial[i] = new SerialPacket(port.Board, port.Name, reader.ReadBytes(size), timestampNs);
         }
@@ -218,7 +208,9 @@ internal sealed partial class WireProcess
             for (int j = 0; j < count; j++) cdc[cdcIndex + j].ReadReply(reader, CdcEpochNs);
             cdcIndex += count;
         }
-        return new McuTick(time, can, serial, status);
+        reader.Finish();
+        tick++;
+        return serial;
     }
 }
 
