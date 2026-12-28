@@ -36,6 +36,10 @@ public sealed class RenodeSession : McuEmulatorSession
         foreach (var arg in new[] { "--disable-gui", "--plain", "--port", "-1", "--config",
             Path.Combine(work, "renode.ini"), "-e", "include @boot.resc" })
             info.ArgumentList.Add(arg);
-        info.Environment["DOTNET_GCHeapCount"] = Math.Min(boards.Length, 4).ToString();
+        // A single board has one execution stream. A workstation heap gave
+        // it lower CPU time per step and shorter tail latency. Parallel
+        // boards keep the portable runtime's server GC with bounded heaps.
+        if (boards.Length == 1) info.Environment["DOTNET_gcServer"] = "0";
+        else info.Environment["DOTNET_GCHeapCount"] = Math.Min(boards.Length, 4).ToString();
     }
 }

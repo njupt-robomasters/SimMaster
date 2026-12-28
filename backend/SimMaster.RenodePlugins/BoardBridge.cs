@@ -16,8 +16,12 @@ namespace Antmicro.Renode.Utilities;
 public static class BoardExtensions
 {
     // Only parallel boards need an intermediate dispatcher for independent clocks.
-    public static void CreateBoard(this Emulation emulation, string name, bool independentClock = true) =>
-        emulation.AddMachine(new Machine(createLocalTimeSource: independentClock), name);
+    public static void CreateBoard(this Emulation emulation, string name, bool independentClock = true)
+    {
+        var machine = new Machine(createLocalTimeSource: independentClock);
+        BoardAddressRanges.Initialize(machine);
+        emulation.AddMachine(machine, name);
+    }
 
     public static void RunBoards(this Emulation emulation, int port)
     {
@@ -32,7 +36,7 @@ internal sealed class BoardBridge
 {
     private readonly Emulation emulation;
     private readonly BinaryReader input;
-    private readonly BinaryWriter output;
+    private readonly Stream output;
     private readonly MemoryStream buffer = new(4096);
     private readonly BinaryWriter reply;
     private readonly List<BoardClock> boards = new();
@@ -69,7 +73,7 @@ internal sealed class BoardBridge
     {
         this.emulation = emulation;
         input = new BinaryReader(new BufferedStream(stream));
-        output = new BinaryWriter(stream);
+        output = stream;
         reply = new BinaryWriter(buffer);
         emulation.SingleStepBlocking = false;
         int boardCount = input.ReadByte();
@@ -100,11 +104,11 @@ internal sealed class BoardBridge
     public void Run()
     {
         using var debug = new DebugSelector(boards);
-        output.Write(debug.Port);
-        output.Write(BoardProfile.WireVersion);
-        output.Write((uint)(emulation.MasterTimeSource.Quantum.TotalNanoseconds / 1000));
-        foreach (var board in boards) output.Write((uint)board.Cpu.PerformanceInMips);
-        output.Flush();
+        reply.Write(debug.Port);
+        reply.Write(BoardProfile.WireVersion);
+        reply.Write((uint)(emulation.MasterTimeSource.Quantum.TotalNanoseconds / 1000));
+        foreach (var board in boards) reply.Write((uint)board.Cpu.PerformanceInMips);
+        output.Write(buffer.GetBuffer(), 0, (int)buffer.Position);
         emulation.MasterTimeSource.SyncHook += Sync;
         try
         {
@@ -213,6 +217,5 @@ internal sealed class BoardBridge
         buffer.Position = 0;
         reply.Write(size - 4);
         output.Write(buffer.GetBuffer(), 0, size);
-        output.Flush();
     }
 }

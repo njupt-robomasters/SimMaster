@@ -1,11 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using Antmicro.Renode.Core;
 using Antmicro.Renode.Core.CAN;
 using Antmicro.Renode.Peripherals.CAN;
-using Antmicro.Renode.Time;
 
 namespace Antmicro.Renode.Utilities;
 
@@ -31,7 +29,7 @@ internal sealed class CanNetwork
         public int Epoch;
     }
 
-    private sealed record Packet(CANMessageFrame Frame, long ReadyUs, Port Source = null)
+    private record struct Packet(CANMessageFrame Frame, long ReadyUs, Port Source = null)
     {
         public long EndUs;
         public uint Priority => (Frame.StandardIdPart << 19) |
@@ -67,7 +65,9 @@ internal sealed class CanNetwork
             if (port.Epoch != port.Board.Epoch)
             {
                 port.Epoch = port.Board.Epoch;
-                port.Wire.Waiting.RemoveAll(p => p.Source == port);
+                var waiting = port.Wire.Waiting;
+                for (int i = waiting.Count - 1; i >= 0; i--)
+                    if (waiting[i].Source == port) waiting.RemoveAt(i);
                 if (port.Board.Offline && port.Device is F407BxCan bx)
                 {
                     for (long address = 0x0c; address <= 0x10; address += 4)
@@ -116,26 +116,7 @@ internal sealed class CanNetwork
         foreach (var port in ports) port.Rx.Clear();
         foreach (var wire in wires.Values) Arbitrate(wire, now);
         foreach (var port in ports)
-        {
-            if (port.Rx.Count == 0) continue;
-            var board = port.Board;
-            int epoch = board.Epoch;
-            CanDelivery.Plan(port.Rx, 1000, true, (at, first, length) =>
-            {
-                // A delivery can fall in the next tick. Keep the scheduled batch
-                // independent of the port's scratch buffer.
-                var batch = port.Rx.GetRange(first, length);
-                var delay = TimeInterval.FromMicroseconds((ulong)Math.Max(0, at - Math.Max(now, board.Now)));
-                board.Machine.ScheduleAction(delay, _ =>
-                {
-                    if (board.Offline || board.Epoch != epoch || board.Stopped) return;
-                    var bx = port.Device as F407BxCan;
-                    uint before = bx == null ? 0 : bx.GetOverflowCount(0) + bx.GetOverflowCount(1);
-                    foreach (var entry in batch) port.Device.OnFrameReceived(entry.Frame);
-                    if (bx != null) board.Overflows += bx.GetOverflowCount(0) + bx.GetOverflowCount(1) - before;
-                });
-            });
-        }
+            if (port.Rx.Count != 0) CanDelivery.Schedule(port.Board, port.Device, port.Rx, now);
     }
 
     private void Arbitrate(Wire wire, long now)
@@ -152,11 +133,11 @@ internal sealed class CanNetwork
             long start = Math.Max(Math.Max(now, wire.FreeUs), minReady);
             if (start >= now + 1000) return;
             int nextIndex = -1;
-            Packet next = null;
+            Packet next = default;
             for (int i = 0; i < waiting.Count; i++)
             {
                 var candidate = waiting[i];
-                if (candidate.ReadyUs <= start && (next == null || candidate.Priority < next.Priority))
+                if (candidate.ReadyUs <= start && (nextIndex < 0 || candidate.Priority < next.Priority))
                 {
                     next = candidate;
                     nextIndex = i;
@@ -170,7 +151,7 @@ internal sealed class CanNetwork
             {
                 var port = wirePorts[i];
                 if (port == next.Source || port.Board.Offline || next.ReadyUs < port.Board.ResumeUs) continue;
-                port.Rx.Add(new CanArrival { Frame = next.Frame, AtUs = next.EndUs });
+                port.Rx.Add(new CanArrival(next.Frame, next.EndUs));
             }
             if (next.Source != null) completed.Add(next);
         }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using Antmicro.Renode.Core;
 using Antmicro.Renode.Peripherals.Bus;
@@ -7,109 +8,109 @@ using Antmicro.Renode.Time;
 
 namespace Antmicro.Renode.Peripherals.IRQControllers
 {
-    // Preserves stock Renode NVIC interrupt, priority, MPU and SysTick timer behavior
-    // while serving tight SysTick->LOAD (0x14) and SysTick->VAL (0x18) busy-wait polls
-    // in O(1) without RegisterCollection lock dispatch, SyncTime() storms or LimitTimer
-    // delegate allocations.
+    // Renode owns SysTick resets, reloads, interrupt delivery and COUNTFLAG.
+    // Only interpolate reads inside an unchanged clock grant.
     public sealed class FastCortexMNvic : NVIC, IDoubleWordPeripheral
     {
         private const long SysTickControlOffset = 0x10;
         private const long SysTickReloadOffset = 0x14;
         private const long SysTickValueOffset = 0x18;
         private const uint SysTickReloadMask = 0x00FFFFFFu;
+        private const long InterruptControlStateOffset = 0xD04;
+        private const uint ReturnToBase = 1u << 11;
 
         private static readonly FieldInfo CpuField =
             typeof(NVIC).GetField("cpu", BindingFlags.NonPublic | BindingFlags.Instance);
+        private static readonly FieldInfo PendingField = InterruptField("pendingIRQs");
+        private static FieldInfo InterruptField(string name) =>
+            typeof(NVIC).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)
+            ?? throw new MissingFieldException(nameof(NVIC), name);
 
         private readonly IMachine machine;
         private readonly ulong systickFreq;
-        private readonly double cyclesPerNs;
         private TranslationCPU cachedCpu;
-        private uint cachedReload;
+        private uint cachedReload, sampledValue;
         private bool systickEnabled;
-        private TimeInterval systickAnchorTime;
-        private TimeInterval lastClockValue;
-        private ulong lastClockIns;
+        private TimeInterval sampledClock;
+        private ulong sampledInstructions;
+        private readonly object interruptGate;
+        private readonly PendingInterrupts pending;
+        private readonly Stack<int> active;
 
         public FastCortexMNvic(IMachine machine, ulong systickFrequency = 0x800000, byte priorityMask = 0xFF,
             bool haltSystickOnDeepSleep = false)
             : base(machine, systickFrequency, priorityMask, haltSystickOnDeepSleep)
         {
             this.machine = machine;
-            systickFreq = systickFrequency > 0 ? systickFrequency : 0x800000UL;
-            cyclesPerNs = systickFreq * 1e-9;
-            ResetFastState();
-        }
-
-        private void ResetFastState()
-        {
-            cachedReload = 0;
-            systickEnabled = false;
-            systickAnchorTime = TimeInterval.Empty;
-            lastClockValue = TimeInterval.Empty;
-            lastClockIns = 0;
-        }
-
-        private TranslationCPU ResolveCpu()
-        {
-            var cpu = cachedCpu;
-            if (cpu != null) return cpu;
-            cpu = CpuField?.GetValue(this) as TranslationCPU;
-            if (cpu != null) cachedCpu = cpu;
-            return cpu;
+            systickFreq = systickFrequency;
+            // These three references are initialized once in the pinned NVIC
+            // constructor. Install the ordered set before the CPU is attached.
+            interruptGate = InterruptField("irqs").GetValue(this);
+            active = (Stack<int>)InterruptField("activeIRQs").GetValue(this);
+            pending = new PendingInterrupts((SortedSet<int>)PendingField.GetValue(this));
+            PendingField.SetValue(this, pending);
         }
 
         public new void Reset()
         {
             base.Reset();
-            ResetFastState();
+            cachedReload = sampledValue = 0;
+            systickEnabled = false;
         }
 
         uint IDoubleWordPeripheral.ReadDoubleWord(long offset) => ReadFast(offset);
 
         public new uint ReadDoubleWord(long offset) => ReadFast(offset);
 
-        private uint ReadFast(long offset)
+        private uint ReadFast(long offset) => offset switch
         {
-            if (offset == SysTickReloadOffset)
-                return cachedReload;
+            SysTickReloadOffset => cachedReload,
+            SysTickValueOffset => ReadSysTickValueFast(),
+            InterruptControlStateOffset => ReadInterruptState(),
+            _ => base.ReadDoubleWord(offset)
+        };
 
-            if (offset == SysTickValueOffset)
-                return ReadSysTickValueFast();
-
-            return base.ReadDoubleWord(offset);
+        private uint ReadInterruptState()
+        {
+            var cpu = cachedCpu ??= CpuField?.GetValue(this) as TranslationCPU;
+            if (cpu?.OnPossessedThread == true)
+            {
+                // Renode 1.17.1 guards these live collections with irqs.
+                // Avoid sorting/scanning vectors only in idle thread mode.
+                // Every pending, masked, active or debug read stays native.
+                lock (interruptGate)
+                    if (pending.Count == 0 && active.Count == 0 && !IRQ.IsSet && !MaskedInterruptPresent)
+                        return ReturnToBase;
+            }
+            return base.ReadDoubleWord(InterruptControlStateOffset);
         }
 
         private uint ReadSysTickValueFast()
         {
-            if (!systickEnabled || cachedReload == 0)
-                return 0u;
-
-            var cpu = ResolveCpu();
-            if (cpu == null || !cpu.OnPossessedThread)
+            var cpu = cachedCpu ??= CpuField?.GetValue(this) as TranslationCPU;
+            if (!systickEnabled || cachedReload == 0 || cpu == null || !cpu.OnPossessedThread)
                 return base.ReadDoubleWord(SysTickValueOffset);
 
-            var clockNow = machine.ClockSource.CurrentValue;
-            ulong ins = cpu.ExecutedInstructions;
-            if (clockNow != lastClockValue || ins < lastClockIns)
+            // A wrap must agree with the real NVIC pending/active bits. A second
+            // modulo clock anchored at a register write can wrap on the wrong
+            // side of an interrupt and break unsigned firmware delay loops.
+            if (sampledValue != 0 && sampledClock == machine.ClockSource.CurrentValue)
             {
-                lastClockValue = clockNow;
-                lastClockIns = ins;
+                ulong ins = cpu.ExecutedInstructions;
+                if (ins >= sampledInstructions)
+                {
+                    ulong cycles = (ins - sampledInstructions) * systickFreq /
+                        (1000000UL * Math.Max(1u, cpu.PerformanceInMips));
+                    if (cycles < sampledValue) return sampledValue - (uint)cycles;
+                }
             }
 
-            if (clockNow < systickAnchorTime)
-                systickAnchorTime = clockNow;
-
-            ulong mips = (ulong)Math.Max(1u, cpu.PerformanceInMips);
-            ulong deltaIns = ins - lastClockIns;
-            ulong baseNs = (ulong)(clockNow - systickAnchorTime).TotalNanoseconds;
-            ulong elapsedNs = baseNs + (deltaIns * 1000UL) / mips;
-            ulong period = (ulong)cachedReload + 1UL;
-            ulong secs = elapsedNs / 1_000_000_000UL;
-            ulong remNs = elapsedNs - secs * 1_000_000_000UL;
-            ulong totalCycles = secs * systickFreq + (ulong)(remNs * cyclesPerNs);
-            uint phase = (uint)(totalCycles % period);
-            return phase == 0u ? cachedReload : (uint)(cachedReload - phase);
+            // The stock read synchronizes time. Record its post-sync clock and
+            // instruction count together, including after WFI and debugger stops.
+            sampledValue = base.ReadDoubleWord(SysTickValueOffset);
+            sampledInstructions = cpu.ExecutedInstructions;
+            sampledClock = machine.ClockSource.CurrentValue;
+            return sampledValue;
         }
 
         void IDoubleWordPeripheral.WriteDoubleWord(long offset, uint value) => WriteFast(offset, value);
@@ -118,34 +119,15 @@ namespace Antmicro.Renode.Peripherals.IRQControllers
 
         private void WriteFast(long offset, uint value)
         {
+            if (offset is SysTickControlOffset or SysTickReloadOffset or SysTickValueOffset)
+            {
+                sampledValue = 0;
+                var cpu = cachedCpu ??= CpuField?.GetValue(this) as TranslationCPU;
+                if (cpu?.OnPossessedThread == true) cpu.SyncTime();
+            }
             base.WriteDoubleWord(offset, value);
-
-            if (offset == SysTickReloadOffset)
-            {
-                cachedReload = value & SysTickReloadMask;
-            }
-            else if (offset == SysTickControlOffset)
-            {
-                bool nowEnabled = (value & 1u) != 0u;
-                if (nowEnabled && !systickEnabled)
-                    SyncAnchor();
-                systickEnabled = nowEnabled;
-            }
-            else if (offset == SysTickValueOffset)
-            {
-                // Writing any value to CVR clears the counter and reloads from RVR on next clock.
-                SyncAnchor();
-            }
-        }
-
-        private void SyncAnchor()
-        {
-            var cpu = ResolveCpu();
-            if (cpu != null && cpu.OnPossessedThread)
-                cpu.SyncTime();
-            systickAnchorTime = machine.ClockSource.CurrentValue;
-            lastClockValue = systickAnchorTime;
-            lastClockIns = cpu?.ExecutedInstructions ?? 0UL;
+            if (offset == SysTickReloadOffset) cachedReload = value & SysTickReloadMask;
+            if (offset == SysTickControlOffset) systickEnabled = (value & 1u) != 0u;
         }
     }
 }
