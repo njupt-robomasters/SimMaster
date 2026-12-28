@@ -74,6 +74,8 @@ double heat = 0;
 int shots = 0;
 var shotTimesMs = new List<int>();
 var firstSecondMs = 0d;
+var bootBoards = new BoardStatus[boards.Length];
+double bootWait = 0, bootPhysics = 0, bootReply = 0;
 var cpuStart = session.CpuMs();
 using var host = Process.GetCurrentProcess();
 var hostCpuStart = host.TotalProcessorTime;
@@ -111,6 +113,15 @@ for (int i = 0; i < steps; i++)
     {
         var pose = world.CapturePoseSnapshot();
         var state = hardware.Snapshot();
+        if (i == 999)
+        {
+            // Board buffers can be reused by the next step. Copy once into
+            // preallocated storage, alongside the existing 100 Hz snapshot.
+            for (int j = 0; j < bootBoards.Length; j++) bootBoards[j] = state.Boards[j];
+            bootWait = session.WaitMs;
+            bootPhysics = session.PhysicsMs;
+            bootReply = session.ReplyMs;
+        }
         trace.Add(new Sample(i + 1, pose.PositionMj.X, pose.PositionMj.Y, pose.PositionMj.Z, pose.ChassisPitchRad,
             pose.ChassisRollRad, pose.GimbalWorldYawRad, pose.GimbalPitchRad, state.Shots, state.SpeedMps,
             state.Motors.Count(m => m.Online), state.Graphics.Count, state.Battery.VoltageV, pose.IsGrounded));
@@ -147,6 +158,18 @@ var result = new
     cpuCores = emulatorCpuCores.Sum(), emulatorCpuCores, hostCpuCores, emulatorProcesses = session.ProcessIds.Count,
     allocatedBytesPerStep, collections, firstSecondMs = steps >= 1000 ? firstSecondMs : (double?)null,
     waitForCanMs = session.WaitMs / steps, physicsMs = session.PhysicsMs / steps, waitForStateMs = session.ReplyMs / steps,
+    steady = steps > 1000 ? new
+    {
+        steps = steps - 1000,
+        waitForCanMs = (session.WaitMs - bootWait) / (steps - 1000),
+        physicsMs = (session.PhysicsMs - bootPhysics) / (steps - 1000),
+        waitForStateMs = (session.ReplyMs - bootReply) / (steps - 1000),
+        boards = last.Boards.Select(b => new
+        {
+            b.BoardId,
+            instructions = checked(b.Instructions - bootBoards.Single(x => x.BoardId == b.BoardId).Instructions)
+        })
+    } : null,
     startupMs, firstCanMs, firstCanSimUs = session.FirstCanUs, firstCanBoard = session.FirstCan?.BoardId,
     firstCanBus = session.FirstCan?.Bus, firstCanId = session.FirstCan?.Frame.Id, rssStartMiB, rssEndMiB,
     overrunPct = 100.0 * samplesMs.Count(ms => ms > 1) / steps,

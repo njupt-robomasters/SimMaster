@@ -75,7 +75,7 @@ async function lab(tag, script, args) {
   return folder;
 }
 
-const core = await lab('core', 'bench-mcu', ['--repeat', repeat, '--steps', '10000']);
+const core = await lab('core', 'bench-mcu', ['--repeat', repeat, '--steps', '10000', '--qemu-profile']);
 const lines = [fs.readFileSync(path.join(core, 'summary.md'), 'utf8').trim().replaceAll('](./',
   '](' + path.relative(out, core).split(path.sep).join('/') + '/'), '', '## 7v7 desktop · 60 FPS cap', '',
   'CPU shares use ' + os.cpus().length + ' logical cores. Process CPU is in cores. Timings are in ms. Pose gaps describe WebSocket delivery.',

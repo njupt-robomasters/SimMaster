@@ -2,6 +2,7 @@
 // node scripts/bench-mcu.mjs --package latest --both-firmware --repeat 3
 // Diagnostics: --backend renode --profile wheel_leg [--board up] [--mips 84]
 import { checkMotion, compareTraces, motionMetrics, steadyStepStats, summaryMarkdown } from './mcu-bench-stats.mjs';
+import { qemuTimings, timingMarkdown } from './mcu-bench-qemu.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,7 +12,7 @@ import { firmwareSets, lab, root, readJson, run, stringOption, writeJson } from 
 
 const settings = lab('mcu-bench', {
   steps: stringOption, mips: stringOption, repeat: stringOption, 'both-firmware': { type: 'boolean' },
-  'include-repository': { type: 'boolean' },
+  'include-repository': { type: 'boolean' }, 'qemu-profile': { type: 'boolean' },
 });
 const { values, runtimes, assets, backends, out, env, scenarios, rid, dotnet, spec } = settings;
 function integer(value, max) {
@@ -23,6 +24,11 @@ const steps = integer(values.steps ?? 10000, 1_000_000);
 const repeat = integer(values.repeat ?? 1, 99);
 const mips = values.mips ? integer(values.mips, 1000) : '-';
 const runs = [];
+const profiles = [];
+if (values['qemu-profile']) {
+  assert.ok(backends.includes('qemu') && steps % 1000 === 0, '--qemu-profile requires QEMU and a multiple of 1,000 steps');
+  delete env.SIMMASTER_QEMU_PROFILE;
+}
 const sets = firmwareSets(settings);
 if (values['include-repository']) {
   // Keep the project's bundled images separate from freshly built firmware.
@@ -68,6 +74,7 @@ await run(dotnet, ['build', 'backend/SimMaster.Mcu.Bench', '-c', 'Release', '--n
   { env, log: path.join(out, 'build.log'), timeout: 180000 });
 
 async function measure(backend, scenario, set, attempt) {
+  const profiling = attempt === 'profile';
   const { profile, robotId, visionPort } = scenario;
   const relative = path.join(set.name, profile, backend, String(attempt));
   const dir = path.join(out, relative);
@@ -77,8 +84,9 @@ async function measure(backend, scenario, set, attempt) {
   try {
     const text = await run(dotnet, [bench, backend, runtimes[backend], assets, set.dir, profile, String(robotId),
       String(steps), dir, values.board ?? '-', String(mips), visionPort ?? '-'],
-      { cwd: dir, env, log: path.join(dir, 'stdout.log'), timeout: 120000 + steps * 20 });
-    console.log(`[${set.name} ${attempt}/${repeat}] ${text.trim()}`);
+      { cwd: dir, env: profiling ? { ...env, SIMMASTER_QEMU_PROFILE: '1' } : env,
+        log: path.join(dir, 'stdout.log'), timeout: 120000 + steps * 20 });
+    console.log(`[${set.name} ${profiling ? 'diagnostic' : attempt + '/' + repeat}] ${text.trim()}`);
     const r = readJson(path.join(dir, 'result.json'));
     assert.equal(r.backend, backend);
     assert.equal(r.steps, steps);
@@ -98,11 +106,16 @@ async function measure(backend, scenario, set, attempt) {
       result.motion = motionMetrics(trace, r.shotTimesMs);
       if (!values.mips) checkMotion(result, scenario.expected);
     }
+    if (profiling) {
+      const log = fs.readFileSync(path.join(dir, 'emulator.log'), 'utf8');
+      profiles.push({ firmwareSet: set.name, profile, relative, boards: qemuTimings(log, r.boards, steps) });
+    }
   } catch (err) {
     result.error = String(err);
     process.exitCode = 1;
     console.error(relative, result.error);
   }
+  if (profiling) return;
   let idle = 0, all = 0;
   os.cpus().forEach(({ times }, i) => {
     if (!start[i]) return;
@@ -121,6 +134,10 @@ for (const set of sets) for (const scenario of scenarios) {
     const order = attempt % 2 ? backends : backends.toReversed();
     for (const backend of order) await measure(backend, scenario, set, attempt);
   }
+}
+
+if (values['qemu-profile']) {
+  for (const set of sets) for (const scenario of scenarios) await measure('qemu', scenario, set, 'profile');
 }
 
 const rows = [];
@@ -147,7 +164,7 @@ for (const a of rows.filter(r => r.backend === 'renode' && r.motion)) {
   comparisons.push({ firmwareSet: a.firmwareSet, profile: a.profile,
     shotDifference: b.shots - a.shots, ...compareTraces(trace(a), trace(b)) });
 }
-writeJson(path.join(out, 'summary.json'), { machine, rows, comparisons });
-const lines = summaryMarkdown(machine, rows, comparisons);
+writeJson(path.join(out, 'summary.json'), { machine, rows, comparisons, profiles });
+const lines = [...summaryMarkdown(machine, rows, comparisons), ...timingMarkdown(profiles)];
 fs.writeFileSync(path.join(out, 'summary.md'), lines.join('\n') + '\n');
 console.log(lines.join('\n'));

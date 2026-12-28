@@ -94,7 +94,7 @@ export function summaryMarkdown(machine, rows, comparisons) {
     lines.push(`| ${r.firmwareSet} | ${r.profile} | [${r.backend}](${link}) | ${r.rtf.toFixed(3)} (${range}) | ${r.speedup?.toFixed(2) ?? '—'} | ${step} | ${r.jitterMs.toFixed(3)} | ${r.overrunPct.toFixed(1)}% | ${r.firstCanMs.toFixed(0)} | ${rss} | ${r.runtimeMiB.toFixed(1)} |`);
   }
   lines.push('', '## Where the time goes', '',
-    'Steady RTF excludes the first simulated second. The instruction totals are actual counts in millions, not the MIPS setting. CAN wait, host update and state wait are consecutive mean times inside the session. Guest execution overlaps the host update.',
+    'Steady RTF excludes the first simulated second. Other columns cover the entire loop. Instructions are counted in millions. CAN wait, host update and state wait are consecutive mean times inside the session. Guest execution overlaps the host update.',
     '', '| Firmware | Profile | Backend | Steady RTF | Instructions (M) | CAN wait ms | Host update ms | State wait ms | Emulator cores | Host cores | Host B/step |',
     '|---|---|---|---:|---|---:|---:|---:|---:|---:|---:|');
   for (const r of rows) {
@@ -112,6 +112,17 @@ export function summaryMarkdown(machine, rows, comparisons) {
     const stats = p ? [p.p50Ms, p.p95Ms, p.p99Ms].map(v => v.toFixed(3)).join(' / ') : '—';
     const cpu = r.emulatorCpuCores.map(v => v.toFixed(3)).join(' + ');
     lines.push(`| ${r.firmwareSet} | ${r.profile} | ${r.backend} | ${r.startupMs.toFixed(1)} | ${r.firstSecondMs?.toFixed(1) ?? '—'} | ${stats} | ${cpu} |`);
+  }
+  if (rows.some(r => r.steady)) {
+    lines.push('', '### After the first 1,000 steps', '',
+      '| Firmware | Profile | Backend | Steps | Instructions (M) | CAN wait µs | Host update µs | State wait µs |',
+      '|---|---|---|---:|---|---:|---:|---:|');
+    for (const { firmwareSet, profile, backend, steady: s } of rows) {
+      if (!s) continue;
+      const counts = s.boards.map(b => b.boardId + ' ' + (b.instructions / 1e6).toFixed(2)).join(', ');
+      const times = [s.waitForCanMs, s.physicsMs, s.waitForStateMs].map(ms => (1000 * ms).toFixed(1));
+      lines.push('| ' + [firmwareSet, profile, backend, s.steps, counts, ...times].join(' | ') + ' |');
+    }
   }
   lines.push('', '[All runs](./runs.json) · [Machine and runtime hashes](./environment.json) · [Full comparison](./summary.json)');
   if (!rows.some(r => r.motion)) return lines;

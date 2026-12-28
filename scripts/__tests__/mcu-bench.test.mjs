@@ -1,6 +1,26 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { motionMetrics, compareTraces, checkMotion, steadyStepStats, summaryMarkdown } from '../mcu-bench-stats.mjs';
+import { qemuTimings, timingMarkdown } from '../mcu-bench-qemu.mjs';
+
+test('profiling keeps per-board totals and checks completed steps against the Wire reply', () => {
+  const fields = ['recv', 'send', 'awaitInput', 'pause', 'resume', 'wake', 'exec', 'idle',
+    'hlt', 'rx', 'tim', 'poll', 'fd', 'mmio', 'rewind', 'clockUnwind'];
+  const line = (id, tick, instructions, us) => '[' + id + '] SIMMASTER_QEMU_PROFILE ' + JSON.stringify({
+    tick, instructions, ...Object.fromEntries(fields.map(k => [k, [1500, us * 1e6]])),
+  });
+  const boards = [{ boardId: 'a', instructions: 3000 }, { boardId: 'b', instructions: 4000 }];
+  const log = ['startup', line('b', 1000, 1500, 3), line('a', 1000, 900, 1), line('a', 2000, 2100, 2),
+    line('b', 2000, 2500, 5)].join('\r\n');
+  const timing = qemuTimings(log, boards, 2000);
+  assert.deepEqual(timing[0].metrics.pause, { us: 1.5, calls: 1.5 });
+  assert.deepEqual(timing[1].metrics.exec, { us: 4, calls: 1.5 });
+  const lines = timingMarkdown([{ firmwareSet: 'factory', profile: 'pair', boards: timing }]);
+  assert.ok(lines.some(s => s.startsWith('| factory | pair | b | 4.00 / 4.00 |')));
+  assert.throws(() => qemuTimings(log, boards, 3000), /Incomplete/);
+  assert.throws(() => qemuTimings(log + '\n' + log, boards, 2000), /Discontinuous/);
+  assert.throws(() => qemuTimings(log.replace('"instructions":900', '"instructions":899'), boards, 2000), /Instruction mismatch/);
+});
 
 function trace(rate) {
   return Array.from({ length: 1000 }, (_, i) => ({
@@ -56,4 +76,9 @@ test('diagnostic rows retain measured execution, per-phase cost and uncapped ste
   const links = [...report.join('\n').matchAll(/\]\(([^)]+)\)/g)].map(m => m[1]);
   assert.deepEqual(links, ['./repository/pair/qemu/2/result.json', './runs.json', './environment.json', './summary.json']);
   assert.ok(report.includes('| repository | pair | qemu | 2.100 | a 251.20, b 0.01 | 0.060 | 0.030 | 0.530 | 1.800 | 0.200 | 4096 |'));
+  assert.ok(!report.some(line => line.includes('After the first 1,000')));
+  const steady = { steps: 9000, boards: [{ boardId: 'a', instructions: 200000000 }],
+    waitForCanMs: 0.034, physicsMs: 0.0225, waitForStateMs: 0.121 };
+  const split = summaryMarkdown({ cpu: 'cpu', rid: 'test', steps: 10000, repeat: 3 }, [{ ...row, steady }], []);
+  assert.ok(split.includes('| repository | pair | qemu | 9000 | a 200.00 | 34.0 | 22.5 | 121.0 |'));
 });

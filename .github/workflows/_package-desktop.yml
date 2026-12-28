@@ -184,7 +184,7 @@ jobs:
           set -euo pipefail
           node scripts/package-qemu-source.mjs --rid ${{ matrix.rid }}
           node scripts/verify-mcu-ranges.mjs --package latest
-          node scripts/bench-mcu.mjs --package latest --steps 10000
+          node scripts/bench-mcu.mjs --package latest --steps 10000 --qemu-profile
           cat tmp/qemu-mcu-macos/mcu-bench-*/summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload corresponding QEMU source and MCU results
