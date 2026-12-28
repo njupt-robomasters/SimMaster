@@ -7,7 +7,8 @@ import {
   type RoomDirectoryEntry,
 } from '@/contracts';
 import { InputAdapter } from '@/input';
-import { MAX_OSCILLOSCOPE_SAMPLES, useAppStore } from '@/store';
+import { readUserPreferences } from '@/app/UserPreferencesStore';
+import { createInitialDataState, MAX_OSCILLOSCOPE_SAMPLES, selectSessionMcuBackend, useAppStore } from '@/store';
 import {
   applyQualityPreset,
   applyRayTracingMode,
@@ -110,12 +111,14 @@ describe('useAppStore capability gating & state transitions', () => {
   it('restricts backend selection to the lease holder and the discovered runtimes', () => {
     const store = useAppStore.getState();
     store.applyEngineWelcome(MOCK_WELCOME);
-    store.patchCapabilities({ availableMcuBackends: ['renode', 'qemu'] });
-    store.setMcuBackend('qemu');
     expect(useAppStore.getState().mcuBackend).toBe('renode');
-    store.setLease({ ...MOCK_WELCOME.lease, isSelfActiveController: true });
-    store.setMcuBackend('qemu');
+    store.patchCapabilities({ availableMcuBackends: ['qemu', 'renode'] });
+    store.setMcuBackend('renode');
     expect(useAppStore.getState().mcuBackend).toBe('qemu');
+    expect(readUserPreferences().mcuBackend).toBeUndefined();
+    store.setLease({ ...MOCK_WELCOME.lease, isSelfActiveController: true });
+    store.setMcuBackend('renode');
+    expect(useAppStore.getState().mcuBackend).toBe('renode');
     store.patchCapabilities({ availableMcuBackends: ['renode'] });
     store.setMcuBackend('qemu');
     expect(useAppStore.getState().mcuBackend).toBe('renode');
@@ -127,6 +130,25 @@ describe('useAppStore capability gating & state transitions', () => {
     expect(useAppStore.getState().oscilloscopeSamples.map(s => s.timestampS)).toEqual([0.01, 0.02]);
     store.patchCapabilities({ availableMcuBackends: [] });
     expect(useAppStore.getState()).toMatchObject({ controlSource: 'direct', oscilloscopeSamples: [] });
+  });
+
+  it('restores a saved backend after fallback without restarting the running board', () => {
+    const store = useAppStore.getState();
+    expect(createInitialDataState(true).mcuBackend).toBe('qemu');
+    store.patchCapabilities({ availableMcuBackends: ['qemu', 'renode'] });
+    store.setMcuBackend('renode');
+    expect(createInitialDataState(true).mcuBackend).toBe('renode');
+    store.patchCapabilities({ availableMcuBackends: ['qemu'] });
+    expect(useAppStore.getState().mcuBackend).toBe('qemu');
+    expect(readUserPreferences().mcuBackend).toBe('renode');
+    store.setControlSource('mcu');
+    store.setMcuRuntime({ phase: 'running', backend: 'qemu', rtf: 0.95 });
+    store.patchCapabilities({ availableMcuBackends: ['qemu', 'renode'] });
+    expect(selectSessionMcuBackend(useAppStore.getState())).toBe('qemu');
+    expect(useAppStore.getState().mcuRuntime).toMatchObject({ phase: 'running', rtf: 0.95 });
+    store.setControlSource('direct');
+    store.setControlSource('mcu');
+    expect(selectSessionMcuBackend(useAppStore.getState())).toBe('renode');
   });
 
   it('blocks MCU control source until the engine advertises an MCU backend and falls back on disconnect', () => {

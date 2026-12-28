@@ -626,13 +626,14 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
 
     // Late joiners receive poses immediately, even if the last backend change preceded their connection.
     const state = useAppStore.getState();
-    state.patchCapabilities({ availableMcuBackends: ['renode', 'qemu'] });
+    state.patchCapabilities({ availableMcuBackends: ['qemu', 'renode'] });
     state.setLease({ ...state.lease, isSelfActiveController: false });
-    emitHilPose!({ ...pose, backend: 'qemu', localRobotTimeScale: 0.96, mcuTimeUs: 2_010_000 });
-    expect(useAppStore.getState().mcuRuntime.backend).toBe('qemu');
-    expect(useAppStore.getState().mcuBackend).toBe('renode');
+    expect(useAppStore.getState().mcuBackend).toBe('qemu');
+    emitHilPose!({ ...pose, backend: 'renode', localRobotTimeScale: 0.96, mcuTimeUs: 2_010_000 });
+    expect(useAppStore.getState().mcuRuntime.backend).toBe('renode');
+    expect(useAppStore.getState().mcuBackend).toBe('qemu');
     expect(session.getMcuHilTelemetry()?.localRobotTimeScale).toBe(0.96);
-    emitHilPose!({ ...pose, backend: 'renode', mcuTimeUs: 2_020_000 });
+    emitHilPose!({ ...pose, backend: 'qemu', mcuTimeUs: 2_020_000 });
     expect(session.getMcuHilTelemetry()?.localRobotTimeScale).toBe(0.96);
 
     // clearLatestMcuHilPose() prevents stale pose from continuing to report running RTF

@@ -12,7 +12,7 @@ export interface EngineCapabilities {
   localEngineConnected: boolean;
   /** True when running inside Electron desktop shell */
   isElectronShell: boolean;
-  /** Host order sets the default when there is no saved choice. */
+  /** Host order sets the fallback when the preferred backend is unavailable. */
   availableMcuBackends: McuBackend[];
   canUseOpenOcd: boolean;
   /** WSL/Linux USB/IP UVC/Hikvision U3V + CDC + MID-360 UDP bridge */

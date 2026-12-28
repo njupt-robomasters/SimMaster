@@ -258,7 +258,7 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
         Assert.Contains(welcome.McuBoards, b => b.BoardId == "up");
         Assert.Contains(welcome.McuBoards, b => b.BoardId == "down");
 
-        // 1. mcu.startHil without Renode degrades gracefully with explicit Error (never crashes engine)
+        // 1. Without a usable MCU backend, mcu.startHil reports an error and keeps the engine alive.
         await SendEnvelopeAsync(ws, "hil-start-1", "mcu.startHil", new McuStartHilPayload(
             ArenaId: "lab_flat",
             ProfileId: "wheel_leg",
@@ -333,7 +333,8 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
             ArenaId: "lab_flat",
             ProfileId: "wheel_leg",
             RobotId: 3,
-            PublishHz: 60));
+            PublishHz: 60,
+            Backend: "renode"));
 
         var startResp = (await ReceiveTypeAsync(ws, "mcu.hilStatus", e => e.Id == "start-real", timeoutSec: 15))
             .Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
@@ -344,6 +345,7 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
         }
 
         Assert.True(startResp.Running, $"Expected real MCU HIL to start cleanly, got error: {startResp.Error}");
+        Assert.Equal("renode", startResp.Backend);
         Assert.NotNull(server.Session.ActiveHilWorld);
         Assert.NotNull(server.Session.ActiveMcuSimulation);
 

@@ -1001,7 +1001,7 @@ internal sealed class McuHilSessionCoordinator(
                     if (line.Contains("warning:", StringComparison.OrdinalIgnoreCase)) logWarn(backend.ToUpperInvariant(), line);
                     else logger.Debug(backend.ToUpperInvariant(), line);
                 },
-                previousShutdown: null, runtimeDir: runtimeDir, boardOverrides: mipsOverridesCopy, backend: backend);
+                backend: backend, runtimeDir: runtimeDir, boardOverrides: mipsOverridesCopy);
 
             if (!lastVt13.Equals(default))
             {

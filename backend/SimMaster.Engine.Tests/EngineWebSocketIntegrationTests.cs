@@ -700,6 +700,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         var start2 = (await ReceiveTypeAsync(ws1, "mcu.hilStatus", e => e.Id == "start-2", timeoutSec: 20))
             .Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
         Assert.True(start2.Running);
+        Assert.Equal("renode", start2.Backend);
         Assert.True(server.Session.IsMcuHilRunning);
 
         await SendEnvelopeAsync(ws1, "arena-switch", "sim.startArena", new SimStartArenaPayload("lab_flat", "default_studio", "tunnel_sentry", 7));

@@ -10,22 +10,22 @@ import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { lab, launch } from './mcu-lab.mjs';
+import { lab, launch, verifyMcuSelection } from './mcu-lab.mjs';
 
-const { values, out: work, desk: pkg, scenarios, backends } = lab('verify-mcu-desktop', {
+const { values, out: work, desk: pkg, scenarios, backends, installed } = lab('verify-mcu-desktop', {
   package: { type: 'string', default: 'latest' }, seconds: { type: 'string', default: '10' },
   language: { type: 'string' }, 'both-firmware': { type: 'boolean' },
-});
+}, { installedOnly: true });
 const seconds = Number(values.seconds);
 if (values.language && !['zh-CN', 'en-US'].includes(values.language)) throw new Error('Expected --language zh-CN or en-US.');
 if (!(seconds >= 5 && seconds <= 120)) throw new Error('--seconds must be in [5, 120].');
 if (values.board || values['firmware-dir']) throw new Error('The desktop verification uses complete packaged robot defaults.');
 await fs.access(pkg.executable);
 const profiles = scenarios.map(s => s.profile);
-const report = { app: pkg.executable, profiles, backends, seconds, cases: [], captures: [], errors: [] };
+const report = { app: pkg.executable, profiles, backends, installed, seconds, starts: [], cases: [], captures: [], errors: [] };
 const start = Date.now();
 let output = '', exit, socket, requestId = 0;
-let status, pose, frames = 0, radio;
+let status, pose, frames = 0, radio, firstStart;
 const pending = new Map();
 const scopeYaw = new Map();
 const env = { ...process.env, HOME: work, XDG_CONFIG_HOME: work, TMPDIR: work, TEMP: work, TMP: work };
@@ -93,8 +93,10 @@ function observe(event) {
     report.errors.push(params.args.map(arg => arg.value ?? arg.description).join(' '));
   }
   if (method === 'Network.webSocketFrameSent' && params.response.opcode === 1 &&
-      params.response.payloadData.includes('"mcu.vt13"')) {
-    radio = JSON.parse(params.response.payloadData).payload;
+      params.response.payloadData.includes('"mcu.')) {
+    const { type, payload } = JSON.parse(params.response.payloadData);
+    if (type === 'mcu.vt13') radio = payload;
+    if (type === 'mcu.startHil') firstStart ??= payload;
   }
   if (method !== 'Network.webSocketFrameReceived' || params.response.opcode !== 1) return;
   const raw = params.response.payloadData;
@@ -374,6 +376,18 @@ async function verifyFirmware(name, profile, boardId) {
   return { boardId, factory, backup, slot, restored: true };
 }
 
+async function waitRunning(profile, robotId, backend) {
+  const name = profile + '-' + (backend ?? 'initial');
+  await waitFor(name + ' running', async () => {
+    const fault = await evaluate(() =>
+      document.querySelector('[data-mcu-error-banner], [data-mcu-board-fault]')?.innerText);
+    if (fault) throw new Error(name + ': ' + fault);
+    const running = data => data?.running && data.profileId === profile && data.robotId === robotId &&
+      (!backend || data.backend === backend);
+    return running(status) && running(pose) && frames > 2;
+  }, 40000);
+}
+
 async function runCase(profile, backend, expectedBoards, robotId) {
   const name = profile + '-' + backend;
   const selection = await evaluate(sel =>
@@ -383,16 +397,9 @@ async function runCase(profile, backend, expectedBoards, robotId) {
     await delay(180);
     await screenshot(name + '-hover');
     await point(backendTabs, '^' + backend);
-  } else if (!selection && backends.length > 1) {
-    throw new Error('Engine did not expose multiple backends.');
+    await waitRunning(profile, robotId, backend);
   }
-  await waitFor(name + ' running', async () => {
-    const fault = await evaluate(() =>
-      document.querySelector('[data-mcu-error-banner], [data-mcu-board-fault]')?.innerText);
-    if (fault) throw new Error(name + ': ' + fault);
-    return status?.backend === backend && status?.profileId === profile && status.robotId === robotId && status.running &&
-      pose?.backend === backend && pose.profileId === profile && pose.robotId === robotId && pose.running && frames > 2;
-  }, 40000);
+  if (pose.backend !== backend || status.backend !== backend) throw new Error(name + ': engine backend mismatch');
   const vt13 = await driveRadio(name);
   const ui = await evaluate(sel => ({
     selected: document.querySelector(sel + '[aria-selected=true]')?.innerText,
@@ -427,7 +434,7 @@ async function runCase(profile, backend, expectedBoards, robotId) {
   if (!(Math.abs(vt13.yawChange) > .05)) throw new Error(name + ': VT13 yaw control had no effect');
   if (!Number.isFinite(tilt) || tilt > 60) throw new Error(name + ': unstable final pose');
   if (values.language && ui.language !== values.language) throw new Error(name + ': unexpected UI language ' + ui.language);
-  if (ui.selected && !ui.selected.toLowerCase().startsWith(backend)) throw new Error(name + ': renderer backend mismatch');
+  if (installed.length > 1 && !ui.selected?.toLowerCase().startsWith(backend)) throw new Error(name + ': renderer backend mismatch');
   if (!(parseFloat(ui.rate) > 0) || !ui.load?.includes('%') || !ui.cpu?.includes('%')) throw new Error(name + ': missing telemetry');
   if (ui.boards.length !== expectedBoards.length || ui.debugSwitches !== expectedBoards.length ||
       !expectedBoards.every(id => ui.boards.some(b => b.id === id && b.state === 'running' && b.status?.trim()) &&
@@ -451,8 +458,18 @@ try {
     await select(profileSelect, profile);
     await screenshot(profile + '-direct');
     await checkControlWidths(profile);
+    const previous = report.cases.at(-1)?.backend;
+    const saved = await evaluate(() => JSON.parse(localStorage.getItem('simmaster.prefs.v1'))?.mcuBackend ?? null);
+    firstStart = undefined;
     await point(panel + ' [data-quick-sim-mode="mcu"]');
     await waitFor('MCU controls', () => exists('[data-mcu-telemetry-pill]'));
+    await waitRunning(profile, robotId);
+    const tabs = await evaluate(sel => Array.from(document.querySelectorAll(sel), tab => ({
+      label: tab.innerText, selected: tab.getAttribute('aria-selected') === 'true',
+    })), backendTabs);
+    const start = { profile, previous, saved, requested: firstStart?.backend, status: status.backend, pose: pose.backend, tabs };
+    report.starts.push(start);
+    console.log('[MCU start]', profile, verifyMcuSelection({ installed, ...start }), saved);
     for (const backend of order) await runCase(profile, backend, boards.map(b => b.boardId), robotId);
     order = [...order].reverse();
     await point(panel + ' [data-quick-sim-mode="direct"]');

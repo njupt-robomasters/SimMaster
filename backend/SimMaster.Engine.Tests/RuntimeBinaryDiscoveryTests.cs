@@ -25,18 +25,23 @@ public sealed class RuntimeBinaryDiscoveryTests : IDisposable
         var renode = Directory.CreateDirectory(Path.Combine(packaged, "runtime", "renode")).FullName;
         var qemu = Directory.CreateDirectory(Path.Combine(packaged, "runtime", "qemu")).FullName;
         McuRuntimeCatalog Inspect(params string[] args) => new(EngineCliOptions.Parse(args), packaged, null);
-        Assert.Empty(Inspect().Available);
-        Assert.False(Inspect().CanUseOpenOcd);
+        var none = Inspect();
+        Assert.Empty(none.Available);
+        Assert.Null(none.Default);
+        Assert.False(none.CanUseOpenOcd);
         File.WriteAllText(Path.Combine(renode, PlatformServices.Executable("renode")), "");
         File.WriteAllText(Path.Combine(renode, "SimMaster.RenodePlugins.dll"), "");
         Assert.Empty(Inspect().Available); // a bare download cannot boot a board
         File.WriteAllText(Path.Combine(renode, "test.repl"), "");
-        Assert.Equal(new[] { "renode" }, Inspect().Available);
+        var renodeOnly = Inspect();
+        Assert.Equal(new[] { "renode" }, renodeOnly.Available);
+        Assert.Equal("renode", renodeOnly.Default);
 
         File.WriteAllText(Path.Combine(qemu, PlatformServices.Executable("qemu-system-arm")), "");
         var both = Inspect();
-        Assert.Equal(new[] { "renode", "qemu" }, both.Available);
-        Assert.Equal("renode", both.Default);
+        Assert.Equal(new[] { "qemu", "renode" }, both.Available);
+        Assert.Equal("qemu", both.Default);
+        Assert.Equal(renode, both.Find("renode"));
         Assert.Equal(qemu, both.Find("qemu"));
         Assert.Null(both.Find(qemu));
         Assert.Null(both.Find("../qemu"));
@@ -45,7 +50,9 @@ public sealed class RuntimeBinaryDiscoveryTests : IDisposable
         var qemuOnly = Inspect("--renode-dir", missing);
         Assert.Equal(new[] { "qemu" }, qemuOnly.Available);
         Assert.Equal("qemu", qemuOnly.Default);
-        Assert.Null(Inspect("--qemu-dir", missing).Find("qemu"));
+        var missingQemu = Inspect("--qemu-dir", missing);
+        Assert.Null(missingQemu.Find("qemu"));
+        Assert.Equal("renode", missingQemu.Default);
         var explicitDir = Directory.CreateDirectory(Path.Combine(_tempRoot, "sdk")).FullName;
         File.WriteAllText(Path.Combine(explicitDir, PlatformServices.Executable("qemu-system-arm")), "");
         Assert.Equal(explicitDir, Inspect("--qemu-dir", explicitDir).Find("qemu"));

@@ -105,8 +105,8 @@ public sealed class McuSimulation : IDisposable
 
     public McuSimulation(UserDataPaths paths, string packageDir, RobotPackageDescriptor package,
         MujocoArenaPhysicsWorld world, RobotSlotId slot, McuInputs initial, Action<string>? log,
-        Task? previousShutdown = null, string? runtimeDir = null,
-        IReadOnlyDictionary<string, McuBoardOverride>? boardOverrides = null, string backend = "renode")
+        string backend, Task? previousShutdown = null, string? runtimeDir = null,
+        IReadOnlyDictionary<string, McuBoardOverride>? boardOverrides = null)
     {
         inputs = initial;
         Backend = backend;

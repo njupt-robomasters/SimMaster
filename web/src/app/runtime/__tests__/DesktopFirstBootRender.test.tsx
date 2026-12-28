@@ -17,6 +17,7 @@ import {
   MCU_LONG_REQUEST_TIMEOUT_MS,
   type EngineWebSocketLike,
 } from '@/net';
+import { patchUserPreferences } from '@/app/UserPreferencesStore';
 import { selectSessionMcuBackend, useAppStore } from '@/store';
 import { AlgorithmPeripheralsSection } from '@/ui/arena/AlgorithmPeripheralsSection';
 import { McuBoardCard, sortMcuBoardsUpperFirst } from '@/ui/arena/McuBoardCard';
@@ -680,6 +681,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
   });
 
   it('switches within one seat, ignores delayed old status and streams scope only on demand', async () => {
+    patchUserPreferences({ mcuBackend: 'renode' });
     const server = createFakeServer({ openPorts: [18740] });
     const client = new LocalEngineClient({
       clientKind: 'electron', WebSocketImpl: server.WsCtor, probeTimeoutMs: 250,
@@ -702,7 +704,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
         selectedRobotId: 3, selectedProfileId: 'wheel_leg',
       });
       const store = useAppStore.getState();
-      store.patchCapabilities({ availableMcuBackends: ['renode', 'qemu'], canBridgeWslSensors: false });
+      store.patchCapabilities({ availableMcuBackends: ['qemu', 'renode'], canBridgeWslSensors: false });
       store.setControlSource('mcu');
       await vi.waitFor(() => expect(useAppStore.getState().mcuRuntime.rtf).toBe(0.55));
       expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ backend: 'renode' }));
@@ -716,8 +718,8 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
         root!.render(<I18nProvider language="zh-CN"><QuickSimPopover onClose={() => {}} /></I18nProvider>);
       });
       const choices = Array.from(hostEl.querySelectorAll<HTMLButtonElement>('[data-mcu-backends] button'));
-      expect(choices.map(b => b.textContent?.trim())).toEqual(['Renode 1.17.1', 'QEMU']);
-      await act(async () => { choices[1].click(); });
+      expect(choices.map(b => b.textContent?.trim())).toEqual(['QEMU', 'Renode 1.17.1']);
+      await act(async () => { choices[0].click(); });
       expect(start).toHaveBeenCalledTimes(2);
       expect(start).toHaveBeenLastCalledWith(expect.objectContaining({
         backend: 'qemu', profileId: 'wheel_leg', robotId: 3, arenaId: 'lab_flat',
@@ -746,6 +748,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
   });
 
   it('follows the same seat with a private scope subscription and preserves the local backend preference', async () => {
+    patchUserPreferences({ mcuBackend: 'renode' });
     const server = createFakeServer({ openPorts: [18740] });
     const client = new LocalEngineClient({
       clientKind: 'electron', WebSocketImpl: server.WsCtor, probeTimeoutMs: 250,
@@ -763,10 +766,10 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
         connectedClientsCount: 2, leaseEpoch: 2 });
       useAppStore.setState({
         screen: 'arena', arenaId: 'lab_flat', selectedTeam: 'red',
-        selectedRobotId: 3, selectedProfileId: 'wheel_leg', mcuBackend: 'renode',
+        selectedRobotId: 3, selectedProfileId: 'wheel_leg',
       });
       const store = useAppStore.getState();
-      store.patchCapabilities({ availableMcuBackends: ['renode', 'qemu'], canBridgeWslSensors: false });
+      store.patchCapabilities({ availableMcuBackends: ['qemu', 'renode'], canBridgeWslSensors: false });
       store.setControlSource('mcu');
       store.openOverlay('oscilloscope');
       const active = {

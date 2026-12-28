@@ -67,15 +67,34 @@ export function launch(file, args, { env, log, cwd = root, timeout = 60000, onTe
 
 export const run = (file, args, options) => launch(file, args, options).done;
 export const stringOption = { type: 'string' };
-export function lab(name, extra = {}) {
+
+// Compare against the shipped binaries, independently of the renderer and host.
+export function verifyMcuSelection({ installed, previous, saved, requested, status, pose, tabs }) {
+  const preferred = installed.includes('qemu') ? 'qemu' : 'renode';
+  const expected = previous ?? preferred;
+  if (!installed.includes(expected) || (!previous && saved != null) ||
+      (previous && (saved ?? preferred) !== previous)) {
+    throw new Error('Unexpected MCU preference: ' + JSON.stringify({ installed, previous, saved }));
+  }
+  const validTabs = installed.length === 1 ? tabs.length === 0 :
+    tabs.length === installed.length && tabs.every(({ label, selected }, index) =>
+      label.trim().toLowerCase().split(/\s+/)[0] === installed[index] && selected === (installed[index] === expected));
+  if (!validTabs) {
+    throw new Error('Unexpected MCU tabs: ' + JSON.stringify({ expected, tabs }));
+  }
+  if (requested !== expected || status !== expected || pose !== expected) {
+    throw new Error('Unexpected MCU start: ' + JSON.stringify({ expected, requested, status, pose }));
+  }
+  return expected;
+}
+
+export function lab(name, extra = {}, { installedOnly = false } = {}) {
   const { values } = parseArgs({ options: {
     package: stringOption, 'firmware-dir': stringOption, backend: stringOption, profile: stringOption,
     board: stringOption, ...extra,
   } });
   const { rid, platInfo: spec, publishDir } = engineArgs([]);
   const tools = join(root, 'tools', spec.platformDir);
-  const backends = values.backend ? [values.backend] : ['renode', 'qemu'];
-  if (!backends.every(x => ['renode', 'qemu'].includes(x))) throw new Error('Expected --backend renode or qemu');
   const scenarios = readJson(join(root, 'scripts', 'fixtures', 'mcu-scenarios.json'))
     .filter(x => !values.profile || values.profile === x.profile);
   if (!scenarios.length) throw new Error(`Unknown scenario ${values.profile}`);
@@ -103,9 +122,14 @@ export function lab(name, extra = {}) {
     qemu: desk ? join(desk.runtime, 'qemu') : join(root, 'build', 'qemu', rid),
   };
   const exe = x => x + (spec.isPosix ? '' : '.exe');
+  const bins = { qemu: join(runtimes.qemu, exe('qemu-system-arm')), renode: join(runtimes.renode, spec.renodeBin) };
+  const installed = Object.keys(bins).filter(id => fs.existsSync(bins[id]));
+  // Desktop drives the default first. Keep the A/B benchmark's reference order unchanged.
+  const backends = values.backend ? [values.backend] : installedOnly ? installed : ['renode', 'qemu'];
+  if (!backends.length) throw new Error('No MCU runtime installed.');
   for (const id of backends) {
-    const bin = join(runtimes[id], id === 'renode' ? spec.renodeBin : exe('qemu-system-arm'));
-    if (!fs.existsSync(bin)) throw new Error(`Missing ${bin}`);
+    if (!Object.hasOwn(bins, id)) throw new Error('Expected --backend renode or qemu');
+    if (!installed.includes(id)) throw new Error(`Missing ${bins[id]}`);
   }
   const tmp = join(root, 'tmp', 'qemu-mcu-macos');
   fs.mkdirSync(tmp, { recursive: true });
@@ -139,7 +163,7 @@ export function lab(name, extra = {}) {
       throw new Error(`Unknown board ${values.board} in ${scenario.profile}`);
     for (const { elf } of scenario.boards) if (!fs.existsSync(elf)) throw new Error(`Missing ${elf}`);
   }
-  return { values, rid, spec, desk, engine, proxy, assets, firmware, runtimes, env, out, backends, scenarios, dotnet, gdb };
+  return { values, rid, spec, desk, engine, proxy, assets, firmware, runtimes, env, out, backends, installed, scenarios, dotnet, gdb };
 }
 
 // Package ELFs are read-only. A user firmware slot must be independently

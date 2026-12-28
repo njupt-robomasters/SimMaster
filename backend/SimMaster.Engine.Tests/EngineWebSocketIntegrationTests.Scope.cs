@@ -115,21 +115,21 @@ public sealed partial class EngineWebSocketIntegrationTests
         using var controller = new ClientWebSocket();
         await controller.ConnectAsync(uri, CancellationToken.None);
         var hello = await ScopeHelloAsync(controller, "driver", "browser");
-        Assert.Equal(staged.Available, hello.Capabilities.AvailableMcuBackends);
-        Assert.Contains("renode", hello.Capabilities.AvailableMcuBackends);
-        Assert.Contains("qemu", hello.Capabilities.AvailableMcuBackends);
+        Assert.Equal(new[] { "qemu", "renode" }, hello.Capabilities.AvailableMcuBackends);
 
         using var follower = new ClientWebSocket();
         await follower.ConnectAsync(uri, CancellationToken.None);
         Assert.False((await ScopeHelloAsync(follower, "scope", "browser")).Lease.IsSelfActiveController);
         await SubscribeScopeAsync(follower, true);
 
-        foreach (var backend in new[] { "renode", "qemu" })
+        foreach (var requested in new string?[] { null, "renode", "qemu" })
         {
+            var backend = requested ?? "qemu";
+            var id = requested ?? "default";
             var request = new McuStartHilPayload(ArenaId: "lab_flat", ProfileId: "tunnel_sentry", RobotId: 7,
-                PublishHz: 60, GdbEnabled: false, Backend: backend);
-            await SendEnvelopeAsync(controller, backend, "mcu.startHil", request);
-            var started = (await ReceiveTypeAsync(controller, "mcu.hilStatus", e => e.Id == backend, timeoutSec: 60))
+                PublishHz: 60, GdbEnabled: false, Backend: requested);
+            await SendEnvelopeAsync(controller, id, "mcu.startHil", request);
+            var started = (await ReceiveTypeAsync(controller, "mcu.hilStatus", e => e.Id == id, timeoutSec: 60))
                 .Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
             Assert.True(started.Running, started.Error);
             Assert.Equal(backend, started.Backend);

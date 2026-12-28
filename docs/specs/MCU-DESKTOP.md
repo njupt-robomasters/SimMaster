@@ -10,7 +10,7 @@
 | `linux-x64` | `SimMaster` | `resources/` |
 | `win-x64` | `SimMaster.exe` | `resources/` |
 
-在单机赛场按 P 进入席位，打开「战车与操控」，选车后进入「单片机仿真」。支持的后端由引擎上报。切换后重新启动该车的固件进程，面板显示当前倍率、负载和 CPU。F10 打开 VT13，实时示波器可导出 CSV。macOS 使用 WebGPU / WebGL2，原生光追和 USB/IP 挂载入口隐藏。
+在单机赛场按 P 进入席位，打开「战车与操控」，选车后进入「单片机仿真」。双后端包首次进入时使用 QEMU。引擎只提供 Renode 时自动选用 Renode。下次进入会沿用可用的本地选择。切换后重新启动该车的固件进程，面板显示当前倍率、负载和 CPU。F10 打开 VT13，实时示波器可导出 CSV。macOS 使用 WebGPU / WebGL2，原生光追和 USB/IP 挂载入口隐藏。
 
 桌面包根的 `openocd_proxy/bin/openocd`（Windows 带 `.exe`）供开发工具使用。macOS 的 `openocd_proxy` 是相对链接，单独移动应用后也可直接使用应用内 `Contents/Resources/runtime/openocd_proxy/bin/openocd`。配置文件在相邻的 `../scripts/`。先在对应板卡上开启 SWD。
 
@@ -49,7 +49,7 @@ codesign --verify --deep --strict "$target/SimMaster.app"
 node scripts/verify-mcu-desktop.mjs --package "$target/SimMaster.app"
 ```
 
-若包内附有原始固件，加 `--both-firmware` 逐板验证固件导入与还原。桌面验收使用静音无头窗口，依次操作真实后端切换、VT13、固件抽屉和示波器。报告、截图与 CSV 存在 `tmp/qemu-mcu-macos/verify-mcu-desktop-*/`。脚本逐点对照引擎发出的云台偏航样本，检查时间戳间隔为 10 ms。
+若包内附有原始固件，加 `--both-firmware` 逐板验证固件导入与还原。桌面验收使用静音无头窗口。脚本在点击后端标签前核对首次启动请求、状态、位姿与面板选中项，再验证切换、换车保留偏好、VT13、固件抽屉和示波器。报告、截图与 CSV 存在 `tmp/qemu-mcu-macos/verify-mcu-desktop-*/`。脚本逐点对照引擎发出的云台偏航样本，检查时间戳间隔为 10 ms。
 
 其他复验可将 `--package latest` 换成实际成品目录或应用路径。性能测试应单独运行，先停止其余测试实例。
 

@@ -437,6 +437,8 @@ function readInitialLogLevel(): LogLevel {
   return offlineLogger.getLevel();
 }
 
+const DEFAULT_MCU_BACKEND: McuBackend = 'qemu';
+
 export function createInitialDataState(hydrateFromStorage = false) {
   const hydrated = hydrateFromStorage ? readHydratedSessionInitials() : null;
   const savedPrefs = hydrateFromStorage ? readUserPreferences() : null;
@@ -478,7 +480,7 @@ export function createInitialDataState(hydrateFromStorage = false) {
     selectedTeam: (hydrated?.selectedTeam ?? 'red') as TeamSide,
     selectedRobotId: hydrated?.selectedRobotId ?? 3,
     controlSource: (hydrated?.controlSource ?? 'direct') as ControlSource,
-    mcuBackend: (savedPrefs?.mcuBackend ?? 'renode') as McuBackend,
+    mcuBackend: savedPrefs?.mcuBackend ?? DEFAULT_MCU_BACKEND,
     matchSnapshot: null as MatchSnapshot | null,
     perfStats: { ...INITIAL_PERF_STATS },
     mcuRuntime: { ...DEFAULT_MCU_RUNTIME },
@@ -544,10 +546,15 @@ interface PlayerSelection {
 
 function capabilityPatch(s: AppStoreState, capabilities: EngineCapabilities): Partial<AppStoreState> {
   const available = capabilities.availableMcuBackends;
-  const mcuBackend = available.includes(s.mcuBackend) ? s.mcuBackend : available[0] ?? s.mcuBackend;
+  // A single-runtime host may have temporarily displaced the user's selection.
+  const regainedChoice = available.length > 1 &&
+    available.some(backend => !s.capabilities.availableMcuBackends.includes(backend));
+  const preferred = regainedChoice ? readUserPreferences().mcuBackend ?? DEFAULT_MCU_BACKEND : s.mcuBackend;
+  const mcuBackend = available.includes(preferred) ? preferred : available[0] ?? s.mcuBackend;
+  // Restoring the local choice must not restart a live or followed session.
+  if (s.mcuRuntime.backend && available.includes(s.mcuRuntime.backend)) return { capabilities, mcuBackend };
   const dropMcu = available.length === 0 && s.controlSource === 'mcu';
-  if (!dropMcu && mcuBackend === s.mcuBackend &&
-      (!s.mcuRuntime.backend || available.includes(s.mcuRuntime.backend))) return { capabilities };
+  if (!dropMcu && !s.mcuRuntime.backend && mcuBackend === s.mcuBackend) return { capabilities };
   return {
     capabilities,
     ...playerSelectionPatch(s, {

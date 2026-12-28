@@ -15,8 +15,8 @@ internal sealed class McuRuntimeCatalog
     public McuRuntimeCatalog(EngineCliOptions options, string appRoot, string? repoRoot)
     {
         var packaged = Directory.Exists(Path.Combine(appRoot, "runtime", "engine"));
-        Add("renode", "renode", options.RenodeDir);
         Add("qemu", "qemu-system-arm", options.QemuDir);
+        Add("renode", "renode", options.RenodeDir);
         Available = directories.Keys.ToArray();
         CanUseOpenOcd = Available.Count > 0 &&
             McuHilBridgeSupport.ResolveOpenOcdLaunchTarget(AppContext.BaseDirectory).FileName != null;
