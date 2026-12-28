@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SimMaster.Core;
+using SimMaster.Engine.Protocol;
 using SimMaster.Engine.Services;
 using SimMaster.Sensors;
 using Xunit;
@@ -23,6 +24,17 @@ public sealed class RenderIndustrialCameraTests : IDisposable
         Directory.CreateDirectory(_tempRoot);
     }
 
+    private static JsonNode EncodePose(JsonElement pose, ulong timestamp, out double fov)
+    {
+        using var packet = new JsonPacket();
+        Assert.True(RenderIndustrialCameraProtocol.TryWritePose(pose, timestamp, packet, out fov));
+        var bytes = packet.Bytes.Span;
+        Assert.Equal(bytes.Length - 4, BinaryPrimitives.ReadInt32LittleEndian(bytes));
+        var body = JsonNode.Parse(bytes[4..])!;
+        Assert.Equal("industrial.pose", body["method"]!.GetValue<string>());
+        return body["params"]!;
+    }
+
     [Fact]
     public void Protocol_ConvertsMujocoZUpPoseToRenderYUpOrthonormalBasis()
     {
@@ -36,9 +48,11 @@ public sealed class RenderIndustrialCameraTests : IDisposable
         }
         """);
 
-        Assert.True(RenderIndustrialCameraProtocol.TryBuildPoseJson(doc.RootElement, 987_654_321UL, out var pose, out var fov));
+        var pose = EncodePose(doc.RootElement, 987_654_321UL, out var fov);
         Assert.Equal(52.5, fov, 4);
         Assert.Equal("987654321", pose["timestampNs"]!.GetValue<string>());
+        var again = EncodePose(doc.RootElement, ulong.MaxValue, out _);
+        Assert.Equal("18446744073709551615", again["timestampNs"]!.GetValue<string>());
 
         var eye = ReadArr3(pose["eye"]!);
         var fwd = ReadArr3(pose["forward"]!);
@@ -60,7 +74,7 @@ public sealed class RenderIndustrialCameraTests : IDisposable
           "fovDeg": 56.0
         }
         """);
-        Assert.True(RenderIndustrialCameraProtocol.TryBuildPoseJson(docYaw0.RootElement, 100UL, out var pose0, out _));
+        var pose0 = EncodePose(docYaw0.RootElement, 100UL, out _);
         AssertVec3Near((0.0, 0.0, 1.0), ReadArr3(pose0["forward"]!));
         AssertVec3Near((-1.0, 0.0, 0.0), ReadArr3(pose0["right"]!));
         AssertVec3Near((0.0, 1.0, 0.0), ReadArr3(pose0["up"]!));
@@ -74,7 +88,7 @@ public sealed class RenderIndustrialCameraTests : IDisposable
           "fovDeg": 56.0
         }
         """);
-        Assert.True(RenderIndustrialCameraProtocol.TryBuildPoseJson(docRev.RootElement, 200UL, out var poseRev, out _));
+        var poseRev = EncodePose(docRev.RootElement, 200UL, out _);
         AssertVec3Near((0.0, 0.0, 1.0), ReadArr3(poseRev["forward"]!));
         AssertVec3Near((1.0, 0.0, 0.0), ReadArr3(poseRev["right"]!));
         AssertVec3Near((0.0, -1.0, 0.0), ReadArr3(poseRev["up"]!));
@@ -89,7 +103,16 @@ public sealed class RenderIndustrialCameraTests : IDisposable
           { "robotId": 3, "team": "red", "isLocalPlayer": true }
         ]
         """);
-        Assert.True(RenderIndustrialCameraProtocol.TryExtractLocalRobotOwnerId(doc.RootElement, out var owner));
+        var writer = new RenderFrameWriter(EngineAssetLocator.DiscoverAssets(Path.Combine(TestPaths.FindRepoRoot(), "assets")));
+        string Owner(JsonElement robots)
+        {
+            using var packet = new JsonPacket();
+            writer.Prepare(JsonSerializer.SerializeToElement(new { robots }), packet);
+            writer.Commit();
+            return Assert.IsType<string>(writer.LocalRobotOwnerId);
+        }
+
+        var owner = Owner(doc.RootElement);
         Assert.Equal("r3", owner);
 
         using var docBlue = JsonDocument.Parse("""
@@ -97,7 +120,7 @@ public sealed class RenderIndustrialCameraTests : IDisposable
           { "robotId": 107, "team": "blue", "isLocalPlayer": true }
         ]
         """);
-        Assert.True(RenderIndustrialCameraProtocol.TryExtractLocalRobotOwnerId(docBlue.RootElement, out var blueOwner));
+        var blueOwner = Owner(docBlue.RootElement);
         Assert.Equal("b107", blueOwner);
 
         var cfg = RenderIndustrialCameraProtocol.BuildConfigureJson(

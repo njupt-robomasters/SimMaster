@@ -67,17 +67,23 @@ export async function openEngine(lab, cwd) {
     await Promise.race([closed, once(ws, 'open', { signal: AbortSignal.timeout(10000) })]);
     const waiting = new Map();
     let index = 0, pose, boards, status;
+    ws.addEventListener('close', ({ code, reason }) => {
+      for (const { reject, type } of waiting.values()) {
+        reject(new Error('Engine WebSocket closed during ' + type + ' (' + code + ') ' + reason));
+      }
+    });
     ws.addEventListener('message', event => {
       if (typeof event.data !== 'string') return;
       const { id, type, payload } = JSON.parse(event.data);
       if (type === 'mcu.hilPose') pose = payload;
       if (type === 'mcu.hilStatus') status = payload;
       if (type === 'mcu.telemetry') boards = payload.boards;
-      waiting.get(id)?.({ type, payload });
+      waiting.get(id)?.resolve({ type, payload });
     });
     async function call(type, payload, expected) {
       const id = String(++index);
-      const reply = new Promise(ok => waiting.set(id, ok));
+      assert.equal(ws.readyState, WebSocket.OPEN, 'Cannot send ' + type + ' on a closed Engine WebSocket');
+      const reply = new Promise((resolve, reject) => waiting.set(id, { resolve, reject, type }));
       try {
         ws.send(JSON.stringify({ id, type, payload }));
         const msg = await Promise.race([reply, closed, delay(55000, null, { ref: false })]);

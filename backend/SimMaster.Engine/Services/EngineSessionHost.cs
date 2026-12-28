@@ -320,56 +320,16 @@ public sealed class EngineSessionHost : IAsyncDisposable
         await _sensors.HandleBinaryFrameAsync(clientId, payload, _messenger, ct).ConfigureAwait(false);
     }
 
-    public async Task HandleTextEnvelopeAsync(
+    public Task HandleTextEnvelopeAsync(
         string connectionClientId,
         string connectionOwnerToken,
         Func<string, string, ClientIdBindResult> tryBindClientId,
-        string rawJson,
-        CancellationToken ct = default)
+        ReadOnlyMemory<byte> utf8Json,
+        CancellationToken ct = default) =>
+        _router.RouteTextEnvelopeAsync(connectionClientId, connectionOwnerToken, tryBindClientId, utf8Json, ct);
+
+    internal Task HandleSetGdbTextEnvelopeAsync(string clientId, IncomingEngineEnvelope envelope, CancellationToken ct)
     {
-        if (await TryHandleMid360TextEnvelopeAsync(connectionClientId, rawJson, ct).ConfigureAwait(false))
-            return;
-
-        if (await TryHandleSetGdbTextEnvelopeAsync(connectionClientId, rawJson, ct).ConfigureAwait(false))
-            return;
-
-        await _router.RouteTextEnvelopeAsync(connectionClientId, connectionOwnerToken, tryBindClientId, rawJson, ct).ConfigureAwait(false);
-    }
-
-    private async Task<bool> TryHandleSetGdbTextEnvelopeAsync(string clientId, string rawJson, CancellationToken ct)
-    {
-        if (string.IsNullOrEmpty(rawJson) || !rawJson.Contains("mcu.setGdb", StringComparison.Ordinal))
-            return false;
-
-        IncomingEngineEnvelope? envelope;
-        try
-        {
-            envelope = JsonSerializer.Deserialize<IncomingEngineEnvelope>(rawJson, EngineJson.Options);
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
-
-        if (envelope is null || !string.Equals(envelope.Type?.Trim(), "mcu.setGdb", StringComparison.Ordinal))
-            return false;
-
-        if (!_lease.IsActiveController(clientId))
-        {
-            var lease = _lease.GetStateForClient(clientId);
-            await SendReplyAsync(
-                clientId,
-                "control.rejected",
-                new ControlRejectedPayload(
-                    RequestType: "mcu.setGdb",
-                    Reason: "Client is in read-only follower mode. Send control.takeover to acquire control.",
-                    ActiveControllerClientId: lease.ActiveControllerClientId,
-                    LeaseEpoch: lease.LeaseEpoch),
-                reqId: envelope.Id,
-                ct).ConfigureAwait(false);
-            return true;
-        }
-
         McuOpenOcdTogglePayload? req = null;
         if (envelope.Payload.ValueKind == JsonValueKind.Object)
         {
@@ -384,47 +344,14 @@ public sealed class EngineSessionHost : IAsyncDisposable
             req = new McuOpenOcdTogglePayload(enabled, boardId, gdbPort, tclPort);
         }
 
-        await _mcu.HandleOpenOcdToggleAsync(clientId, req ?? new McuOpenOcdTogglePayload(false), envelope.Id, ct).ConfigureAwait(false);
-        return true;
+        return _mcu.HandleOpenOcdToggleAsync(clientId, req ?? new McuOpenOcdTogglePayload(false), envelope.Id, ct);
     }
 
-    private async Task<bool> TryHandleMid360TextEnvelopeAsync(string clientId, string rawJson, CancellationToken ct)
+    internal void HandleMid360TextEnvelope(IncomingEngineEnvelope envelope)
     {
-        if (string.IsNullOrEmpty(rawJson) || !rawJson.Contains("sensors.mid360Frame", StringComparison.Ordinal))
-            return false;
-
-        IncomingEngineEnvelope? envelope;
-        try
-        {
-            envelope = JsonSerializer.Deserialize<IncomingEngineEnvelope>(rawJson, EngineJson.Options);
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
-
-        if (envelope is null || !string.Equals(envelope.Type?.Trim(), "sensors.mid360Frame", StringComparison.Ordinal))
-            return false;
-
-        if (!_lease.IsActiveController(clientId))
-        {
-            var lease = _lease.GetStateForClient(clientId);
-            await SendReplyAsync(
-                clientId,
-                "control.rejected",
-                new ControlRejectedPayload(
-                    RequestType: "sensors.mid360Frame",
-                    Reason: "Client is in read-only follower mode. Send control.takeover to acquire control.",
-                    ActiveControllerClientId: lease.ActiveControllerClientId,
-                    LeaseEpoch: lease.LeaseEpoch),
-                reqId: envelope.Id,
-                ct).ConfigureAwait(false);
-            return true;
-        }
-
         var feed = _sensors.Mid360Feed;
         if (feed is null || _disposed || envelope.Payload.ValueKind != JsonValueKind.Object)
-            return true;
+            return;
 
         var payload = envelope.Payload;
         uint sensorIndex = ReadUInt32Property(payload, "sensorIndex", 0u);
@@ -483,8 +410,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
         }
         catch (FormatException) { }
         catch (ObjectDisposedException) { }
-
-        return true;
     }
 
     private static void PublishImuElement(Mid360Feed feed, int sensorIndex, long defaultTimestampNs, JsonElement imuEl)

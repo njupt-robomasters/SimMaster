@@ -4,7 +4,8 @@
 
 - `MujocoNative` 负责跨平台 `libmujoco` 3.17.0 P/Invoke 绑定与 ABI 版本强校验。
 - `MujocoModelBuilder` 按共享 `assets/arenas/<arenaId>/physics/mujoco.xml`（含 7v7 `props.xml`）与单车 `assets/robots/<profileId>/physics/mujoco.xml` 构建单车 HIL 模型，并预置 0-DOF `mocap` 远端车碰撞代理，附 `.mjb` 二进制缓存。
-- `MujocoArenaPhysicsWorld` 专供 `SimMaster.Mcu` 进程内 1 kHz 锁步，与 Renode 和 QEMU 共用同一物理步进，暴露 `ConfigureHardware`、`StepHardware`、`StepTorques`、`ReadJointState`、`ReadLinkMotion`、`ReadMuzzle`、`SyncProps`、`SyncRemotePoses` 与 60–120 Hz `CapturePoseSnapshot`。
+- `MujocoArenaPhysicsWorld` 专供 `SimMaster.Mcu` 进程内 1 kHz 锁步，与 Renode 和 QEMU 共用同一物理步进，暴露 `ConfigureHardware`、`StepHardware`、`StepTorques`、`ReadJointState`、`ReadLinkMotion`、`ReadMuzzle`、`SyncProps` 与 `SyncRemotePoses`。
+- `MujocoArenaPhysicsWorld.Snapshots.cs` 在求解器锁内复制一致样本，锁外构建字典。`CapturePoseSnapshot` 保留关节速度，`CapturePublishedPose` 提供 60–120 Hz 姿态帧字段，`CaptureScopePose` 省去示波器不读的关节字典，`CaptureRefereePose` 仅读位置和云台方位。
 - `ChassisEnergy` 与 `BallisticDispersion` 为 MCU 功率缓冲结算与发射机构初速色散提供最小共享原语。
 
 ## 运行时与 ABI 验证

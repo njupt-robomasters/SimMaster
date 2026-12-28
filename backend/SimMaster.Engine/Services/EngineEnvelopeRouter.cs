@@ -115,13 +115,13 @@ public sealed class EngineEnvelopeRouter
         string connectionClientId,
         string connectionOwnerToken,
         Func<string, string, ClientIdBindResult> tryBindClientId,
-        string rawJson,
+        ReadOnlyMemory<byte> utf8Json,
         CancellationToken ct = default)
     {
         IncomingEngineEnvelope? envelope;
         try
         {
-            envelope = JsonSerializer.Deserialize<IncomingEngineEnvelope>(rawJson, EngineJson.Options);
+            envelope = JsonSerializer.Deserialize<IncomingEngineEnvelope>(utf8Json.Span, EngineJson.Options);
         }
         catch (JsonException ex)
         {
@@ -138,6 +138,18 @@ public sealed class EngineEnvelopeRouter
 
         try
         {
+            // The debugger and text LiDAR endpoints share the normal JSON decoder
+            // and lease check. Avoid scanning every scene or referee payload twice.
+            if (type is "mcu.setGdb" or "sensors.mid360Frame")
+            {
+                if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
+                if (type == "mcu.setGdb")
+                    await _host.HandleSetGdbTextEnvelopeAsync(connectionClientId, envelope, ct).ConfigureAwait(false);
+                else
+                    _host.HandleMid360TextEnvelope(envelope);
+                return;
+            }
+
             switch (type)
             {
                 case "engine.hello":

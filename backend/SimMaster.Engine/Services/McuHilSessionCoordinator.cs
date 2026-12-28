@@ -52,6 +52,11 @@ internal sealed class McuHilSessionCoordinator(
     private readonly record struct PendingFirmwareImport(string ProfileId, McuBoard Board, string SourceElfPath);
 
     private readonly object _stateGate = new();
+    // A control handover can briefly have two WebSocket handlers in flight.
+    // Serialize replacement + application so a stale write cannot land last
+    // while the next identical message is suppressed. Don't hold _stateGate
+    // while waiting for normal solver access.
+    private readonly object _arenaSyncGate = new();
     private readonly SemaphoreSlim _mcuGate = new(1, 1);
     private readonly Dictionary<string, McuBoardTelemetryDto> _mcuBoards = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, BoardFirmwarePaths> _firmwarePaths = new(StringComparer.OrdinalIgnoreCase);
@@ -82,6 +87,7 @@ internal sealed class McuHilSessionCoordinator(
     private int _openOcdTclPort = DefaultOpenOcdTclPort;
     private string? _openOcdLastError;
     private string? _hilLastError;
+    private readonly RefereeInputCache _refereeInputs = new();
     private HilPropSyncState _lastPropSync = new();
     private RemoteRobotObstacle[] _lastRemoteObstacles = [];
     private Process? _openOcdProcess;
@@ -288,20 +294,34 @@ internal sealed class McuHilSessionCoordinator(
     {
         if (req is null || _disposed) return;
         var sync = McuHilBridgeSupport.ToHilPropSync(req);
-        MujocoArenaPhysicsWorld? world;
-        lock (_stateGate) { _lastPropSync = sync; world = _hilWorld; }
-        try { world?.SyncProps(in sync); }
-        catch (ObjectDisposedException) { }
+        lock (_arenaSyncGate)
+        {
+            MujocoArenaPhysicsWorld? world;
+            lock (_stateGate)
+            {
+                if (McuHilBridgeSupport.SamePropTargets(_lastPropSync, sync)) return;
+                _lastPropSync = sync;
+                world = _hilWorld;
+            }
+            world?.SyncProps(in sync);
+        }
     }
 
     public void HandleRemotePoses(SimRemotePosesPayload? req)
     {
         if (req?.Robots is null || _disposed) return;
         var obstacles = McuHilBridgeSupport.ToRemoteObstacles(req.Robots);
-        MujocoArenaPhysicsWorld? world;
-        lock (_stateGate) { _lastRemoteObstacles = obstacles; world = _hilWorld; }
-        try { world?.SyncRemotePoses(obstacles); }
-        catch (ObjectDisposedException) { }
+        lock (_arenaSyncGate)
+        {
+            MujocoArenaPhysicsWorld? world;
+            lock (_stateGate)
+            {
+                if (_lastRemoteObstacles.AsSpan().SequenceEqual(obstacles)) return;
+                _lastRemoteObstacles = obstacles;
+                world = _hilWorld;
+            }
+            world?.SyncRemotePoses(obstacles);
+        }
     }
 
     public void HandleVt13(McuVt13Payload? req)
@@ -310,7 +330,6 @@ internal sealed class McuHilSessionCoordinator(
         var vt13 = new Vt13State(req.Mode, req.LeftX, req.LeftY, req.RightX, req.RightY, req.Wheel,
             req.Pause, req.Fn1, req.Fn2, req.Trigger, req.MouseX, req.MouseY, req.MouseZ,
             req.MouseLeft, req.MouseRight, req.MouseMiddle, req.Keys, req.Disconnected);
-        _ = vt13.Encode();
         var remoteOnly = new Vt13State(
             Mode: req.Mode, LeftX: req.LeftX, LeftY: req.LeftY, RightX: req.RightX, RightY: req.RightY,
             Wheel: req.Wheel, Pause: req.Pause, Fn1: req.Fn1, Fn2: req.Fn2, Trigger: req.Trigger,
@@ -1063,6 +1082,10 @@ internal sealed class McuHilSessionCoordinator(
                     McuHilBridgeSupport.ApplyStartedBoardsLocked(
                         _mcuBoards, _firmwarePaths, ecu, mipsOverridesCopy,
                         startedSim, armedDebugBoard, _openOcdGdbPort, openOcdConnected, openOcdFault);
+                    // A controller takeover can update the arena while the
+                    // emulator boots. Apply the latest values before deduping.
+                    if (!ReferenceEquals(propSync, _lastPropSync)) world.SyncProps(in _lastPropSync);
+                    if (!ReferenceEquals(remoteObstacles, _lastRemoteObstacles)) world.SyncRemotePoses(_lastRemoteObstacles);
                     _hilWorld = world;
                     _mcuSimulation = startedSim;
                     _hilPublishCts = pubCts;
@@ -1209,6 +1232,7 @@ internal sealed class McuHilSessionCoordinator(
     private async Task RunPublishLoopAsync(MujocoArenaPhysicsWorld world, McuSimulation sim, double publishHz, CancellationToken ct)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1.0 / Math.Clamp(publishHz, 60.0, 120.0)));
+        var publisher = new McuPosePublisher();
         int tick = 0;
         try
         {
@@ -1272,7 +1296,7 @@ internal sealed class McuHilSessionCoordinator(
                 }
 
                 HilRobotPoseSnapshot pose;
-                try { pose = world.CapturePoseSnapshot(); } catch (ObjectDisposedException) { break; }
+                try { pose = world.CapturePublishedPose(); } catch (ObjectDisposedException) { break; }
 
                 // Refresh RefereeState pose (0x0203 robot_pos, 0x020B ground_robot_position) and UnixTimeUs (~20 Hz)
                 // even in FreeRoam / idle stages when no MatchSnapshot changes arrive via sim.refereeSync.
@@ -1290,14 +1314,13 @@ internal sealed class McuHilSessionCoordinator(
                 }
 
                 IReadOnlyList<McuBoardTelemetryDto> boardsSnapshot;
-                IReadOnlyList<McuMotorTelemetryDto>? motorsDto;
                 string phase;
                 string debugBoard;
                 int gdbPort;
                 lock (_stateGate)
                 {
                     if (!ReferenceEquals(_mcuSimulation, sim)) break;
-                    motorsDto = McuHilBridgeSupport.ApplySnapshotToBoardsLocked(
+                    McuHilBridgeSupport.ApplySnapshotToBoardsLocked(
                         _mcuBoards, _firmwarePaths, snap, sim.IsRunning, localScale,
                         _debugBoard, _openOcdGdbPort, IsOpenOcdAliveLocked(), _openOcdLastError,
                         _boardFaultOverrides);
@@ -1309,7 +1332,7 @@ internal sealed class McuHilSessionCoordinator(
 
                 if (getMessenger() is { } messenger)
                 {
-                    var posePayload = McuHilBridgeSupport.BuildPosePayload(pose, sim, snap, localScale, sysCpu, phase, debugBoard, gdbPort, boardsSnapshot, motorsDto, shots);
+                    var posePayload = publisher.BuildPosePayload(pose, sim, snap, localScale, sysCpu, phase, debugBoard, gdbPort, boardsSnapshot, shots);
                     await messenger.BroadcastAsync("mcu.hilPose", posePayload, ct: ct).ConfigureAwait(false);
                     if (++tick % 6 == 0)
                         await messenger.BroadcastAsync("mcu.telemetry", new McuTelemetryEventPayload(boardsSnapshot), ct: ct).ConfigureAwait(false);
@@ -1460,8 +1483,13 @@ internal sealed class McuHilSessionCoordinator(
         }
     }
 
-    private IReadOnlyList<McuBoardTelemetryDto> GetBoardsSnapshotLocked() =>
-        _mcuBoards.Values.OrderBy(b => b.BoardId, StringComparer.Ordinal).ToArray();
+    private IReadOnlyList<McuBoardTelemetryDto> GetBoardsSnapshotLocked()
+    {
+        var boards = _mcuBoards.Values.ToArray();
+        if (boards.Length > 1)
+            Array.Sort(boards, static (a, b) => string.CompareOrdinal(a.BoardId, b.BoardId));
+        return boards;
+    }
 
     private bool IsOpenOcdAliveLocked()
     {
@@ -1599,8 +1627,8 @@ internal sealed class McuHilSessionCoordinator(
         }
         return McuHilBridgeSupport.BuildMcuInputs(
             ctx, world, voltage, friction, resistanceMilliOhm, remoteObstacles, preCapturedPose,
-            chassisUnlimitedPower, superCapEnabled, muzzleSpeedRangeMps, ballisticDispersionDistM)
-            with { ScopeEnabled = hasScopeSubscribers() };
+            chassisUnlimitedPower, superCapEnabled, muzzleSpeedRangeMps, ballisticDispersionDistM,
+            hasScopeSubscribers(), _refereeInputs);
     }
 
     private async Task BroadcastStatusAndTelemetryAsync(string clientId, McuHilStatusDto status, string? reqId, CancellationToken ct)

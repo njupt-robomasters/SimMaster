@@ -4,12 +4,21 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using SimMaster.Core;
 using SimMaster.Engine.Services;
+using SimMaster.Engine.Protocol;
 using Xunit;
 
 namespace SimMaster.Engine.Tests;
 
 public sealed class RenderPropProtocolTests
 {
+    private static JsonNode WriteProps(JsonElement props)
+    {
+        using var packet = new JsonPacket();
+        RenderPropProtocol.Write(packet.Writer, RenderPropProtocol.Read(props));
+        packet.Writer.Flush();
+        return JsonNode.Parse(packet.Bytes.Span)!;
+    }
+
     [Fact]
     public void MapsBothSidesOfAllFiveDevicesWithoutRecomputingCoreKinematics()
     {
@@ -29,7 +38,7 @@ public sealed class RenderPropProtocolTests
           "blueCoreStage":7,"blueCoreColor":[0,2,3],"blueCoreJoints":{"lift":97,"roll":45}
         }
         """);
-        var rpc = RenderPropProtocol.BuildPropsSetStateJson(doc.RootElement);
+        var rpc = WriteProps(doc.RootElement);
         Assert.True(rpc["authoritative"]!.GetValue<bool>());
         Assert.Equal(0.65, rpc["redBaseOpening"]!.GetValue<double>());
         Assert.Equal(116, rpc["redBaseOffsetMm"]!.GetValue<double>());
@@ -68,7 +77,7 @@ public sealed class RenderPropProtocolTests
         using var doc = JsonDocument.Parse("""
         {"powerRuneTeam":"blue", "powerRuneLitMask":4, "powerRuneLockedMask":1, "powerRuneAngleRad":1.1}
         """);
-        var rpc = RenderPropProtocol.BuildPropsSetStateJson(doc.RootElement);
+        var rpc = WriteProps(doc.RootElement);
         Assert.Equal(0, rpc["redRuneStage"]!.GetValue<int>());
         Assert.Equal(1, rpc["blueRuneStage"]!.GetValue<int>());
         Assert.Equal(4, rpc["blueRuneMask"]!.GetValue<int>());
