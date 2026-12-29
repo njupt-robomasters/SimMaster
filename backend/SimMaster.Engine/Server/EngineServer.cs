@@ -194,6 +194,7 @@ public sealed partial class EngineServer : IClientMessenger, IAsyncDisposable
         });
 
         var credential = pairing ?? _access.LocalToken;
+        MapRender(app);
         if (pairing is null)
         {
             MapLocalManagement(app);

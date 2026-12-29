@@ -70,6 +70,26 @@ public sealed class EngineAccessTests : IDisposable
     }
 
     [Fact]
+    public async Task RenderRouteNeverAcceptsUrlCredentialsOrForeignOrigins()
+    {
+        await using var engine = Server();
+        await engine.StartAsync();
+        var address = new Uri(new Uri(engine.WebSocketUrl), "/render");
+        var ticket = EngineAccess.NewToken();
+        await Forbidden(address + "?ticket=" + ticket, ticket, "https://team.example");
+        foreach (var origin in new[] { "https://team.example", "https://other.example" })
+        {
+            using var socket = new ClientWebSocket();
+            socket.Options.SetRequestHeader("Origin", origin);
+            socket.Options.AddSubProtocol("simmaster-render-v2");
+            socket.Options.AddSubProtocol("ticket." + ticket);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var error = await Assert.ThrowsAsync<WebSocketException>(() => socket.ConnectAsync(address, timeout.Token));
+            Assert.Contains("403", error.Message);
+        }
+    }
+
+    [Fact]
     public async Task PrivateIpcAndStandaloneEndpointsAreIsolated()
     {
         var secret = EngineAccess.NewToken();
