@@ -33,6 +33,23 @@ python cad/scripts/build.py --robot wheel_leg --robot-source <source-directory>
 - `--export-patched-step` 额外写出可供 CAD 软件检视的修补图纸，默认落入本地 `cad/patched/` 和其 `props/` 子目录。使用 `--cad-dir` 可切换输出根目录。
 - `--robot` 通过 `lib/robots.py` 导入 `wheel_leg` 或 `tunnel_sentry`。输入结构和投稿要求见[机器人包指南](../docs/robot-package-guide.md)。
 
+### 机器人零件分组
+
+有源图时，STEP、DAE 和 MSH 导入共用 `lib/robot_parts.py`，先按共享边拆件，再按加工方向归组。STEP 可用文件名显式标注成品件。仅有量化 Meshopt GLB 时，安装上述 Python 依赖和仓库的 Web 依赖后，在根目录运行以下命令。输入为含 `robot.json` 和 MJCF 的完整机器人目录。
+
+```sh
+python -m unittest discover -s cad/scripts/tests
+python -m cad.scripts.lib.robot_models assets/robots/wheel_leg \
+  --output tmp/robot-parts/wheel_leg/model --report tmp/robot-parts/wheel_leg/parts.json --verify
+python -m cad.scripts.lib.robot_models assets/robots/tunnel_sentry \
+  --output tmp/robot-parts/tunnel_sentry/model --report tmp/robot-parts/tunnel_sentry/parts.json --verify
+```
+
+- 加工仅涉及一对相对面，含同轴台阶孔、沉孔和盲孔，归 `plate`。侧孔、侧向槽、多面加工件和可辨认的车削五金归 `cnc`。控制板上的插座跟随控制板。
+- `lib/robot_hardware.py` 按毫米级外形、挂点和同连杆装配关系识别成品。电机、裁判硬件、后灯外壳和传感器壳固定黑色阳极。轮胎与麦轮胶辊为黑色 `rubber`，轴销独立。发射机构中相邻且各有驱动的两只直径 60 mm 胶轮为白色 `friction_rubber`。
+- 报告按连杆列出原区段、首个三角面编号、中心和包围盒尺寸（MJCF 局部毫米）、分组及判据。已简化的网格可能缺失细孔或将接触件合并，新增设备应结合图纸复核报告。
+- `--output` 只写模型和材质表。同连杆同材质共用一个图元，`extras.cadTriangleOffsets` 保存合并前的区段边界。`--verify` 重读导出文件，逐面核对顶点、绕序、法线、UV、灯窗和号码贴，并比对节点、关节绑定及内嵌纹理。替换正式资产后按下文更新清单。
+
 ## 3. 赛场加工步骤
 
 1. `lib/step_import.py` 读取 STEP、去图层、构建 XCAF 场景，保护装甲、灯带、关节和外露件，剔除遮蔽紧固件。7V7 校验上表中的原始文件摘要。
