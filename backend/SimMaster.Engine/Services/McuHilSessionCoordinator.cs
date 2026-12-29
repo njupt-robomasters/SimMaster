@@ -20,7 +20,7 @@ internal readonly record struct SessionContextSnapshot(
 /// </summary>
 internal sealed class McuHilSessionCoordinator(
     UserDataPaths paths,
-    AssetSlotPaths assets,
+    Func<AssetSlotPaths> getAssets,
     McuRuntimeCatalog runtimes,
     RollingLogger logger,
     RollingLogBuffer mcuLogs,
@@ -954,12 +954,13 @@ internal sealed class McuHilSessionCoordinator(
         {
             try
             {
+                var assets = getAssets();
                 var descriptor = EngineAssetLocator.ResolveRobotDescriptor(assets, ctx.ProfileId);
                 lock (_stateGate)
                     mipsOverridesCopy = BuildProfileMipsOverridesLocked(descriptor.ProfileId);
                 fault = McuHilBridgeSupport.ValidateEcuPackage(descriptor, ctx.ProfileId, paths.ConfigDir, _backend, runtimeDir, out var packageDir, out var ecu);
                 if (fault is null && packageDir is not null && ecu is not null)
-                    fault = await BootSimulationUnlockedAsync(ctx, packageDir, descriptor, ecu, _backend, runtimeDir, mipsOverridesCopy, propSync, remoteObstacles, lastVt13, publishHz, ct).ConfigureAwait(false);
+                    fault = await BootSimulationUnlockedAsync(ctx, assets, packageDir, descriptor, ecu, _backend, runtimeDir, mipsOverridesCopy, propSync, remoteObstacles, lastVt13, publishHz, ct).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -973,7 +974,7 @@ internal sealed class McuHilSessionCoordinator(
     }
 
     private async Task<string?> BootSimulationUnlockedAsync(
-        SessionContextSnapshot ctx, string packageDir, RobotPackageDescriptor descriptor, EcuPackage ecu,
+        SessionContextSnapshot ctx, AssetSlotPaths assets, string packageDir, RobotPackageDescriptor descriptor, EcuPackage ecu,
         string backend, string runtimeDir,
         Dictionary<string, McuBoardOverride> mipsOverridesCopy, HilPropSyncState propSync,
         RemoteRobotObstacle[] remoteObstacles, Vt13State lastVt13, double publishHz, CancellationToken ct)
@@ -1411,7 +1412,7 @@ internal sealed class McuHilSessionCoordinator(
     {
         var profileMips = BuildProfileMipsMapLocked(profileId);
         _boardFaultOverrides.Clear();
-        McuHilBridgeSupport.InitializeBoardsLocked(_mcuBoards, _firmwarePaths, assets, paths.ConfigDir, profileId, profileMips, logWarn);
+        McuHilBridgeSupport.InitializeBoardsLocked(_mcuBoards, _firmwarePaths, getAssets(), paths.ConfigDir, profileId, profileMips, logWarn);
 
         if (!string.IsNullOrEmpty(_debugBoard))
         {
@@ -1467,7 +1468,7 @@ internal sealed class McuHilSessionCoordinator(
         error = null;
         try
         {
-            descriptor = EngineAssetLocator.ResolveRobotDescriptor(assets, profileId);
+            descriptor = EngineAssetLocator.ResolveRobotDescriptor(getAssets(), profileId);
             var packageDir = descriptor.DirectoryPath;
             if (string.IsNullOrWhiteSpace(packageDir) || !Directory.Exists(packageDir))
             {

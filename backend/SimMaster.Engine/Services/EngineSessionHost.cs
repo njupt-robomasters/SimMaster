@@ -31,7 +31,9 @@ public sealed class EngineSessionHost : IAsyncDisposable
 {
     private readonly UserDataPaths _paths;
     private readonly bool _embedded;
-    private readonly AssetSlotPaths _assets;
+    private volatile AssetSlotPaths _assets;
+    internal AssetBlobStore AssetStore { get; }
+    internal AssetSlotPaths AssetView => _assets;
     private readonly RollingLogger _logger;
     private readonly RollingLogBuffer _engineLogs = new(3000);
     private readonly RollingLogBuffer _mcuLogs = new(2000);
@@ -130,7 +132,14 @@ public sealed class EngineSessionHost : IAsyncDisposable
         _logger = new RollingLogger(_paths.LogsDir, SimMaster.Core.LogLevel.Info, componentName: "SimMaster.Engine", filePrefix: "SimMasterEngine");
         LogInfo("BOOT", $"SimMaster.Engine v{EngineProtocolConstants.EngineVersion} initializing (PID={Environment.ProcessId}, config={_paths.ConfigDir}, logs={_paths.LogsDir}, cache={_paths.CacheDir})");
 
-        _assets = EngineAssetLocator.DiscoverAssets(options.AssetsDir);
+        // A missing explicit or portable tree must never inherit assets from a parent checkout.
+        var root = options.AssetsDir;
+        if (string.IsNullOrWhiteSpace(root) && EnginePackage.IsStandalone(_paths.AppRootDir))
+            root = Path.Combine(_paths.AppRootDir, "assets");
+        _assets = string.IsNullOrWhiteSpace(root)
+            ? EngineAssetLocator.DiscoverAssets(null)
+            : AssetSlotLocator.FromRoot(root);
+        AssetStore = new AssetBlobStore(_paths.CacheDir, _assets.AssetManifestPath is null ? null : _assets, UpdateAssets);
         _mcuRuntimes = new McuRuntimeCatalog(options, _paths.AppRootDir, _assets.RepoRoot);
         _activeProfileId = EngineAssetLocator.ResolveDefaultProfileId(_assets);
 
@@ -145,12 +154,20 @@ public sealed class EngineSessionHost : IAsyncDisposable
         _sensors = new SensorsBridgeCoordinator(options, _assets, LogInfo, LogWarn, _lease,
             getMessenger: () => _messenger, getProfileId: () => ActiveProfileId);
         _mcu = new McuHilSessionCoordinator(
-            _paths, _assets, _mcuRuntimes, _logger, _mcuLogs, LogInfo, LogWarn,
+            _paths, () => AssetView, _mcuRuntimes, _logger, _mcuLogs, LogInfo, LogWarn,
             GetSessionContext, UpdateActiveArenaContext, () => _messenger, () => _lease.HasMcuScopeSubscribers);
         _mcu.CdcChannelsChanged += OnMcuCdcChannelsChanged;
         _router = new EngineEnvelopeRouter(this, _lease, _mcu, _sensors, _uptime);
 
         _mcu.InitializeBoardsFromCatalog(_activeProfileId);
+    }
+
+    private void UpdateAssets(AssetSlotPaths assets)
+    {
+        _assets = assets;
+        _render.UpdateAssets(assets);
+        _sensors.UpdateAssets(assets);
+        if (!_mcu.IsRunning) _mcu.InitializeBoardsFromCatalog(ActiveProfileId);
     }
 
     private void OnMcuCdcChannelsChanged(IReadOnlyList<CdcChannel> channels)
@@ -215,7 +232,9 @@ public sealed class EngineSessionHost : IAsyncDisposable
             Sensors: GetSensorsStatus(),
             McuBoards: GetMcuBoardsSnapshot(),
             SystemUserName: _messenger?.IsLocalClient(clientId) == true ? ResolveSystemUserName() : null,
-            HostMode: _embedded ? "desktop-embedded" : "standalone");
+            HostMode: _embedded ? "desktop-embedded" : "standalone",
+            AssetsLocal: AssetStore.Local,
+            AssetsOverridden: AssetStore.Overridden);
     }
 
     public EngineStatePushPayload BuildFullStateSnapshot() => new(
@@ -866,6 +885,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
         try
         {
             await Task.WhenAll(shutdownTasks).WaitAsync(TimeSpan.FromMilliseconds(3200)).ConfigureAwait(false);
+            AssetStore.ReleaseViews(message => LogWarn("ASSETS", message));
         }
         catch (TimeoutException)
         {

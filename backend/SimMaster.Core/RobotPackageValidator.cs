@@ -283,13 +283,17 @@ public static class RobotPackageValidator
         Require(size > 0 && size <= binary.BaseStream.Length - 28 && binary.ReadUInt32() == 0x4E4F534A, "invalid GLB JSON chunk");
         using var gltf = JsonDocument.Parse(binary.ReadBytes(size));
         var doc = gltf.RootElement;
-        var buffer = Field(doc, "buffers").EnumerateArray().Single();
+        var buffers = Field(doc, "buffers");
+        Require(buffers.GetArrayLength() == 1 || IsEmbeddedMeshopt(doc, buffers), "invalid GLB buffers");
+        var buffer = buffers[0];
+        if (doc.TryGetProperty("images", out var images))
+            foreach (var image in images.EnumerateArray())
+                Require(!image.TryGetProperty("uri", out _), "GLB images must be embedded");
         Require(!buffer.TryGetProperty("uri", out _), "GLB buffers must be embedded");
         var length = binary.ReadUInt32();
         Require(binary.ReadUInt32() == 0x004E4942 && binary.BaseStream.Length - binary.BaseStream.Position == length &&
             length - Field(buffer, "byteLength").GetUInt32() <= 3, "invalid GLB binary chunk");
-        var nodes = Field(doc, "nodes").EnumerateArray().Select(node => Text(node, "name")).ToHashSet();
-        Require(nodes.Contains("base_link") && Field(doc, "nodes").GetArrayLength() <= 28, "expected base_link and at most 28 GLB nodes");
+        var nodes = CheckLinks(Field(doc, "nodes"));
         foreach (var link in bindings.EnumerateObject()) Require(nodes.Contains(link.Name), $"missing GLB node '{link.Name}'");
         var names = Field(slots.RootElement, "materials");
         foreach (var material in Field(doc, "materials").EnumerateArray())
@@ -297,6 +301,55 @@ public static class RobotPackageValidator
             var name = Text(material, "name");
             Require(names.TryGetProperty(name, out _), $"missing material '{name}'");
         }
+    }
+
+    private static bool IsEmbeddedMeshopt(JsonElement doc, JsonElement buffers)
+    {
+        // The second virtual buffer describes decoded bytes. It has no external data source.
+        const string ext = "EXT_meshopt_compression";
+        if (buffers.GetArrayLength() != 2 ||
+            !Field(doc, "extensionsRequired").EnumerateArray().Any(item => item.GetString() == ext)) return false;
+        var fallback = buffers[1];
+        if (fallback.TryGetProperty("uri", out _) || Field(fallback, "byteLength").GetInt32() is < 1 or > 128 * 1024 * 1024 ||
+            !Field(Field(Field(fallback, "extensions"), ext), "fallback").GetBoolean()) return false;
+        bool found = false;
+        foreach (var view in Field(doc, "bufferViews").EnumerateArray())
+        {
+            var index = Field(view, "buffer").GetInt32();
+            if (index == 0) continue;
+            if (index != 1 || Field(Field(Field(view, "extensions"), ext), "buffer").GetInt32() != 0) return false;
+            found = true;
+        }
+        return found;
+    }
+
+    private static HashSet<string> CheckLinks(JsonElement raw)
+    {
+        // Match render/assets/resident.cpp. A quantized mesh-only child is baked
+        // into its parent, so it does not consume a separate transform slot.
+        var children = new HashSet<int>();
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        int count = raw.GetArrayLength();
+        foreach (var node in raw.EnumerateArray())
+            if (node.TryGetProperty("children", out var list))
+                foreach (var child in list.EnumerateArray())
+                {
+                    var index = child.GetInt32();
+                    Require(index >= 0 && index < count && children.Add(index), "invalid GLB child index");
+                }
+        int links = 0;
+        for (var index = 0; index < count; ++index)
+        {
+            var node = raw[index];
+            if (node.TryGetProperty("name", out var name) && name.GetString() is { Length: > 0 } value)
+                names.Add(value);
+            else if (children.Contains(index) && node.TryGetProperty("mesh", out _) &&
+                     (!node.TryGetProperty("children", out var list) || list.GetArrayLength() == 0))
+                continue;
+            ++links;
+        }
+        Require(names.Contains("base_link") && links <= 28, "expected base_link and at most 28 GLB links");
+        return names;
     }
 
     private static McuBoardSpec[] ReadBoards(string file, HashSet<string> bodies)

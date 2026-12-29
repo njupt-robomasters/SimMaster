@@ -329,7 +329,7 @@ public sealed class EngineEnvelopeRouter
 
         _host.LogInfo("WS", $"Client hello: id={resolvedId}, kind={kind}, label={hello.ClientLabel}, active={reg.ActiveControllerClientId}, epoch={reg.LeaseEpoch}, total={reg.ConnectedClientsCount}");
 
-        await _host.SendReplyAsync(resolvedId, "engine.welcome", _host.BuildWelcomePayload(resolvedId, kind), reqId, ct).ConfigureAwait(false);
+        await _host.SendReplyAsync(resolvedId, "engine.welcome", _host.BuildWelcomePayload(resolvedId, kind) with { AssetSession = connectionOwnerToken }, reqId, ct).ConfigureAwait(false);
         await _host.SendReplyAsync(resolvedId, "engine.statePush", _host.BuildFullStateSnapshot(), null, ct).ConfigureAwait(false);
 
         if (reg.LeaseChanged && _host.Messenger is { } messenger)

@@ -9,7 +9,7 @@ namespace SimMaster.Engine.Protocol;
 /// </summary>
 public static class EngineProtocolConstants
 {
-    public const string EngineVersion = "1.0.0";
+    public static readonly string EngineVersion = typeof(EngineProtocolConstants).Assembly.GetName().Version!.ToString(3);
     public const int EngineApiVersion = 2;
     public const int ProtocolVersion = 1;
     public const int DefaultPort = 18740;
@@ -206,7 +206,10 @@ public sealed record EngineWelcomePayload(
     IReadOnlyList<McuBoardTelemetryDto> McuBoards,
     string? SystemUserName = null,
     int EngineApiVersion = EngineProtocolConstants.EngineApiVersion,
-    string HostMode = "standalone");
+    string HostMode = "standalone",
+    bool AssetsLocal = false,
+    bool AssetsOverridden = false,
+    string? AssetSession = null);
 
 public sealed record EngineControlTakeoverReq(
     string ClientId,

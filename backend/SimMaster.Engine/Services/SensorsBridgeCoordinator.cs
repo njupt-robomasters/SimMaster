@@ -52,7 +52,8 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
     }
 
     private readonly EngineCliOptions _options;
-    private readonly AssetSlotPaths _assets;
+    private volatile AssetSlotPaths _assets;
+    internal void UpdateAssets(AssetSlotPaths assets) => _assets = assets;
     private readonly string _appRoot;
     private readonly string _settingsFilePath;
     private readonly Action<string, string> _logInfo;
