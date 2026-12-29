@@ -451,7 +451,7 @@ export function resolveEffectiveAppVersion(appVersion, versionInfo) {
   return appVersion;
 }
 
-export function isSelfContainedEngineDir(engineDir, spec) {
+function isSelfContainedEngineDir(engineDir, spec) {
   if (!engineDir || !exists(engineDir)) return false;
   const required = [
     spec.engineBin,
@@ -473,7 +473,7 @@ export function isSelfContainedEngineDir(engineDir, spec) {
   }
 }
 
-export function isCompleteRenodeRuntimeDir(renodeDir, spec) {
+function isCompleteRenodeRuntimeDir(renodeDir, spec) {
   if (!isPortableRenodeInstalled(renodeDir, spec.renodeBin)) return false;
   const required = [
     'SimMaster.RenodePlugins.dll',
@@ -1644,7 +1644,7 @@ export async function packageWebRelease(sources, opts, releaseVer) {
       `[package-desktop] Verified Cloudflare Pages <= 25 MiB/file gate (${cfSizeStats.fileCount} files; ${largestSummary})`,
     );
 
-    if (!opts.skipZip || opts.webOnly) {
+    if (!opts.skipZip) {
       await fs.mkdir(distDir, { recursive: true });
       await createZipArchive(stageDir, destZip, { posixExec: false });
       await pruneOldDistArchives(distDir, /^SimMaster-.+-web\.zip$/i, zipName);
@@ -1655,7 +1655,7 @@ export async function packageWebRelease(sources, opts, releaseVer) {
     }
 
     await publishUnpackedArtifact(stageDir, unpackedRoot, webBaseName, 'unpacked web');
-    return destZip;
+    return opts.skipZip ? null : destZip;
   } finally {
     if (exists(stageDir)) {
       await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
@@ -2251,14 +2251,15 @@ async function main() {
   );
 
   if (opts.dryRun) {
-    // Verify Python zipfile availability even in dry-run
-    const py = resolvePythonCommand();
-    console.log(`[package-desktop] Archive:   Python zipfile (${py.bin}${py.prefixArgs.length ? ' ' + py.prefixArgs.join(' ') : ''}, ZIP_DEFLATED level 6 + PK\\x03\\x04 gate)`);
+    if (!opts.skipZip) {
+      const py = resolvePythonCommand();
+      console.log(`[package-desktop] Archive:   Python zipfile (${py.bin}${py.prefixArgs.length ? ' ' + py.prefixArgs.join(' ') : ''}, ZIP_DEFLATED level 6 + PK\\x03\\x04 gate)`);
+    }
     console.log('[package-desktop] Planned outputs (symmetric 2-dir layout: release/dist/ + release/unpacked/):');
     if (!opts.skipWeb) {
       console.log(`  - ${path.join(webUnpackedDir, 'index.html')} (lock-safe suffix -2/-3 if in use)`);
       console.log(`  - ${path.join(webUnpackedDir, '_headers')} (Cloudflare Pages publish-root headers beside index.html)`);
-      if (!opts.skipZip || opts.webOnly) {
+      if (!opts.skipZip) {
         console.log(`  - ${path.join(distDir, webZipName)} (root contains _headers beside index.html; <= 25 MiB/file gate)`);
       }
       if (sources.sharedAssets) {
@@ -2276,7 +2277,11 @@ async function main() {
         console.log(`  - ${path.join(distDir, desktopArchiveName)}`);
       }
     }
-    console.log(`  - ${path.join(distDir, 'SHA256SUMS.txt')}`);
+    if (!opts.skipZip) console.log(`  - ${path.join(distDir, 'SHA256SUMS.txt')}`);
+    if (opts.webOnly) {
+      console.log('[package-desktop] Dry run complete.');
+      return;
+    }
 
     const mac = opts.spec.platformDir === 'macos';
     const localesDir = mac
@@ -2335,8 +2340,10 @@ async function main() {
   }
 
   await fs.mkdir(opts.releaseDir, { recursive: true });
-  await fs.mkdir(distDir, { recursive: true });
-  await cleanupObsoleteReleaseArtifacts(opts.releaseDir);
+  if (!opts.skipZip) {
+    await fs.mkdir(distDir, { recursive: true });
+    await cleanupObsoleteReleaseArtifacts(opts.releaseDir);
+  }
 
   if (!opts.skipWeb) {
     await packageWebRelease(sources, opts, releaseVer);
@@ -2346,7 +2353,8 @@ async function main() {
     await runDeterministicAssembler(opts, sources, effectiveAppVersion, releaseVer);
   }
 
-  if ((!opts.skipZip && !opts.webOnly && !opts.skipWeb && versionInfo.isTagBuild)) {
+  if (opts.skipZip) return;
+  if (!opts.webOnly && !opts.skipWeb && versionInfo.isTagBuild) {
     await pruneStaleDistArchives(distDir, releaseVer);
   }
   const checksumLines = await writeSha256Sums(distDir);
