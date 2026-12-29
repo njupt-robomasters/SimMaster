@@ -89,7 +89,6 @@ function createFakeLocalEngineWs(assetInfo: Pick<EngineWelcomePayload, 'assetsLo
             cameraWidth: 1280,
             cameraHeight: 720,
             cameraFps: 60,
-            cameraSource: 'threejs-stream',
             cameraBandwidthMbps: 0,
             cdcSerialAttached: false,
             mid360UdpEnabled: false,

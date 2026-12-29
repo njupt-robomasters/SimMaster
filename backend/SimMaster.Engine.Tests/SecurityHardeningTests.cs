@@ -354,7 +354,7 @@ public sealed class SecurityHardeningTests : IDisposable
 
             var rgba = new byte[64 * 64 * 4];
             var smic = SmicFrameParser.Encode(SmicCodec.Rgba8, 64, 64, 1_000UL, 1, rgba);
-            await coordinator.HandleBinaryFrameAsync("ctrl-1", smic, messenger: null);
+            await coordinator.HandleBinaryFrameAsync("ctrl-1", "test-socket", smic, messenger: null);
 
             var finalStatus = coordinator.GetStatus();
             Assert.False(finalStatus.UsbipListening);

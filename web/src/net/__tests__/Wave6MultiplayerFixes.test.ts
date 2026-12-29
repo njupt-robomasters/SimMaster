@@ -252,7 +252,7 @@ describe('P0-1: BroadcastChannel Same-Origin Transport & LAN WS Host/Join', () =
                   render: { available: false, running: false, width: 0, height: 0 },
                   sensors: {
                     enabled: false, usbipPort: 3240, usbipListening: false, cameraMode: 'uvc-mjpeg',
-                    cameraWidth: 1280, cameraHeight: 720, cameraFps: 60, cameraSource: 'threejs-stream',
+                    cameraWidth: 1280, cameraHeight: 720, cameraFps: 60,
                     cameraBandwidthMbps: 0, cdcSerialAttached: false, mid360UdpEnabled: false,
                     mid360TargetHost: '127.0.0.1', mid360TargetPort: 56301, mid360PointsPerSec: 0,
                     selectedWslDistro: '', availableWslDistros: [], lastError: null,

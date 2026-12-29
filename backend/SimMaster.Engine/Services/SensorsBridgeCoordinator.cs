@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -121,7 +120,6 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
 
     private bool _sensorsEnabled;
     private string _cameraMode = "hikvision-u3v";
-    private string _cameraSource = "threejs-stream";
     private bool _cdcSerialEnabled;
     private bool _mid360UdpEnabled;
     private string _mid360TargetHost = "127.0.0.1";
@@ -425,17 +423,6 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
         }
     }
 
-    public static string ClassifyBinaryFrameRequestType(ReadOnlySpan<byte> span)
-    {
-        if (span.Length >= 4)
-        {
-            var magic = BinaryPrimitives.ReadUInt32LittleEndian(span[..4]);
-            if (magic == EngineProtocolConstants.SmldMagic) return "binary.smld";
-            if (magic == EngineProtocolConstants.SmicMagic) return "binary.smic";
-        }
-        return "binary.frame";
-    }
-
     public SensorsBridgeStatusDto GetStatus()
     {
         var camStats = _cameraBridge.GetStats();
@@ -510,7 +497,6 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
                 CameraWidth: effectiveWidth,
                 CameraHeight: effectiveHeight,
                 CameraFps: targetFps,
-                CameraSource: _cameraSource,
                 CameraBandwidthMbps: camStats.BandwidthMbps,
                 CdcSerialAttached: serialAttached,
                 Mid360UdpEnabled: _mid360UdpEnabled && _mid360Bridge is not null
@@ -705,85 +691,6 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
         }
     }
 
-    public async Task HandleBinaryFrameAsync(
-        string clientId,
-        ReadOnlyMemory<byte> payload,
-        IClientMessenger? messenger,
-        CancellationToken ct = default)
-    {
-        if (_disposed) return;
-
-        if (_lease is not null && !_lease.IsActiveController(clientId))
-        {
-            if (messenger is not null)
-            {
-                var lease = _lease.GetStateForClient(clientId);
-                await messenger.SendToClientAsync(
-                    clientId,
-                    "control.rejected",
-                    new ControlRejectedPayload(
-                        RequestType: ClassifyBinaryFrameRequestType(payload.Span),
-                        Reason: "Client is in read-only follower mode. Send control.takeover to acquire control.",
-                        ActiveControllerClientId: lease.ActiveControllerClientId,
-                        LeaseEpoch: lease.LeaseEpoch),
-                    ct: ct).ConfigureAwait(false);
-            }
-            return;
-        }
-
-        if (TryHandleMid360BinaryFrame(payload.Span, out var isSmldMagic, out var smldErr))
-            return;
-
-        if (isSmldMagic)
-        {
-            if (!_disposed && messenger is not null && !string.IsNullOrWhiteSpace(smldErr))
-            {
-                await messenger.SendToClientAsync(
-                    clientId,
-                    "engine.error",
-                    new EngineErrorPayload("SMLD_FRAME_ERROR", smldErr, "binary.smld"),
-                    ct: ct).ConfigureAwait(false);
-            }
-            return;
-        }
-
-        if (!_cameraBridge.IngestFrame(payload.Span, out _, out var err)
-            && !_disposed
-            && messenger is not null
-            && !string.IsNullOrWhiteSpace(err))
-        {
-            await messenger.SendToClientAsync(
-                clientId,
-                "engine.error",
-                new EngineErrorPayload("SMIC_FRAME_ERROR", err, "binary.smic"),
-                ct: ct).ConfigureAwait(false);
-        }
-    }
-
-    private bool TryHandleMid360BinaryFrame(ReadOnlySpan<byte> span, out bool isSmldMagic, out string? error)
-    {
-        error = null;
-        isSmldMagic = span.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(span[..4]) == EngineProtocolConstants.SmldMagic;
-        if (!isSmldMagic) return false;
-        if (_disposed) return true;
-
-        Mid360Feed? feed;
-        lock (_stateGate)
-        {
-            if (_disposed) return true;
-            feed = _mid360Feed;
-        }
-        if (feed is null) return true;
-        try
-        {
-            return feed.TryPublishBinaryFrame(span, out _, out error);
-        }
-        catch (ObjectDisposedException)
-        {
-            return true;
-        }
-    }
-
     public async Task HandleConfigureAsync(
         string clientId,
         SensorsConfigurePayload? req,
@@ -855,12 +762,6 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
                 if (req.CameraWidth is >= 64 and <= 1440) _sensorSettings.CameraWidth = req.CameraWidth.Value & ~1;
                 if (req.CameraHeight is >= 64 and <= 1080) _sensorSettings.CameraHeight = req.CameraHeight.Value & ~1;
                 if (req.CameraFps is >= 10 and <= 240) _sensorSettings.CameraFps = req.CameraFps.Value;
-                if (!string.IsNullOrWhiteSpace(req.CameraSource))
-                {
-                    _cameraSource = string.Equals(req.CameraSource, "render-shm", StringComparison.OrdinalIgnoreCase)
-                        ? "render-shm"
-                        : "threejs-stream";
-                }
                 if (req.SelectedWslDistro is not null)
                 {
                     _selectedWslDistro = req.SelectedWslDistro.Trim();

@@ -71,7 +71,6 @@ const MOCK_WELCOME: EngineWelcomePayload = {
     cameraWidth: 1280,
     cameraHeight: 1024,
     cameraFps: 90,
-    cameraSource: 'threejs-stream',
     cameraBandwidthMbps: 18.4,
     cdcSerialAttached: true,
     mid360UdpEnabled: true,

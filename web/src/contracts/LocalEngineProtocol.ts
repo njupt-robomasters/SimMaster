@@ -5,7 +5,6 @@ import type {
   MatchSnapshot,
   McuBoardTelemetry,
   SensorsBridgeStatus,
-  SensorSerialNodeInfo,
   SightGraphicPrimitive,
 } from './ISimulationSession';
 
@@ -16,7 +15,7 @@ export const LOCAL_ENGINE_PORT_RANGE = [18740, 18741, 18742, 18743, 18744] as co
 export const LOCAL_ENGINE_PROTOCOL_VERSION = 1;
 
 /**
- * Binary header for Three.js secondary industrial camera -> SimMaster.Engine/Sensors bridge.
+ * Binary header for Web and native industrial cameras -> SimMaster.Engine/Sensors bridge.
  * 32-byte little-endian header:
  *  0..3:   uint32 magic = 0x534D4943 ("SMIC")
  *  4..7:   uint32 codec (1 = MJPEG, 2 = H264 AnnexB, 3 = RGBA8, 4 = BayerRG8)
@@ -567,7 +566,6 @@ export interface SensorsConfigurePayload {
   cameraWidth?: number | null;
   cameraHeight?: number | null;
   cameraFps?: number | null;
-  cameraSource?: 'threejs-stream' | 'render-shm' | null;
   selectedWslDistro?: string | null;
   mid360UdpEnabled?: boolean | null;
   mid360TargetHost?: string | null;
@@ -576,14 +574,12 @@ export interface SensorsConfigurePayload {
   usbipPort?: number | null;
   cameraExposureMs?: number | null;
   cameraGainDb?: number | null;
-  cameraNodes?: string[] | null;
   cameraVendorProduct?: string | null;
   cameraModelName?: string | null;
   cameraSerialNumber?: string | null;
   cameraCustomName?: string | null;
   cameraDeviceName?: string | null;
   cameraSymlink?: string | null;
-  serialNodes?: SensorSerialNodeInfo[] | null;
   serialVendorProduct?: string | null;
   serialDeviceName?: string | null;
   serialSerialNumber?: string | null;

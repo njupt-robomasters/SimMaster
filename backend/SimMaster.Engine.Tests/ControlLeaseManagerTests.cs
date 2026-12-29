@@ -62,6 +62,26 @@ public sealed class ControlLeaseManagerTests
     }
 
     [Fact]
+    public void ControllerOwnershipFollowsTheLiveSocketThroughReconnectAndTakeover()
+    {
+        var lease = new ControlLeaseManager();
+        Assert.True(lease.TryRegisterClient("driver", "electron", null, "first", out _));
+        Assert.True(lease.OwnsControllerConnection("driver", "first"));
+        var grant = lease.CaptureController("driver", "first")!;
+
+        Assert.True(lease.TryRegisterClient("driver", "electron", null, "second", out _, replaceExistingOwner: true));
+        Assert.True(grant.Revoked.IsCancellationRequested);
+        Assert.False(lease.OwnsControllerConnection("driver", "first"));
+        Assert.True(lease.OwnsControllerConnection("driver", "second"));
+
+        Assert.True(lease.TryRegisterClient("viewer", "browser", null, "third", out _));
+        Assert.False(lease.OwnsControllerConnection("viewer", "third"));
+        Assert.True(lease.Takeover("viewer", "handoff", "third").Succeeded);
+        Assert.False(lease.OwnsControllerConnection("driver", "second"));
+        Assert.True(lease.OwnsControllerConnection("viewer", "third"));
+    }
+
+    [Fact]
     public void Takeover_RejectsUnknownClient()
     {
         var lease = new ControlLeaseManager();

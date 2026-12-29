@@ -47,14 +47,22 @@ public sealed class ControlLeaseManager
         get { lock (_gate) return _activeControllerClientId; }
     }
 
+    private bool OwnsControllerConnectionLocked(string clientId, string connectionToken) =>
+        _activeControllerClientId == clientId && _clientOwnerTokens.TryGetValue(clientId, out var owner) &&
+        owner == connectionToken;
+
+    internal bool OwnsControllerConnection(string clientId, string connectionToken)
+    {
+        lock (_gate) return OwnsControllerConnectionLocked(clientId, connectionToken);
+    }
+
     internal ControllerGrant? CaptureController(string clientId, string connectionToken)
     {
         lock (_gate)
         {
-            if (_activeControllerClientId != clientId || !_clientOwnerTokens.TryGetValue(clientId, out var owner)
-                || owner != connectionToken) return null;
+            if (!OwnsControllerConnectionLocked(clientId, connectionToken)) return null;
             _grantLifetime ??= new CancellationTokenSource();
-            return new ControllerGrant(clientId, owner, _leaseEpoch, _grantLifetime.Token);
+            return new ControllerGrant(clientId, connectionToken, _leaseEpoch, _grantLifetime.Token);
         }
     }
 

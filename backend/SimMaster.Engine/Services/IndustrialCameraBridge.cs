@@ -95,6 +95,12 @@ public static class SmicFrameParser
             return false;
         }
 
+        if (payloadLength < available)
+        {
+            error = $"Unexpected trailing bytes after the SMIC payload ({available - payloadLength}).";
+            return false;
+        }
+
         header = new SmicFrameHeader(
             magic,
             (SmicCodec)rawCodec,
@@ -125,7 +131,7 @@ public static class SmicFrameParser
 
 /// <summary>
 /// Decodes compressed (MJPEG / optional H264) or raw RGBA8 SMIC binary frames received from
-/// Three.js secondary industrial camera over WebSocket and bridges them into SimMaster.Sensors.CameraStream
+/// either viewport over WebSocket and bridges them into SimMaster.Sensors.CameraStream
 /// (for UVC MJPEG/YUY2 and Hikvision USB3 Vision RGB8/BGR8/BayerRG8 -> WSL/Linux).
 /// </summary>
 public sealed class IndustrialCameraBridge
@@ -146,9 +152,7 @@ public sealed class IndustrialCameraBridge
     private long _totalBytes;
     private long _windowBytes;
     private bool _hasLastSeq;
-    private bool _lastFrameWasNative;
     private uint _lastSeq;
-    private ulong _lastNativeSeq;
     private int _lastWidth;
     private int _lastHeight;
     private SmicCodec _lastCodec;
@@ -226,10 +230,9 @@ public sealed class IndustrialCameraBridge
 
         lock (_gate)
         {
-            if (_hasLastSeq && !_lastFrameWasNative && header.Seq > _lastSeq + 1)
+            if (_hasLastSeq && header.Seq > _lastSeq + 1)
                 _droppedFrames += header.Seq - _lastSeq - 1;
             _hasLastSeq = true;
-            _lastFrameWasNative = false;
             _lastSeq = header.Seq;
             _lastWidth = width;
             _lastHeight = height;
@@ -354,47 +357,6 @@ public sealed class IndustrialCameraBridge
                 ArrayPool<byte>.Shared.Return(rentedBgra);
         }
 
-        return true;
-    }
-
-    /// <summary>
-    /// Zero-copy native BGRA8 ingress for Diligent RT (<c>render.exe</c>) shared-memory camera frames.
-    /// Bypasses WebSocket framing, RGBA->BGRA swizzling, and JPEG encode/decode completely.
-    /// </summary>
-    public bool IngestNativeBgraFrame(int width, int height, long timestampNs, ulong seq, byte[] bgraPixels)
-    {
-        if (width < 2 || height < 2 || width > SmicFrameParser.MaxDimension || height > SmicFrameParser.MaxDimension)
-            return false;
-        int requiredBytes = checked(width * height * 4);
-        if (bgraPixels is null || bgraPixels.Length < requiredBytes)
-            return false;
-
-        var nowTicks = Stopwatch.GetTimestamp();
-        CameraStream? stream;
-        lock (_gate)
-        {
-            if (_hasLastSeq && _lastFrameWasNative && seq > _lastNativeSeq + 1)
-                _droppedFrames += (long)(seq - _lastNativeSeq - 1);
-            _hasLastSeq = true;
-            _lastFrameWasNative = true;
-            _lastNativeSeq = seq;
-            _lastSeq = unchecked((uint)seq);
-            _lastWidth = width;
-            _lastHeight = height;
-            _lastCodec = SmicCodec.Rgba8;
-            _totalFrames++;
-            _decodedFrames++;
-            _totalBytes += requiredBytes;
-            RecordWindowUnlocked(nowTicks, requiredBytes);
-            stream = _targetStream;
-        }
-
-        var industrialFrame = new IndustrialFrame(width, height, timestampNs, bgraPixels);
-        FrameDecoded?.Invoke(industrialFrame);
-        if (stream is not null)
-        {
-            PublishToCameraStream(stream, industrialFrame);
-        }
         return true;
     }
 

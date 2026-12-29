@@ -53,6 +53,18 @@ public sealed class IndustrialCameraBridgeTests
     }
 
     [Fact]
+    public void SmicParser_RejectsTrailingBytesBeforeUpdatingSensorState()
+    {
+        var bridge = new IndustrialCameraBridge();
+        var packet = SmicFrameParser.Encode(SmicCodec.Rgba8, 2, 2, 1000, 1, new byte[16]);
+        Assert.False(bridge.IngestFrame([..packet, 0], out _, out var error));
+        Assert.Contains("trailing", error);
+        Assert.Equal(0, bridge.GetStats().TotalFrames);
+        Assert.True(bridge.IngestFrame(packet, out _, out _));
+        Assert.Equal(1, bridge.GetStats().TotalFrames);
+    }
+
+    [Fact]
     public async Task Bridge_IngestsRgba8_SwizzlesToBgra8_AndPublishesToCameraStream()
     {
         var stream = new CameraStream { Settings = new IndustrialCameraSettings(64, 64, 60, 2000, 0) };

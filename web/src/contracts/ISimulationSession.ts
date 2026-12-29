@@ -322,7 +322,6 @@ export interface SensorsBridgeStatus {
   cameraWidth: number;
   cameraHeight: number;
   cameraFps: number;
-  cameraSource: 'threejs-stream' | 'render-shm';
   cameraBandwidthMbps: number;
   cdcSerialAttached: boolean;
   mid360UdpEnabled: boolean;

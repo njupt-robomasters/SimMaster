@@ -117,6 +117,23 @@ public sealed class EngineEnvelopeRouter
 
         try
         {
+            if ((type is "logs.bundleRequest" or "logs.setPolicy") && _host.Messenger?.IsLocalClient(connectionClientId) != true)
+            {
+                await _host.SendReplyAsync(connectionClientId, "engine.error",
+                    new EngineErrorPayload("FORBIDDEN", "Local diagnostics only."), reqId, ct);
+                return;
+            }
+
+            // New commands require the current controller by default. The renderer also captures
+            // a revocable grant for the lifetime of its separate data connection.
+            if (type is not ("engine.hello" or "engine.ping" or "control.takeover" or "mcu.scopeSubscribe"
+                or "sensors.wslList" or "logs.bundleRequest") && CanonicalClientMessageTypes.Contains(type)
+                && !_lease.OwnsControllerConnection(connectionClientId, connectionOwnerToken))
+            {
+                await RejectControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false);
+                return;
+            }
+
             switch (type)
             {
                 case "engine.hello":
@@ -134,49 +151,40 @@ public sealed class EngineEnvelopeRouter
                     break;
 
                 case "sim.startArena":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     var startArenaReq = DeserializeOrDefault<SimStartArenaPayload>(envelope.Payload);
                     await _host.HandleStartArenaAsync(startArenaReq, reqId, connectionClientId, ct).ConfigureAwait(false);
                     break;
 
                 case "sim.playerAction":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     await _host.HandlePlayerActionAsync(DeserializeOrDefault<SimPlayerActionPayload>(envelope.Payload), ct).ConfigureAwait(false);
                     break;
 
                 case "sim.refereeCommand":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     await _host.HandleRefereeCommandAsync(DeserializeOrDefault<SimRefereeCommandPayload>(envelope.Payload), ct).ConfigureAwait(false);
                     break;
 
                 case "sim.refereeSync":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     await _host.HandleRefereeSyncAsync(connectionClientId, DeserializeOrDefault<MatchSnapshotDto>(envelope.Payload), ct).ConfigureAwait(false);
                     break;
 
                 case "sim.propSync":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     // This throttled subset is only for HIL collisions. Rendering consumes frame.props.
                     _mcu.HandlePropSync(DeserializeOrDefault<SimPropSyncPayload>(envelope.Payload));
                     break;
 
                 case "sim.remotePoses":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     _mcu.HandleRemotePoses(DeserializeOrDefault<SimRemotePosesPayload>(envelope.Payload));
                     break;
 
                 case "mcu.startHil":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     await _mcu.HandleStartHilAsync(connectionClientId, DeserializeOrDefault<McuStartHilPayload>(envelope.Payload), reqId, ct).ConfigureAwait(false);
                     break;
 
                 case "mcu.stopHil":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     await _mcu.HandleStopHilAsync(connectionClientId, DeserializeOrDefault<McuStopHilPayload>(envelope.Payload), reqId, ct).ConfigureAwait(false);
                     break;
 
                 case "mcu.updateConfig":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     _mcu.HandleUpdateConfig(DeserializeOrDefault<McuUpdateConfigPayload>(envelope.Payload));
                     if (!string.IsNullOrEmpty(reqId))
                         await _host.SendReplyAsync(connectionClientId, "mcu.hilStatus", _mcu.GetStatusSnapshot(), reqId, ct).ConfigureAwait(false);
@@ -188,43 +196,35 @@ public sealed class EngineEnvelopeRouter
                     break;
 
                 case "mcu.loadFirmware":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     await _mcu.HandleLoadFirmwareAsync(connectionClientId, DeserializeOrDefault<McuLoadFirmwarePayload>(envelope.Payload), reqId, ct).ConfigureAwait(false);
                     break;
 
                 case "mcu.resetBoard":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     await _mcu.HandleResetBoardAsync(connectionClientId, DeserializeOrDefault<McuResetBoardPayload>(envelope.Payload), reqId, ct).ConfigureAwait(false);
                     break;
 
                 case "mcu.setGdb":
                 case "mcu.openOcdToggle":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     await _mcu.HandleOpenOcdToggleAsync(connectionClientId, DeserializeOrDefault<McuOpenOcdTogglePayload>(envelope.Payload), reqId, ct).ConfigureAwait(false);
                     break;
 
                 case "mcu.vt13":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     _mcu.HandleVt13(DeserializeOrDefault<McuVt13Payload>(envelope.Payload));
                     break;
 
                 case "mcu.triggerHit":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     _mcu.HandleTriggerHit(DeserializeOrDefault<McuTriggerHitPayload>(envelope.Payload));
                     break;
 
                 case "mcu.clearCustomUi":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     _mcu.HandleClearCustomUi();
                     break;
 
                 case "sensors.mid360Frame":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
-                    _host.HandleMid360TextEnvelope(envelope);
+                    _sensors.HandleMid360TextEnvelope(envelope);
                     break;
 
                 case "sensors.configure":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     await _sensors.HandleConfigureAsync(connectionClientId, DeserializeOrDefault<SensorsConfigurePayload>(envelope.Payload), _host.ActiveProfileId, reqId, _host.Messenger, ct).ConfigureAwait(false);
                     break;
 
@@ -244,23 +244,10 @@ public sealed class EngineEnvelopeRouter
                     break;
 
                 case "logs.bundleRequest":
-                    if (_host.Messenger?.IsLocalClient(connectionClientId) != true)
-                    {
-                        await _host.SendReplyAsync(connectionClientId, "engine.error",
-                            new EngineErrorPayload("FORBIDDEN", "Local diagnostics only."), reqId, ct);
-                        return;
-                    }
                     await _host.HandleLogsBundleRequestAsync(connectionClientId, reqId, ct).ConfigureAwait(false);
                     break;
 
                 case "logs.setPolicy":
-                    if (_host.Messenger?.IsLocalClient(connectionClientId) != true)
-                    {
-                        await _host.SendReplyAsync(connectionClientId, "engine.error",
-                            new EngineErrorPayload("FORBIDDEN", "Local diagnostics only."), reqId, ct);
-                        return;
-                    }
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     _host.HandleLogsSetPolicy(DeserializeOrDefault<EngineLogsSetPolicyPayload>(envelope.Payload));
                     break;
 
@@ -378,13 +365,6 @@ public sealed class EngineEnvelopeRouter
                 reqId,
                 ct).ConfigureAwait(false);
         }
-    }
-
-    private async Task<bool> EnsureActiveControllerAsync(string clientId, string requestType, string? reqId, CancellationToken ct)
-    {
-        if (_lease.IsActiveController(clientId)) return true;
-        await RejectControllerAsync(clientId, requestType, reqId, ct).ConfigureAwait(false);
-        return false;
     }
 
     private async Task RejectControllerAsync(string clientId, string requestType, string? reqId, CancellationToken ct)

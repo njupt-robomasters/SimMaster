@@ -136,7 +136,6 @@ function makeSensorsStatus(overrides: Partial<SensorsBridgeStatus> = {}): Sensor
     cameraWidth: 640,
     cameraHeight: 480,
     cameraFps: 30,
-    cameraSource: 'threejs-stream',
     cameraBandwidthMbps: 0,
     cdcSerialAttached: false,
     mid360UdpEnabled: false,

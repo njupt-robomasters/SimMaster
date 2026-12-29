@@ -13,7 +13,7 @@
 - `Services/McuRuntimeCatalog.cs` 检查运行时和代理，按 QEMU、Renode 的优先顺序公开可用后端。首次启动未指定后端时选择首项，后续省略时沿用上次选择。应用内引擎隔离开发目录，WS 客户端无法传入模拟器路径。
 - `Services/McuHilSessionCoordinator.cs` & `SensorsBridgeCoordinator.cs`：1 kHz Renode / QEMU + MuJoCo HIL 协调、WSL2/Linux USB/IP 相机/串口自动挂载与 MID-360 点云桥接。
 - `Services/RefereeInputCache.cs` 按不可变比赛快照、槽位和地图复用裁判映射，每次刷新位姿、队友与时间。`Services/McuPosePublisher.cs` 在单个 HIL 会话内共享示波器与姿态帧的遥测数据。
-- `Services/IndustrialCameraBridge.cs` & `EngineAssetLocator.cs`：解析前端 32 字节 `SMIC` 帧喂给 `CameraStream`，以及多形态资产路径解析。
+- `SensorsBridgeCoordinator.Ingress.cs` 统一接收两种视口的 `SMIC` 帧、`SMLD` 点云和 IMU 样本。`IndustrialCameraBridge.cs` 解码相机帧，`EngineAssetLocator.cs` 解析资产路径。
 - `Services/RenderProcessManager.cs`、`RenderChild.cs` 和 `GpuEnumerator.cs` 管理独立 `render` 的进程与设备发现。首次握手异步探测设备，握手中的 `gpus` 和 `render.adapterDetails` 来自同一快照。探测结束前或无设备时为空，发现设备后通过 `render.status` 更新。启动异常回传两条诊断管道的尾部并写入引擎日志。
 - `Services/RenderTunnel.cs` 使用短期单次凭据把独立 WebSocket 与具体进程、控制连接和租约代次绑定。接管、同标识替换和断开会同步撤销授权并关闭隧道。引擎只转发字节。客户端和渲染器交换 [Render Protocol v2](../../proto/render-v2.md)，场景与控制由二者解释。
 - `Protocol/JsonPacket.cs` 为引擎广播租用 UTF-8 缓冲区，等待全部发送完成再归还。测试原生链路时指定 `SIMMASTER_TEST_RENDER` 为本机编译的 `render` 路径并运行 `RenderLifecycleTests`。

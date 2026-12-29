@@ -27,6 +27,16 @@ public sealed class LocalEngineProtocolParityTests : IDisposable
     }
 
     [Theory]
+    [InlineData(typeof(EngineHelloPayload), "EngineHelloPayload")]
+    [InlineData(typeof(EngineWelcomePayload), "EngineWelcomePayload")]
+    [InlineData(typeof(AssetEntry), "EngineAssetEntry")]
+    [InlineData(typeof(AssetPlan), "EngineAssetPlan")]
+    [InlineData(typeof(AssetDelta), "EngineAssetDelta")]
+    [InlineData(typeof(SensorsConfigurePayload), "SensorsConfigurePayload")]
+    [InlineData(typeof(SensorsBridgeStatusDto), "SensorsBridgeStatus")]
+    [InlineData(typeof(SensorSerialNodeInfoDto), "SensorSerialNodeInfo")]
+    [InlineData(typeof(CameraLiveSettingsDto), "CameraLiveSettings")]
+    [InlineData(typeof(SensorsWslListResponseDto), "SensorsWslListResponse")]
     [InlineData(typeof(EngineRenderConfigurePayload), "EngineRenderConfigurePayload")]
     [InlineData(typeof(RenderStatusDto), "RenderProcessStatus")]
     [InlineData(typeof(RenderAdapterDetailDto), "RenderAdapterDetail")]
@@ -43,9 +53,14 @@ public sealed class LocalEngineProtocolParityTests : IDisposable
     [InlineData(typeof(McuEnergyTelemetryDto), "McuEnergyTelemetry")]
     [InlineData(typeof(McuBatteryTelemetryDto), "McuBatteryTelemetry")]
     [InlineData(typeof(McuCapacitorTelemetryDto), "McuCapacitorTelemetry")]
-    public void McuWireFields_MatchPublicTypeScriptContract(Type dto, string name)
+    public void WireFields_MatchPublicTypeScriptContract(Type dto, string name)
     {
-        var file = name == "EngineCapabilities" ? "EngineCapabilities.ts" : "LocalEngineProtocol.ts";
+        var file = name switch
+        {
+            "EngineCapabilities" => "EngineCapabilities.ts",
+            "SensorsBridgeStatus" or "SensorSerialNodeInfo" or "CameraLiveSettings" => "ISimulationSession.ts",
+            _ => "LocalEngineProtocol.ts"
+        };
         var path = Path.Combine(TestPaths.FindRepoRoot(), "web", "src", "contracts", file);
         var declaration = Regex.Match(File.ReadAllText(path),
             @"export interface " + name + @"\s*\{(?<fields>.*?)\r?\n\}", RegexOptions.Singleline);

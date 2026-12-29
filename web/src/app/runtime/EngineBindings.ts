@@ -1,4 +1,4 @@
-import { DEFAULT_WEB_CAPABILITIES, type EngineCapabilities } from '@/contracts';
+import { DEFAULT_WEB_CAPABILITIES, LOCAL_ENGINE_PROTOCOL_VERSION, type EngineCapabilities } from '@/contracts';
 import { resolveLanguagePreference } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { offlineLogger } from '@/logging';
@@ -122,7 +122,7 @@ export class EngineBindings {
             isSecureContext: this.context.shell.isSecureContext(),
           };
           s.applyEngineWelcome({
-            protocolVersion: 1,
+            protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
             engineVersion: snap.engineVersion ?? '',
             engineApiVersion: snap.engineApiVersion ?? 0,
             hostMode: snap.hostMode ?? 'standalone',
