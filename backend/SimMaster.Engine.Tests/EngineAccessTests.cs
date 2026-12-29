@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Net.WebSockets;
 using System.Text.Json;
+using SimMaster.Engine.Protocol;
 using SimMaster.Engine.Server;
 using SimMaster.Engine.Services;
 using Xunit;
@@ -67,6 +68,24 @@ public sealed class EngineAccessTests : IDisposable
             var message = JsonSerializer.Deserialize<JsonElement>(buffer.AsSpan(0, used));
             if (message.TryGetProperty("id", out var id) && id.GetString() == "hi") return message;
         }
+    }
+
+    [Fact]
+    public void LanWireViewRemovesHostPathsInEveryEnvelopeWithoutChangingLocalData()
+    {
+        var board = new McuBoardTelemetryDto("up", "up", "main", @"C:\Users\operator\test.elf",
+            false, 0, 100, 0, false, 0, 0, 0, 0, "/Users/operator/cannot-start");
+        var render = new RenderStatusDto(true, false, 0, 0,
+            Error: "render (exitCode=7)\nstderr: missing /Users/operator/lib.driver");
+        var payload = new EngineStatePushPayload(McuBoards: [board], Render: render, SystemUserName: "operator");
+        var lan = JsonSerializer.SerializeToElement(payload, EngineOutboundJson.For(false));
+        Assert.DoesNotContain("operator", lan.GetRawText());
+        Assert.Equal("test.elf", lan.GetProperty("mcuBoards")[0].GetProperty("firmwarePath").GetString());
+        Assert.Contains("exitCode=7", lan.GetProperty("render").GetProperty("error").GetString());
+        Assert.DoesNotContain("operator", JsonSerializer.Serialize(render, EngineOutboundJson.For(false)));
+        var local = JsonSerializer.SerializeToElement(payload, EngineOutboundJson.For(true));
+        Assert.Equal(render.Error, local.GetProperty("render").GetProperty("error").GetString());
+        Assert.Equal(board.FirmwarePath, local.GetProperty("mcuBoards")[0].GetProperty("firmwarePath").GetString());
     }
 
     [Fact]
@@ -172,6 +191,11 @@ public sealed class EngineAccessTests : IDisposable
         using var paired = await Connect(ws, code, "http://localhost");
         var welcome = await Hello(paired, code);
         Assert.Equal("engine.welcome", welcome.GetProperty("type").GetString());
+        foreach (var board in welcome.GetProperty("payload").GetProperty("mcuBoards").EnumerateArray())
+        {
+            var firmware = board.GetProperty("firmwarePath").GetString();
+            Assert.Equal(Path.GetFileName(firmware), firmware);
+        }
         Assert.False(welcome.GetProperty("payload").TryGetProperty("systemUserName", out var user)
                      && user.ValueKind == JsonValueKind.String);
         foreach (var type in new[] { "logs.bundleRequest", "logs.setPolicy" })

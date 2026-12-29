@@ -302,7 +302,7 @@ public sealed partial class EngineServer : IClientMessenger, IAsyncDisposable
         if (!_connections.TryGetValue(clientId, out var conn))
             return;
 
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(requestId, type, payload), EngineJson.Options);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(requestId, type, payload), EngineOutboundJson.For(conn.IsLoopback));
         await conn.SendAsync(bytes, ct).ConfigureAwait(false);
     }
 
@@ -320,7 +320,8 @@ public sealed partial class EngineServer : IClientMessenger, IAsyncDisposable
         }
         if (first is null) return;
         using var packet = new JsonPacket();
-        JsonSerializer.Serialize(packet.Writer, new OutgoingEngineEnvelope<T>(null, type, payload), EngineJson.Options);
+        var message = new OutgoingEngineEnvelope<T>(null, type, payload);
+        JsonSerializer.Serialize(packet.Writer, message, EngineOutboundJson.For(first.IsLoopback));
         packet.Writer.Flush();
         if (others is null)
         {
@@ -330,8 +331,14 @@ public sealed partial class EngineServer : IClientMessenger, IAsyncDisposable
 
         var tasks = new Task[others.Count + 1];
         tasks[0] = first.SendAsync(packet.Bytes, ct);
+        byte[]? alternate = null;
         for (int i = 0; i < others.Count; i++)
-            tasks[i + 1] = others[i].SendAsync(packet.Bytes, ct);
+        {
+            var target = others[i];
+            var bytes = target.IsLoopback == first.IsLoopback ? packet.Bytes
+                : alternate ??= JsonSerializer.SerializeToUtf8Bytes(message, EngineOutboundJson.For(target.IsLoopback));
+            tasks[i + 1] = target.SendAsync(bytes, ct);
+        }
         await Task.WhenAll(tasks).ConfigureAwait(false);
     }
 
@@ -342,7 +349,7 @@ public sealed partial class EngineServer : IClientMessenger, IAsyncDisposable
         if (targets.Length == 1)
         {
             var payload = payloadFactory(targets[0].ClientId);
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(null, type, payload), EngineJson.Options);
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(null, type, payload), EngineOutboundJson.For(targets[0].IsLoopback));
             await targets[0].SendAsync(bytes, ct).ConfigureAwait(false);
             return;
         }
@@ -352,7 +359,7 @@ public sealed partial class EngineServer : IClientMessenger, IAsyncDisposable
         {
             var conn = targets[i];
             var payload = payloadFactory(conn.ClientId);
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(null, type, payload), EngineJson.Options);
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(null, type, payload), EngineOutboundJson.For(conn.IsLoopback));
             tasks[i] = conn.SendAsync(bytes, ct);
         }
         await Task.WhenAll(tasks).ConfigureAwait(false);
