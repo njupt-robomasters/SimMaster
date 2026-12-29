@@ -205,17 +205,18 @@ function matchSha256SumsAsset(assets) {
   );
 }
 
-async function fetchWithTimeout(fetchImpl, url, options = {}, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS) {
+async function fetchWithTimeout(fetchImpl, url, options = {}, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, consume) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   if (typeof timer.unref === 'function') {
     timer.unref();
   }
   try {
-    return await fetchImpl(url, {
+    const response = await fetchImpl(url, {
       ...options,
       signal: controller.signal,
     });
+    return consume ? await consume(response) : response;
   } finally {
     clearTimeout(timer);
   }
@@ -250,12 +251,12 @@ async function checkForReleaseUpdate({
     const get = (url) => fetchWithTimeout(fetchImpl, url, {
       headers: { 'User-Agent': DEFAULT_USER_AGENT, Accept: 'application/vnd.github+json' },
       method: 'GET',
-    }, timeoutMs);
+    }, timeoutMs, async (res) => res?.ok ? { ok: true, body: await res.json() } : res);
     response = await get(apiUrl);
     if (response?.status === 404) {
       response = await get(apiUrl.replace('/latest', '?per_page=1'));
       if (response?.ok) {
-        const releases = await response.json();
+        const releases = response.body;
         return {
           status: Array.isArray(releases) ? 'no-stable-release' : 'offline',
           currentVersion: cleanCurrent,
@@ -268,7 +269,7 @@ async function checkForReleaseUpdate({
       status: 'offline',
       currentVersion: cleanCurrent,
       repo: resolvedRepo,
-      reason: err && err.name === 'AbortError' ? 'timeout' : 'network-error',
+      reason: err?.name === 'AbortError' ? 'timeout' : err instanceof SyntaxError ? 'invalid-json' : 'network-error',
       error: err ? String(err.message || err) : 'network error',
     };
   }
@@ -282,19 +283,7 @@ async function checkForReleaseUpdate({
     };
   }
 
-  let release;
-  try {
-    release = await response.json();
-  } catch (err) {
-    return {
-      status: 'offline',
-      currentVersion: cleanCurrent,
-      repo: resolvedRepo,
-      reason: 'invalid-json',
-      error: err ? String(err.message || err) : 'invalid json',
-    };
-  }
-
+  const release = response.body;
   const tagName = typeof release?.tag_name === 'string' ? release.tag_name.trim() : '';
   if (release?.draft || release?.prerelease) {
     return { status: 'no-stable-release', currentVersion: cleanCurrent, repo: resolvedRepo };

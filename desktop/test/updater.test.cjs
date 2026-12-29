@@ -1172,3 +1172,17 @@ test('stable release discovery distinguishes empty, throttled and missing deskto
   assets.push({ name: 'SimMaster-v1.0.0-osx-arm64.zip', browser_download_url: 'https://example.invalid/app' });
   assert.equal((await check()).assetUrl, 'https://example.invalid/app');
 });
+
+test('the check timeout covers reading the GitHub response body', async () => {
+  const result = await checkForReleaseUpdate({
+    currentVersion: '0.1.0', timeoutMs: 25,
+    fetchImpl: async (_url, { signal }) => ({
+      ok: true,
+      json: () => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => resolve({}), 500);
+        signal.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason); });
+      }),
+    }),
+  });
+  assert.equal(result.reason, 'timeout');
+});

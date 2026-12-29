@@ -486,7 +486,7 @@ export function MainMenuPanel({ onOpenSettings, readSplashText }: MainMenuPanelP
                   </span>
                 )}
                 {!isDesktopApp && (
-                  <span data-app-browser className="hidden @[360px]:inline text-[#8DA6C2]">
+                  <span data-app-browser className={APP_BUILD_VERSION.length <= 13 ? 'hidden @[370px]:inline text-[#8DA6C2]' : 'hidden'}>
                     · {formatCompactBrowserVersion()}
                   </span>
                 )}
@@ -496,13 +496,13 @@ export function MainMenuPanel({ onOpenSettings, readSplashText }: MainMenuPanelP
                 className="flex w-full min-w-0 whitespace-nowrap items-center gap-x-2 text-[11px] leading-tight text-[#6C84A0]"
                 data-open-source-footer
               >
-                <span className="hidden @[325px]:inline">
-                  {isEn ? 'MIT code · CC BY-NC-SA 4.0 assets' : '代码 MIT · 资产 CC BY-NC-SA 4.0'}
+                <span className="hidden @[350px]:inline">
+                  {isEn ? 'Code MIT · Assets CC BY-NC-SA 4.0' : '代码 MIT · 资产 CC BY-NC-SA 4.0'}
                 </span>
-                <span className="hidden @[270px]:inline @[325px]:hidden">MIT · CC BY-NC-SA 4.0</span>
-                <span aria-hidden="true" className="hidden @[270px]:inline text-[#3C5675]">·</span>
+                <span className="hidden @[305px]:inline @[350px]:hidden">MIT · CC BY-NC-SA 4.0</span>
+                <span aria-hidden="true" className="hidden @[305px]:inline text-[#3C5675]">·</span>
                 <span className="shrink-0 text-[#7CE6FC]/90 group-hover:text-[#BDF3FF] group-hover:underline transition-colors">
-                  {isEn ? 'About & Open-Source Notices ▸' : '关于与开源声明 ▸'}
+                  {isEn ? 'About & Licenses ▸' : '关于与开源声明 ▸'}
                 </span>
               </div>
             </button>
