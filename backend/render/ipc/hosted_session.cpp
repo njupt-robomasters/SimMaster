@@ -28,8 +28,9 @@ class DiligentRenderer final : public IHostedRenderer {
     std::unique_ptr<Scene> scene;
     OffscreenTargets main, sensor;
     std::vector<ProjectileRenderState> resting;
+    uint32_t restingRevision = 0;
     uint64_t vram = 0;
-    bool rays = false, warmed = false;
+    bool rays = false, warmed = false, rayFailure = false;
 
     void updateResting(const std::vector<ProjectileRenderState> &shots) {
         if (resting.size() > shots.size()) {
@@ -87,10 +88,12 @@ class DiligentRenderer final : public IHostedRenderer {
         settings = config;
         settings.primary.limits = Scene::limits(g.device, kSessionColorFormat);
         auto &state = settings.primary;
-        if (state.rt >= 2 && !rays) {
-            notify("render.rayFallback", json::Object{{"reason", "Hardware ray queries unavailable"}});
-        }
+        const bool unavailable = state.rt >= 2 && !rays;
         state.apply(rays);
+        if (unavailable) {
+            if (rayFailure) state.rt = 0;
+            else notify("render.rayFallback", rayFallback("Hardware ray queries unavailable", state.rt == 1));
+        }
         if (scene) {
             scene->quality(state.limits.effective(state.quality));
             scene->rays(state.rt);
@@ -115,8 +118,9 @@ class DiligentRenderer final : public IHostedRenderer {
                     state.limits.effective(state.quality), robots, progress, vram, cli.cacheDir);
         scene->onRayFailure([this](const std::string &reason) {
             rays = false;
-            settings.primary.apply(false);
-            notify("render.rayFallback", json::Object{{"reason", reason}});
+            rayFailure = true;
+            settings.primary.rt = 0;
+            notify("render.rayFallback", rayFallback(reason));
         });
         scene->setFullResRt(cli.rtFullRes);
         scene->rays(state.rt, progress);
@@ -129,7 +133,10 @@ class DiligentRenderer final : public IHostedRenderer {
         scene->setRenderClock(float(frame.simulationNs * 1.e-9));
         scene->setRobots(frame.robots);
         scene->setProjectiles(frame.flying);
-        updateResting(frame.resting);
+        if (restingRevision != frame.restingRevision) {
+            updateResting(frame.resting);
+            restingRevision = frame.restingRevision;
+        }
         const bool preview = settings.preview && frame.sensor;
         submit(main, out, frame.stamp(), preview ? *frame.sensor : frame.main, settings.primary, frame.props, preview);
         if (aux.sink && frame.sensor)

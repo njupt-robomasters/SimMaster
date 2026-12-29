@@ -103,7 +103,7 @@ int main(int argc, char **argv) try {
           frame.flying.at(1).radius == .02125f && frame.flying[1].luminous, "Caliber or phosphor lost");
     check(frame.flying[1].velocity == std::array<float,3>{4,6,5}, "Wrong Z-up projectile velocity");
     decoder.decode(next.bytes, 5, frame);
-    check(frame.resting.size() == 1 && frame.resting[0].position[0] == 4.f && frame.flying.empty(), "Delta cleared the sleeping slot");
+    check(frame.restingRevision == 11 && frame.resting.size() == 1 && frame.resting[0].position[0] == 4.f && frame.flying.empty(), "Delta cleared the sleeping slot");
     check(!frame.sensor && frame.robots.empty() && frame.props.base[0].opening == .45, "Delta lost props or retained stale camera");
     auto rejects = [&](const Packet &packet, uint32_t epoch, render::FrameState copy) {
         try { decoder.decode(packet.bytes, epoch, copy); }

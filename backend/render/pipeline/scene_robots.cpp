@@ -57,8 +57,9 @@ void Scene::Impl::initProjectileBuffers() {
 static ProjectileGpu projectileInstance(const ProjectileRenderState &source) {
     ProjectileGpu gpu{};
     gpu.positionAndRadius = {source.position[0], source.position[1], source.position[2], source.radius};
-    gpu.velocityAndImpactAge = {source.velocity[0], source.velocity[1], source.velocity[2], source.impactAge};
-    gpu.colorAndIntensity = source.luminous ? Vec{48.f, 310.f, 178.f, 1.f} : Vec{0.f, 0.f, 0.f, 0.f};
+    gpu.velocity = {source.velocity[0], source.velocity[1], source.velocity[2], 0.f};
+    if (source.luminous)
+        gpu.colorAndIntensity = source.radius > .02f ? Vec{91.2f, 465.6f, 249.6f, 1.f} : Vec{48.f, 310.f, 178.f, 1.f};
     gpu.state = {source.sleeping ? 1.f : 0.f, source.spawnClockSec, source.ageSeconds, source.radius > .02f ? 1.f : 0.f};
     return gpu;
 }

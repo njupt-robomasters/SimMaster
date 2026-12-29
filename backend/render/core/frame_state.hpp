@@ -61,11 +61,9 @@ inline constexpr unsigned MaxProjectileUpdates = 8192;
 struct ProjectileRenderState {
     float spawnClockSec = 0.f;
     std::array<float, 3> velocity{};
-    float impactAge = -1.f;
     std::array<float, 3> position{};
     float radius = 0.0084f;
     float ageSeconds = 0.f;
-    float restingAgeSeconds = 0.f;
     bool sleeping = false;
     bool luminous = true;
 };

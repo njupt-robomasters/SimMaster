@@ -1,10 +1,10 @@
-// node --experimental-strip-types backend/render/tests/protocol.mjs build/render/<rid>/render [--shm]
+// node --experimental-strip-types backend/render/tests/protocol.mjs build/render/<rid>/render [--shm] [--asset-view=<dir>] [--sustain] [--close-during-stream]
 // Uses the production TS frame writer, renderer and (optionally) Electron's SHM reader.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -16,6 +16,13 @@ const root = resolve(import.meta.dirname, '../../..');
 const out = resolve(root, 'tmp', 'render-protocol-' + process.pid);
 mkdirSync(out, { recursive: true });
 const executable = resolve(process.argv[2]);
+const view = process.argv.find(a => a.startsWith('--asset-view='))?.slice('--asset-view='.length);
+const assets = resolve(view || resolve(root, 'assets'));
+const arenaId = view ? readdirSync(resolve(assets, 'arenas')).find(id =>
+  existsSync(resolve(assets, 'arenas', id, 'field.glb'))) : 'rmuc2027_7v7';
+const profileId = view ? readdirSync(resolve(assets, 'robots')).find(id =>
+  existsSync(resolve(assets, 'robots', id, 'robot.json'))) : 'wheel_leg';
+assert.ok(arenaId && profileId, 'Missing arena or robot in test view');
 const nonce = randomBytes(32).toString('hex');
 const listener = createServer();
 listener.listen(0, '127.0.0.1');
@@ -23,13 +30,13 @@ await once(listener, 'listening');
 const reader = new NativeSharedFramebufferReader();
 const child = spawn(executable, [
   '--host-port', String(listener.address().port), '--headless', '--mute-audio', '--no-activate',
-  '--assets-dir', resolve(root, 'assets'), '--log-dir', out, '--cache-dir', out,
+  '--assets-dir', assets, '--log-dir', out, '--cache-dir', out,
   ...(process.argv.includes('--software') ? ['--allow-software-adapter'] : []),
 ], { env: { ...process.env, SIMMASTER_RENDER_NONCE: nonce }, stdio: ['pipe', 'inherit', 'inherit'] });
 const exit = once(child, 'exit');
 const timer = setTimeout(() => { child.kill('SIGKILL'); listener.close(); }, 90_000);
 
-function png(name, data, width, height) {
+function png(name, data, width, height, rgba = false) {
   const u32 = value => { const b = Buffer.alloc(4); b.writeUInt32BE(value); return b; };
   const chunk = (kind, bytes) => {
     const encoded = Buffer.concat([Buffer.from(kind), bytes]);
@@ -39,7 +46,9 @@ function png(name, data, width, height) {
   for (let y = 0; y < height; ++y) {
     for (let x = 0; x < width; ++x) {
       const i = (y * width + x) * 4, j = y * (1 + 3 * width) + 1 + 3 * x;
-      lines[j] = data[i + 2]; lines[j + 1] = data[i + 1]; lines[j + 2] = data[i];
+      lines[j] = data[i + (rgba ? 0 : 2)];
+      lines[j + 1] = data[i + 1];
+      lines[j + 2] = data[i + (rgba ? 2 : 0)];
     }
   }
   assert.ok(lines.some(c => c >= 40), 'Received black frame');
@@ -78,6 +87,7 @@ try {
     socket.write(Buffer.concat([header, bytes]));
   };
   const call = (method, params, id) => send(Buffer.from(JSON.stringify({ jsonrpc: '2.0', method, params, id })));
+  let fallback;
   async function receive(type) {
     for (;;) {
       const tag = (await read(4)).readUInt32LE();
@@ -91,7 +101,12 @@ try {
       }
       const msg = JSON.parse(bytes.toString());
       assert.ok(!msg.error && msg.method !== 'session.error', bytes.toString());
-      if (msg.method === 'render.rayFallback') console.warn(msg.params);
+      if (msg.method === 'render.rayFallback') {
+        assert.equal(msg.params.hwRtCapable, false);
+        assert.ok(['simulated','off'].includes(msg.params.rayTracing));
+        fallback = msg.params.reason;
+        console.warn(msg.params);
+      }
       if (msg.id === type) return msg.result;
       if (msg.method === type) return msg.params;
     }
@@ -99,21 +114,23 @@ try {
 
   const v = (x, y, z) => ({ x, y, z });
   const settings = {
+    venueId: view ? 'none' : 'default_studio',
     quality: { preset: 'high', maxFps: 60, msaa: true, shadows: true, rayTracing: true, bloom: true },
     appearance: { plateFinish: 'matte', cncFinish: 'raw' },
-    mainImaging: { ispProfile: 'broadcast' }, aimbotImaging: { ispProfile: 'hikvision-low-exp' },
+    mainImaging: { ispProfile: 'clean' }, aimbotImaging: { ispProfile: 'hikvision-low-exp' },
     industrial: { enabled: true, targetFps: 30, width: 320, height: 180 },
   };
-  const camera = { position: v(-8.2, 0, .949), target: v(-7, 0, .499), up: v(0, 0, 1),
+  const origin = arenaId === 'rmuc2027_7v7' ? -7 : 0;
+  const camera = { position: v(origin - 1.2, 0, .949), target: v(origin, 0, .499), up: v(0, 0, 1),
                    nearM: .02, farM: 300, fovDeg: 51 };
   const frame = {
     timestampMs: 4321, cameraMode: 3, mainCamera: camera, industrialCamera: camera,
     robots: [{ robotId: 3, team: 'red', isAlive: true, stickerNumber: 3, ledState: 1,
-      profileId: 'wheel_leg', position: v(-7, 0, .349), orientation: { x: 0, y: 0, z: 1, w: 0 },
+      profileId, position: v(origin, 0, .349), orientation: { x: 0, y: 0, z: 1, w: 0 },
       gimbalYawRad: 0, gimbalPitchRad: 0, hp: 250, maxHp: 400, hpRatio: .625,
       respawnProgress: 0, joints: { gimbal_pitch: .2 } }],
     projectiles: [42, 17, 42].map((caliberMm, i) => ({
-      caliberMm, luminous: i !== 2, position: v(-7.75, .20 - i * .09, .869), velocity: v(0, 0, 0),
+      caliberMm, luminous: i !== 2, position: v(origin - .75, .20 - i * .09, .869), velocity: v(0, 0, 0),
     })), props: {},
   };
   const encoder = new RenderFrameEncoder();
@@ -125,11 +142,13 @@ try {
   const [gpu] = await receive(11);
   assert.match(gpu.id, /^(metal|dxgi|vulkan):[0-9a-f]+$/);
   call('session.init', { protocolVersion: 2, switchEpoch: epoch, cameraSeq: 1,
-    adapterId: gpu.id, arenaId: 'rmuc2027_7v7', width, height, transport: 'ws', surfaceSeq: 1, settings });
+    adapterId: view ? 'removed-adapter' : gpu.id, arenaId, width, height, transport: 'ws', surfaceSeq: 1, settings });
   send(encoder.encode(frame, epoch, 1), true);
   const session = await receive('session.ready');
-  assert.equal(session.adapterDetails[session.activeAdapterIndex].id, gpu.id);
-  assert.equal(session.adapterFallback, false);
+  assert.equal(session.adapterFallback, Boolean(view));
+  const active = session.adapterDetails[session.activeAdapterIndex];
+  assert.ok(active);
+  if (!view) assert.equal(active.id, gpu.id);
   assert.equal((await receive('surface.ready')).switchEpoch, epoch);
   const first = await receive(smfb);
   assert.equal(first.readBigUInt64LE(16), stamp(1));
@@ -137,12 +156,12 @@ try {
   png('first', image, width, height);
   // Known projection of the three test balls. This also rejects a valid tag
   // incorrectly attached to an overview camera or a vertically flipped image.
-  const rgb = x => {
+  const rgb = (x, source = image) => {
     const p = (165 * width + x) * 4;
-    return [image[p + 2], image[p + 1], image[p]];
+    return [source[p + 2], source[p + 1], source[p]];
   };
-  const glow = x => {
-    const [r, g, b] = rgb(x);
+  const glow = (x, source) => {
+    const [r, g, b] = rgb(x, source);
     return g > r + 52 && g > b && b > r;
   };
   function diameter(x) {
@@ -160,49 +179,148 @@ try {
   assert.equal(sensor.readUInt32LE(4), 3);
   assert.equal(sensor.readBigUInt64LE(16), 4321000000n);
 
-  call('robot.load', { profileId: 'wheel_leg' }, 12);
+  call('robot.load', { profileId }, 12);
   assert.equal((await receive(12)).ok, true);
-  delete frame.industrialCamera;
-  delete settings.industrial;
-  settings.appearance = { plateFinish: 'amber', cncFinish: 'anodized' };
-  call('settings.apply', settings);
-  send(encoder.encode(frame, epoch, 2), true);
-  const second = await receive(smfb);
-  assert.equal(second.readBigUInt64LE(16), stamp(2));
-  assert.ok(!first.subarray(32).equals(second.subarray(32)), 'Robot appearance was not updated');
-  png('appearance', second.subarray(32), width, height);
-
-  if (process.argv.includes('--shm')) {
-    call('transport.select', { transport: 'shm', width, height, surfaceSeq: 2 });
-    const surface = await receive('surface.ready');
-    assert.equal(surface.kind, 'shm');
-    assert.equal(surface.surfaceSeq, 2);
-    assert.ok(reader.open(surface.name, width, height, surface.slotBytes, { convertToRgba: false }), reader.lastError);
-    camera.position = v(-9, 1, 1.049);
-    send(encoder.encode(frame, epoch, 3), true);
-    let shm;
-    for (let i = 0; !shm && i < 500; ++i) {
-      await delay(10);
-      shm = reader.tryReadLatestFrame();
+  const disconnect = process.argv.includes('--close-during-stream');
+  if (disconnect) {
+    delete frame.industrialCamera;
+    for (let i = 2; i <= 4; i++) send(encoder.encode(frame, epoch, i), true);
+    // Disconnect mid-write, just as a cancelled page can vanish during GPU readback.
+    await read(64);
+    child.stdin.end();
+    socket.destroy();
+  } else if (process.argv.includes('--sustain')) {
+    // Opt-in performance measurement only on an idle machine. Each completed
+    // BGRA frame permits exactly one new SRF2 submission, with no pipelining.
+    delete frame.industrialCamera;
+    delete settings.industrial;
+    call('settings.apply', settings);
+    const intervals = [];
+    let last, finalImage;
+    const warmup = 30, frames = 600;
+    for (let i = 1; i <= warmup + frames; ++i) {
+      frame.timestampMs += 1000 / 60;
+      camera.position.y = .035 * Math.sin(i / 60);
+      send(encoder.encode(frame, epoch, i + 1), true);
+      const raw = await receive(smfb);
+      const now = performance.now();
+      assert.equal(raw.readBigUInt64LE(16), stamp(i + 1));
+      assert.equal(raw.length, 32 + width * height * 4);
+      finalImage = raw.subarray(32);
+      assert.ok(finalImage.some((value, offset) => offset % 4 !== 3 && value > 60));
+      if (i > warmup) intervals.push(now - last);
+      last = now;
     }
-    assert.equal(shm?.timestampNs, String(stamp(3)));
-    png('shm', shm.pixels, width, height);
+    png('sustain', finalImage, width, height);
+    const durationMs = intervals.reduce((sum, item) => sum + item, 0);
+    intervals.sort((a, b) => a - b);
+    const percentile = q => +intervals[Math.ceil(q * intervals.length) - 1].toFixed(3);
+    const report = { backend: session.backend, gpu: active.name, arenaId, width, height,
+      robots: frame.robots.length, projectiles: frame.projectiles.length, quality: settings.quality,
+      rayFallback: fallback ?? null, validation: process.env.MTL_DEBUG_LAYER === '1',
+      transport: 'SRF2 input, BGRA8 SMFB v2 stream on native loopback TCP, one frame in flight',
+      industrial: false, warmup, frames, durationMs: +durationMs.toFixed(2),
+      fps: +(1000 * frames / durationMs).toFixed(3),
+      intervalP50Ms: percentile(.5), intervalP95Ms: percentile(.95), intervalP99Ms: percentile(.99) };
+    writeFileSync(resolve(out, 'sustain.json'), JSON.stringify(report, null, 2) + '\n');
+    console.log(report);
+  } else if (!view) {
+    delete frame.industrialCamera;
+    delete settings.industrial;
+    settings.appearance = { plateFinish: 'amber', cncFinish: 'anodized' };
+    call('settings.apply', settings);
+    send(encoder.encode(frame, epoch, 2), true);
+    const second = await receive(smfb);
+    assert.equal(second.readBigUInt64LE(16), stamp(2));
+    assert.ok(!first.subarray(32).equals(second.subarray(32)), 'Robot appearance was not updated');
+    png('appearance', second.subarray(32), width, height);
+
+    const balls = frame.projectiles;
+    settings.mainImaging = { ispProfile: 'custom', autoExposure: false, exposureMs: 10, gainDb: 4, delayMs: 40 };
+    call('settings.apply', settings);
+    frame.projectiles = [{ ...balls[0], velocity: v(0, 10, 0) }];
+    send(encoder.encode(frame, epoch, 3), true);
+    const moving = await receive(smfb);
+    assert.equal(moving.readBigUInt64LE(16), stamp(3));
+    const streak = moving.subarray(32);
+    assert.ok(!glow(287) && glow(287, streak) && !glow(170, streak), 'Exposure trail direction or length');
+    png('motion', streak, width, height);
+    frame.projectiles = balls;
+    settings.mainImaging = { ispProfile: 'clean' };
+    call('settings.apply', settings);
+
+    if (process.argv.includes('--shm')) {
+      call('transport.select', { transport: 'shm', width, height, surfaceSeq: 2 });
+      const surface = await receive('surface.ready');
+      assert.equal(surface.kind, 'shm');
+      assert.equal(surface.surfaceSeq, 2);
+      assert.ok(reader.open(surface.name, width, height, surface.slotBytes, { convertToRgba: false }), reader.lastError);
+      camera.position = v(-9, 1, 1.049);
+      send(encoder.encode(frame, epoch, 4), true);
+      let shm;
+      for (let i = 0; !shm && i < 500; ++i) {
+        await delay(10);
+        shm = reader.tryReadLatestFrame();
+      }
+      assert.equal(shm?.timestampNs, String(stamp(4)));
+      png('shm', shm.pixels, width, height);
+    }
+    call('transport.select', { transport: 'ws', width, height, surfaceSeq: 3 });
+    assert.equal((await receive('surface.ready')).surfaceSeq, 3);
+    call('arena.load', { arenaId: 'rmul2027_3v3' });
+    encoder.reset();
+    frame.robots = [];
+    camera.position = v(-1.2, 0, .95);
+    camera.target = v(0, 0, .50);
+    frame.projectiles = [{ caliberMm: 42, luminous: false, position: v(-.75, 0, .87), velocity: v(0, 0, 0) }];
+    send(encoder.encode(frame, epoch, 5), true);
+    const third = await receive(smfb);
+    assert.equal(third.readBigUInt64LE(16), stamp(5));
+    png('league', third.subarray(32), width, height);
+    call('arena.load', { arenaId });
+    encoder.reset();
+    camera.position = v(origin - 1.2, 0, .949);
+    camera.target = v(origin, 0, .499);
+    frame.projectiles = Array.from({ length: 1500 }, (_, i) => ({
+      ...balls[i === 1 ? 2 : 0], isResting: true,
+      position: v(origin - .75, i === 0 ? .2 : i === 1 ? .02 : 1 + i * .025, .869),
+    }));
+    let firstGreen;
+    for (const seq of [6, 7, 8]) {
+      frame.timestampMs += 4000;
+      if (seq === 8) {
+        frame.industrialCamera = camera;
+        settings.industrial = { enabled: true, targetFps: 60, width: 320, height: 180 };
+        call('settings.apply', settings);
+      }
+      send(encoder.encode(frame, epoch, seq), true);
+      const resting = await receive(smfb);
+      assert.equal(resting.readBigUInt64LE(16), stamp(seq));
+      const pixels = resting.subarray(32);
+      const [red, green, blue] = rgb(228, pixels);
+      const neutral = rgb(454, pixels);
+      assert.ok(green > red + 50 && blue > red + 20 && green > blue, 'Lost mint 42 mm resting material');
+      assert.ok(Math.min(...neutral) > 140 && Math.max(...neutral) - Math.min(...neutral) < 20);
+      firstGreen ??= green;
+      assert.ok(Math.abs(firstGreen - green) <= 2, 'Resting heavy phosphor should remain steady');
+      if (seq === 8) {
+        png('resting', pixels, width, height);
+        const aux = await receive(smic);
+        assert.equal(aux.readBigUInt64LE(16), BigInt(frame.timestampMs) * 1000000n);
+        const data = aux.subarray(32);
+        const low = x => Array.from(data.subarray((55 * 320 + x) * 4, (55 * 320 + x) * 4 + 3));
+        const [r, g, b] = low(76);
+        const whiteLow = low(151);
+        assert.ok(g > r + 18 && g > b && b > r, 'Lost mint 42 mm on industrial camera');
+        assert.ok(Math.max(...whiteLow) - Math.min(...whiteLow) < 15);
+        console.log({ restingMs: 8000, mainMint: [red, green, blue], mainWhite: neutral, lowMint: [r, g, b], lowWhite: whiteLow });
+        png('industrial', data, 320, 180, true);
+      }
+    }
   }
-  call('transport.select', { transport: 'ws', width, height, surfaceSeq: 3 });
-  assert.equal((await receive('surface.ready')).surfaceSeq, 3);
-  call('arena.load', { arenaId: 'rmul2027_3v3' });
-  encoder.reset();
-  frame.robots = [];
-  camera.position = v(-1.2, 0, .95);
-  camera.target = v(0, 0, .50);
-  frame.projectiles = [{ caliberMm: 42, luminous: false, position: v(-.75, 0, .87), velocity: v(0, 0, 0) }];
-  send(encoder.encode(frame, epoch, 4), true);
-  const third = await receive(smfb);
-  assert.equal(third.readBigUInt64LE(16), stamp(4));
-  png('league', third.subarray(32), width, height);
-  call('session.shutdown', {});
+  if (!disconnect) call('session.shutdown', {});
   assert.deepEqual(await exit, [0, null]);
-  console.log(session.backend, gpu.name, 'verified. Screenshots in', out);
+  console.log(session.backend, active.name, arenaId, settings.venueId, profileId, 'verified. Screenshots in', out);
 } finally {
   clearTimeout(timer);
   reader.close();

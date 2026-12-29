@@ -1,5 +1,6 @@
 #include "rpc.hpp"
 #include "logger.hpp"
+#include <stdexcept>
 
 namespace render {
 
@@ -67,17 +68,17 @@ int RpcChannel::tryReceive(json::Value &out, std::string &payload, int timeoutMs
 
 bool RpcChannel::sendBinary(const void *header, uint32_t headerBytes, const void *data, uint32_t dataBytes) {
     const auto tag = 0x80000000u | (headerBytes + dataBytes);
-    return client_.isConnected() && client_.writeAll(&tag, 4) &&
-           client_.writeAll(header, headerBytes) && client_.writeAll(data, dataBytes);
+    if (client_.isConnected() && client_.writeAll(&tag, 4) &&
+        client_.writeAll(header, headerBytes) && client_.writeAll(data, dataBytes)) return true;
+    disconnect();
+    return false;
 }
 
 bool RpcChannel::sendMessage(const json::Value &msg) {
     if (!client_.isConnected()) return false;
     const std::string payload = json::stringify(msg);
     if (payload.size() > kMaxMessageBytes) {
-        logMsg(LogLevel::Error, "JSON-RPC outgoing message exceeds limit: ", payload.size());
-        disconnect();
-        return false;
+        throw std::runtime_error("Render control message exceeds 1 MiB");
     }
     const uint32_t len = static_cast<uint32_t>(payload.size());
     uint8_t header[4] = {
@@ -87,7 +88,6 @@ bool RpcChannel::sendMessage(const json::Value &msg) {
         static_cast<uint8_t>((len >> 24) & 0xFFu)
     };
     if (!client_.writeAll(header, 4) || !client_.writeAll(payload.data(), payload.size())) {
-        logMsg(LogLevel::Error, "JSON-RPC write failed; disconnecting");
         disconnect();
         return false;
     }

@@ -47,7 +47,7 @@ struct BoneSlotGpu {
 
 struct ProjectileGpu {
     Vec positionAndRadius;
-    Vec velocityAndImpactAge;
+    Vec velocity;
     Vec colorAndIntensity;
     Vec state;
 };

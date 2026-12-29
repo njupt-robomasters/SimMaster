@@ -48,7 +48,7 @@ class Session {
     uint64_t nextTag = 0;
 
     void notify(const std::string &method, const json::Value &params) {
-        if (!rpc.sendNotification(method, params)) throw std::runtime_error("Render control disconnected");
+        if (!rpc.sendNotification(method, params)) throw RenderPeerClosed{};
     }
     void selectSurface(const json::Value &params) {
         auto kind = required(params, "transport").asString();
@@ -75,8 +75,7 @@ class Session {
         settings.apply(params, capable);
         if (!capable && settings.primary.requestedRt >= 2 && !unavailableReported) {
             unavailableReported = true;
-            notify("render.rayFallback", json::Object{{"reason", "Hardware ray queries unavailable"},
-                                                      {"hwRtCapable", false}, {"rayTracing", "simulated"}});
+            notify("render.rayFallback", rayFallback("Hardware ray queries unavailable", settings.primary.rt == 1));
         }
         driver.configure(settings);
         if (surface.sink) surface.sink->setDelay(settings.primary.delayMs);
@@ -186,6 +185,12 @@ class Session {
             stats.finish(now, driver, rpc);
             pacer.wait(now, settings.primary.effectiveHostedFps());
         }
+    }
+
+    void finish() {
+        // A stopped consumer cannot acknowledge delayed or pending frames.
+        if (surface.sink) surface.sink->invalidate();
+        if (sensor.sink) sensor.sink->invalidate();
         driver.finish();
     }
 };
@@ -202,7 +207,11 @@ int serve(const CliArgs &cli, const std::filesystem::path &assetsRoot, IHostedRe
     watcher.start();
     Session session(rpc, assetsRoot, driver);
     try {
-        session.run(watcher);
+        try { session.run(watcher); }
+        catch (const RenderPeerClosed &) {
+            logMsg(LogLevel::Info, "Host closed the render channel");
+        }
+        session.finish();
         return 0;
     } catch (const std::exception &error) {
         rpc.sendNotification("session.error", json::Object{{"message", error.what()}});

@@ -186,6 +186,7 @@ void FrameDecoder::decode(std::string_view payload, uint32_t epoch, FrameState &
     const auto props = r.text();
     if (!r.bytes.empty()) throw std::invalid_argument("Trailing bytes in SRF2");
     if (!props.empty()) s.props.applyJson(json::parse(props));
+    if (previous != resting || assigned.any()) s.restingRevision = seq;
     s.simulationNs = static_cast<uint64_t>(ms * 1.e6);
     s.epoch = epoch;
     s.cameraSeq = seq;

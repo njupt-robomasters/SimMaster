@@ -34,7 +34,7 @@ float4 robotFinish(uint group, out float roughness) {
 }
 struct ProjectileGpu {
     float4 positionAndRadius;
-    float4 velocityAndImpactAge;
+    float4 velocity;
     float4 colorAndIntensity;
     float4 state; // x = sleeping, y = spawn clock, z = flight age
 };

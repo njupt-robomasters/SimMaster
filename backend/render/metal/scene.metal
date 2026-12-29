@@ -127,37 +127,97 @@ fragment half4 shade(Varying v [[stage_in]],
     return half4(half3(max(light + emission, 0.f)), 1.h);
 }
 
-struct Shot { float4 center, velocity; };
-struct Ball { float4 clip [[position]]; float2 uv; float glow, caliber; };
+struct Shot { float4 center, velocity, state; };
+struct Ball {
+    float4 clip [[position]];
+    float2 uv, axis;
+    float4 state; // exposure trail, phosphor charge, radius, resting
+    float luminous [[flat]];
+};
 constant float2 corners[] = {{-1,-1},{1,-1},{1,1},{-1,-1},{1,1},{-1,1}};
 vertex Ball projectile(const device Shot *shots [[buffer(0)]], constant Camera &c [[buffer(1)]],
+                       constant float &time [[buffer(3)]],
                        uint vertexIndex [[vertex_id]], uint instance [[instance_id]]) {
-    auto shot = shots[instance];
+    const auto shot = shots[instance];
+    const bool sleeping = shot.state.x > 0.f;
     float2 corner = corners[vertexIndex];
-    float depth = dot(shot.center.xyz - c.eye.xyz, c.forward.xyz);
-    float size = max(shot.center.w, .95f * depth * c.dimensions.y / c.up.w);
-    float3 p = shot.center.xyz + (c.right.xyz*corner.x + c.up.xyz*corner.y) * size;
-    return {projection(p,c),corner,shot.velocity.w,shot.center.w};
+    float3 relative = shot.center.xyz - c.eye.xyz;
+    float depth = dot(relative,c.forward.xyz);
+    float radius = max(shot.center.w, 1.8f * depth * c.dimensions.y / c.up.w);
+    float3 delta = shot.velocity.xyz * (sleeping ? 0.f : min(c.dimensions.w,shot.state.z));
+    // Project the shutter segment at the head depth. Clip the tail before
+    // dividing so an FPV muzzle crossing the near plane never fills the frame.
+    float dz = dot(delta,c.forward.xyz);
+    if (dz > 0) delta *= saturate((depth - c.eye.w) / dz);
+    float tailDepth = max(c.eye.w,depth - dot(delta,c.forward.xyz));
+    float3 motion = delta - (relative-delta) * ((depth-tailDepth) / tailDepth);
+    float2 screen = float2(dot(motion,c.right.xyz),dot(motion,c.up.xyz));
+    float span = length(screen);
+    float2 axis = span > 1.e-6f ? screen / span : float2(1,0);
+    float trail = span / radius;
+    float age = sleeping ? max(0.f,time - shot.state.y) : shot.state.z;
+    float charge = shot.velocity.w * (.70f * exp2(-age / .9f) + .30f * exp2(-age / 3.5f));
+    float extent = sleeping ? 1.f : 1.f + .4f * charge;
+    float2 uv = corner * extent - float2(corner.x < 0 ? trail : 0.f,0.f);
+    float2 offset = radius * (axis * uv.x + float2(-axis.y,axis.x) * uv.y);
+    float3 p = shot.center.xyz + c.right.xyz * offset.x + c.up.xyz * offset.y;
+    return {projection(p,c),uv,axis,{trail,charge,shot.center.w,shot.state.x},shot.velocity.w};
 }
+
+float dimpleLighting(float2 xy) {
+    float2 grid = xy * 7.f;
+    float aa = max(length(dfdx(grid)),length(dfdy(grid)));
+    grid.x += .5f * fmod(abs(floor(grid.y)),2.f);
+    float2 d = fract(grid) - .5f;
+    float shape = 1 - smoothstep(.2f,.46f,length(d));
+    return 1 - (.14f + .56f*d.y) * shape * (1 - smoothstep(.14f,.5f,aa));
+}
+
 fragment half4 projectileColor(Ball b [[stage_in]]) {
-    float r2 = dot(b.uv,b.uv);
-    if (r2 > 1) discard_fragment();
-    float3 n = float3(b.uv,sqrt(saturate(1-r2)));
-    float diffuse = .33f + .60f * saturate(dot(n,normalize(float3(-.3f,.8f,.7f))));
-    if (b.caliber > .02f) {
-        float2 pattern = fract(b.uv * 8.f) - .5f;
-        diffuse *= 1 - .12f * (1.f-smoothstep(.1f,.4f,length(pattern))) * (1.f-saturate(fwidth(b.uv.x)*8.f));
+    float charge = b.state.y;
+    bool heavy = b.state.z > .02f;
+    bool sleeping = b.state.w > 0.f;
+    float2 segment = b.uv - float2(clamp(b.uv.x,-b.state.x,0.f),0);
+    float r = length(segment);
+    float edge = max(.015f,fwidth(r));
+    float2 xy = b.axis * segment.x + float2(-b.axis.y,b.axis.x) * segment.y;
+    float3 n = float3(xy,sqrt(saturate(1-r*r)));
+    float diffuse = .24f + .73f * saturate(dot(n,normalize(float3(-.30f,.75f,.63f))));
+    if (heavy) diffuse *= dimpleLighting(xy);
+    const bool phosphor = b.luminous > 0.f;
+    const float3 heavyChroma = float3(.19f,.97f,.52f);
+    float3 base = heavy ? (phosphor ? float3(.445f,.896f,.638f) : float3(.95f,.97f,.99f))
+                        : float3(.58f,.75f,.40f);
+    float3 emission = charge * (heavy ? heavyChroma : float3(48.f/310.f,1.f,178.f/310.f));
+    if (sleeping) {
+        if (r > 1) discard_fragment();
+        // Same stable, opaque material as the Web depth-writing resting pass.
+        if (heavy && phosphor) emission = .72f * heavyChroma;
+        return half4(half3(base * diffuse + emission),1.h);
     }
-    float3 color = b.caliber > .02f && b.glow == 0.f ? float3(diffuse) : float3(.34f,.91f,.52f)*diffuse;
-    color += b.glow * float3(.26f,1.0f,.60f);
+    float extent = 1.f + .4f * charge;
+    if (r > extent) discard_fragment();
+    if (r > 1) {
+        float halo = saturate((extent - r) / max(extent - 1.f,.001f));
+        return half4(half3(emission),half(.12f * halo * halo));
+    }
+    float coverage = saturate(.5f + (1-r)/edge);
+    float head = saturate(.5f + (1-length(b.uv))/edge);
+    float3 color = base * diffuse;
     float opacity = 1;
-    if (b.caliber > .02f && b.glow > 0.f) {
+    if (phosphor) {
         float rim = powr(1.f-n.z,1.6f);
-        float glint = powr(saturate(dot(n,normalize(float3(-.3f,.45f,.83f)))),65.f);
-        color = float3(.19f,.97f,.52f) * b.glow * (.19f + .59f*diffuse + .26f*rim) + glint * 1.4f;
-        opacity = .60f + .31f * rim;
+        float glint = powr(saturate(dot(n,normalize(float3(-.3f,.45f,.83f)))),72.f);
+        color = emission * (.55f + 2.85f * diffuse + 1.35f * rim) + float3(glint * 2.35f);
+        if (heavy) opacity = .68f + .25f * rim;
     }
-    return half4(half3(color),half(opacity));
+    // Integrate the visible chord over the shutter interval. A long exposure
+    // spreads the same energy along the path, fading at the trailing edge.
+    float chord = sqrt(saturate(1.f - b.uv.y*b.uv.y));
+    float span = min(0.f,b.uv.x + chord) - max(-b.state.x,b.uv.x - chord);
+    float trailAlpha = (phosphor ? .78f : .39f) * saturate(span / max(.001f,b.state.x));
+    float3 tail = phosphor ? emission * 1.9f : base * .67f;
+    return half4(half3(mix(tail,color,head)),half(coverage * mix(trailAlpha,opacity,head)));
 }
 
 struct Quad { float4 position [[position]]; float2 uv; };

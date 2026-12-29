@@ -21,6 +21,10 @@ struct Adapter {
 
 using Notice = std::function<void(const std::string &, const json::Value &)>;
 
+inline json::Object rayFallback(const std::string &reason, bool simulated = false) {
+    return {{"reason", reason}, {"rayTracing", simulated ? "simulated" : "off"}, {"hwRtCapable", false}};
+}
+
 class IHostedRenderer {
   public:
     virtual ~IHostedRenderer() = default;

@@ -6,6 +6,9 @@
 
 namespace render {
 
+// A closed host is a normal shutdown signal even with GPU work in flight.
+struct RenderPeerClosed {};
+
 // Byte tunnel. Four-byte LE length, bit 31 denotes binary, otherwise JSON-RPC 2.0.
 // The Engine never decodes viewport, camera or sensor payloads.
 class RpcChannel {

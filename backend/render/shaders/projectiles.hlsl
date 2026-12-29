@@ -16,7 +16,7 @@ ProjectileVertex ProjectileVS(uint vertexId : SV_VertexID, uint instanceId : SV_
     float2 corner = corners[vertexId % 6];
     float3 center = projectile.positionAndRadius.xyz;
     float radius = projectile.positionAndRadius.w;
-    float3 velocity = projectile.velocityAndImpactAge.xyz;
+    float3 velocity = projectile.velocity.xyz;
     // Clip the exposure segment before perspective division. The changing depth
     // along the gun axis produces visible parallax even for a head-on FPV shot.
     float shutter = projectile.state.x > 0.5 ? 0.0 : min(inspection.w, projectile.state.z);
@@ -46,8 +46,17 @@ ProjectileVertex ProjectileVS(uint vertexId : SV_VertexID, uint instanceId : SV_
     output.uv = float2(along, corner.y);
     output.axis = axis;
     output.colorAndIntensity = projectile.colorAndIntensity;
-    output.state = float4(projectile.velocityAndImpactAge.w, charge, trail, projectile.state.w);
+    output.state = float4(0, charge, trail, projectile.state.w);
     return output;
+}
+// Staggered rows of molded dimples. Suppress the pattern at subpixel scale.
+float dimpleLighting(float2 xy) {
+    float2 grid = xy * 7.0;
+    float aa = max(length(ddx(grid)), length(ddy(grid)));
+    grid.x += 0.5 * fmod(abs(floor(grid.y)), 2.0);
+    float2 d = frac(grid) - 0.5;
+    float shape = 1 - smoothstep(0.2, 0.46, length(d));
+    return 1 - (0.14 + 0.56 * d.y) * shape * (1 - smoothstep(0.14, 0.5, aa));
 }
 float4 RestingPS(ProjectileVertex input) : SV_Target {
     float r = length(input.uv);
@@ -59,6 +68,11 @@ float4 RestingPS(ProjectileVertex input) : SV_Target {
     float z = sqrt(saturate(1.0 - r2));
     float3 n = now.right.xyz * clampedUv.x + now.up.xyz * clampedUv.y - now.forward.xyz * z;
     float diffuse = 0.22 + 0.78 * saturate(dot(n, normalize(float3(-0.25, 1, -0.18))) * 0.8 + 0.2);
+    if (input.state.w > 0) diffuse *= dimpleLighting(clampedUv);
+    // A resting heavy round retains its pale green plastic and weak emission.
+    // Its material identity is independent of the transient phosphor charge.
+    if (input.state.w > 0 && input.colorAndIntensity.w > 0)
+        return float4(float3(44.5, 89.6, 63.8) * diffuse + 0.72 * float3(19, 97, 52), coverage);
     float3 base = lerp(float3(73, 78, 41), float3(95, 96, 97), input.state.w);
     return float4(base * diffuse + input.colorAndIntensity.rgb * input.state.y, coverage);
 }
@@ -78,11 +92,16 @@ float4 ProjectilePS(ProjectileVertex input) : SV_Target {
     float3 normal = normalize(now.right.xyz * xy.x + now.up.xyz * xy.y - now.forward.xyz * sphereZ);
     float3 overhead = normalize(float3(-0.25, 1.0, -0.18));
     float diffuse = 0.22 + 0.78 * saturate(dot(normal, overhead) * 0.8 + 0.2);
+    if (input.state.w > 0) diffuse *= dimpleLighting(xy);
     float sheen = pow(saturate(dot(normal, normalize(overhead - now.forward.xyz))), 22.0);
     // Pale yellow-green TPU, with a broad dielectric highlight under the arena ceiling lights.
     float3 base = lerp(float3(0.73, 0.78, 0.41), float3(0.95, 0.96, 0.97), input.state.w);
+    if (input.state.w > 0 && input.colorAndIntensity.w > 0) base = float3(.445, .896, .638);
     float3 body = 100.0 * (base * diffuse + 0.23 * sheen);
-    if (input.colorAndIntensity.w == 0) return float4(body, coverage * lerp(0.17, 1.0, ball));
+    float chord = sqrt(saturate(1 - input.uv.y * input.uv.y));
+    float span = min(0.0, input.uv.x + chord) - max(-input.state.z, input.uv.x - chord);
+    float dwell = saturate(span / max(0.001, input.state.z));
+    if (input.colorAndIntensity.w == 0) return float4(body, coverage * lerp(0.39 * dwell, 1.0, ball));
     if (radial > 1.0) {
         float halo = pow(saturate((extent - radial) / max(extent - 1.0, 0.001)), 2);
         return float4(input.colorAndIntensity.rgb * charge, 0.32 * charge * halo);
@@ -92,6 +111,6 @@ float4 ProjectilePS(ProjectileVertex input) : SV_Target {
     float rim = pow(1.0 - sphereZ, 1.6);
     float3 luminous = body + fluorescence;
     if (input.state.w > 0) luminous = body * .45 + fluorescence * (.52 + .29 * diffuse + rim * .42);
-    float alpha = lerp(1.0, .62 + rim * .31, input.state.w);
-    return float4(lerp(emission, luminous, ball), coverage * lerp(0.85, alpha, ball));
+    float alpha = lerp(1.0, .68 + rim * .25, input.state.w);
+    return float4(lerp(emission, luminous, ball), coverage * lerp(0.85 * dwell, alpha, ball));
 }

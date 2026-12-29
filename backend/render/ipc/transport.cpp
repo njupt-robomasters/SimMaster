@@ -92,7 +92,7 @@ class StreamTransport final : public IFrameTransport {
             uint32_t(stamp), uint32_t(stamp >> 32), ++sequence_, length
         };
         if (!rpc_.sendBinary(header, sizeof(header), pixels, length))
-            throw std::runtime_error("Render stream closed");
+            throw RenderPeerClosed{};
     }
     json::Value descriptor() const override {
         return json::Object{{"kind", "ws"}, {"width", width_}, {"height", height_}, {"format", sensor_ ? "RGBA8" : "BGRA8"}};

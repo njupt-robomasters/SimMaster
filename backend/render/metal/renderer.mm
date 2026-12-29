@@ -124,7 +124,8 @@ class MetalRenderer final : public IHostedRenderer {
     Assets assets;
     Notice notify;
     SessionSettings settings;
-    id<MTLDepthStencilState> depthState;
+    id<MTLDepthStencilState> depthState, translucent;
+    std::array<Projectiles, 2> projectiles;
     id<MTLLibrary> rasterLib, rayLib;
     id<MTLAccelerationStructure> bvh;
     id<MTLRenderPipelineState> grading, shadow;
@@ -137,7 +138,7 @@ class MetalRenderer final : public IHostedRenderer {
         canTrace = false;
         bvh = nil;
         logMsg(LogLevel::Warn, "Metal ray tracing disabled: ", reason);
-        notify("render.rayFallback", json::Object{{"reason", reason}, {"rayTracing","off"}, {"hwRtCapable",false}});
+        notify("render.rayFallback", rayFallback(reason));
     }
 
     void buildBvh() {
@@ -197,7 +198,7 @@ class MetalRenderer final : public IHostedRenderer {
         [encoder endEncoding];
     }
 
-    void renderView(id<MTLCommandBuffer> command, const FrameState &frame, const Surface &out, bool aux) {
+    void renderView(id<MTLCommandBuffer> command, const FrameState &frame, const Surface &out, bool aux, Projectiles &shots) {
         auto &targets = aux ? sensor : primary;
         const bool industrial = aux || (settings.preview && frame.sensor);
         const auto &cfg = aux ? settings.sensor : settings.primary;
@@ -228,7 +229,7 @@ class MetalRenderer final : public IHostedRenderer {
         if (rays) [e setFragmentAccelerationStructure:bvh atBufferIndex:3];
         encodeScene(e,assets,frame,cfg,false,camera.view.owner);
         [e setRenderPipelineState:passes.shot];
-        encodeProjectiles(e,assets,frame);
+        shots.draw(e,frame,translucent);
         [e endEncoding];
 
         auto post = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -273,6 +274,8 @@ class MetalRenderer final : public IHostedRenderer {
         ds.depthCompareFunction = MTLCompareFunctionGreater;
         ds.depthWriteEnabled = YES;
         depthState = [assets.device newDepthStencilStateWithDescriptor:ds];
+        ds.depthWriteEnabled = NO;
+        translucent = [assets.device newDepthStencilStateWithDescriptor:ds];
         shadow = pipeline(assets.device,rasterLib,@"shadow",nil,MTLPixelFormatInvalid,1,true);
         notify("load.progress",json::Object{{"stage","shaders"},{"progress",.04},{"current",1},{"total",2}});
         grading = pipeline(assets.device,rasterLib,@"fullscreen",@"grade",Targets::output,1,false);
@@ -302,10 +305,13 @@ class MetalRenderer final : public IHostedRenderer {
     }
     void draw(const FrameState &frame, const Surface &main, const Surface &aux) override {
         @autoreleasepool {
+            primary.slots[primary.current].drain(primary.row,true);
+            auto &shots = projectiles[primary.current];
+            shots.prepare(assets.device,frame);
             auto command = [assets.queue commandBuffer];
             shadows(command,frame);
-            renderView(command,frame,main,false);
-            if (aux.sink && frame.sensor) renderView(command,frame,aux,true);
+            renderView(command,frame,main,false,shots);
+            if (aux.sink && frame.sensor) renderView(command,frame,aux,true,shots);
             [command commit];
         }
     }

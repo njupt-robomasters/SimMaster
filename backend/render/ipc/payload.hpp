@@ -14,7 +14,7 @@ struct CameraState {
 };
 
 struct FrameState {
-    uint32_t epoch = 0, cameraSeq = 0;
+    uint32_t epoch = 0, cameraSeq = 0, restingRevision = 0;
     uint64_t simulationNs = 0;
     CameraState main;
     std::optional<CameraState> sensor;

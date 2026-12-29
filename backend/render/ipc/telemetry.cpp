@@ -24,7 +24,7 @@ void FrameTelemetry::finish(Clock::time_point start, IHostedRenderer &renderer, 
     const auto load = renderer.loadSample();
     if (!load.stale && load.processGpu >= 0) stats["gpuUtilizationPct"] = load.processGpu;
     if (!load.stale && load.vramUsedMb >= 0) stats["vramUsedMb"] = load.vramUsedMb;
-    if (!rpc.sendNotification("frame.stats", std::move(stats))) throw std::runtime_error("Render stream closed");
+    if (!rpc.sendNotification("frame.stats", std::move(stats))) throw RenderPeerClosed{};
     count = 0;
     workMs = 0;
     window = now;

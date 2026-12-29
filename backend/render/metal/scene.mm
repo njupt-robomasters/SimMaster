@@ -123,11 +123,12 @@ Constants cameraConstants(const CameraState &camera, const PanelState &settings,
     const float focal = 1.f / std::tan(camera.fov * .00872664626f);
     const auto &i = settings.imaging;
     const float exposure = i.automatic ? std::exp2(i.ev) : settings.exposureMs / 16.f * std::pow(10.f,i.gainDb/20.f);
+    const float shutter = i.automatic ? std::min(10.f * exposure,30.f) : settings.exposureMs;
     return {vector(v.eye,camera.nearM),vector(v.right,focal * out.height/out.width),
             vector(v.up,focal),vector(v.forward,camera.farM),
             {exposure,i.contrast,i.saturation,1.f/i.gamma},
             {i.temperature,i.tint,i.threshold,i.bloom && !sensor ? i.strength : 0.f},
-            {1.f/out.width,1.f/out.height,float(settings.quality.shadow),0.f}};
+            {1.f/out.width,1.f/out.height,float(settings.quality.shadow),shutter * .001f}};
 }
 
 void encodeScene(id<MTLRenderCommandEncoder> e, Assets &assets, const FrameState &frame,
@@ -172,21 +173,38 @@ void encodeScene(id<MTLRenderCommandEncoder> e, Assets &assets, const FrameState
     }
 }
 
-void encodeProjectiles(id<MTLRenderCommandEncoder> e, Assets &a, const FrameState &frame) {
-    struct Shot { V center, velocity; };
-    const auto count = frame.flying.size() + frame.resting.size();
-    if (!count) return;
-    auto buffer = [a.device newBufferWithLength:sizeof(Shot) * count options:MTLResourceStorageModeShared];
-    if (!buffer) throw std::runtime_error("Metal projectile buffer allocation failed");
-    auto dst = static_cast<Shot *>(buffer.contents);
-    for (const auto *shots : {&frame.resting, &frame.flying}) {
-        for (const auto &p : *shots) {
-            const auto glow = !p.luminous ? 0.f : !p.sleeping ? 4.8f :
-                std::max(0.f, 1.0f - (float(double(frame.simulationNs)*1.e-9)-p.spawnClockSec) * .15f);
-            *dst++ = {vector(p.position,p.radius), vector(p.velocity,glow)};
+void Projectiles::prepare(id<MTLDevice> device, const FrameState &frame) {
+    struct Shot { V center, velocity, state; };
+    auto upload = [&](id<MTLBuffer> buffer, const auto &shots, size_t capacity) -> id<MTLBuffer> {
+        if (shots.empty()) return buffer;
+        if (!buffer) buffer = [device newBufferWithLength:sizeof(Shot) * capacity options:MTLResourceStorageModeShared];
+        if (!buffer) throw std::runtime_error("Metal projectile buffer allocation failed");
+        auto dst = static_cast<Shot *>(buffer.contents);
+        for (const auto &p : shots) {
+            *dst++ = {vector(p.position,p.radius),vector(p.velocity,float(p.luminous)),
+                      {float(p.sleeping),p.spawnClockSec,p.ageSeconds,0}};
         }
+        return buffer;
+    };
+    if (restingRevision != frame.restingRevision) {
+        resting = upload(resting,frame.resting,MaxRestingSlots);
+        restingRevision = frame.restingRevision;
     }
-    [e setVertexBuffer:buffer offset:0 atIndex:0];
-    [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:count];
+    flying = upload(flying,frame.flying,MaxProjectileUpdates);
+}
+
+void Projectiles::draw(id<MTLRenderCommandEncoder> e, const FrameState &frame, id<MTLDepthStencilState> translucent) {
+    if (frame.flying.empty() && frame.resting.empty()) return;
+    const float clock = float(double(frame.simulationNs) * 1.e-9);
+    [e setVertexBytes:&clock length:sizeof(clock) atIndex:3];
+    if (!frame.resting.empty()) {
+        [e setVertexBuffer:resting offset:0 atIndex:0];
+        [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:frame.resting.size()];
+    }
+    if (!frame.flying.empty()) {
+        [e setDepthStencilState:translucent];
+        [e setVertexBuffer:flying offset:0 atIndex:0];
+        [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:frame.flying.size()];
+    }
 }
 } // namespace render::metal
