@@ -13,7 +13,7 @@ import { webGpuRecoveryReason } from './WebGpuRecovery';
 
 export type RenderBackendFactoryOptions = Pick<
   AssetModelLoaderOptions, 'assetBaseUrl' | 'assetUrlResolver' | 'assetArrayBufferResolver' | 'decodedAssets'
-> & { bootAssetsReady?: Promise<void> };
+> & { bootAssetsReady?: Promise<void>; isImportedRobot?: (profileId: string) => boolean };
 
 export type RenderBackendFactory = (options?: RenderBackendFactoryOptions) => IRenderBackend;
 export type RenderBackendAsyncFactory = (
@@ -106,6 +106,10 @@ class LazyRenderBackendProxy implements IRenderBackend {
   async ensureRobotModel(profileId: string, onProgress?: import('@/contracts').RobotModelProgress): Promise<void> {
     const inst = await this.ensureLoaded();
     await inst.ensureRobotModel(profileId, onProgress);
+  }
+
+  invalidateRobotModel(profileId: string): void {
+    this.instance?.invalidateRobotModel?.(profileId);
   }
 
   setQuality(quality: RenderQualityConfig): void {

@@ -20,7 +20,7 @@ function makeBackend(id: RenderBackendId) {
     init: vi.fn(async (_canvas: HTMLCanvasElement) => {}),
     loadArena: vi.fn(async () => {}),
     ensureRobotModel: vi.fn(async () => {}),
-    setQuality: vi.fn(), resize: vi.fn(), setRobotAppearance: vi.fn(),
+    setQuality: vi.fn(), resize: vi.fn(), setRobotAppearance: vi.fn(), invalidateRobotModel: vi.fn(),
     render: vi.fn((_frame: RenderFrameState) => {}),
     getIndustrialCameraSource: () => null,
     getStats: () => ({ ...original.renderStats, backendId: id }),
@@ -156,7 +156,7 @@ it('restarts an initialized renderer that never presents its first image', async
   expect(layers.reveal).toHaveBeenCalledOnce();
 });
 
-it('retains the latest size and finish through asynchronous candidate decode', async () => {
+it('retains the latest size, finish and same-ID registration through asynchronous candidate decode', async () => {
   let resized!: (size: { contentRect: { width: number; height: number } }[]) => void;
   vi.stubGlobal('ResizeObserver', class {
     constructor(listener: typeof resized) { resized = listener; }
@@ -174,6 +174,13 @@ it('retains the latest size and finish through asynchronous candidate decode', a
   useAppStore.setState({ robotAppearance: appearance });
   resized([{ contentRect: { width: 720, height: 396 } }]);
   resized([{ contentRect: { width: 800, height: 450 } }]);
+  const entry = { ...original.robotCatalog[0], profileId: original.selectedProfileId, isCustomImported: true };
+  original.registerCustomRobot(entry);
+  original.registerCustomRobot(entry);
+  for (const backend of [front, next]) {
+    expect(backend.invalidateRobotModel).toHaveBeenCalledTimes(2);
+    expect(backend.invalidateRobotModel).toHaveBeenLastCalledWith(entry.profileId);
+  }
   expect(next.render).not.toHaveBeenCalled();
   finish();
   await settle();

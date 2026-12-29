@@ -37,6 +37,8 @@ export interface TextureLoadOptions {
 
 export interface AssetModelLoaderOptions {
   decodedAssets?: DecodedAssetPool;
+  /** A custom package must never repair a bad file from the built-in model at the same path. */
+  importedRobot?: boolean;
   /** Base URL prefix when no custom assetUrlResolver is supplied (default: './assets'). */
   assetBaseUrl?: string;
   /** Optional external resolver hook (e.g. IndexedDB AssetManager returning blob URLs). */
@@ -381,6 +383,7 @@ export function disposeGltfResources(gltf: GLTF | null | undefined): void {
  */
 export class AssetModelLoader {
   readonly decodedAssets?: DecodedAssetPool;
+  private readonly importedRobot: boolean;
   private readonly assetBaseUrl: string;
   private readonly hasCustomAssetBaseUrl: boolean;
   private readonly assetUrlResolver?: AssetUrlResolver;
@@ -405,13 +408,14 @@ export class AssetModelLoader {
 
   constructor(options: AssetModelLoaderOptions = {}) {
     this.decodedAssets = options.decodedAssets;
+    this.importedRobot = !!options.importedRobot;
     this.hasCustomAssetBaseUrl = options.assetBaseUrl !== undefined;
     this.assetBaseUrl = (options.assetBaseUrl ?? './assets').replace(/\/+$/, '');
     this.assetUrlResolver = options.assetUrlResolver;
     this.assetArrayBufferResolver = options.assetArrayBufferResolver;
     this.assetBlobResolver = options.assetBlobResolver;
-    this.corruptAssetRecovery =
-      options.corruptAssetRecovery === undefined ? assetManager : options.corruptAssetRecovery;
+    this.corruptAssetRecovery = this.importedRobot ? null
+      : options.corruptAssetRecovery === undefined ? assetManager : options.corruptAssetRecovery;
     this.onWarn = options.onWarn;
   }
 
@@ -738,6 +742,7 @@ export class AssetModelLoader {
     kind: CorruptAssetKind,
     err?: unknown,
   ): Promise<string> {
+    if (this.importedRobot) throw err ?? new Error(`Invalid imported robot file: ${relPath}`);
     const normalized = normalizeAssetPath(relPath);
     try {
       await this.corruptAssetRecovery?.evictCachedAsset(normalized);

@@ -6,15 +6,16 @@ import type { SimMasterRuntime } from '../SimMasterRuntime';
 
 /** One foreground request per viewport. Only the latest selection may update its overlay. */
 export class RobotModelTasks {
-  private active?: { id: string; done: Promise<void>; close(): void };
+  private active?: { id: string; backend: IRenderBackend; done: Promise<void>; close(): void };
   private warmup?: AbortController;
+  private prefetching?: string;
   private readonly queued = new Set<string>();
   private pending: string[] = [];
   private room = '';
   constructor(private readonly runtime: SimMasterRuntime) {}
 
   load(backend: IRenderBackend, id: string, login?: () => Promise<void>): Promise<void> {
-    if (!login && this.active?.id === id) return this.active.done;
+    if (!login && this.active?.id === id && this.active.backend === backend) return this.active.done;
     this.active?.close();
     const en = resolveLanguagePreference(useAppStore.getState().language) === 'en-US';
     const file = `robots/${id}/model/robot.glb`;
@@ -24,7 +25,9 @@ export class RobotModelTasks {
     const timer = setTimeout(() => {
       token = this.runtime.beginTransientTaskProgress?.(label, file, percent);
     }, 80);
+    let closed = false;
     const update = (value: number, text: string) => {
+      if (closed) return;
       label = text;
       percent = value;
       if (token !== undefined) this.runtime.updateTransientTaskProgress?.(percent, label, file, token);
@@ -36,7 +39,6 @@ export class RobotModelTasks {
       if (phase === 'decoding') update(85, en ? 'Decoding model' : '正在解析模型');
       if (phase === 'ready') update(95, en ? 'Preparing robot' : '正在部署战车');
     };
-    let closed = false;
     const close = () => {
       if (closed) return;
       closed = true;
@@ -54,8 +56,19 @@ export class RobotModelTasks {
     const done = Promise.all([model, login?.()]).then(() => {
       if (!closed && !failed) update(100, en ? 'Robot ready' : '战车已就绪');
     }).finally(close);
-    this.active = { id, done, close };
+    this.active = { id, backend, done, close };
     return done;
+  }
+
+  invalidate(id: string): void {
+    if (this.active?.id === id) this.active.close();
+    this.queued.delete(id);
+    this.pending = this.pending.filter(item => item !== id);
+    if (this.prefetching === id) {
+      this.warmup?.abort();
+      this.warmup = undefined;
+      this.prefetching = undefined;
+    }
   }
 
   reportFailure(id: string, error: unknown): void {
@@ -71,6 +84,7 @@ export class RobotModelTasks {
     for (const { profileId } of robots) {
       if (!profileId || this.queued.has(profileId)) continue;
       this.queued.add(profileId);
+      if (useAppStore.getState().robotCatalog.some(entry => entry.profileId === profileId && entry.isCustomImported)) continue;
       this.pending.push(profileId);
     }
     if (this.warmup || !this.pending.length) return;
@@ -85,12 +99,15 @@ export class RobotModelTasks {
       const run = async () => {
         if (signal.aborted) return;
         signal.removeEventListener('abort', cancel);
-        const id = this.pending.shift()!;
+        const id = this.pending.shift();
+        if (!id) { next(); return; }
+        this.prefetching = id;
         try {
           await this.runtime.assets.prefetchRobotModel(id, signal);
         } catch (error) {
           if (!signal.aborted) offlineLogger.debug('RENDER', `Prefetch ${id}: ${String(error)}`);
         }
+        if (!signal.aborted) this.prefetching = undefined;
         next();
       };
       const idle = typeof requestIdleCallback === 'function';
@@ -107,6 +124,7 @@ export class RobotModelTasks {
     this.queued.clear();
     this.warmup?.abort();
     this.warmup = undefined;
+    this.prefetching = undefined;
     this.room = '';
   }
 

@@ -328,6 +328,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   private _id: RenderBackendId;
   private readonly preferredBackend: 'three-webgpu' | 'three-webgl2';
   private readonly loader: AssetModelLoader;
+  private readonly createRobotLoader: (profileId: string) => AssetModelLoader;
 
   private canvas: HTMLCanvasElement | null = null;
   private renderer: UnifiedRenderer | null = null;
@@ -423,11 +424,9 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.bootAssetsReady = options.bootAssetsReady;
     this.preferredBackend = options.preferredBackend ?? 'three-webgpu';
     this._id = this.preferredBackend;
-    this.loader = new AssetModelLoader({
-      decodedAssets: options.decodedAssets,
-      assetBaseUrl: options.assetBaseUrl,
-      assetUrlResolver: options.assetUrlResolver,
-      assetArrayBufferResolver: options.assetArrayBufferResolver,
+    this.loader = new AssetModelLoader(options);
+    this.createRobotLoader = id => new AssetModelLoader({
+      ...options, importedRobot: options.isImportedRobot?.(id),
     });
   }
 
@@ -492,6 +491,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       this.scene,
       this.isWebGpuActive,
       this.maxAnisotropy,
+      this.createRobotLoader,
     );
     this.setRobotAppearance(this.appearance);
     this.floorReflector = new SimulatedFloorReflector(this.scene, this.isWebGpuActive);
@@ -1074,6 +1074,11 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     await this.robotManager.ensureRobotModel(profileId, onProgress);
   }
 
+  invalidateRobotModel(profileId: string): void {
+    this.lastPrewarmedRobotsSignature = '';
+    this.robotManager?.invalidateRobotModel(profileId);
+  }
+
   private appearance: import('@/contracts').RobotAppearanceConfig = {};
 
   setRobotAppearance(appearance: import('@/contracts').RobotAppearanceConfig): void {
@@ -1393,6 +1398,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
         q.showOverheadHealthBars,
         frame.cameraMode,
         previewAimbot,
+        frame.viewedRobotId,
       );
 
       // Simulated ray-tracing soft planar floor reflection pass (0 cost when disabled / in planar mode)
@@ -1553,8 +1559,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
 
     // Secondary offscreen industrial camera capture & compressed stream (MJPEG / WebCodecs H.264)
     if (frame.industrialCamera) {
-      const localRobot = frame.robots.find((r) => r.isLocalPlayer);
-      const localRobotId = localRobot ? localRobot.robotId : null;
+      const cameraRobotId = frame.viewedRobotId ?? frame.robots.find(r => r.isLocalPlayer)?.robotId ?? null;
       const effectiveAimbotImaging: CameraImagingPreset =
         Number.isFinite(q.aimbotImaging.exposureMs) || !Number.isFinite(q.aimbotExposureMs)
           ? q.aimbotImaging
@@ -1580,7 +1585,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
           this.webglRenderer,
           perfStart,
           webGpuHandle,
-          localRobotId,
+          cameraRobotId,
         );
       } finally {
         if (floorReflectorActive) {

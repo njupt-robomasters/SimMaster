@@ -133,6 +133,7 @@ export class ViewportHandoff {
       assetBaseUrl: './assets', bootAssetsReady, decodedAssets: this.assets,
       assetUrlResolver: rel => this.runtime.resolveAssetUrl(rel),
       assetArrayBufferResolver: rel => this.runtime.resolveRobotModelBuffer(rel),
+      isImportedRobot: id => !!useAppStore.getState().robotCatalog.find(robot => robot.profileId === id)?.isCustomImported,
     });
     const backend = 'then' in created ? await created : created;
     if (signal.aborted) {
@@ -268,6 +269,12 @@ export class ViewportHandoff {
   setAppearance(appearance: RobotAppearanceConfig): void {
     if (this.candidate && !this.candidate.arena) this.candidate.appearance = appearance;
     this.apply(backend => backend.setRobotAppearance?.(appearance));
+  }
+
+  invalidateRobotModel(id: string): void {
+    // A candidate may already be decoding its selected model before arena is set.
+    this.front?.backend?.invalidateRobotModel?.(id);
+    this.candidate?.backend?.invalidateRobotModel?.(id);
   }
 
   resize(width: number, height: number, dpr: number): void {

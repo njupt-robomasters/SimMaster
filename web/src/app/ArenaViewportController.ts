@@ -691,6 +691,17 @@ export class ArenaViewportController {
       modelFailure: (profile, error) => this.models.reportFailure(profile, error),
     });
     this.unsubBackend = useAppStore.subscribe((state, previous) => {
+      if (state.robotCatalog !== previous.robotCatalog) {
+        for (const entry of state.robotCatalog) {
+          if (!entry.isCustomImported || previous.robotCatalog.includes(entry)) continue;
+          const id = entry.profileId;
+          this.models.invalidate(id);
+          this.handoff?.invalidateRobotModel(id);
+          if (id === state.selectedProfileId && this.backend?.invalidateRobotModel) {
+            this.ensureSelectedRobotModel(state.screen, id);
+          }
+        }
+      }
       const force = state.renderContextRevision !== previous.renderContextRevision;
       if (!force && state.activeRenderBackendId === previous.activeRenderBackendId) return;
       const id = state.activeRenderBackendId;

@@ -4,6 +4,20 @@ import { DecodedAssetPool } from '../DecodedAssetPool';
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('never repairs a corrupt imported package from the built-in model sharing its profile ID', async () => {
+  const origin = vi.fn();
+  const evictCachedAsset = vi.fn();
+  vi.stubGlobal('fetch', origin);
+  const loader = new AssetModelLoader({
+    importedRobot: true, assetArrayBufferResolver: async () => new ArrayBuffer(5),
+    corruptAssetRecovery: { evictCachedAsset }, onWarn: vi.fn(),
+  });
+  await expect(loader.loadGlb('robots/custom/model/robot.glb')).rejects.toThrow();
+  expect(origin).not.toHaveBeenCalled();
+  expect(evictCachedAsset).not.toHaveBeenCalled();
+  loader.dispose();
+});
+
 it('reuses the same immutable bitmap across backends but creates isolated textures', async () => {
   const pool = new DecodedAssetPool();
   const decode = vi.fn(async () => ({ width: 2, height: 2, close: vi.fn() }));

@@ -8,6 +8,7 @@ import { RobotModelTasks } from '../RobotModelTasks';
 import { RobotVisualRigManager } from '@/render/RobotVisualRig';
 import type { AssetModelLoader } from '@/render/AssetModelLoader';
 import { AssetTransfers } from '@/assets/assetTransfers';
+import { useAppStore } from '@/store';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -91,5 +92,28 @@ describe('robot model loading', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(prefetchRobotModel).toHaveBeenCalledOnce();
     expect(prefetchRobotModel.mock.calls[0][1].aborted).toBe(true);
+  });
+
+  it('cancels only the replaced model prefetch and skips the built-in path for custom packages', async () => {
+    vi.useFakeTimers();
+    const original = useAppStore.getState();
+    const prefetchRobotModel = vi.fn(async (_id: string, _signal: AbortSignal) => {});
+    prefetchRobotModel.mockImplementationOnce((_, signal) =>
+      new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true })));
+    const tasks = new RobotModelTasks({ assets: { prefetchRobotModel } } as unknown as SimMasterRuntime);
+    const robots = ['a', 'b'].map(profileId => ({ profileId } as RenderRobotState));
+    try {
+      tasks.afterFrame('first', robots);
+      await vi.advanceTimersByTimeAsync(510);
+      original.registerCustomRobot({ ...original.robotCatalog[0], profileId: 'a' });
+      tasks.invalidate('a');
+      expect(prefetchRobotModel.mock.calls[0][1].aborted).toBe(true);
+      tasks.afterFrame('first', robots);
+      await vi.advanceTimersByTimeAsync(1200);
+      expect(prefetchRobotModel.mock.calls.map(([id]) => id)).toEqual(['a', 'b']);
+    } finally {
+      tasks.dispose();
+      useAppStore.setState(original);
+    }
   });
 });

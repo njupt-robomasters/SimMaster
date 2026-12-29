@@ -1,3 +1,4 @@
+import { RobotProfileLoads } from './RobotProfileLoads';
 import * as THREE from 'three';
 import {
   RobotLedState,
@@ -58,7 +59,7 @@ interface RobotMaterialsJson {
   links?: Record<string, RobotLinkBinding>;
 }
 
-interface LoadedRobotProfile {
+export interface LoadedRobotProfile {
   profileId: string;
   manifest: RobotManifestJson;
   materialsCfg: RobotMaterialsJson;
@@ -1136,8 +1137,7 @@ export class RobotVisualRigManager {
   private readonly contactShadowGeo: THREE.PlaneGeometry;
   private readonly contactShadowTex: THREE.CanvasTexture;
 
-  private readonly profiles = new Map<string, LoadedRobotProfile>();
-  private readonly loadingProfiles = new Map<string, Promise<LoadedRobotProfile | null>>();
+  private readonly profiles: RobotProfileLoads;
   private readonly stickerTextures = new Map<number, THREE.Texture>();
   private readonly loadingStickers = new Set<number>();
   private readonly instances = new Map<number, RobotInstance>();
@@ -1154,8 +1154,10 @@ export class RobotVisualRigManager {
     parentScene: THREE.Scene,
     isWebGpu = false,
     maxAnisotropy = 16,
+    createProfileLoader: (id: string) => AssetModelLoader = () => loader,
   ) {
     this.loader = loader;
+    this.profiles = new RobotProfileLoads(loader, createProfileLoader, this.readProfile.bind(this));
     this.isWebGpu = Boolean(isWebGpu);
     this.maxAnisotropy = Math.min(16, Math.max(1, maxAnisotropy));
     this.contactShadowGeo = new THREE.PlaneGeometry(1, 1);
@@ -1229,49 +1231,25 @@ export class RobotVisualRigManager {
   }
 
   /** Preload a robot profile (`robot.json`, `materials.json`, `physics/mujoco.xml`, `robot.glb`). */
-  async ensureRobotModel(profileId: string, progress?: import('@/contracts').RobotModelProgress): Promise<void> {
-    if (!profileId || this.profiles.has(profileId)) {
-      progress?.('ready');
-      return;
-    }
-    progress?.('loading');
-    this.failedProfiles.delete(profileId);
-    if (progress) this.observers.set(profileId, progress);
-    try {
-      const model = await this.loadProfileInternal(profileId);
-      if (this.disposed) return;
-      progress?.(model ? 'ready' : 'failed');
-      if (!model) throw new Error(`Missing robot model: ${profileId}`);
-    } finally {
-      if (this.observers.get(profileId) === progress) this.observers.delete(profileId);
-    }
+  ensureRobotModel(profileId: string, progress?: import('@/contracts').RobotModelProgress): Promise<void> {
+    return this.profiles.ensure(profileId, progress);
   }
 
-  private readonly observers = new Map<string, import('@/contracts').RobotModelProgress>();
-  private readonly failedProfiles = new Set<string>();
-
-  private loadProfileInternal(profileId: string): Promise<LoadedRobotProfile | null> {
-    const existing = this.loadingProfiles.get(profileId);
-    if (existing) return existing;
-    const pending = this.readProfile(profileId).catch(async () => {
-      await new Promise((done) => setTimeout(done, 250));
-      return this.readProfile(profileId);
-    }).catch((error) => {
-      if (!this.disposed) {
-        this.failedProfiles.add(profileId);
-        console.warn(`[RobotVisualRig] Failed to load robot profile '${profileId}':`, error);
-      }
-      return null;
-    }).finally(() => this.loadingProfiles.delete(profileId));
-    this.loadingProfiles.set(profileId, pending);
-    return pending;
+  invalidateRobotModel(profileId: string): void {
+    for (const [id, instance] of this.instances) {
+      if (instance.profileId !== profileId) continue;
+      this.disposeInstance(instance);
+      this.instances.delete(id);
+    }
+    this.profiles.invalidate(profileId);
   }
 
-  private async readProfile(profileId: string): Promise<LoadedRobotProfile | null> {
-    if (this.disposed) return null;
+  private async readProfile(
+    profileId: string, loader: AssetModelLoader, signal: AbortSignal, onDecode: () => void,
+  ): Promise<LoadedRobotProfile | null> {
     const baseDir = `robots/${profileId}`;
-    const manifest = await this.loader.loadJson<RobotManifestJson>(`${baseDir}/robot.json`);
-    if (this.disposed) return null;
+    const manifest = await loader.loadJson<RobotManifestJson>(`${baseDir}/robot.json`);
+    if (signal.aborted) return null;
     const materialsRel = normalizeAssetPath(
       `${baseDir}/${manifest.materialsPath ?? 'model/materials.json'}`,
     );
@@ -1283,11 +1261,11 @@ export class RobotVisualRigManager {
     );
 
     const [materialsCfg, gltf, xmlText] = await Promise.all([
-      this.loader.loadJson<RobotMaterialsJson>(materialsRel),
-      this.loader.loadGlb(visualRel, () => this.observers.get(profileId)?.('decoding')),
-      this.loader.loadText(physicsRel).catch(() => ''),
+      loader.loadJson<RobotMaterialsJson>(materialsRel),
+      loader.loadGlb(visualRel, onDecode),
+      loader.loadText(physicsRel).catch(() => ''),
     ]);
-    if (this.disposed) return null;
+    if (signal.aborted) return null;
 
     const xmlPivotsThree = xmlText
       ? parseRobotXmlBodyPivots(xmlText)
@@ -1354,7 +1332,6 @@ export class RobotVisualRigManager {
       fpvMountLinkName: manifest.mounts?.fpv?.mountLink ?? null,
     };
 
-    this.profiles.set(profileId, loaded);
     return loaded;
   }
 
@@ -1400,18 +1377,14 @@ export class RobotVisualRigManager {
     showOverheadHealthBars: boolean,
     cameraMode: CameraMode,
     previewAimbotCamera: boolean,
+    viewedRobotId?: number,
   ): void {
     this.seenRobotIds.clear();
     const timeSec = timestampMs * 0.001;
 
     for (const r of robots) {
       this.seenRobotIds.add(r.robotId);
-      const profile = this.profiles.get(r.profileId);
-
-      if (!profile && r.profileId && !r.isPlaceholder && !this.failedProfiles.has(r.profileId)) {
-        void this.loadProfileInternal(r.profileId);
-      }
-
+      const profile = this.profiles.visible(r.profileId, !!r.isPlaceholder);
       const wantPlaceholder = Boolean(r.isPlaceholder) || !profile;
       let inst = this.instances.get(r.robotId);
 
@@ -1432,8 +1405,9 @@ export class RobotVisualRigManager {
       mujocoQuatToThree(r.orientation, inst.root.quaternion);
 
       // Native CameraMode: 1 = FPV, 2 = TPV, 3 = Broadcast, 4 = TopDown, 5 = FreeFly
-      const hideEntireSelf = r.isLocalPlayer && previewAimbotCamera;
-      const hideFpvMount = r.isLocalPlayer && cameraMode === 1;
+      const attached = viewedRobotId === undefined ? r.isLocalPlayer : r.robotId === viewedRobotId;
+      const hideEntireSelf = attached && previewAimbotCamera;
+      const hideFpvMount = attached && cameraMode === 1;
       inst.visualContainer.visible = !hideEntireSelf;
 
       if (inst.isPlaceholderVisual) {
@@ -2088,15 +2062,7 @@ export class RobotVisualRigManager {
     }
     this.instances.clear();
     this.seenRobotIds.clear();
-    for (const prof of this.profiles.values()) {
-      for (const geo of prof.ownedGeometries) {
-        geo.dispose();
-      }
-    }
-    this.profiles.clear();
-    this.loadingProfiles.clear();
-    this.failedProfiles.clear();
-    this.observers.clear();
+    this.profiles.dispose();
     this.stickerTextures.clear();
     this.loadingStickers.clear();
 

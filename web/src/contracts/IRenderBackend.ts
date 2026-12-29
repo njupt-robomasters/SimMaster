@@ -373,6 +373,8 @@ export interface IRenderBackend {
   init(canvas: HTMLCanvasElement, quality: RenderQualityConfig): Promise<void>;
   loadArena(arenaId: string, venueId: string, onDecode?: ArenaDecodeProgress): Promise<void>;
   ensureRobotModel(profileId: string, onProgress?: RobotModelProgress): Promise<void>;
+  /** Retire the previous package and its pending decode when a profile is replaced. */
+  invalidateRobotModel?(profileId: string): void;
   setRobotAppearance?(appearance: RobotAppearanceConfig): void;
   /** Prepare expensive targets offscreen. Commit with setQuality at the next draw. */
   prepareQuality?(quality: RenderQualityConfig, signal: AbortSignal): Promise<void>;
