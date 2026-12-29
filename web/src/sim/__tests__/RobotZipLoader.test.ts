@@ -86,8 +86,6 @@ function buildValidPackageFiles(prefix = ''): Record<string, Uint8Array> {
       accelMps2: 24,
       reverseBrakeMps2: 32,
       stopDecelMps2: 20,
-      airAccelMps2: 4,
-      airDrag: 0.4,
       chassisFollowGain: 9,
       chassisFollowMaxRateRadS: 7,
       spinTopRateRadS: 9,

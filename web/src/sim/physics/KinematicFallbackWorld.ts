@@ -63,6 +63,7 @@ interface InternalRobotBody {
   gimbalPitchRad: number;
   joints: Record<string, number>;
   wheelAngles: Record<string, number>;
+  wheelOmega: number;
   isGrounded: boolean;
   coyoteTimer: number;
   jumpBufferTimer: number;
@@ -246,8 +247,9 @@ export class KinematicFallbackWorld {
       gimbalPitchRad: initGimbalPitch,
       joints: initJoints,
       wheelAngles,
-      isGrounded: true,
-      coyoteTimer: 0.08,
+      wheelOmega: 0,
+      isGrounded: spawnZ <= minBaseZ + 1e-6,
+      coyoteTimer: 0,
       jumpBufferTimer: 0,
       prevJumpPressed: false,
       isFolded: false,
@@ -389,6 +391,7 @@ export class KinematicFallbackWorld {
       wheelAngles[w] = 0;
     }
     body.wheelAngles = wheelAngles;
+    body.wheelOmega = 0;
     body.isFolded = false;
     body.wantFold = false;
     const fold = manifest.kinematics.fold;
@@ -700,6 +703,7 @@ export class KinematicFallbackWorld {
     for (const [k, v] of Object.entries(standing)) {
       b.joints[k] = v;
     }
+    b.wheelOmega = 0;
     for (const w of b.manifest.kinematics.wheelJoints) {
       b.wheelAngles[w] = 0;
       b.joints[w] = 0;
@@ -795,6 +799,27 @@ export class KinematicFallbackWorld {
 
     // 4. Chassis drive & signed spin-top kinematics
     const driveCutActive = !b.drivePowered || b.externalCutSeconds > 0 || b.energy.snapshot.cutSeconds > 0;
+    // Jump (coyote + input buffer, exact sqrt(2 * 9.81 * jumpHeightM) impulse)
+    const jumpPressed = isDrivingMode && input.jump;
+    const jumpJustPressed = (ext.jumpJustPressed ?? false) || (jumpPressed && !b.prevJumpPressed);
+    b.prevJumpPressed = jumpPressed;
+    if (jumpJustPressed && kin.canJump && !driveCutActive) {
+      b.jumpBufferTimer = 0.09;
+    } else {
+      b.jumpBufferTimer = Math.max(0, b.jumpBufferTimer - dt);
+    }
+
+    if (b.isGrounded) b.coyoteTimer = 0.08;
+    else b.coyoteTimer = Math.max(0, b.coyoteTimer - dt);
+
+    if (b.jumpBufferTimer > 0 && b.coyoteTimer > 0 && kin.canJump) {
+      const jumpH = this.parameters.jumpHeightM > 0 ? this.parameters.jumpHeightM : 0.45;
+      b.linearVelocity.z = Math.sqrt(2 * 9.81 * jumpH);
+      b.isGrounded = false;
+      b.coyoteTimer = 0;
+      b.jumpBufferTimer = 0;
+    }
+
     const boostMult = isDrivingMode && input.boostCap && this.parameters.superCapEnabled ? 1.32 : 1.0;
     const maxSpeed = Math.max(0.5, (this.parameters.directControlMoveSpeedMps || cfg.maxSpeedMps) * boostMult);
     const inFwd = !isDrivingMode || driveCutActive ? 0 : clamp(input.moveForward, -1, 1);
@@ -822,7 +847,9 @@ export class KinematicFallbackWorld {
 
     let followTargetYaw = b.gimbalWorldYawRad;
     let yawStep = 0;
-    if (spinning) {
+    if (!b.isGrounded) {
+      yawStep = b.angularVelocity.z * dt;
+    } else if (spinning) {
       const targetWz = spinDir * effectiveSpinRate;
       b.angularVelocity.z += clamp(targetWz - b.angularVelocity.z, -dvYaw, dvYaw);
       yawStep = b.angularVelocity.z * dt;
@@ -898,50 +925,22 @@ export class KinematicFallbackWorld {
       tripEnabled,
       maxPowerW: b.chassisPowerLimitW,
     };
-    const thrustScale = b.energy.stepDirect(reqDriveW, policy, dt, quadW, 8.0);
+    const thrustScale = b.energy.stepDirect(b.isGrounded ? reqDriveW : 0, policy, dt, b.isGrounded ? quadW : 0, 8.0);
     const effectiveWishVx = wishVx * thrustScale;
     const effectiveWishVy = wishVy * thrustScale;
 
     const moveAccel = Math.max(1, this.parameters.directControlMoveAccelMps2 || cfg.accelMps2);
-    const accel = b.isGrounded
-      ? wishMag > 0.01
-        ? moveAccel
-        : cfg.stopDecelMps2
-      : cfg.airAccelMps2;
+    const accel = wishMag > 0.01 ? moveAccel : cfg.stopDecelMps2;
     const dvx = effectiveWishVx - b.linearVelocity.x;
     const dvy = effectiveWishVy - b.linearVelocity.y;
     const dvLen = Math.hypot(dvx, dvy);
-    const maxDv = accel * dt;
-    if (dvLen > maxDv && dvLen > 1e-9) {
-      b.linearVelocity.x += (dvx / dvLen) * maxDv;
-      b.linearVelocity.y += (dvy / dvLen) * maxDv;
-    } else {
-      b.linearVelocity.x = effectiveWishVx;
-      b.linearVelocity.y = effectiveWishVy;
+    if (b.isGrounded) {
+      const scale = Math.min(1, (accel * dt) / Math.max(1e-9, dvLen));
+      b.linearVelocity.x += dvx * scale;
+      b.linearVelocity.y += dvy * scale;
     }
 
-    // 5. Jump (coyote + input buffer, exact sqrt(2 * 9.81 * jumpHeightM) impulse)
-    const jumpPressed = isDrivingMode && input.jump;
-    const jumpJustPressed = (ext.jumpJustPressed ?? false) || (jumpPressed && !b.prevJumpPressed);
-    b.prevJumpPressed = jumpPressed;
-    if (jumpJustPressed && kin.canJump && !driveCutActive) {
-      b.jumpBufferTimer = 0.09;
-    } else {
-      b.jumpBufferTimer = Math.max(0, b.jumpBufferTimer - dt);
-    }
-
-    if (b.isGrounded) b.coyoteTimer = 0.08;
-    else b.coyoteTimer = Math.max(0, b.coyoteTimer - dt);
-
-    if (b.jumpBufferTimer > 0 && b.coyoteTimer > 0 && kin.canJump) {
-      const jumpH = this.parameters.jumpHeightM > 0 ? this.parameters.jumpHeightM : 0.45;
-      b.linearVelocity.z = Math.sqrt(2 * 9.81 * jumpH);
-      b.isGrounded = false;
-      b.coyoteTimer = 0;
-      b.jumpBufferTimer = 0;
-    }
-
-    // 6. Integrate position, yaw & vertical gravity
+    // 5. Integrate position, yaw & vertical gravity
     b.position.x += b.linearVelocity.x * dt;
     b.position.y += b.linearVelocity.y * dt;
     b.yawRad = nextYaw;
@@ -969,17 +968,18 @@ export class KinematicFallbackWorld {
     this.clampToArenaBounds(b);
     b.orientation = quatFromAxisAngle(vec3(0, 0, 1), b.yawRad);
 
-    // 7. Update wheel rolling joints
+    // 6. Update wheel rolling joints
     const safeWheelR = Math.max(0.02, wheelR);
     const fwdSpeed =
       b.linearVelocity.x * Math.cos(b.yawRad) + b.linearVelocity.y * Math.sin(b.yawRad);
-    const wheelDelta = (fwdSpeed / safeWheelR) * dt;
+    if (b.isGrounded) b.wheelOmega = fwdSpeed / safeWheelR;
+    const wheelDelta = b.wheelOmega * dt;
     for (const wJoint of kin.wheelJoints) {
       b.wheelAngles[wJoint] = wrapAngleRad((b.wheelAngles[wJoint] ?? 0) + wheelDelta);
       b.joints[wJoint] = b.wheelAngles[wJoint];
     }
 
-    // 8. Update fold linkage / wheel-leg five-bar joints & gimbal joints
+    // 7. Update fold linkage / wheel-leg five-bar joints & gimbal joints
     if (b.gimbalPowered) {
       this.updateGimbalJoints(b, dt, b.wantFold || inTunnel);
     }

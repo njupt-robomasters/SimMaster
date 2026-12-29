@@ -101,8 +101,6 @@ export interface RobotDirectDriveJson {
   accelMps2: number;
   reverseBrakeMps2: number;
   stopDecelMps2: number;
-  airAccelMps2: number;
-  airDrag: number;
   chassisFollowGain: number;
   chassisFollowMaxRateRadS: number;
   spinTopRateRadS: number;

@@ -348,12 +348,9 @@ export function bindRobotModelMetadata(
     });
   }
 
-  let hasRollerContacts = false;
+  const wheelContactBodyIds = new Set(wheelBodySet);
   for (const bid of ownedBodyIds) {
-    if (wheelBodySet.has(bodyParent[bid])) {
-      hasRollerContacts = true;
-      break;
-    }
+    if (wheelContactBodyIds.has(bodyParent[bid])) wheelContactBodyIds.add(bid);
   }
 
   return {
@@ -375,7 +372,9 @@ export function bindRobotModelMetadata(
     allRobotActIds,
     legs,
     wheels,
-    hasRollerContacts,
+    wheelContactBodyIds,
+    pyramidalCone: mj.mj_isPyramidal(model) !== 0,
+    hasRollerContacts: wheelContactBodyIds.size > wheelBodySet.size,
     propJoints,
     gimbalYawQposAdr,
     gimbalYawDofAdr,

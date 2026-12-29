@@ -102,6 +102,18 @@ export function applyDirectController(
   if (guard.isGrounded) state.coyoteTimer = 0.08;
   else if (state.coyoteTimer > 0) state.coyoteTimer = Math.max(0, state.coyoteTimer - dt);
 
+  // Coyote time authorises only the jump impulse. No tire force on the launch step.
+  if (state.jumpBufferTimer > 0 && state.coyoteTimer > 0 && kin.canJump) {
+    const vz = bindings.rootDofAdr + 2;
+    data.qvel[vz] = Math.max(finiteOr(data.qvel[vz], 0), Math.sqrt(2 * 9.81 * clamp(jumpHeightM, 0.05, 1.2)));
+    guard.isGrounded = false;
+    guard.wheelLoadN = 0;
+    guard.traction = 0;
+    state.coyoteTimer = 0;
+    state.jumpBufferTimer = 0;
+    guard.jumpLockoutTimer = 0.08;
+  }
+  const { traction } = guard;
   const effectiveSpinRate = Math.max(
     0,
     finiteOr(req.spinRateRadS, finiteOr(cfg.spinTopRateRadS, DEFAULT_ROBOT_PARAMETERS.directControlSpinRateRadS)),
@@ -146,8 +158,10 @@ export function applyDirectController(
   if (!driveActive) {
     state.followYawRateRadS = 0;
   }
+  const canFollow = traction >= 0.9 && Math.abs(data.qvel[bindings.rootDofAdr + 5]) < 0.5;
+  if (!canFollow) state.followYawRateRadS = 0;
   const turn =
-    !driveActive || state.isSpinning
+    !driveActive || state.isSpinning || !canFollow
       ? 0
       : followAim(ctx, targetYaw, hasMove && !wasSpinning, mu, dt, effectiveSpinAccel, maxFollowRate);
 
@@ -193,14 +207,13 @@ export function applyDirectController(
     }
     const vx = qvel[dOff + 0];
     const vy = qvel[dOff + 1];
-    const brake = (vy * axisX - vx * axisY) * (1 - Math.exp((-mu * dt) / 0.004));
+    const brake = (vy * axisX - vx * axisY) * (1 - Math.exp((-mu * dt * traction) / 0.004));
     qvel[dOff + 0] = vx + brake * axisY;
     qvel[dOff + 1] = vy - brake * axisX;
   }
 
   const curVx = finiteOr(qvel[dOff + 0], 0);
   const curVy = finiteOr(qvel[dOff + 1], 0);
-  const curVz = finiteOr(qvel[dOff + 2], 0);
   const wxB = finiteOr(qvel[dOff + 3], 0);
   const wyB = finiteOr(qvel[dOff + 4], 0);
   const wzB = finiteOr(qvel[dOff + 5], 0);
@@ -211,8 +224,8 @@ export function applyDirectController(
   // Body-frame upright roly-poly PD stabilizer strictly for 2-wheel balance wheel-leg robots;
   // rigid multi-wheel chassis rest naturally on steep arena slopes without artificial wheel lift.
   const isBalanceWheelLeg = bindings.legs.length > 0 && bindings.wheels.length <= 2;
-  let tauXBody = isBalanceWheelLeg ? clamp(-320.0 * rollRight - 36.0 * wxB, -210.0, 210.0) : 0;
-  let tauYBody = isBalanceWheelLeg ? clamp(320.0 * pitchUp - 36.0 * wyB, -210.0, 210.0) : 0;
+  let tauXBody = isBalanceWheelLeg ? traction * clamp(-320.0 * rollRight - 36.0 * wxB, -210.0, 210.0) : 0;
+  let tauYBody = isBalanceWheelLeg ? traction * clamp(320.0 * pitchUp - 36.0 * wyB, -210.0, 210.0) : 0;
   const targetWz = state.spinDirection * effectiveSpinRate;
   const maxYawTorque =
     bindings.yawInertiaKgM2 * effectiveSpinAccel * effectiveAccelScale;
@@ -245,7 +258,6 @@ export function applyDirectController(
   if (hasMove && opposingSpeed > 0) {
     rate = Math.min(cfg.reverseBrakeMps2, Math.max(moveAccel, opposingSpeed / dt));
   }
-  if (!guard.isGrounded) rate = hasMove ? cfg.airAccelMps2 : 0;
 
   const maxForce = mass * rate * effectiveAccelScale;
   const commandScale = Math.min(1, maxForce / Math.max(1e-6, Math.hypot(fxW, fyW)));
@@ -253,11 +265,11 @@ export function applyDirectController(
   fyW *= commandScale;
 
   const radius = Math.max(0.05, manifest.standingPose.collisionRadiusM * 0.78);
-  const normalLoad = guard.isGrounded ? mass * 9.81 : 0;
+  const normalLoad = mass * 9.81 * traction;
   const moveShare = (fxW * fxW + fyW * fyW) / Math.max(1e-6, maxForce * maxForce);
   const spinShare = (tauZBody * tauZBody) / Math.max(1e-6, maxYawTorque * maxYawTorque);
   const demand = Math.sqrt(Math.max(1e-6, moveShare + spinShare));
-  const grip = guard.isGrounded ? Math.min(1, mu / DEFAULT_WHEEL_FRICTION / demand) : 1;
+  const grip = traction * Math.min(1, mu / DEFAULT_WHEEL_FRICTION / demand);
   fxW *= grip;
   fyW *= grip;
   tauZBody *= grip;
@@ -282,8 +294,8 @@ export function applyDirectController(
   const scalePower = clamp(finiteOr(rawScalePower, 0), 0, 1);
 
   const rollingCoeff = (bindings.hasRollerContacts ? 0 : 0.018) + 0.016 * mu;
-  const rolling = guard.isGrounded ? (normalLoad * rollingCoeff) / Math.max(0.12, speed) + 2.15 : 0;
-  const scrub = scrubTorque / Math.max(0.4, Math.abs(wzB)) + 0.19;
+  const rolling = (normalLoad * rollingCoeff) / Math.max(0.12, speed) + 2.15 * traction;
+  const scrub = scrubTorque / Math.max(0.4, Math.abs(wzB)) + 0.19 * traction;
 
   fxW = finiteOr(fxW * scalePower - rolling * curVx, 0);
   fyW = finiteOr(fyW * scalePower - rolling * curVy, 0);
@@ -297,8 +309,8 @@ export function applyDirectController(
   const tauZW = finiteOr(rm[6] * tauXBody + rm[7] * tauYBody + rm[8] * tauZBody, 0);
 
   if (guard.isGrounded && !hasMove && speed < 0.08 && Math.abs(pitchUp) < 0.12 && Math.abs(rollRight) < 0.12) {
-    qvel[dOff + 0] *= 0.65;
-    qvel[dOff + 1] *= 0.65;
+    qvel[dOff + 0] *= 1 - 0.35 * traction;
+    qvel[dOff + 1] *= 1 - 0.35 * traction;
   }
 
   // Kinematic wheel velocity sync
@@ -309,25 +321,15 @@ export function applyDirectController(
   const wheelR = Math.max(0.03, manifest.standingPose.wheelRadiusM);
   for (const wheel of bindings.wheels) {
     const wheelOmega = (bodyFwdVel * wheel.x + lateral * wheel.y + wzB * wheel.rotation) / wheelR;
-    qvel[wheel.dofAdr] = finiteOr(wheelOmega, 0);
+    if (traction > 0) qvel[wheel.dofAdr] += (finiteOr(wheelOmega, 0) - qvel[wheel.dofAdr]) * traction;
     if (wheel.actId >= 0) ctrl[wheel.actId] = 0;
-  }
-
-  // Jump impulse (grounded/coyote + cooldown-gated)
-  if (state.jumpBufferTimer > 0 && (guard.isGrounded || state.coyoteTimer > 0) && kin.canJump) {
-    qvel[dOff + 2] = Math.max(curVz, Math.sqrt(2 * 9.81 * clamp(jumpHeightM, 0.05, 1.2)));
-    guard.isGrounded = false;
-    guard.groundContactGraceTimer = 0;
-    state.coyoteTimer = 0;
-    state.jumpBufferTimer = 0;
-    guard.jumpLockoutTimer = 0.08;
   }
 
   if (bindings.baseBodyId >= 0) {
     const off = bindings.baseBodyId * 6;
     xfrc[off + 0] = fxW;
     xfrc[off + 1] = fyW;
-    xfrc[off + 2] = guard.isGrounded ? liftN : 0;
+    xfrc[off + 2] = traction * liftN;
     xfrc[off + 3] = tauXW;
     xfrc[off + 4] = tauYW;
     xfrc[off + 5] = tauZW;
@@ -409,7 +411,7 @@ function applyGimbalAndFold(
 
   if (bindings.gimbalYawQposAdr >= 0 && bindings.gimbalYawActId >= 0) {
     const yawError = ieeeRemainder(gimbalRelYawTarget - qpos[bindings.gimbalYawQposAdr], TWO_PI);
-    if (!state.isSpinning && (turn !== 0 || Math.abs(wrapAngleRad(targetYaw - yaw)) < 0.001)) {
+    if (ctx.guard.isGrounded && !state.isSpinning && (turn !== 0 || Math.abs(wrapAngleRad(targetYaw - yaw)) < 0.001)) {
       qpos[bindings.gimbalYawQposAdr] += yawError;
       qvel[bindings.gimbalYawDofAdr] = 0;
       ctrl[bindings.gimbalYawActId] = 0;
@@ -552,10 +554,14 @@ function applySuspension(ctx: DirectControllerContext, stance: LegStance, dt: nu
   const previousRate = finiteOr(state.legDriveRateMps, 0);
   const target = stance === 'high' ? highLen : stance === 'low' ? lowLen : midLen;
 
-  const acceleration = 40.0;
+  const acceleration = 40;
   const dv = acceleration * dt;
   const remaining = target - previous;
-  const brakeSpeed = Math.sqrt(2 * acceleration * Math.abs(remaining) + (dv * dv) / 4) - dv / 2;
+  // Stop extension below g. Asking for a 40 m/s² downward brake unweights both
+  // wheels, launching the chassis simply by changing from low to high stance.
+  const brakeAccel = remaining > 0 ? 7 : acceleration;
+  const dvBrake = brakeAccel * dt;
+  const brakeSpeed = Math.sqrt(2 * brakeAccel * Math.abs(remaining) + dvBrake * dvBrake / 4) - dvBrake / 2;
   const desiredRate = Math.sign(remaining) * Math.min(1.18, Math.max(0, brakeSpeed));
   const rate = clamp(desiredRate, previousRate - dv, previousRate + dv);
   const length = clamp(previous + rate * dt, lowLen, highLen);

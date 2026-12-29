@@ -90,10 +90,10 @@ export function analyzeContactsAndClampDepenetration(
   dtDecay: number,
 ): void {
   if (dtDecay > 0) {
-    guard.groundContactGraceTimer = Math.max(0, guard.groundContactGraceTimer - dtDecay);
     guard.wallGraceSeconds = Math.max(0, guard.wallGraceSeconds - dtDecay);
     guard.remoteObstacleContacts.clear();
   }
+  guard.wheelLoadN = 0;
   guard.wallNormals.length = 0;
   guard.separation.x = 0;
   guard.separation.y = 0;
@@ -106,9 +106,12 @@ export function analyzeContactsAndClampDepenetration(
         const count =
           typeof contacts.size === 'function' ? Math.min(ncon, contacts.size() | 0) : ncon;
         const geomBody = model.geom_bodyid;
+        const forces = data.efc_force;
         for (let c = 0; c < count; c++) {
           const contact = contacts.get(c);
           if (!contact) continue;
+          let address = -1;
+          let dimension = 0;
           let dist = 0;
           let g1 = -1;
           let g2 = -1;
@@ -116,6 +119,8 @@ export function analyzeContactsAndClampDepenetration(
           let f1 = 0;
           let f2 = 0;
           try {
+            address = contact.efc_address;
+            dimension = contact.dim;
             dist = contact.dist;
             g1 = contact.geom1;
             g2 = contact.geom2;
@@ -143,8 +148,14 @@ export function analyzeContactsAndClampDepenetration(
           const ny = f1 * sign;
           const nz = f2 * sign;
 
-          if (nz > 0.52 && guard.jumpLockoutTimer <= 0) {
-            guard.groundContactGraceTimer = 0.03;
+          // The constraint solver gives the actual support load, including roller contacts.
+          // Pyramidal cones distribute their normal force across both edges per friction axis.
+          if (nz > 0.52 && guard.jumpLockoutTimer <= 0 && address >= 0 &&
+              bindings.wheelContactBodyIds.has(own1 ? b1 : b2)) {
+            const rows = bindings.pyramidalCone && dimension > 1 ? 2 * (dimension - 1) : 1;
+            let normal = 0;
+            for (let row = 0; row < rows; row++) normal += forces[address + row];
+            if (Number.isFinite(normal) && normal > 0) guard.wheelLoadN += normal * nz;
           } else if (Math.abs(nz) < 0.35) {
             const horizLen = Math.hypot(nx, ny);
             if (horizLen > 1e-5) {
@@ -200,7 +211,10 @@ export function analyzeContactsAndClampDepenetration(
     }
   }
 
-  guard.isGrounded = guard.jumpLockoutTimer <= 0 && guard.groundContactGraceTimer > 0;
+  guard.isGrounded = guard.wheelLoadN > 1e-6;
+  // Never extrapolate support into free flight. Fade in after touchdown over 30 ms.
+  const support = guard.wheelLoadN / (bindings.totalMassKg * 9.81);
+  guard.traction = guard.isGrounded ? Math.min(1, support, guard.traction + dtDecay / 0.03) : 0;
 
   if (dtDecay === 0) {
     const sepLen = Math.hypot(guard.separation.x, guard.separation.y);

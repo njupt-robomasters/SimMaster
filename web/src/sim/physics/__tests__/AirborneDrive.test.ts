@@ -1,0 +1,147 @@
+import type { MainModule, MjData, MjModel } from 'mujoco-js';
+import { describe, expect, it } from 'vitest';
+import type { DirectControlInput, SpinDirection } from '@/contracts';
+import { vec3 } from '../../math3d';
+import { KinematicFallbackWorld } from '../KinematicFallbackWorld';
+import { MujocoDirectEngine } from '../MujocoDirectCore';
+import type { ContactGuardState, RobotModelBindings } from '../mujocoWorkerTypes';
+import { loadManifest, loadRealSceneRequest, makeStep } from './physicsFixture';
+
+interface PhysicsProbe {
+  mujoco: MainModule;
+  model: MjModel;
+  data: MjData;
+  bindings: RobotModelBindings;
+  guard: ContactGuardState;
+}
+
+function momentum({ mujoco: mj, model, data, bindings }: PhysicsProbe) {
+  // mj_step returns qpos/qvel at t+dt but leaves derived velocity fields at t.
+  mj.mj_comPos(model, data);
+  mj.mj_comVel(model, data);
+  mj.mj_subtreeVel(model, data);
+  const base = bindings.baseBodyId * 3;
+  return {
+    angular: data.subtree_angmom.slice(base, base + 3) as Float64Array,
+    horizontal: data.subtree_linvel.slice(base, base + 2) as Float64Array,
+  };
+}
+
+const dtSec = 0.0025;
+const drive = makeStep(0, {
+  dtSec, legStance: 'low', spinRateRadS: 12.5, powerLimitEnabled: true, powerLimitW: 80,
+});
+
+describe('wheel support and angular momentum', () => {
+  it.each([0, 1, -1] as SpinDirection[])('coasts through spin, reverse and steer inputs after launch at spin %i', async (spinDirection) => {
+    const engine = new MujocoDirectEngine();
+    try {
+      const loaded = await engine.loadScene(loadRealSceneRequest('lab_flat', 'wheel_leg', 3, { spawnYawOverride: 0 }));
+      expect(loaded.ok, loaded.error).toBe(true);
+      const probe = engine as unknown as PhysicsProbe;
+      const { data, bindings: b, guard } = probe;
+      for (let i = 0; i < 600; i++) engine.step({ ...drive, spinDirection });
+      expect(guard.isGrounded).toBe(true);
+      expect(guard.wheelLoadN).toBeGreaterThan(b.totalMassKg * 7);
+      const launch = engine.step({ ...drive, jump: true, spinDirection: 1 })!;
+      expect(launch.isGrounded).toBe(false);
+      const initial = momentum(probe);
+      if (spinDirection) expect(launch.angularVelocity.z * spinDirection).toBeGreaterThan(11);
+      else expect(Math.abs(launch.angularVelocity.z)).toBeLessThan(0.01);
+
+      let largestAngularError = 0;
+      let largestHorizontalError = 0;
+      let largestYawChange = 0;
+      for (let i = 1; i < 224; i++) {
+        const state = engine.step({
+          ...drive,
+          moveRight: i % 50 < 25 ? 1 : -1,
+          spinDirection: i < 38 ? 1 : i < 90 ? -1 : 0,
+          gimbalWorldYawRad: i > 85 ? 0.55 : 0,
+        })!;
+        expect(state.isGrounded).toBe(false);
+        expect(guard.traction).toBe(0);
+        const force = data.xfrc_applied.subarray(b.baseBodyId * 6, b.baseBodyId * 6 + 6);
+        expect(Math.hypot(...force)).toBe(0);
+        const current = momentum(probe);
+        const delta = current.angular.map((v, j) => v - initial.angular[j]);
+        const deltaV = current.horizontal.map((v, j) => v - initial.horizontal[j]);
+        largestAngularError = Math.max(largestAngularError, Math.hypot(...delta));
+        largestHorizontalError = Math.max(largestHorizontalError, Math.hypot(...deltaV));
+        largestYawChange = Math.max(largestYawChange, Math.abs(state.angularVelocity.z - launch.angularVelocity.z));
+      }
+      // Whole-subtree values include the real reaction to changing gimbal orientation.
+      expect(largestAngularError).toBeLessThan(0.01);
+      expect(largestHorizontalError).toBeLessThan(0.0025); // m/s, 400 Hz implicit integration
+      expect(largestYawChange).toBeLessThan(0.6);
+
+      let landed = false;
+      let maxTouchdownRate = 0;
+      for (let i = 0; i < 400; i++) {
+        const state = engine.step(drive)!;
+        if (!landed && state.isGrounded) {
+          landed = true;
+          expect(guard.traction).toBeLessThan(0.1);
+        }
+        maxTouchdownRate = Math.max(maxTouchdownRate, Math.abs(state.angularVelocity.z));
+      }
+      expect(landed).toBe(true);
+      expect(maxTouchdownRate).toBeLessThan(14);
+      expect(guard.traction).toBeGreaterThan(0.9);
+      expect(engine.getCircuitBreakerTrips()).toBe(0);
+    } finally {
+      engine.dispose();
+    }
+  });
+
+  it('rejects stale support during coyote time and against a vertical wall', async () => {
+    const engine = new MujocoDirectEngine();
+    try {
+      const scene = loadRealSceneRequest('lab_flat', 'wheel_leg', 3, {
+        spawnYawOverride: 0, spawnPosOverride: { x: 0, y: 0, z: 0.20 },
+        arenaXmlOverride: `<mujoco><worldbody>
+          <geom type="plane" size="10 10 0.1"/>
+          <geom type="box" size="0.1 5 1" pos="0.416 0 1"/>
+        </worldbody></mujoco>`,
+      });
+      const loaded = await engine.loadScene(scene);
+      expect(loaded.ok, loaded.error).toBe(true);
+      const { data, bindings: b, guard } = engine as unknown as PhysicsProbe;
+      for (let i = 0; i < 240; i++) engine.step(drive);
+      expect(guard.traction).toBeGreaterThan(0.8);
+      // Simulate leaving the edge between controller samples. mj_step still holds floor contacts.
+      data.qpos[b.rootQposAdr + 2] += 0.25;
+      data.qpos[b.rootQposAdr] = 0;
+      const unweighted = engine.step({ ...drive, spinDirection: -1, moveForward: 1 })!;
+      expect(unweighted.isGrounded).toBe(false);
+      expect(guard.wallNormals.length).toBeGreaterThan(0);
+      expect(Math.hypot(...data.xfrc_applied.slice(b.baseBodyId * 6, b.baseBodyId * 6 + 6))).toBe(0);
+      const jump = engine.step({ ...drive, jump: true })!;
+      expect(jump.linearVelocity.z).toBeGreaterThan(2);
+    } finally {
+      engine.dispose();
+    }
+  });
+
+  it('does not turn, brake or accelerate an airborne kinematic test body', () => {
+    const world = new KinematicFallbackWorld();
+    world.setArena('lab_flat');
+    world.spawnRobot(3, loadManifest('wheel_leg'), { position: vec3(0, 0, 0), yawRad: 0 });
+    const input: DirectControlInput = {
+      moveForward: 1, moveRight: 0, gimbalYawDeltaRad: 0, gimbalPitchDeltaRad: 0,
+      firePrimary: false, fireSecondary: false, spinTop: true, jump: false,
+      crouchOrFold: false, boostCap: false, cameraMode: 1, freeFlyUp: 0, freeFlyFast: false,
+    };
+    for (let i = 0; i < 30; i++) world.step(3, 0.01, 0.01, input, false, false);
+    const before = world.getRobotState(3)!;
+    expect(before.angularVelocity.z).toBeGreaterThan(5);
+    for (let i = 0; i < 42; i++) {
+      world.step(3, 0.01, 0.01, { ...input, jump: i === 0, spinTop: false, moveForward: -1 }, false, false);
+      const state = world.getRobotState(3)!;
+      expect(state.isGrounded).toBe(false);
+      expect(state.angularVelocity.z).toBe(before.angularVelocity.z);
+      expect(state.linearVelocity.x).toBe(before.linearVelocity.x);
+      expect(state.linearVelocity.y).toBe(before.linearVelocity.y);
+    }
+  });
+});

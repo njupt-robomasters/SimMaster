@@ -269,6 +269,8 @@ export interface RobotModelBindings {
   allRobotActIds: number[];
   legs: LegBinding[];
   wheels: WheelBinding[];
+  wheelContactBodyIds: Set<number>;
+  pyramidalCone: boolean;
   hasRollerContacts: boolean;
   propJoints: PropJointBinding[];
   gimbalYawQposAdr: number;
@@ -282,7 +284,8 @@ export interface RobotModelBindings {
 
 export interface ContactGuardState {
   isGrounded: boolean;
-  groundContactGraceTimer: number;
+  wheelLoadN: number;
+  traction: number;
   jumpLockoutTimer: number;
   wallGraceSeconds: number;
   wallNormals: Array<{ x: number; y: number }>;
@@ -326,6 +329,8 @@ export function createEmptyModelBindings(): RobotModelBindings {
     allRobotActIds: [],
     legs: [],
     wheels: [],
+    wheelContactBodyIds: new Set<number>(),
+    pyramidalCone: true,
     hasRollerContacts: false,
     propJoints: [],
     gimbalYawQposAdr: -1,
@@ -340,8 +345,9 @@ export function createEmptyModelBindings(): RobotModelBindings {
 
 export function createInitialContactGuardState(): ContactGuardState {
   return {
-    isGrounded: true,
-    groundContactGraceTimer: 0.04,
+    isGrounded: false,
+    wheelLoadN: 0,
+    traction: 0,
     jumpLockoutTimer: 0,
     wallGraceSeconds: 0,
     wallNormals: [],
@@ -362,7 +368,7 @@ export function createInitialDirectControllerState(): DirectControllerState {
     isSpinning: false,
     spinDirection: 0,
     followYawRateRadS: 0,
-    coyoteTimer: 0.08,
+    coyoteTimer: 0,
     jumpBufferTimer: 0,
     prevJumpHeld: false,
   };
