@@ -250,6 +250,7 @@ export class SimMasterRuntime {
         await this.waitForArenaVisualReady(arenaId, venueId);
       },
       resolveSpawnPose: (robotId) => this.session.resolveSpawnPose(robotId),
+      resolveLauncherSpread: (robotId, profileId) => this.session.getRobotParameters(robotId, profileId),
       onParkWebSession: () => this.parkWebSessionForDesktop(),
       onDeepLinkJoinCode: (code) => {
         void joinRoomByCodeAndSync(

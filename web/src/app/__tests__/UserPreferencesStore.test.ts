@@ -220,6 +220,8 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
         wheelFriction: 1.85,
         superCapEnabled: false,
         projectileMuzzleSpeedMps: 28.5,
+        heavyMuzzleSpeedMps: 16.3,
+        heavySpeedRangeMps: 0.4,
         autoAimMode: 'both',
       },
       mcuSupplyVoltageV: 23.4,
@@ -269,6 +271,8 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
       wheelFriction: 1.85,
       superCapEnabled: false,
       projectileMuzzleSpeedMps: 28.5,
+      heavyMuzzleSpeedMps: 16.3,
+      heavySpeedRangeMps: 0.4,
       autoAimMode: 'both',
     });
     expect(loaded.mcuSupplyVoltageV).toBe(23.4);

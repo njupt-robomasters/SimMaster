@@ -13,6 +13,7 @@ import {
 } from '@/contracts';
 import type { AssetManager } from '@/assets';
 import { EngineAssetSyncError } from './EngineAssetBinding';
+import { LAUNCHER_FIELDS, selectedLauncherPatch } from '@/sim/launcherSettings';
 import { audioManager } from '@/audio';
 import { formatRefereeNotice, formatRefereeRobotLabel } from '@/i18n/formatRefereeNotice';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
@@ -99,21 +100,21 @@ function resolveActiveLocalRobotId(deps: RuntimeCommandRegistrarDeps): number {
   return st.selectedTeam !== 'spectator' && st.selectedRobotId > 0 ? st.selectedRobotId : 0;
 }
 
-function convertRobotParamsPatch(patch: RobotPhysicsParamsPatch): {
+function convertRobotParamsPatch(
+  input: RobotPhysicsParamsPatch,
+  ammoType: keyof typeof LAUNCHER_FIELDS,
+): {
   simPatch: Partial<RobotParameters>;
   protoPatch: RobotParametersStateMsg;
 } {
   const simPatch: Partial<RobotParameters> = {};
   const protoPatch: RobotParametersStateMsg = {};
-  const muzzle =
-    typeof patch.projectileMuzzleSpeedMps === 'number'
-      ? patch.projectileMuzzleSpeedMps
-      : typeof patch.muzzleSpeedMps === 'number'
-        ? patch.muzzleSpeedMps
-        : undefined;
-  if (muzzle !== undefined) {
-    simPatch.projectileMuzzleSpeedMps = muzzle;
-    protoPatch.projectileMuzzleSpeedMps = muzzle;
+  const { muzzleSpeedMps, ...settings } = input;
+  if (typeof muzzleSpeedMps === 'number') settings.projectileMuzzleSpeedMps ??= muzzleSpeedMps;
+  const patch = selectedLauncherPatch(settings, ammoType);
+  for (const { speed, range } of Object.values(LAUNCHER_FIELDS)) {
+    if (typeof patch[speed] === 'number') simPatch[speed] = protoPatch[speed] = patch[speed];
+    if (typeof patch[range] === 'number') simPatch[range] = protoPatch[range] = patch[range];
   }
   if (typeof patch.directControlMoveSpeedMps === 'number') {
     simPatch.directControlMoveSpeedMps = patch.directControlMoveSpeedMps;
@@ -150,10 +151,6 @@ function convertRobotParamsPatch(patch: RobotPhysicsParamsPatch): {
   if (typeof patch.directControlFireRateHz === 'number') {
     simPatch.directControlFireRateHz = patch.directControlFireRateHz;
     protoPatch.directControlFireRateHz = patch.directControlFireRateHz;
-  }
-  if (typeof patch.projectileSpeedRangeMps === 'number') {
-    simPatch.projectileSpeedRangeMps = patch.projectileSpeedRangeMps;
-    protoPatch.projectileSpeedRangeMps = patch.projectileSpeedRangeMps;
   }
   if (typeof patch.dispersionDistanceM === 'number') {
     simPatch.dispersionDistanceM = patch.dispersionDistanceM;
@@ -362,7 +359,9 @@ function buildSessionAndArenaCommands(
     },
 
     updateRobotParams: async (patch) => {
-      const { simPatch, protoPatch } = convertRobotParamsPatch(patch);
+      const ammoType = deps.session.getLauncherAmmoType();
+      const launcher = LAUNCHER_FIELDS[ammoType];
+      const { simPatch, protoPatch } = convertRobotParamsPatch(patch, ammoType);
       const hasSim = Object.keys(simPatch).length > 0;
       const hasProto = Object.keys(protoPatch).length > 0;
       const mcuPatch: {
@@ -377,8 +376,8 @@ function buildSessionAndArenaCommands(
         mcuPatch.chassisUnlimitedPower = simPatch.chassisUnlimitedPower;
       }
       if (simPatch.superCapEnabled !== undefined) mcuPatch.superCapEnabled = simPatch.superCapEnabled;
-      if (simPatch.projectileSpeedRangeMps !== undefined) {
-        mcuPatch.muzzleSpeedRangeMps = simPatch.projectileSpeedRangeMps;
+      if (simPatch[launcher.range] !== undefined) {
+        mcuPatch.muzzleSpeedRangeMps = simPatch[launcher.range];
       }
       if (simPatch.dispersionDistanceM !== undefined) {
         mcuPatch.ballisticDispersionDistM = simPatch.dispersionDistanceM;

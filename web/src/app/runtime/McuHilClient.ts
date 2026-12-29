@@ -3,6 +3,7 @@ import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { logUserAction, offlineLogger } from '@/logging';
 import type { McuHilStatusPayload } from '@/net';
 import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
+import { LAUNCHER_FIELDS, resolveWeaponAmmoType } from '@/sim/launcherSettings';
 import { selectSessionMcuBackend, useAppStore } from '@/store';
 import { sanitizeMatchSnapshotForRefereeSync } from './RefereeSnapshotForSync';
 import type { EngineContext } from './EngineContext';
@@ -252,6 +253,11 @@ export class McuHilClient {
       `Starting MCU HIL: backend=${backend} arena=${s.arenaId} profile=${s.selectedProfileId} robotId=${s.selectedRobotId} voltage=${this.mcuSupplyVoltageV}V`,
     );
     const spawnPose = s.selectedRobotId > 0 ? this.context.resolveSpawnPoseFn?.(s.selectedRobotId) ?? null : null;
+    const spread = this.context.resolveLauncherSpread?.(s.selectedRobotId, s.selectedProfileId);
+    const profile = s.robotCatalog.find((r) => r.profileId === s.selectedProfileId);
+    const launcher = LAUNCHER_FIELDS[resolveWeaponAmmoType(s.selectedRobotId, profile)];
+    this.mcuMuzzleSpeedRangeMps = spread?.projectileSpeedRangeMps ?? DEFAULT_ROBOT_PARAMETERS[launcher.range];
+    this.mcuBallisticDispersionDistM = spread?.dispersionDistanceM ?? DEFAULT_ROBOT_PARAMETERS.dispersionDistanceM;
     const poseBridge = this.context.shell.getBridge();
     void this.context.localEngine
       .mcuStartHil({

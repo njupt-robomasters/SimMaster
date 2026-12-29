@@ -1,5 +1,6 @@
 import { type Vec3Tuple } from '@/contracts';
 import type { LocalEngineClient } from '@/net';
+import type { RobotParameters } from '@/sim/types';
 import type { DesktopUpdateState } from '@/store/types';
 import { platformShellAdapter, type PlatformShellAdapter } from '../PlatformShellAdapter';
 
@@ -37,6 +38,9 @@ export interface LocalEngineBridgeOptions {
   onParkWebSession?: () => void;
   /** Optional resolver for the active robot's configured starting formation spawn pose. */
   resolveSpawnPose?: (robotId: number) => { position: Vec3Tuple; yawRad: number } | null;
+  /** Active seat's spread settings. Nominal speed never overrides a hardware discharge. */
+  resolveLauncherSpread?: (robotId: number, profileId: string) =>
+    Pick<RobotParameters, 'projectileSpeedRangeMps' | 'dispersionDistanceM'>;
   /** Optional version override for testing low-version detection. */
   appVersion?: string;
   /** Optional handoff detection timeout override (defaults to 6000ms). */
@@ -52,6 +56,7 @@ export class EngineContext {
   readonly onDeepLinkJoinCode?: (roomCode: string) => void;
   readonly onParkWebSession?: () => void;
   readonly resolveSpawnPoseFn?: (robotId: number) => { position: Vec3Tuple; yawRad: number } | null;
+  readonly resolveLauncherSpread?: LocalEngineBridgeOptions['resolveLauncherSpread'];
   readonly appVersionOverride?: string;
   readonly handoffTimeoutMs: number;
   readonly triggerProtocolUriFn: (uri: string) => void;
@@ -65,6 +70,7 @@ export class EngineContext {
     this.onDeepLinkJoinCode = options.onDeepLinkJoinCode;
     this.onParkWebSession = options.onParkWebSession;
     this.resolveSpawnPoseFn = options.resolveSpawnPose;
+    this.resolveLauncherSpread = options.resolveLauncherSpread;
     this.appVersionOverride = options.appVersion;
     this.handoffTimeoutMs = options.handoffTimeoutMs ?? HANDOFF_DETECT_TIMEOUT_MS;
     this.triggerProtocolUriFn = options.triggerProtocolUri ?? defaultTriggerProtocolUri;

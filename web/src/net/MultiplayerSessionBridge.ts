@@ -1,3 +1,4 @@
+import { recordedShotSpeed } from '@/sim/launcherSettings';
 import { MatchStage, resolveRobotPowerRails, type ArenaId, type DataChannelIndex, type MatchSnapshot } from '@/contracts';
 import { getRandomBytes } from '@/identity/cryptoPrimitives';
 import type { ArmorHitEvent0x0206, ProjectileInstance } from '@/sim/combat/BallisticsEngine';
@@ -794,7 +795,7 @@ export class MultiplayerSessionBridge {
       const json = JSON.stringify(snap.robotParameters);
       if (json !== this.lastAppliedRobotParamsJson) {
         this.lastAppliedRobotParamsJson = json;
-        this.session.setRobotParameters(this.convertProtoRobotParams(snap.robotParameters));
+        this.session.setRobotParameters(this.convertProtoRobotParams(snap.robotParameters), 'room');
       }
     }
 
@@ -848,6 +849,8 @@ export class MultiplayerSessionBridge {
     if (typeof p.projectileMuzzleSpeedMps === 'number') patch.projectileMuzzleSpeedMps = p.projectileMuzzleSpeedMps;
     if (typeof p.directControlFireRateHz === 'number') patch.directControlFireRateHz = p.directControlFireRateHz;
     if (typeof p.projectileSpeedRangeMps === 'number') patch.projectileSpeedRangeMps = p.projectileSpeedRangeMps;
+    if (typeof p.heavyMuzzleSpeedMps === 'number') patch.heavyMuzzleSpeedMps = p.heavyMuzzleSpeedMps;
+    if (typeof p.heavySpeedRangeMps === 'number') patch.heavySpeedRangeMps = p.heavySpeedRangeMps;
     if (typeof p.dispersionDistanceM === 'number') patch.dispersionDistanceM = p.dispersionDistanceM;
     if (typeof p.directControlHeatProtectionEnabled === 'boolean') {
       patch.directControlHeatProtectionEnabled = p.directControlHeatProtectionEnabled;
@@ -1546,7 +1549,7 @@ export class MultiplayerSessionBridge {
       const ref = this.session.getRefereeEngine();
       const refRobot = ref.getRobotInternal(shooterId);
       if (!refRobot?.isOnline) return;
-      const speedMps = Math.round(Math.hypot(vel.x, vel.y, vel.z) * 10000) / 10000;
+      const speedMps = recordedShotSpeed(Math.hypot(vel.x, vel.y, vel.z), shot.measuredDischarge);
       const previousStage = ref.currentStage;
       const perm = ref.tryFire(shooterId, speedMps, {
         heavy: ammoType === '42mm',
@@ -1564,7 +1567,9 @@ export class MultiplayerSessionBridge {
 
     // Ch1 may already have delivered the final position before this Ch2 fire event.
     if (!this.seenRestingKeys.has(dedupKey)) {
-      const spawned = this.session.spawnRemoteProjectile({ shooterId, position: pos, velocity: vel, ammoType });
+      const spawned = this.session.spawnRemoteProjectile({
+        shooterId, position: pos, velocity: vel, ammoType, measuredDischarge: shot.measuredDischarge,
+      });
       if (shotId > 0) this.projectiles.track(spawned, shotId, false);
     }
 

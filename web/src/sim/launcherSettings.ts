@@ -1,4 +1,4 @@
-import type { RobotManifest } from './types';
+import type { RobotManifest, RobotParameters } from './types';
 
 export const RM_17MM_SPEED_LIMIT_MPS = 25;
 export const RM_42MM_SPEED_LIMIT_MPS = 16.5;
@@ -30,4 +30,32 @@ export function hasHeavyLauncher(robot: ViewedLauncher): boolean {
 
 export function launcherSpeedLimitMps(robot?: ViewedLauncher): number {
   return robot && hasHeavyLauncher(robot) ? RM_42MM_SPEED_LIMIT_MPS : RM_17MM_SPEED_LIMIT_MPS;
+}
+
+export const LAUNCHER_FIELDS = {
+  '17mm': { speed: 'projectileMuzzleSpeedMps', range: 'projectileSpeedRangeMps' },
+  '42mm': { speed: 'heavyMuzzleSpeedMps', range: 'heavySpeedRangeMps' },
+} as const;
+
+/** Local edits use the selected launcher. Full preferences and room packets carry both profiles. */
+export function selectedLauncherPatch(
+  patch: Partial<RobotParameters>,
+  ammoType: keyof typeof LAUNCHER_FIELDS,
+): Partial<RobotParameters> {
+  if (ammoType === '17mm') return patch;
+  const result = { ...patch };
+  if (patch.projectileMuzzleSpeedMps !== undefined && patch.heavyMuzzleSpeedMps === undefined) {
+    result.heavyMuzzleSpeedMps = patch.projectileMuzzleSpeedMps;
+    delete result.projectileMuzzleSpeedMps;
+  }
+  if (patch.projectileSpeedRangeMps !== undefined && patch.heavySpeedRangeMps === undefined) {
+    result.heavySpeedRangeMps = patch.projectileSpeedRangeMps;
+    delete result.projectileSpeedRangeMps;
+  }
+  return result;
+}
+
+/** RoomCombat rounds direct-mode shots to 0.0001 m/s. HIL readings retain their measured precision. */
+export function recordedShotSpeed(speedMps: number, measuredDischarge = false): number {
+  return measuredDischarge ? speedMps : Math.round(speedMps * 10000) / 10000;
 }

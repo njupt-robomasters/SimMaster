@@ -22,6 +22,7 @@ import type { MatchTickMsg, PropPoseStateMsg } from '@/net/ProtoCodec';
 import { DEFAULT_ROBOT_PARAMETERS, type RobotManifest, type RobotParameters } from './types';
 import { clamp, lengthVec3, yawFromQuat } from './math3d';
 import { RobotManifestRegistry } from './RobotManifestRegistry';
+import { LAUNCHER_FIELDS, recordedShotSpeed, selectedLauncherPatch } from './launcherSettings';
 import type { LoadedRobotZipPackage } from './RobotZipLoader';
 import {
   getRosterForArena, HERO_42MM_RAW_DAMAGE, INFANTRY_17MM_RAW_DAMAGE, isReservedAerialSeat, RuneStage,
@@ -284,7 +285,10 @@ export class WebLocalSession implements ISimulationSession {
       this.referee.setRobotOnline(this.localRobotId, true);
     }
 
-    this.parameters = { ...DEFAULT_ROBOT_PARAMETERS, ...options.robotParameters };
+    this.parameters = {
+      ...DEFAULT_ROBOT_PARAMETERS,
+      ...selectedLauncherPatch(options.robotParameters ?? {}, this.getLauncherAmmoType()),
+    };
     this.parameters.autoAimFovDeg = normalizeAutoAimFovDeg(this.parameters.autoAimFovDeg);
     this.autoAimer.setConfiguredFovDeg(this.parameters.autoAimFovDeg);
     this.lastAutoAimTelemetry = createIdleAutoAimTelemetry(this.parameters.autoAimFovDeg);
@@ -436,8 +440,19 @@ export class WebLocalSession implements ISimulationSession {
     this.referee.setResetSequence(this.monotonicResetSequence);
   }
 
-  getRobotParameters(): RobotParameters {
-    return { ...this.parameters };
+  getLauncherAmmoType(robotId = this.localRobotId, profileId?: string): ProjectileAmmoType {
+    const profile = profileId ?? (robotId === this.localRobotId ? this.localProfileId : this.getSeatProfile(robotId));
+    return resolveWeaponAmmoType(robotId, this.registry.getSync(profile));
+  }
+
+  /** The generic projectile fields describe the requested seat, including after a seat change. */
+  getRobotParameters(robotId = this.localRobotId, profileId?: string): RobotParameters {
+    const launcher = LAUNCHER_FIELDS[this.getLauncherAmmoType(robotId, profileId)];
+    return {
+      ...this.parameters,
+      projectileMuzzleSpeedMps: this.parameters[launcher.speed],
+      projectileSpeedRangeMps: this.parameters[launcher.range],
+    };
   }
 
   exportPropStates(): PropPoseStateMsg[] {
@@ -722,12 +737,10 @@ export class WebLocalSession implements ISimulationSession {
     const vx = Number.isFinite(velocity.x) ? velocity.x : 0;
     const vy = Number.isFinite(velocity.y) ? velocity.y : 0;
     const vz = Number.isFinite(velocity.z) ? velocity.z : 0;
-    const rawSpeed = Math.hypot(vx, vy, vz);
-    if (!Number.isFinite(rawSpeed) || rawSpeed <= 0.1) return null;
-    const speed = Math.round(rawSpeed * 10000) / 10000;
+    const speed = Math.hypot(vx, vy, vz);
+    if (!Number.isFinite(speed) || speed <= 0.1) return null;
 
-    const profileId = this.referee.getRobotInternal(robotId)?.profileId ?? this.localProfileId;
-    const ammoType: ProjectileAmmoType = resolveWeaponAmmoType(robotId, this.registry.getSync(profileId));
+    const ammoType = this.getLauncherAmmoType(robotId);
     const policy = { protectHeat: false, measuredDischarge: true };
     this.referee.tryFire(robotId, speed, { heavy: ammoType === '42mm', ...policy });
     if (robotId > 0) {
@@ -737,8 +750,8 @@ export class WebLocalSession implements ISimulationSession {
     const shot = this.ballistics.spawnProjectile(
       robotId,
       { x: origin.x, y: origin.y, z: origin.z },
-      { x: vx / rawSpeed, y: vy / rawSpeed, z: vz / rawSpeed },
-      rawSpeed,
+      { x: vx / speed, y: vy / speed, z: vz / speed },
+      speed,
       ammoType,
     );
     shot.velocity = { x: vx, y: vy, z: vz };
@@ -763,11 +776,11 @@ export class WebLocalSession implements ISimulationSession {
     position: Vec3Tuple;
     velocity: Vec3Tuple;
     ammoType: ProjectileAmmoType;
+    measuredDischarge?: boolean;
   }): ProjectileInstance {
     const speed = Math.hypot(params.velocity.x, params.velocity.y, params.velocity.z);
-    const roundedSpeed = Math.round(speed * 10000) / 10000;
-    if (params.shooterId > 0 && Number.isFinite(roundedSpeed) && roundedSpeed > 0.1) {
-      this.lastShotSpeedByRobot.set(params.shooterId, roundedSpeed);
+    if (params.shooterId > 0 && Number.isFinite(speed) && speed > 0.1) {
+      this.lastShotSpeedByRobot.set(params.shooterId, recordedShotSpeed(speed, params.measuredDischarge));
     }
     const forward: Vec3Tuple =
       speed > 1e-6
@@ -1714,8 +1727,9 @@ export class WebLocalSession implements ISimulationSession {
     return this.lastArmorHits;
   }
 
-  setRobotParameters(params: Partial<RobotParameters>): void {
-    this.parameters = { ...this.parameters, ...params };
+  setRobotParameters(params: Partial<RobotParameters>, scope: 'seat' | 'room' = 'seat'): void {
+    const patch = scope === 'room' ? params : selectedLauncherPatch(params, this.getLauncherAmmoType());
+    this.parameters = { ...this.parameters, ...patch };
     this.parameters.autoAimFovDeg = normalizeAutoAimFovDeg(this.parameters.autoAimFovDeg);
     this.autoAimer.setConfiguredFovDeg(this.parameters.autoAimFovDeg);
     this.lastAutoAimTelemetry = {
@@ -2447,11 +2461,14 @@ export class WebLocalSession implements ISimulationSession {
       const sampledVelocity = sampleDispersedVelocity(
         camOut.mounts.muzzleForward,
         nominalSpeed,
-        this.parameters,
+        {
+          projectileSpeedRangeMps: this.parameters[LAUNCHER_FIELDS[ammoType].range],
+          dispersionDistanceM: this.parameters.dispersionDistanceM,
+        },
         this.rng,
       );
       // 1:1 native RoomCombat.cs:453 — round actual sampled speed to 4 decimals before referee check/recording.
-      const actualSpeedMps = Math.round(lengthVec3(sampledVelocity) * 10000) / 10000;
+      const actualSpeedMps = recordedShotSpeed(lengthVec3(sampledVelocity));
       const policy = {
         protectHeat: this.parameters.directControlHeatProtectionEnabled,
         measuredDischarge: false,
@@ -2529,8 +2546,8 @@ export class WebLocalSession implements ISimulationSession {
     const enrichedBaseRobots = rawBase.robots.map((r) => {
       const lastShotSpeedMps = this.resolveRobotLastShotSpeed(r.robotId, r.lastShotSpeedMps);
       if (r.robotId === viewedRobotId) {
-        const caliber = resolveWeaponAmmoType(r.robotId, this.registry.getSync(r.profileId));
-        return { ...r, lastShotSpeedMps, launcherCaliberMm: caliber === '42mm' ? 42 as const : 17 as const };
+        const launcherCaliberMm: 17 | 42 = this.getLauncherAmmoType(r.robotId, r.profileId) === '42mm' ? 42 : 17;
+        return { ...r, lastShotSpeedMps, launcherCaliberMm };
       }
       return lastShotSpeedMps === r.lastShotSpeedMps ? r : { ...r, lastShotSpeedMps };
     });

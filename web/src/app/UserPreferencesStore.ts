@@ -377,6 +377,10 @@ function sanitizeDirectControlParams(raw: unknown): Partial<RobotParameters> | u
   if (fireRate !== undefined) out.directControlFireRateHz = fireRate;
   const speedRange = clampFinite(raw.projectileSpeedRangeMps, 0, 5);
   if (speedRange !== undefined) out.projectileSpeedRangeMps = speedRange;
+  const heavyMuzzleSpeed = clampFinite(raw.heavyMuzzleSpeedMps, 10, 35);
+  if (heavyMuzzleSpeed !== undefined) out.heavyMuzzleSpeedMps = heavyMuzzleSpeed;
+  const heavySpeedRange = clampFinite(raw.heavySpeedRangeMps, 0, 5);
+  if (heavySpeedRange !== undefined) out.heavySpeedRangeMps = heavySpeedRange;
   const dispersion = clampFinite(raw.dispersionDistanceM, 0, 20);
   if (dispersion !== undefined) out.dispersionDistanceM = dispersion;
 

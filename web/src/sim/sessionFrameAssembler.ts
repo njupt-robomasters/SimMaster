@@ -425,8 +425,9 @@ export function isSemiAutoLauncher(ammoType: '17mm' | '42mm'): boolean {
 }
 
 export function resolveMuzzleSpeedMps(isHeavy42mm: boolean, parameters: RobotParameters): number {
-  if (isHeavy42mm) return Math.min(parameters.projectileMuzzleSpeedMps, WEB_AUTO_AIM_42MM_SPEED_MPS);
-  return parameters.projectileMuzzleSpeedMps > 0 ? parameters.projectileMuzzleSpeedMps : WEB_AUTO_AIM_17MM_SPEED_MPS;
+  const speed = isHeavy42mm ? parameters.heavyMuzzleSpeedMps : parameters.projectileMuzzleSpeedMps;
+  if (Number.isFinite(speed) && speed > 0) return speed;
+  return isHeavy42mm ? WEB_AUTO_AIM_42MM_SPEED_MPS : WEB_AUTO_AIM_17MM_SPEED_MPS;
 }
 
 export function buildAutoAimUpdateParams(

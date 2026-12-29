@@ -382,17 +382,19 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
     expect(farRes.telemetry.lockedTargetId).toBeNull();
   });
 
-  it('feeds the arena drag profile into the live aimer, solver and forward fire check', async () => {
+  it.each([16, 16.5, 16.5001, 17])('feeds %f m/s and arena drag into the live aimer, solver and forward fire check', async (speed) => {
     const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
     const update = vi.spyOn(WebSimpleAutoAim.prototype, 'update');
     const flightTimes: number[] = [];
     try {
       for (const arena of ['rmuc2027_7v7', 'rmul2027_3v3'] as const) {
         await session.startArena(arena, 'default_studio', 'wheel_leg', 1);
+        if (speed !== 16) session.setRobotParameters({ projectileMuzzleSpeedMps: speed });
         session.pushInput(idleInput(1, { fireSecondary: true }));
         session.stepFrame(0.02);
         const params = update.mock.calls.at(-1)![0];
         expect(params.isHeavy42mm).toBe(true);
+        expect(params.projectileSpeedMps).toBe(speed);
         expect(params.ballisticsSettings).toBe(session.getBallisticsEngine().config);
         expect(params.ballisticsSettings?.mass42mmKg).toBe(arena === 'rmuc2027_7v7' ? 0.0445 : 0.041);
 
@@ -400,7 +402,7 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
         const target = makeEnemyRobot(103, vec3(10, 0, 0.35));
         const muzzlePosition = vec3(0, 0, 0.35);
         const result = new WebSimpleAutoAim().update({
-          ...params, targets: [target], projectileSpeedMps: 16,
+          ...params, targets: [target],
           muzzlePosition, cameraPosition: muzzlePosition, cameraForward: vec3(1, 0, 0),
           gimbalPivot: muzzlePosition, barrelLengthM: 0, currentYawRad: 0, currentPitchRad: 0,
           hasClearLineOfSight: undefined,
@@ -409,7 +411,7 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
         expect(solution).toBeTruthy();
         flightTimes.push(solution.flightTimeSeconds);
         const verified = willBallisticShotHit({
-          shooterId: 1, targets: [target], projectileSpeedMps: 16, ammoType: '42mm',
+          shooterId: 1, targets: [target], projectileSpeedMps: speed, ammoType: '42mm',
           muzzlePosition, muzzleForward: directionFromYawPitch(solution.yawRad, solution.pitchRad),
           settings: params.ballisticsSettings,
         });

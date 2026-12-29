@@ -48,6 +48,32 @@ async function setup(hostId = 3) {
 }
 
 describe('SightState 0x0301', () => {
+  it('keeps independent launcher profiles and relays a 16.5001 m/s hero shot above the exact threshold', async () => {
+    const { host, pilot, peer } = await setup();
+    const hero = await peer('hero', 1);
+    const viewer = await peer('viewer', 0);
+    viewer.session.setObservedRobotId(1);
+    viewer.session.setCameraMode(1);
+    host.mp.applyLobbyRules({ followHostRobotParams: true });
+    expect(host.mp.updateRobotParameters({
+      projectileMuzzleSpeedMps: 23.8, projectileSpeedRangeMps: 0.8,
+      heavyMuzzleSpeedMps: 16.5001, heavySpeedRangeMps: 0,
+    })).toBe(true);
+    await vi.waitFor(() => expect(pilot.session.getRobotParameters(1)).toMatchObject({
+      projectileMuzzleSpeedMps: 16.5001, projectileSpeedRangeMps: 0,
+    }));
+    expect(pilot.session.getRobotParameters(103).projectileMuzzleSpeedMps).toBeCloseTo(23.8, 4);
+    expect(hero.session.getRobotParameters()).toMatchObject({
+      projectileMuzzleSpeedMps: 16.5001, projectileSpeedRangeMps: 0,
+    });
+    hero.session.applyMcuDischargedShot(1, { x: 0, y: 0, z: 1 }, { x: 16.5001, y: 0, z: 0 });
+    hero.pump();
+    await vi.waitFor(() => expect(viewer.session.getLatestMatchSnapshot().muzzleSpeedMps).toBeGreaterThan(16.5));
+    const snapshot = viewer.session.getLatestMatchSnapshot();
+    expect(snapshot.muzzleSpeedMps).toBeCloseTo(16.5001, 5);
+    expect(snapshot.robots.find(r => r.robotId === 1)?.launcherCaliberMm).toBe(42);
+  });
+
   it('relays only to authenticated spectators, refreshes late viewers and clears on empty frames, seat changes and departure', async () => {
     const { host, pilot, peer, advance } = await setup();
     const peerPlayer = await peer('other-player', 4);

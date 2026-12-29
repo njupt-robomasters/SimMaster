@@ -19,6 +19,7 @@ import {
 import { useI18n } from '@/i18n';
 import type { AutoAimMode, RobotParameters } from '@/sim/types';
 import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
+import { LAUNCHER_FIELDS, resolveWeaponAmmoType } from '@/sim/launcherSettings';
 import { selectSessionMcuBackend, useAppStore } from '@/store';
 import type { McuRuntimeTelemetry } from '@/store/types';
 import { DesktopClientHoverTip } from '@/ui/common/DesktopClientHoverTip';
@@ -54,10 +55,11 @@ export interface QuickSimPopoverProps {
   className?: string;
 }
 
-/** Retains applied direct-drive tuning across popover open/close cycles and F5 reloads. */
-let sessionDirectParams: RobotParameters = resolveHydratedDirectParams(
-  readUserPreferences().directControlParams,
-);
+/** Both direct control and HIL store a full width. Show its signed half-width too. */
+function formatSpeedRange(width: number): string {
+  const half = (width / 2).toFixed(2).replace(/0$/, '');
+  return `${width.toFixed(1)} (±${half}) m/s`;
+}
 
 const DEFAULT_MCU_SUPPLY_VOLTAGE_V = 25.2;
 const DEFAULT_MCU_BATTERY_RESISTANCE_MOHM = 40;
@@ -181,12 +183,9 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [capturingKey, setCapturingKey] = useState<QuickKeybindAction | null>(null);
-  const [params, setParams] = useState<RobotParameters>(() => {
-    const saved = readUserPreferences().directControlParams;
-    const hydrated = saved ? resolveHydratedDirectParams(saved) : { ...DEFAULT_ROBOT_PARAMETERS };
-    sessionDirectParams = hydrated;
-    return hydrated;
-  });
+  const [params, setParams] = useState<RobotParameters>(() =>
+    resolveHydratedDirectParams(readUserPreferences().directControlParams),
+  );
   const [mcuSupplyVoltageV, setMcuSupplyVoltageV] = useState<number>(() => {
     const saved = readUserPreferences().mcuSupplyVoltageV;
     const initial =
@@ -215,6 +214,7 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
 
   const isLoggedInRobot = selectedTeam !== 'spectator' && selectedRobotId > 0;
   const activeRobot = robotCatalog.find((r) => r.profileId === selectedProfileId) ?? robotCatalog[0];
+  const launcher = LAUNCHER_FIELDS[resolveWeaponAmmoType(selectedRobotId, activeRobot)];
   const hasJumpCap = Boolean(activeRobot?.canJump);
   const hasFoldCap = Boolean(activeRobot?.hasFold);
   const hasLegsCap = Boolean(activeRobot?.hasLegs);
@@ -366,7 +366,6 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
   const patchParams = (patch: Partial<RobotParameters>) => {
     setParams((prev) => {
       const next = { ...prev, ...patch };
-      sessionDirectParams = next;
       patchUserPreferences({ directControlParams: next });
       const mcuLivePatch: {
         wheelFriction?: number;
@@ -380,8 +379,8 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
         mcuLivePatch.chassisUnlimitedPower = patch.chassisUnlimitedPower;
       }
       if (patch.superCapEnabled !== undefined) mcuLivePatch.superCapEnabled = patch.superCapEnabled;
-      if (patch.projectileSpeedRangeMps !== undefined) {
-        mcuLivePatch.muzzleSpeedRangeMps = patch.projectileSpeedRangeMps;
+      if (patch[launcher.range] !== undefined) {
+        mcuLivePatch.muzzleSpeedRangeMps = patch[launcher.range];
       }
       if (patch.dispersionDistanceM !== undefined) {
         mcuLivePatch.ballisticDispersionDistM = patch.dispersionDistanceM;
@@ -413,9 +412,9 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
 
   const resetLauncherParams = () => {
     patchParams({
-      projectileMuzzleSpeedMps: DEFAULT_ROBOT_PARAMETERS.projectileMuzzleSpeedMps,
+      [launcher.speed]: DEFAULT_ROBOT_PARAMETERS[launcher.speed],
       directControlFireRateHz: DEFAULT_ROBOT_PARAMETERS.directControlFireRateHz,
-      projectileSpeedRangeMps: DEFAULT_ROBOT_PARAMETERS.projectileSpeedRangeMps,
+      [launcher.range]: DEFAULT_ROBOT_PARAMETERS[launcher.range],
       dispersionDistanceM: DEFAULT_ROBOT_PARAMETERS.dispersionDistanceM,
       directControlHeatProtectionEnabled: DEFAULT_ROBOT_PARAMETERS.directControlHeatProtectionEnabled,
     });
@@ -474,7 +473,7 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
 
   const resetMcuSpreadParams = () => {
     patchParams({
-      projectileSpeedRangeMps: DEFAULT_ROBOT_PARAMETERS.projectileSpeedRangeMps,
+      [launcher.range]: DEFAULT_ROBOT_PARAMETERS[launcher.range],
       dispersionDistanceM: DEFAULT_ROBOT_PARAMETERS.dispersionDistanceM,
     });
   };
@@ -920,11 +919,11 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
                   labelClassName="!w-[76px]"
                   min={10}
                   max={35}
-                  step={0.5}
+                  step={0.1}
                   precision={1}
                   unit="m/s"
-                  value={params.projectileMuzzleSpeedMps}
-                  onChange={(projectileMuzzleSpeedMps) => patchParams({ projectileMuzzleSpeedMps })}
+                  value={params[launcher.speed]}
+                  onChange={(speed) => patchParams({ [launcher.speed]: speed })}
                 />
                 <TacticalNumberSlider
                   label={t('globalTopChrome.FireRate')}
@@ -944,9 +943,10 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
                   max={5}
                   step={0.1}
                   precision={1}
-                  unit="m/s"
-                  value={params.projectileSpeedRangeMps}
-                  onChange={(projectileSpeedRangeMps) => patchParams({ projectileSpeedRangeMps })}
+                  valueBoxClassName="w-[126px]"
+                  formatDisplayValue={formatSpeedRange}
+                  value={params[launcher.range]}
+                  onChange={(width) => patchParams({ [launcher.range]: width })}
                 />
                 <TacticalNumberSlider
                   label={t('globalTopChrome.Dispersion')}
@@ -1105,9 +1105,10 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
                   max={5}
                   step={0.1}
                   precision={1}
-                  unit="m/s"
-                  value={params.projectileSpeedRangeMps}
-                  onChange={(projectileSpeedRangeMps) => patchParams({ projectileSpeedRangeMps })}
+                  valueBoxClassName="w-[126px]"
+                  formatDisplayValue={formatSpeedRange}
+                  value={params[launcher.range]}
+                  onChange={(width) => patchParams({ [launcher.range]: width })}
                 />
                 <TacticalNumberSlider
                   label={t('globalTopChrome.Dispersion')}

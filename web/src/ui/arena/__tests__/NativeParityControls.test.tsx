@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@/i18n';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { McuHilClient } from '@/app/runtime/McuHilClient';
+import { clearUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
 import { useAppStore } from '@/store';
 import { DEFAULT_SENSORS_STATUS } from '@/store/catalog';
 import { SoloSetupPanel } from '@/ui/panels/SoloSetupPanel';
@@ -68,6 +69,61 @@ afterEach(() => {
 });
 
 describe('Native Parity UI & Controls Suite', () => {
+  it('switches launcher presets with the seat, edits step 0.1, and displays the half-width of each spread', () => {
+    clearUserPreferences();
+    const patch = vi.fn();
+    useAppStore.setState({ selectedRobotId: 1, selectedTeam: 'red', controlSource: 'direct' });
+    const container = mount(<QuickSimPopover onClose={vi.fn()} onDirectParamsChange={patch} />);
+    const field = (label: string) => container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+    try {
+      expect(field('弹丸初速').step).toBe('0.1');
+      expect(field('弹丸初速 数值').value).toBe('16.0');
+      expect(field('弹速极差').step).toBe('0.1');
+      expect(field('弹速极差').value).toBe('0.2');
+      expect(field('弹速极差 数值').value).toBe('0.2 (±0.1) m/s');
+      setRangeValue(field('弹丸初速'), '16.7');
+      setRangeValue(field('弹速极差'), '0.3');
+      expect(field('弹速极差 数值').value).toBe('0.3 (±0.15) m/s');
+      expect(patch).toHaveBeenCalledWith({ heavyMuzzleSpeedMps: 16.7 });
+      expect(patch).toHaveBeenCalledWith({ heavySpeedRangeMps: 0.3 });
+      expect(readUserPreferences().directControlParams).toMatchObject({
+        heavyMuzzleSpeedMps: 16.7, heavySpeedRangeMps: 0.3,
+        projectileMuzzleSpeedMps: 24, projectileSpeedRangeMps: 1,
+      });
+      act(() => useAppStore.setState({ selectedRobotId: 3 }));
+      expect(field('弹丸初速 数值').value).toBe('24.0');
+      expect(field('弹速极差 数值').value).toBe('1.0 (±0.5) m/s');
+      act(() => useAppStore.setState({ selectedRobotId: 101, selectedTeam: 'blue' }));
+      expect(field('弹丸初速 数值').value).toBe('16.7');
+      click(container.querySelector('[data-sim-card="launcher"] button'));
+      expect(field('弹丸初速 数值').value).toBe('16.0');
+      expect(field('弹速极差 数值').value).toBe('0.2 (±0.1) m/s');
+    } finally {
+      clearUserPreferences();
+    }
+  });
+
+  it('limits MCU controls to dispersion and applies the full 42 mm spread width', () => {
+    clearUserPreferences();
+    const patch = vi.spyOn(simMasterRuntime.engineBridge, 'setMcuElectricalConfig').mockImplementation(() => {});
+    useAppStore.setState({ selectedRobotId: 101, selectedTeam: 'blue' });
+    const container = mount(
+      <QuickSimPopover onClose={vi.fn()} controlSourceOverride="mcu"
+        capabilitiesOverride={{ localEngineConnected: true, availableMcuBackends: ['renode'] }} />,
+    );
+    try {
+      expect(container.querySelector('input[aria-label="弹丸初速"]')).toBeNull();
+      const width = container.querySelector<HTMLInputElement>('input[aria-label="弹速极差"]')!;
+      expect(width.value).toBe('0.2');
+      setRangeValue(width, '0.4');
+      expect(patch).toHaveBeenCalledWith({ muzzleSpeedRangeMps: 0.4 });
+      click(container.querySelector('[data-sim-card="mcu-spread"] button'));
+      expect(patch).toHaveBeenLastCalledWith({ muzzleSpeedRangeMps: 0.2, ballisticDispersionDistM: 10 });
+    } finally {
+      clearUserPreferences();
+    }
+  });
+
   it.each(['solo', 'quick'])('imports a dropped robot ZIP in %s without changing vehicles', (panel) => {
     const importRobotZip = vi.fn();
     const switchPlayerRobot = vi.fn();

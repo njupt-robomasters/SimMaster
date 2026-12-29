@@ -15,7 +15,11 @@ export interface RobotParameters {
   chassisUnlimitedPower: boolean;
   projectileMuzzleSpeedMps: number;
   directControlFireRateHz: number;
+  /** Full min-to-max width in m/s for a truncated Gaussian (6σ). */
   projectileSpeedRangeMps: number;
+  heavyMuzzleSpeedMps: number;
+  /** Full min-to-max width of the 42 mm speed distribution, in m/s. */
+  heavySpeedRangeMps: number;
   dispersionDistanceM: number;
   directControlHeatProtectionEnabled: boolean;
   autoAimMode: AutoAimMode;
@@ -36,6 +40,8 @@ export const DEFAULT_ROBOT_PARAMETERS: RobotParameters = {
   projectileMuzzleSpeedMps: 24.0,
   directControlFireRateHz: 10.0,
   projectileSpeedRangeMps: 1.0,
+  heavyMuzzleSpeedMps: DEFAULT_42MM_MUZZLE_SPEED_MPS,
+  heavySpeedRangeMps: 0.2,
   dispersionDistanceM: 10,
   directControlHeatProtectionEnabled: true,
   autoAimMode: 'enemy',
