@@ -94,6 +94,69 @@ describe('wheel support and angular momentum', () => {
     }
   });
 
+  it.each([-8, 8])('recovers from one-wheel touchdown on a %i degree cross slope under 80 W', async (angle) => {
+    const engine = new MujocoDirectEngine();
+    try {
+      const half = angle * Math.PI / 360;
+      const scene = loadRealSceneRequest('lab_flat', 'wheel_leg', 3, {
+        spawnYawOverride: 0, spawnPosOverride: { x: 0, y: 0, z: 0.45 },
+        arenaXmlOverride: `<mujoco><worldbody>
+          <geom type="plane" size="10 10 0.1" quat="${Math.cos(half)} ${Math.sin(half)} 0 0"/>
+        </worldbody></mujoco>`,
+      });
+      const loaded = await engine.loadScene(scene);
+      expect(loaded.ok, loaded.error).toBe(true);
+      const { mujoco, model, data, bindings, guard } = engine as unknown as PhysicsProbe;
+      data.qpos[bindings.rootQposAdr + 2] += 0.22;
+      data.qvel.fill(0);
+      mujoco.mj_forward(model, data);
+      let landed = false, both = false, peakSpin = 0, rebound = 0;
+      for (let i = 0; i < 600; i++) {
+        const state = engine.step({ ...drive, spinDirection: i < 170 ? 1 : 0 })!;
+        if (!state.isGrounded && !landed) {
+          expect(guard.traction).toBe(0);
+          continue;
+        }
+        const touching = new Set<number>();
+        const contacts = data.contact;
+        try {
+          for (let j = 0; j < data.ncon; j++) {
+            const contact = contacts.get(j)!;
+            try {
+              if (contact.efc_address < 0) continue;
+              for (const geom of [contact.geom1, contact.geom2]) {
+                const body = model.geom_bodyid[geom];
+                if (bindings.wheelContactBodyIds.has(body)) touching.add(body);
+              }
+            } finally {
+              contact.delete();
+            }
+          }
+        } finally {
+          contacts.delete();
+        }
+        if (!landed) {
+          landed = true;
+          expect(touching.size).toBe(1);
+          const [wheel] = touching;
+          expect(Math.sign(data.xpos[wheel * 3 + 1])).toBe(Math.sign(angle));
+          expect(guard.traction).toBeLessThan(0.1);
+        }
+        both ||= touching.size === 2;
+        peakSpin = Math.max(peakSpin, Math.abs(state.angularVelocity.z));
+        rebound = Math.max(rebound, state.linearVelocity.z);
+      }
+      expect(both).toBe(true);
+      expect(peakSpin).toBeGreaterThan(6);
+      expect(peakSpin).toBeLessThan(14);
+      expect(rebound).toBeLessThan(0.5);
+      expect(guard.traction).toBeGreaterThan(0.9);
+      expect(engine.getCircuitBreakerTrips()).toBe(0);
+    } finally {
+      engine.dispose();
+    }
+  });
+
   it('rejects stale support during coyote time and against a vertical wall', async () => {
     const engine = new MujocoDirectEngine();
     try {
