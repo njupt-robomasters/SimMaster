@@ -144,12 +144,13 @@ internal sealed partial class WireProcess : IDisposable
                 var name = dir.Name.Split('-', 2);
                 if (name.Length != 2 || !Guid.TryParseExact(name[1], "N", out _) ||
                     !Exited(name[0]) || dir.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
-                    !File.Exists(Path.Combine(dir.FullName, "child.pid")) ||
-                    !Exited(File.ReadAllText(Path.Combine(dir.FullName, "child.pid")))) continue;
-                var children = dir.GetDirectories();
-                if (children.Any(d => d.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
-                    d.Name != "profile" && (!d.Name.StartsWith("renode-", StringComparison.Ordinal) ||
-                    !Exited(d.Name.Split('-')[1])))) continue;
+                    !File.Exists(Path.Combine(dir.FullName, "child.pid"))) continue;
+                var child = File.ReadAllText(Path.Combine(dir.FullName, "child.pid"));
+                if (!Exited(child)) continue;
+                var translator = BoardProfile.RenodeTranslatorPrefix + child;
+                if (dir.EnumerateDirectories().Any(d => d.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+                    d.Name != "profile" && d.Name != translator &&
+                    (!d.Name.StartsWith("renode-", StringComparison.Ordinal) || !Exited(d.Name.Split('-')[1])))) continue;
                 dir.Delete(recursive: true);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)

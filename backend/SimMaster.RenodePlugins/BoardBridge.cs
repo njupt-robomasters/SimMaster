@@ -24,7 +24,7 @@ public static class BoardExtensions
         // ASCII and relative to the session's private TEMP, even in a Unicode install.
         // Initialize once: a second board must not recreate the first board's directory.
         Directory.SetCurrentDirectory(Path.GetTempPath());
-        TemporaryFilesManager.Initialize(".", "simmaster-tlib-", true);
+        TemporaryFilesManager.Initialize(".", BoardProfile.RenodeTranslatorPrefix, true);
     }
 
     // Only parallel boards need an intermediate dispatcher for independent clocks.

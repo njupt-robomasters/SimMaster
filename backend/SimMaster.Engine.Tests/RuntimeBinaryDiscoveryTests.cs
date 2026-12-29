@@ -111,10 +111,18 @@ public sealed class RuntimeBinaryDiscoveryTests : IDisposable
         foreach (var name in new[] { "HOME", "APPDATA", "XDG_CONFIG_HOME", "DOTNET_BUNDLE_EXTRACT_BASE_DIR" })
             Assert.Equal(profile, start.Environment[name]);
         if (OperatingSystem.IsMacOS()) Assert.Equal(profile, start.Environment["CFFIXED_USER_HOME"]);
-        File.WriteAllText(Path.Combine(session, "child.pid"), Environment.ProcessId.ToString());
+        var translator = Directory.CreateDirectory(Path.Combine(session, $"simmaster-tlib-{Environment.ProcessId}"));
+        File.WriteAllText(Path.Combine(translator.FullName, "cpu.tmp"), "loaded");
+        var child = Path.Combine(session, "child.pid");
+        File.WriteAllText(child, Environment.ProcessId.ToString());
         WireProcess.CleanAbandonedSessions(root);
         Assert.True(File.Exists(config));
-        File.WriteAllText(Path.Combine(session, "child.pid"), int.MaxValue.ToString());
+
+        // A private translator directory is only ours when its PID matches child.pid.
+        File.WriteAllText(child, int.MaxValue.ToString());
+        WireProcess.CleanAbandonedSessions(root);
+        Assert.True(File.Exists(config));
+        translator.MoveTo(Path.Combine(session, $"simmaster-tlib-{int.MaxValue}"));
         WireProcess.CleanAbandonedSessions(root);
         Assert.False(Directory.Exists(session));
     }
