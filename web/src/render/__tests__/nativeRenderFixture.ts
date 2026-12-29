@@ -81,7 +81,8 @@ export class RenderPeer {
   ready(overrides: object = {}): void {
     this.notify('session.ready', {
       protocolVersion: 2, backend: 'Metal', adapterDetails: [gpu],
-      activeAdapterIndex: 0, adapterFallback: false, ...overrides,
+      activeAdapterIndex: 0, adapterFallback: false,
+      supportsPlanarReflections: false, supportsSimulatedRayTracing: false, ...overrides,
     });
     this.surface();
   }

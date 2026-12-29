@@ -13,11 +13,11 @@
 
 ## 通知与交接
 
-- `session.ready` 携带 `protocolVersion=2,backend,activeAdapterIndex,adapterDetails,adapterFallback`。运行中设备以此处的 `adapterDetails[activeAdapterIndex]` 为准。进程状态和枚举结果都不能确认首帧。
+- `session.ready` 携带 `protocolVersion=2,backend,activeAdapterIndex,adapterDetails,adapterFallback,supportsPlanarReflections,supportsSimulatedRayTracing`。低档基础着色关闭阴影、泛光和反射，切回 PBR 时恢复当前设备支持的选项。运行中设备以此处的 `adapterDetails[activeAdapterIndex]` 为准。进程状态和枚举结果都不能确认首帧。
 - `surface.ready` 包含 `switchEpoch,surfaceSeq,width,height,kind,format="BGRA8"`。SHM 另带 `name,stride,slotBytes`。客户端忽略已过期的画面描述符，切换尺寸时保留已显示图像，读取到匹配的新图后再调整画布。
 - `load.progress` 包含阶段 `stage`、0..1 的 `progress` 及可选的 `current,total,coldCompile,label`。计数从 0 开始。只有客户端将匹配图像画至目标画布后才能将视口标为就绪。
 - `frame.stats` 包含 `fps,renderWorkMs,frameIntervalP95Ms,frameIntervalP99Ms,onePercentLowFps`。没有可靠读数时省略 `gpuUtilizationPct,vramUsedMb`。
-- `render.rayFallback` 携带 `reason,hwRtCapable=false` 及实际生效的 `rayTracing`（`simulated` 或 `off`）。客户端展示本次会话的实际模式，保留下一次选卡时的用户偏好。`session.error.message` 报告会话错误。
+- `render.rayFallback` 携带 `reason,hwRtCapable` 及实际生效的 `rayTracing`（`simulated` 或 `off`）。硬件不可用时 `hwRtCapable=false`。若仅当前画质档或模式受限，硬件能力不变。客户端展示本次会话的实际模式，保留用户偏好。`session.error.message` 报告会话错误。
 - 同一主控切换时旧、新视口可各持有一条通道。`cameraSeq` 单调递增。新视口首先等待首帧的指定相机回读，此后收到序号 N 可确认所有序号不大于 N 的在途帧。切换场景、画面传输、相机模式或跟拍对象会废弃旧的在途图像。新视口失败或超时保留旧画面。退役时仅向该会话发送 `session.shutdown` 并关闭其通道。
 
 ## SRF2 二进制场景

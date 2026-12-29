@@ -388,3 +388,39 @@ it.each([
   expect(container.querySelector('[data-rt-details-panel]')?.textContent).toContain(description);
   expect(useAppStore.getState().renderQuality.rayTracing).toBe(true);
 });
+
+it('uses renderer capabilities for reflection controls, and keeps native resolution tied to the display', async () => {
+  const state = useAppStore.getState();
+  state.patchCapabilities({ localEngineConnected: true, canUseNativeRender: true });
+  state.setActiveRenderBackendId('render-shm');
+  state.patchRenderQuality({ preset: 'high', rayTracing: false, simulatedRayTracing: true, planarReflections: true });
+  state.setRenderStatus({
+    ...state.renderStatus, running: true, hwRtCapable: true,
+    supportsPlanarReflections: false, supportsSimulatedRayTracing: false,
+  });
+  const container = mount(<QuickGraphicsPopover onClose={() => {}} defaultRtDetailsOpen defaultQualityDetailsOpen />);
+  const details = () => container.querySelector('[data-rt-details-panel]')?.textContent;
+  const quality = () => container.querySelector('[data-quality-details-panel]')?.textContent;
+  const hardware = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button[role=tab]'))
+    .find(tab => tab.textContent?.trim() === '硬件光追')!;
+  expect(container.textContent).not.toContain('平面反射');
+  expect(container.textContent).not.toContain('模拟光追');
+  expect(quality()).not.toContain('渲染分辨率倍率');
+  expect(details()).toContain('标准光栅化');
+  expect(hardware().disabled).toBe(false);
+  act(() => hardware().click());
+  expect(details()).toContain('硬件光追');
+  act(() => state.patchRenderQuality({ preset: 'low' }));
+  expect(hardware().disabled).toBe(true);
+  expect(details()).toContain('标准光栅化');
+  expect(quality()).not.toContain('实时阴影');
+  expect(quality()).not.toContain('泛光');
+  expect(quality()).toContain('多重采样');
+  act(() => state.patchRenderQuality({ preset: 'high' }));
+  expect(details()).toContain('硬件光追');
+  act(() => state.setActiveRenderBackendId('three-webgpu'));
+  await act(async () => Promise.resolve());
+  expect(quality()).toContain('渲染分辨率倍率');
+  expect(quality()).toContain('平面反射');
+  expect(details()).toContain('模拟光追');
+});

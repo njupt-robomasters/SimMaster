@@ -70,6 +70,7 @@ describe('Render Protocol v2', () => {
     peer.notify('load.progress', { stage: 'shaders', progress: 0, current: 0, total: 8, label: 'PSO', coldCompile: true });
     expect(latest()).toMatchObject({
       running: true, activeGpu: gpu.name, activeAdapterId: gpu.id, adapterFallback: true, hwRtCapable: true,
+      supportsPlanarReflections: false, supportsSimulatedRayTracing: false,
       startupStage: 'shaders', startupProgress: 0, startupCurrent: 0, startupTotal: 8, startupColdCompile: true,
     });
     expect(peer.host.warn).toHaveBeenCalledWith('adapter', expect.stringContaining(gpu.id));
@@ -242,7 +243,7 @@ describe('Render Protocol v2', () => {
   it('resets scene deltas on arena.load, coalesces settings and never puts an image into control JSON', async () => {
     const { peer, backend, render, frame } = await setup();
     render();
-    peer.ready();
+    peer.ready({ backend: 'Vulkan', supportsPlanarReflections: true, supportsSimulatedRayTracing: true });
     peer.image();
     render();
     const previousSize = peer.scenes[0].byteLength;
@@ -267,6 +268,27 @@ describe('Render Protocol v2', () => {
     render();
     expect(peer.host.warn).toHaveBeenCalledExactlyOnceWith('ray', 'No RT');
     expect(peer.commands('settings.apply').at(-1)?.quality).toMatchObject({ rayTracing: false, simulatedRayTracing: true });
+    backend.dispose();
+  });
+
+  it('recovers the hardware preference after basic lighting and masks unsupported reflection controls', async () => {
+    const { peer, backend, render, latest } = await setup();
+    const quality = { ...DEFAULT_RENDER_QUALITY, rayTracing: true, simulatedRayTracing: true, planarReflections: true };
+    backend.setQuality({ ...quality, preset: 'low' });
+    render();
+    expect(peer.init.settings.quality).toMatchObject({
+      shadows: false, bloom: false, rayTracing: false, simulatedRayTracing: false, planarReflections: false,
+    });
+    peer.ready();
+    peer.notify('render.rayFallback', { reason: 'Basic shading', hwRtCapable: true, rayTracing: 'off' });
+    peer.image();
+    backend.setQuality(quality);
+    render();
+    expect(latest().hwRtCapable).toBe(true);
+    expect(latest().rayFallback).toBeUndefined();
+    expect(peer.commands('settings.apply').at(-1)?.quality).toMatchObject({
+      shadows: true, bloom: true, rayTracing: true, simulatedRayTracing: false, planarReflections: false,
+    });
     backend.dispose();
   });
 

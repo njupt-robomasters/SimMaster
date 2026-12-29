@@ -179,6 +179,8 @@ export interface RenderStatus extends Omit<RenderProcessStatus, 'ticket'> {
   activeAdapterId?: string;
   adapterFallback?: boolean;
   hwRtCapable?: boolean;
+  supportsPlanarReflections?: boolean;
+  supportsSimulatedRayTracing?: boolean;
   /** Effective mode after hardware failure. The user's preference is retained for the next adapter. */
   rayFallback?: RenderRayFallback;
   /** Optional real GPU utilization percentage (0..100) reported by native render telemetry. */

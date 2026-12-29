@@ -9,6 +9,7 @@ import type {
   RenderStats,
   VenueId,
 } from '@/contracts';
+import { resolveNativeLighting } from '@/contracts/RenderProtocol';
 import { retryWebGpu, webGpuRecoveryMessageKey } from '@/app/WebGpuRecovery';
 import { useI18n } from '@/i18n';
 import { GpuRestartNotice, NativeGpuControls, reportedGpuName, WebGpuControls } from './GraphicsGpuControls';
@@ -302,11 +303,14 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
   const { t } = useI18n();
   const recoveryKey = webGpuRecoveryMessageKey();
   const isNativeRenderActive = activeRenderBackendId === 'render-shm';
-  const hasHardwareRt = capabilities.canUseNativeRender && (!isNativeRenderActive || renderStatus.hwRtCapable !== false);
+  const nativeLighting = isNativeRenderActive ? resolveNativeLighting(renderQuality, renderStatus) : null;
+  const hasHardwareRt = capabilities.canUseNativeRender && nativeLighting?.hardware !== false;
   const detectedGpuLabel = reportedGpuName(isNativeRenderActive ? renderStatus.activeGpu : renderGpuName);
-  const fallback = isNativeRenderActive && renderQuality.rayTracing ? renderStatus.rayFallback : undefined;
-  const rtMode = fallback === 'simulated' ? 'sim' : fallback ?? getRayTracingMode(renderQuality);
+  const rtMode = getRayTracingMode(nativeLighting ? { ...renderQuality, ...nativeLighting.settings } : renderQuality);
   const pipeline = isNativeRenderActive ? rtMode : getRayTracingMode({ ...renderQuality, rayTracing: false });
+  const rtOptions = getRayTracingOptions(hasHardwareRt, capabilities.isElectronShell || isNativeRenderActive)
+    .filter(({ value }) => (value !== 'planar' || nativeLighting?.planar !== false) &&
+      (value !== 'sim' || nativeLighting?.simulated !== false));
 
   const mainImaging = renderQuality.mainImaging;
   const isHikvision = mainImaging.ispProfile === 'hikvision-low-exp';
@@ -472,31 +476,39 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
                 className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#283C54] space-y-1.5"
                 data-quality-details-panel
               >
-                <div className="space-y-1">
-                  <div className="text-[11px] text-[#B4C6DA]">渲染分辨率倍率</div>
-                  <NativeSegmentedSelector<number>
-                    height={24}
-                    value={snapRenderScale(renderQuality.renderScale)}
-                    options={RENDER_SCALE_OPTIONS}
-                    onChange={(renderScale) => patchRenderQuality({ renderScale })}
-                  />
-                </div>
+                {!isNativeRenderActive && (
+                  <div className="space-y-1">
+                    <div className="text-[11px] text-[#B4C6DA]">渲染分辨率倍率</div>
+                    <NativeSegmentedSelector<number>
+                      height={24}
+                      value={snapRenderScale(renderQuality.renderScale)}
+                      options={RENDER_SCALE_OPTIONS}
+                      onChange={(renderScale) => patchRenderQuality({ renderScale })}
+                    />
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-x-3">
-                  <TacticalToggleSwitch title="实时阴影" compact checked={renderQuality.shadows} onChange={(shadows) => patchRenderQuality({ shadows })} />
-                  <TacticalToggleSwitch title="泛光 Bloom" compact checked={renderQuality.bloom} onChange={(bloom) => patchRenderQuality({ bloom })} />
+                  {nativeLighting?.pbr !== false && (
+                    <>
+                      <TacticalToggleSwitch title="实时阴影" compact checked={renderQuality.shadows} onChange={(shadows) => patchRenderQuality({ shadows })} />
+                      <TacticalToggleSwitch title="泛光 Bloom" compact checked={renderQuality.bloom} onChange={(bloom) => patchRenderQuality({ bloom })} />
+                    </>
+                  )}
                   <TacticalToggleSwitch title="多重采样 MSAA" compact checked={renderQuality.msaa} onChange={(msaa) => patchRenderQuality({ msaa })} />
-                  <TacticalToggleSwitch
-                    title="平面反射"
-                    compact
-                    checked={renderQuality.planarReflections}
-                    onChange={(planarReflections) =>
-                      patchRenderQuality(
-                        planarReflections
-                          ? { planarReflections: true }
-                          : { planarReflections: false, simulatedRayTracing: false }
-                      )
-                    }
-                  />
+                  {nativeLighting?.planar !== false && (
+                    <TacticalToggleSwitch
+                      title="平面反射"
+                      compact
+                      checked={nativeLighting?.settings.planarReflections ?? renderQuality.planarReflections}
+                      onChange={(planarReflections) =>
+                        patchRenderQuality(
+                          planarReflections
+                            ? { planarReflections: true }
+                            : { planarReflections: false, simulatedRayTracing: false }
+                        )
+                      }
+                    />
+                  )}
                 </div>
                 {!isNativeRenderActive && (
                   <WebGpuControls desktop={!!capabilities.isElectronShell} stats={renderStatsOverride} />
@@ -520,7 +532,7 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
               height={25}
               accentColor={SM_THEME.amber}
               value={rtMode}
-              options={getRayTracingOptions(hasHardwareRt, capabilities.isElectronShell || isNativeRenderActive)}
+              options={rtOptions}
               onChange={(mode) => {
                 applyRayTracingMode(mode, patchRenderQuality);
                 if (mode === 'hw' && hasHardwareRt && activeRenderBackendId !== 'render-shm') {
@@ -549,7 +561,8 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
                   </span>
                 </div>
                 <div>
-                  {detectedGpuLabel && <>{t('gpu.actual')} {detectedGpuLabel} · </>}绘制调用 {rtDrawCalls}
+                  {detectedGpuLabel && <>{t('gpu.actual')} {detectedGpuLabel}</>}
+                  {!isNativeRenderActive && <>{detectedGpuLabel && ' · '}绘制调用 {rtDrawCalls}</>}
                 </div>
               </div>
             )}

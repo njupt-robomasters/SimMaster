@@ -1,7 +1,7 @@
 import type {
   CameraImagingPreset, IndustrialCameraConfig, RenderQualityConfig, RobotAppearanceConfig,
 } from './IRenderBackend';
-import type { RenderAdapterDetail, RenderRayFallback } from './LocalEngineProtocol';
+import type { RenderAdapterDetail, RenderRayFallback, RenderStatus } from './LocalEngineProtocol';
 
 export type RenderTransportKind = 'ws' | 'shm' | 'webrtc';
 export interface RenderSize { width: number; height: number }
@@ -15,6 +15,28 @@ export interface NativeRenderSettings {
   previewAimbotCamera: boolean;
   industrial?: Pick<IndustrialCameraConfig, 'enabled' | 'width' | 'height' | 'targetFps'>;
   venueId: string;
+}
+
+/** Keep the control payload and the displayed pipeline in sync without mutating saved preferences. */
+export function resolveNativeLighting(quality: RenderQualityConfig, status: RenderStatus) {
+  // Before session.ready send the requested settings. The selected adapter is not known yet.
+  const pbr = quality.preset !== 'low';
+  const planar = pbr && status.supportsPlanarReflections !== false;
+  const simulated = pbr && status.supportsSimulatedRayTracing !== false;
+  const hardware = pbr && status.hwRtCapable !== false;
+  const fallback = quality.rayTracing && !hardware
+    ? status.rayFallback ?? (simulated ? 'simulated' : 'off')
+    : undefined;
+  return {
+    pbr, planar, simulated, hardware,
+    settings: {
+      shadows: pbr && quality.shadows,
+      bloom: pbr && quality.bloom,
+      planarReflections: planar && fallback !== 'off' && quality.planarReflections,
+      simulatedRayTracing: simulated && (fallback ? fallback === 'simulated' : quality.simulatedRayTracing),
+      rayTracing: hardware && quality.rayTracing,
+    },
+  };
 }
 
 interface TransportRequest extends RenderSize {
@@ -44,6 +66,7 @@ export interface RenderNotifications {
   'session.ready': {
     protocolVersion: 2; backend: string; activeAdapterIndex: number;
     adapterDetails: RenderAdapterDetail[]; adapterFallback: boolean;
+    supportsPlanarReflections: boolean; supportsSimulatedRayTracing: boolean;
   };
   'surface.ready': RenderSurface;
   'load.progress': {
@@ -54,7 +77,7 @@ export interface RenderNotifications {
     frameIntervalP99Ms: number; onePercentLowFps: number;
     gpuUtilizationPct?: number; vramUsedMb?: number;
   };
-  'render.rayFallback': { reason: string; hwRtCapable: false; rayTracing: RenderRayFallback };
+  'render.rayFallback': { reason: string; hwRtCapable: boolean; rayTracing: RenderRayFallback };
   'session.error': { message: string };
 }
 
