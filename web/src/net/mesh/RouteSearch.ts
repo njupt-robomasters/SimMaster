@@ -46,11 +46,21 @@ function measure(
   b: RouterScratchBuffers,
 ): RouteMetrics | null {
   let estimatedRttMs = 0, loss = 0, turnHops = 0;
+  const target = indices.get(path[path.length - 1]);
   for (let i = 1; i < path.length; i++) {
     const u = indices.get(path[i - 1]), v = indices.get(path[i]);
     if (u === undefined || v === undefined || !b.canRelay[u]) return null;
     const slot = u * n + v;
     if (b.adjRtt[slot] === INF) return null;
+    // The sender controls only its first hop. A relay can independently
+    // switch a branching suffix, except for a healthy non-TURN final link.
+    if (i > 1 && (v !== target || b.adjTr[slot] === 3)) {
+      const incoming = indices.get(path[i - 2]);
+      for (let w = 0; w < n; w++) {
+        if (w === v || w === incoming || b.adjRtt[u * n + w] === INF) continue;
+        if (w === target || b.canRelay[w]) return null;
+      }
+    }
     estimatedRttMs += b.adjRtt[slot];
     loss += b.adjLoss[slot];
     if (b.adjTr[slot] === 3) turnHops++;
@@ -167,7 +177,7 @@ export function findRoutes(
       usesTurn: b.relays[v] > path.length - 2, loss: b.loss[v],
     };
     const prior = previous.get(targetId);
-    if (prior && prior.path.length === path.length && prior.path.some((id, i) => path[i] !== id)) {
+    if (prior && prior.path.length === path.length && prior.nextHopId !== path[1]) {
       const current = measure(prior.path, indices, n, b);
       if (current && retain(current, metrics)) {
         metrics = current;

@@ -133,6 +133,31 @@ describe('LinkStateRouter — Trusted Core Mesh V2 (Dynamic Scaling + Strict Rol
     expect(net.sendPacket('T', 'A', 3).hops).toEqual(path);
   });
 
+  it('tracks a changed relay suffix even inside the sender’s hysteresis window', () => {
+    const net = new SimulatedMeshNetwork();
+    for (const id of 'ABCDTXY') net.addNode(id);
+    net.connect('A', 'B', 70, 'lan');
+    net.connect('B', 'C', 10, 'lan');
+    net.connect('C', 'T', 20, 'lan');
+    net.connect('B', 'D', 10, 'lan');
+    net.connect('D', 'T', 30, 'lan');
+    const check = (path: string, seq: number) => {
+      net.convergeGossip();
+      expect(net.routers.get('A')!.getTopologySnapshot().routes.get('T')?.path).toEqual([...path]);
+      expect(net.sendPacket('A', 'T', seq).hops).toEqual([...path]);
+    };
+    check('ABCT', 1);
+    net.connect('D', 'T', 14, 'lan');
+    check('ABDT', 2);
+    net.connect('A', 'X', 30, 'lan');
+    net.connect('X', 'Y', 30, 'lan');
+    net.connect('Y', 'T', 26, 'lan');
+    check('AXYT', 3);
+    // An unbranched previous suffix can still absorb a small improvement.
+    net.connect('D', 'T', 2, 'lan');
+    check('AXYT', 4);
+  });
+
   it('keeps a second route to a relay when the cheaper path uses the whole TTL', () => {
     const net = new SimulatedMeshNetwork();
     for (const id of 'ABCDUXT') net.addNode(id);
