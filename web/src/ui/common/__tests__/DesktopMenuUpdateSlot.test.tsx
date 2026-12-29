@@ -166,9 +166,8 @@ describe('DesktopMenuUpdateSlot visibility & MainMenuPanel integration', () => {
       hasWebGpu: () => true,
       isSecureContext: () => true,
       getPlatformLabel: () => 'electron-win32',
-      queryGpuInfo: () => Promise.resolve({ adapters: [] }),
+      queryGpuInfo: () => Promise.resolve({ currentPreference: 'auto', appliedPreference: 'auto' }),
       subscribeDeepLinks: () => () => {},
-      hasRenderShmBridge: () => false,
       getBridge: () => ({
         isElectron: true,
         onUpdateState: (cb: (state: DesktopUpdateState) => void) => {
@@ -451,9 +450,8 @@ describe('DesktopMenuUpdateSlot state matrix & command actions', () => {
       hasWebGpu: () => true,
       isSecureContext: () => true,
       getPlatformLabel: () => 'electron-win32',
-      queryGpuInfo: () => Promise.resolve({ adapters: [] }),
+      queryGpuInfo: () => Promise.resolve({ currentPreference: 'auto', appliedPreference: 'auto' }),
       subscribeDeepLinks: () => () => {},
-      hasRenderShmBridge: () => false,
       getBridge: () => ({
         isElectron: true,
         onUpdateState: (cb: (state: DesktopUpdateState) => void) => {

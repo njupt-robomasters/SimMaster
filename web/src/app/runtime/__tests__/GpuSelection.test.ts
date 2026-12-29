@@ -72,6 +72,27 @@ describe('desktop GPU preference and native device identity', () => {
     gpu.dispose();
   });
 
+
+  it('waits for the last write before re-enabling restart and recovers from a rejected relaunch', async () => {
+    const { gpu, save, restart } = setup('low-power', 'auto');
+    await vi.waitFor(() => expect(state().pendingGpuRestart?.gpuPreference).toBe('low-power'));
+    let release!: (result: { ok: boolean }) => void;
+    save.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    state().patchRenderQuality({ gpuPreference: 'high-performance' });
+    state().patchRenderQuality({ gpuPreference: 'low-power' });
+    expect(state().pendingGpuRestart).toBeNull();
+    await gpu.restartDesktopForGpuChange();
+    expect(restart).not.toHaveBeenCalled();
+    release({ ok: true });
+    await vi.waitFor(() => expect(state().pendingGpuRestart?.gpuPreference).toBe('low-power'));
+    expect(save.mock.calls).toEqual([['high-performance'], ['low-power']]);
+    restart.mockRejectedValueOnce(new Error('Unsuccessful relaunch'));
+    await gpu.restartDesktopForGpuChange();
+    expect(state().pendingGpuRestart?.restarting).toBe(false);
+    expect(state().toastNotifications.at(-1)?.message).toBe('无法重启桌面端');
+    gpu.dispose();
+  });
+
   it('reverts a rejected save without losing the native selection or producing a restart prompt', async () => {
     const { gpu, save } = setup();
     await vi.waitFor(() => expect(state().renderQuality.gpuPreference).toBe('auto'));

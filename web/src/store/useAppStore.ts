@@ -481,7 +481,10 @@ export function createInitialDataState(hydrateFromStorage = false) {
     activeRenderBackendId,
     renderContextRevision: 0,
     renderStarting: false,
-    renderStats: { ...INITIAL_RENDER_STATS, activeArenaId: initialArenaId },
+    renderStats: {
+      ...INITIAL_RENDER_STATS, activeArenaId: initialArenaId, backendId: activeRenderBackendId,
+      backendBadge: activeRenderBackendId === 'three-webgl2' ? 'WebGL2' : INITIAL_RENDER_STATS.backendBadge,
+    },
     availableGpus: [] as GpuAdapterInfo[],
     pendingGpuRestart: null as PendingGpuRestartState | null,
     arenaCatalog: DEFAULT_ARENAS.map((a) => ({ ...a, redSeatIds: [...a.redSeatIds], blueSeatIds: [...a.blueSeatIds] })),

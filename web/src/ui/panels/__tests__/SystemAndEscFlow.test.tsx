@@ -1093,7 +1093,7 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
     ).toBe(true);
   });
 
-  it('P0-2: WebGPU and WebGL2 expose power hints and explicit rebuild while only native rendering exposes hardware IDs', () => {
+  it('P0-2: WebGPU and WebGL2 expose power hints and explicit rebuild while only native rendering exposes hardware IDs', async () => {
     useAppStore.getState().patchCapabilities({ canUseNativeRender: false, localEngineConnected: false });
     useAppStore.getState().setActiveRenderBackendId('three-webgpu');
 
@@ -1101,6 +1101,7 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
       React.createElement(QuickGraphicsPopover, { onClose: () => {} }),
     );
 
+    await act(async () => Promise.resolve());
     // Browser power hints cannot select a native adapter.
     expect(container.querySelector<HTMLSelectElement>('select[aria-label="渲染显卡"]')).toBeNull();
 
@@ -2046,7 +2047,7 @@ describe('Desktop native render UX & Layout Regression Fixes (WT-18)', () => {
     expect(button.disabled).toBe(true);
     expect(button.textContent).toBe('正在重启…');
     expect(setGpuPreferenceAndRestart.mock.calls).toEqual([['low-power'], ['low-power']]);
-    bridge.dispose();
+    act(() => bridge.dispose());
   });
 
   it('Desktop Clear Cache invokes window.simmasterDesktop.clearCache() from both SystemPreferencesPage and MainMenuPanel, preserves Ed25519 identity, refreshes cache metrics, and shows shader cache confirmation toast', async () => {

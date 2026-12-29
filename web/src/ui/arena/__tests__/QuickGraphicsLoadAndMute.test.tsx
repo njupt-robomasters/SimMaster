@@ -262,7 +262,7 @@ describe('Part 3: Top-right muted speaker icon uses clean neutral cool-slate sty
 });
 
 describe('GPU controls in the quick graphics panel', () => {
-  it('reports the current adapter separately from the native preference and keeps the restart action accessible', () => {
+  it('reports the current adapter separately from the native preference and keeps the restart action accessible', async () => {
     useAppStore.getState().patchCapabilities({
       isElectronShell: true, localEngineConnected: true, canUseNativeRender: true,
       availableRenderBackends: ['three-webgpu', 'three-webgl2', 'render-shm'],
@@ -281,6 +281,7 @@ describe('GPU controls in the quick graphics panel', () => {
     useAppStore.getState().setPendingGpuRestart({ gpuPreference: 'low-power', restarting: false });
     useAppStore.getState().setActiveRenderBackendId('three-webgpu');
     const container = mount(<QuickGraphicsPopover onClose={() => {}} />);
+    await act(async () => Promise.resolve());
     expect(container.textContent).toContain('光追渲染器');
     expect(container.textContent).not.toContain('本地渲染器');
     expect(container.querySelector('[data-native-render-gpu-section]')).toBeNull();
@@ -319,13 +320,14 @@ describe('GPU controls in the quick graphics panel', () => {
     expect(restart).not.toHaveBeenCalled();
   });
 
-  it.each(['three-webgl2', 'three-webgpu'] as const)('shows actual %s device and source without guessing from a power hint', (id) => {
+  it.each(['three-webgl2', 'three-webgpu'] as const)('shows actual %s device and source without guessing from a power hint', async (id) => {
     useAppStore.getState().setActiveRenderBackendId(id);
     const source = id === 'three-webgl2' ? 'WEBGL_debug_renderer_info' : 'GPUDevice.adapterInfo';
     const container = mount(<QuickGraphicsPopover
       onClose={() => {}} defaultQualityDetailsOpen
       renderStatsOverride={makeStats({ backendId: id, gpuName: 'Apple M4', gpuSource: source })}
     />, 'en-US');
+    await act(async () => Promise.resolve());
     const web = container.querySelector('[data-web-gpu-section]')!;
     expect(web.querySelector('select')).toBeNull();
     expect(web.textContent).toContain('GPU power preference');
@@ -337,7 +339,7 @@ describe('GPU controls in the quick graphics panel', () => {
     expect(useAppStore.getState().activeRenderBackendId).toBe(id);
   });
 
-  it('starts in WebGL2 after a GPU crash and refuses a WebGPU retry until the shell acknowledges it', () => {
+  it('starts in WebGL2 after a GPU crash and refuses a WebGPU retry until the shell acknowledges it', async () => {
     const attempt = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
     const previous = Object.getOwnPropertyDescriptor(window, 'simmasterDesktop');
     Object.defineProperty(window, 'simmasterDesktop', {
@@ -347,7 +349,9 @@ describe('GPU controls in the quick graphics panel', () => {
       useAppStore.getState().resetStore();
       useAppStore.getState().setLanguage('zh-CN');
       expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgl2');
+      expect(useAppStore.getState().renderStats.backendBadge).toBe('WebGL2');
       const container = mount(<QuickGraphicsPopover onClose={() => {}} />);
+      await act(async () => Promise.resolve());
       expect(container.querySelector('[data-webgpu-recovery]')?.textContent).toBe('GPU 进程异常退出，已切换至 WebGL2');
       expect(attempt).not.toHaveBeenCalled();
       const tab = Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]'))

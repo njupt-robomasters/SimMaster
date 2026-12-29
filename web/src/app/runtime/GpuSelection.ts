@@ -71,9 +71,10 @@ export class GpuSelection {
   }
 
   private updateNotice(): void {
-    const pending = this.saved && this.saved === this.requested && this.saved !== this.applied;
+    const gpuPreference = this.saving || this.saved !== this.requested || this.saved === this.applied
+      ? null : this.saved;
     useAppStore.getState().setPendingGpuRestart(
-      pending && this.saved ? { gpuPreference: this.saved, restarting: false } : null,
+      gpuPreference ? { gpuPreference, restarting: false } : null,
     );
   }
 
