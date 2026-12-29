@@ -2166,8 +2166,8 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
 
     // Regression guard for Bug #4b & Bug #5:
     // Drop Ch1 MatchTick packets specifically toward reconnecting Guest A so ONLY Ch3 host_checkpoint
-    // delivers match state! Guest A MUST IMMEDIATELY hydrate stage=InProgress AND preserve Red 3 as 离线
-    // (NOT wiping it to 未参战 / full HP / 0 damage before reclaiming seat 3)!
+    // delivers match state. A verified returning driver inherits Red 3 immediately,
+    // including HP, ammunition and damage, before any Ch1 tick can correct it.
     const guestARejoinMatch = await fabric.addNode({
       peerId: 'peer-A-match-rejoin',
       displayName: 'PlayerRed3',
@@ -2185,17 +2185,18 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
 
     // Immediately after Ch3 checkpoint (before ANY Ch1 MatchTick arrives!):
     const restoredSnap = guestARejoinMatch.session!.getLatestMatchSnapshot();
-    const restoredRed3BeforeSeat = restoredSnap.robots.find((r) => r.robotId === 3)!;
+    const restoredRed3 = restoredSnap.robots.find((r) => r.robotId === 3)!;
     expect(restoredSnap.stage).toBe(MatchStage.InProgress);
-    expect(restoredRed3BeforeSeat.isOnline).toBe(false);
-    expect(restoredRed3BeforeSeat.hasParticipated).toBe(true);
-    expect(restoredRed3BeforeSeat.hp).toBe(offlineRed3Host.hp);
-    expect(restoredRed3BeforeSeat.ammoRemaining).toBe(expectedAmmo);
-    expect(restoredRed3BeforeSeat.damageDealt).toBe(expectedDamage);
+    expect(restoredRed3.isOnline).toBe(true);
+    expect(guestARejoinMatch.manager.getSnapshot().members.filter(m => m.isOnline && m.robotId === 3))
+      .toMatchObject([{ peerId: 'peer-A-match-rejoin', isVerifiedIdentity: true }]);
+    expect(restoredRed3.hasParticipated).toBe(true);
+    expect(restoredRed3.hp).toBe(offlineRed3Host.hp);
+    expect(restoredRed3.ammoRemaining).toBe(expectedAmmo);
+    expect(restoredRed3.damageDealt).toBe(expectedDamage);
 
-    // Restore normal Ch1 delivery, reclaim Red 3, and verify seamless live control & preserved match stats!
+    // Resume Ch1. The inherited seat must work without a second selection request.
     fabric.setLink('peer-A-match-rejoin', 'peer-H', { rttMs: 14, channelDropRate: {} }, false);
-    expect(guestARejoinMatch.manager.selectSeat(3, 0, 'wheel_leg').ok).toBe(true);
     await guestARejoinMatch.session!.setLocalPlayerSeat(3, 'wheel_leg', 1);
     guestARejoinMatch.session!.pushInput(makeDriveInput(0.8, 0));
     await fabric.pumpSessionsAndNetwork(3, 120);

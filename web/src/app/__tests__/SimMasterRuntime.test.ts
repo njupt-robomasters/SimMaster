@@ -1087,12 +1087,15 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
       st.setScreen('arena');
       st.setPlayerSelection({ robotId: 3, team: 'red', profileId: 'wheel_leg' });
       st.setCameraMode(2);
+      // Hosting may commit the initial occupied seat before the view persists its state.
+      const revision = mp.getSnapshot().metaRevision;
+      expect(revision).toBeGreaterThanOrEqual(15);
       expect(loadPersistedSession()).toMatchObject({
         wasRoomOwner: true, wasSoloOwner: true, roomCode: room.roomCode, roomId: room.roomId,
         roomPlayerId: player.publicPlayerId, roomName: 'owner', hasPassword: false, rules: room.rules,
         allowJoin: true, publicVisible: false, startingFormations: room.startingFormations,
         slotVehicles: { 3: 'wheel_leg', 7: 'tunnel_sentry' }, selectedRobotId: 3, cameraMode: 2,
-        authorityEpoch: 4, metaRevision: 15, arenaEpoch: 3,
+        authorityEpoch: 4, metaRevision: revision, arenaEpoch: 3,
       });
       mp.setRoomAccess({ allowJoin: false });
       mp.applyLobbyRules({ allowDebugMode: true });
