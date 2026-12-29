@@ -194,6 +194,57 @@ public sealed class McuEmulatorSessionTests
         Assert.Throws<InvalidDataException>(() => cdc.ReadReply(Reply(2), 0));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TruncatedHandshakeCollectsLateExitUnlessCallerCancels(bool cancel)
+    {
+        var root = Directory.CreateTempSubdirectory("mcu-handshake-");
+        try
+        {
+            var firmware = Path.Combine(root.FullName, "probe.elf");
+            File.WriteAllText(firmware, "unused");
+            var board = new McuBoard("probe", BoardProfile.Resolve("f407"), firmware);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            bool reported = false;
+            using var child = new WireProcess("renode", root.FullName, [board], [], line =>
+            {
+                if (!line.Contains("translator stopped")) return;
+                reported = true;
+                if (cancel) timeout.Cancel();
+            });
+
+            // Half-close a short reply. The peer reports its cause only after the host closes too.
+            var startup = child.StartAsync("", root.FullName, "probe", (info, _, port, _) =>
+            {
+                info.FileName = "node";
+                info.ArgumentList.Add("-e");
+                info.ArgumentList.Add("""
+                    const socket = require('node:net').connect(Number(process.argv[1]), '127.0.0.1');
+                    socket.once('data', () => socket.end(Buffer.of(1)));
+                    socket.once('close', () => {
+                        console.error('translator stopped');
+                        process.exitCode = 23;
+                    });
+                    """);
+                info.ArgumentList.Add(port.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }, timeout.Token);
+            if (cancel)
+            {
+                var canceled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => startup);
+                Assert.True(reported);
+                Assert.Equal(timeout.Token, canceled.CancellationToken);
+                return;
+            }
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => startup);
+            var eof = Assert.IsType<EndOfStreamException>(error.InnerException);
+            Assert.Contains(eof.Message, error.Message);
+            Assert.Contains("exited 23", error.Message);
+            Assert.Contains("translator stopped", error.Message);
+        }
+        finally { root.Delete(true); }
+    }
+
     [Fact]
     public async Task RejectInvalidBackendAndDuplicateBoardsBeforeCreatingFiles()
     {

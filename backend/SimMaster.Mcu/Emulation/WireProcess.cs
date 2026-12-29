@@ -68,11 +68,18 @@ internal sealed partial class WireProcess : IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             var reason = e.Message;
-            if (started && process.HasExited)
+            bool brokenHandshake = client != null && e is IOException or SocketException;
+            if (started && (brokenHandshake || process.HasExited))
             {
-                // Process.Exited cancels AcceptTcpClientAsync before the final pipe reads complete.
-                await DrainOutputAsync().ConfigureAwait(false);
-                if (e is OperationCanceledException) reason = $"exited {process.ExitCode}";
+                // A partial handshake can reach EOF before the peer writes its error and exits.
+                client?.Dispose();
+                await DrainOutputAsync(cancellationToken, waitForExit: true).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (process.HasExited)
+                {
+                    var exit = $"exited {process.ExitCode}";
+                    reason = e is OperationCanceledException ? exit : $"{reason} ({exit})";
+                }
             }
             lock (tail)
                 throw new InvalidOperationException($"{backend}: {reason}\n{string.Join('\n', stderrHead.Concat(tail))}", e);
@@ -172,10 +179,22 @@ internal sealed partial class WireProcess : IDisposable
         }
     }
 
-    private async Task DrainOutputAsync()
+    private async Task DrainOutputAsync(CancellationToken cancellationToken = default, bool waitForExit = false)
     {
-        try { await output.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); }
-        catch (Exception e) when (e is IOException or TimeoutException or ObjectDisposedException)
+        // One shared deadline for EOF on both pipes and the process exit notification.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(1));
+        try
+        {
+            if (waitForExit) await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
+            await output.WaitAsync(deadline.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            log?.Invoke($"{logPrefix}output: timed out");
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException)
         { log?.Invoke($"{logPrefix}output: {e.Message}"); }
     }
 
