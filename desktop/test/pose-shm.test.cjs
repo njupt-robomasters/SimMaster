@@ -57,8 +57,30 @@ test('SMP1 retries concurrent writes, checks full sequence across low-word wrap 
   assert.equal(reader.open({ ...desc, joints: Array(33).fill('x') }), false);
 });
 
+test('SMP1 rejects invalid layout or joint count before reading either slot', t => {
+  const { bytes, desc } = fixture();
+  const warn = t.mock.method(console, 'warn', () => {});
+  const close = t.mock.fn();
+  const reader = new McuPoseReader(() => ({
+    read(dst, off) {
+      assert.equal(off, 0);
+      Buffer.from(dst.buffer, dst.byteOffset, dst.byteLength).set(bytes.subarray(0, dst.byteLength));
+    },
+    close,
+  }));
+  for (const offset of [0, 4, 8, 12]) {
+    bytes[offset] ^= 1;
+    assert.equal(reader.open(desc), false);
+    assert.equal(reader.poll(), null);
+    bytes[offset] ^= 1;
+  }
+  assert.equal(close.mock.callCount(), 4);
+  assert.equal(warn.mock.callCount(), 4);
+});
+
 test('Unix real file mapping rejects truncation, follows both slots and survives unlink',
-  { skip: process.platform === 'win32' }, () => {
+  { skip: process.platform === 'win32' }, t => {
+    const warn = t.mock.method(console, 'warn', () => {});
     const { bytes, desc, publish } = fixture();
     const file = path.join(os.tmpdir(), desc.name);
     const reader = new McuPoseReader();
@@ -66,6 +88,7 @@ test('Unix real file mapping rejects truncation, follows both slots and survives
     try {
       fs.writeSync(fd, bytes, 0, 831, 0);
       assert.equal(reader.open(desc), false);
+      assert.match(warn.mock.calls[0].arguments[1], /Invalid pose file/);
       publish(1n);
       fs.writeSync(fd, bytes, 0, bytes.length, 0);
       assert.equal(reader.open(desc), true);

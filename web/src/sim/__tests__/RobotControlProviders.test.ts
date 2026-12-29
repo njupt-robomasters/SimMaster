@@ -27,6 +27,49 @@ function pose(): McuHilPosePayload {
 }
 
 describe('WebLocalSession drive providers', () => {
+  it('keeps WS poses on an unavailable mapping, wrong seat or malformed sample and reopens on restart', async () => {
+    const session = new WebLocalSession({ enableWasmWorker: false });
+    const bridge = {
+      openMcuPoseShm: vi.fn(() => true).mockReturnValueOnce(false),
+      pollMcuPoseShm: vi.fn<() => Float64Array | null>(),
+      closeMcuPoseShm: vi.fn(),
+    };
+    const descriptor = { name: 'first', version: 1, joints: [] };
+    const ws = { ...pose(), shots: [] };
+    const sample = new Float64Array([1.265, 1265000, 3, 1, 4, 1, 0.4, 0, 0, 0, 1, 2, 0, 0, 0, 0, 1, 0.3, 0]);
+    const x = () => {
+      session.stepFrame(0.016);
+      return session.getPhysicsBridge().getRobotState(3)?.position.x;
+    };
+    try {
+      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      session.setControlSource('mcu');
+      session.setMcuPoseSource(bridge, descriptor);
+      session.ingestMcuHilPose(ws);
+      expect(x()).toBe(ws.position.x);
+      expect(bridge.pollMcuPoseShm).not.toHaveBeenCalled();
+      session.setMcuPoseSource(bridge, descriptor);
+      bridge.pollMcuPoseShm.mockReturnValue(sample);
+      sample[2] = 4;
+      expect(x()).toBe(ws.position.x);
+      sample[2] = 3;
+      bridge.pollMcuPoseShm.mockReturnValueOnce(sample.subarray(0, 18));
+      expect(x()).toBe(ws.position.x);
+      sample[4] = NaN;
+      expect(x()).toBe(ws.position.x);
+      sample[4] = 4;
+      expect(x()).toBe(4);
+      session.clearMcuHilPose();
+      expect(bridge.closeMcuPoseShm).toHaveBeenCalledOnce();
+      session.setMcuPoseSource(bridge, { ...descriptor, name: 'next' });
+      session.ingestMcuHilPose({ ...ws, mcuTimeUs: 0 });
+      sample[1] = 1000;
+      sample[4] = -5;
+      expect(x()).toBe(-5);
+    } finally { session.dispose(); }
+    expect(bridge.closeMcuPoseShm).toHaveBeenCalledTimes(2);
+  });
+
   it('samples the latest MCU pose once before camera assembly without replaying socket events', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false });
     const sample = new Float64Array([1.265, 1265000, 3, 1, 4, 1, 0.4, 0, 0, 0, 1, 2, 0, 0, 0, 0, 1, 0.3, 0, 0.6]);
