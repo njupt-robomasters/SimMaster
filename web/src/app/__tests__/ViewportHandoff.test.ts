@@ -269,6 +269,39 @@ it('cancels stale requests, rejects a late initializer and preserves the old sur
   expect(front.render).toHaveBeenCalledTimes(4);
 });
 
+it.each([
+  ['zh-CN', '未检测到可用硬件 Vulkan 驱动 (exitCode=1)\n[stderr] /home/test/libvulkan.so.1', '未检测到可用硬件 Vulkan 驱动'],
+  ['en-US', 'No compatible Vulkan ICD (Vulkan 1.1 required)', 'No hardware Vulkan driver detected.'],
+  ['zh-CN', 'No hardware Vulkan driver detected (software or unsupported devices: llvmpipe)', '未检测到可用硬件 Vulkan 驱动'],
+] as const)('identifies missing Vulkan on a failed %s native handoff without showing raw diagnostics', async (language, detail, reason) => {
+  const front = makeBackend(webgl), next = makeBackend(native);
+  next.init.mockRejectedValue(new Error(detail));
+  const { tick } = await fixture(front, next);
+  tick(); tick();
+  useAppStore.setState({ language });
+  original.setActiveRenderBackendId(native);
+  await settle();
+  const state = useAppStore.getState();
+  const message = state.toastNotifications.find(t => t.dedupeKey === 'render:backend-error')?.message;
+  expect(message).toContain(reason);
+  expect(message).toContain('WebGL2');
+  expect(message).not.toMatch(/exitCode|stderr|\/home|llvmpipe|1\.1 required/);
+  expect(state.activeRenderBackendId).toBe(webgl);
+  expect(front.dispose).not.toHaveBeenCalled();
+});
+
+it('identifies the Vulkan loader failure when falling back without an existing surface', async () => {
+  const next = makeBackend(native), fallback = makeBackend(webgl);
+  next.init.mockRejectedValue(new Error('Vulkan loader unavailable (libvulkan.so.1)'));
+  useAppStore.setState({ language: 'zh-CN' });
+  const { tick } = await fixture(next, fallback);
+  tick();
+  const state = useAppStore.getState();
+  expect(state.toastNotifications.at(-1)?.message).toContain('未检测到可用硬件 Vulkan 驱动');
+  expect(state.activeRenderBackendId).toBe(webgl);
+  expect(fallback.render).toHaveBeenCalledOnce();
+});
+
 it('invalidates visual ready on lost device, rebuilds, then falls back on a single-frame throw without breaking rAF', async () => {
   const a = makeBackend(webgpu), b = makeBackend(webgpu), c = makeBackend(webgl);
   const { tick, runtime, ready, stepFrame, poll } = await fixture(a, b, c);

@@ -1,5 +1,5 @@
 import type { IRenderBackend, RenderBackendId, RenderFrameState, RenderQualityConfig, RobotAppearanceConfig } from '@/contracts';
-import { resolveLanguagePreference } from '@/i18n';
+import { BUILTIN_FALLBACK_DICTIONARIES, resolveLanguagePreference } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { offlineLogger } from '@/logging';
 import { DecodedAssetPool } from '@/render/DecodedAssetPool';
@@ -55,6 +55,10 @@ interface Surface {
 const labels: Record<RenderBackendId, string> = {
   'three-webgl2': 'WebGL2', 'three-webgpu': 'WebGPU', 'render-shm': '光追渲染器', 'wgpu-native': 'WebGPU',
 };
+
+// RenderChild reports a localized title plus private pipe output. A v2 session
+// may report the driver error directly. Only a known title belongs in a toast.
+const missingVulkan = /^(?:未检测到可用硬件 Vulkan 驱动|Vulkan loader unavailable|No compatible Vulkan ICD|No hardware Vulkan driver detected)/i;
 
 /**
  * One front surface, at most one candidate. The controller is the only owner of
@@ -300,8 +304,11 @@ export class ViewportHandoff {
   private failed(surface: Surface, error: unknown): void {
     if (this.disposed || surface.cancel.signal.aborted) return;
     const state = useAppStore.getState();
-    const en = resolveLanguagePreference(state.language) === 'en-US';
-    const message = localizeRuntimeError(error, en ? 'Check the graphics driver' : '请检查显卡驱动');
+    const language = resolveLanguagePreference(state.language);
+    const en = language === 'en-US';
+    const detail = error instanceof Error ? error.message : String(error);
+    const reason = surface.id === 'render-shm' && missingVulkan.test(detail)
+      ? BUILTIN_FALLBACK_DICTIONARIES[language]['gpu.vulkanUnavailable'] : '';
     offlineLogger.warn('RENDER', `${surface.id} failed: ${String(error)}`);
     if (surface === this.candidate) this.cancelCandidate();
     else if (surface === this.front) this.invalidate(surface);
@@ -310,7 +317,8 @@ export class ViewportHandoff {
       const working = this.front.id;
       this.callbacks.progress?.(null);
       const label = en && working === 'render-shm' ? 'Ray tracing' : labels[working];
-      state.pushToast('warning', en ? `Switch failed. Kept ${label}.` : `切换失败，已保留${label}`, 4800, 'render:backend-error');
+      const notice = en ? `${reason || 'Switch failed.'} Kept ${label}.` : `${reason || '切换失败'}，已保留 ${label}`;
+      state.pushToast('warning', notice, 4800, 'render:backend-error');
       state.setActiveRenderBackendId(working);
       return;
     }
@@ -321,13 +329,15 @@ export class ViewportHandoff {
     if (retrySame || (surface.id !== 'three-webgl2' && this.failures <= 2)) {
       const next = retrySame ? surface.id : 'three-webgl2';
       if (next !== surface.id) {
-        state.pushToast('warning', en ? 'Switching to WebGL2' : '正在回退至 WebGL2', 3200, 'render:backend-error');
+        const prefix = reason ? reason + (en ? ' ' : '，') : '';
+        state.pushToast('warning', prefix + (en ? 'Switching to WebGL2' : '正在回退至 WebGL2'), 3200, 'render:backend-error');
       }
       this.request(next);
       if (state.activeRenderBackendId !== next) state.setActiveRenderBackendId(next);
       return;
     }
     state.setRenderStats({ ...state.renderStats, fps: 0, frameTimeMs: 0, renderWorkMs: null, gpuUtilizationPct: null });
+    const message = reason || localizeRuntimeError(error, en ? 'Check the graphics driver' : '请检查显卡驱动');
     this.runtime.notifyArenaVisualFailure(state.arenaId, state.venueId, message);
     this.callbacks.progress?.({ id: surface.id, phase: 'recover', percent: 0, error: message });
   }

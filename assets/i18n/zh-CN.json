@@ -465,6 +465,7 @@
   "gpu.saved": "已保存显卡偏好",
   "gpu.source": "识别来源",
   "gpu.unknown": "浏览器未提供",
+  "gpu.vulkanUnavailable": "未检测到可用硬件 Vulkan 驱动",
   "heatReticleControl.AmmoLimit": "允许发弹量",
   "heatReticleControl.MuzzleSpeed": "射击初速度",
   "heatReticleControl.Overheated": "热量超限",

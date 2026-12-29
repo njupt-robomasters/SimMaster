@@ -465,6 +465,7 @@
   "gpu.saved": "GPU preference saved",
   "gpu.source": "Reported by",
   "gpu.unknown": "Unavailable in this browser",
+  "gpu.vulkanUnavailable": "No hardware Vulkan driver detected.",
   "heatReticleControl.AmmoLimit": "Ammo limit",
   "heatReticleControl.MuzzleSpeed": "Muzzle speed",
   "heatReticleControl.Overheated": "Overheated",

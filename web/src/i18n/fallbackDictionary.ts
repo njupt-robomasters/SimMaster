@@ -136,6 +136,7 @@ export const BUILTIN_FALLBACK_ZH: Record<string, string> = {
   'gpu.saved': '已保存显卡偏好',
   'gpu.source': '识别来源',
   'gpu.unknown': '浏览器未提供',
+  'gpu.vulkanUnavailable': '未检测到可用硬件 Vulkan 驱动',
   // Core Arena / Venue / Robot fallbacks (referenced by catalog.ts and robot/arena manifests)
   'arena.lab_flat.label': '实验平地',
   'arena.rmul2027_1v1.label': 'RMUL 2027 1V1',
@@ -440,6 +441,7 @@ export const BUILTIN_FALLBACK_EN: Record<string, string> = {
   'gpu.saved': 'GPU preference saved',
   'gpu.source': 'Reported by',
   'gpu.unknown': 'Unavailable in this browser',
+  'gpu.vulkanUnavailable': 'No hardware Vulkan driver detected.',
   // Core Arena / Venue / Robot fallbacks (referenced by catalog.ts and robot/arena manifests)
   'arena.lab_flat.label': 'Lab Flat',
   'arena.rmul2027_1v1.label': 'RMUL 2027 1V1',

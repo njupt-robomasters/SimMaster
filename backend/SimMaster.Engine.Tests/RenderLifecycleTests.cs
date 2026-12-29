@@ -88,10 +88,17 @@ public sealed class RenderLifecycleTests : IDisposable
         var executable = Path.Combine(_tmp, "render");
         await File.WriteAllTextAsync(executable, """
             #!/bin/sh
+            i=1
+            while [ "$i" -le 40 ]; do
+                echo "adapter $i"
+                echo "driver $i" >&2
+                i=$((i+1))
+            done
             echo 'raw startup detail' >&2
             echo 'SIMMASTER_GRAPHICS {"gpu":3,"driver":"invalid"}' >&2
             echo 'libvulkan.so.1: cannot open shared object file' >&2
-            echo 'device discovery failed'
+            printf '驱动探测中止' >&2
+            printf 'device discovery failed'
             exit 1
             """);
         File.SetUnixFileMode(executable, UnixFileMode.UserExecute | UnixFileMode.UserRead | UnixFileMode.UserWrite);
@@ -105,8 +112,15 @@ public sealed class RenderLifecycleTests : IDisposable
         Assert.NotNull(status.Error);
         Assert.StartsWith("未检测到可用硬件 Vulkan 驱动", status.Error);
         Assert.Equal(status.Error, manager.GetStatus().Error);
+        Assert.Equal(32, status.Error.Split('\n').Count(line => line.StartsWith("[stderr] ")));
+        Assert.Equal(32, status.Error.Split('\n').Count(line => line.StartsWith("[stdout] ")));
         var disk = RollingLogBuffer.ReadLatestLogFilesTail(_tmp, "SimMasterEngine_*.log");
-        foreach (var line in new[] { "[stderr] raw startup detail", "[stderr] libvulkan.so.1: cannot open shared object file", "[stdout] device discovery failed" })
+        foreach (var line in new[]
+        {
+            "[stderr] driver 13", "[stderr] driver 40", "[stdout] adapter 10", "[stdout] adapter 40",
+            "[stderr] raw startup detail", "[stderr] libvulkan.so.1: cannot open shared object file",
+            "[stderr] 驱动探测中止", "[stdout] device discovery failed",
+        })
         {
             Assert.Contains(line, status.Error);
             Assert.Contains(line, disk);
