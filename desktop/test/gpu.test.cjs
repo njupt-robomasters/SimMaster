@@ -242,3 +242,41 @@ test('GPU diagnostics log status even when the driver rejects device information
   await f.boot().snapshot('ready');
   assert.match(f.log(), /GPU disabled.*webgpu/);
 });
+
+test('late GPU notifications do not trigger a new full probe until the device or features change', async t => {
+  const f = monitor(t);
+  const health = f.boot();
+  const requests = [];
+  const updates = [];
+  let deviceId = 1;
+  f.app.getGPUInfo = async type => {
+    requests.push(type);
+    const gpuDevice = [{ active: true, vendorId: 4203, deviceId }];
+    if (type === 'basic') return { gpuDevice };
+    // Electron can dispatch this notification after the complete query resolves.
+    updates.push(() => health.snapshot('gpu-info-update'));
+    return { gpuDevice, auxAttributes: { glRenderer: 'Adapter ' + deviceId } };
+  };
+  await health.snapshot('ready');
+  await updates.shift()();
+  assert.deepEqual(requests, ['basic', 'complete', 'basic']);
+  assert.equal(updates.length, 0);
+  assert.doesNotMatch(f.log(), /"GL_RENDERER":null/);
+
+  deviceId++;
+  await health.snapshot('gpu-info-update');
+  await updates.shift()();
+  assert.match(f.log(), /GPU gpu-info-update .*"GL_RENDERER":"Adapter 2"/);
+  f.app.getGPUFeatureStatus = () => ({ webgpu: 'enabled' });
+  await health.snapshot('gpu-info-update');
+  await updates.shift()();
+  assert.match(f.log(), /"webgpu":"enabled"/);
+  assert.equal(requests.filter(type => type === 'complete').length, 3);
+  assert.equal(updates.length, 0);
+
+  health.processGone('child-process-gone', { type: 'GPU', reason: 'clean-exit' }, false);
+  await health.snapshot('gpu-info-update');
+  await updates.shift()();
+  assert.equal(requests.filter(type => type === 'complete').length, 4);
+  assert.equal(updates.length, 0);
+});

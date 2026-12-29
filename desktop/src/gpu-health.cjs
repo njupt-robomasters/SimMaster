@@ -14,6 +14,7 @@ function createGpuHealth({ configDir, config, app, log, reload }) {
   let blocked = config.webGpuRecovery;
   let reading = false;
   let renderer = null;
+  let lastProbe = '';
   let lastSnapshot = '';
 
   function persist(marker) {
@@ -66,6 +67,12 @@ function createGpuHealth({ configDir, config, app, log, reload }) {
     if (reading || !app.isReady()) return;
     reading = true;
     try {
+      // A complete query emits gpu-info-update even after its promise resolves.
+      // The cached device list omits GL_RENDERER, so only use it to detect changes.
+      const basic = await app.getGPUInfo('basic');
+      const probe = JSON.stringify([basic.gpuDevice, featureStatus()]);
+      if (probe === lastProbe) return;
+      lastProbe = probe;
       const { auxAttributes: aux = {}, gpuDevice = [] } = await app.getGPUInfo('complete');
       renderer = aux.glRenderer || null;
       const software = aux.softwareRendering === true || (renderer ? SOFTWARE_RENDERER.test(renderer) : null);
@@ -86,6 +93,7 @@ function createGpuHealth({ configDir, config, app, log, reload }) {
 
   function processGone(event, details, shuttingDown) {
     const type = event === 'render-process-gone' ? 'Renderer' : details.type;
+    if (type === 'GPU') lastProbe = '';
     const failed = details.reason !== 'clean-exit';
     log(failed ? 'ERROR' : 'INFO', event + ' ' + JSON.stringify({
       ...details, type, GL_RENDERER: renderer, features: featureStatus(), webGpuContexts: attempts.size,
