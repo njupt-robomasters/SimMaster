@@ -9,7 +9,6 @@ import {
   MCU_LONG_REQUEST_TIMEOUT_MS,
   SMIC_CODEC,
   SMLD_FLAGS,
-  buildDesktopLaunchUri,
   decodeSmicHeader,
   decodeSmldHeader,
   encodeSmicFrame,
@@ -225,8 +224,9 @@ describe('LocalEngineClient & SMIC framing', () => {
     const smic = encodeSmicFrame(SMIC_CODEC.Mjpeg, 640, 480, 1000n, 1, new Uint8Array([1, 2, 3]));
     expect(client.sendSmicFrame(smic)).toBe(true);
 
-    const uri = buildDesktopLaunchUri();
-    expect(uri).toBe('simmaster://launch');
+    // Desktop wakeup is an explicit ShellBridge action. Connecting a transport
+    // must not expose another way to start the desktop application.
+    expect(client).not.toHaveProperty('launchDesktopEngine');
 
     client.disconnect();
     expect(client.isConnected()).toBe(false);

@@ -308,31 +308,6 @@ function buildDefaultCapabilities(isElectronShell: boolean): EngineCapabilities 
   };
 }
 
-/**
- * Returns the plain zero-parameter `simmaster://launch` protocol URI used to open
- * an installed local desktop client directly to its home menu.
- */
-export function buildDesktopLaunchUri(): string {
-  return 'simmaster://launch';
-}
-
-/**
- * Triggers the plain `simmaster://launch` custom protocol wakeup on user click
- * without navigating away from the current web application.
- */
-export function triggerDesktopEngineLaunch(): string {
-  const uri = buildDesktopLaunchUri();
-  if (typeof document !== 'undefined' && document.body) {
-    const anchor = document.createElement('a');
-    anchor.href = uri;
-    anchor.style.display = 'none';
-    document.body.appendChild(anchor);
-    anchor.click();
-    document.body.removeChild(anchor);
-  }
-  return uri;
-}
-
 interface PendingRequest {
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
@@ -1130,13 +1105,6 @@ export class LocalEngineClient {
         ...(frame.imu ? { imu: frame.imu } : {}),
       },
     });
-  }
-
-  /**
-   * Triggers user-level `simmaster://launch` wakeup on user click.
-   */
-  launchDesktopEngine(): string {
-    return triggerDesktopEngineLaunch();
   }
 
   sendRequest<TReq, TResp>(

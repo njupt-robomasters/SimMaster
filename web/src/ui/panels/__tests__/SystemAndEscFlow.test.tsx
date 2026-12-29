@@ -920,12 +920,13 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
     const fakeEngine = {
       probeAndConnect: vi.fn().mockResolvedValue({ engineVersion: '1.0.0', hostMode: 'standalone' }),
       cancelProbe: vi.fn(),
-      launchDesktopEngine: vi.fn(),
       configureRender: vi.fn(),
       isConnected: vi.fn().mockReturnValue(false),
     };
-    const bridge = new LocalEngineBridge({ localEngine: fakeEngine as never });
+    const triggerProtocolUri = vi.fn();
+    const bridge = new LocalEngineBridge({ localEngine: fakeEngine as never, triggerProtocolUri });
     await bridge.wakeupLocalEngine();
+    expect(triggerProtocolUri).not.toHaveBeenCalled();
     useAppStore.getState().setLanguage('zh-CN');
     await bridge.switchRenderBackend('render-shm');
 
