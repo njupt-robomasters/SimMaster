@@ -1,3 +1,5 @@
+import { cancelWebGlRelease, releaseWebGlContext } from './WebGlContextRelease';
+
 const VERT_SRC = `#version 300 es
 precision highp float;
 out vec2 vUv;
@@ -90,7 +92,9 @@ export class ShmWebGlBlitter {
       preserveDrawingBuffer: false, powerPreference: 'high-performance',
     });
     if (!gl || typeof gl.createShader !== 'function') return null;
-    return new ShmWebGlBlitter(canvas, gl, replay);
+    const blitter = new ShmWebGlBlitter(canvas, gl, replay);
+    cancelWebGlRelease(canvas);
+    return blitter;
   }
 
   private constructor(
@@ -185,7 +189,9 @@ export class ShmWebGlBlitter {
       gl.deleteTexture(resources.texture);
       gl.deleteVertexArray(resources.vao);
       gl.deleteProgram(resources.program);
-      gl.getExtension?.('WEBGL_lose_context')?.loseContext();
+      releaseWebGlContext(canvas, () => {
+        if (!gl.isContextLost?.()) gl.getExtension?.('WEBGL_lose_context')?.loseContext();
+      });
     }
     this.resources = null;
   }

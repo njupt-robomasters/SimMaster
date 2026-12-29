@@ -6,6 +6,7 @@ import {
 } from './PostProcessingSettings';
 import { trackShadowBindings, type WebGpuShadowNodes } from './WebGpuShadowBindings';
 import { FramePresentation } from './FramePresentation';
+import { cancelWebGlRelease, releaseWebGlContext } from './WebGlContextRelease';
 import { createWebGlPost, type WebGlPost } from './WebGlPostPipeline';
 export { WEBGL_PEAK_BLOOM_HIGHPASS_FRAG, WEBGL_EMITTER_OUTPUT_FRAG } from './WebGlPostPipeline';
 import {
@@ -674,6 +675,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       preserveDrawingBuffer: false,
     });
 
+    cancelWebGlRelease(canvas);
     glRenderer.outputColorSpace = THREE.SRGBColorSpace;
     glRenderer.toneMapping = THREE.ACESFilmicToneMapping;
     glRenderer.toneMappingExposure = computeImagingExposure(this.quality.mainImaging);
@@ -1737,11 +1739,13 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       } catch {
         // ignore partial WebGL dispose errors
       }
-      try {
-        if (!glRenderer.getContext().isContextLost?.()) glRenderer.forceContextLoss?.();
-      } catch {
-        // ignore environments without WEBGL_lose_context
-      }
+      releaseWebGlContext(glRenderer.domElement, () => {
+        try {
+          if (!glRenderer.getContext().isContextLost?.()) glRenderer.forceContextLoss?.();
+        } catch {
+          // ignore environments without WEBGL_lose_context
+        }
+      });
     } else if (this.renderer) {
       try {
         this.renderer.dispose();
