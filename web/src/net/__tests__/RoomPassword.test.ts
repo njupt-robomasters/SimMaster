@@ -604,6 +604,41 @@ describe('SMA1 password admission and automatic rejoin', () => {
     expect(select).not.toHaveBeenCalled();
   });
 
+  it('keeps the new driver position when the replaced tab pumps a stale frame during manual reclaim', async () => {
+    const { host, client } = await network(false);
+    const { mp: first, id } = await client('first');
+    await first.joinRoomByCode(code);
+    await admitted(first);
+    expect(first.selectSeat(103, 0).ok).toBe(true);
+    await vi.waitFor(() => expect(host.mp.getSnapshot().members.find(m => m.peerId === 'first')?.robotId).toBe(103));
+    const { session, bridge } = await play(first, 103);
+    bindMultiplayerStoreSync(first, undefined, session);
+    useAppStore.getState().setScreen('arena');
+    const { mp: next } = await client('next', id);
+    await next.joinRoomByCode(code);
+    await admitted(next);
+    await vi.waitFor(() => expect(first.getSnapshot().connectionNotice?.reason).toBe('replaced'));
+    const position = { x: 1.5, y: 2, z: 0.2 };
+    expect(next.sendLocalRobotPose({
+      robotId: 103, profileId: 'wheel_leg', position, orientation: { x: 0, y: 0, z: 0, w: 1 }, clientTick: 1,
+    })).toBe(true);
+    await vi.waitFor(() => expect(host.mp.remoteSync.getLatestRobotPose(103)?.position.x).toBeCloseTo(position.x));
+    const stale: unknown[] = [];
+    const stop = first.subscribe(snap => {
+      if (snap.status !== 'joining' || snap.members.length) return;
+      bridge.pumpNow(Date.now(), true);
+      stale.push(first.remoteSync.getLatestRobotPose(103));
+    });
+    await first.retryRoomConnection();
+    await admitted(first);
+    stop();
+    expect(stale.length).toBeGreaterThan(0);
+    expect(stale.every(pose => pose === null)).toBe(true);
+    await vi.waitFor(() => expect(session.getPhysicsBridge().getRobotState(103)?.position.x).toBeCloseTo(position.x));
+    bridge.pumpNow(Date.now(), true);
+    await vi.waitFor(() => expect(host.mp.remoteSync.getLatestRobotPose(103)?.position.y).toBeCloseTo(position.y));
+  });
+
   it('requires both proofs before session replacement and retains the protected binding for manual reclaim', async () => {
     const { host, client, resume } = await network();
     const { mp: old, id } = await client('old');

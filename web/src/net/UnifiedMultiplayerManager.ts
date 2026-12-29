@@ -1246,7 +1246,10 @@ export class UnifiedMultiplayerManager {
     if (this.hostMigration.isMutationFrozen()) return false;
     if (this.isInActiveRoom()) {
       const self = this.findSelfMember();
-      if (self && (!self.isOnline || self.role !== 0 || self.robotId !== input.robotId)) {
+      // A reclaiming tab still renders its old vehicle. Until admission, that
+      // pose must not enter the live track or supersede the host's checkpoint.
+      if (!this.joinConfirmedByHost || !self?.isVerifiedIdentity) return false;
+      if (!self.isOnline || self.role !== 0 || self.robotId !== input.robotId) {
         // Local session seat is transitioning asynchronously (selectSeat already updated room.members):
         // never re-inject the vacated robotId into remoteSync or emit a stale ClientFrame for it.
         if (this.snapshot.isHost && this.hasActiveRoomTransport()) {
