@@ -1368,6 +1368,8 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     expect(useAppStore.getState().bootDecision?.skipSplash).toBe(true);
     expect(warmEvents.some((e) => Boolean(e && e.isBlocking))).toBe(false);
     expect(warmEvents.some((e) => Boolean(e && !e.isBlocking))).toBe(true);
+    // The uncached 3V3 bundle is unrelated to the ready menu scene.
+    expect(warmEvents.at(-1)).toMatchObject({ cachedFileCount: 4, totalFileCount: 4 });
     warmRuntime.notifyArenaVisualReady('rmuc2027_7v7', 'default_studio');
     await new Promise((r) => setTimeout(r, 25));
     expect(warmRuntime.getLastLoadProgress()).toBeNull();

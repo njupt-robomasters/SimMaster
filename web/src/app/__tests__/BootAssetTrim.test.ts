@@ -5,14 +5,14 @@ import { resolve } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AssetManager } from '@/assets';
 import { AUDIO_TRACKS, audioManager } from '@/audio';
-import type { AssetManifest, IRenderBackend } from '@/contracts';
+import type { AssetLoadProgress, AssetManifest, IRenderBackend } from '@/contracts';
 import { InputAdapter } from '@/input';
 import { useAppStore } from '@/store';
 import { ArenaViewportController } from '../ArenaViewportController';
 import { SimMasterRuntime } from '../SimMasterRuntime';
 
 // Exercise the published dependency graph with small, integrity-checked payloads.
-function makeAssets() {
+function makeAssets(onFetch?: (path: string) => Promise<void>) {
   const manifest: AssetManifest = JSON.parse(readFileSync(resolve(__dirname, '../../../../assets/manifest.json'), 'utf8'));
   const body = new Uint8Array([42]);
   const sha256 = createHash('sha256').update(body).digest('hex');
@@ -26,6 +26,7 @@ function makeAssets() {
       const path = String(url).split('?')[0].replace('./assets/', '');
       if (path === 'manifest.json') return Response.json(manifest);
       requests.push(path);
+      await onFetch?.(path);
       return new Response(body);
     },
   });
@@ -64,7 +65,20 @@ it('loads only menu music at launch and queues match music for idle time after a
     expect(prefetch).not.toHaveBeenCalled();
     expect(requests.filter((p) => /^(audio|robots)\//.test(p))).toEqual([AUDIO_TRACKS.robot_heart.path]);
     const { arenaId, venueId, selectedProfileId: profileId } = useAppStore.getState();
+    const progress: Array<AssetLoadProgress | null> = [];
+    const unsubscribe = runtime.subscribeLoadProgress(p => progress.push(p));
+    await useAppStore.getState().commands.getMinimapUrl!(arenaId);
+    const firstEntryRequest = requests.length;
     await runtime.handleStartSolo({ arenaId, venueId, profileId, robotId: 3, team: 'red', controlSource: 'direct' });
+    unsubscribe();
+    expect(requests.filter(p => p === `arenas/${arenaId}/minimap.png`)).toHaveLength(1);
+    expect(requests.slice(firstEntryRequest).filter(p => p.startsWith('arenas/') || p.startsWith('environments/'))).toEqual([]);
+    expect(progress[0]).toBeNull();
+    expect(progress.at(-1)).toBeNull();
+    const active = progress.slice(1, -1);
+    expect(active.length).toBeGreaterThan(0);
+    expect(active.every(p => p && /准备比赛资源|Preparing match assets/.test(p.phaseLabel))).toBe(true);
+    expect(active.at(-1)?.canCancel).toBe(false);
     expect(useAppStore.getState().screen).toBe('arena');
     expect(requests.filter((p) => p.startsWith('robots/') && p.endsWith('.glb'))).toEqual([
       `robots/${profileId}/model/robot.glb`,
@@ -80,6 +94,224 @@ it('loads only menu music at launch and queues match music for idle time after a
     await prefetch.mock.results[0].value;
     expect(requests.slice(start).sort()).toEqual([AUDIO_TRACKS.match_loop.path, AUDIO_TRACKS.prep_3min.path]);
   } finally {
+    await runtime.dispose();
+    assets.dispose();
+  }
+});
+
+function latch() {
+  let open!: () => void;
+  const promise = new Promise<void>(resolve => { open = resolve; });
+  return { promise, open };
+}
+
+const three = {
+  arenaId: 'rmul2027_3v3', venueId: 'default_studio', profileId: 'wheel_leg',
+  robotId: 0, team: 'spectator', controlSource: 'direct',
+} as const;
+
+it('keeps progress continuous when a code join learns the actual map during robot download', async () => {
+  const downloading = latch(), downloaded = latch();
+  const { assets, requests } = makeAssets(async path => {
+    if (path.startsWith('robots/') && path.endsWith('.glb')) { downloading.open(); await downloaded.promise; }
+  });
+  const runtime = new SimMasterRuntime({ assetManager: assets, enableWasmWorker: false, registerGlobalDiag: false });
+  const mp = runtime.multiplayer;
+  vi.spyOn(mp, 'startLobbyDiscovery').mockResolvedValue();
+  vi.spyOn(audioManager, 'playBgm').mockResolvedValue(true);
+  runtime.subscribeArenaAssetsReady((arena, venue) => runtime.notifyArenaVisualReady(arena, venue));
+  try {
+    await runtime.bootstrap();
+    const state = useAppStore.getState();
+    state.setScreen('lobby');
+    const room = { ...mp.getSnapshot(), roomId: 'room_993412', roomCode: '993412', status: 'joining' as const,
+      arenaId: state.arenaId, venueId: state.venueId };
+    const snapshot = vi.spyOn(mp, 'getSnapshot').mockReturnValue(room);
+    const progress: Array<number | undefined> = [];
+    const unsubscribe = runtime.subscribeLoadProgress(p => progress.push(p?.percent));
+    const entry = runtime.handleStartSolo({ ...three, arenaId: room.arenaId, joiningRoomCode: room.roomCode });
+    await downloading.promise;
+    snapshot.mockReturnValue({ ...room, status: 'connected', roomId: 'real', arenaId: three.arenaId, format: '3V3' });
+    downloaded.open();
+    await entry;
+    unsubscribe();
+    expect(useAppStore.getState().arenaId).toBe(three.arenaId);
+    expect(requests.filter(p => p.startsWith('robots/') && p.endsWith('.glb'))).toHaveLength(1);
+    const active = progress.slice(1, -1);
+    expect(active).not.toContain(undefined);
+    expect(active).toEqual([...active].sort((a, b) => a! - b!));
+  } finally {
+    downloaded.open();
+    await runtime.dispose();
+    assets.dispose();
+  }
+});
+
+it('joins an in-flight menu preview, keeping one bar until robot decoding and the scene are ready', async () => {
+  const downloading = latch(), downloaded = latch(), decoding = latch(), decoded = latch();
+  const field = `arenas/${three.arenaId}/field.glb`;
+  const { assets, requests } = makeAssets(async path => {
+    if (path === field) { downloading.open(); await downloaded.promise; }
+  });
+  const runtime = new SimMasterRuntime({ assetManager: assets, enableWasmWorker: false, registerGlobalDiag: false });
+  vi.spyOn(runtime.multiplayer, 'startLobbyDiscovery').mockResolvedValue();
+  vi.spyOn(audioManager, 'playBgm').mockResolvedValue(true);
+  const scenes: string[] = [];
+  runtime.subscribeArenaAssetsReady((arena, venue) => {
+    scenes.push(arena);
+    runtime.reportArenaSwitchProgress(`${arena}|${venue}`, { percent: 96 });
+    runtime.notifyArenaVisualReady(arena, venue);
+  }, async () => {
+    decoding.open();
+    await decoded.promise;
+  });
+  try {
+    await runtime.bootstrap();
+    const progress: Array<AssetLoadProgress | null> = [];
+    const unsubscribe = runtime.subscribeLoadProgress(p => progress.push(p));
+    const state = useAppStore.getState();
+    state.setArenaId(three.arenaId);
+    const preview = state.commands.previewArena!(three.arenaId, three.venueId);
+    await downloading.promise;
+    state.setScreen('solo-setup');
+    const entry = runtime.handleStartSolo(three);
+    downloaded.open();
+    await decoding.promise;
+    expect(useAppStore.getState().screen).toBe('solo-setup');
+    const token = runtime.beginTransientTaskProgress('unrelated model');
+    runtime.updateTransientTaskProgress(90, 'unrelated model', '', token);
+    runtime.endTransientTaskProgress(token);
+    decoded.open();
+    await Promise.all([preview, entry]);
+    unsubscribe();
+    expect(useAppStore.getState().screen).toBe('arena');
+    expect(scenes.filter(a => a === three.arenaId)).toHaveLength(1);
+    expect(requests.filter(p => p === field)).toHaveLength(1);
+    expect(progress.at(-1)).toBeNull();
+    const active = progress.slice(1, -1);
+    expect(active.every(p => p && p.phaseLabel !== 'unrelated model')).toBe(true);
+    const model = active.filter(p => p?.totalBytes && p.currentFile.startsWith('robots/'));
+    expect(model.length).toBeGreaterThan(1);
+    expect(model[0]!.percent).toBeLessThan(80);
+    expect(model.at(-1)!.percent).toBeGreaterThan(model[0]!.percent);
+    expect(model.every(p => p!.canCancel)).toBe(true);
+    const values = active.map(p => p!.percent);
+    expect(values.at(-1)).toBe(100);
+    expect(values).toEqual([...values].sort((a, b) => a - b));
+  } finally {
+    downloaded.open(); decoded.open();
+    await runtime.dispose();
+    assets.dispose();
+  }
+});
+
+it.each(['back', 'cancel', 'reselect'])('discards obsolete downloads on %s and lets the next entry succeed', async action => {
+  const downloading = latch(), downloaded = latch();
+  const { assets } = makeAssets(async path => {
+    if (path === `arenas/${three.arenaId}/field.glb`) { downloading.open(); await downloaded.promise; }
+  });
+  const runtime = new SimMasterRuntime({ assetManager: assets, enableWasmWorker: false, registerGlobalDiag: false });
+  vi.spyOn(runtime.multiplayer, 'startLobbyDiscovery').mockResolvedValue();
+  vi.spyOn(audioManager, 'playBgm').mockResolvedValue(true);
+  runtime.subscribeArenaAssetsReady((arena, venue) => runtime.notifyArenaVisualReady(arena, venue));
+  try {
+    await runtime.bootstrap();
+    const state = useAppStore.getState();
+    if (action === 'reselect') state.setArenaId(three.arenaId);
+    else state.setScreen('solo-setup');
+    const first = action === 'reselect'
+      ? runtime.switchArenaPreview(three.arenaId, three.venueId)
+      : runtime.handleStartSolo(three);
+    await downloading.promise;
+    if (action === 'reselect') {
+      state.setArenaId(state.arenaId);
+      await runtime.switchArenaPreview(state.arenaId, state.venueId);
+    } else if (action === 'back') state.setScreen('menu');
+    else runtime.cancelActiveAssetLoad();
+    downloaded.open();
+    await first;
+    expect(useAppStore.getState().screen).toBe(action === 'cancel' ? 'solo-setup' : 'menu');
+    expect(useAppStore.getState().arenaId).toBe(state.arenaId);
+    expect(runtime.getLastLoadProgress()).toBeNull();
+    expect(runtime.getActiveVisualReadyKey()).toBe(`${state.arenaId}|${state.venueId}`);
+    await runtime.handleStartSolo(three);
+    expect(useAppStore.getState().screen).toBe('arena');
+    expect(useAppStore.getState().arenaId).toBe(three.arenaId);
+  } finally {
+    downloaded.open();
+    await runtime.dispose();
+    assets.dispose();
+  }
+});
+
+it.each(['host', 'join', 'back', 'cancel', 'failed'])('avoids a separate map preview on room entry (%s)', async action => {
+  const hosting = action !== 'join';
+  const downloading = latch(), downloaded = latch();
+  const { assets, requests } = makeAssets(async path => {
+    if (path !== `arenas/${three.arenaId}/field.glb`) return;
+    downloading.open();
+    await downloaded.promise;
+    if (action === 'failed') throw new Error('Missing match asset');
+  });
+  const runtime = new SimMasterRuntime({ assetManager: assets, enableWasmWorker: false, registerGlobalDiag: false });
+  const mp = runtime.multiplayer;
+  vi.spyOn(mp, 'startLobbyDiscovery').mockResolvedValue();
+  const subscribe = vi.spyOn(mp, 'subscribe');
+  const preview = vi.spyOn(runtime, 'switchArenaPreview');
+  vi.spyOn(audioManager, 'playBgm').mockResolvedValue(true);
+  runtime.subscribeArenaAssetsReady((arena, venue) => runtime.notifyArenaVisualReady(arena, venue));
+  try {
+    await runtime.bootstrap();
+    const state = useAppStore.getState();
+    state.setScreen(hosting ? 'solo-setup' : 'lobby');
+    const room = {
+      ...mp.getSnapshot(), roomCode: '739821', roomId: 'room_739821',
+      status: 'connected' as const, isHost: hosting, roomName: 'Match', arenaId: three.arenaId, format: '3V3' as const,
+    };
+    const sync = subscribe.mock.calls.at(-1)![0];
+    const idle = mp.getSnapshot();
+    const snapshot = vi.spyOn(mp, 'getSnapshot').mockReturnValue(room);
+    const leave = vi.spyOn(mp, 'leaveRoom').mockImplementation(async () => {
+      snapshot.mockReturnValue(idle);
+      sync(idle);
+    });
+    const connected = latch();
+    const connect = async () => {
+      sync({ ...room, status: hosting ? 'hosting' as const : 'joining' as const });
+      await connected.promise;
+      sync(room);
+      return room;
+    };
+    vi.spyOn(mp, 'hostRoom').mockImplementation(connect);
+    vi.spyOn(mp, 'joinRoomByCode').mockImplementation(connect);
+    const run = hosting ? state.commands.createRoom!({
+      arenaId: room.arenaId, venueId: room.venueId, roomName: room.roomName, rules: room.rules,
+    }) : state.commands.joinRoomByCode!(room.roomCode);
+    expect(useAppStore.getState().arenaId).toBe(state.arenaId);
+    expect(preview).not.toHaveBeenCalled();
+    if (action === 'back') state.setScreen('menu');
+    connected.open();
+    if (action !== 'back') await downloading.promise;
+    if (action === 'cancel') runtime.cancelActiveAssetLoad();
+    downloaded.open();
+    await run;
+    const current = useAppStore.getState();
+    expect(preview).not.toHaveBeenCalled();
+    if (action === 'host' || action === 'join') {
+      expect(current.screen).toBe('arena');
+      expect(current.arenaId).toBe(room.arenaId);
+      expect(current.currentRoom?.roomId).toBe(room.roomId);
+      expect(leave).not.toHaveBeenCalled();
+    } else {
+      expect(leave).toHaveBeenCalledOnce();
+      expect(current.currentRoom).toBeNull();
+      expect(current.arenaId).toBe(state.arenaId);
+      expect(current.screen).toBe(action === 'back' ? 'menu' : 'solo-setup');
+      expect(current.toastNotifications.some(t => t.message.includes('房间已开启'))).toBe(false);
+      if (action === 'back') expect(requests.some(p => p.includes(three.arenaId))).toBe(false);
+    }
+  } finally {
+    downloaded.open();
     await runtime.dispose();
     assets.dispose();
   }

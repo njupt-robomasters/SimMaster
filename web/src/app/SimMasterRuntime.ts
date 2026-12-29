@@ -57,6 +57,8 @@ interface ActiveSwitchProgressState {
   seq: number;
   key: string;
   arenaBundle: string;
+  transferStart: number;
+  transferEnd: number;
   percent: number;
   phaseLabel: string;
   currentFile: string;
@@ -689,10 +691,8 @@ export class SimMasterRuntime {
       }
       if (p && !p.isBlocking && this.activeSwitchProgress) {
         const sw = this.activeSwitchProgress;
-        const scaledPct = Math.max(
-          sw.percent,
-          Math.min(54, Math.round(30 + (Math.max(0, Math.min(95, p.percent)) / 95) * 24)),
-        );
+        const fraction = Math.max(0, Math.min(95, p.percent)) / 95;
+        const scaledPct = Math.max(sw.percent, Math.round(sw.transferStart + fraction * (sw.transferEnd - sw.transferStart)));
         sw.percent = scaledPct;
         sw.cachedFileCount = Math.max(sw.cachedFileCount, p.cachedFileCount);
         sw.totalFileCount = Math.max(sw.totalFileCount, p.totalFileCount);
@@ -921,9 +921,11 @@ export class SimMasterRuntime {
     const isVenueOnlyToggle = Boolean(
       prevVisual && prevVisual.arenaId === params.arenaId && prevVisual.venueId !== params.venueId,
     );
-    const showSwitchProgress =
-      !params.silentRestore &&
-      ((!isVenueOnlyToggle && this.activeVisualReadyKey !== targetKey) || !!this.activeSwitchProgress);
+    // A code join may still replace the provisional scene. Reserve the assembly
+    // portion even when the menu happens to display that provisional arena.
+    const provisional = params.joiningRoomCode && this.multiplayer.getSnapshot().status === 'joining';
+    const showSwitchProgress = !params.silentRestore && (provisional || !!this.activeSwitchProgress ||
+      (!isVenueOnlyToggle && this.activeVisualReadyKey !== targetKey));
     const arenaLabel = getArenaDisplayLabel(params.arenaId);
 
     const st = useAppStore.getState();
@@ -1059,11 +1061,19 @@ export class SimMasterRuntime {
     phaseLabel: string,
   ): void {
     this.activeTransientTask = null;
+    const percent = this.arenaEntryInFlight ? Math.max(10, this.activeSwitchProgress?.percent ?? 0) : 10;
+    const transferStart = Math.max(30, percent);
+    // A joined preview has already compiled the scene. Use the remaining bar
+    // for vehicles and audio. A replacement map still needs its own assembly.
+    const transferEnd = percent < 54 ? 54 : this.activeVisualReadyKey === key
+      ? 95 : Math.round((transferStart + 95) / 2);
     const state: ActiveSwitchProgressState = {
       seq,
       key,
       arenaBundle,
-      percent: this.arenaEntryInFlight ? Math.max(10, this.activeSwitchProgress?.percent ?? 0) : 10,
+      percent,
+      transferStart,
+      transferEnd,
       phaseLabel,
       currentFile: '',
       canCancel: true,
@@ -1083,12 +1093,15 @@ export class SimMasterRuntime {
     if (!sw || sw.seq !== seq) return;
     if (typeof patch.percent === 'number') {
       const clamped = Math.max(0, Math.min(100, Math.round(patch.percent)));
-      if (clamped > sw.percent) sw.percent = clamped;
+      // Starting a match while a menu preview is loading adds another transfer.
+      // Let assembly advance to 65%, keeping every previously displayed step.
+      const joining = this.arenaEntryInFlight && this.activeSwitchKey === sw.key;
+      const next = joining && clamped > 55 ? 55 + Math.round((clamped - 55) * 10 / 45) : clamped;
+      sw.percent = Math.max(sw.percent, next);
     }
     if (patch.phaseLabel) sw.phaseLabel = patch.phaseLabel;
     if (patch.currentFile !== undefined) sw.currentFile = patch.currentFile;
     if (typeof patch.canCancel === 'boolean') sw.canCancel = patch.canCancel;
-    else if (sw.percent >= 55) sw.canCancel = false;
     if (typeof patch.cachedFileCount === 'number' && patch.cachedFileCount > 0) {
       sw.cachedFileCount = patch.cachedFileCount;
     }
@@ -1332,6 +1345,12 @@ export class SimMasterRuntime {
         currentStoreState.arenaId,
         currentStoreState.venueId,
       );
+      // Warm starts have already verified their dependencies. Unrelated cached
+      // arenas and models are outside this launch's file count.
+      const verifiedCounts = (ids: string[]) => {
+        const count = ids.reduce((sum, id) => sum + (manifest?.bundles[id]?.fileCount ?? 0), 0);
+        return { cachedFileCount: count, totalFileCount: count };
+      };
       const warmCacheReopen = Boolean(
         !persisted &&
           buildStamp?.buildVersion === this.buildVersion &&
@@ -1364,23 +1383,21 @@ export class SimMasterRuntime {
         st.setCameraMode(restoredCamMode);
 
         const targetKey = makeVisualKey(t.arenaId, t.venueId);
-        const cachedCount = Math.max(1, preCache?.totalCachedFiles ?? 1);
-        const totalCount = Math.max(cachedCount, manifest?.files.length ?? cachedCount);
+        const counts = verifiedCounts(required);
         const realDriven = this.hasViewportBootDriver();
         if (this.activeVisualReadyKey !== targetKey) {
-          this.startRestoreVisualProgress(t.arenaId, t.venueId, { cachedFileCount: cachedCount, totalFileCount: totalCount });
+          this.startRestoreVisualProgress(t.arenaId, t.venueId, counts);
           if (realDriven) {
             this.restoreTracker?.advance({
               percent: 15,
               phaseLabel: `本地缓存校验完成 · ${getArenaDisplayLabel(t.arenaId)}`,
               currentFile: `arenas/${t.arenaId}/field.glb`,
-              cachedFileCount: cachedCount,
-              totalFileCount: totalCount,
+              ...counts,
             });
           } else {
             this.restoreTracker?.advance({
               percent: 55, phaseLabel: `读取本地缓存赛场 · ${getArenaDisplayLabel(t.arenaId)}`,
-              currentFile: `arenas/${t.arenaId}/field.glb`, cachedFileCount: cachedCount, totalFileCount: totalCount,
+              currentFile: `arenas/${t.arenaId}/field.glb`, ...counts,
             });
           }
         }
@@ -1478,47 +1495,38 @@ export class SimMasterRuntime {
         if (this.shell.isElectron() && this.assets.isLocalBundledMode()) {
           // Packaged Electron Desktop ships all assets locally on disk (`./assets/`).
           // Skip redundant blocking download / IndexedDB copy and mount the 3D scene directly.
-          const totalFiles = manifest?.files.length ?? 1;
+          const counts = verifiedCounts(startupBundleIds);
           const targetKey = makeVisualKey(arenaId, venueId);
           if (this.activeVisualReadyKey !== targetKey) {
-            this.startRestoreVisualProgress(arenaId, venueId, {
-              cachedFileCount: totalFiles,
-              totalFileCount: totalFiles,
-            });
+            this.startRestoreVisualProgress(arenaId, venueId, counts);
             this.restoreTracker?.advance({
               percent: 20,
               phaseLabel: this.getArenaAssetLoadLabel(getArenaDisplayLabel(arenaId)),
               currentFile: `arenas/${arenaId}/field.glb`,
-              cachedFileCount: totalFiles,
-              totalFileCount: totalFiles,
+              ...counts,
             });
           }
           this.resolveBootAssetsReady();
           this.emitArenaAssetsReady(arenaId, venueId);
           offlineLogger.info(
             'BOOT',
-            `Electron local bundled assets ready (${totalFiles} files on disk; skipped IndexedDB copy & blocking splash)`,
+            `Electron local bundled assets ready (${counts.totalFileCount} startup files on disk; skipped IndexedDB copy & blocking splash)`,
           );
         } else if (warmCacheReopen) {
           // Fresh tab/window reopen when version is unchanged and all startup assets are already cached:
           // skip the full-screen SplashView and use the same sleek bottom progress bar as F5 refresh.
-          const cachedCount = Math.max(1, preCache?.totalCachedFiles ?? 1);
-          const totalCount = Math.max(cachedCount, manifest?.files.length ?? cachedCount);
+          const counts = verifiedCounts(startupBundleIds);
           const targetKey = makeVisualKey(arenaId, venueId);
           const realDriven = this.hasViewportBootDriver();
           if (this.activeVisualReadyKey !== targetKey) {
-            this.startRestoreVisualProgress(arenaId, venueId, {
-              cachedFileCount: cachedCount,
-              totalFileCount: totalCount,
-            });
+            this.startRestoreVisualProgress(arenaId, venueId, counts);
             this.restoreTracker?.advance({
               percent: realDriven ? 15 : 55,
               phaseLabel: realDriven
                 ? `本地缓存校验完成 · ${getArenaDisplayLabel(arenaId)}`
                 : `读取本地缓存赛场 · ${getArenaDisplayLabel(arenaId)}`,
               currentFile: `arenas/${arenaId}/field.glb`,
-              cachedFileCount: cachedCount,
-              totalFileCount: totalCount,
+              ...counts,
             });
           } else if (this.lastLoadProgress?.isBlocking) {
             this.emitLoadProgress(null);
@@ -1542,7 +1550,7 @@ export class SimMasterRuntime {
           this.emitArenaAssetsReady(arenaId, venueId);
           offlineLogger.info(
             'BOOT',
-            `Warm-cache tab reopen skipped blocking splash (arena=${arenaId}, cached=${cachedCount}/${totalCount})`,
+            `Warm-cache tab reopen skipped blocking splash (arena=${arenaId}, files=${counts.totalFileCount})`,
           );
         } else {
           await runBlockingColdBootPreload({
