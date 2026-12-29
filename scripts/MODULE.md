@@ -3,23 +3,32 @@
 仓库级工程编排、声明式资产管线、协议生成、发布打包与自动化验证脚本目录。**严禁打入发布归档或被运行时代码调用。**
 
 ## 关键入口文件
-- `ci-check.mjs`：本地与 GitHub Actions 共用的 CI 门禁编排器，支持 `web`/`engine`/`render`/`all` 档位、`--fast`、`--with-render` 与 `--only`，输出分步耗时汇总。
+- `ci-check.mjs`：本地与 GitHub Actions 共用的 CI 门禁编排器，支持 `web`/`engine`/`render`/`all` 档位、`--fast`、`--with-render` 与 `--only`。Web 已通过 tsc 时复用结果直接运行 Vite。
 - `doctor.mjs`：只读工具链体检脚本（`./SimMaster.sh doctor` / `.\SimMaster.ps1 doctor`），报告 Node/pnpm/`.NET 8`/Renode/QEMU/MuJoCo/Python/CMake 与当前机器可开发范围。
 - `gen-proto.mjs`：由 `proto/*.proto` 生成前端运行时描述符 `web/src/contracts/proto-descriptor.json`（`pnpm run proto:gen`）。
 - `assets/build-assets.mjs`、`assets/asset-pipeline.config.json`、`assets/webp_worker.py`：声明式共享资产压缩管线（Meshopt 14-bit + WebP，合并可选 `assets/nir905-materials.json` 标定，强制单文件 `< 25 MiB` 并生成 SHA-256 `assets/manifest.json`）。
 - `build-engine.mjs`：按 RID 隔离构建、测试与发布 `.NET 8 SimMaster.Engine` 至 `build/backend/<rid>/publish/`，并可选联动原生 `render` 构建。
-- `build-render.mjs`：跨平台 CMake/Ninja 原生 C++17 `render`（`backend/render/CMakeLists.txt`）构建编排器，按 `win-x64`（D3D12）/ `linux-x64`（Vulkan）输出至 `build/render/<rid>/`。
+- `build-render.mjs`：跨平台 CMake/Ninja 原生 C++17 `render`（`backend/render/CMakeLists.txt`）构建编排器，按 `win-x64`（D3D12）/ `linux-x64`（Vulkan）/ `osx-arm64`（Metal）输出至 `build/render/<rid>/`，`--test` 同步运行 CTest。
 - `preview-server.mjs`：提供兼容非 HTTPS 局域网 IP 的静态预览服（默认端口 `8080`，冲突顺延 `8081..8089`，按 `--dir` / `build/web/` / 最新 `release/unpacked/SimMaster-*-web/` 自动解析，含 `/assets/*` 根资产回退与 `/__health` 探针）。
-- `build-qemu.mjs` 按 RID 编译 ARM 系统模拟器，`build-rmpp.mjs` 从独立工作树构建两种裁判协议的 ELF。`package-qemu-source.mjs` 生成匹配二进制的独立源码 ZIP。
+- `build-qemu.mjs` 按 RID 编译 ARM 系统模拟器，`build-rmpp.mjs` 从独立工作树构建两种裁判协议的 ELF。`package-qemu-source.mjs` 校验桌面端及独立引擎的 NOTICE，生成对应的 `SimMaster-<ver>-<rid>-qemu-source.zip`。
 - `bench-mcu.mjs` 与 `verify-mcu-*.mjs` 使用独立进程、临时配置和回环端口，详见 [HIL 验收](../docs/specs/MCU-BENCHMARK.md)。
-- `package-desktop.mjs`：统一发布打包器（暂存归 `build/desktop/`），生成对称两目录成品 `release/dist/`（`SimMaster-<ver>-*.zip` 与 `SHA256SUMS.txt`）与 `release/unpacked/`（`SimMaster-<ver>-web/` 与 `SimMaster-<ver>-<rid>/`），内置真 ZIP 校验与构建脚本零泄漏强校验。
+- `package-desktop.mjs` 暂存至 `build/desktop/`。CI 使用 `--require-built` 校验并复用已构建 Web 和运行时，叠加 `--web-only --skip-zip` 生成 Pages 目录。
+- `package-engine.mjs --rid <rid> --version <ver>` 复用完整 Engine、render、QEMU 产物，生成 `SimMaster-Engine-<ver>-<rid>.zip`。`verify-engine-package.mjs` 解压到含中文和空格的临时路径冷启动验收。
+- 桌面和引擎包共用 `release/unpacked/` 与 `release/dist/`，保留完整便携 Renode。ZIP 用 DEFLATE 6，`assets/audio/` 原样存储。
 - `verify-e2e.mjs`、`visual-parity-audit.mjs`、`stitch-parity-sheets.py`：随机端口 `0` 端到端 Chrome CDP + 实时 `.NET 8 Engine` 验收与视觉对比拼图脚本。
 - `__tests__/launcher-naming.test.mjs`、`__tests__/package-slim.test.mjs`：启动脚本命名与发布包精简/零泄漏回归测试。
+
+## CI 与发布
+- `ci-path-filter.mjs` 用 Git 差异分域，再计算构建依赖。PR 对比合并基点到分支头，master 对比推送前后。文档跳过构建，单改 Web 仅跑 Web 门禁，合入及同仓 PR 复用产物更新 Pages。
+- `ci.yml` 仅响应面向 master 的 PR、master 推送及手动验证，汇总门禁为 `CI Gate`。同仓 PR 按路径或本次修订已有的 `package-preview` 标签打包，评论原地更新。
+- `_build-web.yml` 共享版本戳与 Web 产物。`_build-native.yml` 每个 RID 在同一 runner 上构建、测试和打包。master 与成功 PR 已验收的 Git 树相同时跳过重复打包。
+- `ci/linux-render.mjs` 用 readelf、ldd、Mesa 软件 ICD 校验 Linux 产物与 Vulkan 失败提示。`ci/verify-packages.py` 核对 ZIP 结构、权限、版本与已测试文件。
+- `release.yml` 只接收 `v*` 标签，独立构建全部平台。发布前核对 Web 与三平台桌面、引擎、QEMU 源码共 10 份 ZIP 并生成 `SHA256SUMS.txt`。
 
 ## 契约与不变量
 - 顶层入口 `SimMaster.ps1` 与 `SimMaster.sh` 必须保持子命令、位置参数（`setup` / `build` / `test` / `ci` / `doctor`）及菜单编号 1:1 行为一致，变更须同步更新双方并跑过 `__tests__/launcher-naming.test.mjs`。
 - `setup` 为纯 CLI 命令，无参数时仅打印使用引导并退出，不做交互式安装，也不擅自默认装全量工具链。
-- `package-desktop.mjs` 在发布前强校验归档中不含 `scripts/` 及任何 `.mjs`/`.py` 构建脚本。
+- `package-desktop.mjs` 在发布前检查仓库构建脚本零泄漏。OpenOCD、Renode 脚本与运行时所需的 `usbip_attach.py` 随包保留。
 
 ## 依赖边界
 - **运行环境**：Node.js 22+（ESM）、Python 3.10+（Pillow 用于 `assets/webp_worker.py` / 拼图）、`.NET 8 SDK`。

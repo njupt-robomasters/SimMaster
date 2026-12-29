@@ -1,21 +1,5 @@
 #!/usr/bin/env node
-/**
- * Local pre-push CI verification runner for SimMaster.
- * Executes the same verification gates as GitHub Actions CI locally with
- * per-step timing and a summary table.
- *
- * Usage:
- *   node scripts/ci-check.mjs [web|engine|render|all] [options]
- *
- * Options:
- *   --profile <name>       Preset step group: web | engine | render | all
- *   --fast                 Skip web-build for a fast pre-push verification pass
- *   --with-render          Include native C++17 Render Release build
- *   --only <step1,step2>   Run only the specified step(s)
- *   --keep-going           Continue running remaining steps after a failure
- *   --help, -h             Show this help message
- */
-
+// Shared local and Actions CI runner. See --help for profiles and steps.
 import fs from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -319,7 +303,7 @@ function getPnpmBin() {
   return process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 }
 
-function executeStep(stepId) {
+function executeStep(stepId, results) {
   const pnpm = getPnpmBin();
   const nodeExe = process.execPath;
 
@@ -350,11 +334,14 @@ function executeStep(stepId) {
         displayCmd: 'pnpm --filter @simmaster/web test',
       });
 
-    case 'web-build':
-      return runSubcommand(pnpm, ['--filter', '@simmaster/web', 'build'], {
+    case 'web-build': {
+      // The normal profile already ran tsc. Keep its check for --only web-build.
+      const target = results.some(row => row.id === 'web-tsc' && row.status === 'PASS') ? 'build:fast' : 'build';
+      return runSubcommand(pnpm, ['--filter', '@simmaster/web', target], {
         useShellOnWin: true,
-        displayCmd: 'pnpm --filter @simmaster/web build',
+        displayCmd: 'pnpm --filter @simmaster/web ' + target,
       });
+    }
 
     case 'desktop-build-test': {
       const buildCode = runSubcommand(pnpm, ['--filter', '@simmaster/desktop', 'build'], {
@@ -479,7 +466,7 @@ function main() {
     console.log(bar);
 
     const stepStart = performance.now();
-    const exitCode = executeStep(step.id);
+    const exitCode = executeStep(step.id, results);
     const durationMs = performance.now() - stepStart;
 
     if (exitCode === 0) {

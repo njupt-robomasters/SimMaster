@@ -16,12 +16,16 @@ for (const [label, paths, expected] of [
   ['engine', ['backend/SimMaster.Engine/Program.cs'], ['engine', 'packages']],
   ['engine tests', ['backend/SimMaster.Engine.Tests/Smoke.cs'], ['engine']],
   ['render', ['backend/render/platform/macos.mm'], ['render', 'packages']],
+  ['Pages helper', ['scripts/ci/preview-url.mjs'], ['web', 'preview']],
+  ['Linux linkage gate', ['scripts/ci/linux-render.mjs'], ['render', 'packages']],
   ['render script', ['scripts/build-render.mjs'], ['render', 'packages']],
   ['MCU', ['backend/qemu-mcu/clock.c'], ['mcu', 'packages']],
   ['board', ['backend/SimMaster.Core/Boards/mcu.board.json'], ['engine', 'mcu', 'packages']],
   ['MCU tooling', ['scripts/build-qemu.mjs'], ['mcu', 'packages']],
   ['protocol', ['proto/pose.proto'], ['web', 'engine', 'preview']],
   ['desktop', ['desktop/src/main.cjs'], ['web', 'packages']],
+  ['Engine ZIP cold start', ['scripts/verify-engine-package.mjs'], ['web', 'packages']],
+  ['macOS runtime extraction', ['scripts/portable-dmg.mjs'], ['web', 'engine', 'packages']],
   ['desktop tests', ['desktop/test/cpu.test.cjs'], ['web']],
   ['cross-domain', ['backend/render/main.cpp', 'web/foo.ts', 'backend/Foo.cs'], ['web', 'engine', 'render', 'packages', 'preview']],
   ['Web and docs', ['web/main.ts', 'backend/render/README.md'], ['web', 'preview']],
@@ -39,6 +43,7 @@ test('resolve package dependencies separately from the changed scopes', () => {
   assert.deepEqual(plan('web/main.ts', 'pull_request', { sameRepo: false }), ['web']);
   assert.deepEqual(plan('web/main.ts', 'push'), ['web', 'preview']);
   assert.deepEqual(plan('backend/SimMaster.Engine.Tests/Rpc.cs'), ['engine']);
+  assert.deepEqual(plan('scripts/verify-engine-package.mjs'), ['web', 'engine', 'render', 'packages', 'comment']);
   assert.deepEqual(plan('backend/render/main.cpp'), ['web', 'engine', 'render', 'packages', 'comment']);
   assert.deepEqual(plan('backend/render/main.cpp', 'pull_request', { sameRepo: false }), ['render']);
   assert.deepEqual(plan('backend/qemu-mcu/can.c', 'pull_request', { sameRepo: false }), all);

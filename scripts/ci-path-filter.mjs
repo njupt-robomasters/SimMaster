@@ -9,13 +9,13 @@ export function classifyChanges(paths) {
   const touches = (...patterns) => files.some(file => patterns.some(pattern => pattern.test(file)));
   const pipeline = touches(
     /^\.github\/workflows\/(?:ci|release|_build-native)\.yml$/,
-    /^scripts\/(?:ci-path-filter\.mjs|ci\/)/,
+    /^scripts\/(?:ci-path-filter\.mjs|ci\/verify-packages\.py|__tests__\/test_ci_packages\.py)$/,
   );
   const shared = pipeline || touches(/^scripts\/ci-check\.mjs$/);
   const preview = touches(
     /^(?:web|assets|proto|functions)\//,
     /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|LICENSE)$/,
-    /^scripts\/(?:gen-proto|package-desktop)\.mjs$/,
+    /^scripts\/(?:gen-proto|package-desktop|ci\/preview-url)\.mjs$/,
     /^\.github\/workflows\/(?:_build-web|_preview-web)\.yml$/,
   );
   const mcu = pipeline || touches(
@@ -28,15 +28,15 @@ export function classifyChanges(paths) {
     /^proto\//,
     /^scripts\/(?:build-engine|board-repl|portable-dmg|verify-mujoco-abi)\.mjs$/,
   );
-  const render = shared || touches(/^backend\/render\//, /^scripts\/build-render\.mjs$/);
+  const render = shared || touches(/^backend\/render\//, /^scripts\/(?:build-render|ci\/linux-render)\.mjs$/);
   const web = shared || preview || touches(
     /^desktop\//, /^SimMaster\.(?:ps1|sh)$/,
-    /^scripts\/(?!build-(?:engine|render|qemu)\.mjs$)/,
+    /^scripts\/(?!(?:build-(?:engine|render|qemu)|ci\/linux-render)\.mjs$)/,
   );
   const packages = pipeline || mcu || touches(
     /^desktop\/(?!test\/)/,
     /^backend\/(?![^/]*\.Tests\/)/,
-    /^scripts\/(?:build-engine|build-render|package-desktop|package-engine|desktop-layout|desktop-firmware|macos-bundle)\.mjs$/,
+    /^scripts\/(?:build-engine|build-render|ci\/linux-render|package-desktop|package-engine|verify-engine-package|desktop-layout|desktop-firmware|macos-bundle|portable-dmg)\.mjs$/,
   );
   return { web, engine, render, mcu, packages, preview };
 }

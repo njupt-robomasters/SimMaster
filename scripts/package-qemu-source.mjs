@@ -28,7 +28,7 @@ function packageNotice(archive) {
 
 export function sourceArchiveName(app, rid) {
   const suffix = '-' + qemuPlan(rid).rid + '.zip';
-  if (!/^SimMaster-[a-zA-Z0-9_.-]+\.zip$/.test(app) || !app.endsWith(suffix)) {
+  if (!/^SimMaster-[a-zA-Z0-9_.+-]+\.zip$/.test(app) || !app.endsWith(suffix)) {
     throw new Error('Expected a SimMaster application archive ending in ' + suffix);
   }
   return app.replace(/^SimMaster-Engine-/, 'SimMaster-').slice(0, -4) + '-qemu-source.zip';

@@ -9,6 +9,8 @@ for (const rid of ['linux-x64', 'osx-arm64', 'win-x64']) {
     const expected = version + '-' + rid + '-qemu-source.zip';
     assert.equal(sourceArchiveName(version + '-' + rid + '.zip', rid), expected);
     assert.equal(sourceArchiveName(version.replace('SimMaster-', 'SimMaster-Engine-') + '-' + rid + '.zip', rid), expected);
+    assert.equal(sourceArchiveName('SimMaster-Engine-v1.2.3-rc.1+beta-' + rid + '.zip', rid),
+      'SimMaster-v1.2.3-rc.1+beta-' + rid + '-qemu-source.zip');
     assert.throws(() => sourceArchiveName('../' + version + '-' + rid + '.zip', rid));
     assert.throws(() => sourceArchiveName(version + '-web.zip', rid));
     const plan = qemuSourcePlan(rid);
