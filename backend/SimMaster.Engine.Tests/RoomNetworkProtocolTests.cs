@@ -41,6 +41,17 @@ public sealed class RoomNetworkProtocolTests
         Assert.Equal(JoinRejectCode.JoinRejectRoomChanged, rejected.JoinRejected.Code);
     }
 
+    [Fact]
+    public void FloorContactCarriesItsCaliberIndependentlyOfTheFiringSeat()
+    {
+        var bytes = Convert.FromHexString("F201080A06086710012801");
+        var packet = NetEnvelope.Parser.ParseFrom(bytes);
+        var contact = Assert.Single(packet.RestingShots.Contacts);
+        Assert.Equal(103u, contact.ShooterId);
+        Assert.Equal(1, (int)contact.AmmoType);
+        Assert.Equal(bytes, packet.ToByteArray());
+    }
+
     // Identical vectors are encoded and decoded by protobufjs in ProtoCodec.test.ts.
     [Theory]
     [InlineData("0A0E0A06302E31332E304204636F6E65", "cone")]

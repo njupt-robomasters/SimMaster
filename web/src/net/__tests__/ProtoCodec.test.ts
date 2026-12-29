@@ -32,6 +32,13 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     }
   });
 
+  it('preserves the ammunition type in a Ch1 floor contact without a Ch2 shot', () => {
+    const payload = { restingShots: { contacts: [{ shooterId: 103, shotId: 1, ammoType: AmmoType.AMMO_42MM }] } };
+    const bytes = Uint8Array.from('F201080A06086710012801'.match(/../g)!, pair => parseInt(pair, 16));
+    expect(Array.from(encodeEnvelope(payload))).toEqual(Array.from(bytes));
+    expect(decodeEnvelope(bytes)).toMatchObject(payload);
+  });
+
   it('matches the C# NAT vectors on Ch3, including a hello without a measurement', () => {
     const vectors: [string, NetEnvelopePayload][] = [
       ['0A0E0A06302E31332E304204636F6E65', { helloReq: { appVersion: APP_VERSION, natType: 'cone' } }],

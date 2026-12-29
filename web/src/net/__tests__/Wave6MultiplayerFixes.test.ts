@@ -608,7 +608,10 @@ describe('P0-3: MultiplayerSessionBridge Live 4-Channel Gameplay Sync', () => {
     hostSession.getBallisticsEngine().clear();
     const restingPayload = {
       restingShots: {
-        contacts: [{ shooterId: 103, shotId: 501, position: { x: 0.5, y: 0.5, z: 0.01 }, firedAtMs: Date.now() }],
+        contacts: [{
+          shooterId: 103, shotId: 501, position: { x: 0.5, y: 0.5, z: 0.02125 },
+          firedAtMs: Date.now(), ammoType: AmmoType.AMMO_42MM,
+        }],
         mapId: 1,
       },
     };
@@ -617,6 +620,10 @@ describe('P0-3: MultiplayerSessionBridge Live 4-Channel Gameplay Sync', () => {
     await new Promise((r) => setTimeout(r, 40));
     const restingOnHost = hostSession.getBallisticsEngine().activeProjectiles.filter((p) => p.isResting);
     expect(restingOnHost).toHaveLength(1);
+    expect(restingOnHost[0].ammoType).toBe('42mm');
+    expect(hostSession.getBallisticsEngine().getRenderProjectiles()[0]).toMatchObject({
+      caliberMm: 42, luminous: false, isResting: true,
+    });
 
     // 5. Clean unbind on leaveRoom
     await clientMgr.leaveRoom();

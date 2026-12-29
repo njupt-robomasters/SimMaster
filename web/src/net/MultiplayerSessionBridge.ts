@@ -1150,6 +1150,7 @@ export class MultiplayerSessionBridge {
         shotId: tracked.wireId,
         position: { x: p.position.x, y: p.position.y, z: p.position.z },
         firedAtMs: nowMs,
+        ammoType: p.ammoType === '42mm' ? AmmoType.AMMO_42MM : AmmoType.AMMO_17MM,
       });
     }
     if (contacts.length > 0) {
@@ -1694,16 +1695,16 @@ export class MultiplayerSessionBridge {
       const z = pos.z ?? 0;
       if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
 
+      const kind = c.ammoType ?? AmmoType.AMMO_17MM;
+      if (kind !== AmmoType.AMMO_17MM && kind !== AmmoType.AMMO_42MM) continue;
+      const ammoType = kind === AmmoType.AMMO_42MM ? '42mm' : '17mm';
       const key = `${shooterId}:${shotId}`;
-      if (!addBoundedKey(this.seenRestingKeys, key)) continue;
-
+      if (this.seenRestingKeys.has(key)) continue;
       const existing = this.session.getBallisticsEngine().activeProjectiles.find(p =>
         p.shooterId === shooterId && this.projectiles.get(p.id)?.wireId === shotId);
-      this.session.addRemoteRestingShot({
-        shooterId,
-        position: { x, y, z },
-        ammoType: shooterId % 100 === 1 ? '42mm' : '17mm',
-      }, existing);
+      if (existing && existing.ammoType !== ammoType) continue;
+      addBoundedKey(this.seenRestingKeys, key);
+      this.session.addRemoteRestingShot({ shooterId, position: { x, y, z }, ammoType }, existing);
       freshContacts.push(c);
     }
 

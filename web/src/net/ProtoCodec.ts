@@ -647,6 +647,7 @@ export interface RestingShotMsg {
   shotId?: number;
   position?: Vec3Proto;
   firedAtMs?: number;
+  ammoType?: AmmoTypeValue;
 }
 
 export interface RestingShotsMsg {

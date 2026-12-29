@@ -122,6 +122,7 @@ message RestingShot {
   uint32 shot_id = 2;
   Vec3 position = 3;
   uint64 fired_at_ms = 4;
+  AmmoType ammo_type = 5; // Ch1 can deliver the floor contact before the corresponding Ch2 FireShot.
 }
 
 message RestingShots {

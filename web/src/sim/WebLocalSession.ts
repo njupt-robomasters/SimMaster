@@ -771,14 +771,14 @@ export class WebLocalSession implements ISimulationSession {
   addRemoteRestingShot(params: {
     shooterId: number;
     position: Vec3Tuple;
-    ammoType?: ProjectileAmmoType;
+    ammoType: ProjectileAmmoType;
   }, existing?: ProjectileInstance): ProjectileInstance {
     const shot = existing ?? this.ballistics.spawnProjectile(
       params.shooterId,
       params.position,
       { x: 1, y: 0, z: 0 },
       0,
-      params.ammoType ?? '17mm',
+      params.ammoType,
     );
     shot.position = { ...params.position };
     shot.isResting = true;

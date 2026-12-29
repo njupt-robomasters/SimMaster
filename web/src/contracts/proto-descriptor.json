@@ -2298,6 +2298,10 @@
             "firedAtMs": {
               "type": "uint64",
               "id": 4
+            },
+            "ammoType": {
+              "type": "AmmoType",
+              "id": 5
             }
           }
         },
