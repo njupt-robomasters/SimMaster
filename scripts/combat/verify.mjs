@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { compareStructures } from './structures.mjs';
 import { combatEntry, loadScenario, newRun, repo } from './source.mjs';
 
 const [, , before, after = 'HEAD'] = process.argv;
@@ -138,4 +139,5 @@ console.log(JSON.stringify({
   baseline: old.hash, candidate: current.hash,
   shots: ['', 'rmuc2027_7v7', 'rmul2027_3v3', 'rmul2027_1v1', 'lab_flat'].map(compareShots),
   aim: compareAim(),
+  structures: compareStructures(old.mod, current.mod),
 }, null, 2));

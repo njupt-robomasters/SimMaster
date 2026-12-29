@@ -5,6 +5,7 @@ import { cpus, platform, arch } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { assertCoalesced, combatSeats, roomEntry, runRoom } from './room.mjs';
+import { structures, structureTracker } from './structures.mjs';
 import { combatEntry, loadScenario, newRun, repo } from './source.mjs';
 
 const [, , exclusive, before, after = 'HEAD'] = process.argv;
@@ -115,10 +116,27 @@ const tracking = (fov, mask = 1, pending = false) => paired(
   },
 );
 
+function measureStructure(config) {
+  return paired(modules, m => {
+    const next = structureTracker(m, config);
+    return (frame, readings) => next(frame, (aim, input) => {
+      const start = performance.now();
+      const output = aim.update(input);
+      const elapsed = performance.now() - start;
+      readings?.push(elapsed);
+      return output;
+    });
+  }, 30, 150, (old, current) => {
+    assert.equal(current.telemetry.lockedArmorId, old.telemetry.lockedArmorId);
+    assert.equal(current.telemetry.firePermitted, old.telemetry.firePermitted);
+  });
+}
+
 const report = {
   baseline: baseline.hash, candidate: candidate.hash,
   system: { node: process.version, os: platform(), arch: arch(), cpu: cpus()[0]?.model },
   aim45: tracking(45), aim70: tracking(70), aim70Dual: tracking(70, 5), aim70Pending: tracking(70, 5, true),
+  structures: Object.fromEntries(Object.entries(structures).map(([k, v]) => [k, measureStructure(v)])),
   volley512: paired(modules, volley, 15, 50, (old, current) => {
     assert.ok(old.hits.length > 0);
     assert.deepEqual(current, old, 'the measured shots or hit events diverged');
