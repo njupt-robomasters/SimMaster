@@ -2,6 +2,7 @@
 #include "logger.hpp"
 #include "gltf_io.hpp"
 #include "robot_manifest.hpp"
+#include "robot_finish.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -121,18 +122,23 @@ void RobotReader::add(const fs::path &folder) {
         if (group == "armor_led") m.animation[1] = 17.f;
         else if (group == "health_bar") m.animation[1] = 19.f;
         else if (group == "aux_led") m.animation[1] = 20.f;
-        else if (group == "plate") m.animation[2] = 1.f;
-        else if (group == "cnc") m.animation[2] = 2.f;
         else if (group == "sticker") m.animation[2] = 3.f;
+        else m.animation[2] = static_cast<float>(robotFinish(group));
         if (m.animation[2] != 0.f) m.animation[3] = -1.f;
-        // Rubber keeps the package's base colour, roughness and metalness.
-        if (group == "rubber") m.animation[2] = 4.f;
         m.alphaBlend = src.alpha_mode == cgltf_alpha_mode_blend;
         if (!m.alphaBlend) m.base[3] = 1.f;
         m.maps = {loadTexForFile(p.base_color_texture, true, defaultWhiteTex),
                   loadTexForFile(src.normal_texture, false, defaultFlatNormalTex),
                   loadTexForFile(p.metallic_roughness_texture, false, defaultNeutralMrTex), 0};
         m.maps[3] = src.emissive_texture.texture ? loadTexForFile(src.emissive_texture, true, defaultWhiteTex) : m.maps[0];
+        if (const auto *rubber = robotRubber(group)) {
+            m.animation[2] = 4.f;
+            m.base = *rubber;
+            m.factors = {rubberRoughness, 0.f, 0.f, 0.f};
+            m.emission = {};
+            m.maps = {defaultWhiteTex, defaultFlatNormalTex, defaultNeutralMrTex, defaultWhiteTex};
+            m.alphaBlend = false;
+        }
         materials.push_back(m);
     }
 

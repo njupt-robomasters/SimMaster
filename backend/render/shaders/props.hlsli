@@ -22,8 +22,11 @@ cbuffer Frame {
 bool calibratedCamera() { return frameMeta.x > .5; }
 // Linear albedo and metallic are shared by primary surfaces and reflected hits.
 #include "appearance.hlsli"
+// Only the configurable CNC slot can use raw silver. Motor and referee
+// housings share the anodized response, including in reflected hits.
+bool rawRobotMetal(uint group) { return group == 2u && dynamicLightMeta.z > .5; }
 float4 robotFinish(uint group, out float roughness) {
-    return finishParameters(group, uint(dynamicLightMeta.y), dynamicLightMeta.z > .5, roughness);
+    return finishParameters(group, uint(dynamicLightMeta.y), rawRobotMetal(group), roughness);
 }
 struct ProjectileGpu {
     float4 positionAndRadius;

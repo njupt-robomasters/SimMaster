@@ -743,11 +743,17 @@ function applyPlateFinishStyle(
   mat.needsUpdate = true;
 }
 
+function isMachinedMetal(group: string): boolean {
+  return group === 'cnc' || group === 'motor' || group === 'armor_body' || group === 'led_housing';
+}
+
 function applyCncFinishStyle(
   mat: THREE.MeshStandardMaterial,
   finish: RobotCncFinish,
   textures: ProceduralFinishTextures,
 ): void {
+  mat.map = null;
+  mat.metalnessMap = null;
   if (finish === 'raw') {
     // Gleaming brushed silver aluminum with rich tonal shading (pops starkly against black carbon/anodized)
     mat.color.setRGB(0.68, 0.71, 0.75);
@@ -782,37 +788,25 @@ function tuneRobotMaterial(
   cncFinish: RobotCncFinish,
   textures: ProceduralFinishTextures,
 ): void {
+  if (isMachinedMetal(group)) {
+    // Only CNC stock has a user-selectable finish. Housings always use black anodizing.
+    applyCncFinishStyle(mat, group === 'cnc' ? cncFinish : 'anodized', textures);
+    return;
+  }
   switch (group) {
     case 'plate': {
       applyPlateFinishStyle(mat, plateFinish, textures);
       return;
     }
-    case 'cnc': {
-      applyCncFinishStyle(mat, cncFinish, textures);
-      return;
-    }
-    case 'motor': {
-      // Dark brushed gunmetal motor housings: distinct metallic contrast vs black carbon/rubber
-      mat.color.setRGB(0.072, 0.082, 0.094);
-      mat.metalness = 0.78;
-      mat.roughness = 0.36;
-      mat.envMapIntensity = 0.34;
-      break;
-    }
-    case 'rubber': {
-      // Deep matte charcoal rubber tires with zero grey specular sheen
-      mat.color.setRGB(0.015, 0.017, 0.021);
+    case 'rubber':
+    case 'friction_rubber': {
+      if (group === 'friction_rubber') mat.color.setRGB(0.80, 0.80, 0.80);
+      else mat.color.setRGB(0.015, 0.017, 0.021);
+      mat.map = mat.roughnessMap = mat.metalnessMap = mat.emissiveMap = null;
+      mat.emissive.setRGB(0, 0, 0);
       mat.metalness = 0.0;
       mat.roughness = 0.90;
       mat.envMapIntensity = 0.08;
-      break;
-    }
-    case 'armor_body': {
-      // Deep black anodized/molded armor shell so white ID numbers & glowing LED bars pop sharply
-      mat.color.setRGB(0.015, 0.018, 0.023);
-      mat.metalness = 0.06;
-      mat.roughness = 0.60;
-      mat.envMapIntensity = 0.18;
       break;
     }
     case 'sticker': {
@@ -1277,7 +1271,7 @@ export class RobotVisualRigManager {
     const rearLedInverted = Boolean(manifest.mounts?.rearLed?.inverted);
     let detectedHealthUvReversed: boolean | null = null;
 
-    // Synthesize missing/degenerate UVs once on template meshes (health_bar, plate, cnc)
+    // Synthesize missing/degenerate UVs once on template meshes (health bar, plate, metal)
     // using real-meter worldScale so quantized GLB links keep uniform weave density.
     templateRoot.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
@@ -1295,7 +1289,7 @@ export class RobotVisualRigManager {
         }
       } else if (group === 'plate') {
         synthesizeBoxProjectedUvs(obj, 39, ownedGeometries);
-      } else if (group === 'cnc') {
+      } else if (isMachinedMetal(group)) {
         synthesizeBoxProjectedUvs(obj, 28, ownedGeometries);
       }
     });

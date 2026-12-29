@@ -1,4 +1,5 @@
 #include "payload.hpp"
+#include "assets/robot_finish.hpp"
 #include "file_io.hpp"
 #include <array>
 #include <cmath>
@@ -6,6 +7,24 @@
 #include <stdexcept>
 
 namespace {
+using render::rig::robotFinish;
+using render::rig::RobotFinish;
+static_assert(robotFinish("plate") == RobotFinish::Plate);
+static_assert(robotFinish("cnc") == RobotFinish::Cnc);
+static_assert(robotFinish("motor") == RobotFinish::FixedAnodized);
+static_assert(robotFinish("armor_body") == RobotFinish::FixedAnodized);
+static_assert(robotFinish("led_housing") == RobotFinish::FixedAnodized);
+static_assert(robotFinish("armor_led") == RobotFinish::None);
+static_assert(robotFinish("aux_led") == RobotFinish::None);
+static_assert(robotFinish("health_bar") == RobotFinish::None);
+static_assert(robotFinish("sticker") == RobotFinish::None);
+static_assert(robotFinish("rubber") == RobotFinish::None);
+static_assert(robotFinish("friction_rubber") == RobotFinish::None);
+static_assert(render::rig::robotRubber("rubber") == &render::rig::tireRubber);
+static_assert(render::rig::robotRubber("friction_rubber") == &render::rig::frictionRubber);
+static_assert(render::rig::robotRubber("sticker") == nullptr);
+static_assert(render::rig::frictionRubber[0] == .8f && render::rig::tireRubber[0] == .015f);
+
 void check(bool good, const char *message) {
     if (!good) throw std::runtime_error(message);
 }

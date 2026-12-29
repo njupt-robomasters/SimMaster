@@ -1,5 +1,6 @@
 #include "assets.hpp"
 #include "robot_manifest.hpp"
+#include "robot_finish.hpp"
 #include "logger.hpp"
 #define CGLTF_IMPLEMENTATION
 #include "gltf_io.hpp"
@@ -117,6 +118,15 @@ struct Loader {
         if (p.base_color_texture.texture) d.albedo = texture(p.base_color_texture.texture);
         const std::string name = mat->name ? mat->name : "";
         d.group = field(field(field(materials, "materials"), name.c_str()), "materialGroup").asString();
+        if (!profile.isNull()) {
+            if (const auto *rubber = rig::robotRubber(d.group)) {
+                d.albedo = assets.white;
+                d.color = {(*rubber)[0], (*rubber)[1], (*rubber)[2], 1.f};
+                d.emission = {};
+                d.roughness = rig::rubberRoughness;
+                d.metallic = 0.f;
+            }
+        }
         if (mat->extras.data && profile.isNull()) {
             auto e = json::parse(mat->extras.data);
             d.joint = unsigned(field(e, "joint").asInt());

@@ -59,6 +59,7 @@ interface MockRobotFixture {
 }
 
 async function createMockRobotRig(options: {
+  webGpu?: boolean;
   profileId?: string;
   baseHeightM?: number;
   bodyHeightM?: number;
@@ -102,10 +103,18 @@ async function createMockRobotRig(options: {
   const motorMesh = new THREE.Mesh(mkBoxNoUv(0.1, 0.1, 0.1), motorMat);
   const rubberMat = new THREE.MeshStandardMaterial({ name: 'wheel.rubber' });
   const rubberMesh = new THREE.Mesh(mkBoxNoUv(0.12, 0.12, 0.05), rubberMat);
+  const frictionMat = new THREE.MeshStandardMaterial({
+    name: 'launcher.rubber', color: 0x000000, map: templateAtlasTex, emissive: 0xff0000,
+  });
+  root.add(new THREE.Mesh(mkBoxNoUv(0.06, 0.06, 0.02), frictionMat));
+  materials.push(frictionMat);
   const armorBodyMat = new THREE.MeshStandardMaterial({ name: 'base_link.armor_body' });
   const armorBodyMesh = new THREE.Mesh(mkBoxNoUv(0.15, 0.12, 0.02), armorBodyMat);
-  root.add(cncMesh, motorMesh, rubberMesh, armorBodyMesh);
-  materials.push(cncMat, motorMat, rubberMat, armorBodyMat);
+  // Explicit manifest groups take priority over CAD names.
+  const housingMat = new THREE.MeshStandardMaterial({ name: 'rear.cnc' });
+  const housingMesh = new THREE.Mesh(mkBoxNoUv(0.1, 0.05, 0.06), housingMat);
+  root.add(cncMesh, motorMesh, rubberMesh, armorBodyMesh, housingMesh);
+  materials.push(cncMat, motorMat, rubberMat, armorBodyMat, housingMat);
 
   // Sticker
   const stickerGeo = new THREE.PlaneGeometry(0.1, 0.1);
@@ -171,7 +180,9 @@ async function createMockRobotRig(options: {
           'base_link.cnc': { partId: 'base_link', materialGroup: 'cnc' },
           'wheel.motor': { partId: 'wheel', materialGroup: 'motor' },
           'wheel.rubber': { partId: 'wheel', materialGroup: 'rubber' },
+          'launcher.rubber': { partId: 'launcher', materialGroup: 'friction_rubber' },
           'base_link.armor_body': { partId: 'base_link', materialGroup: 'armor_body' },
+          'rear.cnc': { partId: 'rear', materialGroup: 'led_housing' },
           'base_link.sticker': { partId: 'base_link', materialGroup: 'sticker' },
           'base_link.armor_led': { partId: 'base_link', materialGroup: 'armor_led' },
           'base_link.health_bar': { partId: 'base_link', materialGroup: 'health_bar' },
@@ -194,7 +205,7 @@ async function createMockRobotRig(options: {
   } as unknown as AssetModelLoader;
 
   const scene = new THREE.Scene();
-  const rig = new RobotVisualRigManager(mockLoader, scene, false, 8);
+  const rig = new RobotVisualRigManager(mockLoader, scene, options.webGpu, 8);
   await rig.ensureRobotModel(profileId);
 
   return {
@@ -542,6 +553,46 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
     }
   });
 
+  it.each([false, true])('applies saved CNC to stock only and preserves fixed hardware and lamps (WebGPU=%s)', async (webGpu) => {
+    const fixture = await createMockRobotRig({ webGpu });
+    try {
+      fixture.rig.setSurfaceFinishes('amber', 'raw');
+      fixture.rig.syncRobots([makeRobotState()], 1000, true, 2, false);
+      const get = (name: string) => findRobotMaterial(fixture.scene, 3, name);
+      const fixed = ['wheel.motor', 'base_link.armor_body', 'rear.cnc'].map(get);
+      const tread = get('wheel.rubber'), roller = get('launcher.rubber');
+      expect(tread.color.toArray()).toEqual([0.015, 0.017, 0.021]);
+      expect(roller.color.toArray()).toEqual([0.80, 0.80, 0.80]);
+      for (const rubber of [tread, roller]) {
+        expect(rubber.roughness).toBe(0.90);
+        expect(rubber.metalness).toBe(0);
+        expect(rubber.emissive.getHex()).toBe(0);
+        expect(rubber.map).toBeNull();
+      }
+      const special = ['wheel.rubber', 'launcher.rubber', 'base_link.sticker', 'base_link.armor_led',
+        'base_link.health_bar', 'base_link.aux_led'].map(get);
+      const appearance = (mat: THREE.MeshStandardMaterial) => [
+        ...mat.color.toArray(), ...mat.emissive.toArray(), mat.emissiveIntensity, mat.metalness,
+        mat.roughness, mat.envMapIntensity, mat.map?.uuid, mat.normalMap?.uuid, mat.emissiveMap?.uuid,
+      ];
+      const original = special.map(appearance);
+      for (const plate of ['amber', 'green', 'carbon', 'matte'] as const) {
+        for (const cnc of ['raw', 'anodized'] as const) {
+          fixture.rig.setSurfaceFinishes(plate, cnc);
+          expect(get('base_link.cnc').color.r).toBe(cnc === 'raw' ? 0.68 : 0.036);
+          for (const hardware of fixed) {
+            expect(hardware.color.toArray()).toEqual([0.036, 0.042, 0.050]);
+            expect(hardware.roughness).toBe(0.34);
+            expect(hardware.metalness).toBe(0.78);
+          }
+          expect(special.map(appearance)).toEqual(original);
+        }
+      }
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
   it('calibrates robot PBR finishes, quantized carbon UV density, envMap binding, and sticker atlas slicing without leaks', async () => {
     const quantizedFixture = await createMockRobotRig({
       profileId: 'quantized_bot',
@@ -587,10 +638,11 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
       const motorMat = findRobotMaterial(quantizedFixture.scene, 3, 'wheel.motor');
       const rubberMat = findRobotMaterial(quantizedFixture.scene, 3, 'wheel.rubber');
       const armorBodyMat = findRobotMaterial(quantizedFixture.scene, 3, 'base_link.armor_body');
+      const housingMat = findRobotMaterial(quantizedFixture.scene, 3, 'rear.cnc');
       const stickerMat = findRobotMaterial(quantizedFixture.scene, 3, 'base_link.sticker');
       const armorLedMat = findRobotMaterial(quantizedFixture.scene, 3, 'base_link.armor_led');
 
-      for (const m of [plateMat, cncMat, motorMat, rubberMat, armorBodyMat, stickerMat, armorLedMat]) {
+      for (const m of [plateMat, cncMat, motorMat, rubberMat, armorBodyMat, housingMat, stickerMat, armorLedMat]) {
         expect(m.envMap).toBe(envTex);
       }
       // Deep matte-satin black carbon weave with restrained studio IBL (zero pale-grey washout!)
@@ -612,6 +664,13 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
       expect(cncMat.metalness).toBeGreaterThanOrEqual(0.65);
       expect(cncMat.envMapIntensity).toBeCloseTo(0.32, 3);
       expect(cncMat.envMapIntensity).toBeLessThanOrEqual(0.36);
+      const hardware = [motorMat, armorBodyMat, housingMat];
+      for (const part of hardware) {
+        expect(part.color.equals(cncMat.color)).toBe(true);
+        expect(part.normalMap).toBe(cncMat.normalMap);
+        expect(part.roughnessMap).toBe(cncMat.roughnessMap);
+        expect(findRobotMesh(quantizedFixture.scene, 3, part.name).geometry.getAttribute('uv')).toBeDefined();
+      }
 
       quantizedFixture.rig.setSurfaceFinishes('carbon', 'raw');
       expect(cncMat.color.r).toBeCloseTo(0.68, 2);
@@ -621,15 +680,13 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
       // Brushed silver CNC must starkly pop (>= 15x albedo) against deep black carbon & armor
       expect(cncMat.color.r / plateMat.color.r).toBeGreaterThan(15);
 
-      // Motor stays dark brushed gunmetal; armor_body & rubber stay deep matte black with low IBL
-      expect(motorMat.color.r).toBeCloseTo(0.072, 3);
-      expect(motorMat.metalness).toBeGreaterThanOrEqual(0.75);
-      expect(motorMat.envMapIntensity).toBeCloseTo(0.34, 3);
-      expect(motorMat.envMapIntensity).toBeLessThanOrEqual(0.44);
-
-      expect(armorBodyMat.color.r).toBeCloseTo(0.015, 3);
-      expect(armorBodyMat.envMapIntensity).toBeCloseTo(0.18, 3);
-      expect(armorBodyMat.envMapIntensity).toBeLessThanOrEqual(0.26);
+      for (const part of hardware) {
+        expect(part.color.toArray()).toEqual([0.036, 0.042, 0.050]);
+        expect(part.metalness).toBe(0.78);
+        expect(part.roughness).toBe(0.34);
+        expect(part.normalScale.toArray()).toEqual([0.18, 0.18]);
+        expect(part.envMapIntensity).toBe(0.32);
+      }
 
       expect(rubberMat.color.r).toBeCloseTo(0.015, 3);
       expect(rubberMat.roughness).toBeGreaterThanOrEqual(0.85);

@@ -1,4 +1,5 @@
 #include "scene.hpp"
+#include "robot_finish.hpp"
 #include <cmath>
 
 namespace render::metal {
@@ -53,39 +54,26 @@ constexpr V yellow = {1,.69f,.001f,3};
 constexpr V off = {0,0,0,0};
 void robotMaterial(Material &m, const Draw &draw, const RobotRenderState &r, const ViewSettings &s, uint64_t time) {
     const auto &group = draw.group;
+    const auto finish = rig::robotFinish(group);
+    m.robot.x = static_cast<float>(finish);
     // Match the studio response of RobotVisualRig. Rubber and decals do not
     // reflect the unattenuated panorama like exposed machined aluminium.
-    if (group == "plate") {
+    if (finish == rig::RobotFinish::Plate) {
         constexpr float strength[] = {.22f,.10f,.24f,.26f};
-        m.robot.x = 1;
         m.robot.w = s.plateMaterial;
         m.probeStrength = strength[s.plateMaterial];
         // Pigmented glass fibre scatters the bank lights through the panel.
         constexpr float diffusion[] = {.019f,.014f,.137f,.15f};
         m.scattering = diffusion[s.plateMaterial];
-    } else if (group == "cnc") {
-        m.robot.x = 2;
-        m.robot.w = s.cncMaterial;
-        m.probeStrength = s.cncMaterial ? 1.36f : .32f;
+    } else if (finish == rig::RobotFinish::Cnc || finish == rig::RobotFinish::FixedAnodized) {
+        const bool raw = finish == rig::RobotFinish::Cnc && s.cncMaterial;
+        m.robot.w = raw ? 1.f : 0.f;
+        m.probeStrength = raw ? 1.36f : .32f;
         // Broad, multiply scattered reflection in brushed metal.
-        m.scattering = s.cncMaterial ? .031f : .013f;
-    } else if (group == "motor") {
-        m.color = {.072f,.082f,.094f,1};
-        m.pbr.x = .36f;
-        m.pbr.y = .78f;
-        m.probeStrength = .34f;
-        m.scattering = .034f;
-    } else if (group == "rubber") {
-        m.color = {.015f,.017f,.021f,1};
-        m.pbr.x = .90f;
-        m.pbr.y = 0;
+        m.scattering = raw ? .031f : .013f;
+    } else if (rig::robotRubber(group)) {
         m.probeStrength = .08f;
         m.scattering = .11f;
-    } else if (group == "armor_body") {
-        m.color = {.015f,.018f,.023f,1};
-        m.pbr.x = .60f;
-        m.pbr.y = .06f;
-        m.probeStrength = .18f;
     } else if (group == "sticker") {
         m.color = {.92f,.92f,.94f,1};
         m.pbr.x = .68f;

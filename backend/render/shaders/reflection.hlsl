@@ -55,7 +55,7 @@ MirrorVertex MirrorVS(MirrorInput v) {
 float4 MirrorPS(MirrorVertex v):SV_Target {
     clip(v.distances.y);
     float3 albedo=v.base.rgb;
-    if (v.binding.w<0. && (v.binding.z==1. || v.binding.z==2.)) {
+    if (v.binding.w<0. && v.binding.z!=3.) {
         float unused;
         albedo=robotFinish(uint(v.binding.z),unused).rgb;
     }
