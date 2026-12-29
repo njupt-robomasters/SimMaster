@@ -71,7 +71,9 @@ describe('Render Protocol v2', () => {
     render();
     expect(backend.hasPresentedFrame()).toBe(true);
     const sent = peer.outbound.length;
+    expect(backend.isSuperseded()).toBe(false);
     Object.assign(peer.host, { assetsCurrent: false });
+    expect(backend.isSuperseded()).toBe(true);
     await backend.ensureRobotModel('wheel_leg');
     render();
     expect(backend.hasPresentedFrame()).toBe(false);

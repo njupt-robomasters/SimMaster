@@ -383,6 +383,8 @@ export interface IRenderBackend {
   render(frame: RenderFrameState): void;
   /** Asynchronous presenters must confirm that this surface contains a valid frame. */
   hasPresentedFrame?(): boolean;
+  /** A newer asset root permanently superseded this instance. Its last image is display-only. */
+  isSuperseded?(): boolean;
   /** The last image can no longer be shown, even while waiting for a new camera frame. */
   isPresentationLost?(): boolean;
   /** Signals a terminal fault on this instance. Never fired for intentional disposal. */

@@ -107,6 +107,10 @@ export class RenderShmBackend implements IRenderBackend {
       !this.isPresentationLost();
   }
 
+  isSuperseded(): boolean {
+    return this.protocol?.superseded ?? false;
+  }
+
   isPresentationLost(): boolean {
     return !!this.blitter && (this.replay || !this.blitter.ready);
   }

@@ -327,6 +327,10 @@ export class RenderProtocolClient {
     return image;
   }
 
+  get superseded(): boolean {
+    return !this.host.assetsCurrent;
+  }
+
   get hasCurrentView(): boolean {
     return this.host.assetsCurrent && this.presented > this.skipThrough;
   }

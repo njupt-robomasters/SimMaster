@@ -89,7 +89,7 @@ export class ViewportHandoff {
   request(id: RenderBackendId, force = false, initialCanvas?: HTMLCanvasElement): void {
     if (this.disposed || (!force && this.candidate?.id === id)) return;
     this.cancelCandidate();
-    if (!force && this.front?.id === id) {
+    if (!force && this.front?.id === id && !this.front.backend?.isSuperseded?.()) {
       this.callbacks.progress?.(null);
       return;
     }
@@ -318,6 +318,8 @@ export class ViewportHandoff {
     if (surface === this.candidate) this.cancelCandidate();
     else if (surface === this.front) this.invalidate(surface);
     else return;
+    // A frozen frame can cover a handoff but cannot resume on a retired asset root.
+    if (this.front?.backend?.isSuperseded?.()) this.invalidate(this.front);
     if (this.front) {
       const working = this.front.id;
       this.callbacks.progress?.(null);

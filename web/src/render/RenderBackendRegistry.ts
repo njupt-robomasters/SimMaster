@@ -125,6 +125,10 @@ class LazyRenderBackendProxy implements IRenderBackend {
     return !!this.instance && (this.instance.hasPresentedFrame?.() ?? true);
   }
 
+  isSuperseded(): boolean {
+    return this.instance?.isSuperseded?.() ?? false;
+  }
+
   isPresentationLost(): boolean {
     return this.instance?.isPresentationLost?.() ?? false;
   }

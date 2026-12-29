@@ -25,6 +25,7 @@ function makeBackend(id: RenderBackendId) {
     getIndustrialCameraSource: () => null,
     getStats: () => ({ ...original.renderStats, backendId: id }),
     hasPresentedFrame: vi.fn(() => true),
+    isSuperseded: vi.fn(() => false),
     isPresentationLost: vi.fn(() => false),
     onDeviceLost: (handler: (error: Error) => void) => { lost = handler; return () => { lost = undefined; }; },
     lose: () => lost?.(new Error('device lost')),
@@ -141,6 +142,41 @@ it('falls back from a hung WebGPU request only after the cold download gate open
   tick();
   expect(front.dispose).toHaveBeenCalledOnce();
   expect(fallback.render).toHaveBeenCalledOnce();
+});
+
+it('falls back immediately when a new asset root fails and the old native frame is display-only', async () => {
+  const front = makeBackend(native), next = makeBackend(native), fallback = makeBackend(webgl);
+  next.init.mockRejectedValue(new Error('renderer unavailable'));
+  const { tick, factory, layers } = await fixture(front, next, fallback);
+  tick();
+  front.isSuperseded.mockReturnValue(true);
+  front.hasPresentedFrame.mockReturnValue(false);
+  original.rebuildRenderContext();
+  await settle();
+  tick();
+  expect(factory).toHaveBeenCalledTimes(3);
+  expect(front.dispose).toHaveBeenCalledOnce();
+  expect(next.dispose).toHaveBeenCalledOnce();
+  expect(fallback.render).toHaveBeenCalledOnce();
+  expect(layers.reveal).toHaveBeenCalledTimes(2);
+  expect(useAppStore.getState().activeRenderBackendId).toBe(webgl);
+});
+
+it('creates a fresh instance when returning to a superseded process mid-switch', async () => {
+  const front = makeBackend(native), next = makeBackend(webgpu), replacement = makeBackend(native);
+  const { tick, factory } = await fixture(front, next, replacement);
+  tick();
+  original.setActiveRenderBackendId(webgpu);
+  await settle();
+  front.isSuperseded.mockReturnValue(true);
+  front.hasPresentedFrame.mockReturnValue(false);
+  original.setActiveRenderBackendId(native);
+  await settle();
+  tick();
+  expect(factory).toHaveBeenCalledTimes(3);
+  expect(front.dispose).toHaveBeenCalledOnce();
+  expect(next.dispose).toHaveBeenCalledOnce();
+  expect(replacement.render).toHaveBeenCalledOnce();
 });
 
 it('restarts an initialized renderer that never presents its first image', async () => {
