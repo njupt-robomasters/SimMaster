@@ -1,7 +1,7 @@
 import type {
   CameraImagingPreset, IndustrialCameraConfig, RenderQualityConfig, RobotAppearanceConfig,
 } from './IRenderBackend';
-import type { RenderAdapterDetail } from './LocalEngineProtocol';
+import type { RenderAdapterDetail, RenderRayFallback } from './LocalEngineProtocol';
 
 export type RenderTransportKind = 'ws' | 'shm' | 'webrtc';
 export interface RenderSize { width: number; height: number }
@@ -54,7 +54,7 @@ export interface RenderNotifications {
     frameIntervalP99Ms: number; onePercentLowFps: number;
     gpuUtilizationPct?: number; vramUsedMb?: number;
   };
-  'render.rayFallback': { reason: string; hwRtCapable?: boolean; rayTracing?: string };
+  'render.rayFallback': { reason: string; hwRtCapable: false; rayTracing: RenderRayFallback };
   'session.error': { message: string };
 }
 

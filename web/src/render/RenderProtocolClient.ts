@@ -38,7 +38,6 @@ export class RenderProtocolClient {
   private dirty = true;
   private settingsKey = '';
   private appearance: RobotAppearanceConfig = {};
-  private rayFallback?: string;
   private initialCamera = '';
   private viewMode = 0;
   private preview = false;
@@ -131,11 +130,13 @@ export class RenderProtocolClient {
   private settings(): NativeRenderSettings {
     const { preset, msaa, shadows, bloom, rayTracing, simulatedRayTracing, maxFps, planarReflections,
       mainImaging, aimbotImaging, previewAimbotCamera } = this.quality;
+    const fallback = rayTracing ? this.status.rayFallback : undefined;
     const settings: NativeRenderSettings = {
       quality: {
-        preset, msaa, shadows, bloom, maxFps, planarReflections,
-        rayTracing: rayTracing && !this.rayFallback,
-        simulatedRayTracing: this.rayFallback === 'simulated' && rayTracing || simulatedRayTracing,
+        preset, msaa, shadows, bloom, maxFps,
+        planarReflections: planarReflections && fallback !== 'off',
+        rayTracing: rayTracing && !fallback,
+        simulatedRayTracing: fallback ? fallback === 'simulated' : simulatedRayTracing,
       },
       appearance: this.appearance, mainImaging, aimbotImaging, previewAimbotCamera,
       industrial: this.industrial.settings, venueId: this.venue,
@@ -203,9 +204,9 @@ export class RenderProtocolClient {
       }
       case 'render.rayFallback': {
         const { reason, hwRtCapable, rayTracing } = event.params;
-        if (!this.rayFallback) this.host.warn('ray', reason);
-        this.rayFallback = rayTracing || 'off';
-        this.publish({ hwRtCapable: hwRtCapable ?? this.status.hwRtCapable });
+        if (!this.status.rayFallback) this.host.warn('ray', reason);
+        this.dirty = true;
+        this.publish({ hwRtCapable, rayFallback: rayTracing });
         break;
       }
       case 'session.error':

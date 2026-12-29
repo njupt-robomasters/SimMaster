@@ -156,6 +156,7 @@ export interface RenderAdapterDetail {
   hwRtCapable: boolean;
 }
 
+export type RenderRayFallback = 'simulated' | 'off';
 export type RenderStartupStage = 'arenas' | 'shaders' | 'accel' | 'ready' | (string & {});
 
 export interface RenderProcessStatus {
@@ -178,6 +179,8 @@ export interface RenderStatus extends Omit<RenderProcessStatus, 'ticket'> {
   activeAdapterId?: string;
   adapterFallback?: boolean;
   hwRtCapable?: boolean;
+  /** Effective mode after hardware failure. The user's preference is retained for the next adapter. */
+  rayFallback?: RenderRayFallback;
   /** Optional real GPU utilization percentage (0..100) reported by native render telemetry. */
   gpuUtilizationPct?: number | null;
   /** Optional real per-frame render work duration in ms reported by native render telemetry. */

@@ -304,7 +304,9 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
   const isNativeRenderActive = activeRenderBackendId === 'render-shm';
   const hasHardwareRt = capabilities.canUseNativeRender && (!isNativeRenderActive || renderStatus.hwRtCapable !== false);
   const detectedGpuLabel = reportedGpuName(isNativeRenderActive ? renderStatus.activeGpu : renderGpuName);
-  const rtMode = getRayTracingMode(renderQuality);
+  const fallback = isNativeRenderActive && renderQuality.rayTracing ? renderStatus.rayFallback : undefined;
+  const rtMode = fallback === 'simulated' ? 'sim' : fallback ?? getRayTracingMode(renderQuality);
+  const pipeline = isNativeRenderActive ? rtMode : getRayTracingMode({ ...renderQuality, rayTracing: false });
 
   const mainImaging = renderQuality.mainImaging;
   const isHikvision = mainImaging.ispProfile === 'hikvision-low-exp';
@@ -522,14 +524,7 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
               onChange={(mode) => {
                 applyRayTracingMode(mode, patchRenderQuality);
                 if (mode === 'hw' && hasHardwareRt && activeRenderBackendId !== 'render-shm') {
-                  const extCommands = commands as typeof commands & {
-                    selectRenderBackend?: (id: RenderBackendId) => Promise<void> | void;
-                  };
-                  if (extCommands.selectRenderBackend) {
-                    void extCommands.selectRenderBackend('render-shm');
-                  } else {
-                    setActiveRenderBackendId('render-shm');
-                  }
+                  setActiveRenderBackendId('render-shm');
                 }
               }}
               tipPlacement="top"
@@ -544,11 +539,11 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
                 <div>
                   当前管线：
                   <span className="text-[#DCE8F5]">
-                    {activeRenderBackendId === 'render-shm' && renderQuality.rayTracing
+                    {pipeline === 'hw'
                       ? '硬件光追（光追渲染器）'
-                      : renderQuality.simulatedRayTracing
+                      : pipeline === 'sim'
                         ? '模拟光追（柔化平面反射 + 菲涅尔高光 + 软阴影 GI）'
-                        : renderQuality.planarReflections
+                        : pipeline === 'planar'
                           ? '平面反射 + PBR'
                           : '标准光栅化'}
                   </span>

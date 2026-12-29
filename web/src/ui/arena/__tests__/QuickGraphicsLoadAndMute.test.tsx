@@ -369,3 +369,22 @@ describe('GPU controls in the quick graphics panel', () => {
     }
   });
 });
+
+it.each([
+  ['simulated', '模拟光追', '模拟光追'],
+  ['off', '关闭', '标准光栅化'],
+] as const)('shows the effective %s fallback without overwriting the hardware preference', async (fallback, selected, description) => {
+  const state = useAppStore.getState();
+  state.patchCapabilities({ localEngineConnected: true, canUseNativeRender: true });
+  state.setActiveRenderBackendId('render-shm');
+  state.patchRenderQuality({ rayTracing: true, simulatedRayTracing: true, planarReflections: true });
+  state.setRenderStatus({ ...state.renderStatus, running: true, hwRtCapable: false, rayFallback: fallback });
+  const container = mount(<QuickGraphicsPopover onClose={() => {}} defaultRtDetailsOpen />);
+  await act(async () => Promise.resolve());
+  const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>('button[role=tab]'));
+  const hardware = tabs.find(tab => tab.textContent?.trim() === '硬件光追')!;
+  expect(hardware.disabled).toBe(true);
+  expect(hardware.closest('[role=tablist]')?.querySelector('[aria-selected=true]')?.textContent?.trim()).toBe(selected);
+  expect(container.querySelector('[data-rt-details-panel]')?.textContent).toContain(description);
+  expect(useAppStore.getState().renderQuality.rayTracing).toBe(true);
+});

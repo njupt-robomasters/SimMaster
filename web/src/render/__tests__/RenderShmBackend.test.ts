@@ -240,6 +240,21 @@ describe('Render Protocol v2', () => {
     backend.dispose();
   });
 
+  it('keeps an explicit raster fallback when later settings still request hardware reflections', async () => {
+    const { peer, backend, render, latest } = await setup();
+    backend.setQuality({ ...DEFAULT_RENDER_QUALITY, rayTracing: true, simulatedRayTracing: true, planarReflections: true });
+    render();
+    peer.ready();
+    peer.notify('render.rayFallback', { reason: 'PSO unavailable', hwRtCapable: false, rayTracing: 'off' });
+    peer.image();
+    render();
+    expect(latest()).toMatchObject({ hwRtCapable: false, rayFallback: 'off' });
+    expect(peer.commands('settings.apply').at(-1)?.quality).toMatchObject({
+      rayTracing: false, simulatedRayTracing: false, planarReflections: false,
+    });
+    backend.dispose();
+  });
+
   it('switches surfaces once for consecutive resizes and preserves the outgoing canvas until valid pixels arrive', async () => {
     expect(computeRenderSurfaceSize(2560, 1440)).toEqual({ width: 1920, height: 1080 });
     expect(computeRenderSurfaceSize(2560, 1353)).toEqual({ width: 1980, height: 1046 });
