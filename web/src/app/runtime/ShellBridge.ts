@@ -37,6 +37,7 @@ export class ShellBridge {
   ): void {
     const st = useAppStore.getState();
     const prev = st.desktopUpdateState;
+    if (nextState.status !== prev?.status) st.dismissToastByKey('desktop:update-check');
     const isActiveProgress =
       nextState.stage === 'downloading' ||
       nextState.stage === 'verifying' ||
@@ -229,6 +230,7 @@ export class ShellBridge {
     }
 
     this.manualUpdateCheckInFlight = true;
+    stBefore.dismissToastByKey('desktop:update-check');
     stBefore.setDesktopUpdateState({
       ...(prev?.mode === 'desktop-release' ? prev : {}),
       mode: 'desktop-release',

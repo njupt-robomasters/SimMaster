@@ -109,6 +109,7 @@ export class EngineBindings {
       if (snap.status === 'connected') {
         this.connection.clearRetryTimer();
         if (!this.wasEngineConnected) {
+          s.dismissToastByKey('engine:api');
           this.wasEngineConnected = true;
           this.context.engineConnectionSeq += 1;
           this.sensors.wslListResolvedForConnection = false;

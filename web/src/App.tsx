@@ -519,7 +519,7 @@ function SimMasterShell() {
 
       {/* Desktop Release Auto-Update / Web Outdated-Desktop Notice Banner on Main Menu */}
       {showDesktopUpdateBanner && desktopUpdateState && (
-        <div className="fixed top-[62px] left-1/2 -translate-x-1/2 z-[42] w-[min(560px,calc(100vw-2rem))] pointer-events-auto">
+        <div className="fixed right-4 top-28 sm:top-32 md:top-[62px] min-[1360px]:left-1/2 min-[1360px]:-translate-x-1/2 z-[42] w-[min(560px,calc(100vw-2rem))] md:w-[min(560px,calc(100vw-26rem))] pointer-events-auto">
           <DesktopUpdateBanner
             updateInfo={
               desktopUpdateState.mode === 'desktop-release'

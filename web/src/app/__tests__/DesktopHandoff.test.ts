@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { audioManager, AUDIO_STORAGE_KEY } from '@/audio';
 import { LocalEngineClient } from '@/net';
+import { BUILTIN_FALLBACK_ZH, formatTemplate, I18nProvider } from '@/i18n';
 import {
   beginDesktopHandoff,
   cancelOrResumeWebHandoff,
@@ -12,7 +13,7 @@ import {
   createInitialDesktopHandoffState,
   DEFAULT_DESKTOP_RELEASES_URL,
   DESKTOP_LAUNCH_URI,
-  formatDesktopOutdatedNoticeZh,
+  formatDesktopOutdatedNotice,
   formatVersionMismatchMessageZh,
   markDesktopHandoffNotInstalled,
   markDesktopHandoffParked,
@@ -118,7 +119,8 @@ describe('desktopHandoff zero-parameter launch URI & SemVer comparison', () => {
     expect(remoteOld).toContain('高于');
     expect(remoteOld).toContain('本地引擎');
 
-    const outdatedNotice = formatDesktopOutdatedNoticeZh('0.13.0', '0.14.0');
+    const outdatedNotice = formatDesktopOutdatedNotice('0.13.0', '0.14.0',
+      (key, ...args) => formatTemplate(BUILTIN_FALLBACK_ZH[key], args));
     expect(outdatedNotice).toContain('v0.13.0');
     expect(outdatedNotice).toContain('v0.14.0');
     expect(outdatedNotice).toContain('更新桌面端');
@@ -444,6 +446,24 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
     session.dispose();
   });
 
+  it('clears only the upgrade warning when a compatible engine connects', () => {
+    const engine = new LocalEngineClient({ clientKind: 'browser' });
+    const subscription = vi.spyOn(engine, 'subscribe');
+    const bridge = new LocalEngineBridge({ localEngine: engine });
+    bridge.bind();
+    try {
+      const listener = subscription.mock.calls[0][0];
+      const snap = engine.getSnapshot();
+      const other = useAppStore.getState().pushToast('info', 'Other', 0, 'other');
+      listener({ ...snap, status: 'disconnected', lastError: 'ENGINE_UPGRADE_REQUIRED' });
+      expect(useAppStore.getState().toastNotifications.map(t => t.dedupeKey)).toEqual(['other', 'engine:api']);
+      listener({ ...snap, status: 'connected', lastError: null });
+      expect(useAppStore.getState().toastNotifications.map(t => t.id)).toEqual([other]);
+    } finally {
+      bridge.dispose();
+    }
+  });
+
   it('does not start another discovery or offer downloads while connected', async () => {
     const engine = { isConnected: () => true, probeAndConnect: vi.fn() };
     const bridge = new LocalEngineBridge({ localEngine: engine as never });
@@ -537,7 +557,9 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
       sha256Url: 'https://example.invalid/SHA256SUMS.txt',
     };
 
-    const idleHtml = renderToStaticMarkup(
+    const renderBanner = (children: React.ReactElement, language: 'zh-CN' | 'en-US' = 'zh-CN') =>
+      renderToStaticMarkup(React.createElement(I18nProvider, { language, children }));
+    const idleHtml = renderBanner(
       React.createElement(DesktopUpdateBanner, {
         updateInfo,
         onAutoUpdate: () => {},
@@ -550,7 +572,7 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
     expect(idleHtml).toContain('稍后再说');
     expect(idleHtml).not.toContain('clip-path');
 
-    const dlHtml = renderToStaticMarkup(
+    const dlHtml = renderBanner(
       React.createElement(DesktopUpdateBanner, {
         updateInfo,
         progress: {
@@ -566,7 +588,7 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
     expect(dlHtml).toContain('35%');
     expect(dlHtml).toContain('8.5 MB/s');
 
-    const verifyHtml = renderToStaticMarkup(
+    const verifyHtml = renderBanner(
       React.createElement(DesktopUpdateBanner, {
         updateInfo,
         progress: { stage: 'verifying' },
@@ -574,7 +596,7 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
     );
     expect(verifyHtml).toContain('校验中');
 
-    const restartHtml = renderToStaticMarkup(
+    const restartHtml = renderBanner(
       React.createElement(DesktopUpdateBanner, {
         updateInfo,
         progress: { stage: 'restarting' },
@@ -582,7 +604,7 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
     );
     expect(restartHtml).toContain('准备替换重启');
 
-    const webOutdatedHtml = renderToStaticMarkup(
+    const webOutdatedHtml = renderBanner(
       React.createElement(DesktopUpdateBanner, {
         desktopOutdated: {
           desktopVersion: '0.13.0',
@@ -593,5 +615,26 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
     expect(webOutdatedHtml).toContain('发现新版本 v0.14.0');
     expect(webOutdatedHtml).toContain('手动下载');
     expect(webOutdatedHtml).not.toContain('自动下载并更新');
+    for (const [stage, label] of [
+      ['idle', 'Update now'], ['downloading', 'Downloading'], ['verifying', 'Verifying'],
+      ['extracting', 'Extracting'], ['restarting', 'Restarting'],
+      ['readonly-fallback', 'read-only'], ['error', 'Retry'],
+    ] as const) {
+      const en = renderBanner(React.createElement(DesktopUpdateBanner, {
+        updateInfo: { ...updateInfo, releaseNotes: '' },
+        progress: { stage, errorMessage: '更新失败' },
+        onAutoUpdate: () => {},
+      }), 'en-US');
+      expect(en).toContain('Update available');
+      expect(en).toContain('Current v0.13.0');
+      expect(en).toContain('Manual download');
+      expect(en).toContain(label);
+      expect(en).not.toMatch(/[\u3400-\u9fff]/u);
+    }
+    const outdatedEn = renderBanner(React.createElement(DesktopUpdateBanner, {
+      desktopOutdated: { desktopVersion: '0.13.0', latestVersion: '0.14.0' },
+    }), 'en-US');
+    expect(outdatedEn).toContain('SimMaster Desktop');
+    expect(outdatedEn).not.toMatch(/[\u3400-\u9fff]/u);
   });
 });

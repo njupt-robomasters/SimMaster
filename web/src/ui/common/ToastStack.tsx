@@ -97,7 +97,7 @@ function ToastRow({
       data-toast-kind={item.kind}
     >
       {ICON_BY_KIND[item.kind]}
-      <span className="flex-1 leading-relaxed break-words">{item.message}</span>
+      <span className="min-w-0 flex-1 leading-relaxed [overflow-wrap:anywhere]">{item.message}</span>
       <button
         type="button"
         onClick={() => onDismiss(item.id)}
@@ -134,6 +134,7 @@ export function ToastStack({
 }: ToastStackProps) {
   const { t } = useI18n();
   const screen = useAppStore((s) => s.screen);
+  const menuVisible = useAppStore((s) => s.screen === 'menu' && !s.openOverlays.settings);
   const toasts = useAppStore((s) => s.toastNotifications);
   const blocking = useAppStore((s) => s.roomConnectionNotice?.blocking);
   const dismissToast = useAppStore((s) => s.dismissToast);
@@ -188,7 +189,9 @@ export function ToastStack({
       )}
       <div
         data-global-toast-host
-        className={`pointer-events-none fixed bottom-12 right-4 z-[90] flex flex-col gap-2 items-end ${className}`}
+        className={`pointer-events-none fixed right-4 z-[90] flex max-w-[calc(100vw-2rem)] flex-col gap-2 items-end ${
+          menuVisible ? 'bottom-24 sm:bottom-28' : 'bottom-12'
+        } ${className}`}
       >
         {toasts.map((item) => (
           <ToastRow key={item.id} item={item} onDismiss={dismissToast} closeLabel={closeLabel} />

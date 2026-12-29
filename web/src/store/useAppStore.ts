@@ -386,6 +386,7 @@ export interface AppStoreState {
   // Actions — Toasts & Commands
   pushToast: (kind: ToastKind, message: string, durationMs?: number, dedupeKey?: string) => string;
   dismissToast: (id: string) => void;
+  dismissToastByKey: (key: string) => void;
   clearToasts: () => void;
   registerCommands: (commands: Partial<AppCommandBus>) => void;
   clearCommands: () => void;
@@ -1394,6 +1395,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((s) => ({
       toastNotifications: s.toastNotifications.filter((t) => t.id !== id),
     })),
+
+  dismissToastByKey: (key) => {
+    const item = get().toastNotifications.find(t => t.dedupeKey === key);
+    if (item) get().dismissToast(item.id);
+  },
 
   clearToasts: () => set({ toastNotifications: [] }),
 

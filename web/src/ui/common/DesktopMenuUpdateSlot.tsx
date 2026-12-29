@@ -263,8 +263,7 @@ export function DesktopMenuUpdateSlot({
             type="button"
             onClick={canAutoUpdate ? handleAutoUpdate : handleManualDownload}
             title={
-              releaseState?.errorMessage ||
-              (isEn ? 'Auto-update failed. Click to retry.' : '自动更新失败，点击重试')
+              isEn ? 'Auto-update failed. Click to retry.' : '自动更新失败，点击重试'
             }
             data-desktop-update-action={canAutoUpdate ? 'auto-update' : 'manual-download'}
             className={BTN_ERROR}
