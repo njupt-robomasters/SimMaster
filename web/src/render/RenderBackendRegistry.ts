@@ -121,6 +121,10 @@ class LazyRenderBackendProxy implements IRenderBackend {
     return !!this.instance && (this.instance.hasPresentedFrame?.() ?? true);
   }
 
+  isPresentationLost(): boolean {
+    return this.instance?.isPresentationLost?.() ?? false;
+  }
+
   onDeviceLost(listener: (error: Error) => void): () => void {
     this.deviceListeners.add(listener);
     return () => this.deviceListeners.delete(listener);

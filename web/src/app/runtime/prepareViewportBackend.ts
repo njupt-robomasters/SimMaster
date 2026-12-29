@@ -47,7 +47,7 @@ export async function prepareViewportBackend(
   const report = (phase: RenderPhase, percent: number, phaseLabel: string, currentFile = '') => {
     if (signal.aborted) return;
     if (initial) runtime.reportRestoreProgress({ percent, phaseLabel, currentFile });
-    else options.progress(phase, percent);
+    options.progress(phase, percent);
   };
   backend.setRobotAppearance?.(useAppStore.getState().robotAppearance);
   const init = backend.init(canvas, quality).then(() => {

@@ -44,8 +44,11 @@ interface Surface {
   arena?: PreparedArena;
   quality?: RenderQualityTransition;
   unwatch?: () => void;
+  appearance?: RobotAppearanceConfig;
+  size?: [number, number, number];
   deadline?: ReturnType<typeof setTimeout>;
   presented: boolean;
+  stalled?: boolean;
   percent: number;
 }
 
@@ -90,11 +93,17 @@ export class ViewportHandoff {
       id, canvas, initial: !this.started, cancel: new AbortController(), presented: false, percent: 0,
     };
     this.candidate = surface;
-    if (!surface.initial || id === 'render-shm') {
-      surface.deadline = setTimeout(() => this.failed(surface, new Error('首帧超时')), 90_000);
-    }
+    if (!surface.initial || id === 'render-shm') this.expectFirstFrame(surface);
     this.report(surface, this.failures && !this.front ? 'recover' : 'init', 5);
     void this.start(surface).catch(error => this.failed(surface, error));
+  }
+
+  private expectFirstFrame(surface: Surface, probing = false): void {
+    clearTimeout(surface.deadline);
+    surface.deadline = setTimeout(
+      () => this.failed(surface, new Error(probing ? 'WebGPU 初始化超时' : '首帧超时')),
+      probing ? 15_000 : 90_000,
+    );
   }
 
   private report(surface: Surface, phase: RenderPhase, percent: number): void {
@@ -113,6 +122,13 @@ export class ViewportHandoff {
     if (signal.aborted) return;
 
     const bootAssetsReady = this.runtime.waitForBootAssetsReady();
+    // A cold asset download can take arbitrarily long. Once the bytes are
+    // local, bound both a hung WebGPU probe and the first actual presentation.
+    let probing = surface.id === 'three-webgpu';
+    void bootAssetsReady.then(() => {
+      if (signal.aborted || surface.presented || surface.id === 'render-shm') return;
+      if (surface.initial || probing) this.expectFirstFrame(surface, probing);
+    }, error => this.failed(surface, error));
     const created = this.factory(surface.id, {
       assetBaseUrl: './assets', bootAssetsReady, decodedAssets: this.assets,
       assetUrlResolver: rel => this.runtime.resolveAssetUrl(rel),
@@ -133,10 +149,20 @@ export class ViewportHandoff {
     const quality = effectiveQuality();
     const arena = await prepareViewportBackend(backend, surface.canvas, this.runtime, {
       quality, bootAssetsReady, initial: surface.initial, signal,
-      progress: (phase, percent) => this.report(surface, phase, percent),
+      progress: (phase, percent) => {
+        if (phase === 'init' && probing) {
+          probing = false;
+          if (surface.deadline) this.expectFirstFrame(surface);
+        }
+        this.report(surface, phase, percent);
+      },
       modelFailure: this.callbacks.modelFailure,
     });
     if (signal.aborted) return;
+    // Resize and appearance notifications may have arrived during mesh decode
+    // or compilation, while applying them to the candidate was unsafe.
+    if (surface.size) backend.resize(...surface.size);
+    if (surface.appearance) backend.setRobotAppearance?.(surface.appearance);
     surface.arena = arena;
     surface.quality = new RenderQualityTransition(backend, quality, percent => {
       if (surface === this.front && !this.candidate) {
@@ -181,7 +207,8 @@ export class ViewportHandoff {
       submitted = this.drawSurface(candidate, frame) || submitted;
     }
     if (submitted && this.front?.presented) {
-      const view = `${frame.arenaId}|${frame.venueId}|${frame.cameraMode}|${frame.quality.previewAimbotCamera}|${frame.robots.length > 0}`;
+      const viewed = frame.viewedRobotId ?? frame.robots.find(robot => robot.isLocalPlayer)?.robotId;
+      const view = `${frame.arenaId}|${frame.venueId}|${frame.cameraMode}|${viewed}|${frame.quality.previewAimbotCamera}|${frame.robots.length > 0}`;
       if (view !== this.rememberedView) {
         this.rememberedView = view;
         this.callbacks.layers?.remember?.(this.front.canvas);
@@ -198,17 +225,21 @@ export class ViewportHandoff {
       backend.render(quality === frame.quality ? frame : { ...frame, quality });
       if (surface.cancel.signal.aborted) return false;
       if (backend.hasPresentedFrame?.() === false) {
-        if (surface.presented && !surface.deadline) {
-          // Native presentation can temporarily lose its WebGL upload context.
-          // Keep polling the same session while its blitter restores the last image.
-          this.callbacks.stalled();
-          surface.deadline = setTimeout(() => this.failed(surface, new Error('画面恢复超时')), 90_000);
+        if (surface.presented) {
+          // A camera change preserves the current image. Only a lost upload
+          // context needs the independent backup while waiting for a replay.
+          if (!surface.stalled && backend.isPresentationLost?.()) {
+            surface.stalled = true;
+            this.callbacks.stalled();
+          }
+          surface.deadline ??= setTimeout(() => this.failed(surface, new Error('画面恢复超时')), 90_000);
         }
         return false;
       }
       if (surface.presented && surface.deadline) {
         clearTimeout(surface.deadline);
         surface.deadline = undefined;
+        surface.stalled = false;
       }
       if (!surface.presented) {
         surface.presented = true;
@@ -235,10 +266,12 @@ export class ViewportHandoff {
   }
 
   setAppearance(appearance: RobotAppearanceConfig): void {
+    if (this.candidate && !this.candidate.arena) this.candidate.appearance = appearance;
     this.apply(backend => backend.setRobotAppearance?.(appearance));
   }
 
   resize(width: number, height: number, dpr: number): void {
+    if (this.candidate && !this.candidate.arena) this.candidate.size = [width, height, dpr];
     this.apply(backend => backend.resize(width, height, dpr));
   }
 

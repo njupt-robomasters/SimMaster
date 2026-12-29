@@ -7,6 +7,7 @@ import { ArenaViewportController, buildMenuOrbitFrame } from '../ArenaViewportCo
 import type { SimMasterRuntime } from '../SimMasterRuntime';
 
 let controller: ArenaViewportController;
+let bootAssetsReady: Promise<void>;
 const original = useAppStore.getState();
 const webgpu = 'three-webgpu';
 const webgl = 'three-webgl2';
@@ -19,11 +20,12 @@ function makeBackend(id: RenderBackendId) {
     init: vi.fn(async (_canvas: HTMLCanvasElement) => {}),
     loadArena: vi.fn(async () => {}),
     ensureRobotModel: vi.fn(async () => {}),
-    setQuality: vi.fn(), resize: vi.fn(),
+    setQuality: vi.fn(), resize: vi.fn(), setRobotAppearance: vi.fn(),
     render: vi.fn((_frame: RenderFrameState) => {}),
     getIndustrialCameraSource: () => null,
     getStats: () => ({ ...original.renderStats, backendId: id }),
     hasPresentedFrame: vi.fn(() => true),
+    isPresentationLost: vi.fn(() => false),
     onDeviceLost: (handler: (error: Error) => void) => { lost = handler; return () => { lost = undefined; }; },
     lose: () => lost?.(new Error('device lost')),
     dispose: vi.fn(),
@@ -45,14 +47,14 @@ async function fixture(...backends: ReturnType<typeof makeBackend>[]) {
     cb(id * 20);
     expect(frames.size).toBe(1);
   };
-  const frame = { ...buildMenuOrbitFrame(arenaId, venueId, 2, 0, renderQuality), cameraMode: 2 as const };
+  const frame: RenderFrameState = { ...buildMenuOrbitFrame(arenaId, venueId, 2, 0, renderQuality), cameraMode: 2 };
   const stepFrame = vi.fn();
   const poll = vi.fn(() => null);
   const ready = vi.fn();
   const progress = vi.fn();
   const layers = {
     create: vi.fn(() => document.createElement('canvas')),
-    reveal: vi.fn(), discard: vi.fn(),
+    reveal: vi.fn(), discard: vi.fn(), remember: vi.fn(),
   };
   const factory = vi.fn((id: RenderBackendId) => {
     const backend = backends.shift()!;
@@ -63,7 +65,7 @@ async function fixture(...backends: ReturnType<typeof makeBackend>[]) {
   const runtime = {
     attachViewportBootDriver: () => () => {},
     subscribeArenaAssetsReady: (callback: typeof onArena) => { onArena = callback; return () => {}; },
-    waitForBootAssetsReady: async () => {}, reportRestoreProgress: vi.fn(),
+    waitForBootAssetsReady: () => bootAssetsReady, reportRestoreProgress: vi.fn(),
     notifyArenaVisualReady: vi.fn(), notifyArenaVisualFailure: vi.fn(), invalidateArenaVisualReady: vi.fn(),
     isTestSlowdownEnabled: () => false,
     session: {
@@ -84,7 +86,7 @@ async function fixture(...backends: ReturnType<typeof makeBackend>[]) {
   return { runtime, layers, stepFrame, poll, progress, ready, factory, tick, frames, onArena, frame };
 }
 
-beforeEach(() => { vi.useFakeTimers(); });
+beforeEach(() => { vi.useFakeTimers(); bootAssetsReady = Promise.resolve(); });
 afterEach(() => {
   controller?.dispose();
   vi.unstubAllGlobals();
@@ -123,11 +125,87 @@ it('holds WebGPU until native presents the same session frame and leaves one inp
   expect(frames.size).toBe(0);
 });
 
+it('falls back from a hung WebGPU request only after the cold download gate opens', async () => {
+  const front = makeBackend(webgpu), fallback = makeBackend(webgl);
+  let complete!: () => void;
+  front.init.mockImplementation(() => new Promise<void>(resolve => { complete = resolve; }));
+  let release!: () => void;
+  bootAssetsReady = new Promise<void>(resolve => { release = resolve; });
+  const { tick, factory } = await fixture(front, fallback);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(factory).toHaveBeenCalledOnce();
+  release();
+  await vi.advanceTimersByTimeAsync(15_001);
+  complete();
+  await settle();
+  tick();
+  expect(front.dispose).toHaveBeenCalledOnce();
+  expect(fallback.render).toHaveBeenCalledOnce();
+});
+
+it('restarts an initialized renderer that never presents its first image', async () => {
+  const front = makeBackend(webgpu), fallback = makeBackend(webgl);
+  front.hasPresentedFrame.mockReturnValue(false);
+  const { tick, layers } = await fixture(front, fallback);
+  tick();
+  expect(layers.reveal).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(90_001);
+  tick();
+  expect(front.dispose).toHaveBeenCalledOnce();
+  expect(fallback.render).toHaveBeenCalledOnce();
+  expect(layers.reveal).toHaveBeenCalledOnce();
+});
+
+it('retains the latest size and finish through asynchronous candidate decode', async () => {
+  let resized!: (size: { contentRect: { width: number; height: number } }[]) => void;
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(listener: typeof resized) { resized = listener; }
+    observe() {}
+    disconnect() {}
+  });
+  const front = makeBackend(webgpu), next = makeBackend(webgl);
+  let finish!: () => void;
+  next.loadArena.mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
+  const { tick, factory } = await fixture(front, next);
+  tick(); tick();
+  original.setActiveRenderBackendId(webgl);
+  await settle();
+  const appearance = { plateFinish: 'amber', cncFinish: 'raw' } as const;
+  useAppStore.setState({ robotAppearance: appearance });
+  resized([{ contentRect: { width: 720, height: 396 } }]);
+  resized([{ contentRect: { width: 800, height: 450 } }]);
+  expect(next.render).not.toHaveBeenCalled();
+  finish();
+  await settle();
+  tick();
+  expect(next.resize).toHaveBeenLastCalledWith(800, 450, 1);
+  expect(next.setRobotAppearance).toHaveBeenLastCalledWith(appearance);
+  expect(next.resize.mock.invocationCallOrder.at(-1)).toBeLessThan(next.render.mock.invocationCallOrder[0]);
+  expect(next.setRobotAppearance.mock.invocationCallOrder.at(-1)).toBeLessThan(next.render.mock.invocationCallOrder[0]);
+  expect(factory).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the live image during a camera-only change and snapshots the newly presented robot', async () => {
+  const front = makeBackend(native);
+  const { tick, frame, runtime, layers } = await fixture(front);
+  frame.viewedRobotId = 3;
+  tick(); tick();
+  front.hasPresentedFrame.mockReturnValue(false);
+  frame.viewedRobotId = 103;
+  tick(); tick();
+  expect(runtime.invalidateArenaVisualReady).not.toHaveBeenCalled();
+  expect(layers.remember).toHaveBeenCalledOnce();
+  front.hasPresentedFrame.mockReturnValue(true);
+  tick(); tick();
+  expect(layers.remember).toHaveBeenCalledTimes(2);
+});
+
 it('waits for native replay to republish ready after a transient upload context loss', async () => {
   const front = makeBackend(native);
   const { tick, ready, runtime, factory } = await fixture(front);
   tick(); tick();
   front.hasPresentedFrame.mockReturnValue(false);
+  front.isPresentationLost.mockReturnValue(true);
   tick(); tick();
   expect(ready.mock.lastCall?.[0]).toBeNull();
   expect(runtime.invalidateArenaVisualReady).toHaveBeenCalledOnce();
