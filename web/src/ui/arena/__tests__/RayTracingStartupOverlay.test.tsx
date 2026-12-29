@@ -16,6 +16,7 @@ import {
   computeTargetPendingPercent,
   computeTimeCurvePercent,
   createRtStartupProgressState,
+  didRayTracingStartupSucceed,
   stepRtStartupProgress,
 } from '../rtStartupProgress';
 import { RayTracingStartupOverlay } from '../RayTracingStartupOverlay';
@@ -36,6 +37,15 @@ function makeRenderStatus(overrides: Partial<RenderStatus> = {}): RenderStatus {
 }
 
 describe('rtStartupProgress pure math', () => {
+  it('requires presentation by the requested native backend, even during rollback', () => {
+    const renderStatus = makeRenderStatus({ startupStage: 'ready' });
+    expect(didRayTracingStartupSucceed({ activeRenderBackendId: 'three-webgl2', renderStatus })).toBe(false);
+    expect(didRayTracingStartupSucceed({
+      activeRenderBackendId: 'render-shm', renderStatus: { running: true, startupStage: 'first_frame' },
+    })).toBe(false);
+    expect(didRayTracingStartupSucceed({ activeRenderBackendId: 'render-shm', renderStatus })).toBe(true);
+  });
+
   it('advances smoothly along the 30-second ease-out curve and holds strictly at 99% past 30s', () => {
     expect(computeTimeCurvePercent(0)).toBe(0);
     expect(computeTimeCurvePercent(-100)).toBe(0);
@@ -181,8 +191,8 @@ describe('RayTracingStartupOverlay component', () => {
     useAppStore.getState().resetStore();
   });
 
-  it('renders objective ZH copy and live real i/N shader compilation progress', () => {
-    act(() => {
+  it('renders objective ZH copy and live real i/N shader compilation progress', async () => {
+    await act(async () => {
       root!.render(
         <I18nProvider language="zh-CN" loadDictionary={emptyDictLoader}>
           <RayTracingStartupOverlay
@@ -212,9 +222,9 @@ describe('RayTracingStartupOverlay component', () => {
     expect(hostEl!.querySelector('[data-rt-startup-percent]')?.textContent).toBe('44%');
   });
 
-  it('renders EN copy and switches across arenas and accel stages accurately', () => {
-    const renderWith = (status: RenderStatus) => {
-      act(() => {
+  it('renders EN copy and switches across arenas and accel stages accurately', async () => {
+    const renderWith = async (status: RenderStatus) => {
+      await act(async () => {
         root!.render(
           <I18nProvider language="en-US" loadDictionary={emptyDictLoader}>
             <RayTracingStartupOverlay
@@ -227,7 +237,7 @@ describe('RayTracingStartupOverlay component', () => {
       });
     };
 
-    renderWith(
+    await renderWith(
       makeRenderStatus({
         startupStage: 'shaders',
         startupProgress: 0.33,
@@ -243,21 +253,26 @@ describe('RayTracingStartupOverlay component', () => {
       'Compiling shaders (3 / 9)',
     );
 
-    renderWith(makeRenderStatus({ startupStage: 'arenas', startupProgress: 0.68 }));
+    await renderWith(makeRenderStatus({ startupStage: 'shaders', startupProgress: 0, startupCurrent: 0, startupTotal: 9 }));
+    expect(hostEl!.querySelector('[data-rt-startup-stage]')?.textContent).toContain('Compiling shaders (0 / 9)');
+    await renderWith(makeRenderStatus({ startupStage: 'first_frame', startupProgress: 0.94 }));
+    expect(hostEl!.querySelector('[data-rt-startup-stage]')?.textContent).toContain('Waiting for first frame…');
+
+    await renderWith(makeRenderStatus({ startupStage: 'arenas', startupProgress: 0.68 }));
     expect(hostEl!.querySelector('[data-rt-startup-stage]')?.textContent).toContain(
       'Loading arena assets…',
     );
 
-    renderWith(makeRenderStatus({ startupStage: 'accel', startupProgress: 0.82 }));
+    await renderWith(makeRenderStatus({ startupStage: 'accel', startupProgress: 0.82 }));
     expect(hostEl!.querySelector('[data-rt-startup-stage]')?.textContent).toContain(
       'Building ray tracing acceleration structures…',
     );
   });
 
-  it('caps at 99% past 30s, accelerates to 100% on completion, and fades out cleanly', () => {
+  it('caps at 99% past 30s, accelerates to 100% on completion, and fades out cleanly', async () => {
     vi.useFakeTimers();
 
-    act(() => {
+    await act(async () => {
       root!.render(
         <I18nProvider language="zh-CN" loadDictionary={emptyDictLoader}>
           <RayTracingStartupOverlay
@@ -281,7 +296,7 @@ describe('RayTracingStartupOverlay component', () => {
     expect(hostEl!.querySelector('[data-rt-startup-percent]')?.textContent).toBe('99%');
 
     // Finish startup (backend switches to render-shm, renderStarting becomes false)
-    act(() => {
+    await act(async () => {
       root!.render(
         <I18nProvider language="zh-CN" loadDictionary={emptyDictLoader}>
           <RayTracingStartupOverlay
@@ -309,10 +324,10 @@ describe('RayTracingStartupOverlay component', () => {
     expect(hostEl!.querySelector('[data-rt-startup-overlay]')).toBeNull();
   });
 
-  it('accelerates smoothly to 100% and fades out when warm-cache startup finishes early at 4s', () => {
+  it('accelerates smoothly to 100% and fades out when warm-cache startup finishes early at 4s', async () => {
     vi.useFakeTimers();
 
-    act(() => {
+    await act(async () => {
       root!.render(
         <I18nProvider language="zh-CN" loadDictionary={emptyDictLoader}>
           <RayTracingStartupOverlay
@@ -339,7 +354,7 @@ describe('RayTracingStartupOverlay component', () => {
     expect(pctAt4s).toBeLessThan(45);
 
     // Finish early at 4s
-    act(() => {
+    await act(async () => {
       root!.render(
         <I18nProvider language="zh-CN" loadDictionary={emptyDictLoader}>
           <RayTracingStartupOverlay
@@ -378,8 +393,8 @@ describe('RayTracingStartupOverlay component', () => {
     expect(hostEl!.querySelector('[data-rt-startup-overlay]')).toBeNull();
   });
 
-  it('dismisses immediately without faking 100% when startup is canceled or fails', () => {
-    act(() => {
+  it('dismisses immediately without faking 100% when startup is canceled or fails', async () => {
+    await act(async () => {
       root!.render(
         <I18nProvider language="zh-CN" loadDictionary={emptyDictLoader}>
           <RayTracingStartupOverlay
@@ -397,7 +412,7 @@ describe('RayTracingStartupOverlay component', () => {
     expect(hostEl!.querySelector('[data-rt-startup-overlay]')).not.toBeNull();
 
     // Startup fails/cancels: renderStarting flips false while still on three-webgpu
-    act(() => {
+    await act(async () => {
       root!.render(
         <I18nProvider language="zh-CN" loadDictionary={emptyDictLoader}>
           <RayTracingStartupOverlay

@@ -1520,6 +1520,7 @@
   "web.render.rtStartup.stage.accel": "构建光追加速结构…",
   "web.render.rtStartup.stage.arenas": "加载赛场资产…",
   "web.render.rtStartup.stage.arenasCount": "加载赛场资产 ({0} / {1})…",
+  "web.render.rtStartup.stage.firstFrame": "等待首帧…",
   "web.render.rtStartup.stage.init": "正在初始化光追设备…",
   "web.render.rtStartup.stage.ready": "渲染器已就绪",
   "web.render.rtStartup.stage.shaders": "正在编译着色器…",

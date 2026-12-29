@@ -1520,6 +1520,7 @@
   "web.render.rtStartup.stage.accel": "Building ray tracing acceleration structures…",
   "web.render.rtStartup.stage.arenas": "Loading arena assets…",
   "web.render.rtStartup.stage.arenasCount": "Loading arena assets ({0} / {1})…",
+  "web.render.rtStartup.stage.firstFrame": "Waiting for first frame…",
   "web.render.rtStartup.stage.init": "Initializing ray tracing device…",
   "web.render.rtStartup.stage.ready": "Renderer ready",
   "web.render.rtStartup.stage.shaders": "Compiling shaders…",

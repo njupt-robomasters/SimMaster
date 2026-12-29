@@ -372,6 +372,7 @@ export const BUILTIN_FALLBACK_ZH: Record<string, string> = {
   // Ray Tracing Renderer Startup Progress
   'web.render.rtStartup.title': '正在启动光线追踪渲染器',
   'web.render.rtStartup.firstCompileHint': '首次编译着色器可能耗时约 30 秒，后续启动将复用缓存快速进入',
+  'web.render.rtStartup.stage.firstFrame': '等待首帧…',
   'web.render.rtStartup.stage.init': '正在初始化光追设备…',
   'web.render.rtStartup.stage.shaders': '正在编译着色器…',
   'web.render.rtStartup.stage.shadersCount': '正在编译着色器 ({0} / {1})',
@@ -659,6 +660,7 @@ export const BUILTIN_FALLBACK_EN: Record<string, string> = {
   // Ray Tracing Renderer Startup Progress
   'web.render.rtStartup.title': 'Starting Ray Tracing Renderer',
   'web.render.rtStartup.firstCompileHint': 'First-time shader compilation may take about 30 seconds; subsequent launches reuse the cache',
+  'web.render.rtStartup.stage.firstFrame': 'Waiting for first frame…',
   'web.render.rtStartup.stage.init': 'Initializing ray tracing device…',
   'web.render.rtStartup.stage.shaders': 'Compiling shaders…',
   'web.render.rtStartup.stage.shadersCount': 'Compiling shaders ({0} / {1})',
