@@ -761,7 +761,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       if (this.disposed || this.contextLost || !this.renderer || !this.scene) return;
     }
 
-    // Most rune states are dark at boot. Scene compilation only sees the current emissive map.
+    // Prime each persistent blade map, including those with a dark emitter at boot.
     for (const texture of this.arenaManager?.runePatternTextures ?? []) {
       this.renderer.initTexture(texture);
     }

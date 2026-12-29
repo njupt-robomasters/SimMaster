@@ -1,7 +1,7 @@
 export {
-  createEnergyRunePatternTextures,
+  createEnergyRunePatterns,
   type CrystalSleeveStrip,
-  type EnergyRunePatternTextures,
+  type EnergyRunePatterns,
   type HpDataStrip,
 } from './props/arenaPropTextures';
 export {

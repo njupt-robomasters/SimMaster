@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { ExtendedDirectControlInput, RenderPropState } from '@/contracts';
 import {
-  createEnergyRunePatternTextures,
+  createEnergyRunePatterns,
   prepareInteractivePropLightTarget,
   updateArenaPropEmissiveMaterials,
   type ArenaPropLightTarget,
@@ -352,9 +352,9 @@ describe('PowerRuneRulebookParity — RMUC 2027 §5.6.3 Large & Small Power Rune
     expect(ref.applyOutpostDamage('red', 100, 103)).toBe(75);
   });
 
-  it('3D ArenaPropMaterials: refreshes WebGPU emissiveMap on lit->locked swap, renders Large Rune 5-segment progress spine on unlit/locked arms, and supports simultaneous Red & Blue activation', () => {
+  it('keeps separate Red and Blue rune progress and updates locked blades without rebuilding materials', () => {
     const disposables: Array<{ dispose(): void }> = [];
-    const patterns = createEnergyRunePatternTextures();
+    const patterns = createEnergyRunePatterns();
     const makeBladeTargets = (team: 0 | 1): ArenaPropLightTarget[] => {
       const list: ArenaPropLightTarget[] = [];
       for (let slot = 0; slot < 5; slot++) {
@@ -406,48 +406,62 @@ describe('PowerRuneRulebookParity — RMUC 2027 §5.6.3 Large & Small Power Rune
       stationDoorOpenBlue: 0,
     };
 
-    updateArenaPropEmissiveMaterials(allTargets, baseProps, 0.25, tracker, patterns);
-
     const getMat = (list: ArenaPropLightTarget[], slot: number, role: 1 | 14) =>
       list.find((t) => t.slot === slot && t.lightRole === role)!.material;
-
-    // 1. Both Red (blades 0,2) and Blue (blades 1,3) illuminate simultaneously with largeBullseye!
-    expect(getMat(redTargets, 0, 14).emissiveMap).toBe(patterns.largeBullseye);
-    expect(getMat(redTargets, 2, 14).emissiveMap).toBe(patterns.largeBullseye);
-    expect(getMat(blueTargets, 1, 14).emissiveMap).toBe(patterns.largeBullseye);
-    expect(getMat(blueTargets, 3, 14).emissiveMap).toBe(patterns.largeBullseye);
-
-    // 2. Unlit Large Rune arm (slot 1 on Red) displays the 5-segment progress spine when progress > 0!
-    expect(getMat(redTargets, 1, 1).emissiveMap).toBe(patterns.progressArmTexture);
+    const pixels = (mat: THREE.MeshStandardMaterial) => (mat.emissiveMap as THREE.DataTexture).image.data as Uint8Array;
+    const bindings = allTargets.map(({ material }) => ({
+      texture: material.emissiveMap, version: material.version, key: material.customProgramCacheKey(),
+    }));
+    const update = (props: Partial<RenderPropState>, time = 0.25) => {
+      updateArenaPropEmissiveMaterials(allTargets, { ...baseProps, ...props }, time, tracker, patterns);
+      allTargets.forEach(({ material }, i) => {
+        expect(material.emissiveMap).toBe(bindings[i].texture);
+        expect(material.version).toBe(bindings[i].version);
+        expect(material.customProgramCacheKey()).toBe(bindings[i].key);
+      });
+    };
+    const redBullseye = getMat(redTargets, 0, 14);
+    const redArm = getMat(redTargets, 0, 1);
+    const blueArm = getMat(blueTargets, 1, 1);
+    update({});
+    expect(pixels(redBullseye)).toEqual(patterns.largeBullseye);
+    expect(pixels(getMat(redTargets, 2, 14))).toEqual(patterns.largeBullseye);
+    expect(pixels(getMat(blueTargets, 1, 14))).toEqual(patterns.largeBullseye);
+    expect(pixels(getMat(blueTargets, 3, 14))).toEqual(patterns.largeBullseye);
+    expect(pixels(getMat(redTargets, 1, 1))).toEqual(patterns.progressArms[2]);
     expect(getMat(redTargets, 1, 1).emissiveIntensity).toBeGreaterThan(0);
     expect(getMat(redTargets, 1, 14).emissiveIntensity).toBe(0);
 
-    // 3. Hitting blade 0 on Red transitions slot 0 from `lit -> locked` AND bumps `material.version` (WebGPU bind-group refresh!)
-    const bullseyeVerBefore = getMat(redTargets, 0, 14).version;
-    const armVerBefore = getMat(redTargets, 0, 1).version;
-    updateArenaPropEmissiveMaterials(
-      allTargets,
-      {
-        ...baseProps,
-        powerRuneLitMask: 0b00100,
-        powerRuneLockedMask: 0b00001,
-        redPowerRuneLitMask: 0b00100,
-        redPowerRuneLockedMask: 0b00001,
-      },
-      0.35,
-      tracker,
-      patterns,
-    );
+    const blueBefore = blueArm.emissiveMap!.version;
+    const redBefore = redBullseye.emissiveMap!.version;
+    const redPixels = pixels(redBullseye);
+    const firstHit = { redPowerRuneLitMask: 4, redPowerRuneLockedMask: 1 };
+    update(firstHit);
+    expect(redBullseye.emissiveMap!.version).toBe(redBefore + 1);
+    expect(pixels(redBullseye)).not.toBe(redPixels);
+    expect(pixels(redBullseye)).toEqual(patterns.lockedBullseye);
+    expect(pixels(redArm)).toEqual(patterns.lockedLargeArms[2]);
+    expect(blueArm.emissiveMap!.version).toBe(blueBefore);
+    expect(pixels(getMat(redTargets, 2, 14))).toEqual(patterns.largeBullseye);
+    update(firstHit); // A repeated hit on a locked blade has no new pattern to upload.
+    expect(redBullseye.emissiveMap!.version).toBe(redBefore + 1);
 
-    expect(getMat(redTargets, 0, 14).emissiveMap).toBe(patterns.lockedBullseye);
-    expect(getMat(redTargets, 0, 14).version).toBeGreaterThan(bullseyeVerBefore);
-    expect(getMat(redTargets, 0, 1).emissiveMap).toBe(patterns.lockedLargeArmTexture);
-    expect(getMat(redTargets, 0, 1).version).toBeGreaterThan(armVerBefore);
-    // Blade 2 remains actively lit!
-    expect(getMat(redTargets, 2, 14).emissiveMap).toBe(patterns.largeBullseye);
-    expect(getMat(redTargets, 2, 1).emissiveMap).toBe(patterns.flowArmTexture);
+    update({ ...firstHit, bluePowerRuneProgress: 4 }, 0.35);
+    const redFlow = pixels(getMat(redTargets, 2, 1));
+    const blueFlow = pixels(blueArm);
+    const diff = patterns.spineOffsets.find(i => redFlow[i] !== blueFlow[i])!;
+    expect(redFlow[diff]).toBe(Math.round(255 * 0.04));
+    expect(blueFlow[diff]).toBe(255);
+    expect(pixels(getMat(blueTargets, 0, 1))).toEqual(patterns.progressArms[4]);
 
-    patterns.dispose();
+    update({ redPowerRuneStage: 0, redPowerRuneLitMask: 0 }); // Blanking and reset
+    expect(redTargets.every(t => t.material.emissiveIntensity === 0)).toBe(true);
+    update({ redPowerRuneStage: 2, redPowerRuneLockedMask: 31, redPowerRuneLitMask: 0 });
+    expect(pixels(redBullseye)).toEqual(patterns.completedBullseye);
+    expect(pixels(redArm)).toEqual(patterns.completedArm);
+    update({ redPowerRuneLargeMode: false, redPowerRuneLitMask: 1, redPowerRuneProgress: 0 });
+    expect(pixels(redBullseye)).toEqual(patterns.smallBullseye);
+
     for (const d of disposables) d.dispose();
   });
 });

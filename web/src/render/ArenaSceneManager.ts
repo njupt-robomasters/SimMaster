@@ -30,14 +30,14 @@ import {
 import {
   bakeInteractivePropMeshUvs,
   calibrateStructuralPropMaterial,
-  createEnergyRunePatternTextures,
+  createEnergyRunePatterns,
   createOpticalCrystalSleeveMaterial,
   prepareInteractivePropLightTarget,
   resolveEffectivePropLightRole,
   updateArenaPropEmissiveMaterials,
   type ArenaPropHpTracker,
   type ArenaPropLightTarget,
-  type EnergyRunePatternTextures,
+  type EnergyRunePatterns,
 } from './ArenaPropMaterials';
 import {
   createWebGpuFloorPrintMaterial,
@@ -926,7 +926,7 @@ export class ArenaSceneManager {
     blue: null,
   };
   private propHpTracker: ArenaPropHpTracker = { baseMaxHp: 10000, outpostMaxHp: 1000 };
-  private energyRunePatterns: EnergyRunePatternTextures | null = null;
+  private energyRunePatterns: EnergyRunePatterns | null = null;
   private disposableArenaResources: Array<{ dispose(): void }> = [];
   private disposableVenueResources: Array<{ dispose(): void }> = [];
   private awaitingCommitDisposals: Array<{ dispose(): void }> = [];
@@ -992,10 +992,12 @@ export class ArenaSceneManager {
     return this.envAndLighting.getEnvironmentTexture();
   }
 
-  get runePatternTextures(): readonly THREE.DataTexture[] | undefined {
-    if (this.propLightTargets.some((target) => target.hasRunePatternUvs)) {
-      return this.energyRunePatterns?.textures;
+  get runePatternTextures(): readonly THREE.DataTexture[] {
+    const textures: THREE.DataTexture[] = [];
+    for (const target of this.propLightTargets) {
+      if (target.runeDisplay) textures.push(target.runeDisplay.texture);
     }
+    return textures;
   }
 
   getActiveArenaId(): string {
@@ -1700,10 +1702,9 @@ export class ArenaSceneManager {
       this.attachOutpostInstance(outpostGltf.scene.clone(true), 1, outpostStructuralCache);
     }
 
-    // Keep EnergyRunePatternTextures (288 KiB) resident for the lifetime of ArenaSceneManager
-    // (disposed ONLY in `dispose()`, never per arena switch).
+    // Share immutable pattern pixels across arena switches. Display textures belong to each prop.
     if (energyGltf && !this.energyRunePatterns) {
-      this.energyRunePatterns = createEnergyRunePatternTextures();
+      this.energyRunePatterns = createEnergyRunePatterns();
     }
 
     // Door-gated chamber interior warm lamp for supply / dart stations (Base core intentionally omits
@@ -2595,10 +2596,7 @@ export class ArenaSceneManager {
     this.assembledArenaCache.clear();
     this.clearVenueResources(false);
 
-    if (this.energyRunePatterns) {
-      this.energyRunePatterns.dispose();
-      this.energyRunePatterns = null;
-    }
+    this.energyRunePatterns = null;
     for (const entry of this.floorPrintCache.values()) {
       this.disposeFloorPrintEntry(entry, false);
     }

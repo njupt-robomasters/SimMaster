@@ -951,13 +951,11 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
       expect(m.metalnessMap).toBeNull();
     }
     expect(staticArmorMat.emissiveMap).toBeNull();
-    expect(runeBladeMat.emissiveMap).toBeNull();
-    for (const dynMat of [outpostBarMat, basePetalMat, baseCoreMat]) {
+    for (const dynMat of [outpostBarMat, basePetalMat, baseCoreMat, runeBladeMat]) {
       expect(dynMat.emissiveMap).not.toBeNull();
       expect(dynMat.emissiveMap).not.toBe(dummyWhiteTex);
       expect(dynMat.customProgramCacheKey()).not.toBe(staticArmorMat.customProgramCacheKey());
     }
-    expect(runeBladeMat.customProgramCacheKey()).not.toBe(staticArmorMat.customProgramCacheKey());
 
     const rowVal = (strip: NonNullable<typeof outpostBarTarget.hpDataStrip>, row: number) =>
       strip.buffers[strip.activeSlot][row * strip.width * 4];

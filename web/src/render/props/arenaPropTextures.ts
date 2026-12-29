@@ -55,25 +55,30 @@ export interface CrystalSleeveStrip {
   lastKey: number;
 }
 
-export interface EnergyRunePatternTextures {
-  readonly textures: readonly THREE.DataTexture[];
-  smallBullseye: THREE.DataTexture;
-  largeBullseye: THREE.DataTexture;
-  lockedBullseye: THREE.DataTexture;
-  completedBullseye: THREE.DataTexture;
-  lockedArm: THREE.DataTexture;
-  completedArm: THREE.DataTexture;
-  progressArmBuffer: Uint8Array;
-  progressArmTexture: THREE.DataTexture;
-  lockedLargeArmBuffer: Uint8Array;
-  lockedLargeArmTexture: THREE.DataTexture;
-  flowArmBuffer: Uint8Array;
-  flowArmTexture: THREE.DataTexture;
-  lastFlowBucket: number;
-  lastLargeMode: boolean;
-  lastProgress: number;
-  lastSpineProgress: number;
-  dispose(): void;
+const RUNE_WIDTH = 128;
+const RUNE_HEIGHT = 64;
+const RUNE_PHASES = 16;
+
+/** Immutable CPU templates shared across both teams, separate from each blade's GPU texture. */
+export interface EnergyRunePatterns {
+  smallBullseye: Uint8Array;
+  largeBullseye: Uint8Array;
+  lockedBullseye: Uint8Array;
+  completedBullseye: Uint8Array;
+  lockedArm: Uint8Array;
+  completedArm: Uint8Array;
+  progressArms: Uint8Array[];
+  lockedLargeArms: Uint8Array[];
+  flowArms: Uint8Array[];
+  spineOffsets: number[];
+}
+
+export interface RuneDisplay {
+  texture: THREE.DataTexture;
+  buffers: [Uint8Array, Uint8Array];
+  activeSlot: 0 | 1;
+  pattern?: Uint8Array;
+  spine?: Uint8Array;
 }
 
 function makeLinearDataTexture(
@@ -253,17 +258,45 @@ export function updateCrystalSleeveStrip(
   publishStrip(strip.alphaTexture, aData);
 }
 
-/**
- * Create pre-baked + animated Energy Rune target bullseye rings & flowing chevron arrow maps
- * ported from `backend/render/shaders/props.hlsli:188-235` as pure `DataTexture`s.
- */
-export function createEnergyRunePatternTextures(): EnergyRunePatternTextures {
-  const W = 128;
-  const H = 64;
+export function createRuneDisplay(disposableSink: Array<{ dispose(): void }>): RuneDisplay {
+  const front = new Uint8Array(RUNE_WIDTH * RUNE_HEIGHT * 4);
+  const texture = makeLinearDataTexture(front, RUNE_WIDTH, RUNE_HEIGHT);
+  disposableSink.push(texture);
+  return { texture, buffers: [front, new Uint8Array(front.length)], activeSlot: 0 };
+}
+
+export function updateRuneDisplay(
+  display: RuneDisplay,
+  pattern: Uint8Array,
+  spineOffsets: readonly number[],
+  spine?: Uint8Array,
+): void {
+  if (display.pattern === pattern && display.spine === spine) return;
+  display.pattern = pattern;
+  display.spine = spine;
+  display.activeSlot = display.activeSlot === 0 ? 1 : 0;
+  const pixels = display.buffers[display.activeSlot];
+  pixels.set(pattern);
+  if (spine) {
+    // The active arm and locked arm share the same five-segment overlay.
+    for (const i of spineOffsets) pixels[i] = pixels[i + 1] = pixels[i + 2] = spine[i];
+  }
+  publishStrip(display.texture, pixels);
+}
+
+export function runeFlowPhase(timeSec: number): number {
+  const phase = ((timeSec * 3.2) % 1 + 1) % 1;
+  return Math.floor(phase * RUNE_PHASES) % RUNE_PHASES;
+}
+
+/** Bake the 16 chevron phases and six progress levels before any arm is hit. */
+export function createEnergyRunePatterns(): EnergyRunePatterns {
+  const W = RUNE_WIDTH;
+  const H = RUNE_HEIGHT;
 
   const paintStatic = (
     evaluator: (along: number, across: number, radius: number) => number,
-  ): THREE.DataTexture => {
+  ): Uint8Array => {
     const data = new Uint8Array(W * H * 4);
     for (let py = 0; py < H; py++) {
       const across = ((py + 0.5) / H) * RUNE_ACROSS_MAX;
@@ -279,7 +312,7 @@ export function createEnergyRunePatternTextures(): EnergyRunePatternTextures {
         data[idx + 3] = 255;
       }
     }
-    return makeLinearDataTexture(data, W, H);
+    return data;
   };
 
   const ring = (d: number, halfWidth: number, feather = 0.004): number =>
@@ -319,156 +352,38 @@ export function createEnergyRunePatternTextures(): EnergyRunePatternTextures {
 
   const completedArm = paintStatic(() => 1.0);
 
-  const flowBuf = new Uint8Array(W * H * 4);
-  const flowTex = makeLinearDataTexture(flowBuf, W, H);
-  const progressBuf = new Uint8Array(W * H * 4);
-  const progressTex = makeLinearDataTexture(progressBuf, W, H);
-  const lockedLargeBuf = new Uint8Array(W * H * 4);
-  const lockedLargeTex = makeLinearDataTexture(lockedLargeBuf, W, H);
+  const flowArms = Array.from({ length: RUNE_PHASES }, (_, phase) =>
+    paintStatic((along, across, radius) => {
+      if (radius < 0.155) return Math.abs(radius - 0.138) < 0.014 ? 1.0 : 0.03;
+      const raw = (along + across * 0.92) * 8.0 - phase / RUNE_PHASES;
+      const stripe = 1 - THREE.MathUtils.smoothstep(raw - Math.floor(raw), 0.22, 0.44);
+      return 0.04 + 0.96 * stripe;
+    }),
+  );
 
-  const textures = [
+  const darkArm = paintStatic(() => 0);
+  const progressArms = Array.from({ length: 6 }, () => darkArm.slice());
+  const lockedLargeArms = Array.from({ length: 6 }, () => lockedArm.slice());
+  const spineOffsets: number[] = [];
+  // RMUC §5.6.3.1 Fig. 5-20, matching props.hlsli. Only this narrow strip differs
+  // between the active large and small arms at a given animation phase.
+  for (let py = 0; py < H; py++) {
+    const across = ((py + 0.5) / H) * RUNE_ACROSS_MAX;
+    for (let px = 0; px < W; px++) {
+      const along = RUNE_ALONG_MIN + ((px + 0.5) / W) * RUNE_ALONG_SPAN;
+      if (along <= 0.205 || along >= 0.525 || across >= 0.028) continue;
+      const i = (py * W + px) * 4;
+      spineOffsets.push(i);
+      const seg = (along - 0.205) / 0.064;
+      for (let progress = 0; progress <= 5; progress++) {
+        const lit = Math.floor(seg) < progress && seg - Math.floor(seg) < 0.83;
+        progressArms[progress].fill(lit ? 255 : Math.round(0.015 * 255), i, i + 3);
+        lockedLargeArms[progress].fill(lit ? 255 : Math.round(0.04 * 255), i, i + 3);
+      }
+    }
+  }
+  return {
     smallBullseye, largeBullseye, lockedBullseye, completedBullseye,
-    lockedArm, completedArm, progressTex, lockedLargeTex, flowTex,
-  ];
-  const bundle: EnergyRunePatternTextures = {
-    textures,
-    smallBullseye,
-    largeBullseye,
-    lockedBullseye,
-    completedBullseye,
-    lockedArm,
-    completedArm,
-    progressArmBuffer: progressBuf,
-    progressArmTexture: progressTex,
-    lockedLargeArmBuffer: lockedLargeBuf,
-    lockedLargeArmTexture: lockedLargeTex,
-    flowArmBuffer: flowBuf,
-    flowArmTexture: flowTex,
-    lastFlowBucket: -1,
-    lastLargeMode: false,
-    lastProgress: -1,
-    lastSpineProgress: -1,
-    dispose() {
-      for (const texture of textures) texture.dispose();
-    },
+    lockedArm, completedArm, progressArms, lockedLargeArms, flowArms, spineOffsets,
   };
-
-  redrawEnergyRuneFlowArm(bundle, 0, false, 0);
-  redrawEnergyRuneProgressSpine(bundle, 0);
-  return bundle;
-}
-
-/**
- * Redraws the 5-segment Large Power Rune progress indicator (`props.hlsli:216-219`, RMUC §5.6.3.1
- * Fig. 5-20) onto both unlit (`progressArmTexture`) and locked (`lockedLargeArmTexture`) arm maps
- * only when `progress` (0..5) changes.
- */
-export function redrawEnergyRuneProgressSpine(
-  bundle: EnergyRunePatternTextures,
-  progress: number,
-): void {
-  const progInt = Math.max(0, Math.min(5, Math.floor(progress)));
-  if (progInt === bundle.lastSpineProgress) return;
-  bundle.lastSpineProgress = progInt;
-
-  const W = 128;
-  const H = 64;
-  const pData = bundle.progressArmBuffer;
-  const lData = bundle.lockedLargeArmBuffer;
-
-  for (let py = 0; py < H; py++) {
-    const across = ((py + 0.5) / H) * RUNE_ACROSS_MAX;
-    for (let px = 0; px < W; px++) {
-      const along = RUNE_ALONG_MIN + ((px + 0.5) / W) * RUNE_ALONG_SPAN;
-      const radius = Math.hypot(along - RUNE_TARGET_CENTER_ALONG, across);
-      const inSpine = along > 0.205 && along < 0.525 && across < 0.028;
-
-      let unlitV = 0;
-      let lockedV = radius < 0.155 ? 0.72 : 0.75;
-      if (inSpine) {
-        const seg = (along - 0.205) / 0.064;
-        const fracSeg = seg - Math.floor(seg);
-        const litSeg = Math.floor(seg) < progInt && fracSeg < 0.83;
-        unlitV = litSeg ? 1.0 : 0.015;
-        lockedV = litSeg ? 1.0 : 0.04;
-      }
-
-      const pByte = Math.round(THREE.MathUtils.clamp(unlitV, 0, 1) * 255);
-      const lByte = Math.round(THREE.MathUtils.clamp(lockedV, 0, 1) * 255);
-      const idx = (py * W + px) * 4;
-      pData[idx] = pByte;
-      pData[idx + 1] = pByte;
-      pData[idx + 2] = pByte;
-      pData[idx + 3] = 255;
-
-      lData[idx] = lByte;
-      lData[idx + 1] = lByte;
-      lData[idx + 2] = lByte;
-      lData[idx + 3] = 255;
-    }
-  }
-  bundle.progressArmTexture.needsUpdate = true;
-  bundle.lockedLargeArmTexture.needsUpdate = true;
-}
-
-/**
- * Redraws the flowing outward chevron arrow stripes on active Energy Rune arms (`props.hlsli:226-227`)
- * plus the 5-segment progress indicator on Large Rune mode (`props.hlsli:216-219`) in-place via
- * `flowArmTexture.needsUpdate = true` (zero per-frame material swaps / bind-group churn).
- */
-export function redrawEnergyRuneFlowArm(
-  bundle: EnergyRunePatternTextures,
-  timeSec: number,
-  largeMode: boolean,
-  progress: number,
-): void {
-  const phase = ((timeSec * 3.2) % 1 + 1) % 1;
-  const bucket = Math.floor(phase * 16) % 16;
-  const progInt = Math.max(0, Math.min(5, Math.floor(progress)));
-  if (
-    bucket === bundle.lastFlowBucket &&
-    largeMode === bundle.lastLargeMode &&
-    progInt === bundle.lastProgress
-  ) {
-    return;
-  }
-  bundle.lastFlowBucket = bucket;
-  bundle.lastLargeMode = largeMode;
-  bundle.lastProgress = progInt;
-
-  const data = bundle.flowArmBuffer;
-  const W = 128;
-  const H = 64;
-  const quantPhase = bucket / 16;
-
-  for (let py = 0; py < H; py++) {
-    const across = ((py + 0.5) / H) * RUNE_ACROSS_MAX;
-    for (let px = 0; px < W; px++) {
-      const along = RUNE_ALONG_MIN + ((px + 0.5) / W) * RUNE_ALONG_SPAN;
-      const radius = Math.hypot(along - RUNE_TARGET_CENTER_ALONG, across);
-
-      let v: number;
-      if (largeMode && along > 0.205 && along < 0.525 && across < 0.028) {
-        const seg = (along - 0.205) / 0.064;
-        const fracSeg = seg - Math.floor(seg);
-        v = Math.floor(seg) < progInt && fracSeg < 0.83 ? 1.0 : 0.04;
-      } else if (radius < 0.155) {
-        const dRing = Math.abs(radius - 0.138);
-        v = dRing < 0.014 ? 1.0 : 0.03;
-      } else {
-        const raw = (along + across * 0.92) * 8.0 - quantPhase;
-        const flow = raw - Math.floor(raw);
-        const stripe = 1 - THREE.MathUtils.smoothstep(flow, 0.22, 0.44);
-        v = 0.04 + 0.96 * stripe;
-      }
-
-      const byte = Math.round(THREE.MathUtils.clamp(v, 0, 1) * 255);
-      const idx = (py * W + px) * 4;
-      data[idx] = byte;
-      data[idx + 1] = byte;
-      data[idx + 2] = byte;
-      data[idx + 3] = 255;
-    }
-  }
-  bundle.flowArmTexture.needsUpdate = true;
 }
