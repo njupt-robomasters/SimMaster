@@ -90,6 +90,49 @@ class SimulatedMeshNetwork {
 }
 
 describe('LinkStateRouter — Trusted Core Mesh V2 (Dynamic Scaling + Strict Role Isolation)', () => {
+  it.each([
+    { clean: 9, lossy: 5, intermediate: 'B', destination: 'C' },
+    { clean: 5, lossy: 4, intermediate: 'C', destination: 'B' },
+  ])('compares RTT bands after adding the final edge ($clean ms vs $lossy ms)', ({
+    clean, lossy, intermediate, destination,
+  }) => {
+    const net = new SimulatedMeshNetwork();
+    const a = net.addNode('A');
+    for (const id of 'BCDT') net.addNode(id);
+    net.connect('A', 'B', 2, 'lan');
+    net.connect('B', 'D', clean - 2, 'lan');
+    net.connect('A', 'C', 2, 'lan');
+    a.upsertDirectNeighbor('C', 2, 'lan', 1000, 1);
+    net.connect('C', 'D', lossy - 2, 'lan');
+    net.connect('D', 'T', 2, 'lan');
+    net.convergeGossip();
+    const route = ['A', destination, 'D', 'T'];
+    expect(a.getRoute('D')?.nextHopId).toBe(intermediate);
+    expect(a.getTopologySnapshot().routes.get('T')?.path).toEqual(route);
+    expect(net.sendPacket('A', 'T', 1).hops).toEqual(route);
+    expect(net.routers.get('T')?.getRoute('A')?.path).toEqual([...route].reverse());
+    expect(net.sendPacket('T', 'A', 2).hops).toEqual([...route].reverse());
+  });
+
+  it('keeps the sender’s stable tie-break after two relay legs without changing local routes', () => {
+    const net = new SimulatedMeshNetwork();
+    for (const id of 'ABCDFT') net.addNode(id);
+    net.connect('T', 'F', 1, 'lan');
+    net.connect('F', 'D', 1, 'lan');
+    net.connect('D', 'B', 2, 'lan');
+    net.connect('B', 'A', 3, 'lan');
+    net.connect('D', 'C', 2, 'lan');
+    net.connect('C', 'A', 2, 'lan');
+    net.convergeGossip();
+    const relay = net.routers.get('D')!;
+    expect(relay.getRoute('A')?.nextHopId).toBe('C');
+    const path = ['T', 'F', 'D', 'B', 'A'];
+    expect(net.routers.get('T')?.getTopologySnapshot().routes.get('A')?.path).toEqual(path);
+    expect(net.sendPacket('T', 'A', 1).hops).toEqual(path);
+    expect(net.sendPacket('D', 'A', 2).hops).toEqual(['D', 'C', 'A']);
+    expect(net.sendPacket('T', 'A', 3).hops).toEqual(path);
+  });
+
   it('keeps a second route to a relay when the cheaper path uses the whole TTL', () => {
     const net = new SimulatedMeshNetwork();
     for (const id of 'ABCDUXT') net.addNode(id);

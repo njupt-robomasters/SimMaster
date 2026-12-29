@@ -1,4 +1,4 @@
-import { type RouterScratchBuffers, allocateScratchBuffers, findRoutes } from './RouteSearch';
+import { type RouterScratchBuffers, type TransitHop, allocateScratchBuffers, findRoutes } from './RouteSearch';
 import {
   DEFAULT_INITIAL_NODE_CAPACITY, DEFAULT_LSA_EXPIRE_MS, DEFAULT_MESH_NODE_ROLE, DEFAULT_NEIGHBOR_TIMEOUT_MS,
   MAX_FORWARD_TTL, canRelayCoreTraffic,
@@ -35,6 +35,7 @@ export class LinkStateRouter {
   private readonly displayNames = new Map<MeshNodeId, string>();
   private readonly seenPackets = new Map<string, number>();
   private buf: RouterScratchBuffers;
+  private transitHop?: TransitHop;
   private readonly stats: RouterForwardStats = {
     delivered: 0, forwarded: 0, droppedTtlExpired: 0, droppedDuplicate: 0,
     droppedNoRoute: 0, droppedSplitHorizon: 0, droppedRoleForbidden: 0,
@@ -229,16 +230,19 @@ export class LinkStateRouter {
     if (this.seenPackets.has(pktKey)) return this.dropPacket('duplicate');
     const route = this.routes.get(header.targetId);
     if (!route) return this.dropPacket('no-route');
-    if (route.nextHopId !== header.targetId) {
-      const nextHopLsa = this.lsdb.get(route.nextHopId)?.lsa;
+    const nextHopId = ingressNeighborId && route.relayCount
+      ? this.transitHop?.(header, ingressNeighborId, nextTtl) ?? route.nextHopId
+      : route.nextHopId;
+    if (nextHopId !== header.targetId) {
+      const nextHopLsa = this.lsdb.get(nextHopId)?.lsa;
       if (nextHopLsa && !canRelayCoreTraffic(nextHopLsa.role)) return this.dropPacket('spectator-relay-forbidden');
     }
-    if (ingressNeighborId && route.nextHopId === ingressNeighborId) return this.dropPacket('split-horizon-loop');
+    if (ingressNeighborId && nextHopId === ingressNeighborId) return this.dropPacket('split-horizon-loop');
 
     this.rememberPacket(pktKey, nowMs);
     this.stats.forwarded++;
     return {
-      action: 'forward', nextHopId: route.nextHopId,
+      action: 'forward', nextHopId,
       outHeader: { ...header, ttl: nextTtl, hops: hopsSoFar + 1 }, rawPassthrough: true, retransmit: false,
     };
   }
@@ -260,7 +264,7 @@ export class LinkStateRouter {
     this.state.revision++;
     if (srcIdx === undefined || n <= 1) return;
 
-    findRoutes(this.buf, nodeIds, idToIdx, lsaList, srcIdx, this.cfg, prevRoutes, this.routes,
+    this.transitHop = findRoutes(this.buf, nodeIds, idToIdx, lsaList, srcIdx, this.cfg, prevRoutes, this.routes,
       id => this.displayNames.get(id) ?? id);
   }
 

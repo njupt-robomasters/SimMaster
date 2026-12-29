@@ -1,19 +1,23 @@
 import {
-  type LinkStateAdvertisement, type LinkTransportKind, type MeshNodeId, type RoutingTableEntry,
+  type ForwardPacketHeader, type LinkStateAdvertisement, type LinkTransportKind, type MeshNodeId, type RoutingTableEntry,
   MAX_FORWARD_TTL, TRANSPORT_KINDS, canRelayCoreTraffic, formatPeerPathLabel,
 } from './OverlayTopologyModel';
 
 const INF = Number.POSITIVE_INFINITY;
 const TRANSPORT_INDEX: Readonly<Record<LinkTransportKind, number>> = { lan: 0, ipv6: 1, 'ipv4-direct': 2, turn: 3 };
 const rttBand = (ms: number) => Math.floor(ms / 5);
+// The first row holds the chosen destinations. A partial path of h hops
+// can accumulate loss 0..2h (tier 3 links are excluded), so it uses 2h+1
+// rows. The final hop is never extended.
+const frontierStart = (h: number) => 1 + h * h;
 
 /** Reused arrays keep routing allocations out of the per-edge relaxation loop. */
 export function allocateScratchBuffers(capacity: number) {
   const cap = Math.max(4, capacity);
-  const nn = cap * cap, slots = (MAX_FORWARD_TTL + 1) * cap;
+  const nn = cap * cap, slots = frontierStart(MAX_FORWARD_TTL) * cap;
   return {
     capacity: cap, relays: new Uint8Array(slots), rtt: new Float32Array(slots), loss: new Uint8Array(slots),
-    best: new Int32Array(cap), prev: new Int32Array(slots),
+    prev: new Int32Array(slots),
     canRelay: new Uint8Array(cap), rawRtt: new Float32Array(nn), rawTr: new Int8Array(nn),
     rawLoss: new Uint8Array(nn), adjLoss: new Uint8Array(nn), adjRtt: new Float32Array(nn), adjTr: new Int8Array(nn),
   };
@@ -22,10 +26,12 @@ export type RouterScratchBuffers = ReturnType<typeof allocateScratchBuffers>;
 
 function compare(
   relays: number, rtt: number, loss: number,
-  b: RouterScratchBuffers, other: number,
+  otherRelays: number, otherRtt: number, otherLoss: number,
 ): number {
-  return relays - b.relays[other] || rttBand(rtt) - rttBand(b.rtt[other]) || loss - b.loss[other];
+  return relays - otherRelays || rttBand(rtt) - rttBand(otherRtt) || loss - otherLoss;
 }
+
+export type TransitHop = (header: ForwardPacketHeader, ingress: MeshNodeId, ttl: number) => MeshNodeId | undefined;
 
 interface RouteMetrics {
   estimatedRttMs: number;
@@ -59,13 +65,57 @@ function retain(previous: RouteMetrics, next: RouteMetrics): boolean {
   return delta > 0 && delta < 15 && delta < previous.estimatedRttMs * 0.15;
 }
 
+/** Build the whole frontier or re-rank just one destination for a transit
+ * packet. The latter only rewrites its result row, never the saved prefixes. */
+function relax(
+  b: RouterScratchBuffers, n: number, src: number, layers: number, target?: number, prefixRtt = 0,
+): void {
+  const first = target ?? 0, stop = target === undefined ? n : target + 1;
+  if (target !== undefined) {
+    b.relays[target] = 255;
+    b.prev[target] = -1;
+  }
+  for (let hop = 1; hop <= layers; hop++) {
+    const start = frontierStart(hop - 1) * n, end = frontierStart(hop) * n;
+    let advanced = false;
+    for (let u = 0; u < n; u++) {
+      if (!b.canRelay[u]) continue;
+      for (let from = start + u; from < end; from += n) {
+        if (b.rtt[from] === INF) continue;
+        for (let v = first; v < stop; v++) {
+          const slot = u * n + v;
+          if (v === src || b.adjRtt[slot] === INF) continue;
+          const relays = b.relays[from] + Number(u !== src) + Number(b.adjTr[slot] === 3);
+          if (relays > b.relays[v]) continue;
+          const rtt = prefixRtt + b.rtt[from] + b.adjRtt[slot], loss = b.loss[from] + b.adjLoss[slot];
+          if (compare(relays, rtt, loss, b.relays[v], b.rtt[v], b.loss[v]) < 0) {
+            b.relays[v] = relays;
+            b.rtt[v] = rtt;
+            b.loss[v] = loss;
+            b.prev[v] = from;
+          }
+          if (target !== undefined || hop === layers) continue;
+          const dest = end + loss * n + v;
+          if (relays > b.relays[dest] || (relays === b.relays[dest] && rtt >= b.rtt[dest])) continue;
+          b.relays[dest] = relays;
+          b.rtt[dest] = rtt;
+          b.loss[dest] = loss;
+          b.prev[dest] = from;
+          advanced = true;
+        }
+      }
+    }
+    if (!advanced && target === undefined) break;
+  }
+}
+
 /** Count both peer relays and TURN servers. Device class never overrides delay or packet loss. */
 export function findRoutes(
   b: RouterScratchBuffers, nodes: readonly MeshNodeId[], indices: Map<MeshNodeId, number>,
   advertisements: readonly LinkStateAdvertisement[], src: number,
   cfg: { maxTtl: number; requireBidirectional: boolean }, previous: ReadonlyMap<MeshNodeId, RoutingTableEntry>,
   routes: Map<MeshNodeId, RoutingTableEntry>, nameOf: (id: MeshNodeId) => string,
-): void {
+): TransitHop {
   const n = advertisements.length;
   b.rawRtt.fill(-1, 0, n * n);
   b.adjRtt.fill(INF, 0, n * n);
@@ -95,51 +145,26 @@ export function findRoutes(
       b.adjTr[uv] = Math.max(b.rawTr[uv], b.rawTr[vu]);
     }
   }
-  // Keep one frontier per hop. A fast route with no remaining TTL must never
-  // prevent a shorter, slower route to the same relay from reaching another peer.
+  // RTT bands apply to the whole route. Two prefixes in the same band can
+  // diverge on the next edge, and two different bands can merge. For each
+  // hop count and loss, extend the fastest prefix with the fewest relays.
   const layers = Math.min(n - 1, cfg.maxTtl);
-  const slots = (layers + 1) * n;
+  const slots = frontierStart(layers) * n;
   b.relays.fill(255, 0, slots);
   b.rtt.fill(INF, 0, slots);
   b.loss.fill(255, 0, slots);
-  b.best.fill(-1, 0, n);
   b.prev.fill(-1, 0, slots);
-  b.relays[src] = b.rtt[src] = b.loss[src] = 0;
-  b.best[src] = src;
-  for (let hop = 1; hop <= layers; hop++) {
-    const base = hop * n;
-    let advanced = false;
-    for (let u = 0; u < n; u++) {
-      const from = base - n + u;
-      if (!b.canRelay[u] || b.rtt[from] === INF) continue;
-      for (let v = 0; v < n; v++) {
-        const slot = u * n + v;
-        if (v === src || b.adjRtt[slot] === INF) continue;
-        const relays = b.relays[from] + Number(u !== src) + Number(b.adjTr[slot] === 3);
-        const rtt = b.rtt[from] + b.adjRtt[slot], loss = b.loss[from] + b.adjLoss[slot];
-        const dest = base + v, best = b.best[v];
-        if (best >= 0 && relays > b.relays[best]) continue;
-        if (compare(relays, rtt, loss, b, dest) >= 0) continue;
-        b.relays[dest] = relays;
-        b.rtt[dest] = rtt;
-        b.loss[dest] = loss;
-        b.prev[dest] = from;
-        if (best < 0 || compare(relays, rtt, loss, b, best) < 0) b.best[v] = dest;
-        advanced = true;
-      }
-    }
-    if (!advanced) break;
-  }
+  b.relays[n + src] = b.rtt[n + src] = b.loss[n + src] = 0;
+  relax(b, n, src, layers);
   for (let v = 0; v < n; v++) {
-    const best = b.best[v];
-    if (v === src || best < 0) continue;
+    if (v === src || b.prev[v] < 0) continue;
     const targetId = nodes[v];
     let path: MeshNodeId[] = [];
-    for (let cur = best; cur !== -1; cur = b.prev[cur]) path.push(nodes[cur % n]);
+    for (let cur = v; cur !== -1; cur = b.prev[cur]) path.push(nodes[cur % n]);
     path.reverse();
     let metrics: RouteMetrics = {
-      estimatedRttMs: b.rtt[best], relayCount: b.relays[best],
-      usesTurn: b.relays[best] > path.length - 2, loss: b.loss[best],
+      estimatedRttMs: b.rtt[v], relayCount: b.relays[v],
+      usesTurn: b.relays[v] > path.length - 2, loss: b.loss[v],
     };
     const prior = previous.get(targetId);
     if (prior && prior.path.length === path.length && prior.path.some((id, i) => path[i] !== id)) {
@@ -157,4 +182,24 @@ export function findRoutes(
     };
     routes.set(targetId, { ...base, pathLabel: formatPeerPathLabel(base, nameOf) });
   }
+
+  // Relays must compare the same end-to-end bands as the sender. With TTL 4,
+  // the only branching suffixes follow one or two known edges. Reuse the
+  // bounded frontier and the current LSAs instead of changing packet headers.
+  return (header, ingress, ttl) => {
+    const hops = header.hops ?? 0;
+    const remaining = Math.min(ttl, layers - hops);
+    if (hops < 1 || remaining < 1) return;
+    const target = indices.get(header.targetId), last = indices.get(ingress), origin = indices.get(header.originId);
+    if (target === undefined || last === undefined || origin === undefined) return;
+    if (remaining === 1) return b.adjRtt[src * n + target] !== INF ? header.targetId : undefined;
+    const prefix = b.adjRtt[last * n + src] + (hops === 2 ? b.adjRtt[origin * n + last] : 0);
+    if (prefix === INF) return;
+    relax(b, n, src, remaining, target, prefix);
+    let best = b.prev[target];
+    if (best < 0) return;
+    if (best === n + src) return header.targetId;
+    while (b.prev[best] !== n + src) best = b.prev[best];
+    return nodes[best % n];
+  };
 }
