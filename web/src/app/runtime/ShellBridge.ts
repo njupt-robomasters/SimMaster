@@ -26,6 +26,7 @@ export class ShellBridge {
     private readonly hil: McuHilClient,
   ) {}
 
+  private handoffGeneration = 0;
   private handoffTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
   parkedAudioByHandoff = false;
   manualUpdateCheckInFlight = false;
@@ -132,6 +133,7 @@ export class ShellBridge {
       const st = useAppStore.getState();
       if (st.desktopHandoffState.status === 'requesting') {
         this.connection.clearRetryTimer();
+        this.context.localEngine.cancelProbe();
         st.setDesktopHandoffState(
           markDesktopHandoffNotInstalled(st.desktopHandoffState, 'desktop-not-detected'),
         );
@@ -165,12 +167,13 @@ export class ShellBridge {
     this.connection.clearRetryTimer();
     this.clearHandoffTimeoutTimer();
 
+    const generation = ++this.handoffGeneration;
     const nextState = beginDesktopHandoff(useAppStore.getState().desktopHandoffState);
     useAppStore.getState().setDesktopHandoffState(nextState);
 
     this.startHandoffFallbackTimer();
     const welcome = await this.context.localEngine.probeAndConnect({ mode: 'manual-full' }).catch(() => null);
-    if (this.context.disposed) return;
+    if (this.context.disposed || generation !== this.handoffGeneration) return;
     const st = useAppStore.getState();
     if (st.desktopHandoffState.status !== 'requesting') return;
     this.clearHandoffTimeoutTimer();
@@ -186,6 +189,9 @@ export class ShellBridge {
   }
 
   reclaimFromDesktop(): void {
+    this.handoffGeneration++;
+    if (useAppStore.getState().desktopHandoffState.status === 'requesting')
+      this.context.localEngine.cancelProbe();
     this.connection.clearRetryTimer();
     this.clearHandoffTimeoutTimer();
     this.hil.clearMcuConfigDebounceTimer();

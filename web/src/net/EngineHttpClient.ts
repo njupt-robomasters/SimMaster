@@ -21,9 +21,10 @@ export function pairedEndpoint(address: string, token: string) {
 const httpOptions = { credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer' } as const;
 
 // Only called for an explicitly selected local engine. No cookies or persistent credentials.
-export async function requestLocalSession(port: number, timeoutMs: number): Promise<string> {
+export async function requestLocalSession(port: number, timeoutMs: number, signal?: AbortSignal): Promise<string> {
   const root = `http://127.0.0.1:${port}`;
-  const options = { ...httpOptions, signal: AbortSignal.timeout(timeoutMs) };
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const options = { ...httpOptions, signal: signal ? AbortSignal.any([signal, timeout]) : timeout };
   const response = await fetch(root + '/v1/session', {
     ...options, method: 'POST', headers: { 'X-SimMaster-Client': '1' },
   });

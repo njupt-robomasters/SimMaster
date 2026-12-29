@@ -366,6 +366,8 @@ export class LocalEngineClient {
   private pending = new Map<string, PendingRequest>();
   private activeProbePromise: Promise<EngineWelcomePayload | null> | null = null;
   private probingActive = false;
+  private probeGeneration = 0;
+  private pendingDial: AbortController | null = null;
   private activeConnectPromise: Promise<EngineWelcomePayload> | null = null;
   private activeConnectPort: number | null = null;
   private lastWelcome: EngineWelcomePayload | null = null;
@@ -560,6 +562,8 @@ export class LocalEngineClient {
     if (this.isConnected()) {
       return null;
     }
+    const generation = this.probeGeneration;
+    if (this.activeProbePromise) return this.activeProbePromise;
     if (this.activeConnectPromise) {
       try {
         const welcome = await this.activeConnectPromise;
@@ -567,9 +571,7 @@ export class LocalEngineClient {
       } catch {
         // Fall through to port-range probe if targeted connect failed.
       }
-      if (this.isConnected()) {
-        return null;
-      }
+      if (generation !== this.probeGeneration || this.isConnected()) return null;
     }
     if (this.activeProbePromise) {
       return this.activeProbePromise;
@@ -602,6 +604,7 @@ export class LocalEngineClient {
       this.updateSnapshot({ status: 'probing', lastError: null });
 
       for (const port of portsToProbe) {
+        if (generation !== this.probeGeneration) return null;
         if (this.isConnected()) {
           return this.lastWelcome;
         }
@@ -609,6 +612,7 @@ export class LocalEngineClient {
           const welcome = await this.connectToPort(port, this.probeTimeoutMs);
           return welcome;
         } catch (error) {
+          if (generation !== this.probeGeneration) return null;
           if (error instanceof Error && error.message === 'ENGINE_UPGRADE_REQUIRED') {
             this.updateSnapshot({ status: 'disconnected', lastError: error.message });
             return null;
@@ -636,11 +640,13 @@ export class LocalEngineClient {
     };
 
     this.probingActive = true;
-    this.activeProbePromise = runProbe().finally(() => {
+    const probe = runProbe().finally(() => {
+      if (this.activeProbePromise !== probe) return;
       this.probingActive = false;
       this.activeProbePromise = null;
     });
-    return this.activeProbePromise;
+    this.activeProbePromise = probe;
+    return probe;
   }
 
   async connectToPort(
@@ -655,7 +661,9 @@ export class LocalEngineClient {
       if (this.activeConnectPort === port) {
         return this.activeConnectPromise;
       }
+      const generation = this.probeGeneration;
       await this.activeConnectPromise.catch(() => {});
+      if (generation !== this.probeGeneration) throw new Error('Engine connection cancelled');
       if (this.isConnected() && this.snapshot.connectedPort === port && this.lastWelcome) {
         return this.lastWelcome;
       }
@@ -663,9 +671,10 @@ export class LocalEngineClient {
 
     const runConnect = async (): Promise<EngineWelcomePayload> => {
       if (this.ws || this.snapshot.status === 'connected') {
-        this.disconnect();
+        this.closeConnection();
       }
       const myEpoch = ++this.connectEpoch;
+      const dial = this.pendingDial = new AbortController();
 
       const WsCtor =
         this.wsCtor ??
@@ -686,7 +695,7 @@ export class LocalEngineClient {
           if (this.clientKind === 'electron' || this.host !== '127.0.0.1') {
             throw new Error('Private engine credential required');
           }
-          token = await requestLocalSession(port, timeoutMs);
+          token = await requestLocalSession(port, timeoutMs, dial.signal);
           if (myEpoch !== this.connectEpoch) throw new Error('Engine connection superseded');
         }
         socket = await new Promise<EngineWebSocketLike>((resolve, reject) => {
@@ -713,6 +722,15 @@ export class LocalEngineClient {
             return;
           }
 
+          const abort = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            ws.close();
+            reject(new Error('Engine connection cancelled'));
+          };
+          if (dial.signal.aborted) return abort();
+          dial.signal.addEventListener('abort', abort, { once: true });
           ws.onopen = () => {
             if (!settled) {
               settled = true;
@@ -793,7 +811,7 @@ export class LocalEngineClient {
         return welcome;
       } catch (err) {
         if (myEpoch === this.connectEpoch) {
-          this.disconnect();
+          this.closeConnection();
           this.updateSnapshot({ lastError: err instanceof Error ? err.message : String(err) });
         }
         throw err;
@@ -805,13 +823,30 @@ export class LocalEngineClient {
       if (this.activeConnectPromise === promise) {
         this.activeConnectPromise = null;
         this.activeConnectPort = null;
+        this.pendingDial = null;
       }
     });
     this.activeConnectPromise = promise;
     return promise;
   }
 
+  cancelProbe(): void {
+    if (this.probingActive && (this.snapshot.status === 'probing' || this.snapshot.status === 'handshaking'))
+      this.disconnect();
+  }
+
   disconnect(): void {
+    this.probeGeneration++;
+    this.activeProbePromise = null;
+    this.probingActive = false;
+    this.activeConnectPromise = null;
+    this.activeConnectPort = null;
+    this.pendingDial?.abort();
+    this.pendingDial = null;
+    this.closeConnection();
+  }
+
+  private closeConnection(): void {
     this.http = null;
     if (this.paired) {
       this.paired = false;
@@ -1161,7 +1196,7 @@ export class LocalEngineClient {
     };
     socket.onclose = () => {
       if (this.ws === socket) {
-        this.disconnect();
+        this.closeConnection();
       }
     };
   }

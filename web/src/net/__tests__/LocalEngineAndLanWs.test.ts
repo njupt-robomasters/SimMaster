@@ -233,6 +233,48 @@ describe('LocalEngineClient & SMIC framing', () => {
     expect(client.isConnected()).toBe(false);
   });
 
+  it('cancels an unfinished session request and stops the entire probe before an immediate retry', async () => {
+    const pending: AbortSignal[] = [];
+    const request = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
+      pending.push(init.signal!);
+      init.signal!.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
+    }));
+    vi.stubGlobal('fetch', request);
+    vi.stubGlobal('WebSocket', class {});
+    try {
+      const client = new LocalEngineClient({ clientKind: 'browser', probeTimeoutMs: 1500 });
+      const first = client.probeAndConnect();
+      const joined = client.probeAndConnect();
+      client.cancelProbe();
+      expect(pending[0].aborted).toBe(true);
+      const second = client.probeAndConnect();
+      await expect(Promise.all([first, joined])).resolves.toEqual([null, null]);
+      expect(client.isConnecting()).toBe(true);
+      expect(pending[1].aborted).toBe(false);
+      client.disconnect();
+      await expect(second).resolves.toBeNull();
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(client.isConnecting()).toBe(false);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('cancels a pending WebSocket dial without contacting the next engine port', async () => {
+    const opened = vi.fn();
+    const close = vi.fn();
+    class Dial {
+      constructor() { opened(); }
+      close = close;
+    }
+    const client = new LocalEngineClient({
+      clientKind: 'browser', WebSocketImpl: Dial as unknown as new () => EngineWebSocketLike,
+    });
+    const probe = client.probeAndConnect();
+    client.disconnect();
+    await expect(probe).resolves.toBeNull();
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps pure web startup silent probe clean (0 attempts on remote host, 1 attempt on localhost:18740, no scans on Electron, full scan on manual-full)', async () => {
     const attemptedUrls: string[] = [];
 
