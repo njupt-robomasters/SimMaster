@@ -101,9 +101,15 @@ export function applyDirectController(
   // Let the legs damp pitch and roll before spending a queued jump. Repeated
   // held jumps also need a loaded wheel, so a glancing contact cannot relaunch
   // the chassis. Keep a fresh press and the existing coyote window immediate.
-  const settling = bindings.isBalanceWheelLeg && guard.isGrounded && state.jumpBufferTimer > 0 &&
-    ((req.jump && guard.traction < 0.5) ||
-      Math.hypot(data.qvel[bindings.rootDofAdr + 3], data.qvel[bindings.rootDofAdr + 4]) > 0.25);
+  let settling = false;
+  if (bindings.isBalanceWheelLeg && guard.isGrounded && state.jumpBufferTimer > 0) {
+    const angular = bindings.rootDofAdr + 3;
+    // A steady spin can have a transverse component. Allow the spin axis
+    // about 3.4 degrees of deviation from body Z, using actual angular speed.
+    const tiltRateLimit = state.isSpinning ? Math.max(0.25, Math.abs(data.qvel[angular + 2]) * 0.06) : 0.25;
+    settling = (req.jump && guard.traction < 0.5) ||
+      Math.hypot(data.qvel[angular], data.qvel[angular + 1]) > tiltRateLimit;
+  }
   const jumpSpeed = consumeBufferedJump(
     state, dt, guard.isGrounded && !settling, jumpJustPressed, kin.canJump && driveActive, req.jumpHeightM,
   );

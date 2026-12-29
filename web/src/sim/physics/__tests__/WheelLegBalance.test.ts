@@ -29,6 +29,8 @@ describe('wheel-leg ground balance', () => {
     ['hold jump', 'middle', [[2, 1], [60, 1, true]], 2, 15],
     ['repeated backward jumps', 'low', [[24, -1], [240, -1, true]], 5, 45],
     ['repeated forward jumps', 'middle', [[24, 1], [240, 1, true]], 5, 45],
+    ['positive spin', 'middle', [[24, 1, false, 1], [240, 1, true, 1]], 6, 15],
+    ['negative spin', 'middle', [[24, 1, false, -1], [240, 1, true, -1]], 6, 15],
   ] as const)('keeps the chassis upright through %s and still launches', async (_, stance, steps, minJumps, maxTilt) => {
     const engine = new MujocoDirectEngine();
     try {
@@ -40,10 +42,10 @@ describe('wheel-leg ground balance', () => {
       for (let i = 0; i < 30; i++) engine.step(base);
       const { guard } = engine as unknown as PhysicsProbe;
       let peak = 0, jumps = 0, tilt = 0;
-      for (const [count, moveForward, jump = false] of [...steps, [120, 0] as const]) {
+      for (const [count, moveForward, jump = false, spinDirection = 0] of [...steps, [120, 0] as const]) {
         for (let i = 0; i < count; i++) {
           const previousLockout = guard.jumpLockoutTimer;
-          const state = engine.step({ ...base, moveForward, jump, jumpJustPressed: jump })!;
+          const state = engine.step({ ...base, moveForward, spinDirection, jump, jumpJustPressed: jump })!;
           tilt = tiltDegrees(state.orientation);
           peak = Math.max(tilt, peak);
           if (guard.jumpLockoutTimer > previousLockout) jumps++;
