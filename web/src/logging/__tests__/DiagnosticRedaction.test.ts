@@ -24,6 +24,53 @@ async function unpack(log: OfflineLogger, text = '') {
 }
 
 describe('privacy across diagnostic ZIP members', () => {
+  it.each(['643210', '1234-5678-9012', '10.0.0.1'])('redacts system and relay usernames and preserves the whole alias for %s and a suffix', async prefix => {
+    const log = logger();
+    try {
+      const displayName = prefix + ' Flight Crew';
+      const text = [
+        'Username: relay-operator',
+        'systemUserName=local-pilot',
+        'desktopSystemUsername=local-observer',
+        'Connected ' + displayName + ' over a relay',
+        'raw event {"username":"relay-operator","credential":"relay-secret"}',
+      ].join('\n');
+      log.warn('NET', text, { systemUserName: 'local-pilot', desktopSystemUsername: 'local-observer', iceServers: [
+        { username: 'relay-operator', credential: 'relay-secret' },
+      ], displayName });
+      const { all, events, read } = await unpack(log, text);
+      expect(all).not.toMatch(/relay-operator|local-pilot|local-observer|Flight Crew|relay-secret/);
+      expect(all).not.toContain(prefix);
+      const { ctx } = events.at(-1);
+      expect(ctx.iceServers[0].username).toMatch(/^\[anon-\d+\]$/);
+      expect(ctx.iceServers[0].username).not.toBe(ctx.systemUserName);
+      expect(read('logs/desktop.log')).toContain('Connected ' + ctx.displayName + ' over a relay');
+    } finally {
+      log.dispose();
+    }
+  });
+
+  it('applies the same aliases to renderer metadata and cache bundle identifiers without changing the schema', async () => {
+    const log = logger();
+    try {
+      log.warn('RENDER', 'Unavailable GPU', { displayName: 'Falcon Pilot' });
+      log.updateEnvironment({ renderBackend: 'Vulkan on 192.168.1.7 (Falcon Pilot)' });
+      log.setAssetCacheSummaryProvider(async () => ({
+        totalCachedBytes: 7, totalCachedFiles: 1, bundles: [
+          { bundleId: 'robot/Falcon Pilot', cachedFiles: 1, totalFiles: 1, cachedBytes: 7, totalBytes: 7, isComplete: true },
+        ],
+      }));
+      const { all, events, read } = await unpack(log);
+      expect(all).not.toMatch(/Falcon Pilot|192\.168\.1\.7/);
+      const alias = events.at(-1).ctx.displayName;
+      expect(JSON.parse(read('state/environment.json')).renderBackend).toContain(alias);
+      expect(JSON.parse(read('state/asset-cache.json')).bundles[0].bundleId).toBe('robot/' + alias);
+      expect(read('summary.md')).toContain('1 bundles · 1 files · 7 B');
+    } finally {
+      log.dispose();
+    }
+  });
+
   it('removes engine handshake credentials, pairing codes, launch arguments and home directories', async () => {
     const log = logger();
     try {
@@ -100,7 +147,7 @@ describe('privacy across diagnostic ZIP members', () => {
   it('keeps keys distinct and aliases consistent across maps, free text and fields', async () => {
     const log = logger();
     try {
-      log.getPrivateLabels = () => [{ displayName: 'a' }, { displayName: 'anon' }, { displayName: 'current' }];
+      log.getPrivateLabels = () => [{ displayName: 'a' }, { displayName: 'anon' }, { displayName: 'current' }, { displayName: '192' }];
       const uid = '1234-5678-9012', ip1 = '192.168.1.44', ip2 = '10.22.0.88';
       log.warn('USER', 'Shared Pilot connected, Old Pilot. 玩家折云已上线, Sky 612345.', { playerName: '折云', nickname: 'Sky 612345' });
       log.warn('CAMERA', 'nickname=Jane, User joined', { nickname: 'Jane' });
@@ -120,7 +167,8 @@ describe('privacy across diagnostic ZIP members', () => {
       expect(network.ctx.mapByName).toEqual({ [join.ctx.nickname]: 'view' });
       expect(network.ctx.routeByUid).toEqual({ [network.ctx.uid]: 'TURN' });
       expect(Object.values(network.ctx.mapByIP)).toEqual([11, 22]);
-      const ipAlias = Object.keys(network.ctx.mapByIP)[1];
+      const [firstIpAlias, ipAlias] = Object.keys(network.ctx.mapByIP);
+      expect(firstIpAlias).toMatch(/^\[anon-\d+\]$/);
       expect(read('logs/engine.log')).toBe(network.ctx.displayName + ' joined from ' + ipAlias + ', uid=' + network.ctx.uid);
       expect(JSON.parse(read('state/samples.json')).current).toHaveProperty('generation');
       expect(JSON.parse(read('state/environment.json'))).toMatchObject({

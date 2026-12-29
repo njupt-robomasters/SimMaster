@@ -65,17 +65,18 @@ export function buildDiagnosticBundle({
   const exportedAtIso = new Date(Number.isFinite(nowMs) ? nowMs : Date.now()).toISOString();
   const privacy = new DiagnosticPrivacy();
   const runtime = redactSensitiveData(runtimeState);
-  privacy.index(rawRecords, [runtime, labels, localEngineLogs]);
+  privacy.index(rawRecords, [runtime, labels, localEngineLogs, env, assetCache]);
   const sanitizedRuntimeState = privacy.value(runtime);
   const records = rawRecords.map(record => privacy.record(record));
 
   const envSnapshot: DiagnosticEnvironmentInfo = {
     ...env,
+    renderBackend: privacy.text(env.renderBackend),
     gpuName: privacy.text(env.gpuName),
     userAgent: privacy.text(env.userAgent),
     platform: privacy.text(env.platform),
     sampledAtIso: exportedAtIso,
-    webrtcPath: runtime?.room ? env.webrtcPath : 'n/a',
+    webrtcPath: runtime?.room ? privacy.text(env.webrtcPath) : 'n/a',
     cachedBundlesCount: assetCache.status === 'ok'
       ? assetCache.bundles.filter((b) => b.isComplete && b.totalFiles > 0).length
       : null,
@@ -108,7 +109,13 @@ export function buildDiagnosticBundle({
     2,
   );
 
-  const assetCacheJson = safeJsonStringify({ ...assetCache, sampledAtIso: exportedAtIso }, 2);
+  const assetCacheJson = safeJsonStringify({
+    ...assetCache,
+    ...(assetCache.status === 'ok' && {
+      bundles: assetCache.bundles.map(bundle => ({ ...bundle, bundleId: privacy.text(bundle.bundleId) })),
+    }),
+    sampledAtIso: exportedAtIso,
+  }, 2);
 
   const fileEntries: Array<[string, string]> = [
     ['events.jsonl', eventsJsonl],

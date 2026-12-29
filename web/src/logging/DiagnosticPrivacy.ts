@@ -7,15 +7,19 @@ const UID = /(?<!\d)\d{4}-\d{4}-\d{4}(?!\d)/;
 const ROOM = /(?<![a-zA-Z0-9])\d{6}(?![a-zA-Z0-9])/;
 const IPV4 = /\b(?:(?:10|127)\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)(?:\.\d{1,3}){2}\b/;
 const IPV6 = /\b(?:[fF][eE][89abAB][\da-fA-F]|[fF][cdCD][\da-fA-F]{2}):[\da-fA-F:]+(?:%[\w.-]+)?|(?<![\da-fA-F:])::1\b/;
-const IDENTIFIERS = [PLACEHOLDER, UID, ROOM, IPV4, IPV6].map(re => re.source);
+const IDENTIFIER = [UID, ROOM, IPV4, IPV6].map(re => re.source).join('|');
+const IDENTIFIER_PREFIX = new RegExp('^(?:' + IDENTIFIER + ')');
+function identifiers(extended: string[] = [], names: string[] = []) {
+  return new RegExp([PLACEHOLDER.source, ...extended, IDENTIFIER, ...names].join('|'), 'gu');
+}
 const AUTH_HEADER = /\b(?:proxy-authorization|authorization|set-cookie|cookie|sec-websocket-protocol|x-simmaster-client)\s*:\s*[^\r\n]*/gi;
 const AUTH_TOKEN = /\b(?:auth|ticket)\.[\w-]+(?:\.[\w-]+)*|\bBearer\s+[\w.~+/-]+=*/gi;
 const CLI_SECRET = /--(?:session-token|pairing-code|password|token)(?:["']?\s*,\s*|\s*=\s*|\s+)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s&,;]+)/gi;
 const HOME = /(?:[a-z]:)?[\\/]+(?:Users|home)[\\/]+[^\\/\r\n"'<>|,;]+/gi;
 const SECRET = /((?:password|passwd|pwd|secret|token|ticket|x-simmaster-client|asset[ _-]?session|pairing[ _-]?(?:code|passphrase)|session[ _-]?token|private[ _-]?key(?:b64)?|identity[ _-]?code|credential|authorization|api[ _-]?key|turn[ _-]?key|cookie|ice-pwd|配对口令)["']?\s*[:=：]\s*)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s&,;]+)/gi;
-const FIELD_KEY = /^(?:displayName|nickname|playerName|hostName|roomName|roomCode|peerId|publicPlayerId|roomId|uid|昵称|房间名)$/i;
+const FIELD_KEY = /^(?:displayName|nickname|(?:(?:desktop)?system)?userName|playerName|hostName|roomName|roomCode|peerId|publicPlayerId|roomId|uid|昵称|房间名)$/i;
 // Unquoted display names can contain spaces. An ID ends at the next space.
-const FIELD = /(?<!\w)((?:displayName|nickname|playerName|hostName|roomName|昵称|房间名)["']?[ \t]*[:=：][ \t]*)("(?:\\.|[^"\\])*"|'[^']*'|[^,;&|\r\n}]+?(?=[ \t]+[\w.-]+[ \t]*[:=]|[,;&|\r\n}]|$))|(?<!\w)((?:roomCode|peerId|publicPlayerId|roomId|uid)["']?[ \t]*[:=：][ \t]*)("[^"]*"|'[^']*'|[^\s&,;]+)/gi;
+const FIELD = /(?<!\w)((?:displayName|nickname|(?:(?:desktop)?system)?userName|playerName|hostName|roomName|昵称|房间名)["']?[ \t]*[:=：][ \t]*)("(?:\\.|[^"\\])*"|'[^']*'|[^,;&|\r\n}]+?(?=[ \t]+[\w.-]+[ \t]*[:=]|[,;&|\r\n}]|$))|(?<!\w)((?:roomCode|peerId|publicPlayerId|roomId|uid)["']?[ \t]*[:=：][ \t]*)("[^"]*"|'[^']*'|[^\s&,;]+)/gi;
 const SDP = /(?:^|[\r\n]|\\n)(?:v=0|[a-z]=.*(?:ICE|IN IP|m=)|a=(?:candidate|ice-|fingerprint|mid:|setup:|sctp-port:))|candidate:\d+\s+\d+\s+(?:udp|tcp)/i;
 
 function fieldValue(field: RegExpMatchArray): string {
@@ -29,7 +33,7 @@ function fieldValue(field: RegExpMatchArray): string {
 /** Aliases live only for the duration of one export, never in the persisted log or across ZIPs. */
 export class DiagnosticPrivacy {
   private readonly aliases = new Map<string, string>();
-  private identifiers = new RegExp(IDENTIFIERS.join('|'), 'gu');
+  private identifiers = identifiers();
 
   private alias(value: string): string {
     if (!value || PLACEHOLDER.exec(value)?.[0] === value) return value;
@@ -60,19 +64,23 @@ export class DiagnosticPrivacy {
       if (!contextJson) continue;
       try { this.collect(JSON.parse(contextJson)); } catch { this.collect(contextJson); }
     }
-    const values = [...this.aliases.keys()].filter(v => v.length <= 128 && UID.exec(v)?.[0] !== v && ROOM.exec(v)?.[0] !== v)
-      .sort((a, b) => b.length - a.length).map(v => v.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&'));
-    // Match labels once at word boundaries. A nickname such as "a" must not
-    // change the spelling of diagnostics or another player's [anon-N] alias.
-    if (values.length) {
-      const names = values.map(v => {
-        // Chinese names are commonly adjacent to other text without spaces.
-        if (/\p{Script=Han}/u.test(v)) return v;
-        const word = v.length === 1 ? '[\\p{Script=Latin}\\p{N}_/-]' : '[\\p{Script=Latin}\\p{N}_]';
-        return '(?<!' + word + ')' + v + '(?!' + word + ')';
-      });
-      this.identifiers = new RegExp([...IDENTIFIERS, ...names].join('|'), 'gu');
+    const extended: string[] = [], names: string[] = [];
+    for (const value of [...this.aliases.keys()].sort((a, b) => b.length - a.length)) {
+      if (value.length > 128) continue;
+      const prefix = IDENTIFIER_PREFIX.exec(value)?.[0];
+      if (prefix === value) continue;
+      // Match "643210 Pilot" as a whole before a room code. A shorter name
+      // such as "10" must still lose to the full address in "10.0.0.1".
+      const target = prefix ? extended : names;
+      const literal = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      // Chinese names are commonly adjacent to other text without spaces.
+      if (/\p{Script=Han}/u.test(value)) target.push(literal);
+      else {
+        const word = value.length === 1 ? '[\\p{Script=Latin}\\p{N}_/-]' : '[\\p{Script=Latin}\\p{N}_]';
+        target.push('(?<!' + word + ')' + literal + '(?!' + word + ')');
+      }
     }
+    this.identifiers = identifiers(extended, names);
   }
 
   private plain(text: string): string {
