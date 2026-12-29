@@ -119,17 +119,18 @@ describe('SRF2 scene data', () => {
     const frame = createSampleFrame();
     frame.robots = [];
     const shot = frame.projectiles[0];
-    frame.projectiles = Array.from({ length: 1500 }, (_, id) => ({
+    const projectiles: (typeof shot)[] = Array.from({ length: 1500 }, (_, id) => ({
       ...shot, id, position: { x: id / 10, y: 0, z: .0084 }, isResting: true,
     }));
+    frame.projectiles = projectiles;
     const first = encoder.encode(frame, 1, 1);
     const offset = 24 + 48;
     const view = new DataView(first.buffer);
     expect(view.getUint16(offset, true)).toBe(1500);
     expect(view.getUint16(offset + 2, true)).toBe(1500);
-    frame.projectiles.push(shot);
-    frame.projectiles[111].position.y = 1; // intermediate frame skipped under pressure
-    frame.projectiles[111].position.y = 2;
+    projectiles.push(shot);
+    projectiles[111].position.y = 1; // intermediate frame skipped under pressure
+    projectiles[111].position.y = 2;
     const delta = encoder.encode(frame, 1, 3);
     expect(delta.buffer).toBe(first.buffer);
     expect(delta.length).toBe(offset + 4 + 16 + 28 + 2);
@@ -141,10 +142,10 @@ describe('SRF2 scene data', () => {
     encoder.reset(); // WebSocket.send failed
     expect(encoder.encode(frame, 1, 4).length).toBe(first.length + 28);
     expect(view.getUint16(offset + 2, true)).toBe(1501);
-    frame.projectiles.length = 53;
+    projectiles.length = 53;
     expect(encoder.encode(frame, 1, 5).length).toBe(offset + 6);
     expect(view.getUint16(offset, true)).toBe(53);
-    frame.projectiles.push({ ...shot, isResting: true });
+    projectiles.push({ ...shot, isResting: true });
     expect(encoder.encode(frame, 1, 6).length).toBe(offset + 6 + 16);
     expect(view.getUint16(offset + 4, true)).toBe(53);
   });
