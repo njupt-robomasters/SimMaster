@@ -72,7 +72,9 @@ SimMaster 采用清单驱动的机器人描述体系，能力、关节、挂点�
 
 - **GLB**：符合 glTF 2.0 二进制规范，单内置 Buffer（不含外部 URI），支持 `EXT_meshopt_compression` 的虚拟解压缓冲。包含 `base_link` 节点且总节点数 `<= 28`。
 - **`links`**：将可视化连杆名绑定到 `syncJoints` 中的关节、`axis` 旋转/平移轴、`scale`、`slide` 与 `rest`，必须覆盖 `syncJoints` 中的每一项。
-- **`materials`**：须覆盖 GLB 中的全部材质名，记录所属 `partId` 与 `materialGroup`（支持 `plate`、`cnc`、`armor_body`、`armor_led`、`sticker`、`motor`、`rubber`、`led_housing`、`health_bar`、`aux_led`）。
+- **`materials`**：须覆盖 GLB 中的全部材质名，记录所属 `partId` 与 `materialGroup`（支持 `plate`、`cnc`、`armor_body`、`armor_led`、`sticker`、`motor`、`rubber`、`friction_rubber`、`led_housing`、`health_bar`、`aux_led`）。
+- **加工面**：按单件区分。正反两面加工、通孔、沉孔或同轴台阶孔均归板材 `plate`。另有侧向钻孔、斜面加工等多向特征时归 `cnc`。外轮廓厚度、网格三角面数量不决定分组。
+- **固定件**：底盘轮胎 `rubber` 为黑色橡胶，发射摩擦轮 `friction_rubber` 为白色橡胶。轮毂和驱动电机分别建组。电机 `motor`、裁判系统外壳 `armor_body` 和灯条外壳 `led_housing` 固定黑色阳极氧化。保留灯窗、血条、贴纸的独立分组。仅 `plate` 和 `cnc` 随玩家设置变化。
 - **可选 905 nm 近红外参数**：每个材质条目支持附加可选 `nir905` 对象（`rhoD`、`ks`、`sigmaS`、`alpha`、`gRetro`、`tGlass`），用于激光雷达反射率扩展。
 
 ### 可选尾部灯条（`mounts.rearLed`）
