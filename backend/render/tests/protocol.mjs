@@ -247,6 +247,30 @@ try {
     assert.equal(second.readBigUInt64LE(16), stamp(2));
     assert.ok(!first.subarray(32).equals(second.subarray(32)), 'Robot appearance was not updated');
     png('appearance', second.subarray(32), width, height);
+    if (session.backend === 'Metal') {
+      // Same pose and optics. Measure patches rather than single texels:
+      // a frame can change with no actual finish change (e.g. temporal noise).
+      const patch = (bgra, x0, y0, w, h) => {
+        const sum = [0, 0, 0];
+        for (let y = y0; y < y0 + h; y++) {
+          for (let x = x0; x < x0 + w; x++) {
+            const p = (y * width + x) * 4;
+            for (let i = 0; i < 3; i++) sum[i] += bgra[p + 2 - i];
+          }
+        }
+        return sum.map(v => Math.round(v / (w * h)));
+      };
+      const amber = second.subarray(32);
+      const mattePlate = patch(image, 463, 184, 34, 36);
+      const amberPlate = patch(amber, 463, 184, 34, 36);
+      const anodized = patch(amber, 431, 252, 19, 37);
+      const raw = patch(image, 431, 252, 19, 37);
+      console.log({ mattePlate, amberPlate, raw, anodized });
+      assert.ok(Math.max(...mattePlate) < 46, 'Matte plate washed out');
+      const [r, g, b] = amberPlate;
+      assert.ok(r > 140 && r > g + 15 && g > b + 45, 'Amber plate too dark or desaturated');
+      assert.ok(raw[1] > anodized[1] + 20 && anodized[1] < 37, 'CNC finish response');
+    }
 
     const balls = frame.projectiles;
     settings.mainImaging = { ispProfile: 'custom', autoExposure: false, exposureMs: 10, gainDb: 4, delayMs: 40 };
