@@ -188,7 +188,7 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     for (const label of [
       '控制规则', '允许游戏直控', '哨兵手动控制', '机器人参数跟随房主和管理员', '允许一键扶正',
       '允许一键回出生点', '小地图可见性', '关闭', '仅己方',
-      '全图可见', '头顶血条', '显示敌方信息', '允许额外视角',
+      '全部可见', '头顶血条', '显示敌方信息', '允许额外视角',
     ]) {
       expect(text).toContain(label);
     }
@@ -206,7 +206,7 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     expect(ruleSpy).toHaveBeenCalledWith(expect.objectContaining({ showEnemyInfo: !prevEnemyInfo }));
 
     const allMapTab = Array.from(popover.querySelectorAll('button[role="tab"]')).find(
-      (b) => b.textContent?.trim() === '全图可见'
+      (b) => b.textContent?.trim() === '全部可见'
     )!;
     clickEl(allMapTab);
     expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(2);

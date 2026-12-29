@@ -209,16 +209,13 @@ describe('Minimap fairness visibility filtering', () => {
     { robotId: 103, team: 'blue', x: -2, y: -1, yawRad: Math.PI, isAlive: true },
   ];
 
-  it('mode 0 (official) hides unspotted enemies from players and shows spotted ones', () => {
-    const hidden = filterVisibleRobotsForMinimap(sampleRobots, 'red', 0);
-    expect(hidden.map((r) => r.robotId)).toEqual([1, 3]);
-
-    const spotted = filterVisibleRobotsForMinimap(sampleRobots, 'red', 0, new Set([103]));
-    expect(spotted.map((r) => r.robotId)).toEqual([1, 3, 103]);
+  it('mode 0 never reveals a player marker, including the local robot', () => {
+    expect(filterVisibleRobotsForMinimap(sampleRobots, 'red', 0)).toEqual([]);
+    expect(filterVisibleRobotsForMinimap(sampleRobots, 'blue', 0)).toEqual([]);
   });
 
-  it('mode 1 (team) strictly hides all enemy robots even if spotted', () => {
-    const blueView = filterVisibleRobotsForMinimap(sampleRobots, 'blue', 1, new Set([1, 3]));
+  it('mode 1 only shows allies', () => {
+    const blueView = filterVisibleRobotsForMinimap(sampleRobots, 'blue', 1);
     expect(blueView.map((r) => r.robotId)).toEqual([101, 103]);
   });
 

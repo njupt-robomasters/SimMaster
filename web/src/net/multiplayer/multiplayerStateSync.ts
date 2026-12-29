@@ -1,6 +1,7 @@
 import { readSeatVehicles, type SeatVehicles } from '@/sim/seatVehicles';
 import {
   DEFAULT_LOBBY_RULES,
+  MinimapVisibilityMode,
   MatchStage,
   createDefaultMatchFormations,
   getDefaultLobbyRulesForMode,
@@ -100,10 +101,9 @@ export function sanitizeLobbyRules(
   const r = raw as Record<string, unknown>;
   const minimapRaw = r.minimapVisibility;
   const minimapVisibility =
-    typeof minimapRaw === 'number' &&
-    Number.isSafeInteger(minimapRaw) &&
-    minimapRaw >= 0 &&
-    minimapRaw <= 2
+    minimapRaw === MinimapVisibilityMode.Off ||
+    minimapRaw === MinimapVisibilityMode.TeamOnly ||
+    minimapRaw === MinimapVisibilityMode.Both
       ? minimapRaw
       : fallback.minimapVisibility;
   return {
@@ -182,7 +182,7 @@ const PROTO3_ZERO_LOBBY_RULES: LobbyRules = {
   allowManualSentryControl: false,
   allowRobotUpright: false,
   allowDebugMode: false,
-  minimapVisibility: 0,
+  minimapVisibility: MinimapVisibilityMode.Off,
   allowOverheadHealthBars: false,
   showEnemyInfo: false,
   allowReturnToSpawn: false,

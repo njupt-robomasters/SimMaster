@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Play } from 'lucide-react';
-import { getDefaultLobbyRulesForMode, type ArenaId, type LobbyRules } from '@/contracts';
+import { getDefaultLobbyRulesForMode, type ArenaId, type LobbyRules, type MinimapVisibilityMode } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { useAppStore } from '@/store';
@@ -15,7 +15,7 @@ import {
   TacticalToggleRow,
   type ChamferAccent,
 } from '@/ui/common';
-import { getMinimapImageUrl } from '@/ui/hud/utils/minimapMath';
+import { getMinimapImageUrl, minimapOptions } from '@/ui/hud/utils/minimapMath';
 
 type MatchNetworkMode = 'solo' | 'multiplayer';
 
@@ -98,7 +98,7 @@ const VISION_RULES: ReadonlyArray<{ key: keyof LobbyRules; zh: string; en: strin
  * Players always enter as Spectator and press P inside the arena to log into a robot seat.
  */
 export function SoloSetupPanel() {
-  const { language } = useI18n();
+  const { language, t } = useI18n();
   const isEn = language === 'en-US';
 
   const arenaCatalog = useAppStore((s) => s.arenaCatalog);
@@ -388,15 +388,11 @@ export function SoloSetupPanel() {
                     {isEn ? 'Minimap' : '小地图'}
                   </span>
                   <div className="w-[240px] max-w-full">
-                    <SegmentedControl<number>
+                    <SegmentedControl<MinimapVisibilityMode>
                       fullWidth
                       size="xs"
                       value={lobbyRules.minimapVisibility}
-                      options={[
-                        { value: 0, label: isEn ? 'Off' : '关闭' },
-                        { value: 1, label: isEn ? 'Allies' : '仅己方' },
-                        { value: 2, label: isEn ? 'Both' : '双方' },
-                      ]}
+                      options={minimapOptions(t)}
                       onChange={(minimapVisibility) => patchLobbyRules({ minimapVisibility })}
                     />
                   </div>

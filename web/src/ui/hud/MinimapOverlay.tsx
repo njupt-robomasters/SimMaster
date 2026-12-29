@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { ArenaId, MatchSnapshot, TeamSide } from '@/contracts';
+import { MinimapVisibilityMode, type ArenaId, type MatchSnapshot, type TeamSide } from '@/contracts';
 import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose, MouseInputDisplayState } from './hudTypes';
 import {
   computeHudScale, computeMinimapFieldRect, filterVisibleRobotsForMinimap,
   getMinimapImageUrl, getRobotNumber, hasOfficial7v7Props, minimapPixelToWorld,
   RMUC_7V7_STRUCTURES, TACTICAL_COLORS, worldToMinimapPixel,
-  worldYawToMinimapAngleRad,
+  worldYawToMinimapAngleRad, resolveMapVisibility,
 } from './hudUtils';
 
 const OFFICIAL_RED = '#E63946';
@@ -24,9 +24,8 @@ const NO_PINGS: readonly MinimapPing[] = [];
 export interface MinimapOverlayProps {
   snapshot: MatchSnapshot;
   viewerTeam: TeamSide;
-  minimapVisibility: number;
+  minimapVisibility: MinimapVisibilityMode;
   robots: readonly MinimapRobotPose[];
-  spottedRobotIds?: ReadonlySet<number>;
   observerPose?: { x: number; y: number; yawRad: number };
   pings?: readonly MinimapPing[];
   /** Controlled collapsed state for the minimap canvas (does NOT hide rightDockSlot / bottomDockSlot). */
@@ -121,13 +120,12 @@ function drawRmucTerrainFallback(ctx: CanvasRenderingContext2D, rect: ReturnType
  * with unobtrusive corner collapse control and zero bulky title-bar chrome.
  */
 export function MinimapOverlay({
-  snapshot, viewerTeam, minimapVisibility, robots, spottedRobotIds, observerPose: _observerPose, pings = NO_PINGS,
+  rightDockSlot, bottomDockSlot, mouseInput, showMouseStrip = true, hudScale, embedded = false,
   collapsed: controlledCollapsed, defaultCollapsed = false, onCollapsedChange,
-  onPing, onTacticalMove, onToggleBigMap, embedded = false,
-  canvasWidth = OFFICIAL_MINIMAP_WIDTH, canvasHeight = OFFICIAL_MINIMAP_HEIGHT,
-  rightDockSlot, bottomDockSlot, mouseInput, showMouseStrip = true, hudScale,
+  canvasWidth = OFFICIAL_MINIMAP_WIDTH, ...mapProps
 }: MinimapOverlayProps) {
   const scale = useLocalHudScale(hudScale);
+  const mode = resolveMapVisibility(mapProps.viewerTeam, mapProps.minimapVisibility);
   const [internalCollapsed, setInternalCollapsed] = useState(defaultCollapsed);
   const isControlledCollapsed = controlledCollapsed !== undefined;
   const collapsed = isControlledCollapsed ? controlledCollapsed : internalCollapsed;
@@ -137,6 +135,44 @@ export function MinimapOverlay({
     }
     onCollapsedChange?.(next);
   };
+  const hasBottomStrip = Boolean(bottomDockSlot || (!embedded && showMouseStrip));
+  const minimapBody = (
+    <div className="flex flex-col items-end gap-[6px]">
+      {rightDockSlot && <div className="pointer-events-auto">{rightDockSlot}</div>}
+      {mode !== MinimapVisibilityMode.Off && (
+        <InteractiveMinimap {...mapProps} minimapVisibility={mode} canvasWidth={canvasWidth}
+          collapsed={collapsed} onCollapsedChange={setCollapsed} />
+      )}
+      {bottomDockSlot ? (
+        <div className="pointer-events-auto">{bottomDockSlot}</div>
+      ) : !embedded && showMouseStrip ? (
+        <OfficialMouseInputStrip
+          leftHeld={Boolean(mouseInput?.left)}
+          rightHeld={Boolean(mouseInput?.right)}
+          middleHeld={Boolean(mouseInput?.middle)}
+          connected={mouseInput?.connected !== false}
+          triggerText={mouseInput?.triggerLabel}
+          controlText={mouseInput?.controlLabel}
+          width={canvasWidth}
+        />
+      ) : null}
+    </div>
+  );
+
+  if (embedded) return minimapBody;
+  const bottomOffset = hasBottomStrip ? Math.max(42, Math.round((OFFICIAL_MINIMAP_BOTTOM_PX - 50) * scale)) : Math.max(42, Math.round(OFFICIAL_MINIMAP_BOTTOM_PX * scale));
+  return (
+    <div className="pointer-events-none fixed z-20" style={{ right: Math.round(OFFICIAL_MINIMAP_RIGHT_PX * scale), bottom: bottomOffset, transform: `scale(${scale})`, transformOrigin: 'bottom right' }} data-official-minimap-dock>
+      {minimapBody}
+    </div>
+  );
+}
+
+function InteractiveMinimap({
+  snapshot, viewerTeam, minimapVisibility, robots, pings = NO_PINGS,
+  collapsed, onCollapsedChange: setCollapsed, onPing, onTacticalMove, onToggleBigMap,
+  canvasWidth = OFFICIAL_MINIMAP_WIDTH, canvasHeight = OFFICIAL_MINIMAP_HEIGHT,
+}: MinimapOverlayProps & { collapsed: boolean; onCollapsedChange: (next: boolean) => void }) {
   const [localPings, setLocalPings] = useState<MinimapPing[]>([]);
   const [pingAnimTick, setPingAnimTick] = useState(0);
   const [imgTick, setImgTick] = useState(0);
@@ -148,8 +184,11 @@ export function MinimapOverlay({
   const imgUrl = getMinimapImageUrl(arenaId);
   const isControlledPings = Boolean(onPing);
   const allPings = useMemo(
-    () => (isControlledPings ? pings : localPings.length === 0 ? pings : [...pings, ...localPings]),
-    [isControlledPings, pings, localPings],
+    () => {
+      const marks = isControlledPings || !localPings.length ? pings : [...pings, ...localPings];
+      return minimapVisibility === MinimapVisibilityMode.TeamOnly ? marks.filter(p => p.team === viewerTeam) : marks;
+    },
+    [isControlledPings, pings, localPings, minimapVisibility, viewerTeam],
   );
 
   useEffect(() => {
@@ -273,7 +312,7 @@ export function MinimapOverlay({
       );
     }
 
-    const visibleRobots = filterVisibleRobotsForMinimap(robots, viewerTeam, minimapVisibility, spottedRobotIds);
+    const visibleRobots = filterVisibleRobotsForMinimap(robots, viewerTeam, minimapVisibility);
     for (const r of visibleRobots) {
       const pt = worldToMinimapPixel(r.x, r.y, arenaId, rect);
       const isSelf = Boolean(r.isLocalPlayer);
@@ -312,7 +351,7 @@ export function MinimapOverlay({
     arenaId, canvasHeight, canvasWidth, collapsed, imgTick, imgUrl, minimapVisibility,
     allPings, pingAnimTick, robots, snapshot.blueBaseHp, snapshot.blueOutpostHp,
     snapshot.redBaseHp, snapshot.redOutpostHp, redOutpostOwner, blueOutpostOwner,
-    redHighlight, blueHighlight, dpr, spottedRobotIds, viewerTeam,
+    redHighlight, blueHighlight, dpr, viewerTeam,
   ]);
 
   const toWorldCoords = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -358,70 +397,43 @@ export function MinimapOverlay({
     }
   };
 
-  const hasBottomStrip = Boolean(bottomDockSlot || (!embedded && showMouseStrip));
-  const minimapBody = (
-    <div className="flex flex-col items-end gap-[6px]">
-      {rightDockSlot && <div className="pointer-events-auto">{rightDockSlot}</div>}
-      {collapsed ? (
+  return collapsed ? (
+    <button
+      type="button"
+      onClick={() => setCollapsed(false)}
+      title="展开小地图"
+      aria-label="展开小地图"
+      className="pointer-events-auto flex items-center gap-1.5 rounded-[3px] border border-[#454950] bg-[#141922]/88 px-3 py-1 text-[12px] font-medium text-[#DAE2EC] shadow-[0_4px_14px_rgba(0,0,0,0.45)] hover:border-[#00DBFF]/70 hover:text-white transition cursor-pointer"
+      data-minimap-expand-btn
+    >
+      <span>小地图</span>
+      <span className="text-[#7CE6FC]">▴</span>
+    </button>
+  ) : (
+    <div className="pointer-events-auto group relative overflow-hidden rounded-[2px] border border-[#454950]/75 bg-[#0D131A]/85 shadow-[0_6px_20px_rgba(0,0,0,0.45)]" style={{ width: canvasWidth }} data-official-minimap-frameless>
+      <canvas ref={canvasRef} onClick={handleCanvasClick} onContextMenu={handleCanvasContextMenu} style={{ width: canvasWidth, height: canvasHeight }} className="block cursor-crosshair" aria-label="官方小地图" />
+      <div className="absolute right-1 top-1 flex items-center gap-1">
         <button
           type="button"
-          onClick={() => setCollapsed(false)}
-          title="展开小地图"
-          aria-label="展开小地图"
-          className="pointer-events-auto flex items-center gap-1.5 rounded-[3px] border border-[#454950] bg-[#141922]/88 px-3 py-1 text-[12px] font-medium text-[#DAE2EC] shadow-[0_4px_14px_rgba(0,0,0,0.45)] hover:border-[#00DBFF]/70 hover:text-white transition cursor-pointer"
-          data-minimap-expand-btn
+          onClick={handleToggleBigMap}
+          title="展开战术大地图 (M)"
+          aria-label="展开战术大地图"
+          data-minimap-bigmap-btn
+          className="flex h-[20px] w-[20px] items-center justify-center rounded-[2px] bg-[#0B1018]/65 text-[11px] text-[#B8C6D6] opacity-65 transition hover:bg-[#0B1018]/92 hover:text-[#7CE6FC] group-hover:opacity-100 cursor-pointer"
         >
-          <span>小地图</span>
-          <span className="text-[#7CE6FC]">▴</span>
+          ⤢
         </button>
-      ) : (
-        <div className="pointer-events-auto group relative overflow-hidden rounded-[2px] border border-[#454950]/75 bg-[#0D131A]/85 shadow-[0_6px_20px_rgba(0,0,0,0.45)]" style={{ width: canvasWidth }} data-official-minimap-frameless>
-          <canvas ref={canvasRef} onClick={handleCanvasClick} onContextMenu={handleCanvasContextMenu} style={{ width: canvasWidth, height: canvasHeight }} className="block cursor-crosshair" aria-label="官方小地图" />
-          <div className="absolute right-1 top-1 flex items-center gap-1">
-            <button
-              type="button"
-              onClick={handleToggleBigMap}
-              title="展开战术大地图 (M)"
-              aria-label="展开战术大地图"
-              data-minimap-bigmap-btn
-              className="flex h-[20px] w-[20px] items-center justify-center rounded-[2px] bg-[#0B1018]/65 text-[11px] text-[#B8C6D6] opacity-65 transition hover:bg-[#0B1018]/92 hover:text-[#7CE6FC] group-hover:opacity-100 cursor-pointer"
-            >
-              ⤢
-            </button>
-            <button
-              type="button"
-              onClick={() => setCollapsed(true)}
-              title="收起小地图"
-              aria-label="收起小地图"
-              data-minimap-collapse-btn
-              className="flex h-[20px] w-[20px] items-center justify-center rounded-[2px] bg-[#0B1018]/65 text-[11px] text-[#B8C6D6] opacity-65 transition hover:bg-[#0B1018]/92 hover:text-white group-hover:opacity-100 cursor-pointer"
-            >
-              ▾
-            </button>
-          </div>
-        </div>
-      )}
-      {bottomDockSlot ? (
-        <div className="pointer-events-auto">{bottomDockSlot}</div>
-      ) : !embedded && showMouseStrip ? (
-        <OfficialMouseInputStrip
-          leftHeld={Boolean(mouseInput?.left)}
-          rightHeld={Boolean(mouseInput?.right)}
-          middleHeld={Boolean(mouseInput?.middle)}
-          connected={mouseInput?.connected !== false}
-          triggerText={mouseInput?.triggerLabel}
-          controlText={mouseInput?.controlLabel}
-          width={canvasWidth}
-        />
-      ) : null}
-    </div>
-  );
-
-  if (embedded) return minimapBody;
-  const bottomOffset = hasBottomStrip ? Math.max(42, Math.round((OFFICIAL_MINIMAP_BOTTOM_PX - 50) * scale)) : Math.max(42, Math.round(OFFICIAL_MINIMAP_BOTTOM_PX * scale));
-  return (
-    <div className="pointer-events-none fixed z-20" style={{ right: Math.round(OFFICIAL_MINIMAP_RIGHT_PX * scale), bottom: bottomOffset, transform: `scale(${scale})`, transformOrigin: 'bottom right' }} data-official-minimap-dock>
-      {minimapBody}
+        <button
+          type="button"
+          onClick={() => setCollapsed(true)}
+          title="收起小地图"
+          aria-label="收起小地图"
+          data-minimap-collapse-btn
+          className="flex h-[20px] w-[20px] items-center justify-center rounded-[2px] bg-[#0B1018]/65 text-[11px] text-[#B8C6D6] opacity-65 transition hover:bg-[#0B1018]/92 hover:text-white group-hover:opacity-100 cursor-pointer"
+        >
+          ▾
+        </button>
+      </div>
     </div>
   );
 }

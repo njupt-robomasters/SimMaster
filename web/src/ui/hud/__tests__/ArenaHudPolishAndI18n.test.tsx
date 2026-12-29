@@ -254,7 +254,7 @@ describe('P0 i18n English Translation Parity across Owned Arena Components', () 
     expect(fairnessEn).toContain('Minimap Visibility');
     expect(fairnessEn).toContain('Full Map');
     expect(fairnessEn).not.toContain('允许游戏直控');
-    expect(fairnessEn).not.toContain('全图可见');
+    expect(fairnessEn).not.toContain('全部可见');
 
     const refereeEn = renderEn(
       React.createElement(RefereeActionGrid, {

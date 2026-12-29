@@ -4,6 +4,7 @@ import type {
   MatchRobotSnapshot,
   MatchSnapshot,
   MinimapRobotPose,
+  MinimapVisibilityMode,
   PeerConnectionPath,
   PlayerActionKind,
   RenderStats,
@@ -211,10 +212,9 @@ export interface ArenaHudRootProps {
   perf: SimPerformanceStats;
   /** Average/local network round-trip latency in ms */
   rttMs?: number;
-  /** 0=official, 1=team, 2=all */
-  minimapVisibility: number;
-  /** Optional enemy robot IDs currently revealed by radar/official spotting */
-  spottedRobotIds?: ReadonlySet<number>;
+  minimapVisibility: MinimapVisibilityMode;
+  /** Independent room rule for opposing team details on the scoreboard. */
+  showEnemyInfo?: boolean;
   /** Live Z-up robot poses for minimap rendering */
   minimapRobots?: readonly MinimapRobotPose[];
   /** Self camera/observer Z-up position & yaw for minimap frustum cone */

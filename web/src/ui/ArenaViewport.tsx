@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MatchStage, type ArenaId, type CameraMode, type MatchSnapshot, type PlayerActionKind } from '@/contracts';
+import { MatchStage, MinimapVisibilityMode, type ArenaId, type CameraMode, type MatchSnapshot, type PlayerActionKind } from '@/contracts';
 import type { HudMemberAction } from '@/ui/hud/hudTypes';
 import {
   ArenaViewportController, CAMERA_MODE_NAMES, deriveCanManageRoom,
@@ -897,6 +897,8 @@ export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boo
     controllerRef.current?.setVideoOrientation(hudUiPrefs.videoOrientation);
   }, [hudUiPrefs.videoOrientation, activeRenderBackendId]);
 
+  useEffect(() => { setMinimapPings([]); }, [selectedTeam, selectedRobotId, lobbyRules.minimapVisibility]);
+
   const handleMinimapPing = useCallback(
     (worldX: number, worldY: number, _arenaId: ArenaId) => {
       setMinimapPings((p) => [...p.slice(-4), { id: Date.now(), x: worldX, y: worldY, team: selectedTeam, label: '标记', createdAtMs: Date.now(), ttlMs: 5000 }]);
@@ -1156,6 +1158,7 @@ export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boo
             renderStats={renderStats}
             perf={perfStats}
             minimapVisibility={lobbyRules.minimapVisibility}
+            showEnemyInfo={lobbyRules.showEnemyInfo}
             minimapRobots={minimapRobots}
             observerPose={observerPose}
             minimapPings={minimapPings}
@@ -1298,6 +1301,7 @@ export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boo
               context="arena" cameraMode={cameraMode} isSpectator={isSpectator}
               hasSpectatorTarget={hasValidSpectatorTarget}
               canJump={activeRobotCapabilities.canJump} hasFold={activeRobotCapabilities.hasFold} hasLegs={activeRobotCapabilities.hasLegs}
+              allowBigMap={lobbyRules.minimapVisibility !== MinimapVisibilityMode.Off}
               showCameraPills allowExtraCameras={lobbyRules.allowExtraCameras} isMcuMode={isMcuMode}
               vt13Open={openOverlays.vt13}
               onSelectCameraMode={handleSelectCameraMode}

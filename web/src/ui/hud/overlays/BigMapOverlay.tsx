@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import type { ArenaId, MatchSnapshot, TeamSide } from '@/contracts';
+import { MinimapVisibilityMode, type ArenaId, type MatchSnapshot, type TeamSide } from '@/contracts';
+import { useI18n } from '@/i18n';
 import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose } from '../hudTypes';
 import {
   computeMinimapFieldRect, filterVisibleRobotsForMinimap,
   getMinimapImageUrl, getRobotNumber, hasOfficial7v7Props,
-  minimapPixelToWorld, RMUC_7V7_STRUCTURES, TACTICAL_COLORS,
-  worldToMinimapPixel, worldYawToMinimapAngleRad,
+  minimapPixelToWorld, MINIMAP_LABELS, RMUC_7V7_STRUCTURES, TACTICAL_COLORS,
+  worldToMinimapPixel, worldYawToMinimapAngleRad, resolveMapVisibility,
 } from '../hudUtils';
 
 const OFFICIAL_RED = '#E63946';
@@ -23,9 +24,8 @@ const CHAMFER_CLIP =
 export interface BigMapOverlayProps {
   snapshot: MatchSnapshot;
   viewerTeam: TeamSide;
-  minimapVisibility: number;
+  minimapVisibility: MinimapVisibilityMode;
   robots: readonly MinimapRobotPose[];
-  spottedRobotIds?: ReadonlySet<number>;
   observerPose?: { x: number; y: number; yawRad: number };
   pings?: readonly MinimapPing[];
   controlZones?: readonly ControlZoneDisplayItem[];
@@ -38,12 +38,6 @@ export interface BigMapOverlayProps {
 export function getBigMapArenaLabel(arenaId: ArenaId): string {
   const labels: Record<ArenaId, string> = { rmuc2027_7v7: 'RMUC 2027 7V7', rmul2027_3v3: 'RMUL 2027 3V3', rmul2027_1v1: 'RMUL 2027 1V1', lab_flat: '实验平地' };
   return labels[arenaId];
-}
-
-export function getBigMapVisibilityLabel(viewerTeam: TeamSide, minimapVisibility: number): string {
-  if (viewerTeam === 'spectator') return '观战全图';
-  const mode = Math.max(0, Math.min(2, Math.trunc(minimapVisibility)));
-  return mode === 2 ? '全图可见' : mode === 1 ? '仅己方' : '官方视野';
 }
 
 function polyPts(cx: number, cy: number, r: number, sides: number, rot = 0): string {
@@ -72,8 +66,14 @@ function progressArc(cx: number, cy: number, r: number, ratio: number, stroke: s
  * Enlarged centered Tactical Big Map overlay (`M` key toggle/hold, `z-[45]`).
  * Reuses our crisp self-rendered 2027 arena minimap asset & pure projection/fairness helpers.
  */
-export function BigMapOverlay({
-  snapshot, viewerTeam, minimapVisibility, robots, spottedRobotIds, observerPose: _observerPose,
+export function BigMapOverlay(props: BigMapOverlayProps) {
+  const mode = resolveMapVisibility(props.viewerTeam, props.minimapVisibility);
+  if (mode === MinimapVisibilityMode.Off) return null;
+  return <InteractiveBigMap {...props} minimapVisibility={mode} />;
+}
+
+function InteractiveBigMap({
+  snapshot, viewerTeam, minimapVisibility, robots, observerPose: _observerPose,
   pings = [], onMinimapPing, onTacticalMove, onClose, hudScale = 1,
 }: BigMapOverlayProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -84,14 +84,18 @@ export function BigMapOverlay({
 
   const arenaId = snapshot.arenaId;
   const arenaLabel = getBigMapArenaLabel(arenaId);
-  const visibilityLabel = getBigMapVisibilityLabel(viewerTeam, minimapVisibility);
+  const { t } = useI18n();
+  const visibilityLabel = t(MINIMAP_LABELS[minimapVisibility]);
   const imgUrl = getMinimapImageUrl(arenaId);
   const rect = computeMinimapFieldRect(BIG_MAP_WIDTH, BIG_MAP_HEIGHT, arenaId, 6);
-  const visibleRobots = filterVisibleRobotsForMinimap(robots, viewerTeam, minimapVisibility, spottedRobotIds);
+  const visibleRobots = filterVisibleRobotsForMinimap(robots, viewerTeam, minimapVisibility);
   const isControlledPings = Boolean(onMinimapPing);
   const allPings = useMemo(
-    () => (isControlledPings ? pings : localPings.length === 0 ? pings : [...pings, ...localPings]),
-    [isControlledPings, pings, localPings],
+    () => {
+      const marks = isControlledPings || !localPings.length ? pings : [...pings, ...localPings];
+      return minimapVisibility === MinimapVisibilityMode.TeamOnly ? marks.filter(p => p.team === viewerTeam) : marks;
+    },
+    [isControlledPings, pings, localPings, minimapVisibility, viewerTeam],
   );
 
   useEffect(() => { setImgFailed(false); }, [imgUrl]);

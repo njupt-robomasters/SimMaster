@@ -89,6 +89,7 @@ message LobbyRulesState {
   bool allow_direct_control = 3;
   bool allow_robot_upright = 4;
   bool allow_debug_mode = 5;
+  // Players (including hosts): 0 off, 1 allies only, 2 both teams. Spectators see both.
   uint32 minimap_visibility = 6;
   bool allow_overhead_health_bars = 7;
   bool show_enemy_info = 8;

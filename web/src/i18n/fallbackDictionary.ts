@@ -187,7 +187,7 @@ export const BUILTIN_FALLBACK_ZH: Record<string, string> = {
   'web.room.ruleMinimap': '小地图可见性',
   'web.room.minimapOff': '关闭',
   'web.room.minimapTeam': '仅己方',
-  'web.room.minimapAll': '全图可见',
+  'web.room.minimapAll': '全部可见',
 
   // Arena HUD & Referee Action Grid
   'hud.ToggleMatchPanelAndMinimap': '展开 / 收起右侧赛事与小地图面板',

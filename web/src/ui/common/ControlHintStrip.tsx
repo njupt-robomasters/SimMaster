@@ -47,6 +47,7 @@ export interface ControlHintStripProps {
   showCameraPills?: boolean;
   /** Allow modes 3-5 camera pills (honors room fairness rule) */
   allowExtraCameras?: boolean;
+  allowBigMap?: boolean;
   /** True when currently in MCU firmware simulation mode (reveals persistent VT13 entry chip) */
   isMcuMode?: boolean;
   /** Open state for the VT13 remote controller toggle chip */
@@ -154,6 +155,7 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
   hasLegs = false,
   showCameraPills,
   allowExtraCameras = true,
+  allowBigMap = true,
   isMcuMode = false,
   vt13Open = false,
   onSelectCameraMode,
@@ -205,6 +207,13 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
 
   const resolvedLeftHints: ControlHintItem[] = React.useMemo(() => {
     if (leftHints) return leftHints;
+    const mapHint: ControlHintItem[] = allowBigMap || isSpectator ? [{
+      keyCap: 'M',
+      label: isEn ? 'Map' : '大地图',
+      onClick: handleToggleBigMap,
+      dataAttr: 'bigmap',
+      startGroup: isSpectator,
+    }] : [];
     if (
       context === 'splash' ||
       context === 'menu' ||
@@ -253,12 +262,7 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
           onClick: handleOpenExchange,
           dataAttr: 'exchange',
         },
-        {
-          keyCap: 'M',
-          label: isEn ? 'Map' : '大地图',
-          onClick: handleToggleBigMap,
-          dataAttr: 'bigmap',
-        },
+        ...mapHint,
         {
           keyCap: playerSettingsKeyCap,
           label: isEn ? 'Settings' : '选手设置',
@@ -277,12 +281,7 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
           onClick: handleOpenPlayerSettings,
           dataAttr: 'player-settings',
         },
-        {
-          keyCap: 'M',
-          label: isEn ? 'Map' : '大地图',
-          onClick: handleToggleBigMap,
-          dataAttr: 'bigmap',
-        },
+        ...mapHint,
         { keyCap: 'WASD', label: isEn ? 'Pan' : '平移', startGroup: true },
         { keyCap: isEn ? 'Drag' : '鼠标拖拽', label: isEn ? 'Orbit' : '环绕' },
         {
@@ -305,13 +304,7 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
         keyCap: isEn ? 'Wheel' : '滚轮',
         label: cameraMode === 5 ? (isEn ? 'Speed' : '调速') : isEn ? 'Zoom' : '缩放',
       },
-      {
-        keyCap: 'M',
-        label: isEn ? 'Map' : '大地图',
-        startGroup: true,
-        onClick: handleToggleBigMap,
-        dataAttr: 'bigmap',
-      },
+      ...mapHint,
       {
         keyCap: playerSettingsKeyCap,
         label: isEn ? 'Login Robot' : '登录战车',
@@ -336,6 +329,7 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
     handleOpenSupply,
     handleOpenExchange,
     handleToggleBigMap,
+    allowBigMap,
     handleOpenPlayerSettings,
     handleNextSpectatorTarget,
   ]);

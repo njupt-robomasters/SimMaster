@@ -264,7 +264,7 @@ describe('Full-Corner Toggle Switches & Segmented Controls (Zero Chamfer Clips)'
           options={[
             { value: 0, label: '关闭' },
             { value: 1, label: '仅己方' },
-            { value: 2, label: '双方' },
+            { value: 2, label: '全部可见' },
           ]}
           onChange={() => {}}
         />

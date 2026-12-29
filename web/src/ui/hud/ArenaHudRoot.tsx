@@ -76,7 +76,7 @@ export function ArenaHudRoot({
   perf,
   rttMs,
   minimapVisibility,
-  spottedRobotIds,
+  showEnemyInfo = false,
   minimapRobots = [],
   observerPose,
   minimapPings = [],
@@ -167,6 +167,7 @@ export function ArenaHudRoot({
   };
 
   const resolvedIsSpectator = isSpectator ?? (localRobotId === null || viewerTeam === 'spectator');
+  const mapTeam = resolvedIsSpectator ? 'spectator' : viewerTeam;
   const possessedRobotId = resolvedIsSpectator ? attachedRobotId : localRobotId;
   const lookupRobot = (id: number | null) => {
     if (id === null) return undefined;
@@ -427,7 +428,7 @@ export function ArenaHudRoot({
         onMemberAction={onMemberAction}
         canManageRoom={canManageRoom}
         topLeftSlot={topLeftSlot}
-        showEnemyInfo={minimapVisibility === 2}
+        showEnemyInfo={showEnemyInfo}
         showTopRightStats={showTopRightStats}
         hudScale={hudScale}
         controlZones={controlZones}
@@ -481,10 +482,9 @@ export function ArenaHudRoot({
       {!rightColumnCollapsed && (
         <MinimapOverlay
           snapshot={snapshot}
-          viewerTeam={viewerTeam}
+          viewerTeam={mapTeam}
           minimapVisibility={minimapVisibility}
           robots={minimapRobots}
-          spottedRobotIds={spottedRobotIds}
           observerPose={observerPose}
           pings={minimapPings}
           collapsed={isMinimapCollapsed}
@@ -566,10 +566,9 @@ export function ArenaHudRoot({
         isSpectator={resolvedIsSpectator}
         disabled={Boolean(isYellowScreenBlocked || activeSupplyModal !== 'none')}
         hudScale={hudScale}
-        viewerTeam={viewerTeam}
+        viewerTeam={mapTeam}
         minimapVisibility={minimapVisibility}
         minimapRobots={minimapRobots}
-        spottedRobotIds={spottedRobotIds}
         observerPose={observerPose}
         minimapPings={minimapPings}
         controlZones={controlZones}

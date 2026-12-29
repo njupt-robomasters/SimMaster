@@ -146,13 +146,20 @@ export interface TurnConfig {
   stunUrls: string[];
 }
 
+/** LobbyRulesState.minimap_visibility (field 6), shared with SimMaster.Core. */
+export enum MinimapVisibilityMode {
+  Off = 0,
+  TeamOnly = 1,
+  Both = 2,
+}
+
 export interface LobbyRules {
   allowDirectControl: boolean;
   allowExtraCameras: boolean;
   allowManualSentryControl: boolean;
   allowRobotUpright: boolean;
   allowDebugMode: boolean;
-  minimapVisibility: number; // 0=official, 1=team, 2=all
+  minimapVisibility: MinimapVisibilityMode;
   allowOverheadHealthBars: boolean;
   showEnemyInfo: boolean;
   allowReturnToSpawn: boolean;
@@ -162,10 +169,10 @@ export interface LobbyRules {
 export function getDefaultLobbyRulesForMode(arenaId: ArenaId, isMultiplayer: boolean): LobbyRules {
   const solo = !isMultiplayer;
   const minimapVisibility = solo
-    ? 2
+    ? MinimapVisibilityMode.Both
     : arenaId === 'rmuc2027_7v7'
-      ? 1
-      : 0;
+      ? MinimapVisibilityMode.TeamOnly
+      : MinimapVisibilityMode.Off;
   return {
     allowDirectControl: true,
     allowExtraCameras: solo,
