@@ -7,6 +7,7 @@
 - `Server/EngineServer.cs`：Kestrel 回环 HTTP/WS 服务器（默认 `127.0.0.1:18740`，顺延 `18740..18744`，内置或测试用端口 `0`），外部来源受 `EngineAccess` 约束。
 - `EngineServer.Management.cs` 管理独立版回环状态页、30s 空闲退出和配对 LAN。分离的外部监听器不挂载管理接口。
 - `Server/EngineServer.Assets.cs` 校验 HTTP 凭据与控制租约。`AssetBlobStore` 负责清单、SHA-256、ZIP 与发布。`AssetViewCache` 复用完整视图，宿主退出后清理临时视图并保留 Blob。
+- `EngineAssetLocator.cs` 通过 `RobotVehicleCatalog` 解析完整战车包。内置和导入包使用同一套校验与挂点。
 - `Server/EngineOutboundJson.cs` 区分本机和配对端输出。主机诊断路径和渲染进程原始错误仅在本机可见。
 - `Protocol/EngineProtocol.cs`：与 `web/src/contracts/LocalEngineProtocol.ts` 强同步的 JSON 信封 DTO、`SMIC`（`0x534D4943`）与 `SMLD`（`0x534D4C44`）二进制协议常量。
 - `Services/EngineSessionHost.cs` / `EngineEnvelopeRouter.cs` / `ControlLeaseManager.cs`：全子系统统一调度、WS 信封路由与单一操作权租约（允许只读跟随与无中断原子接管）。

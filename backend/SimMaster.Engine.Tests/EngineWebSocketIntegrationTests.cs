@@ -284,7 +284,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         File.WriteAllText(fakeExe, "stub");
 
         // Primary compressed GLB declaring EXT_meshopt_compression + EXT_texture_webp + KHR_mesh_quantization
-        WriteMinimalGlb(webAssetsField, "{\"asset\":{\"version\":\"2.0\"},\"extensionsRequired\":[\"EXT_meshopt_compression\",\"EXT_texture_webp\",\"KHR_mesh_quantization\"]}");
+        GlbFixture.WriteMinimal(webAssetsField, "{\"asset\":{\"version\":\"2.0\"},\"extensionsRequired\":[\"EXT_meshopt_compression\",\"EXT_texture_webp\",\"KHR_mesh_quantization\"]}");
 
         var webAssets = EngineAssetLocator.BuildAssetSlotPaths(webAssetsRoot);
         var paths = SimMaster.Core.UserDataPaths.Resolve(appBaseDir: engineDir);
@@ -294,7 +294,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         var resolved = manager.AssetView;
         Assert.Same(webAssets, resolved);
         Assert.Equal(webAssetsField, resolved.Rmuc2027FieldGlbPath);
-        Assert.True(EngineAssetLocator.HasWebCompressedGlbExtensions(resolved.Rmuc2027FieldGlbPath));
+        Assert.True(GlbFixture.HasWebCompression(resolved.Rmuc2027FieldGlbPath));
 
         // An explicit empty view must remain empty even when a packaged fallback exists.
         var empty = Path.Combine(_tempRoot, "待同步 资源");
@@ -309,24 +309,6 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         await using var fresh = new RenderProcessManager(paths, missing, log, new(), fakeExe);
         Assert.Same(missing, fresh.AssetView);
         Assert.Null(fresh.AssetView.Rmuc2027FieldGlbPath);
-    }
-
-    private static void WriteMinimalGlb(string path, string json)
-    {
-        var raw = Encoding.UTF8.GetBytes(json);
-        int paddedLen = (raw.Length + 3) & ~3;
-        var padded = new byte[paddedLen];
-        Array.Copy(raw, padded, raw.Length);
-        for (int i = raw.Length; i < paddedLen; i++) padded[i] = (byte)' ';
-
-        var glb = new byte[12 + 8 + paddedLen];
-        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(0, 4), 0x46546C67u); // glTF
-        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(4, 4), 2u);
-        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(8, 4), (uint)glb.Length);
-        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(12, 4), (uint)paddedLen);
-        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(16, 4), 0x4E4F534Au); // JSON
-        Array.Copy(padded, 0, glb, 20, paddedLen);
-        File.WriteAllBytes(path, glb);
     }
 
     [Fact]

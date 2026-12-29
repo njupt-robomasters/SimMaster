@@ -245,9 +245,9 @@ public sealed class LocalEngineProtocolParityTests : IDisposable
         var fieldGlb = assets.Rmuc2027FieldGlbPath;
         if (fieldGlb is not null && File.Exists(fieldGlb))
         {
-            Assert.True(EngineAssetLocator.HasWebCompressedGlbExtensions(fieldGlb));
+            Assert.True(GlbFixture.HasWebCompression(fieldGlb));
         }
-        Assert.False(EngineAssetLocator.HasWebCompressedGlbExtensions(Path.Combine(_tempRoot, "missing.glb")));
+        Assert.False(GlbFixture.HasWebCompression(Path.Combine(_tempRoot, "missing.glb")));
     }
 
     private static HashSet<string> ExtractTsConstStringArray(string tsSource, string constName)
