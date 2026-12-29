@@ -13,6 +13,8 @@
 - `RobotManifestRegistry.ts` / `RobotZipLoader.ts` / `CameraStateMachine.ts` / `math3d.ts` / `types.ts`：战车清单注册、`.zip` 战车包全套 Schema/MJCF/GLB 校验、1–5 视角与主菜单环绕相机状态机。
 
 ## 契约与不变量
+- `combat/ProjectileSweep.ts` 每帧按扫掠范围筛选，缓存同一时刻的装甲变换。近场判定和最终开火验证均保持 1 ms。自瞄只在当前锁定失效时扩大搜索，续解失败恢复完整搜索。
+- `combat/ProjectileRenderList.ts` 仅限制落地弹的本机显示数量。权威弹号、失效时刻和伤害独立维护。[基线与验收](../../../scripts/combat/README.md)
 - HIL 接管后，`physics/PropColliderKinematics.ts` 依据 MuJoCo 编译后的关节链，在首次碰撞射线查询前更新动态几何。切回直接操控时，Worker 从最后的本车位姿继续，重新发布几何。
 - `control/McuHilControlProvider.ts` 合并底盘能量与自绘图元。连续遥测按需投影到快照，过功率、发射等离散事件逐包处理。
 - 逻辑真源严格为右手 Z-up、SI 国际单位与 2027 官方实体 ID；默认生产模式下物理 WASM 加载失败显式报错，绝不静默降级假运动学。

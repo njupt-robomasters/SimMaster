@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -38,6 +38,8 @@ export async function loadScenario(run, id, ref, entry) {
   mkdirSync(out, { recursive: true });
   const hash = ref === 'worktree' ? 'worktree' : stageSource(ref, out);
   const source = join(ref === 'worktree' ? repo : out, 'web', 'src');
+  // Resolve SSR externals from the same installed web toolchain in both isolated runs.
+  symlinkSync(realpathSync(join(repo, 'web', 'node_modules')), join(out, 'node_modules'), 'junction');
   const file = join(out, 'entry.ts');
   writeFileSync(file, entry);
   await build({
