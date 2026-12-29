@@ -50,6 +50,7 @@ import {
 import { HudConsole } from '@/ui/arena/HudConsole';
 import { OfficialMouseInputStrip } from '@/ui/arena/OfficialMouseInputStrip';
 import { BigMapOverlay } from '../overlays/BigMapOverlay';
+import { PowerRuneHudCluster } from '../overlays/PowerRuneHudCluster';
 import { SupplyExchangeModals } from '../overlays/SupplyExchangeModals';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -288,6 +289,37 @@ afterEach(() => {
     mountedContainer = null;
   }
   vi.restoreAllMocks();
+});
+
+it('refreshes large rune ring scores, group highlights and team colors during continuous fire', () => {
+  const render = (rings: number[], groups: number, blanking = false, blue = false) => {
+    const team = blue ? 'blue' : 'red';
+    const snapshot = makeSnapshot();
+    snapshot.rune = { ...snapshot.rune, isLarge: true, redStage: 1, blueStage: 1 };
+    return (
+      <PowerRuneHudCluster
+        snapshot={snapshot} robot={makeRobot({ team, robotId: blue ? 103 : 3 })}
+        viewerTeam={team} hudScale={1} externalHoldProgress={0}
+        largeRuneDetails={{ rings, groups, blanking, minimumRing: blue ? 4 : 1 }}
+      />
+    );
+  };
+  const pane = mountElement(render([], 0));
+  const table = pane.querySelector('[data-large-rune-table]')!;
+  const stroke = () => table.querySelector('svg path')?.getAttribute('stroke');
+  const initialColor = stroke();
+  act(() => mountedRoot!.render(render([9, 0], 0)));
+  expect(table.textContent).toContain('+9');
+  act(() => mountedRoot!.render(render([9, 7], 0)));
+  expect(table.textContent).toContain('8.0');
+  expect(table.textContent).toContain('+7');
+  act(() => mountedRoot!.render(render([9, 7], 1, true)));
+  const blanked = table.innerHTML;
+  act(() => mountedRoot!.render(render([9, 7], 1)));
+  expect(table.innerHTML).not.toBe(blanked);
+  act(() => mountedRoot!.render(render([9, 7], 1, false, true)));
+  expect(stroke()).not.toBe(initialColor);
+  expect(table.textContent).toContain('不可命中环数1 2 3');
 });
 
 it('refreshes the FPV log, chassis status and signal lights when their displayed values change', () => {
