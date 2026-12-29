@@ -290,7 +290,8 @@ describe('GPU controls in the quick graphics panel', () => {
 
     act(() => { useAppStore.getState().setRenderStarting(true); });
     const startingTab = container.querySelector<HTMLButtonElement>('[data-backend-starting="true"]')!;
-    expect(startingTab.textContent).toContain('光追渲染器 (启动中…)');
+    expect(startingTab.textContent?.trim()).toBe('光追渲染器');
+    expect(startingTab.getAttribute('aria-busy')).toBe('true');
     const webgpuTab = Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]'))
       .find((button) => button.textContent?.trim() === 'WebGPU')!;
     expect(webgpuTab.disabled).toBe(false);

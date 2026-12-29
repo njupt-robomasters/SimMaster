@@ -336,7 +336,7 @@ export function getRenderBackendOptions(
     },
     {
       value: 'render-shm',
-      label: renderStarting ? '光追渲染器 (启动中…)' : '光追渲染器',
+      label: '光追渲染器',
       disabled: !capabilities.canUseNativeRender && !electronEngineConnecting,
       requiresDesktopClient: !capabilities.canUseNativeRender && !capabilities.isElectronShell,
       loading: renderStarting,

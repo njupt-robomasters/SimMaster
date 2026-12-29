@@ -1516,7 +1516,7 @@
   "wavLoopPlayer.Located": "Located {0}",
   "wavLoopPlayer.SoundtrackMissingMuted": "Soundtrack missing · Muted",
   "wavLoopPlayer.UnsupportedAudioMuted": "Unsupported audio · Muted",
-  "web.render.rtStartup.firstCompileHint": "First-time shader compilation may take about 30 seconds; subsequent launches reuse the cache",
+  "web.render.rtStartup.firstCompileHint": "First-time shader compilation may take longer.",
   "web.render.rtStartup.stage.accel": "Building ray tracing acceleration structures…",
   "web.render.rtStartup.stage.arenas": "Loading arena assets…",
   "web.render.rtStartup.stage.arenasCount": "Loading arena assets ({0} / {1})…",

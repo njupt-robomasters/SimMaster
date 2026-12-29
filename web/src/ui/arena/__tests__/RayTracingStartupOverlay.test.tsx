@@ -212,9 +212,9 @@ describe('RayTracingStartupOverlay component', () => {
 
     const overlay = hostEl!.querySelector('[data-rt-startup-overlay]');
     expect(overlay).not.toBeNull();
-    expect(overlay?.textContent).toContain('正在启动光线追踪渲染器');
+    expect(overlay?.textContent).toContain('正在启动光追渲染器');
     expect(overlay?.textContent).toContain(
-      '首次编译着色器可能耗时约 30 秒，后续启动将复用缓存快速进入',
+      '首次编译着色器可能较慢',
     );
     expect(hostEl!.querySelector('[data-rt-startup-stage]')?.textContent).toContain(
       '正在编译着色器 (4 / 9)',
@@ -243,11 +243,12 @@ describe('RayTracingStartupOverlay component', () => {
         startupProgress: 0.33,
         startupCurrent: 3,
         startupTotal: 9,
+        startupColdCompile: true,
       }),
     );
     expect(hostEl!.textContent).toContain('Starting Ray Tracing Renderer');
     expect(hostEl!.textContent).toContain(
-      'First-time shader compilation may take about 30 seconds; subsequent launches reuse the cache',
+      'First-time shader compilation may take longer.',
     );
     expect(hostEl!.querySelector('[data-rt-startup-stage]')?.textContent).toContain(
       'Compiling shaders (3 / 9)',
@@ -257,6 +258,7 @@ describe('RayTracingStartupOverlay component', () => {
     expect(hostEl!.querySelector('[data-rt-startup-stage]')?.textContent).toContain('Compiling shaders (0 / 9)');
     await renderWith(makeRenderStatus({ startupStage: 'first_frame', startupProgress: 0.94 }));
     expect(hostEl!.querySelector('[data-rt-startup-stage]')?.textContent).toContain('Waiting for first frame…');
+    expect(hostEl!.querySelector('[data-rt-startup-hint]')).toBeNull();
 
     await renderWith(makeRenderStatus({ startupStage: 'arenas', startupProgress: 0.68 }));
     expect(hostEl!.querySelector('[data-rt-startup-stage]')?.textContent).toContain(

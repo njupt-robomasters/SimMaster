@@ -189,12 +189,11 @@ export function RayTracingStartupOverlay({
           )}
         </div>
 
-        <p
-          data-rt-startup-hint
-          className="mt-1.5 text-[11px] leading-relaxed text-slate-400"
-        >
-          {t('web.render.rtStartup.firstCompileHint')}
-        </p>
+        {renderStatus.startupColdCompile && renderStatus.startupStage === 'shaders' && !isComplete && (
+          <p data-rt-startup-hint className="mt-1.5 text-[11px] leading-relaxed text-slate-400">
+            {t('web.render.rtStartup.firstCompileHint')}
+          </p>
+        )}
       </div>
     </div>
   );
