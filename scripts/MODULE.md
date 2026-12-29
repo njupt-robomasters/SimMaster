@@ -15,7 +15,7 @@
 - `package-desktop.mjs` 暂存至 `build/desktop/`。CI 使用 `--require-built` 校验并复用已构建 Web 和运行时，叠加 `--web-only --skip-zip` 生成 Pages 目录。
 - `package-engine.mjs --rid <rid> --version <ver>` 复用完整 Engine、render、QEMU 产物，生成 `SimMaster-Engine-<ver>-<rid>.zip`。`verify-engine-package.mjs` 解压到含中文和空格的临时路径冷启动验收。
 - 桌面和引擎包共用 `release/unpacked/` 与 `release/dist/`，保留完整便携 Renode。ZIP 用 DEFLATE 6，`assets/audio/` 原样存储。
-- `verify-e2e.mjs`、`visual-parity-audit.mjs`、`stitch-parity-sheets.py`：随机端口 `0` 端到端 Chrome CDP + 实时 `.NET 8 Engine` 验收与视觉对比拼图脚本。
+- `verify-e2e.mjs`、`visual-parity-audit.mjs`、`stitch-parity-sheets.py`：用 `build/web` 与 `build/backend/<rid>` 产物运行静音无头 Chrome 和 `verify-e2e-engine.mjs`。回环随机端口验证主控交接、相机、LAN 隔离和日志，逐张核查 `tmp/verify/run-*`。
 - `__tests__/launcher-naming.test.mjs`、`__tests__/package-slim.test.mjs`：启动脚本命名与发布包精简/零泄漏回归测试。
 
 ## CI 与发布

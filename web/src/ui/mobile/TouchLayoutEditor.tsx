@@ -459,9 +459,9 @@ export function TouchLayoutEditor({
                   updateWidget(selectedWidget.id, { scale: Number(e.target.value) })
                 }
                 aria-label="按键大小"
-                className="flex-1 accent-cyan-400"
+                className="min-w-0 flex-1 accent-cyan-400"
               />
-              <span className="font-mono w-9 text-right text-cyan-100">
+              <span className="w-9 shrink-0 text-right font-mono text-cyan-100">
                 {selectedWidget.scale.toFixed(2)}×
               </span>
             </label>
@@ -479,9 +479,9 @@ export function TouchLayoutEditor({
                   updateWidget(selectedWidget.id, { opacity: Number(e.target.value) })
                 }
                 aria-label="按键透明度"
-                className="flex-1 accent-cyan-400"
+                className="min-w-0 flex-1 accent-cyan-400"
               />
-              <span className="font-mono w-9 text-right text-cyan-100">
+              <span className="w-9 shrink-0 text-right font-mono text-cyan-100">
                 {Math.round(selectedWidget.opacity * 100)}%
               </span>
             </label>
@@ -497,9 +497,9 @@ export function TouchLayoutEditor({
                 value={aimSensitivity}
                 onChange={(e) => setAimSensitivity(Number(e.target.value))}
                 aria-label="瞄准灵敏度"
-                className="flex-1 accent-cyan-400"
+                className="min-w-0 flex-1 accent-cyan-400"
               />
-              <span className="font-mono w-9 text-right text-cyan-100">
+              <span className="w-9 shrink-0 text-right font-mono text-cyan-100">
                 {aimSensitivity.toFixed(2)}×
               </span>
             </label>
