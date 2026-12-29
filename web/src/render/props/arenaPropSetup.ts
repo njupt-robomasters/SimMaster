@@ -67,7 +67,7 @@ function tagDynamicEmissiveCacheKey(mat: THREE.MeshStandardMaterial, instanceKey
     const base = prevCacheKey();
     // Include both per-prop instanceKey and active emissiveMap.id so three@0.175.0 WebGPU
     // RenderObjects (whose material cache key hashes only texture.mapping) never share a stale
-    // bind group across Red/Blue props or across ping-pong DataTexture swaps.
+    // bind group across Red/Blue props or rune pattern swaps.
     const emapId = mat.emissiveMap ? mat.emissiveMap.id : 0;
     const tag = instanceKey
       ? `${DYNAMIC_EMISSIVE_MAP_CACHE_TAG}:${instanceKey}:${emapId}`
@@ -197,8 +197,8 @@ export function createOpticalCrystalSleeveMaterial(
     color: CRYSTAL_GLASS_TINT.clone(),
     emissive: (team === 0 ? TEAM_RED : TEAM_BLUE).clone(),
     emissiveIntensity: 0.72,
-    emissiveMap: strip ? strip.emissiveTextures[strip.activeSlot] : null,
-    alphaMap: strip ? strip.alphaTextures[strip.activeSlot] : null,
+    emissiveMap: strip?.emissiveTexture ?? null,
+    alphaMap: strip?.alphaTexture ?? null,
     side: THREE.FrontSide,
     polygonOffset: true,
     polygonOffsetFactor: 1,
@@ -392,11 +392,10 @@ export function prepareInteractivePropLightTarget(
   if (lightRole === 10) {
     if (baked) {
       crystalStrip = createCrystalSleeveStrip(disposableSink);
-      const maps = updateCrystalSleeveStrip(crystalStrip, 1.0, 0.0);
-      if (maps) {
-        cloned.emissiveMap = maps.emissiveTexture;
-        cloned.alphaMap = maps.alphaTexture;
-      }
+      updateCrystalSleeveStrip(crystalStrip, 1.0, 0.0);
+      cloned.emissiveMap = crystalStrip.emissiveTexture;
+      cloned.alphaMap = crystalStrip.alphaTexture;
+      tagDynamicEmissiveCacheKey(cloned, `t${team}:r${lightRole}:s${slot}`);
     }
     cloned.transparent = true;
     cloned.depthWrite = false;
@@ -417,33 +416,17 @@ export function prepareInteractivePropLightTarget(
       cloned.ior = 1.49;
     }
     cloned.needsUpdate = true;
-  } else if (lightRole === 3) {
+  } else if (lightRole === 2 || lightRole === 3 || lightRole === 16) {
+    const withHotCore = lightRole === 3;
     cloned.emissiveMap = null;
     if (baked) {
       hpDataStrip = createHpDataStrip(disposableSink);
-      const tex = updateHpDataStrip(hpDataStrip, 1.0, true, team);
-      if (tex) {
-        cloned.emissiveMap = tex;
-        hasVerticalHpStrip = true;
-      }
+      updateHpDataStrip(hpDataStrip, 1.0, withHotCore, team);
+      cloned.emissiveMap = hpDataStrip.texture;
+      hasVerticalHpStrip = true;
     }
     tagDynamicEmissiveCacheKey(cloned, `t${team}:r${lightRole}:s${slot}`);
-    cloned.roughness = 0.24;
-    cloned.metalness = 0.0;
-    cloned.envMapIntensity = 0.45;
-    cloned.needsUpdate = true;
-  } else if (lightRole === 2 || lightRole === 16) {
-    cloned.emissiveMap = null;
-    if (baked) {
-      hpDataStrip = createHpDataStrip(disposableSink);
-      const tex = updateHpDataStrip(hpDataStrip, 1.0, false, team);
-      if (tex) {
-        cloned.emissiveMap = tex;
-        hasVerticalHpStrip = true;
-      }
-    }
-    tagDynamicEmissiveCacheKey(cloned, `t${team}:r${lightRole}:s${slot}`);
-    cloned.roughness = 0.28;
+    cloned.roughness = withHotCore ? 0.24 : 0.28;
     cloned.metalness = 0.0;
     cloned.envMapIntensity = 0.45;
     cloned.needsUpdate = true;

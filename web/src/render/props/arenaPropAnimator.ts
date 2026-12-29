@@ -257,12 +257,7 @@ function updateOutpostBarTarget(
   const ownerTeam: 0 | 1 = owner === 'red' ? 0 : 1;
 
   if (lightRole === 16 && target.hpDataStrip) {
-    const nextTex = updateHpDataStrip(target.hpDataStrip, hpFrac, false, ownerTeam);
-    if (nextTex) {
-      material.emissiveMap = nextTex;
-      // Preserve WebGPU bind-group refresh when swapping vertical HP DataTexture on role 16
-      material.needsUpdate = true;
-    }
+    updateHpDataStrip(target.hpDataStrip, hpFrac, false, ownerTeam);
   }
 
   if (alive) {
@@ -293,12 +288,7 @@ function updateBaseCoreTarget(
   const openGain = THREE.MathUtils.smoothstep(opening, 0.0, 0.10);
 
   if (target.hpDataStrip) {
-    const nextTex = updateHpDataStrip(target.hpDataStrip, hpFrac, true, team);
-    if (nextTex && material.emissiveMap !== nextTex) {
-      material.emissiveMap = nextTex;
-      // Preserve WebGPU bind-group refresh when swapping vertical HP DataTexture on role 3
-      material.needsUpdate = true;
-    }
+    updateHpDataStrip(target.hpDataStrip, hpFrac, true, team);
   }
   if (hpFrac > 0 && openGain > 0.001) {
     // Always tint with saturated team primary (`TEAM_RED` / `TEAM_BLUE`), matching role 2 & 16
@@ -328,12 +318,7 @@ function updateBasePetalTarget(
   const alive = hp > 0;
 
   if (lightRole === 2 && target.hpDataStrip) {
-    const nextTex = updateHpDataStrip(target.hpDataStrip, hpFrac, false, team);
-    if (nextTex) {
-      material.emissiveMap = nextTex;
-      // Preserve WebGPU bind-group refresh when swapping vertical HP DataTexture on role 2
-      material.needsUpdate = true;
-    }
+    updateHpDataStrip(target.hpDataStrip, hpFrac, false, team);
   }
   if (alive) {
     material.emissive.copy(teamCol);
@@ -364,18 +349,7 @@ function updateCrystalSleeveTarget(
   const openGain = THREE.MathUtils.smoothstep(opening, 0.0, 0.14);
 
   if (target.crystalStrip) {
-    const maps = updateCrystalSleeveStrip(target.crystalStrip, hpFrac, opening);
-    if (maps) {
-      const changed =
-        material.emissiveMap !== maps.emissiveTexture ||
-        material.alphaMap !== maps.alphaTexture;
-      material.emissiveMap = maps.emissiveTexture;
-      material.alphaMap = maps.alphaTexture;
-      if (changed) {
-        // Preserve WebGPU bind-group refresh when swapping crystal sleeve DataTextures on role 10
-        material.needsUpdate = true;
-      }
-    }
+    updateCrystalSleeveStrip(target.crystalStrip, hpFrac, opening);
   }
   material.color.copy(CRYSTAL_GLASS_TINT);
   if (hpFrac > 0 && openGain > 0.001) {

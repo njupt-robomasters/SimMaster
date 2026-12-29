@@ -32,14 +32,14 @@ export const CRYSTAL_GLASS_TINT = new THREE.Color(0.055, 0.078, 0.105);
 
 /**
  * Double-buffered 4x64 RGBA `DataTexture` strip for vertical HP fill columns (`role 2, 3, 16`).
- * Ping-ponging two pre-allocated `DataTexture` slots on bucket change triggers synchronous GPU
- * upload + bind-group refresh across Three.js WebGPU and WebGL2 with zero per-frame allocations.
+ * Ping-pong pixel buffers under one texture per strip. Its ID is part of the WebGPU
+ * program cache key, so replacing the texture on damage would rebuild the render object.
  */
 export interface HpDataStrip {
   width: number;
   height: number;
   buffers: [Uint8Array, Uint8Array];
-  textures: [THREE.DataTexture, THREE.DataTexture];
+  texture: THREE.DataTexture;
   activeSlot: 0 | 1;
   lastBucket: number;
 }
@@ -48,11 +48,11 @@ export interface CrystalSleeveStrip {
   width: number;
   height: number;
   emissiveBuffers: [Uint8Array, Uint8Array];
-  emissiveTextures: [THREE.DataTexture, THREE.DataTexture];
+  emissiveTexture: THREE.DataTexture;
   alphaBuffers: [Uint8Array, Uint8Array];
-  alphaTextures: [THREE.DataTexture, THREE.DataTexture];
+  alphaTexture: THREE.DataTexture;
   activeSlot: 0 | 1;
-  lastKey: string;
+  lastKey: number;
 }
 
 export interface EnergyRunePatternTextures {
@@ -98,34 +98,33 @@ export function createHpDataStrip(disposableSink: Array<{ dispose(): void }>): H
   const height = 64;
   const buf0 = new Uint8Array(width * height * 4);
   const buf1 = new Uint8Array(width * height * 4);
-  const tex0 = makeLinearDataTexture(buf0, width, height);
-  const tex1 = makeLinearDataTexture(buf1, width, height);
-  disposableSink.push(tex0, tex1);
+  const texture = makeLinearDataTexture(buf0, width, height);
+  disposableSink.push(texture);
   return {
     width,
     height,
     buffers: [buf0, buf1],
-    textures: [tex0, tex1],
+    texture,
     activeSlot: 0,
     lastBucket: -1,
   };
 }
 
-/**
- * Redraw vertical HP fill strip into the inactive ping-pong `DataTexture` buffer and return
- * the active texture when changed (or `null` when unchanged).
- */
+function publishStrip(texture: THREE.DataTexture, pixels: Uint8Array): void {
+  texture.image.data = pixels;
+  texture.needsUpdate = true;
+}
+
 export function updateHpDataStrip(
   strip: HpDataStrip,
   fraction: number,
   withHotCore: boolean,
   team: 0 | 1,
-): THREE.DataTexture | null {
+): void {
   const clamped = THREE.MathUtils.clamp(fraction, 0, 1);
-  // Encode both fraction bucket and owning team so owner flips (e.g. enemy outpost destroyed and
-  // rebuilt at 500/1000 = 50% HP) ALWAYS swap the ping-pong DataTexture and refresh WebGPU bindings.
+  // Owner flips also advance the buffer when a captured outpost stays at 500/1000 HP.
   const bucket = Math.round(clamped * 64) + (team === 0 ? 0 : 1000) + (withHotCore ? 2000 : 0);
-  if (bucket === strip.lastBucket) return null;
+  if (bucket === strip.lastBucket) return;
   strip.lastBucket = bucket;
 
   const nextSlot: 0 | 1 = strip.activeSlot === 0 ? 1 : 0;
@@ -133,13 +132,6 @@ export function updateHpDataStrip(
   const data = strip.buffers[nextSlot];
   const w = strip.width;
   const h = strip.height;
-
-  const base = team === 0 ? TEAM_RED : TEAM_BLUE;
-  // Crisp physical inner-tube luminance tint (keeps sRGB chroma pure vivid crimson-red & electric cobalt-blue
-  // instead of shifting toward coral/periwinkle under ACES + emitter chroma preservation)
-  const hotR = team === 0 ? 0.0 : 0.004;
-  const hotG = team === 0 ? 0.012 : 0.075;
-  const hotB = team === 0 ? 0.004 : 0.0;
 
   for (let y = 0; y < h; y++) {
     const heightNorm = (y + 0.5) / h;
@@ -154,36 +146,16 @@ export function updateHpDataStrip(
         : Math.pow(2, -40 * Math.max(0, heightNorm - clamped)) * 0.08;
     }
 
-    let rByte: number;
-    let gByte: number;
-    let bByte: number;
-    if (withHotCore) {
-      // Grayscale vertical fill + gentle waterline bleed (tinted cleanly by `material.emissive = teamCol`)
-      const lvl = THREE.MathUtils.clamp(lit + bleed, 0, 1);
-      const byte = Math.round(lvl * 255);
-      rByte = byte;
-      gByte = byte;
-      bByte = byte;
-    } else {
-      const lvl = THREE.MathUtils.clamp(lit + bleed, 0, 1);
-      const byte = Math.round(lvl * 255);
-      rByte = byte;
-      gByte = byte;
-      bByte = byte;
-    }
-
+    // Grayscale vertical fill and waterline bleed, tinted with the team's material.emissive.
+    const byte = Math.round(THREE.MathUtils.clamp(lit + bleed, 0, 1) * 255);
     for (let x = 0; x < w; x++) {
       const idx = (y * w + x) * 4;
-      data[idx] = rByte;
-      data[idx + 1] = gByte;
-      data[idx + 2] = bByte;
+      data[idx] = data[idx + 1] = data[idx + 2] = byte;
       data[idx + 3] = 255;
     }
   }
 
-  const tex = strip.textures[nextSlot];
-  tex.needsUpdate = true;
-  return tex;
+  publishStrip(strip.texture, data);
 }
 
 export function createCrystalSleeveStrip(
@@ -195,20 +167,18 @@ export function createCrystalSleeveStrip(
   const e1 = new Uint8Array(width * height * 4);
   const a0 = new Uint8Array(width * height * 4);
   const a1 = new Uint8Array(width * height * 4);
-  const et0 = makeLinearDataTexture(e0, width, height);
-  const et1 = makeLinearDataTexture(e1, width, height);
-  const at0 = makeLinearDataTexture(a0, width, height);
-  const at1 = makeLinearDataTexture(a1, width, height);
-  disposableSink.push(et0, et1, at0, at1);
+  const emissiveTexture = makeLinearDataTexture(e0, width, height);
+  const alphaTexture = makeLinearDataTexture(a0, width, height);
+  disposableSink.push(emissiveTexture, alphaTexture);
   return {
     width,
     height,
     emissiveBuffers: [e0, e1],
-    emissiveTextures: [et0, et1],
+    emissiveTexture,
     alphaBuffers: [a0, a1],
-    alphaTextures: [at0, at1],
+    alphaTexture,
     activeSlot: 0,
-    lastKey: '',
+    lastKey: -1,
   };
 }
 
@@ -220,11 +190,11 @@ export function updateCrystalSleeveStrip(
   strip: CrystalSleeveStrip,
   hpFrac: number,
   opening: number,
-): { emissiveTexture: THREE.DataTexture; alphaTexture: THREE.DataTexture } | null {
+): void {
   const hpBucket = Math.round(THREE.MathUtils.clamp(hpFrac, 0, 1) * 64);
   const openBucket = Math.round(THREE.MathUtils.clamp(opening, 0, 1) * 16);
-  const key = `${hpBucket}|${openBucket}`;
-  if (key === strip.lastKey) return null;
+  const key = hpBucket * 17 + openBucket;
+  if (key === strip.lastKey) return;
   strip.lastKey = key;
 
   const nextSlot: 0 | 1 = strip.activeSlot === 0 ? 1 : 0;
@@ -279,11 +249,8 @@ export function updateCrystalSleeveStrip(
     }
   }
 
-  const emissiveTexture = strip.emissiveTextures[nextSlot];
-  const alphaTexture = strip.alphaTextures[nextSlot];
-  emissiveTexture.needsUpdate = true;
-  alphaTexture.needsUpdate = true;
-  return { emissiveTexture, alphaTexture };
+  publishStrip(strip.emissiveTexture, eData);
+  publishStrip(strip.alphaTexture, aData);
 }
 
 /**
