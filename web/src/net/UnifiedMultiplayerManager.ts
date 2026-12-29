@@ -1914,7 +1914,9 @@ export class UnifiedMultiplayerManager {
       this.handleHandshakeError('JOIN_REJECTED_ROOM_CHANGED');
       return false;
     }
-    if (this.pendingPassword && !this.peerAuth.answeredChallenge(this.getActingHostTargetPeerId() ?? null, cp.roomId)) return false;
+    // A same-identity transfer verifies the old host and its challenge before switching peers.
+    if (this.pendingPassword && !this.hostMigration.isLocalActingHost() &&
+        !this.peerAuth.answeredChallenge(this.getActingHostTargetPeerId() ?? null, cp.roomId)) return false;
     return this.hasVerifiedLocalMember(cp.members);
   }
 
@@ -2756,8 +2758,19 @@ export class UnifiedMultiplayerManager {
   }
 
   private replaceVerifiedSession(previous: RoomMemberView, replacement: RoomMemberView): boolean {
-    if (previous.peerId === this.getSelfPeerId()) return false;
     const next = replacement.peerId;
+    if (previous.peerId === this.getSelfPeerId()) {
+      if (this.hostMigration.isMutationFrozen()) return false;
+      const epoch = this.roomOpEpoch;
+      this.sendRawChannelBytes(3, encodeEnvelope({
+        helloResp: { accepted: true, serverAppVersion: APP_VERSION, rejectCode: HelloRejectCode.NONE, assignedPeerId: next },
+      }), next, false);
+      this.hostMigration.broadcastHostHeartbeat(next, 3);
+      void this.hostMigration.transferOwnSession(replacement).then(sent => {
+        if (sent && this.roomOpEpoch === epoch) this.sessionReplaced();
+      });
+      return true;
+    }
     // Publish a single roster change. Do not evict the robot, clear its sync history
     // or allocate a new joinSeq while the projectile stream is still in flight.
     this.stateSync.membership.replace(previous.peerId, previous.publicPlayerId);

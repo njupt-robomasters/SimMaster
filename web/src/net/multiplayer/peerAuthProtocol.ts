@@ -385,6 +385,8 @@ export class PeerAuthProtocol {
     if (channel === 1 || channel === 3) {
       const migrationMsg = tryDecodeMigrationFrame(bytes);
       if (migrationMsg) {
+        if (channel !== 3 && (migrationMsg.type === 'session_receipt' ||
+            (migrationMsg.type === 'host_handover_snapshot' && migrationMsg.transferKind === 'session-transfer'))) return;
         // A signed resignation may arrive after SCTP announced peer-left. Revalidate
         // the exact signing identity, member generation and authority in RoomDeparture.
         if (migrationMsg.type === 'member_departure' || migrationMsg.type === 'departure_ack') {
@@ -397,10 +399,11 @@ export class PeerAuthProtocol {
           // owner-return exchange. Never expose state sync or guest admission through it.
           if (channel !== 3 || !(migrationMsg.type === 'host_heartbeat' ||
               migrationMsg.type === 'owner_return_hello' || migrationMsg.type === 'owner_return_challenge' ||
-              migrationMsg.type === 'owner_return_proof' ||
+              migrationMsg.type === 'owner_return_proof' || migrationMsg.type === 'session_receipt' ||
               (migrationMsg.type === 'host_handover_snapshot' && migrationMsg.transferKind === 'owner-return'))) return;
         }
         if (authCtx.resumeRoomId && migrationMsg.type !== 'host_heartbeat' && migrationMsg.type !== 'host_checkpoint' &&
+            !(migrationMsg.type === 'host_handover_snapshot' && migrationMsg.transferKind === 'session-transfer') &&
             !(migrationMsg.type === 'authority_lease' && migrationMsg.roomId === authCtx.resumeRoomId)) return;
         await ctx.handleMigrationControl(peerId, migrationMsg);
         return;
@@ -707,7 +710,7 @@ export class PeerAuthProtocol {
         !msg.challenge ||
         typeof msg.challenge.nonce !== 'string' ||
         msg.challenge.nonce.length === 0 ||
-        /^room-(lease|authority|departure):/.test(msg.challenge.nonce) ||
+        /^room-(lease|authority|departure|session-transfer|session-receipt):/.test(msg.challenge.nonce) ||
         msg.challenge.nonce.includes(':owner-return:') || msg.challenge.nonce.includes(':acting-host:')
       ) {
         return;

@@ -1,3 +1,4 @@
+import { SessionTransfer } from './migration/SessionTransfer';
 import { AuthorityLease } from './migration/AuthorityLease';
 import type { DataChannelIndex, HostMigrationEvent, HostMigrationSnapshot, MatchStartingFormations, RoomMemberView } from '@/contracts';
 import type { IdentityService } from '@/identity/IdentityService';
@@ -60,6 +61,7 @@ export class HostMigrationController {
 
   // One vote per verified identity. Transport loss alone never constitutes a resignation.
   private lease: AuthorityLease;
+  private readonly sessionTransfer: SessionTransfer;
   private readonly leaseClock: () => number;
   private get voters() { return this.lease.voters; }
   private blocked: 'signal' | 'conflict' | null = null;
@@ -83,6 +85,7 @@ export class HostMigrationController {
     this.electionClaimGraceMs = Math.max(300, options.electionClaimGraceMs ?? DEFAULT_ELECTION_CLAIM_GRACE_MS);
     this.enableTimers = options.enableTimers ?? true;
     this.nowFn = options.nowFn ?? (() => Date.now());
+    this.sessionTransfer = new SessionTransfer(this.identityService);
     this.leaseClock = options.nowFn ?? (() => performance.now());
     this.lease = new AuthorityLease(this.identityService, this.leaseClock, this.nowFn);
     this.ownerReturn = new OwnerReturnVerifier(
@@ -162,6 +165,7 @@ export class HostMigrationController {
     this.state.active = false;
     this.clearTimers();
     this.ownerReturn.clear();
+    this.sessionTransfer.clear();
     this.gossipByPeerId.clear();
     this.lease = new AuthorityLease(this.identityService, this.leaseClock, this.nowFn);
     this.pendingElection = undefined;
@@ -186,7 +190,7 @@ export class HostMigrationController {
   }
 
   isMutationFrozen(): boolean {
-    if (this.blocked !== null || this.lease.isRetired() || this.state.mutationFrozen) return true;
+    if (this.blocked !== null || this.sessionTransfer.sending || this.lease.isRetired() || this.state.mutationFrozen) return true;
     if (this.isLocalActingHost()) return !this.lease.isHeld(this.state);
     return this.state.active && !!this.state.electorate && this.heartbeatAgeMs >= 2_000 &&
       this.callbacks.canAssumeAuthority?.() !== false;
@@ -389,6 +393,12 @@ export class HostMigrationController {
   ): boolean {
     if (this.isMutationFrozen()) return false;
     return transferAuthority(this.state, targetPeerId, targetPublicId, this.authorityOps(), targetDisplayName);
+  }
+
+  async transferOwnSession(target: RoomMemberView): Promise<boolean> {
+    if (this.isMutationFrozen()) return false;
+    return this.sessionTransfer.send(this.state, target, this.authorityOps(), () =>
+      !this.blocked && this.lease.isHeld(this.state) && this.retireVote());
   }
 
   transferOnDeparture(target: RoomMemberView): boolean {
@@ -703,7 +713,8 @@ export class HostMigrationController {
     const s = this.state;
     if (!s.active) return;
 
-    if (this.blocked || this.lease.isRetired()) return;
+    if (msg.type === 'session_receipt') return this.sessionTransfer.acknowledge(s, fromPeerId, msg);
+    if (this.blocked || this.sessionTransfer.sending || this.lease.isRetired()) return;
     switch (msg.type) {
       case 'authority_lease': {
         const rejoining = this.callbacks.canAssumeAuthority?.() === false;
@@ -793,6 +804,15 @@ export class HostMigrationController {
         s.ownerReturnRequestedToPeerId = null;
         return this.emitEvent('owner-return-rejected', `Original host return rejected by acting host: ${msg.reason}`);
       case 'host_handover_snapshot':
+        if (msg.transferKind === 'session-transfer') {
+          const before = s.authorityEpoch;
+          await this.sessionTransfer.accept(s, fromPeerId, msg, this.authorityOps(), () =>
+            !this.blocked && this.lease.mayTransfer(fromPeerId, msg.targetOwnerPeerId, msg.authorityEpoch));
+          if (s.active && s.authorityEpoch > before && !this.isLocalActingHost()) {
+            this.sendStateSyncRequest(0, 0);
+          }
+          return;
+        }
         if (msg.transferKind === 'voluntary-transfer' || msg.transferKind === 'departing-host') {
           if (!this.lease.mayTransfer(fromPeerId, msg.targetOwnerPeerId, msg.authorityEpoch)) return;
           return acceptHostTransfer(s, fromPeerId, msg, this.authorityOps());

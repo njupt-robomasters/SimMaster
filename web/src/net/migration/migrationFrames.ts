@@ -1,3 +1,4 @@
+import type { SessionReceipt } from './SessionTransfer';
 import type { DepartureMessage } from './RoomDeparture';
 import type { AuthorityRoster, LeaseCertificate, LeaseRequest, LeaseVote } from './AuthorityLease';
 import {
@@ -185,7 +186,7 @@ export interface HostCheckpointMessage {
   checkpoint: AuthoritativeRoomCheckpoint;
 }
 
-type HandoverKind = 'voluntary-transfer' | 'departing-host' | 'owner-return';
+type HandoverKind = 'voluntary-transfer' | 'departing-host' | 'owner-return' | 'session-transfer';
 
 export interface HostClaimMessage {
   type: 'host_claim';
@@ -284,7 +285,7 @@ export interface HostStepDownMessage {
 }
 
 export type MigrationControlMessage =
-  | LeaseRequest | LeaseVote
+  | LeaseRequest | LeaseVote | SessionReceipt
   | MeshReachabilityMessage
   | HostHeartbeatMessage
   | HostCheckpointMessage
@@ -301,7 +302,7 @@ export type MigrationControlMessage =
   | FormationUpdateMessage;
 
 const VALID_MIGRATION_TYPES = new Set<MigrationControlMessage['type']>([
-  'authority_lease', 'authority_vote',
+  'authority_lease', 'authority_vote', 'session_receipt',
   'mesh_reachability',
   'host_heartbeat',
   'host_checkpoint',

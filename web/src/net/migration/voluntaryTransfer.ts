@@ -86,7 +86,7 @@ export function acceptHostTransfer(
   commitTransfer(state, msg, ops);
 }
 
-function commitTransfer(state: MigrationRuntimeState, msg: HostHandoverSnapshotMessage, ops: AuthorityOps): void {
+export function commitTransfer(state: MigrationRuntimeState, msg: HostHandoverSnapshotMessage, ops: AuthorityOps): void {
   const { checkpoint, targetOwnerPeerId: peerId, targetOwnerPublicId: publicId } = msg;
   const now = ops.nowFn();
   const permanent = publicId === checkpoint.originalHostPublicId;
@@ -115,7 +115,7 @@ function commitTransfer(state: MigrationRuntimeState, msg: HostHandoverSnapshotM
   const reason = `Host authority transferred to ${publicId} (epoch ${msg.authorityEpoch}).`;
   ops.emitEvent('host-transferred', reason, msg.fromActingHostPeerId);
   if (!localHost) return;
-  ops.sendControl(3, {
+  if (msg.transferKind !== 'session-transfer') ops.sendControl(3, {
     type: 'host_claim', transferKind: msg.transferKind,
     claimedByPeerId: peerId, claimedByPublicId: publicId,
     originalHostPublicId: checkpoint.originalHostPublicId,

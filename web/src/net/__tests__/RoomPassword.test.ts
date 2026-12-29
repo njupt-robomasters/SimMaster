@@ -528,6 +528,45 @@ describe('SMA1 password admission and automatic rejoin', () => {
     expect(db.size).toBe(0);
   });
 
+  it.each([false, true])('hands the owner snapshot to a verified second login and back, protected=%s', async protectedRoom => {
+    const { host, client, resume } = await network(protectedRoom);
+    const login = protectedRoom ? { password } : {};
+    const { mp: viewer } = await client('viewer');
+    await viewer.joinRoomByCode(code, login);
+    await vi.waitFor(() => expect(viewer.getSnapshot().status).toBe('connected'));
+    expect(host.mp.selectSeat(3, 0, 'wheel_leg').ok).toBe(true);
+    expect(host.mp.setMemberAdmin('viewer', true)).toBe(true);
+    const old = host.mp.getSnapshot().members.find(m => m.peerId === 'host')!;
+    const { mp: second } = await client('second-owner', host.id);
+    const writers: number[] = [];
+    const count = () => writers.push([host.mp, viewer, second].filter(mp => mp.getSnapshot().isHost).length);
+    const stop = [host.mp, viewer, second].map(mp => mp.subscribe(count));
+    await second.joinRoomByCode(code, login);
+    await vi.waitFor(() => expect(second.getSnapshot()).toMatchObject({
+      roomId: resume.resumeRoomId, isHost: true, hostMigration: { authorityEpoch: 2, actingHostPeerId: 'second-owner' },
+    }), { timeout: 2500 });
+    await vi.waitFor(() => expect(host.mp.getSnapshot().connectionNotice?.reason).toBe('replaced'));
+    const check = (owner: UnifiedMultiplayerManager, peer: string) => {
+      const members = owner.getSnapshot().members;
+      expect(members.filter(m => m.isVerifiedIdentity)).toHaveLength(2);
+      expect(members.find(m => m.peerId === peer)).toMatchObject({
+        publicPlayerId: old.publicPlayerId, isOriginalOwner: true, isOwner: true, robotId: 3, joinSeq: old.joinSeq,
+      });
+      expect(members.find(m => m.peerId === 'viewer')?.isAdmin).toBe(true);
+      expect(viewer.getHostMigrationSnapshot().actingHostPeerId).toBe(peer);
+      expect(owner.getHostMigrationController().broadcastCheckpoint()).not.toBeNull();
+    };
+    check(second, 'second-owner');
+    await host.mp.retryRoomConnection();
+    await vi.waitFor(() => expect(host.mp.getSnapshot()).toMatchObject({
+      roomId: resume.resumeRoomId, isHost: true, hostMigration: { authorityEpoch: 3, actingHostPeerId: 'host' },
+    }), { timeout: 2500 });
+    await vi.waitFor(() => expect(second.getSnapshot().connectionNotice?.reason).toBe('replaced'));
+    check(host.mp, 'host');
+    for (const unsubscribe of stop) unsubscribe();
+    expect(Math.max(...writers)).toBe(1);
+  });
+
   it('requires both proofs before session replacement and retains the protected binding for manual reclaim', async () => {
     const { host, client, resume } = await network();
     const { mp: old, id } = await client('old');
