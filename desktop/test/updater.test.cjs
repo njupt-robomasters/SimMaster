@@ -1148,3 +1148,27 @@ test('desktop/src/main.cjs and preload.cjs wire Magpie auto-updater, plain simma
     assert.match(preloadSrc, new RegExp(`${method}:`), `preload should expose ${method}`);
   }
 });
+
+test('stable release discovery distinguishes empty, throttled and missing desktop builds', async () => {
+  const run = (fetchImpl) => checkForReleaseUpdate({
+    currentVersion: '0.1.0-beta.1', platform: 'darwin', arch: 'arm64', fetchImpl,
+  });
+  const ok = (body) => ({ ok: true, json: async () => body });
+  const probe = (result) => run(async (url) => {
+    if (url.endsWith('/releases/latest')) return { ok: false, status: 404 };
+    assert.match(url, /\/releases\?per_page=1$/);
+    return result;
+  });
+  assert.equal((await probe(ok([{ prerelease: true }]))).status, 'no-stable-release');
+  assert.equal((await probe({ status: 403 })).status, 'rate-limited');
+  assert.equal((await probe({ status: 404 })).status, 'offline');
+  assert.equal((await run(async () => ({ status: 429 }))).status, 'rate-limited');
+  assert.equal((await run(async () => { throw new DOMException('', 'AbortError'); })).reason, 'timeout');
+  const assets = ['Engine-v1', 'v1-web', 'v1-engine'].map((part) => ({
+    name: 'SimMaster-' + part + '-osx-arm64.zip', browser_download_url: 'https://example.invalid/',
+  }));
+  const check = () => run(async () => ok({ tag_name: 'v1.0.0', assets }));
+  assert.equal((await check()).status, 'missing-platform');
+  assets.push({ name: 'SimMaster-v1.0.0-osx-arm64.zip', browser_download_url: 'https://example.invalid/app' });
+  assert.equal((await check()).assetUrl, 'https://example.invalid/app');
+});

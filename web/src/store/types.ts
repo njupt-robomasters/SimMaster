@@ -82,7 +82,7 @@ export const DEFAULT_MCU_RUNTIME: McuRuntimeTelemetry = {
 
 export interface DesktopUpdateState {
   mode: DesktopUpdateMode;
-  status?: 'idle' | 'checking' | 'update-available' | 'up-to-date' | 'offline';
+  status?: 'idle' | 'checking' | 'update-available' | 'up-to-date' | 'offline' | 'no-stable-release' | 'missing-platform' | 'rate-limited';
   currentVersion: string;
   latestVersion?: string;
   tagName?: string;

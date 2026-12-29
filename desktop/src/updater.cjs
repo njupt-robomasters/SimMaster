@@ -181,7 +181,7 @@ function matchPlatformZipAsset(assets, platform = process.platform, arch = proce
       return (
         lower.startsWith('simmaster-') &&
         lower.endsWith(suffix) &&
-        !lower.endsWith('-web.zip') &&
+        !/-(?:engine|web)-/.test(lower) &&
         typeof asset.browser_download_url === 'string' &&
         asset.browser_download_url.length > 0
       );
@@ -223,8 +223,7 @@ async function fetchWithTimeout(fetchImpl, url, options = {}, timeoutMs = DEFAUL
 
 /**
  * Checks GitHub Releases `/releases/latest` for a newer SimMaster portable ZIP build.
- * Always reports `status: 'update-available'` whenever `compareSemver < 0`
- * and gracefully returns `{ status: 'offline' }` on any network/API failure without throwing.
+ * A missing stable release is distinct from an unreachable repository.
  */
 async function checkForReleaseUpdate({
   currentVersion,
@@ -248,18 +247,22 @@ async function checkForReleaseUpdate({
   const apiUrl = `https://api.github.com/repos/${resolvedRepo}/releases/latest`;
   let response;
   try {
-    response = await fetchWithTimeout(
-      fetchImpl,
-      apiUrl,
-      {
-        method: 'GET',
-        headers: {
-          'User-Agent': DEFAULT_USER_AGENT,
-          Accept: 'application/vnd.github+json',
-        },
-      },
-      timeoutMs,
-    );
+    const get = (url) => fetchWithTimeout(fetchImpl, url, {
+      headers: { 'User-Agent': DEFAULT_USER_AGENT, Accept: 'application/vnd.github+json' },
+      method: 'GET',
+    }, timeoutMs);
+    response = await get(apiUrl);
+    if (response?.status === 404) {
+      response = await get(apiUrl.replace('/latest', '?per_page=1'));
+      if (response?.ok) {
+        const releases = await response.json();
+        return {
+          status: Array.isArray(releases) ? 'no-stable-release' : 'offline',
+          currentVersion: cleanCurrent,
+          repo: resolvedRepo,
+        };
+      }
+    }
   } catch (err) {
     return {
       status: 'offline',
@@ -272,7 +275,7 @@ async function checkForReleaseUpdate({
 
   if (!response || !response.ok) {
     return {
-      status: 'offline',
+      status: [403, 429].includes(response?.status) ? 'rate-limited' : 'offline',
       currentVersion: cleanCurrent,
       repo: resolvedRepo,
       reason: `http-${response ? response.status : 'unknown'}`,
@@ -293,6 +296,9 @@ async function checkForReleaseUpdate({
   }
 
   const tagName = typeof release?.tag_name === 'string' ? release.tag_name.trim() : '';
+  if (release?.draft || release?.prerelease) {
+    return { status: 'no-stable-release', currentVersion: cleanCurrent, repo: resolvedRepo };
+  }
   if (!tagName) {
     return {
       status: 'offline',
@@ -315,7 +321,7 @@ async function checkForReleaseUpdate({
   const cmp = compareSemver(cleanCurrent, latestVersion);
   if (cmp < 0) {
     return {
-      status: 'update-available',
+      status: matchedAsset ? 'update-available' : 'missing-platform',
       currentVersion: cleanCurrent,
       latestVersion,
       tagName,

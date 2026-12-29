@@ -15,7 +15,7 @@ import {
 } from '@/app/desktopHandoff';
 
 export interface DesktopUpdateInfo {
-  status: 'update-available' | 'up-to-date' | 'offline';
+  status: 'update-available' | 'up-to-date' | 'offline' | 'no-stable-release' | 'missing-platform' | 'rate-limited';
   currentVersion: string;
   latestVersion?: string;
   tagName?: string;

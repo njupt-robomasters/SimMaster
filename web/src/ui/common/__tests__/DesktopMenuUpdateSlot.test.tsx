@@ -293,6 +293,17 @@ describe('DesktopMenuUpdateSlot state matrix & command actions', () => {
     expect(container.textContent).toContain('Check Updates');
     rerender(<DesktopMenuUpdateSlot />, 'zh-CN');
 
+    for (const [status, label] of [
+      ['no-stable-release', '暂无正式版本'],
+      ['rate-limited', '请求受限'],
+      ['missing-platform', '暂无此平台安装包'],
+    ] as const) {
+      act(() => useAppStore.getState().setDesktopUpdateState({
+        mode: 'desktop-release', status, currentVersion: '0.13.0', stage: 'idle',
+      }));
+      expect(container.textContent).toContain(label);
+    }
+
     // 4. offline
     act(() => {
       useAppStore.getState().setDesktopUpdateState({
@@ -302,7 +313,7 @@ describe('DesktopMenuUpdateSlot state matrix & command actions', () => {
         stage: 'idle',
       });
     });
-    expect(container.textContent).toContain('检查更新 · 离线');
+    expect(container.textContent).toContain('网络连接异常');
     click(container.querySelector('[data-desktop-update-refresh]'));
     expect(checkSpy).toHaveBeenCalledTimes(3);
 
