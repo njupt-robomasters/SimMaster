@@ -218,6 +218,30 @@ describe('wheel support and angular momentum', () => {
     expect(world.getRobotState(3)?.isGrounded).toBe(true);
   });
 
+  it.each(['powered', 'cut', 'restored', 'zero-height'] as const)(
+    'handles a jump queued just before touchdown while the drive is %s',
+    (policy) => {
+      const world = new KinematicFallbackWorld();
+      world.spawnRobot(3, loadManifest('wheel_leg'), { position: vec3(0, 0, 0.22), yawRad: 0 });
+      const step = (jump: boolean) =>
+        world.step(3, 0.01, 0.01, { ...input, moveForward: 0, spinTop: false, jump }, true, false);
+      step(true);
+      expect(world.getRobotState(3)?.isGrounded).toBe(false);
+      if (policy === 'cut' || policy === 'restored') world.setChassisPowerLimit(3, 80, 5, false);
+      if (policy === 'zero-height') world.setRobotParameters({ jumpHeightM: 0 });
+      step(false);
+      if (policy === 'restored') world.setChassisPowerLimit(3, 80, 0, true);
+      for (let i = 0; i < 6; i++) step(false);
+      const landed = world.getRobotState(3)!;
+      expect(landed.isGrounded).toBe(policy !== 'powered');
+      expect(landed.linearVelocity.z > 0).toBe(policy === 'powered');
+      if (policy === 'zero-height') {
+        step(true);
+        expect(world.getRobotState(3)?.isGrounded).toBe(true);
+      }
+    },
+  );
+
   it('keeps kinematic wheel contact down the continuous 7V7 ramp', () => {
     const world = new KinematicFallbackWorld();
     world.setArena('rmuc2027_7v7');

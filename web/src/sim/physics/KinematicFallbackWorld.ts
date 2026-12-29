@@ -27,6 +27,7 @@ import {
   needsLowProfileTunnel,
 } from '../referee/RuleSet2027';
 import { ChassisEnergy2027, type PowerControlPolicy } from '../referee/ChassisEnergy2027';
+import { consumeBufferedJump } from './jumpControl';
 import type { WorkerObstaclePush, WorkerRobotObstacle } from './mujocoWorkerTypes';
 
 export interface RobotSpawnPose {
@@ -813,21 +814,12 @@ export class KinematicFallbackWorld {
     const jumpPressed = isDrivingMode && input.jump;
     const jumpJustPressed = (ext.jumpJustPressed ?? false) || (jumpPressed && !b.prevJumpPressed);
     b.prevJumpPressed = jumpPressed;
-    if (jumpJustPressed && kin.canJump && !driveCutActive) {
-      b.jumpBufferTimer = 0.09;
-    } else {
-      b.jumpBufferTimer = Math.max(0, b.jumpBufferTimer - dt);
-    }
-
-    if (b.isGrounded) b.coyoteTimer = 0.08;
-    else b.coyoteTimer = Math.max(0, b.coyoteTimer - dt);
-
-    if (b.jumpBufferTimer > 0 && b.coyoteTimer > 0 && kin.canJump) {
-      const jumpH = this.parameters.jumpHeightM > 0 ? this.parameters.jumpHeightM : 0.45;
-      b.linearVelocity.z = Math.sqrt(2 * 9.81 * jumpH);
+    const jumpSpeed = consumeBufferedJump(
+      b, dt, b.isGrounded, jumpJustPressed, kin.canJump && !driveCutActive, this.parameters.jumpHeightM,
+    );
+    if (jumpSpeed > 0) {
+      b.linearVelocity.z = Math.max(b.linearVelocity.z, jumpSpeed);
       b.isGrounded = false;
-      b.coyoteTimer = 0;
-      b.jumpBufferTimer = 0;
     }
 
     const boostMult = isDrivingMode && input.boostCap && this.parameters.superCapEnabled ? 1.32 : 1.0;

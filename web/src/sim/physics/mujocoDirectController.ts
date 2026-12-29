@@ -12,6 +12,7 @@ import {
   type RobotModelBindings,
   type WorkerStepRequest,
 } from './mujocoWorkerTypes';
+import { consumeBufferedJump } from './jumpControl';
 import { isTurnBlocked } from './mujocoContactGuard';
 import { applyGuardedFold } from './mujocoFoldGuard';
 
@@ -95,23 +96,18 @@ export function applyDirectController(
     : clamp(rawSpeedScale, 0.1, 2.0);
 
   const driveActive = drivePowered && finiteOr(energy.snapshot.cutSeconds, 0) <= 0;
-  const jumpHeightM = Math.max(0, finiteOr(req.jumpHeightM, 0.45));
   if (guard.jumpLockoutTimer > 0) guard.jumpLockoutTimer = Math.max(0, guard.jumpLockoutTimer - dt);
-  if (jumpHeightM <= 0 || !driveActive) state.jumpBufferTimer = 0;
-  else if (jumpJustPressed && kin.canJump) state.jumpBufferTimer = 0.09;
-  else if (state.jumpBufferTimer > 0) state.jumpBufferTimer = Math.max(0, state.jumpBufferTimer - dt);
-  if (guard.isGrounded) state.coyoteTimer = 0.08;
-  else if (state.coyoteTimer > 0) state.coyoteTimer = Math.max(0, state.coyoteTimer - dt);
+  const jumpSpeed = consumeBufferedJump(
+    state, dt, guard.isGrounded, jumpJustPressed, kin.canJump && driveActive, req.jumpHeightM,
+  );
 
   // Coyote time authorises only the jump impulse. No tire force on the launch step.
-  if (state.jumpBufferTimer > 0 && state.coyoteTimer > 0 && kin.canJump) {
+  if (jumpSpeed > 0) {
     const vz = bindings.rootDofAdr + 2;
-    data.qvel[vz] = Math.max(finiteOr(data.qvel[vz], 0), Math.sqrt(2 * 9.81 * clamp(jumpHeightM, 0.05, 1.2)));
+    data.qvel[vz] = Math.max(finiteOr(data.qvel[vz], 0), jumpSpeed);
     guard.isGrounded = false;
     guard.wheelLoadN = 0;
     guard.traction = 0;
-    state.coyoteTimer = 0;
-    state.jumpBufferTimer = 0;
     guard.jumpLockoutTimer = 0.08;
   }
   const { traction } = guard;
