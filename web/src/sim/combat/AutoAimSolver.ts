@@ -17,13 +17,14 @@ import {
 } from '../math3d';
 import {
   DEFAULT_BALLISTICS_SETTINGS,
+  dragFactorForAmmo,
   FIXED_BALLISTIC_STEP_SEC,
   stepBallisticKinematics,
   type BallisticsSettings,
   type CombatTarget,
   type ProjectileAmmoType,
 } from './ballisticKinematics';
-import { predictArmorPlateFrame, type PlateWorldFrame } from './combatTargetBuilders';
+import { predictArmorPlateFrame, RUNE_AXIS, type PlateWorldFrame } from './combatTargetBuilders';
 import { trySolveBallisticPitch } from './AutoAimPitch';
 
 /** Official 4:3 Auto-Aim horizontal FOV default (45°, Hikrobot MV-CS016-10UC + 6 mm lens). */
@@ -56,10 +57,10 @@ export interface AutoAimRequest {
   maxPitchRad?: number;
   targets: readonly CombatTarget[];
   preferredTargetId?: number | null;
-  /** Seed only. A different plate or an unverified local solution uses the full search. */
+  /** A previous seed is valid only for that exact plate. The full search remains the fallback. */
   previousSolutions?: readonly PlateSeed[];
-  /** The tracker needs just the winner when plate centers cannot move during flight. */
-  bestStationaryPlateOnly?: boolean;
+  /** Track only the stationary winner and seed new rune blades from their own geometry. */
+  tracking?: boolean;
   mode?: 'off' | 'enemy' | 'both';
   settings?: BallisticsSettings;
   hasClearLineOfSight?: AutoAimLineOfSightQuery;
@@ -95,6 +96,29 @@ export function computeAutoAimSolution(request: AutoAimRequest): AutoAimSolution
 
 export function hasStationaryArmor(target: CombatTarget): boolean {
   return !target.runeMotion && lengthSqVec3(target.angularVelocity) === 0 && lengthSqVec3(target.linearVelocity) === 0;
+}
+
+/** Every rotating rune point stays on its own plane perpendicular to the horizontal axis. */
+function runeOutOfTime(
+  request: AutoAimRequest, target: CombatTarget, center: Vec3Tuple, settings: BallisticsSettings,
+): boolean {
+  const deadline = target.hitDeadlineSec;
+  if (!target.runeMotion || deadline === undefined || !Number.isFinite(deadline)) return false;
+  if (deadline <= 0) return true;
+  const speed = request.projectileSpeedMps;
+  const drag = dragFactorForAmmo(request.ammoType ?? '17mm', settings);
+  const maxSpeed = speed + Math.abs(settings.gravityMps2) * deadline;
+  if (drag < 0 || drag * maxSpeed * FIXED_BALLISTIC_STEP_SEC >= 1) return false;
+  const planeDistance = (from: Vec3Tuple) => Math.abs(dotVec3(subVec3(center, from), RUNE_AXIS));
+  let distance = planeDistance(request.muzzlePosition);
+  if (request.gimbalPivot && request.barrelLengthM && request.barrelLengthM > 0) {
+    distance = Math.min(distance, planeDistance(request.gimbalPivot) - request.barrelLengthM);
+  }
+  // For axial speed u, the damped Euler step gives u' <= u / (1 + drag*u*dt).
+  // Integrating that upper envelope also bounds the final fractional step.
+  const travel = drag > 0 ? Math.log1p(speed * drag * deadline) / drag : speed * deadline;
+  const closing = Math.abs(dotVec3(target.linearVelocity, RUNE_AXIS)) * deadline;
+  return distance > travel + closing + AUTO_AIM_CONVERGENCE_M + 1e-6;
 }
 
 /** Keep all solvable moving plates as seeds, including both lit large-rune blades. */
@@ -173,7 +197,7 @@ export function computeAutoAimCandidates(request: AutoAimRequest): AutoAimSoluti
     // A stationary plate's predicted center is its current center, so its final
     // sort key is known before solving. A rejected plate still yields to the next.
     const stationary = hasStationaryArmor(target);
-    const ranked = request.bestStationaryPlateOnly && stationary;
+    const ranked = request.tracking && stationary;
     const visible: Array<{
       plate: CombatTarget['armorPlates'][number]; frame: PlateWorldFrame; angle: number;
     }> = [];
@@ -201,13 +225,17 @@ export function computeAutoAimCandidates(request: AutoAimRequest): AutoAimSoluti
     }
     if (ranked) visible.sort((a, b) => a.angle - b.angle || a.plate.armorId - b.plate.armorId);
     for (const { plate, frame, angle } of visible) {
+      if (runeOutOfTime(request, target, frame.center, settings)) continue;
       const hint = request.previousSolutions?.find(
         (seed) => seed.targetId === target.targetId && seed.armorId === plate.armorId,
       );
       const local = hint
         ? solvePlateIntercept(request, target, plate, frame, settings, stationary, hint)
         : null;
-      const solved = local ?? solvePlateIntercept(request, target, plate, frame, settings, stationary);
+      const estimated = request.tracking && !hint && target.runeMotion
+        ? solvePlateIntercept(request, target, plate, frame, settings, stationary, 'estimate')
+        : null;
+      const solved = local ?? estimated ?? solvePlateIntercept(request, target, plate, frame, settings, stationary);
       if (!solved) continue;
 
       candidates.push({
@@ -254,7 +282,7 @@ function solvePlateIntercept(
   initialFrame: PlateWorldFrame,
   settings: BallisticsSettings,
   stationary: boolean,
-  hint?: PlateSeed,
+  hint?: PlateSeed | 'estimate',
 ): {
   yawRad: number;
   pitchRad: number;
@@ -268,13 +296,14 @@ function solvePlateIntercept(
   const minFacing =
     target.kind === 'base-armor' ? -0.25 : target.kind === 'outpost-armor' ? 0.25 : 0.2;
   // Do not let a seed skip the original approaching/leaving plate test on spinning targets.
-  if (hint && !stationary) {
+  const previous = hint === 'estimate' ? undefined : hint;
+  if (previous && !stationary) {
     const initial = predictArmorPlateFrame(target, plate, nominalTime);
     if (dotVec3(initial.normal, normalizeVec3(subVec3(muzzle, initial.center))) < minFacing) return null;
   }
-  let flightTime = hint?.flightTimeSeconds ?? nominalTime;
+  let flightTime = previous?.flightTimeSeconds ?? nominalTime;
   let yaw = 0;
-  let pitch = hint?.pitchRad ?? 0;
+  let pitch = previous?.pitchRad ?? 0;
   let missDistanceM = Number.POSITIVE_INFINITY;
   let impactVel = vec3(0, 0, 0);
   let frame = stationary ? initialFrame : predictArmorPlateFrame(target, plate, flightTime);
@@ -290,6 +319,12 @@ function solvePlateIntercept(
     if (dotVec3(frame.normal, toShooter) < minFacing) break;
 
     const nextYaw = Math.atan2(rel.y, rel.x);
+    // A newly lit blade has no usable history. Start at its own predicted
+    // height plus gravity drop, then refine from this blade's last iteration.
+    // Every iteration still uses the same 1 ms drag model and hit checks.
+    if (hint === 'estimate' && iter === 0) {
+      pitch = Math.atan2(rel.z + 0.5 * settings.gravityMps2 * flightTime * flightTime, hDist);
+    }
     const pitchSolved = trySolveBallisticPitch(
       hDist,
       rel.z,

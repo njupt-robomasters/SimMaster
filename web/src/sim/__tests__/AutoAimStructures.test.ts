@@ -100,7 +100,7 @@ describe('7V7 base and outpost fire control', () => {
     for (blocked of [-1, 0, 1, 2, -1]) {
       const exhaustive = computeAutoAimCandidates(query);
       checked.length = 0;
-      const ranked = computeAutoAimCandidates({ ...query, bestStationaryPlateOnly: true });
+      const ranked = computeAutoAimCandidates({ ...query, tracking: true });
       expect(ranked).toEqual(exhaustive.slice(0, 1));
       expect(checked).toEqual([0, 1, 2].slice(0, blocked + 2));
       const result = step(aim, request);

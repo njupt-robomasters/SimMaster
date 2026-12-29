@@ -4,6 +4,7 @@ import * as pitch from '../combat/AutoAimPitch';
 import * as gate from '../autoaim/BallisticFireControl';
 import {
   buildBaseTarget, buildOutpostTarget, buildPowerRuneTarget, computeAutoAimSolution,
+  DEFAULT_BALLISTICS_SETTINGS, predictArmorPlateFrame,
   type CombatTarget,
 } from '../combat/BallisticsEngine';
 import { DEG_TO_RAD, directionFromYawPitch, distanceVec3, normalizeVec3, subVec3, vec3 } from '../math3d';
@@ -115,12 +116,50 @@ describe('Locked 70° power rune tracking with base and outpost in view', () => 
     expect(seeds).not.toContain(undefined);
     expect(new Set(seeds).size).toBeGreaterThan(1);
     pitches.mockClear();
-    const result = aim.update(frame([rune(0.032, 2)]));
+    const fresh = rune(0.032, 2);
+    const result = aim.update(frame([fresh]));
     expect(result.solution?.armorId).toBe(1);
-    expect(pitches.mock.calls[0][6]).toBeUndefined();
+    const plate = fresh.armorPlates[1];
+    const nominal = distanceVec3(origin, predictArmorPlateFrame(fresh, plate, 0).center) / 25;
+    const relative = subVec3(predictArmorPlateFrame(fresh, plate, nominal).center, origin);
+    const expected = Math.atan2(
+      relative.z + 0.5 * DEFAULT_BALLISTICS_SETTINGS.gravityMps2 * nominal ** 2,
+      Math.hypot(relative.x, relative.y),
+    );
+    expect(pitches.mock.calls[0][6]).toBeCloseTo(expected, 12);
+    expect(pitches.mock.calls.map(call => call[6])).not.toContain(undefined);
   });
 
-  it('falls back to a complete search when the previous pitch no longer brackets the intercept', () => {
+  it('skips unreachable deadlines, keeps blanking free of solves and reacquires both newly lit blades', () => {
+    const aim = new WebSimpleAutoAim();
+    const pitches = vi.spyOn(pitch, 'trySolveBallisticPitch');
+    const checks = vi.spyOn(gate, 'willBallisticShotHit');
+    aim.update(frame([rune(0, 5)]));
+    pitches.mockClear();
+    checks.mockClear();
+    const dark = aim.update(frame([rune(0.1, 0)]));
+    expect(dark.telemetry.lockedTargetId).toBe(12);
+    expect(pitches).not.toHaveBeenCalled();
+    const relit = aim.update({ ...frame([rune(0.25, 10)]), suppressRuneFire: true });
+    expect([1, 3]).toContain(relit.telemetry.lockedArmorId);
+    expect(pitches.mock.calls.map(call => call[6])).not.toContain(undefined);
+    expect(checks).not.toHaveBeenCalled();
+    pitches.mockClear();
+    const expired = aim.update(frame([{ ...rune(0.27, 2), hitDeadlineSec: 0.1 }]));
+    expect(expired.solution).toBeNull();
+    expect(pitches).not.toHaveBeenCalled();
+    expect(checks).not.toHaveBeenCalled();
+
+    const current = rune(0.27, 2);
+    const query = { ...frame([current]), projectileSpeedMps: 25, halfFovRad: 35 * DEG_TO_RAD };
+    const full = computeAutoAimSolution(query)!;
+    expect(computeAutoAimSolution({
+      ...query,
+      targets: [{ ...current, hitDeadlineSec: full.flightTimeSeconds + 1e-6 }],
+    })).toEqual(full);
+  });
+
+  it('retries stale seeds and runs the complete search before rejecting an obstructed blade', () => {
     const request = { ...frame([rune()]), projectileSpeedMps: 25, halfFovRad: 35 * DEG_TO_RAD };
     const full = computeAutoAimSolution(request);
     expect(full?.targetId).toBe(12);
@@ -135,5 +174,9 @@ describe('Locked 70° power rune tracking with base and outpost in view', () => 
       },
     });
     expect(direct).toEqual(full);
+    const pitches = vi.spyOn(pitch, 'trySolveBallisticPitch');
+    expect(computeAutoAimSolution({ ...request, tracking: true, hasClearLineOfSight: () => false })).toBeNull();
+    expect(pitches.mock.calls[0][6]).toBeDefined();
+    expect(pitches.mock.calls.map(call => call[6])).toContain(undefined);
   });
 });

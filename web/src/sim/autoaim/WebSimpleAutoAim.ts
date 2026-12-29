@@ -338,7 +338,7 @@ export class WebSimpleAutoAim {
         maxPitchRad: params.maxPitchRad,
         targets: [target],
         previousSolutions: this.lastSolutions ?? undefined,
-        bestStationaryPlateOnly: true,
+        tracking: true,
         mode: target.kind === 'power-rune-blade' ? 'both' : mode,
         settings,
         hasClearLineOfSight: params.hasClearLineOfSight,
