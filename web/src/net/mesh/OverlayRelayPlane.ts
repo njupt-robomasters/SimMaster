@@ -50,7 +50,7 @@ export interface OverlayRelayPlaneOptions {
  * - Healthy non-TURN direct links take priority over all relayed paths.
  * - Indirect peers in partial meshes (`A <-> B <-> C <-> D`) are reached via loop-free SPT
  *   multi-hop `SMR1` forwarding (`TTL <= 4`, LRU dedup, split-horizon, `spectator` relay ban).
- * - Bridge failures immediately trigger urgent LSA flooding & deterministic Dijkstra rerouting
+ * - Bridge failures immediately trigger urgent LSA flooding & deterministic hop-bounded Bellman–Ford rerouting
  *   through backup bridges without dropping sessions or causing broadcast storms.
  */
 export class OverlayRelayPlane {

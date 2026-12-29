@@ -13,7 +13,7 @@ import {
 interface LsdbRecord { lsa: LinkStateAdvertisement; receivedAtMs: number; }
 /**
  * Per-node lightweight OSPF-like Link-State Router for the Trusted Core Mesh.
- * Dynamically scales typed-array Dijkstra buffers with no fixed 16/32 node cap, and strictly
+ * Dynamically scales typed-array hop-bounded Bellman–Ford buffers with no fixed 16/32 node cap, and strictly
  * excludes regular `spectator` nodes from acting as intermediate multi-hop Core Mesh relays.
  */
 export class LinkStateRouter {
@@ -243,7 +243,7 @@ export class LinkStateRouter {
     };
   }
 
-  /** Deterministic O(V^2) Dijkstra over dynamically grown typed arrays, strictly excluding `spectator` transit hops. */
+  /** Deterministic O(V^2) hop-bounded Bellman–Ford over dynamically grown typed arrays, strictly excluding `spectator` transit hops. */
   public recomputeRoutes(nowMs = this.state.lastComputedAtMs): void {
     const nodeIds = Array.from(this.lsdb.keys()).sort();
     const n = this.cfg.maxNodes !== null ? Math.min(nodeIds.length, this.cfg.maxNodes) : nodeIds.length;

@@ -1,6 +1,6 @@
 import {
   type LinkStateAdvertisement, type LinkTransportKind, type MeshNodeId, type RoutingTableEntry,
-  TRANSPORT_KINDS, canRelayCoreTraffic, formatPeerPathLabel,
+  MAX_FORWARD_TTL, TRANSPORT_KINDS, canRelayCoreTraffic, formatPeerPathLabel,
 } from './OverlayTopologyModel';
 
 const INF = Number.POSITIVE_INFINITY;
@@ -10,10 +10,10 @@ const rttBand = (ms: number) => Math.floor(ms / 5);
 /** Reused arrays keep routing allocations out of the per-edge relaxation loop. */
 export function allocateScratchBuffers(capacity: number) {
   const cap = Math.max(4, capacity);
-  const nn = cap * cap;
+  const nn = cap * cap, slots = (MAX_FORWARD_TTL + 1) * cap;
   return {
-    capacity: cap, relays: new Uint8Array(cap), rtt: new Float32Array(cap), loss: new Uint8Array(cap),
-    hops: new Uint8Array(cap), prev: new Int32Array(cap), vis: new Uint8Array(cap),
+    capacity: cap, relays: new Uint8Array(slots), rtt: new Float32Array(slots), loss: new Uint8Array(slots),
+    best: new Int32Array(cap), prev: new Int32Array(slots),
     canRelay: new Uint8Array(cap), rawRtt: new Float32Array(nn), rawTr: new Int8Array(nn),
     rawLoss: new Uint8Array(nn), adjLoss: new Uint8Array(nn), adjRtt: new Float32Array(nn), adjTr: new Int8Array(nn),
   };
@@ -95,44 +95,52 @@ export function findRoutes(
       b.adjTr[uv] = Math.max(b.rawTr[uv], b.rawTr[vu]);
     }
   }
-  b.relays.fill(255, 0, n);
-  b.rtt.fill(INF, 0, n);
-  b.loss.fill(255, 0, n);
-  b.hops.fill(255, 0, n);
-  b.prev.fill(-1, 0, n);
-  b.vis.fill(0, 0, n);
-  b.relays[src] = b.rtt[src] = b.loss[src] = b.hops[src] = 0;
-  for (let iter = 0; iter < n; iter++) {
-    let u = -1;
-    for (let i = 0; i < n; i++) {
-      if (!b.vis[i] && b.rtt[i] !== INF && (u < 0 || compare(b.relays[i], b.rtt[i], b.loss[i], b, u) < 0)) u = i;
+  // Keep one frontier per hop. A fast route with no remaining TTL must never
+  // prevent a shorter, slower route to the same relay from reaching another peer.
+  const layers = Math.min(n - 1, cfg.maxTtl);
+  const slots = (layers + 1) * n;
+  b.relays.fill(255, 0, slots);
+  b.rtt.fill(INF, 0, slots);
+  b.loss.fill(255, 0, slots);
+  b.best.fill(-1, 0, n);
+  b.prev.fill(-1, 0, slots);
+  b.relays[src] = b.rtt[src] = b.loss[src] = 0;
+  b.best[src] = src;
+  for (let hop = 1; hop <= layers; hop++) {
+    const base = hop * n;
+    let advanced = false;
+    for (let u = 0; u < n; u++) {
+      const from = base - n + u;
+      if (!b.canRelay[u] || b.rtt[from] === INF) continue;
+      if (b.relays[from] > b.relays[b.best[u]]) continue;
+      for (let v = 0; v < n; v++) {
+        const slot = u * n + v;
+        if (v === src || b.adjRtt[slot] === INF) continue;
+        const relays = b.relays[from] + Number(u !== src) + Number(b.adjTr[slot] === 3);
+        const rtt = b.rtt[from] + b.adjRtt[slot], loss = b.loss[from] + b.adjLoss[slot];
+        const dest = base + v, best = b.best[v];
+        if (best >= 0 && relays > b.relays[best]) continue;
+        if (compare(relays, rtt, loss, b, dest) >= 0) continue;
+        b.relays[dest] = relays;
+        b.rtt[dest] = rtt;
+        b.loss[dest] = loss;
+        b.prev[dest] = from;
+        if (best < 0 || compare(relays, rtt, loss, b, best) < 0) b.best[v] = dest;
+        advanced = true;
+      }
     }
-    if (u < 0) break;
-    b.vis[u] = 1;
-    if (b.hops[u] >= cfg.maxTtl || !b.canRelay[u]) continue;
-    for (let v = 0; v < n; v++) {
-      const slot = u * n + v;
-      if (b.vis[v] || b.adjRtt[slot] === INF) continue;
-      const relays = b.relays[u] + Number(u !== src) + Number(b.adjTr[slot] === 3);
-      const rtt = b.rtt[u] + b.adjRtt[slot], loss = b.loss[u] + b.adjLoss[slot];
-      const cmp = compare(relays, rtt, loss, b, v);
-      if (cmp > 0 || (cmp === 0 && u >= b.prev[v])) continue;
-      b.relays[v] = relays;
-      b.rtt[v] = rtt;
-      b.loss[v] = loss;
-      b.hops[v] = b.hops[u] + 1;
-      b.prev[v] = u;
-    }
+    if (!advanced) break;
   }
   for (let v = 0; v < n; v++) {
-    if (v === src || b.rtt[v] === INF) continue;
+    const best = b.best[v];
+    if (v === src || best < 0) continue;
     const targetId = nodes[v];
     let path: MeshNodeId[] = [];
-    for (let cur = v; cur !== -1; cur = b.prev[cur]) path.push(nodes[cur]);
+    for (let cur = best; cur !== -1; cur = b.prev[cur]) path.push(nodes[cur % n]);
     path.reverse();
     let metrics: RouteMetrics = {
-      estimatedRttMs: b.rtt[v], relayCount: b.relays[v],
-      usesTurn: b.relays[v] > b.hops[v] - 1, loss: b.loss[v],
+      estimatedRttMs: b.rtt[best], relayCount: b.relays[best],
+      usesTurn: b.relays[best] > path.length - 2, loss: b.loss[best],
     };
     const prior = previous.get(targetId);
     if (prior && prior.path.length === path.length && prior.path.some((id, i) => path[i] !== id)) {

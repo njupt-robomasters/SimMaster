@@ -48,7 +48,7 @@ function send(session: RtcPeerSession, msg: Message): void {
  */
 export class DirectPathUpgrade {
   private probe?: Probe;
-  private readonly lastAttempt = new Map<string, number>();
+  private readonly lastAttempt = new WeakMap<RtcPeerSession, number>();
   private readonly retiring = new Map<RtcPeerSession, ReturnType<typeof setTimeout>>();
 
   constructor(private readonly options: Options) {}
@@ -64,10 +64,12 @@ export class DirectPathUpgrade {
       return;
     }
     const now = this.options.now();
+    let selected: RtcPeerSession | undefined;
+    let oldest = Infinity;
     for (const session of sessions) {
       if (!this.allowed(session)) continue;
       const id = session.peerId;
-      const last = this.lastAttempt.get(id);
+      const last = this.lastAttempt.get(session);
       if (last !== undefined && now - last < CHANGE_COOLDOWN_MS) continue;
       if (!networkChanged) {
         if (this.options.self < id) continue;
@@ -75,22 +77,27 @@ export class DirectPathUpgrade {
         const jitter = [...id].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) % 15_000, 0);
         if (now - (last ?? session.joinedAtMs) < RETRY_MS + jitter) continue;
       }
-      if (this.options.self < id) {
-        this.lastAttempt.set(id, now);
-        send(session, { t: 'nudge', id: '' });
-      } else this.begin(session);
-      break;
+      // A busy room can spend longer probing a prefix than that prefix's cooldown.
+      if ((last ?? -Infinity) < oldest) {
+        selected = session;
+        oldest = last ?? -Infinity;
+      }
     }
+    if (!selected) return;
+    if (this.options.self < selected.peerId) {
+      this.lastAttempt.set(selected, now);
+      send(selected, { t: 'nudge', id: '' });
+    } else this.begin(selected);
   }
 
   private begin(original: RtcPeerSession, start?: Message): void {
     const peerId = original.peerId;
     if (this.probe || !this.allowed(original)) return;
     const now = this.options.now();
-    if (now - (this.lastAttempt.get(peerId) ?? -Infinity) < CHANGE_COOLDOWN_MS && !start) return;
+    if (now - (this.lastAttempt.get(original) ?? -Infinity) < CHANGE_COOLDOWN_MS && !start) return;
     const generation = start?.generation ?? original.generation + 1;
     if (!Number.isSafeInteger(generation) || generation <= original.generation) return;
-    this.lastAttempt.set(peerId, now);
+    this.lastAttempt.set(original, now);
     const id = start?.id ?? bytesToHex(getRandomBytes(8));
     const candidate = this.options.create(peerId, generation);
     this.probe = {
@@ -172,12 +179,10 @@ export class DirectPathUpgrade {
   closed(session: RtcPeerSession): void {
     if (session === this.probe?.candidate || session === this.probe?.original) this.cancel();
     if (this.retiring.has(session)) this.retire(session);
-    this.lastAttempt.delete(session.peerId);
   }
 
   dispose(): void {
     this.cancel();
     for (const session of this.retiring.keys()) this.retire(session);
-    this.lastAttempt.clear();
   }
 }

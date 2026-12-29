@@ -108,6 +108,20 @@ describe('TURN neighbor with a cheaper teammate route', () => {
     expect(a.sendIndirectUnicast(1, payload, 'b')).toBe(false);
   });
 
+  it('keeps the graph and forwarding aligned while only one endpoint reports a direct upgrade', () => {
+    const { a, b, flush, received } = triangle('turn');
+    a.onDirectPeerRttUpdate('b', 30, 'lan-direct');
+    flush();
+    expect(a.getTopologySnapshot().routes.get('b')?.path).toEqual(['a', 'c', 'b']);
+    expect(a.sendIndirectUnicast(1, payload, 'b')).toBe(true);
+    flush();
+    expect(received).toEqual(['a:b:1:7:42']);
+    b.onDirectPeerRttUpdate('a', 30, 'lan-direct');
+    flush();
+    expect(a.getTopologySnapshot().routes.get('b')?.path).toEqual(['a', 'b']);
+    expect(a.sendIndirectUnicast(1, payload, 'b')).toBe(false);
+  });
+
   it('keeps free direct links and rejects indirect delivery from a healthy non-TURN neighbor', () => {
     const { a, b, received } = triangle('ipv6');
     expect(a.sendIndirectUnicast(1, payload, 'b')).toBe(false);

@@ -2208,8 +2208,6 @@ export class UnifiedMultiplayerManager {
   /** OverlayRelayPlane owns the cost comparison, route hysteresis and failure detection. */
   private tryAlternateRoute(channel: DataChannelIndex, bytes: Uint8Array, peerId: string): boolean {
     if (!this.overlayRelay || this.bcTransport?.hasPeer(peerId) ||
-        (this.webrtcTransport?.getPeerDiagnosis(peerId)?.path !== 'turn-relay' &&
-         !this.overlayRelay.isDirectUnavailable(peerId)) ||
         !this.joinConfirmedByHost || !this.hasVerifiedLocalMember() || !this.isVerifiedOnline(peerId)) return false;
     return this.overlayRelay.sendIndirectUnicast(channel, bytes, peerId);
   }

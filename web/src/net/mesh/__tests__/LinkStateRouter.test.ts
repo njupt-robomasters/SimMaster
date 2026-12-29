@@ -90,6 +90,18 @@ class SimulatedMeshNetwork {
 }
 
 describe('LinkStateRouter — Trusted Core Mesh V2 (Dynamic Scaling + Strict Role Isolation)', () => {
+  it('keeps a second route to a relay when the cheaper path uses the whole TTL', () => {
+    const net = new SimulatedMeshNetwork();
+    for (const id of 'ABCDUXT') net.addNode(id);
+    for (const [from, to] of ['AB', 'BC', 'CD', 'DU', 'UT']) net.connect(from, to, 2, 'lan');
+    net.connect('A', 'X', 80, 'turn');
+    net.connect('X', 'U', 80, 'turn');
+    net.convergeGossip();
+    expect(net.routers.get('A')!.getRoute('U')?.path).toEqual(['A', 'B', 'C', 'D', 'U']);
+    expect(net.routers.get('A')!.getRoute('T')?.path).toEqual(['A', 'X', 'U', 'T']);
+    expect(net.sendPacket('A', 'T', 42)).toMatchObject({ delivered: true, hops: ['A', 'X', 'U', 'T'] });
+  });
+
   it('1. bridges NAT4 IPv4-only <-> Dual-Stack PC <-> IPv6-only in 1 hop with zero TURN', () => {
     const net = new SimulatedMeshNetwork();
     const nodeA = net.addNode('A-nat4', { deviceClass: 'browser-pc' });
@@ -277,7 +289,7 @@ describe('LinkStateRouter — Trusted Core Mesh V2 (Dynamic Scaling + Strict Rol
     expect(nodeA.sweepTimeouts(10000).expiredLsaOrigins).toContain('R-primary');
   });
 
-  it('5. dynamically scales to 64 core nodes (no 16/32 cap) with sub-millisecond Dijkstra and binary LSA round-trip', () => {
+  it('5. dynamically scales to 64 core nodes (no 16/32 cap) with sub-millisecond routing and binary LSA round-trip', () => {
     expect(MAX_MESH_NODES).toBe(Number.POSITIVE_INFINITY);
 
     const N = 64;
@@ -334,7 +346,7 @@ describe('LinkStateRouter — Trusted Core Mesh V2 (Dynamic Scaling + Strict Rol
     expect(target.getRoutingTable().size).toBe(N - 1);
     expect(target.getTopologySnapshot().unreachableIds).toEqual([]);
 
-    // Benchmark 64-node Dijkstra (500 recomputations) -> sub-millisecond average
+    // Benchmark 64-node routing (500 recomputations) -> sub-millisecond average
     for (let i = 0; i < 50; i++) target.recomputeRoutes(1000);
     const iters = 500;
     const t0 = performance.now();

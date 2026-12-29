@@ -9,6 +9,8 @@ import {
   type MqttLobbyWebSocketLike,
 } from '../transport/DirectMqttLobbyClient';
 import { DirectMqttSignalingTransport } from '../transport/DirectMqttSignalingTransport';
+import { DirectPathUpgrade } from '../transport/DirectPathUpgrade';
+import type { RtcPeerSession } from '../transport/RtcPeerSession';
 import { WebRtcRoomTransport } from '../WebRtcRoomTransport';
 import {
   OverlayRelayPlane,
@@ -595,6 +597,31 @@ describe('[P0-4] DirectMqttLobbyClient — MQTT 3.1.1 lastTxMs Keep-Alive & Over
 describe('[P0-7] DirectMqttSignalingTransport & WebRtcRoomTransport — WAN Signaling Hardening', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('retries all TURN neighbors even when every direct candidate times out', () => {
+    vi.useFakeTimers();
+    const ids = [...'abcdefghij'], tried: string[] = [];
+    const sessions = ids.map(peerId => ({
+      peerId, joinedAtMs: 0, generation: 1, healthy: true, canUpgrade: true, send: vi.fn(),
+    } as unknown as RtcPeerSession));
+    const trials = new DirectPathUpgrade({
+      self: 'z', trusted: () => true, now: Date.now, promote: vi.fn(),
+      create(peerId) {
+        tried.push(peerId);
+        return { start: vi.fn(), onPresence: vi.fn(), close: vi.fn() } as unknown as RtcPeerSession;
+      },
+    });
+    try {
+      for (let i = 0; i < ids.length * 2; i++) {
+        trials.tick(sessions);
+        vi.advanceTimersByTime(8_000);
+      }
+      expect(tried).toEqual([...ids, ...ids]);
+    } finally {
+      trials.dispose();
+      vi.useRealTimers();
+    }
   });
 
   it.each(['cooldown', 'network-change', 'blackhole', 'forced'] as const)(
