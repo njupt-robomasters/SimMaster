@@ -34,6 +34,7 @@ public sealed partial class EngineServer : IClientMessenger, IAsyncDisposable
     private bool _disposed;
 
     public int BoundPort => _boundPort;
+    public bool IsLocalClient(string clientId) => _connections.TryGetValue(clientId, out var conn) && conn.IsLoopback;
     public string BaseHttpUrl => $"http://127.0.0.1:{_boundPort}";
     public string WebSocketUrl => $"ws://127.0.0.1:{_boundPort}/ws";
     public EngineSessionHost Session => _session;

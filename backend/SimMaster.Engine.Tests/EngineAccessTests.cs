@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Net.WebSockets;
 using System.Text.Json;
 using SimMaster.Engine.Server;
+using SimMaster.Engine.Services;
 using Xunit;
 
 namespace SimMaster.Engine.Tests;
@@ -130,7 +131,25 @@ public sealed class EngineAccessTests : IDisposable
         Assert.Equal(HttpStatusCode.NotFound, (await remote.PostAsync("/v1/session", null)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await remote.PostAsync("/api/cache/clear", null)).StatusCode);
         using var paired = await Connect(ws, code, "http://localhost");
-        Assert.Equal("engine.welcome", (await Hello(paired, code)).GetProperty("type").GetString());
+        var welcome = await Hello(paired, code);
+        Assert.Equal("engine.welcome", welcome.GetProperty("type").GetString());
+        Assert.False(welcome.GetProperty("payload").TryGetProperty("systemUserName", out var user)
+                     && user.ValueKind == JsonValueKind.String);
+        foreach (var type in new[] { "logs.bundleRequest", "logs.setPolicy" })
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            var request = JsonSerializer.SerializeToUtf8Bytes(new { id = "logs", type, payload = new { } });
+            await paired.SendAsync(request, WebSocketMessageType.Text, true, timeout.Token);
+            var buffer = new byte[1024 * 1024];
+            while (true)
+            {
+                var received = await paired.ReceiveAsync(buffer, timeout.Token);
+                var reply = JsonSerializer.Deserialize<JsonElement>(buffer.AsSpan(0, received.Count));
+                if (!reply.TryGetProperty("id", out var id) || id.GetString() != "logs") continue;
+                Assert.Equal("FORBIDDEN", reply.GetProperty("payload").GetProperty("code").GetString());
+                break;
+            }
+        }
         using var result = await controller.PostAsJsonAsync("/v1/lan", new { enabled = false });
         Assert.True(result.IsSuccessStatusCode);
         Assert.Equal(JsonValueKind.Null, (await controller.GetFromJsonAsync<JsonElement>("/v1/lan")).GetProperty("pairingCode").ValueKind);
@@ -138,6 +157,18 @@ public sealed class EngineAccessTests : IDisposable
         Assert.Contains("SimMaster Engine", await controller.GetStringAsync("/"));
         Assert.Equal(HttpStatusCode.NoContent, (await controller.PostAsync("/v1/exit", null)).StatusCode);
         await server.WaitForShutdownAsync().WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    [Fact]
+    public void LocalWslNatAliasSurvivesUnrelatedLanDisconnectWithoutAuthorizingOtherTargets()
+    {
+        var wsl = IPAddress.Parse("172.21.55.3");
+        var remote = IPAddress.Parse("10.8.0.11");
+        Assert.True(SensorsBridgeCoordinator.AllowsLidarTarget(wsl, wsl.ToString(), _ => false));
+        Assert.False(SensorsBridgeCoordinator.AllowsLidarTarget(wsl, null, _ => false));
+        Assert.False(SensorsBridgeCoordinator.AllowsLidarTarget(remote, wsl.ToString(), _ => false));
+        Assert.True(SensorsBridgeCoordinator.AllowsLidarTarget(remote, null, peer => peer.Equals(remote)));
+        Assert.True(SensorsBridgeCoordinator.AllowsLidarTarget(IPAddress.Loopback, null, _ => false));
     }
 
     [Fact]

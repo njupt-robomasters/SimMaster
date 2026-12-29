@@ -79,7 +79,8 @@ export class EngineDiagnostics {
     maxBytes?: number;
     retentionDays?: number;
   }): boolean {
-    if (!this.context.localEngine.isConnected()) return false;
+    if (!this.context.localEngine.isConnected() || this.context.localEngine.isPaired?.()
+        || !useAppStore.getState().lease.isSelfActiveController) return false;
     return this.context.localEngine.setLogsPolicy({
       level: override?.level ?? offlineLogger.getLevel(),
       maxTotalBytes: override?.maxBytes ?? offlineLogger.getMaxBytes(),
@@ -107,7 +108,7 @@ export class EngineDiagnostics {
       if (autoDownload) {
         logUserAction('logs.export', { localEngine: this.context.localEngine.isConnected() });
       }
-      const engineLogs = this.context.localEngine.isConnected()
+      const engineLogs = this.context.localEngine.isConnected() && !this.context.localEngine.isPaired?.()
         ? await this.context.localEngine.requestLogsBundle().catch(() => undefined)
         : undefined;
       const res = await offlineLogger.exportDiagnosticBundle(engineLogs, { autoDownload });

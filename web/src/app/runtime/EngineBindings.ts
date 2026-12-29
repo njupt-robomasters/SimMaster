@@ -193,6 +193,9 @@ export class EngineBindings {
           snap.lease.connectedClientsCount !== s.lease.connectedClientsCount
         ) {
           s.setLease(snap.lease);
+          if (snap.lease.isSelfActiveController && !s.lease.isSelfActiveController) {
+            this.diagnostics.syncLogPolicyToEngine();
+          }
         }
       } else if (snap.status === 'disconnected') {
         const wasPreviouslyConnected = this.wasEngineConnected;

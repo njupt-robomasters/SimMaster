@@ -11,7 +11,7 @@ public sealed partial class EngineServer
     private async Task HandleWebSocketConnectionAsync(WebSocket ws, HttpContext ctx, string credential, bool nativeBearer, CancellationToken ct)
     {
         var tempId = $"anon-{Guid.NewGuid():N}";
-        var isLoopback = ctx.Connection.RemoteIpAddress is null || IPAddress.IsLoopback(ctx.Connection.RemoteIpAddress);
+        var isLoopback = credential == _access.LocalToken && ctx.Connection.RemoteIpAddress is { } peer && IPAddress.IsLoopback(peer);
         var conn = new WsClientConnection(tempId, ws, isLoopback);
         _connections[tempId] = conn;
 

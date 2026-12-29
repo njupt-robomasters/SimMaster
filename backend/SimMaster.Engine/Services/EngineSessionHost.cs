@@ -16,6 +16,7 @@ namespace SimMaster.Engine.Services;
 /// </summary>
 public interface IClientMessenger
 {
+    bool IsLocalClient(string clientId) => false;
     Task SendToClientAsync<T>(string clientId, string type, T payload, string? requestId = null, CancellationToken ct = default);
     Task BroadcastAsync<T>(string type, T payload, string? excludeClientId = null, CancellationToken ct = default);
     Task BroadcastPersonalizedAsync<T>(string type, Func<string, T> payloadFactory, CancellationToken ct = default);
@@ -231,7 +232,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
             Render: _render.GetStatus(),
             Sensors: GetSensorsStatus(),
             McuBoards: GetMcuBoardsSnapshot(),
-            SystemUserName: ResolveSystemUserName(),
+            SystemUserName: _messenger?.IsLocalClient(clientId) == true ? ResolveSystemUserName() : null,
             HostMode: _embedded ? "desktop-embedded" : "standalone");
     }
 
@@ -239,8 +240,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
         Match: BuildMatchSnapshot(),
         McuBoards: GetMcuBoardsSnapshot(),
         Sensors: GetSensorsStatus(),
-        Render: _render.GetStatus(),
-        SystemUserName: ResolveSystemUserName());
+        Render: _render.GetStatus());
 
     private static string? ResolveSystemUserName()
     {

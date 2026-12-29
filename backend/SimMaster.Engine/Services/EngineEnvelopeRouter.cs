@@ -268,10 +268,23 @@ public sealed class EngineEnvelopeRouter
                     break;
 
                 case "logs.bundleRequest":
+                    if (_host.Messenger?.IsLocalClient(connectionClientId) != true)
+                    {
+                        await _host.SendReplyAsync(connectionClientId, "engine.error",
+                            new EngineErrorPayload("FORBIDDEN", "Local diagnostics only."), reqId, ct);
+                        return;
+                    }
                     await _host.HandleLogsBundleRequestAsync(connectionClientId, reqId, ct).ConfigureAwait(false);
                     break;
 
                 case "logs.setPolicy":
+                    if (_host.Messenger?.IsLocalClient(connectionClientId) != true)
+                    {
+                        await _host.SendReplyAsync(connectionClientId, "engine.error",
+                            new EngineErrorPayload("FORBIDDEN", "Local diagnostics only."), reqId, ct);
+                        return;
+                    }
+                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     await _host.HandleLogsSetPolicyAsync(DeserializeOrDefault<EngineLogsSetPolicyPayload>(envelope.Payload), ct).ConfigureAwait(false);
                     break;
 

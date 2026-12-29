@@ -1766,13 +1766,18 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
         }
     }
 
+    // Only an engine-resolved address for the selected local WSL distribution is trusted.
+    // An explicitly supplied non-loopback address always needs its own paired connection.
+    internal static bool AllowsLidarTarget(IPAddress ip, string? localWslTarget, Func<IPAddress, bool> paired) =>
+        IPAddress.IsLoopback(ip) || ip.ToString() == localWslTarget || paired(ip);
+
     internal async Task CloseUnpairedSensorsAsync()
     {
         await _sensorGate.WaitAsync();
         try
         {
             if (_mid360Bridge == null || !IPAddress.TryParse(_mid360ActiveTargetHost, out var ip)
-                || IPAddress.IsLoopback(ip) || _options.PairedPeer(ip)) return;
+                || AllowsLidarTarget(ip, _mid360AutoWslHost, _options.PairedPeer)) return;
             await ConfigureMid360BridgeUnlockedAsync(false, "", false, 0, "", "", SensorRoute.Local, CancellationToken.None);
         }
         finally { _sensorGate.Release(); }
@@ -1876,7 +1881,8 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
             : (IPAddress.TryParse(configuredTargetHost, out var parsed) && parsed.AddressFamily == AddressFamily.InterNetwork
                 ? parsed
                 : IPAddress.Loopback);
-        if (!IPAddress.IsLoopback(targetIp) && !_options.PairedPeer(targetIp))
+        var autoWslHost = !hasExplicitTarget ? effectiveWslTarget?.ToString() ?? string.Empty : string.Empty;
+        if (!AllowsLidarTarget(targetIp, autoWslHost, _options.PairedPeer))
         {
             await ConfigureMid360BridgeUnlockedAsync(false, "", false, 0, "", "", SensorRoute.Local, ct);
             lock (_stateGate) _sensorsLastError = "MID-360 requires a paired LAN peer.";
@@ -1892,6 +1898,7 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
                 && string.Equals(_mid360ProfileId, profileId, StringComparison.Ordinal)
                 && string.Equals(_mid360ActiveTargetHost, resolvedTargetText, StringComparison.Ordinal)
                 && _mid360ActiveTargetPort == targetPort
+                && _mid360AutoWslHost == autoWslHost
                 && string.Equals(_mid360ActiveDistro, selectedDistro, StringComparison.Ordinal))
             {
                 _mid360Bridge.NoiseMm = noiseMm;
@@ -1941,7 +1948,7 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
                 _mid360ActiveTargetHost = resolvedTargetText;
                 _mid360ActiveTargetPort = targetPort;
                 _mid360ActiveDistro = selectedDistro;
-                _mid360AutoWslHost = !hasExplicitTarget && effectiveWslTarget is not null ? resolvedTargetText : string.Empty;
+                _mid360AutoWslHost = autoWslHost;
             }
 
             _logInfo("MID360", $"MID-360 UDP bridge started: local={bridge.PrimarySourceAddress}:{bridge.PointPort} -> {targetIp}:{targetPort} (mounts={feed.Sensors.Count})");

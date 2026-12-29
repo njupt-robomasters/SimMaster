@@ -55,7 +55,7 @@ public sealed partial class EngineWebSocketIntegrationTests
         await follower.ConnectEngineAsync(server, timeout.Token);
         await SendEnvelopeAsync(follower, "f", "engine.hello", new EngineHelloPayload(1, "0.13.0", "viewer", "browser", "Viewer"));
         _ = await ReceiveTypeAsync(follower, "engine.welcome");
-        foreach (var type in new[] { "mcu.setGdb", "sensors.mid360Frame" })
+        foreach (var type in new[] { "mcu.setGdb", "sensors.mid360Frame", "logs.setPolicy" })
         {
             await SendEnvelopeAsync(follower, type, type, new { enabled = false });
             Assert.Equal(type, (await ReceiveTypeAsync(follower, "control.rejected")).Id);
