@@ -117,7 +117,7 @@ public sealed class EngineAssetBlobTests : IDisposable
         Assert.Equal("wheel_leg", engine.Session.ActiveProfileId);
         Assert.Empty(engine.Session.GetMcuBoardsSnapshot());
         Assert.DoesNotContain(Directory.EnumerateFiles(Path.Combine(_work, "logs"), "*", SearchOption.AllDirectories),
-            file => File.ReadAllText(file).Contains("Could not load ECU boards"));
+            file => TestPaths.ReadActiveLog(file).Any(line => line.Contains("Could not load ECU boards")));
         await Publish(first);
         Assert.Equal(2, engine.Session.GetMcuBoardsSnapshot().Count);
         ws.Abort();

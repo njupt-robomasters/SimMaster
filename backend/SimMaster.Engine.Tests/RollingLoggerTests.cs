@@ -15,13 +15,13 @@ public sealed class RollingLoggerTests
             using (var logger = new RollingLogger(dir, maxFileBytes: 1024))
             {
                 logger.Info("BOOT", "first record");
-                var header = File.ReadLines(Directory.GetFiles(dir).Single()).First();
+                var header = TestPaths.ReadActiveLog(Directory.GetFiles(dir).Single()).First();
                 Assert.DoesNotContain("pending", header);
                 Assert.DoesNotContain("        ", header);
                 Assert.Contains("version=" + EngineProtocolConstants.EngineVersion, header);
                 logger.SetGraphicsInfo("测试图形设备", "Metal");
                 logger.SetGraphicsInfo("测试图形设备", "Metal");
-                var original = File.ReadAllLines(Directory.GetFiles(dir).Single());
+                var original = TestPaths.ReadActiveLog(Directory.GetFiles(dir).Single()).ToArray();
                 Assert.Equal(header, original[0]);
                 Assert.Single(original, line => line.Contains("gpu=测试图形设备 driver=Metal"));
                 logger.Info("APP", new string('x', 1024));
