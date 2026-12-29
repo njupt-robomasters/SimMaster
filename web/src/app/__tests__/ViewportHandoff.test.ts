@@ -297,9 +297,29 @@ it('identifies the Vulkan loader failure when falling back without an existing s
   const { tick } = await fixture(next, fallback);
   tick();
   const state = useAppStore.getState();
-  expect(state.toastNotifications.at(-1)?.message).toContain('未检测到可用硬件 Vulkan 驱动');
+  expect(state.toastNotifications.at(-1)?.message).toBe('未检测到可用硬件 Vulkan 驱动，回退至 WebGL2');
   expect(state.activeRenderBackendId).toBe(webgl);
   expect(fallback.render).toHaveBeenCalledOnce();
+});
+
+it.each([webgpu, native] as const)('clears only stale fallback notices once %s presents', async target => {
+  const front = makeBackend(webgl), nativeAttempt = makeBackend(native), retry = makeBackend(target);
+  nativeAttempt.init.mockRejectedValue(new Error('No hardware Vulkan driver detected'));
+  retry.hasPresentedFrame.mockReturnValue(false);
+  const { tick } = await fixture(front, nativeAttempt, retry);
+  tick(); tick();
+  original.pushToast('warning', 'Interrupted', 7000, 'gpu:recovery');
+  original.pushToast('success', 'Exported', 3600, 'diag:export');
+  original.setActiveRenderBackendId(native);
+  await settle();
+  original.setActiveRenderBackendId(target);
+  await settle();
+  tick();
+  const keys = () => useAppStore.getState().toastNotifications.map(item => item.dedupeKey);
+  expect(keys()).toEqual(['gpu:recovery', 'diag:export', 'render:backend-error']);
+  retry.hasPresentedFrame.mockReturnValue(true);
+  tick();
+  expect(keys()).toEqual(['diag:export']);
 });
 
 it('invalidates visual ready on lost device, rebuilds, then falls back on a single-frame throw without breaking rAF', async () => {

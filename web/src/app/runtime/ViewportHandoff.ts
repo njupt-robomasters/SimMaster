@@ -69,6 +69,7 @@ export class ViewportHandoff {
   private readonly assets = new DecodedAssetPool();
   private front?: Surface;
   private candidate?: Surface;
+  private fallbackTarget?: RenderBackendId;
   private started = false;
   private disposed = false;
   private failures = 0;
@@ -198,6 +199,10 @@ export class ViewportHandoff {
     const stats = surface.backend!.getStats();
     const store = useAppStore.getState();
     store.setRenderStats(stats);
+    // Keep the cause visible on the fallback itself, until a new choice actually draws.
+    if (surface.id !== this.fallbackTarget) store.dismissToastByKey('render:backend-error');
+    this.fallbackTarget = undefined;
+    if (surface.id !== 'three-webgl2') store.dismissToastByKey('gpu:recovery');
     offlineLogger.samples.beginBackend(stats.backendBadge);
     offlineLogger.updateEnvironment({ renderBackend: stats.backendBadge, gpuName: stats.gpuName });
     offlineLogger.info('RENDER', `Presented ${stats.backendBadge} (${stats.gpuName})`);
@@ -329,8 +334,9 @@ export class ViewportHandoff {
     if (retrySame || (surface.id !== 'three-webgl2' && this.failures <= 2)) {
       const next = retrySame ? surface.id : 'three-webgl2';
       if (next !== surface.id) {
+        this.fallbackTarget = next;
         const prefix = reason ? reason + (en ? ' ' : '，') : '';
-        state.pushToast('warning', prefix + (en ? 'Switching to WebGL2' : '正在回退至 WebGL2'), 3200, 'render:backend-error');
+        state.pushToast('warning', prefix + (en ? 'WebGL2 fallback' : '回退至 WebGL2'), 3200, 'render:backend-error');
       }
       this.request(next);
       if (state.activeRenderBackendId !== next) state.setActiveRenderBackendId(next);
