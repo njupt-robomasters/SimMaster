@@ -210,6 +210,24 @@ describe('Engine scene lifecycle', () => {
     expect(commits).toEqual([{ files: [] }]);
   });
 
+  it('keeps the pending ZIP in a replacement scene when switching maps during its plan', async () => {
+    const { connect, engine, binding, http, commits, uploads } = await createContext();
+    await connect();
+    await engine.prepareAssets();
+    http.mockImplementationOnce(async () => {
+      useAppStore.getState().setArenaId('rmul2027_1v1');
+      return Response.json({ local: false, ready: false, missing: [] });
+    });
+    const install = vi.fn();
+    await binding.registerArchive('demo', new Blob(['zip']), new Map([['robot.json', 'v1']]), install);
+    expect(install).toHaveBeenCalledOnce();
+    expect(uploads).toHaveLength(1);
+    expect(paths(commits.at(-1)!)).toEqual(expect.arrayContaining(['arenas/rmul2027_1v1/field.glb', 'imports/demo.zip']));
+    useAppStore.getState().setArenaId('lab_flat');
+    await engine.prepareAssets();
+    expect(paths(commits.at(-1)!)).not.toContain('imports/demo.zip');
+  });
+
   it('clears a previous controller’s overlay on the initial local handshake', async () => {
     const { connect, engine, commits } = await createContext({ local: true, overridden: true });
     await connect();

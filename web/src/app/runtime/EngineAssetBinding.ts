@@ -46,7 +46,7 @@ export class EngineAssetBinding {
   private importQueue = Promise.resolve();
   private lifetime?: AbortSignal;
   private archiveRevision = 0;
-  private previewImport: string | null = null;
+  private previewImport: { profile: string; pending: boolean } | null = null;
   private latest: Publication | null = null;
   private localOverlay = false;
 
@@ -73,7 +73,7 @@ export class EngineAssetBinding {
         JSON.stringify(seatedProfiles(state)) !== JSON.stringify(seatedProfiles(prev));
       const refreshed = state.assetCacheSummary !== prev.assetCacheSummary &&
         this.latest?.manifest !== this.assets.getManifest();
-      if (changed) this.previewImport = null;
+      if (changed && !this.previewImport?.pending) this.previewImport = null;
       if (acquired || changed || seatsChanged || refreshed) this.refresh();
     });
     lifetime.addEventListener('abort', () => {
@@ -130,17 +130,19 @@ export class EngineAssetBinding {
       const preview = this.previewImport;
       this.archives.set(profile, archive);
       this.archiveRevision++;
-      if (controller) this.previewImport = profile;
+      const previewing = { profile, pending: true };
+      if (controller) this.previewImport = previewing;
       try {
         if (controller) await this.engine.prepareAssets();
         this.lifetime?.throwIfAborted();
         if (controller && !ownsLease()) throw EngineAssetSyncError.lostControl();
+        previewing.pending = false;
         install();
       } catch (error) {
         this.lifetime?.throwIfAborted();
         if (previous) this.archives.set(profile, previous);
         else this.archives.delete(profile);
-        this.previewImport = preview;
+        this.previewImport = controller && ownsLease() ? preview : null;
         this.archiveRevision++;
         // A lost response can still mean the Engine committed. Verify the restored view before resuming HIL.
         if (controller && !ownsLease()) {
@@ -174,7 +176,7 @@ export class EngineAssetBinding {
     const state = useAppStore.getState();
     const profiles = seatedProfiles(state);
     const archives = new Map<string, Blob>();
-    for (const profile of [...profiles, this.previewImport]) {
+    for (const profile of [...profiles, this.previewImport?.profile]) {
       if (!profile) continue;
       const archive = this.archives.get(profile);
       if (archive) archives.set(profile, archive.blob);
