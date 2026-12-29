@@ -76,6 +76,30 @@ describe('diagnostic exports', () => {
     logger.dispose();
   });
 
+  it('removes complete HTTP header values, tickets and pairing credentials in every export format', async () => {
+    const logger = create();
+    const auth = [
+      'Authorization: Basic sample-secret',
+      'Cookie: session=session-value; other=other-value',
+      'WS ws://127.0.0.1:18740/render?ticket=sample-ticket&pairingCode=sample-pair',
+      'pairingPassphrase="two words" session-token=sample-token',
+    ].join('\n');
+    logger.warn('ENGINE', auth, {
+      ticket: 'structured-ticket', pairingCode: 'structured-code', pairingPassphrase: 'structured-pass',
+      'session-token': 'structured-token', nested: { Authorization: 'Basic nested-secret' },
+    });
+    const bundle = await logger.exportDiagnosticBundle({
+      engineLogText: auth, renderLogText: auth, mcuLogText: auth, desktopLogText: auth,
+      generatedAtIso: new Date().toISOString(),
+    }, { autoDownload: false, runtimeState: { error: auth } });
+    const all = Object.values(unzipSync(bundle.zipBytes)).map(file => strFromU8(file)).join('\n');
+    for (const secret of [
+      'sample-secret', 'session-value', 'other-value', 'sample-ticket', 'sample-pair', 'two words',
+      'sample-token', 'structured-ticket', 'structured-code', 'structured-pass', 'structured-token', 'nested-secret',
+    ]) expect(all).not.toContain(secret);
+    logger.dispose();
+  });
+
   it('bounds frame samples, records faults and attributes link statistics to the live generation', async () => {
     const logger = create();
     logger.samples.beginBackend('three-webgpu', 1);

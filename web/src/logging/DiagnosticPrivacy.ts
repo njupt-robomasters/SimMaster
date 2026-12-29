@@ -5,7 +5,8 @@ const REDACTED = '[REDACTED]';
 const UID = /(?<!\d)\d{4}-\d{4}-\d{4}(?!\d)/g;
 const ROOM = /(?<![a-z0-9])\d{6}(?![a-z0-9])/gi;
 const PRIVATE_IP = /\b(?:10|127|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)(?:\.\d{1,3}){2,3}\b|\b(?:fe[89ab][\da-f]|f[cd][\da-f]{2}):[\da-f:]+(?:%[\w.-]+)?|(?<![\da-f:])::1\b/gi;
-const SECRET = /((?:password|passwd|pwd|secret|token|private[-_]?key(?:b64)?|identity[-_]?code|credential|authorization|api[-_]?key|turn[-_]?key|cookie|ice-pwd)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'[^']*'|(?:Bearer\s+)?[^\s&,;]+)/gi;
+const AUTH_HEADER = /\b(?:proxy-authorization|authorization|set-cookie|cookie)\s*:\s*[^\r\n]*/gi;
+const SECRET = /((?:password|passwd|pwd|secret|token|ticket|pairing[-_]?(?:code|passphrase)|session[-_]?token|private[-_]?key(?:b64)?|identity[-_]?code|credential|authorization|api[-_]?key|turn[-_]?key|cookie|ice-pwd)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'[^']*'|(?:Bearer\s+)?[^\s&,;]+)/gi;
 const FIELD = /((?:displayName|nickname|playerName|roomName|peerId|publicPlayerId|roomId|uid|昵称|房间名)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s&,;]+)/gi;
 const FIELD_KEY = /^(?:displayName|nickname|playerName|hostName|roomName|roomCode|peerId|publicPlayerId|roomId|uid)$/i;
 const SDP = /(?:^|[\r\n]|\\n)(?:v=0|[a-z]=.*(?:ICE|IN IP|m=)|a=(?:candidate|ice-|fingerprint|mid:|setup:|sctp-port:))|candidate:\d+\s+\d+\s+(?:udp|tcp)/i;
@@ -46,6 +47,7 @@ export class DiagnosticPrivacy {
 
   text(input: string): string {
     const clean = input
+      .replace(AUTH_HEADER, REDACTED)
       .replace(/-----BEGIN [A-Z0-9 ]+-----[\s\S]*?(?:-----END [A-Z0-9 ]+-----|$)/ig, REDACTED)
       .replace(/SMROOM-[\w-]+|simmaster:\/\/\S+|(?:turns?|https?|wss?):\/\/[^/\s@]+@/gi, REDACTED);
     // A session description may span many lines, including opaque credentials.

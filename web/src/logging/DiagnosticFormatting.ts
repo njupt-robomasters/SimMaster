@@ -15,7 +15,7 @@ const SAFE_KEY_NAMES = new Set([
 ]);
 
 const SENSITIVE_KEY_RE =
-  /(password|passwd|pwd|secret|token|private[-_]?key|identity[-_]?code|pem|credential|authorization|api[-_]?key|cookie|sdp|turn[-_]?key|ice[-_]?pwd)/i;
+  /(password|passwd|pwd|secret|token|private[-_]?key|identity[-_]?code|pem|credential|authorization|api[-_]?key|cookie|ticket|pairing[-_]?(?:code|passphrase)|session[-_]?token|sdp|turn[-_]?key|ice[-_]?pwd)/i;
 
 const PEM_BLOCK_RE = /-----BEGIN [A-Z0-9 ]+-----/i;
 
