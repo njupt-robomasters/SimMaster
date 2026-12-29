@@ -3,7 +3,7 @@ import { AlertTriangle, RefreshCw, X } from 'lucide-react';
 import type { AssetLoadProgress } from '@/contracts';
 import { isElectronShell } from '@/app/PlatformShellAdapter';
 import type { BootRestoreDecision } from '@/app/SessionPersistence';
-import { formatBytes, formatSpeed } from '@/assets/format';
+import { formatBytes, formatFileProgress, formatSpeed } from '@/assets/format';
 import { useI18n } from '@/i18n';
 import { ChamferPanel, ControlHintStrip, TacticalButton } from '@/ui/common';
 
@@ -178,9 +178,7 @@ export function SplashView({
   const totalText = formatBytes(totalBytes);
   const speedBytesPerSec = progress?.speedBytesPerSec ?? 0;
   const speedText = formatSpeed(speedBytesPerSec);
-  const cachedFiles = progress?.cachedFileCount ?? 0;
-  const totalFiles = progress?.totalFileCount ?? 0;
-  const updatedFiles = progress?.updatedFileCount ?? 0;
+  const fileProgress = formatFileProgress(progress);
   const currentFile = progress?.currentFile ?? '';
   const phaseLabel =
     progress?.phaseLabel ??
@@ -228,20 +226,7 @@ export function SplashView({
           ? 'Verifying manifest SHA-256 hashes…'
           : '校验资源清单 SHA-256 哈希…');
 
-  const cacheStatusText =
-    totalFiles > 0
-      ? isElectron
-        ? isEn
-          ? `Local ${cachedFiles}/${totalFiles}`
-          : `本地就绪 ${cachedFiles}/${totalFiles}`
-        : isEn
-          ? `Cache ${cachedFiles}/${totalFiles}`
-          : `缓存命中 ${cachedFiles}/${totalFiles}`
-      : '';
-
-  const showTelemetryRow = Boolean(
-    hasTransferBytes || statusRateText || cacheStatusText || updatedFiles > 0,
-  );
+  const showTelemetryRow = Boolean(hasTransferBytes || statusRateText || fileProgress);
 
   return (
     <div
@@ -383,17 +368,9 @@ export function SplashView({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
-                  {cacheStatusText && <span className="text-[#8FB4A0]">{cacheStatusText}</span>}
-                  {cacheStatusText && updatedFiles > 0 && (
-                    <span className="text-[#4B6380]">·</span>
-                  )}
-                  {updatedFiles > 0 && (
-                    <span className="text-[#FAD48E]">
-                      {isEn ? `Updated ${updatedFiles}` : `更新 ${updatedFiles}`}
-                    </span>
-                  )}
-                </div>
+                {fileProgress && (
+                  <span data-asset-file-progress className="shrink-0 tabular-nums text-[#8FB4A0]">{fileProgress}</span>
+                )}
               </div>
             )}
 

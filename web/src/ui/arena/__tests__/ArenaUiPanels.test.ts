@@ -799,7 +799,8 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(coldSplashHtml).toContain('正在装配 3D 赛场...');
     expect(coldSplashHtml).toContain('76%');
     expect(coldSplashHtml).toContain('3D 装配中');
-    expect(coldSplashHtml).toContain('缓存命中 63/63');
+    expect(coldSplashHtml).toContain('>63/63<');
+    expect(coldSplashHtml).not.toContain('缓存命中');
 
     // Zero-splash instant-restore MUST never render SplashView
     expect(

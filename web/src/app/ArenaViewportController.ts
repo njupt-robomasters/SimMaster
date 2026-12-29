@@ -592,7 +592,17 @@ export class ArenaViewportController {
     this.callbacks.onVisualReadyKeyChange?.(null);
 
     this.unsubViewportDriver = this.runtime.attachViewportBootDriver();
-    this.unsubArenaReady = this.runtime.subscribeArenaAssetsReady((a, v) => { void this.loadAndCommitArena(a, v); });
+    this.unsubArenaReady = this.runtime.subscribeArenaAssetsReady(
+      (a, v) => { void this.loadAndCommitArena(a, v); },
+      async profileId => {
+        const backend = this.backend;
+        if (!backend || !this.backendReady) return;
+        // Initial decoding belongs to the entry bar. Only subsequent changes own a robot bar.
+        await backend.ensureRobotModel(profileId).catch(error => {
+          if (this.backend === backend) this.models.reportFailure(profileId, error);
+        });
+      },
+    );
     this.unsubMcuHilPose = this.runtime.localEngine?.onMcuHilPose?.((pose) => this.handleMcuHilPose(pose)) ?? null;
     this.unsubMcuHilStatus = this.runtime.localEngine?.onMcuHilStatus?.(status => this.syncPoseSource(status)) ?? null;
     this.unsubMcuCaptureGuard = useAppStore.subscribe((state, previous) => {
@@ -807,13 +817,13 @@ export class ArenaViewportController {
   }
 
   requestArenaSwitch(arenaId: ArenaId, venueId: VenueId): void {
-    if (this.backendReady && this.loadedArenaKey !== `${arenaId}|${venueId}`) {
+    if (this.backendReady) {
       void this.runtime.switchArenaPreview(arenaId, venueId);
     }
   }
 
   ensureSelectedRobotModel(screen: AppScreen, profileId: string): void {
-    if (this.backend && this.backendReady && (screen === 'arena' || screen === 'solo-setup')) {
+    if (this.backend && this.backendReady && screen === 'arena') {
       void this.models.load(this.backend, profileId);
     }
   }
@@ -1476,13 +1486,14 @@ export class ArenaViewportController {
       return;
     }
     const targetKey = `${nextArenaId}|${nextVenueId}`;
-    if (this.loadedArenaKey === targetKey && this.renderedArena.arenaId === nextArenaId && this.renderedArena.venueId === nextVenueId) {
+    if (!this.arenaSwitchInFlight && this.loadedArenaKey === targetKey && this.renderedArena.arenaId === nextArenaId && this.renderedArena.venueId === nextVenueId) {
       if (!this.pendingVisualNotify) this.commitVisualReady(nextArenaId, nextVenueId);
       return;
     }
     const isVenueOnlyToggle = this.renderedArena.arenaId === nextArenaId && this.renderedArena.venueId !== nextVenueId;
     this.deferredBackend = this.handoff?.deferCandidate() ?? this.deferredBackend;
     const epoch = ++this.arenaLoadEpoch;
+    this.runtime.invalidateArenaVisualReady();
     this.arenaSwitchInFlight = !isVenueOnlyToggle;
     try {
       if (!isVenueOnlyToggle) {

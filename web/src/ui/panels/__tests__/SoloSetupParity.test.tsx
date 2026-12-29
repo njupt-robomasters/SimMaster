@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bindMultiplayerStoreSync } from '@/app/runtime/RuntimeCommandRegistrar';
 import { getDefaultLobbyRulesForMode } from '@/contracts';
 import { I18nProvider } from '@/i18n';
@@ -114,7 +114,10 @@ describe('SoloSetupPanel (开始比赛) Native Parity & Clean Aesthetics', () =>
     expect(rightCard!.textContent).not.toContain('默认观众入场');
   });
 
-  it('frames the top-right minimap preview with exact per-arena aspect ratio and object-cover (zero black letterboxing)', () => {
+  it('frames each minimap without switching the live arena until launch', async () => {
+    const previewArena = vi.fn();
+    const startSoloSession = vi.fn();
+    useAppStore.getState().registerCommands({ getMinimapUrl: async id => 'blob:' + id, previewArena, startSoloSession });
     const container = mount(<SoloSetupPanel />);
 
     const assertPreview = (arenaId: string, expectedAspectClass: string) => {
@@ -124,11 +127,13 @@ describe('SoloSetupPanel (开始比赛) Native Parity & Clean Aesthetics', () =>
 
       const img = box!.querySelector('img');
       expect(img).not.toBeNull();
+      expect(img!.src).toBe('blob:' + arenaId);
       expect(img!.className).toContain('object-cover');
       expect(img!.className).not.toContain('object-contain');
     };
 
     // Default: RMUC 2027 7V7 (784x448 -> 7/4)
+    await act(async () => {});
     assertPreview('rmuc2027_7v7', 'aspect-[7/4]');
 
     // Switch through 3V3, 1V1, and Flat Lab -> matching aspect ratios & zero dimension tags
@@ -140,16 +145,24 @@ describe('SoloSetupPanel (开始比赛) Native Parity & Clean Aesthetics', () =>
     };
 
     clickArenaByLabel('RMUL 2027 3V3 赛场');
+    await act(async () => {});
     assertPreview('rmul2027_3v3', 'aspect-[3/2]');
     expect(container.textContent).not.toContain('12m × 8m');
 
     clickArenaByLabel('RMUL 2027 1V1 赛场');
+    await act(async () => {});
     assertPreview('rmul2027_1v1', 'aspect-square');
     expect(container.textContent).not.toContain('5m × 5m');
 
     clickArenaByLabel('实验平地');
+    await act(async () => {});
     assertPreview('lab_flat', 'aspect-square');
     expect(container.textContent).not.toContain('32m × 32m');
+    expect(previewArena).not.toHaveBeenCalled();
+    expect(useAppStore.getState().arenaId).toBe('rmuc2027_7v7');
+    expect(startSoloSession).not.toHaveBeenCalled();
+    await act(async () => clickArenaByLabel('开始进入'));
+    expect(startSoloSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ arenaId: 'lab_flat' }));
   });
 
   it('renders 公平性设置 heading outside a single unified dark container with no shield icon', () => {

@@ -50,6 +50,7 @@ import {
 import { useAppStore } from '@/store';
 import type { AppCommandBus, RobotCatalogEntry, RobotPhysicsParamsPatch } from '@/store/types';
 import { getFormatForArena } from './bundleCatalogResolver';
+import { beginRoomEntry, isRoomEntryPending } from './RoomEntry';
 import type { LocalEngineBridge } from './LocalEngineBridge';
 
 export interface StartSoloCommandParams {
@@ -853,6 +854,7 @@ function buildMultiplayerCommands(
 
     createRoom: async (params) => {
       const pre = useAppStore.getState();
+      const entry = params.preserveArenaSession ? undefined : beginRoomEntry(deps.multiplayer);
       try {
         const arenas = pre.arenaCatalog;
         const effectiveRules: LobbyRules = {
@@ -887,9 +889,8 @@ function buildMultiplayerCommands(
           profileId: initialProfileId,
           slotVehicles: params.preserveArenaSession ? deps.session.getSeatVehicles() : undefined,
         });
+        if (entry && !entry.accept(snap.roomCode)) return;
         const st = useAppStore.getState();
-        st.setArenaId(params.arenaId);
-        st.setVenueId(params.venueId);
         st.setLobbyRules(snap.rules);
         if (
           params.preserveArenaSession &&
@@ -937,6 +938,7 @@ function buildMultiplayerCommands(
             controlSource: st.controlSource,
             initialCameraMode: 3,
           });
+          if (useAppStore.getState().screen !== 'arena') return;
         }
         st.pushToast('success', `房间已开启 [${snap.roomCode}] ${snap.roomName}`);
       } catch (err) {
@@ -945,16 +947,17 @@ function buildMultiplayerCommands(
           cur.setLobbyRules(getDefaultLobbyRulesForMode(pre.arenaId, false));
         }
         cur.pushToast('error', `创建房间失败：${formatRoomActionErrorZh(err)}`);
+      } finally {
+        await entry?.finish();
       }
     },
 
     joinRoom: async (entry, password) => {
+      const pending = beginRoomEntry(deps.multiplayer);
       try {
         const snap = await deps.multiplayer.joinDirectoryRoom(entry, { password });
-        if (!snap.roomId) return;
+        if (!snap.roomId || !pending.accept(snap.roomCode)) return;
         const st = useAppStore.getState();
-        st.setArenaId(snap.arenaId);
-        st.setVenueId(snap.venueId);
         if (snap.rules) st.setLobbyRules(snap.rules);
         if (snap.roomId) {
           logUserAction('room.join', {
@@ -998,6 +1001,8 @@ function buildMultiplayerCommands(
         const localized = new Error(msg) as Error & { __toasted?: boolean };
         localized.__toasted = true;
         throw localized;
+      } finally {
+        await pending.finish();
       }
     },
 
@@ -1208,12 +1213,11 @@ export async function joinRoomByCodeAndSync(
   password?: string,
   startSoloSession?: (params: StartSoloCommandParams) => Promise<void>,
 ): Promise<void> {
+  const entry = beginRoomEntry(multiplayer);
   try {
     const snap = await multiplayer.joinRoomByCode(roomCode, { password });
-    if (!snap.roomId) return;
+    if (!snap.roomId || !entry.accept(snap.roomCode)) return;
     const st = useAppStore.getState();
-    st.setArenaId(snap.arenaId);
-    st.setVenueId(snap.venueId);
     if (snap.rules) st.setLobbyRules(snap.rules);
     if (snap.roomId) {
       logUserAction('room.join', {
@@ -1250,6 +1254,8 @@ export async function joinRoomByCodeAndSync(
         initialCameraMode: 3,
       });
     } else {
+      st.setArenaId(snap.arenaId);
+      st.setVenueId(snap.venueId);
       st.setSelectedTeam('spectator');
       st.setSelectedRobotId(0);
       st.setCameraMode(3);
@@ -1265,6 +1271,8 @@ export async function joinRoomByCodeAndSync(
     const localized = new Error(msg) as Error & { __toasted?: boolean };
     localized.__toasted = true;
     throw localized;
+  } finally {
+    await entry.finish();
   }
 }
 
@@ -1632,7 +1640,7 @@ export function bindMultiplayerStoreSync(
     if (inActiveRoom && mpSnap.roomId) {
       const activeSession = session ?? activeRegisteredSession;
       const nextArenaKey = `${mpSnap.roomId}:${mpSnap.arenaId}:${mpSnap.venueId}`;
-      if (lastSyncedRoomArenaKey !== nextArenaKey) {
+      if (lastSyncedRoomArenaKey !== nextArenaKey && !isRoomEntryPending(multiplayer)) {
         lastSyncedRoomArenaKey = nextArenaKey;
         const arenaChanged = s.arenaId !== mpSnap.arenaId || s.venueId !== mpSnap.venueId;
         // Preserve valid local combat seat across arena switches; evict ONLY when invalid for

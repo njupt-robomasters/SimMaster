@@ -85,7 +85,7 @@ it('loads only menu music at launch and queues match music for idle time after a
   }
 });
 
-it('never prewarms the robot catalog in the menu and loads only the selection on setup and arena screens', async () => {
+it('defers the selected robot until arena entry, including on the match setup screen', async () => {
   vi.useFakeTimers();
   const runtime = new SimMasterRuntime({ enableWasmWorker: false, registerGlobalDiag: false });
   const ensureRobotModel = vi.fn(async () => {});
@@ -106,7 +106,6 @@ it('never prewarms the robot catalog in the menu and loads only the selection on
     controller.ensureSelectedRobotModel('solo-setup', 'preview');
     controller.ensureSelectedRobotModel('arena', 'selected');
     expect(ensureRobotModel.mock.calls).toEqual([
-      ['preview', expect.any(Function)],
       ['selected', expect.any(Function)],
     ]);
   } finally {

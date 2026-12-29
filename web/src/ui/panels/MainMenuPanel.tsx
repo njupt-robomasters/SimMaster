@@ -529,7 +529,10 @@ export function MainMenuPanel({ onOpenSettings, readSplashText }: MainMenuPanelP
                 { value: 'rmul2027_1v1', label: '1V1' },
                 { value: 'lab_flat', label: isEn ? 'Flat' : '平地' },
               ]}
-              onChange={(nextArena) => setArenaId(nextArena)}
+              onChange={(nextArena) => {
+                setArenaId(nextArena);
+                void commands.previewArena?.(nextArena, useAppStore.getState().venueId);
+              }}
             />
           </ChamferPanel>
         </div>

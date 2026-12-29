@@ -841,14 +841,14 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
       setHitMarker(null);
     }
     if (
-      arenaChanged &&
+      arenaChanged && !arenaVisualReady &&
       hasShownAnyFrameRef.current &&
       freezeCanvasRef.current &&
       controllerRef.current?.drawLastFrameToCanvas(freezeCanvasRef.current)
     ) {
       setFreezeVisible(true);
     }
-    controllerRef.current?.requestArenaSwitch(arenaId, venueId);
+    if (useAppStore.getState().screen === 'arena') controllerRef.current?.requestArenaSwitch(arenaId, venueId);
   }, [arenaId, venueId]);
   useEffect(() => { controllerRef.current?.ensureSelectedRobotModel(screen, selectedProfileId); }, [screen, selectedProfileId]);
   useEffect(() => {

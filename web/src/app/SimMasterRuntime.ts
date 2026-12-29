@@ -56,9 +56,7 @@ export type ArenaAssetsReadyListener = (arenaId: ArenaId, venueId: VenueId) => v
 interface ActiveSwitchProgressState {
   seq: number;
   key: string;
-  arenaId: ArenaId;
   arenaBundle: string;
-  arenaLabel: string;
   percent: number;
   phaseLabel: string;
   currentFile: string;
@@ -113,6 +111,7 @@ export class SimMasterRuntime {
   private stalledSplash: { lateFrameKey: string | null; onReady?: () => void } | null = null;
   private visualReadyWaiters: Array<{ key: string; resolve: (r: boolean) => void; timer: ReturnType<typeof setTimeout> }> = [];
   private arenaAssetsReadyListeners = new Set<ArenaAssetsReadyListener>();
+  private entryModelLoaders = new Set<(profileId: string) => Promise<void>>();
   private activeSwitchKey: string | null = null;
   private activeSwitchPromise: Promise<void> | null = null;
   private activeSwitchSeq = 0;
@@ -350,9 +349,13 @@ export class SimMasterRuntime {
     return () => { this.progressListeners.delete(listener); };
   }
 
-  subscribeArenaAssetsReady(listener: ArenaAssetsReadyListener): () => void {
+  subscribeArenaAssetsReady(listener: ArenaAssetsReadyListener, prepareModel?: (profileId: string) => Promise<void>): () => void {
     this.arenaAssetsReadyListeners.add(listener);
-    return () => { this.arenaAssetsReadyListeners.delete(listener); };
+    if (prepareModel) this.entryModelLoaders.add(prepareModel);
+    return () => {
+      this.arenaAssetsReadyListeners.delete(listener);
+      if (prepareModel) this.entryModelLoaders.delete(prepareModel);
+    };
   }
 
   async waitForBootAssetsReady(): Promise<void> {
@@ -530,6 +533,7 @@ export class SimMasterRuntime {
     initialPercent = 15,
   ): number {
     const token = ++this.activeTransientTaskSeq;
+    if (this.arenaEntryInFlight) return token;
     const percent = Math.max(0, Math.min(100, Math.round(initialPercent)));
     this.activeTransientTask = {
       token,
@@ -676,6 +680,7 @@ export class SimMasterRuntime {
       if (
         p === null &&
         (registeringAssetProgress ||
+          this.arenaEntryInFlight ||
           this.restoreTracker ||
           this.activeSwitchProgress ||
           this.activeTransientTask)
@@ -696,7 +701,7 @@ export class SimMasterRuntime {
         this.emitLoadProgress({
           ...p,
           percent: scaledPct,
-          phaseLabel: p.totalBytes > 0 ? this.getArenaAssetLoadLabel(sw.arenaLabel) : sw.phaseLabel,
+          phaseLabel: p.totalBytes > 0 ? p.phaseLabel : sw.phaseLabel,
           canCancel: sw.canCancel,
           isBlocking: false,
         });
@@ -745,8 +750,14 @@ export class SimMasterRuntime {
   async switchArenaPreview(arenaId: ArenaId, venueId: VenueId): Promise<void> {
     if (this.isBootstrapping || this.arenaEntryInFlight) return;
     const targetKey = makeVisualKey(arenaId, venueId);
-    if (this.activeVisualReadyKey === targetKey) return;
     if (this.activeSwitchPromise && this.activeSwitchKey === targetKey) return this.activeSwitchPromise;
+    if (this.activeVisualReadyKey === targetKey) {
+      if (this.activeSwitchKey) {
+        ++this.activeSwitchSeq;
+        this.cancelActiveAssetLoad();
+      }
+      return;
+    }
 
     this.stopRestoreVisualProgress(false);
     this.abortInFlightSwitch();
@@ -775,7 +786,7 @@ export class SimMasterRuntime {
         if (!isVenueOnlyToggle) {
           // 10%: Paint non-blocking AssetLoadingOverlay IMMEDIATELY and yield 1 rAF BEFORE
           // any IndexedDB / GPU / GLB work starts — eliminates the click-frame micro-freeze!
-          this.beginSwitchProgress(seq, targetKey, arenaId, arenaBundle, `正在切换赛场 · ${arenaLabel}`, '', true);
+          this.beginSwitchProgress(seq, targetKey, arenaBundle, `正在切换赛场 · ${arenaLabel}`);
           await waitOneAnimationFrame();
           if (seq !== this.activeSwitchSeq) return;
           if (abortCtrl.signal.aborted) {
@@ -822,7 +833,7 @@ export class SimMasterRuntime {
         const visualReady = await this.waitForArenaVisualReady(arenaId, venueId, this.visualReadyTimeoutMs);
         if (seq !== this.activeSwitchSeq) return;
 
-        if (!isVenueOnlyToggle && visualReady) {
+        if (!isVenueOnlyToggle && visualReady && !this.arenaEntryInFlight) {
           this.advanceSwitchProgress(seq, {
             percent: 100,
             phaseLabel: `3D 赛场首帧就绪 · ${arenaLabel}`,
@@ -842,7 +853,7 @@ export class SimMasterRuntime {
         if (seq === this.activeSwitchSeq) {
           this.activeSwitchKey = null;
           this.activeSwitchPromise = null;
-          this.clearSwitchProgress(seq);
+          if (!this.arenaEntryInFlight) this.clearSwitchProgress(seq);
         }
       }
     })();
@@ -852,30 +863,56 @@ export class SimMasterRuntime {
   preloadArenaForMenuBackground(arenaId: ArenaId, venueId: VenueId): Promise<void> { return this.switchArenaPreview(arenaId, venueId); }
 
   async handleStartSolo(params: StartSoloCommandParams): Promise<void> {
-    const seq = ++this.activeSwitchSeq;
-    if (!params.joiningRoomCode) return this.enterArena(params, seq);
+    const screen = useAppStore.getState().screen;
+    const unsubscribe = useAppStore.subscribe((state, previous) => {
+      if (state.screen !== previous.screen && state.screen === 'menu' && screen !== 'menu') {
+        this.cancelActiveAssetLoad();
+      }
+    });
+    this.arenaEntryInFlight = true;
+    this.activeTransientTask = null;
+    let seq = this.activeSwitchSeq;
+    try {
+      // Keep the last reader of a menu preview alive, including its GPU commit.
+      if (this.activeSwitchPromise && this.activeSwitchKey === makeVisualKey(params.arenaId, params.venueId)) {
+        const preview = this.activeAbortController;
+        await this.activeSwitchPromise;
+        if (seq !== this.activeSwitchSeq || preview?.signal.aborted) return;
+      }
+      seq = ++this.activeSwitchSeq;
+      if (!params.joiningRoomCode) return await this.enterArena(params, seq);
 
-    // A fast host can publish the real map while the code-only join is loading
-    // a provisional arena. Preview requests are suppressed during this interval,
-    // so finish the pending entry against the most recent room snapshot.
-    while (seq === this.activeSwitchSeq && !this.lifetime.signal.aborted) {
-      const room = this.multiplayer.getSnapshot();
-      if (!room.roomId || room.roomCode !== params.joiningRoomCode) return;
-      const target = { ...params, arenaId: room.arenaId, venueId: room.venueId };
-      const isCurrent = () => {
-        const latest = this.multiplayer.getSnapshot();
-        return latest.roomCode === room.roomCode && latest.arenaId === room.arenaId &&
-          latest.venueId === room.venueId;
-      };
-      await this.enterArena(target, seq, isCurrent);
-      if (isCurrent()) return;
+      // An authoritative checkpoint can replace a code-only join's provisional arena.
+      // Keep a single progress owner until the final room map is ready.
+      while (seq === this.activeSwitchSeq && !this.lifetime.signal.aborted) {
+        const room = this.multiplayer.getSnapshot();
+        if (!room.roomId || room.roomCode !== params.joiningRoomCode) return;
+        const peerId = this.multiplayer.getSelfPeerId();
+        const seat = room.members.find(m => m.peerId === peerId && m.isOnline &&
+          m.isVerifiedIdentity && m.role === 0 && m.robotId > 0);
+        const target = { ...params, arenaId: room.arenaId, venueId: room.venueId,
+          profileId: seat?.profileId || params.profileId };
+        const isCurrent = () => {
+          const latest = this.multiplayer.getSnapshot();
+          return latest.roomCode === room.roomCode && latest.arenaId === room.arenaId &&
+            latest.venueId === room.venueId;
+        };
+        await this.enterArena(target, seq, isCurrent);
+        if (isCurrent() || useAppStore.getState().screen !== screen) return;
+      }
+    } finally {
+      unsubscribe();
+      if (seq === this.activeSwitchSeq) {
+        this.arenaEntryInFlight = false;
+        this.activeSwitchProgress = null;
+        if (!this.restoreTracker) this.emitLoadProgress(null);
+      }
     }
   }
 
   private async enterArena(params: StartSoloCommandParams, seq: number, isCurrent = () => true): Promise<void> {
     if (!params.silentRestore) this.stopRestoreVisualProgress(false);
     this.abortInFlightSwitch();
-    this.arenaEntryInFlight = true;
 
     const abortCtrl = new AbortController();
     this.activeAbortController = abortCtrl;
@@ -886,12 +923,12 @@ export class SimMasterRuntime {
     );
     const showSwitchProgress =
       !params.silentRestore &&
-      !isVenueOnlyToggle &&
-      this.activeVisualReadyKey !== targetKey;
+      ((!isVenueOnlyToggle && this.activeVisualReadyKey !== targetKey) || !!this.activeSwitchProgress);
     const arenaLabel = getArenaDisplayLabel(params.arenaId);
 
     const st = useAppStore.getState();
-    st.setPlayerSelection(params);
+    const sameScene = this.activeVisualReadyKey === targetKey;
+    const preparing = resolveLanguagePreference(st.language) === 'en-US' ? 'Preparing match assets' : '正在准备比赛资源';
 
     try {
       const { roots, arenaBundle, primaryBundleId } = resolveArenaEntryBundleRoots(
@@ -901,7 +938,7 @@ export class SimMasterRuntime {
       if (showSwitchProgress) {
         // 10%: Paint non-blocking AssetLoadingOverlay IMMEDIATELY and yield 1 rAF BEFORE
         // any IndexedDB / GPU / WASM work starts — eliminates the click-frame micro-freeze!
-        this.beginSwitchProgress(seq, targetKey, params.arenaId, arenaBundle, `正在切换赛场 · ${arenaLabel}`, '', true);
+        this.beginSwitchProgress(seq, targetKey, arenaBundle, sameScene ? preparing : `正在切换赛场 · ${arenaLabel}`);
         await waitOneAnimationFrame();
         if (seq !== this.activeSwitchSeq || abortCtrl.signal.aborted) return;
         // 30%: Verify local cache / local bundled manifest
@@ -915,19 +952,23 @@ export class SimMasterRuntime {
       const loadResult = await this.loadNonBlockingBundles(
         roots,
         primaryBundleId,
-        this.getArenaAssetLoadLabel(arenaLabel),
+        preparing,
         abortCtrl.signal,
       );
       if (seq !== this.activeSwitchSeq || loadResult?.cancelled || abortCtrl.signal.aborted || !isCurrent()) return;
+      st.setPlayerSelection(params);
 
+      if (!showSwitchProgress && !params.silentRestore && this.lastLoadProgress?.bundleId === primaryBundleId) {
+        this.emitLoadProgress({ ...this.lastLoadProgress, canCancel: false });
+      }
       if (showSwitchProgress) {
         const readyFiles = (loadResult?.cachedFileCount ?? 0) + (loadResult?.downloadedFileCount ?? 0);
         const totalFiles = loadResult?.totalFileCount ?? readyFiles;
         // 55%: Assemble 3D arena & materials while WASM physics initializes concurrently
         this.advanceSwitchProgress(seq, {
           percent: 55,
-          phaseLabel: '正在装配 3D 赛场与材质…',
-          currentFile: params.arenaId === 'lab_flat' ? '' : `arenas/${params.arenaId}/field.glb`,
+          phaseLabel: sameScene ? preparing : '正在装配 3D 赛场与材质…',
+          currentFile: sameScene || params.arenaId === 'lab_flat' ? '' : `arenas/${params.arenaId}/field.glb`,
           cachedFileCount: readyFiles,
           totalFileCount: totalFiles,
           canCancel: false,
@@ -951,11 +992,16 @@ export class SimMasterRuntime {
         effectiveRobotId <= 0 && (rawNextCamMode === 1 || rawNextCamMode === 2) ? 3 : rawNextCamMode;
       const options = params.joiningRoomCode ? { minResetSequence: this.multiplayer.getArenaEpoch() }
         : params.slotVehicles ? { slotVehicles: params.slotVehicles } : undefined;
-      await this.session.startArena(params.arenaId, params.venueId, params.profileId, effectiveRobotId, nextCamMode, options);
+      await Promise.all([
+        this.session.startArena(params.arenaId, params.venueId, params.profileId, effectiveRobotId, nextCamMode, options),
+        ...Array.from(this.entryModelLoaders, prepare => prepare(params.profileId)),
+      ]);
+      if (seq !== this.activeSwitchSeq) return;
       this.resolveArenaSwitchSession();
 
       if (needsVisualWait) {
-        await this.waitForArenaVisualReady(params.arenaId, params.venueId, this.visualReadyTimeoutMs);
+        const ready = await this.waitForArenaVisualReady(params.arenaId, params.venueId, this.visualReadyTimeoutMs);
+        if (!ready && isCurrent()) throw new Error(this.failedVisual?.message ?? '赛场首帧加载失败');
       }
       if (seq !== this.activeSwitchSeq || abortCtrl.signal.aborted || !isCurrent()) return;
 
@@ -1000,16 +1046,8 @@ export class SimMasterRuntime {
           .pushToast('error', `进入赛场失败：${localizeRuntimeError(err, '请稍后重试')}`);
       }
     } finally {
-      this.resolveArenaSwitchSession();
+      if (seq === this.activeSwitchSeq) this.resolveArenaSwitchSession();
       if (this.activeAbortController === abortCtrl) this.activeAbortController = null;
-      if (seq === this.activeSwitchSeq) {
-        this.arenaEntryInFlight = false;
-        if (this.activeSwitchProgress?.seq === seq) {
-          this.clearSwitchProgress(seq);
-        } else if (!params.silentRestore || !this.restoreTracker) {
-          this.emitLoadProgress(null);
-        }
-      }
       if (params.silentRestore) this.resolveArenaRestoreSession();
     }
   }
@@ -1017,23 +1055,18 @@ export class SimMasterRuntime {
   private beginSwitchProgress(
     seq: number,
     key: string,
-    arenaId: ArenaId,
     arenaBundle: string,
     phaseLabel: string,
-    currentFile: string,
-    canCancel: boolean,
   ): void {
     this.activeTransientTask = null;
     const state: ActiveSwitchProgressState = {
       seq,
       key,
-      arenaId,
       arenaBundle,
-      arenaLabel: getArenaDisplayLabel(arenaId),
-      percent: 10,
+      percent: this.arenaEntryInFlight ? Math.max(10, this.activeSwitchProgress?.percent ?? 0) : 10,
       phaseLabel,
-      currentFile,
-      canCancel,
+      currentFile: '',
+      canCancel: true,
       cachedFileCount: 0,
       totalFileCount: 0,
       updatedFileCount: 0,
