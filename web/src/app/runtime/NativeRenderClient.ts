@@ -11,7 +11,7 @@ import type { EngineContext } from './EngineContext';
 
 const warnings = {
   adapter: ['所选显卡不可用，已自动选卡', 'Selected GPU unavailable. Using automatic selection.'],
-  ray: ['硬件光追不可用，已切换渲染模式', 'Hardware ray tracing unavailable. Rendering mode changed.'],
+  ray: ['所选光追模式不可用，已调整画质', 'Selected ray tracing mode unavailable. Quality adjusted.'],
   shm: ['共享画面不可用，已改用本地视频流', 'Shared framebuffer unavailable. Using the local video stream.'],
   unavailable: ['光追渲染器不可用', 'Native renderer unavailable.'],
   lease: ['请先接管本地引擎', 'Take control of the engine first.'],

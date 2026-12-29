@@ -385,6 +385,25 @@ describe('Render Protocol v2', () => {
     backend.dispose();
   });
 
+  it('refuses ambiguous capability and fallback reports', async () => {
+    for (const invalid of ['session.ready', 'render.rayFallback']) {
+      const { backend, peer, render } = await setup();
+      const loss = vi.fn();
+      backend.onDeviceLost(loss);
+      render();
+      if (invalid === 'session.ready') peer.ready({ adapterDetails: [{ ...gpu, hwRtCapable: 'false' }] });
+      else {
+        peer.ready();
+        peer.notify(invalid, { reason: 'Unknown mode', hwRtCapable: false, rayTracing: 'unknown' });
+      }
+      expect(loss).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        message: invalid === 'session.ready' ? 'Invalid render session' : 'Invalid render fallback',
+      }));
+      expect(backend.hasPresentedFrame()).toBe(false);
+      backend.dispose();
+    }
+  });
+
   it('rejects malformed frames, signals loss once and stops only its own session', async () => {
     const { backend, peer, render } = await setup();
     const loss = vi.fn();

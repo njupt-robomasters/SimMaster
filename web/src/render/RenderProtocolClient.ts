@@ -168,7 +168,7 @@ export class RenderProtocolClient {
         const { protocolVersion, backend, activeAdapterIndex, adapterDetails, adapterFallback } = event.params;
         const { supportsPlanarReflections, supportsSimulatedRayTracing } = event.params;
         const gpu = adapterDetails[activeAdapterIndex];
-        if (protocolVersion !== 2 || !gpu || !backend || this.sessionReady ||
+        if (protocolVersion !== 2 || !gpu || !backend || this.sessionReady || typeof gpu.hwRtCapable !== 'boolean' ||
             typeof supportsPlanarReflections !== 'boolean' || typeof supportsSimulatedRayTracing !== 'boolean') {
           throw new Error('Invalid render session');
         }
@@ -203,6 +203,9 @@ export class RenderProtocolClient {
       }
       case 'render.rayFallback': {
         const { reason, hwRtCapable, rayTracing } = event.params;
+        if (typeof hwRtCapable !== 'boolean' || (rayTracing !== 'off' && rayTracing !== 'simulated')) {
+          throw new Error('Invalid render fallback');
+        }
         if (!this.status.rayFallback) this.host.warn('ray', reason);
         this.dirty = true;
         // Quality/feature restrictions do not disable the adapter on subsequent preset changes.

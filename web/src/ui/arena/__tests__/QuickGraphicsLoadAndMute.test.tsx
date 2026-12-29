@@ -423,4 +423,7 @@ it('uses renderer capabilities for reflection controls, and keeps native resolut
   expect(quality()).toContain('渲染分辨率倍率');
   expect(quality()).toContain('平面反射');
   expect(details()).toContain('模拟光追');
+  const selected = hardware().closest('[role=tablist]')?.querySelector('[aria-selected=true]');
+  expect(selected?.textContent?.trim()).toBe('模拟光追');
+  expect(useAppStore.getState().renderQuality.rayTracing).toBe(true);
 });

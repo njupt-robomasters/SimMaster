@@ -306,8 +306,9 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
   const nativeLighting = isNativeRenderActive ? resolveNativeLighting(renderQuality, renderStatus) : null;
   const hasHardwareRt = capabilities.canUseNativeRender && nativeLighting?.hardware !== false;
   const detectedGpuLabel = reportedGpuName(isNativeRenderActive ? renderStatus.activeGpu : renderGpuName);
-  const rtMode = getRayTracingMode(nativeLighting ? { ...renderQuality, ...nativeLighting.settings } : renderQuality);
-  const pipeline = isNativeRenderActive ? rtMode : getRayTracingMode({ ...renderQuality, rayTracing: false });
+  const pipeline = getRayTracingMode({
+    ...renderQuality, ...(nativeLighting?.settings ?? { rayTracing: false }),
+  });
   const rtOptions = getRayTracingOptions(hasHardwareRt, capabilities.isElectronShell || isNativeRenderActive)
     .filter(({ value }) => (value !== 'planar' || nativeLighting?.planar !== false) &&
       (value !== 'sim' || nativeLighting?.simulated !== false));
@@ -531,7 +532,7 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
             <CapabilitySegmentedBar<RayTracingMode>
               height={25}
               accentColor={SM_THEME.amber}
-              value={rtMode}
+              value={pipeline}
               options={rtOptions}
               onChange={(mode) => {
                 applyRayTracingMode(mode, patchRenderQuality);
