@@ -75,8 +75,12 @@ describe('Automatic room rejoin', () => {
     const checkpoint = membership.capture([pilot]);
     expect(checkpoint?.shotSequences).toEqual([[joinSeq, 1]]);
     const next = new RoomMembership();
-    next.restore(JSON.parse(JSON.stringify(checkpoint)));
+    next.restore(JSON.parse(JSON.stringify(checkpoint)), [pilot]);
     expect(next.lastShotSequence(joinSeq)).toBe(1);
+    next.recordShot(joinSeq, 0x30002);
+    next.restore(checkpoint, [pilot]);
+    next.restore(undefined, [pilot]);
+    expect(next.lastShotSequence(joinSeq)).toBe(2);
     expect(next.capture([])).toBeUndefined();
     expect(next.lastShotSequence(joinSeq)).toBe(0);
   });
@@ -198,6 +202,8 @@ describe('Automatic room rejoin', () => {
       await vi.waitFor(() => expect(fires).toHaveLength(1));
       expect(authority.shots).toHaveLength(1);
       const originalSeq = member(guest.mp, 'peer-B')!.joinSeq;
+      // Either guest may become the deputy before the next Ch3 checkpoint.
+      for (const peer of [guest, viewer]) expect(peer.mp.lastShotSequence(originalSeq!)).toBe(1);
       if (!takeover) await guest.mp.leaveRoom();
       const refreshed = takeover ? (await client('refreshed', guest.id)).mp : await rejoin('refreshed');
       if (takeover) await refreshed.joinRoomByCode(code);

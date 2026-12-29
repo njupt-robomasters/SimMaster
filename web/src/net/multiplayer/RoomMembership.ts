@@ -28,11 +28,22 @@ export class RoomMembership {
 
   recordShot(joinSeq: number | undefined, shotId: number): void {
     if (!joinSeq || (shotId >>> 16) !== (joinSeq & 0xffff)) return;
-    const seq = shotId & 0xffff;
+    this.advanceShotSequence(joinSeq, shotId & 0xffff);
+  }
+
+  private advanceShotSequence(joinSeq: number, seq: number): void {
     const previous = this.lastShotSequence(joinSeq);
     // Ch2 is unordered. Compare forward distance on the 1..65535 ring, skipping zero.
     if (!seq || (previous && (seq - previous + 0xffff) % 0xffff > 0x7fff)) return;
     this.shotSequences.set(joinSeq, seq);
+  }
+
+  private pruneShots(members: readonly RoomMemberView[]): void {
+    if (!this.shotSequences.size) return;
+    const active = new Set(members.filter(m => m?.isVerifiedIdentity).map(m => m.joinSeq));
+    for (const seq of this.shotSequences.keys()) {
+      if (!active.has(seq)) this.shotSequences.delete(seq);
+    }
   }
 
   remember(member?: RoomMemberView): void {
@@ -95,12 +106,7 @@ export class RoomMembership {
       if (remainingMs <= 0) this.departed.delete(publicPlayerId);
       else departed.push({ publicPlayerId, isAdmin: record.isAdmin, remainingMs });
     }
-    if (this.shotSequences.size) {
-      const active = new Set(members.filter(m => m.isVerifiedIdentity).map(m => m.joinSeq));
-      for (const seq of this.shotSequences.keys()) {
-        if (!active.has(seq)) this.shotSequences.delete(seq);
-      }
-    }
+    this.pruneShots(members);
     if (!departed.length && !this.kicked.size && !this.replaced.size && !this.shotSequences.size) return undefined;
     return {
       departed, kicked: [...this.kicked],
@@ -109,20 +115,21 @@ export class RoomMembership {
     };
   }
 
-  restore(snapshot: MembershipSnapshot | undefined): void {
+  restore(snapshot: MembershipSnapshot | undefined, members: readonly RoomMemberView[]): void {
     this.departed.clear();
     this.replaced.clear();
-    this.shotSequences.clear();
-    if (!snapshot) return;
-    if (Array.isArray(snapshot.shotSequences)) {
+    // A local shot or a host-relayed Ch2 event may already be newer than the ordered Ch3 snapshot.
+    if (Array.isArray(snapshot?.shotSequences)) {
       for (const pair of snapshot.shotSequences.slice(-MAX_DEPARTED)) {
         if (!Array.isArray(pair)) continue;
         const [joinSeq, seq] = pair;
         if (Number.isSafeInteger(joinSeq) && joinSeq > 0 && Number.isInteger(seq) && seq > 0 && seq <= 0xffff) {
-          this.shotSequences.set(joinSeq, seq);
+          this.advanceShotSequence(joinSeq, seq);
         }
       }
     }
+    this.pruneShots(members);
+    if (!snapshot) return;
     if (Array.isArray(snapshot.replaced)) {
       for (const pair of snapshot.replaced.slice(-MAX_DEPARTED)) {
         if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string') this.replace(pair[0], pair[1]);

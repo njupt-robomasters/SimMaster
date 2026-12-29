@@ -894,7 +894,7 @@ export class MultiplayerStateSync {
       return {};
     }
 
-    this.membership.restore(checkpoint.membership);
+    this.membership.restore(checkpoint.membership, checkpoint.members);
     const resolvedArenaId = resolveAuthoritativeArenaId(rawRoomMeta?.mapId);
     const resolvedFormat = resolveAuthoritativeFormat(rawRoomMeta?.format, resolvedArenaId);
     const resolvedVenueId = isValidVenueId(checkpoint.venueId) ? checkpoint.venueId : undefined;
