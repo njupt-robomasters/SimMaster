@@ -1469,6 +1469,10 @@
             "controlRemainder": {
               "type": "double",
               "id": 12
+            },
+            "compensationSteps": {
+              "type": "uint32",
+              "id": 13
             }
           }
         },
@@ -1674,6 +1678,10 @@
             "rune": {
               "type": "PowerRuneTick",
               "id": 52
+            },
+            "heatAccumulator": {
+              "type": "double",
+              "id": 53
             }
           },
           "reserved": [

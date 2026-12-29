@@ -460,6 +460,7 @@ export interface TeamStatsMsg {
   dartWindowSeconds?: number;
   minimumBaseHp?: number;
   controlRemainder?: number;
+  compensationSteps?: number;
 }
 
 export interface ZoneStateMsg {
@@ -557,6 +558,7 @@ export interface MatchTickMsg {
   blueScore?: number;
   sequence?: number;
   eventSequence?: number;
+  heatAccumulator?: number;
   currentRound?: number;
   totalRounds?: number;
   lastEventSeverity?: number;
@@ -1103,6 +1105,7 @@ function normalizeDecodedTeamStats(stats: TeamStatsMsg): void {
   if (stats.shield === undefined) stats.shield = false;
   if (stats.ammoPurchased === undefined) stats.ammoPurchased = 0;
   if (stats.controlRemainder === undefined) stats.controlRemainder = 0;
+  if (stats.compensationSteps === undefined) stats.compensationSteps = 0;
   // proto3_optional fields (`firstDamage`, `firstShot`, `dartWindowSeconds`, `minimumBaseHp`)
   // intentionally remain `undefined` when absent on the wire.
 }
@@ -1266,6 +1269,7 @@ function normalizeDecodedMatchTick(tick: MatchTickMsg): void {
   if (tick.blueScore === undefined) tick.blueScore = 0;
   if (tick.sequence === undefined) tick.sequence = 0;
   if (tick.eventSequence === undefined) tick.eventSequence = 0;
+  if (tick.heatAccumulator === undefined) tick.heatAccumulator = 0;
   if (tick.lastEventSeverity === undefined) tick.lastEventSeverity = 0;
   if (tick.resetSequence === undefined) tick.resetSequence = 0;
   if (tick.redFortressSeconds === undefined) tick.redFortressSeconds = 0;

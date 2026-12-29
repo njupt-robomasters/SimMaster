@@ -79,6 +79,7 @@ export function buildMatchTickFromSnapshot(
 
   const robots: NonNullable<MatchTickMsg['robots']> = snap.robots.map((r) => {
     const internal = ref?.getRobotInternal(r.robotId);
+    const experienceTenths = u32(r.experience * 10);
     for (const b of r.buffs) {
       robotBuffs.push({
         robotId: r.robotId,
@@ -86,6 +87,7 @@ export function buildMatchTickFromSnapshot(
         value: b.value,
         remainingSeconds: b.remainingSeconds,
         sourceCode: b.sourceCode,
+        ...(b.outpostSide ? { outpostSide: b.outpostSide === 'red' ? 1 : 2 } : {}),
         totalDurationSeconds: b.totalSeconds,
         sustainedActive: b.isSustainedActive,
       });
@@ -100,10 +102,11 @@ export function buildMatchTickFromSnapshot(
       rfidMask1: u32(r.rfidMask1),
       rfidMask2: u32(r.rfidMask2),
       currentHeat: r.currentHeat,
-      cooling: i32(r.coolingRate),
+      cooling: r.baseCoolingRate ?? r.coolingRate,
       reserve: i32(r.ammoReserve),
       ...(ref ? { isFortressActive: ref.isFortressActive(r.robotId) } : {}),
-      experience: i32(r.experience),
+      experience: Math.floor(experienceTenths / 10),
+      ...(experienceTenths % 10 ? { experienceTenths: experienceTenths % 10 } : {}),
       online: r.isOnline,
       locked: Boolean(
         r.isHeatLocked ||
@@ -120,6 +123,7 @@ export function buildMatchTickFromSnapshot(
         chassis: internal.chassisPriority === 'power' ? 1 : 0,
         weapon: internal.weaponPriority === 'burst' ? 1 : 0,
         hasEverJoined: internal.participated,
+        ...(internal.sentryMinutesCollected ? { sentryMinutesCollected: internal.sentryMinutesCollected } : {}),
         yellowWindowSeconds: internal.yellowWindowSeconds,
         weaknessTotal: internal.weaknessTotal,
         invulnerableTotal: internal.invulnerableTotal,
@@ -206,6 +210,8 @@ export function buildMatchTickFromSnapshot(
 
   return {
     sequence: monotonicSequence,
+    eventSequence: ref?.eventSequence,
+    heatAccumulator: ref?.heatAccumulator,
     resetSequence: effectiveResetSeq,
     ...(typeof extras?.metaRevision === 'number' && extras.metaRevision > 0 ? { metaRevision: extras.metaRevision } : {}),
     format: arenaIdToWireFormat(snap.arenaId),
@@ -247,6 +253,7 @@ export function buildMatchTickFromSnapshot(
         ...(redStats.dartWindowSeconds !== null ? { dartWindowSeconds: redStats.dartWindowSeconds } : {}),
         minimumBaseHp: i32(redStats.minimumBaseHp),
         controlRemainder: redStats.controlRemainder,
+        compensationSteps: redStats.compensationSteps,
         ...(redStats.firstDamageTime !== null ? { firstDamage: redStats.firstDamageTime } : {}),
         ...(redStats.firstShotTime !== null ? { firstShot: redStats.firstShotTime } : {}),
       } : {}),
@@ -262,6 +269,7 @@ export function buildMatchTickFromSnapshot(
         ...(blueStats.dartWindowSeconds !== null ? { dartWindowSeconds: blueStats.dartWindowSeconds } : {}),
         minimumBaseHp: i32(blueStats.minimumBaseHp),
         controlRemainder: blueStats.controlRemainder,
+        compensationSteps: blueStats.compensationSteps,
         ...(blueStats.firstDamageTime !== null ? { firstDamage: blueStats.firstDamageTime } : {}),
         ...(blueStats.firstShotTime !== null ? { firstShot: blueStats.firstShotTime } : {}),
       } : {}),
@@ -278,7 +286,7 @@ export function buildMatchTickFromSnapshot(
       frequency: runeMotion?.frequency ?? 0,
       granted: runeMeta?.granted ?? 0,
       stopped: runeMeta?.stopped ?? snap.rune.isStopped,
-      practiceLarge: snap.rune.isLarge,
+      practiceLarge: runeMeta?.practiceLarge ?? snap.rune.isLarge,
       red: {
         stage: runeSides?.[0]?.stage ?? snap.rune.redStage,
         lit: runeSides?.[0]?.lit ?? snap.rune.redLitMask,
@@ -287,6 +295,8 @@ export function buildMatchTickFromSnapshot(
         remaining: runeSides?.[0]?.remaining ?? snap.rune.redRemainingSec,
         large: runeSides?.[0]?.large ?? snap.rune.isLarge,
         noTimeout: runeSides?.[0]?.noTimeout ?? false,
+        inStepMode: runeSides?.[0]?.inStepMode,
+        autoStepRemaining: runeSides?.[0]?.autoStepRemaining,
         opportunities: runeSides?.[0]?.opportunities ?? 1,
         completedLarge: runeSides?.[0]?.completedLarge ?? 0,
         armTime: runeSides?.[0]?.armTime ?? 0,
@@ -302,6 +312,8 @@ export function buildMatchTickFromSnapshot(
         remaining: runeSides?.[1]?.remaining ?? snap.rune.blueRemainingSec,
         large: runeSides?.[1]?.large ?? snap.rune.isLarge,
         noTimeout: runeSides?.[1]?.noTimeout ?? false,
+        inStepMode: runeSides?.[1]?.inStepMode,
+        autoStepRemaining: runeSides?.[1]?.autoStepRemaining,
         opportunities: runeSides?.[1]?.opportunities ?? 1,
         completedLarge: runeSides?.[1]?.completedLarge ?? 0,
         armTime: runeSides?.[1]?.armTime ?? 0,

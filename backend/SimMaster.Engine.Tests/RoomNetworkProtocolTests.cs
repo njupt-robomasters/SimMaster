@@ -98,6 +98,21 @@ public sealed class RoomNetworkProtocolTests
     }
 
     [Fact]
+    public void MatchHandoverRetainsAwardHistoryAndCoolingProgress()
+    {
+        var bytes = Convert.FromHexString("9A031E7A080807E80107880303BA01026802C201026801A903000000000000B03F");
+        var packet = NetEnvelope.Parser.ParseFrom(bytes);
+        var robot = Assert.Single(packet.MatchTick.Robots);
+        Assert.Equal(7u, robot.RobotId);
+        Assert.Equal(7u, robot.ExperienceTenths);
+        Assert.Equal(3, robot.SentryMinutesCollected);
+        Assert.Equal(2u, packet.MatchTick.Red.CompensationSteps);
+        Assert.Equal(1u, packet.MatchTick.Blue.CompensationSteps);
+        Assert.Equal(0.0625, packet.MatchTick.HeatAccumulator);
+        Assert.Equal(bytes, packet.ToByteArray());
+    }
+
+    [Fact]
     public void BuybackRetainsBaseAndEffectiveLimitsAndRespawnHistory()
     {
         var bytes = Convert.FromHexString("9A03167A1481020000000000000440F803C80188040290046E");

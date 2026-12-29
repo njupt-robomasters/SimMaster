@@ -130,6 +130,7 @@ export interface MatchRobotSnapshot {
     remainingSeconds: number;
     totalSeconds: number;
     sourceCode?: number;
+    outpostSide?: 'red' | 'blue';
     isSustainedActive?: boolean;
   }>;
 }

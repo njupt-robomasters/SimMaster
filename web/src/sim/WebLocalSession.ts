@@ -2657,15 +2657,11 @@ export class WebLocalSession implements ISimulationSession {
         hp,
         maxHp,
         level: tr.level ?? r.level,
-        experience: tr.experience ?? r.experience,
+        // The hydrated referee already combined fractional XP and applied cooling buffs.
         ammoRemaining: tr.ammoRemaining ?? r.ammoRemaining,
         ammoReserve: tr.reserve ?? r.ammoReserve,
         currentHeat: tr.currentHeat ?? r.currentHeat,
         heatLimit: tr.heatLimit ?? r.heatLimit,
-        coolingRate:
-          typeof tr.customCoolingRate === 'number' && Number.isFinite(tr.customCoolingRate)
-            ? Math.max(0, tr.customCoolingRate)
-            : (tr.cooling ?? r.coolingRate),
         chassisPowerWatts: tr.chassisPowerWatts ?? r.chassisPowerWatts,
         chassisPowerLimitWatts:
           typeof tr.chassisPowerLimitWatts === 'number' &&

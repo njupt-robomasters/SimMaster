@@ -143,6 +143,8 @@ export class RefereeEngine2027 {
   get arenaId(): ArenaId { return this.state.rules.arenaId; }
   get currentStage(): MatchStage { return this.state.stage; }
   get pausedFromStage(): MatchStage { return this.state.pausedFrom; }
+  get eventSequence(): number { return this.state.eventSequence; }
+  get heatAccumulator(): number { return this.state.heatAccumulator; }
   get openBaseBitmask(): number { return this.state.openBaseMask; }
   get outpostSpinStoppedMask(): number { return this.state.outpostSpinStoppedMask; }
   get isPractice(): boolean { return isPracticeStage(this.state); }
@@ -180,6 +182,7 @@ export class RefereeEngine2027 {
   getTeamInternalStats(team: 'red' | 'blue'): {
     control: number;
     controlRemainder: number;
+    compensationSteps: number;
     damageDealt: number;
     ammoFired: number;
     ammoPurchased: number;
@@ -198,6 +201,7 @@ export class RefereeEngine2027 {
     const controlRemainder = t.control - displayedControl;
     return {
       control: displayedControl,
+      compensationSteps: t.compensationSteps,
       controlRemainder: Math.abs(controlRemainder) > 1e-9 ? controlRemainder : 0,
       damageDealt: t.damageDealt,
       ammoFired: t.ammoFired,
@@ -238,6 +242,9 @@ export class RefereeEngine2027 {
     }
     if (typeof tick.eventSequence === 'number' && Number.isFinite(tick.eventSequence)) {
       s.eventSequence = Math.max(s.eventSequence, Math.round(tick.eventSequence));
+    }
+    if (typeof tick.heatAccumulator === 'number' && Number.isFinite(tick.heatAccumulator)) {
+      s.heatAccumulator = clamp(tick.heatAccumulator, 0, 0.1);
     }
     if (typeof tick.stage === 'number' && Number.isInteger(tick.stage)) {
       s.stage = tick.stage as MatchStage;
@@ -314,22 +321,22 @@ export class RefereeEngine2027 {
         const rem = typeof src.controlRemainder === 'number' && Number.isFinite(src.controlRemainder) ? src.controlRemainder : 0;
         dst.control = Math.max(0, src.control + rem);
       }
+      if (typeof src.compensationSteps === 'number' && Number.isSafeInteger(src.compensationSteps)) {
+        dst.compensationSteps = Math.max(0, src.compensationSteps);
+      }
       if (typeof src.damage === 'number' && Number.isFinite(src.damage)) dst.damageDealt = Math.max(0, src.damage);
       if (typeof src.shots === 'number' && Number.isFinite(src.shots)) dst.ammoFired = Math.max(0, src.shots);
       if (typeof src.ammoPurchased === 'number' && Number.isFinite(src.ammoPurchased)) dst.ammoPurchased = Math.max(0, src.ammoPurchased);
       if (typeof src.shield === 'boolean') s.baseShields[idx] = src.shield;
-      if (typeof src.dartWindowSeconds === 'number' && Number.isFinite(src.dartWindowSeconds)) {
-        dst.dartWindowSeconds = src.dartWindowSeconds;
-      } else if (src.dartWindowSeconds === undefined && s.stage === MATCH_STAGE.NotStarted) {
-        dst.dartWindowSeconds = null;
-      }
+      // TeamStats is a snapshot. An absent optional timestamp clears the previous round or partition.
+      dst.dartWindowSeconds = Number.isFinite(src.dartWindowSeconds) ? src.dartWindowSeconds! : null;
       if (typeof src.minimumBaseHp === 'number' && Number.isFinite(src.minimumBaseHp)) {
         dst.minimumBaseHp = Math.max(0, src.minimumBaseHp);
       } else {
         dst.minimumBaseHp = Math.min(dst.minimumBaseHp, dst.baseHp);
       }
-      if (typeof src.firstDamage === 'number' && Number.isFinite(src.firstDamage)) dst.firstDamageTime = src.firstDamage;
-      if (typeof src.firstShot === 'number' && Number.isFinite(src.firstShot)) dst.firstShotTime = src.firstShot;
+      dst.firstDamageTime = Number.isFinite(src.firstDamage) ? src.firstDamage! : null;
+      dst.firstShotTime = Number.isFinite(src.firstShot) ? src.firstShot! : null;
     };
     hydrateTeam(tick.red, s.red, 0);
     hydrateTeam(tick.blue, s.blue, 1);
@@ -583,9 +590,8 @@ export class RefereeEngine2027 {
         if (typeof tr.pendingHealDelay === 'number' && Number.isFinite(tr.pendingHealDelay)) r.pendingHealDelay = Math.max(0, tr.pendingHealDelay);
         if (typeof tr.pendingHealAmount === 'number' && Number.isFinite(tr.pendingHealAmount)) r.pendingHealAmount = Math.max(0, Math.round(tr.pendingHealAmount));
         if (r.pendingHealDelay > 0 && r.pendingHealAmount === 0) r.pendingHealAmount = computeRemoteHealing(s, r);
-        if (typeof tr.sentryMinutesCollected === 'number' && Number.isFinite(tr.sentryMinutesCollected)) {
-          r.sentryMinutesCollected = Math.max(0, Math.round(tr.sentryMinutesCollected));
-        }
+        r.sentryMinutesCollected = Number.isSafeInteger(tr.sentryMinutesCollected)
+          ? Math.max(0, tr.sentryMinutesCollected!) : 0;
         if (typeof tr.lastAcceptedShot === 'number' && Number.isFinite(tr.lastAcceptedShot)) {
           r.lastAcceptedShot = Math.max(0, Math.round(tr.lastAcceptedShot));
         }

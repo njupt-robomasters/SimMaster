@@ -44,6 +44,16 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     expect(decodeEnvelope(sight).sightState?.muzzleSpeed).toBe(16.5000001);
   });
 
+  it('shares credited tiers, sentry minutes, XP tenths and the next cooling step with C#', () => {
+    const matchTick = {
+      robots: [{ robotId: 7, experienceTenths: 7, sentryMinutesCollected: 3 }],
+      red: { compensationSteps: 2 }, blue: { compensationSteps: 1 }, heatAccumulator: 0.0625,
+    };
+    const bytes = Uint8Array.from('9A031E7A080807E80107880303BA01026802C201026801A903000000000000B03F'.match(/../g)!, pair => parseInt(pair, 16));
+    expect(encodeEnvelope({ matchTick })).toEqual(bytes);
+    expect(decodeEnvelope(bytes).matchTick).toMatchObject(matchTick);
+  });
+
   it('distinguishes the capped buyback limit from its base value during host migration', () => {
     const robot = { respawnPowerBoost: 2.5, chassisPowerLimitWatts: 200, respawnCount: 2, baseChassisPowerLimitWatts: 110 };
     const bytes = Uint8Array.from('9A03167A1481020000000000000440F803C80188040290046E'.match(/../g)!, pair => parseInt(pair, 16));

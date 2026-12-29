@@ -37,7 +37,7 @@ message RobotMatchStatus {
   uint32 level = 7;
   reserved 8, 9;
   double current_heat = 12;
-  double cooling = 13;
+  double cooling = 13; // Base rate. Apply the transmitted buffs exactly once.
   int32 reserve = 14;
   int32 experience = 15;
   bool online = 16;
@@ -109,6 +109,7 @@ message TeamStats {
   optional double dart_window_seconds = 10; // Absent while closed, zero when the open gate's window has elapsed.
   optional int32 minimum_base_hp = 11; // Lowest HP this round. An absent value falls back to the current HP.
   double control_remainder = 12; // Fraction not included in the integer scoreboard, retained across host migration.
+  uint32 compensation_steps = 13; // Comeback tiers already credited this round, even if the lead changes.
 }
 
 message ZoneState {
@@ -169,6 +170,7 @@ message MatchTick {
   int32 red_fortress_spent = 50;
   int32 blue_fortress_spent = 51;
   PowerRuneTick rune = 52;
+  double heat_accumulator = 53; // Seconds accrued toward the next 10 Hz cooling step.
 }
 
 message PowerRuneTick {

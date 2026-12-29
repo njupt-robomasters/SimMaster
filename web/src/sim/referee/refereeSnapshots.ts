@@ -270,6 +270,7 @@ export function buildRobotSnapshot(state: RefereeRuntimeState, r: RobotInternalS
       remainingSeconds: b.remainingSeconds,
       totalSeconds: b.totalSeconds,
       sourceCode: b.sourceCode,
+      outpostSide: b.outpostSide,
       isSustainedActive: b.isSustainedActive,
     })),
   };
