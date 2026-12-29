@@ -36,22 +36,33 @@ for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
 export function launch(file, args, { env, log, cwd = root, timeout = 60000, onText }) {
   const child = spawn(file, args, { env, cwd, windowsHide: true, detached: !win, stdio: 'pipe' });
   children.add(child);
-  let output = '', failed;
+  let output = '', head = '', stderrHead = '', failed;
   const logData = text => {
+    if (head.length < 4096) head += text.slice(0, 4096 - head.length);
     output = (output + text).slice(-65536);
     if (log) fs.appendFileSync(log, text);
     onText?.(output);
   };
   child.stdout.setEncoding('utf8').on('data', logData);
-  child.stderr.setEncoding('utf8').on('data', logData);
+  child.stderr.setEncoding('utf8').on('data', text => {
+    // A long .NET stack can evict its exception even from the rolling output buffer.
+    if (stderrHead.length < 4096) stderrHead += text.slice(0, 4096 - stderrHead.length);
+    logData(text);
+  });
   child.stdin.on('error', err => { if (err.code !== 'EPIPE') failed = err; });
   const timer = setTimeout(() => {
     failed = new Error(`${file} timed out after ${timeout} ms`);
     terminate(child);
   }, timeout);
   const done = once(child, 'close').then(([code, signal]) => {
-    if (failed) throw failed;
-    if (code !== 0) throw new Error(`${file} exited ${signal ?? code}\n${output.slice(-3000)}`);
+    if (failed || code !== 0) {
+      const error = failed ?? new Error(`${file} exited ${signal ?? code}`);
+      const detail = output.length <= 8192 ? output : [
+        head, head.includes(stderrHead) ? '' : stderrHead, output.slice(-3000),
+      ].filter(Boolean).join('\n…\n');
+      if (detail) error.message += '\n' + detail;
+      throw error;
+    }
     return output;
   }).finally(() => {
     clearTimeout(timer);
