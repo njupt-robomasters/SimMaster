@@ -632,6 +632,7 @@ export class MujocoDirectEngine {
     this.controller.prevJumpHeld = false;
 
     this.guard.isGrounded = false;
+    this.guard.supportLoadN = 0;
     this.guard.wheelLoadN = 0;
     this.guard.traction = 0;
     this.guard.jumpLockoutTimer = 0;
@@ -673,9 +674,12 @@ export class MujocoDirectEngine {
     const prevSimTimeSec = Number.isFinite(data.time) ? data.time : 0;
 
     captureSafeSnapshot(data.qpos, this.bindings, this.guard);
-    // mj_step leaves contacts at its *pre*-integration pose. Re-evaluate loaded wheels
+    // mj_step leaves contacts at its *pre*-integration pose. Re-evaluate all supports
     // at the new pose so the first step over a ledge cannot borrow the previous load.
-    if (this.guard.isGrounded) mj.mj_forward(model, data);
+    // A buffered jump must use the first actual touchdown, before landing impulse.
+    if (this.guard.supportLoadN > 0 || jumpJustPressed || this.controller.jumpBufferTimer > 0) {
+      mj.mj_forward(model, data);
+    }
     analyzeContactsAndClampDepenetration(model, data, this.bindings, this.guard, dt);
     applyDirectController(
       {

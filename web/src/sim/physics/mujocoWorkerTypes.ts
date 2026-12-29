@@ -275,6 +275,7 @@ export interface RobotModelBindings {
   wheelContactBodyIds: Set<number>;
   pyramidalCone: boolean;
   hasRollerContacts: boolean;
+  isBalanceWheelLeg: boolean;
   propJoints: PropJointBinding[];
   gimbalYawQposAdr: number;
   gimbalYawDofAdr: number;
@@ -287,6 +288,8 @@ export interface RobotModelBindings {
 
 export interface ContactGuardState {
   isGrounded: boolean;
+  /** Solved upward arena reactions, including a grounded leg or chassis. */
+  supportLoadN: number;
   wheelLoadN: number;
   traction: number;
   jumpLockoutTimer: number;
@@ -340,6 +343,7 @@ export function createEmptyModelBindings(): RobotModelBindings {
     wheelContactBodyIds: new Set<number>(),
     pyramidalCone: true,
     hasRollerContacts: false,
+    isBalanceWheelLeg: false,
     propJoints: [],
     gimbalYawQposAdr: -1,
     gimbalYawDofAdr: -1,
@@ -354,6 +358,7 @@ export function createEmptyModelBindings(): RobotModelBindings {
 export function createInitialContactGuardState(): ContactGuardState {
   return {
     isGrounded: false,
+    supportLoadN: 0,
     wheelLoadN: 0,
     traction: 0,
     jumpLockoutTimer: 0,

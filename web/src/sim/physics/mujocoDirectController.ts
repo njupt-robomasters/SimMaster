@@ -107,6 +107,7 @@ export function applyDirectController(
     const vz = bindings.rootDofAdr + 2;
     data.qvel[vz] = Math.max(finiteOr(data.qvel[vz], 0), jumpSpeed);
     guard.isGrounded = false;
+    guard.supportLoadN = 0;
     guard.wheelLoadN = 0;
     guard.traction = 0;
     guard.jumpLockoutTimer = 0.08;
@@ -233,9 +234,19 @@ export function applyDirectController(
 
   // Body-frame upright roly-poly PD stabilizer strictly for 2-wheel balance wheel-leg robots;
   // rigid multi-wheel chassis rest naturally on steep arena slopes without artificial wheel lift.
-  const isBalanceWheelLeg = bindings.legs.length > 0 && bindings.wheels.length <= 2;
-  let tauXBody = isBalanceWheelLeg ? traction * clamp(-320.0 * rollRight - 36.0 * wxB, -210.0, 210.0) : 0;
-  let tauYBody = isBalanceWheelLeg ? traction * clamp(320.0 * pitchUp - 36.0 * wyB, -210.0, 210.0) : 0;
+  let tauXBody = 0, tauYBody = 0;
+  if (bindings.isBalanceWheelLeg && guard.supportLoadN > 0) {
+    // Recover around the shortest tilt axis, including a landing past vertical.
+    // The tire ramp governs propulsion, not the damping needed on first contact.
+    const sinTilt = Math.hypot(rm[6], rm[7]);
+    const scale = sinTilt > 1e-8 ? Math.atan2(sinTilt, rm[8]) / sinTilt : 0;
+    const tiltX = scale ? -rm[7] * scale : -rollRight;
+    const tiltY = scale ? rm[6] * scale : pitchUp;
+    const weight = bindings.totalMassKg * 9.81;
+    const balance = Math.min(1, guard.supportLoadN / weight);
+    tauXBody = balance * clamp(600 * tiltX - 85 * wxB, -210, 210);
+    tauYBody = balance * clamp(600 * tiltY - 85 * wyB, -210, 210);
+  }
   const targetWz = state.spinDirection * effectiveSpinRate;
   const maxYawTorque =
     bindings.yawInertiaKgM2 * effectiveSpinAccel * effectiveAccelScale;
@@ -311,8 +322,12 @@ export function applyDirectController(
   fyW = finiteOr(fyW * scalePower - rolling * curVy, 0);
   tauZBody = finiteOr(tauZBody * scalePower - scrub * wzB, 0);
 
-  tauYBody = finiteOr(tauYBody - clamp((rm[0] * fxW + rm[3] * fyW) * 0.085, -55.0, 55.0), 0);
-  tauXBody = finiteOr(tauXBody + clamp((rm[1] * fxW + rm[4] * fyW) * 0.085, -55.0, 55.0), 0);
+  // MuJoCo applies xfrc at the base body COM. Balance the drive at the current
+  // whole-robot COM so a reversal cannot act like a pitch impulse before takeoff.
+  const baseZ = 3 * bindings.baseBodyId + 2;
+  const driveArm = bindings.isBalanceWheelLeg ? data.xipos[baseZ] - data.subtree_com[baseZ] : 0.085;
+  tauYBody = finiteOr(tauYBody - clamp((rm[0] * fxW + rm[3] * fyW) * driveArm, -55.0, 55.0), 0);
+  tauXBody = finiteOr(tauXBody + clamp((rm[1] * fxW + rm[4] * fyW) * driveArm, -55.0, 55.0), 0);
 
   const tauXW = finiteOr(rm[0] * tauXBody + rm[1] * tauYBody + rm[2] * tauZBody, 0);
   const tauYW = finiteOr(rm[3] * tauXBody + rm[4] * tauYBody + rm[5] * tauZBody, 0);

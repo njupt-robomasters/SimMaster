@@ -94,6 +94,7 @@ export function analyzeContactsAndClampDepenetration(
     guard.wallGraceSeconds = Math.max(0, guard.wallGraceSeconds - dtDecay);
     guard.remoteObstacleContacts.clear();
   }
+  guard.supportLoadN = 0;
   guard.wheelLoadN = 0;
   guard.wallNormals.length = 0;
   guard.separation.x = 0;
@@ -152,11 +153,14 @@ export function analyzeContactsAndClampDepenetration(
           // The constraint solver gives the actual support load, including roller contacts.
           // Pyramidal cones distribute their normal force across both edges per friction axis.
           if (nz > 0.52 && guard.jumpLockoutTimer <= 0 && address >= 0 &&
-              bindings.wheelContactBodyIds.has(own1 ? b1 : b2)) {
+              !bindings.remoteProxyBodyIds.has(own1 ? b2 : b1)) {
             const rows = bindings.pyramidalCone && dimension > 1 ? 2 * (dimension - 1) : 1;
             let normal = 0;
             for (let row = 0; row < rows; row++) normal += forces[address + row];
-            if (Number.isFinite(normal) && normal > 0) guard.wheelLoadN += normal * nz;
+            if (Number.isFinite(normal) && normal > 0) {
+              guard.supportLoadN += normal * nz;
+              if (bindings.wheelContactBodyIds.has(own1 ? b1 : b2)) guard.wheelLoadN += normal * nz;
+            }
           } else if (Math.abs(nz) < 0.35) {
             const horizLen = Math.hypot(nx, ny);
             if (horizLen > 1e-5) {
