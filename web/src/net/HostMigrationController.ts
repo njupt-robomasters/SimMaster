@@ -259,6 +259,7 @@ export class HostMigrationController {
     if (current !== peerId && !retiring) return false;
     this.lease.change(this.state, uid, null, !!signedDepartureId);
     this.state.knownVerifiedPeers?.delete(peerId);
+    if (signedDepartureId && this.state.mutationFrozen) this.requestLease();
     return true;
   }
 

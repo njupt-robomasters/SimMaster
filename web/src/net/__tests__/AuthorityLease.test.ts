@@ -80,6 +80,26 @@ describe('Signed majority leases', () => {
     expect(d.lease.mayTransfer(host.peer, c.peer, election.epoch + 1)).toBe(true);
   });
 
+  it('renews the incumbent after an ordered departure races the initial renewal, without installing a roster', async () => {
+    const { nodes: [host, b, c, d, e], advance } = await electorate();
+    advance(LEASE_MS + 1);
+    host.state.mutationFrozen = true;
+    const pending = host.lease.request(host.state, false)!;
+    const staleVote = await c.lease.vote(c.state, host.peer, pending);
+    host.lease.change(host.state, e.id, null, true);
+    const request = host.lease.request(host.state, false)!;
+    expect(await host.lease.collect(host.state, c.peer, staleVote!)).toBeUndefined();
+    expect(await d.lease.vote(d.state, host.peer, { ...request, epoch: request.epoch + 1 })).toBeUndefined();
+    const first = await b.lease.vote(b.state, host.peer, request);
+    const second = await c.lease.vote(c.state, host.peer, request);
+    expect(first && second).toBeDefined();
+    expect(await host.lease.collect(host.state, b.peer, first!)).toBeUndefined();
+    expect(await host.lease.collect(host.state, c.peer, second!)).toBe(request);
+    expect(host.lease.isHeld(host.state)).toBe(true);
+    expect(c.lease.voters.has(e.id)).toBe(true);
+    expect(c.state.electorate?.version).toBe(1);
+  });
+
   it('disallows an isolated applicant from expanding its own electorate past the previous majority', async () => {
     const { nodes: [host, b, c, d, e] } = await electorate();
     const original = [host, b, c, d, e];

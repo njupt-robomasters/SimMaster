@@ -243,8 +243,9 @@ export class AuthorityLease {
       Number.isSafeInteger(r.epoch) && r.epoch >= s.authorityEpoch;
   }
 
-  /** A fresh authenticated transport may rejoin before the frozen host can issue a checkpoint.
-   * Vote for that existing host only. This request cannot install a roster or promote the voter. */
+  /** An authenticated rejoin or a signed resignation can change the roster while
+   * the holder is frozen and cannot send a checkpoint. Grant only to that exact
+   * incumbent in its existing term. Never install a roster from a vote request. */
   private canRecover(s: MigrationRuntimeState, peer: string, req: LeaseRequest): boolean {
     const r = req.recovery;
     return !!r && validRoster(r) && req.roster === digest(r) && r.version >= (s.electorate?.version ?? 0) &&
@@ -259,7 +260,8 @@ export class AuthorityLease {
   async vote(s: MigrationRuntimeState, peer: string, req: LeaseRequest, rejoining = false): Promise<LeaseVote | undefined> {
     const identity = this.identity.getIdentity();
     const eligible = () => rejoining ? this.canRecover(s, peer, req) :
-      this.matches(s, peer, req) && this.voters.get(s.selfPublicId) === s.selfPeerId;
+      this.voters.get(s.selfPublicId) === s.selfPeerId && (this.matches(s, peer, req) ||
+        (this.voters.get(req.candidateId) === peer && this.canRecover(s, peer, req)));
     if (!identity || this.retired || !eligible()) return;
     if (req.epoch === s.authorityEpoch && peer !== s.actingHostPeerId) return;
     const now = this.now();
