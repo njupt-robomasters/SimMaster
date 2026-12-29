@@ -693,7 +693,10 @@ export class AudioManager {
     // but NEVER instantiate HTMLAudioElement, wake AudioContext, or call el.play() while muted!
     if (this.muted) {
       this.bgmRequestToken += 1;
-      this.teardownBgmElement();
+      // Muting already paused the element. A same-track page or room change
+      // still needs its cursor for resume and for the host's initial anchor.
+      if (this.activeBgm !== trackId) this.teardownBgmElement();
+      else if (this.bgmElement) this.bgmElement.loop = loop;
       this.activeBgm = trackId;
       this.activeBgmLoop = loop;
       this.emitState();

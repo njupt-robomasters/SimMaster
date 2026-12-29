@@ -67,6 +67,30 @@ afterEach(() => {
 });
 
 describe('room BGM drift control', () => {
+  it('keeps the paused cursor across muted pages and only discards it when the track changes', async () => {
+    await audio.playBgm('robot_heart');
+    const el = Media.elements[0];
+    el.currentTime = 12;
+    audio.setMuted(true, { persist: false });
+    expect(await audio.playBgm('robot_heart')).toBe(false);
+    expect(el.paused).toBe(true);
+    expect(audio.cursorForStage(MatchStage.NotStarted)).toBe(12000);
+    now = 12000;
+    audio.setRoomAudioAnchor(anchor(MatchStage.NotStarted));
+    expect(audio.cursorForStage(MatchStage.NotStarted)).toBe(12000);
+    audio.setMuted(false, { persist: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(Media.elements).toHaveLength(1);
+    expect(el.currentTime).toBe(12);
+    expect(el.paused).toBe(false);
+
+    audio.setMuted(true, { persist: false });
+    audio.setRoomAudioAnchor(anchor(MatchStage.Preparation));
+    expect(audio.cursorForStage(MatchStage.Preparation)).toBeNull();
+    expect(el.src).toBe('');
+    expect(Media.elements).toHaveLength(1);
+  });
+
   it('fades through zero before a large correction, cancels stale seeks, and bounds rate', async () => {
     const el = new Media('test');
     el.volume = 0.4;
