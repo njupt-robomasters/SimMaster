@@ -15,6 +15,18 @@ namespace Antmicro.Renode.Utilities;
 
 public static class BoardExtensions
 {
+    static BoardExtensions()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        // Renode 1.17.1 switches to its install directory, then uses LoadLibraryA
+        // for a private copy of each CPU translator. Keep only that loader path
+        // ASCII and relative to the session's private TEMP, even in a Unicode install.
+        // Initialize once: a second board must not recreate the first board's directory.
+        Directory.SetCurrentDirectory(Path.GetTempPath());
+        TemporaryFilesManager.Initialize(".", "simmaster-tlib-", true);
+    }
+
     // Only parallel boards need an intermediate dispatcher for independent clocks.
     public static void CreateBoard(this Emulation emulation, string name, bool independentClock = true)
     {

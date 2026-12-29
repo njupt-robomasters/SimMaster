@@ -310,7 +310,8 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
         {
             Port = 0,
             AssetsDir = Path.Combine(repoRoot, "assets"),
-            ConfigDir = Path.Combine(_tempRoot, "config"),
+            // Renode extracts a native CPU library for each board under this session.
+            ConfigDir = Path.Combine(_tempRoot, "中文 配置"),
             LogDir = Path.Combine(_tempRoot, "logs"),
             LoopbackOnly = true
         };
@@ -338,12 +339,6 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
 
         var startResp = (await ReceiveTypeAsync(ws, "mcu.hilStatus", e => e.Id == "start-real", timeoutSec: 15))
             .Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
-        if (!startResp.Running && startResp.Error is not null && startResp.Error.Contains(".repl", StringComparison.OrdinalIgnoreCase))
-        {
-            output.WriteLine($"Skipping live Renode check (bare Renode without plugin repl): {startResp.Error}");
-            return;
-        }
-
         Assert.True(startResp.Running, $"Expected real MCU HIL to start cleanly, got error: {startResp.Error}");
         Assert.Equal("renode", startResp.Backend);
         Assert.NotNull(server.Session.ActiveHilWorld);
