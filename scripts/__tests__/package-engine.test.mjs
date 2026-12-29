@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
-  createZipArchive, ensureSelfContainedEngineAndRuntimes, parseArgs, writeSha256Sums,
+  createZipArchive, ensureSelfContainedEngineAndRuntimes, parseArgs, resolvePythonCommand, writeSha256Sums,
 } from '../package-desktop.mjs';
 import { engineInputs, isHostFile, packageEngine, parseEngineArgs, verifyRenodePayload } from '../package-engine.mjs';
 import { coldEnvironment, extractEngineArchive } from '../verify-engine-package.mjs';
@@ -104,4 +104,33 @@ test('DEFLATE archives preserve POSIX apphosts and coexist with desktop ZIPs in 
   assert.equal(env.SIMMASTER_CONFIG_DIR, undefined);
   assert.equal(env.USERPROFILE, target);
   assert.equal(env.CFFIXED_USER_HOME, target);
+});
+
+test('both ZIP writers use level 6 for programs and store audio byte-for-byte', async t => {
+  const dir = await workspace(t);
+  const src = path.join(dir, 'payload');
+  const audio = 'resources/app/web/assets/audio/fixture.wav';
+  await fs.mkdir(path.dirname(path.join(src, audio)), { recursive: true });
+  await fs.writeFile(path.join(src, audio), 'unaltered bytes');
+  await fs.writeFile(path.join(src, 'SimMaster.Engine.dll'),
+    Array.from({ length: 6000 }, (_, i) => 'program-' + (i % 271) + '-' + (i % 137)).join('\n'));
+  // Use the writer's own Python zlib. Node may use a different zlib build.
+  const verify = `
+import struct, sys, zipfile, zlib
+archive, audio = sys.argv[1:]
+with zipfile.ZipFile(archive) as z, open(archive, 'rb') as stream:
+    assert z.getinfo(audio).compress_type == zipfile.ZIP_STORED and z.read(audio) == b'unaltered bytes'
+    item = z.getinfo('SimMaster.Engine.dll')
+    assert item.compress_type == zipfile.ZIP_DEFLATED
+    stream.seek(item.header_offset + 26)
+    stream.seek(sum(struct.unpack('<HH', stream.read(4))), 1)
+    compressor = zlib.compressobj(6, zlib.DEFLATED, -15)
+    assert stream.read(item.compress_size) == compressor.compress(z.read(item)) + compressor.flush()
+`;
+  const python = resolvePythonCommand();
+  for (const posixExec of [true, false]) {
+    const zip = path.join(dir, (posixExec ? 'posix' : 'windows') + '.zip');
+    await createZipArchive(src, zip, { posixExec });
+    execFileSync(python.bin, [...python.prefixArgs, '-c', verify, zip, audio], { windowsHide: true });
+  }
 });

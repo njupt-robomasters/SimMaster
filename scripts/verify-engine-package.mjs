@@ -103,8 +103,12 @@ async function verifyHandshake(base, health) {
       assert.equal(type, 'engine.welcome');
       assert.equal(payload.hostMode, 'standalone');
       assert.equal(payload.enginePid, health.pid);
+      assert.equal(payload.assetsLocal, false, 'A fresh Engine must not discover checkout assets');
+      assert.equal(payload.assetsOverridden, false, 'A fresh Engine must not reuse an old view');
       assert.deepEqual(payload.capabilities.availableMcuBackends, ['qemu', 'renode']);
       assert.equal(payload.capabilities.canUseOpenOcd, true);
+      assert.equal(payload.capabilities.canUseNativeRender, true, 'Missing native render capability');
+      assert.ok(payload.capabilities.availableRenderBackends.includes('render-shm'));
       break;
     }
   } finally {
