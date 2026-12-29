@@ -129,6 +129,20 @@ internal sealed class McuHilSessionCoordinator(
             InitializeBoardsLocked(profileId);
     }
 
+    // A render-only asset plan need not contain the previously selected HIL profile.
+    // Never switch vehicles on behalf of a controller or replace a running session's boards.
+    public void RefreshIdleBoards(string profileId)
+    {
+        lock (_stateGate)
+        {
+            if (_phase is "starting" or "running" or "stopping" || _mcuSimulation != null || _hilWorld != null)
+                return;
+            var available = RobotVehicleCatalog.For(getAssets()).Vehicles
+                .Any(v => v.Id.Equals(profileId, StringComparison.OrdinalIgnoreCase));
+            InitializeBoardsLocked(available ? profileId : null);
+        }
+    }
+
     public async Task StopHilAsync(string reason, CancellationToken ct = default)
     {
         if (!await TryAcquireGateAsync(ct).ConfigureAwait(false)) return;
@@ -1408,9 +1422,9 @@ internal sealed class McuHilSessionCoordinator(
         });
     }
 
-    private void InitializeBoardsLocked(string profileId)
+    private void InitializeBoardsLocked(string? profileId)
     {
-        var profileMips = BuildProfileMipsMapLocked(profileId);
+        var profileMips = profileId == null ? null : BuildProfileMipsMapLocked(profileId);
         _boardFaultOverrides.Clear();
         McuHilBridgeSupport.InitializeBoardsLocked(_mcuBoards, _firmwarePaths, getAssets(), paths.ConfigDir, profileId, profileMips, logWarn);
 

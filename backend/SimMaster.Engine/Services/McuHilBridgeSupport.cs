@@ -739,12 +739,13 @@ internal static class McuHilBridgeSupport
         Dictionary<string, BoardFirmwarePaths> firmware,
         AssetSlotPaths assets,
         string configDir,
-        string profileId,
+        string? profileId,
         IReadOnlyDictionary<string, int>? profileMipsOverrides,
         Action<string, string> logWarn)
     {
         boards.Clear();
         firmware.Clear();
+        if (profileId == null) return;
         try
         {
             var desc = EngineAssetLocator.ResolveRobotDescriptor(assets, profileId);

@@ -167,7 +167,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
         _assets = assets;
         _render.UpdateAssets(assets);
         _sensors.UpdateAssets(assets);
-        if (!_mcu.IsRunning) _mcu.InitializeBoardsFromCatalog(ActiveProfileId);
+        _mcu.RefreshIdleBoards(ActiveProfileId);
     }
 
     private void OnMcuCdcChannelsChanged(IReadOnlyList<CdcChannel> channels)

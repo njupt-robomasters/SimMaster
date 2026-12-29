@@ -96,6 +96,34 @@ public sealed class EngineAssetBlobTests : IDisposable
     }
 
     [Fact]
+    public async Task RenderOnlyViewDetachesMissingIdleBoardsWithoutSelectingAnotherVehicle()
+    {
+        await using var engine = Server();
+        await engine.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(engine.BaseHttpUrl) };
+        using var ws = await Authorize(engine, http, false);
+        async Task Publish(AssetPlan plan)
+        {
+            await Upload(http, await Delta(http, plan));
+            Assert.Equal(HttpStatusCode.NoContent, (await http.PostAsJsonAsync(Commit, plan)).StatusCode);
+        }
+
+        var first = Scene(true);
+        await Publish(first);
+        Assert.Equal(2, engine.Session.GetMcuBoardsSnapshot().Count);
+        var alternate = Directory.EnumerateFiles(Path.Combine(Assets, "robots", "tunnel_sentry"),
+            "*", SearchOption.AllDirectories).Select(FileEntry);
+        await Publish(new AssetPlan([..Scene(false).Files, ..alternate]));
+        Assert.Equal("wheel_leg", engine.Session.ActiveProfileId);
+        Assert.Empty(engine.Session.GetMcuBoardsSnapshot());
+        Assert.DoesNotContain(Directory.EnumerateFiles(Path.Combine(_work, "logs"), "*", SearchOption.AllDirectories),
+            file => File.ReadAllText(file).Contains("Could not load ECU boards"));
+        await Publish(first);
+        Assert.Equal(2, engine.Session.GetMcuBoardsSnapshot().Count);
+        ws.Abort();
+    }
+
+    [Fact]
     public async Task EmptyPortableRoot_UsesOnlyVerifiedBlobsAndRestartsWithoutAnyPut()
     {
         var plan = Scene(true);
