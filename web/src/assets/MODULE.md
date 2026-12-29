@@ -4,6 +4,7 @@
 
 ## 关键入口文件
 - `AssetManager.ts` 拉取 `assets/manifest.json`（强制 `no-store`），分阶段下载、测速、复用 `blob:` ObjectURL，支持单条目损坏驱逐与回源重拉。
+- `EngineAssetSync.ts` 按当前赛场、场馆、参赛车型和 ZIP 生成逻辑文件表。只为引擎缺失的 SHA-256 读取已验证的缓存，合并同内容路径，所有上传成功后一次提交。原始清单结构保持不变。
 - `assetTransfers.ts` 合并预览、播放和资源包对同一版本文件的请求，最后一个调用方退出时中断传输。
 - `assetDb.ts`：`AssetStorage` 持久化后端，全环境统一单路径 IndexedDB（`simmaster-assets`，schema v2）在单事务内原子存取元数据与 Blob，版本不匹配或损坏自动静默重建，无存储环境退化内存缓存。
 - `AssetLoadingOverlay.tsx`：订阅加载进度、速率、缓存命中数与取消信号的加载进度遮罩组件。
@@ -17,4 +18,4 @@
 ## 依赖边界与测试
 - **上游依赖**：`@/contracts`。
 - **禁止依赖**：不依赖 `sim/`、`render/`、`net/` 或 `store/`；由 `app/`、`render/`、`audio/` 消费。
-- **测试**：`__tests__/AssetManager.test.ts`、`__tests__/AssetLoadingOverlay.test.tsx`。
+- **测试**：`__tests__/AssetManager.test.ts`、`__tests__/EngineAssetSync.test.ts`、`__tests__/AssetLoadingOverlay.test.tsx`。

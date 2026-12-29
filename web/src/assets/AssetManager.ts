@@ -1189,6 +1189,29 @@ export class AssetManager {
     }
   }
 
+  /** The engine requests content by digest. Prefer any cached alias before warming a cold entry. */
+  async getEngineBlob(aliases: readonly AssetFileEntry[], signal: AbortSignal): Promise<Blob> {
+    const lifetime = AbortSignal.any([signal, this.cacheLifetime.signal]);
+    await this.manifestReady;
+    lifetime.throwIfAborted();
+    for (const file of aliases) {
+      const current = this.filesByPath.get(normalizeAssetPath(file.path));
+      if (!current || !sameAssetContent(current, file)) throw new Error('Asset manifest changed');
+      const cached = await this.storage.getRecord(current.path);
+      lifetime.throwIfAborted();
+      if (cached && matchesAsset(cached, current)) return cached.blob;
+    }
+    // Firmware and newly selected vehicles may not be in the Web scene yet. Use the normal
+    // coalesced, verified cache write, then read from the same store as warm-cache uploads.
+    const file = this.filesByPath.get(normalizeAssetPath(aliases[0].path));
+    if (!file || !sameAssetContent(file, aliases[0])) throw new Error('Asset manifest changed');
+    await this.downloadAndCache(file, lifetime);
+    const stored = await this.storage.getRecord(file.path);
+    lifetime.throwIfAborted();
+    if (!stored || !matchesAsset(stored, file)) throw new Error('Asset cache unavailable: ' + file.path);
+    return stored.blob;
+  }
+
   async getBlob(relPath: string): Promise<Blob | null> {
     const normalized = normalizeAssetPath(relPath);
     if (this.localBundledMode) {
