@@ -1,6 +1,10 @@
 import type { EmbeddedEndpoint, ExtendedDesktopBridge } from './EngineContext';
 import type { EngineContext } from './EngineContext';
 
+type ReadyEndpoint = EmbeddedEndpoint & { port: number };
+const ready = (ep: EmbeddedEndpoint | null | undefined): ep is ReadyEndpoint =>
+  ep?.ready === true && typeof ep.port === 'number' && ep.port > 0 && ep.port <= 65535;
+
 const ELECTRON_BOOT_RETRY_DELAYS_MS = [250, 500, 1000, 1500, 2000, 2500] as const;
 const ELECTRON_SLOW_POLL_DELAY_MS = 2000;
 const ELECTRON_SLOW_POLL_MAX_ATTEMPTS = 30;
@@ -13,8 +17,51 @@ export class EngineConnection {
 
   activeEnsureCancels = new Set<() => void>();
   retryTimer: ReturnType<typeof setTimeout> | null = null;
-  knownReadyEnginePort: number | null = null;
-  pendingReadyEndpointPort: number | null = null;
+  private revision = 0;
+  private known: ReadyEndpoint | null = null;
+  pending: ReadyEndpoint | null = null;
+  clearEndpoint(): void {
+    ++this.revision;
+    this.known = this.pending = null;
+    this.context.localEngine.setToken?.(undefined);
+  }
+
+  onEndpoint(ep: EmbeddedEndpoint): void {
+    if (this.context.disposed) return;
+    if (!ready(ep)) {
+      this.clearEndpoint();
+      if (this.isEngineConnectedOrConnecting()) this.context.localEngine.disconnect();
+      return;
+    }
+    ++this.revision;
+    const old = this.known;
+    this.known = ep;
+    if (this.context.localEngine.isConnected() && old?.port === ep.port && old.token === ep.token) return;
+    this.pending = ep;
+    if (this.context.localEngine.isConnected()) this.context.localEngine.disconnect();
+    if (this.isEngineConnectedOrConnecting()) return;
+    this.pending = null;
+    void this.connectToReadyEndpoint(ep);
+  }
+
+  private async endpoint(): Promise<ReadyEndpoint | null> {
+    const revision = this.revision;
+    const bridge = this.context.shell.getBridge() as ExtendedDesktopBridge | undefined;
+    const ep = await bridge?.getEngineEndpoint?.().catch(() => undefined);
+    if (this.context.disposed) return null;
+    if (revision === this.revision && ep) {
+      if (ready(ep)) this.known = ep;
+      else this.clearEndpoint();
+    }
+    return this.pending ?? this.known;
+  }
+
+  private connect(ep: ReadyEndpoint, timeout: number) {
+    if (this.pending === ep) this.pending = null;
+    this.context.localEngine.setToken?.(ep.token);
+    return this.context.localEngine.connectToPort(ep.port, timeout);
+  }
+
   pendingReadyDrainScheduled = false;
   reconnectAfterDisconnectScheduled = false;
 
@@ -48,14 +95,14 @@ export class EngineConnection {
       .then(() => {
         this.pendingReadyDrainScheduled = false;
         if (this.context.disposed || this.context.localEngine.isConnected()) {
-          this.pendingReadyEndpointPort = null;
+          this.pending = null;
           return;
         }
         if (this.isEngineConnectedOrConnecting()) return;
-        const nextPort = this.pendingReadyEndpointPort;
-        if (nextPort === null) return;
-        this.pendingReadyEndpointPort = null;
-        void this.connectToReadyEnginePort(nextPort);
+        const nextEndpoint = this.pending;
+        if (nextEndpoint === null) return;
+        this.pending = null;
+        void this.connectToReadyEndpoint(nextEndpoint);
       });
   }
 
@@ -80,23 +127,23 @@ export class EngineConnection {
       });
   }
 
-  async connectToReadyEnginePort(port: number): Promise<boolean> {
+  private async connectToReadyEndpoint(ep: ReadyEndpoint): Promise<boolean> {
     if (this.context.disposed) return false;
     if (this.context.localEngine.isConnected()) return true;
     if (this.isEngineConnectedOrConnecting()) {
-      this.pendingReadyEndpointPort = port;
+      this.pending = ep;
       return false;
     }
 
     this.clearRetryTimer();
     try {
-      await this.context.localEngine.connectToPort(port, ELECTRON_READY_CONNECT_TIMEOUT_MS);
+      await this.connect(ep, ELECTRON_READY_CONNECT_TIMEOUT_MS);
       return true;
     } catch {
       if (this.context.disposed || this.context.localEngine.isConnected()) {
         return this.context.localEngine.isConnected();
       }
-      if (this.pendingReadyEndpointPort !== null) {
+      if (this.pending !== null) {
         this.schedulePendingReadyEndpointDrain();
         return false;
       }
@@ -127,50 +174,19 @@ export class EngineConnection {
   async probeElectronEngineWithBackoff(attempt: number): Promise<void> {
     if (this.context.disposed || this.isEngineConnectedOrConnecting()) return;
 
-    const rawBridge = this.context.shell.getBridge() as ExtendedDesktopBridge | undefined;
-    let ep: EmbeddedEndpoint | null | undefined = null;
-    try {
-      ep = await rawBridge?.getEngineEndpoint?.();
-    } catch {
-      ep = null;
-    }
+    const ep = await this.endpoint();
     if (this.context.disposed || this.isEngineConnectedOrConnecting()) return;
-
-    if (ep?.ready && typeof ep.port === 'number' && ep.port > 0) {
-      this.context.localEngine.setToken?.(ep.token);
-      this.knownReadyEnginePort = ep.port;
-    }
-
-    // 1. Always try a known-ready port directly first (no multi-port scan delay).
-    const readyPort =
-      this.pendingReadyEndpointPort ??
-      (ep?.ready && typeof ep.port === 'number' && ep.port > 0 ? ep.port : null) ??
-      this.knownReadyEnginePort;
-
-    if (readyPort !== null) {
-      if (this.pendingReadyEndpointPort === readyPort) {
-        this.pendingReadyEndpointPort = null;
-      }
+    if (ep) {
       try {
-        await this.context.localEngine.connectToPort(readyPort, ELECTRON_READY_CONNECT_TIMEOUT_MS);
+        await this.connect(ep, ELECTRON_READY_CONNECT_TIMEOUT_MS);
         return;
       } catch {
-        if (this.context.disposed || this.context.localEngine.isConnected()) return;
-        if (this.pendingReadyEndpointPort !== null) {
-          this.schedulePendingReadyEndpointDrain();
-          return;
-        }
-        if (!ep?.ready && this.knownReadyEnginePort === readyPort) {
-          this.knownReadyEnginePort = null;
-        }
+        if (this.pending) return this.schedulePendingReadyEndpointDrain();
       }
     }
-
-    if (this.context.disposed || this.isEngineConnectedOrConnecting()) return;
-
-    const engineRunningOrUnknown = ep ? Boolean(ep.running) : true;
-    this.scheduleNextElectronRetry(attempt, engineRunningOrUnknown);
+    this.scheduleNextElectronRetry(attempt, true);
   }
+
   /**
    * Attempts an on-demand connection to the embedded Electron `SimMaster.Engine` within `timeoutMs`,
    * cooperating with any in-flight boot probe or incoming `onEngineEndpoint` ready event.
@@ -230,56 +246,21 @@ export class EngineConnection {
         }
 
         if (!this.isEngineConnectedOrConnecting()) {
-          const rawBridge = this.context.shell.getBridge() as ExtendedDesktopBridge | undefined;
-          let ep: EmbeddedEndpoint | null | undefined = null;
-          try {
-            ep = await rawBridge?.getEngineEndpoint?.();
-          } catch {
-            ep = null;
-          }
+          const ep = await this.endpoint();
           if (settled || this.context.disposed) return;
-          if (this.context.localEngine.isConnected()) {
-            finish(true);
-            return;
-          }
-
-          if (ep?.ready && typeof ep.port === 'number' && ep.port > 0) {
-            this.context.localEngine.setToken?.(ep.token);
-            this.knownReadyEnginePort = ep.port;
-          }
-
-          const readyPort =
-            this.pendingReadyEndpointPort ??
-            (ep?.ready && typeof ep.port === 'number' && ep.port > 0 ? ep.port : null) ??
-            this.knownReadyEnginePort;
-
-          if (!this.isEngineConnectedOrConnecting()) {
-            if (readyPort !== null) {
-              if (this.pendingReadyEndpointPort === readyPort) {
-                this.pendingReadyEndpointPort = null;
-              }
-              const stepTimeout = Math.min(
-                ELECTRON_READY_CONNECT_TIMEOUT_MS,
-                Math.max(250, deadlineMs - Date.now()),
-              );
-              try {
-                await this.context.localEngine.connectToPort(readyPort, stepTimeout);
-                finish(true);
-                return;
-              } catch {
-                if (!ep?.ready && this.knownReadyEnginePort === readyPort) {
-                  this.knownReadyEnginePort = null;
-                }
-              }
+          if (ep && !this.isEngineConnectedOrConnecting()) {
+            const timeout = Math.min(ELECTRON_READY_CONNECT_TIMEOUT_MS, Math.max(250, deadlineMs - Date.now()));
+            try {
+              await this.connect(ep, timeout);
+              finish(true);
+              return;
+            } catch {
+              if (this.pending) this.schedulePendingReadyEndpointDrain();
             }
           }
         }
-
         if (settled || this.context.disposed) return;
-        if (this.context.localEngine.isConnected()) {
-          finish(true);
-          return;
-        }
+        if (this.context.localEngine.isConnected()) return finish(true);
         const remainingMs = deadlineMs - Date.now();
         if (remainingMs <= 0) {
           finish(false);

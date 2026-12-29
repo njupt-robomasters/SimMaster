@@ -11,13 +11,20 @@ internal sealed class LanPeripheralAccess : IAsyncDisposable
 {
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _loop;
+    private readonly ConcurrentDictionary<TcpClient, IPAddress> _clients = new();
+
+    internal void Revoke(IPAddress address)
+    {
+        foreach (var (client, peer) in _clients)
+            if (peer.Equals(address)) client.Dispose();
+    }
 
     public LanPeripheralAccess(IPAddress[] addresses, EngineSessionHost host, ConcurrentDictionary<WebSocket, IPAddress> peers)
     {
         _loop = RunAsync(addresses, host, peers, _stop.Token);
     }
 
-    private static async Task RunAsync(IPAddress[] addresses, EngineSessionHost host,
+    private async Task RunAsync(IPAddress[] addresses, EngineSessionHost host,
         ConcurrentDictionary<WebSocket, IPAddress> peers, CancellationToken ct)
     {
         var listeners = new Dictionary<IPEndPoint, TcpListener>();
@@ -52,7 +59,7 @@ internal sealed class LanPeripheralAccess : IAsyncDisposable
         finally { foreach (var listener in listeners.Values) listener.Stop(); }
     }
 
-    private static async Task AcceptAsync(TcpListener listener, int port,
+    private async Task AcceptAsync(TcpListener listener, int port,
         ConcurrentDictionary<WebSocket, IPAddress> peers, CancellationToken ct)
     {
         try
@@ -61,14 +68,22 @@ internal sealed class LanPeripheralAccess : IAsyncDisposable
             {
                 var client = await listener.AcceptTcpClientAsync(ct);
                 if (client.Client.RemoteEndPoint is IPEndPoint peer && peers.Values.Contains(peer.Address))
-                    _ = ServeAsync(client, port, ct);
+                {
+                    _clients.TryAdd(client, peer.Address);
+                    if (peers.Values.Contains(peer.Address)) _ = ServeAsync(client, port, ct);
+                    else
+                    {
+                        _clients.TryRemove(client, out _);
+                        client.Dispose();
+                    }
+                }
                 else client.Dispose();
             }
         }
         catch (Exception ex) when (ex is SocketException or OperationCanceledException or ObjectDisposedException) { }
     }
 
-    private static async Task ServeAsync(TcpClient client, int port, CancellationToken ct)
+    private async Task ServeAsync(TcpClient client, int port, CancellationToken ct)
     {
         using (client)
         using (var local = new TcpClient(AddressFamily.InterNetwork))
@@ -83,7 +98,8 @@ internal sealed class LanPeripheralAccess : IAsyncDisposable
                 lifetime.Cancel();
                 await Task.WhenAll(inbound, outbound);
             }
-            catch (Exception ex) when (ex is SocketException or IOException or OperationCanceledException) { }
+            catch (Exception ex) when (ex is SocketException or IOException or OperationCanceledException or ObjectDisposedException) { }
+            finally { _clients.TryRemove(client, out _); }
         }
     }
 
@@ -91,6 +107,7 @@ internal sealed class LanPeripheralAccess : IAsyncDisposable
     {
         _stop.Cancel();
         await _loop;
+        foreach (var client in _clients.Keys) client.Dispose();
         _stop.Dispose();
     }
 }

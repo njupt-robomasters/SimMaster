@@ -317,8 +317,9 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
       probeTimeoutMs: 120,
     });
 
+    const credentials = vi.spyOn(client, 'setToken');
     const endpointBus: {
-      cb?: (ep: { port?: number; ready?: boolean; running?: boolean }) => void;
+      cb?: (ep: { port?: number; token?: string; ready?: boolean; running?: boolean }) => void;
     } = {};
     const shell = new PlatformShellAdapter(
       () =>
@@ -326,7 +327,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
           isElectron: true,
           platform: 'win32',
           getEngineEndpoint: vi.fn(async () => ({ port: 18740, running: false, ready: false })),
-          onEngineEndpoint: (cb: (ep: { port?: number; ready?: boolean; running?: boolean }) => void) => {
+          onEngineEndpoint: (cb: (ep: { port?: number; token?: string; ready?: boolean; running?: boolean }) => void) => {
             endpointBus.cb = cb;
             return () => {
               endpointBus.cb = undefined;
@@ -340,17 +341,21 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     bridge.bind();
 
     // A restarted child can signal readiness while the former socket is still failing.
-    endpointBus.cb?.({ port: 44101, running: true, ready: true });
+    endpointBus.cb?.({ port: 44101, token: 'a'.repeat(64), running: true, ready: true });
     expect(client.isConnecting()).toBe(true);
     expect(client.isConnected()).toBe(false);
     server.openPorts.add(44102);
-    endpointBus.cb?.({ port: 44102, running: true, ready: true });
+    endpointBus.cb?.({ port: 44102, token: 'b'.repeat(64), running: true, ready: true });
     await vi.waitFor(() => expect(client.isConnected()).toBe(true));
     expect(server.attemptedPorts).toEqual([44101, 44102]);
     expect(client.getSnapshot().connectedPort).toBe(44102);
     expect(useAppStore.getState().capabilities.localEngineConnected).toBe(true);
     expect(useAppStore.getState().capabilities.canUseNativeRender).toBe(true);
 
+    expect(credentials.mock.calls).toEqual([['a'.repeat(64)], ['b'.repeat(64)]]);
+    endpointBus.cb?.({ ready: false, running: false });
+    expect(client.isConnected()).toBe(false);
+    expect(credentials).toHaveBeenLastCalledWith(undefined);
     bridge.dispose();
     client.disconnect();
   });

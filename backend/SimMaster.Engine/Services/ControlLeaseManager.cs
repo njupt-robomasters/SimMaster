@@ -48,6 +48,11 @@ public sealed class ControlLeaseManager
         get { lock (_gate) return _leaseEpoch; }
     }
 
+    internal bool OwnsConnection(string clientId, string connectionToken)
+    {
+        lock (_gate) return _clientOwnerTokens.TryGetValue(clientId, out var token) && token == connectionToken;
+    }
+
     public int ConnectedClientsCount
     {
         get { lock (_gate) return _clients.Count; }

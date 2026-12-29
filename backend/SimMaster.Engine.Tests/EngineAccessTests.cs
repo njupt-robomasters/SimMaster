@@ -100,6 +100,8 @@ public sealed class EngineAccessTests : IDisposable
         Assert.Equal("FORBIDDEN", (await Hello(first, secret)).GetProperty("payload").GetProperty("code").GetString());
         Assert.Equal(0, standalone.Session.LeaseManager.ConnectedClientsCount);
         Assert.Equal("standalone", (await Hello(first, token)).GetProperty("payload").GetProperty("hostMode").GetString());
+        Assert.Equal("FORBIDDEN", (await Hello(first, token)).GetProperty("payload").GetProperty("code").GetString());
+        Assert.Equal(1, standalone.Session.LeaseManager.ConnectedClientsCount);
         using var second = await Connect(embedded.WebSocketUrl, secret, "null");
         Assert.Equal("desktop-embedded", (await Hello(second, secret)).GetProperty("payload").GetProperty("hostMode").GetString());
         first.Abort();

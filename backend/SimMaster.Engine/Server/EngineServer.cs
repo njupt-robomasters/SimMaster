@@ -248,7 +248,11 @@ public sealed partial class EngineServer : IClientMessenger, IAsyncDisposable
             try { await HandleWebSocketConnectionAsync(ws, ctx, credential, nativeBearer, ctx.RequestAborted).ConfigureAwait(false); }
             finally
             {
-                if (_remotePeers.TryRemove(ws, out _)) await _session.CloseUnpairedSensorsAsync();
+                if (_remotePeers.TryRemove(ws, out var peer) && !_remotePeers.Values.Contains(peer))
+                {
+                    _peripherals?.Revoke(peer);
+                    await _session.CloseUnpairedSensorsAsync();
+                }
             }
         });
 
@@ -296,7 +300,7 @@ public sealed partial class EngineServer : IClientMessenger, IAsyncDisposable
         List<WsClientConnection>? others = null;
         foreach (var target in _connections.Values)
         {
-            if (target.ClientId == excludeClientId) continue;
+            if (!target.Registered || target.ClientId == excludeClientId) continue;
             if (first is null) first = target;
             else (others ??= []).Add(target);
         }
@@ -319,7 +323,7 @@ public sealed partial class EngineServer : IClientMessenger, IAsyncDisposable
 
     public async Task BroadcastPersonalizedAsync<T>(string type, Func<string, T> payloadFactory, CancellationToken ct = default)
     {
-        var targets = _connections.Values.ToArray();
+        var targets = _connections.Values.Where(c => c.Registered).ToArray();
         if (targets.Length == 0) return;
         if (targets.Length == 1)
         {

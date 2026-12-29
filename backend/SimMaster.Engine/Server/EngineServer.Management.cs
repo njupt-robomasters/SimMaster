@@ -130,7 +130,7 @@ public sealed partial class EngineServer
         {
             while (await timer.WaitForNextTickAsync(ct))
             {
-                if (!window.Expired(Environment.TickCount64, !_connections.IsEmpty || _session.PeripheralsActive)) continue;
+                if (!window.Expired(Environment.TickCount64, _session.LeaseManager.ConnectedClientsCount > 0 || _session.PeripheralsActive)) continue;
                 _shutdown.Cancel();
                 break;
             }

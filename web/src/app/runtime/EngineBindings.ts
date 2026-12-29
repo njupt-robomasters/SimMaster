@@ -92,22 +92,7 @@ export class EngineBindings {
           .catch(() => {});
       }
       if (rawBridge?.onEngineEndpoint) {
-        const unsubEndpoint = rawBridge.onEngineEndpoint((ep) => {
-          if (this.context.disposed) return;
-          if (typeof ep?.port === 'number' && ep.port > 0 && ep.ready) {
-            this.context.localEngine.setToken?.(ep.token);
-            this.connection.knownReadyEnginePort = ep.port;
-            if (this.context.localEngine.isConnected()) return;
-            if (this.connection.isEngineConnectedOrConnecting()) {
-              // Preserve ready notification while an in-flight probe/connect settles.
-              this.connection.pendingReadyEndpointPort = ep.port;
-              return;
-            }
-            this.connection.pendingReadyEndpointPort = null;
-            this.connection.clearRetryTimer();
-            void this.connection.connectToReadyEnginePort(ep.port);
-          }
-        });
+        const unsubEndpoint = rawBridge.onEngineEndpoint(ep => this.connection.onEndpoint(ep));
         this.cleanupFns.push(unsubEndpoint);
       }
       // Flush any cold-start deep links, handoffs, and update state only AFTER listeners are registered.
@@ -149,10 +134,6 @@ export class EngineBindings {
       }
       if (snap.status === 'connected') {
         this.connection.clearRetryTimer();
-        this.connection.pendingReadyEndpointPort = null;
-        if (typeof snap.connectedPort === 'number' && snap.connectedPort > 0) {
-          this.connection.knownReadyEnginePort = snap.connectedPort;
-        }
         if (!this.wasEngineConnected) {
           this.wasEngineConnected = true;
           this.context.engineConnectionSeq += 1;
@@ -237,7 +218,7 @@ export class EngineBindings {
           offlineLogger.updateEnvironment({ sessionMode: 'web-local' });
         }
         if (!this.context.disposed && this.context.shell.isElectron()) {
-          if (this.connection.pendingReadyEndpointPort !== null) {
+          if (this.connection.pending !== null) {
             this.connection.schedulePendingReadyEndpointDrain();
           } else if (wasPreviouslyConnected) {
             this.connection.scheduleElectronReconnectAfterDisconnect();
@@ -409,8 +390,7 @@ export class EngineBindings {
     this.hil.syncScopeSubscription();
     this.hil.scopeSubscribed = false;
     this.wasEngineConnected = false;
-    this.connection.knownReadyEnginePort = null;
-    this.connection.pendingReadyEndpointPort = null;
+    this.connection.clearEndpoint();
     this.connection.pendingReadyDrainScheduled = false;
     this.connection.reconnectAfterDisconnectScheduled = false;
     this.gpu.gpuInfoSynced = false;

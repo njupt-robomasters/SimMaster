@@ -19,11 +19,8 @@ public sealed partial class EngineServer
         {
             if (!(nativeBearer && token is null) && !EngineAccess.Matches(credential, token))
                 return new ClientIdBindResult(false, AuthFailed: true);
-            if (credential != _access.LocalToken && ctx.Connection.RemoteIpAddress is { } remote)
-            {
-                if (credential != _pairing) return new ClientIdBindResult(false, AuthFailed: true);
-                _remotePeers.TryAdd(ws, remote);
-            }
+            if (conn.Registered || (credential != _access.LocalToken && credential != _pairing))
+                return new ClientIdBindResult(false, AuthFailed: true);
             var normalizedKind = ControlLeaseManager.NormalizeClientKind(requestedClientKind);
             if (string.IsNullOrWhiteSpace(requestedClientId))
             {
@@ -105,7 +102,8 @@ public sealed partial class EngineServer
             return result;
         }
 
-        const int maxMessageBytes = 32 * 1024 * 1024;
+        using var handshake = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        handshake.CancelAfter(TimeSpan.FromSeconds(5));
         var message = new ArrayBufferWriter<byte>(32 * 1024);
         var limitProbe = new byte[1];
 
@@ -113,6 +111,7 @@ public sealed partial class EngineServer
         {
             while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested)
             {
+                var maxMessageBytes = conn.Registered ? 32 * 1024 * 1024 : 128 * 1024;
                 message.ResetWrittenCount();
                 ValueWebSocketReceiveResult result;
                 do
@@ -120,7 +119,7 @@ public sealed partial class EngineServer
                     // A final empty fragment is legal at the size limit. Probe one
                     // byte there, instead of growing the receive buffer to 64 MiB.
                     var target = message.WrittenCount == maxMessageBytes ? limitProbe.AsMemory() : message.GetMemory(1);
-                    result = await ws.ReceiveAsync(target, ct).ConfigureAwait(false);
+                    result = await ws.ReceiveAsync(target, conn.Registered ? ct : handshake.Token).ConfigureAwait(false);
                     if (result.MessageType == WebSocketMessageType.Close)
                     {
                         if (ws.State == WebSocketState.CloseReceived)
@@ -134,7 +133,7 @@ public sealed partial class EngineServer
                     {
                         if (message.WrittenCount + result.Count > maxMessageBytes)
                         {
-                            await ws.CloseAsync(WebSocketCloseStatus.MessageTooBig, "Frame exceeds 32 MiB limit", CancellationToken.None).ConfigureAwait(false);
+                            await ws.CloseAsync(WebSocketCloseStatus.MessageTooBig, "Engine message too large", CancellationToken.None).ConfigureAwait(false);
                             return;
                         }
                         message.Advance(result.Count);
@@ -142,9 +141,20 @@ public sealed partial class EngineServer
                 }
                 while (!result.EndOfMessage);
 
+                if (conn.Registered && !_session.LeaseManager.OwnsConnection(conn.ClientId, conn.ConnectionToken)) break;
                 if (result.MessageType == WebSocketMessageType.Text)
                 {
                     await _session.HandleTextEnvelopeAsync(conn.ClientId, conn.ConnectionToken, TryRebindClientId, message.WrittenMemory, ct).ConfigureAwait(false);
+                    if (!conn.Registered && _session.LeaseManager.OwnsConnection(conn.ClientId, conn.ConnectionToken))
+                    {
+                        handshake.CancelAfter(Timeout.Infinite);
+                        conn.Registered = true;
+                        if (credential != _access.LocalToken && ctx.Connection.RemoteIpAddress is { } remote)
+                        {
+                            if (_pairing != credential) break;
+                            _remotePeers.TryAdd(ws, remote);
+                        }
+                    }
                 }
                 else if (result.MessageType == WebSocketMessageType.Binary)
                 {
@@ -157,7 +167,7 @@ public sealed partial class EngineServer
         finally
         {
             var removedOwn = _connections.TryRemove(KeyValuePair.Create(conn.ClientId, conn));
-            if (removedOwn)
+            if (removedOwn && conn.Registered)
             {
                 await _session.OnClientDisconnectedAsync(conn.ClientId, conn.ConnectionToken, CancellationToken.None).ConfigureAwait(false);
             }
