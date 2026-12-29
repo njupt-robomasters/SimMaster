@@ -81,6 +81,20 @@ describe('Engine asset publication', () => {
     assets.dispose();
   });
 
+  it.each(['lab_flat', 'rmul2027_1v1', 'rmul2027_3v3'])(
+    'retains the native HDR without venue geometry on %s', async arena => {
+      const { assets, selection } = await scene();
+      selection.official.bundles[0] = 'arena_' + arena;
+      const { transport } = engine();
+      transport.planAssets.mockResolvedValue({ local: false, ready: true, missing: [] });
+      await syncEngineAssets(assets, transport, selection, signal);
+      const paths = transport.planAssets.mock.calls[0][0].files.map(f => f.path);
+      expect(paths.filter(path => path.endsWith('.hdr'))).toEqual(['environments/default_studio/env.hdr']);
+      expect(paths).not.toContain('environments/default_studio/stadium.glb');
+      assets.dispose();
+    },
+  );
+
   it.each([true, false])('rejects an obsolete manifest while waiting for a plan (ready=%s)', async ready => {
     const { assets, selection } = await scene();
     const { transport } = engine();

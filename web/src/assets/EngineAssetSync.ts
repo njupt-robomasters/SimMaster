@@ -40,13 +40,16 @@ async function buildPlan(selection: EngineAssetSelection, signal: AbortSignal) {
   if (official) {
     const { manifest, bundles, profiles } = official;
     const included = new Set(resolveDependencies(manifest, bundles));
+    // Native rendering needs an HDR even with venue geometry turned off.
+    const fallbackEnv = manifest.files.some(f => included.has(f.bundleId) && f.path.endsWith('.hdr'))
+      ? undefined : manifest.venues?.find(venue => venue.envPath)?.envPath;
     for (const file of manifest.files) {
       const { path, sha256, sizeBytes } = file;
       if (path.startsWith('robots/')) {
         // The firmware bundle can contain ELF files for several profiles.
         const profile = path.split('/')[1];
         if (!profiles.has(profile) || archives.has(profile)) continue;
-      } else if (!included.has(file.bundleId) ||
+      } else if ((!included.has(file.bundleId) && path !== fallbackEnv) ||
           !/^(arenas|environments|textures|images\/stickers)\//.test(path)) continue;
       plan.files.push({ path, sha256, size: sizeBytes });
       const aliases = sources.get(sha256);
