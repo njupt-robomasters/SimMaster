@@ -305,6 +305,8 @@ export interface RenderFrameState {
   arenaId: string;
   venueId: string;
   cameraMode: CameraMode;
+  /** Robot used for camera mounts, including a spectator target. Grants no local control. */
+  viewedRobotId?: number;
   mainCamera: RenderCameraPose;
   /** Optional secondary industrial aimbot camera pose (robot gimbal mount) */
   industrialCamera?: RenderCameraPose;

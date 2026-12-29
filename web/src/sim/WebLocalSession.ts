@@ -2850,7 +2850,7 @@ export class WebLocalSession implements ISimulationSession {
     return assembleRenderFrameState(
       timestampMs, this.arenaId, this.venueId, this.camera.currentMode as CameraMode,
       resolvedCamera, resolvedIndustrial, this.physics.getAllRobotStates(), matchSnap,
-      this.localRobotId, this.isSpectator, this.ballistics.getRenderProjectiles(),
+      this.localRobotId, this.isSpectator, viewedState?.robotId, this.ballistics.getRenderProjectiles(),
       this.propController.toRenderPropState(matchSnap, this.referee),
       this.renderQuality,
     );
