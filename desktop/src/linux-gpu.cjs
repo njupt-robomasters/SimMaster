@@ -59,11 +59,16 @@ function mesaDiscreteGpu(pci, run) {
 
 function detectLinuxGpu({
   drmRoot = '/sys/class/drm', devRoot = '/dev/dri', env = process.env, run = spawnSync,
-  ozone = '', gl = '', angle = '',
+  ozone = '', ozoneHint = '', gl = '', angle = '',
 } = {}) {
-  const session = env.WAYLAND_DISPLAY || env.XDG_SESSION_TYPE === 'wayland' || ozone === 'wayland'
+  const backend = ozone || ozoneHint;
+  const session = env.WAYLAND_DISPLAY || env.XDG_SESSION_TYPE === 'wayland' || backend === 'wayland'
     ? 'wayland' : env.DISPLAY ? 'x11' : 'unknown';
-  const useGlx = session === 'x11' && gl !== 'egl' && (!angle || angle === 'gl');
+  const useGlx = session === 'x11' && (!gl || gl === 'desktop' || gl === 'angle') && (!angle || angle === 'gl');
+  if ((backend && !['auto', 'x11', 'wayland'].includes(backend)) ||
+      /swiftshader|disabled|mock/.test(gl + ' ' + angle)) {
+    return { session, useGlx: false };
+  }
   try {
     const cards = readDrmCards(drmRoot, devRoot);
     const primary = cards.find(c => c.primary);

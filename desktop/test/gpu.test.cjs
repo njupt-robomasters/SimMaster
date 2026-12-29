@@ -85,13 +85,19 @@ test('only a confirmed NVIDIA hybrid applies offload, GLX variables stay on X11'
     __NV_PRIME_RENDER_OFFLOAD: '1', __GLX_VENDOR_LIBRARY_NAME: 'nvidia',
   });
   for (const options of [
-    { ozone: 'wayland' }, { gl: 'egl' }, { angle: 'vulkan' },
+    { ozone: 'wayland' }, { ozoneHint: 'wayland' }, { gl: 'egl' }, { angle: 'vulkan' },
+    { gl: 'egl-angle' },
     { env: { DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0' } },
     { env: { XDG_SESSION_TYPE: 'wayland' } },
   ]) {
     assert.deepEqual(f.configured(options), { __NV_PRIME_RENDER_OFFLOAD: '1' });
   }
-  assert.deepEqual(f.configured({ env: {} }), {});
+  for (const options of [
+    { env: {} }, { ozone: 'headless' }, { gl: 'swiftshader' }, { gl: 'disabled' },
+    { gl: 'angle', angle: 'swiftshader-webgl' },
+  ]) {
+    assert.deepEqual(f.configured(options), {});
+  }
   f.card(4, '10de', 'nvidia', '0000:09:00.0', false);
   assert.deepEqual(f.configured(), {});
 });
