@@ -6,7 +6,9 @@ import { sourceArchiveName } from '../package-qemu-source.mjs';
 for (const rid of ['linux-x64', 'osx-arm64', 'win-x64']) {
   test('source companion matches the desktop build and excludes native artifacts for ' + rid, () => {
     const version = 'SimMaster-20261227-1630-cafef00';
-    assert.equal(sourceArchiveName(version + '-' + rid + '.zip', rid), version + '-qemu-source.zip');
+    const expected = version + '-' + rid + '-qemu-source.zip';
+    assert.equal(sourceArchiveName(version + '-' + rid + '.zip', rid), expected);
+    assert.equal(sourceArchiveName(version.replace('SimMaster-', 'SimMaster-Engine-') + '-' + rid + '.zip', rid), expected);
     assert.throws(() => sourceArchiveName('../' + version + '-' + rid + '.zip', rid));
     assert.throws(() => sourceArchiveName(version + '-web.zip', rid));
     const plan = qemuSourcePlan(rid);

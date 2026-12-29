@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** Companion sources for a desktop ZIP. Only the desktop archive is used as evidence of the shipped build. */
+/** Match the source bundle against the actual desktop and standalone engine ZIPs for one platform. */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -11,12 +11,12 @@ import { createZipArchive, resolvePythonCommand, writeSha256Sums } from './packa
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-function desktopNotice(archive) {
+function packageNotice(archive) {
   const python = resolvePythonCommand();
   const read = [
     'import sys,zipfile',
     'with zipfile.ZipFile(sys.argv[1]) as z:',
-    '    notices = [name for name in z.namelist() if name.endswith("/runtime/qemu/NOTICE")]',
+    '    notices = [name for name in z.namelist() if name == "runtime/qemu/NOTICE" or name.endswith("/runtime/qemu/NOTICE")]',
     '    if len(notices) != 1: raise ValueError("No unique packaged QEMU notice")',
     '    sys.stdout.buffer.write(z.read(notices[0]))',
   ].join('\n');
@@ -26,12 +26,12 @@ function desktopNotice(archive) {
   return p.stdout;
 }
 
-export function sourceArchiveName(desktop, rid) {
+export function sourceArchiveName(app, rid) {
   const suffix = '-' + qemuPlan(rid).rid + '.zip';
-  if (!/^SimMaster-[a-zA-Z0-9_.-]+\.zip$/.test(desktop) || !desktop.endsWith(suffix)) {
-    throw new Error('Expected a SimMaster desktop archive ending in ' + suffix);
+  if (!/^SimMaster-[a-zA-Z0-9_.-]+\.zip$/.test(app) || !app.endsWith(suffix)) {
+    throw new Error('Expected a SimMaster application archive ending in ' + suffix);
   }
-  return desktop.slice(0, -suffix.length) + '-qemu-source.zip';
+  return app.replace(/^SimMaster-Engine-/, 'SimMaster-').slice(0, -4) + '-qemu-source.zip';
 }
 
 async function stageSources(dir, plan, notice) {
@@ -67,7 +67,7 @@ async function stageSources(dir, plan, notice) {
     '',
     'This archive includes the upstream source tarballs, the SimMaster machine, build integration and tests.',
     'See COPYING, COPYING.LIB, LICENSES, the source file headers and the licenses within each archive.',
-    'The SHA-256 manifest is SOURCES.json. The source identifier also appears in the desktop runtime NOTICE.',
+    'The SHA-256 manifest is SOURCES.json. The source identifier also appears in the application runtime NOTICE.',
     '',
     '## Native build',
     '',
@@ -91,12 +91,14 @@ export async function packageQemuSource({ rid, output = 'release' } = {}) {
   const dist = path.resolve(root, output, 'dist');
   const archives = (await fs.readdir(dist)).filter(f =>
     f.startsWith('SimMaster-') && f.endsWith('-' + plan.rid + '.zip'));
-  if (archives.length !== 1) throw new Error('Expected one desktop ZIP for ' + plan.rid + ' in ' + dist);
-  const notice = desktopNotice(path.join(dist, archives[0]));
-  if (!notice.split(/\r?\n/).includes('Source SHA-256 ' + plan.id)) {
-    throw new Error('Desktop QEMU sources differ from this tree. Rebuild QEMU and its desktop package together.');
+  const names = new Set(archives.map(file => sourceArchiveName(file, plan.rid)));
+  if (names.size !== 1) throw new Error('Expected one release version for ' + plan.rid + ' in ' + dist);
+  const notices = new Set(archives.map(file => packageNotice(path.join(dist, file))));
+  const [notice] = notices;
+  if (notices.size !== 1 || !notice.split(/\r?\n/).includes('Source SHA-256 ' + plan.id)) {
+    throw new Error('QEMU sources differ from the application archives. Rebuild QEMU and its packages together.');
   }
-  const archive = path.join(dist, sourceArchiveName(archives[0], plan.rid));
+  const archive = path.join(dist, [...names][0]);
   const staging = await fs.mkdtemp(path.join(root, 'build', 'qemu', 'source-'));
   try {
     await stageSources(staging, plan, notice);
