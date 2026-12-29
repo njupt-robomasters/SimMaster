@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { qemuPlan, qemuSourcePlan } from './build-qemu.mjs';
-import { createZipArchive, resolvePythonCommand, writeSha256Sums } from './package-desktop.mjs';
+import { createZipArchive, pruneOldDistArchives, resolvePythonCommand, writeSha256Sums } from './package-desktop.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
@@ -86,6 +86,16 @@ async function stageSources(dir, plan, notice) {
   ].join('\n') + '\n');
 }
 
+export async function publishSourceArchive(staging, dist, app, rid) {
+  const name = sourceArchiveName(app, rid);
+  const archive = path.join(dist, name);
+  await createZipArchive(staging, archive);
+  // Keep other platforms intact when local builds reuse the same dist directory.
+  await pruneOldDistArchives(dist, new RegExp('^SimMaster-[\\w.+-]+-' + rid + '-qemu-source\\.zip$', 'i'), name);
+  await writeSha256Sums(dist);
+  return archive;
+}
+
 export async function packageQemuSource({ rid, output = 'release' } = {}) {
   const plan = qemuSourcePlan(rid);
   const dist = path.resolve(root, output, 'dist');
@@ -98,13 +108,10 @@ export async function packageQemuSource({ rid, output = 'release' } = {}) {
   if (notices.size !== 1 || !notice.split(/\r?\n/).includes('Source SHA-256 ' + plan.id)) {
     throw new Error('QEMU sources differ from the application archives. Rebuild QEMU and its packages together.');
   }
-  const archive = path.join(dist, [...names][0]);
   const staging = await fs.mkdtemp(path.join(root, 'build', 'qemu', 'source-'));
   try {
     await stageSources(staging, plan, notice);
-    await createZipArchive(staging, archive);
-    await writeSha256Sums(dist);
-    return archive;
+    return await publishSourceArchive(staging, dist, archives[0], plan.rid);
   } finally {
     await fs.rm(staging, { recursive: true, force: true });
   }
