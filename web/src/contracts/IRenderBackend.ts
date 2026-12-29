@@ -71,6 +71,13 @@ export function exposureEvToMs(exposureEv: number): number {
   return Number(clampedMs.toFixed(2));
 }
 
+export interface RobotAppearanceConfig {
+  /** Optional procedural robot plate surface finish (defaults to carbon weave) */
+  plateFinish?: RobotPlateFinish;
+  /** Optional procedural robot CNC metal finish (defaults to dark anodized) */
+  cncFinish?: RobotCncFinish;
+}
+
 export interface RenderQualityConfig {
   preset: QualityPreset;
   renderScale: number; // 0.5 .. 1.5
@@ -93,10 +100,6 @@ export interface RenderQualityConfig {
   /** Toggle to preview the industrial aimbot camera (Hikvision view) in main viewport */
   previewAimbotCamera: boolean;
   showOverheadHealthBars: boolean;
-  /** Optional procedural robot plate surface finish (defaults to carbon weave) */
-  plateFinish?: RobotPlateFinish;
-  /** Optional procedural robot CNC metal finish (defaults to dark anodized) */
-  cncFinish?: RobotCncFinish;
   /** Optional vertical camera field-of-view in degrees (45..105, defaults to 68) */
   cameraFovDeg?: number;
 }
@@ -345,13 +348,16 @@ export interface IIndustrialCameraSource {
 }
 
 /** Fraction of arena asset decode and assembly work completed, before shader compilation. */
+export type RobotModelProgress = (phase: 'loading' | 'decoding' | 'ready' | 'failed') => void;
+
 export type ArenaDecodeProgress = (fraction01: number, currentFile: string) => void;
 
 export interface IRenderBackend {
   readonly id: RenderBackendId;
   init(canvas: HTMLCanvasElement, quality: RenderQualityConfig): Promise<void>;
   loadArena(arenaId: string, venueId: string, onDecode?: ArenaDecodeProgress): Promise<void>;
-  ensureRobotModel(profileId: string): Promise<void>;
+  ensureRobotModel(profileId: string, onProgress?: RobotModelProgress): Promise<void>;
+  setRobotAppearance?(appearance: RobotAppearanceConfig): void;
   setQuality(quality: RenderQualityConfig): void;
   resize(width: number, height: number, dpr: number): void;
   render(frame: RenderFrameState): void;

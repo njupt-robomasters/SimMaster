@@ -965,7 +965,7 @@ export class AssetModelLoader {
    * and automatically self-heals corrupt cached `blob:` GLBs by evicting the bad entry from
    * `simmaster-assets` and retrying once directly from network origin (`?v=<sha8>`).
    */
-  async loadGlb(relPath: string): Promise<GLTF> {
+  async loadGlb(relPath: string, onDecode?: () => void): Promise<GLTF> {
     const key = normalizeAssetPath(relPath);
     const cached = this.glbCache.get(key);
     if (cached) return cached;
@@ -1064,6 +1064,7 @@ export class AssetModelLoader {
           throw new Error(`Failed to fetch GLB '${key}' (${resp.status} ${resp.statusText})`);
         }
         const buffer = await resp.arrayBuffer();
+        onDecode?.();
         return parseGlbBuffer(buffer, forceOriginExternal);
       };
 

@@ -1172,6 +1172,23 @@ export class AssetManager {
     }
   }
 
+  watchFile(path: string, observer: (received: number, total: number) => void): () => void {
+    return this.transfers.watch(normalizeAssetPath(path), observer);
+  }
+
+  async prefetchRobotModel(profileId: string, signal: AbortSignal): Promise<void> {
+    if (this.localBundledMode) return;
+    const path = `robots/${profileId}/model/robot.glb`;
+    const file = this.filesByPath.get(path);
+    if (!file) return;
+    const lifetime = AbortSignal.any([signal, this.cacheLifetime.signal]);
+    const cached = await this.storage.getRecord(path);
+    lifetime.throwIfAborted();
+    if (!cached || !matchesAsset(cached, file)) {
+      await this.downloadAndCache(file, lifetime, undefined, undefined, 'low');
+    }
+  }
+
   async getBlob(relPath: string): Promise<Blob | null> {
     const normalized = normalizeAssetPath(relPath);
     if (this.localBundledMode) {

@@ -15,6 +15,19 @@ interface Transfer {
 /** A preview or music player can start reading the same file as a bundle download.
  * Share the verified write, and stop the network request when the last reader cancels. */
 export class AssetTransfers {
+  private readonly watchers = new Map<string, Set<(received: number, total: number) => void>>();
+
+  watch(path: string, observer: (received: number, total: number) => void): () => void {
+    const group = this.watchers.get(path) ?? new Set();
+    group.add(observer);
+    this.watchers.set(path, group);
+    const current = this.active.get(path);
+    if (current) observer(current.received, current.entry.sizeBytes);
+    return () => {
+      if (group.delete(observer) && !group.size) this.watchers.delete(path);
+    };
+  }
+
   private readonly active = new Map<string, Transfer>();
 
   async get(entry: AssetFileEntry, signal: AbortSignal, download: Download, onChunk?: Progress): Promise<Blob> {
@@ -46,6 +59,9 @@ export class AssetTransfers {
       entry, controller, listeners, received: 0,
       result: Promise.resolve().then(() => download(controller.signal, (delta) => {
         transfer.received += delta;
+        if (this.active.get(entry.path) === transfer) {
+          this.watchers.get(entry.path)?.forEach((notify) => notify(transfer.received, entry.sizeBytes));
+        }
         for (const listener of listeners) listener(delta);
       })).finally(() => {
         if (this.active.get(entry.path) === transfer) this.active.delete(entry.path);

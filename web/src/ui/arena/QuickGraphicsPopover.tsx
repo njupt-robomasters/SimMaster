@@ -8,8 +8,6 @@ import type {
   RenderBackendId,
   RenderQualityConfig,
   RenderStats,
-  RobotCncFinish,
-  RobotPlateFinish,
   VenueId,
 } from '@/contracts';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
@@ -242,18 +240,6 @@ const DEFAULT_CAMERA_FOV_DEG = 68;
 const MIN_CAMERA_FOV_DEG = 45;
 const MAX_CAMERA_FOV_DEG = 105;
 
-const PLATE_FINISH_OPTIONS: Array<{ value: RobotPlateFinish; label: string }> = [
-  { value: 'carbon', label: '3K 碳纤' },
-  { value: 'matte', label: '黑玻纤' },
-  { value: 'green', label: '绿 FR-4' },
-  { value: 'amber', label: '琥珀' },
-];
-
-const CNC_FINISH_OPTIONS: Array<{ value: RobotCncFinish; label: string }> = [
-  { value: 'anodized', label: '黑色阳极氧化' },
-  { value: 'raw', label: '本色拉丝铝' },
-];
-
 /**
  * Top-right Quick Graphics popover sharing preset/ISP helpers with `SettingsGraphicsTab`.
  */
@@ -373,8 +359,7 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
     typeof renderQuality.cameraFovDeg === 'number' && Number.isFinite(renderQuality.cameraFovDeg)
       ? Math.min(MAX_CAMERA_FOV_DEG, Math.max(MIN_CAMERA_FOV_DEG, Math.round(renderQuality.cameraFovDeg)))
       : DEFAULT_CAMERA_FOV_DEG;
-  const plateFinish: RobotPlateFinish = renderQuality.plateFinish ?? 'carbon';
-  const cncFinish: RobotCncFinish = renderQuality.cncFinish ?? 'anodized';
+
 
   const handleCameraFovChange = (nextFov: number) => {
     const clamped = Math.min(
@@ -572,26 +557,6 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
                       )
                     }
                   />
-                </div>
-                <div className="pt-1 border-t border-[#1D3048] space-y-1.5" data-surface-finish-controls>
-                  <div className="space-y-1">
-                    <div className="text-[10.5px] text-[#95ABC6]">战车板材</div>
-                    <NativeSegmentedSelector<RobotPlateFinish>
-                      height={23}
-                      value={plateFinish}
-                      options={PLATE_FINISH_OPTIONS}
-                      onChange={(nextPlate) => patchRenderQuality({ plateFinish: nextPlate })}
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <div className="text-[10.5px] text-[#95ABC6]">战车 CNC 件</div>
-                    <NativeSegmentedSelector<RobotCncFinish>
-                      height={23}
-                      value={cncFinish}
-                      options={CNC_FINISH_OPTIONS}
-                      onChange={(nextCnc) => patchRenderQuality({ cncFinish: nextCnc })}
-                    />
-                  </div>
                 </div>
                 {!isNativeRenderActive && (
                   <div className="pt-1 border-t border-[#1D3048] space-y-1">

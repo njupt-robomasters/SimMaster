@@ -1117,7 +1117,7 @@ export class MultiplayerSessionBridge {
     }
   }
 
-  private pumpAuthoritativeMatchTick(nowMs: number): void {
+  private pumpAuthoritativeMatchTick(nowMs: number, resetAudio = false): void {
     if (this.mp.getHostMigrationController().isMutationFrozen()) return;
     const matchSnap = this.session.getLatestMatchSnapshot();
     const fence = this.mp.getAuthorityFence();
@@ -1131,7 +1131,7 @@ export class MultiplayerSessionBridge {
       arenaEpoch: effectiveArenaEpoch,
       referee: this.session.getRefereeEngine(),
     });
-    this.mp.publishAuthoritativeMatchTick(tick);
+    this.mp.publishAuthoritativeMatchTick(tick, resetAudio);
   }
 
   private pumpRestingShots(nowMs: number): void {
@@ -1393,7 +1393,7 @@ export class MultiplayerSessionBridge {
       }
     }
     this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
-    this.pumpAuthoritativeMatchTick(this.nowFn());
+    this.pumpAuthoritativeMatchTick(this.nowFn(), decoded.action === 'reset');
   }
 
   private handleInboundPlayerAction(senderPeerId: string, req: PlayerActionReqMsg): void {

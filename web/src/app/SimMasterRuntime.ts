@@ -88,7 +88,7 @@ export class SimMasterRuntime {
   readonly sessionBridge: MultiplayerSessionBridge;
   readonly engineBridge: LocalEngineBridge;
 
-  private readonly assets: AssetManager;
+  readonly assets: AssetManager;
   private readonly shell: PlatformShellAdapter;
   private readonly visualReadyTimeoutMs: number;
   private readonly coldBootVisualReadyTimeoutMs: number;
@@ -270,6 +270,7 @@ export class SimMasterRuntime {
     }
     this.unsubscribePersist?.();
     this.unsubscribeBgmSync?.();
+    audioManager.setRoomAudioAnchor(null);
     this.unsubscribeAssetProgress?.();
     this.cancelActiveAssetLoad();
     this.sessionBridge.stop();
@@ -1369,6 +1370,7 @@ export class SimMasterRuntime {
           const defaultKeyBindings = { ...NATIVE_KEY_BINDINGS };
           const defaultLanguage = detectInitialLanguagePreference();
           useAppStore.setState({
+            robotAppearance: {},
             renderQuality: defaultRenderQuality,
             audioConfig: defaultAudioConfig,
             keyBindings: defaultKeyBindings,

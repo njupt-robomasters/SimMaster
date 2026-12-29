@@ -38,6 +38,13 @@ class LazyRenderBackendProxy implements IRenderBackend {
   private instance: IRenderBackend | null = null;
   private pending: Promise<IRenderBackend> | null = null;
   private disposed = false;
+  private appearance: import('@/contracts').RobotAppearanceConfig = {};
+
+  setRobotAppearance(appearance: import('@/contracts').RobotAppearanceConfig): void {
+    this.appearance = appearance;
+    this.instance?.setRobotAppearance?.(appearance);
+  }
+
   private pendingQuality: RenderQualityConfig | null = null;
   private pendingResize: { width: number; height: number; dpr: number } | null = null;
 
@@ -72,6 +79,7 @@ class LazyRenderBackendProxy implements IRenderBackend {
       inst.dispose();
       return;
     }
+    inst.setRobotAppearance?.(this.appearance);
     await inst.init(canvas, this.pendingQuality ?? quality);
     if (this.disposed) {
       inst.dispose();
@@ -89,9 +97,9 @@ class LazyRenderBackendProxy implements IRenderBackend {
     await inst.loadArena(arenaId, venueId, onDecode);
   }
 
-  async ensureRobotModel(profileId: string): Promise<void> {
+  async ensureRobotModel(profileId: string, onProgress?: import('@/contracts').RobotModelProgress): Promise<void> {
     const inst = await this.ensureLoaded();
-    await inst.ensureRobotModel(profileId);
+    await inst.ensureRobotModel(profileId, onProgress);
   }
 
   setQuality(quality: RenderQualityConfig): void {

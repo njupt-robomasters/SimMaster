@@ -760,6 +760,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
 
     const progressEvents: Array<AssetLoadProgress | null> = [];
     const unsubProgress = runtime.subscribeLoadProgress((p) => progressEvents.push(p));
+    progressEvents.length = 0; // The subscription replays the current boot snapshot.
 
     const selectedSeats: number[] = [];
     const stopTrackingSeats = useAppStore.subscribe((state, previous) => {
@@ -780,19 +781,8 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
       null,
     );
 
-    // Immediately on click tick BEFORE rAF fires:
-    // Non-blocking progress bar (15%) is already emitted and heavy model load has NOT blocked the click frame!
-    expect(
-      progressEvents.some(
-        (e) =>
-          e !== null &&
-          !e.isBlocking &&
-          !e.canCancel &&
-          e.percent === 15 &&
-          e.phaseLabel === '正在部署战车…' &&
-          e.currentFile === 'robots/wheel_leg/model/robot.glb',
-      ),
-    ).toBe(true);
+    // A cached switch must not flash the loading overlay.
+    expect(progressEvents.filter(Boolean)).toHaveLength(0);
     expect(ensuredProfiles).toHaveLength(0);
     expect(rafQueue.length).toBeGreaterThanOrEqual(1);
 
@@ -806,17 +796,7 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
     expect(selectedSeats).toEqual([3]);
 
     expect(ensuredProfiles).toContain('wheel_leg');
-    expect(
-      progressEvents.some(
-        (e) => e !== null && !e.isBlocking && e.percent === 45 && e.phaseLabel === '正在加载战车模型与物理…',
-      ),
-    ).toBe(true);
-    expect(
-      progressEvents.some(
-        (e) => e !== null && !e.isBlocking && e.percent === 100 && e.phaseLabel === '战车已就绪',
-      ),
-    ).toBe(true);
-    expect(progressEvents[progressEvents.length - 1]).toBeNull();
+    expect(progressEvents.filter(Boolean)).toHaveLength(0);
 
     // Multiplayer seat synced for robot login (robotId=3, role=0, profileId='wheel_leg')
     expect(selectSeatSpy).toHaveBeenCalledWith(3, 0, 'wheel_leg');

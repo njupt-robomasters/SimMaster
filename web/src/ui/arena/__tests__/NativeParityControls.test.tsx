@@ -127,7 +127,7 @@ describe('Native Parity UI & Controls Suite', () => {
     );
   });
 
-  it('2. QuickGraphicsPopover wires FOV (45°-105°) in 成像细节 and plateFinish/cncFinish in 画质细节 without cluttering collapsed presets', () => {
+  it('2. QuickGraphicsPopover wires FOV (45°-105°) in 成像细节 and separates appearance into robot controls without cluttering collapsed presets', () => {
     const collapsed = mount(<QuickGraphicsPopover onClose={() => {}} />);
     expect(collapsed.textContent).not.toContain('视场角 (FOV)');
     expect(collapsed.textContent).not.toContain('战车板材');
@@ -145,7 +145,7 @@ describe('Native Parity UI & Controls Suite', () => {
       />,
     );
     expect(expanded.querySelector('[data-quality-details-panel]')).not.toBeNull();
-    expect(expanded.querySelector('[data-surface-finish-controls]')).not.toBeNull();
+    expect(expanded.querySelector('[data-surface-finish-controls]')).toBeNull();
     expect(expanded.querySelector('[data-camera-fov-section]')).not.toBeNull();
 
     // Adjust FOV slider -> updates renderQuality.cameraFovDeg
@@ -153,17 +153,25 @@ describe('Native Parity UI & Controls Suite', () => {
     setRangeValue(fovSlider, '84');
     expect(useAppStore.getState().renderQuality.cameraFovDeg).toBe(84);
 
+    act(() => root!.unmount());
+    hostEl!.remove();
+    root = null;
+    hostEl = null;
+    const quality = useAppStore.getState().renderQuality;
+    const panel = mount(<QuickSimPopover onClose={vi.fn()} />);
+    expect(panel.querySelector('[data-surface-finish-controls]')).not.toBeNull();
     // Switch plateFinish -> green FR-4, cncFinish -> raw brushed aluminum
-    const greenBtn = Array.from(expanded.querySelectorAll('button[role="tab"]')).find(
+    const greenBtn = Array.from(panel.querySelectorAll('button[role="tab"]')).find(
       (b) => b.textContent?.trim() === '绿 FR-4',
     ) ?? null;
-    const rawBtn = Array.from(expanded.querySelectorAll('button[role="tab"]')).find(
+    const rawBtn = Array.from(panel.querySelectorAll('button[role="tab"]')).find(
       (b) => b.textContent?.trim() === '本色拉丝铝',
     ) ?? null;
     click(greenBtn);
     click(rawBtn);
-    expect(useAppStore.getState().renderQuality.plateFinish).toBe('green');
-    expect(useAppStore.getState().renderQuality.cncFinish).toBe('raw');
+    expect(useAppStore.getState().renderQuality).toBe(quality);
+    expect(useAppStore.getState().robotAppearance.plateFinish).toBe('green');
+    expect(useAppStore.getState().robotAppearance.cncFinish).toBe('raw');
   });
 
   it('3. PlayerSettingsPanelView removes hollow vsync/videoDecode/linkStatus, disables 信道配置 like .NET parity, and wires real 4-card 1380px controls', () => {

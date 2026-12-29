@@ -1229,115 +1229,133 @@ export class RobotVisualRigManager {
   }
 
   /** Preload a robot profile (`robot.json`, `materials.json`, `physics/mujoco.xml`, `robot.glb`). */
-  async ensureRobotModel(profileId: string): Promise<void> {
-    if (!profileId || this.profiles.has(profileId)) return;
-    await this.loadProfileInternal(profileId);
+  async ensureRobotModel(profileId: string, progress?: import('@/contracts').RobotModelProgress): Promise<void> {
+    if (!profileId || this.profiles.has(profileId)) {
+      progress?.('ready');
+      return;
+    }
+    progress?.('loading');
+    this.failedProfiles.delete(profileId);
+    if (progress) this.observers.set(profileId, progress);
+    try {
+      const model = await this.loadProfileInternal(profileId);
+      if (this.disposed) return;
+      progress?.(model ? 'ready' : 'failed');
+      if (!model) throw new Error(`Missing robot model: ${profileId}`);
+    } finally {
+      if (this.observers.get(profileId) === progress) this.observers.delete(profileId);
+    }
   }
+
+  private readonly observers = new Map<string, import('@/contracts').RobotModelProgress>();
+  private readonly failedProfiles = new Set<string>();
 
   private loadProfileInternal(profileId: string): Promise<LoadedRobotProfile | null> {
     const existing = this.loadingProfiles.get(profileId);
     if (existing) return existing;
-
-    const promise = (async (): Promise<LoadedRobotProfile | null> => {
-      try {
-        if (this.disposed) return null;
-        const baseDir = `robots/${profileId}`;
-        const manifest = await this.loader.loadJson<RobotManifestJson>(`${baseDir}/robot.json`);
-        if (this.disposed) return null;
-        const materialsRel = normalizeAssetPath(
-          `${baseDir}/${manifest.materialsPath ?? 'model/materials.json'}`,
-        );
-        const visualRel = normalizeAssetPath(
-          `${baseDir}/${manifest.visualPath ?? 'model/robot.glb'}`,
-        );
-        const physicsRel = normalizeAssetPath(
-          `${baseDir}/${manifest.physicsPath ?? 'physics/mujoco.xml'}`,
-        );
-
-        const [materialsCfg, gltf, xmlText] = await Promise.all([
-          this.loader.loadJson<RobotMaterialsJson>(materialsRel),
-          this.loader.loadGlb(visualRel),
-          this.loader.loadText(physicsRel).catch(() => ''),
-        ]);
-        if (this.disposed) return null;
-
-        const xmlPivotsThree = xmlText
-          ? parseRobotXmlBodyPivots(xmlText)
-          : new Map<string, THREE.Vector3>();
-        const templateRoot = gltf.scene;
-        templateRoot.updateMatrixWorld(true);
-        const matMap = materialsCfg.materials ?? {};
-        const ownedGeometries: THREE.BufferGeometry[] = [];
-        const rearLedInverted = Boolean(manifest.mounts?.rearLed?.inverted);
-        let detectedHealthUvReversed: boolean | null = null;
-
-        // Synthesize missing/degenerate UVs once on template meshes (health_bar, plate, cnc)
-        // using real-meter worldScale so quantized GLB links keep uniform weave density.
-        templateRoot.traverse((obj) => {
-          if (!(obj instanceof THREE.Mesh)) return;
-          obj.castShadow = true;
-          obj.receiveShadow = true;
-
-          const firstMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
-          if (!firstMat) return;
-          const group = matMap[firstMat.name]?.materialGroup ?? inferMaterialGroupFromName(firstMat.name);
-          if (group === 'health_bar') {
-            synthesizeHealthBarUvs(obj, ownedGeometries);
-            const detected = detectHealthBarUvReversed(obj);
-            if (detected !== null) {
-              detectedHealthUvReversed = detected;
-            }
-          } else if (group === 'plate') {
-            synthesizeBoxProjectedUvs(obj, 39, ownedGeometries);
-          } else if (group === 'cnc') {
-            synthesizeBoxProjectedUvs(obj, 28, ownedGeometries);
-          }
-        });
-
-        const bodyHeightM = manifest.standingPose?.bodyHeightM ?? 0.56;
-        const baseHeightM =
-          typeof manifest.standingPose?.baseHeightM === 'number' &&
-          Number.isFinite(manifest.standingPose.baseHeightM)
-            ? manifest.standingPose.baseHeightM
-            : 0;
-        const roofHeightM = Math.max(0.15, bodyHeightM - baseHeightM);
-        const collisionRadiusM =
-          typeof manifest.standingPose?.collisionRadiusM === 'number' &&
-          Number.isFinite(manifest.standingPose.collisionRadiusM) &&
-          manifest.standingPose.collisionRadiusM > 0.05
-            ? manifest.standingPose.collisionRadiusM
-            : 0.3;
-
-        const loaded: LoadedRobotProfile = {
-          profileId,
-          manifest,
-          materialsCfg,
-          xmlPivotsThree,
-          templateRoot,
-          ownedGeometries,
-          baseHeightM,
-          bodyHeightM,
-          roofHeightM,
-          collisionRadiusM,
-          rearLedInverted,
-          healthBarUvReversed: detectedHealthUvReversed ?? rearLedInverted,
-          gimbalYawJointName: manifest.joints?.gimbalYaw?.joint ?? null,
-          gimbalPitchJointName: manifest.joints?.gimbalPitch?.joint ?? null,
-          fpvMountLinkName: manifest.mounts?.fpv?.mountLink ?? null,
-        };
-
-        this.profiles.set(profileId, loaded);
-        return loaded;
-      } catch (err) {
-        console.warn(`[RobotVisualRig] Failed to load robot profile '${profileId}':`, err);
-        return null;
-      } finally {
-        this.loadingProfiles.delete(profileId);
+    const pending = this.readProfile(profileId).catch(async () => {
+      await new Promise((done) => setTimeout(done, 250));
+      return this.readProfile(profileId);
+    }).catch((error) => {
+      if (!this.disposed) {
+        this.failedProfiles.add(profileId);
+        console.warn(`[RobotVisualRig] Failed to load robot profile '${profileId}':`, error);
       }
-    })();
+      return null;
+    }).finally(() => this.loadingProfiles.delete(profileId));
+    this.loadingProfiles.set(profileId, pending);
+    return pending;
+  }
 
-    this.loadingProfiles.set(profileId, promise);
-    return promise;
+  private async readProfile(profileId: string): Promise<LoadedRobotProfile | null> {
+    if (this.disposed) return null;
+    const baseDir = `robots/${profileId}`;
+    const manifest = await this.loader.loadJson<RobotManifestJson>(`${baseDir}/robot.json`);
+    if (this.disposed) return null;
+    const materialsRel = normalizeAssetPath(
+      `${baseDir}/${manifest.materialsPath ?? 'model/materials.json'}`,
+    );
+    const visualRel = normalizeAssetPath(
+      `${baseDir}/${manifest.visualPath ?? 'model/robot.glb'}`,
+    );
+    const physicsRel = normalizeAssetPath(
+      `${baseDir}/${manifest.physicsPath ?? 'physics/mujoco.xml'}`,
+    );
+
+    const [materialsCfg, gltf, xmlText] = await Promise.all([
+      this.loader.loadJson<RobotMaterialsJson>(materialsRel),
+      this.loader.loadGlb(visualRel, () => this.observers.get(profileId)?.('decoding')),
+      this.loader.loadText(physicsRel).catch(() => ''),
+    ]);
+    if (this.disposed) return null;
+
+    const xmlPivotsThree = xmlText
+      ? parseRobotXmlBodyPivots(xmlText)
+      : new Map<string, THREE.Vector3>();
+    const templateRoot = gltf.scene;
+    templateRoot.updateMatrixWorld(true);
+    const matMap = materialsCfg.materials ?? {};
+    const ownedGeometries: THREE.BufferGeometry[] = [];
+    const rearLedInverted = Boolean(manifest.mounts?.rearLed?.inverted);
+    let detectedHealthUvReversed: boolean | null = null;
+
+    // Synthesize missing/degenerate UVs once on template meshes (health_bar, plate, cnc)
+    // using real-meter worldScale so quantized GLB links keep uniform weave density.
+    templateRoot.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+
+      const firstMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+      if (!firstMat) return;
+      const group = matMap[firstMat.name]?.materialGroup ?? inferMaterialGroupFromName(firstMat.name);
+      if (group === 'health_bar') {
+        synthesizeHealthBarUvs(obj, ownedGeometries);
+        const detected = detectHealthBarUvReversed(obj);
+        if (detected !== null) {
+          detectedHealthUvReversed = detected;
+        }
+      } else if (group === 'plate') {
+        synthesizeBoxProjectedUvs(obj, 39, ownedGeometries);
+      } else if (group === 'cnc') {
+        synthesizeBoxProjectedUvs(obj, 28, ownedGeometries);
+      }
+    });
+
+    const bodyHeightM = manifest.standingPose?.bodyHeightM ?? 0.56;
+    const baseHeightM =
+      typeof manifest.standingPose?.baseHeightM === 'number' &&
+      Number.isFinite(manifest.standingPose.baseHeightM)
+        ? manifest.standingPose.baseHeightM
+        : 0;
+    const roofHeightM = Math.max(0.15, bodyHeightM - baseHeightM);
+    const collisionRadiusM =
+      typeof manifest.standingPose?.collisionRadiusM === 'number' &&
+      Number.isFinite(manifest.standingPose.collisionRadiusM) &&
+      manifest.standingPose.collisionRadiusM > 0.05
+        ? manifest.standingPose.collisionRadiusM
+        : 0.3;
+
+    const loaded: LoadedRobotProfile = {
+      profileId,
+      manifest,
+      materialsCfg,
+      xmlPivotsThree,
+      templateRoot,
+      ownedGeometries,
+      baseHeightM,
+      bodyHeightM,
+      roofHeightM,
+      collisionRadiusM,
+      rearLedInverted,
+      healthBarUvReversed: detectedHealthUvReversed ?? rearLedInverted,
+      gimbalYawJointName: manifest.joints?.gimbalYaw?.joint ?? null,
+      gimbalPitchJointName: manifest.joints?.gimbalPitch?.joint ?? null,
+      fpvMountLinkName: manifest.mounts?.fpv?.mountLink ?? null,
+    };
+
+    this.profiles.set(profileId, loaded);
+    return loaded;
   }
 
   private ensureStickerTexture(stickerNum: number): THREE.Texture | null {
@@ -1390,7 +1408,7 @@ export class RobotVisualRigManager {
       this.seenRobotIds.add(r.robotId);
       const profile = this.profiles.get(r.profileId);
 
-      if (!profile && r.profileId && !r.isPlaceholder) {
+      if (!profile && r.profileId && !r.isPlaceholder && !this.failedProfiles.has(r.profileId)) {
         void this.loadProfileInternal(r.profileId);
       }
 
@@ -2077,6 +2095,8 @@ export class RobotVisualRigManager {
     }
     this.profiles.clear();
     this.loadingProfiles.clear();
+    this.failedProfiles.clear();
+    this.observers.clear();
     this.stickerTextures.clear();
     this.loadingStickers.clear();
 

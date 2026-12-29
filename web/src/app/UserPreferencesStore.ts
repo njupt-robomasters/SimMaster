@@ -10,6 +10,7 @@ import {
   type QualityPreset,
   type RenderBackendId,
   type RenderQualityConfig,
+  type RobotAppearanceConfig,
   type RobotCncFinish,
   type RobotPlateFinish,
 } from '@/contracts';
@@ -73,6 +74,7 @@ export interface PersistedAlgorithmPeripheralsPrefs {
 export interface UserPreferencesV1 {
   version: 1;
   renderQuality?: Partial<RenderQualityConfig>;
+  robotAppearance?: RobotAppearanceConfig;
   activeRenderBackendId?: RenderBackendId;
   keyBindings?: Partial<NativeKeyBindingsConfig>;
   playerPrefs?: PersistedPlayerPrefs;
@@ -86,6 +88,7 @@ export interface UserPreferencesV1 {
 
 export interface UserPreferencesPatch {
   renderQuality?: Partial<RenderQualityConfig>;
+  robotAppearance?: RobotAppearanceConfig;
   activeRenderBackendId?: RenderBackendId;
   keyBindings?: Partial<NativeKeyBindingsConfig>;
   playerPrefs?: PersistedPlayerPrefs;
@@ -212,6 +215,24 @@ function sanitizeImagingPreset(
   return hasAny ? out : undefined;
 }
 
+function sanitizeAppearance(raw: unknown): RobotAppearanceConfig | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const out: RobotAppearanceConfig = {};
+  if (
+    typeof raw.plateFinish === 'string' &&
+    VALID_PLATE_FINISHES.has(raw.plateFinish as RobotPlateFinish)
+  ) {
+    out.plateFinish = raw.plateFinish as RobotPlateFinish;
+  }
+  if (
+    typeof raw.cncFinish === 'string' &&
+    VALID_CNC_FINISHES.has(raw.cncFinish as RobotCncFinish)
+  ) {
+    out.cncFinish = raw.cncFinish as RobotCncFinish;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 function sanitizeRenderQuality(raw: unknown): Partial<RenderQualityConfig> | undefined {
   if (!isPlainObject(raw)) return undefined;
   const out: Partial<RenderQualityConfig> = {};
@@ -264,18 +285,6 @@ function sanitizeRenderQuality(raw: unknown): Partial<RenderQualityConfig> | und
   const showOverheadHealthBars = asBoolean(raw.showOverheadHealthBars);
   if (showOverheadHealthBars !== undefined) out.showOverheadHealthBars = showOverheadHealthBars;
 
-  if (
-    typeof raw.plateFinish === 'string' &&
-    VALID_PLATE_FINISHES.has(raw.plateFinish as RobotPlateFinish)
-  ) {
-    out.plateFinish = raw.plateFinish as RobotPlateFinish;
-  }
-  if (
-    typeof raw.cncFinish === 'string' &&
-    VALID_CNC_FINISHES.has(raw.cncFinish as RobotCncFinish)
-  ) {
-    out.cncFinish = raw.cncFinish as RobotCncFinish;
-  }
   const cameraFovDeg = clampInt(raw.cameraFovDeg, 45, 105);
   if (cameraFovDeg !== undefined) out.cameraFovDeg = cameraFovDeg;
 
@@ -455,6 +464,8 @@ function sanitizePreferencesRecord(raw: unknown): UserPreferencesV1 {
   const out: UserPreferencesV1 = { version: 1 };
   if (!isPlainObject(raw)) return out;
 
+  const appearance = sanitizeAppearance(raw.robotAppearance);
+  if (appearance) out.robotAppearance = appearance;
   const renderQuality = sanitizeRenderQuality(raw.renderQuality);
   if (renderQuality) out.renderQuality = renderQuality;
 
@@ -522,6 +533,7 @@ export function patchUserPreferences(
   const current = readUserPreferences(storage);
   const mergedRaw: UserPreferencesV1 = {
     version: 1,
+    robotAppearance: { ...current.robotAppearance, ...patch.robotAppearance },
     ...(current.renderQuality || patch.renderQuality
       ? {
           renderQuality: {

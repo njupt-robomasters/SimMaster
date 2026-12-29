@@ -603,6 +603,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       this.isWebGpuActive,
       this.maxAnisotropy,
     );
+    this.setRobotAppearance(this.appearance);
     this.floorReflector = new SimulatedFloorReflector(this.scene, this.isWebGpuActive);
     this.arenaManager.setEnvironmentListener((envMap) => {
       this.robotManager?.setEnvironment(envMap);
@@ -1255,9 +1256,16 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     options.onStage?.(1, '渲染管线预热完成', '渲染管线已就绪');
   }
 
-  async ensureRobotModel(profileId: string): Promise<void> {
+  async ensureRobotModel(profileId: string, onProgress?: import('@/contracts').RobotModelProgress): Promise<void> {
     if (this.disposed || !this.robotManager) return;
-    await this.robotManager.ensureRobotModel(profileId);
+    await this.robotManager.ensureRobotModel(profileId, onProgress);
+  }
+
+  private appearance: import('@/contracts').RobotAppearanceConfig = {};
+
+  setRobotAppearance(appearance: import('@/contracts').RobotAppearanceConfig): void {
+    this.appearance = appearance;
+    this.robotManager?.setSurfaceFinishes(appearance.plateFinish, appearance.cncFinish);
   }
 
   setQuality(quality: RenderQualityConfig): void {
@@ -1314,7 +1322,6 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     }
 
     this.applyZeroLagShadowToggle(shadowsEnabled);
-    this.robotManager?.setSurfaceFinishes(this.quality.plateFinish, this.quality.cncFinish);
   }
 
   /**
@@ -1448,7 +1455,6 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     if (this.canvas?.style && this.canvas.style.filter !== 'none') {
       this.canvas.style.filter = 'none';
     }
-    this.robotManager?.setSurfaceFinishes(q.plateFinish, q.cncFinish);
 
     const desiredArenaKey = `${frame.arenaId}|${frame.venueId}`;
     if (this.arenaLoadInFlight === 0 && frame.arenaId && desiredArenaKey !== this.pendingArenaKey) {

@@ -1,3 +1,4 @@
+import { RobotModelTasks } from './runtime/RobotModelTasks';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import {
   type ArenaId, type CameraMode, type ControlSource, type HostMigrationSnapshot, type IRenderBackend, type MatchRobotSnapshot,
@@ -604,6 +605,7 @@ export function generateMid360ScanBatch(params: {
  */
 export class ArenaViewportController {
   private readonly runtime: SimMasterRuntime;
+  private readonly models: RobotModelTasks;
   private readonly backendFactory: RenderBackendFactoryLike;
   private readonly nowFn: () => number;
   private readonly callbacks: ArenaViewportControllerCallbacks;
@@ -662,6 +664,7 @@ export class ArenaViewportController {
   constructor(callbacks: ArenaViewportControllerCallbacks = {}, deps: ArenaViewportControllerDeps = {}) {
     this.callbacks = callbacks;
     this.runtime = deps.runtime ?? simMasterRuntime;
+    this.models = new RobotModelTasks(this.runtime);
     this.backendFactory = deps.backendFactory ?? createRenderBackendAsync;
     this.nowFn = deps.now ?? (() => (typeof performance !== 'undefined' ? performance.now() : Date.now()));
     const { arenaId, venueId } = useAppStore.getState();
@@ -698,6 +701,9 @@ export class ArenaViewportController {
     if (existingPose?.running) this.handleMcuHilPose(existingPose, true);
     this.unsubIndustrialSync = useAppStore.subscribe((state, prevState) => {
       if (this.disposed) return;
+      if (state.robotAppearance !== prevState.robotAppearance) {
+        this.backend?.setRobotAppearance?.(state.robotAppearance);
+      }
       const aimbotChanged = state.renderQuality.aimbotImaging !== prevState.renderQuality.aimbotImaging;
       const sensorsChanged =
         state.sensorsStatus !== prevState.sensorsStatus ||
@@ -757,6 +763,7 @@ export class ArenaViewportController {
 
   dispose(): void {
     this.disposed = true;
+    this.models.dispose();
     this.mountToken += 1;
     this.backendReady = false;
     this.arenaSwitchInFlight = false;
@@ -854,12 +861,7 @@ export class ArenaViewportController {
 
   ensureSelectedRobotModel(screen: AppScreen, profileId: string): void {
     if (this.backend && this.backendReady && (screen === 'arena' || screen === 'solo-setup')) {
-      void this.backend.ensureRobotModel(profileId).catch((err) => {
-        offlineLogger.warn(
-          'RENDER',
-          `ensureRobotModel(${profileId}) failed: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      });
+      void this.models.load(this.backend, profileId);
     }
   }
 
@@ -1095,34 +1097,13 @@ export class ArenaViewportController {
       this.clearLatestMcuHilPose();
     }
 
-    const modelFile = `robots/${cfg.profileId}/model/robot.glb`;
-    const progressToken = this.runtime.beginTransientTaskProgress?.('正在部署战车…', modelFile);
-    try {
-      // Yield 1 animation frame so PlayerSettingsPanelView closes and the non-blocking progress bar paints (< 16ms).
-      await waitOneAnimationFrame();
-      if (this.disposed) return;
-
-      this.runtime.updateTransientTaskProgress?.(45, '正在加载战车模型与物理…', modelFile);
-      const modelPromise =
-        this.backend && this.backendReady
-          ? Promise.resolve(this.backend.ensureRobotModel(cfg.profileId)).catch((err) => {
-              offlineLogger.warn(
-                'RENDER',
-                `ensureRobotModel(${cfg.profileId}) failed during vehicle switch: ${err instanceof Error ? err.message : String(err)}`,
-              );
-            })
-          : Promise.resolve();
-
-      await Promise.all([modelPromise, login()]);
-      if (useAppStore.getState().selectedRobotId !== cfg.robotId) return;
-      this.applyRobotPerformance(cfg.robotId, cfg.chassisPriority, cfg.weaponPriority);
-      useAppStore.getState().setMatchSnapshot(this.runtime.session.getLatestMatchSnapshot());
-      this.runtime.updateTransientTaskProgress?.(100, '战车已就绪', modelFile);
-    } finally {
-      if (progressToken !== undefined) {
-        this.runtime.endTransientTaskProgress?.(progressToken);
-      }
-    }
+    await waitOneAnimationFrame();
+    if (this.disposed) return;
+    if (this.backend && this.backendReady) await this.models.load(this.backend, cfg.profileId, login);
+    else await login();
+    if (this.disposed || useAppStore.getState().selectedRobotId !== cfg.robotId) return;
+    this.applyRobotPerformance(cfg.robotId, cfg.chassisPriority, cfg.weaponPriority);
+    useAppStore.getState().setMatchSnapshot(this.runtime.session.getLatestMatchSnapshot());
   }
 
   /** Executes one simulation + render stepping tick (public for headless unit testing). */
@@ -1138,6 +1119,7 @@ export class ArenaViewportController {
     const shouldRender = this.fpsPacer.shouldRender(nowMs, st.renderQuality.maxFps);
 
     if (st.screen !== 'arena') {
+      this.models.stopWarmup();
       this.orbitElapsedSec += dtSec;
       if (shouldRender && !this.arenaSwitchInFlight) {
         const { arenaId, venueId } = this.renderedArena;
@@ -1204,6 +1186,7 @@ export class ArenaViewportController {
       );
       backend.render(frameToRender);
       this.onFrameSubmitted();
+      this.models.afterFrame(st.arenaId, frameToRender.robots);
     }
 
     if (nowMs - this.lastUiSyncMs >= 40) {
@@ -1533,6 +1516,7 @@ export class ArenaViewportController {
       }
       this.backend = backend;
 
+      backend.setRobotAppearance?.(useAppStore.getState().robotAppearance);
       const initPromise = backend.init(canvas, useAppStore.getState().renderQuality).then(() => {
         if (stale() || !backend) return;
 
