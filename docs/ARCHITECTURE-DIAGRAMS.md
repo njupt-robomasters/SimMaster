@@ -91,25 +91,24 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-  Local["功能分支本地验证<br/>./SimMaster.sh ci web"] --> Push["推送功能分支<br/>不触发云端构建"]
-  Push --> PR["面向 master 的 PR"]
-  PR --> CI["ci.yml · ci-path-filter.mjs<br/>逐路径分域，计算依赖"]
+  Local["本地验证后推送功能分支<br/>./SimMaster.sh ci web"] -->|"普通推送免 CI"| PR["面向 master 的 PR"]
+  PR --> CI["ci.yml · ci-path-filter.mjs<br/>按路径选择任务和依赖"]
   Master["master 推送"] --> CI
-  Manual["workflow_dispatch 手动全量验证"] --> CI
+  Manual["手动全量验证<br/>workflow_dispatch"] --> CI
   CI -->|"纯文档"| Gate["CI Gate<br/>检查所有已选任务"]
-  CI -->|"Web 或打包依赖"| Web["_build-web.yml<br/>测试后共享 Web 产物与版本戳"]
-  CI -->|"Engine、render 或 MCU"| Native["_build-native.yml<br/>Windows x64 · Linux x64 · macOS arm64"]
-  Web -->|"同仓 PR 或 master 改动 Web"| Preview["_preview-web.yml<br/>Pages 短哈希快照或 master 预览"]
+  CI -->|"Web 或打包依赖"| Web["_build-web.yml<br/>共享 Web 产物与版本戳"]
+  CI -->|"Engine、render 或 MCU"| Native["_build-native.yml<br/>Windows x64 · Linux x64<br/>macOS arm64"]
+  Web -->|"Web 有改动"| Preview["_preview-web.yml<br/>同仓 PR 短哈希快照<br/>master 预览"]
   Web -->|"打包时复用"| Native
-  Native -->|"按需打包，同树验收有效则跳过"| Packages["桌面、独立引擎和对应 QEMU 源码"]
-  Preview -->|"同仓 PR"| Comment["原地更新预览地址与产物链接"]
+  Native -->|"同树已验收则免打包"| Packages["桌面与独立引擎<br/>配套 QEMU 源码"]
+  Preview -->|"同仓 PR"| Comment["原地更新 PR 评论<br/>预览地址与产物链接"]
   Packages -.->|"同仓 PR"| Comment
   Web --> Gate
   Native --> Gate
   Preview --> Gate
   Comment --> Gate
   Gate -->|"PR 验收与审阅通过"| Merge["维护者合入 master"]
-  Merge -->|"经批准打 v* 标签"| Release["release.yml 独立洁净构建<br/>_build-web.yml + _build-native.yml"]
-  Release --> Verify["1 份 Web + 3 份桌面 + 3 份独立引擎 + 3 份 QEMU 源码<br/>核对 10 份 ZIP 与 SHA256SUMS.txt"]
-  Verify --> Publish["GitHub Release"] --> Pages["从 Web ZIP 部署 Cloudflare Pages"]
+  Merge -->|"经批准打 v* 标签"| Release["release.yml 独立洁净构建<br/>_build-web.yml<br/>_build-native.yml"]
+  Release --> Verify["核对 10 份 ZIP<br/>1 份 Web、3 份桌面<br/>3 份引擎、3 份源码<br/>生成 SHA256SUMS.txt"]
+  Verify --> Publish["GitHub Release<br/>从 Web ZIP 部署 Pages"]
 ```
