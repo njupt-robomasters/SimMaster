@@ -537,6 +537,14 @@ export class UnifiedMultiplayerManager {
     return this.stateSync.getAcceptedMatchTick();
   }
 
+  lastShotSequence(joinSeq: number): number {
+    return this.stateSync.membership.lastShotSequence(joinSeq);
+  }
+
+  recordRoomShot(joinSeq: number | undefined, shotId: number): void {
+    this.stateSync.membership.recordShot(joinSeq, shotId);
+  }
+
   getArenaEpoch(): number {
     return this.stateSync.getAuthorityFence().arenaEpoch;
   }

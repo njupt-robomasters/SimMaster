@@ -386,7 +386,7 @@ export class MultiplayerSessionBridge {
   private lastObservedStage: MatchStage = MatchStage.NotStarted;
   private readonly projectiles = new RoomProjectiles();
   private pendingCombatPublication = false;
-  private localShotSequence = 0;
+  private localShotSequence?: number;
   private readonly fallbackShotPrefix = new DataView(getRandomBytes(2).buffer).getUint16(0);
   private readonly acceptedHostShots = new Set<string>();
   private readonly seenFireShotKeys = new Set<string>();
@@ -916,6 +916,7 @@ export class MultiplayerSessionBridge {
     this.lastSyncedArenaEpoch = -1;
     this.lastHydratedHostAuthorityEpoch = 0;
     this.lastGuestTick = null;
+    this.localShotSequence = undefined;
     this.syncRoomRobotParameters(null);
     this.lastAppliedFormationsJson = '';
     this.lastAppliedPropStatesJson = '';
@@ -1226,6 +1227,8 @@ export class MultiplayerSessionBridge {
     // fire, so mirrored projectiles cannot consume the sequence or shorten its wrap.
     const member = this.findSelfMemberInSnap(this.mp.getSnapshot());
     const prefix = member?.joinSeq || this.fallbackShotPrefix;
+    // A verified replacement keeps the admission and continues its shots across local engine restarts.
+    this.localShotSequence ??= this.mp.lastShotSequence(prefix);
     this.localShotSequence = (this.localShotSequence % 0xffff) + 1;
     const shotId = (prefix & 0xffff) * 0x10000 + this.localShotSequence;
     this.projectiles.track(shot, shotId, true);
@@ -1245,6 +1248,7 @@ export class MultiplayerSessionBridge {
       measuredSpeedMps: policy.measuredSpeedMps,
     };
     if (this.activeIsHost) {
+      this.mp.recordRoomShot(member?.joinSeq, shotId);
       this.mp.sendEnvelope({ fireShot: msg });
     } else {
       const actingHost = this.mp.getHostMigrationSnapshot().actingHostPeerId;
@@ -1546,6 +1550,7 @@ export class MultiplayerSessionBridge {
     if (shooterId <= 0 || !isValidRobotSeatForArena(localArenaId, shooterId) || !shot.muzzlePos || !shot.muzzleVel) return;
 
     // Enforce sender authority BEFORE mutating seenFireShotKeys so unauthorized peers cannot poison dedup.
+    let senderJoinSeq: number | undefined;
     if (this.activeIsHost) {
       const sender = snap.members.find(
         (m) => m.peerId === senderPeerId && m.isVerifiedIdentity && m.isOnline,
@@ -1554,6 +1559,7 @@ export class MultiplayerSessionBridge {
       const isPrivileged = Boolean(sender.isAdmin || sender.isOwner || sender.isActingHost);
       const ownsShooter = sender.role === 0 && sender.robotId === shooterId;
       if (!ownsShooter && !isPrivileged) return;
+      senderJoinSeq = sender.joinSeq;
     } else {
       const actingHost = snap.hostMigration.actingHostPeerId;
       if (!actingHost || senderPeerId !== actingHost) return;
@@ -1586,6 +1592,7 @@ export class MultiplayerSessionBridge {
     // Host enforces authoritative ammo/heat/fire-lock accounting on inbound remote FireShots
     // so Guests consume real ammo & accrue barrel heat instead of having infinite ammo/zero heat.
     if (this.activeIsHost) {
+      this.mp.recordRoomShot(senderJoinSeq, shotId);
       const ref = this.session.getRefereeEngine();
       const refRobot = ref.getRobotInternal(shooterId);
       if (!refRobot?.isOnline) return;

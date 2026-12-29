@@ -849,7 +849,7 @@ export class MultiplayerStateSync {
       propState: this.latestPropStates.map((p) => ({ ...p })),
       robotStates: remoteSync.exportSnapshotEntries(),
       members: snapshot.members.map((m) => ({ ...m })),
-      membership: this.membership.capture(),
+      membership: this.membership.capture(snapshot.members),
     };
   }
 

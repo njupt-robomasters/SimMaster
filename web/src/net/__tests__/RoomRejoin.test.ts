@@ -1,4 +1,5 @@
 import { ParticipantPresence } from '../multiplayer/ParticipantPresence';
+import { RoomMembership } from '../multiplayer/RoomMembership';
 import { formatParticipantNotice } from '@/i18n/formatRefereeNotice';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { IdentityService } from '@/identity/IdentityService';
@@ -8,7 +9,7 @@ import { WebLocalSession } from '@/sim/WebLocalSession';
 import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
 import type { FireShotMsg, HitReportMsg, RestingShotsMsg } from '../ProtoCodec';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
-import { joinElectionWitness } from './roomRecoveryFixture';
+import { electionMember, joinElectionWitness } from './roomRecoveryFixture';
 import { electNextHost } from '../HostMigrationController';
 import { LocalEngineClient } from '../LocalEngineClient';
 import { createFullMeshWebRtcBus, MemoryStorage } from './roomBus';
@@ -64,6 +65,22 @@ function member(mp: UnifiedMultiplayerManager, peerId: string) {
 }
 
 describe('Automatic room rejoin', () => {
+  it('keeps shot order across Ch2 reordering and wrap only for active admissions', () => {
+    const membership = new RoomMembership();
+    const joinSeq = 0x10003;
+    const pilot = { ...electionMember('pilot', 'uid'), joinSeq };
+    for (const seq of [0xfffe, 1, 0xffff, 0]) membership.recordShot(joinSeq, 0x30000 + seq);
+    membership.recordShot(joinSeq, 0x40002);
+    expect(membership.lastShotSequence(joinSeq)).toBe(1);
+    const checkpoint = membership.capture([pilot]);
+    expect(checkpoint?.shotSequences).toEqual([[joinSeq, 1]]);
+    const next = new RoomMembership();
+    next.restore(JSON.parse(JSON.stringify(checkpoint)));
+    expect(next.lastShotSequence(joinSeq)).toBe(1);
+    expect(next.capture([])).toBeUndefined();
+    expect(next.lastShotSequence(joinSeq)).toBe(0);
+  });
+
   it('suppresses spectators, unverified users, hiccups, intentional departure and stale presence frames', async () => {
     const { host } = await room();
     const notices = new ParticipantPresence();
@@ -141,7 +158,7 @@ describe('Automatic room rejoin', () => {
     expect(local).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps in-flight hits and floor pellets distinct when the same seat fires local shot 1 again after refresh', async () => {
+  it.each([false, true])('keeps in-flight hits and floor pellets distinct when a seat fires local shot 1 again, takeover=%s', async takeover => {
     const { host, guest, client, rejoin } = await room();
     const viewer = await client('viewer');
     await viewer.mp.joinRoomByCode(code);
@@ -180,9 +197,15 @@ describe('Automatic room rejoin', () => {
       expect(shoot(pilot.session).id).toBe(1);
       await vi.waitFor(() => expect(fires).toHaveLength(1));
       expect(authority.shots).toHaveLength(1);
-      await guest.mp.leaveRoom();
-      const refreshed = await rejoin('refreshed');
+      const originalSeq = member(guest.mp, 'peer-B')!.joinSeq;
+      if (!takeover) await guest.mp.leaveRoom();
+      const refreshed = takeover ? (await client('refreshed', guest.id)).mp : await rejoin('refreshed');
+      if (takeover) await refreshed.joinRoomByCode(code);
       await vi.waitFor(() => expect(refreshed.getSnapshot().status).toBe('connected'));
+      if (takeover) {
+        await vi.waitFor(() => expect(guest.mp.getSnapshot().connectionNotice?.reason).toBe('replaced'));
+        expect(member(refreshed, 'refreshed')?.joinSeq).toBe(originalSeq);
+      }
       const next = await play(refreshed, 103);
       // Host still owns the previous projectile when the seat is reoccupied.
       for (let i = 0; i < 5; i++) authority.session.stepFrame(0.02);
@@ -194,6 +217,7 @@ describe('Automatic room rejoin', () => {
       expect(shot.id).toBe(1);
       await vi.waitFor(() => expect(fires).toHaveLength(2));
       expect(fires[1].shotId).not.toBe(fires[0].shotId);
+      if (takeover) expect(fires[1].shotId).toBe(fires[0].shotId! + 1);
       expect(authority.shots).toHaveLength(2);
       expect(spectator.shots).toHaveLength(2);
       // Let the shooter report first and the host compute its mirrored impact second.

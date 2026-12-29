@@ -83,6 +83,8 @@ export interface AuthoritativeRoomCheckpoint {
     departed: { publicPlayerId: string; isAdmin: boolean; remainingMs: number }[];
     kicked: string[];
     replaced?: [string, string][];
+    /** Last local shot sequence per live joinSeq, retained across verified session transfers. */
+    shotSequences?: [number, number][];
   };
 }
 

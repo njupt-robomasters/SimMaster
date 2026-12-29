@@ -11,6 +11,7 @@ export class RoomMembership {
   private readonly departed = new Map<string, { isAdmin: boolean; expiresAtMs: number }>();
   private readonly kicked = new Set<string>();
   private readonly replaced = new Map<string, string>();
+  private readonly shotSequences = new Map<number, number>();
 
   constructor(private readonly now: () => number = Date.now) {}
 
@@ -18,6 +19,20 @@ export class RoomMembership {
     this.departed.clear();
     this.kicked.clear();
     this.replaced.clear();
+    this.shotSequences.clear();
+  }
+
+  lastShotSequence(joinSeq: number): number {
+    return this.shotSequences.get(joinSeq) ?? 0;
+  }
+
+  recordShot(joinSeq: number | undefined, shotId: number): void {
+    if (!joinSeq || (shotId >>> 16) !== (joinSeq & 0xffff)) return;
+    const seq = shotId & 0xffff;
+    const previous = this.lastShotSequence(joinSeq);
+    // Ch2 is unordered. Compare forward distance on the 1..65535 ring, skipping zero.
+    if (!seq || (previous && (seq - previous + 0xffff) % 0xffff > 0x7fff)) return;
+    this.shotSequences.set(joinSeq, seq);
   }
 
   remember(member?: RoomMemberView): void {
@@ -72,7 +87,7 @@ export class RoomMembership {
     return Boolean(resuming && record?.isAdmin && record.expiresAtMs > this.now());
   }
 
-  capture(): MembershipSnapshot | undefined {
+  capture(members: readonly RoomMemberView[]): MembershipSnapshot | undefined {
     const now = this.now();
     const departed: MembershipSnapshot['departed'] = [];
     for (const [publicPlayerId, record] of this.departed) {
@@ -80,14 +95,34 @@ export class RoomMembership {
       if (remainingMs <= 0) this.departed.delete(publicPlayerId);
       else departed.push({ publicPlayerId, isAdmin: record.isAdmin, remainingMs });
     }
-    if (!departed.length && !this.kicked.size && !this.replaced.size) return undefined;
-    return { departed, kicked: [...this.kicked], ...(this.replaced.size ? { replaced: [...this.replaced] } : {}) };
+    if (this.shotSequences.size) {
+      const active = new Set(members.filter(m => m.isVerifiedIdentity).map(m => m.joinSeq));
+      for (const seq of this.shotSequences.keys()) {
+        if (!active.has(seq)) this.shotSequences.delete(seq);
+      }
+    }
+    if (!departed.length && !this.kicked.size && !this.replaced.size && !this.shotSequences.size) return undefined;
+    return {
+      departed, kicked: [...this.kicked],
+      ...(this.replaced.size ? { replaced: [...this.replaced] } : {}),
+      ...(this.shotSequences.size ? { shotSequences: [...this.shotSequences] } : {}),
+    };
   }
 
   restore(snapshot: MembershipSnapshot | undefined): void {
     this.departed.clear();
     this.replaced.clear();
+    this.shotSequences.clear();
     if (!snapshot) return;
+    if (Array.isArray(snapshot.shotSequences)) {
+      for (const pair of snapshot.shotSequences.slice(-MAX_DEPARTED)) {
+        if (!Array.isArray(pair)) continue;
+        const [joinSeq, seq] = pair;
+        if (Number.isSafeInteger(joinSeq) && joinSeq > 0 && Number.isInteger(seq) && seq > 0 && seq <= 0xffff) {
+          this.shotSequences.set(joinSeq, seq);
+        }
+      }
+    }
     if (Array.isArray(snapshot.replaced)) {
       for (const pair of snapshot.replaced.slice(-MAX_DEPARTED)) {
         if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string') this.replace(pair[0], pair[1]);
