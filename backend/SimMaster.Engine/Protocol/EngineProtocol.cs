@@ -105,28 +105,13 @@ public sealed record GpuAdapterInfoDto(
     bool? HwRtCapable = null);
 
 public sealed record RenderAdapterDetailDto(
-    int Index,
-    string Name,
-    string Type,
-    long VramMb,
-    bool HwRtCapable);
+    string Id, int Index, string Name, string Type, long VramMb, bool HwRtCapable,
+    uint VendorId, uint DeviceId, bool UnifiedMemory = false);
 
 public sealed record RenderStatusDto(
-    bool Available,
-    bool Running,
-    string ShmName,
-    int Width,
-    int Height,
-    string BackendName,
-    string ActiveGpu,
-    int ActiveAdapterIndex = 0,
+    bool Available, bool Running, int Width, int Height,
     IReadOnlyList<RenderAdapterDetailDto>? AdapterDetails = null,
-    string? StartupStage = null,
-    double? StartupProgress = null,
-    int? StartupCurrent = null,
-    int? StartupTotal = null,
-    bool? StartupColdCompile = null,
-    string? StartupMessage = null);
+    string? Ticket = null, string? Error = null);
 
 public sealed record SensorSerialNodeInfoDto(
     string BoardName,
@@ -326,36 +311,13 @@ public sealed record SensorsWslListResponseDto(
     IReadOnlyList<string> Distros,
     string SelectedDistro);
 
-public sealed record CameraImagingPresetDto(
-    double ExposureEv,
-    double Contrast,
-    double Saturation,
-    double Gamma,
-    double BloomStrength,
-    string IspProfile);
-
-public sealed record RenderQualityConfigDto(
-    string Preset,
-    double RenderScale,
-    bool Shadows,
-    bool Msaa,
-    bool PlanarReflections,
-    bool Bloom,
-    bool RayTracing,
-    int MaxFps,
-    string GpuPreference,
-    string? SelectedAdapterId,
-    CameraImagingPresetDto? MainImaging = null,
-    CameraImagingPresetDto? AimbotImaging = null,
-    bool PreviewAimbotCamera = false,
-    bool ShowOverheadHealthBars = true);
-
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record EngineRenderConfigurePayload(
-    bool Enabled,
-    int Width,
-    int Height,
+    [property: JsonRequired] bool Enabled,
+    [property: JsonRequired] int Width,
+    [property: JsonRequired] int Height,
     string? AdapterId = null,
-    RenderQualityConfigDto? Quality = null);
+    string? ArenaId = null);
 
 public sealed record EngineLogsBundleResp(
     string EngineLogText,

@@ -95,7 +95,7 @@ function pollRenderFrame(options, canvas) {
   } else {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
   }
-  return { width, height, format, textureUploaded: true };
+  return { width, height, format, timestampNs: frame.timestampNs, textureUploaded: true };
 }
 
 function subscribe(channel, callback) {

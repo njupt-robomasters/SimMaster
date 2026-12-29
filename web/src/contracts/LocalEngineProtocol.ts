@@ -1,5 +1,5 @@
 import type { ClientKind, ControlLeaseState, EngineCapabilities, McuBackend } from './EngineCapabilities';
-import type { GpuAdapterInfo, QuatTuple, RenderQualityConfig, Vec3Tuple } from './IRenderBackend';
+import type { GpuAdapterInfo, QuatTuple, Vec3Tuple } from './IRenderBackend';
 import type {
   CameraLiveSettings,
   MatchSnapshot,
@@ -145,6 +145,10 @@ export interface EngineErrorPayload {
 }
 
 export interface RenderAdapterDetail {
+  id: string;
+  vendorId: number;
+  deviceId: number;
+  unifiedMemory?: boolean;
   index: number;
   name: string;
   type: string;
@@ -154,16 +158,26 @@ export interface RenderAdapterDetail {
 
 export type RenderStartupStage = 'arenas' | 'shaders' | 'accel' | 'ready' | (string & {});
 
-export interface RenderStatus {
+export interface RenderProcessStatus {
   available: boolean;
   running: boolean;
-  shmName: string;
   width: number;
   height: number;
+  adapterDetails?: RenderAdapterDetail[] | null;
+  /** Single-use capability returned only by a successful launch request. Never persist it. */
+  ticket?: string | null;
+  error?: string | null;
+}
+
+/** Viewport status assembled by the render client from v2 session notifications. */
+export interface RenderStatus extends Omit<RenderProcessStatus, 'ticket'> {
+  shmName: string;
   backendName: string; // e.g. "Render · D3D12" or "Render · Vulkan"
   activeGpu: string;
   activeAdapterIndex?: number;
-  adapterDetails?: RenderAdapterDetail[] | null;
+  activeAdapterId?: string;
+  adapterFallback?: boolean;
+  hwRtCapable?: boolean;
   /** Optional real GPU utilization percentage (0..100) reported by native render telemetry. */
   gpuUtilizationPct?: number | null;
   /** Optional real per-frame render work duration in ms reported by native render telemetry. */
@@ -199,7 +213,7 @@ export interface EngineWelcomePayload {
   capabilities: EngineCapabilities;
   lease: ControlLeaseState;
   gpus: GpuAdapterInfo[];
-  render: RenderStatus;
+  render: RenderProcessStatus;
   sensors: SensorsBridgeStatus;
   mcuBoards: McuBoardTelemetry[];
   systemUserName?: string;
@@ -620,15 +634,13 @@ export interface EngineRenderConfigurePayload {
   height: number;
   adapterId?: string | null;
   arenaId?: string;
-  venueId?: string;
-  quality?: RenderQualityConfig;
 }
 
 export interface EngineStatePushPayload {
   match?: MatchSnapshot;
   mcuBoards?: McuBoardTelemetry[];
   sensors?: SensorsBridgeStatus;
-  render?: RenderStatus;
+  render?: RenderProcessStatus;
   systemUserName?: string;
 }
 
@@ -673,7 +685,7 @@ export interface LocalEngineServerPayloadMap {
   'mcu.telemetry': McuTelemetryEventPayload;
   'sensors.status': SensorsBridgeStatus;
   'sensors.wslList': SensorsWslListResponse;
-  'render.status': RenderStatus;
+  'render.status': RenderProcessStatus;
   'logs.bundleResponse': EngineLogsBundleResp;
 }
 
