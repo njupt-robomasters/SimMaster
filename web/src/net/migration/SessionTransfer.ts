@@ -32,6 +32,7 @@ function replaceAuthority(
   cp.electorate = {
     ...roster, version: roster.version + 1,
     voters: roster.voters.map(([uid, peer]) => [uid, peer === prior ? next : peer]),
+    previous: roster.previous?.map(([uid, peer]) => [uid, peer === prior ? next : peer]),
   };
   cp.members = cp.members.filter(m => m.peerId !== next).map(m => m.peerId === prior
     ? { ...member, connectionPath: 'local-host', rttMs: 0 } : m);

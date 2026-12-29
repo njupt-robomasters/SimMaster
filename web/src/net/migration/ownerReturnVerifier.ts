@@ -1,4 +1,4 @@
-import { validRoster } from './AuthorityLease';
+import { replaceVoter, validRoster } from './AuthorityLease';
 import type {
   DataChannelIndex,
   HostMigrationEvent,
@@ -712,9 +712,7 @@ export class OwnerReturnVerifier {
     });
     if (handoverCheckpoint.electorate) {
       const roster = handoverCheckpoint.electorate;
-      const voters = new Map(roster.voters);
-      voters.set(state.originalHostPublicId, fromPeerId);
-      handoverCheckpoint.electorate = { ...roster, version: roster.version + 1, voters: [...voters] };
+      handoverCheckpoint.electorate = replaceVoter(roster, state.originalHostPublicId, fromPeerId);
     }
     state.latestCheckpoint = cloneCheckpoint(handoverCheckpoint);
 

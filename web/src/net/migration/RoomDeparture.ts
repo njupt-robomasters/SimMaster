@@ -146,7 +146,7 @@ export class RoomDeparture {
     const response = await this.sign(msg, 'departure_ack');
     const live = this.current(msg);
     if (!response || !live || this.generation !== generation) return;
-    const member = live.members.find(m => m.peerId === from) ?? this.recent.get(from)?.member;
+    const member = live.members.find(m => m.peerId === from && m.isVerifiedIdentity) ?? this.recent.get(from)?.member;
     if (!member?.isVerifiedIdentity || member.publicPlayerId !== uid || (member.joinSeq ?? 0) !== msg.joinSeq) return;
     if (!this.receipts.has(expected)) {
       this.receipts.set(expected, { response, expires: this.options.now() + GRACE_MS });

@@ -14,7 +14,7 @@ async function electorate() {
       ...createInitialMigrationState(), roomId: 'test-room', roomCode: '123456', active: true, authorityEpoch: 1,
       actingHostPeerId: 'host', selfPeerId: peer, selfPublicId: id,
     };
-    return { state, id, peer, lease: new AuthorityLease(service, () => steady, () => wall) };
+    return { state, id, peer, service, lease: new AuthorityLease(service, () => steady, () => wall) };
   }));
   const members = nodes.map(n => electionMember(n.peer, n.id));
   for (const node of nodes) node.lease.seed(node.state, members);
@@ -100,6 +100,32 @@ describe('Signed majority leases', () => {
     expect(c.state.electorate?.version).toBe(1);
   });
 
+  it('counts a replacement only in the new roster while the original session can still elect elsewhere', async () => {
+    const { nodes: [a, b, c], advance } = await electorate();
+    for (const n of [a, b, c]) {
+      for (const uid of [...n.lease.voters.keys()].slice(3)) n.lease.change(n.state, uid, null, true);
+    }
+    const next = { ...b.state, selfPeerId: 'b-new' };
+    let clock = 0;
+    const replacement = new AuthorityLease(b.service, () => clock, () => clock);
+    a.lease.change(a.state, b.id, next.selfPeerId);
+    replacement.adopt(next, { electorate: a.state.electorate });
+    expect(a.state.electorate?.previous).toContainEqual([b.id, 'b']);
+    advance(3000);
+    clock += 3000;
+    const election = b.lease.request(b.state, true)!;
+    const vote = await c.lease.vote(c.state, b.peer, election);
+    expect(await b.lease.collect(b.state, c.peer, vote!)).toBe(election);
+    b.state.actingHostPeerId = b.peer;
+    b.state.authorityEpoch = election.epoch;
+    const renewal = a.lease.request(a.state, false)!;
+    const sameUid = await replacement.vote(next, a.peer, renewal);
+    expect(sameUid).toBeDefined();
+    expect(await a.lease.collect(a.state, next.selfPeerId, sameUid!)).toBeUndefined();
+    expect(a.lease.isHeld(a.state)).toBe(false);
+    expect(b.lease.isHeld(b.state)).toBe(true);
+  });
+
   it('disallows an isolated applicant from expanding its own electorate past the previous majority', async () => {
     const { nodes: [host, b, c, d, e] } = await electorate();
     const original = [host, b, c, d, e];
@@ -107,7 +133,7 @@ describe('Signed majority leases', () => {
     for (const node of original) {
       for (const added of newVoters.nodes) node.lease.change(node.state, added.id, 'new-' + added.peer);
     }
-    expect(host.state.electorate?.previous).toEqual(original.map(v => v.id));
+    expect(host.state.electorate?.previous).toEqual(original.map(v => [v.id, v.peer]));
     const request = host.lease.request(host.state, false)!;
     for (const added of newVoters.nodes) {
       added.state.selfPeerId = 'new-' + added.peer;

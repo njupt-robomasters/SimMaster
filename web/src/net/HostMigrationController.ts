@@ -259,9 +259,8 @@ export class HostMigrationController {
     const uid = signedDepartureId ?? this.state.knownVerifiedPeers?.get(peerId);
     if (!uid || !this.isLocalActingHost()) return false;
     const current = this.voters.get(uid);
-    const retiring = signedDepartureId && !current && this.state.electorate?.previous?.includes(uid);
-    if (current !== peerId && !retiring) return false;
-    this.lease.change(this.state, uid, null, !!signedDepartureId);
+    if (current === peerId) this.lease.change(this.state, uid, null, !!signedDepartureId);
+    else if (!signedDepartureId || !this.lease.releasePrevious(this.state, uid, peerId)) return false;
     this.state.knownVerifiedPeers?.delete(peerId);
     if (signedDepartureId && this.state.mutationFrozen) this.requestLease();
     return true;
@@ -347,7 +346,7 @@ export class HostMigrationController {
     s.selfPeerId = nextSelfPeerId;
     if (s.actingHostPeerId === prevSelfPeerId) s.actingHostPeerId = nextSelfPeerId;
     if (this.voters.has(s.selfPublicId)) this.recordVerifiedMember(nextSelfPeerId, s.selfPublicId);
-    if (this.isLocalActingHost() && this.voters.size === 1) this.lease.transfer(s, true);
+    if (this.isLocalActingHost() && this.voters.size === 1 && !s.electorate?.previous) this.lease.transfer(s, true);
     if (s.originalHostPeerId === prevSelfPeerId) s.originalHostPeerId = nextSelfPeerId;
     if (s.latestCheckpoint) {
       s.latestCheckpoint.members = s.latestCheckpoint.members.map((m) =>

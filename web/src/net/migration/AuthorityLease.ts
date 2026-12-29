@@ -7,7 +7,7 @@ import type { AuthoritativeRoomCheckpoint, MigrationRuntimeState } from './migra
 export interface AuthorityRoster {
   version: number;
   voters: Array<[string, string]>; // public identity, authenticated session
-  previous?: string[]; // prior committed identities until both majorities have acknowledged the change
+  previous?: Array<[string, string]>; // prior committed identity/session pairs until both majorities acknowledge
 }
 
 export interface LeaseRequest {
@@ -53,20 +53,41 @@ export function validRoster(r: AuthorityRoster): boolean {
   if (!r || !Number.isSafeInteger(r.version) || r.version < 1 || !Array.isArray(r.voters) ||
       !r.voters.length || r.voters.length > 128) return false;
   const valid = (id: unknown) => typeof id === 'string' && id.length > 0 && id.length <= 256;
-  const sessions = new Set<string>(), identities = new Set<string>();
-  for (const entry of r.voters) {
-    if (!Array.isArray(entry) || entry.length !== 2 || !valid(entry[0]) || !valid(entry[1])) return false;
-    if (sessions.has(entry[1]) || identities.has(entry[0])) return false;
-    sessions.add(entry[1]);
-    identities.add(entry[0]);
-  }
-  return r.previous === undefined || (Array.isArray(r.previous) && r.previous.length > 0 &&
-    r.previous.length <= 128 && r.previous.every(valid) && new Set(r.previous).size === r.previous.length);
+  const validPairs = (pairs: AuthorityRoster['voters']) => {
+    if (!Array.isArray(pairs) || !pairs.length || pairs.length > 128) return false;
+    const sessions = new Set<string>(), identities = new Set<string>();
+    for (const entry of pairs) {
+      if (!Array.isArray(entry) || entry.length !== 2 || !valid(entry[0]) || !valid(entry[1])) return false;
+      if (sessions.has(entry[1]) || identities.has(entry[0])) return false;
+      sessions.add(entry[1]);
+      identities.add(entry[0]);
+    }
+    return true;
+  };
+  return validPairs(r.voters) && (r.previous === undefined || validPairs(r.previous));
 }
 
 function majority(roster: AuthorityRoster, votes: ReadonlySet<string>) {
-  return votes.size * 2 > roster.voters.length && (!roster.previous ||
-    roster.previous.filter(id => votes.has(id)).length * 2 > roster.previous.length);
+  if (votes.size * 2 <= roster.voters.length) return false;
+  if (!roster.previous) return true;
+  const current = new Map(roster.voters);
+  return roster.previous.filter(([uid, peer]) => votes.has(uid) && current.get(uid) === peer).length * 2 >
+    roster.previous.length;
+}
+
+function proposedRoster(
+  version: number, voters: Map<string, string>, previous: AuthorityRoster['voters'],
+): AuthorityRoster {
+  const joint = previous.length && (previous.length !== voters.size ||
+    previous.some(([uid, peer]) => voters.get(uid) !== peer));
+  return { version: version + 1, voters: [...voters], ...(joint ? { previous } : {}) };
+}
+
+export function replaceVoter(roster: AuthorityRoster, uid: string, peer: string): AuthorityRoster {
+  const voters = new Map(roster.voters);
+  if (voters.get(uid) === peer) return roster;
+  voters.set(uid, peer);
+  return proposedRoster(roster.version, voters, roster.previous ?? roster.voters);
 }
 
 export class AuthorityLease {
@@ -82,6 +103,8 @@ export class AuthorityLease {
   private renewAt = 0;
   private rosterDigest = '';
   private certificate?: LeaseCertificate;
+  private originalPair = false;
+  private pairedPeer?: string;
 
   constructor(
     private readonly identity: IdentityService,
@@ -109,26 +132,46 @@ export class AuthorityLease {
       if (m?.isOnline && m.isVerifiedIdentity) this.voters.set(m.publicPlayerId, m.peerId);
     }
     this.voters.set(s.selfPublicId, s.selfPeerId);
+    this.originalPair = this.voters.size <= 2 && s.selfPeerId === s.actingHostPeerId;
     this.setRoster(s, { version: 1, voters: [...this.voters] });
     this.transfer(s, true);
   }
 
   change(s: MigrationRuntimeState, uid: string, peer: string | null, resigned = false): void {
-    if (!s.electorate) return;
-    // A kick only proposes removal. A later signed resignation can release the
-    // old vote even though the member has already disappeared from the UI.
-    if ((this.voters.get(uid) ?? null) === peer && !(resigned && s.electorate.previous?.includes(uid))) return;
+    const roster = s.electorate;
+    const old = this.voters.get(uid);
+    if (!roster || (old ?? null) === peer) return;
     const before = this.voters.size;
-    const previous = (s.electorate.previous ?? [...this.voters.keys()]).filter(id => !resigned || uid !== id);
+    // The original two-person holder is indispensable to every possible
+    // 2/2 quorum. Its unchanged session and the other identity's prior signed
+    // grant can bridge a reload, but only until any third voter or delegation.
+    const pair = this.originalPair && !roster.previous && before === 2 && old && peer &&
+      this.pairedPeer === old && this.granted?.peer === s.selfPeerId && this.granted.epoch === s.authorityEpoch &&
+      s.selfPeerId === s.actingHostPeerId && s.selfPublicId !== uid;
+    this.pairedPeer = undefined;
+    // The provisional local ID before connecting a brand new room has never cast a network vote.
+    const bootstrap = uid === s.selfPublicId && peer === s.selfPeerId && before === 1 && !roster.previous;
+    const previous = (roster.previous ?? roster.voters)
+      .filter(([id, session]) => !((resigned || bootstrap) && uid === id && session === old))
+      .map(([id, session]): [string, string] => [id, pair && id === uid ? peer : session]);
     if (peer === null) this.voters.delete(uid);
     else this.voters.set(uid, peer);
-    const joint = previous.length && !previous.every(id => this.voters.has(id) && previous.length === this.voters.size);
-    this.setRoster(s, {
-      version: s.electorate.version + 1, voters: [...this.voters],
-      ...(joint ? { previous } : {}),
-    });
-    // A singleton becomes a multi-party room once, not on every admission.
-    if (before === 1 && this.voters.size > 1 && previous.length === 1 && previous[0] === s.selfPublicId) this.holdFrom(this.now(), this.wall());
+    if (this.voters.size > 2) this.originalPair = false;
+    this.setRoster(s, proposedRoster(roster.version, this.voters, previous));
+    if (before === 1 && this.voters.size > 1 && previous.length === 1 &&
+        previous[0][0] === s.selfPublicId && previous[0][1] === s.selfPeerId) this.holdFrom(this.now(), this.wall());
+  }
+
+  /** Only proof from the retired session can remove its vote or delegate it
+   * to a replacement before the old and new rosters both reach a majority. */
+  releasePrevious(s: MigrationRuntimeState, uid: string, peer: string): boolean {
+    const roster = s.electorate;
+    if (!roster?.previous?.some(([id, session]) => id === uid && session === peer)) return false;
+    const previous = roster.previous.filter(([id]) => id !== uid);
+    const current = this.voters.get(uid);
+    if (current) previous.push([uid, current]);
+    this.setRoster(s, proposedRoster(roster.version, this.voters, previous));
+    return true;
   }
 
   adopt(s: MigrationRuntimeState, cp: Pick<AuthoritativeRoomCheckpoint, 'electorate'>): void {
@@ -176,6 +219,7 @@ export class AuthorityLease {
 
   transfer(s: MigrationRuntimeState, bootstrap = false): void {
     if (!s.actingHostPeerId) return;
+    if (!bootstrap) this.originalPair = false;
     const now = this.now();
     this.cancelBallot();
     if (bootstrap || this.mayTransfer(this.holderPeer ?? '', s.actingHostPeerId, s.authorityEpoch)) {
@@ -212,6 +256,7 @@ export class AuthorityLease {
     const existing = this.granted;
     if (existing && (r.epoch < existing.epoch || (existing.peer !== r.candidate &&
         (existing.until > now || r.epoch === existing.epoch)))) return false;
+    if (r.candidate !== this.holderPeer || r.epoch !== this.holderEpoch) this.originalPair = false;
     if (this.pending && (this.pending.request.epoch !== r.epoch || this.pending.request.candidate !== r.candidate)) {
       this.cancelBallot();
     }
@@ -288,6 +333,9 @@ export class AuthorityLease {
     this.holdFrom(ballot.issuedAt, ballot.wallIssuedAt);
     this.holderEpoch = ballot.request.epoch;
     this.holderPeer = s.selfPeerId;
+    if (this.originalPair && this.voters.size === 2 && ballot.request.epoch === s.authorityEpoch) {
+      this.pairedPeer = peer;
+    }
     this.certificate = { request: ballot.request, votes: [...ballot.votes.values()] };
     return ballot.request;
   }

@@ -280,7 +280,12 @@ export class UnifiedMultiplayerManager {
         }
       },
       onDeparture: member => {
+        const current = this.hostMigration.knowsVoter(member.publicPlayerId, member.peerId);
         if (!this.hostMigration.forgetVerifiedMember(member.peerId, member.publicPlayerId)) return;
+        if (!current) {
+          this.commitAndBroadcastHostState();
+          return;
+        }
         if (this.interruptedSeats.get(member.robotId)?.publicPlayerId === member.publicPlayerId) {
           this.interruptedSeats.delete(member.robotId);
         }
@@ -1411,7 +1416,14 @@ export class UnifiedMultiplayerManager {
         },
       },
     };
-    void this.leaveRoomInternal(++this.roomOpEpoch, 'MEMBERSHIP_ENDED_SESSION_REPLACED', this.resumeBinding, true);
+    const epoch = ++this.roomOpEpoch;
+    const close = () => {
+      if (this.roomOpEpoch === epoch) {
+        void this.leaveRoomInternal(epoch, 'MEMBERSHIP_ENDED_SESSION_REPLACED', this.resumeBinding, true);
+      }
+    };
+    if (!room.isHost && this.hostMigration.retireVote()) void this.departures.depart(true).finally(close);
+    else close();
   }
 
   private async leaveRoomInternal(opEpoch: number, reason?: string, rejoining?: RoomBinding, reclaim = false): Promise<void> {
@@ -2773,6 +2785,7 @@ export class UnifiedMultiplayerManager {
     }
     // Publish a single roster change. Do not evict the robot, clear its sync history
     // or allocate a new joinSeq while the projectile stream is still in flight.
+    this.departures.remember(previous);
     this.stateSync.membership.replace(previous.peerId, previous.publicPlayerId);
     this.stateSync.membership.reclaim(next);
     this.hostMigration.recordVerifiedMember(next, previous.publicPlayerId);
