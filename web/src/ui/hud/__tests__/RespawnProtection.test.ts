@@ -1,0 +1,84 @@
+import { describe, expect, it } from 'vitest';
+import { buildMatchTickFromSnapshot } from '@/net/MultiplayerSessionBridge';
+import { decodeEnvelope, encodeEnvelope } from '@/net/ProtoCodec';
+import { MATCH_STAGE, RefereeBuffKind, RefereeBuffSource, RefereeEngine2027, WebLocalSession } from '@/sim';
+import { computeRobotUnitStatus, formatOfficialBuffItems } from '../hudUtils';
+
+function killedInfantry(arenaId: 'rmuc2027_7v7' | 'rmul2027_3v3' = 'rmuc2027_7v7') {
+  const ref = new RefereeEngine2027(arenaId);
+  ref.skipToStage(MATCH_STAGE.InProgress);
+  ref.applyRobotDamage(103, 3, 500);
+  expect(ref.getRobotSnapshot(3)?.isAlive).toBe(false);
+  return ref;
+}
+
+describe('2027 respawn protection', () => {
+  it.each(['rmuc2027_7v7', 'rmul2027_3v3'] as const)('keeps RFID weakness after the 30 s protection ends in %s', (arena) => {
+    const ref = killedInfantry(arena);
+    ref.advance(ref.getRobotSnapshot(3)!.respawnRemainingSeconds + 0.1);
+    expect(ref.beginRespawn(3)).toBe(true);
+    const robot = () => ref.getRobotSnapshot(3)!;
+    expect(robot().invulnerableSeconds).toBe(30);
+    expect(computeRobotUnitStatus(robot()).text).toBe('虚弱');
+    ref.advance(31);
+    expect(robot().invulnerableSeconds).toBe(0);
+    expect(computeRobotUnitStatus(robot()).text).toBe('虚弱');
+    expect(robot().shooterPowerOn).toBe(false);
+  });
+
+  it('prevents projectile damage through 25% defense until protection expires', () => {
+    const ref = killedInfantry();
+    ref.advance(ref.getRobotSnapshot(3)!.respawnRemainingSeconds + 0.1);
+    expect(ref.beginRespawn(3)).toBe(true);
+    ref.addBuff(3, {
+      kind: RefereeBuffKind.Defense, value: 0.25, remainingSeconds: 40,
+      source: 'power-rune', sourceCode: RefereeBuffSource.PowerRune, isSustainedActive: false,
+    });
+    const revived = ref.getRobotSnapshot(3)!;
+    expect(formatOfficialBuffItems(revived)).toMatchObject([
+      { icon: 'invincible', valueText: '30s' }, { icon: 'defense', valueText: '25%' },
+    ]);
+    expect(ref.applyRobotDamage(103, 3, 20)).toBe(0);
+    expect(ref.getRobotSnapshot(3)?.hp).toBe(revived.hp);
+    ref.advance(30);
+    expect(ref.applyRobotDamage(103, 3, 20)).toBe(15);
+    ref.updateField(new Map([[3, { x: 12, y: 5.5, z: 0 }]]));
+    expect(ref.getRobotSnapshot(3)?.weaknessRemainingSeconds).toBe(0);
+  });
+
+  it('shows a countdown only for the 3 s buyback', () => {
+    const ref = killedInfantry();
+    expect(ref.buyRespawn(3).accepted).toBe(true);
+    const status = () => computeRobotUnitStatus(ref.getRobotSnapshot(3)!).text;
+    expect(status()).toBe('虚弱 3s');
+    ref.advance(1.1);
+    expect(status()).toBe('虚弱 2s');
+    ref.advance(1.89);
+    expect(status()).toBe('虚弱 1s');
+    ref.advance(0.01);
+    expect(status()).not.toContain('虚弱');
+  });
+
+  it('retains the RFID condition through a Ch1 snapshot and authority migration', async () => {
+    const host = killedInfantry();
+    host.advance(host.getRobotSnapshot(3)!.respawnRemainingSeconds + 0.1);
+    host.beginRespawn(3);
+    const tick = buildMatchTickFromSnapshot(host.getSnapshot(), 100, 1234, { referee: host });
+    const wire = decodeEnvelope(encodeEnvelope({ matchTick: tick })).matchTick!;
+    expect(wire.robots?.find(r => r.robotId === 3)?.readBarRespawn).toBe(true);
+    const guest = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
+    try {
+      await guest.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      guest.applyAuthoritativeMatchTick(wire);
+      const rendered = guest.getLatestMatchSnapshot().robots.find(r => r.robotId === 3)!;
+      expect(computeRobotUnitStatus(rendered).text).toBe('虚弱');
+      guest.getRefereeEngine().hydrateFromMatchTick(wire);
+      guest.getRefereeEngine().advance(31);
+      const migrated = guest.getRefereeEngine().getRobotSnapshot(3)!;
+      expect(migrated.invulnerableSeconds).toBe(0);
+      expect(computeRobotUnitStatus(migrated).text).toBe('虚弱');
+    } finally {
+      guest.dispose();
+    }
+  });
+});

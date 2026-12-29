@@ -131,6 +131,7 @@ export function buildMatchTickFromSnapshot(
       delivery: r.deliverySeconds,
       chassisPowerWatts: u32(r.chassisPowerWatts),
       weaknessRemaining: r.weaknessRemainingSeconds,
+      readBarRespawn: r.readBarRespawn,
       pendingAmmoDelay: r.pendingAmmoDelaySeconds,
       pendingHealDelay: r.pendingHealDelaySeconds,
       respawnTotal: r.respawnTotalSeconds,

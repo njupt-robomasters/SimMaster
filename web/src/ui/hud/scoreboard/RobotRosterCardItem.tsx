@@ -84,6 +84,7 @@ export function sameRosterDisplay(pu?: MatchRobotSnapshot, nu?: MatchRobotSnapsh
     pu.isRedCardEjected === nu.isRedCardEjected &&
     pu.yellowCards === nu.yellowCards &&
     prevShooterOff === nextShooterOff &&
+    (pu.invulnerableSeconds > 0) === (nu.invulnerableSeconds > 0) &&
     (pu.fireLockRemainingSeconds > 0.05) === (nu.fireLockRemainingSeconds > 0.05) &&
     prevRespawnSec === nextRespawnSec &&
     (pu.damageDealt > 0) === (nu.damageDealt > 0) &&
@@ -237,6 +238,7 @@ export const OfficialRobotRosterCardItem = React.memo(function OfficialRobotRost
   const gradId = `rc-body-${meta.robotId}`;
   const barY0 = bodyBot + 1.4;
   const barY1 = 66 - padBot;
+  const barTrack = slantPoly(bodyX0 + 1.8, bodyX1 + 1.8, barY0, barY1);
   const barW = (bodyX1 - bodyX0) * hpRatio;
   const bx0 = mirrorRight ? bodyX0 + 1.8 : bodyX1 + 1.8 - barW;
   const bx1 = bx0 + barW;
@@ -433,7 +435,7 @@ export const OfficialRobotRosterCardItem = React.memo(function OfficialRobotRost
         {showHpBar && (
           <>
             <polygon
-              points={slantPoly(bodyX0 + 1.8, bodyX1 + 1.8, barY0, barY1)}
+              points={barTrack}
               fill={notJoined ? '#1A2029' : dead ? 'rgba(21,25,32,0.53)' : 'rgba(23,28,38,0.67)'}
             />
             {isOccupied && !dead && hpRatio > 0.01 && (
@@ -441,6 +443,16 @@ export const OfficialRobotRosterCardItem = React.memo(function OfficialRobotRost
                 points={slantPoly(bx0, bx1, barY0, barY1)}
                 fill={factionHex}
                 fillOpacity={offlineMidMatch ? 0.65 : 0.95}
+              />
+            )}
+            {isOccupied && effectiveUnitOnline && isAlive && unit && unit.invulnerableSeconds > 0 && (
+              <polygon
+                data-roster-invulnerable={meta.robotId}
+                points={barTrack}
+                fill="none"
+                stroke="#FFD866"
+                strokeWidth="1.8"
+                strokeLinejoin="round"
               />
             )}
           </>

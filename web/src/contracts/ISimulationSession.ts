@@ -71,6 +71,8 @@ export interface MatchRobotSnapshot {
   respawnTotalSeconds: number;
   invulnerableSeconds: number;
   weaknessRemainingSeconds: number;
+  /** Free respawn keeps weakness active until a valid RFID card. Its positive value is not a timer. */
+  readBarRespawn?: boolean;
   fireLockRemainingSeconds: number;
   isAlive: boolean;
   isOnline: boolean;

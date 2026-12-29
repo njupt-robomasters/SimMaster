@@ -570,11 +570,7 @@ export class RefereeEngine2027 {
           r.weaknessRemaining = Math.max(0.1, r.invulnerableRemaining);
         }
         if (typeof tr.weaknessTotal === 'number' && Number.isFinite(tr.weaknessTotal)) r.weaknessTotal = Math.max(0, tr.weaknessTotal);
-        if (typeof tr.readBarRespawn === 'boolean') {
-          r.invulnerableFromReadBarRespawn = tr.readBarRespawn || (tr.weaknessTotal ?? 0) > 3;
-        } else if (typeof tr.weaknessTotal === 'number' && tr.weaknessTotal > 3) {
-          r.invulnerableFromReadBarRespawn = true;
-        }
+        if (typeof tr.readBarRespawn === 'boolean') r.invulnerableFromReadBarRespawn = tr.readBarRespawn;
         if (typeof tr.pendingAmmoDelay === 'number' && Number.isFinite(tr.pendingAmmoDelay)) r.pendingAmmoDelay = Math.max(0, tr.pendingAmmoDelay);
         if (typeof tr.pendingAmmo === 'number' && Number.isFinite(tr.pendingAmmo)) r.pendingAmmo = Math.max(0, Math.round(tr.pendingAmmo));
         if (r.pendingAmmoDelay > 0 && r.pendingAmmo === 0) r.pendingAmmo = REMOTE_AMMO_AMOUNT;

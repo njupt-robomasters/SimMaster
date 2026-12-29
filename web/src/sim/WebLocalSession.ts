@@ -2614,6 +2614,7 @@ export class WebLocalSession implements ISimulationSession {
         respawnTotalSeconds: tr.respawnTotal ?? r.respawnTotalSeconds,
         invulnerableSeconds: tr.invulnerable ?? r.invulnerableSeconds,
         weaknessRemainingSeconds: tr.weaknessRemaining ?? r.weaknessRemainingSeconds,
+        readBarRespawn: tr.readBarRespawn ?? r.readBarRespawn,
         fireLockRemainingSeconds: tr.fireLockRemainingSeconds ?? r.fireLockRemainingSeconds,
         isAlive,
         isOnline,

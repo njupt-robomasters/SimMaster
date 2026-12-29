@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { MatchStage, type MatchRobotSnapshot } from '@/contracts';
 import type { RosterSlotMeta } from '../hudUtils';
-import { OfficialRobotRosterCardItem } from '../scoreboard/RobotRosterCardItem';
+import { OfficialRobotRosterCardItem, sameRosterDisplay } from '../scoreboard/RobotRosterCardItem';
 
 function makeMeta(robotId: number, slotNumber: number, roleLabel: string): RosterSlotMeta {
   const team = robotId < 100 ? 'red' : 'blue';
@@ -84,6 +84,26 @@ function renderCardToDom(props: Partial<React.ComponentProps<typeof OfficialRobo
 }
 
 describe('OfficialRobotRosterCardItem — official red_bullet_bg / blue_bullet_bg ammo strip', () => {
+  it.each([3, 103])('outlines only a visible, living and connected protected HP bar for %i', (id) => {
+    const meta = makeMeta(id, 3, '步兵');
+    const plain = makeRobot({ robotId: id, team: meta.team, hp: 20 });
+    const protectedUnit = { ...plain, invulnerableSeconds: 30 };
+    const finalTick = { ...protectedUnit, invulnerableSeconds: 0.01 };
+    const border = (unit: MatchRobotSnapshot, visible = true) =>
+      renderCardToDom({ meta, unit, mirrorRight: id > 100, canSeeTeamInfo: visible })
+        .querySelector(`[data-roster-invulnerable="${id}"]`);
+    expect(border(plain)).toBeNull();
+    expect(border(protectedUnit)?.getAttribute('stroke')).toBe('#FFD866');
+    expect(border(finalTick)).not.toBeNull();
+    expect(border(protectedUnit, false)).toBeNull();
+    expect(border({ ...protectedUnit, isOnline: false })).toBeNull();
+    expect(border({ ...protectedUnit, isAlive: false, hp: 0 })).toBeNull();
+    expect(border({ ...protectedUnit, isRedCardEjected: true })).toBeNull();
+    expect(sameRosterDisplay(plain, protectedUnit)).toBe(false);
+    expect(sameRosterDisplay(protectedUnit, finalTick)).toBe(true);
+    expect(sameRosterDisplay(finalTick, plain)).toBe(false);
+  });
+
   it('renders red infantry with open left-to-right fade fill, inner-right slanted fade bracket path, and ZERO bottom underline <line>', () => {
     const meta = makeMeta(3, 3, '步兵');
     const unit = makeRobot({ robotId: 3, team: 'red', ammoRemaining: 150 });

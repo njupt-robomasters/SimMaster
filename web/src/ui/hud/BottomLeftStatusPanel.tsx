@@ -462,7 +462,7 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
       robot.isAlive &&
       robot.isOnline &&
       !robot.isRedCardEjected &&
-      robot.weaknessRemainingSeconds <= 0.05 &&
+      robot.weaknessRemainingSeconds <= 0 &&
       (outOfCombatSeconds > 0.05 || statusMeta.text === '未脱战' || statusMeta.text.includes('后脱战')),
   );
   const isCustomOverride = Boolean(robot?.hasCustomPerformanceOverride);

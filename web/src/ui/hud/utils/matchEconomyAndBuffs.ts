@@ -157,7 +157,7 @@ export function formatOfficialBuffItems(
   if (!robot || !robot.isAlive) return [];
   const items: OfficialBuffDisplayItem[] = [];
 
-  if (robot.invulnerableSeconds > 0.05) {
+  if (robot.invulnerableSeconds > 0) {
     const total = Math.max(3, robot.invulnerableSeconds);
     items.push({
       id: 'invincible',
