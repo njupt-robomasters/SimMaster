@@ -19,7 +19,7 @@ internal sealed class AssetBlobStore
     private const int MaxAssets = 2048;
     private const long MaxPlan = 512L * 1024 * 1024;
     private readonly string _blobs;
-    private readonly string _views;
+    private readonly AssetViewCache _views;
     private readonly AssetSlotPaths? _local;
     private readonly SemaphoreSlim _publish = new(1, 1);
     private readonly Action<AssetSlotPaths> _apply;
@@ -27,28 +27,16 @@ internal sealed class AssetBlobStore
     private Dictionary<string, long> _planned = [];
     private string? _active;
     private string? _pending;
-    private readonly List<string> _ownedViews = [];
     private bool _overridden;
-    private HashSet<string> _publishedHashes = [];
     internal bool Local => _local != null;
     internal bool Overridden { get { lock (_gate) return _overridden; } }
 
-    internal void ReleaseViews(Action<string> warn)
-    {
-        foreach (var path in _ownedViews)
-        {
-            try { if (Directory.Exists(path)) Directory.Delete(path, true); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                warn($"Could not remove an expired asset view ({ex.GetType().Name}).");
-            }
-        }
-    }
+    internal void ReleaseViews(Action<string> warn) => _views.Release(warn);
 
     internal AssetBlobStore(string cache, AssetSlotPaths? local, Action<AssetSlotPaths> apply)
     {
         _blobs = Path.Combine(cache, "blobs");
-        _views = Path.Combine(cache, "asset-views");
+        _views = new AssetViewCache(Path.Combine(cache, "asset-views"));
         _local = local;
         _apply = apply;
     }
@@ -132,8 +120,8 @@ internal sealed class AssetBlobStore
             _planned = missing;
             // Replacing a broken blob does not repair hard links in the existing view.
             // Require a new publication even if the uploader reconnects after PUT.
-            if (_publishedHashes.Overlaps(missing.Keys)) _active = null;
-            bool ready = Local && !_overridden && files.Length == 0 || _active == key;
+            _views.Invalidate(missing.Keys);
+            bool ready = Local && !_overridden && files.Length == 0 || _active == key && _views.Find(key) != null;
             return new(missing.Keys.ToArray(), Local, missing.Count == 0 && ready);
         }
     }
@@ -269,13 +257,29 @@ internal sealed class AssetBlobStore
                 Publish(_local, false);
                 return;
             }
-            var view = Path.Combine(_views, Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(view);
+            var archives = files.Where(f => f.Path.StartsWith("imports/", StringComparison.Ordinal)).ToArray();
+            lock (_gate)
+            {
+                if (_views.Find(key) is { } existing)
+                {
+                    Publish(existing, archives.Length != 0);
+                    return;
+                }
+            }
+            var view = _views.CreateDirectory();
             try
             {
-                var archives = files.Where(f => f.Path.StartsWith("imports/", StringComparison.Ordinal)).ToArray();
                 var overrides = archives.Select(f => "robots/" + Path.GetFileNameWithoutExtension(f.Path) + "/").ToArray();
-                bool Replaced(string path) => overrides.Any(prefix => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+                bool Replaced(string path)
+                {
+                    foreach (var prefix in overrides)
+                    {
+                        if (path.StartsWith(prefix, StringComparison.Ordinal)) return true;
+                        if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("Robot id differs only by case.");
+                    }
+                    return false;
+                }
                 if (_local?.AssetsRootDir is { } local)
                 {
                     var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
@@ -299,7 +303,6 @@ internal sealed class AssetBlobStore
                     remaining -= await ExtractRobotAsync(Path.Combine(_blobs, file.Sha256), view, Path.GetFileNameWithoutExtension(file.Path), remaining, ct);
                 ValidateView(view);
                 Publish(AssetSlotLocator.FromRoot(view), archives.Length != 0);
-                _ownedViews.Add(view);
             }
             catch
             {
@@ -318,7 +321,7 @@ internal sealed class AssetBlobStore
                 if (key != _pending) throw new InvalidDataException("Asset plan changed.");
                 _apply(assets);
                 _active = key;
-                _publishedHashes = files.Select(file => file.Sha256).ToHashSet();
+                if (assets != _local) _views.Remember(key, assets, files);
                 _overridden = overridden;
             }
         }

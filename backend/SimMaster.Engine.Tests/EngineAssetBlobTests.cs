@@ -187,6 +187,13 @@ public sealed class EngineAssetBlobTests : IDisposable
             Assert.Equal(HttpStatusCode.NoContent, (await http.PostAsJsonAsync(Commit, official)).StatusCode);
             Assert.Same(original, engine.Session.AssetView);
             Assert.False(engine.Session.AssetStore.Overridden);
+            Assert.Empty((await Delta(http, overlay)).Missing);
+            Assert.Equal(HttpStatusCode.NoContent, (await http.PostAsJsonAsync(Commit, overlay)).StatusCode);
+            Assert.Same(published, engine.Session.AssetView);
+            var conflict = new AssetPlan([overlay.Files[^1] with { Path = "imports/WHEEL_LEG.zip" }]);
+            await Upload(http, await Delta(http, conflict));
+            Assert.Equal(HttpStatusCode.BadRequest, (await http.PostAsJsonAsync(Commit, conflict)).StatusCode);
+            Assert.Same(published, engine.Session.AssetView);
         }
         ws.Abort();
     }
