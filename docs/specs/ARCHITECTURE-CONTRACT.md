@@ -40,7 +40,7 @@
 - 无 WS 和活跃外设连续 30 秒后退出。`--keep-alive` 与内置版常驻。独立目录锁在进程退出时释放。
 - **单一操作权租约**：引擎仅允许一个 `ActiveControllerClientId` 写入控制与配置；其余连入客户端处于只读跟随态，可发送 `control.takeover` 原子接管并立即获发完整现场快照，接管期间 MCU/WSL/联机不断开。
 - 工业相机压缩流帧二进制协议（Three.js 副相机 / 光追渲染器 → 本地 `SimMaster.Sensors`）：32 字节小端头（magic `0x534D4943` `SMIC`、codec `1=MJPEG/2=H264/3=RGBA/4=BayerRG8`、width、height、timestampNs uint64、seq uint32、payloadLen uint32）+ 负载。
-- 运行时外设挂载辅助脚本唯一路径：`resources/runtime/scripts/usbip_attach.py`。
+- 外设挂载辅助脚本随运行时仅放一份。Windows 和 Linux 桌面包使用 `resources/runtime/scripts/usbip_attach.py`，独立引擎使用 `runtime/scripts/usbip_attach.py`。
 
 - 本机 MCU 在 `mcu.startHil` 请求 `poseShmVersion: 1`。可用时 `mcu.hilStatus.poseShm` 返回会话名、版本和 `SyncJoints` 顺序。无映射时沿用 `mcu.hilPose`。示波器、功率、击发和自绘事件始终由 WS 驱动。
 - SMP1 小端 832 B。64 B 头在 0/4/8/12 存魔数、版本、槽长、关节数，28 存写入起始低 32 位，32 存发布序号 uint64。按奇偶选择两个 384 B 槽，读前后验序。槽内 0/8 为秒和 MCU 微秒，16/20 为席位和标志，24 起为 15 个 float32（位置、xyzw、线速度、角速度、云台 yaw/pitch），88 起为最多 32 个 float64 关节角。

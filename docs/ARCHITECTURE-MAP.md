@@ -83,6 +83,7 @@ markmap:
 - **双端统一 CLI**：`SimMaster.ps1` / `SimMaster.sh`
   - `setup <web|desktop|engine|all>`（纯 CLI 按需装工具链，无参打印引导）
   - `doctor`（工具链体检）、`build` / `test` / `ci`（按模块细分）、`web` / `desktop` / `package` / `clean`
+  - [`package engine`](./specs/MCU-DESKTOP.md#浏览器配合独立引擎) 复用原生构建，组装 `SimMaster-Engine-<ver>-<rid>.zip`，从中文空格目录冷启。包根放置 Engine、`render` 和 `openocd_proxy`，依赖位于 `runtime/`，运行数据默认写在包内 `user_data/`
 - `build qemu` 只编译 `arm-softmmu`。上游缓存在 `tools/cache/qemu/`，输出到 `build/qemu/<rid>/`，配套源码归档按成品指纹校验
 - **本地与云端同源 CI**：`scripts/ci-check.mjs` + `.github/workflows/ci.yml`（按改动路径自动过滤 `web` / `engine` / `render`）
 - **PR 短哈希预览**：`.github/workflows/pr-preview.yml`（同仓库分支 PR 自动推 Cloudflare Pages 短哈希快照，Bot 原地刷新同一条评论）
