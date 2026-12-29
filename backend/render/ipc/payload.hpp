@@ -1,7 +1,6 @@
 #pragma once
 #include "frame_state.hpp"
 #include "props.hpp"
-#include "options.hpp"
 #include <filesystem>
 #include <optional>
 #include <string_view>
@@ -39,12 +38,28 @@ bool validAssetId(std::string_view id);
 const json::Value &required(const json::Value &obj, const char *key);
 const json::Value &field(const json::Value &obj, const char *key);
 
+struct RenderCapabilities {
+    bool planarReflections, simulatedRays, hardwareRt;
+};
+
+struct ViewSettings : CameraProfile {
+    Quality quality;
+    int requestedRt = 0, rt = 0, targetFps = 60, delayMs = 0;
+
+    void apply(RenderCapabilities caps) {
+        rt = quality.pbr ? requestedRt : 0;
+        if (rt >= 2 && !caps.hardwareRt) rt = 1;
+        if (rt == 1 && !caps.simulatedRays) rt = 0;
+        rays = RaySettings::preset(rt);
+    }
+};
+
 struct SessionSettings {
-    PanelState primary, sensor;
+    ViewSettings primary, sensor;
     bool preview = false;
     unsigned sensorWidth = 0, sensorHeight = 0;
     int sensorFps = 0;
-    void apply(const json::Value &settings, bool hardwareRt);
+    void apply(const json::Value &settings, RenderCapabilities caps);
 };
 
 } // namespace render

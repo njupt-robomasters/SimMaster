@@ -166,14 +166,16 @@ public sealed class RenderLifecycleTests : IDisposable
                 protocolVersion = 2, switchEpoch = 13, cameraSeq = 17, surfaceSeq = 1,
                 transport = "ws", width = 320, height = 180, arenaId = req.ArenaId, adapterId = gpu.Id,
                 settings = new { quality = new { preset = "low", maxFps = 60 }, appearance = new { },
-                    mainImaging = new { }, aimbotImaging = new { } }
+                    mainImaging = new { }, aimbotImaging = new { ispProfile = "hikvision-low-exp" },
+                    industrial = new { enabled = true, width = 1440, height = 1080, targetFps = 60 } }
             }
         });
         await pair.Client.SendAsync(init.AsMemory(), WebSocketMessageType.Text, true, ct);
         await pair.Client.SendAsync(CameraFrame().AsMemory(), WebSocketMessageType.Binary, true, ct);
         bool configured = false, surface = false, loading = false;
-        var buffer = new byte[320 * 180 * 4 + 32];
-        while (true)
+        bool viewport = false, industrial = false;
+        var buffer = new byte[1440 * 1080 * 4 + 32];
+        while (!viewport || !industrial)
         {
             ValueWebSocketReceiveResult part;
             int received = 0;
@@ -185,11 +187,23 @@ public sealed class RenderLifecycleTests : IDisposable
             if (part.MessageType == WebSocketMessageType.Binary)
             {
                 Assert.True(configured && surface && loading);
-                Assert.Equal(buffer.Length, received);
-                Assert.Equal(0x534d4642u, BinaryPrimitives.ReadUInt32LittleEndian(buffer));
-                Assert.Equal((13UL << 32) | 17, BinaryPrimitives.ReadUInt64LittleEndian(buffer.AsSpan(16)));
-                Assert.Contains(buffer.AsSpan(32).ToArray(), value => value > 0 && value < 255);
-                break;
+                if (BinaryPrimitives.ReadUInt32LittleEndian(buffer) == EngineProtocolConstants.SmicMagic)
+                {
+                    Assert.False(industrial);
+                    Assert.Equal(buffer.Length, received);
+                    CheckIndustrialFrame(buffer);
+                    industrial = true;
+                }
+                else
+                {
+                    Assert.False(viewport);
+                    Assert.Equal(320 * 180 * 4 + 32, received);
+                    Assert.Equal(0x534d4642u, BinaryPrimitives.ReadUInt32LittleEndian(buffer));
+                    Assert.Equal((13UL << 32) | 17, BinaryPrimitives.ReadUInt64LittleEndian(buffer.AsSpan(16)));
+                    Assert.Contains(buffer.AsSpan(32, received - 32).ToArray(), value => value > 0 && value < 255);
+                    viewport = true;
+                }
+                continue;
             }
             Assert.Equal(WebSocketMessageType.Text, part.MessageType);
             using var msg = JsonDocument.Parse(buffer.AsMemory(0, received));
@@ -312,6 +326,14 @@ public sealed class RenderLifecycleTests : IDisposable
         Assert.DoesNotContain("SIMMASTER_RENDER_NONCE", _logs.SnapshotText());
     }
 
+    private static void CheckIndustrialFrame(ReadOnlySpan<byte> packet)
+    {
+        Assert.True(SmicFrameParser.TryParse(packet, out var header, out var pixels, out var error), error);
+        Assert.Equal((SmicCodec.Rgba8, 1440u, 1080u, 4_200_000_000UL),
+            (header.Codec, header.Width, header.Height, header.TimestampNs));
+        Assert.NotEqual(-1, pixels.IndexOfAnyInRange((byte)1, (byte)254));
+    }
+
     private static byte[] CameraFrame()
     {
         using var frame = new MemoryStream();
@@ -319,9 +341,10 @@ public sealed class RenderLifecycleTests : IDisposable
         writer.Write(0x32465253u);
         writer.Write(13u);
         writer.Write(17u);
-        writer.Write(3u); // camera mode, sensor flag and zero robot count
+        writer.Write(0x103u); // camera mode, sensor flag and zero robot count
         writer.Write(4200d);
-        foreach (var f in new[] { -8.2f, 0, .949f, -7, 0, .499f, 0, 0, 1, 51, .02f, 300 }) writer.Write(f);
+        foreach (float fov in new[] { 51f, 42f })
+            foreach (var f in new[] { -8.2f, 0, .949f, -7, 0, .499f, 0, 0, 1, fov, .02f, 300 }) writer.Write(f);
         writer.Write(0u); // no projectiles
         writer.Write((ushort)0); // no props
         return frame.ToArray();

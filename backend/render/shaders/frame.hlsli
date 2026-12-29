@@ -19,3 +19,11 @@ float3 viewRay(float2 uv){
 float3 finiteColor(float3 value) {
     return all(isfinite(value)) ? clamp(value,0.,60000.) : float3(0,0,0);
 }
+// Single-sample sensor output bypasses the main HDR grading pass. Apply its
+// shutter, analogue gain and colour profile to geometry and rounds alike.
+float3 sensorColor(float3 radiance) {
+    float3 c = radiance * optics.x * float3(1.+colorGrade.x,1.-colorGrade.w,1.-colorGrade.x);
+    c = pow(saturate(aces(max(c-.0015,0.))),1./max(optics.z,.65));
+    c = lerp(luma(c).xxx,c,colorGrade.z);
+    return display(saturate(finiteColor((c-.18)*colorGrade.y+.18)));
+}

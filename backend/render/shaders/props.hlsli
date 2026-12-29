@@ -17,7 +17,7 @@ cbuffer Frame {
     float4 dynamicLightDir[56]; // outward xyz, robot index * 7 + local channel
     float4 robotLeds[8];        // team, armor power, rear strip fraction, RobotLedState
     float4 clipPlanes; // near, far, near/(far-near), unused
-    float4 frameMeta;           // calibrated camera, msaa sample count, 0, 0
+    float4 frameMeta;           // calibrated camera, sample count, output width, height
 };
 bool calibratedCamera() { return frameMeta.x > .5; }
 // Linear albedo and metallic are shared by primary surfaces and reflected hits.
@@ -36,7 +36,7 @@ struct ProjectileGpu {
     float4 positionAndRadius;
     float4 velocity;
     float4 colorAndIntensity;
-    float4 state; // x = sleeping, y = spawn clock, z = flight age
+    float4 state; // x = sleeping, y = spawn clock, z = flight age, w = heavy round
 };
 StructuredBuffer<ProjectileGpu> Projectiles;
 // Equirectangular mip texels near a pole represent the same directions.

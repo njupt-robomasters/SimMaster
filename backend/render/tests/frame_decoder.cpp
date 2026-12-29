@@ -82,6 +82,42 @@ int main(int argc, char **argv) try {
         catch (const std::runtime_error &) { continue; }
         throw std::runtime_error("Texture path outside the supplied view accepted");
     }
+    render::SessionSettings settings;
+    using render::json::Object;
+    render::json::Value cfg = Object{
+        {"quality", Object{{"preset", "ultra"}, {"maxFps", 0}, {"rayTracing", true}, {"bloom", true},
+                           {"msaa", true}, {"shadows", true}, {"planarReflections", true}}},
+        {"appearance", Object{{"plateFinish", "green"}, {"cncFinish", "raw"}}},
+        {"mainImaging", Object{{"ispProfile", "clean"}, {"device", 55}, {"plateMaterial", 3},
+                               {"targetFps", 30}, {"delayMs", 17}, {"gainDb", 12}}},
+        {"aimbotImaging", Object{{"ispProfile", "hikvision-low-exp"}, {"exposureMs", .7}}},
+        {"industrial", Object{{"enabled", true}, {"width", 1281}, {"height", 721}, {"targetFps", 100}}}
+    };
+    const auto &main = settings.primary;
+    settings.apply(cfg, {true, true, false});
+    check(main.targetFps == 0 && main.delayMs == 17 && main.quality.samples == 4, "Hosted pacing changed by GUI defaults");
+    check(main.rt == 1 && main.requestedRt == 3 && main.planarReflections, "Missing simulated fallback or planar switch");
+    check(main.plateMaterial == 2 && main.cncMaterial == 1 && main.imaging.bloom && main.imaging.gainDb == 12,
+          "Appearance, optics and quality must be independent");
+    check(!settings.sensor.imaging.bloom && !settings.sensor.imaging.automatic && settings.sensor.exposureMs == .7f &&
+          settings.sensor.imaging.gainDb == 0 && settings.sensorWidth == 1280 && settings.sensorHeight == 720 &&
+          settings.sensorFps == 100, "Incorrect industrial camera negotiation");
+    settings.apply(cfg, {false, false, false});
+    check(main.rt == 0 && !main.planarReflections, "Unsupported features reported as enabled");
+    cfg["quality"]["planarReflections"] = false;
+    cfg["quality"]["maxFps"] = 144;
+    cfg["mainImaging"] = Object{{"ispProfile", "custom"}};
+    settings.apply(cfg, {true, true, true});
+    check(main.rt == 3 && !main.planarReflections && main.targetFps == 144 && main.delayMs == 0 &&
+          main.imaging.gainDb == 0 && main.rays.gi, "Stale settings across a hot update");
+    cfg["quality"]["preset"] = "low";
+    cfg["previewAimbotCamera"] = true;
+    settings.apply(cfg, {true, true, true});
+    check(!main.quality.pbr && main.rt == 0 && main.exposureMs == .7f, "Low-tier or preview ray settings");
+    cfg["quality"]["maxFps"] = "144";
+    bool bad = false;
+    try { settings.apply(cfg, {true, true, true}); } catch (const std::invalid_argument &) { bad = true; }
+    check(bad, "Rejected type accepted through panel coercion");
     render::FrameDecoder decoder(root);
     render::FrameState frame;
     const Packet first(11, true), next(12, false);

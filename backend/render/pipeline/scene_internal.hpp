@@ -215,7 +215,8 @@ struct Scene::Impl {
     std::vector<RobotDrawItem> frameRobotTransparentDraws;
     std::vector<RobotBlasInstance> frameRobotBlas;
     Pass geometry, depthOnly, depthPrePass, depthPreCutout, shadowPass, light, lightCutout, transparent, meterPass, bloomPass, output;
-    Pass sensorPass, forward, forwardCutout, debug, displayPass, resolvePass, studioFloor, projectilePass, restingPass;
+    Pass sensorPass, forward, forwardCutout, debug, displayPass, resolvePass, studioFloor;
+    Pass projectilePass, restingPass, sensorProjectilePass, sensorRestingPass;
     struct BloomMip {
         Pass reduce, reconstruct;
         Diligent::RefCntAutoPtr<Diligent::ITexture> highlights, filtered;
@@ -325,8 +326,8 @@ struct Scene::Impl {
     bool prepareRobotsForFrame(Frame &f, const IndustrialView *sensor);
     void drawRobotParts(const std::vector<RobotDrawItem> &items, Pass &pass,
                         const std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> *bindings = nullptr);
-    void ensureProjectilePass(Pass &pass, bool resting);
-    void drawProjectiles(Diligent::ITextureView *target, Diligent::ITextureView *depth, bool resting);
+    void ensureProjectilePass(Pass &pass, bool resting, bool sensor);
+    void drawProjectiles(Diligent::ITextureView *target, Diligent::ITextureView *depth, bool resting, bool sensor = false);
 
     // scene.cpp: arena cache, culling, world drawing & frame orchestration
     bool isColdShaderCompile() const;

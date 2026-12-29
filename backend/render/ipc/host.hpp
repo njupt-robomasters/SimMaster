@@ -21,8 +21,8 @@ struct Adapter {
 
 using Notice = std::function<void(const std::string &, const json::Value &)>;
 
-inline json::Object rayFallback(const std::string &reason, bool simulated = false) {
-    return {{"reason", reason}, {"rayTracing", simulated ? "simulated" : "off"}, {"hwRtCapable", false}};
+inline json::Object rayFallback(const std::string &reason, bool simulated = false, bool hardwareRt = false) {
+    return {{"reason", reason}, {"rayTracing", simulated ? "simulated" : "off"}, {"hwRtCapable", hardwareRt}};
 }
 
 class IHostedRenderer {
@@ -30,6 +30,7 @@ class IHostedRenderer {
     virtual ~IHostedRenderer() = default;
     virtual const char *backend() const = 0;
     virtual std::vector<Adapter> adapters() const = 0;
+    virtual RenderCapabilities capabilities() const = 0;
     virtual void start(size_t adapter, const Notice &notify) = 0;
     virtual void configure(const SessionSettings &settings) = 0;
     virtual void load(const std::filesystem::path &arena) = 0;

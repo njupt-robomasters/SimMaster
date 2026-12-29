@@ -88,24 +88,35 @@ try {
   };
   const call = (method, params, id) => send(Buffer.from(JSON.stringify({ jsonrpc: '2.0', method, params, id })));
   let fallback;
+  const pending = new Map();
   async function receive(type) {
+    if (pending.has(type)) {
+      const packet = pending.get(type);
+      pending.delete(type);
+      return packet;
+    }
     for (;;) {
       const tag = (await read(4)).readUInt32LE();
       assert.ok((tag & 0x7fffffff) <= 34 * 1024 * 1024);
       const bytes = await read(tag & 0x7fffffff);
       if (tag & 0x80000000) {
-        assert.equal(bytes.readUInt32LE(0), type);
+        const kind = bytes.readUInt32LE(0);
         assert.equal(bytes.readUInt32LE(28), bytes.length - 32);
         assert.equal(bytes.length, 32 + bytes.readUInt32LE(8) * bytes.readUInt32LE(12) * 4);
-        return bytes;
+        if (kind === type) return bytes;
+        // Independent camera fences can become ready in either order.
+        assert.ok((kind === smic && type === smfb) || (kind === smfb && type === smic));
+        assert.ok(!pending.has(kind), 'Multiple unconsumed images on a serial request');
+        pending.set(kind, bytes);
+        continue;
       }
       const msg = JSON.parse(bytes.toString());
       assert.ok(!msg.error && msg.method !== 'session.error', bytes.toString());
       if (msg.method === 'render.rayFallback') {
-        assert.equal(msg.params.hwRtCapable, false);
+        assert.equal(typeof msg.params.hwRtCapable, 'boolean');
         assert.ok(['simulated','off'].includes(msg.params.rayTracing));
         fallback = msg.params.reason;
-        console.warn(msg.params);
+        console.log('Ray mode:', msg.params);
       }
       if (msg.id === type) return msg.result;
       if (msg.method === type) return msg.params;
@@ -146,6 +157,8 @@ try {
   send(encoder.encode(frame, epoch, 1), true);
   const session = await receive('session.ready');
   assert.equal(session.adapterFallback, Boolean(view));
+  assert.equal(session.supportsSimulatedRayTracing, session.backend !== 'Metal');
+  assert.equal(session.supportsPlanarReflections, session.backend !== 'Metal');
   const active = session.adapterDetails[session.activeAdapterIndex];
   assert.ok(active);
   if (!view) assert.equal(active.id, gpu.id);
@@ -269,6 +282,7 @@ try {
     assert.equal((await receive('surface.ready')).surfaceSeq, 3);
     call('arena.load', { arenaId: 'rmul2027_3v3' });
     encoder.reset();
+    const robots = frame.robots;
     frame.robots = [];
     camera.position = v(-1.2, 0, .95);
     camera.target = v(0, 0, .50);
@@ -316,6 +330,43 @@ try {
         console.log({ restingMs: 8000, mainMint: [red, green, blue], mainWhite: neutral, lowMint: [r, g, b], lowWhite: whiteLow });
         png('industrial', data, 320, 180, true);
       }
+    }
+
+    // The mounted camera follows a spectated robot independently of local input.
+    // Keep the same lens, pose and draw list, changing only the mount ID.
+    frame.robots = robots;
+    frame.projectiles = [];
+    settings.previewAimbotCamera = true;
+    delete settings.industrial;
+    call('settings.apply', settings);
+    const preview = async (seq, viewedRobotId) => {
+      frame.viewedRobotId = viewedRobotId;
+      send(encoder.encode(frame, epoch, seq), true);
+      const raw = await receive(smfb);
+      assert.equal(raw.readBigUInt64LE(16), stamp(seq));
+      return raw.subarray(32);
+    };
+    const mounted = await preview(9, frame.robots[0].robotId);
+    const other = await preview(10, 107);
+    let changed = 0;
+    for (let y = 220; y < 430; y++) for (let x = 405; x < 555; x++) {
+      const i = (y * width + x) * 4;
+      if (Math.abs(mounted[i + 1] - other[i + 1]) > 8) ++changed;
+    }
+    assert.ok(changed > 2500, 'Spectator camera did not hide the mounted robot');
+    png('mounted', mounted, width, height);
+    png('other', other, width, height);
+
+    const quality = { ...settings.quality, preset: 'low', maxFps: 0, rayTracing: true };
+    call('settings.apply', { ...settings, quality });
+    const low = await receive('render.rayFallback');
+    assert.equal(low.rayTracing, 'off');
+    if (active.hwRtCapable) assert.equal(low.hwRtCapable, true);
+    if (!session.supportsSimulatedRayTracing) {
+      call('settings.apply', { ...settings, quality: { ...settings.quality, rayTracing: false, simulatedRayTracing: true } });
+      const simulated = await receive('render.rayFallback');
+      assert.equal(simulated.rayTracing, 'off');
+      assert.equal(simulated.hwRtCapable, low.hwRtCapable);
     }
   }
   if (!disconnect) call('session.shutdown', {});

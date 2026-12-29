@@ -71,12 +71,13 @@ void Scene::setRestingSlot(unsigned slot, const ProjectileRenderState &shot) {
     impl->restingCount = std::max(impl->restingCount, slot + 1);
 }
 
-void Scene::Impl::ensureProjectilePass(Pass &pass, bool resting) {
+void Scene::Impl::ensureProjectilePass(Pass &pass, bool resting, bool sensor) {
     if (!pass.pipeline) {
-        const auto format = activeSurfaceFormat();
-        const bool useBlend = !resting || quality.samples == 1;
-        const bool useA2c = resting && quality.samples > 1;
-        pass = make("ProjectileVS", resting ? "RestingPS" : "ProjectilePS", &format, 1, true, false, useBlend, quality.samples, false, useA2c);
+        const auto format = sensor ? colorFormat : activeSurfaceFormat();
+        const auto samples = sensor ? 1u : quality.samples;
+        // Sleeping rounds are opaque depth writers, including at one sample.
+        pass = make("ProjectileVS", resting ? "RestingPS" : "ProjectilePS", &format,
+                    1, true, false, !resting, samples, false, resting && samples > 1);
     }
     if (!pass.resources) {
         bind(pass);
@@ -85,7 +86,7 @@ void Scene::Impl::ensureProjectilePass(Pass &pass, bool resting) {
     }
 }
 
-void Scene::Impl::drawProjectiles(ITextureView *target, ITextureView *depth, bool resting) {
+void Scene::Impl::drawProjectiles(ITextureView *target, ITextureView *depth, bool resting, bool sensor) {
     const auto count = resting ? restingCount : static_cast<unsigned>(std::min<size_t>(projectiles.size(), MaxProjectileUpdates));
     if (!count || !target) return;
     if (!resting) {
@@ -97,15 +98,11 @@ void Scene::Impl::drawProjectiles(ITextureView *target, ITextureView *depth, boo
             instances[i] = projectileInstance(projectiles[i]);
         ctx->UnmapBuffer(projectileBuffer, MAP_WRITE);
     }
-    auto &pass = resting ? restingPass : projectilePass;
-    ensureProjectilePass(pass, resting);
-    Viewport viewport{};
-    viewport.Width = static_cast<float>(width);
-    viewport.Height = static_cast<float>(height);
-    viewport.MaxDepth = 1.f;
-    ctx->SetViewports(1, &viewport, width, height);
-    Rect scissor{0, 0, static_cast<Int32>(width), static_cast<Int32>(height)};
-    ctx->SetScissorRects(1, &scissor, 0, 0);
+    auto &pass = sensor ? (resting ? sensorRestingPass : sensorProjectilePass)
+                        : (resting ? restingPass : projectilePass);
+    ensureProjectilePass(pass, resting, sensor);
+    const auto &size = target->GetTexture()->GetDesc();
+    setViewport(size.Width, size.Height);
     ctx->SetRenderTargets(1, &target, depth, kTransition);
     ctx->SetPipelineState(pass.pipeline);
     ctx->CommitShaderResources(pass.resources, kTransition);

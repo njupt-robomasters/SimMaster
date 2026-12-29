@@ -44,7 +44,7 @@ class Session {
     uint32_t epoch = 0, surfaceSeq = 0;
     std::string arena;
     CameraPacer camera;
-    bool pending = false, unavailableReported = false;
+    bool pending = false;
     uint64_t nextTag = 0;
 
     void notify(const std::string &method, const json::Value &params) {
@@ -71,11 +71,13 @@ class Session {
         notify("surface.ready", descriptor);
     }
     void configure(const json::Value &params) {
-        const bool capable = adapters[active].hardwareRt;
-        settings.apply(params, capable);
-        if (!capable && settings.primary.requestedRt >= 2 && !unavailableReported) {
-            unavailableReported = true;
-            notify("render.rayFallback", rayFallback("Hardware ray queries unavailable", settings.primary.rt == 1));
+        const auto caps = driver.capabilities();
+        settings.apply(params, caps);
+        const auto &p = settings.primary;
+        if (p.rt != p.requestedRt) {
+            const char *reason = !p.quality.pbr ? "Ray tracing requires PBR" :
+                p.requestedRt == 1 ? "Simulated ray tracing unavailable" : "Hardware ray queries unavailable";
+            notify("render.rayFallback", rayFallback(reason, p.rt == 1, caps.hardwareRt));
         }
         driver.configure(settings);
         if (surface.sink) surface.sink->setDelay(settings.primary.delayMs);
@@ -118,7 +120,10 @@ class Session {
             selected = std::find_if(adapters.begin(), adapters.end(), [](const auto &a) { return a.type == "discrete"; });
         if (selected != adapters.end()) active = selected - adapters.begin();
         driver.start(active, [this](const auto &method, const auto &data) { notify(method, data); });
+        const auto caps = driver.capabilities();
+        adapters[active].hardwareRt = caps.hardwareRt;
         notify("session.ready", json::Object{{"protocolVersion", 2}, {"backend", driver.backend()},
+            {"supportsPlanarReflections", caps.planarReflections}, {"supportsSimulatedRayTracing", caps.simulatedRays},
             {"activeAdapterIndex", unsigned(active)}, {"adapterDetails", describe(adapters)}, {"adapterFallback", unavailable}});
         configure(required(params, "settings"));
         selectSurface(params);
@@ -179,11 +184,11 @@ class Session {
             driver.poll();
             if (surface.sink) surface.sink->poll();
             if (!pending) continue;
-            const bool aux = frame.sensor && sensor.sink && camera.consume(now, settings.primary.rt >= 2);
+            const bool aux = frame.sensor && sensor.sink && camera.consume(now, settings.primary.rt >= 2 && driver.capabilities().hardwareRt);
             driver.draw(frame, surface, aux ? sensor : Surface{});
             pending = false;
             stats.finish(now, driver, rpc);
-            pacer.wait(now, settings.primary.effectiveHostedFps());
+            pacer.wait(now, settings.primary.targetFps);
         }
     }
 

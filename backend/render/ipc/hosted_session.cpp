@@ -30,7 +30,7 @@ class DiligentRenderer final : public IHostedRenderer {
     std::vector<ProjectileRenderState> resting;
     uint32_t restingRevision = 0;
     uint64_t vram = 0;
-    bool rays = false, warmed = false, rayFailure = false;
+    bool rays = false, warmed = false;
 
     void updateResting(const std::vector<ProjectileRenderState> &shots) {
         if (resting.size() > shots.size()) {
@@ -50,7 +50,7 @@ class DiligentRenderer final : public IHostedRenderer {
     }
 
     void submit(OffscreenTargets &targets, const Surface &surface, uint64_t stamp, const CameraState &pose,
-                const PanelState &p, const PropState &props, bool industrial) {
+                const ViewSettings &p, const PropState &props, bool industrial) {
         targets.ensure(g, surface.width, surface.height, true);
         Camera camera;
         camera.setFovDeg(pose.fov);
@@ -58,11 +58,9 @@ class DiligentRenderer final : public IHostedRenderer {
         camera.nearM = pose.nearM;
         camera.farM = pose.farM;
         camera.pos = pose.view.eye;
-        const CameraProfile profile{p.preset, p.exposureMs, p.venue == 0, 0, 1.f, p.rays, p.imaging,
-                                    p.plateMaterial, p.cncMaterial};
         auto rtv = targets.color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
         auto dsv = targets.depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
-        scene->draw(rtv, dsv, surface.width, surface.height, camera, 1, profile, props, industrial ? &pose.view : nullptr);
+        scene->draw(rtv, dsv, surface.width, surface.height, camera, 1, p, props, industrial ? &pose.view : nullptr);
         targets.submit(g, surface.sink, stamp);
     }
 
@@ -72,6 +70,7 @@ class DiligentRenderer final : public IHostedRenderer {
           devices(platform::enumerateAdapters(cli.dx12Debug, cli.allowSoftwareAdapter)) {}
 
     const char *backend() const override { return platform::graphicsBackendLabel(); }
+    RenderCapabilities capabilities() const override { return {true, true, rays}; }
     std::vector<Adapter> adapters() const override { return describeDiligent(devices); }
 
     void start(size_t index, const Notice &callback) override {
@@ -86,16 +85,10 @@ class DiligentRenderer final : public IHostedRenderer {
 
     void configure(const SessionSettings &config) override {
         settings = config;
-        settings.primary.limits = Scene::limits(g.device, kSessionColorFormat);
         auto &state = settings.primary;
-        const bool unavailable = state.rt >= 2 && !rays;
-        state.apply(rays);
-        if (unavailable) {
-            if (rayFailure) state.rt = 0;
-            else notify("render.rayFallback", rayFallback("Hardware ray queries unavailable", state.rt == 1));
-        }
+        state.quality = Scene::limits(g.device, kSessionColorFormat).effective(state.quality);
         if (scene) {
-            scene->quality(state.limits.effective(state.quality));
+            scene->quality(state.quality);
             scene->rays(state.rt);
         }
         if (!settings.sensorFps && sensor.color) sensor.releaseAll(g);
@@ -115,10 +108,9 @@ class DiligentRenderer final : public IHostedRenderer {
         };
         auto &state = settings.primary;
         scene = std::make_unique<Scene>(g.device, g.context, kSessionColorFormat, arena,
-                    state.limits.effective(state.quality), robots, progress, vram, cli.cacheDir);
+                    state.quality, robots, progress, vram, cli.cacheDir);
         scene->onRayFailure([this](const std::string &reason) {
             rays = false;
-            rayFailure = true;
             settings.primary.rt = 0;
             notify("render.rayFallback", rayFallback(reason));
         });

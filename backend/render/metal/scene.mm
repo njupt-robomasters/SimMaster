@@ -50,7 +50,7 @@ V teamLed(int team) { return team == 0 ? V{1,.009f,.003f,5} : V{.009f,.048f,1,5}
 constexpr V green = {.01558f,1,.34096f,3};
 constexpr V yellow = {1,.69f,.001f,3};
 constexpr V off = {0,0,0,0};
-void robotMaterial(Material &m, const Draw &draw, const RobotRenderState &r, const PanelState &s, uint64_t time) {
+void robotMaterial(Material &m, const Draw &draw, const RobotRenderState &r, const ViewSettings &s, uint64_t time) {
     const auto &group = draw.group;
     if (group == "plate") {
         constexpr V finishes[] = {{.046f,.051f,.062f,1},{.035f,.038f,.042f,1},{.041f,.35f,.19f,1},{.67f,.38f,.055f,1}};
@@ -118,7 +118,7 @@ void propMaterial(Material &m, const Draw &d, const PropState &p) {
 }
 } // namespace
 
-Constants cameraConstants(const CameraState &camera, const PanelState &settings, const Surface &out, bool sensor) {
+Constants cameraConstants(const CameraState &camera, const ViewSettings &settings, const Surface &out, bool sensor) {
     const auto &v = camera.view;
     const float focal = 1.f / std::tan(camera.fov * .00872664626f);
     const auto &i = settings.imaging;
@@ -132,7 +132,7 @@ Constants cameraConstants(const CameraState &camera, const PanelState &settings,
 }
 
 void encodeScene(id<MTLRenderCommandEncoder> e, Assets &assets, const FrameState &frame,
-                 const PanelState &settings, bool shadowMap, const std::string &hidden) {
+                 const ViewSettings &settings, bool shadowMap, const std::string &hidden) {
     const auto poses = assets.assembly.transforms(frame.props);
     auto draw = [&](const Model &model, bool isProp, bool isVenue, const RobotRenderState *robot) {
         if (!model.vertices) return;
@@ -169,7 +169,7 @@ void encodeScene(id<MTLRenderCommandEncoder> e, Assets &assets, const FrameState
     }
     if (!shadowMap) {
         draw(assets.perimeter,false,false,nullptr);
-        if (!settings.venue) draw(assets.venue,false,true,nullptr);
+        if (settings.stadium) draw(assets.venue,false,true,nullptr);
     }
 }
 

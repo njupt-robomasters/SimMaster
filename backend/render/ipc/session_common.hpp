@@ -1,9 +1,6 @@
 #pragma once
 #include "file_io.hpp"
-#include "cli.hpp"
 #include "host.hpp"
-#include "logger.hpp"
-#include "options.hpp"
 #include "platform/platform.hpp"
 #include "scene.hpp"
 
@@ -24,24 +21,11 @@ using Clock = std::chrono::steady_clock;
 inline constexpr auto kSessionTransition = Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
 inline constexpr Diligent::TEXTURE_FORMAT kSessionColorFormat = Diligent::TEX_FORMAT_BGRA8_UNORM;
 
-// Match RenderSettings.ComputeRenderSize: SHM/present output stays at exact window physical pixels.
+// Keep standalone window and screenshot dimensions within supported bounds.
 inline std::pair<unsigned, unsigned> renderSize(unsigned width, unsigned height) {
     width = std::clamp(width, 64u, 7680u);
     height = std::clamp(height, 64u, 4320u);
     return {width, height};
-}
-
-// Match RenderSettings.ComputeInternalRenderSize: fixed 1920x1080 internal 3D rendering budget.
-inline std::pair<unsigned, unsigned> internalRenderSize(unsigned outWidth, unsigned outHeight) {
-    constexpr uint64_t budget = 1920ull * 1080ull;
-    const unsigned width = std::clamp(outWidth, 64u, 7680u);
-    const unsigned height = std::clamp(outHeight, 64u, 4320u);
-    const uint64_t pixels = static_cast<uint64_t>(width) * height;
-    if (pixels <= budget) return {width, height};
-    const double scale = std::sqrt(static_cast<double>(budget) / static_cast<double>(pixels));
-    const unsigned rw = std::clamp(static_cast<unsigned>(std::lround(width * scale)) & ~1u, 64u, width);
-    const unsigned rh = std::clamp(static_cast<unsigned>(std::lround(height * scale)) & ~1u, 64u, height);
-    return {rw, rh};
 }
 
 struct OffscreenTargets {

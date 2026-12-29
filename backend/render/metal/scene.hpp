@@ -8,9 +8,9 @@ struct Constants {
     simd_float4 eye, right, up, forward;
     simd_float4 grade, white, dimensions;
 };
-Constants cameraConstants(const CameraState &camera, const PanelState &settings, const Surface &output, bool sensor);
+Constants cameraConstants(const CameraState &camera, const ViewSettings &settings, const Surface &output, bool sensor);
 void encodeScene(id<MTLRenderCommandEncoder> encoder, Assets &assets, const FrameState &frame,
-                 const PanelState &settings, bool shadowMap, const std::string &hidden);
+                 const ViewSettings &settings, bool shadowMap, const std::string &hidden);
 // A slot is reused only once its command buffer has completed. Both cameras
 // read the same instance data, with independent shutter and projection.
 struct Projectiles {

@@ -97,7 +97,7 @@ float4 ForwardPS(ForwardVertex v):SV_Target {
         // Exposure uses the same shutter and analogue gain as the PBR camera. Keep
         // emitter radiance linear until after integration, including the armour LEDs.
         float3 radiance = base * v.light + glow;
-        return float4(display(aces(radiance * 100. * optics.x)), cutoutAlpha);
+        return float4(sensorColor(radiance * 100.), cutoutAlpha);
     }
     if (v.boneSlot > 0u) glow /= max(emission.a, 1.);
     float3 solid=.032+.63*saturate(base)+.12*sqrt(saturate(base));

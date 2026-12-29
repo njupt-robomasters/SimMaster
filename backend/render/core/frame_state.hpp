@@ -30,6 +30,7 @@ struct CameraProfile {
     RaySettings rays;
     Imaging imaging;
     int plateMaterial = 0, cncMaterial = 0;
+    bool planarReflections = true;
 };
 
 // Renderer IPC: same numeric values as SimMaster.Physics.RobotLedState and props.hlsli.

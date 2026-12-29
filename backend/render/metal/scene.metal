@@ -240,7 +240,7 @@ fragment half4 grade(Quad v [[stage_in]], texture2d<half> frame [[texture(0)]],
             }
         rgb += glow * c.white.w * .42f;
     }
-    rgb *= c.grade.x * float3(1+c.white.x,1+c.white.y,1-c.white.x);
+    rgb *= c.grade.x * float3(1+c.white.x,1-c.white.y,1-c.white.x);
     rgb = mix(float3(dot(rgb,float3(.2126f,.7152f,.0722f))),rgb,c.grade.z);
     rgb = max((rgb - .18f)*c.grade.y + .18f,0.f);
     float peak = max(max(rgb.r,rgb.g),rgb.b);

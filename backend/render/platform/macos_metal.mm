@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #include "metal/renderer.hpp"
 #include "png_writer.hpp"
+#include "options.hpp"
 #include <iostream>
 
 namespace render {
@@ -31,9 +32,9 @@ int headless(const CliArgs &cli, const fs::path &root, IHostedRenderer &driver) 
     SessionSettings settings;
     auto &p = settings.primary;
     p.quality = Quality::preset(cli.tier);
-    p.venue = cli.venue;
+    p.stadium = cli.venue == 0;
     p.requestedRt = cli.rt < 0 ? 2 : cli.rt;
-    p.apply(adapters[index].hardwareRt);
+    p.apply(driver.capabilities());
     driver.configure(settings);
     driver.load(cli.assetPath.empty() ? root / "arenas" / cli.arenaId / "field.glb" : cli.assetPath);
     FrameState frame;

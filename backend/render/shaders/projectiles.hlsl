@@ -58,11 +58,16 @@ float dimpleLighting(float2 xy) {
     float shape = 1 - smoothstep(0.2, 0.46, length(d));
     return 1 - (0.14 + 0.56 * d.y) * shape * (1 - smoothstep(0.14, 0.5, aa));
 }
+float4 projectileColor(float3 radiance, float coverage) {
+    if (settings.x == 0.) return float4(sensorColor(radiance), coverage);
+    if (settings.x == 1.) return float4(display(aces(.01 * radiance)), coverage);
+    return float4(radiance, coverage);
+}
 float4 RestingPS(ProjectileVertex input) : SV_Target {
     float r = length(input.uv);
     float edge = max(fwidth(r), 0.015);
     float coverage = saturate((1.0 - r) / edge + 0.5);
-    clip(coverage - 0.002);
+    clip(coverage - (frameMeta.y > 1 ? 0.002 : 0.5));
     float2 clampedUv = r > 1.0 ? input.uv / r : input.uv;
     float r2 = saturate(dot(clampedUv, clampedUv));
     float z = sqrt(saturate(1.0 - r2));
@@ -72,9 +77,9 @@ float4 RestingPS(ProjectileVertex input) : SV_Target {
     // A resting heavy round retains its pale green plastic and weak emission.
     // Its material identity is independent of the transient phosphor charge.
     if (input.state.w > 0 && input.colorAndIntensity.w > 0)
-        return float4(float3(44.5, 89.6, 63.8) * diffuse + 0.72 * float3(19, 97, 52), coverage);
+        return projectileColor(float3(44.5, 89.6, 63.8) * diffuse + 0.72 * float3(19, 97, 52), coverage);
     float3 base = lerp(float3(73, 78, 41), float3(95, 96, 97), input.state.w);
-    return float4(base * diffuse + input.colorAndIntensity.rgb * input.state.y, coverage);
+    return projectileColor(base * diffuse + input.colorAndIntensity.rgb * input.state.y, coverage);
 }
 
 float4 ProjectilePS(ProjectileVertex input) : SV_Target {
@@ -101,10 +106,10 @@ float4 ProjectilePS(ProjectileVertex input) : SV_Target {
     float chord = sqrt(saturate(1 - input.uv.y * input.uv.y));
     float span = min(0.0, input.uv.x + chord) - max(-input.state.z, input.uv.x - chord);
     float dwell = saturate(span / max(0.001, input.state.z));
-    if (input.colorAndIntensity.w == 0) return float4(body, coverage * lerp(0.39 * dwell, 1.0, ball));
+    if (input.colorAndIntensity.w == 0) return projectileColor(body, coverage * lerp(0.39 * dwell, 1.0, ball));
     if (radial > 1.0) {
         float halo = pow(saturate((extent - radial) / max(extent - 1.0, 0.001)), 2);
-        return float4(input.colorAndIntensity.rgb * charge, 0.32 * charge * halo);
+        return projectileColor(input.colorAndIntensity.rgb * charge, 0.32 * charge * halo);
     }
     float3 fluorescence = input.colorAndIntensity.rgb * charge * (0.84 + 0.16 * sphereZ) + float3(1.9, 3.1, 0.35);
     float3 emission = input.colorAndIntensity.rgb * charge;
@@ -112,5 +117,5 @@ float4 ProjectilePS(ProjectileVertex input) : SV_Target {
     float3 luminous = body + fluorescence;
     if (input.state.w > 0) luminous = body * .45 + fluorescence * (.52 + .29 * diffuse + rim * .42);
     float alpha = lerp(1.0, .68 + rim * .25, input.state.w);
-    return float4(lerp(emission, luminous, ball), coverage * lerp(0.85 * dwell, alpha, ball));
+    return projectileColor(lerp(emission, luminous, ball), coverage * lerp(0.85 * dwell, alpha, ball));
 }

@@ -1,26 +1,7 @@
-#include "json.hpp"
-#include "logger.hpp"
-#include "options.hpp"
-#include "overlay.hpp"
-#include "platform/platform.hpp"
-#include "png_writer.hpp"
-#include "props.hpp"
-#include "scene.hpp"
 #include "session_common.hpp"
-
-#include <algorithm>
-#include <charconv>
-#include <chrono>
+#include "png_writer.hpp"
 #include <cmath>
-#include <cstdlib>
-#include <filesystem>
-#include <iostream>
-#include <memory>
-#include <sstream>
 #include <stdexcept>
-#include <string>
-#include <thread>
-#include <vector>
 
 using namespace Diligent;
 using namespace render;
@@ -154,7 +135,8 @@ void OffscreenTargets::drain(platform::GraphicsContext &g, int slot, bool wait) 
 
 void OffscreenTargets::poll(platform::GraphicsContext &g) {
     drain(g, writeSlot, false);
-    drain(g, 1 - writeSlot, false);
+    // Never publish a newer tag before the older GPU fence was observed.
+    if (!pending[writeSlot].sink) drain(g, 1 - writeSlot, false);
 }
 
 void OffscreenTargets::submit(platform::GraphicsContext &g, std::shared_ptr<IFrameTransport> sink, uint64_t stamp) {
