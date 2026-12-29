@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { verifyTransitions } from './runeTransitions.mjs';
+import { checkRuneInFlight, verifyTransitions } from './runeTransitions.mjs';
 import { compareStructures } from './structures.mjs';
 import { combatEntry, loadScenario, newRun, repo } from './source.mjs';
 
@@ -141,5 +141,6 @@ console.log(JSON.stringify({
   shots: ['', 'rmuc2027_7v7', 'rmul2027_3v3', 'rmul2027_1v1', 'lab_flat'].map(compareShots),
   aim: compareAim(),
   runeTransitions: verifyTransitions(old.mod, current.mod),
+  runeInFlight: [24, 25].map(speed => checkRuneInFlight(m, arena(m, 'rmuc2027_7v7'), speed)),
   structures: compareStructures(old.mod, current.mod),
 }, null, 2));

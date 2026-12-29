@@ -72,3 +72,61 @@ export function verifyTransitions(before, after) {
   }
   return { frames, ...counts, maxImpactDeltaMm };
 }
+
+// A shot already in flight can still land after it is too late to fire another.
+// Place the shooter near the half-second flight boundary with the outpost also visible.
+export function checkRuneInFlight(m, bounds, speed) {
+  const aim = new m.WebSimpleAutoAim();
+  const engine = new m.BallisticsEngine();
+  engine.configureArena('rmuc2027_7v7');
+  const pivot = m.vec3(9.4, -6.5, 1);
+  const center = m.buildPowerRuneTarget('red', initial, pairs[0]).position;
+  const forward = m.normalizeVec3(m.subVec3(center, pivot));
+  let yaw = Math.atan2(forward.y, forward.x), pitch = Math.asin(forward.z);
+  let mask = pairs[0], expiry = 150, retryAt = 0;
+  const shots = [], hits = [];
+  for (let n = 0; n <= expiry + 9; n++) {
+    const time = n / 60;
+    const relit = n === expiry + 9;
+    if (relit) mask = pairs[1];
+    const motion = { ...initial, time, angle: m.runeMotionAngleAt(initial, time) };
+    const targets = [
+      m.buildBaseTarget('blue', 1, true),
+      m.buildOutpostTarget('blue', time * 0.8 * Math.PI, 0.8 * Math.PI, true),
+      m.buildPowerRuneTarget('red', motion, mask, relit ? 2.5 : Math.max(0, (expiry - n) / 60), !mask),
+    ];
+    const muzzle = () => m.addVec3(pivot, m.scaleVec3(m.directionFromYawPitch(yaw, pitch), 0.27));
+    const out = aim.update({
+      dtSec: 1 / 60, active: true, shooterId: 3, currentYawRad: yaw, currentPitchRad: pitch,
+      cameraPosition: pivot, cameraForward: forward, gimbalPivot: pivot, muzzlePosition: muzzle(),
+      barrelLengthM: 0.27, projectileSpeedMps: speed, minPitchRad: -0.6, maxPitchRad: 0.6,
+      fovDeg: 70, suppressRuneFire: time < retryAt, targets,
+    });
+    yaw = out.nextYawRad;
+    pitch = out.nextPitchRad;
+    const { lockedTargetId, firePermitted } = out.telemetry;
+    assert.equal(lockedTargetId, 12, 'lost rune at frame ' + n + ', ' + speed + ' m/s');
+    if (!mask || time < retryAt) assert.equal(firePermitted, false);
+    // Existing rounds travel up to this frame. The muzzle sample belongs at its end.
+    const impacts = engine.step(1 / 60, targets, bounds);
+    if (firePermitted && !relit) {
+      shots.push(n);
+      engine.spawnProjectile(3, muzzle(), m.directionFromYawPitch(yaw, pitch), speed);
+      retryAt = time + out.solution.flightTimeSeconds + 0.15;
+    }
+    for (const hit of impacts) {
+      assert.equal(hit.targetId, 12);
+      assert.ok(mask & (1 << hit.armorId));
+      if (!hits.length) expiry = n + 60;
+      mask &= ~(1 << hit.armorId);
+      retryAt = 0;
+      const radiusMm = Math.hypot(hit.hitPosXMm, hit.hitPosYMm);
+      assert.ok(radiusMm < 10, 'no-spread hit missed center by ' + radiusMm + ' mm');
+      hits.push({ frame: n, plate: hit.armorId, radiusMm });
+    }
+  }
+  assert.equal(shots.length, 2);
+  assert.equal(hits.length, 2);
+  assert.ok(hits[1].frame < expiry);
+  return { speed, shots, hits };
+}
