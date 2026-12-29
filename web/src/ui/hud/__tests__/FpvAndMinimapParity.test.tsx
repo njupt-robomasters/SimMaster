@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
+import { BottomLeftStatusPanel } from '../BottomLeftStatusPanel';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -189,6 +190,8 @@ function createRecordingCanvasContext() {
     textBaseline: 'alphabetic',
     setTransform: vi.fn(),
     clearRect: vi.fn(),
+    rect: vi.fn(),
+    clip: vi.fn(),
     save: vi.fn(),
     restore: vi.fn(),
     translate: vi.fn(),
@@ -287,7 +290,74 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('refreshes the FPV log, chassis status and signal lights when their displayed values change', () => {
+  const render = (video: boolean, inCombat: boolean, message: string) => (
+    <BottomLeftStatusPanel
+      snapshot={makeSnapshot()} robot={makeRobot()}
+      moduleLinks={{ video }} outOfCombatSeconds={inCombat ? 5 : 0}
+      notices={[{ id: 1, timestamp24h: '06:40', tone: 'info', message }]}
+    />
+  );
+  const pane = mountElement(render(true, false, '补给'));
+  const link = () => pane.querySelector('[data-module-item="video"]')?.getAttribute('data-module-online');
+  expect(link()).toBe('true');
+  expect(pane.querySelector('[data-combat-crossed-swords]')).toBeNull();
+  expect(pane.querySelector('[data-sys-ticker]')?.textContent).toContain('补给');
+  act(() => mountedRoot!.render(render(false, true, '战斗')));
+  expect(link()).toBe('false');
+  expect(pane.querySelector('[data-combat-crossed-swords]')).not.toBeNull();
+  expect(pane.querySelector('[data-sys-ticker]')?.textContent).toContain('战斗');
+});
+
 describe('FPV Right-Flank Reticle Telemetry Box Parity (HeatReticleCanvas)', () => {
+  it('limits heat ticks to the reticle, repaints changed telemetry and restores a full frame on resize', () => {
+    const { ctx, texts } = createRecordingCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
+    const listen = vi.spyOn(window, 'addEventListener');
+    const render = (heat: number, ammo = 99, reserve = 0) => (
+      <HeatReticleCanvas
+        visible robot={makeRobot({ currentHeat: heat, heatLimit: 100, ammoRemaining: ammo, ammoReserve: reserve })}
+        muzzleSpeedMps={24}
+      />
+    );
+    const canvas = mountElement(render(0)).querySelector('canvas')!;
+    const clear = vi.mocked(ctx.clearRect);
+    expect(clear).toHaveBeenCalledWith(0, 0, canvas.width, canvas.height);
+    const resizeListeners = () => listen.mock.calls.filter(([event]) => String(event) === 'resize').length;
+    const initialListeners = resizeListeners();
+    const layout = vi.spyOn(canvas, 'clientWidth', 'get');
+    clear.mockClear();
+    texts.length = 0;
+    for (const heat of [10, 9, 8, 60, 85, 0]) act(() => mountedRoot!.render(render(heat)));
+    expect(clear).toHaveBeenCalledTimes(6);
+    expect(ctx.clip).toHaveBeenCalledTimes(6);
+    for (const [x, y, width, height] of clear.mock.calls) {
+      expect([x, y, width, height].every(Number.isInteger)).toBe(true);
+      expect(width).toBeLessThan(canvas.width / 4);
+      expect(height).toBeLessThan(canvas.height / 3);
+    }
+    expect(texts).toHaveLength(0);
+    expect(layout).not.toHaveBeenCalled();
+    expect(resizeListeners()).toBe(initialListeners);
+
+    for (const [ammo, reserve] of [[98, 0], [98, 12], [97, 0]]) {
+      clear.mockClear();
+      texts.length = 0;
+      act(() => mountedRoot!.render(render(20, ammo, reserve)));
+      expect(clear).toHaveBeenCalledTimes(2);
+      expect(texts.map((row) => row.text)).toContain(String(ammo));
+      expect(texts.at(-1)?.text).toBe(reserve ? '+' + reserve : String(ammo));
+    }
+    texts.length = 0;
+    layout.mockReturnValue(1201);
+    act(() => { window.dispatchEvent(new Event('resize')); });
+    expect(layout).toHaveBeenCalled();
+    expect(canvas.width).toBe(Math.round(1201 * Math.min(window.devicePixelRatio || 1, 2)));
+    expect(clear).toHaveBeenLastCalledWith(0, 0, canvas.width, canvas.height);
+    expect(texts.at(-1)?.text).toBe('97');
+    expect(vi.mocked(ctx.save).mock.calls.length).toBe(vi.mocked(ctx.restore).mock.calls.length);
+  });
+
   it.each([1, 101])('repaints at 16.5001 even when the displayed text remains 16.5 for hero %i', (robotId) => {
     const recorder = createRecordingCanvasContext();
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(recorder.ctx as never);
