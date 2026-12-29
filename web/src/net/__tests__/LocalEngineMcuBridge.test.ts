@@ -342,6 +342,23 @@ describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Senso
     useAppStore.getState().resetStore();
   });
 
+  it('notifies a running renderer only when the asset root changes', async () => {
+    const { WsCtor } = createFakeLocalEngineWs({ assetsLocal: true, assetSession: 'socket' });
+    const client = new LocalEngineClient({ token: 'token', WebSocketImpl: WsCtor });
+    await client.connectToPort(18740);
+    const listener = vi.fn();
+    const unsubscribe = client.onAssetsCommitted(listener);
+    client.setAssetPreparer(async () => {});
+    await client.prepareAssets();
+    expect(listener).not.toHaveBeenCalled();
+    client.setAssetPreparer(async (_transport, _local, _signal, onCommitted) => onCommitted());
+    await client.prepareAssets();
+    unsubscribe();
+    await client.prepareAssets();
+    expect(listener).toHaveBeenCalledTimes(1);
+    client.disconnect();
+  });
+
   it('waits for asset publication and cancels pending MCU starts on stop or lease loss', async () => {
     const { WsCtor, sentEnvelopes, getSocket } = createFakeLocalEngineWs({ assetsLocal: false, assetSession: 'lease-secret' });
     const client = new LocalEngineClient({ token: 'client-token', WebSocketImpl: WsCtor });

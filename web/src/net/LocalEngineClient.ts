@@ -339,7 +339,9 @@ interface PendingRequest {
   timer: ReturnType<typeof setTimeout>;
 }
 
-type AssetPreparer = (transport: EngineAssetTransport, local: boolean, signal: AbortSignal) => Promise<void>;
+type AssetPreparer = (
+  transport: EngineAssetTransport, local: boolean, signal: AbortSignal, onCommitted: () => void,
+) => Promise<void>;
 
 export class LocalEngineClient {
   readonly clientId: string;
@@ -371,6 +373,7 @@ export class LocalEngineClient {
 
   private snapshot: LocalEngineSnapshot;
   private latestMcuHilPose: McuHilPosePayload | null = null;
+  private readonly assetListeners = new Set<() => void>();
   private readonly stateListeners = new Set<(snap: LocalEngineSnapshot) => void>();
   private readonly statePushListeners = new Set<(push: EngineStatePushPayload) => void>();
   private readonly mcuHilStatusListeners = new Set<(status: McuHilStatusPayload) => void>();
@@ -469,6 +472,12 @@ export class LocalEngineClient {
     this.assetPreparer = prepare;
   }
 
+  /** A successful commit changes the asset root used by a running native renderer. */
+  onAssetsCommitted(listener: () => void): () => void {
+    this.assetListeners.add(listener);
+    return () => { this.assetListeners.delete(listener); };
+  }
+
   /** Wait for the current scene before starting native services under this controller lease. */
   async prepareAssets(): Promise<void> {
     if (!this.isConnected() || !this.snapshot.lease.isSelfActiveController) {
@@ -480,7 +489,10 @@ export class LocalEngineClient {
       return;
     }
     const lease = this.assetLease ??= new AbortController();
-    await this.assetPreparer(this.http, local === true, lease.signal);
+    await this.assetPreparer(this.http, local === true, lease.signal, () => {
+      lease.signal.throwIfAborted();
+      for (const listener of this.assetListeners) listener();
+    });
     lease.signal.throwIfAborted();
   }
 
