@@ -1,6 +1,8 @@
+import { RoomConnection, type AuthoritySignal } from './migration/RoomConnection';
+import { RoomDeparture, type DepartureMessage } from './migration/RoomDeparture';
 import { defaultSeatProfile } from '@/sim/seatVehicles';
 import {
-  DEFAULT_LOBBY_RULES,
+  canReceiveHostTransfer, DEFAULT_LOBBY_RULES,
   getDefaultLobbyRulesForMode,
   type ArenaId, type DataChannelIndex, type EngineCapabilities, type HostMigrationEvent,
   type HostMigrationSnapshot, type LobbyRules,
@@ -120,6 +122,11 @@ export class UnifiedMultiplayerManager {
   private turnRefreshEpoch = 0;
   private readonly roomTurn = new RoomTurnCredentials();
   private readonly hostMigration: HostMigrationController;
+  private readonly departures: RoomDeparture;
+  private readonly connection: RoomConnection;
+  private connectionTimer?: ReturnType<typeof setInterval>;
+  private signalingUnavailable = false;
+  private leaving?: Promise<void>;
   private readonly peerAuth: PeerAuthProtocol;
   private readonly stateSync: MultiplayerStateSync;
   private readonly passwordVault = new RoomPasswordVault();
@@ -205,6 +212,7 @@ export class UnifiedMultiplayerManager {
         getLocalIdentity: () => this.identity.getIdentity(),
         getDirectReachablePeers: () => this.getCombinedConnectedPeerRtts(),
         getConnectedPeerIds: () => this.getConnectedPeerIds(),
+        canVoteOnRejoin: (peer, roomId) => this.peerAuth.answeredChallenge(peer, roomId),
         canAssumeAuthority: () => this.joinConfirmedByHost && this.hasVerifiedLocalMember(),
         shouldApplyCheckpoint: (cp) => this.acceptJoinCheckpoint(cp),
         // Keep ordered admission, ownership proofs and checkpoints on their existing Ch3 path.
@@ -237,6 +245,45 @@ export class UnifiedMultiplayerManager {
 
     const engineSnap = this.engine.getSnapshot();
     this.snapshot = createInitialMultiplayerSnapshot(engineSnap.capabilities, this.hostMigration.getSnapshot());
+    this.connection = new RoomConnection({
+      identity: this.identity,
+      now: this.nowFn,
+      roomId: () => this.snapshot.roomId,
+      authority: () => this.hostMigration.getSnapshot(),
+      verified: (uid, peer) => this.hostMigration.knowsVoter(uid, peer),
+      getCheckpoint: () => this.hostMigration.getLatestCheckpoint(),
+      writable: () => this.snapshot.isHost && !this.hostMigration.isMutationFrozen(),
+      block: reason => this.hostMigration.setBlocked(reason),
+      publish: message => this.webrtcTransport?.sendRoomControl(JSON.stringify(message)),
+    });
+    this.departures = new RoomDeparture({
+      identity: this.identity,
+      now: this.nowFn,
+      room: () => {
+        const roomId = this.snapshot.roomId;
+        const { actingHostPeerId, actingHostPublicId, authorityEpoch } = this.hostMigration.getSnapshot();
+        if (!roomId || !actingHostPeerId || !actingHostPublicId || !this.joinConfirmedByHost) return null;
+        return {
+          roomId, authorityEpoch, hostPeerId: actingHostPeerId, hostPublicId: actingHostPublicId,
+          selfPeerId: this.getSelfPeerId(), members: this.snapshot.members,
+        };
+      },
+      send: (target, message, fallback) => {
+        if (fallback && message.type === 'member_departure') this.hostMigration.retryDepartureTransfer();
+        this.sendRawChannelBytes(3, encodeMigrationFrame(message), target);
+        if (fallback || (message.type === 'departure_ack' && !this.isDirectConnectedPeer(target))) {
+          this.webrtcTransport?.sendRoomControl(JSON.stringify(message), target);
+        }
+      },
+      onDeparture: member => {
+        if (!this.hostMigration.knowsVoter(member.publicPlayerId, member.peerId)) return;
+        this.hostMigration.forgetVerifiedMember(member.peerId);
+        if (this.interruptedSeats.get(member.robotId)?.publicPlayerId === member.publicPlayerId) {
+          this.interruptedSeats.delete(member.robotId);
+        }
+        this.evictStalePeerInternal(member.peerId, true, 'departure');
+      },
+    });
 
     this.unsubscribers.push(
       this.identity.subscribe((id) => {
@@ -257,7 +304,12 @@ export class UnifiedMultiplayerManager {
     );
   }
 
-  getSnapshot(): MultiplayerSnapshot { return cloneMultiplayerSnapshot(this.snapshot); }
+  getSnapshot(): MultiplayerSnapshot {
+    const view = cloneMultiplayerSnapshot(this.snapshot);
+    // Keep the internal role for recovery handshakes, but never advertise a frozen host as writable.
+    if (view.isHost && this.hostMigration.isMutationFrozen()) view.isHost = false;
+    return view;
+  }
   getRemoteRobotSyncAdapter(): RemoteRobotSyncAdapter { return this.remoteSync; }
   getHostMigrationController(): HostMigrationController { return this.hostMigration; }
   getHostMigrationSnapshot(): HostMigrationSnapshot { return this.hostMigration.getSnapshot(); }
@@ -282,7 +334,7 @@ export class UnifiedMultiplayerManager {
         room.hostMigration.originalHostPublicId !== playerId || !this.hasVerifiedLocalMember()) return null;
     return {
       ...this.getAuthorityFence(),
-      wasSoloOwner: room.members.filter((member) => member.isOnline).length <= 1,
+      wasSoloOwner: this.hostMigration.isSoloOwner(),
       allowJoin: room.allowJoin, publicVisible: room.publicVisible, rules: { ...room.rules },
       startingFormations: this.stateSync.getStartingFormationsCopy(),
       slotVehicles: this.stateSync.getSeatVehicles(),
@@ -296,7 +348,7 @@ export class UnifiedMultiplayerManager {
       this.resumeSawPeer = true;
       return 'answered';
     }
-    if (diag && !diag.readyBrokers && !diag.connectedNostrRelays) return 'waiting';
+    if (this.signalingUnavailable || (diag && !diag.readyBrokers && !diag.connectedNostrRelays)) return 'waiting';
     if (!this.resumeSignalReady) {
       // A slow broker may have consumed much of the join watchdog. Give the owner
       // one full probe window without repeatedly extending the watchdog on retries.
@@ -370,7 +422,9 @@ export class UnifiedMultiplayerManager {
     if (!this.isInActiveRoom() || !this.hasActiveRoomTransport()) return;
     this.refreshTurnIfDue(nowMs);
     this.overlayRelay?.tickMaintenance(nowMs, true);
+    this.tickConnection();
     this.hostMigration.checkWatchdog();
+    this.syncConnectionNotice();
 
     if (this.snapshot.isHost) {
       this.sweepStalePeers(nowMs);
@@ -451,6 +505,7 @@ export class UnifiedMultiplayerManager {
   }
 
   syncArenaEpoch(minEpoch: number): number {
+    if (this.hostMigration.isMutationFrozen()) return this.getArenaEpoch();
     const next = this.stateSync.syncArenaEpoch(minEpoch);
     if (next !== this.snapshot.arenaEpoch) {
       this.updateSnapshot({ arenaEpoch: next });
@@ -459,6 +514,7 @@ export class UnifiedMultiplayerManager {
   }
 
   bumpArenaEpoch(minEpoch?: number): number {
+    if (this.hostMigration.isMutationFrozen()) return this.getArenaEpoch();
     const next = this.stateSync.bumpArenaEpoch(minEpoch);
     if (next !== this.snapshot.arenaEpoch) {
       this.updateSnapshot({ arenaEpoch: next });
@@ -684,6 +740,7 @@ export class UnifiedMultiplayerManager {
   }
 
   applyLobbyRules(rules: Partial<LobbyRules>): SeatEligibility {
+    if (this.hostMigration.isMutationFrozen()) return this.snapshot.seatEligibility;
     const merged: LobbyRules = { ...this.snapshot.rules, ...rules };
     if (this.isInActiveRoom() && !this.snapshot.isHost) {
       // STRICT HOST-ONLY MUTATION: non-host Admins dispatch UpdateConfig over Ch3 without local mutation!
@@ -716,6 +773,7 @@ export class UnifiedMultiplayerManager {
   }
 
   setRoomAccess(patch: { allowJoin?: boolean; publicVisible?: boolean }): { allowJoin: boolean; publicVisible: boolean } {
+    if (this.hostMigration.isMutationFrozen()) return { allowJoin: this.snapshot.allowJoin, publicVisible: this.snapshot.publicVisible };
     if (this.isInActiveRoom() && !this.snapshot.isHost) {
       return { allowJoin: this.snapshot.allowJoin, publicVisible: this.snapshot.publicVisible };
     }
@@ -748,6 +806,7 @@ export class UnifiedMultiplayerManager {
   }
 
   updateArena(arenaId: ArenaId, venueId?: VenueId, rulesOverride?: Partial<LobbyRules>): boolean {
+    if (this.hostMigration.isMutationFrozen()) return false;
     const arenaChanged = arenaId !== this.snapshot.arenaId;
 
     if (this.isInActiveRoom() && !this.snapshot.isHost) {
@@ -798,6 +857,7 @@ export class UnifiedMultiplayerManager {
     formations: MatchStartingFormations,
     team?: 'red' | 'blue',
   ): boolean {
+    if (this.hostMigration.isMutationFrozen()) return false;
     const sanitized = sanitizeStartingFormations(formations, this.snapshot.startingFormations);
     if (!this.isInActiveRoom()) {
       this.stateSync.roomStore.commitInboundState({ startingFormations: sanitized });
@@ -829,6 +889,7 @@ export class UnifiedMultiplayerManager {
   }
 
   sendRefereeCommandIntent(action: string, targetId?: number, value?: number): boolean {
+    if (this.hostMigration.isMutationFrozen()) return false;
     if (!this.isInActiveRoom() || this.snapshot.isHost) return false;
     if (!this.isSelfAdmin()) return false;
     const encoded = encodeRefereeCommandAction(action, targetId, value);
@@ -838,12 +899,14 @@ export class UnifiedMultiplayerManager {
   }
 
   sendPlayerActionIntent(req: PlayerActionReqMsg): boolean {
+    if (this.hostMigration.isMutationFrozen()) return false;
     if (!this.isInActiveRoom() || this.snapshot.isHost) return false;
     const target = this.getActingHostTargetPeerId();
     return this.sendEnvelope({ playerAction: req }, target);
   }
 
   sendPropOverrideIntent(prop: PropPoseStateMsg): boolean {
+    if (this.hostMigration.isMutationFrozen()) return false;
     if (!this.isInActiveRoom()) return false;
     if (this.snapshot.isHost) {
       return this.publishAuthoritativePropOverride(prop);
@@ -854,6 +917,7 @@ export class UnifiedMultiplayerManager {
   }
 
   setReady(ready: boolean): boolean {
+    if (this.hostMigration.isMutationFrozen()) return false;
     if (!this.snapshot.roomId || this.snapshot.status === 'idle') return false;
     this.updateSnapshot({
       members: this.snapshot.members.map((m) => (this.isSelfMember(m) ? { ...m, isReady: ready } : m)),
@@ -872,6 +936,7 @@ export class UnifiedMultiplayerManager {
   }
 
   selectSeat(robotId: number, role: number, _profileId?: string): { ok: boolean; reason?: string } {
+    if (this.hostMigration.isMutationFrozen()) return { ok: false, reason: 'ROOM_QUORUM_LOST' };
     const isSpec = role !== 0 || robotId <= 0;
     const targetRole: 0 | 1 = isSpec ? 1 : 0;
     const targetRobotId = isSpec ? 0 : Math.floor(robotId);
@@ -944,6 +1009,7 @@ export class UnifiedMultiplayerManager {
   }
 
   selectVehicle(profileId: string, robotId?: number): boolean {
+    if (this.hostMigration.isMutationFrozen()) return false;
     const cleanProfileId = typeof profileId === 'string' ? profileId.trim().slice(0, 64) : '';
     if (!cleanProfileId || !this.snapshot.roomId || this.snapshot.status === 'idle') return false;
 
@@ -970,6 +1036,7 @@ export class UnifiedMultiplayerManager {
   }
 
   renameSelf(displayName: string): boolean {
+    if (this.hostMigration.isMutationFrozen()) return false;
     const clean = displayName.trim().slice(0, 32);
     if (!clean || !this.snapshot.roomId || this.snapshot.status === 'idle') return false;
     this.updateSnapshot({
@@ -984,6 +1051,7 @@ export class UnifiedMultiplayerManager {
   }
 
   setMemberAdmin(peerId: string, isAdmin: boolean): boolean {
+    if (this.hostMigration.isMutationFrozen()) return false;
     if (!peerId || !this.snapshot.roomId) return false;
     const selfId = this.getSelfPeerId();
     const target = this.snapshot.members.find((m) => m.peerId === peerId);
@@ -1000,6 +1068,7 @@ export class UnifiedMultiplayerManager {
   }
 
   revokeAllAdmins(): boolean {
+    if (this.hostMigration.isMutationFrozen()) return false;
     if (!this.snapshot.isHost || !this.snapshot.roomId) return false;
     this.stateSync.membership.revokeAdmins();
     const selfId = this.getSelfPeerId();
@@ -1014,6 +1083,7 @@ export class UnifiedMultiplayerManager {
   }
 
   transferHost(targetPeerId: string): boolean {
+    if (this.hostMigration.isMutationFrozen()) return false;
     if (!this.snapshot.isHost || !targetPeerId || !this.snapshot.roomId) return false;
     const target = this.snapshot.members.find((m) => m.peerId === targetPeerId);
     if (!target || !this.activePeerIds.has(targetPeerId)) return false;
@@ -1021,6 +1091,7 @@ export class UnifiedMultiplayerManager {
   }
 
   kickMember(peerId: string): boolean {
+    if (this.hostMigration.isMutationFrozen()) return false;
     if (!peerId || !this.snapshot.roomId) return false;
     const selfId = this.getSelfPeerId();
     const selfPub = this.identity.getIdentity()?.publicPlayerId;
@@ -1048,6 +1119,7 @@ export class UnifiedMultiplayerManager {
   }
 
   kickPeer(peerId: string): boolean {
+    if (this.hostMigration.isMutationFrozen()) return false;
     if (!this.snapshot.isHost || !peerId) return false;
     const selfId = this.getSelfPeerId();
     const selfPub = this.identity.getIdentity()?.publicPlayerId;
@@ -1102,6 +1174,7 @@ export class UnifiedMultiplayerManager {
   }
 
   updateRobotParameters(params: RobotParametersStateMsg): boolean {
+    if (this.hostMigration.isMutationFrozen()) return false;
     if (this.isInActiveRoom() && !this.snapshot.isHost) {
       // STRICT HOST-ONLY MUTATION: non-host Admins dispatch UpdateConfig over Ch3!
       if (!this.snapshot.rules.followHostRobotParams) {
@@ -1129,6 +1202,7 @@ export class UnifiedMultiplayerManager {
   }
 
   sendLocalRobotPose(input: LocalRobotPoseInput): boolean {
+    if (this.hostMigration.isMutationFrozen()) return false;
     if (this.isInActiveRoom()) {
       const self = this.findSelfMember();
       if (self && (!self.isOnline || self.role !== 0 || self.robotId !== input.robotId)) {
@@ -1150,6 +1224,7 @@ export class UnifiedMultiplayerManager {
   }
 
   broadcastWorldFrame(includeJoints = true): boolean {
+    if (this.hostMigration.isMutationFrozen()) return false;
     if (!this.snapshot.isHost || !this.hasActiveRoomTransport()) return false;
     if (this.snapshot.members.length > 0) {
       this.remoteSync.pruneRobotsNotIn(this.collectOnlineSeatedRobotIds());
@@ -1250,11 +1325,10 @@ export class UnifiedMultiplayerManager {
   }
 
   sendEnvelope(payload: NetEnvelopePayload, targetPeerId?: string): boolean {
+    if (this.hostMigration.isMutationFrozen()) return false;
     if (payload.restingShots) {
       return this.sendRestingBatch(payload.restingShots, targetPeerId ? { only: targetPeerId } : undefined);
     }
-    if (this.hostMigration.isMutationFrozen() &&
-        (payload.refereeCmd || payload.playerAction || payload.propOverride || payload.fireShot || payload.hitReport)) return false;
     const bytes = encodeEnvelope(payload);
     const channel = getChannelForEnvelope(getEnvelopePayloadKind(payload));
     if (this.hasActiveRoomTransport()) {
@@ -1265,25 +1339,43 @@ export class UnifiedMultiplayerManager {
   }
 
   async closeRoom(): Promise<void> {
-    if (this.snapshot.isHost && this.hasActiveRoomTransport()) {
-      this.sendEnvelope({ membershipEnded: { code: MembershipEndCode.HOST_CLOSED } });
-    }
-    await this.leaveRoom();
+    if (!this.snapshot.isHost) return this.leaveRoom();
+    if (this.hostMigration.isMutationFrozen()) return;
+    this.sendEnvelope({ membershipEnded: { code: MembershipEndCode.HOST_CLOSED } });
+    await this.leaveRoomInternal(++this.roomOpEpoch);
   }
 
-  async leaveRoom(): Promise<void> {
-    const opEpoch = ++this.roomOpEpoch;
-    await this.leaveRoomInternal(opEpoch);
+  leaveRoom(): Promise<void> {
+    if (this.leaving) return this.leaving;
+    const op = this.departAndClose(this.roomOpEpoch).finally(() => {
+      if (this.leaving === op) this.leaving = undefined;
+    });
+    this.leaving = op;
+    return op;
+  }
+
+  private async departAndClose(epoch: number): Promise<void> {
+    if (this.joinConfirmedByHost && this.hasActiveRoomTransport()) {
+      if (this.snapshot.isHost && !this.hostMigration.isMutationFrozen()) {
+        const self = this.getSelfPeerId();
+        const candidates = this.snapshot.members.filter(m => canReceiveHostTransfer(m, self) &&
+          (this.snapshot.rules.allowDirectControl || m.hasLocalEngine));
+        candidates.sort((a, b) => Number(a.role !== 0) - Number(b.role !== 0) ||
+          Number(b.isAdmin) - Number(a.isAdmin) || a.rttMs - b.rttMs || a.peerId.localeCompare(b.peerId));
+        if (!candidates.length || !this.hostMigration.transferOnDeparture(candidates[0])) {
+          this.sendEnvelope({ membershipEnded: { code: MembershipEndCode.HOST_CLOSED } });
+        }
+      }
+      if (!this.snapshot.isHost) await this.departures.depart();
+    }
+    if (epoch === this.roomOpEpoch) await this.leaveRoomInternal(++this.roomOpEpoch);
   }
 
   private async leaveRoomInternal(opEpoch: number, reason?: string, rejoining?: RoomBinding): Promise<void> {
     const previous = this.resumeBinding;
-    const { actingHostPeerId, authorityEpoch } = this.hostMigration.getSnapshot();
-    if (!reason && this.snapshot.roomId && !this.snapshot.isHost && this.joinConfirmedByHost && actingHostPeerId) {
-      this.sendDirectChannelBytes(3, encodeMigrationFrame({
-        type: 'member_departure', roomId: this.snapshot.roomId, authorityEpoch,
-      }), actingHostPeerId);
-    }
+    this.departures.clear();
+    this.connection.clear();
+    this.signalingUnavailable = false;
     this.password = undefined;
     this.pendingPassword = undefined;
     this.resumeBinding = undefined;
@@ -1331,8 +1423,6 @@ export class UnifiedMultiplayerManager {
     const prevBc = this.bcTransport;
     this.webrtcTransport = null;
     this.bcTransport = null;
-    // Allow the ordered departure to enter the transport before closing its channel.
-    if (actingHostPeerId && !wasHost) await Promise.resolve();
     await Promise.all([prevWebrtc?.close(), prevBc?.close(), revoke]);
     if (opEpoch !== this.roomOpEpoch) return;
     this.updateSnapshot({
@@ -1343,6 +1433,9 @@ export class UnifiedMultiplayerManager {
         this.snapshot.arenaId,
       ),
       ...(reason && !reason.startsWith('MEMBERSHIP_ENDED') ? { status: 'error' as const } : {}),
+      connectionNotice: reason?.startsWith('MEMBERSHIP_ENDED_') ? {
+        reason: reason === 'MEMBERSHIP_ENDED_HOST_CLOSED' ? 'closed' : 'kicked', blocking: true,
+      } : null,
       lastError: reason ?? null,
     });
   }
@@ -1463,6 +1556,7 @@ export class UnifiedMultiplayerManager {
     allowJoin?: boolean;
     publicVisible?: boolean;
   }): boolean {
+    if (this.hostMigration.isMutationFrozen()) return false;
     if (!this.snapshot.isHost || !this.isInActiveRoom()) return false;
 
     const targetArenaId = params.arenaId ?? this.snapshot.arenaId;
@@ -1670,9 +1764,26 @@ export class UnifiedMultiplayerManager {
     });
   }
 
+  private tickConnection(): void {
+    if (!this.isInActiveRoom() || !this.joinConfirmedByHost) return;
+    this.connection.tick(this.getSignalingDiagnostics(), this.signalingUnavailable);
+    this.syncConnectionNotice();
+  }
+
+  private syncConnectionNotice(): void {
+    if (!this.isInActiveRoom() || !this.joinConfirmedByHost) return;
+    const notice = this.connection.notice(this.hostMigration.isMutationFrozen(),
+      this.hostMigration.heartbeatAgeMs, this.activePeerIds.size > 0);
+    const old = this.snapshot.connectionNotice;
+    if (old?.reason !== notice?.reason || old?.blocking !== notice?.blocking) {
+      this.updateSnapshot({ connectionNotice: notice });
+    }
+  }
+
   private startAntiEntropyLoop(): void {
     this.stopAntiEntropyLoop();
     if (!this.enableTimers) return;
+    this.connectionTimer = setInterval(() => this.tickConnection(), 200);
     this.antiEntropyTimer = setInterval(() => {
       if (!this.isInActiveRoom() || !this.hasActiveRoomTransport()) return;
       const now = this.nowFn();
@@ -1690,6 +1801,8 @@ export class UnifiedMultiplayerManager {
   }
 
   private stopAntiEntropyLoop(): void {
+    clearInterval(this.connectionTimer);
+    this.connectionTimer = undefined;
     if (this.antiEntropyTimer !== null) {
       clearInterval(this.antiEntropyTimer);
       this.antiEntropyTimer = null;
@@ -1863,6 +1976,7 @@ export class UnifiedMultiplayerManager {
     this.overlayRelay?.onDirectPeerLeave(peerId);
     const departed = this.snapshot.members.find((m) => m.peerId === peerId);
     this.stateSync.membership.remember(departed);
+    if (this.snapshot.isHost && reason === 'loss') this.departures.remember(departed);
     if (reason === 'loss' && this.snapshot.isHost && departed?.isVerifiedIdentity && departed.role === 0 && departed.robotId > 0) {
       this.interruptedSeats.set(departed.robotId, { peerId, publicPlayerId: departed.publicPlayerId });
     }
@@ -1938,6 +2052,7 @@ export class UnifiedMultiplayerManager {
   ): void {
     this.syncOverlayLocalRole();
     this.lastNatReport = undefined;
+    this.syncConnectionNotice();
     const localIce = this.roomTurn.changeAuthority(migSnap.authorityEpoch, migSnap.actingHostPeerId);
     if (localIce) this.applyRoomIce(localIce);
     if (this.hostMigration.isMutationFrozen()) {
@@ -1959,6 +2074,7 @@ export class UnifiedMultiplayerManager {
         : this.webrtcTransport?.getPeerDiagnosis(host)?.path ?? 'connecting';
       this.updateSnapshot({ status: 'connected', lastError: null, localConnectionPath: path });
       if (!isLocalActingHost) this.requestStateSync();
+      else this.commitAndBroadcastHostState();
     }
     if (isLocalActingHost) {
       if (this.isInActiveRoom()) {
@@ -2120,6 +2236,16 @@ export class UnifiedMultiplayerManager {
             this.webrtcTransport = null;
           }
         },
+        onRoomControl: (peer, payload) => {
+          if (opEpoch !== this.roomOpEpoch) return;
+          let message: DepartureMessage | AuthoritySignal;
+          try { message = JSON.parse(payload); } catch { return; }
+          if (message?.type === 'member_departure' || message?.type === 'departure_ack') {
+            void this.departures.receive(peer, message, true);
+          } else if (message?.type === 'authority_summary' || message?.type === 'authority_conflict') {
+            void this.connection.receive(peer, message);
+          }
+        },
         onSelfIdReady: (selfId) => {
           if (opEpoch !== this.roomOpEpoch) return;
           this.applySelfPeerId(selfId);
@@ -2198,6 +2324,8 @@ export class UnifiedMultiplayerManager {
       bcStarted = bc.isActive;
     }
 
+    this.signalingUnavailable = !this.webrtcTransport && !this.webrtcStrategyLoader &&
+      Boolean(mqttRelayUrls.length || nostrRelayUrls.length);
     if (!this.webrtcTransport && !bcStarted) {
       this.unsubscribeRoomNat?.();
       this.unsubscribeRoomNat = undefined;
@@ -2379,6 +2507,7 @@ export class UnifiedMultiplayerManager {
   }
 
   private handleInboundRoomCommand(senderPeerId: string, cmd: RoomCommandMsg): void {
+    if (this.hostMigration.isMutationFrozen()) return;
     if (!this.snapshot.isHost) return;
     const sender = this.snapshot.members.find((m) => m.peerId === senderPeerId && m.isVerifiedIdentity);
     if (!sender) return;
@@ -2491,6 +2620,7 @@ export class UnifiedMultiplayerManager {
   }
 
   private handleInboundUpdateConfig(senderPeerId: string, cfg: UpdateConfigMsg): void {
+    if (this.hostMigration.isMutationFrozen()) return;
     if (!this.snapshot.isHost || !this.isInActiveRoom()) return;
     const sender = this.snapshot.members.find((m) => m.peerId === senderPeerId && m.isVerifiedIdentity);
     if (!sender || !(sender.isOwner || sender.isActingHost || sender.isAdmin)) return;
@@ -2535,6 +2665,7 @@ export class UnifiedMultiplayerManager {
     senderPeerId: string,
     msg: { team?: 'red' | 'blue'; formations: MatchStartingFormations },
   ): void {
+    if (this.hostMigration.isMutationFrozen()) return;
     if (!this.snapshot.isHost || !this.isInActiveRoom()) return;
     const sender = this.snapshot.members.find((m) => m.peerId === senderPeerId && m.isVerifiedIdentity);
     if (!sender) return;
@@ -2552,6 +2683,7 @@ export class UnifiedMultiplayerManager {
   }
 
   private handleInboundStateSyncRequest(fromPeerId: string): void {
+    if (this.hostMigration.isMutationFrozen()) return;
     if (!this.snapshot.isHost || !this.isInActiveRoom() || !fromPeerId) return;
     if (this.password && !this.snapshot.members.some(m => m.peerId === fromPeerId && m.isVerifiedIdentity)) return;
     this.hostMigration.broadcastHostHeartbeat(fromPeerId, 3);
@@ -2590,6 +2722,7 @@ export class UnifiedMultiplayerManager {
       password: this.password,
       onPasswordMismatch: () => this.handleHandshakeError('JOIN_REJECTED_WRONG_PASSWORD'),
       resumeRoomId: this.resumeRoomId,
+      canAuthenticate: (uid) => this.hostMigration.canAuthenticate(uid),
       isPeerStale: (pid) => this.isPeerStale(pid),
       onEvictStaleDuplicatePeer: (stalePid) => this.evictStalePeerInternal(stalePid, false),
       sendCh3Bytes: (bytes, peerId) => this.sendRawChannelBytes(3, bytes, peerId, false),
@@ -2621,15 +2754,7 @@ export class UnifiedMultiplayerManager {
             this.updateSnapshot({ members: this.snapshot.members.map((m) => m === verified ? { ...m, joinSeq } : m) });
           }
         }
-        const committed = this.stateSync.commitHostMutation(this.snapshot, {
-          authorityEpoch: this.hostMigration.getSnapshot().authorityEpoch,
-        });
-        this.updateSnapshot({
-          metaRevision: committed.fence.metaRevision,
-          arenaEpoch: committed.fence.arenaEpoch,
-        });
-        this.sendEnvelope({ roomMeta: committed.meta });
-        this.hostMigration.broadcastCheckpoint();
+        this.commitAndBroadcastHostState();
         this.syncRoomTurn(this.nowFn());
         this.syncHostedLobbyBeacon();
       },
@@ -2671,18 +2796,14 @@ export class UnifiedMultiplayerManager {
         localArenaId: this.snapshot.arenaId,
         arenaEpoch: this.getArenaEpoch(),
         authorityEpoch: this.hostMigration.getSnapshot().authorityEpoch,
+        isMutationFrozen: () => this.hostMigration.isMutationFrozen(),
         handleMigrationControl: async (p, m) => {
           if (m.type === 'room_turn_credentials') {
             if (channel === 3 && !fromOverlay && effectiveBytes === bytes) this.receiveRoomTurn(p, m);
             return;
           }
-          if (m.type === 'member_departure') {
-            if (this.snapshot.isHost && channel === 3 && !fromOverlay && effectiveBytes === bytes && m.roomId === this.snapshot.roomId &&
-                m.authorityEpoch === this.hostMigration.getSnapshot().authorityEpoch &&
-                this.snapshot.members.some(member => member.peerId === p && member.isOnline && member.isVerifiedIdentity)) {
-              this.hostMigration.forgetVerifiedMember(p);
-              this.evictStalePeerInternal(p, true, 'departure');
-            }
+          if (m.type === 'member_departure' || m.type === 'departure_ack') {
+            if (channel === 3) await this.departures.receive(p, m);
             return;
           }
           await this.hostMigration.handleControlMessage(p, m);

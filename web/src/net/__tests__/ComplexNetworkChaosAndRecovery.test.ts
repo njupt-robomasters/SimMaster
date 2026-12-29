@@ -1071,12 +1071,14 @@ class ComplexChaosMeshFabric {
       this.nowMs += stepMs;
       for (const [pid, node] of this.nodes.entries()) {
         if (this.blackholed.has(pid)) continue;
+        node.manager.getHostMigrationController().checkWatchdog();
         node.bridge?.pumpNow(this.nowMs, true);
       }
       await this.pump(stepMs, 20);
       for (const [pid, node] of this.nodes.entries()) {
         if (this.blackholed.has(pid)) continue;
         node.session?.stepFrame(1 / 60);
+        node.manager.getHostMigrationController().checkWatchdog();
         node.bridge?.pumpNow(this.nowMs, true);
       }
       await this.pump(stepMs, 20);
@@ -1305,6 +1307,7 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
           await settleAsync(120);
         }
 
+        await vi.waitFor(() => expect(guestMgr.getSnapshot().status).toBe('connected'));
         const gSnap = guestMgr.getSnapshot();
         const hSnap = hostMgr.getSnapshot();
         expect(gSnap.status).toBe('connected');
@@ -2320,7 +2323,7 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
     fabric.setLink('peer-Newbie', 'peer-P2', { rttMs: 28, channelDropRate: {} }, false);
     fabric.setLink('peer-Newbie', 'peer-Spec', { rttMs: 1, channelDropRate: {} }, false);
     await fabric.pump(350);
-    await fabric.runSelfHealingRounds(3, 250);
+    await fabric.runSelfHealingRounds(12, 250);
 
     // Assert:
     // 1. Single Acting Host elected at monotonic epoch 2 -> MUST be Verified Player1 (NOT Spec, NOT Newbie!)
@@ -2380,9 +2383,9 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
     expect(origHostReturned.session!.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)!.hp).toBe(hpAfterP1Combat);
     expect(origHostReturned.manager.getSnapshot().propStates[0]?.outpostHp).toBe(1100);
 
-    // ---- PART 5B: Original Host H suffers silent blackhole (stays isHost=true at epoch 3) while guests
+    // ---- PART 5B: Original Host H suffers a silent blackhole (its lease at epoch 3 expires) while guests
     //               migrate to epoch 4 and deal -20 more dmg -> H heals -> epoch 5 with ZERO state overwrite! ----
-    // Regression guard for Bug #4c (handleAuthoritativeCheckpointApplied on live Original Owner staying isHost=true).
+    // The stale original owner must hydrate the acting host's newer checkpoint before returning.
     fabric.setBlackhole('peer-H-reconnected', true);
     for (let sec = 0; sec < 7; sec++) {
       fabric.nowMs += 1000;
@@ -2397,7 +2400,8 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
     expect(epoch4Hosts).toHaveLength(1);
     const actingEpoch4 = epoch4Hosts[0];
     expect(actingEpoch4.manager.getHostMigrationSnapshot().authorityEpoch).toBe(4);
-    expect(origHostReturned.manager.getSnapshot().isHost).toBe(true);
+    expect(origHostReturned.manager.getSnapshot().isHost).toBe(false);
+    expect(origHostReturned.manager.getHostMigrationController().isMutationFrozen()).toBe(true);
     expect(origHostReturned.manager.getHostMigrationSnapshot().authorityEpoch).toBe(3);
 
     // Acting Host at epoch 4 deals MORE damage to Blue 103!
@@ -2407,7 +2411,7 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
     const hpAfterEpoch4Combat = actingEpoch4.session!.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)!.hp;
     expect(hpAfterEpoch4Combat).toBe(hpAfterP1Combat - dealtEpoch4);
 
-    // Blackhole heals! Original Host reconnects while still isHost=true -> reconciles to epoch 5 and
+    // Blackhole heals! Original Host reconnects after losing its lease -> reconciles to epoch 5 and
     // MUST hydrate epoch-4's live RefereeEngine2027 (-100 HP), NEVER overwriting guests back to -80 HP!
     fabric.setBlackhole('peer-H-reconnected', false);
     await fabric.runSelfHealingRounds(5, 300);

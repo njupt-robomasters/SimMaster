@@ -18,7 +18,11 @@ export type SignalBody =
   | { t: 'ice-restart-req'; gen: number }
   | { t: 'bye' };
 
-export type RoomSignal = SignalBody & { from: string; to?: string; id: number };
+interface SignalHeader { from: string; to?: string; id: number }
+type RoomControlBody = { t: 'control'; payload: string };
+export type RoomSignal = SignalBody & SignalHeader;
+type IncomingSignal = RoomSignal | (RoomControlBody & SignalHeader);
+const MAX_CONTROL_LENGTH = 8192;
 
 interface Options {
   roomCode: string;
@@ -32,6 +36,7 @@ interface Options {
   isStable: () => boolean;
   localNatType: () => NatType;
   onSignal: (signal: RoomSignal) => void;
+  onRoomControl?: (peerId: string, payload: string) => void;
   onBrokerStateChange?: (url: string, connected: boolean) => void;
   onWarning?: (message: string) => void;
 }
@@ -40,10 +45,11 @@ function endpoints(urls: readonly string[] = []): string[] {
   return urls.map(url => url.trim()).filter(url => /^wss?:\/\//.test(url));
 }
 
-function parseSignal(json: string): RoomSignal | null {
-  let s: RoomSignal;
+function parseSignal(json: string): IncomingSignal | null {
+  let s: IncomingSignal;
   try { s = JSON.parse(json); } catch { return null; }
   if (!s || typeof s.from !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(s.from)) return null;
+  if (s.t === 'control') return typeof s.payload === 'string' && s.payload.length <= MAX_CONTROL_LENGTH ? s : null;
   if (s.t === 'bye') return s;
   if (s.t === 'presence') return s.reply === undefined || typeof s.reply === 'boolean' ? s : null;
   if (!Number.isSafeInteger(s.gen) || s.gen < 1) return null;
@@ -147,9 +153,9 @@ export class RoomSignaling {
     return !this.options.awaitingHost?.() && this.options.isStable();
   }
 
-  private seal(topic: SignalingTopic, body: SignalBody): string {
+  private seal(topic: SignalingTopic, body: SignalBody | RoomControlBody): string {
     const header = { id: this.nextId++, from: this.options.selfId };
-    const message: RoomSignal = topic === 'presence'
+    const message: IncomingSignal = topic === 'presence'
       ? { ...header, ...body }
       : { ...header, ...body, to: topic.slice('peer/'.length) };
     return this.envelope.seal(topic, JSON.stringify(message));
@@ -187,18 +193,29 @@ export class RoomSignaling {
     driver?.publish(topic, this.seal(topic, body));
   }
 
+  /** A signed authority summary or departure must still traverse a partitioned RTC mesh. */
+  sendControl(payload: string, peerId?: string): void {
+    if (!payload || payload.length > MAX_CONTROL_LENGTH) return;
+    const topic: SignalingTopic = peerId ? `peer/${peerId}` : 'presence';
+    const sealed = this.seal(topic, { t: 'control', payload });
+    for (const driver of [this.primary, this.fallback]) {
+      if (driver?.getStatus().some(endpoint => endpoint.subscribed)) driver.publish(topic, sealed, { immediate: true });
+    }
+  }
+
   private receive(driver: SignalingTransportAdapter, topic: SignalingTopic, payload: string): void {
     const json = this.envelope.open(topic, payload);
     if (json === null) return;
     const signal = parseSignal(json);
     if (!signal) return;
     if (topic === 'presence') {
-      if (signal.to !== undefined || (signal.t !== 'presence' && signal.t !== 'bye')) return;
+      if (signal.to !== undefined || (signal.t !== 'presence' && signal.t !== 'bye' && signal.t !== 'control')) return;
     } else if (signal.to !== this.options.selfId) return;
     const now = this.options.now();
     if (!this.seen.accept(signal.from, signal.id, now)) return;
     if (driver === this.primary) this.lastPrimaryDelivery = now;
     if (signal.from === this.options.selfId) return;
+    if (signal.t === 'control') return this.options.onRoomControl?.(signal.from, signal.payload);
     if (driver === this.fallback) this.fallbackPeers.add(signal.from);
     else if (signal.t === 'presence' && !signal.reply) this.fallbackPeers.delete(signal.from);
     this.options.onSignal(signal);

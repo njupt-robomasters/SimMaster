@@ -154,7 +154,7 @@ describe('Automatic room rejoin', () => {
     }
   });
 
-  it('keeps a public-room guest pending if the host exits between HelloResp and identity verification', async () => {
+  it('reports an explicit closure if the host exits between HelloResp and identity verification', async () => {
     const { host, guest, client, advance } = await room();
     await guest.mp.leaveRoom();
     const pending = await client('pending');
@@ -177,7 +177,7 @@ describe('Automatic room rejoin', () => {
       expect(controller.triggerElection('host left during verification').winner).toBeNull();
       advance(13000);
       pending.mp.tickSelfHealing();
-      expect(pending.mp.getSnapshot()).toMatchObject({ isHost: false, status: 'error', lastError: 'JOIN_TIMEOUT_HOST_NOT_FOUND' });
+      expect(pending.mp.getSnapshot()).toMatchObject({ isHost: false, status: 'idle', lastError: 'MEMBERSHIP_ENDED_HOST_CLOSED' });
     } finally {
       release();
       await Promise.all(delayed.mock.results.map((entry) => entry.value));
@@ -223,6 +223,8 @@ describe('Automatic room rejoin', () => {
     advance(9200);
     guest.mp.getHostMigrationController().broadcastReachabilityGossip();
     await Promise.resolve();
+    host.mp.tickSelfHealing();
+    await vi.waitFor(() => expect(host.mp.getSnapshot().isHost).toBe(true));
     duplicate.tickSelfHealing();
     await vi.waitFor(() => expect(duplicate.getSnapshot().lastError).toBe('Handshake rejected (code=2)'));
     expect(member(host.mp, 'peer-B')?.isVerifiedIdentity).toBe(true);

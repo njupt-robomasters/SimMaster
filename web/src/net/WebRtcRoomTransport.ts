@@ -143,6 +143,7 @@ interface PeerChannelBundle {
 
 export interface WebRtcRoomCallbacks {
   onSelfIdReady?: (selfId: string) => void;
+  onRoomControl?: (peerId: string, payload: string) => void;
   onPeerJoin?: (peerId: string) => void;
   onPeerLeave?: (peerId: string) => void;
   onMessage?: (peerId: string, channel: DataChannelIndex, payload: Uint8Array) => void;
@@ -206,6 +207,10 @@ export class WebRtcRoomTransport {
    */
   getSignalingDiagnostics(): DirectMqttSignalingDiagnostics | null {
     return this.directMqttTransport?.getDiagnostics() ?? null;
+  }
+
+  sendRoomControl(payload: string, peerId?: string): void {
+    this.directMqttTransport?.sendRoomControl(payload, peerId);
   }
 
   setLocalNatType(natType: NatType): void {
@@ -324,6 +329,7 @@ export class WebRtcRoomTransport {
           rtcPeerConnectionCtor: pcCtor,
         },
         {
+          onRoomControl: this.callbacks.onRoomControl,
           onSelfIdReady: (selfId) => {
             this.localSelfId = selfId;
             this.callbacks.onSelfIdReady?.(selfId);

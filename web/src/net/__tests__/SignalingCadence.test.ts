@@ -73,6 +73,28 @@ describe('relay selection and room broadcast cadence', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('deduplicates room-control broadcasts across brokers and keeps departure receipts targeted', async () => {
+    const broker = new InMemoryMqttBrokerNetwork();
+    const receives = [vi.fn(), vi.fn(), vi.fn()];
+    const peers = ['alpha', 'bravo', 'charlie'].map((selfId, i) => new RoomSignaling({
+      roomCode: entry.roomCode, selfId, mqttRelayUrls: urls.slice(0, 2), password: 'room-proof', now: Date.now,
+      localNatType: () => 'unknown', isStable: () => true, onSignal: () => {}, onRoomControl: receives[i],
+    }));
+    try {
+      for (const peer of peers) peer.connect(broker.createWebSocketCtor());
+      await vi.advanceTimersByTimeAsync(20);
+      peers[0].sendControl('signed-summary');
+      peers[0].sendControl('signed-receipt', 'bravo');
+      peers[0].sendControl('x'.repeat(8193));
+      await vi.advanceTimersByTimeAsync(20);
+      expect(receives[0]).not.toHaveBeenCalled();
+      expect(receives[1].mock.calls).toEqual([['alpha', 'signed-summary'], ['alpha', 'signed-receipt']]);
+      expect(receives[2].mock.calls).toEqual([['alpha', 'signed-summary']]);
+      expect(broker.publishedMessages.every(m => !m.payload.includes('signed-'))).toBe(true);
+    } finally { for (const peer of peers) peer.close(); }
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('keeps the same expiration boundary when merging the lobby after missed announcements', () => {
     expect(mergeRoomDirectories([entry], { nowMs: 44_999 })).toHaveLength(1);
     expect(mergeRoomDirectories([entry], { nowMs: 45_000 })).toEqual([]);

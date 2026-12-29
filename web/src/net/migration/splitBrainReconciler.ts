@@ -135,6 +135,7 @@ export function mergePartitionMembers(params: {
  */
 export function reconcileSplitBrainCheckpoints(params: {
   localCheckpoint: AuthoritativeRoomCheckpoint;
+  localExpired?: boolean;
   localStatus: HostMigrationStatus;
   incomingCheckpoint: AuthoritativeRoomCheckpoint;
   incomingStatus?: HostMigrationStatus;
@@ -174,7 +175,9 @@ export function reconcileSplitBrainCheckpoints(params: {
     tieBreakId: params.incomingCheckpoint.originalHostPublicId || 'incoming',
   };
 
-  const localWins = comparePartitionStateQuality(localQuality, incomingQuality) <= 0;
+  // The disconnected owner's stale list often still contains every participant.
+  // It cannot outrank the serving majority after losing its own lease.
+  const localWins = !params.localExpired && comparePartitionStateQuality(localQuality, incomingQuality) <= 0;
   const primary = cloneCheckpoint(localWins ? params.localCheckpoint : params.incomingCheckpoint);
   const secondary = localWins ? params.incomingCheckpoint : params.localCheckpoint;
 

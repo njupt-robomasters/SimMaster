@@ -1,3 +1,4 @@
+import { validRoster } from './AuthorityLease';
 import type {
   DataChannelIndex,
   HostMigrationEvent,
@@ -49,6 +50,7 @@ export function sanitizeRoomNonceSegment(roomId: string): string {
 export function isValidCheckpointShape(cp: unknown): cp is AuthoritativeRoomCheckpoint {
   if (!cp || typeof cp !== 'object' || Array.isArray(cp)) return false;
   const candidate = cp as Partial<AuthoritativeRoomCheckpoint>;
+  if (candidate.electorate !== undefined && !validRoster(candidate.electorate)) return false;
   if (!isValidEpoch(candidate.authorityEpoch)) return false;
   if (typeof candidate.seq !== 'number' || !Number.isSafeInteger(candidate.seq) || candidate.seq < 0) return false;
   if (!Array.isArray(candidate.propState)) return false;
@@ -103,6 +105,7 @@ function deputyChallenge(roomId: string, peerId: string, authorityEpoch: number,
 }
 
 export interface OwnerReturnOps {
+  isAuthorityWritable?: () => boolean;
   callbacks: HostMigrationControllerCallbacks;
   sendControl: (channel: DataChannelIndex, msg: MigrationControlMessage, targetPeerId?: string) => void;
   emitEvent: (kind: HostMigrationEvent['kind'], message: string) => void;
@@ -241,7 +244,7 @@ export async function applyInboundHostClaim(
   if (msg.authorityEpoch < state.authorityEpoch) return;
   if (msg.checkpoint !== undefined && !isValidCheckpointShape(msg.checkpoint)) return;
   // A voluntary claim only confirms the old host's Ch3 handover. It never grants authority by itself.
-  if (msg.transferKind === 'voluntary-transfer') return;
+  if (msg.transferKind === 'voluntary-transfer' || msg.transferKind === 'departing-host') return;
   if (msg.transferKind !== undefined && msg.transferKind !== 'owner-return') return;
   if (msg.transferKind === 'owner-return' && (!msg.ownerProof || msg.claimedByPublicId !== state.originalHostPublicId)) return;
 
@@ -345,7 +348,7 @@ export async function applyInboundHostClaim(
       state.actingHostPeerId !== null && !state.mutationFrozen &&
       state.status !== 'electing' &&
       now - state.lastHostHeartbeatMs < ops.hostTimeoutMs;
-    if (isCurrentHostHealthy && !ownerCheck.verifiedOwnerClaim) {
+    if (isCurrentHostHealthy && !ownerCheck.verifiedOwnerClaim && !msg.certificate) {
       return;
     }
   } else if (
@@ -661,6 +664,7 @@ export class OwnerReturnVerifier {
       state.active &&
       state.actingHostPeerId === state.selfPeerId &&
       state.authorityEpoch === expectedEpoch &&
+      ops.isAuthorityWritable?.() !== false &&
       state.originalHostPublicId === expectedOriginalHostPublicId;
 
     let verifyRes;
@@ -706,6 +710,12 @@ export class OwnerReturnVerifier {
       newActingHostPublicId: state.originalHostPublicId,
       newActingHostDisplayName: msg.response.proof.displayName,
     });
+    if (handoverCheckpoint.electorate) {
+      const roster = handoverCheckpoint.electorate;
+      const voters = new Map(roster.voters);
+      voters.set(state.originalHostPublicId, fromPeerId);
+      handoverCheckpoint.electorate = { ...roster, version: roster.version + 1, voters: [...voters] };
+    }
     state.latestCheckpoint = cloneCheckpoint(handoverCheckpoint);
 
     Object.assign(state, {
@@ -795,6 +805,7 @@ export class OwnerReturnVerifier {
       }
       restored = reconcileSplitBrainCheckpoints({
         localCheckpoint: localLiveCheckpoint,
+        localExpired: ops.isAuthorityWritable?.() === false,
         localStatus: state.status,
         incomingCheckpoint: restored,
         incomingStatus: msg.fromStatus,
@@ -820,6 +831,9 @@ export class OwnerReturnVerifier {
       });
     }
 
+    // A recovered owner must renew against the serving deputy's actual electorate.
+    // Never replace those votes with the isolated client's potentially stale roster.
+    restored.electorate = msg.checkpoint.electorate;
     Object.assign(state, {
       originalHostPublicId: identity.publicPlayerId,
       originalHostPeerId: state.selfPeerId,

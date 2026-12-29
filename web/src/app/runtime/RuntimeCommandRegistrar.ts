@@ -292,7 +292,7 @@ function buildSessionAndArenaCommands(
     leaveToMenu: async () => {
       const st = useAppStore.getState();
       const mpSnap = deps.multiplayer.getSnapshot();
-      if (st.currentRoom || (mpSnap.roomId && mpSnap.status !== 'idle')) {
+      if (st.currentRoom || mpSnap.connectionNotice || (mpSnap.roomId && mpSnap.status !== 'idle')) {
         logUserAction('room.leave', {
           roomCode: st.currentRoom?.roomCode ?? mpSnap.roomCode ?? undefined,
           reason: 'leave-to-menu',
@@ -1012,6 +1012,7 @@ function buildMultiplayerCommands(
       return code;
     },
 
+    retryRoomConnection: () => { deps.multiplayer.triggerTransportSelfHeal(); },
     leaveRoom: async () => {
       const prevRoomCode = useAppStore.getState().currentRoom?.roomCode;
       logUserAction('room.leave', { ...(prevRoomCode ? { roomCode: prevRoomCode } : {}) });
@@ -1593,6 +1594,9 @@ export function bindMultiplayerStoreSync(
   multiplayer.subscribe((mpSnap) => {
     const s = useAppStore.getState();
     const inActiveRoom = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
+    if (s.roomConnectionNotice !== (mpSnap.connectionNotice ?? null)) {
+      useAppStore.setState({ roomConnectionNotice: mpSnap.connectionNotice ?? null });
+    }
     const selfMember = inActiveRoom ? findLocalMember(mpSnap) : undefined;
     const currentAdmin = adminState(mpSnap, selfMember);
     const previous = previousAdmin;
@@ -1760,7 +1764,8 @@ export function bindMultiplayerStoreSync(
       if (mpSnap.status === 'error' && s.screen === 'arena') s.setScreen('lobby');
     }
 
-    if (mpSnap.lastError && mpSnap.lastError !== lastSurfacedError) {
+    if (mpSnap.lastError && mpSnap.lastError !== lastSurfacedError && mpSnap.lastError !== 'ROOM_QUORUM_LOST' &&
+        !mpSnap.lastError.startsWith('MEMBERSHIP_ENDED_')) {
       lastSurfacedError = mpSnap.lastError;
       if (mpSnap.lastError.startsWith('JOIN_TIMEOUT_')) {
         const diag = multiplayer.getSignalingDiagnostics?.();

@@ -14,6 +14,7 @@ export function transferAuthority(
   targetPublicId: string,
   ops: AuthorityOps,
   targetDisplayName?: string,
+  departing = false,
 ): boolean {
   if (!state.active || state.actingHostPeerId !== state.selfPeerId || state.mutationFrozen) return false;
   if (!state.originalHostPublicId || targetPublicId === state.originalHostPublicId || targetPublicId === state.selfPublicId) return false;
@@ -24,7 +25,7 @@ export function transferAuthority(
   const epoch = state.authorityEpoch + 1;
   const checkpoint = buildCheckpointSnapshot(state, epoch, ops.nowFn(), live);
   checkpoint.seq++;
-  if (state.originalHostPublicId === state.selfPublicId) checkpoint.originalHostPublicId = targetPublicId;
+  if (!departing && state.originalHostPublicId === state.selfPublicId) checkpoint.originalHostPublicId = targetPublicId;
   checkpoint.members = rewriteMembersForAuthority({
     members: checkpoint.members,
     originalHostPublicId: checkpoint.originalHostPublicId,
@@ -45,7 +46,7 @@ export function transferAuthority(
     };
   }
   const msg: HostHandoverSnapshotMessage = {
-    type: 'host_handover_snapshot', transferKind: 'voluntary-transfer',
+    type: 'host_handover_snapshot', transferKind: departing ? 'departing-host' : 'voluntary-transfer',
     authorityEpoch: epoch, targetOwnerPeerId: targetPeerId, targetOwnerPublicId: targetPublicId,
     fromActingHostPeerId: state.selfPeerId, checkpoint,
   };
@@ -79,7 +80,8 @@ export function acceptHostTransfer(
   const previous = state.latestCheckpoint?.members.find((m) => m?.peerId === fromPeerId);
   const currentPublicId = previous?.isVerifiedIdentity ? previous.publicPlayerId : state.actingHostPublicId;
   if (!currentPublicId || !state.originalHostPublicId) return;
-  const permanentOwner = currentPublicId === state.originalHostPublicId ? publicId : state.originalHostPublicId;
+  const permanentOwner = msg.transferKind === 'voluntary-transfer' && currentPublicId === state.originalHostPublicId
+    ? publicId : state.originalHostPublicId;
   if (checkpoint.originalHostPublicId !== permanentOwner) return;
   commitTransfer(state, msg, ops);
 }
@@ -114,7 +116,7 @@ function commitTransfer(state: MigrationRuntimeState, msg: HostHandoverSnapshotM
   ops.emitEvent('host-transferred', reason, msg.fromActingHostPeerId);
   if (!localHost) return;
   ops.sendControl(3, {
-    type: 'host_claim', transferKind: 'voluntary-transfer',
+    type: 'host_claim', transferKind: msg.transferKind,
     claimedByPeerId: peerId, claimedByPublicId: publicId,
     originalHostPublicId: checkpoint.originalHostPublicId,
     authorityEpoch: msg.authorityEpoch, status: state.status, unreachablePeerIds: [],

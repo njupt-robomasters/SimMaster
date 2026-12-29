@@ -76,6 +76,7 @@ export interface PeerAuthContext {
   password?: RoomPassword;
   onPasswordMismatch: () => void;
   resumeRoomId?: string;
+  canAuthenticate?: (uid: string) => boolean;
   isPeerStale?: (peerId: string) => boolean;
   onEvictStaleDuplicatePeer?: (stalePeerId: string) => void;
   sendCh3Bytes: (bytes: Uint8Array, peerId?: string) => void;
@@ -85,6 +86,7 @@ export interface PeerAuthContext {
 }
 
 export interface InboundTransportDispatchContext {
+  isMutationFrozen?: () => boolean;
   isHost: boolean;
   transportKind: 'none' | 'webrtc';
   localArenaId: ArenaId;
@@ -219,6 +221,7 @@ export async function openWebRtcRoomTransport(params: {
   onMqttRelayHealthChange?: WebRtcRoomTransportOptions['onMqttRelayHealthChange'];
   onAssign: (transport: WebRtcRoomTransport | null) => void;
   onSelfIdReady?: (selfId: string) => void;
+  onRoomControl?: (peerId: string, payload: string) => void;
   onPeerJoin: (peerId: string) => void;
   onPeerLeave: (peerId: string) => void;
   onMessage: (peerId: string, ch: DataChannelIndex, bytes: Uint8Array) => void;
@@ -240,6 +243,7 @@ export async function openWebRtcRoomTransport(params: {
     },
     {
       onSelfIdReady: params.onSelfIdReady,
+      onRoomControl: params.onRoomControl,
       onPeerJoin: params.onPeerJoin,
       onPeerLeave: params.onPeerLeave,
       onMessage: params.onMessage,
@@ -378,6 +382,12 @@ export class PeerAuthProtocol {
     if (channel === 1 || channel === 3) {
       const migrationMsg = tryDecodeMigrationFrame(bytes);
       if (migrationMsg) {
+        // A signed resignation may arrive after SCTP announced peer-left. Revalidate
+        // the exact signing identity, member generation and authority in RoomDeparture.
+        if (migrationMsg.type === 'member_departure' || migrationMsg.type === 'departure_ack') {
+          if (channel === 3) await ctx.handleMigrationControl(peerId, migrationMsg);
+          return;
+        }
         if (isRejected) return;
         if (ctx.isHost && authCtx.password && !this.isVerifiedPeer(authCtx, peerId)) {
           // A healed partition can contain another host. Restrict this path to the signed
@@ -387,7 +397,8 @@ export class PeerAuthProtocol {
               migrationMsg.type === 'owner_return_proof' ||
               (migrationMsg.type === 'host_handover_snapshot' && migrationMsg.transferKind === 'owner-return'))) return;
         }
-        if (authCtx.resumeRoomId && migrationMsg.type !== 'host_heartbeat' && migrationMsg.type !== 'host_checkpoint') return;
+        if (authCtx.resumeRoomId && migrationMsg.type !== 'host_heartbeat' && migrationMsg.type !== 'host_checkpoint' &&
+            !(migrationMsg.type === 'authority_lease' && migrationMsg.roomId === authCtx.resumeRoomId)) return;
         await ctx.handleMigrationControl(peerId, migrationMsg);
         return;
       }
@@ -402,6 +413,8 @@ export class PeerAuthProtocol {
 
     const payloadKind = getEnvelopePayloadKind(envelope);
     if (!payloadKind) return;
+    if (ctx.isMutationFrozen?.() && !envelope.helloReq && !envelope.helloResp &&
+        !envelope.joinRejected && !envelope.membershipEnded) return;
     if (isRejected && payloadKind !== 'helloReq') return;
     if (authCtx.resumeRoomId && !envelope.helloResp && !envelope.joinRejected && !envelope.membershipEnded) return;
 
@@ -556,6 +569,7 @@ export class PeerAuthProtocol {
     }
     const existingMember = ctx.members.find((m) => m.peerId === peerId);
     if (existingMember?.isVerifiedIdentity && req?.accountId !== existingMember.publicPlayerId) return;
+    if (ctx.canAuthenticate?.(req?.accountId ?? '') === false) return;
     const denial = checkAdmission(ctx, peerId, req?.accountId ?? '', req?.resumeRoomId);
     if (denial !== JoinRejectCode.NONE) {
       this.rejectJoin(ctx, peerId, denial);
@@ -679,6 +693,7 @@ export class PeerAuthProtocol {
         !msg.challenge ||
         typeof msg.challenge.nonce !== 'string' ||
         msg.challenge.nonce.length === 0 ||
+        /^room-(lease|authority|departure):/.test(msg.challenge.nonce) ||
         msg.challenge.nonce.includes(':owner-return:') || msg.challenge.nonce.includes(':acting-host:')
       ) {
         return;
@@ -701,7 +716,7 @@ export class PeerAuthProtocol {
       if (freshCtx.isHost || freshCtx.roomOpEpoch !== ctx.roomOpEpoch ||
           this.identity.getIdentity()?.publicKeyB64 !== id.publicKeyB64 ||
           (freshCtx.actingHostPeerId && freshCtx.actingHostPeerId !== peerId)) return;
-      if (freshCtx.password) this.answeredRooms.set(peerId, msg.challenge.roomId);
+      this.answeredRooms.set(peerId, msg.challenge.roomId);
       freshCtx.sendCh3Bytes(encodeAuthFrame({ type: 'auth.response', response, passwordProof }), peerId);
       return;
     }
@@ -742,6 +757,7 @@ export class PeerAuthProtocol {
       }
 
       const verifiedPublicId = msg.response.proof.publicPlayerId;
+      if (freshCtx.canAuthenticate?.(verifiedPublicId) === false) return;
       const denial = checkAdmission(freshCtx, peerId, verifiedPublicId, pending.resumeRoomId);
       if (denial !== JoinRejectCode.NONE) {
         this.rejectJoin(freshCtx, peerId, denial);

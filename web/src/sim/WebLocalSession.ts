@@ -171,7 +171,12 @@ export class WebLocalSession implements ISimulationSession {
   private controlSource: ControlSource = 'direct';
   private authoritativeOnlineSeatsProvider: (() => ReadonlySet<number> | null) | null = null;
   private authoritativeMatchTick: MatchTickMsg | null = null;
-  private adjudicationSuspended = false;
+  private suspendedByRoom = false;
+  private authorityBlocked?: () => boolean;
+
+  private get adjudicationSuspended(): boolean {
+    return this.suspendedByRoom || this.authorityBlocked?.() === true;
+  }
   private monotonicResetSequence = 0;
   private hasStartedArenaOnce = false;
   private transitionToken = 0;
@@ -535,9 +540,16 @@ export class WebLocalSession implements ISimulationSession {
     if (this.isSpectator && this.observedRobotId === robotId) this.latestMatchSnapshot = this.buildMatchSnapshot();
   }
 
-  /** Keep rendering, camera and local driving alive while an isolated peer has no authority. */
+  /** Recheck the lease at the point of use, including the first step after a suspended tab wakes. */
+  setAuthorityGuard(blocked?: () => boolean): void {
+    this.authorityBlocked = blocked;
+  }
+
+  /** Keep the last visible frame, discard commands buffered before a loss of authority. */
   setAdjudicationSuspended(suspended: boolean): void {
-    this.adjudicationSuspended = suspended;
+    if (this.suspendedByRoom === suspended) return;
+    this.suspendedByRoom = suspended;
+    this.pendingInput = { ...EMPTY_DIRECT_INPUT, cameraMode: this.camera.currentMode };
   }
 
   /**
@@ -2078,6 +2090,7 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   pushInput(input: DirectControlInput, sink?: ControlInputSink): void {
+    if (this.adjudicationSuspended) return;
     const incomingMode = input.cameraMode;
     this.lastExternalInputCameraMode = incomingMode;
     let resolvedInput = input;
@@ -2179,7 +2192,7 @@ export class WebLocalSession implements ISimulationSession {
    *   COMPLETELY BLOCK robot driving, firing, and gimbal turning — WASD/Shift/Ctrl/Mouse move ONLY the camera.
    */
   stepFrame(realDtSec: number, options?: StepFrameOptions): void {
-    if (this.disposed || realDtSec <= 0 || !Number.isFinite(realDtSec)) return;
+    if (this.adjudicationSuspended || this.disposed || realDtSec <= 0 || !Number.isFinite(realDtSec)) return;
 
     const rawInput = consumePendingDirectInput(this.pendingInput);
     if (this.isSpectator) {

@@ -18,7 +18,7 @@ import {
 } from '../HostMigrationController';
 import { LocalEngineClient } from '../LocalEngineClient';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
-import { electionMember, joinElectionWitness } from './roomRecoveryFixture';
+import { joinElectionWitness } from './roomRecoveryFixture';
 
 class MemoryStorage implements StorageLike {
   private readonly map = new Map<string, string>();
@@ -59,6 +59,7 @@ class SimulatedMeshNetwork {
   /** Asymmetric or symmetric adjacency table: links.get(from)?.get(to) = rttMs */
   private readonly links = new Map<string, Map<string, number>>();
   private readonly blackholed = new Set<string>();
+  readonly outgoing: Array<{ ch: DataChannelIndex; bytes: Uint8Array }> = [];
   private readonly pendingAsync: Array<Promise<void>> = [];
 
   blackholePeer(peerId: string): void {
@@ -124,6 +125,7 @@ class SimulatedMeshNetwork {
       nowFn: () => this.nowMs,
       callbacks: {
         sendControlFrame: (_channel: DataChannelIndex, bytes: Uint8Array, targetPeerId?: string) => {
+          this.outgoing.push({ ch: _channel, bytes });
           this.routeFrame(params.peerId, bytes, targetPeerId);
         },
         getLocalIdentity: () => state.identity,
@@ -178,6 +180,7 @@ class SimulatedMeshNetwork {
     if (!node) return;
     node.controller.stop();
     this.nodes.delete(peerId);
+    this.nowMs += 2_300; // The last outstanding exclusive grant must expire before a replacement writes.
 
     const neighbors = Array.from(this.links.get(peerId)?.keys() ?? []);
     this.links.delete(peerId);
@@ -821,55 +824,33 @@ describe('HostMigrationController — Full-Mesh Election, Partial-Mesh Fallback 
   });
 
   it('Test 5: Impostor peer claiming originalHostPublicId with forged signature or mismatched keypair -> REJECTED cleanly, acting host retains authority', async () => {
-    const origIdService = new IdentityService({ storage: new MemoryStorage() });
-    const origIdentity = await origIdService.createIdentity('RealOwner');
-
-    const actingIdService = new IdentityService({ storage: new MemoryStorage() });
-    const actingIdentity = await actingIdService.createIdentity('ActingHost');
-
+    const mesh = new SimulatedMeshNetwork();
     const impostorIdService = new IdentityService({ storage: new MemoryStorage() });
     const impostorIdentity = await impostorIdService.createIdentity('ImpostorMallory');
-
-    const outboundToImpostor: Array<{ ch: DataChannelIndex; bytes: Uint8Array }> = [];
-    const actingEvents: HostMigrationEvent[] = [];
-
-    const actingCtrl = new HostMigrationController({
-      identityService: actingIdService,
-      enableTimers: false,
-      callbacks: {
-        sendControlFrame: (ch, bytes) => {
-          outboundToImpostor.push({ ch, bytes });
-        },
-        getLocalIdentity: () => actingIdentity,
-        getDirectReachablePeers: () => ({ 'peer-impostor': 12, witness: 8 }),
-        getLocalHasEngine: () => false,
-        captureCheckpointState: () => ({
-          matchTick: { sequence: 55, redScore: 10, blueScore: 9 },
-          controlRemainder: { red: 0.25, blue: 0.5 },
-          roomMeta: null,
-          lobbyRules: { ...DEFAULT_LOBBY_RULES },
-          robotParameters: null,
-          propState: [],
-          robotStates: [],
-          members: [electionMember('peer-acting', actingIdentity.publicPlayerId), electionMember('witness', 'spectator', 1)],
-        }),
-        applyCheckpointState: () => {},
-        onMigrationEvent: (ev) => actingEvents.push(ev),
-      },
-    });
-
-    // Put acting host into migrated state at epoch 2 with originalHostPublicId = RealOwner
-    actingCtrl.startAsMember({
-      roomId: 'room_500005',
-      roomCode: '500005',
-      selfPeerId: 'peer-acting',
-      selfPublicId: actingIdentity.publicPlayerId,
-      originalHostPublicId: origIdentity.publicPlayerId,
-      actingHostPeerId: 'peer-orig-gone',
-      actingHostPublicId: origIdentity.publicPlayerId,
-      authorityEpoch: 1,
-    });
-    actingCtrl.handlePeerLeave('peer-orig-gone');
+    const orig = await mesh.addNode({ peerId: 'peer-gone', displayName: 'RealOwner' });
+    const acting = await mesh.addNode({ peerId: 'peer-acting', displayName: 'ActingHost' });
+    const witness = await mesh.addNode({ peerId: 'peer-witness', displayName: 'Witness' });
+    const room = { roomId: 'room_dos', roomCode: '600008' };
+    mesh.setLink(acting.peerId, witness.peerId, 10);
+    orig.members = [makeMember(orig, true, true), makeMember(acting, false, false), { ...makeMember(witness, false, false), role: 1 }];
+    orig.controller.startAsOriginalHost({ ...room, selfPeerId: orig.peerId, selfPublicId: orig.identity.publicPlayerId });
+    for (const member of [acting, witness]) {
+      mesh.setLink(orig.peerId, member.peerId, 10);
+      member.controller.startAsMember({
+        ...room, selfPeerId: member.peerId, selfPublicId: member.identity.publicPlayerId,
+        originalHostPublicId: orig.identity.publicPlayerId, actingHostPeerId: orig.peerId,
+        actingHostPublicId: orig.identity.publicPlayerId, authorityEpoch: 1,
+      });
+    }
+    orig.controller.broadcastCheckpoint();
+    mesh.broadcastAllGossip();
+    await mesh.flush();
+    mesh.disconnectPeer(orig.peerId);
+    await mesh.flush();
+    const origIdentity = orig.identity;
+    const actingCtrl = acting.controller;
+    const actingEvents = acting.events;
+    const outboundToImpostor = mesh.outgoing;
     expect(actingCtrl.isLocalActingHost()).toBe(true);
     expect(actingCtrl.getSnapshot().authorityEpoch).toBe(2);
 

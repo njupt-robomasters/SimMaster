@@ -4,7 +4,6 @@ import { useAppStore } from '@/store';
 import { ownsResumeSession } from '../SessionTab';
 
 const SOLO_PROBE_MS = 1800;
-const GROUP_PROBE_MS = 7000;
 
 /** Start as a spectator and wait for the instance, identity and current authority before requesting a seat. */
 export async function resumeRoom(mp: UnifiedMultiplayerManager, saved: PersistedSessionState, signal: AbortSignal): Promise<void> {
@@ -34,6 +33,7 @@ export async function resumeRoom(mp: UnifiedMultiplayerManager, saved: Persisted
     if (state.screen !== 'arena' || state.identity?.publicPlayerId !== roomPlayerId) cancel();
   });
   const stopRoom = mp.subscribe((snap) => {
+    if (snap.status === 'error' && snap.lastError === 'ROOM_QUORUM_LOST') return;
     if (snap.status === 'error' || snap.lastError?.startsWith('MEMBERSHIP_ENDED')) return finish();
     if (snap.status === 'idle') {
       if (joining) cancel();
@@ -53,7 +53,7 @@ export async function resumeRoom(mp: UnifiedMultiplayerManager, saved: Persisted
     if (status === 'waiting') readyAt = undefined;
     else {
       readyAt ??= Date.now();
-      if (Date.now() - readyAt >= (saved.wasSoloOwner ? SOLO_PROBE_MS : GROUP_PROBE_MS)) {
+      if (Date.now() - readyAt >= SOLO_PROBE_MS) {
         emptyProbe = true;
         return finish();
       }
@@ -80,7 +80,7 @@ export async function resumeRoom(mp: UnifiedMultiplayerManager, saved: Persisted
       },
     });
     if (initial.status === 'idle') return;
-    if (saved.wasRoomOwner && initial.status === 'joining') probe();
+    if (saved.wasRoomOwner && saved.wasSoloOwner && initial.status === 'joining') probe();
     await done;
     if (cancelled || !ownsResumeSession()) return;
     if (emptyProbe && !confirmed && saved.roomName && mp.getSnapshot().status === 'joining') {

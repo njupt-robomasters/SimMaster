@@ -326,6 +326,7 @@ export function createMigrationControllerCallbacks(deps: {
   getLocalIdentity: () => LocalIdentityRecord | null;
   getDirectReachablePeers: () => Record<string, number>;
   getConnectedPeerIds?: () => readonly string[];
+  canVoteOnRejoin?: (peer: string, roomId: string) => boolean;
   canAssumeAuthority?: () => boolean;
   shouldApplyCheckpoint?: (cp: AuthoritativeRoomCheckpoint) => boolean;
   sendControlFrame: (ch: 0 | 1 | 2 | 3, bytes: Uint8Array, target?: string) => void;
@@ -346,6 +347,7 @@ export function createMigrationControllerCallbacks(deps: {
     getLocalIdentity: deps.getLocalIdentity,
     getDirectReachablePeers: deps.getDirectReachablePeers,
     getConnectedPeerIds: deps.getConnectedPeerIds,
+    canVoteOnRejoin: deps.canVoteOnRejoin,
     canAssumeAuthority: deps.canAssumeAuthority,
     getLocalHasEngine: () => deps.getCapabilities().localEngineConnected,
     getMemberCount: () => deps.getSnapshot().members.filter((m) => m.isOnline && m.isVerifiedIdentity).length,

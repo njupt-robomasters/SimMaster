@@ -32,7 +32,7 @@ markmap:
   - MQTT 大厅发现，房间逻辑话题经 `SignalingEnvelope` 加密后交给 MQTT / Nostr 适配器
   - 纯 WebRTC 4 通道 Proto3 `0.13.0`（`ch0-pose` / `ch1-state` / `ch2-combat` / `ch3-control`）
   - STUN 映射流式探测（锥形 / 对称）、CF Functions / 自建 TURN 逐客短效凭证、队友中继择路
-  - 已验证名册与过半选举、孤岛冻结裁决、原房主验签回归与脑裂和解（`reconcileSplitBrainCheckpoints`）
+  - 已验证名册与多数租约（`AuthorityLease`）、信令失联与双主证据（`RoomConnection`）、主动退票（`RoomDeparture`）、原房主验签及检查点和解
   - `MatchTick` 与检查点共用单调序号，客机平滑校正能量机关相位
 - **HUD 与交互 (`src/ui/`, `src/input/`, `src/audio/`)**
   - 1:1 对齐 2027 官方选手端 HUD（小地图、准星、状态栏、极简 4 项 `F12` 帮助、设置面板）

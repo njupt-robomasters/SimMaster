@@ -240,6 +240,7 @@ class AdversarialMeshNetwork {
     if (!node) return;
     node.controller.stop();
     this.nodes.delete(peerId);
+    this.nowMs += 2_300; // The last outstanding exclusive grant must expire before a replacement writes.
 
     const neighbors = Array.from(this.links.get(peerId)?.keys() ?? []);
     this.links.delete(peerId);
@@ -311,6 +312,51 @@ function makeMemberView(
 // ============================================================================
 
 describe('Adversarial Suite 1: 6-Peer Full-Mesh Host Migration, Zero Split-Brain & Owner Return Security', () => {
+  it('a 2 + 3 split cannot give the original owner a second writable authority', async () => {
+    const mesh = new AdversarialMeshNetwork();
+    const room = { roomId: 'room_split', roomCode: '123456' };
+    const nodes = await Promise.all([...'abcde'].map(peerId => mesh.addNode({ peerId, displayName: peerId })));
+    const [owner] = nodes;
+    for (const [i, member] of nodes.entries()) {
+      for (const peer of nodes.slice(i + 1)) mesh.setLink(member.peerId, peer.peerId, member.peerId === 'd' ? 20 : 5);
+      member.members = nodes.map(n => makeMemberView(n, n === owner, n === owner));
+      const self = { ...room, selfPeerId: member.peerId, selfPublicId: member.identity.publicPlayerId };
+      if (member === owner) owner.controller.startAsOriginalHost(self);
+      else member.controller.startAsMember({
+        ...self, originalHostPublicId: owner.identity.publicPlayerId,
+        actingHostPeerId: owner.peerId, actingHostPublicId: owner.identity.publicPlayerId, authorityEpoch: 1,
+      });
+    }
+    const writers = () => nodes.filter(n => n.controller.isLocalActingHost() && !n.controller.isMutationFrozen());
+    owner.controller.broadcastCheckpoint();
+    mesh.broadcastAllGossip();
+    await mesh.flush();
+    expect(writers()).toEqual([owner]);
+    for (const n of nodes.slice(0, 2)) for (const peer of nodes.slice(2)) {
+      mesh.removeLink(n.peerId, peer.peerId);
+      n.controller.handlePeerLeave(peer.peerId);
+      peer.controller.handlePeerLeave(n.peerId);
+    }
+    await mesh.flush();
+    expect(writers()).toHaveLength(0);
+    expect(owner.controller.broadcastCheckpoint()).toBeNull();
+    for (let step = 0; step < 20; step++) {
+      mesh.nowMs += 250;
+      for (const n of nodes) n.controller.checkWatchdog();
+      await mesh.flush();
+      expect(writers().length).toBeLessThanOrEqual(1);
+      expect(writers()).not.toContain(owner);
+    }
+    expect(writers()).toHaveLength(1);
+    const winner = writers()[0];
+    expect(nodes.slice(2)).toContain(winner);
+    expect(winner.controller.broadcastCheckpoint()?.electorate?.voters).toHaveLength(5);
+    const lost = nodes.slice(2).find(n => n !== winner)!;
+    mesh.removeLink(winner.peerId, lost.peerId);
+    winner.controller.handlePeerLeave(lost.peerId);
+    expect(winner.controller.isMutationFrozen()).toBe(true);
+  });
+
   it('1.1: 6-peer full-mesh host abrupt drop -> deterministically elects unique 100%-reachable host with zero split-brain, then survives cascading 2nd host drop', async () => {
     const mesh = new AdversarialMeshNetwork();
     const origIdService = new IdentityService({ storage: new MemoryStorage() });
@@ -1045,24 +1091,28 @@ describe('Adversarial Suite 2: Asymmetric NAT Partition Degradation, ICE Restart
 
   it('2.4: Owner-return expired TTL, wrong epoch, single-use replay rejection, and challenge/gossip flood DoS resilience', async () => {
     const mesh = new AdversarialMeshNetwork();
-    const origIdSvc = new IdentityService({ storage: new MemoryStorage() });
-    const origId = await origIdSvc.createIdentity('OrigOwner');
+    const orig = await mesh.addNode({ peerId: 'peer-gone', displayName: 'RealOwner' });
     const acting = await mesh.addNode({ peerId: 'peer-acting', displayName: 'ActingHost' });
-
     const witness = await mesh.addNode({ peerId: 'peer-witness', displayName: 'Witness' });
+    const room = { roomId: 'room_dos', roomCode: '600008' };
     mesh.setLink(acting.peerId, witness.peerId, 10);
-    acting.members = [makeMemberView(acting, false, false), { ...makeMemberView(witness, false, false), role: 1 }];
-    acting.controller.startAsMember({
-      roomId: 'room_dos',
-      roomCode: '600008',
-      selfPeerId: 'peer-acting',
-      selfPublicId: acting.identity.publicPlayerId,
-      originalHostPublicId: origId.publicPlayerId,
-      actingHostPeerId: 'peer-gone',
-      actingHostPublicId: origId.publicPlayerId,
-      authorityEpoch: 1,
-    });
-    acting.controller.handlePeerLeave('peer-gone');
+    orig.members = [makeMemberView(orig, true, true), makeMemberView(acting, false, false), { ...makeMemberView(witness, false, false), role: 1 }];
+    orig.controller.startAsOriginalHost({ ...room, selfPeerId: orig.peerId, selfPublicId: orig.identity.publicPlayerId });
+    for (const member of [acting, witness]) {
+      mesh.setLink(orig.peerId, member.peerId, 10);
+      member.controller.startAsMember({
+        ...room, selfPeerId: member.peerId, selfPublicId: member.identity.publicPlayerId,
+        originalHostPublicId: orig.identity.publicPlayerId, actingHostPeerId: orig.peerId,
+        actingHostPublicId: orig.identity.publicPlayerId, authorityEpoch: 1,
+      });
+    }
+    orig.controller.broadcastCheckpoint();
+    mesh.broadcastAllGossip();
+    await mesh.flush();
+    mesh.disconnectPeer(orig.peerId);
+    await mesh.flush();
+    const origId = orig.identity;
+    const origIdSvc = orig.identityService;
     expect(acting.controller.isLocalActingHost()).toBe(true);
     expect(acting.controller.getSnapshot().authorityEpoch).toBe(2);
 
@@ -1106,6 +1156,8 @@ describe('Adversarial Suite 2: Asymmetric NAT Partition Degradation, ICE Restart
 
     const signedLate = await origIdSvc.signChallenge(origId, chExpired.challenge);
     mesh.nowMs += 20_000; // Past 15s TTL!
+    acting.controller.checkWatchdog();
+    await mesh.flush();
     acting.outboundFrames.length = 0;
     await acting.controller.handleControlMessage('peer-owner-slow', {
       type: 'owner_return_proof',

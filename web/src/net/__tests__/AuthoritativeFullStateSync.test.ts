@@ -11,7 +11,6 @@ import {
   getFormationSlotPose,
   type DataChannelIndex,
   type RoomDirectoryEntry,
-  type RoomMemberView,
 } from '@/contracts';
 import { IdentityService, type StorageLike } from '@/identity/IdentityService';
 import type { NatReport, NatType } from '@/contracts/NatTypes';
@@ -39,14 +38,13 @@ import { LocalEngineClient } from '../LocalEngineClient';
 import { TurnCredentialResolver } from '../TurnCredentialResolver';
 import {
   DEFAULT_HOST_TIMEOUT_MS,
-  HostMigrationController,
   encodeMigrationFrame,
   tryDecodeMigrationFrame,
   type AuthoritativeRoomCheckpoint,
   type MigrationControlMessage,
 } from '../HostMigrationController';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
-import { joinElectionWitness } from './roomRecoveryFixture';
+import { joinElectionWitness, recoveryRoom } from './roomRecoveryFixture';
 import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
 import { arenaIdToWireMapId, wireMapIdToArenaId } from '../sync/ArenaMapCodec';
 import { AuthoritativeRoomStore } from '../sync/AuthoritativeRoomStore';
@@ -904,106 +902,45 @@ describe('Authoritative Full-State Multiplayer Sync (Phases 0–2) & Public Room
     await witness.dispose();
   });
 
-  it('4. Phase 2 resilience: DEFAULT_HOST_TIMEOUT_MS=8000 and dual-host split-brain deterministic step-down', async () => {
+  it('4. Phase 2 resilience: an isolated original host loses authority before the majority takes over', async () => {
     expect(DEFAULT_HOST_TIMEOUT_MS).toBe(8000);
+    const room = await recoveryRoom(undefined, ['peer-B', 'peer-C']);
+    const [deputy, witness] = room.guests;
+    const all = [room.host, deputy, witness];
+    try {
+      expect(witness.selectSeat(0, 1).ok).toBe(true);
+      await vi.waitFor(() => expect(deputy.getSnapshot().members.find(m => m.peerId === 'peer-C')?.role).toBe(1));
+      const owner = room.bus.endpoints.get('host')!;
+      room.bus.endpoints.delete('host');
+      for (const endpoint of room.bus.endpoints.values()) {
+        for (const leave of endpoint.leaveListeners) leave('host');
+      }
+      expect(all.filter(node => node.getSnapshot().isHost)).toEqual([room.host]);
+      room.advance(2300);
+      expect(all.filter(node => node.getSnapshot().isHost)).toEqual([]);
+      for (const node of room.guests) node.tickSelfHealing();
+      await vi.waitFor(() => expect(deputy.getSnapshot().isHost).toBe(true));
+      expect(deputy.getHostMigrationSnapshot().authorityEpoch).toBe(2);
+      expect(room.host.getSnapshot().isHost).toBe(false);
+      expect(room.host.updateArena('rmul2027_3v3')).toBe(false);
 
-    // Dual-host split-brain: HostA (epoch 1, degraded, 1 member) vs HostB (epoch 2, healthy, 3 members, higher metaRevision)
-    const idSvcA = new IdentityService({ storage: new MemoryStorage() });
-    const idA = await idSvcA.createIdentity('SplitHostA');
-    const idSvcB = new IdentityService({ storage: new MemoryStorage() });
-    const idB = await idSvcB.createIdentity('SplitHostB');
-
-    let nowMs = 1_765_000_000_000;
-    const framesToB: Uint8Array[] = [];
-    const framesToA: Uint8Array[] = [];
-
-    const memberA: RoomMemberView = {
-      peerId: 'peer-A', publicPlayerId: idA.publicPlayerId, displayName: 'SplitHostA',
-      role: 0, robotId: 3, profileId: 'wheel_leg', isReady: true, isOwner: false, isAdmin: true,
-      isOnline: true, isVerifiedIdentity: true, connectionPath: 'local-host', rttMs: 0, hasLocalEngine: false,
-    };
-    const memberB: RoomMemberView = {
-      peerId: 'peer-B', publicPlayerId: idB.publicPlayerId, displayName: 'SplitHostB',
-      role: 0, robotId: 103, profileId: 'wheel_leg', isReady: true, isOwner: false, isAdmin: true,
-      isOnline: true, isVerifiedIdentity: true, connectionPath: 'lan-direct', rttMs: 10, hasLocalEngine: true,
-    };
-    const memberC: RoomMemberView = {
-      peerId: 'peer-C', publicPlayerId: '9999-9999-9999', displayName: 'PeerC',
-      role: 1, robotId: 0, profileId: 'wheel_leg', isReady: true, isOwner: false, isAdmin: false,
-      isOnline: true, isVerifiedIdentity: true, connectionPath: 'lan-direct', rttMs: 12, hasLocalEngine: false,
-    };
-
-    const ctrlA = new HostMigrationController({
-      identityService: idSvcA,
-      enableTimers: false,
-      nowFn: () => nowMs,
-      callbacks: {
-        sendControlFrame: (_ch, bytes) => framesToB.push(bytes),
-        getLocalIdentity: () => idA,
-        getDirectReachablePeers: () => ({ 'peer-B': 10 }),
-        getLocalHasEngine: () => false,
-        getMemberCount: () => 1,
-        getMetaRevision: () => 2,
-        captureCheckpointState: () => ({
-          metaRevision: 2, arenaEpoch: 0, matchTick: null, controlRemainder: { red: 0, blue: 0 },
-          roomMeta: null, lobbyRules: { ...DEFAULT_LOBBY_RULES }, robotParameters: null,
-          propState: [], robotStates: [], members: [memberA, memberB],
-        }),
-        applyCheckpointState: () => {},
-      },
-    });
-
-    const ctrlB = new HostMigrationController({
-      identityService: idSvcB,
-      enableTimers: false,
-      nowFn: () => nowMs,
-      callbacks: {
-        sendControlFrame: (_ch, bytes) => framesToA.push(bytes),
-        getLocalIdentity: () => idB,
-        getDirectReachablePeers: () => ({ 'peer-A': 10, 'peer-C': 12 }),
-        getLocalHasEngine: () => true,
-        getMemberCount: () => 3,
-        getMetaRevision: () => 5,
-        captureCheckpointState: () => ({
-          metaRevision: 5, arenaEpoch: 1, matchTick: null, controlRemainder: { red: 0, blue: 0 },
-          roomMeta: null, lobbyRules: { ...DEFAULT_LOBBY_RULES }, robotParameters: null,
-          propState: [], robotStates: [], members: [memberA, memberB, memberC],
-        }),
-        applyCheckpointState: () => {},
-      },
-    });
-
-    // Both migrated Acting Hosts think they own authority (original owner departed):
-    // A holds epoch 1 (1 member, metaRev 2); B elects itself at epoch 2 (3 members, metaRev 5)!
-    ctrlA.startAsMember({
-      roomId: 'room_split', roomCode: '747474', selfPeerId: 'peer-A', selfPublicId: idA.publicPlayerId,
-      originalHostPublicId: '1000-9999-0000', actingHostPeerId: 'peer-A', actingHostPublicId: idA.publicPlayerId, authorityEpoch: 1,
-    });
-    ctrlA.broadcastCheckpoint(); // seeds latestCheckpoint with verified memberB!
-    // Put B in migrated epoch 2 with 3 members
-    ctrlB.startAsMember({
-      roomId: 'room_split', roomCode: '747474', selfPeerId: 'peer-B', selfPublicId: idB.publicPlayerId,
-      originalHostPublicId: '1000-9999-0000', actingHostPeerId: 'peer-A', actingHostPublicId: idA.publicPlayerId, authorityEpoch: 1,
-    });
-    ctrlB.handlePeerLeave('peer-A');
-    expect(ctrlA.isLocalActingHost()).toBe(true);
-    expect(ctrlB.isLocalActingHost()).toBe(true);
-
-    // Partition heals: B broadcasts heartbeat (epoch 2, memberCount 3, metaRevision 5) to A!
-    framesToA.length = 0;
-    ctrlB.broadcastHostHeartbeat();
-    for (const raw of framesToA) {
-      const msg = tryDecodeMigrationFrame(raw);
-      if (msg) await ctrlA.handleControlMessage('peer-B', msg);
-    }
-
-    // Losing host A cleanly stepped down instead of deadlocking forever!
-    expect(ctrlA.isLocalActingHost()).toBe(false);
-    expect(ctrlB.isLocalActingHost()).toBe(true);
-    expect(ctrlA.getSnapshot().actingHostPeerId).toBe('peer-B');
-    expect(ctrlA.getSnapshot().authorityEpoch).toBe(2);
-    ctrlA.stop();
-    ctrlB.stop();
+      // A recovered owner proves its identity to the deputy and receives the committed state.
+      expect(deputy.updateArena('rmul2027_3v3')).toBe(true);
+      room.bus.endpoints.set('host', owner);
+      for (const [id, endpoint] of room.bus.endpoints) {
+        if (id === 'host') continue;
+        for (const join of endpoint.joinListeners) join('host');
+        for (const join of owner.joinListeners) join(id);
+      }
+      deputy.getHostMigrationController().broadcastHostHeartbeat('host', 3);
+      await vi.waitFor(() => {
+        for (const node of all) {
+          expect(node.getHostMigrationSnapshot()).toMatchObject({ actingHostPeerId: 'host', authorityEpoch: 3 });
+          expect(node.getSnapshot().isHost).toBe(node === room.host);
+          expect(node.getSnapshot().arenaId).toBe('rmul2027_3v3');
+        }
+      });
+    } finally { await room.dispose(); }
   });
 
   it('5. Public Room Discovery: dual-tab BroadcastChannel advertise/refresh/withdraw, TURN-failure resilience on repeat startLobbyDiscovery(), private->public toggle, and direct MQTT WS pub/sub', async () => {

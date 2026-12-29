@@ -393,6 +393,7 @@ export class MultiplayerSessionBridge {
   start(): void {
     if (this.started) return;
     this.started = true;
+    this.session.setAuthorityGuard(() => this.mp.getHostMigrationController().isMutationFrozen());
     this.unsubMpState = this.mp.subscribe((snap) => this.reconcileRoomLifecycle(snap));
     this.reconcileRoomLifecycle(this.mp.getSnapshot());
   }
@@ -400,6 +401,7 @@ export class MultiplayerSessionBridge {
   stop(): void {
     if (!this.started) return;
     this.started = false;
+    this.session.setAuthorityGuard();
     this.unsubMpState?.();
     this.unsubMpState = null;
     this.unbindRoom();
@@ -411,7 +413,7 @@ export class MultiplayerSessionBridge {
    * and callable directly in deterministic headless tests.
    */
   pumpNow(nowMs = this.nowFn(), force = false): void {
-    if (!this.activeRoomId) return;
+    if (!this.activeRoomId || this.mp.getHostMigrationController().isMutationFrozen()) return;
     const snap = this.mp.getSnapshot();
     if (!snap.roomId || snap.status === 'idle') return;
 
@@ -436,6 +438,7 @@ export class MultiplayerSessionBridge {
 
   private reconcileRoomLifecycle(snap: MultiplayerSnapshot): void {
     this.session.setAdjudicationSuspended(this.mp.getHostMigrationController().isMutationFrozen());
+    if (snap.roomId && this.mp.getHostMigrationController().isMutationFrozen()) return;
     this.sight.reconcile(snap, this.nowFn());
     const inRoom = Boolean(snap.roomId && snap.status !== 'idle');
     if (!inRoom) {

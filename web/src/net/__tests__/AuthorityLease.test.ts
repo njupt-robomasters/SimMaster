@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest';
+import { IdentityService } from '@/identity/IdentityService';
+import { AuthorityLease, LEASE_MS, VOTE_HOLD_MS } from '../migration/AuthorityLease';
+import { createInitialMigrationState } from '../migration/migrationFrames';
+import { MemoryStorage } from './roomBus';
+import { electionMember } from './roomRecoveryFixture';
+
+async function electorate() {
+  let steady = 0, wall = Date.now();
+  const nodes = await Promise.all(['host', 'b', 'c', 'd', 'e'].map(async peer => {
+    const service = new IdentityService({ storage: new MemoryStorage() });
+    const id = (await service.createIdentity(peer)).publicPlayerId;
+    const state = {
+      ...createInitialMigrationState(), roomId: 'test-room', roomCode: '123456', active: true, authorityEpoch: 1,
+      actingHostPeerId: 'host', selfPeerId: peer, selfPublicId: id,
+    };
+    return { state, id, peer, lease: new AuthorityLease(service, () => steady, () => wall) };
+  }));
+  const members = nodes.map(n => electionMember(n.peer, n.id));
+  for (const node of nodes) node.lease.seed(node.state, members);
+  return {
+    nodes, advance: (delta: number) => { steady += delta; wall += delta; },
+    adjustWall: (delta: number) => { wall += delta; },
+  };
+}
+
+describe('Signed majority leases', () => {
+  it('requires distinct registered voters, a matching room and the exact pending ballot', async () => {
+    const { nodes: [host, b, c, d] } = await electorate();
+    const request = host.lease.request(host.state, false)!;
+    const bVote = (await b.lease.vote(b.state, host.peer, request))!;
+    const cVote = (await c.lease.vote(c.state, host.peer, request))!;
+    expect(await d.lease.vote(d.state, host.peer, { ...request, roomId: 'different' })).toBeUndefined();
+    expect(await host.lease.collect(host.state, b.peer, bVote)).toBeUndefined();
+    expect(await host.lease.collect(host.state, b.peer, bVote)).toBeUndefined();
+    expect(await host.lease.collect(host.state, c.peer, bVote)).toBeUndefined();
+    expect(await host.lease.collect(host.state, c.peer, { ...cVote, requestId: 'earlier' })).toBeUndefined();
+    expect(await host.lease.collect(host.state, c.peer, cVote)).toEqual(request);
+    const cert = host.lease.currentCertificate()!;
+    expect(await d.lease.verifyClaim(d.state, host.peer, request.epoch, cert)).toBe(true);
+    expect(await d.lease.verifyClaim(d.state, host.peer, request.epoch, {
+      ...cert, votes: [cert.votes[0], cert.votes[0]],
+    })).toBe(false);
+  });
+
+  it('expires a sleeping writer and in-flight votes even if its monotonic clock stopped', async () => {
+    const { nodes: [host, b, c], adjustWall, advance } = await electorate();
+    const request = host.lease.request(host.state, false)!;
+    const bVote = (await b.lease.vote(b.state, host.peer, request))!;
+    const cVote = (await c.lease.vote(c.state, host.peer, request))!;
+    adjustWall(LEASE_MS + 1);
+    expect(host.lease.isHeld(host.state)).toBe(false);
+    expect(await host.lease.collect(host.state, b.peer, bVote)).toBeUndefined();
+    expect(await host.lease.collect(host.state, c.peer, cVote)).toBeUndefined();
+    expect(host.lease.isHeld(host.state)).toBe(false);
+    expect(b.lease.request(b.state, true)).toBeUndefined();
+    advance(VOTE_HOLD_MS);
+    const election = b.lease.request(b.state, true)!;
+    expect(election.epoch).toBe(2);
+    expect(await c.lease.vote(c.state, b.peer, election)).toBeDefined();
+    expect(await c.lease.vote(c.state, host.peer, request)).toBeUndefined();
+  });
+
+  it('disallows an isolated applicant from expanding its own electorate past the previous majority', async () => {
+    const { nodes: [host, b, c, d, e] } = await electorate();
+    const original = [host, b, c, d, e];
+    const newVoters = await electorate();
+    for (const node of original) {
+      for (const added of newVoters.nodes) node.lease.change(node.state, added.id, 'new-' + added.peer);
+    }
+    expect(host.state.electorate?.previous).toEqual(original.map(v => v.id));
+    const request = host.lease.request(host.state, false)!;
+    for (const added of newVoters.nodes) {
+      added.state.selfPeerId = 'new-' + added.peer;
+      added.lease.adopt(added.state, { electorate: host.state.electorate });
+      const vote = await added.lease.vote(added.state, host.peer, request);
+      expect(vote).toBeDefined();
+      expect(await host.lease.collect(host.state, added.state.selfPeerId, vote!)).toBeUndefined();
+    }
+    expect(host.lease.currentCertificate()).toBeUndefined();
+    const bVote = (await b.lease.vote(b.state, host.peer, request))!;
+    const cVote = (await c.lease.vote(c.state, host.peer, request))!;
+    expect(await host.lease.collect(host.state, b.peer, bVote)).toBeUndefined();
+    expect(await host.lease.collect(host.state, c.peer, cVote)).toEqual(request);
+  });
+});

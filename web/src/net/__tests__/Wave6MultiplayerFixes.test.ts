@@ -977,15 +977,14 @@ describe('P1-2 & P1-3: Room Commands, Admin/TransferHost, RelayPool, Store Sync 
     expect(useAppStore.getState().currentRoom?.hasPassword).toBe(true);
     expect(previewCalls.some((c) => c.startsWith('rmuc2027_7v7:'))).toBe(true);
 
-    // Kicking guest surfaces lastError as a clean Chinese toast
+    // Explicit membership loss must stay visible until acknowledged, without a duplicate toast.
     const toastsBefore = useAppStore.getState().toastNotifications.length;
     const guestPeerId = hostMgr.getSnapshot().members.find((m) => !m.isOwner)!.peerId;
     hostMgr.kickPeer(guestPeerId);
     await new Promise((r) => setTimeout(r, 60));
 
-    const toastsAfter = useAppStore.getState().toastNotifications;
-    expect(toastsAfter.length).toBeGreaterThan(toastsBefore);
-    expect(toastsAfter[toastsAfter.length - 1].message).toContain('移出');
+    expect(useAppStore.getState().roomConnectionNotice).toEqual({ blocking: true, reason: 'kicked' });
+    expect(useAppStore.getState().toastNotifications.length).toBe(toastsBefore);
 
     await guestMgr.dispose();
     await hostMgr.dispose();

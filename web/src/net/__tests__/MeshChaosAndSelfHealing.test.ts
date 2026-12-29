@@ -869,7 +869,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
     // Host A hard-crashes!
     await fabric.hardCrashNode('peer-A');
     await fabric.pump(300);
-    await fabric.runSelfHealingRounds(2, 250);
+    await fabric.runSelfHealingRounds(12, 250);
 
     // All 3 survivors deterministically elect ONE combat player (NOT fast spectator D!) at epoch 2
     assertAllConverged([b.manager, c.manager, d.manager]);
@@ -996,25 +996,16 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
     fabric.partition(['peer-A', 'peer-B'], ['peer-C', 'peer-D']);
     await fabric.pump(350);
 
-    // Only the original owner's half may continue this match.
-    expect(a.manager.getSnapshot().isHost).toBe(true);
-    expect(a.manager.getHostMigrationSnapshot()).toMatchObject({
-      authorityEpoch: 1, status: 'degraded-partial-mesh', lastEventMessage: 'ROOM_MEMBERS_DISCONNECTED',
-    });
-    expect(a.manager.getHostMigrationController().isMutationFrozen()).toBe(false);
-    for (const node of [a, b]) {
-      expect(node.manager.getHostMigrationSnapshot().unreachablePeerIds.slice().sort()).toEqual(['peer-C', 'peer-D']);
-    }
-    for (const node of [c, d]) {
+    // Neither side may write, including the original owner's half.
+    await fabric.runSelfHealingRounds(6, 400);
+    for (const node of [a, b, c, d]) {
       expect(node.manager.getSnapshot()).toMatchObject({ isHost: false, status: 'error', lastError: 'ROOM_QUORUM_LOST' });
       expect(node.manager.getHostMigrationController().isMutationFrozen()).toBe(true);
       expect(node.manager.publishAuthoritativeMatchTick({ sequence: 10, redScore: 9 })).toBe(false);
+      expect(node.manager.updateArena('rmuc2027_7v7')).toBe(false);
+      expect(node.manager.updateRobotParameters({ directControlMoveSpeedMps: 4.85 })).toBe(false);
+      expect(node.manager.getSnapshot().arenaId).toBe('rmul2027_3v3');
     }
-    a.manager.updateArena('rmuc2027_7v7', undefined, { allowDebugMode: true, followHostRobotParams: true, allowManualSentryControl: true });
-    a.manager.updateRobotParameters({ directControlMoveSpeedMps: 4.85 });
-    await fabric.pump(300);
-    expect(a.manager.getSnapshot().arenaId).toBe('rmuc2027_7v7');
-    expect(c.manager.getSnapshot().arenaId).toBe('rmul2027_3v3');
 
     // HEAL PARTITION: restore full connectivity between {A, B} and {C, D}!
     fabric.healPartition(['peer-A', 'peer-B'], ['peer-C', 'peer-D'], { rttMs: 12 });
@@ -1026,6 +1017,8 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
     expect(a.manager.getHostMigrationSnapshot().authorityEpoch).toBe(1);
     expect(a.manager.getHostMigrationSnapshot().status).toBe('normal');
     expect(a.manager.getSnapshot().members.filter(m => m.isOnline && m.isVerifiedIdentity)).toHaveLength(4);
+    expect(a.manager.updateArena('rmuc2027_7v7')).toBe(true);
+    await fabric.pump(300);
     for (const node of [a, b, c, d]) {
       expect(node.manager.getSnapshot().arenaId).toBe('rmuc2027_7v7');
       expect(node.manager.getHostMigrationSnapshot().unreachablePeerIds).toEqual([]);
@@ -1044,7 +1037,7 @@ describe('Multi-Peer Mesh Chaos, Overlay Relay Failover, Split-Brain Healing & T
 
     // Sub-case 4b: the elected deputy loses quorum after OwnerA leaves.
     await fabric.hardCrashNode('peer-A');
-    await fabric.pump(350);
+    await fabric.runSelfHealingRounds(12, 250);
     const e = await fabric.addNode({ peerId: 'peer-E', displayName: 'PeerE' });
     fabric.setLink('peer-E', 'peer-B', { rttMs: 10 });
     fabric.setLink('peer-E', 'peer-C', { rttMs: 10 });

@@ -1,3 +1,5 @@
+import type { DepartureMessage } from './RoomDeparture';
+import type { AuthorityRoster, LeaseCertificate, LeaseRequest, LeaseVote } from './AuthorityLease';
 import {
   DEFAULT_LOBBY_RULES,
   type DataChannelIndex,
@@ -54,6 +56,7 @@ export interface ControlRemainderSnapshot {
 }
 
 export interface AuthoritativeRoomCheckpoint {
+  electorate?: AuthorityRoster;
   roomId: string;
   roomCode: string;
   originalHostPublicId: string;
@@ -92,6 +95,7 @@ export interface HostMigrationControllerCallbacks {
   getConnectedPeerIds?: () => readonly string[];
   getLocalHasEngine: () => boolean;
   getMemberCount?: () => number;
+  canVoteOnRejoin?: (peer: string, roomId: string) => boolean;
   canAssumeAuthority?: () => boolean;
   getMetaRevision?: () => number;
   captureCheckpointState: () => CheckpointCapturePayload;
@@ -118,6 +122,7 @@ export interface HostMigrationControllerOptions {
 }
 
 export interface MigrationRuntimeState {
+  electorate?: AuthorityRoster;
   active: boolean;
   roomId: string;
   roomCode: string;
@@ -179,10 +184,11 @@ export interface HostCheckpointMessage {
   checkpoint: AuthoritativeRoomCheckpoint;
 }
 
-type HandoverKind = 'voluntary-transfer' | 'owner-return';
+type HandoverKind = 'voluntary-transfer' | 'departing-host' | 'owner-return';
 
 export interface HostClaimMessage {
   type: 'host_claim';
+  certificate?: LeaseCertificate;
   transferKind?: HandoverKind;
   claimedByPeerId: string;
   claimedByPublicId: string;
@@ -207,15 +213,9 @@ export interface RoomTurnMessage {
   lease: { urls: string[]; username: string; credential: string; expiresAtUnixSec: number } | null;
 }
 
-/** An authenticated, explicit departure is distinct from a transport timeout. */
-export interface MemberDepartureMessage {
-  type: 'member_departure';
-  roomId: string;
-  authorityEpoch: number;
-}
-
 export interface StateSyncRequestMessage {
   type: 'state_sync_request';
+  knownAuthorityEpoch?: number;
   fromPeerId: string;
   localMetaRevision: number;
   localArenaEpoch: number;
@@ -283,6 +283,7 @@ export interface HostStepDownMessage {
 }
 
 export type MigrationControlMessage =
+  | LeaseRequest | LeaseVote
   | MeshReachabilityMessage
   | HostHeartbeatMessage
   | HostCheckpointMessage
@@ -295,10 +296,11 @@ export type MigrationControlMessage =
   | HostStepDownMessage
   | StateSyncRequestMessage
   | RoomTurnMessage
-  | MemberDepartureMessage
+  | DepartureMessage
   | FormationUpdateMessage;
 
 const VALID_MIGRATION_TYPES = new Set<MigrationControlMessage['type']>([
+  'authority_lease', 'authority_vote',
   'mesh_reachability',
   'host_heartbeat',
   'host_checkpoint',
@@ -311,7 +313,7 @@ const VALID_MIGRATION_TYPES = new Set<MigrationControlMessage['type']>([
   'host_step_down',
   'state_sync_request',
   'room_turn_credentials',
-  'member_departure',
+  'member_departure', 'departure_ack',
   'formation_update',
 ]);
 
@@ -693,6 +695,7 @@ export function buildCheckpointSnapshot(
   return {
     roomId: state.roomId,
     roomCode: state.roomCode,
+    ...(state.electorate ? { electorate: state.electorate } : {}),
     originalHostPublicId: state.originalHostPublicId ?? fallback?.originalHostPublicId ?? state.selfPublicId,
     authorityEpoch: epoch,
     ...(resolvedMetaRevision !== undefined ? { metaRevision: resolvedMetaRevision } : {}),

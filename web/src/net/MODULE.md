@@ -9,7 +9,7 @@
 - `WebRtcRoomTransport.ts` 与 `transport/DirectMqttSignalingTransport.ts` 承载房间信令和 4 条 DataChannel（`ch0-pose`..`ch3-control`）。
 - `transport/RoomSignaling.ts` 通过 `SignalingEnvelope.ts` 统一认证与去重，由 `MqttSignalingAdapter` 和 `NostrSignalingAdapter` 收发逻辑话题。
 - `WebRtcPathDiagnosis.ts`：基于 `RTCPeerConnection.getStats()` 的路径诊断（`lan-direct`/`ipv6-direct`/`ipv4-stun`/`turn-relay`）。
-- `HostMigrationController.ts` & `migration/`（`hostElection.ts`、`migrationFrames.ts`、`ownerReturnVerifier.ts`、`splitBrainReconciler.ts`）：全网格可达性探测（`SMM1`）、心跳/检查点同步、已验证成员的过半选举、孤岛裁决冻结、原房主验签回归与脑裂和解。
+- `HostMigrationController.ts` 与 `migration/` 负责 Ch3 检查点、严格多数签票租约（`AuthorityLease`）、失联冻结与信令冲突证据（`RoomConnection`）、签名离房及回执（`RoomDeparture`）、原房主验签回归。
 - `multiplayer/`（`roomShareAndDirectory.ts`、`peerAuthProtocol.ts`、`multiplayerStateSync.ts`）& `sync/`（`ArenaMapCodec.ts`、`AuthoritativeRoomStore.ts`）：分享码与大厅融合、Ch3 身份鉴权、权威房间状态与赛场/席位线格式映射。
 - [`mesh/`](mesh/MODULE.md)：双层信任覆盖网络路由、只读观战分发树与三段式降级诊断。
 - `ProtoCodec.ts`：基于 `../contracts/proto-descriptor.json` 的 Proto3 `0.13.0` 编解码与通道路由。

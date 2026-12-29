@@ -434,6 +434,43 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
 // SEC-2: Host Migration & Owner-Return Authority Hardening
 // ============================================================================
 
+// A deputy needs a committed roster and a real second signature, even in race/forgery fixtures.
+async function electSignedDeputy(
+  candidate: HostMigrationController, frames: () => MigrationControlMessage[],
+  room: { roomId: string; roomCode: string; ownerPeer: string; candidatePeer: string; witnessPeer: string },
+  candidateUid: string, witness: IdentityService, advance: (ms: number) => number,
+) {
+  const ownerUid = candidate.getSnapshot().originalHostPublicId!;
+  const witnessUid = witness.getIdentity()!.publicPlayerId;
+  const members = [electionMember(room.ownerPeer, ownerUid), electionMember(room.candidatePeer, candidateUid),
+    electionMember(room.witnessPeer, witnessUid, 1)];
+  const cp = makeFakeValidCheckpoint({
+    roomId: room.roomId, roomCode: room.roomCode, originalHostPublicId: ownerUid, members,
+    electorate: { version: 3, voters: members.map(m => [m.publicPlayerId, m.peerId]) },
+  });
+  const votes: MigrationControlMessage[] = [];
+  const voter = new HostMigrationController({
+    identityService: witness, enableTimers: false, nowFn: () => advance(0),
+    callbacks: {
+      sendControlFrame: (_, bytes) => votes.push(tryDecodeMigrationFrame(bytes)!),
+      getLocalIdentity: () => witness.getIdentity(), getLocalHasEngine: () => false,
+      getDirectReachablePeers: () => ({ [room.candidatePeer]: 10 }),
+      applyCheckpointState: () => {}, captureCheckpointState: () => cp,
+    },
+  });
+  voter.startAsMember({ ...room, selfPeerId: room.witnessPeer, selfPublicId: witnessUid,
+    actingHostPeerId: room.ownerPeer, actingHostPublicId: ownerUid, authorityEpoch: 1 });
+  for (const ctrl of [candidate, voter]) {
+    await ctrl.handleControlMessage(room.ownerPeer, { type: 'host_checkpoint', checkpoint: cp });
+  }
+  advance(2300);
+  candidate.handlePeerLeave(room.ownerPeer);
+  const request = frames().find(m => m.type === 'authority_lease')!;
+  await voter.handleControlMessage(room.candidatePeer, request);
+  await candidate.handleControlMessage(room.witnessPeer, votes.find(m => m.type === 'authority_vote')!);
+  voter.stop();
+}
+
 describe('SEC-2: Host Heartbeat / Claim / Checkpoint Hijack Defense', () => {
   it('blocks unauthenticated host_heartbeat from setting originalHostPeerId or bypassing verifyInboundOwnerClaim, and blocks non-owner higher-epoch takeover of healthy hosts', async () => {
     let nowMs = 1_765_000_000_000;
@@ -450,12 +487,13 @@ describe('SEC-2: Host Heartbeat / Claim / Checkpoint Hijack Defense', () => {
     const memberEvents: HostMigrationEvent[] = [];
     let memberAppliedCount = 0;
 
+    const frames: MigrationControlMessage[] = [];
     const actingCtrl = new HostMigrationController({
       identityService: actingIdSvc,
       enableTimers: false,
       nowFn: () => nowMs,
       callbacks: {
-        sendControlFrame: () => {},
+        sendControlFrame: (_, bytes) => frames.push(tryDecodeMigrationFrame(bytes)!),
         getLocalIdentity: () => actingId,
         getDirectReachablePeers: () => ({ 'peer-C': 10, 'peer-mallory': 10 }),
         getLocalHasEngine: () => false,
@@ -511,7 +549,9 @@ describe('SEC-2: Host Heartbeat / Claim / Checkpoint Hijack Defense', () => {
       actingHostPublicId: ownerId.publicPlayerId,
       authorityEpoch: 1,
     });
-    actingCtrl.handlePeerLeave('peer-A-gone');
+    await electSignedDeputy(actingCtrl, () => frames, {
+      roomId: 'room_sec2', roomCode: '222222', ownerPeer: 'peer-A-gone', candidatePeer: 'peer-B', witnessPeer: 'peer-C',
+    }, actingId.publicPlayerId, memberIdSvc, (delta) => nowMs += delta);
     expect(actingCtrl.isLocalActingHost()).toBe(true);
     expect(actingCtrl.getSnapshot().authorityEpoch).toBe(2);
 
@@ -862,7 +902,9 @@ describe('SEC-6: OwnerReturnVerifier Post-Await Authority Re-Check & Proof Scope
   });
 
   it('aborts handleProofAndHandover cleanly without mutating state or sending handover when room stops or epoch advances during async await', async () => {
-    const nowMs = 1_765_000_200_000;
+    let nowMs = 1_765_000_200_000;
+    const witness = new IdentityService({ storage: new MemoryStorage() });
+    const witnessIdentity = await witness.createIdentity('Witness');
     const ownerIdSvc = new IdentityService({ storage: new MemoryStorage() });
     const ownerId = await ownerIdSvc.createIdentity('ReturningOwner');
     const actingIdSvc = new IdentityService({ storage: new MemoryStorage() });
@@ -875,7 +917,7 @@ describe('SEC-6: OwnerReturnVerifier Post-Await Authority Re-Check & Proof Scope
     });
     const origVerify = actingIdSvc.verifyChallengeSignatureDetailed.bind(actingIdSvc);
     vi.spyOn(actingIdSvc, 'verifyChallengeSignatureDetailed').mockImplementation(async (resp, nonce) => {
-      await verifyGate;
+      if (nonce.includes(':owner-return:')) await verifyGate;
       return origVerify(resp, nonce);
     });
 
@@ -900,7 +942,7 @@ describe('SEC-6: OwnerReturnVerifier Post-Await Authority Re-Check & Proof Scope
           robotParameters: null,
           propState: [],
           robotStates: [],
-          members: [electionMember('peer-acting', actingId.publicPlayerId), electionMember('witness', 'spectator', 1)],
+          members: [electionMember('peer-acting', actingId.publicPlayerId), electionMember('witness', witnessIdentity.publicPlayerId, 1)],
         }),
         applyCheckpointState: () => {},
       },
@@ -916,7 +958,9 @@ describe('SEC-6: OwnerReturnVerifier Post-Await Authority Re-Check & Proof Scope
       actingHostPublicId: ownerId.publicPlayerId,
       authorityEpoch: 1,
     });
-    ctrl.handlePeerLeave('peer-owner-old');
+    await electSignedDeputy(ctrl, () => sentFrames.map(frame => frame.msg), {
+      roomId: 'room_race', roomCode: '909090', ownerPeer: 'peer-owner-old', candidatePeer: 'peer-acting', witnessPeer: 'witness',
+    }, actingId.publicPlayerId, witness, (delta) => nowMs += delta);
     expect(ctrl.isLocalActingHost()).toBe(true);
     expect(ctrl.getSnapshot().authorityEpoch).toBe(2);
 
@@ -966,7 +1010,7 @@ describe('SEC-6: OwnerReturnVerifier Post-Await Authority Re-Check & Proof Scope
     });
     const origVerify = actingIdSvc.verifyChallengeSignatureDetailed.bind(actingIdSvc);
     vi.spyOn(actingIdSvc, 'verifyChallengeSignatureDetailed').mockImplementation(async (resp, nonce) => {
-      await verifyGate;
+      if (nonce.includes(':owner-return:')) await verifyGate;
       return origVerify(resp, nonce);
     });
 

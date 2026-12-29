@@ -230,12 +230,16 @@ async function setupHostAndGuest7v7(options?: {
 
   const pumpBoth = async (advanceMs = 60) => {
     nowRef.now += advanceMs;
+    host.mp.getHostMigrationController().checkWatchdog();
+    host.mp.getHostMigrationController().broadcastHostHeartbeat();
     host.bridge.pumpNow(nowRef.now, true);
     guest.bridge.pumpNow(nowRef.now, true);
     await wait(25);
     host.session.stepFrame(1 / 60);
     guest.session.stepFrame(1 / 60);
     nowRef.now += advanceMs;
+    host.mp.getHostMigrationController().checkWatchdog();
+    host.mp.getHostMigrationController().broadcastHostHeartbeat();
     host.bridge.pumpNow(nowRef.now, true);
     guest.bridge.pumpNow(nowRef.now, true);
     await wait(25);
@@ -660,6 +664,11 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       // advance 2.75s at midfield so the lingering Base defense buff expires and raw 20 HP damage applies.
       for (let i = 0; i < 55; i++) {
         nowRef.now += 50;
+        if (i % 15 === 14) {
+          host.mp.getHostMigrationController().checkWatchdog();
+          host.mp.getHostMigrationController().broadcastHostHeartbeat();
+          await flushMicrotasks();
+        }
         host.session.stepFrame(0.05);
       }
       await pumpBoth();

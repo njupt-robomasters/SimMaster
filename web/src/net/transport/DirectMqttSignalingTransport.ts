@@ -53,6 +53,7 @@ export interface DirectMqttSignalingOptions {
 
 export interface DirectMqttSignalingCallbacks extends RtcPeerCallbacks {
   onSelfIdReady?: (selfId: string) => void;
+  onRoomControl?: (peerId: string, payload: string) => void;
   onBrokerStateChange?: (url: string, connected: boolean) => void;
 }
 
@@ -109,10 +110,13 @@ export class DirectMqttSignalingTransport {
         return true;
       },
       onBrokerStateChange: callbacks.onBrokerStateChange,
+      onRoomControl: callbacks.onRoomControl,
       onWarning: callbacks.onWarning,
       onSignal: signal => this.handleSignal(signal),
     });
   }
+
+  sendRoomControl(payload: string, peerId?: string): void { this.signaling.sendControl(payload, peerId); }
 
   async connect(): Promise<void> {
     if (this.closed) throw new Error('Signaling transport has been closed');

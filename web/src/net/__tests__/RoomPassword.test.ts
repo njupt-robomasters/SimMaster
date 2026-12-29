@@ -91,7 +91,7 @@ async function network(protectedRoom = true) {
     roomCode: code, roomId: roomId!, publicKeyB64: id.getIdentity()!.publicKeyB64,
   });
   const resume = { resumeRoomId: roomId!, initialRoomMeta: { hasPassword: true } };
-  return { host, client, bus, resume, binding, advance: (ms: number) => { now += ms; } };
+  return { host, client, bus, resume, binding, now: () => now, advance: (ms: number) => { now += ms; } };
 }
 
 function saveOwner(mp: UnifiedMultiplayerManager): PersistedSessionState {
@@ -225,7 +225,7 @@ describe('SMA1 password admission and automatic rejoin', () => {
     }
   });
 
-  it('waits seven seconds after a group room emptied and never recreates while a peer is authenticating', async () => {
+  it('never independently recreates an empty group room, including pending handshakes', async () => {
     const { host, client, bus } = await network();
     const guest = await client('member');
     await guest.mp.joinRoomByCode(code, { password });
@@ -236,13 +236,13 @@ describe('SMA1 password admission and automatic rejoin', () => {
     const { mp } = await client('back', host.id);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const probe = vi.spyOn(mp, 'pollOwnerResumeProbe');
-    const { done } = startRestore(mp, saved);
-    await vi.waitFor(() => expect(probe).toHaveBeenCalled());
-    await vi.advanceTimersByTimeAsync(6800);
-    expect(mp.getSnapshot().isHost).toBe(false);
-    await vi.advanceTimersByTimeAsync(250);
-    await done;
-    expect(mp.getSnapshot()).toMatchObject({ roomId: saved.roomId, isHost: true });
+    const stale = startRestore(mp, saved);
+    await vi.waitFor(() => expect(bus.endpoints.has('back')).toBe(true));
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(probe).not.toHaveBeenCalled();
+    expect(mp.getSnapshot()).toMatchObject({ status: 'joining', isHost: false });
+    stale.lifetime.abort();
+    await stale.done;
     const next = await client('second', host.id);
     bus.endpoints.clear();
     const pending = startRestore(next.mp, saved);
@@ -271,12 +271,14 @@ describe('SMA1 password admission and automatic rejoin', () => {
     expect(other.mp.selectSeat(0, 1).ok).toBe(true);
     await vi.waitFor(() => expect(deputy.mp.getSnapshot().members.find(m => m.peerId === 'teammate')?.role).toBe(1));
     bus.endpoints.delete('host');
+    advance(2300); // Previously signed host grants must expire before electing a successor.
     for (const leave of bus.endpoints.get('deputy')!.leaveListeners) leave('host');
     await vi.waitFor(() => expect(deputy.mp.getSnapshot().isHost).toBe(true));
     advance(9100);
     other.mp.getHostMigrationController().broadcastReachabilityGossip();
     await Promise.resolve();
     deputy.mp.tickSelfHealing();
+    await vi.waitFor(() => expect(deputy.mp.getSnapshot().isHost).toBe(true));
     expect(other.mp.selectSeat(teammateSeat, teammateSeat ? 0 : 1).ok).toBe(true);
     await vi.waitFor(() => expect(deputy.mp.getSnapshot().members.find((m) => m.peerId === 'teammate')?.robotId).toBe(teammateSeat));
     deputy.mp.applyLobbyRules({ allowDebugMode: true, allowExtraCameras: true });
@@ -371,12 +373,14 @@ describe('SMA1 password admission and automatic rejoin', () => {
     expect(pilot.mp.selectSeat(0, 1).ok).toBe(true);
     await vi.waitFor(() => expect(deputy.mp.getSnapshot().members.find(m => m.peerId === 'pilot')?.role).toBe(1));
     bus.endpoints.delete('host');
+    advance(2300); // Previously signed host grants must expire before electing a successor.
     for (const leave of bus.endpoints.get('deputy')!.leaveListeners) leave('host');
     await vi.waitFor(() => expect(deputy.mp.getSnapshot().isHost).toBe(true));
     advance(9100);
     pilot.mp.getHostMigrationController().broadcastReachabilityGossip();
     await Promise.resolve();
     deputy.mp.tickSelfHealing();
+    await vi.waitFor(() => expect(deputy.mp.getSnapshot().isHost).toBe(true));
     expect(pilot.mp.selectSeat(103, 0).ok).toBe(true);
     await vi.waitFor(() => expect(deputy.mp.getSnapshot().members.find(m => m.peerId === 'pilot')?.robotId).toBe(103));
     const isolated = new Map(bus.endpoints);
@@ -427,8 +431,12 @@ describe('SMA1 password admission and automatic rejoin', () => {
     'host_heartbeat', 'owner_return_hello', 'owner_return_challenge', 'owner_return_proof', 'host_handover_snapshot',
   ])('recovers %s in flight while the route switches from teammate to direct', async (phase) => {
     const { nodes, advance, migration, handovers, relayed } = await promoteDuringHandover(phase);
-    advance(3100);
-    for (const node of nodes) node.tickSelfHealing();
+    // Drive watchdogs while the direct retry delay elapses, including lease renewal.
+    for (let step = 0; step < 7; step++) {
+      advance(450);
+      for (const node of nodes) node.tickSelfHealing();
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
     await vi.waitFor(() => {
       for (const node of nodes) {
         expect(node.getHostMigrationSnapshot()).toMatchObject({ actingHostPeerId: 'reopened', authorityEpoch: 3 });
@@ -545,14 +553,17 @@ describe('SMA1 password admission and automatic rejoin', () => {
   });
 
   it('restores the original host from its own vault after election and clears a changed identity', async () => {
-    const { host, client, bus, resume, binding, advance } = await network();
+    const { host, client, bus, resume, binding, advance, now } = await network();
     const deputy = await client('deputy');
     await deputy.mp.joinRoomByCode(code, { password });
     await admitted(deputy.mp);
     await vi.waitFor(() => expect(db.size).toBe(2));
-    const witness = await joinElectionWitness(deputy.mp, code, { webrtcStrategyLoader: bus.makeLoader('witness') }, password);
+    const witness = await joinElectionWitness(deputy.mp, code, {
+      webrtcStrategyLoader: bus.makeLoader('witness'), hostMigrationConfig: { enableTimers: false, nowFn: now },
+    }, password);
     clients.push(witness);
     bus.endpoints.delete('host');
+    advance(2300); // Previously signed host grants must expire before electing a successor.
     for (const leave of bus.endpoints.get('deputy')!.leaveListeners) leave('host');
     advance(9100);
     witness.getHostMigrationController().broadcastReachabilityGossip();
