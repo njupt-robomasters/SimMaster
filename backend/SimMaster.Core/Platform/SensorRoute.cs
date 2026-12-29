@@ -207,7 +207,7 @@ public sealed record SensorRoute(IPAddress Host, IPAddress Client)
     public static string ResolveAttachScriptPath(string appRoot, string? baseDir)
     {
         var underAppRoot = Path.Combine(appRoot, "runtime", "scripts", "usbip_attach.py");
-        if (File.Exists(underAppRoot)) return underAppRoot;
+        if (EnginePackage.IsStandalone(appRoot) || File.Exists(underAppRoot)) return underAppRoot;
 
         if (!string.IsNullOrWhiteSpace(baseDir))
         {

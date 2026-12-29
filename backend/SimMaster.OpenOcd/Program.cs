@@ -190,19 +190,20 @@ internal static class Program
         if (Environment.GetEnvironmentVariable("SIMMASTER_CONFIG_DIR") is { Length: > 0 } config)
             return ReadEndpoint(config);
 
-        // The desktop uses Electron's userData. A directly launched Engine defaults
-        // to the publish folder or the packaged resources directory.
+        // An IDE attached to a standalone package must never select a desktop
+        // instance, even when that instance currently has SWD enabled.
+        var engine = new DirectoryInfo(AppContext.BaseDirectory);
+        if (EnginePackage.IsStandalone(engine.FullName)) return ReadEndpoint(engine.FullName);
         string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         int desktopPort = ReadEndpoint(Path.Combine(appData, "SimMaster"));
         if (desktopPort != 0) return desktopPort;
-        var engine = new DirectoryInfo(AppContext.BaseDirectory);
         var root = engine.Parent is { Name: "runtime", Parent: { } resources } ? resources : engine;
         return ReadEndpoint(root.FullName);
     }
 
     private static int ReadEndpoint(string config)
     {
-        string file = Path.Combine(config, "user_data", "swd");
+        string file = Path.Combine(EnginePackage.UserDataDir(config), "swd");
         try
         {
             return File.Exists(file) && ushort.TryParse(File.ReadAllText(file), out var port) ? port : 0;

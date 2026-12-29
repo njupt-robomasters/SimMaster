@@ -41,7 +41,7 @@ internal sealed partial class WireProcess : IDisposable
         boardEpochUs = new long[machines.Length];
         log = logger;
         logPrefix = $"[{string.Join(',', boards.Select(b => b.BoardId))}] ";
-        var data = Path.GetFullPath(Path.Combine(configDir, "user_data"));
+        var data = EnginePackage.UserDataDir(configDir);
         discovery = Path.Combine(data, "swd");
         work = Path.Combine(data, backend, $"{Environment.ProcessId}-{Guid.NewGuid():N}");
     }

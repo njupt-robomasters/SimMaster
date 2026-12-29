@@ -10,14 +10,15 @@
     <EmbeddedResource Include="../SimMaster.Core/Boards/*.board.json" LogicalName="SimMaster.Boards.%(Filename).json" WithCulture="false" />
     <Compile Include="../SimMaster.Core/BoardProfile.cs" />
     <Compile Include="../SimMaster.Core/Platform/ChildProcessGuard.cs" />
+    <Compile Include="../SimMaster.Core/Platform/EnginePackage.cs" />
     <Compile Include="../SimMaster.Mcu/Storage/FlashImage.cs" />
   </ItemGroup>
 
   <!-- Apphosts resolve their managed entry point relative to their own executable,
        then load hostfxr from that assembly's directory. Only the embedded path
-       differs between source builds and the movable desktop distribution. -->
+       differs between source builds, desktop and standalone distribution. -->
   <Target Name="CreateOpenOcdLaunchers" AfterTargets="Build" Condition="'$(OpenOcdSourceAssembly)' != ''">
-    <MakeDir Directories="$(TargetDir)source;$(TargetDir)desktop" />
+    <MakeDir Directories="$(TargetDir)source;$(TargetDir)desktop;$(TargetDir)standalone" />
     <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
                    AppHostDestinationPath="$(TargetDir)source/openocd$(_NativeExecutableExtension)"
                    AppBinaryName="$(OpenOcdSourceAssembly)"
@@ -26,6 +27,11 @@
     <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
                    AppHostDestinationPath="$(TargetDir)desktop/openocd$(_NativeExecutableExtension)"
                    AppBinaryName="$(OpenOcdDesktopAssembly)"
+                   IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
+                   EnableMacOSCodeSign="$(_EnableMacOSCodeSign)" />
+    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
+                   AppHostDestinationPath="$(TargetDir)standalone/openocd$(_NativeExecutableExtension)"
+                   AppBinaryName="../../../SimMaster.OpenOcd.dll"
                    IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
                    EnableMacOSCodeSign="$(_EnableMacOSCodeSign)" />
   </Target>

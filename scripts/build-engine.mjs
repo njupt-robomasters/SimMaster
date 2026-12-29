@@ -24,7 +24,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { desktopLayout, desktopProxyAssembly } from './desktop-layout.mjs';
+import { desktopProxyAssembly } from './desktop-layout.mjs';
 import { extractMujocoFramework, extractRenodeBundle, withReadOnlyDiskImage } from './portable-dmg.mjs';
 import { stageBoardDescriptions } from './board-repl.mjs';
 import { verifyMujocoAbi } from './verify-mujoco-abi.mjs';
@@ -105,7 +105,7 @@ const RID_PLATFORMS = {
   'osx-x64': { platformDir: 'macos', hostfxrLib: 'libhostfxr.dylib', mujocoLib: 'libmujoco.dylib', renodeBin: 'renode', engineBin: 'SimMaster.Engine', openOcdBin: 'openocd', renderBin: 'render', isPosix: true },
 };
 
-function detectHostRid() {
+export function detectHostRid() {
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
   if (process.platform === 'win32') return `win-${arch}`;
   if (process.platform === 'darwin') return `osx-${arch}`;
@@ -819,6 +819,12 @@ export function stageOpenOcdRuntime(dotnet, opts, ridArtifactsDir) {
   // CI passes the publish directory between jobs. The desktop stage relocates this
   // native apphost and the complete script tree to the release root.
   stageProxy(path.join(publishDir, 'runtime', 'openocd_proxy'), path.join(openOcdOutDir, 'desktop', platInfo.openOcdBin), platInfo);
+  // The root entry uses the ordinary apphost (managed DLL alongside it).
+  // EmberProbe's bin/openocd uses a relative reference back to the same DLL.
+  const standalone = path.join(publishDir, 'runtime', 'standalone');
+  const ext = path.extname(platInfo.openOcdBin);
+  syncFile(path.join(openOcdOutDir, 'SimMaster.OpenOcd' + ext), path.join(standalone, 'openocd_proxy' + ext));
+  syncFile(path.join(openOcdOutDir, 'standalone', platInfo.openOcdBin), path.join(standalone, platInfo.openOcdBin));
   if (rid === detectHostRid()) {
     const sourceExe = stageProxy(proxyRoot, path.join(openOcdOutDir, 'source', platInfo.openOcdBin), platInfo);
     if (selfContained) verifyOpenOcdLaunch(sourceExe);
@@ -1103,7 +1109,7 @@ async function main() {
       verifySelfContainedPublish(opts.publishDir, opts.platInfo, opts.rid);
     }
 
-    if (desktopLayout('.', opts.platInfo).usbip) stageSensorsRuntime(opts.publishDir, opts.platInfo);
+    stageSensorsRuntime(opts.publishDir, opts.platInfo);
     await stageRenodeRuntime(dotnet, opts, ridArtifactsDir);
 
     console.log(`[build-engine] Published (${opts.selfContained ? 'self-contained' : 'framework-dependent'}) -> ${opts.publishDir}`);

@@ -661,6 +661,13 @@ internal static class McuHilBridgeSupport
     internal static (string? FileName, string? DllPath, string? Scripts) ResolveOpenOcdLaunchTarget(string engineDir)
     {
         var engine = new DirectoryInfo(engineDir);
+        if (EnginePackage.IsStandalone(engine.FullName))
+        {
+            var launcher = Path.Combine(engine.FullName, PlatformServices.Executable("openocd_proxy"));
+            var scripts = Path.Combine(engine.FullName, "runtime", "openocd_proxy", "scripts");
+            return File.Exists(launcher) && File.Exists(Path.Combine(scripts, "interface", "simmaster.cfg"))
+                ? (launcher, null, scripts) : (null, null, null);
+        }
         // Distinguish resources/runtime/engine from build/backend/<rid>/publish.
         // A packaged app extracted inside a checkout always runs its own proxy.
         var proxyRoot = engine switch

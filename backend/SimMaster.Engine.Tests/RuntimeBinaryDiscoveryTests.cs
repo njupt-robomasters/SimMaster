@@ -72,6 +72,77 @@ public sealed class RuntimeBinaryDiscoveryTests : IDisposable
     }
 
     [Fact]
+    public void Standalone_UsesOneDataRootAndHonorsExplicitOverrides()
+    {
+        var root = StandaloneRoot();
+        var user = Path.Combine(root, "user_data");
+        var paths = UserDataPaths.Resolve(appBaseDir: root);
+        Assert.Equal(root, paths.AppRootDir);
+        Assert.Equal(user, paths.ConfigDir);
+        Assert.Equal(user, EnginePackage.UserDataDir(paths.ConfigDir));
+        Assert.Equal(Path.Combine(user, "settings.json"), paths.SettingsFilePath);
+        Assert.Equal(Path.Combine(user, "logs"), paths.LogsDir);
+        Assert.Equal(Path.Combine(user, "cache"), paths.CacheDir);
+
+        var custom = Path.Combine(_tempRoot, "external");
+        var config = UserDataPaths.Resolve(custom, root, custom + "-logs", custom + "-cache");
+        Assert.Equal(custom, config.ConfigDir);
+        Assert.Equal(custom + "-logs", config.LogsDir);
+        Assert.Equal(custom + "-cache", config.CacheDir);
+        Assert.Equal(Path.Combine(custom, "user_data"), EnginePackage.UserDataDir(config.ConfigDir));
+    }
+
+    [Fact]
+    public void Standalone_RefusesParentCheckoutOrDesktopHelpersWhenFilesAreMissing()
+    {
+        var root = StandaloneRoot();
+        string Stub(params string[] segments)
+        {
+            var file = Path.Combine(segments);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, "stub");
+            return file;
+        }
+
+        var parent = Path.GetDirectoryName(root)!;
+        var render = PlatformServices.Executable("render");
+        var qemu = PlatformServices.Executable("qemu-system-arm");
+        Stub(parent, "render", render);
+        Stub(parent, "scripts", "usbip_attach.py");
+        Stub(_tempRoot, "build", "qemu", RuntimeInformation.RuntimeIdentifier, qemu);
+        Stub(root, "SimMaster.OpenOcd.dll");
+        McuRuntimeCatalog Catalog() => new(new EngineCliOptions(), root, _tempRoot);
+        Assert.Empty(Catalog().Available);
+        Assert.Null(UserDataPaths.Resolve(appBaseDir: root).RenderExecutablePath);
+        Assert.Null(McuHilBridgeSupport.ResolveOpenOcdLaunchTarget(root).FileName);
+        Assert.Equal(Path.Combine(root, "runtime", "scripts", "usbip_attach.py"),
+            SensorRoute.ResolveAttachScriptPath(root, root));
+        Assert.All(MujocoNative.EnumerateCandidateLibraryPaths(root),
+            candidate => Assert.Equal(Path.Combine(root, "runtime", "mujoco"), Path.GetDirectoryName(candidate)));
+
+        var executable = Stub(root, render);
+        Stub(root, "runtime", "qemu", qemu);
+        var launcher = Stub(root, PlatformServices.Executable("openocd_proxy"));
+        Assert.False(Catalog().CanUseOpenOcd); // scripts are required too
+        Stub(root, "runtime", "openocd_proxy", "scripts", "interface", "simmaster.cfg");
+        Assert.True(Catalog().CanUseOpenOcd);
+        Assert.Equal(executable, UserDataPaths.Resolve(appBaseDir: root).RenderExecutablePath);
+        var proxy = McuHilBridgeSupport.ResolveOpenOcdLaunchTarget(root + Path.DirectorySeparatorChar);
+        Assert.Equal(launcher, proxy.FileName);
+        Assert.Equal(Path.Combine(root, "runtime", "openocd_proxy", "scripts"), proxy.Scripts);
+        Assert.Null(proxy.DllPath);
+    }
+
+    private string StandaloneRoot()
+    {
+        // This name and its parent also match a desktop runtime layout.
+        var root = Directory.CreateDirectory(Path.Combine(_tempRoot, "独立 引擎", "runtime", "engine")).FullName;
+        File.WriteAllText(Path.Combine(root, "package-manifest.json"), "{}");
+        File.WriteAllText(Path.Combine(root, "SimMaster.Engine.runtimeconfig.json"), "{}");
+        return root;
+    }
+
+    [Fact]
     public void OpenOcd_ResolvesNativeProxyForSourceAndPackagedLayoutsBeforeDeveloperFallbacks()
     {
         var repo = Path.Combine(_tempRoot, "项目 根目录");
