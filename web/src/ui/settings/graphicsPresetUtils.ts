@@ -3,7 +3,6 @@ import {
   exposureMsToEv,
   type CameraImagingPreset,
   type EngineCapabilities,
-  type GpuPreference,
   type IspProfile,
   type QualityPreset,
   type RenderBackendId,
@@ -42,12 +41,6 @@ export const QUALITY_PRESET_OPTIONS: Array<{ value: QualityPreset; label: string
   { value: 'medium', label: '中' },
   { value: 'high', label: '高' },
   { value: 'ultra', label: '极致' },
-];
-
-export const GPU_PREFERENCE_OPTIONS: Array<{ value: GpuPreference; label: string }> = [
-  { value: 'auto', label: '自动' },
-  { value: 'high-performance', label: '独显优先' },
-  { value: 'low-power', label: '核显优先' },
 ];
 
 export const ISP_PROFILE_OPTIONS_COMPACT: Array<{ value: IspProfile; label: string }> = [
@@ -312,16 +305,6 @@ export function applyImagingPreset(
     mainImaging: nextMain,
     previewAimbotCamera: false,
   });
-}
-
-export function formatDetectedGpuName(gpuName?: string | null): string {
-  const trimmed = gpuName?.trim();
-  if (!trimmed || trimmed.toLowerCase() === 'auto') return '自动检测显卡';
-  return trimmed;
-}
-
-export function formatRenderGpuOptionLabel(name: string, hwRtCapable: boolean): string {
-  return `${name} (${hwRtCapable ? '支持硬件光追' : '仅光栅'})`;
 }
 
 export interface SegmentedCapabilityOption<T extends string | number> {

@@ -261,73 +261,107 @@ describe('Part 3: Top-right muted speaker icon uses clean neutral cool-slate sty
   });
 });
 
-describe('Part 4 (WT-58): 光追渲染器 label, instant 启动中… feedback, GPU selector visibility & legacy format', () => {
-  it('completely hides 当前显卡 and restart banner on WebGPU/WebGL2, and shows legacy-formatted native render adapters on 光追渲染器', () => {
+describe('GPU controls in the quick graphics panel', () => {
+  it('reports the current adapter separately from the native preference and keeps the restart action accessible', () => {
     useAppStore.getState().patchCapabilities({
-      isElectronShell: true,
-      localEngineConnected: true,
-      canUseNativeRender: true,
+      isElectronShell: true, localEngineConnected: true, canUseNativeRender: true,
       availableRenderBackends: ['three-webgpu', 'three-webgl2', 'render-shm'],
     });
     useAppStore.getState().setRenderStatus({
-      available: true,
-      running: true,
-      shmName: 'simmaster_fb_1',
-      width: 1920,
-      height: 1080,
-      backendName: 'Render · D3D12',
-      activeGpu: 'NVIDIA GeForce RTX 4090',
-      activeAdapterIndex: 1,
+      available: true, running: true, shmName: 'simmaster_fb_1', width: 1920, height: 1080,
+      backendName: 'Render · D3D12', activeGpu: 'NVIDIA GeForce RTX 4090',
+      activeAdapterId: 'dxgi:493846',
       adapterDetails: [
-        { index: 0, name: 'Intel(R) UHD Graphics 770', type: 'integrated', vramMb: 128, hwRtCapable: false },
-        { index: 1, name: 'NVIDIA GeForce RTX 4090', type: 'discrete', vramMb: 24576, hwRtCapable: true },
+        { id: 'dxgi:9701', vendorId: 0x8086, deviceId: 0x4680, index: 0, name: 'Intel(R) UHD Graphics 770', type: 'integrated', vramMb: 128, hwRtCapable: false },
+        { id: 'dxgi:493846', vendorId: 0x10de, deviceId: 0x2684, index: 1, name: 'NVIDIA GeForce RTX 4090', type: 'discrete', vramMb: 24576, hwRtCapable: true },
       ],
     });
-    useAppStore.getState().setPendingGpuRestart({
-      adapterId: 'win-gpu-0001',
-      adapterLabel: 'Intel(R) UHD Graphics 770',
-      gpuPreference: 'low-power',
-      restarting: false,
-    });
-
-    // 1. On WebGPU: 当前显卡 section & restart notice are completely hidden; backend tab is 光追渲染器
+    const restart = vi.fn();
+    useAppStore.getState().registerCommands({ restartDesktopForGpuChange: restart });
+    useAppStore.getState().setPendingGpuRestart({ gpuPreference: 'low-power', restarting: false });
     useAppStore.getState().setActiveRenderBackendId('three-webgpu');
     const container = mount(<QuickGraphicsPopover onClose={() => {}} />);
     expect(container.textContent).toContain('光追渲染器');
     expect(container.textContent).not.toContain('本地渲染器');
-    expect(container.querySelector('select[aria-label="当前显卡"]')).toBeNull();
     expect(container.querySelector('[data-native-render-gpu-section]')).toBeNull();
-    expect(container.querySelector('[data-gpu-restart-notice]')).toBeNull();
+    expect(container.querySelector('[data-gpu-restart-notice]')?.textContent).toContain('立即重启生效');
+    expect(restart).not.toHaveBeenCalled();
 
-    // 2. While 光追渲染器 is starting: displays 光追渲染器 (启动中…) with WebGPU/WebGL2 still clickable
-    act(() => {
-      useAppStore.getState().setRenderStarting(true);
-    });
-    const startingTab = container.querySelector<HTMLButtonElement>('[data-backend-starting="true"]');
-    expect(startingTab).not.toBeNull();
-    expect(startingTab!.textContent).toContain('光追渲染器 (启动中…)');
-    const webgpuTab = Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(
-      (b) => b.textContent?.trim() === 'WebGPU',
-    )!;
+    act(() => { useAppStore.getState().setRenderStarting(true); });
+    const startingTab = container.querySelector<HTMLButtonElement>('[data-backend-starting="true"]')!;
+    expect(startingTab.textContent).toContain('光追渲染器 (启动中…)');
+    const webgpuTab = Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]'))
+      .find((button) => button.textContent?.trim() === 'WebGPU')!;
     expect(webgpuTab.disabled).toBe(false);
 
-    // 3. When 光追渲染器 is active: 当前显卡 appears with exact legacy format, defaults to discrete GPU, zero 自动选择显卡, zero restart banner
     act(() => {
       useAppStore.getState().setRenderStarting(false);
       useAppStore.getState().setActiveRenderBackendId('render-shm');
     });
-    const gpuSelect = container.querySelector<HTMLSelectElement>('select[aria-label="当前显卡"]');
-    expect(gpuSelect).not.toBeNull();
-    expect(gpuSelect!.disabled).toBe(false);
-    expect(gpuSelect!.value).toBe('adapter-1');
-    const optionTexts = Array.from(gpuSelect!.options).map((o) => o.textContent);
-    expect(optionTexts).toEqual([
-      'Intel(R) UHD Graphics 770 (仅光栅)',
-      'NVIDIA GeForce RTX 4090 (支持硬件光追)',
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="渲染显卡"]')!;
+    expect(select.disabled).toBe(false);
+    expect(select.value).toBe('');
+    expect(Array.from(select.options, (o) => [o.value, o.textContent])).toEqual([
+      ['', '自动选择显卡'],
+      ['dxgi:9701', 'Intel(R) UHD Graphics 770 (仅光栅)'],
+      ['dxgi:493846', 'NVIDIA GeForce RTX 4090 (支持硬件光追)'],
     ]);
-    expect(optionTexts.join(' ')).not.toContain('独显');
-    expect(optionTexts.join(' ')).not.toContain('核显');
-    expect(optionTexts.join(' ')).not.toContain('自动选择显卡');
-    expect(container.querySelector('[data-gpu-restart-notice]')).toBeNull();
+    expect(container.textContent).toContain('NVIDIA GeForce RTX 4090 · 10DE:2684');
+    expect(container.querySelector('[data-gpu-restart-notice]')).not.toBeNull();
+    act(() => {
+      useAppStore.getState().patchRenderQuality({ selectedAdapterId: 'dxgi:97654' });
+      useAppStore.getState().setRenderStatus({ ...useAppStore.getState().renderStatus, adapterFallback: true });
+    });
+    expect(select.value).toBe('dxgi:97654');
+    expect(select.selectedOptions[0].disabled).toBe(true);
+    expect(container.textContent).toContain('所选显卡不可用，已自动选卡');
+    expect(container.textContent).toContain('NVIDIA GeForce RTX 4090 · 10DE:2684');
+    expect(restart).not.toHaveBeenCalled();
+  });
+
+  it.each(['three-webgl2', 'three-webgpu'] as const)('shows actual %s device and source without guessing from a power hint', (id) => {
+    useAppStore.getState().setActiveRenderBackendId(id);
+    const source = id === 'three-webgl2' ? 'WEBGL_debug_renderer_info' : 'GPUDevice.adapterInfo';
+    const container = mount(<QuickGraphicsPopover
+      onClose={() => {}} defaultQualityDetailsOpen
+      renderStatsOverride={makeStats({ backendId: id, gpuName: 'Apple M4', gpuSource: source })}
+    />, 'en-US');
+    const web = container.querySelector('[data-web-gpu-section]')!;
+    expect(web.querySelector('select')).toBeNull();
+    expect(web.textContent).toContain('GPU power preference');
+    expect(web.textContent).toContain('Current GPUApple M4');
+    expect(web.textContent).toContain(`Reported by${source}`);
+    const revision = useAppStore.getState().renderContextRevision;
+    act(() => { web.querySelector<HTMLButtonElement>('[data-gpu-rebuild]')!.click(); });
+    expect(useAppStore.getState().renderContextRevision).toBe(revision + 1);
+    expect(useAppStore.getState().activeRenderBackendId).toBe(id);
+  });
+
+  it('starts in WebGL2 after a GPU crash and refuses a WebGPU retry until the shell acknowledges it', () => {
+    const attempt = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    const previous = Object.getOwnPropertyDescriptor(window, 'simmasterDesktop');
+    Object.defineProperty(window, 'simmasterDesktop', {
+      configurable: true, value: { isElectron: true, webGpuRecovery: 'gpu-crash', webGpuAttempt: attempt },
+    });
+    try {
+      useAppStore.getState().resetStore();
+      useAppStore.getState().setLanguage('zh-CN');
+      expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgl2');
+      const container = mount(<QuickGraphicsPopover onClose={() => {}} />);
+      expect(container.querySelector('[data-webgpu-recovery]')?.textContent).toBe('GPU 进程异常退出，已切换至 WebGL2');
+      expect(attempt).not.toHaveBeenCalled();
+      const tab = Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]'))
+        .find((button) => button.textContent?.trim() === 'WebGPU')!;
+      act(() => tab.click());
+      expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgl2');
+      expect(useAppStore.getState().toastNotifications.at(-1)?.message).toBe('无法重试 WebGPU');
+      act(() => tab.click());
+      expect(attempt.mock.calls).toEqual([['retry', 0], ['retry', 0]]);
+      expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgpu');
+      expect(container.querySelector('[data-webgpu-recovery]')).toBeNull();
+    } finally {
+      if (previous) Object.defineProperty(window, 'simmasterDesktop', previous);
+      else Reflect.deleteProperty(window, 'simmasterDesktop');
+    }
   });
 });

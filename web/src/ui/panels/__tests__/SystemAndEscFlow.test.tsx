@@ -20,7 +20,7 @@ import { HeatReticleCanvas } from '@/ui/hud/HeatReticleCanvas';
 import { TopScoreboardBar } from '@/ui/hud/TopScoreboardBar';
 import { OfficialAuxPanelsHost } from '@/ui/hud/overlays/OfficialAuxPanelsHost';
 import { canRobotUseLocalSupplyZone, deriveSupplyModalsState } from '@/ui/hud/overlays/supplyModalState';
-import { DEFAULT_WEB_GPU_ADAPTERS } from '@/app/PlatformShellAdapter';
+import { PlatformShellAdapter } from '@/app/PlatformShellAdapter';
 import { LocalEngineBridge } from '@/app/runtime/LocalEngineBridge';
 import { registerRuntimeCommands } from '@/app/runtime/RuntimeCommandRegistrar';
 import { ControlHintStrip } from '@/ui/common/ControlHintStrip';
@@ -925,12 +925,14 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
     };
     const bridge = new LocalEngineBridge({ localEngine: fakeEngine as never });
     await bridge.wakeupLocalEngine();
+    useAppStore.getState().setLanguage('zh-CN');
     await bridge.switchRenderBackend('render-shm');
 
     const toasts = useAppStore.getState().toastNotifications.map((t) => t.message);
     // Standalone engine discovery keeps the active web page alive.
     expect(useAppStore.getState().desktopHandoffState.status).toBe('idle');
-    expect(toasts.some((m) => m.includes('光追渲染器需使用桌面端'))).toBe(true);
+    expect(toasts).toContain('光追渲染器不可用');
+    expect(fakeEngine.configureRender).not.toHaveBeenCalled();
     expect(toasts.some((m) => m.includes('render.exe') || m.includes('SimMaster.Engine'))).toBe(false);
 
     // Verify createRoom auto-enters arena as spectator and emits aligned toast
@@ -1036,7 +1038,6 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
   it('P0-1: clicking 唤起本地端 / 下载客户端 inside a portaled DesktopClientHoverTip is NOT swallowed by GlobalTopChromeView pointerdown', () => {
     const wakeupSpy = vi.fn();
     useAppStore.getState().registerCommands({ wakeupLocalEngine: wakeupSpy });
-    useAppStore.getState().setAvailableGpus(DEFAULT_WEB_GPU_ADAPTERS);
 
     const container = mount(
       React.createElement(GlobalTopChromeView, { showRobotPill: true, inline: true }),
@@ -1092,8 +1093,7 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
     ).toBe(true);
   });
 
-  it('P0-2: QuickGraphicsPopover hides 当前显卡 on WebGPU/WebGL2 and unlocks legacy-formatted picker only when 光追渲染器 is active', () => {
-    useAppStore.getState().setAvailableGpus(DEFAULT_WEB_GPU_ADAPTERS);
+  it('P0-2: WebGPU and WebGL2 expose power hints and explicit rebuild while only native rendering exposes hardware IDs', () => {
     useAppStore.getState().patchCapabilities({ canUseNativeRender: false, localEngineConnected: false });
     useAppStore.getState().setActiveRenderBackendId('three-webgpu');
 
@@ -1101,8 +1101,8 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
       React.createElement(QuickGraphicsPopover, { onClose: () => {} }),
     );
 
-    // On WebGPU/WebGL2, 当前显卡 selector is completely hidden
-    expect(container.querySelector<HTMLSelectElement>('select[aria-label="当前显卡"]')).toBeNull();
+    // Browser power hints cannot select a native adapter.
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="渲染显卡"]')).toBeNull();
 
     // Expanding 画质细节 reveals 显卡电源偏好 on WebGPU/WebGL2
     const detailsBtn = Array.from(container.querySelectorAll('button')).find((b) =>
@@ -1111,18 +1111,28 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
     click(detailsBtn);
     expect(container.textContent).toContain('显卡电源偏好');
 
-    // When 光追渲染器 is active with real hardware GPU adapters, picker appears cleanly in legacy format
+    expect(container.textContent).toContain('浏览器未提供');
+    expect(container.textContent).toContain('识别来源');
+    expect(container.textContent).not.toContain('独显优先');
+    expect(container.textContent).not.toContain('核显优先');
+    const revision = useAppStore.getState().renderContextRevision;
+    click(container.querySelector('[data-gpu-rebuild]'));
+    expect(useAppStore.getState().renderContextRevision).toBe(revision + 1);
+    expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgpu');
+
+    // Only an actual, stable hardware ID can be passed to the native renderer.
     act(() => {
       useAppStore.getState().patchCapabilities({ canUseNativeRender: true, localEngineConnected: true });
       useAppStore.getState().setActiveRenderBackendId('render-shm');
       useAppStore.getState().setAvailableGpus([
-        ...DEFAULT_WEB_GPU_ADAPTERS,
-        { id: 'nv-4090', name: 'NVIDIA GeForce RTX 4090', vendor: 'NVIDIA', kind: 'discrete', hwRtCapable: true },
+        { id: 'dxgi:10987654', name: 'NVIDIA GeForce RTX 4090', vendor: 'NVIDIA', kind: 'discrete', hwRtCapable: true },
       ]);
     });
-    const unlockedSelect = container.querySelector<HTMLSelectElement>('select[aria-label="当前显卡"]');
+    const unlockedSelect = container.querySelector<HTMLSelectElement>('select[aria-label="渲染显卡"]');
     expect(unlockedSelect).not.toBeNull();
     expect(unlockedSelect!.disabled).toBe(false);
+    expect(unlockedSelect!.value).toBe('');
+    expect(unlockedSelect!.options[1].value).toBe('dxgi:10987654');
     expect(unlockedSelect!.closest('[data-desktop-hover-tip]')).toBeNull();
     expect(unlockedSelect!.textContent).toContain('NVIDIA GeForce RTX 4090 (支持硬件光追)');
     expect(unlockedSelect!.textContent).not.toContain('高性能 GPU');
@@ -1771,9 +1781,8 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
       hasWebGpu: () => true,
       isSecureContext: () => true,
       getPlatformLabel: () => 'electron-win32',
-      queryGpuInfo: () => Promise.resolve({ adapters: [] }),
+      queryGpuInfo: () => Promise.resolve(null),
       subscribeDeepLinks: () => () => {},
-      hasRenderShmBridge: () => false,
       getBridge: () => ({
         isElectron: true,
         onUpdateState: (cb: (state: unknown) => void) => {
@@ -1931,10 +1940,9 @@ describe('Desktop native render UX & Layout Regression Fixes (WT-18)', () => {
       isElectron: () => true,
       hasWebGpu: () => true,
       isSecureContext: () => true,
-      hasRenderShmBridge: () => true,
       getPlatformLabel: () => 'electron-win32',
       subscribeDeepLinks: () => null,
-      queryGpuInfo: () => Promise.resolve({ adapters: [] }),
+      queryGpuInfo: () => Promise.resolve(null),
       getBridge: () => ({
         isElectron: true,
         getEngineEndpoint: () => Promise.resolve({ port: 18740, ready: true }),
@@ -1965,120 +1973,79 @@ describe('Desktop native render UX & Layout Regression Fixes (WT-18)', () => {
     bridge.dispose();
   });
 
-  it('Fix 4: GPU dropdown saves preference without abrupt auto-restart, skips restart for already-active GPU, and restarts only on explicit button click', async () => {
+  it('saves desktop power hints, cancels a pending restart on revert, and only restarts on explicit confirmation', async () => {
     const saveGpuPreference = vi.fn().mockResolvedValue({ ok: true, relaunching: false });
-    const setGpuPreferenceAndRestart = vi.fn().mockResolvedValue({ ok: true, relaunching: true });
-    const adapters = [
-      { id: 'win-gpu-0000', name: 'NVIDIA GeForce RTX 3060 Laptop GPU', vendor: 'NVIDIA', kind: 'discrete' as const, isActive: true },
-      { id: 'win-gpu-0001', name: 'Intel(R) UHD Graphics', vendor: 'Intel', kind: 'integrated' as const, isActive: false },
-    ];
-    const configureRender = vi.fn().mockResolvedValue({
-      available: true,
-      running: true,
-      shmName: 'sm-live-2',
-      width: 1920,
-      height: 1080,
-      backendName: 'Render · D3D12',
-      activeGpu: 'Intel(R) UHD Graphics',
-      activeAdapterIndex: 1,
-    });
+    const setGpuPreferenceAndRestart = vi.fn()
+      .mockResolvedValueOnce({ ok: false, relaunching: false, cancelled: true })
+      .mockResolvedValue({ ok: true, relaunching: true });
+    const shell = new PlatformShellAdapter(() => ({
+      isElectron: true,
+      getGpuPreference: async () => ({ currentPreference: 'auto', appliedPreference: 'auto' }),
+      saveGpuPreference,
+      setGpuPreferenceAndRestart,
+    }));
     const fakeEngine = {
       isConnected: () => true,
-      getSnapshot: () => ({ status: 'connected' }),
       subscribe: () => () => {},
       onStatePush: () => () => {},
       onMcuHilStatus: () => () => {},
-      configureRender,
     };
-    const fakeShell = {
-      isElectron: () => true,
-      hasWebGpu: () => true,
-      isSecureContext: () => true,
-      hasRenderShmBridge: () => true,
-      getPlatformLabel: () => 'electron-win32',
-      subscribeDeepLinks: () => null,
-      queryGpuInfo: () =>
-        Promise.resolve({
-          adapters,
-          currentPreference: 'high-performance' as const,
-          selectedAdapterId: null,
-        }),
-      saveGpuPreference,
-      setGpuPreferenceAndRestart,
-      getBridge: () => ({ isElectron: true, notifyRendererReady: vi.fn() }),
-    };
-
-    const bridge = new LocalEngineBridge({
-      localEngine: fakeEngine as never,
-      shell: fakeShell as never,
-    });
+    const bridge = new LocalEngineBridge({ localEngine: fakeEngine as never, shell });
     bridge.bind();
-    useAppStore.getState().registerCommands({
-      applyRenderQuality: (q) => bridge.applyGpuPreference(q),
-      restartDesktopForGpuChange: () => bridge.restartDesktopForGpuChange(),
-    });
-    await Promise.resolve();
-    await Promise.resolve();
-
-    useAppStore.getState().patchCapabilities({
-      isElectronShell: true,
-      localEngineConnected: true,
-      canUseNativeRender: true,
-    });
-    useAppStore.getState().setAvailableGpus(adapters);
-    useAppStore.getState().setActiveRenderBackendId('three-webgpu');
-
-    const container = mount(
-      React.createElement(QuickGraphicsPopover, { onClose: () => {} }),
-    );
-    // On WebGPU, 当前显卡 & GPU restart banners are completely hidden
-    expect(container.querySelector<HTMLSelectElement>('select[aria-label="当前显卡"]')).toBeNull();
-    expect(container.querySelector('[data-gpu-restart-notice]')).toBeNull();
-
-    // 1. Selecting the ALREADY-ACTIVE discrete GPU must NOT trigger relaunch
-    act(() => {
-      useAppStore.getState().patchRenderQuality({
-        selectedAdapterId: 'win-gpu-0000',
-        gpuPreference: 'high-performance',
-      });
-    });
+    const state = useAppStore.getState;
+    state().registerCommands({ applyRenderQuality: (q) => bridge.applyGpuPreference(q) });
+    await vi.waitFor(() => expect(state().renderQuality.gpuPreference).toBe('auto'));
+    state().patchCapabilities({ isElectronShell: true, localEngineConnected: true, canUseNativeRender: true });
+    state().setActiveRenderBackendId('three-webgpu');
+    const container = mount(<QuickGraphicsPopover onClose={() => {}} defaultQualityDetailsOpen />);
+    const notice = () => container.querySelector('[data-gpu-restart-notice]');
+    const power = async (text: string) => {
+      const option = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-web-gpu-section] button'))
+        .find((el) => el.textContent === text)!;
+      await act(async () => { option.click(); });
+    };
+    expect(container.querySelector('[data-gpu-rebuild]')).toBeNull();
+    expect(notice()).toBeNull();
+    expect(saveGpuPreference).not.toHaveBeenCalled();
+    await power('高性能');
+    expect(saveGpuPreference.mock.calls).toEqual([['high-performance']]);
+    expect(notice()?.textContent).toContain('立即重启生效');
     expect(setGpuPreferenceAndRestart).not.toHaveBeenCalled();
-    expect(saveGpuPreference).toHaveBeenCalledWith('high-performance', 'win-gpu-0000');
-    expect(useAppStore.getState().pendingGpuRestart).toBeNull();
-
-    // 2. Switching to 光追渲染器 reveals 当前显卡 and switches GPU LIVE with ZERO Electron restart
+    await power('自动');
+    expect(notice()).toBeNull();
+    expect(saveGpuPreference).toHaveBeenLastCalledWith('auto');
+    await power('节能');
+    expect(notice()?.textContent).toContain('节能');
+    const revision = state().renderContextRevision;
     act(() => {
-      useAppStore.getState().setActiveRenderBackendId('render-shm');
-      useAppStore.getState().setRenderStatus({
-        available: true,
-        running: true,
-        shmName: 'sm-live-1',
-        width: 1920,
-        height: 1080,
-        backendName: 'Render · D3D12',
-        activeGpu: 'NVIDIA GeForce RTX 4090',
-        activeAdapterIndex: 0,
+      state().setActiveRenderBackendId('render-shm');
+      state().setRenderStatus({
+        available: true, running: true, shmName: 'sm-live-1', width: 1920, height: 1080,
+        backendName: 'Render · D3D12', activeGpu: 'NVIDIA GeForce RTX 4090', activeAdapterId: 'dxgi:88',
         adapterDetails: [
-          { index: 0, name: 'NVIDIA GeForce RTX 4090', type: 'discrete', vramMb: 24576, hwRtCapable: true },
-          { index: 1, name: 'Intel(R) UHD Graphics', type: 'integrated', vramMb: 128, hwRtCapable: false },
+          { id: 'dxgi:88', vendorId: 0x10de, deviceId: 0x2684, index: 0, name: 'NVIDIA GeForce RTX 4090', type: 'discrete', vramMb: 24576, hwRtCapable: true },
+          { id: 'dxgi:42', vendorId: 0x8086, deviceId: 0x4680, index: 1, name: 'Intel(R) UHD Graphics', type: 'integrated', vramMb: 128, hwRtCapable: false },
         ],
       });
     });
-    saveGpuPreference.mockClear();
-    const select = container.querySelector<HTMLSelectElement>('select[aria-label="当前显卡"]')!;
-    expect(select).not.toBeNull();
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="渲染显卡"]')!;
     act(() => {
-      useAppStore.getState().patchRenderQuality({
-        selectedAdapterId: 'adapter-1',
-      });
+      select.value = 'dxgi:42';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
     });
-    expect(saveGpuPreference).not.toHaveBeenCalled();
+    expect(state().renderQuality.selectedAdapterId).toBe('dxgi:42');
+    expect(state().renderContextRevision).toBe(revision + 1);
+    expect(state().renderQuality.gpuPreference).toBe('low-power');
+    expect(saveGpuPreference.mock.calls).toEqual([['high-performance'], ['auto'], ['low-power']]);
     expect(setGpuPreferenceAndRestart).not.toHaveBeenCalled();
-    expect(configureRender).toHaveBeenCalledWith(
-      expect.objectContaining({ enabled: true, adapterId: 'adapter-1' }),
-    );
-    expect(container.querySelector('[data-gpu-restart-notice]')).toBeNull();
-
+    const button = notice()!.querySelector('button')!;
+    await act(async () => { button.click(); });
+    expect(button.disabled).toBe(false);
+    expect(setGpuPreferenceAndRestart.mock.calls).toEqual([['low-power']]);
+    await act(async () => { button.click(); });
+    expect(button.disabled).toBe(true);
+    expect(button.textContent).toBe('正在重启…');
+    expect(setGpuPreferenceAndRestart.mock.calls).toEqual([['low-power'], ['low-power']]);
     bridge.dispose();
   });
 

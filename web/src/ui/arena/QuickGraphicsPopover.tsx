@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { Loader2, X } from 'lucide-react';
 import type {
   EngineCapabilities,
-  GpuPreference,
   IspProfile,
   QualityPreset,
   RenderBackendId,
@@ -10,6 +9,9 @@ import type {
   RenderStats,
   VenueId,
 } from '@/contracts';
+import { retryWebGpu, webGpuRecoveryReason } from '@/app/WebGpuRecovery';
+import { useI18n } from '@/i18n';
+import { GpuRestartNotice, NativeGpuControls, reportedGpuName, WebGpuControls } from './GraphicsGpuControls';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { useAppStore } from '@/store';
 import { DesktopClientHoverTip } from '@/ui/common/DesktopClientHoverTip';
@@ -21,13 +23,10 @@ import {
   applyQualityPreset,
   applyRayTracingMode,
   DESKTOP_CLIENT_REQUIRED_TIP,
-  formatDetectedGpuName,
-  formatRenderGpuOptionLabel,
   FPS_LIMIT_OPTIONS,
   getRayTracingMode,
   getRayTracingOptions,
   getRenderBackendOptions,
-  GPU_PREFERENCE_OPTIONS,
   invokeLocalClientWakeup,
   ISP_PROFILE_OPTIONS_COMPACT,
   notifyDesktopClientDownload,
@@ -284,7 +283,6 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
   const activeRenderBackendId = activeRenderBackendIdOverride ?? storeActiveRenderBackendId;
   const renderStarting = useAppStore((s) => s.renderStarting);
   const renderStatus = useAppStore((s) => s.renderStatus);
-  const availableGpus = useAppStore((s) => s.availableGpus);
   const storeCapabilities = useAppStore((s) => s.capabilities);
   const capabilities = capabilitiesOverride
     ? { ...storeCapabilities, ...capabilitiesOverride }
@@ -301,53 +299,11 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
   const popFpsColor = hasLiveFps
     ? getFpsStatusColor(roundedFps, renderQuality.maxFps)
     : SM_THEME.gold;
-  const hasHardwareRt = Boolean(capabilities.canUseNativeRender);
+  const { t } = useI18n();
+  const recovery = webGpuRecoveryReason();
   const isNativeRenderActive = activeRenderBackendId === 'render-shm';
-  const renderGpuOptions =
-    renderStatus.adapterDetails && renderStatus.adapterDetails.length > 0
-      ? renderStatus.adapterDetails.map((d) => ({
-          id: `adapter-${d.index}`,
-          name: d.name,
-          isDiscrete: d.type.toLowerCase() === 'discrete',
-          hwRtCapable: Boolean(d.hwRtCapable),
-        }))
-      : availableGpus
-          .filter((g) => !g.id.startsWith('pref:'))
-          .map((g) => ({
-            id: g.id,
-            name: g.name,
-            isDiscrete: g.kind === 'discrete',
-            hwRtCapable: Boolean(g.hwRtCapable),
-          }));
-  const resolvedRenderAdapterId = (() => {
-    if (renderGpuOptions.length === 0) return '';
-    if (
-      renderQuality.selectedAdapterId &&
-      renderGpuOptions.some((o) => o.id === renderQuality.selectedAdapterId)
-    ) {
-      return renderQuality.selectedAdapterId;
-    }
-    if (
-      renderStatus.adapterDetails &&
-      renderStatus.adapterDetails.length > 0 &&
-      typeof renderStatus.activeAdapterIndex === 'number'
-    ) {
-      const activeByIndex = renderGpuOptions.find(
-        (o) => o.id === `adapter-${renderStatus.activeAdapterIndex}`,
-      );
-      if (activeByIndex) return activeByIndex.id;
-    }
-    const activeName = (renderStatus.activeGpu || '').trim().toLowerCase();
-    if (activeName) {
-      const activeByName = renderGpuOptions.find(
-        (o) => o.name.trim().toLowerCase() === activeName,
-      );
-      if (activeByName) return activeByName.id;
-    }
-    const firstDiscrete = renderGpuOptions.find((o) => o.isDiscrete);
-    return (firstDiscrete ?? renderGpuOptions[0]).id;
-  })();
-  const detectedGpuLabel = formatDetectedGpuName(renderGpuName);
+  const hasHardwareRt = capabilities.canUseNativeRender && (!isNativeRenderActive || renderStatus.hwRtCapable !== false);
+  const detectedGpuLabel = reportedGpuName(isNativeRenderActive ? renderStatus.activeGpu : renderGpuName);
   const rtMode = getRayTracingMode(renderQuality);
 
   const mainImaging = renderQuality.mainImaging;
@@ -431,6 +387,8 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
         </div>
       </div>
 
+      <GpuRestartNotice />
+
       {/* Scrollable Body */}
       <div className="mt-2 flex-1 overflow-y-auto sm-scroll pr-1 space-y-2 text-xs">
         {/* GROUP 1: Venue, Backend, GPU & FPS Limit */}
@@ -453,45 +411,25 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
               height={25}
               value={activeRenderBackendId}
               options={getRenderBackendOptions(capabilities, renderStarting)}
-              onChange={setActiveRenderBackendId}
+              onChange={(id) => {
+                if (id === 'three-webgpu' && !retryWebGpu()) {
+                  pushToast('warning', t('gpu.retryFailed'));
+                  return;
+                }
+                setActiveRenderBackendId(id);
+              }}
               tipPlacement="bottom"
               onWakeup={handleWakeup}
               onDownload={handleDownload}
             />
           </div>
 
-          {isNativeRenderActive && (
-            <div className="space-y-1" data-native-render-gpu-section>
-              <div className="text-[11px] text-[#B4C6DA]">当前显卡</div>
-              {renderGpuOptions.length > 0 ? (
-                <select
-                  aria-label="当前显卡"
-                  value={resolvedRenderAdapterId}
-                  onChange={(e) => {
-                    const nextId = e.target.value || null;
-                    patchRenderQuality({ selectedAdapterId: nextId });
-                  }}
-                  className="w-full h-[26px] px-2 rounded-[3px] bg-[#0E1624] border border-[#304663] text-[11px] text-[#F1F6FC] focus:outline-none focus:border-[#00D4FF] cursor-pointer"
-                >
-                  {renderGpuOptions.map((gpu) => (
-                    <option key={gpu.id} value={gpu.id}>
-                      {formatRenderGpuOptionLabel(gpu.name, gpu.hwRtCapable)}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <select
-                  aria-label="当前显卡"
-                  disabled
-                  value={detectedGpuLabel}
-                  onChange={() => {}}
-                  className="w-full h-[26px] px-2 rounded-[3px] bg-[#0B121F]/75 border border-[#253852] text-[11px] text-[#7E96B2] opacity-75"
-                >
-                  <option value={detectedGpuLabel}>{detectedGpuLabel}</option>
-                </select>
-              )}
+          {recovery && activeRenderBackendId === 'three-webgl2' && (
+            <div data-webgpu-recovery role="status" className="text-[11px] text-[#FFD687]">
+              {t(`gpu.recovery.${recovery}`)}
             </div>
           )}
+          {isNativeRenderActive && <NativeGpuControls />}
 
           <div className="space-y-1">
             <div className="text-[11px] text-[#B4C6DA]">帧率上限</div>
@@ -559,15 +497,7 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
                   />
                 </div>
                 {!isNativeRenderActive && (
-                  <div className="pt-1 border-t border-[#1D3048] space-y-1">
-                    <div className="text-[10.5px] text-[#95ABC6]">显卡电源偏好</div>
-                    <NativeSegmentedSelector<GpuPreference>
-                      height={23}
-                      value={renderQuality.gpuPreference}
-                      options={GPU_PREFERENCE_OPTIONS}
-                      onChange={(gpuPreference) => patchRenderQuality({ gpuPreference })}
-                    />
-                  </div>
+                  <WebGpuControls desktop={!!capabilities.isElectronShell} stats={renderStatsOverride} />
                 )}
               </div>
             )}
@@ -588,7 +518,7 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
               height={25}
               accentColor={SM_THEME.amber}
               value={rtMode}
-              options={getRayTracingOptions(hasHardwareRt, capabilities.isElectronShell)}
+              options={getRayTracingOptions(hasHardwareRt, capabilities.isElectronShell || isNativeRenderActive)}
               onChange={(mode) => {
                 applyRayTracingMode(mode, patchRenderQuality);
                 if (mode === 'hw' && hasHardwareRt && activeRenderBackendId !== 'render-shm') {
@@ -624,7 +554,7 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
                   </span>
                 </div>
                 <div>
-                  当前显卡：{detectedGpuLabel} · 绘制调用 {rtDrawCalls}
+                  {detectedGpuLabel && <>{t('gpu.actual')} {detectedGpuLabel} · </>}绘制调用 {rtDrawCalls}
                 </div>
               </div>
             )}
