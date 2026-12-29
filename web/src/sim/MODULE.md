@@ -3,6 +3,7 @@
 纯 TypeScript 无头仿真核心，涵盖浏览器端 MuJoCo WASM 物理、2027 官方裁判引擎、弹道命中、网页简化自瞄、视角状态机与自定义战车 `.zip` 校验。
 
 ## 关键入口文件
+- `control/McuHilControlProvider.ts` 在物理投影前采样本机位姿，事件与示波器保留 WS 时钟。驾驶 TPV 与网格同位移，观战保留独立阻尼。直控 Worker 仅在代理变化时刷新障碍。
 - `WebLocalSession.ts`：实现 `ISimulationSession`，协调物理步进、2027 裁判规则、弹道、自瞄、场地道具与相机生成纯数据 `RenderFrameState` 和 `MatchSnapshot`。
 - `ArenaPropController.ts` & `coreIk.ts`：RMUC 2027 7V7 五大交互场地道具驱动（基地、补给/飞镖闸门、能量机关、前哨站与 6-DOF IK + OBB 净空科技核心）。
 - `sessionFrameAssembler.ts`：纯函数帧装配模块，组装 `RenderFrameState`、机器人灯效状态及建筑/能量机关战斗目标。

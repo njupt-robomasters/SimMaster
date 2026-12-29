@@ -267,6 +267,7 @@ export interface SimRemotePosesPayload {
 }
 
 export interface McuStartHilPayload {
+  poseShmVersion?: number;
   backend?: McuBackend | null;
   gdbEnabled?: boolean | null;
   gdbPort?: number | null;
@@ -476,7 +477,20 @@ export interface McuHilPosePayload {
   lastShotSpeedMps?: number | null;
 }
 
+export interface McuPoseShmDescriptor {
+  name: string;
+  version: number;
+  joints: string[];
+}
+
+export interface McuPoseBridge {
+  openMcuPoseShm?(descriptor: McuPoseShmDescriptor): boolean;
+  pollMcuPoseShm?(): Float64Array | null;
+  closeMcuPoseShm?(): void;
+}
+
 export interface McuHilStatusPayload {
+  poseShm?: McuPoseShmDescriptor | null;
   running: boolean;
   arenaId: string;
   profileId: string;

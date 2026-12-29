@@ -571,7 +571,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
 
         // Start real HIL -> boots cleanly and auto-launches OpenOCD on requested gdbPort (NEVER sim.DebugPort!).
         await SendEnvelopeAsync(ws1, null, "mcu.scopeSubscribe", new McuScopeSubscribePayload(true));
-        await SendEnvelopeAsync(ws1, "start-1", "mcu.startHil", new McuStartHilPayload(ArenaId: "lab_flat", ProfileId: "wheel_leg", RobotId: 3, PublishHz: 60, Backend: "renode"));
+        await SendEnvelopeAsync(ws1, "start-1", "mcu.startHil", new McuStartHilPayload(ArenaId: "lab_flat", ProfileId: "wheel_leg", RobotId: 3, PublishHz: 60, Backend: "renode", PoseShmVersion: 1));
         var startStatus = (await ReceiveTypeAsync(ws1, "mcu.hilStatus", e => e.Id == "start-1", timeoutSec: 20))
             .Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
         if (options.RenodeDir is null && !startStatus.Running && startStatus.Error?.Contains(".repl", StringComparison.OrdinalIgnoreCase) == true)
@@ -593,6 +593,8 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         Assert.False(downStarted.GdbConnected);
 
         Assert.Equal("renode", startStatus.Backend);
+        Assert.Equal(1, startStatus.PoseShm?.Version);
+        Assert.NotEmpty(startStatus.PoseShm!.Joints);
         Assert.Equal(tclPort, startStatus.TclPort);
         Assert.True(welcome.Capabilities.CanUseOpenOcd);
 
@@ -690,6 +692,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
             e.Payload.TryGetProperty("running", out var r) && !r.GetBoolean(), timeoutSec: 5))
             .Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
         Assert.False(completedStatus.Running);
+        Assert.Null(completedStatus.PoseShm);
         Assert.All(completedStatus.Boards, b => Assert.False(b.Running));
 
         // Disable OpenOCD, start HIL again, and verify sim.startArena stops old HIL cleanly (zero orphan streaming).
@@ -700,6 +703,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         var start2 = (await ReceiveTypeAsync(ws1, "mcu.hilStatus", e => e.Id == "start-2", timeoutSec: 20))
             .Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
         Assert.True(start2.Running);
+        Assert.Null(start2.PoseShm);
         Assert.Equal("renode", start2.Backend);
         Assert.True(server.Session.IsMcuHilRunning);
 

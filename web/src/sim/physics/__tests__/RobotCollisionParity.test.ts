@@ -341,6 +341,7 @@ describe('Robot-to-Robot Collision Parity (Legacy .NET SimMaster 1:1)', () => {
       const colliderGeoms = loaded.arenaCollider?.geoms ?? [];
       expect(colliderGeoms.some((g) => g.name.startsWith('remote_'))).toBe(false);
 
+      const sync = vi.spyOn(engine, 'syncRemoteObstacles');
       // Drive straight forward (+X) at 3.5 m/s for 90 frames (~1.44s) — without collision robot would reach x ≈ +2.5m!
       let minCenterDist = Number.POSITIVE_INFINITY;
       let maxAbsTiltDeg = 0;
@@ -385,6 +386,7 @@ describe('Robot-to-Robot Collision Parity (Legacy .NET SimMaster 1:1)', () => {
         }
       }
 
+      expect(sync).toHaveBeenCalledTimes(1);
       // Solid blocking: robot reached the obstacle (x > -1.3) and NEVER passed through (dist >= 0.54m, x < obstacleX - 0.52)
       expect(lastState!.position.x).toBeGreaterThan(-1.3);
       expect(lastState!.position.x).toBeLessThan(obstacleX - 0.52);

@@ -50,6 +50,7 @@ using var world = MujocoArenaPhysicsWorld.LoadForHil(ArenaMapId.LabFlat, slot, p
 var launch = Stopwatch.GetTimestamp();
 using var session = new TimedSession(await McuEmulatorSession.StartAsync(backend, runtime, dir, profile, boards,
     boardOnly is null ? ecu.Manifest.CanLinks : [], log.WriteLine, timeout.Token), boardOnly);
+world.EnablePoseShm();
 using var hardware = new RobotHardware(session, ecu, package, world, slot, timeout.Token);
 var startupMs = Stopwatch.GetElapsedTime(launch).TotalMilliseconds;
 var policy = new PowerControlProfile(Enabled: true, MaxPowerW: 80, SuperCapEnabled: true);

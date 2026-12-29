@@ -9,6 +9,8 @@ import {
   resolveRobotPowerRails, resolveTeam3v3Formation,
   type ArenaId, type CameraMode, type ControlLeaseState, type ControlSource, type DirectControlInput,
   type McuHilPosePayload,
+  type McuPoseBridge,
+  type McuPoseShmDescriptor,
   type EngineCapabilities, type ExtendedDirectControlInput,
   type Formation3v3SlotKey, type FormationSlotKey,
   type FormationTeam, type ISimulationSession, type MatchStage, type MatchStartingFormations,
@@ -91,7 +93,7 @@ type ShotListener = (shot: ProjectileInstance, policy: ShotPolicy) => void;
 
 interface SessionControlProviders {
   direct: LocalControlProvider;
-  mcu: Pick<McuHilControlProvider, 'step' | 'reset' | 'routeInput' | 'ingest' | 'setPose' | 'hasPose' | 'getTelemetry'>;
+  mcu: Pick<McuHilControlProvider, 'step' | 'reset' | 'routeInput' | 'ingest' | 'setPoseSource' | 'setPose' | 'hasPose' | 'getTelemetry'>;
   remote: Pick<RemotePeerControlProvider, 'step' | 'reset' | 'bind' | 'getSight' | 'setSight'>;
 }
 
@@ -643,6 +645,10 @@ export class WebLocalSession implements ISimulationSession {
     this.wasAutoAimActiveLastStep = false;
     this.pendingRuneMask = 0;
     this.runeRetryClockSec = 0;
+  }
+
+  setMcuPoseSource(bridge: McuPoseBridge | undefined, descriptor?: McuPoseShmDescriptor | null): void {
+    if (this.controlSource === 'mcu') this.providers.mcu.setPoseSource(bridge, descriptor);
   }
 
   clearMcuHilPose(): void {

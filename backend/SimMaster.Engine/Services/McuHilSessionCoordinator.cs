@@ -68,6 +68,7 @@ internal sealed class McuHilSessionCoordinator(
     private McuSimulation? _mcuSimulation;
     private CancellationTokenSource? _hilPublishCts;
     private Task? _hilPublishTask;
+    private bool _poseShmRequested;
     private double _hilPublishHz = 60.0;
     private double _hilWheelFriction = AppSettings.DefaultWheelFriction;
     private double _hilSupplyVoltage = AppSettings.DefaultSupplyVoltage;
@@ -469,6 +470,7 @@ internal sealed class McuHilSessionCoordinator(
                     _hilMuzzleSpeedRangeMps = AppSettings.NormalizeProjectileSpeedRangeMps((float)req.MuzzleSpeedRangeMps.Value);
                 if (req.BallisticDispersionDistM.HasValue)
                     _hilBallisticDispersionDistM = Math.Clamp(req.BallisticDispersionDistM.Value, 0, 20);
+                _poseShmRequested = req.PoseShmVersion == 1;
                 if (req.PublishHz is > 0) _hilPublishHz = Math.Clamp(req.PublishHz.Value, 60.0, 120.0);
                 if (TryExtractSpawnPose(req.SpawnPosition, req.SpawnYawRad, out var customPos, out var customYaw))
                 {
@@ -976,11 +978,13 @@ internal sealed class McuHilSessionCoordinator(
         Dictionary<string, McuBoardOverride> mipsOverridesCopy, HilPropSyncState propSync,
         RemoteRobotObstacle[] remoteObstacles, Vt13State lastVt13, double publishHz, CancellationToken ct)
     {
+        bool poseShmRequested;
         string armedDebugBoard;
         int gdbPort;
         int tclPort;
         lock (_stateGate)
         {
+            poseShmRequested = _poseShmRequested;
             // Normalize armed debug board against this profile's ECU boards so switching robots never crashes SetDebugBoard.
             var matchedBoard = string.IsNullOrEmpty(_debugBoard)
                 ? null
@@ -998,6 +1002,14 @@ internal sealed class McuHilSessionCoordinator(
         bool transferred = false;
         try
         {
+            if (poseShmRequested && descriptor.SyncJoints.Count <= McuPoseSlot.MaxJoints)
+            {
+                try { world.EnablePoseShm(); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+                {
+                    logWarn("HIL", $"Pose mapping unavailable, using WebSocket: {ex.Message}");
+                }
+            }
             Vector3? customSpawnPos;
             float? customSpawnYaw;
             lock (_stateGate)
@@ -1601,7 +1613,8 @@ internal sealed class McuHilSessionCoordinator(
                 GdbEnabled: gdbEnabled,
                 GdbBoardId: gdbEnabled ? _debugBoard : null,
                 GdbPort: gdbEnabled ? _openOcdGdbPort : 0,
-                TclPort: gdbEnabled ? _openOcdTclPort : 0);
+                TclPort: gdbEnabled ? _openOcdTclPort : 0,
+                PoseShm: running ? _hilWorld?.PoseShm : null);
         }
     }
 

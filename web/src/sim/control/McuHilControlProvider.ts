@@ -1,4 +1,4 @@
-import type { ExtendedDirectControlInput, McuHilPosePayload, SightGraphicPrimitive, Vec3Tuple } from '@/contracts';
+import type { ExtendedDirectControlInput, McuHilPosePayload, McuPoseBridge, McuPoseShmDescriptor, SightGraphicPrimitive, Vec3Tuple } from '@/contracts';
 import { EMPTY_DIRECT_INPUT, type LocalChassisEnergyTelemetry } from '../sessionFrameAssembler';
 import type { ExternalLocalPose } from '../physics/PhysicsBridge';
 import type { ControlInputSink, LocalControlProvider, LocalDriveSnapshot, LocalDriveStep } from './RobotControlProvider';
@@ -16,6 +16,8 @@ interface HilEvents {
 export class McuHilControlProvider implements LocalControlProvider {
   private pose: ExternalLocalPose | null = null;
   private telemetry: McuHilPosePayload | null = null;
+  private source: { bridge: McuPoseBridge; descriptor: McuPoseShmDescriptor } | null = null;
+  private sampledUs = -1;
   private cutActive = false;
   private silenceSec = 0;
 
@@ -23,6 +25,38 @@ export class McuHilControlProvider implements LocalControlProvider {
     const driving = input.cameraMode === 1 || input.cameraMode === 2;
     sink?.sendVt13(input, driving);
     return driving ? { ...EMPTY_DIRECT_INPUT, cameraMode: input.cameraMode } : input;
+  }
+
+  setPoseSource(bridge: McuPoseBridge | undefined, descriptor?: McuPoseShmDescriptor | null): void {
+    if (this.source && this.source.descriptor.name === descriptor?.name && this.source.bridge === bridge) return;
+    this.source?.bridge.closeMcuPoseShm?.();
+    this.source = null;
+    this.sampledUs = -1;
+    if (descriptor && bridge?.pollMcuPoseShm && bridge.closeMcuPoseShm && bridge.openMcuPoseShm?.(descriptor)) {
+      this.source = { bridge, descriptor };
+    }
+  }
+
+  private samplePose(robotId: number): void {
+    const source = this.source;
+    const ws = this.telemetry;
+    if (!source || !ws || ws.robotId !== robotId) return;
+    const v = source.bridge.pollMcuPoseShm?.();
+    // SMP1 packed scalars: sim seconds, MCU us, seat, flags, xyz, xyzw, v, omega, yaw, pitch, joints.
+    const keys = source.descriptor.joints;
+    if (!v || v.length !== 19 + keys.length || v[2] !== robotId || v[1] < ws.mcuTimeUs ||
+        v[1] <= this.sampledUs || !v.every(Number.isFinite)) return;
+    this.sampledUs = v[1];
+    const joints: Record<string, number> = {};
+    for (let i = 0; i < keys.length; i++) joints[keys[i]] = v[19 + i];
+    this.pose = {
+      robotId, profileId: ws.profileId, arenaId: ws.arenaId, isGrounded: !!(v[3] & 1),
+      position: { x: v[4], y: v[5], z: v[6] },
+      orientation: { x: v[7], y: v[8], z: v[9], w: v[10] },
+      linearVelocity: { x: v[11], y: v[12], z: v[13] },
+      angularVelocity: { x: v[14], y: v[15], z: v[16] },
+      gimbalYawRad: v[17], gimbalPitchRad: v[18], joints,
+    };
   }
 
   setPose(pose: ExternalLocalPose): void {
@@ -41,7 +75,8 @@ export class McuHilControlProvider implements LocalControlProvider {
     if (pose === this.telemetry) return false;
     if (!Number.isFinite(pose.position?.x) || !Number.isFinite(pose.position.y) || !Number.isFinite(pose.position.z)) return false;
     this.silenceSec = 0;
-    this.pose = pose;
+    // A delayed socket event must never replace a newer mapped pose, even during a torn read.
+    if (!this.source || pose.mcuTimeUs > this.sampledUs) this.pose = pose;
     this.telemetry = pose;
     let notify = false;
     const energy = pose.energy;
@@ -81,6 +116,7 @@ export class McuHilControlProvider implements LocalControlProvider {
     if (this.telemetry) this.silenceSec += worldDtSec;
     const telemetryExpired = this.silenceSec >= HIL_SILENCE_SEC;
     if (telemetryExpired) this.reset();
+    else this.samplePose(robotId);
     // The MCU owns the local chassis even during startup or an interrupted telemetry stream.
     physics.setExternalLocalPose(this.pose, true);
     const result = physics.step(robotId, 0, worldDtSec, EMPTY_DIRECT_INPUT, false, false, remoteMotion);
@@ -88,6 +124,7 @@ export class McuHilControlProvider implements LocalControlProvider {
   }
 
   reset(): void {
+    this.setPoseSource(undefined);
     this.pose = null;
     this.telemetry = null;
     this.cutActive = false;

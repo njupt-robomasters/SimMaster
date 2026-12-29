@@ -1025,8 +1025,11 @@ export class LocalEngineBridge {
       `Starting MCU HIL: backend=${backend} arena=${s.arenaId} profile=${s.selectedProfileId} robotId=${s.selectedRobotId} voltage=${this.mcuSupplyVoltageV}V`,
     );
     const spawnPose = s.selectedRobotId > 0 ? this.resolveSpawnPoseFn?.(s.selectedRobotId) ?? null : null;
+    const poseBridge = this.shell.getBridge();
     void this.localEngine
       .mcuStartHil({
+        ...(poseBridge?.openMcuPoseShm && poseBridge.pollMcuPoseShm && poseBridge.closeMcuPoseShm
+          ? { poseShmVersion: 1 } : {}),
         backend,
         arenaId: s.arenaId,
         profileId: s.selectedProfileId,

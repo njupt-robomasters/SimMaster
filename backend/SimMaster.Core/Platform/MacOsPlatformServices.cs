@@ -72,12 +72,32 @@ internal sealed class MacOsPlatformServices : IPlatformServices
     }
 
     public ISystemCpuSampler CreateSystemCpuSampler() => new MacOsCpuSampler();
-    public IHighResWaiter CreateHighResWaiter() => new SleepHighResWaiter();
+    public IHighResWaiter CreateHighResWaiter() => new MachWaiter();
 
-    private sealed class SleepHighResWaiter : IHighResWaiter
+    private sealed class MachWaiter : IHighResWaiter
     {
-        public void WaitMilliseconds(double milliseconds) =>
-            Thread.Sleep(Math.Max(1, (int)Math.Round(milliseconds)));
+        private const string LibSystem = "libSystem.B.dylib";
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Timebase { public uint Numerator; public uint Denominator; }
+
+        [DllImport(LibSystem)] private static extern int mach_timebase_info(out Timebase info);
+        [DllImport(LibSystem)] private static extern ulong mach_absolute_time();
+        [DllImport(LibSystem)] private static extern int mach_wait_until(ulong deadline);
+
+        private readonly double ticksPerMs;
+
+        public MachWaiter()
+        {
+            if (mach_timebase_info(out var info) != 0 || info.Numerator == 0)
+                throw new InvalidOperationException("Cannot read mach timebase.");
+            ticksPerMs = 1_000_000.0 * info.Denominator / info.Numerator;
+        }
+
+        public void WaitMilliseconds(double milliseconds)
+        {
+            if (milliseconds > 0) mach_wait_until(mach_absolute_time() + (ulong)(milliseconds * ticksPerMs));
+        }
+
         public void Dispose() { }
     }
 

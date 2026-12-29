@@ -867,11 +867,12 @@ export class CameraStateMachine {
         }
         const dist = clamp(this.tpvDistanceSmoothM, 1.05, maxDist);
 
-        // Fast critically-damped follow anchor absorbs single-frame ramp/landing Z-chatter;
-        // snaps immediately on mode switch, robot switch, or teleport > 1.5 m.
+        // Driving uses the exact mesh translation, including repeated physics samples.
+        // Spectator orbit retains its independent smoothing for remote pose updates.
         const rawPos = robot.position;
         const prevAnchor = this.tpvAnchorPos;
         if (
+          !options.isSpectator ||
           prevAnchor === null ||
           this.tpvAnchorRobotId !== robot.robotId ||
           Math.hypot(

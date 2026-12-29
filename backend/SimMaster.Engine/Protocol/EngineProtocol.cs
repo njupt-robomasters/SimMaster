@@ -571,7 +571,8 @@ public sealed record McuStartHilPayload(
     bool? SuperCapEnabled = null,
     double? MuzzleSpeedRangeMps = null,
     int? BallisticDispersionDistM = null,
-    string? Backend = null);
+    string? Backend = null,
+    int? PoseShmVersion = null);
 
 public sealed record McuUpdateConfigPayload(
     double? WheelFriction = null,
@@ -742,4 +743,5 @@ public sealed record McuHilStatusDto(
     bool GdbEnabled = false,
     string? GdbBoardId = null,
     int GdbPort = 0,
-    int TclPort = 0);
+    int TclPort = 0,
+    SimMaster.Core.McuPoseShmDescriptor? PoseShm = null);

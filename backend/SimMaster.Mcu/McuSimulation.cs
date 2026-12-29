@@ -299,10 +299,10 @@ public sealed class McuSimulation : IDisposable
                 Thread.Sleep(4);
                 continue;
             }
-            // Accumulate sub-millisecond slack. Keep one continuous deadline
-            // across rate samples so that scheduler jitter can be recovered.
+            // Sleep to the next 1 kHz deadline. Banking a full millisecond of slack
+            // publishes bursts even at RTF 1. Keep the absolute clock across late wakes.
             double leadUs = hardware.TimeUs - epochUs - clock.Elapsed.TotalMicroseconds;
-            if (leadUs >= 1000)
+            if (leadUs >= 50)
                 waiter.WaitMilliseconds(leadUs / 1000);
             else if (leadUs < -60_000)
                 epochUs += (long)leadUs + 60_000; // bound catch-up after a debugger stop or a system suspend

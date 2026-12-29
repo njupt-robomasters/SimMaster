@@ -91,6 +91,7 @@ export class MujocoDirectEngine {
   private dynamicPropGeomIds: number[] = [];
   private lastDynamicPropTransforms: Float32Array | null = null;
   private activeRemoteObstacleCount = 0;
+  private lastObstacles: WorkerRobotObstacle[] | null = null;
 
   async ensureLoaded(): Promise<MainModule> {
     if (this.mujoco) return this.mujoco;
@@ -130,6 +131,8 @@ export class MujocoDirectEngine {
       obstacles,
     );
     this.mujoco.mj_fwdPosition(this.model, this.data);
+    // Also support in-process callers reusing and mutating request objects.
+    this.lastObstacles = obstacles.map(o => ({ ...o, position: { ...o.position }, orientation: { ...o.orientation } }));
     return this.activeRemoteObstacleCount;
   }
 
@@ -189,6 +192,7 @@ export class MujocoDirectEngine {
     this.bindings = createEmptyModelBindings();
     this.dynamicPropGeomIds = [];
     this.lastDynamicPropTransforms = null;
+    this.lastObstacles = null;
     this.activeRemoteObstacleCount = 0;
     this.energy.reset();
     this.guard.safeQposSnapshot = [];
@@ -367,6 +371,7 @@ export class MujocoDirectEngine {
       req.gimbalWorldYawRad,
     );
     this.energy.reset();
+    this.lastObstacles = null;
     if (req.remoteObstacles !== undefined) {
       this.activeRemoteObstacleCount = syncRemoteRobotProxies(
         this.model,
@@ -413,15 +418,13 @@ export class MujocoDirectEngine {
     if (req.props) {
       updatePropTargets(this.bindings.propJoints, req.props);
     }
-    if (req.remoteObstacles !== undefined) {
-      this.activeRemoteObstacleCount = syncRemoteRobotProxies(
-        this.model,
-        this.data,
-        this.bindings,
-        req.remoteObstacles,
-      );
-      this.mujoco.mj_fwdPosition(this.model, this.data);
+    const previous = this.lastObstacles;
+    const obstacles = req.remoteObstacles;
+    if (obstacles && (!previous || previous.length !== obstacles.length ||
+        obstacles.some((o, i) => !sameObstacle(o, previous[i])))) {
+      this.syncRemoteObstacles(obstacles);
     }
+    const trips = this.guard.circuitBreakerTrips;
 
     const substeps = Math.max(1, Math.min(40, Math.round(clampedDt / MUJOCO_SUBSTEP_SEC)));
     const stepDt = clampedDt / substeps;
@@ -486,6 +489,8 @@ export class MujocoDirectEngine {
 
     const pushedObstacles = pushMap.size > 0 ? Array.from(pushMap.values()) : undefined;
     const durationMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+    // MuJoCo can reset all mocap poses during a numerical recovery.
+    if (this.guard.circuitBreakerTrips !== trips) this.lastObstacles = null;
     return this.buildStateResponse(durationMs, trippedInStep, pushedObstacles);
   }
 
@@ -767,4 +772,12 @@ export class MujocoDirectEngine {
       circuitBreakerTrips: this.guard.circuitBreakerTrips,
     };
   }
+}
+
+function sameObstacle(a: WorkerRobotObstacle, b: WorkerRobotObstacle): boolean {
+  return a.robotId === b.robotId && a.pushable === b.pushable &&
+    a.radiusM === b.radiusM && a.halfHeightM === b.halfHeightM &&
+    a.position.x === b.position.x && a.position.y === b.position.y && a.position.z === b.position.z &&
+    a.orientation.x === b.orientation.x && a.orientation.y === b.orientation.y &&
+    a.orientation.z === b.orientation.z && a.orientation.w === b.orientation.w;
 }
