@@ -23,6 +23,7 @@ import { DEFAULT_AUDIO_CONFIG } from '@/store/catalog';
 import { APP_BUILD_ID } from '@/version';
 import { platformShellAdapter, type PlatformShellAdapter } from './PlatformShellAdapter';
 import {
+  patchUserPreferences,
   readUserPreferences,
   resolveHydratedDirectParams,
 } from './UserPreferencesStore';
@@ -1367,25 +1368,14 @@ export class SimMasterRuntime {
             reload: false,
           });
           // Reset in-memory store prefs and re-sync audioManager without re-persisting cleared keys.
-          // Inside Electron, preserve Electron-hydrated GPU settings so version updates never
-          // overwrite desktop-config.json with adapter=auto or trigger a bogus GPU restart prompt.
-          const currentRenderQuality = useAppStore.getState().renderQuality;
-          const bootElectronGpu = this.shell.isElectron()
-            ? this.engineBridge.getBootElectronGpuConfig()
-            : null;
-          const preservedElectronGpu = this.shell.isElectron()
-            ? {
-                gpuPreference:
-                  bootElectronGpu?.gpuPreference ?? currentRenderQuality.gpuPreference,
-                selectedAdapterId:
-                  bootElectronGpu !== null
-                    ? bootElectronGpu.selectedAdapterId
-                    : currentRenderQuality.selectedAdapterId,
-              }
-            : {};
+          // The desktop process owns the browser power hint. Native hardware identity
+          // is persisted separately and remains valid across application upgrades.
+          const { gpuPreference, selectedAdapterId } = useAppStore.getState().renderQuality;
+          if (selectedAdapterId) patchUserPreferences({ renderQuality: { selectedAdapterId } });
           const defaultRenderQuality = {
             ...DEFAULT_RENDER_QUALITY,
-            ...preservedElectronGpu,
+            selectedAdapterId,
+            ...(this.shell.isElectron() ? { gpuPreference } : {}),
             mainImaging: { ...DEFAULT_RENDER_QUALITY.mainImaging },
             aimbotImaging: { ...DEFAULT_RENDER_QUALITY.aimbotImaging },
           };

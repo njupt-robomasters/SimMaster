@@ -1,205 +1,103 @@
-import { type GpuPreference, type RenderQualityConfig } from '@/contracts';
+import type { GpuPreference, RenderQualityConfig } from '@/contracts';
+import { BUILTIN_FALLBACK_DICTIONARIES, resolveLanguagePreference } from '@/i18n';
 import { offlineLogger } from '@/logging';
 import { useAppStore } from '@/store';
 import type { EngineContext } from './EngineContext';
 
+/** Only Chromium needs a process restart. Native device changes rebuild the viewport in place. */
 export class GpuSelection {
-  constructor(
-    private readonly context: EngineContext,
-  ) {}
+  private generation = 0;
+  private applied: GpuPreference | null = null;
+  private saved: GpuPreference | null = null;
+  private requested: GpuPreference | null = null;
+  private saving = false;
 
-  gpuInfoSynced = false;
-  bootElectronGpuPref: GpuPreference | null = null;
-  bootElectronAdapterId: string | null = null;
-  appliedElectronGpuPref: GpuPreference | null = null;
-  appliedElectronAdapterId: string | null = null;
+  constructor(private readonly context: EngineContext) {}
 
-  getBootElectronGpuConfig(): {
-    gpuPreference: GpuPreference;
-    selectedAdapterId: string | null;
-  } | null {
-    if (!this.gpuInfoSynced || !this.bootElectronGpuPref) return null;
-    return {
-      gpuPreference: this.bootElectronGpuPref,
-      selectedAdapterId: this.bootElectronAdapterId,
-    };
-  }
-
-  private resolveEffectiveGpuConfig(quality: RenderQualityConfig): {
-    effectivePref: GpuPreference;
-    adapterLabel: string;
-    isAlreadyActive: boolean;
-  } {
-    const st = useAppStore.getState();
-    const matched = quality.selectedAdapterId
-      ? st.availableGpus.find((g) => g.id === quality.selectedAdapterId)
-      : undefined;
-    const effectivePref: GpuPreference =
-      matched?.kind === 'discrete'
-        ? 'high-performance'
-        : matched?.kind === 'integrated'
-          ? 'low-power'
-          : quality.gpuPreference;
-
-    const adapterLabel =
-      matched?.name ??
-      (quality.selectedAdapterId
-        ? quality.selectedAdapterId
-        : effectivePref === 'high-performance'
-          ? '高性能显卡'
-          : effectivePref === 'low-power'
-            ? '节能核显'
-            : '自动选择显卡');
-
-    const activeNameCandidates = [
-      st.renderStatus.running ? st.renderStatus.activeGpu : '',
-      st.renderStats.gpuName,
-    ]
-      .map((s) => (s || '').trim().toLowerCase())
-      .filter((s) => s.length > 0 && s !== 'auto' && s !== 'detecting...');
-
-    const matchedNameLower = matched?.name?.trim().toLowerCase() ?? '';
-    const matchesActiveByName = Boolean(
-      matchedNameLower &&
-        activeNameCandidates.some(
-          (cand) => cand.includes(matchedNameLower) || matchedNameLower.includes(cand),
-        ),
-    );
-    const isAlreadyActive = Boolean(
-      matched &&
-        (matched.isActive === true || matchesActiveByName) &&
-        effectivePref === (this.bootElectronGpuPref ?? effectivePref),
-    );
-
-    return { effectivePref, adapterLabel, isAlreadyActive };
-  }
-
-  applyGpuPreference(quality: RenderQualityConfig): void {
-    const st = useAppStore.getState();
-    // Switching GPU while 光追渲染器 is active switches LIVE inside native render with ZERO Electron restart.
-    if (st.activeRenderBackendId === 'render-shm') {
-      const adapterChanged = quality.selectedAdapterId !== this.appliedElectronAdapterId;
-      this.appliedElectronGpuPref = quality.gpuPreference;
-      this.appliedElectronAdapterId = quality.selectedAdapterId;
-      if (st.pendingGpuRestart) {
-        st.setPendingGpuRestart(null);
+  bind(): void {
+    if (!this.context.shell.isElectron()) return;
+    const generation = ++this.generation;
+    const initial = useAppStore.getState().renderQuality.gpuPreference;
+    void this.context.shell.queryGpuInfo().then((info) => {
+      if (generation !== this.generation || !info?.currentPreference) return;
+      this.applied = info.appliedPreference;
+      this.saved = this.requested = info.currentPreference;
+      const state = useAppStore.getState();
+      if (state.renderQuality.gpuPreference !== initial) {
+        this.applyGpuPreference(state.renderQuality);
+      } else if (initial !== info.currentPreference) {
+        state.patchRenderQuality({ gpuPreference: info.currentPreference });
       }
-      if (
-        adapterChanged &&
-        quality.selectedAdapterId &&
-        typeof this.context.localEngine.isConnected === 'function' &&
-        this.context.localEngine.isConnected() &&
-        typeof this.context.localEngine.configureRender === 'function' &&
-        st.renderStatus.running
-      ) {
-        const w = st.renderStatus.width || 1280;
-        const h = st.renderStatus.height || 720;
-        void this.context.localEngine
-          .configureRender({
-            enabled: true,
-            width: w,
-            height: h,
-            adapterId: quality.selectedAdapterId,
-            arenaId: st.arenaId,
-            venueId: st.venueId,
-            quality,
-          })
-          .then((res) => {
-            if (!this.context.disposed && res) {
-              useAppStore.getState().setRenderStatus(res);
-            }
-          })
-          .catch((err) => {
-            offlineLogger.warn('GPU', `Live render GPU switch failed: ${String(err)}`);
-          });
-      }
-      return;
-    }
-
-    if (!this.context.shell.isElectron() || !this.gpuInfoSynced) return;
-    const prefChanged = quality.gpuPreference !== this.appliedElectronGpuPref;
-    const adapterChanged = quality.selectedAdapterId !== this.appliedElectronAdapterId;
-    if (!prefChanged && !adapterChanged) return;
-
-    this.appliedElectronGpuPref = quality.gpuPreference;
-    this.appliedElectronAdapterId = quality.selectedAdapterId;
-
-    const { effectivePref, adapterLabel, isAlreadyActive } = this.resolveEffectiveGpuConfig(quality);
-    const revertedToBoot =
-      quality.gpuPreference === this.bootElectronGpuPref &&
-      quality.selectedAdapterId === this.bootElectronAdapterId;
-
-    offlineLogger.info(
-      'GPU',
-      `Saving desktop GPU preference (no auto-restart): pref=${effectivePref} adapter=${quality.selectedAdapterId ?? 'auto'} alreadyActive=${isAlreadyActive}`,
-    );
-
-    // Always persist quietly without abruptly terminating the Electron window.
-    void this.context.shell
-      .saveGpuPreference(effectivePref, quality.selectedAdapterId)
-      .catch((err) => {
-        offlineLogger.warn('GPU', `Failed to save GPU preference: ${String(err)}`);
-      });
-
-    if (revertedToBoot) {
-      st.setPendingGpuRestart(null);
-      return;
-    }
-
-    if (isAlreadyActive) {
-      st.setPendingGpuRestart(null);
-      st.pushToast('info', `当前已在使用 ${adapterLabel}，无需重启`, 3200, 'engine:gpu-restart');
-      return;
-    }
-
-    st.setPendingGpuRestart({
-      adapterId: quality.selectedAdapterId,
-      adapterLabel,
-      gpuPreference: effectivePref,
-      restarting: false,
+      this.updateNotice();
+    }).catch((err) => {
+      if (generation === this.generation) this.failed('gpu.readFailed', err);
     });
-    st.pushToast(
-      'info',
-      '已保存显卡偏好，点击「立即重启生效」即可应用',
-      4200,
-      'engine:gpu-restart',
+  }
+
+  dispose(): void {
+    ++this.generation;
+    this.applied = this.saved = this.requested = null;
+    this.saving = false;
+  }
+
+  applyGpuPreference({ gpuPreference }: RenderQualityConfig): void {
+    if (!this.applied || this.requested === gpuPreference) return;
+    this.requested = gpuPreference;
+    this.updateNotice();
+    if (!this.saving) void this.persist(this.generation);
+  }
+
+  // Serialize writes so a rapid A → B → A cannot leave B in desktop-config.json.
+  private async persist(generation: number): Promise<void> {
+    this.saving = true;
+    while (this.requested && this.requested !== this.saved) {
+      const preference = this.requested;
+      try {
+        const result = await this.context.shell.saveGpuPreference(preference);
+        if (generation !== this.generation) return;
+        if (!result?.ok) throw new Error('Preference write rejected');
+        this.saved = preference;
+      } catch (err) {
+        if (generation !== this.generation) return;
+        this.failed('gpu.saveFailed', err);
+        if (this.requested === preference && this.saved) {
+          this.requested = this.saved;
+          useAppStore.getState().patchRenderQuality({ gpuPreference: this.saved });
+        }
+      }
+    }
+    this.saving = false;
+    this.updateNotice();
+  }
+
+  private updateNotice(): void {
+    const pending = this.saved && this.saved === this.requested && this.saved !== this.applied;
+    useAppStore.getState().setPendingGpuRestart(
+      pending && this.saved ? { gpuPreference: this.saved, restarting: false } : null,
     );
   }
 
   async restartDesktopForGpuChange(): Promise<void> {
-    if (!this.context.shell.isElectron()) return;
-    const st = useAppStore.getState();
-    const pending = st.pendingGpuRestart;
-    const targetPref = pending?.gpuPreference ?? st.renderQuality.gpuPreference;
-    const targetAdapterId = pending ? pending.adapterId : st.renderQuality.selectedAdapterId;
-    const adapterLabel = pending?.adapterLabel ?? '所选显卡';
-
-    st.setPendingGpuRestart({
-      adapterId: targetAdapterId,
-      adapterLabel,
-      gpuPreference: targetPref,
-      restarting: true,
-    });
-    st.pushToast('info', '正在保存配置并重启 SimMaster 桌面端…', 4500, 'engine:gpu-restart');
-
+    const state = useAppStore.getState();
+    const pending = state.pendingGpuRestart;
+    if (!pending || pending.restarting || pending.gpuPreference !== this.saved || this.saving) return;
+    const generation = this.generation;
+    state.setPendingGpuRestart({ ...pending, restarting: true });
     try {
-      const res = await this.context.shell.setGpuPreferenceAndRestart(targetPref, targetAdapterId);
-      if (!res?.relaunching) {
-        useAppStore.getState().setPendingGpuRestart({
-          adapterId: targetAdapterId,
-          adapterLabel,
-          gpuPreference: targetPref,
-          restarting: false,
-        });
-      }
+      const result = await this.context.shell.setGpuPreferenceAndRestart(pending.gpuPreference);
+      if (generation !== this.generation || result?.relaunching) return;
+      if (!result?.cancelled) this.failed('gpu.restartFailed', 'Relaunch rejected');
     } catch (err) {
-      offlineLogger.warn('GPU', `Failed to restart desktop for GPU change: ${String(err)}`);
-      useAppStore.getState().setPendingGpuRestart({
-        adapterId: targetAdapterId,
-        adapterLabel,
-        gpuPreference: targetPref,
-        restarting: false,
-      });
+      if (generation !== this.generation) return;
+      this.failed('gpu.restartFailed', err);
     }
+    this.updateNotice();
+  }
+
+  private failed(key: string, err: unknown): void {
+    const state = useAppStore.getState();
+    const message = BUILTIN_FALLBACK_DICTIONARIES[resolveLanguagePreference(state.language)][key];
+    offlineLogger.warn('GPU', `${key} ${String(err)}`);
+    state.pushToast('warning', message, 4500, 'engine:gpu-restart');
   }
 }

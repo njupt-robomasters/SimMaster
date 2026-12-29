@@ -1,5 +1,6 @@
 import {
   DEFAULT_RENDER_QUALITY,
+  isNativeAdapterId,
   NATIVE_KEY_BINDINGS,
   MCU_BACKEND_LABELS,
   type McuBackend,
@@ -267,7 +268,7 @@ function sanitizeRenderQuality(raw: unknown): Partial<RenderQualityConfig> | und
   }
   if (raw.selectedAdapterId === null) {
     out.selectedAdapterId = null;
-  } else if (typeof raw.selectedAdapterId === 'string' && raw.selectedAdapterId.length <= 160) {
+  } else if (isNativeAdapterId(raw.selectedAdapterId)) {
     out.selectedAdapterId = raw.selectedAdapterId;
   }
 

@@ -12,6 +12,14 @@ export type RenderBackendId =
 
 export type GpuPreference = 'auto' | 'high-performance' | 'low-power';
 
+/** Preserve native hardware identity as text. Numeric desktop IDs may exceed JS integer precision. */
+export function isNativeAdapterId(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  if (/^vulkan:[0-9a-f]{32}$/.test(value)) return true;
+  const decimal = /^(?:dxgi|metal):([1-9][0-9]{0,19})$/.exec(value)?.[1];
+  return !!decimal && (decimal.length < 20 || decimal <= '18446744073709551615');
+}
+
 export type QualityPreset = 'low' | 'medium' | 'high' | 'ultra';
 
 export type CameraMode = 1 | 2 | 3 | 4 | 5; // 1=FPV, 2=TPV, 3=Broadcast, 4=TopDown, 5=FreeFly
@@ -89,7 +97,9 @@ export interface RenderQualityConfig {
   bloom: boolean;
   rayTracing: boolean; // Honored by native render / future wgpu hardware ray tracing
   maxFps: number; // 0 = uncapped
+  /** Browser/Chromium power hint, independent of the native adapter. */
   gpuPreference: GpuPreference;
+  /** Stable DXGI LUID, Vulkan device UUID or Metal registry ID. Null requests automatic selection. */
   selectedAdapterId: string | null;
   /** Main viewport imaging preset (shares base quality & lighting with aimbot camera) */
   mainImaging: CameraImagingPreset;

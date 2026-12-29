@@ -50,7 +50,7 @@ export class EngineBindings {
       restartDesktopForGpuChange: () => this.gpu.restartDesktopForGpuChange(),
     });
 
-    // 1. Desktop shell capability detection, GPU list enumeration, updater & deep links
+    // 1. Desktop shell capability detection, GPU preference, updater & deep links
     if (this.context.shell.isElectron()) {
       store.setCapabilities({
         ...DEFAULT_WEB_CAPABILITIES,
@@ -96,30 +96,7 @@ export class EngineBindings {
       rawBridge?.notifyRendererReady?.();
     }
 
-    void this.context.shell.queryGpuInfo().then((gpuInfo) => {
-      if (this.context.disposed) return;
-      const s = useAppStore.getState();
-      s.setAvailableGpus(gpuInfo.adapters);
-      const syncedPref = gpuInfo.currentPreference ?? s.renderQuality.gpuPreference;
-      const syncedAdapter =
-        gpuInfo.selectedAdapterId !== undefined
-          ? gpuInfo.selectedAdapterId
-          : s.renderQuality.selectedAdapterId;
-      // Record persisted Electron GPU settings BEFORE patching store so hydration never triggers a restart notice.
-      this.gpu.bootElectronGpuPref = syncedPref;
-      this.gpu.bootElectronAdapterId = syncedAdapter;
-      this.gpu.appliedElectronGpuPref = syncedPref;
-      this.gpu.appliedElectronAdapterId = syncedAdapter;
-      this.gpu.gpuInfoSynced = true;
-      if (gpuInfo.currentPreference || gpuInfo.selectedAdapterId !== undefined) {
-        s.patchRenderQuality({
-          ...(gpuInfo.currentPreference ? { gpuPreference: gpuInfo.currentPreference } : {}),
-          ...(gpuInfo.selectedAdapterId !== undefined
-            ? { selectedAdapterId: gpuInfo.selectedAdapterId }
-            : {}),
-        });
-      }
-    });
+    this.gpu.bind();
 
     // 2. LocalEngineClient welcome & disconnect lifecycle
     const unsubEngine = this.context.localEngine.subscribe((snap) => {
@@ -153,7 +130,7 @@ export class EngineBindings {
             ...(snap.systemUserName ? { systemUserName: snap.systemUserName } : {}),
             capabilities: mergedCaps,
             lease: snap.lease,
-            gpus: snap.gpus.length > 0 ? snap.gpus : s.availableGpus,
+            gpus: snap.gpus,
             render: snap.render ?? { available: false, running: false, width: 0, height: 0 },
             sensors: snap.sensors ?? s.sensorsStatus,
             mcuBoards: snap.mcuBoards,
@@ -347,11 +324,7 @@ export class EngineBindings {
     this.connection.clearEndpoint();
     this.connection.pendingReadyDrainScheduled = false;
     this.connection.reconnectAfterDisconnectScheduled = false;
-    this.gpu.gpuInfoSynced = false;
-    this.gpu.bootElectronGpuPref = null;
-    this.gpu.bootElectronAdapterId = null;
-    this.gpu.appliedElectronGpuPref = null;
-    this.gpu.appliedElectronAdapterId = null;
+    this.gpu.dispose();
     this.hil.activeHilKey = null;
     this.wslListFetchedForConnection = false;
     this.sensors.wslListResolvedForConnection = false;

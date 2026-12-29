@@ -49,8 +49,6 @@ export type {
 };
 
 export interface PendingGpuRestartState {
-  adapterId: string | null;
-  adapterLabel: string;
   gpuPreference: GpuPreference;
   restarting: boolean;
 }

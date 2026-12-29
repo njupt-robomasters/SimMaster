@@ -1,4 +1,5 @@
 import type { RoomConnectionNotice } from '@/contracts/RoomRecovery';
+import { initialWebBackend } from '@/app/WebGpuRecovery';
 import { create } from 'zustand';
 import { availableTurnMode } from '@/net/TurnCredentialResolver';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
@@ -451,10 +452,7 @@ const DEFAULT_MCU_BACKEND: McuBackend = 'qemu';
 export function createInitialDataState(hydrateFromStorage = false) {
   const hydrated = hydrateFromStorage ? readHydratedSessionInitials() : null;
   const savedPrefs = hydrateFromStorage ? readUserPreferences() : null;
-  // A saved native preference needs a fresh session, ticket and first camera frame.
-  const savedBackend = savedPrefs?.activeRenderBackendId;
-  const activeRenderBackendId: RenderBackendId =
-    savedBackend === 'render-shm' ? 'three-webgpu' : savedBackend ?? 'three-webgpu';
+  const activeRenderBackendId = initialWebBackend(savedPrefs?.activeRenderBackendId);
   const initialArenaId = (hydrated?.arenaId ?? 'rmuc2027_7v7') as ArenaId;
   return {
     screen: (hydrated?.screen ?? 'menu') as AppScreen,
@@ -872,7 +870,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         availableRenderBackends: ['three-webgpu', 'three-webgl2'],
       };
       const fallbackBackend: RenderBackendId =
-        s.activeRenderBackendId === 'render-shm' ? 'three-webgpu' : s.activeRenderBackendId;
+        s.activeRenderBackendId === 'render-shm' ? initialWebBackend() : s.activeRenderBackendId;
       const wasMcu = s.controlSource === 'mcu';
       return {
         capabilities: webCaps,
@@ -893,6 +891,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             }
           : {}),
         mcuBoards: [],
+        availableGpus: [],
         renderStatus: { ...INITIAL_RENDER_STATUS },
         sensorsStatus: {
           ...s.sensorsStatus,
@@ -914,8 +913,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   setRenderQuality: (renderQuality) => {
-    const prevPreset = get().renderQuality.preset;
-    set({ renderQuality });
+    const { renderQuality: previous, activeRenderBackendId, renderContextRevision } = get();
+    const prevPreset = previous.preset;
+    const rebuild = activeRenderBackendId === 'render-shm' &&
+      previous.selectedAdapterId !== renderQuality.selectedAdapterId;
+    set({ renderQuality, renderContextRevision: renderContextRevision + (rebuild ? 1 : 0) });
     patchUserPreferences({ renderQuality });
     get().commands.applyRenderQuality?.(renderQuality);
     if (renderQuality.preset !== prevPreset) {
@@ -938,12 +940,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         },
       };
     }
-    set({ renderQuality: next });
-    patchUserPreferences({ renderQuality: next });
-    get().commands.applyRenderQuality?.(next);
-    if (patch.preset !== undefined && next.preset !== current.preset) {
-      logUserAction('render.preset', { from: current.preset, to: next.preset });
-    }
+    get().setRenderQuality(next);
   },
 
   patchMainImaging: (patch) => {

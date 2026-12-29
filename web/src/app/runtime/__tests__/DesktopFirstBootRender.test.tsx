@@ -597,6 +597,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
       forceMemory: true,
     });
 
+    useAppStore.getState().patchRenderQuality({ selectedAdapterId: 'dxgi:9007199254740993' });
     const saveGpuPreference = vi.fn(async () => ({ ok: true, relaunching: false }));
     const getEngineEndpoint = vi.fn(async () => ({
       port: 18740,
@@ -616,18 +617,9 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
         ({
           isElectron: true,
           platform: 'win32',
-          getGpuList: vi.fn(async () => ({
-            currentPreference: 'high-performance',
-            selectedAdapterId: 'win-gpu-0000',
-            adapters: [
-              {
-                id: 'win-gpu-0000',
-                name: 'NVIDIA GeForce RTX 4070',
-                vendor: 'NVIDIA',
-                kind: 'discrete',
-                isActive: true,
-              },
-            ],
+          getGpuPreference: vi.fn(async () => ({
+            currentPreference: 'low-power',
+            appliedPreference: 'low-power',
           })),
           saveGpuPreference,
           getEngineEndpoint,
@@ -668,8 +660,9 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     const st = useAppStore.getState();
     expect(st.bootDecision?.mode).toBe('full-reload-updated');
     // Electron GPU config MUST be preserved — NEVER overwritten with adapter=auto or bogus restart banner!
-    expect(st.renderQuality.gpuPreference).toBe('high-performance');
-    expect(st.renderQuality.selectedAdapterId).toBe('win-gpu-0000');
+    expect(st.renderQuality.gpuPreference).toBe('low-power');
+    expect(st.renderQuality.selectedAdapterId).toBe('dxgi:9007199254740993');
+    expect(readUserPreferences().renderQuality?.selectedAdapterId).toBe('dxgi:9007199254740993');
     expect(saveGpuPreference).not.toHaveBeenCalled();
     expect(st.pendingGpuRestart).toBeNull();
     expect(

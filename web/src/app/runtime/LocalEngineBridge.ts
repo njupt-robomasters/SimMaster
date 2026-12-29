@@ -29,7 +29,6 @@ export class LocalEngineBridge {
   readonly syncRefereeSnapshot: McuHilClient['syncRefereeSnapshot'];
   readonly syncRemotePoses: McuHilClient['syncRemotePoses'];
   readonly refreshWslDistros: SensorsClient['refreshWslDistros'];
-  readonly getBootElectronGpuConfig: GpuSelection['getBootElectronGpuConfig'];
   readonly probeSilently: EngineConnection['probeSilently'];
   readonly ensureElectronEngineConnected: EngineConnection['ensureElectronEngineConnected'];
   readonly launchLocalEngine: ShellBridge['launchLocalEngine'];
@@ -84,7 +83,6 @@ export class LocalEngineBridge {
     this.syncRefereeSnapshot = hil.syncRefereeSnapshot.bind(hil);
     this.syncRemotePoses = hil.syncRemotePoses.bind(hil);
     this.refreshWslDistros = sensors.refreshWslDistros.bind(sensors);
-    this.getBootElectronGpuConfig = gpu.getBootElectronGpuConfig.bind(gpu);
     this.probeSilently = connection.probeSilently.bind(connection);
     this.ensureElectronEngineConnected = connection.ensureElectronEngineConnected.bind(connection);
     this.launchLocalEngine = desktop.launchLocalEngine.bind(desktop);
