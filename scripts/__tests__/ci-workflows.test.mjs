@@ -115,13 +115,21 @@ test('the PR preview updates only its own bot comment and ignores a superseded r
   assert.equal(changes[0].issue_number, 8);
   assert.equal(changes[0].comment_id, undefined);
   assert.ok(changes[0].body.includes(env.PREVIEW_URL));
+  assert.ok(changes[0].body.includes('.\\SimMaster.Engine.exe --allow-origin ' + env.PREVIEW_URL + '`'));
+  assert.ok(changes[0].body.includes('./SimMaster.Engine --allow-origin ' + env.PREVIEW_URL + '`'));
   assert.ok(changes[0].body.includes('/org/test/actions/runs/45#artifacts'));
   comments.push({ user: { login: 'github-actions[bot]' }, id: 14, body: changes[0].body });
   await run();
   assert.equal(changes[1].comment_id, 14);
+  env.PREVIEW_URL = 'https://pr-preview.project.pages.dev';
+  await assert.rejects(run(), /immutable Cloudflare Pages origin/);
+  env.PREVIEW_URL = '';
+  await run();
+  assert.match(changes[2].body, /Deployment failed/);
+  assert.doesNotMatch(changes[2].body, /--allow-origin/);
   context.payload.pull_request.head.sha = 'stale';
   await run();
-  assert.equal(changes.length, 2);
+  assert.equal(changes.length, 3);
 });
 
 test('the real CI command runs the type checker once and retains it for a standalone build', t => {

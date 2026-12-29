@@ -108,11 +108,20 @@ jobs:
             if (current.data.head.sha !== head.sha) return;
             const run = process.env.GITHUB_SERVER_URL + '/' + owner + '/' + repo + '/actions/runs/' + context.runId;
             const lines = [marker, '### PR Preview', '', 'Commit `' + head.sha.slice(0, 7) + '`', ''];
+            const origin = process.env.HAS_WEB === 'true' && process.env.PREVIEW_URL;
+            if (origin && !/^https:\/\/[0-9a-f]{8,}\.[a-z0-9-]+\.pages\.dev$/.test(origin)) {
+              throw new Error('Expected an immutable Cloudflare Pages origin');
+            }
             if (process.env.HAS_WEB === 'true') {
-              lines.push('- Web · ' + (process.env.PREVIEW_URL || '[Deployment failed](' + run + ')'));
+              lines.push('- Web · ' + (origin || '[Deployment failed](' + run + ')'));
             }
             if (process.env.HAS_PACKAGES === 'true') {
               lines.push('- Desktop & Engine · Windows, Linux, macOS arm64 · [Build status and ZIPs](' + run + '#artifacts) (3 days)');
+            }
+            if (origin) {
+              lines.push('', 'If you trust this preview, start the standalone Engine from its extracted folder.', '',
+                '- Windows · `.\\SimMaster.Engine.exe --allow-origin ' + origin + '`',
+                '- macOS / Linux · `./SimMaster.Engine --allow-origin ' + origin + '`');
             }
             const body = lines.join('\n');
             const issue = { owner, repo, issue_number: number };
