@@ -8,7 +8,7 @@ import { GameplaySfxController } from '@/audio';
 import type { InputAdapter, RobotInputCapabilities } from '@/input';
 import { offlineLogger } from '@/logging';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
-import type { McuHilPosePayload, Mid360FrameBatch, Mid360FramePoint } from '@/net';
+import type { McuHilPosePayload, McuHilStatusPayload, Mid360FrameBatch, Mid360FramePoint } from '@/net';
 import {
   createRenderBackendAsync,
   type RenderBackendFactoryOptions,
@@ -26,6 +26,7 @@ import {
   getArenaDisplayLabel, waitOneAnimationFrame,
 } from './runtime/bundleCatalogResolver';
 import { McuScopeBuffer, collectScopeSamples } from './runtime/ScopeSamples';
+import { getDesktopBridge } from './PlatformShellAdapter';
 import { computeVt13MouseCounts } from './runtime/LocalEngineBridge';
 import { simMasterRuntime, type SimMasterRuntime } from './SimMasterRuntime';
 
@@ -683,13 +684,7 @@ export class ArenaViewportController {
     this.unsubViewportDriver = this.runtime.attachViewportBootDriver();
     this.unsubArenaReady = this.runtime.subscribeArenaAssetsReady((a, v) => { void this.loadAndCommitArena(a, v); });
     this.unsubMcuHilPose = this.runtime.localEngine?.onMcuHilPose?.((pose) => this.handleMcuHilPose(pose)) ?? null;
-    this.unsubMcuHilStatus = this.runtime.localEngine?.onMcuHilStatus?.((status) => {
-      const st = useAppStore.getState();
-      if (!status.running && (!status.backend || status.backend === selectSessionMcuBackend(st)) && status.robotId === st.selectedRobotId &&
-          status.profileId === st.selectedProfileId && status.arenaId === st.arenaId) {
-        this.clearLatestMcuHilPose();
-      }
-    }) ?? null;
+    this.unsubMcuHilStatus = this.runtime.localEngine?.onMcuHilStatus?.(status => this.syncPoseSource(status)) ?? null;
     this.unsubMcuCaptureGuard = useAppStore.subscribe((state, previous) => {
       if (selectSessionMcuBackend(state) !== selectSessionMcuBackend(previous) ||
           state.selectedRobotId !== previous.selectedRobotId ||
@@ -1217,6 +1212,15 @@ export class ArenaViewportController {
     }
   }
 
+  private syncPoseSource(status?: McuHilStatusPayload | null): void {
+    if (!status || !this.mcuCaptureOverrideActive) return;
+    const st = useAppStore.getState();
+    if ((status.backend && status.backend !== selectSessionMcuBackend(st)) ||
+        status.robotId !== st.selectedRobotId || status.profileId !== st.selectedProfileId || status.arenaId !== st.arenaId) return;
+    if (!status.running) this.clearLatestMcuHilPose();
+    else this.runtime.session.setMcuPoseSource(getDesktopBridge(), status.poseShm);
+  }
+
   private syncMcuInputCapturePolicy(): void {
     const st = useAppStore.getState();
     if (!this.inputAdapter) return;
@@ -1226,6 +1230,7 @@ export class ArenaViewportController {
       this.mcuCaptureOverrideActive = isMcuDriver;
       this.scope.clear();
       this.runtime.session.setControlSource(isMcuDriver ? 'mcu' : 'direct');
+      if (isMcuDriver) this.syncPoseSource(this.runtime.localEngine?.getSnapshot?.()?.mcuHilStatus);
       this.lastVt13Signature = '';
       this.prevMid360LinVel = null;
       this.inputAdapter.setDriverContext({
@@ -1252,6 +1257,11 @@ export class ArenaViewportController {
     if (pose.backend && !st.lease.isSelfActiveController && !st.mcuRuntime.backend && pose.running) {
       st.setMcuRuntime({ backend: pose.backend });
     } else if (pose.backend && pose.backend !== selectSessionMcuBackend(st)) return;
+    // Telemetry can resume after a timeout without a new start/status envelope.
+    if (!this.runtime.session.getMcuHilTelemetry()) {
+      const status = this.runtime.localEngine?.getSnapshot?.()?.mcuHilStatus;
+      if (status?.running) this.syncPoseSource(status);
+    }
     if (st.openOverlays.oscilloscope && !seed) this.scope.push(pose);
     else this.scope.clear();
     if (this.runtime.session.ingestMcuHilPose(pose, seed)) {

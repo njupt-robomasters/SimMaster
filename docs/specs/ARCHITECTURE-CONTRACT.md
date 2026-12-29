@@ -38,6 +38,9 @@
 - 工业相机压缩流帧二进制协议（Three.js 副相机 / 光追渲染器 → 本地 `SimMaster.Sensors`）：32 字节小端头（magic `0x534D4943` `SMIC`、codec `1=MJPEG/2=H264/3=RGBA/4=BayerRG8`、width、height、timestampNs uint64、seq uint32、payloadLen uint32）+ 负载。
 - 运行时外设挂载辅助脚本唯一路径：`resources/runtime/scripts/usbip_attach.py`。
 
+- 本机 MCU 在 `mcu.startHil` 请求 `poseShmVersion: 1`。可用时 `mcu.hilStatus.poseShm` 返回会话名、版本和 `SyncJoints` 顺序。无映射时沿用 `mcu.hilPose`。示波器、功率、击发和自绘事件始终由 WS 驱动。
+- SMP1 小端 832 B。64 B 头在 0/4/8/12 存魔数、版本、槽长、关节数，28 存写入起始低 32 位，32 存发布序号 uint64。按奇偶选择两个 384 B 槽，读前后验序。槽内 0/8 为秒和 MCU 微秒，16/20 为席位和标志，24 起为 15 个 float32（位置、xyzw、线速度、角速度、云台 yaw/pitch），88 起为最多 32 个 float64 关节角。
+
 ## 5. 共享资产、`assets/manifest.json` 与三层浏览器存储
 - 所有运行资产由 `scripts/assets/build-assets.mjs` 声明式生成，单文件严格 `≤ 25 MiB`（`26214400` 字节）；`floor-print.png` 永久无损 PNG，`assets/audio/` 原样无损严禁压缩，新增 3D 文件使用 `<= 64` 字符纯 ASCII 短名，严禁打包官方闭源原图；C++ `render` 与 Web 共用同一套压缩 `assets/`。
 - 根 `assets/manifest.json` 同时提供 `arenas`、`venues`、`bundles` 和 `files`。`web/_headers` 与本地预览对该清单使用 `Cache-Control: no-cache`。资源记录包含相对路径、字节数、SHA-256、分包与加载阶段（`0..3`），拉取时附加 `?v=<sha8>`。材质清单 `materials.json` 保留可选 `nir905` 与 `floor-nir905.png` 槽位。

@@ -27,6 +27,53 @@ function pose(): McuHilPosePayload {
 }
 
 describe('WebLocalSession drive providers', () => {
+  it('samples the latest MCU pose once before camera assembly without replaying socket events', async () => {
+    const session = new WebLocalSession({ enableWasmWorker: false });
+    const sample = new Float64Array([1.265, 1265000, 3, 1, 4, 1, 0.4, 0, 0, 0, 1, 2, 0, 0, 0, 0, 1, 0.3, 0, 0.6]);
+    const bridge = {
+      openMcuPoseShm: vi.fn(() => true),
+      pollMcuPoseShm: vi.fn<() => Float64Array | null>(() => sample),
+      closeMcuPoseShm: vi.fn(),
+    };
+    const descriptor = { name: 'test', version: 1, joints: ['gimbal_yaw_joint'] };
+    try {
+      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3);
+      session.setControlSource('mcu');
+      session.setCameraMode(2);
+      session.setMcuPoseSource(bridge, descriptor);
+      session.setMcuPoseSource(bridge, descriptor);
+      const ws = pose();
+      const fired = vi.fn();
+      session.subscribeShotFired(fired);
+      session.ingestMcuHilPose(ws);
+      session.stepFrame(0.016);
+      expect(bridge.openMcuPoseShm).toHaveBeenCalledOnce();
+      expect(bridge.pollMcuPoseShm).toHaveBeenCalledOnce();
+      expect(session.getMcuHilTelemetry()).toBe(ws);
+      const frame = session.getLatestRenderFrame();
+      expect(frame.robots.find(r => r.robotId === 3)?.position.x).toBe(4);
+      expect(session.getPhysicsBridge().getRobotState(3)).toMatchObject({
+        position: { x: 4 }, linearVelocity: { x: 2 }, joints: { gimbal_yaw_joint: 0.6 },
+      });
+      sample[1] += 1000;
+      sample[4] += 0.01;
+      session.stepFrame(0.006);
+      expect(session.getLatestRenderFrame().mainCamera.position.x - frame.mainCamera.position.x).toBeCloseTo(0.01, 7);
+      bridge.pollMcuPoseShm.mockReturnValueOnce(null);
+      session.ingestMcuHilPose({ ...ws, shots: [] });
+      session.stepFrame(0.016);
+      expect(session.getPhysicsBridge().getRobotState(3)?.position.x).toBe(4.01);
+      expect(fired).toHaveBeenCalledOnce();
+      session.ingestMcuHilPose({ ...ws, shots: [], mcuTimeUs: 1300000 });
+      session.stepFrame(0.016);
+      expect(session.getPhysicsBridge().getRobotState(3)?.position.x).toBe(ws.position.x);
+      session.setControlSource('direct');
+      expect(bridge.closeMcuPoseShm).toHaveBeenCalledOnce();
+      session.stepFrame(0.016);
+      expect(bridge.pollMcuPoseShm).toHaveBeenCalledTimes(4);
+    } finally { session.dispose(); }
+  });
+
   it('merges continuous HIL updates and projects a single immutable snapshot at the read boundary', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false });
     try {

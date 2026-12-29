@@ -57,7 +57,11 @@ function fixture(stride) {
   vm.runInNewContext(fs.readFileSync(require.resolve('../src/preload.cjs'), 'utf8'), {
     process: { env: { USER: 'test' } },
     HTMLCanvasElement: Canvas,
-    require: (id) => id === 'electron' ? { contextBridge } : { NativeSharedFramebufferReader: Reader },
+    require(id) {
+      if (id === 'electron') return { contextBridge };
+      if (id === './pose-shm-bridge.cjs') return require('../src/pose-shm-bridge.cjs');
+      return { NativeSharedFramebufferReader: Reader };
+    },
   });
   return { bridge, publish, transfers: () => transfers, uploads, canvas: new Canvas(), width, height, slotBytes };
 }

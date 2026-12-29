@@ -391,6 +391,7 @@ public sealed unsafe partial class MujocoArenaPhysicsWorld : IDisposable
             ApplyTorquesUnlocked(torques);
             AdvanceSubstepsUnlocked(HardwareStepSec, 1);
             MujocoNative.WriteDouble(_data, MujocoNative.OffDataTime, target);
+            PublishHardwarePose(target, timeUs);
         }
     }
 
@@ -1059,6 +1060,8 @@ public sealed unsafe partial class MujocoArenaPhysicsWorld : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
+            _poseWriter?.Dispose();
+            _poseWriter = null;
             if (_data != nint.Zero)
             {
                 MujocoNative.mj_deleteData(_data);

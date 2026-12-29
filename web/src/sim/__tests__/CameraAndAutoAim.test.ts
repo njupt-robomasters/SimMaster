@@ -86,6 +86,24 @@ function makeDummyRobot(profileId: 'wheel_leg' | 'tunnel_sentry', yawRad = 0): P
 
 describe('CameraStateMachine — Native 1-5 Numbering, OrbitMenu & SpectatorCameraStateMachine', () => {
   const registry = new RobotManifestRegistry();
+  it('keeps TPV locked to the driving pose through repeats, variable steps, jump and respawn', () => {
+    const cam = new CameraStateMachine();
+    cam.configureArena('rmuc2027_7v7', 2);
+    const robot = makeDummyRobot('wheel_leg', 0);
+    const manifest = registry.getSync('wheel_leg');
+    const relative = (dt: number) => {
+      const { mainCamera } = cam.update(dt, idleInput(2), robot, manifest);
+      return subVec3(mainCamera.position, robot.position);
+    };
+    const initial = relative(0.016);
+    for (const [x, z, dt] of [[0.04, 0.3, 0.018], [0.04, 0.3, 0.006], [0.13, 0.7, 0.031], [-6, 0.3, 0.012]]) {
+      robot.position = vec3(x, 0, z);
+      expect(distanceVec3(relative(dt), initial)).toBeLessThan(1e-8);
+    }
+    robot.gimbalWorldYawRad += 0.5;
+    expect(distanceVec3(relative(0.006), initial)).toBeGreaterThan(0.2);
+  });
+
 
   it('implements exact native 1=FPV, 2=TPV (+wheel zoom), 3=Broadcast (Red left), 4=TopDown (Red left / -Y top), 5=FreeFly', () => {
     const cam = new CameraStateMachine();

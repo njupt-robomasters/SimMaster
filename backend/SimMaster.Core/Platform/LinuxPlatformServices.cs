@@ -97,12 +97,30 @@ internal sealed class LinuxPlatformServices : IPlatformServices
     }
 
     public ISystemCpuSampler CreateSystemCpuSampler() => new LinuxProcCpuSampler();
-    public IHighResWaiter CreateHighResWaiter() => new SleepHighResWaiter();
+    public IHighResWaiter CreateHighResWaiter() => new LinuxHighResWaiter();
 
-    private sealed class SleepHighResWaiter : IHighResWaiter
+    private sealed class LinuxHighResWaiter : IHighResWaiter
     {
-        public void WaitMilliseconds(double milliseconds) =>
-            Thread.Sleep(Math.Max(1, (int)Math.Round(milliseconds)));
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Timespec
+        {
+            public nint Seconds;
+            public nint Nanoseconds;
+        }
+
+        [DllImport("libc.so.6", EntryPoint = "nanosleep", SetLastError = true)]
+        private static extern int NanoSleep(in Timespec requested, nint remaining);
+
+        public void WaitMilliseconds(double milliseconds)
+        {
+            if (milliseconds <= 0) return;
+            long ns = (long)(milliseconds * 1_000_000);
+            var duration = new Timespec { Seconds = (nint)(ns / 1_000_000_000), Nanoseconds = (nint)(ns % 1_000_000_000) };
+            // EINTR is harmless: the caller uses a continuous absolute deadline.
+            if (NanoSleep(in duration, 0) != 0 && Marshal.GetLastPInvokeError() != 4)
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
+        }
+
         public void Dispose() { }
     }
 

@@ -3,6 +3,7 @@ import {
   type EngineStatePushPayload,
   type IIndustrialCameraSource,
   type IRenderBackend,
+  type McuPoseBridge,
   type RenderBackendId,
   type RenderFrameState,
   type RenderQualityConfig,
@@ -87,7 +88,7 @@ export interface RenderShmBackendOptions {
 
 import type { DesktopClearCacheResult } from '@/identity/webCacheCleaner';
 
-export interface SimMasterDesktopBridge {
+export interface SimMasterDesktopBridge extends McuPoseBridge {
   readonly isElectron?: boolean;
   readonly platform?: string;
   readonly versions?: { electron: string; chrome: string; node: string };
@@ -231,7 +232,6 @@ export class RenderShmBackend implements IRenderBackend {
 
   private frameSyncInFlight = false;
   private queuedFrameState: RenderFrameState | null = null;
-  private lastFrameEnvelopeMs = 0;
   private sentDesktopFrame = false;
   private lastSentEngineConfigSig = '';
   private disposed = false;
@@ -593,9 +593,8 @@ export class RenderShmBackend implements IRenderBackend {
   private enqueueEngineFrameSync(frame: RenderFrameState): void {
     // Prefer fire-and-forget sendEnvelope (no reqId -> no 60Hz render.status reply storm).
     if (typeof this.engineClient.sendEnvelope === 'function') {
-      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (now - this.lastFrameEnvelopeMs < 6) return;
-      this.lastFrameEnvelopeMs = now;
+      // The viewport already paces submissions. A second wall-clock gate drops
+      // adjacent 165 Hz frames when the previous JS callback ran slightly late.
       this.engineClient.sendEnvelope({
         type: 'render.configure',
         payload: {

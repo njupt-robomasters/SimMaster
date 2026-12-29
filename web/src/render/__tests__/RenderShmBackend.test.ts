@@ -358,6 +358,10 @@ describe('RenderShmBackend', () => {
     expect(sendRequestMock).not.toHaveBeenCalled();
     expect(sentEnvelopes).toHaveLength(1);
     expect(sentEnvelopes[0].type).toBe('render.configure');
+    const next = createSampleFrame('rmuc2027_7v7');
+    backend.render(next);
+    expect(sentEnvelopes).toHaveLength(2);
+    expect(sentEnvelopes[1].payload).toMatchObject({ frame: next });
 
     backend.dispose();
   });

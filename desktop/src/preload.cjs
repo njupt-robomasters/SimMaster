@@ -2,6 +2,10 @@
 
 const { contextBridge, ipcRenderer } = require('electron');
 
+const { McuPoseReader } = require('./pose-shm-bridge.cjs');
+const poseReader = new McuPoseReader();
+if (typeof window !== 'undefined') window.addEventListener('beforeunload', () => poseReader.close());
+
 let directShmReader = null;
 let lastDirectShmFrame = null;
 
@@ -127,6 +131,9 @@ function resolvePreloadSystemUsername() {
 
 contextBridge.exposeInMainWorld('simmasterDesktop', {
   isElectron: true,
+  openMcuPoseShm: descriptor => poseReader.open(descriptor),
+  pollMcuPoseShm: () => poseReader.poll(),
+  closeMcuPoseShm: () => poseReader.close(),
   platform: process.platform,
   systemUsername: resolvePreloadSystemUsername(),
 
