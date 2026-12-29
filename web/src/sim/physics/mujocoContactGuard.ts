@@ -505,6 +505,7 @@ export function enforceCircuitBreaker(
     }
     if (recoveryContext?.controller) {
       recoveryContext.controller.followYawRateRadS = 0;
+      recoveryContext.controller.brakingAirborneSpin = false;
       recoveryContext.controller.legDriveRateMps = 0;
     }
     recoveryContext?.energy?.sanitize();

@@ -625,6 +625,7 @@ export class MujocoDirectEngine {
     this.controller.isSpinning = false;
     this.controller.spinDirection = 0;
     this.controller.followYawRateRadS = 0;
+    this.controller.brakingAirborneSpin = false;
     this.controller.coyoteTimer = 0;
     this.controller.jumpBufferTimer = 0;
     this.controller.prevJumpHeld = false;

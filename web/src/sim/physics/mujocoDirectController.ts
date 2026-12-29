@@ -151,10 +151,17 @@ export function applyDirectController(
   const hasMove = effectiveMoveSpeed > 0 && wishLen > 0.01;
   // Loaded wheels can steer even when the normal load fluctuates on a seam.
   // The traction ramp limits tire forces, not the yaw controller's acceleration history.
+  // Only a spin carried through free flight must first be braked by the tires.
+  // Grounded spin release follows the command immediately, as before.
+  if (!guard.isGrounded && (wasSpinning || state.isSpinning)) {
+    state.brakingAirborneSpin = true;
+  } else if (state.isSpinning || Math.abs(data.qvel[bindings.rootDofAdr + 5]) <= 0.5) {
+    state.brakingAirborneSpin = false;
+  }
   let turn = 0;
   if (!driveActive || state.isSpinning) {
     state.followYawRateRadS = 0;
-  } else if (guard.isGrounded) {
+  } else if (guard.isGrounded && !state.brakingAirborneSpin) {
     turn = followAim(ctx, targetYaw, hasMove && !wasSpinning, mu, dt, effectiveSpinAccel, maxFollowRate);
   } else {
     // Coast without writing a pose or velocity. Decay the stored command

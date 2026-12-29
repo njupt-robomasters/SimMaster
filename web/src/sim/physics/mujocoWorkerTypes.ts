@@ -308,6 +308,7 @@ export interface DirectControllerState {
   isSpinning: boolean;
   spinDirection: SpinDirection;
   followYawRateRadS: number;
+  brakingAirborneSpin: boolean;
   coyoteTimer: number;
   jumpBufferTimer: number;
   prevJumpHeld: boolean;
@@ -374,6 +375,7 @@ export function createInitialDirectControllerState(): DirectControllerState {
     isSpinning: false,
     spinDirection: 0,
     followYawRateRadS: 0,
+    brakingAirborneSpin: false,
     coyoteTimer: 0,
     jumpBufferTimer: 0,
     prevJumpHeld: false,
