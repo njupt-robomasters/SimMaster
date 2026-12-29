@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin" AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum supported macOS version")
+endif()
 project(render LANGUAGES C CXX)
 include(FetchContent)
 
@@ -31,7 +34,7 @@ if(WIN32)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(DILIGENT_NO_METAL ON CACHE BOOL "Use Vulkan on Linux")
 elseif(APPLE)
-    set(DILIGENT_NO_VULKAN ON CACHE BOOL "Metal interface reserved on macOS")
+    enable_language(OBJCXX)
 else()
     message(FATAL_ERROR "Unsupported platform: ${CMAKE_SYSTEM_NAME}")
 endif()
@@ -71,6 +74,9 @@ if(NOT DEFINED FETCHCONTENT_SOURCE_DIR_LIBWEBP)
     endif()
 endif()
 
+# Diligent's Metal implementation requires the private DiligentCorePro module.
+# The open-source macOS target uses Metal directly, sharing assets and protocol.
+if(NOT APPLE)
 FetchContent_Declare(DiligentCore
     BINARY_DIR "${CMAKE_BINARY_DIR}/dc"
     GIT_REPOSITORY https://github.com/DiligentGraphics/DiligentCore.git
@@ -92,6 +98,7 @@ FetchContent_Declare(imgui
     URL https://codeload.github.com/ocornut/imgui/tar.gz/v1.91.9b
     URL_HASH SHA256=8e1bbc76c71d74fef2fb85db7e7ca8eba13d6a86623c54992b60162db554ffdb)
 FetchContent_MakeAvailable(imgui)
+endif()
 
 # Minimal EXT_meshopt_compression decoder (compiled without warning-as-error).
 FetchContent_Declare(meshoptimizer
@@ -209,6 +216,30 @@ add_custom_command(OUTPUT "${schema_header}"
     VERBATIM)
 set_property(SOURCE core/options.cpp APPEND PROPERTY OBJECT_DEPENDS "${schema_header}")
 
+set(host_sources
+    core/cli.cpp
+    core/logger.cpp
+    core/options.cpp
+    core/props.cpp
+    core/prop_rpc.cpp
+    core/props_mjcf.cpp
+    ipc/payload.cpp
+    ipc/host.cpp
+    ipc/rpc.cpp
+    ipc/transport.cpp
+    ipc/telemetry.cpp
+    platform/common.cpp)
+
+if(APPLE)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS metal/scene.metal)
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/metal/scene.metal" METAL_SOURCE)
+    configure_file(metal/shader.hpp.in metal_shader.hpp @ONLY)
+    set(render_sources
+        platform/macos_metal.mm
+        metal/scene.mm
+        metal/assets.mm
+        metal/renderer.mm)
+else()
 set(render_sources
     main.cpp
     assets/asset.cpp
@@ -216,17 +247,8 @@ set(render_sources
     assets/floor_print.cpp
     assets/resident.cpp
     assets/stickers.cpp
-    core/logger.cpp
-    core/options.cpp
-    core/props.cpp
-    core/prop_rpc.cpp
-    core/props_mjcf.cpp
     ipc/hosted_session.cpp
-    ipc/industrial.cpp
-    ipc/payload.cpp
-    ipc/rpc.cpp
     ipc/session_common.cpp
-    ipc/telemetry.cpp
     pipeline/acceleration.cpp
     pipeline/bindings.cpp
     pipeline/frame.cpp
@@ -239,19 +261,20 @@ set(render_sources
     pipeline/scene_robots.cpp
     pipeline/surface_noise.cpp
     platform/cache.cpp
-    platform/common.cpp
     pipeline/shader_cache.cpp
     pipeline/targets.cpp
-    pipeline/transforms.cpp)
+    pipeline/transforms.cpp
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp)
+endif()
 add_executable(render
     "${schema_header}"
     ${render_sources}
     "${CMAKE_CURRENT_BINARY_DIR}/shader.hpp"
     ${RENDER_PLATFORM_SRC}
-    ${imgui_SOURCE_DIR}/imgui.cpp
-    ${imgui_SOURCE_DIR}/imgui_draw.cpp
-    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
-    ${imgui_SOURCE_DIR}/imgui_tables.cpp)
+    ${host_sources})
 set_target_properties(render PROPERTIES OUTPUT_NAME "render")
 
 set(version_generator "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_version.py")
@@ -268,17 +291,21 @@ target_include_directories(render PRIVATE
     core ipc assets pipeline
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_BINARY_DIR}"
-    "${imgui_SOURCE_DIR}"
+    "$<$<NOT:$<BOOL:${APPLE}>>:${imgui_SOURCE_DIR}>"
     "${libwebp_SOURCE_DIR}/src"
     "${RENDER_HEADERS}"
-    "${diligentcore_SOURCE_DIR}")
+    "$<$<NOT:$<BOOL:${APPLE}>>:${diligentcore_SOURCE_DIR}>")
 
 # Ninja tracks the per-translation-unit includes. Generated headers also need
 # explicit edges for the first build, before any dependency records exist.
 set_property(SOURCE pipeline/scene.cpp pipeline/scene_passes.cpp APPEND PROPERTY
     OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/shader.hpp")
 
-if(WIN32)
+if(APPLE)
+    set_target_properties(render PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED YES)
+    target_compile_options(render PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
+    target_link_libraries(render PRIVATE "-framework Metal" "-framework Foundation" "-framework QuartzCore")
+elseif(WIN32)
     if(NOT TARGET Diligent-GraphicsEngineD3D12-static)
         message(FATAL_ERROR "Install MSVC x64, C++ ATL and Windows SDK with DX12 headers")
     endif()
@@ -313,7 +340,10 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)
     target_compile_options(Diligent-GraphicsEngineVk-static PRIVATE -UVK_USE_PLATFORM_XLIB_KHR)
-    target_link_libraries(render PRIVATE Diligent-GraphicsEngineVk-static Vulkan::Vulkan PkgConfig::XCB rt pthread)
+    # Resolve the system Vulkan loader at runtime through Volk. Even without
+    # libvulkan.so.1 we can emit a precise diagnostic to the launcher's stderr.
+    target_link_libraries(render PRIVATE Diligent-GraphicsEngineVk-static Vulkan::Headers PkgConfig::XCB rt pthread)
+    set_target_properties(render PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "$ORIGIN")
     find_program(llvm_linker ld.lld NO_CACHE)
     if(llvm_linker AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
         target_link_options(render PRIVATE "-fuse-ld=${llvm_linker}")

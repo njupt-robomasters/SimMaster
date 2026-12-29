@@ -1,0 +1,274 @@
+#include "assets.hpp"
+#include "robot_manifest.hpp"
+#include "logger.hpp"
+#define CGLTF_IMPLEMENTATION
+#include "gltf_io.hpp"
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_NO_STDIO
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#include <stb_image.h>
+#include <webp/decode.h>
+#include <set>
+
+namespace render::metal {
+namespace fs = std::filesystem;
+using namespace render::asset_io;
+using rig::field;
+using rig::isInside;
+using rig::readManifest;
+using rig::packageFile;
+namespace {
+
+id<MTLTexture> upload(Assets &a, const uint8_t *rgba, int width, int height, bool srgb) {
+    const auto format = srgb ? MTLPixelFormatRGBA8Unorm_sRGB : MTLPixelFormatRGBA8Unorm;
+    auto *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:width height:height mipmapped:YES];
+    d.usage = MTLTextureUsageShaderRead;
+    d.storageMode = MTLStorageModeShared;
+    auto image = [a.device newTextureWithDescriptor:d];
+    if (!image) throw std::runtime_error("Metal texture allocation failed");
+    [image replaceRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0 withBytes:rgba bytesPerRow:width * 4];
+    if (image.mipmapLevelCount > 1) {
+        auto command = [a.queue commandBuffer];
+        auto blit = [command blitCommandEncoder];
+        [blit generateMipmapsForTexture:image];
+        [blit endEncoding];
+        [command commit];
+    }
+    return image;
+}
+
+id<MTLTexture> image(Assets &a, const uint8_t *src, size_t length, bool srgb = true) {
+    int w, h;
+    const bool webp = WebPGetInfo(src, length, &w, &h);
+    if ((!webp && !stbi_info_from_memory(src, int(length), &w, &h, nullptr)) ||
+        w <= 0 || h <= 0 || uint64_t(w) * h > 64u * 1024u * 1024u)
+        throw std::runtime_error("Invalid texture dimensions");
+    std::unique_ptr<uint8_t, void(*)(void*)> pixels(
+        webp ? WebPDecodeRGBA(src, length, &w, &h) : stbi_load_from_memory(src, int(length), &w, &h, nullptr, 4),
+        webp ? &WebPFree : &stbi_image_free);
+    if (!pixels) throw std::runtime_error("Texture decode failed");
+    return upload(a, pixels.get(), w, h, srgb);
+}
+
+struct Loader {
+    Assets &assets;
+    Model output;
+    fs::path file;
+    std::vector<Vertex> vertices;
+    std::vector<uint32_t> indices;
+    std::map<const cgltf_image *, id<MTLTexture>> textures;
+    std::map<std::string, Draw> deckMaterials;
+    json::Value profile, materials, deck;
+    std::map<std::string, std::array<float, 3>> pivots;
+    bool outpost = false;
+
+    explicit Loader(Assets &a) : assets(a) {}
+
+    id<MTLTexture> texture(const cgltf_texture *tex) {
+        auto img = resolveTextureImage(tex);
+        if (!img) return assets.white;
+        auto &cached = textures[img];
+        if (cached) return cached;
+        if (img->buffer_view) {
+            cached = image(assets, cgltf_buffer_view_data(img->buffer_view), img->buffer_view->size);
+        } else if (img->uri) {
+            const auto path = resolveImageUriPath(file.parent_path(), img->uri);
+            if (!isInside(profile.isNull() ? assets.root : file.parent_path().parent_path(), path))
+                throw std::runtime_error("Texture outside asset root");
+            const auto data = readBinary(path);
+            cached = image(assets, data.data(), data.size());
+        } else throw std::runtime_error("Invalid texture");
+        return cached;
+    }
+
+    Draw surface(const cgltf_material *mat, unsigned bone, int rotor) {
+        Draw d;
+        d.albedo = assets.white;
+        d.color = {.25f, .25f, .25f, 1.f};
+        d.joint = bone;
+        if (!mat) return d;
+        const auto &p = mat->pbr_metallic_roughness;
+        for (int k = 0; k < 4; ++k) d.color[k] = p.base_color_factor[k];
+        for (int k = 0; k < 3; ++k) d.emission[k] = mat->emissive_factor[k];
+        d.emission.w = mat->has_emissive_strength ? mat->emissive_strength.emissive_strength : 1.f;
+        d.roughness = p.roughness_factor;
+        d.metallic = p.metallic_factor;
+        if (p.base_color_texture.texture) d.albedo = texture(p.base_color_texture.texture);
+        const std::string name = mat->name ? mat->name : "";
+        d.group = field(field(field(materials, "materials"), name.c_str()), "materialGroup").asString();
+        if (mat->extras.data && profile.isNull()) {
+            auto e = json::parse(mat->extras.data);
+            d.joint = unsigned(field(e, "joint").asInt());
+            d.role = field(e, "lightRole").asInt();
+            d.team = std::clamp(field(e, "team").asInt(), 0, 1);
+            d.slot = std::clamp(field(e, "slot").asInt(), 0, 36);
+            if (outpost) d.joint = rotor > 0 ? OutpostRedGroup : OutpostFootGroup;
+            if (d.joint >= PropTransformCount) throw std::runtime_error("Invalid prop joint");
+        }
+        if (name.find("Perimeter filtered") == 0) d.group = "net";
+        if (!deck.isNull()) deckMaterials[name] = d;
+        return d;
+    }
+
+    void loadNode(cgltf_node *node, int parent, int rotor) {
+        const std::string name = node->name ? node->name : "";
+        if (name == "rotor_armor") rotor = 1;
+        else if (name == "static_base") rotor = 0;
+        float transform[16]{}, normals[9]{};
+        int current = parent;
+        if (profile.isNull()) cgltf_node_transform_world(node, transform);
+        else {
+            cgltf_node_transform_local(node, transform);
+            if (!name.empty() || parent < 0 || node->children_count) {
+                Bone bone;
+                bone.name = name;
+                bone.parent = parent;
+                rig::bindNode(profile, materials, bone);
+                if (parent >= 0) {
+                    const auto pivot = pivots.find(name);
+                    for (unsigned k = 0; k < 3; ++k) {
+                        bone.pivot[k] = pivot == pivots.end() ? transform[12+k] : pivot->second[k];
+                        transform[12+k] -= bone.pivot[k];
+                    }
+                }
+                current = int(output.bones.size());
+                output.bones.push_back(bone);
+            }
+        }
+        if (node->mesh) {
+            if (!computeNormalMatrix(transform, normals)) throw std::runtime_error("Invalid GLB transform");
+            for (size_t i = 0; i < node->mesh->primitives_count; ++i) {
+                auto &p = node->mesh->primitives[i];
+                if (p.type != cgltf_primitive_type_triangles || !p.indices) throw std::runtime_error("Expected indexed triangles");
+                auto pos = cgltf_find_accessor(&p, cgltf_attribute_type_position, 0);
+                auto normal = cgltf_find_accessor(&p, cgltf_attribute_type_normal, 0);
+                auto uv = cgltf_find_accessor(&p, cgltf_attribute_type_texcoord, 0);
+                if (!pos || !normal) throw std::runtime_error("Missing positions or normals");
+                Draw d = surface(p.material, std::max(current, 0), rotor);
+                const auto base = vertices.size();
+                vertices.resize(base + pos->count);
+                for (size_t j = 0; j < pos->count; ++j) {
+                    auto &v = vertices[base + j];
+                    if (!cgltf_accessor_read_float(pos, j, v.pos, 3) ||
+                        !cgltf_accessor_read_float(normal, j, v.normal, 3) ||
+                        (uv && !cgltf_accessor_read_float(uv, j, v.uv, 2)))
+                        throw std::runtime_error("Invalid GLB attributes");
+                    transformVertexAffine(v.pos, v.normal, transform, normals);
+                }
+                d.first = uint32_t(indices.size());
+                const auto &remove = field(field(deck, "remove"), p.material && p.material->name ? p.material->name : "").asArray();
+                size_t range = 0;
+                for (size_t k = 0; k < p.indices->count; ++k) {
+                    while (range < remove.size()) {
+                        const auto &pair = remove[range].asArray();
+                        if (pair.size() != 2) throw std::runtime_error("Invalid deck range");
+                        if (k / 3 < size_t(pair[0].asInt() + pair[1].asInt())) break;
+                        ++range;
+                    }
+                    if (range < remove.size() && k / 3 >= size_t(remove[range].asArray()[0].asInt())) continue;
+                    auto idx = cgltf_accessor_read_index(p.indices, k);
+                    if (idx >= pos->count) throw std::runtime_error("Invalid GLB index");
+                    indices.push_back(uint32_t(base + idx));
+                }
+                d.count = uint32_t(indices.size()) - d.first;
+                if (!d.count) continue;
+                output.draws.push_back(d);
+                if (outpost) {
+                    ++d.joint;
+                    d.team = 1;
+                    output.draws.push_back(d);
+                }
+            }
+        }
+        for (size_t i = 0; i < node->children_count; ++i) loadNode(node->children[i], current, rotor);
+    }
+
+    void patches() {
+        const auto png = readBinary(file.parent_path() / "floor-print.png");
+        output.atlas = image(assets, png.data(), png.size(), false);
+        const float scale = float(field(deck, "pixelsPerMetre").asDouble());
+        const float width = float(output.atlas.width), height = float(output.atlas.height);
+        for (const auto &patch : field(deck, "patches").asArray()) {
+            auto d = deckMaterials.at(field(patch, "material").asString());
+            const auto &plane = field(patch, "plane").asArray(), &offset = field(patch, "offset").asArray();
+            if (plane.size() != 3 || offset.size() != 2) throw std::runtime_error("Invalid floor patch");
+            const float nx = plane[0].asDouble(), nz = plane[1].asDouble(), pd = plane[2].asDouble();
+            d.paint = {scale / width, scale / height, float(offset[0].asDouble()) / width, float(offset[1].asDouble()) / height};
+            d.first = uint32_t(indices.size());
+            for (const auto &v : field(patch, "vertices").asArray()) {
+                const auto &xz = v.asArray();
+                if (xz.size() != 2) throw std::runtime_error("Invalid floor coordinate");
+                const float x = xz[0].asDouble(), z = xz[1].asDouble();
+                indices.push_back(uint32_t(vertices.size()));
+                vertices.push_back({{x, pd - nx*x - nz*z, z}, {nx, 1, nz}, {x*1.4f, z*1.4f}});
+            }
+            d.count = uint32_t(indices.size()) - d.first;
+            output.draws.push_back(d);
+        }
+    }
+
+    Model load(const fs::path &path) {
+        file = path;
+        output.atlas = assets.white;
+        if (path.filename() == "field.glb" && fs::is_regular_file(path.parent_path() / "floor-print.json"))
+            deck = readManifest(path.parent_path() / "floor-print.json");
+        outpost = path.filename() == "outpost.glb";
+        cgltf_options options{};
+        options.file.read = readGltfFile;
+        cgltf_data *parsed = nullptr;
+        if (cgltf_parse_file(&options, file.c_str(), &parsed) != cgltf_result_success)
+            throw std::runtime_error("Cannot parse " + file.string());
+        std::unique_ptr<cgltf_data, decltype(&cgltf_free)> guard(parsed, cgltf_free);
+        for (size_t i = 0; i < parsed->buffers_count; ++i)
+            if (parsed->buffers[i].uri) throw std::runtime_error("External GLB buffer");
+        if (cgltf_load_buffers(&options, parsed, file.c_str()) != cgltf_result_success)
+            throw std::runtime_error("Cannot load " + file.string());
+        decodeMeshoptBuffers(parsed);
+        if (cgltf_validate(parsed) != cgltf_result_success || !parsed->scenes_count)
+            throw std::runtime_error("Invalid GLB " + file.string());
+        auto scene = parsed->scene ? parsed->scene : parsed->scenes;
+        for (size_t i = 0; i < scene->nodes_count; ++i) loadNode(scene->nodes[i], -1, -1);
+        output.traceCount = indices.size() / 3;
+        if (!deck.isNull()) patches();
+        if (vertices.empty() || indices.empty()) throw std::runtime_error("Empty GLB " + file.string());
+        output.vertices = [assets.device newBufferWithBytes:vertices.data() length:vertices.size() * sizeof(Vertex) options:MTLResourceStorageModeShared];
+        output.indices = [assets.device newBufferWithBytes:indices.data() length:indices.size() * sizeof(uint32_t) options:MTLResourceStorageModeShared];
+        if (!output.vertices || !output.indices) throw std::runtime_error("Metal mesh allocation failed");
+        return std::move(output);
+    }
+};
+} // namespace
+
+void Assets::load(const fs::path &path) {
+    const auto dir = path.parent_path();
+    root = dir.parent_path().parent_path();
+    if (!white) {
+        const uint8_t rgba[] = {255, 255, 255, 255};
+        white = upload(*this, rgba, 1, 1, true);
+    }
+    field = Loader(*this).load(path);
+    perimeter = {};
+    if (fs::is_regular_file(dir / "perimeter.glb")) perimeter = Loader(*this).load(dir / "perimeter.glb");
+    props.clear();
+    assembly = {};
+    if (fs::is_regular_file(dir / "physics/props.xml")) {
+        assembly = mjcf::load(dir / "physics/props.xml");
+        for (const auto &name : {"base", "energy", "core", "station", "outpost"})
+            props.push_back(Loader(*this).load(dir / "props" / (std::string(name) + ".glb")));
+    }
+    const auto stadium = root / "environments/default_studio/stadium.glb";
+    if (!venue.vertices && fs::is_regular_file(stadium)) venue = Loader(*this).load(stadium);
+}
+const Model *Assets::robot(const std::string &id) {
+    if (auto it = robots.find(id); it != robots.end()) return &it->second;
+    const auto folder = root / "robots" / id;
+    if (!fs::is_regular_file(folder / "robot.json")) return nullptr;
+    Loader loader(*this);
+    loader.profile = readManifest(packageFile(folder, "robot.json"));
+    if (rig::field(loader.profile, "profileId").asString() != id) throw std::runtime_error("Unexpected robot package");
+    loader.materials = readManifest(packageFile(folder, rig::field(loader.profile, "materialsPath").asString()));
+    loader.pivots = rig::readRobotXmlPivots(folder, loader.profile);
+    return &robots.emplace(id, loader.load(packageFile(folder, rig::field(loader.profile, "visualPath").asString()))).first->second;
+}
+} // namespace render::metal

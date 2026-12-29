@@ -1,0 +1,69 @@
+#pragma once
+#include "platform/host.hpp"
+#include "quality.hpp"
+#include <array>
+#include <map>
+
+struct IndustrialView;
+struct Camera {
+    const IndustrialView *pose = nullptr;
+    std::array<float, 3> pos{};
+    float yaw = 0, pitch = 0, speed = 5, focal = 1.75f;
+    void preset(int);
+    void presetWithFov(int, float fovDeg);
+    void setFovDeg(float fovDeg);
+    void update(const render::platform::InputState &, float);
+};
+
+struct IndustrialView {
+    std::array<float, 3> eye{}, right{}, up{}, forward{};
+    std::string owner;
+};
+
+struct CameraProfile {
+    int preset = 0;
+    float exposureMs = 2.f;
+    bool stadium = true;
+    int inspection = 0;
+    float illumination = 1.f;
+    RaySettings rays;
+    Imaging imaging;
+    int plateMaterial = 0, cncMaterial = 0;
+};
+
+// Renderer IPC: same numeric values as SimMaster.Physics.RobotLedState and props.hlsli.
+enum class RobotLedState { Normal, Buff, Invulnerable, Offline, Off, Warning, Healing, Respawning, Penalty };
+
+struct RobotRenderState {
+    std::string id;
+    std::string profileId;
+    std::vector<float> jointPositions;
+    int team = 0; // 0 = Red, 1 = Blue
+    bool visible = true;
+    bool lightsOn = true;
+    bool hidePitchInFpv = false;
+    int unitNumber = 3;
+    float hp = 200.f;
+    float maxHp = 200.f;
+    float hpRatio = 1.f;
+    float respawnProgress = 0.f;
+    RobotLedState ledState = RobotLedState::Normal;
+    std::array<float, 3> chassisPos{0.f, 0.20f, 0.f};
+    float chassisYaw = 0.f;
+    float chassisPitch = 0.f;
+    float chassisRoll = 0.f;
+};
+
+inline constexpr unsigned MaxRestingSlots = 1500;
+
+struct ProjectileRenderState {
+    float spawnClockSec = 0.f;
+    std::array<float, 3> velocity{};
+    float impactAge = -1.f;
+    std::array<float, 3> position{};
+    float radius = 0.0084f;
+    float ageSeconds = 0.f;
+    float restingAgeSeconds = 0.f;
+    bool sleeping = false;
+    bool luminous = true;
+};

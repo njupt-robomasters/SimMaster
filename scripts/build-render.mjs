@@ -5,10 +5,11 @@
  *
  * Stages platform deliverables into `build/render/<rid>/`:
  *   - `win-x64`  (D3D12):  `render.exe`, `dxcompiler.dll`, `dxil.dll`
+ *   - `osx-arm64` (Metal): `render` (Mach-O binary, chmod 0755)
  *   - `linux-x64` (Vulkan): `render` (ELF binary, chmod 0755)
  *
  * Usage:
- *   node scripts/build-render.mjs [--rid win-x64|linux-x64]
+ *   node scripts/build-render.mjs [--rid win-x64|linux-x64|osx-arm64]
  *                                 [--configuration Release|Debug]
  *                                 [--build-dir <path>]
  *                                 [--out <path>]
@@ -43,6 +44,14 @@ export const SUPPORTED_RIDS = {
     requiredFiles: ['render.exe', 'dxcompiler.dll', 'dxil.dll'],
     isPosix: false,
   },
+  'osx-arm64': {
+    platform: 'darwin',
+    platformDir: 'macos',
+    backend: 'Metal',
+    binaryName: 'render',
+    requiredFiles: ['render'],
+    isPosix: true,
+  },
   'linux-x64': {
     platform: 'linux',
     platformDir: 'linux',
@@ -54,10 +63,11 @@ export const SUPPORTED_RIDS = {
 };
 
 export function detectHostRid() {
+  if (process.platform === 'darwin' && process.arch === 'arm64') return 'osx-arm64';
   if (process.platform === 'win32') return 'win-x64';
   if (process.platform === 'linux') return 'linux-x64';
   throw new Error(
-    `Host platform "${process.platform}" is not supported for native Render builds (supported: win-x64, linux-x64).`,
+    `Host platform "${process.platform}" is not supported for native Render builds (supported: win-x64, linux-x64, osx-arm64).`,
   );
 }
 
@@ -502,7 +512,7 @@ function prepareWindowsToolchain(baseEnv) {
   };
 }
 
-function prepareLinuxToolchain(baseEnv) {
+function preparePosixToolchain(baseEnv) {
   const env = { ...baseEnv };
   const cmake = findExecutableInEnv(['cmake'], env, 'linux');
   const ninja = findExecutableInEnv(['ninja'], env, 'linux');
@@ -527,7 +537,7 @@ function prepareLinuxToolchain(baseEnv) {
     }
   }
 
-  if (process.platform === 'linux') {
+  if (process.platform === 'linux' || process.platform === 'darwin') {
     if (!cmake) {
       throw new Error('CMake was not found on PATH. Install cmake (e.g. apt-get install cmake).');
     }
@@ -536,7 +546,7 @@ function prepareLinuxToolchain(baseEnv) {
     }
   }
 
-  const useNinja = Boolean(ninja) || process.platform !== 'linux';
+  const useNinja = Boolean(ninja) || process.platform === 'win32';
   const generator = useNinja ? 'Ninja' : 'Unix Makefiles';
 
   return {
@@ -672,6 +682,7 @@ function buildCmakeConfigureArgs(opts, toolchain, cachedDepsOverrides) {
     args.push(`-DCMAKE_CXX_COMPILER=${toolchain.cxxCompiler}`);
   }
 
+  if (opts.rid === 'osx-arm64') args.push('-DCMAKE_OSX_ARCHITECTURES=arm64');
   if (opts.rid === 'linux-x64' && toolchain.ccache) {
     args.push(`-DCMAKE_C_COMPILER_LAUNCHER=${toolchain.ccache}`);
     args.push(`-DCMAKE_CXX_COMPILER_LAUNCHER=${toolchain.ccache}`);
@@ -768,6 +779,11 @@ export function stageAndVerifyOutputs(opts, isMultiConfig) {
       if (!magic.equals(PE_MAGIC)) {
         throw new Error(`Staged Windows binary ${dst} failed PE magic verification (expected MZ).`);
       }
+    } else if (rid === 'osx-arm64') {
+      const header = readMagicHeader(dst, 8);
+      if (header.length !== 8 || header.readUInt32LE(0) !== 0xfeedfacf || header.readUInt32LE(4) !== 0x0100000c) {
+        throw new Error(`Staged macOS binary ${dst} must be an arm64 Mach-O executable.`);
+      }
     } else if (rid === 'linux-x64') {
       const magic = readMagicHeader(dst, 4);
       if (!magic.equals(ELF_MAGIC)) {
@@ -805,7 +821,7 @@ function formatSizeMB(bytes) {
 }
 
 function printHelp() {
-  let defaultRid = 'win-x64 | linux-x64';
+  let defaultRid = 'win-x64 | linux-x64 | osx-arm64';
   try {
     defaultRid = detectHostRid();
   } catch {
@@ -816,7 +832,7 @@ function printHelp() {
       'Usage: node scripts/build-render.mjs [options]',
       '',
       'Options:',
-      `  --rid, -r <rid>             Target RID: win-x64 | linux-x64 (default: ${defaultRid})`,
+      `  --rid, -r <rid>             Target RID: win-x64 | linux-x64 | osx-arm64 (default: ${defaultRid})`,
       '  --configuration, -c <cfg>   Build configuration: Release | Debug (default: Release)',
       '  --build-dir <path>          CMake build directory (default: build/render/<rid>/cmake)',
       '  --out, -o <path>            Staged output directory (default: build/render/<rid>)',
@@ -867,7 +883,7 @@ function main() {
             activationNote: 'dry-run (non-Windows host)',
           }
         : prepareWindowsToolchain(process.env)
-      : prepareLinuxToolchain(process.env);
+      : preparePosixToolchain(process.env);
 
   const cmakeListsSha256 = computeFileSha256(RENDER_CMAKE_LISTS);
   const cachedDepsOverrides = findCachedDepsOverrides(opts.buildDir, cmakeListsSha256, opts.cacheRoot);

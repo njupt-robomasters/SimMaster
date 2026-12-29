@@ -1,6 +1,7 @@
 #pragma once
 #include "file_io.hpp"
-#include "frame_delay.hpp"
+#include "cli.hpp"
+#include "host.hpp"
 #include "logger.hpp"
 #include "options.hpp"
 #include "platform/platform.hpp"
@@ -43,69 +44,25 @@ inline std::pair<unsigned, unsigned> internalRenderSize(unsigned outWidth, unsig
     return {rw, rh};
 }
 
-struct CliArgs {
-    bool listAdapters = false;
-    bool headless = false;
-    bool showUi = false;
-    bool noUi = false;
-    bool noActivate = false;
-    bool dx12Debug = false;
-    bool allowSoftwareAdapter = false;
-    bool rtFullRes = false;
-    uint16_t hostPort = 0;
-    std::string sessionToken;
-    std::string adapter = "auto";
-    std::filesystem::path configDir;
-    std::filesystem::path logDir;
-    std::filesystem::path cacheDir;
-    std::filesystem::path assetsDir;
-    bool hasLogLevel = false;
-    LogLevel logLevel = LogLevel::Info;
-    int logMaxMb = -1;
-    int logRetentionDays = -1;
-    std::filesystem::path assetPath;
-    std::string arenaId = "rmuc2027_7v7";
-    std::filesystem::path capturePath;
-    unsigned width = 1280, height = 720;
-    bool sizeSpecified = false;
-    bool tierSpecified = false;
-    int tier = 2;
-    int rt = -1; // -1 = auto
-    int camera = 1;
-    int view = 1;
-    int venue = 0;
-    int preset = 0;
-    int detailPanel = 0; // 1=quality, 2=ray, 3=imaging
-    int hintPreview = 0;
-    int propsPanel = -1; // 0..4 opens props panel on that tab
-    int rtAoSamples = -1;
-    std::string msaaOverride;
-    float advanceSec = 0.f;
-    std::string propEvents;
-};
-
 struct OffscreenTargets {
-    FrameDelay video;
     Diligent::RefCntAutoPtr<Diligent::ITexture> color;
     Diligent::RefCntAutoPtr<Diligent::ITexture> depth;
     std::array<Diligent::RefCntAutoPtr<Diligent::ITexture>, 2> staging;
     std::array<Diligent::RefCntAutoPtr<Diligent::IFence>, 2> fence;
     std::array<Diligent::Uint64, 2> fenceValue{0, 0};
-    std::array<bool, 2> slotPending{false, false};
+    std::array<std::shared_ptr<IFrameTransport>, 2> pending;
+    std::array<uint64_t, 2> stamps{};
     int writeSlot = 0;
     unsigned width = 0, height = 0;
 
-    struct ReadbackStatus {
-        platform::FenceWaitResult result = platform::FenceWaitResult::Completed;
-        double readbackMs = 0.0;
-    };
-
     void releaseAll(platform::GraphicsContext &g);
     void ensure(platform::GraphicsContext &g, unsigned w, unsigned h, bool needStaging);
-    platform::FenceWaitResult copyToSharedMemorySync(platform::GraphicsContext &g, platform::SharedFramebuffer &shm);
-    ReadbackStatus submitAndReadbackAsync(platform::GraphicsContext &g, platform::SharedFramebuffer &shm, int delayMs);
+    void submit(platform::GraphicsContext &g, std::shared_ptr<IFrameTransport> sink, uint64_t stamp);
+    void poll(platform::GraphicsContext &g);
+    void drain(platform::GraphicsContext &g, int slot, bool wait);
 };
 
+std::vector<Adapter> describeDiligent(const std::vector<platform::AdapterInfo> &devices);
 platform::AdapterInfo selectAdapter(const std::vector<platform::AdapterInfo> &adapters, const std::string &choice);
 void captureTextureToFile(platform::GraphicsContext &g, Diligent::ITexture *source, const std::filesystem::path &path);
 std::filesystem::path resolveArenaAssetPath(const std::filesystem::path &assetsRoot, const std::string &arenaId,

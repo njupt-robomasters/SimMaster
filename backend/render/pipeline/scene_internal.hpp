@@ -44,25 +44,11 @@ struct BoneSlotGpu {
     Vec meta; // x = robot index, y = moved flag, z = reserved, w = unit number
 };
 
-struct RobotBarGpu {
-    Vec anchorAndVisible; // world xyz above turret, w = visible (1/0)
-    Vec hpAndMeta;        // x = hpRatio [0..1], y = team (0/1), z = unitNumber (0..9, 7=AI), w = offline (0/1)
-    Vec extra;            // x = segmentCount (4..10)
-};
-
 struct ProjectileGpu {
     Vec positionAndRadius;
     Vec velocityAndImpactAge;
     Vec colorAndIntensity;
     Vec state;
-};
-
-inline constexpr unsigned MaxDebugLines = 4096;
-
-struct DebugLineGpu {
-    Vec p0AndWidth;
-    Vec p1AndStyle;
-    Vec color;
 };
 
 struct RobotDrawItem {
@@ -117,7 +103,6 @@ struct Scene::Impl {
     using BoneSlotGpu = render::scene_detail::BoneSlotGpu;
     using RobotDrawItem = render::scene_detail::RobotDrawItem;
     using ProjectileGpu = render::scene_detail::ProjectileGpu;
-    using DebugLineGpu = render::scene_detail::DebugLineGpu;
     using Pass = render::scene_detail::Pass;
 
     struct MaterialBindings {
@@ -216,12 +201,6 @@ struct Scene::Impl {
     Diligent::RefCntAutoPtr<Diligent::IBuffer> frame;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> boneBuffer;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> instanceSlotBuffer;
-    Diligent::RefCntAutoPtr<Diligent::IBuffer> overheadBarBuffer;
-    unsigned activeOverheadBarCount = 0;
-    Diligent::RefCntAutoPtr<Diligent::IBuffer> debugLineBuffer;
-    std::vector<DebugIndicatorLine> debugLines;
-    unsigned activeDebugLineCount = 0;
-    bool debugLinesDirty = false;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> projectileBuffer;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> restingBuffer;
     float renderClockSec = 0.f;
@@ -235,7 +214,7 @@ struct Scene::Impl {
     std::vector<RobotDrawItem> frameRobotTransparentDraws;
     std::vector<RobotBlasInstance> frameRobotBlas;
     Pass geometry, depthOnly, depthPrePass, depthPreCutout, shadowPass, light, lightCutout, transparent, meterPass, bloomPass, output;
-    Pass sensorPass, forward, forwardCutout, debug, displayPass, resolvePass, studioFloor, overheadBarPass, debugLinePass, projectilePass, restingPass;
+    Pass sensorPass, forward, forwardCutout, debug, displayPass, resolvePass, studioFloor, projectilePass, restingPass;
     struct BloomMip {
         Pass reduce, reconstruct;
         Diligent::RefCntAutoPtr<Diligent::ITexture> highlights, filtered;
@@ -339,16 +318,12 @@ struct Scene::Impl {
     void allocateGeometry(unsigned w, unsigned h);
     void fullscreen(Pass &pass, Diligent::ITextureView *target);
 
-    // scene_robots.cpp: robot skeletal evaluation, GPU bone upload, 3D overhead bars & draw submission
+    // scene_robots.cpp: robot skeletal evaluation, GPU bone upload & draw submission
     void initRobotBuffers();
     void initProjectileBuffers();
     bool prepareRobotsForFrame(Frame &f, const IndustrialView *sensor);
     void drawRobotParts(const std::vector<RobotDrawItem> &items, Pass &pass,
                         const std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> *bindings = nullptr);
-    void ensureOverheadBarPass();
-    void drawOverheadBars(Diligent::ITextureView *target, unsigned outW, unsigned outH);
-    void ensureDebugLinePass();
-    void drawDebugLines(Diligent::ITextureView *target, unsigned outW, unsigned outH);
     void ensureProjectilePass(Pass &pass, bool resting);
     void drawProjectiles(Diligent::ITextureView *target, Diligent::ITextureView *depth, bool resting);
 

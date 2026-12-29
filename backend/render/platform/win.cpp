@@ -485,10 +485,12 @@ std::vector<AdapterInfo> enumerateAdapters(bool enableDebugLayer, bool allowSoft
         if (FAILED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), nullptr)))
             continue;
         if (id >= count) break;
-        AdapterInfo item{id, devices[id], 0};
+        AdapterInfo item{id, devices[id], 0, 0, {}};
         ++id;
         DXGI_ADAPTER_DESC1 desc{};
         if (FAILED(adapter->GetDesc1(&desc)) || (desc.Flags & DXGI_ADAPTER_FLAG_REMOTE)) continue;
+        item.luid = (static_cast<uint64_t>(static_cast<uint32_t>(desc.AdapterLuid.HighPart)) << 32) | desc.AdapterLuid.LowPart;
+        item.hardwareId = "dxgi:" + std::to_string(item.luid);
         if (item.info.Type == ADAPTER_TYPE_SOFTWARE || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
             if (!allowSoftware) continue;
             item.info.Type = ADAPTER_TYPE_SOFTWARE;
@@ -496,7 +498,6 @@ std::vector<AdapterInfo> enumerateAdapters(bool enableDebugLayer, bool allowSoft
             continue;
         }
         if (item.info.Type != ADAPTER_TYPE_DISCRETE && item.info.Type != ADAPTER_TYPE_INTEGRATED) continue;
-        item.luid = (static_cast<uint64_t>(static_cast<uint32_t>(desc.AdapterLuid.HighPart)) << 32) | desc.AdapterLuid.LowPart;
         item.dedicatedVramBytes = desc.DedicatedVideoMemory
                                       ? static_cast<uint64_t>(desc.DedicatedVideoMemory)
                                       : (item.info.Memory.LocalMemory ? item.info.Memory.LocalMemory : item.info.Memory.UnifiedMemory);
@@ -535,6 +536,11 @@ void createGraphicsDevice(const AdapterInfo &adapter, bool /*enableDebugLayer*/,
     if (!out.device || !out.context) throw std::runtime_error("D3D12 device creation failed");
     if (out.device->GetAdapterInfo().Type == ADAPTER_TYPE_SOFTWARE && adapter.info.Type != ADAPTER_TYPE_SOFTWARE)
         throw std::runtime_error("Driver substituted WARP for a requested hardware adapter");
+    RefCntAutoPtr<IRenderDeviceD3D12> native{out.device.RawPtr(), IID_RenderDeviceD3D12};
+    if (!native) throw std::runtime_error("Missing D3D12 device");
+    const auto id = native->GetD3D12Device()->GetAdapterLuid();
+    const auto luid = (static_cast<uint64_t>(static_cast<uint32_t>(id.HighPart)) << 32) | id.LowPart;
+    if (adapter.luid != luid) throw std::runtime_error("DXGI adapter changed during initialization");
     out.backendName = "D3D12";
 }
 

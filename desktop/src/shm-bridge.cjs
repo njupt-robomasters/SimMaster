@@ -19,8 +19,8 @@ const fs = require('node:fs');
  *   32..39: uint64 frameSeq   (atomic monotonic sequence)
  *   40..43: uint32 activeSlot (0 or 1; matches frameSeq & 1)
  *   44..47: uint32 flags
- *   48..55: uint64 timestamp0 (simulation ns for slot 0)
- *   56..63: uint64 timestamp1 (simulation ns for slot 1)
+ *   48..55: uint64 timestamp0 (viewport epoch:cameraSeq for slot 0, flags & 2)
+ *   56..63: uint64 timestamp1 (viewport epoch:cameraSeq for slot 1, flags & 2)
  */
 
 const SHM_MAGIC = 0x534d4642;
@@ -348,12 +348,12 @@ class NativeSharedFramebufferReader {
       return true;
     }
 
-    if (this.platform === 'linux') {
+    if (this.platform === 'linux' || this.platform === 'darwin') {
       if (!this._posix) {
-        const libc = this._koffi.load('libc.so.6');
+        const libc = this._koffi.load(this.platform === 'darwin' ? '/usr/lib/libSystem.B.dylib' : 'libc.so.6');
         let rt;
         try {
-          rt = this._koffi.load('librt.so.1');
+          rt = this.platform === 'darwin' ? libc : this._koffi.load('librt.so.1');
         } catch {
           rt = libc;
         }
@@ -378,7 +378,7 @@ class NativeSharedFramebufferReader {
     const srcAddr = this._baseAddr + BigInt(byteOffset);
     if (this.platform === 'win32' && this._win32) {
       this._win32.RtlMoveMemory(dstUint8, srcAddr, byteLength);
-    } else if (this.platform === 'linux' && this._posix) {
+    } else if (this._posix) {
       this._posix.memcpy(dstUint8, srcAddr, byteLength);
     }
   }
@@ -425,7 +425,7 @@ class NativeSharedFramebufferReader {
           return false;
         }
         this._handle = handle;
-      } else if (this.platform === 'linux') {
+      } else if (this.platform === 'linux' || this.platform === 'darwin') {
         const posixName = normalizePosixShmName(name);
         const fd = this._posix.shm_open(posixName, POSIX_O_RDONLY, 0);
         if (fd < 0) {
@@ -610,7 +610,7 @@ class NativeSharedFramebufferReader {
       try {
         if (this.platform === 'win32' && this._win32) {
           this._win32.UnmapViewOfFile(this._ptr);
-        } else if (this.platform === 'linux' && this._posix) {
+        } else if (this._posix) {
           this._posix.munmap(this._ptr, this._totalBytes);
         }
       } catch {

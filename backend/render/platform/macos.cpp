@@ -1,4 +1,4 @@
-#include "platform.hpp"
+#include "host.hpp"
 #include "logger.hpp"
 
 #include <arpa/inet.h>
@@ -15,54 +15,9 @@
 #include <stdexcept>
 #include <thread>
 
-// macOS platform adapter (Metal + Cocoa window interface reserved for future macOS activation).
 namespace render::platform {
 
-struct NativeWindow::Impl {
-    Diligent::NativeWindow native{};
-    unsigned w = 1280, h = 720;
-};
-
-NativeWindow::NativeWindow(unsigned width, unsigned height, bool, bool, bool) : impl_(std::make_unique<Impl>()) {
-    impl_->w = width;
-    impl_->h = height;
-    throw std::runtime_error("macOS Cocoa window host is reserved and not yet implemented");
-}
-NativeWindow::~NativeWindow() = default;
-bool NativeWindow::poll() { return false; }
-void NativeWindow::showAfterFirstFrame(bool) {}
-InputState NativeWindow::consumeInput() { return {}; }
-std::pair<unsigned, unsigned> NativeWindow::size() const { return {impl_->w, impl_->h}; }
-float NativeWindow::dpiScale() const { return 1.f; }
-double NativeWindow::displayRefreshHz() { return 60.0; }
-void NativeWindow::setTitle(const std::string &) {}
-void NativeWindow::setUiEnabled(bool) {}
-void NativeWindow::setUiScale(unsigned, unsigned, unsigned, unsigned) {}
-void NativeWindow::setUiPanelRects(UiRect, UiRect) {}
-void NativeWindow::cancelInput() {}
-const Diligent::NativeWindow &NativeWindow::nativeHandle() const { return impl_->native; }
-
-std::string driverVersion(Diligent::IRenderDevice *) { return "unknown"; }
-
-std::vector<AdapterInfo> enumerateAdapters(bool, bool) {
-    throw std::runtime_error("macOS Metal backend is reserved and not yet implemented");
-}
-void createGraphicsDevice(const AdapterInfo &, bool, GraphicsContext &) {
-    throw std::runtime_error("macOS Metal backend is reserved and not yet implemented");
-}
-void createWindowSwapChain(GraphicsContext &, const NativeWindow &) {
-    throw std::runtime_error("macOS Metal swap chain is reserved and not yet implemented");
-}
-void presentWindowSwapChain(GraphicsContext &, bool) {}
-const char *graphicsBackendLabel() { return "Metal"; }
-FenceWaitResult waitForFence(Diligent::IFence *fence, uint64_t value, uint32_t) {
-    if (!fence) return FenceWaitResult::Completed;
-    fence->Wait(value);
-    const uint64_t completed = fence->GetCompletedValue();
-    if (completed == UINT64_MAX) return FenceWaitResult::DeviceRemoved;
-    return completed >= value ? FenceWaitResult::Completed : FenceWaitResult::Timeout;
-}
-std::string describeDeviceRemovedReason(Diligent::IRenderDevice *) { return {}; }
+std::vector<std::string> commandLine(int argc, char **argv) { return {argv, argv + argc}; }
 void installCrashHandler() {}
 
 bool createExclusiveFile(const std::filesystem::path &path) {
@@ -79,6 +34,7 @@ bool TcpClient::connectLoopback(uint16_t port, int) {
     if (s < 0) return false;
     int nodelay = 1;
     setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+    setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &nodelay, sizeof(nodelay));
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(port);

@@ -34,10 +34,7 @@ platform::AdapterInfo selectAdapter(const std::vector<platform::AdapterInfo> &ad
         for (const auto &adapter : adapters)
             if (adapter.info.Type == type && (choice == "auto" || choice == adapter.typeName())) return adapter;
     }
-    unsigned idx = 0;
-    const auto r = std::from_chars(choice.data(), choice.data() + choice.size(), idx);
-    if (r.ec == std::errc{} && r.ptr == choice.data() + choice.size() && idx < adapters.size())
-        return adapters[idx];
+    for (const auto &adapter : adapters) if (adapter.hardwareId == choice) return adapter;
     throw std::runtime_error("Requested graphics adapter unavailable: " + choice);
 }
 
@@ -69,7 +66,6 @@ void captureTextureToFile(platform::GraphicsContext &g, ITexture *source, const 
 }
 
 void OffscreenTargets::releaseAll(platform::GraphicsContext &g) {
-    video.clear();
     if (g.context) {
         g.context->SetRenderTargets(0, nullptr, nullptr, kSessionTransition);
         g.context->WaitForIdle();
@@ -80,7 +76,7 @@ void OffscreenTargets::releaseAll(platform::GraphicsContext &g) {
         staging[i].Release();
         fence[i].Release();
         fenceValue[i] = 0;
-        slotPending[i] = false;
+        pending[i].reset();
     }
     writeSlot = 0;
     width = height = 0;
@@ -137,89 +133,41 @@ void OffscreenTargets::ensure(platform::GraphicsContext &g, unsigned w, unsigned
     height = h;
 }
 
-platform::FenceWaitResult OffscreenTargets::copyToSharedMemorySync(platform::GraphicsContext &g, platform::SharedFramebuffer &shm) {
-    // Scene load publishes an initial still before the live stream starts.
-    video.clear();
-    if (!color || !staging[0] || !fence[0] || !shm.isValid()) throw std::runtime_error("Incomplete shared framebuffer");
-    g.context->SetRenderTargets(0, nullptr, nullptr, kSessionTransition);
-    g.context->CopyTexture(CopyTextureAttribs{color, kSessionTransition, staging[0], kSessionTransition});
-    const Uint64 sig = ++fenceValue[0];
-    g.context->EnqueueSignal(fence[0], sig);
-    g.context->Flush();
-    const auto waitRes = platform::waitForFence(fence[0], sig, 5000);
-    if (waitRes != platform::FenceWaitResult::Completed) {
-        if (waitRes == platform::FenceWaitResult::DeviceRemoved) {
-            logMsg(LogLevel::Error, "[FATAL] GPU DeviceRemoved during sync frame readback: ",
-                   platform::describeDeviceRemovedReason(g.device));
-        } else {
-            logMsg(LogLevel::Error, "GPU fence wait timed out during sync frame readback (sig=", sig, ")");
-        }
-        return waitRes;
-    }
+void OffscreenTargets::drain(platform::GraphicsContext &g, int slot, bool wait) {
+    if (!pending[slot]) return;
+    if (!wait && fence[slot]->GetCompletedValue() < fenceValue[slot]) return;
+    const auto status = platform::waitForFence(fence[slot], fenceValue[slot], 5000);
+    if (status != platform::FenceWaitResult::Completed)
+        throw std::runtime_error(status == platform::FenceWaitResult::DeviceRemoved ?
+            platform::describeDeviceRemovedReason(g.device) : "GPU fence timeout");
     MappedTextureSubresource map{};
-    g.context->MapTextureSubresource(staging[0], 0, 0, MAP_READ, MAP_FLAG_DO_NOT_WAIT, nullptr, map);
-    if (!map.pData) throw std::runtime_error("GPU readback returned no frame");
-    shm.publishFrame(static_cast<const uint8_t *>(map.pData), static_cast<uint32_t>(map.Stride), false);
-    g.context->UnmapTextureSubresource(staging[0], 0, 0);
-    slotPending[0] = slotPending[1] = false;
-    writeSlot = 0;
-    return platform::FenceWaitResult::Completed;
+    g.context->MapTextureSubresource(staging[slot], 0, 0, MAP_READ, MAP_FLAG_DO_NOT_WAIT, nullptr, map);
+    if (!map.pData) throw std::runtime_error("GPU readback failed");
+    auto sink = std::move(pending[slot]);
+    try {
+        sink->publish(static_cast<const uint8_t *>(map.pData), static_cast<unsigned>(map.Stride), stamps[slot]);
+    } catch (...) {
+        g.context->UnmapTextureSubresource(staging[slot], 0, 0);
+        throw;
+    }
+    g.context->UnmapTextureSubresource(staging[slot], 0, 0);
 }
 
-OffscreenTargets::ReadbackStatus OffscreenTargets::submitAndReadbackAsync(platform::GraphicsContext &g, platform::SharedFramebuffer &shm, int delayMs) {
-    if (!color || !staging[0] || !staging[1] || !fence[0] || !fence[1] || !shm.isValid()) return {};
+void OffscreenTargets::poll(platform::GraphicsContext &g) {
+    drain(g, writeSlot, false);
+    drain(g, 1 - writeSlot, false);
+}
+
+void OffscreenTargets::submit(platform::GraphicsContext &g, std::shared_ptr<IFrameTransport> sink, uint64_t stamp) {
     const int cur = writeSlot;
-    const int prev = 1 - writeSlot;
-
-    if (slotPending[cur]) {
-        const auto curWait = platform::waitForFence(fence[cur], fenceValue[cur], 5000);
-        if (curWait != platform::FenceWaitResult::Completed) {
-            if (curWait == platform::FenceWaitResult::DeviceRemoved) {
-                logMsg(LogLevel::Error, "[FATAL] GPU DeviceRemoved while draining pending slot ", cur, ": ",
-                       platform::describeDeviceRemovedReason(g.device));
-            } else {
-                logMsg(LogLevel::Error, "GPU fence timeout while draining pending slot ", cur);
-            }
-            return {curWait, 0.0};
-        }
-        slotPending[cur] = false;
-    }
-
+    drain(g, cur, true);
     g.context->SetRenderTargets(0, nullptr, nullptr, kSessionTransition);
     g.context->CopyTexture(CopyTextureAttribs{color, kSessionTransition, staging[cur], kSessionTransition});
-    const Uint64 sig = ++fenceValue[cur];
-    g.context->EnqueueSignal(fence[cur], sig);
+    g.context->EnqueueSignal(fence[cur], ++fenceValue[cur]);
     g.context->Flush();
-    slotPending[cur] = true;
-
-    double readbackMs = 0.0;
-    if (slotPending[prev]) {
-        const auto rbStart = Clock::now();
-        const auto prevWait = platform::waitForFence(fence[prev], fenceValue[prev], 5000);
-        if (prevWait != platform::FenceWaitResult::Completed) {
-            if (prevWait == platform::FenceWaitResult::DeviceRemoved) {
-                logMsg(LogLevel::Error, "[FATAL] GPU DeviceRemoved during async readback slot ", prev, ": ",
-                       platform::describeDeviceRemovedReason(g.device));
-            } else {
-                logMsg(LogLevel::Error, "GPU fence timeout during async readback slot ", prev,
-                       " (sig=", fenceValue[prev], ")");
-            }
-            return {prevWait, std::chrono::duration<double, std::milli>(Clock::now() - rbStart).count()};
-        }
-        MappedTextureSubresource map{};
-        g.context->MapTextureSubresource(staging[prev], 0, 0, MAP_READ, MAP_FLAG_DO_NOT_WAIT, nullptr, map);
-        if (map.pData) {
-            const auto publish = [&](const uint8_t *data, unsigned stride) { shm.publishFrame(data, stride); };
-            video.submit(static_cast<const uint8_t *>(map.pData), static_cast<unsigned>(map.Stride),
-                         width * 4, height, delayMs, publish, delayMs ? Clock::now() : Clock::time_point{});
-            g.context->UnmapTextureSubresource(staging[prev], 0, 0);
-        }
-        slotPending[prev] = false;
-        readbackMs = std::chrono::duration<double, std::milli>(Clock::now() - rbStart).count();
-    }
-
-    writeSlot = prev;
-    return {platform::FenceWaitResult::Completed, readbackMs};
+    pending[cur] = std::move(sink);
+    stamps[cur] = stamp;
+    writeSlot = 1 - cur;
 }
 
 fs::path resolveArenaAssetPath(const fs::path &assetsRoot, const std::string &arenaId, const fs::path &overridePath) {

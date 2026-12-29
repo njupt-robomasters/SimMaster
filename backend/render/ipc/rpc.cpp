@@ -3,18 +3,19 @@
 
 namespace render {
 
-bool RpcChannel::connect(uint16_t port, int timeoutMs) {
+bool RpcChannel::connect(uint16_t port, const std::string &token, int timeoutMs) {
     if (!client_.connectLoopback(port, timeoutMs)) {
         logMsg(LogLevel::Error, "Failed to connect JSON-RPC control channel on 127.0.0.1:", port);
         return false;
     }
+    if (!token.empty() && !client_.writeAll(token.data(), token.size())) return false;
     logMsg(LogLevel::Info, "Connected JSON-RPC control channel on 127.0.0.1:", port);
     return true;
 }
 
 void RpcChannel::disconnect() { client_.close(); }
 
-int RpcChannel::tryReceive(json::Value &out, int timeoutMs) {
+int RpcChannel::tryReceive(json::Value &out, std::string &payload, int timeoutMs) {
     if (!client_.isConnected()) return -1;
     const int ready = client_.pollReadable(timeoutMs);
     if (ready == 0) return 0;
@@ -30,23 +31,25 @@ int RpcChannel::tryReceive(json::Value &out, int timeoutMs) {
         disconnect();
         return -1;
     }
-    const uint32_t len = static_cast<uint32_t>(lenBuf[0]) |
+    const uint32_t tag = static_cast<uint32_t>(lenBuf[0]) |
                          (static_cast<uint32_t>(lenBuf[1]) << 8) |
                          (static_cast<uint32_t>(lenBuf[2]) << 16) |
                          (static_cast<uint32_t>(lenBuf[3]) << 24);
+    const uint32_t len = tag & 0x7fffffffu;
     if (len == 0 || len > kMaxMessageBytes) {
         logMsg(LogLevel::Error, "JSON-RPC invalid frame length ", len, " bytes (limit ", kMaxMessageBytes, "); disconnecting");
         disconnect();
         return -1;
     }
 
-    std::string payload(len, '\0');
+    payload.resize(len);
     if (!client_.readExact(payload.data(), len, 5000)) {
         logMsg(LogLevel::Error, "JSON-RPC truncated payload (", len, " bytes); disconnecting");
         disconnect();
         return -1;
     }
 
+    if (tag >> 31) return 2;
     try {
         out = json::parse(payload);
         if (!out.isObject() || !out.find("jsonrpc") || out.find("jsonrpc")->asString() != "2.0") {
@@ -60,6 +63,12 @@ int RpcChannel::tryReceive(json::Value &out, int timeoutMs) {
         disconnect();
         return -1;
     }
+}
+
+bool RpcChannel::sendBinary(const void *header, uint32_t headerBytes, const void *data, uint32_t dataBytes) {
+    const auto tag = 0x80000000u | (headerBytes + dataBytes);
+    return client_.isConnected() && client_.writeAll(&tag, 4) &&
+           client_.writeAll(header, headerBytes) && client_.writeAll(data, dataBytes);
 }
 
 bool RpcChannel::sendMessage(const json::Value &msg) {

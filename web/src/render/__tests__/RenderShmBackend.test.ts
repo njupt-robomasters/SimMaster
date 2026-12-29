@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_RENDER_QUALITY,
-  RobotLedState,
   type EngineStatePushPayload,
   type RenderFrameState,
   type RenderQualityConfig,
@@ -35,75 +34,7 @@ function createMockCanvas(rectWidth = 1000, rectHeight = 500): HTMLCanvasElement
   } as unknown as HTMLCanvasElement;
 }
 
-function createSampleFrame(arenaId = 'rmuc2027_7v7'): RenderFrameState {
-  return {
-    timestampMs: 1234,
-    arenaId,
-    venueId: 'default_studio',
-    cameraMode: 3,
-    mainCamera: {
-      position: { x: 8, y: -6, z: 4 },
-      target: { x: 0, y: 0, z: 0.5 },
-      up: { x: 0, y: 0, z: 1 },
-      fovDeg: 68,
-      nearM: 0.045,
-      farM: 120,
-    },
-    robots: [
-      {
-        robotId: 3,
-        team: 'red',
-        profileId: 'wheel_leg',
-        stickerNumber: 3,
-        position: { x: 1.5, y: 2.0, z: 0.2 },
-        orientation: { x: 0, y: 0, z: 0, w: 1 },
-        joints: { gimbal_yaw_joint: 0.4, gimbal_pitch_joint: -0.1 },
-        gimbalYawRad: 0.4,
-        gimbalPitchRad: -0.1,
-        hp: 180,
-        maxHp: 200,
-        hpRatio: 0.9,
-        respawnProgress: 0,
-        ledState: RobotLedState.Normal,
-        isLocalPlayer: true,
-        isAlive: true,
-      },
-    ],
-    projectiles: [
-      {
-        id: 1,
-        caliberMm: 17,
-        luminous: true,
-        position: { x: 2, y: 0, z: 0.5 },
-        velocity: { x: 24, y: 0, z: 0 },
-        isResting: false,
-      },
-    ],
-    props: {
-      redBaseOpening: 0.5,
-      blueBaseOpening: 0,
-      redBaseHp: 5000,
-      blueBaseHp: 5000,
-      redOutpostAngleRad: 0.3,
-      blueOutpostAngleRad: 0,
-      redOutpostHp: 1000,
-      blueOutpostHp: 1000,
-      redOutpostOwner: 'red',
-      blueOutpostOwner: 'blue',
-      powerRuneAngleRad: 1.2,
-      powerRuneLitMask: 1,
-      powerRuneLockedMask: 0,
-      powerRuneTeam: 'red',
-      stationDoorOpenRed: 0,
-      stationDoorOpenBlue: 0,
-    },
-    quality: {
-      ...DEFAULT_RENDER_QUALITY,
-      mainImaging: { ...DEFAULT_RENDER_QUALITY.mainImaging },
-      aimbotImaging: { ...DEFAULT_RENDER_QUALITY.aimbotImaging },
-    },
-  };
-}
+import { createSampleFrame } from './renderFrameFixture';
 
 function createMockTransport() {
   const pushListeners = new Set<(push: EngineStatePushPayload) => void>();

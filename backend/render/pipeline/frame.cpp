@@ -104,9 +104,9 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
         history = false;
     }
     Frame f{};
-    if (sensor) {
+    if (const auto *pose = sensor ? sensor : cam.pose) {
         const auto vector = [](const auto &v) -> Vec { return {v[0], v[1], v[2], 0.f}; };
-        f.now = {vector(sensor->eye), vector(sensor->right), vector(sensor->up), vector(sensor->forward)};
+        f.now = {vector(pose->eye), vector(pose->right), vector(pose->up), vector(pose->forward)};
     } else {
         f.now = cameraPose(cam);
     }
@@ -484,12 +484,6 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
         }
     } else if (needUpscale) {
         upscaleTo(mapped.RawPtr(), target, optics.preset == 2);
-    }
-    if (view == 1 && activeOverheadBarCount > 0) {
-        drawOverheadBars(target, outWidth, outHeight);
-    }
-    if (!sensor && optics.preset != 2 && activeDebugLineCount > 0) {
-        drawDebugLines(target, outWidth, outHeight);
     }
     profEnd(6);
     if (recordProf) profRecorded[pSlot] = true;

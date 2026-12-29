@@ -35,7 +35,7 @@ ProjectileVertex ProjectileVS(uint vertexId : SV_VertexID, uint instanceId : SV_
     // The 390–410 nm muzzle lamp charges the phosphor before launch. Render its visible
     // yellow-green emission, with a fast initial decay and a weaker, longer afterglow.
     float age = projectile.state.x > 0.5 ? max(0.0, renderClockSec.x - projectile.state.y) : projectile.state.z;
-    float charge = 0.70 * exp2(-age / 0.9) + 0.30 * exp2(-age / 3.5);
+    float charge = projectile.colorAndIntensity.w * (0.70 * exp2(-age / 0.9) + 0.30 * exp2(-age / 3.5));
     float extent = projectile.state.x > 0.5 ? 1.0 : 1.0 + 0.75 * charge;
     corner.y *= extent;
     float along = lerp(-extent - trail, extent, corner.x * 0.5 + 0.5);
@@ -59,7 +59,8 @@ float4 RestingPS(ProjectileVertex input) : SV_Target {
     float z = sqrt(saturate(1.0 - r2));
     float3 n = now.right.xyz * clampedUv.x + now.up.xyz * clampedUv.y - now.forward.xyz * z;
     float diffuse = 0.22 + 0.78 * saturate(dot(n, normalize(float3(-0.25, 1, -0.18))) * 0.8 + 0.2);
-    return float4(float3(73, 78, 41) * diffuse + input.colorAndIntensity.rgb * input.state.y, coverage);
+    float3 base = lerp(float3(73, 78, 41), float3(95, 96, 97), input.state.w);
+    return float4(base * diffuse + input.colorAndIntensity.rgb * input.state.y, coverage);
 }
 
 float4 ProjectilePS(ProjectileVertex input) : SV_Target {
@@ -79,12 +80,14 @@ float4 ProjectilePS(ProjectileVertex input) : SV_Target {
     float diffuse = 0.22 + 0.78 * saturate(dot(normal, overhead) * 0.8 + 0.2);
     float sheen = pow(saturate(dot(normal, normalize(overhead - now.forward.xyz))), 22.0);
     // Pale yellow-green TPU, with a broad dielectric highlight under the arena ceiling lights.
-    float3 body = 100.0 * (float3(0.73, 0.78, 0.41) * diffuse + 0.23 * sheen);
+    float3 base = lerp(float3(0.73, 0.78, 0.41), float3(0.95, 0.96, 0.97), input.state.w);
+    float3 body = 100.0 * (base * diffuse + 0.23 * sheen);
+    if (input.colorAndIntensity.w == 0) return float4(body, coverage * lerp(0.17, 1.0, ball));
     if (radial > 1.0) {
         float halo = pow(saturate((extent - radial) / max(extent - 1.0, 0.001)), 2);
         return float4(input.colorAndIntensity.rgb * charge, 0.32 * charge * halo);
     }
     float3 fluorescence = input.colorAndIntensity.rgb * charge * (0.84 + 0.16 * sphereZ) + float3(1.9, 3.1, 0.35);
     float3 emission = input.colorAndIntensity.rgb * charge;
-    return float4(lerp(emission, body + fluorescence, ball), coverage * lerp(0.85, 1.0, ball));
+    return float4(lerp(emission, body + fluorescence, ball), coverage * lerp(0.85, 1.0, ball) * lerp(1.0, 0.78, input.state.w));
 }
