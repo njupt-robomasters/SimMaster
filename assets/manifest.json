@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.13.0",
-  "generatedAtIso": "2026-12-29T18:44:05.737Z",
+  "generatedAtIso": "2026-12-29T18:50:04.616Z",
   "maxSingleFileBytes": 15018504,
-  "totalBytes": 70576738,
+  "totalBytes": 70578604,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -92,7 +92,7 @@
       "labelKey": "arena.rmul2027_3v3.label",
       "stage": 1,
       "kind": "arena",
-      "totalBytes": 511004,
+      "totalBytes": 512870,
       "fileCount": 4,
       "dependencies": [
         "core",
@@ -435,8 +435,8 @@
     },
     {
       "path": "arenas/rmul2027_3v3/physics/mujoco.xml",
-      "sizeBytes": 9390,
-      "sha256": "ab46a69719f15a0010ab07f37f45789e5cc8ee73422ac8639cf739fe5b7a12cb",
+      "sizeBytes": 11256,
+      "sha256": "768e21eba19f670f9a817fbb161169494e02cf9234beee7e36c2a45e5a33f65e",
       "contentType": "application/xml",
       "bundleId": "arena_rmul2027_3v3",
       "stage": 1,

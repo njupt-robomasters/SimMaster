@@ -109,6 +109,7 @@ export interface WebLocalSessionOptions {
   fetchImpl?: typeof fetch;
   /** Optional callback invoked when MuJoCo WASM initialization or execution fails. */
   onPhysicsError?: (error: PhysicsErrorInfo) => void;
+  onUnfoldBlocked?: () => void;
   /** Report MuJoCo WASM errors to `useAppStore` (physicsError + error Toast) & `offlineLogger` (default: true when WASM enabled). */
   reportPhysicsErrorsToStore?: boolean;
   autoRunLoop?: boolean;
@@ -241,6 +242,7 @@ export class WebLocalSession implements ISimulationSession {
       workerFactory: options.workerFactory,
       fetchImpl: options.fetchImpl,
       onPhysicsError: (err) => this.handlePhysicsError(err),
+      onUnfoldBlocked: options.onUnfoldBlocked,
     });
     this.ballistics = new BallisticsEngine();
     this.clockIsolator = new LocalClockIsolator();

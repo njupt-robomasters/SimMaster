@@ -114,6 +114,7 @@ export interface WorkerStateResponse {
   joints: Record<string, number>;
   isGrounded: boolean;
   isFolded: boolean;
+  unfoldBlocked?: boolean;
   legHeightM: number;
   pitchPivotWorld?: Vec3Tuple;
   /** Packed `[geomId, px, py, pz, r0..r8]` (13 floats/geom) when dynamic prop poses change. */
@@ -185,6 +186,7 @@ export interface FoldBinding {
   foldPitchQpos: number;
   followerQpos: number;
   foldDofs: number[];
+  movingBodies: Set<number>;
 }
 
 export interface GimbalFoldState {
@@ -298,6 +300,8 @@ export interface ContactGuardState {
 
 export interface DirectControllerState {
   foldState: GimbalFoldState;
+  unfoldBlocked: boolean;
+  foldActive: boolean;
   wantFold: boolean;
   legLength: number;
   legDriveRateMps: number;
@@ -363,6 +367,8 @@ export function createInitialDirectControllerState(): DirectControllerState {
   return {
     foldState: { yawRad: 0, pitchRad: 0, folded: false },
     wantFold: false,
+    unfoldBlocked: false,
+    foldActive: false,
     legLength: 0.14,
     legDriveRateMps: 0,
     isSpinning: false,

@@ -508,6 +508,11 @@ export class KinematicFallbackWorld {
       for (const [k, v] of Object.entries(joints)) {
         b.joints[k] = v;
       }
+      const fold = b.manifest.kinematics.fold;
+      if (fold) {
+        b.foldSmallYawRad = joints[fold.smallYawJoint] ?? b.foldSmallYawRad;
+        b.foldPitchRad = joints[fold.pitchJoint] ?? b.foldPitchRad;
+      }
     }
     if (extras?.isGrounded !== undefined) b.isGrounded = extras.isGrounded;
     if (extras?.isFolded !== undefined) b.isFolded = extras.isFolded;
@@ -556,7 +561,7 @@ export class KinematicFallbackWorld {
         b.gimbalPitchRad = clamp(basePitch + pitchDelta, minPitch, maxPitch);
         if (ext.wantFold !== undefined) b.wantFold = ext.wantFold;
         else if (b.manifest.kinematics.fold) b.wantFold = input.crouchOrFold;
-        // Update 3D turret/barrel joints immediately from live mouse aim (0-frame gimbal visual lag).
+        // Apply aim immediately to free gimbals. A folding linkage uses the solved pose.
         this.updateGimbalJoints(b, 0, b.wantFold);
       }
       if (ext.legStance) b.legStance = ext.legStance;
@@ -992,23 +997,25 @@ export class KinematicFallbackWorld {
     const relYaw = wrapAngleRad(b.gimbalWorldYawRad - b.yawRad);
     const fold = b.manifest.kinematics.fold;
     if (fold) {
+      // Input-only updates already changed the aim target. Recomputing these
+      // coupled joints here would overwrite collision-limited WASM angles in
+      // the very next render/network frame, including a rejected unfold.
+      if (dt <= 0) return;
       const moveTowardLocal = (val: number, target: number, rate: number) =>
         val + clamp(target - val, -rate * dt, rate * dt);
-      if (dt > 0) {
-        if (wantFold) {
-          b.foldSmallYawRad = moveTowardLocal(b.foldSmallYawRad, fold.yawSafeRad, fold.yawRateRadS);
-          if (Math.abs(b.foldSmallYawRad - fold.yawSafeRad) < 0.005) {
-            b.foldPitchRad = moveTowardLocal(b.foldPitchRad, fold.pitchFoldRad, fold.pitchRateRadS);
-          }
-        } else {
-          b.foldPitchRad = moveTowardLocal(b.foldPitchRad, fold.pitchStandingRad, fold.pitchRateRadS);
-          if (Math.abs(b.foldPitchRad - fold.pitchStandingRad) < 0.005) {
-            b.foldSmallYawRad = moveTowardLocal(
-              b.foldSmallYawRad,
-              fold.yawStandingRad,
-              fold.yawRateRadS,
-            );
-          }
+      if (wantFold) {
+        b.foldSmallYawRad = moveTowardLocal(b.foldSmallYawRad, fold.yawSafeRad, fold.yawRateRadS);
+        if (Math.abs(b.foldSmallYawRad - fold.yawSafeRad) < 0.005) {
+          b.foldPitchRad = moveTowardLocal(b.foldPitchRad, fold.pitchFoldRad, fold.pitchRateRadS);
+        }
+      } else {
+        b.foldPitchRad = moveTowardLocal(b.foldPitchRad, fold.pitchStandingRad, fold.pitchRateRadS);
+        if (Math.abs(b.foldPitchRad - fold.pitchStandingRad) < 0.005) {
+          b.foldSmallYawRad = moveTowardLocal(
+            b.foldSmallYawRad,
+            fold.yawStandingRad,
+            fold.yawRateRadS,
+          );
         }
       }
       b.isFolded =

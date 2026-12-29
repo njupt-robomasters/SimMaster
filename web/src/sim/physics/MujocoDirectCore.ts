@@ -44,6 +44,7 @@ import {
   queryGroundZ,
   resolveOverlapsSmoothly,
 } from './mujocoContactGuard';
+import { foldSubsteps, projectFoldContacts } from './mujocoFoldGuard';
 import { applyDirectController, stepDualYawFoldDriver } from './mujocoDirectController';
 import {
   extractArenaColliderFromMujoco,
@@ -426,7 +427,8 @@ export class MujocoDirectEngine {
     }
     const trips = this.guard.circuitBreakerTrips;
 
-    const substeps = Math.max(1, Math.min(40, Math.round(clampedDt / MUJOCO_SUBSTEP_SEC)));
+    const normalSteps = Math.max(1, Math.min(40, Math.round(clampedDt / MUJOCO_SUBSTEP_SEC)));
+    const substeps = foldSubsteps(this.activeArenaId, this.bindings, this.data, clampedDt, normalSteps);
     const stepDt = clampedDt / substeps;
     const opt = this.model.opt;
     if (opt) {
@@ -618,6 +620,8 @@ export class MujocoDirectEngine {
     this.controller.legLength = manifest.kinematics.lowLengthM ?? 0.14;
     this.controller.legDriveRateMps = 0;
     this.controller.wantFold = false;
+    this.controller.unfoldBlocked = false;
+    this.controller.foldActive = false;
     this.controller.isSpinning = false;
     this.controller.spinDirection = 0;
     this.controller.followYawRateRadS = 0;
@@ -691,6 +695,7 @@ export class MujocoDirectEngine {
     mj.mj_step(model, data);
     restorePropJoints(this.bindings.propJoints, data.qpos, data.qvel);
     analyzeContactsAndClampDepenetration(model, data, this.bindings, this.guard, 0);
+    projectFoldContacts(mj, model, data, this.bindings, this.activeArenaId);
     enforceCircuitBreaker(
       mj,
       model,
@@ -757,6 +762,7 @@ export class MujocoDirectEngine {
       joints,
       isGrounded: this.guard.isGrounded,
       isFolded: this.controller.foldState.folded,
+      unfoldBlocked: this.controller.unfoldBlocked,
       legHeightM: this.controller.legLength,
       pitchPivotWorld,
       dynamicPropTransforms: this.changedPropTransforms(data),

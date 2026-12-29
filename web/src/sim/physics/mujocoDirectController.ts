@@ -13,6 +13,7 @@ import {
   type WorkerStepRequest,
 } from './mujocoWorkerTypes';
 import { isTurnBlocked } from './mujocoContactGuard';
+import { applyGuardedFold } from './mujocoFoldGuard';
 
 export interface DirectControllerContext {
   mj: MainModule;
@@ -219,7 +220,6 @@ export function applyDirectController(
   const wzB = finiteOr(qvel[dOff + 5], 0);
 
   const liftN = bindings.legs.length > 0 ? finiteOr(applySuspension(ctx, req.legStance ?? 'middle', dt), 0) : 0;
-  applyGimbalAndFold(ctx, req, dt, yaw, targetYaw, turn, wxB, wyB, wzB, rm);
 
   // Body-frame upright roly-poly PD stabilizer strictly for 2-wheel balance wheel-leg robots;
   // rigid multi-wheel chassis rest naturally on steep arena slopes without artificial wheel lift.
@@ -334,6 +334,8 @@ export function applyDirectController(
     xfrc[off + 4] = tauYW;
     xfrc[off + 5] = tauZW;
   }
+  // Run last: probing candidate link poses can grow the WASM heap and detach borrowed arrays.
+  applyGimbalAndFold(ctx, req, dt, yaw, targetYaw, turn, wxB, wyB, wzB, rm);
 }
 
 function applyGimbalAndFold(
@@ -352,6 +354,7 @@ function applyGimbalAndFold(
   const { qpos, qvel, ctrl } = data;
   const gimbalPowered = req.gimbalPowered ?? true;
 
+  state.unfoldBlocked = false;
   if (!gimbalPowered) {
     if (bindings.gimbalYawActId >= 0) ctrl[bindings.gimbalYawActId] = 0;
     if (bindings.gimbalPitchActId >= 0) ctrl[bindings.gimbalPitchActId] = 0;
@@ -362,9 +365,9 @@ function applyGimbalAndFold(
   }
 
   if (req.wantFold !== undefined) state.wantFold = req.wantFold;
+  if (bindings.foldBinding && state.wantFold) state.foldActive = true;
   const inTunnel =
-    bindings.foldBinding !== null &&
-    (state.foldState.folded || state.wantFold) &&
+    state.foldActive &&
     needsLowProfileTunnel(
       arenaId,
       qpos[bindings.rootQposAdr + 0],
@@ -388,24 +391,26 @@ function applyGimbalAndFold(
 
   if (bindings.foldBinding) {
     const fb = bindings.foldBinding;
-    state.foldState = stepDualYawFoldDriver(
-      state.foldState,
-      fb.geometry,
-      state.wantFold || inTunnel,
-      dt,
+    // While partially folded, let the solver yield to the lintel. Holding a stale
+    // target angle (or actively folding further) can jack up the chassis and trap it.
+    const next = inTunnel && !state.wantFold && !state.foldState.folded
+      ? { ...state.foldState, pitchRad: qpos[fb.foldPitchQpos] }
+      : stepDualYawFoldDriver(state.foldState, fb.geometry, state.wantFold || inTunnel, dt);
+    const yaw1 = gimbalRelYawTarget + fb.geometry.yawStandingRad - next.yawRad;
+    const currentYaw = qpos[bindings.gimbalYawQposAdr] ?? 0;
+    const accepted = applyGuardedFold(
+      ctx, fb, next, currentYaw + ieeeRemainder(yaw1 - currentYaw, TWO_PI),
+      gimbalPitchMjTarget - next.pitchRad,
     );
-    qpos[fb.smallYawQpos] = state.foldState.yawRad;
-    qpos[fb.foldPitchQpos] = state.foldState.pitchRad;
-    if (fb.followerQpos >= 0) qpos[fb.followerQpos] = -state.foldState.pitchRad;
-    if (bindings.gimbalYawQposAdr >= 0) {
-      const yaw1 = gimbalRelYawTarget + fb.geometry.yawStandingRad - state.foldState.yawRad;
-      qpos[bindings.gimbalYawQposAdr] += ieeeRemainder(yaw1 - qpos[bindings.gimbalYawQposAdr], TWO_PI);
+    state.unfoldBlocked = !state.wantFold && state.foldActive && (inTunnel || !accepted);
+    if (accepted && !state.wantFold &&
+        next.yawRad === fb.geometry.yawStandingRad && next.pitchRad === fb.geometry.pitchStandingRad) {
+      state.foldActive = false;
     }
-    if (bindings.gimbalPitchQposAdr >= 0) {
-      qpos[bindings.gimbalPitchQposAdr] = gimbalPitchMjTarget - state.foldState.pitchRad;
-    }
-    for (const dof of fb.foldDofs) qvel[dof] = 0;
-    for (const actId of bindings.allRobotActIds) ctrl[actId] = 0;
+    const velocities = data.qvel;
+    const controls = data.ctrl;
+    for (const dof of fb.foldDofs) velocities[dof] = 0;
+    for (const actId of bindings.allRobotActIds) controls[actId] = 0;
     return;
   }
 

@@ -188,6 +188,11 @@ export class SimMasterRuntime {
       initialRobotId,
       initialCameraMode,
       robotParameters: hydratedRobotParameters,
+      onUnfoldBlocked: () => {
+        const store = useAppStore.getState();
+        const english = resolveLanguagePreference(store.language) === 'en-US';
+        store.pushToast('info', english ? 'Insufficient space to unfold' : '空间不足，无法展开', 2000, 'robot:unfold');
+      },
     });
 
     const existingId = identityService.getIdentity();

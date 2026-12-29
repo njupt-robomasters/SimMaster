@@ -83,6 +83,7 @@ export interface PhysicsBridgeOptions {
   fetchImpl?: typeof fetch;
   /** Invoked whenever MuJoCo WASM initialization, asset fetch, scene compilation, or execution fails. */
   onPhysicsError?: (error: PhysicsErrorInfo) => void;
+  onUnfoldBlocked?: () => void;
 }
 
 export interface PhysicsStepOutput {
@@ -126,6 +127,7 @@ export class PhysicsBridge {
   private readonly workerFactory?: () => Worker;
   private readonly fetchImpl?: typeof fetch;
   private readonly onPhysicsError?: (error: PhysicsErrorInfo) => void;
+  private readonly onUnfoldBlocked?: () => void;
 
   private worker: Worker | null = null;
   private wasmReady = false;
@@ -170,6 +172,7 @@ export class PhysicsBridge {
     this.workerFactory = options.workerFactory;
     this.fetchImpl = options.fetchImpl;
     this.onPhysicsError = options.onPhysicsError;
+    this.onUnfoldBlocked = options.onUnfoldBlocked;
   }
 
   setAssetUrlResolver(resolver?: PhysicsAssetUrlResolver): void {
@@ -976,6 +979,7 @@ export class PhysicsBridge {
             this.discardInFlightState = false;
           } else {
             if (msg.dynamicPropTransforms) this.arenaCollider?.updateDynamicPropTransforms(msg.dynamicPropTransforms);
+            if (msg.unfoldBlocked && !this.latestWorkerState?.unfoldBlocked) this.onUnfoldBlocked?.();
             this.latestWorkerState = msg;
             if (msg.overpowerTripped) {
               this.pendingWorkerOverpowerTripped = true;

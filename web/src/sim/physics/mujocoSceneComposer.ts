@@ -1,3 +1,4 @@
+import { configureFoldContacts } from './mujocoFoldGuard';
 import type { MainModule, MjData, MjModel } from 'mujoco-js';
 import type { RenderPropState, Vec3Tuple } from '@/contracts';
 import type { RobotManifest } from '../types';
@@ -315,6 +316,7 @@ export function bindRobotModelMetadata(
         foldPitchQpos: model.jnt_qposadr[foldPitchId],
         followerQpos: followerId >= 0 ? model.jnt_qposadr[followerId] : -1,
         foldDofs,
+        movingBodies: configureFoldContacts(model, foldDofs),
       };
     }
   }
