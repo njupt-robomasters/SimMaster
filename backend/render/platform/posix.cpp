@@ -67,7 +67,7 @@ void cleanupSharedFramebuffersOnExit() noexcept {
 
 void *SharedFramebuffer::map(const std::string &name, size_t totalBytes) {
     const std::string shmName = (name[0] == '/') ? name : ("/" + name);
-    const int fd = shm_open(shmName.c_str(), O_CREAT | O_RDWR | O_TRUNC, 0600);
+    const int fd = shm_open(shmName.c_str(), O_CREAT | O_RDWR | O_EXCL, 0600);
     if (fd < 0) return nullptr;
     if (ftruncate(fd, static_cast<off_t>(totalBytes)) != 0) {
         ::close(fd);

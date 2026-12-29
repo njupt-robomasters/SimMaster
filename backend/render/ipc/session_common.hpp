@@ -50,8 +50,7 @@ struct OffscreenTargets {
     std::array<Diligent::RefCntAutoPtr<Diligent::ITexture>, 2> staging;
     std::array<Diligent::RefCntAutoPtr<Diligent::IFence>, 2> fence;
     std::array<Diligent::Uint64, 2> fenceValue{0, 0};
-    std::array<std::shared_ptr<IFrameTransport>, 2> pending;
-    std::array<uint64_t, 2> stamps{};
+    std::array<PendingFrame, 2> pending;
     int writeSlot = 0;
     unsigned width = 0, height = 0;
 

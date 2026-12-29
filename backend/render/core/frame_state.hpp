@@ -7,6 +7,7 @@
 struct IndustrialView;
 struct Camera {
     const IndustrialView *pose = nullptr;
+    float nearM = .045f, farM = 100.f;
     std::array<float, 3> pos{};
     float yaw = 0, pitch = 0, speed = 5, focal = 1.75f;
     void preset(int);

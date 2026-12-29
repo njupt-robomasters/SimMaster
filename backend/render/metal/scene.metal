@@ -150,7 +150,14 @@ fragment half4 projectileColor(Ball b [[stage_in]]) {
     }
     float3 color = b.caliber > .02f && b.glow == 0.f ? float3(diffuse) : float3(.34f,.91f,.52f)*diffuse;
     color += b.glow * float3(.26f,1.0f,.60f);
-    return half4(half3(color), b.caliber > .02f && b.glow > 0.f ? .76h : 1.h);
+    float opacity = 1;
+    if (b.caliber > .02f && b.glow > 0.f) {
+        float rim = powr(1.f-n.z,1.6f);
+        float glint = powr(saturate(dot(n,normalize(float3(-.3f,.45f,.83f)))),65.f);
+        color = float3(.19f,.97f,.52f) * b.glow * (.19f + .59f*diffuse + .26f*rim) + glint * 1.4f;
+        opacity = .60f + .31f * rim;
+    }
+    return half4(half3(color),half(opacity));
 }
 
 struct Quad { float4 position [[position]]; float2 uv; };

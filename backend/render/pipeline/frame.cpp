@@ -112,12 +112,13 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
     }
     f.previous = history ? prior : f.now;
     const bool calibrated = sensor || optics.preset == 2;
+    f.clipPlanes = {cam.nearM, cam.farM, cam.nearM / (cam.farM - cam.nearM), 0.f};
     f.frameMeta = {calibrated ? 1.f : 0.f, float(quality.samples), float(sensor ? w : outWidth), float(sensor ? h : outHeight)};
     f.lens = {cam.focal * float(height) / float(width), cam.focal, 1.f / float(width), 1.f / float(height)};
     if (sensor) f.lens = {cam.focal * float(h) / float(w), cam.focal, 1.f / float(w), 1.f / float(h)};
     for (unsigned index = 0; index < planes.size(); ++index) {
         auto &plane = planes[index];
-        plane[3] = index == 4 ? -.045f : index == 5 ? 100.f : 0.f;
+        plane[3] = index == 4 ? -cam.nearM : index == 5 ? cam.farM : 0.f;
         for (unsigned axis = 0; axis < 3; ++axis) {
             plane[axis] = f.now.forward[axis] * (index == 5 ? -1.f : 1.f);
             if (index < 4)

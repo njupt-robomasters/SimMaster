@@ -1,6 +1,7 @@
 #include "transport.hpp"
 #include <array>
 #include <cstring>
+#include <random>
 
 namespace render {
 namespace {
@@ -8,6 +9,7 @@ class ViewportTransport final : public IFrameTransport {
     unsigned row_, height_;
     FrameDelay video_;
     int delayMs_ = 0;
+    bool first_ = true;
     std::unique_ptr<IFrameTransport> output_;
     auto deliver() {
         return [this](const uint8_t *data, unsigned stride, uint64_t stamp) { output_->publish(data, stride, stamp); };
@@ -16,6 +18,11 @@ class ViewportTransport final : public IFrameTransport {
     ViewportTransport(unsigned w, unsigned h, std::unique_ptr<IFrameTransport> output)
         : row_(w * 4), height_(h), output_(std::move(output)) {}
     json::Value descriptor() const override { return output_->descriptor(); }
+    void invalidate() override {
+        IFrameTransport::invalidate();
+        first_ = true;
+        video_.clear();
+    }
     void setDelay(int ms) override {
         if (ms != delayMs_) video_.clear();
         delayMs_ = ms;
@@ -24,7 +31,10 @@ class ViewportTransport final : public IFrameTransport {
         if (delayMs_) video_.poll(row_, delayMs_, deliver(), std::chrono::steady_clock::now());
     }
     void publish(const uint8_t *data, unsigned stride, uint64_t stamp) override {
-        if (!delayMs_) return output_->publish(data, stride, stamp);
+        if (first_ || !delayMs_) {
+            first_ = false;
+            return output_->publish(data, stride, stamp);
+        }
         video_.submit(data, stride, row_, height_, stamp, delayMs_, deliver(), std::chrono::steady_clock::now());
     }
 };
@@ -33,8 +43,13 @@ class ShmTransport final : public IFrameTransport {
     platform::SharedFramebuffer shm_;
   public:
     ShmTransport(unsigned width, unsigned height) {
-        static std::atomic<unsigned> nextId{0};
-        const auto name = "simmaster_fb_" + std::to_string(platform::processId()) + "_" + std::to_string(++nextId);
+        // Darwin limits POSIX SHM names to 31 bytes, including the slash.
+        std::random_device source;
+        std::string name = "simmaster_fb_";
+        for (int i = 0; i < 2; ++i) {
+            const uint32_t value = source();
+            for (int digit = 0; digit < 8; ++digit) name += "0123456789abcdef"[(value >> (digit * 4)) & 15];
+        }
         if (!shm_.create(name, width, height)) throw std::runtime_error("Cannot allocate SMFB");
     }
     void publish(const uint8_t *bgra, unsigned stride, uint64_t stamp) override {

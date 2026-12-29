@@ -54,6 +54,8 @@ class DiligentRenderer final : public IHostedRenderer {
         Camera camera;
         camera.setFovDeg(pose.fov);
         camera.pose = &pose.view;
+        camera.nearM = pose.nearM;
+        camera.farM = pose.farM;
         camera.pos = pose.view.eye;
         const CameraProfile profile{p.preset, p.exposureMs, p.venue == 0, 0, 1.f, p.rays, p.imaging,
                                     p.plateMaterial, p.cncMaterial};

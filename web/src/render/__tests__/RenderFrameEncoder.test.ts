@@ -57,5 +57,7 @@ describe('SRF2 scene data', () => {
     frame.robots = [];
     frame.projectiles = Array.from({ length: 1501 }, () => ({ ...frame.projectiles[0], isResting: true }));
     expect(() => encoder.encode(frame, 1, 2)).toThrow('Render projectile capacity exceeded');
+    frame.projectiles.length = 1;
+    expect(encoder.encode(frame, 1, 3)[24 + 48 + 2]).toBe(1);
   });
 });

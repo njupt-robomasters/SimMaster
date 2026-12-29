@@ -719,6 +719,10 @@ void *SharedFramebuffer::map(const std::string &name, size_t totalBytes) {
     const DWORD lo = static_cast<DWORD>(totalBytes & 0xFFFFFFFFull);
     HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, hi, lo, wname.c_str());
     if (!mapping) return nullptr;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(mapping);
+        return nullptr;
+    }
 
     void *view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, totalBytes);
     if (!view) {

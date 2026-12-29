@@ -290,7 +290,7 @@ float4 DebugPS(Screen s):SV_Target {
 }
 float axisLine(float2 pixel,float3 origin,float3 endPoint) {
     float4 startClip=project(origin,now), endClip=project(endPoint,now);
-    if(min(startClip.w,endClip.w)<.045) return 0;
+    if(min(startClip.w,endClip.w)<clipPlanes.x) return 0;
     float2 start=(startClip.xy/startClip.w*float2(.5,-.5)+.5)/lens.zw;
     float2 delta=(endClip.xy/endClip.w*float2(.5,-.5)+.5)/lens.zw-start;
     float along=saturate(dot(pixel-start,delta)/max(dot(delta,delta),.01));

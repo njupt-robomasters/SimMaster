@@ -23,8 +23,8 @@ ProjectileVertex ProjectileVS(uint vertexId : SV_VertexID, uint instanceId : SV_
     float3 delta = velocity * shutter;
     float depth = dot(center - now.eye.xyz, now.forward.xyz);
     float dz = dot(delta, now.forward.xyz);
-    if (dz > 0) delta *= saturate((depth - 0.045) / dz);
-    float tailDepth = max(0.045, depth - dot(delta, now.forward.xyz));
+    if (dz > 0) delta *= saturate((depth - clipPlanes.x) / dz);
+    float tailDepth = max(clipPlanes.x, depth - dot(delta, now.forward.xyz));
     float3 displacement = delta - (center - delta - now.eye.xyz) * (depth - tailDepth) / tailDepth;
     float2 projected = float2(dot(displacement, now.right.xyz), dot(displacement, now.up.xyz));
     float distanceOnPlane = length(projected);
@@ -89,5 +89,9 @@ float4 ProjectilePS(ProjectileVertex input) : SV_Target {
     }
     float3 fluorescence = input.colorAndIntensity.rgb * charge * (0.84 + 0.16 * sphereZ) + float3(1.9, 3.1, 0.35);
     float3 emission = input.colorAndIntensity.rgb * charge;
-    return float4(lerp(emission, body + fluorescence, ball), coverage * lerp(0.85, 1.0, ball) * lerp(1.0, 0.78, input.state.w));
+    float rim = pow(1.0 - sphereZ, 1.6);
+    float3 luminous = body + fluorescence;
+    if (input.state.w > 0) luminous = body * .45 + fluorescence * (.52 + .29 * diffuse + rim * .42);
+    float alpha = lerp(1.0, .62 + rim * .31, input.state.w);
+    return float4(lerp(emission, luminous, ball), coverage * lerp(0.85, alpha, ball));
 }

@@ -35,6 +35,7 @@ struct Frame {
     std::array<Vec, MaxDynamicLights> dynamicLightPos;
     std::array<Vec, MaxDynamicLights> dynamicLightDir;
     std::array<Vec, MaxDynamicRobots> robotLeds; // team, armor power, rear strip fraction, RobotLedState
+    Vec clipPlanes;
     Vec frameMeta;                               // calibrated camera, msaa sample count, 0, 0
 };
 

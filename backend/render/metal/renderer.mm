@@ -67,17 +67,15 @@ struct Targets {
     struct Slot {
         id<MTLCommandBuffer> command;
         id<MTLBuffer> buffer;
-        std::shared_ptr<IFrameTransport> sink;
-        uint64_t stamp = 0;
+        PendingFrame pending;
 
         void drain(unsigned row, bool wait) {
             if (!command) return;
             if (wait) [command waitUntilCompleted];
             if (command.status < MTLCommandBufferStatusCompleted) return;
             validate(command);
-            sink->publish(static_cast<const uint8_t *>(buffer.contents), row, stamp);
+            pending.complete(static_cast<const uint8_t *>(buffer.contents), row);
             command = nil;
-            sink.reset();
         }
     };
     std::array<Slot, 2> slots;
@@ -112,8 +110,7 @@ struct Targets {
             destinationOffset:0 destinationBytesPerRow:row destinationBytesPerImage:row * surface.height];
         [copy endEncoding];
         slot.command = command;
-        slot.stamp = stamp;
-        slot.sink = surface.sink;
+        slot.pending = {surface.sink, stamp};
         current = 1 - current;
     }
 };

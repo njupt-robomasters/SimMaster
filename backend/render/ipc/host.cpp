@@ -48,6 +48,7 @@ class Session {
             throw std::invalid_argument("Invalid render dimensions");
         const auto type = kind == "shm" ? FrameTransport::SharedMemory :
             kind == "ws" ? FrameTransport::WebSocket : FrameTransport::WebRtc;
+        if (surface.sink) surface.sink->invalidate();
         surface = {unsigned(width), unsigned(height), makeTransport(rpc, type, width, height)};
         surface.sink->setDelay(settings.primary.delayMs);
         auto descriptor = surface.sink->descriptor();
@@ -65,6 +66,8 @@ class Session {
         }
         driver.configure(settings);
         if (surface.sink) surface.sink->setDelay(settings.primary.delayMs);
+        if (sensor.sink && (!settings.sensorFps || settings.sensorWidth != sensor.width || settings.sensorHeight != sensor.height))
+            sensor.sink->invalidate();
         if (!settings.sensorFps) sensor = {};
         else if (settings.sensorWidth != sensor.width || settings.sensorHeight != sensor.height) {
             sensor = {settings.sensorWidth, settings.sensorHeight,
@@ -77,8 +80,12 @@ class Session {
         if (!validAssetId(id)) throw std::invalid_argument("Invalid arena ID");
         const auto file = root / "arenas" / id / "field.glb";
         if (!std::filesystem::is_regular_file(file)) throw std::invalid_argument("Arena asset not found");
+        surface.sink->invalidate();
+        if (sensor.sink) sensor.sink->invalidate();
         pending = false;
+        const auto previous = frame.cameraSeq;
         frame = {};
+        frame.cameraSeq = previous;
         if (id != arena) {
             notify("load.progress", json::Object{{"stage", "arenas"}, {"progress", .08}});
             driver.load(file);

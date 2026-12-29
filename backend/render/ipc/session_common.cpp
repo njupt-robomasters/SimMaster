@@ -76,7 +76,7 @@ void OffscreenTargets::releaseAll(platform::GraphicsContext &g) {
         staging[i].Release();
         fence[i].Release();
         fenceValue[i] = 0;
-        pending[i].reset();
+        pending[i] = {};
     }
     writeSlot = 0;
     width = height = 0;
@@ -134,7 +134,7 @@ void OffscreenTargets::ensure(platform::GraphicsContext &g, unsigned w, unsigned
 }
 
 void OffscreenTargets::drain(platform::GraphicsContext &g, int slot, bool wait) {
-    if (!pending[slot]) return;
+    if (!pending[slot].sink) return;
     if (!wait && fence[slot]->GetCompletedValue() < fenceValue[slot]) return;
     const auto status = platform::waitForFence(fence[slot], fenceValue[slot], 5000);
     if (status != platform::FenceWaitResult::Completed)
@@ -143,9 +143,8 @@ void OffscreenTargets::drain(platform::GraphicsContext &g, int slot, bool wait) 
     MappedTextureSubresource map{};
     g.context->MapTextureSubresource(staging[slot], 0, 0, MAP_READ, MAP_FLAG_DO_NOT_WAIT, nullptr, map);
     if (!map.pData) throw std::runtime_error("GPU readback failed");
-    auto sink = std::move(pending[slot]);
     try {
-        sink->publish(static_cast<const uint8_t *>(map.pData), static_cast<unsigned>(map.Stride), stamps[slot]);
+        pending[slot].complete(static_cast<const uint8_t *>(map.pData), static_cast<unsigned>(map.Stride));
     } catch (...) {
         g.context->UnmapTextureSubresource(staging[slot], 0, 0);
         throw;
@@ -165,8 +164,7 @@ void OffscreenTargets::submit(platform::GraphicsContext &g, std::shared_ptr<IFra
     g.context->CopyTexture(CopyTextureAttribs{color, kSessionTransition, staging[cur], kSessionTransition});
     g.context->EnqueueSignal(fence[cur], ++fenceValue[cur]);
     g.context->Flush();
-    pending[cur] = std::move(sink);
-    stamps[cur] = stamp;
+    pending[cur] = {std::move(sink), stamp};
     writeSlot = 1 - cur;
 }
 

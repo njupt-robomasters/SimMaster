@@ -77,6 +77,15 @@ export class RenderFrameEncoder {
 
   /** Only encode immediately before a successful send. Deltas depend on ordered delivery. */
   encode(frame: RenderFrameState, epoch: number, cameraSeq: number): Uint8Array {
+    try {
+      return this.encodeFrame(frame, epoch, cameraSeq);
+    } catch (error) {
+      this.reset();
+      throw error;
+    }
+  }
+
+  private encodeFrame(frame: RenderFrameState, epoch: number, cameraSeq: number): Uint8Array {
     if (frame.robots.length > 64) throw new RangeError('Render robot capacity exceeded');
     this.cursor = 0;
     this.u32(RENDER_FRAME_MAGIC);

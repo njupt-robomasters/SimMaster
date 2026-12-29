@@ -16,6 +16,7 @@ cbuffer Frame {
     float4 dynamicLightPos[56]; // world xyz, emitting area
     float4 dynamicLightDir[56]; // outward xyz, robot index * 7 + local channel
     float4 robotLeds[8];        // team, armor power, rear strip fraction, RobotLedState
+    float4 clipPlanes; // near, far, near/(far-near), unused
     float4 frameMeta;           // calibrated camera, msaa sample count, 0, 0
 };
 bool calibratedCamera() { return frameMeta.x > .5; }
