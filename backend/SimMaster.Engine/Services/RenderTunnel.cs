@@ -17,27 +17,31 @@ public sealed class RenderTunnel
     private const int OutputLimit = 3840 * 2160 * 4 + 32;
     private readonly byte[] _ticket = Encoding.ASCII.GetBytes(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
     private readonly RenderChild _child;
+    private readonly ControllerGrant _owner;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly TaskCompletionSource _attached = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _stop = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _claimed;
     private Task? _completion;
+    internal bool Revoked => _owner.Revoked.IsCancellationRequested;
+    internal bool IsAvailable => !Revoked && !_stop.Task.IsCompleted && !_child.Exit.IsCompleted;
     internal bool Claimed => Volatile.Read(ref _claimed) != 0;
     internal int Width { get; }
     internal int Height { get; }
     internal string Ticket => Encoding.ASCII.GetString(_ticket);
 
-    internal RenderTunnel(RenderChild child, int width, int height)
+    internal RenderTunnel(RenderChild child, ControllerGrant owner, int width, int height)
     {
         _child = child;
+        _owner = owner;
         Width = width;
         Height = height;
     }
 
     internal bool Claim(string ticket) =>
-        ticket.Length == _ticket.Length && !_stop.Task.IsCompleted && !_child.Exit.IsCompleted &&
+        ticket.Length == _ticket.Length && IsAvailable &&
         CryptographicOperations.FixedTimeEquals(_ticket, Encoding.ASCII.GetBytes(ticket)) &&
-        Interlocked.CompareExchange(ref _claimed, 1, 0) == 0;
+        Interlocked.CompareExchange(ref _claimed, 1, 0) == 0 && IsAvailable;
 
     internal void Start(Action<RenderTunnel, string?> ended) => _completion = ObserveAsync(ended);
 
@@ -52,6 +56,7 @@ public sealed class RenderTunnel
         string? error = null;
         try
         {
+            using var revoked = _owner.Revoked.Register(() => _stop.TrySetResult());
             var first = await Task.WhenAny(_attached.Task, _stop.Task, _child.Exit, Task.Delay(TimeSpan.FromSeconds(20)))
                 .ConfigureAwait(false);
             if (first == _attached.Task)
@@ -76,7 +81,7 @@ public sealed class RenderTunnel
 
     public async Task TunnelAsync(WebSocket socket, CancellationToken ct)
     {
-        if (!Claimed || _stop.Task.IsCompleted || !_attached.TrySetResult())
+        if (!Claimed || !IsAvailable || !_attached.TrySetResult())
         {
             await socket.CloseOutputAsync(WebSocketCloseStatus.PolicyViolation, "Expired render ticket", ct).ConfigureAwait(false);
             return;
@@ -84,7 +89,7 @@ public sealed class RenderTunnel
         var close = WebSocketCloseStatus.NormalClosure;
         try
         {
-            using var scope = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, ct);
+            using var scope = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, ct, _owner.Revoked);
             var stream = _child.Stream;
             var forward = ForwardAsync(socket, stream, scope.Token);
             var backward = ReturnAsync(stream, socket, scope.Token);

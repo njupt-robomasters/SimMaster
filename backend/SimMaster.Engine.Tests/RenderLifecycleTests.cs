@@ -62,6 +62,12 @@ public sealed class RenderLifecycleTests : IDisposable
         }
     }
 
+    private static ControllerGrant Grant(ControlLeaseManager leases, string clientId, string token)
+    {
+        Assert.True(leases.TryRegisterClient(clientId, "browser", clientId, token, out _));
+        return Assert.IsType<ControllerGrant>(leases.CaptureController(clientId, token));
+    }
+
     [PosixFact]
     public async Task StartupFailureBeforeHandshakeRetainsBothPipesOnDiskAndInReply()
     {
@@ -80,7 +86,7 @@ public sealed class RenderLifecycleTests : IDisposable
         var root = Path.Combine(TestPaths.FindRepoRoot(), "assets");
         await using var manager = new RenderProcessManager(paths, AssetSlotLocator.FromRoot(root), _logger, _logs, executable);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var status = await manager.ConfigureAsync(new(true, 640, 480), timeout.Token);
+        var status = await manager.ConfigureAsync(Grant(new(), "browser", "conn"), new(true, 640, 480), timeout.Token);
         Assert.False(status.Running);
         Assert.Null(status.Ticket);
         Assert.NotNull(status.Error);
@@ -116,8 +122,9 @@ public sealed class RenderLifecycleTests : IDisposable
         var snapshots = new ConcurrentQueue<RenderStatusDto>();
         manager.StatusChanged += snapshots.Enqueue;
         Assert.True(manager.IsAvailable);
+        var owner = Grant(new(), "owner", "first");
         var req = new EngineRenderConfigurePayload(true, 320, 180, "auto", "rmuc2027_7v7");
-        var unavailable = await manager.ConfigureAsync(req, ct);
+        var unavailable = await manager.ConfigureAsync(owner, req, ct);
         Assert.False(unavailable.Running);
         Assert.Null(unavailable.Ticket);
         manager.UpdateAssets(AssetSlotLocator.FromRoot(Path.Combine(TestPaths.FindRepoRoot(), "assets")));
@@ -125,9 +132,9 @@ public sealed class RenderLifecycleTests : IDisposable
         var devices = await GpuEnumerator.ProbeAsync(executable, _logger, _logs, ct);
         var gpu = Assert.IsType<RenderAdapterDetailDto>(devices.First());
         Assert.Matches("^(vulkan|metal|dxgi):[0-9a-f]+$", gpu.Id);
-        var stale = await manager.ConfigureAsync(req, ct);
+        var stale = await manager.ConfigureAsync(owner, req, ct);
         Assert.True(stale.Running, stale.Error);
-        var ready = await manager.ConfigureAsync(req, ct);
+        var ready = await manager.ConfigureAsync(owner, req, ct);
         Assert.True(ready.Running, ready.Error);
         Assert.NotNull(ready.Ticket);
         Assert.NotEqual(stale.Ticket, ready.Ticket);
@@ -187,10 +194,10 @@ public sealed class RenderLifecycleTests : IDisposable
             }
         }
 
-        var next = await manager.ConfigureAsync(req, ct);
+        var next = await manager.ConfigureAsync(owner, req, ct);
         Assert.True(next.Running, next.Error);
         Assert.NotNull(manager.AcceptTicket(next.Ticket));
-        var excess = await manager.ConfigureAsync(req, ct);
+        var excess = await manager.ConfigureAsync(owner, req, ct);
         Assert.False(excess.Running);
         Assert.Null(excess.Ticket);
         Assert.True(manager.GetStatus().Running);
@@ -205,6 +212,81 @@ public sealed class RenderLifecycleTests : IDisposable
         var disk = RollingLogBuffer.ReadLatestLogFilesTail(_tmp, "SimMasterEngine_*.log");
         Assert.DoesNotContain(ready.Ticket, disk);
         Assert.Contains(gpu.Name, disk);
+    }
+
+    [Fact]
+    public void GrantTracksControllerConnectionAndEpochWithoutRevokingOnFollowerChanges()
+    {
+        var leases = new ControlLeaseManager();
+        var owner = Grant(leases, "a", "one");
+        Assert.Null(leases.CaptureController("a", "other"));
+        Assert.True(leases.TryRegisterClient("b", "browser", "B", "two", out _));
+        Assert.Null(leases.CaptureController("b", "two"));
+        Assert.True(leases.TryRegisterClient("a", "browser", "A", "one", out _));
+        Assert.False(owner.Revoked.IsCancellationRequested);
+        Assert.False(leases.Takeover("b", ownerToken: "wrong").Succeeded);
+        Assert.True(leases.Takeover("b", ownerToken: "two").Succeeded);
+        Assert.True(owner.Revoked.IsCancellationRequested);
+        var replacement = Assert.IsType<ControllerGrant>(leases.CaptureController("b", "two"));
+        Assert.True(replacement.Epoch > owner.Epoch);
+        leases.UnregisterClient("a", "one");
+        Assert.False(replacement.Revoked.IsCancellationRequested);
+        Assert.True(leases.TryRegisterClient("b", "browser", "B", "new", out _, replaceExistingOwner: true));
+        Assert.True(replacement.Revoked.IsCancellationRequested);
+        Assert.False(leases.Takeover("b", ownerToken: "two").Succeeded);
+        var current = Assert.IsType<ControllerGrant>(leases.CaptureController("b", "new"));
+        Assert.True(current.Epoch > replacement.Epoch);
+        leases.UnregisterClient("b", "two");
+        Assert.False(current.Revoked.IsCancellationRequested);
+        leases.UnregisterClient("b", "new");
+        Assert.True(current.Revoked.IsCancellationRequested);
+    }
+
+    [NativeFact]
+    public async Task TakeoverDisconnectAndSocketReplacementStopTheLiveChannelAndRevokeItsPendingTicket()
+    {
+        var executable = Environment.GetEnvironmentVariable("SIMMASTER_TEST_RENDER")!;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var ct = timeout.Token;
+        var paths = UserDataPaths.Resolve(_tmp, _tmp);
+        var assets = AssetSlotLocator.FromRoot(Path.Combine(TestPaths.FindRepoRoot(), "assets"));
+        await using var manager = new RenderProcessManager(paths, assets, _logger, _logs, executable);
+        var leases = new ControlLeaseManager();
+        var owner = Grant(leases, "A", "first");
+        var request = new EngineRenderConfigurePayload(true, 320, 180);
+        var first = await manager.ConfigureAsync(owner, request, ct);
+        var live = Assert.IsType<RenderTunnel>(manager.AcceptTicket(first.Ticket));
+        using var pair = await RenderTunnelTests.SocketPair.Open(ct);
+        var pump = live.TunnelAsync(pair.Server, ct);
+        await pair.Client.SendAsync("""{"jsonrpc":"2.0","method":"adapters.list","id":4}"""u8.ToArray().AsMemory(),
+            WebSocketMessageType.Text, true, ct);
+        var adapters = await pair.Read(WebSocketMessageType.Text, ct);
+        using var response = JsonDocument.Parse(adapters);
+        Assert.Equal(4, response.RootElement.GetProperty("id").GetInt32());
+        var warm = await manager.ConfigureAsync(owner, request, ct);
+        Assert.NotNull(warm.Ticket);
+        Assert.True(leases.TryRegisterClient("B", "browser", "B", "other", out _));
+        Assert.True(leases.Takeover("B", ownerToken: "other").Succeeded);
+        Assert.True(live.Revoked);
+        Assert.Null(manager.AcceptTicket(warm.Ticket));
+        Assert.False(manager.GetStatus().Running);
+        await pump.WaitAsync(ct);
+
+        var next = Assert.IsType<ControllerGrant>(leases.CaptureController("B", "other"));
+        var pending = await manager.ConfigureAsync(next, request, ct);
+        Assert.NotNull(pending.Ticket);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => manager.ConfigureAsync(owner, request with { Enabled = false }, ct));
+        Assert.True(manager.GetStatus().Running);
+        leases.UnregisterClient("B", "other");
+        Assert.Null(manager.AcceptTicket(pending.Ticket));
+        var restored = Assert.IsType<ControllerGrant>(leases.CaptureController("A", "first"));
+        Assert.True(restored.Epoch > owner.Epoch);
+        var reloaded = await manager.ConfigureAsync(restored, request, ct);
+        Assert.NotNull(reloaded.Ticket);
+        Assert.True(leases.TryRegisterClient("A", "browser", "A", "new", out _, replaceExistingOwner: true));
+        Assert.Null(manager.AcceptTicket(reloaded.Ticket));
+        Assert.False(manager.GetStatus().Running);
+        Assert.DoesNotContain("SIMMASTER_RENDER_NONCE", _logs.SnapshotText());
     }
 
     private static byte[] CameraFrame()

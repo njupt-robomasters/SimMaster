@@ -130,7 +130,7 @@ public sealed class EngineEnvelopeRouter
                     break;
 
                 case "control.takeover":
-                    await HandleTakeoverAsync(connectionClientId, envelope.Payload, reqId, ct).ConfigureAwait(false);
+                    await HandleTakeoverAsync(connectionClientId, connectionOwnerToken, envelope.Payload, reqId, ct).ConfigureAwait(false);
                     break;
 
                 case "sim.startArena":
@@ -233,8 +233,13 @@ public sealed class EngineEnvelopeRouter
                     break;
 
                 case "render.configure":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
-                    await _host.HandleRenderConfigureAsync(connectionClientId,
+                    var owner = _lease.CaptureController(connectionClientId, connectionOwnerToken);
+                    if (owner is null)
+                    {
+                        await RejectControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false);
+                        return;
+                    }
+                    await _host.HandleRenderConfigureAsync(owner,
                         DeserializeOrDefault<EngineRenderConfigurePayload>(envelope.Payload), reqId, ct).ConfigureAwait(false);
                     break;
 
@@ -341,14 +346,14 @@ public sealed class EngineEnvelopeRouter
         }
     }
 
-    private async Task HandleTakeoverAsync(string senderClientId, JsonElement payload, string? reqId, CancellationToken ct)
+    private async Task HandleTakeoverAsync(string senderClientId, string ownerToken, JsonElement payload, string? reqId, CancellationToken ct)
     {
         var req = DeserializeOrDefault<EngineControlTakeoverReq>(payload);
         var targetId = !string.IsNullOrWhiteSpace(req?.ClientId) ? req!.ClientId.Trim() : senderClientId;
         if (!string.Equals(targetId, senderClientId, StringComparison.Ordinal))
             targetId = senderClientId;
 
-        var result = _lease.Takeover(targetId, req?.Reason);
+        var result = _lease.Takeover(targetId, req?.Reason, ownerToken);
         if (!result.Succeeded)
         {
             await _host.SendReplyAsync(senderClientId, "engine.error",
@@ -377,9 +382,13 @@ public sealed class EngineEnvelopeRouter
 
     private async Task<bool> EnsureActiveControllerAsync(string clientId, string requestType, string? reqId, CancellationToken ct)
     {
-        if (_lease.IsActiveController(clientId))
-            return true;
+        if (_lease.IsActiveController(clientId)) return true;
+        await RejectControllerAsync(clientId, requestType, reqId, ct).ConfigureAwait(false);
+        return false;
+    }
 
+    private async Task RejectControllerAsync(string clientId, string requestType, string? reqId, CancellationToken ct)
+    {
         var lease = _lease.GetStateForClient(clientId);
         await _host.SendReplyAsync(clientId, "control.rejected",
             new ControlRejectedPayload(
@@ -388,7 +397,6 @@ public sealed class EngineEnvelopeRouter
                 ActiveControllerClientId: lease.ActiveControllerClientId,
                 LeaseEpoch: lease.LeaseEpoch),
             reqId, ct).ConfigureAwait(false);
-        return false;
     }
 
     private static T? DeserializeOrDefault<T>(JsonElement element)

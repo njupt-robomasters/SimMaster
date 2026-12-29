@@ -87,7 +87,11 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         Assert.True(welcome1.Lease.IsSelfActiveController);
         Assert.Equal("browser-1", welcome1.Lease.ActiveControllerClientId);
         Assert.Equal(1, welcome1.Lease.LeaseEpoch);
-        Assert.NotEmpty(welcome1.Gpus);
+        // Discovery is asynchronous. A host without render advertises no native devices.
+        Assert.Equal(welcome1.Capabilities.CanUseNativeRender, welcome1.Render.Available);
+        Assert.Equal(GpuEnumerator.Enumerate(welcome1.Render.AdapterDetails ?? []), welcome1.Gpus);
+        if (!welcome1.Render.Available) Assert.Empty(welcome1.Gpus);
+        Assert.All(welcome1.Gpus, gpu => Assert.Matches("^(vulkan|metal|dxgi):[0-9a-f]+$", gpu.Id));
 
         // Client 1 enables sensors (USB/IP on ephemeral port 0) so we verify takeover does NOT interrupt it!
         await SendEnvelopeAsync(ws1, "req-sens", "sensors.configure", new SensorsConfigurePayload(

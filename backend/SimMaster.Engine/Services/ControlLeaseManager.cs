@@ -15,6 +15,9 @@ public sealed record LeaseChangeResult(
     string? ActiveControllerClientId,
     int ConnectedClientsCount);
 
+/// <summary>A capability for one controller socket during exactly one lease epoch.</summary>
+internal sealed record ControllerGrant(string ClientId, string ConnectionToken, long Epoch, CancellationToken Revoked);
+
 public sealed record TakeoverResult(
     bool Succeeded,
     string? Error,
@@ -35,12 +38,39 @@ public sealed class ControlLeaseManager
     private readonly HashSet<string> _scopeSubscribers = new(StringComparer.Ordinal);
     private string? _activeControllerClientId;
     private long _leaseEpoch;
+    private CancellationTokenSource? _grantLifetime;
     private string? _lastTakeoverReason;
     private DateTimeOffset? _lastTakeoverUtc;
 
     public string? ActiveControllerClientId
     {
         get { lock (_gate) return _activeControllerClientId; }
+    }
+
+    internal ControllerGrant? CaptureController(string clientId, string connectionToken)
+    {
+        lock (_gate)
+        {
+            if (_activeControllerClientId != clientId || !_clientOwnerTokens.TryGetValue(clientId, out var owner)
+                || owner != connectionToken) return null;
+            _grantLifetime ??= new CancellationTokenSource();
+            return new ControllerGrant(clientId, owner, _leaseEpoch, _grantLifetime.Token);
+        }
+    }
+
+    // Called while changing controller identity under _gate. CancelAsync marks the
+    // token synchronously but runs socket/child cleanup outside the lease lock.
+    private void AdvanceEpoch()
+    {
+        ++_leaseEpoch;
+        if (_grantLifetime is null) return;
+        _ = RevokeAsync(_grantLifetime);
+        _grantLifetime = null;
+
+        static async Task RevokeAsync(CancellationTokenSource previous)
+        {
+            using (previous) await previous.CancelAsync().ConfigureAwait(false);
+        }
     }
 
     public long LeaseEpoch
@@ -148,19 +178,23 @@ public sealed class ControlLeaseManager
                 _clients.Add(info);
             }
 
+            var replacesController = false;
             if (!string.IsNullOrWhiteSpace(ownerToken))
             {
                 // A superseded socket no longer owns the slot when it closes.
                 if (_clientOwnerTokens.TryGetValue(id, out var previous) && previous != ownerToken)
+                {
                     _scopeSubscribers.Remove(previous);
+                    replacesController = id == _activeControllerClientId;
+                }
                 _clientOwnerTokens[id] = ownerToken;
             }
 
             var leaseChanged = false;
-            if (_activeControllerClientId is null)
+            if (_activeControllerClientId is null || replacesController)
             {
                 _activeControllerClientId = id;
-                _leaseEpoch++;
+                AdvanceEpoch();
                 leaseChanged = true;
             }
             else if (existingIdx < 0)
@@ -179,7 +213,7 @@ public sealed class ControlLeaseManager
         }
     }
 
-    public TakeoverResult Takeover(string clientId, string? reason = null)
+    public TakeoverResult Takeover(string clientId, string? reason = null, string? ownerToken = null)
     {
         if (string.IsNullOrWhiteSpace(clientId))
             return new TakeoverResult(false, "Client ID is required.", LeaseEpoch, ActiveControllerClientId, ActiveControllerClientId);
@@ -188,14 +222,15 @@ public sealed class ControlLeaseManager
         lock (_gate)
         {
             var target = _clients.FirstOrDefault(c => string.Equals(c.ClientId, id, StringComparison.Ordinal));
-            if (target is null)
+            if (target is null || (ownerToken is not null &&
+                (!_clientOwnerTokens.TryGetValue(id, out var owner) || owner != ownerToken)))
             {
                 return new TakeoverResult(false, $"Client '{id}' is not connected.", _leaseEpoch, _activeControllerClientId, _activeControllerClientId);
             }
 
             var prev = _activeControllerClientId;
             _activeControllerClientId = target.ClientId;
-            _leaseEpoch++;
+            AdvanceEpoch();
             _lastTakeoverReason = string.IsNullOrWhiteSpace(reason) ? "user-requested" : reason.Trim();
             _lastTakeoverUtc = DateTimeOffset.UtcNow;
 
@@ -238,7 +273,7 @@ public sealed class ControlLeaseManager
             if (string.Equals(_activeControllerClientId, id, StringComparison.Ordinal))
             {
                 _activeControllerClientId = _clients.Count > 0 ? _clients[0].ClientId : null;
-                _leaseEpoch++;
+                AdvanceEpoch();
             }
 
             return new LeaseChangeResult(

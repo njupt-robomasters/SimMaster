@@ -220,6 +220,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
     public EngineWelcomePayload BuildWelcomePayload(string clientId, string clientKind)
     {
         CancelDisconnectGraceTimer();
+        var render = _render.BeginDiscovery();
         return new EngineWelcomePayload(
             ProtocolVersion: EngineProtocolConstants.ProtocolVersion,
             EngineVersion: EngineProtocolConstants.EngineVersion,
@@ -227,8 +228,8 @@ public sealed class EngineSessionHost : IAsyncDisposable
             OsPlatform: PlatformServices.Name,
             Capabilities: BuildCapabilities(clientKind),
             Lease: _lease.GetStateForClient(clientId),
-            Gpus: GpuEnumerator.Enumerate(_render.AdapterDetails),
-            Render: _render.GetStatus(),
+            Gpus: GpuEnumerator.Enumerate(render.AdapterDetails ?? []),
+            Render: render,
             Sensors: GetSensorsStatus(),
             McuBoards: GetMcuBoardsSnapshot(),
             SystemUserName: _messenger?.IsLocalClient(clientId) == true ? ResolveSystemUserName() : null,
@@ -601,10 +602,14 @@ public sealed class EngineSessionHost : IAsyncDisposable
             await _messenger.BroadcastAsync("engine.statePush", new EngineStatePushPayload(Match: synced), excludeClientId: senderClientId, ct).ConfigureAwait(false);
     }
 
-    internal async Task HandleRenderConfigureAsync(string clientId, EngineRenderConfigurePayload? req, string? reqId, CancellationToken ct)
+    internal async Task HandleRenderConfigureAsync(ControllerGrant owner, EngineRenderConfigurePayload? req, string? reqId, CancellationToken ct)
     {
-        if (req is null) return;
-        var status = await _render.ConfigureAsync(req, ct).ConfigureAwait(false);
+        ArgumentNullException.ThrowIfNull(req);
+        var clientId = owner.ClientId;
+        RenderStatusDto status;
+        try { status = await _render.ConfigureAsync(owner, req, ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (owner.Revoked.IsCancellationRequested) { return; }
+        if (owner.Revoked.IsCancellationRequested) return;
         if (req.Enabled && !status.Running && status.Error is { } error)
         {
             await SendReplyAsync(clientId, "engine.error",

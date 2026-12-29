@@ -42,15 +42,12 @@ public sealed class RenderProcessManager : IAsyncDisposable
     public bool IsAvailable => PlatformServices.SupportsNativeRender && File.Exists(_executablePath);
     public void UpdateAssets(AssetSlotPaths assets) => Interlocked.Exchange(ref _assets, assets);
 
-    internal IReadOnlyList<RenderAdapterDetailDto> AdapterDetails
+    internal RenderStatusDto BeginDiscovery()
     {
-        get
+        lock (_stateGate)
         {
-            lock (_stateGate)
-            {
-                if (IsAvailable && _disposed == 0) _probe ??= ProbeAsync(_lifetime.Token);
-                return _adapters;
-            }
+            if (IsAvailable && _disposed == 0) _probe ??= ProbeAsync(_lifetime.Token);
+            return GetStatus();
         }
     }
 
@@ -75,7 +72,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
     {
         lock (_stateGate)
         {
-            var current = _sessions.LastOrDefault();
+            var current = _sessions.LastOrDefault(s => !s.Revoked);
             return new RenderStatusDto(IsAvailable, current != null, current?.Width ?? 0, current?.Height ?? 0,
                 AdapterDetails: _adapters, Error: _error);
         }
@@ -88,14 +85,14 @@ public sealed class RenderProcessManager : IAsyncDisposable
             return _disposed == 0 ? _sessions.FirstOrDefault(s => s.Claim(ticket)) : null;
     }
 
-    public async Task<RenderStatusDto> ConfigureAsync(EngineRenderConfigurePayload req, CancellationToken ct = default)
+    internal async Task<RenderStatusDto> ConfigureAsync(ControllerGrant owner, EngineRenderConfigurePayload req, CancellationToken ct)
     {
+        using var guard = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token, owner.Revoked);
         if (!req.Enabled)
         {
-            await StopAsync(ct).ConfigureAwait(false);
+            await StopAsync(guard.Token).ConfigureAwait(false);
             return GetStatus();
         }
-        using var guard = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
         await _launch.WaitAsync(guard.Token).ConfigureAwait(false);
         try
         {
@@ -105,29 +102,32 @@ public sealed class RenderProcessManager : IAsyncDisposable
 
             // Mark stale leases closed under the same lock as ticket consumption.
             Task[] unclaimed;
-            lock (_stateGate) unclaimed = _sessions.Where(s => !s.Claimed).Select(s => s.StopAsync()).ToArray();
+            lock (_stateGate) unclaimed = _sessions.Where(s => !s.Claimed || s.Revoked).Select(s => s.StopAsync()).ToArray();
             await Task.WhenAll(unclaimed).ConfigureAwait(false);
             lock (_stateGate)
             {
                 if (_sessions.Count >= 2) throw new InvalidOperationException("正在切换渲染器");
             }
+            guard.Token.ThrowIfCancellationRequested();
             var view = Volatile.Read(ref _assets);
             if (string.IsNullOrEmpty(view.AssetsRootDir) || !Directory.Exists(Path.Combine(view.AssetsRootDir, "arenas")))
                 throw new InvalidOperationException("场地资源未就绪");
 
             var child = await RenderChild.LaunchAsync(LaunchCommand(view.AssetsRootDir), _logger, _renderLogs, guard.Token)
                 .ConfigureAwait(false);
-            var session = new RenderTunnel(child, req.Width, req.Height);
+            var session = new RenderTunnel(child, owner, req.Width, req.Height);
             lock (_stateGate)
             {
                 _sessions.Add(session);
                 _error = null;
                 session.Start(Ended);
             }
+            guard.Token.ThrowIfCancellationRequested();
             var status = GetStatus();
             StatusChanged?.Invoke(status);
             // This is the sole ticket-bearing response. Broadcasts and state snapshots never contain it.
-            return status.Running ? status with { Ticket = session.Ticket } : status;
+            return session.IsAvailable ? status with { Ticket = session.Ticket }
+                : status with { Running = false, Error = status.Error ?? "光追渲染器已退出" };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -156,7 +156,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
         lock (_stateGate)
         {
             if (!_sessions.Remove(session)) return;
-            if (error != null) _error = error;
+            if (error != null && !session.Revoked) _error = error;
         }
         if (_disposed == 0) StatusChanged?.Invoke(GetStatus());
     }
