@@ -528,6 +528,28 @@ describe('SMA1 password admission and automatic rejoin', () => {
     expect(db.size).toBe(0);
   });
 
+  it('requires both proofs before session replacement and retains the protected binding for manual reclaim', async () => {
+    const { host, client, resume } = await network();
+    const { mp: old, id } = await client('old');
+    await old.joinRoomByCode(code, { password });
+    await vi.waitFor(() => expect(old.getSnapshot().status).toBe('connected'));
+    const { mp: wrong } = await client('wrong', id);
+    await wrong.joinRoomByCode(code, { password: 'wrong' });
+    await vi.waitFor(() => expect(wrong.getSnapshot().lastError).toBe('JOIN_REJECTED_WRONG_PASSWORD'));
+    expect(old.getSnapshot().status).toBe('connected');
+    expect(host.mp.getSnapshot().members.find(m => m.peerId === 'old')?.isVerifiedIdentity).toBe(true);
+    const { mp: next } = await client('replacement', id);
+    await next.joinRoomByCode(code, { password });
+    await vi.waitFor(() => expect(next.getSnapshot().status).toBe('connected'));
+    await vi.waitFor(() => expect(old.getSnapshot().connectionNotice?.reason).toBe('replaced'));
+    await old.retryRoomConnection();
+    await vi.waitFor(() => expect(old.getSnapshot()).toMatchObject({
+      status: 'connected', roomId: resume.resumeRoomId, hasPassword: true, connectionNotice: null,
+    }));
+    await vi.waitFor(() => expect(next.getSnapshot().connectionNotice?.reason).toBe('replaced'));
+    expect(host.mp.getSnapshot().members.filter(m => m.publicPlayerId === id.getIdentity()!.publicPlayerId)).toHaveLength(1);
+  });
+
   it('recovers after a lost tab with the same identity, handles transfer, and clears on switching rooms', async () => {
     const { host, client, bus, resume, advance, binding } = await network();
     const guest = await client('guest');

@@ -1671,7 +1671,8 @@ export class SimMasterRuntime {
         const inArena = s.screen === 'arena' || s.screen === 'room';
         const room = inArena ? s.currentRoom : null;
         const playerId = s.identity?.publicPlayerId;
-        const member = room && playerId && s.roomMembers.find((m) => m.publicPlayerId === playerId && m.isVerifiedIdentity && m.isOnline);
+        const member = room && playerId ? s.roomMembers.find((m) => m.publicPlayerId === playerId &&
+          m.peerId === this.multiplayer.getSelfPeerId() && m.isVerifiedIdentity && m.isOnline) : undefined;
         const verifiedRoom = member && room && room.roomId !== 'room_' + room.roomCode ? room : null;
         // The room mirror changes on multiplayer updates. Do not clone the roster on every simulation tick.
         if (verifiedRoom !== lastRoom) {
@@ -1692,7 +1693,7 @@ export class SimMasterRuntime {
         }
         const key = [s.screen, s.arenaId, s.venueId, s.selectedProfileId, s.selectedTeam, s.selectedRobotId,
           s.controlSource, s.cameraMode, lastRobotId, verifiedRoom?.roomId, verifiedRoom?.roomName,
-          verifiedRoom?.hasPassword, playerId, owner?.wasSoloOwner, owner?.authorityEpoch, owner?.metaRevision,
+          verifiedRoom?.hasPassword, playerId, member?.peerId, owner?.wasSoloOwner, owner?.authorityEpoch, owner?.metaRevision,
           owner?.arenaEpoch, this.buildVersion].join('|');
         const state: PersistedSessionState = {
           schemaVersion: 2,
@@ -1713,7 +1714,7 @@ export class SimMasterRuntime {
           hadCompletedInitialLoad: true,
           ...(verifiedRoom && {
             roomId: verifiedRoom.roomId, roomCode: verifiedRoom.roomCode, roomName: verifiedRoom.roomName,
-            hasPassword: verifiedRoom.hasPassword, roomPlayerId: playerId, wasRoomOwner: Boolean(owner),
+            hasPassword: verifiedRoom.hasPassword, roomPlayerId: playerId, roomPeerId: member?.peerId, wasRoomOwner: Boolean(owner),
             ...owner,
           }),
         };

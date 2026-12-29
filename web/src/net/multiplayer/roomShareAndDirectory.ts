@@ -113,8 +113,11 @@ export interface HostRoomOptions {
 }
 
 export interface JoinRoomOptions {
-  /** Only automatic rejoin: require the same authoritative room instance, even if a code is reused. */
+  /** Pin recovery or manual reclaim to one room instance, even if a code is reused. */
   resumeRoomId?: string;
+  /** Same-tab reload may replace its prior session only. Background retries supply neither field. */
+  previousPeerId?: string;
+  explicitReclaim?: boolean;
   password?: string;
   preferredRobotId?: number;
   profileId?: string;

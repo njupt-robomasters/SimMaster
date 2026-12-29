@@ -365,6 +365,7 @@ export function parsePersistedSession(raw: string | null | undefined): Persisted
   if (typeof r.roomCode === 'string' && /^\d{6}$/.test(r.roomCode)) {
     state.roomCode = r.roomCode;
     if (typeof r.roomId === 'string' && r.roomId.length > 0) state.roomId = r.roomId;
+    if (typeof r.roomPeerId === 'string' && r.roomPeerId && r.roomPeerId.length <= 256) state.roomPeerId = r.roomPeerId;
     if (typeof r.roomPlayerId === 'string' && r.roomPlayerId) state.roomPlayerId = r.roomPlayerId;
     if (typeof r.hasPassword === 'boolean') state.hasPassword = r.hasPassword;
   }

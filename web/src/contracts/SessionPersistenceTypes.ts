@@ -27,6 +27,7 @@ export interface PersistedSessionState {
   roomCode?: string;
   roomName?: string;
   roomPlayerId?: string;
+  roomPeerId?: string;
   hasPassword?: boolean;
   wasRoomOwner?: boolean;
   wasSoloOwner?: boolean;

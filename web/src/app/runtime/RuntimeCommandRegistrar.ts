@@ -1020,7 +1020,7 @@ function buildMultiplayerCommands(
       return code;
     },
 
-    retryRoomConnection: () => { deps.multiplayer.triggerTransportSelfHeal(); },
+    retryRoomConnection: () => deps.multiplayer.retryRoomConnection(),
     leaveRoom: async () => {
       const prevRoomCode = useAppStore.getState().currentRoom?.roomCode;
       logUserAction('room.leave', { ...(prevRoomCode ? { roomCode: prevRoomCode } : {}) });
@@ -1584,7 +1584,7 @@ export function bindMultiplayerStoreSync(
     const peerId = multiplayer.getSelfPeerId?.();
     const publicId = multiplayer.getActiveIdentity?.()?.publicPlayerId ?? useAppStore.getState().identity?.publicPlayerId;
     return snap.members.find((member) => member.peerId === peerId) ??
-      (publicId ? snap.members.find((member) => member.publicPlayerId === publicId) : undefined);
+      (!peerId && publicId ? snap.members.find((member) => member.publicPlayerId === publicId) : undefined);
   };
   const adminState = (snap: MultiplayerSnapshot, member?: RoomMemberView) => {
     // A handover changes the host's implicit privileges in the same roster update.

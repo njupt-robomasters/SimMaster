@@ -3,7 +3,7 @@ import {
   APP_VERSION,
   AmmoType,
   HelloRejectCode,
-  JoinRejectCode,
+  JoinIntent, JoinRejectCode, MembershipEndCode,
   ProtoVersionMismatchError,
   RoomCommandKind,
   decodeEnvelope,
@@ -56,6 +56,11 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
       ['0A080A06302E31332E30', { helloReq: { appVersion: APP_VERSION } }],
       ['0A0B0A06302E31332E304A0152', { helloReq: { appVersion: APP_VERSION, resumeRoomId: 'R' } }],
       ['0A0A0A06302E31332E305001', { helloReq: { appVersion: APP_VERSION, supportsPasswordProof: true } }],
+      ['0A0A0A06302E31332E305801', { helloReq: { appVersion: APP_VERSION, joinIntent: JoinIntent.EXPLICIT } }],
+      ['0A0D0A06302E31332E305802620150', {
+        helloReq: { appVersion: APP_VERSION, joinIntent: JoinIntent.RELOAD, previousPeerId: 'P' },
+      }],
+      ['F202020804', { membershipEnded: { code: MembershipEndCode.SESSION_REPLACED } }],
       ['9202020805', { joinRejected: { code: JoinRejectCode.ROOM_CHANGED } }],
     ];
     for (const [hex, payload] of vectors) {

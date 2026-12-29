@@ -80,6 +80,7 @@ export interface AuthoritativeRoomCheckpoint {
   membership?: {
     departed: { publicPlayerId: string; isAdmin: boolean; remainingMs: number }[];
     kicked: string[];
+    replaced?: [string, string][];
   };
 }
 

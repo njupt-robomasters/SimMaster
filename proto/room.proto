@@ -36,6 +36,13 @@ enum MembershipEndCode {
   MEMBERSHIP_END_HOST_CLOSED = 1;
   MEMBERSHIP_END_KICKED = 2;
   MEMBERSHIP_END_KICKED_SPECTATOR = 3;
+  MEMBERSHIP_END_SESSION_REPLACED = 4;
+}
+
+enum JoinIntent {
+  JOIN_INTENT_AUTOMATIC = 0;
+  JOIN_INTENT_EXPLICIT = 1;
+  JOIN_INTENT_RELOAD = 2;
 }
 
 message HelloReq {
@@ -49,6 +56,8 @@ message HelloReq {
   string nat_type = 8; // Classification only. ICE candidates stay local to diagnostics.
   string resume_room_id = 9; // Pin an automatic reconnect to the original room instance.
   bool supports_password_proof = 10; // Negotiates the signed SMA1 HMAC-SHA256 challenge.
+  JoinIntent join_intent = 11; // Background retries never replace a live session.
+  string previous_peer_id = 12; // Reload is limited to this tab's last authenticated peer.
 }
 
 message HelloResp {

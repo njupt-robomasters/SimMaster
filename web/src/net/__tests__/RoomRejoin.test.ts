@@ -192,6 +192,60 @@ describe('Automatic room rejoin', () => {
     expect(election.winner).toBeNull();
   });
 
+  it('atomically replaces a live signed-in session in a locked full room and allows a manual reclaim', async () => {
+    const { host, guest, client, resumeRoomId, advance } = await room(2);
+    expect(host.mp.setMemberAdmin('peer-B', true)).toBe(true);
+    expect(guest.mp.selectSeat(103, 0, 'wheel_leg').ok).toBe(true);
+    await vi.waitFor(() => expect(member(host.mp, 'peer-B')?.robotId).toBe(103));
+    host.mp.setRoomAccess({ allowJoin: false });
+    const { joinSeq, publicPlayerId } = member(host.mp, 'peer-B')!;
+    const counts: number[] = [];
+    const stop = host.mp.subscribe(s => counts.push(s.members.filter(m => m.publicPlayerId === publicPlayerId &&
+      m.isVerifiedIdentity && m.robotId === 103).length));
+    const { mp: second } = await client('second', guest.id);
+    await second.joinRoomByCode(code);
+    await vi.waitFor(() => expect(second.getSnapshot().status).toBe('connected'));
+    expect(member(host.mp, 'peer-B')).toBeUndefined();
+    expect(member(second, 'second')).toMatchObject({ isAdmin: true, robotId: 103, joinSeq, publicPlayerId });
+    const replaced = { status: 'idle', roomId: null, connectionNotice: { reason: 'replaced', blocking: true } };
+    await vi.waitFor(() => expect(guest.mp.getSnapshot()).toMatchObject(replaced));
+    expect(guest.mp.getConnectedPeerIds()).toHaveLength(0);
+    guest.mp.tickSelfHealing();
+    advance(7_000);
+    guest.mp.tickSelfHealing();
+    expect(member(host.mp, 'second')?.robotId).toBe(103);
+    await Promise.all([guest.mp.retryRoomConnection(), guest.mp.retryRoomConnection()]);
+    await vi.waitFor(() => expect(guest.mp.getSnapshot()).toMatchObject({
+      roomId: resumeRoomId, status: 'connected', connectionNotice: null,
+    }));
+    expect(member(host.mp, 'peer-B')).toMatchObject({ isAdmin: true, robotId: 103, joinSeq, publicPlayerId });
+    await vi.waitFor(() => expect(second.getSnapshot()).toMatchObject(replaced));
+    stop();
+    expect([...new Set(counts)]).toEqual([1]);
+    await second.leaveRoom();
+    await second.retryRoomConnection();
+    expect(second.getSnapshot().connectionNotice).toBeNull();
+    expect(member(host.mp, 'peer-B')?.isAdmin).toBe(true);
+  });
+
+  it('allows a reload only for the exact incumbent and never a background rejoin over its successor', async () => {
+    const { host, guest, client, resumeRoomId } = await room(2);
+    const { mp: reload } = await client('reload', guest.id);
+    await reload.joinRoomByCode(code, { resumeRoomId, previousPeerId: 'peer-B' });
+    await vi.waitFor(() => expect(reload.getSnapshot().status).toBe('connected'));
+    expect(member(host.mp, 'peer-B')).toBeUndefined();
+    await vi.waitFor(() => expect(guest.mp.getSnapshot().connectionNotice?.reason).toBe('replaced'));
+    const { mp: stale } = await client('stale', guest.id);
+    await stale.joinRoomByCode(code, { resumeRoomId, previousPeerId: 'peer-B' });
+    stale.tickSelfHealing();
+    expect(member(host.mp, 'reload')?.isVerifiedIdentity).toBe(true);
+    expect(stale.getSnapshot().status).toBe('joining');
+    expect(host.mp.kickPeer('reload')).toBe(true);
+    await vi.waitFor(() => expect(reload.getSnapshot().connectionNotice?.reason).toBe('kicked'));
+    await reload.retryRoomConnection();
+    expect(reload.getSnapshot().status).toBe('idle');
+  });
+
   it('holds duplicate identity during refresh, then restores a verified administrator through locked admission', async () => {
     const { host, guest, client, resumeRoomId, advance } = await room(2);
     expect(host.mp.setMemberAdmin('peer-B', true)).toBe(true);

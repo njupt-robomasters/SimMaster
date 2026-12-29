@@ -14,10 +14,11 @@ import { natTypeDetector } from './NatTypeDetector';
 import type { RoomAudioAnchor } from './sync/RoomAudioClock';
 import { encodeRestingShotBatches } from './multiplayer/CombatRelay';
 import { RoomPassword } from './multiplayer/RoomPassword';
+import type { JoinAttempt } from './multiplayer/SessionTakeover';
 import { RoomPasswordVault, type RoomBinding } from './multiplayer/RoomPasswordVault';
 import { IdentityService, identityService as defaultIdentityService, type LocalIdentityRecord } from '@/identity/IdentityService';
 import {
-  HelloRejectCode, MembershipEndCode, RoomCommandKind, SeatRejectCode,
+  APP_VERSION, HelloRejectCode, JoinIntent, MembershipEndCode, RoomCommandKind, SeatRejectCode,
   encodeEnvelope, getChannelForEnvelope, getEnvelopePayloadKind,
   type DecodedNetEnvelope, type FireShotMsg, type HitReportMsg, type MatchTickMsg, type NetEnvelopePayload,
   type RestingShotsMsg,
@@ -154,6 +155,9 @@ export class UnifiedMultiplayerManager {
   private activePeerIds = new Set<string>();
   private readonly lastPeerActivityMs = new Map<string, number>();
   private resumeRoomId?: string;
+  private joinAttempt?: JoinAttempt;
+  private replacedRoom?: { code: string; publicId: string; options: JoinRoomOptions };
+  private reclaiming?: Promise<void>;
   private resumeSawPeer = false;
   private resumeSignalReady = false;
   private readonly ch3ChunkReassembler = new Ch3ChunkReassembler();
@@ -384,6 +388,25 @@ export class UnifiedMultiplayerManager {
       this.requestStateSync();
     }
     return restarted;
+  }
+
+  /** A manual action is the only way for a replaced session to reclaim the seat. */
+  async retryRoomConnection(): Promise<void> {
+    if (this.reclaiming) return this.reclaiming;
+    const retry = this.replacedRoom;
+    if (!retry || this.snapshot.status === 'joining') {
+      this.triggerTransportSelfHeal();
+      return;
+    }
+    if (this.identity.getIdentity()?.publicPlayerId !== retry.publicId) {
+      await this.leaveRoom();
+      throw new Error('PLAYER_IDENTITY_REQUIRED');
+    }
+    const op = this.joinRoomByCode(retry.code, retry.options).then(() => undefined).finally(() => {
+      if (this.reclaiming === op) this.reclaiming = undefined;
+    });
+    this.reclaiming = op;
+    return op;
   }
 
   /**
@@ -663,7 +686,7 @@ export class UnifiedMultiplayerManager {
     const binding = options.resumeRoomId && options.initialRoomMeta?.hasPassword
       ? { roomId: options.resumeRoomId, roomCode: parsed.roomCode, publicKeyB64: id.publicKeyB64 } : undefined;
     const opEpoch = ++this.roomOpEpoch;
-    await this.leaveRoomInternal(opEpoch, undefined, binding);
+    await this.leaveRoomInternal(opEpoch, undefined, binding, options.explicitReclaim);
     if (opEpoch !== this.roomOpEpoch) return this.getSnapshot();
 
     const supplied = options.password || (binding ? await this.passwordVault.read(binding) : undefined);
@@ -680,6 +703,9 @@ export class UnifiedMultiplayerManager {
     this.pendingPassword = supplied ? { publicKeyB64: id.publicKeyB64, value: supplied } : undefined;
     const initialRules = options.initialRoomMeta?.rules;
     this.resumeRoomId = options.resumeRoomId;
+    this.joinAttempt = !options.resumeRoomId || options.explicitReclaim
+      ? { joinIntent: JoinIntent.EXPLICIT }
+      : options.previousPeerId ? { joinIntent: JoinIntent.RELOAD, previousPeerId: options.previousPeerId } : undefined;
     const initialEligibility = initialRules ? evaluateSeatEligibility(initialRules, this.engine.getCapabilities()) : undefined;
     this.stateSync.initForMemberRoom({
       arenaId: options.initialRoomMeta?.arenaId,
@@ -1371,14 +1397,34 @@ export class UnifiedMultiplayerManager {
     if (epoch === this.roomOpEpoch) await this.leaveRoomInternal(++this.roomOpEpoch);
   }
 
-  private async leaveRoomInternal(opEpoch: number, reason?: string, rejoining?: RoomBinding): Promise<void> {
+  private sessionReplaced(): void {
+    const room = this.snapshot;
+    const publicId = this.identity.getIdentity()?.publicPlayerId;
+    if (!room.roomId || !room.roomCode || !publicId) return;
+    this.replacedRoom = {
+      publicId, code: room.shareCode || room.roomCode,
+      options: {
+        resumeRoomId: room.roomId, explicitReclaim: true,
+        initialRoomMeta: {
+          roomName: room.roomName, arenaId: room.arenaId, venueId: room.venueId,
+          format: room.format, hasPassword: room.hasPassword, rules: room.rules,
+        },
+      },
+    };
+    void this.leaveRoomInternal(++this.roomOpEpoch, 'MEMBERSHIP_ENDED_SESSION_REPLACED', this.resumeBinding, true);
+  }
+
+  private async leaveRoomInternal(opEpoch: number, reason?: string, rejoining?: RoomBinding, reclaim = false): Promise<void> {
     const previous = this.resumeBinding;
+    if (!reclaim) this.replacedRoom = undefined;
+    this.joinAttempt = undefined;
     this.departures.clear();
     this.connection.clear();
     this.signalingUnavailable = false;
     this.password = undefined;
     this.pendingPassword = undefined;
-    this.resumeBinding = undefined;
+    // Once replaced, this tab no longer owns the shared vault record.
+    this.resumeBinding = reclaim && !reason ? rejoining : undefined;
     const sameRoom = previous && rejoining && previous.roomId === rejoining.roomId &&
       previous.roomCode === rejoining.roomCode && previous.publicKeyB64 === rejoining.publicKeyB64;
     const revoke = previous && !sameRoom ? this.passwordVault.remove(previous) : undefined;
@@ -1433,7 +1479,8 @@ export class UnifiedMultiplayerManager {
         this.snapshot.arenaId,
       ),
       ...(reason && !reason.startsWith('MEMBERSHIP_ENDED') ? { status: 'error' as const } : {}),
-      connectionNotice: reason?.startsWith('MEMBERSHIP_ENDED_') ? {
+      connectionNotice: reclaim && this.replacedRoom ? { reason: 'replaced', blocking: true }
+        : reason?.startsWith('MEMBERSHIP_ENDED_') ? {
         reason: reason === 'MEMBERSHIP_ENDED_HOST_CLOSED' ? 'closed' : 'kicked', blocking: true,
       } : null,
       lastError: reason ?? null,
@@ -1468,9 +1515,7 @@ export class UnifiedMultiplayerManager {
   }
 
   private isSelfMember(m: RoomMemberView): boolean {
-    const selfId = this.getSelfPeerId();
-    const selfPublicId = this.identity.getIdentity()?.publicPlayerId;
-    return m.peerId === selfId || Boolean(selfPublicId && m.publicPlayerId === selfPublicId);
+    return m.peerId === this.getSelfPeerId();
   }
 
   private collectOnlineSeatedRobotIds(members: readonly RoomMemberView[] = this.snapshot.members): Set<number> {
@@ -1895,6 +1940,8 @@ export class UnifiedMultiplayerManager {
     if (this.joinConfirmedByHost || this.resumeRoomId || this.pendingPassword || this.snapshot.isHost ||
         !this.isInActiveRoom() || !this.hasVerifiedLocalMember()) return;
     this.joinConfirmedByHost = true;
+    this.joinAttempt = undefined;
+    this.replacedRoom = undefined;
     this.clearJoinWatchdog();
     const isJoinTimeoutError = Boolean(this.snapshot.lastError?.startsWith('JOIN_TIMEOUT_'));
     if (
@@ -1904,6 +1951,7 @@ export class UnifiedMultiplayerManager {
       this.updateSnapshot({
         status: 'connected',
         ...(isJoinTimeoutError ? { lastError: null } : {}),
+        ...(this.snapshot.connectionNotice?.reason === 'replaced' ? { connectionNotice: null } : {}),
       });
     }
     // The first heartbeat may have arrived before identity verification.
@@ -2123,6 +2171,7 @@ export class UnifiedMultiplayerManager {
     return buildHelloReqPayload(
       identity, roomCode, this.engine.getCapabilities().localEngineConnected, this.engine.clientId, this.localNatType(),
       this.resumeRoomId ?? (this.joinConfirmedByHost ? this.snapshot.roomId ?? undefined : undefined),
+      this.joinAttempt,
     );
   }
 
@@ -2706,6 +2755,32 @@ export class UnifiedMultiplayerManager {
     }
   }
 
+  private replaceVerifiedSession(previous: RoomMemberView, replacement: RoomMemberView): boolean {
+    if (previous.peerId === this.getSelfPeerId()) return false;
+    const next = replacement.peerId;
+    // Publish a single roster change. Do not evict the robot, clear its sync history
+    // or allocate a new joinSeq while the projectile stream is still in flight.
+    this.stateSync.membership.replace(previous.peerId, previous.publicPlayerId);
+    this.stateSync.membership.reclaim(next);
+    this.hostMigration.recordVerifiedMember(next, previous.publicPlayerId);
+    this.sendRawChannelBytes(3, encodeEnvelope({
+      membershipEnded: { code: MembershipEndCode.SESSION_REPLACED },
+    }), previous.peerId, false);
+    this.roomTurn.forget(previous.peerId);
+    this.activePeerIds.delete(previous.peerId);
+    this.lastPeerActivityMs.delete(previous.peerId);
+    this.ch3ChunkReassembler.deletePeer(previous.peerId);
+    this.updateSnapshot({ members: this.snapshot.members.filter(m => m.peerId !== next)
+      .map(m => m.peerId === previous.peerId ? replacement : m) });
+    this.sendRawChannelBytes(3, encodeEnvelope({
+      helloResp: { accepted: true, serverAppVersion: APP_VERSION, rejectCode: HelloRejectCode.NONE, assignedPeerId: next },
+    }), next, false);
+    const ctx = this.peerAuthContext();
+    ctx.onHostPeerAccepted(next);
+    ctx.onHostPeerVerified(next);
+    return true;
+  }
+
   private peerAuthContext(): PeerAuthContext {
     const mig = this.hostMigration.getSnapshot();
     return {
@@ -2722,6 +2797,8 @@ export class UnifiedMultiplayerManager {
       password: this.password,
       onPasswordMismatch: () => this.handleHandshakeError('JOIN_REJECTED_WRONG_PASSWORD'),
       resumeRoomId: this.resumeRoomId,
+      ...this.joinAttempt,
+      onSessionReplaced: (previous, next) => this.replaceVerifiedSession(previous, next),
       canAuthenticate: (uid) => this.hostMigration.canAuthenticate(uid),
       isPeerStale: (pid) => this.isPeerStale(pid),
       onEvictStaleDuplicatePeer: (stalePid) => this.evictStalePeerInternal(stalePid, false),
@@ -2936,6 +3013,7 @@ export class UnifiedMultiplayerManager {
         },
         setHandshakeError: (reason, code) => this.handleHandshakeError(reason, code),
         onMembershipEnded: (code) => {
+          if (code === MembershipEndCode.SESSION_REPLACED) return this.sessionReplaced();
           const reason =
             code === MembershipEndCode.HOST_CLOSED
               ? 'MEMBERSHIP_ENDED_HOST_CLOSED'

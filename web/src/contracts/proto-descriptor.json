@@ -96,7 +96,15 @@
             "MEMBERSHIP_END_UNKNOWN": 0,
             "MEMBERSHIP_END_HOST_CLOSED": 1,
             "MEMBERSHIP_END_KICKED": 2,
-            "MEMBERSHIP_END_KICKED_SPECTATOR": 3
+            "MEMBERSHIP_END_KICKED_SPECTATOR": 3,
+            "MEMBERSHIP_END_SESSION_REPLACED": 4
+          }
+        },
+        "JoinIntent": {
+          "values": {
+            "JOIN_INTENT_AUTOMATIC": 0,
+            "JOIN_INTENT_EXPLICIT": 1,
+            "JOIN_INTENT_RELOAD": 2
           }
         },
         "HelloReq": {
@@ -140,6 +148,14 @@
             "supportsPasswordProof": {
               "type": "bool",
               "id": 10
+            },
+            "joinIntent": {
+              "type": "JoinIntent",
+              "id": 11
+            },
+            "previousPeerId": {
+              "type": "string",
+              "id": 12
             }
           }
         },

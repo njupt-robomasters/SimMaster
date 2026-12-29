@@ -53,8 +53,12 @@ export const MembershipEndCode = {
   HOST_CLOSED: 1,
   KICKED: 2,
   KICKED_SPECTATOR: 3,
+  SESSION_REPLACED: 4,
 } as const;
 export type MembershipEndCodeValue = (typeof MembershipEndCode)[keyof typeof MembershipEndCode];
+
+export const JoinIntent = { AUTOMATIC: 0, EXPLICIT: 1, RELOAD: 2 } as const;
+export type JoinIntentValue = (typeof JoinIntent)[keyof typeof JoinIntent];
 
 export const RoomCommandKind = {
   NONE: 0,
@@ -184,6 +188,8 @@ export interface HelloReqMsg {
   natType?: NatType;
   resumeRoomId?: string;
   supportsPasswordProof?: boolean;
+  joinIntent?: JoinIntentValue;
+  previousPeerId?: string;
 }
 
 export interface HelloRespMsg {

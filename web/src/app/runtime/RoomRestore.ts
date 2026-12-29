@@ -73,7 +73,7 @@ export async function resumeRoom(mp: UnifiedMultiplayerManager, saved: Persisted
   });
   try {
     const initial = await mp.joinRoomByCode(roomCode, {
-      resumeRoomId: roomId,
+      resumeRoomId: roomId, previousPeerId: saved.roomPeerId,
       initialRoomMeta: {
         arenaId: saved.arenaId, venueId: saved.venueId, roomName: saved.roomName, hasPassword: saved.hasPassword,
         rules: saved.rules,
