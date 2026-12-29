@@ -4,6 +4,7 @@
 using namespace metal::raytracing;
 #endif
 using namespace metal;
+#include "appearance.hlsli"
 
 struct Vertex {
     packed_float3 pos;
@@ -12,11 +13,12 @@ struct Vertex {
 };
 struct Camera {
     float4 eye, right, up, forward; // w: near, focal/aspect, focal, far
-    float4 grade, white, dimensions;
+    float4 grade, white, dimensions, lighting;
 };
 struct Surface {
     float4x4 model;
     float4 color, emission, paint, pbr, robot;
+    float probeStrength, scattering;
 };
 struct Varying {
     float4 clip [[position]];
@@ -55,10 +57,59 @@ float shadowFactor(float3 p, depth2d<float> shadow) {
     return mix(.44f,1.f,sum/9.f);
 }
 
+// Sample the same lat-long probe and roughness footprint as the other native backends.
+// Average longitudes near a pole, where several texels cover the same direction.
+float3 environment(texture2d<half> env, float3 dir, float lod) {
+    constexpr sampler smp(coord::normalized, s_address::repeat, t_address::clamp_to_edge,
+                          filter::linear, mip_filter::linear);
+    float radius = length(dir.xz);
+    float longitude = radius > 1.e-6f ? atan2(dir.z,dir.x)*.15915494f : 0.f;
+    float2 uv(longitude+.5f,acos(clamp(dir.y,-1.f,1.f))*.31830989f);
+    float3 radiance = float3(env.sample(smp,uv,level(lod)).rgb);
+    float extent = min(.9f,exp2(lod)*.006136f);
+    if (radius >= extent) return radiance;
+    float3 sum = radiance;
+    for (int i=1; i<4; ++i) sum += float3(env.sample(smp,uv+float2(.25f*i,0),level(lod)).rgb);
+    return mix(.25f*sum,radiance,smoothstep(0.f,extent,radius));
+}
+
+float3 lightSurface(texture2d<half> env, float3 world, float3 n, float3 eye,
+                    float3 base, float rough, float metalness, float shadow, bool sensor, bool court, float probeStrength) {
+    float3 r = reflect(-eye,n);
+    float3 f0 = mix(float3(.04f),base,metalness);
+    float grazing = sensor ? 1.f-rough : (1.f-rough)*(1.f-rough);
+    float3 fresnel = f0 + (max(f0,grazing)-f0)*powr(1.f-saturate(dot(n,eye)),5.f);
+    float3 ambient = base*(1.f-metalness)*(.018f+environment(env,n,7.f)*.18f);
+    float3 specular = environment(env,r,log2(1.f+(512.f/M_PI_F)*rough*rough));
+    float3 rgb = ambient + specular*fresnel*(1.f-.22f*rough)*(court ? .44f : probeStrength);
+    rgb += direct(n,eye,float3(0,1,0),base,metalness,rough,float3(.90f,.97f,1.10f)*5.8f*shadow);
+    float3 rim = normalize(float3(.64f,.32f,-.71f));
+    rgb += direct(n,eye,rim,base,metalness,max(.36f,rough),
+                  float3(.68f,.85f,1.12f)*.95f*(sensor ? 1.f : mix(.20f,1.f,shadow)));
+    // Integrate the overhead bank and the two broad studio softboxes.
+    float3 fill = normalize(float3(-world.x*.32f,8.83f-world.y,-world.z*.52f));
+    float flux = 1.38f-.52f*saturate(dot(world.xz*world.xz,float2(.0045f,.010f)));
+    rgb += base*(1.f-metalness)*.3056f*flux*saturate(dot(n,fill))*mix(sensor ? .6f : .36f,1.f,shadow);
+    for (int i=0; i<2; ++i) {
+        float3 l = normalize(i ? float3(-.79f,.48f,-.38f) : float3(.44f,.35f,.83f));
+        float3 closest = normalize(l+min(length(r-l),.34f)*safeUnit(r-l,n));
+        float spread = saturate(1.f-length(closest-r)*.58f);
+        float bank = sensor ? .70f : .52f*mix(.15f,1.f,shadow);
+        rgb += fresnel*powr(spread,4.f)*saturate((sensor ? .22f : .08f)+dot(n,l))*
+               (1.f-rough)*(1.f-rough)*bank*(i ? float3(.63f,.72f,.9f) : float3(.94f,1.f,1.08f));
+    }
+    // Diffuse fill from the lateral banks reaches the vertical surfaces missed by the top key.
+    float3 fillA = normalize(float3(-10.f,9.5f,14.f));
+    float3 fillB = normalize(float3(12.f,9.f,-11.f));
+    float diffuse = .62f*saturate(dot(n,fillA))+.56f*saturate(dot(n,fillB));
+    rgb += base*(1.f-metalness)*diffuse*float3(.40f,.46f,.53f);
+    return rgb;
+}
+
 fragment half4 shade(Varying v [[stage_in]],
                      constant Camera &c [[buffer(1)]], constant Surface &s [[buffer(2)]],
                      texture2d<half> baseMap [[texture(0)]], texture2d<half> paint [[texture(1)]],
-                     depth2d<float> shadows [[texture(2)]]
+                     depth2d<float> shadows [[texture(2)]], texture2d<half> env [[texture(3)]]
 #if RENDER_METAL_RAY
                      , primitive_acceleration_structure scene [[buffer(3)]]
 #endif
@@ -82,15 +133,26 @@ fragment half4 shade(Varying v [[stage_in]],
         albedo.rgb = albedo.rgb * (1-saturate(dot(cover,float3(1)))) + .75f *
             (cover.r * float3(1,.01f,.005f) + cover.g + cover.b * float3(.008f,.055f,1));
     }
-    float3 n = normalize(v.normal);
+    float3 n = safeUnit(v.normal,float3(0,1,0));
     float3 eye = normalize(c.eye.xyz - v.world);
-    if (dot(n,eye) < 0) n = -n;
-    float roughness = clamp(s.pbr.x,.07f,1.f), metal = saturate(s.pbr.y);
+    float rough = s.pbr.x, metalness = s.pbr.y;
     if (s.robot.x > 0.f) {
-        float2 weave = (v.local.xy + v.local.zz) * 187.f;
-        float attenuation = 1 - smoothstep(.15f,.5f,length(fwidth(weave)));
-        albedo.rgb *= 1 + attenuation * sin(weave.x * 6.283f) * sin(weave.y * 6.283f) * .35f;
+        bool carbon = s.robot.x == 1 && s.robot.w == 0;
+        bool raw = s.robot.x == 2 && s.robot.w > 0;
+        float4 finish = finishParameters(uint(s.robot.x),uint(s.robot.w),raw,rough);
+        float2 cell = (v.local.xy+v.local.z*float2(.68f,-.72f))*(carbon ? 385.f : raw ? 1800.f : 895.f);
+        float2 footprint = fwidth(cell);
+        float weight = 1.f-smoothstep(.25f,1.45f,max(footprint.x,footprint.y));
+        float2 weave = cos(6.2831853f*cell);
+        bool stripe = fract(dot(floor(cell),float2(.25f,-.25f))) < .5f;
+        float grain = carbon ? (stripe ? weave.x-.45f : weave.y+.45f) : raw ? weave.y : .5f*(weave.x+weave.y);
+        albedo.rgb = finish.rgb*(1.f+weight*(carbon ? .25f : .085f)*grain);
+        rough += weight*grain*.055f;
+        metalness = finish.a;
     }
+    // Filter the link-local normal before the two-sided flip to avoid white CAD edges.
+    rough = clamp(filteredRoughness(rough,dfdx(n),dfdy(n)),.07f,1.f);
+    if (dot(n,eye) < 0) n = -n;
     float visibility = c.dimensions.z > 0 && s.pbr.w < .5f ? shadowFactor(v.world + n * .002f,shadows) : 1.f;
 #if RENDER_METAL_RAY
     if (s.pbr.w < .5f && n.y > -.1f) {
@@ -111,13 +173,18 @@ fragment half4 shade(Varying v [[stage_in]],
             visibility *= mix(.68f,1.f,contact.distance/.34f);
     }
 #endif
-    float3 r = reflect(-eye,n);
-    float diffuse = (.43f + .95f * saturate(n.y) + .16f*abs(n.z)) * visibility;
-    float3 f0 = mix(float3(.035f),albedo.rgb,metal);
-    float3 fresnel = f0 + (1 - f0) * powr(saturate(1-dot(n,eye)),5.f);
-    float spec = powr(saturate(r.y),mix(58.f,3.f,roughness)) + .55f * powr(abs(r.x),8.f) + .21f*abs(r.z);
-    float3 light = albedo.rgb * diffuse * (1 - .40f*metal) +
-                   (spec * visibility + .16f) * fresnel * (1.1f - .93f*roughness);
+    float3 light = lightSurface(env,v.world,n,eye,albedo.rgb,rough,saturate(metalness),
+                                visibility,c.lighting.x > 0.f,s.paint.x > 0.f,s.probeStrength);
+    // A broad transmission lobe on fibre and reflective number film. The
+    // substrate is lit only by the environment and follows the panel shadow.
+    if (s.scattering > 0.f) {
+        float3 bank = environment(env,float3(0,1,0),7.f);
+        light += s.scattering*albedo.rgb*bank*mix(.7f,1.f,visibility);
+    }
+    if (c.lighting.z < .5f) {
+        float wrap = saturate(.5f+.5f*dot(n,normalize(float3(-.6f,.36f,.7f))));
+        light += albedo.rgb*(1.f-metalness)*float3(.24f,.27f,.31f)*wrap;
+    }
     if (s.pbr.w > .5f) light *= .035f;
     float3 emission = s.emission.rgb * s.emission.w;
     if (s.robot.y >= 0) {
@@ -235,15 +302,17 @@ fragment half4 grade(Quad v [[stage_in]], texture2d<half> frame [[texture(0)]],
             for (int j = -2; j <= 2; ++j) {
                 float2 offset = float2(i,j) * 1.65f;
                 float3 tap = float3(frame.sample(smp, v.uv + offset*c.dimensions.xy).rgb);
-                float peak = max(max(tap.r,tap.g),tap.b);
-                glow += tap * saturate((peak-c.white.z) / max(peak,.01f)) / (1.f + dot(offset,offset));
+                float peak = max(max(tap.r,tap.g),tap.b) * c.grade.x;
+                glow += tap * bloomWeight(peak,c.white.z) / (1.f + dot(offset,offset));
             }
         rgb += glow * c.white.w * .42f;
     }
     rgb *= c.grade.x * float3(1+c.white.x,1-c.white.y,1-c.white.x);
-    rgb = mix(float3(dot(rgb,float3(.2126f,.7152f,.0722f))),rgb,c.grade.z);
-    rgb = max((rgb - .18f)*c.grade.y + .18f,0.f);
-    float peak = max(max(rgb.r,rgb.g),rgb.b);
-    if (peak > .65f) rgb *= (.65f + .35f*(1-exp(-(peak-.65f)*2.86f))) / peak;
-    return half4(half3(powr(saturate(rgb), float3(c.grade.w))),1.h);
+    bool sensor = c.lighting.x > 0.f || c.lighting.y >= 2.f;
+    rgb = sensor ? aces(max(rgb-.0015f,0.f)) : agx(max(rgb,0.f)*2.12f);
+    rgb = powr(saturate(rgb),float3(c.grade.w));
+    rgb = mix(float3(dot(rgb,float3(.25f,.625f,.125f))),rgb,c.grade.z*(sensor ? 1.f : 1.025f));
+    float pivot = sensor ? .18f : .10f;
+    // BGRA8Unorm_sRGB applies the display transfer function once at the render target.
+    return half4(half3(saturate((rgb-pivot)*c.grade.y+pivot)),1.h);
 }

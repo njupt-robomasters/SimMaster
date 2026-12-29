@@ -34,7 +34,7 @@ struct Model {
 struct Assets {
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
-    id<MTLTexture> white;
+    id<MTLTexture> white, environment;
     Model field, venue, perimeter;
     std::vector<Model> props;
     std::map<std::string, Model> robots;

@@ -6,7 +6,7 @@ namespace render::metal {
 
 struct Constants {
     simd_float4 eye, right, up, forward;
-    simd_float4 grade, white, dimensions;
+    simd_float4 grade, white, dimensions, lighting;
 };
 Constants cameraConstants(const CameraState &camera, const ViewSettings &settings, const Surface &output, bool sensor);
 void encodeScene(id<MTLRenderCommandEncoder> encoder, Assets &assets, const FrameState &frame,

@@ -7,6 +7,7 @@
 #define STBI_NO_STDIO
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
+#define STBI_ONLY_HDR
 #include <stb_image.h>
 #include <webp/decode.h>
 #include <set>
@@ -19,14 +20,14 @@ using rig::readManifest;
 using rig::packageFile;
 namespace {
 
-id<MTLTexture> upload(Assets &a, const uint8_t *rgba, int width, int height, bool srgb) {
-    const auto format = srgb ? MTLPixelFormatRGBA8Unorm_sRGB : MTLPixelFormatRGBA8Unorm;
+id<MTLTexture> upload(Assets &a, const void *rgba, int width, int height, MTLPixelFormat format) {
     auto *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:width height:height mipmapped:YES];
     d.usage = MTLTextureUsageShaderRead;
     d.storageMode = MTLStorageModeShared;
     auto image = [a.device newTextureWithDescriptor:d];
     if (!image) throw std::runtime_error("Metal texture allocation failed");
-    [image replaceRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0 withBytes:rgba bytesPerRow:width * 4];
+    [image replaceRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0 withBytes:rgba
+         bytesPerRow:width * (format == MTLPixelFormatRGBA16Float ? 8 : 4)];
     if (image.mipmapLevelCount > 1) {
         auto command = [a.queue commandBuffer];
         auto blit = [command blitCommandEncoder];
@@ -47,7 +48,25 @@ id<MTLTexture> image(Assets &a, const uint8_t *src, size_t length, bool srgb = t
         webp ? WebPDecodeRGBA(src, length, &w, &h) : stbi_load_from_memory(src, int(length), &w, &h, nullptr, 4),
         webp ? &WebPFree : &stbi_image_free);
     if (!pixels) throw std::runtime_error("Texture decode failed");
-    return upload(a, pixels.get(), w, h, srgb);
+    return upload(a, pixels.get(), w, h, srgb ? MTLPixelFormatRGBA8Unorm_sRGB : MTLPixelFormatRGBA8Unorm);
+}
+
+id<MTLTexture> radiance(Assets &a, const fs::path &path) {
+    const auto bytes = readBinary(path);
+    int w, h;
+    if (bytes.size() > INT_MAX || !stbi_is_hdr_from_memory(bytes.data(), int(bytes.size())) ||
+        !stbi_info_from_memory(bytes.data(), int(bytes.size()), &w, &h, nullptr) ||
+        w <= 0 || h <= 0 || uint64_t(w) * h > 16u * 1024u * 1024u)
+        throw std::runtime_error("Invalid environment HDR");
+    std::unique_ptr<float, decltype(&stbi_image_free)> pixels(
+        stbi_loadf_from_memory(bytes.data(), int(bytes.size()), &w, &h, nullptr, 4), &stbi_image_free);
+    if (!pixels) throw std::runtime_error("Cannot decode environment HDR");
+    // Keep linear radiance above 1.0. Metal can filter and generate mips for half-float probes.
+    std::vector<simd_half4> probe(size_t(w) * h);
+    for (size_t i = 0; i < probe.size(); ++i) {
+        for (int k = 0; k < 4; ++k) probe[i][k] = std::min(pixels.get()[4*i+k], 65504.f);
+    }
+    return upload(a, probe.data(), w, h, MTLPixelFormatRGBA16Float);
 }
 
 struct Loader {
@@ -244,8 +263,9 @@ void Assets::load(const fs::path &path) {
     root = dir.parent_path().parent_path();
     if (!white) {
         const uint8_t rgba[] = {255, 255, 255, 255};
-        white = upload(*this, rgba, 1, 1, true);
+        white = upload(*this, rgba, 1, 1, MTLPixelFormatRGBA8Unorm_sRGB);
     }
+    environment = radiance(*this, environmentPath(dir));
     field = Loader(*this).load(path);
     perimeter = {};
     if (fs::is_regular_file(dir / "perimeter.glb")) perimeter = Loader(*this).load(dir / "perimeter.glb");

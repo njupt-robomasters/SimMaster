@@ -9,6 +9,7 @@ C++17 独立渲染进程。Windows D3D12 和 Linux Vulkan 使用 Diligent Engine
 - 资产直接读取 `assets/` 或 Engine 提供的离线缓存，`assets/gltf_io.hpp` 解码 Meshopt、WebP，`assets/robot_manifest.hpp` 复用 MJCF 骨架支点与材质绑定，`core/props_mjcf.cpp` 解析赛场道具关节。
 - Diligent 在 DXGI LUID 或 Vulkan deviceUUID 选卡后核对实际设备，Vulkan 依次尝试 1.3、1.2、1.1。WARP 和 Lavapipe 仅供显式 `--allow-software-adapter` 诊断。Windows/Linux 保留独立调试窗口。
 - Metal 按 registryID 选卡，通过离屏 HDR、MSAA、反向深度与异步双槽缓冲区读回。支持硬件光追的 GPU 在主视口查询场地加速结构；无法启用时使用光栅阴影并报告降级。macOS 提供托管和离线截图模式。
+- 渲染后端共用线性 HDR 场馆探针、曝光与快门换算、材质参数、GGX 及 AgX 色调映射。校色时固定同一 RenderFrameState，检查碳纤维、玻纤、车号、灯条与场地各自的明暗分布。
 - 便携构建不依赖未公开的 DiligentCorePro Metal 模块。着色器与画质配置由 CMake 内嵌。
 
 ## 开发与测试

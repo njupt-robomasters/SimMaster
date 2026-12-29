@@ -131,11 +131,7 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
                   float(std::memcmp(&f.now, &f.previous, sizeof(Pose)) != 0)};
     const auto &image = optics.imaging;
     const auto &raysCfg = optics.rays;
-    // The auto meter supplies residual gain. Split EV at the shutter limit so
-    // that brightness retains its full range while motion stays physically bounded.
-    const float targetMs = 10.f * std::exp2(image.ev);
-    const float shutterMs = image.automatic ? std::min(targetMs, 30.f) : optics.exposureMs;
-    const float gain = image.automatic ? targetMs / shutterMs : std::pow(10.f, image.gainDb / 20.f);
+    const auto [shutterMs, gain] = optics.exposure();
     f.optics = {shutterMs * gain / 3000.f,
                 image.bloom ? image.strength : 0.f, image.gamma, float(stadium)};
     f.rayCount = {float(raysCfg.shadow), float(raysCfg.ao), float(raysCfg.reflections), raysCfg.cutoff};

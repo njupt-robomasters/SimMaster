@@ -7,7 +7,6 @@ float4 project(float3 world, Pose camera) {
     return float4(dot(d,camera.right.xyz)*lens.x,dot(d,camera.up.xyz)*lens.y,(clipPlanes.y-z)*clipPlanes.z,z);
 }
 struct Screen {float4 pos:SV_POSITION; float2 uv:TEXCOORD0;};
-float3 aces(float3 x){return saturate(x*(2.51*x+.03)/(x*(2.43*x+.59)+.14));}
 float3 display(float3 c){return lerp(12.92*c,1.055*pow(max(c,0),1./2.4)-.055,step(.0031308,c));}
 Texture2D Albedo, Normals, DepthZ, Velocity, Glow, Environment, Shadow, Hdr, Bloom;
 SamplerState Environment_sampler,Hdr_sampler,Bloom_sampler;

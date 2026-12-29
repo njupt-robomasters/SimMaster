@@ -526,8 +526,5 @@ SharedRenderAssets::SharedRenderAssets(IRenderDevice *device, IDeviceContext *co
 
     robot.load(device, context, robotRoot, onProgress);
 
-    fs::path hdrPath = studio / "env.hdr";
-    if (!fs::is_regular_file(hdrPath)) hdrPath = arenaDir / "env.hdr";
-    if (!fs::is_regular_file(hdrPath)) hdrPath = arenaDir / "stadium.hdr";
-    environment = loadImage(device, context, hdrPath, false, true);
+    environment = loadImage(device, context, render::asset_io::environmentPath(arenaDir), false, true);
 }

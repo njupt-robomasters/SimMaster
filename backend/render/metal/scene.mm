@@ -10,6 +10,7 @@ Mat operator*(Mat a, Mat b) { return simd_mul(a,b); }
 struct Material {
     Mat model;
     V color, emission, paint, pbr, robot;
+    float probeStrength = .55f, scattering = 0.f;
 };
 V vector(Point p, float w) { return {p[0],p[1],p[2],w}; }
 
@@ -52,20 +53,48 @@ constexpr V yellow = {1,.69f,.001f,3};
 constexpr V off = {0,0,0,0};
 void robotMaterial(Material &m, const Draw &draw, const RobotRenderState &r, const ViewSettings &s, uint64_t time) {
     const auto &group = draw.group;
+    // Match the studio response of RobotVisualRig. Rubber and decals do not
+    // reflect the unattenuated panorama like exposed machined aluminium.
     if (group == "plate") {
-        constexpr V finishes[] = {{.046f,.051f,.062f,1},{.035f,.038f,.042f,1},{.041f,.35f,.19f,1},{.67f,.38f,.055f,1}};
-        m.color = finishes[s.plateMaterial];
-        m.robot.x = s.plateMaterial == 0;
-        m.pbr.x = s.plateMaterial == 1 ? .90f : .47f;
+        constexpr float strength[] = {.22f,.16f,.24f,.26f};
+        m.robot.x = 1;
+        m.robot.w = s.plateMaterial;
+        m.probeStrength = strength[s.plateMaterial];
+        // Pigmented glass fibre scatters the bank lights through the panel.
+        if (s.plateMaterial >= 2) m.scattering = .16f;
     } else if (group == "cnc") {
-        m.color = s.cncMaterial ? V{.65f,.67f,.70f,1} : V{.06f,.068f,.08f,1};
-        m.pbr.x = s.cncMaterial ? .27f : .48f;
-        m.pbr.y = .81f;
+        m.robot.x = 2;
+        m.robot.w = s.cncMaterial;
+        m.probeStrength = s.cncMaterial ? .48f : .32f;
+    } else if (group == "motor") {
+        m.color = {.072f,.082f,.094f,1};
+        m.pbr.x = .36f;
+        m.pbr.y = .78f;
+        m.probeStrength = .34f;
+    } else if (group == "rubber") {
+        m.color = {.015f,.017f,.021f,1};
+        m.pbr.x = .90f;
+        m.pbr.y = 0;
+        m.probeStrength = .08f;
+    } else if (group == "armor_body") {
+        m.color = {.015f,.018f,.023f,1};
+        m.pbr.x = .60f;
+        m.pbr.y = .06f;
+        m.probeStrength = .18f;
     } else if (group == "sticker") {
+        m.color = {.92f,.92f,.94f,1};
+        m.pbr.x = .68f;
+        m.pbr.y = 0;
+        m.probeStrength = .20f;
+        m.scattering = .48f;
         m.robot.z = r.unitNumber == 7 ? 6 : std::clamp(r.unitNumber,1,5);
     } else if (group == "health_bar" || group == "aux_led" || group == "armor_led") {
         m.color = {.018f,.023f,.03f,1};
+        m.probeStrength = .22f;
         m.emission = r.lightsOn && r.ledState != RobotLedState::Off ? teamLed(r.team) : off;
+        if (m.emission.w > 0) {
+            m.emission.w = group == "armor_led" ? 4.f : group == "health_bar" ? 2.8f : 3.4f;
+        }
         if (group == "armor_led") return;
         if (group == "health_bar") m.robot.y = r.hpRatio;
         switch (r.ledState) {
@@ -122,17 +151,20 @@ Constants cameraConstants(const CameraState &camera, const ViewSettings &setting
     const auto &v = camera.view;
     const float focal = 1.f / std::tan(camera.fov * .00872664626f);
     const auto &i = settings.imaging;
-    const float exposure = i.automatic ? std::exp2(i.ev) : settings.exposureMs / 16.f * std::pow(10.f,i.gainDb/20.f);
-    const float shutter = i.automatic ? std::min(10.f * exposure,30.f) : settings.exposureMs;
+    const auto [shutter, gain] = settings.exposure();
+    // HLSL stores radiance in 100x units and divides by 3000. Here the HDR buffer is unscaled.
+    const float exposure = shutter * gain / 30.f;
     return {vector(v.eye,camera.nearM),vector(v.right,focal * out.height/out.width),
             vector(v.up,focal),vector(v.forward,camera.farM),
             {exposure,i.contrast,i.saturation,1.f/i.gamma},
             {i.temperature,i.tint,i.threshold,i.bloom && !sensor ? i.strength : 0.f},
-            {1.f/out.width,1.f/out.height,float(settings.quality.shadow),shutter * .001f}};
+            {1.f/out.width,1.f/out.height,float(settings.quality.shadow),shutter * .001f},
+            {float(sensor || settings.preset == 2),float(settings.preset),float(settings.stadium),0}};
 }
 
 void encodeScene(id<MTLRenderCommandEncoder> e, Assets &assets, const FrameState &frame,
                  const ViewSettings &settings, bool shadowMap, const std::string &hidden) {
+    if (!shadowMap) [e setFragmentTexture:assets.environment atIndex:3];
     const auto poses = assets.assembly.transforms(frame.props);
     auto draw = [&](const Model &model, bool isProp, bool isVenue, const RobotRenderState *robot) {
         if (!model.vertices) return;

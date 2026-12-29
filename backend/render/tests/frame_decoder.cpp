@@ -102,6 +102,19 @@ int main(int argc, char **argv) try {
     check(!settings.sensor.imaging.bloom && !settings.sensor.imaging.automatic && settings.sensor.exposureMs == .7f &&
           settings.sensor.imaging.gainDb == 0 && settings.sensorWidth == 1280 && settings.sensorHeight == 720 &&
           settings.sensorFps == 100, "Incorrect industrial camera negotiation");
+    // Both shader paths use the same shutter and gain. The 30 ms camera cap
+    // limits motion blur, never the total exposure requested through EV.
+    const auto manual = settings.sensor.exposure();
+    closeTo(manual.shutterMs, .7f, "Industrial shutter time");
+    closeTo(manual.gain, 1.f, "Industrial unity gain");
+    auto camera = main;
+    camera.imaging.ev = 3.f;
+    const auto highEv = camera.exposure();
+    closeTo(highEv.shutterMs, 30.f, "EV shutter cap");
+    closeTo(highEv.shutterMs * highEv.gain, 80.f, "EV must survive shutter clipping");
+    camera.imaging.automatic = false;
+    const auto compensated = camera.exposure();
+    closeTo(compensated.gain, std::pow(10.f, .6f), "Manual dB gain");
     settings.apply(cfg, {false, false, false});
     check(main.rt == 0 && !main.planarReflections, "Unsupported features reported as enabled");
     cfg["quality"]["planarReflections"] = false;

@@ -1,7 +1,9 @@
 #pragma once
 #include "platform/host.hpp"
 #include "quality.hpp"
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <map>
 
 struct IndustrialView;
@@ -31,6 +33,15 @@ struct CameraProfile {
     Imaging imaging;
     int plateMaterial = 0, cncMaterial = 0;
     bool planarReflections = true;
+
+    struct Exposure { float shutterMs, gain; };
+    Exposure exposure() const {
+        if (!imaging.automatic) return {exposureMs, std::pow(10.f, imaging.gainDb / 20.f)};
+        // Split EV at the shutter limit so motion stays bounded while brightness retains its range.
+        const float targetMs = 10.f * std::exp2(imaging.ev);
+        const float shutter = std::min(targetMs, 30.f);
+        return {shutter, targetMs / shutter};
+    }
 };
 
 // Renderer IPC: same numeric values as SimMaster.Physics.RobotLedState and props.hlsli.

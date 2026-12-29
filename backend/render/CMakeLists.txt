@@ -232,8 +232,10 @@ set(host_sources
     platform/common.cpp)
 
 if(APPLE)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS metal/scene.metal)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS metal/scene.metal shaders/appearance.hlsli)
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/metal/scene.metal" METAL_SOURCE)
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/shaders/appearance.hlsli" MATERIAL_SOURCE)
+    string(REPLACE "#include \"appearance.hlsli\"" "${MATERIAL_SOURCE}" METAL_SOURCE "${METAL_SOURCE}")
     configure_file(metal/shader.hpp.in metal_shader.hpp @ONLY)
     set(render_sources
         platform/macos_metal.mm

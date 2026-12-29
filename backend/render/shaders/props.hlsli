@@ -21,16 +21,9 @@ cbuffer Frame {
 };
 bool calibratedCamera() { return frameMeta.x > .5; }
 // Linear albedo and metallic are shared by primary surfaces and reflected hits.
+#include "appearance.hlsli"
 float4 robotFinish(uint group, out float roughness) {
-    uint panel = uint(dynamicLightMeta.y);
-    if (group == 1u) {
-        if (panel == 1u) { roughness = .72; return float4(.024, .029, .035, .04); }
-        if (panel == 2u) { roughness = .48; return float4(.088, .349, .194, .03); }
-        if (panel == 3u) { roughness = .41; return float4(.741, .394, .064, .03); }
-        roughness = .37; return float4(.037, .041, .049, .16);
-    }
-    if (dynamicLightMeta.z > .5) { roughness = .29; return float4(.72, .75, .78, .91); }
-    roughness = .49; return float4(.059, .068, .080, .77);
+    return finishParameters(group, uint(dynamicLightMeta.y), dynamicLightMeta.z > .5, roughness);
 }
 struct ProjectileGpu {
     float4 positionAndRadius;
@@ -52,10 +45,6 @@ float3 filteredProbe(Texture2D<float4> image, SamplerState samp, float3 dir, flo
     [unroll] for(int k=1;k<4;k++)
         mean+=image.SampleLevel(samp,float2(frac(uv.x+.25*k),uv.y),lod).rgb;
     return lerp(mean*.25,sampleValue,smoothstep(0.,extent,radius));
-}
-float3 safeUnit(float3 v,float3 fallback) {
-    float l=dot(v,v);
-    return l>1e-14 ? v*rsqrt(max(l,1e-14)) : fallback;
 }
 float3 transformPosition(float3 p, float group, bool prior) {
     if(group<=0 || group>=49) return p;
@@ -141,11 +130,6 @@ float3 healthBarColor(float4 robot, float lateral, bool areaLight, float lateral
 }
 // The GGX slope parameter is roughness squared. Add the widest projected
 // normal variance to its second moment, including unresolved hard edges.
-float filteredRoughness(float roughness, float3 dx, float3 dy) {
-    float variance = max(dot(dx, dx), dot(dy, dy));
-    float alpha = roughness * roughness;
-    return sqrt(sqrt(saturate(alpha * alpha + min(.65, .35 * variance))));
-}
 bool robotLamp(float role) { return role == 17. || role == 19. || role == 20.; }
 float3 robotIrradiance(float4 direction, float3 L, float distanceSq, float area) {
     uint id = uint(direction.w), channel = id % 7u;
