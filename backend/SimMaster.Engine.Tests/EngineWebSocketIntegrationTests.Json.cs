@@ -30,7 +30,7 @@ public sealed partial class EngineWebSocketIntegrationTests
         using var controller = new ClientWebSocket();
         using var follower = new ClientWebSocket();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        await controller.ConnectAsync(new Uri(server.WebSocketUrl), timeout.Token);
+        await controller.ConnectEngineAsync(server, timeout.Token);
         const string hello = """
             {"id":"入口","type":"engine.hello","payload":{"protocolVersion":1,"appVersion":"0.13.0",
               "clientId":"controller","clientKind":"electron","clientLabel":"测试"}}
@@ -52,7 +52,7 @@ public sealed partial class EngineWebSocketIntegrationTests
         await SendEnvelopeAsync(controller, "ping", "engine.ping", new { });
         Assert.Equal("ping", (await ReceiveTypeAsync(controller, "engine.pong")).Id);
 
-        await follower.ConnectAsync(new Uri(server.WebSocketUrl), timeout.Token);
+        await follower.ConnectEngineAsync(server, timeout.Token);
         await SendEnvelopeAsync(follower, "f", "engine.hello", new EngineHelloPayload(1, "0.13.0", "viewer", "browser", "Viewer"));
         _ = await ReceiveTypeAsync(follower, "engine.welcome");
         foreach (var type in new[] { "mcu.setGdb", "sensors.mid360Frame" })

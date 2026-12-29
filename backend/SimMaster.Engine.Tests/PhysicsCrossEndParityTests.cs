@@ -250,7 +250,7 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
         await server.StartAsync();
 
         using var ws = new ClientWebSocket();
-        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(ws, "h1", "engine.hello", new EngineHelloPayload(1, "0.13.0", "hil-ctrl", "browser", "HIL Test"));
         var welcome = (await ReceiveTypeAsync(ws, "engine.welcome")).Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
         Assert.Empty(welcome.Capabilities.AvailableMcuBackends);
@@ -319,7 +319,7 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
         await server.StartAsync();
 
         using var ws = new ClientWebSocket();
-        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(ws, "h-real", "engine.hello", new EngineHelloPayload(1, "0.13.0", "hil-real", "browser", "Real HIL"));
         var welcome = (await ReceiveTypeAsync(ws, "engine.welcome")).Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
         if (!welcome.Capabilities.AvailableMcuBackends.Contains("renode"))

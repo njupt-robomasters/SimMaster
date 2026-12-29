@@ -4,10 +4,11 @@ import type { DesktopUpdateState } from '@/store/types';
 import { platformShellAdapter, type PlatformShellAdapter } from '../PlatformShellAdapter';
 
 const HANDOFF_DETECT_TIMEOUT_MS = 6000;
+export type EmbeddedEndpoint = { port?: number; ready?: boolean; running?: boolean; token?: string };
 export type ExtendedDesktopBridge = {
   notifyRendererReady?: () => void;
-  getEngineEndpoint?: () => Promise<{ port?: number; ready?: boolean; running?: boolean }>;
-  onEngineEndpoint?: (cb: (ep: { port?: number; ready?: boolean; running?: boolean }) => void) => () => void;
+  getEngineEndpoint?: () => Promise<EmbeddedEndpoint>;
+  onEngineEndpoint?: (cb: (ep: EmbeddedEndpoint) => void) => () => void;
   getUpdateState?: () => Promise<DesktopUpdateState | null>;
   checkForUpdates?: () => Promise<DesktopUpdateState | null>;
   downloadAndInstallUpdate?: () => Promise<{ ok: boolean; error?: string; state?: DesktopUpdateState }>;

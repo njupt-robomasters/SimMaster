@@ -16,6 +16,23 @@ if (options.ShowVersion)
     return 0;
 }
 
+// FileShare.None is a process-owned lock. A stale file after a crash does not prevent restart.
+using var instance = OpenInstance(options);
+if (!options.Embedded && instance == null)
+{
+    Console.Error.WriteLine("SimMaster Engine is already running in this directory.");
+    return 1;
+}
+
+static FileStream? OpenInstance(EngineCliOptions options)
+{
+    if (options.Embedded) return null;
+    var dir = options.ConfigDir ?? AppContext.BaseDirectory;
+    Directory.CreateDirectory(dir);
+    try { return new FileStream(Path.Combine(dir, ".engine.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+    catch (IOException) { return null; }
+}
+
 using var cts = new CancellationTokenSource();
 void RequestShutdown()
 {

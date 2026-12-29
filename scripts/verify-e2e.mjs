@@ -400,7 +400,7 @@ async function runLiveEngineE2E() {
     });
 
     // 1. Probe /health + PNA header
-    const healthRes = await fetch(`http://127.0.0.1:${boundPort}/health`);
+    const healthRes = await fetch(`http://127.0.0.1:${boundPort}/health`, { headers: { Origin: 'http://localhost' } });
     const healthJson = await healthRes.json();
     const pnaHeader = healthRes.headers.get('access-control-allow-private-network');
     if (!healthJson.ok || pnaHeader !== 'true') {
@@ -408,8 +408,13 @@ async function runLiveEngineE2E() {
     }
 
     // Helper for WS JSON request/response
+    const session = await fetch(`http://127.0.0.1:${boundPort}/v1/session`, {
+      method: 'POST', headers: { 'X-SimMaster-Client': '1' },
+    });
+    if (!session.ok) throw new Error('Engine session refused');
+    const { token } = await session.json();
     const openWs = async (clientId, clientKind) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${boundPort}/ws`);
+      const ws = new WebSocket(`ws://127.0.0.1:${boundPort}/ws`, ['simmaster', 'auth.' + token]);
       const inbox = [];
       await new Promise((res, rej) => {
         ws.addEventListener('open', res, { once: true });
@@ -432,7 +437,7 @@ async function runLiveEngineE2E() {
           id: 'h1',
           type: 'engine.hello',
           payload: {
-            protocolVersion: 1,
+            token, protocolVersion: 1,
             appVersion: '0.13.0',
             clientId,
             clientKind,

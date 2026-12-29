@@ -4,7 +4,8 @@
 
 ## 关键入口文件
 - `Program.cs` & `EngineCliOptions.cs`：进程入口与 CLI 参数解析（`--port`、`--assets-dir`、`--web-dist-dir`、`--renode-dir`、`--qemu-dir`、`--render-path`、`--config-dir`、`--log-dir`、`--loopback-only`）。
-- `Server/EngineServer.cs`：Kestrel 回环 HTTP/WS 服务器（默认 `127.0.0.1:18740`，顺延 `18740..18744`，端口 `0` 供测试），支持 Private Network Access 响应头与 `/health` 探针。
+- `Server/EngineServer.cs`：Kestrel 回环 HTTP/WS 服务器（默认 `127.0.0.1:18740`，顺延 `18740..18744`，内置或测试用端口 `0`），外部来源受 `EngineAccess` 约束。
+- `EngineServer.Management.cs` 管理独立版回环状态页、30s 空闲退出和配对 LAN。分离的外部监听器不挂载管理接口。
 - `Protocol/EngineProtocol.cs`：与 `web/src/contracts/LocalEngineProtocol.ts` 强同步的 JSON 信封 DTO、`SMIC`（`0x534D4943`）与 `SMLD`（`0x534D4C44`）二进制协议常量。
 - `Services/EngineSessionHost.cs` / `EngineEnvelopeRouter.cs` / `ControlLeaseManager.cs`：全子系统统一调度、WS 信封路由与单一操作权租约（允许只读跟随与无中断原子接管）。
 - `Services/McuRuntimeCatalog.cs` 检查运行时和代理，按 QEMU、Renode 的优先顺序公开可用后端。首次启动未指定后端时选择首项，后续省略时沿用上次选择。应用内引擎隔离开发目录，WS 客户端无法传入模拟器路径。

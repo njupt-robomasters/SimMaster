@@ -223,6 +223,7 @@ export interface RobotPhysicsParamsPatch {
  */
 export interface AppCommandBus {
   wakeupLocalEngine?: () => Promise<void> | void;
+  switchToDesktop?: () => void;
   launchLocalEngine?: () => Promise<void> | void;
   openDesktopDownload?: () => void;
   reclaimFromDesktop?: () => void;

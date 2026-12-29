@@ -9,7 +9,6 @@ const DEFAULT_DESKTOP_CONFIG = {
   selectedAdapterId: null,
   cachedGpuAdapters: [],
   windowBounds: { width: 1440, height: 900 },
-  lastEnginePort: 18740,
 };
 
 const MANAGED_GPU_ENV_KEYS = Object.freeze([
@@ -46,7 +45,6 @@ function parseCliArgs(argv) {
     cacheDir: null,
     url: null,
     enginePath: null,
-    enginePort: null,
     noEngine: false,
     headless: false,
     headlessCheck: false,
@@ -107,15 +105,6 @@ function parseCliArgs(argv) {
     if (arg.startsWith('--engine-path=')) {
       result.enginePath = path.resolve(arg.slice('--engine-path='.length));
       continue;
-    }
-    if (arg === '--engine-port' && argv[i + 1]) {
-      const p = Number(argv[++i]);
-      if (Number.isInteger(p) && p >= 0 && p <= 65535) result.enginePort = p;
-      continue;
-    }
-    if (arg.startsWith('--engine-port=')) {
-      const p = Number(arg.slice('--engine-port='.length));
-      if (Number.isInteger(p) && p >= 0 && p <= 65535) result.enginePort = p;
     }
   }
 
@@ -406,10 +395,6 @@ function loadDesktopConfig(configDir) {
             ? Math.max(540, Math.round(raw.windowBounds.height))
             : DEFAULT_DESKTOP_CONFIG.windowBounds.height,
       },
-      lastEnginePort:
-        Number.isInteger(raw.lastEnginePort) && raw.lastEnginePort > 0 && raw.lastEnginePort <= 65535
-          ? raw.lastEnginePort
-          : DEFAULT_DESKTOP_CONFIG.lastEnginePort,
     };
   } catch {
     return {

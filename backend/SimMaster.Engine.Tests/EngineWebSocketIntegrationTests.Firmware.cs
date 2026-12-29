@@ -52,7 +52,7 @@ public sealed partial class EngineWebSocketIntegrationTests
         await using var server = ScopeServer(StagedRuntimes());
         await server.StartAsync();
         using var ws = new ClientWebSocket();
-        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws.ConnectEngineAsync(server, CancellationToken.None);
         await ScopeHelloAsync(ws, "firmware", "browser");
         string userPath = Path.Combine(_tempRoot, "config", "user_data", "robots", "tunnel_sentry", "boards", "main", "firmware.elf");
         string source = Path.Combine(_tempRoot, "固件 verify.elf");
@@ -120,7 +120,7 @@ public sealed partial class EngineWebSocketIntegrationTests
         await using var server = ScopeServer(StagedRuntimes());
         await server.StartAsync();
         using var ws = new ClientWebSocket();
-        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws.ConnectEngineAsync(server, CancellationToken.None);
         var hello = await ScopeHelloAsync(ws, "preload", "browser");
         var factory = hello.McuBoards.ToDictionary(b => b.BoardId, b => b.FirmwarePath);
         string userPath = Path.Combine(_tempRoot, "config", "user_data", "robots", "wheel_leg", "boards", "up", "firmware.elf");

@@ -1,3 +1,4 @@
+import { EngineHttpClient, pairedEndpoint, requestLocalSession } from './EngineHttpClient';
 import {
   DEFAULT_WEB_CAPABILITIES,
   LOCAL_ENGINE_DEFAULT_PORT,
@@ -199,7 +200,7 @@ export interface EngineWebSocketLike {
   close(code?: number, reason?: string): void;
 }
 
-export type EngineWebSocketConstructor = new (url: string) => EngineWebSocketLike;
+export type EngineWebSocketConstructor = new (url: string, protocols?: string[]) => EngineWebSocketLike;
 
 const WS_OPEN = 1;
 
@@ -246,7 +247,7 @@ export interface LocalEngineClientOptions {
 export interface ProbeLocalEngineOptions {
   /**
    * - `'auto-silent'`: startup background detection. Skips probing entirely on non-Electron remote hosts,
-   *   probes ONLY the default port (`18740`) once on browser `localhost`/`127.0.0.1`, and scans full range in Electron.
+   *   probes ONLY the default port (`18740`) once on browser `localhost`/`127.0.0.1`, and never scans in Electron.
    * - `'manual-full'` (default): explicit user-triggered connection/wakeup scanning all ports (`18740..18744`).
    */
   mode?: 'auto-silent' | 'manual-full';
@@ -341,7 +342,9 @@ export class LocalEngineClient {
   readonly clientId: string;
   readonly clientKind: ClientKind;
   readonly clientLabel: string;
-  private readonly host: string;
+  private host: string;
+  private http: EngineHttpClient | null = null;
+  private paired = false;
   private readonly wsPath: string;
   private readonly ports: readonly number[];
   private readonly probeTimeoutMs: number;
@@ -450,6 +453,30 @@ export class LocalEngineClient {
     return new WebSocket(url);
   }
 
+  getHttpClient(): EngineHttpClient | null {
+    return this.http;
+  }
+
+  isPaired(): boolean {
+    return this.paired;
+  }
+
+  async connectPaired(address: string, pairingCode: string): Promise<EngineWelcomePayload> {
+    if (this.clientKind === 'electron' || this.isConnected() || this.isConnecting()) {
+      throw new Error('Engine already in use');
+    }
+    const endpoint = pairedEndpoint(address, pairingCode.trim());
+    this.host = endpoint.host;
+    this.token = endpoint.token;
+    this.paired = true;
+    try {
+      return await this.connectToPort(endpoint.port, 4000);
+    } catch (error) {
+      this.disconnect();
+      throw error;
+    }
+  }
+
   setToken(token: string | undefined): void {
     this.token = token;
   }
@@ -485,7 +512,7 @@ export class LocalEngineClient {
   /**
    * Probes local `SimMaster.Engine` instance(s) and completes `engine.hello` -> `engine.welcome`.
    * - `mode: 'auto-silent'`: silent startup check; avoids console red-error floods on pure web origins
-   *   (skips on remote domains, tries only default port `18740` once on `localhost/127.0.0.1`, full scan in Electron).
+   *   (skips on remote domains, tries only default port `18740` once on `localhost/127.0.0.1`, Electron receives its endpoint over IPC).
    * - `mode: 'manual-full'` (default): scans full port range `18740..18744` on explicit user request.
    */
   async probeAndConnect(options: ProbeLocalEngineOptions = {}): Promise<EngineWelcomePayload | null> {
@@ -507,6 +534,7 @@ export class LocalEngineClient {
       return this.activeProbePromise;
     }
 
+    if (this.clientKind === 'electron' || this.paired) return null;
     const mode = options.mode ?? 'manual-full';
     let portsToProbe: readonly number[] = this.ports;
 
@@ -516,16 +544,14 @@ export class LocalEngineClient {
       }
       this.silentProbeAttempted = true;
 
-      if (this.clientKind !== 'electron') {
-        const hostname =
-          options.pageHostname ??
-          (typeof window !== 'undefined' && window.location ? window.location.hostname : '');
-        if (!isLoopbackHostname(hostname)) {
-          return null;
-        }
-        const defaultPort = this.ports[0] ?? LOCAL_ENGINE_DEFAULT_PORT;
-        portsToProbe = [defaultPort];
+      const hostname =
+        options.pageHostname ??
+        (typeof window !== 'undefined' && window.location ? window.location.hostname : '');
+      if (!isLoopbackHostname(hostname)) {
+        return null;
       }
+      const defaultPort = this.ports[0] ?? LOCAL_ENGINE_DEFAULT_PORT;
+      portsToProbe = [defaultPort];
     }
 
     const runProbe = async (): Promise<EngineWelcomePayload | null> => {
@@ -613,7 +639,15 @@ export class LocalEngineClient {
       this.updateSnapshot({ status: 'handshaking', lastError: null });
 
       let socket: EngineWebSocketLike;
+      let token = this.token;
       try {
+        if (!this.wsCtor && !token) {
+          if (this.clientKind === 'electron' || this.host !== '127.0.0.1') {
+            throw new Error('Private engine credential required');
+          }
+          token = await requestLocalSession(port, timeoutMs);
+          if (myEpoch !== this.connectEpoch) throw new Error('Engine connection superseded');
+        }
         socket = await new Promise<EngineWebSocketLike>((resolve, reject) => {
           let settled = false;
           const timer = setTimeout(() => {
@@ -630,7 +664,7 @@ export class LocalEngineClient {
 
           let ws: EngineWebSocketLike;
           try {
-            ws = new WsCtor(url);
+            ws = new WsCtor(url, token ? ['simmaster', 'auth.' + token] : undefined);
             ws.binaryType = 'arraybuffer';
           } catch (err) {
             clearTimeout(timer);
@@ -687,7 +721,7 @@ export class LocalEngineClient {
         clientId: this.clientId,
         clientKind: this.clientKind,
         clientLabel: this.clientLabel,
-        ...(this.token ? { token: this.token } : {}),
+        ...(token ? { token } : {}),
       };
 
       try {
@@ -706,6 +740,7 @@ export class LocalEngineClient {
         if (welcome.hostMode !== (this.clientKind === 'electron' ? 'desktop-embedded' : 'standalone')) {
           throw new Error('ENGINE_HOST_MISMATCH');
         }
+        if (token) this.http = new EngineHttpClient(this.host + ':' + port, token);
         this.lastWelcome = welcome;
         if (this.snapshot.status !== 'connected') {
           this.applyWelcome(welcome, port);
@@ -714,6 +749,7 @@ export class LocalEngineClient {
       } catch (err) {
         if (myEpoch === this.connectEpoch) {
           this.disconnect();
+          this.updateSnapshot({ lastError: err instanceof Error ? err.message : String(err) });
         }
         throw err;
       }
@@ -731,6 +767,12 @@ export class LocalEngineClient {
   }
 
   disconnect(): void {
+    this.http = null;
+    if (this.paired) {
+      this.paired = false;
+      this.token = undefined;
+      this.host = '127.0.0.1';
+    }
     this.connectEpoch += 1;
     this.lastWelcome = null;
     const socket = this.ws;
@@ -1065,7 +1107,7 @@ export class LocalEngineClient {
   private attachSocket(socket: EngineWebSocketLike, port: number): void {
     this.ws = socket;
     socket.onmessage = (ev) => {
-      this.handleMessage(ev.data, port);
+      this.handleMessage(ev.data);
     };
     socket.onerror = () => {
       this.updateSnapshot({ lastError: `Local engine socket error on port ${port}` });
@@ -1077,7 +1119,7 @@ export class LocalEngineClient {
     };
   }
 
-  private handleMessage(rawData: unknown, port: number): void {
+  private handleMessage(rawData: unknown): void {
     if (typeof rawData !== 'string') {
       return;
     }
@@ -1106,15 +1148,15 @@ export class LocalEngineClient {
         );
         return;
       }
-      this.applyTypedEnvelope(env.type, env.payload, port);
+      this.applyTypedEnvelope(env.type, env.payload);
       pending.resolve(env.payload);
       return;
     }
 
-    this.applyTypedEnvelope(env.type, env.payload, port);
+    this.applyTypedEnvelope(env.type, env.payload);
   }
 
-  private applyTypedEnvelope(type: string, payload: unknown, port: number): void {
+  private applyTypedEnvelope(type: string, payload: unknown): void {
     switch (type) {
       case 'control.leaseChanged':
         if (payload && typeof payload === 'object') {

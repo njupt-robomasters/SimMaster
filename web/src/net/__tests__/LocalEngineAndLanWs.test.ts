@@ -223,7 +223,7 @@ describe('LocalEngineClient & SMIC framing', () => {
     expect(client.isConnected()).toBe(false);
   });
 
-  it('keeps pure web startup silent probe clean (0 attempts on remote host, 1 attempt on localhost:18740, full scan on Electron or manual-full)', async () => {
+  it('keeps pure web startup silent probe clean (0 attempts on remote host, 1 attempt on localhost:18740, no scans on Electron, full scan on manual-full)', async () => {
     const attemptedUrls: string[] = [];
 
     class AlwaysRefusedWs implements EngineWebSocketLike {
@@ -282,7 +282,7 @@ describe('LocalEngineClient & SMIC framing', () => {
       'ws://127.0.0.1:18744/ws',
     ]);
 
-    // 4) Electron desktop shell auto-silent scans all 5 ports
+    // 4) Electron only uses a private IPC endpoint
     attemptedUrls.length = 0;
     const electronClient = new LocalEngineClient({
       clientKind: 'electron',
@@ -290,7 +290,8 @@ describe('LocalEngineClient & SMIC framing', () => {
       probeTimeoutMs: 250,
     });
     expect(await electronClient.probeAndConnect({ mode: 'auto-silent' })).toBeNull();
-    expect(attemptedUrls).toHaveLength(5);
+    expect(await electronClient.probeAndConnect({ mode: 'manual-full' })).toBeNull();
+    expect(attemptedUrls).toHaveLength(0);
   });
 
   it('handles canonical backend WS events (engine.statePush, control.leaseChanged, mcu.hilStatus, mcu.hilPose) and ignores legacy aliases', async () => {

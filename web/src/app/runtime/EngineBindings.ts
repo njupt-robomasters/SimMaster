@@ -43,6 +43,7 @@ export class EngineBindings {
     const store = useAppStore.getState();
     store.registerCommands({
       launchLocalEngine: () => this.desktop.launchLocalEngine(),
+      switchToDesktop: () => this.desktop.switchToDesktop(),
       wakeupLocalEngine: () => this.desktop.wakeupLocalEngine(),
       reclaimFromDesktop: () => this.desktop.reclaimFromDesktop(),
       cancelDesktopHandoff: () => this.desktop.cancelDesktopHandoff(),
@@ -94,6 +95,7 @@ export class EngineBindings {
         const unsubEndpoint = rawBridge.onEngineEndpoint((ep) => {
           if (this.context.disposed) return;
           if (typeof ep?.port === 'number' && ep.port > 0 && ep.ready) {
+            this.context.localEngine.setToken?.(ep.token);
             this.connection.knownReadyEnginePort = ep.port;
             if (this.context.localEngine.isConnected()) return;
             if (this.connection.isEngineConnectedOrConnecting()) {
@@ -141,6 +143,8 @@ export class EngineBindings {
     const unsubEngine = this.context.localEngine.subscribe((snap) => {
       const s = useAppStore.getState();
       if (snap.lastError === 'ENGINE_UPGRADE_REQUIRED') {
+        if (s.desktopHandoffState.status === 'requesting' || s.desktopHandoffState.status === 'not-installed-fallback') this.desktop.reclaimFromDesktop();
+        this.connection.clearRetryTimer();
         s.pushToast('warning', resolveLanguagePreference(s.language) === 'en-US' ? 'Update the local engine' : '请升级本地引擎', 4500, 'engine:api');
       }
       if (snap.status === 'connected') {
@@ -193,12 +197,7 @@ export class EngineBindings {
           offlineLogger.updateEnvironment({ sessionMode: 'local-engine' });
           this.diagnostics.syncLogPolicyToEngine();
           if (snap.hostMode === 'standalone') {
-            if (s.desktopHandoffState.status === 'requesting') this.desktop.reclaimFromDesktop();
-          } else if (!this.context.shell.isElectron() && !mergedCaps.isElectronShell) {
-            this.desktop.evaluateWebDesktopVersion(snap.engineVersion ?? '');
-            if (useAppStore.getState().desktopHandoffState.status === 'requesting') {
-              this.desktop.parkWebSessionForDesktop();
-            }
+            if (s.desktopHandoffState.status === 'requesting' || s.desktopHandoffState.status === 'not-installed-fallback') this.desktop.reclaimFromDesktop();
           }
           if (!this.wslListFetchedForConnection) {
             this.wslListFetchedForConnection = true;
@@ -414,7 +413,6 @@ export class EngineBindings {
     this.connection.pendingReadyEndpointPort = null;
     this.connection.pendingReadyDrainScheduled = false;
     this.connection.reconnectAfterDisconnectScheduled = false;
-    this.connection.electronProbeCompletedOnce = false;
     this.gpu.gpuInfoSynced = false;
     this.gpu.bootElectronGpuPref = null;
     this.gpu.bootElectronAdapterId = null;

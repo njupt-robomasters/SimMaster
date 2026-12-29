@@ -7,7 +7,8 @@ namespace SimMaster.Engine.Services;
 public readonly record struct ClientIdBindResult(
     bool Accepted,
     bool ReplacedClosedConnection = false,
-    bool SupersededPreviousConnection = false);
+    bool SupersededPreviousConnection = false,
+    bool AuthFailed = false);
 
 /// <summary>
 /// Routes canonical WebSocket JSON envelopes and enforces single active controller lease guards.
@@ -113,7 +114,7 @@ public sealed class EngineEnvelopeRouter
     public async Task RouteTextEnvelopeAsync(
         string connectionClientId,
         string connectionOwnerToken,
-        Func<string, string, ClientIdBindResult> tryBindClientId,
+        Func<string, string, string?, ClientIdBindResult> tryBindClientId,
         ReadOnlyMemory<byte> utf8Json,
         CancellationToken ct = default)
     {
@@ -286,22 +287,28 @@ public sealed class EngineEnvelopeRouter
     private async Task HandleHelloAsync(
         string currentClientId,
         string connectionOwnerToken,
-        Func<string, string, ClientIdBindResult> tryBindClientId,
+        Func<string, string, string?, ClientIdBindResult> tryBindClientId,
         JsonElement payload,
         string? reqId,
         CancellationToken ct)
     {
-        var hello = DeserializeOrDefault<EngineHelloPayload>(payload)
-            ?? new EngineHelloPayload(
-                EngineProtocolConstants.ProtocolVersion,
-                EngineProtocolConstants.EngineVersion,
-                currentClientId,
-                "browser",
-                "Web Client");
+        var hello = DeserializeOrDefault<EngineHelloPayload>(payload);
+        if (hello is null || hello.ProtocolVersion != EngineProtocolConstants.ProtocolVersion)
+        {
+            await _host.SendReplyAsync(currentClientId, "engine.error",
+                new EngineErrorPayload("PROTOCOL_MISMATCH", "Unsupported Engine protocol."), reqId, ct).ConfigureAwait(false);
+            return;
+        }
 
         var resolvedId = string.IsNullOrWhiteSpace(hello.ClientId) ? currentClientId : hello.ClientId.Trim();
         var kind = ControlLeaseManager.NormalizeClientKind(hello.ClientKind);
-        var bindResult = tryBindClientId(resolvedId, kind);
+        var bindResult = tryBindClientId(resolvedId, kind, hello.Token);
+        if (bindResult.AuthFailed)
+        {
+            await _host.SendReplyAsync(currentClientId, "engine.error",
+                new EngineErrorPayload("FORBIDDEN", "Pairing required."), reqId, ct).ConfigureAwait(false);
+            return;
+        }
         if (!bindResult.Accepted
             || !_lease.TryRegisterClient(
                 resolvedId,

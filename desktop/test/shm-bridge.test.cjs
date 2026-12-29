@@ -381,7 +381,7 @@ test('headless desktop sessions stay hidden and only smoke checks exit on load',
   const session = parseCliArgs(['--headless=new', '--mute-audio', '--engine-port=0']);
   assert.equal(session.headless, true);
   assert.equal(session.headlessCheck, false);
-  assert.equal(session.enginePort, 0);
+  assert.equal('enginePort' in session, false);
   assert.equal(parseCliArgs(['--headless-check']).headless, true);
   assert.equal(parseCliArgs([]).headless, false);
 });
@@ -531,7 +531,6 @@ test('resolveEffectiveGpuPreference derives boot preference from selectedAdapter
       selectedAdapterId: adapters[1].id,
       cachedGpuAdapters: adapters,
       windowBounds: { width: 1440, height: 900 },
-      lastEnginePort: 18740,
     });
     const reloaded = loadDesktopConfig(tmpDir);
     assert.equal(reloaded.selectedAdapterId, adapters[1].id);

@@ -45,10 +45,11 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
 
         // 1. Verify GET /health and OPTIONS PNA preflight headers
         using var http = new HttpClient { BaseAddress = new Uri(server.BaseHttpUrl) };
+        http.DefaultRequestHeaders.Add("Origin", "https://preview.simmaster.pages.dev");
         var healthResp = await http.GetAsync("/health");
         Assert.Equal(HttpStatusCode.OK, healthResp.StatusCode);
         Assert.Equal("true", healthResp.Headers.GetValues("Access-Control-Allow-Private-Network").First());
-        Assert.Equal("*", healthResp.Headers.GetValues("Access-Control-Allow-Origin").First());
+        Assert.Equal("https://preview.simmaster.pages.dev", healthResp.Headers.GetValues("Access-Control-Allow-Origin").First());
 
         var health = JsonSerializer.Deserialize<HealthResponseDto>(
             await healthResp.Content.ReadAsStringAsync(), EngineJson.Options);
@@ -66,7 +67,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
 
         // 2. Client 1 connects -> hello -> welcome (automatically ActiveController)
         using var ws1 = new ClientWebSocket();
-        await ws1.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws1.ConnectEngineAsync(server, CancellationToken.None);
 
         await SendEnvelopeAsync(ws1, "req-1", "engine.hello", new EngineHelloPayload(
             ProtocolVersion: 1,
@@ -106,7 +107,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
 
         // 3. Client 2 connects -> joins in read-only follower mode
         using var ws2 = new ClientWebSocket();
-        await ws2.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws2.ConnectEngineAsync(server, CancellationToken.None);
 
         await SendEnvelopeAsync(ws2, "req-2", "engine.hello", new EngineHelloPayload(
             ProtocolVersion: 1,
@@ -366,7 +367,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         await server.StartAsync();
 
         using var ws = new ClientWebSocket();
-        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(ws, "h-fw", "engine.hello", new EngineHelloPayload(1, "0.13.0", "fw-ctrl", "browser", "FW Test"));
         var welcome = (await ReceiveTypeAsync(ws, "engine.welcome", e => e.Id == "h-fw"))
             .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
@@ -483,7 +484,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         await server.StartAsync();
 
         using var ws = new ClientWebSocket();
-        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(ws, "h-ocd", "engine.hello", new EngineHelloPayload(1, "0.13.0", "ocd-ctrl", "browser", "OCD Test"));
         _ = await ReceiveTypeAsync(ws, "engine.welcome", e => e.Id == "h-ocd");
 
@@ -546,7 +547,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         };
 
         using var ws1 = new ClientWebSocket();
-        await ws1.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws1.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(ws1, "h1", "engine.hello", new EngineHelloPayload(1, "0.13.0", "hil-ctrl-1", "browser", "HIL Integration"));
         var welcome = (await ReceiveTypeAsync(ws1, "engine.welcome", e => e.Id == "h1"))
             .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
@@ -717,7 +718,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         await ws1.CloseAsync(WebSocketCloseStatus.NormalClosure, "f5-reload", CancellationToken.None);
         await Task.Delay(80);
         using var ws2 = new ClientWebSocket();
-        await ws2.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws2.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(ws2, "h2", "engine.hello", new EngineHelloPayload(1, "0.13.0", "hil-ctrl-2", "browser", "Reconnected"));
         _ = await ReceiveTypeAsync(ws2, "engine.welcome", e => e.Id == "h2");
         await Task.Delay(450);
@@ -758,12 +759,12 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         await server.StartAsync();
 
         using var ctrlWs = new ClientWebSocket();
-        await ctrlWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ctrlWs.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(ctrlWs, "h-ctrl", "engine.hello", new EngineHelloPayload(1, "0.13.0", "ctrl-glue", "browser", "Main"));
         _ = await ReceiveTypeAsync(ctrlWs, "engine.welcome", e => e.Id == "h-ctrl");
 
         using var followWs = new ClientWebSocket();
-        await followWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await followWs.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(followWs, "h-follow", "engine.hello", new EngineHelloPayload(1, "0.13.0", "follow-glue", "browser", "Follower"));
         _ = await ReceiveTypeAsync(followWs, "engine.welcome", e => e.Id == "h-follow");
 

@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const { randomBytes } = require('node:crypto');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
@@ -104,8 +105,7 @@ function makeEngineEndpoint(port, overrides = {}) {
 const isMac = process.platform === 'darwin';
 let mainWindow = null;
 let engineProcess = null;
-const initialEnginePort = cli.enginePort ?? desktopConfig.lastEnginePort ?? 18740;
-let engineEndpoint = makeEngineEndpoint(initialEnginePort);
+let engineEndpoint = makeEngineEndpoint(0);
 let rendererReady = false;
 const pendingDeepLinks = [];
 const shmReader = new NativeSharedFramebufferReader();
@@ -544,7 +544,13 @@ function detectHostRid() {
 }
 
 function resolveWebEntryUrl() {
-  if (cli.url) return cli.url;
+  if (cli.url) {
+    const url = new URL(cli.url);
+    if (!['http:', 'https:'].includes(url.protocol) || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) {
+      throw new Error('Desktop development URL must be loopback');
+    }
+    return url.href;
+  }
   const { desktopRoot, repoRoot, resourcesPath } = resolveBundledRoots();
   const candidates = [
     path.join(resourcesPath, 'app', 'web', 'index.html'),
@@ -615,18 +621,15 @@ function startEmbeddedEngineIfAvailable() {
   }
 
   const { resourcesPath } = resolveBundledRoots();
+  const token = randomBytes(32).toString('hex');
   const childArgs = [
     ...spec.args,
+    '--port', '0', '--session-token', token,
     '--exit-on-stdin-eof',
     '--config-dir', configDir,
     '--log-dir', logDir,
     '--cache-dir', cacheDir,
   ];
-  // Only pass --port when explicitly requested on CLI; otherwise allow SimMaster.Engine
-  // to bind 18740 with automatic 18740..18744 fallback if the default port is busy.
-  if (cli.enginePort !== null) {
-    childArgs.push('--port', String(cli.enginePort));
-  }
   childArgs.push(...bundledMcuArgs(resourcesPath));
   const bundledAssetsDir = path.join(resourcesPath, 'app', 'web', 'assets');
   if (
@@ -641,7 +644,7 @@ function startEmbeddedEngineIfAvailable() {
     childArgs.push('--render-path', bundledRenderPath);
   }
   try {
-    appendLog('INFO', `Spawning SimMaster.Engine: ${spec.command} ${childArgs.join(' ')}`);
+    appendLog('INFO', `Spawning SimMaster.Engine: ${spec.command} (private endpoint)`);
     const child = spawn(spec.command, childArgs, {
       cwd: spec.cwd,
       env: { ...process.env, ...gpuEnv },
@@ -650,7 +653,7 @@ function startEmbeddedEngineIfAvailable() {
       windowsHide: true,
     });
     engineProcess = child;
-    engineEndpoint = makeEngineEndpoint(cli.enginePort ?? initialEnginePort, {
+    engineEndpoint = makeEngineEndpoint(0, {
       pid: child.pid || null,
       running: true,
       ready: false,
@@ -669,12 +672,12 @@ function startEmbeddedEngineIfAvailable() {
         const boundPort = parseEngineListeningPort(line);
         if (boundPort !== null && engineProcess === child) {
           engineEndpoint = makeEngineEndpoint(boundPort, {
+            token,
             pid: child.pid || null,
             running: true,
             ready: true,
             executable: spec.command,
           });
-          desktopConfig.lastEnginePort = boundPort;
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('simmaster:engine-endpoint', engineEndpoint);
           }
@@ -688,7 +691,7 @@ function startEmbeddedEngineIfAvailable() {
       appendLog('INFO', `SimMaster.Engine exited (code=${code}, signal=${signal})`);
       if (engineProcess === child) {
         engineProcess = null;
-        engineEndpoint = { ...engineEndpoint, pid: null, running: false, ready: false };
+        engineEndpoint = makeEngineEndpoint(0);
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('simmaster:engine-endpoint', engineEndpoint);
         }
@@ -698,7 +701,7 @@ function startEmbeddedEngineIfAvailable() {
       appendLog('ERROR', `SimMaster.Engine spawn error: ${err.message}`);
       if (engineProcess === child) {
         engineProcess = null;
-        engineEndpoint = { ...engineEndpoint, pid: null, running: false, ready: false };
+        engineEndpoint = makeEngineEndpoint(0);
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('simmaster:engine-endpoint', engineEndpoint);
         }
@@ -753,60 +756,7 @@ function stopEmbeddedEngineSync() {
   const proc = engineProcess;
   engineProcess = null;
   killEngineProcessSync(proc, { force: false });
-  engineEndpoint = { ...engineEndpoint, pid: null, running: false, ready: false };
-}
-
-function requestEngineCacheClearAsync(timeoutMs = 6000) {
-  const port = engineEndpoint && Number(engineEndpoint.port);
-  if (!Number.isInteger(port) || port <= 0 || (!engineEndpoint.ready && !engineEndpoint.running)) {
-    return Promise.resolve(null);
-  }
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (val) => {
-      if (settled) return;
-      settled = true;
-      resolve(val);
-    };
-    const req = http.request(
-      {
-        hostname: '127.0.0.1',
-        port,
-        path: '/api/cache/clear',
-        method: 'POST',
-        timeout: timeoutMs,
-      },
-      (res) => {
-        let body = '';
-        res.setEncoding('utf8');
-        res.on('data', (chunk) => {
-          body += chunk;
-        });
-        res.on('end', () => {
-          if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
-            try {
-              finish(JSON.parse(body));
-              return;
-            } catch {
-              finish(null);
-              return;
-            }
-          }
-          finish(null);
-        });
-      },
-    );
-    req.on('timeout', () => {
-      try {
-        req.destroy();
-      } catch {
-        // Ignore destroy errors
-      }
-      finish(null);
-    });
-    req.on('error', () => finish(null));
-    req.end();
-  });
+  engineEndpoint = makeEngineEndpoint(0);
 }
 
 async function stopEmbeddedEngineGracefully(timeoutMs = ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS) {
@@ -842,12 +792,12 @@ async function stopEmbeddedEngineGracefully(timeoutMs = ENGINE_GRACEFUL_SHUTDOWN
       }
     });
   }
-  engineEndpoint = { ...engineEndpoint, pid: null, running: false, ready: false };
+  engineEndpoint = makeEngineEndpoint(0);
 }
 
 function requestEngineCacheClearAsync(timeoutMs = 6000) {
   const port = engineEndpoint && Number(engineEndpoint.port);
-  if (!Number.isInteger(port) || port <= 0 || (!engineEndpoint.ready && !engineEndpoint.running)) {
+  if (!Number.isInteger(port) || port <= 0 || (!engineEndpoint.ready || !engineEndpoint.token)) {
     return Promise.resolve(null);
   }
   return new Promise((resolve) => {
@@ -862,6 +812,7 @@ function requestEngineCacheClearAsync(timeoutMs = 6000) {
         hostname: '127.0.0.1',
         port,
         path: '/api/cache/clear',
+        headers: { Authorization: `Bearer ${engineEndpoint.token}` },
         method: 'POST',
         timeout: timeoutMs,
       },
@@ -997,6 +948,9 @@ function createMainWindow() {
   }
 
   // Route target="_blank" external https:// links (e.g. open-source attribution URLs) to the system browser
+  // Keep privileged preload and the embedded engine credential on the initial document.
+  win.webContents.on('will-navigate', (event) => event.preventDefault());
+  win.webContents.on('will-redirect', (event) => event.preventDefault());
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url.trim())) {
       void shell.openExternal(url.trim()).catch(() => {});
@@ -1298,7 +1252,12 @@ function registerIpcHandlers() {
 
   ipcMain.handle('simmaster:protocol-status', async () => protocolStatus);
 
-  ipcMain.handle('simmaster:get-engine-endpoint', async () => engineEndpoint);
+  ipcMain.handle('simmaster:get-engine-endpoint', async (event) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      throw new Error('Private engine endpoint');
+    }
+    return engineEndpoint;
+  });
 
   ipcMain.handle('simmaster:clear-cache', async () => {
     return clearDesktopCaches({

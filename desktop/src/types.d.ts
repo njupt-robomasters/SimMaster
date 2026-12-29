@@ -56,6 +56,7 @@ export interface DesktopProtocolStatus {
 }
 
 export interface DesktopEngineEndpoint {
+  token?: string;
   host: string;
   port: number;
   wsUrl: string;

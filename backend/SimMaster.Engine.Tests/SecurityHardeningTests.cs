@@ -72,7 +72,7 @@ public sealed class SecurityHardeningTests : IDisposable
 
         // 1. Victim connects and acquires active controller lease as "browser-1"
         using var victimWs = new ClientWebSocket();
-        await victimWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await victimWs.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(victimWs, "v-hello", "engine.hello", new EngineHelloPayload(1, "0.13.0", "browser-1", "browser", "Victim Tab"));
         var victimWelcome = (await ReceiveTypeAsync(victimWs, "engine.welcome", e => e.Id == "v-hello"))
             .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
@@ -83,7 +83,7 @@ public sealed class SecurityHardeningTests : IDisposable
         // 2. Attacker opens a second WS and sends engine.hello with colliding clientId "browser-1"
         using (var attackerWs = new ClientWebSocket())
         {
-            await attackerWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+            await attackerWs.ConnectEngineAsync(server, CancellationToken.None);
             await SendEnvelopeAsync(attackerWs, "a-hello", "engine.hello", new EngineHelloPayload(1, "0.13.0", "browser-1", "browser", "Attacker"));
 
             var errEnv = await ReceiveTypeAsync(attackerWs, "engine.error", e => e.Id == "a-hello");
@@ -113,7 +113,7 @@ public sealed class SecurityHardeningTests : IDisposable
 
         // 4. Legitimate follower with unique clientId joins and performs explicit control.takeover
         using var followerWs = new ClientWebSocket();
-        await followerWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await followerWs.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(followerWs, "f-hello", "engine.hello", new EngineHelloPayload(1, "0.13.0", "electron-2", "electron", "Desktop"));
         var fWelcome = (await ReceiveTypeAsync(followerWs, "engine.welcome", e => e.Id == "f-hello"))
             .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
@@ -131,7 +131,7 @@ public sealed class SecurityHardeningTests : IDisposable
         await Task.Delay(60);
 
         using var reconnectedWs = new ClientWebSocket();
-        await reconnectedWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await reconnectedWs.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(reconnectedWs, "r-hello", "engine.hello", new EngineHelloPayload(1, "0.13.0", "browser-1", "browser", "Reconnected Tab"));
         var rWelcome = (await ReceiveTypeAsync(reconnectedWs, "engine.welcome", e => e.Id == "r-hello"))
             .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
@@ -160,7 +160,7 @@ public sealed class SecurityHardeningTests : IDisposable
 
         // 1. First loopback Electron connection connects and acquires controller lease
         using var staleDesktopWs = new ClientWebSocket();
-        await staleDesktopWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await staleDesktopWs.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(
             staleDesktopWs,
             "e1-hello",
@@ -172,7 +172,7 @@ public sealed class SecurityHardeningTests : IDisposable
 
         // 2. While staleDesktopWs is still open, a second loopback Electron socket reconnects with the SAME clientId -> cleanly supersedes!
         using var freshDesktopWs = new ClientWebSocket();
-        await freshDesktopWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await freshDesktopWs.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(
             freshDesktopWs,
             "e2-hello",
@@ -193,7 +193,7 @@ public sealed class SecurityHardeningTests : IDisposable
         // 4. A browser client claiming the same Electron clientId MUST STILL be rejected with CLIENT_ID_CONFLICT!
         using (var browserSpoofWs = new ClientWebSocket())
         {
-            await browserSpoofWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+            await browserSpoofWs.ConnectEngineAsync(server, CancellationToken.None);
             await SendEnvelopeAsync(
                 browserSpoofWs,
                 "b-hello",
@@ -229,7 +229,7 @@ public sealed class SecurityHardeningTests : IDisposable
 
         // Active controller ws1 enables camera + MID-360 UDP bridge
         using var controllerWs = new ClientWebSocket();
-        await controllerWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await controllerWs.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(controllerWs, "c-hello", "engine.hello", new EngineHelloPayload(1, "0.13.0", "ctrl-1", "browser", "Controller"));
         _ = await ReceiveTypeAsync(controllerWs, "engine.welcome", e => e.Id == "c-hello");
 
@@ -247,13 +247,13 @@ public sealed class SecurityHardeningTests : IDisposable
 
         // Follower ws2
         using var followerWs = new ClientWebSocket();
-        await followerWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await followerWs.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(followerWs, "f-hello", "engine.hello", new EngineHelloPayload(1, "0.13.0", "follower-2", "browser", "Follower"));
         _ = await ReceiveTypeAsync(followerWs, "engine.welcome", e => e.Id == "f-hello");
 
         // Unauthenticated socket wsAnon (never sent engine.hello)
         using var anonWs = new ClientWebSocket();
-        await anonWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await anonWs.ConnectEngineAsync(server, CancellationToken.None);
 
         var rgba = new byte[64 * 64 * 4];
         var smicPkt = SmicFrameParser.Encode(SmicCodec.Rgba8, 64, 64, 1_000_000UL, 1, rgba);

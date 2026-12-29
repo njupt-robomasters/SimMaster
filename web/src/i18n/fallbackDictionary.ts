@@ -139,7 +139,7 @@ export const BUILTIN_FALLBACK_ZH: Record<string, string> = {
   'web.common.copied': '已复制到剪贴板',
 
   // Capability Gate & Control Lease
-  'web.capability.wakeupEngine': '启动桌面端',
+  'web.capability.wakeupEngine': '连接本地引擎',
   'web.capability.downloadDesktop': '下载桌面端',
   'web.lease.title': '另一窗口正在使用桌面端',
   'web.lease.subtitle': '当前处于只读跟随模式，接管后将保持仿真会话与联机状态不断开。',
@@ -380,7 +380,7 @@ export const BUILTIN_FALLBACK_EN: Record<string, string> = {
   'web.common.copied': 'Copied to clipboard',
 
   // Capability Gate & Control Lease
-  'web.capability.wakeupEngine': 'Launch Desktop',
+  'web.capability.wakeupEngine': 'Connect Engine',
   'web.capability.downloadDesktop': 'Download Desktop',
   'web.lease.title': 'Another Window Is Using Desktop App',
   'web.lease.subtitle': 'Read-only follow mode is active. Taking over keeps your simulation session and multiplayer connection running.',

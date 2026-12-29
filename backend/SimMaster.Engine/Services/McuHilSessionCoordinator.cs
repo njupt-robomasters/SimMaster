@@ -1503,6 +1503,11 @@ internal sealed class McuHilSessionCoordinator(
         return boards;
     }
 
+    internal int[] LiveDebugPorts()
+    {
+        lock (_stateGate) return IsOpenOcdAliveLocked() ? [_openOcdGdbPort, _openOcdTclPort] : [];
+    }
+
     private bool IsOpenOcdAliveLocked()
     {
         if (_openOcdProcess is null) return false;

@@ -81,7 +81,7 @@ public sealed class GenicamExposureBackPropagationTests : IDisposable
         await server.StartAsync();
 
         using var ws = new ClientWebSocket();
-        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(ws, "hello-g1", "engine.hello", new EngineHelloPayload(1, "0.13.0", "gen-cli", "electron", "GenICam Test"));
         var welcome = (await ReceiveTypeAsync(ws, "engine.welcome", e => e.Id == "hello-g1"))
             .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;

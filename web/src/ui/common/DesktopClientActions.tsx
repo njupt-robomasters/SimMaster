@@ -32,7 +32,7 @@ export interface DesktopClientActionsProps {
 
 /**
  * Unified web-only Desktop Client action pair:
- * primary subtle cyan-accented `启动桌面端` + refined dark-glass secondary `下载桌面端`.
+ * primary subtle cyan-accented `连接本地引擎` + refined dark-glass secondary `下载桌面端`.
  * Automatically hides when running inside the Electron Desktop app.
  */
 export function DesktopClientActions({

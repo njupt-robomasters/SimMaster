@@ -47,7 +47,7 @@ markmap:
   - `updater.cjs` & `logger.cjs`：GitHub Releases 校验更新与滚动日志
 
 ## 3. 无头本地引擎 (`backend/`)
-- **宿主 (`SimMaster.Engine`)**：.NET 8 Kestrel 严格回环 `127.0.0.1:18740`（无 mDNS / 无局域网 Web 服）
+- **宿主 (`SimMaster.Engine`)**：.NET 8 Kestrel 独立版默认回环 `127.0.0.1:18740`，仅显式 LAN 模式允许配对调试。桌面内置版用随机回环端口与 IPC 密钥。
   - 单一控制权租约（`ActiveControllerClientId` + 原子接管 `control.takeover`）
   - `EngineCapabilities` 声明 `availableMcuBackends`、`canUseOpenOcd`、`canUseNativeRender` 与 `canBridgeWslSensors`。macOS 使用 WebGPU / WebGL2，支持 MCU 与 OpenOCD
   - `availableMcuBackends` 按 QEMU、Renode 顺序列出已就绪的运行时。新会话优先使用可用的本地偏好，未设置或不可用时选首项

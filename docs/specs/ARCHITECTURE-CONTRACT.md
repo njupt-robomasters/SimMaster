@@ -31,9 +31,12 @@
 - 注册后端槽位：`three-webgpu`（自动回退 `three-webgl2`）、`render-shm`（Electron 本地热切 C++17 `render`/`render.exe` 光追渲染器，preload 零拷贝 SHM + rAF 驱动）、`wgpu-native`（预留）。
 - 主画面与自瞄工业相机共用基础场景与画质底座，各自维护独立曝光与成像预设（工业相机跳过艺术泛光与 3D 调试指示器）。
 
-## 4. 本地引擎通信协议（`SimMaster.Engine` WS，严格回环 `127.0.0.1:18740`）
+## 4. 本地引擎通信协议（`SimMaster.Engine` WS，默认回环 `127.0.0.1:18740`）
 - 协议定义：`web/src/contracts/LocalEngineProtocol.ts` 与 `backend/SimMaster.Engine/Protocol/EngineProtocol.cs` 双端强同步。
-- **严格回环绑定**：引擎 WS 与 Windows USB/IP 仅绑定 `127.0.0.1`（WS 首选 `18740` 并自动顺延，USB/IP 首选 `3241` 并顺延），支持 `Access-Control-Allow-Private-Network: true`，彻底避免监听 `0.0.0.0` 触发 Windows 防火墙弹窗。
+- 独立版默认只绑定 `127.0.0.1:18740`，占用时顺延到 18744。桌面内置版用 `--port 0 --session-token <随机 32 字节十六进制>`，凭证和端口只在主窗口 IPC 传递，禁止扫描独立版。
+- 本机状态页 `GET /` 与探针 `GET /health`。官网、显式私有来源 `--allow-origin` 和本机页面可带 `X-SimMaster-Client: 1` 请求 `POST /v1/session`。仅有效 Origin 回显 CORS/PNA。浏览器 WS 子协议为 `simmaster` 和 `auth.<token>`，握手 `engine.hello.token` 同源校验。原生工具可用 Bearer。禁止凭证进 URL、日志、持久化或诊断包。
+- 仅独立版的本机管理员可经 `POST /v1/lan` 或 `--allow-lan` 开启调试，网卡监听使用独立随机口令。关闭时移除外部监听、断开跨机连接、撤销配对。OpenOCD 与 USB/IP 在已配对来源上转发实际运行的端口。MID-360 定向发送给配对端。无 mDNS 或静态站。跨机明文调试限可信网络。
+- 无 WS 和活跃外设连续 30 秒后退出。`--keep-alive` 与内置版常驻。独立目录锁在进程退出时释放。
 - **单一操作权租约**：引擎仅允许一个 `ActiveControllerClientId` 写入控制与配置；其余连入客户端处于只读跟随态，可发送 `control.takeover` 原子接管并立即获发完整现场快照，接管期间 MCU/WSL/联机不断开。
 - 工业相机压缩流帧二进制协议（Three.js 副相机 / 光追渲染器 → 本地 `SimMaster.Sensors`）：32 字节小端头（magic `0x534D4943` `SMIC`、codec `1=MJPEG/2=H264/3=RGBA/4=BayerRG8`、width、height、timestampNs uint64、seq uint32、payloadLen uint32）+ 负载。
 - 运行时外设挂载辅助脚本唯一路径：`resources/runtime/scripts/usbip_attach.py`。

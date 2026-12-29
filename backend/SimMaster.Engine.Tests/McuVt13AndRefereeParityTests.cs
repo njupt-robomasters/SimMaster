@@ -57,7 +57,7 @@ public sealed class McuVt13AndRefereeParityTests : IDisposable
         await server.StartAsync();
 
         using var ws = new ClientWebSocket();
-        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws.ConnectEngineAsync(server, CancellationToken.None);
 
         await SendEnvelopeAsync(ws, "hello-ref", "engine.hello",
             new EngineHelloPayload(1, "0.13.0", "ref-cli", "browser", "Referee Parity Test"));
@@ -734,7 +734,7 @@ public sealed class McuVt13AndRefereeParityTests : IDisposable
         await server.StartAsync();
 
         using var ws = new ClientWebSocket();
-        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws.ConnectEngineAsync(server, CancellationToken.None);
 
         await SendEnvelopeAsync(ws, "hello-cfg", "engine.hello",
             new EngineHelloPayload(1, "0.13.0", "cfg-cli", "browser", "Config Live Test"));

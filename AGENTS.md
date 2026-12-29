@@ -17,7 +17,7 @@
 
 - `web/`：Vite 6/React 19/TS 5/Zustand 5/Tailwind v4，Three.js WebGPU/WebGL2、Worker `mujoco-js`、2027 裁判、MQTT/Nostr+WebRTC、IndexedDB、触控，产物 `build/web/`。
 - `desktop/`：Electron（Win/Linux，预留 macOS），`simmaster://`、禁 EcoQoS、`koffi` SHM；含 `resources/app/icons/`、`resources/runtime/scripts/usbip_attach.py`、`LICENSE` 与 `THIRD-PARTY-LICENSES.md`。
-- `backend/`：无头 `.NET 8 SimMaster.Engine`（仅 `127.0.0.1`，**无 mDNS/局域网 Web 服**；1 kHz MuJoCo HIL+Renode 1.17.1+OpenOCD+WSL 桥），产物 `build/backend/<rid>/`；C++17 光追 `backend/render/`（`build/render/<rid>/`）。
+- `backend/`：无头 `.NET 8 SimMaster.Engine`（默认仅 `127.0.0.1`；独立版仅显式 LAN 调试可跨机，须配对，禁 mDNS 与局域网静态站；1 kHz MuJoCo HIL+Renode 1.17.1+OpenOCD+WSL 桥），产物 `build/backend/<rid>/`；C++17 光追 `backend/render/`（`build/render/<rid>/`）。
 - `proto/`：唯一 Proto3（握手强校验 `0.13.0`，C#/TS 同源）；右手 Z-up，米，2027 ID。
 - `assets/`：Meshopt+WebP（无损 `floor-print.png`，音频不压，单文件 `≤25 MiB`）与 SHA-256 `manifest.json`；生产码禁引 `refs/`/`experiments/`。
 - 根入口 `SimMaster.ps1`/`SimMaster.sh`（`setup`/`doctor`/`build`/`test`/`ci`/`web`/`desktop`/`package`/`clean`）与 `SimSensors.py`；`scripts/` 禁入包或运行时调用。

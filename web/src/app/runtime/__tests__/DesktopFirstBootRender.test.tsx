@@ -309,7 +309,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     expect(client.isConnected()).toBe(false);
   });
 
-  it('2) onEngineEndpoint({ port: 18740, ready: true }) arriving WHILE localEngine is in status === probing is NOT dropped and connects immediately once probing settles', async () => {
+  it('retains a new private endpoint while the previous engine port is still connecting', async () => {
     const server = createFakeServer({ openPorts: [], refuseDelayMs: 30 });
     const client = new LocalEngineClient({
       clientKind: 'electron',
@@ -339,28 +339,15 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     const bridge = new LocalEngineBridge({ localEngine: client, shell });
     bridge.bind();
 
-    // Start a multi-port probe scan that scans closed ports 18740..18744 (`status === 'probing'`)
-    const probePromise = client.probeAndConnect({ mode: 'manual-full' });
-
-    // Wait until port 18740 has already failed and scan is mid-flight on later ports
-    await vi.waitFor(() => {
-      expect(server.attemptedPorts.includes(18741)).toBe(true);
-    });
+    // A restarted child can signal readiness while the former socket is still failing.
+    endpointBus.cb?.({ port: 44101, running: true, ready: true });
     expect(client.isConnecting()).toBe(true);
     expect(client.isConnected()).toBe(false);
-
-    // Engine finishes cold-booting on 18740 while probeAndConnect is STILL scanning 18741..18744!
-    server.openPorts.add(18740);
-    endpointBus.cb?.({ port: 18740, running: true, ready: true });
-
-    // Wait for the stale probe scan to settle
-    await probePromise;
-
-    // Immediately after probing settles, pendingReadyEndpointPort MUST drain & connect straight to 18740!
-    await vi.waitFor(() => {
-      expect(client.isConnected()).toBe(true);
-    });
-    expect(client.getSnapshot().connectedPort).toBe(18740);
+    server.openPorts.add(44102);
+    endpointBus.cb?.({ port: 44102, running: true, ready: true });
+    await vi.waitFor(() => expect(client.isConnected()).toBe(true));
+    expect(server.attemptedPorts).toEqual([44101, 44102]);
+    expect(client.getSnapshot().connectedPort).toBe(44102);
     expect(useAppStore.getState().capabilities.localEngineConnected).toBe(true);
     expect(useAppStore.getState().capabilities.canUseNativeRender).toBe(true);
 
@@ -368,7 +355,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     client.disconnect();
   });
 
-  it('3) Slow cold-booting embedded Engine (ready after 12s, past the initial 6 retries) uses fast single-port checks and connects cleanly on launch #1 without restart', async () => {
+  it('3) Slow cold-booting embedded Engine (ready after 12s, past the initial 6 retries) waits for IPC without scanning and connects cleanly on launch #1 without restart', async () => {
     vi.useFakeTimers();
 
     const server = createFakeServer({ openPorts: [], refuseDelayMs: 10 });
@@ -385,7 +372,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
           isElectron: true,
           platform: 'win32',
           getEngineEndpoint: vi.fn(async () => ({
-            port: 18740,
+            port: engineReady ? 43210 : 18740,
             running: true,
             ready: engineReady,
           })),
@@ -398,25 +385,23 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     bridge.bind();
     bridge.probeSilently();
 
-    // Advance 5.5s while Engine is still cold-booting:
-    // Early attempts MUST only check ep.port (18740), NOT waste budget scanning 18741..18744!
+    // Even if an old port happens to be listening, no socket should open until IPC is ready.
     await vi.advanceTimersByTimeAsync(5500);
     expect(client.isConnected()).toBe(false);
-    expect(server.attemptedPorts.length).toBeGreaterThanOrEqual(3);
-    expect(server.attemptedPorts.every((p) => p === 18740)).toBe(true);
+    expect(server.attemptedPorts).toEqual([]);
 
     // Advance past the initial 6 backoff entries (~8s total) -> still NOT connected yet
     await vi.advanceTimersByTimeAsync(6500);
     expect(client.isConnected()).toBe(false);
 
-    // At t = 12.5s (well past the original 6 finite retries!), Engine finally binds port 18740
+    expect(server.attemptedPorts).toEqual([]);
     // even WITHOUT an onEngineEndpoint push -> gentle 2000ms polling connects cleanly!
     engineReady = true;
-    server.openPorts.add(18740);
+    server.openPorts.add(43210);
     await vi.advanceTimersByTimeAsync(2500);
 
     expect(client.isConnected()).toBe(true);
-    expect(client.getSnapshot().connectedPort).toBe(18740);
+    expect(client.getSnapshot().connectedPort).toBe(43210);
     expect(useAppStore.getState().capabilities.canUseNativeRender).toBe(true);
 
     // Transient disconnect while Engine is still running triggers automatic reconnect

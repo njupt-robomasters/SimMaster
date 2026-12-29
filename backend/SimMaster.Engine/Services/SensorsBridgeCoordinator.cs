@@ -1029,7 +1029,7 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
                         && _usbIpServer is not null
                         && req.UsbipPort.Value > 0
                         && _usbIpServer.Port != req.UsbipPort.Value;
-                    var expectedBindHost = ResolveUsbIpBindHost(route);
+                    var expectedBindHost = IPAddress.Loopback;
                     var hostChanged = _usbIpBoundHost is not null && !_usbIpBoundHost.Equals(expectedBindHost);
                     var forceRecreate = explicitPortChanged || hostChanged || (distroChanged && _usbIpServer is not null);
 
@@ -1266,11 +1266,6 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
         return (SensorRoute.Local, selectedDistro, routeError);
     }
 
-    private IPAddress ResolveUsbIpBindHost(SensorRoute route) =>
-        // On Windows -> WSL2, auto-mount exclusively uses outbound ConnectReverseAsync(),
-        // so binding the listening socket to 127.0.0.1 avoids Windows Defender Firewall popups.
-        (_options.LoopbackOnly || SupportsWsl) ? IPAddress.Loopback : route.Host;
-
     private async Task EnsureUsbIpServerUnlockedAsync(SensorRoute route, string selectedDistro, int requestedPort, bool forceRecreate)
     {
         if (forceRecreate && _usbIpServer is not null)
@@ -1282,7 +1277,7 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
         if (_usbIpServer is not null)
             return;
 
-        var bindHost = ResolveUsbIpBindHost(route);
+        var bindHost = IPAddress.Loopback;
         UsbIpServer created;
         try
         {
@@ -1771,6 +1766,18 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
         }
     }
 
+    internal async Task CloseUnpairedSensorsAsync()
+    {
+        await _sensorGate.WaitAsync();
+        try
+        {
+            if (_mid360Bridge == null || !IPAddress.TryParse(_mid360ActiveTargetHost, out var ip)
+                || IPAddress.IsLoopback(ip) || _options.PairedPeer(ip)) return;
+            await ConfigureMid360BridgeUnlockedAsync(false, "", false, 0, "", "", SensorRoute.Local, CancellationToken.None);
+        }
+        finally { _sensorGate.Release(); }
+    }
+
     private async Task ConfigureMid360BridgeUnlockedAsync(
         bool enabled,
         string configuredTargetHost,
@@ -1869,8 +1876,12 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
             : (IPAddress.TryParse(configuredTargetHost, out var parsed) && parsed.AddressFamily == AddressFamily.InterNetwork
                 ? parsed
                 : IPAddress.Loopback);
-        if (_options.LoopbackOnly && !IPAddress.IsLoopback(targetIp))
-            targetIp = IPAddress.Loopback;
+        if (!IPAddress.IsLoopback(targetIp) && !_options.PairedPeer(targetIp))
+        {
+            await ConfigureMid360BridgeUnlockedAsync(false, "", false, 0, "", "", SensorRoute.Local, ct);
+            lock (_stateGate) _sensorsLastError = "MID-360 requires a paired LAN peer.";
+            return;
+        }
 
         var resolvedTargetText = targetIp.ToString();
         float noiseMm;
@@ -1919,7 +1930,7 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
                 basePortOffset: _sensorSettings.LidarPortOffset,
                 targetPointPort: targetPort,
                 ownsSource: true,
-                noiseMm: noiseMm);
+                noiseMm: noiseMm, pairedOnly: true);
 
             lock (_stateGate)
             {

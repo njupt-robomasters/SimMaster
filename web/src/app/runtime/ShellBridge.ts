@@ -4,13 +4,11 @@ import { offlineLogger } from '@/logging';
 import { useAppStore } from '@/store';
 import type { DesktopUpdateState } from '@/store/types';
 import { APP_BUILD_VERSION, FALLBACK_PACKAGE_VERSION } from '@/version';
-import { beginDesktopHandoff, cancelOrResumeWebHandoff, compareProtocolOrAppVersion, DEFAULT_DESKTOP_RELEASES_URL, DESKTOP_LAUNCH_URI, markDesktopHandoffNotInstalled, markDesktopHandoffParked } from '../desktopHandoff';
+import { beginDesktopHandoff, cancelOrResumeWebHandoff, DEFAULT_DESKTOP_RELEASES_URL, DESKTOP_LAUNCH_URI, markDesktopHandoffNotInstalled, markDesktopHandoffParked } from '../desktopHandoff';
 import type { ExtendedDesktopBridge } from './EngineContext';
 import type { EngineContext } from './EngineContext';
 import type { McuHilClient } from './McuHilClient';
 import type { EngineConnection } from './EngineConnection';
-
-const WAKEUP_RETRY_DELAYS_MS = [1200, 1400, 1600, 1600] as const;
 
 function resolveComparableWebVersion(appVersionOverride?: string): string {
   const candidate = (appVersionOverride ?? APP_BUILD_VERSION).trim();
@@ -59,35 +57,17 @@ export class ShellBridge {
     });
   }
 
-  evaluateWebDesktopVersion(engineVersion: string): void {
-    const webVersion = resolveComparableWebVersion(this.context.appVersionOverride);
-    const desktopVersion = String(engineVersion || '').trim();
-    if (!desktopVersion || !/^v?\d+\.\d+/i.test(desktopVersion)) return;
-
-    const cmp = compareProtocolOrAppVersion(webVersion, desktopVersion);
+  // Desktop handoff is an explicit user action. Discovery never stops the active browser.
+  switchToDesktop(): void {
+    if (this.context.shell.isElectron() || this.context.localEngine.isConnected()) return;
     const st = useAppStore.getState();
-    if (cmp === 'remote-outdated') {
-      const prev = st.desktopUpdateState;
-      const alreadyDismissedSame =
-        prev?.mode === 'web-desktop-outdated' &&
-        prev.dismissed === true &&
-        prev.currentVersion === desktopVersion &&
-        prev.latestVersion === webVersion;
-      st.setDesktopUpdateState({
-        mode: 'web-desktop-outdated',
-        status: 'update-available',
-        currentVersion: desktopVersion,
-        latestVersion: webVersion,
-        releaseUrl: DEFAULT_DESKTOP_RELEASES_URL,
-        stage: 'idle',
-        dismissed: alreadyDismissedSame,
-      });
-    } else if (st.desktopUpdateState?.mode === 'web-desktop-outdated') {
-      st.setDesktopUpdateState(null);
-    }
+    if (st.desktopHandoffState.status !== 'not-installed-fallback') return;
+    this.context.triggerProtocolUriFn(DESKTOP_LAUNCH_URI);
+    st.setDesktopHandoffState(beginDesktopHandoff(st.desktopHandoffState));
+    this.parkWebSessionForDesktop();
   }
 
-  parkWebSessionForDesktop(): void {
+  private parkWebSessionForDesktop(): void {
     this.connection.clearRetryTimer();
     this.clearHandoffTimeoutTimer();
     this.hil.clearMcuConfigDebounceTimer();
@@ -159,38 +139,6 @@ export class ShellBridge {
     }, this.context.handoffTimeoutMs);
   }
 
-  private scheduleWakeupFollowup(attempt: number): void {
-    if (this.context.disposed || this.context.localEngine.isConnected()) return;
-    if (attempt >= WAKEUP_RETRY_DELAYS_MS.length) return;
-    this.connection.clearRetryTimer();
-    this.connection.retryTimer = setTimeout(() => {
-      this.connection.retryTimer = null;
-      if (this.context.disposed || this.context.localEngine.isConnected()) return;
-      if (!this.context.shell.isElectron() && useAppStore.getState().desktopHandoffState.status !== 'requesting') {
-        return;
-      }
-      void this.context.localEngine
-        .probeAndConnect({ mode: 'manual-full' })
-        .then((welcome) => {
-          if (this.context.disposed) return;
-          if (welcome) {
-            if (welcome.hostMode === 'standalone') return this.reclaimFromDesktop();
-            if (!this.context.shell.isElectron()) {
-              this.evaluateWebDesktopVersion(welcome.engineVersion);
-              this.parkWebSessionForDesktop();
-            } else {
-              offlineLogger.info('ENGINE', `Connected to local desktop engine v${welcome.engineVersion}`);
-            }
-          } else {
-            this.scheduleWakeupFollowup(attempt + 1);
-          }
-        })
-        .catch(() => {
-          this.scheduleWakeupFollowup(attempt + 1);
-        });
-    }, WAKEUP_RETRY_DELAYS_MS[attempt]);
-  }
-
   clearHandoffTimeoutTimer(): void {
     if (this.handoffTimeoutTimer !== null) {
       clearTimeout(this.handoffTimeoutTimer);
@@ -199,7 +147,7 @@ export class ShellBridge {
   }
 
   async launchLocalEngine(): Promise<void> {
-    offlineLogger.info('ENGINE', 'Attempting desktop client launch');
+    offlineLogger.info('ENGINE', 'Connecting to local engine');
 
     if (this.context.shell.isElectron()) {
       const connected = await this.connection.ensureElectronEngineConnected(5000);
@@ -215,23 +163,17 @@ export class ShellBridge {
     const nextState = beginDesktopHandoff(useAppStore.getState().desktopHandoffState);
     useAppStore.getState().setDesktopHandoffState(nextState);
 
-    this.context.triggerProtocolUriFn(DESKTOP_LAUNCH_URI);
-
+    this.startHandoffFallbackTimer();
     const welcome = await this.context.localEngine.probeAndConnect({ mode: 'manual-full' }).catch(() => null);
     if (this.context.disposed) return;
-    if (useAppStore.getState().desktopHandoffState.status !== 'requesting') {
-      return;
-    }
-
+    const st = useAppStore.getState();
+    if (st.desktopHandoffState.status !== 'requesting') return;
+    this.clearHandoffTimeoutTimer();
     if (welcome) {
-      if (welcome.hostMode === 'standalone') return this.reclaimFromDesktop();
-      this.evaluateWebDesktopVersion(welcome.engineVersion);
-      this.parkWebSessionForDesktop();
+      this.reclaimFromDesktop();
       return;
     }
-
-    this.startHandoffFallbackTimer();
-    this.scheduleWakeupFollowup(0);
+    st.setDesktopHandoffState(markDesktopHandoffNotInstalled(st.desktopHandoffState, 'engine-not-detected'));
   }
 
   async wakeupLocalEngine(): Promise<void> {

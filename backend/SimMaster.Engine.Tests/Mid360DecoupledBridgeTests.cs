@@ -217,12 +217,12 @@ public sealed class Mid360DecoupledBridgeTests : IDisposable
         await server.StartAsync();
 
         using var ws1 = new ClientWebSocket();
-        await ws1.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws1.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(ws1, "h1", "engine.hello", new EngineHelloPayload(1, "0.13.0", "ctrl-1", "browser", "Main"));
         _ = await ReceiveTypeAsync(ws1, "engine.welcome");
 
         using var ws2 = new ClientWebSocket();
-        await ws2.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws2.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(ws2, "h2", "engine.hello", new EngineHelloPayload(1, "0.13.0", "follow-2", "browser", "Follower"));
         _ = await ReceiveTypeAsync(ws2, "engine.welcome");
 

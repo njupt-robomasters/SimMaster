@@ -185,9 +185,8 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
     const requestingHtml = renderToStaticMarkup(
       React.createElement(DesktopHandoffOverlay, { status: 'requesting' }),
     );
-    expect(requestingHtml).toContain('正在唤起桌面端…');
-    expect(requestingHtml).toContain('请在浏览器或系统弹窗中允许打开 SimMaster 桌面端。');
-    expect(requestingHtml).toContain('下载桌面端');
+    expect(requestingHtml).toContain('正在连接引擎…');
+    expect(requestingHtml).not.toContain('桌面端');
     expect(requestingHtml).toContain('取消');
     expect(requestingHtml).not.toContain('clip-path');
 
@@ -204,10 +203,10 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
     const fallbackHtml = renderToStaticMarkup(
       React.createElement(DesktopHandoffOverlay, { status: 'not-installed-fallback' }),
     );
-    expect(fallbackHtml).toContain('未检测到 SimMaster 桌面端');
-    expect(fallbackHtml).toContain('请先下载安装桌面端，或重新尝试唤起；也可以继续使用网页端。');
-    expect(fallbackHtml).toContain('下载桌面端');
-    expect(fallbackHtml).toContain('重新唤起');
+    expect(fallbackHtml).toContain('未检测到本地引擎');
+    expect(fallbackHtml).toContain('下载独立引擎');
+    expect(fallbackHtml).toContain('下载完整桌面端');
+    expect(fallbackHtml).toContain('重新连接');
     expect(fallbackHtml).toContain('继续使用网页端');
     expect(fallbackHtml).not.toContain('当前请求模块');
     expect(fallbackHtml).not.toContain('clip-path');
@@ -346,7 +345,7 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
       subscribe: vi.fn(() => () => {}),
       onStatePush: vi.fn(() => () => {}),
       onMcuHilStatus: vi.fn(() => () => {}),
-      probeAndConnect: vi.fn().mockResolvedValue({ engineVersion: '0.13.0' }),
+      probeAndConnect: vi.fn().mockResolvedValue(null),
       disconnect: disconnectSpy,
       isConnected: vi.fn().mockReturnValue(false),
     };
@@ -362,6 +361,10 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
 
     // Launch desktop -> must send plain `simmaster://launch` with ZERO query parameters
     await bridge.launchLocalEngine();
+    expect(triggeredUris).toEqual([]);
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('not-installed-fallback');
+    expect(leaveRoomSpy).not.toHaveBeenCalled();
+    useAppStore.getState().commands.switchToDesktop?.();
     expect(triggeredUris).toEqual(['simmaster://launch']);
     expect(triggeredUris[0]).not.toContain('?');
 
@@ -500,7 +503,7 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
 
     const retryBtn = container.querySelector('[data-handoff-action="retry-wakeup"]') as HTMLButtonElement;
     expect(retryBtn).not.toBeNull();
-    expect(retryBtn.textContent).toContain('重新唤起');
+    expect(retryBtn.textContent).toContain('重新连接');
     act(() => {
       retryBtn.click();
     });

@@ -141,7 +141,7 @@ public sealed class LocalEngineProtocolParityTests : IDisposable
         await server.StartAsync();
 
         using var ws = new ClientWebSocket();
-        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws.ConnectEngineAsync(server, CancellationToken.None);
 
         await SendEnvelopeAsync(ws, "hello-1", "engine.hello", new EngineHelloPayload(1, "0.13.0", "parity-cli", "browser", "Parity Test"));
         _ = await ReceiveTypeAsync(ws, "engine.welcome", e => e.Id == "hello-1");

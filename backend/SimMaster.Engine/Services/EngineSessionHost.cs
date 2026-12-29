@@ -69,6 +69,37 @@ public sealed class EngineSessionHost : IAsyncDisposable
     public IndustrialCameraBridge CameraBridge => _sensors.CameraBridge;
     public CameraStream CameraStream => _sensors.CameraStream;
     public Mid360Feed? Mid360Feed => _sensors.Mid360Feed;
+    internal IEnumerable<int> LiveDebugPorts()
+    {
+        foreach (int port in _mcu.LiveDebugPorts()) yield return port;
+        if (_sensors.ActiveUsbIpServer is { } usb) yield return usb.Port;
+    }
+
+    internal Task CloseUnpairedSensorsAsync() => _sensors.CloseUnpairedSensorsAsync();
+
+    internal bool PeripheralsActive
+    {
+        get
+        {
+            if (_sensors.ActiveUsbIpServer is { CameraAttached: true } or { SerialAttached: true }
+                || Mid360Bridge?.HasRecentClient == true) return true;
+            var ports = _mcu.LiveDebugPorts();
+            if (ports.Length == 0) return false;
+            try
+            {
+                return System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties()
+                    .GetActiveTcpConnections().Any(connection =>
+                        connection.State == System.Net.NetworkInformation.TcpState.Established &&
+                        ports.Contains(connection.LocalEndPoint.Port));
+            }
+            catch (Exception e) when (e is PlatformNotSupportedException or System.Net.NetworkInformation.NetworkInformationException)
+            {
+                // If this OS cannot inspect TCP, preserve an attached debugger.
+                return true;
+            }
+        }
+    }
+
     public Mid360Bridge? Mid360Bridge => _sensors.Mid360Bridge;
     public Vt13State LastVt13 => _mcu.LastVt13;
     public MujocoArenaPhysicsWorld? ActiveHilWorld => _mcu.ActiveHilWorld;
@@ -258,7 +289,8 @@ public sealed class EngineSessionHost : IAsyncDisposable
         {
             try
             {
-                await Task.Delay(grace, cts.Token).ConfigureAwait(false);
+                do { await Task.Delay(grace, cts.Token).ConfigureAwait(false); }
+                while (PeripheralsActive);
                 if (cts.IsCancellationRequested || _disposed) return;
                 if (_lease.ConnectedClientsCount > 0) return;
                 if (_mcu.IsRunning)
@@ -320,7 +352,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
     public Task HandleTextEnvelopeAsync(
         string connectionClientId,
         string connectionOwnerToken,
-        Func<string, string, ClientIdBindResult> tryBindClientId,
+        Func<string, string, string?, ClientIdBindResult> tryBindClientId,
         ReadOnlyMemory<byte> utf8Json,
         CancellationToken ct = default) =>
         _router.RouteTextEnvelopeAsync(connectionClientId, connectionOwnerToken, tryBindClientId, utf8Json, ct);

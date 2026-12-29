@@ -77,6 +77,7 @@ public sealed class EngineCacheClearTests : IDisposable
         await server.StartAsync();
 
         using var http = new HttpClient { BaseAddress = new Uri(server.BaseHttpUrl) };
+        await http.AuthorizeEngineAsync();
         using var resp = await http.PostAsync("/api/cache/clear", content: null);
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
 
@@ -135,6 +136,7 @@ public sealed class EngineCacheClearTests : IDisposable
         await server.StartAsync();
 
         using var http = new HttpClient { BaseAddress = new Uri(server.BaseHttpUrl) };
+        await http.AuthorizeEngineAsync();
         using var firstResp = await http.PostAsync("/api/cache/clear", content: null);
         Assert.Equal(HttpStatusCode.OK, firstResp.StatusCode);
         var first = JsonSerializer.Deserialize<CacheClearResponseDto>(
@@ -190,6 +192,7 @@ public sealed class EngineCacheClearTests : IDisposable
 
         using var lockStream = new FileStream(lockedPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         using var http = new HttpClient { BaseAddress = new Uri(server.BaseHttpUrl) };
+        await http.AuthorizeEngineAsync();
         using var resp = await http.PostAsync("/api/cache/clear", content: null);
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
 

@@ -1,0 +1,161 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Net.WebSockets;
+using System.Text.Json;
+using SimMaster.Engine.Server;
+using Xunit;
+
+namespace SimMaster.Engine.Tests;
+
+public sealed class EngineAccessTests : IDisposable
+{
+    private readonly string _work = Path.Combine(TestPaths.FindRepoRoot(), "tmp", "engine-access", Guid.NewGuid().ToString("N"));
+    private EngineServer Server(string? token = null) => new(new EngineCliOptions
+    {
+        Port = 0,
+        AssetsDir = Path.Combine(TestPaths.FindRepoRoot(), "assets"),
+        ConfigDir = Path.Combine(_work, token is null ? "standalone" : "embedded"),
+        LogDir = Path.Combine(_work, token is null ? "logs" : "app-logs"),
+        CacheDir = Path.Combine(_work, "cache"),
+        SessionToken = token,
+        AllowedOrigins = ["https://team.example"]
+    });
+
+    private static async Task<ClientWebSocket> Connect(string address, string token, string origin)
+    {
+        var socket = new ClientWebSocket();
+        socket.Options.SetRequestHeader("Origin", origin);
+        socket.Options.AddSubProtocol("simmaster");
+        socket.Options.AddSubProtocol("auth." + token);
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            await socket.ConnectAsync(new Uri(address), timeout.Token);
+            return socket;
+        }
+        catch { socket.Dispose(); throw; }
+    }
+
+    private static async Task Forbidden(string address, string token, string origin)
+    {
+        var error = await Assert.ThrowsAsync<WebSocketException>(() => Connect(address, token, origin));
+        Assert.Contains("403", error.Message);
+    }
+
+    private static async Task<JsonElement> Hello(ClientWebSocket socket, string token)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var request = JsonSerializer.SerializeToUtf8Bytes(new {
+            type = "engine.hello", id = "hi", payload = new {
+                token, clientId = "access-test", clientKind = "browser", appVersion = "test", protocolVersion = 1,
+                clientLabel = "test"
+            }
+        });
+        await socket.SendAsync(request, WebSocketMessageType.Text, true, timeout.Token);
+        var buffer = new byte[1024 * 1024];
+        while (true)
+        {
+            int used = 0;
+            WebSocketReceiveResult received;
+            do
+            {
+                received = await socket.ReceiveAsync(new ArraySegment<byte>(buffer, used, buffer.Length - used), timeout.Token);
+                Assert.Equal(WebSocketMessageType.Text, received.MessageType);
+                used += received.Count;
+            } while (!received.EndOfMessage);
+            var message = JsonSerializer.Deserialize<JsonElement>(buffer.AsSpan(0, used));
+            if (message.TryGetProperty("id", out var id) && id.GetString() == "hi") return message;
+        }
+    }
+
+    [Fact]
+    public async Task PrivateIpcAndStandaloneEndpointsAreIsolated()
+    {
+        var secret = EngineAccess.NewToken();
+        await using var embedded = Server(secret);
+        await using var standalone = Server();
+        await embedded.StartAsync();
+        await standalone.StartAsync();
+        Assert.NotEqual(embedded.BoundPort, standalone.BoundPort);
+        Assert.Equal("127.0.0.1", new Uri(standalone.BaseHttpUrl).Host);
+        using var http = new HttpClient { BaseAddress = new Uri(standalone.BaseHttpUrl) };
+        using var app = new HttpClient { BaseAddress = new Uri(embedded.BaseHttpUrl) };
+        app.DefaultRequestHeaders.Add("X-SimMaster-Client", "1");
+        Assert.Equal(HttpStatusCode.NotFound, (await app.PostAsync("/v1/session", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.PostAsync("/v1/session", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.PostAsync("/api/cache/clear", null)).StatusCode);
+        using var spoof = new HttpRequestMessage(HttpMethod.Get, "/health");
+        spoof.Headers.Host = "malicious.example";
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.SendAsync(spoof)).StatusCode);
+        http.DefaultRequestHeaders.Add("Origin", "https://team.example");
+        using var preflight = await http.SendAsync(new HttpRequestMessage(HttpMethod.Options, "/v1/session"));
+        Assert.Equal("https://team.example", preflight.Headers.GetValues("Access-Control-Allow-Origin").Single());
+        var token = await http.AuthorizeEngineAsync();
+        await Forbidden(embedded.WebSocketUrl, token, "null");
+        await Forbidden(standalone.WebSocketUrl, secret, "http://localhost:8080");
+        await Forbidden(standalone.WebSocketUrl, token, "https://simmaster.pages.dev.evil.example");
+        await Forbidden(standalone.WebSocketUrl, token, "null");
+        using var first = await Connect(standalone.WebSocketUrl, token, "https://simmaster.pages.dev");
+        Assert.Equal("simmaster", first.SubProtocol);
+        Assert.Equal("FORBIDDEN", (await Hello(first, secret)).GetProperty("payload").GetProperty("code").GetString());
+        Assert.Equal(0, standalone.Session.LeaseManager.ConnectedClientsCount);
+        Assert.Equal("standalone", (await Hello(first, token)).GetProperty("payload").GetProperty("hostMode").GetString());
+        using var second = await Connect(embedded.WebSocketUrl, secret, "null");
+        Assert.Equal("desktop-embedded", (await Hello(second, secret)).GetProperty("payload").GetProperty("hostMode").GetString());
+        first.Abort();
+        second.Abort();
+    }
+
+    [Fact]
+    public async Task LanRequiresNewCredentialAndCannotAdministerEngine()
+    {
+        await using var server = Server();
+        await server.StartAsync();
+        using var controller = new HttpClient { BaseAddress = new Uri(server.BaseHttpUrl) };
+        Assert.Equal(HttpStatusCode.Forbidden, (await controller.GetAsync("/v1/lan")).StatusCode);
+        var local = await controller.AuthorizeEngineAsync();
+        Assert.False((await controller.GetFromJsonAsync<JsonElement>("/v1/lan")).GetProperty("enabled").GetBoolean());
+        await server.SetLanAsync(true, CancellationToken.None, [IPAddress.Loopback]);
+        var lan = await controller.GetFromJsonAsync<JsonElement>("/v1/lan");
+        var endpoint = lan.GetProperty("addresses")[0].GetString();
+        var code = lan.GetProperty("pairingCode").GetString()!;
+        Assert.NotEqual(local, code);
+        var ws = $"ws://{endpoint}/ws";
+        await Forbidden(ws, local, "http://localhost");
+        using var remote = new HttpClient { BaseAddress = new Uri($"http://{endpoint}") };
+        remote.DefaultRequestHeaders.Authorization = new("Bearer", code);
+        Assert.Equal(HttpStatusCode.NotFound, (await remote.GetAsync("/v1/lan")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await remote.PostAsync("/v1/session", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await remote.PostAsync("/api/cache/clear", null)).StatusCode);
+        using var paired = await Connect(ws, code, "http://localhost");
+        Assert.Equal("engine.welcome", (await Hello(paired, code)).GetProperty("type").GetString());
+        using var result = await controller.PostAsJsonAsync("/v1/lan", new { enabled = false });
+        Assert.True(result.IsSuccessStatusCode);
+        Assert.Equal(JsonValueKind.Null, (await controller.GetFromJsonAsync<JsonElement>("/v1/lan")).GetProperty("pairingCode").ValueKind);
+        await Assert.ThrowsAsync<HttpRequestException>(() => remote.GetAsync("/health"));
+        Assert.Contains("SimMaster Engine", await controller.GetStringAsync("/"));
+        Assert.Equal(HttpStatusCode.NoContent, (await controller.PostAsync("/v1/exit", null)).StatusCode);
+        await server.WaitForShutdownAsync().WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    [Fact]
+    public void DebuggerAndSensorActivityRestartTheFullGracePeriod()
+    {
+        var window = new IdleWindow(TimeSpan.FromSeconds(30));
+        Assert.False(window.Expired(0, false));
+        Assert.False(window.Expired(29_999, false));
+        Assert.False(window.Expired(30_000, true));
+        Assert.False(window.Expired(125_000, true));
+        Assert.False(window.Expired(150_000, false));
+        Assert.False(window.Expired(179_999, false));
+        Assert.True(window.Expired(180_000, false));
+        Assert.True(EngineCliOptions.Parse(["--keep-alive"]).KeepAlive);
+        Assert.False(EngineCliOptions.Parse([]).AllowLan);
+        Assert.Throws<ArgumentException>(() => EngineCliOptions.Parse(["--allow-lan", "--session-token", EngineAccess.NewToken()]));
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_work)) Directory.Delete(_work, recursive: true);
+    }
+}

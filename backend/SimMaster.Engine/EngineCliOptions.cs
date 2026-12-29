@@ -8,6 +8,10 @@ public sealed record EngineCliOptions
     public const int DefaultPort = 18740;
     public static readonly int[] FallbackPorts = [18740, 18741, 18742, 18743, 18744];
 
+    internal Func<System.Net.IPAddress, bool> PairedPeer { get; init; } = _ => false;
+    public bool AllowLan { get; init; }
+    public bool KeepAlive { get; init; }
+    public string[] AllowedOrigins { get; init; } = [];
     public string? SessionToken { get; init; }
     public bool Embedded => SessionToken is not null;
     public int? Port { get; init; }
@@ -28,6 +32,9 @@ public sealed record EngineCliOptions
     public static EngineCliOptions Parse(string[] args)
     {
         int? port = null;
+        string? token = null;
+        bool allowLan = false, keepAlive = false;
+        var origins = new List<string>();
         string? assetsDir = null;
         string? renodeDir = null;
         string? qemuDir = null;
@@ -52,6 +59,18 @@ public sealed record EngineCliOptions
                 case "--version":
                 case "-v":
                     showVersion = true;
+                    break;
+                case "--session-token":
+                    if (!TryReadNext(args, ref i, out token) || token.Length != 64 || !token.All(Uri.IsHexDigit))
+                        throw new ArgumentException("Expected a 32-byte hex session token.");
+                    break;
+                case "--allow-lan": allowLan = true; break;
+                case "--keep-alive": keepAlive = true; break;
+                case "--allow-origin":
+                    if (!TryReadNext(args, ref i, out var origin) || !Uri.TryCreate(origin, UriKind.Absolute, out var uri)
+                        || uri.Scheme is not ("http" or "https") || uri.PathAndQuery != "/" || uri.UserInfo != "" || uri.Fragment != "")
+                        throw new ArgumentException("Expected a trusted HTTP(S) origin.");
+                    origins.Add(uri.GetLeftPart(UriPartial.Authority));
                     break;
                 case "--loopback-only":
                     loopbackOnly = true;
@@ -112,9 +131,16 @@ public sealed record EngineCliOptions
             }
         }
 
+        if (allowLan && (token is not null || loopbackOnly))
+            throw new ArgumentException("LAN access is only available in standalone mode.");
+        if (token is not null) port = 0;
         return new EngineCliOptions
         {
             Port = port,
+            SessionToken = token,
+            AllowLan = allowLan,
+            KeepAlive = keepAlive || token is not null,
+            AllowedOrigins = origins.ToArray(),
             AssetsDir = assetsDir,
             RenodeDir = renodeDir,
             QemuDir = qemuDir,
@@ -143,6 +169,9 @@ public sealed record EngineCliOptions
     public static string HelpText =>
         """
         SimMaster.Engine - Headless local simulation, MCU, and sensor service host
+          --allow-origin URL    Trust an additional web origin (repeatable)
+          --allow-lan           Enable paired LAN access (standalone only)
+          --keep-alive          Disable idle exit
 
         Usage:
           SimMaster.Engine [options]
