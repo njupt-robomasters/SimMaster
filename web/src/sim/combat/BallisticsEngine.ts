@@ -153,6 +153,7 @@ export class BallisticsEngine {
   }
 
   clear(): void {
+    for (const shot of this.projectiles) shot.isExpired = true;
     this.projectiles.length = 0;
     this.lastArmorHitTime.clear();
   }

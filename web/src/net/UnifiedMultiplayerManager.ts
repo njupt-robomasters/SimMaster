@@ -10,13 +10,15 @@ import {
 import type { NatType } from '@/contracts/NatTypes';
 import { natTypeDetector } from './NatTypeDetector';
 import type { RoomAudioAnchor } from './sync/RoomAudioClock';
+import { encodeRestingShotBatches } from './multiplayer/CombatRelay';
 import { RoomPassword } from './multiplayer/RoomPassword';
 import { RoomPasswordVault, type RoomBinding } from './multiplayer/RoomPasswordVault';
 import { IdentityService, identityService as defaultIdentityService, type LocalIdentityRecord } from '@/identity/IdentityService';
 import {
   HelloRejectCode, MembershipEndCode, RoomCommandKind, SeatRejectCode,
   encodeEnvelope, getChannelForEnvelope, getEnvelopePayloadKind,
-  type DecodedNetEnvelope, type MatchTickMsg, type NetEnvelopePayload,
+  type DecodedNetEnvelope, type FireShotMsg, type HitReportMsg, type MatchTickMsg, type NetEnvelopePayload,
+  type RestingShotsMsg,
   type PlayerActionReqMsg, type PropPoseStateMsg, type RobotParametersStateMsg,
   type RoomCommandMsg, type UpdateConfigMsg, type WorldFrameMsg,
 } from './ProtoCodec';
@@ -1217,7 +1219,40 @@ export class UnifiedMultiplayerManager {
 
   requestOriginalHostReturn(): boolean { return this.hostMigration.requestOriginalHostReturn(); }
 
+  private combatRecipients(senderPeerId: string): string[] {
+    return this.getConnectedPeerIds().filter(id => id !== senderPeerId && this.isVerifiedOnline(id));
+  }
+
+  /** The immutable wire bytes can be reused across direct and overlay routes. */
+  sendCombatRelay(senderPeerId: string, payload: { fireShot: FireShotMsg } | { hitReport: HitReportMsg }): void {
+    if (this.hostMigration.isMutationFrozen() || !this.snapshot.isHost || !this.hasActiveRoomTransport()) return;
+    const peers = this.combatRecipients(senderPeerId);
+    if (!peers.length) return;
+    const bytes = encodeEnvelope(payload);
+    const channel = getChannelForEnvelope(getEnvelopePayloadKind(payload));
+    for (const peer of peers) this.sendRawChannelBytes(channel, bytes, peer);
+  }
+
+  sendRestingBatch(batch: RestingShotsMsg, route?: { only: string } | { except: string }): boolean {
+    if (this.hostMigration.isMutationFrozen() || !this.hasActiveRoomTransport()) return false;
+    if (route && 'only' in route && !this.getConnectedPeerIds().includes(route.only)) return false;
+    const peers = route && 'except' in route ? this.combatRecipients(route.except) : null;
+    if (peers && (!this.snapshot.isHost || !peers.length)) return false;
+    const channel = getChannelForEnvelope('restingShots');
+    for (const bytes of encodeRestingShotBatches(batch)) {
+      if (peers) {
+        for (const peer of peers) this.sendRawChannelBytes(channel, bytes, peer);
+      } else {
+        this.sendRawChannelBytes(channel, bytes, route && 'only' in route ? route.only : undefined);
+      }
+    }
+    return true;
+  }
+
   sendEnvelope(payload: NetEnvelopePayload, targetPeerId?: string): boolean {
+    if (payload.restingShots) {
+      return this.sendRestingBatch(payload.restingShots, targetPeerId ? { only: targetPeerId } : undefined);
+    }
     if (this.hostMigration.isMutationFrozen() &&
         (payload.refereeCmd || payload.playerAction || payload.propOverride || payload.fireShot || payload.hitReport)) return false;
     const bytes = encodeEnvelope(payload);

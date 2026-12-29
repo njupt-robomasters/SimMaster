@@ -217,6 +217,7 @@ export class WebLocalSession implements ISimulationSession {
   private latestRenderFrame: RenderFrameState;
   private latestMatchSnapshot: WebMatchSnapshot;
   private telemetryDirty = false;
+  private combatRenderDirty = false;
   private rafHandle: number | null = null;
   private lastRafTimeMs = 0;
   private disposed = false;
@@ -735,6 +736,12 @@ export class WebLocalSession implements ISimulationSession {
     return shot;
   }
 
+  /** Apply combat immediately. Project it once at the next simulation frame or explicit read. */
+  invalidateRemoteCombat(): void {
+    this.telemetryDirty = true;
+    this.combatRenderDirty = true;
+  }
+
   /**
    * Spawns a remote peer's projectile into the local ballistics simulation without dispersion
    * and without firing `shotFiredListeners` (strictly echo-free).
@@ -762,8 +769,7 @@ export class WebLocalSession implements ISimulationSession {
       params.ammoType,
     );
     shot.velocity = { ...params.velocity };
-    this.latestMatchSnapshot = this.buildMatchSnapshot();
-    this.latestRenderFrame = this.buildRenderFrame(Math.round(this.clockIsolator.worldClockSec * 1000));
+    this.invalidateRemoteCombat();
     return shot;
   }
 
@@ -787,7 +793,7 @@ export class WebLocalSession implements ISimulationSession {
     shot.hasImpacted = true;
     shot.velocity = { x: 0, y: 0, z: 0 };
     shot.restingAgeSeconds = 0;
-    this.latestRenderFrame = this.buildRenderFrame(Math.round(this.clockIsolator.worldClockSec * 1000));
+    this.combatRenderDirty = true;
     return shot;
   }
 
@@ -826,8 +832,7 @@ export class WebLocalSession implements ISimulationSession {
         this.referee.applyRobotDamage(params.attackerId, params.victimId, rawDmg);
       }
     }
-    this.latestMatchSnapshot = this.buildMatchSnapshot();
-    this.latestRenderFrame = this.buildRenderFrame(Math.round(this.clockIsolator.worldClockSec * 1000));
+    this.invalidateRemoteCombat();
   }
 
   /**
@@ -1023,7 +1028,7 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   getArenaPropUiSnapshot(): ArenaPropUiSnapshot {
-    return this.propController.getUiSnapshot(this.latestMatchSnapshot, this.referee);
+    return this.propController.getUiSnapshot(this.getLatestMatchSnapshot(), this.referee);
   }
 
   subscribeArenaProps(listener: (snapshot: ArenaPropUiSnapshot) => void): () => void {
@@ -1497,7 +1502,7 @@ export class WebLocalSession implements ISimulationSession {
       action === 'set-robot-hp' || action === 'set_robot_hp' ? 'set-hp' : action;
     const resolvedTarget = targetId ?? (this.localRobotId > 0 ? this.localRobotId : 3);
     if (normalizedAction === 'pause-toggle') {
-      if (this.latestMatchSnapshot.stage === MATCH_STAGE.Paused) {
+      if (this.getLatestMatchSnapshot().stage === MATCH_STAGE.Paused) {
         this.referee.resume();
       } else {
         this.referee.pause();
@@ -1679,7 +1684,7 @@ export class WebLocalSession implements ISimulationSession {
   /** Handles `Tab` key for Spectator camera cycling (no-op for logged-in players). */
   cycleSpectatorTarget(): boolean {
     const aliveOnline = sortRobotIdsOfficial(
-      this.latestMatchSnapshot.robots
+      this.getLatestMatchSnapshot().robots
         .filter((r) => r.isAlive && r.isOnline)
         .map((r) => r.robotId),
     );
@@ -2717,6 +2722,9 @@ export class WebLocalSession implements ISimulationSession {
   }
 
   getLatestRenderFrame(): RenderFrameState {
+    if (this.combatRenderDirty) {
+      this.latestRenderFrame = this.buildRenderFrame(Math.round(this.clockIsolator.worldClockSec * 1000));
+    }
     return this.latestRenderFrame;
   }
 
@@ -2801,7 +2809,8 @@ export class WebLocalSession implements ISimulationSession {
     mainCamera?: RenderFrameState['mainCamera'],
     industrialCamera?: RenderFrameState['industrialCamera'],
   ): RenderFrameState {
-    const matchSnap = this.latestMatchSnapshot;
+    this.combatRenderDirty = false;
+    const matchSnap = this.getLatestMatchSnapshot();
     const { viewedState, viewedManifest } = this.resolveViewedCameraTarget();
     let resolvedCamera = mainCamera;
     let resolvedIndustrial = industrialCamera;
