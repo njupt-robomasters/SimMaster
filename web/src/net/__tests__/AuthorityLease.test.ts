@@ -61,6 +61,25 @@ describe('Signed majority leases', () => {
     expect(await c.lease.vote(c.state, host.peer, request)).toBeUndefined();
   });
 
+  it('rechecks a promise when asynchronous signing overlaps a handover or resignation', async () => {
+    const { nodes: [host, b, c, d], advance } = await electorate();
+    const renewal = host.lease.request(host.state, false)!;
+    const vote = c.lease.vote(c.state, host.peer, renewal);
+    c.state.actingHostPeerId = b.peer;
+    c.state.authorityEpoch++;
+    c.lease.transfer(c.state);
+    expect(await vote).toBeUndefined();
+    advance(VOTE_HOLD_MS);
+    const election = b.lease.request(b.state, true)!;
+    expect(await d.lease.vote(d.state, b.peer, election)).toBeDefined();
+    expect(d.lease.mayTransfer(host.peer, c.peer, election.epoch)).toBe(false);
+    expect(d.lease.retire(d.state)).toBe(false);
+    expect(await d.lease.vote(d.state, b.peer, election)).toBeUndefined();
+    advance(VOTE_HOLD_MS);
+    expect(d.lease.mayTransfer(host.peer, c.peer, election.epoch)).toBe(false);
+    expect(d.lease.mayTransfer(host.peer, c.peer, election.epoch + 1)).toBe(true);
+  });
+
   it('disallows an isolated applicant from expanding its own electorate past the previous majority', async () => {
     const { nodes: [host, b, c, d, e] } = await electorate();
     const original = [host, b, c, d, e];

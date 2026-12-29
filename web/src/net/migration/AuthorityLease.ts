@@ -76,6 +76,9 @@ export class AuthorityLease {
   private heldUntil = 0;
   private wallUntil = 0;
   private holderEpoch = 0;
+  private holderPeer?: string;
+  private awaitingRenewalAt?: number;
+  private retired = false;
   private renewAt = 0;
   private rosterDigest = '';
   private certificate?: LeaseCertificate;
@@ -98,6 +101,7 @@ export class AuthorityLease {
     this.rosterDigest = digest(roster);
     this.pending = null;
     this.renewAt = 0;
+    this.awaitingRenewalAt = undefined;
   }
 
   seed(s: MigrationRuntimeState, members: readonly RoomMemberView[]): void {
@@ -110,7 +114,10 @@ export class AuthorityLease {
   }
 
   change(s: MigrationRuntimeState, uid: string, peer: string | null, resigned = false): void {
-    if (!s.electorate || (this.voters.get(uid) ?? null) === peer) return;
+    if (!s.electorate) return;
+    // A kick only proposes removal. A later signed resignation can release the
+    // old vote even though the member has already disappeared from the UI.
+    if ((this.voters.get(uid) ?? null) === peer && !(resigned && s.electorate.previous?.includes(uid))) return;
     const before = this.voters.size;
     const previous = (s.electorate.previous ?? [...this.voters.keys()]).filter(id => !resigned || uid !== id);
     if (peer === null) this.voters.delete(uid);
@@ -121,7 +128,7 @@ export class AuthorityLease {
       ...(joint ? { previous } : {}),
     });
     // A singleton becomes a multi-party room once, not on every admission.
-    if (before === 1 && this.voters.size > 1) this.holdFrom(this.now(), this.wall());
+    if (before === 1 && this.voters.size > 1 && previous.length === 1 && previous[0] === s.selfPublicId) this.holdFrom(this.now(), this.wall());
   }
 
   adopt(s: MigrationRuntimeState, cp: Pick<AuthoritativeRoomCheckpoint, 'electorate'>): void {
@@ -133,16 +140,49 @@ export class AuthorityLease {
       for (const [uid, peer] of roster.voters) this.voters.set(uid, peer);
       this.setRoster(s, roster);
     }
-    if (initial || this.holderEpoch !== s.authorityEpoch) this.transfer(s);
+    if (initial || this.holderEpoch !== s.authorityEpoch || this.holderPeer !== s.actingHostPeerId) this.transfer(s);
   }
 
-  /** Only a verified handover (or initial attachment) may supersede a live grant. */
+  /** A handover releases only the outgoing holder's own term. A delayed
+   * nomination cannot spend a promise already made to a different candidate. */
+  mayTransfer(from: string, to: string, epoch: number): boolean {
+    const g = this.granted;
+    if (!g) return true;
+    if (epoch < g.epoch) return false;
+    if (g.peer === to) return true;
+    if (g.epoch === epoch) return false;
+    return this.now() >= g.until || (g.peer === from && from === this.holderPeer && g.epoch === this.holderEpoch);
+  }
+
+  /** A departing participant cannot promise a vote elsewhere and then
+   * independently release its old vote while that promise is still live. */
+  retire(s: MigrationRuntimeState): boolean {
+    this.retired = true;
+    this.pending = null;
+    const g = this.granted;
+    return !g || g.until <= this.now() || (g.peer === s.actingHostPeerId && g.epoch === s.authorityEpoch);
+  }
+
+  isRetired(): boolean { return this.retired; }
+
+  stalled(): boolean {
+    return this.awaitingRenewalAt !== undefined && this.now() - this.awaitingRenewalAt >= VOTE_HOLD_MS;
+  }
+
+  cancelBallot(): void {
+    this.pending = null;
+    this.awaitingRenewalAt = undefined;
+  }
+
   transfer(s: MigrationRuntimeState, bootstrap = false): void {
     if (!s.actingHostPeerId) return;
-    this.holderEpoch = s.authorityEpoch;
     const now = this.now();
-    this.pending = null;
-    this.granted = { peer: s.actingHostPeerId, epoch: s.authorityEpoch, until: now + VOTE_HOLD_MS };
+    this.cancelBallot();
+    if (bootstrap || this.mayTransfer(this.holderPeer ?? '', s.actingHostPeerId, s.authorityEpoch)) {
+      this.granted = { peer: s.actingHostPeerId, epoch: s.authorityEpoch, until: now + VOTE_HOLD_MS };
+    }
+    this.holderEpoch = s.authorityEpoch;
+    this.holderPeer = s.actingHostPeerId;
     // A delayed transfer can arrive after another majority was elected. Nomination
     // changes the intended candidate, not its authority to write before the next vote.
     if (bootstrap && s.selfPeerId === s.actingHostPeerId) this.holdFrom(now, this.wall());
@@ -152,7 +192,7 @@ export class AuthorityLease {
   }
 
   isHeld(s: MigrationRuntimeState): boolean {
-    if (s.actingHostPeerId !== s.selfPeerId) return false;
+    if (this.retired || s.actingHostPeerId !== s.selfPeerId) return false;
     return this.holderEpoch === s.authorityEpoch && (
       (this.voters.size === 1 && this.voters.get(s.selfPublicId) === s.selfPeerId && !s.electorate?.previous) ||
       (this.heldUntil > this.now() && this.wallUntil > this.wall())
@@ -172,14 +212,18 @@ export class AuthorityLease {
     const existing = this.granted;
     if (existing && (r.epoch < existing.epoch || (existing.peer !== r.candidate &&
         (existing.until > now || r.epoch === existing.epoch)))) return false;
+    if (this.pending && (this.pending.request.epoch !== r.epoch || this.pending.request.candidate !== r.candidate)) {
+      this.cancelBallot();
+    }
     this.granted = { peer: r.candidate, epoch: r.epoch, until: now + VOTE_HOLD_MS };
     return true;
   }
 
   request(s: MigrationRuntimeState, election: boolean): LeaseRequest | undefined {
     const now = this.now();
-    if (!s.electorate || now < this.renewAt || this.voters.get(s.selfPublicId) !== s.selfPeerId ||
+    if (this.retired || !s.electorate || now < this.renewAt || this.voters.get(s.selfPublicId) !== s.selfPeerId ||
         (this.voters.size === 1 && !election)) return;
+    if (!election && s.mutationFrozen) this.awaitingRenewalAt ??= now;
     const epoch = election ? Math.max(s.authorityEpoch, this.granted?.epoch ?? 0) + 1 : s.authorityEpoch;
     const request: LeaseRequest = {
       type: 'authority_lease', roomId: s.roomId, epoch, candidate: s.selfPeerId,
@@ -216,14 +260,15 @@ export class AuthorityLease {
     const identity = this.identity.getIdentity();
     const eligible = () => rejoining ? this.canRecover(s, peer, req) :
       this.matches(s, peer, req) && this.voters.get(s.selfPublicId) === s.selfPeerId;
-    if (!identity || !eligible()) return;
+    if (!identity || this.retired || !eligible()) return;
     if (req.epoch === s.authorityEpoch && peer !== s.actingHostPeerId) return;
     const now = this.now();
     if (!this.reserve(req, now)) return;
+    const grant = this.granted;
     const signature = await this.identity.signChallenge(identity, {
       roomId: req.roomId, nonce: challenge(req), issuedAtMs: now,
     });
-    if (!s.active || !eligible()) return;
+    if (!s.active || this.retired || this.granted !== grant || !eligible()) return;
     return { type: 'authority_vote', requestId: req.nonce, signature };
   }
 
@@ -237,9 +282,10 @@ export class AuthorityLease {
         this.now() >= ballot.issuedAt + LEASE_MS || this.wall() >= ballot.wallIssuedAt + LEASE_MS) return;
     ballot.votes.set(uid, vote.signature);
     if (!majority(s.electorate, new Set([s.selfPublicId, ...ballot.votes.keys()]))) return;
-    this.pending = null;
+    this.cancelBallot();
     this.holdFrom(ballot.issuedAt, ballot.wallIssuedAt);
     this.holderEpoch = ballot.request.epoch;
+    this.holderPeer = s.selfPeerId;
     this.certificate = { request: ballot.request, votes: [...ballot.votes.values()] };
     return ballot.request;
   }

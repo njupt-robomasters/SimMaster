@@ -186,7 +186,7 @@ export class HostMigrationController {
   }
 
   isMutationFrozen(): boolean {
-    if (this.blocked !== null || this.state.mutationFrozen) return true;
+    if (this.blocked !== null || this.lease.isRetired() || this.state.mutationFrozen) return true;
     if (this.isLocalActingHost()) return !this.lease.isHeld(this.state);
     return this.state.active && !!this.state.electorate && this.heartbeatAgeMs >= 2_000 &&
       this.callbacks.canAssumeAuthority?.() !== false;
@@ -251,12 +251,20 @@ export class HostMigrationController {
     if (this.isLocalActingHost()) this.lease.change(this.state, publicPlayerId, peerId);
   }
 
-  forgetVerifiedMember(peerId: string): void {
-    const publicId = this.state.knownVerifiedPeers?.get(peerId);
-    if (publicId && this.voters.get(publicId) === peerId && this.isLocalActingHost()) {
-      this.lease.change(this.state, publicId, null, true);
-    }
+  forgetVerifiedMember(peerId: string, signedDepartureId?: string): boolean {
+    const uid = signedDepartureId ?? this.state.knownVerifiedPeers?.get(peerId);
+    if (!uid || !this.isLocalActingHost()) return false;
+    const current = this.voters.get(uid);
+    const retiring = signedDepartureId && !current && this.state.electorate?.previous?.includes(uid);
+    if (current !== peerId && !retiring) return false;
+    this.lease.change(this.state, uid, null, !!signedDepartureId);
     this.state.knownVerifiedPeers?.delete(peerId);
+    return true;
+  }
+
+  retireVote(): boolean {
+    this.state.mutationFrozen = true;
+    return this.lease.retire(this.state);
   }
 
   confirmRejoinedMember(peerId: string, publicPlayerId: string): void {
@@ -564,10 +572,22 @@ export class HostMigrationController {
     const s = this.state;
     if (!s.active) return;
     const now = this.nowFn();
-    if (this.blocked) return;
+    if (this.blocked || this.lease.isRetired()) return;
     const retryPeerId = this.ownerReturn.takeDirectRetry(s, now);
     if (retryPeerId) this.requestOriginalHostReturn(retryPeerId);
     if (this.isLocalActingHost()) {
+      if (s.mutationFrozen && this.lease.stalled()) {
+        const reachable = this.callbacks.getDirectReachablePeers();
+        const connected = [...this.voters.values()].filter(p => p === s.selfPeerId || Object.hasOwn(reachable, p));
+        if (coversRoomQuorum(connected.length, this.voters.size)) {
+          // A tie in an earlier term must not make two nominees renew forever.
+          // Stand down before seeking a strictly newer term from a majority.
+          this.lease.cancelBallot();
+          s.actingHostPeerId = s.actingHostPublicId = null;
+          this.triggerElection('Unconfirmed authority timed out');
+          return;
+        }
+      }
       this.requestLease();
       this.checkHostQuorum();
       return;
@@ -682,7 +702,7 @@ export class HostMigrationController {
     const s = this.state;
     if (!s.active) return;
 
-    if (this.blocked) return;
+    if (this.blocked || this.lease.isRetired()) return;
     switch (msg.type) {
       case 'authority_lease': {
         const rejoining = this.callbacks.canAssumeAuthority?.() === false;
@@ -727,6 +747,11 @@ export class HostMigrationController {
             this.pendingElection = { result: reeval, reason: 'Mesh reachability converged' };
             this.requestLease(true);
           } else if (reeval.winner) {
+            if (this.pendingElection) {
+              this.pendingElection = undefined;
+              this.lease.cancelBallot();
+              s.pendingElectionDeadlineMs = now + this.electionClaimGraceMs;
+            }
             s.pendingElectionExpectedWinner = reeval.winner.peerId;
           }
         }
@@ -768,6 +793,7 @@ export class HostMigrationController {
         return this.emitEvent('owner-return-rejected', `Original host return rejected by acting host: ${msg.reason}`);
       case 'host_handover_snapshot':
         if (msg.transferKind === 'voluntary-transfer' || msg.transferKind === 'departing-host') {
+          if (!this.lease.mayTransfer(fromPeerId, msg.targetOwnerPeerId, msg.authorityEpoch)) return;
           return acceptHostTransfer(s, fromPeerId, msg, this.authorityOps());
         }
         if (msg.transferKind !== 'owner-return') return;

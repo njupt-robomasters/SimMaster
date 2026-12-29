@@ -276,8 +276,7 @@ export class UnifiedMultiplayerManager {
         }
       },
       onDeparture: member => {
-        if (!this.hostMigration.knowsVoter(member.publicPlayerId, member.peerId)) return;
-        this.hostMigration.forgetVerifiedMember(member.peerId);
+        if (!this.hostMigration.forgetVerifiedMember(member.peerId, member.publicPlayerId)) return;
         if (this.interruptedSeats.get(member.robotId)?.publicPlayerId === member.publicPlayerId) {
           this.interruptedSeats.delete(member.robotId);
         }
@@ -1138,6 +1137,7 @@ export class UnifiedMultiplayerManager {
     if (target.publicPlayerId && target.isVerifiedIdentity) {
       this.stateSync.membership.kick(target.publicPlayerId);
     }
+    this.departures.remember(target);
     this.sendEnvelope({ membershipEnded: { code } }, peerId);
     this.peerAuth.handlePeerLeave(peerId);
     this.hostMigration.forgetVerifiedMember(peerId);
@@ -1366,7 +1366,7 @@ export class UnifiedMultiplayerManager {
           this.sendEnvelope({ membershipEnded: { code: MembershipEndCode.HOST_CLOSED } });
         }
       }
-      if (!this.snapshot.isHost) await this.departures.depart();
+      if (!this.snapshot.isHost && this.hostMigration.retireVote()) await this.departures.depart();
     }
     if (epoch === this.roomOpEpoch) await this.leaveRoomInternal(++this.roomOpEpoch);
   }
@@ -2944,7 +2944,16 @@ export class UnifiedMultiplayerManager {
                 : code === MembershipEndCode.KICKED
                   ? 'MEMBERSHIP_ENDED_KICKED'
                   : 'MEMBERSHIP_ENDED';
-          void this.leaveRoomInternal(++this.roomOpEpoch, reason);
+          const epoch = ++this.roomOpEpoch;
+          if (code === MembershipEndCode.HOST_CLOSED || !this.hostMigration.retireVote()) {
+            void this.leaveRoomInternal(epoch, reason);
+            return;
+          }
+          // A signed departure acknowledges this exact removal. Queue it on
+          // both available paths before disposing of the authenticated session.
+          void this.departures.depart(true).finally(() => {
+            if (this.roomOpEpoch === epoch) void this.leaveRoomInternal(epoch, reason);
+          });
         },
         onWorldFrame: (frame, robots, source, p) => safeNotifyListeners(this.worldFrameListeners, (l) => l(frame, robots, source, p)),
         onMatchTick: (tick, p) => {

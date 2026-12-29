@@ -85,7 +85,7 @@ export class RoomDeparture {
     return { ...intent, type, signature };
   }
 
-  async depart(): Promise<void> {
+  async depart(removed = false): Promise<void> {
     const room = this.options.room();
     const member = room?.members.find(m => m.peerId === room.selfPeerId && m.isVerifiedIdentity);
     if (!room || !member || !room.hostPeerId || room.hostPeerId === room.selfPeerId || !room.hostPublicId) return;
@@ -97,6 +97,7 @@ export class RoomDeparture {
       requestId: bytesToHex(getRandomBytes(16)),
     }, 'member_departure');
     if (!request || generation !== this.generation) return;
+    if (removed) return this.options.send(room.hostPeerId, request, true);
     await new Promise<void>((resolve) => {
       let retry: ReturnType<typeof setTimeout>;
       const finish = () => {

@@ -59,6 +59,7 @@ class SimulatedMeshNetwork {
   /** Asymmetric or symmetric adjacency table: links.get(from)?.get(to) = rttMs */
   private readonly links = new Map<string, Map<string, number>>();
   private readonly blackholed = new Set<string>();
+  holdClaims = false;
   readonly outgoing: Array<{ ch: DataChannelIndex; bytes: Uint8Array }> = [];
   private readonly pendingAsync: Array<Promise<void>> = [];
 
@@ -196,7 +197,7 @@ class SimulatedMeshNetwork {
   private routeFrame(fromPeerId: string, bytes: Uint8Array, targetPeerId?: string): void {
     if (this.blackholed.has(fromPeerId)) return;
     const msg = tryDecodeMigrationFrame(bytes);
-    if (!msg) return;
+    if (!msg || (this.holdClaims && msg.type === 'host_claim')) return;
     const adj = this.links.get(fromPeerId);
     if (!adj) return;
 
@@ -240,6 +241,71 @@ function makeMember(
     hasLocalEngine: node.hasLocalEngine,
   };
 }
+
+async function dividedElectorate() {
+  const mesh = new SimulatedMeshNetwork();
+  const peers = ['a', 'b', 'c', 'd', 'e'];
+  const nodes = await Promise.all(peers.map(peerId =>
+    mesh.addNode({ peerId, displayName: peerId, hasLocalEngine: peerId === 'b' })));
+  const [a, b, c, , e] = nodes.map(n => n.controller);
+  const room = { roomCode: '888888', roomId: 'room_888888' };
+  const owner = nodes[0].identity.publicPlayerId;
+  nodes[0].members = nodes.map(n => makeMember(n, n.peerId === 'a', n.peerId === 'a'));
+  a.startAsOriginalHost({ ...room, selfPeerId: 'a', selfPublicId: owner });
+  for (const n of nodes.slice(1)) n.controller.startAsMember({
+    ...room, selfPeerId: n.peerId, selfPublicId: n.identity.publicPlayerId, actingHostPeerId: 'a',
+    actingHostPublicId: owner, originalHostPublicId: owner, authorityEpoch: 1,
+  });
+  for (const x of peers) for (const y of peers) if (x !== y) mesh.setLink(x, y, 20);
+  a.broadcastCheckpoint();
+  await mesh.flush();
+  mesh.holdClaims = true;
+  for (const x of ['b', 'c', 'd']) for (const y of ['a', 'e']) mesh.removeLink(x, y);
+  const elect = async () => {
+    mesh.nowMs += 3_000;
+    expect(b.triggerElection('partition').winner?.peerId).toEqual('b');
+    await mesh.flush();
+    expect(b.getSnapshot().authorityEpoch).toBe(2);
+    expect(b.isMutationFrozen()).toBe(false);
+  };
+  return { a, b, c, e, nodes, mesh, elect };
+}
+
+describe('Authority under reordered handovers and removals', () => {
+  it('cannot overwrite a majority vote with an earlier nomination arriving in the same term', async () => {
+    const { a, b, c, e, nodes, mesh, elect } = await dividedElectorate();
+    expect(a.transferAuthorityToPeer('e', nodes[4].identity.publicPlayerId)).toBe(true);
+    await mesh.flush();
+    const late = mesh.outgoing.map(m => tryDecodeMigrationFrame(m.bytes)).find(m => m?.type === 'host_handover_snapshot')!;
+    await elect();
+    mesh.setLink('a', 'c', 25);
+    mesh.setLink('e', 'c', 20);
+    await c.handleControlMessage('a', late);
+    e.checkWatchdog();
+    await mesh.flush();
+    expect(c.getSnapshot().actingHostPeerId).not.toBe('e');
+    expect(e.isMutationFrozen()).toBe(true);
+    expect(e.broadcastCheckpoint()).toBeNull();
+    expect(b.broadcastCheckpoint()).not.toBeNull();
+  });
+
+  it('keeps both removed members in the old majority until their signed resignations arrive', async () => {
+    const { a, b, nodes, mesh, elect } = await dividedElectorate();
+    for (const peer of ['c', 'd']) {
+      a.forgetVerifiedMember(peer);
+      nodes[0].members = nodes[0].members.filter(m => m.peerId !== peer);
+      const cp = a.broadcastCheckpoint()!;
+      expect(cp.electorate?.previous).toHaveLength(5);
+      await mesh.flush();
+    }
+    await elect();
+    a.checkWatchdog();
+    await mesh.flush();
+    expect(a.isMutationFrozen()).toBe(true);
+    expect(a.broadcastCheckpoint()).toBeNull();
+    expect(b.broadcastCheckpoint()).not.toBeNull();
+  });
+});
 
 describe('HostMigrationController — Full-Mesh Election, Partial-Mesh Fallback & Cryptographic Original-Host Return', () => {
   it('clears a partial-mesh heartbeat when the first recovery checkpoint already has every member', async () => {

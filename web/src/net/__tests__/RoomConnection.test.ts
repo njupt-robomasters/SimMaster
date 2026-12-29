@@ -148,6 +148,17 @@ describe('Independent signaling health and authority announcements', () => {
 });
 
 describe('Reliable member departure', () => {
+  it('releases the last non-host vote only after a signed kick receipt', async () => {
+    const room = await recoveryRoom(undefined, ['pilot']);
+    try {
+      const host = room.host.getHostMigrationController();
+      expect(room.host.kickPeer('pilot')).toBe(true);
+      expect(host.isSoloOwner()).toBe(false);
+      await vi.waitFor(() => expect(host.isSoloOwner()).toBe(true));
+      expect(room.guests[0].getSnapshot().connectionNotice).toEqual({ reason: 'kicked', blocking: true });
+    } finally { await room.dispose(); }
+  });
+
   it('retains the voter after transport loss, applies the late signed intent once and retransmits its ACK', async () => {
     const room = await recoveryRoom(undefined, ['pilot']);
     try {
