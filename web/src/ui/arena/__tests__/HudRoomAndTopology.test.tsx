@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { bindMultiplayerStoreSync, type StartSoloCommandParams } from '@/app/runtime/RuntimeCommandRegistrar';
 import type { LobbyRules, RoomDirectoryEntry, RoomMemberView } from '@/contracts';
 import { DEFAULT_BLUE_FORMATION, DEFAULT_RED_FORMATION } from '@/contracts';
@@ -113,6 +113,32 @@ afterEach(() => {
 });
 
 describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association List', () => {
+  it.each([
+    ['zh-CN', '单机 · 观赛', '参赛 0 / 观赛 1', '共 1 人（参赛 0 / 观赛 1）', '参赛 2 / 观赛 1'],
+    ['en-US', 'Solo · Watching', 'Playing 0 / Watching 1', '1 total · Playing 0 / Watching 1', 'Playing 2 / Watching 1'],
+  ] as const)('keeps %s capsule counts and the accessible name in sync outside the popover', (language, title, solo, total, room) => {
+    const st = useAppStore.getState();
+    st.setSelectedTeam('spectator');
+    const locale = vi.spyOn(navigator, 'language', 'get').mockReturnValue(language);
+    onTestFinished(() => locale.mockRestore());
+    const host = mountElement(<HudRoomPanel inline />);
+    const capsule = host.querySelector<HTMLElement>('[data-room-capsule-trigger]')!;
+    expect(capsule.textContent).toContain(title);
+    expect(capsule.textContent).toContain(solo);
+    expect(capsule.getAttribute('aria-label')).toBe(`${title} · ${total}`);
+    const [owner, player, spectator] = makeMembers();
+    act(() => {
+      st.setCurrentRoom(SAMPLE_ROOM);
+      st.setRoomMembers([owner, player, { ...spectator, role: 1, robotId: 0 }]);
+    });
+    clickEl(capsule);
+    expect(capsule.getAttribute('aria-expanded')).toBe('true');
+    expect(capsule.textContent).toContain(room);
+    expect(capsule.getAttribute('aria-label')).toContain(room);
+    expect(capsule.getAttribute('aria-label')).toContain('#654321');
+    expect(document.querySelector('[data-room-popover]')?.textContent).toContain('观众');
+  });
+
   it('keeps the connected capsule blue and green through a temporary host election', () => {
     const st = useAppStore.getState();
     const [owner, self, remote] = makeMembers();
@@ -183,7 +209,7 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     act(() => { root!.render(<HudRoomPanel inline settingsOnly />); });
     expect(document.querySelector('[data-room-tab="members"], [data-room-tab="formation"], [data-member-row], [data-mesh-topology-window]')).toBeNull();
     const trigger = host.querySelector('[data-room-capsule-trigger]')!;
-    expect(trigger.textContent).not.toContain('参战');
+    expect(trigger.textContent).not.toMatch(/参赛|观赛|Playing|Watching/);
     expect(document.querySelector('[data-room-popover]')!.textContent).toContain('小地图可见性');
     clickEl(trigger);
     expect(document.querySelector('[data-room-popover]')).toBeNull();

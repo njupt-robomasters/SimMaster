@@ -260,6 +260,9 @@ export const BUILTIN_FALLBACK_ZH: Record<string, string> = {
 
   // Arena HUD & Referee Action Grid
   'hud.ToggleMatchPanelAndMinimap': '展开 / 收起右侧赛事与小地图面板',
+  'hud.PlayersWatching': '参赛 {0} / 观赛 {1}',
+  'hud.SoloSpectator': '单机 · 观赛',
+  'hud.TotalPlayersWatching': '共 {0} 人（参赛 {1} / 观赛 {2}）',
   'hud.StartPrep': '进入准备阶段',
   'arenaModels.15SCheck': '15s 自检',
   'arenaModels.5SCountdown': '5s 倒计时',
@@ -565,6 +568,9 @@ export const BUILTIN_FALLBACK_EN: Record<string, string> = {
 
   // Arena HUD & Referee Action Grid
   'hud.ToggleMatchPanelAndMinimap': 'Toggle match panel and minimap',
+  'hud.PlayersWatching': 'Playing {0} / Watching {1}',
+  'hud.SoloSpectator': 'Solo · Watching',
+  'hud.TotalPlayersWatching': '{0} total · Playing {1} / Watching {2}',
   'hud.StartPrep': 'Start Prep',
   'arenaModels.15SCheck': '15s Check',
   'arenaModels.5SCountdown': '5s Countdown',

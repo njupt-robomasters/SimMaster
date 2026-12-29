@@ -493,7 +493,8 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
   it('renders HudRoomPanel, HudConsole, OfficialMouseInputStrip & PlayerSettingsPanelView', () => {
     const roomHtml = renderWithI18n(React.createElement(HudRoomPanel, { inline: true }));
     expect(roomHtml).toContain('单机 ·');
-    expect(roomHtml).toContain('参战 1 / 观战 0');
+    expect(roomHtml).toContain('>参赛 1 / 观赛 0<');
+    expect(roomHtml).toContain('共 1 人（参赛 1 / 观赛 0）');
 
     const refConsoleHtml = renderWithI18n(
       React.createElement(HudConsole, { defaultTab: 'referee' })

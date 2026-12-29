@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Settings } from 'lucide-react';
-import { useI18n } from '@/i18n';
+import { formatRefereeRobotLabel, useI18n } from '@/i18n';
 import {
   DEFAULT_BLUE_3V3_FORMATION,
   DEFAULT_RED_3V3_FORMATION,
@@ -128,7 +128,7 @@ export function HudRoomPanel({
   settingsOnly = false,
   className = '',
 }: HudRoomPanelProps) {
-  const { language } = useI18n();
+  const { language, t } = useI18n();
   const settingsLabel = language === 'en-US' ? 'Room settings' : '房间设置';
   const activeSession = sessionProp ?? simMasterRuntime.session;
   const activeMultiplayer = multiplayerProp ?? simMasterRuntime?.multiplayer;
@@ -731,8 +731,11 @@ export function HudRoomPanel({
     }
   };
 
-  const seatSummary = formatSeatBadge(selectedTeam === 'spectator' ? 0 : selectedRobotId, selectedTeam === 'spectator' ? 1 : 0).full;
-  const capsuleTitle = currentRoom ? currentRoom.roomName : `单机 · ${seatSummary}`;
+  const seat = formatSeatBadge(selectedRobotId, selectedTeam === 'spectator' ? 1 : 0);
+  const capsuleTitle = currentRoom ? currentRoom.roomName
+    : seat.team === 'spectator' ? t('hud.SoloSpectator')
+    : language === 'en-US' ? `Solo · ${formatRefereeRobotLabel(selectedRobotId, true)}`
+    : `单机 · ${seat.full}`;
   const roomCode = currentRoom?.roomCode;
   const containerStyle: React.CSSProperties = inline
     ? {}
