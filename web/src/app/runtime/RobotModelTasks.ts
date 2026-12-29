@@ -8,6 +8,8 @@ import type { SimMasterRuntime } from '../SimMasterRuntime';
 export class RobotModelTasks {
   private active?: { id: string; done: Promise<void>; close(): void };
   private warmup?: AbortController;
+  private readonly queued = new Set<string>();
+  private pending: string[] = [];
   private room = '';
   constructor(private readonly runtime: SimMasterRuntime) {}
 
@@ -47,8 +49,7 @@ export class RobotModelTasks {
     const model = backend.ensureRobotModel(id, onProgress).catch((error) => {
       if (closed) return;
       failed = true;
-      offlineLogger.warn('RENDER', `Robot ${id} unavailable: ${String(error)}`);
-      useAppStore.getState().pushToast('warning', en ? 'Robot model unavailable' : '战车模型加载失败', 3500, 'robot:model');
+      this.reportFailure(id, error);
     });
     const done = Promise.all([model, login?.()]).then(() => {
       if (!closed && !failed) update(100, en ? 'Robot ready' : '战车已就绪');
@@ -57,20 +58,34 @@ export class RobotModelTasks {
     return done;
   }
 
+  reportFailure(id: string, error: unknown): void {
+    offlineLogger.warn('RENDER', `Robot ${id} unavailable: ${String(error)}`);
+    const en = resolveLanguagePreference(useAppStore.getState().language) === 'en-US';
+    useAppStore.getState().pushToast('warning', en ? 'Robot model unavailable' : '战车模型加载失败', 3500, 'robot:model');
+  }
+
   afterFrame(room: string, robots: readonly RenderRobotState[]): void {
-    if (this.room === room || !this.runtime.assets?.prefetchRobotModel) return;
-    this.stopWarmup();
-    const ids = [...new Set(robots.map((r) => r.profileId).filter(Boolean))];
-    if (!ids.length) return;
+    if (!this.runtime.assets?.prefetchRobotModel) return;
+    if (this.room !== room) this.stopWarmup();
     this.room = room;
+    for (const { profileId } of robots) {
+      if (!profileId || this.queued.has(profileId)) continue;
+      this.queued.add(profileId);
+      this.pending.push(profileId);
+    }
+    if (this.warmup || !this.pending.length) return;
     const controller = this.warmup = new AbortController();
     const signal = controller.signal;
     const next = () => {
-      if (!ids.length || signal.aborted) return;
+      if (signal.aborted) return;
+      if (!this.pending.length) {
+        this.warmup = undefined;
+        return;
+      }
       const run = async () => {
         if (signal.aborted) return;
         signal.removeEventListener('abort', cancel);
-        const id = ids.shift()!;
+        const id = this.pending.shift()!;
         try {
           await this.runtime.assets.prefetchRobotModel(id, signal);
         } catch (error) {
@@ -87,6 +102,9 @@ export class RobotModelTasks {
   }
 
   stopWarmup(): void {
+    if (!this.room) return;
+    this.pending.length = 0;
+    this.queued.clear();
     this.warmup?.abort();
     this.warmup = undefined;
     this.room = '';

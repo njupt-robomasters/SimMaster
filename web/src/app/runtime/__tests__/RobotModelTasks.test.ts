@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { RobotLedState } from '@/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Scene } from 'three';
 import type { AssetFileEntry, IRenderBackend, RenderRobotState, RobotModelProgress } from '@/contracts';
@@ -60,7 +61,12 @@ describe('robot model loading', () => {
     await failed;
     expect(progress).toHaveBeenLastCalledWith('failed');
     for (let i = 0; i < 5; ++i) {
-      rig.syncRobots([{ profileId: 'missing', robotId: 1, position: [0,0,0], orientation: [0,0,0,1], gimbalYawRad: 0, gimbalPitchRad: 0 } as RenderRobotState], i, false, 1, false);
+      rig.syncRobots([{ 
+        profileId: 'missing', robotId: 1, position: { x: 0, y: 0, z: 0 }, orientation: { x: 0, y: 0, z: 0, w: 1 },
+        gimbalYawRad: 0, gimbalPitchRad: 0, team: 'red', stickerNumber: 1, joints: {},
+        hp: 100, maxHp: 100, hpRatio: 1, respawnProgress: 0, ledState: RobotLedState.Off,
+        isLocalPlayer: false, isAlive: true,
+      }], i, false, 1, false);
     }
     expect(loadJson).toHaveBeenCalledTimes(2);
     const again = expect(rig.ensureRobotModel('missing')).rejects.toThrow('Missing robot model');

@@ -980,6 +980,7 @@ export class AssetModelLoader {
         buffer: ArrayBuffer,
         forceOriginExternal: boolean,
       ): Promise<{ gltf: GLTF; buffer: ArrayBuffer }> => {
+        onDecode?.();
         if (buffer.byteLength < 20) {
           throw new Error(`Truncated/corrupt GLB payload for '${key}' (${buffer.byteLength} B)`);
         }
@@ -1064,7 +1065,6 @@ export class AssetModelLoader {
           throw new Error(`Failed to fetch GLB '${key}' (${resp.status} ${resp.statusText})`);
         }
         const buffer = await resp.arrayBuffer();
-        onDecode?.();
         return parseGlbBuffer(buffer, forceOriginExternal);
       };
 

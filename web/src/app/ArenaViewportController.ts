@@ -1186,7 +1186,7 @@ export class ArenaViewportController {
       );
       backend.render(frameToRender);
       this.onFrameSubmitted();
-      this.models.afterFrame(st.arenaId, frameToRender.robots);
+      this.models.afterFrame(`${st.currentRoom?.roomId ?? ''}|${st.arenaId}`, frameToRender.robots);
     }
 
     if (nowMs - this.lastUiSyncMs >= 40) {
@@ -1580,6 +1580,9 @@ export class ArenaViewportController {
                 currentFile: `robots/${stInit.selectedProfileId}/model/robot.glb`,
               });
             }
+          }).catch((error) => {
+            // A missing vehicle can use a placeholder without rebuilding the GPU device.
+            if (!this.disposed && token === this.mountToken) this.models.reportFailure(stInit.selectedProfileId, error);
           }),
         ]);
       } else {
