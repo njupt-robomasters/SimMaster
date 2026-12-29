@@ -1,5 +1,6 @@
 import type { MainModule, MjData, MjModel } from 'mujoco-js';
 import type { RenderPropState, Vec3Tuple } from '@/contracts';
+import { overlaps, sweepRayMargin, type SweepBounds } from './SweepBounds';
 import { PropColliderKinematics, type SerializedPropKinematics } from './PropColliderKinematics';
 import { clamp, dotVec3, lengthVec3, lerpVec3, normalizeVec3, subVec3, vec3 } from '../math3d';
 
@@ -75,6 +76,8 @@ export interface ArenaSweepHit {
 export interface IArenaBallisticsCollider {
   readonly arenaId: string;
   readonly geomCount: number;
+  /** A false result proves that no ray in the supplied volume can hit this arena. */
+  intersectsSweepBounds?(box: SweepBounds): boolean;
   raycast(origin: Vec3Tuple, direction: Vec3Tuple, maxDistance?: number): ArenaRaycastHit | null;
   sweepSegment(start: Vec3Tuple, end: Vec3Tuple, radiusM: number): ArenaSweepHit | null;
   hasClearLineOfSight(from: Vec3Tuple, to: Vec3Tuple, targetId?: number): boolean;
@@ -255,6 +258,43 @@ export class ArenaBallisticsCollider implements IArenaBallisticsCollider {
     }
   }
 
+  private applyPendingProps(): void {
+    if (this.pendingProps) {
+      const transforms = this.propKinematics?.evaluate(this.pendingProps);
+      this.pendingProps = undefined;
+      if (transforms) this.updateDynamicPropTransforms(transforms);
+    }
+  }
+
+  intersectsSweepBounds(box: SweepBounds): boolean {
+    this.applyPendingProps();
+    for (const g of this.planeGeoms) {
+      // Signed distance of the closest corner along the plane normal (local +Z).
+      const x = g.r2 >= 0 ? box.minX : box.maxX;
+      const y = g.r5 >= 0 ? box.minY : box.maxY;
+      const z = g.r8 >= 0 ? box.minZ : box.maxZ;
+      if (g.r2 * (x - g.px) + g.r5 * (y - g.py) + g.r8 * (z - g.pz) <= 1e-6) return true;
+    }
+    for (const geom of this.dynamicGeoms) if (overlaps(box, geom)) return true;
+    const stack = this.stack;
+    let count = 0;
+    if (this.bvhNodes.length) stack[count++] = 0;
+    while (count > 0) {
+      const node = this.bvhNodes[stack[--count]];
+      if (!overlaps(box, node)) continue;
+      if (node.left < 0) {
+        const start = -node.left - 1;
+        for (let i = start; i < start + node.right; i++) {
+          if (overlaps(box, this.staticGeoms[this.bvhGeomOrder[i]])) return true;
+        }
+      } else {
+        stack[count++] = node.left;
+        stack[count++] = node.right;
+      }
+    }
+    return false;
+  }
+
   raycast(
     origin: Vec3Tuple,
     direction: Vec3Tuple,
@@ -293,11 +333,7 @@ export class ArenaBallisticsCollider implements IArenaBallisticsCollider {
     }
 
     // 2. Dynamic prop geoms (typically <= 21 in 7v7, 0 in other arenas)
-    if (this.pendingProps) {
-      const transforms = this.propKinematics?.evaluate(this.pendingProps);
-      this.pendingProps = undefined;
-      if (transforms) this.updateDynamicPropTransforms(transforms);
-    }
+    this.applyPendingProps();
     const invDx = Math.abs(dx) > 1e-12 ? 1 / dx : (dx >= 0 ? 1e12 : -1e12);
     const invDy = Math.abs(dy) > 1e-12 ? 1 / dy : (dy >= 0 ? 1e12 : -1e12);
     const invDz = Math.abs(dz) > 1e-12 ? 1 / dz : (dz >= 0 ? 1e12 : -1e12);
@@ -421,7 +457,7 @@ export class ArenaBallisticsCollider implements IArenaBallisticsCollider {
     if (length < 1e-8) return null;
     const dir = vec3(seg.x / length, seg.y / length, seg.z / length);
     const safeRadius = Math.max(0, radiusM);
-    const maxRayDist = length + safeRadius * 3.0 + 0.002;
+    const maxRayDist = length + sweepRayMargin(safeRadius);
 
     const hit = this.raycast(start, dir, maxRayDist);
     if (!hit) return null;

@@ -220,13 +220,24 @@ export interface RuneMotionState {
   frequency: number;
 }
 
+const LARGE_RUNE_PEAK_RAD_S = 2.09;
+const SMALL_RUNE_SPEED_RAD_S = Math.PI / 3;
+
+/** Conservative derivative bound, including the direction and the sinusoidal term. */
+export function runeMotionSpeedBound(motion: RuneMotionState): number {
+  const peak = motion.frequency > 0
+    ? Math.abs(LARGE_RUNE_PEAK_RAD_S - motion.amplitude) + Math.abs(motion.amplitude)
+    : SMALL_RUNE_SPEED_RAD_S;
+  return peak * Math.abs(motion.direction);
+}
+
 export function runeMotionAngleAt(motion: RuneMotionState, seconds: number): number {
   const delta =
     motion.frequency > 0
-      ? (2.09 - motion.amplitude) * seconds +
+      ? (LARGE_RUNE_PEAK_RAD_S - motion.amplitude) * seconds +
         (motion.amplitude / motion.frequency) *
           (Math.cos(motion.frequency * motion.time) -
             Math.cos(motion.frequency * (motion.time + seconds)))
-      : (Math.PI / 3) * seconds;
+      : SMALL_RUNE_SPEED_RAD_S * seconds;
   return motion.angle + motion.direction * delta;
 }
