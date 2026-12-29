@@ -309,7 +309,7 @@ export interface DirectControllerState {
   isSpinning: boolean;
   spinDirection: SpinDirection;
   followYawRateRadS: number;
-  spinFlightSec: number;
+  airborneSec: number;
   /** Loaded spin time still required to end the touchdown transition. */
   spinBrakeSec: number;
   coyoteTimer: number;
@@ -378,7 +378,7 @@ export function createInitialDirectControllerState(): DirectControllerState {
     isSpinning: false,
     spinDirection: 0,
     followYawRateRadS: 0,
-    spinFlightSec: 0,
+    airborneSec: 0,
     spinBrakeSec: 0,
     coyoteTimer: 0,
     jumpBufferTimer: 0,

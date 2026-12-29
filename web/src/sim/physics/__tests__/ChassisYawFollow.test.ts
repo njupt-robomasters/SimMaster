@@ -79,6 +79,34 @@ describe('direct chassis follow with loaded tires', () => {
     }
   });
 
+  it('brakes residual yaw after jumping on the first powered step', async () => {
+    const engine = new MujocoDirectEngine();
+    try {
+      const scene = loadRealSceneRequest('rmuc2027_7v7', 'wheel_leg', 3, { spawnYawOverride: 0 });
+      const loaded = await engine.loadScene(scene);
+      expect(loaded.ok, loaded.error).toBe(true);
+      const drive = makeStep(0, {
+        legStance: 'low', wheelFriction: 0.9, spinRateRadS: 12.5, dtSec: 1 / 60,
+        powerLimitEnabled: true, powerLimitW: 80, powerTripEnabled: true,
+      });
+      for (let i = 0; i < 42; i++) engine.step({ ...drive, spinDirection: 1 });
+      // No spin command survives the two-second power cut. Inertia can.
+      for (let i = 0; i < 120; i++) engine.step({ ...drive, driveCutActive: true, drivePowered: false });
+      const follow = { ...drive, dtSec: 1 / 420 };
+      let state = engine.step({ ...follow, jump: true })!;
+      expect(state.isGrounded).toBe(false);
+      expect(Math.abs(state.angularVelocity.z)).toBeGreaterThan(1);
+      for (let i = 0; !state.isGrounded && i < 400; i++) state = engine.step(follow)!;
+      expect(state.isGrounded).toBe(true);
+      const before = state.angularVelocity.z;
+      expect(Math.abs(before)).toBeGreaterThan(1);
+      const after = engine.step(follow)!.angularVelocity.z;
+      expect(after / before).toBeGreaterThan(0.5);
+    } finally {
+      engine.dispose();
+    }
+  });
+
   it.each([[-1, 0], [1, 0], [-1, 2], [1, 2]] as const)(
     'brakes a carried spin (%i), releasing %i substeps into touchdown',
     async (initialSpin, releaseAfter) => {

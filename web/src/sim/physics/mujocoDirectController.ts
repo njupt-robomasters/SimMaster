@@ -155,10 +155,11 @@ export function applyDirectController(
   // Rollers can unload for a substep just as spin is released. Coast during
   // every gap, but reserve touchdown braking for a spin carried through flight.
   if (!guard.isGrounded) {
-    if (wasSpinning || state.isSpinning || state.spinFlightSec > 0) state.spinFlightSec += dt;
+    // A drive power cut can end the command while the chassis still has momentum.
+    state.airborneSec += dt;
   } else {
-    if (state.spinFlightSec >= TIRE_LOAD_RAMP_SEC) state.spinBrakeSec = TIRE_LOAD_RAMP_SEC;
-    state.spinFlightSec = 0;
+    if (state.airborneSec >= TIRE_LOAD_RAMP_SEC) state.spinBrakeSec = TIRE_LOAD_RAMP_SEC;
+    state.airborneSec = 0;
     // Holding spin for the entire load ramp restores normal spin release.
     // Releasing earlier lets tire torque brake the carried angular velocity.
     if (state.isSpinning) state.spinBrakeSec = Math.max(0, state.spinBrakeSec - dt);
