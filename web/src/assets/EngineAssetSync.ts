@@ -71,10 +71,16 @@ export async function syncEngineAssets(
   selection: EngineAssetSelection,
   signal: AbortSignal,
 ): Promise<boolean> {
+  const assertCurrent = () => {
+    signal.throwIfAborted();
+    if (selection.official && assets.getManifest() !== selection.official.manifest) {
+      throw new Error('Asset manifest changed');
+    }
+  };
   const { plan, sources } = await buildPlan(selection, signal);
-  signal.throwIfAborted();
+  assertCurrent();
   const delta = await transport.planAssets(plan, signal);
-  signal.throwIfAborted();
+  assertCurrent();
   if (delta?.local !== (selection.official === null) || typeof delta.ready !== 'boolean' ||
       !Array.isArray(delta.missing) || (delta.ready && delta.missing.length > 0) ||
       delta.missing.some(hash => !sources.has(hash))) {
@@ -103,10 +109,8 @@ export async function syncEngineAssets(
     await Promise.allSettled(workers);
     throw error;
   }
-  signal.throwIfAborted();
-  if (selection.official && assets.getManifest() !== selection.official.manifest) {
-    throw new Error('Asset manifest changed');
-  }
+  assertCurrent();
   await transport.commitAssets(plan, signal);
+  assertCurrent();
   return true;
 }

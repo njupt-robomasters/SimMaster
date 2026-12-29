@@ -6,6 +6,7 @@ import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
 import { selectSessionMcuBackend, useAppStore } from '@/store';
 import { sanitizeMatchSnapshotForRefereeSync } from './RefereeSnapshotForSync';
 import type { EngineContext } from './EngineContext';
+import { EngineAssetSyncError } from './EngineAssetBinding';
 import { renderPropStateToSimPropSync } from './EngineInput';
 
 const PROP_SYNC_MIN_INTERVAL_MS = 50; // 20 Hz max
@@ -301,6 +302,7 @@ export class McuHilClient {
           loadPct: -1,
           error: msg,
         });
+        if (err instanceof EngineAssetSyncError) return; // The asset binding already reported this failure.
         useAppStore
           .getState()
           .pushToast(

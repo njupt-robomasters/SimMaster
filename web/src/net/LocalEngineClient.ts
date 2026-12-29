@@ -340,7 +340,8 @@ interface PendingRequest {
 }
 
 type AssetPreparer = (
-  transport: EngineAssetTransport, local: boolean, signal: AbortSignal, onCommitted: () => void,
+  transport: EngineAssetTransport, mode: { local: boolean; overridden: boolean },
+  signal: AbortSignal, onCommitted: () => void,
 ) => Promise<void>;
 
 export class LocalEngineClient {
@@ -481,13 +482,16 @@ export class LocalEngineClient {
     if (!this.isConnected() || !this.snapshot.lease.isSelfActiveController) {
       throw new Error('Engine controller lease required');
     }
-    const local = this.lastWelcome?.assetsLocal;
+    const welcome = this.lastWelcome!;
+    const local = welcome.assetsLocal;
     if (!this.assetPreparer || !this.http) {
-      if (local === false) throw new Error('Engine asset synchronization unavailable');
+      if (local === false || welcome.assetsOverridden) throw new Error('Engine asset synchronization unavailable');
       return;
     }
     const lease = this.assetLease ??= new AbortController();
-    await this.assetPreparer(this.http, local === true, lease.signal, () => {
+    // A follower can take control after the previous writer changed the overlay.
+    const overridden = !!welcome.assetsOverridden || this.snapshot.lease.leaseEpoch !== welcome.lease.leaseEpoch;
+    await this.assetPreparer(this.http, { local: local === true, overridden }, lease.signal, () => {
       lease.signal.throwIfAborted();
       for (const listener of this.assetListeners) listener();
     });

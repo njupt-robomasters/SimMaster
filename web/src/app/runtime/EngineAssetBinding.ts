@@ -1,0 +1,184 @@
+import { syncEngineAssets, type AssetManager, type EngineAssetSelection } from '@/assets';
+import type { AssetManifest, EngineAssetTransport } from '@/contracts';
+import { resolveLanguagePreference } from '@/i18n';
+import { offlineLogger } from '@/logging';
+import type { LocalEngineClient } from '@/net';
+import { useAppStore } from '@/store';
+import { resolveArenaBundleId, resolveRobotBundleId, resolveVenueBundleId } from './bundleCatalogResolver';
+
+export class EngineAssetSyncError extends Error {}
+
+type State = ReturnType<typeof useAppStore.getState>;
+interface Publication {
+  lease: AbortSignal;
+  cancel: AbortController;
+  key: string;
+  manifest: AssetManifest | null;
+  operation: Promise<void>;
+  failed: boolean;
+}
+
+function seatedProfiles(state: State): string[] {
+  const profiles = new Set<string>();
+  if (state.selectedProfileId) profiles.add(state.selectedProfileId);
+  for (const member of state.roomMembers) {
+    if (member.isOnline && member.isVerifiedIdentity && member.role === 0 && member.robotId > 0 &&
+        state.robotCatalog.some(robot => robot.profileId === member.profileId)) profiles.add(member.profileId);
+  }
+  return [...profiles].sort();
+}
+
+/** One active logical view per controller. Scene changes supersede uploads, never a live room clock. */
+export class EngineAssetBinding {
+  private readonly archives = new Map<string, Blob>();
+  private archiveRevision = 0;
+  private previewImport: string | null = null;
+  private latest: Publication | null = null;
+  private localOverlay = false;
+
+  constructor(
+    private readonly engine: LocalEngineClient,
+    private readonly assets: AssetManager,
+    private readonly waitForBoot: () => Promise<void>,
+  ) {}
+
+  bind(lifetime: AbortSignal): void {
+    this.engine.setAssetPreparer(this.prepare.bind(this));
+    const unsubscribe = useAppStore.subscribe((state, prev) => {
+      if (!state.capabilities.localEngineConnected || !state.lease.isSelfActiveController) {
+        this.previewImport = null;
+        return;
+      }
+      const acquired = !prev.capabilities.localEngineConnected || !prev.lease.isSelfActiveController ||
+        prev.lease.leaseEpoch !== state.lease.leaseEpoch;
+      const changed = state.arenaId !== prev.arenaId || state.venueId !== prev.venueId ||
+        state.selectedProfileId !== prev.selectedProfileId;
+      const seatsChanged = state.roomMembers !== prev.roomMembers &&
+        JSON.stringify(seatedProfiles(state)) !== JSON.stringify(seatedProfiles(prev));
+      const refreshed = state.assetCacheSummary !== prev.assetCacheSummary &&
+        this.latest?.manifest !== this.assets.getManifest();
+      if (changed) this.previewImport = null;
+      if (acquired || changed || seatsChanged || refreshed) this.refresh();
+    });
+    lifetime.addEventListener('abort', () => {
+      unsubscribe();
+      this.engine.setAssetPreparer(null);
+      this.archives.clear();
+      this.latest = null;
+    }, { once: true });
+    this.refresh();
+  }
+
+  /** Keep the validated original archive, including optional firmware and relative paths. */
+  registerArchive(profile: string, archive: Blob): void {
+    this.archives.set(profile, archive);
+    this.archiveRevision++;
+    if (this.engine.isConnected() && this.engine.getControlLease().isSelfActiveController) {
+      this.previewImport = profile;
+      this.refresh();
+    }
+  }
+
+  private refresh(): void {
+    if (!this.engine.isConnected() || !this.engine.getControlLease().isSelfActiveController) return;
+    void this.engine.prepareAssets().catch(error => {
+      if (error instanceof EngineAssetSyncError || error?.name === 'AbortError') return;
+      this.reportFailure(error);
+    });
+  }
+
+  private reportFailure(error: unknown): EngineAssetSyncError {
+    const state = useAppStore.getState();
+    const message = resolveLanguagePreference(state.language) === 'en-US'
+      ? 'Engine asset sync failed. Refresh the asset manifest.'
+      : '引擎资源同步失败，请刷新资源清单';
+    offlineLogger.warn('ASSETS', 'Engine asset sync failed: ' + String(error));
+    state.pushToast('error', message, 5000, 'engine:assets');
+    return new EngineAssetSyncError(message, { cause: error });
+  }
+
+  private target(local: boolean) {
+    const state = useAppStore.getState();
+    const profiles = seatedProfiles(state);
+    const archives = new Map<string, Blob>();
+    for (const profile of [...profiles, this.previewImport]) {
+      if (!profile) continue;
+      const archive = this.archives.get(profile);
+      if (archive) archives.set(profile, archive);
+    }
+    const key = JSON.stringify(local
+      ? [[...archives.keys()], this.archiveRevision]
+      : [state.arenaId, state.venueId, profiles, [...archives.keys()], this.archiveRevision]);
+    const manifest = local ? null : this.assets.getManifest();
+    return { state, profiles, archives, key, manifest };
+  }
+
+  private async prepare(
+    transport: EngineAssetTransport, mode: { local: boolean; overridden: boolean },
+    lease: AbortSignal, onCommitted: () => void,
+  ): Promise<void> {
+    if (!mode.local && !this.assets.getManifest()) await this.waitForBoot();
+    lease.throwIfAborted();
+
+    const { state, profiles, archives, key, manifest } = this.target(mode.local);
+    const last = this.latest;
+    if (last?.lease !== lease) this.localOverlay = mode.overridden;
+    if (!last || last.failed || last.key !== key || last.lease !== lease || last.manifest !== manifest) {
+      last?.cancel.abort();
+      const cancel = new AbortController();
+      const signal = AbortSignal.any([lease, cancel.signal]);
+      const publish = async () => {
+        // Engine owns a single pending plan. Drain old workers before starting the next plan.
+        await last?.operation.catch(() => {});
+        signal.throwIfAborted();
+        if (mode.local && !archives.size && !this.localOverlay) return;
+
+        const selection: EngineAssetSelection = { official: null, archives };
+        if (!mode.local) {
+          if (!manifest) throw new Error('Missing asset manifest');
+          const arena = resolveArenaBundleId(state.arenaId, manifest);
+          const venue = resolveVenueBundleId(state.venueId, manifest);
+          if (!arena || (state.venueId !== 'none' && !venue)) throw new Error('Missing scene asset bundle');
+          const bundles = venue ? [arena, venue] : [arena];
+          for (const profile of profiles) {
+            if (archives.has(profile)) continue;
+            const robot = resolveRobotBundleId(profile, manifest);
+            if (!robot) throw new Error('Missing robot asset bundle: ' + profile);
+            bundles.push(robot);
+          }
+          selection.official = { manifest, bundles, profiles: new Set(profiles) };
+        }
+        if (mode.local && archives.size) this.localOverlay = true;
+        const committed = await syncEngineAssets(this.assets, transport, selection, signal);
+        signal.throwIfAborted();
+        if (mode.local) this.localOverlay = archives.size > 0;
+        if (committed) onCommitted();
+      };
+      const job: Publication = {
+        lease, key, manifest, cancel, failed: false,
+        operation: publish().catch(error => {
+          job.failed = true;
+          signal.throwIfAborted();
+          this.previewImport = null;
+          throw this.reportFailure(error);
+        }),
+      };
+      this.latest = job;
+    }
+    // A service waiting through a rapid map switch needs the newest committed view.
+    while (this.latest) {
+      const job = this.latest;
+      try {
+        await job.operation;
+      } catch (error) {
+        if (job === this.latest || lease.aborted) throw error;
+      }
+      lease.throwIfAborted();
+      if (job === this.latest) {
+        const target = this.target(mode.local);
+        if (job.key === target.key && job.manifest === target.manifest) return;
+        return this.prepare(transport, mode, lease, onCommitted);
+      }
+    }
+  }
+}

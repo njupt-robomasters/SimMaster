@@ -202,6 +202,8 @@ export type EngineHostMode = 'desktop-embedded' | 'standalone';
 export interface EngineWelcomePayload {
   /** The engine can read the official asset tree directly. Imported robots still need a plan. */
   assetsLocal?: boolean;
+  /** The local tree still has a custom overlay from the previous controller. */
+  assetsOverridden?: boolean;
   /** Per-socket authorization for asset publication. Keep out of snapshots and logs. */
   assetSession?: string;
   engineApiVersion: number;

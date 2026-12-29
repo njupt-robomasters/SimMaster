@@ -367,9 +367,9 @@ describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Senso
     await expect(client.mcuStartHil()).rejects.toThrow('asset synchronization');
     let release!: () => void;
     let signal!: AbortSignal;
-    client.setAssetPreparer((transport, local, lease) => {
+    client.setAssetPreparer((transport, mode, lease) => {
       expect(transport).toBe(client.getHttpClient());
-      expect(local).toBe(false);
+      expect(mode).toEqual({ local: false, overridden: false });
       signal = lease;
       return new Promise(resolve => { release = resolve; });
     });

@@ -81,6 +81,19 @@ describe('Engine asset publication', () => {
     assets.dispose();
   });
 
+  it.each([true, false])('rejects an obsolete manifest while waiting for a plan (ready=%s)', async ready => {
+    const { assets, selection } = await scene();
+    const { transport } = engine();
+    transport.planAssets.mockImplementation(async () => {
+      await assets.loadManifest(true);
+      return { local: false, ready, missing: [] };
+    });
+    await expect(syncEngineAssets(assets, transport, selection, signal)).rejects.toThrow('Asset manifest changed');
+    expect(transport.putAsset).not.toHaveBeenCalled();
+    expect(transport.commitAssets).not.toHaveBeenCalled();
+    assets.dispose();
+  });
+
   it('uses verified cached aliases offline and only reads the missing digest', async () => {
     const { assets, selection, origin } = await scene();
     await assets.getBlob('textures/deck-mr.webp');

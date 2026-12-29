@@ -40,6 +40,7 @@ import {
   type RestoreProgressPatch, type RestoreProgressTracker,
 } from './runtime/bundleCatalogResolver';
 import { LocalEngineBridge } from './runtime/LocalEngineBridge';
+import { EngineAssetBinding } from './runtime/EngineAssetBinding';
 import { resumeRoom } from './runtime/RoomRestore';
 import {
   bindMultiplayerStoreSync, joinRoomByCodeAndSync, registerRuntimeCommands,
@@ -610,6 +611,8 @@ export class SimMasterRuntime {
       useAppStore.setState({ audioConfig: effectiveAudio });
     }
 
+    const engineAssets = new EngineAssetBinding(this.localEngine, this.assets, () => this.waitForBootAssetsReady());
+    engineAssets.bind(this.lifetime.signal);
     this.engineBridge.bind();
     this.engineBridge.probeSilently();
     this.sessionBridge.start();
@@ -619,7 +622,11 @@ export class SimMasterRuntime {
       session: this.session, assets: this.assets, multiplayer: this.multiplayer,
       sessionBridge: this.sessionBridge,
       relayPool: this.relayPool, turnResolver: this.turnResolver, engineBridge: this.engineBridge,
-      registerCustomPackage: (pkg) => { this.customPackages.set(pkg.profileId, pkg); this.session.registerCustomRobotPackage(pkg); },
+      registerCustomPackage: (pkg, archive) => {
+        this.customPackages.set(pkg.profileId, pkg);
+        this.session.registerCustomRobotPackage(pkg);
+        engineAssets.registerArchive(pkg.profileId, archive);
+      },
       switchArenaPreview: (a, v) => this.switchArenaPreview(a, v),
       startSoloSession: (p) => this.handleStartSolo(p),
       joinRoomByCode: (code, pwd) =>

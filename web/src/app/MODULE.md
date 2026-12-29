@@ -6,6 +6,7 @@
 - `SimMasterRuntime.ts`：顶层运行时单例 `simMasterRuntime`，协调 `AssetManager`、`WebLocalSession`、`UnifiedMultiplayerManager`、`LocalEngineClient`、`audioManager`、`offlineLogger` 与 Zustand `useAppStore`；承载 4 阶段加载与 3D 视口就绪握手、拖拽 `.zip` 战车包注册及本地引擎探测。
 - `ArenaViewportController.ts`：无 React 依赖的 3D 视口控制器，承载 60–120 FPS 仿真与渲染帧循环、`IRenderBackend` 生命周期与切换回退、工业相机推流及 MID-360 点云采样。
 - `runtime/LocalEngineBridge.ts`：`LocalEngineClient` 事件桥接、Electron SHM/GPU 偏好、MCU HIL / VT13、桌面端自动更新状态同步与引擎合并日志导出。
+- `runtime/EngineAssetBinding.ts` 仅由控制端同步场景、入座车型及导入 ZIP。连续切换取消过期请求，MCU 与光追启动等待当前视图提交，接管时核对本地覆盖。
 - `runtime/RuntimeCommandRegistrar.ts`：按域向 Zustand Store 注册会话、联机、本地引擎与资产管理命令。
 - `runtime/RoomRestore.ts` 以观众身份探测保存的房间。先核对成员和实例，原房主可在无人应答时复用原房间，确认后再恢复席位和视角。
 - `runtime/bundleCatalogResolver.ts` & `runtime/RuntimeDiagnostics.ts`：赛场/场馆/战车资源分包解析与 `window.__SIMMASTER_DIAG__` 诊断钩子。

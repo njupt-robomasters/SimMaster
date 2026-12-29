@@ -70,7 +70,7 @@ export interface RuntimeCommandRegistrarDeps {
   relayPool?: RelayPool;
   turnResolver: TurnCredentialResolver;
   engineBridge: LocalEngineBridge;
-  registerCustomPackage: (pkg: LoadedRobotZipPackage) => void;
+  registerCustomPackage: (pkg: LoadedRobotZipPackage, archive: File) => void;
   switchArenaPreview: (arenaId: ArenaId, venueId: VenueId) => Promise<void>;
   startSoloSession: (params: StartSoloCommandParams) => Promise<void>;
   joinRoomByCode: (roomCode: string, password?: string) => Promise<void>;
@@ -320,7 +320,7 @@ function buildSessionAndArenaCommands(
           return;
         }
         const pkg = result.package;
-        deps.registerCustomPackage(pkg);
+        deps.registerCustomPackage(pkg, file);
         const entry: RobotCatalogEntry = {
           profileId: pkg.profileId,
           displayNameKey: pkg.manifest.displayNameKey || pkg.profileId,
