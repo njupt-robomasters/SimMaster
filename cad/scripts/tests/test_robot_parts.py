@@ -64,7 +64,8 @@ class MachiningTest(unittest.TestCase):
         both = revolution([(8, -5), (40, -5), (40, 5), (7, 5), (7, 2), (4, 2), (4, -2), (8, -2)])
         rotation = Rotation.from_euler('xyz', [37, 53, 14], degrees=True).as_matrix()
         for shape in (PLATE, sink, both):
-            self.assertEqual('plate', machining(shape @ rotation)[0])
+            for scale in (1., .25):
+                self.assertEqual('plate', machining((shape * scale) @ rotation)[0])
 
     def test_transverse_hole_is_cnc_even_on_a_thin_sheet(self):
         rotate = Rotation.from_rotvec([.3, -.75, 1.1]).as_matrix()
@@ -87,9 +88,11 @@ class MachiningTest(unittest.TestCase):
         self.assertEqual('cnc', machining(slot)[0])
         washer = revolution([(2, -1), (5, -1), (5, 1), (2, 1)])
         nut = revolution([(2, -3), (5, -3), (5, 3), (2, 3)], count=6)
-        for part in (washer, nut):
+        sleeve = revolution([(1.7, 0), (4, 0), (4, 5), (2.9, 5), (2.9, 2), (1.7, 2)])
+        for part in (washer, nut, sleeve):
             self.assertEqual(('cnc', 'turned hardware'), machining(part))
         self.assertEqual('plate', machining(box([12, 12, 2]))[0])
+        self.assertEqual('plate', machining(box([6, 7, 80]))[0])
 
     def test_controller_sockets_belong_to_their_device_only(self):
         socket = box([7.5, 7.3, 1.6])

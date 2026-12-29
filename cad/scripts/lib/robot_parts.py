@@ -142,7 +142,32 @@ def side_opening(triangles, normals, facing, tolerance):
     return False
 
 
-def turned_hardware(triangles, axis):
+def circular_contour(xy):
+    if len(xy) < 5:
+        return False
+    angles = np.sort(np.arctan2(xy[:, 1], xy[:, 0]))
+    return np.max(np.diff(np.r_[angles, angles[0] + 2 * np.pi])) <= np.deg2rad(78)
+
+
+def stepped_bore(xy, radius, height, tolerance):
+    """A small circular plate may resemble a washer until the bore changes diameter."""
+    low, high = radius.min(), radius.max()
+    if low <= tolerance or not circular_contour(xy[radius < low + tolerance]):
+        return False
+    stepped = False
+    for end in (height.min(), height.max()):
+        cap = abs(height - end) < tolerance
+        if not circular_contour(xy[cap & (radius > high - tolerance)]):
+            return False
+        mouth = radius[cap].min()
+        if mouth > high - tolerance or not circular_contour(xy[cap & (radius < mouth + tolerance)]):
+            return False
+        if mouth > low + 2 * tolerance:
+            stepped = True
+    return stepped
+
+
+def turned_hardware(triangles, axis, tolerance):
     """Detect small coaxial hardware, including hex heads and annular washers.
 
     Look around the candidate shaft, not at its world-aligned bounding box. A
@@ -165,15 +190,16 @@ def turned_hardware(triangles, axis):
         # on its head. Distinguish that axial step from an unbroken flat strip.
         height = points @ direction
         length = np.ptp(height)
+        # Check thin disks for an axial recess. A long bored sleeve keeps
+        # its turned-metal finish even if its bore has a shoulder.
+        if length <= outer and stepped_bore(xy, radius, height, 3 * tolerance):
+            return False
         if outer < 7 and length > 2.1 * outer and np.ptp(xy, axis=0).min() > 1.22 * outer:
             caps = [radius[abs(height - v) < .13 * length] for v in (height.min(), height.max())]
-            if min(map(len, caps)) >= 3 and (length > 5 * outer or abs(caps[0].max() - caps[1].max()) > .16 * outer):
+            shaft = length > 5 * outer and len(points) > 8
+            if min(map(len, caps)) >= 3 and (shaft or abs(caps[0].max() - caps[1].max()) > .16 * outer):
                 return True
-        rim = xy[radius > outer * .83]
-        if len(rim) < 5:
-            continue
-        angles = np.sort(np.arctan2(rim[:, 1], rim[:, 0]))
-        if np.max(np.diff(np.r_[angles, angles[0]+2*np.pi])) > np.deg2rad(78):
+        if not circular_contour(xy[radius > outer * .83]):
             continue
         if length > .5 * outer or np.count_nonzero((radius > .1 * outer) & (radius < .8 * outer)) >= 3:
             return True
@@ -197,7 +223,7 @@ def machining(triangles, tolerance=.025):
     axis, coverage = stock_axis(normals, area)
     if coverage < .14:
         return 'cnc', 'no opposing stock faces'
-    if np.sort(np.ptp(triangles.reshape(-1, 3), axis=0))[1] < 34 and turned_hardware(triangles, axis):
+    if np.sort(np.ptp(triangles.reshape(-1, 3), axis=0))[1] < 34 and turned_hardware(triangles, axis, tolerance):
         return 'cnc', 'turned hardware'
     facing = normals @ axis
     heights = triangles @ axis
