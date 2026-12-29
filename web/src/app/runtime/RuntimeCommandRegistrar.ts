@@ -1763,7 +1763,7 @@ export function bindMultiplayerStoreSync(
         source: 'webrtc-public',
         lastSeenMs: Date.now(),
       });
-      transferSeat(mpSnap, selfMember, activeSession);
+      transferSeat(mpSnap, selfMember, activeSession ?? undefined);
     } else if (mpSnap.status === 'idle' || !mpSnap.roomId) {
       transferSeat(mpSnap);
       lastSyncedRoomArenaKey = null;
