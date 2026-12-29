@@ -5,7 +5,7 @@ import { useI18n } from '@/i18n';
 import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose } from '../hudTypes';
 import {
   computeMinimapFieldRect, filterVisibleRobotsForMinimap,
-  getRobotNumber, hasOfficial7v7Props,
+  getMinimapImageUrl, getRobotNumber, hasOfficial7v7Props,
   minimapPixelToWorld, MINIMAP_LABELS, RMUC_7V7_STRUCTURES, TACTICAL_COLORS,
   worldToMinimapPixel, worldYawToMinimapAngleRad, resolveMapVisibility,
 } from '../hudUtils';
@@ -225,7 +225,7 @@ function InteractiveBigMap({
           <div className="flex justify-center px-3 py-2">
             <div className="relative overflow-hidden rounded-[2px] border border-[#34485E]/80 bg-[#0D131A]" style={{ width: BIG_MAP_WIDTH, height: BIG_MAP_HEIGHT }}>
               {imgUrl && !imgFailed && (
-                <img src={imgUrl} alt={arenaLabel} draggable={false} onError={() => setImgFailed(true)} className="pointer-events-none absolute select-none" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} data-bigmap-image={imgUrl} />
+                <img src={imgUrl} alt={arenaLabel} draggable={false} onError={() => setImgFailed(true)} className="pointer-events-none absolute select-none" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} data-bigmap-image={getMinimapImageUrl(arenaId)} />
               )}
 
               <svg ref={svgRef} viewBox={`0 0 ${BIG_MAP_WIDTH} ${BIG_MAP_HEIGHT}`} className="absolute inset-0 h-full w-full cursor-crosshair select-none" onClick={handleClick} onContextMenu={handleContextMenu} aria-label={`${arenaLabel} 交互战术地图`} data-bigmap-surface>

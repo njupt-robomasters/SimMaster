@@ -659,7 +659,9 @@ describe('BigMapOverlay & OfficialAuxPanelsHost KeyM — 2027 Tactical Big Map',
     const htmlTeamOnly = renderToStaticMarkup(<BigMapOverlay {...props} minimapVisibility={1} />);
     expect(htmlTeamOnly).toContain('data-official-aux-panel="map"');
     expect(htmlTeamOnly).toContain('RMUC 2027 7V7');
-    expect(htmlTeamOnly).toContain('./assets/arenas/rmuc2027_7v7/minimap.png');
+    // SSR has no asset provider. The interactive surface remains available without a second image request.
+    expect(htmlTeamOnly).toContain('data-bigmap-surface');
+    expect(htmlTeamOnly).not.toContain('/minimap.png');
     expect(htmlTeamOnly).toContain('data-bigmap-structure="red-base"');
     expect(htmlTeamOnly).toContain('data-bigmap-structure="blue-outpost"');
     expect(htmlTeamOnly).toContain('data-bigmap-robot="1"');
