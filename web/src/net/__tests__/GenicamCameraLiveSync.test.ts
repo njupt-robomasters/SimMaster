@@ -84,11 +84,8 @@ class MockEngineSocket implements EngineWebSocketLike {
           render: {
             available: false,
             running: false,
-            shmName: '',
             width: 1280,
             height: 720,
-            backendName: 'Render',
-            activeGpu: '',
           },
           sensors: makeSensorsStatus({
             enabled: true,

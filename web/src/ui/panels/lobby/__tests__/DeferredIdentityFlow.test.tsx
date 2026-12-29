@@ -145,11 +145,8 @@ const ENGINE_WELCOME_WITH_USER: EngineWelcomePayload = {
   render: {
     available: false,
     running: false,
-    shmName: '',
     width: 1280,
     height: 720,
-    backendName: 'Render',
-    activeGpu: '',
   },
   sensors: {
     enabled: false,

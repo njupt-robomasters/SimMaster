@@ -82,11 +82,8 @@ function createFakeLocalEngineWs() {
           render: {
             available: false,
             running: false,
-            shmName: '',
             width: 0,
             height: 0,
-            backendName: 'Render',
-            activeGpu: '',
           },
           sensors: {
             enabled: false,

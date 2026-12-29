@@ -664,7 +664,7 @@ describe('Join Match Instant Auto-Discovery', () => {
                 payload: {
                   protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
                   engineApiVersion: 2,
-                  hostMode: 'standalone' as const,
+                  hostMode: 'desktop-embedded' as const,
                   engineVersion: APP_VERSION,
                   enginePid: 1001,
                   osPlatform: 'windows',
@@ -684,11 +684,8 @@ describe('Join Match Instant Auto-Discovery', () => {
                   render: {
                     available: false,
                     running: false,
-                    shmName: '',
                     width: 0,
                     height: 0,
-                    backendName: '',
-                    activeGpu: '',
                   },
                   sensors: {
                     enabled: false,
