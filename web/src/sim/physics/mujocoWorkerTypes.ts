@@ -152,6 +152,7 @@ export const MAX_DEPENETRATION_SPEED_MPS = 1.8;
 export const MAX_LINEAR_SPEED_MPS = 12.0;
 export const MAX_ANGULAR_SPEED_RAD_S = 30.0;
 export const DEFAULT_WHEEL_FRICTION = 1.0;
+export const TIRE_LOAD_RAMP_SEC = 0.03;
 
 export interface JointMapping {
   name: string;
@@ -308,7 +309,9 @@ export interface DirectControllerState {
   isSpinning: boolean;
   spinDirection: SpinDirection;
   followYawRateRadS: number;
-  brakingAirborneSpin: boolean;
+  spinFlightSec: number;
+  /** Loaded spin time still required to end the touchdown transition. */
+  spinBrakeSec: number;
   coyoteTimer: number;
   jumpBufferTimer: number;
   prevJumpHeld: boolean;
@@ -375,7 +378,8 @@ export function createInitialDirectControllerState(): DirectControllerState {
     isSpinning: false,
     spinDirection: 0,
     followYawRateRadS: 0,
-    brakingAirborneSpin: false,
+    spinFlightSec: 0,
+    spinBrakeSec: 0,
     coyoteTimer: 0,
     jumpBufferTimer: 0,
     prevJumpHeld: false,

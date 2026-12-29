@@ -6,6 +6,7 @@ import { needsLowProfileTunnel, type ArenaPlayableBounds } from '../referee/Rule
 import type { ChassisEnergy2027, PowerControlPolicy } from '../referee/ChassisEnergy2027';
 import {
   DEFAULT_WHEEL_FRICTION,
+  TIRE_LOAD_RAMP_SEC,
   type ContactGuardState,
   type DirectControllerState,
   type GimbalFoldState,
@@ -151,17 +152,22 @@ export function applyDirectController(
   const hasMove = effectiveMoveSpeed > 0 && wishLen > 0.01;
   // Loaded wheels can steer even when the normal load fluctuates on a seam.
   // The traction ramp limits tire forces, not the yaw controller's acceleration history.
-  // Only a spin carried through free flight must first be braked by the tires.
-  // Grounded spin release follows the command immediately, as before.
-  if (!guard.isGrounded && (wasSpinning || state.isSpinning)) {
-    state.brakingAirborneSpin = true;
-  } else if (state.isSpinning || Math.abs(data.qvel[bindings.rootDofAdr + 5]) <= 0.5) {
-    state.brakingAirborneSpin = false;
+  // Rollers can unload for a substep just as spin is released. Coast during
+  // every gap, but reserve touchdown braking for a spin carried through flight.
+  if (!guard.isGrounded) {
+    if (wasSpinning || state.isSpinning || state.spinFlightSec > 0) state.spinFlightSec += dt;
+  } else {
+    if (state.spinFlightSec >= TIRE_LOAD_RAMP_SEC) state.spinBrakeSec = TIRE_LOAD_RAMP_SEC;
+    state.spinFlightSec = 0;
+    // Holding spin for the entire load ramp restores normal spin release.
+    // Releasing earlier lets tire torque brake the carried angular velocity.
+    if (state.isSpinning) state.spinBrakeSec = Math.max(0, state.spinBrakeSec - dt);
+    else if (Math.abs(data.qvel[bindings.rootDofAdr + 5]) <= 0.5) state.spinBrakeSec = 0;
   }
   let turn = 0;
   if (!driveActive || state.isSpinning) {
     state.followYawRateRadS = 0;
-  } else if (guard.isGrounded && !state.brakingAirborneSpin) {
+  } else if (guard.isGrounded && state.spinBrakeSec === 0) {
     turn = followAim(ctx, targetYaw, hasMove && !wasSpinning, mu, dt, effectiveSpinAccel, maxFollowRate);
   } else {
     // Coast without writing a pose or velocity. Decay the stored command

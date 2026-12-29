@@ -50,32 +50,66 @@ describe('direct chassis follow with loaded tires', () => {
     }
   });
 
-  it.each([-1, 1] as const)('brakes a carried spin (%i) through tire contact before following', async initialSpin => {
+  it.each([-1, 1] as const)('releases spin (%i) promptly despite intermittent loads at the 7V7 spawn', async spinDirection => {
     const engine = new MujocoDirectEngine();
     try {
-      const loaded = await engine.loadScene(loadRealSceneRequest(
-        'rmuc2027_7v7', 'wheel_leg', 3, { spawnYawOverride: 0 },
-      ));
+      const scene = loadRealSceneRequest('rmuc2027_7v7', 'tunnel_sentry', 3);
+      const loaded = await engine.loadScene(scene);
       expect(loaded.ok, loaded.error).toBe(true);
-      const spin = makeStep(0, {
-        legStance: 'low', wheelFriction: 0.9, spinDirection: initialSpin, spinRateRadS: 12.5,
-        dtSec: 1 / 60, powerLimitEnabled: true, powerLimitW: 80,
+      const yaw = scene.spawnYawRad;
+      engine.setPose({
+        type: 'set-pose', position: scene.spawnPosition, yawRad: yaw, gimbalWorldYawRad: yaw,
+        gimbalPitchRad: 0, remoteObstacles: [],
       });
-      for (let i = 1; i < 42; i++) engine.step(spin);
-      const target = yawFromQuat(engine.step(spin)!.orientation) - Math.PI / 2;
-      // Release spin exactly on takeoff. Seven physics substeps per 60 Hz command.
-      const follow = { ...spin, spinDirection: 0 as const, dtSec: 1 / 420, gimbalWorldYawRad: target };
-      let state = engine.step({ ...follow, jump: true })!;
-      expect(state.isGrounded).toBe(false);
-      for (let i = 0; !state.isGrounded && i < 400; i++) state = engine.step(follow)!;
-      expect(state.isGrounded).toBe(true);
-      expect(state.angularVelocity.z * initialSpin).toBeGreaterThan(8);
-      const firstLoadedStep = engine.step(follow)!;
-      expect(firstLoadedStep.angularVelocity.z * initialSpin).toBeGreaterThan(6);
-      for (let i = 0; i < 420; i++) state = engine.step(follow)!;
-      expect(Math.abs(wrapAngleRad(target - yawFromQuat(state.orientation)))).toBeLessThan(DEG_TO_RAD);
+      const follow = makeStep(yaw, {
+        dtSec: 0.01, maxSpeedMps: 3.5, spinRateRadS: 12.5, moveAccelMps2: 24, spinAccelRadS2: 100,
+        powerLimitEnabled: true, powerLimitW: 45, superCapEnabled: true, powerTripEnabled: false,
+        drivePowered: true, gimbalPowered: true, remoteObstacles: [],
+      });
+      for (let i = 0; i < 40; i++) engine.step(follow);
+      const spin = { ...follow, spinTop: true, spinDirection };
+      for (let i = 0; i < 19; i++) engine.step(spin);
+      const onRelease = engine.step(spin)!;
+      expect(Math.abs(onRelease.angularVelocity.z)).toBeGreaterThan(5);
+      let state = onRelease;
+      for (let i = 0; i < 22; i++) state = engine.step(follow)!;
+      expect(Math.abs(wrapAngleRad(yawFromQuat(state.orientation) - yaw))).toBeLessThan(5 * DEG_TO_RAD);
     } finally {
       engine.dispose();
     }
   });
+
+  it.each([[-1, 0], [1, 0], [-1, 2], [1, 2]] as const)(
+    'brakes a carried spin (%i), releasing %i substeps into touchdown',
+    async (initialSpin, releaseAfter) => {
+      const engine = new MujocoDirectEngine();
+      try {
+        const loaded = await engine.loadScene(loadRealSceneRequest(
+          'rmuc2027_7v7', 'wheel_leg', 3, { spawnYawOverride: 0 },
+        ));
+        expect(loaded.ok, loaded.error).toBe(true);
+        const spin = makeStep(0, {
+          legStance: 'low', wheelFriction: 0.9, spinDirection: initialSpin, spinRateRadS: 12.5,
+          dtSec: 1 / 60, powerLimitEnabled: true, powerLimitW: 80,
+        });
+        for (let i = 1; i < 42; i++) engine.step(spin);
+        const target = yawFromQuat(engine.step(spin)!.orientation) - Math.PI / 2;
+        // Release on takeoff or hold spin through the first contacts.
+        const follow = { ...spin, spinDirection: 0 as const, dtSec: 1 / 420, gimbalWorldYawRad: target };
+        const coast = releaseAfter ? { ...follow, spinDirection: initialSpin } : follow;
+        let state = engine.step({ ...coast, jump: true })!;
+        expect(state.isGrounded).toBe(false);
+        for (let i = 0; !state.isGrounded && i < 400; i++) state = engine.step(coast)!;
+        expect(state.isGrounded).toBe(true);
+        expect(state.angularVelocity.z * initialSpin).toBeGreaterThan(8);
+        for (let i = 0; i < releaseAfter; i++) engine.step(coast);
+        const firstLoadedStep = engine.step(follow)!;
+        expect(firstLoadedStep.angularVelocity.z * initialSpin).toBeGreaterThan(6);
+        for (let i = 0; i < 420; i++) state = engine.step(follow)!;
+        expect(Math.abs(wrapAngleRad(target - yawFromQuat(state.orientation)))).toBeLessThan(DEG_TO_RAD);
+      } finally {
+        engine.dispose();
+      }
+    },
+  );
 });

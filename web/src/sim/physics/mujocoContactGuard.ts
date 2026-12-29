@@ -6,6 +6,7 @@ import {
   MAX_ANGULAR_SPEED_RAD_S,
   MAX_DEPENETRATION_SPEED_MPS,
   MAX_LINEAR_SPEED_MPS,
+  TIRE_LOAD_RAMP_SEC,
   type ContactGuardState,
   type DirectControllerState,
   type RobotModelBindings,
@@ -214,7 +215,7 @@ export function analyzeContactsAndClampDepenetration(
   guard.isGrounded = guard.wheelLoadN > 1e-6;
   // Never extrapolate support into free flight. Fade in after touchdown over 30 ms.
   const support = guard.wheelLoadN / (bindings.totalMassKg * 9.81);
-  guard.traction = guard.isGrounded ? Math.min(1, support, guard.traction + dtDecay / 0.03) : 0;
+  guard.traction = guard.isGrounded ? Math.min(1, support, guard.traction + dtDecay / TIRE_LOAD_RAMP_SEC) : 0;
 
   if (dtDecay === 0) {
     const sepLen = Math.hypot(guard.separation.x, guard.separation.y);
@@ -505,7 +506,8 @@ export function enforceCircuitBreaker(
     }
     if (recoveryContext?.controller) {
       recoveryContext.controller.followYawRateRadS = 0;
-      recoveryContext.controller.brakingAirborneSpin = false;
+      recoveryContext.controller.spinFlightSec = 0;
+      recoveryContext.controller.spinBrakeSec = 0;
       recoveryContext.controller.legDriveRateMps = 0;
     }
     recoveryContext?.energy?.sanitize();
