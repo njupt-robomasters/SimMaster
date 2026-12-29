@@ -1,12 +1,16 @@
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
+using System.Text.Json.Nodes;
 using SimMaster.Core;
+using SimMaster.Engine.Protocol;
 using SimMaster.Engine.Server;
 using SimMaster.Engine.Services;
 using SimMaster.Physics;
+using SimMaster.Sensors;
 using Xunit;
 
 namespace SimMaster.Engine.Tests;
@@ -22,7 +26,7 @@ public sealed class EngineAssetBlobTests : IDisposable
     private readonly Dictionary<string, byte[]> _content = [];
     private EngineServer Server(bool local = false) => new(new EngineCliOptions
     {
-        Port = 0, AssetsDir = local ? Assets : Path.Combine(_work, "missing"),
+        Port = 0, LoopbackOnly = true, AssetsDir = local ? Assets : Path.Combine(_work, "missing"),
         ConfigDir = Path.Combine(_work, "config"), LogDir = Path.Combine(_work, "logs"), CacheDir = Path.Combine(_work, "cache")
     });
 
@@ -43,14 +47,25 @@ public sealed class EngineAssetBlobTests : IDisposable
             ..(includeRobot ? tree("robots/wheel_leg").Select(FileEntry) : [])]);
     }
 
-    private AssetEntry Archive(string? extra = null)
+    private AssetEntry Archive(string? extra = null, float? lidarHeight = null)
     {
         using var bytes = new MemoryStream();
         using (var zip = new ZipArchive(bytes, ZipArchiveMode.Create, true))
         {
             var root = Path.Combine(Assets, "robots", "wheel_leg");
             foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
-                zip.CreateEntryFromFile(file, "我的战车 1/" + Path.GetRelativePath(root, file).Replace('\\', '/'));
+            {
+                var name = "我的战车 1/" + Path.GetRelativePath(root, file).Replace('\\', '/');
+                if (lidarHeight is null || Path.GetFileName(file) != "robot.json")
+                {
+                    zip.CreateEntryFromFile(file, name);
+                    continue;
+                }
+                var robot = JsonNode.Parse(File.ReadAllText(file))!;
+                robot["mounts"]!["lidars"]![0]!["localPose"]!["xyz"]![2] = lidarHeight.Value;
+                using var writer = new StreamWriter(zip.CreateEntry(name).Open());
+                writer.Write(robot.ToJsonString());
+            }
             if (extra != null) zip.CreateEntry(extra);
             zip.CreateEntry("我的战车 1/imported.txt");
         }
@@ -93,6 +108,80 @@ public sealed class EngineAssetBlobTests : IDisposable
         Assert.Equal(2, robot.Boards.Count);
         using var world = MujocoArenaPhysicsWorld.LoadForHil(ArenaMapId.LabFlat, RobotSlotId.Red3Infantry, robot,
             assets, Path.Combine(_work, "hil"));
+    }
+
+    [Fact]
+    public async Task CancelledRestoreLeavesTheCurrentUploadPlanIntact()
+    {
+        var store = new AssetBlobStore(_work, AssetSlotLocator.FromRoot(Assets), _ => { });
+        var entry = Archive();
+        var delta = await store.PlanAsync(new([entry]), () => true, CancellationToken.None);
+        Assert.Equal(entry.Sha256, Assert.Single(delta.Missing));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            store.PlanAsync(new([]), () => true, new CancellationToken(true)));
+        using var data = new MemoryStream(_content[entry.Sha256]);
+        await store.PutAsync(entry.Sha256, entry.Size, data, () => true, CancellationToken.None);
+        Assert.Empty((await store.PlanAsync(new([entry]), () => true, CancellationToken.None)).Missing);
+    }
+
+    [Fact]
+    public async Task ActiveLidarFollowsZipReplacementRestoreAndSeatChangesWithoutRemountingUsb()
+    {
+        await using var engine = Server(local: true);
+        await engine.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(engine.BaseHttpUrl) };
+        using var ws = await Authorize(engine, http, true);
+        using var sink = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        int target = ((IPEndPoint)sink.Client.LocalEndPoint!).Port;
+        var host = engine.Session;
+        await host.Sensors.HandleConfigureAsync("access-test", new SensorsConfigurePayload(
+            Enabled: true, UsbipPort: 0, Mid360UdpEnabled: true, Mid360TargetHost: "127.0.0.1", Mid360TargetPort: target),
+            host.ActiveProfileId, null, null);
+        var original = Assert.Single(host.Mid360Feed!.Sensors);
+        var camera = host.Sensors.ActiveUsbIpServer;
+        Assert.NotNull(camera);
+
+        async Task Publish(AssetPlan plan)
+        {
+            await Upload(http, await Delta(http, plan));
+            Assert.Equal(HttpStatusCode.NoContent, (await http.PostAsJsonAsync(Commit, plan)).StatusCode);
+            Assert.Same(camera, host.Sensors.ActiveUsbIpServer);
+            Assert.Equal(target, host.GetSensorsStatus().Mid360TargetPort);
+        }
+
+        async Task CheckLidar(int expectedHeightMm)
+        {
+            var bridge = Assert.IsType<Mid360Bridge>(host.Mid360Bridge);
+            var config = JsonNode.Parse(bridge.ConfigJson)!["lidar_configs"]![0]!["extrinsic_parameter"]!;
+            Assert.Equal(expectedHeightMm, config["z"]!.GetValue<int>());
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            var frame = Mid360BinaryFrameParser.Encode(0, 5_000_000_000UL, 1, [new Mid360Point(1, 2, 3)]);
+            await ws.SendAsync(frame, WebSocketMessageType.Binary, true, timeout.Token);
+            var packet = await sink.ReceiveAsync(timeout.Token);
+            Assert.Equal(bridge.PointPort, packet.RemoteEndPoint.Port);
+            Assert.Equal(Mid360Protocol.DataHeader + 14, packet.Buffer.Length);
+        }
+
+        var unchanged = host.Mid360Bridge;
+        await Publish(new([Archive()]));
+        Assert.Same(unchanged, host.Mid360Bridge);
+
+        await Publish(new([Archive(lidarHeight: 0.417f)]));
+        Assert.Equal(0.417f, Assert.Single(host.Mid360Feed!.Sensors).LocalPositionMj.Z);
+        Assert.NotSame(unchanged, host.Mid360Bridge);
+        await CheckLidar(417);
+        await Publish(new([]));
+        Assert.Equal(original, Assert.Single(host.Mid360Feed!.Sensors));
+        await CheckLidar((int)MathF.Round(original.LocalPositionMj.Z * 1000));
+
+        await host.HandleStartArenaAsync(new SimStartArenaPayload("lab_flat", null, "tunnel_sentry", 7),
+            null, "access-test", CancellationToken.None);
+        var sentry = EngineAssetLocator.ResolveRobotDescriptor(host.AssetView, "tunnel_sentry");
+        var mount = Assert.Single(sentry.Lidars);
+        Assert.Equal(mount, Assert.Single(host.Mid360Feed!.Sensors));
+        await CheckLidar((int)MathF.Round(mount.LocalPositionMj.Z * 1000));
+        Assert.Same(camera, host.Sensors.ActiveUsbIpServer);
+        ws.Abort();
     }
 
     [Fact]

@@ -140,7 +140,7 @@ public sealed partial class SensorsBridgeCoordinator
         {
             ct.ThrowIfCancellationRequested();
             await ConfigureMid360BridgeUnlockedAsync(true, _mid360TargetHost, _mid360HasExplicitTarget, _mid360TargetPort,
-                _getProfileId?.Invoke() ?? _mid360ProfileId, selected, route, ct).ConfigureAwait(false);
+                _mid360ProfileId, selected, route, ct).ConfigureAwait(false);
         }
         lock (_stateGate)
         {

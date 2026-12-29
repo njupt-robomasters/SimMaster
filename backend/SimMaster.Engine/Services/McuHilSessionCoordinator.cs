@@ -27,7 +27,7 @@ internal sealed class McuHilSessionCoordinator(
     Action<string, string> logInfo,
     Action<string, string> logWarn,
     Func<SessionContextSnapshot> getContext,
-    Action<ArenaMapId?, string?, int?> updateContext,
+    Func<ArenaMapId?, string?, int?, Task> updateContextAsync,
     Func<IClientMessenger?> getMessenger,
     Func<bool> hasScopeSubscribers) : IAsyncDisposable
 {
@@ -470,7 +470,8 @@ internal sealed class McuHilSessionCoordinator(
             }
 
             ArenaMapId? parsedMap = !string.IsNullOrWhiteSpace(req.ArenaId) && ArenaMapMetadata.TryParseArenaId(req.ArenaId, out var m) ? m : null;
-            updateContext(parsedMap, string.IsNullOrWhiteSpace(req.ProfileId) ? null : resolvedProfileId, req.RobotId is > 0 ? req.RobotId.Value : null);
+            await updateContextAsync(parsedMap, string.IsNullOrWhiteSpace(req.ProfileId) ? null : resolvedProfileId,
+                req.RobotId is > 0 ? req.RobotId.Value : null).ConfigureAwait(false);
 
             lock (_stateGate)
             {
@@ -593,7 +594,7 @@ internal sealed class McuHilSessionCoordinator(
             }
 
             if (!string.IsNullOrWhiteSpace(req.ProfileId))
-                updateContext(null, descriptor.ProfileId, null);
+                await updateContextAsync(null, descriptor.ProfileId, null).ConfigureAwait(false);
 
             lock (_stateGate)
             {

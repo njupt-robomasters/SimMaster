@@ -153,11 +153,18 @@ public sealed class EngineSessionHost : IAsyncDisposable
             getMessenger: () => _messenger, getProfileId: () => ActiveProfileId);
         _mcu = new McuHilSessionCoordinator(
             _paths, () => AssetView, _mcuRuntimes, _logger, _mcuLogs, LogInfo, LogWarn,
-            GetSessionContext, UpdateActiveArenaContext, () => _messenger, () => _lease.HasMcuScopeSubscribers);
+            GetSessionContext, UpdateActiveArenaContextAsync, () => _messenger, () => _lease.HasMcuScopeSubscribers);
         _mcu.CdcChannelsChanged += OnMcuCdcChannelsChanged;
         _router = new EngineEnvelopeRouter(this, _lease, _mcu, _sensors, _uptime);
 
         _mcu.InitializeBoardsFromCatalog(_activeProfileId);
+    }
+
+    internal async Task CommitAssetsAsync(AssetPlan plan, Func<bool> authorized, CancellationToken ct)
+    {
+        await AssetStore.CommitAsync(plan, authorized, ct).ConfigureAwait(false);
+        // The publication lock must be released before waiting for sensor I/O.
+        await _sensors.RefreshActiveLidarAsync().ConfigureAwait(false);
     }
 
     private void UpdateAssets(AssetSlotPaths assets)
@@ -345,14 +352,16 @@ public sealed class EngineSessionHost : IAsyncDisposable
             return new SessionContextSnapshot(_arenaMapId, _activeProfileId, _activeRobotId, _matchSnapshot);
     }
 
-    internal void UpdateActiveArenaContext(ArenaMapId? mapId, string? profileId, int? robotId)
+    private Task UpdateActiveArenaContextAsync(ArenaMapId? mapId, string? profileId, int? robotId)
     {
         lock (_stateGate)
         {
             if (mapId.HasValue) _arenaMapId = mapId.Value;
-            if (!string.IsNullOrWhiteSpace(profileId)) _activeProfileId = profileId;
             if (robotId is > 0) _activeRobotId = robotId.Value;
+            if (string.IsNullOrWhiteSpace(profileId) || _activeProfileId == profileId) return Task.CompletedTask;
+            _activeProfileId = profileId;
         }
+        return _sensors.RefreshActiveLidarAsync();
     }
 
     internal async Task HandleStartArenaAsync(SimStartArenaPayload? req, string? reqId, string clientId, CancellationToken ct)
@@ -372,6 +381,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
         }
 
         await _mcu.ResetForArenaChangeAsync(profileId, "arena-changed", ct).ConfigureAwait(false);
+        await _sensors.RefreshActiveLidarAsync().ConfigureAwait(false);
         LogInfo("ARENA", $"Started arena={ArenaMapMetadata.GetArenaIdString(_arenaMapId)}, venue={_venueId}, profile={profileId}, robotId={_activeRobotId}");
 
         var snapshot = BuildFullStateSnapshot();

@@ -37,7 +37,7 @@ public sealed partial class EngineServer
                 var plan = await ctx.Request.ReadFromJsonAsync<AssetPlan>(ct);
                 if (plan == null) return Results.BadRequest();
                 if (method == "plan") return Results.Json(await store.PlanAsync(plan, Authorized, ct));
-                await store.CommitAsync(plan, Authorized, ct);
+                await _session.CommitAssetsAsync(plan, Authorized, ct);
                 return Results.NoContent();
             }
             catch (UnauthorizedAccessException) { return Results.StatusCode(403); }

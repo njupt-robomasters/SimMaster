@@ -115,6 +115,7 @@ internal sealed class AssetBlobStore
             if (!await HasAsync(file, ct)) missing[file.Sha256] = file.Size;
         lock (_gate)
         {
+            ct.ThrowIfCancellationRequested();
             if (!authorized()) throw new UnauthorizedAccessException();
             _pending = key;
             _planned = missing;
