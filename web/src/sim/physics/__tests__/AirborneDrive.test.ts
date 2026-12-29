@@ -189,15 +189,50 @@ describe('wheel support and angular momentum', () => {
     }
   });
 
+  const input: DirectControlInput = {
+    moveForward: 1, moveRight: 0, gimbalYawDeltaRad: 0, gimbalPitchDeltaRad: 0,
+    firePrimary: false, fireSecondary: false, spinTop: true, jump: false,
+    crouchOrFold: false, boostCap: false, cameraMode: 1, freeFlyUp: 0, freeFlyFast: false,
+  };
+
+  it.each([[1, true], [10, false]] as const)('coasts beyond the ledge and checks coyote time after %i ticks', (ticks, canJump) => {
+    const world = new KinematicFallbackWorld();
+    world.setArena('rmuc2027_7v7');
+    world.spawnRobot(3, loadManifest('wheel_leg'), { position: vec3(1.6, 0, 0), yawRad: 0 });
+    const reverse = { ...input, moveForward: -1, spinTop: false };
+    for (let i = 0; i < 80 && world.getRobotState(3)!.position.x >= 1.38; i++) {
+      world.step(3, 0.01, 0.01, reverse, false, false);
+    }
+    const edge = world.getRobotState(3)!;
+    expect(edge.position.x).toBeLessThan(1.38);
+    expect(edge.isGrounded).toBe(false);
+    expect(edge.linearVelocity.z).toBeLessThan(0);
+    for (let i = 0; i < ticks; i++) world.step(3, 0.01, 0.01, input, false, false);
+    world.step(3, 0.01, 0.01, { ...input, jump: true }, false, false);
+    const state = world.getRobotState(3)!;
+    expect(state.isGrounded).toBe(false);
+    expect(state.angularVelocity.z).toBe(edge.angularVelocity.z);
+    expect(state.linearVelocity.x).toBe(edge.linearVelocity.x);
+    expect(state.linearVelocity.z > 0).toBe(canJump);
+    world.returnToSpawn(3);
+    expect(world.getRobotState(3)?.isGrounded).toBe(true);
+  });
+
+  it('keeps kinematic wheel contact down the continuous 7V7 ramp', () => {
+    const world = new KinematicFallbackWorld();
+    world.setArena('rmuc2027_7v7');
+    world.spawnRobot(3, loadManifest('wheel_leg'), { position: vec3(2.4, 0, 0), yawRad: 0 });
+    for (let i = 0; i < 100; i++) {
+      world.step(3, 0.01, 0.01, { ...input, spinTop: false }, false, false);
+      expect(world.getRobotState(3)?.isGrounded).toBe(true);
+    }
+    expect(world.getRobotState(3)!.position.x).toBeGreaterThan(3.67);
+  });
+
   it('does not turn, brake or accelerate an airborne kinematic test body', () => {
     const world = new KinematicFallbackWorld();
     world.setArena('lab_flat');
     world.spawnRobot(3, loadManifest('wheel_leg'), { position: vec3(0, 0, 0), yawRad: 0 });
-    const input: DirectControlInput = {
-      moveForward: 1, moveRight: 0, gimbalYawDeltaRad: 0, gimbalPitchDeltaRad: 0,
-      firePrimary: false, fireSecondary: false, spinTop: true, jump: false,
-      crouchOrFold: false, boostCap: false, cameraMode: 1, freeFlyUp: 0, freeFlyFast: false,
-    };
     for (let i = 0; i < 30; i++) world.step(3, 0.01, 0.01, input, false, false);
     const before = world.getRobotState(3)!;
     expect(before.angularVelocity.z).toBeGreaterThan(5);

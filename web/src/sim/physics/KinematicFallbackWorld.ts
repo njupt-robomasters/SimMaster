@@ -471,6 +471,9 @@ export class KinematicFallbackWorld {
     b.angularVelocity = vec3(0, 0, 0);
     b.orientation = quatFromAxisAngle(vec3(0, 0, 1), b.yawRad);
     b.collisionPushDampingActive = false;
+    b.isGrounded = true;
+    b.coyoteTimer = 0;
+    b.jumpBufferTimer = 0;
     this.resetChildJoints(b);
   }
 
@@ -780,6 +783,8 @@ export class KinematicFallbackWorld {
 
     // 3. Wheel-leg adjustable height (Z/X/C latched stance, or crouch fallback)
     const hasLegs = hasFiveBarLegs(b.manifest);
+    const wheelR = b.manifest.standingPose.wheelRadiusM;
+    const previousFootZ = b.position.z - (hasLegs ? b.legHeightM + wheelR : b.manifest.standingPose.baseHeightM);
     if (hasLegs) {
       const lowH = kin.lowLengthM ?? 0.14;
       const midH = kin.middleLengthM ?? 0.22;
@@ -951,12 +956,15 @@ export class KinematicFallbackWorld {
     b.yawRad = nextYaw;
 
     const floorZ = sampleArenaFloorZ(this.arenaId, b.position.x, b.position.y);
-    const wheelR = b.manifest.standingPose.wheelRadiusM;
     // Wheel-leg rest height = legHeightM + wheelRadiusM (0.14 + 0.06 = 0.20m at Low stance!)
     const targetBaseZ =
       floorZ + (hasLegs ? b.legHeightM + wheelR : b.manifest.standingPose.baseHeightM);
 
-    if (!b.isGrounded || b.linearVelocity.z > 0) {
+    // A step down beyond the suspension's travel in this tick is a ledge.
+    // Use the previous foot height so retracting the legs on a slope cannot mimic a drop.
+    const suspensionTravel = 2.5 * dt;
+    if (previousFootZ - floorZ > suspensionTravel || b.linearVelocity.z > 0) b.isGrounded = false;
+    if (!b.isGrounded) {
       b.linearVelocity.z -= 9.81 * dt;
       b.position.z += b.linearVelocity.z * dt;
       if (b.position.z <= targetBaseZ) {
@@ -966,7 +974,7 @@ export class KinematicFallbackWorld {
       }
     } else {
       const dz = targetBaseZ - b.position.z;
-      b.position.z += clamp(dz, -2.5 * dt, 2.5 * dt);
+      b.position.z += clamp(dz, -suspensionTravel, suspensionTravel);
       b.linearVelocity.z = 0;
     }
 
