@@ -6,7 +6,7 @@ import { Zip, ZipDeflate, zipSync } from 'fflate';
 import { resolveAssetObjectUrl, resolveImportedModelBuffer } from '@/app/runtime/bundleCatalogResolver';
 import { AssetManager } from '@/assets';
 import { AssetModelLoader } from '@/render/AssetModelLoader';
-import { loadRobotZipPackageSync, WebLocalSession } from '../index';
+import { loadRobotZipPackage, loadRobotZipPackageSync, WebLocalSession } from '../index';
 
 function utf8(str: string): Uint8Array {
   return new TextEncoder().encode(str);
@@ -180,7 +180,7 @@ function buildValidPackageFiles(prefix = ''): Record<string, Uint8Array> {
 }
 
 describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
-  it.each(['wheel_leg', 'tunnel_sentry'])('imports the complete published %s package with a localized wrapper', profileId => {
+  it.each(['wheel_leg', 'tunnel_sentry'])('imports the complete published %s package with a localized wrapper', async profileId => {
     const root = resolve(__dirname, '../../../../assets');
     const manifest: AssetManifest = JSON.parse(readFileSync(resolve(root, 'manifest.json'), 'utf8'));
     const prefix = 'robots/' + profileId + '/';
@@ -190,7 +190,10 @@ describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
         files['我的战车 1/' + file.path.slice(prefix.length)] = new Uint8Array(readFileSync(resolve(root, file.path)));
       }
     }
-    const result = loadRobotZipPackageSync(zipSync(files, { level: 6 }));
+    const result = await loadRobotZipPackage(zipSync(files, { level: 6 }));
+    const expected = new Map(manifest.files.filter(f => f.path.startsWith(prefix))
+      .map(f => [f.path.slice(prefix.length), f.sha256]));
+    expect(result.fileHashes).toEqual(expected);
     expect(result.errors).toEqual([]);
     expect(result.package?.profileId).toBe(profileId);
     expect(result.package?.visualBytes.length).toBe(files['我的战车 1/model/robot.glb'].length);

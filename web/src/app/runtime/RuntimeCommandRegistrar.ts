@@ -12,6 +12,7 @@ import {
   type VenueId,
 } from '@/contracts';
 import type { AssetManager } from '@/assets';
+import { EngineAssetSyncError } from './EngineAssetBinding';
 import { audioManager } from '@/audio';
 import { formatRefereeNotice, formatRefereeRobotLabel } from '@/i18n/formatRefereeNotice';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
@@ -70,7 +71,9 @@ export interface RuntimeCommandRegistrarDeps {
   relayPool?: RelayPool;
   turnResolver: TurnCredentialResolver;
   engineBridge: LocalEngineBridge;
-  registerCustomPackage: (pkg: LoadedRobotZipPackage, archive: File) => void;
+  registerCustomPackage: (
+    pkg: LoadedRobotZipPackage, archive: File, fileHashes: ReadonlyMap<string, string>,
+  ) => void | Promise<void>;
   switchArenaPreview: (arenaId: ArenaId, venueId: VenueId) => Promise<void>;
   startSoloSession: (params: StartSoloCommandParams) => Promise<void>;
   joinRoomByCode: (roomCode: string, password?: string) => Promise<void>;
@@ -320,7 +323,13 @@ function buildSessionAndArenaCommands(
           return;
         }
         const pkg = result.package;
-        deps.registerCustomPackage(pkg, file);
+        try {
+          await deps.registerCustomPackage(pkg, file, result.fileHashes);
+        } catch (error) {
+          pkg.dispose();
+          if (error instanceof EngineAssetSyncError) return;
+          throw error;
+        }
         const entry: RobotCatalogEntry = {
           profileId: pkg.profileId,
           displayNameKey: pkg.manifest.displayNameKey || pkg.profileId,

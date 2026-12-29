@@ -64,7 +64,8 @@ async function createContext(options: { local?: boolean; overridden?: boolean; f
   if (!options.local) await assets.loadManifest();
   const engine = new LocalEngineClient({ clientId: 'me', token: 'client-secret', WebSocketImpl: TestSocket });
   const lifetime = new AbortController();
-  const binding = new EngineAssetBinding(engine, assets, async () => {});
+  const updateMcuPackage = vi.fn(async (_profile: string, publish: () => Promise<void>) => publish());
+  const binding = new EngineAssetBinding(engine, assets, async () => {}, updateMcuPackage);
   binding.bind(lifetime.signal);
   const notify = vi.fn();
   engine.onAssetsCommitted(notify);
@@ -90,7 +91,7 @@ async function createContext(options: { local?: boolean; overridden?: boolean; f
   vi.stubGlobal('fetch', http);
   cleanups.push(() => { lifetime.abort(); engine.disconnect(); assets.dispose(); });
   return {
-    engine, binding, notify, plans, commits, uploads, http,
+    engine, binding, notify, plans, commits, uploads, http, updateMcuPackage, assets,
     connect: async () => state.applyEngineWelcome(await engine.connectToPort(18740)),
     changeLease: (active: boolean) => {
       const prev = engine.getControlLease();
@@ -136,7 +137,7 @@ describe('Engine scene lifecycle', () => {
     await engine.prepareAssets();
     expect(http).not.toHaveBeenCalled();
     const archive = new Blob(['imported zip bytes']);
-    binding.registerArchive('demo', archive);
+    await binding.registerArchive('demo', archive, new Map([['robot.json', 'demo']]), vi.fn());
     await vi.waitFor(() => expect(commits).toHaveLength(1));
     expect(uploads[0]).toBe(archive);
     expect(paths(commits[0])).toEqual(['imports/demo.zip']);
@@ -149,6 +150,64 @@ describe('Engine scene lifecycle', () => {
     await engine.prepareAssets();
     expect(commits[1]).toEqual({ files: [] });
     expect(notify).toHaveBeenCalledTimes(2);
+  });
+
+  it('compares normalized files against the current package and refuses case-only aliases', async () => {
+    const { connect, engine, binding, assets, commits, updateMcuPackage } = await createContext();
+    await connect();
+    await engine.prepareAssets();
+    const files = new Map(assets.getManifest()!.files.filter(f => f.path.startsWith('robots/wheel_leg/'))
+      .map(file => [file.path.slice('robots/wheel_leg/'.length), file.sha256]));
+    const install = vi.fn();
+    await expect(binding.registerArchive('WHEEL_LEG', new Blob(['bad']), files, install)).rejects.toThrow('capitalization');
+    expect(install).not.toHaveBeenCalled();
+    expect(commits).toHaveLength(1);
+    await binding.registerArchive('wheel_leg', new Blob(['official']), files, install);
+    await binding.registerArchive('wheel_leg', new Blob(['repacked']), new Map(files), install);
+    expect(install).toHaveBeenCalledTimes(2);
+    expect(updateMcuPackage).not.toHaveBeenCalled();
+    expect(commits).toHaveLength(2);
+    const changed = new Map(files).set('firmware/up.elf', 'replacement');
+    await binding.registerArchive('wheel_leg', new Blob(['new']), changed, install);
+    expect(updateMcuPackage).toHaveBeenCalledOnce();
+    expect(commits).toHaveLength(3);
+  });
+
+  it('keeps the old Web package and verifies the old Engine view on a rejected update', async () => {
+    const { connect, engine, binding, http, commits, uploads } = await createContext({ local: true });
+    await connect();
+    await engine.prepareAssets();
+    const original = new Blob(['v1']);
+    const install = vi.fn();
+    await binding.registerArchive('wheel_leg', original, new Map([['robot.json', 'v1']]), install);
+    http.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    await expect(binding.registerArchive('wheel_leg', new Blob(['v2']), new Map([['robot.json', 'v2']]), install))
+      .rejects.toBeInstanceOf(EngineAssetSyncError);
+    expect(install).toHaveBeenCalledOnce();
+    expect(commits).toEqual([commits[0], commits[0]]);
+    expect(uploads).toEqual([original, original]);
+    expect(useAppStore.getState().toastNotifications).toHaveLength(1);
+  });
+
+  it('does not install or retry a replacement when control changes during its upload', async () => {
+    const { connect, engine, binding, http, commits, changeLease } = await createContext({ local: true });
+    await connect();
+    await engine.prepareAssets();
+    const install = vi.fn();
+    const update = () => binding.registerArchive('wheel_leg', new Blob(['v2']), new Map([['robot.json', 'v2']]), install);
+    http.mockImplementationOnce(async () => {
+      changeLease(false);
+      return Response.json({ local: true, ready: false, missing: [] });
+    });
+    await expect(update()).rejects.toThrow('Robot control changed');
+    expect(http).toHaveBeenCalledOnce();
+    useAppStore.setState({ screen: 'arena', controlSource: 'mcu' });
+    await expect(update()).rejects.toThrow('Take control');
+    expect(install).not.toHaveBeenCalled();
+    expect(commits).toHaveLength(0);
+    changeLease(true);
+    await engine.prepareAssets();
+    expect(commits).toEqual([{ files: [] }]);
   });
 
   it('clears a previous controller’s overlay on the initial local handshake', async () => {

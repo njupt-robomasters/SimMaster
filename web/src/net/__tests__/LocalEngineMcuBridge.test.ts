@@ -532,6 +532,48 @@ describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Senso
     client.disconnect();
   });
 
+  it.each(['success', 'rollback', 'lease loss'])('coordinates MCU package replacement on %s', async outcome => {
+    const { WsCtor, getSocket, sentEnvelopes } = createFakeLocalEngineWs();
+    const client = new LocalEngineClient({ clientId: 'hil-packages', WebSocketImpl: WsCtor });
+    const bridge = new LocalEngineBridge({ localEngine: client });
+    bridge.bind();
+    const commands = () => sentEnvelopes.filter(e => /mcu\.(start|stop)Hil/.test(e.type)).map(e => e.type);
+    try {
+      await client.connectToPort(18740);
+      useAppStore.setState({
+        screen: 'arena', selectedProfileId: 'wheel_leg', selectedTeam: 'red', selectedRobotId: 3, controlSource: 'mcu',
+      });
+      await vi.waitFor(() => expect(useAppStore.getState().mcuRuntime.phase).toBe('running'));
+      await bridge.updateMcuPackage('tunnel_sentry', async () => {});
+      expect(commands()).toEqual(['mcu.startHil']);
+      const change = bridge.updateMcuPackage('wheel_leg', async () => {
+        expect(commands()).toEqual(['mcu.startHil', 'mcu.stopHil']);
+        expect(bridge.isMcuHilActive()).toBe(false);
+        bridge.reconcileMcuHilLifecycle();
+        expect(commands()).toHaveLength(2);
+        if (outcome === 'lease loss') {
+          getSocket()!.emitServer('control.leaseChanged', {
+            ...client.getControlLease(), isSelfActiveController: false, leaseEpoch: 2,
+          });
+          throw new Error('lease loss');
+        }
+        if (outcome === 'rollback') throw new Error('rollback');
+      });
+      if (outcome === 'success') await change;
+      else await expect(change).rejects.toThrow(outcome);
+      if (outcome === 'lease loss') {
+        expect(bridge.isMcuHilActive()).toBe(false);
+        expect(commands()).toEqual(['mcu.startHil', 'mcu.stopHil']);
+      } else {
+        await vi.waitFor(() => expect(useAppStore.getState().mcuRuntime.phase).toBe('running'));
+        expect(commands()).toEqual(['mcu.startHil', 'mcu.stopHil', 'mcu.startHil']);
+      }
+    } finally {
+      bridge.dispose();
+      client.disconnect();
+    }
+  });
+
   it('retains the pending seat across a late stop and stops it when leaving the arena', async () => {
     const { WsCtor, getSocket, sentEnvelopes } = createFakeLocalEngineWs();
     const client = new LocalEngineClient({ clientId: 'hil-swap', WebSocketImpl: WsCtor });

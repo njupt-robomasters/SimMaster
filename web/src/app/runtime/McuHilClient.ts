@@ -23,6 +23,7 @@ export class McuHilClient {
   hilSyncSeq = 0;
   hilStartPending = false;
   scopeSubscribed = false;
+  private updatingPackage = false;
   private mcuSupplyVoltageV = DEFAULT_MCU_SUPPLY_VOLTAGE_V;
   private mcuBatteryResistanceMilliOhm = DEFAULT_MCU_BATTERY_RESISTANCE_MOHM;
   private mcuWheelFriction: number | null = null;
@@ -314,6 +315,43 @@ export class McuHilClient {
       });
   }
 
+  /** Stop only the local seat whose package is being replaced. Resume against the published
+   * view, or the restored view if publication failed. A follower must never restart a host. */
+  async updateMcuPackage(profile: string, publish: () => Promise<void>): Promise<void> {
+    const engine = this.context.localEngine;
+    const state = useAppStore.getState();
+    if (!this.activeHilKey || state.selectedProfileId !== profile) return publish();
+    const lease = engine.getControlLease();
+    const connection = engine.getHttpClient();
+    const ownsSeat = () => !this.context.disposed && engine.isConnected() && engine.getHttpClient() === connection &&
+      engine.getControlLease().isSelfActiveController && engine.getControlLease().leaseEpoch === lease.leaseEpoch;
+    if (!ownsSeat()) throw EngineAssetSyncError.lostControl();
+    this.updatingPackage = true;
+    this.clearMcuConfigDebounceTimer();
+    const starting = this.hilStartPending;
+    this.hilStartPending = false;
+    ++this.hilSyncSeq;
+    try {
+      const status = await engine.mcuStopHil('robot-package-change');
+      if (!ownsSeat()) throw EngineAssetSyncError.lostControl();
+      if (status.running || status.phase === 'starting') {
+        throw EngineAssetSyncError.notify('单片机仿真仍在运行', 'MCU simulation is still running.');
+      }
+      this.activeHilKey = null;
+      this.clearCachedMcuHilPose();
+      state.resetMcuRuntime('idle');
+      await publish();
+    } finally {
+      this.updatingPackage = false;
+      // An interrupted, still-pending start no longer has a response handler.
+      if (starting && this.activeHilKey && ownsSeat() && useAppStore.getState().mcuRuntime.phase === 'starting') {
+        this.activeHilKey = null;
+        state.resetMcuRuntime('idle');
+      }
+      this.reconcileMcuHilLifecycle();
+    }
+  }
+
   syncScopeSubscription(): void {
     const s = useAppStore.getState();
     const subscribe = !this.context.disposed && s.screen === 'arena' && s.controlSource === 'mcu' &&
@@ -329,6 +367,7 @@ export class McuHilClient {
   reconcileMcuHilLifecycle(): void {
     if (this.context.disposed) return;
     this.syncScopeSubscription();
+    if (this.updatingPackage) return;
     const s = useAppStore.getState();
     const backend = selectSessionMcuBackend(s);
     const canRunHil =

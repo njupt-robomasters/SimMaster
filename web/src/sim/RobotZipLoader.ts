@@ -1,4 +1,5 @@
 import { Unzip, UnzipInflate, unzipSync } from 'fflate';
+import { bytesToHex, sha256 } from '@/identity/cryptoPrimitives';
 import type { RobotManifest } from './types';
 import { inspectRobotGlb, type ParsedGlbSummary } from './robotGlb';
 
@@ -651,17 +652,34 @@ function validateManifestSchema(
  */
 export async function loadRobotZipPackage(
   source: Uint8Array | ArrayBuffer | Blob,
-): Promise<RobotZipValidationResult> {
+): Promise<RobotZipValidationResult & { fileHashes: ReadonlyMap<string, string> }> {
   const bytes =
     source instanceof Uint8Array
       ? source
       : source instanceof ArrayBuffer
         ? new Uint8Array(source)
         : new Uint8Array(await source.arrayBuffer());
-  return loadRobotZipPackageSync(bytes);
+  const { files, ...result } = inspectPackage(bytes);
+  // The same files may be packed under another wrapper or with new ZIP timestamps.
+  // Compare normalized entries (including firmware) to avoid interrupting a running MCU.
+  const fileHashes = new Map<string, string>();
+  try {
+    if (files) {
+      for (const [path, data] of files) fileHashes.set(path, bytesToHex(await sha256(data)));
+    }
+    return { ...result, fileHashes };
+  } catch (error) {
+    result.package?.dispose();
+    throw error;
+  }
 }
 
 export function loadRobotZipPackageSync(zipBytes: Uint8Array): RobotZipValidationResult {
+  const { files: _files, ...result } = inspectPackage(zipBytes);
+  return result;
+}
+
+function inspectPackage(zipBytes: Uint8Array): RobotZipValidationResult & { files?: Map<string, Uint8Array> } {
   const errors: RobotZipValidationIssue[] = [];
   const warnings: RobotZipValidationIssue[] = [];
 
@@ -972,5 +990,5 @@ export function loadRobotZipPackageSync(zipBytes: Uint8Array): RobotZipValidatio
     },
   };
 
-  return { valid: true, package: pkg, errors, warnings };
+  return { valid: true, package: pkg, errors, warnings, files };
 }

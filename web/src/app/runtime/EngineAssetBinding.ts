@@ -6,8 +6,20 @@ import type { LocalEngineClient } from '@/net';
 import { useAppStore } from '@/store';
 import { resolveArenaBundleId, resolveRobotBundleId, resolveVenueBundleId } from './bundleCatalogResolver';
 
-export class EngineAssetSyncError extends Error {}
+export class EngineAssetSyncError extends Error {
+  static notify(zh: string, en: string, cause?: unknown): EngineAssetSyncError {
+    const state = useAppStore.getState();
+    const message = resolveLanguagePreference(state.language) === 'en-US' ? en : zh;
+    state.pushToast('error', message, 5000, 'engine:assets');
+    return new EngineAssetSyncError(message, { cause });
+  }
 
+  static lostControl(): EngineAssetSyncError {
+    return this.notify('战车控制权已变更', 'Robot control changed. Import canceled.');
+  }
+}
+
+type Archive = { blob: Blob; files: ReadonlyMap<string, string> };
 type State = ReturnType<typeof useAppStore.getState>;
 interface Publication {
   lease: AbortSignal;
@@ -30,7 +42,9 @@ function seatedProfiles(state: State): string[] {
 
 /** One active logical view per controller. Scene changes supersede uploads, never a live room clock. */
 export class EngineAssetBinding {
-  private readonly archives = new Map<string, Blob>();
+  private readonly archives = new Map<string, Archive>();
+  private importQueue = Promise.resolve();
+  private lifetime?: AbortSignal;
   private archiveRevision = 0;
   private previewImport: string | null = null;
   private latest: Publication | null = null;
@@ -40,9 +54,11 @@ export class EngineAssetBinding {
     private readonly engine: LocalEngineClient,
     private readonly assets: AssetManager,
     private readonly waitForBoot: () => Promise<void>,
+    private readonly updateMcuPackage: (profile: string, publish: () => Promise<void>) => Promise<void>,
   ) {}
 
   bind(lifetime: AbortSignal): void {
+    this.lifetime = lifetime;
     this.engine.setAssetPreparer(this.prepare.bind(this));
     const unsubscribe = useAppStore.subscribe((state, prev) => {
       if (!state.capabilities.localEngineConnected || !state.lease.isSelfActiveController) {
@@ -69,14 +85,74 @@ export class EngineAssetBinding {
     this.refresh();
   }
 
-  /** Keep the validated original archive, including optional firmware and relative paths. */
-  registerArchive(profile: string, archive: Blob): void {
-    this.archives.set(profile, archive);
-    this.archiveRevision++;
-    if (this.engine.isConnected() && this.engine.getControlLease().isSelfActiveController) {
-      this.previewImport = profile;
-      this.refresh();
+  /** Publish one validated package at a time. Do not replace the live Web package on a failed commit. */
+  registerArchive(
+    profile: string, blob: Blob, files: ReadonlyMap<string, string>, install: () => void,
+  ): Promise<void> {
+    const operation = this.importQueue.then(() => this.installArchive(profile, { blob, files }, install));
+    this.importQueue = operation.catch(() => {});
+    return operation;
+  }
+
+  private async installArchive(profile: string, archive: Archive, install: () => void): Promise<void> {
+    this.lifetime?.throwIfAborted();
+    const state = useAppStore.getState();
+    const official = new Map<string, string>();
+    const known = new Set([...this.archives.keys(), ...state.robotCatalog.map(robot => robot.profileId)]);
+    for (const file of this.assets.getManifest()?.files ?? []) {
+      if (!file.path.startsWith('robots/')) continue;
+      const id = file.path.split('/')[1];
+      known.add(id);
+      if (id === profile) official.set(file.path.slice(('robots/' + id + '/').length), file.sha256);
     }
+    if ([...known].some(id => id !== profile && id.toLowerCase() === profile.toLowerCase())) {
+      throw EngineAssetSyncError.notify('战车 ID 与已有战车仅大小写不同', 'Robot ID differs only in capitalization.');
+    }
+
+    const previous = this.archives.get(profile);
+    const before = previous?.files ?? official;
+    const changed = before.size !== archive.files.size ||
+      [...before].some(([path, hash]) => archive.files.get(path) !== hash);
+    if (previous && !changed) return install();
+
+    const lease = this.engine.getControlLease();
+    const controller = this.engine.isConnected() && lease.isSelfActiveController;
+    if (this.engine.isConnected() && !controller && state.selectedProfileId === profile &&
+        state.controlSource === 'mcu' && state.screen === 'arena') {
+      throw EngineAssetSyncError.notify('请先接管战车', 'Take control before replacing this robot.');
+    }
+    const connection = this.engine.getHttpClient();
+    const ownsLease = () => this.engine.isConnected() && this.engine.getHttpClient() === connection &&
+      this.engine.getControlLease().isSelfActiveController && this.engine.getControlLease().leaseEpoch === lease.leaseEpoch;
+    const publish = async () => {
+      this.lifetime?.throwIfAborted();
+      if (controller && !ownsLease()) throw EngineAssetSyncError.lostControl();
+      const preview = this.previewImport;
+      this.archives.set(profile, archive);
+      this.archiveRevision++;
+      if (controller) this.previewImport = profile;
+      try {
+        if (controller) await this.engine.prepareAssets();
+        this.lifetime?.throwIfAborted();
+        if (controller && !ownsLease()) throw EngineAssetSyncError.lostControl();
+        install();
+      } catch (error) {
+        this.lifetime?.throwIfAborted();
+        if (previous) this.archives.set(profile, previous);
+        else this.archives.delete(profile);
+        this.previewImport = preview;
+        this.archiveRevision++;
+        // A lost response can still mean the Engine committed. Verify the restored view before resuming HIL.
+        if (controller && !ownsLease()) {
+          if (error instanceof EngineAssetSyncError) throw error;
+          throw EngineAssetSyncError.lostControl();
+        }
+        if (controller) await this.engine.prepareAssets();
+        throw error;
+      }
+    };
+    if (changed && controller) await this.updateMcuPackage(profile, publish);
+    else await publish();
   }
 
   private refresh(): void {
@@ -88,13 +164,10 @@ export class EngineAssetBinding {
   }
 
   private reportFailure(error: unknown): EngineAssetSyncError {
-    const state = useAppStore.getState();
-    const message = resolveLanguagePreference(state.language) === 'en-US'
-      ? 'Engine asset sync failed. Refresh the asset manifest.'
-      : '引擎资源同步失败，请刷新资源清单';
     offlineLogger.warn('ASSETS', 'Engine asset sync failed: ' + String(error));
-    state.pushToast('error', message, 5000, 'engine:assets');
-    return new EngineAssetSyncError(message, { cause: error });
+    return EngineAssetSyncError.notify(
+      '引擎资源同步失败，请刷新资源清单', 'Engine asset sync failed. Refresh the asset manifest.', error,
+    );
   }
 
   private target(local: boolean) {
@@ -104,7 +177,7 @@ export class EngineAssetBinding {
     for (const profile of [...profiles, this.previewImport]) {
       if (!profile) continue;
       const archive = this.archives.get(profile);
-      if (archive) archives.set(profile, archive);
+      if (archive) archives.set(profile, archive.blob);
     }
     const key = JSON.stringify(local
       ? [[...archives.keys()], this.archiveRevision]

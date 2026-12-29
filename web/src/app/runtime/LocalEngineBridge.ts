@@ -24,6 +24,7 @@ export class LocalEngineBridge {
   readonly getMcuBatteryResistanceMilliOhm: McuHilClient['getMcuBatteryResistanceMilliOhm'];
   readonly setMcuSupplyVoltage: McuHilClient['setMcuSupplyVoltage'];
   readonly setMcuElectricalConfig: McuHilClient['setMcuElectricalConfig'];
+  readonly updateMcuPackage: McuHilClient['updateMcuPackage'];
   readonly reconcileMcuHilLifecycle: McuHilClient['reconcileMcuHilLifecycle'];
   readonly syncPropState: McuHilClient['syncPropState'];
   readonly syncRefereeSnapshot: McuHilClient['syncRefereeSnapshot'];
@@ -78,6 +79,7 @@ export class LocalEngineBridge {
     this.getMcuBatteryResistanceMilliOhm = hil.getMcuBatteryResistanceMilliOhm.bind(hil);
     this.setMcuSupplyVoltage = hil.setMcuSupplyVoltage.bind(hil);
     this.setMcuElectricalConfig = hil.setMcuElectricalConfig.bind(hil);
+    this.updateMcuPackage = hil.updateMcuPackage.bind(hil);
     this.reconcileMcuHilLifecycle = hil.reconcileMcuHilLifecycle.bind(hil);
     this.syncPropState = hil.syncPropState.bind(hil);
     this.syncRefereeSnapshot = hil.syncRefereeSnapshot.bind(hil);

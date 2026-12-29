@@ -612,7 +612,9 @@ export class SimMasterRuntime {
       useAppStore.setState({ audioConfig: effectiveAudio });
     }
 
-    const engineAssets = new EngineAssetBinding(this.localEngine, this.assets, () => this.waitForBootAssetsReady());
+    const engineAssets = new EngineAssetBinding(
+      this.localEngine, this.assets, () => this.waitForBootAssetsReady(), this.engineBridge.updateMcuPackage,
+    );
     engineAssets.bind(this.lifetime.signal);
     this.engineBridge.bind();
     this.engineBridge.probeSilently();
@@ -623,11 +625,10 @@ export class SimMasterRuntime {
       session: this.session, assets: this.assets, multiplayer: this.multiplayer,
       sessionBridge: this.sessionBridge,
       relayPool: this.relayPool, turnResolver: this.turnResolver, engineBridge: this.engineBridge,
-      registerCustomPackage: (pkg, archive) => {
-        this.customPackages.set(pkg.profileId, pkg);
+      registerCustomPackage: (pkg, archive, files) => engineAssets.registerArchive(pkg.profileId, archive, files, () => {
         this.session.registerCustomRobotPackage(pkg);
-        engineAssets.registerArchive(pkg.profileId, archive);
-      },
+        this.customPackages.set(pkg.profileId, pkg);
+      }),
       switchArenaPreview: (a, v) => this.switchArenaPreview(a, v),
       startSoloSession: (p) => this.handleStartSolo(p),
       joinRoomByCode: (code, pwd) =>
