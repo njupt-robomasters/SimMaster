@@ -145,7 +145,10 @@ function toggleArenaSettings() {
  * Delegates render backend lifecycle, 60-120 FPS stepping, `maxFps` pacing,
  * and industrial camera streaming to headless `ArenaViewportController`.
  */
-export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boolean }) {
+export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }: {
+  blockingSplash?: boolean;
+  roomDialogOpen?: boolean;
+}) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [renderProgress, setRenderProgress] = useState<RenderProgress | null>(null);
   const freezeCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -522,7 +525,8 @@ export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boo
       snapshot.stage !== MatchStage.Settlement,
   );
   const anyModalOpen =
-    !isArenaScreen || desktopHandoffStatus !== 'idle' || openOverlays.settings || openOverlays.playerSettings ||
+    roomDialogOpen || !isArenaScreen || desktopHandoffStatus !== 'idle' ||
+    openOverlays.settings || openOverlays.playerSettings ||
     openOverlays.identityModal || openOverlays.touchEditor || supplyModal !== 'none' ||
     bigMapOpen || isDeadRespawnOverlayOpen;
   const localOutOfCombatSeconds = localMatchRobot?.outOfCombatSeconds ?? 0;
@@ -1291,13 +1295,15 @@ export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boo
             }
           />
 
-          <GlobalTopChromeView
-            showRobotPill={!isSpectator}
-            onOpenPlayerSettings={handleOpenPlayerSettings}
-            onRobotAction={handlePlayerAction}
-            onDirectParamsChange={updateDirectParams}
-            onToggleAimbotPreview={handleToggleAimbotPreview}
-          />
+          {!roomDialogOpen && (
+            <GlobalTopChromeView
+              showRobotPill={!isSpectator}
+              onOpenPlayerSettings={handleOpenPlayerSettings}
+              onRobotAction={handlePlayerAction}
+              onDirectParamsChange={updateDirectParams}
+              onToggleAimbotPreview={handleToggleAimbotPreview}
+            />
+          )}
 
           <div className="fixed inset-x-0 bottom-0 z-30 pointer-events-auto">
             <ControlHintStrip

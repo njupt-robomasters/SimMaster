@@ -23,6 +23,7 @@ export type TopChromePopoverId = 'none' | 'sim' | 'graphics';
 export interface GlobalTopChromeViewProps {
   /** Show the left-most 「战车与操控 ▾」 segment (true in arena, optional in lobby) */
   showRobotPill?: boolean;
+  extraActions?: React.ReactNode;
   /** Controlled active popover */
   activePopover?: TopChromePopoverId;
   onActivePopoverChange?: (next: TopChromePopoverId) => void;
@@ -59,6 +60,7 @@ export function formatBackendShortLabel(
  */
 export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
   showRobotPill = true,
+  extraActions,
   activePopover: controlledPopover,
   onActivePopoverChange,
   onOpenPlayerSettings,
@@ -280,6 +282,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
         className="pointer-events-auto inline-flex items-center h-[32px] rounded-[5px] overflow-hidden bg-[#0A111D]/[0.84] border border-[#3888C5] divide-x divide-[#2B4C70]/85 shadow-[0_4px_16px_rgba(2,6,14,0.55)] backdrop-blur-sm"
         data-top-chrome-capsule
       >
+        {extraActions}
         {/* Segment 1: Robot & Controls ▾ */}
         {showRobotPill && (
           <button

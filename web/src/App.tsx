@@ -5,6 +5,8 @@ import { AssetLoadingOverlay, assetManager } from '@/assets';
 import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
 import { webGpuRecoveryReason } from '@/app/WebGpuRecovery';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
+import { bindDesktopRoomExit, type DesktopRoomExitPrompt } from '@/app/DesktopRoomExit';
+import { RoomBlockingDialog } from '@/ui/common/RoomBlockingDialog';
 import { useAppStore } from '@/store';
 import { ControlLeaseBanner, ToastStack } from '@/ui/common';
 import { DesktopUpdateBanner } from '@/ui/common/DesktopUpdateBanner';
@@ -112,6 +114,10 @@ function SimMasterShell() {
   const desktopUpdateState = useAppStore((s) => s.desktopUpdateState);
   const desktopHandoffState = useAppStore((s) => s.desktopHandoffState);
   const closeOverlay = useAppStore((s) => s.closeOverlay);
+  const [desktopExit, setDesktopExit] = useState<DesktopRoomExitPrompt | null>(null);
+  const blockingReason = useAppStore((s) => s.roomConnectionNotice?.blocking ? s.roomConnectionNotice.reason : null);
+  const connectionBlocked = Boolean(blockingReason);
+  const roomDialogOpen = Boolean(desktopExit) || connectionBlocked;
   const [loadProgress, setLoadProgress] = useState<AssetLoadProgress | null>(
     () => simMasterRuntime.getLastLoadProgress?.() ?? null,
   );
@@ -192,6 +198,12 @@ function SimMasterShell() {
     }
   }, []);
 
+  useEffect(() => bindDesktopRoomExit(setDesktopExit), []);
+
+  useEffect(() => {
+    if (connectionBlocked) useAppStore.getState().closeAllOverlays();
+  }, [connectionBlocked]);
+
   useEffect(() => {
     const unsub = simMasterRuntime.subscribeLoadProgress(setLoadProgress);
     void simMasterRuntime.bootstrap();
@@ -236,6 +248,21 @@ function SimMasterShell() {
       }
 
       const st = useAppStore.getState();
+
+      const roomDialog = document.querySelector<HTMLDialogElement>('[data-room-dialog]');
+      if (roomDialog && (roomDialog.dataset.roomDialog === 'exit' || st.desktopHandoffState.status === 'idle')) {
+        if (roomDialog.querySelector(TOP_POPOVER_SELECTOR)) {
+          consumedByFloatingEvent = e;
+          return;
+        }
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const cancel = roomDialog.querySelector<HTMLButtonElement>('[data-room-exit-cancel]');
+        if (cancel) cancel.click();
+        else if (st.openOverlays.identityModal) st.closeOverlay('identityModal');
+        else if (st.openOverlays.settings) st.closeOverlay('settings');
+        return;
+      }
 
       // Priority 0: z-[120] Desktop handoff overlay blocks ESC from leaking into arena/menu modals
       if (st.desktopHandoffState.status !== 'idle') {
@@ -452,10 +479,29 @@ function SimMasterShell() {
     (desktopUpdateState?.mode === 'web-desktop-outdated' ||
       desktopUpdateState?.status === 'update-available');
 
+  const sharedOverlayOpen = hidePreArenaLayerForSystemPrefs || openOverlays.identityModal || desktopHandoffState.status !== 'idle';
+  const sharedOverlays = (
+    <Suspense fallback={null}>
+      {openOverlays.settings && <SettingsOverlay isOpen onClose={() => closeOverlay('settings')} />}
+      {openOverlays.identityModal && <IdentityModal />}
+      {/* Global Web -> Desktop Launch / Parked Overlay */}
+      {desktopHandoffState.status !== 'idle' && (
+        <DesktopHandoffOverlay
+          status={desktopHandoffState.status}
+          onCancel={handleCancelDesktopHandoff}
+          onReturnToMenu={handleReclaimFromDesktop}
+          onRetryWakeup={handleRetryDesktopWakeup}
+          onContinueWeb={handleCancelDesktopHandoff}
+          onDownloadDesktop={() => handleManualDownloadDesktop(DEFAULT_DESKTOP_RELEASES_URL)}
+        />
+      )}
+    </Suspense>
+  );
+
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#05080d] text-slate-100">
       {/* Layer 0: Persistent Live 3D Arena Canvas (OrbitMenu behind menus, Full Gameplay in Arena) */}
-      <ArenaViewport blockingSplash={shouldDisplaySplash(bootDecision, loadProgress)} />
+      <ArenaViewport blockingSplash={shouldDisplaySplash(bootDecision, loadProgress)} roomDialogOpen={roomDialogOpen} />
 
       {/* Layer 10: Pre-Arena Native Views Transparently Mounted Over Live 3D Arena */}
       {screen !== 'arena' && !hidePreArenaLayerForSystemPrefs && (
@@ -523,14 +569,8 @@ function SimMasterShell() {
       <ControlLeaseBanner />
 
       {/* Global Overlays & Diagnostics */}
+      {!roomDialogOpen && sharedOverlays}
       <Suspense fallback={null}>
-        {openOverlays.settings && (
-          <SettingsOverlay
-            isOpen={openOverlays.settings}
-            onClose={() => closeOverlay('settings')}
-          />
-        )}
-        {openOverlays.identityModal && <IdentityModal />}
         {(openOverlays.vt13 || isMcuVt13DockEligible) && isLoggedInRobot && <Vt13Overlay />}
         {openOverlays.oscilloscope && isLoggedInRobot && <OscilloscopeOverlay />}
         {openOverlays.positionIndicators && isLoggedInRobot && <PositionIndicatorsOverlay />}
@@ -538,18 +578,6 @@ function SimMasterShell() {
           <TouchLayoutEditor
             open={openOverlays.touchEditor}
             onClose={() => closeOverlay('touchEditor')}
-          />
-        )}
-
-        {/* Global Web -> Desktop Launch / Parked Overlay */}
-        {desktopHandoffState.status !== 'idle' && (
-          <DesktopHandoffOverlay
-            status={desktopHandoffState.status}
-            onCancel={handleCancelDesktopHandoff}
-            onReturnToMenu={handleReclaimFromDesktop}
-            onRetryWakeup={handleRetryDesktopWakeup}
-            onContinueWeb={handleCancelDesktopHandoff}
-            onDownloadDesktop={() => handleManualDownloadDesktop(DEFAULT_DESKTOP_RELEASES_URL)}
           />
         )}
       </Suspense>
@@ -579,7 +607,15 @@ function SimMasterShell() {
       <RayTracingStartupOverlay />
 
       {/* Global Toast Notifications (in-arena gameplay toasts are hosted by ArenaHudRoot's unified under-gold stack) */}
-      <ToastStack hideInArena={!openOverlays.settings && !openOverlays.identityModal} />
+      {desktopExit ? (
+        <RoomBlockingDialog blocker={{ exit: desktopExit }} />
+      ) : blockingReason ? (
+        <RoomBlockingDialog blocker={{ reason: blockingReason }}>
+          {sharedOverlayOpen && sharedOverlays}
+        </RoomBlockingDialog>
+      ) : (
+        <ToastStack hideInArena={!openOverlays.settings && !openOverlays.identityModal} />
+      )}
     </div>
   );
 }
