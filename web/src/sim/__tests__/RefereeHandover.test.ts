@@ -126,6 +126,39 @@ describe.each(['Ch1', 'Ch3'] as const)('%s referee handover', (path) => {
     expect(deputy.drainEvents().map(e => e.message)).toEqual(expected);
   });
 
+  it('rearms the four-minute and low-base warnings after a new round is handed over', () => {
+    const host = new RefereeEngine2027('rmuc2027_7v7');
+    const deputy = new RefereeEngine2027(host.arenaId);
+    const exposeBase = () => {
+      host.skipToStage(MATCH_STAGE.InProgress);
+      host.applyOutpostDamage('red', 1000, 103);
+      host.advance(5.1);
+    };
+    exposeBase();
+    host.applyCommand('set-match-time', undefined, 120);
+    host.applyBaseDamage('red', 6100, 103);
+    expect(host.getSnapshot().redBaseHp).toBeLessThan(4000);
+    deputy.hydrateFromMatchTick(project(host, path));
+
+    host.resetMatch();
+    exposeBase();
+    host.applyCommand('set-match-time', undefined, 181);
+    deputy.hydrateFromMatchTick(project(host, path));
+    for (const referee of [host, deputy]) {
+      referee.drainEvents();
+      referee.advance(1.1);
+      referee.applyBaseDamage('red', 6000, 103);
+      expect(referee.getSnapshot().redBaseHp).toBe(4000);
+      const codes = () => referee.drainEvents().map(event => event.code);
+      const before = codes();
+      expect(before.filter(code => code === 'match_milestone_4min')).toHaveLength(1);
+      expect(before).not.toContain('base_low_hp_accel');
+      referee.applyBaseDamage('red', 1, 103);
+      referee.applyBaseDamage('red', 1, 103);
+      expect(codes().filter(code => code === 'base_low_hp_accel')).toHaveLength(1);
+    }
+  });
+
   it('preserves damage, ammunition and penalties, and clears stale first shot, first damage and dart window', () => {
     const host = new RefereeEngine2027('rmuc2027_7v7');
     host.skipToStage(MATCH_STAGE.InProgress);
