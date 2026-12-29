@@ -22,7 +22,7 @@ internal sealed class EngineAccess(EngineCliOptions options)
 
     private bool AcceptOrigin(string origin)
     {
-        if (origin == "null") return options.Embedded; // packaged file:// renderer still requires its IPC credential
+        if (origin is "null" or "file://") return options.Embedded; // packaged file:// renderer still requires its IPC credential
         if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")
             || !string.IsNullOrEmpty(uri.UserInfo)
             || !string.Equals(origin, uri.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase)) return false;

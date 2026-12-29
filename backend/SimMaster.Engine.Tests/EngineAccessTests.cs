@@ -22,7 +22,7 @@ public sealed class EngineAccessTests : IDisposable
         AllowedOrigins = ["https://team.example"]
     });
 
-    private static async Task<ClientWebSocket> Connect(string address, string token, string origin)
+    internal static async Task<ClientWebSocket> Connect(string address, string token, string origin)
     {
         var socket = new ClientWebSocket();
         socket.Options.SetRequestHeader("Origin", origin);
@@ -43,7 +43,7 @@ public sealed class EngineAccessTests : IDisposable
         Assert.Contains("403", error.Message);
     }
 
-    private static async Task<JsonElement> Hello(ClientWebSocket socket, string token)
+    internal static async Task<JsonElement> Hello(ClientWebSocket socket, string token)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var request = JsonSerializer.SerializeToUtf8Bytes(new {
@@ -96,6 +96,12 @@ public sealed class EngineAccessTests : IDisposable
         await Forbidden(standalone.WebSocketUrl, secret, "http://localhost:8080");
         await Forbidden(standalone.WebSocketUrl, token, "https://simmaster.pages.dev.evil.example");
         await Forbidden(standalone.WebSocketUrl, token, "null");
+        await Forbidden(standalone.WebSocketUrl, token, "file://");
+        await Forbidden(embedded.WebSocketUrl, token, "file://");
+        await Forbidden(embedded.WebSocketUrl, secret, "file://untrusted.example");
+        using var file = await Connect(embedded.WebSocketUrl, secret, "file://");
+        Assert.Equal("desktop-embedded", (await Hello(file, secret)).GetProperty("payload").GetProperty("hostMode").GetString());
+        file.Abort();
         using var first = await Connect(standalone.WebSocketUrl, token, "https://simmaster.pages.dev");
         Assert.Equal("simmaster", first.SubProtocol);
         Assert.Equal("FORBIDDEN", (await Hello(first, secret)).GetProperty("payload").GetProperty("code").GetString());
