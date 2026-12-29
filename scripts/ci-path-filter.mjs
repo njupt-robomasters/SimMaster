@@ -90,8 +90,9 @@ export async function hasVerifiedPackages(tree, env = process.env, request = fet
   for (const marker of artifacts) {
     if (marker.expired || marker.name !== name || !marker.workflow_run?.id) continue;
     const run = await get('runs/' + marker.workflow_run.id);
+    // GitHub may return a bare workflow path or append @<ref>.
     if (run.event === 'pull_request' && run.conclusion === 'success' &&
-        run.path === '.github/workflows/ci.yml' && run.head_repository?.full_name === env.GITHUB_REPOSITORY) {
+        run.path?.split('@', 1)[0] === '.github/workflows/ci.yml' && run.head_repository?.full_name === env.GITHUB_REPOSITORY) {
       return true;
     }
   }

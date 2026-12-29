@@ -161,5 +161,4 @@ jobs:
         with:
           name: ci-packages-${{ needs.changes.outputs.tree }}
           path: checked-tree.txt
-          retention-days: 7
           if-no-files-found: error

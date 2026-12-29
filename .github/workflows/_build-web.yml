@@ -56,7 +56,8 @@ jobs:
           node --input-type=module <<'JS'
           import fs from 'node:fs';
           import { resolveReleaseVersionInfo } from './scripts/package-desktop.mjs';
-          const { releaseVersion, expectedWebStampVersion } = resolveReleaseVersionInfo();
+          const app = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const { releaseVersion, expectedWebStampVersion } = resolveReleaseVersionInfo(app.version);
           const actual = fs.readFileSync('build/web-build-version.txt', 'utf8').trim();
           if (!actual || actual !== expectedWebStampVersion || !/^[\w.+-]+$/.test(releaseVersion)) {
             throw new Error('Unexpected web build version ' + actual + ', expected ' + expectedWebStampVersion);

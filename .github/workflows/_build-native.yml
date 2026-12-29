@@ -226,7 +226,7 @@ jobs:
         if: inputs.mcu || inputs.packages
         shell: pwsh
         run: |
-          dotnet test backend/SimMaster.Engine.Tests -c Release --no-build --filter Category=DualMcu --logger "trx;LogFileName=dual.trx" --results-directory tmp/dual
+          dotnet test backend/SimMaster.Engine.Tests -c Release --no-build --runtime $env:RID --filter Category=DualMcu --logger "trx;LogFileName=dual.trx" --results-directory tmp/dual
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           [xml]$result = Get-Content tmp/dual/dual.trx -Raw
           $counts = $result.TestRun.ResultSummary.Counters

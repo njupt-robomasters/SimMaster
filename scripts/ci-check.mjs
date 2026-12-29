@@ -74,7 +74,7 @@ export const ALL_STEPS = [
   },
   {
     id: 'render-build',
-    label: 'Native Render C++17 Release build',
+    label: 'Native Render C++17 Release build & CTest',
     defaultEnabled: false,
     fastEnabled: false,
   },
@@ -112,7 +112,7 @@ export function formatHelpText() {
     'Options:',
     '  --profile <name>       Preset step group: web | engine | render | all',
     '  --fast                 Skip web-build for a fast pre-push verification pass',
-    '  --with-render          Also compile native C++17 Render (Release)',
+    '  --with-render          Build and test native C++17 Render (Release)',
     '  --only <s1,s2,...>     Run only the comma-separated step ID(s)',
     '  --keep-going           Run remaining steps even if a step fails',
     '  --help, -h             Show this help message',
@@ -387,8 +387,8 @@ function executeStep(stepId, results) {
     }
 
     case 'render-build':
-      return runSubcommand(nodeExe, [path.join('scripts', 'build-render.mjs'), '--configuration', 'Release'], {
-        displayCmd: 'node scripts/build-render.mjs --configuration Release',
+      return runSubcommand(nodeExe, [path.join('scripts', 'build-render.mjs'), '--configuration', 'Release', '--test'], {
+        displayCmd: 'node scripts/build-render.mjs --configuration Release --test',
       });
 
     default:

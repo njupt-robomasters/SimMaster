@@ -47,12 +47,13 @@ test('Web, Engine and render each have one build site, and all consumers reuse c
     assert.match(consumer, /node scripts\/package-desktop\.mjs --require-built/);
   }
   assert.match(web, /uses: actions\/upload-artifact@[^\n]+\n\s+with:\n\s+name: web-build/);
-  assert.match(native, /dotnet test .* --no-build /);
+  assert.match(native, /dotnet test .* --no-build --runtime \$env:RID --filter Category=DualMcu /);
   assert.match(native, /node scripts\/package-engine\.mjs/);
   assert.match(native, /node scripts\/package-qemu-source\.mjs/);
   assert.match(native, /python scripts\/ci\/verify-packages.py/);
   assert.deepEqual([...native.matchAll(/^          - rid: (\S+)/gm)].map(m => m[1]), ['win-x64', 'linux-x64', 'osx-arm64']);
   assert.match(native, /lipo .* -verify_arch arm64/);
+  assert.match(native, /node scripts\/build-render.mjs .*--test/);
   assert.equal(native.match(/node scripts\/ci\/linux-render.mjs/g)?.length, 2);
 });
 
@@ -136,4 +137,17 @@ test('the real CI command runs the type checker once and retains it for a standa
   assert.equal(normal.match(/exec tsc --noEmit/g)?.length, 1);
   assert.match(normal, /@simmaster\/web build:fast/);
   assert.match(run('web-build'), /@simmaster\/web build\r?\n/);
+});
+
+test('local render verification also runs the native CTest suite in one build', t => {
+  mkdirSync('tmp/ci', { recursive: true });
+  const root = mkdtempSync(resolve('tmp/ci/render-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const scripts = join(root, 'scripts');
+  mkdirSync(scripts);
+  const cli = join(scripts, 'ci-check.mjs');
+  writeFileSync(cli, readFileSync(join(import.meta.dirname, '..', 'ci-check.mjs')));
+  writeFileSync(join(scripts, 'build-render.mjs'), 'console.log("renderer flags", ...process.argv.slice(2))');
+  const result = execFileSync(process.execPath, [cli, 'render'], { encoding: 'utf8' });
+  assert.equal(result.match(/renderer flags --configuration Release --test/g)?.length, 1);
 });

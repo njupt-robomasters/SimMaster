@@ -71,6 +71,8 @@ test('only an unexpired package marker from this repository’s successful PR CI
     return Response.json({ ...good, ...patch });
   });
   assert.equal(await check({}), true);
+  assert.equal(await check({ path: good.path + '@refs/pull/123/merge' }), true);
+  assert.equal(await check({ path: good.path + '.disabled@master' }), false);
   for (const patch of [{ conclusion: 'failure' }, { event: 'push' }, { path: 'other.yml' }, { head_repository: null }]) {
     assert.equal(await check(patch), false);
   }

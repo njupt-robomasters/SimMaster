@@ -144,10 +144,17 @@ def verify_archive(archive, rid, version, standalone):
         if not (portable / '.renode-root').is_file():
             raise ValueError('Missing reference Renode distribution')
         for source in portable.rglob('*'):
-            if source.is_file():
-                dest = runtime + 'renode/' + source.relative_to(portable).as_posix()
+            dest = runtime + 'renode/' + source.relative_to(portable).as_posix()
+            if source.is_symlink():
+                if (dest not in entries or not stat.S_ISLNK(entries[dest].external_attr >> 16)
+                        or zf.read(dest).decode() != os.readlink(source)):
+                    raise ValueError(f'{archive}: incorrect portable Renode symlink {dest}')
+            elif source.is_file():
                 if dest not in entries or entries[dest].file_size != source.stat().st_size:
                     raise ValueError(f'{archive}: incomplete portable Renode file {dest}')
+                with zf.open(dest) as packaged, source.open('rb') as original:
+                    if checksum(packaged) != checksum(original):
+                        raise ValueError(f'{archive}: changed portable Renode file {dest}')
         manifest = json.loads(zf.read(('' if standalone else resources) + 'package-manifest.json'))
         if manifest['rid'] != rid or manifest['releaseVersion'] != version:
             raise ValueError(f'{archive}: unexpected build identity')
