@@ -4,12 +4,27 @@ import { setImmediate, setTimeout } from 'node:timers/promises';
 export const roomEntry = `
 export { IdentityService } from '@/identity/IdentityService';
 export { WebLocalSession } from '@/sim/WebLocalSession';
+export { defaultSeatProfile } from '@/sim/seatVehicles';
+export { getRosterForArena } from '@/sim/referee/RuleSet2027';
+export { isInfantryId, isSentryId } from '@/sim/referee/refereeInternalTypes';
+export { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 export { LocalEngineClient } from '@/net/LocalEngineClient';
+export { DEFAULT_TURN_CONFIG, TurnCredentialResolver } from '@/net/TurnCredentialResolver';
 export { MultiplayerSessionBridge } from '@/net/MultiplayerSessionBridge';
 export { UnifiedMultiplayerManager } from '@/net/UnifiedMultiplayerManager';
 export { AmmoType, decodeEnvelope } from '@/net/ProtoCodec';
 export { createFullMeshWebRtcBus, MemoryStorage } from '@/net/__tests__/roomBus';
 `;
+
+const arenaId = 'rmuc2027_7v7';
+const rules = { allowManualSentryControl: true };
+
+export function combatSeats(m) {
+  const seats = m.getRosterForArena(arenaId).map(row => row.robotId).filter(id =>
+    (m.isInfantryId(id) || m.isSentryId(id)) && m.isRobotSeatAvailableInArena(arenaId, id, rules));
+  assert.equal(seats.length, 6, 'expected four infantry and two sentry seats');
+  return seats;
+}
 
 async function waitFor(check, what) {
   for (let i = 0; i < 200; i++) {
@@ -48,7 +63,7 @@ async function floorTraffic(m, host, guests, nowFn, advance) {
       const session = new m.WebLocalSession({ enableWasmWorker: false });
       const bridge = new m.MultiplayerSessionBridge(manager, session, { nowFn, enableFallbackTimer: false });
       pilots.push({ seat, session, bridge });
-      await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', seat);
+      await session.startArena(arenaId, 'default_studio', m.defaultSeatProfile(seat), seat);
       bridge.start();
       bridge.pumpNow(nowFn(), true);
       observe(manager, source);
@@ -81,7 +96,6 @@ async function floorTraffic(m, host, guests, nowFn, advance) {
  */
 export async function runRoom(m, seats, rounds) {
   const roomCode = '710253';
-  const arenaId = 'rmuc2027_7v7';
   const bus = m.createFullMeshWebRtcBus();
   const managers = [];
   const session = new m.WebLocalSession({ enableWasmWorker: false });
@@ -93,6 +107,7 @@ export async function runRoom(m, seats, rounds) {
     await identity.createIdentity(id);
     const manager = new m.UnifiedMultiplayerManager({
       identityService: identity, localEngineClient: new m.LocalEngineClient(),
+      turnResolver: new m.TurnCredentialResolver({ ...m.DEFAULT_TURN_CONFIG, mode: 'none', stunUrls: ['stun:127.0.0.1:0'] }),
       webrtcStrategyLoader: bus.makeLoader(id), enableBroadcastChannel: false,
       hostMigrationConfig: { enableTimers: false, nowFn: () => clock },
     });
@@ -105,13 +120,13 @@ export async function runRoom(m, seats, rounds) {
       bridge.start();
       await manager.hostRoom({
         roomCode, arenaId, roomName: 'Combat', venueId: 'default_studio',
-        robotId: 0, maxMembers: 12, broadcastInLobby: false,
+        robotId: 0, maxMembers: 12, rules, broadcastInLobby: false,
       });
     } else {
       await manager.joinRoomByCode(roomCode);
       const member = owner => owner.getSnapshot().members.find(row => row.peerId === id);
-      await waitFor(() => member(manager)?.isVerifiedIdentity, 'admit ' + id);
-      assert.ok(manager.selectSeat(robotId, 0, 'wheel_leg').ok);
+      await waitFor(() => manager.getSnapshot().status === 'connected' && member(manager)?.isVerifiedIdentity, 'admit ' + id);
+      assert.ok(manager.selectSeat(robotId, 0, m.defaultSeatProfile(robotId)).ok);
       await waitFor(() => member(managers[0])?.robotId === robotId, 'seat ' + robotId);
     }
     return manager;
@@ -126,6 +141,9 @@ export async function runRoom(m, seats, rounds) {
       const joinSeq = host.getSnapshot().members.find(member => member.peerId === id).joinSeq;
       guests.push({ manager, seat, prefix: (joinSeq & 0xffff) * 65536 });
     }
+    await waitFor(() => managers.every(manager =>
+      manager.getSnapshot().members.filter(row => row.isOnline && row.isVerifiedIdentity).length === managers.length,
+    ), 'all six guest routes');
     bridge.pumpNow(clock, true);
     await setImmediate();
 

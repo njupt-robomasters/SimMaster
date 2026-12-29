@@ -4,7 +4,7 @@ import { closeSync, mkdirSync, openSync, unlinkSync, writeFileSync } from 'node:
 import { cpus, platform, arch } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { assertCoalesced, roomEntry, runRoom } from './room.mjs';
+import { assertCoalesced, combatSeats, roomEntry, runRoom } from './room.mjs';
 import { combatEntry, loadScenario, newRun, repo } from './source.mjs';
 
 const [, , exclusive, before, after = 'HEAD'] = process.argv;
@@ -105,6 +105,8 @@ const entry = combatEntry + roomEntry;
 const baseline = await loadScenario(run, 'baseline', before, entry);
 const candidate = await loadScenario(run, 'candidate', after, entry);
 const modules = [baseline.mod, candidate.mod];
+const seats = combatSeats(baseline.mod);
+assert.deepEqual(combatSeats(candidate.mod), seats);
 const tracking = (fov, mask = 1, pending = false) => paired(
   modules, m => track(m, fov, mask, pending), 30, 90,
   (old, current) => {
@@ -122,7 +124,6 @@ const report = {
     assert.deepEqual(current, old, 'the measured shots or hit events diverged');
   }),
 };
-const seats = [3, 4, 5, 103, 104, 105];
 report.room = {
   baseline: await runRoom(baseline.mod, seats, 10),
   candidate: await runRoom(candidate.mod, seats, 10),
