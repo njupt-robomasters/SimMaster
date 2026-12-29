@@ -17,7 +17,7 @@ public static class EngineAssetLocator
 
     public static AssetSlotPaths DiscoverAssets(string? explicitAssetsDir)
     {
-        if (!string.IsNullOrWhiteSpace(explicitAssetsDir) && Directory.Exists(explicitAssetsDir))
+        if (!string.IsNullOrWhiteSpace(explicitAssetsDir))
             return BuildAssetSlotPaths(explicitAssetsDir);
 
         return AssetSlotLocator.Discover();
@@ -76,86 +76,6 @@ public static class EngineAssetLocator
         {
             return HilRobotManifestLoader.LoadFromAssets(assets, resolvedId);
         }
-    }
-
-    /// <summary>
-    /// Resolves the asset root for native render (which decodes standard, EXT_meshopt_compression,
-    /// KHR_mesh_quantization, and EXT_texture_webp GLBs natively). Honors SIMMASTER_RENDER_ASSETS_DIR
-    /// when set, prefers primary assets when arena geometry is present, and falls back to sibling asset
-    /// directories otherwise.
-    /// </summary>
-    public static AssetSlotPaths ResolveRenderAssets(
-        AssetSlotPaths primaryAssets,
-        bool renderAvailable,
-        Action<string, string> logInfo,
-        Action<string, string> logWarn,
-        string? appRootDir = null,
-        string? renderExecutablePath = null)
-    {
-        var overrideDir = Environment.GetEnvironmentVariable("SIMMASTER_RENDER_ASSETS_DIR");
-        if (!string.IsNullOrWhiteSpace(overrideDir) && Directory.Exists(overrideDir))
-        {
-            var custom = BuildAssetSlotPaths(overrideDir);
-            logInfo("RENDER", $"Using explicit render assets directory: {custom.AssetsRootDir}");
-            return custom;
-        }
-
-        var probeGlb = primaryAssets.Rmuc2027FieldGlbPath ?? primaryAssets.LabFlatFieldGlbPath;
-        if (!string.IsNullOrWhiteSpace(probeGlb) && File.Exists(probeGlb))
-            return primaryAssets;
-
-        var fallbackCandidates = new List<string>();
-        void AddCandidate(string? dir)
-        {
-            if (string.IsNullOrWhiteSpace(dir)) return;
-            try
-            {
-                var full = Path.GetFullPath(dir);
-                if (!fallbackCandidates.Contains(full, StringComparer.OrdinalIgnoreCase))
-                    fallbackCandidates.Add(full);
-            }
-            catch { }
-        }
-
-        if (!string.IsNullOrWhiteSpace(renderExecutablePath))
-        {
-            var renderExeDir = Path.GetDirectoryName(renderExecutablePath);
-            if (!string.IsNullOrWhiteSpace(renderExeDir))
-                AddCandidate(Path.Combine(renderExeDir, "assets"));
-        }
-
-        if (!string.IsNullOrWhiteSpace(AppContext.BaseDirectory))
-        {
-            var exeDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            AddCandidate(Path.Combine(exeDir, "assets"));
-            AddCandidate(Path.Combine(exeDir, "..", "render", "assets"));
-            AddCandidate(Path.Combine(exeDir, "..", "..", "runtime", "render", "assets"));
-        }
-
-        if (!string.IsNullOrWhiteSpace(appRootDir))
-        {
-            AddCandidate(Path.Combine(appRootDir, "runtime", "render", "assets"));
-            AddCandidate(Path.Combine(appRootDir, "app", "web", "assets"));
-        }
-
-        foreach (var candidate in fallbackCandidates)
-        {
-            if (!Directory.Exists(candidate)) continue;
-            var resolved = BuildAssetSlotPaths(candidate);
-            if (resolved.Rmuc2027FieldGlbPath is not null || resolved.LabFlatFieldGlbPath is not null)
-            {
-                logInfo("RENDER", $"Selected fallback assets for render: {resolved.AssetsRootDir}");
-                return resolved;
-            }
-        }
-
-        var message = $"Primary assets ({primaryAssets.AssetsRootDir ?? "<unresolved>"}) do not contain arena field.glb. Set SIMMASTER_RENDER_ASSETS_DIR if launching native render.";
-        if (renderAvailable)
-            logWarn("RENDER", message);
-        else
-            logInfo("RENDER", message);
-
-        return primaryAssets;
     }
 
     internal static bool HasWebCompressedGlbExtensions(string? glbPath)

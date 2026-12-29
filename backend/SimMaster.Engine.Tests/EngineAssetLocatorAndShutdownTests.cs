@@ -75,7 +75,7 @@ public sealed class EngineAssetLocatorAndShutdownTests : IDisposable
     }
 
     [Fact]
-    public void ResolveRenderAssets_UsesPrimaryCompressedAssetsDirectly_WithZeroWarnings()
+    public void ResolveRenderAssets_UsesPrimaryCompressedAssetsDirectly()
     {
         var resourcesRoot = Path.Combine(_tempRoot, "packaged", "resources");
         var webAssetsRoot = Path.Combine(resourcesRoot, "app", "web", "assets");
@@ -84,64 +84,39 @@ public sealed class EngineAssetLocatorAndShutdownTests : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(webField)!);
         WriteMinimalGlb(webField, "{\"asset\":{\"version\":\"2.0\"},\"extensionsRequired\":[\"EXT_meshopt_compression\",\"EXT_texture_webp\"]}");
 
-        var primaryAssets = EngineAssetLocator.BuildAssetSlotPaths(webAssetsRoot);
-        var warns = new List<string>();
-
-        var resolved = EngineAssetLocator.ResolveRenderAssets(
-            primaryAssets,
-            renderAvailable: true,
-            logInfo: (_, _) => { },
-            logWarn: (_, msg) => warns.Add(msg));
-
-        Assert.Empty(warns);
-        Assert.Equal(Path.GetFullPath(webAssetsRoot), Path.GetFullPath(resolved.AssetsRootDir!));
+        var resolved = EngineAssetLocator.DiscoverAssets(webAssetsRoot);
+        Assert.Equal(Path.GetFullPath(webAssetsRoot), resolved.AssetsRootDir);
+        Assert.Equal(webField, resolved.Rmuc2027FieldGlbPath);
+        Assert.True(EngineAssetLocator.HasWebCompressedGlbExtensions(resolved.Rmuc2027FieldGlbPath));
     }
 
-    [Fact]
-    public void ResolveRenderAssets_ChecksRenderExeDirAssets_WhenPrimaryHasNoFieldGlb()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResolveRenderAssets_MissingOrEmptyPortableViewCannotInheritRenderSibling(bool exists)
     {
-        var emptyPrimaryRoot = Path.Combine(_tempRoot, "custom-layout", "empty-assets");
-        var customExeDir = Path.Combine(_tempRoot, "custom-layout", "native-bin");
-        var exeAssetsRoot = Path.Combine(customExeDir, "assets");
-        var fakeExe = Path.Combine(customExeDir, "render.exe");
-
-        var fallbackField = Path.Combine(exeAssetsRoot, "arenas", "rmuc2027_7v7", "field.glb");
-        Directory.CreateDirectory(emptyPrimaryRoot);
-        Directory.CreateDirectory(Path.GetDirectoryName(fallbackField)!);
+        var portable = Path.Combine(_tempRoot, "独立 Engine");
+        var empty = Path.Combine(portable, "assets");
+        var binary = Path.Combine(portable, "render");
+        var fakeExe = Path.Combine(binary, SimMaster.Core.Platform.PlatformServices.Executable("render"));
+        var siblingField = Path.Combine(binary, "assets", "arenas", "rmuc2027_7v7", "field.glb");
+        Directory.CreateDirectory(Path.GetDirectoryName(siblingField)!);
+        if (exists) Directory.CreateDirectory(empty);
         File.WriteAllText(fakeExe, "stub");
-        WriteMinimalGlb(fallbackField, "{\"asset\":{\"version\":\"2.0\"},\"extensionsRequired\":[\"EXT_meshopt_compression\",\"EXT_texture_webp\"]}");
+        WriteMinimalGlb(siblingField, "{\"asset\":{\"version\":\"2.0\"}}");
 
-        var primaryAssets = EngineAssetLocator.BuildAssetSlotPaths(emptyPrimaryRoot);
-        var warns = new List<string>();
+        using var logger = new RollingLogger(_tempRoot);
+        var view = EngineAssetLocator.DiscoverAssets(empty);
+        await using var manager = new RenderProcessManager(UserDataPaths.Resolve(portable, portable), view,
+            logger, new(), fakeExe);
+        Assert.Equal(empty, manager.AssetView.AssetsRootDir);
+        Assert.Null(manager.AssetView.Rmuc2027FieldGlbPath);
 
-        var resolved = EngineAssetLocator.ResolveRenderAssets(
-            primaryAssets,
-            renderAvailable: true,
-            logInfo: (_, _) => { },
-            logWarn: (_, msg) => warns.Add(msg),
-            renderExecutablePath: fakeExe);
-
-        Assert.Empty(warns);
-        Assert.Equal(Path.GetFullPath(exeAssetsRoot), Path.GetFullPath(resolved.AssetsRootDir!));
-    }
-
-    [Fact]
-    public void ResolveRenderAssets_WarnsOnlyWhenFieldGlbIsTrulyMissing()
-    {
-        var isolatedEmptyRoot = Path.Combine(_tempRoot, "isolated", "app", "web", "assets");
-        Directory.CreateDirectory(isolatedEmptyRoot);
-
-        var primaryAssets = EngineAssetLocator.BuildAssetSlotPaths(isolatedEmptyRoot);
-        var warns = new List<string>();
-
-        var resolved = EngineAssetLocator.ResolveRenderAssets(
-            primaryAssets,
-            renderAvailable: true,
-            logInfo: (_, _) => { },
-            logWarn: (_, msg) => warns.Add(msg));
-
-        Assert.Single(warns);
-        Assert.Equal(Path.GetFullPath(isolatedEmptyRoot), Path.GetFullPath(resolved.AssetsRootDir!));
+        // The renderer remains available for later authenticated asset sync.
+        var sync = AssetSlotLocator.FromRoot(Path.Combine(binary, "assets"));
+        manager.UpdateAssets(sync);
+        Assert.Same(sync, manager.AssetView);
+        Assert.Equal(siblingField, manager.AssetView.Rmuc2027FieldGlbPath);
     }
 
     [Theory]

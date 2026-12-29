@@ -209,11 +209,21 @@ public sealed class RenderLifecycleTests : IDisposable
 
         var next = await manager.ConfigureAsync(owner, req, ct);
         Assert.True(next.Running, next.Error);
-        Assert.NotNull(manager.AcceptTicket(next.Ticket));
+        var second = Assert.IsType<RenderTunnel>(manager.AcceptTicket(next.Ticket));
+        using var warmup = await RenderTunnelTests.SocketPair.Open(ct);
+        var nextPump = second.TunnelAsync(warmup.Server, ct);
         var excess = await manager.ConfigureAsync(owner, req, ct);
         Assert.False(excess.Running);
         Assert.Null(excess.Ticket);
         Assert.True(manager.GetStatus().Running);
+        Assert.Null(manager.GetStatus().Error);
+        await warmup.Client.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "cancel", ct);
+        var replacement = await manager.ConfigureAsync(owner, req, ct);
+        Assert.True(replacement.Running, replacement.Error);
+        Assert.NotNull(manager.AcceptTicket(replacement.Ticket));
+        await nextPump;
+        Assert.False(pump.IsCompleted);
+        Assert.Null(manager.AcceptTicket(next.Ticket));
         await pair.Client.SendAsync("""{"jsonrpc":"2.0","method":"session.shutdown"}"""u8.ToArray().AsMemory(),
             WebSocketMessageType.Text, true, ct);
         await pump;

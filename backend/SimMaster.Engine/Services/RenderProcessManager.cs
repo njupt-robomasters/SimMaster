@@ -35,11 +35,14 @@ public sealed class RenderProcessManager : IAsyncDisposable
         _renderLogs = renderLogs;
         _executablePath = !string.IsNullOrWhiteSpace(explicitExecutablePath)
             ? Path.GetFullPath(explicitExecutablePath) : paths.RenderExecutablePath;
-        _assets = ResolveAssets(assets, paths, _executablePath, logger);
+        _assets = assets;
     }
 
     // The asset view can be populated later via authenticated local HTTP Blob sync.
     public bool IsAvailable => PlatformServices.SupportsNativeRender && File.Exists(_executablePath);
+    // The same immutable view is used for render, sensors and simulation. The
+    // host alone discovers its initial root, including an empty portable install.
+    internal AssetSlotPaths AssetView => Volatile.Read(ref _assets);
     public void UpdateAssets(AssetSlotPaths assets) => Interlocked.Exchange(ref _assets, assets);
 
     internal RenderStatusDto BeginDiscovery()
@@ -72,7 +75,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
     {
         lock (_stateGate)
         {
-            var current = _sessions.LastOrDefault(s => !s.Revoked);
+            var current = _sessions.LastOrDefault(s => s.IsAvailable);
             return new RenderStatusDto(IsAvailable, current != null, current?.Width ?? 0, current?.Height ?? 0,
                 AdapterDetails: _adapters, Error: _error);
         }
@@ -100,16 +103,13 @@ public sealed class RenderProcessManager : IAsyncDisposable
             if (req.Width is < 64 or > 7680 || req.Height is < 64 or > 4320 || req.Width * req.Height > 8294400)
                 throw new ArgumentOutOfRangeException(nameof(req), "Invalid render dimensions");
 
-            // Mark stale leases closed under the same lock as ticket consumption.
-            Task[] unclaimed;
-            lock (_stateGate) unclaimed = _sessions.Where(s => !s.Claimed || s.Revoked).Select(s => s.StopAsync()).ToArray();
-            await Task.WhenAll(unclaimed).ConfigureAwait(false);
+            await ReclaimWarmupAsync(guard.Token).ConfigureAwait(false);
             lock (_stateGate)
             {
-                if (_sessions.Count >= 2) throw new InvalidOperationException("正在切换渲染器");
+                if (_sessions.Count >= 2) return GetStatus() with { Running = false, Error = "正在切换渲染器" };
             }
             guard.Token.ThrowIfCancellationRequested();
-            var view = Volatile.Read(ref _assets);
+            var view = AssetView;
             if (string.IsNullOrEmpty(view.AssetsRootDir) || !Directory.Exists(Path.Combine(view.AssetsRootDir, "arenas")))
                 throw new InvalidOperationException("场地资源未就绪");
 
@@ -136,6 +136,29 @@ public sealed class RenderProcessManager : IAsyncDisposable
             return GetStatus() with { Running = false };
         }
         finally { _launch.Release(); }
+    }
+
+    private async Task ReclaimWarmupAsync(CancellationToken ct)
+    {
+        // A cancelled warmup closes its data socket independently of the control
+        // socket. Give its close a chance to overtake an immediate next request.
+        Task? stopping = null;
+        lock (_stateGate)
+        {
+            if (_sessions.Count == 2 && _sessions.All(s => s.Claimed && s.IsAvailable))
+                stopping = Task.WhenAny(_sessions.Select(s => s.Stopping));
+        }
+        if (stopping != null)
+        {
+            try { await stopping.WaitAsync(TimeSpan.FromMilliseconds(300), ct).ConfigureAwait(false); }
+            catch (TimeoutException) { /* Both sessions may still be in use. Recheck under lock. */ }
+        }
+
+        // Stop marks a lease closed under the same lock as ticket consumption.
+        Task[] stale;
+        lock (_stateGate)
+            stale = _sessions.Where(s => !s.Claimed || !s.IsAvailable).Select(s => s.StopAsync()).ToArray();
+        await Task.WhenAll(stale).WaitAsync(ct).ConfigureAwait(false);
     }
 
     private ProcessStartInfo LaunchCommand(string assetsDir)
@@ -182,16 +205,5 @@ public sealed class RenderProcessManager : IAsyncDisposable
         if (_probe != null) await _probe.ConfigureAwait(false);
         _lifetime.Dispose();
         _launch.Dispose();
-    }
-
-    internal static AssetSlotPaths ResolveAssets(AssetSlotPaths view, UserDataPaths paths, string? executable,
-        RollingLogger? logger = null)
-    {
-        // A supplied view is immutable, including an empty view waiting for Blob sync.
-        // Never combine it with developer files or a different asset revision.
-        if (!string.IsNullOrEmpty(view.AssetsRootDir)) return view;
-        return EngineAssetLocator.ResolveRenderAssets(view, File.Exists(executable),
-            (category, message) => logger?.Info(category, message),
-            (category, message) => logger?.Warn(category, message), paths.AppRootDir, executable);
     }
 }

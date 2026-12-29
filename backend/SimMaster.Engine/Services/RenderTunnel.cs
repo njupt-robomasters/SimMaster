@@ -25,6 +25,7 @@ public sealed class RenderTunnel
     private Task? _completion;
     internal bool Revoked => _owner.Revoked.IsCancellationRequested;
     internal bool IsAvailable => !Revoked && !_stop.Task.IsCompleted && !_child.Exit.IsCompleted;
+    internal Task Stopping { get; }
     internal bool Claimed => Volatile.Read(ref _claimed) != 0;
     internal int Width { get; }
     internal int Height { get; }
@@ -33,6 +34,7 @@ public sealed class RenderTunnel
     internal RenderTunnel(RenderChild child, ControllerGrant owner, int width, int height)
     {
         _child = child;
+        Stopping = Task.WhenAny(_stop.Task, child.Exit);
         _owner = owner;
         Width = width;
         Height = height;

@@ -268,7 +268,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
     }
 
     [Fact]
-    public void RenderProcessManager_HonorsCompressedAndEmptyAssetViewsWithoutMixingRevisions()
+    public async Task RenderProcessManager_HonorsCompressedAndEmptyAssetViewsWithoutMixingRevisions()
     {
         var resourcesRoot = Path.Combine(_tempRoot, "packaged-render", "resources");
         var engineDir = Path.Combine(resourcesRoot, "runtime", "engine");
@@ -289,7 +289,9 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         var webAssets = EngineAssetLocator.BuildAssetSlotPaths(webAssetsRoot);
         var paths = SimMaster.Core.UserDataPaths.Resolve(appBaseDir: engineDir);
 
-        var resolved = RenderProcessManager.ResolveAssets(webAssets, paths, fakeExe);
+        using var log = new SimMaster.Core.RollingLogger(_tempRoot);
+        await using var manager = new RenderProcessManager(paths, webAssets, log, new(), fakeExe);
+        var resolved = manager.AssetView;
         Assert.Same(webAssets, resolved);
         Assert.Equal(webAssetsField, resolved.Rmuc2027FieldGlbPath);
         Assert.True(EngineAssetLocator.HasWebCompressedGlbExtensions(resolved.Rmuc2027FieldGlbPath));
@@ -298,13 +300,15 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         var empty = Path.Combine(_tempRoot, "待同步 资源");
         Directory.CreateDirectory(empty);
         var next = EngineAssetLocator.BuildAssetSlotPaths(empty);
-        Assert.Same(next, RenderProcessManager.ResolveAssets(next, paths, fakeExe));
+        manager.UpdateAssets(next);
+        Assert.Same(next, manager.AssetView);
         Assert.Null(next.Rmuc2027FieldGlbPath);
 
-        // A missing root can still use the packaged asset location.
+        // Even an unresolved view cannot borrow a previous revision from the package.
         var missing = next with { AssetsRootDir = null };
-        var fallback = RenderProcessManager.ResolveAssets(missing, paths, fakeExe);
-        Assert.Equal(webAssetsField, fallback.Rmuc2027FieldGlbPath);
+        await using var fresh = new RenderProcessManager(paths, missing, log, new(), fakeExe);
+        Assert.Same(missing, fresh.AssetView);
+        Assert.Null(fresh.AssetView.Rmuc2027FieldGlbPath);
     }
 
     private static void WriteMinimalGlb(string path, string json)
