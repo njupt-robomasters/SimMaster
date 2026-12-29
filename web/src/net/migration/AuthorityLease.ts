@@ -153,7 +153,7 @@ export class AuthorityLease {
     const bootstrap = uid === s.selfPublicId && peer === s.selfPeerId && before === 1 && !roster.previous;
     const previous = (roster.previous ?? roster.voters)
       .filter(([id, session]) => !((resigned || bootstrap) && uid === id && session === old))
-      .map(([id, session]): [string, string] => [id, pair && id === uid ? peer : session]);
+      .map(([id, session]): [string, string] => [id, pair && peer && id === uid ? peer : session]);
     if (peer === null) this.voters.delete(uid);
     else this.voters.set(uid, peer);
     if (this.voters.size > 2) this.originalPair = false;

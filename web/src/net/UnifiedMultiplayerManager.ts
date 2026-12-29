@@ -1,3 +1,4 @@
+import { ParticipantPresence, type ParticipantNotice } from './multiplayer/ParticipantPresence';
 import { RoomConnection, type AuthoritySignal } from './migration/RoomConnection';
 import { RoomDeparture, type DepartureMessage } from './migration/RoomDeparture';
 import { defaultSeatProfile } from '@/sim/seatVehicles';
@@ -151,7 +152,7 @@ export class UnifiedMultiplayerManager {
   private localPeerId = '';
   private pendingSeatRelay?: { host: string; nextHop: string; target: number; expires: number };
   // One hint per vacant seat, scoped to this host and arena. It never reserves a seat.
-  private readonly interruptedSeats = new Map<number, Pick<RoomMemberView, 'peerId' | 'publicPlayerId'>>();
+  private readonly interruptedSeats = new Map<number, Pick<RoomMemberView, 'publicPlayerId'>>();
   private activePeerIds = new Set<string>();
   private readonly lastPeerActivityMs = new Map<string, number>();
   private resumeRoomId?: string;
@@ -177,6 +178,8 @@ export class UnifiedMultiplayerManager {
   private readonly worldFrameListeners = new Set<(frame: WorldFrameMsg, robots: NormalizedRemoteRobotPose[], source: RemoteSyncSource, peerId: string) => void>();
   private readonly matchTickListeners = new Set<(tick: MatchTickMsg, peerId: string) => void>();
   private readonly checkpointListeners = new Set<(checkpoint: AuthoritativeRoomCheckpoint, appliedMatchTick?: MatchTickMsg) => void>();
+  private readonly presence = new ParticipantPresence();
+  private readonly presenceListeners = new Set<(event: ParticipantNotice) => void>();
   private readonly migrationEventListeners = new Set<(event: HostMigrationEvent) => void>();
   private readonly unsubscribers: Array<() => void> = [];
 
@@ -282,6 +285,7 @@ export class UnifiedMultiplayerManager {
       onDeparture: member => {
         const current = this.hostMigration.knowsVoter(member.publicPlayerId, member.peerId);
         if (!this.hostMigration.forgetVerifiedMember(member.peerId, member.publicPlayerId)) return;
+        if (current) this.presence.cancel(member.publicPlayerId);
         if (!current) {
           this.commitAndBroadcastHostState();
           return;
@@ -563,6 +567,11 @@ export class UnifiedMultiplayerManager {
   onWorldFrame(l: (frame: WorldFrameMsg, robots: NormalizedRemoteRobotPose[], source: RemoteSyncSource, peerId: string) => void): () => void { this.worldFrameListeners.add(l); return () => this.worldFrameListeners.delete(l); }
   onMatchTick(l: (tick: MatchTickMsg, peerId: string) => void): () => void { this.matchTickListeners.add(l); return () => this.matchTickListeners.delete(l); }
   onAuthoritativeCheckpoint(l: (checkpoint: AuthoritativeRoomCheckpoint, appliedMatchTick?: MatchTickMsg) => void): () => void { this.checkpointListeners.add(l); return () => this.checkpointListeners.delete(l); }
+  onParticipantPresence(listener: (event: ParticipantNotice) => void): () => void {
+    this.presenceListeners.add(listener);
+    return () => this.presenceListeners.delete(listener);
+  }
+
   onHostMigrationEvent(l: (event: HostMigrationEvent) => void): () => void { this.migrationEventListeners.add(l); return () => this.migrationEventListeners.delete(l); }
 
   async refreshDiscovery(): Promise<void> {
@@ -1168,6 +1177,7 @@ export class UnifiedMultiplayerManager {
     if (target.publicPlayerId && target.isVerifiedIdentity) {
       this.stateSync.membership.kick(target.publicPlayerId);
     }
+    this.presence.cancel(target.publicPlayerId);
     this.departures.remember(target);
     this.sendEnvelope({ membershipEnded: { code } }, peerId);
     this.peerAuth.handlePeerLeave(peerId);
@@ -1431,6 +1441,7 @@ export class UnifiedMultiplayerManager {
     if (!reclaim) this.replacedRoom = undefined;
     this.joinAttempt = undefined;
     this.departures.clear();
+    this.presence.clear();
     this.connection.clear();
     this.signalingUnavailable = false;
     this.password = undefined;
@@ -1505,7 +1516,7 @@ export class UnifiedMultiplayerManager {
     for (const unsub of this.unsubscribers) unsub();
     this.unsubscribers.length = 0;
     this.stateListeners.clear(); this.envelopeListeners.clear();
-    this.worldFrameListeners.clear(); this.matchTickListeners.clear(); this.checkpointListeners.clear(); this.migrationEventListeners.clear();
+    this.worldFrameListeners.clear(); this.matchTickListeners.clear(); this.checkpointListeners.clear(); this.migrationEventListeners.clear(); this.presenceListeners.clear();
   }
 
   private isInActiveRoom(): boolean {
@@ -1824,7 +1835,21 @@ export class UnifiedMultiplayerManager {
   private tickConnection(): void {
     if (!this.isInActiveRoom() || !this.joinConfirmedByHost) return;
     this.connection.tick(this.getSignalingDiagnostics(), this.signalingUnavailable);
+    this.publishPresence();
     this.syncConnectionNotice();
+  }
+
+  private publishPresence(): void {
+    const { isHost, roomId, members } = this.snapshot;
+    if (!isHost || !roomId || this.hostMigration.isMutationFrozen()) return;
+    this.presence.flush(this.nowFn(), roomId, this.hostMigration.getSnapshot().authorityEpoch, event => {
+      const bytes = encodeMigrationFrame(event);
+      for (const member of members) {
+        if (member.isOnline && member.isVerifiedIdentity && member.peerId !== this.getSelfPeerId() &&
+            member.publicPlayerId !== event.publicPlayerId) this.sendRawChannelBytes(3, bytes, member.peerId, false);
+      }
+      safeNotifyListeners(this.presenceListeners, l => l(event));
+    });
   }
 
   private syncConnectionNotice(): void {
@@ -2040,7 +2065,8 @@ export class UnifiedMultiplayerManager {
     this.stateSync.membership.remember(departed);
     if (this.snapshot.isHost && reason === 'loss') this.departures.remember(departed);
     if (reason === 'loss' && this.snapshot.isHost && departed?.isVerifiedIdentity && departed.role === 0 && departed.robotId > 0) {
-      this.interruptedSeats.set(departed.robotId, { peerId, publicPlayerId: departed.publicPlayerId });
+      this.presence.interrupt(departed, this.nowFn());
+      this.interruptedSeats.set(departed.robotId, { publicPlayerId: departed.publicPlayerId });
     }
     if (departed && departed.robotId > 0) {
       this.remoteSync.removeRobot(departed.robotId);
@@ -2757,11 +2783,11 @@ export class UnifiedMultiplayerManager {
   /** Reapply only after proof verification, before publishing the first rejoin checkpoint. */
   private restoreInterruptedSeats(members: RoomMemberView[]): void {
     for (const [robotId, previous] of this.interruptedSeats) {
-      const index = members.findIndex(m => m.isOnline && m.isVerifiedIdentity && m.peerId === previous.peerId);
+      const index = members.findIndex(m => m.isOnline && m.isVerifiedIdentity && m.publicPlayerId === previous.publicPlayerId);
       if (index < 0) continue;
       this.interruptedSeats.delete(robotId);
       const member = members[index];
-      if (member.publicPlayerId !== previous.publicPlayerId || member.robotId ||
+      if (member.robotId ||
           (!this.snapshot.rules.allowDirectControl && !member.hasLocalEngine) ||
           !isRobotSeatAvailableInArena(this.snapshot.arenaId, robotId, this.snapshot.rules) ||
           members.some(m => m.isOnline && m.robotId === robotId)) continue;
@@ -2785,6 +2811,7 @@ export class UnifiedMultiplayerManager {
     }
     // Publish a single roster change. Do not evict the robot, clear its sync history
     // or allocate a new joinSeq while the projectile stream is still in flight.
+    this.presence.cancel(previous.publicPlayerId);
     this.departures.remember(previous);
     this.stateSync.membership.replace(previous.peerId, previous.publicPlayerId);
     this.stateSync.membership.reclaim(next);
@@ -2854,6 +2881,7 @@ export class UnifiedMultiplayerManager {
         const verified = this.snapshot.members.find((m) => m.peerId === peerId && m.isVerifiedIdentity);
         if (verified?.publicPlayerId) {
           this.hostMigration.confirmRejoinedMember(peerId, verified.publicPlayerId);
+          this.presence.verified(verified);
           if (!verified.joinSeq) {
             const joinSeq = this.stateSync.getAuthorityFence().metaRevision + 1;
             this.updateSnapshot({ members: this.snapshot.members.map((m) => m === verified ? { ...m, joinSeq } : m) });
@@ -2905,6 +2933,14 @@ export class UnifiedMultiplayerManager {
         handleMigrationControl: async (p, m) => {
           if (m.type === 'room_turn_credentials') {
             if (channel === 3 && !fromOverlay && effectiveBytes === bytes) this.receiveRoomTurn(p, m);
+            return;
+          }
+          if (m.type === 'participant_presence') {
+            const authority = this.hostMigration.getSnapshot();
+            if (channel === 3 && !fromOverlay && !this.snapshot.isHost && this.joinConfirmedByHost &&
+                p === authority.actingHostPeerId && this.presence.accept(m, this.snapshot.roomId, authority.authorityEpoch)) {
+              safeNotifyListeners(this.presenceListeners, l => l(m));
+            }
             return;
           }
           if (m.type === 'member_departure' || m.type === 'departure_ack') {
@@ -3187,6 +3223,7 @@ export class UnifiedMultiplayerManager {
     const wasHost = this.snapshot.isHost;
     if (patch.isHost === false || (patch.arenaEpoch !== undefined && patch.arenaEpoch !== this.snapshot.arenaEpoch)) {
       this.interruptedSeats.clear();
+      if (wasHost) this.presence.clear();
     }
     this.snapshot = { ...this.snapshot, ...patch };
     if (patch.members) {

@@ -1,3 +1,4 @@
+import type { ParticipantNotice } from '../multiplayer/ParticipantPresence';
 import type { SessionReceipt } from './SessionTransfer';
 import type { DepartureMessage } from './RoomDeparture';
 import type { AuthorityRoster, LeaseCertificate, LeaseRequest, LeaseVote } from './AuthorityLease';
@@ -285,7 +286,7 @@ export interface HostStepDownMessage {
 }
 
 export type MigrationControlMessage =
-  | LeaseRequest | LeaseVote | SessionReceipt
+  | LeaseRequest | LeaseVote | SessionReceipt | ParticipantNotice
   | MeshReachabilityMessage
   | HostHeartbeatMessage
   | HostCheckpointMessage
@@ -302,7 +303,7 @@ export type MigrationControlMessage =
   | FormationUpdateMessage;
 
 const VALID_MIGRATION_TYPES = new Set<MigrationControlMessage['type']>([
-  'authority_lease', 'authority_vote', 'session_receipt',
+  'authority_lease', 'authority_vote', 'session_receipt', 'participant_presence',
   'mesh_reachability',
   'host_heartbeat',
   'host_checkpoint',

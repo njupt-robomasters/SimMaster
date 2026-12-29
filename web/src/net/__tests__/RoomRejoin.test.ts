@@ -1,3 +1,5 @@
+import { ParticipantPresence } from '../multiplayer/ParticipantPresence';
+import { formatParticipantNotice } from '@/i18n/formatRefereeNotice';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IdentityService } from '@/identity/IdentityService';
 import { WebLocalSession } from '@/sim/WebLocalSession';
@@ -60,6 +62,83 @@ function member(mp: UnifiedMultiplayerManager, peerId: string) {
 }
 
 describe('Automatic room rejoin', () => {
+  it('suppresses spectators, unverified users, hiccups, intentional departure and stale presence frames', async () => {
+    const { host } = await room();
+    const notices = new ParticipantPresence();
+    const emit = vi.fn();
+    const spectator = member(host.mp, 'peer-B')!;
+    const driver = { ...spectator, role: 0, robotId: 3 };
+    notices.interrupt(spectator, 0);
+    notices.interrupt({ ...driver, isVerifiedIdentity: false }, 0);
+    notices.flush(3000, 'room', 1, emit);
+    notices.interrupt(driver, 4000);
+    notices.verified(driver);
+    notices.flush(7000, 'room', 1, emit);
+    notices.interrupt(driver, 8000);
+    notices.cancel(driver.publicPlayerId);
+    notices.flush(11000, 'room', 1, emit);
+    expect(emit).not.toHaveBeenCalled();
+    notices.interrupt(driver, 12000);
+    notices.flush(14000, 'room', 1, emit);
+    const event = emit.mock.calls[0][0];
+    expect(notices.accept(event, 'elsewhere', 1)).toBe(false);
+    expect(notices.accept(event, 'room', 2)).toBe(false);
+    expect(notices.accept(event, 'room', 1)).toBe(true);
+    expect(notices.accept(event, 'room', 1)).toBe(false);
+  });
+
+  it('reports a verified driver once per disruption to the host and connected observers', async () => {
+    const { host, guest, bus, advance, client, rejoin } = await room();
+    const { mp: observer } = await client('observer');
+    await observer.joinRoomByCode(code);
+    await vi.waitFor(() => expect(observer.getSnapshot().status).toBe('connected'));
+    guest.mp.selectSeat(103, 0, 'wheel_leg');
+    await vi.waitFor(() => expect(member(host.mp, 'peer-B')?.robotId).toBe(103));
+    const { publicPlayerId, displayName, profileId } = member(host.mp, 'peer-B')!;
+    const local = vi.fn(), remote = vi.fn();
+    host.mp.onParticipantPresence(local);
+    observer.onParticipantPresence(remote);
+    bus.endpoints.delete('peer-B');
+    for (const key of ['observer', 'host-A']) {
+      for (const leave of bus.endpoints.get(key)!.leaveListeners) leave('peer-B');
+    }
+    for (let i = 0; i < 10 && member(host.mp, 'peer-B'); i++) {
+      advance(1000);
+      observer.tickSelfHealing();
+      host.mp.tickSelfHealing();
+      await new Promise(resolve => setTimeout(resolve, 12));
+    }
+    expect(member(host.mp, 'peer-B')).toBeUndefined();
+    advance(1900);
+    host.mp.tickSelfHealing();
+    expect(local).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(host.mp.getSnapshot().isHost).toBe(true));
+    advance(150);
+    host.mp.tickSelfHealing();
+    host.mp.tickSelfHealing();
+    expect(local).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(remote).toHaveBeenCalledTimes(1));
+    expect(local.mock.calls).toEqual(remote.mock.calls);
+    const lost = local.mock.calls[0][0];
+    expect(lost).toMatchObject({ kind: 'lost', robotId: 103, displayName, publicPlayerId, profileId });
+    expect(formatParticipantNotice(lost, 'zh-CN')).toBe('蓝 3 步兵 · ' + displayName + ' 断开连接');
+    const fresh = await rejoin('fresh-driver');
+    await vi.waitFor(() => expect(member(fresh, 'fresh-driver')?.robotId).toBe(103));
+    await vi.waitFor(() => {
+      host.mp.tickSelfHealing();
+      expect(remote).toHaveBeenCalledTimes(2);
+    });
+    expect(local.mock.calls).toEqual(remote.mock.calls);
+    const restored = local.mock.calls[1][0];
+    expect(restored).toMatchObject({ kind: 'restored', robotId: 103, publicPlayerId, profileId });
+    expect(formatParticipantNotice(restored, 'en-US')).toBe('Blue 3 Infantry · ' + displayName + ' reconnected');
+    await fresh.leaveRoom();
+    await observer.leaveRoom();
+    advance(3000);
+    host.mp.tickSelfHealing();
+    expect(local).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps in-flight hits and floor pellets distinct when the same seat fires local shot 1 again after refresh', async () => {
     const { host, guest, client, rejoin } = await room();
     const viewer = await client('viewer');

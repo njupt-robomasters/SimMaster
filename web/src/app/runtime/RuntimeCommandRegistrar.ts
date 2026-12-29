@@ -16,7 +16,7 @@ import type { AssetManager } from '@/assets';
 import { EngineAssetSyncError } from './EngineAssetBinding';
 import { LAUNCHER_FIELDS, selectedLauncherPatch } from '@/sim/launcherSettings';
 import { audioManager } from '@/audio';
-import { formatRefereeNotice, formatRefereeRobotLabel } from '@/i18n/formatRefereeNotice';
+import { formatParticipantNotice, formatRefereeNotice, formatRefereeRobotLabel } from '@/i18n/formatRefereeNotice';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { identityService } from '@/identity';
 import { logUserAction, offlineLogger } from '@/logging';
@@ -1376,11 +1376,8 @@ export function formatHostMigrationToastZh(
     case 'owner-return-rejected':
       return { kind: 'warning', message: '房主身份校验未通过，已保持当前房主' };
     case 'degraded-partial-mesh':
-      // The local disconnect is already surfaced by lastError.
-      if (evt.message === 'ROOM_QUORUM_LOST') return null;
-      if (evt.message === 'ROOM_MEMBERS_DISCONNECTED') {
-        return { kind: 'warning', message: '部分成员断连，正在重连…' };
-      }
+      // The authority publishes verified driver interruptions independently of mesh diagnostics.
+      if (evt.message === 'ROOM_QUORUM_LOST' || evt.message === 'ROOM_MEMBERS_DISCONNECTED') return null;
       return { kind: 'warning', message: '部分成员连接不稳定，正在尝试重连' };
     case 'ice-restart-requested':
       return null;
@@ -1592,6 +1589,12 @@ export function bindMultiplayerStoreSync(
   if (Array.isArray(initialSnap?.directory) && initialSnap.directory.length > 0) {
     useAppStore.getState().setRooms(initialSnap.directory);
   }
+
+  multiplayer.onParticipantPresence?.(event => {
+    const state = useAppStore.getState();
+    state.pushToast(event.kind === 'lost' ? 'warning' : 'success', formatParticipantNotice(event, state.language),
+      4000, 'room:presence:' + event.publicPlayerId);
+  });
 
   multiplayer.subscribe((mpSnap) => {
     const s = useAppStore.getState();
