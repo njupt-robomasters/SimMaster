@@ -836,7 +836,7 @@ describe('LocalClockIsolator & WebLocalSession — Slow-Host Local-Only Slowdown
 
     // 7. Arena switch to 42mm Heavy (#1) clears speed to 0 ('-') and applies speed spread to 42mm shots
     await session.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', 1);
-    session.setRobotParameters({ projectileMuzzleSpeedMps: 24.0, projectileSpeedRangeMps: 1.0, dispersionDistanceM: 10 });
+    session.setRobotParameters({ projectileMuzzleSpeedMps: 16.0, projectileSpeedRangeMps: 1.0, dispersionDistanceM: 10 });
     expect(session.getLatestMatchSnapshot().muzzleSpeedMps).toBe(0);
     const heavyStart = firedShots.length;
     const releaseInput = { ...fireInput, firePrimary: false };
@@ -849,8 +849,8 @@ describe('LocalClockIsolator & WebLocalSession — Slow-Host Local-Only Slowdown
     const heavyShots = firedShots.slice(heavyStart);
     expect(heavyShots.length).toBe(6);
     for (const s of heavyShots) {
-      expect(s.speed).toBeGreaterThanOrEqual(14.5);
-      expect(s.speed).toBeLessThanOrEqual(15.5);
+      expect(s.speed).toBeGreaterThanOrEqual(15.5);
+      expect(s.speed).toBeLessThanOrEqual(16.5);
     }
     expect(new Set(heavyShots.map((s) => Math.round(s.speed * 10000) / 10000)).size).toBeGreaterThanOrEqual(4);
 

@@ -2353,6 +2353,7 @@ export class WebLocalSession implements ISimulationSession {
           this.physics.getArenaCollider(),
           camOut.mainCamera,
           viewportAspect,
+          this.ballistics.config,
         ),
       );
       this.lastAutoAim = aimRes.solution;

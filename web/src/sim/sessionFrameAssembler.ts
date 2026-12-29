@@ -454,6 +454,7 @@ export function buildAutoAimUpdateParams(
   colliderOverride?: IArenaBallisticsCollider | null,
   activeCameraPose?: RenderCameraPose | null,
   viewportAspect?: number,
+  ballisticsSettings?: WebAutoAimUpdateParams['ballisticsSettings'],
 ): WebAutoAimUpdateParams {
   const isHeavy = resolveWeaponAmmoType(shooterId, localManifest) === '42mm';
   const aimCam = activeCameraPose ?? mounts.industrialCamera ?? mounts.fpvCamera;
@@ -470,6 +471,7 @@ export function buildAutoAimUpdateParams(
     active: true,
     shooterId,
     isHeavy42mm: isHeavy,
+    ballisticsSettings,
     projectileSpeedMps: resolveMuzzleSpeedMps(isHeavy, parameters),
     currentYawRad: localState.gimbalWorldYawRad,
     currentPitchRad: localState.gimbalPitchRad,

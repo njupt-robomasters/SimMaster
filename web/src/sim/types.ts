@@ -22,6 +22,8 @@ export interface RobotParameters {
   autoAimFovDeg: number;
 }
 
+export const DEFAULT_42MM_MUZZLE_SPEED_MPS = 16.0;
+
 export const DEFAULT_ROBOT_PARAMETERS: RobotParameters = {
   directControlMoveSpeedMps: 3.5,
   directControlSpinRateRadS: 12.5,

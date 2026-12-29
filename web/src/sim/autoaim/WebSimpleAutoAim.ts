@@ -1,5 +1,5 @@
 import type { Vec3Tuple } from '@/contracts';
-import type { AutoAimMode } from '../types';
+import { DEFAULT_42MM_MUZZLE_SPEED_MPS, type AutoAimMode } from '../types';
 import {
   addVec3,
   clamp,
@@ -42,7 +42,7 @@ import {
 export const WEB_AUTO_AIM_DEFAULT_FOV_DEG = DEFAULT_AUTO_AIM_FOV_DEG;
 export const WEB_AUTO_AIM_DEFAULT_MAX_RANGE_M = 32.0;
 export const WEB_AUTO_AIM_17MM_SPEED_MPS = 25.0;
-export const WEB_AUTO_AIM_42MM_SPEED_MPS = 15.0;
+export const WEB_AUTO_AIM_42MM_SPEED_MPS = DEFAULT_42MM_MUZZLE_SPEED_MPS;
 const AUTO_AIM_MAX_FLIGHT_SEC = 4.0;
 const RUNE_TEN_RING_RADIUS_M = 0.015;
 
