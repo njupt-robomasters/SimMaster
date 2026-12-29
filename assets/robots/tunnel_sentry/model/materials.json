@@ -134,13 +134,13 @@
       "partId": "pitch2_link",
       "materialGroup": "cnc"
     },
-    "pitch2_link.sensor_body": {
-      "partId": "pitch2_link",
-      "materialGroup": "sensor_body"
-    },
     "pitch2_link.plate": {
       "partId": "pitch2_link",
       "materialGroup": "plate"
+    },
+    "pitch2_link.sensor_body": {
+      "partId": "pitch2_link",
+      "materialGroup": "sensor_body"
     },
     "pitch2_link.motor": {
       "partId": "pitch2_link",

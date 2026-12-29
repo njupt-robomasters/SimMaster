@@ -3,6 +3,8 @@ import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
+QUANTIZATION_MM = .025
+
 
 def components(points, faces):
     """Join CAD seams across normal/UV splits. A shared vertex alone is not a part connection."""
@@ -11,10 +13,42 @@ def components(points, faces):
     a, b = f.ravel(), np.roll(f, -1, axis=1).ravel()
     keys = np.minimum(a, b) * len(points) + np.maximum(a, b)
     order = keys.argsort(kind='stable')
-    shared = np.flatnonzero((np.diff(keys[order]) == 0) & (a[order[:-1]] != b[order[:-1]]))
-    rows, cols = order[shared] // 3, order[shared + 1] // 3
-    graph = coo_matrix((np.ones(len(rows), dtype=np.uint8), (rows, cols)), shape=(len(faces), len(faces)))
-    _, labels = connected_components(graph, directed=False)
+    same = np.diff(keys[order]) == 0
+    shared = same & (a[order[:-1]] != b[order[:-1]])
+
+    def groups(joins):
+        rows, cols = order[:-1][joins] // 3, order[1:][joins] // 3
+        graph = coo_matrix((np.ones(len(rows), dtype=np.uint8), (rows, cols)), shape=(len(faces), len(faces)))
+        return connected_components(graph, directed=False)[1]
+
+    # Two closed solids can touch along an entire edge. First weld only unambiguous
+    # pairs, then reconnect open fragments of a simplified or duplicated mesh.
+    # A triangle collapsed to a line after quantization contributes two
+    # incidences, but no extra solid. Keep it attached to the original surface.
+    collapsed = (a == b).reshape(-1, 3).any(axis=1)
+    edge_id = np.cumsum(np.r_[False, ~same])
+    degree = np.bincount(edge_id, weights=~collapsed[order // 3])
+    junction = same & (degree[edge_id[:-1]] > 2)
+    ordinary = shared & ~junction
+    labels = groups(ordinary)
+    if junction.any():
+        pending = ~(np.r_[ordinary, False] | np.r_[False, ordinary])
+        incident = order[pending & (a[order] != b[order])]
+        _, edge = np.unique(keys[incident], return_inverse=True)
+        balance = coo_matrix((np.where(a[incident] < b[incident], 1, -1),
+                              (labels[incident // 3], edge))).tocsr()
+        balance.eliminate_zeros()
+        # A double-sided face can cancel every edge but encloses no material.
+        xyz = points[faces].astype(np.float64, copy=False)
+        cross = np.cross(xyz[:, 1] - xyz[:, 0], xyz[:, 2] - xyz[:, 0])
+        volume6 = np.bincount(labels, np.einsum('ij,ij->i', xyz[:, 0], cross))
+        area2 = np.bincount(labels, np.linalg.norm(cross, axis=1))
+        open_part = (np.bincount(labels) < 4) | (np.abs(volume6) <= QUANTIZATION_MM * area2)
+        open_part[:balance.shape[0]] |= np.diff(balance.indptr) != 0
+        original = groups(shared)
+        preserve = np.zeros(original.max() + 1, dtype=bool)
+        preserve[original[open_part[labels]]] = True
+        _, labels = np.unique(np.where(preserve[original], original, len(faces) + labels), return_inverse=True)
     return np.split(np.argsort(labels, kind='stable'), np.cumsum(np.bincount(labels))[:-1])
 
 
@@ -90,8 +124,9 @@ def side_cut(triangles, axis, facing, tolerance):
     uv, z, sign = uv[usable], triangles[keep][usable] @ axis, facing[keep][usable]
     tree = shapely.STRtree(shapely.polygons(uv))
     probes = uv.mean(axis=1)
-    # A fraction of the stock thickness, capped to keep millimetre-scale bores visible.
-    radius = min(.5, .2 * np.ptp(z))
+    # Probe both sides of narrow rail grooves and transverse roller seats.
+    # Six quantization steps reject isolated slivers without spanning a slot.
+    radius = min(6 * tolerance, .2 * np.ptp(z))
     for dx, dy in ((0, 0), (1, 0), (0, 1), (-1, 0), (0, -1), (.7, .7), (-.7, .7), (-.7, -.7), (.7, -.7)):
         selected = _layered(tree, uv, z, sign, probes + radius * np.array([dx, dy]), tolerance)
         if not len(selected):
@@ -206,7 +241,7 @@ def turned_hardware(triangles, axis, tolerance):
     return False
 
 
-def machining(triangles, tolerance=.025):
+def machining(triangles, tolerance=QUANTIZATION_MM):
     """Classify one connected, outward-wound solid in millimetres."""
     # Multiple CAD exports can occupy exactly the same space. Deduplicate
     # solely in the analysis copy; every original face is retained on export.
@@ -231,9 +266,13 @@ def machining(triangles, tolerance=.025):
     if thickness < tolerance:
         return 'plate', 'sheet'
     # Require an opposing stock pair, not just parallel faces on an internal rib.
-    end = max(2 * tolerance, thickness * .07)
+    # On thin quantized sheets a simplified corner can leave one vertex off
+    # the stock plane. Accept an edge only on a nearly parallel triangle.
+    thin = thickness < .12 * np.sqrt(np.dot(area, np.abs(facing)) / 4)
+    end = max(2 * tolerance, thickness * (.10 if thin else .07))
     for limit in (heights.min(), heights.max()):
-        cap = np.max(abs(heights - limit), axis=1) < end
+        close = np.count_nonzero(abs(heights - limit) < end, axis=1)
+        cap = (close == 3) | (thin & (close == 2) & (np.abs(facing) > .99))
         if area[cap].sum() < .012 * area.sum():
             return 'cnc', 'stepped profile'
     if side_opening(triangles, normals, facing, tolerance):

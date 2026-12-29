@@ -83,6 +83,36 @@ class MachiningTest(unittest.TestCase):
         _, points, faces = mesh('cnc', cube, cube + [10, 10, 10])
         self.assertEqual(2, len(components(points, faces)))
 
+    def test_closed_solids_sharing_only_an_edge_keep_separate_finishes(self):
+        cube = box([10, 10, 10])
+        _, points, faces = mesh('plate', cube, cube + [10, 10, 0])
+        self.assertEqual([12, 12], sorted(map(len, components(points, faces))))
+
+    def test_collapsed_triangle_does_not_join_the_neighboring_solid(self):
+        cube = box([10, 10, 10])
+        collapsed = cube[:1, [0, 1, 1]]
+        _, points, faces = mesh('plate', cube, cube + [10, 10, 0], collapsed)
+        groups = components(points, faces)
+        self.assertEqual([12, 13], sorted(map(len, groups)))
+        np.testing.assert_array_equal(np.sort(np.concatenate(groups)), np.arange(25))
+
+    def test_shared_seam_with_a_flat_duplicate_does_not_create_a_new_solid(self):
+        cube = box([12, 9, 2])
+        _, points, faces = mesh('plate', cube, cube[:1], cube[:1, ::-1])
+        self.assertEqual([14], list(map(len, components(points, faces))))
+
+    def test_narrow_external_groove_is_not_an_axial_counterbore(self):
+        shaft = revolution([(8, -18), (19, -18), (19, -5), (18.1, -5),
+                            (18.1, -3), (19, -3), (19, 18), (8, 18)], count=64)
+        rotate = Rotation.from_rotvec([.35, -.65, 1.1]).as_matrix()
+        for shape in (shaft, shaft @ rotate, shaft[:, ::-1] * [1, -1, 1]):
+            self.assertEqual('cnc', machining(shape)[0])
+
+    def test_sheet_with_one_outlying_corner_still_has_two_stock_faces(self):
+        sheet = revolution([(4, -.75), (40, -.75), (40, .75), (4, .75)])
+        sheet[(sheet == [40, 0, .75]).all(axis=2)] = [40, 0, .89]
+        self.assertEqual('plate', machining(sheet)[0])
+
     def test_side_slot_and_small_hardware(self):
         slot = revolution([(3, -6), (40, -6), (40, -3), (35, -3), (35, 3), (40, 3), (40, 6), (3, 6)])
         self.assertEqual('cnc', machining(slot)[0])
@@ -93,6 +123,21 @@ class MachiningTest(unittest.TestCase):
             self.assertEqual(('cnc', 'turned hardware'), machining(part))
         self.assertEqual('plate', machining(box([12, 12, 2]))[0])
         self.assertEqual('plate', machining(box([6, 7, 80]))[0])
+
+    def test_armor_inserts_follow_the_mount_but_the_backing_plate_does_not(self):
+        # Normal along Y, tilted up 15 degrees. The housing extends behind the front face.
+        rot = Rotation.from_euler('x', 15, degrees=True).as_matrix()
+        front = np.array([0., 275., 4.])
+        mount = dict(parentLink='base', localPosMj=front / 1000, outwardNormalMj=rot[:, 1])
+        profile = {'mounts': {'armor': [mount]}}
+        insert = box([34, 2.8, 44]) + [47.5, -12, 38]
+        backing = box([44, 1, 100]) + [47.5, -20, 0]
+        source = mesh('plate', insert @ rot.T + front, backing @ rot.T + front)
+        groups, = classify_link([source], profile, 'base')
+        np.testing.assert_array_equal(groups['armor_body'], np.arange(12))
+        np.testing.assert_array_equal(groups['plate'], np.arange(12, 24))
+        other, = classify_link([source], profile, 'turret')
+        self.assertNotIn('armor_body', other)
 
     def test_controller_sockets_belong_to_their_device_only(self):
         socket = box([7.5, 7.3, 1.6])

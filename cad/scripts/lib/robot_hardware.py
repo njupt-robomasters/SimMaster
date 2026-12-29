@@ -154,8 +154,33 @@ def transmitter_parts(parts, housings, meshes):
                     pair[0].group, pair[0].reason = 'armor_body', 'transmitter cable'
 
 
+def armor_frames(mounts, link):
+    """Map link coordinates (mm) into the impact face's depth, lateral and vertical axes."""
+    for mount in mounts.get('armor', []):
+        if mount['parentLink'] != link:
+            continue
+        normal = np.asarray(mount['outwardNormalMj'], dtype=float)
+        lateral = np.cross([0, 0, 1], normal)
+        lateral /= np.linalg.norm(lateral)
+        yield np.asarray(mount['localPosMj']) * 1000, np.column_stack(
+            (normal, lateral, np.cross(normal, lateral)))
+
+
+def in_armor_module(part, points, faces, frames):
+    # The load cells, fasteners and side strips are inside the 141 x 135 mm
+    # housing. Check the entire solid, so external backing plates stay editable.
+    for origin, axes in frames:
+        if np.any(np.abs((part.center - origin) @ axes + [9.5, 0, 0]) > [12, 72, 69]):
+            continue
+        local = (points[np.unique(faces[part.faces])] - origin) @ axes
+        if np.all(abs(local + [9.5, 0, 0]) <= [10, 71, 68]):
+            return True
+    return False
+
+
 def identify(parts, meshes, mounts, link, authored, wheel):
     """Recognise hardware in a whole rigid link, including across original material seams."""
+    frames = list(armor_frames(mounts, link))
     rear = mounts.get('rearLed')
     launch = mounts.get('muzzle', {}).get('mountLink') == link
     rings, drives, housings = [], [], []
@@ -163,6 +188,9 @@ def identify(parts, meshes, mounts, link, authored, wheel):
         hint, points, faces = meshes[part.primitive]
         if authored and hint in FINISHES:
             part.group, part.reason = hint, 'authored hardware'
+            continue
+        if in_armor_module(part, points, faces, frames):
+            part.group, part.reason = 'armor_body', 'armor module'
             continue
         size = np.sort(part.size)
         if rear and link == rear['mountLink']:
