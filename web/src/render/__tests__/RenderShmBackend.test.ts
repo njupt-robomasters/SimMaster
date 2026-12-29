@@ -305,6 +305,12 @@ describe('Render Protocol v2', () => {
     const packet = listener.mock.calls[0][0];
     expect(packet).toMatchObject({ seq: 31, timestampNs: 4356000000n, codec: 'rgba', width: 64, height: 64 });
     expect(packet.payload.buffer).toBe(bytes.buffer);
+    source.configure({ ...config, width: 1920, height: 1080 });
+    peer.image();
+    render();
+    expect(peer.commands('settings.apply').at(-1)?.industrial).toMatchObject({ width: 1440, height: 1080 });
+    peer.onmessage!(event);
+    expect(listener).toHaveBeenCalledOnce();
     source.configure({ ...config, enabled: false });
     peer.onmessage!(event);
     expect(listener).toHaveBeenCalledOnce();

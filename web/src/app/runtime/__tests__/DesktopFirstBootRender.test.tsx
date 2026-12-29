@@ -13,7 +13,7 @@ import {
 } from '@/contracts';
 import { AssetManager } from '@/assets';
 import { RenderShmBackend } from '@/render/RenderShmBackend';
-import { canvasFixture, RenderPeer } from '@/render/__tests__/nativeRenderFixture';
+import { canvasFixture, gpu, RenderPeer } from '@/render/__tests__/nativeRenderFixture';
 import { createSampleFrame } from '@/render/__tests__/renderFrameFixture';
 import { I18nProvider } from '@/i18n';
 import {
@@ -457,7 +457,17 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
       expect(useAppStore.getState().renderStatus).not.toHaveProperty('ticket');
       expect(readUserPreferences().activeRenderBackendId).toBe('render-shm');
       backend.render(frame);
+      const discovered = { ...gpu, name: 'Discovered GPU' };
+      server.activeSockets.at(-1)!.onmessage!({ data: JSON.stringify({
+        type: 'render.status',
+        payload: { available: true, running: true, width: 99, height: 66, adapterDetails: [discovered] },
+      }) });
+      peer.notify('load.progress', { stage: 'shaders', progress: 0.02 });
+      expect(useAppStore.getState().renderStatus).toMatchObject({
+        adapterDetails: [discovered], running: false, width: 96, height: 64,
+      });
       peer.ready();
+      expect(useAppStore.getState().renderStatus.adapterDetails).toEqual([gpu]);
       expect(open).toHaveBeenCalledOnce();
       const raw = { width: 96, height: 64, format: 'bgra8', pixels: new Uint8Array(96 * 64 * 4) };
       const epoch = BigInt(peer.init.switchEpoch) << 32n;
@@ -519,7 +529,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     }
   });
 
-  it('5) QuickGraphicsPopover & getRenderBackendOptions keep 本地渲染器 clickable with connecting hint during Electron cold boot (never misleads with 需下载桌面端)', () => {
+  it('5) QuickGraphicsPopover & getRenderBackendOptions keep 本地渲染器 clickable with connecting hint during Electron cold boot (never misleads with 需下载桌面端)', async () => {
     const coldElectronCaps = {
       ...DEFAULT_WEB_CAPABILITIES,
       isElectronShell: true,
@@ -540,7 +550,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     hostEl = document.createElement('div');
     document.body.appendChild(hostEl);
     root = createRoot(hostEl);
-    act(() => {
+    await act(async () => {
       root!.render(
         <I18nProvider language="zh-CN">
           <QuickGraphicsPopover onClose={() => {}} />
@@ -565,6 +575,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
   });
 
   it('6) SimMasterRuntime starts probeSilently right after bind() (in parallel with startup asset orchestration) and full-reload-updated in Electron preserves GPU preference/adapter without triggering saveGpuPreference or pendingGpuRestart', async () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
     // Seed an older desktop build stamp so SimMasterRuntime enters `full-reload-updated`
     saveBuildStamp({
       schemaVersion: 1,
@@ -926,7 +937,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     hostEl = document.createElement('div');
     document.body.appendChild(hostEl);
     root = createRoot(hostEl);
-    act(() => {
+    await act(async () => {
       root!.render(
         <I18nProvider language="zh-CN">
           <>

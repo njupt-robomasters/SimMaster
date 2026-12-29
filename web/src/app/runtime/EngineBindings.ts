@@ -207,9 +207,14 @@ export class EngineBindings {
         this.sensors.syncCameraLiveSettingsFromEngine(push.sensors);
       }
       // An engine may host two renderers during handoff. Only the v2 stream owns its viewport.
-      if (push.render && s.activeRenderBackendId !== 'render-shm' && !s.renderStarting) {
+      if (push.render) {
         const { available, adapterDetails, error } = push.render;
-        s.setRenderStatus({ ...s.renderStatus, available, adapterDetails, error });
+        if (s.activeRenderBackendId !== 'render-shm' && !s.renderStarting) {
+          s.setRenderStatus({ ...s.renderStatus, available, adapterDetails, error });
+        } else if (adapterDetails?.length && !s.renderStatus.adapterDetails?.length) {
+          // Discovery can finish before session.ready while the first shader compiles.
+          s.setRenderStatus({ ...s.renderStatus, adapterDetails });
+        }
       }
     });
     this.cleanupFns.push(unsubPush);

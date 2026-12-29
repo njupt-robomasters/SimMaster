@@ -16,7 +16,12 @@ export class NativeIndustrialCamera implements IIndustrialCameraSource {
 
   configure(config: IndustrialCameraConfig): void {
     const { enabled, width, height, targetFps } = config;
-    this.settings = { enabled, width, height, targetFps };
+    // A browser preview can request a larger image than the native sensor's active area.
+    // Use the same even dimensions for negotiation and SMIC validation.
+    this.settings = {
+      enabled, width: Math.max(64, Math.min(1440, width)) & ~1,
+      height: Math.max(64, Math.min(1080, height)) & ~1, targetFps,
+    };
     this.bytes = this.mbps = 0;
     this.since = performance.now();
     this.changed();

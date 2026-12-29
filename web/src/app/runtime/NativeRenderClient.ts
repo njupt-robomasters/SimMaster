@@ -130,7 +130,8 @@ export class NativeRenderClient {
         session.status = status;
         if (!active()) return;
         const state = useAppStore.getState();
-        state.setRenderStatus(status);
+        const adapters = state.renderStatus.adapterDetails;
+        state.setRenderStatus(status.adapterDetails || !adapters ? status : { ...status, adapterDetails: adapters });
         state.setRenderStarting(status.startupStage !== 'ready');
       },
       warn(kind: NativeRenderWarning, detail: string) {
