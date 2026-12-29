@@ -24,8 +24,10 @@ describe('RMUL 3V3 tunnel', () => {
       const down = vec3(0, 0, -1);
       for (const side of [1, -1]) {
         for (const edge of [-1, 1]) {
-          const x = side * 2.5;
-          for (const offset of [0.01, 0.03, 0.05]) {
+          // Sample both ends of the shoulder as well as its center. A shortened
+          // collider can match the centerline while leaving the leading edge clear.
+          for (const [along, offset] of [[2.326, 0.03], [2.5, 0.01], [2.5, 0.03], [2.5, 0.05], [2.674, 0.03]]) {
+            const x = side * along;
             const y = side * (-3.46 + edge * (0.48 + offset));
             const ray = new Raycaster(new Vector3(x, 1, -y), new Vector3(0, -1, 0));
             const visual = ray.intersectObject(scene, true)[0].distance;

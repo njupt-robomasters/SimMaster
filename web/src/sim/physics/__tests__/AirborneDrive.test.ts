@@ -1,6 +1,6 @@
 import type { MainModule, MjData, MjModel } from 'mujoco-js';
 import { describe, expect, it } from 'vitest';
-import type { DirectControlInput, SpinDirection } from '@/contracts';
+import type { DirectControlInput } from '@/contracts';
 import { vec3 } from '../../math3d';
 import { KinematicFallbackWorld } from '../KinematicFallbackWorld';
 import { MujocoDirectEngine } from '../MujocoDirectCore';
@@ -33,10 +33,13 @@ const drive = makeStep(0, {
 });
 
 describe('wheel support and angular momentum', () => {
-  it.each([0, 1, -1] as SpinDirection[])('coasts through spin, reverse and steer inputs after launch at spin %i', async (spinDirection) => {
+  it.each([
+    ['lab_flat', 0], ['lab_flat', 1], ['lab_flat', -1],
+    ['rmul2027_3v3', 1], ['rmuc2027_7v7', -1],
+  ] as const)('coasts through spin, reverse and steer inputs in %s after launch at spin %i', async (arena, spinDirection) => {
     const engine = new MujocoDirectEngine();
     try {
-      const loaded = await engine.loadScene(loadRealSceneRequest('lab_flat', 'wheel_leg', 3, { spawnYawOverride: 0 }));
+      const loaded = await engine.loadScene(loadRealSceneRequest(arena, 'wheel_leg', 3, { spawnYawOverride: 0 }));
       expect(loaded.ok, loaded.error).toBe(true);
       const probe = engine as unknown as PhysicsProbe;
       const { data, bindings: b, guard } = probe;
