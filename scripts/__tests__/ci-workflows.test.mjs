@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { execFileSync } from 'node:child_process';
 import { delimiter, join, resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
+import { prepareBenchAssembly } from '../mcu-lab.mjs';
 
 const directory = join(import.meta.dirname, '..', '..', '.github', 'workflows');
 const workflows = Object.fromEntries(readdirSync(directory).filter(f => /\.ya?ml$/.test(f)).map(name =>
@@ -48,6 +49,7 @@ test('Web, Engine and render each have one build site, and all consumers reuse c
   }
   assert.match(web, /uses: actions\/upload-artifact@[^\n]+\n\s+with:\n\s+name: web-build/);
   assert.match(native, /dotnet test .* --no-build --runtime \$env:RID --filter Category=DualMcu /);
+  assert.match(native, /node scripts\/bench-mcu\.mjs --no-build /);
   assert.match(native, /node scripts\/package-engine\.mjs/);
   assert.match(native, /node scripts\/package-qemu-source\.mjs/);
   assert.match(native, /python scripts\/ci\/verify-packages.py/);
@@ -150,4 +152,19 @@ test('local render verification also runs the native CTest suite in one build', 
   writeFileSync(join(scripts, 'build-render.mjs'), 'console.log("renderer flags", ...process.argv.slice(2))');
   const result = execFileSync(process.execPath, [cli, 'render'], { encoding: 'utf8' });
   assert.equal(result.match(/renderer flags --configuration Release --test/g)?.length, 1);
+});
+
+test('a packaged MCU check reuses the solution output and fails closed if it is missing', async t => {
+  mkdirSync('tmp/ci', { recursive: true });
+  const repo = mkdtempSync(resolve('tmp/ci/bench-'));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const settings = { values: { 'no-build': true }, rid: 'win-x64', dotnet: join(repo, 'unused'), out: repo };
+  const output = join(repo, 'build', 'backend', settings.rid, 'bin', 'SimMaster.Mcu.Bench', 'release');
+  mkdirSync(output, { recursive: true });
+  const file = join(output, 'SimMaster.Mcu.Bench.dll');
+  await assert.rejects(prepareBenchAssembly(settings, repo), /Missing MCU bench assembly/);
+  writeFileSync(file, '');
+  await assert.rejects(prepareBenchAssembly(settings, repo), /Missing MCU bench assembly/);
+  writeFileSync(file, 'fixture');
+  assert.equal(await prepareBenchAssembly(settings, repo), file);
 });

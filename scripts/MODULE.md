@@ -11,7 +11,7 @@
 - `build-render.mjs`：跨平台 CMake/Ninja 原生 C++17 `render`（`backend/render/CMakeLists.txt`）构建编排器，按 `win-x64`（D3D12）/ `linux-x64`（Vulkan）/ `osx-arm64`（Metal）输出至 `build/render/<rid>/`，`--test` 同步运行 CTest。
 - `preview-server.mjs`：提供兼容非 HTTPS 局域网 IP 的静态预览服（默认端口 `8080`，冲突顺延 `8081..8089`，按 `--dir` / `build/web/` / 最新 `release/unpacked/SimMaster-*-web/` 自动解析，含 `/assets/*` 根资产回退与 `/__health` 探针）。
 - `build-qemu.mjs` 按 RID 编译 ARM 系统模拟器，`build-rmpp.mjs` 从独立工作树构建两种裁判协议的 ELF。`package-qemu-source.mjs` 校验桌面端及独立引擎的 NOTICE，生成对应的 `SimMaster-<ver>-<rid>-qemu-source.zip`。
-- `bench-mcu.mjs` 与 `verify-mcu-*.mjs` 使用独立进程、临时配置和回环端口，详见 [HIL 验收](../docs/specs/MCU-BENCHMARK.md)。
+- `bench-mcu.mjs` 与 `verify-mcu-*.mjs` 使用独立进程、临时配置和回环端口。CI 用 `bench-mcu.mjs --no-build` 复用解决方案中的 Release 产物。详见 [HIL 验收](../docs/specs/MCU-BENCHMARK.md)。
 - `package-desktop.mjs` 暂存至 `build/desktop/`。CI 使用 `--require-built` 校验并复用已构建 Web 和运行时，叠加 `--web-only --skip-zip` 生成 Pages 目录。
 - `package-engine.mjs --rid <rid> --version <ver>` 复用完整 Engine、render、QEMU 产物，生成 `SimMaster-Engine-<ver>-<rid>.zip`。`verify-engine-package.mjs` 解压到含中文和空格的临时路径冷启动验收。
 - 桌面和引擎包共用 `release/unpacked/` 与 `release/dist/`，保留完整便携 Renode。ZIP 用 DEFLATE 6，`assets/audio/` 原样存储。

@@ -286,7 +286,7 @@ jobs:
         run: |
           desktop="release/unpacked/SimMaster-$ARCHIVE_VERSION-$RID"
           node scripts/verify-mcu-ranges.mjs --package "$desktop"
-          node scripts/bench-mcu.mjs --package "$desktop" --steps 10000 --qemu-profile
+          node scripts/bench-mcu.mjs --no-build --package "$desktop" --steps 10000 --qemu-profile
           cat tmp/qemu-mcu-macos/mcu-bench-*/summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload MCU test reports

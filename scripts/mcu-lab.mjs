@@ -211,3 +211,16 @@ export function scenarioImages(scenario, set) {
     return { ...board, elf };
   }) };
 }
+
+// CI already built this project as part of SimMaster.Engine.sln. A second
+// build with the lab's private NuGet cache would also revisit its dependencies.
+export async function prepareBenchAssembly({ values, rid, dotnet, env, out }, repo = root) {
+  const file = join(repo, 'build', 'backend', rid, 'bin', 'SimMaster.Mcu.Bench', 'release', 'SimMaster.Mcu.Bench.dll');
+  if (!values['no-build']) {
+    await run(dotnet, ['build', 'backend/SimMaster.Mcu.Bench', '-c', 'Release', '--nologo', '--disable-build-servers'],
+      { cwd: repo, env, log: join(out, 'build.log'), timeout: 180000 });
+  }
+  const assembly = fs.statSync(file, { throwIfNoEntry: false });
+  if (!assembly?.isFile() || !assembly.size) throw new Error('Missing MCU bench assembly ' + file);
+  return file;
+}
