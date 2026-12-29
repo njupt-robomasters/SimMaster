@@ -100,6 +100,19 @@ describe('2027 3-Rail Power Supply (Chassis / Gimbal / Shooter 17mm·42mm)', () 
     expect(r7Cut.gimbalPowerOn).toBe(true);
     expect(r7Cut.shooterPowerOn).toBe(true);
 
+    // The sentry's teammates have power, but cannot fire during their 2 s screen block.
+    const blocked = getRobot(ref, 3);
+    expect(blocked.screenBlockSeconds).toBe(2);
+    expect(blocked.shooterPowerOn).toBe(true);
+    expect(ref.tryFire(3, 24).allowed).toBe(false);
+    expect(getRobot(ref, 3)).toMatchObject({
+      ammoRemaining: blocked.ammoRemaining,
+      currentHeat: blocked.currentHeat,
+    });
+    ref.advance(2);
+    expect(getRobot(ref, 3).screenBlockSeconds).toBe(0);
+    expect(getRobot(ref, 7).chassisPowerOn).toBe(true);
+
     // Overheat lock on R3 -> ONLY shooter rail OFF; chassis & gimbal STAY ON!
     for (let i = 0; i < 12; i++) {
       ref.tryFire(3, 24);
