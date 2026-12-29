@@ -606,7 +606,7 @@ export class ArenaViewportController {
   private renderedArena: { arenaId: ArenaId; venueId: VenueId };
   private pendingVisualNotify: { arenaId: ArenaId; venueId: VenueId; framesRemaining: number } | null = null;
   private handoff?: ViewportHandoff;
-  private deferredBackend?: RenderBackendId;
+  private deferredBackend?: { id: RenderBackendId; force: boolean };
   private unsubBackend?: () => void;
   private orbitElapsedSec = 0;
   private rafId = 0;
@@ -760,14 +760,20 @@ export class ArenaViewportController {
         this.pendingVisualNotify = null;
         this.callbacks.onVisualReadyKeyChange?.(null);
       },
+      stalled: () => {
+        this.callbacks.onVisualReadyKeyChange?.(null);
+        this.runtime.invalidateArenaVisualReady();
+        this.pendingVisualNotify ??= { ...this.renderedArena, framesRemaining: 1 };
+      },
       presented: () => this.onFrameSubmitted(),
       modelFailure: (profile, error) => this.models.reportFailure(profile, error),
     });
     this.unsubBackend = useAppStore.subscribe((state, previous) => {
       const force = state.renderContextRevision !== previous.renderContextRevision;
       if (!force && state.activeRenderBackendId === previous.activeRenderBackendId) return;
-      if (this.arenaSwitchInFlight) this.deferredBackend = state.activeRenderBackendId;
-      else this.handoff?.request(state.activeRenderBackendId, force);
+      const id = state.activeRenderBackendId;
+      if (this.arenaSwitchInFlight) this.deferredBackend = { id, force };
+      else this.handoff?.request(id, force);
     });
     this.handoff.request(backendId, false, canvas);
   }
@@ -1603,7 +1609,7 @@ export class ArenaViewportController {
       if (epoch === this.arenaLoadEpoch) {
         this.arenaSwitchInFlight = false;
         if (this.deferredBackend) {
-          this.handoff?.request(this.deferredBackend);
+          this.handoff?.request(this.deferredBackend.id, this.deferredBackend.force);
           this.deferredBackend = undefined;
         }
       }

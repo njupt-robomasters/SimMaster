@@ -59,8 +59,10 @@ async function fixture(...backends: ReturnType<typeof makeBackend>[]) {
     expect(backend.id).toBe(id);
     return backend;
   });
+  let onArena!: (id: typeof arenaId, venue: typeof venueId) => void;
   const runtime = {
-    attachViewportBootDriver: () => () => {}, subscribeArenaAssetsReady: () => () => {},
+    attachViewportBootDriver: () => () => {},
+    subscribeArenaAssetsReady: (callback: typeof onArena) => { onArena = callback; return () => {}; },
     waitForBootAssetsReady: async () => {}, reportRestoreProgress: vi.fn(),
     notifyArenaVisualReady: vi.fn(), notifyArenaVisualFailure: vi.fn(), invalidateArenaVisualReady: vi.fn(),
     isTestSlowdownEnabled: () => false,
@@ -79,7 +81,7 @@ async function fixture(...backends: ReturnType<typeof makeBackend>[]) {
   }, { runtime: runtime as unknown as SimMasterRuntime, backendFactory: factory });
   controller.mount(layers.create(), first.id, { poll } as unknown as InputAdapter);
   await settle();
-  return { runtime, layers, stepFrame, poll, progress, ready, factory, tick, frames };
+  return { runtime, layers, stepFrame, poll, progress, ready, factory, tick, frames, onArena, frame };
 }
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -119,6 +121,42 @@ it('holds WebGPU until native presents the same session frame and leaves one inp
   expect(poll).toHaveBeenCalledTimes(6);
   controller.dispose();
   expect(frames.size).toBe(0);
+});
+
+it('waits for native replay to republish ready after a transient upload context loss', async () => {
+  const front = makeBackend(native);
+  const { tick, ready, runtime, factory } = await fixture(front);
+  tick(); tick();
+  front.hasPresentedFrame.mockReturnValue(false);
+  tick(); tick();
+  expect(ready.mock.lastCall?.[0]).toBeNull();
+  expect(runtime.invalidateArenaVisualReady).toHaveBeenCalledOnce();
+  front.hasPresentedFrame.mockReturnValue(true);
+  tick();
+  expect(ready.mock.lastCall?.[0]).toBeTruthy();
+  expect(factory).toHaveBeenCalledOnce();
+  expect(front.dispose).not.toHaveBeenCalled();
+});
+
+it.each(['before', 'during'])('preserves a forced device rebuild requested %s a map change', async when => {
+  const front = makeBackend(native), first = makeBackend(native), second = makeBackend(native);
+  const { tick, onArena, frame, factory } = await fixture(front, first, second);
+  tick(); tick();
+  if (when === 'before') {
+    original.rebuildRenderContext();
+    await settle();
+  }
+  const arenaId = original.arenaId === 'lab_flat' ? 'rmuc2027_7v7' : 'lab_flat';
+  frame.arenaId = arenaId;
+  useAppStore.setState({ arenaId });
+  onArena(arenaId, original.venueId);
+  if (when === 'during') original.rebuildRenderContext();
+  await settle();
+  expect(factory).toHaveBeenCalledTimes(when === 'before' ? 3 : 2);
+  tick();
+  expect(front.dispose).toHaveBeenCalledOnce();
+  if (when === 'before') expect(first.dispose).toHaveBeenCalledOnce();
+  expect((when === 'before' ? second : first).render).toHaveBeenCalledOnce();
 });
 
 it('cancels stale requests, rejects a late initializer and preserves the old surface on native timeout', async () => {

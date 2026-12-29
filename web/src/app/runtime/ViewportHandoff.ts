@@ -30,6 +30,7 @@ interface Callbacks {
   progress?(progress: RenderProgress | null): void;
   activate(backend: IRenderBackend, canvas: HTMLCanvasElement, arena: PreparedArena, initial: boolean): void;
   invalidate(): void;
+  stalled(): void;
   presented(): void;
   modelFailure(profile: string, error: unknown): void;
 }
@@ -73,7 +74,9 @@ export class ViewportHandoff {
     private readonly callbacks: Callbacks,
   ) {}
 
-  get active(): IRenderBackend | undefined { return this.front?.presented ? this.front.backend : undefined; }
+  get active(): IRenderBackend | undefined {
+    return this.front?.presented && !this.front.deadline ? this.front.backend : undefined;
+  }
 
   request(id: RenderBackendId, force = false, initialCanvas?: HTMLCanvasElement): void {
     if (this.disposed || (!force && this.candidate?.id === id)) return;
@@ -121,7 +124,12 @@ export class ViewportHandoff {
       return;
     }
     surface.backend = backend;
-    surface.unwatch = backend.onDeviceLost?.(error => this.failed(surface, error));
+    const unwatch = backend.onDeviceLost?.(error => this.failed(surface, error));
+    if (signal.aborted) {
+      unwatch?.();
+      return;
+    }
+    surface.unwatch = unwatch;
     const quality = effectiveQuality();
     const arena = await prepareViewportBackend(backend, surface.canvas, this.runtime, {
       quality, bootAssetsReady, initial: surface.initial, signal,
@@ -152,6 +160,7 @@ export class ViewportHandoff {
 
   private reveal(surface: Surface): void {
     clearTimeout(surface.deadline);
+    surface.deadline = undefined;
     this.callbacks.layers?.reveal(surface.canvas);
     this.rememberedView = '';
     this.callbacks.progress?.(null);
@@ -187,7 +196,20 @@ export class ViewportHandoff {
     try {
       const quality = surface.quality!.beforeDraw(frame.quality);
       backend.render(quality === frame.quality ? frame : { ...frame, quality });
-      if (surface.cancel.signal.aborted || backend.hasPresentedFrame?.() === false) return false;
+      if (surface.cancel.signal.aborted) return false;
+      if (backend.hasPresentedFrame?.() === false) {
+        if (surface.presented && !surface.deadline) {
+          // Native presentation can temporarily lose its WebGL upload context.
+          // Keep polling the same session while its blitter restores the last image.
+          this.callbacks.stalled();
+          surface.deadline = setTimeout(() => this.failed(surface, new Error('画面恢复超时')), 90_000);
+        }
+        return false;
+      }
+      if (surface.presented && surface.deadline) {
+        clearTimeout(surface.deadline);
+        surface.deadline = undefined;
+      }
       if (!surface.presented) {
         surface.presented = true;
         if (surface === this.candidate) this.activate(surface);
@@ -221,11 +243,11 @@ export class ViewportHandoff {
   }
 
   /** Do not compile a candidate against a retired arena. Resume after the new map has mounted. */
-  deferCandidate(): RenderBackendId | undefined {
+  deferCandidate(): { id: RenderBackendId; force: boolean } | undefined {
     const id = this.candidate?.id;
     this.cancelCandidate();
     if (id) this.callbacks.progress?.(null);
-    return id;
+    return id && { id, force: id === this.front?.id };
   }
 
   private invalidate(surface: Surface): void {
