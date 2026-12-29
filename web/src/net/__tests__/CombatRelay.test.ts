@@ -116,6 +116,30 @@ describe('Combat publication and forwarding', () => {
     expect(packets.flatMap(([, bytes]) => decodeEnvelope(bytes).restingShots!.contacts)).toHaveLength(80);
   });
 
+  it('packs two 10 Hz contacts into one 200 ms Ch1 batch, without sending idle packets', async () => {
+    const { pilot, host } = await room();
+    const { session, bridge, mp } = pilot;
+    bridge.pumpNow(now, true);
+    const raw = watchChannel(mp);
+    const batches = () => raw.mock.calls.filter(([ch]) => ch === 1);
+    for (const step of [100, 200]) {
+      const shot = session.applyMcuDischargedShot(103, position, { x: 24, y: 0, z: 0 })!;
+      session.addRemoteRestingShot({ shooterId: 103, position, ammoType: '17mm' }, shot);
+      bridge.pumpNow(now + step - 1);
+      expect(batches()).toHaveLength(0);
+    }
+    bridge.pumpNow(now + 200);
+    bridge.pumpNow(now + 400);
+    expect(batches()).toHaveLength(1);
+    const [, bytes, target] = batches()[0];
+    expect(target).toBe('host');
+    expect(bytes.length).toBeLessThanOrEqual(1100);
+    expect(decodeEnvelope(bytes).restingShots?.contacts).toHaveLength(2);
+    await vi.waitFor(() => {
+      expect(host.session.getBallisticsEngine().activeProjectiles.filter(p => p.isResting)).toHaveLength(2);
+    });
+  });
+
   it('repacks an oversized inbound Ch1 batch once for both observers with no echo', async () => {
     const { host, raw, receivers } = await room(2);
     const contacts = Array.from({ length: 64 }, (_, i) => contact(i));

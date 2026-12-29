@@ -6,7 +6,7 @@ import { vec3 } from '../math3d';
 const bounds = { halfWidthX: 14, halfDepthY: 7.5 };
 
 function drop(engine: BallisticsEngine, i: number, type: ProjectileAmmoType = '17mm') {
-  const shot = engine.spawnProjectile(3, vec3(i / 100, 1, 0.02), vec3(1, 0, 0), 0, type);
+  const shot = engine.spawnProjectile(3, vec3(type === '42mm' ? i * 0.03 : i / 100, 1, 0.02), vec3(1, 0, 0), 0, type);
   engine.setProjectileResting(shot);
   return shot;
 }
@@ -42,6 +42,21 @@ describe('Resting projectile display budget', () => {
     expect(active).toHaveLength(0);
     expect(engine.hasFlyingProjectiles).toBe(false);
     expect(engine.getRenderProjectiles()).toHaveLength(0);
+  });
+
+  it('limits local overlap without hiding other elevations or touching the room inventory', () => {
+    const engine = new BallisticsEngine();
+    for (let i = 0; i < 100; ++i) drop(engine, 0, i % 2 ? '42mm' : '17mm');
+    const overhead = drop(engine, 60);
+    engine.setProjectileResting(overhead, vec3(0, 1, 0.35));
+    const visible = engine.getRenderProjectiles();
+    expect(visible.filter(row => row.caliberMm === 42)).toHaveLength(4);
+    expect(visible.filter(row => row.caliberMm === 17)).toHaveLength(17);
+    expect(visible.some(row => row.id === overhead.id)).toBe(true);
+    expect(engine.activeProjectiles).toHaveLength(101);
+    engine.setProjectileResting(overhead, vec3(0, 1, 0.02));
+    expect(engine.getRenderProjectiles()).toHaveLength(20);
+    expect(engine.getRenderProjectiles().some(row => row.id === overhead.id)).toBe(true);
   });
 
   it('leaves old frames intact on remote correction, arena changes and staggered expiry', () => {

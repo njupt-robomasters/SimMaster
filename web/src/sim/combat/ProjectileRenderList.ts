@@ -12,44 +12,67 @@ function snapshot(p: ProjectileInstance, luminous42mm: boolean): RenderProjectil
 /** Dense slots let the renderer reuse unchanged matrices even at saturation. */
 class RestingSlots {
   readonly rows: RenderProjectileState[] = [];
-  private readonly indices = new Map<number, number>();
+  private readonly indices = new Map<number, { slot: number; cell: string }>();
+  private readonly cells = new Map<string, Set<number>>();
 
-  constructor(private readonly capacity: number) {}
+  constructor(private readonly capacity: number, private readonly perCell: number) {}
 
   put(row: RenderProjectileState): void {
-    let index = this.indices.get(row.id);
-    if (index === undefined && this.rows.length === this.capacity) {
-      // Only retire the oldest visual. The simulation and room still own the actual shot.
-      const oldest = this.indices.keys().next().value!;
-      index = this.indices.get(oldest)!;
-      this.indices.delete(oldest);
+    // Keep separate 10 cm cells for raised platforms and the floor below them.
+    const { x, y, z } = row.position;
+    const key = `${Math.floor(x * 10)},${Math.floor(y * 10)},${Math.floor(z * 10)}`;
+    const current = this.indices.get(row.id);
+    if (current?.cell === key) {
+      this.rows[current.slot] = row;
+      return;
     }
-    index ??= this.rows.length;
-    this.rows[index] = row;
-    this.indices.set(row.id, index);
+    if (current) this.remove(row.id);
+
+    // Only retire the oldest visual. The simulation and room still own the actual shot.
+    const occupants = this.cells.get(key);
+    let slot = this.rows.length;
+    if (occupants && occupants.size >= this.perCell) {
+      slot = this.release(occupants.values().next().value!);
+    } else if (slot === this.capacity) {
+      slot = this.release(this.indices.keys().next().value!);
+    }
+    let cell = this.cells.get(key);
+    if (!cell) this.cells.set(key, cell = new Set<number>());
+    cell.add(row.id);
+    this.rows[slot] = row;
+    this.indices.set(row.id, { slot, cell: key });
+  }
+
+  private release(id: number): number {
+    const { slot, cell } = this.indices.get(id)!;
+    this.indices.delete(id);
+    const occupants = this.cells.get(cell)!;
+    occupants.delete(id);
+    if (!occupants.size) this.cells.delete(cell);
+    return slot;
   }
 
   remove(id: number): void {
-    const index = this.indices.get(id);
-    if (index === undefined) return;
-    this.indices.delete(id);
+    if (!this.indices.has(id)) return;
+    const slot = this.release(id);
     const last = this.rows.pop()!;
-    if (index < this.rows.length) {
-      this.rows[index] = last;
-      this.indices.set(last.id, index);
+    if (slot < this.rows.length) {
+      this.rows[slot] = last;
+      this.indices.get(last.id)!.slot = slot;
     }
   }
 
   clear(): void {
     this.rows.length = 0;
     this.indices.clear();
+    this.cells.clear();
   }
 }
 
 export class ProjectileRenderList {
   readonly flying = new Set<ProjectileInstance>();
-  private readonly small = new RestingSlots(RESTING_PROJECTILE_BUDGET[17]);
-  private readonly heavy = new RestingSlots(RESTING_PROJECTILE_BUDGET[42]);
+  private readonly small = new RestingSlots(RESTING_PROJECTILE_BUDGET[17], 16);
+  private readonly heavy = new RestingSlots(RESTING_PROJECTILE_BUDGET[42], 4);
   private luminous42mm = false;
 
   configure(luminous42mm: boolean): void {

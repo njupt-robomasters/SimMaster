@@ -43,7 +43,7 @@ export interface MultiplayerSessionBridgeOptions {
   poseHz?: number;
   /** Authoritative MatchTick broadcast rate in Hz (default: 10 Hz). */
   matchTickHz?: number;
-  /** Resting shots sync rate in Hz (default: 2 Hz). */
+  /** Resting shots sync rate in Hz (default: 5 Hz). */
   restingShotsHz?: number;
   /** Enable fallback interval timer when stepFrame is not ticking (default: true). */
   enableFallbackTimer?: boolean;
@@ -381,7 +381,7 @@ export class MultiplayerSessionBridge {
     this.sight = new RoomSightSync(multiplayer, session);
     this.poseIntervalMs = Math.max(10, Math.round(1000 / Math.max(1, options.poseHz ?? 30)));
     this.matchTickIntervalMs = Math.max(25, Math.round(1000 / Math.max(1, options.matchTickHz ?? 10)));
-    this.restingIntervalMs = Math.max(100, Math.round(1000 / Math.max(0.5, options.restingShotsHz ?? 2)));
+    this.restingIntervalMs = Math.max(100, Math.round(1000 / Math.max(0.5, options.restingShotsHz ?? 5)));
     this.enableFallbackTimer = options.enableFallbackTimer ?? true;
     this.nowFn = options.nowFn ?? (() => Date.now());
     this.onMatchSnapshotUpdated = options.onMatchSnapshotUpdated;
