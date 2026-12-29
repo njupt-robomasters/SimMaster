@@ -32,7 +32,7 @@ struct Packet {
     }
     void robot() {
         add<uint16_t>(107);
-        add<uint8_t>(7); // Blue, local and alive.
+        add<uint8_t>(13); // Blue, alive, viewed by a spectator, not locally controlled.
         add<uint8_t>(7);
         add<uint8_t>(2);
         text("wheel_leg");

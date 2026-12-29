@@ -100,7 +100,8 @@ export class RenderFrameEncoder {
     if (frame.industrialCamera) this.camera(frame.industrialCamera);
     for (const r of frame.robots) {
       this.u16(r.robotId);
-      this.u8((r.team === 'blue' ? 1 : 0) | (r.isLocalPlayer ? 2 : 0) | (r.isAlive ? 4 : 0));
+      const viewed = frame.viewedRobotId === undefined ? r.isLocalPlayer : frame.viewedRobotId === r.robotId;
+      this.u8((r.team === 'blue' ? 1 : 0) | (r.isLocalPlayer ? 2 : 0) | (r.isAlive ? 4 : 0) | (viewed ? 8 : 0));
       this.u8(r.stickerNumber); this.u8(r.ledState);
       this.string(r.profileId);
       this.xyz(r.position); this.xyz(r.orientation); this.f(r.orientation.w);

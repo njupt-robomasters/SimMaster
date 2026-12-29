@@ -27,6 +27,20 @@ describe('SRF2 scene data', () => {
     expect(text).not.toContain('quality');
   });
 
+  it('keeps the spectator camera mount separate from the local driver', () => {
+    const frame = createSampleFrame();
+    const encoder = new RenderFrameEncoder();
+    const flags = (seq: number) => encoder.encode(frame, 10, seq)[24 + 48 + 2];
+    expect(flags(1)).toBe(2 | 4 | 8);
+    frame.viewedRobotId = 107;
+    expect(flags(2)).toBe(2 | 4);
+    const viewed = frame.robots[0];
+    viewed.robotId = 107;
+    viewed.team = 'blue';
+    viewed.isLocalPlayer = false;
+    expect(flags(3)).toBe(1 | 4 | 8);
+  });
+
   it('resets delta state on arena changes and observes in-place mutations of sleeping balls', () => {
     const encoder = new RenderFrameEncoder();
     const frame = createSampleFrame();

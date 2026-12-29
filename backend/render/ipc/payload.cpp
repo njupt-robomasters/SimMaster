@@ -110,7 +110,9 @@ void FrameDecoder::decode(std::string_view payload, uint32_t epoch, FrameState &
     const auto incoming = r.get<uint32_t>();
     const auto seq = r.get<uint32_t>();
     if (!epoch || epoch != incoming || seq <= s.cameraSeq) throw std::invalid_argument("Stale render frame");
-    const bool fpv = r.get<uint8_t>() == 1;
+    const auto cameraMode = r.get<uint8_t>();
+    if (cameraMode < 1 || cameraMode > 5) throw std::invalid_argument("Invalid SRF2 camera mode");
+    const bool fpv = cameraMode == 1;
     const auto sensor = r.get<uint8_t>();
     const auto count = r.get<uint16_t>();
     const auto ms = r.get<double>();
@@ -121,11 +123,12 @@ void FrameDecoder::decode(std::string_view payload, uint32_t epoch, FrameState &
     for (auto &robot : s.robots) {
         const int id = r.get<uint16_t>();
         const auto flags = r.get<uint8_t>();
-        if (flags > 7) throw std::invalid_argument("Invalid SRF2 robot flags");
+        if (flags > 15) throw std::invalid_argument("Invalid SRF2 robot flags");
         robot.team = flags & 1;
         robot.id = (robot.team == 0 ? "r" : "b") + std::to_string(id);
-        robot.hidePitchInFpv = fpv && (flags & 2);
-        if ((flags & 2) && sensor) s.sensor->view.owner = robot.id;
+        // A spectator may be looking through someone else's camera.
+        robot.hidePitchInFpv = fpv && (flags & 8);
+        if ((flags & 8) && sensor) s.sensor->view.owner = robot.id;
         robot.unitNumber = std::min(9, int(r.get<uint8_t>()));
         robot.ledState = static_cast<RobotLedState>(std::min(8, int(r.get<uint8_t>())));
         robot.profileId = r.text();
