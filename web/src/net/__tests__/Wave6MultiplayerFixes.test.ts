@@ -1470,6 +1470,11 @@ describe('Part A: Seat Sync, Remote Profile Hot-Swap, Topology & Non-Wiping Mid-
       { selfPeerId: 'peer-hex-abcdef1234', selfPublicId: '1000-2000-3002' },
     );
     expect(zhMigratedSelf?.message).toBe('原房主离线，你已接任代理房主');
+    expect(formatHostMigrationToastZh(
+      { ...baseEvt, kind: 'host-migrated', actingHostPublicId: baseEvt.originalHostPublicId, message: 'Owner reasserted' },
+      sampleMembers,
+      { selfPeerId: baseEvt.actingHostPeerId },
+    )).toBeNull();
 
     const zhMigratedNamed = formatHostMigrationToastZh(
       { ...baseEvt, kind: 'host-migrated', message: 'Acting host switched to peer-hex-abcdef1234' },
@@ -1528,11 +1533,16 @@ describe('Part A: Seat Sync, Remote Profile Hot-Swap, Topology & Non-Wiping Mid-
     };
     bindMultiplayerStoreSync(fakeMpForToast as never);
     const toastCountBefore = useAppStore.getState().toastNotifications.length;
+    migrationListener!({ ...baseEvt, kind: 'election-started', message: 'Election' });
+    migrationListener!({ ...baseEvt, kind: 'host-migrated', message: 'Deputy elected' });
+    expect(useAppStore.getState().toastNotifications.at(-1)?.message).toBe('已由 云台手小明 接任代理房主');
+    const originalOwner = { ...baseEvt, authorityEpoch: 3, actingHostPeerId: 'owner', actingHostPublicId: baseEvt.originalHostPublicId };
     migrationListener!({
-      ...baseEvt,
+      ...originalOwner,
       kind: 'owner-return-completed',
       message: 'Original host returned and resumed authority at epoch 3',
     });
+    migrationListener!({ ...originalOwner, kind: 'host-migrated', message: 'Owner reasserted' });
     const toastsAfter = useAppStore.getState().toastNotifications;
     expect(toastsAfter.length).toBe(toastCountBefore + 1);
     expect(toastsAfter[toastsAfter.length - 1].message).toBe('原房主已重连并恢复房主权限');

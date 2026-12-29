@@ -1348,6 +1348,9 @@ export function formatHostMigrationToastZh(
       return { kind: 'warning', message: '原房主离线，正在切换代理房主…' };
     }
     case 'host-migrated': {
+      // A fresh claim can follow the signed return of the original owner.
+      // Only a different identity can be a deputy.
+      if (evt.actingHostPublicId && evt.actingHostPublicId === evt.originalHostPublicId) return null;
       if (isSelfPeer(evt.actingHostPeerId, evt.actingHostPublicId)) {
         return { kind: 'info', message: '原房主离线，你已接任代理房主' };
       }
@@ -1812,7 +1815,9 @@ export function bindMultiplayerStoreSync(
     });
     if (toast) {
       const durationMs = toast.kind === 'warning' ? 6000 : 4500;
-      s.pushToast(toast.kind, toast.message, durationMs);
+      const authorityChanged = evt.kind === 'election-started' || evt.kind === 'host-migrated' ||
+        evt.kind === 'host-transferred' || evt.kind === 'owner-return-completed';
+      s.pushToast(toast.kind, toast.message, durationMs, authorityChanged ? 'room:authority' : undefined);
     }
     offlineLogger.info('NET', `HostMigration[${evt.kind}]: ${evt.message}`);
   });
