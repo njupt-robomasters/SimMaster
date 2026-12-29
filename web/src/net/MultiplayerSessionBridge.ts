@@ -121,6 +121,11 @@ export function buildMatchTickFromSnapshot(
         weaknessTotal: internal.weaknessTotal,
         invulnerableTotal: internal.invulnerableTotal,
         invulnerableElapsed: internal.invulnerableElapsed,
+        ...(internal.respawnCount > 0 ? { respawnCount: internal.respawnCount } : {}),
+        ...(internal.respawnPowerBoostRemaining > 0 ? {
+          respawnPowerBoost: internal.respawnPowerBoostRemaining,
+          baseChassisPowerLimitWatts: u32(internal.chassisPowerWatts),
+        } : {}),
         fireLockTotalSeconds: internal.fireLockTotal,
         isMatchFireLocked: internal.matchLockActive,
         heatAtLock: internal.heatAtLock,

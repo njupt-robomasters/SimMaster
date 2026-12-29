@@ -89,6 +89,9 @@ message RobotMatchStatus {
   bool custom_override = 62;
   uint32 chassis_power_limit_watts = 63;
   optional int32 custom_cooling_rate = 64;
+  uint32 respawn_count = 65;
+  // During a buyback, field 63 is the effective limit capped at 200 W.
+  uint32 base_chassis_power_limit_watts = 66;
   uint32 rfid_mask_1 = 10;
   uint32 rfid_mask_2 = 11;
 }

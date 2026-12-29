@@ -1349,6 +1349,14 @@
                 "proto3_optional": true
               }
             },
+            "respawnCount": {
+              "type": "uint32",
+              "id": 65
+            },
+            "baseChassisPowerLimitWatts": {
+              "type": "uint32",
+              "id": 66
+            },
             "rfidMask_1": {
               "type": "uint32",
               "id": 10
@@ -1913,6 +1921,22 @@
             "AMMO_42MM": 1
           }
         },
+        "ShotVelocity": {
+          "fields": {
+            "x": {
+              "type": "double",
+              "id": 1
+            },
+            "y": {
+              "type": "double",
+              "id": 2
+            },
+            "z": {
+              "type": "double",
+              "id": 3
+            }
+          }
+        },
         "FireShot": {
           "fields": {
             "shotId": {
@@ -1932,7 +1956,7 @@
               "id": 4
             },
             "muzzleVel": {
-              "type": "Vec3",
+              "type": "ShotVelocity",
               "id": 5
             },
             "ammoType": {
@@ -2392,7 +2416,7 @@
               "id": 5
             },
             "muzzleSpeed": {
-              "type": "float",
+              "type": "double",
               "id": 6,
               "options": {
                 "proto3_optional": true

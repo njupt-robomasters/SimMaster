@@ -32,6 +32,25 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     }
   });
 
+  it('keeps measured shots and spectator alerts on the same side of 16.5 m/s in C# and TS', () => {
+    const muzzleVel = { x: 16.377011502081814, y: 2.0108441661849334 };
+    const shot = Uint8Array.from('BA01162A120940A867D38360304011F5EE5877351600404801'.match(/../g)!, pair => parseInt(pair, 16));
+    expect(encodeEnvelope({ fireShot: { muzzleVel, measuredDischarge: true } })).toEqual(shot);
+    const velocity = decodeEnvelope(shot).fireShot!.muzzleVel!;
+    expect(Math.hypot(velocity.x!, velocity.y!)).toBe(16.5);
+    expect(Math.hypot(Math.fround(velocity.x!), Math.fround(velocity.y!))).toBeGreaterThan(16.5);
+    const sight = Uint8Array.from('B20309312A7FAD0100803040'.match(/../g)!, pair => parseInt(pair, 16));
+    expect(encodeEnvelope({ sightState: { muzzleSpeed: 16.5000001 } })).toEqual(sight);
+    expect(decodeEnvelope(sight).sightState?.muzzleSpeed).toBe(16.5000001);
+  });
+
+  it('distinguishes the capped buyback limit from its base value during host migration', () => {
+    const robot = { respawnPowerBoost: 2.5, chassisPowerLimitWatts: 200, respawnCount: 2, baseChassisPowerLimitWatts: 110 };
+    const bytes = Uint8Array.from('9A03167A1481020000000000000440F803C80188040290046E'.match(/../g)!, pair => parseInt(pair, 16));
+    expect(encodeEnvelope({ matchTick: { robots: [robot] } })).toEqual(bytes);
+    expect(decodeEnvelope(bytes).matchTick?.robots?.[0]).toMatchObject(robot);
+  });
+
   it('shares the 42 mm calibration with C# independently of 17 mm values', () => {
     const payload = { updateConfig: { robotParameters: { heavyMuzzleSpeedMps: 16.5001, heavySpeedRangeMps: 0.2 } } };
     const bytes = Uint8Array.from('BA02165A14A901C7BAB88D06803040B1019A9999999999C93F'.match(/../g)!, pair => parseInt(pair, 16));

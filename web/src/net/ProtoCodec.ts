@@ -410,6 +410,8 @@ export interface RobotMatchStatusMsg {
   isWeak?: boolean;
   invulnerableElapsed?: number;
   respawnPowerBoost?: number;
+  respawnCount?: number;
+  baseChassisPowerLimitWatts?: number;
   isFortressActive?: boolean;
   weaknessRemaining?: number;
   weaknessTotal?: number;
@@ -1125,6 +1127,8 @@ function normalizeDecodedRobotMatchStatus(robot: RobotMatchStatusMsg): void {
   if (robot.isWeak === undefined) robot.isWeak = false;
   if (robot.invulnerableElapsed === undefined) robot.invulnerableElapsed = 0;
   if (robot.respawnPowerBoost === undefined) robot.respawnPowerBoost = 0;
+  if (robot.respawnCount === undefined) robot.respawnCount = 0;
+  if (robot.baseChassisPowerLimitWatts === undefined) robot.baseChassisPowerLimitWatts = 0;
   if (robot.isFortressActive === undefined) robot.isFortressActive = false;
   if (robot.weaknessRemaining === undefined) robot.weaknessRemaining = 0;
   if (robot.weaknessTotal === undefined) robot.weaknessTotal = 0;

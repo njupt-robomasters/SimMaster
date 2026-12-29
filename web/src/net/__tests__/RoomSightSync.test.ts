@@ -74,6 +74,33 @@ describe('SightState 0x0301', () => {
     expect(snapshot.robots.find(r => r.robotId === 1)?.launcherCaliberMm).toBe(42);
   });
 
+  it('keeps exact measured speeds for a 7° shot on the limit and a marginal excess across all peers', async () => {
+    const { host, peer } = await setup();
+    const hero = await peer('hero', 1);
+    const viewer = await peer('viewer', 0);
+    viewer.session.setObservedRobotId(1);
+    viewer.session.setCameraMode(1);
+    host.session.applyRefereeCommand('skip-to-match');
+    const ref = host.session.getRefereeEngine();
+    ref.updateField(new Map([[1, { x: 12, y: 5.5, z: 0 }]]));
+    expect(ref.buyAmmo(1, { amount: 5 })).toBe(true);
+    host.session.applyAuthoritativeMatchTick(null);
+    host.pump();
+    await vi.waitFor(() => expect(hero.session.getRefereeEngine().getRobotSnapshot(1)?.ammoRemaining).toBe(5));
+    for (const [x, y, speed, lock] of [
+      [16.377011502081814, 2.0108441661849334, 16.5, 0],
+      [16.5000001, 0, 16.5000001, 15],
+    ]) {
+      const shot = hero.session.applyMcuDischargedShot(1, { x: 0, y: 0, z: 1 }, { x, y, z: 0 });
+      expect(shot).not.toBeNull();
+      hero.pump();
+      await vi.waitFor(() => expect(ref.getRobotSnapshot(1)?.lastShotSpeedMps).toBe(speed));
+      expect(ref.getRobotSnapshot(1)?.fireLockRemainingSeconds).toBe(lock);
+      expect(hero.session.getRefereeEngine().getRobotSnapshot(1)?.fireLockRemainingSeconds).toBe(lock);
+      await vi.waitFor(() => expect(viewer.session.getLatestMatchSnapshot().muzzleSpeedMps).toBe(speed));
+    }
+  });
+
   it('rejects delayed measured FireShot packets during a yellow card and resumes after the block', async () => {
     const { host, pilot, peer } = await setup();
     const viewer = await peer('viewer', 0);

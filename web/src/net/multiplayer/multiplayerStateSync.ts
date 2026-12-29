@@ -151,6 +151,9 @@ export function isValidMatchTick(tick: MatchTickMsg | undefined): tick is MatchT
         !isOptionalFiniteNumber(r.currentHeat) ||
         !isOptionalFiniteNumber(r.chassisPowerWatts) ||
         !isOptionalFiniteNumber(r.chassisPowerLimitWatts) ||
+        !isOptionalFiniteNumber(r.baseChassisPowerLimitWatts) ||
+        !isOptionalFiniteNumber(r.respawnPowerBoost) ||
+        !isOptionalFiniteNumber(r.respawnCount) ||
         !isOptionalFiniteNumber(r.customCoolingRate)
       ) {
         return false;

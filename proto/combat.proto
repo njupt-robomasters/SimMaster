@@ -15,12 +15,20 @@ enum AmmoType {
   AMMO_42MM = 1;
 }
 
+// The referee recomputes measured speed from this vector. Float components can
+// round an exactly legal angled shot above the 16.5 m/s threshold.
+message ShotVelocity {
+  double x = 1;
+  double y = 2;
+  double z = 3;
+}
+
 message FireShot {
   uint32 shot_id = 1;
   uint32 shooter_id = 2;
   uint32 delay_ms = 3;
   Vec3 muzzle_pos = 4;
-  Vec3 muzzle_vel = 5;
+  ShotVelocity muzzle_vel = 5;
   AmmoType ammo_type = 6;
   uint64 server_time_ms = 7;
   bool protect_heat = 8;
@@ -138,7 +146,7 @@ message SightState {
   int64 reset_sequence = 3;
   string room_id = 4;
   uint64 join_seq = 5;
-  optional float muzzle_speed = 6;
+  optional double muzzle_speed = 6;
   repeated SightGraphic graphics = 7;
 }
 

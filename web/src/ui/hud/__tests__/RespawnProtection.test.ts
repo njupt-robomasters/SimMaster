@@ -59,6 +59,50 @@ describe('2027 respawn protection', () => {
     expect(status()).not.toContain('虚弱');
   });
 
+  it('restores the exact buyback power timer, base watts and next death delay on authority transfer', () => {
+    const host = killedInfantry();
+    const base = host.getRobotSnapshot(3)!.chassisPowerLimitWatts;
+    expect(host.buyRespawn(3).accepted).toBe(true);
+    host.advance(1.5);
+    const restored = new RefereeEngine2027('rmuc2027_7v7');
+    const sync = () => {
+      const matchTick = buildMatchTickFromSnapshot(host.getSnapshot(), 100, 1234, { referee: host });
+      restored.hydrateFromMatchTick(decodeEnvelope(encodeEnvelope({ matchTick })).matchTick!);
+    };
+    sync();
+    sync();
+    expect(restored.getRobotInternal(3)).toMatchObject({
+      chassisPowerWatts: base, respawnCount: 1,
+      respawnPowerBoostRemaining: host.getRobotInternal(3)!.respawnPowerBoostRemaining,
+    });
+    for (const ref of [host, restored]) {
+      expect(ref.getRobotSnapshot(3)?.chassisPowerLimitWatts).toBe(base * 2);
+      ref.advance(2.49);
+      expect(ref.getRobotSnapshot(3)?.chassisPowerLimitWatts).toBe(base * 2);
+      ref.advance(0.02);
+      expect(ref.getRobotSnapshot(3)?.chassisPowerLimitWatts).toBe(base);
+      ref.applyRobotDamage(103, 3, 500);
+      expect(ref.getRobotSnapshot(3)?.respawnTotalSeconds).toBe(30);
+    }
+    host.resetMatch();
+    sync();
+    expect(restored.getRobotInternal(3)?.respawnCount).toBe(0);
+  });
+
+  it('preserves the RMUL cumulative respawn delay after a read-bar revival', () => {
+    const host = killedInfantry('rmul2027_3v3');
+    host.advance(host.getRobotSnapshot(3)!.respawnRemainingSeconds + 0.1);
+    expect(host.beginRespawn(3)).toBe(true);
+    const restored = new RefereeEngine2027('rmul2027_3v3');
+    const matchTick = buildMatchTickFromSnapshot(host.getSnapshot(), 100, 1234, { referee: host });
+    restored.hydrateFromMatchTick(decodeEnvelope(encodeEnvelope({ matchTick })).matchTick!);
+    for (const ref of [host, restored]) {
+      ref.advance(31);
+      ref.applyRobotDamage(103, 3, 500);
+      expect(ref.getRobotSnapshot(3)?.respawnTotalSeconds).toBe(10);
+    }
+  });
+
   it('retains the RFID condition through a Ch1 snapshot and authority migration', async () => {
     const host = killedInfantry();
     host.advance(host.getRobotSnapshot(3)!.respawnRemainingSeconds + 0.1);

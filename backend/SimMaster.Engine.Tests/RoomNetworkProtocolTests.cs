@@ -57,6 +57,35 @@ public sealed class RoomNetworkProtocolTests
     }
 
     [Fact]
+    public void MeasuredVelocityAndSightSpeedRetainTheirPrecision()
+    {
+        var shot = Convert.FromHexString("BA01162A120940A867D38360304011F5EE5877351600404801");
+        var packet = NetEnvelope.Parser.ParseFrom(shot);
+        Assert.Equal(16.377011502081814, packet.FireShot.MuzzleVel.X);
+        Assert.Equal(2.0108441661849334, packet.FireShot.MuzzleVel.Y);
+        Assert.True(packet.FireShot.MeasuredDischarge);
+        Assert.Equal(shot, packet.ToByteArray());
+
+        var sight = Convert.FromHexString("B20309312A7FAD0100803040");
+        var view = NetEnvelope.Parser.ParseFrom(sight);
+        Assert.Equal(16.5000001, view.SightState.MuzzleSpeed);
+        Assert.Equal(sight, view.ToByteArray());
+    }
+
+    [Fact]
+    public void BuybackRetainsBaseAndEffectiveLimitsAndRespawnHistory()
+    {
+        var bytes = Convert.FromHexString("9A03167A1481020000000000000440F803C80188040290046E");
+        var packet = NetEnvelope.Parser.ParseFrom(bytes);
+        var robot = Assert.Single(packet.MatchTick.Robots);
+        Assert.Equal(2.5, robot.RespawnPowerBoost);
+        Assert.Equal(200u, robot.ChassisPowerLimitWatts);
+        Assert.Equal(2u, robot.RespawnCount);
+        Assert.Equal(110u, robot.BaseChassisPowerLimitWatts);
+        Assert.Equal(bytes, packet.ToByteArray());
+    }
+
+    [Fact]
     public void HeavyLauncherCalibrationIsIndependentOfTheLightLauncher()
     {
         var bytes = Convert.FromHexString("BA02165A14A901C7BAB88D06803040B1019A9999999999C93F");

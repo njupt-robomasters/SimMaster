@@ -490,12 +490,13 @@ export class RefereeEngine2027 {
               ? Math.max(0, tr.cooling)
               : undefined;
         if (syncedCooling !== undefined) r.coolingPerSecond = syncedCooling;
-        if (
-          typeof tr.chassisPowerLimitWatts === 'number' &&
-          Number.isFinite(tr.chassisPowerLimitWatts) &&
-          tr.chassisPowerLimitWatts > 0
-        ) {
-          r.chassisPowerWatts = Math.round(tr.chassisPowerLimitWatts);
+        // A buyback temporarily doubles the base limit, capped at 200 W. Never
+        // use that boosted display value as the base when authority transfers.
+        const basePower = (tr.respawnPowerBoost ?? 0) > 0
+          ? tr.baseChassisPowerLimitWatts
+          : tr.chassisPowerLimitWatts;
+        if (typeof basePower === 'number' && Number.isFinite(basePower) && basePower > 0) {
+          r.chassisPowerWatts = Math.round(basePower);
         }
         const isCustomOverride = Boolean(tr.customOverride);
         r.customPerformanceOverride = isCustomOverride;
@@ -549,6 +550,9 @@ export class RefereeEngine2027 {
         if (typeof tr.invulnerable === 'number' && Number.isFinite(tr.invulnerable)) r.invulnerableRemaining = Math.max(0, tr.invulnerable);
         if (typeof tr.invulnerableTotal === 'number' && Number.isFinite(tr.invulnerableTotal)) r.invulnerableTotal = Math.max(0, tr.invulnerableTotal);
         if (typeof tr.invulnerableElapsed === 'number' && Number.isFinite(tr.invulnerableElapsed)) r.invulnerableElapsed = Math.max(0, tr.invulnerableElapsed);
+        if (typeof tr.respawnCount === 'number' && Number.isSafeInteger(tr.respawnCount)) {
+          r.respawnCount = Math.max(0, tr.respawnCount);
+        }
         if (typeof tr.respawnPowerBoost === 'number' && Number.isFinite(tr.respawnPowerBoost)) {
           r.respawnPowerBoostRemaining = Math.max(0, tr.respawnPowerBoost);
         }
