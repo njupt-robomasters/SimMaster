@@ -533,6 +533,10 @@ export class UnifiedMultiplayerManager {
     return this.stateSync.getAuthorityFence();
   }
 
+  getAcceptedMatchTick(): MatchTickMsg | null {
+    return this.stateSync.getAcceptedMatchTick();
+  }
+
   getArenaEpoch(): number {
     return this.stateSync.getAuthorityFence().arenaEpoch;
   }

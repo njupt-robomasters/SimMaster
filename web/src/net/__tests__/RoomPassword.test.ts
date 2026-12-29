@@ -568,6 +568,49 @@ describe('SMA1 password admission and automatic rejoin', () => {
     expect(Math.max(...writers)).toBe(1);
   });
 
+  it.each([false, true])('keeps both teams’ referee state during owner takeover and reclaim, arena ready=%s', async ready => {
+    const { host, client } = await network(false);
+    const { mp: pilot } = await client('pilot');
+    await pilot.joinRoomByCode(code);
+    await admitted(pilot);
+    expect(host.mp.selectSeat(3, 0).ok).toBe(true);
+    expect(pilot.selectSeat(103, 0).ok).toBe(true);
+    await vi.waitFor(() => expect(host.mp.getSnapshot().members.find(m => m.peerId === 'pilot')?.robotId).toBe(103));
+    const first = await play(host.mp, 3);
+    const { mp: second } = await client('second', host.id);
+    const next = new WebLocalSession({ enableWasmWorker: false });
+    const bridge = new MultiplayerSessionBridge(second, next, { enableFallbackTimer: false });
+    onTestFinished(() => { bridge.stop(); next.dispose(); });
+    const enter = () => next.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', 0, 3,
+      { minResetSequence: second.getArenaEpoch() });
+    if (ready) await enter();
+    bridge.start();
+    const hp = (session: WebLocalSession) => [3, 103].map(id => session.getRefereeEngine().getRobotInternal(id)?.hp);
+    const sent = vi.spyOn(second, 'publishAuthoritativeMatchTick');
+    first.session.applyRefereeCommand('set-hp', 3, 157);
+    first.session.applyRefereeCommand('set-hp', 103, 142);
+    first.bridge.pumpNow(Date.now(), true);
+    expect(hp(first.session)).toEqual([157, 142]);
+    await second.joinRoomByCode(code);
+    await vi.waitFor(() => expect(second.getSnapshot().isHost).toBe(true));
+    await vi.waitFor(() => expect(host.mp.getSnapshot().connectionNotice?.reason).toBe('replaced'));
+    bridge.pumpNow(Date.now(), true);
+    if (!ready) await enter();
+    await next.setLocalPlayerSeat(3, 'wheel_leg');
+    bridge.pumpNow(Date.now(), true);
+    expect(hp(next)).toEqual([157, 142]);
+    expect(sent).toHaveBeenCalled();
+    for (const [tick] of sent.mock.calls) {
+      expect([3, 103].map(id => tick.robots?.find(r => r.robotId === id)?.hp)).toEqual([157, 142]);
+    }
+    next.applyRefereeCommand('set-hp', 3, 131);
+    next.applyRefereeCommand('set-hp', 103, 166);
+    bridge.pumpNow(Date.now(), true);
+    await host.mp.retryRoomConnection();
+    await vi.waitFor(() => expect(host.mp.getSnapshot().isHost).toBe(true));
+    expect(hp(first.session)).toEqual([131, 166]);
+  });
+
   it.each([false, true])('attaches the verified driver and keeps the live pose, arena already ready=%s', async ready => {
     const { host, client, resume } = await network(false);
     const { mp: old, id } = await client('old');

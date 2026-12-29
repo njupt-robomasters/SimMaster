@@ -426,7 +426,7 @@ export class MultiplayerSessionBridge {
   pumpNow(nowMs = this.nowFn(), force = false): void {
     if (!this.activeRoomId || this.mp.getHostMigrationController().isMutationFrozen()) return;
     const snap = this.mp.getSnapshot();
-    if (!snap.roomId || snap.status === 'idle') return;
+    if (!snap.roomId || snap.status === 'idle' || snap.arenaId !== this.session.getArenaId()) return;
 
     if (force || nowMs - this.lastPoseSendMs >= this.poseIntervalMs) {
       this.lastPoseSendMs = nowMs;
@@ -459,7 +459,7 @@ export class MultiplayerSessionBridge {
 
     if (this.activeRoomId !== snap.roomId) {
       this.unbindRoom();
-      this.bindRoom(snap.roomId!, snap.isHost);
+      this.bindRoom(snap);
       this.syncAuthoritativeSessionState(snap);
       this.reconcileRemoteMembers(snap);
       return;
@@ -473,10 +473,10 @@ export class MultiplayerSessionBridge {
     this.reconcileRemoteMembers(snap);
   }
 
-  private bindRoom(roomId: string, isHost: boolean): void {
-    this.activeRoomId = roomId;
+  private bindRoom(snap: MultiplayerSnapshot): void {
+    this.activeRoomId = snap.roomId;
     this.session.setAdjudicationSuspended(this.mp.getHostMigrationController().isMutationFrozen());
-    this.activeIsHost = isHost;
+    this.activeIsHost = snap.isHost;
     this.clientTickSeq = 0;
     this.outboundMatchTickSeq = Math.max(1, this.session.getLatestMatchSnapshot().sequence);
     this.lastPoseSendMs = 0;
@@ -484,13 +484,7 @@ export class MultiplayerSessionBridge {
     this.lastRestingSendMs = 0;
     this.clearTrackingSets();
 
-    if (isHost) {
-      this.lastHydratedHostAuthorityEpoch = Math.max(
-        1,
-        this.mp.getHostMigrationSnapshot().authorityEpoch,
-      );
-      this.session.applyAuthoritativeMatchTick(null);
-    }
+    this.restoreRoomMatch(snap);
 
     this.mp.remoteSync.setMotionConstraint((id, start, predicted) => {
       const physics = this.session.getPhysicsBridge();
@@ -571,17 +565,34 @@ export class MultiplayerSessionBridge {
     this.outboundMatchTickSeq = Math.max(this.outboundMatchTickSeq, tick.sequence ?? 0);
   }
 
+  // A verified takeover can finish before the provisional room ID resolves or the arena loads.
+  // Both transitions discard local state. Replay the accepted frame before any roster edit or
+  // host publication, including a newer Ch1 frame than the last reliable checkpoint.
+  private restoreRoomMatch(snap: MultiplayerSnapshot): boolean {
+    if (snap.arenaId !== this.session.getArenaId()) return false;
+    const tick = this.mp.getAcceptedMatchTick();
+    const epoch = this.mp.getAuthorityFence().authorityEpoch;
+    if (snap.isHost) {
+      this.lastHydratedHostAuthorityEpoch = epoch;
+      if (tick) this.hydrateHostMatchTick(snap, tick);
+      this.session.applyAuthoritativeMatchTick(null);
+    } else if (tick) {
+      this.lastGuestTick = null;
+      if (!this.acceptGuestTick(tick, epoch)) return false;
+      this.recordParticipantsFromMatchTick(tick);
+      this.session.applyAuthoritativeMatchTick(tick);
+    }
+    if (tick) this.publishMatchSnapshot();
+    return Boolean(tick);
+  }
+
   private handleHostRoleChanged(snap: MultiplayerSnapshot): void {
     this.activeIsHost = snap.isHost;
     if (snap.isHost) {
       // Promoted to Acting Host: ensure local RefereeEngine2027, props & formations are hydrated from
       // the latest authoritative checkpoint before releasing the client overlay so active matches NEVER reset!
       const cp = this.mp.getHostMigrationController().getLatestCheckpoint();
-      this.lastHydratedHostAuthorityEpoch = Math.max(
-        this.lastHydratedHostAuthorityEpoch,
-        cp?.authorityEpoch ?? this.mp.getHostMigrationSnapshot().authorityEpoch,
-      );
-      if (cp?.matchTick) this.hydrateHostMatchTick(snap, cp.matchTick);
+      this.restoreRoomMatch(snap);
       if (cp?.propState && cp.propState.length > 0) {
         this.session.hydrateFromPropStates(cp.propState);
       }
@@ -589,8 +600,6 @@ export class MultiplayerSessionBridge {
         this.session.setStartingFormations(cp.startingFormations);
       }
       this.outboundMatchTickSeq = Math.max(this.outboundMatchTickSeq, this.session.getLatestMatchSnapshot().sequence);
-      this.session.applyAuthoritativeMatchTick(null);
-      this.publishMatchSnapshot();
       this.pumpNow(this.nowFn(), true);
     }
   }
@@ -640,18 +649,14 @@ export class MultiplayerSessionBridge {
       // hydrate the winning reconciled checkpoint into local RefereeEngine2027 & props so stale local state
       // NEVER overwrites the healed room's live match progress!
       if (cp.authorityEpoch <= this.lastHydratedHostAuthorityEpoch) return;
-      this.lastHydratedHostAuthorityEpoch = cp.authorityEpoch;
-      const tickToHydrate = appliedMatchTick ?? cp.matchTick;
-      if (tickToHydrate) this.hydrateHostMatchTick(snap, tickToHydrate);
+      this.restoreRoomMatch(snap);
       if (Array.isArray(cp.propState) && cp.propState.length > 0) {
         this.session.hydrateFromPropStates(cp.propState);
       }
       if (cp.startingFormations) {
         this.session.setStartingFormations(cp.startingFormations);
       }
-      this.session.applyAuthoritativeMatchTick(null);
       this.reconcileRemoteMembers(snap, { suppressHostTick: true });
-      this.publishMatchSnapshot();
       return;
     }
 
@@ -728,9 +733,10 @@ export class MultiplayerSessionBridge {
     this.lastObservedStage = this.session.getRefereeEngine().currentStage;
     const snap = this.mp.getSnapshot();
     if (!snap.roomId || snap.status === 'idle' || snap.arenaId !== arenaId) return;
-    this.reconcileRemoteMembers(snap, { forceResetToOnlineOnly: true });
+    const restored = this.restoreRoomMatch(snap);
+    this.reconcileRemoteMembers(snap, { forceResetToOnlineOnly: !restored, suppressHostTick: true });
     const nowMs = this.nowFn();
-    if (snap.isHost) {
+    if (snap.isHost && !restored) {
       this.syncRemoteTracksToSessionPoses(nowMs);
     }
     this.pumpNow(nowMs, true);
@@ -1155,7 +1161,8 @@ export class MultiplayerSessionBridge {
   }
 
   private pumpAuthoritativeMatchTick(nowMs: number, resetAudio = false): void {
-    if (this.mp.getHostMigrationController().isMutationFrozen()) return;
+    if (this.mp.getHostMigrationController().isMutationFrozen() ||
+        this.mp.getSnapshot().arenaId !== this.session.getArenaId()) return;
     this.lastMatchTickSendMs = nowMs;
     const matchSnap = this.session.getLatestMatchSnapshot();
     const fence = this.mp.getAuthorityFence();

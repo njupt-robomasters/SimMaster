@@ -448,6 +448,15 @@ export class MultiplayerStateSync {
     return this.roomStore.getFence();
   }
 
+  /** Replay only the tick already accepted from Ch1 or a checkpoint for the current arena. */
+  getAcceptedMatchTick(): MatchTickMsg | null {
+    const tick = this.latestMatchTick;
+    if (!tick || (tick.resetSequence ?? 0) < this.roomStore.getFence().arenaEpoch) return null;
+    const arena = wireFormatToArenaId(tick.format);
+    if (arena && arena !== this.roomStore.getState().arenaId) return null;
+    return structuredClone(tick);
+  }
+
   syncAudioTick(tick: MatchTickMsg, authority: string): void {
     this.audioClock.receive(tick, this.latestRoomMeta, authority);
   }
