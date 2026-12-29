@@ -7,6 +7,7 @@ export class ViewportSurfaces implements ViewportLayers {
   private backup?: HTMLCanvasElement;
   private ready = false;
   private pinned = false;
+  private pendingPin?: AbortSignal;
 
   constructor(
     private readonly host: HTMLElement,
@@ -30,6 +31,7 @@ export class ViewportSurfaces implements ViewportLayers {
     this.front = canvas;
     canvas.dataset.arenaVisualReady = String(this.ready);
     canvas.style.visibility = 'visible';
+    this.pendingPin = undefined;
     this.pinned = false;
     this.showFreeze(false);
   }
@@ -52,9 +54,13 @@ export class ViewportSurfaces implements ViewportLayers {
     }
   }
 
-  markReady(ready: boolean): void {
+  syncArenaReady(ready: boolean): void {
     this.ready = ready;
     if (this.front) this.front.dataset.arenaVisualReady = String(ready);
+  }
+
+  markReady(ready: boolean): void {
+    this.syncArenaReady(ready);
     if (ready) this.showFreeze(false);
     else if (this.backup && this.front && !this.pinned) {
       const ctx = this.freezeCanvas.getContext('2d');
@@ -68,12 +74,15 @@ export class ViewportSurfaces implements ViewportLayers {
 
   async freeze(signal: AbortSignal): Promise<boolean> {
     const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
-    if (!memory || memory > 4 || !this.front) return false;
+    if (!memory || memory > 4 || !this.front || signal.aborted) return false;
     if (!this.copyLastFrame(this.freezeCanvas)) return false;
+    this.pendingPin = signal;
     this.pinned = true;
     this.showFreeze(true);
     // Keep the old context until the compositor has shown the freeze canvas.
     await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    if (this.pendingPin !== signal) return false;
+    this.pendingPin = undefined;
     const visible = !signal.aborted && this.freezeCanvas.isConnected && Number(getComputedStyle(this.freezeCanvas).opacity) >= 1;
     if (!visible) {
       this.pinned = false;
@@ -83,7 +92,11 @@ export class ViewportSurfaces implements ViewportLayers {
   }
 
   discard(canvas: HTMLCanvasElement): void {
-    if (this.front === canvas) this.front = undefined;
     canvas.remove();
+    if (this.front === canvas) {
+      this.front = undefined;
+      const remaining = this.host.querySelector<HTMLCanvasElement>('canvas[data-render-backend]');
+      if (remaining) remaining.dataset.arenaVisualReady = 'false';
+    }
   }
 }

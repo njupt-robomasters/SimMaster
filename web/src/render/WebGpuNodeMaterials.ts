@@ -1,3 +1,4 @@
+import type { PostPipelineOptions } from './PostProcessingSettings';
 import * as THREE from 'three';
 
 /**
@@ -222,6 +223,7 @@ export async function createWebGpuFloorPrintMaterial(
 export interface WebGpuPostSharpPipelineHandle {
   postProcessing: { render(): unknown; dispose?: () => void };
   scenePass: { dispose?: () => void };
+  warm(width: number, height: number, scale: number): void;
   disposeResources(): void;
   bloomStrengthUniform: { value: number };
   bloomThresholdUniform: { value: number };
@@ -235,15 +237,6 @@ export interface WebGpuPostSharpPipelineHandle {
   sharpnessUniform: { value: number };
   msaaEnabled: boolean;
   smaaEnabled: boolean;
-}
-
-export interface WebGpuPostSharpPipelineOptions {
-  msaaEnabled: boolean;
-  smaaEnabled?: boolean;
-  bloomStrength: number;
-  bloomRadius: number;
-  bloomThreshold: number;
-  sharpness: number;
 }
 
 /**
@@ -260,7 +253,7 @@ export async function createWebGpuPostSharpPipeline(
   renderer: unknown,
   scene: THREE.Scene,
   camera: THREE.Camera,
-  options: WebGpuPostSharpPipelineOptions,
+  options: PostPipelineOptions,
 ): Promise<WebGpuPostSharpPipelineHandle> {
   const smaaEnabled = Boolean(options.smaaEnabled && options.msaaEnabled);
   const [webgpuMod, tslMod, bloomMod, smaaMod] = await Promise.all([
@@ -385,6 +378,7 @@ export async function createWebGpuPostSharpPipeline(
   const quadMesh = new webgpuMod.QuadMesh();
   let rendererState: ReturnType<typeof webgpuMod.RendererUtils.resetRendererState> | undefined;
 
+  let warmSize: { width: number; height: number } | undefined;
   class DrawingBufferGradeNode extends webgpuMod.TempNode {
     inputNode: unknown;
     _renderTarget: InstanceType<typeof webgpuMod.RenderTarget>;
@@ -423,7 +417,7 @@ export async function createWebGpuPostSharpPipeline(
       const r = frame.renderer;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       rendererState = webgpuMod.RendererUtils.resetRendererState(r, rendererState as any);
-      const size = r.getDrawingBufferSize(sizeScratch);
+      const size = warmSize ?? r.getDrawingBufferSize(sizeScratch);
       const w = Math.max(1, Math.floor(size.width));
       const h = Math.max(1, Math.floor(size.height));
       if (this._renderTarget.width !== w || this._renderTarget.height !== h) {
@@ -520,6 +514,30 @@ export async function createWebGpuPostSharpPipeline(
   return {
     postProcessing,
     scenePass,
+    warm(width, height, scale) {
+      // Warm the full scene pass at the future resolution without resizing or
+      // drawing over the live canvas. Only the last fullscreen quad is tiny.
+      const gpu = renderer as InstanceType<typeof webgpuMod.WebGPURenderer>;
+      const temporary = new webgpuMod.RenderTarget(4, 4, { type: webgpuMod.HalfFloatType, depthBuffer: false });
+      const previous = gpu.getRenderTarget();
+      const mapping = gpu.toneMapping;
+      const outputSpace = gpu.outputColorSpace;
+      const xr = gpu.xr.enabled;
+      try {
+        scenePass.setResolution(scale);
+        warmSize = { width, height };
+        gpu.setRenderTarget(temporary);
+        postProcessing.render();
+      } finally {
+        warmSize = undefined;
+        scenePass.setResolution(1);
+        gpu.setRenderTarget(previous);
+        gpu.toneMapping = mapping;
+        gpu.outputColorSpace = outputSpace;
+        gpu.xr.enabled = xr;
+        temporary.dispose();
+      }
+    },
     disposeResources() {
       gradePassRaw.dispose();
       smaaNode?.dispose?.();

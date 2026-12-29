@@ -23,6 +23,8 @@
 - `runtime/RefereeSnapshotForSync.ts` 按 Engine 裁判 DTO 投影数据。协议字段变更时须同步 `RefereeSnapshotForSync.test.ts` 对拍。
 - `LocalEngineBridge` 按赛场、车型、席位和后端标识 HIL 会话。`runtime/ScopeSamples.ts` 将 100 Hz 原生采样按仿真时钟送给示波器，切换时清队列。采样按 WS 连接订阅，只读跟随不改后端偏好，接管沿用同席位会话。
 - 冷启按下载、解码、预热和提交分配 0–70–82–96–100%。画布连续提交两帧后才报就绪，超时保留重试，遮罩自行淡出。
+- `runtime/ViewportHandoff.ts` 让当前画布与候选画布消费同一帧。控制器只采样一次输入、步进一次仿真，候选确认首帧后换层。设备故障清空就绪状态，限次重建，必要时换新画布回退 WebGL2。
+- `runtime/RenderQualityTransition.ts` 合并连续预设请求，预热期间沿用当前管线。切换场地时保留待处理的显卡重建请求。
 - 菜单只按需播放当前曲目。选车预览随当前选择加载，进赛场再加载战斗音效并空闲预取比赛曲目。
 - 依赖 `SessionPersistence` 校验所需分包 SHA-256，防止刷新后读取陈旧前端或未缓存赛场。
 - 单人模式、WebRTC 联机与本地引擎模式通过同一状态流切换，严禁绕过 `EngineCapabilities` 硬编码平台分支。

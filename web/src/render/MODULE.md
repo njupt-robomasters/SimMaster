@@ -4,7 +4,10 @@
 
 ## 关键入口文件
 - `RenderBackendRegistry.ts`：后端工厂注册表，通过动态 `import()` 懒加载 `three-webgpu`、`three-webgl2`、`render-shm`（`wgpu-native` 类型槽位由 `@/contracts/IRenderBackend` 预留）。
-- `ThreeJsRenderBackend.ts`：Three.js 渲染后端，优先尝试 WebGPU 并自动回退 WebGL2；集成主视口与自瞄工业相机独立曝光/ISP 预设、一键海康预览、Bloom/SMAA 后期与离屏工业相机取帧。
+- `ThreeJsRenderBackend.ts` 在单个画布上只创建指定的 WebGPU 或 WebGL2 后端。主视口与自瞄工业相机独立曝光，支持 ISP 预设、海康预览与离屏取帧。
+- `FramePresentation.ts` 通过 WebGL2 同步对象或 WebGPU 队列确认首帧。丢设备时停止报告就绪，由视口重建。
+- `WebGlPostPipeline.ts` 和 `WebGpuNodeMaterials.ts` 在离屏目标预热 Bloom、SMAA 与锐化管线，在下一帧绘制前接管。WebGPU 阴影图由 ShadowNode 原位调整。
+- `DecodedAssetPool.ts` 在同一视口按内容哈希共享 Meshopt 解码结果、位图与在途修复。每个设备独立创建纹理、几何体与材质。
 - `ArenaSceneManager.ts` / `ArenaEnvironmentAndLighting.ts` / `ArenaPropMaterials.ts` / `PropAssembly.ts` / `props/`：4 赛场与场馆加载、光照与环境贴图、地板标线与反射（`SimulatedFloorReflector.ts`）、基地/前哨/能量机关/补给站/科技核心道具装配与动画及弹丸尾迹（`ProjectileTrailRenderer.ts`）。
 - `RobotVisualRig.ts` / `AssetModelLoader.ts`：机器人骨骼、`LI01` 尾灯/装甲贴纸、头顶血条驱动与 Meshopt / WebP 模型解码。
 - `CoordinateTransform.ts`：唯一逻辑边界变换，将 MuJoCo 右手 Z-up 转为 Three.js 右手 Y-up `(x, z, -y)`。

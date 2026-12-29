@@ -1040,6 +1040,10 @@ export class ArenaSceneManager {
     this.envAndLighting.syncExplicitEnvMaps();
   }
 
+  prepareShadowSize(quality: RenderQualityConfig, renderer: THREE.WebGLRenderer | null) {
+    return this.envAndLighting.prepareShadowSize(quality, renderer);
+  }
+
   applyQuality(quality: RenderQualityConfig): void {
     this.lastLabSnapX = Number.NaN;
     this.lastLabSnapZ = Number.NaN;

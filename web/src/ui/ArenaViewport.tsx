@@ -133,6 +133,7 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
   roomDialogOpen?: boolean;
 }) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const layersRef = useRef<ViewportSurfaces | null>(null);
   const [renderProgress, setRenderProgress] = useState<RenderProgress | null>(null);
   const freezeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const inputRef = useRef<InputAdapter | null>(null);
@@ -174,6 +175,7 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
   const keepCanvasOpaque = arenaVisualReady || hasShownAnyFrameRef.current;
 
   useEffect(() => {
+    layersRef.current?.syncArenaReady(arenaVisualReady);
     if (arenaVisualReady) {
       hasShownAnyFrameRef.current = true;
       setFreezeVisible(false);
@@ -791,11 +793,14 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
     inputAdapter.attach(host);
     const layers = new ViewportSurfaces(host, freeze, setFreezeVisible,
       target => controllerRef.current?.drawLastFrameToCanvas(target) ?? false);
+    layersRef.current = layers;
     const ctrl = new ArenaViewportController({
       layers,
       onRenderProgress: setRenderProgress,
       onVisualReadyKeyChange: key => {
-        layers.markReady(key !== null);
+        const target = useAppStore.getState();
+        if (key === null || key === `${target.arenaId}|${target.venueId}`) layers.markReady(key !== null);
+        else layers.syncArenaReady(false);
         setVisualReadyKey(key);
       },
       onArmorHit: (hit) => { if (hit.incoming !== false) setHitMarker(hit); },
@@ -806,6 +811,7 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
     return () => {
       inputAdapter.detach();
       ctrl.dispose();
+      layersRef.current = null;
       if (controllerRef.current === ctrl) controllerRef.current = null;
     };
   }, [inputAdapter]);
