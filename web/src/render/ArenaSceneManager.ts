@@ -991,6 +991,12 @@ export class ArenaSceneManager {
     return this.envAndLighting.getEnvironmentTexture();
   }
 
+  get runePatternTextures(): readonly THREE.DataTexture[] | undefined {
+    if (this.propLightTargets.some((target) => target.hasRunePatternUvs)) {
+      return this.energyRunePatterns?.textures;
+    }
+  }
+
   getActiveArenaId(): string {
     return this.activeArenaId;
   }
@@ -1686,7 +1692,7 @@ export class ArenaSceneManager {
       this.attachOutpostInstance(outpostGltf.scene.clone(true), 1, outpostStructuralCache);
     }
 
-    // Keep EnergyRunePatternTextures (tiny 192 KB) resident for the lifetime of ArenaSceneManager
+    // Keep EnergyRunePatternTextures (288 KiB) resident for the lifetime of ArenaSceneManager
     // (disposed ONLY in `dispose()`, never per arena switch).
     if (energyGltf && !this.energyRunePatterns) {
       this.energyRunePatterns = createEnergyRunePatternTextures();

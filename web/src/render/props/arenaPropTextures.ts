@@ -56,6 +56,7 @@ export interface CrystalSleeveStrip {
 }
 
 export interface EnergyRunePatternTextures {
+  readonly textures: readonly THREE.DataTexture[];
   smallBullseye: THREE.DataTexture;
   largeBullseye: THREE.DataTexture;
   lockedBullseye: THREE.DataTexture;
@@ -358,7 +359,12 @@ export function createEnergyRunePatternTextures(): EnergyRunePatternTextures {
   const lockedLargeBuf = new Uint8Array(W * H * 4);
   const lockedLargeTex = makeLinearDataTexture(lockedLargeBuf, W, H);
 
+  const textures = [
+    smallBullseye, largeBullseye, lockedBullseye, completedBullseye,
+    lockedArm, completedArm, progressTex, lockedLargeTex, flowTex,
+  ];
   const bundle: EnergyRunePatternTextures = {
+    textures,
     smallBullseye,
     largeBullseye,
     lockedBullseye,
@@ -376,15 +382,7 @@ export function createEnergyRunePatternTextures(): EnergyRunePatternTextures {
     lastProgress: -1,
     lastSpineProgress: -1,
     dispose() {
-      smallBullseye.dispose();
-      largeBullseye.dispose();
-      lockedBullseye.dispose();
-      completedBullseye.dispose();
-      lockedArm.dispose();
-      completedArm.dispose();
-      progressTex.dispose();
-      lockedLargeTex.dispose();
-      flowTex.dispose();
+      for (const texture of textures) texture.dispose();
     },
   };
 

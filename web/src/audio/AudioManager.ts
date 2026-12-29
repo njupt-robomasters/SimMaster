@@ -1040,7 +1040,7 @@ export class AudioManager {
         }
         if (!bytes || bytes.byteLength === 0) return null;
         const decoded = await ctx.decodeAudioData(bytes.slice(0));
-        this.decodedBuffers.set(trackId, decoded);
+        if (this.ctx === ctx) this.decodedBuffers.set(trackId, decoded);
         return decoded;
       } catch {
         return null;
@@ -1406,6 +1406,12 @@ export class AudioManager {
 
     clearCueRef();
     return false;
+  }
+
+  /** Decode on the existing unlocked context, without creating a source or starting playback. */
+  async preloadSfx(sfxId: SfxTrackId): Promise<boolean> {
+    if (this.muted || this.sfxVolume <= 0 || this.ctx?.state !== 'running') return false;
+    return Boolean(await this.loadDecodedBuffer(this.ctx, sfxId, AUDIO_TRACKS[sfxId]));
   }
 
   /**

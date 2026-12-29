@@ -62,6 +62,7 @@ interface UnifiedRenderer {
   setRenderTarget?: (target: THREE.RenderTarget | null) => void;
   getMRT?: () => unknown;
   setMRT?: (mrt: unknown) => void;
+  initTexture(texture: THREE.Texture): void;
   compileAsync?: (
     scene: THREE.Object3D,
     camera: THREE.Camera,
@@ -949,6 +950,11 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     if (this.webGpuBloomInitPromise) {
       await this.webGpuBloomInitPromise;
       if (this.disposed || this.contextLost || !this.renderer || !this.scene) return;
+    }
+
+    // Most rune states are dark at boot. Scene compilation only sees the current emissive map.
+    for (const texture of this.arenaManager?.runePatternTextures ?? []) {
+      this.renderer.initTexture(texture);
     }
 
     // 2. If arena boot already decoded a robot profile & hydrated initial robot state, instantiate

@@ -306,13 +306,23 @@ describe('AudioManager & Official SFX Assets', () => {
       expect(oscillatorCount).toBe(0);
       expect(connectedSources[0]).toBe(createdGains[2]); // [master=0, bgm=1, sfx=2]
 
+      const rune = manager.preloadSfx('rune_activate');
+      const repeated = manager.preloadSfx('rune_activate');
+      expect(await Promise.all([rune, repeated])).toEqual([true, true]);
+      expect(bufferSourceCount).toBe(2);
+      expect(await manager.playSfx('rune_activate')).toBe(true);
+      expect(fetchedPaths).toEqual(['audio/sfx/fire_17mm.mp3', 'audio/sfx/rune_activate.mp3']);
+      expect(bufferSourceCount).toBe(3);
+
       // Muted or sfxVolume=0 produces ZERO playback
       manager.setSfxVolume(0);
       expect(await manager.playSfx('fire_42mm')).toBe(false);
       manager.setSfxVolume(0.8);
       manager.setMuted(true);
       expect(await manager.playSfx('level_up')).toBe(false);
-      expect(bufferSourceCount).toBe(2);
+      expect(await manager.preloadSfx('level_up')).toBe(false);
+      expect(fetchedPaths).toHaveLength(2);
+      expect(bufferSourceCount).toBe(3);
       expect(oscillatorCount).toBe(0);
 
       manager.dispose();
@@ -323,6 +333,25 @@ describe('AudioManager & Official SFX Assets', () => {
         (globalThis as { AudioContext?: unknown }).AudioContext = origAudioCtx;
       }
     }
+  });
+
+  it('prepares the activation cue on the first lit group and plays it only on completion', () => {
+    const audio = {
+      preloadSfx: vi.fn(async () => true),
+      playSfx: vi.fn(async () => true),
+    };
+    const controller = new GameplaySfxController({ audio });
+    const context = { localRobotId: 3, viewerTeam: 'red' as const };
+    const initial = makeSnapshot();
+    const lit = makeSnapshot({ rune: { ...initial.rune, blueStage: 1 } });
+    controller.handleMatchSnapshot(initial, context);
+    expect(audio.preloadSfx).not.toHaveBeenCalled();
+    controller.handleMatchSnapshot(lit, context);
+    controller.handleMatchSnapshot(lit, context);
+    expect(audio.preloadSfx).toHaveBeenCalledExactlyOnceWith('rune_activate');
+    expect(audio.playSfx).not.toHaveBeenCalled();
+    controller.handleMatchSnapshot(makeSnapshot({ rune: { ...lit.rune, blueStage: 2 } }), context);
+    expect(audio.playSfx).toHaveBeenCalledExactlyOnceWith('rune_activate');
   });
 
   it('wires GameplaySfxController for local fire/incoming hits, rune, base alarm (30s cooldown), base unfold/destroy, level-up, death & killstreaks', () => {
