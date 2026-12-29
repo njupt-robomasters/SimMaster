@@ -75,6 +75,21 @@ it('draws a verified upload once, retains its texture through resize and freezes
   expect(close).toHaveBeenCalledTimes(2);
 });
 
+it('can freeze the last confirmed texture after the WS closes without reporting a healthy stream', async () => {
+  const { backend, init, peer, render, frozen, drawImage, gl } = createSurface(false);
+  await init();
+  expect(backend.drawLastFrameToCanvas(frozen)).toBe(false);
+  peer.image();
+  render();
+  peer.onclose!();
+  expect(backend.hasPresentedFrame()).toBe(false);
+  expect(backend.drawLastFrameToCanvas(frozen)).toBe(true);
+  expect(drawImage).toHaveBeenCalledOnce();
+  expect(gl.texImage2D).toHaveBeenCalledOnce();
+  backend.dispose();
+  expect(backend.drawLastFrameToCanvas(frozen)).toBe(false);
+});
+
 it('blocks reads while lost, then recreates all resources before replaying the direct frame', async () => {
   const { gl, canvas, backend, init, render, frozen, poll, publish } = createSurface();
   await init();
@@ -129,7 +144,7 @@ it('allocates a fresh texture for a WS readback after context restoration', asyn
 });
 
 it('distinguishes an in-flight camera change from a lost presentation context', async () => {
-  const { backend, frame, init, render, publish } = createSurface();
+  const { backend, frame, init, render, publish, frozen } = createSurface();
   await init();
   publish(1);
   render();
@@ -139,6 +154,7 @@ it('distinguishes an in-flight camera change from a lost presentation context', 
   render();
   expect(backend.hasPresentedFrame()).toBe(false);
   expect(backend.isPresentationLost()).toBe(false);
+  expect(backend.drawLastFrameToCanvas(frozen)).toBe(false);
   publish(3);
   render();
   expect(backend.hasPresentedFrame()).toBe(true);

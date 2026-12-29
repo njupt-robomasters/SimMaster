@@ -99,7 +99,11 @@ export class RenderShmBackend implements IRenderBackend {
   }
 
   hasPresentedFrame(): boolean {
-    return !this.waitingFor && !this.failure && !this.lifetime.signal.aborted && this.protocol?.hasCurrentView === true &&
+    return !this.failure && this.hasCurrentImage();
+  }
+
+  private hasCurrentImage(): boolean {
+    return !this.waitingFor && !this.lifetime.signal.aborted && this.protocol?.hasCurrentView === true &&
       !this.isPresentationLost();
   }
 
@@ -181,7 +185,8 @@ export class RenderShmBackend implements IRenderBackend {
   }
 
   drawLastFrameToCanvas(target: HTMLCanvasElement): boolean {
-    if (!this.hasPresentedFrame()) return false;
+    // A closed stream can leave a valid last texture until the viewport disposes it.
+    if (!this.hasCurrentImage()) return false;
     const { width, height } = this.physical;
     if (this.blitter) return this.blitter.freeze(target, width, height);
     if (!this.canvas) return false;

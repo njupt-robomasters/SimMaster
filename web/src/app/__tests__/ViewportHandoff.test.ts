@@ -207,6 +207,21 @@ it('keeps the live image during a camera-only change and snapshots the newly pre
   expect(layers.remember).toHaveBeenCalledTimes(2);
 });
 
+it('keeps the last surface available until the recovery overlay has copied it', async () => {
+  const copy = vi.fn(() => true);
+  const front = { ...makeBackend(native), drawLastFrameToCanvas: copy };
+  const { tick, ready } = await fixture(front, makeBackend(webgl));
+  tick(); tick();
+  const freeze = document.createElement('canvas');
+  ready.mockImplementation((key: string | null) => {
+    if (key === null) controller.drawLastFrameToCanvas(freeze);
+  });
+  front.lose();
+  expect(copy).toHaveBeenCalledExactlyOnceWith(freeze);
+  expect(copy.mock.invocationCallOrder[0]).toBeLessThan(front.dispose.mock.invocationCallOrder[0]);
+  expect(controller.drawLastFrameToCanvas(freeze)).toBe(false);
+});
+
 it('waits for native replay to republish ready after a transient upload context loss', async () => {
   const front = makeBackend(native);
   const { tick, ready, runtime, factory } = await fixture(front);

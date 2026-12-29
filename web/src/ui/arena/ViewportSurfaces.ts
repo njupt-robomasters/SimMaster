@@ -62,12 +62,17 @@ export class ViewportSurfaces implements ViewportLayers {
   markReady(ready: boolean): void {
     this.syncArenaReady(ready);
     if (ready) this.showFreeze(false);
-    else if (this.backup && this.front && !this.pinned) {
-      const ctx = this.freezeCanvas.getContext('2d');
-      if (!ctx) return;
-      this.freezeCanvas.width = this.backup.width;
-      this.freezeCanvas.height = this.backup.height;
-      ctx.drawImage(this.backup, 0, 0);
+    else if (this.front && !this.pinned) {
+      // The camera may have moved since the view changed. Prefer the latest
+      // presentation, keeping the independent image for a lost GPU context.
+      if (!this.copyLastFrame(this.freezeCanvas)) {
+        if (!this.backup) return;
+        const ctx = this.freezeCanvas.getContext('2d');
+        if (!ctx) return;
+        this.freezeCanvas.width = this.backup.width;
+        this.freezeCanvas.height = this.backup.height;
+        ctx.drawImage(this.backup, 0, 0);
+      }
       this.showFreeze(true);
     }
   }

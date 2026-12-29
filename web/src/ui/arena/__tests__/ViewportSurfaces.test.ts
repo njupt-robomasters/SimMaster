@@ -31,6 +31,29 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('prefers the latest image on failure and uses the independent backup on device loss', () => {
+  const { layers, front, copy, freeze } = fixture();
+  const drawImage = vi.fn();
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockReturnValue({ drawImage } as never);
+  try {
+    layers.remember(front);
+    expect(copy).not.toHaveBeenCalled();
+    layers.markReady(false);
+    expect(copy).toHaveBeenCalledExactlyOnceWith(freeze);
+    expect(freeze.style.opacity).toBe('1');
+    expect(drawImage).toHaveBeenCalledOnce();
+    layers.markReady(true);
+    copy.mockReturnValueOnce(false);
+    layers.markReady(false);
+    expect(freeze.style.opacity).toBe('1');
+    expect(drawImage).toHaveBeenCalledTimes(2);
+    expect(drawImage.mock.lastCall![0]).not.toBe(front);
+  } finally {
+    context.mockRestore();
+  }
+});
+
 it('retains the live layer if copying or presenting a constrained-device freeze fails', async () => {
   const { layers, copy, front, candidate, freeze } = fixture();
   const cancel = new AbortController();

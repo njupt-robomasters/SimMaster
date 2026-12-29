@@ -676,11 +676,12 @@ export class ArenaViewportController {
         this.unsubIndustrial?.();
         this.unsubIndustrial = null;
         this.lastAppliedIndustrialBackend = null;
-        this.backend = null;
         this.backendReady = false;
-        this.mountedCanvas = null;
         this.pendingVisualNotify = null;
+        // Let the overlay copy the last presented view before releasing the surface.
         this.callbacks.onVisualReadyKeyChange?.(null);
+        this.backend = null;
+        this.mountedCanvas = null;
       },
       stalled: () => {
         this.callbacks.onVisualReadyKeyChange?.(null);
@@ -769,13 +770,11 @@ export class ArenaViewportController {
    * pin the outgoing frame smoothly until 2 new frames render (zero black flash).
    */
   drawLastFrameToCanvas(target: HTMLCanvasElement): boolean {
-    const ext = this.backend as RenderBackendExtended | null;
-    if (ext?.drawLastFrameToCanvas) {
-      return ext.drawLastFrameToCanvas(target);
-    }
-    const src = this.mountedCanvas;
-    if (!src || src.width <= 0 || src.height <= 0) return false;
     try {
+      const ext = this.backend as RenderBackendExtended | null;
+      if (ext?.drawLastFrameToCanvas) return ext.drawLastFrameToCanvas(target);
+      const src = this.mountedCanvas;
+      if (!src || src.width <= 0 || src.height <= 0) return false;
       if (target.width !== src.width || target.height !== src.height) {
         target.width = src.width;
         target.height = src.height;
