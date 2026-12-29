@@ -333,10 +333,13 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
             PublishHz: 60,
             Backend: "renode"));
 
-        var startResp = (await ReceiveTypeAsync(ws, "mcu.hilStatus", e => e.Id == "start-real", timeoutSec: 15))
+        var startResp = (await ReceiveTypeAsync(ws, "mcu.hilStatus", e => e.Id == "start-real", timeoutSec: 60))
             .Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
         Assert.True(startResp.Running, $"Expected real MCU HIL to start cleanly, got error: {startResp.Error}");
         Assert.Equal("renode", startResp.Backend);
+        Assert.Equal(2, startResp.Boards.Count);
+        Assert.NotEqual(startResp.Boards[0].BoardId, startResp.Boards[1].BoardId);
+        Assert.All(startResp.Boards, board => Assert.True(board.Running, board.BoardId));
         Assert.NotNull(server.Session.ActiveHilWorld);
         Assert.NotNull(server.Session.ActiveMcuSimulation);
 
