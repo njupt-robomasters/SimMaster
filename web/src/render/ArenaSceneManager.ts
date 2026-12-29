@@ -15,6 +15,7 @@ import {
   type PmremGeneratorLike,
 } from './ArenaEnvironmentAndLighting';
 import { AssetModelLoader } from './AssetModelLoader';
+import { isSharedBitmap } from './DecodedAssetPool';
 import { ProjectileTrailRenderer } from './ProjectileTrailRenderer';
 import {
   PROP_GROUP_CROWN_BLUE,
@@ -45,7 +46,7 @@ import {
 } from './WebGpuNodeMaterials';
 
 interface AssetManifestLite extends Pick<AssetManifest, 'arenas' | 'venues'> {
-  files?: Array<{ path: string }>;
+  files?: Array<{ path: string; sha256?: string }>;
 }
 
 export interface ArenaAssetSource {
@@ -91,7 +92,7 @@ function disposeOwnedTexture(tex: THREE.Texture | null | undefined): void {
   if (!tex) return;
   const img = tex.image as { close?: () => void } | null;
   tex.dispose();
-  if (img && typeof img.close === 'function') {
+  if (img && !isSharedBitmap(img) && typeof img.close === 'function') {
     img.close();
   }
 }
@@ -1405,7 +1406,10 @@ export class ArenaSceneManager {
     };
 
     const decodeBlobOffThread = async (blob: Blob): Promise<THREE.Texture> => {
-      const bitmap = await createImageBitmap(blob, FLOOR_PRINT_BITMAP_OPTIONS);
+      const pool = this.loader.decodedAssets;
+      const digest = pool && this.assets.getManifest?.()?.files?.find(file => file.path === relPath)?.sha256;
+      const decode = () => createImageBitmap(blob, FLOOR_PRINT_BITMAP_OPTIONS);
+      const bitmap = await (pool && digest ? pool.image(digest, decode) : decode());
       return this.configureRawLinearTexture(new THREE.Texture(bitmap));
     };
 

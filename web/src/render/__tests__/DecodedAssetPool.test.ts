@@ -1,0 +1,52 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { AssetModelLoader } from '../AssetModelLoader';
+import { DecodedAssetPool } from '../DecodedAssetPool';
+
+afterEach(() => vi.unstubAllGlobals());
+
+it('reuses the same immutable bitmap across backends but creates isolated textures', async () => {
+  const pool = new DecodedAssetPool();
+  const decode = vi.fn(async () => ({ width: 2, height: 2, close: vi.fn() }));
+  vi.stubGlobal('createImageBitmap', decode);
+  const getBlob = vi.fn(async () => new Blob(['texture']));
+  const opts = {
+    decodedAssets: pool,
+    corruptAssetRecovery: {
+      getBlob, evictCachedAsset: vi.fn(),
+      getManifest: () => ({ files: ['a.webp', 'b.webp'].map(path => ({ path, sha256: 'same' })) }),
+    },
+  };
+  const old = new AssetModelLoader(opts);
+  const next = new AssetModelLoader(opts);
+  const [a, b] = await Promise.all([old.loadTexture('a.webp'), next.loadTexture('b.webp')]);
+  expect(a.image).toBe(b.image);
+  expect(a).not.toBe(b);
+  expect(a.source).not.toBe(b.source);
+  expect(decode).toHaveBeenCalledTimes(1);
+  expect(getBlob).toHaveBeenCalledTimes(1);
+  old.dispose();
+  expect(b.image.close).not.toHaveBeenCalled();
+  const flipped = await next.loadTexture('b.webp', { flipY: true });
+  expect(flipped.image).not.toBe(b.image);
+  next.dispose();
+  pool.dispose();
+  await Promise.resolve();
+  expect(b.image.close).toHaveBeenCalledTimes(1);
+  expect(flipped.image.close).toHaveBeenCalledTimes(1);
+});
+
+it('shares in-flight mesh bytes, drops failed decodes and evicts least recently used entries', async () => {
+  const pool = new DecodedAssetPool(8);
+  const decode = vi.fn(async () => new Uint8Array(4));
+  const [a, b] = await Promise.all([pool.geometry('a', decode), pool.geometry('a', decode)]);
+  expect(a).toBe(b);
+  await expect(pool.geometry('b', async () => { throw new Error('decode'); })).rejects.toThrow();
+  await pool.geometry('b', decode);
+  await pool.geometry('a', decode);
+  await pool.geometry('c', decode);
+  expect(decode).toHaveBeenCalledTimes(3);
+  expect(await pool.geometry('a', decode)).toBe(a);
+  await pool.geometry('b', decode);
+  expect(decode).toHaveBeenCalledTimes(4);
+  pool.dispose();
+});

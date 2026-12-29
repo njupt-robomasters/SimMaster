@@ -347,6 +347,11 @@ export class SimMasterRuntime {
     }
   }
 
+  invalidateArenaVisualReady(): void {
+    this.activeVisualReadyKey = null;
+    this.failedVisual = null;
+  }
+
   notifyArenaVisualFailure(arenaId: ArenaId, venueId: VenueId, message: string): void {
     const key = makeVisualKey(arenaId, venueId);
     this.failedVisual = { key, message };

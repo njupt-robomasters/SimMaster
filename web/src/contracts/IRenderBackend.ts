@@ -358,9 +358,15 @@ export interface IRenderBackend {
   loadArena(arenaId: string, venueId: string, onDecode?: ArenaDecodeProgress): Promise<void>;
   ensureRobotModel(profileId: string, onProgress?: RobotModelProgress): Promise<void>;
   setRobotAppearance?(appearance: RobotAppearanceConfig): void;
+  /** Prepare expensive targets offscreen. Commit with setQuality at the next draw. */
+  prepareQuality?(quality: RenderQualityConfig, signal: AbortSignal): Promise<void>;
   setQuality(quality: RenderQualityConfig): void;
   resize(width: number, height: number, dpr: number): void;
   render(frame: RenderFrameState): void;
+  /** Asynchronous presenters must confirm that this surface contains a valid frame. */
+  hasPresentedFrame?(): boolean;
+  /** Signals a terminal fault on this instance. Never fired for intentional disposal. */
+  onDeviceLost?(listener: (error: Error) => void): () => void;
   getIndustrialCameraSource(): IIndustrialCameraSource | null;
   getStats(): RenderStats;
   dispose(): void;

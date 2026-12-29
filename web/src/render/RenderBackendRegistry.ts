@@ -11,7 +11,7 @@ import type {
 import type { AssetModelLoaderOptions } from './AssetModelLoader';
 
 export type RenderBackendFactoryOptions = Pick<
-  AssetModelLoaderOptions, 'assetBaseUrl' | 'assetUrlResolver' | 'assetArrayBufferResolver'
+  AssetModelLoaderOptions, 'assetBaseUrl' | 'assetUrlResolver' | 'assetArrayBufferResolver' | 'decodedAssets'
 > & { bootAssetsReady?: Promise<void> };
 
 export type RenderBackendFactory = (options?: RenderBackendFactoryOptions) => IRenderBackend;
@@ -37,6 +37,8 @@ class LazyRenderBackendProxy implements IRenderBackend {
   private readonly loader: () => Promise<IRenderBackend>;
   private instance: IRenderBackend | null = null;
   private pending: Promise<IRenderBackend> | null = null;
+  private readonly deviceListeners = new Set<(error: Error) => void>();
+  private unsubscribeDevice?: () => void;
   private disposed = false;
   private appearance: import('@/contracts').RobotAppearanceConfig = {};
 
@@ -67,6 +69,9 @@ class LazyRenderBackendProxy implements IRenderBackend {
           throw new Error(`Render backend '${this.id}' disposed before initialization completed.`);
         }
         this.instance = inst;
+        this.unsubscribeDevice = inst.onDeviceLost?.(error => {
+          for (const listener of this.deviceListeners) listener(error);
+        });
         return inst;
       });
     }
@@ -107,6 +112,19 @@ class LazyRenderBackendProxy implements IRenderBackend {
     this.instance?.setQuality(quality);
   }
 
+  async prepareQuality(quality: RenderQualityConfig, signal: AbortSignal): Promise<void> {
+    await this.instance?.prepareQuality?.(quality, signal);
+  }
+
+  hasPresentedFrame(): boolean {
+    return !!this.instance && (this.instance.hasPresentedFrame?.() ?? true);
+  }
+
+  onDeviceLost(listener: (error: Error) => void): () => void {
+    this.deviceListeners.add(listener);
+    return () => this.deviceListeners.delete(listener);
+  }
+
   resize(width: number, height: number, dpr: number): void {
     this.pendingResize = { width, height, dpr };
     this.instance?.resize(width, height, dpr);
@@ -138,6 +156,8 @@ class LazyRenderBackendProxy implements IRenderBackend {
 
   dispose(): void {
     this.disposed = true;
+    this.unsubscribeDevice?.();
+    this.deviceListeners.clear();
     this.instance?.dispose();
     this.instance = null;
   }

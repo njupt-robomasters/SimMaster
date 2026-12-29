@@ -540,6 +540,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.preferredBackend = options.preferredBackend ?? 'three-webgpu';
     this._id = this.preferredBackend;
     this.loader = new AssetModelLoader({
+      decodedAssets: options.decodedAssets,
       assetBaseUrl: options.assetBaseUrl,
       assetUrlResolver: options.assetUrlResolver,
       assetArrayBufferResolver: options.assetArrayBufferResolver,
