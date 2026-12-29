@@ -47,6 +47,22 @@ it('leaves unchanged matrices clean, uploads only changed rows and hides stale s
   }
 });
 
+it('uploads the swapped slot and the retired tail without touching unrelated rows', () => {
+  const renderer = new ProjectileTrailRenderer(new THREE.Scene());
+  try {
+    const camera = new THREE.Vector3();
+    const shots = Array.from({ length: 128 }, (_, i) => pellet(i, 17));
+    renderer.update(shots, camera, 0);
+    const matrix = renderer.restingBallMesh.instanceMatrix;
+    matrix.clearUpdateRanges();
+    shots[2] = shots.pop()!;
+    renderer.update(shots, camera, 16);
+    expect(matrix.updateRanges).toEqual([{ start: 32, count: 16 }, { start: 127 * 16, count: 16 }]);
+  } finally {
+    renderer.dispose();
+  }
+});
+
 it('shares one fixed heavy floor budget between both appearances', () => {
   const renderer = new ProjectileTrailRenderer(new THREE.Scene());
   try {
