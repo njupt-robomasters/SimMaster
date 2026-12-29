@@ -264,7 +264,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
     }
 
     [Fact]
-    public void RenderProcessManager_AcceptsCompressedPrimaryAssetsNatively_AndFailsFastWhenFieldMissing()
+    public void RenderProcessManager_HonorsCompressedAndEmptyAssetViewsWithoutMixingRevisions()
     {
         var resourcesRoot = Path.Combine(_tempRoot, "packaged-render", "resources");
         var engineDir = Path.Combine(resourcesRoot, "runtime", "engine");
@@ -285,48 +285,22 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         var webAssets = EngineAssetLocator.BuildAssetSlotPaths(webAssetsRoot);
         var paths = SimMaster.Core.UserDataPaths.Resolve(appBaseDir: engineDir);
 
-        var (resolved, compatible) = RenderProcessManager.ResolveCompatibleAssets(webAssets, paths, fakeExe);
-        Assert.True(compatible);
-        Assert.Equal(Path.GetFullPath(webAssetsRoot), Path.GetFullPath(resolved.AssetsRootDir!));
+        var resolved = RenderProcessManager.ResolveAssets(webAssets, paths, fakeExe);
+        Assert.Same(webAssets, resolved);
+        Assert.Equal(webAssetsField, resolved.Rmuc2027FieldGlbPath);
+        Assert.True(EngineAssetLocator.HasWebCompressedGlbExtensions(resolved.Rmuc2027FieldGlbPath));
 
-        // Explicit SIMMASTER_RENDER_ASSETS_DIR override still takes precedence when configured
-        var customDir = Path.Combine(_tempRoot, "custom-render-assets");
-        var customField = Path.Combine(customDir, "arenas", "rmuc2027_7v7", "field.glb");
-        Directory.CreateDirectory(Path.GetDirectoryName(customField)!);
-        WriteMinimalGlb(customField, "{\"asset\":{\"version\":\"2.0\"}}");
-        var prevEnv = Environment.GetEnvironmentVariable("SIMMASTER_RENDER_ASSETS_DIR");
-        try
-        {
-            Environment.SetEnvironmentVariable("SIMMASTER_RENDER_ASSETS_DIR", customDir);
-            var (overrideResolved, overrideCompat) = RenderProcessManager.ResolveCompatibleAssets(webAssets, paths, fakeExe);
-            Assert.True(overrideCompat);
-            Assert.Equal(Path.GetFullPath(customDir), Path.GetFullPath(overrideResolved.AssetsRootDir!));
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("SIMMASTER_RENDER_ASSETS_DIR", prevEnv);
-        }
+        // An explicit empty view must remain empty even when a packaged fallback exists.
+        var empty = Path.Combine(_tempRoot, "待同步 资源");
+        Directory.CreateDirectory(empty);
+        var next = EngineAssetLocator.BuildAssetSlotPaths(empty);
+        Assert.Same(next, RenderProcessManager.ResolveAssets(next, paths, fakeExe));
+        Assert.Null(next.Rmuc2027FieldGlbPath);
 
-        // Truly missing field.glb in an isolated directory must still report incompatible
-        var isolatedRoot = Path.Combine(Path.GetTempPath(), $"sm-isolated-{Guid.NewGuid():N}");
-        try
-        {
-            var isoAssetsDir = Path.Combine(isolatedRoot, "resources", "app", "web", "assets");
-            var isoRenderExe = Path.Combine(isolatedRoot, "resources", "runtime", "render", SimMaster.Core.Platform.PlatformServices.Executable("render"));
-            Directory.CreateDirectory(isoAssetsDir);
-            Directory.CreateDirectory(Path.GetDirectoryName(isoRenderExe)!);
-            File.WriteAllText(isoRenderExe, "stub");
-
-            var isoAssets = EngineAssetLocator.BuildAssetSlotPaths(isoAssetsDir);
-            var isoPaths = SimMaster.Core.UserDataPaths.Resolve(appBaseDir: Path.Combine(isolatedRoot, "resources", "runtime", "engine"));
-            var (_, isoCompat) = RenderProcessManager.ResolveCompatibleAssets(isoAssets, isoPaths, isoRenderExe);
-            Assert.False(isoCompat);
-        }
-        finally
-        {
-            if (Directory.Exists(isolatedRoot))
-                Directory.Delete(isolatedRoot, recursive: true);
-        }
+        // A missing root can still use the packaged asset location.
+        var missing = next with { AssetsRootDir = null };
+        var fallback = RenderProcessManager.ResolveAssets(missing, paths, fakeExe);
+        Assert.Equal(webAssetsField, fallback.Rmuc2027FieldGlbPath);
     }
 
     private static void WriteMinimalGlb(string path, string json)

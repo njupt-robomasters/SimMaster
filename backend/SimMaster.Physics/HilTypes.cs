@@ -28,23 +28,7 @@ public sealed record HilPropSyncState(
     double[]? RedCoreJointDegrees = null,
     double[]? BlueCoreJointDegrees = null,
     double[]? RedCoreTracks = null,
-    double[]? BlueCoreTracks = null)
-{
-    public static HilPropSyncState From(FieldPropsStateSnapshot props, double runeAngle = 0) => new(
-        RedBaseOpening: props.Base.ElementAtOrDefault(0)?.Opening ?? 0,
-        BlueBaseOpening: props.Base.ElementAtOrDefault(1)?.Opening ?? 0,
-        RedBaseCrownOffsetMm: props.Base.ElementAtOrDefault(0)?.OffsetMm ?? 0,
-        BlueBaseCrownOffsetMm: props.Base.ElementAtOrDefault(1)?.OffsetMm ?? 0,
-        RedOutpostAngleRad: props.Outpost.ElementAtOrDefault(0)?.Angle ?? 0,
-        BlueOutpostAngleRad: props.Outpost.ElementAtOrDefault(1)?.Angle ?? 0,
-        PowerRuneAngleRad: runeAngle,
-        StationDoorOpenRed: props.Station.ElementAtOrDefault(0)?.Door ?? 0,
-        StationDoorOpenBlue: props.Station.ElementAtOrDefault(1)?.Door ?? 0,
-        RedCoreJointDegrees: props.Core.ElementAtOrDefault(0)?.JointDegrees,
-        BlueCoreJointDegrees: props.Core.ElementAtOrDefault(1)?.JointDegrees,
-        RedCoreTracks: props.Core.ElementAtOrDefault(0)?.Tracks,
-        BlueCoreTracks: props.Core.ElementAtOrDefault(1)?.Tracks);
-}
+    double[]? BlueCoreTracks = null);
 
 /// <summary>60-120 Hz lightweight state snapshot exported from the single-robot native HIL world to EngineSessionHost.</summary>
 public sealed record HilRobotPoseSnapshot(

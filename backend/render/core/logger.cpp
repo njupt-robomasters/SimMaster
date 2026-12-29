@@ -1,4 +1,6 @@
 #include "logger.hpp"
+#include "json.hpp"
+#include <cstdlib>
 #include "app_version.hpp"
 #include "platform/host.hpp"
 #include <algorithm>
@@ -99,6 +101,8 @@ void RollingLogger::configure(const std::filesystem::path &logDir, LogLevel leve
 void RollingLogger::setGraphicsInfo(const std::string &name, const std::string &driver) {
     std::lock_guard lock(mutex_);
     graphics_ = "gpu=" + name + " driver=" + driver;
+    if (std::getenv("SIMMASTER_RENDER_NONCE"))
+        std::cerr << "SIMMASTER_GRAPHICS " << json::stringify(json::Object{{"gpu", name}, {"driver", driver}}) << '\n';
     if (stream_.is_open()) {
         const auto line = formatTimestamp(false) + " INFO  [RENDER] " + graphics_ + "\n";
         stream_ << line;

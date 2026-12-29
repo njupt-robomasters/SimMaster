@@ -1,8 +1,5 @@
 namespace SimMaster.Core;
 
-public enum PlateMaterial { Carbon3K, BlackGlass, GreenFR4, Yellow3240 }
-public enum CncMaterial { BlackAnodized, BrushedAluminum }
-
 public sealed record FoldGeometry(
     string SmallYawJoint, string PitchJoint, string FollowerJoint,
     float FoldedHeightM = .240f, float StandingHeightM = .383f,

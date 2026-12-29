@@ -27,6 +27,9 @@ public sealed class LocalEngineProtocolParityTests : IDisposable
     }
 
     [Theory]
+    [InlineData(typeof(EngineRenderConfigurePayload), "EngineRenderConfigurePayload")]
+    [InlineData(typeof(RenderStatusDto), "RenderProcessStatus")]
+    [InlineData(typeof(RenderAdapterDetailDto), "RenderAdapterDetail")]
     [InlineData(typeof(EngineCapabilitiesDto), "EngineCapabilities")]
     [InlineData(typeof(EngineLogsBundleResp), "EngineLogsBundleResp")]
     [InlineData(typeof(McuStartHilPayload), "McuStartHilPayload")]

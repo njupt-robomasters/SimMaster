@@ -1,43 +1,21 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Text.Json;
 
 namespace SimMaster.Engine.Protocol;
 
 /// <summary>
-/// A complete WebSocket message or a batch of length-prefixed render notifications.
+/// A complete Engine WebSocket message shared by the eligible recipients.
 /// Keep the lease until all asynchronous writes of Bytes have finished.
 /// </summary>
 internal sealed class JsonPacket : IBufferWriter<byte>, IDisposable
 {
     private byte[] _buffer = [];
     private int _length;
-    private int _header;
 
     public JsonPacket() => Writer = new Utf8JsonWriter(this);
 
     public Utf8JsonWriter Writer { get; }
     public ReadOnlyMemory<byte> Bytes => _buffer.AsMemory(0, _length);
-
-    public Utf8JsonWriter BeginNotification(string method)
-    {
-        _header = _length;
-        EnsureCapacity(sizeof(int));
-        _length += sizeof(int);
-        Writer.Reset(this);
-        Writer.WriteStartObject();
-        Writer.WriteString("jsonrpc"u8, "2.0"u8);
-        Writer.WriteString("method"u8, method);
-        Writer.WritePropertyName("params"u8);
-        return Writer;
-    }
-
-    public void EndNotification()
-    {
-        Writer.WriteEndObject();
-        Writer.Flush();
-        BinaryPrimitives.WriteInt32LittleEndian(_buffer.AsSpan(_header), _length - _header - sizeof(int));
-    }
 
     public void Advance(int count)
     {

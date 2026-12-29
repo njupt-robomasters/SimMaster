@@ -134,13 +134,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
         _mcuRuntimes = new McuRuntimeCatalog(options, _paths.AppRootDir, _assets.RepoRoot);
         _activeProfileId = EngineAssetLocator.ResolveDefaultProfileId(_assets);
 
-        var renderExe = !string.IsNullOrWhiteSpace(options.RenderPath) && File.Exists(options.RenderPath)
-            ? options.RenderPath
-            : _paths.RenderExecutablePath;
-        var renderAvailable = !string.IsNullOrWhiteSpace(renderExe) && File.Exists(renderExe);
-        var renderAssets = EngineAssetLocator.ResolveRenderAssets(_assets, renderAvailable, LogInfo, LogWarn);
-
-        _render = new RenderProcessManager(_paths, renderAssets, _logger, _renderLogs, options.RenderPath, options.LoopbackOnly);
+        _render = new RenderProcessManager(_paths, _assets, _logger, _renderLogs, options.RenderPath);
         _render.StatusChanged += status =>
         {
             if (_messenger is not null)
@@ -150,12 +144,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
         _matchSnapshot = McuHilBridgeSupport.CreateDefaultMatchSnapshot(_arenaMapId, _activeProfileId, _activeRobotId, _matchSequence, _resetSequence);
         _sensors = new SensorsBridgeCoordinator(options, _assets, LogInfo, LogWarn, _lease,
             getMessenger: () => _messenger, getProfileId: () => ActiveProfileId);
-        _render.AttachIndustrialCamera(
-            _sensors.CameraBridge,
-            _sensors.CameraStream,
-            () => _sensors.IsCameraBridgeEnabled,
-            active => _sensors.SetNativeRenderCameraActive(active));
-        _sensors.CameraConfigChanged += OnSensorsCameraConfigChanged;
         _mcu = new McuHilSessionCoordinator(
             _paths, _assets, _mcuRuntimes, _logger, _mcuLogs, LogInfo, LogWarn,
             GetSessionContext, UpdateActiveArenaContext, () => _messenger, () => _lease.HasMcuScopeSubscribers);
@@ -163,12 +151,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
         _router = new EngineEnvelopeRouter(this, _lease, _mcu, _sensors, _uptime);
 
         _mcu.InitializeBoardsFromCatalog(_activeProfileId);
-    }
-
-    private void OnSensorsCameraConfigChanged()
-    {
-        if (_disposed) return;
-        _render.RequestIndustrialCameraSync();
     }
 
     private void OnMcuCdcChannelsChanged(IReadOnlyList<CdcChannel> channels)
@@ -228,7 +210,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
             OsPlatform: PlatformServices.Name,
             Capabilities: BuildCapabilities(clientKind),
             Lease: _lease.GetStateForClient(clientId),
-            Gpus: GpuEnumerator.Enumerate(_render.AdapterDetails, _render.ActiveAdapterIndex),
+            Gpus: GpuEnumerator.Enumerate(_render.AdapterDetails),
             Render: _render.GetStatus(),
             Sensors: GetSensorsStatus(),
             McuBoards: GetMcuBoardsSnapshot(),
@@ -603,9 +585,13 @@ public sealed class EngineSessionHost : IAsyncDisposable
     internal async Task HandleRenderConfigureAsync(string clientId, EngineRenderConfigurePayload? req, string? reqId, CancellationToken ct)
     {
         if (req is null) return;
-        string arenaId;
-        lock (_stateGate) arenaId = ArenaMapMetadata.GetArenaIdString(_arenaMapId);
-        var status = await _render.ConfigureAsync(req, arenaId, ct).ConfigureAwait(false);
+        var status = await _render.ConfigureAsync(req, ct).ConfigureAwait(false);
+        if (req.Enabled && !status.Running && status.Error is { } error)
+        {
+            await SendReplyAsync(clientId, "engine.error",
+                new EngineErrorPayload("RENDER_START_FAILED", error, "render.configure"), reqId, ct).ConfigureAwait(false);
+            return;
+        }
         await SendReplyAsync(clientId, "render.status", status, reqId, ct).ConfigureAwait(false);
     }
 
@@ -629,7 +615,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
         await SendReplyAsync(clientId, "logs.bundleResponse", resp, reqId, ct).ConfigureAwait(false);
     }
 
-    internal async Task HandleLogsSetPolicyAsync(EngineLogsSetPolicyPayload? req, CancellationToken ct)
+    internal void HandleLogsSetPolicy(EngineLogsSetPolicyPayload? req)
     {
         if (req is null) return;
         if (!string.IsNullOrWhiteSpace(req.Level)
@@ -648,7 +634,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
         }
 
         LogInfo("LOGS", $"Updated log policy: level={_logger.MinLevel} maxBytes={_logger.MaxTotalBytes} retentionDays={_logger.RetentionDays}");
-        await _render.NotifyLogPolicyChangedAsync(_logger.MinLevel, _logger.MaxTotalBytes, _logger.RetentionDays, ct).ConfigureAwait(false);
     }
 
     public async Task<CacheClearResponseDto> ClearCacheAsync(CancellationToken ct = default)
@@ -868,7 +853,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
             return;
 
         _disposed = true;
-        _sensors.CameraConfigChanged -= OnSensorsCameraConfigChanged;
         _mcu.CdcChannelsChanged -= OnMcuCdcChannelsChanged;
         CancelDisconnectGraceTimer();
 
