@@ -3,10 +3,11 @@ import { MinimapVisibilityMode, type ArenaId, type MatchSnapshot, type TeamSide 
 import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose, MouseInputDisplayState } from './hudTypes';
 import {
   computeHudScale, computeMinimapFieldRect, filterVisibleRobotsForMinimap,
-  getMinimapImageUrl, getRobotNumber, hasOfficial7v7Props, minimapPixelToWorld,
+  getRobotNumber, hasOfficial7v7Props, minimapPixelToWorld,
   RMUC_7V7_STRUCTURES, TACTICAL_COLORS, worldToMinimapPixel,
   worldYawToMinimapAngleRad, resolveMapVisibility,
 } from './hudUtils';
+import { useMinimapImageUrl } from './useMinimapImageUrl';
 
 const OFFICIAL_RED = '#E63946';
 const OFFICIAL_RED_BRIGHT = '#FF4655';
@@ -187,7 +188,7 @@ function InteractiveMinimap({
   const pingSeqRef = useRef(1);
 
   const arenaId = snapshot.arenaId;
-  const imgUrl = getMinimapImageUrl(arenaId);
+  const imgUrl = useMinimapImageUrl(arenaId);
   const isControlledPings = Boolean(onPing);
   const allPings = useMemo(
     () => {
@@ -202,7 +203,7 @@ function InteractiveMinimap({
   }, [arenaId]);
 
   useEffect(() => {
-    if (typeof Image === 'undefined' || imageCacheRef.current.has(imgUrl)) return;
+    if (!imgUrl || typeof Image === 'undefined' || imageCacheRef.current.has(imgUrl)) return;
     imageCacheRef.current.set(imgUrl, null);
     const img = new Image();
     img.onload = () => { imageCacheRef.current.set(imgUrl, img); setImgTick((t) => t + 1); };
@@ -252,7 +253,7 @@ function InteractiveMinimap({
     ctx.fillRect(0, 0, cssW, cssH);
 
     const rect = computeMinimapFieldRect(cssW, cssH, arenaId, 2);
-    const bgImg = imageCacheRef.current.get(imgUrl);
+    const bgImg = imgUrl && imageCacheRef.current.get(imgUrl);
 
     if (bgImg && bgImg.complete && bgImg.naturalWidth > 0) {
       ctx.drawImage(bgImg, rect.x, rect.y, rect.width, rect.height);

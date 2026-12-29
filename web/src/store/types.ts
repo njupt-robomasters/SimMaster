@@ -234,6 +234,7 @@ export interface AppCommandBus {
   applyRenderQuality?: (quality: RenderQualityConfig) => void;
   restartDesktopForGpuChange?: () => Promise<void> | void;
   previewArena?: (arenaId: ArenaId, venueId: VenueId) => Promise<void> | void;
+  getMinimapUrl?: (arenaId: ArenaId) => Promise<string | null>;
   startSoloSession?: (params: {
     arenaId: ArenaId;
     venueId: VenueId;

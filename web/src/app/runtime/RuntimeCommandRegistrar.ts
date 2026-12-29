@@ -273,6 +273,7 @@ function buildSessionAndArenaCommands(
 
   return {
     previewArena: (arenaId, venueId) => deps.switchArenaPreview(arenaId, venueId),
+    getMinimapUrl: (arenaId) => deps.assets.getObjectUrl(`arenas/${arenaId}/minimap.png`),
     // Official UX: enter arena in Spectator Broadcast overview (Mode 3) by default,
     // while preserving an explicitly requested valid combat seat (e.g. in-arena map switch).
     startSoloSession: (params) => {
