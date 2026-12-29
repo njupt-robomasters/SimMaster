@@ -69,17 +69,29 @@ function closeDirectRenderShm() {
   return { ok: true };
 }
 
-function pollRenderFrame(options = {}) {
+function readRenderFrame(replayIfNoNew) {
   if (!directShmReader || !directShmReader.isOpen) return null;
-  const frame = directShmReader.tryReadLatestFrame();
-  if (frame) {
-    lastDirectShmFrame = frame;
-    return frame;
+  const frame = directShmReader.tryReadLatestFrame(!replayIfNoNew);
+  if (frame) lastDirectShmFrame = frame;
+  return replayIfNoNew ? lastDirectShmFrame : frame;
+}
+
+// contextBridge clones typed arrays. The canvas is a shared DOM object so its
+// bound WebGL2 texture can consume the verified staging buffer in this world.
+// Keep the raw bytes here except when the renderer needs the Canvas2D path.
+function pollRenderFrame(options, canvas) {
+  const frame = readRenderFrame(options?.replayIfNoNew);
+  if (!frame || !canvas || !(canvas instanceof HTMLCanvasElement)) return frame;
+  // Resolve the DOM method in this isolated world, never via a page-supplied override.
+  const gl = HTMLCanvasElement.prototype.getContext.call(canvas, 'webgl2');
+  if (!gl) return frame;
+  const { width, height, pixels, format } = frame;
+  if (width !== options?.textureWidth || height !== options?.textureHeight) {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+  } else {
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
   }
-  if (options && options.replayIfNoNew && lastDirectShmFrame) {
-    return lastDirectShmFrame;
-  }
-  return null;
+  return { width, height, format, textureUploaded: true };
 }
 
 function subscribe(channel, callback) {
@@ -143,6 +155,8 @@ contextBridge.exposeInMainWorld('simmasterDesktop', {
   openDirectRenderShm,
 
   closeDirectRenderShm,
+
+  primeRenderFrame: () => Boolean(readRenderFrame(true)),
 
   pollRenderFrame,
 

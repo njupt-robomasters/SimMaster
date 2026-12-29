@@ -54,12 +54,6 @@ self.onmessage = (ev: MessageEvent<MujocoWorkerInbound>) => {
       }
       break;
     }
-    case 'sync-props': {
-      const dynamicPropTransforms = engine.syncPropTransforms(msg.props);
-      const response: MujocoWorkerOutbound = { type: 'prop-transforms', requestId: msg.requestId, dynamicPropTransforms };
-      self.postMessage(response, dynamicPropTransforms ? [dynamicPropTransforms.buffer] : []);
-      break;
-    }
     case 'set-pose':
       engine.setPose(msg);
       break;

@@ -3,6 +3,7 @@ import type {
   CameraMode,
   MatchRobotSnapshot,
   MatchSnapshot,
+  MinimapRobotPose,
   PeerConnectionPath,
   PlayerActionKind,
   RenderStats,
@@ -29,16 +30,7 @@ export interface MouseInputDisplayState {
   controlLabel?: string;
 }
 
-export interface MinimapRobotPose {
-  robotId: number;
-  team: 'red' | 'blue';
-  x: number; // MuJoCo Z-up meters
-  y: number; // MuJoCo Z-up meters
-  yawRad: number; // Z-up chassis yaw (rad, 0 = +X, CCW toward +Y)
-  gimbalYawRad?: number;
-  isAlive: boolean;
-  isLocalPlayer?: boolean;
-}
+export type { MinimapRobotPose } from '@/contracts';
 
 export interface MinimapPing {
   id: number;

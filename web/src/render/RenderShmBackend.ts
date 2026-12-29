@@ -9,6 +9,7 @@ import {
   type RenderStats,
   type RenderStatus,
 } from '@/contracts';
+import { ShmWebGlBlitter } from './ShmWebGlBlitter';
 import { offlineLogger } from '@/logging';
 import { localEngineClient } from '@/net';
 
@@ -29,6 +30,8 @@ export interface RenderShmFrame {
   stride?: number;
   frameSeq?: string;
   timestampNs?: string;
+  /** The isolated preload already populated the bound WebGL2 texture. */
+  textureUploaded?: boolean;
   /** Raw tightly packed pixel buffer (length === width * height * 4) */
   data?: Uint8Array | ArrayBuffer;
   /** Alias emitted by Electron preload (`desktop/src/preload.cjs`) */
@@ -113,7 +116,11 @@ export interface SimMasterDesktopBridge {
     | { ok: boolean; direct?: boolean; reused?: boolean; error?: string | null }
     | Promise<{ ok: boolean; direct?: boolean; reused?: boolean; error?: string | null }>;
   closeDirectRenderShm?: () => { ok: boolean } | Promise<{ ok: boolean }>;
-  pollRenderFrame?: (options?: { replayIfNoNew?: boolean }) => RenderShmFrame | null;
+  primeRenderFrame?: () => boolean;
+  pollRenderFrame?: (
+    options?: { replayIfNoNew?: boolean; textureWidth?: number; textureHeight?: number },
+    canvas?: HTMLCanvasElement,
+  ) => RenderShmFrame | null;
   openRenderShm?: (
     shmName: string,
     width: number,
@@ -142,43 +149,6 @@ declare global {
   interface Window {
     simmasterDesktop?: SimMasterDesktopBridge;
   }
-}
-
-const VERT_SRC = `#version 300 es
-precision highp float;
-out vec2 vUv;
-void main() {
-  vec2 pos = vec2(
-    (gl_VertexID == 1) ? 3.0 : -1.0,
-    (gl_VertexID == 2) ? 3.0 : -1.0
-  );
-  vUv = vec2(pos.x * 0.5 + 0.5, 0.5 - pos.y * 0.5);
-  gl_Position = vec4(pos, 0.0, 1.0);
-}
-`;
-
-const FRAG_SRC = `#version 300 es
-precision highp float;
-in vec2 vUv;
-uniform sampler2D uFrameTex;
-uniform float uSwapBR;
-out vec4 fragColor;
-void main() {
-  vec4 c = texture(uFrameTex, vUv);
-  fragColor = uSwapBR > 0.5 ? vec4(c.b, c.g, c.r, 1.0) : vec4(c.r, c.g, c.b, 1.0);
-}
-`;
-
-function compileShader(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader | null {
-  const shader = gl.createShader(type);
-  if (!shader) return null;
-  gl.shaderSource(shader, source);
-  gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    gl.deleteShader(shader);
-    return null;
-  }
-  return shader;
 }
 
 const RENDER_PIXEL_BUDGET = 1920 * 1080;
@@ -230,21 +200,10 @@ export class RenderShmBackend implements IRenderBackend {
   private readonly rayFallbackListeners = new Set<(event: RenderRayFallbackEvent) => void>();
 
   private canvas: HTMLCanvasElement | null = null;
-  private gl: WebGL2RenderingContext | null = null;
-  private glProgram: WebGLProgram | null = null;
-  private glVao: WebGLVertexArrayObject | null = null;
-  private glTexture: WebGLTexture | null = null;
-  private glSwapLoc: WebGLUniformLocation | null = null;
-  private glTexWidth = 0;
-  private glTexHeight = 0;
-
+  private blitter: ShmWebGlBlitter | null = null;
   private ctx2d: CanvasRenderingContext2D | null = null;
   private rgbaScratch: Uint8ClampedArray | null = null;
   private imageData2d: ImageData | null = null;
-  private lastPresentedBytes: Uint8Array | null = null;
-  private lastPresentedWidth = 0;
-  private lastPresentedHeight = 0;
-  private lastPresentedIsBgra = true;
 
   private unsubscribeBridge: (() => void) | null = null;
   private unsubscribeRayFallbackBridge: (() => void) | null = null;
@@ -273,7 +232,7 @@ export class RenderShmBackend implements IRenderBackend {
   private frameSyncInFlight = false;
   private queuedFrameState: RenderFrameState | null = null;
   private lastFrameEnvelopeMs = 0;
-  private lastDesktopFrameIpcMs = -Infinity;
+  private sentDesktopFrame = false;
   private lastSentEngineConfigSig = '';
   private disposed = false;
 
@@ -307,30 +266,13 @@ export class RenderShmBackend implements IRenderBackend {
     this.viewportWidth = capped.width;
     this.viewportHeight = capped.height;
 
-    if (!this.tryInitWebGl2Blit(canvas)) {
-      this.ctx2d = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
-    }
+    this.blitter = ShmWebGlBlitter.create(canvas, this.onBlitterRestored);
+    if (!this.blitter) this.ctx2d = canvas.getContext?.('2d') ?? null;
 
     const bridge = typeof window !== 'undefined' ? window.simmasterDesktop : undefined;
-    const directPollOpen = Boolean(
-      bridge &&
-        typeof bridge.pollRenderFrame === 'function' &&
-        (typeof bridge.isDirectRenderShmOpen === 'function'
-          ? bridge.isDirectRenderShmOpen()
-          : bridge.hasDirectRenderShm !== false),
-    );
-    if (directPollOpen && bridge?.pollRenderFrame) {
-      const initialFrame = bridge.pollRenderFrame({ replayIfNoNew: true });
-      if (initialFrame) {
-        this.pushFrame(initialFrame, false);
-      }
-    } else if (bridge?.onRenderFrame) {
-      const unsub = bridge.onRenderFrame((shmFrame) => {
-        this.pushFrame(shmFrame, true);
-      });
-      if (typeof unsub === 'function') {
-        this.unsubscribeBridge = unsub;
-      }
+    if (!this.replayDirectFrame(bridge) && bridge?.onRenderFrame) {
+      const unsub = bridge.onRenderFrame((shmFrame) => this.pushFrame(shmFrame, true));
+      if (typeof unsub === 'function') this.unsubscribeBridge = unsub;
       bridge.requestRenderFrameReplay?.();
     }
 
@@ -375,64 +317,26 @@ export class RenderShmBackend implements IRenderBackend {
     this.notifyDesktopConfigure();
   }
 
-  private tryInitWebGl2Blit(canvas: HTMLCanvasElement): boolean {
-    try {
-      const gl =
-        typeof canvas.getContext === 'function'
-          ? (canvas.getContext('webgl2', {
-              alpha: false,
-              antialias: false,
-              depth: false,
-              stencil: false,
-              preserveDrawingBuffer: false,
-              powerPreference: 'high-performance',
-            }) as WebGL2RenderingContext | null)
-          : null;
-      if (!gl) return false;
+  private readonly onBlitterRestored = (): void => {
+    if (this.disposed) return;
+    this.lastFrameArrivalMs = 0;
+    const bridge = typeof window !== 'undefined' ? window.simmasterDesktop : undefined;
+    if (!this.replayDirectFrame(bridge)) bridge?.requestRenderFrameReplay?.();
+  };
 
-      const vs = compileShader(gl, gl.VERTEX_SHADER, VERT_SRC);
-      const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
-      if (!vs || !fs) {
-        if (vs) gl.deleteShader(vs);
-        if (fs) gl.deleteShader(fs);
-        return false;
-      }
+  private replayDirectFrame(bridge?: SimMasterDesktopBridge): boolean {
+    if (!bridge?.pollRenderFrame) return false;
+    const open = bridge.isDirectRenderShmOpen?.() ?? (bridge.hasDirectRenderShm !== false);
+    if (!open) return false;
+    this.pollDirectFrame(bridge.pollRenderFrame, true);
+    return true;
+  }
 
-      const program = gl.createProgram();
-      if (!program) return false;
-      gl.attachShader(program, vs);
-      gl.attachShader(program, fs);
-      gl.linkProgram(program);
-      gl.deleteShader(vs);
-      gl.deleteShader(fs);
-      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-        gl.deleteProgram(program);
-        return false;
-      }
-
-      const vao = gl.createVertexArray();
-      const tex = gl.createTexture();
-      if (!vao || !tex) {
-        gl.deleteProgram(program);
-        return false;
-      }
-
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-
-      this.gl = gl;
-      this.glProgram = program;
-      this.glVao = vao;
-      this.glTexture = tex;
-      this.glSwapLoc = gl.getUniformLocation(program, 'uSwapBR');
-      return true;
-    } catch {
-      return false;
-    }
+  private pollDirectFrame(poll: NonNullable<SimMasterDesktopBridge['pollRenderFrame']>, replayIfNoNew = false): void {
+    const options = this.blitter ? this.blitter.beginUpload(replayIfNoNew) : { replayIfNoNew };
+    if (!options) return;
+    const frame = poll(options, this.blitter && this.canvas ? this.canvas : undefined);
+    if (frame) this.pushFrame(frame, false);
   }
 
   /**
@@ -442,19 +346,16 @@ export class RenderShmBackend implements IRenderBackend {
   pushFrame(frame: RenderShmFrame, fromIpc = true): void {
     const bridge = typeof window !== 'undefined' ? window.simmasterDesktop : undefined;
     try {
-      if (this.disposed || !frame) return;
-
+      if (this.disposed || !frame || frame.width <= 0 || frame.height <= 0) return;
+      if (this.blitter && !this.blitter.ready) return;
+      const uploaded = !fromIpc && !!this.blitter && frame.textureUploaded;
       const rawBuf = frame.data ?? frame.pixels;
-      if (!rawBuf) return;
-      const bytes =
-        rawBuf instanceof Uint8Array
-          ? rawBuf
-          : ArrayBuffer.isView(rawBuf)
-            ? new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength)
-            : new Uint8Array(rawBuf);
-      const expectedLen = frame.width * frame.height * 4;
-      if (frame.width <= 0 || frame.height <= 0 || bytes.byteLength < expectedLen) {
-        return;
+      let bytes: Uint8Array | null = null;
+      if (!uploaded) {
+        if (!rawBuf || rawBuf.byteLength < frame.width * frame.height * 4) return;
+        bytes = rawBuf instanceof Uint8Array ? rawBuf : ArrayBuffer.isView(rawBuf)
+          ? new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength)
+          : new Uint8Array(rawBuf);
       }
 
       const now = performance.now();
@@ -495,14 +396,9 @@ export class RenderShmBackend implements IRenderBackend {
       const fmt = frame.pixelFormat ?? frame.format ?? 'bgra';
       const isBgra = fmt === 'bgra' || fmt === 'bgra8';
 
-      this.lastPresentedBytes = bytes;
-      this.lastPresentedWidth = frame.width;
-      this.lastPresentedHeight = frame.height;
-      this.lastPresentedIsBgra = isBgra;
-
-      if (this.gl && this.glProgram && this.glVao && this.glTexture) {
-        this.presentWebGl2(bytes, frame.width, frame.height, isBgra);
-      } else if (this.ctx2d) {
+      if (this.blitter) {
+        this.blitter.present(bytes, frame.width, frame.height, isBgra, this.physicalCanvasWidth, this.physicalCanvasHeight);
+      } else if (this.ctx2d && bytes) {
         this.presentCanvas2d(bytes, frame.width, frame.height, isBgra);
       }
     } finally {
@@ -517,65 +413,7 @@ export class RenderShmBackend implements IRenderBackend {
    * backend switches stay smooth even with `preserveDrawingBuffer: false`.
    */
   drawLastFrameToCanvas(target: HTMLCanvasElement): boolean {
-    if (this.gl && this.glProgram && this.glVao && this.glTexture && this.canvas) {
-      if (this.lastPresentedBytes && this.lastPresentedWidth > 0 && this.lastPresentedHeight > 0) {
-        try {
-          // Re-draw cached texture into WebGL2 backbuffer right before synchronous canvas readback.
-          this.presentWebGl2(
-            this.lastPresentedBytes,
-            this.lastPresentedWidth,
-            this.lastPresentedHeight,
-            this.lastPresentedIsBgra,
-          );
-          if (target.width !== this.canvas.width || target.height !== this.canvas.height) {
-            target.width = this.canvas.width;
-            target.height = this.canvas.height;
-          }
-          const ctx = target.getContext('2d');
-          if (ctx) {
-            ctx.drawImage(this.canvas, 0, 0, target.width, target.height);
-            return true;
-          }
-        } catch {
-          return false;
-        }
-      }
-    }
-    return false;
-  }
-
-  private presentWebGl2(
-    bytes: Uint8Array,
-    width: number,
-    height: number,
-    isBgra: boolean,
-  ): void {
-    const gl = this.gl!;
-    const canvasW = this.physicalCanvasWidth > 0 ? this.physicalCanvasWidth : width;
-    const canvasH = this.physicalCanvasHeight > 0 ? this.physicalCanvasHeight : height;
-    if (this.canvas && (this.canvas.width !== canvasW || this.canvas.height !== canvasH)) {
-      this.canvas.width = canvasW;
-      this.canvas.height = canvasH;
-    }
-
-    gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.glTexture);
-
-    if (width !== this.glTexWidth || height !== this.glTexHeight) {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
-      this.glTexWidth = width;
-      this.glTexHeight = height;
-    } else {
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
-    }
-
-    gl.useProgram(this.glProgram);
-    if (this.glSwapLoc) {
-      gl.uniform1f(this.glSwapLoc, isBgra ? 1.0 : 0.0);
-    }
-    gl.bindVertexArray(this.glVao);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return this.blitter?.freeze(target, this.physicalCanvasWidth, this.physicalCanvasHeight) ?? false;
   }
 
   private presentCanvas2d(
@@ -661,20 +499,11 @@ export class RenderShmBackend implements IRenderBackend {
     if (frame.venueId) this.activeVenueId = frame.venueId;
 
     const bridge = typeof window !== 'undefined' ? window.simmasterDesktop : undefined;
-    if (bridge?.pollRenderFrame) {
-      const polledFrame = bridge.pollRenderFrame();
-      if (polledFrame) {
-        this.pushFrame(polledFrame, false);
-      }
-    }
-    if (bridge?.sendRenderFrameState) {
-      // Avoid 60-120 Hz structured-clone IPC contention with 7.7 MB SHM video frames:
-      // send immediately on first frame and throttle diagnostic IPC sync to 4 Hz.
-      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (now - this.lastDesktopFrameIpcMs >= 250) {
-        this.lastDesktopFrameIpcMs = now;
-        bridge.sendRenderFrameState(frame);
-      }
+    if (bridge?.pollRenderFrame) this.pollDirectFrame(bridge.pollRenderFrame);
+    // The main process keeps a single readiness bit. Live state goes to the engine.
+    if (!this.sentDesktopFrame && bridge?.sendRenderFrameState) {
+      this.sentDesktopFrame = true;
+      bridge.sendRenderFrameState(frame);
     }
 
     if (this.engineClient.isConnected()) {
@@ -878,23 +707,11 @@ export class RenderShmBackend implements IRenderBackend {
     this.unsubscribeEnginePush = null;
     this.rayFallbackListeners.clear();
 
-    if (this.gl) {
-      if (this.glTexture) this.gl.deleteTexture(this.glTexture);
-      if (this.glVao) this.gl.deleteVertexArray(this.glVao);
-      if (this.glProgram) this.gl.deleteProgram(this.glProgram);
-      this.gl.getExtension?.('WEBGL_lose_context')?.loseContext();
-    }
-
-    this.gl = null;
-    this.glTexture = null;
-    this.glVao = null;
-    this.glProgram = null;
+    this.blitter?.dispose();
+    this.blitter = null;
     this.ctx2d = null;
     this.rgbaScratch = null;
     this.imageData2d = null;
-    this.lastPresentedBytes = null;
-    this.lastPresentedWidth = 0;
-    this.lastPresentedHeight = 0;
     this.canvas = null;
   }
 }

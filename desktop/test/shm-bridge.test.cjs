@@ -54,7 +54,7 @@ test('SharedFrameHeader v2 constants and exact 64-byte offsets match native rend
     stride: 16,
     format: 20,
     slotBytes: 24,
-    reserved0: 28,
+    writeBeginSeq: 28,
     frameSeq: 32,
     activeSlot: 40,
     flags: 44,
@@ -82,7 +82,7 @@ test('parse/write/validate SharedFrameHeader roundtrip and rejection cases', () 
     stride: 16,
     format: SHM_FORMAT_BGRA8,
     slotBytes,
-    reserved0: 0,
+    writeBeginSeq: 8,
     frameSeq: 7n,
     activeSlot: 1,
     flags: 1,
@@ -98,6 +98,7 @@ test('parse/write/validate SharedFrameHeader roundtrip and rejection cases', () 
   assert.equal(parsed.stride, 16);
   assert.equal(parsed.format, 1);
   assert.equal(parsed.slotBytes, slotBytes);
+  assert.equal(parsed.writeBeginSeq, 8);
   assert.equal(parsed.frameSeq, 7n);
   assert.equal(parsed.activeSlot, 1);
   assert.equal(parsed.flags, 1);
@@ -214,6 +215,105 @@ test('readLatestFrameFromMemory reads double buffers, converts BGRA->RGBA, and d
     flags: 1,
   });
   assert.equal(readLatestFrameFromMemory(mem, 2n, out), null);
+});
+
+// Advance the real header between the pixel copy and its verification in both readers.
+function copyAcrossPublication(seq, overwrite, native) {
+  const slotBytes = computeSlotBytes(1, 1);
+  const mem = new Uint8Array(SHM_HEADER_BYTES + 2 * slotBytes);
+  function publish(frameSeq, writeBeginSeq) {
+    const slot = Number(frameSeq & 1n);
+    writeSharedFrameHeader(mem, {
+      magic: SHM_MAGIC, version: SHM_VERSION, format: SHM_FORMAT_BGRA8,
+      width: 1, height: 1, stride: 4, slotBytes, frameSeq, writeBeginSeq, activeSlot: slot,
+      timestamp0: 100n, timestamp1: 200n,
+    });
+    mem[SHM_HEADER_BYTES + slot * slotBytes] = Number(frameSeq & 0xffn);
+  }
+  publish(seq);
+  function advance() {
+    publish(seq + 1n, Number((seq + (overwrite ? 2n : 1n)) & 0xffffffffn));
+    if (overwrite) mem[SHM_HEADER_BYTES + Number(seq & 1n) * slotBytes] = 99;
+  }
+  if (!native) {
+    const pixels = new Uint8Array(4);
+    const frame = readLatestFrameFromMemory(mem, seq - 1n, pixels, {
+      convertToRgba: false,
+      readSeqOverride(attempt, phase) {
+        if (attempt === 0 && phase === 'after') advance();
+        return parseSharedFrameHeader(mem).frameSeq;
+      },
+    });
+    return { seq: frame.seq, timestamp: frame.timestampNs, pixel: pixels[0], retries: frame.droppedTearRetries };
+  }
+
+  const reader = new NativeSharedFramebufferReader();
+  let copies = 0;
+  reader._copyFromMapped = (dst, offset, size) => {
+    dst.set(mem.subarray(offset, offset + size));
+    if (offset >= SHM_HEADER_BYTES && ++copies === 1) advance();
+  };
+  Object.assign(reader, {
+    isOpen: true, _ptr: 1, _totalBytes: mem.length, _convertToRgba: false,
+    width: 1, height: 1, stride: 4, slotBytes, lastFrameSeq: seq - 1n,
+    _slotBufs: [new Uint8Array(4), new Uint8Array(4)],
+  });
+  const frame = reader.tryReadLatestFrame();
+  assert.equal(reader.lastFrameSeq, BigInt(frame.seq));
+  if (!overwrite) assert.equal(reader.tryReadLatestFrame().seq, String(seq + 1n));
+  assert.equal(reader.tryReadLatestFrame(), null);
+  return { seq: BigInt(frame.seq), timestamp: BigInt(frame.timestampNs), pixel: frame.pixels[0], retries: reader.getStatus().tearRetries };
+}
+
+for (const native of [false, true]) {
+  const reader = native ? 'mapped' : 'memory';
+  test(reader + ' reader keeps K when K+1 publishes during copy, including 32-bit wrap', () => {
+    for (const seq of [7n, 0xffffffffn]) {
+      assert.deepEqual(copyAcrossPublication(seq, false, native), {
+        seq, timestamp: 200n, pixel: Number(seq & 0xffn), retries: 0,
+      });
+    }
+  });
+  test(reader + ' reader retries K once K+2 begins writing, before it publishes', () => {
+    for (const seq of [7n, 0xffffffffn]) {
+      assert.deepEqual(copyAcrossPublication(seq, true, native), {
+        seq: seq + 1n, timestamp: 100n, pixel: Number((seq + 1n) & 0xffn), retries: 1,
+      });
+    }
+  });
+}
+
+test('ordered polls skip a previous slot as soon as the writer reclaims it', () => {
+  const slotBytes = computeSlotBytes(1, 1);
+  const mem = new Uint8Array(SHM_HEADER_BYTES + 2 * slotBytes);
+  const pixels = new Uint8Array(4);
+  const header = {
+    magic: SHM_MAGIC, version: SHM_VERSION, format: SHM_FORMAT_BGRA8,
+    width: 1, height: 1, stride: 4, slotBytes, frameSeq: 3n, activeSlot: 1,
+    timestamp0: 200n, timestamp1: 300n,
+  };
+  mem[SHM_HEADER_BYTES] = 2;
+  mem[SHM_HEADER_BYTES + slotBytes] = 3;
+  writeSharedFrameHeader(mem, header);
+  const options = { preferNext: true, convertToRgba: false };
+  const previous = readLatestFrameFromMemory(mem, 1n, pixels, options);
+  assert.equal(previous.seq, 2n);
+  assert.equal(previous.timestampNs, 200n);
+  assert.equal(pixels[0], 2);
+  assert.equal(readLatestFrameFromMemory(mem, 1n, pixels).seq, 3n);
+
+  const raced = readLatestFrameFromMemory(mem, 1n, pixels, {
+    ...options,
+    readSeqOverride(attempt, phase) {
+      if (attempt === 0 && phase === 'after') writeSharedFrameHeader(mem, { ...header, writeBeginSeq: 4 });
+      return 3n;
+    },
+  });
+  assert.equal(raced.seq, 3n);
+  assert.equal(raced.timestampNs, 300n);
+  assert.equal(raced.droppedTearRetries, 1);
+  assert.equal(pixels[0], 3);
+  assert.equal(readLatestFrameFromMemory(mem, 1n, pixels, options).droppedTearRetries, 0);
 });
 
 test('normalizePosixShmName sanitizes valid names and blocks traversal', () => {
@@ -695,7 +795,7 @@ test('NativeSharedFramebufferReader Linux fstat size check, bounds validation, a
   assert.equal(munmapCalls[0].len, totalBytes, 'munmap length must equal totalBytes, never 0');
 });
 
-test('NativeSharedFramebufferReader live Windows Win32 koffi roundtrip', { skip: process.platform !== 'win32' }, () => {
+test('NativeSharedFramebufferReader live Windows Win32 koffi roundtrip at 1080p', { skip: process.platform !== 'win32' }, () => {
   const koffi = require('koffi');
   const kernel32 = koffi.load('kernel32.dll');
   const CreateFileMappingW = kernel32.func(
@@ -708,8 +808,8 @@ test('NativeSharedFramebufferReader live Windows Win32 koffi roundtrip', { skip:
   const CloseHandle = kernel32.func('int __stdcall CloseHandle(void* h)');
   const RtlMoveMemory = kernel32.func('void __stdcall RtlMoveMemory(void* dst, void* src, size_t len)');
 
-  const width = 4;
-  const height = 2;
+  const width = 1920;
+  const height = 1080;
   const stride = width * 4;
   const slotBytes = computeSlotBytes(width, height);
   const totalBytes = SHM_HEADER_BYTES + slotBytes * 2;
@@ -758,13 +858,42 @@ test('NativeSharedFramebufferReader live Windows Win32 koffi roundtrip', { skip:
     assert.deepEqual(Array.from(frame.pixels.slice(0, 4)), [200, 20, 10, 255]);
     assert.equal(reader.tryReadLatestFrame(), null);
 
-    // Zero-swizzle BGRA8 passthrough skips CPU swizzle and secondary _frameBuf allocation
+    // Tightly packed BGRA8 skips CPU swizzle and the unpack buffer
     const openedRaw = reader.open(shmName, width, height, slotBytes, { convertToRgba: false });
     assert.equal(openedRaw, true, reader.lastError || 'reader.open(bgra8) failed');
     const rawFrame = reader.tryReadLatestFrame();
     assert.ok(rawFrame);
     assert.equal(rawFrame.format, 'bgra8');
     assert.deepEqual(Array.from(rawFrame.pixels.slice(0, 4)), [10, 20, 200, 255]);
+    assert.equal(rawFrame.pixels.byteLength, stride * height);
+    assert.deepEqual(Array.from(rawFrame.pixels.subarray(-4)), [10, 20, 200, 255]);
+    assert.equal(reader.tryReadLatestFrame(), null);
+
+    function publish(seq, slot) {
+      writeSharedFrameHeader(staging, {
+        magic: SHM_MAGIC, version: SHM_VERSION, width, height, stride, format: SHM_FORMAT_BGRA8,
+        slotBytes, frameSeq: seq, activeSlot: slot, flags: 1, timestamp0: 1000000n, timestamp1: 1000001n,
+      });
+      RtlMoveMemory(ptr, staging, totalBytes);
+    }
+    staging.fill(77, SHM_HEADER_BYTES, slot1);
+    publish(2n, 1);
+    assert.equal(reader.tryReadLatestFrame(), null, 'slot switch has not completed');
+    publish(2n, 0);
+    const next = reader.tryReadLatestFrame();
+    assert.equal(next.timestampNs, '1000000');
+    assert.equal(next.pixels[0], 77);
+    assert.equal(next.pixels.at(-1), 77);
+    assert.notEqual(next.pixels.buffer, rawFrame.pixels.buffer);
+    assert.equal(rawFrame.pixels[0], 10);
+    staging.fill(88, slot1);
+    publish(3n, 1);
+    const third = reader.tryReadLatestFrame();
+    assert.equal(third.timestampNs, '1000001');
+    assert.equal(third.pixels[0], 88);
+    assert.equal(third.pixels.at(-1), 88);
+    assert.equal(third.pixels.buffer, rawFrame.pixels.buffer);
+    assert.equal(reader.tryReadLatestFrame(), null);
   } finally {
     reader.close();
     UnmapViewOfFile(ptr);

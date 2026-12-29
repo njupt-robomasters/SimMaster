@@ -6,9 +6,10 @@ enum {
     MAGIC, TICKS, SVC_COUNT, PEND_COUNT, IDLE_COUNT, TASK_A, TASK_B, FPU_ERRORS,
     FIRST_CYCLES, LAST_CYCLES, MIN_DELTA, MAX_DELTA, A_CHECKS, B_CHECKS, FAULT, MPU_REGIONS,
     RESET_LOCK, OPEN_LOCK, CLOSED_LOCK, LOCKED_WRITE, GATED_DELTA, WRAPPED,
-    PAUSED_DELTA, MPU_VALID, DEBUG_ID, FLASH_SIZE, UID
+    PAUSED_DELTA, MPU_VALID, DEBUG_ID, FLASH_SIZE, UID, POLL_TICKS = UID + 3, POLL_JUMPS,
+    RELOAD_CYCLES, REPORT_WORDS
 };
-__attribute__((section(".report"))) volatile uint32_t report[29];
+__attribute__((section(".report"))) volatile uint32_t report[REPORT_WORDS];
 
 void fail_at(unsigned line)
 {
@@ -73,12 +74,65 @@ void SysTick_Handler(void)
 }
 static void suspend(unsigned ticks) { rt_thread_delay(ticks); }
 #else
-void SVC_Handler(void) {}
-void PendSV_Handler(void) {}
+static void check_active(unsigned vector)
+{
+    if ((REG(0xE000ED04) & 0x1ff) != vector) fail_at(__LINE__);
+}
+void SVC_Handler(void) { check_active(11); }
+void PendSV_Handler(void) { check_active(14); }
 void SysTick_Handler(void)
 {
+    check_active(15);
     tick();
     REG(0xE000ED04) = 1u << 28; /* PENDSVSET */
+}
+
+/* Read the counter and interrupt epoch as a pair, retrying across an ISR.
+ * A second, independently anchored counter can wrap on the wrong side of
+ * the tick and make an unsigned elapsed-time check finish immediately. */
+static uint32_t timestamp(void)
+{
+    uint32_t ticks, pending, value, period;
+    do {
+        ticks = report[TICKS];
+        period = REG(0xE000E014) + 1;
+        value = REG(0xE000E018);
+        pending = (REG(0xE000ED04) >> 26) & 1;
+        if (pending) value = REG(0xE000E018);
+    } while (ticks != report[TICKS]);
+    return (ticks + pending + 1) * period - value;
+}
+
+static void probe_delay(void)
+{
+    /* Reprogram an already running SysTick, as when switching from the
+     * boot oscillator to the application clock. */
+    for (volatile unsigned i = 0; i < 256; i++) __asm volatile("nop");
+    REG(0xE000E014) = CORE_HZ / 1000 - 1;
+    REG(0xE000E018) = 0;
+    uint32_t reload = REG(DWT_BASE + 4);
+    while (!report[TICKS]) idle();
+    report[RELOAD_CYCLES] = report[FIRST_CYCLES] - reload;
+    uint32_t before = report[TICKS], start = timestamp(), previous = start;
+    do {
+        uint32_t now = timestamp();
+        if (now - previous > CORE_HZ / 2000) report[POLL_JUMPS]++;
+        previous = now;
+    } while (previous - start < 8u * (CORE_HZ / 1000));
+    report[POLL_TICKS] = report[TICKS] - before;
+}
+
+static void probe_idle_icsr(void)
+{
+    /* Pend and clear without taking the exception. The pending read must
+     * never reuse the thread-mode value, even with interrupts masked. */
+    __asm volatile("cpsid i" ::: "memory");
+    if (REG(0xE000ED04) != (1u << 11)) fail_at(__LINE__);
+    REG(0xE000ED04) = 1u << 28;
+    if (!(REG(0xE000ED04) & (1u << 28))) fail_at(__LINE__);
+    REG(0xE000ED04) = 1u << 27;
+    if (REG(0xE000ED04) != (1u << 11)) fail_at(__LINE__);
+    __asm volatile("cpsie i" ::: "memory");
 }
 #endif
 
@@ -186,7 +240,9 @@ int main(void)
     fail_at(__LINE__);
 #else
     __asm volatile("svc #1");
+    probe_idle_icsr();
     systick_init();
+    probe_delay();
     for (;;) {
         volatile float operand = 2.5f;
         if (operand * 3.0f != 7.5f) report[FPU_ERRORS]++;

@@ -240,7 +240,7 @@ export function OfficialOutpostRing({
 }
 
 /** Three-compartment brushed-metal scoreboard plate (`296×70`, wings centered at y=40, clock bottom at y=68.5). */
-export function OfficialScoreboardPlateSvg({
+export const OfficialScoreboardPlateSvg = React.memo(function OfficialScoreboardPlateSvg({
   redScore,
   blueScore,
   clockText,
@@ -389,10 +389,10 @@ export function OfficialScoreboardPlateSvg({
       </text>
     </svg>
   );
-}
+});
 
 /** Prominent 2027 Control (`控制度`) tug-of-war bar (`340×34`) placed directly under the Center Clock. */
-export function OfficialControlProgressBarSvg({
+export const OfficialControlProgressBarSvg = React.memo(function OfficialControlProgressBarSvg({
   redControl,
   blueControl,
   canEdit,
@@ -587,10 +587,10 @@ export function OfficialControlProgressBarSvg({
       )}
     </svg>
   );
-}
+});
 
 /** Full-size dual-team economy & hexagonal fortress status bar (`328×46`). */
-export function OfficialEconomyFortressBarSvg({
+export const OfficialEconomyFortressBarSvg = React.memo(function OfficialEconomyFortressBarSvg({
   redGold,
   blueGold,
   showRed,
@@ -719,7 +719,7 @@ export function OfficialEconomyFortressBarSvg({
       )}
     </svg>
   );
-}
+});
 
 function HiddenGoldEyeGlyph({ cx, cy, side }: { cx: number; cy: number; side: 'red' | 'blue' }) {
   return (

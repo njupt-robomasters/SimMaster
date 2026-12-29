@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <Protobuf Include="../../proto/*.proto" ProtoRoot="../../proto" GrpcServices="None" />
+    <Compile Include="../SimMaster.RenodePlugins/PendingInterrupts.cs" Link="Renode/PendingInterrupts.cs" />
   </ItemGroup>
 
   <ItemGroup>

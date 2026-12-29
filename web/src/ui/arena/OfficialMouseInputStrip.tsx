@@ -94,7 +94,7 @@ export interface OfficialMouseInputStripProps {
  * - `控制` strictly filtered to the 16 official VT13 keys + mouse/scroll.
  * - Vector mouse glyph with 4-way movement direction highlights + dual serial status lamps.
  */
-export function OfficialMouseInputStrip({
+export const OfficialMouseInputStrip = React.memo(function OfficialMouseInputStrip({
   leftHeld = false,
   rightHeld = false,
   middleHeld = false,
@@ -372,4 +372,4 @@ export function OfficialMouseInputStrip({
       </div>
     </div>
   );
-}
+});

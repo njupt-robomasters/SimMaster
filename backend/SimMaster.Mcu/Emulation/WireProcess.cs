@@ -19,11 +19,12 @@ internal sealed partial class WireProcess : IDisposable
     private readonly string work;
     private readonly string discovery;
     private readonly Process process = new();
+    private Task output = Task.CompletedTask;
     private readonly Queue<string> tail = new();
     private readonly Action<string>? log;
     private readonly string logPrefix;
     private TcpClient? client;
-    private BinaryReader input = null!;
+    private WireInput input = null!;
     private int selector;
     private bool started;
     private CancellationTokenRegistration killRegistration;
@@ -89,8 +90,6 @@ internal sealed partial class WireProcess : IDisposable
         };
         foreach (string variable in new[] { "TMPDIR", "TEMP", "TMP" }) process.StartInfo.Environment[variable] = work;
         launch(process.StartInfo, runtime, ((IPEndPoint)listener.LocalEndpoint).Port, boards);
-        process.OutputDataReceived += Record;
-        process.ErrorDataReceived += Record;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(45));
         process.EnableRaisingEvents = true;
@@ -102,17 +101,19 @@ internal sealed partial class WireProcess : IDisposable
         // Closing the socket releases a blocking receive and lets the emulator
         // persist non-volatile state. Dispose enforces a bounded exit deadline.
         killRegistration = cancellationToken.Register(() => client?.Dispose());
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
+        output = Task.WhenAll(ChildProcessGuard.DrainLinesAsync(process.StandardOutput, Record),
+            ChildProcessGuard.DrainLinesAsync(process.StandardError, Record));
         ChildProcessGuard.PrioritizeRealtimeWorker(process, log);
         client = await listener.AcceptTcpClientAsync(deadline.Token).ConfigureAwait(false);
         client.ReceiveTimeout = client.SendTimeout = 10000;
         client.NoDelay = true;
         using var cancellation = deadline.Token.Register(client.Dispose);
         var stream = client.GetStream();
-        input = new BinaryReader(new BufferedStream(stream, 8192));
-        using var setup = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
-        Configure(setup, stores);
+        input = new WireInput(stream);
+        txWriter = new BinaryWriter(txBuffer, Encoding.UTF8, leaveOpen: true);
+        Configure(txWriter, stores);
+        stream.Write(txBuffer.GetBuffer(), 0, (int)txBuffer.Position);
+        input.BeginFixed(12 + sizeof(uint) * boards.Length);
         selector = input.ReadInt32();
         if (selector is < 1 or > 65535) throw new InvalidDataException("Invalid board selector port.");
         if (input.ReadUInt32() != BoardProfile.WireVersion)
@@ -161,15 +162,15 @@ internal sealed partial class WireProcess : IDisposable
         }
     }
 
-    private void Record(object sender, DataReceivedEventArgs e)
+    private void Record(string line)
     {
-        if (string.IsNullOrWhiteSpace(e.Data)) return;
+        if (string.IsNullOrWhiteSpace(line)) return;
         lock (tail)
         {
             if (tail.Count == 10) tail.Dequeue();
-            tail.Enqueue(e.Data);
+            tail.Enqueue(line);
         }
-        log?.Invoke(logPrefix + e.Data);
+        log?.Invoke(logPrefix + line);
     }
 
     public void ResetBoard(string boardId, BoardAction action = BoardAction.Restart)
@@ -195,8 +196,7 @@ internal sealed partial class WireProcess : IDisposable
                 if (File.Exists(statusPath) && McuTelemetryTracker.ParseLinuxVmRssMb(File.ReadAllText(statusPath)) is { } rssMb)
                     return rssMb;
             }
-            process.Refresh();
-            return process.WorkingSet64 / (1024.0 * 1024.0);
+            return ChildProcessGuard.ReadWorkingSetBytes(process) / (1024.0 * 1024.0);
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
         {
@@ -266,6 +266,11 @@ internal sealed partial class WireProcess : IDisposable
                 KillProcessTree();
                 process.WaitForExit(3000);
             }
+            // The final profile record can still be in the pipe after the
+            // child exits. Drain it before the caller closes its log.
+            try { output.WaitAsync(TimeSpan.FromSeconds(1)).GetAwaiter().GetResult(); }
+            catch (Exception e) when (e is IOException or TimeoutException or ObjectDisposedException)
+            { log?.Invoke($"{logPrefix}output: {e.Message}"); }
             ClearDiscovery();
             if (Directory.Exists(work)) Directory.Delete(work, recursive: true);
         }

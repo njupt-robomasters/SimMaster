@@ -1,7 +1,34 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
+
 namespace SimMaster.Mcu;
 
 // Classical CAN on the peripheral bus. Timestamp is measured from virtual power-on.
-public readonly record struct CanFrame(uint Id, byte[] Data, bool Extended = false, long TimestampUs = 0);
+public readonly struct CanFrame
+{
+    // Inline the eight wire bytes. A frame can survive the next Wire read or
+    // be forwarded between boards without aliasing either endpoint's buffer.
+    private readonly ulong payload;
+    public long TimestampUs { get; }
+    public uint Id { get; }
+    public bool Extended { get; }
+    private readonly byte length;
+
+    public CanFrame(uint id, ReadOnlySpan<byte> data, bool extended = false, long timestampUs = 0)
+    {
+        if (data.Length > sizeof(ulong)) throw new ArgumentOutOfRangeException(nameof(data));
+        Id = id;
+        Extended = extended;
+        TimestampUs = timestampUs;
+        length = (byte)data.Length;
+        payload = 0;
+        data.CopyTo(MemoryMarshal.AsBytes(new Span<ulong>(ref payload)));
+    }
+
+    [UnscopedRef]
+    public ReadOnlySpan<byte> Data => MemoryMarshal.AsBytes(new ReadOnlySpan<ulong>(in payload))[..length];
+}
+
 public readonly record struct BusFrame(string BoardId, string Bus, CanFrame Frame);
 // A board TX burst starts when the UART data register is written. Host-originated
 // packets may omit it and default to the current virtual time.

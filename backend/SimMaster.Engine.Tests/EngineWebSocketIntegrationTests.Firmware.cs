@@ -46,7 +46,7 @@ public sealed partial class EngineWebSocketIntegrationTests
         }
     }
 
-    [DualMcuFact]
+    [DualMcuFact, Trait("Category", "DualMcu")]
     public async Task FirmwareState_OpenOcdProgramsAndLiveResetsKeepPathAndSourceTogetherAcrossBackendSwitch()
     {
         await using var server = ScopeServer(StagedRuntimes());
@@ -114,7 +114,7 @@ public sealed partial class EngineWebSocketIntegrationTests
         }
     }
 
-    [DualMcuFact]
+    [DualMcuFact, Trait("Category", "DualMcu")]
     public async Task FirmwareState_PreloadedImageAndPausedOpenOcdProgramStayOnSelectedBoard()
     {
         await using var server = ScopeServer(StagedRuntimes());

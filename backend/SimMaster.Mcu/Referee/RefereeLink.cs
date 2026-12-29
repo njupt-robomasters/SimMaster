@@ -4,6 +4,8 @@ using SimMaster.Referee;
 
 namespace SimMaster.Mcu;
 
+internal readonly record struct RefereePower(PowerPorts Ports, int LimitW, double BufferJ);
+
 public sealed partial class RefereeLink
 {
     private static readonly (int Command, int Hz)[] Schedule =
@@ -20,8 +22,10 @@ public sealed partial class RefereeLink
     private readonly Dictionary<int, Counter> counters = Schedule.ToDictionary(
         entry => entry.Command, entry => new Counter(entry.Command, entry.Hz == 0));
     private readonly Dictionary<int, RefereeGraphic> graphics = new();
+    private IReadOnlyList<RefereeGraphic>? publishedGraphics;
     private readonly long[] lastSlots = Enumerable.Repeat(-1L, Schedule.Length).ToArray();
     private RefereeState current = new();
+    private PowerPorts ports = new(true, true, true);
     private long clock;
     private byte sequence;
     private ushort hitSequence;
@@ -42,14 +46,19 @@ public sealed partial class RefereeLink
             ReadByte, (frame, tail) => counters[BinaryPrimitives.ReadUInt16LittleEndian(frame.AsSpan(5))].Record(frame, tail));
     }
 
-    public PowerPorts Ports { get { lock (gate) return current.Ports; } }
+    public PowerPorts Ports { get { lock (gate) return ports; } }
     public void ClearGraphics()
     {
-        lock (gate) graphics.Clear();
+        lock (gate)
+        {
+            graphics.Clear();
+            publishedGraphics = Array.Empty<RefereeGraphic>();
+        }
     }
     public IReadOnlyList<RefereeGraphic> Graphics
     {
-        get { lock (gate) return graphics.Values.OrderBy(item => item.Layer).ToArray(); }
+        // A pose can outlive the next interaction frame. Never mutate a published array.
+        get { lock (gate) return publishedGraphics ??= graphics.Values.OrderBy(item => item.Layer).ToArray(); }
     }
     public IReadOnlyList<RefereeDiagnostic> Diagnostics
     {
@@ -65,18 +74,24 @@ public sealed partial class RefereeLink
     public void Receive(BusFrame packet, long nowUs)
     {
         if (packet.Frame.Id != txId || packet.BoardId != boardId || packet.Bus != peripheral ||
-            packet.Frame.Extended || packet.Frame.Data.Length > 8) return;
+            packet.Frame.Extended) return;
         long timestamp = packet.Frame.TimestampUs > 0 ? packet.Frame.TimestampUs : nowUs;
         lock (gate) transport.Receive(packet.Frame.Data, timestamp);
     }
 
     public void Update(RefereeState state, long nowUs, ICollection<SerialPacket> serial, ICollection<BusFrame> can)
+        => Update(state, nowUs, serial, can, new(state.Ports, state.PowerLimitW, state.BufferJ));
+
+    // The 1 kHz electrical clock can change the supply between referee snapshots.
+    internal void Update(RefereeState state, long nowUs, ICollection<SerialPacket> serial,
+        ICollection<BusFrame> can, RefereePower power)
     {
         lock (gate)
         {
             clock = nowUs * RefereeTransport.TicksPerUs;
             bool penalty = UpdateWarning(state);
             current = state;
+            ports = power.Ports;
             bool ended = state.Match.Phase == MatchPhase.Finished;
             if (ended && !finished)
             {
@@ -91,7 +106,7 @@ public sealed partial class RefereeLink
                 long slot = nowUs * rate / 1_000_000;
                 if (slot == lastSlots[i] && !(command == 0x0104 && penalty)) continue;
                 lastSlots[i] = slot;
-                Send(command, Payload(command, state), nowUs);
+                Send(command, Payload(command, state, power), nowUs);
             }
             transport.Advance(nowUs, serial, can);
         }

@@ -328,7 +328,7 @@ public sealed class McuSimulation : IDisposable
                 if (current.ScopeEnabled && next.TimeUs % 10000 == 0)
                 {
                     lock (bindingGate)
-                        scopeFrames.Writer.TryWrite(new McuScopeFrame(next, activeWorld.CapturePoseSnapshot()));
+                        scopeFrames.Writer.TryWrite(new McuScopeFrame(next, activeWorld.CaptureScopePose()));
                 }
                 snapshot = next;
             }

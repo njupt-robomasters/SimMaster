@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using SimMaster.Core;
 using SimMaster.Core.Platform;
+using SimMaster.Engine.Protocol;
 
 namespace SimMaster.Engine.Services;
 
@@ -57,13 +58,12 @@ public static class RenderIndustrialCameraProtocol
     /// <c>industrial.pose</c> payload (glTF/render Y-up orthonormal basis matching
     /// <c>backend/render/pipeline/transforms.cpp</c>: <c>right = forward × up</c>, <c>up = right × forward</c>).
     /// </summary>
-    public static bool TryBuildPoseJson(
+    internal static bool TryWritePose(
         JsonElement industrialCamera,
         ulong timestampNs,
-        out JsonObject poseParams,
+        JsonPacket? packet,
         out double fovDeg)
     {
-        poseParams = new JsonObject();
         fovDeg = DefaultFovDeg;
 
         if (industrialCamera.ValueKind != JsonValueKind.Object)
@@ -145,40 +145,29 @@ public static class RenderIndustrialCameraProtocol
             fovDeg = Math.Clamp(fv, 20.0, 120.0);
         }
 
-        poseParams["timestampNs"] = timestampNs.ToString(CultureInfo.InvariantCulture);
-        poseParams["eye"] = new JsonArray(ex, ey, ez);
-        poseParams["forward"] = new JsonArray(fx, fy, fz);
-        poseParams["right"] = new JsonArray(rx, ry, rz);
-        poseParams["up"] = new JsonArray(ux, uy, uz);
-        poseParams["fovDeg"] = fovDeg;
+        if (packet is null) return true; // FOV is needed before industrial.configure has finished.
+        Span<byte> timestamp = stackalloc byte[20];
+        timestampNs.TryFormat(timestamp, out int length, provider: CultureInfo.InvariantCulture);
+        var writer = packet.BeginNotification("industrial.pose");
+        writer.WriteStartObject();
+        writer.WriteString("timestampNs"u8, timestamp[..length]);
+        WriteVector(writer, "eye"u8, ex, ey, ez);
+        WriteVector(writer, "forward"u8, fx, fy, fz);
+        WriteVector(writer, "right"u8, rx, ry, rz);
+        WriteVector(writer, "up"u8, ux, uy, uz);
+        writer.WriteNumber("fovDeg"u8, fovDeg);
+        writer.WriteEndObject();
+        packet.EndNotification();
         return true;
     }
 
-    /// <summary>
-    /// Extracts the local player's native render robot ID (matching <c>BuildRobotsSetStatesJson</c>:
-    /// <c>"r3"</c> / <c>"b103"</c>) so <c>render.exe</c> hides the self-robot from its own camera.
-    /// </summary>
-    public static bool TryExtractLocalRobotOwnerId(JsonElement robotsArray, out string ownerId)
+    private static void WriteVector(Utf8JsonWriter writer, ReadOnlySpan<byte> name, double x, double y, double z)
     {
-        ownerId = "none";
-        if (robotsArray.ValueKind != JsonValueKind.Array)
-            return false;
-
-        foreach (var r in robotsArray.EnumerateArray())
-        {
-            if (r.ValueKind != JsonValueKind.Object) continue;
-            if (!r.TryGetProperty("isLocalPlayer", out var lpEl) || lpEl.ValueKind != JsonValueKind.True)
-                continue;
-
-            int robotId = r.TryGetProperty("robotId", out var idEl) && idEl.TryGetInt32(out var rid) ? rid : 3;
-            var teamStr = r.TryGetProperty("team", out var tEl) && tEl.ValueKind == JsonValueKind.String
-                ? tEl.GetString()
-                : (robotId >= 100 ? "blue" : "red");
-            bool isBlue = string.Equals(teamStr, "blue", StringComparison.OrdinalIgnoreCase);
-            ownerId = $"{(isBlue ? "b" : "r")}{robotId}";
-            return true;
-        }
-        return false;
+        writer.WriteStartArray(name);
+        writer.WriteNumberValue(x);
+        writer.WriteNumberValue(y);
+        writer.WriteNumberValue(z);
+        writer.WriteEndArray();
     }
 
     /// <summary>

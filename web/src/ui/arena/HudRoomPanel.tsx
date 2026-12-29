@@ -110,7 +110,7 @@ export interface HudRoomPanelProps {
  */
 export function HudRoomPanel({
   hostMigration: hostMigrationProp,
-  localConnectionPath = 'local-host',
+  localConnectionPath: connectionPathOverride,
   session: sessionProp,
   multiplayer: multiplayerProp,
   onFormationChange,
@@ -165,10 +165,11 @@ export function HudRoomPanel({
       status: snap?.status ?? 'idle',
       lastError: snap?.lastError ?? null,
       roomId: snap?.roomId ?? null,
-      localConnectionPath: snap?.localConnectionPath ?? localConnectionPath,
+      localConnectionPath: snap?.localConnectionPath ?? connectionPathOverride ?? 'local-host',
     };
   });
 
+  const localConnectionPath = connectionPathOverride ?? mpAccess.localConnectionPath;
   const anchorPos = useRoomPopoverBehavior({
     expanded, setExpanded, topologyOpen, blockingModalOpen, triggerRef, popoverRef,
   });

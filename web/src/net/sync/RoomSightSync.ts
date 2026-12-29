@@ -1,4 +1,4 @@
-import type { RoomMemberView, SightGraphicPrimitive } from '@/contracts';
+import { sameSightGraphics, type RoomMemberView, type SightGraphicPrimitive } from '@/contracts';
 import type { WebLocalSession } from '@/sim/WebLocalSession';
 import type { SightGraphicMsg, SightStateMsg } from '../ProtoCodec';
 import type { MultiplayerSnapshot, UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
@@ -29,21 +29,10 @@ function isViewer(member: RoomMemberView): boolean {
   return member.isVerifiedIdentity && member.isOnline && member.robotId === 0;
 }
 
-function sameGraphics(previous: SightGraphicPrimitive[], graphics: SightGraphicPrimitive[]): boolean {
-  if (previous.length !== graphics.length) return false;
-  return previous.every((a, index) => {
-    const b = graphics[index];
-    return a === b || (a.name === b.name && a.type === b.type && a.layer === b.layer && a.color === b.color &&
-      a.width === b.width && a.x === b.x && a.y === b.y && a.endX === b.endX && a.endY === b.endY &&
-      a.radius === b.radius && a.startAngle === b.startAngle && a.endAngle === b.endAngle &&
-      a.fontSize === b.fontSize && a.text === b.text);
-  });
-}
-
 /** Ch3 player → authority → verified spectators. Graphics never enter global room checkpoints. */
 export class RoomSightSync {
   private readonly received = new Map<number, { peerId: string; joinSeq: number; updatedMs: number }>();
-  private sent?: { robotId: number; speed: number; graphics: SightGraphicPrimitive[]; sentMs: number };
+  private sent?: { robotId: number; speed: number; graphics: readonly SightGraphicPrimitive[]; sentMs: number };
   private roomKey = '';
 
   constructor(private readonly mp: UnifiedMultiplayerManager, private readonly session: WebLocalSession) {}
@@ -92,11 +81,11 @@ export class RoomSightSync {
       ? snapshot.customUiGraphics.slice(0, MAX_GRAPHICS) : snapshot.customUiGraphics;
     const prev = this.sent;
     if (prev && prev.robotId === id && nowMs - prev.sentMs < REFRESH_MS &&
-        prev.speed === speed && sameGraphics(prev.graphics, graphics)) return;
+        prev.speed === speed && sameSightGraphics(prev.graphics, graphics)) return;
     this.sent = { robotId: id, speed, graphics, sentMs: nowMs };
     const state: SightStateMsg = {
       roomId: snap.roomId, mapId: arenaIdToWireMapId(snap.arenaId), resetSequence: snap.arenaEpoch,
-      robotId: id, joinSeq: self.joinSeq, muzzleSpeed: speed, graphics,
+      robotId: id, joinSeq: self.joinSeq, muzzleSpeed: speed, graphics: [...graphics],
     };
     if (snap.isHost) this.relay(snap, state);
     else if (host) this.mp.sendEnvelope({ sightState: state }, host);

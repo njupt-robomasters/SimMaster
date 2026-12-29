@@ -18,7 +18,7 @@ import {
 } from '../hudUtils';
 import type { ArenaPrimaryMetric } from './scoreboardHelpers';
 import { OfficialOutpostRing, SlantedGlossBar } from './ScoreboardPlatesSvg';
-import { OfficialRobotRosterCardItem } from './RobotRosterCardItem';
+import { OfficialRobotRosterCardItem, sameRosterDisplay } from './RobotRosterCardItem';
 
 export function TopScoreboardCornerChrome({
   snapshot,
@@ -143,7 +143,7 @@ export function TopScoreboardCornerChrome({
 
 const OUTPOST_HP_BAR_MAX = 1000;
 
-export function OutpostCluster({
+export const OutpostCluster = React.memo(function OutpostCluster({
   team,
   hp,
   territory,
@@ -154,7 +154,7 @@ export function OutpostCluster({
   hp: number;
   territory?: MatchTerritorySnapshot;
   canEdit: boolean;
-  onEdit: (rect: DOMRect) => void;
+  onEdit: (target: 'red-outpost-hp' | 'blue-outpost-hp', rect: DOMRect) => void;
 }) {
   const isRed = team === 'red';
   const fullOwner = territory?.fullOwner;
@@ -214,7 +214,7 @@ export function OutpostCluster({
         onContextMenu={(e) => {
           if (!canEdit) return;
           e.preventDefault();
-          onEdit(e.currentTarget.getBoundingClientRect());
+          onEdit(isRed ? 'red-outpost-hp' : 'blue-outpost-hp', e.currentTarget.getBoundingClientRect());
         }}
         title={canEdit ? (isRed ? '右键编辑红方前哨站血量' : '右键编辑蓝方前哨站血量') : undefined}
       >
@@ -256,9 +256,13 @@ export function OutpostCluster({
       )}
     </div>
   );
-}
+}, (a, b) => a.team === b.team && a.hp === b.hp && a.canEdit === b.canEdit && a.onEdit === b.onEdit &&
+  a.territory?.fullOwner === b.territory?.fullOwner && a.territory?.temporaryOwner === b.territory?.temporaryOwner &&
+  a.territory?.redActive === b.territory?.redActive && a.territory?.blueActive === b.territory?.blueActive &&
+  a.territory?.captureProgressSeconds === b.territory?.captureProgressSeconds &&
+  a.territory?.fullControlProgressSeconds === b.territory?.fullControlProgressSeconds);
 
-export function BaseMetricBar({
+export const BaseMetricBar = React.memo(function BaseMetricBar({
   team,
   metric,
   showInvincible,
@@ -269,7 +273,7 @@ export function BaseMetricBar({
   metric: ArenaPrimaryMetric;
   showInvincible: boolean;
   canEdit: boolean;
-  onEdit: (rect: DOMRect) => void;
+  onEdit: (target: 'red-base-hp' | 'blue-base-hp', rect: DOMRect) => void;
 }) {
   const isRed = team === 'red';
   const ratio = metric.max > 0 ? metric.value / metric.max : 0;
@@ -281,7 +285,7 @@ export function BaseMetricBar({
       onContextMenu={(e) => {
         if (!canEdit) return;
         e.preventDefault();
-        onEdit(e.currentTarget.getBoundingClientRect());
+        onEdit(isRed ? 'red-base-hp' : 'blue-base-hp', e.currentTarget.getBoundingClientRect());
       }}
       title={canEdit ? (isRed ? '右键编辑红方数值' : '右键编辑蓝方数值') : undefined}
       data-base-metric-bar={team}
@@ -315,9 +319,11 @@ export function BaseMetricBar({
       </SlantedGlossBar>
     </div>
   );
-}
+}, (a, b) => a.team === b.team && a.canEdit === b.canEdit && a.onEdit === b.onEdit &&
+  a.showInvincible === b.showInvincible && a.metric.value === b.metric.value &&
+  a.metric.max === b.metric.max && a.metric.text === b.metric.text);
 
-export function TeamEmblem({
+export const TeamEmblem = React.memo(function TeamEmblem({
   team,
   imgError,
   onImgError,
@@ -353,9 +359,9 @@ export function TeamEmblem({
       </div>
     </div>
   );
-}
+});
 
-export function RosterStrip({
+export const RosterStrip = React.memo(function RosterStrip({
   roster,
   snapshot,
   membersByRobotId,
@@ -414,4 +420,16 @@ export function RosterStrip({
       })}
     </div>
   );
-}
+}, (prev, next) => {
+  if (prev.roster !== next.roster || prev.snapshot.stage !== next.snapshot.stage ||
+      prev.membersByRobotId !== next.membersByRobotId || prev.mirrorRight !== next.mirrorRight ||
+      prev.localRobotId !== next.localRobotId || prev.attachedRobotId !== next.attachedRobotId ||
+      prev.isSpectator !== next.isSpectator || prev.canSeeTeamInfo !== next.canSeeTeamInfo ||
+      prev.hasRosterMembership !== next.hasRosterMembership || prev.canManageRoom !== next.canManageRoom ||
+      prev.onClick !== next.onClick || prev.onHoverStart !== next.onHoverStart ||
+      prev.onHoverEnd !== next.onHoverEnd || prev.onRightClick !== next.onRightClick) return false;
+  return next.roster.every(({ robotId }) => sameRosterDisplay(
+    prev.snapshot.robots.find((r) => r.robotId === robotId),
+    next.snapshot.robots.find((r) => r.robotId === robotId),
+  ));
+});

@@ -91,8 +91,11 @@ public abstract class McuEmulatorSession : IMcuEmulatorSession
         var peer = Peers[0];
         peer.Send(imu, serial, can);
         var arrivals = peer.ReceiveCan();
-        advance?.Invoke(peer.EndUs, arrivals);
-        return peer.ReceiveState(arrivals);
+        long endUs = peer.EndUs;
+        advance?.Invoke(endUs, arrivals);
+        var status = new BoardStatus[peer.Boards.Count];
+        var received = peer.ReceiveState(status);
+        return new McuTick(endUs, arrivals, received, status);
     }
 
     public double SampleMemoryMb()

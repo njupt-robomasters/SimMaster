@@ -195,8 +195,10 @@ public sealed class BackendReliabilityFixesTests : IDisposable
             repW.Write(5_000_000L);              // deltaNs
             repW.Write(rxData);
             repMs.Position = 0;
-            using var repR = new BinaryReader(repMs);
+            var repR = new WireInput(repMs);
+            repR.BeginFixed((int)repMs.Length);
             cdc.ReadReply(repR, 0);
+            repR.Finish();
         }
 
         var received = await rxTask.WaitAsync(TimeSpan.FromSeconds(1));

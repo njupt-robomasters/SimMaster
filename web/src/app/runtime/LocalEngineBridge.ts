@@ -58,6 +58,8 @@ import {
   createLanguageTranslator,
 } from '../sensorToggleFeedback';
 import { platformShellAdapter, type PlatformShellAdapter } from '../PlatformShellAdapter';
+import { sanitizeMatchSnapshotForRefereeSync } from './RefereeSnapshotForSync';
+export { sanitizeMatchSnapshotForRefereeSync } from './RefereeSnapshotForSync';
 
 const MCU_BOARD_LABELS_ZH: Readonly<Record<string, string>> = {
   up: '上板',
@@ -144,164 +146,6 @@ export function computeVt13MouseCounts(
     mouseX: clampInt16((safeDx * 0.1 * 60 * sens) / 100),
     mouseY: clampInt16(-safeDy * 0.1 * yMultiplier),
     mouseZ: clampInt16(safeWheel * 100),
-  };
-}
-
-function safeFinite(value: number | undefined, fallback = 0): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
-
-function safeInt(value: number | undefined, fallback = 0): number {
-  return Math.round(safeFinite(value, fallback));
-}
-
-function safeUint32(value: number | undefined): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 0;
-  return (Math.trunc(value) >>> 0);
-}
-
-/**
- * Sanitizes a `MatchSnapshot` for C# `sim.refereeSync` JSON deserialization so `NaN`/`Infinity`
- * or accidental floating-point values on integer DTO fields NEVER throw `JsonException`.
- */
-export function sanitizeMatchSnapshotForRefereeSync(snapshot: MatchSnapshot): MatchSnapshot {
-  return {
-    ...snapshot,
-    sequence: safeInt(snapshot.sequence),
-    resetSequence: safeInt(snapshot.resetSequence),
-    stage: safeInt(snapshot.stage),
-    phaseRemainingSeconds: Math.max(0, safeFinite(snapshot.phaseRemainingSeconds)),
-    elapsedSeconds: Math.max(0, safeFinite(snapshot.elapsedSeconds)),
-    redGold: Math.max(0, safeInt(snapshot.redGold)),
-    blueGold: Math.max(0, safeInt(snapshot.blueGold)),
-    redBaseHp: Math.max(0, safeInt(snapshot.redBaseHp)),
-    blueBaseHp: Math.max(0, safeInt(snapshot.blueBaseHp)),
-    redOutpostHp: Math.max(0, safeInt(snapshot.redOutpostHp)),
-    blueOutpostHp: Math.max(0, safeInt(snapshot.blueOutpostHp)),
-    redScore: Math.max(0, safeInt(snapshot.redScore)),
-    blueScore: Math.max(0, safeInt(snapshot.blueScore)),
-    redControl: Math.max(0, safeInt(snapshot.redControl)),
-    blueControl: Math.max(0, safeInt(snapshot.blueControl)),
-    winnerTeam: (safeInt(snapshot.winnerTeam) === 1 ? 1 : safeInt(snapshot.winnerTeam) === 2 ? 2 : 0) as 0 | 1 | 2,
-    winReasonCode: Math.max(0, safeInt(snapshot.winReasonCode)),
-    currentRound: Math.max(1, safeInt(snapshot.currentRound, 1)),
-    totalRounds: Math.max(1, safeInt(snapshot.totalRounds, 1)),
-    muzzleSpeedMps: Math.max(0, safeFinite(snapshot.muzzleSpeedMps, 0)),
-    ...(snapshot.pausedFromStage !== undefined ? { pausedFromStage: safeInt(snapshot.pausedFromStage) } : {}),
-    ...(snapshot.redDamageDealt !== undefined ? { redDamageDealt: Math.max(0, safeInt(snapshot.redDamageDealt)) } : {}),
-    ...(snapshot.blueDamageDealt !== undefined ? { blueDamageDealt: Math.max(0, safeInt(snapshot.blueDamageDealt)) } : {}),
-    ...(snapshot.redAmmoPurchased !== undefined ? { redAmmoPurchased: Math.max(0, safeInt(snapshot.redAmmoPurchased)) } : {}),
-    ...(snapshot.blueAmmoPurchased !== undefined ? { blueAmmoPurchased: Math.max(0, safeInt(snapshot.blueAmmoPurchased)) } : {}),
-    ...(snapshot.redDartWindowSeconds !== undefined
-      ? {
-          redDartWindowSeconds:
-            snapshot.redDartWindowSeconds === null
-              ? null
-              : Math.max(0, safeFinite(snapshot.redDartWindowSeconds)),
-        }
-      : {}),
-    ...(snapshot.blueDartWindowSeconds !== undefined
-      ? {
-          blueDartWindowSeconds:
-            snapshot.blueDartWindowSeconds === null
-              ? null
-              : Math.max(0, safeFinite(snapshot.blueDartWindowSeconds)),
-        }
-      : {}),
-    ...(snapshot.redDartInfo !== undefined ? { redDartInfo: Math.max(0, safeInt(snapshot.redDartInfo)) } : {}),
-    ...(snapshot.blueDartInfo !== undefined ? { blueDartInfo: Math.max(0, safeInt(snapshot.blueDartInfo)) } : {}),
-    robots: (snapshot.robots ?? []).map((r) => ({
-      ...r,
-      robotId: safeInt(r.robotId),
-      hp: Math.max(0, safeInt(r.hp)),
-      maxHp: Math.max(1, safeInt(r.maxHp, 200)),
-      level: Math.max(1, safeInt(r.level, 1)),
-      experience: Math.max(0, safeFinite(r.experience)),
-      ammoRemaining: safeInt(r.ammoRemaining),
-      ammoReserve: Math.max(0, safeInt(r.ammoReserve)),
-      currentHeat: Math.max(0, safeFinite(r.currentHeat)),
-      heatLimit: Math.max(0, safeInt(r.heatLimit)),
-      coolingRate: Math.max(0, safeFinite(r.coolingRate)),
-      ...(r.baseCoolingRate !== undefined ? { baseCoolingRate: Math.max(0, safeFinite(r.baseCoolingRate)) } : {}),
-      chassisPowerWatts: Math.max(0, safeFinite(r.chassisPowerWatts)),
-      chassisPowerLimitWatts: Math.max(0, safeFinite(r.chassisPowerLimitWatts)),
-      superCapEnergyRatio: Math.max(0, Math.min(1, safeFinite(r.superCapEnergyRatio, 1))),
-      chassisCutSeconds: Math.max(0, safeFinite(r.chassisCutSeconds)),
-      overpowerRemainingSeconds: Math.max(0, safeFinite(r.overpowerRemainingSeconds)),
-      respawnRemainingSeconds: Math.max(0, safeFinite(r.respawnRemainingSeconds)),
-      respawnTotalSeconds: Math.max(0, safeFinite(r.respawnTotalSeconds)),
-      invulnerableSeconds: Math.max(0, safeFinite(r.invulnerableSeconds)),
-      weaknessRemainingSeconds: Math.max(0, safeFinite(r.weaknessRemainingSeconds)),
-      fireLockRemainingSeconds: Math.max(0, safeFinite(r.fireLockRemainingSeconds)),
-      yellowCards: Math.max(0, safeInt(r.yellowCards)),
-      ...(r.yellowWindowSeconds !== undefined ? { yellowWindowSeconds: Math.max(0, safeFinite(r.yellowWindowSeconds)) } : {}),
-      ...(r.screenBlockSeconds !== undefined ? { screenBlockSeconds: Math.max(0, safeFinite(r.screenBlockSeconds)) } : {}),
-      ...(r.penaltyPercent !== undefined ? { penaltyPercent: Math.max(0, safeInt(r.penaltyPercent)) } : {}),
-      ...(r.penaltyOffenderId !== undefined ? { penaltyOffenderId: Math.max(0, safeInt(r.penaltyOffenderId)) } : {}),
-      ...(r.isMatchFireLocked !== undefined ? { isMatchFireLocked: Boolean(r.isMatchFireLocked) } : {}),
-      damageDealt: Math.max(0, safeInt(r.damageDealt)),
-      kills: Math.max(0, safeInt(r.kills)),
-      rfidMask1: safeUint32(r.rfidMask1),
-      rfidMask2: safeUint32(r.rfidMask2),
-      ...(r.chassisPowerOn !== undefined ? { chassisPowerOn: Boolean(r.chassisPowerOn) } : {}),
-      ...(r.gimbalPowerOn !== undefined ? { gimbalPowerOn: Boolean(r.gimbalPowerOn) } : {}),
-      ...(r.shooterPowerOn !== undefined ? { shooterPowerOn: Boolean(r.shooterPowerOn) } : {}),
-      ...(r.outOfCombatSeconds !== undefined ? { outOfCombatSeconds: Math.max(0, safeFinite(r.outOfCombatSeconds)) } : {}),
-      buffs: (r.buffs ?? []).map((b) => ({
-        ...b,
-        kind: safeInt(b.kind),
-        value: safeFinite(b.value),
-        remainingSeconds: Math.max(0, safeFinite(b.remainingSeconds)),
-        totalSeconds: Math.max(0, safeFinite(b.totalSeconds)),
-        ...(b.sourceCode !== undefined ? { sourceCode: safeInt(b.sourceCode) } : {}),
-      })),
-    })),
-    territories: (snapshot.territories ?? []).map((t) => ({
-      ...t,
-      kind: safeInt(t.kind),
-      captureProgressSeconds: Math.max(0, safeFinite(t.captureProgressSeconds)),
-      fullControlProgressSeconds: Math.max(0, safeFinite(t.fullControlProgressSeconds)),
-    })),
-    ...(snapshot.controlZones
-      ? {
-          controlZones: snapshot.controlZones.map((z) => ({
-            ...z,
-            id: safeInt(z.id),
-            redCaptureProgressSeconds: Math.max(0, safeFinite(z.redCaptureProgressSeconds)),
-            blueCaptureProgressSeconds: Math.max(0, safeFinite(z.blueCaptureProgressSeconds)),
-          })),
-        }
-      : {}),
-    rune: {
-      ...snapshot.rune,
-      angleRad: safeFinite(snapshot.rune?.angleRad),
-      direction: safeInt(snapshot.rune?.direction, 1),
-      redStage: safeInt(snapshot.rune?.redStage),
-      blueStage: safeInt(snapshot.rune?.blueStage),
-      redLitMask: safeInt(snapshot.rune?.redLitMask),
-      blueLitMask: safeInt(snapshot.rune?.blueLitMask),
-      redRemainingSec: Math.max(0, safeFinite(snapshot.rune?.redRemainingSec)),
-      blueRemainingSec: Math.max(0, safeFinite(snapshot.rune?.blueRemainingSec)),
-      ...(snapshot.rune?.redOpportunities !== undefined ? { redOpportunities: Math.max(0, safeInt(snapshot.rune.redOpportunities)) } : {}),
-      ...(snapshot.rune?.blueOpportunities !== undefined ? { blueOpportunities: Math.max(0, safeInt(snapshot.rune.blueOpportunities)) } : {}),
-    },
-    customUiGraphics: (snapshot.customUiGraphics ?? []).map((g) => ({
-      ...g,
-      name: safeUint32(g.name),
-      type: safeInt(g.type),
-      layer: safeInt(g.layer),
-      color: safeInt(g.color),
-      width: safeInt(g.width),
-      x: safeInt(g.x),
-      y: safeInt(g.y),
-      endX: safeInt(g.endX),
-      endY: safeInt(g.endY),
-      radius: safeInt(g.radius),
-      startAngle: safeInt(g.startAngle),
-      endAngle: safeInt(g.endAngle),
-      fontSize: safeInt(g.fontSize),
-      text: typeof g.text === 'string' ? g.text : '',
-    })),
   };
 }
 
@@ -547,7 +391,8 @@ export class LocalEngineBridge {
   private mcuBallisticDispersionDistM = DEFAULT_ROBOT_PARAMETERS.dispersionDistanceM;
   private mcuConfigDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private lastPropSyncMs = 0;
-  private lastRemotePosesSyncMs = 0;
+  private lastRemotePosesSyncMs = -Infinity;
+  private sentEmptyRemotePoses = false;
   private lastRefereeSyncMs = 0;
   private lastSyncedRefereeStage: number | null = null;
   private lastSyncedRefereeResetSeq: number | null = null;
@@ -835,7 +680,6 @@ export class LocalEngineBridge {
         this.activeHilKey = null;
         this.clearMcuConfigDebounceTimer();
         this.lastPropSyncMs = 0;
-        this.lastRemotePosesSyncMs = 0;
         this.lastRefereeSyncMs = 0;
         this.lastSyncedRefereeStage = null;
         this.lastSyncedRefereeResetSeq = null;
@@ -1104,6 +948,7 @@ export class LocalEngineBridge {
     }
     // A cold start and a firmware restart both broadcast running=false before the first pose.
     if (status.phase === 'starting') {
+      this.resetRemotePoseSync();
       st.setMcuRuntime({
         backend: status.backend ?? undefined, phase: 'starting', rtf: 0, loadPct: -1, systemCpuPct: -1, error: null,
       });
@@ -1276,6 +1121,7 @@ export class LocalEngineBridge {
         (s.mcuRuntime.phase === 'running' || s.mcuRuntime.phase === 'starting');
       this.clearMcuConfigDebounceTimer();
       this.activeHilKey = desiredKey;
+      this.resetRemotePoseSync();
       if (!adopt) this.dispatchMcuStartHil(desiredKey, backend);
       return;
     }
@@ -1339,13 +1185,22 @@ export class LocalEngineBridge {
     return this.localEngine.sendRefereeSync(sanitizeMatchSnapshotForRefereeSync(snapshot));
   }
 
+  private resetRemotePoseSync(): void {
+    // Even an empty field must clear stale obstacles on startup, restart or lease handover.
+    this.lastRemotePosesSyncMs = -Infinity;
+    this.sentEmptyRemotePoses = false;
+  }
+
   /** Throttled fire-and-forget `sim.remotePoses` while MCU HIL is active (remote obstacles + 0x020B sentry ally positions). */
   syncRemotePoses(robots: readonly RemoteRobotPosePayload[], force = false): boolean {
     if (!this.isMcuHilActive()) return false;
+    if (!force && !robots.length && this.sentEmptyRemotePoses) return false;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (!force && now - this.lastRemotePosesSyncMs < PROP_SYNC_MIN_INTERVAL_MS) return false;
+    if (!this.localEngine.sendRemotePoses({ robots: [...robots] })) return false;
     this.lastRemotePosesSyncMs = now;
-    return this.localEngine.sendRemotePoses({ robots: [...robots] });
+    this.sentEmptyRemotePoses = !robots.length;
+    return true;
   }
 
   /** Fetches available WSL2 distros from local engine and populates `sensorsStatus`. */
@@ -2353,12 +2208,9 @@ export class LocalEngineBridge {
       frame: import('@/render/RenderShmBackend').RenderShmFrame | null | undefined,
     ) => Boolean(frame && (frame.pixels || frame.data) && frame.width > 0 && frame.height > 0);
 
-    if (useDirectPoll && bridge?.pollRenderFrame) {
-      const immediate = bridge.pollRenderFrame({ replayIfNoNew: true });
-      if (isValidFrame(immediate)) {
-        return Promise.resolve();
-      }
-    }
+    const prime = () => bridge?.primeRenderFrame?.() ??
+      isValidFrame(bridge?.pollRenderFrame?.({ replayIfNoNew: true }));
+    if (useDirectPoll && prime()) return Promise.resolve();
 
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -2392,10 +2244,7 @@ export class LocalEngineBridge {
 
       if (useDirectPoll && bridge?.pollRenderFrame) {
         pollTimer = setInterval(() => {
-          const frame = bridge.pollRenderFrame?.({ replayIfNoNew: true });
-          if (isValidFrame(frame)) {
-            finish(() => resolve());
-          }
+          if (prime()) finish(() => resolve());
         }, 16);
       } else if (onRenderFrame) {
         unsubFrame = onRenderFrame((frame) => {

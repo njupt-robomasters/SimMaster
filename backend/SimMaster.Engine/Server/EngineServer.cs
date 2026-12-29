@@ -1,8 +1,8 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
-using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -23,23 +23,6 @@ namespace SimMaster.Engine.Server;
 /// </summary>
 public sealed class EngineServer : IClientMessenger, IAsyncDisposable
 {
-    private sealed class WsClientConnection
-    {
-        public volatile string ClientId;
-        public volatile string? ClientKind;
-        public readonly bool IsLoopback;
-        public readonly string ConnectionToken = Guid.NewGuid().ToString("N");
-        public readonly WebSocket Socket;
-        public readonly SemaphoreSlim SendGate = new(1, 1);
-
-        public WsClientConnection(string clientId, WebSocket socket, bool isLoopback)
-        {
-            ClientId = clientId;
-            Socket = socket;
-            IsLoopback = isLoopback;
-        }
-    }
-
     private readonly EngineCliOptions _options;
     private readonly EngineSessionHost _session;
     private readonly ConcurrentDictionary<string, WsClientConnection> _connections = new(StringComparer.Ordinal);
@@ -341,18 +324,22 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
             return result;
         }
 
-        var recvBuffer = new byte[1024 * 1024];
-        using var messageStream = new MemoryStream(2 * 1024 * 1024);
+        const int maxMessageBytes = 32 * 1024 * 1024;
+        var message = new ArrayBufferWriter<byte>(32 * 1024);
+        var limitProbe = new byte[1];
 
         try
         {
             while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested)
             {
-                messageStream.SetLength(0);
-                WebSocketReceiveResult result;
+                message.ResetWrittenCount();
+                ValueWebSocketReceiveResult result;
                 do
                 {
-                    result = await ws.ReceiveAsync(recvBuffer, ct).ConfigureAwait(false);
+                    // A final empty fragment is legal at the size limit. Probe one
+                    // byte there, instead of growing the receive buffer to 64 MiB.
+                    var target = message.WrittenCount == maxMessageBytes ? limitProbe.AsMemory() : message.GetMemory(1);
+                    result = await ws.ReceiveAsync(target, ct).ConfigureAwait(false);
                     if (result.MessageType == WebSocketMessageType.Close)
                     {
                         if (ws.State == WebSocketState.CloseReceived)
@@ -364,25 +351,23 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
 
                     if (result.Count > 0)
                     {
-                        if (messageStream.Length + result.Count > 32 * 1024 * 1024)
+                        if (message.WrittenCount + result.Count > maxMessageBytes)
                         {
                             await ws.CloseAsync(WebSocketCloseStatus.MessageTooBig, "Frame exceeds 32 MiB limit", CancellationToken.None).ConfigureAwait(false);
                             return;
                         }
-                        messageStream.Write(recvBuffer, 0, result.Count);
+                        message.Advance(result.Count);
                     }
                 }
                 while (!result.EndOfMessage);
 
                 if (result.MessageType == WebSocketMessageType.Text)
                 {
-                    var text = Encoding.UTF8.GetString(messageStream.GetBuffer(), 0, (int)messageStream.Length);
-                    await _session.HandleTextEnvelopeAsync(conn.ClientId, conn.ConnectionToken, TryRebindClientId, text, ct).ConfigureAwait(false);
+                    await _session.HandleTextEnvelopeAsync(conn.ClientId, conn.ConnectionToken, TryRebindClientId, message.WrittenMemory, ct).ConfigureAwait(false);
                 }
                 else if (result.MessageType == WebSocketMessageType.Binary)
                 {
-                    var segment = new ReadOnlyMemory<byte>(messageStream.GetBuffer(), 0, (int)messageStream.Length);
-                    await _session.HandleBinaryFrameAsync(conn.ClientId, segment, ct).ConfigureAwait(false);
+                    await _session.HandleBinaryFrameAsync(conn.ClientId, message.WrittenMemory, ct).ConfigureAwait(false);
                 }
             }
         }
@@ -405,26 +390,35 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
             return;
 
         var bytes = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(requestId, type, payload), EngineJson.Options);
-        await SendBytesAsync(conn, bytes, ct).ConfigureAwait(false);
+        await conn.SendAsync(bytes, ct).ConfigureAwait(false);
     }
 
     public async Task BroadcastAsync<T>(string type, T payload, string? excludeClientId = null, CancellationToken ct = default)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(null, type, payload), EngineJson.Options);
-        var targets = _connections.Values
-            .Where(c => excludeClientId is null || !string.Equals(c.ClientId, excludeClientId, StringComparison.Ordinal))
-            .ToArray();
-
-        if (targets.Length == 0) return;
-        if (targets.Length == 1)
+        // A single controlling desktop is by far the most common case. Never
+        // serialize the whole match back to the excluded sender.
+        WsClientConnection? first = null;
+        List<WsClientConnection>? others = null;
+        foreach (var target in _connections.Values)
         {
-            await SendBytesAsync(targets[0], bytes, ct).ConfigureAwait(false);
+            if (target.ClientId == excludeClientId) continue;
+            if (first is null) first = target;
+            else (others ??= []).Add(target);
+        }
+        if (first is null) return;
+        using var packet = new JsonPacket();
+        JsonSerializer.Serialize(packet.Writer, new OutgoingEngineEnvelope<T>(null, type, payload), EngineJson.Options);
+        packet.Writer.Flush();
+        if (others is null)
+        {
+            await first.SendAsync(packet.Bytes, ct).ConfigureAwait(false);
             return;
         }
 
-        var tasks = new Task[targets.Length];
-        for (int i = 0; i < targets.Length; i++)
-            tasks[i] = SendBytesAsync(targets[i], bytes, ct);
+        var tasks = new Task[others.Count + 1];
+        tasks[0] = first.SendAsync(packet.Bytes, ct);
+        for (int i = 0; i < others.Count; i++)
+            tasks[i + 1] = others[i].SendAsync(packet.Bytes, ct);
         await Task.WhenAll(tasks).ConfigureAwait(false);
     }
 
@@ -436,7 +430,7 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
         {
             var payload = payloadFactory(targets[0].ClientId);
             var bytes = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(null, type, payload), EngineJson.Options);
-            await SendBytesAsync(targets[0], bytes, ct).ConfigureAwait(false);
+            await targets[0].SendAsync(bytes, ct).ConfigureAwait(false);
             return;
         }
 
@@ -446,37 +440,9 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
             var conn = targets[i];
             var payload = payloadFactory(conn.ClientId);
             var bytes = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(null, type, payload), EngineJson.Options);
-            tasks[i] = SendBytesAsync(conn, bytes, ct);
+            tasks[i] = conn.SendAsync(bytes, ct);
         }
         await Task.WhenAll(tasks).ConfigureAwait(false);
-    }
-
-    private static async Task SendBytesAsync(WsClientConnection conn, byte[] utf8Json, CancellationToken ct)
-    {
-        if (conn.Socket.State != WebSocketState.Open) return;
-        using var sendTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        sendTimeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
-        var token = sendTimeoutCts.Token;
-        var acquired = false;
-        try
-        {
-            await conn.SendGate.WaitAsync(token).ConfigureAwait(false);
-            acquired = true;
-            if (conn.Socket.State != WebSocketState.Open) return;
-            await conn.Socket.SendAsync(utf8Json, WebSocketMessageType.Text, endOfMessage: true, token).ConfigureAwait(false);
-        }
-        catch (ObjectDisposedException) { }
-        catch (OperationCanceledException) { }
-        catch (WebSocketException) { }
-        catch (InvalidOperationException) { }
-        finally
-        {
-            if (acquired)
-            {
-                try { conn.SendGate.Release(); }
-                catch (ObjectDisposedException) { }
-            }
-        }
     }
 
     private static void ApplyCorsAndPnaHeaders(HttpResponse response)

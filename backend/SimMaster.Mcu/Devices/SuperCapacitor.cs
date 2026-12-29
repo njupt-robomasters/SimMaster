@@ -90,5 +90,5 @@ public sealed class SuperCapacitor : ISuperCapEndpoint
         Voltage, chargeC / spec.CapacitanceF, current, EnergyJ, CapacityJ, VirtualBufferJ, Converting ? commandW : 0);
 
     public CanFrame Feedback(long timeUs) =>
-        new(spec.FeedbackId, spec.Protocol.Encode(Snapshot()), spec.Protocol.Extended, timeUs);
+        spec.Protocol.Encode(Snapshot(), spec.FeedbackId, timeUs);
 }

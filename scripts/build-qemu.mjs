@@ -137,9 +137,8 @@ function macDependencies() {
   run('meson', ['install', '-C', 'glib-build']);
 }
 
-// Refuse to edit an unexpected upstream version. Only extend the normal
-// aligned MMIO load and make the existing TB unwind helper visible to the
-// read-only clock accessor. All CPU translation and JIT protection stay stock.
+// Expose the existing unwind helper to the read-only clock accessor.
+// All CPU translation and JIT protection stay stock.
 function integrateClock() {
   const tcg = path.join(source, 'accel', 'tcg');
   const unwind = path.join(tcg, 'translate-all.c');
@@ -161,6 +160,106 @@ function integrateClock() {
     '        }',
   ].join('\n');
   writeChanged(read, input.replace(routine, header + '\n' + routine).replace(load, clock + '\n' + load));
+}
+
+// Keep the hooks tied to the pinned QEMU revision. Match exactly one site
+// on both a fresh tree and an incremental build with the CYCCNT hook.
+function integrateNativeSources() {
+  const change = (file, edits) => {
+    const target = path.join(source, file);
+    let input = fs.readFileSync(target, 'utf8');
+    for (const [before, after] of edits) {
+      if (input.split(after).length === 2) continue;
+      if (input.includes(after) || input.split(before).length !== 2) throw new Error('Unknown QEMU hook in ' + file);
+      input = input.replace(before, after);
+    }
+    writeChanged(target, input);
+  };
+  // Newer glibc preserves const in memchr's result. libfdt only reads the
+  // delimiter, while strtoul needs a mutable char ** for its end pointer.
+  change('subprojects/dtc/libfdt/fdt_overlay.c', [
+    ['\t\tchar *sep, *endptr;', '\t\tconst char *sep;\n\t\tchar *endptr;'],
+  ]);
+  const start = 'static void *rr_cpu_thread_fn(void *arg)';
+  const wait = [
+    '        if (icount_enabled() && all_cpu_threads_idle()) {',
+    '            /*',
+    '             * When all cpus are sleeping (e.g in WFI), to avoid a deadlock',
+    '             * in the main_loop, wake it up in order to start the warp timer.',
+    '             */',
+    '            qemu_notify_event();',
+    '        }', '', '        rr_wait_io_event();',
+  ].join('\n');
+  change('accel/tcg/tcg-accel-ops-rr.c', [
+    [start, '#include "../../hw/arm/simmaster/rr-loop.inc"\n\n' + start],
+    ['r = tcg_cpu_exec(cpu);', 'r = sm_tcg_exec(cpu);'],
+    [wait, '        sm_rr_wait();'],
+  ]);
+  const header = '#include "internal-target.h"';
+  const rewind = '        cpu_io_recompile(cpu, retaddr);';
+  const load = '        ret = do_ld_mmio_beN(cpu, p->full, 0, p->addr, 4, mmu_idx, type, ra);';
+  const port = [
+    '        if (type == MMU_DATA_LOAD && ra && !cpu->neg.can_do_io &&',
+    '            !cpu->singlestep_enabled &&',
+    '            sm_port_read(iotlb_to_section(cpu, p->full->xlat_section, p->full->attrs)->mr,',
+    '                         p->full->phys_addr | (p->addr & ~TARGET_PAGE_MASK),',
+    '                         p->full->attrs, cpu, ra, &ret)) {',
+    '            return (memop & MO_BSWAP) == MO_LE ? ret : bswap32(ret);',
+    '        }',
+  ].join('\n');
+  change('accel/tcg/cputlb.c', [
+    [header, header + '\n#include "../../hw/arm/simmaster/profile.h"'],
+    [rewind, '        sm_count(SM_REWIND);\n' + rewind],
+    [load, port + '\n' + load],
+  ]);
+  const count = 'uint64_t ptimer_get_count(ptimer_state *s)';
+  const at = 'uint64_t ptimer_get_count_at(ptimer_state *s, int64_t now)';
+  // Reuse all the existing fractional period, disabled and wrap handling.
+  // The stock accessor samples the QEMU virtual clock only when it used to.
+  change('include/hw/ptimer.h', [[count + ';', count + ';\n' + at + ';']]);
+  change('hw/core/ptimer.c', [
+    [count + '\n{', count + '\n{\n    return ptimer_get_count_at(s, -1);\n}\n\n' + at + '\n{'],
+    ['        int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);\n        int64_t next = s->next_event;',
+     '        if (now < 0) {\n            now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);\n        }\n        int64_t next = s->next_event;'],
+  ]);
+  // Only the two ICSR summary bits scan the complete vector table. QEMU
+  // already recomputes pending priority on every active/pending change.
+  const nvic = 'static void nvic_recompute_state(NVICState *s)\n{';
+  const reset = '    memset(s->vectors, 0, sizeof(s->vectors));';
+  const flags = [
+    '        /* ISRPENDING - set if any external IRQ is pending */',
+    '        if (nvic_isrpending(s)) {',
+    '            val |= (1 << 22);',
+    '        }',
+    '        /* RETTOBASE - set if only one handler is active */',
+    '        if (nvic_rettobase(s)) {',
+    '            val |= (1 << 11);',
+    '        }',
+  ].join('\n');
+  change('include/hw/intc/armv7m_nvic.h', [
+    ['    bool vectpending_is_s_banked;', '    bool vectpending_is_s_banked;\n    int icsr_summary;'],
+  ]);
+  change('hw/intc/armv7m_nvic.c', [
+    [nvic, nvic + '\n    s->icsr_summary = -1;'],
+    [reset, reset + '\n    s->icsr_summary = -1;'],
+    [flags, [
+      '        if (s->icsr_summary < 0) {',
+      '            s->icsr_summary = (nvic_isrpending(s) << 22) | (nvic_rettobase(s) << 11);',
+      '        }',
+      '        val |= s->icsr_summary;',
+    ].join('\n')],
+  ]);
+  const timerNotify = 'static void aio_timerlist_notify(void *opaque, QEMUClockType type)\n{';
+  change('util/async.c', [[timerNotify, [
+    timerNotify,
+    '    AioContext *ctx = opaque;',
+    '    /* A virtual warp cannot expire a timer on an empty AIO list.',
+    '     * Inserting its first timer sends a separate notification. */',
+    '    if (type == QEMU_CLOCK_VIRTUAL && icount_enabled() &&',
+    '        !timerlist_has_timers(ctx->tlg.tl[type])) {',
+    '        return;',
+    '    }',
+  ].join('\n')]]);
 }
 
 function integrateMachine() {
@@ -215,6 +314,7 @@ export function buildQemu(rid, reconfigure = false) {
   const sourceId = qemuSourcePlan(rid).id;
   integrateMachine();
   integrateClock();
+  integrateNativeSources();
   const build = path.join(cache, 'qemu-build');
   fs.mkdirSync(build, { recursive: true });
   const stamp = path.join(build, '.simmaster-configure');

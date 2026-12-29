@@ -15,7 +15,7 @@ export class McuScopeBuffer {
   private source = '';
 
   clear(): void {
-    this.pending = [];
+    this.pending.length = 0;
     this.lastUs = 0;
     this.shots = null;
     this.source = '';

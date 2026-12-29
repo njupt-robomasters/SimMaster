@@ -9,6 +9,8 @@ public sealed class QemuSession : McuEmulatorSession
     private readonly Dictionary<string, byte[]> manifests;
     private readonly QemuBusRouter? router;
     private readonly List<BusFrame> submitted = [];
+    private readonly List<BusFrame> pending = [];
+    private readonly List<SerialPacket> received = [];
 
     internal QemuSession(string configDir, IReadOnlyList<McuBoard> boards,
         IReadOnlyList<string[]> canLinks, Action<string>? log)
@@ -54,9 +56,9 @@ public sealed class QemuSession : McuEmulatorSession
             Peers[i].Send(imu, channel.Serial, channel.Can, channel.Forwarded);
         }
 
-        var arrivals = new List<BusFrame>();
-        foreach (var peer in Peers) arrivals.AddRange(peer.ReceiveCan());
-        arrivals.Sort(static (a, b) =>
+        pending.Clear();
+        foreach (var peer in Peers) peer.ReceiveCan(pending);
+        pending.Sort(static (a, b) =>
         {
             var byTime = a.Frame.TimestampUs.CompareTo(b.Frame.TimestampUs);
             if (byTime != 0) return byTime;
@@ -65,19 +67,19 @@ public sealed class QemuSession : McuEmulatorSession
         });
         submitted.Clear();
         long endUs = Peers[0].EndUs;
+        var arrivals = pending.ToArray();
         advance?.Invoke(endUs, arrivals);
 
         var status = new BoardStatus[Peers.Length];
-        var received = new List<SerialPacket>();
+        received.Clear();
         for (int i = 0; i < Peers.Length; i++)
         {
-            var state = Peers[i].ReceiveState([]);
-            if (router.Channels[i].LinkedMask != 0) submitted.AddRange(Peers[i].ReceiveCan());
-            if (state.TimeUs != endUs) throw new InvalidDataException("MCU clocks diverged.");
-            status[i] = state.Boards[0];
-            received.AddRange(state.Serial);
+            var peer = Peers[i];
+            if (peer.EndUs != endUs) throw new InvalidDataException("MCU clocks diverged.");
+            received.AddRange(peer.ReceiveState(status.AsSpan(i, 1)));
+            if (router.Channels[i].LinkedMask != 0) peer.ReceiveCan(submitted);
         }
         router.Forward(submitted);
-        return new McuTick(endUs, arrivals, received, status);
+        return new McuTick(endUs, arrivals, received.ToArray(), status);
     }
 }

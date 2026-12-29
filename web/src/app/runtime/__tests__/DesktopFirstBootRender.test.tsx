@@ -441,10 +441,13 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     const configure = vi.spyOn(client, 'configureRender');
     const openRenderShm = vi.fn(async () => ({ ok: true }));
     let frameReady = false;
+    const primeRenderFrame = vi.fn(() => frameReady);
+    const pollRenderFrame = vi.fn(() => frameReady ? { width: 1, height: 1, pixels: new Uint8Array(4) } : null);
     const shell = new PlatformShellAdapter(() => ({
       isElectron: true,
       openRenderShm,
-      pollRenderFrame: () => frameReady ? { width: 1, height: 1, pixels: new Uint8Array(4) } : null,
+      primeRenderFrame: boot === 'cold' ? primeRenderFrame : undefined,
+      pollRenderFrame,
     }) as never);
     let showScene!: () => void;
     const scene = new Promise<void>(resolve => { showScene = resolve; });
@@ -464,6 +467,12 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
       expect(readUserPreferences().activeRenderBackendId).toBe('render-shm');
       frameReady = true;
       await vi.waitFor(() => expect(useAppStore.getState().activeRenderBackendId).toBe('render-shm'));
+      if (boot === 'cold') {
+        expect(primeRenderFrame).toHaveBeenCalled();
+        expect(pollRenderFrame).not.toHaveBeenCalled();
+      } else {
+        expect(pollRenderFrame).toHaveBeenCalled();
+      }
       expect(useAppStore.getState().toastNotifications.some(t => t.kind === 'error')).toBe(false);
     } finally {
       bridge.dispose();

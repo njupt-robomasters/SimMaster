@@ -191,11 +191,6 @@ class InProcessRealMujocoWorker {
       case 'set-pose':
         this.engine.setPose(msg);
         break;
-      case 'sync-props': {
-        const dynamicPropTransforms = this.engine.syncPropTransforms(msg.props);
-        this.onmessage?.({ data: { type: 'prop-transforms', requestId: msg.requestId, dynamicPropTransforms } } as MessageEvent);
-        break;
-      }
       case 'dispose':
         this.engine.dispose();
         break;
@@ -235,16 +230,49 @@ describe('Robot-to-Robot Collision Parity (Legacy .NET SimMaster 1:1)', () => {
         isGrounded: true, gimbalYawRad: 0, gimbalPitchRad: 0, joints: { gimbal_yaw_joint: 0 },
       });
       updated.mockClear();
+      const sent = vi.spyOn(worker, 'postMessage');
       for (let i = 0; i < 45; i++) session.stepFrame(0.05);
-      expect(updated).toHaveBeenCalled();
+      expect(sent).not.toHaveBeenCalled();
+      expect(updated).not.toHaveBeenCalled();
+      collider.raycast(vec3(0, 0, 2), vec3(0, 0, -1));
+      collider.raycast(vec3(0, 0, 2), vec3(0, 0, -1));
+      expect(updated).toHaveBeenCalledTimes(1);
       expect(worker.engine.getCurrentState()!.simTimeSec).toBe(lastDirectTime);
       expect(physics.getRobotState(3)?.position).toEqual(vec3(3.2, 0, 0.65));
       const self = session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)!;
       expect(self.buffs.filter((b) => b.kind === 0)).toMatchObject([{ value: 0.25, isSustainedActive: true }]);
       session.setControlSource('direct');
       session.stepFrame(1 / 60);
+      expect(updated).toHaveBeenCalledTimes(2);
       expect(worker.engine.getCurrentState()!.simTimeSec).toBeGreaterThan(lastDirectTime);
       expect(worker.engine.getCurrentState()!.position.x).toBeCloseTo(3.2, 1);
+
+      // Compare every dynamic geom center and orientation against the actual MuJoCo model.
+      // Include offsets, clamping, mirrored chains, nested hinges and prismatic joints.
+      const initial = session.getLatestRenderFrame().props;
+      for (const f of [0.15, 0.5, 1, -0.8, 0]) {
+        const props = {
+          ...initial, redBaseOpening: f, blueBaseOpening: 1 - f, stationDoorOpenRed: f, stationDoorOpenBlue: 1 - f,
+          redBaseCrownOffsetMm: f * 300, blueBaseCrownOffsetMm: -f * 240,
+          redOutpostAngleRad: f * 6, blueOutpostAngleRad: -f * 5, powerRuneAngleRad: f * 7,
+          redCoreTurnDeg: f * 85, blueCoreTurnDeg: -f * 35,
+          redCoreJoints: { shoulder: f * 30, elbow: f * 36, wrist: f * 25, yaw: -f * 23, spin: f * 54, roll: f * 90 },
+          blueCoreJoints: { lift: f * 210, pitch: f * 56, elbow: -f * 25, wrist: f * 10, roll: f * 10 },
+        };
+        collider.setExternalProps(props);
+        updated.mockClear();
+        collider.raycast(vec3(0, 0, 2), vec3(0, 0, -1));
+        collider.setExternalProps({ ...props, redBaseHp: 1 });
+        collider.raycast(vec3(0, 0, 2), vec3(0, 0, -1));
+        expect(updated).toHaveBeenCalledTimes(1);
+        const actual = updated.mock.calls[0][0];
+        const reference = worker.engine.step(makeDriveStep(0, { props, dtSec: 0.002 }))!.dynamicPropTransforms!;
+        expect(reference.length).toBeGreaterThan(13);
+        expect(actual.length).toBe(reference.length);
+        for (let i = 0; i < actual.length; i++) {
+          expect(actual[i], `geom ${reference[i - i % 13]} channel ${i % 13} at ${f}`).toBeCloseTo(reference[i], 5);
+        }
+      }
     } finally {
       session.dispose();
     }

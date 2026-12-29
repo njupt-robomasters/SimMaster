@@ -243,7 +243,7 @@ static bool execute(SwdClient *client)
             if (!sm.running && !stepping) {
                 /* Defer ACK until the CPU's RUN_STATE_DEBUG notification. */
                 stepping = client;
-                qemu_set_fd_handler(wire_in.fd, NULL, NULL, NULL);
+                sm_wire_suspend();
                 cpu_single_step(first_cpu, SSTEP_ENABLE | SSTEP_NOIRQ | SSTEP_NOTIMER);
                 sm.held = false;
                 vm_start();

@@ -4,6 +4,13 @@ import { createHash } from 'node:crypto';
 const degrees = radians => radians * 180 / Math.PI;
 const angularDifference = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 
+export function steadyStepStats(samplesMs) {
+  if (samplesMs.length <= 1000) return null;
+  const sorted = samplesMs.slice(1000).sort((a, b) => a - b);
+  const percentile = p => sorted[Math.ceil(sorted.length * p) - 1];
+  return { p50Ms: percentile(.5), p95Ms: percentile(.95), p99Ms: percentile(.99) };
+}
+
 export function motionMetrics(trace, shotTimesMs) {
   const at = ms => {
     const point = trace[ms / 10 - 1];
@@ -75,25 +82,49 @@ export function summaryMarkdown(machine, rows, comparisons) {
     '# MCU HIL', '',
     `${machine.cpu} · ${machine.rid} · ${machine.steps} × 1 ms · ${machine.repeat} run(s) per backend. The selected run has the median RTF.`,
     '', 'RTF includes the entire unpaced input and physics loop. Step percentiles and population σ use wall times of RobotHardware.Tick.',
-    'First CAN starts at emulator launch after loading the physics world and ends at the first firmware CAN batch. RSS is the peak of summed emulator RSS sampled every 100 ticks. Runtime size sums installed regular files.',
-    '', '| Firmware | Profile | Backend | RTF (range) | Speedup | P50 / P95 / P99 ms | σ ms | >1 ms | First CAN ms | RSS MiB | Runtime MiB |',
+    'First CAN starts at emulator launch after loading the physics world and ends at the first firmware CAN batch. Summed emulator RSS is sampled before and after the timed loop. Runtime size sums installed regular files.',
+    '', '| Firmware | Profile | Backend | RTF (range) | Speedup | P50 / P95 / P99 ms | σ ms | >1 ms | First CAN ms | RSS start / end MiB | Runtime MiB |',
     '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|',
   ];
   for (const r of rows) {
     const step = [r.p50Ms, r.p95Ms, r.p99Ms].map(x => x.toFixed(3)).join(' / ');
     const link = './' + r.relative.replaceAll('\\', '/') + '/result.json';
     const range = r.range.map(x => x.toFixed(3)).join('–');
-    lines.push(`| ${r.firmwareSet} | ${r.profile} | [${r.backend}](${link}) | ${r.rtf.toFixed(3)} (${range}) | ${r.speedup?.toFixed(2) ?? '—'} | ${step} | ${r.jitterMs.toFixed(3)} | ${r.overrunPct.toFixed(1)}% | ${r.firstCanMs.toFixed(0)} | ${r.peakRssMiB.toFixed(1)} | ${r.runtimeMiB.toFixed(1)} |`);
+    const rss = [r.rssStartMiB, r.rssEndMiB].map(v => v >= 0 ? v.toFixed(1) : '—').join(' / ');
+    lines.push(`| ${r.firmwareSet} | ${r.profile} | [${r.backend}](${link}) | ${r.rtf.toFixed(3)} (${range}) | ${r.speedup?.toFixed(2) ?? '—'} | ${step} | ${r.jitterMs.toFixed(3)} | ${r.overrunPct.toFixed(1)}% | ${r.firstCanMs.toFixed(0)} | ${rss} | ${r.runtimeMiB.toFixed(1)} |`);
   }
   lines.push('', '## Where the time goes', '',
-    'Steady RTF excludes the first simulated second. The instruction totals are actual counts in millions, not the MIPS setting. CAN wait, host update and state wait are consecutive mean times inside the session. Guest execution overlaps the host update.',
-    '', '| Firmware | Profile | Backend | Steady RTF | Instructions (M) | CAN wait ms | Host update ms | State wait ms | CPU cores |',
-    '|---|---|---|---:|---|---:|---:|---:|---:|');
+    'Steady RTF excludes the first simulated second. Other columns cover the entire loop. Instructions are counted in millions. CAN wait, host update and state wait are consecutive mean times inside the session. Guest execution overlaps the host update.',
+    '', '| Firmware | Profile | Backend | Steady RTF | Instructions (M) | CAN wait ms | Host update ms | State wait ms | Emulator cores | Host cores | Host B/step |',
+    '|---|---|---|---:|---|---:|---:|---:|---:|---:|---:|');
   for (const r of rows) {
     const executed = r.boards.map(b => b.boardId + ' ' + (b.instructions / 1e6).toFixed(2)).join(', ');
-    const phases = [r.waitForCanMs, r.physicsMs, r.waitForStateMs, r.cpuCores].map(v => v.toFixed(3));
+    const phases = [r.waitForCanMs, r.physicsMs, r.waitForStateMs, r.cpuCores, r.hostCpuCores].map(v => v.toFixed(3));
+    phases.push(r.allocatedBytesPerStep.toFixed(0));
     lines.push(`| ${r.firmwareSet} | ${r.profile} | ${r.backend} | ${r.steadyRtf?.toFixed(3) ?? '—'} | ${executed} | ${phases.join(' | ')} |`);
   }
+  lines.push('', '## Launch and steady timing', '',
+    'Launch includes the Wire handshake and device setup. First second covers the first 1,000 ticks after launch. Steady step percentiles exclude those ticks. CPU values are average logical cores over the full timed loop, in process launch order.',
+    '', '| Firmware | Profile | Backend | Launch ms | First second ms | Steady P50 / P95 / P99 ms | MCU cores by process |',
+    '|---|---|---|---:|---:|---:|---:|');
+  for (const r of rows) {
+    const p = r.steadySteps;
+    const stats = p ? [p.p50Ms, p.p95Ms, p.p99Ms].map(v => v.toFixed(3)).join(' / ') : '—';
+    const cpu = r.emulatorCpuCores.map(v => v.toFixed(3)).join(' + ');
+    lines.push(`| ${r.firmwareSet} | ${r.profile} | ${r.backend} | ${r.startupMs.toFixed(1)} | ${r.firstSecondMs?.toFixed(1) ?? '—'} | ${stats} | ${cpu} |`);
+  }
+  if (rows.some(r => r.steady)) {
+    lines.push('', '### After the first 1,000 steps', '',
+      '| Firmware | Profile | Backend | Steps | Instructions (M) | CAN wait µs | Host update µs | State wait µs |',
+      '|---|---|---|---:|---|---:|---:|---:|');
+    for (const { firmwareSet, profile, backend, steady: s } of rows) {
+      if (!s) continue;
+      const counts = s.boards.map(b => b.boardId + ' ' + (b.instructions / 1e6).toFixed(2)).join(', ');
+      const times = [s.waitForCanMs, s.physicsMs, s.waitForStateMs].map(ms => (1000 * ms).toFixed(1));
+      lines.push('| ' + [firmwareSet, profile, backend, s.steps, counts, ...times].join(' | ') + ' |');
+    }
+  }
+  lines.push('', '[All runs](./runs.json) · [Machine and runtime hashes](./environment.json) · [Full comparison](./summary.json)');
   if (!rows.some(r => r.motion)) return lines;
   lines.push('', '## Firmware observations', '',
     'Rise uses 1.8 s and 4.4 s. Patrol uses accumulated yaw travel from 3–4 s. Aim measures signed yaw and pitch changes from 4.4–5.3 s. The trigger and 90 vision commands start at 7.4 s. Shots include any movement before this point.',
@@ -111,6 +142,5 @@ export function summaryMarkdown(machine, rows, comparisons) {
       '|---|---|---:|---:|---:|---:|---:|---:|---:|');
     for (const c of comparisons) lines.push(`| ${c.firmwareSet} | ${c.profile} | ${c.points} | ${c.yawMaeDeg.toFixed(3)} | ${c.maxYawDeg.toFixed(3)} | ${c.maxPitchDeg.toFixed(3)} | ${c.maxChassisAngleDeg.toFixed(3)} | ${c.maxHeightMm.toFixed(3)} | ${c.shotDifference} |`);
   }
-  lines.push('', '[All runs](runs.json) · [Machine and runtime hashes](environment.json) · [Full comparison](summary.json)');
   return lines;
 }

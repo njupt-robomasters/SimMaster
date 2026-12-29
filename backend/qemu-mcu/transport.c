@@ -54,25 +54,59 @@ void sm_close(int fd)
     }
 }
 
+static bool would_block(void)
+{
+    return errno == EAGAIN || errno == EWOULDBLOCK;
+}
+
+/* WSAEventSelect makes the socket nonblocking. A short TCP segment is not
+ * EOF. Only hand the socket back to blocking I/O when an in-flight request
+ * cannot be completed immediately. Ignore a stale initial notification. */
+static bool refill(SmInput *in, bool initial)
+{
+    int64_t start = in == &wire_in ? sm_stamp() : 0;
+    int n;
+    for (;;) {
+        n = recv(in->fd, (void *)in->data, sizeof(in->data), 0);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n < 0 && would_block() && in == &wire_in) {
+            if (initial) {
+                return false;
+            }
+            if (sm_wire_suspend()) {
+                continue;
+            }
+            sm_fail("wire receive still nonblocking after handoff");
+        }
+        break;
+    }
+    sm_elapsed(SM_RECV, start);
+    if (n < 1) {
+        if (in == &wire_in) {
+            sm_storage_flush();
+            exit(EXIT_SUCCESS);
+        }
+        in->used = in->pos = -1;
+        return false;
+    }
+    in->pos = 0;
+    in->used = n;
+    return true;
+}
+
+bool sm_begin_packet(SmInput *in)
+{
+    return in->pos != in->used || refill(in, true);
+}
+
 bool sm_read(SmInput *in, void *dst, size_t size)
 {
     uint8_t *p = dst;
     while (size) {
-        if (in->pos == in->used) {
-            int n;
-            do {
-                n = recv(in->fd, (void *)in->data, sizeof(in->data), 0);
-            } while (n < 0 && errno == EINTR);
-            if (n < 1) {
-                if (in == &wire_in) {
-                    sm_storage_flush();
-                    exit(EXIT_SUCCESS);
-                }
-                in->used = in->pos = -1;
-                return false;
-            }
-            in->pos = 0;
-            in->used = n;
+        if (in->pos == in->used && !refill(in, false)) {
+            return false;
         }
         size_t bytes = MIN(size, in->used - in->pos);
         memcpy(p, in->data + in->pos, bytes);
@@ -174,7 +208,12 @@ void sm_put_string(SmOutput *out, const char *text)
 bool sm_send(SmOutput *out, int fd)
 {
     int size = out->data->len;
+    int64_t start = out == &wire_out ? sm_stamp() : 0;
     int n = qemu_send_full(fd, out->data->data, size);
+    if (n < size && out == &wire_out && would_block() && sm_wire_suspend()) {
+        n += qemu_send_full(fd, out->data->data + n, size - n);
+    }
+    sm_elapsed(SM_SEND, start);
     g_byte_array_set_size(out->data, 0);
     return n == size;
 }
@@ -207,11 +246,6 @@ static int debug_socket(int fd)
 int sm_debug_accept(int listener)
 {
     return debug_socket(qemu_accept(listener, NULL, NULL));
-}
-
-static bool would_block(void)
-{
-    return errno == EAGAIN || errno == EWOULDBLOCK;
 }
 
 int sm_debug_connect(uint16_t port)

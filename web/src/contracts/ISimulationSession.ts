@@ -169,6 +169,17 @@ export interface MatchRuneSnapshot {
   blueLarge?: boolean;
 }
 
+export interface MinimapRobotPose {
+  robotId: number;
+  team: 'red' | 'blue';
+  x: number; // MuJoCo Z-up meters
+  y: number;
+  yawRad: number; // Z-up chassis yaw (rad, 0 = +X, CCW toward +Y)
+  gimbalYawRad?: number;
+  isAlive: boolean;
+  isLocalPlayer?: boolean;
+}
+
 export interface SightGraphicPrimitive {
   name: number;
   type: number; // 0=line, 1=rect, 2=circle, 3=ellipse, 4=arc, 5=float, 6=int, 7=char
@@ -184,6 +195,21 @@ export interface SightGraphicPrimitive {
   endAngle: number;
   fontSize: number;
   text: string;
+}
+
+/** 0x0301 primitives are ordered. Reuse an unchanged layer across both local HIL and spectator sync. */
+export function sameSightGraphics(a: readonly SightGraphicPrimitive[], b: readonly SightGraphicPrimitive[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i], y = b[i];
+    if (x === y) continue;
+    if (x.name !== y.name || x.type !== y.type || x.layer !== y.layer || x.color !== y.color ||
+        x.width !== y.width || x.x !== y.x || x.y !== y.y || x.endX !== y.endX || x.endY !== y.endY ||
+        x.radius !== y.radius || x.startAngle !== y.startAngle || x.endAngle !== y.endAngle ||
+        x.fontSize !== y.fontSize || x.text !== y.text) return false;
+  }
+  return true;
 }
 
 export interface MatchSnapshot {
@@ -226,7 +252,7 @@ export interface MatchSnapshot {
     targetTeam?: 0 | 1 | 2;
   }>;
   rune: MatchRuneSnapshot;
-  customUiGraphics: SightGraphicPrimitive[];
+  customUiGraphics: readonly SightGraphicPrimitive[];
   muzzleSpeedMps: number;
   pausedFromStage?: MatchStage;
   redDamageDealt?: number;

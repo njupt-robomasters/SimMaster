@@ -24,6 +24,7 @@ import {
   type MatchSnapshot,
   type McuBackend,
   type McuBoardTelemetry,
+  type MinimapRobotPose,
   type NativeKeyBindingsConfig,
   type OscilloscopeSample,
   type PlayerIdentityRecord,
@@ -218,6 +219,7 @@ export interface AppStoreState {
 
   // Simulation Telemetry
   matchSnapshot: MatchSnapshot | null;
+  minimapRobots: readonly MinimapRobotPose[];
   perfStats: SimPerformanceStats;
   mcuBackend: McuBackend;
   mcuRuntime: McuRuntimeTelemetry;
@@ -486,6 +488,7 @@ export function createInitialDataState(hydrateFromStorage = false) {
     controlSource: (hydrated?.controlSource ?? 'direct') as ControlSource,
     mcuBackend: savedPrefs?.mcuBackend ?? DEFAULT_MCU_BACKEND,
     matchSnapshot: null as MatchSnapshot | null,
+    minimapRobots: [],
     perfStats: { ...INITIAL_PERF_STATS },
     mcuRuntime: { ...DEFAULT_MCU_RUNTIME },
     mcuBoards: [] as McuBoardTelemetry[],

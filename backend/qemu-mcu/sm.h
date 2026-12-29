@@ -16,6 +16,7 @@
 #include "sysemu/cpu-timers.h"
 #include "sysemu/runstate.h"
 #include "target/arm/cpu.h"
+#include "profile.h"
 
 #define SM_MAX_PORTS 16
 #define SM_MAX_SECTORS 32
@@ -37,6 +38,7 @@ typedef struct SmDevice {
     QDict *spec;
     uint8_t irq[32];
     uint32_t active_irq;
+    unsigned reads, writes, assertions;
     MemoryRegion mr;
     uint32_t *reg;
     SmDma *dma[2]; /* RX, TX */
@@ -54,7 +56,7 @@ typedef struct {
     uint32_t flash_base, vector, mram_base;
     uint8_t *flash_data, *mram_data;
     uint32_t flash_size, mram_size;
-    bool user_firmware, held, running, tracing;
+    bool user_firmware, held, running, gated, tracing;
     char *store, *factory;
     int64_t tick, tick_start, tick_length;
     uint32_t overflows;
@@ -84,6 +86,7 @@ typedef void (*SmSpiSink)(SmDevice *dev, const uint8_t *bytes, size_t size);
 void sm_spi_set_sink(SmDevice *d, SmSpiSink sink);
 void sm_spi_reset(SmDevice *d);
 uint32_t sm_spi_read(SmDevice *d, uint32_t offset);
+bool sm_spi_read_is_pure(SmDevice *d, uint32_t offset);
 void sm_spi_write(SmDevice *d, uint32_t offset, uint32_t value);
 void sm_can_reset(SmDevice *dev);
 uint32_t sm_can_read(SmDevice *dev, uint32_t offset);

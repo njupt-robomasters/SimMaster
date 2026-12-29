@@ -31,6 +31,7 @@ bool SharedFramebuffer::create(const std::string &name, uint32_t width, uint32_t
     hdr->stride = stride;
     hdr->format = 1u;
     hdr->slotBytes = slotBytes;
+    hdr->writeBeginSeq.store(0, std::memory_order_relaxed);
     hdr->frameSeq.store(0, std::memory_order_relaxed);
     hdr->activeSlot.store(0, std::memory_order_relaxed);
     hdr->flags.store(1u, std::memory_order_release);
@@ -77,6 +78,9 @@ void SharedFramebuffer::publishFrame(const uint8_t *srcData, uint32_t srcRowStri
     const uint32_t cur = header_->activeSlot.load(std::memory_order_relaxed) & 1u;
     const uint32_t next = 1u - cur;
     uint8_t *dst = slotsBase_ + static_cast<size_t>(next) * slotBytes_;
+    // A reader of K can finish during K+1, but must see K+2 before any reuse of K's slot.
+    const auto nextSeq = header_->frameSeq.load(std::memory_order_relaxed) + 1;
+    header_->writeBeginSeq.exchange(static_cast<uint32_t>(nextSeq), std::memory_order_acq_rel);
     if (!srcIsRgba && srcRowStride == stride_) {
         std::memcpy(dst, srcData, static_cast<size_t>(stride_) * height_);
     } else if (!srcIsRgba) {

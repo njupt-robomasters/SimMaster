@@ -36,6 +36,8 @@ import {
   TacticalToggleSwitch,
 } from './arenaTheme';
 import { McuBoardCard, sortMcuBoardsUpperFirst } from './McuBoardCard';
+import { McuRuntimeBadge } from './McuRuntimeBadge';
+export { getMcuRtfColor } from './McuRuntimeBadge';
 
 export interface QuickSimPopoverProps {
   onClose: () => void;
@@ -96,18 +98,6 @@ const KEYBIND_ACTION_KEYS: Record<keyof NativeKeyBindingsConfig, string> = {
   openOscilloscope: 'globalTopChrome.Oscilloscope',
 };
 
-/**
- * MCU realtime factor (RTF) status color thresholds:
- * - `>= 0.95`: green (`#36D97C`)
- * - `0.60..0.95`: gold (`#F4C461`)
- * - `< 0.60`: red (`#E63946`)
- */
-export function getMcuRtfColor(rtf: number): string {
-  if (!Number.isFinite(rtf) || rtf < 0.6) return SM_THEME.red;
-  if (rtf < 0.95) return SM_THEME.gold;
-  return SM_THEME.greenBright;
-}
-
 function resolvePickedElfFilePath(file: File): string {
   const desktopBridge =
     typeof globalThis !== 'undefined'
@@ -141,7 +131,7 @@ function formatKeyShort(code: string | undefined): string {
  * manifest-driven robot & fold capabilities, live keybinds / MCU simulation,
  * visible greyed-out algorithm peripherals with desktop hover tip, and uniform cyan sliders.
  */
-export function QuickSimPopover({
+export const QuickSimPopover = React.memo(function QuickSimPopover({
   onClose,
   onRobotAction,
   onDirectParamsChange,
@@ -160,7 +150,7 @@ export function QuickSimPopover({
   const selectedProfileId = profileIdOverride ?? storeProfileId;
   const selectedTeam = useAppStore((s) => s.selectedTeam);
   const selectedRobotId = useAppStore((s) => s.selectedRobotId);
-  const matchSnapshot = useAppStore((s) => s.matchSnapshot);
+  const matchStage = useAppStore((s) => s.matchSnapshot?.stage);
   const storeControlSource = useAppStore((s) => s.controlSource);
   const controlSource = controlSourceOverride ?? storeControlSource;
   const storeCapabilities = useAppStore((s) => s.capabilities);
@@ -170,8 +160,8 @@ export function QuickSimPopover({
   const mcuBackend = useAppStore(selectSessionMcuBackend);
   const setMcuBackend = useAppStore((s) => s.setMcuBackend);
   const canControl = useAppStore((s) => s.lease.isSelfActiveController);
-  const storeMcuRuntime = useAppStore((s) => s.mcuRuntime);
-  const mcuRuntime = mcuRuntimeOverride ?? storeMcuRuntime;
+  const mcuPhase = useAppStore((s) => (mcuRuntimeOverride ?? s.mcuRuntime).phase);
+  const mcuError = useAppStore((s) => (mcuRuntimeOverride ?? s.mcuRuntime).error);
   const storeMcuBoards = useAppStore((s) => s.mcuBoards);
   const mcuBoards = mcuBoardsOverride ?? storeMcuBoards;
   const sensorsStatus = useAppStore((s) => s.sensorsStatus);
@@ -237,34 +227,14 @@ export function QuickSimPopover({
   const showModeSelector = mcuClickable || !capabilities.isElectronShell;
   const orderedMcuBoards = sortMcuBoardsUpperFirst(mcuBoards);
   const isVehicleSwitchLocked =
-    matchSnapshot?.stage === MatchStage.InProgress ||
-    matchSnapshot?.stage === MatchStage.Paused;
+    matchStage === MatchStage.InProgress ||
+    matchStage === MatchStage.Paused;
 
   const engineOsPlatform = simMasterRuntime?.localEngine?.getSnapshot?.()?.osPlatform;
   const showWslRow =
     engineOsPlatform != null
       ? engineOsPlatform === 'windows' || sensorsStatus.availableWslDistros.length > 0
       : undefined;
-
-  let headerRateText = t('web.topChrome.mcuStarting');
-  let headerRateColor: string = SM_THEME.gold;
-  if (mcuRuntime.phase === 'running') {
-    headerRateText = `${mcuRuntime.rtf.toFixed(2)}×`;
-    headerRateColor = getMcuRtfColor(mcuRuntime.rtf);
-  } else if (mcuRuntime.phase === 'error') {
-    headerRateText = t('web.topChrome.mcuError');
-    headerRateColor = SM_THEME.red;
-  } else if (!mcuRuntimeOverride && mcuBoardsOverride) {
-    const runningBoardOverride = mcuBoardsOverride.find((b) => b.running);
-    if (runningBoardOverride) {
-      headerRateText = `${runningBoardOverride.simSpeedRatio.toFixed(2)}×`;
-      headerRateColor = getMcuRtfColor(runningBoardOverride.simSpeedRatio);
-    }
-  }
-  const headerLoadText =
-    mcuRuntime.loadPct >= 0 ? t('globalTopChrome.LoadPct', mcuRuntime.loadPct) : t('globalTopChrome.LoadEmpty');
-  const headerCpuText =
-    mcuRuntime.systemCpuPct >= 0 ? `CPU ${Math.round(mcuRuntime.systemCpuPct)}%` : 'CPU --';
 
   const handleRefreshWslDistros = async () => {
     if (refreshingWslDistros) return;
@@ -338,7 +308,7 @@ export function QuickSimPopover({
 
     const session = simMasterRuntime?.session;
     const referee = session?.getRefereeEngine?.();
-    const stage = referee?.currentStage ?? matchSnapshot?.stage ?? MatchStage.NotStarted;
+    const stage = referee?.currentStage ?? matchStage ?? MatchStage.NotStarted;
     if (stage === MatchStage.InProgress || stage === MatchStage.Paused) return;
 
     if (commands.switchPlayerRobot) {
@@ -573,26 +543,7 @@ export function QuickSimPopover({
         <span className="text-[13px] font-bold text-[#F1F6FC] whitespace-nowrap">{t('globalTopChrome.RobotControls')}</span>
         <div className="flex items-center gap-2 min-w-0">
           {controlSource === 'mcu' && (
-            <div
-              className="bg-[#101C2B]/85 border border-[#344C68] rounded-[3px] px-[7px] py-[2px] flex items-center gap-1.5 font-mono text-[10.5px] tabular-nums whitespace-nowrap"
-              data-mcu-telemetry-pill
-            >
-              <span
-                className="font-semibold"
-                style={{ color: headerRateColor }}
-                data-mcu-header-rate
-              >
-                {headerRateText}
-              </span>
-              <span className="text-[#5D7B9B]">·</span>
-              <span className="text-[#7CE6FC]" data-mcu-header-load>
-                {headerLoadText}
-              </span>
-              <span className="text-[#5D7B9B]">·</span>
-              <span className="text-[#7CE6FC]" data-mcu-header-cpu>
-                {headerCpuText}
-              </span>
-            </div>
+            <McuRuntimeBadge runtimeOverride={mcuRuntimeOverride} boardsOverride={mcuBoardsOverride} />
           )}
           <button type="button" onClick={onClose} className="p-0.5 text-[#95ABC6] hover:text-white cursor-pointer shrink-0" data-quick-sim-close aria-label={t('globalTopChrome.CloseRobotControls')}>
             <X className="w-3.5 h-3.5" />
@@ -752,7 +703,7 @@ export function QuickSimPopover({
                     options={capabilities.availableMcuBackends.map((id) => ({
                       value: id,
                       label: MCU_BACKEND_LABELS[id],
-                      disabled: !canControl || !!busyBoardId || mcuRuntime.phase === 'starting',
+                      disabled: !canControl || !!busyBoardId || mcuPhase === 'starting',
                       title: id === mcuBackend ? undefined : t('mcu.RestartOnSwitch'),
                     }))}
                     onChange={setMcuBackend}
@@ -768,13 +719,13 @@ export function QuickSimPopover({
                 onChange={handleElfFileSelected}
               />
               {orderedMcuBoards.length === 0 ? (
-                mcuRuntime.phase === 'error' ? (
+                mcuPhase === 'error' ? (
                   <div
                     className="p-2.5 rounded-[4px] bg-[#E63946]/15 border border-[#E63946]/70 flex items-start gap-2 text-[11px] text-[#FFB2B9]"
                     data-mcu-error-banner
                   >
                     <AlertTriangle className="w-3.5 h-3.5 text-[#E63946] shrink-0 mt-0.5" />
-                    <span>{mcuRuntime.error || t('mcu.StartFailed')}</span>
+                    <span>{mcuError || t('mcu.StartFailed')}</span>
                   </div>
                 ) : (
                   <div
@@ -790,7 +741,7 @@ export function QuickSimPopover({
                   <McuBoardCard
                     key={board.boardId}
                     board={board}
-                    isStarting={mcuRuntime.phase === 'starting' || mcuRuntime.phase === 'idle'}
+                    isStarting={mcuPhase === 'starting' || mcuPhase === 'idle'}
                     disabled={busyBoardId === board.boardId}
                     activeFlashBoardId={drawer?.boardId ?? null}
                     elfPathDraft={drawer?.path ?? board.firmwarePath ?? ''}
@@ -1241,4 +1192,4 @@ export function QuickSimPopover({
       </div>
     </ArenaChamferFrame>
   );
-}
+});

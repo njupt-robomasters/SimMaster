@@ -67,12 +67,20 @@ int visionFrames = 0;
 foreach (var channel in cdc) channel.Connected = true;
 var samplesMs = new double[steps];
 var trace = new List<Sample>(steps / 10);
-var peakRss = session.SampleMemoryMb();
+// Process.Refresh can enumerate the Windows process table. Keep OS queries
+// outside the timed interval, including the first simulated second.
+var rssStartMiB = session.SampleMemoryMb();
 double heat = 0;
 int shots = 0;
 var shotTimesMs = new List<int>();
 var firstSecondMs = 0d;
+var bootBoards = new BoardStatus[boards.Length];
+double bootWait = 0, bootPhysics = 0, bootReply = 0;
 var cpuStart = session.CpuMs();
+using var host = Process.GetCurrentProcess();
+var hostCpuStart = host.TotalProcessorTime;
+long allocatedStart = GC.GetAllocatedBytesForCurrentThread();
+int gen0 = GC.CollectionCount(0), gen1 = GC.CollectionCount(1), gen2 = GC.CollectionCount(2);
 var start = Stopwatch.GetTimestamp();
 for (int i = 0; i < steps; i++)
 {
@@ -105,6 +113,15 @@ for (int i = 0; i < steps; i++)
     {
         var pose = world.CapturePoseSnapshot();
         var state = hardware.Snapshot();
+        if (i == 999)
+        {
+            // Board buffers can be reused by the next step. Copy once into
+            // preallocated storage, alongside the existing 100 Hz snapshot.
+            for (int j = 0; j < bootBoards.Length; j++) bootBoards[j] = state.Boards[j];
+            bootWait = session.WaitMs;
+            bootPhysics = session.PhysicsMs;
+            bootReply = session.ReplyMs;
+        }
         trace.Add(new Sample(i + 1, pose.PositionMj.X, pose.PositionMj.Y, pose.PositionMj.Z, pose.ChassisPitchRad,
             pose.ChassisRollRad, pose.GimbalWorldYawRad, pose.GimbalPitchRad, state.Shots, state.SpeedMps,
             state.Motors.Count(m => m.Online), state.Graphics.Count, state.Battery.VoltageV, pose.IsGrounded));
@@ -118,10 +135,13 @@ for (int i = 0; i < steps; i++)
             while (cdc[j].TryRead(out var packet)) bytesRead[j] += packet.Data.Length;
     }
     if (i == 999) firstSecondMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-    if ((i + 1) % 100 == 0) peakRss = Math.Max(peakRss, session.SampleMemoryMb());
 }
 double wallMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-var cpuMs = session.CpuMs() - cpuStart;
+var allocatedBytesPerStep = (GC.GetAllocatedBytesForCurrentThread() - allocatedStart) / (double)steps;
+var collections = new[] { GC.CollectionCount(0) - gen0, GC.CollectionCount(1) - gen1, GC.CollectionCount(2) - gen2 };
+var hostCpuCores = (host.TotalProcessorTime - hostCpuStart).TotalMilliseconds / wallMs;
+var emulatorCpuCores = session.CpuMs().Select((ms, i) => (ms - cpuStart[i]) / wallMs).ToArray();
+var rssEndMiB = session.SampleMemoryMb();
 double? firstCanMs = session.FirstCanAt.HasValue
     ? Stopwatch.GetElapsedTime(launch, session.FirstCanAt.Value).TotalMilliseconds : null;
 var last = hardware.Snapshot();
@@ -135,15 +155,28 @@ var result = new
     backend, profile, boardOnly, visionPort, visionFrames, robotId = (int)slot, firmware, steps, rid = RuntimeInformation.RuntimeIdentifier,
     mujoco = MujocoNative.GetVersionString(), simSeconds = end.SimTimeSec, wallMs, rtf = end.SimTimeSec * 1000 / wallMs,
     steadyRtf = steps > 1000 ? (steps - 1000) / (wallMs - firstSecondMs) : (double?)null,
-    cpuCores = cpuMs / wallMs, emulatorProcesses = session.ProcessIds.Count,
+    cpuCores = emulatorCpuCores.Sum(), emulatorCpuCores, hostCpuCores, emulatorProcesses = session.ProcessIds.Count,
+    allocatedBytesPerStep, collections, firstSecondMs = steps >= 1000 ? firstSecondMs : (double?)null,
     waitForCanMs = session.WaitMs / steps, physicsMs = session.PhysicsMs / steps, waitForStateMs = session.ReplyMs / steps,
+    steady = steps > 1000 ? new
+    {
+        steps = steps - 1000,
+        waitForCanMs = (session.WaitMs - bootWait) / (steps - 1000),
+        physicsMs = (session.PhysicsMs - bootPhysics) / (steps - 1000),
+        waitForStateMs = (session.ReplyMs - bootReply) / (steps - 1000),
+        boards = last.Boards.Select(b => new
+        {
+            b.BoardId,
+            instructions = checked(b.Instructions - bootBoards.Single(x => x.BoardId == b.BoardId).Instructions)
+        })
+    } : null,
     startupMs, firstCanMs, firstCanSimUs = session.FirstCanUs, firstCanBoard = session.FirstCan?.BoardId,
-    firstCanBus = session.FirstCan?.Bus, firstCanId = session.FirstCan?.Frame.Id, peakRssMiB = peakRss,
+    firstCanBus = session.FirstCan?.Bus, firstCanId = session.FirstCan?.Frame.Id, rssStartMiB, rssEndMiB,
     overrunPct = 100.0 * samplesMs.Count(ms => ms > 1) / steps,
     meanMs = mean, p50Ms = Quantile(.5), p95Ms = Quantile(.95), p99Ms = Quantile(.99),
     jitterMs = Math.Sqrt(samplesMs.Average(x => Math.Pow(x - mean, 2))),
     finalSecondGroundedFraction = finalSecond.Length > 0 ? (double)finalSecond.Count(x => x.Grounded) / finalSecond.Length : 0,
-    end.CircuitBreakerTrips, end.IsGrounded, end.ChassisRollRad, end.ChassisPitchRad, z = end.PositionMj.Z,
+    end.CircuitBreakerTrips, session.CanOverflows, end.IsGrounded, end.ChassisRollRad, end.ChassisPitchRad, z = end.PositionMj.Z,
     finalSecondMaxTiltRad = finalSecond.Select(x => Math.Max(Math.Abs(x.Pitch), Math.Abs(x.Roll))).DefaultIfEmpty().Max(),
     last.Shots, shotTimesMs, last.LastShotSpeedMps, graphics = last.Graphics.Count,
     boards = last.Boards, motors = last.Motors.Select(m => new { m.Binding.Name, m.Online, m.CommandHz, m.FeedbackHz }),
@@ -154,11 +187,11 @@ var json = new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented
 File.WriteAllText(Path.Combine(dir, "result.json"), JsonSerializer.Serialize(result, json));
 File.WriteAllText(Path.Combine(dir, "trace.json"), JsonSerializer.Serialize(new { samplesMs, trace }, json));
 Console.WriteLine($"{backend} {profile} {steps} steps: {result.rtf:F3}x, P50/95/99 {result.p50Ms:F3}/{result.p95Ms:F3}/{result.p99Ms:F3} ms, " +
-    $"first CAN {firstCanMs:F0} ms, RSS {peakRss:F1} MiB, z {result.z:F3}, tilt {result.finalSecondMaxTiltRad:F3}, " +
+    $"first CAN {firstCanMs:F0} ms, end RSS {rssEndMiB:F1} MiB, z {result.z:F3}, tilt {result.finalSecondMaxTiltRad:F3}, " +
     $"shots {shots}, graphics {result.graphics}, motors {last.Motors.Count(m => m.Online)}/{last.Motors.Count}, CDC RX {string.Join('/', bytesRead)}");
 if (boardOnly is null && steps >= 10000 && (shots == 0 || last.Motors.Any(m => !m.Online) ||
     cdc.Any(c => c.FirmwareDescriptor == null || c.BytesAccepted != 64 + (c.Peripheral == visionPort ? target.Length * visionFrames : 0)) || bytesRead.Any(n => n == 0) || !finalSecond.Any(x => x.Grounded) ||
-    last.Boards.Any(b => b.CanOverflows > 0) || result.finalSecondMaxTiltRad > .35 ||
+    session.CanOverflows != 0 || result.finalSecondMaxTiltRad > .35 ||
     result.messages.Count(m => (m.id is "0x0201" or "0x0202") && m.Count >= 100 && m.Dropped == 0) != 2))
     throw new InvalidDataException("Check firing, motor, CDC and ground contact in result.json.");
 if (firstCanMs == null || last.Boards.Any(b => b.Offline) || last.Boards.Count != boards.Length)

@@ -49,10 +49,11 @@ async function recipe(name) {
 function verify(chip, kernel, backend, { words, mcuTimeUs, pc }) {
   const [magic, ticks, svc, pendsv, wfi, fast, slow, fpErrors, first, last,
     minCycles, maxCycles, checksA, checksB, fault, mpuRegions, resetLock, openLock,
-    closedLock, lockedWrite, gatedDelta, wrapped, pausedDelta, mpuValid, debugId, flashSize, ...uid] = words;
+    closedLock, lockedWrite, gatedDelta, wrapped, pausedDelta, mpuValid, debugId, flashSize] = words;
+  const uid = words.slice(26, 29), [pollTicks, pollJumps, reloadCycles] = words.slice(29);
   const cycles = ((last - first) >>> 0) / (ticks - 1);
   const result = { ticks, svc, pendsv, wfi, fast, slow, fpErrors, checksA, checksB,
-    cycles, minCycles, maxCycles, mpuRegions, fault, mcuTimeUs, pc,
+    cycles, minCycles, maxCycles, mpuRegions, fault, mcuTimeUs, pc, pollTicks, pollJumps, reloadCycles,
     resetLock, openLock, closedLock, lockedWrite, gatedDelta, wrapped, pausedDelta, mpuValid, debugId, flashSize, uid };
   const details = JSON.stringify(result);
   assert.equal(magic, 0x534d5254, details);
@@ -71,7 +72,12 @@ function verify(chip, kernel, backend, { words, mcuTimeUs, pc }) {
   assert.equal(debugId, chip.debugId, details);
   assert.equal(flashSize, chip.memory.find(m => m.name === 'flash').size / 1024, details);
   assert.deepEqual(uid, chip.uid, details);
-  if (kernel !== 'bare') {
+  if (kernel === 'bare') {
+    // A write midway through a quantum must start a full period at the
+    // actual instruction. Average frequency alone misses an early first IRQ.
+    assert.ok(Math.abs(1000 * reloadCycles / chip.frequency - 1) < .005, details);
+    assert.ok(Math.abs(pollTicks - 8) <= 1 && pollJumps === 0, details);
+  } else {
     assert.ok(Math.abs(fast - ticks / 2) <= 2 && Math.abs(slow - ticks / 5) <= 2, details);
     assert.ok(checksA >= fast - 1 && checksB >= slow - 1 && pendsv >= fast, details);
   }
@@ -90,7 +96,7 @@ for (const name of kernels) {
       const record = { kernel: name, chip: chip.chip, backend, sha256: await digest(elf) };
       const label = [name, chip.chip, backend].join(' ');
       try {
-        const captured = await runFixture(settings, target, backend, elf, { ticks: 450, readWords: 29 });
+        const captured = await runFixture(settings, target, backend, elf, { ticks: 450, readWords: 32 });
         record.result = verify(chip, name, backend, captured);
         console.log('PASS', label, JSON.stringify(record.result));
       } catch (err) {

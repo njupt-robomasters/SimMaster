@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bakeLocalMatrices, setJointMatrix } from './RigidTransforms';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { assetManager } from '@/assets';
 import type {
@@ -962,6 +963,9 @@ export class ArenaSceneManager {
     this.arenaGroup.name = 'ArenaRoot';
     this.venueGroup.name = 'VenueRoot';
     this.propsGroup.name = 'PropsRoot';
+    this.arenaGroup.matrixAutoUpdate = false;
+    this.venueGroup.matrixAutoUpdate = false;
+    this.propsGroup.matrixAutoUpdate = false;
     this.scene.add(this.arenaGroup, this.venueGroup, this.propsGroup);
 
     this.envAndLighting = new ArenaEnvironmentAndLighting(
@@ -1722,6 +1726,7 @@ export class ArenaSceneManager {
     }
 
     this.mountArenaStickers(loadedStickers);
+    bakeLocalMatrices(this.propsGroup);
   }
 
   private attachDeviceProp(root: THREE.Object3D): void {
@@ -1943,6 +1948,7 @@ export class ArenaSceneManager {
   }
 
   private prepareArenaObject(root: THREE.Object3D, options: PrepareArenaOptions): void {
+    bakeLocalMatrices(root);
     const trackFloors = Boolean(options.trackFloors);
     const castShadows = options.castShadows !== false;
     const receiveShadows = options.receiveShadows !== false;
@@ -2262,10 +2268,7 @@ export class ArenaSceneManager {
         const wrappers = this.propTransformGroups[g];
         if (wrappers.length === 0) continue;
         const mat = this.propMatrices[g];
-        for (const w of wrappers) {
-          w.matrix.copy(mat);
-          w.matrixWorldNeedsUpdate = true;
-        }
+        for (const w of wrappers) setJointMatrix(w, mat);
       }
     }
     if (this.propLightTargets.length > 0) {

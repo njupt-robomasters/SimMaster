@@ -10,7 +10,7 @@ namespace SimMaster.Physics;
 /// Non-HIL responsibilities (direct-drive control, referee, ballistics, target geometry, lidar raycasting)
 /// live exclusively in the web frontend.
 /// </summary>
-public sealed unsafe class MujocoArenaPhysicsWorld : IDisposable
+public sealed unsafe partial class MujocoArenaPhysicsWorld : IDisposable
 {
     public const double DefaultSubstepSec = 0.0025;
     public const double HardwareStepSec = 0.001;
@@ -76,7 +76,7 @@ public sealed unsafe class MujocoArenaPhysicsWorld : IDisposable
 
     private readonly List<PropJoint> _propJoints = [];
     private readonly RemoteProxyBinding[] _remoteProxies;
-    private int _activeRemoteCount;
+    private int _activeRemoteCount = -1; // Initial empty sync must park and disable every proxy.
 
     private long _totalSubsteps;
     private double _lastStepMs;
@@ -538,6 +538,7 @@ public sealed unsafe class MujocoArenaPhysicsWorld : IDisposable
     /// <summary>Injects 10-30 Hz frontend remote robot poses as zero-DOF mocap collision obstacles.</summary>
     public void SyncRemotePoses(ReadOnlySpan<RemoteRobotObstacle> remotes)
     {
+        if (remotes.IsEmpty && Volatile.Read(ref _activeRemoteCount) == 0) return;
         lock (_sync)
         {
             if (_disposed) return;
@@ -606,68 +607,8 @@ public sealed unsafe class MujocoArenaPhysicsWorld : IDisposable
                 conaff[proxy.GeomId] = 0;
             }
 
-            _activeRemoteCount = count;
             MujocoNative.mj_fwdPosition(_model, _data);
-        }
-    }
-
-    public HilRobotPoseSnapshot CapturePoseSnapshot()
-    {
-        lock (_sync)
-        {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            var qpos = MujocoNative.ReadDoublePtr(_data, MujocoNative.OffDataQpos);
-            var qvel = MujocoNative.ReadDoublePtr(_data, MujocoNative.OffDataQvel);
-            var xpos = MujocoNative.ReadDoublePtr(_data, MujocoNative.OffDataXpos) + _baseBodyId * 3;
-            var xquat = MujocoNative.ReadDoublePtr(_data, MujocoNative.OffDataXquat) + _baseBodyId * 4;
-            var xmat = MujocoNative.ReadDoublePtr(_data, MujocoNative.OffDataXmat) + _baseBodyId * 9;
-
-            var pos = new Vector3((float)xpos[0], (float)xpos[1], (float)xpos[2]);
-            var quat = new Quaternion((float)xquat[1], (float)xquat[2], (float)xquat[3], (float)xquat[0]);
-            var linVel = new Vector3((float)qvel[_rootDofAdr], (float)qvel[_rootDofAdr + 1], (float)qvel[_rootDofAdr + 2]);
-            var angVel = new Vector3((float)qvel[_rootDofAdr + 3], (float)qvel[_rootDofAdr + 4], (float)qvel[_rootDofAdr + 5]);
-
-            float chassisYaw = (float)Math.Atan2(xmat[3], xmat[0]);
-            float chassisPitch = (float)Math.Asin(Math.Clamp(xmat[6], -1.0, 1.0));
-            float chassisRoll = (float)Math.Atan2(xmat[7], xmat[8]);
-
-            var sightMat = MujocoNative.ReadDoublePtr(_data, MujocoNative.OffDataXmat) + _pitchBodyId * 9;
-            var fwd = new Vector3(
-                (float)(sightMat[0] * _sightAxis.X + sightMat[1] * _sightAxis.Y + sightMat[2] * _sightAxis.Z),
-                (float)(sightMat[3] * _sightAxis.X + sightMat[4] * _sightAxis.Y + sightMat[5] * _sightAxis.Z),
-                (float)(sightMat[6] * _sightAxis.X + sightMat[7] * _sightAxis.Y + sightMat[8] * _sightAxis.Z));
-            float gimbalYaw = MathF.Atan2(fwd.Y, fwd.X);
-            float gimbalPitch = MathF.Asin(Math.Clamp(fwd.Z, -1f, 1f));
-
-            var joints = new Dictionary<string, double>(_syncJointNames.Length, StringComparer.Ordinal);
-            var jointVels = new Dictionary<string, double>(_syncJointNames.Length, StringComparer.Ordinal);
-            for (int i = 0; i < _syncJointNames.Length; i++)
-            {
-                joints[_syncJointNames[i]] = qpos[_syncQpos[i]];
-                jointVels[_syncJointNames[i]] = qvel[_syncDof[i]];
-            }
-
-            return new HilRobotPoseSnapshot(
-                Slot: ActiveSlot,
-                RobotId: (int)ActiveSlot,
-                ProfileId: Package.ProfileId,
-                ArenaId: ArenaId,
-                SimTimeSec: MujocoNative.ReadDouble(_data, MujocoNative.OffDataTime),
-                PositionMj: pos,
-                OrientationMj: quat,
-                LinearVelocityMj: linVel,
-                AngularVelocityMj: angVel,
-                ChassisYawRad: chassisYaw,
-                ChassisPitchRad: chassisPitch,
-                ChassisRollRad: chassisRoll,
-                GimbalWorldYawRad: gimbalYaw,
-                GimbalPitchRad: gimbalPitch,
-                Joints: joints,
-                JointVelocities: jointVels,
-                IsGrounded: _isGrounded,
-                CircuitBreakerTrips: _circuitBreakerTrips,
-                LastStepMs: _lastStepMs,
-                ActiveContactCount: MujocoNative.ReadInt32(_data, MujocoNative.OffDataNCon));
+            Volatile.Write(ref _activeRemoteCount, count);
         }
     }
 

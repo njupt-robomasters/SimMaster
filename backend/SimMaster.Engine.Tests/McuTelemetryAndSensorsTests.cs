@@ -307,8 +307,10 @@ public sealed class McuTelemetryAndSensorsTests : IDisposable
             repW.Write(1_000_000L);             // deltaNs
             repW.Write(inPayload);
             repMs.Position = 0;
-            using var repR = new BinaryReader(repMs);
+            var repR = new WireInput(repMs);
+            repR.BeginFixed((int)repMs.Length);
             cdc.ReadReply(repR, 0);
+            repR.Finish();
         }
         var inRes = await serialDevice.TransferAsync(0x82, 512, [], CancellationToken.None);
         Assert.NotNull(inRes);

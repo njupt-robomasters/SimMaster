@@ -14,7 +14,7 @@
   "scripts": {
     "dev": "electron .",
     "build": "node scripts/build-desktop.cjs",
-    "test": "node --test test/shm-bridge.test.cjs test/updater.test.cjs test/logger.test.cjs test/cache-cleaner.test.cjs"
+    "test": "node --test test/shm-bridge.test.cjs test/shm-frames.test.cjs test/updater.test.cjs test/logger.test.cjs test/cache-cleaner.test.cjs"
   },
   "dependencies": {
     "koffi": "^2.10.0"

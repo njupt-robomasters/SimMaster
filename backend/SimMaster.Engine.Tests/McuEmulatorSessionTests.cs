@@ -155,7 +155,7 @@ public sealed class McuEmulatorSessionTests
         var router = new QemuBusRouter(boards, [["a.CAN1", "b.CAN2"]]);
         Assert.Equal(1u, router.LinkedMask("a"));
         Assert.Equal(2u, router.LinkedMask("b"));
-        CanFrame frame = new(0x101, [1, 2], TimestampUs: 993);
+        CanFrame frame = new(0x101, [1, 2], timestampUs: 993);
         BusFrame message = new("a", "CAN1", frame);
         router.Prepare([], [message]);
         Assert.Single(router.Channels[0].Can);
@@ -174,7 +174,12 @@ public sealed class McuEmulatorSessionTests
     {
         var cdc = new CdcChannel("a", 1) { Connected = true };
         using var request = new BinaryWriter(Stream.Null);
-        static BinaryReader Reply(byte n) => new(new MemoryStream([n, 0, 0, 0]));
+        static WireInput Reply(byte n)
+        {
+            var input = new WireInput(new MemoryStream([n, 0, 0, 0]));
+            input.BeginFixed(4);
+            return input;
+        }
         Assert.True(cdc.TryWrite([1, 2, 3]));
         cdc.WriteRequest(request);
         cdc.Connected = false;

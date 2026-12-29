@@ -10,6 +10,7 @@
 - `CoordinateTransform.ts`：唯一逻辑边界变换，将 MuJoCo 右手 Z-up 转为 Three.js 右手 Y-up `(x, z, -y)`。
 - `IndustrialCameraStreamer.ts` / `SmicPacker.ts`：副相机低曝光推流与 32 字节小端 `SMIC` 封装；`WebGpuNodeMaterials.ts`：WebGPU TSL 节点材质。
 - `RenderShmBackend.ts`：Electron 本地光追渲染器共享帧内存（`SMFB`）渲染后端。
+- `ShmWebGlBlitter.ts` 持有 WebGL2 纹理，支持预加载脚本直传与 IPC 字节上传。切换时复用纹理定格，恢复上下文后重建资源并请求最近完整帧。
 
 ## 契约与不变量
 - 严格实现 `@/contracts/IRenderBackend`，严禁将 Three.js 对象或 Y-up 坐标泄漏回 `sim/`、`net/` 或 `ui/`。

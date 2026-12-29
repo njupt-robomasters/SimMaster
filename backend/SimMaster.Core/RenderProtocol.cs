@@ -103,7 +103,7 @@ public struct SharedFrameHeader
     [FieldOffset(16)] public uint Stride;
     [FieldOffset(20)] public uint Format;
     [FieldOffset(24)] public uint SlotBytes;
-    [FieldOffset(28)] public uint Reserved0;
+    [FieldOffset(28)] public uint WriteBeginSeq;
     [FieldOffset(32)] public ulong FrameSeq;
     [FieldOffset(40)] public uint ActiveSlot;
     [FieldOffset(44)] public uint Flags;
@@ -432,6 +432,8 @@ public sealed class SharedFramebufferWriter : IDisposable
         if (_view is null) throw new ObjectDisposedException(nameof(SharedFramebufferWriter));
         var nextSlot = (uint)((_seq + 1) & 1u);
         var offset = 64L + (long)nextSlot * _slotBytes;
+        _view.Write(28, unchecked((uint)(_seq + 1)));
+        Interlocked.MemoryBarrier();
         _view.WriteArray(offset, bgraPixels, 0, Math.Min(bgraPixels.Length, Stride * Height));
         Interlocked.MemoryBarrier();
         _view.Write(48 + 8 * nextSlot, timestampNs);

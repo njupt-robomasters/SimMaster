@@ -25,7 +25,7 @@ internal sealed class BoardFirmwarePaths(string configDir, string profileId, Mcu
 }
 
 /// <summary>
-/// Pure HIL DTO mappers (MatchSnapshot -> RefereeState, McuSnapshot -> telemetry/pose DTOs,
+/// Pure HIL DTO mappers (MatchSnapshot -> RefereeState, McuSnapshot -> board telemetry,
 /// prop/remote-obstacle conversions) and OpenOCD child-process lifecycle helper.
 /// </summary>
 internal static class McuHilBridgeSupport
@@ -106,8 +106,8 @@ internal static class McuHilBridgeSupport
             MuzzleSpeedMps: 25.0);
     }
 
-    private static double FiniteOrZero(double value) => double.IsFinite(value) ? value : 0.0;
-    private static double FiniteNonNeg(double value) => double.IsFinite(value) && value > 0.0 ? value : 0.0;
+    internal static double FiniteOrZero(double value) => double.IsFinite(value) ? value : 0.0;
+    internal static double FiniteNonNeg(double value) => double.IsFinite(value) && value > 0.0 ? value : 0.0;
 
     private static MatchPhase MapMatchStage(int stage) => stage switch
     {
@@ -158,7 +158,7 @@ internal static class McuHilBridgeSupport
 
         foreach (var r in robots)
         {
-            var rSlot = Enum.IsDefined(typeof(RobotSlotId), r.RobotId) ? (RobotSlotId)r.RobotId : slot;
+            var rSlot = Enum.IsDefined((RobotSlotId)r.RobotId) ? (RobotSlotId)r.RobotId : slot;
             if (rSlot == slot) matchedRobotDto = r;
             bool isBlueRobot = (int)rSlot >= 100 || string.Equals(r.Team, "blue", StringComparison.OrdinalIgnoreCase);
             if (isBlueRobot) summedBlueDamage += Math.Max(0, r.DamageDealt);
@@ -166,13 +166,13 @@ internal static class McuHilBridgeSupport
 
             var mappedBuffs = r.Buffs is { Count: > 0 }
                 ? r.Buffs
-                    .Where(b => Enum.IsDefined(typeof(RefereeBuffKind), b.Kind))
+                    .Where(b => Enum.IsDefined((RefereeBuffKind)b.Kind))
                     .Select(b => new RefereeBuff(
                         Kind: (RefereeBuffKind)b.Kind,
                         Value: FiniteOrZero(b.Value),
                         RemainingSeconds: FiniteNonNeg(b.RemainingSeconds),
                         Source: string.Empty,
-                        SourceCode: Enum.IsDefined(typeof(RefereeBuffSource), (uint)Math.Max(0, b.SourceCode))
+                        SourceCode: Enum.IsDefined((RefereeBuffSource)(uint)Math.Max(0, b.SourceCode))
                             ? (RefereeBuffSource)(uint)Math.Max(0, b.SourceCode)
                             : RefereeBuffSource.None,
                         TotalDurationSeconds: FiniteNonNeg(b.TotalSeconds),
@@ -287,7 +287,7 @@ internal static class McuHilBridgeSupport
             2 => RefereeTeam.Blue,
             _ => null
         };
-        var winReason = Enum.IsDefined(typeof(MatchWinReason), dto.WinReasonCode)
+        var winReason = Enum.IsDefined((MatchWinReason)dto.WinReasonCode)
             ? (MatchWinReason)dto.WinReasonCode
             : MatchWinReason.None;
 
@@ -356,19 +356,13 @@ internal static class McuHilBridgeSupport
         ushort dartInfo = rawDartInfo.HasValue ? (ushort)Math.Clamp(rawDartInfo.Value, 0, ushort.MaxValue) : (ushort)0;
 
         var state = RefereeState.From(match, slot, posGltf, yawRad);
-        if (matchedRobotDto is not null)
-        {
-            var p = state.Ports;
-            state = state with
-            {
-                Ports = new PowerPorts(
-                    Chassis: p.Chassis && (matchedRobotDto.ChassisPowerOn ?? true),
-                    Gimbal: p.Gimbal && (matchedRobotDto.GimbalPowerOn ?? true),
-                    Shooter: p.Shooter && (matchedRobotDto.ShooterPowerOn ?? true))
-            };
-        }
+        var ports = state.Ports;
         return state with
         {
+            Ports = new PowerPorts(
+                Chassis: ports.Chassis && (matchedRobotDto?.ChassisPowerOn ?? true),
+                Gimbal: ports.Gimbal && (matchedRobotDto?.GimbalPowerOn ?? true),
+                Shooter: ports.Shooter && (matchedRobotDto?.ShooterPowerOn ?? true)),
             UnixTimeUs = unixTimeUs ?? (ulong)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000UL,
             PositionsGltf = positionsGltf,
             DartInfo = dartInfo
@@ -386,9 +380,11 @@ internal static class McuHilBridgeSupport
         bool chassisUnlimitedPower = false,
         bool superCapEnabled = true,
         double muzzleSpeedRangeMps = 0.0,
-        int ballisticDispersionDistM = 0)
+        int ballisticDispersionDistM = 0,
+        bool scopeEnabled = false,
+        RefereeInputCache? cache = null)
     {
-        var slot = Enum.IsDefined(typeof(RobotSlotId), ctx.RobotId) && ctx.RobotId > 0
+        var slot = Enum.IsDefined((RobotSlotId)ctx.RobotId) && ctx.RobotId > 0
             ? (RobotSlotId)ctx.RobotId
             : RobotSlotId.Red3Infantry;
 
@@ -404,7 +400,7 @@ internal static class McuHilBridgeSupport
         {
             try
             {
-                var p = world.CapturePoseSnapshot();
+                var p = world.CaptureRefereePose();
                 posGltf = new Vector3(p.PositionMj.X, p.PositionMj.Z, -p.PositionMj.Y);
                 yawRad = p.GimbalWorldYawRad;
             }
@@ -418,15 +414,15 @@ internal static class McuHilBridgeSupport
             for (int i = 0; i < remoteObstacles.Length; i++)
             {
                 var obs = remoteObstacles[i];
-                if (!Enum.IsDefined(typeof(RobotSlotId), obs.RobotId) || obs.RobotId <= 0) continue;
+                if (!Enum.IsDefined((RobotSlotId)obs.RobotId) || obs.RobotId <= 0) continue;
                 var obsSlot = (RobotSlotId)obs.RobotId;
                 map[obsSlot] = new Vector3(obs.PositionMj.X, obs.PositionMj.Z, -obs.PositionMj.Y);
             }
             positionsGltf = map;
         }
 
-        var refereeState = MapMatchSnapshotToRefereeState(
-            ctx.MatchSnapshot, ctx.ArenaMapId, slot, posGltf, yawRad, positionsGltf);
+        var refereeState = cache?.Map(ctx, slot, posGltf, yawRad, positionsGltf)
+            ?? MapMatchSnapshotToRefereeState(ctx.MatchSnapshot, ctx.ArenaMapId, slot, posGltf, yawRad, positionsGltf);
         var effectivePhase = refereeState.Match.Phase == MatchPhase.Paused
             ? refereeState.Match.PausedFromPhase
             : refereeState.Match.Phase;
@@ -455,6 +451,7 @@ internal static class McuHilBridgeSupport
             Voltage: voltage,
             Friction: friction,
             WorldFrozen: refereeState.Match.Phase == MatchPhase.Paused,
+            ScopeEnabled: scopeEnabled,
             ResistanceMilliOhm: double.IsFinite(batteryResistanceMilliOhm) && batteryResistanceMilliOhm >= 0
                 ? batteryResistanceMilliOhm
                 : AppSettings.DefaultBatteryResistanceMilliOhm);
@@ -475,8 +472,22 @@ internal static class McuHilBridgeSupport
         RedCoreTracks: req.RedCoreTracks,
         BlueCoreTracks: req.BlueCoreTracks);
 
+    // Each WS message owns fresh arrays. Record equality by itself compares
+    // their references and would wake MuJoCo even for a stationary arena.
+    internal static bool SamePropTargets(HilPropSyncState a, HilPropSyncState b) =>
+        a.RedBaseOpening == b.RedBaseOpening && a.BlueBaseOpening == b.BlueBaseOpening &&
+        a.RedBaseCrownOffsetMm == b.RedBaseCrownOffsetMm && a.BlueBaseCrownOffsetMm == b.BlueBaseCrownOffsetMm &&
+        a.RedOutpostAngleRad == b.RedOutpostAngleRad && a.BlueOutpostAngleRad == b.BlueOutpostAngleRad &&
+        a.PowerRuneAngleRad == b.PowerRuneAngleRad &&
+        a.StationDoorOpenRed == b.StationDoorOpenRed && a.StationDoorOpenBlue == b.StationDoorOpenBlue &&
+        a.RedCoreJointDegrees.AsSpan().SequenceEqual(b.RedCoreJointDegrees) &&
+        a.BlueCoreJointDegrees.AsSpan().SequenceEqual(b.BlueCoreJointDegrees) &&
+        a.RedCoreTracks.AsSpan().SequenceEqual(b.RedCoreTracks) &&
+        a.BlueCoreTracks.AsSpan().SequenceEqual(b.BlueCoreTracks);
+
     public static RemoteRobotObstacle[] ToRemoteObstacles(IReadOnlyList<RemoteRobotPoseDto> robots)
     {
+        if (robots.Count == 0) return [];
         var obstacles = new RemoteRobotObstacle[robots.Count];
         for (int i = 0; i < robots.Count; i++)
         {
@@ -494,146 +505,7 @@ internal static class McuHilBridgeSupport
         return obstacles;
     }
 
-    private static McuEnergyTelemetryDto MapEnergy(McuSnapshot snap) =>
-        new McuEnergyTelemetryDto(
-                PowerW: FiniteOrZero(snap.Energy.PowerW),
-                BufferJ: FiniteOrZero(snap.Energy.BufferJ),
-                CapacitorJ: FiniteOrZero(snap.Energy.CapacitorJ),
-                CapacityJ: FiniteOrZero(snap.Energy.CapacityJ),
-                ThrustScale: FiniteOrZero(snap.Energy.ThrustScale),
-                CutSeconds: FiniteNonNeg(snap.Energy.CutSeconds),
-                CapacitorEnabled: snap.Energy.CapacitorEnabled,
-                LimitEnabled: snap.Energy.LimitEnabled,
-                LimitW: FiniteNonNeg(snap.Energy.LimitW));
-
-    private static McuBatteryTelemetryDto MapBattery(McuSnapshot snap) =>
-        new McuBatteryTelemetryDto(
-                OpenCircuitV: FiniteOrZero(snap.Battery.OpenCircuitV),
-                ResistanceMilliOhm: FiniteOrZero(snap.Battery.ResistanceMilliOhm),
-                VoltageV: FiniteOrZero(snap.Battery.VoltageV),
-                CurrentA: FiniteOrZero(snap.Battery.CurrentA),
-                DropV: FiniteOrZero(snap.Battery.DropV),
-                PowerW: FiniteOrZero(snap.Battery.PowerW));
-
-    private static McuCapacitorTelemetryDto MapCapacitor(McuSnapshot snap) =>
-        new McuCapacitorTelemetryDto(
-                Connected: snap.Capacitor.Connected,
-                ConverterEnabled: snap.Capacitor.ConverterEnabled,
-                BusVoltageV: FiniteOrZero(snap.Capacitor.BusVoltageV),
-                BusCurrentA: FiniteOrZero(snap.Capacitor.BusCurrentA),
-                OutputCurrentA: FiniteOrZero(snap.Capacitor.OutputCurrentA),
-                TerminalV: FiniteOrZero(snap.Capacitor.TerminalV),
-                OpenCircuitV: FiniteOrZero(snap.Capacitor.OpenCircuitV),
-                CurrentA: FiniteOrZero(snap.Capacitor.CurrentA),
-                EnergyJ: FiniteOrZero(snap.Capacitor.EnergyJ),
-                CapacityJ: FiniteOrZero(snap.Capacitor.CapacityJ),
-                VirtualBufferJ: FiniteOrZero(snap.Capacitor.VirtualBufferJ),
-                TargetPowerW: FiniteOrZero(snap.Capacitor.TargetPowerW));
-
-    private static McuMotorTelemetryDto MapMotor(MotorDiagnostic m) =>
-        new McuMotorTelemetryDto(
-                m.Binding.Name, m.Binding.BoardId, m.Binding.CanBus, m.Online, m.Powered,
-                m.Actual.AngleRad, m.Actual.SpeedRadS, m.Actual.TorqueNm, m.TargetTorqueNm, m.CommandHz, m.FeedbackHz);
-
-    private static List<McuScopeSampleDto>? ReadScope(McuSimulation sim, long throughUs)
-    {
-        List<McuScopeSampleDto>? batch = null;
-        // The worker can cross the next 10 ms boundary while we serialize the outer pose.
-        // Leave future samples queued for the next snapshot, including during cold start.
-        while (sim.ScopeFrames.TryPeek(out var head) && head.Snapshot.TimeUs <= throughUs &&
-               sim.ScopeFrames.TryRead(out var frame))
-        {
-            var (snap, pose) = frame;
-            batch ??= [];
-            batch.Add(new McuScopeSampleDto(snap.TimeUs,
-                new(pose.PositionMj.X, pose.PositionMj.Y, pose.PositionMj.Z),
-                new(pose.OrientationMj.X, pose.OrientationMj.Y, pose.OrientationMj.Z, pose.OrientationMj.W),
-                new(pose.LinearVelocityMj.X, pose.LinearVelocityMj.Y, pose.LinearVelocityMj.Z),
-                new(pose.AngularVelocityMj.X, pose.AngularVelocityMj.Y, pose.AngularVelocityMj.Z),
-                pose.GimbalWorldYawRad, pose.GimbalPitchRad, snap.Motors.Select(MapMotor).ToArray(),
-                MapEnergy(snap), MapBattery(snap), MapCapacitor(snap), snap.RateHz, snap.LastShotSpeedMps, snap.Shots));
-        }
-        return batch;
-    }
-
-    public static McuHilPosePayload BuildPosePayload(
-        HilRobotPoseSnapshot pose,
-        McuSimulation sim,
-        McuSnapshot? snap,
-        double localScale,
-        double systemCpuPct,
-        string phase,
-        string debugBoard,
-        int openOcdGdbPort,
-        IReadOnlyList<McuBoardTelemetryDto> boards,
-        IReadOnlyList<McuMotorTelemetryDto>? motors,
-        List<HilShotEventDto>? shots)
-    {
-        double loadPct = double.IsFinite(sim.CpuLoadPct) && sim.CpuLoadPct >= 0 ? sim.CpuLoadPct : 0.0;
-        double hostCpu = double.IsFinite(systemCpuPct) && systemCpuPct >= 0 ? Math.Round(systemCpuPct, 1) : 0.0;
-        bool gdbEnabled = !string.IsNullOrEmpty(debugBoard);
-        IReadOnlyList<SightGraphicPrimitiveDto>? customUiGraphics = snap?.Graphics is { } graphics
-            ? graphics.Select(g => new SightGraphicPrimitiveDto(
-                Name: unchecked((uint)g.Name),
-                Type: g.Type,
-                Layer: g.Layer,
-                Color: g.Color,
-                Width: g.Width,
-                X: g.X,
-                Y: g.Y,
-                EndX: g.EndX,
-                EndY: g.EndY,
-                Radius: g.Radius,
-                StartAngle: g.StartAngle,
-                EndAngle: g.EndAngle,
-                FontSize: g.FontSize,
-                Text: g.Text ?? string.Empty)).ToArray()
-            : null;
-
-        return new(
-            Running: sim.IsRunning,
-            RobotId: pose.RobotId,
-            ProfileId: pose.ProfileId,
-            ArenaId: pose.ArenaId,
-            SimTimeSec: pose.SimTimeSec,
-            McuTimeUs: snap?.TimeUs ?? 0,
-            LocalRobotTimeScale: localScale,
-            Position: new Vec3Dto(pose.PositionMj.X, pose.PositionMj.Y, pose.PositionMj.Z),
-            Orientation: new QuatDto(pose.OrientationMj.X, pose.OrientationMj.Y, pose.OrientationMj.Z, pose.OrientationMj.W),
-            LinearVelocity: new Vec3Dto(pose.LinearVelocityMj.X, pose.LinearVelocityMj.Y, pose.LinearVelocityMj.Z),
-            AngularVelocity: new Vec3Dto(pose.AngularVelocityMj.X, pose.AngularVelocityMj.Y, pose.AngularVelocityMj.Z),
-            GimbalYawRad: pose.GimbalWorldYawRad,
-            GimbalPitchRad: pose.GimbalPitchRad,
-            Joints: pose.Joints,
-            IsGrounded: pose.IsGrounded,
-            PhysicsStepMs: pose.LastStepMs,
-            CpuLoadPct: loadPct,
-            MemoryMb: sim.MemoryMb,
-            CircuitBreakerTrips: pose.CircuitBreakerTrips,
-            Boards: boards,
-            Motors: motors,
-            Shots: shots,
-            Error: null,
-            SystemCpuPct: hostCpu,
-            Phase: phase,
-            Rtf: localScale,
-            LoadPct: loadPct,
-            HostCpuPct: hostCpu,
-            CpuUsagePct: hostCpu,
-            GdbEnabled: gdbEnabled,
-            GdbBoardId: gdbEnabled ? debugBoard : null,
-            GdbPort: gdbEnabled ? openOcdGdbPort : 0,
-            CustomUiGraphics: customUiGraphics,
-            Energy: snap is null ? null : MapEnergy(snap),
-            Battery: snap is null ? null : MapBattery(snap),
-            Capacitor: snap is null ? null : MapCapacitor(snap),
-            LauncherSpeedMps: snap is not null && float.IsFinite(snap.SpeedMps) ? snap.SpeedMps : null,
-            LauncherRateHz: snap is not null && float.IsFinite(snap.RateHz) ? snap.RateHz : null,
-            LastShotSpeedMps: snap?.LastShotSpeedMps is { } lastSpeed && float.IsFinite(lastSpeed) ? lastSpeed : null,
-            Backend: sim.Backend, ScopeSamples: ReadScope(sim, snap?.TimeUs ?? 0));
-    }
-
-    public static IReadOnlyList<McuMotorTelemetryDto>? ApplySnapshotToBoardsLocked(
+    public static void ApplySnapshotToBoardsLocked(
         Dictionary<string, McuBoardTelemetryDto> boards,
         IReadOnlyDictionary<string, BoardFirmwarePaths> firmware,
         McuSnapshot? snap,
@@ -645,20 +517,19 @@ internal static class McuHilBridgeSupport
         string? openOcdError,
         IReadOnlyDictionary<string, string>? boardFaultOverrides = null)
     {
-        if (snap is null) return null;
-
-        var cmdHzByBoard = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-        var fbHzByBoard = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-        var motorsDto = snap.Motors.Select(m =>
+        if (snap is null) return;
+        for (int i = 0; i < snap.Boards.Count; i++)
         {
-            cmdHzByBoard[m.Binding.BoardId] = cmdHzByBoard.GetValueOrDefault(m.Binding.BoardId) + m.CommandHz;
-            fbHzByBoard[m.Binding.BoardId] = fbHzByBoard.GetValueOrDefault(m.Binding.BoardId) + m.FeedbackHz;
-            return MapMotor(m);
-        }).ToArray();
-
-        foreach (var b in snap.Boards)
-        {
+            var b = snap.Boards[i];
             if (!boards.TryGetValue(b.BoardId, out var existing)) continue;
+            double commandHz = 0, feedbackHz = 0;
+            for (int j = 0; j < snap.Motors.Count; j++)
+            {
+                var motor = snap.Motors[j];
+                if (!string.Equals(motor.Binding.BoardId, b.BoardId, StringComparison.OrdinalIgnoreCase)) continue;
+                commandHz += motor.CommandHz;
+                feedbackHz += motor.FeedbackHz;
+            }
             bool isDebugTarget = !string.IsNullOrEmpty(debugBoard)
                 && string.Equals(debugBoard, b.BoardId, StringComparison.OrdinalIgnoreCase);
             string? fault = b.Offline
@@ -686,16 +557,14 @@ internal static class McuHilBridgeSupport
                 GdbPort = isDebugTarget ? openOcdGdbPort : 0,
                 GdbConnected = isDebugTarget && openOcdConnected,
                 GdbEnabled = isDebugTarget,
-                CanTxRateHz = Math.Round(cmdHzByBoard.GetValueOrDefault(b.BoardId), 1),
-                CanRxRateHz = Math.Round(fbHzByBoard.GetValueOrDefault(b.BoardId), 1),
+                CanTxRateHz = Math.Round(commandHz, 1),
+                CanRxRateHz = Math.Round(feedbackHz, 1),
                 FaultText = fault,
                 UptimeUs = b.UptimeUs,
                 UserFirmware = userFirmware,
                 FirmwarePath = firmwarePath
             };
         }
-
-        return motorsDto;
     }
 
     public static async Task<(Process? Process, int Gdb, int Tcl, string? Fault)> StartOpenOcdAsync(
@@ -736,20 +605,34 @@ internal static class McuHilBridgeSupport
         try
         {
             pending = ChildProcessGuard.Start(psi);
-            pending.OutputDataReceived += (_, _) => { };
-            pending.ErrorDataReceived += (_, e) =>
+            _ = ReadOutputAsync(pending.StandardOutput, errors: false);
+            _ = ReadOutputAsync(pending.StandardError, errors: true);
+
+            async Task ReadOutputAsync(StreamReader reader, bool errors)
             {
-                if (e.Data is null)
-                    startup.TrySetResult($"OpenOCD exited before listening on GDB {gdbPort} and Tcl {tclPort}.");
-                else if (e.Data.StartsWith("Error:", StringComparison.OrdinalIgnoreCase))
+                try
                 {
-                    if (!startup.TrySetResult(e.Data)) logWarn("OPENOCD", e.Data);
+                    await ChildProcessGuard.DrainLinesAsync(reader, errors ? OnErrorLine : static _ => { })
+                        .ConfigureAwait(false);
+                    if (errors) startup.TrySetResult($"OpenOCD exited before listening on GDB {gdbPort} and Tcl {tclPort}.");
+                }
+                catch (Exception e) when (e is IOException or ObjectDisposedException)
+                {
+                    if (!startup.TrySetResult(e.Message)) logWarn("OPENOCD", e.Message);
+                }
+            }
+
+            void OnErrorLine(string line)
+            {
+                if (line.StartsWith("Error:", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!startup.TrySetResult(line)) logWarn("OPENOCD", line);
                 }
                 else if (!startup.Task.IsCompleted)
                 {
                     // A zero port requests an ephemeral loopback listener. Only
                     // accept the proxy's final bound ports, never a probed port.
-                    if (e.Data.Split(' ') is ["Info", ":", "Listening", "on", "port", var value, "for", var kind, "connections"]
+                    if (line.Split(' ') is ["Info", ":", "Listening", "on", "port", var value, "for", var kind, "connections"]
                         && int.TryParse(value, out var port) && port is > 0 and <= 65535)
                     {
                         if (kind == "tcl" && (tclPort == 0 || port == tclPort)) boundTcl = port;
@@ -757,9 +640,7 @@ internal static class McuHilBridgeSupport
                         if (boundTcl != 0 && boundGdb != 0) startup.TrySetResult(null);
                     }
                 }
-            };
-            pending.BeginOutputReadLine();
-            pending.BeginErrorReadLine();
+            }
             var fault = await startup.Task.WaitAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
             if (fault is not null) return (null, 0, 0, fault);
             var ready = pending;

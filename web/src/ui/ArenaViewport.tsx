@@ -12,12 +12,13 @@ import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferences
 import { formatRefereeNotice } from '@/i18n/formatRefereeNotice';
 import { InputAdapter, isTouchEnvironment, type MouseButtonState } from '@/input';
 import { computeNextFreeFlySpeedMps, FREE_FLY_DEFAULT_SPEED_MPS } from '@/sim/CameraStateMachine';
+import type { RobotParameters } from '@/sim/types';
 import { DEFAULT_VT13_STATE, useAppStore } from '@/store';
 import { ControlHintStrip } from '@/ui/common';
 import {
   ArenaHudRoot, computeImmediateRespawnCost, getRobotFullLabel, yawFromQuatZUp,
   type HitMarkerState, type HudNoticeEntry,
-  type LargeRuneScoreState, type MinimapPing, type MinimapRobotPose, type PendingDeliveryState,
+  type LargeRuneScoreState, type MinimapPing, type PendingDeliveryState,
   type ScoreboardEditTarget, type SupplyModalMode,
 } from '@/ui/hud';
 import {
@@ -119,6 +120,23 @@ function formatActiveControlText(activeKeys: Record<string, boolean>): string {
   return keys.join(' ');
 }
 
+function updateDirectParams(patch: Partial<RobotParameters>) {
+  const { updateRobotParams } = useAppStore.getState().commands;
+  if (updateRobotParams) void updateRobotParams(patch);
+  else simMasterRuntime.session.setRobotParameters(patch);
+}
+
+function toggleArenaVt13() {
+  const st = useAppStore.getState();
+  if (st.controlSource === 'mcu' && st.selectedTeam !== 'spectator' && st.selectedRobotId > 0) {
+    st.toggleOverlay('vt13');
+  }
+}
+
+function toggleArenaSettings() {
+  useAppStore.getState().toggleOverlay('settings');
+}
+
 /**
  * Persistent Layer 0 3D Render Viewport & 1:1 Native In-Arena HUD Shell.
  * Delegates render backend lifecycle, 60-120 FPS stepping, `maxFps` pacing,
@@ -187,8 +205,11 @@ export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boo
   const [runeHoldProgress, setRuneHoldProgress] = useState(0);
   const [supplyModal, setSupplyModal] = useState<SupplyModalMode>('none');
   const [bigMapOpen, setBigMapOpen] = useState(false);
-  const [minimapRobots, setMinimapRobots] = useState<MinimapRobotPose[]>([]);
-  const [observerPose, setObserverPose] = useState<{ x: number; y: number; yawRad: number } | undefined>(undefined);
+  const minimapRobots = useAppStore((s) => s.minimapRobots);
+  const observerPose = useMemo(() => {
+    const self = !isSpectator && minimapRobots.find((p) => p.robotId === selectedRobotId);
+    return self ? { x: self.x, y: self.y, yawRad: self.gimbalYawRad ?? self.yawRad } : undefined;
+  }, [minimapRobots, isSpectator, selectedRobotId]);
   const [spectatorObservedRobotId, setSpectatorObservedRobotId] = useState<number>(0);
   const membersByRobotIdRef = useRef<ReadonlyMap<number, { isOnline: boolean }>>(new Map());
   const [minimapPings, setMinimapPings] = useState<MinimapPing[]>([]);
@@ -256,6 +277,17 @@ export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boo
     },
     [],
   );
+
+  const handleOpenPlayerSettings = useCallback(() => {
+    const st = useAppStore.getState();
+    if (st.openOverlays.playerSettings) {
+      st.closeOverlay('playerSettings');
+    } else {
+      setSupplyModal('none');
+      setBigMapOpen(false);
+      st.openOverlay('playerSettings');
+    }
+  }, []);
 
   const handleSelectCameraMode = useCallback((mode: CameraMode, silent = false) => {
     const st = useAppStore.getState();
@@ -794,7 +826,6 @@ export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boo
     if (!canvas) return;
     const ctrl = new ArenaViewportController({
       onVisualReadyKeyChange: setVisualReadyKey,
-      onHudFrameSync: ({ minimapRobots: poses, observerPose: obs }) => { setMinimapRobots(poses); setObserverPose(obs); },
       onArmorHit: (hit) => { if (hit.incoming !== false) setHitMarker(hit); },
     });
     controllerRef.current = ctrl;
@@ -1010,6 +1041,10 @@ export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boo
     [],
   );
   const activeControlText = useMemo(() => formatActiveControlText(activeKeys), [activeKeys]);
+  const roomPanel = useMemo(() => <HudRoomPanel inline />, []);
+  const refereeConsole = useMemo(() => canManageRoom ? (
+    <HudConsole onLocateProp={(prop, team) => useAppStore.getState().commands.locatePropCamera?.(prop, team)} />
+  ) : undefined, [canManageRoom]);
   const activeTriggerText = useMemo(() => {
     const raw = Object.keys(activeKeys).map((c) => c.replace(/^Key|^Digit/, ''));
     return raw.join(' ');
@@ -1122,7 +1157,7 @@ export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boo
             perf={perfStats}
             minimapVisibility={lobbyRules.minimapVisibility}
             minimapRobots={minimapRobots}
-            observerPose={isSpectator ? undefined : observerPose}
+            observerPose={observerPose}
             minimapPings={minimapPings}
             showCrosshair={keepCanvasOpaque && cameraMode === 1 && hudUiPrefs.showCrosshair}
             showMinimap={hudUiPrefs.showMinimap}
@@ -1236,17 +1271,8 @@ export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boo
               setSupplyModal('none');
             }}
             onReturnToLobby={() => useAppStore.getState().commands.leaveToMenu?.()}
-            topLeftSlot={<HudRoomPanel inline localConnectionPath={simMasterRuntime.multiplayer.getSnapshot().localConnectionPath} />}
-            rightDockSlot={
-              canManageRoom ? (
-                <HudConsole
-                  defaultCollapsed={false}
-                  onRefereeCommand={(a, t, v) => { useAppStore.getState().commands.applyRefereeCommand?.(a, t, v); }}
-                  onPropsPatch={(p) => useAppStore.getState().commands.applyPropOverride?.(p)}
-                  onLocateProp={(prop, team) => useAppStore.getState().commands.locatePropCamera?.(prop, team)}
-                />
-              ) : undefined
-            }
+            topLeftSlot={roomPanel}
+            rightDockSlot={refereeConsole}
             rightDockBottomSlot={
               <OfficialMouseInputStrip
                 width={400}
@@ -1261,25 +1287,9 @@ export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boo
 
           <GlobalTopChromeView
             showRobotPill={!isSpectator}
-            onOpenPlayerSettings={() => {
-              const st = useAppStore.getState();
-              if (st.openOverlays.playerSettings) {
-                st.closeOverlay('playerSettings');
-              } else {
-                setSupplyModal('none');
-                setBigMapOpen(false);
-                st.openOverlay('playerSettings');
-              }
-            }}
+            onOpenPlayerSettings={handleOpenPlayerSettings}
             onRobotAction={handlePlayerAction}
-            onDirectParamsChange={(patch) => {
-              const cmds = useAppStore.getState().commands;
-              if (cmds.updateRobotParams) {
-                void cmds.updateRobotParams(patch);
-              } else {
-                simMasterRuntime.session.setRobotParameters(patch);
-              }
-            }}
+            onDirectParamsChange={updateDirectParams}
             onToggleAimbotPreview={handleToggleAimbotPreview}
           />
 
@@ -1291,14 +1301,9 @@ export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boo
               showCameraPills allowExtraCameras={lobbyRules.allowExtraCameras} isMcuMode={isMcuMode}
               vt13Open={openOverlays.vt13}
               onSelectCameraMode={handleSelectCameraMode}
-              onOpenVt13={() => {
-                const st = useAppStore.getState();
-                if (st.controlSource === 'mcu' && st.selectedTeam !== 'spectator' && st.selectedRobotId > 0) {
-                  st.toggleOverlay('vt13');
-                }
-              }}
+              onOpenVt13={toggleArenaVt13}
               onToggleFullscreen={togglePlatformFullscreen}
-              onOpenMenu={() => useAppStore.getState().toggleOverlay('settings')}
+              onOpenMenu={toggleArenaSettings}
             />
           </div>
 

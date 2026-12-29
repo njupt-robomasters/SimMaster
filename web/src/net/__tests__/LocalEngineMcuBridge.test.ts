@@ -427,12 +427,30 @@ describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Senso
     });
     expect(sentEnvelopes.filter((e) => e.type === 'sim.refereeSync').length).toBeGreaterThanOrEqual(1);
 
+    const now = vi.spyOn(performance, 'now');
+    try {
+      now.mockReturnValue(1000);
+      expect(bridge.syncRemotePoses([])).toBe(true);
+      now.mockReturnValue(1060);
+      expect(bridge.syncRemotePoses([])).toBe(false);
+      expect(bridge.syncRemotePoses([{ robotId: 103, position: { x: 1, y: 2, z: 3 } }])).toBe(true);
+      now.mockReturnValue(1120);
+      expect(bridge.syncRemotePoses([])).toBe(true);
+      now.mockReturnValue(1180);
+      expect(bridge.syncRemotePoses([])).toBe(false);
+      expect(bridge.syncRemotePoses([], true)).toBe(true);
+      expect(sentEnvelopes.filter((e) => e.type === 'sim.remotePoses')).toHaveLength(4);
+    } finally {
+      now.mockRestore();
+    }
+
     // Changing robot profile while in MCU mode restarts HIL with new robot
     useAppStore.getState().setSelectedProfileId('tunnel_sentry');
     await new Promise((r) => setTimeout(r, 20));
     const starts2 = sentEnvelopes.filter((e) => e.type === 'mcu.startHil');
     expect(starts2).toHaveLength(2);
     expect(starts2[1].payload).toMatchObject({ profileId: 'tunnel_sentry' });
+    expect(bridge.syncRemotePoses([])).toBe(true);
 
     // A cross-team change including the model must start only the final seat.
     st.setPlayerSelection({ team: 'blue', robotId: 104, profileId: 'wheel_leg', controlSource: 'mcu' });

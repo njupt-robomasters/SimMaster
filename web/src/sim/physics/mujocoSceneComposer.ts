@@ -387,7 +387,8 @@ export function bindRobotModelMetadata(
   };
 }
 
-export function updatePropTargets(propJoints: PropJointBinding[], props: RenderPropState): void {
+export function updatePropTargets(propJoints: PropJointBinding[], props: RenderPropState): boolean {
+  let changed = false;
   for (const pj of propJoints) {
     let val = 0;
     const coreJoints = pj.side === 0 ? props.redCoreJoints : props.blueCoreJoints;
@@ -443,9 +444,13 @@ export function updatePropTargets(propJoints: PropJointBinding[], props: RenderP
       if (pj.minTarget !== undefined && pj.maxTarget !== undefined) {
         target = clamp(target, pj.minTarget, pj.maxTarget);
       }
-      pj.target = target;
+      if (pj.target !== target) {
+        pj.target = target;
+        changed = true;
+      }
     }
   }
+  return changed;
 }
 
 export function restorePropJoints(

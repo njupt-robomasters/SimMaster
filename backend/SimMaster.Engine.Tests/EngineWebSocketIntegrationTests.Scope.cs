@@ -105,7 +105,7 @@ public sealed partial class EngineWebSocketIntegrationTests
         Assert.Equal("primary", lease.ActiveControllerClientId);
     }
 
-    [DualMcuFact]
+    [DualMcuFact, Trait("Category", "DualMcu")]
     public async Task ScopeSubscription_FollowerKeeps100HzAcrossRenodeToQemuAndReleasesOnDisconnect()
     {
         var staged = StagedRuntimes();

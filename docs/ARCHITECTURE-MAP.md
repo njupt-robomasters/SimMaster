@@ -43,7 +43,7 @@ markmap:
 - **核心模块**
   - `main.cjs`：单实例锁、禁 Windows EcoQoS、拉起嵌入式 `SimMaster.Engine`、`simmaster://` 深链
   - `preload.cjs`：经 `contextBridge` 暴露 `window.simmasterDesktop`（GPU 选择、SHM 帧、缓存清理）
-  - `shm-bridge.cjs`：`koffi` FFI 只读映射 64 字节 v2 `SMFB` 双缓冲共享内存
+  - `shm-bridge.cjs` 只读映射 v2 `SMFB` 双槽，在 64 字节头两次验序后由预加载脚本直接上传已绑定的 WebGL2 纹理。Canvas2D 路径使用像素副本
   - `updater.cjs` & `logger.cjs`：GitHub Releases 校验更新与滚动日志
 
 ## 3. 无头本地引擎 (`backend/`)
@@ -55,6 +55,8 @@ markmap:
 - **核心与物理 (`SimMaster.Core`, `SimMaster.Physics`)**
   - 2027 赛规模型、声明式机器人/板卡包校验
   - 进程内原生 MuJoCo 3.17.0 单车 1 kHz 锁步物理
+  - 位姿与示波器使用各自所需的快照。HIL 本车由宿主推进，Web 端按射线查询更新已编译机关的碰撞几何
+  - 光追帧进入有界队列，`RenderFrameWriter` 直接生成 UTF-8 增量。比较基准随发送成功提交，换场与进程重启时重建
 - **单片机仿真 (`SimMaster.Mcu`, `SimMaster.RenodePlugins`, `SimMaster.OpenOcd`)**
   - `SimMaster.Core/Boards/*.board.json` 是存储、总线、IRQ 和芯片标识的公用声明，`ecu.json` 连接板卡、执行器与裁判
   - `IMcuEmulatorSession` 统一 Wire v7 与虚拟 SWD。每车一个完整便携 Renode 1.17.1 进程，或每板一个 [QEMU](../backend/qemu-mcu/MODULE.md) ARM TCG 进程

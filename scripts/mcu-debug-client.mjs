@@ -6,6 +6,74 @@ import path from 'node:path';
 import { launch } from './mcu-lab.mjs';
 import { loadSegments } from './desktop-firmware.mjs';
 
+// The factory images in assets/ have no symbol table. Resolve the Cortex-M
+// vector directly. For the stripped STM32 HAL, follow its Thumb-2 B.W to
+// HAL_IncTick and read the first PC-relative literal. Require a real SRAM
+// word and verify a +1 increment between two hardware hits before any write.
+export function sysTickProbe(elf, memory) {
+  const segments = loadSegments(elf);
+  function word(address) {
+    for (const { header, data } of segments) {
+      const offset = address - header.readUInt32LE(12);
+      if (offset >= 0 && offset + 4 <= data.length) return data.readUInt32LE(offset);
+    }
+    throw new Error('Missing SysTick instruction or vector in ELF at 0x' + address.toString(16));
+  }
+  const flash = memory.find(m => m.name === 'flash');
+  const vector = word(flash.base + 15 * 4);
+  assert.ok((vector & 1) && vector > flash.base && vector < flash.base + flash.size, 'Invalid Thumb SysTick vector');
+  const handler = vector - 1;
+  const section = elf.readUInt32LE(32), stride = elf.readUInt16LE(46);
+  for (let i = 0; i < elf.readUInt16LE(48); i++) {
+    if (elf.readUInt32LE(section + stride * i + 4) === 2) return { handler }; // SHT_SYMTAB
+  }
+  const branch = word(handler), hi = branch & 0xffff, lo = branch >>> 16;
+  assert.ok((hi & 0xf800) === 0xf000 && (lo & 0xd000) === 0x9000, 'Expected stripped SysTick B.W');
+  const sign = (hi >> 10) & 1;
+  const i1 = 1 ^ sign ^ ((lo >> 13) & 1), i2 = 1 ^ sign ^ ((lo >> 11) & 1);
+  const imm = (sign << 24) | (i1 << 23) | (i2 << 22) | ((hi & 1023) << 12) | ((lo & 2047) << 1);
+  const entry = handler + 4 + ((imm << 7) >> 7); // sign extend imm25
+  const ldr = word(entry) & 0xffff;
+  assert.equal(ldr & 0xf800, 0x4800, 'Expected HAL tick literal load');
+  const tick = word(((entry + 4) & ~3) + (ldr & 255) * 4);
+  assert.ok(tick % 4 === 0 && memory.some(m => m.ram && tick >= m.base && tick + 4 <= m.base + m.size),
+    'HAL tick address outside board RAM');
+  return { handler, tick };
+}
+
+// The debugger owns the measurement when firmware uses only SysTick.
+// Configure the simulated core while halted and restore the original
+// counter, control bits and lock at the end of the test.
+export async function scopeCounter(cmd, peripherals) {
+  const dwt = peripherals.find(p => p.kind === 'dwt').base;
+  const demcr = peripherals.find(p => p.kind === 'nvic').base + 0xdfc;
+  const read = async address => {
+    const value = await cmd(`read_memory 0x${address.toString(16)} 32 1`);
+    assert.match(value, /^0x[0-9a-f]+$/i);
+    return Number(value);
+  };
+  const write = async (address, value) => assert.equal(
+    await cmd(`mww 0x${address.toString(16)} 0x${(value >>> 0).toString(16)}`), '');
+  const ctrl = await read(dwt);
+  if (ctrl & 1) return null;
+  const trace = await read(demcr), cycles = await read(dwt + 4);
+  const locked = (await read(dwt + 0xfb4)) & 2;
+  if (locked) await write(dwt + 0xfb0, 0xc5acce55);
+  await write(demcr, trace | (1 << 24));
+  await write(dwt, ctrl | 1);
+  assert.ok((await read(dwt)) & 1, 'DWT cycle counter unavailable');
+  return async () => {
+    await write(dwt, ctrl);
+    await write(dwt + 4, cycles);
+    await write(demcr, trace);
+    if (locked) await write(dwt + 0xfb0, 0);
+    assert.equal(await read(dwt + 4), cycles);
+    assert.equal(await read(dwt), ctrl);
+    assert.equal(await read(demcr), trace);
+    assert.equal((await read(dwt + 0xfb4)) & 2, locked);
+  };
+}
+
 // Compare only bytes that both ELFs actually program. A .data segment can
 // have a RAM VMA but a flash LMA. Neither gaps nor NOBITS imply an erase.
 export function flashDifference(source, target, { base, size }) {
@@ -67,17 +135,23 @@ export async function openEngine(lab, cwd) {
     await Promise.race([closed, once(ws, 'open', { signal: AbortSignal.timeout(10000) })]);
     const waiting = new Map();
     let index = 0, pose, boards, status;
+    ws.addEventListener('close', ({ code, reason }) => {
+      for (const { reject, type } of waiting.values()) {
+        reject(new Error('Engine WebSocket closed during ' + type + ' (' + code + ') ' + reason));
+      }
+    });
     ws.addEventListener('message', event => {
       if (typeof event.data !== 'string') return;
       const { id, type, payload } = JSON.parse(event.data);
       if (type === 'mcu.hilPose') pose = payload;
       if (type === 'mcu.hilStatus') status = payload;
       if (type === 'mcu.telemetry') boards = payload.boards;
-      waiting.get(id)?.({ type, payload });
+      waiting.get(id)?.resolve({ type, payload });
     });
     async function call(type, payload, expected) {
       const id = String(++index);
-      const reply = new Promise(ok => waiting.set(id, ok));
+      assert.equal(ws.readyState, WebSocket.OPEN, 'Cannot send ' + type + ' on a closed Engine WebSocket');
+      const reply = new Promise((resolve, reject) => waiting.set(id, { resolve, reject, type }));
       try {
         ws.send(JSON.stringify({ id, type, payload }));
         const msg = await Promise.race([reply, closed, delay(55000, null, { ref: false })]);

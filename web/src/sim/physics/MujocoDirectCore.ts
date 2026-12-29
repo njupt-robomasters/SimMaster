@@ -1,5 +1,6 @@
 import loadMujoco, { type MainModule, type MjData, type MjModel } from 'mujoco-js';
-import type { ArenaId, RenderPropState, Vec3Tuple } from '@/contracts';
+import type { ArenaId, Vec3Tuple } from '@/contracts';
+import { extractPropKinematics } from './PropColliderKinematics';
 import type { RobotManifest } from '../types';
 import { clamp, DEG_TO_RAD, mujocoQuatToTuple, wrapAngleRad } from '../math3d';
 import { getArenaPlayableBounds, type ArenaPlayableBounds } from '../referee/RuleSet2027';
@@ -301,6 +302,9 @@ export class MujocoDirectEngine {
         propJointBodyIds,
       );
       this.dynamicPropGeomIds = extracted.dynamicPropGeomIds;
+      extracted.snapshot.propKinematics = extractPropKinematics(
+        loadedModel, loadedData, this.bindings.propJoints, this.dynamicPropGeomIds,
+      );
       this.lastDynamicPropTransforms =
         this.dynamicPropGeomIds.length > 0
           ? packDynamicPropTransforms(loadedData, this.dynamicPropGeomIds)
@@ -384,15 +388,8 @@ export class MujocoDirectEngine {
     }
     this.mujoco.mj_forward(this.model, this.data);
     captureSafeSnapshot(this.data.qpos, this.bindings, this.guard);
-  }
-
-  /** During HIL only field geometry is needed for local projectile collision queries. */
-  syncPropTransforms(props: RenderPropState): Float32Array | undefined {
-    if (!this.mujoco || !this.model || !this.data || !this.dynamicPropGeomIds.length) return;
-    updatePropTargets(this.bindings.propJoints, props);
-    restorePropJoints(this.bindings.propJoints, this.data.qpos, this.data.qvel);
-    this.mujoco.mj_fwdPosition(this.model, this.data);
-    return this.changedPropTransforms(this.data);
+    // The local collider may have been driven by HIL while this worker was asleep.
+    this.lastDynamicPropTransforms = null;
   }
 
   private changedPropTransforms(data: MjData): Float32Array | undefined {

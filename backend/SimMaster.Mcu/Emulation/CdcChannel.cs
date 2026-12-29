@@ -140,13 +140,13 @@ public sealed class CdcChannel
         if (signalTx) Pulse(txSignal);
     }
 
-    internal void ReadReply(BinaryReader reader, long epochNs)
+    internal void ReadReply(WireInput reader, long epochNs)
     {
         int consumed = reader.ReadUInt16();
         int length = reader.ReadUInt16();
         long time = length == 0 ? 0 : epochNs + reader.ReadInt64();
         var data = length == 0 ? [] : reader.ReadBytes(length);
-        if (data.Length != length || consumed > sentLength) throw new InvalidDataException("Invalid CDC reply.");
+        if (consumed > sentLength) throw new InvalidDataException("Invalid CDC reply.");
         bool txDrained = false;
         bool rxAvailable = false;
         lock (gate)

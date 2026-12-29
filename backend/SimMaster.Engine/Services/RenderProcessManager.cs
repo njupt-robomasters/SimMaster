@@ -5,6 +5,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading.Channels;
 using SimMaster.Core;
 using SimMaster.Core.Platform;
 using SimMaster.Engine.Protocol;
@@ -44,9 +45,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
     private readonly SemaphoreSlim _writeGate = new(1, 1);
     private readonly SemaphoreSlim _industrialSyncGate = new(1, 1);
     private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonElement>> _pending = new();
-    private readonly ConcurrentDictionary<string, IReadOnlyList<string>> _syncJointsCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _stateGate = new();
-    private readonly object _frameGate = new();
 
     private sealed record PendingRenderConfig(
         int Width,
@@ -89,14 +88,9 @@ public sealed class RenderProcessManager : IAsyncDisposable
     private bool _rayFallbackTriggered;
     private string? _lastRayFallbackReason;
 
-    private JsonElement? _queuedFrame;
-    private bool _framePumpActive;
+    private Channel<JsonElement>? _frames;
     private Task? _framePumpTask;
-    private string _lastCameraSignature = string.Empty;
-    private string _lastRobotsSignature = string.Empty;
-    private string _lastProjectilesSignature = string.Empty;
-    private string _lastPropsSignature = string.Empty;
-    private int _lastRestingCount;
+    private RenderFrameWriter? _frameWriter;
 
     // Diligent RT native zero-copy SHM industrial camera state
     private RenderIndustrialCameraReader? _industrialReader;
@@ -636,37 +630,26 @@ public sealed class RenderProcessManager : IAsyncDisposable
     /// </summary>
     public void QueueFrameState(JsonElement frameJson)
     {
-        if (!_running || _stream is null || frameJson.ValueKind != JsonValueKind.Object)
-            return;
-
-        var cloned = frameJson.Clone();
-        bool startPump;
-        bool sceneReady;
-        CancellationToken loopCt = CancellationToken.None;
+        if (frameJson.ValueKind != JsonValueKind.Object) return;
         lock (_stateGate)
         {
-            sceneReady = _sceneReady;
-            if (sceneReady)
+            if (!_running || _stream is null || _sessionCts is not { IsCancellationRequested: false }) return;
+            _frames ??= Channel.CreateBounded<JsonElement>(new BoundedChannelOptions(1)
             {
-                var cts = _sessionCts;
-                if (cts is null) return;
-                try { loopCt = cts.Token; }
-                catch (ObjectDisposedException) { return; }
-            }
+                SingleReader = true,
+                FullMode = BoundedChannelFullMode.DropOldest
+            });
+            _frames.Writer.TryWrite(frameJson.Clone());
+            StartFramePumpLocked();
         }
+    }
 
-        lock (_frameGate)
-        {
-            _queuedFrame = cloned;
-            startPump = sceneReady && !_framePumpActive;
-            if (startPump) _framePumpActive = true;
-        }
-
-        if (startPump)
-        {
-            var pumpTask = Task.Run(() => DrainFrameQueueAsync(loopCt), CancellationToken.None);
-            lock (_frameGate) _framePumpTask = pumpTask;
-        }
+    private void StartFramePumpLocked()
+    {
+        if (!_sceneReady || _framePumpTask is not null || _frames is null || _sessionCts is null) return;
+        var reader = _frames.Reader;
+        var token = _sessionCts.Token;
+        _framePumpTask = Task.Run(() => DrainFrameQueueAsync(reader, token), CancellationToken.None);
     }
 
     public async Task NotifyArenaChangedAsync(string? arenaId, string? venueId = null, CancellationToken ct = default)
@@ -724,54 +707,28 @@ public sealed class RenderProcessManager : IAsyncDisposable
         }
     }
 
-    private async Task DrainFrameQueueAsync(CancellationToken ct)
+    private async Task DrainFrameQueueAsync(ChannelReader<JsonElement> frames, CancellationToken ct)
     {
-        while (!ct.IsCancellationRequested)
+        try
         {
-            JsonElement frame;
-            lock (_frameGate)
+            await foreach (var frame in frames.ReadAllAsync(ct).ConfigureAwait(false))
             {
-                if (_queuedFrame is null)
+                if (ct.IsCancellationRequested) break;
+                try { await DispatchFrameToRenderAsync(frame, ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+                catch (Exception ex)
                 {
-                    _framePumpActive = false;
-                    return;
+                    _renderLogs.AppendFormatted("WARN", "render", $"Live frame sync error: {ex.Message}");
                 }
-                frame = _queuedFrame.Value;
-                _queuedFrame = null;
-            }
-
-            if (!_running || _stream is null)
-            {
-                lock (_frameGate)
-                {
-                    _queuedFrame = null;
-                    _framePumpActive = false;
-                }
-                return;
-            }
-
-            try
-            {
-                await DispatchFrameToRenderAsync(frame, ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                lock (_frameGate) _framePumpActive = false;
-                return;
-            }
-            catch (Exception ex)
-            {
-                _renderLogs.AppendFormatted("WARN", "render", $"Live frame sync error: {ex.Message}");
             }
         }
-
-        lock (_frameGate) _framePumpActive = false;
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
     private async Task DispatchFrameToRenderAsync(JsonElement frame, CancellationToken ct)
     {
-        // 1. Arena hot-swap if arenaId changed
-        if (frame.TryGetProperty("arenaId", out var arenaEl) && arenaEl.ValueKind == JsonValueKind.String)
+        if (frame.TryGetProperty("arenaId"u8, out var arenaEl) && arenaEl.ValueKind == JsonValueKind.String
+            && !arenaEl.ValueEquals(_activeArenaId))
         {
             var nextArena = arenaEl.GetString()?.Trim();
             if (!string.IsNullOrWhiteSpace(nextArena)
@@ -793,86 +750,29 @@ public sealed class RenderProcessManager : IAsyncDisposable
             }
         }
 
-        var previewAimbot = frame.TryGetProperty("quality", out var qEl)
-            && qEl.ValueKind == JsonValueKind.Object
-            && qEl.TryGetProperty("previewAimbotCamera", out var paEl)
-            && paEl.ValueKind == JsonValueKind.True;
-
-        var showOverheadBars = !frame.TryGetProperty("quality", out var qEl2)
-            || qEl2.ValueKind != JsonValueKind.Object
-            || !qEl2.TryGetProperty("showOverheadHealthBars", out var shbEl)
-            || shbEl.ValueKind != JsonValueKind.False;
-
-        int cameraMode = frame.TryGetProperty("cameraMode", out var cmEl) && cmEl.TryGetInt32(out var cm) ? cm : 3;
-
-        var batch = new List<(string Method, JsonObject Params)>(4);
-
-        // 2. Camera pose (MuJoCo Z-up -> render glTF Y-up)
-        JsonElement? camEl = null;
-        if (previewAimbot && frame.TryGetProperty("industrialCamera", out var indCam) && indCam.ValueKind == JsonValueKind.Object)
-            camEl = indCam;
-        else if (frame.TryGetProperty("mainCamera", out var mainCam) && mainCam.ValueKind == JsonValueKind.Object)
-            camEl = mainCam;
-
-        if (camEl.HasValue && TryBuildCameraSetJson(camEl.Value, out var camParams))
+        RenderFrameWriter writer;
+        NetworkStream stream;
+        lock (_stateGate)
         {
-            var camSig = camParams.ToJsonString();
-            if (!string.Equals(camSig, _lastCameraSignature, StringComparison.Ordinal))
+            if (ct.IsCancellationRequested || _stream is null) return;
+            stream = _stream;
+            writer = _frameWriter ??= new RenderFrameWriter(_assets);
+        }
+        using var batch = new JsonPacket();
+        writer.Prepare(frame, batch);
+
+        if (writer.LocalRobotOwnerId is { } detectedOwner)
+        {
+            bool ownerChanged;
+            lock (_stateGate)
             {
-                _lastCameraSignature = camSig;
-                batch.Add(("camera.set", camParams));
+                ownerChanged = !string.Equals(_industrialOwner, detectedOwner, StringComparison.Ordinal);
+                if (ownerChanged) _industrialOwner = detectedOwner;
             }
+            if (ownerChanged) RequestIndustrialCameraSync();
         }
 
-        // 3. Robots state (MuJoCo Z-up -> render glTF Y-up)
-        if (frame.TryGetProperty("robots", out var robotsEl) && robotsEl.ValueKind == JsonValueKind.Array)
-        {
-            if (RenderIndustrialCameraProtocol.TryExtractLocalRobotOwnerId(robotsEl, out var detectedOwner))
-            {
-                bool ownerChanged;
-                lock (_stateGate)
-                {
-                    ownerChanged = !string.Equals(_industrialOwner, detectedOwner, StringComparison.Ordinal);
-                    if (ownerChanged) _industrialOwner = detectedOwner;
-                }
-                if (ownerChanged) RequestIndustrialCameraSync();
-            }
-
-            var robotsParams = BuildRobotsSetStatesJson(robotsEl, cameraMode, showOverheadBars);
-            var robotsSig = robotsParams.ToJsonString();
-            if (!string.Equals(robotsSig, _lastRobotsSignature, StringComparison.Ordinal))
-            {
-                _lastRobotsSignature = robotsSig;
-                batch.Add(("robots.setStates", robotsParams));
-            }
-        }
-
-        // 4. Projectiles state (active + resting)
-        if (frame.TryGetProperty("projectiles", out var projEl) && projEl.ValueKind == JsonValueKind.Array)
-        {
-            var (projParams, sig, restingCount) = BuildProjectilesSetStatesJson(projEl, _lastRestingCount);
-            if (!string.Equals(sig, _lastProjectilesSignature, StringComparison.Ordinal))
-            {
-                _lastProjectilesSignature = sig;
-                _lastRestingCount = restingCount;
-                batch.Add(("projectiles.setStates", projParams));
-            }
-        }
-
-        // 5. Commit deduplication only after delivery, so a failed final stop can be retried.
-        string? pendingPropsSignature = null;
-        if (frame.TryGetProperty("props", out var propsEl) && propsEl.ValueKind == JsonValueKind.Object)
-        {
-            var propsParams = RenderPropProtocol.BuildPropsSetStateJson(propsEl);
-            var sig = propsParams.ToJsonString();
-            if (!string.Equals(sig, _lastPropsSignature, StringComparison.Ordinal))
-            {
-                pendingPropsSignature = sig;
-                batch.Add(("props.setState", propsParams));
-            }
-        }
-
-        // 6. Native zero-copy industrial camera pose (NEVER deduplicated so stationary robots still pump live frames)
+        // Industrial cameras need a new timestamp even when the robot is stationary.
         if (frame.TryGetProperty("industrialCamera", out var indCamPose) && indCamPose.ValueKind == JsonValueKind.Object)
         {
             bool wantInd;
@@ -886,7 +786,8 @@ public sealed class RenderProcessManager : IAsyncDisposable
             }
             if (wantInd && reader is not null)
             {
-                if (RenderIndustrialCameraProtocol.TryBuildPoseJson(indCamPose, reader.NextPoseTimestampNs(), out var indPoseParams, out var fovDeg))
+                if (RenderIndustrialCameraProtocol.TryWritePose(indCamPose, reader.NextPoseTimestampNs(),
+                    configured ? batch : null, out var fovDeg))
                 {
                     bool fovChanged;
                     lock (_stateGate)
@@ -896,255 +797,27 @@ public sealed class RenderProcessManager : IAsyncDisposable
                     }
                     if (!configured || fovChanged)
                         RequestIndustrialCameraSync();
-                    if (configured)
-                        batch.Add(("industrial.pose", indPoseParams));
                 }
             }
         }
 
-        if (batch.Count > 0)
+        if (batch.Bytes.IsEmpty) return;
+        await _writeGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            bool delivered = await SendNotificationsBatchUnlockedAsync(batch, ct).ConfigureAwait(false);
-            if (delivered && pendingPropsSignature is not null && !ct.IsCancellationRequested)
-                _lastPropsSignature = pendingPropsSignature;
-        }
-    }
-
-    internal static bool TryBuildCameraSetJson(JsonElement cam, out JsonObject result)
-    {
-        result = new JsonObject();
-        if (!TryReadVec3(cam, "position", out var eyeMj) || !TryReadVec3(cam, "target", out var targetMj))
-            return false;
-
-        // MuJoCo Z-up -> glTF/render Y-up: (x, y, z)_mj -> (x, z, -y)_r
-        double ex = eyeMj.X, ey = eyeMj.Z, ez = -eyeMj.Y;
-        double tx = targetMj.X, ty = targetMj.Z, tz = -targetMj.Y;
-        double dx = tx - ex, dy = ty - ey, dz = tz - ez;
-        double horiz = Math.Sqrt(dx * dx + dz * dz);
-        double yaw = horiz > 1e-7 ? Math.Atan2(dx, dz) : 0.0;
-        double pitch = (horiz > 1e-7 || Math.Abs(dy) > 1e-7)
-            ? Math.Clamp(Math.Atan2(dy, horiz), -1.56, 1.56)
-            : 0.0;
-
-        double fovDeg = cam.TryGetProperty("fovDeg", out var fovEl) && fovEl.TryGetDouble(out var fv) && double.IsFinite(fv)
-            ? Math.Clamp(fv, 45.0, 105.0)
-            : 68.0;
-
-        result["eye"] = new JsonArray(ex, ey, ez);
-        result["yaw"] = yaw;
-        result["pitch"] = pitch;
-        result["fovDeg"] = fovDeg;
-        return true;
-    }
-
-    private JsonObject BuildRobotsSetStatesJson(JsonElement robotsArray, int cameraMode, bool showOverheadBars)
-    {
-        var outArr = new JsonArray();
-        foreach (var r in robotsArray.EnumerateArray())
-        {
-            if (r.ValueKind != JsonValueKind.Object) continue;
-            var robotId = r.TryGetProperty("robotId", out var idEl) && idEl.TryGetInt32(out var rid) ? rid : 3;
-            var teamStr = r.TryGetProperty("team", out var tEl) && tEl.ValueKind == JsonValueKind.String ? tEl.GetString() : "red";
-            int team = string.Equals(teamStr, "blue", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
-            var profileId = r.TryGetProperty("profileId", out var pEl) && pEl.ValueKind == JsonValueKind.String
-                ? (pEl.GetString() ?? "wheel_leg")
-                : "wheel_leg";
-            int unitNumber = r.TryGetProperty("stickerNumber", out var uEl) && uEl.TryGetInt32(out var un)
-                ? Math.Clamp(un, 0, 9)
-                : (robotId % 100);
-            double hp = r.TryGetProperty("hp", out var hpEl) && hpEl.TryGetDouble(out var hv) ? Math.Max(0.0, hv) : 200.0;
-            double maxHp = r.TryGetProperty("maxHp", out var mhpEl) && mhpEl.TryGetDouble(out var mhv) ? Math.Max(1.0, mhv) : 200.0;
-            double hpRatio = r.TryGetProperty("hpRatio", out var hrEl) && hrEl.TryGetDouble(out var hrv)
-                ? Math.Clamp(hrv, 0.0, 1.0)
-                : Math.Clamp(hp / maxHp, 0.0, 1.0);
-            double respawn = r.TryGetProperty("respawnProgress", out var rpEl) && rpEl.TryGetDouble(out var rpv)
-                ? Math.Clamp(rpv, 0.0, 1.0)
-                : 0.0;
-            int ledState = r.TryGetProperty("ledState", out var lsEl) && lsEl.TryGetInt32(out var lsv) ? lsv : 0;
-            bool isLocal = r.TryGetProperty("isLocalPlayer", out var lpEl) && lpEl.ValueKind == JsonValueKind.True;
-            bool isAlive = !r.TryGetProperty("isAlive", out var alEl) || alEl.ValueKind != JsonValueKind.False;
-
-            TryReadVec3(r, "position", out var posMj);
-            TryReadQuat(r, "orientation", out var qMj);
-
-            // Convert MuJoCo Z-up pose to render glTF Y-up (Ry(yaw) * Rz(pitch) * Rx(roll))
-            double sx = posMj.X, sy = posMj.Z, sz = -posMj.Y;
-            var (yaw, pitch, roll) = MujocoQuatToRenderYzx(qMj);
-
-            double gimbalYaw = r.TryGetProperty("gimbalYawRad", out var gyEl) && gyEl.TryGetDouble(out var gyv) ? gyv : 0.0;
-            double gimbalPitch = r.TryGetProperty("gimbalPitchRad", out var gpEl) && gpEl.TryGetDouble(out var gpv) ? gpv : 0.0;
-
-            var jointsArr = BuildOrderedJointPositions(profileId, r, gimbalYaw, gimbalPitch);
-
-            var item = new JsonObject
+            // Loading a new arena invalidates every previous delta, including
+            // frames prepared while a different request owned the stream.
+            lock (_stateGate)
             {
-                ["id"] = $"{(team == 0 ? "r" : "b")}{robotId}",
-                ["profileId"] = profileId,
-                ["team"] = team,
-                ["visible"] = true,
-                ["lightsOn"] = isAlive && hp > 0.0,
-                ["hidePitchInFpv"] = isLocal && cameraMode == 1,
-                ["showHealthBar"] = showOverheadBars && !(isLocal && cameraMode == 1),
-                ["unitNumber"] = unitNumber,
-                ["hp"] = hp,
-                ["maxHp"] = maxHp,
-                ["hpRatio"] = hpRatio,
-                ["respawnProgress"] = respawn,
-                ["ledState"] = ledState,
-                ["chassisPos"] = new JsonArray(sx, sy, sz),
-                ["chassisYaw"] = yaw,
-                ["chassisPitch"] = pitch,
-                ["chassisRoll"] = roll,
-                ["jointPositions"] = jointsArr
-            };
-            outArr.Add(item);
-        }
-
-        return new JsonObject { ["robots"] = outArr };
-    }
-
-    private JsonArray BuildOrderedJointPositions(
-        string profileId,
-        JsonElement robotObj,
-        double gimbalYaw,
-        double gimbalPitch)
-    {
-        var arr = new JsonArray();
-        var syncJoints = _syncJointsCache.GetOrAdd(profileId, pid =>
-        {
-            try
-            {
-                var desc = EngineAssetLocator.ResolveRobotDescriptor(_assets, pid);
-                return desc.SyncJoints is { Count: > 0 } ? desc.SyncJoints : [];
+                if (stream != _stream || writer != _frameWriter) return;
             }
-            catch
-            {
-                return [];
-            }
-        });
-
-        var hasJointsObj = robotObj.TryGetProperty("joints", out var jointsObj) && jointsObj.ValueKind == JsonValueKind.Object;
-        if (syncJoints.Count > 0)
-        {
-            foreach (var jointName in syncJoints)
-            {
-                double val = 0.0;
-                if (hasJointsObj && jointsObj.TryGetProperty(jointName, out var jVal) && jVal.TryGetDouble(out var d) && double.IsFinite(d))
-                {
-                    val = d;
-                }
-                else if (jointName.Contains("yaw", StringComparison.OrdinalIgnoreCase))
-                {
-                    val = gimbalYaw;
-                }
-                else if (jointName.Contains("pitch", StringComparison.OrdinalIgnoreCase))
-                {
-                    val = gimbalPitch;
-                }
-                arr.Add(val);
-            }
+            await stream.WriteAsync(batch.Bytes, ct).ConfigureAwait(false);
+            if (!ct.IsCancellationRequested) writer.Commit();
         }
-        else if (hasJointsObj)
+        finally
         {
-            foreach (var prop in jointsObj.EnumerateObject())
-            {
-                if (prop.Value.TryGetDouble(out var d) && double.IsFinite(d))
-                    arr.Add(d);
-            }
+            _writeGate.Release();
         }
-        return arr;
-    }
-
-    internal static (double Yaw, double Pitch, double Roll) MujocoQuatToRenderYzx((double X, double Y, double Z, double W) qMj)
-    {
-        // Similarity conjugation M = Rx(-pi/2): q_sr = (qx, qz, -qy, qw)
-        double x = qMj.X, y = qMj.Z, z = -qMj.Y, w = qMj.W;
-        double len = Math.Sqrt(x * x + y * y + z * z + w * w);
-        if (len < 1e-12) return (0.0, 0.0, 0.0);
-        x /= len; y /= len; z /= len; w /= len;
-
-        // Rotation matrix R = Ry(yaw) * Rz(pitch) * Rx(roll)
-        double r00 = 1.0 - 2.0 * (y * y + z * z);
-        double r10 = 2.0 * (x * y + z * w);
-        double r11 = 1.0 - 2.0 * (x * x + z * z);
-        double r12 = 2.0 * (y * z - x * w);
-        double r20 = 2.0 * (x * z - y * w);
-
-        double pitch = Math.Asin(Math.Clamp(r10, -1.0, 1.0));
-        double yaw = Math.Atan2(-r20, r00);
-        double roll = Math.Atan2(-r12, r11);
-        return (yaw, pitch, roll);
-    }
-
-    private static (JsonObject Payload, string Signature, int RestingCount) BuildProjectilesSetStatesJson(
-        JsonElement projectilesArray,
-        int prevRestingCount)
-    {
-        var active = new JsonArray();
-        var resting = new JsonArray();
-        int restingSlot = 0;
-
-        foreach (var p in projectilesArray.EnumerateArray())
-        {
-            if (p.ValueKind != JsonValueKind.Object) continue;
-            if (!TryReadVec3(p, "position", out var posMj)) continue;
-            bool isResting = p.TryGetProperty("isResting", out var rEl) && rEl.ValueKind == JsonValueKind.True;
-
-            double px = posMj.X, py = posMj.Z, pz = -posMj.Y;
-            if (isResting)
-            {
-                resting.Add(restingSlot++);
-                resting.Add(px);
-                resting.Add(py);
-                resting.Add(pz);
-                resting.Add(0.5);
-            }
-            else
-            {
-                TryReadVec3(p, "velocity", out var velMj);
-                active.Add(px);
-                active.Add(py);
-                active.Add(pz);
-                active.Add(velMj.X);
-                active.Add(velMj.Z);
-                active.Add(-velMj.Y);
-                active.Add(0.05);
-                active.Add(-1.0);
-            }
-        }
-
-        var obj = new JsonObject { ["active"] = active };
-        if (restingSlot > 0 || prevRestingCount > 0)
-        {
-            obj["reset"] = true;
-            obj["resting"] = resting;
-        }
-        return (obj, obj.ToJsonString(), restingSlot);
-    }
-
-    private static bool TryReadVec3(JsonElement parent, string propName, out (double X, double Y, double Z) vec)
-    {
-        vec = (0.0, 0.0, 0.0);
-        if (!parent.TryGetProperty(propName, out var el) || el.ValueKind != JsonValueKind.Object)
-            return false;
-        double x = el.TryGetProperty("x", out var xe) && xe.TryGetDouble(out var xv) && double.IsFinite(xv) ? xv : 0.0;
-        double y = el.TryGetProperty("y", out var ye) && ye.TryGetDouble(out var yv) && double.IsFinite(yv) ? yv : 0.0;
-        double z = el.TryGetProperty("z", out var ze) && ze.TryGetDouble(out var zv) && double.IsFinite(zv) ? zv : 0.0;
-        vec = (x, y, z);
-        return true;
-    }
-
-    private static bool TryReadQuat(JsonElement parent, string propName, out (double X, double Y, double Z, double W) quat)
-    {
-        quat = (0.0, 0.0, 0.0, 1.0);
-        if (!parent.TryGetProperty(propName, out var el) || el.ValueKind != JsonValueKind.Object)
-            return false;
-        double x = el.TryGetProperty("x", out var xe) && xe.TryGetDouble(out var xv) && double.IsFinite(xv) ? xv : 0.0;
-        double y = el.TryGetProperty("y", out var ye) && ye.TryGetDouble(out var yv) && double.IsFinite(yv) ? yv : 0.0;
-        double z = el.TryGetProperty("z", out var ze) && ze.TryGetDouble(out var zv) && double.IsFinite(zv) ? zv : 0.0;
-        double w = el.TryGetProperty("w", out var we) && we.TryGetDouble(out var wv) && double.IsFinite(wv) ? wv : 1.0;
-        quat = (x, y, z, w);
-        return true;
     }
 
     private async Task SendArenaLoadUnlockedAsync(string arenaId, CancellationToken ct)
@@ -1166,11 +839,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
         lock (_stateGate)
         {
             _activeArenaId = arenaId;
-            _lastCameraSignature = string.Empty;
-            _lastRobotsSignature = string.Empty;
-            _lastProjectilesSignature = string.Empty;
-            _lastPropsSignature = string.Empty;
-            _lastRestingCount = 0;
+            _frameWriter = null;
         }
         _logger.Info("RENDER", $"Hot-swapped render arena -> {arenaId}");
         RequestIndustrialCameraSync();
@@ -1289,7 +958,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
         };
         _process = proc;
 
-        _ = Task.Run(() => PumpStderrAsync(proc), CancellationToken.None);
+        _ = PumpStderrAsync(proc);
 
         using var acceptCts = CancellationTokenSource.CreateLinkedTokenSource(startupAbortCts.Token);
         acceptCts.CancelAfter(TimeSpan.FromSeconds(15));
@@ -1423,17 +1092,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
             _lifecycleGate.Release();
         }
 
-        bool startPump;
-        lock (_frameGate)
-        {
-            startPump = _queuedFrame is not null && !_framePumpActive;
-            if (startPump) _framePumpActive = true;
-        }
-        if (startPump)
-        {
-            var pumpTask = Task.Run(() => DrainFrameQueueAsync(ct), CancellationToken.None);
-            lock (_frameGate) _framePumpTask = pumpTask;
-        }
+        lock (_stateGate) StartFramePumpLocked();
         RequestIndustrialCameraSync();
     }
 
@@ -1572,44 +1231,6 @@ public sealed class RenderProcessManager : IAsyncDisposable
             await SendNotificationUnlockedAsync("log.setLevel", prm, ct).ConfigureAwait(false);
         }
         catch { }
-    }
-
-    private async Task<bool> SendNotificationsBatchUnlockedAsync(
-        IReadOnlyList<(string Method, JsonObject Params)> notifications,
-        CancellationToken ct)
-    {
-        var stream = _stream;
-        if (stream is null || notifications.Count == 0) return false;
-
-        using var ms = new MemoryStream(notifications.Count * 256);
-        var lenPrefix = new byte[4];
-        foreach (var (method, parameters) in notifications)
-        {
-            var payload = new JsonObject
-            {
-                ["jsonrpc"] = "2.0",
-                ["method"] = method,
-                ["params"] = parameters
-            };
-            var utf8 = System.Text.Encoding.UTF8.GetBytes(payload.ToJsonString());
-            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(lenPrefix, utf8.Length);
-            ms.Write(lenPrefix, 0, 4);
-            ms.Write(utf8, 0, utf8.Length);
-        }
-
-        var buffer = ms.GetBuffer();
-        var length = (int)ms.Length;
-        await _writeGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            if (stream != _stream) return false;
-            await stream.WriteAsync(buffer.AsMemory(0, length), ct).ConfigureAwait(false);
-            return true;
-        }
-        finally
-        {
-            _writeGate.Release();
-        }
     }
 
     private async Task SendNotificationUnlockedAsync(string method, JsonObject parameters, CancellationToken ct)
@@ -2121,7 +1742,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
     {
         try
         {
-            while (await proc.StandardError.ReadLineAsync().ConfigureAwait(false) is { } line)
+            await ChildProcessGuard.DrainLinesAsync(proc.StandardError, line =>
             {
                 if (!string.IsNullOrWhiteSpace(line))
                 {
@@ -2129,17 +1750,22 @@ public sealed class RenderProcessManager : IAsyncDisposable
                     if (line.Contains("[FATAL]", StringComparison.OrdinalIgnoreCase)
                         || line.Contains("Unhandled exception:", StringComparison.OrdinalIgnoreCase))
                     {
-                        lock (_stateGate) _lastError = line.Trim();
+                        lock (_stateGate)
+                            if (_process == proc) _lastError = line.Trim();
                     }
                 }
-            }
+            }).ConfigureAwait(false);
         }
-        catch { }
+        catch (Exception e) when (e is IOException or ObjectDisposedException)
+        {
+            _renderLogs.AppendFormatted("WARN", "render", e.Message);
+        }
     }
 
     private async Task StopUnlockedAsync()
     {
         CancellationTokenSource? ctsToDispose;
+        Task? framePumpTask;
         RenderIndustrialCameraReader? indReader;
         bool wasIndConfigured;
         Action<bool>? indActiveCb;
@@ -2147,6 +1773,10 @@ public sealed class RenderProcessManager : IAsyncDisposable
         {
             ctsToDispose = _sessionCts;
             _sessionCts = null;
+            _frames?.Writer.TryComplete();
+            _frames = null;
+            framePumpTask = _framePumpTask;
+            _framePumpTask = null;
             indReader = _industrialReader;
             wasIndConfigured = _industrialConfigured;
             indActiveCb = _onNativeIndustrialCameraActiveChanged;
@@ -2159,15 +1789,6 @@ public sealed class RenderProcessManager : IAsyncDisposable
         try { ctsToDispose?.Cancel(); } catch (ObjectDisposedException) { }
         try { _listener?.Stop(); } catch { }
         _listener = null;
-
-        Task? framePumpTask;
-        lock (_frameGate)
-        {
-            _queuedFrame = null;
-            _framePumpActive = false;
-            framePumpTask = _framePumpTask;
-            _framePumpTask = null;
-        }
 
         // Signal EOF first. Keep RPC open until the renderer finishes its last
         // frame, including any telemetry it is still publishing.
@@ -2219,11 +1840,7 @@ public sealed class RenderProcessManager : IAsyncDisposable
             _pendingConfig = null;
             _lastAppliedSettingsSig = string.Empty;
             _shmName = string.Empty;
-            _lastCameraSignature = string.Empty;
-            _lastRobotsSignature = string.Empty;
-            _lastProjectilesSignature = string.Empty;
-            _lastPropsSignature = string.Empty;
-            _lastRestingCount = 0;
+            _frameWriter = null;
         }
     }
 

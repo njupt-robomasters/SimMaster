@@ -7,7 +7,7 @@ namespace SimMaster.Mcu;
 
 public sealed partial class RefereeLink
 {
-    private byte[] Payload(int command, RefereeState state)
+    private byte[] Payload(int command, RefereeState state, RefereePower supplyState)
     {
         var match = state.Match;
         var unit = state.Unit;
@@ -55,14 +55,14 @@ public sealed partial class RefereeLink
                 // default heat limit with its cooling rate, preserving real cuts.
                 Write16(robotStatus, 6, unit is { HeatLimit: > 0 } ? unit.CoolingPerSecond : 12);
                 Write16(robotStatus, 8, state.HeatLimit);
-                Write16(robotStatus, 10, state.PowerLimitW);
+                Write16(robotStatus, 10, supplyState.LimitW);
                 BinaryPrimitives.WriteSingleLittleEndian(robotStatus.AsSpan(12), state.Heavy ? 16.5f : 25);
-                var ports = state.Ports;
+                var ports = supplyState.Ports;
                 robotStatus[16] = (byte)((ports.Gimbal ? 1 : 0) | (ports.Chassis ? 2 : 0) | (ports.Shooter ? 4 : 0));
                 return robotStatus;
             case 0x0202:
                 var power = new byte[14];
-                Write16(power, 8, Math.Clamp(state.BufferJ, 0, 60));
+                Write16(power, 8, Math.Clamp(supplyState.BufferJ, 0, 60));
                 Write16(power, state.Heavy ? 12 : 10, state.Heat);
                 return power;
             case 0x0203:

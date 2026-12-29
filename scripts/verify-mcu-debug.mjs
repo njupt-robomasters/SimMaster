@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { firmwareSets, lab, readJson, root, run, scenarioImages, seedFirmwareSlot, stringOption, writeJson } from './mcu-lab.mjs';
-import { connectTcl, flashDifference, openEngine, runtimeEnvironment, sampleScope } from './mcu-debug-client.mjs';
+import { connectTcl, flashDifference, openEngine, runtimeEnvironment, sampleScope, scopeCounter, sysTickProbe } from './mcu-debug-client.mjs';
 
 const settings = lab('mcu-debug', { 'both-firmware': { type: 'boolean' }, 'gdb-repeat': stringOption });
 const repeat = Number(settings.values['gdb-repeat'] ?? 1);
@@ -20,23 +20,34 @@ const hex = n => '0x' + n.toString(16);
 const tclPath = file => '{' + file.replaceAll('\\', '/') + '}';
 for (const file of [engine, openocd]) assert.ok(fs.existsSync(file), `Missing ${file}`);
 
-async function breakpoint(dir, elf, port, log) {
+async function breakpoint(dir, elf, port, log, probe) {
+  const symbols = probe.tick === undefined;
   const commands = [
     'set pagination off', 'set confirm off', 'set remotetimeout 8',
     // Resolve both global symbols before GDB selects a possibly templated
     // C++ frame. In Thumb function pointers bit 0 denotes the instruction set.
-    'set language c', 'set $sm_handler = ((unsigned int)&SysTick_Handler) & ~1u',
-    'set $sm_tick = (unsigned int)&uwTick', 'set language auto',
+    'set language c',
+    'set $sm_handler = ' + (symbols ? '((unsigned int)&SysTick_Handler) & ~1u' : hex(probe.handler)),
+    'set $sm_tick = ' + (symbols ? '(unsigned int)&uwTick' : hex(probe.tick)), 'set language auto',
     `target remote 127.0.0.1:${port}`, 'hbreak *$sm_handler', 'continue',
     'printf "SIMMASTER_HIT=0x%x TICK_ADDR=0x%x EXPECTED=0x%x\\n", (unsigned int)$pc, $sm_tick, $sm_handler',
+    ...symbols ? [] : [
+      'set $sm_before = *(unsigned int*)$sm_tick', 'continue',
+      'printf "VERIFY_HIT=0x%x DELTA=%u\\n", (unsigned int)$pc, *(unsigned int*)$sm_tick - $sm_before',
+    ],
     'delete breakpoints', 'detach',
   ];
   const result = await run(gdb, ['-nx', '-q', '-batch', '-iex', 'set auto-load off', elf,
     ...commands.flatMap(c => ['-ex', c])], { env, cwd: dir, log, timeout: 30000 });
-  assert.match(result, /Breakpoint 1, .*SysTick_Handler/i);
+  assert.match(result, symbols ? /Breakpoint 1, .*SysTick_Handler/i : /Breakpoint 1, /i);
   const m = result.match(/SIMMASTER_HIT=(0x[\da-f]+) TICK_ADDR=(0x[\da-f]+) EXPECTED=(0x[\da-f]+)/i);
   assert.ok(m && /detached/i.test(result), result);
   assert.equal(Number(m[1]), Number(m[3]), 'Stopped PC differs from the ELF SysTick handler');
+  assert.equal(Number(m[1]), probe.handler, 'Stopped PC differs from the SysTick vector');
+  if (!symbols) {
+    const next = result.match(/VERIFY_HIT=(0x[\da-f]+) DELTA=(\d+)/i);
+    assert.ok(next && Number(next[1]) === probe.handler && Number(next[2]) === 1, result);
+  }
   return { pc: m[1], tickAddress: m[2] };
 }
 
@@ -177,13 +188,15 @@ async function exercise(scenario, backend, board, record, alternate) {
     assert.ok(active?.userFirmware, JSON.stringify(active));
     assert.equal(path.relative(slot, active.firmwarePath), '', 'SWD flash left a stale firmware path');
     record.firmwareTelemetry = true;
-    const hit = await breakpoint(dir, target, start.gdbPort, log);
+    const tickProbe = sysTickProbe(fs.readFileSync(target), chip.memory);
+    record.tickSource = tickProbe.tick === undefined ? 'symbols' : 'vector';
+    const hit = await breakpoint(dir, target, start.gdbPort, log, tickProbe);
     record.breakpoint = hit.pc;
     record.gdbHits = 1;
     while (record.gdbHits < repeat) {
       await cmd('poll');
       await delay(60);
-      assert.deepEqual(await breakpoint(dir, target, start.gdbPort, log), hit);
+      assert.deepEqual(await breakpoint(dir, target, start.gdbPort, log, tickProbe), hit);
       record.gdbHits++;
     }
     assert.equal(await cmd('halt; poll'), 'halted');
@@ -192,11 +205,21 @@ async function exercise(scenario, backend, board, record, alternate) {
     assert.equal(await cmd(`mww ${hit.tickAddress} ${hex(changed)}`), '');
     assert.equal(Number(await cmd(`read_memory ${hit.tickAddress} 32 1`)), changed);
     await cmd(`mww ${hit.tickAddress} ${saved}`);
+    const restoreCounter = await scopeCounter(cmd, chip.peripherals);
+    record.scopeCounter = restoreCounter ? 'debugger' : 'firmware';
     assert.equal(await cmd('resume; poll'), 'running');
     record.liveMemory = true;
 
-    record.scope = await sampleScope(tcl, hit.tickAddress, hex(dwtCounter), chip.frequency,
-      samples => writeJson(path.join(dir, 'scope.json'), samples));
+    try {
+      record.scope = await sampleScope(tcl, hit.tickAddress, hex(dwtCounter), chip.frequency,
+        samples => writeJson(path.join(dir, 'scope.json'), samples));
+    } finally {
+      if (restoreCounter) {
+        assert.equal(await cmd('halt; poll'), 'halted');
+        await restoreCounter();
+        assert.equal(await cmd('resume; poll'), 'running');
+      }
+    }
     record.hostCpu = server.pose?.hostCpuPct;
     tcl.close();
     if (toggle) {

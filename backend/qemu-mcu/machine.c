@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "sm.h"
+#include "clock-read.h"
+#include "qemu/main-loop.h"
 #include "hw/arm/boot.h"
 #include "hw/boards.h"
 #include "hw/qdev-clock.h"
@@ -65,6 +67,9 @@ void sm_irq(SmDevice *dev, unsigned index, bool high)
     }
     unsigned irq = dev->irq[index];
     dev->active_irq ^= 1u << index;
+    if (unlikely(sm_profiling) && high) {
+        ++dev->assertions;
+    }
     if (high ? !interrupts[irq].active++ : !--interrupts[irq].active) {
         qemu_set_irq(interrupts[irq].line, high);
     }
@@ -75,7 +80,12 @@ static uint64_t reg_read(void *opaque, hwaddr address, unsigned size)
     SmDevice *dev = opaque;
     dev->width = size;
     uint32_t offset = address & ~3u;
+    int64_t start = sm_stamp();
     uint32_t value = sm_peripheral_read(dev, offset);
+    if (unlikely(sm_profiling)) {
+        ++dev->reads;
+        sm_elapsed(SM_MMIO, start);
+    }
     if (unlikely(sm.tracing)) {
         fprintf(stderr, "%08x R %s+%03x %08x\n", sm.arm->cpu->env.regs[15],
                 dev->name, offset, value);
@@ -94,7 +104,12 @@ static void reg_write(void *opaque, hwaddr address, uint64_t data, unsigned size
         fprintf(stderr, "%08x W %s+%03x %08x\n", sm.arm->cpu->env.regs[15],
                 dev->name, offset, (uint32_t)data);
     }
+    int64_t start = sm_stamp();
     sm_peripheral_write(dev, offset, data << shift, mask);
+    if (unlikely(sm_profiling)) {
+        ++dev->writes;
+        sm_elapsed(SM_MMIO, start);
+    }
 }
 
 static const MemoryRegionOps sm_ops = {
@@ -104,6 +119,82 @@ static const MemoryRegionOps sm_ops = {
     .valid = { .min_access_size = 1, .max_access_size = 4 },
     .impl = { .min_access_size = 1, .max_access_size = 4 },
 };
+
+/* The ARMv7-M System Control Space has fixed, banked register addresses.
+ * Never elide a user-mode fault or a side effect such as COUNTFLAG clear.
+ * Both ICSR and the timer value are evaluated by QEMU's own device code. */
+static bool system_read(hwaddr addr, MemTxAttrs attrs, CPUState *cpu,
+                        uintptr_t ra, uint32_t *value)
+{
+    if (!sm.arm || attrs.user || attrs.secure) {
+        return false;
+    }
+    switch (addr) {
+    case 0xe000e014: { /* SysTick reload */
+        BQL_LOCK_GUARD();
+        *value = ptimer_get_limit(sm.arm->systick[M_REG_NS].ptimer);
+        sm_count(SM_RELOAD);
+        return true;
+    }
+    case 0xe000e018: { /* SysTick current */
+        int64_t now = sm_clock_ns(cpu, ra);
+        if (now < 0) {
+            return false;
+        }
+        BQL_LOCK_GUARD();
+        *value = ptimer_get_count_at(sm.arm->systick[M_REG_NS].ptimer, now);
+        sm_count(SM_COUNTER);
+        return true;
+    }
+    case 0xe000ed04: { /* SCB Interrupt Control and State */
+        BQL_LOCK_GUARD();
+        MemoryRegion *nvic = &sm.arm->nvic.sysregmem;
+        uint64_t val;
+        if (nvic->ops->read_with_attrs(nvic->opaque, 0xd04, &val, 4, attrs)
+            != MEMTX_OK) {
+            return false;
+        }
+        *value = val;
+        sm_count(SM_ICSR);
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+/* The TLB has already checked access rights, watchpoints and alignment.
+ * Only state with no read side effects can be sampled inside a translated
+ * block. Use the resolved region and retain the same BQL and bus callback.
+ * DMA, interrupts and debugger writes therefore stay ordered with the read. */
+bool sm_port_read(MemoryRegion *mr, hwaddr addr, MemTxAttrs attrs, CPUState *cpu,
+                  uintptr_t ra, uint32_t *value)
+{
+    if ((addr & 3) || unlikely(sm.tracing)) {
+        return false;
+    }
+    if (mr->ops != &sm_ops) {
+        return system_read(addr, attrs, cpu, ra, value);
+    }
+    SmDevice *d = mr->opaque;
+    hwaddr off = addr - d->base;
+    if (off > d->size - 4) {
+        return false;
+    }
+    switch (d->kind) {
+    case SM_CAN: case SM_FDCAN: case SM_SPI:
+    case SM_DMA: case SM_BDMA: case SM_DMAMUX: case SM_GPIO:
+        break;
+    default:
+        return false;
+    }
+    BQL_LOCK_GUARD();
+    if (d->kind == SM_SPI && !sm_spi_read_is_pure(d, off)) {
+        return false;
+    }
+    *value = reg_read(d, off, 4);
+    return true;
+}
 
 void sm_reset_devices(void)
 {
@@ -323,6 +414,7 @@ static void sm_init(MachineState *machine)
         sm_fail("invalid instruction budget");
     }
     sm.tick_length = sm.mips * 8000;
+    sm_profile_init();
     parse_devices();
     init_arm(machine);
     map_memory(machine);

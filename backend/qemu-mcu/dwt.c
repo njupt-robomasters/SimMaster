@@ -29,7 +29,8 @@ static inline uint32_t cycles_at(int64_t now)
  * Debugger accesses, single steps and unrelated MMIO take QEMU's usual path. */
 bool sm_dwt_mmio(CPUState *cpu, hwaddr addr, uintptr_t ra, uint32_t *value)
 {
-    if (addr != dwt.counter || !ra || cpu->neg.can_do_io) {
+    if (addr != dwt.counter || !ra || cpu->neg.can_do_io ||
+        cpu->singlestep_enabled || sm.tracing) {
         return false;
     }
     int64_t now = sm_clock_ns(cpu, ra);
@@ -37,6 +38,7 @@ bool sm_dwt_mmio(CPUState *cpu, hwaddr addr, uintptr_t ra, uint32_t *value)
         return false;
     }
     *value = cycles_at(now);
+    sm_count(SM_DWT_FAST);
     return true;
 }
 
@@ -61,6 +63,9 @@ static void demcr_write(void *opaque, hwaddr offset, uint64_t data, unsigned siz
 static uint64_t dwt_read(void *opaque, hwaddr offset, unsigned size)
 {
     SmDevice *d = opaque;
+    if (offset == 4) {
+        sm_count(SM_DWT_SLOW);
+    }
     return likely(offset == 4) ? cycles_at(icount_get()) : SM_REG(d, offset);
 }
 

@@ -36,6 +36,15 @@ public sealed class RenodeSession : McuEmulatorSession
         foreach (var arg in new[] { "--disable-gui", "--plain", "--port", "-1", "--config",
             Path.Combine(work, "renode.ini"), "-e", "include @boot.resc" })
             info.ArgumentList.Add(arg);
-        info.Environment["DOTNET_GCHeapCount"] = Math.Min(boards.Length, 4).ToString();
+        // Start counting calls while the portable runtime loads the board.
+        // Promote recurrent MMIO paths early without optimizing one-off
+        // startup helpers. Scope both CoreCLR hints to the Renode process.
+        info.Environment["DOTNET_TC_CallCountingDelayMs"] = "0";
+        info.Environment["DOTNET_TC_CallCountThreshold"] = "100";
+        // Even a parallel board must rendezvous at each 1 ms boundary.
+        // Workstation GC avoids multi-heap barriers. A 32 MiB minimum
+        // gen0 budget (hex) amortizes the portable runtime's MMIO garbage.
+        info.Environment["DOTNET_gcServer"] = "0";
+        info.Environment["DOTNET_GCgen0size"] = "2000000";
     }
 }

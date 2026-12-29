@@ -21,11 +21,14 @@ internal sealed class TimedSession(IMcuEmulatorSession session, string? boardOnl
     public double WaitMs { get; private set; }
     public double PhysicsMs { get; private set; }
     public double ReplyMs { get; private set; }
-    public double CpuMs() => ProcessIds.Sum(pid =>
+    public long CanOverflows { get; private set; }
+    private long before, afterPhysics;
+    private Action<long, IReadOnlyList<BusFrame>>? stepPhysics, timedPhysics;
+    public double[] CpuMs() => ProcessIds.Select(pid =>
     {
         using var process = Process.GetProcessById(pid);
         return process.TotalProcessorTime.TotalMilliseconds;
-    });
+    }).ToArray();
 
     public McuTick Step(IReadOnlyList<BoardImu> imu, IReadOnlyList<SerialPacket> serial, IReadOnlyList<BusFrame> can,
         Action<long, IReadOnlyList<BusFrame>>? advance = null)
@@ -35,22 +38,27 @@ internal sealed class TimedSession(IMcuEmulatorSession session, string? boardOnl
             serial = serial.Where(p => p.BoardId == boardOnly).ToArray();
             can = can.Where(p => p.BoardId == boardOnly).ToArray();
         }
-        long before = Stopwatch.GetTimestamp(), afterPhysics = before;
-        var result = session.Step(imu, serial, can, (time, received) =>
-        {
-            long arrived = Stopwatch.GetTimestamp();
-            if (FirstCanAt == null && received.Count > 0)
-            {
-                FirstCanAt = arrived;
-                FirstCanUs = time;
-                FirstCan = received[0];
-            }
-            advance?.Invoke(time, received);
-            afterPhysics = Stopwatch.GetTimestamp();
-            WaitMs += Stopwatch.GetElapsedTime(before, arrived).TotalMilliseconds;
-            PhysicsMs += Stopwatch.GetElapsedTime(arrived, afterPhysics).TotalMilliseconds;
-        });
+        before = afterPhysics = Stopwatch.GetTimestamp();
+        stepPhysics = advance;
+        var result = session.Step(imu, serial, can, timedPhysics ??= MeasurePhysics);
         ReplyMs += Stopwatch.GetElapsedTime(afterPhysics).TotalMilliseconds;
+        // Both bridges reset the overrun counter after EACH reply.
+        for (int i = 0; i < result.Boards.Count; i++) CanOverflows += result.Boards[i].CanOverflows;
         return result;
+    }
+
+    private void MeasurePhysics(long time, IReadOnlyList<BusFrame> received)
+    {
+        long arrived = Stopwatch.GetTimestamp();
+        if (FirstCanAt == null && received.Count > 0)
+        {
+            FirstCanAt = arrived;
+            FirstCanUs = time;
+            FirstCan = received[0];
+        }
+        stepPhysics?.Invoke(time, received);
+        afterPhysics = Stopwatch.GetTimestamp();
+        WaitMs += Stopwatch.GetElapsedTime(before, arrived).TotalMilliseconds;
+        PhysicsMs += Stopwatch.GetElapsedTime(arrived, afterPhysics).TotalMilliseconds;
     }
 }

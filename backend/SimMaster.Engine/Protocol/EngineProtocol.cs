@@ -703,6 +703,7 @@ public sealed record McuHilPosePayload(
     bool GdbEnabled = false,
     string? GdbBoardId = null,
     int GdbPort = 0,
+    [property: JsonConverter(typeof(PoseGraphicsConverter))]
     IReadOnlyList<SightGraphicPrimitiveDto>? CustomUiGraphics = null,
     McuEnergyTelemetryDto? Energy = null,
     McuBatteryTelemetryDto? Battery = null,

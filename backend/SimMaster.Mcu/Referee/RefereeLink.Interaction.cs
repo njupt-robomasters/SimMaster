@@ -66,12 +66,15 @@ public sealed partial class RefereeLink
         acceptedTail = tail;
         if (command == 0x0100)
         {
-            if (content[0] == 2) graphics.Clear();
+            if (content[0] == 2) ClearGraphics();
             if (content[0] == 1)
             {
                 int layer = content[1];
                 foreach (var graphic in graphics.Values.Where(g => g.Layer == layer).ToArray())
+                {
                     graphics.Remove(graphic.Name);
+                    publishedGraphics = null;
+                }
             }
         }
         else if (command == 0x0110) Draw(content);
@@ -112,10 +115,10 @@ public sealed partial class RefereeLink
         if (operation == 0) return;
         if (operation == 3)
         {
-            graphics.Remove(name);
+            if (graphics.Remove(name)) publishedGraphics = null;
             return;
         }
-        if (operation == 2 && !graphics.ContainsKey(name)) return;
+        if (!graphics.TryGetValue(name, out var previous) && operation == 2) return;
         int type = (int)(config >> 3 & 7);
         int layer = (int)(config >> 6 & 15);
         int color = (int)(config >> 10 & 15);
@@ -130,8 +133,11 @@ public sealed partial class RefereeLink
             7 => Encoding.UTF8.GetString(data.Slice(15, b)).TrimEnd('\0'),
             _ => string.Empty
         };
-        graphics[name] = new RefereeGraphic(name, type, layer, color, (int)(start & 1023),
+        var next = new RefereeGraphic(name, type, layer, color, (int)(start & 1023),
             (int)(start >> 10 & 2047), (int)(start >> 21), (int)(end >> 10 & 2047),
             (int)(end >> 21), (int)(end & 1023), a, b, a, text);
+        if (previous == next) return;
+        graphics[name] = next;
+        publishedGraphics = null;
     }
 }

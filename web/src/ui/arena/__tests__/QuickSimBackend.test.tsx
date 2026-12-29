@@ -10,6 +10,7 @@ import { clearUserPreferences, patchUserPreferences } from '@/app/UserPreference
 import { I18nProvider, type SupportedLanguage } from '@/i18n';
 import { useAppStore } from '@/store';
 import { QuickSimPopover } from '../QuickSimPopover';
+import * as boardControls from '../McuBoardCard';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -45,6 +46,23 @@ afterEach(() => {
 });
 
 describe('MCU controls', () => {
+  it('updates the live MCU readout without rebuilding the board controls', async () => {
+    store().patchCapabilities({ isElectronShell: true, localEngineConnected: true, availableMcuBackends: ['qemu'] });
+    store().setControlSource('mcu');
+    store().setMcuRuntime({ phase: 'running' });
+    const sort = vi.spyOn(boardControls, 'sortMcuBoardsUpperFirst');
+    await mount('en-US');
+    expect(sort).toHaveBeenCalled();
+    sort.mockClear();
+    act(() => store().setMcuRuntime({ rtf: 0.91, loadPct: 88, systemCpuPct: 73 }));
+    expect(document.querySelector('[data-mcu-header-rate]')?.textContent).toBe('0.91×');
+    expect(document.querySelector('[data-mcu-header-load]')?.textContent).toContain('88%');
+    expect(document.querySelector('[data-mcu-header-cpu]')?.textContent).toBe('CPU 73%');
+    expect(sort).not.toHaveBeenCalled();
+    act(() => store().setMcuRuntime({ phase: 'error', error: 'test failure' }));
+    expect(document.querySelector('[data-mcu-error-banner]')?.textContent).toContain('test failure');
+  });
+
   it('keeps browser handoff actions on the disabled simulation button', async () => {
     const launchLocalEngine = vi.fn();
     const openDesktopDownload = vi.fn();

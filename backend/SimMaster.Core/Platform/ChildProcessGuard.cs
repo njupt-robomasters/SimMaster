@@ -93,6 +93,57 @@ public static class ChildProcessGuard
         { log?.Invoke(e.Message); }
     }
 
+    // The reader belongs to this pump until EOF. On Windows .NET 8 redirects
+    // stdout/stderr to synchronous files. ReadLineAsync on each of them would
+    // park a pool worker for the lifetime of the child, starving socket accepts.
+    // Keep true asynchronous pipes on their native completion path.
+    public static Task DrainLinesAsync(StreamReader reader, Action<string> receive)
+    {
+        if (reader.BaseStream is FileStream { IsAsync: false })
+        {
+            return Task.Factory.StartNew(() =>
+            {
+                using (reader)
+                    while (reader.ReadLine() is { } line) receive(line);
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+        return ReadPipeAsync();
+
+        async Task ReadPipeAsync()
+        {
+            using (reader)
+                while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line) receive(line);
+        }
+    }
+
+    // On Windows Process.Refresh + WorkingSet64 can rebuild the system process
+    // snapshot. The lockstep worker only needs RSS for a single, known child.
+    public static long ReadWorkingSetBytes(Process process)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            process.Refresh();
+            return process.WorkingSet64;
+        }
+        if (!K32GetProcessMemoryInfo(process.SafeHandle, out var counters, Marshal.SizeOf<ProcessMemoryCounters>()))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        return checked((long)counters.WorkingSetSize);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessMemoryCounters
+    {
+        public uint Size, PageFaultCount;
+        public nuint PeakWorkingSetSize, WorkingSetSize;
+        public nuint QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage;
+        public nuint QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage;
+        public nuint PagefileUsage, PeakPagefileUsage;
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern bool K32GetProcessMemoryInfo(SafeProcessHandle process,
+        out ProcessMemoryCounters counters, int size);
+
     // The non-inheritable job handle stays rooted for the lifetime of this host.
     private static SafeFileHandle CreateJob()
     {

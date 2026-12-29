@@ -40,6 +40,7 @@ static void arm_timer(void)
 
 static void receive(void *opaque)
 {
+    int64_t start = sm_stamp();
     int64_t now = sm_time_ns() / 1000;
     unsigned count = 0;
     while (count < delivery->len) {
@@ -62,6 +63,7 @@ static void receive(void *opaque)
     }
     g_array_remove_range(delivery, 0, count);
     arm_timer();
+    sm_elapsed(SM_RX, start);
 }
 
 void sm_can_start(void)
