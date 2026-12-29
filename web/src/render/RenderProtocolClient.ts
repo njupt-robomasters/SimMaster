@@ -40,13 +40,14 @@ export class RenderProtocolClient {
   private appearance: RobotAppearanceConfig = {};
   private initialCamera = '';
   private viewMode = 0;
+  private viewedRobotId?: number;
   private preview = false;
   private skipThrough = 0;
   private submittedAt = 0;
   private lastTick = 0;
   private lastProgress = 0;
   private sessionReady = false;
-  private presented = false;
+  private presented = 0;
   private stopped = false;
   private error?: Error;
   private status: RenderStatus;
@@ -274,11 +275,13 @@ export class RenderProtocolClient {
       this.acknowledged = this.cameraSeq;
       image = null;
     }
-    if (this.arena !== frame.arenaId || this.venue !== frame.venueId ||
+    const viewedRobotId = frame.viewedRobotId ?? frame.robots.find(robot => robot.isLocalPlayer)?.robotId;
+    if (this.arena !== frame.arenaId || this.venue !== frame.venueId || this.viewedRobotId !== viewedRobotId ||
         this.viewMode !== frame.cameraMode || this.preview !== this.quality.previewAimbotCamera) {
       // Still count old views towards flow control, but never reveal one for the incoming view.
       this.skipThrough = this.cameraSeq;
       this.viewMode = frame.cameraMode;
+      this.viewedRobotId = viewedRobotId;
       this.preview = this.quality.previewAimbotCamera;
     }
     if (image && image.cameraSeq <= this.skipThrough) image = null;
@@ -321,9 +324,14 @@ export class RenderProtocolClient {
     return image;
   }
 
+  get hasCurrentView(): boolean {
+    return this.presented > this.skipThrough;
+  }
+
   confirmPresentation(): void {
-    if (this.presented) return;
-    this.presented = true;
+    const first = !this.presented;
+    this.presented = this.acknowledged;
+    if (!first) return;
     this.publish({ startupStage: 'ready', startupProgress: 1, startupCurrent: null, startupTotal: null });
   }
 

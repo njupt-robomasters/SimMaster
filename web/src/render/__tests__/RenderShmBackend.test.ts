@@ -113,6 +113,36 @@ describe('Render Protocol v2', () => {
     backend.dispose();
   });
 
+  it.each([1, 2] as const)('waits for the viewed robot when seat or spectator targets change in mode %i', async mode => {
+    const { peer, backend, render, frame, ctx } = await setup();
+    vi.spyOn(performance, 'now').mockReturnValue(10);
+    frame.cameraMode = mode;
+    frame.viewedRobotId = 3;
+    render();
+    peer.ready();
+    for (const [seq, target] of [[1, 4], [2, 103]]) {
+      frame.viewedRobotId = target;
+      peer.image(seq);
+      render();
+      expect(backend.hasPresentedFrame()).toBe(false);
+      expect(ctx.putImageData).not.toHaveBeenCalled();
+      expect(peer.scenes.at(-1)?.getUint32(8, true)).toBe(seq + 1);
+    }
+    peer.image(3);
+    render();
+    expect(backend.hasPresentedFrame()).toBe(true);
+    frame.viewedRobotId = 3;
+    peer.image(4);
+    render();
+    expect(backend.hasPresentedFrame()).toBe(false);
+    expect(ctx.putImageData).toHaveBeenCalledOnce();
+    peer.image(5);
+    render();
+    expect(backend.hasPresentedFrame()).toBe(true);
+    expect(ctx.putImageData).toHaveBeenCalledTimes(2);
+    backend.dispose();
+  });
+
   it('waits for the requested camera when the preview changes in the first display interval', async () => {
     const { peer, backend, render, frame, ctx } = await setup();
     frame.industrialCamera = frame.mainCamera;

@@ -99,7 +99,7 @@ export class RenderShmBackend implements IRenderBackend {
   }
 
   hasPresentedFrame(): boolean {
-    return !this.waitingFor && !this.failure && !this.lifetime.signal.aborted && this.presented > 0 &&
+    return !this.waitingFor && !this.failure && !this.lifetime.signal.aborted && this.protocol?.hasCurrentView === true &&
       !this.replay && (!this.blitter || this.blitter.ready);
   }
 

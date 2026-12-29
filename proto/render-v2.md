@@ -18,7 +18,7 @@
 - `load.progress` 包含阶段 `stage`、0..1 的 `progress` 及可选的 `current,total,coldCompile,label`。计数从 0 开始。只有客户端将匹配图像画至目标画布后才能将视口标为就绪。
 - `frame.stats` 包含 `fps,renderWorkMs,frameIntervalP95Ms,frameIntervalP99Ms,onePercentLowFps`。没有可靠读数时省略 `gpuUtilizationPct,vramUsedMb`。
 - `render.rayFallback` 携带 `reason,hwRtCapable=false` 及实际生效的 `rayTracing`（`simulated` 或 `off`）。客户端展示本次会话的实际模式，保留下一次选卡时的用户偏好。`session.error.message` 报告会话错误。
-- 同一主控切换时旧、新视口可各持有一条通道。`cameraSeq` 单调递增。新视口首先等待首帧的指定相机回读，此后收到序号 N 可确认所有序号不大于 N 的在途帧。切换场景或画面传输会废弃旧的在途图像。新视口失败或超时保留旧画面。退役时仅向该会话发送 `session.shutdown` 并关闭其通道。
+- 同一主控切换时旧、新视口可各持有一条通道。`cameraSeq` 单调递增。新视口首先等待首帧的指定相机回读，此后收到序号 N 可确认所有序号不大于 N 的在途帧。切换场景、画面传输、相机模式或跟拍对象会废弃旧的在途图像。新视口失败或超时保留旧画面。退役时仅向该会话发送 `session.shutdown` 并关闭其通道。
 
 ## SRF2 二进制场景
 
@@ -28,9 +28,11 @@
 | --- | --- |
 | 帧头 | u32 0x32465253、u32 switchEpoch、u32 cameraSeq、u8 cameraMode、u8 hasSensor、u16 robotCount、f64 仿真毫秒 |
 | 主相机及可选副相机 | 每台含眼位、目标、上向量各 xyz，随后 f32 视场角、近裁剪、远裁剪 |
-| 机器人，最多 64 | u16 官方编号、u8 标志（bit0 蓝、bit1 本机、bit2 存活）、u8 贴纸号、u8 灯条状态、车型字符串、位置 xyz、四元数 xyzw、f32 HP/上限/比例/复活进度/云台 yaw/pitch、u8 关节数和各关节名称字符串及 f32 值 |
+| 机器人，最多 64 | u16 官方编号、u8 标志（bit0 蓝、bit1 本机、bit2 存活、bit3 主视角和工业相机挂点机体）、u8 贴纸号、u8 灯条状态、车型字符串、位置 xyz、四元数 xyzw、f32 HP/上限/比例/复活进度/云台 yaw/pitch、u8 关节数和各关节名称字符串及 f32 值 |
 | 弹丸 | u16 静止槽总数（最多 1500）、u16 更新数（最多 8192），每次更新含 u16 槽号、u8 口径 17 或 42、u8 是否发光、位置 xyz。飞行弹槽号 65535 并带速度 xyz |
 | 道具 | 字符串承载 `PropState::applyJson` 的权威快照，空串保留上帧 |
+
+观战时 bit1 始终为零。FPV 和工业预览依 bit3 隐藏对应机体的遮挡部件，无操作权限变更。
 
 仅在保证顺序交付时编码增量。跳过发送的帧不能推进增量基线。接收端可合并绘制，必须依次应用所有已收更新。
 
