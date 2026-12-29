@@ -222,6 +222,8 @@ export class UnifiedMultiplayerManager {
         canVoteOnRejoin: (peer, roomId) => this.peerAuth.answeredChallenge(peer, roomId),
         canAssumeAuthority: () => this.joinConfirmedByHost && this.hasVerifiedLocalMember(),
         shouldApplyCheckpoint: (cp) => this.acceptJoinCheckpoint(cp),
+        onHostInterrupted: member => this.interruptedSeats.set(member.robotId, { publicPlayerId: member.publicPlayerId }),
+        restoreInterruptedSeats: members => this.restoreInterruptedSeats(members),
         // Keep ordered admission, ownership proofs and checkpoints on their existing Ch3 path.
         sendControlFrame: (ch, bytes, target) => this.sendRawChannelBytes(ch, bytes, target, ch !== 3),
         requestIceRestart: ids => this.recoverPeerLinks(ids),

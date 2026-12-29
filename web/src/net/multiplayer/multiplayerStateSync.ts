@@ -332,6 +332,8 @@ export function createMigrationControllerCallbacks(deps: {
   canVoteOnRejoin?: (peer: string, roomId: string) => boolean;
   canAssumeAuthority?: () => boolean;
   shouldApplyCheckpoint?: (cp: AuthoritativeRoomCheckpoint) => boolean;
+  onHostInterrupted?: (member: RoomMemberView) => void;
+  restoreInterruptedSeats?: (members: RoomMemberView[]) => void;
   sendControlFrame: (ch: 0 | 1 | 2 | 3, bytes: Uint8Array, target?: string) => void;
   requestIceRestart: (ids: string[]) => void;
   recordWorldSequence: (seq: number) => void;
@@ -352,6 +354,8 @@ export function createMigrationControllerCallbacks(deps: {
     getConnectedPeerIds: deps.getConnectedPeerIds,
     canVoteOnRejoin: deps.canVoteOnRejoin,
     canAssumeAuthority: deps.canAssumeAuthority,
+    onHostInterrupted: deps.onHostInterrupted,
+    restoreInterruptedSeats: deps.restoreInterruptedSeats,
     getLocalHasEngine: () => deps.getCapabilities().localEngineConnected,
     getMemberCount: () => deps.getSnapshot().members.filter((m) => m.isOnline && m.isVerifiedIdentity).length,
     getMetaRevision: () => deps.stateSync.getAuthorityFence().metaRevision,

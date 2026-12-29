@@ -710,6 +710,9 @@ export class OwnerReturnVerifier {
       newActingHostPublicId: state.originalHostPublicId,
       newActingHostDisplayName: msg.response.proof.displayName,
     });
+    // An owner proof may finish before ordinary room admission. Apply the
+    // same seat checks before publishing the first handover checkpoint.
+    ops.callbacks.restoreInterruptedSeats?.(handoverCheckpoint.members);
     if (handoverCheckpoint.electorate) {
       const roster = handoverCheckpoint.electorate;
       handoverCheckpoint.electorate = replaceVoter(roster, state.originalHostPublicId, fromPeerId);

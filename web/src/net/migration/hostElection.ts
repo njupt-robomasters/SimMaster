@@ -686,6 +686,11 @@ export function assumeActingHostAuthority(
     newActingHostDisplayName: localIdentity?.displayName,
   });
   if (prevHost && prevHost !== state.selfPeerId) {
+    // The transport can remove the old holder before the election completes.
+    // Preserve the last confirmed seat without keeping it occupied.
+    const departed = checkpoint.members.find(m => m.peerId === prevHost && m.isVerifiedIdentity) ??
+      state.latestCheckpoint?.members.find(m => m.peerId === prevHost && m.isVerifiedIdentity);
+    if (departed?.isOnline && departed.role === 0 && departed.robotId > 0) ops.callbacks.onHostInterrupted?.(departed);
     checkpoint.members = checkpoint.members.filter((m) => m.peerId !== prevHost);
   }
 

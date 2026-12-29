@@ -1711,8 +1711,10 @@ export function bindMultiplayerStoreSync(
           stForSeat.selectedRobotId > 0 &&
           !isRobotSeatAvailableInArena(mpSnap.arenaId, stForSeat.selectedRobotId, mpSnap.rules),
       );
-      // A healed partition can retain a majority-side driver in our previous seat.
-      const reassignedSeat = mpSnap.isHost && selfMember?.isVerifiedIdentity && selfMember.role === 1 &&
+      // A returning owner may be eligible to drive (role 0) but have no seat.
+      // Keep the majority-side driver and detach our obsolete local body.
+      const reassignedSeat = mpSnap.isHost && selfMember?.isVerifiedIdentity &&
+        (selfMember.role === 1 || !selfMember.robotId) &&
         stForSeat.selectedRobotId > 0 && mpSnap.members.some((member) => member.isOnline && member.isVerifiedIdentity &&
           member.role === 0 && member.robotId === stForSeat.selectedRobotId);
       if (freshSeatReject || directControlRevoked || seatDisallowedInRoom || reassignedSeat) {

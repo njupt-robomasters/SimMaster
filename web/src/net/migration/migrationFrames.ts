@@ -103,6 +103,8 @@ export interface HostMigrationControllerCallbacks {
   getMetaRevision?: () => number;
   captureCheckpointState: () => CheckpointCapturePayload;
   applyCheckpointState: (checkpoint: AuthoritativeRoomCheckpoint) => void;
+  onHostInterrupted?: (member: RoomMemberView) => void;
+  restoreInterruptedSeats?: (members: RoomMemberView[]) => void;
   onAuthorityChanged?: (snapshot: HostMigrationSnapshot, isLocalActingHost: boolean) => void;
   onMigrationEvent?: (event: HostMigrationEvent) => void;
   onRequestIceRestart?: (unreachablePeerIds: string[]) => void;

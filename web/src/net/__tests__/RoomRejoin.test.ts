@@ -1,7 +1,9 @@
 import { ParticipantPresence } from '../multiplayer/ParticipantPresence';
 import { formatParticipantNotice } from '@/i18n/formatRefereeNotice';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { IdentityService } from '@/identity/IdentityService';
+import { bindMultiplayerStoreSync } from '@/app/runtime/RuntimeCommandRegistrar';
+import { useAppStore } from '@/store';
 import { WebLocalSession } from '@/sim/WebLocalSession';
 import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
 import type { FireShotMsg, HitReportMsg, RestingShotsMsg } from '../ProtoCodec';
@@ -405,6 +407,27 @@ describe('Automatic room rejoin', () => {
     expect(guest.mp.getSnapshot().isHost).toBe(false);
   });
 
+  it('restores a disconnected owner’s free driver seat after the deputy removes the old peer', async () => {
+    const { host, guest, bus, rejoin, advance, addWitness } = await room();
+    const witness = await addWitness();
+    expect(member(guest.mp, 'host-A')?.robotId).toBe(3);
+    bus.endpoints.delete('host-A');
+    advance(2300);
+    for (const peer of ['peer-B', 'witness']) {
+      for (const leave of bus.endpoints.get(peer)!.leaveListeners) leave('host-A');
+    }
+    await vi.waitFor(() => expect(guest.mp.getSnapshot().isHost).toBe(true));
+    expect(member(guest.mp, 'host-A')).toBeUndefined();
+    const owner = await rejoin('owner-back', host.id);
+    await vi.waitFor(() => {
+      expect(owner.getSnapshot().isHost).toBe(true);
+      for (const mp of [owner, guest.mp, witness]) {
+        expect(member(mp, 'owner-back')).toMatchObject({ robotId: 3, role: 0, isVerifiedIdentity: true });
+        expect(mp.getSnapshot().members.filter(m => m.robotId === 3)).toHaveLength(1);
+      }
+    });
+  });
+
   it('expires a lost owner peer without stealing its successor’s seat or leaving a duplicate UID after refresh', async () => {
     const { host, guest, bus, rejoin, advance, addWitness } = await room();
     const witness = await addWitness();
@@ -423,6 +446,22 @@ describe('Automatic room rejoin', () => {
     expect(guest.mp.selectSeat(3, 0).ok).toBe(true);
     const returned = await rejoin('owner-new', host.id);
     await vi.waitFor(() => expect(returned.getSnapshot().isHost).toBe(true));
+    const session = new WebLocalSession({ enableWasmWorker: false });
+    onTestFinished(() => {
+      session.dispose();
+      useAppStore.getState().resetStore();
+    });
+    await session.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', 3);
+    const store = useAppStore.getState();
+    store.setPlayerSelection({ arenaId: session.getArenaId(), venueId: 'default_studio', team: 'red', robotId: 3 });
+    store.setScreen('arena');
+    bindMultiplayerStoreSync(returned, undefined, session);
+    expect(returned.setReady(true)).toBe(true);
+    await vi.waitFor(() => expect(useAppStore.getState()).toMatchObject({
+      selectedTeam: 'spectator', selectedRobotId: 0, cameraMode: 3,
+    }));
+    expect(session.isSpectatorMode()).toBe(true);
+    expect(session.getLocalRobotId()).toBe(0);
     expect(returned.selectSeat(3, 0).ok).toBe(false);
     for (const mp of [returned, guest.mp]) {
       expect(member(mp, 'peer-B')?.robotId).toBe(3);
