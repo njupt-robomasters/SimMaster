@@ -9,7 +9,6 @@ import {
   distanceVec3,
   dotVec3,
   lengthSqVec3,
-  lerpVec3,
   normalizeVec3,
   scaleVec3,
   subVec3,
@@ -25,6 +24,7 @@ import {
   type ProjectileAmmoType,
 } from './ballisticKinematics';
 import { predictArmorPlateFrame } from './combatTargetBuilders';
+import { trySolveBallisticPitch } from './AutoAimPitch';
 
 /** Official 4:3 Auto-Aim horizontal FOV default (45°, Hikrobot MV-CS016-10UC + 6 mm lens). */
 export const DEFAULT_AUTO_AIM_FOV_DEG = 45.0;
@@ -36,6 +36,8 @@ export type AutoAimLineOfSightQuery = (
   targetId: number,
   armorId: number,
 ) => boolean;
+
+type PlateSeed = Pick<AutoAimSolution, 'targetId' | 'armorId' | 'pitchRad' | 'flightTimeSeconds'>;
 
 export interface AutoAimRequest {
   shooterId: number;
@@ -54,6 +56,8 @@ export interface AutoAimRequest {
   maxPitchRad?: number;
   targets: readonly CombatTarget[];
   preferredTargetId?: number | null;
+  /** Seed only. A different plate or an unverified local solution uses the full search. */
+  previousSolutions?: readonly PlateSeed[];
   mode?: 'off' | 'enemy' | 'both';
   settings?: BallisticsSettings;
   hasClearLineOfSight?: AutoAimLineOfSightQuery;
@@ -72,11 +76,8 @@ export interface AutoAimSolution {
   firePermitted: boolean;
 }
 
-const AUTO_AIM_MAX_FLIGHT_SEC = 4.0;
 const AUTO_AIM_INTERCEPT_ITERS = 8;
 const AUTO_AIM_CONVERGENCE_M = 0.015;
-const PITCH_SEARCH_MIN_RAD = -0.6;
-const PITCH_SEARCH_MAX_RAD = 1.42;
 
 /**
  * Computes shooter-side ballistic lead Auto-Aim solution compensating:
@@ -87,6 +88,11 @@ const PITCH_SEARCH_MAX_RAD = 1.42;
  * - 150 ms Power Rune blanking lock hold (never jumps onto Base/Outpost while rune group cycles)
  */
 export function computeAutoAimSolution(request: AutoAimRequest): AutoAimSolution | null {
+  return computeAutoAimCandidates(request)[0] ?? null;
+}
+
+/** Keep all solvable plates on the same target as seeds, including both lit large-rune blades. */
+export function computeAutoAimCandidates(request: AutoAimRequest): AutoAimSolution[] {
   const mode = request.mode ?? 'enemy';
   if (
     mode === 'off' ||
@@ -94,7 +100,7 @@ export function computeAutoAimSolution(request: AutoAimRequest): AutoAimSolution
     !Number.isFinite(request.projectileSpeedMps) ||
     lengthSqVec3(request.cameraForward) < 1e-8
   ) {
-    return null;
+    return [];
   }
 
   // Power Rune 150 ms blanking / second-arm dark window lock hold (matches IdealAutoAimer.cs:93-95):
@@ -109,7 +115,7 @@ export function computeAutoAimSolution(request: AutoAimRequest): AutoAimSolution
         ((t.litMask ?? 0) === 0 || Boolean(t.runeBlanking)),
     )
   ) {
-    return null;
+    return [];
   }
 
   const settings = request.settings ?? DEFAULT_BALLISTICS_SETTINGS;
@@ -145,16 +151,16 @@ export function computeAutoAimSolution(request: AutoAimRequest): AutoAimSolution
   const shooterTeamIsRed = request.shooterId < 100;
   const candidates: AutoAimSolution[] = [];
 
-  for (const target of request.targets) {
+  const consider = (target: CombatTarget): void => {
     if (!target.isAlive || target.targetId === request.shooterId || target.armorPlates.length === 0) {
-      continue;
+      return;
     }
     if (target.kind === 'power-rune-blade') {
       const expectedRuneId = shooterTeamIsRed ? 12 : 112;
-      if (!target.litMask || target.targetId !== expectedRuneId) continue;
+      if (!target.litMask || target.targetId !== expectedRuneId) return;
     } else if (mode === 'enemy') {
       const isEnemy = target.isEnemy ?? (target.team === 'red') !== shooterTeamIsRed;
-      if (!isEnemy) continue;
+      if (!isEnemy) return;
     }
 
     for (const plate of target.armorPlates) {
@@ -176,7 +182,13 @@ export function computeAutoAimSolution(request: AutoAimRequest): AutoAimSolution
         continue;
       }
 
-      const solved = solvePlateIntercept(request, target, plate, frameNow.center, settings);
+      const hint = request.previousSolutions?.find(
+        (seed) => seed.targetId === target.targetId && seed.armorId === plate.armorId,
+      );
+      const local = hint
+        ? solvePlateIntercept(request, target, plate, frameNow.center, settings, hint)
+        : null;
+      const solved = local ?? solvePlateIntercept(request, target, plate, frameNow.center, settings);
       if (!solved) continue;
 
       const aimDir = normalizeVec3(subVec3(solved.predictedHitPosition, fovOrigin));
@@ -194,16 +206,17 @@ export function computeAutoAimSolution(request: AutoAimRequest): AutoAimSolution
         firePermitted: true,
       });
     }
+  };
+
+  const preferred = request.preferredTargetId == null
+    ? undefined
+    : request.targets.find((target) => target.targetId === request.preferredTargetId);
+  if (preferred) consider(preferred);
+  if (candidates.length === 0) {
+    for (const target of request.targets) if (target !== preferred) consider(target);
   }
-
-  if (candidates.length === 0) return null;
-
+  if (candidates.length === 0) return [];
   candidates.sort((a, b) => {
-    if (request.preferredTargetId !== undefined && request.preferredTargetId !== null) {
-      const ap = a.targetId === request.preferredTargetId ? 0 : 1;
-      const bp = b.targetId === request.preferredTargetId ? 0 : 1;
-      if (ap !== bp) return ap - bp;
-    }
     if (a.screenCenterAngleRad !== b.screenCenterAngleRad) {
       return a.screenCenterAngleRad - b.screenCenterAngleRad;
     }
@@ -213,7 +226,7 @@ export function computeAutoAimSolution(request: AutoAimRequest): AutoAimSolution
     return a.armorId - b.armorId;
   });
 
-  return candidates[0];
+  return candidates;
 }
 
 function solvePlateIntercept(
@@ -222,6 +235,7 @@ function solvePlateIntercept(
   plate: CombatTarget['armorPlates'][number],
   initialCenter: Vec3Tuple,
   settings: BallisticsSettings,
+  hint?: PlateSeed,
 ): {
   yawRad: number;
   pitchRad: number;
@@ -231,9 +245,17 @@ function solvePlateIntercept(
 } | null {
   const ammoType: ProjectileAmmoType = request.ammoType ?? '17mm';
   let muzzle = request.muzzlePosition;
-  let flightTime = distanceVec3(muzzle, initialCenter) / request.projectileSpeedMps;
+  const nominalTime = distanceVec3(muzzle, initialCenter) / request.projectileSpeedMps;
+  const minFacing =
+    target.kind === 'base-armor' ? -0.25 : target.kind === 'outpost-armor' ? 0.25 : 0.2;
+  // Do not let a seed skip the original approaching/leaving plate test on spinning targets.
+  if (hint) {
+    const initial = predictArmorPlateFrame(target, plate, nominalTime);
+    if (dotVec3(initial.normal, normalizeVec3(subVec3(muzzle, initial.center))) < minFacing) return null;
+  }
+  let flightTime = hint?.flightTimeSeconds ?? nominalTime;
   let yaw = 0;
-  let pitch = 0;
+  let pitch = hint?.pitchRad ?? 0;
   let missDistanceM = Number.POSITIVE_INFINITY;
   let impactVel = vec3(0, 0, 0);
   let predictedPos = initialCenter;
@@ -248,8 +270,6 @@ function solvePlateIntercept(
     if (hDist < 1e-4) break;
 
     const toShooter = normalizeVec3(subVec3(muzzle, predictedPos));
-    const minFacing =
-      target.kind === 'base-armor' ? -0.25 : target.kind === 'outpost-armor' ? 0.25 : 0.2;
     if (dotVec3(frameAtT.normal, toShooter) < minFacing) break;
 
     const nextYaw = Math.atan2(rel.y, rel.x);
@@ -260,6 +280,7 @@ function solvePlateIntercept(
       nextYaw,
       settings,
       ammoType,
+      hint ? pitch : undefined,
     );
     if (!pitchSolved) break;
 
@@ -371,120 +392,4 @@ export function hasClearParabolicPath(
   }
 
   return query(segStart, hitPosition, targetId, armorId);
-}
-
-function trySolveBallisticPitch(
-  horizontalDist: number,
-  verticalDist: number,
-  launchSpeed: number,
-  yawRad: number,
-  settings: BallisticsSettings,
-  ammoType: ProjectileAmmoType = '17mm',
-): { pitchRad: number; flightTimeSec: number; impactPos: Vec3Tuple; impactVel: Vec3Tuple } | null {
-  const samples = 32;
-  let hasPrev = false;
-  let prevPitch = PITCH_SEARCH_MIN_RAD;
-  let prevErr = 0;
-
-  for (let i = 0; i <= samples; i++) {
-    const currentPitch =
-      PITCH_SEARCH_MIN_RAD + ((PITCH_SEARCH_MAX_RAD - PITCH_SEARCH_MIN_RAD) * i) / samples;
-    const res = tryHeightAtRange(currentPitch, horizontalDist, launchSpeed, yawRad, settings, ammoType);
-    if (!res) continue;
-
-    const err = res.height - verticalDist;
-    if (!hasPrev) {
-      hasPrev = true;
-      prevPitch = currentPitch;
-      prevErr = err;
-      if (Math.abs(err) < 0.00025) {
-        return {
-          pitchRad: currentPitch,
-          flightTimeSec: res.time,
-          impactPos: res.position,
-          impactVel: res.velocity,
-        };
-      }
-      continue;
-    }
-
-    if (Math.sign(prevErr) === Math.sign(err)) {
-      prevPitch = currentPitch;
-      prevErr = err;
-      continue;
-    }
-
-    let low = prevPitch;
-    let high = currentPitch;
-    let lowErr = prevErr;
-    let best = res;
-
-    for (let iter = 0; iter < 20; iter++) {
-      const mid = (low + high) * 0.5;
-      const midRes = tryHeightAtRange(mid, horizontalDist, launchSpeed, yawRad, settings, ammoType);
-      if (!midRes) {
-        high = mid;
-        continue;
-      }
-      best = midRes;
-      const midErr = midRes.height - verticalDist;
-      if (Math.abs(midErr) < 0.00025) {
-        low = high = mid;
-        break;
-      }
-      if (Math.sign(lowErr) === Math.sign(midErr)) {
-        low = mid;
-        lowErr = midErr;
-      } else {
-        high = mid;
-      }
-    }
-
-    return {
-      pitchRad: (low + high) * 0.5,
-      flightTimeSec: best.time,
-      impactPos: best.position,
-      impactVel: best.velocity,
-    };
-  }
-  return null;
-}
-
-function tryHeightAtRange(
-  pitchRad: number,
-  horizontalDist: number,
-  launchSpeed: number,
-  yawRad: number,
-  settings: BallisticsSettings,
-  ammoType: ProjectileAmmoType = '17mm',
-): { height: number; time: number; position: Vec3Tuple; velocity: Vec3Tuple } | null {
-  const hSpeed = launchSpeed * Math.cos(pitchRad);
-  let velocity = vec3(
-    hSpeed * Math.cos(yawRad),
-    hSpeed * Math.sin(yawRad),
-    launchSpeed * Math.sin(pitchRad),
-  );
-  let prev = vec3(0, 0, 0);
-  let elapsed = 0;
-  const steps = Math.floor(AUTO_AIM_MAX_FLIGHT_SEC / FIXED_BALLISTIC_STEP_SEC);
-
-  for (let i = 0; i < steps; i++) {
-    const stepped = stepBallisticKinematics(prev, velocity, FIXED_BALLISTIC_STEP_SEC, settings, ammoType);
-    elapsed += FIXED_BALLISTIC_STEP_SEC;
-    const horiz = Math.hypot(stepped.position.x, stepped.position.y);
-    if (horiz >= horizontalDist) {
-      const prevHoriz = Math.hypot(prev.x, prev.y);
-      const frac = clamp((horizontalDist - prevHoriz) / Math.max(1e-8, horiz - prevHoriz), 0, 1);
-      return {
-        height: lerpVec3(prev, stepped.position, frac).z,
-        time: elapsed - FIXED_BALLISTIC_STEP_SEC + frac * FIXED_BALLISTIC_STEP_SEC,
-        position: lerpVec3(prev, stepped.position, frac),
-        velocity: lerpVec3(velocity, stepped.velocity, frac),
-      };
-    }
-    if (stepped.position.z < -10 || lengthSqVec3(stepped.velocity) < 1e-6) return null;
-    prev = stepped.position;
-    velocity = stepped.velocity;
-  }
-  return null;
 }

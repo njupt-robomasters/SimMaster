@@ -2337,27 +2337,36 @@ export class WebLocalSession implements ISimulationSession {
       this.physics.setPropsState(this.propController.toRenderPropState(this.referee.getArenaPropState(), this.referee));
     }
 
+    // A new lit group clears the in-flight shot gate before this frame’s aim verification.
+    const localRuneSide =
+      this.localRobotId > 0 ? this.referee.getRuneSides()[this.localRobotId >= 100 ? 1 : 0] : null;
+    const currentRuneLitMask =
+      localRuneSide && localRuneSide.stage === RuneStage.Activating ? localRuneSide.lit : 0;
+    if (currentRuneLitMask !== this.pendingRuneMask) {
+      this.pendingRuneMask = 0;
+    }
+
     if (autoAimActive && localState && camOut.mounts) {
       const viewportAspect =
         typeof window !== 'undefined' && window.innerHeight > 0 && window.innerWidth > 0
           ? clamp(window.innerWidth / window.innerHeight, 0.5, 4.0)
           : 16 / 9;
-      const aimRes = this.autoAimer.update(
-        buildAutoAimUpdateParams(
-          localRobotDtSec,
-          this.localRobotId,
-          localState,
-          localManifest,
-          camOut.mounts,
-          this.parameters,
-          targets,
-          this.arenaId,
-          this.physics.getArenaCollider(),
-          camOut.mainCamera,
-          viewportAspect,
-          this.ballistics.config,
-        ),
+      const aimParams = buildAutoAimUpdateParams(
+        localRobotDtSec,
+        this.localRobotId,
+        localState,
+        localManifest,
+        camOut.mounts,
+        this.parameters,
+        targets,
+        this.arenaId,
+        this.physics.getArenaCollider(),
+        camOut.mainCamera,
+        viewportAspect,
+        this.ballistics.config,
       );
+      aimParams.suppressRuneFire = this.pendingRuneMask !== 0 && tick.worldClockSec < this.runeRetryClockSec;
+      const aimRes = this.autoAimer.update(aimParams);
       this.lastAutoAim = aimRes.solution;
       this.lastAutoAimTelemetry = aimRes.telemetry;
       if (aimRes.solution) {
@@ -2401,34 +2410,11 @@ export class WebLocalSession implements ISimulationSession {
       this.fireTriggerBufferSec = Math.max(0, this.fireTriggerBufferSec - localRobotDtSec);
       if (!firePrimaryPressed || !autoAimActive) this.semiAutoAutoAimArmed = false;
     }
-    // Native ArenaCombatController.cs:204,224,242 parity:
-    // Hold Auto-Aim bursts while a Power Rune shot is already in flight for the current `lit` mask
-    // AND while Auto-Aim is holding Power Rune lock across a 150ms blanking / second-arm dark window.
-    const localRuneSide =
-      this.localRobotId > 0 ? this.referee.getRuneSides()[this.localRobotId >= 100 ? 1 : 0] : null;
-    const currentRuneLitMask =
-      localRuneSide && localRuneSide.stage === RuneStage.Activating ? localRuneSide.lit : 0;
-    if (currentRuneLitMask !== this.pendingRuneMask) {
-      this.pendingRuneMask = 0;
-    }
-    const autoAimTargetingRune =
-      autoAimActive &&
-      (this.lastAutoAim?.kind === 'power-rune-blade' ||
-        this.lastAutoAimTelemetry.targetKind === 'power-rune-blade');
-    const runeBurstSuppressed =
-      autoAimTargetingRune &&
-      ((this.pendingRuneMask !== 0 && tick.worldClockSec < this.runeRetryClockSec) ||
-        this.lastAutoAim === null);
-    if (runeBurstSuppressed && this.lastAutoAim) {
-      this.lastAutoAim = { ...this.lastAutoAim, firePermitted: false };
-      this.lastAutoAimTelemetry = { ...this.lastAutoAimTelemetry, firePermitted: false };
-    }
     // Exact native CombatTargets.CanShoot parity: while auto-aim (RMB) is active, LMB MUST wait for
     // a locked target AND forward-ballistic firePermitted === true (never fire when unlocked or rune burst suppressed!).
     const autoAimFireAllowed =
       !autoAimActive ||
-      (!runeBurstSuppressed &&
-        Boolean(this.lastAutoAimTelemetry.locked && this.lastAutoAim?.firePermitted));
+      Boolean(this.lastAutoAimTelemetry.locked && this.lastAutoAim?.firePermitted);
     const triggerWantsFire = isSemiAuto
       ? this.fireTriggerBufferSec > 0 || (autoAimActive && this.semiAutoAutoAimArmed)
       : firePrimaryPressed;

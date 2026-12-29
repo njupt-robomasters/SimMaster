@@ -1,0 +1,276 @@
+import type { Vec3Tuple } from '@/contracts';
+import type { AutoAimMode } from '../types';
+import {
+  clamp, distanceSqVec3, distanceVec3, dotVec3, lengthSqVec3, lengthVec3, lerpVec3,
+  normalizeVec3, scaleVec3, subVec3, vec3,
+} from '../math3d';
+import {
+  DEFAULT_BALLISTICS_SETTINGS,
+  FIXED_BALLISTIC_STEP_SEC,
+  hasClearParabolicPath,
+  intersectRaySphere,
+  predictArmorPlateFrame,
+  stepBallisticKinematics,
+  type BallisticsSettings,
+  type CombatTarget,
+  type ProjectileAmmoType,
+} from '../combat/BallisticsEngine';
+
+const AUTO_AIM_MAX_FLIGHT_SEC = 4.0;
+const RUNE_TEN_RING_RADIUS_M = 0.015;
+
+export interface BallisticShotHit {
+  targetId: number;
+  armorId: number;
+  kind: CombatTarget['kind'];
+  worldPosition: Vec3Tuple;
+  flightTimeSec: number;
+  localXM: number;
+  localYM: number;
+}
+
+export type ClearLineOfSightQuery = (
+  from: Vec3Tuple,
+  to: Vec3Tuple,
+  targetId: number,
+  armorId: number,
+) => boolean;
+
+export interface WillBallisticShotHitParams {
+  shooterId: number;
+  muzzlePosition: Vec3Tuple;
+  muzzleForward: Vec3Tuple;
+  projectileSpeedMps: number;
+  ammoType?: ProjectileAmmoType;
+  targets: readonly CombatTarget[];
+  preferredTargetId?: number | null;
+  mode?: AutoAimMode;
+  settings?: BallisticsSettings;
+  maxFlightSec?: number;
+  hasClearLineOfSight?: ClearLineOfSightQuery;
+}
+
+export function isTargetEligible(target: CombatTarget, shooterId: number, mode: AutoAimMode): boolean {
+  if (!target.isAlive || target.targetId === shooterId || target.armorPlates.length === 0) {
+    return false;
+  }
+  const shooterIsRed = shooterId < 100;
+  if (target.kind === 'power-rune-blade') {
+    if (mode === 'off' || !target.litMask) return false;
+    const expectedRuneId = shooterIsRed ? 12 : 112;
+    return target.targetId === expectedRuneId;
+  }
+  if (mode === 'both') return true;
+  if (mode === 'enemy') {
+    return target.isEnemy ?? (target.team === 'red') !== shooterIsRed;
+  }
+  return false;
+}
+
+/**
+ * 1:1 TypeScript port of native `IdealAutoAimer.WillBallisticShotHit`:
+ * Simulates the exact fixed-step (1 ms) gravity + quadratic drag trajectory from the actual
+ * muzzle pose and approves firing only when the forward trajectory crosses inside an eligible
+ * armor plate's finite (width x height) front rectangle with valid normal speed and clear path.
+ * For Power Rune blades, strictly gates firing until impact lies inside the 10-ring (15 mm)
+ * with normal speed > 12 m/s before `hitDeadlineSec`.
+ */
+export function willBallisticShotHit(
+  params: WillBallisticShotHitParams,
+): BallisticShotHit | null {
+  const mode = params.mode ?? 'enemy';
+  if (
+    mode === 'off' ||
+    params.projectileSpeedMps <= 0 ||
+    !Number.isFinite(params.projectileSpeedMps) ||
+    lengthSqVec3(params.muzzleForward) < 1e-8 ||
+    params.targets.length === 0
+  ) {
+    return null;
+  }
+
+  const settings = params.settings ?? DEFAULT_BALLISTICS_SETTINGS;
+  const ammoType: ProjectileAmmoType = params.ammoType ?? '17mm';
+  const maxFlightSec = params.maxFlightSec ?? AUTO_AIM_MAX_FLIGHT_SEC;
+
+  const eligible: Array<{ target: CombatTarget; bound: number }> = [];
+  const blockingHulls: CombatTarget[] = [];
+  let maxRange = 0;
+
+  for (const target of params.targets) {
+    if (target.isAlive && target.targetId !== params.shooterId && target.hullRadiusM > 0) {
+      blockingHulls.push(target);
+    }
+    if (!isTargetEligible(target, params.shooterId, mode)) continue;
+    let maxPlateOffset = 0;
+    for (const plate of target.armorPlates) {
+      const r = lengthVec3(plate.localCenterM) + Math.max(plate.widthM, plate.heightM) * 0.75;
+      if (r > maxPlateOffset) maxPlateOffset = r;
+    }
+    const bound = maxPlateOffset + 0.35;
+    eligible.push({ target, bound });
+    const dist =
+      distanceVec3(params.muzzlePosition, target.position) +
+      bound +
+      lengthVec3(target.linearVelocity) * maxFlightSec;
+    if (dist > maxRange) maxRange = dist;
+  }
+
+  if (eligible.length === 0) return null;
+
+  if (params.preferredTargetId !== undefined && params.preferredTargetId !== null) {
+    const pref = params.preferredTargetId;
+    eligible.sort((a, b) => {
+      const ap = a.target.targetId === pref ? 0 : 1;
+      const bp = b.target.targetId === pref ? 0 : 1;
+      return ap - bp;
+    });
+  }
+
+  const maxRangeSq = maxRange * maxRange;
+  const maxSteps = Math.floor(maxFlightSec / FIXED_BALLISTIC_STEP_SEC);
+  let prevPos = params.muzzlePosition;
+  const initialVelocity = scaleVec3(normalizeVec3(params.muzzleForward), params.projectileSpeedMps);
+  let velocity = initialVelocity;
+  let elapsed = 0;
+  const odd = { position: vec3(0, 0, 0), velocity: vec3(0, 0, 0) };
+  const even = { position: vec3(0, 0, 0), velocity: vec3(0, 0, 0) };
+  const midPos = vec3(0, 0, 0);
+  const seg = vec3(0, 0, 0);
+  const center = vec3(0, 0, 0);
+
+  for (let step = 0; step < maxSteps; step++) {
+    const stepped = stepBallisticKinematics(
+      prevPos, velocity, FIXED_BALLISTIC_STEP_SEC, settings, ammoType, step % 2 ? odd : even,
+    );
+    const nextPos = stepped.position;
+    const nextVel = stepped.velocity;
+    const nextTime = elapsed + FIXED_BALLISTIC_STEP_SEC;
+    seg.x = nextPos.x - prevPos.x;
+    seg.y = nextPos.y - prevPos.y;
+    seg.z = nextPos.z - prevPos.z;
+    const stepLen = lengthVec3(seg);
+    midPos.x = (prevPos.x + nextPos.x) * 0.5;
+    midPos.y = (prevPos.y + nextPos.y) * 0.5;
+    midPos.z = (prevPos.z + nextPos.z) * 0.5;
+    const midTime = elapsed + FIXED_BALLISTIC_STEP_SEC * 0.5;
+
+    // Find earliest hull hit by any non-shooter obstacle for occlusion check
+    let earliestHullFrac = Number.POSITIVE_INFINITY;
+    let earliestHullTargetId = -1;
+    for (const blocker of blockingHulls) {
+      center.x = blocker.position.x + blocker.linearVelocity.x * midTime;
+      center.y = blocker.position.y + blocker.linearVelocity.y * midTime;
+      center.z = blocker.position.z + blocker.linearVelocity.z * midTime + blocker.hullHeightM * 0.35;
+      const cullR = blocker.hullRadiusM + stepLen + 0.05;
+      if (distanceSqVec3(midPos, center) > cullR * cullR) continue;
+      const frac = intersectRaySphere(prevPos, seg, center, blocker.hullRadiusM);
+      if (frac !== null && frac < earliestHullFrac) {
+        earliestHullFrac = frac;
+        earliestHullTargetId = blocker.targetId;
+      }
+    }
+
+    for (let ti = 0; ti < eligible.length; ti++) {
+      const { target, bound } = eligible[ti];
+      center.x = target.position.x + target.linearVelocity.x * midTime;
+      center.y = target.position.y + target.linearVelocity.y * midTime;
+      center.z = target.position.z + target.linearVelocity.z * midTime;
+      const cullR = bound + stepLen;
+      if (distanceSqVec3(midPos, center) > cullR * cullR) continue;
+
+      for (const plate of target.armorPlates) {
+        if (
+          target.kind === 'power-rune-blade' &&
+          ((target.litMask ?? 0) & (1 << plate.armorId)) === 0
+        ) {
+          continue;
+        }
+        const f0 = predictArmorPlateFrame(target, plate, elapsed);
+        const f1 = predictArmorPlateFrame(target, plate, nextTime);
+        const d0 = dotVec3(subVec3(prevPos, f0.center), f0.normal);
+        const d1 = dotVec3(subVec3(nextPos, f1.center), f1.normal);
+        const delta = d0 - d1;
+        if (d0 < -1e-4 || d1 > 1e-4 || delta <= 1e-7) continue;
+
+        const frac = clamp(d0 / delta, 0, 1);
+        // Occluded by another robot's hull strictly before reaching this armor plate
+        if (earliestHullTargetId !== -1 && earliestHullTargetId !== target.targetId && earliestHullFrac < frac) {
+          continue;
+        }
+
+        const tHit = elapsed + frac * FIXED_BALLISTIC_STEP_SEC;
+        const hitPos = lerpVec3(prevPos, nextPos, frac);
+        const fHit = predictArmorPlateFrame(target, plate, tHit);
+
+        if (dotVec3(nextVel, fHit.normal) >= -1e-3) continue;
+
+        const rel = subVec3(hitPos, fHit.center);
+        const localX = dotVec3(rel, fHit.right);
+        const localY = dotVec3(rel, fHit.up);
+        if (Math.abs(localX) > plate.widthM * 0.5 || Math.abs(localY) > plate.heightM * 0.5) {
+          continue;
+        }
+
+        // Power Rune 10-ring & deadline fire-control gate matching native IdealAutoAimer
+        if (target.kind === 'power-rune-blade') {
+          const deadline = target.hitDeadlineSec ?? Number.POSITIVE_INFINITY;
+          if (
+            tHit >= deadline ||
+            dotVec3(nextVel, fHit.normal) >= -12.0 ||
+            localX * localX + localY * localY > RUNE_TEN_RING_RADIUS_M * RUNE_TEN_RING_RADIUS_M
+          ) {
+            continue;
+          }
+        }
+
+        if (
+          params.hasClearLineOfSight &&
+          !hasClearParabolicPath(
+            params.muzzlePosition,
+            initialVelocity,
+            tHit,
+            hitPos,
+            target.targetId,
+            plate.armorId,
+            settings,
+            params.hasClearLineOfSight,
+            ammoType,
+          )
+        ) {
+          continue;
+        }
+
+        return {
+          targetId: target.targetId,
+          armorId: plate.armorId,
+          kind: target.kind,
+          worldPosition: hitPos,
+          flightTimeSec: tHit,
+          localXM: localX,
+          localYM: localY,
+        };
+      }
+    }
+
+    // If the projectile struck an intermediate non-target hull (or any other robot hull), stop trace
+    if (earliestHullTargetId !== -1) {
+      const hitTargetIsOnlyOther = !eligible.some((e) => e.target.targetId === earliestHullTargetId);
+      if (hitTargetIsOnlyOther) return null;
+    }
+
+    if (
+      nextPos.z < -10.0 ||
+      lengthSqVec3(nextVel) < 1e-6 ||
+      distanceSqVec3(params.muzzlePosition, nextPos) > maxRangeSq
+    ) {
+      break;
+    }
+
+    prevPos = nextPos;
+    velocity = nextVel;
+    elapsed = nextTime;
+  }
+
+  return null;
+}

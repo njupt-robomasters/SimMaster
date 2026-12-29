@@ -222,28 +222,29 @@ export function tangentialFrictionForAmmo(
   return ammoType === '42mm' ? settings.tangentialFriction42mm : settings.tangentialFriction;
 }
 
-/** Deterministic 1 ms gravity + quadratic aerodynamic drag integrator (Z-up meters). */
+/** Deterministic 1 ms gravity + quadratic aerodynamic drag integrator (Z-up meters).
+ * Supply scratch state in substep loops. The default returns independent vectors.
+ */
 export function stepBallisticKinematics(
   position: Vec3Tuple,
   velocity: Vec3Tuple,
   dt: number,
   settings: BallisticsSettings = DEFAULT_BALLISTICS_SETTINGS,
   ammoType: ProjectileAmmoType = '17mm',
+  output = { position: vec3(0, 0, 0), velocity: vec3(0, 0, 0) },
 ): { position: Vec3Tuple; velocity: Vec3Tuple } {
   const speed = lengthVec3(velocity);
   const k = dragFactorForAmmo(ammoType, settings);
   const dragFactor = speed > 0 ? -k * speed : 0;
-  const nextVel: Vec3Tuple = {
-    x: velocity.x + dragFactor * velocity.x * dt,
-    y: velocity.y + dragFactor * velocity.y * dt,
-    z: velocity.z + (dragFactor * velocity.z - settings.gravityMps2) * dt,
-  };
-  const nextPos: Vec3Tuple = {
-    x: position.x + nextVel.x * dt,
-    y: position.y + nextVel.y * dt,
-    z: position.z + nextVel.z * dt,
-  };
-  return { position: nextPos, velocity: nextVel };
+  const nextVel = output.velocity;
+  const nextPos = output.position;
+  nextVel.x = velocity.x + dragFactor * velocity.x * dt;
+  nextVel.y = velocity.y + dragFactor * velocity.y * dt;
+  nextVel.z = velocity.z + (dragFactor * velocity.z - settings.gravityMps2) * dt;
+  nextPos.x = position.x + nextVel.x * dt;
+  nextPos.y = position.y + nextVel.y * dt;
+  nextPos.z = position.z + nextVel.z * dt;
+  return output;
 }
 
 /**
