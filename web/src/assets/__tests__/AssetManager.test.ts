@@ -420,6 +420,8 @@ describe('AssetManager', () => {
     // Ended at 95% and did NOT emit null because clearOnComplete=false
     const nonNull = events.filter((e): e is AssetLoadProgress => e !== null);
     expect(nonNull[nonNull.length - 1]?.percent).toBe(95);
+    const readyFiles = nonNull.map(p => p.cachedFileCount + p.downloadedFileCount!);
+    expect([...new Set(readyFiles)]).toEqual([0, 1, 2, 3, 4, 5]);
     expect(events[events.length - 1]).not.toBeNull();
 
     // Second call with skipEmitWhenFullyCached=true emits ZERO progress events

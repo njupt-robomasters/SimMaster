@@ -75,6 +75,8 @@ export interface AssetLoadProgress {
   percent: number; // 0..100
   speedBytesPerSec: number;
   cachedFileCount: number;
+  /** Files successfully transferred and verified during this load, excluding cache hits. */
+  downloadedFileCount?: number;
   totalFileCount: number;
   /** Number of files refreshed because remote SHA-256 changed */
   updatedFileCount: number;
