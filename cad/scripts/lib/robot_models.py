@@ -222,7 +222,7 @@ class PackedModel:
             output.append(self.primitive(sections, material))
         self.doc['meshes'][index]['primitives'] = output
 
-    def save(self, target):
+    def save(self, output, profile):
         payloads = meshopt(self.streams, self.raw, encode=True)
         views = [v for v in self.doc['bufferViews'] if v['buffer'] == 1]
         for view, desc, chunk in zip(views, self.streams, payloads, strict=True):
@@ -231,6 +231,9 @@ class PackedModel:
                                dict(byteLength=len(self.raw), extensions={MESHOPT: dict(fallback=True)})]
         text = json.dumps(self.doc, separators=(',', ':')).encode()
         text += b' ' * (-len(text) % 4)
+        output.mkdir(exist_ok=True, parents=True)
+        target = asset_path(output, Path(profile['visualPath']).name)
+        table = asset_path(output, Path(profile['materialsPath']).name)
         size = 28 + len(text) + len(self.binary)
         if size > 25 * 1024 * 1024:
             raise ValueError(f'Robot GLB exceeds the asset size limit: {target}')
@@ -239,6 +242,8 @@ class PackedModel:
             stream.write(text)
             stream.write(struct.pack('<I4s', len(self.binary), b'BIN\0'))
             stream.write(self.binary)
+        table.write_text(json.dumps(self.slots, indent=2) + '\n', encoding='utf-8', newline='\n')
+        return target
 
 
 def _surface(primitives):
@@ -269,7 +274,7 @@ def same_surface(a, b):
     return np.array_equal(_oriented_faces(ids[:len(first)][x]), _oriented_faces(ids[len(first):][y]))
 
 
-def verify_model(source, result):
+def verify_model(source, result, *, additions=None):
     """Reopen the exported model and compare its surfaces in each rigid link."""
     for key in ('nodes', 'scenes', 'samplers', 'textures', 'images', 'extensionsRequired', 'extensionsUsed'):
         if source.doc.get(key) != result.doc.get(key):
@@ -287,6 +292,8 @@ def verify_model(source, result):
         raise ValueError('Material slots do not match the GLB')
     for index in source.nodes:
         a, b = list(source.primitives(index)), list(result.primitives(index))
+        if additions and index in additions:
+            a.append(additions[index])
         if not same_surface(a, b):
             raise ValueError(f'Changed geometry, normals or UV on {a[0].name}')
         for tag in WINDOWS:
@@ -309,11 +316,7 @@ def regroup(directory, output, report=None, verify=False):
         assigned = classify_link(meshes, model.profile, link, wheel=wheel, report=rows)
         packed.mesh(i, sources, assigned)
 
-    output.mkdir(exist_ok=True, parents=True)
-    destination = asset_path(output, Path(model.profile['visualPath']).name)
-    packed.save(destination)
-    table = asset_path(output, Path(model.profile['materialsPath']).name)
-    table.write_text(json.dumps(packed.slots, indent=2) + '\n', encoding='utf-8', newline='\n')
+    destination = packed.save(output, model.profile)
     if verify:
         verify_model(model, Model(directory, output))
     if report:

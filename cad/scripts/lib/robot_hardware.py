@@ -94,8 +94,33 @@ def auxiliary_cap(size):
     return 10 < size[0] < 12.5 and 34 < size[1] < 36 and 34 < size[2] < 40
 
 
-def transmitter_parts(parts, housings):
-    """Match both ends of the transmitter assembly, including the two detached cable plugs."""
+def cable_fits(points, body, plug):
+    """A 3.5 mm circular lead runs from an outlet in the body to a matching plug mouth."""
+    axis = np.argmax(body.size)
+    sign = np.sign(plug.center[axis] - body.center[axis])
+    height = points[:, axis] * sign
+    outlet = sign * body.center[axis] + body.size[axis] * .5
+    mouth = sign * plug.center[axis] - plug.size[axis] * .5
+    if abs(height.min() - outlet) > 3.5 or abs(height.max() - mouth) > 1.5:
+        return False
+    plane = np.arange(3) != axis
+    for limit, parent in [(height.min(), body), (height.max(), plug)]:
+        end = points[abs(height - limit) < .15][:, plane]
+        center = (end.min(axis=0) + end.max(axis=0)) * .5
+        radius = np.linalg.norm(end - center, axis=1)
+        if (radius > .1).sum() < 8 or np.max(abs(radius[radius > .1] - 1.75)) > .15:
+            return False
+        distance = abs(center - parent.center[plane])
+        if parent is plug:
+            if np.linalg.norm(distance) > 1.5:
+                return False
+        elif np.any(distance > body.size[plane] * .5):
+            return False
+    return True
+
+
+def transmitter_parts(parts, housings, meshes):
+    """Identify the transmitter's two plugs before considering any connecting leads."""
     for body in [p for p in housings if p.reason == 'video transmitter']:
         plugs = []
         axis = np.argmax(body.size)
@@ -115,6 +140,18 @@ def transmitter_parts(parts, housings):
             for plug in plugs:
                 plug.group, plug.reason = 'armor_body', 'transmitter cable plug'
                 housings.append(plug)
+            leads = [[], []]
+            for part in parts:
+                if part.group or part.size[axis] < 15 or np.sort(part.size)[1] > 10:
+                    continue
+                _, points, faces = meshes[part.primitive]
+                vertices = points[np.unique(faces[part.faces])]
+                for plug, matches in zip(plugs, leads):
+                    if cable_fits(vertices, body, plug):
+                        matches.append(part)
+            if all(len(pair) == 1 for pair in leads):
+                for pair in leads:
+                    pair[0].group, pair[0].reason = 'armor_body', 'transmitter cable'
 
 
 def identify(parts, meshes, mounts, link, authored, wheel):
@@ -156,7 +193,7 @@ def identify(parts, meshes, mounts, link, authored, wheel):
             vertices = points[np.unique(faces[part.faces])]
             part.group, part.reason = tread(vertices, part, hint)
 
-    transmitter_parts(parts, housings)
+    transmitter_parts(parts, housings, meshes)
 
     # A diameter match alone would classify drive gears as white rubber. Require a
     # pair across the projectile path and an independently modelled motor in each hub.

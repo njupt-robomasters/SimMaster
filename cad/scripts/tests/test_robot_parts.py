@@ -8,6 +8,7 @@ import unittest
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from cad.scripts.lib.robot_cables import cylinder
 from cad.scripts.lib.robot_parts import classify_link, components, machining
 from cad.scripts.lib.robots import read_dae, read_msh
 
@@ -145,3 +146,38 @@ class MachiningTest(unittest.TestCase):
         entries.extend(mesh(tag, PLATE) for tag in windows)
         selected = classify_link(entries, {'mounts': {}}, 'bracket', wheel=True)
         self.assertEqual([next(iter(group)) for group in selected], ['rubber', 'cnc', *windows])
+
+
+class CableTest(unittest.TestCase):
+    def test_closed_cylinder_winding_and_normals(self):
+        points, normals, faces = cylinder(np.array([5, -127, 16]), np.array([7, -4, 16]), 1.75)
+        a, b, c = points[faces].transpose(1, 0, 2)
+        outward = np.cross(b - a, c - a)
+        outward /= np.linalg.norm(outward, axis=1, keepdims=True)
+        self.assertEqual(len(faces), 96)
+        self.assertTrue((np.einsum('ij,ikj->ik', outward, normals[faces]) > .99).all())
+        _, ids = np.unique(points, axis=0, return_inverse=True)
+        indices = ids[faces]
+        edges = np.stack([indices, np.roll(indices, -1, axis=1)], axis=2).reshape(-1, 2)
+        _, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
+        self.assertTrue((counts == 2).all())
+
+    def test_require_housing_both_plugs_and_both_matched_leads(self):
+        body = mesh('cnc', box([48, 79, 34]) + [0, -40, 0])
+        plugs, cables = [], []
+        for x in (-5., 5.):
+            plugs.append(mesh('cnc', box([10, 24, 10]) + [x, 132, 0]))
+            points, _, faces = cylinder(np.array([x, -2, 0]), np.array([x, 120.8, 0]), 1.75)
+            cables.append(('cnc', points, faces))
+
+        def count(inputs):
+            report = []
+            classify_link(inputs, {'mounts': {}}, 'custom', report=report)
+            return sum(r['reason'] == 'transmitter cable' and r['group'] == 'armor_body' for r in report)
+
+        self.assertEqual(count([body, *plugs, *cables]), 2)
+        self.assertEqual(count([*plugs, *cables]), 0)
+        self.assertEqual(count([body, plugs[0], *cables]), 0)
+        self.assertEqual(count([body, *plugs, cables[0]]), 0)
+        shifted = ('cnc', cables[1][1] + [3, 0, 0], cables[1][2])
+        self.assertEqual(count([body, *plugs, cables[0], shifted]), 0)

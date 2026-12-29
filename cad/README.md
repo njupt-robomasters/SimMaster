@@ -50,6 +50,17 @@ python -m cad.scripts.lib.robot_models assets/robots/tunnel_sentry \
 - 报告按连杆列出原区段、首个三角面编号、中心和包围盒尺寸（MJCF 局部毫米）、分组及判据。已简化的网格可能缺失细孔或将接触件合并，新增设备应结合图纸复核报告。
 - `--output` 只写模型和材质表。同连杆同材质共用一个图元，`extras.cadTriangleOffsets` 保存合并前的区段边界。`--verify` 重读导出文件，逐面核对顶点、绕序、法线、UV、灯窗和号码贴，并比对节点、关节绑定及内嵌纹理。替换正式资产后按下文更新清单。
 
+### 图传尾线
+
+哨兵 VT03/VT13 图传的两根视觉尾线依据现有出线孔与接头的实测中心线重建。参数文件使用连杆局部毫米坐标。直径 3.5 mm，两端各向机身和接头内伸入 1.5 mm 和 0.8 mm。每根线由 24 段圆柱和端盖组成，共增加 192 个三角面，与图传共用 `armor_body`，不加入 MJCF。
+
+```sh
+python -m cad.scripts.lib.robot_cables assets/robots/tunnel_sentry \
+  --spec cad/robots/tunnel_sentry/transmitter-cables.json --output tmp/robot-cables/model
+```
+
+工具要求同连杆上的图传机身和双接头与线端匹配，写出后逐面核对原网格及新增线缆。再次运行会验证已存在的两根线，避免重复添加。
+
 ## 3. 赛场加工步骤
 
 1. `lib/step_import.py` 读取 STEP、去图层、构建 XCAF 场景，保护装甲、灯带、关节和外露件，剔除遮蔽紧固件。7V7 校验上表中的原始文件摘要。
