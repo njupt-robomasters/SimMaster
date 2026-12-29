@@ -30,6 +30,26 @@ export class AssetTransfers {
 
   private readonly active = new Map<string, Transfer>();
 
+  /** Reserve only matching, already active requests while the next bundle queues its workers. */
+  retain(entries: readonly AssetFileEntry[]): () => void {
+    const held: Transfer[] = [];
+    const reader = () => {};
+    for (const entry of entries) {
+      const transfer = this.active.get(entry.path);
+      if (!transfer || transfer.controller.signal.aborted || !sameAssetContent(transfer.entry, entry)) continue;
+      transfer.listeners.add(reader);
+      held.push(transfer);
+    }
+    return () => {
+      for (const transfer of held) {
+        transfer.listeners.delete(reader);
+        if (!transfer.listeners.size && this.active.get(transfer.entry.path) === transfer) {
+          transfer.controller.abort();
+        }
+      }
+    };
+  }
+
   async get(entry: AssetFileEntry, signal: AbortSignal, download: Download, onChunk?: Progress): Promise<Blob> {
     signal.throwIfAborted();
     const existing = this.active.get(entry.path);

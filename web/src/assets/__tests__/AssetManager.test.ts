@@ -383,6 +383,92 @@ describe('AssetManager', () => {
     }
   });
 
+  it('hands off a pending 7V7 preview without clearing entry progress or transferring the field twice', async () => {
+    const events: Array<AssetLoadProgress | null> = [];
+    const requests: AbortSignal[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const manager = new AssetManager({
+      forceMemory: true,
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        if (url.endsWith('manifest.json')) return Response.json(makeManifest());
+        if (url.includes('field.glb')) {
+          requests.push(init!.signal!);
+          await gate;
+        }
+        return responseFor(url);
+      },
+    });
+    try {
+      await manager.loadStage0Core();
+      manager.onProgress(p => events.push(p));
+      const options = { forceManifestRefresh: false, blocking: false, clearOnComplete: false };
+      const preview = manager.loadBundleWithDeps('arena_rmuc2027_7v7', { ...options, phaseLabel: 'preview' });
+      await vi.waitFor(() => expect(requests).toHaveLength(1));
+      const entry = manager.loadBundlesWithDeps(['audio_bgm', 'arena_rmuc2027_7v7'], {
+        ...options, phaseLabel: 'entry', concurrency: 1,
+      });
+      expect((await preview).cancelled).toBe(true);
+      await vi.waitFor(() => expect(events.some(p => p?.phaseLabel === 'entry')).toBe(true));
+      expect.soft(requests[0].aborted).toBe(false);
+      release();
+      const result = await entry;
+      expect(result.cancelled).toBe(false);
+      expect.soft(requests).toHaveLength(1);
+      const progress = events.slice(events.findIndex(p => p?.phaseLabel === 'entry'));
+      expect(progress.map(p => p?.phaseLabel)).not.toContain(undefined);
+      expect(result.cachedFileCount + result.downloadedFileCount).toBe(result.totalFileCount);
+      events.length = 0;
+      const again = await manager.loadBundleWithDeps('arena_rmuc2027_7v7', {
+        ...options, skipEmitWhenFullyCached: true,
+      });
+      expect(again.downloadedBytes).toBe(0);
+      expect(events).toEqual([]);
+      expect(requests).toHaveLength(1);
+    } finally {
+      release();
+      manager.dispose();
+    }
+  });
+
+  it('aborts unneeded files when a cached destination replaces a foreground load', async () => {
+    const events: Array<AssetLoadProgress | null> = [];
+    let pending: AbortSignal | undefined;
+    const manager = new AssetManager({
+      forceMemory: true,
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        if (url.endsWith('manifest.json')) return Response.json(makeManifest());
+        if (url.includes('field.glb')) {
+          pending = init!.signal!;
+          await new Promise((_, reject) => pending!.addEventListener('abort', () => reject(pending!.reason)));
+        }
+        return responseFor(url);
+      },
+    });
+    try {
+      await manager.loadStage0Core();
+      const preview = manager.loadBundleWithDeps('arena_rmuc2027_7v7', { forceManifestRefresh: false });
+      await vi.waitFor(() => expect(pending).toBeDefined());
+      manager.onProgress(p => events.push(p));
+      const stale = await manager.loadBundleWithDeps('core', {
+        forceManifestRefresh: false, signal: AbortSignal.abort(), phaseLabel: 'obsolete',
+      });
+      expect(stale.cancelled).toBe(true);
+      expect(pending!.aborted).toBe(false);
+      expect(events.some(p => p?.phaseLabel === 'obsolete')).toBe(false);
+      await manager.loadBundleWithDeps('core', {
+        forceManifestRefresh: false, clearOnComplete: false, phaseLabel: 'return',
+      });
+      expect(pending!.aborted).toBe(true);
+      expect((await preview).cancelled).toBe(true);
+      expect(events.at(-1)?.phaseLabel).toBe('return');
+    } finally {
+      manager.dispose();
+    }
+  });
+
   it('formats byte sizes and transfer speeds clearly', () => {
     expect(formatBytes(0)).toBe('0.00 MB');
     expect(formatBytes(512 * 1024)).toBe('512.0 KB');
