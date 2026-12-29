@@ -6,7 +6,7 @@ import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
 import { LAUNCHER_FIELDS, resolveWeaponAmmoType } from '@/sim/launcherSettings';
 import { selectSessionMcuBackend, useAppStore } from '@/store';
 import { sanitizeMatchSnapshotForRefereeSync } from './RefereeSnapshotForSync';
-import type { EngineContext } from './EngineContext';
+import type { EngineContext, McuStartPose } from './EngineContext';
 import { EngineAssetSyncError } from './EngineAssetBinding';
 import { renderPropStateToSimPropSync } from './EngineInput';
 
@@ -225,7 +225,7 @@ export class McuHilClient {
     }
   }
 
-  private dispatchMcuStartHil(desiredKey: string, backend: McuBackend): void {
+  private dispatchMcuStartHil(desiredKey: string, backend: McuBackend, livePose?: McuStartPose): void {
     const s = useAppStore.getState();
     const seq = ++this.hilSyncSeq;
     this.hilStartPending = true;
@@ -252,7 +252,7 @@ export class McuHilClient {
       'MCU',
       `Starting MCU HIL: backend=${backend} arena=${s.arenaId} profile=${s.selectedProfileId} robotId=${s.selectedRobotId} voltage=${this.mcuSupplyVoltageV}V`,
     );
-    const spawnPose = s.selectedRobotId > 0 ? this.context.resolveSpawnPoseFn?.(s.selectedRobotId) ?? null : null;
+    const spawnPose = livePose ?? this.context.resolveSpawnPoseFn?.(s.selectedRobotId);
     const spread = this.context.resolveLauncherSpread?.(s.selectedRobotId, s.selectedProfileId);
     const profile = s.robotCatalog.find((r) => r.profileId === s.selectedProfileId);
     const launcher = LAUNCHER_FIELDS[resolveWeaponAmmoType(s.selectedRobotId, profile)];
@@ -332,6 +332,8 @@ export class McuHilClient {
     const ownsSeat = () => !this.context.disposed && engine.isConnected() && engine.getHttpClient() === connection &&
       engine.getControlLease().isSelfActiveController && engine.getControlLease().leaseEpoch === lease.leaseEpoch;
     if (!ownsSeat()) throw EngineAssetSyncError.lostControl();
+    const key = this.activeHilKey;
+    const pose = state.mcuRuntime.phase === 'running' ? this.context.resolveLivePoseFn?.(state.selectedRobotId) : null;
     this.updatingPackage = true;
     this.clearMcuConfigDebounceTimer();
     const starting = this.hilStartPending;
@@ -354,7 +356,7 @@ export class McuHilClient {
         this.activeHilKey = null;
         state.resetMcuRuntime('idle');
       }
-      this.reconcileMcuHilLifecycle();
+      this.reconcileMcuHilLifecycle(pose && ownsSeat() ? { key, pose } : undefined);
     }
   }
 
@@ -370,7 +372,7 @@ export class McuHilClient {
    * (`screen`, `controlSource`, `arenaId`, `selectedProfileId`, `selectedRobotId`, `localEngineConnected`).
    */
 
-  reconcileMcuHilLifecycle(): void {
+  reconcileMcuHilLifecycle(resume?: { key: string; pose: McuStartPose }): void {
     if (this.context.disposed) return;
     this.syncScopeSubscription();
     if (this.updatingPackage) return;
@@ -397,7 +399,7 @@ export class McuHilClient {
       this.clearMcuConfigDebounceTimer();
       this.activeHilKey = desiredKey;
       this.resetRemotePoseSync();
-      if (!adopt) this.dispatchMcuStartHil(desiredKey, backend);
+      if (!adopt) this.dispatchMcuStartHil(desiredKey, backend, resume?.key === desiredKey ? resume.pose : undefined);
       return;
     }
 

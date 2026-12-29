@@ -173,6 +173,23 @@ describe('Engine scene lifecycle', () => {
     expect(commits).toHaveLength(3);
   });
 
+  it('rejects a changed package before touching a live direct drive, then allows it after leaving', async () => {
+    const { connect, engine, binding, http, commits, updateMcuPackage } = await createContext({ local: true });
+    await connect();
+    await engine.prepareAssets();
+    useAppStore.setState({ screen: 'arena', selectedRobotId: 3, selectedTeam: 'red', controlSource: 'direct' });
+    const install = vi.fn();
+    const replace = () => binding.registerArchive('wheel_leg', new Blob(['zip']), new Map([['robot.json', 'v2']]), install);
+    await expect(replace()).rejects.toThrow('Leave the driver');
+    expect(install).not.toHaveBeenCalled();
+    expect(http).not.toHaveBeenCalled();
+    expect(updateMcuPackage).not.toHaveBeenCalled();
+    useAppStore.getState().setScreen('menu');
+    await replace();
+    expect(install).toHaveBeenCalledWith(true);
+    expect(paths(commits[0])).toEqual(['imports/wheel_leg.zip']);
+  });
+
   it('keeps the old Web package and verifies the old Engine view on a rejected update', async () => {
     const { connect, engine, binding, http, commits, uploads } = await createContext({ local: true });
     await connect();

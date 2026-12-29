@@ -1317,6 +1317,12 @@ export class WebLocalSession implements ISimulationSession {
     };
   }
 
+  resolveLivePose(robotId: number): RobotSpawnPose | null {
+    if (this.disposed || this.isSpectator || this.localRobotId !== robotId) return null;
+    const robot = this.physics.getRobotState(robotId);
+    return robot ? { position: { ...robot.position }, yawRad: yawFromQuat(robot.orientation) } : null;
+  }
+
   resolveSpawnPose(robotId: number): RobotSpawnPose {
     return resolveSessionSpawnPose(this.arenaId, robotId, this.formations);
   }
@@ -1869,8 +1875,7 @@ export class WebLocalSession implements ISimulationSession {
 
     const customPkg = this.customPackages.get(localManifest.profileId);
     await this.physics.loadArena(
-      arenaId, primaryPhysicsId, localManifest, additionalRobots,
-      customPkg ? { robotXml: customPkg.robotXml, collisionMeshes: customPkg.collisionMeshes } : undefined,
+      arenaId, primaryPhysicsId, localManifest, additionalRobots, customPkg,
     );
     if (token !== this.transitionToken) return;
     this.physics.setExternalLocalPose(null, this.controlSource === 'mcu');
@@ -2030,11 +2035,7 @@ export class WebLocalSession implements ISimulationSession {
       }));
 
     const customPkg = this.customPackages.get(nextManifest.profileId);
-    const needsPhysicsReload = !this.physics.matchesLoadedScene(
-      this.arenaId,
-      nextManifest.profileId,
-      customPkg?.robotXml,
-    );
+    const needsPhysicsReload = !this.physics.matchesLoadedScene(this.arenaId, nextManifest, customPkg);
 
     if (needsPhysicsReload) {
       await this.physics.loadArena(
@@ -2042,9 +2043,7 @@ export class WebLocalSession implements ISimulationSession {
         nextRobotId,
         nextManifest,
         otherOnlineRobots.map((o) => ({ robotId: o.robotId, manifest: o.manifest })),
-        customPkg
-          ? { robotXml: customPkg.robotXml, collisionMeshes: customPkg.collisionMeshes }
-          : undefined,
+        customPkg,
       );
       if (this.disposed || token !== this.transitionToken) return;
       this.physics.spawnRobot(nextRobotId, nextManifest, targetSpawn);

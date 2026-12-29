@@ -532,10 +532,12 @@ describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Senso
     client.disconnect();
   });
 
-  it.each(['success', 'rollback', 'lease loss'])('coordinates MCU package replacement on %s', async outcome => {
+  it.each(['success', 'rollback', 'lease loss', 'seat switch', 'stop failed'])('coordinates MCU package replacement on %s', async outcome => {
     const { WsCtor, getSocket, sentEnvelopes } = createFakeLocalEngineWs();
     const client = new LocalEngineClient({ clientId: 'hil-packages', WebSocketImpl: WsCtor });
-    const bridge = new LocalEngineBridge({ localEngine: client });
+    const spawn = { position: { x: 1, y: 2, z: 0.12 }, yawRad: 0.5 };
+    const live = { position: { x: 7, y: 8, z: 0.14 }, yawRad: 1.5 };
+    const bridge = new LocalEngineBridge({ localEngine: client, resolveSpawnPose: () => spawn, resolveLivePose: () => live });
     bridge.bind();
     const commands = () => sentEnvelopes.filter(e => /mcu\.(start|stop)Hil/.test(e.type)).map(e => e.type);
     try {
@@ -546,6 +548,15 @@ describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Senso
       await vi.waitFor(() => expect(useAppStore.getState().mcuRuntime.phase).toBe('running'));
       await bridge.updateMcuPackage('tunnel_sentry', async () => {});
       expect(commands()).toEqual(['mcu.startHil']);
+      if (outcome === 'stop failed') {
+        vi.spyOn(client, 'mcuStopHil').mockRejectedValueOnce(new Error('stop failed'));
+        const publish = vi.fn();
+        await expect(bridge.updateMcuPackage('wheel_leg', publish)).rejects.toThrow('stop failed');
+        expect(publish).not.toHaveBeenCalled();
+        expect(bridge.isMcuHilActive()).toBe(true);
+        expect(commands()).toEqual(['mcu.startHil']);
+        return;
+      }
       const change = bridge.updateMcuPackage('wheel_leg', async () => {
         expect(commands()).toEqual(['mcu.startHil', 'mcu.stopHil']);
         expect(bridge.isMcuHilActive()).toBe(false);
@@ -557,9 +568,10 @@ describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Senso
           });
           throw new Error('lease loss');
         }
+        if (outcome === 'seat switch') useAppStore.getState().setSelectedRobotId(4);
         if (outcome === 'rollback') throw new Error('rollback');
       });
-      if (outcome === 'success') await change;
+      if (outcome === 'success' || outcome === 'seat switch') await change;
       else await expect(change).rejects.toThrow(outcome);
       if (outcome === 'lease loss') {
         expect(bridge.isMcuHilActive()).toBe(false);
@@ -567,6 +579,10 @@ describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Senso
       } else {
         await vi.waitFor(() => expect(useAppStore.getState().mcuRuntime.phase).toBe('running'));
         expect(commands()).toEqual(['mcu.startHil', 'mcu.stopHil', 'mcu.startHil']);
+        const starts = sentEnvelopes.filter(e => e.type === 'mcu.startHil');
+        const expected = outcome === 'seat switch' ? spawn : live;
+        expect(starts[0].payload).toMatchObject({ spawnPosition: spawn.position, spawnYawRad: spawn.yawRad });
+        expect(starts[1].payload).toMatchObject({ spawnPosition: expected.position, spawnYawRad: expected.yawRad });
       }
     } finally {
       bridge.dispose();

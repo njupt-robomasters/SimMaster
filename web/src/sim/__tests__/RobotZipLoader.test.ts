@@ -306,6 +306,38 @@ describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
     wrappedRes.package?.dispose();
   });
 
+  it('reloads a same-ID mesh or manifest change while retaining the live seat and referee', async () => {
+    const files = buildValidPackageFiles();
+    const read = () => loadRobotZipPackageSync(zipSync(files)).package!;
+    const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
+    const register = () => session.registerCustomRobotPackage(read());
+    register();
+    await session.startArena('lab_flat', 'none', 'custom_omni', 3);
+    const physics = session.getPhysicsBridge();
+    const reload = vi.spyOn(physics, 'loadArena');
+    const sameSeat = () => session.setLocalPlayerSeat(3, 'custom_omni');
+    const referee = session.getRefereeEngine();
+    const snapshot = session.getLatestMatchSnapshot();
+    const pose = session.resolveLivePose(3)!;
+    register();
+    await sameSeat();
+    expect(reload).not.toHaveBeenCalled();
+    files['physics/collision/base.stl'][0]++;
+    register();
+    await sameSeat();
+    expect(reload).toHaveBeenCalledOnce();
+    const manifest = JSON.parse(new TextDecoder().decode(files['robot.json']));
+    manifest.kinematics.canStrafe = !manifest.kinematics.canStrafe;
+    files['robot.json'] = utf8(JSON.stringify(manifest));
+    register();
+    await sameSeat();
+    expect(reload).toHaveBeenCalledTimes(2);
+    expect(session.resolveLivePose(3)).toEqual(pose);
+    expect(session.getRefereeEngine()).toBe(referee);
+    expect(session.getLatestMatchSnapshot().resetSequence).toBe(snapshot.resetSequence);
+    session.dispose();
+  });
+
   it('registers a dropped custom robot .zip into WebLocalSession for immediate preview and driving', async () => {
     const zipBytes = zipSync(buildValidPackageFiles(''));
     const res = loadRobotZipPackageSync(zipBytes);

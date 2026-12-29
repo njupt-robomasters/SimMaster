@@ -20,6 +20,7 @@ export class EngineAssetSyncError extends Error {
 }
 
 type Archive = { blob: Blob; files: ReadonlyMap<string, string> };
+type InstallArchive = (changed: boolean) => void | Promise<void>;
 type State = ReturnType<typeof useAppStore.getState>;
 interface Publication {
   lease: AbortSignal;
@@ -87,14 +88,14 @@ export class EngineAssetBinding {
 
   /** Publish one validated package at a time. Do not replace the live Web package on a failed commit. */
   registerArchive(
-    profile: string, blob: Blob, files: ReadonlyMap<string, string>, install: () => void,
+    profile: string, blob: Blob, files: ReadonlyMap<string, string>, install: InstallArchive,
   ): Promise<void> {
     const operation = this.importQueue.then(() => this.installArchive(profile, { blob, files }, install));
     this.importQueue = operation.catch(() => {});
     return operation;
   }
 
-  private async installArchive(profile: string, archive: Archive, install: () => void): Promise<void> {
+  private async installArchive(profile: string, archive: Archive, install: InstallArchive): Promise<void> {
     this.lifetime?.throwIfAborted();
     const state = useAppStore.getState();
     const official = new Map<string, string>();
@@ -113,7 +114,18 @@ export class EngineAssetBinding {
     const before = previous?.files ?? official;
     const changed = before.size !== archive.files.size ||
       [...before].some(([path, hash]) => archive.files.get(path) !== hash);
-    if (previous && !changed) return install();
+    if (previous && !changed) return install(false);
+
+    const checkDriver = () => {
+      const current = useAppStore.getState();
+      if (changed && current.screen === 'arena' && current.selectedProfileId === profile &&
+          current.selectedRobotId > 0 && current.selectedTeam !== 'spectator' && current.controlSource === 'direct') {
+        throw EngineAssetSyncError.notify(
+          '请先退出驾驶，再替换当前战车', 'Leave the driver’s seat before replacing this robot.',
+        );
+      }
+    };
+    checkDriver();
 
     const lease = this.engine.getControlLease();
     const controller = this.engine.isConnected() && lease.isSelfActiveController;
@@ -136,8 +148,9 @@ export class EngineAssetBinding {
         if (controller) await this.engine.prepareAssets();
         this.lifetime?.throwIfAborted();
         if (controller && !ownsLease()) throw EngineAssetSyncError.lostControl();
+        checkDriver();
         previewing.pending = false;
-        install();
+        await install(changed);
       } catch (error) {
         this.lifetime?.throwIfAborted();
         if (previous) this.archives.set(profile, previous);

@@ -29,6 +29,8 @@ function defaultTriggerProtocolUri(uri: string): void {
   document.body.removeChild(anchor);
 }
 
+export type McuStartPose = { position: Vec3Tuple; yawRad: number };
+
 export interface LocalEngineBridgeOptions {
   localEngine: LocalEngineClient;
   shell?: PlatformShellAdapter;
@@ -36,6 +38,8 @@ export interface LocalEngineBridgeOptions {
   onDeepLinkJoinCode?: (roomCode: string) => void;
   /** Invoked when pure Web parks into Desktop to shut down active multiplayer, lobby discovery & solo simulation. */
   onParkWebSession?: () => void;
+  /** Capture the local seat's live position and heading before a same-profile MCU restart. */
+  resolveLivePose?: (robotId: number) => McuStartPose | null;
   /** Optional resolver for the active robot's configured starting formation spawn pose. */
   resolveSpawnPose?: (robotId: number) => { position: Vec3Tuple; yawRad: number } | null;
   /** Active seat's spread settings. Nominal speed never overrides a hardware discharge. */
@@ -55,6 +59,7 @@ export class EngineContext {
   readonly waitForInitialViewport?: () => Promise<void>;
   readonly onDeepLinkJoinCode?: (roomCode: string) => void;
   readonly onParkWebSession?: () => void;
+  readonly resolveLivePoseFn?: LocalEngineBridgeOptions['resolveLivePose'];
   readonly resolveSpawnPoseFn?: (robotId: number) => { position: Vec3Tuple; yawRad: number } | null;
   readonly resolveLauncherSpread?: LocalEngineBridgeOptions['resolveLauncherSpread'];
   readonly appVersionOverride?: string;
@@ -69,6 +74,7 @@ export class EngineContext {
     this.waitForInitialViewport = options.waitForInitialViewport;
     this.onDeepLinkJoinCode = options.onDeepLinkJoinCode;
     this.onParkWebSession = options.onParkWebSession;
+    this.resolveLivePoseFn = options.resolveLivePose;
     this.resolveSpawnPoseFn = options.resolveSpawnPose;
     this.resolveLauncherSpread = options.resolveLauncherSpread;
     this.appVersionOverride = options.appVersion;
