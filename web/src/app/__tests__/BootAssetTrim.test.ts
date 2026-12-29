@@ -105,7 +105,10 @@ it('never prewarms the robot catalog in the menu and loads only the selection on
     controller.ensureSelectedRobotModel('lobby', 'unselected');
     controller.ensureSelectedRobotModel('solo-setup', 'preview');
     controller.ensureSelectedRobotModel('arena', 'selected');
-    expect(ensureRobotModel.mock.calls).toEqual([['preview'], ['selected']]);
+    expect(ensureRobotModel.mock.calls).toEqual([
+      ['preview', expect.any(Function)],
+      ['selected', expect.any(Function)],
+    ]);
   } finally {
     controller.dispose();
     await runtime.dispose();
