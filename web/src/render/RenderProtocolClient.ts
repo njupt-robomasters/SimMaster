@@ -248,6 +248,7 @@ export class RenderProtocolClient {
 
   /** Called once per display tick. Dropped submissions never advance the SRF2 delta baseline. */
   tick(frame: RenderFrameState, size: RenderSize, upload: Upload, canvas?: HTMLCanvasElement): FrameImage | null {
+    if (!this.host.assetsCurrent) return null;
     if (this.error) throw this.error;
     const socket = this.socket;
     if (!socket || this.stopped || socket.readyState !== WebSocket.OPEN) return null;
@@ -327,7 +328,7 @@ export class RenderProtocolClient {
   }
 
   get hasCurrentView(): boolean {
-    return this.presented > this.skipThrough;
+    return this.host.assetsCurrent && this.presented > this.skipThrough;
   }
 
   confirmPresentation(): void {

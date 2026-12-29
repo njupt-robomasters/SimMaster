@@ -97,6 +97,7 @@ export class NativeRenderClient {
   private createHost(lifetime: AbortController): NativeRenderHost {
     const { localEngine, shell } = this.context;
     const session: Session = { lifetime, warnings: new Set() };
+    let assetsCurrent = true;
     this.sessions.push(session);
     const current = () => this.sessions.at(-1) === session;
     const active = () => current() && useAppStore.getState().activeRenderBackendId === 'render-shm';
@@ -118,11 +119,15 @@ export class NativeRenderClient {
     }, { once: true });
     return {
       bridge: shell.getBridge(),
+      get assetsCurrent() { return assetsCurrent; },
       async launch(request) {
         await localEngine.prepareAssets();
         lifetime.signal.throwIfAborted();
         // Subscribe after preparation. Publication during our own prepare must not restart us.
         const off = localEngine.onAssetsCommitted(() => {
+          // The viewport still draws the outgoing canvas until its replacement
+          // presents. Freeze it before a new scene can reach the previous root.
+          assetsCurrent = false;
           if (active()) useAppStore.getState().rebuildRenderContext();
         });
         lifetime.signal.addEventListener('abort', off, { once: true });

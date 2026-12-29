@@ -46,7 +46,7 @@ export class RenderPeer {
 
   constructor(bridge?: SimMasterDesktopBridge) {
     this.host = {
-      bridge, launch: vi.fn(async () => this.asSocket()), publish: vi.fn(), warn: vi.fn(),
+      bridge, assetsCurrent: true, launch: vi.fn(async () => this.asSocket()), publish: vi.fn(), warn: vi.fn(),
     };
   }
 

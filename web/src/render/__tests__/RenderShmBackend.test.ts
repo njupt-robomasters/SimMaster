@@ -63,6 +63,28 @@ describe('Render Protocol v2', () => {
     expect(peer.close).toHaveBeenCalledOnce();
   });
 
+  it('leaves the last image in place and sends nothing to the process rooted in a superseded asset tree', async () => {
+    const { peer, backend, render, frame, ctx } = await setup();
+    render();
+    peer.ready();
+    peer.image();
+    render();
+    expect(backend.hasPresentedFrame()).toBe(true);
+    const sent = peer.outbound.length;
+    Object.assign(peer.host, { assetsCurrent: false });
+    await backend.ensureRobotModel('wheel_leg');
+    render();
+    expect(backend.hasPresentedFrame()).toBe(false);
+    await backend.loadArena('rmul2027_3v3', frame.venueId);
+    backend.render({ ...frame, arenaId: 'rmul2027_3v3' });
+    expect(peer.outbound).toHaveLength(sent);
+    expect(peer.commands('arena.load')).toHaveLength(0);
+    expect(peer.commands('robot.load')).toHaveLength(0);
+    expect(ctx.putImageData).toHaveBeenCalledOnce();
+    backend.dispose();
+    expect(peer.commands('session.shutdown')).toHaveLength(1);
+  });
+
   it('never marks a launch or renderer progress as visual readiness, ignores stale and future camera stamps', async () => {
     const { peer, backend, latest, render, ctx } = await setup();
     render();

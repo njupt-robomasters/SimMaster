@@ -6,6 +6,8 @@ export type NativeRenderWarning = 'adapter' | 'ray' | 'shm';
 /** One host binding per canvas. Only the runtime knows about leases, assets and the app store. */
 export interface NativeRenderHost {
   bridge?: SimMasterDesktopBridge;
+  /** Each process reads one immutable asset root for its entire lifetime. */
+  readonly assetsCurrent: boolean;
   launch(request: EngineRenderConfigurePayload): Promise<WebSocket>;
   publish(status: RenderStatus): void;
   warn(kind: NativeRenderWarning, detail: string): void;

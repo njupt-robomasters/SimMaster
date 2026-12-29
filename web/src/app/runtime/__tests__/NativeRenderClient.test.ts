@@ -134,6 +134,7 @@ describe('Native render session ownership', () => {
       const front = new AbortController();
       const first = createNativeRenderHost(front);
       await first.launch(launch);
+      expect(first.assetsCurrent).toBe(true);
       first.publish(ready);
       const replacement = new AbortController();
       const second = createNativeRenderHost(replacement);
@@ -143,7 +144,10 @@ describe('Native render session ownership', () => {
       expect(useAppStore.getState().renderStatus.activeGpu).toBe('B');
       expect(useAppStore.getState().renderStarting).toBe(true);
       expect(useAppStore.getState().renderContextRevision).toBe(revision);
+      expect(second.assetsCurrent).toBe(true);
       publishAssets();
+      expect(first.assetsCurrent).toBe(false);
+      expect(second.assetsCurrent).toBe(false);
       expect(useAppStore.getState().renderContextRevision).toBe(revision + 1);
       replacement.abort();
       expect(useAppStore.getState().renderStatus).toMatchObject({ activeGpu: 'A', renderWorkMs: 9 });
