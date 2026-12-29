@@ -51,7 +51,12 @@ function readRenderFrame(name, options) {
   const stamp = BigInt(frame.timestampNs);
   const seq = Number(stamp & 0xffffffffn);
   if (Number(stamp >> 32n) !== options.switchEpoch ||
-      seq < options.minCameraSeq || seq > options.maxCameraSeq) return null;
+      seq < options.minCameraSeq || seq > options.maxCameraSeq) {
+    // A rejected read still advances the reader's ping-pong buffers. Do not
+    // replay a stamp whose pixels may later be reused by a different sequence.
+    surface.last = null;
+    return null;
+  }
   surface.last = frame;
   return frame;
 }

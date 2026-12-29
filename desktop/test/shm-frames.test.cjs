@@ -166,3 +166,20 @@ test('v2 surfaces have independent read positions and reject stale stamps before
   const unstamped = fixture(8, 1).bridge;
   assert.equal(unstamped.openDirectRenderShm(name, width, height, slotBytes).ok, false);
 });
+
+test('rejected readbacks cannot replay recycled pixels under an older camera stamp', () => {
+  const { bridge, publish, width, height, slotBytes } = fixture(8);
+  assert.ok(bridge.openDirectRenderShm(name, width, height, slotBytes).ok);
+  const firstOnly = { ...options, maxCameraSeq: 1, replayIfNoNew: true };
+  publish(1n);
+  const first = bridge.pollRenderFrame(name, firstOnly);
+  assert.equal(first.timestampNs, stamp(1n).toString());
+  assert.equal(first.pixels[0], 1);
+  assert.equal(bridge.pollRenderFrame(name, firstOnly).pixels[0], 1);
+  for (const seq of [2n, 3n]) {
+    publish(seq);
+    assert.equal(bridge.pollRenderFrame(name, firstOnly), null);
+  }
+  assert.equal(bridge.pollRenderFrame(name, firstOnly), null);
+  bridge.closeDirectRenderShm(name);
+});
