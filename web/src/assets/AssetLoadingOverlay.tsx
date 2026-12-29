@@ -170,6 +170,7 @@ export function AssetLoadingOverlay({
     /\.[a-z0-9]{1,8}(?:[?#].*)?$/i.test(rawCurrentFile);
   const displayFilePath = (() => {
     if (!looksLikeFilePath) return rawCurrentFile;
+    if (!isNetworkTransfer && fileProgress) return '';
     if (/^https?:\/\//i.test(rawCurrentFile)) {
       try {
         const cleanPathname = new URL(rawCurrentFile).pathname.replace(/^\/+/, '');
@@ -230,9 +231,9 @@ export function AssetLoadingOverlay({
         />
       </div>
 
-      {(isNetworkTransfer || displayFilePath) && !hasError && (
+      {(isNetworkTransfer || displayFilePath || fileProgress) && !hasError && (
         <div className="mt-2 flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
-          <span className="min-w-0 flex-1 truncate" title={displayFilePath || progress.currentFile || undefined}>
+          <span className="min-w-0 flex-1 truncate" title={displayFilePath || undefined}>
             {isNetworkTransfer
               ? displayFilePath
                 ? `${transferredText} · ${displayFilePath}`
