@@ -166,6 +166,7 @@ export function advanceGimbalAxis(
 interface CandidateEntry {
   solution: AutoAimSolution;
   plates: readonly AutoAimSolution[];
+  litMask?: number;
   currentPlatePos: Vec3Tuple;
   distanceM: number;
   score: number;
@@ -182,7 +183,7 @@ interface CandidateEntry {
  *    gates `firePermitted` using exact 1 ms forward ballistic verification (`willBallisticShotHit`).
  */
 export class WebSimpleAutoAim {
-  private lastSolutions: readonly AutoAimSolution[] | null = null;
+  private lock: CandidateEntry | null = null;
   private yawAxis: GimbalAxisState = { angleRad: 0, velocityRadS: 0 };
   private pitchAxis: GimbalAxisState = { angleRad: 0, velocityRadS: 0 };
   private lastTelemetry: WebAutoAimTelemetry = createIdleAutoAimTelemetry();
@@ -192,7 +193,7 @@ export class WebSimpleAutoAim {
   }
 
   get currentLockedTargetId(): number | null {
-    return this.lastSolutions?.[0].targetId ?? null;
+    return this.lock?.solution.targetId ?? null;
   }
 
   /** Keeps idle telemetry synchronized immediately when user tunes `autoAimFovDeg`. */
@@ -204,7 +205,7 @@ export class WebSimpleAutoAim {
   }
 
   release(): void {
-    this.lastSolutions = null;
+    this.lock = null;
     this.yawAxis = { angleRad: this.yawAxis.angleRad, velocityRadS: 0 };
     this.pitchAxis = { angleRad: this.pitchAxis.angleRad, velocityRadS: 0 };
     this.lastTelemetry = createIdleAutoAimTelemetry(
@@ -229,16 +230,11 @@ export class WebSimpleAutoAim {
       };
     }
 
+    const locked = this.lock
+      ? params.targets.find(target => target.targetId === this.currentLockedTargetId)
+      : undefined;
     // Preserve Power Rune lock across 150 ms blanking / second-arm dark windows (native IdealAutoAimer)
-    if (
-      (this.currentLockedTargetId === 12 || this.currentLockedTargetId === 112) &&
-      params.targets.some(
-        (t) =>
-          t.targetId === this.currentLockedTargetId &&
-          t.isAlive &&
-          ((t.litMask ?? 0) === 0 || Boolean(t.runeBlanking)),
-      )
-    ) {
+    if (locked?.kind === 'power-rune-blade' && locked.isAlive && (!locked.litMask || locked.runeBlanking)) {
       this.yawAxis = { angleRad: params.currentYawRad, velocityRadS: 0 };
       this.pitchAxis = { angleRad: params.currentPitchRad, velocityRadS: 0 };
       this.lastTelemetry = {
@@ -321,6 +317,10 @@ export class WebSimpleAutoAim {
       }
       if (!anyPlateInFrustumAndRange) return null;
 
+      // The deadline for a new shot can be closer than the flight time while
+      // the previous shot is still on course. Keep slewing with firing inhibited.
+      const trackingOnly = params.suppressRuneFire && target === locked && target.kind === 'power-rune-blade' &&
+        this.lastTelemetry.locked && target.litMask === this.lock?.litMask && (target.hitDeadlineSec ?? 0) > 0;
       const plates = computeAutoAimCandidates({
         shooterId: params.shooterId,
         muzzlePosition: params.muzzlePosition,
@@ -336,8 +336,8 @@ export class WebSimpleAutoAim {
         viewportAspect: hasViewportClip ? params.viewportAspect : undefined,
         minPitchRad: params.minPitchRad,
         maxPitchRad: params.maxPitchRad,
-        targets: [target],
-        previousSolutions: this.lastSolutions ?? undefined,
+        targets: [trackingOnly ? { ...target, hitDeadlineSec: undefined } : target],
+        previousSolutions: this.lock?.plates,
         tracking: true,
         mode: target.kind === 'power-rune-blade' ? 'both' : mode,
         settings,
@@ -354,7 +354,7 @@ export class WebSimpleAutoAim {
       if (dist > maxRangeM) return null;
 
       return {
-        solution: sol, plates,
+        solution: sol, plates, litMask: target.litMask,
         currentPlatePos,
         distanceM: dist,
         score: sol.screenCenterAngleRad + dist * 0.015,
@@ -362,9 +362,6 @@ export class WebSimpleAutoAim {
     };
 
     // A valid lock wins unconditionally. Search all other targets only after losing it.
-    const locked = this.lastSolutions
-      ? params.targets.find((target) => target.targetId === this.currentLockedTargetId)
-      : undefined;
     let best = locked ? solve(locked) : null;
     if (!best) {
       for (const target of params.targets) {
@@ -374,7 +371,7 @@ export class WebSimpleAutoAim {
       }
     }
     if (!best) {
-      this.lastSolutions = null;
+      this.lock = null;
       this.yawAxis = { angleRad: params.currentYawRad, velocityRadS: 0 };
       this.pitchAxis = { angleRad: params.currentPitchRad, velocityRadS: 0 };
       this.lastTelemetry = {
@@ -389,7 +386,7 @@ export class WebSimpleAutoAim {
       };
     }
 
-    this.lastSolutions = best.plates;
+    this.lock = best;
 
     const maxSpeed = params.maxGimbalSpeedRadS ?? 18.0;
     const maxAccel = params.maxGimbalAccelRadS2 ?? 120.0;

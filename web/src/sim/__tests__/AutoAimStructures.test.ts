@@ -8,7 +8,7 @@ import * as ballistics from '../combat/BallisticsEngine';
 import * as kinematics from '../combat/ballisticKinematics';
 import { addVec3, DEG_TO_RAD, directionFromYawPitch, normalizeVec3, scaleVec3, subVec3, vec3 } from '../math3d';
 import { buildArenaColliderFromXml } from '../physics/ArenaColliderXmlParser';
-import { DEFAULT_ROBOT_PARAMETERS } from '../types';
+import { DEFAULT_ROBOT_PARAMETERS, runeMotionAngleAt } from '../types';
 
 const xml = (name: string) => readFileSync(new URL(
   '../../../../assets/arenas/rmuc2027_7v7/physics/' + name + '.xml', import.meta.url,
@@ -54,6 +54,69 @@ function verifyShot(frame: WebAutoAimUpdateParams) {
 afterEach(() => vi.restoreAllMocks());
 
 describe('7V7 base and outpost fire control', () => {
+  it.each([
+    { speed: 24, shotFrames: [2, 35], impactFrames: [33, 66] },
+    { speed: 25, shotFrames: [2, 33], impactFrames: [31, 63] },
+  ])('holds the rune until the second $speed m/s shot arrives and the next pair lights', ({
+    speed, shotFrames, impactFrames,
+  }) => {
+    const initial = { angle: 0.2, time: 0, amplitude: 0.87, frequency: 1.93, direction: 1 as const };
+    const pivot = vec3(9.4, -6.5, 1);
+    const center = ballistics.buildPowerRuneTarget('red', initial, 5).position;
+    const direction = normalizeVec3(subVec3(center, vec3(7, -7, 1)));
+    const aim = new WebSimpleAutoAim();
+    const engine = new ballistics.BallisticsEngine();
+    const frame = setup(base);
+    frame.cameraPosition = frame.gimbalPivot = pivot;
+    frame.cameraForward = direction;
+    frame.currentYawRad = Math.atan2(direction.y, direction.x);
+    frame.currentPitchRad = Math.asin(direction.z);
+    frame.muzzlePosition = addVec3(pivot, scaleVec3(direction, frame.barrelLengthM));
+    frame.projectileSpeedMps = speed;
+    frame.fovDeg = 70;
+    let mask = 5;
+    let retry = 0;
+    const shots: number[] = [];
+    const hits: number[] = [];
+    const seen = new Set<number>();
+    frame.hasClearLineOfSight = (from, to, id) => {
+      if (id) seen.add(id);
+      return collider.hasClearLineOfSight(from, to, id);
+    };
+    for (let n = 0; n <= 144; n++) {
+      const time = n / 60;
+      const motion = { ...initial, time, angle: runeMotionAngleAt(initial, time) };
+      if (hits.length && n === hits[0] + 69) mask = 10;
+      const deadline = hits.length && mask !== 10 ? Math.max(0, 1 - (n - hits[0]) / 60) : 2.5;
+      const rune = ballistics.buildPowerRuneTarget('red', motion, mask, deadline, !mask);
+      frame.targets = [base, outpost(n), rune];
+      frame.suppressRuneFire = retry > time;
+      seen.clear();
+      const result = step(aim, frame);
+      expect(result.telemetry.lockedTargetId, 'frame ' + n).toBe(12);
+      if (frame.suppressRuneFire) {
+        expect(result.solution?.firePermitted).toBe(false);
+        expect(seen).toEqual(new Set([12]));
+      }
+      if (mask === 0) expect(result.solution).toBeNull();
+      if (mask === 10) expect([1, 3]).toContain(result.telemetry.lockedArmorId);
+      if (shots.length < 2 && result.telemetry.firePermitted) {
+        shots.push(n);
+        const bore = directionFromYawPitch(result.nextYawRad, result.nextPitchRad);
+        engine.spawnProjectile(3, frame.muzzlePosition, bore, speed);
+        retry = time + result.telemetry.flightTimeSec + 0.15;
+      }
+      for (const hit of engine.step(frame.dtSec, frame.targets, { halfWidthX: 14, halfDepthY: 8, collider })) {
+        expect(hit.targetId).toBe(12);
+        hits.push(n);
+        mask &= ~(1 << hit.armorId);
+        retry = 0;
+      }
+    }
+    expect(shots).toEqual(shotFrames);
+    expect(hits).toEqual(impactFrames);
+  });
+
   it('keeps the original low-arc grid and bisection when skipping unreachable low pitches', () => {
     const integrate = kinematics.stepBallisticKinematics;
     let trajectories = 0;

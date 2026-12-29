@@ -39,6 +39,26 @@ function frame(targets: CombatTarget[]): WebAutoAimUpdateParams {
 afterEach(() => vi.restoreAllMocks());
 
 describe('Locked 70° power rune tracking with base and outpost in view', () => {
+  it('limits late tracking to the same live pair while its shot is pending', () => {
+    const late = { ...rune(0.03, 1), hitDeadlineSec: 0.1 };
+    for (const reason of ['arrived', 'expired', 'changed', 'occluded', 'released']) {
+      const aim = new WebSimpleAutoAim();
+      expect(aim.update(frame([rune()])).telemetry.lockedTargetId).toBe(12);
+      const held = aim.update({ ...frame([base, outpost, late]), suppressRuneFire: true });
+      expect(held.telemetry).toMatchObject({ lockedTargetId: 12, firePermitted: false });
+      expect(held.solution?.firePermitted).toBe(false);
+      expect(late.hitDeadlineSec).toBe(0.1);
+      if (reason === 'released') aim.release();
+      const current = reason === 'changed' ? { ...late, litMask: 5 }
+        : reason === 'expired' ? { ...late, hitDeadlineSec: 0 } : late;
+      const lost = aim.update({
+        ...frame([base, outpost, current]), suppressRuneFire: reason !== 'arrived',
+        hasClearLineOfSight: (_from, _to, id) => reason !== 'occluded' || id !== 12,
+      });
+      expect([110, 111], reason).toContain(lost.telemetry.lockedTargetId);
+    }
+  });
+
   it('checks only the lock until line of sight or the impact deadline is lost', () => {
     const aim = new WebSimpleAutoAim();
     const request = frame([base, outpost, rune()]);
