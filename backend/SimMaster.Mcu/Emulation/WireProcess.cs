@@ -139,8 +139,9 @@ internal sealed partial class WireProcess : IDisposable
                     !File.Exists(Path.Combine(dir.FullName, "child.pid")) ||
                     !Exited(File.ReadAllText(Path.Combine(dir.FullName, "child.pid")))) continue;
                 var children = dir.GetDirectories();
-                if (children.Any(d => !d.Name.StartsWith("renode-", StringComparison.Ordinal) ||
-                    d.Attributes.HasFlag(FileAttributes.ReparsePoint) || !Exited(d.Name.Split('-')[1]))) continue;
+                if (children.Any(d => d.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+                    d.Name != "profile" && (!d.Name.StartsWith("renode-", StringComparison.Ordinal) ||
+                    !Exited(d.Name.Split('-')[1])))) continue;
                 dir.Delete(recursive: true);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)

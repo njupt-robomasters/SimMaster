@@ -68,6 +68,9 @@ test('portable payload verification compares every Renode file including optiona
   await fs.writeFile(path.join(source, 'tests', 'optional.robot'), 'test');
   await fs.cp(source, stage, { recursive: true });
   assert.equal(await verifyRenodePayload(source, stage), 2);
+  await fs.writeFile(path.join(stage, 'history'), 'private');
+  await assert.rejects(verifyRenodePayload(source, stage), /Private Renode runtime state/);
+  await fs.unlink(path.join(stage, 'history'));
   await fs.writeFile(path.join(stage, 'tests', 'optional.robot'), 'xxxx');
   await assert.rejects(verifyRenodePayload(source, stage), /differs/);
   await fs.unlink(path.join(stage, '.renode-root'));
@@ -100,4 +103,5 @@ test('DEFLATE archives preserve POSIX apphosts and coexist with desktop ZIPs in 
   assert.equal(env.DOTNET_ROOT, undefined);
   assert.equal(env.SIMMASTER_CONFIG_DIR, undefined);
   assert.equal(env.USERPROFILE, target);
+  assert.equal(env.CFFIXED_USER_HOME, target);
 });

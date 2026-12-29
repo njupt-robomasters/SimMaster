@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { SUPPORTED_RIDS } from './build-render.mjs';
+import { boardDescriptionNames } from './board-repl.mjs';
 import { resolvePythonCommand } from './package-desktop.mjs';
 
 const extraction = String.raw`
@@ -55,11 +56,30 @@ export function coldEnvironment(profile, scratch) {
   for (const name of Object.keys(env)) {
     if (/^(?:SIMMASTER_|DOTNET_|COREHOST_|DYLD_|LD_|ASPNETCORE_|NUGET_|PATH$)/i.test(name)) delete env[name];
   }
-  const system = process.platform === 'win32' ? path.join(env.SystemRoot, 'System32') : '/usr/bin:/bin:/usr/sbin:/sbin';
-  return { ...env, PATH: system, HOME: profile, USERPROFILE: profile, APPDATA: profile, LOCALAPPDATA: profile,
+  const system = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32') : '/usr/bin:/bin:/usr/sbin:/sbin';
+  return { ...env, PATH: system, HOME: profile, USERPROFILE: profile, CFFIXED_USER_HOME: profile,
+    APPDATA: profile, LOCALAPPDATA: profile,
     XDG_CONFIG_HOME: profile, XDG_CACHE_HOME: profile, XDG_DATA_HOME: profile,
     DOTNET_BUNDLE_EXTRACT_BASE_DIR: profile, DOTNET_MULTILEVEL_LOOKUP: '0', DOTNET_EnableDiagnostics: '0',
     TMPDIR: scratch, TEMP: scratch, TMP: scratch };
+}
+
+async function verifyRenode(runtime, binary, scratch, env) {
+  const { renodeProfile, run } = await import('./mcu-lab.mjs');
+  const cwd = await fs.mkdtemp(path.join(scratch, 'Renode 冷启 '));
+  const profile = renodeProfile(cwd, env);
+  const script = [];
+  for (const [i, name] of boardDescriptionNames().entries()) {
+    await fs.copyFile(path.join(runtime, name), path.join(cwd, name));
+    script.push('emulation CreateBoard "probe' + i + '" false', 'mach set "probe' + i + '"',
+      'machine LoadPlatformDescription @' + name);
+  }
+  script.push('echo "BOARDS-READY"', 'quit', '');
+  await fs.writeFile(path.join(cwd, 'boot.resc'), script.join('\n'));
+  const output = await run(path.join(runtime, binary), [
+    '--disable-gui', '--plain', '--console', '--config', profile.config, '-e', 'include @boot.resc',
+  ], { cwd, env: profile.env, timeout: 45000 });
+  assert.match(output, /^BOARDS-READY$/m, 'Renode did not load all packaged board descriptions');
 }
 
 async function verifyHandshake(base, health) {
@@ -156,6 +176,7 @@ export async function verifyEngineArchive(archive, { rid, spec }, sources) {
     }
     assert.match(invoke(path.join(target, 'runtime', 'qemu', sources.qemuBin), ['-machine', 'help'], options),
       /^simmaster-stm32\s/m);
+    await verifyRenode(path.join(target, 'runtime', 'renode'), spec.renodeBin, scratch, options.env);
     assert.match(invoke(path.join(target, SUPPORTED_RIDS[rid].binaryName),
       ['--headless', '--mute-audio', '--no-activate', '--help'], options), /--headless/);
     await verifyHost(path.join(target, spec.engineBin), options);

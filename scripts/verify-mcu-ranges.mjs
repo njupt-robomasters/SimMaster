@@ -3,12 +3,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { lab, run } from './mcu-lab.mjs';
+import { lab, renodeProfile, run } from './mcu-lab.mjs';
 
 const { backends, env, out, runtimes, spec } = lab('mcu-ranges', {
   backend: { type: 'string', default: 'renode' },
 });
 assert.deepEqual(backends, ['renode']);
+const profile = renodeProfile(out, env);
 fs.copyFileSync(path.join(runtimes.renode, 'f407.repl'), path.join(out, 'f407.repl'));
 // The first range is deliberately outside mapped RAM, so partial unlocks
 // are legal. A mapped peripheral must be locked or unlocked as a whole.
@@ -38,8 +39,8 @@ fs.writeFileSync(path.join(out, 'ranges.resc'), [
   'quit', '',
 ].join('\n'));
 const output = await run(path.join(runtimes.renode, spec.renodeBin), [
-  '--disable-gui', '--plain', '--console', '--config', path.join(out, 'renode.ini'), '-e', 'include @ranges.resc',
-], { cwd: out, timeout: 30000, log: path.join(out, 'run.log'), env: { ...env, HOME: out, XDG_CONFIG_HOME: out } });
+  '--disable-gui', '--plain', '--console', '--config', profile.config, '-e', 'include @ranges.resc',
+], { cwd: out, timeout: 30000, log: path.join(out, 'run.log'), env: profile.env });
 const checks = output.match(/BEGIN-RANGES([\s\S]+?)END-RANGES/)?.[1];
 assert.ok(checks, output);
 assert.deepEqual(checks.split('\n').map(s => s.trim()).filter(s => /^(?:True|False|0x[0-9a-f]+)$/i.test(s)),

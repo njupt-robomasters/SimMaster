@@ -64,6 +64,10 @@ async function requireIdentical(source, target) {
 // Keep every upstream file, including tests, translators, scripts, dotfiles and
 // relative symlinks. A handful of sentinel files cannot detect a cropped build.
 export async function verifyRenodePayload(original, packaged) {
+  for (const file of await fs.readdir(packaged)) {
+    if (/^(?:history|renode\.ini(?:\.lock)?|settings\.json|user_data|.*\.log)$/i.test(file))
+      throw new Error('Private Renode runtime state in release: ' + file);
+  }
   let count = 0;
   for (const entry of await fs.readdir(original, { recursive: true, withFileTypes: true })) {
     if (entry.isDirectory()) continue;
@@ -159,7 +163,8 @@ export async function stageEnginePackage(dir, options, sources, version) {
   const qemu = path.join(runtime, 'qemu');
   const source = qemuSourcePlan(rid);
   await fs.cp(sources.qemuDir, qemu, { recursive: true, verbatimSymlinks: true });
-  for (const name of [sources.qemuBin, 'COPYING', 'COPYING.LIB', 'NOTICE', 'LICENSES/dtc.txt'])
+  const notices = rid === 'osx-arm64' ? ['dtc', 'ffi', 'glib', 'intl', 'pcre'] : ['dtc'];
+  for (const name of [sources.qemuBin, 'COPYING', 'COPYING.LIB', 'NOTICE', ...notices.map(n => 'LICENSES/' + n + '.txt')])
     await requireFile(path.join(qemu, name));
   const notice = await fs.readFile(path.join(qemu, 'NOTICE'), 'utf8');
   if (!notice.split(/\r?\n/).includes('Source SHA-256 ' + source.id))

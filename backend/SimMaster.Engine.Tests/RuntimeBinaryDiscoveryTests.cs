@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using SimMaster.Core;
 using SimMaster.Core.Platform;
 using SimMaster.Engine.Services;
+using SimMaster.Mcu;
 using SimMaster.Physics;
 using Xunit;
 
@@ -69,6 +70,27 @@ public sealed class RuntimeBinaryDiscoveryTests : IDisposable
         Directory.CreateDirectory(Path.Combine(app, "runtime", "engine"));
         Assert.Empty(Inspect().Available);
         Assert.Equal(dev, Inspect("--qemu-dir", dev).Find("qemu"));
+    }
+
+    [Fact]
+    public void Renode_UsesAndReclaimsASessionLocalProfile()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(_tempRoot, "便携 引擎", "renode")).FullName;
+        var session = Path.Combine(root, $"{int.MaxValue}-{Guid.NewGuid():N}");
+        var start = new ProcessStartInfo { WorkingDirectory = session };
+        var config = RenodeSession.ConfigureProfile(start);
+        var profile = Path.Combine(session, "profile");
+        Assert.Equal(Path.Combine(profile, "renode.ini"), config);
+        Assert.Equal($"[general]\nhistory-path = {Path.Combine(profile, "history")}\n", File.ReadAllText(config));
+        foreach (var name in new[] { "HOME", "APPDATA", "XDG_CONFIG_HOME", "DOTNET_BUNDLE_EXTRACT_BASE_DIR" })
+            Assert.Equal(profile, start.Environment[name]);
+        if (OperatingSystem.IsMacOS()) Assert.Equal(profile, start.Environment["CFFIXED_USER_HOME"]);
+        File.WriteAllText(Path.Combine(session, "child.pid"), Environment.ProcessId.ToString());
+        WireProcess.CleanAbandonedSessions(root);
+        Assert.True(File.Exists(config));
+        File.WriteAllText(Path.Combine(session, "child.pid"), int.MaxValue.ToString());
+        WireProcess.CleanAbandonedSessions(root);
+        Assert.False(Directory.Exists(session));
     }
 
     [Fact]

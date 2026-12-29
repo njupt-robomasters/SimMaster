@@ -68,6 +68,18 @@ export function launch(file, args, { env, log, cwd = root, timeout = 60000, onTe
 export const run = (file, args, options) => launch(file, args, options).done;
 export const stringOption = { type: 'string' };
 
+// Match RenodeSession's isolated profile for direct, headless probes. Renode
+// resolves relative history paths against the runtime, not the working dir.
+export function renodeProfile(out, env) {
+  const profile = path.resolve(out, 'profile');
+  fs.mkdirSync(profile, { recursive: true });
+  const config = join(profile, 'renode.ini');
+  fs.writeFileSync(config, '[general]\nhistory-path = ' + join(profile, 'history') + '\n');
+  return { config, env: { ...env, HOME: profile, USERPROFILE: profile, CFFIXED_USER_HOME: profile,
+    XDG_CONFIG_HOME: profile, XDG_DATA_HOME: profile, XDG_CACHE_HOME: profile, APPDATA: profile,
+    LOCALAPPDATA: profile, DOTNET_BUNDLE_EXTRACT_BASE_DIR: profile, TMPDIR: out, TEMP: out, TMP: out } };
+}
+
 // Compare against the shipped binaries, independently of the renderer and host.
 export function verifyMcuSelection({ installed, previous, saved, requested, status, pose, tabs }) {
   const preferred = installed.includes('qemu') ? 'qemu' : 'renode';
