@@ -341,7 +341,7 @@ describe('GPU controls in the quick graphics panel', () => {
   });
 
   it('starts in WebGL2 after a GPU crash and refuses a WebGPU retry until the shell acknowledges it', async () => {
-    const attempt = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    const attempt = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(false).mockReturnValue(true);
     const previous = Object.getOwnPropertyDescriptor(window, 'simmasterDesktop');
     Object.defineProperty(window, 'simmasterDesktop', {
       configurable: true, value: { isElectron: true, webGpuRecovery: 'gpu-crash', webGpuAttempt: attempt },
@@ -361,9 +361,13 @@ describe('GPU controls in the quick graphics panel', () => {
       expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgl2');
       expect(useAppStore.getState().toastNotifications.at(-1)?.message).toBe('无法重试 WebGPU');
       act(() => tab.click());
-      expect(attempt.mock.calls).toEqual([['retry', 0], ['retry', 0]]);
+      const retryNotices = () => useAppStore.getState().toastNotifications.filter(t => t.message === '无法重试 WebGPU');
+      expect(retryNotices()).toHaveLength(1);
+      act(() => tab.click());
+      expect(attempt.mock.calls).toEqual([['retry', 0], ['retry', 0], ['retry', 0]]);
       expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgpu');
       expect(container.querySelector('[data-webgpu-recovery]')).toBeNull();
+      expect(retryNotices()).toHaveLength(0);
     } finally {
       if (previous) Object.defineProperty(window, 'simmasterDesktop', previous);
       else Reflect.deleteProperty(window, 'simmasterDesktop');

@@ -53,6 +53,51 @@ afterEach(() => {
 });
 
 describe('Native render session ownership', () => {
+  it('retires blocked launch notices on first presentation without hiding live degradation', async () => {
+    const { client } = setup();
+    const keys = () => useAppStore.getState().toastNotifications.map(t => t.dedupeKey);
+    try {
+      useAppStore.getState().patchCapabilities({ canUseNativeRender: false });
+      await client.switchRenderBackend('render-shm');
+      useAppStore.getState().patchCapabilities({ canUseNativeRender: true });
+      useAppStore.setState(s => ({ lease: { ...s.lease, isSelfActiveController: false } }));
+      await client.switchRenderBackend('render-shm');
+      useAppStore.setState(s => ({ lease: { ...s.lease, isSelfActiveController: true } }));
+      await client.switchRenderBackend('render-shm');
+      const host = createNativeRenderHost(new AbortController());
+      await host.launch(launch);
+      host.publish({ ...ready, startupStage: 'shaders' });
+      host.warn('shm', 'no shared frames');
+      expect(keys()).toEqual(['render:unavailable', 'render:lease', 'render:shm']);
+      host.publish(ready);
+      expect(keys()).toEqual(['render:shm']);
+    } finally { client.dispose(); }
+  });
+
+  it('only withdraws warnings after the last session using that fallback is retired', async () => {
+    const { client } = setup();
+    const keys = () => useAppStore.getState().toastNotifications.map(t => t.dedupeKey);
+    try {
+      await client.switchRenderBackend('render-shm');
+      const first = new AbortController(), next = new AbortController();
+      const front = createNativeRenderHost(first);
+      front.warn('adapter', 'adapter removed');
+      front.warn('shm', 'no shared frames');
+      front.publish(ready);
+      const replacement = createNativeRenderHost(next);
+      replacement.warn('shm', 'no shared frames');
+      replacement.warn('ray', 'using simulated rays');
+      replacement.publish(ready);
+      expect(keys()).toEqual(['render:adapter', 'render:shm', 'render:ray']);
+      first.abort();
+      expect(keys()).toEqual(['render:shm', 'render:ray']);
+      await client.switchRenderBackend('three-webgl2');
+      expect(keys()).toEqual(['render:shm', 'render:ray']);
+      next.abort();
+      expect(keys()).toEqual([]);
+    } finally { client.dispose(); }
+  });
+
   it('keeps WebGL2 during crash recovery but allows an explicit native request', async () => {
     window.simmasterDesktop = { webGpuRecovery: 'gpu-crash' };
     const wait = vi.fn(async () => {});

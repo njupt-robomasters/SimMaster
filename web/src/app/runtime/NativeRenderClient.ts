@@ -25,6 +25,7 @@ function warn(kind: keyof typeof warnings): void {
 
 interface Session {
   lifetime: AbortController;
+  warnings: Set<NativeRenderWarning>;
   status?: RenderStatus;
 }
 
@@ -95,16 +96,20 @@ export class NativeRenderClient {
 
   private createHost(lifetime: AbortController): NativeRenderHost {
     const { localEngine, shell } = this.context;
-    const session: Session = { lifetime };
+    const session: Session = { lifetime, warnings: new Set() };
     this.sessions.push(session);
     const current = () => this.sessions.at(-1) === session;
     const active = () => current() && useAppStore.getState().activeRenderBackendId === 'render-shm';
     lifetime.signal.addEventListener('abort', () => {
       const wasCurrent = current();
       this.sessions.splice(this.sessions.indexOf(session), 1);
+      // Two overlapping canvases may be using the same fallback.
+      const state = useAppStore.getState();
+      for (const kind of session.warnings) {
+        if (!this.sessions.some(other => other.warnings.has(kind))) state.dismissToastByKey('render:' + kind);
+      }
       if (!wasCurrent || this.context.disposed) return;
       const previous = this.sessions.at(-1)?.status;
-      const state = useAppStore.getState();
       state.setRenderStatus(previous ?? {
         available: state.renderStatus.available, adapterDetails: state.renderStatus.adapterDetails,
         running: false, width: 0, height: 0, activeGpu: '', backendName: '', shmName: '',
@@ -127,16 +132,23 @@ export class NativeRenderClient {
         return localEngine.openRenderSocket(status.ticket);
       },
       publish(status) {
+        const firstFrame = status.startupStage === 'ready' && session.status?.startupStage !== 'ready';
         session.status = status;
         if (!active()) return;
         const state = useAppStore.getState();
+        if (firstFrame) {
+          state.dismissToastByKey('render:lease');
+          state.dismissToastByKey('render:unavailable');
+        }
         const adapters = state.renderStatus.adapterDetails;
         state.setRenderStatus(status.adapterDetails || !adapters ? status : { ...status, adapterDetails: adapters });
         state.setRenderStarting(status.startupStage !== 'ready');
       },
       warn(kind: NativeRenderWarning, detail: string) {
         offlineLogger.warn('RENDER', detail);
-        if (active()) warn(kind);
+        if (!active()) return;
+        session.warnings.add(kind);
+        warn(kind);
       },
     };
   }

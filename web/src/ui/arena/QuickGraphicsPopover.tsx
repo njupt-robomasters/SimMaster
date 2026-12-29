@@ -419,9 +419,12 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
               value={activeRenderBackendId}
               options={getRenderBackendOptions(capabilities, renderStarting)}
               onChange={(id) => {
-                if (id === 'three-webgpu' && !retryWebGpu()) {
-                  pushToast('warning', t('gpu.retryFailed'));
-                  return;
+                if (id === 'three-webgpu') {
+                  if (!retryWebGpu()) {
+                    pushToast('warning', t('gpu.retryFailed'), 3600, 'gpu:retry-failed');
+                    return;
+                  }
+                  useAppStore.getState().dismissToastByKey('gpu:retry-failed');
                 }
                 setActiveRenderBackendId(id);
               }}
