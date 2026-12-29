@@ -16,7 +16,7 @@
 - `runtime/GpuSelection.ts` 分别跟踪桌面已保存与当前进程已生效的电源偏好。用户确认后才重启。原生渲染另存硬件 ID，切卡只重建视口。
 - `WebGpuRecovery.ts` 读取桌面崩溃记录，恢复时先用 WebGL2，手动重试 WebGPU 需桌面确认。
 - `runtime/NativeRenderClient.ts` 管理原生会话的 v2 启动票据、控制权与资产切换，视口负责呈现首帧。
-- `SessionPersistence.ts`：会话快照读写（`SIMMASTER_SESSION_V2`）、资产清单指纹 `computeManifestHash` 与启动决策 `evaluateBootRestore`（缓存一致时 `instant-restore` 跳过启动页，版本或资产变更时走完整更新流程）。
+- `SessionTab.ts`、`SessionPersistence.ts`：主标签页锁、Web 离房确认与仅刷新恢复的会话快照（`SIMMASTER_SESSION_V2`）、资产清单指纹 `computeManifestHash` 与启动决策 `evaluateBootRestore`（缓存一致时 `instant-restore` 跳过启动页，版本或资产变更时走完整更新流程）。
 
 ## 契约与不变量
 - `ArenaViewportController` 同步发布 HUD、性能、渲染、单片机与小地图状态，独立保留控制、渲染、示波器各自的采样频率。

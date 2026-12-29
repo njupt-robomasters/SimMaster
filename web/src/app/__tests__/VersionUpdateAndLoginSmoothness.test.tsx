@@ -168,6 +168,9 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
   const origRaf = globalThis.requestAnimationFrame;
 
   beforeEach(() => {
+    // A saved fixture represents the same tab after an explicit reload.
+    vi.spyOn(performance, 'getEntriesByType').mockImplementation(type =>
+      type === 'navigation' ? [{ type: 'reload' } as PerformanceNavigationTiming] : []);
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
     vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
     vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});

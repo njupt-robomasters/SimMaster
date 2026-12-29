@@ -1,4 +1,5 @@
-import { ownsResumeSession } from './SessionTab';
+import { ownsResumeSession, isReloadNavigation, RESUME_STORAGE_KEY, SESSION_STORAGE_KEY } from './SessionTab';
+export { detectNavigationType, isReloadNavigation, RESUME_STORAGE_KEY, SESSION_STORAGE_KEY } from './SessionTab';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import { sanitizeStartingFormations } from '@/net/sync/AuthoritativeRoomStore';
 import { sanitizeLobbyRules } from '@/net/multiplayer/multiplayerStateSync';
@@ -39,8 +40,6 @@ export type {
   StorageLike,
 } from '@/contracts/SessionPersistenceTypes';
 
-export const SESSION_STORAGE_KEY = 'SIMMASTER_SESSION_V2';
-export const RESUME_STORAGE_KEY = 'SIMMASTER_RESUME_V1';
 export const BUILD_STAMP_STORAGE_KEY = 'SIMMASTER_BUILD_STAMP_V1';
 export const DEFAULT_SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
 const MAX_FUTURE_CLOCK_SKEW_MS = 5 * 60 * 1000; // 5 minutes tolerance
@@ -429,39 +428,6 @@ export function parseBuildStamp(raw: string | null | undefined): PersistedBuildS
   };
 }
 
-/**
- * Detects the current browser navigation type using the Navigation Timing Level 2 API.
- * Returns `'unknown'` when unavailable (e.g. SSR or headless jsdom tests).
- */
-export function detectNavigationType(): SessionNavigationType {
-  if (typeof performance === 'undefined' || typeof performance.getEntriesByType !== 'function') {
-    return 'unknown';
-  }
-  try {
-    const entries = performance.getEntriesByType('navigation');
-    if (entries && entries.length > 0) {
-      const navType = (entries[0] as PerformanceNavigationTiming).type;
-      if (
-        navType === 'navigate' ||
-        navType === 'reload' ||
-        navType === 'back_forward' ||
-        navType === 'prerender'
-      ) {
-        return navType;
-      }
-    }
-  } catch {
-    // Ignore unsupported performance entry types
-  }
-  return 'unknown';
-}
-
-/** Distinguish same-tab reload from a cloned sessionStorage snapshot in a new tab. */
-export function isReloadNavigation(navigationType?: SessionNavigationType): boolean {
-  const resolved = navigationType ?? detectNavigationType();
-  return resolved === 'reload' || resolved === 'unknown';
-}
-
 function resolveStorages(adapter?: SessionStorageAdapter): {
   local: StorageLike | null;
   session: StorageLike | null;
@@ -533,56 +499,47 @@ export function clearBuildStamp(adapter?: SessionStorageAdapter): void {
   }
 }
 
-/** Each tab writes its own state. Only the primary tab can replace the cross-visit record. */
-export function savePersistedSession(
-  state: PersistedSessionState,
-  adapter?: SessionStorageAdapter,
-): boolean {
-  const { local, session } = resolveStorages(adapter);
-  const serialized = JSON.stringify(state);
-  let wrote = false;
-
-  if (session) {
-    try {
-      session.setItem(SESSION_STORAGE_KEY, serialized);
-      wrote = true;
-    } catch {
-      // Ignore quota / privacy mode errors
-    }
+function removeVisitRecords(local: StorageLike | null): void {
+  try {
+    local?.removeItem(RESUME_STORAGE_KEY);
+    local?.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    // A storage-restricted page can still use the active tab's sessionStorage.
   }
-  if (local && ownsResumeSession()) {
-    try {
-      local.setItem(RESUME_STORAGE_KEY, serialized);
-      wrote = true;
-      local.removeItem(SESSION_STORAGE_KEY);
-    } catch {
-      // Ignore storage access errors
-    }
-  }
-  return wrote;
 }
 
-/** Prefer tab-local navigation, then fall back to the primary tab's last completed visit. */
+/** Reload state has the lifetime of the primary tab, never that of the browser profile. */
+export function savePersistedSession(state: PersistedSessionState, adapter?: SessionStorageAdapter): boolean {
+  const { session } = resolveStorages(adapter);
+  if (!session || !ownsResumeSession()) return false;
+  try {
+    session.setItem(SESSION_STORAGE_KEY, JSON.stringify(state));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readTabSession(session: StorageLike | null): PersistedSessionState | null {
+  try {
+    return parsePersistedSession(session?.getItem(SESSION_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+export function currentTabLastRobotId(): number | undefined {
+  return readTabSession(resolveStorages().session)?.lastRobotId;
+}
+
 export function loadPersistedSession(
   adapter?: SessionStorageAdapter,
   options?: LoadPersistedSessionOptions,
 ): PersistedSessionState | null {
-  const primary = ownsResumeSession();
-  if ((!primary || options?.requireReloadNavigation) && !isReloadNavigation(options?.navigationType)) return null;
   const { local, session } = resolveStorages(adapter);
-  let tab: PersistedSessionState | null = null;
-  try {
-    tab = parsePersistedSession(session?.getItem(SESSION_STORAGE_KEY));
-  } catch {
-    // localStorage may still be accessible.
-  }
-  if (tab) return tab.roomCode && !primary ? null : tab;
-  if (!primary || options?.requireReloadNavigation) return null;
-  try {
-    return parsePersistedSession(local?.getItem(RESUME_STORAGE_KEY));
-  } catch {
-    return null;
-  }
+  removeVisitRecords(local);
+  if (!ownsResumeSession() || !isReloadNavigation(options?.navigationType)) return null;
+  return readTabSession(session);
 }
 
 /**
@@ -592,10 +549,7 @@ export function loadFreshPersistedSession(
   adapter?: SessionStorageAdapter,
   options?: LoadPersistedSessionOptions & { nowMs?: number; maxAgeMs?: number },
 ): PersistedSessionState | null {
-  const persisted = loadPersistedSession(adapter, {
-    navigationType: options?.navigationType,
-    requireReloadNavigation: options?.requireReloadNavigation,
-  });
+  const persisted = loadPersistedSession(adapter, options);
   if (!persisted || !persisted.hadCompletedInitialLoad) return null;
   const nowMs = options?.nowMs ?? Date.now();
   const maxAgeMs = options?.maxAgeMs ?? DEFAULT_SESSION_MAX_AGE_MS;
@@ -607,7 +561,7 @@ export function loadFreshPersistedSession(
 }
 
 /**
- * Clear the current tab and its owned cross-visit record.
+ * Clear the current tab and any old profile-scoped room state.
  */
 export function clearPersistedSession(adapter?: SessionStorageAdapter): void {
   const { local, session } = resolveStorages(adapter);
@@ -616,12 +570,7 @@ export function clearPersistedSession(adapter?: SessionStorageAdapter): void {
   } catch {
     // Ignore storage access errors
   }
-  try {
-    if (ownsResumeSession()) local?.removeItem(RESUME_STORAGE_KEY);
-    local?.removeItem(SESSION_STORAGE_KEY);
-  } catch {
-    // Ignore storage access errors
-  }
+  removeVisitRecords(local);
 }
 
 /**

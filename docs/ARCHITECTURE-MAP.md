@@ -17,7 +17,7 @@ markmap:
   - 三层浏览器持久化
     - 永久身份层（IndexedDB `simmaster-identity`，清缓存与升级豁免）
     - 同步偏好层（`localStorage`，音量/画质/键位/语言首帧同步）
-    - 会话恢复层（`sessionStorage` + `localStorage`，刷新自动回房与恢复席位）
+    - 会话恢复层（主标签页 `sessionStorage`，仅同页刷新自动续房与恢复席位）
 - **渲染抽象与双端引擎 (`src/render/`)**
   - 唯一渲染契约：`IRenderBackend` 接收纯数据 `RenderFrameState`（右手 Z-up → 边界转 Y-up）
   - `ViewportHandoff` 在同一个显示循环内预备候选画布。收到首帧确认后才替换原画布。输入宿主与模拟状态在切换期间保留。

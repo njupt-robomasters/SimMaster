@@ -43,6 +43,7 @@ import {
 import { LocalEngineBridge } from './runtime/LocalEngineBridge';
 import { EngineAssetBinding } from './runtime/EngineAssetBinding';
 import { resumeRoom } from './runtime/RoomRestore';
+import { bindRoomUnloadGuard } from './SessionTab';
 import {
   bindMultiplayerStoreSync, joinRoomByCodeAndSync, registerRuntimeCommands,
   type StartSoloCommandParams,
@@ -620,6 +621,7 @@ export class SimMasterRuntime {
     this.engineBridge.bind();
     this.engineBridge.probeSilently();
     this.sessionBridge.start();
+    if (!this.shell.isElectron()) bindRoomUnloadGuard(this.multiplayer, this.lifetime.signal);
     bindMultiplayerStoreSync(this.multiplayer, (a, v) => this.switchArenaPreview(a, v), this.session);
     this.enableBgmContextSync();
     registerRuntimeCommands({

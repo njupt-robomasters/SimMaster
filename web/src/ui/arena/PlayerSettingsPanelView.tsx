@@ -12,7 +12,7 @@ import {
   type TeamSide,
 } from '@/contracts';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
-import { loadFreshPersistedSession } from '@/app/SessionPersistence';
+import { currentTabLastRobotId } from '@/app/SessionPersistence';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
@@ -323,7 +323,7 @@ export function PlayerSettingsPanelView({
 
   const pickDefaultSeat = () => {
     if (loggedIn && canLogin(selectedRobotId)) return selectedRobotId;
-    const last = loadFreshPersistedSession()?.lastRobotId;
+    const last = currentTabLastRobotId();
     if (last && allSeats.includes(last) && canLogin(last)) return last;
     if (redSeats.includes(3) && canLogin(3)) return 3;
     return allSeats.find(canLogin) ?? 0;

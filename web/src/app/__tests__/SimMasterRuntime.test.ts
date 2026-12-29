@@ -184,6 +184,9 @@ function makeMockAssetManager(manifest: AssetManifest, fetchDelayMs = 0) {
 
 describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash restore & arena switch', () => {
   beforeEach(() => {
+    // A saved fixture represents the same tab after an explicit reload.
+    vi.spyOn(performance, 'getEntriesByType').mockImplementation(type =>
+      type === 'navigation' ? [{ type: 'reload' } as PerformanceNavigationTiming] : []);
     window.localStorage.clear();
     window.sessionStorage.clear();
     clearPersistedSession();
@@ -1106,7 +1109,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     }
   });
 
-  it('uses the build stamp for silent updates and restores a fresh arena after browser restart', async () => {
+  it('uses the build stamp for silent updates and opens the menu after browser restart', async () => {
     // jsdom Blob lacks arrayBuffer(), which is required for payload validation during migration.
     vi.stubGlobal('Blob', NodeBlob);
     const manifest = makeTestManifest();
@@ -1160,7 +1163,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     expect(loadBuildStamp()?.buildVersion).toBe('new-build#2');
     await runtime1.dispose();
 
-    // A new browser process loses sessionStorage. Reopening should still restore the seat.
+    // A new browser process loses sessionStorage. Reopening must start at the menu.
     useAppStore.getState().resetStore();
     clearCacheSpy.mockClear();
     saveBuildStamp({
@@ -1211,7 +1214,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     unsub2();
     navSpy.mockRestore();
 
-    expect(useAppStore.getState()).toMatchObject({ screen: 'arena', selectedRobotId: 3, cameraMode: 1 });
+    expect(useAppStore.getState().screen).toBe('menu');
     expect(clearCacheSpy).not.toHaveBeenCalled();
 
     await runtime2.dispose();
