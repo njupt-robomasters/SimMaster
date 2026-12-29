@@ -101,6 +101,31 @@ describe.each(['Ch1', 'Ch3'] as const)('%s referee handover', (path) => {
     expect(deputy.drainEvents()[0].seq).toBe(events[0].seq);
   });
 
+  it('rearms round announcements and clears an expired buyback across consecutive rounds', () => {
+    const host = new RefereeEngine2027('rmuc2027_7v7');
+    const deputy = new RefereeEngine2027(host.arenaId);
+    host.skipToStage(MATCH_STAGE.InProgress);
+    host.applyCommand('set-match-time', undefined, 120);
+    host.applyRobotDamage(3, 103, 2000);
+    deputy.hydrateFromMatchTick(project(host, path));
+    deputy.hydrateFromMatchTick({ robots: [{ robotId: 3, respawnCount: 2, respawnPowerBoost: 2 }] });
+
+    host.resetMatch();
+    host.skipToStage(MATCH_STAGE.InProgress);
+    host.applyCommand('set-match-time', undefined, 241);
+    deputy.hydrateFromMatchTick(project(host, path));
+    expect.soft(deputy.getRobotInternal(3)!.respawnCount).toBe(0);
+    expect.soft(deputy.getRobotInternal(3)!.respawnPowerBoostRemaining).toBe(0);
+    for (const referee of [host, deputy]) {
+      referee.drainEvents();
+      referee.advance(1.1);
+      referee.applyRobotDamage(3, 103, 2000);
+    }
+    const expected = host.drainEvents().map(e => e.message);
+    expect(expected.some(message => message.includes('第一滴血'))).toBe(true);
+    expect(deputy.drainEvents().map(e => e.message)).toEqual(expected);
+  });
+
   it('preserves damage, ammunition and penalties, and clears stale first shot, first damage and dart window', () => {
     const host = new RefereeEngine2027('rmuc2027_7v7');
     host.skipToStage(MATCH_STAGE.InProgress);

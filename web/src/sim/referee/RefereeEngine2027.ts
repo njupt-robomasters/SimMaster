@@ -255,8 +255,8 @@ export class RefereeEngine2027 {
     }
     if (typeof tick.elapsed === 'number' && Number.isFinite(tick.elapsed)) {
       s.matchElapsed = Math.max(0, tick.elapsed);
-      if (s.matchElapsed >= 180 - 1e-8) s.milestone3MinNotified = true;
-      if (s.matchElapsed >= 240 - 1e-8) s.milestone4MinNotified = true;
+      s.milestone3MinNotified = s.matchElapsed >= 180 - 1e-8;
+      s.milestone4MinNotified = s.matchElapsed >= 240 - 1e-8;
     }
     if (typeof tick.phaseRemainingSeconds === 'number' && Number.isFinite(tick.phaseRemainingSeconds)) {
       const rem = Math.max(0, tick.phaseRemainingSeconds);
@@ -333,6 +333,7 @@ export class RefereeEngine2027 {
       dst.dartWindowSeconds = Number.isFinite(src.dartWindowSeconds) ? src.dartWindowSeconds! : null;
       if (typeof src.minimumBaseHp === 'number' && Number.isFinite(src.minimumBaseHp)) {
         dst.minimumBaseHp = Math.max(0, src.minimumBaseHp);
+        s.baseLowHpNotified[idx] = s.rules.arenaId === 'rmuc2027_7v7' && dst.minimumBaseHp < 4000;
       } else {
         dst.minimumBaseHp = Math.min(dst.minimumBaseHp, dst.baseHp);
       }
@@ -475,6 +476,8 @@ export class RefereeEngine2027 {
     }
 
     if (Array.isArray(tick.robots)) {
+      // A full roster replaces the previous round, including its first kill.
+      if (tick.robots.length === s.robots.size) s.firstBloodClaimed = false;
       s.fortressQueue.length = 0;
       s.fortressOwner[0] = s.fortressOwner[1] = null;
       for (const tr of tick.robots) {
@@ -561,12 +564,11 @@ export class RefereeEngine2027 {
         if (typeof tr.invulnerable === 'number' && Number.isFinite(tr.invulnerable)) r.invulnerableRemaining = Math.max(0, tr.invulnerable);
         if (typeof tr.invulnerableTotal === 'number' && Number.isFinite(tr.invulnerableTotal)) r.invulnerableTotal = Math.max(0, tr.invulnerableTotal);
         if (typeof tr.invulnerableElapsed === 'number' && Number.isFinite(tr.invulnerableElapsed)) r.invulnerableElapsed = Math.max(0, tr.invulnerableElapsed);
-        if (typeof tr.respawnCount === 'number' && Number.isSafeInteger(tr.respawnCount)) {
-          r.respawnCount = Math.max(0, tr.respawnCount);
-        }
-        if (typeof tr.respawnPowerBoost === 'number' && Number.isFinite(tr.respawnPowerBoost)) {
-          r.respawnPowerBoostRemaining = Math.max(0, tr.respawnPowerBoost);
-        }
+        // Ch3 uses the compact checkpoint directly, without Ch1's protobuf default normalization.
+        const { respawnCount = 0, respawnPowerBoost = 0, sentryMinutesCollected = 0 } = tr;
+        if (Number.isSafeInteger(respawnCount)) r.respawnCount = Math.max(0, respawnCount);
+        if (Number.isFinite(respawnPowerBoost)) r.respawnPowerBoostRemaining = Math.max(0, respawnPowerBoost);
+        if (Number.isSafeInteger(sentryMinutesCollected)) r.sentryMinutesCollected = Math.max(0, sentryMinutesCollected);
         if (typeof tr.damage === 'number' && Number.isFinite(tr.damage)) r.damageDealt = Math.max(0, tr.damage);
         if (typeof tr.kills === 'number' && Number.isFinite(tr.kills)) {
           r.kills = Math.max(0, Math.round(tr.kills));
@@ -592,8 +594,6 @@ export class RefereeEngine2027 {
         if (typeof tr.pendingHealDelay === 'number' && Number.isFinite(tr.pendingHealDelay)) r.pendingHealDelay = Math.max(0, tr.pendingHealDelay);
         if (typeof tr.pendingHealAmount === 'number' && Number.isFinite(tr.pendingHealAmount)) r.pendingHealAmount = Math.max(0, Math.round(tr.pendingHealAmount));
         if (r.pendingHealDelay > 0 && r.pendingHealAmount === 0) r.pendingHealAmount = computeRemoteHealing(s, r);
-        r.sentryMinutesCollected = Number.isSafeInteger(tr.sentryMinutesCollected)
-          ? Math.max(0, tr.sentryMinutesCollected!) : 0;
         if (typeof tr.lastAcceptedShot === 'number' && Number.isFinite(tr.lastAcceptedShot)) {
           r.lastAcceptedShot = Math.max(0, Math.round(tr.lastAcceptedShot));
         }
