@@ -10,7 +10,7 @@ import {
 import { IdentityService, type StorageLike } from '@/identity/IdentityService';
 import { utf8ToBytes } from '@/identity/cryptoPrimitives';
 import {
-  APP_VERSION,
+  APP_VERSION, JoinIntent,
   FieldDevice,
   FieldOperation,
   encodeEnvelope,
@@ -373,7 +373,7 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
     //    then immediately blasts clientFrame -> MUST STILL BE BLOCKED!
     const goodHello = encodeEnvelope({
       helloReq: {
-        appVersion: APP_VERSION,
+        appVersion: APP_VERSION, joinIntent: JoinIntent.EXPLICIT,
         accountId: goodPeerId.publicPlayerId,
         displayName: goodPeerId.displayName,
         roomCode: '818181',

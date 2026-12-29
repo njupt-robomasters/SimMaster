@@ -7,7 +7,8 @@ import { bindMultiplayerStoreSync } from '@/app/runtime/RuntimeCommandRegistrar'
 import { parsePersistedSession, type PersistedSessionState } from '@/app/SessionPersistence';
 import { useAppStore } from '@/store';
 import { LocalEngineClient } from '../LocalEngineClient';
-import { APP_VERSION } from '../ProtoCodec';
+import { APP_VERSION, decodeEnvelope, HelloRejectCode, JoinIntent } from '../ProtoCodec';
+import { bindSessionChallenge } from '../multiplayer/SessionTakeover';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
 import { joinElectionWitness } from './roomRecoveryFixture';
 import { WebRtcRoomTransport } from '../WebRtcRoomTransport';
@@ -688,7 +689,12 @@ describe('SMA1 password admission and automatic rejoin', () => {
       sendCh3Bytes: bytes => frames.push(bytes), updateMembersAndError: vi.fn(),
       onHostPeerAccepted: vi.fn(), onHostPeerVerified: vi.fn(),
     };
-    const hello = { appVersion: APP_VERSION, accountId: identity.getIdentity()!.publicPlayerId, roomCode: code };
+    const old = { appVersion: APP_VERSION, accountId: identity.getIdentity()!.publicPlayerId, roomCode: code };
+    await protocol.handleInboundHelloReq(ctx, 'old', { helloReq: old });
+    expect(decodeEnvelope(frames.pop()!).helloResp).toMatchObject({
+      accepted: false, rejectCode: HelloRejectCode.APP_VERSION_MISMATCH,
+    });
+    const hello = { ...old, joinIntent: JoinIntent.AUTOMATIC };
     await protocol.handleInboundHelloReq(ctx, 'member', { helloReq: hello });
     const request = tryDecodeAuthFrame(frames.at(-1)!)!;
     if (request.type !== 'auth.challenge') throw new Error('challenge expected');
@@ -700,8 +706,13 @@ describe('SMA1 password admission and automatic rejoin', () => {
     });
     expect(ctx.onHostPeerVerified).not.toHaveBeenCalled();
     const sendCh3Bytes = vi.fn();
-    await protocol.handleAuthFrame({ ...ctx, isHost: false, selfPeerId: 'member', sendCh3Bytes }, 'host', {
-      type: 'auth.challenge', challenge: identity.createChallenge('protected'),
+    const guest = { ...ctx, isHost: false, selfPeerId: 'member', sendCh3Bytes, onIncompatibleHost: vi.fn() };
+    const challenge = identity.createChallenge('protected');
+    await protocol.handleAuthFrame(guest, 'host', { type: 'auth.challenge', challenge });
+    expect(guest.onIncompatibleHost).toHaveBeenCalledOnce();
+    expect(sendCh3Bytes).not.toHaveBeenCalled();
+    await protocol.handleAuthFrame(guest, 'host', {
+      type: 'auth.challenge', challenge: bindSessionChallenge(challenge, hello, 'host', 'member'),
     });
     expect(ctx.onPasswordMismatch).toHaveBeenCalledOnce();
     expect(sendCh3Bytes).not.toHaveBeenCalled();

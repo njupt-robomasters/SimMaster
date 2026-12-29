@@ -57,7 +57,7 @@ export const MembershipEndCode = {
 } as const;
 export type MembershipEndCodeValue = (typeof MembershipEndCode)[keyof typeof MembershipEndCode];
 
-export const JoinIntent = { AUTOMATIC: 0, EXPLICIT: 1, RELOAD: 2 } as const;
+export const JoinIntent = { EXPLICIT: 1, RELOAD: 2, AUTOMATIC: 3 } as const;
 export type JoinIntentValue = (typeof JoinIntent)[keyof typeof JoinIntent];
 
 export const RoomCommandKind = {
@@ -197,6 +197,7 @@ export interface HelloRespMsg {
   serverAppVersion?: string;
   rejectCode?: number;
   assignedPeerId?: string;
+  joinIntent?: JoinIntentValue;
 }
 
 export interface RoomMemberMsg {
@@ -860,6 +861,10 @@ export function validateAppVersion(version: string | undefined | null): boolean 
   return typeof version === 'string' && version === APP_VERSION;
 }
 
+function validIntent(value: unknown): value is JoinIntentValue {
+  return value === JoinIntent.AUTOMATIC || value === JoinIntent.EXPLICIT || value === JoinIntent.RELOAD;
+}
+
 export function validateHelloReq(req: HelloReqMsg | undefined): {
   ok: boolean;
   rejectCode: HelloRejectCodeValue;
@@ -883,10 +888,18 @@ export function validateHelloReq(req: HelloReqMsg | undefined): {
       reason: `${errorCode}: local=${APP_VERSION}, remote=${req.appVersion ?? ''}`,
     };
   }
+  if (!validIntent(req.joinIntent) || (req.joinIntent === JoinIntent.RELOAD
+    ? !req.resumeRoomId || !req.previousPeerId || req.previousPeerId.length > 256
+    : !!req.previousPeerId)) {
+    return {
+      ok: false, rejectCode: HelloRejectCode.APP_VERSION_MISMATCH,
+      errorCode: 'VERSION_REMOTE_OUTDATED', reason: 'VERSION_REMOTE_OUTDATED',
+    };
+  }
   return { ok: true, rejectCode: HelloRejectCode.NONE };
 }
 
-export function validateHelloResp(resp: HelloRespMsg | undefined): {
+export function validateHelloResp(resp: HelloRespMsg | undefined, expected?: JoinIntentValue): {
   ok: boolean;
   errorCode?: VersionMismatchErrorCode;
   reason?: string;
@@ -901,6 +914,9 @@ export function validateHelloResp(resp: HelloRespMsg | undefined): {
       errorCode,
       reason: `${errorCode}: local=${APP_VERSION}, remote=${resp.serverAppVersion ?? ''}`,
     };
+  }
+  if (!validIntent(resp.joinIntent) || (expected !== undefined && expected !== resp.joinIntent)) {
+    return { ok: false, errorCode: 'VERSION_REMOTE_OUTDATED', reason: 'VERSION_REMOTE_OUTDATED' };
   }
   if (!resp.accepted) {
     if (resp.rejectCode === HelloRejectCode.APP_VERSION_MISMATCH) {

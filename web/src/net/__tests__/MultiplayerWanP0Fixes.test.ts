@@ -8,7 +8,7 @@ import { IdentityService } from '@/identity/IdentityService';
 import { createFullMeshWebRtcBus, MemoryStorage } from './roomBus';
 import { WebLocalSession } from '@/sim/WebLocalSession';
 import {
-  APP_VERSION,
+  APP_VERSION, JoinIntent,
   AmmoType,
   FieldDevice,
   FieldOperation,
@@ -685,7 +685,7 @@ describe('Security P0-1 & P0-3: Unconditional HelloReq.roomCode enforcement & st
       hostEp.receivers.get('ch3-control')?.(
         encodeEnvelope({
           helloReq: {
-            appVersion: APP_VERSION,
+            appVersion: APP_VERSION, joinIntent: JoinIntent.EXPLICIT,
             accountId: '1000-0000-9999',
             displayName: 'OmittedCode',
           },
@@ -696,7 +696,7 @@ describe('Security P0-1 & P0-3: Unconditional HelloReq.roomCode enforcement & st
       hostEp.receivers.get('ch3-control')?.(
         encodeEnvelope({
           helloReq: {
-            appVersion: APP_VERSION,
+            appVersion: APP_VERSION, joinIntent: JoinIntent.EXPLICIT,
             accountId: '1000-0000-9998',
             displayName: 'EmptyCode',
             roomCode: '',

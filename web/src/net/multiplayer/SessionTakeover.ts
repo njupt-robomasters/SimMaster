@@ -13,27 +13,26 @@ export function targetsSession(attempt: JoinAttempt, previous: RoomMemberView): 
     (attempt.joinIntent === JoinIntent.RELOAD && !!attempt.resumeRoomId && attempt.previousPeerId === previous.peerId);
 }
 
-const MARKER = ':session-takeover:';
+const MARKER = ':session-intent:';
 
 function intentDigest(attempt: JoinAttempt, host: string, peer: string): string {
   return bytesToHex(sha256Sync(utf8ToBytes(JSON.stringify([
-    host, peer, attempt.joinIntent, attempt.previousPeerId || '', attempt.resumeRoomId || '',
+    host, peer, attempt.joinIntent ?? JoinIntent.AUTOMATIC, attempt.previousPeerId || '', attempt.resumeRoomId || '',
   ]))));
 }
 
 /** Bind the actual intent and both transports to the identity proof. A background
  * reconnect must never sign a takeover, even when a delayed challenge reaches it. */
-export function bindTakeoverChallenge(
+export function bindSessionChallenge(
   challenge: IdentityChallenge, attempt: JoinAttempt, host: string, peer: string,
 ): IdentityChallenge {
   return { ...challenge, nonce: challenge.nonce + MARKER + intentDigest(attempt, host, peer) };
 }
 
-export function acceptsTakeoverChallenge(
+export function matchesSessionChallenge(
   nonce: string, attempt: JoinAttempt, host: string, peer: string,
 ): boolean {
   const i = nonce.indexOf(MARKER);
-  if (i < 0) return true;
-  if (attempt.joinIntent !== JoinIntent.EXPLICIT && attempt.joinIntent !== JoinIntent.RELOAD) return false;
+  if (i < 0) return false;
   return nonce.slice(i + MARKER.length).split(':', 1)[0] === intentDigest(attempt, host, peer);
 }

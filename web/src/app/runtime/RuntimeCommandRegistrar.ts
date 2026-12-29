@@ -1405,7 +1405,7 @@ export function formatMultiplayerErrorToast(rawError: string): {
     };
   }
   if (rawError.startsWith('APP_VERSION_MISMATCH')) {
-    return { kind: 'error', message: '版本不一致，无法联机' };
+    return { kind: 'error', message: '版本不一致，请更新后再联机' };
   }
   if (rawError === 'ROOM_QUORUM_LOST') {
     return { kind: 'error', message: '已与房间断开连接，正在重连…' };

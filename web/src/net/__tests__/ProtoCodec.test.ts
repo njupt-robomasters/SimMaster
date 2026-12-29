@@ -76,8 +76,12 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
       ['0A0B0A06302E31332E304A0152', { helloReq: { appVersion: APP_VERSION, resumeRoomId: 'R' } }],
       ['0A0A0A06302E31332E305001', { helloReq: { appVersion: APP_VERSION, supportsPasswordProof: true } }],
       ['0A0A0A06302E31332E305801', { helloReq: { appVersion: APP_VERSION, joinIntent: JoinIntent.EXPLICIT } }],
-      ['0A0D0A06302E31332E305802620150', {
-        helloReq: { appVersion: APP_VERSION, joinIntent: JoinIntent.RELOAD, previousPeerId: 'P' },
+      ['0A100A06302E31332E304A01525802620150', {
+        helloReq: { appVersion: APP_VERSION, resumeRoomId: 'R', joinIntent: JoinIntent.RELOAD, previousPeerId: 'P' },
+      }],
+      ['0A0A0A06302E31332E305803', { helloReq: { appVersion: APP_VERSION, joinIntent: JoinIntent.AUTOMATIC } }],
+      ['120C08011206302E31332E303001', {
+        helloResp: { accepted: true, serverAppVersion: APP_VERSION, joinIntent: JoinIntent.EXPLICIT },
       }],
       ['F202020804', { membershipEnded: { code: MembershipEndCode.SESSION_REPLACED } }],
       ['9202020805', { joinRejected: { code: JoinRejectCode.ROOM_CHANGED } }],
@@ -92,9 +96,21 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     }
   });
 
+  it('rejects missing, mismatched and incomplete session intents even at the current version', () => {
+    const req = { appVersion: APP_VERSION };
+    const resp = { serverAppVersion: APP_VERSION, accepted: true };
+    expect(validateHelloReq(req)).toMatchObject({ ok: false, rejectCode: HelloRejectCode.APP_VERSION_MISMATCH });
+    expect(validateHelloResp(resp)).toMatchObject({ ok: false, errorCode: 'VERSION_REMOTE_OUTDATED' });
+    expect(validateHelloReq({ ...req, joinIntent: JoinIntent.RELOAD, previousPeerId: 'p' }).ok).toBe(false);
+    expect(validateHelloReq({ ...req, joinIntent: JoinIntent.RELOAD, resumeRoomId: 'r' }).ok).toBe(false);
+    expect(validateHelloReq({ ...req, joinIntent: JoinIntent.AUTOMATIC, previousPeerId: 'p' }).ok).toBe(false);
+    expect(validateHelloResp({ ...resp, joinIntent: JoinIntent.EXPLICIT }, JoinIntent.RELOAD).ok).toBe(false);
+    expect(validateHelloReq({ ...req, joinIntent: JoinIntent.RELOAD, previousPeerId: 'p', resumeRoomId: 'r' }).ok).toBe(true);
+  });
+
   it('discards unknown classifications without dropping the rest of a handshake or roster', () => {
     const invalid = 'untrusted' as never;
-    const hello = decodeEnvelope(encodeEnvelope({ helloReq: { appVersion: APP_VERSION, natType: invalid } }));
+    const hello = decodeEnvelope(encodeEnvelope({ helloReq: { appVersion: APP_VERSION, natType: invalid, joinIntent: JoinIntent.AUTOMATIC } }));
     expect(hello.helloReq?.natType).toBeUndefined();
     expect(validateHelloReq(hello.helloReq).ok).toBe(true);
     const meta = decodeEnvelope(encodeEnvelope({ roomMeta: { members: [{ peerId: 'p', natType: invalid }] } }));
@@ -107,7 +123,7 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     const encoded = encodeEnvelope({
       helloReq: {
         appVersion: APP_VERSION,
-        accountId: 'sm1_a9f4c28e1b0d',
+        accountId: 'sm1_a9f4c28e1b0d', joinIntent: JoinIntent.EXPLICIT,
         displayName: 'Pilot Red-3',
         authToken: 'tok-xyz',
         platformKind: 'web',
@@ -142,7 +158,7 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     expect(check.rejectCode).toBe(HelloRejectCode.APP_VERSION_MISMATCH);
 
     expect(
-      validateHelloResp({ accepted: true, serverAppVersion: APP_VERSION, assignedPeerId: 'p1' }).ok
+      validateHelloResp({ accepted: true, serverAppVersion: APP_VERSION, assignedPeerId: 'p1', joinIntent: JoinIntent.EXPLICIT }).ok
     ).toBe(true);
     expect(
       validateHelloResp({ accepted: true, serverAppVersion: '0.12.0', assignedPeerId: 'p1' }).ok

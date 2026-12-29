@@ -40,9 +40,10 @@ enum MembershipEndCode {
 }
 
 enum JoinIntent {
-  JOIN_INTENT_AUTOMATIC = 0;
+  JOIN_INTENT_UNSPECIFIED = 0; // Not a valid handshake.
   JOIN_INTENT_EXPLICIT = 1;
   JOIN_INTENT_RELOAD = 2;
+  JOIN_INTENT_AUTOMATIC = 3;
 }
 
 message HelloReq {
@@ -66,6 +67,7 @@ message HelloResp {
   HelloRejectCode reject_code = 3;
   string assigned_peer_id = 4;
   reserved 5;
+  JoinIntent join_intent = 6; // Echo the actual request intent on Ch3.
 }
 
 message RoomMember {

@@ -102,9 +102,10 @@
         },
         "JoinIntent": {
           "values": {
-            "JOIN_INTENT_AUTOMATIC": 0,
+            "JOIN_INTENT_UNSPECIFIED": 0,
             "JOIN_INTENT_EXPLICIT": 1,
-            "JOIN_INTENT_RELOAD": 2
+            "JOIN_INTENT_RELOAD": 2,
+            "JOIN_INTENT_AUTOMATIC": 3
           }
         },
         "HelloReq": {
@@ -176,6 +177,10 @@
             "assignedPeerId": {
               "type": "string",
               "id": 4
+            },
+            "joinIntent": {
+              "type": "JoinIntent",
+              "id": 6
             }
           },
           "reserved": [

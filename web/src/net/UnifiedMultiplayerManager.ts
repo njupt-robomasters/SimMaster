@@ -18,7 +18,7 @@ import type { JoinAttempt } from './multiplayer/SessionTakeover';
 import { RoomPasswordVault, type RoomBinding } from './multiplayer/RoomPasswordVault';
 import { IdentityService, identityService as defaultIdentityService, type LocalIdentityRecord } from '@/identity/IdentityService';
 import {
-  APP_VERSION, HelloRejectCode, JoinIntent, MembershipEndCode, RoomCommandKind, SeatRejectCode,
+  APP_VERSION, HelloRejectCode, JoinIntent, type JoinIntentValue, MembershipEndCode, RoomCommandKind, SeatRejectCode,
   encodeEnvelope, getChannelForEnvelope, getEnvelopePayloadKind,
   type DecodedNetEnvelope, type FireShotMsg, type HitReportMsg, type MatchTickMsg, type NetEnvelopePayload,
   type RestingShotsMsg,
@@ -310,7 +310,7 @@ export class UnifiedMultiplayerManager {
   getSnapshot(): MultiplayerSnapshot {
     const view = cloneMultiplayerSnapshot(this.snapshot);
     // Keep the internal role for recovery handshakes, but never advertise a frozen host as writable.
-    if (view.isHost && this.hostMigration.isMutationFrozen()) view.isHost = false;
+    if (view.isHost && (!this.hostMigration.isLocalActingHost() || this.hostMigration.isMutationFrozen())) view.isHost = false;
     return view;
   }
   getRemoteRobotSyncAdapter(): RemoteRobotSyncAdapter { return this.remoteSync; }
@@ -2757,13 +2757,13 @@ export class UnifiedMultiplayerManager {
     }
   }
 
-  private replaceVerifiedSession(previous: RoomMemberView, replacement: RoomMemberView): boolean {
+  private replaceVerifiedSession(previous: RoomMemberView, replacement: RoomMemberView, joinIntent: JoinIntentValue): boolean {
     const next = replacement.peerId;
     if (previous.peerId === this.getSelfPeerId()) {
       if (this.hostMigration.isMutationFrozen()) return false;
       const epoch = this.roomOpEpoch;
       this.sendRawChannelBytes(3, encodeEnvelope({
-        helloResp: { accepted: true, serverAppVersion: APP_VERSION, rejectCode: HelloRejectCode.NONE, assignedPeerId: next },
+        helloResp: { accepted: true, serverAppVersion: APP_VERSION, rejectCode: HelloRejectCode.NONE, assignedPeerId: next, joinIntent },
       }), next, false);
       this.hostMigration.broadcastHostHeartbeat(next, 3);
       void this.hostMigration.transferOwnSession(replacement).then(sent => {
@@ -2786,7 +2786,7 @@ export class UnifiedMultiplayerManager {
     this.updateSnapshot({ members: this.snapshot.members.filter(m => m.peerId !== next)
       .map(m => m.peerId === previous.peerId ? replacement : m) });
     this.sendRawChannelBytes(3, encodeEnvelope({
-      helloResp: { accepted: true, serverAppVersion: APP_VERSION, rejectCode: HelloRejectCode.NONE, assignedPeerId: next },
+      helloResp: { accepted: true, serverAppVersion: APP_VERSION, rejectCode: HelloRejectCode.NONE, assignedPeerId: next, joinIntent },
     }), next, false);
     const ctx = this.peerAuthContext();
     ctx.onHostPeerAccepted(next);
@@ -2811,7 +2811,9 @@ export class UnifiedMultiplayerManager {
       onPasswordMismatch: () => this.handleHandshakeError('JOIN_REJECTED_WRONG_PASSWORD'),
       resumeRoomId: this.resumeRoomId,
       ...this.joinAttempt,
-      onSessionReplaced: (previous, next) => this.replaceVerifiedSession(previous, next),
+      joinConfirmed: this.joinConfirmedByHost,
+      onIncompatibleHost: () => this.handleHandshakeError('VERSION_REMOTE_OUTDATED', HelloRejectCode.APP_VERSION_MISMATCH),
+      onSessionReplaced: (previous, next, intent) => this.replaceVerifiedSession(previous, next, intent),
       canAuthenticate: (uid) => this.hostMigration.canAuthenticate(uid),
       isPeerStale: (pid) => this.isPeerStale(pid),
       onEvictStaleDuplicatePeer: (stalePid) => this.evictStalePeerInternal(stalePid, false),

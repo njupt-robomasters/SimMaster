@@ -14,7 +14,7 @@ import type { IdentityService, LocalIdentityRecord } from '@/identity/IdentitySe
 import {
   APP_VERSION,
   HelloRejectCode,
-  JoinIntent, MembershipEndCode,
+  JoinIntent, MembershipEndCode, type JoinIntentValue,
   JoinRejectCode,
   PACKED_ROBOT_POSE_BYTES,
   decodeEnvelope,
@@ -48,7 +48,7 @@ import {
 } from '../WebRtcRoomTransport';
 import type { InboundRoomMetaMember } from './multiplayerStateSync';
 import { checkAdmission, type RoomMembership } from './RoomMembership';
-import { acceptsTakeoverChallenge, bindTakeoverChallenge, targetsSession, type JoinAttempt } from './SessionTakeover';
+import { matchesSessionChallenge, bindSessionChallenge, targetsSession, type JoinAttempt } from './SessionTakeover';
 import { bindPasswordChallenge, isPasswordChallenge, matchesPasswordChallenge, type RoomPassword } from './RoomPassword';
 
 const AUTH_CHALLENGE_TTL_MS = 30_000;
@@ -77,7 +77,9 @@ export interface PeerAuthContext extends JoinAttempt {
   selfPeerId: string;
   password?: RoomPassword;
   onPasswordMismatch: () => void;
-  onSessionReplaced?: (previous: RoomMemberView, replacement: RoomMemberView) => boolean;
+  joinConfirmed?: boolean;
+  onIncompatibleHost?: () => void;
+  onSessionReplaced?: (previous: RoomMemberView, replacement: RoomMemberView, intent: JoinIntentValue) => boolean;
   canAuthenticate?: (uid: string) => boolean;
   isPeerStale?: (peerId: string) => boolean;
   onEvictStaleDuplicatePeer?: (stalePeerId: string) => void;
@@ -184,7 +186,7 @@ export function buildHelloReqPayload(
       roomCode,
       supportsPasswordProof: true,
       natType,
-      resumeRoomId, joinIntent: attempt?.joinIntent, previousPeerId: attempt?.previousPeerId,
+      resumeRoomId, joinIntent: attempt?.joinIntent ?? JoinIntent.AUTOMATIC, previousPeerId: attempt?.previousPeerId,
     },
   };
 }
@@ -277,7 +279,15 @@ interface PendingHello extends JoinAttempt {
   natType?: NatType;
 }
 
+function expectedAttempt(ctx: PeerAuthContext): JoinAttempt {
+  return {
+    joinIntent: ctx.joinIntent ?? JoinIntent.AUTOMATIC, previousPeerId: ctx.previousPeerId,
+    resumeRoomId: ctx.resumeRoomId ?? (ctx.joinConfirmed ? ctx.roomId ?? undefined : undefined),
+  };
+}
+
 export class PeerAuthProtocol {
+  private readonly acceptedHosts = new Set<string>();
   private readonly pendingChallenges = new Map<string, PendingHello>();
   private readonly rejectedPeers = new Set<string>();
   private readonly answeredRooms = new Map<string, string>();
@@ -285,12 +295,14 @@ export class PeerAuthProtocol {
   constructor(private readonly identity: IdentityService) {}
 
   clear(): void {
+    this.acceptedHosts.clear();
     this.pendingChallenges.clear();
     this.rejectedPeers.clear();
     this.answeredRooms.clear();
   }
 
   handlePeerLeave(peerId: string): void {
+    this.acceptedHosts.delete(peerId);
     this.answeredRooms.delete(peerId);
     this.pendingChallenges.delete(peerId);
     this.rejectedPeers.delete(peerId);
@@ -394,6 +406,8 @@ export class PeerAuthProtocol {
           return;
         }
         if (isRejected) return;
+        if (!ctx.isHost && authCtx.joinConfirmed === false && !this.acceptedHosts.has(peerId) &&
+            (migrationMsg.type === 'host_checkpoint' || migrationMsg.type === 'host_claim')) return;
         if (ctx.isHost && authCtx.password && !this.isVerifiedPeer(authCtx, peerId)) {
           // A healed partition can contain another host. Restrict this path to the signed
           // owner-return exchange. Never expose state sync or guest admission through it.
@@ -422,7 +436,8 @@ export class PeerAuthProtocol {
     if (ctx.isMutationFrozen?.() && !envelope.helloReq && !envelope.helloResp &&
         !envelope.joinRejected && !envelope.membershipEnded) return;
     if (isRejected && payloadKind !== 'helloReq') return;
-    if (authCtx.resumeRoomId && !envelope.helloResp && !envelope.joinRejected && !envelope.membershipEnded) return;
+    if ((authCtx.resumeRoomId || (!ctx.isHost && authCtx.joinConfirmed === false && !this.acceptedHosts.has(peerId))) &&
+        !envelope.helloResp && !envelope.joinRejected && !envelope.membershipEnded) return;
 
     const isVerified = !isRejected && this.isVerifiedPeer(authCtx, peerId);
     if (envelope.sightState) {
@@ -505,7 +520,9 @@ export class PeerAuthProtocol {
       await this.handleInboundHelloReq(authCtx, peerId, envelope);
     } else if (envelope.helloResp) {
       if (!this.isHandshakeHostSender(ctx, authCtx, peerId)) return;
-      const check = validateHelloResp(envelope.helloResp);
+      const intent = authCtx.joinIntent ?? JoinIntent.AUTOMATIC;
+      if (authCtx.joinConfirmed && envelope.helloResp.joinIntent && envelope.helloResp.joinIntent !== intent) return;
+      const check = validateHelloResp(envelope.helloResp, intent);
       if (!check.ok) {
         ctx.setHandshakeError(check.reason ?? 'Handshake rejected', envelope.helloResp.rejectCode);
       } else {
@@ -515,6 +532,7 @@ export class PeerAuthProtocol {
           envelope.helloResp.assignedPeerId.trim().length > 0
             ? envelope.helloResp.assignedPeerId.trim()
             : undefined;
+        this.acceptedHosts.add(peerId);
         ctx.onHandshakeAccepted?.(peerId, assignedPeerId);
       }
     } else if (envelope.joinRejected) {
@@ -566,11 +584,11 @@ export class PeerAuthProtocol {
     const versionCheck = validateHelloReq(req);
     if (!versionCheck.ok) {
       // The joining client receives its version guidance in HelloResp. The host stays connected.
-      this.rejectHello(ctx, peerId, versionCheck.rejectCode);
+      this.rejectHello(ctx, peerId, versionCheck.rejectCode, req?.joinIntent);
       return;
     }
     if (ctx.roomCode && req?.roomCode !== ctx.roomCode) {
-      this.rejectHello(ctx, peerId, HelloRejectCode.ROOM_CODE_MISMATCH, `Rejected peer ${peerId}: ROOM_CODE_MISMATCH`);
+      this.rejectHello(ctx, peerId, HelloRejectCode.ROOM_CODE_MISMATCH, req?.joinIntent, `Rejected peer ${peerId}: ROOM_CODE_MISMATCH`);
       return;
     }
     const existingMember = ctx.members.find((m) => m.peerId === peerId);
@@ -589,7 +607,7 @@ export class PeerAuthProtocol {
     }
 
     if (!replacing && this.hasDuplicateLiveIdentity(ctx, ctx.members, peerId, req?.accountId, false)) {
-      this.rejectHello(ctx, peerId, HelloRejectCode.DUPLICATE_IDENTITY,
+      this.rejectHello(ctx, peerId, HelloRejectCode.DUPLICATE_IDENTITY, req?.joinIntent,
         req?.resumeRoomId ? undefined : `Rejected peer ${peerId}: DUPLICATE_IDENTITY`);
       return;
     }
@@ -629,7 +647,7 @@ export class PeerAuthProtocol {
 
     // Keep the reported classification private until the claimed identity is verified.
     const raw = this.identity.createChallenge(ctx.roomId ?? 'room');
-    const initial = replacing && req ? bindTakeoverChallenge(raw, req, ctx.selfPeerId, peerId) : raw;
+    const initial = bindSessionChallenge(raw, req!, ctx.selfPeerId, peerId);
     const challenge = useProof ? bindPasswordChallenge(initial, ctx.selfPeerId, peerId) : initial;
     const pending: PendingHello = {
       challenge,
@@ -688,7 +706,7 @@ export class PeerAuthProtocol {
     // Send Ch3 HelloResp FIRST so client binds actingHostPeerId immediately BEFORE host_checkpoint/roomMeta!
     ctx.sendCh3Bytes(
       encodeEnvelope({
-        helloResp: { accepted: true, serverAppVersion: APP_VERSION, rejectCode: HelloRejectCode.NONE, assignedPeerId: peerId },
+        helloResp: { accepted: true, serverAppVersion: APP_VERSION, rejectCode: HelloRejectCode.NONE, assignedPeerId: peerId, joinIntent: pending.joinIntent },
       }),
       peerId,
     );
@@ -718,7 +736,10 @@ export class PeerAuthProtocol {
       if (ctx.transportKind === 'webrtc' && ctx.actingHostPeerId && peerId !== ctx.actingHostPeerId) return;
       const id = this.identity.getIdentity();
       if (!id) return;
-      if (!acceptsTakeoverChallenge(msg.challenge.nonce, ctx, peerId, ctx.selfPeerId)) return;
+      if (!matchesSessionChallenge(msg.challenge.nonce, expectedAttempt(ctx), peerId, ctx.selfPeerId)) {
+        if (!ctx.joinConfirmed) ctx.onIncompatibleHost?.();
+        return;
+      }
       const bound = isPasswordChallenge(msg.challenge);
       if (ctx.password || bound || msg.passwordProof !== undefined) {
         if (!bound || !ctx.password || !matchesPasswordChallenge(msg.challenge, peerId, ctx.selfPeerId) ||
@@ -732,7 +753,7 @@ export class PeerAuthProtocol {
       const passwordProof = await ctx.password?.sign(msg.challenge, id.publicPlayerId, response);
       const freshCtx = getCtx();
       if (freshCtx.isHost || freshCtx.roomOpEpoch !== ctx.roomOpEpoch ||
-          !acceptsTakeoverChallenge(msg.challenge.nonce, freshCtx, peerId, freshCtx.selfPeerId) ||
+          !matchesSessionChallenge(msg.challenge.nonce, expectedAttempt(freshCtx), peerId, freshCtx.selfPeerId) ||
           this.identity.getIdentity()?.publicKeyB64 !== id.publicKeyB64 ||
           (freshCtx.actingHostPeerId && freshCtx.actingHostPeerId !== peerId)) return;
       this.answeredRooms.set(peerId, msg.challenge.roomId);
@@ -794,14 +815,14 @@ export class PeerAuthProtocol {
           displayName: msg.response.proof.displayName || duplicate.displayName,
           connectionPath: 'connecting', rttMs: -1,
         };
-        if (!freshCtx.onSessionReplaced(duplicate, replacement)) return;
+        if (!freshCtx.onSessionReplaced(duplicate, replacement, pending.joinIntent!)) return;
         this.pendingChallenges.delete(duplicate.peerId);
         this.rejectedPeers.add(duplicate.peerId);
         this.rejectedPeers.delete(peerId);
         return;
       }
       if (this.hasDuplicateLiveIdentity(freshCtx, freshCtx.members, peerId, verifiedPublicId, true)) {
-        this.rejectHello(freshCtx, peerId, HelloRejectCode.DUPLICATE_IDENTITY,
+        this.rejectHello(freshCtx, peerId, HelloRejectCode.DUPLICATE_IDENTITY, pending.joinIntent,
           pending.resumeRoomId ? undefined : `Rejected peer ${peerId}: DUPLICATE_IDENTITY`);
         return;
       }
@@ -867,7 +888,7 @@ export class PeerAuthProtocol {
       if (wasRejected || postEvictCtx.password || pending.replacesPeerId) {
         postEvictCtx.sendCh3Bytes(
           encodeEnvelope({
-            helloResp: { accepted: true, serverAppVersion: APP_VERSION, rejectCode: HelloRejectCode.NONE, assignedPeerId: peerId },
+            helloResp: { accepted: true, serverAppVersion: APP_VERSION, rejectCode: HelloRejectCode.NONE, assignedPeerId: peerId, joinIntent: pending.joinIntent },
           }),
           peerId,
         );
@@ -877,11 +898,11 @@ export class PeerAuthProtocol {
     }
   }
 
-  private rejectHello(ctx: PeerAuthContext, peerId: string, rejectCode: number, lastError?: string): void {
+  private rejectHello(ctx: PeerAuthContext, peerId: string, rejectCode: number, joinIntent?: JoinIntentValue, lastError?: string): void {
     this.rejectedPeers.add(peerId);
     this.pendingChallenges.delete(peerId);
     ctx.sendCh3Bytes(
-      encodeEnvelope({ helloResp: { accepted: false, serverAppVersion: APP_VERSION, rejectCode, assignedPeerId: '' } }),
+      encodeEnvelope({ helloResp: { accepted: false, serverAppVersion: APP_VERSION, rejectCode, joinIntent, assignedPeerId: '' } }),
       peerId,
     );
     ctx.updateMembersAndError({ members: ctx.members.filter((m) => m.peerId !== peerId), ...(lastError && { lastError }) });

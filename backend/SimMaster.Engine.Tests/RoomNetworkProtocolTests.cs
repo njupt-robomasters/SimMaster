@@ -34,7 +34,8 @@ public sealed class RoomNetworkProtocolTests
 
     [Theory]
     [InlineData("0A0A0A06302E31332E305801", 1, "")]
-    [InlineData("0A0D0A06302E31332E305802620150", 2, "P")]
+    [InlineData("0A100A06302E31332E304A01525802620150", 2, "P")]
+    [InlineData("0A0A0A06302E31332E305803", 3, "")]
     [InlineData("0A080A06302E31332E30", 0, "")]
     public void BindsSessionIntentToAnOptionalPriorPeer(string wireHex, int intent, string peer)
     {
@@ -43,6 +44,8 @@ public sealed class RoomNetworkProtocolTests
         Assert.Equal(intent, (int)packet.HelloReq.JoinIntent);
         Assert.Equal(peer, packet.HelloReq.PreviousPeerId);
         Assert.Equal(bytes, packet.ToByteArray());
+        var echoed = NetEnvelope.Parser.ParseFrom(Convert.FromHexString("120C08011206302E31332E303001"));
+        Assert.Equal(1, (int)echoed.HelloResp.JoinIntent);
         var replaced = NetEnvelope.Parser.ParseFrom(Convert.FromHexString("F202020804"));
         Assert.Equal(4, (int)replaced.MembershipEnded.Code);
     }
