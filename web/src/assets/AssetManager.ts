@@ -1465,9 +1465,10 @@ export class AssetManager {
     this.objectUrls.delete(normalized);
   }
 
-  async getCacheSummary(): Promise<AssetCacheSummary> {
+  async getCacheSummary(options: { snapshot?: boolean } = {}): Promise<AssetCacheSummary> {
     if (this.localBundledMode) {
       if (!this.manifest) {
+        if (options.snapshot) throw new Error('Asset manifest unavailable');
         return {
           totalCachedBytes: 0,
           totalCachedFiles: 0,
@@ -1499,7 +1500,9 @@ export class AssetManager {
       };
     }
 
-    const metaByPath = await this.storage.getMetaMap();
+    const metaByPath = options.snapshot
+      ? await this.storage.readDiagnosticMeta()
+      : await this.storage.getMetaMap();
 
     const bundleSummaries: AssetCacheSummary['bundles'] = [];
     let totalCachedBytes = 0;

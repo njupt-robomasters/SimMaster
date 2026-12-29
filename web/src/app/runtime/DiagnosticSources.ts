@@ -8,7 +8,7 @@ export function bindDiagnosticSources(
   multiplayer: UnifiedMultiplayerManager,
   lifetime: AbortSignal,
 ): void {
-  offlineLogger.setAssetCacheSummaryProvider(() => assets.getCacheSummary());
+  offlineLogger.setAssetCacheSummaryProvider(() => assets.getCacheSummary({ snapshot: true }));
   offlineLogger.getPrivateLabels = () => {
     const { identity, roomMembers } = useAppStore.getState();
     return [
