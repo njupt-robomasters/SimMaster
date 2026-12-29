@@ -919,6 +919,7 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
   it('COPY-1 & Bonus-1: LocalEngineBridge uses player-facing copy and createRoom auto-enters arena as spectator', async () => {
     const fakeEngine = {
       probeAndConnect: vi.fn().mockResolvedValue({ engineVersion: '1.0.0', hostMode: 'standalone' }),
+      cancelProbe: vi.fn(),
       launchDesktopEngine: vi.fn(),
       configureRender: vi.fn(),
       isConnected: vi.fn().mockReturnValue(false),
