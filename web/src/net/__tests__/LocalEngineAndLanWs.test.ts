@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_WEB_CAPABILITIES,
   LOCAL_ENGINE_PROTOCOL_VERSION,
@@ -100,11 +100,8 @@ describe('LocalEngineClient & SMIC framing', () => {
             render: {
               available: true,
               running: false,
-              shmName: 'RenderShm',
               width: 1920,
               height: 1080,
-              backendName: 'Render · D3D12',
-              activeGpu: 'RTX 4070',
             },
             sensors: {
               enabled: false,
@@ -156,11 +153,9 @@ describe('LocalEngineClient & SMIC framing', () => {
                 payload: {
                   available: true,
                   running: true,
-                  shmName: 'RenderShm',
+                  ticket: 'one-shot',
                   width: 1920,
                   height: 1080,
-                  backendName: 'Render · D3D12',
-                  activeGpu: 'RTX 4070',
                 },
               }),
             });
@@ -207,8 +202,23 @@ describe('LocalEngineClient & SMIC framing', () => {
     expect(lease.isSelfActiveController).toBe(true);
     expect(lease.leaseEpoch).toBe(2);
 
+    const pushes: unknown[] = [];
+    client.onStatePush(push => pushes.push(push));
+    client.subscribe(snapshot => pushes.push(snapshot.render));
     const srStatus = await client.configureRender({ enabled: true, width: 1920, height: 1080 });
     expect(srStatus.running).toBe(true);
+    expect(srStatus.ticket).toBe('one-shot');
+    expect(client.getSnapshot().render).toMatchObject({ running: true, width: 1920, height: 1080 });
+    expect(client.getSnapshot().render).not.toHaveProperty('ticket');
+    expect(JSON.stringify(pushes)).not.toContain('one-shot');
+    const open = vi.fn();
+    vi.stubGlobal('WebSocket', open);
+    try {
+      client.openRenderSocket(srStatus.ticket!);
+      expect(open).toHaveBeenCalledWith('ws://127.0.0.1:18742/render', ['simmaster-render-v2', 'ticket.one-shot']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
 
     const logs = await client.requestLogsBundle();
     expect(logs.engineLogText).toContain('engine ok');
@@ -346,11 +356,8 @@ describe('LocalEngineClient & SMIC framing', () => {
                 render: {
                   available: false,
                   running: false,
-                  shmName: '',
                   width: 0,
                   height: 0,
-                  backendName: 'Render',
-                  activeGpu: '',
                 },
                 sensors: {
                   enabled: false,
@@ -407,7 +414,7 @@ describe('LocalEngineClient & SMIC framing', () => {
 
     // 1. Canonical "engine.statePush" works; removed legacy alias "engine.state" is ignored
     activeSocket!.emitServer('engine.statePush', {
-      render: { available: true, running: true, shmName: 'sm-shm', width: 1280, height: 720, backendName: 'D3D12', activeGpu: 'RTX' },
+      render: { available: true, running: true, width: 1280, height: 720 },
     });
     activeSocket!.emitServer('engine.statePush', {
       mcuBoards: [
@@ -582,11 +589,8 @@ describe('LocalEngineClient & SMIC framing', () => {
                   render: {
                     available: false,
                     running: false,
-                    shmName: '',
                     width: 0,
                     height: 0,
-                    backendName: 'Render',
-                    activeGpu: '',
                   },
                   sensors: {
                     enabled: false,
@@ -761,7 +765,7 @@ describe('LocalEngineClient & SMIC framing', () => {
                     leaseEpoch: 1,
                   },
                   gpus: [],
-                  render: { available: false, running: false, shmName: '', width: 0, height: 0, backendName: 'Render', activeGpu: '' },
+                  render: { available: false, running: false, width: 0, height: 0 },
                   sensors: {
                     enabled: false,
                     usbipPort: 0,
@@ -946,11 +950,8 @@ describe('LocalEngineClient & SMIC framing', () => {
                   render: {
                     available: true,
                     running: false,
-                    shmName: '',
                     width: 0,
                     height: 0,
-                    backendName: 'Render · D3D12',
-                    activeGpu: 'RTX 3060',
                   },
                   sensors: {
                     enabled: false,

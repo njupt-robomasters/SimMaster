@@ -1,9 +1,8 @@
-import { DEFAULT_WEB_CAPABILITIES, type EngineCapabilities, type RenderBackendId } from '@/contracts';
+import { DEFAULT_WEB_CAPABILITIES, type EngineCapabilities } from '@/contracts';
 import { resolveLanguagePreference } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { offlineLogger } from '@/logging';
 import type { LocalEngineClient } from '@/net';
-import { setDefaultRenderEngineTransport } from '@/render/RenderShmBackend';
 import { selectSessionMcuBackend, useAppStore } from '@/store';
 import type { ExtendedDesktopBridge } from './EngineContext';
 import type { EngineContext } from './EngineContext';
@@ -12,7 +11,7 @@ import type { SensorsClient } from './SensorsClient';
 import type { EngineConnection } from './EngineConnection';
 import type { ShellBridge } from './ShellBridge';
 import type { GpuSelection } from './GpuSelection';
-import type { RenderSwitch } from './RenderSwitch';
+import type { NativeRenderClient } from './NativeRenderClient';
 import type { EngineDiagnostics } from './EngineDiagnostics';
 
 export class EngineBindings {
@@ -22,7 +21,7 @@ export class EngineBindings {
     private readonly gpu: GpuSelection,
     private readonly connection: EngineConnection,
     private readonly sensors: SensorsClient,
-    private readonly render: RenderSwitch,
+    private readonly render: NativeRenderClient,
     private readonly diagnostics: EngineDiagnostics,
     private readonly hil: McuHilClient,
   ) {}
@@ -36,9 +35,7 @@ export class EngineBindings {
     if (this.bound) return;
     this.bound = true;
     this.context.disposed = false;
-    if (typeof this.context.localEngine.sendRequest === 'function') {
-      setDefaultRenderEngineTransport(this.context.localEngine);
-    }
+    this.render.bind();
 
     const store = useAppStore.getState();
     store.registerCommands({
@@ -157,23 +154,15 @@ export class EngineBindings {
             capabilities: mergedCaps,
             lease: snap.lease,
             gpus: snap.gpus.length > 0 ? snap.gpus : s.availableGpus,
-            render: snap.render ?? {
-              available: false,
-              running: false,
-              shmName: '',
-              width: 0,
-              height: 0,
-              backendName: 'Render',
-              activeGpu: '',
-            },
+            render: snap.render ?? { available: false, running: false, width: 0, height: 0 },
             sensors: snap.sensors ?? s.sensorsStatus,
             mcuBoards: snap.mcuBoards,
           });
           if (snap.sensors) {
             this.sensors.syncCameraLiveSettingsFromEngine(snap.sensors);
           }
-          if (mergedCaps.canUseNativeRender && snap.lease.isSelfActiveController && this.context.shell.hasRenderShmBridge()) {
-            void this.render.restoreNativeRender(snap.render);
+          if (mergedCaps.canUseNativeRender && snap.lease.isSelfActiveController) {
+            void this.render.restoreNativeRender();
           }
           offlineLogger.updateEnvironment({ sessionMode: 'local-engine' });
           this.diagnostics.syncLogPolicyToEngine();
@@ -195,6 +184,7 @@ export class EngineBindings {
           s.setLease(snap.lease);
           if (snap.lease.isSelfActiveController && !s.lease.isSelfActiveController) {
             this.diagnostics.syncLogPolicyToEngine();
+            if (snap.capabilities.canUseNativeRender) void this.render.restoreNativeRender();
           }
         }
       } else if (snap.status === 'disconnected') {
@@ -213,7 +203,6 @@ export class EngineBindings {
         this.hil.lastRefereeSyncMs = 0;
         this.hil.lastSyncedRefereeStage = null;
         this.hil.lastSyncedRefereeResetSeq = null;
-        this.render.openedShmKey = null;
         this.sensors.lastAppliedCameraLiveRevision = 0;
         this.sensors.lastAppliedCameraLiveSignature = '';
         if (s.capabilities.localEngineConnected) {
@@ -231,7 +220,7 @@ export class EngineBindings {
     });
     this.cleanupFns.push(unsubEngine);
 
-    // 3. Engine state pushes (MCU telemetry, sensors, Electron SHM surface)
+    // 3. Engine state pushes (MCU telemetry, sensors, native adapter discovery)
     const unsubPush = this.context.localEngine.onStatePush((push) => {
       const s = useAppStore.getState();
       if (push.systemUserName) s.setDesktopSystemUsername(push.systemUserName);
@@ -240,48 +229,10 @@ export class EngineBindings {
         s.setSensorsStatus(push.sensors);
         this.sensors.syncCameraLiveSettingsFromEngine(push.sensors);
       }
-      if (push.render) {
-        s.setRenderStatus(push.render);
-        if (
-          !this.render.renderSwitchInFlight &&
-          s.activeRenderBackendId === 'render-shm' &&
-          push.render.running &&
-          push.render.shmName &&
-          this.context.shell.hasRenderShmBridge()
-        ) {
-          const w = push.render.width || 1280;
-          const h = push.render.height || 720;
-          const nextKey = `${push.render.shmName}|${w}|${h}`;
-          if (nextKey !== this.render.openedShmKey) {
-            this.render.openedShmKey = nextKey;
-            void this.context.shell
-              .openRenderShm(push.render.shmName, w, h)
-              .then((res) => {
-                if (res && !res.ok && this.render.openedShmKey === nextKey) {
-                  this.render.openedShmKey = null;
-                }
-              })
-              .catch(() => {
-                if (this.render.openedShmKey === nextKey) this.render.openedShmKey = null;
-              });
-          }
-        } else if (!push.render.running) {
-          this.render.openedShmKey = null;
-          if (
-            !this.render.intentionalRenderStop &&
-            !this.render.renderSwitchInFlight &&
-            s.activeRenderBackendId === 'render-shm'
-          ) {
-            if (this.context.shell.isElectron()) {
-              void this.context.shell.closeRenderShm();
-            }
-            const fallbackBackend: RenderBackendId =
-              this.render.lastNonNativeRenderBackendId ??
-              (s.capabilities.hasWebGpu ? 'three-webgpu' : 'three-webgl2');
-            s.setActiveRenderBackendId(fallbackBackend);
-            s.pushToast('error', '光追渲染器异常退出，已切回浏览器 GPU 渲染', 4800, 'render:native-status');
-          }
-        }
+      // An engine may host two renderers during handoff. Only the v2 stream owns its viewport.
+      if (push.render && s.activeRenderBackendId !== 'render-shm' && !s.renderStarting) {
+        const { available, adapterDetails, error } = push.render;
+        s.setRenderStatus({ ...s.renderStatus, available, adapterDetails, error });
       }
     });
     this.cleanupFns.push(unsubPush);
@@ -407,20 +358,12 @@ export class EngineBindings {
     this.sensors.autoMountedVisionLidarKey = null;
     this.sensors.autoMountedSerialKey = null;
     this.desktop.parkedAudioByHandoff = false;
-    this.render.openedShmKey = null;
-    this.render.renderSwitchEpoch += 1;
-    this.render.renderAbortController?.abort();
-    this.render.renderAbortController = null;
-    this.render.renderSwitchInFlight = false;
-    this.render.intentionalRenderStop = false;
-    this.render.pendingRenderStopPromise = null;
+    this.render.dispose();
     this.desktop.manualUpdateCheckInFlight = false;
     this.sensors.lastAppliedCameraLiveRevision = 0;
     this.sensors.lastAppliedCameraLiveSignature = '';
     this.sensors.sensorConfigSeq = { serial: 0, camera: 0, mid360: 0 };
     useAppStore.getState().clearSensorsPending();
-    useAppStore.getState().setRenderStarting(false);
-    setDefaultRenderEngineTransport(null);
     this.connection.clearRetryTimer();
     this.desktop.clearHandoffTimeoutTimer();
     this.hil.clearMcuConfigDebounceTimer();

@@ -5,7 +5,7 @@ import { SensorsClient } from './SensorsClient';
 import { EngineConnection } from './EngineConnection';
 import { ShellBridge } from './ShellBridge';
 import { GpuSelection } from './GpuSelection';
-import { RenderSwitch } from './RenderSwitch';
+import { NativeRenderClient } from './NativeRenderClient';
 import { McuBoardClient } from './McuBoardClient';
 import { EngineDiagnostics } from './EngineDiagnostics';
 import { EngineBindings } from './EngineBindings';
@@ -43,7 +43,7 @@ export class LocalEngineBridge {
   readonly requestControlTakeover: EngineBindings['requestControlTakeover'];
   readonly applyGpuPreference: GpuSelection['applyGpuPreference'];
   readonly restartDesktopForGpuChange: GpuSelection['restartDesktopForGpuChange'];
-  readonly switchRenderBackend: RenderSwitch['switchRenderBackend'];
+  readonly switchRenderBackend: NativeRenderClient['switchRenderBackend'];
   readonly toggleMcuGdb: McuBoardClient['toggleMcuGdb'];
   readonly restartMcuBoard: McuBoardClient['restartMcuBoard'];
   readonly loadMcuFirmware: McuBoardClient['loadMcuFirmware'];
@@ -70,7 +70,7 @@ export class LocalEngineBridge {
     const boards = new McuBoardClient(context, hil);
     const diagnostics = new EngineDiagnostics(context);
     const desktop = new ShellBridge(context, connection, hil);
-    const render = new RenderSwitch(context, connection);
+    const render = new NativeRenderClient(context, connection);
     const bindings = new EngineBindings(context, desktop, gpu, connection, sensors, render, diagnostics, hil);
     this.initLoggerEnvironment = diagnostics.initLoggerEnvironment.bind(diagnostics);
     this.bind = bindings.bind.bind(bindings);

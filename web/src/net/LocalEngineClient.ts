@@ -38,7 +38,7 @@ import {
   type McuTelemetryEventPayload,
   type McuTriggerHitPayload,
   type McuVt13Payload,
-  type RenderStatus,
+  type RenderProcessStatus,
   type SensorsBridgeStatus,
   type SensorsWslListResponse,
   type SimPropSyncPayload,
@@ -225,7 +225,7 @@ export interface LocalEngineSnapshot {
   capabilities: EngineCapabilities;
   lease: ControlLeaseState;
   gpus: GpuAdapterInfo[];
-  render: RenderStatus | null;
+  render: RenderProcessStatus | null;
   sensors: SensorsBridgeStatus | null;
   mcuBoards: McuBoardTelemetry[];
   mcuHilStatus: McuHilStatusPayload | null;
@@ -457,9 +457,7 @@ export class LocalEngineClient {
   openRenderSocket(ticket: string): WebSocket {
     const { connectedPort } = this.snapshot;
     if (!this.isConnected() || !connectedPort || !ticket) throw new Error('Render session unavailable');
-    const url = new URL(`ws://${this.host}:${connectedPort}/render`);
-    url.searchParams.set('ticket', ticket);
-    return new WebSocket(url);
+    return new WebSocket(`ws://${this.host}:${connectedPort}/render`, ['simmaster-render-v2', 'ticket.' + ticket]);
   }
 
   getHttpClient(): EngineHttpClient | null {
@@ -780,6 +778,10 @@ export class LocalEngineClient {
           throw new Error('ENGINE_HOST_MISMATCH');
         }
         if (token) this.http = new EngineHttpClient(this.host + ':' + port, token, welcome.assetSession);
+        if (welcome.render && 'ticket' in welcome.render) {
+          const { ticket, ...render } = welcome.render;
+          welcome.render = render;
+        }
         this.lastWelcome = welcome;
         if (this.snapshot.status !== 'connected') {
           this.applyWelcome(welcome, port);
@@ -896,14 +898,12 @@ export class LocalEngineClient {
 
   async configureRender(
     config: EngineRenderConfigurePayload
-  ): Promise<RenderStatus> {
-    const status = await this.sendRequest<EngineRenderConfigurePayload, RenderStatus>(
+  ): Promise<RenderProcessStatus> {
+    return this.sendRequest<EngineRenderConfigurePayload, RenderProcessStatus>(
       'render.configure',
       config,
       config.enabled ? 30_000 : 10_000
     );
-    this.updateSnapshot({ render: status });
-    return status;
   }
 
   async requestLogsBundle(): Promise<EngineLogsBundleResp> {
@@ -1247,7 +1247,7 @@ export class LocalEngineClient {
       }
       case 'render.status': {
         if (payload && typeof payload === 'object') {
-          this.applyStatePush({ render: payload as RenderStatus });
+          this.applyStatePush({ render: payload as RenderProcessStatus });
         }
         break;
       }
@@ -1258,6 +1258,11 @@ export class LocalEngineClient {
 
   private applyStatePush(push: EngineStatePushPayload | null | undefined): void {
     if (!push || typeof push !== 'object') return;
+    // A correlated render.status is also a state push. Only its caller receives the capability.
+    if (push.render && 'ticket' in push.render) {
+      const { ticket, ...render } = push.render;
+      push = { ...push, render };
+    }
     const nextSystemUserName =
       typeof push.systemUserName === 'string' && push.systemUserName.trim().length > 0
         ? push.systemUserName.trim()
