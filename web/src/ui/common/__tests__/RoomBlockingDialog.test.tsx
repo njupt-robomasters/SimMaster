@@ -72,6 +72,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   useAppStore.getState().resetStore();
@@ -86,6 +87,18 @@ describe('room connection UI', () => {
     expect(query('dialog')).toBeNull();
     act(() => useAppStore.setState({ roomConnectionNotice: null }));
     expect(query('[data-room-connection-hint]')).toBeNull();
+    expect(useAppStore.getState().toastNotifications).toEqual([]);
+  });
+
+  it('preserves the original toast expiry when recovery moves it between layers', async () => {
+    await mount();
+    vi.useFakeTimers();
+    act(() => { useAppStore.getState().pushToast('success', '诊断包已导出', 3600); });
+    act(() => { vi.advanceTimersByTime(2500); });
+    notify('signal');
+    expect(query('dialog [data-toast-kind="success"]')).not.toBeNull();
+    act(() => { vi.advanceTimersByTime(1100); });
+    expect(query('dialog [data-toast-kind="success"]')).toBeNull();
     expect(useAppStore.getState().toastNotifications).toEqual([]);
   });
 

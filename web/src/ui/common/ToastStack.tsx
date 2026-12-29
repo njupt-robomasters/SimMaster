@@ -75,7 +75,9 @@ function ToastRow({
 }) {
   useEffect(() => {
     if (item.durationMs <= 0) return;
-    const timer = window.setTimeout(() => onDismiss(item.id), item.durationMs);
+    // Switching between the HUD, a recovery dialog and the menu must not replay old notices.
+    const remaining = item.createdAtMs + item.durationMs - Date.now();
+    const timer = window.setTimeout(() => onDismiss(item.id), Math.max(0, remaining));
     return () => window.clearTimeout(timer);
   }, [item.id, item.message, item.createdAtMs, item.durationMs, onDismiss]);
 
