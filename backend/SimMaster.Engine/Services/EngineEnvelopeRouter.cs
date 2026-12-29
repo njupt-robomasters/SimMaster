@@ -135,8 +135,9 @@ public sealed class EngineEnvelopeRouter
 
         var type = envelope.Type.Trim();
         var reqId = envelope.Id;
-        if (type is not ("engine.hello" or "engine.ping" or "mcu.scopeSubscribe") && !_lease.OwnsConnection(connectionClientId, connectionOwnerToken))
+        if (type is not ("engine.hello" or "engine.ping") && !_lease.OwnsConnection(connectionClientId, connectionOwnerToken))
         {
+            if (type == "mcu.scopeSubscribe") return; // one-way, no subscription before hello
             await _host.SendReplyAsync(connectionClientId, "control.rejected",
                 new ControlRejectedPayload(type, "Engine handshake required.", null, 0), reqId, ct);
             return;

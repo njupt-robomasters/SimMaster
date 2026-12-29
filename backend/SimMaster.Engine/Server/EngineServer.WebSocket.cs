@@ -158,7 +158,7 @@ public sealed partial class EngineServer
                 }
                 else if (result.MessageType == WebSocketMessageType.Binary)
                 {
-                    await _session.HandleBinaryFrameAsync(conn.ClientId, message.WrittenMemory, ct).ConfigureAwait(false);
+                    await _session.HandleBinaryFrameAsync(conn.ClientId, conn.ConnectionToken, message.WrittenMemory, ct).ConfigureAwait(false);
                 }
             }
         }
@@ -167,7 +167,7 @@ public sealed partial class EngineServer
         finally
         {
             var removedOwn = _connections.TryRemove(KeyValuePair.Create(conn.ClientId, conn));
-            if (removedOwn && conn.Registered)
+            if (removedOwn && _session.LeaseManager.OwnsConnection(conn.ClientId, conn.ConnectionToken))
             {
                 await _session.OnClientDisconnectedAsync(conn.ClientId, conn.ConnectionToken, CancellationToken.None).ConfigureAwait(false);
             }

@@ -328,9 +328,9 @@ public sealed class EngineSessionHost : IAsyncDisposable
         }
     }
 
-    public async Task HandleBinaryFrameAsync(string clientId, ReadOnlyMemory<byte> payload, CancellationToken ct = default)
+    public async Task HandleBinaryFrameAsync(string clientId, string connectionToken, ReadOnlyMemory<byte> payload, CancellationToken ct = default)
     {
-        if (!_lease.IsActiveController(clientId))
+        if (!_lease.OwnsConnection(clientId, connectionToken) || !_lease.IsActiveController(clientId))
         {
             var lease = _lease.GetStateForClient(clientId);
             await SendReplyAsync(

@@ -38,7 +38,9 @@ export class EngineConnection {
     this.known = ep;
     if (this.context.localEngine.isConnected() && old?.port === ep.port && old.token === ep.token) return;
     this.pending = ep;
-    if (this.context.localEngine.isConnected()) this.context.localEngine.disconnect();
+    if (old && (old.port !== ep.port || old.token !== ep.token) && this.isEngineConnectedOrConnecting()) {
+      this.context.localEngine.disconnect();
+    }
     if (this.isEngineConnectedOrConnecting()) return;
     this.pending = null;
     void this.connectToReadyEndpoint(ep);
