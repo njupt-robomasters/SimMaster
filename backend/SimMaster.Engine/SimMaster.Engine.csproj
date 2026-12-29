@@ -9,7 +9,6 @@
     <FileDescription>SimMaster</FileDescription>
     <Company>SimMaster Contributors</Company>
     <ApplicationIcon>..\..\desktop\resources\icon.ico</ApplicationIcon>
-    <Version>0.1.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ServerGarbageCollection>true</ServerGarbageCollection>
     <!-- Default RID publishes to standalone self-contained with safe ILLink trimming:
