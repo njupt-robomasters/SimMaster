@@ -29,6 +29,7 @@ public interface IClientMessenger
 public sealed class EngineSessionHost : IAsyncDisposable
 {
     private readonly UserDataPaths _paths;
+    private readonly bool _embedded;
     private readonly AssetSlotPaths _assets;
     private readonly RollingLogger _logger;
     private readonly RollingLogBuffer _engineLogs = new(3000);
@@ -57,10 +58,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
     private MatchSnapshotDto _matchSnapshot;
     private long _matchSequence;
     private long _resetSequence;
-    private DirectControlInputDto? _lastDirectInput;
-    private long _lastInputSeq;
     private readonly LobbyRules _lobbyRules = new();
-    private long _relayedFrames;
 
     internal IClientMessenger? Messenger => _messenger;
     internal SensorsBridgeCoordinator Sensors => _sensors;
@@ -72,8 +70,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
     public CameraStream CameraStream => _sensors.CameraStream;
     public Mid360Feed? Mid360Feed => _sensors.Mid360Feed;
     public Mid360Bridge? Mid360Bridge => _sensors.Mid360Bridge;
-    public DirectControlInputDto? LastDirectInput { get { lock (_stateGate) return _lastDirectInput; } }
-    public long LastInputSequence { get { lock (_stateGate) return _lastInputSeq; } }
     public Vt13State LastVt13 => _mcu.LastVt13;
     public MujocoArenaPhysicsWorld? ActiveHilWorld => _mcu.ActiveHilWorld;
     public McuSimulation? ActiveMcuSimulation => _mcu.ActiveMcuSimulation;
@@ -88,10 +84,10 @@ public sealed class EngineSessionHost : IAsyncDisposable
     public RenderProcessManager Render => _render;
     public UserDataPaths Paths => _paths;
     public RollingLogger Logger => _logger;
-    public long RelayedFrames => Interlocked.Read(ref _relayedFrames);
 
     public EngineSessionHost(EngineCliOptions options)
     {
+        _embedded = options.Embedded;
         _paths = UserDataPaths.Resolve(
             cliConfigDir: options.ConfigDir,
             cliLogDir: options.LogDir,
@@ -204,7 +200,8 @@ public sealed class EngineSessionHost : IAsyncDisposable
             Render: _render.GetStatus(),
             Sensors: GetSensorsStatus(),
             McuBoards: GetMcuBoardsSnapshot(),
-            SystemUserName: ResolveSystemUserName());
+            SystemUserName: ResolveSystemUserName(),
+            HostMode: _embedded ? "desktop-embedded" : "standalone");
     }
 
     public EngineStatePushPayload BuildFullStateSnapshot() => new(
@@ -327,25 +324,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
         ReadOnlyMemory<byte> utf8Json,
         CancellationToken ct = default) =>
         _router.RouteTextEnvelopeAsync(connectionClientId, connectionOwnerToken, tryBindClientId, utf8Json, ct);
-
-    internal Task HandleSetGdbTextEnvelopeAsync(string clientId, IncomingEngineEnvelope envelope, CancellationToken ct)
-    {
-        McuOpenOcdTogglePayload? req = null;
-        if (envelope.Payload.ValueKind == JsonValueKind.Object)
-        {
-            bool enabled = envelope.Payload.TryGetProperty("enabled", out var en) && en.ValueKind is JsonValueKind.True or JsonValueKind.False
-                ? en.GetBoolean()
-                : (envelope.Payload.TryGetProperty("gdbEnabled", out var ge) && ge.ValueKind is JsonValueKind.True or JsonValueKind.False && ge.GetBoolean());
-            string? boardId = envelope.Payload.TryGetProperty("boardId", out var bid) && bid.ValueKind == JsonValueKind.String
-                ? bid.GetString()
-                : null;
-            int? gdbPort = envelope.Payload.TryGetProperty("gdbPort", out var gp) && gp.TryGetInt32(out var gpVal) ? gpVal : null;
-            int? tclPort = envelope.Payload.TryGetProperty("tclPort", out var tp) && tp.TryGetInt32(out var tpVal) ? tpVal : null;
-            req = new McuOpenOcdTogglePayload(enabled, boardId, gdbPort, tclPort);
-        }
-
-        return _mcu.HandleOpenOcdToggleAsync(clientId, req ?? new McuOpenOcdTogglePayload(false), envelope.Id, ct);
-    }
 
     internal void HandleMid360TextEnvelope(IncomingEngineEnvelope envelope)
     {
@@ -504,12 +482,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
         }
     }
 
-    internal void HandleSimInput(EngineSimInputPayload? inputPayload)
-    {
-        if (inputPayload is null) return;
-        lock (_stateGate) { _lastDirectInput = inputPayload.Input; _lastInputSeq = inputPayload.Seq; }
-    }
-
     internal async Task HandleStartArenaAsync(SimStartArenaPayload? req, string? reqId, string clientId, CancellationToken ct)
     {
         if (req is null) return;
@@ -594,24 +566,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
         _mcu.PushInputsSnapshot();
         if (_messenger is not null)
             await _messenger.BroadcastAsync("engine.statePush", new EngineStatePushPayload(Match: synced), excludeClientId: senderClientId, ct).ConfigureAwait(false);
-    }
-
-    internal async Task HandleNetRelayFrameAsync(string senderClientId, EngineNetRelayPayload? relay, CancellationToken ct)
-    {
-        if (relay is null || relay.Channel is < 0 or > 3 || string.IsNullOrEmpty(relay.DataBase64))
-            return;
-
-        try { _ = Convert.FromBase64String(relay.DataBase64); }
-        catch (FormatException) { return; }
-
-        Interlocked.Increment(ref _relayedFrames);
-        if (_messenger is null) return;
-
-        var outgoing = new EngineNetRelayPayload(senderClientId, relay.Channel, relay.DataBase64);
-        if (string.IsNullOrWhiteSpace(relay.PeerId) || relay.PeerId == "*")
-            await _messenger.BroadcastAsync("net.relayFrame", outgoing, excludeClientId: senderClientId, ct).ConfigureAwait(false);
-        else
-            await _messenger.SendToClientAsync(relay.PeerId, "net.relayFrame", outgoing, ct: ct).ConfigureAwait(false);
     }
 
     internal async Task HandleRenderConfigureAsync(string clientId, EngineRenderConfigurePayload? req, string? reqId, CancellationToken ct)

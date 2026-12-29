@@ -90,8 +90,6 @@ export interface InboundTransportDispatchContext {
   localArenaId: ArenaId;
   arenaEpoch: number;
   authorityEpoch: number;
-  engineConnected: boolean;
-  relayToEngine: (peerId: string, channel: DataChannelIndex, bytes: Uint8Array) => void;
   handleMigrationControl: (peerId: string, msg: MigrationControlMessage) => Promise<void>;
   getPeerAuthContext: () => PeerAuthContext;
   remoteSync: RemoteRobotSyncAdapter;
@@ -421,7 +419,7 @@ export class PeerAuthProtocol {
     }
     const syncSource: RemoteSyncSource = 'webrtc';
 
-    // Validate ClientFrame seat ownership BEFORE relaying to Desktop Engine or ingesting into remoteSync:
+    // Validate ClientFrame seat ownership BEFORE ingesting into remoteSync:
     // a peer may ONLY update the exact combat robotId it CURRENTLY owns in room.members!
     // Prevents delayed/out-of-order ClientFrames after a seat switch or spectator logout from creating ghost robots.
     if (envelope.clientFrame) {
@@ -443,16 +441,9 @@ export class PeerAuthProtocol {
           m.robotId === poseRobotId,
       );
       if (!ownerMember) return;
-      if (ctx.engineConnected) {
-        ctx.relayToEngine(peerId, channel, bytes);
-      }
       if (!ctx.remoteSync.ingestClientFrame(envelope.clientFrame, undefined, syncSource, peerId)) return;
       ctx.onEnvelope(peerId, channel, envelope);
       return;
-    }
-
-    if (ctx.isHost && ctx.engineConnected && isVerified) {
-      ctx.relayToEngine(peerId, channel, bytes);
     }
 
     if (envelope.worldFrame) {

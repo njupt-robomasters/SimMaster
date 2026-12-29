@@ -258,9 +258,8 @@ public sealed class SecurityHardeningTests : IDisposable
         var rgba = new byte[64 * 64 * 4];
         var smicPkt = SmicFrameParser.Encode(SmicCodec.Rgba8, 64, 64, 1_000_000UL, 1, rgba);
         var smldPkt = Mid360BinaryFrameParser.Encode(0, 2_000_000UL, 1, [new Mid360Point(1f, 1f, 0.5f, 120, 0)], includeReflectivity: true);
-        var relayPayload = new EngineNetRelayPayload("*", 3, Convert.ToBase64String(Encoding.UTF8.GetBytes("spoofed")));
 
-        // Follower attempts SMIC, SMLD, and net.relayFrame -> ALL rejected with control.rejected!
+        // Follower attempts SMIC, SMLD -> ALL rejected with control.rejected!
         await followerWs.SendAsync(smicPkt, WebSocketMessageType.Binary, endOfMessage: true, CancellationToken.None);
         var fSmicRej = (await ReceiveTypeAsync(followerWs, "control.rejected")).Payload.Deserialize<ControlRejectedPayload>(EngineJson.Options)!;
         Assert.Equal("binary.smic", fSmicRej.RequestType);
@@ -269,31 +268,21 @@ public sealed class SecurityHardeningTests : IDisposable
         var fSmldRej = (await ReceiveTypeAsync(followerWs, "control.rejected")).Payload.Deserialize<ControlRejectedPayload>(EngineJson.Options)!;
         Assert.Equal("binary.smld", fSmldRej.RequestType);
 
-        await SendEnvelopeAsync(followerWs, "f-relay", "net.relayFrame", relayPayload);
-        var fRelayRejEnv = await ReceiveTypeAsync(followerWs, "control.rejected", e => e.Id == "f-relay");
-        var fRelayRej = fRelayRejEnv.Payload.Deserialize<ControlRejectedPayload>(EngineJson.Options)!;
-        Assert.Equal("net.relayFrame", fRelayRej.RequestType);
 
-        // Unauthenticated socket attempts SMIC, SMLD, and net.relayFrame -> ALL rejected!
+        // Unauthenticated socket attempts SMIC, SMLD -> ALL rejected!
         await anonWs.SendAsync(smicPkt, WebSocketMessageType.Binary, endOfMessage: true, CancellationToken.None);
         _ = await ReceiveTypeAsync(anonWs, "control.rejected");
         await anonWs.SendAsync(smldPkt, WebSocketMessageType.Binary, endOfMessage: true, CancellationToken.None);
         _ = await ReceiveTypeAsync(anonWs, "control.rejected");
-        await SendEnvelopeAsync(anonWs, "anon-relay", "net.relayFrame", relayPayload);
-        _ = await ReceiveTypeAsync(anonWs, "control.rejected", e => e.Id == "anon-relay");
 
         await Task.Delay(50);
         Assert.Equal(0, server.Session.CameraBridge.GetStats().TotalFrames);
-        Assert.Equal(0, server.Session.RelayedFrames);
         Assert.Equal(0, udpReceiver.Available);
 
-        // Active controller CAN still send SMIC, SMLD, and net.relayFrame cleanly!
+        // Active controller CAN still send SMIC, SMLD cleanly!
         await controllerWs.SendAsync(smicPkt, WebSocketMessageType.Binary, endOfMessage: true, CancellationToken.None);
         await controllerWs.SendAsync(smldPkt, WebSocketMessageType.Binary, endOfMessage: true, CancellationToken.None);
-        await SendEnvelopeAsync(controllerWs, null, "net.relayFrame", new EngineNetRelayPayload("follower-2", 3, Convert.ToBase64String(Encoding.UTF8.GetBytes("legit"))));
 
-        var relayed = (await ReceiveTypeAsync(followerWs, "net.relayFrame")).Payload.Deserialize<EngineNetRelayPayload>(EngineJson.Options)!;
-        Assert.Equal("ctrl-1", relayed.PeerId);
 
         using var udpCts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         var udpPkt = await udpReceiver.ReceiveAsync(udpCts.Token);
@@ -303,7 +292,6 @@ public sealed class SecurityHardeningTests : IDisposable
         while (server.Session.CameraBridge.GetStats().DecodedFrames < 1 && DateTime.UtcNow < deadline)
             await Task.Delay(15);
         Assert.Equal(1, server.Session.CameraBridge.GetStats().DecodedFrames);
-        Assert.Equal(1, server.Session.RelayedFrames);
 
         await anonWs.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
         await followerWs.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);

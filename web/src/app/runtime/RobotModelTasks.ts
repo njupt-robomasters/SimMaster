@@ -94,8 +94,8 @@ export class RobotModelTasks {
         next();
       };
       const idle = typeof requestIdleCallback === 'function';
-      const handle = idle ? requestIdleCallback(run) : window.setTimeout(run, 500);
-      const cancel = () => idle ? cancelIdleCallback(handle) : clearTimeout(handle);
+      const handle = idle ? requestIdleCallback(run) : globalThis.setTimeout(run, 500);
+      const cancel = () => idle ? cancelIdleCallback(Number(handle)) : clearTimeout(handle);
       signal.addEventListener('abort', cancel, { once: true });
     };
     next();

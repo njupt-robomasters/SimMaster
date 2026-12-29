@@ -319,7 +319,7 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
     await hostMgr.dispose();
   });
 
-  it('blocks rejected and unverified peers from relaying to localEngine or self-unbanning via helloReq before auth.response succeeds', async () => {
+  it('blocks rejected and unverified peers from injecting frames or self-unbanning via helloReq before auth.response succeeds', async () => {
     const { endpoints, makeLoader } = createInMemoryWebRtcBus();
 
     const hostIdSvc = new IdentityService({ storage: new MemoryStorage() });
@@ -329,7 +329,6 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
 
     const fakeEngine = new LocalEngineClient();
     vi.spyOn(fakeEngine, 'isConnected').mockReturnValue(true);
-    const relaySpy = vi.spyOn(fakeEngine, 'relayWebRtcFrame').mockReturnValue(true);
 
     const hostMgr = new UnifiedMultiplayerManager({
       identityService: hostIdSvc,
@@ -348,7 +347,7 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
 
     const hostEp = endpoints.get('peer-host')!;
 
-    // 1. Unverified peer sends clientFrame before completing auth -> NOT accepted and NOT relayed!
+    // 1. Unverified peer sends clientFrame before completing auth -> NOT accepted!
     const rogueClientFrame = encodeEnvelope({
       clientFrame: hostMgr.remoteSync.encodeLocalClientFrame({
         robotId: 42,
@@ -360,7 +359,6 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
     });
     hostEp.receivers.get('ch0-pose')?.(rogueClientFrame, 'peer-unverified');
     await new Promise((r) => setTimeout(r, 20));
-    expect(relaySpy).not.toHaveBeenCalled();
     expect(hostMgr.remoteSync.getLatestRobotPose(42)).toBeNull();
 
     // 2. Peer fails version check -> added to rejectedPeers
@@ -370,10 +368,9 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
     );
     hostEp.receivers.get('ch3-control')?.(badHello, 'peer-attacker');
     await new Promise((r) => setTimeout(r, 20));
-    expect(relaySpy).not.toHaveBeenCalled();
 
     // 3. Rejected peer tries SEC-1 self-unban exploit: sends valid 0.13.0 helloReq WITHOUT finishing auth.response,
-    //    then immediately blasts clientFrame -> MUST STILL BE BLOCKED and NOT relayed!
+    //    then immediately blasts clientFrame -> MUST STILL BE BLOCKED!
     const goodHello = encodeEnvelope({
       helloReq: {
         appVersion: APP_VERSION,
@@ -385,13 +382,12 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
     hostEp.receivers.get('ch3-control')?.(goodHello, 'peer-attacker');
     hostEp.receivers.get('ch0-pose')?.(rogueClientFrame, 'peer-attacker');
     await new Promise((r) => setTimeout(r, 20));
-    expect(relaySpy).not.toHaveBeenCalled();
     expect(hostMgr.remoteSync.getLatestRobotPose(42)).toBeNull();
     expect(hostMgr.getSnapshot().members.some((m) => m.peerId === 'peer-attacker')).toBe(false);
 
     // 4. Legitimate peer joins, completes full cryptographic handshake, and claims seat 103:
     //    - A spoofed ClientFrame for Host's seat (#3) MUST be rejected!
-    //    - A valid ClientFrame for its owned seat (#103) IS accepted and relayed!
+    //    - A valid ClientFrame for its owned seat (#103) IS accepted!
     const goodMgr = new UnifiedMultiplayerManager({
       identityService: goodPeerIdSvc,
       localEngineClient: new LocalEngineClient(),
@@ -403,7 +399,6 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
     expect(goodMgr.selectSeat(103, 0, 'wheel_leg').ok).toBe(true);
     await new Promise((r) => setTimeout(r, 40));
 
-    relaySpy.mockClear();
     const spoofedSeatFrame = encodeEnvelope({
       clientFrame: hostMgr.remoteSync.encodeLocalClientFrame({
         robotId: 3,
@@ -415,7 +410,6 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
     });
     hostEp.receivers.get('ch0-pose')?.(spoofedSeatFrame, 'peer-good');
     await new Promise((r) => setTimeout(r, 25));
-    expect(relaySpy).not.toHaveBeenCalled();
     expect(hostMgr.remoteSync.getLatestRobotPose(3)).toBeNull();
 
     const validClientFrame = encodeEnvelope({
@@ -429,7 +423,6 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
     });
     hostEp.receivers.get('ch0-pose')?.(validClientFrame, 'peer-good');
     await new Promise((r) => setTimeout(r, 25));
-    expect(relaySpy).toHaveBeenCalledTimes(1);
     expect(hostMgr.remoteSync.getLatestRobotPose(103)).not.toBeNull();
 
     await goodMgr.dispose();

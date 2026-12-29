@@ -932,7 +932,7 @@ describe('GPU Lifecycle Guards, Leak Fixes & Video Orientation', () => {
       waitForBootAssetsReady: vi.fn(async () => {}),
       notifyArenaVisualReady: vi.fn(),
       isTestSlowdownEnabled: () => false,
-      localEngine: { isConnected: () => false, sendSmicFrame: vi.fn(), sendSimInput: vi.fn() },
+      localEngine: { isConnected: () => false, sendSmicFrame: vi.fn() },
       session: {
         pushInput: vi.fn(),
         stepFrame: vi.fn(),

@@ -28,6 +28,8 @@ const MOCK_IDENTITY: PlayerIdentityRecord = {
 
 const MOCK_WELCOME: EngineWelcomePayload = {
   protocolVersion: 1,
+  engineApiVersion: 2,
+  hostMode: 'standalone' as const,
   engineVersion: '0.13.0',
   enginePid: 12345,
   osPlatform: 'windows',

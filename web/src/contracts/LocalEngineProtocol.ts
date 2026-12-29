@@ -2,7 +2,6 @@ import type { ClientKind, ControlLeaseState, EngineCapabilities, McuBackend } fr
 import type { GpuAdapterInfo, QuatTuple, RenderQualityConfig, Vec3Tuple } from './IRenderBackend';
 import type {
   CameraLiveSettings,
-  DirectControlInput,
   MatchSnapshot,
   McuBoardTelemetry,
   SensorsBridgeStatus,
@@ -64,7 +63,6 @@ export const LOCAL_ENGINE_CLIENT_MESSAGE_TYPES = [
   'engine.hello',
   'engine.ping',
   'control.takeover',
-  'sim.input',
   'sim.startArena',
   'sim.playerAction',
   'sim.refereeCommand',
@@ -77,13 +75,14 @@ export const LOCAL_ENGINE_CLIENT_MESSAGE_TYPES = [
   'mcu.scopeSubscribe',
   'mcu.loadFirmware',
   'mcu.resetBoard',
+  'mcu.setGdb',
   'mcu.openOcdToggle',
   'mcu.vt13',
   'mcu.triggerHit',
   'mcu.clearCustomUi',
+  'sensors.mid360Frame',
   'sensors.configure',
   'sensors.wslList',
-  'net.relayFrame',
   'render.configure',
   'logs.bundleRequest',
   'logs.setPolicy',
@@ -108,7 +107,6 @@ export const LOCAL_ENGINE_SERVER_MESSAGE_TYPES = [
   'mcu.telemetry',
   'sensors.status',
   'sensors.wslList',
-  'net.relayFrame',
   'render.status',
   'logs.bundleResponse',
 ] as const;
@@ -184,7 +182,12 @@ export interface RenderStatus {
   startupMessage?: string | null;
 }
 
+export const minEngineApiVersion = 2;
+export type EngineHostMode = 'desktop-embedded' | 'standalone';
+
 export interface EngineWelcomePayload {
+  engineApiVersion: number;
+  hostMode: EngineHostMode;
   protocolVersion: number;
   engineVersion: string;
   enginePid: number;
@@ -208,11 +211,6 @@ export interface ControlRejectedPayload {
   reason: string;
   activeControllerClientId: string | null;
   leaseEpoch: number;
-}
-
-export interface EngineSimInputPayload {
-  input: DirectControlInput;
-  seq: number;
 }
 
 export interface SimStartArenaPayload {
@@ -553,10 +551,27 @@ export interface SensorsWslListResponse {
   selectedDistro: string;
 }
 
-export interface EngineNetRelayPayload {
-  peerId: string;
-  channel: 0 | 1 | 2 | 3;
-  dataBase64: string;
+export interface Mid360FramePoint {
+  x: number;
+  y: number;
+  z: number;
+  reflectivity?: number;
+  tag?: number;
+}
+
+export interface Mid360ImuSample {
+  timestampNs?: number;
+  angularVelocity: Vec3Tuple;
+  specificForce: Vec3Tuple;
+}
+
+export interface Mid360FrameBatch {
+  sensorIndex?: number;
+  timestampNs?: bigint | number;
+  seq?: number;
+  smldBase64?: string;
+  points?: readonly Mid360FramePoint[];
+  imu?: Mid360ImuSample | readonly Mid360ImuSample[];
 }
 
 export interface EngineLogsBundleResp {
@@ -595,7 +610,6 @@ export interface LocalEngineClientPayloadMap {
   'engine.hello': EngineHelloPayload;
   'engine.ping': Record<string, never>;
   'control.takeover': EngineControlTakeoverReq;
-  'sim.input': EngineSimInputPayload;
   'sim.startArena': SimStartArenaPayload;
   'sim.playerAction': SimPlayerActionPayload;
   'sim.refereeCommand': SimRefereeCommandPayload;
@@ -608,13 +622,14 @@ export interface LocalEngineClientPayloadMap {
   'mcu.scopeSubscribe': McuScopeSubscribePayload;
   'mcu.loadFirmware': McuLoadFirmwarePayload;
   'mcu.resetBoard': McuResetBoardPayload;
+  'mcu.setGdb': McuOpenOcdTogglePayload;
   'mcu.openOcdToggle': McuOpenOcdTogglePayload;
   'mcu.vt13': McuVt13Payload;
   'mcu.triggerHit': McuTriggerHitPayload;
   'mcu.clearCustomUi': McuClearCustomUiPayload;
+  'sensors.mid360Frame': Mid360FrameBatch;
   'sensors.configure': SensorsConfigurePayload;
   'sensors.wslList': Record<string, never>;
-  'net.relayFrame': EngineNetRelayPayload;
   'render.configure': EngineRenderConfigurePayload;
   'logs.bundleRequest': Record<string, never>;
   'logs.setPolicy': EngineLogsSetPolicyPayload;
@@ -632,7 +647,6 @@ export interface LocalEngineServerPayloadMap {
   'mcu.telemetry': McuTelemetryEventPayload;
   'sensors.status': SensorsBridgeStatus;
   'sensors.wslList': SensorsWslListResponse;
-  'net.relayFrame': EngineNetRelayPayload;
   'render.status': RenderStatus;
   'logs.bundleResponse': EngineLogsBundleResp;
 }

@@ -37,6 +37,8 @@ import { LocalEngineBridge } from '../LocalEngineBridge';
 function makeWelcomePayload(overrides: Partial<EngineWelcomePayload> = {}): EngineWelcomePayload {
   return {
     protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+    engineApiVersion: 2,
+    hostMode: 'desktop-embedded' as const,
     engineVersion: '0.13.0',
     enginePid: 4242,
     osPlatform: 'windows',

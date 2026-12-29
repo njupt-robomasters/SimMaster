@@ -20,7 +20,6 @@ public sealed class EngineEnvelopeRouter
         "engine.hello",
         "engine.ping",
         "control.takeover",
-        "sim.input",
         "sim.startArena",
         "sim.playerAction",
         "sim.refereeCommand",
@@ -33,13 +32,14 @@ public sealed class EngineEnvelopeRouter
         "mcu.scopeSubscribe",
         "mcu.loadFirmware",
         "mcu.resetBoard",
+        "mcu.setGdb",
         "mcu.openOcdToggle",
         "mcu.vt13",
         "mcu.triggerHit",
         "mcu.clearCustomUi",
+        "sensors.mid360Frame",
         "sensors.configure",
         "sensors.wslList",
-        "net.relayFrame",
         "render.configure",
         "logs.bundleRequest",
         "logs.setPolicy"
@@ -58,7 +58,6 @@ public sealed class EngineEnvelopeRouter
         "mcu.telemetry",
         "sensors.status",
         "sensors.wslList",
-        "net.relayFrame",
         "render.status",
         "logs.bundleResponse"
     };
@@ -138,18 +137,6 @@ public sealed class EngineEnvelopeRouter
 
         try
         {
-            // The debugger and text LiDAR endpoints share the normal JSON decoder
-            // and lease check. Avoid scanning every scene or referee payload twice.
-            if (type is "mcu.setGdb" or "sensors.mid360Frame")
-            {
-                if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
-                if (type == "mcu.setGdb")
-                    await _host.HandleSetGdbTextEnvelopeAsync(connectionClientId, envelope, ct).ConfigureAwait(false);
-                else
-                    _host.HandleMid360TextEnvelope(envelope);
-                return;
-            }
-
             switch (type)
             {
                 case "engine.hello":
@@ -164,11 +151,6 @@ public sealed class EngineEnvelopeRouter
 
                 case "control.takeover":
                     await HandleTakeoverAsync(connectionClientId, envelope.Payload, reqId, ct).ConfigureAwait(false);
-                    break;
-
-                case "sim.input":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
-                    _host.HandleSimInput(DeserializeOrDefault<EngineSimInputPayload>(envelope.Payload));
                     break;
 
                 case "sim.startArena":
@@ -237,6 +219,7 @@ public sealed class EngineEnvelopeRouter
                     await _mcu.HandleResetBoardAsync(connectionClientId, DeserializeOrDefault<McuResetBoardPayload>(envelope.Payload), reqId, ct).ConfigureAwait(false);
                     break;
 
+                case "mcu.setGdb":
                 case "mcu.openOcdToggle":
                     if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     await _mcu.HandleOpenOcdToggleAsync(connectionClientId, DeserializeOrDefault<McuOpenOcdTogglePayload>(envelope.Payload), reqId, ct).ConfigureAwait(false);
@@ -257,6 +240,11 @@ public sealed class EngineEnvelopeRouter
                     _mcu.HandleClearCustomUi();
                     break;
 
+                case "sensors.mid360Frame":
+                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
+                    _host.HandleMid360TextEnvelope(envelope);
+                    break;
+
                 case "sensors.configure":
                     if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
                     await _sensors.HandleConfigureAsync(connectionClientId, DeserializeOrDefault<SensorsConfigurePayload>(envelope.Payload), _host.ActiveProfileId, reqId, _host.Messenger, ct).ConfigureAwait(false);
@@ -264,11 +252,6 @@ public sealed class EngineEnvelopeRouter
 
                 case "sensors.wslList":
                     await _sensors.HandleWslListAsync(connectionClientId, reqId, _host.Messenger, ct).ConfigureAwait(false);
-                    break;
-
-                case "net.relayFrame":
-                    if (!await EnsureActiveControllerAsync(connectionClientId, type, reqId, ct).ConfigureAwait(false)) return;
-                    await _host.HandleNetRelayFrameAsync(connectionClientId, DeserializeOrDefault<EngineNetRelayPayload>(envelope.Payload), ct).ConfigureAwait(false);
                     break;
 
                 case "render.configure":

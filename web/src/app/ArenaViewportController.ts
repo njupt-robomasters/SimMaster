@@ -628,7 +628,6 @@ export class ArenaViewportController {
   private lastTickMs = 0;
   private readonly fpsPacer = new FpsCapPacer();
   private lastUiSyncMs = 0;
-  private inputSeq = 0;
   private resizeObserver: ResizeObserver | null = null;
   private unsubIndustrial: (() => void) | null = null;
   private unsubArenaReady: (() => void) | null = null;
@@ -1224,11 +1223,6 @@ export class ArenaViewportController {
   }
 
   private readonly controlInputSink: ControlInputSink = {
-    sendDirect: (input) => {
-      if (this.runtime.localEngine.isConnected() && useAppStore.getState().lease.isSelfActiveController) {
-        this.runtime.localEngine.sendSimInput(input, ++this.inputSeq);
-      }
-    },
     sendVt13: (input, driving) => this.forwardMcuVt13Frame(this.lastTickMs, input, driving),
   };
 
@@ -1729,7 +1723,7 @@ export class ArenaViewportController {
     }
 
     if (stale()) return;
-    this.lastTickMs = this.nowFn(); this.fpsPacer.reset(); this.lastUiSyncMs = 0; this.inputSeq = 0;
+    this.lastTickMs = this.nowFn(); this.fpsPacer.reset(); this.lastUiSyncMs = 0;
     const loop = (nowMs: number) => {
       this.rafId = 0;
       if (this.disposed || token !== this.mountToken || this.backend !== backend) return;

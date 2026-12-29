@@ -441,10 +441,12 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
     session.dispose();
   });
 
-  it('wires SimMasterRuntime.parkWebSessionForDesktop to leaveRoom, stopLobbyDiscovery, stopArena, and mute without BGM restart', async () => {
+  it('keeps browser, arena and room alive when standalone Engine connects', async () => {
     const localEngine = new LocalEngineClient({ clientKind: 'browser' });
     vi.spyOn(localEngine, 'probeAndConnect').mockResolvedValue({
       protocolVersion: 1,
+      engineApiVersion: 2,
+      hostMode: 'standalone' as const,
       engineVersion: '0.13.0',
       enginePid: 1234,
       osPlatform: 'windows',
@@ -473,13 +475,13 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
 
     await runtime.engineBridge.launchLocalEngine();
 
-    expect(useAppStore.getState().desktopHandoffState.status).toBe('parked-in-desktop');
-    expect(leaveRoomSpy).toHaveBeenCalledTimes(1);
-    expect(stopDiscoverySpy).toHaveBeenCalledTimes(1);
-    expect(stopArenaSpy).toHaveBeenCalledTimes(1);
-    expect(audioManager.getState().muted).toBe(true);
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('idle');
+    expect(leaveRoomSpy).not.toHaveBeenCalled();
+    expect(stopDiscoverySpy).not.toHaveBeenCalled();
+    expect(stopArenaSpy).not.toHaveBeenCalled();
+    expect(audioManager.getState().muted).toBe(false);
     expect(playBgmSpy).not.toHaveBeenCalled();
-    expect(useAppStore.getState().screen).toBe('menu');
+    expect(useAppStore.getState().screen).toBe('arena');
 
     runtime.engineBridge.dispose();
     runtime.session.dispose();

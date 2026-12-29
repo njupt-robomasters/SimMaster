@@ -1,0 +1,71 @@
+import { type Vec3Tuple } from '@/contracts';
+import type { LocalEngineClient } from '@/net';
+import type { DesktopUpdateState } from '@/store/types';
+import { platformShellAdapter, type PlatformShellAdapter } from '../PlatformShellAdapter';
+
+const HANDOFF_DETECT_TIMEOUT_MS = 6000;
+export type ExtendedDesktopBridge = {
+  notifyRendererReady?: () => void;
+  getEngineEndpoint?: () => Promise<{ port?: number; ready?: boolean; running?: boolean }>;
+  onEngineEndpoint?: (cb: (ep: { port?: number; ready?: boolean; running?: boolean }) => void) => () => void;
+  getUpdateState?: () => Promise<DesktopUpdateState | null>;
+  checkForUpdates?: () => Promise<DesktopUpdateState | null>;
+  downloadAndInstallUpdate?: () => Promise<{ ok: boolean; error?: string; state?: DesktopUpdateState }>;
+  openManualDownload?: (url?: string) => Promise<{ ok: boolean; url?: string }>;
+  onUpdateState?: (cb: (state: DesktopUpdateState) => void) => () => void;
+};
+
+function defaultTriggerProtocolUri(uri: string): void {
+  if (typeof document === 'undefined' || !document.body) return;
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  if (/jsdom/i.test(ua)) return;
+  const anchor = document.createElement('a');
+  anchor.href = uri;
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+}
+
+export interface LocalEngineBridgeOptions {
+  localEngine: LocalEngineClient;
+  shell?: PlatformShellAdapter;
+  waitForInitialViewport?: () => Promise<void>;
+  onDeepLinkJoinCode?: (roomCode: string) => void;
+  /** Invoked when pure Web parks into Desktop to shut down active multiplayer, lobby discovery & solo simulation. */
+  onParkWebSession?: () => void;
+  /** Optional resolver for the active robot's configured starting formation spawn pose. */
+  resolveSpawnPose?: (robotId: number) => { position: Vec3Tuple; yawRad: number } | null;
+  /** Optional version override for testing low-version detection. */
+  appVersion?: string;
+  /** Optional handoff detection timeout override (defaults to 6000ms). */
+  handoffTimeoutMs?: number;
+  /** Optional custom protocol launcher hook for deterministic testing. */
+  triggerProtocolUri?: (uri: string) => void;
+}
+
+export class EngineContext {
+  readonly localEngine: LocalEngineClient;
+  readonly shell: PlatformShellAdapter;
+  readonly waitForInitialViewport?: () => Promise<void>;
+  readonly onDeepLinkJoinCode?: (roomCode: string) => void;
+  readonly onParkWebSession?: () => void;
+  readonly resolveSpawnPoseFn?: (robotId: number) => { position: Vec3Tuple; yawRad: number } | null;
+  readonly appVersionOverride?: string;
+  readonly handoffTimeoutMs: number;
+  readonly triggerProtocolUriFn: (uri: string) => void;
+  engineConnectionSeq = 0;
+  disposed = false;
+
+  constructor(options: LocalEngineBridgeOptions) {
+    this.localEngine = options.localEngine;
+    this.shell = options.shell ?? platformShellAdapter;
+    this.waitForInitialViewport = options.waitForInitialViewport;
+    this.onDeepLinkJoinCode = options.onDeepLinkJoinCode;
+    this.onParkWebSession = options.onParkWebSession;
+    this.resolveSpawnPoseFn = options.resolveSpawnPose;
+    this.appVersionOverride = options.appVersion;
+    this.handoffTimeoutMs = options.handoffTimeoutMs ?? HANDOFF_DETECT_TIMEOUT_MS;
+    this.triggerProtocolUriFn = options.triggerProtocolUri ?? defaultTriggerProtocolUri;
+  }
+}

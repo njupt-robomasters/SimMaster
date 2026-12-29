@@ -149,6 +149,8 @@ public sealed class LocalEngineProtocolParityTests : IDisposable
         string[] removedAliases =
         [
             "net.relay",
+            "net.relayFrame",
+            "sim.input",
             "mcu.startSession",
             "mcu.stopSession",
             "sim.matchSnapshot",

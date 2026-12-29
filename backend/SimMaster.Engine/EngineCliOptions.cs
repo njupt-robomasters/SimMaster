@@ -8,6 +8,8 @@ public sealed record EngineCliOptions
     public const int DefaultPort = 18740;
     public static readonly int[] FallbackPorts = [18740, 18741, 18742, 18743, 18744];
 
+    public string? SessionToken { get; init; }
+    public bool Embedded => SessionToken is not null;
     public int? Port { get; init; }
     public string? AssetsDir { get; init; }
     public string? RenodeDir { get; init; }

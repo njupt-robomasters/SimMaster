@@ -243,7 +243,6 @@ export class UnifiedMultiplayerManager {
       this.engine.subscribe((snap) => {
         this.recomputeSeatEligibility(snap.capabilities);
       }),
-      this.engine.onNetRelay((ev) => this.sendRawChannelBytes(ev.channel, ev.data, ev.peerId)),
       this.relays.subscribe(() => {
         const nextSig = this.computeRelaySignature();
         if (nextSig !== this.relayUrlSignature) {
@@ -2608,8 +2607,6 @@ export class UnifiedMultiplayerManager {
         localArenaId: this.snapshot.arenaId,
         arenaEpoch: this.getArenaEpoch(),
         authorityEpoch: this.hostMigration.getSnapshot().authorityEpoch,
-        engineConnected: this.engine.isConnected(),
-        relayToEngine: (p, ch, b) => this.engine.relayWebRtcFrame(p, ch, b),
         handleMigrationControl: async (p, m) => {
           if (m.type === 'room_turn_credentials') {
             if (channel === 3 && !fromOverlay && effectiveBytes === bytes) this.receiveRoomTurn(p, m);

@@ -3,21 +3,21 @@ import {
   LOCAL_ENGINE_DEFAULT_PORT,
   LOCAL_ENGINE_PORT_RANGE,
   LOCAL_ENGINE_PROTOCOL_VERSION,
+  minEngineApiVersion,
+  type Mid360FrameBatch,
+  type Vec3Tuple,
+  type Mid360FramePoint,
   SMIC_HEADER_BYTES,
   SMIC_MAGIC,
   SMLD_HEADER_BYTES,
   SMLD_MAGIC,
   type ClientKind,
   type ControlLeaseState,
-  type DataChannelIndex,
-  type DirectControlInput,
   type EngineCapabilities,
   type EngineControlTakeoverReq,
   type EngineHelloPayload,
   type EngineLogsBundleResp,
   type EngineLogsSetPolicyPayload,
-  type EngineNetRelayPayload,
-  type EngineSimInputPayload,
   type EngineRenderConfigurePayload,
   type EngineStatePushPayload,
   type EngineWelcomePayload,
@@ -41,15 +41,13 @@ import {
   type SensorsWslListResponse,
   type SimPropSyncPayload,
   type SimRemotePosesPayload,
-  type Vec3Tuple,
 } from '@/contracts';
 import {
-  base64ToBytes,
   bytesToBase64,
   bytesToHex,
   getRandomBytes,
 } from '@/identity/cryptoPrimitives';
-import { APP_VERSION } from './ProtoCodec';
+import { APP_BUILD_VERSION } from '@/version';
 
 export const SMIC_CODEC = {
   Mjpeg: 1,
@@ -77,28 +75,7 @@ export interface SmldFrameHeader {
   payloadLength: number;
 }
 
-export interface Mid360FramePoint {
-  x: number;
-  y: number;
-  z: number;
-  reflectivity?: number;
-  tag?: number;
-}
-
-export interface Mid360ImuSample {
-  timestampNs?: number;
-  angularVelocity: Vec3Tuple;
-  specificForce: Vec3Tuple;
-}
-
-export interface Mid360FrameBatch {
-  sensorIndex?: number;
-  timestampNs?: bigint | number;
-  seq?: number;
-  smldBase64?: string;
-  points?: readonly Mid360FramePoint[];
-  imu?: Mid360ImuSample | readonly Mid360ImuSample[];
-}
+export type { Mid360FramePoint, Mid360ImuSample, Mid360FrameBatch } from '@/contracts';
 
 /**
  * Encodes a binary SMLD frame (`32-byte little-endian header + packed points`)
@@ -238,6 +215,8 @@ export interface LocalEngineSnapshot {
   status: LocalEngineConnectionStatus;
   connectedPort: number | null;
   engineVersion: string | null;
+  engineApiVersion: number | null;
+  hostMode: EngineWelcomePayload['hostMode'] | null;
   enginePid: number | null;
   osPlatform: 'windows' | 'linux' | 'macos' | null;
   systemUserName: string | null;
@@ -279,12 +258,6 @@ export function isLoopbackHostname(hostname: string | null | undefined): boolean
   if (!hostname) return false;
   const h = hostname.trim().toLowerCase();
   return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
-}
-
-export interface InboundNetRelayEvent {
-  peerId: string;
-  channel: DataChannelIndex;
-  data: Uint8Array;
 }
 
 const DEFAULT_CONTROL_LEASE: ControlLeaseState = {
@@ -390,7 +363,6 @@ export class LocalEngineClient {
   private snapshot: LocalEngineSnapshot;
   private latestMcuHilPose: McuHilPosePayload | null = null;
   private readonly stateListeners = new Set<(snap: LocalEngineSnapshot) => void>();
-  private readonly relayListeners = new Set<(ev: InboundNetRelayEvent) => void>();
   private readonly statePushListeners = new Set<(push: EngineStatePushPayload) => void>();
   private readonly mcuHilStatusListeners = new Set<(status: McuHilStatusPayload) => void>();
   private readonly mcuHilPoseListeners = new Set<(pose: McuHilPosePayload) => void>();
@@ -411,6 +383,8 @@ export class LocalEngineClient {
       status: 'disconnected',
       connectedPort: null,
       engineVersion: null,
+      engineApiVersion: null,
+      hostMode: null,
       enginePid: null,
       osPlatform: null,
       systemUserName: null,
@@ -468,6 +442,14 @@ export class LocalEngineClient {
     );
   }
 
+  openRenderSocket(ticket: string): WebSocket {
+    const { connectedPort } = this.snapshot;
+    if (!this.isConnected() || !connectedPort || !ticket) throw new Error('Render session unavailable');
+    const url = new URL(`ws://${this.host}:${connectedPort}/render`);
+    url.searchParams.set('ticket', ticket);
+    return new WebSocket(url);
+  }
+
   setToken(token: string | undefined): void {
     this.token = token;
   }
@@ -476,13 +458,6 @@ export class LocalEngineClient {
     this.stateListeners.add(listener);
     return () => {
       this.stateListeners.delete(listener);
-    };
-  }
-
-  onNetRelay(listener: (ev: InboundNetRelayEvent) => void): () => void {
-    this.relayListeners.add(listener);
-    return () => {
-      this.relayListeners.delete(listener);
     };
   }
 
@@ -566,7 +541,11 @@ export class LocalEngineClient {
         try {
           const welcome = await this.connectToPort(port, this.probeTimeoutMs);
           return welcome;
-        } catch {
+        } catch (error) {
+          if (error instanceof Error && error.message === 'ENGINE_UPGRADE_REQUIRED') {
+            this.updateSnapshot({ status: 'disconnected', lastError: error.message });
+            return null;
+          }
           // Continue probing next candidate port.
         }
       }
@@ -704,7 +683,7 @@ export class LocalEngineClient {
 
       const helloPayload: EngineHelloPayload = {
         protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
-        appVersion: APP_VERSION,
+        appVersion: APP_BUILD_VERSION,
         clientId: this.clientId,
         clientKind: this.clientKind,
         clientLabel: this.clientLabel,
@@ -719,6 +698,13 @@ export class LocalEngineClient {
         );
         if (myEpoch !== this.connectEpoch) {
           throw new Error(`Handshake on ${url} aborted`);
+        }
+        if (!Number.isInteger(welcome.engineApiVersion) || welcome.engineApiVersion < minEngineApiVersion ||
+            welcome.protocolVersion !== LOCAL_ENGINE_PROTOCOL_VERSION) {
+          throw new Error('ENGINE_UPGRADE_REQUIRED');
+        }
+        if (welcome.hostMode !== (this.clientKind === 'electron' ? 'desktop-embedded' : 'standalone')) {
+          throw new Error('ENGINE_HOST_MISMATCH');
         }
         this.lastWelcome = welcome;
         if (this.snapshot.status !== 'connected') {
@@ -773,6 +759,8 @@ export class LocalEngineClient {
       status: 'disconnected',
       connectedPort: null,
       engineVersion: null,
+      engineApiVersion: null,
+      hostMode: null,
       enginePid: null,
       osPlatform: null,
       systemUserName: null,
@@ -803,11 +791,6 @@ export class LocalEngineClient {
       return resp;
     }
     return this.getControlLease();
-  }
-
-  sendSimInput(input: DirectControlInput, seq: number): boolean {
-    const payload: EngineSimInputPayload = { input, seq };
-    return this.sendEnvelope({ type: 'sim.input', payload });
   }
 
   /**
@@ -848,18 +831,6 @@ export class LocalEngineClient {
 
   setLogsPolicy(policy: EngineLogsSetPolicyPayload): boolean {
     return this.sendEnvelope({ type: 'logs.setPolicy', payload: policy });
-  }
-
-  /**
-   * Relays an inbound WebRTC binary frame to the local authoritative engine host.
-   */
-  relayWebRtcFrame(peerId: string, channel: DataChannelIndex, data: Uint8Array): boolean {
-    const payload: EngineNetRelayPayload = {
-      peerId,
-      channel,
-      dataBase64: bytesToBase64(data),
-    };
-    return this.sendEnvelope({ type: 'net.relayFrame', payload });
   }
 
   async sensorsWslList(): Promise<SensorsWslListResponse> {
@@ -1145,9 +1116,6 @@ export class LocalEngineClient {
 
   private applyTypedEnvelope(type: string, payload: unknown, port: number): void {
     switch (type) {
-      case 'engine.welcome':
-        this.applyWelcome(payload as EngineWelcomePayload, port);
-        break;
       case 'control.leaseChanged':
         if (payload && typeof payload === 'object') {
           this.updateSnapshot({ lease: payload as ControlLeaseState });
@@ -1195,25 +1163,6 @@ export class LocalEngineClient {
       case 'render.status': {
         if (payload && typeof payload === 'object') {
           this.applyStatePush({ render: payload as RenderStatus });
-        }
-        break;
-      }
-      case 'net.relayFrame': {
-        const relay = payload as EngineNetRelayPayload;
-        if (
-          relay &&
-          typeof relay.peerId === 'string' &&
-          typeof relay.dataBase64 === 'string' &&
-          (relay.channel === 0 || relay.channel === 1 || relay.channel === 2 || relay.channel === 3)
-        ) {
-          try {
-            const data = base64ToBytes(relay.dataBase64);
-            for (const listener of this.relayListeners) {
-              listener({ peerId: relay.peerId, channel: relay.channel, data });
-            }
-          } catch {
-            // Ignore malformed relay payloads.
-          }
         }
         break;
       }
@@ -1308,6 +1257,8 @@ export class LocalEngineClient {
       status: 'connected',
       connectedPort: port,
       engineVersion: welcome.engineVersion,
+      engineApiVersion: welcome.engineApiVersion,
+      hostMode: welcome.hostMode,
       enginePid: welcome.enginePid,
       osPlatform: welcome.osPlatform,
       systemUserName,

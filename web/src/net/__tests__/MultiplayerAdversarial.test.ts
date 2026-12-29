@@ -2053,6 +2053,8 @@ describe('Adversarial Suite 4: Unified Room Deduplication (Public WebRTC) & Memb
               type: 'engine.welcome',
               payload: {
                 protocolVersion: 1,
+                engineApiVersion: 2,
+                hostMode: 'standalone' as const,
                 engineVersion: APP_VERSION,
                 enginePid: 1234,
                 osPlatform: 'windows',

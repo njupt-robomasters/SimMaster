@@ -54,7 +54,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
             await healthResp.Content.ReadAsStringAsync(), EngineJson.Options);
         Assert.NotNull(health);
         Assert.True(health!.Ok);
-        Assert.Equal("0.13.0", health.EngineVersion);
+        Assert.Equal(EngineProtocolConstants.EngineVersion, health.EngineVersion);
         Assert.Equal(Environment.ProcessId, health.Pid);
         Assert.Equal(1, health.ProtocolVersion);
         Assert.Equal(server.BoundPort, health.Port);
@@ -79,7 +79,9 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         Assert.Equal("req-1", welcome1Env.Id);
         var welcome1 = welcome1Env.Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
         Assert.Equal(1, welcome1.ProtocolVersion);
-        Assert.Equal("0.13.0", welcome1.EngineVersion);
+        Assert.Equal(EngineProtocolConstants.EngineVersion, welcome1.EngineVersion);
+        Assert.Equal(2, welcome1.EngineApiVersion);
+        Assert.Equal("standalone", welcome1.HostMode);
         Assert.True(welcome1.Capabilities.LocalEngineConnected);
         Assert.True(welcome1.Lease.IsSelfActiveController);
         Assert.Equal("browser-1", welcome1.Lease.ActiveControllerClientId);
@@ -159,7 +161,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
             await Task.Delay(15);
         Assert.Equal(1, server.Session.CameraBridge.GetStats().DecodedFrames);
 
-        // 6. Verify logs.setPolicy + logs.bundleRequest + sensors.wslList + mcu.vt13/openOcdToggle + render.configure + net.relayFrame
+        // 6. Verify logs.setPolicy + logs.bundleRequest + sensors.wslList + mcu.vt13/openOcdToggle + render.configure
         Assert.Equal(2L * 1024L * 1024L, SimMaster.Core.RollingLogger.DefaultMaxFileBytes);
         Assert.Equal(10L * 1024L * 1024L, SimMaster.Core.RollingLogger.DefaultMaxTotalBytes);
         Assert.Equal(7, SimMaster.Core.RollingLogger.DefaultRetentionDays);
@@ -219,14 +221,6 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         var srResp = (await ReceiveTypeAsync(ws2, "render.status", e => e.Id == "req-sr-off"))
             .Payload.Deserialize<RenderStatusDto>(EngineJson.Options)!;
         Assert.False(srResp.Running);
-
-        var relayData = Convert.ToBase64String(Encoding.UTF8.GetBytes("hello-peer"));
-        await SendEnvelopeAsync(ws2, null, "net.relayFrame", new EngineNetRelayPayload("browser-1", 3, relayData));
-        var relayed = (await ReceiveTypeAsync(ws1, "net.relayFrame"))
-            .Payload.Deserialize<EngineNetRelayPayload>(EngineJson.Options)!;
-        Assert.Equal("electron-2", relayed.PeerId);
-        Assert.Equal(3, relayed.Channel);
-        Assert.Equal(relayData, relayed.DataBase64);
 
         await ws1.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
         await ws2.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);

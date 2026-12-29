@@ -122,6 +122,8 @@ const LOCKED_ROOM: RoomDirectoryEntry = {
 
 const ENGINE_WELCOME_WITH_USER: EngineWelcomePayload = {
   protocolVersion: 1,
+  engineApiVersion: 2,
+  hostMode: 'standalone' as const,
   engineVersion: '0.13.0',
   enginePid: 24680,
   osPlatform: 'windows',

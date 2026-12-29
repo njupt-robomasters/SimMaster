@@ -9,7 +9,8 @@ namespace SimMaster.Engine.Protocol;
 /// </summary>
 public static class EngineProtocolConstants
 {
-    public const string EngineVersion = "0.13.0";
+    public const string EngineVersion = "1.0.0";
+    public const int EngineApiVersion = 2;
     public const int ProtocolVersion = 1;
     public const int DefaultPort = 18740;
     public const uint SmicMagic = 0x534D4943u; // "SMIC"
@@ -218,7 +219,9 @@ public sealed record EngineWelcomePayload(
     RenderStatusDto Render,
     SensorsBridgeStatusDto Sensors,
     IReadOnlyList<McuBoardTelemetryDto> McuBoards,
-    string? SystemUserName = null);
+    string? SystemUserName = null,
+    int EngineApiVersion = EngineProtocolConstants.EngineApiVersion,
+    string HostMode = "standalone");
 
 public sealed record EngineControlTakeoverReq(
     string ClientId,
@@ -229,25 +232,6 @@ public sealed record ControlRejectedPayload(
     string Reason,
     string? ActiveControllerClientId,
     long LeaseEpoch);
-
-public sealed record DirectControlInputDto(
-    double MoveForward,
-    double MoveRight,
-    double GimbalYawDeltaRad,
-    double GimbalPitchDeltaRad,
-    bool FirePrimary,
-    bool FireSecondary,
-    bool SpinTop,
-    bool Jump,
-    bool CrouchOrFold,
-    bool BoostCap,
-    int CameraMode,
-    double FreeFlyUp,
-    bool FreeFlyFast);
-
-public sealed record EngineSimInputPayload(
-    DirectControlInputDto Input,
-    long Seq);
 
 public sealed record SimStartArenaPayload(
     string ArenaId,
@@ -341,11 +325,6 @@ public sealed record SensorsConfigurePayload(
 public sealed record SensorsWslListResponseDto(
     IReadOnlyList<string> Distros,
     string SelectedDistro);
-
-public sealed record EngineNetRelayPayload(
-    string PeerId,
-    int Channel,
-    string DataBase64);
 
 public sealed record CameraImagingPresetDto(
     double ExposureEv,

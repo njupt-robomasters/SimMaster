@@ -193,7 +193,7 @@ describe('WebLocalSession drive providers', () => {
     const mcuStep = vi.spyOn(mcu, 'step');
     const remoteStep = vi.spyOn(remote, 'step');
     const session = new WebLocalSession({ enableWasmWorker: false, controlProviders: { direct, mcu, remote } });
-    const inputSink = { sendDirect: vi.fn(), sendVt13: vi.fn() };
+    const inputSink = { sendVt13: vi.fn() };
     const fired = vi.fn();
     session.subscribeShotFired(fired);
     try {
@@ -207,7 +207,7 @@ describe('WebLocalSession drive providers', () => {
       session.pushInput({ ...EMPTY_DIRECT_INPUT, moveForward: 1 }, inputSink);
       session.stepFrame(0.02);
       expect(directStep).toHaveBeenCalledOnce();
-      expect(inputSink.sendDirect).toHaveBeenCalledOnce();
+      expect(inputSink.sendVt13).not.toHaveBeenCalled();
       expect(remoteStep.mock.results[0].value).toHaveLength(1);
 
       const telemetry = pose();

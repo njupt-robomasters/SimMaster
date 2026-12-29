@@ -15,11 +15,10 @@ import {
   encodeSmicFrame,
   encodeSmldFrame,
   type EngineWebSocketLike,
-  type InboundNetRelayEvent,
   type McuHilPosePayload,
   type McuHilStatusPayload,
 } from '../LocalEngineClient';
-import { bytesToBase64 } from '@/identity/cryptoPrimitives';
+import { APP_BUILD_VERSION } from '@/version';
 import { APP_VERSION } from '../ProtoCodec';
 
 describe('LocalEngineClient & SMIC framing', () => {
@@ -37,9 +36,10 @@ describe('LocalEngineClient & SMIC framing', () => {
     expect(header?.payloadLength).toBe(jpegBytes.byteLength);
   });
 
-  it('auto-probes 127.0.0.1:18740..18744, completes handshake, takeover, SMIC, render, logs, and relay', async () => {
+  it('auto-probes 127.0.0.1:18740..18744, completes handshake, takeover, SMIC, render and logs', async () => {
     const sentMessages: Array<string | Uint8Array> = [];
 
+    let apiVersion = 1;
     class FakeEngineWs implements EngineWebSocketLike {
       readyState = 0;
       binaryType = 'arraybuffer';
@@ -73,9 +73,11 @@ describe('LocalEngineClient & SMIC framing', () => {
 
         if (req.type === 'engine.hello') {
           expect(req.payload.protocolVersion).toBe(LOCAL_ENGINE_PROTOCOL_VERSION);
-          expect(req.payload.appVersion).toBe(APP_VERSION);
+          expect(req.payload.appVersion).toBe(APP_BUILD_VERSION);
           const welcome: EngineWelcomePayload = {
             protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+            engineApiVersion: apiVersion,
+            hostMode: 'standalone' as const,
             engineVersion: APP_VERSION,
             enginePid: 9912,
             osPlatform: 'windows',
@@ -192,6 +194,9 @@ describe('LocalEngineClient & SMIC framing', () => {
       probeTimeoutMs: 500,
     });
 
+    await expect(client.connectToPort(18742)).rejects.toThrow('ENGINE_UPGRADE_REQUIRED');
+    expect(client.getCapabilities().localEngineConnected).toBe(false);
+    apiVersion = 2;
     const welcome = await client.probeAndConnect();
     expect(welcome).not.toBeNull();
     expect(client.getSnapshot().connectedPort).toBe(18742);
@@ -210,7 +215,6 @@ describe('LocalEngineClient & SMIC framing', () => {
 
     const smic = encodeSmicFrame(SMIC_CODEC.Mjpeg, 640, 480, 1000n, 1, new Uint8Array([1, 2, 3]));
     expect(client.sendSmicFrame(smic)).toBe(true);
-    expect(client.relayWebRtcFrame('peer-9', 2, new Uint8Array([9, 8, 7]))).toBe(true);
 
     const uri = buildDesktopLaunchUri();
     expect(uri).toBe('simmaster://launch');
@@ -289,7 +293,7 @@ describe('LocalEngineClient & SMIC framing', () => {
     expect(attemptedUrls).toHaveLength(5);
   });
 
-  it('handles canonical backend WS events (engine.statePush, net.relayFrame, control.leaseChanged, mcu.hilStatus, mcu.hilPose) and ignores legacy aliases', async () => {
+  it('handles canonical backend WS events (engine.statePush, control.leaseChanged, mcu.hilStatus, mcu.hilPose) and ignores legacy aliases', async () => {
     let activeSocket: FakePushWs | null = null;
 
     class FakePushWs implements EngineWebSocketLike {
@@ -323,6 +327,8 @@ describe('LocalEngineClient & SMIC framing', () => {
               'engine.welcome',
               {
                 protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+                engineApiVersion: 2,
+                hostMode: 'standalone' as const,
                 engineVersion: APP_VERSION,
                 enginePid: 1234,
                 osPlatform: 'windows',
@@ -383,7 +389,6 @@ describe('LocalEngineClient & SMIC framing', () => {
     });
 
     const statePushes: Array<{ simRunning?: boolean; boardCount?: number }> = [];
-    const relayEvents: InboundNetRelayEvent[] = [];
     const hilStatuses: McuHilStatusPayload[] = [];
     const hilPoses: McuHilPosePayload[] = [];
 
@@ -393,7 +398,6 @@ describe('LocalEngineClient & SMIC framing', () => {
         boardCount: push.mcuBoards?.length,
       });
     });
-    client.onNetRelay((ev) => relayEvents.push(ev));
     client.onMcuHilStatus((st) => hilStatuses.push(st));
     client.onMcuHilPose((pose) => hilPoses.push(pose));
 
@@ -428,21 +432,6 @@ describe('LocalEngineClient & SMIC framing', () => {
     expect(statePushes).toHaveLength(2);
     expect(client.getSnapshot().render?.running).toBe(true);
     expect(client.getSnapshot().mcuBoards).toHaveLength(1);
-
-    // 2. Canonical "net.relayFrame" works; removed legacy alias "net.relay" is ignored
-    activeSocket!.emitServer('net.relayFrame', {
-      peerId: 'peer-a',
-      channel: 1,
-      dataBase64: bytesToBase64(new Uint8Array([1, 2, 3])),
-    });
-    activeSocket!.emitServer('net.relay', {
-      peerId: 'peer-b',
-      channel: 2,
-      dataBase64: bytesToBase64(new Uint8Array([4, 5])),
-    });
-    expect(relayEvents).toHaveLength(1);
-    expect(relayEvents[0].peerId).toBe('peer-a');
-    expect(Array.from(relayEvents[0].data)).toEqual([1, 2, 3]);
 
     // 3. "control.leaseChanged"
     activeSocket!.emitServer('control.leaseChanged', {
@@ -574,6 +563,8 @@ describe('LocalEngineClient & SMIC framing', () => {
                 type: 'engine.welcome',
                 payload: {
                   protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+                  engineApiVersion: 2,
+                  hostMode: 'standalone' as const,
                   engineVersion: APP_VERSION,
                   enginePid: 777,
                   osPlatform: 'windows',
@@ -754,6 +745,8 @@ describe('LocalEngineClient & SMIC framing', () => {
                 type: 'engine.welcome',
                 payload: {
                   protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+                  engineApiVersion: 2,
+                  hostMode: 'standalone' as const,
                   engineVersion: APP_VERSION,
                   enginePid: 100,
                   osPlatform: 'windows',
@@ -929,6 +922,8 @@ describe('LocalEngineClient & SMIC framing', () => {
                 type: 'engine.welcome',
                 payload: {
                   protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+                  engineApiVersion: 2,
+                  hostMode: 'desktop-embedded' as const,
                   engineVersion: APP_VERSION,
                   enginePid: 5555,
                   osPlatform: 'windows',

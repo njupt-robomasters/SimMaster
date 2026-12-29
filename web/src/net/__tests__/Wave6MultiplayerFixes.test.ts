@@ -234,6 +234,8 @@ describe('P0-1: BroadcastChannel Same-Origin Transport & LAN WS Host/Join', () =
                 type: 'engine.welcome',
                 payload: {
                   protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+                  engineApiVersion: 2,
+                  hostMode: 'standalone' as const,
                   engineVersion: APP_VERSION,
                   enginePid: 4242,
                   osPlatform: 'windows',

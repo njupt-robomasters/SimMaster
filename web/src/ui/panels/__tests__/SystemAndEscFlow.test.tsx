@@ -1717,6 +1717,8 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
     act(() => {
       subscribers[0]?.({
         status: 'connected',
+        engineApiVersion: 2,
+        hostMode: 'desktop-embedded' as const,
         engineVersion: '0.13.0',
         enginePid: 9001,
         osPlatform: 'windows',

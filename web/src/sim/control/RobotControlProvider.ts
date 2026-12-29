@@ -10,7 +10,6 @@ export interface IRobotControlProvider<TStep, TSnapshot> {
 }
 
 export interface ControlInputSink {
-  sendDirect(input: ExtendedDirectControlInput): void;
   sendVt13(input: ExtendedDirectControlInput, driving: boolean): void;
 }
 
