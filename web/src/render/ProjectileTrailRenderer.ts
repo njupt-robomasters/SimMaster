@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import type { RenderProjectileState } from '@/contracts';
 import { mujocoDirToThree, mujocoPosToThree } from './CoordinateTransform';
+import {
+  buildCapsuleStreakGeometry, createProjectileMaterials, makeInstancedMesh, HIDDEN_INSTANCE_MATRIX,
+  FLYING_EMISSIVE_PEAK_17MM, RESTING_EMISSIVE_PEAK, PHOSPHOR_CHROMA_RGB,
+  STREAK_EMISSIVE_PEAK_17MM, STREAK_EMISSIVE_PEAK_42MM, HEAVY_42MM_STREAK_RADIUS_SCALE,
+  HEAVY_42MM_TRAIL_CHROMA_RGB, LUMINOUS_42MM_CHROMA_RGB, LUMINOUS_42MM_EMISSIVE_PEAK,
+} from './ProjectileAppearance';
 
 export const RADIUS_17MM_M = 0.0085;
 /** Official 42mm Heavy (`重装`) dimpled golf-ball TPE sphere: 42.5 ± 0.5 mm diameter -> 0.02125 m radius. */
@@ -10,30 +16,6 @@ export const RESTING_SPEED_THRESHOLD_MPS = 0.25;
 export const SHUTTER_DT_SEC = 1 / 60;
 export const STREAK_MIN_LENGTH_M = 0.035;
 export const STREAK_MAX_LENGTH_M = 0.55;
-
-// Calibrated to native render (Vec{48, 310, 178} / 100) & real UV-charged RoboMaster 17mm phosphor:
-// luminous mint-cyan / aqua-green (#6DFFC6 family) cleanly above LIVE_BLOOM_THRESHOLD (2.55) so
-// flying bullets & streaks exhibit a crisp phosphor glow under LIVE exposure without clipping ACES to white.
-export const PHOSPHOR_CHROMA_RGB = [48 / 310, 1.0, 178 / 310] as const;
-export const FLYING_EMISSIVE_PEAK_17MM = 4.0;
-export const STREAK_EMISSIVE_PEAK_17MM = 3.85;
-export const RESTING_EMISSIVE_PEAK = 0.72;
-
-// Official 42mm Heavy (`重装`) white Shore 90HA golf-ball TPE visuals:
-// Crisp matte-satin off-white body + restrained cool-silver kinetic wake strictly below bloom threshold
-// (< 1.3875 soft-knee / 1.85 default / 2.55 LIVE) so heavy shots never glow neon green or blow out white.
-export const HEAVY_42MM_ALBEDO_HEX = 0xf4f6f9;
-export const HEAVY_42MM_EMISSIVE_HEX = 0xeef3f8;
-export const HEAVY_42MM_ROUGHNESS = 0.46;
-export const HEAVY_42MM_RESTING_ROUGHNESS = 0.48;
-export const HEAVY_42MM_METALNESS = 0.02;
-export const HEAVY_42MM_FLYING_EMISSIVE_INTENSITY = 0.36;
-export const HEAVY_42MM_RESTING_EMISSIVE_INTENSITY = 0.08;
-export const FLYING_EMISSIVE_PEAK_42MM = HEAVY_42MM_FLYING_EMISSIVE_INTENSITY;
-export const HEAVY_42MM_TRAIL_CHROMA_RGB = [0.86, 0.91, 0.97] as const;
-export const STREAK_EMISSIVE_PEAK_42MM = 1.15;
-export const HEAVY_42MM_STREAK_OPACITY = 0.56;
-export const HEAVY_42MM_STREAK_RADIUS_SCALE = 0.88;
 
 // Strictly <= 768 instances per InstancedMesh (768 * 64B = 49,152B << 65,536B WebGPU uniform buffer limit).
 export const MAX_ACTIVE_INSTANCES = 512;
@@ -46,11 +28,6 @@ export const CAMERA_NEAR_MARGIN_M = 0.055;
 const CAMERA_AXIS_GUARD_RADIUS_SQ = 0.18 * 0.18;
 const GLOW_SETTLE_RATE = 8.0;
 const BOUNCE_DOT_THRESHOLD = 0.72;
-const HIDDEN_INSTANCE_MATRIX = new THREE.Matrix4().compose(
-  new THREE.Vector3(0, -1e6, 0),
-  new THREE.Quaternion(),
-  new THREE.Vector3(0, 0, 0),
-);
 
 interface TrackedProjectile {
   id: number;
@@ -112,258 +89,6 @@ export function computeStreakLengthM(
   return Math.min(desired, forwardTravelFromSpawnM);
 }
 
-/**
- * Uniform-diameter rounded-end capsule rod along `+Y` spanning `y = -1` (closed rounded tail cap)
- * to `y = 0` (flush with the equator of the leading projectile sphere).
- */
-function buildCapsuleStreakGeometry(): THREE.BufferGeometry {
-  const rings: ReadonlyArray<readonly [number, number, number]> = [
-    [-1.0, 0.0, 0.0],
-    [-0.985, 0.56, 0.03],
-    [-0.955, 0.88, 0.08],
-    [-0.91, 1.0, 0.14],
-    [-0.5, 1.0, 0.55],
-    [-0.04, 1.0, 0.96],
-    [0.0, 1.0, 1.0],
-  ];
-  const segs = 10;
-  const stride = segs + 1;
-  const pos = new Float32Array(rings.length * stride * 3);
-  const norm = new Float32Array(rings.length * stride * 3);
-  const uv = new Float32Array(rings.length * stride * 2);
-  const idx: number[] = [];
-
-  for (let iy = 0, p = 0, u = 0; iy < rings.length; iy++) {
-    const [y, r, v] = rings[iy];
-    const isTailTip = iy === 0;
-    for (let ix = 0; ix <= segs; ix++) {
-      const uf = ix / segs;
-      const th = uf * Math.PI * 2;
-      const cx = Math.cos(th);
-      const sz = Math.sin(th);
-      pos[p] = cx * r;
-      pos[p + 1] = y;
-      pos[p + 2] = sz * r;
-      norm[p] = isTailTip ? 0 : cx;
-      norm[p + 1] = isTailTip ? -1 : 0;
-      norm[p + 2] = isTailTip ? 0 : sz;
-      p += 3;
-      uv[u] = uf;
-      uv[u + 1] = v;
-      u += 2;
-    }
-  }
-
-  for (let iy = 0; iy < rings.length - 1; iy++) {
-    for (let ix = 0; ix < segs; ix++) {
-      const a = iy * stride + ix;
-      const b = a + 1;
-      const c = a + stride;
-      const d = c + 1;
-      idx.push(a, c, d, a, d, b);
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  geo.setIndex(idx);
-  return geo;
-}
-
-/**
- * Uniform luminous capsule plateau texture (linear RGBA, `NoColorSpace`):
- * soft feather only across the trailing 18% cap (`alpha 0 -> 0.86`), then a solid steady
- * luminous bar (`alpha 0.86 -> 1.0`) preserving exact hue from tail to head.
- */
-function createStreakGradientTexture(): THREE.DataTexture {
-  const height = 64;
-  const data = new Uint8Array(height * 4);
-  for (let iy = 0; iy < height; iy++) {
-    const v = iy / (height - 1);
-    const tailT = THREE.MathUtils.clamp(v / 0.18, 0, 1);
-    const tailRamp = tailT * tailT * (3 - 2 * tailT);
-    const alpha = v < 0.18 ? tailRamp * 0.86 : THREE.MathUtils.lerp(0.86, 1.0, (v - 0.18) / 0.82);
-    const o = iy * 4;
-    data[o] = Math.round(THREE.MathUtils.lerp(0.84, 1.0, v) * 255);
-    data[o + 1] = Math.round(THREE.MathUtils.lerp(0.88, 1.0, v) * 255);
-    data[o + 2] = Math.round(THREE.MathUtils.lerp(0.9, 1.0, v) * 255);
-    data[o + 3] = Math.round(alpha * 255);
-  }
-  const tex = new THREE.DataTexture(data, 1, height, THREE.RGBAFormat);
-  tex.colorSpace = THREE.NoColorSpace;
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearFilter;
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.generateMipmaps = false;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-/**
- * Procedural equirectangular golf-ball dimple albedo + tangent-space normal maps (`DataTexture`,
- * zero DOM dependency -> identical on WebGPU, WebGL2, and headless Node/Vitest).
- * Uses a 260-point Fibonacci sphere (`~4.5 mm` dimples on a `42.5 mm` sphere) with subtle
- * cavity occlusion over crisp matte-satin white TPE (`#F4F6F9`).
- */
-export function createGolfBallTextures(): {
-  albedoMap: THREE.DataTexture;
-  normalMap: THREE.DataTexture;
-} {
-  const width = 128;
-  const height = 64;
-  const dimpleCount = 260;
-  const dimpleRadiusRad = 0.108;
-  const cosDimpleRadius = Math.cos(dimpleRadiusRad);
-  const ySearchPad = Math.sin(dimpleRadiusRad) + 0.025;
-  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-
-  const cx = new Float32Array(dimpleCount);
-  const cy = new Float32Array(dimpleCount);
-  const cz = new Float32Array(dimpleCount);
-  for (let k = 0; k < dimpleCount; k++) {
-    const y = 1 - (2 * k + 1) / dimpleCount;
-    const r = Math.sqrt(Math.max(0, 1 - y * y));
-    const th = k * goldenAngle;
-    cx[k] = Math.cos(th) * r;
-    cy[k] = y;
-    cz[k] = Math.sin(th) * r;
-  }
-
-  const albedoData = new Uint8Array(width * height * 4);
-  const normalData = new Uint8Array(width * height * 4);
-
-  for (let iy = 0; iy < height; iy++) {
-    const v = (iy + 0.5) / height;
-    const theta = (1 - v) * Math.PI;
-    const sinTheta = Math.sin(theta);
-    const cosTheta = Math.cos(theta);
-
-    // cy[k] is strictly decreasing with k -> narrow candidate latitude band for fast generation
-    const kMin = Math.max(0, Math.floor(((1 - (cosTheta + ySearchPad)) * dimpleCount - 1) * 0.5));
-    const kMax = Math.min(dimpleCount - 1, Math.ceil(((1 - (cosTheta - ySearchPad)) * dimpleCount - 1) * 0.5));
-
-    for (let ix = 0; ix < width; ix++) {
-      const u = (ix + 0.5) / width;
-      const phi = u * Math.PI * 2;
-      const cosPhi = Math.cos(phi);
-      const sinPhi = Math.sin(phi);
-
-      // Exact Three.js SphereGeometry outward normal & right-handed tangent basis (tu, tv)
-      const px = -cosPhi * sinTheta;
-      const py = cosTheta;
-      const pz = sinPhi * sinTheta;
-      const tux = sinPhi;
-      const tuz = cosPhi;
-      const tvx = cosPhi * cosTheta;
-      const tvy = sinTheta;
-      const tvz = -sinPhi * cosTheta;
-
-      let bestDot = cosDimpleRadius;
-      let bestK = -1;
-      for (let k = kMin; k <= kMax; k++) {
-        const d = px * cx[k] + py * cy[k] + pz * cz[k];
-        if (d > bestDot) {
-          bestDot = d;
-          bestK = k;
-        }
-      }
-
-      let nx = 0;
-      let ny = 0;
-      let nz = 1;
-      let cavity = 0;
-
-      if (bestK >= 0) {
-        const clampedDot = Math.min(1, bestDot);
-        const alpha = Math.acos(clampedDot);
-        const t = alpha / dimpleRadiusRad;
-        if (t < 1) {
-          const rim = THREE.MathUtils.smoothstep(t, 0.72, 1.0);
-          const slope = 0.64 * t * (1 - rim);
-          // Tangent projection of vector from surface point toward dimple center
-          const dtx = cx[bestK] - clampedDot * px;
-          const dty = cy[bestK] - clampedDot * py;
-          const dtz = cz[bestK] - clampedDot * pz;
-          const dtLen = Math.hypot(dtx, dty, dtz);
-          if (dtLen > 1e-6) {
-            const invLen = slope / dtLen;
-            nx = (dtx * tux + dtz * tuz) * invLen;
-            ny = (dtx * tvx + dty * tvy + dtz * tvz) * invLen;
-            nz = Math.sqrt(Math.max(0.04, 1 - nx * nx - ny * ny));
-          }
-          cavity = (1 - t * t) * (1 - THREE.MathUtils.smoothstep(t, 0.8, 1.0));
-        }
-      }
-
-      const o = (iy * width + ix) * 4;
-      // Crisp white TPE (#F4F6F9) with gentle concave dimple cavity shading (#DCE1E9)
-      albedoData[o] = Math.round(THREE.MathUtils.lerp(244, 220, cavity));
-      albedoData[o + 1] = Math.round(THREE.MathUtils.lerp(246, 225, cavity));
-      albedoData[o + 2] = Math.round(THREE.MathUtils.lerp(249, 233, cavity));
-      albedoData[o + 3] = 255;
-
-      normalData[o] = Math.round((nx * 0.5 + 0.5) * 255);
-      normalData[o + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-      normalData[o + 2] = Math.round((nz * 0.5 + 0.5) * 255);
-      normalData[o + 3] = 255;
-    }
-  }
-
-  const albedoMap = new THREE.DataTexture(albedoData, width, height, THREE.RGBAFormat);
-  albedoMap.colorSpace = THREE.SRGBColorSpace;
-  albedoMap.magFilter = THREE.LinearFilter;
-  albedoMap.minFilter = THREE.LinearFilter;
-  albedoMap.wrapS = THREE.RepeatWrapping;
-  albedoMap.wrapT = THREE.ClampToEdgeWrapping;
-  albedoMap.generateMipmaps = false;
-  albedoMap.needsUpdate = true;
-
-  const normalMap = new THREE.DataTexture(normalData, width, height, THREE.RGBAFormat);
-  normalMap.colorSpace = THREE.NoColorSpace;
-  normalMap.magFilter = THREE.LinearFilter;
-  normalMap.minFilter = THREE.LinearFilter;
-  normalMap.wrapS = THREE.RepeatWrapping;
-  normalMap.wrapT = THREE.ClampToEdgeWrapping;
-  normalMap.generateMipmaps = false;
-  normalMap.needsUpdate = true;
-
-  return { albedoMap, normalMap };
-}
-
-function makeInstancedMesh(
-  geo: THREE.BufferGeometry,
-  mat: THREE.Material,
-  maxCount: number,
-  name: string,
-  withColor: boolean,
-  renderOrder: number,
-): THREE.InstancedMesh {
-  const mesh = new THREE.InstancedMesh(geo, mat, maxCount);
-  mesh.name = name;
-  // Keep mesh.count permanently fixed at maxCount so Three.js r175 WebGPU InstancedMeshNode
-  // compiles a full UBO array<mat4x4<f32>, maxCount> instead of freezing at 1 on the first shot.
-  mesh.count = maxCount;
-  mesh.visible = false;
-  mesh.frustumCulled = false;
-  mesh.castShadow = false;
-  mesh.receiveShadow = false;
-  mesh.renderOrder = renderOrder;
-  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  for (let i = 0; i < maxCount; i++) {
-    mesh.setMatrixAt(i, HIDDEN_INSTANCE_MATRIX);
-  }
-  mesh.instanceMatrix.needsUpdate = true;
-  if (withColor) {
-    mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(maxCount * 3), 3);
-    mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
-    mesh.instanceColor.needsUpdate = true;
-  }
-  return mesh;
-}
-
 function flushMesh(mesh: THREE.InstancedMesh, count: number, prevCount: number): number {
   for (let i = count; i < prevCount; i++) {
     mesh.setMatrixAt(i, HIDDEN_INSTANCE_MATRIX);
@@ -410,8 +135,7 @@ function clampNearCameraTailLength(
  * Zero-allocation instanced 17mm & 42mm Heavy (`重装`) projectile renderer:
  * - 17mm: authentic UV-charged mint-cyan phosphor glow (`Vec{48, 310, 178}` chroma), uniform-width
  *   rounded-end motion-blur capsule streaks (`NormalBlending`), and sub-bloom pale TPU resting pellets
- * - 42mm Heavy (`重装`): true 42.5 mm (`radius = 0.02125 m`) crisp matte-satin white dimpled golf-ball
- *   Shore 90HA TPE sphere (both airborne & resting) with a restrained cool-silver kinetic wake streak
+ * - 42.5 mm dimpled TPE: translucent phosphor (RMUC) or white (RMUL), selected per shot.
  * - All InstancedMeshes maintain fixed UBO-safe capacity (`<= 768`) before first render for WebGPU parity
  * - Electric friction-wheel launchers have zero muzzle flash
  */
@@ -423,11 +147,11 @@ export class ProjectileTrailRenderer {
   readonly heavyFlyingBallMesh: THREE.InstancedMesh;
   readonly heavyRestingBallMesh: THREE.InstancedMesh;
   readonly heavyStreakMesh: THREE.InstancedMesh;
+  readonly luminousFlyingBallMesh: THREE.InstancedMesh;
+  readonly luminousRestingBallMesh: THREE.InstancedMesh;
 
   private readonly scene: THREE.Scene;
-  private readonly streakTex: THREE.DataTexture;
-  private readonly golfBallAlbedoTex: THREE.DataTexture;
-  private readonly golfBallNormalTex: THREE.DataTexture;
+  private readonly textures: THREE.DataTexture[];
   private readonly trackedById = new Map<number, TrackedProjectile>();
   private readonly activeRecords: TrackedProjectile[] = [];
   private readonly freePool: TrackedProjectile[] = [];
@@ -440,119 +164,34 @@ export class ProjectileTrailRenderer {
   private prevHeavyFlyingCount = 0;
   private prevHeavyStreakCount = 0;
   private prevHeavyRestingCount = 0;
+  private prevLuminousFlyingCount = 0;
+  private prevLuminousRestingCount = 0;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
     this.group.name = 'ProjectilesRoot';
-    this.streakTex = createStreakGradientTexture();
-    const golfTextures = createGolfBallTextures();
-    this.golfBallAlbedoTex = golfTextures.albedoMap;
-    this.golfBallNormalTex = golfTextures.normalMap;
-
-    // 17mm UV fluorescent mint-cyan TPU materials (untouched)
-    const flyingMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      toneMapped: true,
-    });
-    const restingMat = new THREE.MeshStandardMaterial({
-      color: 0xc5cf7c,
-      emissive: new THREE.Color(PHOSPHOR_CHROMA_RGB[0], PHOSPHOR_CHROMA_RGB[1], PHOSPHOR_CHROMA_RGB[2]),
-      emissiveIntensity: RESTING_EMISSIVE_PEAK,
-      roughness: 0.42,
-      metalness: 0.0,
-    });
-    const streakMat = new THREE.MeshBasicMaterial({
-      map: this.streakTex,
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.92,
-      blending: THREE.NormalBlending,
-      depthWrite: false,
-      side: THREE.FrontSide,
-      toneMapped: true,
-    });
-
-    // 42mm Heavy (`重装`) crisp matte-satin white dimpled golf-ball TPE materials
-    const heavyFlyingMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: this.golfBallAlbedoTex,
-      normalMap: this.golfBallNormalTex,
-      normalScale: new THREE.Vector2(0.75, 0.75),
-      emissive: new THREE.Color(HEAVY_42MM_EMISSIVE_HEX),
-      emissiveIntensity: HEAVY_42MM_FLYING_EMISSIVE_INTENSITY,
-      roughness: HEAVY_42MM_ROUGHNESS,
-      metalness: HEAVY_42MM_METALNESS,
-    });
-    const heavyRestingMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: this.golfBallAlbedoTex,
-      normalMap: this.golfBallNormalTex,
-      normalScale: new THREE.Vector2(0.75, 0.75),
-      emissive: new THREE.Color(HEAVY_42MM_EMISSIVE_HEX),
-      emissiveIntensity: HEAVY_42MM_RESTING_EMISSIVE_INTENSITY,
-      roughness: HEAVY_42MM_RESTING_ROUGHNESS,
-      metalness: HEAVY_42MM_METALNESS,
-    });
-    const heavyStreakMat = new THREE.MeshBasicMaterial({
-      map: this.streakTex,
-      color: 0xffffff,
-      transparent: true,
-      opacity: HEAVY_42MM_STREAK_OPACITY,
-      blending: THREE.NormalBlending,
-      depthWrite: false,
-      side: THREE.FrontSide,
-      toneMapped: true,
-    });
-
+    const mats = createProjectileMaterials();
+    this.textures = mats.textures;
     this.flyingBallMesh = makeInstancedMesh(
-      new THREE.SphereGeometry(1, 10, 8),
-      flyingMat,
-      MAX_ACTIVE_INSTANCES,
-      'ProjectileFlyingBalls',
-      true,
-      7,
+      new THREE.SphereGeometry(1, 10, 8), mats.flyingMat, MAX_ACTIVE_INSTANCES, 'ProjectileFlyingBalls', true, 7,
     );
     this.restingBallMesh = makeInstancedMesh(
-      new THREE.SphereGeometry(1, 8, 6),
-      restingMat,
-      MAX_RESTING_INSTANCES,
-      'ProjectileRestingBalls',
-      false,
-      0,
+      new THREE.SphereGeometry(1, 8, 6), mats.restingMat, MAX_RESTING_INSTANCES, 'ProjectileRestingBalls', false, 0,
     );
     this.streakMesh = makeInstancedMesh(
-      buildCapsuleStreakGeometry(),
-      streakMat,
-      MAX_ACTIVE_INSTANCES,
-      'ProjectileMotionStreaks',
-      true,
-      8,
-    );
-    this.heavyFlyingBallMesh = makeInstancedMesh(
-      new THREE.SphereGeometry(1, 18, 12),
-      heavyFlyingMat,
-      MAX_HEAVY_ACTIVE_INSTANCES,
-      'ProjectileHeavy42mmFlyingBalls',
-      false,
-      6,
-    );
-    this.heavyRestingBallMesh = makeInstancedMesh(
-      new THREE.SphereGeometry(1, 16, 10),
-      heavyRestingMat,
-      MAX_HEAVY_RESTING_INSTANCES,
-      'ProjectileHeavy42mmRestingBalls',
-      false,
-      0,
+      buildCapsuleStreakGeometry(), mats.streakMat, MAX_ACTIVE_INSTANCES, 'ProjectileMotionStreaks', true, 8,
     );
     this.heavyStreakMesh = makeInstancedMesh(
-      buildCapsuleStreakGeometry(),
-      heavyStreakMat,
-      MAX_HEAVY_ACTIVE_INSTANCES,
-      'ProjectileHeavy42mmMotionStreaks',
-      true,
-      7,
+      buildCapsuleStreakGeometry(), mats.heavyStreakMat, MAX_HEAVY_ACTIVE_INSTANCES, 'ProjectileHeavy42mmMotionStreaks', true, 7,
     );
-
+    const heavyBall = (mat: THREE.Material, name: string, resting: boolean) => makeInstancedMesh(
+      new THREE.SphereGeometry(1, resting ? 16 : 18, resting ? 10 : 12), mat,
+      resting ? MAX_HEAVY_RESTING_INSTANCES : MAX_HEAVY_ACTIVE_INSTANCES, name, false, resting ? 0 : 6,
+    );
+    this.heavyFlyingBallMesh = heavyBall(mats.heavyFlyingMat, 'ProjectileHeavy42mmFlyingBalls', false);
+    this.heavyRestingBallMesh = heavyBall(mats.heavyRestingMat, 'ProjectileHeavy42mmRestingBalls', true);
+    this.luminousFlyingBallMesh = heavyBall(mats.luminousFlyingMat, 'ProjectileLuminous42mmFlyingBalls', false);
+    this.luminousRestingBallMesh = heavyBall(mats.luminousRestingMat, 'ProjectileLuminous42mmRestingBalls', true);
     this.group.add(
       this.restingBallMesh,
       this.heavyRestingBallMesh,
@@ -560,6 +199,8 @@ export class ProjectileTrailRenderer {
       this.heavyFlyingBallMesh,
       this.streakMesh,
       this.heavyStreakMesh,
+      this.luminousFlyingBallMesh,
+      this.luminousRestingBallMesh,
     );
     this.scene.add(this.group);
 
@@ -581,7 +222,7 @@ export class ProjectileTrailRenderer {
   }
 
   get activeHeavyFlyingCount(): number {
-    return this.prevHeavyFlyingCount;
+    return this.prevHeavyFlyingCount + this.prevLuminousFlyingCount;
   }
 
   get activeHeavyStreakCount(): number {
@@ -589,7 +230,7 @@ export class ProjectileTrailRenderer {
   }
 
   get activeHeavyRestingCount(): number {
-    return this.prevHeavyRestingCount;
+    return this.prevHeavyRestingCount + this.prevLuminousRestingCount;
   }
 
   getPoolStats(): { activeCount: number; pooledCount: number; allocatedRecords: number } {
@@ -647,6 +288,8 @@ export class ProjectileTrailRenderer {
     let heavyFlyingCount = 0;
     let heavyRestingCount = 0;
     let heavyStreakCount = 0;
+    let luminousFlyingCount = 0;
+    let luminousRestingCount = 0;
 
     for (let i = 0; i < projectiles.length; i++) {
       const p = projectiles[i];
@@ -663,11 +306,7 @@ export class ProjectileTrailRenderer {
       let frameTravelM = 0;
       if (!rec) {
         rec = this.acquireRecord(p.id);
-        rec.glow = isEffectivelyResting
-          ? RESTING_EMISSIVE_PEAK
-          : is42
-            ? FLYING_EMISSIVE_PEAK_42MM
-            : FLYING_EMISSIVE_PEAK_17MM;
+        rec.glow = isEffectivelyResting ? RESTING_EMISSIVE_PEAK : FLYING_EMISSIVE_PEAK_17MM;
         if (!isEffectivelyResting && speed > STREAK_MIN_SPEED_MPS) {
           const stepDt = dtSec > 1e-4 ? Math.min(dtSec, SHUTTER_DT_SEC) : SHUTTER_DT_SEC;
           const rawBirthTravel = THREE.MathUtils.clamp(speed * stepDt, STREAK_MIN_LENGTH_M, STREAK_MAX_LENGTH_M);
@@ -706,11 +345,13 @@ export class ProjectileTrailRenderer {
         _mat.compose(_pos, _quat, _scale);
 
         if (isEffectivelyResting) {
-          if (heavyRestingCount < MAX_HEAVY_RESTING_INSTANCES) {
-            this.heavyRestingBallMesh.setMatrixAt(heavyRestingCount++, _mat);
+          if (heavyRestingCount + luminousRestingCount < MAX_HEAVY_RESTING_INSTANCES) {
+            if (p.luminous) this.luminousRestingBallMesh.setMatrixAt(luminousRestingCount++, _mat);
+            else this.heavyRestingBallMesh.setMatrixAt(heavyRestingCount++, _mat);
           }
-        } else if (heavyFlyingCount < MAX_HEAVY_ACTIVE_INSTANCES) {
-          this.heavyFlyingBallMesh.setMatrixAt(heavyFlyingCount++, _mat);
+        } else if (heavyFlyingCount + luminousFlyingCount < MAX_HEAVY_ACTIVE_INSTANCES) {
+          if (p.luminous) this.luminousFlyingBallMesh.setMatrixAt(luminousFlyingCount++, _mat);
+          else this.heavyFlyingBallMesh.setMatrixAt(heavyFlyingCount++, _mat);
         }
 
         if (!p.isResting && speed > STREAK_MIN_SPEED_MPS && heavyStreakCount < MAX_HEAVY_ACTIVE_INSTANCES) {
@@ -724,12 +365,9 @@ export class ProjectileTrailRenderer {
             _mat.compose(_pos, _quat, _scale);
             this.heavyStreakMesh.setMatrixAt(heavyStreakCount, _mat);
             const speedBlend = THREE.MathUtils.smoothstep(speed, STREAK_MIN_SPEED_MPS, STREAK_MIN_SPEED_MPS + 3.5);
-            const streakPeak = STREAK_EMISSIVE_PEAK_42MM * THREE.MathUtils.lerp(0.55, 1.0, speedBlend);
-            _color.setRGB(
-              HEAVY_42MM_TRAIL_CHROMA_RGB[0] * streakPeak,
-              HEAVY_42MM_TRAIL_CHROMA_RGB[1] * streakPeak,
-              HEAVY_42MM_TRAIL_CHROMA_RGB[2] * streakPeak,
-            );
+            const chroma = p.luminous ? LUMINOUS_42MM_CHROMA_RGB : HEAVY_42MM_TRAIL_CHROMA_RGB;
+            const peak = p.luminous ? LUMINOUS_42MM_EMISSIVE_PEAK : STREAK_EMISSIVE_PEAK_42MM;
+            _color.setRGB(chroma[0], chroma[1], chroma[2]).multiplyScalar(peak * THREE.MathUtils.lerp(0.55, 1.0, speedBlend));
             this.heavyStreakMesh.setColorAt(heavyStreakCount++, _color);
           }
         }
@@ -815,6 +453,8 @@ export class ProjectileTrailRenderer {
     this.prevStreakCount = flushMesh(this.streakMesh, streakCount, this.prevStreakCount);
     this.prevHeavyFlyingCount = flushMesh(this.heavyFlyingBallMesh, heavyFlyingCount, this.prevHeavyFlyingCount);
     this.prevHeavyRestingCount = flushMesh(this.heavyRestingBallMesh, heavyRestingCount, this.prevHeavyRestingCount);
+    this.prevLuminousFlyingCount = flushMesh(this.luminousFlyingBallMesh, luminousFlyingCount, this.prevLuminousFlyingCount);
+    this.prevLuminousRestingCount = flushMesh(this.luminousRestingBallMesh, luminousRestingCount, this.prevLuminousRestingCount);
     this.prevHeavyStreakCount = flushMesh(this.heavyStreakMesh, heavyStreakCount, this.prevHeavyStreakCount);
   }
 
@@ -830,29 +470,26 @@ export class ProjectileTrailRenderer {
     resetInstancedMesh(this.heavyFlyingBallMesh, MAX_HEAVY_ACTIVE_INSTANCES);
     resetInstancedMesh(this.heavyRestingBallMesh, MAX_HEAVY_RESTING_INSTANCES);
     resetInstancedMesh(this.heavyStreakMesh, MAX_HEAVY_ACTIVE_INSTANCES);
+    resetInstancedMesh(this.luminousFlyingBallMesh, MAX_HEAVY_ACTIVE_INSTANCES);
+    resetInstancedMesh(this.luminousRestingBallMesh, MAX_HEAVY_RESTING_INSTANCES);
     this.prevFlyingCount = 0;
     this.prevRestingCount = 0;
     this.prevStreakCount = 0;
     this.prevHeavyFlyingCount = 0;
     this.prevHeavyRestingCount = 0;
     this.prevHeavyStreakCount = 0;
+    this.prevLuminousFlyingCount = 0;
+    this.prevLuminousRestingCount = 0;
     this.lastTimestampMs = -1;
   }
 
   dispose(): void {
     this.reset();
     this.scene.remove(this.group);
-    this.streakTex.dispose();
-    this.golfBallAlbedoTex.dispose();
-    this.golfBallNormalTex.dispose();
-    for (const mesh of [
-      this.flyingBallMesh,
-      this.restingBallMesh,
-      this.streakMesh,
-      this.heavyFlyingBallMesh,
-      this.heavyRestingBallMesh,
-      this.heavyStreakMesh,
-    ]) {
+    for (const texture of this.textures) texture.dispose();
+    for (const mesh of this.group.children) {
+      if (!(mesh instanceof THREE.InstancedMesh)) continue;
+      mesh.dispose();
       mesh.geometry.dispose();
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const m of mats) m.dispose();

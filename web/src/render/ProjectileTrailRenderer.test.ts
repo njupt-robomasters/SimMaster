@@ -5,27 +5,27 @@ import { ArenaSceneManager } from './ArenaSceneManager';
 import type { AssetModelLoader } from './AssetModelLoader';
 import { mujocoDirToThree, mujocoPosToThree } from './CoordinateTransform';
 import {
-  CAMERA_NEAR_MARGIN_M,
   FLYING_EMISSIVE_PEAK_17MM,
-  FLYING_EMISSIVE_PEAK_42MM,
   HEAVY_42MM_METALNESS,
-  HEAVY_42MM_RESTING_EMISSIVE_INTENSITY,
   HEAVY_42MM_RESTING_ROUGHNESS,
   HEAVY_42MM_ROUGHNESS,
   HEAVY_42MM_STREAK_OPACITY,
   HEAVY_42MM_STREAK_RADIUS_SCALE,
   HEAVY_42MM_TRAIL_CHROMA_RGB,
+  RESTING_EMISSIVE_PEAK,
+  STREAK_EMISSIVE_PEAK_17MM,
+  STREAK_EMISSIVE_PEAK_42MM,
+  PHOSPHOR_CHROMA_RGB,
+} from './ProjectileAppearance';
+import {
+  CAMERA_NEAR_MARGIN_M,
   MAX_ACTIVE_INSTANCES,
   MAX_HEAVY_ACTIVE_INSTANCES,
   MAX_HEAVY_RESTING_INSTANCES,
   MAX_RESTING_INSTANCES,
-  PHOSPHOR_CHROMA_RGB,
   ProjectileTrailRenderer,
   RADIUS_17MM_M,
   RADIUS_42MM_M,
-  RESTING_EMISSIVE_PEAK,
-  STREAK_EMISSIVE_PEAK_17MM,
-  STREAK_EMISSIVE_PEAK_42MM,
   STREAK_MAX_LENGTH_M,
   STREAK_MIN_LENGTH_M,
   computeAdaptiveBallRadius,
@@ -74,8 +74,8 @@ describe('ProjectileTrailRenderer', () => {
     const renderer = new ProjectileTrailRenderer(scene);
 
     // Real electric friction-wheel launchers produce zero muzzle flash (no screen white flash).
-    // 3 InstancedMeshes for 17mm UV phosphor + 3 InstancedMeshes for 42mm Heavy white golf-ball TPE.
-    expect(renderer.group.children.length).toBe(6);
+    // Three 17 mm pools, two 42 mm sphere pairs and a shared per-instance 42 mm streak pool.
+    expect(renderer.group.children.length).toBe(8);
     expect(renderer.group.getObjectByName('ProjectileMuzzleFlashes')).toBeUndefined();
     expect('muzzleFlashMesh' in renderer).toBe(false);
 
@@ -455,8 +455,8 @@ describe('ProjectileTrailRenderer', () => {
     expect(heavyRestMat.roughness).toBeCloseTo(HEAVY_42MM_RESTING_ROUGHNESS, 3);
     expect(heavyFlyMat.metalness).toBeCloseTo(HEAVY_42MM_METALNESS, 3);
     expect(heavyRestMat.metalness).toBeCloseTo(HEAVY_42MM_METALNESS, 3);
-    expect(heavyFlyMat.emissiveIntensity).toBeCloseTo(FLYING_EMISSIVE_PEAK_42MM, 3);
-    expect(heavyRestMat.emissiveIntensity).toBeCloseTo(HEAVY_42MM_RESTING_EMISSIVE_INTENSITY, 3);
+    expect(heavyFlyMat.emissiveIntensity).toBe(0);
+    expect(heavyRestMat.emissiveIntensity).toBe(0);
 
     // Zero bloom blowout on both airborne & resting 42mm white golf balls (and no neon green cast)
     expect(
@@ -734,7 +734,7 @@ describe('ProjectileTrailRenderer', () => {
     expect(pr.heavyFlyingBallMesh.count).toBe(MAX_HEAVY_ACTIVE_INSTANCES);
     expect(pr.heavyRestingBallMesh.count).toBe(MAX_HEAVY_RESTING_INSTANCES);
     expect(pr.heavyStreakMesh.count).toBe(MAX_HEAVY_ACTIVE_INSTANCES);
-    expect(pr.group.children.length).toBe(6);
+    expect(pr.group.children.length).toBe(8);
 
     mgr.dispose();
     expect(scene.getObjectByName('ProjectilesRoot')).toBeUndefined();

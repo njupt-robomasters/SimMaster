@@ -39,6 +39,7 @@ interface CompileObservation {
 const compileObservations: CompileObservation[] = [];
 const projectilePools = [
   'ProjectileFlyingBalls', 'ProjectileRestingBalls', 'ProjectileMotionStreaks',
+  'ProjectileLuminous42mmFlyingBalls', 'ProjectileLuminous42mmRestingBalls',
   'ProjectileHeavy42mmFlyingBalls', 'ProjectileHeavy42mmRestingBalls', 'ProjectileHeavy42mmMotionStreaks',
 ];
 const mockScenePassSizeCalls: Array<{ w: number; h: number }> = [];
