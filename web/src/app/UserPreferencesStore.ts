@@ -470,7 +470,7 @@ function sanitizePreferencesRecord(raw: unknown): UserPreferencesV1 {
   const renderQuality = sanitizeRenderQuality(raw.renderQuality);
   if (renderQuality) out.renderQuality = renderQuality;
 
-  const rawBackendId = raw.activeRenderBackendId === 'simrender-shm' ? 'render-shm' : raw.activeRenderBackendId;
+  const rawBackendId = raw.activeRenderBackendId;
   if (
     typeof rawBackendId === 'string' &&
     VALID_RENDER_BACKENDS.has(rawBackendId as RenderBackendId)
