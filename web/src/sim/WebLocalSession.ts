@@ -742,10 +742,9 @@ export class WebLocalSession implements ISimulationSession {
 
     const ammoType = this.getLauncherAmmoType(robotId);
     const policy = { protectHeat: false, measuredDischarge: true };
-    this.referee.tryFire(robotId, speed, { heavy: ammoType === '42mm', ...policy });
-    if (robotId > 0) {
-      this.lastShotSpeedByRobot.set(robotId, speed);
-    }
+    const permission = this.referee.tryFire(robotId, speed, { heavy: ammoType === '42mm', ...policy });
+    if (!permission.allowed) return null;
+    this.lastShotSpeedByRobot.set(robotId, speed);
 
     const shot = this.ballistics.spawnProjectile(
       robotId,

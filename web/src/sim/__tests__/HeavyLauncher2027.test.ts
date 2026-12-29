@@ -93,6 +93,66 @@ describe('2027 42 mm launcher profiles', () => {
     });
   }
 
+  it.each(['overspeed', 'heat', 'yellow', 'dead', 'weak'] as const)(
+    'discards measured reports during %s without consuming ammo, creating pellets or sending events',
+    async (blocked) => {
+      const session = newSession();
+      try {
+        await session.startArena(arenas[0], 'default_studio', 'wheel_leg', 1);
+        prepareMatch(session, arenas[0]);
+        const ref = session.getRefereeEngine();
+        const fireMeasured = (speed: number) =>
+          session.applyMcuDischargedShot(1, { x: 0, y: 0, z: 1 }, { x: speed, y: 0, z: 0 });
+        if (blocked === 'overspeed') {
+          expect(fireMeasured(16.5001)).not.toBeNull();
+        } else if (blocked === 'heat') {
+          for (let n = 0; n < 3; n++) expect(fireMeasured(16)).not.toBeNull();
+          expect(ref.getRobotSnapshot(1)?.isHeatLocked).toBe(true);
+        } else if (blocked === 'yellow') {
+          expect(ref.issueYellowCard(1)).toBe(true);
+          expect(ref.tryFire(1, 16).allowed).toBe(false);
+        } else {
+          ref.applyRobotDamage(103, 1, 1000);
+          expect(ref.getRobotSnapshot(1)?.isAlive).toBe(false);
+          if (blocked === 'weak') {
+            expect(ref.buyRespawn(1).accepted).toBe(true);
+            expect(ref.getRobotSnapshot(1)?.weaknessRemainingSeconds).toBe(3);
+          }
+        }
+        const events = vi.fn();
+        session.subscribeShotFired(events);
+        const before = ref.getRobotSnapshot(1);
+        const count = session.getBallisticsEngine().activeProjectiles.length;
+        expect(fireMeasured(17)).toBeNull();
+        expect(events).not.toHaveBeenCalled();
+        expect(session.getBallisticsEngine().activeProjectiles).toHaveLength(count);
+        expect(ref.getRobotSnapshot(1)).toEqual(before);
+        if (blocked === 'yellow') {
+          ref.advance(5.01);
+          expect(fireMeasured(16)).not.toBeNull();
+          expect(events).toHaveBeenCalledOnce();
+        }
+      } finally {
+        session.dispose();
+      }
+    },
+  );
+
+  it('keeps the 17 mm measured discharge debt rule when the launcher is otherwise available', async () => {
+    const session = newSession();
+    try {
+      await session.startArena(arenas[0], 'default_studio', 'wheel_leg', 3);
+      session.applyRefereeCommand('skip-to-match');
+      const ref = session.getRefereeEngine();
+      expect(ref.tryFire(3, 24).allowed).toBe(false);
+      const shot = session.applyMcuDischargedShot(3, { x: 0, y: 0, z: 1 }, { x: 24, y: 0, z: 0 });
+      expect(shot?.ammoType).toBe('17mm');
+      expect(ref.getRobotSnapshot(3)?.ammoRemaining).toBe(-1);
+    } finally {
+      session.dispose();
+    }
+  });
+
   it('uses the separate RMUC and RMUL penalty tiers above 16.5 m/s', () => {
     expect(getSpeedPenalty2027(arenas[0], 18, true)).toEqual({ seconds: 15, permanent: false });
     expect(getSpeedPenalty2027(arenas[0], 18.0001, true).permanent).toBe(true);
@@ -108,7 +168,7 @@ function prepareMatch(session: WebLocalSession, arena: typeof arenas[number]) {
   const referee = session.getRefereeEngine();
   const point = arena === arenas[0] ? { x: 12, y: 5.5, z: 0 } : { x: 4.75, y: -2.5, z: 0 };
   referee.updateField(new Map([[1, point]]));
-  expect(referee.buyAmmo(1, { amount: 3 })).toBe(true);
+  expect(referee.buyAmmo(1, { amount: 5 })).toBe(true);
 }
 
 function checkSpeedAndLock(session: WebLocalSession, speed: number) {

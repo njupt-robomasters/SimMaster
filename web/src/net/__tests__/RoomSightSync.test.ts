@@ -4,7 +4,7 @@ import { IdentityService } from '@/identity/IdentityService';
 import { WebLocalSession } from '@/sim/WebLocalSession';
 import { LocalEngineClient } from '../LocalEngineClient';
 import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
-import { encodeEnvelope, type SightStateMsg } from '../ProtoCodec';
+import { AmmoType, encodeEnvelope, type SightStateMsg } from '../ProtoCodec';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
 import { createFullMeshWebRtcBus, MemoryStorage } from './roomBus';
 
@@ -72,6 +72,31 @@ describe('SightState 0x0301', () => {
     const snapshot = viewer.session.getLatestMatchSnapshot();
     expect(snapshot.muzzleSpeedMps).toBeCloseTo(16.5001, 5);
     expect(snapshot.robots.find(r => r.robotId === 1)?.launcherCaliberMm).toBe(42);
+  });
+
+  it('rejects delayed measured FireShot packets during a yellow card and resumes after the block', async () => {
+    const { host, pilot, peer } = await setup();
+    const viewer = await peer('viewer', 0);
+    host.session.applyRefereeCommand('skip-to-match');
+    const ref = host.session.getRefereeEngine();
+    expect(ref.issueYellowCard(103)).toBe(true);
+    const incoming: number[] = [];
+    const relayed: number[] = [];
+    host.mp.onEnvelope((_id, _ch, env) => { if (env.fireShot) incoming.push(env.fireShot.shotId!); });
+    viewer.mp.onEnvelope((_id, _ch, env) => { if (env.fireShot) relayed.push(env.fireShot.shotId!); });
+    const send = (shotId: number) => pilot.mp.sendEnvelope({ fireShot: {
+      shotId, shooterId: 103, measuredDischarge: true, ammoType: AmmoType.AMMO_17MM,
+      muzzlePos: { x: 0, y: 0, z: 1 }, muzzleVel: { x: 24, y: 0, z: 0 },
+    } }, 'host');
+    send(1);
+    await vi.waitFor(() => expect(incoming).toEqual([1]));
+    expect(host.session.getBallisticsEngine().activeProjectiles).toHaveLength(0);
+    expect(ref.getRobotSnapshot(103)?.ammoRemaining).toBe(0);
+    ref.advance(5.01);
+    send(2);
+    await vi.waitFor(() => expect(relayed).toEqual([2]));
+    expect(host.session.getBallisticsEngine().activeProjectiles).toHaveLength(1);
+    expect(ref.getRobotSnapshot(103)?.ammoRemaining).toBe(-1);
   });
 
   it('relays only to authenticated spectators, refreshes late viewers and clears on empty frames, seat changes and departure', async () => {

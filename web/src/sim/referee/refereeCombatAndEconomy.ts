@@ -590,7 +590,8 @@ export function tryFireState(
     };
   }
   const practice = isPracticeStage(state);
-  if ((!practice && isFireLocked(robot)) || !robot.isOnline || robot.weaknessRemaining > 0) {
+  // A yellow-card screen block inhibits commands independently of launcher power.
+  if ((!practice && isFireLocked(robot)) || !robot.isOnline || robot.weaknessRemaining > 0 || robot.screenBlockSeconds > 0) {
     return {
       allowed: false,
       reason: 'Launcher is locked.',
