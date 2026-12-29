@@ -45,7 +45,7 @@ import { EngineAssetBinding } from './runtime/EngineAssetBinding';
 import { resumeRoom } from './runtime/RoomRestore';
 import { bindRoomUnloadGuard } from './SessionTab';
 import {
-  bindMultiplayerStoreSync, joinRoomByCodeAndSync, registerRuntimeCommands,
+  bindMultiplayerStoreSync, convertRobotParamsPatch, joinRoomByCodeAndSync, registerRuntimeCommands,
   type StartSoloCommandParams,
 } from './runtime/RuntimeCommandRegistrar';
 import { installRuntimeDiagnostics } from './runtime/RuntimeDiagnostics';
@@ -236,7 +236,21 @@ export class SimMasterRuntime {
       audioCursorMs: (stage) => audioManager.cursorForStage(stage),
       identityService, relayPool: this.relayPool, turnResolver: this.turnResolver, localEngineClient: this.localEngine,
     });
+    this.multiplayer.updateRobotParameters(
+      convertRobotParamsPatch(hydratedRobotParameters, this.session.getLauncherAmmoType()).protoPatch,
+    );
     this.sessionBridge = new MultiplayerSessionBridge(this.multiplayer, this.session, {
+      onRoomRobotParametersUpdated: (roomRobotParameters) => {
+        useAppStore.setState({ roomRobotParameters });
+        const settings = this.session.getRobotParameters();
+        this.engineBridge.setMcuElectricalConfig({
+          muzzleSpeedRangeMps: settings.projectileSpeedRangeMps,
+          ballisticDispersionDistM: settings.dispersionDistanceM,
+          wheelFriction: settings.wheelFriction,
+          superCapEnabled: settings.superCapEnabled,
+          chassisUnlimitedPower: settings.chassisUnlimitedPower,
+        });
+      },
       onMatchSnapshotUpdated: (snap) => {
         if (useAppStore.getState().screen === 'arena') {
           useAppStore.getState().setMatchSnapshot(snap);

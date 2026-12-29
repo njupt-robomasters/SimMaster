@@ -60,7 +60,6 @@ export interface ViewportPlayerVehicleApplyConfig {
   sensitivity: number;
   chassisPriority: ChassisPriority;
   weaponPriority: WeaponPriority;
-  muzzleSpeedMps: number;
 }
 
 export interface ArenaViewportControllerCallbacks {

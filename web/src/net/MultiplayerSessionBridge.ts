@@ -1,4 +1,5 @@
 import { recordedShotSpeed } from '@/sim/launcherSettings';
+import type { RobotParameters } from '@/sim/types';
 import { MatchStage, resolveRobotPowerRails, type ArenaId, type DataChannelIndex, type MatchSnapshot } from '@/contracts';
 import { getRandomBytes } from '@/identity/cryptoPrimitives';
 import type { ArmorHitEvent0x0206, ProjectileInstance } from '@/sim/combat/BallisticsEngine';
@@ -49,6 +50,7 @@ export interface MultiplayerSessionBridgeOptions {
   enableFallbackTimer?: boolean;
   nowFn?: () => number;
   onMatchSnapshotUpdated?: (snap: WebMatchSnapshot) => void;
+  onRoomRobotParametersUpdated?: (params: Partial<RobotParameters> | null) => void;
 }
 
 export interface BuildMatchTickExtras {
@@ -340,6 +342,7 @@ export class MultiplayerSessionBridge {
   private readonly enableFallbackTimer: boolean;
   private readonly nowFn: () => number;
   private readonly onMatchSnapshotUpdated?: (snap: WebMatchSnapshot) => void;
+  private readonly onRoomRobotParametersUpdated?: MultiplayerSessionBridgeOptions['onRoomRobotParametersUpdated'];
 
   private started = false;
   private activeRoomId: string | null = null;
@@ -390,6 +393,7 @@ export class MultiplayerSessionBridge {
     this.enableFallbackTimer = options.enableFallbackTimer ?? true;
     this.nowFn = options.nowFn ?? (() => Date.now());
     this.onMatchSnapshotUpdated = options.onMatchSnapshotUpdated;
+    this.onRoomRobotParametersUpdated = options.onRoomRobotParametersUpdated;
   }
 
   isBound(): boolean {
@@ -795,14 +799,8 @@ export class MultiplayerSessionBridge {
       this.lastSyncedArenaEpoch = snap.arenaEpoch;
     }
 
-    // 3. Apply authoritative Host robotParameters when followHostRobotParams is enabled.
-    if (!snap.isHost && snap.rules.followHostRobotParams && snap.robotParameters) {
-      const json = JSON.stringify(snap.robotParameters);
-      if (json !== this.lastAppliedRobotParamsJson) {
-        this.lastAppliedRobotParamsJson = json;
-        this.session.setRobotParameters(this.convertProtoRobotParams(snap.robotParameters), 'room');
-      }
-    }
+    // 3. The host also consumes approved admin edits. Guests opt in via the room rule.
+    this.syncRoomRobotParameters(snap.isHost || snap.rules.followHostRobotParams ? snap.robotParameters : null);
 
     // 4. Synchronize authoritative startingFormations onto session BEFORE any reset snap.
     if (snap.startingFormations) {
@@ -843,8 +841,17 @@ export class MultiplayerSessionBridge {
     }
   }
 
-  private convertProtoRobotParams(p: RobotParametersStateMsg): Partial<ReturnType<WebLocalSession['getRobotParameters']>> {
-    const patch: Partial<ReturnType<WebLocalSession['getRobotParameters']>> = {};
+  private syncRoomRobotParameters(params: RobotParametersStateMsg | null): void {
+    const json = params ? JSON.stringify(params) : '';
+    if (json === this.lastAppliedRobotParamsJson) return;
+    this.lastAppliedRobotParamsJson = json;
+    const patch = params ? this.convertProtoRobotParams(params) : null;
+    this.session.setRoomRobotParameters(patch);
+    this.onRoomRobotParametersUpdated?.(patch);
+  }
+
+  private convertProtoRobotParams(p: RobotParametersStateMsg): Partial<RobotParameters> {
+    const patch: Partial<RobotParameters> = {};
     if (typeof p.directControlMoveSpeedMps === 'number') patch.directControlMoveSpeedMps = p.directControlMoveSpeedMps;
     if (typeof p.directControlSpinRateRadS === 'number') patch.directControlSpinRateRadS = p.directControlSpinRateRadS;
     if (typeof p.jumpHeightM === 'number') patch.jumpHeightM = p.jumpHeightM;
@@ -884,7 +891,7 @@ export class MultiplayerSessionBridge {
     this.lastSyncedArenaEpoch = -1;
     this.lastHydratedHostAuthorityEpoch = 0;
     this.lastGuestTick = null;
-    this.lastAppliedRobotParamsJson = '';
+    this.syncRoomRobotParameters(null);
     this.lastAppliedFormationsJson = '';
     this.lastAppliedPropStatesJson = '';
   }

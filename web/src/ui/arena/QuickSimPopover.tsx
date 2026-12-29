@@ -183,9 +183,14 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [capturingKey, setCapturingKey] = useState<QuickKeybindAction | null>(null);
-  const [params, setParams] = useState<RobotParameters>(() =>
+  const [personalParams, setPersonalParams] = useState<RobotParameters>(() =>
     resolveHydratedDirectParams(readUserPreferences().directControlParams),
   );
+  const roomParams = useAppStore((s) => s.roomRobotParameters);
+  const selfMember = useAppStore((s) => s.roomMembers.find((m) => m.publicPlayerId === s.identity?.publicPlayerId));
+  const followsHost = Boolean(roomParams && lobbyRules.followHostRobotParams && !selfMember?.isOwner && !selfMember?.isActingHost);
+  const readOnlyParams = followsHost && !selfMember?.isAdmin;
+  const params = roomParams ? { ...personalParams, ...roomParams } : personalParams;
   const [mcuSupplyVoltageV, setMcuSupplyVoltageV] = useState<number>(() => {
     const saved = readUserPreferences().mcuSupplyVoltageV;
     const initial =
@@ -364,8 +369,10 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
   }, [capturingKey, setKeyBinding, pushToast, t]);
 
   const patchParams = (patch: Partial<RobotParameters>) => {
-    setParams((prev) => {
-      const next = { ...prev, ...patch };
+    if (readOnlyParams) return;
+    if (!followsHost) {
+      const next = { ...personalParams, ...patch };
+      setPersonalParams(next);
       patchUserPreferences({ directControlParams: next });
       const mcuLivePatch: {
         wheelFriction?: number;
@@ -388,13 +395,12 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
       if (Object.keys(mcuLivePatch).length > 0) {
         simMasterRuntime?.engineBridge?.setMcuElectricalConfig?.(mcuLivePatch);
       }
-      if (onDirectParamsChange) {
-        onDirectParamsChange(patch);
-      } else {
-        void commands.updateRobotParams?.(patch);
-      }
-      return next;
-    });
+    }
+    if (onDirectParamsChange) {
+      onDirectParamsChange(patch);
+    } else {
+      void commands.updateRobotParams?.(patch);
+    }
   };
 
   const resetDriveParams = () => {
@@ -460,9 +466,6 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
     simMasterRuntime?.engineBridge?.setMcuElectricalConfig?.({
       supplyVoltageV: DEFAULT_MCU_SUPPLY_VOLTAGE_V,
       batteryResistanceMilliOhm: DEFAULT_MCU_BATTERY_RESISTANCE_MOHM,
-      wheelFriction: DEFAULT_ROBOT_PARAMETERS.wheelFriction,
-      superCapEnabled: DEFAULT_ROBOT_PARAMETERS.superCapEnabled,
-      chassisUnlimitedPower: DEFAULT_ROBOT_PARAMETERS.chassisUnlimitedPower,
     });
     patchParams({
       wheelFriction: DEFAULT_ROBOT_PARAMETERS.wheelFriction,
@@ -799,7 +802,7 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
           </div>
 
           {controlSource === 'direct' ? (
-            <div className="space-y-2">
+            <fieldset disabled={readOnlyParams} className="min-w-0 space-y-2 disabled:opacity-60">
               {/* Card 1: 直控运动 */}
               <div
                 className="p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-1.5"
@@ -1016,7 +1019,7 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
                   />
                 )}
               </div>
-            </div>
+            </fieldset>
           ) : (
             <div className="space-y-2">
               {/* MCU Card 1: 底盘与能量 */}
@@ -1043,6 +1046,7 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
                   precision={2}
                   unit="μ"
                   value={params.wheelFriction}
+                  disabled={readOnlyParams}
                   onChange={updateMcuWheelFriction}
                 />
                 <TacticalNumberSlider
@@ -1069,12 +1073,14 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
                 />
                 <div className="pt-0.5 space-y-0.5">
                   <TacticalToggleSwitch
+                    disabled={readOnlyParams}
                     title={t('globalTopChrome.SuperCap')}
                     compact
                     checked={params.superCapEnabled}
                     onChange={(superCapEnabled) => patchParams({ superCapEnabled })}
                   />
                   <TacticalToggleSwitch
+                    disabled={readOnlyParams}
                     title={t('globalTopChrome.UnlimitedPower')}
                     compact
                     checked={params.chassisUnlimitedPower}
@@ -1084,8 +1090,9 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
               </div>
 
               {/* MCU Card 2: 弹道散布 */}
-              <div
-                className="p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-1.5"
+              <fieldset
+                disabled={readOnlyParams}
+                className="min-w-0 p-2.5 rounded-[4px] bg-[#070C15]/85 border border-[#2C425E] space-y-1.5 disabled:opacity-60"
                 data-sim-card="mcu-spread"
               >
                 <div className="flex items-center justify-between">
@@ -1122,7 +1129,7 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
                   formatDisplayValue={(v) => (v <= 0 ? t('globalTopChrome.NoSpread') : t('globalTopChrome.SmallPlateDistance', Math.round(v)))}
                   onChange={(dispersionDistanceM) => patchParams({ dispersionDistanceM })}
                 />
-              </div>
+              </fieldset>
             </div>
           )}
         </section>

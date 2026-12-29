@@ -46,7 +46,7 @@ describe('2027 42 mm launcher profiles', () => {
       expect(session.getRobotParameters()).toMatchObject({ projectileMuzzleSpeedMps: 23.8, projectileSpeedRangeMps: 0.8 });
       await session.setLocalPlayerSeat(101);
       expect(session.getRobotParameters()).toMatchObject({ projectileMuzzleSpeedMps: 16.4, projectileSpeedRangeMps: 0 });
-      session.setRobotParameters({ projectileMuzzleSpeedMps: 22.4, projectileSpeedRangeMps: 1.2 }, 'room');
+      session.setRoomRobotParameters({ projectileMuzzleSpeedMps: 22.4, projectileSpeedRangeMps: 1.2 });
       expect(session.getRobotParameters().projectileMuzzleSpeedMps).toBe(16.4);
       expect(session.getRobotParameters(3)).toMatchObject({ projectileMuzzleSpeedMps: 22.4, projectileSpeedRangeMps: 1.2 });
     } finally {

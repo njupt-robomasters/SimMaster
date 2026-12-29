@@ -189,6 +189,8 @@ export class WebLocalSession implements ISimulationSession {
   private observedRobotId = 3;
   private isSpectator = false;
   private localProfileId = 'wheel_leg';
+  private personalParameters: RobotParameters;
+  private roomParameters: Partial<RobotParameters> | null = null;
   private parameters: RobotParameters;
   private renderQuality: RenderQualityConfig;
   private formations: MatchStartingFormations = createDefaultMatchFormations();
@@ -292,6 +294,7 @@ export class WebLocalSession implements ISimulationSession {
     this.parameters.autoAimFovDeg = normalizeAutoAimFovDeg(this.parameters.autoAimFovDeg);
     this.autoAimer.setConfiguredFovDeg(this.parameters.autoAimFovDeg);
     this.lastAutoAimTelemetry = createIdleAutoAimTelemetry(this.parameters.autoAimFovDeg);
+    this.personalParameters = this.parameters;
     this.renderQuality = { ...DEFAULT_RENDER_QUALITY, ...options.renderQuality };
     this.physics.setRobotParameters(this.parameters);
 
@@ -1732,9 +1735,20 @@ export class WebLocalSession implements ISimulationSession {
     return this.lastArmorHits;
   }
 
-  setRobotParameters(params: Partial<RobotParameters>, scope: 'seat' | 'room' = 'seat'): void {
-    const patch = scope === 'room' ? params : selectedLauncherPatch(params, this.getLauncherAmmoType());
-    this.parameters = { ...this.parameters, ...patch };
+  setRobotParameters(params: Partial<RobotParameters>): void {
+    const patch = selectedLauncherPatch(params, this.getLauncherAmmoType());
+    this.personalParameters = { ...this.personalParameters, ...patch };
+    this.applyEffectiveRobotParameters();
+  }
+
+  /** The whole room override is replaced on changes and removed on departure. */
+  setRoomRobotParameters(params: Partial<RobotParameters> | null): void {
+    this.roomParameters = params;
+    this.applyEffectiveRobotParameters();
+  }
+
+  private applyEffectiveRobotParameters(): void {
+    this.parameters = { ...this.personalParameters, ...this.roomParameters };
     this.parameters.autoAimFovDeg = normalizeAutoAimFovDeg(this.parameters.autoAimFovDeg);
     this.autoAimer.setConfiguredFovDeg(this.parameters.autoAimFovDeg);
     this.lastAutoAimTelemetry = {

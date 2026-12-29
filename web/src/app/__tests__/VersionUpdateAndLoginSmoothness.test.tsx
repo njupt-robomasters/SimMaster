@@ -779,7 +779,6 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
         sensitivity: 40,
         chassisPriority: 'health',
         weaponPriority: 'cooling',
-        muzzleSpeedMps: 24,
       },
       null,
     );
@@ -816,7 +815,6 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
         sensitivity: 40,
         chassisPriority: 'health',
         weaponPriority: 'cooling',
-        muzzleSpeedMps: 24,
       },
       null,
     );

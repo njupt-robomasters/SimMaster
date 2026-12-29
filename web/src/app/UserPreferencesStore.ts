@@ -44,7 +44,6 @@ export interface PersistedPlayerPrefs {
   sensitivity?: number;
   chassisPriority?: ChassisPriority;
   weaponPriority?: WeaponPriority;
-  muzzleSpeedMps?: number;
   uiPrefs?: PersistedPlayerUiPrefs;
 }
 
@@ -342,8 +341,6 @@ function sanitizePlayerPrefs(raw: unknown): PersistedPlayerPrefs | undefined {
   ) {
     out.weaponPriority = raw.weaponPriority as WeaponPriority;
   }
-  const muzzleSpeedMps = clampFinite(raw.muzzleSpeedMps, 10, 35);
-  if (muzzleSpeedMps !== undefined) out.muzzleSpeedMps = muzzleSpeedMps;
   const uiPrefs = sanitizePlayerUiPrefs(raw.uiPrefs);
   if (uiPrefs) out.uiPrefs = uiPrefs;
   return Object.keys(out).length > 0 ? out : undefined;

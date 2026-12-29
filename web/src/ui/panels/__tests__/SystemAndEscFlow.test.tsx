@@ -1412,7 +1412,6 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
           sensitivity: 50,
           chassisPriority: 'health',
           weaponPriority: 'cooling',
-          muzzleSpeedMps: 24,
         },
         null,
       );
@@ -1431,13 +1430,21 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
           sensitivity: 50,
           chassisPriority: 'health',
           weaponPriority: 'cooling',
-          muzzleSpeedMps: 24,
         },
         null,
       );
       expect(session.getRefereeEngine().currentStage).toBe(MatchStage.InProgress);
       expect(session.isSpectatorMode()).toBe(false);
       expect(session.getRefereeEngine().getRobotInternal(4)?.isOnline).toBe(true);
+      expect(session.getRobotParameters().projectileMuzzleSpeedMps).toBe(19.5);
+      await ctrl.applyPlayerVehicleConfig({
+        team: 'red', robotId: 1, profileId: 'wheel_leg', controlSource: 'direct',
+        autoAimMode: 'enemy', sensitivity: 50, chassisPriority: 'health', weaponPriority: 'cooling',
+      }, null);
+      expect(session.getRobotParameters()).toMatchObject({
+        projectileMuzzleSpeedMps: 16, projectileSpeedRangeMps: 0.2,
+      });
+      expect(session.getRobotParameters(4).projectileMuzzleSpeedMps).toBe(19.5);
     } finally {
       session.dispose();
     }

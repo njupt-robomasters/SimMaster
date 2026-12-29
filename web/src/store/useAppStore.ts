@@ -1,6 +1,7 @@
 import type { RoomConnectionNotice } from '@/contracts/RoomRecovery';
 import { initialWebBackend } from '@/app/WebGpuRecovery';
 import { create } from 'zustand';
+import type { RobotParameters } from '@/sim/types';
 import { availableTurnMode } from '@/net/TurnCredentialResolver';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import {
@@ -240,6 +241,7 @@ export interface AppStoreState {
   rooms: RoomDirectoryEntry[];
   currentRoom: RoomDirectoryEntry | null;
   roomMembers: RoomMemberView[];
+  roomRobotParameters: Partial<RobotParameters> | null;
   hostMigration: HostMigrationSnapshot | null;
   roomConnectionNotice: RoomConnectionNotice | null;
   lobbyRules: LobbyRules;
@@ -511,6 +513,7 @@ export function createInitialDataState(hydrateFromStorage = false) {
     rooms: [] as RoomDirectoryEntry[],
     currentRoom: null as RoomDirectoryEntry | null,
     roomMembers: [] as RoomMemberView[],
+    roomRobotParameters: null,
     hostMigration: null as HostMigrationSnapshot | null,
     roomConnectionNotice: null,
     lobbyRules: { ...DEFAULT_LOBBY_RULES },

@@ -48,7 +48,6 @@ export interface PlayerVehicleConfig {
   weaponPriority: WeaponPriority;
   powerLimitWatts: number;
   heatLimit: number;
-  muzzleSpeedMps: number;
   initialAmmo: number;
   spawnSlotIndex: number;
 }
@@ -103,7 +102,6 @@ interface PlayerPanelPrefs {
   sensitivity: number;
   chassisPriority: ChassisPriority;
   weaponPriority: WeaponPriority;
-  muzzleSpeedMps: number;
   uiPrefs: OfficialHudUiPrefs;
 }
 
@@ -112,7 +110,6 @@ const DEFAULT_PLAYER_PANEL_PREFS: PlayerPanelPrefs = {
   sensitivity: 36,
   chassisPriority: 'health',
   weaponPriority: 'cooling',
-  muzzleSpeedMps: 24,
   uiPrefs: { ...DEFAULT_UI_PREFS },
 };
 
@@ -129,7 +126,6 @@ function readHydratedPlayerPanelPrefs(): PlayerPanelPrefs {
     sensitivity: saved.sensitivity ?? DEFAULT_PLAYER_PANEL_PREFS.sensitivity,
     chassisPriority: saved.chassisPriority ?? DEFAULT_PLAYER_PANEL_PREFS.chassisPriority,
     weaponPriority: saved.weaponPriority ?? DEFAULT_PLAYER_PANEL_PREFS.weaponPriority,
-    muzzleSpeedMps: saved.muzzleSpeedMps ?? DEFAULT_PLAYER_PANEL_PREFS.muzzleSpeedMps,
     uiPrefs: {
       ...DEFAULT_UI_PREFS,
       ...saved.uiPrefs,
@@ -150,7 +146,6 @@ function persistPlayerPanelPrefs(next: PlayerPanelPrefs): void {
       sensitivity: next.sensitivity,
       chassisPriority: next.chassisPriority,
       weaponPriority: next.weaponPriority,
-      muzzleSpeedMps: next.muzzleSpeedMps,
       uiPrefs: { ...next.uiPrefs },
     },
   });
@@ -449,7 +444,6 @@ export function PlayerSettingsPanelView({
         weaponPriority: nextWeapon,
         powerLimitWatts: liveRobot?.chassisPowerLimitWatts ?? 80,
         heatLimit: liveRobot?.heatLimit ?? 200,
-        muzzleSpeedMps: lastAppliedPrefs.muzzleSpeedMps,
         initialAmmo: liveRobot?.ammoRemaining ?? 200,
         spawnSlotIndex: 0,
       });

@@ -100,7 +100,7 @@ function resolveActiveLocalRobotId(deps: RuntimeCommandRegistrarDeps): number {
   return st.selectedTeam !== 'spectator' && st.selectedRobotId > 0 ? st.selectedRobotId : 0;
 }
 
-function convertRobotParamsPatch(
+export function convertRobotParamsPatch(
   input: RobotPhysicsParamsPatch,
   ammoType: keyof typeof LAUNCHER_FIELDS,
 ): {
@@ -364,6 +364,11 @@ function buildSessionAndArenaCommands(
       const { simPatch, protoPatch } = convertRobotParamsPatch(patch, ammoType);
       const hasSim = Object.keys(simPatch).length > 0;
       const hasProto = Object.keys(protoPatch).length > 0;
+      const mpSnap = deps.multiplayer.getSnapshot();
+      const inMp = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
+      if (hasProto) deps.multiplayer.updateRobotParameters(protoPatch);
+      // Admin changes on a guest take effect on the returned authoritative snapshot.
+      if (inMp && !mpSnap.isHost && mpSnap.rules.followHostRobotParams) return;
       const mcuPatch: {
         wheelFriction?: number;
         chassisUnlimitedPower?: boolean;
@@ -385,20 +390,7 @@ function buildSessionAndArenaCommands(
       if (Object.keys(mcuPatch).length > 0) {
         deps.engineBridge?.setMcuElectricalConfig?.(mcuPatch);
       }
-      const mpSnap = deps.multiplayer.getSnapshot();
-      const inMp = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
-      if (inMp) {
-        if (hasProto) {
-          deps.multiplayer.updateRobotParameters(protoPatch);
-        }
-        if (hasSim && (mpSnap.isHost || !mpSnap.rules.followHostRobotParams)) {
-          deps.session.setRobotParameters(simPatch);
-        }
-        return;
-      }
-      if (hasSim) {
-        deps.session.setRobotParameters(simPatch);
-      }
+      if (hasSim) deps.session.setRobotParameters(simPatch);
     },
 
     sendPlayerAction: (action: PlayerActionKind, amount?: number) => {

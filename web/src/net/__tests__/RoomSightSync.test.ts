@@ -74,6 +74,31 @@ describe('SightState 0x0301', () => {
     expect(snapshot.robots.find(r => r.robotId === 1)?.launcherCaliberMm).toBe(42);
   });
 
+  it('applies admin launcher profiles to host and guests and restores local settings on opt-out or exit', async () => {
+    const { host, pilot, peer } = await setup();
+    const hero = await peer('hero', 1);
+    hero.session.setRobotParameters({ projectileMuzzleSpeedMps: 15.7, projectileSpeedRangeMps: 0.6 });
+    host.mp.applyLobbyRules({ followHostRobotParams: true });
+    expect(host.mp.setMemberAdmin('pilot', true)).toBe(true);
+    await vi.waitFor(() => expect(pilot.mp.getSnapshot().members.find(m => m.peerId === 'pilot')?.isAdmin).toBe(true));
+    expect(pilot.mp.updateRobotParameters({
+      heavyMuzzleSpeedMps: 16.5001, heavySpeedRangeMps: 0, projectileMuzzleSpeedMps: 23.5,
+    })).toBe(true);
+    const room = { projectileMuzzleSpeedMps: 16.5001, projectileSpeedRangeMps: 0 };
+    const personal = { projectileMuzzleSpeedMps: 15.7, projectileSpeedRangeMps: 0.6 };
+    await vi.waitFor(() => expect(hero.session.getRobotParameters()).toMatchObject(room));
+    expect(host.session.getRobotParameters(1)).toMatchObject(room);
+    expect(host.session.getRobotParameters().projectileMuzzleSpeedMps).toBe(23.5);
+    expect(pilot.session.getRobotParameters(101)).toMatchObject(room);
+    host.mp.applyLobbyRules({ followHostRobotParams: false });
+    await vi.waitFor(() => expect(hero.session.getRobotParameters()).toMatchObject(personal));
+    host.mp.applyLobbyRules({ followHostRobotParams: true });
+    await vi.waitFor(() => expect(hero.session.getRobotParameters()).toMatchObject(room));
+    await hero.mp.leaveRoom();
+    expect(hero.session.getRobotParameters()).toMatchObject(personal);
+    expect(hero.session.getRobotParameters(3).projectileMuzzleSpeedMps).toBe(24);
+  });
+
   it('keeps exact measured speeds for a 7° shot on the limit and a marginal excess across all peers', async () => {
     const { host, peer } = await setup();
     const hero = await peer('hero', 1);

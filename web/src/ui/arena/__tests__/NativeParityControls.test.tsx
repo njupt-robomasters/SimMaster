@@ -103,6 +103,35 @@ describe('Native Parity UI & Controls Suite', () => {
     }
   });
 
+  it('shows the followed 42 mm settings and restores local values without saving a room override', () => {
+    clearUserPreferences();
+    useAppStore.setState({ selectedRobotId: 1, selectedTeam: 'red', controlSource: 'direct' });
+    const patch = vi.fn();
+    const container = mount(<QuickSimPopover onClose={vi.fn()} onDirectParamsChange={patch} />);
+    const input = (label: string) => container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+    try {
+      setRangeValue(input('弹丸初速'), '15.7');
+      act(() => {
+        useAppStore.getState().patchLobbyRules({ followHostRobotParams: true });
+        useAppStore.setState({ roomRobotParameters: { heavyMuzzleSpeedMps: 16.3, heavySpeedRangeMps: 0.4 } });
+      });
+      expect(input('弹丸初速').value).toBe('16.3');
+      expect(input('弹速极差 数值').value).toBe('0.4 (±0.2) m/s');
+      expect(input('弹丸初速').matches(':disabled')).toBe(true);
+      act(() => useAppStore.setState({ controlSource: 'mcu' }));
+      expect(input('弹速极差').value).toBe('0.4');
+      expect(input('弹速极差').matches(':disabled')).toBe(true);
+      act(() => useAppStore.setState({ roomRobotParameters: null, controlSource: 'direct' }));
+      expect(input('弹丸初速').matches(':disabled')).toBe(false);
+      expect(input('弹丸初速').value).toBe('15.7');
+      expect(input('弹速极差').value).toBe('0.2');
+      expect(readUserPreferences().directControlParams?.heavyMuzzleSpeedMps).toBe(15.7);
+      expect(patch).toHaveBeenCalledTimes(1);
+    } finally {
+      clearUserPreferences();
+    }
+  });
+
   it('limits MCU controls to dispersion and applies the full 42 mm spread width', () => {
     clearUserPreferences();
     const patch = vi.spyOn(simMasterRuntime.engineBridge, 'setMcuElectricalConfig').mockImplementation(() => {});
