@@ -4,7 +4,7 @@ import { playerScreenMask } from '@/app/runtime/PlayerScreen';
 import { I18nProvider, useI18n, loadLanguageDictionary, type SupportedLanguage } from '@/i18n';
 import { AssetLoadingOverlay, assetManager } from '@/assets';
 import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
-import { webGpuRecoveryReason } from '@/app/WebGpuRecovery';
+import { webGpuRecoveryMessageKey } from '@/app/WebGpuRecovery';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { bindDesktopRoomExit, type DesktopRoomExitPrompt } from '@/app/DesktopRoomExit';
 import { RoomBlockingDialog } from '@/ui/common/RoomBlockingDialog';
@@ -128,10 +128,10 @@ function SimMasterShell() {
   const { t } = useI18n();
   const recoveryShown = React.useRef(false);
   useEffect(() => {
-    const reason = webGpuRecoveryReason();
-    if (!reason || recoveryShown.current || !bootDecision || shouldDisplaySplash(bootDecision, loadProgress)) return;
+    const messageKey = webGpuRecoveryMessageKey();
+    if (!messageKey || recoveryShown.current || !bootDecision || shouldDisplaySplash(bootDecision, loadProgress)) return;
     recoveryShown.current = true;
-    useAppStore.getState().pushToast('warning', t(`gpu.recovery.${reason}`), 7000, 'gpu:recovery');
+    useAppStore.getState().pushToast('warning', t(messageKey), 7000, 'gpu:recovery');
   }, [bootDecision, loadProgress, t]);
 
   const handleOpenSystemPreferences = useCallback(() => {

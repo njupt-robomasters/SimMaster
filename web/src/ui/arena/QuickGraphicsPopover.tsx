@@ -9,7 +9,7 @@ import type {
   RenderStats,
   VenueId,
 } from '@/contracts';
-import { retryWebGpu, webGpuRecoveryReason } from '@/app/WebGpuRecovery';
+import { retryWebGpu, webGpuRecoveryMessageKey } from '@/app/WebGpuRecovery';
 import { useI18n } from '@/i18n';
 import { GpuRestartNotice, NativeGpuControls, reportedGpuName, WebGpuControls } from './GraphicsGpuControls';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
@@ -300,7 +300,7 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
     ? getFpsStatusColor(roundedFps, renderQuality.maxFps)
     : SM_THEME.gold;
   const { t } = useI18n();
-  const recovery = webGpuRecoveryReason();
+  const recoveryKey = webGpuRecoveryMessageKey();
   const isNativeRenderActive = activeRenderBackendId === 'render-shm';
   const hasHardwareRt = capabilities.canUseNativeRender && (!isNativeRenderActive || renderStatus.hwRtCapable !== false);
   const detectedGpuLabel = reportedGpuName(isNativeRenderActive ? renderStatus.activeGpu : renderGpuName);
@@ -424,9 +424,9 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
             />
           </div>
 
-          {recovery && activeRenderBackendId === 'three-webgl2' && (
+          {recoveryKey && activeRenderBackendId === 'three-webgl2' && (
             <div data-webgpu-recovery role="status" className="text-[11px] text-[#FFD687]">
-              {t(`gpu.recovery.${recovery}`)}
+              {t(recoveryKey)}
             </div>
           )}
           {isNativeRenderActive && <NativeGpuControls />}

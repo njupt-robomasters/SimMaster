@@ -4,7 +4,12 @@ import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import { NativeSegmentedSelector } from './arenaTheme';
 
-const powerHints: GpuPreference[] = ['auto', 'high-performance', 'low-power'];
+const powerLabels: Record<GpuPreference, string> = {
+  auto: 'gpu.auto',
+  'high-performance': 'gpu.high-performance',
+  'low-power': 'gpu.low-power',
+};
+const powerHints = Object.keys(powerLabels) as GpuPreference[];
 const buttonClass = 'shrink-0 cursor-pointer rounded-[3px] border border-[#227F9D] bg-[#0D4764]/65 px-2 py-1 text-[11px] font-semibold text-[#9EEBFF] hover:bg-[#126181] hover:text-white disabled:cursor-wait disabled:opacity-60';
 
 export function GpuRestartNotice() {
@@ -14,7 +19,7 @@ export function GpuRestartNotice() {
   if (!pending || !restart) return null;
   return (
     <div data-gpu-restart-notice className="mt-2 flex shrink-0 items-center justify-between gap-2 rounded border border-[#304663] bg-[#102137] px-2 py-1.5 text-[11px] text-[#DCE8F5]">
-      <span role="status">{t('gpu.saved')} · {t(`gpu.${pending.gpuPreference}`)}</span>
+      <span role="status">{t('gpu.saved')} · {t(powerLabels[pending.gpuPreference])}</span>
       <button type="button" disabled={pending.restarting} className={buttonClass} onClick={() => void restart()}>
         {t(pending.restarting ? 'gpu.restarting' : 'gpu.restart')}
       </button>
@@ -52,7 +57,7 @@ export function WebGpuControls({ desktop, stats }: { desktop: boolean; stats?: R
       <NativeSegmentedSelector<GpuPreference>
         height={23}
         value={preference}
-        options={powerHints.map((value) => ({ value, label: t(`gpu.${value}`), disabled: restarting }))}
+        options={powerHints.map((value) => ({ value, label: t(powerLabels[value]), disabled: restarting }))}
         onChange={(gpuPreference) => patch({ gpuPreference })}
       />
       <dl className="space-y-1">
