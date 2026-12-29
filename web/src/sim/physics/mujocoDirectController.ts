@@ -136,9 +136,6 @@ export function applyDirectController(
         : 0;
   state.isSpinning = effectiveSpinRate > 0 && requestedDir !== 0;
   state.spinDirection = state.isSpinning ? requestedDir : 0;
-  if (state.isSpinning) {
-    state.followYawRateRadS = 0;
-  }
 
   let inFwd = driveActive ? clamp(finiteOr(req.moveForward, 0), -1, 1) : 0;
   let inRight = driveActive ? clamp(finiteOr(req.moveRight, 0), -1, 1) : 0;
@@ -152,15 +149,18 @@ export function applyDirectController(
 
   const wishLen = Math.hypot(inFwd, inRight);
   const hasMove = effectiveMoveSpeed > 0 && wishLen > 0.01;
-  if (!driveActive) {
+  // Loaded wheels can steer even when the normal load fluctuates on a seam.
+  // The traction ramp limits tire forces, not the yaw controller's acceleration history.
+  let turn = 0;
+  if (!driveActive || state.isSpinning) {
     state.followYawRateRadS = 0;
+  } else if (guard.isGrounded) {
+    turn = followAim(ctx, targetYaw, hasMove && !wasSpinning, mu, dt, effectiveSpinAccel, maxFollowRate);
+  } else {
+    // Coast without writing a pose or velocity. Decay the stored command
+    // at the configured limit across short gaps between rollers.
+    state.followYawRateRadS = moveToward(state.followYawRateRadS, 0, effectiveSpinAccel * dt);
   }
-  const canFollow = traction >= 0.9 && Math.abs(data.qvel[bindings.rootDofAdr + 5]) < 0.5;
-  if (!canFollow) state.followYawRateRadS = 0;
-  const turn =
-    !driveActive || state.isSpinning || !canFollow
-      ? 0
-      : followAim(ctx, targetYaw, hasMove && !wasSpinning, mu, dt, effectiveSpinAccel, maxFollowRate);
 
   // IMPORTANT: Fetch `qpos`, `qvel`, `ctrl`, `xfrc_applied` AFTER `followAim()`!
   // `followAim()` invokes `mj_fwdPosition` and `isTurnBlocked` (`data.contact`), so any
