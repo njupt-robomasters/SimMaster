@@ -210,7 +210,7 @@ export function DesktopClientHoverTip({
         <DesktopClientActions
           size="xs"
           layout="equal"
-          launchLabel={isEn ? 'Launch Desktop' : '启动桌面端'}
+          launchLabel={isEn ? 'Connect Engine' : '连接本地引擎'}
           downloadLabel={isEn ? 'Download Desktop' : '下载桌面端'}
           onWakeup={handleWakeup}
           onDownload={handleDownload}

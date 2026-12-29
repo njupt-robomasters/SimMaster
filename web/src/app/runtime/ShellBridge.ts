@@ -147,6 +147,11 @@ export class ShellBridge {
   }
 
   async launchLocalEngine(): Promise<void> {
+    if (this.context.localEngine.isConnected()) {
+      if (!this.context.shell.isElectron() && useAppStore.getState().desktopHandoffState.status !== 'idle')
+        this.reclaimFromDesktop();
+      return;
+    }
     offlineLogger.info('ENGINE', 'Connecting to local engine');
 
     if (this.context.shell.isElectron()) {
@@ -169,7 +174,7 @@ export class ShellBridge {
     const st = useAppStore.getState();
     if (st.desktopHandoffState.status !== 'requesting') return;
     this.clearHandoffTimeoutTimer();
-    if (welcome) {
+    if (welcome || this.context.localEngine.isConnected()) {
       this.reclaimFromDesktop();
       return;
     }

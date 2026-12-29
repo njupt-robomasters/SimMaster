@@ -48,6 +48,7 @@ export function DesktopClientActions({
   const { t, language } = useI18n();
   const isEn = language === 'en-US';
   const isElectronShell = useAppStore((s) => s.capabilities.isElectronShell);
+  const connected = useAppStore(s => s.capabilities.localEngineConnected);
   const commands = useAppStore((s) => s.commands);
   const pushToast = useAppStore((s) => s.pushToast);
 
@@ -83,12 +84,13 @@ export function DesktopClientActions({
     >
       <button
         type="button"
+        disabled={connected}
         onClick={handleWakeup}
         data-desktop-action="wakeup"
         className={`${widthCls} ${btnHeight} rounded-[4px] bg-[#00B4D8]/16 hover:bg-[#00B4D8]/28 active:bg-[#00B4D8]/34 border border-[#00B4D8]/60 hover:border-[#38C8E8] text-[#8CE7FB] hover:text-white font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-[inset_0_1px_0_rgba(124,230,252,0.14)]`}
       >
         <Zap className={`${iconCls} text-[#38C8E8]`} />
-        <span>{launchLabel ?? t('web.capability.wakeupEngine')}</span>
+        <span>{connected ? (isEn ? 'Engine connected' : '引擎已连接') : launchLabel ?? t('web.capability.wakeupEngine')}</span>
       </button>
       <button
         type="button"

@@ -444,6 +444,14 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
     session.dispose();
   });
 
+  it('does not start another discovery or offer downloads while connected', async () => {
+    const engine = { isConnected: () => true, probeAndConnect: vi.fn() };
+    const bridge = new LocalEngineBridge({ localEngine: engine as never });
+    await bridge.launchLocalEngine();
+    expect(engine.probeAndConnect).not.toHaveBeenCalled();
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('idle');
+  });
+
   it('keeps browser, arena and room alive when standalone Engine connects', async () => {
     const localEngine = new LocalEngineClient({ clientKind: 'browser' });
     vi.spyOn(localEngine, 'probeAndConnect').mockResolvedValue({
