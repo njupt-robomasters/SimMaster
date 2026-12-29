@@ -451,7 +451,7 @@ const DEFAULT_MCU_BACKEND: McuBackend = 'qemu';
 export function createInitialDataState(hydrateFromStorage = false) {
   const hydrated = hydrateFromStorage ? readHydratedSessionInitials() : null;
   const savedPrefs = hydrateFromStorage ? readUserPreferences() : null;
-  // A saved SHM preference still needs a live engine and a first frame.
+  // A saved native preference needs a fresh session, ticket and first camera frame.
   const savedBackend = savedPrefs?.activeRenderBackendId;
   const activeRenderBackendId: RenderBackendId =
     savedBackend === 'render-shm' ? 'three-webgpu' : savedBackend ?? 'three-webgpu';
@@ -850,7 +850,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         ...capabilityPatch(s, capabilities),
         lease: welcome.lease,
         availableGpus: welcome.gpus,
-        renderStatus: welcome.render,
+        // Process discovery cannot confirm a frame for this viewport. Never retain launch tickets.
+        renderStatus: {
+          ...INITIAL_RENDER_STATUS,
+          available: welcome.render.available,
+          adapterDetails: welcome.render.adapterDetails,
+          error: welcome.render.error,
+        },
         sensorsStatus: welcome.sensors,
         mcuBoards: welcome.mcuBoards,
         desktopSystemUsername: normalizedSystemUser ?? s.desktopSystemUsername,
