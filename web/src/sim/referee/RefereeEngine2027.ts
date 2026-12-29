@@ -1,6 +1,7 @@
 import type { ArenaId, MatchSnapshot, MatchStage, SightGraphicPrimitive, Vec3Tuple } from '@/contracts';
 import { sameSightGraphics } from '@/contracts';
-import type { MatchTickMsg } from '@/net/ProtoCodec';
+import type { MatchTickMsg, TerrainSyncState } from '@/net/ProtoCodec';
+import { buffSourceName, captureTerrain, hydrateTerrain } from './refereeTerrainSync';
 import type { ChassisPriority, RuneMotionState, WeaponPriority } from '../types';
 import { TWO_PI, clamp, wrapAngleRad } from '../math3d';
 import {
@@ -464,7 +465,7 @@ export class RefereeEngine2027 {
           value: typeof b.value === 'number' && Number.isFinite(b.value) ? b.value : 0,
           remainingSeconds: typeof b.remainingSeconds === 'number' && Number.isFinite(b.remainingSeconds) ? b.remainingSeconds : 0,
           totalSeconds: typeof b.totalDurationSeconds === 'number' && Number.isFinite(b.totalDurationSeconds) ? b.totalDurationSeconds : 0,
-          source: 'sync',
+          source: buffSourceName(b.sourceCode ?? 0, b.sourceId, b.customSource),
           sourceCode: (b.sourceCode ?? 0) as RefereeBuffSource,
           isSustainedActive: Boolean(b.sustainedActive),
           ...(b.outpostSide === 1 ? { outpostSide: 'red' as const } : b.outpostSide === 2 ? { outpostSide: 'blue' as const } : {}),
@@ -481,6 +482,7 @@ export class RefereeEngine2027 {
         if (rid <= 0) continue;
         const r = s.robots.get(rid);
         if (!r) continue;
+        hydrateTerrain(s, rid, tr.terrain);
         if (typeof tr.hp === 'number' && Number.isFinite(tr.hp)) r.hp = Math.max(0, Math.round(tr.hp));
         if (typeof tr.maxHp === 'number' && Number.isFinite(tr.maxHp) && tr.maxHp > 0) r.maxHp = Math.round(tr.maxHp);
         if (typeof tr.heatLimit === 'number' && Number.isFinite(tr.heatLimit)) r.heatLimit = Math.max(0, tr.heatLimit);
@@ -1176,6 +1178,10 @@ export class RefereeEngine2027 {
 
   getControlZones(): ReadonlyArray<ControlZoneInternal> {
     return this.state.controlZones;
+  }
+
+  getTerrainState(robotId: number): TerrainSyncState | undefined {
+    return captureTerrain(this.state, robotId);
   }
 
   getRobotInternal(robotId: number): Readonly<RobotInternalState> | undefined {

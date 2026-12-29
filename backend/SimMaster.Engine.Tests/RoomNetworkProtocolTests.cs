@@ -98,6 +98,23 @@ public sealed class RoomNetworkProtocolTests
     }
 
     [Fact]
+    public void MatchHandoverRetainsTerrainWindowsAndSpecificBuffOrigins()
+    {
+        var bytes = Convert.FromHexString("9A03357A1F08679A041A08091043184221000000000000E43F28013100000000008026408201040867480282010A08675206637573746F6D");
+        var packet = NetEnvelope.Parser.ParseFrom(bytes);
+        var terrain = Assert.Single(packet.MatchTick.Robots).Terrain;
+        Assert.Equal(9u, terrain.Awards);
+        Assert.Equal(-34, terrain.LastCard);
+        Assert.Equal(33, terrain.StartCard);
+        Assert.Equal(0.625, terrain.Elapsed);
+        Assert.True(terrain.Middle);
+        Assert.Equal(11.25, terrain.RoadCooldown);
+        Assert.Equal(2u, packet.MatchTick.RobotBuffs[0].SourceId);
+        Assert.Equal("custom", packet.MatchTick.RobotBuffs[1].CustomSource);
+        Assert.Equal(bytes, packet.ToByteArray());
+    }
+
+    [Fact]
     public void MatchHandoverRetainsAwardHistoryAndCoolingProgress()
     {
         var bytes = Convert.FromHexString("9A031E7A080807E80107880303BA01026802C201026801A903000000000000B03F");

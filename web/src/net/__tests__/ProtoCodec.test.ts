@@ -44,6 +44,17 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     expect(decodeEnvelope(sight).sightState?.muzzleSpeed).toBe(16.5000001);
   });
 
+  it('shares the sparse terrain checkpoint and distinct buff origins with C#', () => {
+    const terrain = { awards: 9, lastCard: -34, startCard: 33, elapsed: 0.625, middle: true, roadCooldown: 11.25 };
+    const matchTick = {
+      robots: [{ robotId: 103, terrain }],
+      robotBuffs: [{ robotId: 103, sourceId: 2 }, { robotId: 103, customSource: 'custom' }],
+    };
+    const bytes = Uint8Array.from('9A03357A1F08679A041A08091043184221000000000000E43F28013100000000008026408201040867480282010A08675206637573746F6D'.match(/../g)!, pair => parseInt(pair, 16));
+    expect(encodeEnvelope({ matchTick })).toEqual(bytes);
+    expect(decodeEnvelope(bytes).matchTick).toMatchObject(matchTick);
+  });
+
   it('shares credited tiers, sentry minutes, XP tenths and the next cooling step with C#', () => {
     const matchTick = {
       robots: [{ robotId: 7, experienceTenths: 7, sentryMinutesCollected: 3 }],

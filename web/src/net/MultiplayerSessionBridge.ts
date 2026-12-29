@@ -6,6 +6,7 @@ import { getRandomBytes } from '@/identity/cryptoPrimitives';
 import type { ArmorHitEvent0x0206, ProjectileInstance } from '@/sim/combat/BallisticsEngine';
 import type { RemoteRobotMotionTarget } from '@/sim/physics/KinematicFallbackWorld';
 import type { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
+import { buffSourceId } from '@/sim/referee/refereeTerrainSync';
 import type { ShotPolicy, WebLocalSession, WebMatchSnapshot } from '@/sim/WebLocalSession';
 import {
   AmmoType,
@@ -80,8 +81,12 @@ export function buildMatchTickFromSnapshot(
   const robots: NonNullable<MatchTickMsg['robots']> = snap.robots.map((r) => {
     const internal = ref?.getRobotInternal(r.robotId);
     const experienceTenths = u32(r.experience * 10);
-    for (const b of r.buffs) {
+    for (const b of internal?.buffs ?? r.buffs) {
+      const source = 'source' in b && typeof b.source === 'string' ? b.source : '';
+      const sourceId = buffSourceId(source);
       robotBuffs.push({
+        sourceId,
+        ...(!sourceId && source ? { customSource: source.slice(0, 64) } : {}),
         robotId: r.robotId,
         buffKind: b.kind,
         value: b.value,
@@ -94,6 +99,7 @@ export function buildMatchTickFromSnapshot(
     }
     return {
       robotId: u32(r.robotId),
+      terrain: ref?.getTerrainState(r.robotId),
       hp: i32(r.hp),
       maxHp: i32(r.maxHp),
       heatLimit: i32(r.heatLimit),

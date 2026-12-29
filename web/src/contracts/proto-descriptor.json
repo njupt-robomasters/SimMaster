@@ -1362,6 +1362,10 @@
               "type": "uint32",
               "id": 66
             },
+            "terrain": {
+              "type": "TerrainSyncState",
+              "id": 67
+            },
             "rfidMask_1": {
               "type": "uint32",
               "id": 10
@@ -1385,6 +1389,34 @@
               9
             ]
           ]
+        },
+        "TerrainSyncState": {
+          "fields": {
+            "awards": {
+              "type": "uint32",
+              "id": 1
+            },
+            "lastCard": {
+              "type": "sint32",
+              "id": 2
+            },
+            "startCard": {
+              "type": "sint32",
+              "id": 3
+            },
+            "elapsed": {
+              "type": "double",
+              "id": 4
+            },
+            "middle": {
+              "type": "bool",
+              "id": 5
+            },
+            "roadCooldown": {
+              "type": "double",
+              "id": 6
+            }
+          }
         },
         "TeamStats": {
           "oneofs": {
@@ -1865,6 +1897,14 @@
             "outpostSide": {
               "type": "uint32",
               "id": 8
+            },
+            "sourceId": {
+              "type": "uint32",
+              "id": 9
+            },
+            "customSource": {
+              "type": "string",
+              "id": 10
             }
           }
         },

@@ -92,8 +92,19 @@ message RobotMatchStatus {
   uint32 respawn_count = 65;
   // During a buyback, field 63 is the effective limit capped at 200 W.
   uint32 base_chassis_power_limit_watts = 66;
+  TerrainSyncState terrain = 67;
   uint32 rfid_mask_1 = 10;
   uint32 rfid_mask_2 = 11;
+}
+
+// Only sent for robots with a claimed award, active RFID card, crossing or cooldown.
+message TerrainSyncState {
+  uint32 awards = 1; // Bits 0..3: road, high ground, tunnel and sniper point.
+  sint32 last_card = 2; // Signed (route * 16 + zone kind), zero for no card.
+  sint32 start_card = 3;
+  double elapsed = 4; // Seconds since the crossing began.
+  bool middle = 5;
+  double road_cooldown = 6; // Remaining seconds, independent of the local clock.
 }
 
 message TeamStats {
@@ -214,6 +225,8 @@ message RobotBuffSnapshot {
   float total_duration_seconds = 6;
   bool sustained_active = 7;
   uint32 outpost_side = 8; // 0 unspecified, 1 red half, 2 blue half. Identifies which tower grants healing during RFID grace.
+  uint32 source_id = 9; // Specific buff origin within source_code. See refereeTerrainSync.ts.
+  string custom_source = 10; // Used only for a non-standard origin.
 }
 
 message TerritoryControlState {

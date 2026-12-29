@@ -377,7 +377,17 @@ export interface RoomPongMsg {
   pingSeq?: number;
 }
 
+export interface TerrainSyncState {
+  awards?: number;
+  lastCard?: number;
+  startCard?: number;
+  elapsed?: number;
+  middle?: boolean;
+  roadCooldown?: number;
+}
+
 export interface RobotMatchStatusMsg {
+  terrain?: TerrainSyncState;
   robotId?: number;
   hp?: number;
   maxHp?: number;
@@ -513,6 +523,8 @@ export interface RobotBuffSnapshotMsg {
   totalDurationSeconds?: number;
   sustainedActive?: boolean;
   outpostSide?: number;
+  sourceId?: number;
+  customSource?: string;
 }
 
 export interface TerritoryControlStateMsg {
