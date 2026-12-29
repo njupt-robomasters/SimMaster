@@ -40,7 +40,9 @@ export class RenderProtocolClient {
   private appearance: RobotAppearanceConfig = {};
   private rayFallback?: string;
   private initialCamera = '';
-  private initialMode = 0;
+  private viewMode = 0;
+  private preview = false;
+  private skipThrough = 0;
   private submittedAt = 0;
   private lastTick = 0;
   private lastProgress = 0;
@@ -186,7 +188,9 @@ export class RenderProtocolClient {
         if (this.presented) break;
         const { stage, progress, current, total, coldCompile, label } = event.params;
         this.publish({
-          startupStage: stage, startupProgress: progress, startupCurrent: current ?? null,
+          // Loading is complete only when our own canvas has consumed the matching readback.
+          startupStage: stage === 'ready' ? 'first_frame' : stage,
+          startupProgress: progress, startupCurrent: current ?? null,
           startupTotal: total ?? null, startupColdCompile: coldCompile ?? null, startupMessage: label ?? null,
         });
         break;
@@ -253,7 +257,8 @@ export class RenderProtocolClient {
       this.acknowledged = image.cameraSeq;
       this.lastProgress = now;
     }
-    if (this.presented && this.cameraSeq > this.acknowledged && now - this.lastProgress > READBACK_TIMEOUT_MS) {
+    const congested = socket.bufferedAmount > MAX_BUFFERED_BYTES;
+    if (this.presented && (congested || this.cameraSeq > this.acknowledged) && now - this.lastProgress > READBACK_TIMEOUT_MS) {
       throw new Error('Native render readback timeout');
     }
     // The promised first SRF2 must be acknowledged before a newer pose may replace it.
@@ -268,11 +273,16 @@ export class RenderProtocolClient {
       this.acknowledged = this.cameraSeq;
       image = null;
     }
-    if (!this.presented && image && (
-      frame.cameraMode !== this.initialMode ||
-      (this.cameraSeq === 1 && now - this.submittedAt > 100 &&
-       this.initialCamera !== cameraKey(frame, this.quality.previewAimbotCamera))
-    )) {
+    if (this.arena !== frame.arenaId || this.venue !== frame.venueId ||
+        this.viewMode !== frame.cameraMode || this.preview !== this.quality.previewAimbotCamera) {
+      // Still count old views towards flow control, but never reveal one for the incoming view.
+      this.skipThrough = this.cameraSeq;
+      this.viewMode = frame.cameraMode;
+      this.preview = this.quality.previewAimbotCamera;
+    }
+    if (image && image.cameraSeq <= this.skipThrough) image = null;
+    if (!this.presented && image && this.cameraSeq === 1 && now - this.submittedAt > 100 &&
+        this.initialCamera !== cameraKey(frame, this.preview)) {
       // First load can take seconds. Catch up once to the live orbit/vehicle before revealing.
       image = null;
     }
@@ -281,7 +291,7 @@ export class RenderProtocolClient {
       this.venue = frame.venueId;
       this.dirty = true;
     }
-    if (this.cameraSeq - this.acknowledged >= MAX_OUTSTANDING || socket.bufferedAmount > MAX_BUFFERED_BYTES) {
+    if (this.cameraSeq - this.acknowledged >= MAX_OUTSTANDING || congested) {
       return image;
     }
     if (!this.cameraSeq) {
@@ -301,7 +311,6 @@ export class RenderProtocolClient {
       this.settingsKey = key;
     }
     if (!this.presented) {
-      this.initialMode = frame.cameraMode;
       this.submittedAt = now;
     }
     if (this.cameraSeq === this.acknowledged) this.lastProgress = now;

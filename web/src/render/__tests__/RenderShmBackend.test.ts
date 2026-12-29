@@ -73,6 +73,8 @@ describe('Render Protocol v2', () => {
       startupStage: 'shaders', startupProgress: 0, startupCurrent: 0, startupTotal: 8, startupColdCompile: true,
     });
     expect(peer.host.warn).toHaveBeenCalledWith('adapter', expect.stringContaining(gpu.id));
+    peer.notify('load.progress', { stage: 'ready', progress: 1 });
+    expect(latest().startupStage).toBe('first_frame');
     for (const [epoch, seq] of [[peer.init.switchEpoch + 1, 1], [peer.init.switchEpoch, 2], [peer.init.switchEpoch, 0]]) {
       peer.image(seq, epoch);
       render();
@@ -108,6 +110,78 @@ describe('Render Protocol v2', () => {
     peer.image(2);
     render();
     expect(backend.hasPresentedFrame()).toBe(true);
+    backend.dispose();
+  });
+
+  it('waits for the requested camera when the preview changes in the first display interval', async () => {
+    const { peer, backend, render, frame, ctx } = await setup();
+    frame.industrialCamera = frame.mainCamera;
+    render();
+    peer.ready();
+    peer.image();
+    backend.setQuality({ ...DEFAULT_RENDER_QUALITY, previewAimbotCamera: true });
+    render();
+    expect(backend.hasPresentedFrame()).toBe(false);
+    expect(ctx.putImageData).not.toHaveBeenCalled();
+    expect(peer.commands('settings.apply')[0].previewAimbotCamera).toBe(true);
+    peer.image(2);
+    render();
+    expect(backend.hasPresentedFrame()).toBe(true);
+    backend.dispose();
+  });
+
+  it('does not report the previous map or venue as ready while its final readback is in flight', async () => {
+    const { peer, backend, render, frame, ctx } = await setup();
+    render();
+    peer.ready();
+    peer.image();
+    render();
+    expect(backend.hasPresentedFrame()).toBe(true);
+    const nextArena = 'rmul2027_3v3';
+    await backend.loadArena(nextArena, frame.venueId);
+    peer.image(2);
+    render();
+    expect(backend.hasPresentedFrame()).toBe(false);
+    expect(peer.commands('arena.load')).toHaveLength(0);
+    frame.arenaId = nextArena;
+    render();
+    expect(backend.hasPresentedFrame()).toBe(false);
+    expect(ctx.putImageData).toHaveBeenCalledOnce();
+    expect(peer.commands('arena.load')).toEqual([{ arenaId: nextArena }]);
+    peer.image(3);
+    render();
+    expect(backend.hasPresentedFrame()).toBe(true);
+    expect(backend.getStats().activeArenaId).toBe(nextArena);
+    await backend.loadArena(nextArena, 'none');
+    frame.venueId = 'none';
+    peer.image(4);
+    render();
+    expect(backend.hasPresentedFrame()).toBe(false);
+    expect(peer.commands('settings.apply').at(-1)?.venueId).toBe('none');
+    peer.image(5);
+    render();
+    expect(backend.hasPresentedFrame()).toBe(true);
+    expect(ctx.putImageData).toHaveBeenCalledTimes(3);
+    backend.dispose();
+  });
+
+  it('times out a stuck write queue even when the last submitted camera was acknowledged', async () => {
+    const { peer, backend, render } = await setup();
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(1);
+    render();
+    peer.ready();
+    peer.image();
+    peer.bufferedAmount = 1024 * 1024;
+    render();
+    // A suspended tab should not trip the watchdog.
+    clock.mockReturnValue(100_000);
+    render();
+    for (let i = 1; i <= 10; ++i) {
+      clock.mockReturnValue(100_000 + i * 1_000);
+      render();
+    }
+    clock.mockReturnValue(110_001);
+    expect(render).toThrow('readback timeout');
     backend.dispose();
   });
 

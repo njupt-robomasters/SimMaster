@@ -36,6 +36,8 @@ export class RenderShmBackend implements IRenderBackend {
   private physical = this.size;
   private appearance: RobotAppearanceConfig = {};
   private arena = '';
+  private venue = '';
+  private waitingFor?: { arenaId: string; venueId: string };
   private lastFrameMs = 0;
   private intervalMs = 0;
   private presented = 0;
@@ -69,9 +71,9 @@ export class RenderShmBackend implements IRenderBackend {
     }
   }
 
-  async loadArena(arenaId: string, _venueId: string): Promise<void> {
-    // The next frame commits the arena and camera together, even if a second load wins meanwhile.
-    this.arena = arenaId;
+  async loadArena(arenaId: string, venueId: string): Promise<void> {
+    // Keep the outgoing pixels until the requested scene and its camera have been read back together.
+    this.waitingFor = this.arena === arenaId && this.venue === venueId ? undefined : { arenaId, venueId };
   }
 
   async ensureRobotModel(profileId: string): Promise<void> {
@@ -97,7 +99,7 @@ export class RenderShmBackend implements IRenderBackend {
   }
 
   hasPresentedFrame(): boolean {
-    return !this.failure && !this.lifetime.signal.aborted && this.presented > 0 &&
+    return !this.waitingFor && !this.failure && !this.lifetime.signal.aborted && this.presented > 0 &&
       !this.replay && (!this.blitter || this.blitter.ready);
   }
 
@@ -127,6 +129,7 @@ export class RenderShmBackend implements IRenderBackend {
   render(frame: RenderFrameState): void {
     if (this.lifetime.signal.aborted || !this.protocol) return;
     if (this.failure) throw this.failure;
+    if (this.waitingFor && (frame.arenaId !== this.waitingFor.arenaId || frame.venueId !== this.waitingFor.venueId)) return;
     const upload = this.blitter ? this.blitter.beginUpload(this.replay) : { replayIfNoNew: false };
     if (!upload) return;
     const image = this.protocol.tick(frame, this.size, upload, this.blitter ? this.canvas : undefined);
@@ -140,6 +143,8 @@ export class RenderShmBackend implements IRenderBackend {
     }
     this.replay = false;
     this.arena = frame.arenaId;
+    this.venue = frame.venueId;
+    this.waitingFor = undefined;
     const now = performance.now();
     if (this.presented && now > this.lastFrameMs) {
       const dt = now - this.lastFrameMs;
