@@ -100,7 +100,11 @@ export class RenderShmBackend implements IRenderBackend {
 
   hasPresentedFrame(): boolean {
     return !this.waitingFor && !this.failure && !this.lifetime.signal.aborted && this.protocol?.hasCurrentView === true &&
-      !this.replay && (!this.blitter || this.blitter.ready);
+      !this.isPresentationLost();
+  }
+
+  isPresentationLost(): boolean {
+    return !!this.blitter && (this.replay || !this.blitter.ready);
   }
 
   onDeviceLost(listener: (error: Error) => void): () => void {

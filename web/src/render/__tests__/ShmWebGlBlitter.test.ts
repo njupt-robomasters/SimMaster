@@ -39,7 +39,7 @@ function createSurface(direct = true) {
     const stamp = (BigInt(peer.init.switchEpoch) << 32n) | BigInt(seq);
     poll.mockReturnValueOnce({ width, height, textureUploaded: true, format, timestampNs: String(stamp) });
   };
-  return { gl, canvas, backend, init, render, drawImage, frozen, peer, poll, open, close, publish };
+  return { gl, canvas, backend, frame, init, render, drawImage, frozen, peer, poll, open, close, publish };
 }
 
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -88,10 +88,12 @@ it('blocks reads while lost, then recreates all resources before replaying the d
   expect(loss.defaultPrevented).toBe(true);
   render();
   expect(backend.hasPresentedFrame()).toBe(false);
+  expect(backend.isPresentationLost()).toBe(true);
   expect(backend.drawLastFrameToCanvas(frozen)).toBe(false);
   expect(poll).toHaveBeenCalledOnce();
   gl.isContextLost.mockReturnValue(false);
   canvas.dispatchEvent(new Event('webglcontextrestored'));
+  expect(backend.isPresentationLost()).toBe(true);
   publish(1);
   render();
   expect(poll).toHaveBeenLastCalledWith(expect.any(String),
@@ -100,6 +102,7 @@ it('blocks reads while lost, then recreates all resources before replaying the d
   expect(gl.linkProgram).toHaveBeenCalledTimes(2);
   expect(gl.drawArrays).toHaveBeenCalledTimes(2);
   expect(backend.hasPresentedFrame()).toBe(true);
+  expect(backend.isPresentationLost()).toBe(false);
   backend.dispose();
   expect(gl.deleteTexture).toHaveBeenCalledOnce();
   expect(gl.deleteVertexArray).toHaveBeenCalledOnce();
@@ -122,5 +125,22 @@ it('allocates a fresh texture for a WS readback after context restoration', asyn
   render();
   expect(gl.texImage2D).toHaveBeenCalledTimes(2);
   expect(gl.texSubImage2D).toHaveBeenCalledOnce();
+  backend.dispose();
+});
+
+it('distinguishes an in-flight camera change from a lost presentation context', async () => {
+  const { backend, frame, init, render, publish } = createSurface();
+  await init();
+  publish(1);
+  render();
+  expect(backend.hasPresentedFrame()).toBe(true);
+  frame.viewedRobotId = 103;
+  publish(2);
+  render();
+  expect(backend.hasPresentedFrame()).toBe(false);
+  expect(backend.isPresentationLost()).toBe(false);
+  publish(3);
+  render();
+  expect(backend.hasPresentedFrame()).toBe(true);
   backend.dispose();
 });
