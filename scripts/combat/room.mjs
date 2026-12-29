@@ -12,6 +12,7 @@ export { LocalEngineClient } from '@/net/LocalEngineClient';
 export { DEFAULT_TURN_CONFIG, TurnCredentialResolver } from '@/net/TurnCredentialResolver';
 export { MultiplayerSessionBridge } from '@/net/MultiplayerSessionBridge';
 export { UnifiedMultiplayerManager } from '@/net/UnifiedMultiplayerManager';
+export { isMigrationFrame } from '@/net/HostMigrationController';
 export { AmmoType, decodeEnvelope } from '@/net/ProtoCodec';
 export { createFullMeshWebRtcBus, MemoryStorage } from '@/net/__tests__/roomBus';
 `;
@@ -48,7 +49,8 @@ async function floorTraffic(m, host, guests, nowFn, advance) {
   const totals = () => ({ packets: 0, contacts: 0, bytes: 0, largest: 0 });
   const source = totals(), forwarded = totals();
   const observe = (manager, hop) => countCalls(manager, 'sendRawChannelBytes', (ch, bytes) => {
-    if (ch !== 1) return;
+    // Ch1 also carries reachability gossip during host migration and teardown.
+    if (ch !== 1 || m.isMigrationFrame(bytes)) return;
     const batch = m.decodeEnvelope(bytes).restingShots;
     if (!batch) return;
     hop.packets++;
