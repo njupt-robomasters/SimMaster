@@ -34,7 +34,7 @@ export interface RenderShmPollOptions {
   textureHeight?: number;
 }
 
-type SavePreference = (preference: GpuPreference) => Promise<{ ok: boolean; relaunching?: boolean }>;
+type SavePreference = (preference: GpuPreference) => Promise<{ ok: boolean; relaunching?: boolean; cancelled?: boolean }>;
 
 export interface DesktopRoomExitRequest {
   id: number;
