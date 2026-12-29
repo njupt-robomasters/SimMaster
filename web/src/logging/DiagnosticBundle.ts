@@ -65,7 +65,7 @@ export function buildDiagnosticBundle({
   const exportedAtIso = new Date(Number.isFinite(nowMs) ? nowMs : Date.now()).toISOString();
   const privacy = new DiagnosticPrivacy();
   const runtime = redactSensitiveData(runtimeState);
-  privacy.index(rawRecords, [runtime, labels]);
+  privacy.index(rawRecords, [runtime, labels, localEngineLogs]);
   const sanitizedRuntimeState = privacy.value(runtime);
   const records = rawRecords.map(record => privacy.record(record));
 
@@ -139,7 +139,7 @@ export function buildDiagnosticBundle({
     ['state/environment.json', environmentJson],
     ['state/runtime-state.json', runtimeStateJson],
     ['state/asset-cache.json', assetCacheJson],
-    ['state/samples.json', safeJsonStringify(privacy.value(samples), 2)],
+    ['state/samples.json', safeJsonStringify(privacy.value(samples, false), 2)],
   );
 
   const includedFiles = ['summary.md', ...fileEntries.map(([name]) => name)];
