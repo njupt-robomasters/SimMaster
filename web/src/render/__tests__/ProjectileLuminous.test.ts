@@ -6,7 +6,7 @@ import { ProjectileTrailRenderer, RADIUS_17MM_M, RADIUS_42MM_M } from '../Projec
 
 function projectile(id: number, caliberMm: 17 | 42, luminous: boolean, isResting = false): RenderProjectileState {
   return {
-    id, caliberMm, luminous, isResting,
+    id, caliberMm, luminous, isResting, ageSeconds: 0.05,
     position: { x: 1, y: id * 0.1, z: 0.5 },
     velocity: { x: isResting ? 0 : 16, y: 0, z: 0 },
   };

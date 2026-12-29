@@ -213,6 +213,8 @@ export const RESTING_PROJECTILE_BUDGET = { 17: 768, 42: 256 } as const;
 
 export interface RenderProjectileState {
   id: number;
+  /** Simulated time since launch at this position. Zero is the muzzle, before any flight. */
+  ageSeconds: number;
   caliberMm: 17 | 42;
   /** UV phosphor for 17 mm and translucent luminous 42 mm ammunition. */
   luminous: boolean;

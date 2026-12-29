@@ -141,7 +141,8 @@ try {
       gimbalYawRad: 0, gimbalPitchRad: 0, hp: 250, maxHp: 400, hpRatio: .625,
       respawnProgress: 0, joints: { gimbal_pitch: .2 } }],
     projectiles: [42, 17, 42].map((caliberMm, i) => ({
-      caliberMm, luminous: i !== 2, position: v(origin - .75, .20 - i * .09, .869), velocity: v(0, 0, 0),
+      caliberMm, ageSeconds: 0, luminous: i !== 2, position: v(origin - .75, .20 - i * .09, .869),
+      velocity: v(0, i === 0 ? 10 : 0, 0),
     })), props: {},
   };
   const encoder = new RenderFrameEncoder();
@@ -185,6 +186,7 @@ try {
     return hi - lo + 1;
   }
   const large = diameter(228), small = diameter(341), white = rgb(454);
+  assert.ok(!glow(287), 'Zero-age projectile left a trail behind the muzzle');
   assert.ok(large >= 48 && large <= 58 && small >= 18 && small <= 25);
   assert.ok(Math.min(...white) >= 140 && Math.max(...white) - Math.min(...white) < 20);
   console.log({ large, small, luminousRgb: rgb(228), whiteRgb: white });
@@ -297,12 +299,12 @@ try {
     const balls = frame.projectiles;
     settings.mainImaging = { ispProfile: 'custom', autoExposure: false, exposureMs: 10, gainDb: 4, delayMs: 40 };
     call('settings.apply', settings);
-    frame.projectiles = [{ ...balls[0], velocity: v(0, 10, 0) }];
+    frame.projectiles = [{ ...balls[0], ageSeconds: .01 }];
     send(encoder.encode(frame, epoch, 3), true);
     const moving = await receive(smfb);
     assert.equal(moving.readBigUInt64LE(16), stamp(3));
     const streak = moving.subarray(32);
-    assert.ok(!glow(287) && glow(287, streak) && !glow(170, streak), 'Exposure trail direction or length');
+    assert.ok(glow(287, streak) && !glow(170, streak), 'Exposure trail direction or length');
     png('motion', streak, width, height);
     frame.projectiles = balls;
     settings.mainImaging = { ispProfile: 'clean' };
@@ -332,7 +334,7 @@ try {
     frame.robots = [];
     camera.position = v(-1.2, 0, .95);
     camera.target = v(0, 0, .50);
-    frame.projectiles = [{ caliberMm: 42, luminous: false, position: v(-.75, 0, .87), velocity: v(0, 0, 0) }];
+    frame.projectiles = [{ caliberMm: 42, ageSeconds: .05, luminous: false, position: v(-.75, 0, .87), velocity: v(0, 0, 0) }];
     send(encoder.encode(frame, epoch, 5), true);
     const third = await receive(smfb);
     assert.equal(third.readBigUInt64LE(16), stamp(5));

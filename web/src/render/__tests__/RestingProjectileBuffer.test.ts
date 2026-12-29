@@ -5,7 +5,7 @@ import { MAX_HEAVY_RESTING_INSTANCES, ProjectileTrailRenderer } from '../Project
 
 function pellet(id: number, caliberMm: 17 | 42, luminous = true): RenderProjectileState {
   return {
-    id, caliberMm, luminous, isResting: true,
+    id, caliberMm, luminous, isResting: true, ageSeconds: 0.5,
     position: { x: id / 10, y: 0.2, z: 0.1 },
     velocity: { x: 0, y: 0, z: 0 },
   };

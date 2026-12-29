@@ -38,6 +38,7 @@ export function createSampleFrame(arenaId = 'rmuc2027_7v7'): RenderFrameState {
       {
         id: 1,
         caliberMm: 17,
+        ageSeconds: 0.05,
         luminous: true,
         position: { x: 2, y: 0, z: 0.5 },
         velocity: { x: 24, y: 0, z: 0 },

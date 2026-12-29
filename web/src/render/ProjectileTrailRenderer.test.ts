@@ -40,6 +40,7 @@ const LIVE_BLOOM_THRESHOLD_REF = 2.55;
 function makeProjectile(overrides: Partial<RenderProjectileState> = {}): RenderProjectileState {
   return {
     id: 1,
+    ageSeconds: 0.05,
     caliberMm: 17,
     luminous: overrides.caliberMm !== 42,
     position: { x: 2.0, y: 0.0, z: 0.5 },
@@ -69,6 +70,33 @@ function readInstanceColor(mesh: THREE.InstancedMesh, index: number): THREE.Colo
 }
 
 describe('ProjectileTrailRenderer', () => {
+  it.each([17, 42] as const)('clips %i mm trails to flight before the first observed frame', (caliberMm) => {
+    const renderer = new ProjectileTrailRenderer(new THREE.Scene());
+    const camera = new THREE.Vector3();
+    const ball = caliberMm === 17 ? renderer.flyingBallMesh : renderer.heavyFlyingBallMesh;
+    const trail = caliberMm === 17 ? renderer.streakMesh : renderer.heavyStreakMesh;
+    const shot = makeProjectile({ caliberMm, ageSeconds: 0 });
+    renderer.update([shot], camera, 0);
+    expect(ball.geometry.instanceCount).toBe(1);
+    expect(trail.geometry.instanceCount).toBe(0);
+    renderer.update([shot], camera, 50);
+    expect(trail.geometry.instanceCount).toBe(0);
+    shot.ageSeconds = 0.001;
+    shot.position.x += 0.0239;
+    renderer.update([shot], camera, 66);
+    expect(trail.geometry.instanceCount).toBe(1);
+    expect(decomposeInstance(trail, 0).scale.y).toBeCloseTo(0.0239, 5);
+    // Re-entry sees one actual millisecond. The 35 mm minimum must not invent distance.
+    renderer.reset();
+    renderer.update([shot], camera, 500);
+    expect(decomposeInstance(trail, 0).scale.y).toBeCloseTo(0.024, 5);
+    renderer.update([], camera, 510);
+    shot.ageSeconds = 0;
+    renderer.update([shot], camera, 520);
+    expect(trail.geometry.instanceCount).toBe(0);
+    renderer.dispose();
+  });
+
   it('has ZERO muzzle-flash mesh, keeps InstancedMesh.count permanently fixed at capacity (WebGPU UBO-freeze guard), and zero-scales inactive slots', () => {
     const scene = new THREE.Scene();
     const renderer = new ProjectileTrailRenderer(scene);
@@ -314,7 +342,7 @@ describe('ProjectileTrailRenderer', () => {
     const speed = Math.hypot(velMj.x, velMj.y, velMj.z);
     const expectedDir = mujocoDirToThree(velMj).normalize();
 
-    // Frame 1 (birth): ~0.374m uniform capsule streak right out of muzzle, flush with ball radius
+    // First observed after 50 ms in flight. The full shutter fits behind this ball.
     const p1 = makeProjectile({ id: 21, position: { x: 2.0, y: 1.0, z: 0.6 }, velocity: velMj });
     renderer.update([p1], camPos, 1000);
 
@@ -386,9 +414,7 @@ describe('ProjectileTrailRenderer', () => {
     expect(texData[midIdx + 3]).toBeGreaterThanOrEqual(220);
     expect(texData[texData.length - 1]).toBe(255);
 
-    // FPV near-camera guard: CAMERA_NEAR_MARGIN_M = 0.055 keeps shots ahead of lens without
-    // zeroing close-range tunnel_sentry frame-0 streaks (muzzle 0.070m ahead of FPV camera),
-    // while a perpendicular shot passing 5m away is NOT falsely clipped.
+    // Clip in-flight shots approaching the lens without cutting a distant crossing shot.
     expect(CAMERA_NEAR_MARGIN_M).toBeCloseTo(0.055, 6);
     const fpvCam = new THREE.Vector3(0, 0.5, 0);
     const nearShot = makeProjectile({
@@ -398,7 +424,7 @@ describe('ProjectileTrailRenderer', () => {
     });
     const sentryMuzzleShot = makeProjectile({
       id: 79,
-      position: { x: 0.07, y: 0.0, z: 0.48 }, // tunnel_sentry muzzle 0.070m ahead of FPV lens at high FPS
+      position: { x: 0.07, y: 0.0, z: 0.48 },
       velocity: { x: 24.0, y: 0.0, z: 0.0 },
     });
     const distantCrossShot = makeProjectile({
@@ -413,7 +439,7 @@ describe('ProjectileTrailRenderer', () => {
     const sentryStreak = decomposeInstance(renderer.streakMesh, 1);
     const farStreak = decomposeInstance(renderer.streakMesh, 2);
     expect(nearStreak.scale.y).toBeCloseTo(0.22 - CAMERA_NEAR_MARGIN_M, 3); // tail clamped >= 0.055m ahead of lens
-    expect(sentryStreak.scale.y).toBeCloseTo(0.07 - CAMERA_NEAR_MARGIN_M, 3); // frame-0 streak > 0 (0.015m)
+    expect(sentryStreak.scale.y).toBeCloseTo(0.07 - CAMERA_NEAR_MARGIN_M, 3);
     expect(sentryStreak.scale.y).toBeGreaterThan(0.01);
     expect(farStreak.scale.y).toBeCloseTo(24.0 / 60, 3); // distant cross-shot keeps full 0.40m capsule
 

@@ -3,6 +3,21 @@ import { RenderFrameEncoder, RENDER_FRAME_MAGIC } from '../RenderFrameEncoder';
 import { createSampleFrame } from './renderFrameFixture';
 
 describe('SRF2 scene data', () => {
+  it('preserves velocity and limits the exposure to simulated flight in the projectile flags', () => {
+    const encoder = new RenderFrameEncoder();
+    const frame = createSampleFrame();
+    frame.robots = [];
+    const shot = frame.projectiles[0];
+    const offset = 24 + 48 + 4;
+    for (const [i, age] of [0, 0.001, 0.016, 0.05, 4].entries()) {
+      shot.ageSeconds = age;
+      shot.luminous = i % 2 === 0;
+      const bytes = encoder.encode(frame, 1, i + 1);
+      expect(bytes[offset + 3]).toBe([1, 2, 33, 100, 101][i]);
+      expect(new DataView(bytes.buffer, bytes.byteOffset).getFloat32(offset + 16, true)).toBe(24);
+    }
+  });
+
   it('carries the first full camera, sensor and named joints as Z-up floats', () => {
     const frame = createSampleFrame();
     frame.industrialCamera = { ...frame.mainCamera, fovDeg: 55 };

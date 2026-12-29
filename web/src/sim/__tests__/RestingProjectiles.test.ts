@@ -36,9 +36,11 @@ describe('Resting projectile display budget', () => {
     expect(oldest.isExpired).toBe(false);
     expect(active[0]).toBe(oldest);
     const flying = engine.spawnProjectile(103, vec3(1, 1, 1), vec3(1, 0, 0), 24);
+    const muzzle = engine.getRenderProjectiles()[0];
     expect(engine.hasFlyingProjectiles).toBe(true);
     engine.step(0.01, [], bounds);
-    expect(engine.getRenderProjectiles()[0]).toMatchObject({ id: flying.id, isResting: false });
+    expect(muzzle.ageSeconds).toBe(0);
+    expect(engine.getRenderProjectiles()[0]).toMatchObject({ id: flying.id, isResting: false, ageSeconds: flying.ageSeconds });
     expect(flying.position.x).toBeGreaterThan(1);
     expect(oldest.restingAgeSeconds).toBeCloseTo(0.01);
     engine.clear();

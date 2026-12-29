@@ -167,13 +167,15 @@ void FrameDecoder::decode(std::string_view payload, uint32_t epoch, FrameState &
         if ((caliber != 17 && caliber != 42) || (slot != 0xffff && slot >= resting))
             throw std::invalid_argument("Invalid SRF2 projectile");
         ProjectileRenderState p;
-        const auto luminous = r.get<uint8_t>();
-        if (luminous > 1) throw std::invalid_argument("Invalid SRF2 phosphor flag");
-        p.luminous = luminous != 0;
+        const auto flags = r.get<uint8_t>();
+        const auto flightMs = flags >> 1;
+        if (flightMs > 50 || (slot != 0xffff && flightMs != 0))
+            throw std::invalid_argument("Invalid SRF2 projectile exposure");
+        p.luminous = (flags & 1) != 0;
         p.radius = caliber == 42 ? .02125f : .0084f;
         p.position = r.vec();
         p.sleeping = slot != 0xffff;
-        p.ageSeconds = p.sleeping ? .5f : .05f;
+        p.ageSeconds = p.sleeping ? .5f : flightMs * .001f;
         if (p.sleeping) {
             if (assigned[slot]) throw std::invalid_argument("Repeated SRF2 resting slot");
             assigned.set(slot);

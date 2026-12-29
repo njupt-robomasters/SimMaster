@@ -4,7 +4,7 @@ import type { ProjectileInstance } from './ballisticKinematics';
 function snapshot(p: ProjectileInstance, luminous42mm: boolean): RenderProjectileState {
   const heavy = p.ammoType === '42mm';
   return {
-    id: p.id, caliberMm: heavy ? 42 : 17, luminous: !heavy || luminous42mm,
+    id: p.id, ageSeconds: p.ageSeconds, caliberMm: heavy ? 42 : 17, luminous: !heavy || luminous42mm,
     position: { ...p.position }, velocity: { ...p.velocity }, isResting: p.isResting,
   };
 }

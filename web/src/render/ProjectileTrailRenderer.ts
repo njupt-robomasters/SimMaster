@@ -262,8 +262,6 @@ export class ProjectileTrailRenderer {
   private acquireRecord(id: number): TrackedProjectile {
     const rec = this.freePool.length > 0 ? this.freePool.pop()! : this.emptyRecord();
     rec.id = id;
-    rec.ageSec = 0;
-    rec.hasPrevDir = false;
     this.trackedById.set(id, rec);
     this.activeRecords.push(rec);
     return rec;
@@ -310,12 +308,15 @@ export class ProjectileTrailRenderer {
       else _dir.set(0, 1, 0);
 
       let frameTravelM = 0;
-      if (!rec) {
-        rec = this.acquireRecord(p.id);
+      if (!rec || p.ageSeconds === 0) {
+        rec ??= this.acquireRecord(p.id);
+        rec.ageSec = 0;
+        rec.hasPrevDir = false;
         rec.glow = isEffectivelyResting ? RESTING_EMISSIVE_PEAK : FLYING_EMISSIVE_PEAK_17MM;
-        if (!isEffectivelyResting && speed > STREAK_MIN_SPEED_MPS) {
-          const stepDt = dtSec > 1e-4 ? Math.min(dtSec, SHUTTER_DT_SEC) : SHUTTER_DT_SEC;
-          const rawBirthTravel = THREE.MathUtils.clamp(speed * stepDt, STREAK_MIN_LENGTH_M, STREAK_MAX_LENGTH_M);
+        if (p.ageSeconds > 0 && !isEffectivelyResting && speed > STREAK_MIN_SPEED_MPS) {
+          // A first sighting after a dropped frame may already be in flight.
+          // Bound the inferred tail by simulated travel even below the minimum streak length.
+          const rawBirthTravel = Math.min(speed * Math.min(p.ageSeconds, SHUTTER_DT_SEC), STREAK_MAX_LENGTH_M);
           const birthTravel = clampNearCameraTailLength(rawBirthTravel, _pos, _dir, cameraPosThree);
           rec.spawnX = _pos.x - _dir.x * birthTravel;
           rec.spawnY = _pos.y - _dir.y * birthTravel;

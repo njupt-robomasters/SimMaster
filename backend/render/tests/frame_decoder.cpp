@@ -66,7 +66,7 @@ struct Packet {
         text("left_hip_joint"); add(-.25f);
         text("right_knee_joint"); add(.11f);
     }
-    Packet(uint32_t seq, bool full) {
+    Packet(uint32_t seq, bool full, uint8_t restingFlags = 0, uint8_t flightFlags = 33) {
         add(0x32465253u); add(5u); add(seq);
         add<uint8_t>(1); add<uint8_t>(full ? 1 : 0);
         add<uint16_t>(full ? 1 : 0);
@@ -79,10 +79,10 @@ struct Packet {
         add<uint16_t>(1);
         add<uint16_t>(full ? 3 : 0);
         if (full) {
-            add<uint16_t>(0); add<uint8_t>(42); add<uint8_t>(0);
+            add<uint16_t>(0); add<uint8_t>(42); add(restingFlags);
             vector(4, 2, 3);
             for (uint8_t caliber : std::array<uint8_t, 2>{17, 42}) {
-                add<uint16_t>(65535); add(caliber); add<uint8_t>(1);
+                add<uint16_t>(65535); add(caliber); add<uint8_t>(caliber == 17 ? 1 : flightFlags);
                 vector(1, 2, 3); vector(4, -5, 6);
             }
         }
@@ -178,6 +178,8 @@ int main(int argc, char **argv) try {
     check(frame.flying.at(0).radius == .0084f && frame.flying[0].luminous &&
           frame.flying.at(1).radius == .02125f && frame.flying[1].luminous, "Caliber or phosphor lost");
     check(frame.flying[1].velocity == std::array<float,3>{4,6,5}, "Wrong Z-up projectile velocity");
+    closeTo(frame.flying[0].ageSeconds, 0.f, "First muzzle frame has no trail");
+    closeTo(frame.flying[1].ageSeconds, .016f, "Trail duration from simulated flight");
     decoder.decode(next.bytes, 5, frame);
     check(frame.restingRevision == 11 && frame.resting.size() == 1 && frame.resting[0].position[0] == 4.f && frame.flying.empty(), "Delta cleared the sleeping slot");
     check(!frame.sensor && frame.robots.empty() && frame.props.base[0].opening == .45, "Delta lost props or retained stale camera");
@@ -188,6 +190,8 @@ int main(int argc, char **argv) try {
     };
     rejects(next, 5, frame); // Duplicate camera sequence.
     rejects(first, 6, {});
+    rejects(Packet(11, true, 2), 5, {}); // Resting slots cannot carry flight time.
+    rejects(Packet(11, true, 0, 102), 5, {}); // Above the 50 ms exposure budget.
     rejects(next, 5, {}); // A new resting slot requires its initial value.
     Packet broken = first;
     broken.bytes.pop_back();

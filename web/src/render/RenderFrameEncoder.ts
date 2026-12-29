@@ -125,7 +125,9 @@ export class RenderFrameEncoder {
             prior.position.x === position.x && prior.position.y === position.y && prior.position.z === position.z) continue;
         this.resting[slot] = { position: { ...position }, caliberMm: caliber, luminous };
       }
-      this.u16(slot); this.u8(caliber); this.u8(Number(luminous));
+      // SRF2 preserves velocity. Each native camera clips its own shutter to simulated flight.
+      const flightMs = shot.isResting ? 0 : Math.min(50, Math.round(shot.ageSeconds * 1000));
+      this.u16(slot); this.u8(caliber); this.u8((flightMs << 1) | Number(luminous));
       this.xyz(position);
       if (!shot.isResting) this.xyz(shot.velocity);
       ++changes;
