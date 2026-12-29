@@ -40,7 +40,8 @@ const LIVE_BLOOM_THRESHOLD_REF = 2.55;
 function makeProjectile(overrides: Partial<RenderProjectileState> = {}): RenderProjectileState {
   return {
     id: 1,
-    ammoType: '17mm',
+    caliberMm: 17,
+    luminous: overrides.caliberMm !== 42,
     position: { x: 2.0, y: 0.0, z: 0.5 },
     velocity: { x: 24.0, y: 0.0, z: 0.0 },
     isResting: false,
@@ -183,10 +184,10 @@ describe('ProjectileTrailRenderer', () => {
     const renderer = new ProjectileTrailRenderer(scene);
     const camNear = new THREE.Vector3(0, 0.5, 0);
 
-    const p17 = makeProjectile({ id: 10, ammoType: '17mm', position: { x: 1.5, y: 0, z: 0.5 } });
+    const p17 = makeProjectile({ id: 10, caliberMm: 17, position: { x: 1.5, y: 0, z: 0.5 } });
     const p42 = makeProjectile({
       id: 11,
-      ammoType: '42mm',
+      caliberMm: 42,
       position: { x: 1.8, y: 0, z: 0.5 },
       velocity: { x: 15, y: 0, z: 0 },
     });
@@ -440,11 +441,8 @@ describe('ProjectileTrailRenderer', () => {
     const renderer = new ProjectileTrailRenderer(scene);
     const camPos = new THREE.Vector3(0, 0.6, 0);
 
-    // Detection works across ammoType, explicit caliberMm, and physical radiusM >= 0.015 (airborne & resting)
-    expect(isHeavy42mmProjectile(makeProjectile({ ammoType: '17mm' }))).toBe(false);
-    expect(isHeavy42mmProjectile(makeProjectile({ ammoType: '42mm' }))).toBe(true);
-    expect(isHeavy42mmProjectile(makeProjectile({ ammoType: '17mm', caliberMm: 42 }))).toBe(true);
-    expect(isHeavy42mmProjectile(makeProjectile({ ammoType: '17mm', radiusM: 0.02125 }))).toBe(true);
+    expect(isHeavy42mmProjectile(makeProjectile({ caliberMm: 17 }))).toBe(false);
+    expect(isHeavy42mmProjectile(makeProjectile({ caliberMm: 42 }))).toBe(true);
 
     // 42mm matte-satin white dimpled golf-ball TPE PBR materials (both airborne & resting)
     const heavyFlyMat = renderer.heavyFlyingBallMesh.material as THREE.MeshStandardMaterial;
@@ -512,12 +510,12 @@ describe('ProjectileTrailRenderer', () => {
 
     // Mixed live frame: 1 flying 17mm + 1 resting 17mm + 2 flying 42mm + 2 resting 42mm
     const mixed: RenderProjectileState[] = [
-      makeProjectile({ id: 1, ammoType: '17mm', position: { x: 1.5, y: 0, z: 0.6 }, velocity: { x: 24, y: 0, z: 0 } }),
-      makeProjectile({ id: 2, ammoType: '17mm', position: { x: 1.8, y: 0.2, z: 0.0085 }, velocity: { x: 0, y: 0, z: 0 }, isResting: true }),
-      makeProjectile({ id: 3, ammoType: '42mm', caliberMm: 42, radiusM: 0.02125, position: { x: 1.6, y: -0.2, z: 0.6 }, velocity: { x: 15.5, y: 0, z: 0 } }),
-      makeProjectile({ id: 4, ammoType: '42mm', caliberMm: 42, radiusM: 0.02125, position: { x: 2.0, y: 0.1, z: 0.55 }, velocity: { x: 14.0, y: 0, z: 0 } }),
-      makeProjectile({ id: 5, ammoType: '42mm', caliberMm: 42, radiusM: 0.02125, position: { x: 1.2, y: 0.3, z: 0.02125 }, velocity: { x: 0, y: 0, z: 0 }, isResting: true }),
-      makeProjectile({ id: 6, ammoType: '42mm', caliberMm: 42, radiusM: 0.02125, position: { x: 1.4, y: -0.3, z: 0.02125 }, velocity: { x: 0, y: 0, z: 0 }, isResting: true }),
+      makeProjectile({ id: 1, caliberMm: 17, position: { x: 1.5, y: 0, z: 0.6 }, velocity: { x: 24, y: 0, z: 0 } }),
+      makeProjectile({ id: 2, caliberMm: 17, position: { x: 1.8, y: 0.2, z: 0.0085 }, velocity: { x: 0, y: 0, z: 0 }, isResting: true }),
+      makeProjectile({ id: 3, caliberMm: 42, position: { x: 1.6, y: -0.2, z: 0.6 }, velocity: { x: 15.5, y: 0, z: 0 } }),
+      makeProjectile({ id: 4, caliberMm: 42, position: { x: 2.0, y: 0.1, z: 0.55 }, velocity: { x: 14.0, y: 0, z: 0 } }),
+      makeProjectile({ id: 5, caliberMm: 42, position: { x: 1.2, y: 0.3, z: 0.02125 }, velocity: { x: 0, y: 0, z: 0 }, isResting: true }),
+      makeProjectile({ id: 6, caliberMm: 42, position: { x: 1.4, y: -0.3, z: 0.02125 }, velocity: { x: 0, y: 0, z: 0 }, isResting: true }),
     ];
 
     const heavyFlyMatBuf = renderer.heavyFlyingBallMesh.instanceMatrix.array;
@@ -575,9 +573,7 @@ describe('ProjectileTrailRenderer', () => {
       [
         makeProjectile({
           id: 99,
-          ammoType: '42mm',
           caliberMm: 42,
-          radiusM: 0.02125,
           position: { x: 3.0, y: 0, z: 0.8 },
           velocity: { x: 16.0, y: 0, z: 0 },
         }),
@@ -593,9 +589,7 @@ describe('ProjectileTrailRenderer', () => {
       [
         makeProjectile({
           id: 99,
-          ammoType: '42mm',
           caliberMm: 42,
-          radiusM: 0.02125,
           position: { x: 3.0 - 0.0636, y: 0, z: 0.8 + 0.0636 },
           velocity: { x: -5.66, y: 0, z: 5.66 },
         }),
@@ -614,9 +608,7 @@ describe('ProjectileTrailRenderer', () => {
       [
         makeProjectile({
           id: 99,
-          ammoType: '42mm',
           caliberMm: 42,
-          radiusM: 0.02125,
           position: { x: 2.2, y: 0, z: 0.02125 },
           velocity: { x: 0, y: 0, z: 0 },
           isResting: true,

@@ -72,7 +72,8 @@ function createSampleFrame(arenaId = 'rmuc2027_7v7'): RenderFrameState {
     projectiles: [
       {
         id: 1,
-        ammoType: '17mm',
+        caliberMm: 17,
+        luminous: true,
         position: { x: 2, y: 0, z: 0.5 },
         velocity: { x: 24, y: 0, z: 0 },
         isResting: false,

@@ -80,10 +80,7 @@ const _up = new THREE.Vector3(0, 1, 0);
 
 /** Reliably identifies 42mm Heavy (`重装`) projectiles across airborne & resting states. */
 export function isHeavy42mmProjectile(p: RenderProjectileState): boolean {
-  if (p.ammoType === '42mm') return true;
-  if (p.caliberMm === 42) return true;
-  if (typeof p.radiusM === 'number' && Number.isFinite(p.radiusM) && p.radiusM >= 0.015) return true;
-  return false;
+  return p.caliberMm === 42;
 }
 
 /** Two-exponential UV phosphor decay matching native render (`projectiles.hlsl:37`). */

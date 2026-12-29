@@ -1,4 +1,4 @@
-import type { RenderProjectileState, Vec3Tuple } from '@/contracts';
+import type { ArenaId, RenderProjectileState, Vec3Tuple } from '@/contracts';
 import type { RobotParameters } from '../types';
 import {
   addVec3,
@@ -31,6 +31,7 @@ import {
   PROJECTILE_42MM_CD_DIMPLED,
   PROJECTILE_42MM_DIAMETER_M,
   PROJECTILE_42MM_DRAG_FACTOR,
+  LUMINOUS_42MM_MASS_KG,
   PROJECTILE_42MM_MASS_KG,
   PROJECTILE_42MM_RADIUS_M,
   PROJECTILE_42MM_SHORE_HARDNESS_HA,
@@ -130,11 +131,21 @@ export class BallisticsEngine {
   private readonly projectiles: ProjectileInstance[] = [];
   private readonly lastArmorHitTime = new Map<string, number>();
   private arenaCollider: IArenaBallisticsCollider | null = null;
+  private luminous42mm = false;
   private nextShotId = 1;
   private simClockSec = 0;
 
   constructor(settings: Partial<BallisticsSettings> = {}) {
     this.settings = { ...DEFAULT_BALLISTICS_SETTINGS, ...settings };
+  }
+
+  configureArena(arenaId: ArenaId): void {
+    this.luminous42mm = arenaId === 'rmuc2027_7v7';
+    const settings = this.settings;
+    settings.mass42mmKg = this.luminous42mm ? LUMINOUS_42MM_MASS_KG : PROJECTILE_42MM_MASS_KG;
+    settings.dragCoefficient42mm = computeQuadraticDragFactor(
+      settings.collisionRadius42mmM, settings.mass42mmKg, settings.aerodynamicCd42mm,
+    );
   }
 
   get config(): BallisticsSettings {
@@ -396,9 +407,8 @@ export class BallisticsEngine {
       const is42 = p.ammoType === '42mm';
       return {
         id: p.id,
-        ammoType: p.ammoType,
         caliberMm: is42 ? 42 : 17,
-        radiusM: is42 ? this.settings.collisionRadius42mmM : this.settings.collisionRadius17mmM,
+        luminous: !is42 || this.luminous42mm,
         position: { ...p.position },
         velocity: { ...p.velocity },
         isResting: p.isResting,

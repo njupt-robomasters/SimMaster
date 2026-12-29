@@ -250,6 +250,7 @@ export class WebLocalSession implements ISimulationSession {
     this.propController = new ArenaPropController(this.rng);
 
     this.arenaId = options.initialArenaId ?? 'rmuc2027_7v7';
+    this.ballistics.configureArena(this.arenaId);
     this.venueId = options.initialVenueId ?? 'default_studio';
     this.localProfileId = options.initialProfileId ?? defaultSeatProfile(options.initialRobotId ?? 0);
     if (options.initialRobotId !== undefined) {
@@ -1755,6 +1756,7 @@ export class WebLocalSession implements ISimulationSession {
     this.resetLocalControl();
     if (robotId <= 0) this.controlSource = 'direct';
     this.arenaId = arenaId;
+    this.ballistics.configureArena(this.arenaId);
     this.venueId = venueId;
     this.isSpectator = robotId <= 0;
     this.localRobotId = robotId > 0 ? robotId : 0;
