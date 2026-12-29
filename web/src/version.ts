@@ -33,6 +33,9 @@ export function formatGitBuildVersion(opts: GitBuildVersionOptions): string {
   return fallback.startsWith('v') ? fallback : `v${fallback}`;
 }
 
+declare const __SIMMASTER_GIT_SHA__: string | undefined;
+export const GIT_SHA = typeof __SIMMASTER_GIT_SHA__ === 'string' ? __SIMMASTER_GIT_SHA__ : 'n/a';
+
 declare const __SIMMASTER_BUILD_DATE__: string | undefined;
 declare const __SIMMASTER_BUILD_ID__: string | undefined;
 

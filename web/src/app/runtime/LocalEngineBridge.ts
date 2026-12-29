@@ -426,7 +426,7 @@ export class LocalEngineBridge {
     this.triggerProtocolUriFn = options.triggerProtocolUri ?? defaultTriggerProtocolUri;
   }
 
-  async initLoggerEnvironment(appVersion: string): Promise<void> {
+  async initLoggerEnvironment(protocolVersion: string): Promise<void> {
     const store = useAppStore.getState();
     await offlineLogger.init().catch(() => {});
     const persistedLevel = offlineLogger.getLevel();
@@ -434,14 +434,14 @@ export class LocalEngineBridge {
       useAppStore.setState({ logLevel: persistedLevel });
     }
     offlineLogger.updateEnvironment({
-      appVersion,
+      protocolVersion,
       userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',
       platform: this.shell.getPlatformLabel(),
       isSecureContext: this.shell.isSecureContext(),
       renderBackend: store.activeRenderBackendId,
       gpuName: 'Detecting...',
       sessionMode: 'web-local',
-      webrtcPath: 'idle',
+      webrtcPath: 'n/a',
       cachedBundlesCount: 0,
     });
     const MATCH_STAGE_NAMES: Readonly<Record<number, string>> = {
@@ -522,8 +522,7 @@ export class LocalEngineBridge {
       });
 
       const unsubDeepLink = this.shell.subscribeDeepLinks((dl) => {
-        const rawUrl = dl.url ?? (dl as unknown as { raw?: string }).raw ?? '';
-        offlineLogger.info('DESKTOP', `Deep link received: ${rawUrl}`);
+        offlineLogger.info('DESKTOP', 'Deep link received');
         const rawCode = dl.params?.code ?? (dl as unknown as { code?: string | null }).code ?? '';
         const normalizedCode = rawCode.trim().toUpperCase();
         if (dl.action === 'join' && normalizedCode) {
@@ -3017,6 +3016,7 @@ export class LocalEngineBridge {
   }): Promise<{ sizeBytes: number; files: string[]; fileName: string } | null> {
     const autoDownload = options?.autoDownload ?? true;
     const notifyToast = options?.notifyToast ?? true;
+    const isEn = resolveLanguagePreference(useAppStore.getState().language) === 'en-US';
     try {
       if (autoDownload) {
         logUserAction('logs.export', { localEngine: this.localEngine.isConnected() });
@@ -3029,7 +3029,7 @@ export class LocalEngineBridge {
       if (notifyToast) {
         useAppStore
           .getState()
-          .pushToast('success', `已导出诊断日志包：${res.fileName}`, 3600, 'logs:export');
+          .pushToast('success', isEn ? 'Diagnostics exported' : '诊断包已导出', 3600, 'logs:export');
       }
       return {
         sizeBytes: res.zipBytes.byteLength,
@@ -3037,10 +3037,11 @@ export class LocalEngineBridge {
         fileName: res.fileName,
       };
     } catch (err) {
+      offlineLogger.error('LOGS', 'Diagnostic export failed', err);
       if (notifyToast) {
         useAppStore
           .getState()
-          .pushToast('error', `日志导出失败：${localizeRuntimeError(err, '请稍后重试')}`, 4200, 'logs:export');
+          .pushToast('error', isEn ? 'Diagnostic export failed' : '诊断包导出失败', 4200, 'logs:export');
       }
       return null;
     }

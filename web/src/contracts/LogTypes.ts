@@ -29,7 +29,12 @@ export interface LogStorageStats {
 }
 
 export interface DiagnosticEnvironmentInfo {
-  appVersion: string;
+  buildVersion: string;
+  gitSha: string;
+  protocolVersion: string;
+  manifestVersion: string;
+  bootId: string;
+  sampledAtIso: string;
   sessionId: string;
   userAgent: string;
   platform: string;
@@ -38,7 +43,7 @@ export interface DiagnosticEnvironmentInfo {
   gpuName: string;
   sessionMode: string;
   webrtcPath: string;
-  cachedBundlesCount: number;
+  cachedBundlesCount: number | null;
 }
 
 export interface DiagnosticRuntimeRoomSummary {

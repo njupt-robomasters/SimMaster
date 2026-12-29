@@ -1779,7 +1779,7 @@ export function bindMultiplayerStoreSync(
       lastSurfacedError = null;
     }
 
-    offlineLogger.updateEnvironment({ webrtcPath: mpSnap.localConnectionPath });
+    offlineLogger.updateEnvironment({ webrtcPath: mpSnap.roomId ? mpSnap.localConnectionPath : 'n/a' });
   });
 
   multiplayer.onHostMigrationEvent((evt) => {

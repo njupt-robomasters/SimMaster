@@ -12,8 +12,9 @@ import { detectInitialLanguagePreference, resolveLanguagePreference } from '@/i1
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { identityService } from '@/identity';
 import { logUserAction, offlineLogger } from '@/logging';
+import { bindDiagnosticSources } from './runtime/DiagnosticSources';
 import {
-  LocalEngineClient, MultiplayerSessionBridge, RelayPool, TurnCredentialResolver,
+  APP_VERSION, LocalEngineClient, MultiplayerSessionBridge, RelayPool, TurnCredentialResolver,
   UnifiedMultiplayerManager,
 } from '@/net';
 import { WebLocalSession, type LoadedRobotZipPackage } from '@/sim';
@@ -127,7 +128,7 @@ export class SimMasterRuntime {
   private lastLoadProgress: AssetLoadProgress | null = null;
   private testSlowdownEnabled = false;
   private latestManifestHash = '';
-  private latestAppVersion = '0.13.0';
+  private latestAppVersion = APP_VERSION;
   private unsubscribePersist: (() => void) | null = null;
   private readonly lifetime = new AbortController();
   private unsubscribeBgmSync: (() => void) | null = null;
@@ -682,7 +683,8 @@ export class SimMasterRuntime {
       const recovered = await identityService.restoreFromVault().catch(() => null);
       if (recovered) useAppStore.getState().setIdentity(recovered);
     }
-    await this.engineBridge.initLoggerEnvironment(this.latestAppVersion);
+    bindDiagnosticSources(this.assets, this.multiplayer, this.lifetime.signal);
+    await this.engineBridge.initLoggerEnvironment(APP_VERSION);
 
     await this.runStartupAssetOrchestration();
     void this.engineBridge.refreshLogStats();
@@ -1186,7 +1188,11 @@ export class SimMasterRuntime {
         }
       }
       const manifest = await this.assets.loadManifest(true).catch(() => null);
-      if (manifest) { this.latestAppVersion = manifest.appVersion || '0.13.0'; this.latestManifestHash = computeManifestHash(manifest); }
+      if (manifest) {
+        this.latestAppVersion = manifest.appVersion || APP_VERSION;
+        this.latestManifestHash = computeManifestHash(manifest);
+        offlineLogger.updateEnvironment({ manifestVersion: manifest.appVersion || 'n/a' });
+      }
       const preCache = await this.assets.getCacheSummary().catch(() => null);
       const completed = new Set((preCache?.bundles ?? []).filter((b) => b.isComplete).map((b) => b.bundleId));
       const required = manifest && persisted ? getRequiredBundleIdsForSession(manifest, persisted) : ['core'];

@@ -1446,6 +1446,7 @@ export class ArenaViewportController {
   }
 
   private onFrameSubmitted(): void {
+    offlineLogger.samples.frame();
     const pending = this.pendingVisualNotify;
     if (!pending || this.loadedArenaKey !== `${pending.arenaId}|${pending.venueId}`) return;
     pending.framesRemaining -= 1;
@@ -1666,6 +1667,7 @@ export class ArenaViewportController {
 
       const stats = backend.getStats();
       useAppStore.getState().setRenderStats(stats);
+      offlineLogger.samples.beginBackend(stats.backendBadge);
       offlineLogger.updateEnvironment({ renderBackend: stats.backendBadge, gpuName: stats.gpuName });
       offlineLogger.info('RENDER', `Initialized Layer 0 ${stats.backendBadge} (${stats.gpuName})`);
 
