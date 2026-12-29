@@ -5,6 +5,7 @@ import { bindNativeRenderHost, type NativeRenderHost, type NativeRenderWarning }
 import { defaultRenderBackendRegistry } from '@/render/RenderBackendRegistry';
 import { useAppStore } from '@/store';
 import { readUserPreferences } from '../UserPreferencesStore';
+import { webGpuRecoveryReason } from '../WebGpuRecovery';
 import type { EngineConnection } from './EngineConnection';
 import type { EngineContext } from './EngineContext';
 
@@ -57,12 +58,12 @@ export class NativeRenderClient {
   }
 
   async restoreNativeRender(): Promise<void> {
-    if (readUserPreferences().activeRenderBackendId !== 'render-shm') return;
+    if (webGpuRecoveryReason() || readUserPreferences().activeRenderBackendId !== 'render-shm') return;
     const revision = this.revision;
     const connection = this.context.engineConnectionSeq;
     // A reloaded tab also needs its own single-use ticket and a fresh camera stamp.
     await this.context.waitForInitialViewport?.();
-    if (revision !== this.revision || this.context.disposed || connection !== this.context.engineConnectionSeq ||
+    if (revision !== this.revision || this.context.disposed || connection !== this.context.engineConnectionSeq || webGpuRecoveryReason() ||
         !useAppStore.getState().lease.isSelfActiveController || readUserPreferences().activeRenderBackendId !== 'render-shm') return;
     await this.switchRenderBackend('render-shm');
   }
