@@ -177,8 +177,7 @@ interface CandidateEntry {
  *    robot's industrial/FPV camera frustum (default `45°` FOV, `<= 32 m` range matching 28m RMUC + 4s flight).
  * 2. Preserves lock on the currently tracked target (including during Power Rune blanking windows)
  *    matching native `IdealAutoAimer.Acquire`.
- * 3. Solves ballistic lead + gravity drop compensation (`25 m/s` 17mm or `15 m/s` 42mm, gravity +
- *    quadratic drag, target linear & angular velocity lead).
+ * 3. Solves gravity drop and moving-target lead using the configured muzzle speed and ammunition drag.
  * 4. Smoothly slews `gimbalWorldYawRad` & `gimbalPitchRad` via acceleration-limited tracking and
  *    gates `firePermitted` using exact 1 ms forward ballistic verification (`willBallisticShotHit`).
  */

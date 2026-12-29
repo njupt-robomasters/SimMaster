@@ -22,10 +22,13 @@ describe('Resting projectile display budget', () => {
     for (let i = 0; i < heavy; ++i) drop(engine, i, '42mm');
     expect(engine.hasFlyingProjectiles).toBe(false);
     const first = engine.getRenderProjectiles();
+    expect(engine.getRenderProjectiles()).toBe(first);
+    expect(Object.isFrozen(first)).toBe(true);
     const latestSmall = drop(engine, 901);
     const latestHeavy = drop(engine, 902, '42mm');
     const next = engine.getRenderProjectiles();
     expect(next.length).toBe(small + heavy);
+    expect(engine.getRenderProjectiles()).toBe(next);
     expect(next[0].id).toBe(latestSmall.id);
     expect(next[small].id).toBe(latestHeavy.id);
     expect(next.filter((row, i) => row !== first[i])).toHaveLength(2);

@@ -74,26 +74,33 @@ export class ProjectileRenderList {
   private readonly small = new RestingSlots(RESTING_PROJECTILE_BUDGET[17], 16);
   private readonly heavy = new RestingSlots(RESTING_PROJECTILE_BUDGET[42], 4);
   private luminous42mm = false;
+  private cachedFloor: readonly RenderProjectileState[] | null = null;
 
   configure(luminous42mm: boolean): void {
     if (this.luminous42mm === luminous42mm) return;
     this.luminous42mm = luminous42mm;
+    this.cachedFloor = null;
     for (const row of this.heavy.rows) this.heavy.put({ ...row, luminous: luminous42mm });
   }
 
   settle(shot: ProjectileInstance): void {
     this.flying.delete(shot);
+    this.cachedFloor = null;
     const slots = shot.ammoType === '42mm' ? this.heavy : this.small;
     slots.put(snapshot(shot, this.luminous42mm));
   }
 
   expire(shot: ProjectileInstance): void {
     if (this.flying.delete(shot)) return;
+    this.cachedFloor = null;
     const slots = shot.ammoType === '42mm' ? this.heavy : this.small;
     slots.remove(shot.id);
   }
 
-  frame(): RenderProjectileState[] {
+  frame(): readonly RenderProjectileState[] {
+    if (!this.flying.size) {
+      return this.cachedFloor ??= Object.freeze(this.small.rows.concat(this.heavy.rows));
+    }
     const result: RenderProjectileState[] = [];
     for (const shot of this.flying) result.push(snapshot(shot, this.luminous42mm));
     // Floor rows are replaced, never updated in place, so earlier frames remain valid.
@@ -103,6 +110,7 @@ export class ProjectileRenderList {
 
   clear(): void {
     this.flying.clear();
+    this.cachedFloor = null;
     this.small.clear();
     this.heavy.clear();
   }

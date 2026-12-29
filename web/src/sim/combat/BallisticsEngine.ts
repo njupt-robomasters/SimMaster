@@ -418,7 +418,7 @@ export class BallisticsEngine {
     return hits;
   }
 
-  getRenderProjectiles(): RenderProjectileState[] {
+  getRenderProjectiles(): readonly RenderProjectileState[] {
     return this.renderList.frame();
   }
 

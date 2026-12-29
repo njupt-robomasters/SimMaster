@@ -309,7 +309,7 @@ export interface RenderFrameState {
   /** Optional secondary industrial aimbot camera pose (robot gimbal mount) */
   industrialCamera?: RenderCameraPose;
   robots: RenderRobotState[];
-  projectiles: RenderProjectileState[];
+  projectiles: readonly RenderProjectileState[];
   props: RenderPropState;
   quality: RenderQualityConfig;
 }
