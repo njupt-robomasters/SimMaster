@@ -338,8 +338,10 @@ export function getSpeedPenalty2027(
   if (arenaId === 'rmuc2027_7v7') {
     return speedMps <= 18 ? { seconds: 15, permanent: false } : { seconds: 0, permanent: true };
   }
-  if (speedMps <= limit * 1.1) return { seconds: 15, permanent: false };
-  return speedMps <= limit * 1.2
+  // RMUL table 3-9. Scale by integer tenths first so 16.5 × 1.1 does not
+  // include the first representable MCU reading above 18.15 in the 15 s tier.
+  if (speedMps <= (limit * 11) / 10) return { seconds: 15, permanent: false };
+  return speedMps <= (limit * 12) / 10
     ? { seconds: 20, permanent: false }
     : { seconds: 0, permanent: true };
 }

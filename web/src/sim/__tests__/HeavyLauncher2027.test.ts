@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { formatReticleTelemetry } from '@/ui/hud/HeatReticleCanvas';
 import { WebSimpleAutoAim } from '../autoaim/WebSimpleAutoAim';
 import { getSpeedPenalty2027 } from '../referee/RuleSet2027';
+import { MATCH_STAGE } from '../referee/RefereeEngine2027';
 import { EMPTY_DIRECT_INPUT } from '../sessionFrameAssembler';
 import { WebLocalSession } from '../WebLocalSession';
 import { recordedShotSpeed } from '../launcherSettings';
@@ -154,6 +155,47 @@ describe('2027 42 mm launcher profiles', () => {
     }
   });
 
+  it.each(['local', 'guest'] as const)('keeps the live shot, measured speed and lock across a %s resume', async (mode) => {
+    const session = newSession();
+    try {
+      await session.startArena(arenas[0], 'default_studio', 'wheel_leg', 1);
+      prepareMatch(session, arenas[0]);
+      const speed = 16.5001;
+      const shot = session.applyMcuDischargedShot(1, { x: 0, y: 0, z: 1 }, { x: speed, y: 0, z: 0 });
+      expect(shot).not.toBeNull();
+      if (mode === 'local') session.applyRefereeCommand('pause');
+      else session.applyAuthoritativeMatchTick({ stage: MATCH_STAGE.Paused, pausedFromPhase: MATCH_STAGE.InProgress });
+      session.stepFrame(0.1);
+      expect(session.getLatestMatchSnapshot().stage).toBe(MATCH_STAGE.Paused);
+      if (mode === 'local') session.applyRefereeCommand('resume');
+      else session.applyAuthoritativeMatchTick({ stage: MATCH_STAGE.InProgress });
+      const snapshot = session.getLatestMatchSnapshot();
+      expect(snapshot.stage).toBe(MATCH_STAGE.InProgress);
+      expect(snapshot.muzzleSpeedMps).toBe(speed);
+      expect(snapshot.robots.find(r => r.robotId === 1)?.fireLockRemainingSeconds).toBe(15);
+      expect(session.getBallisticsEngine().activeProjectiles).toContain(shot);
+      session.applyAuthoritativeMatchTick(null);
+      session.applyRefereeCommand('reset');
+      expect(session.getLatestMatchSnapshot().muzzleSpeedMps).toBe(0);
+      expect(session.getBallisticsEngine().activeProjectiles).toHaveLength(0);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  it('clears warmup telemetry when the first guest match tick is already paused', async () => {
+    const session = newSession();
+    try {
+      await session.startArena(arenas[0], 'default_studio', 'wheel_leg', 1);
+      session.applyMcuDischargedShot(1, { x: 0, y: 0, z: 1 }, { x: 16, y: 0, z: 0 });
+      expect(session.getLatestMatchSnapshot().muzzleSpeedMps).toBe(16);
+      session.applyAuthoritativeMatchTick({ stage: MATCH_STAGE.Paused, pausedFromPhase: MATCH_STAGE.InProgress });
+      expect(session.getLatestMatchSnapshot().muzzleSpeedMps).toBe(0);
+    } finally {
+      session.dispose();
+    }
+  });
+
   it('checks projection consistency separately from the exact 42 mm limit', () => {
     for (const pitch of [-20, 0, 35]) {
       const p = pitch * Math.PI / 180;
@@ -170,6 +212,42 @@ describe('2027 42 mm launcher profiles', () => {
     }
     for (const reading of [16, 17, NaN, Infinity, -1]) {
       expect(recordedShotSpeed(16.5, reading)).toBeNaN();
+    }
+  });
+
+  it.each([
+    [arenas[0], 18, 15],
+    [arenas[0], 18.000000000000004, 'permanent'],
+    [arenas[1], 18.15, 15],
+    [arenas[1], 18.150000000000002, 20],
+    [arenas[1], 19.8, 20],
+    [arenas[1], 19.800000000000004, 'permanent'],
+  ] as const)('applies the exact measured tier in %s at %s m/s (%s)', async (arena, speed, lock) => {
+    const session = newSession();
+    try {
+      await session.startArena(arena, 'default_studio', 'wheel_leg', 1);
+      prepareMatch(session, arena);
+      // The projected direction may be identical on either side of a measured threshold.
+      const velocity = { x: Math.fround(speed * 0.8), y: Math.fround(speed * 0.6), z: 0 };
+      expect(session.applyMcuDischargedShot(1, { x: 0, y: 0, z: 1 }, velocity, speed)).not.toBeNull();
+      const ref = session.getRefereeEngine();
+      const robot = ref.getRobotSnapshot(1)!;
+      expect(robot.lastShotSpeedMps).toBe(speed);
+      expect(robot.hp).toBe(robot.maxHp);
+      expect(robot.isMatchFireLocked).toBe(lock === 'permanent');
+      expect(robot.shooterPowerOn).toBe(false);
+      if (lock === 'permanent') {
+        ref.advance(21);
+        expect(ref.tryFire(1, 16).allowed).toBe(false);
+      } else {
+        expect(robot.fireLockRemainingSeconds).toBe(lock);
+        ref.advance(lock - 0.01);
+        expect(ref.tryFire(1, 16).allowed).toBe(false);
+        ref.advance(0.01);
+        expect(ref.tryFire(1, 16).allowed).toBe(true);
+      }
+    } finally {
+      session.dispose();
     }
   });
 

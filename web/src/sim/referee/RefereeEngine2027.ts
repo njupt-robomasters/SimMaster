@@ -21,6 +21,7 @@ import {
   getLogisticsLambdaForTeam,
   isBaseInvulnerableState,
   isInfantryId,
+  isInMatchStage,
   isOutpostRotationStoppedState,
   isPracticeStage,
   isRobotAlive,
@@ -145,6 +146,7 @@ export class RefereeEngine2027 {
   get openBaseBitmask(): number { return this.state.openBaseMask; }
   get outpostSpinStoppedMask(): number { return this.state.outpostSpinStoppedMask; }
   get isPractice(): boolean { return isPracticeStage(this.state); }
+  get isInMatch(): boolean { return isInMatchStage(this.state); }
   clearRuneCorrection(): void { this.runeCorrection = null; }
   getRuneMotion(): RuneMotionState { return { ...this.state.runeMotion }; }
   getRuneMeta(): { granted: number; stopped: boolean; practiceLarge: boolean } {
@@ -679,10 +681,7 @@ export class RefereeEngine2027 {
     this.state.lastCard.delete(robotId);
     this.state.crossings.delete(robotId);
 
-    const isNonMatchStage =
-      this.state.stage !== MATCH_STAGE.InProgress &&
-      this.state.stage !== MATCH_STAGE.Settlement &&
-      !(this.state.stage === MATCH_STAGE.Paused && this.state.pausedFrom === MATCH_STAGE.InProgress);
+    const isNonMatchStage = !this.isInMatch && this.state.stage !== MATCH_STAGE.Settlement;
 
     if (options?.forceUnjoined || isNonMatchStage) {
       // Non-match stages (NotStarted / Preparation / SelfCheck / Countdown5s) OR explicit orphan/ghost cleanup:

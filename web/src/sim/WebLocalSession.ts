@@ -528,7 +528,7 @@ export class WebLocalSession implements ISimulationSession {
       this.monotonicResetSequence = resetSequence;
     }
     this.referee.setResetSequence(this.monotonicResetSequence);
-    this.resetTransientFieldRuntime(true);
+    this.resetTransientFieldRuntime();
     this.clearQueuedTransientInput();
     const fallback = this.physics.getFallbackWorld();
     for (const phys of this.physics.getAllRobotStates()) {
@@ -863,7 +863,7 @@ export class WebLocalSession implements ISimulationSession {
    * exact stage, clock, scores, HP, territories, zones, power rune, and monotonic `resetSequence`.
    */
   applyAuthoritativeMatchTick(tick: MatchTickMsg | null): void {
-    const prevStage = this.referee.currentStage;
+    const wasInMatch = this.referee.isInMatch;
     const previous = this.authoritativeMatchTick;
     this.authoritativeMatchTick = tick;
     if (!tick) this.referee.clearRuneCorrection();
@@ -893,7 +893,7 @@ export class WebLocalSession implements ISimulationSession {
         preserveOnlineRobotId,
         smoothRune: Boolean(previous?.rune && previous.resetSequence === tick.resetSequence),
       });
-      if (prevStage !== MATCH_STAGE.InProgress && tick.stage === MATCH_STAGE.InProgress) {
+      if (!wasInMatch && this.referee.isInMatch) {
         this.clearRecordedShotSpeeds();
       }
       if (typeof tick.resetSequence === 'number' && Number.isSafeInteger(tick.resetSequence)) {
@@ -1373,11 +1373,7 @@ export class WebLocalSession implements ISimulationSession {
     forceResetToOnlineOnly?: boolean;
   }): { changed: boolean; removedRobotIds: number[]; spawnedRobotIds: number[] } {
     const localRobotId = this.isSpectator ? 0 : this.localRobotId;
-    const stage = this.referee.currentStage;
-    const isMatchActive =
-      stage === MATCH_STAGE.InProgress ||
-      stage === MATCH_STAGE.Settlement ||
-      (stage === MATCH_STAGE.Paused && this.referee.pausedFromStage === MATCH_STAGE.InProgress);
+    const isMatchActive = this.referee.isInMatch || this.referee.currentStage === MATCH_STAGE.Settlement;
     const forceUnjoinedAllUnowned = Boolean(params.forceResetToOnlineOnly) || !isMatchActive;
 
     const fb = this.physics.getFallbackWorld();
@@ -1584,7 +1580,7 @@ export class WebLocalSession implements ISimulationSession {
       this.monotonicResetSequence = nextResetSeq;
       this.referee.setResetSequence(nextResetSeq);
       for (const [id, prof] of savedProfiles) this.referee.setRobotProfile(id, prof);
-      this.resetTransientFieldRuntime(true);
+      this.resetTransientFieldRuntime();
       this.clearQueuedTransientInput();
       const fallback = this.physics.getFallbackWorld();
       for (const phys of this.physics.getAllRobotStates()) {
@@ -1600,7 +1596,7 @@ export class WebLocalSession implements ISimulationSession {
         try { listener(nextResetSeq); } catch { /* isolate */ }
       }
     } else {
-      const prevStage = this.referee.currentStage;
+      const wasInMatch = this.referee.isInMatch;
       this.referee.applyCommand(normalizedAction, resolvedTarget, value);
       if (normalizedAction === 'trigger-rune') {
         this.propController.clearEnergyOverrideForLiveRune();
@@ -1616,8 +1612,8 @@ export class WebLocalSession implements ISimulationSession {
         const isBlue = resolvedTarget === 2 || resolvedTarget >= 100;
         this.propController.clearManualOverride(isBlue ? 'blue' : 'red', 'outpost');
       }
-      if (prevStage !== MATCH_STAGE.InProgress && this.referee.currentStage === MATCH_STAGE.InProgress) {
-        this.resetTransientFieldRuntime(false);
+      if (!wasInMatch && this.referee.isInMatch) {
+        this.resetTransientFieldRuntime();
       }
     }
     const postSnap = this.referee.getSnapshot();
@@ -1652,7 +1648,7 @@ export class WebLocalSession implements ISimulationSession {
       : 0;
   }
 
-  private resetTransientFieldRuntime(clearPropOverrides: boolean): void {
+  private resetTransientFieldRuntime(): void {
     this.ballistics.clear();
     this.clearRecordedShotSpeeds();
     this.autoAimer.release();
@@ -1666,12 +1662,7 @@ export class WebLocalSession implements ISimulationSession {
     this.pendingRuneMask = 0;
     this.runeRetryClockSec = 0;
     this.powerRuneKeyHeld = false;
-    if (clearPropOverrides) {
-      this.propController.matchReset();
-    } else {
-      // Match start (`InProgress`): strictly close dart station gates & clear warmup overrides
-      this.propController.matchReset();
-    }
+    this.propController.matchReset();
     this.wasPropsAnimating = false;
     this.lastPropNotifyWorldSec = -1;
   }
@@ -2358,7 +2349,7 @@ export class WebLocalSession implements ISimulationSession {
       this.referee.advance(worldDtSec);
     }
     if (stage !== MATCH_STAGE.InProgress && this.referee.currentStage === MATCH_STAGE.InProgress) {
-      this.resetTransientFieldRuntime(false);
+      this.resetTransientFieldRuntime();
     }
 
     // 6. Update 7V7 rotating outpost, base petals, station doors, energy rune & tech core at 1.0x `worldDtSec`
