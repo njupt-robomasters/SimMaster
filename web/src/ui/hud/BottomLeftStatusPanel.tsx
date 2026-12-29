@@ -456,6 +456,8 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
     safeFinite(localEnergy?.cutSeconds, 0),
   );
 
+  const yellowCut = robot.chassisCutSeconds > robot.overpowerRemainingSeconds && (robot.yellowWindowSeconds ?? 0) > 0;
+  const cutDuration = yellowCut ? 2 : 5;
   const statusMeta = robot ? computeRobotUnitStatus(robot, outOfCombatSeconds) : { text: '已脱战', color: '#1CE08A' };
   const isInCombat = Boolean(
     robot &&
@@ -550,11 +552,12 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
                 </div>
               )}
 
-              <div className="absolute left-[108px] top-[97px] z-[2] flex w-[320px] flex-col">
+              {/* Keep the power stack in flow so a cut warning clears the module lamps. */}
+              <div className="relative z-[2] ml-[108px] flex w-[320px] flex-col pt-[97px]">
                 {activeCutSec > 0.02 && (
                   <div className="relative my-[1px] h-[21px] w-full overflow-hidden animate-pulse" style={{ background: 'rgba(84,23,34,0.83)', clipPath: computeSlantedPolygon(7) }} role="alert" data-overpower-strip>
-                    <div className="h-full bg-[#E53636] transition-[width] duration-75" style={{ width: `${Math.min(100, (activeCutSec / 5) * 100).toFixed(1)}%` }} />
-                    <span className="absolute inset-0 flex items-center justify-center font-mono text-[12.5px] font-bold text-white drop-shadow">底盘断电保护 · 超限断电 {activeCutSec.toFixed(1)}s</span>
+                    <div className="h-full bg-[#E53636] transition-[width] duration-75" style={{ width: `${Math.min(100, (activeCutSec / cutDuration) * 100).toFixed(1)}%` }} />
+                    <span className="absolute inset-0 flex items-center justify-center font-mono text-[12.5px] font-bold text-white drop-shadow">底盘断电保护 · {yellowCut ? '黄牌断电' : '超限断电'} {activeCutSec.toFixed(1)}s</span>
                   </div>
                 )}
 
