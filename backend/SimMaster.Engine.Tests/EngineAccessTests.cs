@@ -88,6 +88,23 @@ public sealed class EngineAccessTests : IDisposable
         Assert.Equal(board.FirmwarePath, local.GetProperty("mcuBoards")[0].GetProperty("firmwarePath").GetString());
     }
 
+    [Theory]
+    [InlineData("RENDER_START_FAILED", "光追渲染器已退出 (exitCode=7)")]
+    [InlineData("HANDLER_ERROR", "请在引擎主机查看日志")]
+    public void PairedFailureReplyKeepsTheCodeButConfinesDriverOutputToTheEngineHost(string code, string expected)
+    {
+        const string diagnostic = "render (exitCode=7)\nstderr: /Users/operator/build/lib.driver";
+        var reply = new OutgoingEngineEnvelope<EngineErrorPayload>("id", "engine.error",
+            new EngineErrorPayload(code, diagnostic, "render.configure"));
+        var remote = JsonSerializer.SerializeToElement(reply, EngineOutboundJson.For(false)).GetProperty("payload");
+        Assert.Equal(code, remote.GetProperty("code").GetString());
+        Assert.Equal("render.configure", remote.GetProperty("requestType").GetString());
+        Assert.Equal(expected, remote.GetProperty("message").GetString());
+        Assert.DoesNotContain("operator", remote.GetRawText());
+        var local = JsonSerializer.SerializeToElement(reply, EngineOutboundJson.For(true)).GetProperty("payload");
+        Assert.Equal(diagnostic, local.GetProperty("message").GetString());
+    }
+
     [Fact]
     public async Task RenderRouteNeverAcceptsUrlCredentialsOrForeignOrigins()
     {
