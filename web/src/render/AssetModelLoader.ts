@@ -1293,42 +1293,31 @@ export class AssetModelLoader {
         return decoded;
       };
 
-      let fromCache = false;
-      let baseTex: THREE.Texture;
-      try {
-        baseTex = await this.getOrDecodeSharedImageTexture(sharedKey, async () => {
+      // The first requester can disappear during a switch. Keep both decode
+      // and its one repair inside the promise shared by all waiting devices.
+      const baseTex = await this.getOrDecodeSharedImageTexture(sharedKey, async () => {
+        let fromCache = false;
+        try {
           const directBlob = await this.tryReadDirectBlob(effectiveKey);
           if (directBlob) {
             fromCache = true;
-            return decodeBlobToBitmapTexture(directBlob, bitmapOpts);
+            return await decodeBlobToBitmapTexture(directBlob, bitmapOpts);
           }
           const targetUrl = preserveFormat
             ? await this.resolveUrl(key)
             : (await this.resolveTextureTarget(key)).url;
-          if (isBlobUrl(targetUrl)) {
-            fromCache = true;
-          }
+          fromCache = isBlobUrl(targetUrl);
           const resp = await fetch(targetUrl);
           if (!resp.ok) {
             throw new Error(`Failed to fetch texture '${effectiveKey}' (${resp.status})`);
           }
-          const blob = await resp.blob();
-          return decodeBlobToBitmapTexture(blob, bitmapOpts);
-        });
-      } catch (err) {
-        if (!fromCache) throw err;
-        const originUrl = await this.recoverCorruptAssetUrl(effectiveKey, 'texture', err);
-        if (this.disposed) {
-          const empty = new THREE.Texture();
-          empty.dispose();
-          return empty;
+          return await decodeBlobToBitmapTexture(await resp.blob(), bitmapOpts);
+        } catch (err) {
+          if (!fromCache) throw err;
+          const originUrl = await this.recoverCorruptAssetUrl(effectiveKey, 'texture', err);
+          return decodeFromOrigin(originUrl);
         }
-        baseTex = await this.getOrDecodeSharedImageTexture(
-          sharedKey,
-          () => decodeFromOrigin(originUrl),
-          true,
-        );
-      }
+      });
 
       if (this.disposed) {
         const empty = new THREE.Texture();

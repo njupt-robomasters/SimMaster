@@ -50,3 +50,43 @@ it('shares in-flight mesh bytes, drops failed decodes and evicts least recently 
   expect(decode).toHaveBeenCalledTimes(4);
   pool.dispose();
 });
+
+it.each([false, true])('shares exactly one repair when the first requester is disposed = %s', async disposeFirst => {
+  const pool = new DecodedAssetPool();
+  const repaired = { width: 2, height: 2, close: vi.fn() };
+  const bitmap = vi.fn(async (blob: Blob) => {
+    if (await blob.text() === 'broken') throw new Error('corrupt texture');
+    return repaired;
+  });
+  const getBlob = vi.fn(async () => new Blob(['broken']));
+  const evictCachedAsset = vi.fn();
+  const storeRepairedAsset = vi.fn();
+  const origin = vi.fn(async () => new Response('ok'));
+  vi.stubGlobal('createImageBitmap', bitmap);
+  vi.stubGlobal('fetch', origin);
+  const opts = {
+    decodedAssets: pool,
+    corruptAssetRecovery: {
+      getBlob, evictCachedAsset, storeRepairedAsset,
+      getManifest: () => ({ files: [{ path: 'a.webp', sha256: 'same' }] }),
+    },
+    onWarn: vi.fn(),
+  };
+  const old = new AssetModelLoader(opts);
+  const next = new AssetModelLoader(opts);
+  const first = old.loadTexture('a.webp');
+  const second = next.loadTexture('a.webp');
+  if (disposeFirst) old.dispose();
+  const [a, b] = await Promise.all([first, second]);
+  expect(b.image).toBe(repaired);
+  if (!disposeFirst) expect(a.image).toBe(repaired);
+  expect(evictCachedAsset).toHaveBeenCalledTimes(1);
+  expect(storeRepairedAsset).toHaveBeenCalledTimes(1);
+  expect(origin).toHaveBeenCalledTimes(1);
+  expect(getBlob).toHaveBeenCalledTimes(1);
+  old.dispose();
+  next.dispose();
+  pool.dispose();
+  await Promise.resolve();
+  expect(repaired.close).toHaveBeenCalledTimes(1);
+});
