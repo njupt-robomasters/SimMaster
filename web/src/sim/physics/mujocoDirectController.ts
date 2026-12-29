@@ -98,8 +98,14 @@ export function applyDirectController(
 
   const driveActive = drivePowered && finiteOr(energy.snapshot.cutSeconds, 0) <= 0;
   if (guard.jumpLockoutTimer > 0) guard.jumpLockoutTimer = Math.max(0, guard.jumpLockoutTimer - dt);
+  // Let the legs damp pitch and roll before spending a queued jump. Repeated
+  // held jumps also need a loaded wheel, so a glancing contact cannot relaunch
+  // the chassis. Keep a fresh press and the existing coyote window immediate.
+  const settling = bindings.isBalanceWheelLeg && guard.isGrounded && state.jumpBufferTimer > 0 &&
+    ((req.jump && guard.traction < 0.5) ||
+      Math.hypot(data.qvel[bindings.rootDofAdr + 3], data.qvel[bindings.rootDofAdr + 4]) > 0.25);
   const jumpSpeed = consumeBufferedJump(
-    state, dt, guard.isGrounded, jumpJustPressed, kin.canJump && driveActive, req.jumpHeightM,
+    state, dt, guard.isGrounded && !settling, jumpJustPressed, kin.canJump && driveActive, req.jumpHeightM,
   );
 
   // Coyote time authorises only the jump impulse. No tire force on the launch step.
