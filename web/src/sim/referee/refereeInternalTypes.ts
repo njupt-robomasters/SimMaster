@@ -1,6 +1,8 @@
 import type { MatchStage, RobotPowerRails, SightGraphicPrimitive } from '@/contracts';
 import type { ChassisPriority, RuneMotionState, WeaponPriority } from '../types';
 import { clamp } from '../math3d';
+import { isHeavyId } from '../launcherSettings';
+export { isHeavyId } from '../launcherSettings';
 import {
   getLogisticsLambda2027,
   MatchWinReasonCode,
@@ -261,10 +263,6 @@ export function teamIndex(team: 'red' | 'blue'): 0 | 1 {
 export function isInfantryId(id: number): boolean {
   const num = id % 100;
   return num === 3 || num === 4;
-}
-
-export function isHeavyId(id: number): boolean {
-  return id % 100 === 1;
 }
 
 export function isSentryId(id: number): boolean {

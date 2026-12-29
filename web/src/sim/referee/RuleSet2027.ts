@@ -1,3 +1,4 @@
+import { RM_17MM_SPEED_LIMIT_MPS, RM_42MM_SPEED_LIMIT_MPS } from '../launcherSettings';
 import type { ArenaId } from '@/contracts';
 import type { ChassisPriority, WeaponPriority } from '../types';
 
@@ -152,8 +153,8 @@ export function getRuleSet2027(arenaId: ArenaId): RuleSetConfig {
         outpostHp: 0,
         heatPer17MmShot: 10,
         heatPer42MmShot: 100,
-        maximum17MmSpeedMps: 25,
-        maximum42MmSpeedMps: 16.5,
+        maximum17MmSpeedMps: RM_17MM_SPEED_LIMIT_MPS,
+        maximum42MmSpeedMps: RM_42MM_SPEED_LIMIT_MPS,
         maximumInfantryLevel: 1,
         controlZoneCount: 0,
         allowsRespawn: false,
@@ -176,8 +177,8 @@ export function getRuleSet2027(arenaId: ArenaId): RuleSetConfig {
         outpostHp: 0,
         heatPer17MmShot: 10,
         heatPer42MmShot: 100,
-        maximum17MmSpeedMps: 25,
-        maximum42MmSpeedMps: 16.5,
+        maximum17MmSpeedMps: RM_17MM_SPEED_LIMIT_MPS,
+        maximum42MmSpeedMps: RM_42MM_SPEED_LIMIT_MPS,
         maximumInfantryLevel: 1,
         controlZoneCount: 3,
         allowsRespawn: true,
@@ -200,8 +201,8 @@ export function getRuleSet2027(arenaId: ArenaId): RuleSetConfig {
         outpostHp: 1000,
         heatPer17MmShot: 10,
         heatPer42MmShot: 100,
-        maximum17MmSpeedMps: 25,
-        maximum42MmSpeedMps: 16.5,
+        maximum17MmSpeedMps: RM_17MM_SPEED_LIMIT_MPS,
+        maximum42MmSpeedMps: RM_42MM_SPEED_LIMIT_MPS,
         maximumInfantryLevel: 10,
         controlZoneCount: 0,
         allowsRespawn: true,
@@ -225,8 +226,8 @@ export function getRuleSet2027(arenaId: ArenaId): RuleSetConfig {
         outpostHp: 0,
         heatPer17MmShot: 10,
         heatPer42MmShot: 100,
-        maximum17MmSpeedMps: 25,
-        maximum42MmSpeedMps: 16.5,
+        maximum17MmSpeedMps: RM_17MM_SPEED_LIMIT_MPS,
+        maximum42MmSpeedMps: RM_42MM_SPEED_LIMIT_MPS,
         maximumInfantryLevel: 10,
         controlZoneCount: 0,
         allowsRespawn: true,

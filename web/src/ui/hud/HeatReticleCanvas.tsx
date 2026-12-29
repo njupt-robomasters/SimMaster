@@ -3,13 +3,12 @@ import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { exposureEvToMs, type MatchRobotSnapshot } from '@/contracts';
 import { useI18n, type SupportedLanguage } from '@/i18n';
 import { normalizeAutoAimFovDeg } from '@/sim/autoaim/AutoAimProjection';
+import { launcherSpeedLimitMps } from '@/sim/launcherSettings';
 import { useAppStore } from '@/store';
 import {
   computeVirtualViewportTransform,
   HUD_VIRTUAL_HEIGHT,
   HUD_VIRTUAL_WIDTH,
-  RM_17MM_SPEED_LIMIT_MPS,
-  RM_42MM_SPEED_LIMIT_MPS,
 } from './hudUtils';
 import {
   AUTO_AIM_FOV_SLIDER_PREVIEW_KEYS,
@@ -245,24 +244,14 @@ function drawReticleTelemetryBox(
   ctx.stroke();
 }
 
-function resolveReticleSpeedLimitMps(robotId?: number): number {
-  return typeof robotId === 'number' && robotId % 100 === 1
-    ? RM_42MM_SPEED_LIMIT_MPS
-    : RM_17MM_SPEED_LIMIT_MPS;
-}
-
 /** Formats official FPV right-flank muzzle velocity, allowed ammo & Fortress reserve ammo (+N). */
 export function formatReticleTelemetry(
-  robot:
-    | (Pick<MatchRobotSnapshot, 'ammoRemaining' | 'ammoReserve'> &
-        Partial<Pick<MatchRobotSnapshot, 'robotId'>>)
-    | undefined,
+  robot: Pick<MatchRobotSnapshot, 'robotId' | 'launcherCaliberMm' | 'ammoRemaining' | 'ammoReserve'> | undefined,
   muzzleSpeedMps: number,
   isMatchFinished = false,
 ): ReticleTelemetryDisplay {
   const validSpeed = Number.isFinite(muzzleSpeedMps) && muzzleSpeedMps > 0;
-  const speedLimitMps = resolveReticleSpeedLimitMps(robot?.robotId);
-  const overspeed = validSpeed && muzzleSpeedMps > speedLimitMps + 0.001;
+  const overspeed = validSpeed && muzzleSpeedMps > launcherSpeedLimitMps(robot);
   const speedText = validSpeed ? muzzleSpeedMps.toFixed(1) : '-';
   const ammoValue = isMatchFinished ? 0 : Math.trunc(robot?.ammoRemaining ?? 0);
   const reserveValue = isMatchFinished ? 0 : Math.max(0, Math.trunc(robot?.ammoReserve ?? 0));
@@ -338,8 +327,8 @@ function areHeatReticlePropsEqual(
     if (prevValid !== nextValid) return false;
     if (prevValid) {
       if (prev.muzzleSpeedMps.toFixed(1) !== next.muzzleSpeedMps.toFixed(1)) return false;
-      const prevOver = prev.muzzleSpeedMps > resolveReticleSpeedLimitMps(prev.robot?.robotId) + 0.001;
-      const nextOver = next.muzzleSpeedMps > resolveReticleSpeedLimitMps(next.robot?.robotId) + 0.001;
+      const prevOver = prev.muzzleSpeedMps > launcherSpeedLimitMps(prev.robot);
+      const nextOver = next.muzzleSpeedMps > launcherSpeedLimitMps(next.robot);
       if (prevOver !== nextOver) return false;
     }
   }
@@ -347,7 +336,7 @@ function areHeatReticlePropsEqual(
   const nr = next.robot;
   if (pr === nr) return true;
   if (!pr || !nr) return false;
-  if (pr.robotId !== nr.robotId) return false;
+  if (pr.robotId !== nr.robotId || pr.launcherCaliberMm !== nr.launcherCaliberMm) return false;
   const prevHeatState = computeHeatRingState(pr.currentHeat, pr.heatLimit, Boolean(prev.isMatchFinished));
   const nextHeatState = computeHeatRingState(nr.currentHeat, nr.heatLimit, Boolean(next.isMatchFinished));
   const prevFireLock = Math.max(0, pr.fireLockRemainingSeconds);
@@ -585,8 +574,6 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
   const isFireLocked = shouldShowReticleFireLock(robot, isMatchFinished);
   const fireLockQ = isFireLocked ? Math.round(rawFireLock * 10) : 0;
   const fireLockSec = isFireLocked ? Math.ceil(rawFireLock) : 0;
-  const muzzleQ =
-    Number.isFinite(muzzleSpeedMps) && muzzleSpeedMps > 0 ? Math.round(muzzleSpeedMps * 10) : 0;
   const {
     speedLabel,
     speedText,
@@ -595,7 +582,7 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
     ammoText,
     ammoAlert,
     reserveText,
-  } = formatReticleTelemetry({ ammoRemaining, ammoReserve }, muzzleSpeedMps, isMatchFinished);
+  } = formatReticleTelemetry(robot, muzzleSpeedMps, isMatchFinished);
   const exposureText = previewAimbotCamera
     ? (aimbotExposureMs !== undefined && Number.isFinite(aimbotExposureMs)
         ? aimbotExposureMs
@@ -895,7 +882,6 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
     fireLockSec,
     ammoRemaining,
     ammoReserve,
-    muzzleQ,
     speedLabel,
     speedText,
     overspeed,

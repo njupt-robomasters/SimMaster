@@ -288,6 +288,29 @@ afterEach(() => {
 });
 
 describe('FPV Right-Flank Reticle Telemetry Box Parity (HeatReticleCanvas)', () => {
+  it.each([1, 101])('repaints at 16.5001 even when the displayed text remains 16.5 for hero %i', (robotId) => {
+    const recorder = createRecordingCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(recorder.ctx as never);
+    const hero = makeRobot({ robotId });
+    const render = (muzzleSpeedMps: number, robot = hero) =>
+      <HeatReticleCanvas robot={robot} muzzleSpeedMps={muzzleSpeedMps} visible showOuterArcs />;
+    mountElement(render(16.5));
+    expect(recorder.texts[1]).toMatchObject({ text: '16.5', fillStyle: RETICLE_VALUE_COLOR });
+    for (const [speed, unit, color] of [
+      [16.5001, hero, RETICLE_ALERT_COLOR],
+      [16.5, hero, RETICLE_VALUE_COLOR],
+      [17, hero, RETICLE_ALERT_COLOR],
+      [17, makeRobot(), RETICLE_VALUE_COLOR],
+      [17, makeRobot({ launcherCaliberMm: 42 }), RETICLE_ALERT_COLOR],
+      [25, makeRobot(), RETICLE_VALUE_COLOR],
+      [25.0001, makeRobot(), RETICLE_ALERT_COLOR],
+    ] as const) {
+      recorder.texts.length = 0;
+      act(() => mountedRoot!.render(render(speed, unit)));
+      expect(recorder.texts[1]).toMatchObject({ text: speed.toFixed(1), fillStyle: color });
+    }
+  });
+
   it('computes exact concave left edge strictly outside outer ellipse and symmetric 4-row vs 5-row layouts', () => {
     const cx = 960;
     const cy = 540;

@@ -1,3 +1,4 @@
+import { hasHeavyLauncher, launcherSpeedLimitMps } from '@/sim/launcherSettings';
 import {
   resolveRobotPowerRails,
   type ControlSource,
@@ -506,7 +507,9 @@ export function deriveLiveRefereeValues(params: {
 
   const effectiveId = robot?.robotId ?? (selectedRobotId > 0 ? selectedRobotId : 3);
   const allyTeam: 'red' | 'blue' = robot?.team ?? (effectiveId >= 100 ? 'blue' : 'red');
-  const isHeavy = effectiveId % 100 === 1;
+  const launcher = robot ?? { robotId: effectiveId };
+  const isHeavy = hasHeavyLauncher(launcher);
+  const speedLimit = launcherSpeedLimitMps(launcher);
 
   const snapEnergy = (
     matchSnapshot as (MatchSnapshot & { localChassisEnergy?: SnapshotLocalChassisEnergy }) | null
@@ -643,7 +646,7 @@ export function deriveLiveRefereeValues(params: {
   const headingAngle =
     finiteRaw(rawSample, 'angle') ?? ((((270 - (yawRad * 180) / Math.PI) % 360) + 360) % 360);
   const muzzleSpeed =
-    finiteRaw(rawSample, 'initial_speed') ?? matchSnapshot?.muzzleSpeedMps ?? (isHeavy ? 16.5 : 25);
+    finiteRaw(rawSample, 'initial_speed') ?? matchSnapshot?.muzzleSpeedMps ?? speedLimit;
 
   const effectiveStage =
     matchSnapshot?.stage === 6 && matchSnapshot.pausedFromStage !== undefined
@@ -726,7 +729,7 @@ export function deriveLiveRefereeValues(params: {
     shooter_barrel_cooling_value: baseCooling,
     shooter_barrel_heat_limit: robot?.heatLimit ?? 100,
     chassis_power_limit: powerLimit,
-    bullet_speed_limit: isHeavy ? 16.5 : 25,
+    bullet_speed_limit: speedLimit,
     power_management_gimbal_output: powerRails.gimbalPowerOn ? 1 : 0,
     power_management_chassis_output: powerRails.chassisPowerOn ? 1 : 0,
     power_management_shooter_output: powerRails.shooterPowerOn ? 1 : 0,

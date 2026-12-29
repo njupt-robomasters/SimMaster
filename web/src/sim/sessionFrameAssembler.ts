@@ -7,6 +7,8 @@ import {
   type RenderRobotState, type RobotLedState, type Vec3Tuple, type VenueId,
 } from '@/contracts';
 import type { PhysicsRobotState, RobotManifest, RobotParameters } from './types';
+import { resolveWeaponAmmoType } from './launcherSettings';
+export { resolveWeaponAmmoType } from './launcherSettings';
 import { clamp, DEG_TO_RAD, normalizeVec3, TWO_PI, vec3 } from './math3d';
 import type { RobotManifestRegistry } from './RobotManifestRegistry';
 import {
@@ -415,21 +417,6 @@ export function applyDrivingModeGate(
     crouchOrFold: Boolean(rawInput.wantFold),
     legStance: rawInput.legStance ?? 'low',
   };
-}
-
-/**
- * Resolves the launcher caliber (`'42mm' | '17mm'`) from weapon capability slots
- * (`Launcher42mm` / `42mm`) or 2027 Heavy robot seat rules (slot #1 = 42mm launcher).
- */
-export function resolveWeaponAmmoType(
-  robotId: number,
-  manifest?: Pick<RobotManifest, 'capabilitySlots'> | null,
-): '17mm' | '42mm' {
-  const slots = manifest?.capabilitySlots;
-  if (Array.isArray(slots) && slots.some((s) => /launcher42mm|\b42mm\b/i.test(s))) {
-    return '42mm';
-  }
-  return robotId > 0 && robotId % 100 === 1 ? '42mm' : '17mm';
 }
 
 /** Heavy 42mm launchers fire semi-auto (1 shot per LMB press); 17mm launchers remain full-auto. */

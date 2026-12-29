@@ -2514,6 +2514,10 @@ export class WebLocalSession implements ISimulationSession {
     const viewedRobotId = this.isSpectator ? this.observedRobotId : this.localRobotId;
     const enrichedBaseRobots = rawBase.robots.map((r) => {
       const lastShotSpeedMps = this.resolveRobotLastShotSpeed(r.robotId, r.lastShotSpeedMps);
+      if (r.robotId === viewedRobotId) {
+        const caliber = resolveWeaponAmmoType(r.robotId, this.registry.getSync(r.profileId));
+        return { ...r, lastShotSpeedMps, launcherCaliberMm: caliber === '42mm' ? 42 as const : 17 as const };
+      }
       return lastShotSpeedMps === r.lastShotSpeedMps ? r : { ...r, lastShotSpeedMps };
     });
     const viewedRobotBase =

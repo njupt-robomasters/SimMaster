@@ -99,6 +99,8 @@ export interface MatchRobotSnapshot {
   penaltyOffenderId?: number;
   /** Last sampled projectile muzzle speed (m/s) fired by this robot; 0 / omitted when unfired or after reset. */
   lastShotSpeedMps?: number;
+  /** Resolved from the viewed robot's launcher capability and the 2027 seat rules. */
+  launcherCaliberMm?: 17 | 42;
   inSupplyZone: boolean;
   damageDealt: number;
   kills: number;
