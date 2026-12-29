@@ -15,7 +15,6 @@ namespace render::metal {
 namespace fs = std::filesystem;
 using namespace render::asset_io;
 using rig::field;
-using rig::isInside;
 using rig::readManifest;
 using rig::packageFile;
 namespace {
@@ -73,9 +72,10 @@ struct Loader {
         if (img->buffer_view) {
             cached = image(assets, cgltf_buffer_view_data(img->buffer_view), img->buffer_view->size);
         } else if (img->uri) {
-            const auto path = resolveImageUriPath(file.parent_path(), img->uri);
-            if (!isInside(profile.isNull() ? assets.root : file.parent_path().parent_path(), path))
-                throw std::runtime_error("Texture outside asset root");
+            const auto path = resolveImageUriPath(assets.root, file.parent_path(), img->uri);
+            if (!profile.isNull() && !isAssetPath(file.parent_path().parent_path(), path) &&
+                !isAssetPath(assets.root / "images/stickers", path))
+                throw std::runtime_error("Robot texture outside package");
             const auto data = readBinary(path);
             cached = image(assets, data.data(), data.size());
         } else throw std::runtime_error("Invalid texture");
@@ -220,8 +220,7 @@ struct Loader {
         if (cgltf_parse_file(&options, file.c_str(), &parsed) != cgltf_result_success)
             throw std::runtime_error("Cannot parse " + file.string());
         std::unique_ptr<cgltf_data, decltype(&cgltf_free)> guard(parsed, cgltf_free);
-        for (size_t i = 0; i < parsed->buffers_count; ++i)
-            if (parsed->buffers[i].uri) throw std::runtime_error("External GLB buffer");
+        requireEmbeddedGeometry(parsed);
         if (cgltf_load_buffers(&options, parsed, file.c_str()) != cgltf_result_success)
             throw std::runtime_error("Cannot load " + file.string());
         decodeMeshoptBuffers(parsed);

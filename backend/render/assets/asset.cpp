@@ -80,7 +80,7 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
         if (!img)
             throw std::runtime_error("Missing arena texture in " + file.u8string());
         if (img->uri) {
-            const auto resolvedPath = resolveImageUriPath(file.parent_path(), img->uri);
+            const auto resolvedPath = resolveImageUriPath(root.parent_path().parent_path(), file.parent_path(), img->uri);
             auto key = std::make_pair(resolvedPath.u8string(), srgb);
             auto [entry, fresh] = cache.emplace(key, static_cast<int>(textures.size()));
             if (fresh) textures.push_back(loadImage(device, context, resolvedPath, srgb));
@@ -105,6 +105,7 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
         if (cgltf_parse_file(&options, name.c_str(), &parsed) != cgltf_result_success)
             throw std::runtime_error("Cannot open arena GLB: " + name);
         std::unique_ptr<cgltf_data, decltype(&cgltf_free)> document(parsed, cgltf_free);
+        requireEmbeddedGeometry(parsed);
         if (cgltf_load_buffers(&options, parsed, name.c_str()) != cgltf_result_success)
             throw std::runtime_error("Invalid arena GLB: " + name);
         decodeMeshoptBuffers(parsed);

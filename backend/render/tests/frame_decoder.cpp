@@ -1,4 +1,5 @@
 #include "payload.hpp"
+#include "file_io.hpp"
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -72,7 +73,16 @@ struct Packet {
 
 int main(int argc, char **argv) try {
     check(argc == 2, "Specify the asset root");
-    render::FrameDecoder decoder(argv[1]);
+    const auto root = render::pathFromUtf8(argv[1]);
+    const auto arena = root / "arenas" / "rmul2027_3v3";
+    check(render::assetUri(root,arena,"../../textures/led-emission.png") ==
+          root / "textures" / "led-emission.png", "Shared texture lookup");
+    for (const char *uri : {"../../../outside", "/absolute", "file:asset", "https://invalid/texture", "\\network\\path"}) {
+        try { (void)render::assetUri(root,arena,uri); }
+        catch (const std::runtime_error &) { continue; }
+        throw std::runtime_error("Texture path outside the supplied view accepted");
+    }
+    render::FrameDecoder decoder(root);
     render::FrameState frame;
     const Packet first(11, true), next(12, false);
     decoder.decode(first.bytes, 5, frame);

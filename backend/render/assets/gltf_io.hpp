@@ -13,7 +13,13 @@
 #include <string>
 
 namespace render::asset_io {
-// cgltf uses this callback for both the document and relative external buffers.
+// Geometry is always embedded in SimMaster GLBs. All platforms use the same
+// check before handing a document to cgltf_load_buffers.
+inline void requireEmbeddedGeometry(const cgltf_data *model) {
+    for (size_t i = 0; i < model->buffers_count; ++i)
+        if (model->buffers[i].uri) throw std::runtime_error("External GLB buffer");
+}
+
 inline cgltf_result readGltfFile(const cgltf_memory_options *, const cgltf_file_options *,
                                  const char *name, cgltf_size *size, void **data) {
     std::ifstream input(pathFromUtf8(name), std::ios::binary | std::ios::ate);
@@ -109,8 +115,9 @@ inline const cgltf_image *resolveTextureImage(const cgltf_texture *tex) {
 }
 
 // Resolves external image URIs, transparently matching sibling .webp files when raster .png/.jpg were transcoded.
-inline std::filesystem::path resolveImageUriPath(const std::filesystem::path &baseDir, const char *uri) {
-    auto resolved = (baseDir / render::pathFromUtf8(uri)).lexically_normal();
+inline std::filesystem::path resolveImageUriPath(const std::filesystem::path &root,
+                                                  const std::filesystem::path &baseDir, const char *uri) {
+    auto resolved = render::assetUri(root, baseDir, uri);
     std::error_code ec;
     if (std::filesystem::is_regular_file(resolved, ec)) return resolved;
     std::string ext = resolved.extension().u8string();
@@ -118,7 +125,7 @@ inline std::filesystem::path resolveImageUriPath(const std::filesystem::path &ba
     if (ext == ".png" || ext == ".jpg" || ext == ".jpeg") {
         auto webp = resolved;
         webp.replace_extension(".webp");
-        if (std::filesystem::is_regular_file(webp, ec)) return webp;
+        if (render::isAssetPath(root, webp) && std::filesystem::is_regular_file(webp, ec)) return webp;
     }
     return resolved;
 }

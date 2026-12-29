@@ -61,9 +61,9 @@ void RobotReader::add(const fs::path &folder) {
         if (!img)
             return fallbackTexIdx;
         if (img->uri) {
-            const auto resolvedPath = resolveImageUriPath(file.parent_path(), img->uri);
+            const auto resolvedPath = resolveImageUriPath(folder.parent_path().parent_path(), file.parent_path(), img->uri);
             const auto stickerDir = folder.parent_path().parent_path() / "images" / "stickers";
-            if (!isInside(folder, resolvedPath) && !isInside(stickerDir, resolvedPath))
+            if (!render::isAssetPath(folder, resolvedPath) && !render::isAssetPath(stickerDir, resolvedPath))
                 throw std::runtime_error("Robot texture outside package: " + resolvedPath.u8string());
             std::error_code ec;
             if (!fs::is_regular_file(resolvedPath, ec))
@@ -95,8 +95,7 @@ void RobotReader::add(const fs::path &folder) {
     if (cgltf_parse_file(&options, name.c_str(), &parsed) != cgltf_result_success)
         throw std::runtime_error("Cannot open robot GLB: " + name);
     std::unique_ptr<cgltf_data, decltype(&cgltf_free)> document(parsed, cgltf_free);
-    for (size_t i = 0; i < parsed->buffers_count; ++i)
-        if (parsed->buffers[i].uri) throw std::runtime_error("External GLB buffer in robot: " + id);
+    requireEmbeddedGeometry(parsed);
     if (cgltf_load_buffers(&options, parsed, name.c_str()) != cgltf_result_success)
         throw std::runtime_error("Invalid robot GLB: " + name);
     decodeMeshoptBuffers(parsed);
@@ -382,7 +381,7 @@ void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
         if (!img)
             return fallbackTexIdx;
         if (img->uri) {
-            const auto resolvedPath = resolveImageUriPath(file.parent_path(), img->uri);
+            const auto resolvedPath = resolveImageUriPath(file.parent_path().parent_path().parent_path(), file.parent_path(), img->uri);
             std::error_code ec;
             if (!fs::is_regular_file(resolvedPath, ec))
                 return fallbackTexIdx;
@@ -409,6 +408,7 @@ void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
     if (cgltf_parse_file(&options, name.c_str(), &parsed) != cgltf_result_success)
         throw std::runtime_error("Cannot open venue GLB: " + name);
     std::unique_ptr<cgltf_data, decltype(&cgltf_free)> document(parsed, cgltf_free);
+    requireEmbeddedGeometry(parsed);
     if (cgltf_load_buffers(&options, parsed, name.c_str()) != cgltf_result_success)
         throw std::runtime_error("Invalid venue GLB: " + name);
     decodeMeshoptBuffers(parsed);
