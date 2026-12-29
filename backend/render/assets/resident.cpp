@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <limits>
@@ -322,11 +321,7 @@ void RobotReader::add(const fs::path &folder) {
 void RobotGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const fs::path &root,
                          const LoadProgressCallback &onProgress) {
     std::vector<fs::path> folders;
-    if (const auto *configured = std::getenv("SIMMASTER_ROBOT_MANIFESTS")) {
-        // Hosted sessions use exactly the host's validated and sorted, overlay-aware catalog.
-        const auto directories = render::json::parse(configured);
-        for (const auto &item : directories.asArray()) folders.push_back(render::pathFromUtf8(item.asString()));
-    } else if (fs::is_directory(root)) {
+    if (fs::is_directory(root)) {
         for (const auto &p : fs::directory_iterator(root))
             if (fs::is_regular_file(p.path() / "robot.json")) folders.push_back(p.path());
         std::sort(folders.begin(), folders.end());

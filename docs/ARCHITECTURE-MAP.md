@@ -21,7 +21,7 @@ markmap:
 - **渲染抽象与双端引擎 (`src/render/`)**
   - 唯一渲染契约：`IRenderBackend` 接收纯数据 `RenderFrameState`（右手 Z-up → 边界转 Y-up）
   - `ThreeJsRenderBackend`：WebGPU 优先，自动回退 WebGL2；主视口 + 低曝光自瞄副相机（`SMIC`）
-  - `ShmRenderBackend`：Electron 桌面端热切原生 C++17 光追 `render`（零拷贝 `SMFB` 共享内存）
+  - `RenderShmBackend`：`RenderProtocolClient` 通过 [Render Protocol v2](../proto/render-v2.md) 控制本机原生渲染。Electron 直读 `SMFB` 共享内存，标准浏览器使用 WebSocket 二进制帧流。两种传输共用首帧相机序号和切换代次
   - 预留槽位：`wgpu-native`
 - **物理与 2027 裁判 (`src/sim/`)**
   - Web Worker `mujoco-js`（WASM 物理步进，按 `robot.json` + `mujoco.xml` 声明式驱动）
@@ -49,7 +49,7 @@ markmap:
 ## 3. 无头本地引擎 (`backend/`)
 - **宿主 (`SimMaster.Engine`)**：.NET 8 Kestrel 独立版默认回环 `127.0.0.1:18740`，仅显式 LAN 模式允许配对调试。桌面内置版用随机回环端口与 IPC 密钥。
   - 单一控制权租约（`ActiveControllerClientId` + 原子接管 `control.takeover`）
-  - `EngineCapabilities` 声明 `availableMcuBackends`、`canUseOpenOcd`、`canUseNativeRender` 与 `canBridgeWslSensors`。macOS 使用 WebGPU / WebGL2，支持 MCU 与 OpenOCD
+  - `EngineCapabilities` 声明 `availableMcuBackends`、`canUseOpenOcd`、`canUseNativeRender` 与 `canBridgeWslSensors`。macOS 支持 MCU 与 OpenOCD，在 Apple Silicon 上检测到 `render` 时开放 Metal
   - `availableMcuBackends` 按 QEMU、Renode 顺序列出已就绪的运行时。新会话优先使用可用的本地偏好，未设置或不可用时选首项
   - 本机 HIL 可协商 SMP1。1 kHz 硬件步末发布双槽位姿，preload 同步只读，前端同一拍更新车体和相机。WS 继续传送遥测、事件、示波器和无映射时的位姿。
   - 单车 HIL 切换后端时重启会话，串行释放旧板卡与调试端点。控制端与同席位跟随端通过 `mcu.scopeSubscribe` 分别订阅。任一连接订阅时，100 Hz 样本按仿真时钟随 `mcu.hilPose` 分批下发。跟随及接管复用当前后端，保留本地偏好
@@ -57,7 +57,7 @@ markmap:
   - 2027 赛规模型、声明式机器人/板卡包校验
   - 进程内原生 MuJoCo 3.17.0 单车 1 kHz 锁步物理
   - 位姿与示波器使用各自所需的快照。HIL 本车由宿主推进，Web 端按射线查询更新已编译机关的碰撞几何
-  - 光追帧进入有界队列，`RenderFrameWriter` 直接生成 UTF-8 增量。比较基准随发送成功提交，换场与进程重启时重建
+  - `RenderProcessManager` 按显式资产目录启动独立进程。主控凭一次性票据连接 `/render`，`RenderTunnel` 双向转发控制消息和二进制数据。主控连接或租约失效时同时撤销票据与隧道
 - **单片机仿真 (`SimMaster.Mcu`, `SimMaster.RenodePlugins`, `SimMaster.OpenOcd`)**
   - `SimMaster.Core/Boards/*.board.json` 是存储、总线、IRQ 和芯片标识的公用声明，`ecu.json` 连接板卡、执行器与裁判
   - `IMcuEmulatorSession` 统一 Wire v7 与虚拟 SWD。每车一个完整便携 Renode 1.17.1 进程，或每板一个 [QEMU](../backend/qemu-mcu/MODULE.md) ARM TCG 进程
@@ -70,9 +70,9 @@ markmap:
   - Livox MID-360 标准 UDP 协议（点云 `:56300` / IMU `:56400`，`SMLD` 内部帧）
 
 ## 4. 原生光追渲染器 (`backend/render/`)
-- **技术栈**：C++17 / HLSL + Diligent Engine（Windows D3D12 / Linux Vulkan；macOS 预留未实现）
+- **技术栈**：Windows D3D12 与 Linux Vulkan 使用 C++17 / HLSL + Diligent Engine。macOS 14+ Apple Silicon 使用 Objective-C++ / Metal / MSL，无需窗口或额外运行库
 - **产物命名**：全小写 `render` / `render.exe`（产物 `build/render/<rid>/`）
-- **能力**：读取同一套 `assets/`（Meshopt + WebP）、硬件光追 BLAS/TLAS、动态赛场道具同步、着色器/PSO 磁盘热缓存、64 字节 `SMFB` 零拷贝推帧与副相机低曝光输出
+- **数据流**：共用 `assets/`（Meshopt + WebP），`SRF2` 传输相机、机器人、动态赛场和增量弹丸状态。渲染边界统一从 Z-up 转 Y-up，按设备能力启用光追。主相机双槽异步回读，副相机独立曝光并输出 `SMIC`。比赛 HUD 归前端管理
 
 ## 5. 唯一协议与共享资产 (`proto/`, `assets/`, `cad/`)
 - **Proto3 单源 (`proto/`)**：`common` / `room` / `match` / `combat` / `envelope`，握手强校验 `0.13.0`；`scripts/gen-proto.mjs` 同步生成 TS 描述符，C# 共用同源 `.proto`

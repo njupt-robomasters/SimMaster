@@ -49,8 +49,8 @@
    - 切换实时阴影 / MSAA / 渲染引擎禁止无提示黑屏闪烁或假死：能热更则热更，需重建管线时保留冻结帧或轻量「正在应用画质设置...」遮罩平滑过渡至新首帧就绪；修复浏览器切 WebGL2 报错。
 4. **可插拔渲染后端抽象、命名规范与本地 `render` 光追铁律**
    - 保持 `IRenderBackend` 抽象（预留 `wgpu` 插槽）；Three.js WebGPU（自动回退 WebGL2）为主力；本地光追渲染器目录、可执行文件与后端 ID **统一默认全小写 `render` / `render.exe` / `render-shm`**（源码 `backend/render/`、构建 `build/render/<rid>/`、`scripts/build-render.mjs`），仅在按语言规范需首字母大写处用 PascalCase **`Render`**（如 `RenderProcessManager`、`RenderShmBackend`），面向用户 UI 统一称「光追渲染器」。
-   - **共享压缩资产直读**：C++17 `render` 原生支持 `EXT_meshopt_compression` + `KHR_mesh_quantization` + `EXT_texture_webp` 解码直读统一压缩 `assets/`（Windows D3D12 与 Linux Vulkan 双端已纳入 CI Release 构建，业务层保持 `0 #ifdef`、D3D12 真三缓冲 `BufferCount=3 > MaxFrameLatency=2`、有边框窗禁 `ALLOW_TEARING`、光追 PSO 失败降级光栅保活、仅首帧完成后落盘缓存）。
-   - **60 FPS 零拷贝 SHM 与可取消热切**：Electron 通过 1080p 分辨率预算 + `preload.cjs` 直读 SHM + `rAF` 零拷贝驱动绕开 Mojo IPC 瓶颈；切换光追渲染器立即展示「启动中…」并支持随时切回 WebGPU/WebGL2 立即取消启动；支持核显/独显免重启热切换（按原版标明是否支持硬件光追）。
+   - **共享压缩资产直读**：C++17 `render` 支持 `EXT_meshopt_compression`、`KHR_mesh_quantization` 与 `EXT_texture_webp`。Windows D3D12、Linux Vulkan 与 macOS Apple Silicon Metal 共享协议、场景状态与资产。D3D12 真三缓冲 `BufferCount=3 > MaxFrameLatency=2`，有边框窗禁 `ALLOW_TEARING`，光追 PSO 失败回报后降级光栅，仅首帧完成后落盘缓存。
+   - **60 FPS 输出与可取消热切**：Electron 通过 1080p 预算、`preload.cjs` 与 `rAF` 直读 `SMFB`，浏览器通过本地 WebSocket 接收二进制帧。两端必须校验首帧 `switchEpoch` 与 `cameraSeq`，切图和切表面丢弃旧回读与延迟队列。启动时保留旧画面与进度提示，可随时取消。按硬件 ID 选卡并显示真实光追能力。
    - **WebGPU 材质/着色器/预热隔离铁律**：
      - 严禁多个动态/静态材质共享 `1×1` 占位白图触发 `TextureNode.getUniformHash()` 着色器投毒；所有动态 `DataTexture`（红蓝 `LI01` 血条、基地/前哨灯柱、能量机关）须双缓冲 Ping-Pong + 逐对象独立 `customProgramCacheKey` + 完整 `[0,1]` UV 校验；
      - WebGPU 下严禁手动 `shadow.map.dispose()` 销毁 `ShadowNode` 内部渲染目标（交由 `setSize` 原地调整）；
@@ -63,8 +63,8 @@
 1. **机器人尾部 `LI01` 官方灯条（285 mm）**
    - 主灯条为**整条连续无格子**对称血量条；两条细长水平辅助灯精确贴合壳体最外沿凸起处左右两侧（非 4 mm 圆点、不与主条粘连）；由 `robot.json` `inverted` 决定正倒装（`wheel_leg` 倒装在下，`tunnel_sentry` 正装在上）。
    - 全 10 态互斥灯效（**无黄闪**）：正常阵营血量；存活回血主条整条亮绿向前周期推进 + 双辅绿（满血补给全绿）；复活读条按进度绿推 + 双辅绿；增益/无敌双辅白闪；判罚/重要离线全黄常亮；一般异常仅双辅黄常亮；阵亡/离线全灭。
-2. **17mm 紫外荧光弹丸、42mm TPE 高尔夫球与性能红线**
-   - 17mm 飞行中呈现紫外充能荧光薄荷青高光泛光 + **从枪口无缝衔接的高速飞行拖影**（含出膛首帧可见性与短暂辉光，防单击漏显/隐身）；落地静止随时间平滑衰减至实拍哑光荧光白绿珠。42mm 重装弹丸采用白色凹坑 TPE 高尔夫球（`42.5 mm / 41 g / 90HA`，Fibonacci 凹坑法线贴图），命中全 5 类装甲板产生清晰弹跳。
+2. **17mm 紫外荧光弹丸、42mm 分赛制弹丸与性能红线**
+   - 17mm 飞行中呈现紫外充能荧光薄荷青高光泛光 + **从枪口无缝衔接的高速飞行拖影**（含出膛首帧可见性与短暂辉光，防单击漏显/隐身）；落地静止随时间平滑衰减至实拍哑光荧光白绿珠。42mm 重装弹丸直径 `42.5 mm`，7V7 使用 `44.5 g` 半透明发光弹，3V3 使用 `41 g` 白色凹坑球。通过 `caliberMm` 和 `luminous` 指定弹种与发光状态，命中全 5 类装甲板产生清晰弹跳。
    - 飞行弹丸（Active）与落地静止弹丸（Resting）缓冲彻底分离；落地采用**固定容量环形槽位（Ring Buffer）** + 空间局部密度封顶 + 带 `depthWrite` 的不透明球面 Pass（消灭满 1500 发全量重传雪崩与千层 Alpha Overdraw）。
 3. **头顶 3D 血条、统一 `#1CE08A` 翠绿、3D 定位与工业相机零污染**
    - 头顶 3D 血条收紧至 `0.32×0.064 m @ roof+0.12 m`、官方紧凑分段风、参与墙体深度遮挡、离线灰显、**第一人称绝不遮挡自身视野**；头顶复活绿、`LI01` 绿灯与场地道具绿灯统一采用已脱战翠绿 **`#1CE08A`**（峰值归一化线性 `(0.01558, 1.0, 0.34096)`）。

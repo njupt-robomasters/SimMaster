@@ -107,7 +107,8 @@ class DiligentRenderer final : public IHostedRenderer {
             return;
         }
         auto progress = [this](const Scene::ProgressInfo &info) {
-            notify("load.progress", json::Object{{"stage", info.stage}, {"progress", .08 + info.percent * .0084}});
+            notify("load.progress", json::Object{{"stage", info.stage}, {"progress", .08 + info.percent * .0084},
+                {"current", info.current}, {"total", info.total}, {"label", info.label}, {"coldCompile", info.coldCompile}});
         };
         auto &state = settings.primary;
         scene = std::make_unique<Scene>(g.device, g.context, kSessionColorFormat, arena,
@@ -130,7 +131,7 @@ class DiligentRenderer final : public IHostedRenderer {
         scene->setProjectiles(frame.flying);
         updateResting(frame.resting);
         const bool preview = settings.preview && frame.sensor;
-        submit(main, out, frame.stamp(), preview ? *frame.sensor : frame.main, settings.primary, frame.props, false);
+        submit(main, out, frame.stamp(), preview ? *frame.sensor : frame.main, settings.primary, frame.props, preview);
         if (aux.sink && frame.sensor)
             submit(sensor, aux, frame.simulationNs, *frame.sensor, settings.sensor, frame.props, true);
         g.context->FinishFrame();
@@ -153,7 +154,7 @@ class DiligentRenderer final : public IHostedRenderer {
 };
 } // namespace
 
-int runHosted(const CliArgs &cli, const std::filesystem::path &assetsRoot, const RenderOptionsSchema &) {
+int runHosted(const CliArgs &cli, const std::filesystem::path &assetsRoot) {
     DiligentRenderer renderer(cli, assetsRoot);
     return serve(cli, assetsRoot, renderer);
 }

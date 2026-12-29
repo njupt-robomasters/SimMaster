@@ -387,6 +387,12 @@ int main(int argc, char **argv) {
     try {
         const auto rawCli = parseArgs(platform::commandLine(argc, argv));
         auto cli = rawCli;
+        if (cli.listAdapters) {
+            const auto adapters = platform::enumerateAdapters(cli.dx12Debug, cli.allowSoftwareAdapter);
+            std::cout << json::stringify(describe(describeDiligent(adapters))) << '\n';
+            return 0;
+        }
+
         const fs::path exeDir = platform::executablePath().parent_path();
         const fs::path parentDir = (exeDir.filename() == "render" && exeDir.has_parent_path())
                                        ? exeDir.parent_path()
@@ -394,20 +400,12 @@ int main(int argc, char **argv) {
         const fs::path topDir = ((parentDir.filename() == "runtime" || parentDir.filename() == "app") && parentDir.has_parent_path())
                                     ? parentDir.parent_path()
                                     : parentDir;
-        const fs::path assetsRoot = !cli.assetsDir.empty() && fs::is_directory(cli.assetsDir)
-                                        ? cli.assetsDir
-                                        : findAssetsRoot(exeDir);
+        const fs::path assetsRoot = cli.assetsDir.empty() ? findAssetsRoot(exeDir) : cli.assetsDir;
         if (cli.cacheDir.empty()) {
             cli.cacheDir = !cli.configDir.empty() ? (cli.configDir / "cache") : (topDir / "cache");
         }
 
-        if (cli.listAdapters) {
-            const auto adapters = platform::enumerateAdapters(cli.dx12Debug, cli.allowSoftwareAdapter);
-            std::cout << json::stringify(describe(describeDiligent(adapters))) << '\n';
-            return 0;
-        }
-
-        const auto hostCfg = readHostSettingsReadOnly(cli.configDir, exeDir);
+        const auto hostCfg = cli.hostPort ? ReadOnlyHostSettings{} : readHostSettingsReadOnly(cli.configDir, exeDir);
 
         const fs::path logDir = !cli.logDir.empty()    ? cli.logDir
                               : !cli.configDir.empty() ? (cli.configDir / "logs")
@@ -426,12 +424,13 @@ int main(int argc, char **argv) {
                ", backend=", platform::graphicsBackendLabel(),
                ", logLevel=", logLevelName(effectiveLevel), ")");
 
-        const auto schema = RenderOptionsSchema::loadOrDefault(assetsRoot);
-
-        int code = 0;
-        if (cli.hostPort > 0) code = runHosted(cli, assetsRoot, schema);
-        else if (cli.headless) code = runStandaloneHeadless(cli, assetsRoot, schema, hostCfg);
-        else code = runStandaloneWindowed(cli, assetsRoot, schema, hostCfg);
+        int code;
+        if (cli.hostPort > 0) code = runHosted(cli, assetsRoot);
+        else {
+            const auto schema = RenderOptionsSchema::loadOrDefault(assetsRoot);
+            code = cli.headless ? runStandaloneHeadless(cli, assetsRoot, schema, hostCfg)
+                                : runStandaloneWindowed(cli, assetsRoot, schema, hostCfg);
+        }
 
         logger().shutdown();
         return code;
