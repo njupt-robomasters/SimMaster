@@ -6,17 +6,17 @@
       "partId": "base_link",
       "materialGroup": "armor_body"
     },
-    "base_link.motor": {
+    "base_link.cnc": {
       "partId": "base_link",
-      "materialGroup": "motor"
+      "materialGroup": "cnc"
     },
     "base_link.plate": {
       "partId": "base_link",
       "materialGroup": "plate"
     },
-    "base_link.cnc": {
+    "base_link.motor": {
       "partId": "base_link",
-      "materialGroup": "cnc"
+      "materialGroup": "motor"
     },
     "base_link.sticker": {
       "partId": "base_link",
@@ -26,53 +26,57 @@
       "partId": "base_link",
       "materialGroup": "armor_led"
     },
-    "wheel_fl.motor": {
+    "wheel_fl.plate": {
       "partId": "wheel_fl",
-      "materialGroup": "motor"
-    },
-    "wheel_fl.rubber": {
-      "partId": "wheel_fl",
-      "materialGroup": "rubber"
+      "materialGroup": "plate"
     },
     "wheel_fl.cnc": {
       "partId": "wheel_fl",
       "materialGroup": "cnc"
     },
-    "wheel_fr.motor": {
-      "partId": "wheel_fr",
-      "materialGroup": "motor"
-    },
-    "wheel_fr.rubber": {
-      "partId": "wheel_fr",
+    "wheel_fl.rubber": {
+      "partId": "wheel_fl",
       "materialGroup": "rubber"
+    },
+    "wheel_fr.plate": {
+      "partId": "wheel_fr",
+      "materialGroup": "plate"
     },
     "wheel_fr.cnc": {
       "partId": "wheel_fr",
       "materialGroup": "cnc"
     },
-    "wheel_rl.motor": {
-      "partId": "wheel_rl",
-      "materialGroup": "motor"
-    },
-    "wheel_rl.rubber": {
-      "partId": "wheel_rl",
+    "wheel_fr.rubber": {
+      "partId": "wheel_fr",
       "materialGroup": "rubber"
+    },
+    "wheel_rl.plate": {
+      "partId": "wheel_rl",
+      "materialGroup": "plate"
     },
     "wheel_rl.cnc": {
       "partId": "wheel_rl",
       "materialGroup": "cnc"
     },
-    "wheel_rr.motor": {
+    "wheel_rl.rubber": {
+      "partId": "wheel_rl",
+      "materialGroup": "rubber"
+    },
+    "wheel_rr.plate": {
       "partId": "wheel_rr",
-      "materialGroup": "motor"
+      "materialGroup": "plate"
+    },
+    "wheel_rr.cnc": {
+      "partId": "wheel_rr",
+      "materialGroup": "cnc"
     },
     "wheel_rr.rubber": {
       "partId": "wheel_rr",
       "materialGroup": "rubber"
     },
-    "wheel_rr.cnc": {
-      "partId": "wheel_rr",
-      "materialGroup": "cnc"
+    "yaw1_link.led_housing": {
+      "partId": "yaw1_link",
+      "materialGroup": "led_housing"
     },
     "yaw1_link.armor_body": {
       "partId": "yaw1_link",
@@ -85,6 +89,10 @@
     "yaw1_link.plate": {
       "partId": "yaw1_link",
       "materialGroup": "plate"
+    },
+    "yaw1_link.sensor_body": {
+      "partId": "yaw1_link",
+      "materialGroup": "sensor_body"
     },
     "yaw1_link.motor": {
       "partId": "yaw1_link",
@@ -106,6 +114,10 @@
       "partId": "yaw2_link",
       "materialGroup": "motor"
     },
+    "yaw2_link.plate": {
+      "partId": "yaw2_link",
+      "materialGroup": "plate"
+    },
     "pitch1_link.cnc": {
       "partId": "pitch1_link",
       "materialGroup": "cnc"
@@ -114,25 +126,37 @@
       "partId": "pitch1_link",
       "materialGroup": "plate"
     },
-    "pitch1_link.motor": {
-      "partId": "pitch1_link",
-      "materialGroup": "motor"
+    "pitch2_link.armor_body": {
+      "partId": "pitch2_link",
+      "materialGroup": "armor_body"
     },
     "pitch2_link.cnc": {
       "partId": "pitch2_link",
       "materialGroup": "cnc"
     },
-    "pitch2_link.motor": {
+    "pitch2_link.sensor_body": {
       "partId": "pitch2_link",
-      "materialGroup": "motor"
+      "materialGroup": "sensor_body"
     },
     "pitch2_link.plate": {
       "partId": "pitch2_link",
       "materialGroup": "plate"
     },
+    "pitch2_link.motor": {
+      "partId": "pitch2_link",
+      "materialGroup": "motor"
+    },
+    "pitch2_link.friction_rubber": {
+      "partId": "pitch2_link",
+      "materialGroup": "friction_rubber"
+    },
     "uwb_link.cnc": {
       "partId": "uwb_link",
       "materialGroup": "cnc"
+    },
+    "uwb_link.armor_body": {
+      "partId": "uwb_link",
+      "materialGroup": "armor_body"
     }
   },
   "links": {
