@@ -356,7 +356,8 @@ export interface RenderStats {
 
 export interface IIndustrialCameraSource {
   configure(config: IndustrialCameraConfig): void;
-  subscribe(listener: (packet: IndustrialFramePacket) => void): () => void;
+  /** Sources that receive a complete SMIC packet may lend its validated bytes to a synchronous consumer. */
+  subscribe(listener: (packet: IndustrialFramePacket, smic?: Uint8Array) => void): () => void;
   getBandwidthMbps(): number;
 }
 

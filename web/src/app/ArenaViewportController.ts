@@ -1413,10 +1413,14 @@ export class ArenaViewportController {
     const camSrc = backend.getIndustrialCameraSource();
     if (camSrc) {
       this.configureIndustrialCamera(this.resolveCurrentIndustrialCameraConfig());
-      this.unsubIndustrial = camSrc.subscribe(pkt => {
+      this.unsubIndustrial = camSrc.subscribe((pkt, smic) => {
         const current = useAppStore.getState();
         if (this.backend !== backend || !this.runtime.localEngine.isConnected() ||
           !current.lease.isSelfActiveController || !current.sensorsStatus.enabled) return;
+        if (smic) {
+          this.runtime.localEngine.sendSmicFrame(smic);
+          return;
+        }
         const packed = packSmicFrameInto(pkt, this.smicPackBuffer);
         this.smicPackBuffer = packed.buffer;
         this.runtime.localEngine.sendSmicFrame(packed.packet);

@@ -1,8 +1,8 @@
-import type { IIndustrialCameraSource, IndustrialCameraConfig, IndustrialFramePacket } from '@/contracts';
+import type { IIndustrialCameraSource, IndustrialCameraConfig } from '@/contracts';
 import type { NativeRenderSettings } from '@/contracts/RenderProtocol';
 import { unpackSmicFrame } from './SmicPacker';
 
-type Listener = (packet: IndustrialFramePacket) => void;
+type Listener = Parameters<IIndustrialCameraSource['subscribe']>[0];
 
 /** Native capture emits standard RGBA8 SMIC packets on the session socket for either viewport transport. */
 export class NativeIndustrialCamera implements IIndustrialCameraSource {
@@ -30,7 +30,8 @@ export class NativeIndustrialCamera implements IIndustrialCameraSource {
   receive(bytes: ArrayBuffer): void {
     const cfg = this.settings;
     if (!cfg?.enabled || !this.listeners.size) return;
-    const packet = unpackSmicFrame(new Uint8Array(bytes), { borrowPayload: true });
+    const smic = new Uint8Array(bytes);
+    const packet = unpackSmicFrame(smic, { borrowPayload: true });
     if (packet.width !== cfg.width || packet.height !== cfg.height) return;
     if (packet.codec !== 'rgba' || packet.payload.byteLength !== packet.width * packet.height * 4) {
       throw new Error('Invalid native SMIC readback');
@@ -42,7 +43,7 @@ export class NativeIndustrialCamera implements IIndustrialCameraSource {
       this.since = now;
       this.bytes = 0;
     }
-    for (const listener of this.listeners) listener(packet);
+    for (const listener of this.listeners) listener(packet, smic);
   }
 
   subscribe(listener: Listener): () => void {
