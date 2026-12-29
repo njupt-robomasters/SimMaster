@@ -1,4 +1,6 @@
-import { minEngineApiVersion } from '@/contracts';
+import {
+  minEngineApiVersion, type EngineAssetDelta, type EngineAssetPlan, type EngineAssetTransport,
+} from '@/contracts';
 
 export interface EngineLanStatus {
   enabled: boolean;
@@ -40,8 +42,12 @@ export async function requestLocalSession(port: number, timeoutMs: number): Prom
   return token;
 }
 
-export class EngineHttpClient {
-  constructor(private readonly address: string, private readonly token: string) {}
+export class EngineHttpClient implements EngineAssetTransport {
+  constructor(
+    private readonly address: string,
+    private readonly token: string,
+    private readonly assetSession?: string,
+  ) {}
 
   async request(path: string, init: RequestInit = {}) {
     const headers = new Headers(init.headers);
@@ -51,6 +57,35 @@ export class EngineHttpClient {
     });
     if (!res.ok) throw new Error('Engine request failed (' + res.status + ')');
     return res;
+  }
+
+  private assetRequest(path: string, payload: EngineAssetPlan | Blob, signal: AbortSignal) {
+    if (!this.assetSession) throw new Error('Engine asset session unavailable');
+    const upload = payload instanceof Blob;
+    return this.request('assets/' + path, {
+      method: upload ? 'PUT' : 'POST',
+      headers: {
+        'X-SimMaster-Client': this.assetSession,
+        'Content-Type': upload ? 'application/octet-stream' : 'application/json',
+      },
+      body: upload ? payload : JSON.stringify(payload),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+    });
+  }
+
+  async planAssets(plan: EngineAssetPlan, signal: AbortSignal): Promise<EngineAssetDelta> {
+    const response = await this.assetRequest('plan', plan, signal);
+    return response.json();
+  }
+
+  async putAsset(sha256: string, blob: Blob, signal: AbortSignal): Promise<void> {
+    if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error('Invalid asset SHA-256');
+    await this.assetRequest('blobs/' + sha256, blob, signal);
+  }
+
+  async commitAssets(plan: EngineAssetPlan, signal: AbortSignal): Promise<void> {
+    const response = await this.assetRequest('commit', plan, signal);
+    if (response.status !== 204) throw new Error('Engine asset commit failed');
   }
 
   async lan(enabled?: boolean): Promise<EngineLanStatus> {

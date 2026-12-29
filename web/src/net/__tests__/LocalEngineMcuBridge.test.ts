@@ -19,7 +19,7 @@ import { LocalEngineClient, type EngineWebSocketLike, type McuHilPosePayload } f
 import { DEFAULT_VT13_STATE, useAppStore } from '@/store';
 import type { Vt13ControlState } from '@/store/types';
 
-function createFakeLocalEngineWs() {
+function createFakeLocalEngineWs(assetInfo: Pick<EngineWelcomePayload, 'assetsLocal' | 'assetSession'> = {}) {
   const sentEnvelopes: Array<{ id?: string; type: string; payload: Record<string, unknown> }> = [];
   let activeSocket: FakeWs | null = null;
 
@@ -52,6 +52,7 @@ function createFakeLocalEngineWs() {
 
       if (env.type === 'engine.hello') {
         const welcome: EngineWelcomePayload = {
+          ...assetInfo,
           protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
           engineApiVersion: 2,
           hostMode: 'standalone' as const,
@@ -339,6 +340,41 @@ describe('VT13 Payload Mapping & Fire-and-Forget Verification (MCU P0-2)', () =>
 describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Sensors Glue)', () => {
   beforeEach(() => {
     useAppStore.getState().resetStore();
+  });
+
+  it('waits for asset publication and cancels pending MCU starts on stop or lease loss', async () => {
+    const { WsCtor, sentEnvelopes, getSocket } = createFakeLocalEngineWs({ assetsLocal: false, assetSession: 'lease-secret' });
+    const client = new LocalEngineClient({ token: 'client-token', WebSocketImpl: WsCtor });
+    await client.connectToPort(18740);
+    expect(JSON.stringify(client.getSnapshot())).not.toContain('lease-secret');
+    await expect(client.mcuStartHil()).rejects.toThrow('asset synchronization');
+    let release!: () => void;
+    let signal!: AbortSignal;
+    client.setAssetPreparer((transport, local, lease) => {
+      expect(transport).toBe(client.getHttpClient());
+      expect(local).toBe(false);
+      signal = lease;
+      return new Promise(resolve => { release = resolve; });
+    });
+    const starts = () => sentEnvelopes.filter(e => e.type === 'mcu.startHil');
+    const cancelled = client.mcuStartHil();
+    await client.mcuStopHil();
+    release();
+    await expect(cancelled).rejects.toThrow('superseded');
+    const start = client.mcuStartHil();
+    expect(starts()).toHaveLength(0);
+    release();
+    await expect(start).resolves.toMatchObject({ running: true });
+    const stale = client.mcuStartHil();
+    getSocket()!.emitServer('control.leaseChanged', {
+      ...client.getControlLease(), isSelfActiveController: false, leaseEpoch: 2,
+    });
+    expect(signal.aborted).toBe(true);
+    release();
+    await expect(stale).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(client.prepareAssets()).rejects.toThrow('controller lease');
+    expect(starts()).toHaveLength(1);
+    client.disconnect();
   });
 
   it('auto-fetches sensors.wslList on engine.welcome, wires mcu.startHil/stopHil on mode/robot/arena transitions, and throttles propSync/refereeSync', async () => {

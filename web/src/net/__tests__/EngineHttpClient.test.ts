@@ -32,6 +32,38 @@ describe('private local engine credentials', () => {
     expect(JSON.parse(request.body)).toEqual({ enabled: true });
   });
 
+  it('sends raw bytes and the socket lease only to authenticated asset endpoints', async () => {
+    const sha256 = 'bf'.repeat(32);
+    const plan = { files: [{ path: 'imports/test.zip', sha256, size: 3 }] };
+    const blob = new Blob(['zip'], { type: 'application/zip' });
+    const delta = { missing: [sha256], local: true, ready: false };
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json(delta))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetch);
+    const signal = new AbortController().signal;
+    const http = new EngineHttpClient('127.0.0.1:51001', token, 'socket-lease');
+    await expect(http.planAssets(plan, signal)).resolves.toEqual(delta);
+    await http.putAsset(sha256, blob, signal);
+    await http.commitAssets(plan, signal);
+    expect(fetch.mock.calls.map(([url, req]) => [url, req.method, req.body])).toEqual([
+      ['http://127.0.0.1:51001/v1/assets/plan', 'POST', JSON.stringify(plan)],
+      ['http://127.0.0.1:51001/v1/assets/blobs/' + sha256, 'PUT', blob],
+      ['http://127.0.0.1:51001/v1/assets/commit', 'POST', JSON.stringify(plan)],
+    ]);
+    for (const [, req] of fetch.mock.calls) {
+      expect(req.headers.get('Authorization')).toBe('Bearer ' + token);
+      expect(req.headers.get('X-SimMaster-Client')).toBe('socket-lease');
+      expect(req.headers.get('Content-Type')).toBe(req.method === 'PUT' ? 'application/octet-stream' : 'application/json');
+      expect(req).toMatchObject({ redirect: 'error', credentials: 'omit', cache: 'no-store' });
+    }
+    const unbound = new EngineHttpClient('127.0.0.1:51001', token);
+    await expect(unbound.planAssets(plan, signal)).rejects.toThrow('asset session');
+    await expect(http.putAsset('../lan', blob, signal)).rejects.toThrow('SHA-256');
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
   it('only accepts an IPv4 port and the full pairing code', () => {
     expect(pairedEndpoint('10.10.0.2:18740', token)).toEqual({ host: '10.10.0.2', port: 18740, token });
     for (const address of ['10.10.0.2:65536', '1.2.3.4:0', '1.2.3.4:80@invalid', '256.1.1.1:80', '10.1:80']) {

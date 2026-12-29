@@ -14,6 +14,7 @@ import {
   SMLD_MAGIC,
   type ClientKind,
   type ControlLeaseState,
+  type EngineAssetTransport,
   type EngineCapabilities,
   type EngineControlTakeoverReq,
   type EngineHelloPayload,
@@ -338,12 +339,17 @@ interface PendingRequest {
   timer: ReturnType<typeof setTimeout>;
 }
 
+type AssetPreparer = (transport: EngineAssetTransport, local: boolean, signal: AbortSignal) => Promise<void>;
+
 export class LocalEngineClient {
   readonly clientId: string;
   readonly clientKind: ClientKind;
   readonly clientLabel: string;
   private host: string;
   private http: EngineHttpClient | null = null;
+  private assetPreparer: AssetPreparer | null = null;
+  private assetLease: AbortController | null = null;
+  private hilRequest = 0;
   private paired = false;
   private readonly wsPath: string;
   private readonly ports: readonly number[];
@@ -455,6 +461,27 @@ export class LocalEngineClient {
 
   getHttpClient(): EngineHttpClient | null {
     return this.http;
+  }
+
+  setAssetPreparer(prepare: AssetPreparer | null): void {
+    this.assetLease?.abort();
+    this.assetLease = null;
+    this.assetPreparer = prepare;
+  }
+
+  /** Wait for the current scene before starting native services under this controller lease. */
+  async prepareAssets(): Promise<void> {
+    if (!this.isConnected() || !this.snapshot.lease.isSelfActiveController) {
+      throw new Error('Engine controller lease required');
+    }
+    const local = this.lastWelcome?.assetsLocal;
+    if (!this.assetPreparer || !this.http) {
+      if (local === false) throw new Error('Engine asset synchronization unavailable');
+      return;
+    }
+    const lease = this.assetLease ??= new AbortController();
+    await this.assetPreparer(this.http, local === true, lease.signal);
+    lease.signal.throwIfAborted();
   }
 
   isPaired(): boolean {
@@ -740,7 +767,7 @@ export class LocalEngineClient {
         if (welcome.hostMode !== (this.clientKind === 'electron' ? 'desktop-embedded' : 'standalone')) {
           throw new Error('ENGINE_HOST_MISMATCH');
         }
-        if (token) this.http = new EngineHttpClient(this.host + ':' + port, token);
+        if (token) this.http = new EngineHttpClient(this.host + ':' + port, token, welcome.assetSession);
         this.lastWelcome = welcome;
         if (this.snapshot.status !== 'connected') {
           this.applyWelcome(welcome, port);
@@ -880,6 +907,9 @@ export class LocalEngineClient {
   }
 
   async mcuStartHil(payload: McuStartHilPayload = {}): Promise<McuHilStatusPayload> {
+    const request = ++this.hilRequest;
+    await this.prepareAssets();
+    if (request !== this.hilRequest) throw new Error('MCU start superseded');
     return this.sendRequest<McuStartHilPayload, McuHilStatusPayload>(
       'mcu.startHil',
       payload,
@@ -888,6 +918,7 @@ export class LocalEngineClient {
   }
 
   async mcuStopHil(reason?: string): Promise<McuHilStatusPayload> {
+    this.hilRequest++;
     return this.sendRequest<{ reason?: string }, McuHilStatusPayload>(
       'mcu.stopHil',
       reason ? { reason } : {}
@@ -1315,6 +1346,11 @@ export class LocalEngineClient {
   }
 
   private updateSnapshot(patch: Partial<LocalEngineSnapshot>): void {
+    if (patch.lease && (!patch.lease.isSelfActiveController || patch.lease.leaseEpoch !== this.snapshot.lease.leaseEpoch)) {
+      this.assetLease?.abort();
+      this.assetLease = null;
+      this.hilRequest++;
+    }
     this.snapshot = { ...this.snapshot, ...patch };
     const snap = this.getSnapshot();
     for (const listener of this.stateListeners) {

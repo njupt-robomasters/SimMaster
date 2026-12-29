@@ -186,6 +186,10 @@ export const minEngineApiVersion = 2;
 export type EngineHostMode = 'desktop-embedded' | 'standalone';
 
 export interface EngineWelcomePayload {
+  /** The engine can read the official asset tree directly. Imported robots still need a plan. */
+  assetsLocal?: boolean;
+  /** Per-socket authorization for asset publication. Keep out of snapshots and logs. */
+  assetSession?: string;
   engineApiVersion: number;
   hostMode: EngineHostMode;
   protocolVersion: number;
@@ -199,6 +203,28 @@ export interface EngineWelcomePayload {
   sensors: SensorsBridgeStatus;
   mcuBoards: McuBoardTelemetry[];
   systemUserName?: string;
+}
+
+export interface EngineAssetEntry {
+  path: string;
+  sha256: string;
+  size: number;
+}
+
+export interface EngineAssetPlan {
+  files: EngineAssetEntry[];
+}
+
+export interface EngineAssetDelta {
+  missing: string[];
+  local: boolean;
+  ready: boolean;
+}
+
+export interface EngineAssetTransport {
+  planAssets(plan: EngineAssetPlan, signal: AbortSignal): Promise<EngineAssetDelta>;
+  putAsset(sha256: string, blob: Blob, signal: AbortSignal): Promise<void>;
+  commitAssets(plan: EngineAssetPlan, signal: AbortSignal): Promise<void>;
 }
 
 export interface EngineControlTakeoverReq {
