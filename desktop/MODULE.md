@@ -13,12 +13,12 @@
 - `src/gpu-health.cjs` 记录图形状态与进程退出。WebGPU 首帧前同步落盘，正常提交或取消后清除标记。异常恢复使用 WebGL2，手动选择 WebGPU 可重试。
 - `src/logger.cjs`：桌面壳滚动日志（对齐 `YYYY-MM-DD HH:mm:ss.SSS LEVEL [DESKTOP]` 格式，单文件 2 MB 轮转，默认 7 天 / 10 MB 自动清理）。
 - `src/updater.cjs`：GitHub Releases 自动更新检查、流式下载、SHA-256 校验、内置 ZIP 解压暂存（`.update/`）与安全备份替换（`.prev-backup/`）。
-- `src/types.d.ts`：`window.simmasterDesktop` TypeScript 类型声明；`electron-builder.yml`：多端打包配置；`scripts/build-desktop.cjs`：语法与测试校验入口。
+- `src/types.d.ts` 声明 `window.simmasterDesktop` 类型。`scripts/build-desktop.cjs` 检查语法和测试，仓库根目录的 [package-desktop.mjs](../scripts/package-desktop.mjs) 组装各平台便携包。
 
 ## 契约与不变量
 - 引擎按 `EngineCapabilities` 暴露可用 MCU 后端、调试和渲染能力。桌面壳从包内 `runtime/` 解析 Renode、QEMU 与引擎，只有存在相应可执行文件时才传入运行时目录。
 - macOS 支持 WebGPU、WebGL2 及通过引擎启动的原生 Metal 光追渲染器。`SimMaster.app/Contents/Resources/` 内含 `app/web/`、`runtime/` 与许可证。包根 `openocd_proxy` 为指向应用内调试桥的相对符号链接。
-- 共享内存帧头严格对齐 `backend/render/platform/platform.hpp`（64 字节 v2 `SMFB`，`0x534D4642`）。
+- 共享内存帧头严格对齐 `backend/render/platform/host.hpp`（64 字节 v2 `SMFB`，`0x534D4642`）。
 - 预加载脚本可同时持有新旧两个 SMFB 映射。V8 双槽缓存以发布序号和写入起始序号复验，上传前再核对 `switchEpoch` 与 `cameraSeq`。拒收后清空回放引用，以免旧帧戳配上被覆盖的像素。
 - 隔离世界直接上传页面已绑定的 WebGL2 纹理，页面接收尺寸、格式、帧戳和上传状态。Canvas2D 路径通过 `contextBridge` 获取像素。映射失败时同一原生会话可切换到 WS 帧流。
 - 桌面壳不承载物理、裁判或联机业务逻辑，所有重计算下沉至 `web/` 或 `backend/SimMaster.Engine`。
