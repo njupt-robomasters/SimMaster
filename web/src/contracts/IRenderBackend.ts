@@ -208,6 +208,9 @@ export interface RenderRobotState {
   isPlaceholder?: boolean;
 }
 
+/** Per-view floor display limits. Never bound live simulation, damage or network state. */
+export const RESTING_PROJECTILE_BUDGET = { 17: 768, 42: 256 } as const;
+
 export interface RenderProjectileState {
   id: number;
   caliberMm: 17 | 42;

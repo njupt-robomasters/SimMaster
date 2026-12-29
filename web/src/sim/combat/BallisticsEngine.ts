@@ -17,6 +17,7 @@ import {
   getRegisteredArenaBallisticsCollider,
   type IArenaBallisticsCollider,
 } from '../physics/ArenaBallisticsCollider';
+import { ProjectileRenderList } from './ProjectileRenderList';
 import { ProjectileSweep, type SweepHit } from './ProjectileSweep';
 import {
   computeQuadraticDragFactor,
@@ -119,7 +120,7 @@ export class BallisticsEngine {
   private readonly projectiles: ProjectileInstance[] = [];
   private readonly lastArmorHitTime = new Map<string, number>();
   private arenaCollider: IArenaBallisticsCollider | null = null;
-  private luminous42mm = false;
+  private readonly renderList = new ProjectileRenderList();
   private nextShotId = 1;
   private simClockSec = 0;
 
@@ -128,9 +129,10 @@ export class BallisticsEngine {
   }
 
   configureArena(arenaId: ArenaId): void {
-    this.luminous42mm = arenaId === 'rmuc2027_7v7';
+    const luminous42mm = arenaId === 'rmuc2027_7v7';
+    this.renderList.configure(luminous42mm);
     const settings = this.settings;
-    settings.mass42mmKg = this.luminous42mm ? LUMINOUS_42MM_MASS_KG : PROJECTILE_42MM_MASS_KG;
+    settings.mass42mmKg = luminous42mm ? LUMINOUS_42MM_MASS_KG : PROJECTILE_42MM_MASS_KG;
     settings.dragCoefficient42mm = computeQuadraticDragFactor(
       settings.collisionRadius42mmM, settings.mass42mmKg, settings.aerodynamicCd42mm,
     );
@@ -144,6 +146,10 @@ export class BallisticsEngine {
     return this.projectiles;
   }
 
+  get hasFlyingProjectiles(): boolean {
+    return this.renderList.flying.size !== 0;
+  }
+
   setArenaCollider(collider: IArenaBallisticsCollider | null): void {
     this.arenaCollider = collider;
   }
@@ -155,6 +161,7 @@ export class BallisticsEngine {
   clear(): void {
     for (const shot of this.projectiles) shot.isExpired = true;
     this.projectiles.length = 0;
+    this.renderList.clear();
     this.lastArmorHitTime.clear();
   }
 
@@ -188,7 +195,17 @@ export class BallisticsEngine {
       isExpired: false,
     };
     this.projectiles.push(shot);
+    this.renderList.flying.add(shot);
     return shot;
+  }
+
+  setProjectileResting(shot: ProjectileInstance, position?: Vec3Tuple): void {
+    if (position) shot.position = { ...position };
+    shot.isResting = true;
+    shot.hasImpacted = true;
+    shot.velocity = vec3(0, 0, 0);
+    shot.restingAgeSeconds = 0;
+    this.renderList.settle(shot);
   }
 
   step(
@@ -201,11 +218,12 @@ export class BallisticsEngine {
     const hits: ArmorHitEvent0x0206[] = [];
     this.simClockSec += clampedDt;
     let sweep: ProjectileSweep | undefined;
+    let expired = false;
 
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       if (p.isExpired) {
-        this.projectiles.splice(i, 1);
+        expired = true;
         continue;
       }
 
@@ -214,7 +232,7 @@ export class BallisticsEngine {
         p.restingAgeSeconds += clampedDt;
         if (p.restingAgeSeconds >= this.settings.maxRestingSeconds) {
           p.isExpired = true;
-          this.projectiles.splice(i, 1);
+          expired = true;
         }
         continue;
       }
@@ -309,9 +327,7 @@ export class BallisticsEngine {
           p.ageSeconds = nextAge;
           p.position = rollPos;
           if (nextTanSpeed <= this.settings.restSpeedMps) {
-            p.isResting = true;
-            p.velocity = vec3(0, 0, 0);
-            p.restingAgeSeconds = 0;
+            this.setProjectileResting(p);
           } else {
             p.velocity = scaleVec3(tangent, nextTanSpeed / tanSpeed);
           }
@@ -363,9 +379,7 @@ export class BallisticsEngine {
             p.bounceCount >= this.settings.maximumBounces * 2);
 
         if (restingOnGround || settledAfterBounces) {
-          p.isResting = true;
-          p.velocity = vec3(0, 0, 0);
-          p.restingAgeSeconds = 0;
+          this.setProjectileResting(p);
         } else {
           // Match Native `ProjectileSimulation.cs:264-274`: prevent pellets resting atop dynamic props/hulls
           let resolvedVel = outgoing;
@@ -389,24 +403,23 @@ export class BallisticsEngine {
         p.position = { ...p.position };
         p.velocity = { ...p.velocity };
       }
-      if (p.isExpired) this.projectiles.splice(i, 1);
+      if (p.isExpired) expired = true;
     }
 
+    if (expired) {
+      // Preserve projectile order and the array identity held by room observers.
+      let live = 0;
+      for (const p of this.projectiles) {
+        if (p.isExpired) this.renderList.expire(p);
+        else this.projectiles[live++] = p;
+      }
+      this.projectiles.length = live;
+    }
     return hits;
   }
 
   getRenderProjectiles(): RenderProjectileState[] {
-    return this.projectiles.map((p) => {
-      const is42 = p.ammoType === '42mm';
-      return {
-        id: p.id,
-        caliberMm: is42 ? 42 : 17,
-        luminous: !is42 || this.luminous42mm,
-        position: { ...p.position },
-        velocity: { ...p.velocity },
-        isResting: p.isResting,
-      };
-    });
+    return this.renderList.frame();
   }
 
   private tryBuildDamageEvent(

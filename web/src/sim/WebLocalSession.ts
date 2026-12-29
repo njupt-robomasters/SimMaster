@@ -788,11 +788,7 @@ export class WebLocalSession implements ISimulationSession {
       0,
       params.ammoType,
     );
-    shot.position = { ...params.position };
-    shot.isResting = true;
-    shot.hasImpacted = true;
-    shot.velocity = { x: 0, y: 0, z: 0 };
-    shot.restingAgeSeconds = 0;
+    this.ballistics.setProjectileResting(shot, params.position);
     this.combatRenderDirty = true;
     return shot;
   }
@@ -2332,7 +2328,7 @@ export class WebLocalSession implements ISimulationSession {
     // and a possible new discharge require armor plates, rune geometry and robot transforms.
     const needsTargets = autoAimActive ||
       (canDriveRobot && (rawInput.firePrimary || this.fireTriggerBufferSec > 0 || this.semiAutoAutoAimArmed)) ||
-      this.ballistics.activeProjectiles.some((shot) => !shot.isResting && !shot.isExpired);
+      this.ballistics.hasFlyingProjectiles;
     const targets = needsTargets ? assembleCombatTargets(
       this.arenaId, this.referee.getSnapshot(), this.physics.getAllRobotStates(), this.registry,
       this.propController, this.referee,
