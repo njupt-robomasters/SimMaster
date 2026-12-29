@@ -50,6 +50,33 @@ describe('robot model loading', () => {
     expect(runtime.endTransientTaskProgress).toHaveBeenCalledWith(12);
   });
 
+  it('dismisses B on return to A and ignores a late failure for B', async () => {
+    vi.useFakeTimers();
+    const runtime = {
+      beginTransientTaskProgress: vi.fn(() => 12),
+      endTransientTaskProgress: vi.fn(),
+    };
+    const tasks = new RobotModelTasks(runtime as unknown as SimMasterRuntime);
+    const failure = vi.spyOn(tasks, 'reportFailure');
+    let rejectB!: (reason: Error) => void;
+    const backend = {
+      ensureRobotModel: (id: string) => id === 'b'
+        ? new Promise<void>((_, reject) => { rejectB = reject; })
+        : Promise.resolve(),
+    } as unknown as IRenderBackend;
+    await tasks.load(backend, 'a');
+    const pending = tasks.load(backend, 'b');
+    await vi.advanceTimersByTimeAsync(80);
+    expect(runtime.beginTransientTaskProgress).toHaveBeenCalledWith(expect.any(String), 'robots/b/model/robot.glb', 0);
+    await tasks.load(backend, 'a');
+    expect(runtime.endTransientTaskProgress).toHaveBeenCalledWith(12);
+    rejectB(new Error('missing'));
+    await pending;
+    expect(failure).not.toHaveBeenCalled();
+    expect(runtime.endTransientTaskProgress).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('bounds retries on a missing model, suppresses per-frame fetches and permits explicit retry', async () => {
     vi.useFakeTimers();
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
