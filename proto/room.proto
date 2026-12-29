@@ -125,6 +125,9 @@ message RobotParametersState {
   optional double battery_resistance_milli_ohm = 18;
   optional float direct_control_move_accel_mps2 = 19;
   optional float direct_control_spin_accel_rad_s2 = 20;
+  // Nominal 42 mm speed and the full spread width. Fields 10 and 12 configure 17 mm.
+  optional double heavy_muzzle_speed_mps = 21;
+  optional double heavy_speed_range_mps = 22;
 }
 
 message SimulationConfigState {

@@ -239,6 +239,8 @@ export interface RobotParametersStateMsg {
   projectileMuzzleSpeedMps?: number;
   directControlFireRateHz?: number;
   projectileSpeedRangeMps?: number;
+  heavyMuzzleSpeedMps?: number;
+  heavySpeedRangeMps?: number;
   dispersionDistanceM?: number;
   directControlHeatProtectionEnabled?: boolean;
   autoAimMode?: number;

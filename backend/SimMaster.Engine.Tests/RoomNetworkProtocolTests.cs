@@ -42,6 +42,18 @@ public sealed class RoomNetworkProtocolTests
     }
 
     [Fact]
+    public void HeavyLauncherCalibrationIsIndependentOfTheLightLauncher()
+    {
+        var bytes = Convert.FromHexString("BA02165A14A901C7BAB88D06803040B1019A9999999999C93F");
+        var packet = NetEnvelope.Parser.ParseFrom(bytes);
+        var settings = packet.UpdateConfig.RobotParameters;
+        Assert.Equal(16.5001, settings.HeavyMuzzleSpeedMps);
+        Assert.Equal(0.2, settings.HeavySpeedRangeMps);
+        Assert.False(settings.HasProjectileMuzzleSpeedMps);
+        Assert.Equal(bytes, packet.ToByteArray());
+    }
+
+    [Fact]
     public void FloorContactCarriesItsCaliberIndependentlyOfTheFiringSeat()
     {
         var bytes = Convert.FromHexString("F201080A06086710012801");

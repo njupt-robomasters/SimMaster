@@ -401,6 +401,16 @@
               "oneof": [
                 "directControlSpinAccelRadS2"
               ]
+            },
+            "_heavyMuzzleSpeedMps": {
+              "oneof": [
+                "heavyMuzzleSpeedMps"
+              ]
+            },
+            "_heavySpeedRangeMps": {
+              "oneof": [
+                "heavySpeedRangeMps"
+              ]
             }
           },
           "fields": {
@@ -519,6 +529,20 @@
             "directControlSpinAccelRadS2": {
               "type": "float",
               "id": 20,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "heavyMuzzleSpeedMps": {
+              "type": "double",
+              "id": 21,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "heavySpeedRangeMps": {
+              "type": "double",
+              "id": 22,
               "options": {
                 "proto3_optional": true
               }
