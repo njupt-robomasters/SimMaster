@@ -258,6 +258,10 @@ describe('Requirement 3 — Official BattleMessage templates, unified 00:00 / MM
     expect(shouldClearNoticesOnStageTransition(MatchStage.InProgress, MatchStage.InProgress)).toBe(false);
     expect(shouldClearNoticesOnStageTransition(MatchStage.Preparation, MatchStage.SelfCheck)).toBe(false);
     expect(shouldClearNoticesOnStageTransition(MatchStage.InProgress, MatchStage.Paused)).toBe(false);
+    for (const stage of [MatchStage.Preparation, MatchStage.Countdown5s, MatchStage.InProgress]) {
+      expect(shouldClearNoticesOnStageTransition(MatchStage.Paused, stage, stage)).toBe(false);
+    }
+    expect(shouldClearNoticesOnStageTransition(MatchStage.Paused, MatchStage.InProgress, MatchStage.Countdown5s)).toBe(true);
   });
 
   it('emits and formats authoritative 7V7 & 3V3 referee events with exact official wording, colors & filtering', () => {

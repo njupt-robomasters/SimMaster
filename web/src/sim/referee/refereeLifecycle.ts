@@ -9,7 +9,7 @@ import {
   type RefereeRuntimeState,
 } from './refereeInternalTypes';
 import { resetRoundRuntimeState } from './refereeStateFactory';
-import { createCombatCallbacks } from './refereeCombatAndEconomy';
+import { createCombatCallbacks, sentryCardCutSeconds } from './refereeCombatAndEconomy';
 import {
   advanceHeatState,
   advancePeriodicGoldState,
@@ -32,6 +32,10 @@ export function clearWarmupFieldState(state: RefereeRuntimeState): void {
     yellowCards: r.yellowCards,
     yellowWindowSeconds: r.yellowWindowSeconds,
     screenBlockSeconds: r.screenBlockSeconds,
+    penaltyOffenderId: r.penaltyOffenderId,
+    penaltyPercent: r.penaltyPercent,
+    // Keep only the card penalty when warmup power limits reset.
+    penaltyCutSeconds: sentryCardCutSeconds(r),
     chassisPriority: r.chassisPriority,
     weaponPriority: r.weaponPriority,
     customPerformanceOverride: r.customPerformanceOverride,
@@ -56,7 +60,12 @@ export function clearWarmupFieldState(state: RefereeRuntimeState): void {
     r.ejected = old.ejected;
     r.yellowCards = old.yellowCards;
     r.yellowWindowSeconds = old.yellowWindowSeconds;
-    r.screenBlockSeconds = old.ejected ? 0 : old.screenBlockSeconds;
+    if (!old.ejected) {
+      r.screenBlockSeconds = old.screenBlockSeconds;
+      r.penaltyOffenderId = old.penaltyOffenderId;
+      r.penaltyPercent = old.penaltyPercent;
+      r.chassisCutSeconds = old.penaltyCutSeconds;
+    }
     r.matchLockActive = old.ejected;
     r.chassisPriority = old.chassisPriority;
     r.weaponPriority = old.weaponPriority;

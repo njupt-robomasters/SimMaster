@@ -20,11 +20,11 @@ export interface YellowCardDisplayParts {
 }
 
 /**
- * Formats integer Yellow Card countdown seconds (`Math.max(1, Math.ceil(remainingSeconds))`, never decimals).
+ * Use the referee timer precision so accumulated substeps do not add a second.
  */
 export function formatYellowCardCountdownSeconds(remainingSeconds: number): number {
   const safe = Number.isFinite(remainingSeconds) ? remainingSeconds : 0;
-  return Math.max(1, Math.ceil(safe));
+  return Math.max(1, Math.ceil(safe - 1e-8));
 }
 
 /**

@@ -405,6 +405,17 @@ export function applyChassisOverpowerState(state: RefereeRuntimeState, robotId: 
   return true;
 }
 
+const YELLOW_WINDOW_SECONDS = 30;
+const SENTRY_CARD_CUT_SECONDS = 2;
+
+/** The synced card window keeps this timer independent of an overlapping power trip. */
+export function sentryCardCutSeconds(robot: RobotInternalState): number {
+  if (!isSentryId(robot.id)) return 0;
+  const elapsed = YELLOW_WINDOW_SECONDS - robot.yellowWindowSeconds;
+  const remaining = SENTRY_CARD_CUT_SECONDS - elapsed;
+  return remaining > 1e-8 ? remaining : 0;
+}
+
 export function issueYellowCardState(state: RefereeRuntimeState, robotId: number): boolean {
   const robot = state.robots.get(robotId);
   if (!robot || robot.ejected) return false;
@@ -416,9 +427,9 @@ export function issueYellowCardState(state: RefereeRuntimeState, robotId: number
     return issueRedCardState(state, robotId);
   }
   const percent = robot.yellowWindowSeconds > 0 ? 30 : 15;
-  robot.yellowWindowSeconds = 30.0;
+  robot.yellowWindowSeconds = YELLOW_WINDOW_SECONDS;
   if (isSentryId(robotId)) {
-    robot.chassisCutSeconds += 2.0;
+    robot.chassisCutSeconds = Math.max(robot.chassisCutSeconds, SENTRY_CARD_CUT_SECONDS);
   } else {
     robot.screenBlockSeconds += 5.0;
     robot.penaltyPercent = percent;
@@ -480,13 +491,11 @@ export function issueDualYellowCardState(state: RefereeRuntimeState): boolean {
     robot.hp = Math.max(1, robot.hp - deduct);
     const actualDeduct = prevHp - robot.hp;
     if (actualDeduct > 0) recordRobotDamageSource(robot, 'penalty', actualDeduct);
-    if (isSentryId(robot.id)) {
-      robot.chassisCutSeconds += 2.0;
-    } else {
-      robot.screenBlockSeconds += 2.0;
-      robot.penaltyPercent = dualPercent;
-      robot.penaltyOffenderId = 0;
-    }
+    // Both teams: every operator's screen is blocked. Only an individual
+    // sentry offence cuts chassis power under the 2027 RMUC and RMUL rules.
+    robot.screenBlockSeconds += 2.0;
+    robot.penaltyPercent = dualPercent;
+    robot.penaltyOffenderId = 0;
   }
   if (!affected) return false;
   emitRefereeEvent(state, 'yellow_both', '双方黄牌警告', 'error', 0);

@@ -1192,7 +1192,7 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     expect(getRobot(refHero, 1).ammoReserve).toBe(10);
     expect(getRobot(refHero, 1).shooterPowerOn).toBe(true);
 
-    // 5. issueDualYellowCardState ('yellow-both'): skips dead/offline/ejected, Sentry gets 2s chassisCut, non-Sentry gets 2s screenBlock, all affected enter combat
+    // 5. issueDualYellowCardState ('yellow-both'): skips dead/offline/ejected, all active operators get 2s screenBlock and enter combat
     const refDual = new RefereeEngine2027('rmuc2027_7v7');
     refDual.skipToStage(MATCH_STAGE.InProgress);
     refDual.setRobotOnline(4, false); // offline -> MUST be skipped
@@ -1218,10 +1218,13 @@ describe('RefereeAdversarial2027 — Full 2027 Official Rule & Edge-Case Audit',
     expect(r3After.penaltyOffenderId).toBe(0);
     expect(r3After.outOfCombatSeconds).toBeGreaterThan(5.5);
 
-    // Alive online Sentry Red 7 -> -5% HP, +2s chassisCut (NO screenBlock), enters combat
+    // A dual warning covers the sentry operator without cutting the chassis.
     expect(r7After.hp).toBe(r7HpBefore - Math.round(r7After.maxHp * 0.05));
-    expect(r7After.chassisCutSeconds).toBeCloseTo(2.0, 5);
-    expect(r7After.screenBlockSeconds).toBe(0);
+    expect(r7After.chassisCutSeconds).toBe(0);
+    expect(r7After.screenBlockSeconds).toBe(2);
+    expect(r7After.penaltyOffenderId).toBe(0);
+    expect(r7After.yellowCards).toBe(0);
+    expect(refDual.tryFire(7, 24).allowed).toBe(false);
     expect(r7After.outOfCombatSeconds).toBeGreaterThan(5.5);
 
     // Offline Red 4 & dead Blue 104 -> completely untouched!

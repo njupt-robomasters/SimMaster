@@ -261,6 +261,59 @@ describe('RefereeEngine2027 — Official 2027 Rules', () => {
     expect(r3Buffs.some((b) => b.kind === RefereeBuffKind.Defense && b.value === 0.25)).toBe(true);
   });
 
+  it.each(['rmuc2027_7v7', 'rmul2027_3v3'] as const)(
+    'keeps the offender and teammate penalty distinct as the countdown ends in %s',
+    (arena) => {
+      const ref = new RefereeEngine2027(arena);
+      ref.skipToStage(MATCH_STAGE.Countdown5s);
+      ref.advance(4);
+      expect(ref.issueYellowCard(103)).toBe(true);
+      expect(ref.issueYellowCard(7)).toBe(true);
+      ref.advance(1);
+      expect(ref.currentStage).toBe(MATCH_STAGE.InProgress);
+      expect(ref.getRobotSnapshot(7)).toMatchObject({ chassisPowerOn: false, screenBlockSeconds: 0 });
+      expect(ref.getRobotSnapshot(7)?.chassisCutSeconds).toBeCloseTo(1);
+      expect(ref.getRobotSnapshot(103)).toMatchObject({ penaltyOffenderId: 103, penaltyPercent: 15 });
+      expect(ref.getRobotSnapshot(101)).toMatchObject({ penaltyOffenderId: 103, penaltyPercent: 5 });
+      expect(ref.getRobotSnapshot(103)?.screenBlockSeconds).toBeCloseTo(4);
+      expect(ref.getRobotSnapshot(101)?.screenBlockSeconds).toBeCloseTo(1);
+      ref.advance(1);
+      expect(ref.getRobotSnapshot(7)?.chassisPowerOn).toBe(true);
+      expect(ref.getRobotSnapshot(101)?.screenBlockSeconds).toBe(0);
+      expect(ref.getRobotSnapshot(103)?.penaltyOffenderId).toBe(103);
+      ref.advance(3);
+      expect(ref.getRobotSnapshot(103)?.penaltyOffenderId).toBeUndefined();
+    },
+  );
+
+  it.each(['rmuc2027_7v7', 'rmul2027_3v3'] as const)(
+    'counts sentry cards independently from overpower cuts and dual warnings in %s',
+    (arena) => {
+      const ref = new RefereeEngine2027(arena);
+      ref.startMatch();
+      expect(ref.applyChassisOverpower(7)).toBe(true);
+      ref.advance(1);
+      expect(ref.issueYellowCard(7)).toBe(true);
+      expect(ref.getRobotSnapshot(7)?.chassisCutSeconds).toBeCloseTo(4);
+      ref.advance(0.5);
+      ref.skipToStage(MATCH_STAGE.InProgress);
+      expect(ref.getRobotSnapshot(7)?.overpowerRemainingSeconds).toBe(0);
+      expect(ref.getRobotSnapshot(7)?.chassisCutSeconds).toBeCloseTo(1.5);
+      ref.advance(1.5);
+      expect(ref.getRobotSnapshot(7)?.chassisPowerOn).toBe(true);
+      expect(ref.applyChassisOverpower(107)).toBe(true);
+      expect(ref.issueYellowCard(107)).toBe(true);
+      ref.advance(5);
+      expect(ref.getRobotSnapshot(107)?.chassisPowerOn).toBe(true);
+      ref.applyCommand('yellow-both');
+      for (const id of [7, 107]) {
+        expect(ref.getRobotSnapshot(id)).toMatchObject({
+          chassisPowerOn: true, screenBlockSeconds: 2, yellowCards: 1, penaltyPercent: 5, penaltyOffenderId: 0,
+        });
+      }
+    },
+  );
+
   it('enforces yellow/red cards (3 yellow -> red card) and official 2027 tie-breaker win reasons', () => {
     // Three yellow cards -> Red Card ejection (CardPenalty.cs parity)
     const ref = startRunningMatch('rmuc2027_7v7');

@@ -532,6 +532,7 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
     const stageChangedToClear = shouldClearNoticesOnStageTransition(
       lastMatchStageRef.current,
       snapshot.stage,
+      snapshot.pausedFromStage,
     );
     lastMatchStageRef.current = snapshot.stage;
 

@@ -523,6 +523,8 @@ describe('3. Official Yellow Card (YellowWarningMask) & Red Card Grayscale (Serv
   it('renders official YellowWarningMask copy, geometry & z-[8] layering and grayscale-only Red Card ServerKillMask', async () => {
     expect(formatYellowCardCountdownText(5.0)).toBe('5s后解除界面遮挡');
     expect(formatYellowCardCountdownText(4.01)).toBe('5s后解除界面遮挡');
+    expect(formatYellowCardCountdownText(4.000000000000003)).toBe('4s后解除界面遮挡');
+    expect(formatYellowCardCountdownText(4.0001)).toBe('5s后解除界面遮挡');
     expect(formatYellowCardCountdownText(3.0)).toBe('3s后解除界面遮挡');
     expect(formatYellowCardCountdownText(0.2)).toBe('1s后解除界面遮挡');
     expect(formatYellowCardCountdownText(0)).toBe('1s后解除界面遮挡');
@@ -809,6 +811,13 @@ describe('3. Official Yellow Card (YellowWarningMask) & Red Card Grayscale (Serv
     });
     const guestDualRef = new RefereeEngine2027('rmuc2027_7v7');
     guestDualRef.hydrateFromMatchTick(decodeEnvelope(wireDual).matchTick!);
+    for (const id of [7, 107]) {
+      const sentry = guestDualRef.getRobotSnapshot(id)!;
+      expect(sentry).toMatchObject({ chassisCutSeconds: 0, chassisPowerOn: true, yellowCards: 0 });
+      expect(derivePenaltyScreenState(sentry)).toMatchObject({
+        kind: 'yellow', isDual: true, penaltyPercent: 5, remainingSeconds: 2,
+      });
+    }
     const guestDualR3 = guestDualRef.getSnapshot().robots.find((r) => r.robotId === 3)!;
     expect(guestDualR3.penaltyPercent).toBe(5);
     expect(guestDualR3.penaltyOffenderId).toBe(0);
