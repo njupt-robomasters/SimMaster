@@ -17,6 +17,8 @@
 - `RenderFrameTransport.ts` 提供浏览器 WS 帧流和 Electron SMFB 双槽共享内存。`ShmWebGlBlitter.ts` 持有 WebGL2 纹理，支持预加载脚本直传，恢复上下文后重新请求完整帧。
 
 ## 契约与不变量
+- 基地与前哨站血条交替写入两个像素缓冲，每个灯柱保留独立的纹理和程序缓存键。伤害、易主或开合只更新纹理数据。
+- 弹体与拖影按容量初始化 WebGPU 矩阵数组，按实际弹数绘制。WebGL2 只在绘制期间覆盖 `mesh.count`，并按可见行更新飞行矩阵和颜色。
 - `RestingProjectileBuffer.ts` 复用固定尺寸实例矩阵，位置、相机距离缩放或隐藏状态变化时才标记上传范围。两种 42 mm 外观合用一份静止数量预算。
 - 严格实现 `@/contracts/IRenderBackend`，严禁将 Three.js 对象或 Y-up 坐标泄漏回 `sim/`、`net/` 或 `ui/`。
 

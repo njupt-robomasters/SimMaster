@@ -118,6 +118,9 @@ describe('ProjectileTrailRenderer', () => {
     const camPos = new THREE.Vector3(0, 0.5, 0);
     const fpvShot = makeProjectile({ id: 42, position: { x: 0.45, y: 0.0, z: 0.44 }, velocity: { x: 24, y: 0, z: 0 } });
     renderer.update([fpvShot], camPos, 1000);
+    expect(renderer.flyingBallMesh.geometry.instanceCount).toBe(1);
+    expect(renderer.streakMesh.geometry.instanceCount).toBe(1);
+    expect(renderer.restingBallMesh.geometry.instanceCount).toBe(0);
     expect(renderer.activeFlyingCount).toBe(1);
     expect(renderer.activeStreakCount).toBe(1);
     expect(renderer.activeRestingCount).toBe(0);
@@ -137,6 +140,8 @@ describe('ProjectileTrailRenderer', () => {
       }),
     );
     renderer.update(rapidBurst, camPos, 1016);
+    expect(renderer.flyingBallMesh.geometry.instanceCount).toBe(8);
+    expect(renderer.streakMesh.geometry.instanceCount).toBe(8);
     expect(renderer.activeFlyingCount).toBe(8);
     expect(renderer.activeStreakCount).toBe(8);
     expect(renderer.flyingBallMesh.count).toBe(MAX_ACTIVE_INSTANCES);
@@ -150,6 +155,11 @@ describe('ProjectileTrailRenderer', () => {
 
     // Shrink burst from 8 down to 2 -> tail slots [2 .. 7] MUST be cleared back to zero-scale off-frustum!
     renderer.update(rapidBurst.slice(0, 2), camPos, 1032);
+    for (const mesh of [renderer.flyingBallMesh, renderer.streakMesh]) {
+      expect(mesh.geometry.instanceCount).toBe(2);
+      expect(mesh.instanceMatrix.updateRanges).toEqual([{ start: 0, count: 2 * 16 }]);
+      expect(mesh.instanceColor?.updateRanges).toEqual([{ start: 0, count: 2 * 3 }]);
+    }
     expect(renderer.activeFlyingCount).toBe(2);
     expect(renderer.activeStreakCount).toBe(2);
     expect(renderer.flyingBallMesh.count).toBe(MAX_ACTIVE_INSTANCES);
@@ -164,6 +174,8 @@ describe('ProjectileTrailRenderer', () => {
     }
 
     renderer.reset();
+    expect(renderer.flyingBallMesh.geometry.instanceCount).toBe(0);
+    expect(renderer.streakMesh.geometry.instanceCount).toBe(0);
     expect(renderer.activeFlyingCount).toBe(0);
     expect(renderer.activeStreakCount).toBe(0);
     expect(renderer.activeRestingCount).toBe(0);
@@ -176,6 +188,38 @@ describe('ProjectileTrailRenderer', () => {
     expect(decomposeInstance(renderer.flyingBallMesh, 0).scale.lengthSq()).toBe(0);
     expect(decomposeInstance(renderer.streakMesh, 0).scale.lengthSq()).toBe(0);
 
+    renderer.dispose();
+  });
+
+  it('submits only the live prefix on both render paths for all eight projectile pools', () => {
+    const scene = new THREE.Scene();
+    const renderer = new ProjectileTrailRenderer(scene);
+    const camera = new THREE.PerspectiveCamera();
+    const gl = Object.create(THREE.WebGLRenderer.prototype);
+    const gpu = { isWebGPURenderer: true } as unknown as THREE.WebGLRenderer;
+    const active = [makeProjectile(), makeProjectile({ id: 2, caliberMm: 42 }),
+      makeProjectile({ id: 3, caliberMm: 42, luminous: true })];
+    const floor = active.map(p => ({ ...p, id: p.id + 3, isResting: true }));
+    renderer.update([...active, ...floor], camera.position, 0);
+    for (const child of renderer.group.children) {
+      const mesh = child as typeof renderer.flyingBallMesh;
+      const count = mesh === renderer.heavyStreakMesh ? 2 : 1;
+      expect(mesh.geometry.isInstancedBufferGeometry).toBe(true);
+      expect(mesh.geometry.instanceCount).toBe(count);
+      const args = [scene, camera, mesh.geometry, mesh.material as THREE.Material, renderer.group] as const;
+      mesh.onBeforeRender(gl, ...args);
+      expect(mesh.count).toBe(count);
+      mesh.onAfterRender(gl, ...args);
+      expect(mesh.count).toBe(mesh.instanceMatrix.count);
+      mesh.onBeforeRender(gpu, ...args);
+      expect(mesh.count).toBe(mesh.instanceMatrix.count);
+      mesh.onAfterRender(gpu, ...args);
+    }
+    renderer.update([], camera.position, 16);
+    for (const child of renderer.group.children) {
+      expect((child as typeof renderer.flyingBallMesh).geometry.instanceCount).toBe(0);
+      expect(child.visible).toBe(false);
+    }
     renderer.dispose();
   });
 

@@ -251,6 +251,13 @@ export function createGolfBallTextures(): {
   return { albedoMap, normalMap };
 }
 
+export type ProjectileMesh = THREE.InstancedMesh<THREE.InstancedBufferGeometry>;
+
+export function setProjectileDrawCount(mesh: ProjectileMesh, count: number): void {
+  mesh.geometry.instanceCount = count;
+  mesh.visible = count > 0;
+}
+
 export function makeInstancedMesh(
   geo: THREE.BufferGeometry,
   mat: THREE.Material,
@@ -258,13 +265,20 @@ export function makeInstancedMesh(
   name: string,
   withColor: boolean,
   renderOrder: number,
-): THREE.InstancedMesh {
-  const mesh = new THREE.InstancedMesh(geo, mat, maxCount);
+): ProjectileMesh {
+  // r175 WebGPU derives the shader's matrix array length from mesh.count at compilation,
+  // but takes the draw count from InstancedBufferGeometry. Reuse the same vertex data.
+  const geometry = new THREE.InstancedBufferGeometry();
+  geometry.setIndex(geo.index);
+  for (const [key, attribute] of Object.entries(geo.attributes)) geometry.setAttribute(key, attribute);
+  const mesh = new THREE.InstancedMesh(geometry, mat, maxCount);
   mesh.name = name;
-  // Keep mesh.count permanently fixed at maxCount so Three.js r175 WebGPU InstancedMeshNode
-  // compiles a full UBO array<mat4x4<f32>, maxCount> instead of freezing at 1 on the first shot.
-  mesh.count = maxCount;
-  mesh.visible = false;
+  setProjectileDrawCount(mesh, 0);
+  // Legacy WebGLRenderer prioritizes mesh.count even with instanced geometry.
+  mesh.onBeforeRender = (renderer) => {
+    if (renderer instanceof THREE.WebGLRenderer) mesh.count = geometry.instanceCount;
+  };
+  mesh.onAfterRender = () => { mesh.count = maxCount; };
   mesh.frustumCulled = false;
   mesh.castShadow = false;
   mesh.receiveShadow = false;

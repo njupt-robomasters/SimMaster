@@ -4,6 +4,7 @@ import { RestingProjectileBuffer } from './RestingProjectileBuffer';
 import { mujocoDirToThree, mujocoPosToThree } from './CoordinateTransform';
 import {
   buildCapsuleStreakGeometry, createProjectileMaterials, makeInstancedMesh, HIDDEN_INSTANCE_MATRIX,
+  setProjectileDrawCount, type ProjectileMesh,
   FLYING_EMISSIVE_PEAK_17MM, RESTING_EMISSIVE_PEAK, PHOSPHOR_CHROMA_RGB,
   STREAK_EMISSIVE_PEAK_17MM, STREAK_EMISSIVE_PEAK_42MM, HEAVY_42MM_STREAK_RADIUS_SCALE,
   HEAVY_42MM_TRAIL_CHROMA_RGB, LUMINOUS_42MM_CHROMA_RGB, LUMINOUS_42MM_EMISSIVE_PEAK,
@@ -90,26 +91,24 @@ export function computeStreakLengthM(
   return Math.min(desired, forwardTravelFromSpawnM);
 }
 
-function flushMesh(mesh: THREE.InstancedMesh, count: number, prevCount: number): number {
-  for (let i = count; i < prevCount; i++) {
-    mesh.setMatrixAt(i, HIDDEN_INSTANCE_MATRIX);
-  }
-  mesh.visible = count > 0;
-  if (count > 0 || prevCount > 0) {
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-  }
-  return count;
+function markActiveRows(attribute: THREE.InstancedBufferAttribute, count: number): void {
+  // Every visible row is rewritten. Skipped frames need no pending tail beyond this draw.
+  const components = count * attribute.itemSize;
+  const range = attribute.updateRanges[0];
+  if (range) range.count = components;
+  else attribute.addUpdateRange(0, components);
+  attribute.needsUpdate = true;
 }
 
-function resetInstancedMesh(mesh: THREE.InstancedMesh, maxCount: number): void {
-  for (let i = 0; i < maxCount; i++) {
+function flushMesh(mesh: ProjectileMesh, count: number): void {
+  for (let i = count; i < mesh.geometry.instanceCount; i++) {
     mesh.setMatrixAt(i, HIDDEN_INSTANCE_MATRIX);
   }
-  mesh.count = maxCount;
-  mesh.visible = false;
-  mesh.instanceMatrix.needsUpdate = true;
-  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  setProjectileDrawCount(mesh, count);
+  if (count > 0) {
+    markActiveRows(mesh.instanceMatrix, count);
+    if (mesh.instanceColor) markActiveRows(mesh.instanceColor, count);
+  }
 }
 
 /**
@@ -142,14 +141,14 @@ function clampNearCameraTailLength(
  */
 export class ProjectileTrailRenderer {
   readonly group = new THREE.Group();
-  readonly flyingBallMesh: THREE.InstancedMesh;
-  readonly restingBallMesh: THREE.InstancedMesh;
-  readonly streakMesh: THREE.InstancedMesh;
-  readonly heavyFlyingBallMesh: THREE.InstancedMesh;
-  readonly heavyRestingBallMesh: THREE.InstancedMesh;
-  readonly heavyStreakMesh: THREE.InstancedMesh;
-  readonly luminousFlyingBallMesh: THREE.InstancedMesh;
-  readonly luminousRestingBallMesh: THREE.InstancedMesh;
+  readonly flyingBallMesh: ProjectileMesh;
+  readonly restingBallMesh: ProjectileMesh;
+  readonly streakMesh: ProjectileMesh;
+  readonly heavyFlyingBallMesh: ProjectileMesh;
+  readonly heavyRestingBallMesh: ProjectileMesh;
+  readonly heavyStreakMesh: ProjectileMesh;
+  readonly luminousFlyingBallMesh: ProjectileMesh;
+  readonly luminousRestingBallMesh: ProjectileMesh;
 
   private readonly scene: THREE.Scene;
   private readonly textures: THREE.DataTexture[];
@@ -159,13 +158,8 @@ export class ProjectileTrailRenderer {
   private allocatedRecordCount = 0;
   private frameCounter = 0;
   private lastTimestampMs = -1;
-  private prevFlyingCount = 0;
-  private prevStreakCount = 0;
   private readonly smallFloor: RestingProjectileBuffer;
-  private prevHeavyFlyingCount = 0;
-  private prevHeavyStreakCount = 0;
   private readonly whiteFloor: RestingProjectileBuffer;
-  private prevLuminousFlyingCount = 0;
   private readonly luminousFloor: RestingProjectileBuffer;
 
   constructor(scene: THREE.Scene) {
@@ -214,11 +208,11 @@ export class ProjectileTrailRenderer {
   }
 
   get activeFlyingCount(): number {
-    return this.prevFlyingCount;
+    return this.flyingBallMesh.geometry.instanceCount;
   }
 
   get activeStreakCount(): number {
-    return this.prevStreakCount;
+    return this.streakMesh.geometry.instanceCount;
   }
 
   get activeRestingCount(): number {
@@ -226,11 +220,11 @@ export class ProjectileTrailRenderer {
   }
 
   get activeHeavyFlyingCount(): number {
-    return this.prevHeavyFlyingCount + this.prevLuminousFlyingCount;
+    return this.heavyFlyingBallMesh.geometry.instanceCount + this.luminousFlyingBallMesh.geometry.instanceCount;
   }
 
   get activeHeavyStreakCount(): number {
-    return this.prevHeavyStreakCount;
+    return this.heavyStreakMesh.geometry.instanceCount;
   }
 
   get activeHeavyRestingCount(): number {
@@ -455,33 +449,28 @@ export class ProjectileTrailRenderer {
       }
     }
 
-    this.prevFlyingCount = flushMesh(this.flyingBallMesh, flyingCount, this.prevFlyingCount);
+    flushMesh(this.flyingBallMesh, flyingCount);
     this.smallFloor.flush();
-    this.prevStreakCount = flushMesh(this.streakMesh, streakCount, this.prevStreakCount);
-    this.prevHeavyFlyingCount = flushMesh(this.heavyFlyingBallMesh, heavyFlyingCount, this.prevHeavyFlyingCount);
+    flushMesh(this.streakMesh, streakCount);
+    flushMesh(this.heavyFlyingBallMesh, heavyFlyingCount);
     this.whiteFloor.flush();
-    this.prevLuminousFlyingCount = flushMesh(this.luminousFlyingBallMesh, luminousFlyingCount, this.prevLuminousFlyingCount);
+    flushMesh(this.luminousFlyingBallMesh, luminousFlyingCount);
     this.luminousFloor.flush();
-    this.prevHeavyStreakCount = flushMesh(this.heavyStreakMesh, heavyStreakCount, this.prevHeavyStreakCount);
+    flushMesh(this.heavyStreakMesh, heavyStreakCount);
   }
 
   reset(): void {
     for (const record of this.activeRecords) this.freePool.push(record);
     this.activeRecords.length = 0;
     this.trackedById.clear();
-    resetInstancedMesh(this.flyingBallMesh, MAX_ACTIVE_INSTANCES);
+    flushMesh(this.flyingBallMesh, 0);
     this.smallFloor.reset();
-    resetInstancedMesh(this.streakMesh, MAX_ACTIVE_INSTANCES);
-    resetInstancedMesh(this.heavyFlyingBallMesh, MAX_HEAVY_ACTIVE_INSTANCES);
+    flushMesh(this.streakMesh, 0);
+    flushMesh(this.heavyFlyingBallMesh, 0);
     this.whiteFloor.reset();
-    resetInstancedMesh(this.heavyStreakMesh, MAX_HEAVY_ACTIVE_INSTANCES);
-    resetInstancedMesh(this.luminousFlyingBallMesh, MAX_HEAVY_ACTIVE_INSTANCES);
+    flushMesh(this.heavyStreakMesh, 0);
+    flushMesh(this.luminousFlyingBallMesh, 0);
     this.luminousFloor.reset();
-    this.prevFlyingCount = 0;
-    this.prevStreakCount = 0;
-    this.prevHeavyFlyingCount = 0;
-    this.prevHeavyStreakCount = 0;
-    this.prevLuminousFlyingCount = 0;
     this.lastTimestampMs = -1;
   }
 

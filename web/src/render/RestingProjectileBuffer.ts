@@ -1,16 +1,19 @@
-import type { InstancedMesh, Vector3 } from 'three';
-import { HIDDEN_INSTANCE_MATRIX } from './ProjectileAppearance';
+import type { Vector3 } from 'three';
+import { HIDDEN_INSTANCE_MATRIX, setProjectileDrawCount, type ProjectileMesh } from './ProjectileAppearance';
 
 /** Resting spheres only translate and scale. Preserve the fixed-size WebGPU instance array. */
 export class RestingProjectileBuffer {
   written = 0;
-  visibleCount = 0;
   private readonly dirty: Uint8Array;
   private first = Infinity;
   private end = 0;
 
-  constructor(private readonly mesh: InstancedMesh) {
+  constructor(private readonly mesh: ProjectileMesh) {
     this.dirty = new Uint8Array(mesh.count);
+  }
+
+  get visibleCount(): number {
+    return this.mesh.geometry.instanceCount;
   }
 
   private mark(start: number, end: number): void {
@@ -61,8 +64,7 @@ export class RestingProjectileBuffer {
       this.first = Infinity;
       this.end = 0;
     }
-    this.mesh.visible = this.written > 0;
-    this.visibleCount = this.written;
+    setProjectileDrawCount(this.mesh, this.written);
     this.written = 0;
   }
 
