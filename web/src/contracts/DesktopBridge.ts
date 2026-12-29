@@ -72,3 +72,9 @@ export interface SimMasterDesktopBridge extends McuPoseBridge, DesktopRoomExitBr
   getEngineEndpoint?: () => Promise<{ host: string; port: number; wsUrl: string; healthUrl: string }>;
   clearCache?: () => Promise<DesktopClearCacheResult>;
 }
+
+declare global {
+  interface Window {
+    simmasterDesktop?: SimMasterDesktopBridge;
+  }
+}

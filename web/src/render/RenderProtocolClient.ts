@@ -1,0 +1,334 @@
+import {
+  SMIC_MAGIC, type RenderFrameState, type RenderQualityConfig, type RenderStatus,
+  type RobotAppearanceConfig,
+} from '@/contracts';
+import type { RenderShmPollOptions } from '@/contracts/DesktopBridge';
+import type {
+  NativeRenderSettings, RenderControl, RenderNotification, RenderSize, RenderSurface,
+} from '@/contracts/RenderProtocol';
+import type { NativeRenderHost } from './NativeRenderHost';
+import { NativeIndustrialCamera } from './NativeIndustrialCamera';
+import { RenderFrameEncoder } from './RenderFrameEncoder';
+import { createFrameTransport, type FrameImage, type IFrameTransport, StreamFrameTransport } from './RenderFrameTransport';
+
+let lastEpoch = 0;
+const MAX_OUTSTANDING = 3;
+const MAX_BUFFERED_BYTES = 256 * 1024;
+const READBACK_TIMEOUT_MS = 10_000;
+
+type Upload = Pick<RenderShmPollOptions, 'textureWidth' | 'textureHeight' | 'replayIfNoNew'>;
+
+function cameraKey(frame: RenderFrameState, preview: boolean): string {
+  return JSON.stringify([frame.cameraMode, preview ? frame.industrialCamera ?? frame.mainCamera : frame.mainCamera]);
+}
+
+/** One v2 socket per viewport. No control or scene messages pass through the engine command socket. */
+export class RenderProtocolClient {
+  readonly industrial = new NativeIndustrialCamera(() => { this.dirty = true; });
+  readonly epoch = lastEpoch = (lastEpoch % 0x7fffffff) + 1;
+  private readonly encoder = new RenderFrameEncoder();
+  private readonly models = new Set<string>();
+  private transport: IFrameTransport;
+  private socket?: WebSocket;
+  private surfaceSeq = 1;
+  private cameraSeq = 0;
+  private acknowledged = 0;
+  private arena = '';
+  private venue = '';
+  private dirty = true;
+  private settingsKey = '';
+  private appearance: RobotAppearanceConfig = {};
+  private rayFallback?: string;
+  private initialCamera = '';
+  private initialMode = 0;
+  private submittedAt = 0;
+  private lastTick = 0;
+  private lastProgress = 0;
+  private sessionReady = false;
+  private presented = false;
+  private stopped = false;
+  private error?: Error;
+  private status: RenderStatus;
+  fps = 0;
+
+  constructor(
+    private readonly host: NativeRenderHost,
+    private readonly lifetime: AbortController,
+    private size: RenderSize,
+    private quality: RenderQualityConfig,
+    private readonly onFailure: (error: Error) => void,
+  ) {
+    this.transport = createFrameTransport(host.bridge);
+    this.status = {
+      available: true, running: false, ...size, backendName: '光追渲染器', shmName: '', activeGpu: '',
+      startupStage: 'init', startupProgress: 0,
+    };
+    this.lifetime.signal.addEventListener('abort', () => this.shutdown(), { once: true });
+  }
+
+  get snapshot(): RenderStatus {
+    return this.status;
+  }
+
+  async connect(): Promise<void> {
+    this.host.publish(this.status);
+    const socket = await this.host.launch({
+      enabled: true, ...this.size, adapterId: this.quality.selectedAdapterId ?? 'auto',
+    });
+    if (this.stopped) {
+      socket.close();
+      this.lifetime.signal.throwIfAborted();
+    }
+    this.socket = socket;
+    socket.binaryType = 'arraybuffer';
+    await new Promise<void>((resolve, reject) => {
+      let connected = false;
+      const aborted = () => reject(this.lifetime.signal.reason);
+      const opened = () => {
+        this.lifetime.signal.removeEventListener('abort', aborted);
+        connected = true;
+        resolve();
+      };
+      const fail = (error: Error) => {
+        if (this.stopped || this.error) return;
+        this.error = error;
+        if (connected) this.onFailure(error);
+        else reject(error);
+      };
+      this.lifetime.signal.addEventListener('abort', aborted, { once: true });
+      socket.onopen = opened;
+      socket.onclose = () => fail(new Error('Native render stream disconnected'));
+      socket.onerror = () => fail(new Error('Native render connection failed'));
+      socket.onmessage = event => {
+        if (this.stopped || this.error) return;
+        try {
+          this.receive(event.data);
+        } catch (err) {
+          fail(err instanceof Error ? err : new Error(String(err)));
+        }
+      };
+      if (socket.readyState === WebSocket.OPEN) opened();
+      else if (socket.readyState !== WebSocket.CONNECTING) fail(new Error('Native render socket closed'));
+    });
+  }
+
+  setQuality(quality: RenderQualityConfig): void {
+    this.quality = quality;
+    this.dirty = true;
+  }
+
+  setAppearance(appearance: RobotAppearanceConfig): void {
+    this.appearance = appearance;
+    this.dirty = true;
+  }
+
+  requestRobot(profileId: string): void {
+    this.models.add(profileId);
+  }
+
+  private settings(): NativeRenderSettings {
+    const { preset, msaa, shadows, bloom, rayTracing, simulatedRayTracing, maxFps, planarReflections,
+      mainImaging, aimbotImaging, previewAimbotCamera } = this.quality;
+    const settings: NativeRenderSettings = {
+      quality: {
+        preset, msaa, shadows, bloom, maxFps, planarReflections,
+        rayTracing: rayTracing && !this.rayFallback,
+        simulatedRayTracing: this.rayFallback === 'simulated' && rayTracing || simulatedRayTracing,
+      },
+      appearance: this.appearance, mainImaging, aimbotImaging, previewAimbotCamera,
+      industrial: this.industrial.settings, venueId: this.venue,
+    };
+    this.dirty = false;
+    return settings;
+  }
+
+  private send<K extends keyof RenderControl>(method: K, params: RenderControl[K]): void {
+    this.socket!.send(JSON.stringify({ jsonrpc: '2.0', method, params }));
+  }
+
+  private bounds(): RenderShmPollOptions {
+    return { switchEpoch: this.epoch, minCameraSeq: this.acknowledged + 1, maxCameraSeq: this.cameraSeq };
+  }
+
+  private publish(patch: Partial<RenderStatus>): void {
+    this.status = { ...this.status, ...patch };
+    this.host.publish(this.status);
+  }
+
+  private receive(data: string | ArrayBuffer): void {
+    if (typeof data !== 'string') {
+      if (!(data instanceof ArrayBuffer) || data.byteLength < 4) throw new Error('Invalid render data');
+      if (new DataView(data).getUint32(0, true) === SMIC_MAGIC) this.industrial.receive(data);
+      else if (this.transport.receive) this.transport.receive(data, this.bounds());
+      else throw new Error('Unexpected render data');
+      return;
+    }
+    const event: RenderNotification = JSON.parse(data);
+    if (event.jsonrpc !== '2.0') throw new Error('Expected render JSON-RPC 2.0');
+    switch (event.method) {
+      case 'session.ready': {
+        const { protocolVersion, backend, activeAdapterIndex, adapterDetails, adapterFallback } = event.params;
+        const gpu = adapterDetails[activeAdapterIndex];
+        if (protocolVersion !== 2 || !gpu || !backend || this.sessionReady) throw new Error('Invalid render session');
+        this.sessionReady = true;
+        this.publish({
+          running: true, backendName: '光追渲染器 · ' + backend.replace(/^render\s*·\s*/i, ''),
+          activeAdapterIndex, adapterDetails, adapterFallback,
+          activeGpu: gpu.name, activeAdapterId: gpu.id, hwRtCapable: gpu.hwRtCapable,
+        });
+        if (adapterFallback) this.host.warn('adapter', 'Using available adapter ' + gpu.id);
+        break;
+      }
+      case 'surface.ready':
+        this.openSurface(event.params);
+        break;
+      case 'load.progress': {
+        if (this.presented) break;
+        const { stage, progress, current, total, coldCompile, label } = event.params;
+        this.publish({
+          startupStage: stage, startupProgress: progress, startupCurrent: current ?? null,
+          startupTotal: total ?? null, startupColdCompile: coldCompile ?? null, startupMessage: label ?? null,
+        });
+        break;
+      }
+      case 'frame.stats': {
+        const { fps, gpuUtilizationPct, renderWorkMs } = event.params;
+        this.fps = fps;
+        this.publish({ gpuUtilizationPct: gpuUtilizationPct ?? null, renderWorkMs });
+        break;
+      }
+      case 'render.rayFallback': {
+        const { reason, hwRtCapable, rayTracing } = event.params;
+        if (!this.rayFallback) this.host.warn('ray', reason);
+        this.rayFallback = rayTracing || 'off';
+        this.publish({ hwRtCapable: hwRtCapable ?? this.status.hwRtCapable });
+        break;
+      }
+      case 'session.error':
+        throw new Error(event.params.message);
+      default:
+        throw new Error('Unknown render notification');
+    }
+  }
+
+  private openSurface(surface: RenderSurface): void {
+    if (surface.switchEpoch !== this.epoch || surface.surfaceSeq !== this.surfaceSeq) return;
+    if (!this.sessionReady || surface.kind !== this.transport.kind || surface.format !== 'BGRA8' ||
+        surface.width !== this.size.width || surface.height !== this.size.height) {
+      throw new Error('Mismatched render surface');
+    }
+    try {
+      this.transport.open(surface);
+    } catch (error) {
+      if (surface.kind !== 'shm') throw error;
+      this.host.warn('shm', String(error));
+      this.transport.close();
+      this.transport = new StreamFrameTransport();
+      this.selectSurface(this.size);
+      return;
+    }
+    this.publish({ ...this.size, shmName: surface.kind === 'shm' ? surface.name : '' });
+  }
+
+  private selectSurface(size: RenderSize): void {
+    this.transport.close();
+    this.size = size;
+    this.send('transport.select', { ...size, transport: this.transport.kind, surfaceSeq: ++this.surfaceSeq });
+    // The producer invalidates all in-flight copies for the old surface.
+    this.acknowledged = this.cameraSeq;
+  }
+
+  /** Called once per display tick. Dropped submissions never advance the SRF2 delta baseline. */
+  tick(frame: RenderFrameState, size: RenderSize, upload: Upload, canvas?: HTMLCanvasElement): FrameImage | null {
+    if (this.error) throw this.error;
+    const socket = this.socket;
+    if (!socket || this.stopped || socket.readyState !== WebSocket.OPEN) return null;
+    const now = performance.now();
+    if (now - this.lastTick > 1000) this.lastProgress = now; // e.g. a suspended background tab
+    this.lastTick = now;
+    const bounds = { ...this.bounds(), ...upload };
+    if (upload.replayIfNoNew) bounds.minCameraSeq = Math.max(1, this.acknowledged);
+    let image = this.transport.read(bounds, canvas);
+    if (image) {
+      this.acknowledged = image.cameraSeq;
+      this.lastProgress = now;
+    }
+    if (this.presented && this.cameraSeq > this.acknowledged && now - this.lastProgress > READBACK_TIMEOUT_MS) {
+      throw new Error('Native render readback timeout');
+    }
+    // The promised first SRF2 must be acknowledged before a newer pose may replace it.
+    if (!this.presented && this.acknowledged < this.cameraSeq) return null;
+    if (this.cameraSeq && (size.width !== this.size.width || size.height !== this.size.height)) {
+      this.selectSurface(size);
+      image = null;
+    }
+    if (this.cameraSeq && this.arena !== frame.arenaId) {
+      this.send('arena.load', { arenaId: frame.arenaId });
+      this.encoder.reset();
+      this.acknowledged = this.cameraSeq;
+      image = null;
+    }
+    if (!this.presented && image && (
+      frame.cameraMode !== this.initialMode ||
+      (this.cameraSeq === 1 && now - this.submittedAt > 100 &&
+       this.initialCamera !== cameraKey(frame, this.quality.previewAimbotCamera))
+    )) {
+      // First load can take seconds. Catch up once to the live orbit/vehicle before revealing.
+      image = null;
+    }
+    this.arena = frame.arenaId;
+    if (this.venue !== frame.venueId) {
+      this.venue = frame.venueId;
+      this.dirty = true;
+    }
+    if (this.cameraSeq - this.acknowledged >= MAX_OUTSTANDING || socket.bufferedAmount > MAX_BUFFERED_BYTES) {
+      return image;
+    }
+    if (!this.cameraSeq) {
+      this.size = size;
+      const settings = this.settings();
+      this.settingsKey = JSON.stringify(settings);
+      this.send('session.init', {
+        protocolVersion: 2, switchEpoch: this.epoch, cameraSeq: 1,
+        ...size, transport: this.transport.kind, surfaceSeq: this.surfaceSeq,
+        adapterId: this.quality.selectedAdapterId ?? 'auto', arenaId: this.arena, settings,
+      });
+      this.initialCamera = cameraKey(frame, this.quality.previewAimbotCamera);
+    } else if (this.dirty) {
+      const settings = this.settings();
+      const key = JSON.stringify(settings);
+      if (this.settingsKey !== key) this.send('settings.apply', settings);
+      this.settingsKey = key;
+    }
+    if (!this.presented) {
+      this.initialMode = frame.cameraMode;
+      this.submittedAt = now;
+    }
+    if (this.cameraSeq === this.acknowledged) this.lastProgress = now;
+    socket.send(this.encoder.encode(frame, this.epoch, ++this.cameraSeq) as Uint8Array<ArrayBuffer>);
+    for (const profileId of this.models) this.send('robot.load', { profileId });
+    this.models.clear();
+    return image;
+  }
+
+  confirmPresentation(): void {
+    if (this.presented) return;
+    this.presented = true;
+    this.publish({ startupStage: 'ready', startupProgress: 1, startupCurrent: null, startupTotal: null });
+  }
+
+  private shutdown(): void {
+    this.stopped = true;
+    const socket = this.socket;
+    if (socket) {
+      socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
+      try {
+        if (socket.readyState === WebSocket.OPEN) this.send('session.shutdown', {});
+      } finally {
+        socket.close();
+      }
+    }
+    this.transport.close();
+    this.industrial.dispose();
+  }
+}
