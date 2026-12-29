@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@/i18n';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
+import { McuHilClient } from '@/app/runtime/McuHilClient';
 import { useAppStore } from '@/store';
 import { DEFAULT_SENSORS_STATUS } from '@/store/catalog';
 import { SoloSetupPanel } from '@/ui/panels/SoloSetupPanel';
@@ -204,7 +205,7 @@ describe('Native Parity UI & Controls Suite', () => {
   it('4. QuickSimPopover exposes 电池内阻 (0-100 mΩ) in MCU mode and dispatches live mcu.updateConfig WITHOUT cold-rebooting mcuStartHil', () => {
     const startHilSpy = vi.fn().mockResolvedValue({ running: true });
     const updateConfigSpy = vi.fn().mockReturnValue(true);
-    vi.spyOn(simMasterRuntime.engineBridge, 'isMcuHilActive').mockReturnValue(true);
+    vi.spyOn(McuHilClient.prototype, 'isMcuHilActive').mockReturnValue(true);
     vi.spyOn(simMasterRuntime.localEngine, 'isConnected').mockReturnValue(true);
     vi.spyOn(simMasterRuntime.localEngine, 'mcuStartHil').mockImplementation(startHilSpy);
     vi.spyOn(simMasterRuntime.localEngine, 'sendMcuUpdateConfig').mockImplementation(updateConfigSpy);
