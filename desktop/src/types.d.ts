@@ -59,6 +59,7 @@ export interface SimMasterDesktopBridge {
   readonly platform: string;
   readonly systemUsername: string;
   getSystemUsername(): Promise<string>;
+  readonly appliedGpuPreference: GpuPreference;
   readonly webGpuRecovery: 'gpu-crash' | 'renderer-crash' | 'interrupted' | null;
   webGpuAttempt(event: 'begin' | 'ready' | 'dispose' | 'retry', id: number): boolean;
   getGpuPreference(): Promise<{ currentPreference: GpuPreference; appliedPreference: GpuPreference }>;

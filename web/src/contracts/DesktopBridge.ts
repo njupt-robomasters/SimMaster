@@ -51,6 +51,7 @@ export interface DesktopRoomExitBridge {
 export interface SimMasterDesktopBridge extends McuPoseBridge, DesktopRoomExitBridge {
   readonly platform?: string;
   readonly versions?: { electron: string; chrome: string; node: string };
+  readonly appliedGpuPreference?: GpuPreference;
   readonly webGpuRecovery?: 'gpu-crash' | 'renderer-crash' | 'interrupted' | null;
   webGpuAttempt?: (event: 'begin' | 'ready' | 'dispose' | 'retry', id: number) => boolean;
   getGpuPreference?: () => Promise<{ currentPreference: GpuPreference; appliedPreference: GpuPreference }>;

@@ -1048,7 +1048,9 @@ function registerIpcHandlers() {
   const fromMainFrame = event =>
     event.sender === mainWindow?.webContents && event.senderFrame === event.sender.mainFrame;
   ipcMain.on('simmaster:webgpu-state', event => {
-    event.returnValue = fromMainFrame(event) ? gpuHealth.recovery() : null;
+    event.returnValue = fromMainFrame(event) ? {
+      recovery: gpuHealth.recovery(), appliedPreference,
+    } : null;
   });
   ipcMain.on('simmaster:webgpu-attempt', (event, action, id) => {
     event.returnValue = fromMainFrame(event) && gpuHealth.attempt(action, id);

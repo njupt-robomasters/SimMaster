@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { beginWebGpuAttempt, type WebGpuAttempt } from './WebGpuRecovery';
+import { beginWebGpuAttempt, contextPowerPreference, type WebGpuAttempt } from './WebGpuRecovery';
 import { FramePresentation } from './FramePresentation';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
@@ -588,7 +588,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.viewportHeight = Math.max(1, Math.round(rect?.height || canvas.height || 720));
     this.viewportDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
 
-    const powerPref = mapGpuPreference(this.quality.gpuPreference);
+    const powerPref = mapGpuPreference(contextPowerPreference(this.quality.gpuPreference));
     const initializedWebGpu =
       this.preferredBackend === 'three-webgpu'
         ? await this.tryInitWebGpu(canvas, powerPref)

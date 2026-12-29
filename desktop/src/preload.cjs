@@ -110,6 +110,8 @@ function resolvePreloadSystemUsername() {
   return '';
 }
 
+// The first device may be created before the asynchronous preference query resolves.
+const browserGpu = ipcRenderer.sendSync('simmaster:webgpu-state');
 contextBridge.exposeInMainWorld('simmasterDesktop', {
   isElectron: true,
   openMcuPoseShm: descriptor => poseReader.open(descriptor),
@@ -120,7 +122,8 @@ contextBridge.exposeInMainWorld('simmasterDesktop', {
 
   getSystemUsername: () => ipcRenderer.invoke('simmaster:getSystemUsername'),
 
-  webGpuRecovery: ipcRenderer.sendSync('simmaster:webgpu-state'),
+  webGpuRecovery: browserGpu?.recovery ?? null,
+  appliedGpuPreference: browserGpu?.appliedPreference,
   webGpuAttempt: (action, id) => ipcRenderer.sendSync('simmaster:webgpu-attempt', action, id),
   getGpuPreference: () => ipcRenderer.invoke('simmaster:get-gpu-preference'),
   saveGpuPreference: (gpuPreference) =>

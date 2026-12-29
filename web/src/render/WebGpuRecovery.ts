@@ -1,6 +1,16 @@
+import type { GpuPreference } from '@/contracts';
 import { webGpuRecoveryReason } from '@/app/WebGpuRecovery';
 
 export { retryWebGpu, webGpuRecoveryReason } from '@/app/WebGpuRecovery';
+
+/**
+ * A newly built context must use the running Chromium process's preference, even
+ * before hydration or when another preference is awaiting restart confirmation.
+ */
+export function contextPowerPreference(preference: GpuPreference): GpuPreference {
+  const bridge = typeof window === 'undefined' ? undefined : window.simmasterDesktop;
+  return bridge?.appliedGpuPreference ?? preference;
+}
 
 export interface WebGpuAttempt {
   ready(): void;
