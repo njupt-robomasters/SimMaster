@@ -630,15 +630,16 @@ export class SimMasterRuntime {
       sessionBridge: this.sessionBridge,
       relayPool: this.relayPool, turnResolver: this.turnResolver, engineBridge: this.engineBridge,
       registerCustomPackage: (pkg, archive, files) => engineAssets.registerArchive(pkg.profileId, archive, files, async changed => {
-        this.session.registerCustomRobotPackage(pkg);
-        this.customPackages.set(pkg.profileId, pkg);
         const current = useAppStore.getState();
         if (changed && current.screen === 'arena' && current.controlSource === 'mcu' &&
             current.selectedProfileId === pkg.profileId && current.selectedRobotId > 0 &&
             this.session.getLocalRobotId() === current.selectedRobotId && this.session.getLocalProfileId() === pkg.profileId) {
           // Keep the local fallback and a later switch back to direct control in sync without resetting the match.
-          await this.session.setLocalPlayerSeat(current.selectedRobotId, pkg.profileId, current.cameraMode);
+          await this.session.replaceLiveRobotPackage(pkg, current.cameraMode);
+        } else {
+          this.session.registerCustomRobotPackage(pkg);
         }
+        this.customPackages.set(pkg.profileId, pkg);
       }),
       switchArenaPreview: (a, v) => this.switchArenaPreview(a, v),
       startSoloSession: (p) => this.handleStartSolo(p),

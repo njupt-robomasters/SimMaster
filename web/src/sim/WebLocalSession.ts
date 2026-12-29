@@ -1755,9 +1755,31 @@ export class WebLocalSession implements ISimulationSession {
 
   registerCustomRobotPackage(pkg: LoadedRobotZipPackage): void {
     const existing = this.customPackages.get(pkg.profileId);
-    if (existing && existing !== pkg) existing.dispose();
-    this.customPackages.set(pkg.profileId, pkg);
     this.registry.register(pkg.manifest);
+    this.customPackages.set(pkg.profileId, pkg);
+    if (existing && existing !== pkg) existing.dispose();
+  }
+
+  /** Keep both the manifest and blob URLs of the previous package valid until seat activation succeeds. */
+  async replaceLiveRobotPackage(pkg: LoadedRobotZipPackage, cameraMode: CameraMode): Promise<void> {
+    const id = pkg.profileId;
+    const seat = this.localRobotId;
+    const previous = this.customPackages.get(id);
+    const manifest = this.registry.getSync(id);
+    this.registry.register(pkg.manifest);
+    this.customPackages.set(id, pkg);
+    try {
+      await this.setLocalPlayerSeat(seat, id, cameraMode);
+    } catch (error) {
+      if (previous) this.customPackages.set(id, previous);
+      else this.customPackages.delete(id);
+      this.registry.register(manifest);
+      if (!this.disposed && this.localRobotId === seat && this.localProfileId === id) {
+        await this.setLocalPlayerSeat(seat, id, cameraMode);
+      }
+      throw error;
+    }
+    if (previous && previous !== pkg) previous.dispose();
   }
 
   async startArena(

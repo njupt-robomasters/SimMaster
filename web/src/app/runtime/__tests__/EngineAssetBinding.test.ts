@@ -206,6 +206,18 @@ describe('Engine scene lifecycle', () => {
     expect(useAppStore.getState().toastNotifications).toHaveLength(1);
   });
 
+  it('restores the prior view after a committed ZIP fails to activate in Web physics', async () => {
+    const { connect, engine, binding, commits } = await createContext({ local: true });
+    await connect();
+    await engine.prepareAssets();
+    const install = vi.fn().mockRejectedValue(new Error('activation failed'));
+    await expect(binding.registerArchive('wheel_leg', new Blob(['new']), new Map([['robot.json', '2']]), install))
+      .rejects.toThrow('activation failed');
+    expect(commits.map(paths)).toEqual([['imports/wheel_leg.zip'], []]);
+    await engine.prepareAssets();
+    expect(commits).toHaveLength(2);
+  });
+
   it('does not install or retry a replacement when control changes during its upload', async () => {
     const { connect, engine, binding, http, commits, changeLease } = await createContext({ local: true });
     await connect();
