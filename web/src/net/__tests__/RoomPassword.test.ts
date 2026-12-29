@@ -639,6 +639,33 @@ describe('SMA1 password admission and automatic rejoin', () => {
     await vi.waitFor(() => expect(host.mp.remoteSync.getLatestRobotPose(103)?.position.y).toBeCloseTo(position.y));
   });
 
+  it('releases the old local vehicle when the replacement switched to spectator before a reclaim', async () => {
+    const { host, client } = await network(false);
+    const { mp: first, id } = await client('first');
+    await first.joinRoomByCode(code);
+    await admitted(first);
+    expect(first.selectSeat(103, 0).ok).toBe(true);
+    await vi.waitFor(() => expect(host.mp.getSnapshot().members.find(m => m.peerId === 'first')?.robotId).toBe(103));
+    const { session } = await play(first, 103);
+    const store = useAppStore.getState();
+    store.setPlayerSelection({ arenaId: session.getArenaId(), team: 'blue', robotId: 103 });
+    store.setScreen('arena');
+    bindMultiplayerStoreSync(first, undefined, session);
+    const { mp: next } = await client('next', id);
+    await next.joinRoomByCode(code);
+    await admitted(next);
+    await vi.waitFor(() => expect(first.getSnapshot().connectionNotice?.reason).toBe('replaced'));
+    expect(next.selectSeat(0, 1).ok).toBe(true);
+    await vi.waitFor(() => expect(host.mp.getSnapshot().members.find(m => m.peerId === 'next')?.role).toBe(1));
+    await first.retryRoomConnection();
+    await admitted(first);
+    await vi.waitFor(() => expect(useAppStore.getState()).toMatchObject({
+      selectedRobotId: 0, selectedTeam: 'spectator', cameraMode: 3,
+    }));
+    expect(session.isSpectatorMode()).toBe(true);
+    expect(session.getLocalRobotId()).toBe(0);
+  });
+
   it('requires both proofs before session replacement and retains the protected binding for manual reclaim', async () => {
     const { host, client, resume } = await network();
     const { mp: old, id } = await client('old');

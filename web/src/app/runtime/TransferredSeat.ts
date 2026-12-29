@@ -18,9 +18,14 @@ export function transferredSeatHandler(mp: UnifiedMultiplayerManager) {
     }
     if (!joining || snap.status !== 'connected' || !member?.isVerifiedIdentity || !member.isOnline) return;
     joining = false;
-    if (!session || member.peerId !== mp.getSelfPeerId() || member.role !== 0 || !member.robotId) return;
-    const { robotId, profileId, peerId, joinSeq } = member;
-    const pose = mp.remoteSync.getLatestRobotPose(robotId);
+    if (!session || member.peerId !== mp.getSelfPeerId()) return;
+    const { profileId, peerId, joinSeq, role } = member;
+    const robotId = role === 0 ? member.robotId : 0;
+    // A replaced tab can still be driving a body that the newer session
+    // deliberately left. A fresh spectator join has no such body to release.
+    const current = useAppStore.getState();
+    if (!robotId && (current.screen !== 'arena' || !current.selectedRobotId)) return;
+    const pose = robotId ? mp.remoteSync.getLatestRobotPose(robotId) : null;
     const restore = () => {
       const state = useAppStore.getState();
       if (state.screen !== 'arena' || state.currentRoom?.roomId !== snap.roomId || session.getArenaId() !== snap.arenaId) return;
@@ -29,15 +34,19 @@ export function transferredSeatHandler(mp: UnifiedMultiplayerManager) {
       const live = mp.getSnapshot();
       if (live.roomId !== snap.roomId || live.arenaEpoch !== snap.arenaEpoch ||
           !live.members.some(m => m.peerId === peerId && m.joinSeq === joinSeq && m.robotId === robotId &&
-            m.role === 0 && m.isOnline && m.isVerifiedIdentity)) return;
-      const profile = profileId || mp.getSeatProfile(robotId) || session.getSeatProfile(robotId);
+            m.role === role && m.isOnline && m.isVerifiedIdentity)) return;
+      const profile = robotId
+        ? profileId || mp.getSeatProfile(robotId) || session.getSeatProfile(robotId)
+        : state.selectedProfileId;
+      const camera = robotId ? 1 : 3;
       state.setPlayerSelection({
-        team: robotId >= 100 ? 'blue' : 'red', robotId, profileId: profile, controlSource: state.controlSource,
+        team: !robotId ? 'spectator' : robotId >= 100 ? 'blue' : 'red',
+        robotId, profileId: profile, controlSource: robotId ? state.controlSource : 'direct',
       });
-      void session.setLocalPlayerSeat(robotId, profile, 1, profile, pose ?? undefined).then(() => {
+      void session.setLocalPlayerSeat(robotId, profile, camera, profile, pose ?? undefined).then(() => {
         const active = useAppStore.getState();
         if (active.screen !== 'arena' || active.currentRoom?.roomId !== snap.roomId || active.selectedRobotId !== robotId) return;
-        active.setCameraMode(1);
+        active.setCameraMode(camera);
         active.setMatchSnapshot(session.getLatestMatchSnapshot());
       }).catch(err => state.pushToast('error', localizeRuntimeError(err, '战车加载失败')));
     };
