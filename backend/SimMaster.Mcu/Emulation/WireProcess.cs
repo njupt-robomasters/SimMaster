@@ -20,6 +20,7 @@ internal sealed partial class WireProcess : IDisposable
     private readonly string discovery;
     private readonly Process process = new();
     private Task output = Task.CompletedTask;
+    private readonly List<string> stderrHead = [];
     private readonly Queue<string> tail = new();
     private readonly Action<string>? log;
     private readonly string logPrefix;
@@ -66,8 +67,15 @@ internal sealed partial class WireProcess : IDisposable
         catch (Exception e)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var reason = e.Message;
+            if (started && process.HasExited)
+            {
+                // Process.Exited cancels AcceptTcpClientAsync before the final pipe reads complete.
+                await DrainOutputAsync().ConfigureAwait(false);
+                if (e is OperationCanceledException) reason = $"exited {process.ExitCode}";
+            }
             lock (tail)
-                throw new InvalidOperationException($"{backend}: {e.Message}\n{string.Join('\n', tail)}", e);
+                throw new InvalidOperationException($"{backend}: {reason}\n{string.Join('\n', stderrHead.Concat(tail))}", e);
         }
     }
 
@@ -101,8 +109,8 @@ internal sealed partial class WireProcess : IDisposable
         // Closing the socket releases a blocking receive and lets the emulator
         // persist non-volatile state. Dispose enforces a bounded exit deadline.
         killRegistration = cancellationToken.Register(() => client?.Dispose());
-        output = Task.WhenAll(ChildProcessGuard.DrainLinesAsync(process.StandardOutput, Record),
-            ChildProcessGuard.DrainLinesAsync(process.StandardError, Record));
+        output = Task.WhenAll(ChildProcessGuard.DrainLinesAsync(process.StandardOutput, line => Record(line, false)),
+            ChildProcessGuard.DrainLinesAsync(process.StandardError, line => Record(line, true)));
         ChildProcessGuard.PrioritizeRealtimeWorker(process, log);
         client = await listener.AcceptTcpClientAsync(deadline.Token).ConfigureAwait(false);
         client.ReceiveTimeout = client.SendTimeout = 10000;
@@ -163,13 +171,25 @@ internal sealed partial class WireProcess : IDisposable
         }
     }
 
-    private void Record(string line)
+    private async Task DrainOutputAsync()
+    {
+        try { await output.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); }
+        catch (Exception e) when (e is IOException or TimeoutException or ObjectDisposedException)
+        { log?.Invoke($"{logPrefix}output: {e.Message}"); }
+    }
+
+    private void Record(string line, bool stderr)
     {
         if (string.IsNullOrWhiteSpace(line)) return;
         lock (tail)
         {
-            if (tail.Count == 10) tail.Dequeue();
-            tail.Enqueue(line);
+            // Long managed stack traces otherwise evict the exception that explains the failure.
+            if (stderr && stderrHead.Count < 4) stderrHead.Add(line);
+            else
+            {
+                if (tail.Count == 10) tail.Dequeue();
+                tail.Enqueue(line);
+            }
         }
         log?.Invoke(logPrefix + line);
     }
@@ -269,9 +289,7 @@ internal sealed partial class WireProcess : IDisposable
             }
             // The final profile record can still be in the pipe after the
             // child exits. Drain it before the caller closes its log.
-            try { output.WaitAsync(TimeSpan.FromSeconds(1)).GetAwaiter().GetResult(); }
-            catch (Exception e) when (e is IOException or TimeoutException or ObjectDisposedException)
-            { log?.Invoke($"{logPrefix}output: {e.Message}"); }
+            DrainOutputAsync().GetAwaiter().GetResult();
             ClearDiscovery();
             if (Directory.Exists(work)) Directory.Delete(work, recursive: true);
         }

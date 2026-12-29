@@ -73,6 +73,32 @@ public sealed class RuntimeBinaryDiscoveryTests : IDisposable
     }
 
     [Fact]
+    public async Task McuStartFailurePreservesEarlyStderrAndFinalFrames()
+    {
+        var firmware = Path.Combine(_tempRoot, "固件 文件.elf");
+        File.WriteAllText(firmware, "unused");
+        var board = new McuBoard("probe", BoardProfile.Resolve("f407"), firmware);
+        using var child = new WireProcess("renode", _tempRoot, [board], [], null);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            child.StartAsync("", _tempRoot, "probe", (info, _, _, _) =>
+            {
+                info.FileName = OperatingSystem.IsWindows() ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : "/bin/sh";
+                if (OperatingSystem.IsWindows())
+                    foreach (var arg in new[] { "/d", "/q", "/c" }) info.ArgumentList.Add(arg);
+                info.ArgumentList.Add("startup.cmd");
+                File.WriteAllLines(Path.Combine(info.WorkingDirectory, "startup.cmd"),
+                    ["echo Unhandled exception. Failed to load translator 1>&2",
+                     .. Enumerable.Repeat("echo at LoadPlatformDescription 1>&2", 80),
+                     "echo at Thread.StartCallback 1>&2", "exit 1"]);
+            }, timeout.Token));
+        Assert.Contains("exited 1", error.Message);
+        Assert.Contains("Failed to load translator", error.Message);
+        Assert.Contains("at Thread.StartCallback", error.Message);
+        Assert.True(error.Message.Length < 1200);
+    }
+
+    [Fact]
     public void Renode_UsesAndReclaimsASessionLocalProfile()
     {
         var root = Directory.CreateDirectory(Path.Combine(_tempRoot, "便携 引擎", "renode")).FullName;
