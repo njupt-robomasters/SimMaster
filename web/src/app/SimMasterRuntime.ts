@@ -749,6 +749,18 @@ export class SimMasterRuntime {
     }
   }
 
+  /** A cache hit still needs the active Engine root before sending scene commands. */
+  private async prepareNativeScene(): Promise<void> {
+    if (useAppStore.getState().activeRenderBackendId !== 'render-shm' || !this.localEngine.isConnected() ||
+        !this.localEngine.getControlLease().isSelfActiveController) return;
+    try {
+      await this.localEngine.prepareAssets();
+    } catch (error) {
+      // Losing the native lease can switch the viewport back to Web rendering.
+      if (useAppStore.getState().activeRenderBackendId === 'render-shm' || (error as Error).name !== 'AbortError') throw error;
+    }
+  }
+
   async switchArenaPreview(arenaId: ArenaId, venueId: VenueId): Promise<void> {
     if (this.isBootstrapping || this.arenaEntryInFlight) return;
     const targetKey = makeVisualKey(arenaId, venueId);
@@ -831,6 +843,8 @@ export class SimMasterRuntime {
           });
         }
 
+        await this.prepareNativeScene();
+        if (seq !== this.activeSwitchSeq || abortCtrl.signal.aborted) return;
         this.emitArenaAssetsReady(arenaId, venueId);
         const visualReady = await this.waitForArenaVisualReady(arenaId, venueId, this.visualReadyTimeoutMs);
         if (seq !== this.activeSwitchSeq) return;
@@ -964,17 +978,8 @@ export class SimMasterRuntime {
       st.setPlayerSelection(params);
       // The same home field may still have a scene-only native asset root. Add
       // vehicles before the viewport asks that process for the first match frame.
-      const selected = useAppStore.getState();
-      if (selected.activeRenderBackendId === 'render-shm' && this.localEngine.isConnected() &&
-          this.localEngine.getControlLease().isSelfActiveController) {
-        try {
-          await this.localEngine.prepareAssets();
-        } catch (error) {
-          // Losing the native lease can switch the viewport back to Web rendering.
-          if (useAppStore.getState().activeRenderBackendId === 'render-shm' || (error as Error).name !== 'AbortError') throw error;
-        }
-        if (seq !== this.activeSwitchSeq || abortCtrl.signal.aborted || !isCurrent()) return;
-      }
+      await this.prepareNativeScene();
+      if (seq !== this.activeSwitchSeq || abortCtrl.signal.aborted || !isCurrent()) return;
 
       if (!showSwitchProgress && !params.silentRestore && this.lastLoadProgress?.bundleId === primaryBundleId) {
         this.emitLoadProgress({ ...this.lastLoadProgress, canCancel: false });

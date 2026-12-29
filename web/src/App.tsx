@@ -473,6 +473,7 @@ function SimMasterShell() {
   }, [handleCancelDesktopHandoff]);
 
   const showNonBlockingSwitchBar = Boolean(loadProgress && !loadProgress.isBlocking);
+  const showSplash = shouldDisplaySplash(bootDecision, loadProgress);
   const progressInset = useBottomOverlayInset('progress');
   const hidePreArenaLayerForSystemPrefs =
     openOverlays.settings && settingsOverlayMode === 'system-preferences';
@@ -506,7 +507,11 @@ function SimMasterShell() {
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#05080d] text-slate-100">
       {/* Layer 0: Persistent Live 3D Arena Canvas (OrbitMenu behind menus, Full Gameplay in Arena) */}
-      <ArenaViewport blockingSplash={shouldDisplaySplash(bootDecision, loadProgress)} roomDialogOpen={roomDialogOpen} />
+      <ArenaViewport
+        blockingSplash={showSplash}
+        assetProgressVisible={showNonBlockingSwitchBar}
+        roomDialogOpen={roomDialogOpen}
+      />
 
       {/* Layer 10: Pre-Arena Native Views Transparently Mounted Over Live 3D Arena */}
       {screen !== 'arena' && !hidePreArenaLayerForSystemPrefs && (
@@ -610,7 +615,7 @@ function SimMasterShell() {
       )}
 
       {/* Ray Tracing Renderer Startup & Shader Compilation Progress Overlay */}
-      <RayTracingStartupOverlay />
+      {!showSplash && !showNonBlockingSwitchBar && <RayTracingStartupOverlay />}
 
       {/* Global Toast Notifications (in-arena gameplay toasts are hosted by ArenaHudRoot's unified under-gold stack) */}
       {desktopExit ? (

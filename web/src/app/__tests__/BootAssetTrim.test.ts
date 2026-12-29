@@ -45,6 +45,34 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('lets a native menu switch reach the viewport only after its asset root is active', async () => {
+  const { assets } = makeAssets();
+  const runtime = new SimMasterRuntime({ assetManager: assets, enableWasmWorker: false, registerGlobalDiag: false });
+  vi.spyOn(runtime.multiplayer, 'startLobbyDiscovery').mockResolvedValue();
+  const ready = vi.fn(runtime.notifyArenaVisualReady.bind(runtime));
+  runtime.subscribeArenaAssetsReady(ready);
+  let release!: () => void;
+  const published = new Promise<void>(resolve => { release = resolve; });
+  try {
+    await runtime.bootstrap();
+    ready.mockClear();
+    const engine = runtime.localEngine;
+    vi.spyOn(engine, 'isConnected').mockReturnValue(true);
+    vi.spyOn(engine, 'getControlLease').mockReturnValue({ ...engine.getControlLease(), isSelfActiveController: true });
+    const prepare = vi.spyOn(engine, 'prepareAssets').mockReturnValue(published);
+    useAppStore.setState({ activeRenderBackendId: 'render-shm', arenaId: 'rmul2027_3v3' });
+    const preview = runtime.switchArenaPreview('rmul2027_3v3', 'default_studio');
+    await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+    expect(ready).not.toHaveBeenCalled();
+    release();
+    await preview;
+    expect(ready).toHaveBeenCalledExactlyOnceWith('rmul2027_3v3', 'default_studio');
+  } finally {
+    release();
+    await runtime.dispose();
+  }
+});
+
 it('publishes the selected vehicle before entering the unchanged native home scene', async () => {
   const { assets, requests } = makeAssets();
   const runtime = new SimMasterRuntime({ assetManager: assets, enableWasmWorker: false, registerGlobalDiag: false });

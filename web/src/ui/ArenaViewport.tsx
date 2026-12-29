@@ -128,8 +128,9 @@ function toggleArenaSettings() {
  * Delegates render backend lifecycle, 60-120 FPS stepping, `maxFps` pacing,
  * and industrial camera streaming to headless `ArenaViewportController`.
  */
-export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }: {
+export function ArenaViewport({ blockingSplash = false, assetProgressVisible = false, roomDialogOpen = false }: {
   blockingSplash?: boolean;
+  assetProgressVisible?: boolean;
   roomDialogOpen?: boolean;
 }) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -1094,7 +1095,7 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
                 : 'cursor-default'
         }`}
       />
-      {renderProgress && !blockingSplash && <RenderProgressOverlay progress={renderProgress} />}
+      {renderProgress && !blockingSplash && !assetProgressVisible && <RenderProgressOverlay progress={renderProgress} />}
       <canvas
         ref={freezeCanvasRef}
         aria-hidden="true"
