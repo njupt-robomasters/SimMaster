@@ -1,6 +1,7 @@
 import type { Vec3Tuple } from '@/contracts';
 import { clamp, lengthSqVec3, lerpVec3, vec3 } from '../math3d';
 import {
+  dragFactorForAmmo,
   FIXED_BALLISTIC_STEP_SEC,
   stepBallisticKinematics,
   type BallisticsSettings,
@@ -12,6 +13,10 @@ const PITCH_SEARCH_MIN_RAD = -0.6;
 const PITCH_SEARCH_MAX_RAD = 1.42;
 const PITCH_SAMPLES = 32;
 const HEIGHT_TOLERANCE_M = 0.00025;
+
+function gridPitch(index: number): number {
+  return PITCH_SEARCH_MIN_RAD + ((PITCH_SEARCH_MAX_RAD - PITCH_SEARCH_MIN_RAD) * index) / PITCH_SAMPLES;
+}
 
 export function trySolveBallisticPitch(
   horizontalDist: number,
@@ -51,14 +56,25 @@ export function trySolveBallisticPitch(
     return null;
   }
 
-  const samples = PITCH_SAMPLES;
-  let hasPrev = false;
-  let prevPitch = PITCH_SEARCH_MIN_RAD;
-  let prevErr = 0;
-
-  for (let i = 0; i <= samples; i++) {
-    const currentPitch =
-      PITCH_SEARCH_MIN_RAD + ((PITCH_SEARCH_MAX_RAD - PITCH_SEARCH_MIN_RAD) * i) / samples;
+  // Non-reversing drag scales all velocity components alike. With downward
+  // gravity, the launch tangent is therefore an upper bound on height at
+  // range. Keep the last grid point strictly below the target as the low
+  // bracket. The original grid, bisection and 1 ms integration are unchanged.
+  const drag = dragFactorForAmmo(ammoType, settings);
+  const maxSpeed = launchSpeed + settings.gravityMps2 * MAX_FLIGHT_SEC;
+  const damped = settings.gravityMps2 >= 0 && drag >= 0 && drag * maxSpeed * FIXED_BALLISTIC_STEP_SEC < 1;
+  const lower = Math.atan2(verticalDist - 2 * HEIGHT_TOLERANCE_M, horizontalDist);
+  const gridIndex = ((lower - PITCH_SEARCH_MIN_RAD) * PITCH_SAMPLES) / (PITCH_SEARCH_MAX_RAD - PITCH_SEARCH_MIN_RAD);
+  const start = damped ? clamp(Math.floor(gridIndex), 0, PITCH_SAMPLES) : 0;
+  let prevPitch = gridPitch(start);
+  const lowSample = start > 0
+    ? tryHeightAtRange(prevPitch, horizontalDist, launchSpeed, yawRad, settings, ammoType)
+    : null;
+  let prevErr = lowSample ? lowSample.height - verticalDist : 0;
+  let hasPrev = prevErr < -HEIGHT_TOLERANCE_M;
+  // A range or ground cutoff can leave no low bracket. Replay the full grid in that case.
+  for (let i = hasPrev ? start + 1 : 0; i <= PITCH_SAMPLES; i++) {
+    const currentPitch = gridPitch(i);
     const res = tryHeightAtRange(currentPitch, horizontalDist, launchSpeed, yawRad, settings, ammoType);
     if (!res) continue;
 

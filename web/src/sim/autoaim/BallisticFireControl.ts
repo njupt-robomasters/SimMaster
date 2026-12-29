@@ -1,5 +1,7 @@
 import type { Vec3Tuple } from '@/contracts';
-import type { AutoAimMode } from '../types';
+import { runeMotionSpeedBound, type AutoAimMode } from '../types';
+import { hasStationaryArmor } from '../combat/AutoAimSolver';
+import type { PlateWorldFrame } from '../combat/combatTargetBuilders';
 import {
   clamp, distanceSqVec3, distanceVec3, dotVec3, lengthSqVec3, lengthVec3, lerpVec3,
   normalizeVec3, scaleVec3, subVec3, vec3,
@@ -18,6 +20,7 @@ import {
 
 const AUTO_AIM_MAX_FLIGHT_SEC = 4.0;
 const RUNE_TEN_RING_RADIUS_M = 0.015;
+const PLANE_EPSILON_M = 1e-4;
 
 export interface BallisticShotHit {
   targetId: number;
@@ -67,6 +70,10 @@ export function isTargetEligible(target: CombatTarget, shooterId: number, mode: 
   return false;
 }
 
+function signedDistance(point: Vec3Tuple, { center, normal }: PlateWorldFrame): number {
+  return (point.x - center.x) * normal.x + (point.y - center.y) * normal.y + (point.z - center.z) * normal.z;
+}
+
 /**
  * 1:1 TypeScript port of native `IdealAutoAimer.WillBallisticShotHit`:
  * Simulates the exact fixed-step (1 ms) gravity + quadratic drag trajectory from the actual
@@ -93,7 +100,10 @@ export function willBallisticShotHit(
   const ammoType: ProjectileAmmoType = params.ammoType ?? '17mm';
   const maxFlightSec = params.maxFlightSec ?? AUTO_AIM_MAX_FLIGHT_SEC;
 
-  const eligible: Array<{ target: CombatTarget; bound: number }> = [];
+  const eligible: Array<{
+    target: CombatTarget; bound: number; stationary: boolean; speed: number; spin: number;
+    frames: Array<{ frame: PlateWorldFrame; time: number }>;
+  }> = [];
   const blockingHulls: CombatTarget[] = [];
   let maxRange = 0;
 
@@ -108,11 +118,15 @@ export function willBallisticShotHit(
       if (r > maxPlateOffset) maxPlateOffset = r;
     }
     const bound = maxPlateOffset + 0.35;
-    eligible.push({ target, bound });
+    const speed = lengthVec3(target.linearVelocity);
+    eligible.push({
+      target, bound, speed, stationary: hasStationaryArmor(target), frames: [],
+      spin: target.runeMotion ? runeMotionSpeedBound(target.runeMotion) : lengthVec3(target.angularVelocity),
+    });
     const dist =
       distanceVec3(params.muzzlePosition, target.position) +
       bound +
-      lengthVec3(target.linearVelocity) * maxFlightSec;
+      speed * maxFlightSec;
     if (dist > maxRange) maxRange = dist;
   }
 
@@ -172,26 +186,43 @@ export function willBallisticShotHit(
     }
 
     for (let ti = 0; ti < eligible.length; ti++) {
-      const { target, bound } = eligible[ti];
+      const { target, bound, stationary, frames, speed, spin } = eligible[ti];
       center.x = target.position.x + target.linearVelocity.x * midTime;
       center.y = target.position.y + target.linearVelocity.y * midTime;
       center.z = target.position.z + target.linearVelocity.z * midTime;
       const cullR = bound + stepLen;
       if (distanceSqVec3(midPos, center) > cullR * cullR) continue;
 
-      for (const plate of target.armorPlates) {
+      // Rigid rotation preserves (plateCenter - pivot) · normal. The distance
+      // to its plane thus changes by at most translation + angular travel
+      // times distance to the pivot. Bound both endpoints from the midpoint.
+      const planeSpeed = speed + spin * (cullR + stepLen + speed * FIXED_BALLISTIC_STEP_SEC);
+      for (let pi = 0; pi < target.armorPlates.length; pi++) {
+        const plate = target.armorPlates[pi];
         if (
           target.kind === 'power-rune-blade' &&
           ((target.litMask ?? 0) & (1 << plate.armorId)) === 0
         ) {
           continue;
         }
-        const f0 = predictArmorPlateFrame(target, plate, elapsed);
-        const f1 = predictArmorPlateFrame(target, plate, nextTime);
-        const d0 = dotVec3(subVec3(prevPos, f0.center), f0.normal);
-        const d1 = dotVec3(subVec3(nextPos, f1.center), f1.normal);
+        const cached = frames[pi];
+        if (cached && !stationary) {
+          const travel = stepLen + planeSpeed * (nextTime - cached.time);
+          if (Math.abs(signedDistance(midPos, cached.frame)) > travel + PLANE_EPSILON_M + 1e-6) continue;
+        }
+        const f0 = cached && (stationary || cached.time === elapsed)
+          ? cached.frame : predictArmorPlateFrame(target, plate, elapsed);
+        const f1 = stationary ? f0 : predictArmorPlateFrame(target, plate, nextTime);
+        if (cached) {
+          cached.frame = f1;
+          cached.time = nextTime;
+        } else {
+          frames[pi] = { frame: f1, time: nextTime };
+        }
+        const d0 = signedDistance(prevPos, f0);
+        const d1 = signedDistance(nextPos, f1);
         const delta = d0 - d1;
-        if (d0 < -1e-4 || d1 > 1e-4 || delta <= 1e-7) continue;
+        if (d0 < -PLANE_EPSILON_M || d1 > PLANE_EPSILON_M || delta <= 1e-7) continue;
 
         const frac = clamp(d0 / delta, 0, 1);
         // Occluded by another robot's hull strictly before reaching this armor plate
@@ -201,7 +232,8 @@ export function willBallisticShotHit(
 
         const tHit = elapsed + frac * FIXED_BALLISTIC_STEP_SEC;
         const hitPos = lerpVec3(prevPos, nextPos, frac);
-        const fHit = predictArmorPlateFrame(target, plate, tHit);
+        const fHit = stationary || tHit === elapsed ? f0
+          : tHit === nextTime ? f1 : predictArmorPlateFrame(target, plate, tHit);
 
         if (dotVec3(nextVel, fHit.normal) >= -1e-3) continue;
 
