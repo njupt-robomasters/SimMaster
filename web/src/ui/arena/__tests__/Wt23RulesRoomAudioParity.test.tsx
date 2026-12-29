@@ -377,27 +377,28 @@ describe('WT-23: Zero 「开房」 Copy, Pinned Top-Left Room Code, Non-Yellow H
     expect(useAppStore.getState().lobbyRules.followHostRobotParams).toBe(false);
   });
 
-  it('uses orange for the host ring and star in MeshTopologyWindow', () => {
+  it.each([false, true])('preserves team colors and separates authority from the local ring (acting %s)', acting => {
     const model = buildRoomTopologyModel({
-      members: SAMPLE_MEMBERS,
+      members: [
+        { ...SAMPLE_MEMBERS[0], isOriginalOwner: !acting, robotId: acting ? 103 : 3 },
+        SAMPLE_MEMBERS[1], SAMPLE_MEMBERS[2],
+        { ...SAMPLE_MEMBERS[1], peerId: 'p-player', isAdmin: false, robotId: 104 },
+      ],
       selfPeerId: 'p-guest',
     });
-    mount(
-      <MeshTopologyWindow
-        open
-        model={model}
-        selectedPeerId={null}
-        hoveredPeerId={null}
-        onSelectPeer={() => {}}
-        onHoverPeer={() => {}}
-        onClose={() => {}}
-      />,
-    );
-    const hostNode = document.body.querySelector('[data-topology-node="p-host"]')!;
-    expect(hostNode.querySelector('circle[r="21"]')?.getAttribute('stroke')).toBe('#E09F5A');
-    expect(hostNode.querySelector('text[y="-25"]')?.getAttribute('fill')).toBe('#E09F5A');
-    expect(hostNode.innerHTML).not.toContain('#7CE6FC');
-    expect(hostNode.innerHTML).not.toContain('#F4C461');
+    mount(<MeshTopologyWindow open model={model} selectedPeerId={null} hoveredPeerId={null}
+      onSelectPeer={() => {}} onHoverPeer={() => {}} onClose={() => {}} />);
+    const node = (id: string) => document.body.querySelector('[data-topology-node="p-' + id + '"]')!;
+    const ring = (id: string) => node(id).querySelector('circle[r="21"]')?.getAttribute('stroke');
+    expect(ring('host')).toBe(acting ? '#00B4D8' : '#E63946');
+    expect(ring('admin')).toBe('#E63946');
+    expect(ring('guest')).toBe('#7A92AD');
+    expect(ring('player')).toBe('#00B4D8');
+    expect(node('guest').querySelector('circle[r="25"]')?.getAttribute('stroke')).toBe('#7A92AD');
+    expect(node('host').querySelector('.lucide-crown')).toBeTruthy();
+    expect(node('host').querySelector('[data-topology-authority]')?.textContent).toBe(acting ? '代' : '');
+    expect(node('admin').querySelector('.lucide-shield')).toBeTruthy();
+    expect(node('player').querySelector('text[y="11"]')?.getAttribute('fill')).toBe('#ABC0D4');
   });
 });
 

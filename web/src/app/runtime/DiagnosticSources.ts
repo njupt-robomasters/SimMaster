@@ -21,17 +21,22 @@ export function bindDiagnosticSources(
     if (!currentRoom) return null;
     const diag = multiplayer.getSignalingDiagnostics();
     const stats = multiplayer.getOverlayForwardStats();
+    const topology = multiplayer.getOverlayTopologySnapshot();
     return {
       transport: currentRoom.source,
       signaling: (diag?.readyBrokers ?? 0) + (diag?.connectedNostrRelays ?? 0),
       peers: (diag?.peers ?? []).map(peer => {
         const member = roomMembers.find(m => m.peerId === peer.peerId);
+        const route = topology?.routes.get(peer.peerId);
+        const firstHop = topology?.edges.find(e => e.fromId === topology.selfId && e.toId === route?.nextHopId);
         return {
           localCandidates: peer.localCandidates,
           remoteCandidates: peer.remoteCandidates,
           channelsOpen: peer.channels.filter(channel => channel === 'open').length,
-          route: member?.connectionPath ?? 'connecting',
-          rttMs: member?.rttMs ?? -1,
+          route: route ? route.directTransport ?? 'multihop' : topology ? 'unreachable' : member?.connectionPath ?? 'connecting',
+          rttMs: route?.estimatedRttMs ?? member?.rttMs ?? -1,
+          relayCount: route?.relayCount,
+          firstHopLossTier: firstHop?.lossTier,
           relayOnly: peer.relayOnly,
         };
       }),

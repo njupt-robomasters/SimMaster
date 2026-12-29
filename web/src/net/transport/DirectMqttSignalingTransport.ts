@@ -4,6 +4,7 @@ import { bytesToHex, getRandomBytes } from '@/identity/cryptoPrimitives';
 import type { SignalingSocketConstructor } from './SignalingTransportAdapter';
 import { OnlineNetworkWatcher } from './ReconnectBackoff';
 import { RoomSignaling, type RoomSignal } from './RoomSignaling';
+import { DirectPathUpgrade } from './DirectPathUpgrade';
 import { RtcPeerSession, type RtcPeerCallbacks } from './RtcPeerSession';
 import { getQuietRtcPeerConnectionCtor, type PeerPathDiagnosis } from './webRtcChannelHelpers';
 
@@ -32,6 +33,8 @@ export interface DirectMqttSignalingOptions {
   roomCode: string;
   password?: string;
   iceServers: RTCIceServer[];
+  iceTransportPolicy?: RTCIceTransportPolicy;
+  isTrustedPeer?: (peerId: string) => boolean;
   mqttRelayUrls: string[];
   nostrRelayUrls?: string[];
   /** A joining guest can reach a live MQTT broker that the host cannot reach. */
@@ -59,6 +62,9 @@ export class DirectMqttSignalingTransport {
   private readonly signaling: RoomSignaling;
   private readonly now: () => number;
   private readonly sessions = new Map<string, RtcPeerSession>();
+  private readonly upgrades: DirectPathUpgrade;
+  private readonly rescueTimes = new Map<string, number>();
+  private readonly generationFloor = new Map<string, number>();
   private readonly discoveredPeers = new Set<string>();
   private readonly failedIcePeers = new Set<string>();
   private readonly lastPresenceReplyByPeer = new Map<string, number>();
@@ -67,6 +73,7 @@ export class DirectMqttSignalingTransport {
   private pcCtor?: typeof RTCPeerConnection;
   private statsTimer?: ReturnType<typeof setInterval>;
   private networkWatcher?: OnlineNetworkWatcher;
+  private networkConnection?: EventTarget;
   private started = false;
   private closed = false;
 
@@ -78,6 +85,17 @@ export class DirectMqttSignalingTransport {
     this.iceServers = options.iceServers;
     const cleanSelf = options.selfId?.trim().replace(/[^a-zA-Z0-9_-]/g, '');
     this.selfId = cleanSelf || `sm_${bytesToHex(getRandomBytes(8))}`;
+    this.upgrades = new DirectPathUpgrade({
+      self: this.selfId, now: this.now,
+      trusted: id => this.options.isTrustedPeer?.(id) ?? this.sessions.get(id)?.joined === true,
+      create: (id, gen) => this.createSession(id, gen),
+      promote: (old, candidate) => {
+        if (this.sessions.get(old.peerId) !== old) return candidate.close();
+        this.sessions.set(candidate.peerId, candidate);
+        candidate.updateIceServers(this.iceServers);
+        this.callbacks.onPeerPathUpdated?.(candidate.peerId, candidate.diagnosis);
+      },
+    });
     this.signaling = new RoomSignaling({
       ...options,
       selfId: this.selfId,
@@ -109,9 +127,15 @@ export class DirectMqttSignalingTransport {
     if (this.closed) return;
     const interval = Math.max(500, this.options.statsPollIntervalMs ?? DEFAULT_STATS_POLL_INTERVAL_MS);
     this.statsTimer = setInterval(() => { void this.refreshAllPeerStats(); }, interval);
+    this.networkConnection = (globalThis.navigator as (Navigator & { connection?: EventTarget }) | undefined)?.connection;
+    this.networkConnection?.addEventListener('change', this.networkChanged);
     this.networkWatcher = new OnlineNetworkWatcher({ onOnline: () => this.triggerSelfHeal() });
     if (typeof window !== 'undefined') window.addEventListener?.('pagehide', this.pageHide);
   }
+
+  private readonly networkChanged = () => {
+    if (!this.closed) this.upgrades.tick(this.sessions.values(), true);
+  };
 
   private readonly pageHide = () => {
     if (!this.closed) this.signaling.goodbye();
@@ -121,9 +145,13 @@ export class DirectMqttSignalingTransport {
     if (this.closed) return;
     this.closed = true;
     clearInterval(this.statsTimer);
+    this.networkConnection?.removeEventListener('change', this.networkChanged);
     this.networkWatcher?.dispose();
     if (typeof window !== 'undefined') window.removeEventListener?.('pagehide', this.pageHide);
     this.signaling.close();
+    this.upgrades.dispose();
+    this.rescueTimes.clear();
+    this.generationFloor.clear();
     for (const session of this.sessions.values()) session.close();
     this.sessions.clear();
     this.discoveredPeers.clear();
@@ -170,6 +198,18 @@ export class DirectMqttSignalingTransport {
 
   async refreshAllPeerStats(): Promise<void> {
     await Promise.all([...this.sessions.values()].filter(session => session.joined).map(session => session.refreshPath()));
+    if (this.closed) return;
+    this.upgrades.tick(this.sessions.values());
+    const now = this.now();
+    // Repair one missing verified session per poll without waking the whole room.
+    for (const id of this.discoveredPeers) {
+      if (this.sessions.has(id) || !this.options.isTrustedPeer?.(id)) continue;
+      if (now - (this.rescueTimes.get(id) ?? -Infinity) < 8_000) continue;
+      this.rescueTimes.set(id, now);
+      this.sendPresenceReply(id, true);
+      this.ensurePeerSession(id)?.onPresence(false);
+      break;
+    }
   }
 
   setLocalNatType(natType: NatType): void {
@@ -208,6 +248,7 @@ export class DirectMqttSignalingTransport {
   triggerSelfHeal(): string[] {
     if (this.closed) return [];
     this.signaling.recover(true);
+    this.upgrades.tick(this.sessions.values(), true);
     const restarted: string[] = [];
     for (const [id, session] of this.sessions) {
       if (session.healthy) continue;
@@ -234,13 +275,19 @@ export class DirectMqttSignalingTransport {
     this.discoveredPeers.delete(peerId);
     this.failedIcePeers.delete(peerId);
     this.lastPresenceReplyByPeer.delete(peerId);
+    this.rescueTimes.delete(peerId);
+    this.generationFloor.delete(peerId);
     this.dropSession(peerId);
   }
 
   private dropSession(peerId: string): void {
     const session = this.sessions.get(peerId);
     if (!session) return;
+    if (this.discoveredPeers.has(peerId) && this.selfId > peerId) {
+      this.generationFloor.set(peerId, session.generation + 1);
+    }
     this.sessions.delete(peerId);
+    this.upgrades.closed(session);
     session.close();
     if (session.joined && !this.closed) this.callbacks.onPeerLeave?.(peerId);
   }
@@ -278,26 +325,52 @@ export class DirectMqttSignalingTransport {
     if (existing && !existing.closed) return existing;
     if (existing) this.dropSession(peerId);
     if (this.closed || !this.pcCtor) return;
-    const session = new RtcPeerSession({
-      peerId, polite: this.selfId < peerId,
-      pc: new this.pcCtor({ iceServers: this.iceServers }),
-      now: this.now,
-      iceServers: this.iceServers,
+    const session = this.createSession(peerId);
+    this.sessions.set(peerId, session);
+    session.start();
+    return session;
+  }
+
+  private createSession(peerId: string, generation?: number): RtcPeerSession {
+    const forceRelay = this.options.iceTransportPolicy === 'relay';
+    // Trials need only direct candidates. Restore the complete server pool after promotion.
+    const iceServers = generation ? this.iceServers.flatMap(server => {
+      const urls = [server.urls].flat().filter(url => /^stuns?:/i.test(url));
+      return urls.length ? [{ ...server, urls }] : [];
+    }) : this.iceServers;
+    const active = (): boolean => this.sessions.get(peerId) === session;
+    const session: RtcPeerSession = new RtcPeerSession({
+      peerId, polite: this.selfId < peerId, generation: generation ?? this.generationFloor.get(peerId), forceRelay,
+      pc: new this.pcCtor!({ iceServers, iceTransportPolicy: forceRelay ? 'relay' : 'all' }),
+      now: this.now, iceServers,
       handshakeTimeoutMs: Math.max(500, this.options.handshakeTimeoutMs ?? ICE_ATTEMPT_MS),
       maxIceRestartAttempts: Math.max(1, this.options.maxIceRestartAttempts ?? 5),
       iceRestartBaseDelayMs: this.options.iceRestartBaseDelayMs,
       iceRestartMaxDelayMs: this.options.iceRestartMaxDelayMs,
-      callbacks: this.callbacks,
-      sendSignal: signal => this.signaling.send(peerId, signal),
-      replyToPresence: () => this.sendPresenceReply(peerId, true),
+      callbacks: {
+        onPeerJoin: id => { if (active()) this.callbacks.onPeerJoin?.(id); },
+        onPeerPathUpdated: (id, diagnosis) => {
+          if (active()) this.callbacks.onPeerPathUpdated?.(id, diagnosis);
+          else this.upgrades.inspect(session);
+        },
+        onMessage: (id, channel, bytes) => {
+          if (channel === 3 && this.upgrades.consume(session, bytes)) return;
+          if (active() || this.upgrades.isDraining(session)) this.callbacks.onMessage?.(id, channel, bytes);
+        },
+        onWarning: message => { if (active()) this.callbacks.onWarning?.(message); },
+        onIceRestartScheduled: (id, attempt, delay) => {
+          if (active()) this.callbacks.onIceRestartScheduled?.(id, attempt, delay);
+        },
+      },
+      sendSignal: signal => active() ? this.signaling.send(peerId, signal) : this.upgrades.signal(session, signal),
+      replyToPresence: () => { if (active()) this.sendPresenceReply(peerId, true); },
       failedIce: failed => {
+        if (!active()) return;
         if (failed) this.failedIcePeers.add(peerId);
         else this.failedIcePeers.delete(peerId);
       },
-      onClose: () => this.dropSession(peerId),
+      onClose: () => active() ? this.dropSession(peerId) : this.upgrades.closed(session),
     });
-    this.sessions.set(peerId, session);
-    session.start();
     return session;
   }
 }

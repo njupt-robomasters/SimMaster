@@ -25,6 +25,8 @@ interface Options {
   pc: RTCPeerConnection;
   peerId: string;
   polite: boolean;
+  generation?: number;
+  forceRelay?: boolean;
   now: () => number;
   iceServers: RTCIceServer[];
   handshakeTimeoutMs: number;
@@ -61,6 +63,7 @@ export class RtcPeerSession {
   private lastOfferSentMs = -Infinity;
   private disposed = false;
   joined = false;
+  joinedAtMs = 0;
   diagnosis: PeerPathDiagnosis;
 
   constructor(private readonly options: Options) {
@@ -71,6 +74,9 @@ export class RtcPeerSession {
     this.iceServers = options.iceServers;
     this.diagnosis = { path: 'connecting', rttMs: -1, inspectedAtMs: this.createdAtMs };
     this.ice = new PeerIceExchange(this.pc, options.sendSignal);
+    this.gen = options.generation ?? 1;
+    this.ice.reset(this.gen);
+    this.ice.relayOnly = Boolean(options.forceRelay);
     this.backoff = new ExponentialBackoffScheduler({
       baseDelayMs: options.iceRestartBaseDelayMs ?? 1500,
       maxDelayMs: options.iceRestartMaxDelayMs ?? 10_000,
@@ -125,6 +131,19 @@ export class RtcPeerSession {
 
   get healthy(): boolean {
     return this.joined && !this.closed && !this.degraded && this.channels[3]?.readyState === 'open';
+  }
+
+  get generation(): number {
+    return this.polite ? this.remoteGen || this.gen : this.gen;
+  }
+
+  get canUpgrade(): boolean {
+    return !this.options.forceRelay && (this.ice.relayOnly || this.diagnosis.path === 'turn-relay');
+  }
+
+  get directReady(): boolean {
+    return this.healthy && !this.canUpgrade && this.diagnosis.path !== 'connecting' &&
+      Object.values(this.channels).every(dc => dc.readyState === 'open');
   }
 
   diagnostics() {
@@ -192,6 +211,7 @@ export class RtcPeerSession {
   private notifyJoined(): void {
     if (this.joined || this.disposed) return;
     this.joined = true;
+    this.joinedAtMs = this.options.now();
     this.options.failedIce(false);
     this.backoff.reset();
     clearTimeout(this.handshakeTimer);
@@ -208,7 +228,7 @@ export class RtcPeerSession {
 
   private configureIce(preferRelay: boolean): boolean {
     if (typeof this.pc.setConfiguration !== 'function') return false;
-    const relayOnly = preferRelay && this.iceServers.some(server =>
+    const relayOnly = this.options.forceRelay || preferRelay && this.iceServers.some(server =>
       [server.urls].flat().some(url => /^turns?:/i.test(url)));
     try {
       this.pc.setConfiguration({ iceServers: this.iceServers, iceTransportPolicy: relayOnly ? 'relay' : 'all' });
@@ -313,7 +333,7 @@ export class RtcPeerSession {
 
   private async handleOffer(msg: { gen: number; sdp: string }): Promise<void> {
     const pc = this.pc;
-    if (msg.gen < this.remoteGen) return;
+    if (msg.gen < this.remoteGen || msg.gen < (this.options.generation ?? 1)) return;
     if (msg.gen === this.remoteDescGen && pc.signalingState === 'stable' && pc.localDescription?.type === 'answer') {
       this.sendDescription('answer', msg.gen, pc.localDescription.sdp);
       this.ice.replay();

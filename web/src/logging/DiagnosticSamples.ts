@@ -9,6 +9,8 @@ export interface LinkSample {
     route: string;
     rttMs: number;
     relayOnly: boolean;
+    relayCount?: number;
+    firstHopLossTier?: number;
   }>;
   forwarded: number;
   droppedNoRoute: number;

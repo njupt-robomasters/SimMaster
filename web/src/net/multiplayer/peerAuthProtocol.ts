@@ -212,6 +212,7 @@ export async function openWebRtcRoomTransport(params: {
   mqttRelayUrls: string[];
   nostrRelayUrls: string[];
   awaitingHost?: () => boolean;
+  isTrustedPeer?: (id: string) => boolean;
   strategyLoader?: WebRtcRoomTransportOptions['strategyLoader'];
   mqttWebSocketImpl?: WebRtcRoomTransportOptions['mqttWebSocketImpl'];
   rtcPeerConnectionCtor?: WebRtcRoomTransportOptions['rtcPeerConnectionCtor'];
@@ -231,6 +232,7 @@ export async function openWebRtcRoomTransport(params: {
       mqttRelayUrls: params.mqttRelayUrls,
       nostrRelayUrls: params.nostrRelayUrls,
       awaitingHost: params.awaitingHost,
+      isTrustedPeer: params.isTrustedPeer,
       strategyLoader: params.strategyLoader,
       mqttWebSocketImpl: params.mqttWebSocketImpl,
       rtcPeerConnectionCtor: params.rtcPeerConnectionCtor,

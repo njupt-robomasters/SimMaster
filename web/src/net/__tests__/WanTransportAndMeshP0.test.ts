@@ -219,6 +219,8 @@ class ControlledRtcFabric {
   readonly createdPcs: ControlledPc[] = [];
   keepGatheringIncomplete = false;
   offerRestartCalls = 0;
+  requireTurn = false;
+  dropProbes = false;
 
   createCtor(): typeof RTCPeerConnection {
     const fabric = this;
@@ -260,7 +262,7 @@ class ControlledPc {
   private ufrag = 1;
   private gatheredOnceForUfrag = 0;
 
-  constructor(private readonly fabric: ControlledRtcFabric, _cfg?: RTCConfiguration) {
+  constructor(private readonly fabric: ControlledRtcFabric, public cfg?: RTCConfiguration) {
     this.pcId = fabric.register(this);
   }
 
@@ -356,8 +358,16 @@ class ControlledPc {
 
   restartIce(): void {}
 
+  setConfiguration(config: RTCConfiguration): void { this.cfg = config; }
+
   async getStats(): Promise<RTCStatsReport> {
-    return new Map() as unknown as RTCStatsReport;
+    const local = this.cfg?.iceTransportPolicy === 'relay' ? 'relay' : 'host';
+    return new Map<string, unknown>([
+      ['transport', { type: 'transport', selectedCandidatePairId: 'pair' }],
+      ['pair', { type: 'candidate-pair', id: 'pair', localCandidateId: 'l', remoteCandidateId: 'r', currentRoundTripTime: 0.009 }],
+      ['l', { type: 'local-candidate', id: 'l', candidateType: local, address: '192.168.0.8' }],
+      ['r', { type: 'remote-candidate', id: 'r', candidateType: 'host', address: '192.168.0.9' }],
+    ]) as unknown as RTCStatsReport;
   }
 
   close(): void {
@@ -375,6 +385,11 @@ class ControlledPc {
     if (!remote || !remote.localDescription || !remote.remoteDescription) return;
     if (this.addedCandidates.length === 0 || remote.addedCandidates.length === 0) return;
 
+    if (this.fabric.requireTurn && (this.cfg?.iceTransportPolicy !== 'relay' || remote.cfg?.iceTransportPolicy !== 'relay')) return;
+    if (this.fabric.dropProbes) {
+      // Open SCTP channels with a one-way application blackhole.
+      for (const ch of this.channels.values()) ch.send = () => {};
+    }
     this.paired = true;
     remote.paired = true;
     for (const [id, ch] of this.channels.entries()) {
@@ -580,6 +595,99 @@ describe('[P0-4] DirectMqttLobbyClient — MQTT 3.1.1 lastTxMs Keep-Alive & Over
 describe('[P0-7] DirectMqttSignalingTransport & WebRtcRoomTransport — WAN Signaling Hardening', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it.each(['cooldown', 'network-change', 'blackhole', 'forced'] as const)(
+    'preserves verified TURN until a bilateral direct trial succeeds (%s)', async mode => {
+      vi.useFakeTimers();
+      const broker = new MiniMqttBroker(), rtc = new ControlledRtcFabric();
+      rtc.requireTurn = true;
+      const opts = {
+        roomCode: '111222', iceServers: [{ urls: 'turn:example.test:3478' }],
+        mqttRelayUrls: ['wss://broker.local/mqtt'], wsCtor: broker.createWsCtor(),
+        rtcPeerConnectionCtor: rtc.createCtor(), isTrustedPeer: () => true,
+        iceTransportPolicy: (mode === 'forced' ? 'relay' : 'all') as RTCIceTransportPolicy,
+      };
+      const joined: string[] = [], messages: number[] = [], left: string[] = [];
+      const callbacks = {
+        onPeerJoin: (id: string) => joined.push(id), onPeerLeave: (id: string) => left.push(id),
+        onMessage: (_id: string, _ch: DataChannelIndex, bytes: Uint8Array) => messages.push(...bytes),
+      };
+      const a = new DirectMqttSignalingTransport({ ...opts, selfId: 'a' }, callbacks);
+      const b = new DirectMqttSignalingTransport({ ...opts, selfId: 'b' }, callbacks);
+      try {
+        await a.connect();
+        await b.connect();
+        await vi.advanceTimersByTimeAsync(9_000);
+        expect(a.getDiagnostics().peers[0]).toMatchObject({ relayOnly: true });
+        expect(a.getPeerDiagnosis('b')?.path).toBe('turn-relay');
+        expect(rtc.createdPcs).toHaveLength(2);
+        rtc.requireTurn = false;
+        rtc.dropProbes = mode === 'blackhole';
+        if (mode === 'cooldown') await vi.advanceTimersByTimeAsync(49_000);
+        else a.triggerSelfHeal();
+        b.send(1, Uint8Array.of(42), 'a');
+        await vi.advanceTimersByTimeAsync(500);
+        if (mode === 'blackhole' || mode === 'forced') {
+          expect(a.getPeerDiagnosis('b')?.path).toBe('turn-relay');
+          await vi.advanceTimersByTimeAsync(10_000);
+          expect(rtc.createdPcs).toHaveLength(mode === 'forced' ? 2 : 4);
+          expect(rtc.createdPcs.slice(2).every(pc => pc.connectionState === 'closed')).toBe(true);
+          expect(rtc.createdPcs.slice(0, 2).every(pc => pc.connectionState === 'connected')).toBe(true);
+        } else {
+          expect(rtc.createdPcs).toHaveLength(4);
+          expect(a.getPeerDiagnosis('b')?.path).toBe('lan-direct');
+          expect(b.getPeerDiagnosis('a')?.path).toBe('lan-direct');
+          expect(a.getDiagnostics().peers[0]).toMatchObject({ relayOnly: false });
+          await vi.advanceTimersByTimeAsync(2_500);
+          expect(rtc.createdPcs.slice(0, 2).every(pc => pc.connectionState === 'closed')).toBe(true);
+        }
+        a.send(1, Uint8Array.of(43), 'b');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(messages).toEqual([42, 43]);
+        expect(joined.sort()).toEqual(['a', 'b']);
+        expect(left).toEqual([]);
+      } finally {
+        await a.close();
+        await b.close();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it('sends targeted presence when a known trusted peer is left without a session', async () => {
+    vi.useFakeTimers();
+    const broker = new MiniMqttBroker(), rtc = new ControlledRtcFabric();
+    const signals = encryptedSignals('111222');
+    let trusted = false;
+    const opts = {
+      roomCode: '111222', iceServers: [], mqttRelayUrls: ['wss://broker.local/mqtt'],
+      wsCtor: broker.createWsCtor(), rtcPeerConnectionCtor: rtc.createCtor(), isTrustedPeer: () => trusted,
+    };
+    const a = new DirectMqttSignalingTransport({ ...opts, selfId: 'a' });
+    const b = new DirectMqttSignalingTransport({ ...opts, selfId: 'b' });
+    try {
+      await a.connect();
+      await b.connect();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(a.getPeerIds()).toEqual(['b']);
+      for (const pc of rtc.createdPcs) pc.channels.get(13)?.close();
+      broker.published.length = 0;
+      await a.refreshAllPeerStats();
+      expect(broker.published).toHaveLength(0);
+      trusted = true;
+      await a.refreshAllPeerStats();
+      await vi.advanceTimersByTimeAsync(100);
+      const deliveries = broker.published.map(msg => signals.read(msg.topic, msg.payload));
+      expect(deliveries.filter(msg => msg.t === 'presence')).toEqual([
+        expect.objectContaining({ t: 'presence', from: 'a', to: 'b', reply: true }),
+      ]);
+      expect(a.getPeerIds()).toEqual(['b']);
+    } finally {
+      await a.close();
+      await b.close();
+      vi.useRealTimers();
+    }
   });
 
   it('unblocks asymmetric polite-peer WiFi->4G ICE restart via explicit ice-restart-req even when impolite pcState is still connected', async () => {
@@ -1145,8 +1253,8 @@ describe('[P0-5 & P1-4] OverlayRelayPlane & LinkStateRouter — Asymmetric Failo
 
     const routerA = new LinkStateRouter('A', { deviceClass: 'desktop', nowMs });
     // Two parallel 2-hop relay paths to C:
-    // Via R1: 50 + 50 + 3 (transit) = 103ms
-    // Via R2: 52 + 52 + 3 (transit) = 107ms
+    // Via R1: 50 + 50 = 100ms
+    // Via R2: 52 + 52 = 104ms
     routerA.upsertDirectNeighbor('R1', 50, 'ipv6', nowMs);
     routerA.upsertDirectNeighbor('R2', 52, 'ipv6', nowMs);
     routerA.ingestLsa(makeLsa(routerA, 'R1', 1, [{ id: 'A', rttMs: 50 }, { id: 'C', rttMs: 50 }]), nowMs);
@@ -1154,9 +1262,9 @@ describe('[P0-5 & P1-4] OverlayRelayPlane & LinkStateRouter — Asymmetric Failo
     routerA.ingestLsa(makeLsa(routerA, 'C', 1, [{ id: 'R1', rttMs: 50 }, { id: 'R2', rttMs: 52 }]), nowMs);
 
     expect(routerA.getRoute('C')?.nextHopId).toBe('R1');
-    expect(routerA.getRoute('C')?.totalCostMs).toBe(103);
+    expect(routerA.getRoute('C')?.estimatedRttMs).toBe(100);
 
-    // Small RTT jitter: R2 improves to 46 + 46 + 3 = 95ms (8ms / 7.7% improvement < 15ms and < 15%)
+    // Small RTT jitter: R2 improves to 46 + 46 = 92ms (8ms / 8% improvement < 15ms and < 15%)
     // Hysteresis MUST retain R1!
     nowMs += 200;
     routerA.upsertDirectNeighbor('R2', 46, 'ipv6', nowMs);
@@ -1164,17 +1272,17 @@ describe('[P0-5 & P1-4] OverlayRelayPlane & LinkStateRouter — Asymmetric Failo
     routerA.ingestLsa(makeLsa(routerA, 'C', 2, [{ id: 'R1', rttMs: 50 }, { id: 'R2', rttMs: 46 }]), nowMs);
     expect(routerA.getRoute('C')?.nextHopId).toBe('R1');
 
-    // Genuine significant improvement: R2 drops to 42 + 42 + 3 = 87ms (16ms / 15.5% improvement >= 15ms!)
+    // Genuine significant improvement: R2 drops to 42 + 42 = 84ms (16ms / 16% improvement >= 15ms!)
     // Router MUST now switch cleanly to R2!
     nowMs += 200;
     routerA.upsertDirectNeighbor('R2', 42, 'ipv6', nowMs);
     routerA.ingestLsa(makeLsa(routerA, 'R2', 3, [{ id: 'A', rttMs: 42 }, { id: 'C', rttMs: 42 }]), nowMs);
     routerA.ingestLsa(makeLsa(routerA, 'C', 3, [{ id: 'R1', rttMs: 50 }, { id: 'R2', rttMs: 42 }]), nowMs);
     expect(routerA.getRoute('C')?.nextHopId).toBe('R2');
-    expect(routerA.getRoute('C')?.totalCostMs).toBe(87);
+    expect(routerA.getRoute('C')?.estimatedRttMs).toBe(84);
 
     // Verify percentage threshold (>= 15%) on low-RTT paths:
-    // Bring R2 to 20 + 20 + 3 = 43ms and R1 to 16 + 16 + 3 = 35ms (8ms < 15ms, but 8/43 = 18.6% >= 15%!)
+    // Bring R2 to 20 + 20 = 40ms and R1 to 16 + 16 = 32ms (8ms < 15ms, but 8/40 = 20% >= 15%!)
     nowMs += 200;
     routerA.upsertDirectNeighbor('R2', 20, 'ipv6', nowMs);
     routerA.upsertDirectNeighbor('R1', 16, 'ipv6', nowMs);

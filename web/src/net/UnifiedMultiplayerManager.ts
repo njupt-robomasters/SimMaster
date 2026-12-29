@@ -139,6 +139,7 @@ export class UnifiedMultiplayerManager {
   private joinStartedAtMs = 0;
   private joinWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
   private localPeerId = '';
+  private pendingSeatRelay?: { host: string; nextHop: string; target: number; expires: number };
   // One hint per vacant seat, scoped to this host and arena. It never reserves a seat.
   private readonly interruptedSeats = new Map<number, Pick<RoomMemberView, 'peerId' | 'publicPlayerId'>>();
   private activePeerIds = new Set<string>();
@@ -381,6 +382,7 @@ export class UnifiedMultiplayerManager {
     }
 
     this.hostMigration.broadcastReachabilityGossip();
+    this.retrySeatOnRouteChange(nowMs);
     this.retryIncompleteHandshakeIfNeeded(nowMs);
     this.checkJoinWatchdog(nowMs);
   }
@@ -926,6 +928,11 @@ export class UnifiedMultiplayerManager {
       return { ok: true };
     }
 
+    const host = this.getActingHostTargetPeerId();
+    const route = host && this.overlayRelay?.getTopologySnapshot().routes.get(host);
+    this.pendingSeatRelay = host && route && route.hops > 1
+      ? { host, nextHop: route.nextHopId, target: targetRobotId, expires: this.nowFn() + 3_000 }
+      : undefined;
     this.sendRoomCommandToHost({
       kind: RoomCommandKind.SEAT_UPDATE,
       value: targetRobotId,
@@ -1275,6 +1282,7 @@ export class UnifiedMultiplayerManager {
     this.joinStartedAtMs = 0;
     this.localPeerId = '';
     this.interruptedSeats.clear();
+    this.pendingSeatRelay = undefined;
     this.activePeerIds.clear();
     this.lastPeerActivityMs.clear();
     this.lastStateSyncReqMs = 0;
@@ -1349,6 +1357,24 @@ export class UnifiedMultiplayerManager {
 
   private hasActiveRoomTransport(): boolean {
     return Boolean(this.webrtcTransport || this.bcTransport?.isActive);
+  }
+
+  /** A relay can become a spectator while the seat command is still in flight.
+   * Repeat only that idempotent intent, once on a changed path, until acknowledged. */
+  private retrySeatOnRouteChange(now: number): void {
+    const pending = this.pendingSeatRelay;
+    if (!pending) return;
+    if (pending.expires < now || this.hostMigration.isMutationFrozen() ||
+        this.getActingHostTargetPeerId() !== pending.host) {
+      this.pendingSeatRelay = undefined;
+      return;
+    }
+    const route = this.overlayRelay?.getTopologySnapshot().routes.get(pending.host);
+    if (!route || route.nextHopId === pending.nextHop) return;
+    this.pendingSeatRelay = undefined;
+    this.sendRoomCommandToHost({
+      kind: RoomCommandKind.SEAT_UPDATE, value: pending.target, flag: !pending.target,
+    });
   }
 
   private sendRoomCommandToHost(cmd: RoomCommandMsg): boolean {
@@ -1621,6 +1647,7 @@ export class UnifiedMultiplayerManager {
         // 5s periodic HostMigrationController checkpoints (eliminates redundant 1s full floods).
         this.sweepStalePeers(now);
       } else {
+        this.retrySeatOnRouteChange(now);
         this.retryIncompleteHandshakeIfNeeded(now);
         this.checkJoinWatchdog(now);
       }
@@ -2038,6 +2065,8 @@ export class UnifiedMultiplayerManager {
     try {
       await openWebRtcRoomTransport({
         roomCode, password, iceServers, mqttRelayUrls, nostrRelayUrls,
+        isTrustedPeer: id => this.snapshot.members.some(m => m.peerId === id && m.isVerifiedIdentity) &&
+          !this.peerAuth.isRejectedPeer(id),
         awaitingHost: () => !this.joinConfirmedByHost && !this.isPermanentJoinRejectionError(this.snapshot.lastError),
         strategyLoader: this.webrtcStrategyLoader,
         mqttWebSocketImpl: this.mqttWebSocketImpl,
@@ -2177,9 +2206,10 @@ export class UnifiedMultiplayerManager {
   }
 
   /** OverlayRelayPlane owns the cost comparison, route hysteresis and failure detection. */
-  private tryRelayTurn(channel: DataChannelIndex, bytes: Uint8Array, peerId: string): boolean {
+  private tryAlternateRoute(channel: DataChannelIndex, bytes: Uint8Array, peerId: string): boolean {
     if (!this.overlayRelay || this.bcTransport?.hasPeer(peerId) ||
-        this.webrtcTransport?.getPeerDiagnosis(peerId)?.path !== 'turn-relay' ||
+        (this.webrtcTransport?.getPeerDiagnosis(peerId)?.path !== 'turn-relay' &&
+         !this.overlayRelay.isDirectUnavailable(peerId)) ||
         !this.joinConfirmedByHost || !this.hasVerifiedLocalMember() || !this.isVerifiedOnline(peerId)) return false;
     return this.overlayRelay.sendIndirectUnicast(channel, bytes, peerId);
   }
@@ -2211,24 +2241,25 @@ export class UnifiedMultiplayerManager {
 
     if (targetPeerId) {
       const relayed = this.isDirectConnectedPeer(targetPeerId)
-        ? preferFreeRelay && this.tryRelayTurn(channel, bytes, targetPeerId)
+        ? preferFreeRelay && this.tryAlternateRoute(channel, bytes, targetPeerId)
         : this.overlayRelay?.sendIndirectUnicast(channel, bytes, targetPeerId);
       if (!relayed) this.sendDirectChannelBytes(channel, bytes, targetPeerId);
       return;
     }
 
-    // Preserve native fan-out when no TURN path was bypassed, otherwise exclude only successful relays.
+    // A blackholed connection can be present in both the RTC and the indirect sets.
+    const physical = this.webrtcTransport?.getPeerIds();
     const relayed = preferFreeRelay && this.overlayRelay
-      ? this.webrtcTransport?.getPeerIds().filter(id => this.tryRelayTurn(channel, bytes, id))
+      ? physical?.filter(id => this.tryAlternateRoute(channel, bytes, id))
       : undefined;
     this.sendDirectChannelBytes(channel, bytes, undefined, relayed);
-    this.overlayRelay?.broadcastToIndirectPeers(channel, bytes);
+    this.overlayRelay?.broadcastToIndirectPeers(channel, bytes, physical);
   }
 
   private getCombinedConnectedPeerRtts(): Record<string, number> {
     const merged: Record<string, number> = {
-      ...(this.overlayRelay?.getAllReachablePeerRtts() ?? {}),
       ...(this.webrtcTransport?.getConnectedPeerRtts() ?? {}),
+      ...(this.overlayRelay?.getAllReachablePeerRtts() ?? {}),
     };
     if (this.bcTransport?.isActive) {
       for (const [peerId, rtt] of Object.entries(this.bcTransport.getConnectedPeerRtts())) {
@@ -2243,8 +2274,8 @@ export class UnifiedMultiplayerManager {
   }
 
   private handlePeerPathDiagnosis(peerId: string, diagnosis: PeerPathDiagnosis): void {
-    this.updatePeerDiagnosis(peerId, diagnosis);
     this.overlayRelay?.onDirectPeerRttUpdate(peerId, diagnosis.rttMs, diagnosis.path);
+    this.updatePeerDiagnosis(peerId, diagnosis);
     const actingHost = this.hostMigration.getSnapshot().actingHostPeerId;
     if (!this.snapshot.isHost && !this.hostMigration.isMutationFrozen() && (!actingHost || actingHost === peerId)) {
       this.updateSnapshot({ localConnectionPath: diagnosis.path });
@@ -2674,6 +2705,9 @@ export class UnifiedMultiplayerManager {
                 : m,
             );
           }
+          if (this.pendingSeatRelay && (patch.arenaChanged || nextMembers?.some(
+            member => this.isSelfMember(member) && member.robotId === this.pendingSeatRelay?.target,
+          ))) this.pendingSeatRelay = undefined;
           const effectiveRobotParams =
             patch.robotParameters !== undefined || patch.rules !== undefined
               ? this.stateSync.resolveEffectiveRobotParameters(this.snapshot.isHost, nextRules.followHostRobotParams)
@@ -2720,6 +2754,7 @@ export class UnifiedMultiplayerManager {
         onMemberNetworkUpdate: (senderPeerId, natType) => this.applyMemberNatType(senderPeerId, natType),
         onUpdateConfig: (senderPeerId, cfg) => this.handleInboundUpdateConfig(senderPeerId, cfg),
         onSeatRejected: (rej) => {
+          if (this.pendingSeatRelay?.target === rej.robotId) this.pendingSeatRelay = undefined;
           const reason =
             rej.code === SeatRejectCode.OCCUPIED
               ? `SEAT_REJECTED_OCCUPIED:#${rej.robotId ?? 0}`

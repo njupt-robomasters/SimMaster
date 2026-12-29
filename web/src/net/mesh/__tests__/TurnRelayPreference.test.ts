@@ -4,6 +4,7 @@ import type { LinkTransportKind, MeshNodeRole } from '../OverlayTopologyModel';
 import { OverlayRelayPlane, encodeRelayUnicastFrame, tryDecodeOverlayFrame } from '../OverlayRelayPlane';
 
 function triangle(direct: LinkTransportKind = 'turn', relayRole: MeshNodeRole = 'player', legMs = 7, verified = true) {
+  const blocked = new Set<string>();
   const pending: Array<() => void> = [];
   const hops: string[] = [];
   const received: string[] = [];
@@ -14,6 +15,7 @@ function triangle(direct: LinkTransportKind = 'turn', relayRole: MeshNodeRole = 
       callbacks: {
         isIngressRelayAllowed: (relay, other) => verified || relay !== 'c' || relay === other,
         sendDirectBytes: (ch, bytes, to) => {
+          if (blocked.has(id + '>' + to)) return;
           if (tryDecodeOverlayFrame(bytes, 100)?.kind === 'unicast') hops.push(id + '>' + to);
           pending.push(() => peers.get(to)!.handleInboundBytes(id, ch, bytes));
         },
@@ -35,7 +37,7 @@ function triangle(direct: LinkTransportKind = 'turn', relayRole: MeshNodeRole = 
   link(a, b, 30, direct);
   link(a, c, legMs, 'lan');
   link(c, b, legMs, 'lan');
-  return { a, b, c, link, flush, hops, received };
+  return { a, b, c, link, flush, hops, received, blocked };
 }
 
 const payload = Uint8Array.of(7, 42);
@@ -60,6 +62,52 @@ describe('TURN neighbor with a cheaper teammate route', () => {
     expect(b.sendIndirectUnicast(2, payload, 'a')).toBe(false);
   });
 
+  it('promotes a late bilateral LAN path immediately and uses its actual label despite a slower RTT', () => {
+    const { a, b, c, flush } = triangle();
+    expect(a.sendIndirectUnicast(1, payload, 'b')).toBe(true);
+    flush();
+    c.tickMaintenance();
+    flush();
+    expect(a.getTopologySnapshot().nodes.find(n => n.nodeId === 'c')?.activeRelayFlows).toBe(1);
+    a.onDirectPeerRttUpdate('b', 60, 'lan-direct');
+    b.onDirectPeerRttUpdate('a', 60, 'lan-direct');
+    flush();
+    expect(a.getTopologySnapshot().routes.get('b')?.path).toEqual(['a', 'b']);
+    expect(a.getTopologySnapshot().peerLabels.b).toBe('直连·LAN 60ms');
+    expect(a.getAllReachablePeerRtts().b).toBe(60);
+    expect(a.sendIndirectUnicast(1, payload, 'b')).toBe(false);
+  });
+
+  it('does not count a stale getStats sample as direct activity', () => {
+    const { a } = triangle('lan');
+    a.onDirectPeerRttUpdate('b', 160, 'lan-direct');
+    a.tickMaintenance(6200, false);
+    expect(a.isDegradedDirectPeer('b')).toBe(true);
+  });
+
+  it('cuts a one-way direct edge despite inbound traffic, and heals after bilateral acknowledgement', () => {
+    const { a, b, c, flush, blocked } = triangle('lan');
+    blocked.add('a>b');
+    for (let i = 0; i < 4; i++) {
+      a.tickMaintenance();
+      c.tickMaintenance();
+      b.tickMaintenance();
+      flush();
+    }
+    expect(a.isDirectUnavailable('b')).toBe(true);
+    expect(a.getTopologySnapshot().routes.get('b')?.path).toEqual(['a', 'c', 'b']);
+    expect(a.sendIndirectUnicast(1, payload, 'b')).toBe(true);
+    blocked.clear();
+    for (let i = 0; i < 3; i++) {
+      b.tickMaintenance();
+      c.tickMaintenance();
+      a.tickMaintenance();
+      flush();
+    }
+    expect(a.isDirectUnavailable('b')).toBe(false);
+    expect(a.sendIndirectUnicast(1, payload, 'b')).toBe(false);
+  });
+
   it('keeps free direct links and rejects indirect delivery from a healthy non-TURN neighbor', () => {
     const { a, b, received } = triangle('ipv6');
     expect(a.sendIndirectUnicast(1, payload, 'b')).toBe(false);
@@ -69,7 +117,8 @@ describe('TURN neighbor with a cheaper teammate route', () => {
 
   it('keeps TURN when a low-cost next hop has not been verified', () => {
     const { a, b, hops, received } = triangle('turn', 'player', 7, false);
-    expect(a.getTopologySnapshot().routes.get('b')?.path).toEqual(['a', 'c', 'b']);
+    expect(a.getTopologySnapshot().routes.get('b')?.path).toEqual(['a', 'b']);
+    expect(a.getTopologySnapshot().peerLabels.b).toBe('TURN 30ms');
     expect(a.sendIndirectUnicast(1, payload, 'b')).toBe(false);
     expect(hops).toEqual([]);
     b.handleInboundBytes('c', 1, relayed(92));
@@ -101,7 +150,7 @@ describe('TURN neighbor with a cheaper teammate route', () => {
     expect(received).toEqual(['a:b:1:7:42']);
   });
 
-  it('falls back when the relay path regresses even before hysteresis selects the direct route', () => {
+  it('updates the graph and delivery together when the relay path regresses', () => {
     const { a, b, c, link } = triangle();
     link(c, b, 220, 'lan');
     expect(a.getTopologySnapshot().routes.get('b')?.relayCount).toBe(1);

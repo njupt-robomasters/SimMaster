@@ -132,7 +132,7 @@ describe('LinkStateRouter — Trusted Core Mesh V2 (Dynamic Scaling + Strict Rol
     expect(l1.getTopologySnapshot().peerLabels['V6']).toBe('直连·IPv6 14ms');
   });
 
-  it('2. avoids relaying through low-RTT mobile phone when a desktop PC bridge exists', () => {
+  it('2. uses measured RTT instead of device class for equal relay counts', () => {
     const net = new SimulatedMeshNetwork();
     const nodeA = net.addNode('A', { deviceClass: 'browser-pc' });
     const phone = net.addNode('M-phone', { deviceClass: 'mobile', isDualStack: true });
@@ -145,23 +145,51 @@ describe('LinkStateRouter — Trusted Core Mesh V2 (Dynamic Scaling + Strict Rol
     net.connect('D-pc', 'C', 28, 'ipv6', 1000);
     net.convergeGossip(1000);
 
-    expect(nodeA.getRoute('C')?.nextHopId).toBe('D-pc');
+    expect(nodeA.getRoute('C')?.nextHopId).toBe('M-phone');
     const tx = net.sendPacket('A', 'C', 201, 4, 1000);
     expect(tx.delivered).toBe(true);
-    expect(tx.hops).toEqual(['A', 'D-pc', 'C']);
-    expect(phone.getForwardStats().forwarded).toBe(0);
-    expect(pc.getForwardStats().forwarded).toBe(1);
+    expect(tx.hops).toEqual(['A', 'M-phone', 'C']);
+    expect(phone.getForwardStats().forwarded).toBe(1);
+    expect(pc.getForwardStats().forwarded).toBe(0);
 
     pc.setLocalRelayLoad(10, 1100);
     net.addNode('D-pc2', { deviceClass: 'desktop', isDualStack: true });
     net.connect('A', 'D-pc2', 30, 'ipv6', 1100);
     net.connect('D-pc2', 'C', 30, 'ipv6', 1100);
     net.convergeGossip(1100);
-    expect(nodeA.getRoute('C')?.nextHopId).toBe('D-pc2');
+    expect(nodeA.getRoute('C')?.nextHopId).toBe('M-phone');
+    expect(nodeA.getTopologySnapshot().nodes.find(n => n.nodeId === 'D-pc')?.activeRelayFlows).toBe(10);
 
     nodeA.onNeighborTimeout('D-pc', 2600);
     nodeA.onNeighborTimeout('D-pc2', 2600);
     expect(nodeA.getRoute('C')?.nextHopId).toBe('M-phone');
+  });
+
+  it('orders healthy routes by relay count, then 5ms RTT band, loss and stable ID', () => {
+    const net = new SimulatedMeshNetwork();
+    const a = net.addNode('A');
+    for (const id of ['B', 'C', 'D', 'E']) net.addNode(id);
+    net.connect('A', 'B', 1, 'lan');
+    net.connect('B', 'C', 1, 'lan');
+    net.connect('C', 'E', 1, 'lan');
+    net.connect('A', 'D', 50, 'ipv6');
+    net.connect('D', 'E', 50, 'ipv6');
+    net.convergeGossip();
+    expect(a.getRoute('E')?.nextHopId).toBe('D');
+    net.connect('B', 'E', 70, 'ipv6');
+    a.upsertDirectNeighbor('B', 1, 'lan', 1000, 2);
+    net.convergeGossip();
+    expect(a.getRoute('E')?.nextHopId).toBe('B');
+    net.connect('B', 'E', 100, 'ipv6');
+    net.convergeGossip();
+    expect(a.getRoute('E')?.nextHopId).toBe('D');
+    a.upsertDirectNeighbor('B', 1, 'lan', 1000, 0);
+    expect(a.getRoute('E')?.nextHopId).toBe('B');
+    a.upsertDirectNeighbor('B', 1, 'lan', 1000, 3);
+    expect(a.getRoute('E')?.nextHopId).toBe('D');
+    net.connect('A', 'E', 180, 'lan');
+    net.convergeGossip();
+    expect(a.getRoute('E')?.relayCount).toBe(0);
   });
 
   it('3. drops transient looping packets cleanly at TTL == 0 (TTL <= 4) plus dedup & Split-Horizon', () => {

@@ -99,6 +99,8 @@ export interface WebRtcRoomTransportOptions {
   mqttRelayUrls?: string[];
   nostrRelayUrls?: string[];
   awaitingHost?: () => boolean;
+  isTrustedPeer?: (id: string) => boolean;
+  iceTransportPolicy?: RTCIceTransportPolicy;
   /** Strategies to activate in parallel for signaling redundancy. Default: ['mqtt', 'nostr']. */
   strategies?: SignalingStrategyKind[];
   statsPollIntervalMs?: number;
@@ -310,6 +312,8 @@ export class WebRtcRoomTransport {
           mqttRelayUrls: mqttUrls,
           nostrRelayUrls: nostrUrls,
           awaitingHost: this.options.awaitingHost,
+          isTrustedPeer: this.options.isTrustedPeer,
+          iceTransportPolicy: this.options.iceTransportPolicy,
           selfId: this.options.selfId,
           handshakeTimeoutMs: this.options.handshakeTimeoutMs,
           statsPollIntervalMs: this.options.statsPollIntervalMs,

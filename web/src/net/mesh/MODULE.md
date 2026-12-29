@@ -4,8 +4,9 @@
 
 ## 关键文件
 - `OverlayTopologyModel.ts`：节点角色信任模型（`host | admin | player | spectator`、`canRelayCoreTraffic`）、动态内环契约、`SMO1` 二进制 LSA 编解码（支持最多 255 邻接且角色位向后兼容）及链路标签格式化。
-- `LinkStateRouter.ts`：无 16/32 硬上限的动态缓冲确定性 Dijkstra、内环严格禁止普通观众充当多跳中继、`TTL <= 4` 纯透传转发门禁及 `< 2s` 心跳超时快切。
-- `OverlayRelayPlane.ts` 按最短路径切换 TURN 与可信队友中继，收包核验反向路径、来源、TTL 和包号。
+- `LinkStateRouter.ts` 和 `RouteSearch.ts`：无 16/32 硬上限的动态缓冲确定性 Dijkstra、内环严格禁止普通观众充当多跳中继、`TTL <= 4` 纯透传转发门禁及 `< 2s` 心跳超时快切。
+- `OverlayRelayPlane.ts` 优先直连，按中继次数、RTT 档、丢包和稳定顺序选择路径，接收端核验反向路径、来源、TTL 和包号。
+- `OverlayFrames.ts` 编解码 SMR1，`PassiveLinkQuality.ts` 从周期 LSA 的双向序号检测丢包与黑洞。
 - `SpectatorTreeModel.ts` & `SpectatorDistributionTree.ts`：外环纯只读观战分发树（优先直挂房主/管理员，超扇出阈值自动级联高能力 PC 观众，中间观众离线 `< 500ms` 重挂且零影响内环，单点兜底 TURN，单向禁止观众回注内环）。
 - `RelayResilienceAdvisor.ts`：三段式降级与诊断状态机（大厅静默 TURN 探测不阻断入房、最后中继离开 `< 2s` 抢救与 TURN 保活、全断精准自归因且区分房主单点掉线换房主）。
 - `index.ts`：模块统一导出入口。

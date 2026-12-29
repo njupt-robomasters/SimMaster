@@ -62,9 +62,9 @@ export interface RoutingTableEntry {
   nextHopId: MeshNodeId;
   path: readonly MeshNodeId[];
   hops: number;
+  /** Each intermediate peer and each TURN edge counts once. */
   relayCount: number;
   estimatedRttMs: number;
-  totalCostMs: number;
   directTransport: LinkTransportKind | null;
   usesTurn: boolean;
   pathLabel: string;
@@ -128,19 +128,6 @@ export interface TopologyGraphSnapshot {
   unreachableIds: readonly MeshNodeId[];
 }
 
-export interface RouterCostWeights {
-  hopPenaltyMs: number;
-  turnPenaltyMs: number;
-  ipv4DirectPenaltyMs: number;
-  devicePenaltyMs: Readonly<Record<DeviceRelayClass, number>>;
-  backgroundTabPenaltyMs: number;
-  dualStackBonusMs: number;
-  relayLoadPerFlowMs: number;
-  relayLoadKneeFlows: number;
-  relayLoadQuadScaleMs: number;
-  lossTierPenaltyMs: readonly [number, number, number, number];
-}
-
 export interface LinkStateRouterOptions {
   /** Trust/role tier of this node; defaults to `'player'` for backward compatibility. */
   role?: MeshNodeRole;
@@ -157,7 +144,6 @@ export interface LinkStateRouterOptions {
   lsaExpireMs?: number;
   requireBidirectional?: boolean;
   dedupCacheSize?: number;
-  weights?: Partial<RouterCostWeights>;
   displayNames?: Readonly<Record<MeshNodeId, string>>;
 }
 
@@ -183,19 +169,6 @@ export interface RouterForwardStats {
   droppedSplitHorizon: number;
   droppedRoleForbidden: number;
 }
-
-export const DEFAULT_ROUTER_WEIGHTS: Readonly<RouterCostWeights> = Object.freeze({
-  hopPenaltyMs: 5,
-  turnPenaltyMs: 200,
-  ipv4DirectPenaltyMs: 2,
-  devicePenaltyMs: Object.freeze({ desktop: 0, 'browser-pc': 10, mobile: 150 }),
-  backgroundTabPenaltyMs: 150,
-  dualStackBonusMs: 2,
-  relayLoadPerFlowMs: 12,
-  relayLoadKneeFlows: 4,
-  relayLoadQuadScaleMs: 15,
-  lossTierPenaltyMs: [0, 15, 60, 250] as const,
-});
 
 export const TRANSPORT_KINDS: readonly LinkTransportKind[] = ['lan', 'ipv6', 'ipv4-direct', 'turn'];
 const TRANSPORT_TO_CODE: Readonly<Record<LinkTransportKind, number>> = { lan: 0, ipv6: 1, 'ipv4-direct': 2, turn: 3 };
@@ -242,33 +215,6 @@ export function isNewerSeq16(incoming: number, current: number): boolean {
 
 export function worseTransport(a: LinkTransportKind, b: LinkTransportKind): LinkTransportKind {
   return TRANSPORT_TO_CODE[a] >= TRANSPORT_TO_CODE[b] ? a : b;
-}
-
-export function computeLinkCostMs(
-  rttMs: number,
-  transport: LinkTransportKind,
-  lossTier: LinkLossTier,
-  w: RouterCostWeights
-): number {
-  const baseRtt = Number.isFinite(rttMs) && rttMs >= 0 ? rttMs : 80;
-  const transportPen =
-    transport === 'turn' ? w.turnPenaltyMs : transport === 'ipv4-direct' ? w.ipv4DirectPenaltyMs : 0;
-  return baseRtt + transportPen + w.lossTierPenaltyMs[lossTier];
-}
-
-export function computeTransitPenaltyMs(
-  lsa: Pick<LinkStateAdvertisement, 'deviceClass' | 'activeRelayFlows' | 'isDualStack' | 'isBackgroundTab'>,
-  w: RouterCostWeights
-): number {
-  let pen = w.hopPenaltyMs + w.devicePenaltyMs[lsa.deviceClass];
-  if (lsa.isBackgroundTab) pen += w.backgroundTabPenaltyMs;
-  if (lsa.isDualStack && lsa.deviceClass !== 'mobile' && !lsa.isBackgroundTab) {
-    pen = Math.max(1, pen - w.dualStackBonusMs);
-  }
-  const flows = Math.max(0, lsa.activeRelayFlows);
-  if (flows <= w.relayLoadKneeFlows) return pen + flows * w.relayLoadPerFlowMs;
-  const extra = flows - w.relayLoadKneeFlows;
-  return pen + w.relayLoadKneeFlows * w.relayLoadPerFlowMs + extra * extra * w.relayLoadQuadScaleMs;
 }
 
 /** Packs an LSA into compact binary (`12 + 4 * N` bytes; up to 255 neighbors, role packed in flag bits 5..6). */
@@ -361,7 +307,7 @@ export function formatPeerPathLabel(
   displayNameOf: (id: MeshNodeId) => string = (id) => id
 ): string {
   const rtt = Math.max(0, Math.round(entry.estimatedRttMs));
-  if (entry.relayCount === 0) {
+  if (entry.path.length === 2) {
     if (entry.directTransport === 'lan') return `直连·LAN ${rtt}ms`;
     if (entry.directTransport === 'ipv6') return `直连·IPv6 ${rtt}ms`;
     if (entry.directTransport === 'ipv4-direct') return `直连·IPv4 ${rtt}ms`;

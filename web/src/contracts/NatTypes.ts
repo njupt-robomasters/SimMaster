@@ -26,6 +26,8 @@ export interface NatReport {
   /** Live UI snapshot, excluded from the result cache and network announcements. */
   probing?: boolean;
   natType: NatType;
+  missingEvidence?: 'no-reply' | 'single-server' | 'no-common-socket';
+  relayPending?: boolean;
   stunResults: StunProbeResult[];
   hasPublicIPv6: boolean;
   /** null when no TURN server was configured. */

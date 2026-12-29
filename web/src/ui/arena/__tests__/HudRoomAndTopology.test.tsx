@@ -143,8 +143,9 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     expect(document.querySelector('[data-member-row="p-relay"] button')).toBeNull();
     clickEl(document.querySelector('[data-toggle-topology-btn]'));
     const acting = document.querySelector('[data-topology-node="p-relay"]')!;
-    expect(acting.querySelector('circle')?.getAttribute('stroke')).toBe('#E09F5A');
-    expect(acting.querySelector('text[y="-25"]')?.getAttribute('fill')).toBe('#E09F5A');
+    expect(acting.querySelector('circle[r="21"]')?.getAttribute('stroke')).toBe('#E63946');
+    expect(acting.querySelector('[data-topology-authority]')?.textContent).toBe('代');
+    expect(acting.querySelector('.lucide-crown')).toBeTruthy();
   });
 
   it('portals dropdown to document.body at z-[45] above HUD and below blocking modals, removing legacy solo toy / LAN split copy', () => {
