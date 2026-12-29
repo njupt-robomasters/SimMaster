@@ -5,6 +5,7 @@ import { cpus, platform, arch } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { assertCoalesced, combatSeats, roomEntry, runRoom } from './room.mjs';
+import { groupFrames, runeTransitions } from './runeTransitions.mjs';
 import { structures, structureTracker } from './structures.mjs';
 import { combatEntry, loadScenario, newRun, repo } from './source.mjs';
 
@@ -116,6 +117,26 @@ const tracking = (fov, mask = 1, pending = false) => paired(
   },
 );
 
+function measureRuneTransitions() {
+  const values = { secondBlade: [[], []], newGroup: [[], []] };
+  for (const index of [0, 1, 1, 0]) {
+    const next = runeTransitions(modules[index]);
+    for (let frame = 0; frame < groupFrames * 16; frame++) {
+      next(frame, (aim, input, sample) => {
+        if (frame < groupFrames || !sample) return aim.update(input);
+        const start = performance.now();
+        const output = aim.update(input);
+        values[sample][index].push(performance.now() - start);
+        return output;
+      });
+    }
+  }
+  return Object.fromEntries(Object.entries(values).map(([phase, blocks]) => {
+    const [baseline, candidate] = blocks.map(distribution);
+    return [phase, { baseline, candidate, speedup: baseline.medianMs / candidate.medianMs }];
+  }));
+}
+
 function measureStructure(config) {
   return paired(modules, m => {
     const next = structureTracker(m, config);
@@ -136,6 +157,7 @@ const report = {
   baseline: baseline.hash, candidate: candidate.hash,
   system: { node: process.version, os: platform(), arch: arch(), cpu: cpus()[0]?.model },
   aim45: tracking(45), aim70: tracking(70), aim70Dual: tracking(70, 5), aim70Pending: tracking(70, 5, true),
+  runeTransitions: measureRuneTransitions(),
   structures: Object.fromEntries(Object.entries(structures).map(([k, v]) => [k, measureStructure(v)])),
   volley512: paired(modules, volley, 15, 50, (old, current) => {
     assert.ok(old.hits.length > 0);

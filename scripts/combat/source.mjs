@@ -55,6 +55,7 @@ export async function loadScenario(run, id, ref, entry) {
 }
 
 export const combatEntry = `
+export { runeMotionAngleAt } from '@/sim/types';
 export * from '@/sim/combat/BallisticsEngine';
 export * from '@/sim/autoaim/WebSimpleAutoAim';
 export * from '@/sim/physics/ArenaColliderXmlParser';
