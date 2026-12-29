@@ -112,7 +112,6 @@ export function findRoutes(
     for (let u = 0; u < n; u++) {
       const from = base - n + u;
       if (!b.canRelay[u] || b.rtt[from] === INF) continue;
-      if (b.relays[from] > b.relays[b.best[u]]) continue;
       for (let v = 0; v < n; v++) {
         const slot = u * n + v;
         if (v === src || b.adjRtt[slot] === INF) continue;

@@ -102,6 +102,18 @@ describe('LinkStateRouter — Trusted Core Mesh V2 (Dynamic Scaling + Strict Rol
     expect(net.sendPacket('A', 'T', 42)).toMatchObject({ delivered: true, hops: ['A', 'X', 'U', 'T'] });
   });
 
+  it('does not prune the previous frontier when a newer layer undercuts its relay cost', () => {
+    const net = new SimulatedMeshNetwork();
+    for (const id of 'ABCUXVT') net.addNode(id);
+    for (const [from, to] of ['AB', 'BC', 'CU', 'UV', 'VT']) net.connect(from, to, 2, 'lan');
+    net.connect('A', 'X', 80, 'turn');
+    net.connect('X', 'U', 80, 'turn');
+    net.convergeGossip();
+    expect(net.routers.get('A')!.getRoute('U')?.path).toEqual(['A', 'B', 'C', 'U']);
+    expect(net.routers.get('A')!.getRoute('T')?.path).toEqual(['A', 'X', 'U', 'V', 'T']);
+    expect(net.sendPacket('A', 'T', 42)).toMatchObject({ delivered: true, hops: ['A', 'X', 'U', 'V', 'T'] });
+  });
+
   it('1. bridges NAT4 IPv4-only <-> Dual-Stack PC <-> IPv6-only in 1 hop with zero TURN', () => {
     const net = new SimulatedMeshNetwork();
     const nodeA = net.addNode('A-nat4', { deviceClass: 'browser-pc' });
