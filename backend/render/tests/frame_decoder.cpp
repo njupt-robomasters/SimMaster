@@ -14,6 +14,7 @@ static_assert(robotFinish("cnc") == RobotFinish::Cnc);
 static_assert(robotFinish("motor") == RobotFinish::FixedAnodized);
 static_assert(robotFinish("armor_body") == RobotFinish::FixedAnodized);
 static_assert(robotFinish("led_housing") == RobotFinish::FixedAnodized);
+static_assert(robotFinish("sensor_body") == RobotFinish::FixedAnodized);
 static_assert(robotFinish("armor_led") == RobotFinish::None);
 static_assert(robotFinish("aux_led") == RobotFinish::None);
 static_assert(robotFinish("health_bar") == RobotFinish::None);

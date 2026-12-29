@@ -113,8 +113,10 @@ async function createMockRobotRig(options: {
   // Explicit manifest groups take priority over CAD names.
   const housingMat = new THREE.MeshStandardMaterial({ name: 'rear.cnc' });
   const housingMesh = new THREE.Mesh(mkBoxNoUv(0.1, 0.05, 0.06), housingMat);
-  root.add(cncMesh, motorMesh, rubberMesh, armorBodyMesh, housingMesh);
-  materials.push(cncMat, motorMat, rubberMat, armorBodyMat, housingMat);
+  const sensorMat = new THREE.MeshStandardMaterial({ name: 'camera.plate', map: templateAtlasTex });
+  const sensorMesh = new THREE.Mesh(mkBoxNoUv(0.04, 0.03, 0.02), sensorMat);
+  root.add(cncMesh, motorMesh, rubberMesh, armorBodyMesh, housingMesh, sensorMesh);
+  materials.push(cncMat, motorMat, rubberMat, armorBodyMat, housingMat, sensorMat);
 
   // Sticker
   const stickerGeo = new THREE.PlaneGeometry(0.1, 0.1);
@@ -183,6 +185,7 @@ async function createMockRobotRig(options: {
           'launcher.rubber': { partId: 'launcher', materialGroup: 'friction_rubber' },
           'base_link.armor_body': { partId: 'base_link', materialGroup: 'armor_body' },
           'rear.cnc': { partId: 'rear', materialGroup: 'led_housing' },
+          'camera.plate': { partId: 'camera', materialGroup: 'sensor_body' },
           'base_link.sticker': { partId: 'base_link', materialGroup: 'sticker' },
           'base_link.armor_led': { partId: 'base_link', materialGroup: 'armor_led' },
           'base_link.health_bar': { partId: 'base_link', materialGroup: 'health_bar' },
@@ -559,7 +562,7 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
       fixture.rig.setSurfaceFinishes('amber', 'raw');
       fixture.rig.syncRobots([makeRobotState()], 1000, true, 2, false);
       const get = (name: string) => findRobotMaterial(fixture.scene, 3, name);
-      const fixed = ['wheel.motor', 'base_link.armor_body', 'rear.cnc'].map(get);
+      const fixed = ['wheel.motor', 'base_link.armor_body', 'rear.cnc', 'camera.plate'].map(get);
       const tread = get('wheel.rubber'), roller = get('launcher.rubber');
       expect(tread.color.toArray()).toEqual([0.015, 0.017, 0.021]);
       expect(roller.color.toArray()).toEqual([0.80, 0.80, 0.80]);
@@ -584,6 +587,7 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
             expect(hardware.color.toArray()).toEqual([0.036, 0.042, 0.050]);
             expect(hardware.roughness).toBe(0.34);
             expect(hardware.metalness).toBe(0.78);
+            expect(hardware.map).toBeNull();
           }
           expect(special.map(appearance)).toEqual(original);
         }
@@ -639,10 +643,12 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
       const rubberMat = findRobotMaterial(quantizedFixture.scene, 3, 'wheel.rubber');
       const armorBodyMat = findRobotMaterial(quantizedFixture.scene, 3, 'base_link.armor_body');
       const housingMat = findRobotMaterial(quantizedFixture.scene, 3, 'rear.cnc');
+      const sensorMat = findRobotMaterial(quantizedFixture.scene, 3, 'camera.plate');
       const stickerMat = findRobotMaterial(quantizedFixture.scene, 3, 'base_link.sticker');
       const armorLedMat = findRobotMaterial(quantizedFixture.scene, 3, 'base_link.armor_led');
 
-      for (const m of [plateMat, cncMat, motorMat, rubberMat, armorBodyMat, housingMat, stickerMat, armorLedMat]) {
+      const hardware = [motorMat, armorBodyMat, housingMat, sensorMat];
+      for (const m of [plateMat, cncMat, rubberMat, ...hardware, stickerMat, armorLedMat]) {
         expect(m.envMap).toBe(envTex);
       }
       // Deep matte-satin black carbon weave with restrained studio IBL (zero pale-grey washout!)
@@ -664,7 +670,6 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
       expect(cncMat.metalness).toBeGreaterThanOrEqual(0.65);
       expect(cncMat.envMapIntensity).toBeCloseTo(0.32, 3);
       expect(cncMat.envMapIntensity).toBeLessThanOrEqual(0.36);
-      const hardware = [motorMat, armorBodyMat, housingMat];
       for (const part of hardware) {
         expect(part.color.equals(cncMat.color)).toBe(true);
         expect(part.normalMap).toBe(cncMat.normalMap);

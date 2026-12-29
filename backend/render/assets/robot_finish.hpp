@@ -10,7 +10,7 @@ enum class RobotFinish { None = 0, Plate = 1, Cnc = 2, FixedAnodized = 6 };
 constexpr RobotFinish robotFinish(std::string_view group) {
     if (group == "plate") return RobotFinish::Plate;
     if (group == "cnc") return RobotFinish::Cnc;
-    if (group == "motor" || group == "armor_body" || group == "led_housing")
+    if (group == "motor" || group == "armor_body" || group == "led_housing" || group == "sensor_body")
         return RobotFinish::FixedAnodized;
     return RobotFinish::None;
 }

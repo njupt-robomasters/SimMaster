@@ -744,7 +744,8 @@ function applyPlateFinishStyle(
 }
 
 function isMachinedMetal(group: string): boolean {
-  return group === 'cnc' || group === 'motor' || group === 'armor_body' || group === 'led_housing';
+  return group === 'cnc' || group === 'motor' || group === 'armor_body' ||
+    group === 'led_housing' || group === 'sensor_body';
 }
 
 function applyCncFinishStyle(
