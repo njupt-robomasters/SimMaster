@@ -205,6 +205,7 @@ export interface AppStoreState {
   robotAppearance: RobotAppearanceConfig;
   patchRobotAppearance: (patch: RobotAppearanceConfig) => void;
   activeRenderBackendId: RenderBackendId;
+  renderContextRevision: number;
   renderStarting: boolean;
   renderStats: RenderStats;
   availableGpus: GpuAdapterInfo[];
@@ -310,6 +311,7 @@ export interface AppStoreState {
   togglePreviewAimbotCamera: () => void;
   setActiveRenderBackendId: (backendId: RenderBackendId) => void;
   requestRenderBackendSwitch: (backendId: RenderBackendId) => void;
+  rebuildRenderContext: () => void;
   setRenderStarting: (starting: boolean) => void;
   setRenderStats: (stats: RenderStats) => void;
   setAvailableGpus: (gpus: GpuAdapterInfo[]) => void;
@@ -479,6 +481,7 @@ export function createInitialDataState(hydrateFromStorage = false) {
       ? resolveHydratedRenderQuality(savedPrefs.renderQuality)
       : cloneDefaultRenderQuality(),
     activeRenderBackendId,
+    renderContextRevision: 0,
     renderStarting: false,
     renderStats: { ...INITIAL_RENDER_STATS, activeArenaId: initialArenaId },
     availableGpus: [] as GpuAdapterInfo[],
@@ -1036,6 +1039,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     patchUserPreferences({ activeRenderBackendId: backendId });
     set((s) => (s.activeRenderBackendId === backendId ? s : { activeRenderBackendId: backendId }));
   },
+
+  rebuildRenderContext: () => set((s) => ({ renderContextRevision: s.renderContextRevision + 1 })),
 
   setRenderStarting: (renderStarting) =>
     set((s) => (s.renderStarting === renderStarting ? s : { renderStarting })),

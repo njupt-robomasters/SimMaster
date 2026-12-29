@@ -327,6 +327,8 @@ export interface RenderStats {
   /** Short badge label shown at top-right, e.g. "WebGPU", "WebGL2", "Render · D3D12" */
   backendBadge: string;
   gpuName: string;
+  /** API that reported this context’s adapter, when exposed by the driver. */
+  gpuSource?: string;
   fps: number;
   /** Frame-to-frame interval in ms (e.g. ~16.67 ms at 60 FPS). */
   frameTimeMs: number;
