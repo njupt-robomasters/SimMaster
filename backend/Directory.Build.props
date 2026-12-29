@@ -1,4 +1,11 @@
 <Project>
+  <!-- The SDK rejects a solution-wide RuntimeIdentifier. The tests locate
+       sibling apphosts by the same configuration and RID as their own output. -->
+  <PropertyGroup Condition="'$(EnginePublishRid)' != ''">
+    <_EngineHost Condition="'$(MSBuildProjectName)' == 'SimMaster.Engine' or '$(MSBuildProjectName)' == 'SimMaster.OpenOcd'">true</_EngineHost>
+    <RuntimeIdentifier Condition="'$(_EngineHost)' == 'true' or '$(MSBuildProjectName)' == 'SimMaster.Engine.Tests'">$(EnginePublishRid)</RuntimeIdentifier>
+    <SelfContained Condition="'$(_EngineHost)' == 'true'">$(EngineSelfContained)</SelfContained>
+  </PropertyGroup>
   <!-- Centralize .NET build outputs under build/backend/<rid>/ so project dirs remain free of bin/ and obj/,
        and Windows / WSL2 Linux / macOS / cross-RID builds never collide on shared workspaces. -->
   <PropertyGroup>

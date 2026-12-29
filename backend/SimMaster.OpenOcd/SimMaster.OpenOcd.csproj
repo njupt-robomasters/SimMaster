@@ -2,7 +2,9 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net8.0</TargetFramework>
-    <UseAppHost Condition="'$(SelfContained)' != 'true'">false</UseAppHost>
+    <UseAppHost Condition="'$(SelfContained)' != 'true' and '$(OpenOcdSourceAssembly)' == ''">false</UseAppHost>
+    <DebugType Condition="'$(Configuration)' == 'Release' and '$(EnginePublishRid)' != ''">None</DebugType>
+    <DebugSymbols Condition="'$(Configuration)' == 'Release' and '$(EnginePublishRid)' != ''">false</DebugSymbols>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>

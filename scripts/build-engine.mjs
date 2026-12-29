@@ -794,30 +794,40 @@ export function verifyOpenOcdLaunch(exe) {
   console.log(`[openocd_proxy] ${exe} --version -> ${output}`);
 }
 
-export function stageOpenOcdRuntime(dotnet, opts, ridArtifactsDir) {
+const proxyRoot = path.join(REPO_ROOT, 'openocd_proxy');
+
+// Compile the two native apphosts for the requested RID in the solution build.
+// The test suite locates its sibling executables under the same RID.
+export function engineCommands({ rid, platInfo, publishDir, selfContained, configuration, runTests }) {
+  const artifacts = path.join(BACKEND_BUILD_ROOT, rid);
+  const common = ['-c', configuration, `-p:ArtifactsPath=${artifacts}`, '--nologo'];
+  const properties = [];
+  if (publishDir) {
+    const assembly = path.relative(path.join(proxyRoot, 'bin'), path.join(publishDir, 'SimMaster.OpenOcd.dll'));
+    properties.push(`-p:EnginePublishRid=${rid}`, `-p:EngineSelfContained=${selfContained}`,
+      `-p:OpenOcdSourceAssembly=${assembly.split(path.sep).join('/')}`,
+      `-p:OpenOcdDesktopAssembly=${desktopProxyAssembly(platInfo)}`);
+  }
+  return {
+    artifacts,
+    build: ['build', SLN_PATH, ...common, '-warnaserror', ...properties],
+    test: runTests && ['test', TESTS_CSPROJ, ...common, '--no-build', ...(publishDir ? ['--runtime', rid] : [])],
+    publish: publishDir && ['publish', ENGINE_CSPROJ, ...common, '-r', rid, '--self-contained',
+      String(selfContained), '--no-build', ...properties, '-warnaserror', '-o', publishDir],
+  };
+}
+
+function stageOpenOcdRuntime(opts, ridArtifactsDir) {
   const { rid, platInfo, publishDir, configuration, selfContained } = opts;
-  const openOcdOutDir = path.join(ridArtifactsDir, 'openocd');
-  const proxyRoot = path.join(REPO_ROOT, 'openocd_proxy');
-  const sourceAssembly = path.relative(path.join(proxyRoot, 'bin'), path.join(publishDir, 'SimMaster.OpenOcd.dll'));
-  const isRelease = configuration.toLowerCase() === 'release';
-  runDotnet(dotnet, [
-    'build', OPENOCD_CSPROJ, '-c', configuration, '-r', rid,
-    '--self-contained', selfContained ? 'true' : 'false',
-    '-p:UseAppHost=true', '-p:CopyLocalLockFileAssemblies=false',
-    `-p:OpenOcdSourceAssembly=${sourceAssembly.split(path.sep).join('/')}`,
-    `-p:OpenOcdDesktopAssembly=${desktopProxyAssembly(platInfo)}`,
-    `-p:ArtifactsPath=${ridArtifactsDir}`,
-    ...(isRelease ? ['-p:DebugType=None', '-p:DebugSymbols=false'] : []),
-    '-warnaserror', '-o', openOcdOutDir, '--nologo',
-  ]);
+  const openOcdOutDir = path.join(ridArtifactsDir, 'bin', 'SimMaster.OpenOcd', configuration.toLowerCase() + '_' + rid);
 
   for (const name of OPENOCD_MANAGED_FILES) {
     const src = path.join(openOcdOutDir, name);
     if (!fs.existsSync(src) || fs.statSync(src).size === 0) throw new Error(`Missing OpenOCD artifact at ${src}`);
     syncFile(src, path.join(publishDir, name));
   }
-  // CI passes the publish directory between jobs. The desktop stage relocates this
-  // native apphost and the complete script tree to the release root.
+  // Both packagers consume the same publish tree. The desktop stage relocates
+  // this native apphost and the complete script tree to the release root.
   stageProxy(path.join(publishDir, 'runtime', 'openocd_proxy'), path.join(openOcdOutDir, 'desktop', platInfo.openOcdBin), platInfo);
   // The root entry uses the ordinary apphost (managed DLL alongside it).
   // EmberProbe's bin/openocd uses a relative reference back to the same DLL.
@@ -1048,8 +1058,7 @@ async function main() {
   }
 
   const dotnet = resolveDotnetExecutable();
-  const ridArtifactsDir = path.join(BACKEND_BUILD_ROOT, opts.rid);
-  const artifactsProp = `-p:ArtifactsPath=${ridArtifactsDir}`;
+  const { artifacts: ridArtifactsDir, build, test, publish } = engineCommands(opts);
 
   console.log(
     `[build-engine] RID=${opts.rid} Config=${opts.configuration} SelfContained=${opts.selfContained} Artifacts=${ridArtifactsDir}`,
@@ -1070,40 +1079,20 @@ async function main() {
         fs.existsSync(path.join(sdk, 'include', 'mujoco', 'mujoco.h'))) verifyMujocoAbi(sdk);
   }
 
-  runDotnet(dotnet, ['build', SLN_PATH, '-c', opts.configuration, '-warnaserror', artifactsProp, '--nologo']);
+  runDotnet(dotnet, build);
+  if (test) runDotnet(dotnet, test);
 
-  if (opts.runTests) {
-    runDotnet(dotnet, ['test', TESTS_CSPROJ, '-c', opts.configuration, artifactsProp, '--no-build', '--nologo']);
-  }
-
-  if (opts.shouldPublish && opts.publishDir) {
+  if (publish) {
     fs.mkdirSync(opts.publishDir, { recursive: true });
     cleanStaleEngineFiles(opts.publishDir);
 
-    const isRelease = opts.configuration.toLowerCase() === 'release';
-    runDotnet(dotnet, [
-      'publish',
-      ENGINE_CSPROJ,
-      '-c',
-      opts.configuration,
-      '-r',
-      opts.rid,
-      '--self-contained',
-      opts.selfContained ? 'true' : 'false',
-      '-p:PublishSingleFile=false',
-      ...(isRelease ? ['-p:DebugType=None', '-p:DebugSymbols=false'] : []),
-      '-warnaserror',
-      artifactsProp,
-      '-o',
-      opts.publishDir,
-      '--nologo',
-    ]);
+    runDotnet(dotnet, publish);
 
     for (const extra of ['createdump', 'createdump.exe']) {
       fs.rmSync(path.join(opts.publishDir, extra), { force: true });
     }
 
-    stageOpenOcdRuntime(dotnet, opts, ridArtifactsDir);
+    stageOpenOcdRuntime(opts, ridArtifactsDir);
 
     if (opts.selfContained) {
       verifySelfContainedPublish(opts.publishDir, opts.platInfo, opts.rid);
