@@ -5,7 +5,7 @@
 ## 关键入口文件
 - `ArenaViewport.tsx`：3D 视口宿主组件，绑定 `@/app/ArenaViewportController.ts`、`InputAdapter` 与 `simMasterRuntime`，桥接键鼠/触控输入、HUD 与场内浮层。
 - `hud/`：`hud/ArenaHudRoot.tsx` 及 2027 官方 HUD 子件（`TopScoreboardBar.tsx`、`BottomLeftStatusPanel.tsx`、`ControlZoneStrip.tsx`、`HeatReticleCanvas.tsx`、`CustomUiCanvas.tsx`、`MinimapOverlay.tsx`、`OfficialHitFeedbackOverlay.tsx`、`PowerRuneAndSupplyOverlays.tsx`、`PenaltyScreen.tsx`、`MatchStartOverlay.tsx`、`SettlementOverlay.tsx`、`Robot3dMarkerOverlay.tsx`、`hud/hudUtils.ts` 及子目录 `hud/overlays/`、`hud/scoreboard/`、`hud/utils/`）。
-- `arena/`：场内顶部栏与快捷浮层（`GlobalTopChromeView.tsx`、`QuickSimPopover.tsx`、`QuickGraphicsPopover.tsx`、`QuickAudioPopover.tsx`、`HudRoomPanel.tsx`、`HudConsole.tsx`、`PlayerSettingsPanelView.tsx`、`OfficialMouseInputStrip.tsx` 及 `arena/console/`、`arena/room/`）。
+- `arena/`：场内顶部栏与快捷浮层（`GlobalTopChromeView.tsx`、`QuickSimPopover.tsx`、`QuickGraphicsPopover.tsx`、`HudRoomPanel.tsx`、`HudConsole.tsx`、`PlayerSettingsPanelView.tsx`、`OfficialMouseInputStrip.tsx` 及 `arena/console/`、`arena/room/`）。
 - `panels/`：独立界面与工具浮窗（`SplashView.tsx`、`MainMenuPanel.tsx`、`SoloSetupPanel.tsx`、`UnifiedMultiplayerLobby.tsx`、`IdentityModal.tsx`、`SettingsOverlay.tsx`、`Vt13Overlay.tsx`、`OscilloscopeOverlay.tsx`、`AssetCacheInspector.tsx` 及 `panels/lobby/`、`panels/oscilloscope/`）。
 - `settings/`：系统偏好设置与共享预设（`SystemPreferencesPage.tsx`、`graphicsPresetUtils.ts`、`ArenaEscConfirmModal.tsx` 及各系统设置标签页）。
 - `mobile/`：移动端双摇杆与按钮（`MobileTouchControls.tsx`）、可拖拽布局编辑器（`TouchLayoutEditor.tsx`）、布局预设（`TouchLayoutStore.ts`、`MobileTouchLayoutConfig.ts`）。

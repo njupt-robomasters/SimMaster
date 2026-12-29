@@ -7,7 +7,6 @@ import type { AssetLoadProgress, RenderStats } from '@/contracts';
 import { I18nProvider } from '@/i18n';
 import { useAppStore } from '@/store';
 import { GlobalTopChromeView } from '../GlobalTopChromeView';
-import { QuickAudioPopover } from '../QuickAudioPopover';
 import {
   QuickGraphicsPopover,
   resolveGraphicsLoadTelemetry,
@@ -224,7 +223,7 @@ describe('Part 3: Top-right muted speaker icon uses clean neutral cool-slate sty
   const FORBIDDEN_MUDDY_COLOR_RE =
     /E8848E|E63946|F4A261|F4C461|D4942A|bg-red|bg-rose|bg-amber|bg-yellow|text-red|text-rose|text-amber|text-yellow/i;
 
-  it('applies crisp neutral cool-slate muted styling with zero red/yellow fill in both Arena and Menu/Settings top-chrome & QuickAudioPopover', () => {
+  it('applies crisp neutral cool-slate muted styling with zero red/yellow fill in both Arena and Menu/Settings top-chrome', () => {
     useAppStore.getState().patchAudioConfig({ enabled: false });
 
     // Arena top-chrome (`showRobotPill: true`)
@@ -243,18 +242,17 @@ describe('Part 3: Top-right muted speaker icon uses clean neutral cool-slate sty
     root = null;
     hostEl = null;
 
-    // Main Menu / Settings top-chrome (`showRobotPill: false`) + QuickAudioPopover
+    // Main Menu / Settings top-chrome (`showRobotPill: false`)
     const menuEl = mount(
       <>
         <GlobalTopChromeView showRobotPill={false} inline />
-        <QuickAudioPopover onClose={() => {}} />
       </>,
     );
     const menuAudioBtn = menuEl.querySelector<HTMLButtonElement>('[data-top-chrome-audio-btn]');
     expect(menuAudioBtn).not.toBeNull();
     expect(menuAudioBtn!.className).not.toMatch(FORBIDDEN_MUDDY_COLOR_RE);
     const allMutedIcons = Array.from(menuEl.querySelectorAll('[data-muted-speaker-icon]'));
-    expect(allMutedIcons).toHaveLength(2);
+    expect(allMutedIcons).toHaveLength(1);
     for (const icon of allMutedIcons) {
       const cls = icon.getAttribute('class') ?? '';
       expect(cls).toContain('text-[#94A3B8]');

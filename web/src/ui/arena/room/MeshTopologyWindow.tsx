@@ -83,7 +83,7 @@ export function MeshTopologyWindow({
       if (
         typeof document !== 'undefined' &&
         document.querySelector(
-          '[data-keybind-capturing="true"], [data-identity-modal], [data-settings-overlay], [data-player-settings-panel], [data-quick-graphics-popover], [data-quick-sim-popover], [data-quick-audio-popover]'
+          '[data-keybind-capturing="true"], [data-identity-modal], [data-settings-overlay], [data-player-settings-panel], [data-quick-graphics-popover], [data-quick-sim-popover]'
         )
       ) {
         return;

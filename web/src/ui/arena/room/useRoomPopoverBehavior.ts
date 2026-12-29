@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type RefObject } from 'react';
 
 const ESC_BLOCKING_SELECTORS =
-  '[data-keybind-capturing="true"], [data-identity-modal], [data-settings-overlay], [data-player-settings-panel], [data-quick-graphics-popover], [data-quick-sim-popover], [data-quick-audio-popover], [data-mesh-topology-window]';
+  '[data-keybind-capturing="true"], [data-identity-modal], [data-settings-overlay], [data-player-settings-panel], [data-quick-graphics-popover], [data-quick-sim-popover], [data-mesh-topology-window]';
 
 export interface UseRoomPopoverBehaviorParams {
   expanded: boolean;

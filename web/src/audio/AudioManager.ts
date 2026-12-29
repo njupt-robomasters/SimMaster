@@ -1,7 +1,7 @@
 import type { AssetManager } from '@/assets/AssetManager';
 import { AssetIntegrityError } from '@/assets/assetIntegrity';
 import type { RoomAudioAnchor } from '@/net/sync/RoomAudioClock';
-import { alignBgmElement, RoomAudioPlayback, type CueCursor } from './RoomAudioPlayback';
+import { alignBgmElement, stageTrack, RoomAudioPlayback, type CueCursor } from './RoomAudioPlayback';
 
 export type BgmTrackId = 'prep_3min' | 'match_loop' | 'robot_heart';
 export type CueTrackId = 'countdown_5s' | 'match_end';
@@ -383,6 +383,11 @@ export class AudioManager {
     };
   }
 
+  cursorForStage(stage: import('@/contracts').MatchStage): number | null {
+    if (!this.bgmElement || !this.activeBgm || stageTrack(stage) !== this.activeBgm) return null;
+    return this.bgmElement.currentTime * 1000;
+  }
+
   setRoomAudioAnchor(anchor: RoomAudioAnchor | null): void {
     this.roomAudio.setAnchor(anchor);
   }
@@ -612,6 +617,7 @@ export class AudioManager {
     }
 
     if (this.bgmElement) {
+      this.alignBgm(null);
       this.bgmElement.muted = this.muted;
       // If routed through WebAudio MediaElementSourceNode, gain is controlled by bgmGain/masterGain.
       this.bgmElement.volume = this.muted
@@ -950,6 +956,7 @@ export class AudioManager {
   }
 
   private teardownBgmElement(): void {
+    this.alignBgm(null);
     this.clearBgmFadeTimer();
     if (this.bgmSourceNode) {
       try {

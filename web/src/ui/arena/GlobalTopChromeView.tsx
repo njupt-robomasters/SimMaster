@@ -13,13 +13,12 @@ import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import type { McuRuntimeTelemetry } from '@/store/types';
 import { getFpsStatusColor, SM_THEME, useHudScale } from './arenaTheme';
-import { QuickAudioPopover } from './QuickAudioPopover';
 import { QuickGraphicsPopover } from './QuickGraphicsPopover';
 import { getMcuRtfColor, QuickSimPopover } from './QuickSimPopover';
 
 export { getFpsStatusColor };
 
-export type TopChromePopoverId = 'none' | 'sim' | 'graphics' | 'audio';
+export type TopChromePopoverId = 'none' | 'sim' | 'graphics';
 
 export interface GlobalTopChromeViewProps {
   /** Show the left-most 「战车与操控 ▾」 segment (true in arena, optional in lobby) */
@@ -350,20 +349,21 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
           )}
         </button>
 
-        {/* Segment 3: Audio / Muted ▾ */}
+        {/* Segment 3: Audio / Muted */}
         <button
           type="button"
-          onClick={() => setPopover(activePopover === 'audio' ? 'none' : 'audio')}
+          onClick={() => {
+            closePopover();
+            useAppStore.getState().patchAudioConfig({ enabled: !audioEnabled });
+          }}
           className={`group relative h-full min-w-[78px] px-3 flex items-center justify-center gap-1.5 text-[11.8px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-            activePopover === 'audio'
-              ? 'bg-[#00B4D8]/22 text-white'
-              : audioEnabled
+            audioEnabled
                 ? 'text-white hover:bg-[#19304A]/85'
                 : 'text-[#94A3B8] hover:bg-[#19304A]/85 hover:text-[#E2E8F0]'
           }`}
           title={audioTooltip}
           aria-label={t('web.topChrome.audioSettingsAria')}
-          aria-expanded={activePopover === 'audio'}
+          aria-pressed={!audioEnabled}
           data-top-chrome-audio-btn
           data-audio-muted={!audioEnabled ? 'true' : 'false'}
         >
@@ -376,23 +376,10 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
             />
           )}
           <span>{audioLabel}</span>
-          <span className="text-[11px] text-[#A2BBD4]">▾</span>
-          {activePopover === 'audio' && (
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-[#00D4FF]"
-            />
-          )}
         </button>
       </div>
 
       {/* Popovers */}
-      {activePopover === 'audio' && (
-        <div className="pointer-events-auto">
-          <QuickAudioPopover onClose={closePopover} />
-        </div>
-      )}
-
       {activePopover === 'graphics' && (
         <div className="pointer-events-auto">
           <QuickGraphicsPopover

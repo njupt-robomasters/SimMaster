@@ -8,6 +8,7 @@ class Media extends EventTarget {
   static elements: Media[] = [];
   duration = 30;
   currentTime = 0;
+  volume = 1;
   playbackRate = 1;
   preservesPitch = false;
   paused = true;
@@ -66,9 +67,32 @@ afterEach(() => {
 });
 
 describe('room BGM drift control', () => {
+  it('fades through zero before a large correction, cancels stale seeks, and bounds rate', async () => {
+    const el = new Media('test');
+    el.volume = 0.4;
+    await el.play();
+    const media = el as unknown as HTMLAudioElement;
+    alignBgmElement(media, 12000);
+    await vi.advanceTimersByTimeAsync(40);
+    expect(el.currentTime).toBe(0);
+    expect(el.volume).toBeCloseTo(0.08);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(el.volume).toBe(0);
+    expect(el.currentTime).toBeCloseTo(12.05);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(el.volume).toBeCloseTo(0.4);
+    for (let i = 0; i < 30; i++) alignBgmElement(media, 12700);
+    expect(el.playbackRate).toBeCloseTo(1.03);
+    alignBgmElement(media, 1000);
+    alignBgmElement(media, null);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(el.currentTime).toBeCloseTo(12.05);
+    expect(el.volume).toBeCloseTo(0.4);
+  });
+
   it.each([
-    [39, 1, 10], [40, 1.008, 10], [100, 1.02, 10], [800, 1.04, 10], [801, 1, 10.801],
-    [-39, 1, 10], [-40, 0.992, 10], [-800, 0.96, 10], [-801, 1, 9.199],
+    [39, 1, 10], [40, 1.004, 10], [100, 1.01, 10], [800, 1.015, 10], [801, 1, 10.801],
+    [-39, 1, 10], [-40, 0.996, 10], [-800, 0.985, 10], [-801, 1, 9.199],
   ])('corrects a signed drift of %d ms', (drift, rate, seek) => {
     const el = new Media('test');
     el.currentTime = 10;
@@ -87,7 +111,7 @@ describe('room BGM drift control', () => {
     el.currentTime = 29.89;
     now = 30050;
     await vi.advanceTimersByTimeAsync(300);
-    expect(el.playbackRate).toBeCloseTo(1.032);
+    expect(el.playbackRate).toBeCloseTo(1.0095, 4);
     expect(el.currentTime).toBeCloseTo(29.89);
     audio.setRoomAudioAnchor(anchor(MatchStage.InProgress, true));
     expect(el.playbackRate).toBe(1);
@@ -106,7 +130,7 @@ describe('room BGM drift control', () => {
     expect(el.currentTime).toBe(9);
     now += 600;
     await vi.advanceTimersByTimeAsync(300);
-    expect(el.playbackRate).toBe(1.04);
+    expect(el.playbackRate).toBeCloseTo(1.015, 4);
     audio.setRoomAudioAnchor(null);
     expect(el.playbackRate).toBe(1);
     expect(vi.getTimerCount()).toBe(0);
@@ -126,7 +150,8 @@ describe('room BGM drift control', () => {
     now = 0;
     audio.setRoomAudioAnchor(anchor(MatchStage.Preparation));
     expect(Media.elements).toHaveLength(1);
-    expect(Media.elements[0].currentTime).toBe(0);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(Media.elements[0].currentTime).toBeCloseTo(0.05);
   });
 
   it('cancels a pending switch when a reset returns to the previous track before asset loading finishes', async () => {

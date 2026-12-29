@@ -180,90 +180,19 @@ afterEach(() => {
   useAppStore.getState().resetStore();
 });
 
-describe('Top-right QuickAudioPopover & GlobalTopChromeView', () => {
-  it('opens audio dropdown with global mute toggle, SFX/BGM TacticalNumberSliders, test buttons, and closes cleanly', () => {
-    const playSfxSpy = vi.spyOn(audioManager, 'playSfx').mockResolvedValue(true);
-    const playBgmSpy = vi.spyOn(audioManager, 'playBgm').mockResolvedValue(true);
-    const container = mount(
-      React.createElement(GlobalTopChromeView, { showRobotPill: false, inline: true }),
-    );
-
-    const audioBtn = container.querySelector('[data-top-chrome-audio-btn]');
-    expect(audioBtn?.textContent).toContain('音频');
+describe('Top-right mute', () => {
+  it('toggles audio directly without opening a panel or changing levels', () => {
+    const container = mount(React.createElement(GlobalTopChromeView, { showRobotPill: false, inline: true }));
+    const btn = container.querySelector('[data-top-chrome-audio-btn]');
+    const before = useAppStore.getState().audioConfig;
+    expect(btn?.getAttribute('aria-pressed')).toBe('false');
+    click(btn);
+    expect(btn?.getAttribute('aria-pressed')).toBe('true');
+    expect(btn?.querySelector('[data-muted-speaker-icon]')).not.toBeNull();
+    expect(useAppStore.getState().audioConfig).toEqual({ ...before, enabled: false });
     expect(container.querySelector('[data-quick-audio-popover]')).toBeNull();
-
-    // Open audio popover
-    click(audioBtn);
-    const popover = container.querySelector('[data-quick-audio-popover]');
-    expect(popover).not.toBeNull();
-    expect(popover!.textContent).toContain('全局静音');
-    expect(popover!.textContent).toContain('音量');
-    expect(popover!.textContent).toContain('背景音乐');
-    expect(popover!.textContent).not.toContain('SFX 75%');
-    expect(popover!.querySelectorAll('[data-tactical-number-slider]').length).toBe(2);
-
-    // Adjust SFX & BGM sliders (0..100%)
-    const sfxSlider = popover!.querySelector<HTMLInputElement>('input[type="range"][aria-label="音量"]');
-    const bgmSlider = popover!.querySelector<HTMLInputElement>('input[type="range"][aria-label="背景音乐"]');
-    expect(sfxSlider).not.toBeNull();
-    expect(bgmSlider).not.toBeNull();
-
-    setRangeValue(sfxSlider!, 42);
-    setRangeValue(bgmSlider!, 65);
-    expect(useAppStore.getState().audioConfig.sfxVolume).toBeCloseTo(0.42, 2);
-    expect(useAppStore.getState().audioConfig.bgmVolume).toBeCloseTo(0.65, 2);
-
-    // Click test sound buttons (SFX auditions official level_up, BGM auditions real official BGM — ZERO fake synth)
-    click(popover!.querySelector('[data-audio-test="sfx"]'));
-    click(popover!.querySelector('[data-audio-test="bgm"]'));
-    expect(playSfxSpy).toHaveBeenCalledWith('level_up');
-    expect(playBgmSpy).toHaveBeenCalledWith('robot_heart', { fadeMs: 0 });
-    const cue = vi.spyOn(audioManager, 'isCuePlaying').mockReturnValue(true);
-    click(popover!.querySelector('[data-audio-test="bgm"]'));
-    expect(playBgmSpy).toHaveBeenCalledTimes(1);
-    cue.mockRestore();
-    playBgmSpy.mockRestore();
-
-    // Toggle Global Mute ON -> audioConfig.enabled becomes false & crisp cool-slate muted speaker (zero red/yellow fill or muddy dark-red!)
-    const muteSwitch = popover!.querySelector('button[role="switch"]');
-    expect(muteSwitch?.getAttribute('aria-checked')).toBe('false');
-    click(muteSwitch);
-    expect(useAppStore.getState().audioConfig.enabled).toBe(false);
-    expect(muteSwitch?.getAttribute('aria-checked')).toBe('true');
-    expect(audioBtn?.textContent).toContain('静音');
-    expect(audioBtn?.getAttribute('data-audio-muted')).toBe('true');
-    expect(audioBtn?.className).not.toMatch(/bg-\[#E63946\]|bg-red|bg-amber|bg-yellow|F4A261|D4942A|E8848E/i);
-    const topMutedIcon = audioBtn?.querySelector('[data-muted-speaker-icon]');
-    expect(topMutedIcon).not.toBeNull();
-    expect(topMutedIcon?.getAttribute('class') ?? '').toContain('text-[#94A3B8]');
-    expect(topMutedIcon?.getAttribute('class') ?? '').not.toMatch(/E8848E|E63946|F4A261|D4942A|text-red|text-amber|text-yellow/i);
-    const popoverMutedIcon = popover!.querySelector('[data-muted-speaker-icon]');
-    expect(popoverMutedIcon).not.toBeNull();
-    expect(popoverMutedIcon?.getAttribute('class') ?? '').toContain('text-[#94A3B8]');
-    expect(popover!.innerHTML).not.toContain('#E63946');
-    expect(popover!.innerHTML).not.toContain('#E8848E');
-
-    // Pressing ESC closes QuickAudioPopover
-    pressEscape();
-    expect(container.querySelector('[data-quick-audio-popover]')).toBeNull();
-
-    // Reopen then click another top-right popover (画质) -> Audio popover closes cleanly
-    click(audioBtn);
-    expect(container.querySelector('[data-quick-audio-popover]')).not.toBeNull();
-    const graphicsBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('画质'),
-    ) ?? null;
-    click(graphicsBtn);
-    expect(container.querySelector('[data-quick-audio-popover]')).toBeNull();
-    expect(container.querySelector('[data-quick-graphics-popover]')).not.toBeNull();
-
-    // Reopen Audio popover then click outside -> closes cleanly
-    click(audioBtn);
-    expect(container.querySelector('[data-quick-audio-popover]')).not.toBeNull();
-    act(() => {
-      document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
-    });
-    expect(container.querySelector('[data-quick-audio-popover]')).toBeNull();
+    click(btn);
+    expect(useAppStore.getState().audioConfig).toEqual(before);
   });
 });
 
@@ -854,7 +783,7 @@ describe('MainMenuPanel bottom-left diagnostics & concise system subtitle', () =
       expect(stamp!.textContent).toContain(APP_BUILD_VERSION);
       expect(stamp!.textContent).toContain('Chrome 134');
       if (APP_BUILD_DATE) {
-        expect(stamp!.textContent).toContain(APP_BUILD_DATE);
+        expect(stamp!.querySelector('[data-app-build-date]')?.getAttribute('title')).toBe(APP_BUILD_DATE);
       }
       expect(formatCompactBrowserVersion('Mozilla/5.0 Edg/134.0.0.0')).toMatch(/^Edge 134/);
       expect(formatCompactBrowserVersion('Mozilla/5.0 Electron/35.1.0 Chrome/134.0')).toMatch(/^Electron 35/);

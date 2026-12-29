@@ -224,6 +224,7 @@ export class SimMasterRuntime {
 
     this.localEngine = options.localEngine ?? new LocalEngineClient({ clientKind: this.shell.getClientKind() });
     this.multiplayer = new UnifiedMultiplayerManager({
+      audioCursorMs: (stage) => audioManager.cursorForStage(stage),
       identityService, relayPool: this.relayPool, turnResolver: this.turnResolver, localEngineClient: this.localEngine,
     });
     this.sessionBridge = new MultiplayerSessionBridge(this.multiplayer, this.session, {

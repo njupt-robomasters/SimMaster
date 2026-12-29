@@ -166,7 +166,10 @@ export class UnifiedMultiplayerManager {
   private readonly migrationEventListeners = new Set<(event: HostMigrationEvent) => void>();
   private readonly unsubscribers: Array<() => void> = [];
 
+  private readonly audioCursorMs: UnifiedMultiplayerOptions['audioCursorMs'];
+
   constructor(options: UnifiedMultiplayerOptions = {}) {
+    this.audioCursorMs = options.audioCursorMs;
     this.identity = options.identityService ?? defaultIdentityService;
     this.natDetector = options.natDetector ?? natTypeDetector;
     this.relays = options.relayPool ?? defaultRelayPool;
@@ -1151,7 +1154,7 @@ export class UnifiedMultiplayerManager {
     });
   }
 
-  publishAuthoritativeMatchTick(tick: MatchTickMsg): boolean {
+  publishAuthoritativeMatchTick(tick: MatchTickMsg, resetAudio = false): boolean {
     if (this.hostMigration.isMutationFrozen()) return false;
     const fence = this.stateSync.getAuthorityFence();
     const stampedTick: MatchTickMsg = {
@@ -1165,7 +1168,7 @@ export class UnifiedMultiplayerManager {
     if (this.snapshot.isHost && stampedTick.sequence !== undefined) {
       stampedTick.sequence = this.stateSync.nextHostTickSequence(stampedTick.sequence, stampedTick.resetSequence!);
     }
-    const changedTrack = this.snapshot.isHost && this.stateSync.audioClock.publish(stampedTick, fence.authorityEpoch);
+    const changedTrack = this.snapshot.isHost && this.stateSync.audioClock.publish(stampedTick, fence.authorityEpoch, this.audioCursorMs, resetAudio);
     // Increment the shared revision once per track change, never on clock samples.
     const change = changedTrack ? this.stateSync.commitHostMutation(this.snapshot) : null;
     if (change) stampedTick.metaRevision = change.fence.metaRevision;

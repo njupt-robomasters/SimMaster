@@ -35,7 +35,7 @@ import {
   getMcuRtfColor,
   trBlChamferClipPath,
 } from '../index';
-import { QuickAudioPopover } from '../QuickAudioPopover';
+import { AudioVolumeControls } from '@/ui/settings/AudioVolumeControls';
 import { SettingsOverlay } from '@/ui/panels/SettingsOverlay';
 import { OscilloscopeOverlay } from '@/ui/panels/OscilloscopeOverlay';
 import { PositionIndicatorsOverlay } from '@/ui/panels/PositionIndicatorsOverlay';
@@ -340,9 +340,9 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(simHtml).not.toContain('simmaster://');
 
     const audioHtml = renderWithI18n(
-      React.createElement(QuickAudioPopover, { onClose: () => {} })
+      React.createElement(AudioVolumeControls)
     );
-    expect(audioHtml).toContain('音频控制');
+    expect(audioHtml).toContain('音效音量');
     expect(audioHtml).not.toContain('完整设置');
 
     const gfxHtml = renderWithI18n(

@@ -13,7 +13,7 @@ import { AudioManager } from '@/audio';
 import { I18nProvider } from '@/i18n';
 import { DEFAULT_AUDIO_CONFIG, useAppStore } from '@/store';
 import { HudRoomPanel } from '@/ui/arena/HudRoomPanel';
-import { QuickAudioPopover } from '@/ui/arena/QuickAudioPopover';
+import { AudioVolumeControls } from '@/ui/settings/AudioVolumeControls';
 import { QuickSimPopover } from '@/ui/arena/QuickSimPopover';
 import { MeshTopologyWindow } from '@/ui/arena/room/MeshTopologyWindow';
 import { RoomFairnessSection } from '@/ui/arena/room/RoomFairnessSection';
@@ -142,16 +142,16 @@ describe('WT-23: Audio Defaults & Slider Order (Aligned 1:1 with P-key & Officia
     expect(freshAudio.getState().sfxVolume).toBeCloseTo(0.75, 5);
     expect(freshAudio.getState().bgmVolume).toBeCloseTo(0.35, 5);
 
-    const container = mount(<QuickAudioPopover onClose={() => {}} />);
+    const container = mount(<AudioVolumeControls />);
     const sliders = Array.from(
       container.querySelectorAll<HTMLInputElement>('[data-tactical-number-slider] input[type="range"]'),
     );
     expect(sliders).toHaveLength(2);
-    expect(sliders[0].getAttribute('aria-label')).toBe('音量');
+    expect(sliders[0].getAttribute('aria-label')).toBe('音效音量');
     expect(sliders[0].value).toBe('75');
-    expect(sliders[1].getAttribute('aria-label')).toBe('背景音乐');
+    expect(sliders[1].getAttribute('aria-label')).toBe('背景音乐音量');
     expect(sliders[1].value).toBe('35');
-    expect(container.textContent).not.toContain('音效音量');
+
   });
 });
 

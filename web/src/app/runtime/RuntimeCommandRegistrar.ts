@@ -78,7 +78,7 @@ export interface RuntimeCommandRegistrarDeps {
 
 let nextPlayerActionReqId = 0;
 
-function publishHostMatchTickNow(deps: RuntimeCommandRegistrarDeps): void {
+function publishHostMatchTickNow(deps: RuntimeCommandRegistrarDeps, resetAudio = false): void {
   const latest = deps.session.getLatestMatchSnapshot();
   const fence = deps.multiplayer.getAuthorityFence();
   const tick = buildMatchTickFromSnapshot(latest, latest.sequence + 1, Date.now(), {
@@ -86,7 +86,7 @@ function publishHostMatchTickNow(deps: RuntimeCommandRegistrarDeps): void {
     arenaEpoch: Math.max(fence.arenaEpoch, latest.resetSequence),
     referee: deps.session.getRefereeEngine(),
   });
-  deps.multiplayer.publishAuthoritativeMatchTick(tick);
+  deps.multiplayer.publishAuthoritativeMatchTick(tick, resetAudio);
 }
 
 function resolveActiveLocalRobotId(deps: RuntimeCommandRegistrarDeps): number {
@@ -624,16 +624,13 @@ function buildSessionAndArenaCommands(
       const stAfter = useAppStore.getState();
       stAfter.setMatchSnapshot(latest);
       if (inMp && mpSnap.isHost) {
-        if (
-          normalizedAction === 'reset' ||
-          normalizedAction === 'reset_match' ||
-          normalizedAction === 'reset-match'
-        ) {
+        const resetMatch = ['reset', 'reset_match', 'reset-match'].includes(normalizedAction);
+        if (resetMatch) {
           if (deps.multiplayer.getArenaEpoch() < latest.resetSequence) {
             deps.multiplayer.bumpArenaEpoch(latest.resetSequence);
           }
         }
-        publishHostMatchTickNow(deps);
+        publishHostMatchTickNow(deps, resetMatch);
       }
       const notice = formatRefereeNotice(normalizedAction, targetId, value, {
         snapshot: latest,

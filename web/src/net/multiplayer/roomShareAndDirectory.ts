@@ -127,6 +127,7 @@ export interface JoinRoomOptions {
 }
 
 export interface UnifiedMultiplayerOptions {
+  audioCursorMs?: (stage: import('@/contracts').MatchStage) => number | null;
   natDetector?: Pick<NatTypeDetector, 'detect' | 'subscribe' | 'getSnapshot'>;
   identityService?: IdentityService;
   relayPool?: RelayPool;
