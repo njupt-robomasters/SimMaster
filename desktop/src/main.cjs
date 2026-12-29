@@ -24,8 +24,7 @@ const {
   normalizeGpuPreference,
   buildGpuChromiumSwitches,
   applyGpuEnv,
-  resolveEffectiveGpuPreference,
-  normalizeGpuAdapters,
+  engineEnvironment,
   loadDesktopConfig,
   saveDesktopConfig,
   resolveWindowIconPath: resolveWindowIconPathFromRoots,
@@ -39,6 +38,8 @@ const {
   cleanupUpdateBackup,
 } = require('./updater.cjs');
 const { createDesktopLogger } = require('./logger.cjs');
+const { detectLinuxGpu } = require('./linux-gpu.cjs');
+const { createGpuHealth } = require('./gpu-health.cjs');
 const { createRoomExitGate } = require('./room-exit.cjs');
 
 const DEFAULT_RELEASES_URL = `https://github.com/${DEFAULT_GITHUB_REPO}/releases`;
@@ -68,15 +69,17 @@ function appendLog(level, message) {
 
 // Load persisted GPU preference BEFORE app ready so Chromium GPU flags take effect
 const desktopConfig = loadDesktopConfig(configDir);
-let lastEnumeratedGpuAdapters = Array.isArray(desktopConfig.cachedGpuAdapters)
-  ? desktopConfig.cachedGpuAdapters
-  : [];
-let effectiveGpuPreference = resolveEffectiveGpuPreference(
-  desktopConfig,
-  lastEnumeratedGpuAdapters,
-);
-const gpuSwitches = buildGpuChromiumSwitches(effectiveGpuPreference);
-for (const sw of gpuSwitches) {
+const appliedPreference = desktopConfig.gpuPreference;
+const graphicsFlags = {
+  ozone: app.commandLine.getSwitchValue('ozone-platform'),
+  ozoneHint: app.commandLine.getSwitchValue('ozone-platform-hint'),
+  gl: app.commandLine.getSwitchValue('use-gl'),
+  angle: app.commandLine.getSwitchValue('use-angle'),
+};
+const linuxGpu = process.platform === 'linux' && appliedPreference === 'high-performance'
+  ? detectLinuxGpu(graphicsFlags) : undefined;
+const gpuEnv = applyGpuEnv(process.env, appliedPreference, process.platform, linuxGpu);
+for (const sw of buildGpuChromiumSwitches(appliedPreference)) {
   app.commandLine.appendSwitch(sw);
 }
 // Disable Windows 11 EcoQoS & background tab/window throttling so desktop 3D simulation,
@@ -85,8 +88,6 @@ app.commandLine.appendSwitch('disable-features', 'UseEcoQoSForBackgroundProcess'
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
-// Always scrub managed GPU env keys first so stale values never leak across app.relaunch()
-let gpuEnv = applyGpuEnv(process.env, effectiveGpuPreference, process.platform);
 
 function makeEngineEndpoint(port, overrides = {}) {
   return {
@@ -117,6 +118,15 @@ let protocolStatus = {
 };
 let isShuttingDown = false;
 let isQuitting = false;
+const gpuHealth = createGpuHealth({
+  app, configDir, config: desktopConfig, log: appendLog,
+  reload() {
+    const win = mainWindow;
+    setImmediate(() => {
+      if (win && !win.isDestroyed() && !isShuttingDown && !isQuitting) win.webContents.reload();
+    });
+  },
+});
 const roomExit = createRoomExitGate({ getWindow: () => mainWindow, ipcMain, log: appendLog });
 let shutdownPromise = null;
 const updatedFromVersion = parseUpdatedFromArg(process.argv.slice(1));
@@ -429,6 +439,19 @@ app.on('open-url', (event, rawUrl) => {
   }
 });
 
+function protocolRegistrationError() {
+  if (process.platform !== 'linux') return 'The OS declined the protocol handler.';
+  const desktop = path.basename(process.env.CHROME_DESKTOP || '');
+  const apps = [
+    process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'),
+    ...(process.env.XDG_DATA_DIRS || '/usr/local/share:/usr/share').split(':'),
+  ];
+  if (!desktop || !apps.some(dir => fs.existsSync(path.join(dir, 'applications', desktop)))) {
+    return 'Linux desktop entry not found: ' + (desktop || 'CHROME_DESKTOP unset');
+  }
+  return 'Linux declined the scheme handler for ' + desktop + '. Check xdg-settings and session permissions.';
+}
+
 function registerProtocolClient() {
   if (isMac) {
     // macOS protocol registration is configured through app bundle CFBundleURLTypes
@@ -455,9 +478,10 @@ function registerProtocolClient() {
       registered: ok,
       platform: process.platform,
       supported: true,
-      error: ok ? null : 'Protocol registration returned false.',
+      error: ok ? null : protocolRegistrationError(),
     };
-    appendLog('INFO', `Protocol ${PROTOCOL_SCHEME}:// registration: ${ok}`);
+    appendLog(ok ? 'INFO' : 'WARN', `Protocol ${PROTOCOL_SCHEME}:// registration: ${ok}` +
+      (ok ? '' : ' (' + protocolStatus.error + ')'));
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     protocolStatus = {
@@ -647,7 +671,7 @@ function startEmbeddedEngineIfAvailable() {
     appendLog('INFO', `Spawning SimMaster.Engine: ${spec.command} (private endpoint)`);
     const child = spawn(spec.command, childArgs, {
       cwd: spec.cwd,
-      env: { ...process.env, ...gpuEnv },
+      env: engineEnvironment(process.env),
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: process.platform === 'linux',
       windowsHide: true,
@@ -954,11 +978,18 @@ function createMainWindow() {
   win.on('close', (event) => {
     if (!isQuitting) roomExit.intercept(event, 'close', () => win.close());
   });
-  win.webContents.on('render-process-gone', roomExit.reset);
+  win.webContents.on('render-process-gone', (_event, details) => {
+    gpuHealth.processGone('render-process-gone', details, isShuttingDown || isQuitting);
+    roomExit.reset();
+  });
   win.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
-    if (mainFrame && !inPlace) roomExit.reset();
+    if (mainFrame && !inPlace) {
+      gpuHealth.closeDocument();
+      roomExit.reset();
+    }
   });
   win.on('closed', () => {
+    gpuHealth.closeDocument();
     roomExit.reset();
     saveDesktopConfig(configDir, desktopConfig);
     mainWindow = null;
@@ -1014,97 +1045,47 @@ function createMainWindow() {
 }
 
 function registerIpcHandlers() {
-  ipcMain.handle('simmaster:get-gpu-list', async () => {
-    try {
-      const info = await app.getGPUInfo('complete');
-      const adapters = normalizeGpuAdapters(info);
-      if (adapters.length > 0) {
-        lastEnumeratedGpuAdapters = adapters;
-        desktopConfig.cachedGpuAdapters = adapters;
-        try {
-          saveDesktopConfig(configDir, desktopConfig);
-        } catch (saveErr) {
-          appendLog('WARN', `Failed to cache GPU adapters: ${saveErr instanceof Error ? saveErr.message : String(saveErr)}`);
-        }
-      }
-      return {
-        preference: desktopConfig.gpuPreference,
-        currentPreference: desktopConfig.gpuPreference,
-        effectivePreference: resolveEffectiveGpuPreference(desktopConfig, adapters),
-        selectedAdapterId: desktopConfig.selectedAdapterId,
-        adapters,
-      };
-    } catch (err) {
-      appendLog('WARN', `getGPUInfo failed: ${err instanceof Error ? err.message : String(err)}`);
-      return {
-        preference: desktopConfig.gpuPreference,
-        currentPreference: desktopConfig.gpuPreference,
-        effectivePreference: resolveEffectiveGpuPreference(desktopConfig, lastEnumeratedGpuAdapters),
-        selectedAdapterId: desktopConfig.selectedAdapterId,
-        adapters: [],
-      };
-    }
+  const fromMainFrame = event =>
+    event.sender === mainWindow?.webContents && event.senderFrame === event.sender.mainFrame;
+  ipcMain.on('simmaster:webgpu-state', event => {
+    event.returnValue = fromMainFrame(event) ? gpuHealth.recovery() : null;
   });
+  ipcMain.on('simmaster:webgpu-attempt', (event, action, id) => {
+    event.returnValue = fromMainFrame(event) && gpuHealth.attempt(action, id);
+  });
+  ipcMain.handle('simmaster:get-gpu-preference', () => ({
+    currentPreference: desktopConfig.gpuPreference,
+    appliedPreference,
+  }));
 
-  ipcMain.handle('simmaster:set-gpu-preference', async (_event, payload = {}) => {
+  ipcMain.handle('simmaster:set-gpu-preference', async (event, payload = {}) => {
     const nextPref = normalizeGpuPreference(payload.gpuPreference);
-    const nextAdapter =
-      typeof payload.selectedAdapterId === 'string' && payload.selectedAdapterId.trim()
-        ? payload.selectedAdapterId.trim()
-        : null;
-    if (nextAdapter && lastEnumeratedGpuAdapters.length === 0) {
-      try {
-        const info = await app.getGPUInfo('complete');
-        const enumerated = normalizeGpuAdapters(info);
-        if (enumerated.length > 0) {
-          lastEnumeratedGpuAdapters = enumerated;
-        }
-      } catch (err) {
-        appendLog('WARN', `getGPUInfo during preference change failed: ${err instanceof Error ? err.message : String(err)}`);
-      }
+    if (!fromMainFrame(event) || nextPref !== payload.gpuPreference) {
+      return { ok: false, relaunching: false };
     }
-    if (payload.relaunch !== false && !(await roomExit.request('restart'))) {
+    const shouldRelaunch = payload.relaunch === true;
+    if (shouldRelaunch && !(await roomExit.request('restart'))) {
       return { ok: false, relaunching: false, cancelled: true };
     }
-    desktopConfig.gpuPreference = nextPref;
-    desktopConfig.selectedAdapterId = nextAdapter;
-    if (lastEnumeratedGpuAdapters.length > 0) {
-      desktopConfig.cachedGpuAdapters = lastEnumeratedGpuAdapters;
-    }
-    const nextEffectivePref = resolveEffectiveGpuPreference(
-      desktopConfig,
-      lastEnumeratedGpuAdapters,
-    );
-    const shouldRelaunch = payload.relaunch !== false;
-    effectiveGpuPreference = nextEffectivePref;
     try {
-      saveDesktopConfig(configDir, desktopConfig);
+      saveDesktopConfig(configDir, { ...desktopConfig, gpuPreference: nextPref });
+      desktopConfig.gpuPreference = nextPref;
     } catch (error) {
       if (shouldRelaunch) roomExit.abortRestart('restart');
       throw error;
     }
-    appendLog(
-      'INFO',
-      `Saved GPU preference=${nextPref} adapter=${nextAdapter || 'auto'} effective=${nextEffectivePref}; ${shouldRelaunch ? 'relaunching.' : 'deferred restart.'}`,
-    );
-
+    appendLog('INFO', `Saved GPU preference=${nextPref} applied=${appliedPreference} restart=${shouldRelaunch}`);
     if (shouldRelaunch) {
-      setTimeout(() => {
+      setImmediate(() => {
         void cleanupResourcesAsync(ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS).finally(() => {
-          gpuEnv = applyGpuEnv(process.env, nextEffectivePref, process.platform);
+          applyGpuEnv(process.env, 'auto');
           app.relaunch({ args: stripUpdatedFromArgs(buildRelaunchArgs(process.argv.slice(1))) });
           isQuitting = true;
           app.quit();
         });
-      }, 80);
+      });
     }
-    return {
-      ok: true,
-      relaunching: shouldRelaunch,
-      gpuPreference: nextPref,
-      effectiveGpuPreference: nextEffectivePref,
-      selectedAdapterId: nextAdapter,
-    };
+    return { ok: true, relaunching: shouldRelaunch };
   });
 
   ipcMain.handle('simmaster:toggle-fullscreen', async () => {
@@ -1189,7 +1170,16 @@ function registerIpcHandlers() {
 }
 
 if (hasInstanceLock) {
+  app.on('child-process-gone', (_event, details) => {
+    gpuHealth.processGone('child-process-gone', details, isShuttingDown || isQuitting);
+  });
+  app.on('gpu-info-update', () => { void gpuHealth.snapshot('gpu-info-update'); });
   app.whenReady().then(() => {
+    appendLog('INFO', 'GPU startup ' + JSON.stringify({
+      appliedPreference, graphicsFlags, gpuEnv, linuxGpu, recovery: gpuHealth.recovery(),
+      platform: process.platform, session: process.env.XDG_SESSION_TYPE,
+    }));
+    void gpuHealth.snapshot('ready');
     if (!cli.headless) {
       registerProtocolClient();
     }

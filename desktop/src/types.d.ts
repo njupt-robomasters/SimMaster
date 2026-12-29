@@ -1,17 +1,4 @@
-export interface DesktopGpuAdapterInfo {
-  id: string;
-  name: string;
-  vendor: string;
-  kind: 'discrete' | 'integrated' | 'software' | 'unknown';
-  isActive?: boolean;
-}
-
-export interface DesktopGpuListResponse {
-  preference: 'auto' | 'high-performance' | 'low-power';
-  currentPreference: 'auto' | 'high-performance' | 'low-power';
-  selectedAdapterId: string | null;
-  adapters: DesktopGpuAdapterInfo[];
-}
+type GpuPreference = 'auto' | 'high-performance' | 'low-power';
 
 export interface DesktopShmFramePayload {
   seq: string;
@@ -72,11 +59,11 @@ export interface SimMasterDesktopBridge {
   readonly platform: string;
   readonly systemUsername: string;
   getSystemUsername(): Promise<string>;
-  getGpuList(): Promise<DesktopGpuListResponse>;
-  setGpuPreferenceAndRestart(
-    pref: 'auto' | 'high-performance' | 'low-power',
-    adapterId?: string | null,
-  ): Promise<{ ok: boolean; relaunching: boolean }>;
+  readonly webGpuRecovery: 'gpu-crash' | 'renderer-crash' | 'interrupted' | null;
+  webGpuAttempt(event: 'begin' | 'ready' | 'dispose' | 'retry', id: number): boolean;
+  getGpuPreference(): Promise<{ currentPreference: GpuPreference; appliedPreference: GpuPreference }>;
+  saveGpuPreference(pref: GpuPreference): Promise<{ ok: boolean; relaunching: boolean }>;
+  setGpuPreferenceAndRestart(pref: GpuPreference): Promise<{ ok: boolean; relaunching: boolean }>;
   readonly hasDirectRenderShm: true;
   openDirectRenderShm(
     name: string, width: number, height: number, slotBytes: number,

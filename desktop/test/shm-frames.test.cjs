@@ -64,7 +64,7 @@ function fixture(stride, flags = 3) {
     process: { env: { USER: 'test' } },
     HTMLCanvasElement: Canvas,
     require(id) {
-      if (id === 'electron') return { contextBridge };
+      if (id === 'electron') return { contextBridge, ipcRenderer: { sendSync: () => null } };
       if (id === './pose-shm-bridge.cjs') return require('../src/pose-shm-bridge.cjs');
       return { NativeSharedFramebufferReader: Reader };
     },
