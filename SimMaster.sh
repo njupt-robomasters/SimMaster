@@ -141,6 +141,7 @@ resolve_desktop_bin() {
         [[ -d "$d" ]] || continue
         base="$(basename "$d")"
         [[ "$base" == .* ]] && continue
+        [[ "$base" == SimMaster-Engine-* ]] && continue
         [[ "$base" =~ $web_re ]] && continue
         [[ "$base" =~ $re ]] || continue
 
@@ -178,6 +179,7 @@ resolve_or_extract_desktop_bin() {
         [[ -f "$f" ]] || continue
         base="$(basename "$f")"
         [[ "$base" == .* ]] && continue
+        [[ "$base" == SimMaster-Engine-* ]] && continue
         [[ "$base" =~ $zip_re ]] || continue
         if [[ -z "$best_zip" || "$f" -nt "$best_zip" ]] || { [[ ! "$best_zip" -nt "$f" ]] && [[ "$(LC_ALL=C printf '%s\n%s\n' "$base" "$best_base" | sort | tail -n 1)" == "$base" ]]; }; then
             best_zip="$f"
@@ -275,6 +277,7 @@ Commands:
   doctor                                       Inspect installed runtimes and ready dev scopes
   package [args...]                            Package release/dist/ (*.zip + SHA256SUMS.txt)
                                                and release/unpacked/
+  package engine [args...]                     Package the standalone Engine from prebuilt runtimes
   clean [--all]                                Remove build/ (pass --all to also remove
                                                release/ and tmp/)
   help                                         Show this help message
@@ -343,7 +346,7 @@ split_build_args() {
                     shift
                 fi
                 ;;
-            --output=*|--version=*|--firmware-dir=*|--extra-firmware-dir=*|--with-qemu|--skip-zip|--no-electron-builder|--dry-run|--web-only|--skip-web)
+            --output=*|--version=*|--firmware-dir=*|--extra-firmware-dir=*|--with-qemu|--require-built|--skip-zip|--no-electron-builder|--dry-run|--web-only|--skip-web)
                 PKG_ARGS+=("$arg")
                 ;;
             *)
@@ -521,7 +524,14 @@ dispatch_command() {
             ;;
         ci) require_tool node; cd "$REPO_ROOT"; exec node scripts/ci-check.mjs "$@" ;;
         doctor) require_tool node; cd "$REPO_ROOT"; exec node scripts/doctor.mjs "$@" ;;
-        package) require_tool node; cd "$REPO_ROOT"; exec node scripts/package-desktop.mjs "$@" ;;
+        package)
+            require_tool node; cd "$REPO_ROOT"
+            if [[ "${1:-}" == "engine" ]]; then
+                shift
+                exec node scripts/package-engine.mjs "$@"
+            fi
+            exec node scripts/package-desktop.mjs "$@"
+            ;;
         clean)
             local clean_all=0 arg rel removed_any=0
             local targets=(build)

@@ -77,7 +77,7 @@ function Resolve-LatestDesktopExe {
     $unpackedRoot = Join-Path $RepoRoot 'release\unpacked'
     if (-not (Test-Path -LiteralPath $unpackedRoot -PathType Container)) { return $null }
     $rid = Get-HostRid
-    $pattern = "^SimMaster-.+-$([regex]::Escape($rid))($|-\d+$)"
+    $pattern = "^SimMaster-(?!Engine-).+-$([regex]::Escape($rid))($|-\d+$)"
     $dirs = @(Get-ChildItem -LiteralPath $unpackedRoot -Directory -ErrorAction SilentlyContinue |
         Where-Object { ($_.Name -notmatch '^\.') -and ($_.Name -notmatch '-web($|-\d+$)') -and ($_.Name -match $pattern) } |
         Sort-Object @{ Expression = { $_.LastWriteTimeUtc }; Descending = $true }, @{ Expression = { $_.Name }; Descending = $true })
@@ -96,7 +96,7 @@ function Resolve-OrExtractDesktopExe {
     $distRoot = Join-Path $RepoRoot 'release\dist'
     if (-not (Test-Path -LiteralPath $distRoot -PathType Container)) { return $null }
     $rid = Get-HostRid
-    $zipPattern = "^SimMaster-.+-$([regex]::Escape($rid))\.zip$"
+    $zipPattern = "^SimMaster-(?!Engine-).+-$([regex]::Escape($rid))\.zip$"
     $zips = @(Get-ChildItem -LiteralPath $distRoot -File -ErrorAction SilentlyContinue |
         Where-Object { ($_.Name -notmatch '^\.') -and ($_.Name -match $zipPattern) } |
         Sort-Object @{ Expression = { $_.LastWriteTimeUtc }; Descending = $true }, @{ Expression = { $_.Name }; Descending = $true })
@@ -170,6 +170,7 @@ Commands:
   doctor                                       Inspect installed runtimes and ready dev scopes
   package [args...]                            Package release\dist\ (*.zip + SHA256SUMS.txt)
                                                and release\unpacked\
+  package engine [args...]                     Package the standalone Engine from prebuilt runtimes
   clean [--all | -All]                         Remove build\ (pass --all / -All to also remove
                                                release\ and tmp\)
   help                                         Show this help message
@@ -278,7 +279,7 @@ function Split-BuildArgs([string[]]$InputArgs) {
         } elseif (($arg -in '--output', '-o', '--version', '--firmware-dir', '--extra-firmware-dir') -and ($i + 1 -lt $InputArgs.Count)) {
             $val = $InputArgs[++$i]
             $pkgArgs.Add($arg); $pkgArgs.Add($val)
-        } elseif ($arg -like '--output=*' -or $arg -like '--version=*' -or $arg -like '--firmware-dir=*' -or $arg -like '--extra-firmware-dir=*' -or ($arg -in '--with-qemu', '--skip-zip', '--no-electron-builder', '--dry-run', '--web-only', '--skip-web')) {
+        } elseif ($arg -like '--output=*' -or $arg -like '--version=*' -or $arg -like '--firmware-dir=*' -or $arg -like '--extra-firmware-dir=*' -or ($arg -in '--with-qemu', '--require-built', '--skip-zip', '--no-electron-builder', '--dry-run', '--web-only', '--skip-web')) {
             $pkgArgs.Add($arg)
         } else {
             $engineArgs.Add($arg)
@@ -472,7 +473,16 @@ function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
                 Require-Tool 'node'
                 Invoke-Step 'node' (@('scripts/doctor.mjs') + $Rest)
             }
-            'package' { Require-Tool 'node'; Invoke-Step 'node' (@('scripts/package-desktop.mjs') + $Rest) }
+            'package' {
+                Require-Tool 'node'
+                if ($Rest.Count -gt 0 -and $Rest[0] -eq 'engine') {
+                    $packageArgs = @('scripts/package-engine.mjs')
+                    if ($Rest.Count -gt 1) { $packageArgs += $Rest[1..($Rest.Count - 1)] }
+                    Invoke-Step 'node' $packageArgs
+                } else {
+                    Invoke-Step 'node' (@('scripts/package-desktop.mjs') + $Rest)
+                }
+            }
             'clean' {
                 $cleanAll = $false
                 foreach ($arg in $Rest) {

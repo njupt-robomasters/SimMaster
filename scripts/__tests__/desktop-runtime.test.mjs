@@ -82,18 +82,21 @@ for (const rid of ['osx-arm64', 'linux-x64', 'win-x64']) {
     await put('qemu/COPYING', 'license');
     await put('qemu/LICENSES/dtc.txt', 'device tree license');
     const mujocoDir = path.dirname(await put('mujoco/' + spec.mujocoLib, 'lib'));
-    const renderDir = path.dirname(await put('render/render', 'render'));
+    const renderExe = rid === 'win-x64' ? 'render.exe' : 'render';
+    const renderDir = path.dirname(await put('render/' + renderExe, 'render'));
     const usbipAttachScript = await put('scripts/usbip_attach.py', 'usbip');
     await stageDesktopRuntimes({ stageDir, spec, sources: { qemuDir, renderDir, usbipAttachScript, mujocoDir } });
     const read = rel => fs.readFile(path.join(layout.runtime, rel), 'utf8');
     assert.equal(await read('qemu/' + exe), 'qemu');
     assert.equal(await read('qemu/LICENSES/dtc.txt'), 'device tree license');
     assert.equal(await read('mujoco/' + spec.mujocoLib), 'lib');
+    assert.equal(await read('render/' + renderExe), 'render');
+    if (spec.isPosixTarget && process.platform !== 'win32') {
+      assert.equal((await fs.stat(path.join(layout.runtime, 'render', renderExe))).mode & 0o777, 0o755);
+    }
     if (rid === 'osx-arm64') {
-      await assert.rejects(read('render/render'), { code: 'ENOENT' });
       await assert.rejects(read('scripts/usbip_attach.py'), { code: 'ENOENT' });
     } else {
-      assert.equal(await read('render/render'), 'render');
       assert.equal(await read('scripts/usbip_attach.py'), 'usbip');
     }
   });
