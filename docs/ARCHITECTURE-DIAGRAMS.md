@@ -14,12 +14,12 @@ flowchart LR
     Net["MQTT/Nostr + WebRTC 4 通道"]
     RB["IRenderBackend 抽象层"]
     WebG["ThreeJsRenderBackend<br/>(WebGPU / WebGL2)"]
-    ShmB["ShmRenderBackend<br/>(零拷贝 SHM)"]
+    NativeView["RenderShmBackend<br/>浏览器 WS / 桌面 SMFB"]
     UI --> Sim
     Sim --> Net
     Sim -->|"RenderFrameState (Z-up)"| RB
     RB --> WebG
-    RB --> ShmB
+    RB --> NativeView
   end
 
   subgraph Shell["Electron 桌面壳 (desktop/)"]
@@ -28,7 +28,7 @@ flowchart LR
   end
 
   subgraph Backend["本地无头后端 (backend/)"]
-    Engine["SimMaster.Engine (.NET 8)<br/>127.0.0.1:18740 WS + 租约"]
+    Engine["SimMaster.Engine (.NET 8)<br/>独立版默认 127.0.0.1:18740–18744"]
     Phys["SimMaster.Physics<br/>(原生 MuJoCo 1 kHz)"]
     Boards["*.board.json + ecu.json"]
     Mcu["SimMaster.Mcu · Wire v7<br/>IMcuEmulatorSession"]
@@ -39,7 +39,7 @@ flowchart LR
     Mcu <--> Qemu
     Ocd["SimMaster.OpenOcd<br/>(SWD/GDB :3333)"]
     Sensors["SimMaster.Sensors<br/>(USB/IP :3241 & MID-360 UDP)"]
-    Render["render / render.exe (C++17)<br/>(Diligent D3D12 / Vulkan RT)"]
+    Render["render / render.exe (C++17)<br/>D3D12 / Vulkan / Metal"]
   end
 
   subgraph Algo["战队算法端 (WSL2 / Linux / Docker)"]
@@ -48,9 +48,10 @@ flowchart LR
     Ide["IDE / GDB 调试器"]
   end
 
-  Client <-->|"WS 127.0.0.1:18740 + SMIC 副相机流"| Engine
-  Main --> Engine
-  Render -->|"64B SMFB 双缓冲 SHM"| ShmBridge --> ShmB
+  Client <-->|"/ws 主控租约与 SMIC · HTTP 资产同步"| Engine
+  Main -->|"内置引擎 · 私有随机回环端口"| Engine
+  NativeView <-->|"/render WS 控制与浏览器画面"| Engine
+  Render -->|"SMFB 双槽共享内存"| ShmBridge --> NativeView
   Engine <--> Phys
   Engine <--> Mcu
   Mcu <--> Ocd <--> Ide
@@ -61,6 +62,8 @@ flowchart LR
   Vision -->|"USB CDC 控制回传"| Sensors
   Slam -->|"USB CDC 底盘指令"| Sensors
 ```
+
+独立引擎默认仅限本机。跨机调试须[显式开启局域网配对](mcu-and-sensors-guide.md#局域网配对)。
 
 ---
 

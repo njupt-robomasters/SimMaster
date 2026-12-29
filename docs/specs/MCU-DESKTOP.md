@@ -10,17 +10,19 @@
 | `linux-x64` | `SimMaster` | `resources/` |
 | `win-x64` | `SimMaster.exe` | `resources/` |
 
-在单机赛场按 P 进入席位，打开「战车与操控」，选车后进入「单片机仿真」。双后端包首次进入时使用 QEMU。引擎只提供 Renode 时自动选用 Renode。下次进入会沿用可用的本地选择。切换后重新启动该车的固件进程，面板显示当前倍率、负载和 CPU。F10 打开 VT13，实时示波器可导出 CSV。Apple Silicon 支持 Metal 光追，macOS 隐藏 USB/IP 挂载入口。
+在单机赛场按 P 进入席位，打开「战车与操控」，选车后进入「单片机仿真」。双后端包首次进入时使用 QEMU。引擎只提供 Renode 时自动选用 Renode。下次进入会沿用可用的本地选择。切换后重新启动该车的固件进程，面板显示当前倍率、负载和 CPU。F10 打开 VT13，实时示波器可导出 CSV。Apple Silicon 在 macOS 14 及以上支持 Metal 渲染，硬件光追取决于显卡能力。macOS 隐藏 USB/IP 挂载入口。
 
 桌面包根的 `openocd_proxy/bin/openocd`（Windows 带 `.exe`）供开发工具使用。macOS 的 `openocd_proxy` 是相对链接，单独移动应用后也可直接使用应用内 `Contents/Resources/runtime/openocd_proxy/bin/openocd`。配置文件在相邻的 `../scripts/`。先在对应板卡上开启 SWD。
 
 ## 浏览器配合独立引擎
 
-将 `SimMaster-Engine-<版本>-<rid>.zip` 完整解压到可写目录，运行根目录的 `SimMaster.Engine`（Windows 为 `SimMaster.Engine.exe`），继续使用浏览器。默认在本机 18740 至 18744 中选择可用端口。打开终端显示的本机地址可查看状态或退出。无网页连接和活跃外设持续 30 秒后自动退出，`--keep-alive` 可保持运行。
+将 `SimMaster-Engine-<版本>-<rid>.zip` 完整解压到可写目录。打开网页版，在解压目录运行 `.\SimMaster.Engine.exe`（Windows）或 `./SimMaster.Engine`（Linux / macOS），点击网页主菜单的「连接本地引擎」。引擎默认仅监听本机回环地址，在 18740 至 18744 中选择可用端口。需要跨机调试时，按[局域网配对](../mcu-and-sensors-guide.md#局域网配对)操作。
+
+终端显示的本机地址仅提供状态和退出按钮。无客户端连接和活跃外设持续 30 秒后自动退出，`--keep-alive` 可保持运行。桌面端自带私有引擎，使用随机回环端口。
 
 - 同目录提供 `render` 和 `openocd_proxy`，Windows 均带 `.exe`。IDE 可直接指定代理。要求 `openocd` 文件名和相邻 `../scripts/` 的工具可选择 `runtime/openocd_proxy/bin/openocd`（Windows 带 `.exe`）。
 - `runtime/` 保留完整 QEMU 和便携 Renode、MuJoCo、`boards/` 板卡清单及 `scripts/usbip_attach.py`。保留包根的 `package-manifest.json`、许可证和自包含 .NET 文件。
-- 初始包不含赛场和车辆资产。优先使用包根的离线 `assets/`，也可由浏览器按需同步。设置、日志、缓存与板卡存储默认写入包内 `user_data/`。`--config-dir`、`--log-dir`、`--cache-dir` 可分别指定其他位置。
+- 独立包不含网页、赛场和战车资产。引擎优先读取包根含 `manifest.json` 的完整 `assets/`，也可由浏览器[按需同步](../mcu-and-sensors-guide.md#离线使用与资产同步)。设置、日志、缓存与板卡存储默认写入包内 `user_data/`。`--config-dir`、`--log-dir`、`--cache-dir` 可分别指定其他位置。
 
 组装独立包无需 Electron。先按本机平台构建原生组件，Windows 将下列命令的 `./SimMaster.sh` 换为 `.\SimMaster.ps1`。
 
