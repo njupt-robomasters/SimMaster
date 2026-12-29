@@ -55,8 +55,8 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('7V7 base and outpost fire control', () => {
   it.each([
-    { speed: 24, shotFrames: [2, 35], impactFrames: [33, 66] },
-    { speed: 25, shotFrames: [2, 33], impactFrames: [31, 63] },
+    { speed: 24, shotFrames: [2, 37], impactFrames: [34, 69] },
+    { speed: 25, shotFrames: [2, 34], impactFrames: [32, 65] },
   ])('holds the rune until the second $speed m/s shot arrives and the next pair lights', ({
     speed, shotFrames, impactFrames,
   }) => {
@@ -100,14 +100,16 @@ describe('7V7 base and outpost fire control', () => {
       }
       if (mask === 0) expect(result.solution).toBeNull();
       if (mask === 10) expect([1, 3]).toContain(result.telemetry.lockedArmorId);
+      const impacts = engine.step(frame.dtSec, frame.targets, { halfWidthX: 14, halfDepthY: 8, collider });
       if (shots.length < 2 && result.telemetry.firePermitted) {
         shots.push(n);
         const bore = directionFromYawPitch(result.nextYawRad, result.nextPitchRad);
         engine.spawnProjectile(3, frame.muzzlePosition, bore, speed);
         retry = time + result.telemetry.flightTimeSec + 0.15;
       }
-      for (const hit of engine.step(frame.dtSec, frame.targets, { halfWidthX: 14, halfDepthY: 8, collider })) {
+      for (const hit of impacts) {
         expect(hit.targetId).toBe(12);
+        expect(Math.hypot(hit.hitPosXMm, hit.hitPosYMm)).toBeLessThanOrEqual(15);
         hits.push(n);
         mask &= ~(1 << hit.armorId);
         retry = 0;

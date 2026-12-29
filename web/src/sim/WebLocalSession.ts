@@ -2382,11 +2382,8 @@ export class WebLocalSession implements ISimulationSession {
       Boolean(localState && camOut.mounts) &&
       (rawInput.fireSecondary || this.autoAimToggled);
 
-    // Keep advancing the ballistic clock and resting rounds every frame. Only flight, aim
-    // and a possible new discharge require armor plates, rune geometry and robot transforms.
-    const needsTargets = autoAimActive ||
-      (canDriveRobot && (rawInput.firePrimary || this.fireTriggerBufferSec > 0 || this.semiAutoAutoAimArmed)) ||
-      this.ballistics.hasFlyingProjectiles;
+    // Only aim and rounds already in flight need the current target geometry.
+    const needsTargets = autoAimActive || this.ballistics.hasFlyingProjectiles;
     const targets = needsTargets ? assembleCombatTargets(
       this.arenaId, this.referee.getSnapshot(), this.physics.getAllRobotStates(), this.registry,
       this.propController, this.referee,
@@ -2477,6 +2474,10 @@ export class WebLocalSession implements ISimulationSession {
     const triggerWantsFire = isSemiAuto
       ? this.fireTriggerBufferSec > 0 || (autoAimActive && this.semiAutoAutoAimArmed)
       : firePrimaryPressed;
+
+    // The muzzle and aim solution are sampled at frame end. Advance existing rounds
+    // (including remote and MCU shots) before publishing a new direct shot at age zero.
+    const rawArmorHits = this.ballistics.step(worldDtSec, targets, computeBallisticsWorldBounds(this.arenaId));
     if (
       canDriveRobot &&
       !postScreenBlocked &&
@@ -2526,8 +2527,7 @@ export class WebLocalSession implements ISimulationSession {
       }
     }
 
-    // 9. Step 1 ms Ballistics at 1.0x `worldDtSec` and apply 2027 0x0206 hits to Referee
-    const rawArmorHits = this.ballistics.step(worldDtSec, targets, computeBallisticsWorldBounds(this.arenaId));
+    // 9. Apply 2027 0x0206 hits after the launcher's heat and ammo decisions.
     const armorHits = this.adjudicationSuspended ? [] : this.armorHitFilter
       ? rawArmorHits.filter((hit) => this.armorHitFilter!(hit))
       : rawArmorHits;
