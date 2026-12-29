@@ -29,16 +29,17 @@
 ## 3. 渲染抽象层（`IRenderBackend`）
 - 定义位置：`web/src/contracts/IRenderBackend.ts`。
 - 业务层仅提交纯数据 `RenderFrameState`（赛场/场馆 ID、主/副相机姿态、机器人位姿+关节+`LI01` 10 态灯条+血量/复活比例+贴纸号、场地道具权威状态、弹丸列表、画质/曝光配置、预览自瞄开关）。
-- 注册后端槽位：`three-webgpu`（自动回退 `three-webgl2`）、`render-shm`（Electron 本地热切 C++17 `render`/`render.exe` 光追渲染器，preload 零拷贝 SHM + rAF 驱动）、`wgpu-native`（预留）。
+- 注册后端槽位：`three-webgpu`（自动回退 `three-webgl2`）、`render-shm`（浏览器和桌面均可热切原生光追渲染器，Web 经本地 WS 接收帧，Electron 通过 preload 读 SMFB，两端以 rAF 展示）、`wgpu-native`（预留）。
 - 主画面与自瞄工业相机共用基础场景与画质底座，各自维护独立曝光与成像预设（工业相机跳过艺术泛光与 3D 调试指示器）。
 
 ## 4. 本地引擎通信协议（`SimMaster.Engine` WS，默认回环 `127.0.0.1:18740`）
 - 协议定义：`web/src/contracts/LocalEngineProtocol.ts` 与 `backend/SimMaster.Engine/Protocol/EngineProtocol.cs` 双端强同步。
 - 独立版默认只绑定 `127.0.0.1:18740`，占用时顺延到 18744。桌面内置版用 `--port 0 --session-token <随机 32 字节十六进制>`，凭证和端口只在主窗口 IPC 传递，禁止扫描独立版。
-- 本机状态页 `GET /` 与探针 `GET /health`。官网、显式私有来源 `--allow-origin` 和本机页面可带 `X-SimMaster-Client: 1` 请求 `POST /v1/session`。仅有效 Origin 回显 CORS/PNA。浏览器 WS 子协议为 `simmaster` 和 `auth.<token>`，握手 `engine.hello.token` 同源校验。原生工具可用 Bearer。禁止凭证进 URL、日志、持久化或诊断包。
-- 仅独立版的本机管理员可经 `POST /v1/lan` 或 `--allow-lan` 开启调试，网卡监听使用独立随机口令。关闭时移除外部监听、断开跨机连接、撤销配对。OpenOCD 与 USB/IP 在已配对来源上转发实际运行的端口。MID-360 定向发送给配对端。无 mDNS 或静态站。跨机明文调试限可信网络。
+- 本机状态页 `GET /` 与探针 `GET /health`。官网、显式私有来源 `--allow-origin` 和本机页面可带 `X-SimMaster-Client: 1` 请求 `POST /v1/session`。仅有效 Origin 回显 CORS/PNA。浏览器 WS 子协议为 `simmaster` 和 `auth.<token>`，握手 `engine.hello.token` 同源校验。打包的 Electron 仅在私有端点允许精确的 `file://` 或 `null` 来源，仍须验证凭证。原生工具可用 Bearer。禁止凭证进 URL、日志、持久化或诊断包。
+- 独立版由本机主控经 `POST /v1/lan` 或操作者经 `--allow-lan` 开启调试。网卡监听使用独立随机口令，只有本机主控能读取口令，本机跟随者仍能紧急关闭。关闭时移除外部监听、断开跨机连接、撤销配对。OpenOCD 与 USB/IP 在已配对来源上转发实际运行的端口。MID-360 定向发送给配对端。无 mDNS 或静态站。跨机明文调试限可信网络。
 - 无 WS 和活跃外设连续 30 秒后退出。`--keep-alive` 与内置版常驻。独立目录锁在进程退出时释放。
 - **单一操作权租约**：引擎仅允许一个 `ActiveControllerClientId` 写入控制与配置；其余连入客户端处于只读跟随态，可发送 `control.takeover` 原子接管并立即获发完整现场快照，接管期间 MCU/WSL/联机不断开。
+- `engine.welcome` 含 `hostMode`、`engineApiVersion`、`assetsLocal`、`assetsOverridden` 与连接级 `assetSession`。接管后重新确认资产选择。原生会话经 [Render Protocol v2](../../proto/render-v2.md) 的 `/render` 建立，仅回显 `simmaster-render-v2`。原生进程仅接收场景与相机数据，HUD 由前端绘制。
 - 工业相机压缩流帧二进制协议（Three.js 副相机 / 光追渲染器 → 本地 `SimMaster.Sensors`）：32 字节小端头（magic `0x534D4943` `SMIC`、codec `1=MJPEG/2=H264/3=RGBA/4=BayerRG8`、width、height、timestampNs uint64、seq uint32、payloadLen uint32）+ 负载。
 - 外设挂载辅助脚本随运行时仅放一份。Windows 和 Linux 桌面包使用 `resources/runtime/scripts/usbip_attach.py`，独立引擎使用 `runtime/scripts/usbip_attach.py`。
 
@@ -46,6 +47,9 @@
 - SMP1 小端 832 B。64 B 头在 0/4/8/12 存魔数、版本、槽长、关节数，28 存写入起始低 32 位，32 存发布序号 uint64。按奇偶选择两个 384 B 槽，读前后验序。槽内 0/8 为秒和 MCU 微秒，16/20 为席位和标志，24 起为 15 个 float32（位置、xyzw、线速度、角速度、云台 yaw/pitch），88 起为最多 32 个 float64 关节角。
 
 ## 5. 共享资产、`assets/manifest.json` 与三层浏览器存储
+- 引擎有本地 `assets/` 时直读。缺少资源时，由浏览器从已缓存的数据生成文件表。引擎和原生进程不访问外网获取资产。HTTP 请求带 Bearer 及 `X-SimMaster-Client`（当前主控的 `assetSession`）。
+- `POST /v1/assets/plan` 和 `POST /v1/assets/commit` 都接收 `{files:[{path,sha256,size}]}`。计划返回 `{missing,local,ready}`，仅对缺失内容调用 `PUT /v1/assets/blobs/{sha256}` 上传二进制文件。按实际字节和 SHA-256 校验，提交完整视图后才通知物理、传感器与渲染。重启命中缓存仍需发布视图。
+- 自定义包按 `imports/<profileId>.zip` 投递。同名覆盖不改原文件，仅大小写不同的 ID 不可并存。本地树提交空计划会撤销覆盖。量化 GLB 中挂在父节点下的无名网格叶子共用父变换。Meshopt 的虚拟缓冲区必须由内嵌数据供给。
 - 所有运行资产由 `scripts/assets/build-assets.mjs` 声明式生成，单文件严格 `≤ 25 MiB`（`26214400` 字节）；`floor-print.png` 永久无损 PNG，`assets/audio/` 原样无损严禁压缩，新增 3D 文件使用 `<= 64` 字符纯 ASCII 短名，严禁打包官方闭源原图；C++ `render` 与 Web 共用同一套压缩 `assets/`。
 - 根 `assets/manifest.json` 同时提供 `arenas`、`venues`、`bundles` 和 `files`。`web/_headers` 与本地预览对该清单使用 `Cache-Control: no-cache`。资源记录包含相对路径、字节数、SHA-256、分包与加载阶段（`0..3`），拉取时附加 `?v=<sha8>`。材质清单 `materials.json` 保留可选 `nir905` 与 `floor-nir905.png` 槽位。
 - 七目录为 `arenas/`、`robots/`、`environments/`、`textures/`、`audio/`、`images/`、`i18n/`。场地与机器人主模型为 `physics/mujoco.xml`，7V7 引入 `props.xml`，自定义车按 `robot.json` 中声明的相对路径加载。场馆和各赛场共用 `textures/`。赛场专属贴纸随场地分包，车号贴纸位于 `images/stickers/`。

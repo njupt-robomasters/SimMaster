@@ -20,6 +20,7 @@ markmap:
     - 会话恢复层（`sessionStorage` + `localStorage`，刷新自动回房与恢复席位）
 - **渲染抽象与双端引擎 (`src/render/`)**
   - 唯一渲染契约：`IRenderBackend` 接收纯数据 `RenderFrameState`（右手 Z-up → 边界转 Y-up）
+  - `ViewportHandoff` 在同一个显示循环内预备候选画布。收到首帧确认后才替换原画布。输入宿主与模拟状态在切换期间保留。
   - `ThreeJsRenderBackend`：WebGPU 优先，自动回退 WebGL2；主视口 + 低曝光自瞄副相机（`SMIC`）
   - `RenderShmBackend`：`RenderProtocolClient` 通过 [Render Protocol v2](../proto/render-v2.md) 控制本机原生渲染。Electron 直读 `SMFB` 共享内存，标准浏览器使用 WebSocket 二进制帧流。两种传输共用首帧相机序号和切换代次
   - 预留槽位：`wgpu-native`
@@ -51,6 +52,7 @@ markmap:
   - 单一控制权租约（`ActiveControllerClientId` + 原子接管 `control.takeover`）
   - `EngineCapabilities` 声明 `availableMcuBackends`、`canUseOpenOcd`、`canUseNativeRender` 与 `canBridgeWslSensors`。macOS 支持 MCU 与 OpenOCD，在 Apple Silicon 上检测到 `render` 时开放 Metal
   - `availableMcuBackends` 按 QEMU、Renode 顺序列出已就绪的运行时。新会话优先使用可用的本地偏好，未设置或不可用时选首项
+  - `EngineAssetBinding` 选择当前地图、环境、车包和固件。独立引擎经已认证的 HTTP 从浏览器接收缺失 Blob。计算、传感器和原生渲染读取同一份已校验视图。
   - 本机 HIL 可协商 SMP1。1 kHz 硬件步末发布双槽位姿，preload 同步只读，前端同一拍更新车体和相机。WS 继续传送遥测、事件、示波器和无映射时的位姿。
   - 单车 HIL 切换后端时重启会话，串行释放旧板卡与调试端点。控制端与同席位跟随端通过 `mcu.scopeSubscribe` 分别订阅。任一连接订阅时，100 Hz 样本按仿真时钟随 `mcu.hilPose` 分批下发。跟随及接管复用当前后端，保留本地偏好
 - **核心与物理 (`SimMaster.Core`, `SimMaster.Physics`)**
