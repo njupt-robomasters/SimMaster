@@ -150,9 +150,7 @@ export interface VenueCatalogEntry {
 export interface RobotCatalogEntry {
   profileId: string;
   displayNameKey: string;
-  displayNameOverride?: string;
   chassisSummaryKey: string;
-  chassisSummaryOverride?: string;
   roles: string[];
   capabilitySlots: string[];
   canStrafe: boolean;

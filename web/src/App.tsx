@@ -10,6 +10,7 @@ import { bindDesktopRoomExit, type DesktopRoomExitPrompt } from '@/app/DesktopRo
 import { RoomBlockingDialog } from '@/ui/common/RoomBlockingDialog';
 import { useAppStore } from '@/store';
 import { ControlLeaseBanner, ToastStack } from '@/ui/common';
+import { useBottomOverlayInset } from '@/ui/common/useBottomOverlayInset';
 import { DesktopUpdateBanner } from '@/ui/common/DesktopUpdateBanner';
 import { APP_BUILD_VERSION } from '@/version';
 import { MainMenuPanel } from '@/ui/panels/MainMenuPanel';
@@ -472,6 +473,7 @@ function SimMasterShell() {
   }, [handleCancelDesktopHandoff]);
 
   const showNonBlockingSwitchBar = Boolean(loadProgress && !loadProgress.isBlocking);
+  const progressInset = useBottomOverlayInset('progress');
   const hidePreArenaLayerForSystemPrefs =
     openOverlays.settings && settingsOverlayMode === 'system-preferences';
   const showDesktopUpdateBanner =
@@ -601,6 +603,7 @@ function SimMasterShell() {
       {/* Non-Blocking Stage 2 Mid-Match Arena Hot-Switch Progress Pill */}
       {showNonBlockingSwitchBar && (
         <AssetLoadingOverlay
+          className={progressInset}
           progress={loadProgress}
           onCancel={() => simMasterRuntime.cancelActiveAssetLoad()}
         />
@@ -617,7 +620,10 @@ function SimMasterShell() {
           {sharedOverlayOpen && sharedOverlays}
         </RoomBlockingDialog>
       ) : (
-        <ToastStack hideInArena={!openOverlays.settings && !openOverlays.identityModal} />
+        <ToastStack
+          hideInArena={!openOverlays.settings && !openOverlays.identityModal}
+          className={showNonBlockingSwitchBar && screen !== 'arena' ? '-translate-y-24' : undefined}
+        />
       )}
     </div>
   );

@@ -58,6 +58,12 @@ export function resolveLanguagePreference(
   return detectSystemLanguage(navLanguage);
 }
 
+/** Runtime notifications can arrive before the UI has loaded its language assets. */
+export function createLanguageTranslator(language: LanguagePreference): I18nContextValue['t'] {
+  const dict = BUILTIN_FALLBACK_DICTIONARIES[resolveLanguagePreference(language)];
+  return (key, ...args) => formatTemplate(dict[key] ?? key, args);
+}
+
 export function detectInitialLanguagePreference(): LanguagePreference {
   if (typeof window !== 'undefined') {
     try {

@@ -8,10 +8,12 @@ import { McuHilClient } from '@/app/runtime/McuHilClient';
 import { clearUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
 import { useAppStore } from '@/store';
 import { DEFAULT_SENSORS_STATUS } from '@/store/catalog';
+import { ToastStack } from '@/ui/common/ToastStack';
 import { SoloSetupPanel } from '@/ui/panels/SoloSetupPanel';
 import { QuickGraphicsPopover } from '../QuickGraphicsPopover';
 import { PlayerSettingsPanelView } from '../PlayerSettingsPanelView';
 import { QuickSimPopover } from '../QuickSimPopover';
+import { RenderProgressOverlay } from '../RenderProgressOverlay';
 import { AlgorithmPeripheralsSection } from '../AlgorithmPeripheralsSection';
 import { clearMarkers } from '@/ui/panels/oscilloscope/markerSelectionStore';
 
@@ -153,6 +155,39 @@ describe('Native Parity UI & Controls Suite', () => {
     }
   });
 
+  it('keeps package notifications and progress above menu and setup actions', async () => {
+    const store = useAppStore.getState();
+    store.setScreen('solo-setup');
+    store.pushToast('success', '已导入战车包');
+    await act(async () => {
+      mount(<><ToastStack /><RenderProgressOverlay progress={{ id: 'three-webgpu', phase: 'compile', percent: 60 }} /></>);
+    });
+    const host = hostEl!.querySelector('[data-global-toast-host]')!;
+    const progress = document.querySelector('[data-asset-switch-overlay]')!;
+    expect(host.classList).toContain('mb-12');
+    expect(host.classList).toContain('sm:mb-16');
+    expect(progress.classList).toContain('mb-12');
+    expect(progress.classList).toContain('pointer-events-none');
+    act(() => store.setScreen('menu'));
+    expect(progress.classList).toContain('sm:max-lg:right-4');
+    act(() => store.openOverlay('settings'));
+    expect(progress.classList).not.toContain('mb-12');
+    expect(host.classList).not.toContain('mb-12');
+    act(() => { store.closeOverlay('settings'); store.setScreen('lobby'); });
+    expect(host.classList).toContain('bottom-12');
+    expect(host.classList).not.toContain('mb-12');
+  });
+
+  it('localizes a custom robot again when the user changes language after importing it', async () => {
+    const store = useAppStore.getState();
+    store.registerCustomRobot({ ...store.robotCatalog[0], profileId: 'lab_demo' });
+    await act(async () => { mount(<QuickSimPopover onClose={vi.fn()} />); });
+    const label = () => hostEl!.querySelector('option[value="lab_demo"]')?.textContent;
+    expect(label()).toBe('lab_demo（自定义）');
+    await act(async () => root!.render(<I18nProvider language="en-US"><QuickSimPopover onClose={vi.fn()} /></I18nProvider>));
+    expect(label()).toBe('lab_demo (Custom)');
+  });
+
   it.each(['solo', 'quick'])('imports a dropped robot ZIP in %s without changing vehicles', (panel) => {
     const importRobotZip = vi.fn();
     const switchPlayerRobot = vi.fn();
@@ -258,6 +293,22 @@ describe('Native Parity UI & Controls Suite', () => {
     expect(useAppStore.getState().renderQuality).toBe(quality);
     expect(useAppStore.getState().robotAppearance.plateFinish).toBe('green');
     expect(useAppStore.getState().robotAppearance.cncFinish).toBe('raw');
+  });
+
+  it('fits both outer controls of the four-column P panel after a portrait resize', async () => {
+    const initialWidth = window.innerWidth;
+    try {
+      await act(async () => { mount(<PlayerSettingsPanelView isOpen onClose={vi.fn()} />); });
+      const panel = hostEl!.querySelector<HTMLElement>('[data-player-settings-panel] > div')!;
+      for (const width of [600, 390, 640]) {
+        act(() => { window.innerWidth = width; window.dispatchEvent(new Event('resize')); });
+        const scale = Number(panel.style.transform.match(/scale\((.+)\)/)?.[1]);
+        expect(scale).toBeGreaterThan(0);
+        expect(scale * 1380).toBeLessThan(width);
+      }
+    } finally {
+      act(() => { window.innerWidth = initialWidth; window.dispatchEvent(new Event('resize')); });
+    }
   });
 
   it('3. PlayerSettingsPanelView removes hollow vsync/videoDecode/linkStatus, disables 信道配置 like .NET parity, and wires real 4-card 1380px controls', () => {

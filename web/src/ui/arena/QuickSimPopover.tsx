@@ -576,7 +576,7 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
           >
             {robotCatalog.map((r) => (
               <option key={r.profileId} value={r.profileId}>
-                {r.displayNameOverride ?? (r.displayNameKey ? t(r.displayNameKey) : r.profileId)}
+                {r.isCustomImported ? t('robotPackage.CustomImported', r.profileId) : t(r.displayNameKey)}
               </option>
             ))}
           </select>

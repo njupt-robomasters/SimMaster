@@ -18,6 +18,7 @@ import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferences
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import type { AutoAimMode, ChassisPriority, WeaponPriority } from '@/sim/types';
 import { DEFAULT_AUDIO_CONFIG, useAppStore } from '@/store';
+import { useViewportHudScale } from '@/ui/common/ScaledAnchorBox';
 import { applyImagingPreset, applyQualityPreset } from '@/ui/settings/graphicsPresetUtils';
 import { useHudScale } from './arenaTheme';
 
@@ -282,7 +283,9 @@ export function PlayerSettingsPanelView({
   onUiPrefsChange,
   onClearCustomUi,
 }: PlayerSettingsPanelViewProps) {
-  const hudScale = useHudScale();
+  // Below the HUD's 0.5 floor, the outer login and close controls still need to fit.
+  const panelScale = useViewportHudScale(1380 + 32, 462 + 32, 0, 1);
+  const fitScale = Math.min(useHudScale(), panelScale);
 
   const arenaId = useAppStore((s) => s.arenaId);
   const arenaCatalog = useAppStore((s) => s.arenaCatalog);
@@ -618,10 +621,6 @@ export function PlayerSettingsPanelView({
   const vtUsbColor = hasActiveCamera || loggedIn ? dotOnline : dotOffline;
   const vtLinkColor = linkActive ? dotOnline : dotOffline;
   const vtRateColor = hasActiveCamera || loggedIn ? dotOnline : dotOffline;
-
-  // Ensure 1380px official-ratio panel fits comfortably inside 1280x720 viewports as well as 1920px+
-  const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1920;
-  const fitScale = Math.min(1, hudScale, Math.max(0.5, (viewportWidth - 32) / 1380));
 
   return (
     <div

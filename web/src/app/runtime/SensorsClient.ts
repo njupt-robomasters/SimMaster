@@ -1,10 +1,11 @@
 import { type SensorsBridgeStatus, type SensorsWslListResponse } from '@/contracts';
+import { createLanguageTranslator } from '@/i18n';
 import { logUserAction, offlineLogger } from '@/logging';
 import type { Mid360FrameBatch } from '@/net';
 import { useAppStore } from '@/store';
 import type { SensorPendingAction, SensorPeripheralKey } from '@/store/types';
 import { patchUserPreferences, readUserPreferences, type PersistedAlgorithmPeripheralsPrefs } from '../UserPreferencesStore';
-import { buildSensorToggleToast, createLanguageTranslator } from '../sensorToggleFeedback';
+import { buildSensorToggleToast } from '../sensorToggleFeedback';
 import type { EngineContext } from './EngineContext';
 import { normalizeCameraLiveSettings } from './CameraSettings';
 

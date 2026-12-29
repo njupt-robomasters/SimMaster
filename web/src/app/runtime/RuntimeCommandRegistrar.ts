@@ -16,6 +16,7 @@ import type { AssetManager } from '@/assets';
 import { EngineAssetSyncError } from './EngineAssetBinding';
 import { LAUNCHER_FIELDS, selectedLauncherPatch } from '@/sim/launcherSettings';
 import { audioManager } from '@/audio';
+import { createLanguageTranslator } from '@/i18n';
 import { formatParticipantNotice, formatRefereeNotice, formatRefereeRobotLabel } from '@/i18n/formatRefereeNotice';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { identityService } from '@/identity';
@@ -310,14 +311,16 @@ function buildSessionAndArenaCommands(
     },
 
     importRobotZip: async (file) => {
+      const t = createLanguageTranslator(useAppStore.getState().language);
       try {
         const result = await loadRobotZipPackage(file);
         if (!result.valid || !result.package) {
-          const firstErr = result.errors[0]?.message ?? '无效的战车压缩包结构';
-          useAppStore
-            .getState()
-            .pushToast('error', `战车包校验失败：${localizeRuntimeError(firstErr, '请检查压缩包结构')}`);
-          offlineLogger.error('ROBOT', `Robot zip validation failed: ${firstErr}`);
+          const issue = result.errors[0];
+          const message = issue?.stage === 'archive' ? t('robotPackage.InvalidArchive')
+            : issue?.stage === 'robot.json' ? t('robotPackage.InvalidManifest')
+            : t('robotPackage.InvalidContents');
+          useAppStore.getState().pushToast('error', message);
+          offlineLogger.error('ROBOT', `Robot zip validation failed: ${issue?.message ?? message}`);
           return;
         }
         const pkg = result.package;
@@ -331,9 +334,7 @@ function buildSessionAndArenaCommands(
         const entry: RobotCatalogEntry = {
           profileId: pkg.profileId,
           displayNameKey: pkg.manifest.displayNameKey || pkg.profileId,
-          displayNameOverride: `${pkg.profileId} (自定义导入)`,
           chassisSummaryKey: pkg.manifest.chassisSummaryKey || 'Custom Robot Package',
-          chassisSummaryOverride: `Custom ZIP · ${pkg.manifest.capabilitySlots.join(', ')}`,
           roles: pkg.manifest.roles,
           capabilitySlots: pkg.manifest.capabilitySlots,
           canStrafe: Boolean(pkg.manifest.kinematics?.canStrafe),
@@ -347,14 +348,12 @@ function buildSessionAndArenaCommands(
         };
         const st = useAppStore.getState();
         st.registerCustomRobot(entry);
-        st.pushToast('success', `已导入战车包：${pkg.profileId}`);
+        st.pushToast('success', t('robotPackage.Imported', pkg.profileId));
         offlineLogger.info('ROBOT', `Imported custom robot package: ${pkg.profileId}`);
         return entry;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        useAppStore
-          .getState()
-          .pushToast('error', `战车包导入失败：${localizeRuntimeError(err, '请检查压缩包格式')}`);
+        useAppStore.getState().pushToast('error', t('robotPackage.ImportFailed'));
         offlineLogger.error('ROBOT', `Robot zip import failed: ${msg}`);
       }
     },
