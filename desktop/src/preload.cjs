@@ -210,6 +210,12 @@ contextBridge.exposeInMainWorld('simmasterDesktop', {
 
   onKeyIntercept: (cb) => subscribe('simmaster:key-intercept', cb),
 
+  setRoomActive: (active) => ipcRenderer.send('simmaster:room-active', active),
+
+  onRoomExitRequest: (cb) => subscribe('simmaster:room-exit-request', cb),
+
+  replyRoomExit: (id, stage) => ipcRenderer.send('simmaster:room-exit-reply', id, stage),
+
   getEngineEndpoint: () => ipcRenderer.invoke('simmaster:get-engine-endpoint'),
 
   clearCache: () => ipcRenderer.invoke('simmaster:clear-cache'),

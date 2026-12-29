@@ -33,8 +33,19 @@ export interface RenderShmPollOptions {
 
 type SavePreference = (preference: GpuPreference) => Promise<{ ok: boolean; relaunching?: boolean }>;
 
-export interface SimMasterDesktopBridge extends McuPoseBridge {
+export interface DesktopRoomExitRequest {
+  id: number;
+  reason: 'close' | 'quit' | 'restart' | 'update';
+}
+
+export interface DesktopRoomExitBridge {
   readonly isElectron?: boolean;
+  setRoomActive?: (active: boolean) => void;
+  onRoomExitRequest?: (cb: (request: DesktopRoomExitRequest) => void) => () => void;
+  replyRoomExit?: (id: number, stage: 'cancel' | 'leaving' | 'left' | 'failed') => void;
+}
+
+export interface SimMasterDesktopBridge extends McuPoseBridge, DesktopRoomExitBridge {
   readonly platform?: string;
   readonly versions?: { electron: string; chrome: string; node: string };
   readonly webGpuRecovery?: 'gpu-crash' | 'renderer-crash' | 'interrupted' | null;

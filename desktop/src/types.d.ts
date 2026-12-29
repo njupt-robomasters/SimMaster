@@ -110,6 +110,9 @@ export interface SimMasterDesktopBridge {
   registerProtocolStatus(): Promise<DesktopProtocolStatus>;
   onDeepLink(cb: (payload: DesktopDeepLinkPayload) => void): () => void;
   onKeyIntercept(cb: (payload: { key: string; fullscreen?: boolean; blocked?: boolean }) => void): () => void;
+  setRoomActive(active: boolean): void;
+  onRoomExitRequest(cb: (request: { id: number; reason: 'close' | 'quit' | 'restart' | 'update' }) => void): () => void;
+  replyRoomExit(id: number, stage: 'cancel' | 'leaving' | 'left' | 'failed'): void;
   getEngineEndpoint(): Promise<DesktopEngineEndpoint>;
   clearCache(): Promise<DesktopClearCacheResult>;
   onEngineEndpoint(cb: (endpoint: DesktopEngineEndpoint) => void): () => void;

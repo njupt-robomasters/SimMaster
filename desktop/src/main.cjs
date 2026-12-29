@@ -40,6 +40,7 @@ const {
   cleanupUpdateBackup,
 } = require('./updater.cjs');
 const { createDesktopLogger } = require('./logger.cjs');
+const { createRoomExitGate } = require('./room-exit.cjs');
 
 const DEFAULT_RELEASES_URL = `https://github.com/${DEFAULT_GITHUB_REPO}/releases`;
 
@@ -125,6 +126,7 @@ let protocolStatus = {
 };
 let isShuttingDown = false;
 let isQuitting = false;
+const roomExit = createRoomExitGate({ getWindow: () => mainWindow, ipcMain, log: appendLog });
 let shutdownPromise = null;
 const updatedFromVersion = parseUpdatedFromArg(process.argv.slice(1));
 let startupUpdateCheckStarted = false;
@@ -345,6 +347,12 @@ async function runDownloadAndInstallUpdate() {
       };
     }
 
+    if (!(await roomExit.request('update'))) {
+      updateInstallInFlight = false;
+      const state = broadcastUpdateState({ stage: 'idle', percent: 0 });
+      return { ok: false, cancelled: true, state };
+    }
+
     broadcastUpdateState({
       stage: 'restarting',
       percent: 100,
@@ -382,6 +390,7 @@ async function runDownloadAndInstallUpdate() {
       state: desktopUpdateState,
     };
   } catch (err) {
+    roomExit.abortRestart('update');
     updateInstallInFlight = false;
     const msg = err instanceof Error ? err.message : String(err);
     appendLog('ERROR', `Auto-update failed: ${msg}`);
@@ -995,7 +1004,15 @@ function createMainWindow() {
     desktopConfig.windowBounds = { width, height };
   });
 
+  win.on('close', (event) => {
+    if (!isQuitting) roomExit.intercept(event, 'close', () => win.close());
+  });
+  win.webContents.on('render-process-gone', roomExit.reset);
+  win.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
+    if (mainFrame && !inPlace) roomExit.reset();
+  });
   win.on('closed', () => {
+    roomExit.reset();
     resetShmIpcState();
     hasRenderFrameState = false;
     shmReader.close();
@@ -1102,6 +1119,9 @@ function registerIpcHandlers() {
         appendLog('WARN', `getGPUInfo during preference change failed: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
+    if (payload.relaunch !== false && !(await roomExit.request('restart'))) {
+      return { ok: false, relaunching: false, cancelled: true };
+    }
     desktopConfig.gpuPreference = nextPref;
     desktopConfig.selectedAdapterId = nextAdapter;
     if (lastEnumeratedGpuAdapters.length > 0) {
@@ -1113,7 +1133,12 @@ function registerIpcHandlers() {
     );
     const shouldRelaunch = payload.relaunch !== false;
     effectiveGpuPreference = nextEffectivePref;
-    saveDesktopConfig(configDir, desktopConfig);
+    try {
+      saveDesktopConfig(configDir, desktopConfig);
+    } catch (error) {
+      if (shouldRelaunch) roomExit.abortRestart('restart');
+      throw error;
+    }
     appendLog(
       'INFO',
       `Saved GPU preference=${nextPref} adapter=${nextAdapter || 'auto'} effective=${nextEffectivePref}; ${shouldRelaunch ? 'relaunching.' : 'deferred restart.'}`,
@@ -1361,6 +1386,7 @@ if (hasInstanceLock) {
   });
 
   app.on('before-quit', (event) => {
+    if (!isQuitting && roomExit.intercept(event, 'quit', () => app.quit())) return;
     saveDesktopConfig(configDir, desktopConfig);
     if (engineProcess && !isQuitting) {
       event.preventDefault();

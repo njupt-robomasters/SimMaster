@@ -5,6 +5,7 @@
 ## 关键入口文件
 - `src/main.cjs`：Electron 主进程入口，实现单实例锁、禁用后台节流（Windows EcoQoS / 渲染器后台降频）、嵌入式 `SimMaster.Engine` 子进程拉起、用户级 `simmaster://` 深链注册与 IPC 路由。
 - `src/preload.cjs`：通过 `contextBridge` 向前端安全暴露 `window.simmasterDesktop` 桥接 API（GPU 列表与重启切换、SHM 帧订阅、深链监听、全局按键拦截、本地引擎端点查询）。
+- `src/room-exit.cjs` 串行处理关窗、退出、选卡重启与更新重启。房内由渲染端确认并等待主动退房或移交，之后才继续原退出流程。
 - `src/pose-shm-bridge.cjs` 通过 koffi 只读映射本机 MCU 位姿，复制前后验序，再由 preload 同步返回标量。
 - `src/shm-bridge.cjs`：基于 `koffi` FFI 的跨平台共享帧内存只读映射器（Windows `OpenFileMappingW`/`MapViewOfFile`、Linux `shm_open`/`mmap`），字节级解析 64 字节 v2 `SMFB` 双缓冲帧头并安全拷贝至 V8。
 - `src/config.cjs`：CLI 参数解析（`--config-dir`/`--log-dir`/`--url`/`--no-engine`）、`simmaster://` 深链解析、GPU 开关/环境变量构建与配置原子持久化。
