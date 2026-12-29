@@ -27,6 +27,8 @@ export interface RenderControl {
     protocolVersion: 2; switchEpoch: number; cameraSeq: number;
     arenaId: string; adapterId: string; settings: NativeRenderSettings;
   };
+  /** A query carries a JSON-RPC id and returns RenderAdapterDetail[]. */
+  'adapters.list': Record<string, never>;
   'arena.load': { arenaId: string };
   'robot.load': { profileId: string };
   'settings.apply': NativeRenderSettings;
@@ -47,7 +49,11 @@ export interface RenderNotifications {
   'load.progress': {
     stage: string; progress: number; current?: number; total?: number; coldCompile?: boolean; label?: string;
   };
-  'frame.stats': { fps: number; renderWorkMs: number; gpuUtilizationPct?: number };
+  'frame.stats': {
+    fps: number; renderWorkMs: number; frameIntervalP95Ms: number;
+    frameIntervalP99Ms: number; onePercentLowFps: number;
+    gpuUtilizationPct?: number; vramUsedMb?: number;
+  };
   'render.rayFallback': { reason: string; hwRtCapable?: boolean; rayTracing?: string };
   'session.error': { message: string };
 }
