@@ -35,12 +35,14 @@ test('native benchmark requires balanced hardware RT, session.ready and a matchi
   assert.throws(() => verifyNativeRender(state, true));
   assert.equal(verifyNativeRender(state, false).maxFps, 60);
   send('session.ready', ready);
-  for (const patch of [{ maxFps: 30 }, { rayTracing: false }, { preset: 'ultra' }, { rayTracingMode: 'off' }]) {
+  for (const patch of [{ maxFps: 30 }, { rayTracing: false }, { preset: 'ultra' }, { rayTracing: 'off' }]) {
     send('settings.apply', { quality: { ...quality, ...patch } });
     assert.throws(() => verifyNativeRender(state, true));
   }
   send('settings.apply', { quality });
-  send('render.rayFallback', { reason: 'unsupported' });
+  send('session.ready', { ...ready, adapterDetails: [{ ...ready.adapterDetails[0], hwRtCapable: 'false' }] });
+  assert.throws(() => verifyNativeRender(state, true));
+  send('render.rayFallback', { reason: 'unsupported', hwRtCapable: false, rayTracing: 'off' });
   send('session.ready', ready);
   assert.throws(() => verifyNativeRender(state, true), /unsupported/);
 });

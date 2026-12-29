@@ -35,8 +35,8 @@ export function observeNativeRender(state, raw, socketId) {
   const quality = method === 'session.init' ? params.settings?.quality :
     method === 'settings.apply' ? params.quality : null;
   if (quality) {
-    const { preset, maxFps, rayTracing, rayTracingMode } = quality;
-    state.request = { preset, maxFps, rayTracing, rayTracingMode };
+    const { preset, maxFps, rayTracing } = quality;
+    state.request = { preset, maxFps, rayTracing };
   }
   if (method === 'session.ready') {
     const gpu = params.adapterDetails?.[params.activeAdapterIndex];
@@ -61,9 +61,9 @@ export function observeNativeRender(state, raw, socketId) {
 
 export function verifyNativeRender(state, expectD3D12 = win) {
   const { request, status, surface, fallback } = state;
-  if (!request?.rayTracing || request.maxFps !== 60 || request.preset !== 'high' ||
-      (request.rayTracingMode && request.rayTracingMode !== 'balanced') ||
-      !status?.running || !status.hwRtCapable || !status.backendName || state.closed ||
+  // Protocol v2 maps high + hardware rays to balanced. Ultra requests full tracing.
+  if (request?.rayTracing !== true || request.maxFps !== 60 || request.preset !== 'high' ||
+      !status?.running || status.hwRtCapable !== true || !status.backendName || state.closed ||
       surface?.kind !== 'shm' || !(surface.width > 0 && surface.height > 0) ||
       (expectD3D12 && !/D3D12/i.test(status.backendName)) || fallback) {
     throw new Error('Expected active balanced hardware ray tracing at a 60 FPS cap: ' + JSON.stringify(state));
