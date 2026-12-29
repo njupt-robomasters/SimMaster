@@ -350,7 +350,12 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
         ]));
         await SendEnvelopeAsync(ws, null, "mcu.vt13", new McuVt13Payload(Mode: 1, LeftY: 0.1f));
 
-        // Receive real 60 Hz mcu.hilPose frame once McuSimulation has stepped past t=0
+        // A 60 Hz pose can already be queued before these fire-and-forget messages
+        // reach the server. The same WebSocket dispatches envelopes in order, so
+        // consume through the matching pong before checking the next physics frame.
+        await SendEnvelopeAsync(ws, "hil-sync", "engine.ping", new { });
+        await ReceiveTypeAsync(ws, "engine.pong", e => e.Id == "hil-sync");
+
         var poseEnv = await ReceiveTypeAsync(ws, "mcu.hilPose", e =>
             e.Payload.TryGetProperty("running", out var r) && r.GetBoolean()
             && e.Payload.TryGetProperty("simTimeSec", out var t) && t.GetDouble() > 0.01,
