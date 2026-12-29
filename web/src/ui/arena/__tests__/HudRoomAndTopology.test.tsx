@@ -139,6 +139,28 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     expect(document.querySelector('[data-room-popover]')?.textContent).toContain('观众');
   });
 
+  it('anchors an open member popover below the trigger after the new HUD scale is applied', () => {
+    vi.stubGlobal('innerWidth', 960);
+    vi.stubGlobal('innerHeight', 1080);
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const host = mountElement(<HudRoomPanel />);
+    const panel = host.querySelector<HTMLElement>('[data-hud-room-panel]')!;
+    // jsdom has no CSS layout. Report the bounds for the transform React has committed.
+    vi.spyOn(panel, 'getBoundingClientRect').mockImplementation(() => {
+      const scale = Number(panel.style.transform.slice(6, -1));
+      return new DOMRect(12, 8, 172 * scale, 40 * scale);
+    });
+    clickEl(host.querySelector('[data-room-capsule-trigger]'));
+    const popover = document.querySelector<HTMLElement>('[data-room-popover]')!;
+    expect(popover.style.top).toBe('34px');
+    vi.stubGlobal('innerWidth', 1440);
+    act(() => { window.dispatchEvent(new Event('resize')); });
+    expect(popover.style.top).toBe('44px');
+    vi.stubGlobal('innerWidth', 960);
+    act(() => { window.dispatchEvent(new Event('resize')); });
+    expect(popover.style.top).toBe('34px');
+  });
+
   it('keeps the connected capsule blue and green through a temporary host election', () => {
     const st = useAppStore.getState();
     const [owner, self, remote] = makeMembers();

@@ -181,7 +181,7 @@ export function HudRoomPanel({
 
   const localConnectionPath = connectionPathOverride ?? mpAccess.localConnectionPath;
   const anchorPos = useRoomPopoverBehavior({
-    expanded, setExpanded, topologyOpen, blockingModalOpen, triggerRef, popoverRef,
+    expanded, setExpanded, topologyOpen, blockingModalOpen, triggerRef, popoverRef, hudScale: scale,
   });
 
   useEffect(() => {
