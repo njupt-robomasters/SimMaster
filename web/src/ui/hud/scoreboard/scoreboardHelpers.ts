@@ -187,3 +187,16 @@ export function computeAnchoredPos(
   const top = Math.max(48, Math.min(maxTop, rect.bottom + 6));
   return { left, top };
 }
+
+/** Avoid the wider of the warning plaque (584px) and respawn card (496px), where space permits. */
+export function placeBesidePlayerMask(pos: AnchorPos, team: 'red' | 'blue', viewportWidth: number): AnchorPos {
+  const margin = 10;
+  const popupWidth = 276;
+  const gap = 12;
+  const edge = (viewportWidth - 584) / 2 - gap;
+  if (edge < popupWidth + margin) return pos;
+  const left = team === 'red'
+    ? Math.min(pos.left, edge - popupWidth)
+    : Math.max(pos.left, viewportWidth - edge);
+  return { left, top: pos.top };
+}

@@ -147,18 +147,21 @@ export function EnclosedSegmentedControl<T extends string | number>({
 }
 
 export interface RoomPopoverHeaderProps {
+  settingsTitle?: string;
   activeTab: RoomPanelTabId;
   onTabChange: (tab: RoomPanelTabId) => void;
   onClose: () => void;
 }
 
 export function RoomPopoverHeader({
-  activeTab, onTabChange, onClose,
+  activeTab, onTabChange, onClose, settingsTitle,
 }: RoomPopoverHeaderProps) {
   return (
     <div className="mb-2.5 shrink-0" data-room-header-row>
       <div className="flex items-center justify-between gap-1.5">
-        <div className="flex-1 grid grid-cols-3 gap-1 p-1 rounded-md border border-[#2C415C] bg-[#08101C]/95">
+        {settingsTitle ? (
+          <h2 className="text-sm font-bold text-slate-100" data-room-tab="settings">{settingsTitle}</h2>
+        ) : <div className="flex-1 grid grid-cols-3 gap-1 p-1 rounded-md border border-[#2C415C] bg-[#08101C]/95">
           {ROOM_PANEL_TABS.map(([tabId, label]) => (
             <button
               key={tabId} type="button" onClick={() => onTabChange(tabId)} data-room-tab={tabId} data-tab-active={activeTab === tabId ? 'true' : 'false'}
@@ -171,7 +174,7 @@ export function RoomPopoverHeader({
               {label}
             </button>
           ))}
-        </div>
+        </div>}
         <button type="button" onClick={onClose} aria-label="关闭房间面板"
           className="inline-flex items-center justify-center w-[28px] h-[28px] rounded-md border border-[#2C415C] bg-[#0B1422]/90 text-[#95ABC6] hover:border-[#38BDF8] hover:text-white cursor-pointer shrink-0 transition-colors">
           <X className="w-3.5 h-3.5" />

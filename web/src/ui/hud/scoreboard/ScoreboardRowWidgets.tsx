@@ -27,6 +27,7 @@ export function TopScoreboardCornerChrome({
   perf,
   rttMs,
   collapsed,
+  controlsOnly,
   onToggleCollapse,
   topLeftSlot,
   showTopRightStats,
@@ -38,6 +39,7 @@ export function TopScoreboardCornerChrome({
   perf: SimPerformanceStats;
   rttMs?: number;
   collapsed: boolean;
+  controlsOnly?: boolean;
   onToggleCollapse: () => void;
   topLeftSlot?: React.ReactNode;
   showTopRightStats: boolean;
@@ -60,7 +62,7 @@ export function TopScoreboardCornerChrome({
         }}
       >
         {topLeftSlot}
-        {collapsed && (
+        {!controlsOnly && collapsed && (
           <button
             type="button"
             onClick={onToggleCollapse}
@@ -84,7 +86,7 @@ export function TopScoreboardCornerChrome({
           transformOrigin: 'top right',
         }}
       >
-        {showTopRightStats && (
+        {!controlsOnly && showTopRightStats && (
           <div
             className="flex items-center gap-2 rounded-[3px] border border-slate-500/40 px-2.5 py-1 text-[11.5px] text-slate-100"
             style={{ background: 'rgba(15, 22, 34, 0.86)', backdropFilter: 'blur(12px)' }}
@@ -120,7 +122,7 @@ export function TopScoreboardCornerChrome({
           </div>
         )}
 
-        {perf.isLocalSlowdownActive && (
+        {!controlsOnly && perf.isLocalSlowdownActive && (
           <div
             className="flex items-center gap-1.5 rounded-[3px] border px-2 py-0.5 text-[11px] font-bold"
             style={{

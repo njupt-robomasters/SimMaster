@@ -1,11 +1,11 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MatchStage, MinimapVisibilityMode, type ArenaId, type CameraMode, type MatchSnapshot, type PlayerActionKind } from '@/contracts';
 import type { HudMemberAction } from '@/ui/hud/hudTypes';
 import {
   ArenaViewportController, CAMERA_MODE_NAMES, deriveCanManageRoom,
-  derivePenaltyScreenState, resolveIndustrialCameraConfigFromState, resolveRobotInputCapabilities,
-  type ExtendedPenaltyRobotSnapshot,
+  resolveIndustrialCameraConfigFromState, resolveRobotInputCapabilities,
 } from '@/app/ArenaViewportController';
+import { derivePenaltyScreenState, playerScreenMask } from '@/app/runtime/PlayerScreen';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
@@ -16,7 +16,7 @@ import type { RobotParameters } from '@/sim/types';
 import { DEFAULT_VT13_STATE, useAppStore } from '@/store';
 import { ControlHintStrip } from '@/ui/common';
 import {
-  ArenaHudRoot, computeImmediateRespawnCost, getRobotFullLabel, yawFromQuatZUp,
+  ArenaHudRoot, getRobotFullLabel, yawFromQuatZUp,
   type HitMarkerState, type HudNoticeEntry,
   type LargeRuneScoreState, type MinimapPing, type PendingDeliveryState,
   type ScoreboardEditTarget, type SupplyModalMode,
@@ -33,6 +33,7 @@ import type { RenderProgress } from '@/app/runtime/ViewportHandoff';
 import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
 import { HudConsole } from '@/ui/arena/HudConsole';
 import { HudRoomPanel } from '@/ui/arena/HudRoomPanel';
+import { canBuyRespawn } from '@/ui/hud/overlays/supplyModalState';
 import { buildHudMembersByRobotId } from '@/ui/arena/room/meshTopologyAdapter';
 import { OfficialMouseInputStrip } from '@/ui/arena/OfficialMouseInputStrip';
 import type {
@@ -85,25 +86,7 @@ export function canOpenRespawnModal(
   robotId: number,
 ): boolean {
   if (!snapshot || robotId <= 0) return false;
-  if (
-    snapshot.arenaId !== 'rmuc2027_7v7' ||
-    snapshot.stage === MatchStage.Settlement ||
-    snapshot.stage === MatchStage.Paused
-  ) {
-    return false;
-  }
-  const robot = snapshot.robots.find((r) => r.robotId === robotId);
-  if (!robot || robot.isAlive || !robot.isOnline || robot.isRedCardEjected) {
-    return false;
-  }
-  const isPractice =
-    snapshot.stage === MatchStage.NotStarted ||
-    snapshot.stage === MatchStage.Preparation ||
-    snapshot.stage === MatchStage.SelfCheck ||
-    snapshot.stage === MatchStage.Countdown5s;
-  const teamGold = robot.team === 'red' ? snapshot.redGold : snapshot.blueGold;
-  const cost = computeImmediateRespawnCost(snapshot.elapsedSeconds, robot.level);
-  return isPractice || teamGold >= cost;
+  return canBuyRespawn(snapshot, snapshot.robots.find((r) => r.robotId === robotId));
 }
 
 const VT13_DISPLAY_LABELS: ReadonlyArray<readonly [string, string]> = [
@@ -364,6 +347,8 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
         },
         onOpenPlayerSettings: () => {
           const st = useAppStore.getState();
+          const snap = st.matchSnapshot;
+          if (snap && playerScreenMask(snap.stage, snap.robots.find(r => r.robotId === st.selectedRobotId))) return;
           if (st.openOverlays.playerSettings) {
             st.closeOverlay('playerSettings');
             return;
@@ -394,21 +379,7 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
           }
           const snap = st.matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
           const local = snap.robots.find((r) => r.robotId === st.selectedRobotId);
-          const deadOverlay = Boolean(
-            local &&
-              !local.isAlive &&
-              local.isOnline &&
-              !local.isRedCardEjected &&
-              snap.stage !== MatchStage.Settlement,
-          );
-          const penalty = derivePenaltyScreenState(local as ExtendedPenaltyRobotSnapshot | undefined);
-          if (
-            snap.stage === MatchStage.Settlement ||
-            deadOverlay ||
-            (penalty?.kind === 'yellow' && penalty.remainingSeconds > 0)
-          ) {
-            return;
-          }
+          if (snap.stage === MatchStage.Settlement || !local?.isAlive || playerScreenMask(snap.stage, local)) return;
           setBigMapOpen(false);
           if (st.openOverlays.playerSettings) {
             st.closeOverlay('playerSettings');
@@ -431,21 +402,7 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
           }
           const snap = st.matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
           const local = snap.robots.find((r) => r.robotId === st.selectedRobotId);
-          const deadOverlay = Boolean(
-            local &&
-              !local.isAlive &&
-              local.isOnline &&
-              !local.isRedCardEjected &&
-              snap.stage !== MatchStage.Settlement,
-          );
-          const penalty = derivePenaltyScreenState(local as ExtendedPenaltyRobotSnapshot | undefined);
-          if (
-            snap.stage === MatchStage.Settlement ||
-            deadOverlay ||
-            (penalty?.kind === 'yellow' && penalty.remainingSeconds > 0)
-          ) {
-            return;
-          }
+          if (snap.stage === MatchStage.Settlement || !local?.isAlive || playerScreenMask(snap.stage, local)) return;
           setBigMapOpen(false);
           if (st.openOverlays.playerSettings) {
             st.closeOverlay('playerSettings');
@@ -516,19 +473,13 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
 
   const snapshot = matchSnapshot ?? simMasterRuntime.session.getLatestMatchSnapshot();
   const localMatchRobot = !isSpectator ? snapshot.robots.find((r) => r.robotId === selectedRobotId) : undefined;
-  const isDeadRespawnOverlayOpen = Boolean(
-    isArenaScreen &&
-      localMatchRobot &&
-      !localMatchRobot.isAlive &&
-      localMatchRobot.isOnline &&
-      !localMatchRobot.isRedCardEjected &&
-      snapshot.stage !== MatchStage.Settlement,
-  );
+  const penaltyState = derivePenaltyScreenState(localMatchRobot);
+  const competitionBlocked = isArenaScreen && playerScreenMask(snapshot.stage, localMatchRobot, penaltyState) !== null;
   const anyModalOpen =
     roomDialogOpen || !isArenaScreen || desktopHandoffStatus !== 'idle' ||
     openOverlays.settings || openOverlays.playerSettings ||
     openOverlays.identityModal || openOverlays.touchEditor || supplyModal !== 'none' ||
-    bigMapOpen || isDeadRespawnOverlayOpen;
+    bigMapOpen || competitionBlocked;
   const localOutOfCombatSeconds = localMatchRobot?.outOfCombatSeconds ?? 0;
   const pendingDelivery = useMemo<PendingDeliveryState | null>(() => {
     if (!localMatchRobot) return null;
@@ -677,7 +628,7 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
         ? localMatchRobot.isOnline &&
           localMatchRobot.isAlive &&
           !localMatchRobot.isRedCardEjected &&
-          (localMatchRobot.screenBlockSeconds ?? 0) <= 0 &&
+          !competitionBlocked &&
           (localPowerRails?.gimbalPowerOn ?? true)
         : true),
   );
@@ -736,7 +687,7 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
     }
   }, [isSpectator, cameraMode, snapshot, membersByRobotId, spectatorObservedRobotId, effectiveSpectatorObsId]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     inputAdapter.setKeyBindings(keyBindings);
     inputAdapter.setCameraMode(cameraMode);
     inputAdapter.setSuspended(anyModalOpen || !keepCanvasOpaque);
@@ -776,6 +727,18 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
     inputAdapter.setLegStance('middle');
     inputAdapter.clearTransientInputs();
   }, [inputAdapter, selectedProfileId, selectedRobotId, activeRobotCapabilities]);
+
+  useLayoutEffect(() => {
+    if (!competitionBlocked) return;
+    const st = useAppStore.getState();
+    if (st.openOverlays.playerSettings) st.closeOverlay('playerSettings');
+    if (st.openOverlays.touchEditor) st.closeOverlay('touchEditor');
+    // A joystick drag or held trigger may have begun before the mask unmounted VT13.
+    if (st.controlSource === 'mcu') {
+      st.patchVt13State({ leftX: 0, leftY: 0, rightX: 0, rightY: 0, wheel: 0, trigger: false,
+        fn1: false, fn2: false, pause: false, pressedKeys: {} });
+    }
+  }, [competitionBlocked]);
 
   const mcuRemoteTargetRef = useRef<string>('');
   const isMcuDriver = isArenaScreen && isMcuMode && !isSpectator && selectedRobotId > 0;
@@ -849,12 +812,12 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
 
   useEffect(() => { if (!isArenaScreen) { setSupplyModal('none'); setBigMapOpen(false); } controllerRef.current?.syncOrbitMenuMode(isArenaScreen); }, [isArenaScreen]);
   useEffect(() => {
-    if (isSpectator || snapshot.stage === MatchStage.Settlement || isDeadRespawnOverlayOpen) {
+    if (isSpectator || snapshot.stage === MatchStage.Settlement || competitionBlocked) {
       setSupplyModal('none');
     } else {
       setSupplyModal((cur) => (cur === 'respawn' ? 'none' : cur));
     }
-  }, [isSpectator, snapshot.stage, snapshot.resetSequence, isDeadRespawnOverlayOpen]);
+  }, [isSpectator, snapshot.stage, snapshot.resetSequence, competitionBlocked]);
   useEffect(
     () => controllerRef.current?.bindArmorHitFeedback(selectedRobotId),
     [selectedRobotId],
@@ -956,8 +919,6 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
     [pushNotice],
   );
 
-  const penaltyState = useMemo(() => derivePenaltyScreenState(localMatchRobot as ExtendedPenaltyRobotSnapshot | undefined), [localMatchRobot]);
-
   const handleScoreEdit = useCallback(
     (target: ScoreboardEditTarget, value: number, extra?: number) => {
       const st = useAppStore.getState();
@@ -1048,10 +1009,10 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
     [],
   );
   const activeControlText = useMemo(() => formatActiveControlText(activeKeys), [activeKeys]);
-  const roomPanel = useMemo(() => <HudRoomPanel inline />, []);
+  const roomPanel = useMemo(() => <HudRoomPanel inline settingsOnly={competitionBlocked} />, [competitionBlocked]);
   const refereeConsole = useMemo(() => canManageRoom ? (
-    <HudConsole onLocateProp={(prop, team) => useAppStore.getState().commands.locatePropCamera?.(prop, team)} />
-  ) : undefined, [canManageRoom]);
+    <HudConsole refereeOnly={competitionBlocked} onLocateProp={(prop, team) => useAppStore.getState().commands.locatePropCamera?.(prop, team)} />
+  ) : undefined, [canManageRoom, competitionBlocked]);
   const activeTriggerText = useMemo(() => {
     const raw = Object.keys(activeKeys).map((c) => c.replace(/^Key|^Digit/, ''));
     return raw.join(' ');
@@ -1134,7 +1095,7 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
           freezeVisible ? 'opacity-100' : 'opacity-0'
         }`}
       />
-      {isArenaScreen && !isSpectator && selectedRobotId > 0 && openOverlays.positionIndicators && activeMarkerCamera && markerTargetRobot && (
+      {isArenaScreen && !competitionBlocked && !isSpectator && selectedRobotId > 0 && openOverlays.positionIndicators && activeMarkerCamera && markerTargetRobot && (
         <Suspense fallback={null}>
           <Robot3dMarkerOverlay
             cameraPos={activeMarkerCamera.position}
@@ -1297,7 +1258,7 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
 
           {!roomDialogOpen && (
             <GlobalTopChromeView
-              showRobotPill={!isSpectator}
+              showRobotPill={!isSpectator && !competitionBlocked}
               onOpenPlayerSettings={handleOpenPlayerSettings}
               onRobotAction={handlePlayerAction}
               onDirectParamsChange={updateDirectParams}
@@ -1305,7 +1266,7 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
             />
           )}
 
-          <div className="fixed inset-x-0 bottom-0 z-30 pointer-events-auto">
+          {!competitionBlocked && <div className="fixed inset-x-0 bottom-0 z-30 pointer-events-auto">
             <ControlHintStrip
               context="arena" cameraMode={cameraMode} isSpectator={isSpectator}
               hasSpectatorTarget={hasValidSpectatorTarget}
@@ -1318,9 +1279,9 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
               onToggleFullscreen={togglePlatformFullscreen}
               onOpenMenu={toggleArenaSettings}
             />
-          </div>
+          </div>}
 
-          {openOverlays.playerSettings && (
+          {!competitionBlocked && openOverlays.playerSettings && (
             <Suspense fallback={null}>
               <PlayerSettingsPanelView
                 isOpen={openOverlays.playerSettings}
@@ -1341,7 +1302,7 @@ export function ArenaViewport({ blockingSplash = false, roomDialogOpen = false }
             </Suspense>
           )}
 
-          {showTouchControls && !openOverlays.touchEditor && (
+          {!competitionBlocked && showTouchControls && !openOverlays.touchEditor && (
             <Suspense fallback={null}>
               <MobileTouchControls
                 inputAdapter={inputAdapter}

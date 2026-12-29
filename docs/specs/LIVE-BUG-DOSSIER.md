@@ -229,6 +229,7 @@
 26. **F5 刷新失忆 & 跨页签误入旧对局（三层存储架构）**：旧版把活跃赛场写入全局 `localStorage` 导致新开首页直接跳进旧对局，又在启动时用 `useAppStore` 默认值覆盖 `AudioManager`/`OfflineLogger` 已落盘配置导致静音与日志级别一刷新就还原，且画质/键位/灵敏度/示波器通道未持久化 → **举一反三**：严格执行三层解耦（永久身份层豁免清缓存与升级；同步用户偏好层 `simmaster.prefs.v1` 在 `t=0ms` 同步水合并在同版 F5 全部保活；单页签临时会话层仅走 `sessionStorage` + 导航类型门禁，版本更新清旧态退回主菜单）。
 27. **首屏 3D 启动期抢先切图黑屏 & 能量机关待机停转**：热刷新首屏 `backendReady` 未就绪时抢切 `3V3` 曾导致切图请求被丢弃、画布永久黑屏；首页 7V7 能量机关曾硬编码 `powerRuneAngleRad: 0` → **举一反三**：启动未就绪时的切图请求须入队并在就绪瞬间自动消费；所有场地道具在首页巡航、待命、正赛、暂停、结算 5 态下的旋转与灯效须 1:1 对齐 2027 手册与原版 `PropState`。
 28. **联机客机复活卡片点击买活/免费复活永久卡死 & 非比赛态离线残留占用槽位**：`ArenaViewport.handlePlayerAction` 曾直接调本地 `session.sendPlayerAction()` 绕过 `RuntimeCommandRegistrar` 与 `multiplayer.sendPlayerActionIntent`（全仓零调用），客机点击「买活 / 免费复活」仅改本地裁判并瞬间被房主 `authoritativeMatchTick` 覆写回阵亡；同时 `anyModalOpen` 漏判阵亡复活态导致指针锁未释放、`beginRespawnState` 阈值 `> 0` 与 UI `<= 0.05` 错配、待命阶段免费复活被 10s 锁死、`RespawnCardModal` 全屏遮罩拦截 `HudConsole`/记分牌点击，且非比赛阶段离线未把 `participated` 复位回「未参战」 → **举一反三**：所有局内玩家指令（买活、免费复活、补弹、远程回血、能量机关、性能切换）必须统一经 `commands.sendPlayerAction` 路由（客机发 `PlayerActionReq` 至房主权威执行并立即广播 `MatchTick`，房主/单机本地执行并同步 Store）；所有状态驱动浮层（复活卡、补给、远程兑换、结算）在阵亡/复活/暂停/结算/登出观战/切图/重置 7 个边界都须真实端到端回归测试，严禁只测单层桩函数。
+28a. **地图假关闭与全宽透明复活层**：房规枚举的零值可能被 Proto3 省略，解码须等同关闭。小地图、大地图、键鼠入口共用同一参赛/观众判定，关图不写个人偏好。遮挡按本人席位判定，切换时同时清理已开地图、战况悬浮层和持续输入。全屏背景不接管指针，仅卡片本体可点击。用 `elementFromPoint` 分别核对卡片同一高度的空白、裁判按钮、左右设置及精调输入框，再验证 `F1` / `Y`。
 
 ---
 

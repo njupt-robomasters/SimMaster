@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { SM_THEME } from './arenaTheme';
 
+export const MOUSE_STRIP_HEIGHT = 50;
+
 /** Exact 16 official RoboMaster VT13 keyboard control keys transmitted to the robot. */
 export const OFFICIAL_VT13_KEYS = [
   'Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F',
@@ -169,7 +171,7 @@ export const OfficialMouseInputStrip = React.memo(function OfficialMouseInputStr
   return (
     <div
       className={`pointer-events-none select-none flex items-center justify-between gap-2 px-1 py-0.5 ${className}`}
-      style={{ width, height: 50 }}
+      style={{ width, height: MOUSE_STRIP_HEIGHT }}
       data-official-mouse-strip
     >
       {/* Left: Official dual-row 触发 / 控制 bars (blank when idle) */}

@@ -12,7 +12,7 @@ const OFFICIAL_RED = '#E63946';
 const OFFICIAL_RED_BRIGHT = '#FF4655';
 const OFFICIAL_BLUE = '#1FA4F5';
 const OFFICIAL_BLUE_BRIGHT = '#28B2FF';
-import { OfficialMouseInputStrip } from '@/ui/arena/OfficialMouseInputStrip';
+import { MOUSE_STRIP_HEIGHT, OfficialMouseInputStrip } from '@/ui/arena/OfficialMouseInputStrip';
 
 /** Official RoboMaster 2026 Student Client minimap dimensions (`28:15` aspect = `1.869:1`). */
 export const OFFICIAL_MINIMAP_WIDTH = 400;
@@ -25,6 +25,7 @@ export interface MinimapOverlayProps {
   snapshot: MatchSnapshot;
   viewerTeam: TeamSide;
   minimapVisibility: MinimapVisibilityMode;
+  controlsOnly?: boolean;
   robots: readonly MinimapRobotPose[];
   observerPose?: { x: number; y: number; yawRad: number };
   pings?: readonly MinimapPing[];
@@ -120,7 +121,7 @@ function drawRmucTerrainFallback(ctx: CanvasRenderingContext2D, rect: ReturnType
  * with unobtrusive corner collapse control and zero bulky title-bar chrome.
  */
 export function MinimapOverlay({
-  rightDockSlot, bottomDockSlot, mouseInput, showMouseStrip = true, hudScale, embedded = false,
+  rightDockSlot, bottomDockSlot, mouseInput, showMouseStrip = true, hudScale, embedded = false, controlsOnly = false,
   collapsed: controlledCollapsed, defaultCollapsed = false, onCollapsedChange,
   canvasWidth = OFFICIAL_MINIMAP_WIDTH, ...mapProps
 }: MinimapOverlayProps) {
@@ -139,11 +140,16 @@ export function MinimapOverlay({
   const minimapBody = (
     <div className="flex flex-col items-end gap-[6px]">
       {rightDockSlot && <div className="pointer-events-auto">{rightDockSlot}</div>}
-      {mode !== MinimapVisibilityMode.Off && (
+      {/* Keep the console under the pointer as the competition surface disappears. */}
+      {mode !== MinimapVisibilityMode.Off && (controlsOnly ? (
+        <div aria-hidden style={{ height: collapsed ? 28 : (mapProps.canvasHeight ?? OFFICIAL_MINIMAP_HEIGHT) + 2 }} />
+      ) : (
         <InteractiveMinimap {...mapProps} minimapVisibility={mode} canvasWidth={canvasWidth}
           collapsed={collapsed} onCollapsedChange={setCollapsed} />
-      )}
-      {bottomDockSlot ? (
+      ))}
+      {controlsOnly ? (
+        hasBottomStrip && <div aria-hidden style={{ height: MOUSE_STRIP_HEIGHT }} />
+      ) : bottomDockSlot ? (
         <div className="pointer-events-auto">{bottomDockSlot}</div>
       ) : !embedded && showMouseStrip ? (
         <OfficialMouseInputStrip
@@ -160,7 +166,7 @@ export function MinimapOverlay({
   );
 
   if (embedded) return minimapBody;
-  const bottomOffset = hasBottomStrip ? Math.max(42, Math.round((OFFICIAL_MINIMAP_BOTTOM_PX - 50) * scale)) : Math.max(42, Math.round(OFFICIAL_MINIMAP_BOTTOM_PX * scale));
+  const bottomOffset = hasBottomStrip ? Math.max(42, Math.round((OFFICIAL_MINIMAP_BOTTOM_PX - MOUSE_STRIP_HEIGHT) * scale)) : Math.max(42, Math.round(OFFICIAL_MINIMAP_BOTTOM_PX * scale));
   return (
     <div className="pointer-events-none fixed z-20" style={{ right: Math.round(OFFICIAL_MINIMAP_RIGHT_PX * scale), bottom: bottomOffset, transform: `scale(${scale})`, transformOrigin: 'bottom right' }} data-official-minimap-dock>
       {minimapBody}

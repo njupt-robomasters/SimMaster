@@ -263,7 +263,6 @@ describe('HUD-EXEMPT-FIX-B + D6/D7/D10/D11/D12 Parity Tests', () => {
     const respawnHtml = renderToStaticMarkup(
       React.createElement(RespawnCardModal, {
         is7v7: true,
-        isDeadOverlay: true,
         timedRespawn: true,
         respawnCost: 180,
         respawnRemaining: 8,

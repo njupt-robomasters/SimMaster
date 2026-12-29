@@ -17,6 +17,7 @@ import type { RosterSlotMeta } from '../hudUtils';
 import type { AnchorPos } from './scoreboardHelpers';
 
 export interface RobotContextMenuState {
+  refereeOnly?: boolean;
   meta: RosterSlotMeta;
   pos: AnchorPos;
 }
@@ -128,7 +129,7 @@ export function RobotPrecisionRefereeMenu({
               </span>
             ) : null}
           </div>
-          <div className="truncate text-[10.5px] text-[#8FA8C6]">{statusText}</div>
+          {!ctxMenu.refereeOnly && <div className="truncate text-[10.5px] text-[#8FA8C6]">{statusText}</div>}
         </div>
         <button
           type="button"
@@ -307,7 +308,7 @@ export function RobotPrecisionRefereeMenu({
       </div>
 
       {/* Room member management */}
-      {(member || onMemberAction) && (
+      {!ctxMenu.refereeOnly && (member || onMemberAction) && (
         <div className="mt-2 grid grid-cols-2 gap-1.5 border-t border-[#22344D] pt-2">
           <button
             type="button"

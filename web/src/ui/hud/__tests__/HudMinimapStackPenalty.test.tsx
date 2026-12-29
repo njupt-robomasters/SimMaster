@@ -596,7 +596,7 @@ describe('3. Official Yellow Card (YellowWarningMask) & Red Card Grayscale (Serv
     expect(dualMarkup).toContain('>5s<');
     expect(dualMarkup).not.toContain('<svg');
 
-    // Yellow card renders inside ArenaHudRoot below ALL HUD layers (including Reticle/Telemetry), occluding ONLY 3D/CustomUI
+    // A seated manager keeps the simulator controls, never live competition HUD elements.
     const host = mount(
       <I18nProvider language="zh-CN" loadDictionary={async () => ({})}>
         <ArenaHudRoot
@@ -624,7 +624,7 @@ describe('3. Official Yellow Card (YellowWarningMask) & Red Card Grayscale (Serv
           localRobotId={3}
           cameraMode={1}
           minimapVisibility={2}
-          canManageRoom={false}
+          canManageRoom
           renderStats={BASE_RENDER_STATS}
           perf={BASE_PERF}
           penaltyState={{
@@ -654,12 +654,13 @@ describe('3. Official Yellow Card (YellowWarningMask) & Red Card Grayscale (Serv
     );
     expect(penaltyEl!.textContent).not.toContain('3.0s');
 
-    // All HUD controls & FPV Reticle stay mounted & clickable ON TOP of z-[8] viewport mask; Custom UI occluded
     expect(host.querySelector('[data-hud-console]')).not.toBeNull();
-    expect(host.querySelector('[data-official-minimap-dock]')).not.toBeNull();
-    expect(host.querySelector('[data-bottom-left-status-panel]')).not.toBeNull();
-    expect(host.querySelector('[data-under-gold-stack="true"]')).not.toBeNull();
-    expect(host.querySelector('[data-heat-reticle-canvas="true"]')).not.toBeNull();
+    expect(host.querySelector('[data-referee-controls]')).not.toBeNull();
+    expect(host.querySelector('[data-official-scoreboard]')).toBeNull();
+    expect(host.querySelector('[data-official-minimap-frameless]')).toBeNull();
+    expect(host.querySelector('[data-bottom-left-status-panel]')).toBeNull();
+    expect(host.querySelector('[data-under-gold-stack="true"]')).toBeNull();
+    expect(host.querySelector('[data-heat-reticle-canvas="true"]')).toBeNull();
     expect(host.querySelector('canvas[aria-label="0x0301 Custom UI"]')).toBeNull();
   });
 

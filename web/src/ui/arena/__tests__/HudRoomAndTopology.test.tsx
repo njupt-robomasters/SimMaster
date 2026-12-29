@@ -177,6 +177,23 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     expect(localBadge.className).toContain('#2ECC71');
   });
 
+  it('keeps only settings accessible when the local competition screen is blocked', () => {
+    const host = mountElement(<HudRoomPanel inline defaultExpanded />);
+    expect(document.querySelector('[data-member-row]')).not.toBeNull();
+    act(() => { root!.render(<HudRoomPanel inline settingsOnly />); });
+    expect(document.querySelector('[data-room-tab="members"], [data-room-tab="formation"], [data-member-row], [data-mesh-topology-window]')).toBeNull();
+    const trigger = host.querySelector('[data-room-capsule-trigger]')!;
+    expect(trigger.textContent).not.toContain('参战');
+    expect(document.querySelector('[data-room-popover]')!.textContent).toContain('小地图可见性');
+    clickEl(trigger);
+    expect(document.querySelector('[data-room-popover]')).toBeNull();
+    clickEl(trigger);
+    expect(document.querySelector('[data-room-tab="settings"]')).not.toBeNull();
+    act(() => { root!.render(<HudRoomPanel inline />); });
+    expect(document.querySelector('[data-room-tab="members"]')).not.toBeNull();
+    expect(document.querySelector('[data-room-tab="settings"]')!.getAttribute('data-tab-active')).toBe('true');
+  });
+
   it('syncs all native fairness controls live for solo owner and enforces strict read-only gating for regular multiplayer peers', () => {
     const ruleSpy = vi.fn<(rules: LobbyRules) => void>();
     useAppStore.getState().registerCommands({ updateLobbyRules: ruleSpy });

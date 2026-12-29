@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Settings } from 'lucide-react';
+import { useI18n } from '@/i18n';
 import {
   DEFAULT_BLUE_3V3_FORMATION,
   DEFAULT_RED_3V3_FORMATION,
@@ -100,6 +102,7 @@ export interface HudRoomPanelProps {
   defaultTab?: RoomPanelTabId;
   defaultTopologyOpen?: boolean;
   inline?: boolean;
+  settingsOnly?: boolean;
   className?: string;
 }
 
@@ -122,8 +125,11 @@ export function HudRoomPanel({
   defaultTab = 'members',
   defaultTopologyOpen = false,
   inline = false,
+  settingsOnly = false,
   className = '',
 }: HudRoomPanelProps) {
+  const { language } = useI18n();
+  const settingsLabel = language === 'en-US' ? 'Room settings' : '房间设置';
   const activeSession = sessionProp ?? simMasterRuntime.session;
   const activeMultiplayer = multiplayerProp ?? simMasterRuntime?.multiplayer;
   const scale = useHudScale();
@@ -142,7 +148,11 @@ export function HudRoomPanel({
     (s) => s.openOverlays.playerSettings || s.openOverlays.settings || s.openOverlays.identityModal
   );
 
-  const [expanded, setExpanded] = useState(defaultExpanded), [activeTab, setActiveTab] = useState<RoomPanelTabId>(defaultTab);
+  const [expanded, setExpanded] = useState(defaultExpanded), [selectedTab, setActiveTab] = useState<RoomPanelTabId>(defaultTab);
+  const activeTab = settingsOnly ? 'settings' : selectedTab;
+  useEffect(() => {
+    if (settingsOnly && expanded) setActiveTab('settings');
+  }, [settingsOnly, expanded]);
   const [topologyOpen, setTopologyOpen] = useState(defaultTopologyOpen), [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [selectedPeerId, setSelectedPeerId] = useState<string | null>(null), [hoveredPeerId, setHoveredPeerId] = useState<string | null>(null);
   const [remarkDraft, setRemarkDraft] = useState(() => identity?.displayName ?? '');
@@ -776,10 +786,11 @@ export function HudRoomPanel({
       <ArenaChamferFrame cutSize={10} accentEdge="top" accentColor={SM_THEME.blue} showBrackets className="w-full flex flex-col p-[13px]" style={{ maxHeight: 'calc(100vh - 92px)' }}>
         <RoomPopoverHeader
           activeTab={activeTab} onTabChange={setActiveTab}
+          settingsTitle={settingsOnly ? settingsLabel : undefined}
           onClose={() => setExpanded(false)}
         />
-        <RoomMigrationBanner migration={migration} />
-        {guestConnectionBanner}
+        {!settingsOnly && <RoomMigrationBanner migration={migration} />}
+        {!settingsOnly && guestConnectionBanner}
         <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 [scrollbar-width:thin]">
           {activeTab === 'members' ? (
             <div className="space-y-2">
@@ -826,12 +837,22 @@ export function HudRoomPanel({
 
   return (
     <div ref={triggerRef} style={containerStyle} className={`pointer-events-none flex flex-col items-start gap-1.5 select-none ${className}`} data-hud-room-panel>
-      <RoomCapsuleTrigger
-        expanded={expanded} canManageRoom={canManageRoom} hasRoom={Boolean(currentRoom)}
-        capsuleTitle={capsuleTitle} roomCode={roomCode} copiedKey={copiedKey}
-        playerCount={playerCount} specCount={specCount} roleBadgeText={roleBadgeText}
-        onToggle={() => setExpanded((v) => !v)} onCopyCode={() => { if (roomCode) void copyValue(roomCode, 'capsule', '房间号'); }}
-      />
+      {settingsOnly ? (
+        <button
+          type="button" data-room-capsule-trigger aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+          className="pointer-events-auto flex h-9 cursor-pointer items-center gap-2 rounded-md border border-sky-400/30 bg-slate-950/80 px-3 text-xs font-semibold text-slate-100 hover:border-sky-400 hover:text-white"
+        >
+          <Settings size={15} />{settingsLabel}
+        </button>
+      ) : (
+        <RoomCapsuleTrigger
+          expanded={expanded} canManageRoom={canManageRoom} hasRoom={Boolean(currentRoom)}
+          capsuleTitle={capsuleTitle} roomCode={roomCode} copiedKey={copiedKey}
+          playerCount={playerCount} specCount={specCount} roleBadgeText={roleBadgeText}
+          onToggle={() => setExpanded((v) => !v)} onCopyCode={() => { if (roomCode) void copyValue(roomCode, 'capsule', '房间号'); }}
+        />
+      )}
       {popoverContent && (typeof document !== 'undefined' && document.body ? createPortal(popoverContent, document.body) : popoverContent)}
       <MeshTopologyWindow
         open={showTopology && topologyOpen} model={topologyModel}

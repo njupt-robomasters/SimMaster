@@ -827,7 +827,6 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
     const respawnHtml = renderToStaticMarkup(
       React.createElement(RespawnCardModal, {
         is7v7: true,
-        isDeadOverlay: true,
         timedRespawn: true,
         respawnCost: 180,
         respawnRemaining: 8,

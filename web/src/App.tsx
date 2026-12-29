@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import type { AssetLoadProgress } from '@/contracts';
+import { playerScreenMask } from '@/app/runtime/PlayerScreen';
 import { I18nProvider, useI18n, loadLanguageDictionary, type SupportedLanguage } from '@/i18n';
 import { AssetLoadingOverlay, assetManager } from '@/assets';
 import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
@@ -98,9 +99,11 @@ async function loadCoreDictionary(language: SupportedLanguage): Promise<Record<s
 
 function SimMasterShell() {
   const screen = useAppStore((s) => s.screen);
-  const isLoggedInRobot = useAppStore(
-    (s) => s.selectedTeam !== 'spectator' && s.selectedRobotId > 0,
-  );
+  const showRobotTools = useAppStore((s) => {
+    if (s.selectedTeam === 'spectator' || s.selectedRobotId <= 0) return false;
+    const snap = s.matchSnapshot;
+    return !snap || !playerScreenMask(snap.stage, snap.robots.find(r => r.robotId === s.selectedRobotId));
+  });
   const isMcuVt13DockEligible = useAppStore(
     (s) =>
       s.screen === 'arena' &&
@@ -571,9 +574,9 @@ function SimMasterShell() {
       {/* Global Overlays & Diagnostics */}
       {!roomDialogOpen && sharedOverlays}
       <Suspense fallback={null}>
-        {(openOverlays.vt13 || isMcuVt13DockEligible) && isLoggedInRobot && <Vt13Overlay />}
-        {openOverlays.oscilloscope && isLoggedInRobot && <OscilloscopeOverlay />}
-        {openOverlays.positionIndicators && isLoggedInRobot && <PositionIndicatorsOverlay />}
+        {(openOverlays.vt13 || isMcuVt13DockEligible) && showRobotTools && <Vt13Overlay />}
+        {openOverlays.oscilloscope && showRobotTools && <OscilloscopeOverlay />}
+        {openOverlays.positionIndicators && showRobotTools && <PositionIndicatorsOverlay />}
         {openOverlays.touchEditor && (
           <TouchLayoutEditor
             open={openOverlays.touchEditor}

@@ -172,16 +172,15 @@ function OfficialCrimsonPenaltyPlaque({
 }
 
 /**
- * Viewport-only Official Penalty Overlay (`z-[8]`, `pointer-events-none`):
- * - Strictly below all HUD layers (`HeatReticleCanvas` z-10, `TopScoreboardBar` / `BottomLeftStatusPanel`
- *   / `HudConsole` / `MinimapOverlay` / right-click referee menus at z-20+) so HUD stays 100% visible & clickable.
+ * ArenaHudRoot removes competition data during a yellow warning. The warning and
+ * respawn surfaces leave pointer handling to the simulator controls and the card itself.
  * - Yellow Card (`YellowWarningMask`): dark crimson vignette over 3D/FPV + floating `${R|B}${slot}违规`
  *   headline (omitted on dual yellow) + 584x144 plaque (`黄牌警告` / `双方黄牌`) + integer countdown.
  * - Red Card (`ServerKillMask`): grayscale-only FPV filter (`backdropFilter: 'grayscale(1)'`, transparent
  *   background with ZERO opaque blackout) + compact 584x144 `罚下` plaque.
  */
 export function PenaltyScreen({ penalty }: PenaltyScreenProps) {
-  if (!penalty) return null;
+  if (!penalty || (penalty.kind === 'yellow' && penalty.remainingSeconds <= 0)) return null;
 
   if (penalty.kind === 'red') {
     return (

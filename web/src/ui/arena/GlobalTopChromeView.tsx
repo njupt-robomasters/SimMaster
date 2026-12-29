@@ -137,14 +137,14 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
 
   useEffect(() => {
     if (activePopover === 'none') return;
-    if (blockingModalOpen) {
+    if (blockingModalOpen || (!showRobotPill && activePopover === 'sim')) {
       setPopover('none');
       return;
     }
     if (systemPreferencesOpen && !rootRef.current?.closest('[data-system-preferences-page]')) {
       setPopover('none');
     }
-  }, [activePopover, blockingModalOpen, systemPreferencesOpen]);
+  }, [activePopover, blockingModalOpen, systemPreferencesOpen, showRobotPill]);
 
   useEffect(() => {
     if (activePopover === 'none') return;
@@ -393,7 +393,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
         </div>
       )}
 
-      {activePopover === 'sim' && (
+      {showRobotPill && activePopover === 'sim' && (
         <div className="pointer-events-auto">
           <QuickSimPopover
             maxHeightPx={maxPopoverHeightPx}
