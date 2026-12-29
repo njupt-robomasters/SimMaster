@@ -1,8 +1,9 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import type { AssetLoadProgress } from '@/contracts';
-import { I18nProvider, loadLanguageDictionary, type SupportedLanguage } from '@/i18n';
+import { I18nProvider, useI18n, loadLanguageDictionary, type SupportedLanguage } from '@/i18n';
 import { AssetLoadingOverlay, assetManager } from '@/assets';
 import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
+import { webGpuRecoveryReason } from '@/app/WebGpuRecovery';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { useAppStore } from '@/store';
 import { ControlLeaseBanner, ToastStack } from '@/ui/common';
@@ -114,6 +115,15 @@ function SimMasterShell() {
   const [loadProgress, setLoadProgress] = useState<AssetLoadProgress | null>(
     () => simMasterRuntime.getLastLoadProgress?.() ?? null,
   );
+
+  const { t } = useI18n();
+  const recoveryShown = React.useRef(false);
+  useEffect(() => {
+    const reason = webGpuRecoveryReason();
+    if (!reason || recoveryShown.current || !bootDecision || shouldDisplaySplash(bootDecision, loadProgress)) return;
+    recoveryShown.current = true;
+    useAppStore.getState().pushToast('warning', t(`gpu.recovery.${reason}`), 7000, 'gpu:recovery');
+  }, [bootDecision, loadProgress, t]);
 
   const handleOpenSystemPreferences = useCallback(() => {
     useAppStore.getState().openSystemPreferences();

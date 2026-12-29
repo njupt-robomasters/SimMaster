@@ -43,6 +43,10 @@ describe('WebGPU process recovery', () => {
     const webGpuAttempt = vi.fn(() => true);
     vi.stubGlobal('window', { simmasterDesktop: { isElectron: true, webGpuAttempt, webGpuRecovery: reason } });
     const { beginWebGpuAttempt, retryWebGpu, webGpuRecoveryReason } = await import('../WebGpuRecovery');
+    const { initialWebBackend } = await import('@/app/WebGpuRecovery');
+    expect(initialWebBackend()).toBe('three-webgl2');
+    expect(initialWebBackend('three-webgpu')).toBe('three-webgl2');
+    expect(initialWebBackend('render-shm')).toBe('three-webgl2');
     expect(webGpuRecoveryReason()).toBe(reason);
     expect(beginWebGpuAttempt()).toBeNull();
     expect(webGpuAttempt).not.toHaveBeenCalled();
@@ -51,6 +55,8 @@ describe('WebGPU process recovery', () => {
     expect(beginWebGpuAttempt()).toBeNull();
     expect(retryWebGpu()).toBe(true);
     expect(webGpuAttempt).toHaveBeenLastCalledWith('retry', 0);
+    expect(initialWebBackend()).toBe('three-webgpu');
+    expect(initialWebBackend('three-webgl2')).toBe('three-webgl2');
     expect(webGpuRecoveryReason()).toBeNull();
     expect(beginWebGpuAttempt()).not.toBeNull();
     expect(webGpuAttempt).toHaveBeenLastCalledWith('begin', 1);
