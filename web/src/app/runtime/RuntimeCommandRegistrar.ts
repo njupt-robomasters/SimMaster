@@ -1,3 +1,4 @@
+import { transferredSeatHandler } from './TransferredSeat';
 import {
   MatchStage,
   getDefaultLobbyRulesForMode,
@@ -1571,6 +1572,7 @@ export function bindMultiplayerStoreSync(
   if (session) activeRegisteredSession = session;
   let lastSurfacedError: string | null = null;
   let lastSyncedRoomArenaKey: string | null = null;
+  const transferSeat = transferredSeatHandler(multiplayer);
 
   const findLocalMember = (snap: MultiplayerSnapshot) => {
     const peerId = multiplayer.getSelfPeerId?.();
@@ -1758,7 +1760,9 @@ export function bindMultiplayerStoreSync(
         source: 'webrtc-public',
         lastSeenMs: Date.now(),
       });
+      transferSeat(mpSnap, selfMember, activeSession);
     } else if (mpSnap.status === 'idle' || !mpSnap.roomId) {
+      transferSeat(mpSnap);
       lastSyncedRoomArenaKey = null;
       s.setCurrentRoom(null);
       if (mpSnap.status === 'error' && s.screen === 'arena') s.setScreen('lobby');

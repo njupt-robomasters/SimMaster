@@ -1962,6 +1962,7 @@ export class WebLocalSession implements ISimulationSession {
     profileId?: string,
     cameraMode?: CameraMode,
     roomProfile?: string,
+    transferredPose?: RemoteRobotMotionTarget,
   ): Promise<void> {
     if (isReservedAerialSeat(robotId)) return;
     const token = ++this.transitionToken;
@@ -2006,10 +2007,12 @@ export class WebLocalSession implements ISimulationSession {
     const currentPrevRobotId = this.localRobotId;
     const currentPrevIsSpectator = this.isSpectator;
     const existingAllStates = this.physics.getAllRobotStates();
-    const existingLocalState =
+    const inherited = transferredPose?.robotId === nextRobotId && transferredPose.position && transferredPose.orientation
+      ? { ...transferredPose, position: transferredPose.position, orientation: transferredPose.orientation } : undefined;
+    const existingLocalState = inherited ?? (
       currentPrevRobotId === nextRobotId && !currentPrevIsSpectator
         ? this.physics.getRobotState(nextRobotId)
-        : null;
+        : null);
 
     if (currentPrevRobotId > 0 && currentPrevRobotId !== nextRobotId) {
       this.lastShotSpeedByRobot.delete(currentPrevRobotId);
@@ -2102,6 +2105,10 @@ export class WebLocalSession implements ISimulationSession {
       this.physics.activateLocalRobot(nextRobotId, nextManifest, targetSpawn);
     }
     this.physics.setExternalLocalPose(null, this.controlSource === 'mcu');
+    if (inherited) {
+      this.physics.getFallbackWorld().setRobotPoseDirect(nextRobotId, inherited.position, inherited.orientation,
+        inherited.joints, inherited.linearVelocity, inherited.angularVelocity);
+    }
 
     const localRef = this.referee
       .getSnapshot()
