@@ -20,6 +20,12 @@
 - 导出时用独立的只读事务扫描一次已提交记录。先预热索引，再在另一个连接清空存储，核对 ZIP 的真实零值。事务打开失败、请求异常、成功回调后事务中止或记录损坏时都应标为读取失败，禁止在导出时修复磁盘记录。
 - 合并引擎日志时逐文件扫描 WebSocket 子协议、配对口令、命令行参数、用户主目录与私网地址。动态键也需替换，多条路由独立保留。用单字符昵称、含空格的昵称验证字段名与跨文件别名保持一致。离房后当前链路应为 `n/a`，匿名历史留在采样窗。
 
+## 2026-12-30 CI 路径过滤与产物复用
+
+- **先排除文档再逐路径判定。** 多个模式按任一匹配时，独立否定模式会命中几乎所有无关文件。用 `git diff --no-renames --name-only -z` 同时保留移动前后两侧，覆盖删除、中文、换行和跨域重命名。PR 从合并基点比较，推送从前一提交比较。
+- **用同一批产物验收。** 桌面与预览使用 `--require-built` 检查 Web 版本戳，缺失或过期即失败。原生构建、测试与打包留在同一个 RID 运行器，保留隐藏文件、执行权限和符号链接。独立引擎和桌面须共享同一份 QEMU 源码指纹，按 RID 分开归档以免汇总覆盖。
+- **用已验收的 Git 树判断重复打包。** 合入时提交 SHA 可能改变。仅信任同仓成功 PR 流水线的有效验收记录，识别工作流路径可能带有的 `@ref` 后缀。记录缺失或查询失败时重新打包，标签发版始终独立构建。
+
 ## 2026-12-29 前进时车体定格与 TPV 回抽
 
 - 对 7V7 轮腿按住 W，先确认 VT13 起立和水平速度超过 0.5 m/s。按实际提交帧统计位移小于 0.1 mm 的比例、位移与速度的分位数，再看车体减锚点的逐帧变化。同时记录实际 rAF、步进次数、Worker 忙和回包、WS 到达间隔。高画质漏拍时，单列低画质达到目标刷新率的对照。
@@ -68,7 +74,7 @@
 
 - **子项目可单独启用严格编译。** Linux 打包时，固定版 libfdt 用可写指针接收只读字符串的 `memchr` 结果，遇到保留 `const` 的系统头就会失败。应保留分隔符的只读限定和 `strtoul` 的可写尾指针，保留警告等级。让修补脚本同时验证全新解包、增量重编与对应源码包。
 
-- **pnpm `side-effects-cache` 跨环境变量污染**：`ELECTRON_SKIP_BINARY_DOWNLOAD=1 pnpm install` 若未禁写副作用缓存，会把「跳过下载 Electron 的空结果」存入共享 pnpm store，导致同 lockfile 下后续 `setup desktop` 或 Linux 桌面打包复用到空结果而缺少 `desktop/node_modules/electron/dist`。全仓所有带跳过标志的 Web 安装（`SimMaster.ps1`/`SimMaster.sh`、`_build-web.yml`、`pr-preview.yml`）须带 `--config.side-effects-cache=false`，桌面安装须校验并在缺失 `electron/dist` 时补跑 `install.js`；海外 GitHub Runner 安装 Electron 显式覆盖走官方源以避开 `.npmrc` 国内镜像跨洋回源；原生二进制缓存 key 须包含 Runner 系统镜像版本（`ImageOS`）防 glibc/ABI 漂移。
+- **隔离 pnpm 的副作用缓存。** 跳过 Electron 下载的空安装结果可能污染同一 lockfile 下的桌面安装。`SimMaster.ps1`、`SimMaster.sh` 和 `_build-web.yml` 凡设置 `ELECTRON_SKIP_BINARY_DOWNLOAD=1`，必须同时传入 `--config.side-effects-cache=false`。`_preview-web.yml` 直接使用 Web 产物。`_build-native.yml` 通过官方源安装 Electron，检查 `desktop/node_modules/electron/dist`，缺失时补跑 `install.js`。原生二进制缓存键需包含运行器镜像 `ImageOS`，防止 glibc 与 ABI 漂移。
 
 ## 2026-12-28 MCU 双后端、固件与 USB
 

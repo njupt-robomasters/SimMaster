@@ -79,9 +79,9 @@ sequenceDiagram
   Peer->>Relay: 加入信令频道 (simmaster/v1/sig/<roomHash>/*)
   Host->>STUN: 收集 host / srflx / relay ICE 候选
   Peer->>STUN: 收集 host / srflx / relay ICE 候选
-  Host<-->Relay: W3C Perfect Negotiation (Offer / Answer / Trickle-ICE)
-  Peer<-->Relay: W3C Perfect Negotiation (Offer / Answer / Trickle-ICE)
-  Host<==>Peer: WebRTC P2P (ch0-pose / ch1-state / ch2-combat / ch3-control, Proto3 0.13.0)
+  Host<<-->>Relay: W3C Perfect Negotiation (Offer / Answer / Trickle-ICE)
+  Peer<<-->>Relay: W3C Perfect Negotiation (Offer / Answer / Trickle-ICE)
+  Host<<->>Peer: WebRTC P2P (ch0-pose / ch1-state / ch2-combat / ch3-control, Proto3 0.13.0)
   Note over Host,Peer: 房主维护权威时钟与 (authorityEpoch, metaVersion, arenaEpoch)<br/>本机算力慢仅降速本车，严禁拖慢全场
 ```
 
@@ -90,17 +90,26 @@ sequenceDiagram
 ## 3. 开发协作、路径过滤 CI 与预览/发布闭环
 
 ```mermaid
-flowchart LR
-  Dev["开发 AI / 贡献者<br/>(功能分支)"] -->|"本地同源校验<br/>./SimMaster.sh ci web"| Push["git push origin <branch>"]
-  Push --> PR["Pull Request (Closes #xx)"]
-  PR --> Filter["ci.yml 路径过滤（调用 _build-*.yml）"]
-  Filter -->|"web/desktop/scripts/proto"| WebCI["Web & Desktop CI (~2m)<br/>node scripts/ci-check.mjs --profile web"]
-  Filter -->|"backend/.NET/proto"| EngCI["Engine .NET 8 CI (~3m)<br/>Win + Linux"]
-  Filter -->|"backend/render"| RtCI["Render C++17 CI<br/>源码哈希二进制缓存 (~15s 命中)"]
-  PR -->|"pr-preview.yml（同仓 PR）"| Prev["CF Pages 短哈希网页预览<br/>+ 桌面/后端改动或 package-preview 标签打 Win/Linux ZIP"]
-  Prev -->|"原地更新 PR 评论"| URL["短哈希预览 URL + 临时桌面 Artifact"]
-  URL --> Review["维护者实测预览 + 独立审稿"]
-  Review -->|"不满意：原地追加 commit"| Push
-  Review -->|"通过：维护者合入 master"| Master["master（自动更新 master.simmaster.pages.dev）"]
-  Master -->|"维护者同意打 v* Tag"| Rel["release.yml（复用 _build-*.yml / _package-desktop.yml）<br/>→ GitHub Release + preview/根域名 CF Pages"]
+flowchart TD
+  Local["功能分支本地验证<br/>./SimMaster.sh ci web"] --> Push["推送功能分支<br/>不触发云端构建"]
+  Push --> PR["面向 master 的 PR"]
+  PR --> CI["ci.yml · ci-path-filter.mjs<br/>逐路径分域，计算依赖"]
+  Master["master 推送"] --> CI
+  Manual["workflow_dispatch 手动全量验证"] --> CI
+  CI -->|"纯文档"| Gate["CI Gate<br/>检查所有已选任务"]
+  CI -->|"Web 或打包依赖"| Web["_build-web.yml<br/>测试后共享 Web 产物与版本戳"]
+  CI -->|"Engine、render 或 MCU"| Native["_build-native.yml<br/>Windows x64 · Linux x64 · macOS arm64"]
+  Web -->|"同仓 PR 或 master 改动 Web"| Preview["_preview-web.yml<br/>Pages 短哈希快照或 master 预览"]
+  Web -->|"打包时复用"| Native
+  Native -->|"按需打包，同树验收有效则跳过"| Packages["桌面、独立引擎和对应 QEMU 源码"]
+  Preview -->|"同仓 PR"| Comment["原地更新预览地址与产物链接"]
+  Packages -.->|"同仓 PR"| Comment
+  Web --> Gate
+  Native --> Gate
+  Preview --> Gate
+  Comment --> Gate
+  Gate -->|"PR 验收与审阅通过"| Merge["维护者合入 master"]
+  Merge -->|"经批准打 v* 标签"| Release["release.yml 独立洁净构建<br/>_build-web.yml + _build-native.yml"]
+  Release --> Verify["1 份 Web + 3 份桌面 + 3 份独立引擎 + 3 份 QEMU 源码<br/>核对 10 份 ZIP 与 SHA256SUMS.txt"]
+  Verify --> Publish["GitHub Release"] --> Pages["从 Web ZIP 部署 Cloudflare Pages"]
 ```
