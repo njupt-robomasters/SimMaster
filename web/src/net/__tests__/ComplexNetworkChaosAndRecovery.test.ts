@@ -1655,7 +1655,7 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
           muzzlePos: { x: 0, y: 0, z: 2.0 },
           muzzleVel: { x: 0, y: 0, z: 24 },
           ammoType: AmmoType.AMMO_17MM,
-          measuredDischarge: true,
+          measuredSpeedMps: 24,
         },
       },
       'peer-H',

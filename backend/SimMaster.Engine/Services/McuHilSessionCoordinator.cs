@@ -1337,7 +1337,9 @@ internal sealed class McuHilSessionCoordinator(
                 while (sim.TryReadShot(out var shot))
                 {
                     shots ??= [];
-                    shots.Add(new HilShotEventDto(new Vec3Dto(shot.Origin.X, shot.Origin.Y, shot.Origin.Z), new Vec3Dto(shot.Velocity.X, shot.Velocity.Y, shot.Velocity.Z)));
+                    shots.Add(new HilShotEventDto(
+                        new Vec3Dto(shot.Origin.X, shot.Origin.Y, shot.Origin.Z),
+                        new Vec3Dto(shot.Velocity.X, shot.Velocity.Y, shot.Velocity.Z), shot.SpeedMps));
                 }
 
                 IReadOnlyList<McuBoardTelemetryDto> boardsSnapshot;

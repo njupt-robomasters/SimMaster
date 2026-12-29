@@ -8,4 +8,4 @@
 - combat.proto 定义高频姿态、命中、道具、操作与个人反馈。ClientFrame 与 JointFrame 携带 profile_id，关节数组为世界瞄准偏航、俯仰以及该包定义的同步关节。SightState（信封 54）通过通道 3 同步准星弹速和自定义图元，由房主校验所属席位并仅转发给观战者。
 - envelope.proto 汇总数据包与可靠批处理。通道 0 为实时姿态，通道 1 为序列状态，通道 2 为可靠无序事件，通道 3 为可靠有序控制。
 
-联机 0.13.0 保留 RobotParametersState 旧号 5–7。RobotMatchStatus 的有符号弹量字段 6 含欠弹，储备量单列，字段 48 汇总底盘断电，61 单列超限剩余秒数。准备与正赛均断电 5 s，仅正赛扣 1 HP。FireShot.measured_discharge（9）标记电控实射，17 mm 余弹记负并由下次供给抵扣。MCU 下行 0x0208 按 uint16 钳零。
+联机 0.13.0 保留 RobotParametersState 旧号 5–7。RobotMatchStatus 的有符号弹量字段 6 含欠弹，储备量单列，字段 48 汇总底盘断电，61 单列超限剩余秒数。准备与正赛均断电 5 s，仅正赛扣 1 HP。FireShot 保留字段 9，measured_speed_mps（10）为电控实射的采样初速，未实射时为零。裁判和准星共用该值，避免从单精度方向反推产生误锁，17 mm 余弹记负并由下次供给抵扣。MCU 下行 0x0208 按 uint16 钳零。

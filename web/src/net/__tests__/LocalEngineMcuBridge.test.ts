@@ -850,7 +850,7 @@ describe('ArenaViewportController MCU HIL Consumption, Slowdown Banner & MID-360
       memoryMb: 210,
       circuitBreakerTrips: 0,
       boards: [],
-      shots: [{ origin: { x: 2.9, y: -1.25, z: 0.45 }, velocity: { x: 24, y: 0, z: 1 } }],
+      shots: [{ speedMps: Math.hypot(24, 1), origin: { x: 2.9, y: -1.25, z: 0.45 }, velocity: { x: 24, y: 0, z: 1 } }],
     };
     getSocket()!.emitServer('mcu.hilPose', { ...hilPose, backend: 'qemu' });
     expect(client.getLatestMcuHilPose()).toBeNull();

@@ -364,9 +364,9 @@ describe('MCU VT13 Mouse-Y, Referee Parity, Heat/Energy & 0x0301 Custom UI', () 
         limitW: 60,
       },
       shots: [
-        { origin: { x: 0.2, y: 0, z: 0.4 }, velocity: { x: 24.5, y: 0, z: 0 } },
-        { origin: { x: 0.2, y: 0, z: 0.4 }, velocity: { x: 24.5, y: 0, z: 0 } },
-        { origin: { x: 0.2, y: 0, z: 0.4 }, velocity: { x: 24.5, y: 0, z: 0 } },
+        { speedMps: 24.5, origin: { x: 0.2, y: 0, z: 0.4 }, velocity: { x: 24.5, y: 0, z: 0 } },
+        { speedMps: 24.5, origin: { x: 0.2, y: 0, z: 0.4 }, velocity: { x: 24.5, y: 0, z: 0 } },
+        { speedMps: 24.5, origin: { x: 0.2, y: 0, z: 0.4 }, velocity: { x: 24.5, y: 0, z: 0 } },
       ],
     };
     fake.getSocket()!.emitServer('mcu.hilPose', pose);

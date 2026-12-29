@@ -99,7 +99,10 @@ describe('SightState 0x0301', () => {
     expect(hero.session.getRobotParameters(3).projectileMuzzleSpeedMps).toBe(24);
   });
 
-  it('keeps exact measured speeds for a 7° shot on the limit and a marginal excess across all peers', async () => {
+  it.each([
+    [3, 16.47738732345047, 0.8635432780085731, 16.500000000000004],
+    [7, 16.377011502081814, 2.0108441661849334, 16.5000001],
+  ])('keeps a %i° shot on the limit and rejects a marginal excess across all peers', async (_angle, vx, vy, over) => {
     const { host, peer } = await setup();
     const hero = await peer('hero', 1);
     const viewer = await peer('viewer', 0);
@@ -113,10 +116,10 @@ describe('SightState 0x0301', () => {
     host.pump();
     await vi.waitFor(() => expect(hero.session.getRefereeEngine().getRobotSnapshot(1)?.ammoRemaining).toBe(5));
     for (const [x, y, speed, lock] of [
-      [16.377011502081814, 2.0108441661849334, 16.5, 0],
-      [16.5000001, 0, 16.5000001, 15],
+      [Math.fround(vx), Math.fround(vy), 16.5, 0],
+      [over, 0, over, 15],
     ]) {
-      const shot = hero.session.applyMcuDischargedShot(1, { x: 0, y: 0, z: 1 }, { x, y, z: 0 });
+      const shot = hero.session.applyMcuDischargedShot(1, { x: 0, y: 0, z: 1 }, { x, y, z: 0 }, speed);
       expect(shot).not.toBeNull();
       hero.pump();
       await vi.waitFor(() => expect(ref.getRobotSnapshot(1)?.lastShotSpeedMps).toBe(speed));
@@ -137,7 +140,7 @@ describe('SightState 0x0301', () => {
     host.mp.onEnvelope((_id, _ch, env) => { if (env.fireShot) incoming.push(env.fireShot.shotId!); });
     viewer.mp.onEnvelope((_id, _ch, env) => { if (env.fireShot) relayed.push(env.fireShot.shotId!); });
     const send = (shotId: number) => pilot.mp.sendEnvelope({ fireShot: {
-      shotId, shooterId: 103, measuredDischarge: true, ammoType: AmmoType.AMMO_17MM,
+      shotId, shooterId: 103, measuredSpeedMps: 24, ammoType: AmmoType.AMMO_17MM,
       muzzlePos: { x: 0, y: 0, z: 1 }, muzzleVel: { x: 24, y: 0, z: 0 },
     } }, 'host');
     send(1);

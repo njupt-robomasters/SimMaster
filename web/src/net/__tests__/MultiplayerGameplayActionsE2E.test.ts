@@ -303,7 +303,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       }
       await flushMicrotasks();
       expect(received).toHaveLength(count);
-      expect(received.every(shot => shot.measuredDischarge && !shot.protectHeat)).toBe(true);
+      expect(received.every(shot => shot.measuredSpeedMps === 24 && !shot.protectHeat)).toBe(true);
       expect(robot()).toMatchObject({ ammoRemaining: -count, currentHeat: 10 * count, isHeatLocked: true });
       expect(host.session.getBallisticsEngine().activeProjectiles).toHaveLength(count);
       host.bridge.pumpNow(undefined, true);
@@ -729,7 +729,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       // Host immediately accounted shot & heat when inbound FireShot arrived (without accumulating negative warmup ammo debt)
       expect(directShots).toHaveLength(1);
       expect(directShots[0].protectHeat).toBe(true);
-      expect(Boolean(directShots[0].measuredDischarge)).toBe(false);
+      expect(Boolean(directShots[0].measuredSpeedMps)).toBe(false);
       const hostBlue3RightAfterFire = host.session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)!;
       expect(host.session.getRefereeEngine().getTeamInternalStats('blue').ammoFired).toBe(blueShotsBefore + 1);
       expect(hostBlue3RightAfterFire.ammoRemaining).toBe(ammoBefore);

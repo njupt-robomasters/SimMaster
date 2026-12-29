@@ -87,7 +87,7 @@ export { ArenaPropController, arenaPropCommandToProto };
 
 export interface ShotPolicy {
   readonly protectHeat: boolean;
-  readonly measuredDischarge: boolean;
+  readonly measuredSpeedMps?: number;
 }
 
 type ShotListener = (shot: ProjectileInstance, policy: ShotPolicy) => void;
@@ -735,29 +735,28 @@ export class WebLocalSession implements ISimulationSession {
     robotId: number,
     origin: Vec3Tuple,
     velocity: Vec3Tuple,
+    measuredSpeedMps = lengthVec3(velocity),
   ): ProjectileInstance | null {
-    if (this.adjudicationSuspended) return null;
-    const vx = Number.isFinite(velocity.x) ? velocity.x : 0;
-    const vy = Number.isFinite(velocity.y) ? velocity.y : 0;
-    const vz = Number.isFinite(velocity.z) ? velocity.z : 0;
-    const speed = Math.hypot(vx, vy, vz);
+    if (this.adjudicationSuspended || !(measuredSpeedMps > 0)) return null;
+    const speed = recordedShotSpeed(lengthVec3(velocity), measuredSpeedMps);
     if (!Number.isFinite(speed) || speed <= 0.1) return null;
 
     const ammoType = this.getLauncherAmmoType(robotId);
-    const policy = { protectHeat: false, measuredDischarge: true };
-    const permission = this.referee.tryFire(robotId, speed, { heavy: ammoType === '42mm', ...policy });
+    const permission = this.referee.tryFire(robotId, speed, {
+      heavy: ammoType === '42mm', protectHeat: false, measuredDischarge: true,
+    });
     if (!permission.allowed) return null;
     this.lastShotSpeedByRobot.set(robotId, speed);
 
     const shot = this.ballistics.spawnProjectile(
       robotId,
       { x: origin.x, y: origin.y, z: origin.z },
-      { x: vx / speed, y: vy / speed, z: vz / speed },
+      { x: velocity.x / speed, y: velocity.y / speed, z: velocity.z / speed },
       speed,
       ammoType,
     );
-    shot.velocity = { x: vx, y: vy, z: vz };
-    this.notifyShotFired(shot, policy);
+    shot.velocity = { ...velocity };
+    this.notifyShotFired(shot, { protectHeat: false, measuredSpeedMps: speed });
     this.latestMatchSnapshot = this.buildMatchSnapshot();
     this.latestRenderFrame = this.buildRenderFrame(Math.round(this.clockIsolator.worldClockSec * 1000));
     return shot;
@@ -778,11 +777,11 @@ export class WebLocalSession implements ISimulationSession {
     position: Vec3Tuple;
     velocity: Vec3Tuple;
     ammoType: ProjectileAmmoType;
-    measuredDischarge?: boolean;
+    measuredSpeedMps?: number;
   }): ProjectileInstance {
-    const speed = Math.hypot(params.velocity.x, params.velocity.y, params.velocity.z);
+    const speed = lengthVec3(params.velocity);
     if (params.shooterId > 0 && Number.isFinite(speed) && speed > 0.1) {
-      this.lastShotSpeedByRobot.set(params.shooterId, recordedShotSpeed(speed, params.measuredDischarge));
+      this.lastShotSpeedByRobot.set(params.shooterId, recordedShotSpeed(speed, params.measuredSpeedMps));
     }
     const forward: Vec3Tuple =
       speed > 1e-6

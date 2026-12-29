@@ -559,7 +559,8 @@ public sealed record SimRemotePosesPayload(
 
 public sealed record HilShotEventDto(
     Vec3Dto Origin,
-    Vec3Dto Velocity);
+    Vec3Dto Velocity,
+    double SpeedMps);
 
 public sealed record McuMotorTelemetryDto(
     string Name,

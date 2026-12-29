@@ -8,7 +8,7 @@ const HIL_SILENCE_SEC = 1;
 
 interface HilEvents {
   setMcuTelemetry(energy: LocalChassisEnergyTelemetry | null, graphics?: readonly SightGraphicPrimitive[] | null): void;
-  applyMcuDischargedShot(robotId: number, origin: Vec3Tuple, velocity: Vec3Tuple): unknown;
+  applyMcuDischargedShot(robotId: number, origin: Vec3Tuple, velocity: Vec3Tuple, speedMps: number): unknown;
   applyLocalChassisOverpower(robotId: number): void;
 }
 
@@ -105,7 +105,7 @@ export class McuHilControlProvider implements LocalControlProvider {
     }
     if (!seed && pose.shots) {
       for (const shot of pose.shots) {
-        if (events.applyMcuDischargedShot(pose.robotId, shot.origin, shot.velocity)) notify = true;
+        if (events.applyMcuDischargedShot(pose.robotId, shot.origin, shot.velocity, shot.speedMps)) notify = true;
       }
     }
     return notify;

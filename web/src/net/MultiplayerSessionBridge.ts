@@ -1,4 +1,5 @@
 import { recordedShotSpeed } from '@/sim/launcherSettings';
+import { lengthVec3 } from '@/sim/math3d';
 import type { RobotParameters } from '@/sim/types';
 import { MatchStage, resolveRobotPowerRails, type ArenaId, type DataChannelIndex, type MatchSnapshot } from '@/contracts';
 import { getRandomBytes } from '@/identity/cryptoPrimitives';
@@ -1216,7 +1217,7 @@ export class MultiplayerSessionBridge {
       ammoType: shot.ammoType === '42mm' ? AmmoType.AMMO_42MM : AmmoType.AMMO_17MM,
       serverTimeMs: this.nowFn(),
       protectHeat: policy.protectHeat,
-      measuredDischarge: policy.measuredDischarge,
+      measuredSpeedMps: policy.measuredSpeedMps,
     };
     if (this.activeIsHost) {
       this.mp.sendEnvelope({ fireShot: msg });
@@ -1550,6 +1551,8 @@ export class MultiplayerSessionBridge {
       return;
     }
 
+    const speedMps = recordedShotSpeed(lengthVec3(vel), shot.measuredSpeedMps);
+    if (!Number.isFinite(speedMps) || speedMps <= 0.1) return;
     const dedupKey = `${shooterId}:${shotId}`;
     if (!addBoundedKey(this.seenFireShotKeys, dedupKey)) return;
 
@@ -1561,13 +1564,12 @@ export class MultiplayerSessionBridge {
       const ref = this.session.getRefereeEngine();
       const refRobot = ref.getRobotInternal(shooterId);
       if (!refRobot?.isOnline) return;
-      const speedMps = recordedShotSpeed(Math.hypot(vel.x, vel.y, vel.z), shot.measuredDischarge);
       const previousStage = ref.currentStage;
       const perm = ref.tryFire(shooterId, speedMps, {
         heavy: ammoType === '42mm',
         shotId,
         protectHeat: Boolean(shot.protectHeat),
-        measuredDischarge: Boolean(shot.measuredDischarge),
+        measuredDischarge: Boolean(shot.measuredSpeedMps),
       });
       this.session.invalidateRemoteCombat();
       this.queueCombatPublication(previousStage);
@@ -1580,7 +1582,7 @@ export class MultiplayerSessionBridge {
     // Ch1 may already have delivered the final position before this Ch2 fire event.
     if (!this.seenRestingKeys.has(dedupKey)) {
       const spawned = this.session.spawnRemoteProjectile({
-        shooterId, position: pos, velocity: vel, ammoType, measuredDischarge: shot.measuredDischarge,
+        shooterId, position: pos, velocity: vel, ammoType, measuredSpeedMps: shot.measuredSpeedMps,
       });
       if (shotId > 0) this.projectiles.track(spawned, shotId, false);
     }

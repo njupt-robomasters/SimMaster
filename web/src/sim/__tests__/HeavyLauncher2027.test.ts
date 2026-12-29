@@ -4,6 +4,7 @@ import { WebSimpleAutoAim } from '../autoaim/WebSimpleAutoAim';
 import { getSpeedPenalty2027 } from '../referee/RuleSet2027';
 import { EMPTY_DIRECT_INPUT } from '../sessionFrameAssembler';
 import { WebLocalSession } from '../WebLocalSession';
+import { recordedShotSpeed } from '../launcherSettings';
 
 const arenas = ['rmuc2027_7v7', 'rmul2027_3v3'] as const;
 const fire = { ...EMPTY_DIRECT_INPUT, cameraMode: 1 as const, firePrimary: true };
@@ -78,7 +79,7 @@ describe('2027 42 mm launcher profiles', () => {
       }
     });
 
-    it.each([16.5, 16.500001, 16.5001, 17])(`preserves an MCU measurement of %f m/s including the velocity vector in ${arena}`, async (speed) => {
+    it.each([16.5, 16.500000000000004, 16.500001, 16.5001, 17])(`preserves an MCU measurement of %f m/s including the velocity vector in ${arena}`, async (speed) => {
       const session = newSession();
       try {
         await session.startArena(arena, 'default_studio', 'wheel_leg', 1);
@@ -150,6 +151,25 @@ describe('2027 42 mm launcher profiles', () => {
       expect(ref.getRobotSnapshot(3)?.ammoRemaining).toBe(-1);
     } finally {
       session.dispose();
+    }
+  });
+
+  it('checks projection consistency separately from the exact 42 mm limit', () => {
+    for (const pitch of [-20, 0, 35]) {
+      const p = pitch * Math.PI / 180;
+      for (let yaw = 0; yaw < 360; yaw++) {
+        const y = yaw * Math.PI / 180;
+        const vectorSpeed = Math.hypot(
+          Math.fround(16.5 * Math.cos(y) * Math.cos(p)),
+          Math.fround(16.5 * Math.sin(y) * Math.cos(p)),
+          Math.fround(16.5 * Math.sin(p)),
+        );
+        expect(recordedShotSpeed(vectorSpeed, 16.5)).toBe(16.5);
+        expect(recordedShotSpeed(vectorSpeed, 16.500000000000004)).toBeGreaterThan(16.5);
+      }
+    }
+    for (const reading of [16, 17, NaN, Infinity, -1]) {
+      expect(recordedShotSpeed(16.5, reading)).toBeNaN();
     }
   });
 

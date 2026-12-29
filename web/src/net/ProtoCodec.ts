@@ -587,7 +587,7 @@ export interface FireShotMsg {
   ammoType?: number;
   serverTimeMs?: number;
   protectHeat?: boolean;
-  measuredDischarge?: boolean;
+  measuredSpeedMps?: number;
 }
 
 export interface ClientFrameMsg {

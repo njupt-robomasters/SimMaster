@@ -18,7 +18,7 @@ function pose(): McuHilPosePayload {
       powerW: 71, bufferJ: 52, capacitorJ: 1440, capacityJ: 2000, thrustScale: 1,
       cutSeconds: 0, capacitorEnabled: true, limitEnabled: true, limitW: 80,
     },
-    shots: [{ origin: { x: 3.1, y: 0, z: 0.8 }, velocity: { x: -25, y: 0, z: 0 } }],
+    shots: [{ speedMps: 25, origin: { x: 3.1, y: 0, z: 0.8 }, velocity: { x: -25, y: 0, z: 0 } }],
     customUiGraphics: [{
       name: 1, type: 0, layer: 1, color: 6, width: 2, x: 10, y: 10, endX: 80, endY: 80,
       radius: 0, startAngle: 0, endAngle: 0, fontSize: 0, text: '',

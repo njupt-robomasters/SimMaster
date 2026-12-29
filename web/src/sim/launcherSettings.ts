@@ -56,6 +56,11 @@ export function selectedLauncherPatch(
 }
 
 /** RoomCombat rounds direct-mode shots to 0.0001 m/s. HIL readings retain their measured precision. */
-export function recordedShotSpeed(speedMps: number, measuredDischarge = false): number {
-  return measuredDischarge ? speedMps : Math.round(speedMps * 10000) / 10000;
+export function recordedShotSpeed(vectorSpeedMps: number, measuredSpeedMps = 0): number {
+  if (!Number.isFinite(vectorSpeedMps)) return NaN;
+  if (measuredSpeedMps === 0) return Math.round(vectorSpeedMps * 10000) / 10000;
+  // Check that the float32 projection belongs to this sample. This tolerance
+  // is never applied to the referee's speed limit.
+  const matches = Math.abs(vectorSpeedMps - measuredSpeedMps) <= vectorSpeedMps * 5e-7;
+  return matches && measuredSpeedMps > 0 ? measuredSpeedMps : NaN;
 }

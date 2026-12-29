@@ -34,8 +34,8 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
 
   it('keeps measured shots and spectator alerts on the same side of 16.5 m/s in C# and TS', () => {
     const muzzleVel = { x: 16.377011502081814, y: 2.0108441661849334 };
-    const shot = Uint8Array.from('BA01162A120940A867D38360304011F5EE5877351600404801'.match(/../g)!, pair => parseInt(pair, 16));
-    expect(encodeEnvelope({ fireShot: { muzzleVel, measuredDischarge: true } })).toEqual(shot);
+    const shot = Uint8Array.from('BA011D2A120940A867D38360304011F5EE587735160040510000000000803040'.match(/../g)!, pair => parseInt(pair, 16));
+    expect(encodeEnvelope({ fireShot: { muzzleVel, measuredSpeedMps: 16.5 } })).toEqual(shot);
     const velocity = decodeEnvelope(shot).fireShot!.muzzleVel!;
     expect(Math.hypot(velocity.x!, velocity.y!)).toBe(16.5);
     expect(Math.hypot(Math.fround(velocity.x!), Math.fround(velocity.y!))).toBeGreaterThan(16.5);
@@ -282,7 +282,7 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     expect(decoded.worldFrame?.ores?.[0].position?.z).toBeCloseTo(0.25, 5);
   });
 
-  it('round-trips FireShot with Z-up muzzle kinematics and measuredDischarge flag', () => {
+  it('round-trips FireShot with Z-up muzzle kinematics and measured speed', () => {
     const wire = encodeEnvelope({
       fireShot: {
         shotId: 77,
@@ -293,7 +293,7 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
         ammoType: AmmoType.AMMO_17MM,
         serverTimeMs: 1760000012345,
         protectHeat: true,
-        measuredDischarge: true,
+        measuredSpeedMps: Math.hypot(-24.5, 1.2, 0.85),
       },
     });
 
@@ -303,7 +303,7 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     expect(decoded.fireShot?.shooterId).toBe(103);
     expect(decoded.fireShot?.muzzlePos?.x).toBeCloseTo(12.25, 5);
     expect(decoded.fireShot?.muzzleVel?.x).toBeCloseTo(-24.5, 5);
-    expect(decoded.fireShot?.measuredDischarge).toBe(true);
+    expect(decoded.fireShot?.measuredSpeedMps).toBe(Math.hypot(-24.5, 1.2, 0.85));
     expect(decoded.fireShot?.protectHeat).toBe(true);
   });
 

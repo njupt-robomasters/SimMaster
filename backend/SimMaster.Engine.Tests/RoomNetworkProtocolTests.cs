@@ -1,4 +1,6 @@
+using System.Numerics;
 using Google.Protobuf;
+using SimMaster.Physics;
 using SimMaster.Proto;
 using Xunit;
 
@@ -60,13 +62,33 @@ public sealed class RoomNetworkProtocolTests
     }
 
     [Fact]
+    public void MeasuredSpeedStaysIndependentOfMuzzleDirectionAndDispersion()
+    {
+        var random = new Random(2027);
+        var spread = new BallisticDispersion(0, 10);
+        var seenProjectionAboveLimit = false;
+        foreach (var pitch in new[] { -20, 0, 35 })
+        for (var yaw = 0; yaw < 360; yaw++)
+        {
+            var direction = Vector3.Transform(Vector3.UnitX,
+                Quaternion.CreateFromYawPitchRoll(yaw * MathF.PI / 180, 0, pitch * MathF.PI / 180));
+            var (velocity, speed) = spread.SampleVelocity(direction, 16.5f, random);
+            Assert.Equal(16.5f, speed);
+            seenProjectionAboveLimit |= velocity.Length() > speed;
+            var (_, over) = spread.SampleVelocity(direction, MathF.BitIncrement(16.5f), random);
+            Assert.True(over > 16.5f);
+        }
+        Assert.True(seenProjectionAboveLimit);
+    }
+
+    [Fact]
     public void MeasuredVelocityAndSightSpeedRetainTheirPrecision()
     {
-        var shot = Convert.FromHexString("BA01162A120940A867D38360304011F5EE5877351600404801");
+        var shot = Convert.FromHexString("BA011D2A120940A867D38360304011F5EE587735160040510000000000803040");
         var packet = NetEnvelope.Parser.ParseFrom(shot);
         Assert.Equal(16.377011502081814, packet.FireShot.MuzzleVel.X);
         Assert.Equal(2.0108441661849334, packet.FireShot.MuzzleVel.Y);
-        Assert.True(packet.FireShot.MeasuredDischarge);
+        Assert.Equal(16.5, packet.FireShot.MeasuredSpeedMps);
         Assert.Equal(shot, packet.ToByteArray());
 
         var sight = Convert.FromHexString("B20309312A7FAD0100803040");

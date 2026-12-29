@@ -412,6 +412,7 @@ export interface McuMotorTelemetry {
 }
 
 export interface HilShotEvent {
+  speedMps: number;
   origin: Vec3Tuple;
   velocity: Vec3Tuple;
 }

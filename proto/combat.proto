@@ -32,7 +32,10 @@ message FireShot {
   AmmoType ammo_type = 6;
   uint64 server_time_ms = 7;
   bool protect_heat = 8;
-  bool measured_discharge = 9; // A physical launcher event, including residual motion after power-off.
+  reserved 9;
+  // Positive only for a physical shot, including residual motion after power-off.
+  // Do not recompute the measured scalar from a float-projected direction.
+  double measured_speed_mps = 10;
 }
 
 message ClientFrame {
