@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.13.0",
-  "generatedAtIso": "2026-12-29T20:47:42.865Z",
+  "generatedAtIso": "2026-12-29T21:31:47.357Z",
   "maxSingleFileBytes": 15018504,
-  "totalBytes": 70580864,
+  "totalBytes": 70850644,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -129,7 +129,7 @@
       "labelKey": "robotPackage.WheelLeggedInfantry",
       "stage": 1,
       "kind": "robot",
-      "totalBytes": 12833409,
+      "totalBytes": 13076071,
       "fileCount": 12,
       "dependencies": [
         "core"
@@ -140,7 +140,7 @@
       "labelKey": "robotPackage.TunnelSentry",
       "stage": 1,
       "kind": "robot",
-      "totalBytes": 8869855,
+      "totalBytes": 8896973,
       "fileCount": 11,
       "dependencies": [
         "core"
@@ -939,8 +939,8 @@
     },
     {
       "path": "robots/tunnel_sentry/model/materials.json",
-      "sizeBytes": 5528,
-      "sha256": "a4001bf3f7ff733a1866edeff7a5bd98ce7a09eda868e06ebb01302dcc0e52af",
+      "sizeBytes": 6162,
+      "sha256": "c3756cd5fcd4b6acdfa0c66264f1b6a6764c1af79563c82656311e5ed958ad52",
       "contentType": "application/json",
       "bundleId": "robot_tunnel_sentry",
       "stage": 1,
@@ -948,8 +948,8 @@
     },
     {
       "path": "robots/tunnel_sentry/model/robot.glb",
-      "sizeBytes": 8704204,
-      "sha256": "2eb0ef15ca88455d2d0d0fec45fc56d9caae21fb94f4d205a3404beed361275f",
+      "sizeBytes": 8730688,
+      "sha256": "ab0c565ea11fc1d6415b2a34d376ad2ceaae57ba3c54de178ec257837f11f475",
       "contentType": "model/gltf-binary",
       "bundleId": "robot_tunnel_sentry",
       "stage": 1,
@@ -1056,8 +1056,8 @@
     },
     {
       "path": "robots/wheel_leg/model/materials.json",
-      "sizeBytes": 8057,
-      "sha256": "bdbc8731afaf1e52ad1f65732eb735da3f1473ec0b5f2eaedc956efbb6bb6793",
+      "sizeBytes": 9835,
+      "sha256": "2d00583593de69209a8b317cb3aad410b95b61b277de41983a7599991c6c5675",
       "contentType": "application/json",
       "bundleId": "robot_wheel_leg",
       "stage": 1,
@@ -1065,8 +1065,8 @@
     },
     {
       "path": "robots/wheel_leg/model/robot.glb",
-      "sizeBytes": 12568972,
-      "sha256": "7a86385e9323d1dbb8e94786377d4e24fa6786eb816673c3bc9d108a9c7638f3",
+      "sizeBytes": 12809856,
+      "sha256": "e20f18134b6b58dcd977c7d845b24109554268a9125abe2fe968666c63ae923d",
       "contentType": "model/gltf-binary",
       "bundleId": "robot_wheel_leg",
       "stage": 1,
