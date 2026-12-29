@@ -25,10 +25,12 @@ type State = ReturnType<typeof useAppStore.getState>;
 interface Publication {
   lease: AbortSignal;
   cancel: AbortController;
+  signal: AbortSignal;
   key: string;
   manifest: AssetManifest | null;
   operation: Promise<void>;
   failed: boolean;
+  pendingView: boolean;
 }
 
 function seatedProfiles(state: State): string[] {
@@ -56,6 +58,7 @@ export class EngineAssetBinding {
     private readonly assets: AssetManager,
     private readonly waitForBoot: () => Promise<void>,
     private readonly updateMcuPackage: (profile: string, publish: () => Promise<void>) => Promise<void>,
+    private readonly entrySignal: () => AbortSignal | undefined = () => undefined,
   ) {}
 
   bind(lifetime: AbortSignal): void {
@@ -68,6 +71,8 @@ export class EngineAssetBinding {
       }
       const acquired = !prev.capabilities.localEngineConnected || !prev.lease.isSelfActiveController ||
         prev.lease.leaseEpoch !== state.lease.leaseEpoch;
+      if (prev.screen === 'arena' && state.screen !== 'arena' && this.latest?.pendingView &&
+          !this.previewImport?.pending) this.latest.cancel.abort();
       const changed = state.arenaId !== prev.arenaId || state.venueId !== prev.venueId ||
         state.selectedProfileId !== prev.selectedProfileId;
       const seatsChanged = state.roomMembers !== prev.roomMembers &&
@@ -75,7 +80,8 @@ export class EngineAssetBinding {
       const refreshed = state.assetCacheSummary !== prev.assetCacheSummary &&
         this.latest?.manifest !== this.assets.getManifest();
       if (changed && !this.previewImport?.pending) this.previewImport = null;
-      if (acquired || changed || seatsChanged || refreshed) this.refresh();
+      const entered = state.screen === 'arena' && prev.screen !== 'arena';
+      if (entered || acquired || changed || seatsChanged || refreshed) this.refresh();
     });
     lifetime.addEventListener('abort', () => {
       unsubscribe();
@@ -170,8 +176,17 @@ export class EngineAssetBinding {
     else await publish();
   }
 
+  private activeEntry(): AbortSignal | undefined {
+    const signal = this.entrySignal();
+    return signal?.aborted ? undefined : signal;
+  }
+
   private refresh(): void {
     if (!this.engine.isConnected() || !this.engine.getControlLease().isSelfActiveController) return;
+    const state = useAppStore.getState();
+    const inSession = state.screen === 'arena' || this.activeEntry();
+    // A passive connection must not fetch the configured vehicle and firmware on the home screen.
+    if (!inSession && state.activeRenderBackendId !== 'render-shm') return;
     void this.engine.prepareAssets().catch(error => {
       if (error instanceof EngineAssetSyncError || error?.name === 'AbortError') return;
       this.reportFailure(error);
@@ -187,9 +202,11 @@ export class EngineAssetBinding {
 
   private target(local: boolean) {
     const state = useAppStore.getState();
-    const profiles = seatedProfiles(state);
+    const entry = this.activeEntry();
+    const preview = state.screen !== 'arena' && !entry;
+    const profiles = preview ? [] : seatedProfiles(state);
     const archives = new Map<string, Blob>();
-    for (const profile of [...profiles, this.previewImport?.profile]) {
+    for (const profile of [...profiles, state.selectedProfileId, this.previewImport?.profile]) {
       if (!profile) continue;
       const archive = this.archives.get(profile);
       if (archive) archives.set(profile, archive.blob);
@@ -198,7 +215,8 @@ export class EngineAssetBinding {
       ? [[...archives.keys()], this.archiveRevision]
       : [state.arenaId, state.venueId, profiles, [...archives.keys()], this.archiveRevision]);
     const manifest = local ? null : this.assets.getManifest();
-    return { state, profiles, archives, key, manifest };
+    const covers = (job: Publication) => !job.signal.aborted && job.manifest === manifest && job.key === key;
+    return { state, profiles, archives, key, manifest, covers, entry };
   }
 
   private async prepare(
@@ -208,17 +226,20 @@ export class EngineAssetBinding {
     if (!mode.local && !this.assets.getManifest()) await this.waitForBoot();
     lease.throwIfAborted();
 
-    const { state, profiles, archives, key, manifest } = this.target(mode.local);
+    const { state, profiles, archives, key, manifest, covers, entry } = this.target(mode.local);
     const last = this.latest;
     if (last?.lease !== lease) this.localOverlay = mode.overridden;
-    if (!last || last.failed || last.key !== key || last.lease !== lease || last.manifest !== manifest) {
+    if (!last || last.failed || last.lease !== lease || !covers(last)) {
       last?.cancel.abort();
       const cancel = new AbortController();
-      const signal = AbortSignal.any([lease, cancel.signal]);
+      const signal = AbortSignal.any(entry && !this.previewImport?.pending
+        ? [lease, cancel.signal, entry] : [lease, cancel.signal]);
       const publish = async () => {
         // Engine owns a single pending plan. Drain old workers before starting the next plan.
         await last?.operation.catch(() => {});
         signal.throwIfAborted();
+        // An import from the previous lease may have rolled back while its request drained.
+        if (!this.target(mode.local).covers(job)) return;
         if (mode.local && !archives.size && !this.localOverlay) return;
 
         const selection: EngineAssetSelection = { official: null, archives };
@@ -243,13 +264,13 @@ export class EngineAssetBinding {
         if (committed) onCommitted();
       };
       const job: Publication = {
-        lease, key, manifest, cancel, failed: false,
+        lease, key, manifest, cancel, signal, failed: false, pendingView: true,
         operation: publish().catch(error => {
           job.failed = true;
           signal.throwIfAborted();
           this.previewImport = null;
           throw this.reportFailure(error);
-        }),
+        }).finally(() => { job.pendingView = false; }),
       };
       this.latest = job;
     }
@@ -264,7 +285,7 @@ export class EngineAssetBinding {
       lease.throwIfAborted();
       if (job === this.latest) {
         const target = this.target(mode.local);
-        if (job.key === target.key && job.manifest === target.manifest) return;
+        if (target.covers(job)) return;
         return this.prepare(transport, mode, lease, onCommitted);
       }
     }

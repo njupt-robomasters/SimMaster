@@ -45,6 +45,37 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('publishes the selected vehicle before entering the unchanged native home scene', async () => {
+  const { assets, requests } = makeAssets();
+  const runtime = new SimMasterRuntime({ assetManager: assets, enableWasmWorker: false, registerGlobalDiag: false });
+  vi.spyOn(runtime.multiplayer, 'startLobbyDiscovery').mockResolvedValue();
+  runtime.subscribeArenaAssetsReady((a, v) => runtime.notifyArenaVisualReady(a, v));
+  let release!: () => void;
+  const published = new Promise<void>(resolve => { release = resolve; });
+  try {
+    await runtime.bootstrap();
+    const { arenaId, venueId, selectedProfileId: profileId } = useAppStore.getState();
+    expect(requests.some(p => p.startsWith('robots/'))).toBe(false);
+    const engine = runtime.localEngine;
+    vi.spyOn(engine, 'isConnected').mockReturnValue(true);
+    vi.spyOn(engine, 'getControlLease').mockReturnValue({ ...engine.getControlLease(), isSelfActiveController: true });
+    const prepare = vi.spyOn(engine, 'prepareAssets').mockReturnValue(published);
+    const start = vi.spyOn(runtime.session, 'startArena');
+    useAppStore.setState({ activeRenderBackendId: 'render-shm' });
+    const entering = runtime.handleStartSolo({ arenaId, venueId, profileId, robotId: 3, team: 'red', controlSource: 'direct' });
+    await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+    expect(start).not.toHaveBeenCalled();
+    expect(useAppStore.getState().screen).not.toBe('arena');
+    release();
+    await entering;
+    expect(start).toHaveBeenCalledOnce();
+    expect(useAppStore.getState().screen).toBe('arena');
+  } finally {
+    release();
+    await runtime.dispose();
+  }
+});
+
 it('loads only menu music at launch and queues match music for idle time after arena entry', async () => {
   const { assets, requests, manifest } = makeAssets();
   const runtime = new SimMasterRuntime({ assetManager: assets, enableWasmWorker: false, registerGlobalDiag: false });

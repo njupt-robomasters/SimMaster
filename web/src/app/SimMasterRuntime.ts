@@ -126,6 +126,7 @@ export class SimMasterRuntime {
     currentFile: string;
   } | null = null;
   private arenaEntryInFlight = false;
+  private entryAssets?: AbortSignal;
   private customPackages = new Map<string, LoadedRobotZipPackage>();
   private progressListeners = new Set<LoadProgressListener>();
   private activeAbortController: AbortController | null = null;
@@ -637,6 +638,7 @@ export class SimMasterRuntime {
 
     const engineAssets = new EngineAssetBinding(
       this.localEngine, this.assets, () => this.waitForBootAssetsReady(), this.engineBridge.updateMcuPackage,
+      () => this.entryAssets,
     );
     engineAssets.bind(this.lifetime.signal);
     this.engineBridge.bind();
@@ -958,7 +960,21 @@ export class SimMasterRuntime {
         abortCtrl.signal,
       );
       if (seq !== this.activeSwitchSeq || loadResult?.cancelled || abortCtrl.signal.aborted || !isCurrent()) return;
+      this.entryAssets = abortCtrl.signal;
       st.setPlayerSelection(params);
+      // The same home field may still have a scene-only native asset root. Add
+      // vehicles before the viewport asks that process for the first match frame.
+      const selected = useAppStore.getState();
+      if (selected.activeRenderBackendId === 'render-shm' && this.localEngine.isConnected() &&
+          this.localEngine.getControlLease().isSelfActiveController) {
+        try {
+          await this.localEngine.prepareAssets();
+        } catch (error) {
+          // Losing the native lease can switch the viewport back to Web rendering.
+          if (useAppStore.getState().activeRenderBackendId === 'render-shm' || (error as Error).name !== 'AbortError') throw error;
+        }
+        if (seq !== this.activeSwitchSeq || abortCtrl.signal.aborted || !isCurrent()) return;
+      }
 
       if (!showSwitchProgress && !params.silentRestore && this.lastLoadProgress?.bundleId === primaryBundleId) {
         this.emitLoadProgress({ ...this.lastLoadProgress, canCancel: false });
@@ -1048,6 +1064,7 @@ export class SimMasterRuntime {
           .pushToast('error', `进入赛场失败：${localizeRuntimeError(err, '请稍后重试')}`);
       }
     } finally {
+      if (this.entryAssets === abortCtrl.signal) this.entryAssets = undefined;
       if (seq === this.activeSwitchSeq) this.resolveArenaSwitchSession();
       if (this.activeAbortController === abortCtrl) this.activeAbortController = null;
       if (params.silentRestore) this.resolveArenaRestoreSession();

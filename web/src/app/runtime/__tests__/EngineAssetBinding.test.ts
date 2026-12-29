@@ -23,7 +23,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function createContext(options: { local?: boolean; overridden?: boolean; follower?: boolean } = {}) {
+async function createContext(options: { local?: boolean; overridden?: boolean; follower?: boolean; entry?: () => AbortSignal | undefined } = {}) {
   const state = useAppStore.getState();
   const welcome: EngineWelcomePayload = {
     protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION, engineApiVersion: minEngineApiVersion,
@@ -65,7 +65,7 @@ async function createContext(options: { local?: boolean; overridden?: boolean; f
   const engine = new LocalEngineClient({ clientId: 'me', token: 'client-secret', WebSocketImpl: TestSocket });
   const lifetime = new AbortController();
   const updateMcuPackage = vi.fn(async (_profile: string, publish: () => Promise<void>) => publish());
-  const binding = new EngineAssetBinding(engine, assets, async () => {}, updateMcuPackage);
+  const binding = new EngineAssetBinding(engine, assets, async () => {}, updateMcuPackage, options.entry);
   binding.bind(lifetime.signal);
   const notify = vi.fn();
   engine.onAssetsCommitted(notify);
@@ -103,7 +103,95 @@ async function createContext(options: { local?: boolean; overridden?: boolean; f
 }
 
 describe('Engine scene lifecycle', () => {
-  it('publishes on welcome, map, vehicle, venue and newly occupied profiles only', async () => {
+  it('keeps an idle controller from preloading the selected robot or room before entry', async () => {
+    const { connect, engine, plans, commits, changeLease } = await createContext();
+    const prepare = vi.spyOn(engine, 'prepareAssets');
+    await connect();
+    const store = useAppStore.getState();
+    store.setScreen('lobby');
+    store.setArenaId('rmul2027_3v3');
+    store.setSelectedProfileId('tunnel_sentry');
+    changeLease(false);
+    changeLease(true);
+    expect(prepare).not.toHaveBeenCalled();
+    expect(plans).toHaveLength(0);
+
+    store.setScreen('arena');
+    await vi.waitFor(() => expect(commits).toHaveLength(1));
+    expect(paths(commits[0])).toEqual(expect.arrayContaining([
+      'arenas/rmul2027_3v3/field.glb', 'robots/tunnel_sentry/model/robot.glb',
+    ]));
+    expect(paths(commits[0])).not.toContain('robots/wheel_leg/robot.json');
+    store.setScreen('menu');
+    store.setSelectedProfileId('wheel_leg');
+    expect(prepare).toHaveBeenCalledOnce();
+  });
+
+  it('prepares the home field for native rendering without fetching robot files', async () => {
+    const { connect, engine, commits } = await createContext();
+    await connect();
+    await engine.prepareAssets();
+    expect(paths(commits[0])).toContain('arenas/lab_flat/field.glb');
+    expect(paths(commits[0]).some(path => path.startsWith('robots/'))).toBe(false);
+    await engine.prepareAssets();
+    expect(commits).toHaveLength(1);
+    useAppStore.getState().setScreen('arena');
+    await vi.waitFor(() => expect(commits).toHaveLength(2));
+    expect(paths(commits[1])).toContain('robots/wheel_leg/model/robot.glb');
+    await engine.prepareAssets();
+    expect(commits).toHaveLength(2);
+  });
+
+  it('coalesces a native preview with entry without publishing a stale field-only view', async () => {
+    const { connect, engine, commits, notify } = await createContext();
+    await connect();
+    const first = engine.prepareAssets();
+    useAppStore.getState().setScreen('arena');
+    await Promise.all([first, engine.prepareAssets()]);
+    expect(commits).toHaveLength(1);
+    expect(paths(commits[0])).toContain('robots/wheel_leg/firmware/up.elf');
+    expect(notify).toHaveBeenCalledOnce();
+  });
+
+  it('does not inherit an aborted native upload on immediate re-entry to the same scene', async () => {
+    let entry: AbortController | undefined;
+    const { connect, engine, http, commits } = await createContext({ entry: () => entry?.signal });
+    await connect();
+    http.mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {
+      init.signal!.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+    }));
+    entry = new AbortController();
+    const stale = engine.prepareAssets();
+    await vi.waitFor(() => expect(http).toHaveBeenCalledOnce());
+    entry.abort();
+    entry = new AbortController();
+    const [prior, fresh] = await Promise.allSettled([stale, engine.prepareAssets()]);
+    if (prior.status === 'rejected') expect(prior.reason.name).toBe('AbortError');
+    expect(fresh.status).toBe('fulfilled');
+    expect(commits).toHaveLength(1);
+    expect(paths(commits[0])).toContain('robots/wheel_leg/model/robot.glb');
+  });
+
+  it('never publishes an unconfirmed ZIP when the same client immediately retakes control', async () => {
+    const { connect, engine, binding, http, commits, changeLease } = await createContext({ local: true });
+    await connect();
+    useAppStore.setState({ screen: 'arena', controlSource: 'mcu' });
+    await engine.prepareAssets();
+    http.mockImplementationOnce(async () => {
+      changeLease(false);
+      changeLease(true);
+      return Response.json({ local: true, ready: false, missing: [] });
+    });
+    const install = vi.fn();
+    await expect(binding.registerArchive('wheel_leg', new Blob(['v2']), new Map([['robot.json', 'v2']]), install))
+      .rejects.toThrow('Robot control changed');
+    await engine.prepareAssets();
+    expect(install).not.toHaveBeenCalled();
+    expect(commits).toEqual([{ files: [] }]);
+  });
+
+  it('publishes on arena welcome, map, vehicle, venue and newly occupied profiles only', async () => {
+    useAppStore.setState({ screen: 'arena' });
     const { connect, engine, commits, plans, notify } = await createContext();
     await connect();
     await vi.waitFor(() => expect(commits).toHaveLength(1));
@@ -129,6 +217,38 @@ describe('Engine scene lifecycle', () => {
     await Promise.all([engine.prepareAssets(), engine.prepareAssets()]);
     expect(plans).toHaveLength(5);
     expect(notify).toHaveBeenCalledTimes(5);
+  });
+
+  it('cancels a background plan on exit without pulling the next menu choice', async () => {
+    const { connect, http, commits } = await createContext();
+    await connect();
+    let pending: AbortSignal | null = null;
+    http.mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {
+      pending = init.signal!;
+      pending.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+    }));
+    const store = useAppStore.getState();
+    store.setScreen('arena');
+    await vi.waitFor(() => expect(pending).toBeTruthy());
+    store.setScreen('menu');
+    store.setSelectedProfileId('tunnel_sentry');
+    expect(pending!.aborted).toBe(true);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(http).toHaveBeenCalledOnce();
+    expect(commits).toHaveLength(0);
+    expect(useAppStore.getState().toastNotifications).toEqual([]);
+  });
+
+  it('publishes just the menu scene and custom ZIP on import, including a rollback', async () => {
+    const { connect, binding, commits } = await createContext();
+    await connect();
+    const fail = vi.fn(async () => { throw new Error('invalid model'); });
+    await expect(binding.registerArchive('demo', new Blob(['zip']), new Map([['robot.json', 'v1']]), fail))
+      .rejects.toThrow('invalid model');
+    expect(commits).toHaveLength(2);
+    expect(paths(commits[0])).toContain('imports/demo.zip');
+    expect(paths(commits[1])).not.toContain('imports/demo.zip');
+    expect(commits.flatMap(paths).some(path => path.startsWith('robots/'))).toBe(false);
   });
 
   it('skips a local tree, syncs the original ZIP at import, then clears the overlay exactly once', async () => {
@@ -279,6 +399,7 @@ describe('Engine scene lifecycle', () => {
 
   it('cancels obsolete work while earlier callers wait for the new view, without a false failure toast', async () => {
     const { connect, engine, http, commits, notify } = await createContext();
+    useAppStore.setState({ screen: 'arena' });
     let pending: AbortSignal | null = null;
     http.mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {
       pending = init.signal!;
