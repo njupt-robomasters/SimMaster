@@ -295,20 +295,46 @@ describe('Native Parity UI & Controls Suite', () => {
     expect(useAppStore.getState().robotAppearance.cncFinish).toBe('raw');
   });
 
-  it('fits both outer controls of the four-column P panel after a portrait resize', async () => {
-    const initialWidth = window.innerWidth;
-    try {
-      await act(async () => { mount(<PlayerSettingsPanelView isOpen onClose={vi.fn()} />); });
-      const panel = hostEl!.querySelector<HTMLElement>('[data-player-settings-panel] > div')!;
-      for (const width of [600, 390, 640]) {
-        act(() => { window.innerWidth = width; window.dispatchEvent(new Event('resize')); });
-        const scale = Number(panel.style.transform.match(/scale\((.+)\)/)?.[1]);
-        expect(scale).toBeGreaterThan(0);
-        expect(scale * 1380).toBeLessThan(width);
-      }
-    } finally {
-      act(() => { window.innerWidth = initialWidth; window.dispatchEvent(new Event('resize')); });
-    }
+  it('keeps all four P panel columns at native size on narrow screens and wraps keyboard focus', async () => {
+    await act(async () => { mount(<PlayerSettingsPanelView isOpen onClose={vi.fn()} />); });
+    const panel = hostEl!.querySelector<HTMLElement>('[data-player-settings-panel]')!;
+    expect(panel.classList).toContain('max-md:overflow-auto');
+    expect(panel.firstElementChild?.classList).toContain('md:[transform:scale(var(--player-panel-scale))]');
+    Object.defineProperties(panel, { clientWidth: { value: 390, configurable: true }, scrollWidth: { value: 1404 } });
+    const first = panel.querySelector('button')!;
+    first.parentElement!.scrollIntoView = vi.fn();
+    const second = panel.querySelectorAll('button')[1];
+    second.parentElement!.scrollIntoView = vi.fn();
+    const last = panel.querySelector<HTMLSelectElement>('[data-control-command-source-row] select')!;
+    const lastColumn = panel.querySelector<HTMLElement>('[data-player-settings-columns] > :last-child')!;
+    lastColumn.scrollIntoView = vi.fn();
+    const tab = (shiftKey = false) => {
+      const event = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+      act(() => { window.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(first);
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(second);
+    expect(tab(true)).toBe(true);
+    expect(document.activeElement).toBe(first);
+    expect(tab(true)).toBe(true);
+    expect(document.activeElement).toBe(last);
+    expect(lastColumn.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' });
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(first);
+    const volume = panel.querySelector<HTMLInputElement>('[aria-label="音量设置"]')!;
+    const audioColumn = volume.closest<HTMLElement>('[data-player-settings-columns] > div')!;
+    audioColumn.scrollIntoView = vi.fn();
+    act(() => { volume.focus(); });
+    expect(audioColumn.scrollIntoView).toHaveBeenCalledOnce();
+    Object.defineProperty(lastColumn, 'offsetWidth', { value: 395 });
+    last.parentElement!.scrollIntoView = vi.fn();
+    act(() => { last.focus(); });
+    expect(last.parentElement!.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'center' });
+    Object.defineProperty(panel, 'clientWidth', { value: 1404 });
+    expect(tab()).toBe(false);
   });
 
   it('3. PlayerSettingsPanelView removes hollow vsync/videoDecode/linkStatus, disables 信道配置 like .NET parity, and wires real 4-card 1380px controls', () => {
