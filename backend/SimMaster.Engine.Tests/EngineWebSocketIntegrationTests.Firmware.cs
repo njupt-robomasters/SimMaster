@@ -46,10 +46,10 @@ public sealed partial class EngineWebSocketIntegrationTests
         }
     }
 
-    [DualMcuFact, Trait("Category", "DualMcu")]
+    [StagedMcuFact("renode", "qemu"), Trait("Category", "DualMcu")]
     public async Task FirmwareState_OpenOcdProgramsAndLiveResetsKeepPathAndSourceTogetherAcrossBackendSwitch()
     {
-        await using var server = ScopeServer(StagedRuntimes());
+        await using var server = ScopeServer(TestPaths.StagedRuntimes());
         await server.StartAsync();
         using var ws = new ClientWebSocket();
         await ws.ConnectEngineAsync(server, CancellationToken.None);
@@ -114,10 +114,10 @@ public sealed partial class EngineWebSocketIntegrationTests
         }
     }
 
-    [DualMcuFact, Trait("Category", "DualMcu")]
+    [StagedMcuFact("renode", "qemu"), Trait("Category", "DualMcu")]
     public async Task FirmwareState_PreloadedImageAndPausedOpenOcdProgramStayOnSelectedBoard()
     {
-        await using var server = ScopeServer(StagedRuntimes());
+        await using var server = ScopeServer(TestPaths.StagedRuntimes());
         await server.StartAsync();
         using var ws = new ClientWebSocket();
         await ws.ConnectEngineAsync(server, CancellationToken.None);

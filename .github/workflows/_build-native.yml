@@ -230,7 +230,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           [xml]$result = Get-Content tmp/dual/dual.trx -Raw
           $counts = $result.TestRun.ResultSummary.Counters
-          if ([int]$counts.passed -lt 3 -or $counts.total -ne $counts.passed) { throw "Incomplete backend switch coverage" }
+          if ([int]$counts.passed -lt 4 -or $counts.total -ne $counts.passed) { throw "Incomplete backend switch coverage" }
 
       - name: Test native boards, peripherals, debug and lockstep
         if: inputs.mcu || inputs.packages

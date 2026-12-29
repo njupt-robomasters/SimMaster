@@ -299,16 +299,16 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
         await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
     }
 
-    [Fact]
+    [StagedMcuFact("renode"), Trait("Category", "DualMcu")]
     public async Task EngineSessionHost_RealRenodeMcuHil_EndToEndLockstepAnd60HzPoseStream()
     {
         Directory.CreateDirectory(_tempRoot);
         var repoRoot = TestPaths.FindRepoRoot();
 
-        // Auto-discover complete Renode runtime (including sibling SimMaster/build/<platform>/out/runtime/renode).
         var options = new EngineCliOptions
         {
             Port = 0,
+            RenodeDir = TestPaths.StagedRuntimes().Find("renode"),
             AssetsDir = Path.Combine(repoRoot, "assets"),
             // Renode extracts a native CPU library for each board under this session.
             ConfigDir = Path.Combine(_tempRoot, "中文 配置"),
@@ -323,11 +323,7 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
         await ws.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(ws, "h-real", "engine.hello", new EngineHelloPayload(1, "0.13.0", "hil-real", "browser", "Real HIL"));
         var welcome = (await ReceiveTypeAsync(ws, "engine.welcome")).Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
-        if (!welcome.Capabilities.AvailableMcuBackends.Contains("renode"))
-        {
-            output.WriteLine("Skipping live Renode lockstep check: no portable Renode runtime on host.");
-            return;
-        }
+        Assert.Contains("renode", welcome.Capabilities.AvailableMcuBackends);
 
         // Start real single-robot MCU HIL (wheel_leg with factory up.elf + down.elf on lab_flat)
         await SendEnvelopeAsync(ws, "start-real", "mcu.startHil", new McuStartHilPayload(

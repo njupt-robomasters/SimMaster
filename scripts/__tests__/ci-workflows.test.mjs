@@ -49,6 +49,7 @@ test('Web, Engine and render each have one build site, and all consumers reuse c
   }
   assert.match(web, /uses: actions\/upload-artifact@[^\n]+\n\s+with:\n\s+name: web-build/);
   assert.match(native, /dotnet test .* --no-build --runtime \$env:RID --filter Category=DualMcu /);
+  assert.match(native, /\$counts\.passed -lt 4 -or \$counts\.total -ne \$counts\.passed/);
   assert.match(native, /node scripts\/bench-mcu\.mjs --no-build /);
   assert.match(native, /node scripts\/package-engine\.mjs/);
   assert.match(native, /node scripts\/package-qemu-source\.mjs/);

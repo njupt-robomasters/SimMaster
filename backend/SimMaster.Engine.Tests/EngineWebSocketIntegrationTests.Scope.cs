@@ -9,19 +9,6 @@ namespace SimMaster.Engine.Tests;
 
 public sealed partial class EngineWebSocketIntegrationTests
 {
-    private static McuRuntimeCatalog StagedRuntimes() =>
-        new(new EngineCliOptions(), AppContext.BaseDirectory, TestPaths.FindRepoRoot());
-
-    private sealed class DualMcuFactAttribute : FactAttribute
-    {
-        public DualMcuFactAttribute()
-        {
-            var staged = StagedRuntimes();
-            if (staged.Find("renode") is null || staged.Find("qemu") is null)
-                Skip = "Real backend switch requires both the staged Renode runtime and QEMU.";
-        }
-    }
-
     private EngineServer ScopeServer(McuRuntimeCatalog? staged = null) => new(new EngineCliOptions
     {
         Port = 0,
@@ -104,10 +91,10 @@ public sealed partial class EngineWebSocketIntegrationTests
         Assert.Equal("primary", lease.ActiveControllerClientId);
     }
 
-    [DualMcuFact, Trait("Category", "DualMcu")]
+    [StagedMcuFact("renode", "qemu"), Trait("Category", "DualMcu")]
     public async Task ScopeSubscription_FollowerKeeps100HzAcrossRenodeToQemuAndReleasesOnDisconnect()
     {
-        var staged = StagedRuntimes();
+        var staged = TestPaths.StagedRuntimes();
         await using var server = ScopeServer(staged);
         await server.StartAsync();
         using var controller = new ClientWebSocket();
