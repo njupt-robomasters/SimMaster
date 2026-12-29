@@ -41,8 +41,9 @@ export function configureFoldContacts(model: MjModel, dofs: number[]): Set<numbe
   return affected;
 }
 
-/** Compare maximum depth per geom pair. A separating motion must be allowed even
- * when the previous solver step left the turret touching more than one surface. */
+/** Compare overlap with the soft contact margin per pair. Waiting for physical
+ * penetration lets a held fold command keep pushing against the lip and jack
+ * the wheels off the floor. Always allow separating motion. */
 function penetrations(model: MjModel, data: MjData, fb: FoldBinding) {
   let depths: Map<number, number> | undefined;
   if (!data.ncon) return depths;
@@ -53,13 +54,13 @@ function penetrations(model: MjModel, data: MjData, fb: FoldBinding) {
       const contact = contacts.get(i);
       if (!contact) continue;
       try {
-        if (contact.dist >= VISUAL_PAD_M) continue;
+        if (contact.dist >= CONTACT_MARGIN_M) continue;
         const a = contact.geom1;
         const b = contact.geom2;
         if (!fb.movingBodies.has(body[a]) && !fb.movingBodies.has(body[b])) continue;
         const key = Math.min(a, b) * model.ngeom + Math.max(a, b);
         depths ??= new Map<number, number>();
-        depths.set(key, Math.max(depths.get(key) ?? 0, VISUAL_PAD_M - contact.dist));
+        depths.set(key, Math.max(depths.get(key) ?? 0, CONTACT_MARGIN_M - contact.dist));
       } finally {
         contact.delete();
       }

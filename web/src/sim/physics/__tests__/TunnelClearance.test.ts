@@ -61,9 +61,9 @@ describe('RMUL 3V3 tunnel', () => {
       powerLimitEnabled: limited, powerLimitW: 80, superCapEnabled: !limited,
     });
     try {
-      for (const mode of ['partial', 'folded', 'standing']) {
+      for (const mode of ['partial', 'holding', 'folded', 'standing']) {
         const req = loadRealSceneRequest(arena, 'tunnel_sentry', side === 1 ? 7 : 107, { spawnYawOverride: yaw });
-        req.spawnPosition.x = side * 2.5 - direction * (mode === 'partial' ? 1.35 : 2);
+        req.spawnPosition.x = side * 2.5 - direction * (mode === 'partial' || mode === 'holding' ? 1.35 : 2);
         req.spawnPosition.y = side * -3.46;
         expect((await engine.loadScene(req)).ok).toBe(true);
         const probe = await makeLintelProbe(engine, side);
@@ -80,7 +80,8 @@ describe('RMUL 3V3 tunnel', () => {
               data.qvel[bindings.rootDofAdr] = direction * speed;
             }
           }
-          const state = engine.step(command(1, mode === 'folded' || (mode === 'partial' && !released), dt))!;
+          const fold = mode === 'folded' || mode === 'holding' || (mode === 'partial' && !released);
+          const state = engine.step(command(1, fold, dt))!;
           progress = (state.position.x - side * 2.5) * direction;
           if (mode === 'partial' && progress >= -0.35 && !released) {
             // Q while pitch is still in motion, before isFolded becomes true.
@@ -100,7 +101,8 @@ describe('RMUL 3V3 tunnel', () => {
         } else {
           if (mode === 'standing') expect(progress).toBeLessThan(0);
           for (let i = 0; i < 130 && progress > -0.7; i++) {
-            const state = engine.step(command(-1, false, 0.01))!;
+            // Keeping E latched at a partial approach must not jam the chassis.
+            const state = engine.step(command(-1, mode === 'holding', 0.01))!;
             progress = (state.position.x - side * 2.5) * direction;
             expect(probe(), mode + ' reverse').toBeNull();
           }
