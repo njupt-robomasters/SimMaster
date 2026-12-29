@@ -179,7 +179,7 @@ describe('WT-23: Offline vs Online Fairness Defaults, 控制规则 Title & Exact
       const mp = getDefaultLobbyRulesForMode(arenaId, true);
       expect(mp).toEqual({
         allowDirectControl: true,
-        allowManualSentryControl: false,
+        allowManualSentryControl: true,
         followHostRobotParams: false,
         allowRobotUpright: false,
         allowReturnToSpawn: false,

@@ -438,14 +438,17 @@ describe('RobotVisualRig parity with native render & real RMUC robot photos', ()
     expect(tunnelManifest.mounts.rearLed.mountLink).toBe('yaw1_link');
     expect(tunnelManifest.mounts.rearLed.inverted).toBe(false);
 
-    // Continuous symmetric HP at 50%: center lit, outer quarters dark, no discrete grid gaps
-    for (const uvReversed of [false, true]) {
-      expect(evaluateHealthStripMask(0.5, 0.5, -1, false, uvReversed)).toBeCloseTo(1, 4);
-      expect(evaluateHealthStripMask(0.35, 0.5, -1, false, uvReversed)).toBeCloseTo(1, 4);
-      expect(evaluateHealthStripMask(0.65, 0.5, -1, false, uvReversed)).toBeCloseTo(1, 4);
-      expect(evaluateHealthStripMask(0.1, 0.5, -1, false, uvReversed)).toBe(0);
-      expect(evaluateHealthStripMask(0.9, 0.5, -1, false, uvReversed)).toBe(0);
-    }
+    // Continuous left-anchored unidirectional HP at 50% (shrinks right-to-left like a progress bar)
+    // Upright (tunnel_sentry, uvReversed=false) keeps u in [0, 0.5] lit (-Z root anchored)
+    expect(evaluateHealthStripMask(0.05, 0.5, -1, false, false)).toBeCloseTo(1, 4);
+    expect(evaluateHealthStripMask(0.45, 0.5, -1, false, false)).toBeCloseTo(1, 4);
+    expect(evaluateHealthStripMask(0.55, 0.5, -1, false, false)).toBe(0);
+    expect(evaluateHealthStripMask(0.95, 0.5, -1, false, false)).toBe(0);
+    // Inverted (wheel_leg, uvReversed=true) keeps u in [0.5, 1.0] lit (which is ALSO -Z left root in 3D)
+    expect(evaluateHealthStripMask(0.95, 0.5, -1, false, true)).toBeCloseTo(1, 4);
+    expect(evaluateHealthStripMask(0.55, 0.5, -1, false, true)).toBeCloseTo(1, 4);
+    expect(evaluateHealthStripMask(0.45, 0.5, -1, false, true)).toBe(0);
+    expect(evaluateHealthStripMask(0.05, 0.5, -1, false, true)).toBe(0);
 
     // Full-HP Healing supply (fraction = 1.0, wavePhase = -1): 100% solid across entire strip
     for (const u of [0.05, 0.25, 0.5, 0.75, 0.95]) {

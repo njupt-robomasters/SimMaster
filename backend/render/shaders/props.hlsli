@@ -122,7 +122,8 @@ float3 healthBarColor(float4 robot, float lateral, bool areaLight, float lateral
     float3 color = green ? rearGreen : teamColor(uint(robot.x)) * robot.y;
     // The emitter area is already scaled to the illuminated fraction on the CPU.
     if (areaLight || robot.z >= 1.) return color;
-    float position = green ? .5 + .5 * lateral : abs(lateral);
+    // Anchor the LI01 strip at the left root (-Z) and shrink from right to left across all states.
+    float position = .5 + .5 * lateral;
     if (state == 6u) {
         float sweep = frac(renderClockSec.x / 1.1 - position / robot.z);
         color *= .58 + 1.25 * (1. - smoothstep(.02, .39, sweep));

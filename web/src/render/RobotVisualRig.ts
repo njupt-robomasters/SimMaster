@@ -586,22 +586,23 @@ function detectHealthBarUvReversed(mesh: THREE.Mesh): boolean | null {
 
 /**
  * Pure reference evaluator for the continuous LI01 main health strip mask,
- * matching `backend/render/shaders/props.hlsli:103-109` 1:1 (symmetric team HP,
- * unidirectional green healing sweep / full-supply solid green, and respawn progress).
+ * matching `backend/render/shaders/props.hlsli:118-132` 1:1 (left-anchored unidirectional
+ * progress bar across team HP, green healing sweep / full-supply solid green, and respawn).
  */
 export function evaluateHealthStripMask(
   u: number,
   fraction: number,
   wavePhase: number,
-  unidirectional: boolean,
+  _unidirectional: boolean,
   uvReversed: boolean,
 ): number {
   const clampedFrac = THREE.MathUtils.clamp(fraction, 0, 1);
   if (clampedFrac <= 0.001) return 0;
 
-  // lateral in [-1, +1] along link-local Z (-Z = left from behind, +Z = right from behind)
+  // lateral in [-1, +1] along link-local Z (-Z = left from behind, +Z = right from behind).
+  // Always anchor at the left root (position = 0) and shrink from right to left like a progress bar.
   const lateral = uvReversed ? 1 - 2 * u : 2 * u - 1;
-  const position = unidirectional ? 0.5 + 0.5 * lateral : Math.abs(lateral);
+  const position = 0.5 + 0.5 * lateral;
 
   if (clampedFrac >= 0.999 && wavePhase < 0) {
     return 1;
@@ -1857,7 +1858,7 @@ export class RobotVisualRigManager {
     let barIntensity = teamRailOn ? baseBar : 0;
     let barFraction = THREE.MathUtils.clamp(robot.hpRatio, 0, 1);
     let wavePhase = -1;
-    let unidirectional = false;
+    let unidirectional = true;
 
     switch (state) {
       case RobotLedState.Normal:

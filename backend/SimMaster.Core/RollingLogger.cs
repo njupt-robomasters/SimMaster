@@ -35,6 +35,7 @@ public sealed class RollingLogger : IDisposable
     private string? _activeFilePath;
     private StreamWriter? _writer;
     private long _currentFileBytes;
+    private bool _disposed;
     private volatile LogLevel _minLevel;
 
     private string? _graphics;
@@ -123,6 +124,7 @@ public sealed class RollingLogger : IDisposable
 
         lock (_gate)
         {
+            if (_disposed) return;
             try
             {
                 EnsureWriterUnlocked(byteCount);
@@ -334,6 +336,7 @@ public sealed class RollingLogger : IDisposable
     {
         lock (_gate)
         {
+            _disposed = true;
             CloseWriterUnlocked();
         }
     }

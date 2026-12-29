@@ -852,7 +852,7 @@ test('generated Windows swap script executes end-to-end swap, backup, relaunch, 
     assert.equal(fs.existsSync(path.join(installDir, UPDATE_BACKUP_DIRNAME)), false);
     assert.equal(await fsp.readFile(path.join(installDir, 'version.txt'), 'utf8'), '0.14.0');
   } finally {
-    await fsp.rm(tmpDir, { recursive: true, force: true });
+    await fsp.rm(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 

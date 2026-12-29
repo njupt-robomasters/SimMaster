@@ -135,8 +135,8 @@ public sealed class EngineAccessTests : IDisposable
         await standalone.StartAsync();
         Assert.NotEqual(embedded.BoundPort, standalone.BoundPort);
         Assert.Equal("127.0.0.1", new Uri(standalone.BaseHttpUrl).Host);
-        using var http = new HttpClient { BaseAddress = new Uri(standalone.BaseHttpUrl) };
-        using var app = new HttpClient { BaseAddress = new Uri(embedded.BaseHttpUrl) };
+        using var http = EngineTestAccess.DirectHttp(standalone.BaseHttpUrl);
+        using var app = EngineTestAccess.DirectHttp(embedded.BaseHttpUrl);
         app.DefaultRequestHeaders.Add("X-SimMaster-Client", "1");
         Assert.Equal(HttpStatusCode.NotFound, (await app.PostAsync("/v1/session", null)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await http.PostAsync("/v1/session", null)).StatusCode);
@@ -176,14 +176,14 @@ public sealed class EngineAccessTests : IDisposable
     {
         await using var server = Server();
         await server.StartAsync();
-        using var controller = new HttpClient { BaseAddress = new Uri(server.BaseHttpUrl) };
+        using var controller = EngineTestAccess.DirectHttp(server.BaseHttpUrl);
         Assert.Equal(HttpStatusCode.Forbidden, (await controller.GetAsync("/v1/lan")).StatusCode);
         var local = await controller.AuthorizeEngineAsync();
         Assert.False((await controller.GetFromJsonAsync<JsonElement>("/v1/lan")).GetProperty("enabled").GetBoolean());
         using var main = await Connect(server.WebSocketUrl, local, "http://localhost");
         var mainHello = (await Hello(main, local, "owner")).GetProperty("payload");
         controller.DefaultRequestHeaders.Add("X-SimMaster-Client", mainHello.GetProperty("assetSession").GetString());
-        using var observer = new HttpClient { BaseAddress = controller.BaseAddress };
+        using var observer = EngineTestAccess.DirectHttp(controller.BaseAddress!);
         await observer.AuthorizeEngineAsync();
         using var follower = await Connect(server.WebSocketUrl, local, "http://localhost");
         var other = (await Hello(follower, local, "observer")).GetProperty("payload");
@@ -200,7 +200,7 @@ public sealed class EngineAccessTests : IDisposable
         Assert.NotEqual(local, code);
         var ws = $"ws://{endpoint}/ws";
         await Forbidden(ws, local, "http://localhost");
-        using var remote = new HttpClient { BaseAddress = new Uri($"http://{endpoint}") };
+        using var remote = EngineTestAccess.DirectHttp($"http://{endpoint}");
         remote.DefaultRequestHeaders.Authorization = new("Bearer", code);
         Assert.Equal(HttpStatusCode.NotFound, (await remote.GetAsync("/v1/lan")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await remote.PostAsync("/v1/session", null)).StatusCode);

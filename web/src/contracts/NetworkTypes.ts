@@ -176,7 +176,7 @@ export function getDefaultLobbyRulesForMode(arenaId: ArenaId, isMultiplayer: boo
   return {
     allowDirectControl: true,
     allowExtraCameras: solo,
-    allowManualSentryControl: solo,
+    allowManualSentryControl: true,
     allowRobotUpright: solo,
     allowDebugMode: false,
     minimapVisibility,

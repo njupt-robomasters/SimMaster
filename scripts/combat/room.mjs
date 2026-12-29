@@ -71,7 +71,7 @@ async function floorTraffic(m, host, guests, nowFn, advance) {
       observe(manager, source);
     }
     for (let round = 0; round < 10; round++) {
-      advance();
+      await advance();
       for (const { seat, session, bridge } of pilots) {
         const position = { x: 1 + round * 0.1, y: seat / 100, z: 0.0085 };
         const shot = session.applyMcuDischargedShot(seat, position, { x: 24, y: 0, z: 0 });
@@ -205,7 +205,19 @@ export async function runRoom(m, seats, rounds) {
       fired, hits, snapshots, frames, publish, matchTicks,
       ch2: { sent, delivered, payloadBytes, encodedBuffers: uniqueBuffers.size, peakPending, maxCarry },
     };
-    const floor = await floorTraffic(m, host, guests, () => clock, () => { clock += 100; });
+    let nextLeaseTickMs = clock + 500;
+    async function advanceClock(deltaMs) {
+      clock += deltaMs;
+      if (clock >= nextLeaseTickMs && typeof host.getHostMigrationController === 'function') {
+        nextLeaseTickMs = clock + 500;
+        const hm = host.getHostMigrationController();
+        if (typeof hm.checkWatchdog === 'function') hm.checkWatchdog();
+        if (typeof hm.broadcastHostHeartbeat === 'function') hm.broadcastHostHeartbeat();
+        await setImmediate();
+        await setTimeout(10);
+      }
+    }
+    const floor = await floorTraffic(m, host, guests, () => clock, () => advanceClock(100));
     return { ...combat, floor };
   } finally {
     bridge?.stop();
