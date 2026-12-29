@@ -256,6 +256,7 @@ export interface AppCommandBus {
   importRoomShareCode?: (shareCode: string) => Promise<void> | void;
   copyRoomShareCode?: () => Promise<string | void> | string | void;
   leaveRoom?: () => Promise<void> | void;
+  retryRoomConnection?: () => Promise<void> | void;
   setReady?: (ready: boolean) => Promise<void> | void;
   selectSeat?: (robotId: number, role: 0 | 1, controlSource?: ControlSource) => Promise<void> | void;
   setMemberAdmin?: (peerId: string, isAdmin: boolean) => Promise<void> | void;

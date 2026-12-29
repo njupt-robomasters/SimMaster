@@ -1,3 +1,4 @@
+import type { RoomConnectionNotice } from '@/contracts/RoomRecovery';
 import { defaultSeatProfile, type SeatVehicles } from '@/sim/seatVehicles';
 import {
   DEFAULT_LOBBY_RULES,
@@ -53,6 +54,7 @@ export interface SeatEligibility {
 export type MultiplayerStatus = 'idle' | 'hosting' | 'joining' | 'connected' | 'error';
 
 export interface MultiplayerSnapshot {
+  connectionNotice?: RoomConnectionNotice | null;
   status: MultiplayerStatus;
   isHost: boolean;
   transportKind: 'none' | 'webrtc';
@@ -357,6 +359,7 @@ export function createInitialMultiplayerSnapshot(
   return {
     status: 'idle',
     isHost: false,
+    connectionNotice: null,
     transportKind: 'none',
     roomId: null,
     roomCode: null,

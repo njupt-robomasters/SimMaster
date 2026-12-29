@@ -1,3 +1,4 @@
+import type { RoomConnectionNotice } from '@/contracts/RoomRecovery';
 import { create } from 'zustand';
 import { availableTurnMode } from '@/net/TurnCredentialResolver';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
@@ -238,6 +239,7 @@ export interface AppStoreState {
   currentRoom: RoomDirectoryEntry | null;
   roomMembers: RoomMemberView[];
   hostMigration: HostMigrationSnapshot | null;
+  roomConnectionNotice: RoomConnectionNotice | null;
   lobbyRules: LobbyRules;
   relays: RelayEndpointConfig[];
   turnConfig: TurnConfig;
@@ -505,6 +507,7 @@ export function createInitialDataState(hydrateFromStorage = false) {
     currentRoom: null as RoomDirectoryEntry | null,
     roomMembers: [] as RoomMemberView[],
     hostMigration: null as HostMigrationSnapshot | null,
+    roomConnectionNotice: null,
     lobbyRules: { ...DEFAULT_LOBBY_RULES },
     relays: DEFAULT_RELAYS.map((r) => ({ ...r })),
     turnConfig: {
