@@ -57,6 +57,46 @@ describe('privacy across diagnostic ZIP members', () => {
     }
   });
 
+  it('strips Render Protocol v2 tickets and HTTP asset sessions from headers and structured logs', async () => {
+    const log = logger();
+    try {
+      const client = 'AC'.repeat(16), ticket = 'DE'.repeat(32);
+      const text = [
+        'X-SimMaster-Client: ' + client,
+        'protocols=["simmaster-render-v2","ticket.' + ticket + '"]',
+        'assetSession=' + client,
+        JSON.stringify({ 'X-SimMaster-Client': client }),
+      ].join('\n');
+      log.warn('NET', text, { assetSession: client, headers: { 'X-SimMaster-Client': client } });
+      const { all, events } = await unpack(log, text);
+      expect(all).not.toContain(client);
+      expect(all).not.toContain(ticket);
+      expect(events.at(-1).ctx).toEqual({
+        assetSession: '[REDACTED]', headers: { 'X-SimMaster-Client': '[REDACTED]' },
+      });
+      expect(all).toContain('simmaster-render-v2');
+    } finally {
+      log.dispose();
+    }
+  });
+
+  it('recognizes single Han and Latin nicknames next to Chinese text in every ZIP member', async () => {
+    const log = logger();
+    try {
+      log.getPrivateLabels = () => [{ displayName: '璐' }, { displayName: 'Lumen Fox' }];
+      const line = '玩家璐已加入，观察员Lumen Fox已连接。';
+      log.warn('NETWORK', line, { nickname: '璐', displayName: 'Lumen Fox' });
+      const { all, events, read } = await unpack(log, line);
+      expect(all).not.toMatch(/璐|Lumen Fox/u);
+      const { nickname, displayName } = events.at(-1).ctx;
+      expect(nickname).not.toBe(displayName);
+      expect(events.at(-1).msg).toBe('玩家' + nickname + '已加入，观察员' + displayName + '已连接。');
+      expect(read('logs/engine.log')).toBe(events.at(-1).msg);
+    } finally {
+      log.dispose();
+    }
+  });
+
   it('keeps keys distinct and aliases consistent across maps, free text and fields', async () => {
     const log = logger();
     try {

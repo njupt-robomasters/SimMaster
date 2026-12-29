@@ -8,11 +8,11 @@ const ROOM = /(?<![a-zA-Z0-9])\d{6}(?![a-zA-Z0-9])/;
 const IPV4 = /\b(?:(?:10|127)\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)(?:\.\d{1,3}){2}\b/;
 const IPV6 = /\b(?:[fF][eE][89abAB][\da-fA-F]|[fF][cdCD][\da-fA-F]{2}):[\da-fA-F:]+(?:%[\w.-]+)?|(?<![\da-fA-F:])::1\b/;
 const IDENTIFIERS = [PLACEHOLDER, UID, ROOM, IPV4, IPV6].map(re => re.source);
-const AUTH_HEADER = /\b(?:proxy-authorization|authorization|set-cookie|cookie|sec-websocket-protocol)\s*:\s*[^\r\n]*/gi;
-const AUTH_TOKEN = /\bauth\.[\w-]+(?:\.[\w-]+)*|\bBearer\s+[\w.~+/-]+=*/gi;
+const AUTH_HEADER = /\b(?:proxy-authorization|authorization|set-cookie|cookie|sec-websocket-protocol|x-simmaster-client)\s*:\s*[^\r\n]*/gi;
+const AUTH_TOKEN = /\b(?:auth|ticket)\.[\w-]+(?:\.[\w-]+)*|\bBearer\s+[\w.~+/-]+=*/gi;
 const CLI_SECRET = /--(?:session-token|pairing-code|password|token)(?:["']?\s*,\s*|\s*=\s*|\s+)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s&,;]+)/gi;
 const HOME = /(?:[a-z]:)?[\\/]+(?:Users|home)[\\/]+[^\\/\r\n"'<>|,;]+/gi;
-const SECRET = /((?:password|passwd|pwd|secret|token|ticket|pairing[ _-]?(?:code|passphrase)|session[ _-]?token|private[ _-]?key(?:b64)?|identity[ _-]?code|credential|authorization|api[ _-]?key|turn[ _-]?key|cookie|ice-pwd|配对口令)["']?\s*[:=：]\s*)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s&,;]+)/gi;
+const SECRET = /((?:password|passwd|pwd|secret|token|ticket|x-simmaster-client|asset[ _-]?session|pairing[ _-]?(?:code|passphrase)|session[ _-]?token|private[ _-]?key(?:b64)?|identity[ _-]?code|credential|authorization|api[ _-]?key|turn[ _-]?key|cookie|ice-pwd|配对口令)["']?\s*[:=：]\s*)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s&,;]+)/gi;
 const FIELD_KEY = /^(?:displayName|nickname|playerName|hostName|roomName|roomCode|peerId|publicPlayerId|roomId|uid|昵称|房间名)$/i;
 // Unquoted display names can contain spaces. An ID ends at the next space.
 const FIELD = /(?<!\w)((?:displayName|nickname|playerName|hostName|roomName|昵称|房间名)["']?[ \t]*[:=：][ \t]*)("(?:\\.|[^"\\])*"|'[^']*'|[^,;&|\r\n}]+?(?=[ \t]+[\w.-]+[ \t]*[:=]|[,;&|\r\n}]|$))|(?<!\w)((?:roomCode|peerId|publicPlayerId|roomId|uid)["']?[ \t]*[:=：][ \t]*)("[^"]*"|'[^']*'|[^\s&,;]+)/gi;
@@ -67,8 +67,8 @@ export class DiagnosticPrivacy {
     if (values.length) {
       const names = values.map(v => {
         // Chinese names are commonly adjacent to other text without spaces.
-        if (/[\p{Script=Han}]./u.test(v)) return v;
-        const word = v.length === 1 ? '[\\p{L}\\p{N}_/-]' : '[\\p{L}\\p{N}_]';
+        if (/\p{Script=Han}/u.test(v)) return v;
+        const word = v.length === 1 ? '[\\p{Script=Latin}\\p{N}_/-]' : '[\\p{Script=Latin}\\p{N}_]';
         return '(?<!' + word + ')' + v + '(?!' + word + ')';
       });
       this.identifiers = new RegExp([...IDENTIFIERS, ...names].join('|'), 'gu');
