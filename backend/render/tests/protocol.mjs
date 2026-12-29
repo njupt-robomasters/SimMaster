@@ -263,13 +263,35 @@ try {
       const amber = second.subarray(32);
       const mattePlate = patch(image, 463, 184, 34, 36);
       const amberPlate = patch(amber, 463, 184, 34, 36);
-      const anodized = patch(amber, 431, 252, 19, 37);
-      const raw = patch(image, 431, 252, 19, 37);
+      // The gimbal cover is sheet stock. Sample the milled thigh linkage.
+      const anodized = patch(amber, 382, 329, 8, 10);
+      const raw = patch(image, 382, 329, 8, 10);
       console.log({ mattePlate, amberPlate, raw, anodized });
       assert.ok(Math.max(...mattePlate) < 46, 'Matte plate washed out');
       const [r, g, b] = amberPlate;
       assert.ok(r > 140 && r > g + 15 && g > b + 45, 'Amber plate too dark or desaturated');
       assert.ok(raw[1] > anodized[1] + 20 && anodized[1] < 37, 'CNC finish response');
+
+      const fixedPatch = (label, x, y, w, h) => {
+        const before = patch(image, x, y, w, h);
+        const after = patch(amber, x, y, w, h);
+        assert.ok(before.every((v, i) => Math.abs(v - after[i]) <= 4),
+          `${label} followed the finish settings (${before} -> ${after})`);
+        return before;
+      };
+      const motor = fixedPatch('Drive motor', 416, 352, 15, 28);
+      const uwb = fixedPatch('UWB module', 509, 166, 10, 6);
+      const housing = fixedPatch('Armor housing', 451, 380, 8, 43);
+      assert.ok(Math.max(...motor, ...uwb, ...housing) < 80, 'Hardware lost its black anodized finish');
+      const tire = fixedPatch('Tire', 377, 372, 10, 24);
+      const roller = fixedPatch('Launcher roller', 450, 251, 15, 9);
+      assert.ok(Math.max(...tire) < 45, 'Tire must be black');
+      assert.ok(Math.min(...roller) > 115 && Math.max(...roller) - Math.min(...roller) < 25,
+        'Launcher roller must be white');
+      const number = fixedPatch('Number decal', 461, 393, 37, 27);
+      const lamp = fixedPatch('Armor LED', 444, 390, 4, 25);
+      assert.ok(Math.min(...number) > 70 && lamp[0] > 180 && lamp[1] < 80 && lamp[2] < 80,
+        'Missing number or incorrect team LED');
     }
 
     const balls = frame.projectiles;
