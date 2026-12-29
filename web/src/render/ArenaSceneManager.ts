@@ -4,6 +4,7 @@ import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { assetManager } from '@/assets';
 import type {
   ArenaDecodeProgress,
+  CameraImagingPreset,
   AssetManifest,
   RenderProjectileState,
   RenderPropState,
@@ -2247,6 +2248,8 @@ export class ArenaSceneManager {
     projectiles: readonly RenderProjectileState[],
     timestampMs: number,
     cameraFar?: number,
+    imaging?: CameraImagingPreset,
+    camera?: THREE.PerspectiveCamera,
   ): void {
     // 1. Snap infinite lab floor, sky-dome & shadow frustum around camera
     if (this.labSkyDome) {
@@ -2307,7 +2310,7 @@ export class ArenaSceneManager {
     }
 
     // 3. Update instanced 17mm/42mm fluorescent balls, velocity streaks & muzzle flashes
-    this.projectileRenderer.update(projectiles, cameraPosThree, timestampMs);
+    this.projectileRenderer.update(projectiles, cameraPosThree, timestampMs, imaging, camera);
   }
 
   getProjectileRenderer(): ProjectileTrailRenderer {

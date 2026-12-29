@@ -1392,6 +1392,8 @@ export class ThreeJsRenderBackend implements IRenderBackend {
         frame.projectiles,
         frame.timestampMs,
         this.mainCamera.far,
+        activeImaging,
+        this.mainCamera,
       );
 
       this.robotManager?.syncRobots(
@@ -1588,6 +1590,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
           perfStart,
           webGpuHandle,
           cameraRobotId,
+          this.arenaManager?.getProjectileRenderer(),
         );
       } finally {
         if (floorReflectorActive) {

@@ -2,10 +2,11 @@ import * as THREE from 'three';
 
 // Calibrated to native render (Vec{48, 310, 178} / 100) & real UV-charged RoboMaster 17mm phosphor:
 // luminous mint-cyan / aqua-green (#6DFFC6 family) cleanly above LIVE_BLOOM_THRESHOLD (2.55) so
-// flying bullets & streaks exhibit a crisp phosphor glow under LIVE exposure without clipping ACES to white.
+// flying projectiles exhibit a crisp phosphor glow under LIVE exposure without clipping ACES to white.
 export const PHOSPHOR_CHROMA_RGB = [48 / 310, 1.0, 178 / 310] as const;
 export const FLYING_EMISSIVE_PEAK_17MM = 4.0;
-export const STREAK_EMISSIVE_PEAK_17MM = 3.85;
+// Web HDR tail radiance calibrated to the native 10 ms FPV pass. Keep the ball at full charge.
+export const PHOSPHOR_TRAIL_PEAK = 1.2;
 export const RESTING_EMISSIVE_PEAK = 0.72;
 
 // RMUL white dimpled TPE has no internal emitter.
@@ -15,8 +16,8 @@ export const HEAVY_42MM_ROUGHNESS = 0.46;
 export const HEAVY_42MM_RESTING_ROUGHNESS = 0.48;
 export const HEAVY_42MM_METALNESS = 0.02;
 export const HEAVY_42MM_TRAIL_CHROMA_RGB = [0.86, 0.91, 0.97] as const;
-export const STREAK_EMISSIVE_PEAK_42MM = 1.15;
-export const HEAVY_42MM_STREAK_OPACITY = 0.56;
+export const WHITE_TRAIL_PEAK = 0.67;
+export const STREAK_OPACITY = 0.78;
 export const HEAVY_42MM_STREAK_RADIUS_SCALE = 0.88;
 
 // RMUC translucent TPE, calibrated to the native 42 mm phosphor in linear HDR.
@@ -304,11 +305,15 @@ export function createProjectileMaterials() {
     color: 0xc5cf7c, emissive: new THREE.Color(...PHOSPHOR_CHROMA_RGB),
     emissiveIntensity: RESTING_EMISSIVE_PEAK, roughness: 0.42,
   });
+  // Linear black-to-white alpha ramp sampled with each instance's exposure on UV1.
+  const dwell = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255, 255, 255, 255, 255]), 2, 1);
+  dwell.channel = 1;
+  dwell.minFilter = dwell.magFilter = THREE.LinearFilter;
+  dwell.needsUpdate = true;
   const streakMat = new THREE.MeshBasicMaterial({
-    map: streakTex, transparent: true, opacity: 0.92, depthWrite: false,
+    map: streakTex, alphaMap: dwell, transparent: true, opacity: STREAK_OPACITY, depthWrite: false,
   });
   const heavyStreakMat = streakMat.clone();
-  heavyStreakMat.opacity = HEAVY_42MM_STREAK_OPACITY;
 
   function heavyMaterial(luminous: boolean, resting: boolean) {
     // Floor pellets keep the opaque depth-writing pass even when the phosphor is still charged.
@@ -331,6 +336,6 @@ export function createProjectileMaterials() {
     flyingMat, restingMat, streakMat, heavyStreakMat,
     heavyFlyingMat: heavyMaterial(false, false), heavyRestingMat: heavyMaterial(false, true),
     luminousFlyingMat: heavyMaterial(true, false), luminousRestingMat: heavyMaterial(true, true),
-    textures: [streakTex, albedoMap, normalMap],
+    textures: [streakTex, dwell, albedoMap, normalMap],
   };
 }

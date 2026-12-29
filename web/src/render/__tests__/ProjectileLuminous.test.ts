@@ -53,9 +53,11 @@ it('separates luminous and white 42 mm TPE in flight, on the floor and through t
     expect(floor.emissiveIntensity).toBeLessThan(1);
     const tail = new THREE.Color();
     renderer.heavyStreakMesh.getColorAt(0, tail);
-    expect(tail.g).toBeLessThan(1.85);
+    const whiteTail = tail.g;
+    expect(whiteTail).toBeLessThan(1);
     renderer.heavyStreakMesh.getColorAt(1, tail);
-    expect(tail.g).toBeGreaterThan(2.55);
+    expect(tail.g).toBeGreaterThan(whiteTail);
+    expect(tail.g).toBeLessThan(1.85);
 
     const isp = resolveIndustrialGradingParams({
       ...DEFAULT_RENDER_QUALITY.aimbotImaging,

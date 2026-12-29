@@ -1,13 +1,14 @@
 import * as THREE from 'three';
-import { RESTING_PROJECTILE_BUDGET, type RenderProjectileState } from '@/contracts';
+import { RESTING_PROJECTILE_BUDGET, type CameraImagingPreset, type RenderProjectileState } from '@/contracts';
+import { MAX_SHUTTER_SEC, ProjectileExposure, shutterSeconds } from './ProjectileExposure';
 import { RestingProjectileBuffer } from './RestingProjectileBuffer';
 import { mujocoDirToThree, mujocoPosToThree } from './CoordinateTransform';
 import {
   buildCapsuleStreakGeometry, createProjectileMaterials, makeInstancedMesh, HIDDEN_INSTANCE_MATRIX,
   setProjectileDrawCount, type ProjectileMesh,
   FLYING_EMISSIVE_PEAK_17MM, RESTING_EMISSIVE_PEAK, PHOSPHOR_CHROMA_RGB,
-  STREAK_EMISSIVE_PEAK_17MM, STREAK_EMISSIVE_PEAK_42MM, HEAVY_42MM_STREAK_RADIUS_SCALE,
-  HEAVY_42MM_TRAIL_CHROMA_RGB, LUMINOUS_42MM_CHROMA_RGB, LUMINOUS_42MM_EMISSIVE_PEAK,
+  PHOSPHOR_TRAIL_PEAK, WHITE_TRAIL_PEAK, HEAVY_42MM_STREAK_RADIUS_SCALE,
+  HEAVY_42MM_TRAIL_CHROMA_RGB, LUMINOUS_42MM_CHROMA_RGB,
 } from './ProjectileAppearance';
 
 export const RADIUS_17MM_M = 0.0085;
@@ -15,9 +16,7 @@ export const RADIUS_17MM_M = 0.0085;
 export const RADIUS_42MM_M = 0.02125;
 export const STREAK_MIN_SPEED_MPS = 1.5;
 export const RESTING_SPEED_THRESHOLD_MPS = 0.25;
-export const SHUTTER_DT_SEC = 1 / 60;
-export const STREAK_MIN_LENGTH_M = 0.035;
-export const STREAK_MAX_LENGTH_M = 0.55;
+const INITIAL_FRAME_DT_SEC = 1 / 60;
 
 // Strictly <= 768 instances per InstancedMesh (768 * 64B = 49,152B << 65,536B WebGPU uniform buffer limit).
 export const MAX_ACTIVE_INSTANCES = 512;
@@ -26,8 +25,6 @@ export const MAX_HEAVY_ACTIVE_INSTANCES = 128;
 export const MAX_HEAVY_RESTING_INSTANCES = RESTING_PROJECTILE_BUDGET[42];
 
 const PREWARMED_POOL = 256;
-export const CAMERA_NEAR_MARGIN_M = 0.055;
-const CAMERA_AXIS_GUARD_RADIUS_SQ = 0.18 * 0.18;
 const GLOW_SETTLE_RATE = 8.0;
 const BOUNCE_DOT_THRESHOLD = 0.72;
 
@@ -55,7 +52,6 @@ const _quat = new THREE.Quaternion();
 const _scale = new THREE.Vector3();
 const _mat = new THREE.Matrix4();
 const _color = new THREE.Color();
-const _up = new THREE.Vector3(0, 1, 0);
 
 /** Reliably identifies 42mm Heavy (`重装`) projectiles across airborne & resting states. */
 export function isHeavy42mmProjectile(p: RenderProjectileState): boolean {
@@ -76,21 +72,6 @@ export function computeAdaptiveBallRadius(baseRadius: number, distanceM: number,
   return Math.min(baseRadius * maxFactor, baseRadius + (distanceM - 2.5) * growthPerM);
 }
 
-/** Clamped exposure streak length (`vel * shutterDt`, `[0.035m, 0.55m]`, never behind spawn/bounce). */
-export function computeStreakLengthM(
-  speedMps: number,
-  frameTravelM: number,
-  forwardTravelFromSpawnM: number,
-): number {
-  if (speedMps <= STREAK_MIN_SPEED_MPS || forwardTravelFromSpawnM <= 1e-4) return 0;
-  const desired = THREE.MathUtils.clamp(
-    Math.max(speedMps * SHUTTER_DT_SEC, frameTravelM * 0.95),
-    STREAK_MIN_LENGTH_M,
-    STREAK_MAX_LENGTH_M,
-  );
-  return Math.min(desired, forwardTravelFromSpawnM);
-}
-
 function markActiveRows(attribute: THREE.InstancedBufferAttribute, count: number): void {
   // Every visible row is rewritten. Skipped frames need no pending tail beyond this draw.
   const components = count * attribute.itemSize;
@@ -108,27 +89,9 @@ function flushMesh(mesh: ProjectileMesh, count: number): void {
   if (count > 0) {
     markActiveRows(mesh.instanceMatrix, count);
     if (mesh.instanceColor) markActiveRows(mesh.instanceColor, count);
+    const uv = mesh.geometry.getAttribute('uv1');
+    if (uv instanceof THREE.InstancedBufferAttribute) markActiveRows(uv, count);
   }
-}
-
-/**
- * Clamp a streak tail so a freshly fired FPV shot travelling directly away from the camera lens
- * never clips into the near plane, without ever clipping projectiles flying past at a distance.
- */
-function clampNearCameraTailLength(
-  desiredLengthM: number,
-  headPos: THREE.Vector3,
-  dir: THREE.Vector3,
-  cameraPos: THREE.Vector3,
-): number {
-  const rx = headPos.x - cameraPos.x;
-  const ry = headPos.y - cameraPos.y;
-  const rz = headPos.z - cameraPos.z;
-  const alongCam = rx * dir.x + ry * dir.y + rz * dir.z;
-  if (alongCam <= 0) return desiredLengthM;
-  const perpSq = rx * rx + ry * ry + rz * rz - alongCam * alongCam;
-  if (perpSq >= CAMERA_AXIS_GUARD_RADIUS_SQ) return desiredLengthM;
-  return Math.max(0, Math.min(desiredLengthM, alongCam - CAMERA_NEAR_MARGIN_M));
 }
 
 /**
@@ -158,6 +121,8 @@ export class ProjectileTrailRenderer {
   private allocatedRecordCount = 0;
   private frameCounter = 0;
   private lastTimestampMs = -1;
+  private readonly smallTrails: ProjectileExposure;
+  private readonly heavyTrails: ProjectileExposure;
   private readonly smallFloor: RestingProjectileBuffer;
   private readonly whiteFloor: RestingProjectileBuffer;
   private readonly luminousFloor: RestingProjectileBuffer;
@@ -187,6 +152,8 @@ export class ProjectileTrailRenderer {
     this.heavyRestingBallMesh = heavyBall(mats.heavyRestingMat, 'ProjectileHeavy42mmRestingBalls', true);
     this.luminousFlyingBallMesh = heavyBall(mats.luminousFlyingMat, 'ProjectileLuminous42mmFlyingBalls', false);
     this.luminousRestingBallMesh = heavyBall(mats.luminousRestingMat, 'ProjectileLuminous42mmRestingBalls', true);
+    this.smallTrails = new ProjectileExposure(this.streakMesh);
+    this.heavyTrails = new ProjectileExposure(this.heavyStreakMesh);
     this.smallFloor = new RestingProjectileBuffer(this.restingBallMesh);
     this.whiteFloor = new RestingProjectileBuffer(this.heavyRestingBallMesh);
     this.luminousFloor = new RestingProjectileBuffer(this.luminousRestingBallMesh);
@@ -272,10 +239,19 @@ export class ProjectileTrailRenderer {
     (luminous ? this.luminousFloor : this.whiteFloor).append(_pos, radius);
   }
 
-  update(projectiles: readonly RenderProjectileState[], cameraPosThree: THREE.Vector3, timestampMs: number): void {
+  exposeTrails(eye: THREE.Vector3, imaging?: CameraImagingPreset, camera?: THREE.PerspectiveCamera): void {
+    const shutter = shutterSeconds(imaging);
+    flushMesh(this.streakMesh, this.smallTrails.expose(eye, shutter, camera));
+    flushMesh(this.heavyStreakMesh, this.heavyTrails.expose(eye, shutter, camera));
+  }
+
+  update(
+    projectiles: readonly RenderProjectileState[], cameraPosThree: THREE.Vector3, timestampMs: number,
+    imaging?: CameraImagingPreset, camera?: THREE.PerspectiveCamera,
+  ): void {
     const dtSec =
       this.lastTimestampMs < 0
-        ? SHUTTER_DT_SEC
+        ? INITIAL_FRAME_DT_SEC
         : timestampMs >= this.lastTimestampMs
           ? Math.min(0.1, (timestampMs - this.lastTimestampMs) * 0.001)
           : 0;
@@ -284,9 +260,9 @@ export class ProjectileTrailRenderer {
     const settleAlpha = dtSec > 0 ? 1 - Math.exp(-dtSec * GLOW_SETTLE_RATE) : 0;
 
     let flyingCount = 0;
-    let streakCount = 0;
+    this.smallTrails.count = 0;
     let heavyFlyingCount = 0;
-    let heavyStreakCount = 0;
+    this.heavyTrails.count = 0;
     let luminousFlyingCount = 0;
 
     for (let i = 0; i < projectiles.length; i++) {
@@ -307,7 +283,6 @@ export class ProjectileTrailRenderer {
       if (speed > 1e-6) _dir.copy(_vel).multiplyScalar(1 / speed);
       else _dir.set(0, 1, 0);
 
-      let frameTravelM = 0;
       if (!rec || p.ageSeconds === 0) {
         rec ??= this.acquireRecord(p.id);
         rec.ageSec = 0;
@@ -315,9 +290,7 @@ export class ProjectileTrailRenderer {
         rec.glow = isEffectivelyResting ? RESTING_EMISSIVE_PEAK : FLYING_EMISSIVE_PEAK_17MM;
         if (p.ageSeconds > 0 && !isEffectivelyResting && speed > STREAK_MIN_SPEED_MPS) {
           // A first sighting after a dropped frame may already be in flight.
-          // Bound the inferred tail by simulated travel even below the minimum streak length.
-          const rawBirthTravel = Math.min(speed * Math.min(p.ageSeconds, SHUTTER_DT_SEC), STREAK_MAX_LENGTH_M);
-          const birthTravel = clampNearCameraTailLength(rawBirthTravel, _pos, _dir, cameraPosThree);
+          const birthTravel = speed * Math.min(p.ageSeconds, MAX_SHUTTER_SEC);
           rec.spawnX = _pos.x - _dir.x * birthTravel;
           rec.spawnY = _pos.y - _dir.y * birthTravel;
           rec.spawnZ = _pos.z - _dir.z * birthTravel;
@@ -331,7 +304,6 @@ export class ProjectileTrailRenderer {
         rec.prevZ = _pos.z;
       } else {
         rec.ageSec += dtSec;
-        frameTravelM = Math.hypot(_pos.x - rec.prevX, _pos.y - rec.prevY, _pos.z - rec.prevZ);
         if (
           rec.hasPrevDir &&
           speed > STREAK_MIN_SPEED_MPS &&
@@ -358,22 +330,13 @@ export class ProjectileTrailRenderer {
           else this.heavyFlyingBallMesh.setMatrixAt(heavyFlyingCount++, _mat);
         }
 
-        if (!p.isResting && speed > STREAK_MIN_SPEED_MPS && heavyStreakCount < MAX_HEAVY_ACTIVE_INSTANCES) {
+        if (!p.isResting && speed > STREAK_MIN_SPEED_MPS) {
           const fwd = (_pos.x - rec.spawnX) * _dir.x + (_pos.y - rec.spawnY) * _dir.y + (_pos.z - rec.spawnZ) * _dir.z;
-          const rawLen = computeStreakLengthM(speed, frameTravelM, fwd);
-          const streakLen = clampNearCameraTailLength(rawLen, _pos, _dir, cameraPosThree);
-          if (streakLen > 1e-4) {
-            const streakRadius = ballRadius * HEAVY_42MM_STREAK_RADIUS_SCALE;
-            _quat.setFromUnitVectors(_up, _dir);
-            _scale.set(streakRadius, streakLen, streakRadius);
-            _mat.compose(_pos, _quat, _scale);
-            this.heavyStreakMesh.setMatrixAt(heavyStreakCount, _mat);
-            const speedBlend = THREE.MathUtils.smoothstep(speed, STREAK_MIN_SPEED_MPS, STREAK_MIN_SPEED_MPS + 3.5);
-            const chroma = p.luminous ? LUMINOUS_42MM_CHROMA_RGB : HEAVY_42MM_TRAIL_CHROMA_RGB;
-            const peak = p.luminous ? LUMINOUS_42MM_EMISSIVE_PEAK : STREAK_EMISSIVE_PEAK_42MM;
-            _color.setRGB(chroma[0], chroma[1], chroma[2]).multiplyScalar(peak * THREE.MathUtils.lerp(0.55, 1.0, speedBlend));
-            this.heavyStreakMesh.setColorAt(heavyStreakCount++, _color);
-          }
+          const speedBlend = THREE.MathUtils.smoothstep(speed, STREAK_MIN_SPEED_MPS, STREAK_MIN_SPEED_MPS + 3.5);
+          const chroma = p.luminous ? LUMINOUS_42MM_CHROMA_RGB : HEAVY_42MM_TRAIL_CHROMA_RGB;
+          const peak = p.luminous ? PHOSPHOR_TRAIL_PEAK : WHITE_TRAIL_PEAK;
+          _color.setRGB(chroma[0], chroma[1], chroma[2]).multiplyScalar(peak * THREE.MathUtils.lerp(0.55, 1.0, speedBlend));
+          this.heavyTrails.append(_pos, _dir, _color, speed, fwd, ballRadius * HEAVY_42MM_STREAK_RADIUS_SCALE, p.luminous);
         }
       } else {
         const charge = computePhosphorCharge(rec.ageSec);
@@ -408,24 +371,16 @@ export class ProjectileTrailRenderer {
           this.flyingBallMesh.setColorAt(flyingCount++, _color);
         }
 
-        if (!p.isResting && speed > STREAK_MIN_SPEED_MPS && streakCount < MAX_ACTIVE_INSTANCES) {
+        if (!p.isResting && speed > STREAK_MIN_SPEED_MPS) {
           const fwd = (_pos.x - rec.spawnX) * _dir.x + (_pos.y - rec.spawnY) * _dir.y + (_pos.z - rec.spawnZ) * _dir.z;
-          const rawLen = computeStreakLengthM(speed, frameTravelM, fwd);
-          const streakLen = clampNearCameraTailLength(rawLen, _pos, _dir, cameraPosThree);
-          if (streakLen > 1e-4) {
-            _quat.setFromUnitVectors(_up, _dir);
-            _scale.set(ballRadius, streakLen, ballRadius);
-            _mat.compose(_pos, _quat, _scale);
-            this.streakMesh.setMatrixAt(streakCount, _mat);
-            const speedBlend = THREE.MathUtils.smoothstep(speed, STREAK_MIN_SPEED_MPS, STREAK_MIN_SPEED_MPS + 1.5);
-            const streakPeak = STREAK_EMISSIVE_PEAK_17MM * charge * THREE.MathUtils.lerp(0.6, 1.0, speedBlend);
-            _color.setRGB(
-              PHOSPHOR_CHROMA_RGB[0] * streakPeak,
-              PHOSPHOR_CHROMA_RGB[1] * streakPeak,
-              PHOSPHOR_CHROMA_RGB[2] * streakPeak,
-            );
-            this.streakMesh.setColorAt(streakCount++, _color);
-          }
+          const speedBlend = THREE.MathUtils.smoothstep(speed, STREAK_MIN_SPEED_MPS, STREAK_MIN_SPEED_MPS + 1.5);
+          const streakPeak = PHOSPHOR_TRAIL_PEAK * charge * THREE.MathUtils.lerp(0.6, 1.0, speedBlend);
+          _color.setRGB(
+            PHOSPHOR_CHROMA_RGB[0] * streakPeak,
+            PHOSPHOR_CHROMA_RGB[1] * streakPeak,
+            PHOSPHOR_CHROMA_RGB[2] * streakPeak,
+          );
+          this.smallTrails.append(_pos, _dir, _color, speed, fwd, ballRadius, true);
         }
       }
 
@@ -452,12 +407,12 @@ export class ProjectileTrailRenderer {
 
     flushMesh(this.flyingBallMesh, flyingCount);
     this.smallFloor.flush();
-    flushMesh(this.streakMesh, streakCount);
+
     flushMesh(this.heavyFlyingBallMesh, heavyFlyingCount);
     this.whiteFloor.flush();
     flushMesh(this.luminousFlyingBallMesh, luminousFlyingCount);
     this.luminousFloor.flush();
-    flushMesh(this.heavyStreakMesh, heavyStreakCount);
+    this.exposeTrails(cameraPosThree, imaging, camera);
   }
 
   reset(): void {
@@ -466,6 +421,7 @@ export class ProjectileTrailRenderer {
     this.trackedById.clear();
     flushMesh(this.flyingBallMesh, 0);
     this.smallFloor.reset();
+    this.smallTrails.count = this.heavyTrails.count = 0;
     flushMesh(this.streakMesh, 0);
     flushMesh(this.heavyFlyingBallMesh, 0);
     this.whiteFloor.reset();
