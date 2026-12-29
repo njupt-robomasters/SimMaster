@@ -983,4 +983,11 @@ test('SimMaster.ps1 and SimMaster.sh expose 1:1 parity for commands, targets, me
   assert.ok(doctorReport.rid.length > 0);
   assert.ok(Array.isArray(doctorReport.checks) && doctorReport.checks.length >= 6);
   assert.ok(Array.isArray(doctorReport.readyScopes));
+  for (const [arch, supported] of [['arm64', true], ['x64', false]]) {
+    const mac = inspectDoctorEnv({ repoRoot: REPO_ROOT, platform: 'darwin', arch });
+    const native = mac.checks.find(c => c.name.startsWith('CMake + Ninja'));
+    assert.equal(native.detail.startsWith('Metal'), supported);
+    assert.equal(mac.readyScopes.includes('render'), native.ok);
+    if (!supported) assert.equal(native.ok, false);
+  }
 });

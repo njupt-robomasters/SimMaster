@@ -14,6 +14,7 @@ import {
   isPortableMujocoInstalled,
   isPortableRenodeInstalled,
 } from './build-engine.mjs';
+import { SUPPORTED_RIDS as RENDER_TARGETS } from './build-render.mjs';
 import { detectHostRid, resolveDotnetExecutable } from './ci-check.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -84,7 +85,8 @@ export function inspectEnvironment({
 
   const cmakeVer = runVersion('cmake', ['--version']);
   const ninjaVer = runVersion('ninja', ['--version']);
-  const renderSupported = platform === 'win32' || platform === 'linux';
+  const renderTarget = RENDER_TARGETS[rid];
+  const renderSupported = renderTarget?.platform === platform;
 
   const readyScopes = [];
   if (nodeOk && pnpmOk) readyScopes.push('web');
@@ -122,8 +124,8 @@ export function inspectEnvironment({
         name: 'CMake + Ninja (optional)',
         ok: Boolean(renderSupported && cmakeVer && ninjaVer),
         detail: !renderSupported
-          ? 'native C++17 Render is Win/Linux only'
-          : (cmakeVer && ninjaVer ? `${cmakeVer}; ninja ${ninjaVer}` : 'missing cmake or ninja (only needed for build render)'),
+          ? `native render is unavailable for ${rid}`
+          : `${renderTarget.backend} · ${cmakeVer && ninjaVer ? `${cmakeVer}, Ninja ${ninjaVer}` : 'missing CMake or Ninja (needed for build render)'}`,
       },
     ],
     readyScopes,
