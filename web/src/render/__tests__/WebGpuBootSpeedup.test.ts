@@ -784,6 +784,7 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
           }),
       ),
       isArenaRestoreSessionPending: () => false,
+      invalidateArenaVisualReady: vi.fn(),
       notifyArenaVisualReady: vi.fn(),
       localEngine: { isConnected: () => false, sendSmicFrame: vi.fn() },
       session: {
@@ -926,6 +927,7 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
       isArenaRestoreSessionPending: () => false,
       isArenaSwitchSessionPending: () => false,
       isTestSlowdownEnabled: () => false,
+      invalidateArenaVisualReady: vi.fn(),
       notifyArenaVisualReady: notifyVisualReady,
       engineBridge: { isMcuHilActive: () => false },
       localEngine: { isConnected: () => false, sendSmicFrame: vi.fn() },
@@ -979,6 +981,7 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
       });
       // A duplicate assets-ready event cannot bypass either frame.
       arenaReadyCb!('rmuc2027_7v7', 'default_studio');
+      expect(mockRuntime.invalidateArenaVisualReady).not.toHaveBeenCalled();
       ctrl.stepFrameTick(16);
       expect(notifyVisualReady).not.toHaveBeenCalled();
       ctrl.stepFrameTick(36);
@@ -995,6 +998,9 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
       await vi.waitFor(() => {
         expect(switchLoadCount).toBe(1);
       });
+      expect(mockRuntime.invalidateArenaVisualReady).toHaveBeenCalledOnce();
+      expect(vi.mocked(mockRuntime.invalidateArenaVisualReady).mock.invocationCallOrder[0])
+        .toBeLessThan(vi.mocked(mockBackend.loadArena).mock.invocationCallOrder[1]);
 
       // While arenaSwitchInFlight is true, stepFrameTick MUST NOT call backend.render() with stale 7V7 frame!
       ctrl.stepFrameTick(56);
