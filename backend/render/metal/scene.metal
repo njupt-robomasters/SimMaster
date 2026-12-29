@@ -18,7 +18,7 @@ struct Camera {
 struct Surface {
     float4x4 model;
     float4 color, emission, paint, pbr, robot;
-    float probeStrength, scattering;
+    float probeStrength, scattering, healthSweep;
 };
 struct Varying {
     float4 clip [[position]];
@@ -175,7 +175,7 @@ fragment half4 shade(Varying v [[stage_in]],
 #endif
     float3 light = lightSurface(env,v.world,n,eye,albedo.rgb,rough,saturate(metalness),
                                 visibility,c.lighting.x > 0.f,s.paint.x > 0.f,s.probeStrength);
-    // A broad transmission lobe on fibre and reflective number film. The
+    // Broad scattering from brushed metal, fibre and reflective number film. The
     // substrate is lit only by the environment and follows the panel shadow.
     if (s.scattering > 0.f) {
         float3 bank = environment(env,float3(0,1,0),7.f);
@@ -187,9 +187,14 @@ fragment half4 shade(Varying v [[stage_in]],
     }
     if (s.pbr.w > .5f) light *= .035f;
     float3 emission = s.emission.rgb * s.emission.w;
-    if (s.robot.y >= 0) {
-        float x = saturate(v.local.z / .285f + .5f);
-        emission *= 1.f - smoothstep(s.robot.y - .004f,s.robot.y + .004f,abs(x-.5f)*2.f);
+    if (s.robot.y >= 0 && s.robot.y < 1.f) {
+        float x = saturate(v.uv.x);
+        float position = s.healthSweep >= 0.f ? x : abs(x-.5f)*2.f;
+        if (s.healthSweep >= 0.f && s.healthSweep < 1.f) {
+            float sweep = fract(s.healthSweep - position / max(s.robot.y, .001f));
+            emission *= .58f + 1.25f * (1.f - smoothstep(.02f,.39f,sweep));
+        }
+        emission *= s.robot.y == 0.f ? 0.f : 1.f - smoothstep(s.robot.y - .004f,s.robot.y + .004f,position);
     }
     return half4(half3(max(light + emission, 0.f)), 1.h);
 }
@@ -314,5 +319,8 @@ fragment half4 grade(Quad v [[stage_in]], texture2d<half> frame [[texture(0)]],
     rgb = mix(float3(dot(rgb,float3(.25f,.625f,.125f))),rgb,c.grade.z*(sensor ? 1.f : 1.025f));
     float pivot = sensor ? .18f : .10f;
     // BGRA8Unorm_sRGB applies the display transfer function once at the render target.
-    return half4(half3(saturate((rgb-pivot)*c.grade.y+pivot)),1.h);
+    // Roll the contrast offset off near black to retain dark surface detail.
+    float offset = pivot*(c.grade.y-1.f);
+    float3 output = rgb*c.grade.y - (sensor ? float3(offset) : min(float3(offset),max(rgb,0.f)*.62f));
+    return half4(half3(saturate(output)),1.h);
 }

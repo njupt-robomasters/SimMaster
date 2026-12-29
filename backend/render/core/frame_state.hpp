@@ -47,6 +47,12 @@ struct CameraProfile {
 // Renderer IPC: same numeric values as SimMaster.Physics.RobotLedState and props.hlsli.
 enum class RobotLedState { Normal, Buff, Invulnerable, Offline, Off, Warning, Healing, Respawning, Penalty };
 
+// Simulated clock, 55% duty cycle, phase zero starts lit (RobotVisualRig and props.hlsli).
+inline constexpr bool auxFlashOn(RobotLedState state, uint64_t timeNs) {
+    const uint64_t period = state == RobotLedState::Buff ? 250000000ull : 125000000ull;
+    return timeNs % period < period * 55 / 100;
+}
+
 struct RobotRenderState {
     std::string id;
     std::string profileId;

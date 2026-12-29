@@ -10,6 +10,7 @@
 #define STBI_ONLY_HDR
 #include <stb_image.h>
 #include <webp/decode.h>
+#include <algorithm>
 #include <set>
 
 namespace render::metal {
@@ -174,6 +175,18 @@ struct Loader {
                         (uv && !cgltf_accessor_read_float(uv, j, v.uv, 2)))
                         throw std::runtime_error("Invalid GLB attributes");
                     transformVertexAffine(v.pos, v.normal, transform, normals);
+                }
+                if (d.group == "health_bar" && pos->count) {
+                    // The physical light strip follows the link-local lateral axis.
+                    // Compute its span once, independent of chassis and texture size.
+                    auto begin = vertices.begin() + base;
+                    auto [lo, hi] = std::minmax_element(begin, vertices.end(),
+                        [](const Vertex &a, const Vertex &b) { return a.pos[2] < b.pos[2]; });
+                    const float width = std::max(1.e-6f, hi->pos[2] - lo->pos[2]);
+                    for (auto it = begin; it != vertices.end(); ++it) {
+                        it->uv[0] = (it->pos[2] - lo->pos[2]) / width;
+                        it->uv[1] = .5f;
+                    }
                 }
                 d.first = uint32_t(indices.size());
                 const auto &remove = field(field(deck, "remove"), p.material && p.material->name ? p.material->name : "").asArray();

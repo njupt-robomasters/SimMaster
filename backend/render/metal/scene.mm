@@ -10,7 +10,7 @@ Mat operator*(Mat a, Mat b) { return simd_mul(a,b); }
 struct Material {
     Mat model;
     V color, emission, paint, pbr, robot;
-    float probeStrength = .55f, scattering = 0.f;
+    float probeStrength = .55f, scattering = 0.f, healthSweep = -1.f;
 };
 V vector(Point p, float w) { return {p[0],p[1],p[2],w}; }
 
@@ -56,26 +56,31 @@ void robotMaterial(Material &m, const Draw &draw, const RobotRenderState &r, con
     // Match the studio response of RobotVisualRig. Rubber and decals do not
     // reflect the unattenuated panorama like exposed machined aluminium.
     if (group == "plate") {
-        constexpr float strength[] = {.22f,.16f,.24f,.26f};
+        constexpr float strength[] = {.22f,.10f,.24f,.26f};
         m.robot.x = 1;
         m.robot.w = s.plateMaterial;
         m.probeStrength = strength[s.plateMaterial];
         // Pigmented glass fibre scatters the bank lights through the panel.
-        if (s.plateMaterial >= 2) m.scattering = .16f;
+        constexpr float diffusion[] = {.019f,.014f,.137f,.15f};
+        m.scattering = diffusion[s.plateMaterial];
     } else if (group == "cnc") {
         m.robot.x = 2;
         m.robot.w = s.cncMaterial;
-        m.probeStrength = s.cncMaterial ? .48f : .32f;
+        m.probeStrength = s.cncMaterial ? 1.36f : .32f;
+        // Broad, multiply scattered reflection in brushed metal.
+        m.scattering = s.cncMaterial ? .031f : .013f;
     } else if (group == "motor") {
         m.color = {.072f,.082f,.094f,1};
         m.pbr.x = .36f;
         m.pbr.y = .78f;
         m.probeStrength = .34f;
+        m.scattering = .034f;
     } else if (group == "rubber") {
         m.color = {.015f,.017f,.021f,1};
         m.pbr.x = .90f;
         m.pbr.y = 0;
         m.probeStrength = .08f;
+        m.scattering = .11f;
     } else if (group == "armor_body") {
         m.color = {.015f,.018f,.023f,1};
         m.pbr.x = .60f;
@@ -93,19 +98,26 @@ void robotMaterial(Material &m, const Draw &draw, const RobotRenderState &r, con
         m.probeStrength = .22f;
         m.emission = r.lightsOn && r.ledState != RobotLedState::Off ? teamLed(r.team) : off;
         if (m.emission.w > 0) {
-            m.emission.w = group == "armor_led" ? 4.f : group == "health_bar" ? 2.8f : 3.4f;
+            m.emission.w = group == "armor_led" ? 4.f : group == "health_bar" ? 2.64f : 3.4f;
         }
-        if (group == "armor_led") return;
+        if (group == "armor_led") {
+            if (r.ledState == RobotLedState::Offline || r.ledState == RobotLedState::Respawning)
+                m.emission = off;
+            return;
+        }
         if (group == "health_bar") m.robot.y = r.hpRatio;
         switch (r.ledState) {
             case RobotLedState::Healing:
                 m.emission = green;
-                if (group == "health_bar" && r.hpRatio < 1.f)
-                    m.robot.y = std::fmod(float(time % 1000000000ull) * 1.e-9f, 1.f);
+                if (group == "health_bar")
+                    m.healthSweep = float(time % 1100000000ull) / 1.1e9f;
                 break;
             case RobotLedState::Respawning:
                 m.emission = green;
-                if (group == "health_bar") m.robot.y = r.respawnProgress;
+                if (group == "health_bar") {
+                    m.robot.y = r.respawnProgress;
+                    m.healthSweep = 1.f;
+                }
                 break;
             case RobotLedState::Penalty:
             case RobotLedState::Offline:
@@ -118,7 +130,7 @@ void robotMaterial(Material &m, const Draw &draw, const RobotRenderState &r, con
             case RobotLedState::Buff:
             case RobotLedState::Invulnerable:
                 if (group == "aux_led")
-                    m.emission = (time / (r.ledState == RobotLedState::Buff ? 125000000 : 62500000)) % 2 ? V{1,1,1,3} : off;
+                    m.emission = auxFlashOn(r.ledState, time) ? V{1,1,1,16} : off;
                 break;
             default: break;
         }

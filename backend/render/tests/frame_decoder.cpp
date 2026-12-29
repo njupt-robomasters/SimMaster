@@ -102,6 +102,13 @@ int main(int argc, char **argv) try {
     check(!settings.sensor.imaging.bloom && !settings.sensor.imaging.automatic && settings.sensor.exposureMs == .7f &&
           settings.sensor.imaging.gainDb == 0 && settings.sensorWidth == 1280 && settings.sensorHeight == 720 &&
           settings.sensorFps == 100, "Incorrect industrial camera negotiation");
+    check(auxFlashOn(RobotLedState::Buff, 4783000000ull) &&
+          auxFlashOn(RobotLedState::Buff, 137499999ull) &&
+          !auxFlashOn(RobotLedState::Buff, 137500000ull) &&
+          auxFlashOn(RobotLedState::Buff, 250000000ull), "4 Hz auxiliary LED phase");
+    check(auxFlashOn(RobotLedState::Invulnerable, 68749999ull) &&
+          !auxFlashOn(RobotLedState::Invulnerable, 68750000ull) &&
+          auxFlashOn(RobotLedState::Invulnerable, 125000000ull), "8 Hz auxiliary LED phase");
     // Both shader paths use the same shutter and gain. The 30 ms camera cap
     // limits motion blur, never the total exposure requested through EV.
     const auto manual = settings.sensor.exposure();
