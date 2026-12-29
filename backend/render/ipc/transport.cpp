@@ -24,8 +24,11 @@ class ViewportTransport final : public IFrameTransport {
         video_.clear();
     }
     void setDelay(int ms) override {
-        if (ms != delayMs_) video_.clear();
+        if (ms == delayMs_) return;
         delayMs_ = ms;
+        // Preserve in-flight acknowledgements when the user changes the camera delay.
+        video_.poll(row_, delayMs_, deliver(), std::chrono::steady_clock::now());
+        if (!delayMs_) video_.clear();
     }
     void poll() override {
         if (delayMs_) video_.poll(row_, delayMs_, deliver(), std::chrono::steady_clock::now());

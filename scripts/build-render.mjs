@@ -14,7 +14,7 @@
  *                                 [--build-dir <path>]
  *                                 [--out <path>]
  *                                 [--cache-root <path>]
- *                                 [--dry-run] [--help]
+ *                                 [--test] [--dry-run] [--help]
  */
 
 import crypto from 'node:crypto';
@@ -92,12 +92,15 @@ export function parseArgs(argv) {
   let outDir = null;
   let cacheRoot = null;
   let dryRun = false;
+  let test = false;
   let showHelp = false;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') {
       showHelp = true;
+    } else if (arg === '--test') {
+      test = true;
     } else if (arg === '--dry-run') {
       dryRun = true;
     } else if ((arg === '--rid' || arg === '-r') && i + 1 < argv.length) {
@@ -148,6 +151,7 @@ export function parseArgs(argv) {
     buildDir: resolvedBuildDir,
     outDir: resolvedOutDir,
     cacheRoot: resolvedCacheRoot,
+    test,
     dryRun,
   };
 }
@@ -666,6 +670,7 @@ function buildCmakeConfigureArgs(opts, toolchain, cachedDepsOverrides) {
     '-G',
     toolchain.generator,
     '-DCMAKE_WARN_DEPRECATED=OFF',
+    `-DBUILD_TESTING=${opts.test ? 'ON' : 'OFF'}`,
     `-DRENDER_CACHE_ROOT=${toCmakePath(opts.cacheRoot)}`,
   ];
 
@@ -697,6 +702,7 @@ function buildCmakeConfigureArgs(opts, toolchain, cachedDepsOverrides) {
 
 function buildCmakeBuildArgs(opts, toolchain) {
   const args = ['--build', opts.buildDir, '--target', 'render'];
+  if (opts.test) args.push('render_tests');
   if (toolchain.isMultiConfig) {
     args.push('--config', opts.configuration);
   }
@@ -837,6 +843,7 @@ function printHelp() {
       '  --build-dir <path>          CMake build directory (default: build/render/<rid>/cmake)',
       '  --out, -o <path>            Staged output directory (default: build/render/<rid>)',
       '  --cache-root <path>         Source cache directory (default: tools/cache)',
+      '  --test                      Build and run native renderer contract tests before staging',
       '  --dry-run                   Print resolved toolchain, cache, and CMake commands without building',
       '  --help, -h                  Show this help message',
     ].join('\n'),

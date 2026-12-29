@@ -1,6 +1,7 @@
 #include "payload.hpp"
 #include "file_io.hpp"
 #include <algorithm>
+#include <bitset>
 #include <cstring>
 #include <stdexcept>
 
@@ -110,16 +111,17 @@ void FrameDecoder::decode(std::string_view payload, uint32_t epoch, FrameState &
     const auto seq = r.get<uint32_t>();
     if (!epoch || epoch != incoming || seq <= s.cameraSeq) throw std::invalid_argument("Stale render frame");
     const bool fpv = r.get<uint8_t>() == 1;
-    const bool sensor = r.get<uint8_t>() != 0;
+    const auto sensor = r.get<uint8_t>();
     const auto count = r.get<uint16_t>();
     const auto ms = r.get<double>();
-    if (count > 64 || !(ms >= 0 && ms < 1.84e13)) throw std::invalid_argument("Invalid SRF2 header");
+    if (sensor > 1 || count > 64 || !(ms >= 0 && ms < 1.84e13)) throw std::invalid_argument("Invalid SRF2 header");
     s.main = r.camera();
     s.sensor = sensor ? std::optional<CameraState>(r.camera()) : std::nullopt;
     s.robots.resize(count);
     for (auto &robot : s.robots) {
         const int id = r.get<uint16_t>();
         const auto flags = r.get<uint8_t>();
+        if (flags > 7) throw std::invalid_argument("Invalid SRF2 robot flags");
         robot.team = flags & 1;
         robot.id = (robot.team == 0 ? "r" : "b") + std::to_string(id);
         robot.hidePitchInFpv = fpv && (flags & 2);
@@ -151,8 +153,10 @@ void FrameDecoder::decode(std::string_view payload, uint32_t epoch, FrameState &
         }
     }
     const auto resting = r.get<uint16_t>(), changes = r.get<uint16_t>();
-    if (resting > MaxRestingSlots || changes > 8192) throw std::invalid_argument("Too many projectiles");
+    if (resting > MaxRestingSlots || changes > MaxProjectileUpdates) throw std::invalid_argument("Too many projectiles");
     s.flying.clear();
+    const auto previous = s.resting.size();
+    std::bitset<MaxRestingSlots> assigned;
     s.resting.resize(resting);
     for (unsigned i = 0; i < changes; ++i) {
         const auto slot = r.get<uint16_t>();
@@ -160,12 +164,16 @@ void FrameDecoder::decode(std::string_view payload, uint32_t epoch, FrameState &
         if ((caliber != 17 && caliber != 42) || (slot != 0xffff && slot >= resting))
             throw std::invalid_argument("Invalid SRF2 projectile");
         ProjectileRenderState p;
-        p.luminous = r.get<uint8_t>() != 0;
+        const auto luminous = r.get<uint8_t>();
+        if (luminous > 1) throw std::invalid_argument("Invalid SRF2 phosphor flag");
+        p.luminous = luminous != 0;
         p.radius = caliber == 42 ? .02125f : .0084f;
         p.position = r.vec();
         p.sleeping = slot != 0xffff;
         p.ageSeconds = p.sleeping ? .5f : .05f;
         if (p.sleeping) {
+            if (assigned[slot]) throw std::invalid_argument("Repeated SRF2 resting slot");
+            assigned.set(slot);
             p.spawnClockSec = static_cast<float>(ms * .001) - p.ageSeconds;
             s.resting[slot] = p;
         } else {
@@ -173,45 +181,13 @@ void FrameDecoder::decode(std::string_view payload, uint32_t epoch, FrameState &
             s.flying.push_back(p);
         }
     }
+    for (size_t i = previous; i < resting; ++i)
+        if (!assigned[i]) throw std::invalid_argument("Missing SRF2 resting slot");
     const auto props = r.text();
     if (!r.bytes.empty()) throw std::invalid_argument("Trailing bytes in SRF2");
     if (!props.empty()) s.props.applyJson(json::parse(props));
     s.simulationNs = static_cast<uint64_t>(ms * 1.e6);
     s.epoch = epoch;
     s.cameraSeq = seq;
-}
-
-void SessionSettings::apply(const json::Value &settings, bool hardwareRt) {
-    const auto &q = required(settings, "quality");
-    const auto &appearance = required(settings, "appearance");
-    const auto &main = required(settings, "mainImaging");
-    const auto &aux = required(settings, "aimbotImaging");
-    preview = field(settings, "previewAimbotCamera").asBool();
-    auto preset = field(q, "preset").asString();
-    const auto &plate = field(appearance, "plateFinish").asString();
-    const auto &cnc = field(appearance, "cncFinish").asString();
-    auto configure = [&](PanelState &p, const json::Value &imaging, bool industrial) {
-        json::Object options = imaging.asObject();
-        auto isp = field(imaging, "ispProfile").asString();
-        options["imagingPreset"] = isp == "hikvision-low-exp" ? "hikvision" :
-            isp == "fpv-link" ? "fpv" : isp == "custom" ? "custom" : "broadcast";
-        options["venue"] = field(settings, "venueId");
-        options["qualityPreset"] = preset == "low" ? "basic" : preset == "medium" ? "medium" : "high";
-        options["targetFps"] = field(q, "maxFps");
-        options["rayTracing"] = field(q, "rayTracing").asBool() ? (preset == "ultra" ? "full" : "balanced") :
-            field(q, "simulatedRayTracing").asBool() ? "simulated" : "off";
-        options["shadowQuality"] = !field(q, "shadows").asBool() ? "off" : preset == "medium" ? "standard" : "fine";
-        options["msaa"] = !field(q, "msaa").asBool() ? "off" : preset == "medium" ? "2" : "4";
-        options["plateMaterial"] = plate == "green" ? 2 : plate == "amber" ? 3 : plate == "matte" ? 1 : 0;
-        options["cncMaterial"] = cnc == "raw" ? 1 : 0;
-        options["bloom"] = !industrial && field(q, "bloom").asBool();
-        p.applyJson(options, hardwareRt);
-    };
-    configure(primary, preview ? aux : main, preview);
-    configure(sensor, aux, true);
-    const auto &cfg = field(settings, "industrial");
-    sensorWidth = std::clamp(field(cfg, "width").asInt(1440), 64, 1440);
-    sensorHeight = std::clamp(field(cfg, "height").asInt(1080), 64, 1080);
-    sensorFps = field(cfg, "enabled").asBool() ? std::clamp(field(cfg, "targetFps").asInt(60), 1, 120) : 0;
 }
 } // namespace render

@@ -8,7 +8,7 @@ bool RpcChannel::connect(uint16_t port, const std::string &token, int timeoutMs)
         logMsg(LogLevel::Error, "Failed to connect JSON-RPC control channel on 127.0.0.1:", port);
         return false;
     }
-    if (!token.empty() && !client_.writeAll(token.data(), token.size())) return false;
+    if (!client_.writeAll(token.data(), token.size())) return false;
     logMsg(LogLevel::Info, "Connected JSON-RPC control channel on 127.0.0.1:", port);
     return true;
 }

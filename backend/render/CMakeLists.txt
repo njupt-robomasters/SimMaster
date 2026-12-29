@@ -224,6 +224,7 @@ set(host_sources
     core/prop_rpc.cpp
     core/props_mjcf.cpp
     ipc/payload.cpp
+    ipc/session_settings.cpp
     ipc/host.cpp
     ipc/rpc.cpp
     ipc/transport.cpp
@@ -360,6 +361,11 @@ if(BUILD_TESTING)
     set_property(TARGET render_prop_tests PROPERTY COMPILE_WARNING_AS_ERROR ON)
     add_test(NAME render_prop_snapshot COMMAND render_prop_tests
         "${SIMMASTER_REPO_ROOT}/assets/arenas/rmuc2027_7v7/physics/props.xml")
+    add_executable(render_frame_tests tests/frame_decoder.cpp ipc/payload.cpp core/props.cpp core/prop_rpc.cpp)
+    target_include_directories(render_frame_tests PRIVATE . core ipc)
+    target_compile_features(render_frame_tests PRIVATE cxx_std_17)
+    set_property(TARGET render_frame_tests PROPERTY COMPILE_WARNING_AS_ERROR ON)
+    add_test(NAME render_frame_decoder COMMAND render_frame_tests "${SIMMASTER_REPO_ROOT}/assets")
     add_executable(render_pending_tests tests/pending_frame.cpp)
     target_include_directories(render_pending_tests PRIVATE . core ipc)
     target_compile_features(render_pending_tests PRIVATE cxx_std_17)
@@ -370,4 +376,9 @@ if(BUILD_TESTING)
     target_compile_features(render_camera_tests PRIVATE cxx_std_17)
     set_property(TARGET render_camera_tests PROPERTY COMPILE_WARNING_AS_ERROR ON)
     add_test(NAME render_camera_pacer COMMAND render_camera_tests)
+    add_custom_target(render_tests
+        COMMAND "${CMAKE_CTEST_COMMAND}" --output-on-failure --no-tests=error -R "^render_" -C "$<CONFIG>"
+        DEPENDS render_prop_tests render_frame_tests render_pending_tests render_camera_tests
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+        VERBATIM USES_TERMINAL)
 endif()

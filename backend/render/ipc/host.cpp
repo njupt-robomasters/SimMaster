@@ -2,6 +2,8 @@
 #include "camera_pacer.hpp"
 #include "telemetry.hpp"
 #include <chrono>
+#include <cstdlib>
+#include <string_view>
 #include <iostream>
 #include <stdexcept>
 
@@ -21,6 +23,14 @@ json::Array describe(const std::vector<Adapter> &adapters) {
 }
 
 namespace {
+uint32_t positive(const json::Value &params, const char *name) {
+    const auto &v = required(params, name);
+    const auto number = v.asDouble();
+    if (!v.isNumber() || !(number >= 1 && number <= 0x7fffffff) || number != std::floor(number))
+        throw std::invalid_argument(std::string("Expected positive render integer: ") + name);
+    return uint32_t(number);
+}
+
 class Session {
     RpcChannel &rpc;
     const std::filesystem::path &root;
@@ -31,7 +41,7 @@ class Session {
     Surface surface, sensor;
     FrameDecoder decoder;
     FrameState frame;
-    uint32_t epoch = 0;
+    uint32_t epoch = 0, surfaceSeq = 0;
     std::string arena;
     CameraPacer camera;
     bool pending = false, unavailableReported = false;
@@ -42,18 +52,22 @@ class Session {
     }
     void selectSurface(const json::Value &params) {
         auto kind = required(params, "transport").asString();
-        const auto width = required(params, "width").asInt();
-        const auto height = required(params, "height").asInt();
+        const auto width = positive(params, "width");
+        const auto height = positive(params, "height");
+        const auto seq = positive(params, "surfaceSeq");
+        if (seq <= surfaceSeq) throw std::invalid_argument("Stale render surface");
         if (width < 64 || width > 7680 || height < 64 || height > 4320 || width * height > 8294400)
             throw std::invalid_argument("Invalid render dimensions");
         const auto type = kind == "shm" ? FrameTransport::SharedMemory :
             kind == "ws" ? FrameTransport::WebSocket : FrameTransport::WebRtc;
         if (surface.sink) surface.sink->invalidate();
-        surface = {unsigned(width), unsigned(height), makeTransport(rpc, type, width, height)};
+        pending = false;
+        surfaceSeq = seq;
+        surface = {width, height, makeTransport(rpc, type, width, height)};
         surface.sink->setDelay(settings.primary.delayMs);
         auto descriptor = surface.sink->descriptor();
         descriptor["switchEpoch"] = epoch;
-        descriptor["surfaceSeq"] = field(params, "surfaceSeq").asInt();
+        descriptor["surfaceSeq"] = surfaceSeq;
         notify("surface.ready", descriptor);
     }
     void configure(const json::Value &params) {
@@ -94,12 +108,9 @@ class Session {
         notify("load.progress", json::Object{{"stage", "first_frame"}, {"progress", .94}});
     }
     void init(const json::Value &params) {
-        if (epoch || required(params, "protocolVersion").asInt() != 2) throw std::invalid_argument("Expected session.init v2");
-        const auto requestedEpoch = required(params, "switchEpoch").asInt();
-        const auto seq = required(params, "cameraSeq").asInt();
-        if (requestedEpoch <= 0 || seq <= 0) throw std::invalid_argument("Invalid initial camera stamp");
-        epoch = requestedEpoch;
-        nextTag = (uint64_t(epoch) << 32) | uint32_t(seq);
+        if (epoch || positive(params, "protocolVersion") != 2) throw std::invalid_argument("Expected session.init v2");
+        epoch = positive(params, "switchEpoch");
+        nextTag = (uint64_t(epoch) << 32) | positive(params, "cameraSeq");
         const auto id = field(params, "adapterId").asString();
         if (adapters.empty()) throw std::runtime_error("No hardware graphics adapter available");
         auto selected = std::find_if(adapters.begin(), adapters.end(), [&](const auto &a) { return a.id == id; });
@@ -181,11 +192,14 @@ class Session {
 } // namespace
 
 int serve(const CliArgs &cli, const std::filesystem::path &assetsRoot, IHostedRenderer &driver) {
+    const auto *secret = std::getenv("SIMMASTER_RENDER_NONCE");
+    const std::string_view nonce = secret ? secret : "";
+    if (nonce.size() != 64 || nonce.find_first_not_of("0123456789abcdefABCDEF") != std::string_view::npos)
+        throw std::invalid_argument("Hosted render requires a valid process nonce");
+    RpcChannel rpc;
+    if (!rpc.connect(cli.hostPort, secret)) return 1;
     platform::StdinEofWatcher watcher;
     watcher.start();
-    RpcChannel rpc;
-    const auto *secret = std::getenv("SIMMASTER_RENDER_NONCE");
-    if (!rpc.connect(cli.hostPort, secret ? secret : cli.sessionToken)) return 1;
     Session session(rpc, assetsRoot, driver);
     try {
         session.run(watcher);

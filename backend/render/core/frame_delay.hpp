@@ -47,8 +47,9 @@ class FrameDelay {
             frames.reserve(capacity);
         }
         poll(rowBytes, delayMs, publish, now);
-        // Back pressure must not evict the oldest frame before its deadline.
-        if (count == capacity) return;
+        // Preserve the oldest deadline. Coalesce the newest queued exposure so a
+        // client limiting unacknowledged frames always gets the latest stamp.
+        if (count == capacity) --count;
         if (count == frames.size()) {
             std::rotate(frames.begin(), frames.begin() + head, frames.end());
             head = 0;

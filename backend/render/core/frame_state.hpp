@@ -56,6 +56,7 @@ struct RobotRenderState {
 };
 
 inline constexpr unsigned MaxRestingSlots = 1500;
+inline constexpr unsigned MaxProjectileUpdates = 8192;
 
 struct ProjectileRenderState {
     float spawnClockSec = 0.f;

@@ -265,15 +265,18 @@ class MetalRenderer final : public IHostedRenderer {
         assets.queue = [assets.device newCommandQueue];
         if (!assets.queue) throw std::runtime_error("No Metal command queue available");
         canTrace = adapters()[index].hardwareRt;
-        logger().setGraphicsInfo(assets.device.name.UTF8String,"Metal");
-        notify("load.progress",json::Object{{"stage","shaders"},{"progress",.04}});
+        const auto os = NSProcessInfo.processInfo.operatingSystemVersionString;
+        logger().setGraphicsInfo(assets.device.name.UTF8String, std::string("Metal / macOS ") + os.UTF8String);
+        notify("load.progress",json::Object{{"stage","shaders"},{"progress",.02},{"current",0},{"total",2}});
         rasterLib = library(assets.device,false);
         auto ds = [MTLDepthStencilDescriptor new];
         ds.depthCompareFunction = MTLCompareFunctionGreater;
         ds.depthWriteEnabled = YES;
         depthState = [assets.device newDepthStencilStateWithDescriptor:ds];
         shadow = pipeline(assets.device,rasterLib,@"shadow",nil,MTLPixelFormatInvalid,1,true);
+        notify("load.progress",json::Object{{"stage","shaders"},{"progress",.04},{"current",1},{"total",2}});
         grading = pipeline(assets.device,rasterLib,@"fullscreen",@"grade",Targets::output,1,false);
+        notify("load.progress",json::Object{{"stage","shaders"},{"progress",.06},{"current",2},{"total",2}});
     }
 
     void configure(const SessionSettings &s) override {
@@ -281,7 +284,8 @@ class MetalRenderer final : public IHostedRenderer {
         const unsigned resolution = settings.primary.quality.shadow == 2 ? 2048 : settings.primary.quality.shadow ? 1024 : 1;
         if (shadowMap.width != resolution)
             shadowMap = texture(assets.device,MTLPixelFormatDepth32Float,resolution,resolution);
-        getPasses(s.primary.quality.samples);
+        const auto samples = s.primary.quality.samples;
+        getPasses([assets.device supportsTextureSampleCount:samples] ? samples : 1);
         buildBvh();
     }
 

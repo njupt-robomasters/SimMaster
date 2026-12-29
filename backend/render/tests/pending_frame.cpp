@@ -31,4 +31,10 @@ int main() {
     delayed.clear();
     delayed.poll(4, 25, publish, start + std::chrono::milliseconds(26));
     if (sink->seen != 9) throw std::runtime_error("Frame from a previous arena escaped delayed queue");
+    for (uint64_t i = 0; i < 40; ++i)
+        delayed.submit(pixels, 4, 4, 1, 20 + i, 250, publish, start + std::chrono::milliseconds(i));
+    delayed.poll(4, 250, publish, start + std::chrono::milliseconds(250));
+    if (sink->seen != 20) throw std::runtime_error("Back pressure evicted the first pending exposure");
+    delayed.poll(4, 250, publish, start + std::chrono::milliseconds(300));
+    if (sink->seen != 59) throw std::runtime_error("Back pressure stranded the latest camera sequence");
 }

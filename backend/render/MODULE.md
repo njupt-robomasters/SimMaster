@@ -12,5 +12,5 @@ C++17 独立渲染进程。Windows D3D12 和 Linux Vulkan 使用 Diligent Engine
 - 便携构建不依赖未公开的 DiligentCorePro Metal 模块。着色器与画质配置由 CMake 内嵌。
 
 ## 开发与测试
-- `node scripts/build-render.mjs --rid osx-arm64`，另支持 `win-x64`、`linux-x64`，产物位于 `build/render/<rid>/render[.exe]`。
+- `node scripts/build-render.mjs --rid osx-arm64 --test` 构建并运行 CTest，另支持 `win-x64`、`linux-x64`，产物位于 `build/render/<rid>/render[.exe]`。
 - 在仓库根目录运行 `node --experimental-strip-types backend/render/tests/protocol.mjs build/render/osx-arm64/render --shm`。Web 帧编码器与真实产物联测相机、硬件 ID、42/17 mm、材质、道具、换场和 SMIC，截图位于 `tmp/render-protocol-<pid>/`。本机验证 Metal 时设置 `MTL_DEBUG_LAYER=1`。SHM 测试需要桌面依赖 koffi。

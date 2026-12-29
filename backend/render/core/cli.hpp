@@ -13,7 +13,6 @@ struct CliArgs {
     bool allowSoftwareAdapter = false;
     bool rtFullRes = false;
     uint16_t hostPort = 0;
-    std::string sessionToken;
     std::string adapter = "auto";
     std::filesystem::path configDir;
     std::filesystem::path logDir;

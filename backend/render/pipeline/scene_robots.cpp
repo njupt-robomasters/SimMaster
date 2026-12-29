@@ -35,10 +35,9 @@ void Scene::Impl::initRobotBuffers() {
 }
 
 void Scene::Impl::initProjectileBuffers() {
-    constexpr Uint32 maxProjectileInstances = 1756;
     BufferDesc desc{};
     desc.Name = "Projectile render instances";
-    desc.Size = maxProjectileInstances * sizeof(ProjectileGpu);
+    desc.Size = MaxProjectileUpdates * sizeof(ProjectileGpu);
     desc.ElementByteStride = sizeof(ProjectileGpu);
     desc.Mode = BUFFER_MODE_STRUCTURED;
     desc.BindFlags = BIND_SHADER_RESOURCE;
@@ -86,7 +85,7 @@ void Scene::Impl::ensureProjectilePass(Pass &pass, bool resting) {
 }
 
 void Scene::Impl::drawProjectiles(ITextureView *target, ITextureView *depth, bool resting) {
-    const auto count = resting ? restingCount : static_cast<unsigned>(std::min<size_t>(projectiles.size(), 1756));
+    const auto count = resting ? restingCount : static_cast<unsigned>(std::min<size_t>(projectiles.size(), MaxProjectileUpdates));
     if (!count || !target) return;
     if (!resting) {
         void *mappedData = nullptr;

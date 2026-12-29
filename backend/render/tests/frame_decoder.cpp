@@ -1,0 +1,114 @@
+#include "payload.hpp"
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+void check(bool good, const char *message) {
+    if (!good) throw std::runtime_error(message);
+}
+void closeTo(float value, float expected, const char *message) {
+    check(std::abs(value - expected) < 1.e-5f, message);
+}
+struct Packet {
+    std::string bytes;
+    template <class T> void add(T value) {
+        bytes.append(reinterpret_cast<const char *>(&value), sizeof(T));
+    }
+    void text(std::string_view s) {
+        add<uint16_t>(static_cast<uint16_t>(s.size()));
+        bytes.append(s);
+    }
+    void vector(float x, float y, float z) { add(x); add(y); add(z); }
+    void camera(float roll) {
+        vector(0, 0, 1);
+        vector(0, -4, 1);
+        vector(0, 0, roll);
+        add(56.f);
+        add(.02f);
+        add(250.f);
+    }
+    void robot() {
+        add<uint16_t>(107);
+        add<uint8_t>(7); // Blue, local and alive.
+        add<uint8_t>(7);
+        add<uint8_t>(2);
+        text("wheel_leg");
+        vector(1, 2, 3);
+        vector(0, 0, .70710678f);
+        add(.70710678f);
+        add(150.f); add(200.f); add(.75f); add(0.f);
+        add(.12f); add(.25f);
+        add<uint8_t>(3);
+        text("gimbal_pitch_joint"); add(.43f);
+        text("left_hip_joint"); add(-.25f);
+        text("right_knee_joint"); add(.11f);
+    }
+    Packet(uint32_t seq, bool full) {
+        add(0x32465253u); add(5u); add(seq);
+        add<uint8_t>(1); add<uint8_t>(full ? 1 : 0);
+        add<uint16_t>(full ? 1 : 0);
+        add(4321.0);
+        camera(1);
+        if (full) {
+            camera(-1);
+            robot();
+        }
+        add<uint16_t>(1);
+        add<uint16_t>(full ? 3 : 0);
+        if (full) {
+            add<uint16_t>(0); add<uint8_t>(42); add<uint8_t>(0);
+            vector(4, 2, 3);
+            for (uint8_t caliber : std::array<uint8_t, 2>{17, 42}) {
+                add<uint16_t>(65535); add(caliber); add<uint8_t>(1);
+                vector(1, 2, 3); vector(4, -5, 6);
+            }
+        }
+        text(full ? R"({"authoritative":true,"redBaseOpening":0.45})" : "");
+    }
+};
+} // namespace
+
+int main(int argc, char **argv) try {
+    check(argc == 2, "Specify the asset root");
+    render::FrameDecoder decoder(argv[1]);
+    render::FrameState frame;
+    const Packet first(11, true), next(12, false);
+    decoder.decode(first.bytes, 5, frame);
+    check(frame.stamp() == (5ull << 32 | 11) && frame.simulationNs == 4321000000ull, "Lost camera or simulation stamp");
+    check(frame.main.view.forward[2] == 1 && frame.main.view.up[1] == 1 && frame.main.view.right[0] == -1, "Wrong Z-up basis");
+    check(frame.main.nearM == .02f && frame.main.farM == 250.f && frame.main.fov == 56.f, "Lost frustum");
+    check(frame.sensor && frame.sensor->view.owner == "b107" && frame.sensor->view.right[0] == 1 &&
+          frame.sensor->view.up[1] == -1, "Inverted camera or sensor owner lost");
+    const auto &r = frame.robots.at(0);
+    check(r.team == 1 && r.id == "b107" && r.unitNumber == 7 && r.lightsOn && r.hidePitchInFpv &&
+          r.ledState == RobotLedState::Invulnerable, "Wrong robot lights or FPV mask");
+    check(r.chassisPos == std::array<float,3>{1,3,-2}, "Wrong Z-up position");
+    closeTo(r.chassisYaw, 1.57079633f, "Wrong quaternion conversion");
+    check(r.jointPositions.at(0) == -.25f && r.jointPositions.at(4) == .11f &&
+          r.jointPositions.at(6) == .12f && r.jointPositions.at(7) == .43f, "Missing named joints or yaw fallback");
+    check(frame.resting.at(0).sleeping && !frame.resting[0].luminous && frame.resting[0].radius == .02125f, "White ball lost");
+    check(frame.flying.at(0).radius == .0084f && frame.flying[0].luminous &&
+          frame.flying.at(1).radius == .02125f && frame.flying[1].luminous, "Caliber or phosphor lost");
+    check(frame.flying[1].velocity == std::array<float,3>{4,6,5}, "Wrong Z-up projectile velocity");
+    decoder.decode(next.bytes, 5, frame);
+    check(frame.resting.size() == 1 && frame.resting[0].position[0] == 4.f && frame.flying.empty(), "Delta cleared the sleeping slot");
+    check(!frame.sensor && frame.robots.empty() && frame.props.base[0].opening == .45, "Delta lost props or retained stale camera");
+    auto rejects = [&](const Packet &packet, uint32_t epoch, render::FrameState copy) {
+        try { decoder.decode(packet.bytes, epoch, copy); }
+        catch (const std::invalid_argument &) { return; }
+        throw std::runtime_error("Invalid SRF2 frame accepted");
+    };
+    rejects(next, 5, frame); // Duplicate camera sequence.
+    rejects(first, 6, {});
+    rejects(next, 5, {}); // A new resting slot requires its initial value.
+    Packet broken = first;
+    broken.bytes.pop_back();
+    rejects(broken, 5, {});
+    check(!render::validAssetId("../outside") && !render::validAssetId("dir/robot") && render::validAssetId("sample_1"), "Unsafe asset ID");
+    return 0;
+} catch (const std::exception &error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+}

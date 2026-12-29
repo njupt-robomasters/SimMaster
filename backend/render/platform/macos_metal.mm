@@ -12,7 +12,7 @@ class Capture final : public IFrameTransport {
     explicit Capture(const CliArgs &args) : cli(args) {}
     void publish(const uint8_t *pixels, unsigned stride, uint64_t) override {
         if (!cli.capturePath.empty()) {
-            fs::create_directories(cli.capturePath.parent_path());
+            if (cli.capturePath.has_parent_path()) fs::create_directories(cli.capturePath.parent_path());
             writePngRgb24(cli.capturePath, cli.width, cli.height, pixels, stride, true);
         }
     }
@@ -63,7 +63,10 @@ int main(int argc, char **argv) {
             }
             const auto dir = platform::executablePath().parent_path();
             const auto assets = args.assetsDir.empty() ? findAssetsRoot(dir) : args.assetsDir;
-            logger().configure(args.logDir.empty() ? dir / "logs" : args.logDir,args.logLevel);
+            const auto maxMb = args.logMaxMb >= 0 ? args.logMaxMb : 10;
+            logger().configure(args.logDir.empty() ? dir / "logs" : args.logDir, args.logLevel,
+                               uint64_t(maxMb) * 1024u * 1024u, RollingLogger::kDefaultMaxFileBytes,
+                               args.logRetentionDays >= 0 ? args.logRetentionDays : 7);
             if (args.hostPort) return serve(args,assets,*driver);
             if (!args.headless && args.capturePath.empty()) {
                 std::cerr << "Metal supports --host-port, --headless and --capture <file.png>.\n";

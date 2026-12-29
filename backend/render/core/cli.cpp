@@ -30,7 +30,7 @@ CliArgs parseArgs(const std::vector<std::string> &argv) {
         };
 
         if (arg == "--help" || arg == "-h") {
-            std::cout << "render [--host-port PORT] [--session-token TOK] [--headless] [--list-adapters]\n"
+            std::cout << "render [--host-port PORT] [--headless] [--list-adapters]\n"
                       << "          [--adapter auto|HARDWARE_ID] [--allow-software-adapter] [--size WxH] [--config-dir DIR]\n"
                       << "          [--log-dir DIR] [--assets-dir DIR] [--log-level debug|info|warn|error] [--log-max-mb MB]\n"
                       << "          [--asset PATH] [--arena ID] [--capture PATH.png] [--show-ui|--no-ui] [--detail-panel 1..3]\n"
@@ -51,7 +51,6 @@ CliArgs parseArgs(const std::vector<std::string> &argv) {
         if (arg == "--rt-fullres") { o.rtFullRes = true; continue; }
 
         if (arg == "--host-port") { o.hostPort = static_cast<uint16_t>(parsePositiveInt(nextVal(), 0, 65535)); }
-        else if (arg == "--session-token") { o.sessionToken = nextVal(); }
         else if (arg == "--adapter") { o.adapter = nextVal(); }
         else if (arg == "--config-dir") { o.configDir = pathFromUtf8(nextVal()); }
         else if (arg == "--log-dir") { o.logDir = pathFromUtf8(nextVal()); }
