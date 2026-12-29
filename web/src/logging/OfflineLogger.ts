@@ -527,7 +527,15 @@ export class OfflineLogger {
     const onWebGlContextLost = (event: Event) => {
       const target = event.target as HTMLElement | null;
       const label = target?.id || target?.tagName || 'canvas';
-      this.fatal('WebGL', `WebGL context lost on ${label}`);
+      const message = `WebGL context lost on ${label}`;
+      if (!event.cancelable) this.fatal('WebGL', message);
+      else {
+        // Capture runs before the canvas can opt into context recovery.
+        setTimeout(() => {
+          if (event.defaultPrevented) this.warn('WebGL', message);
+          else this.fatal('WebGL', message);
+        }, 0);
+      }
     };
 
     const onPageHide = () => {

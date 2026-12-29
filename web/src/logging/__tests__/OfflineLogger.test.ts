@@ -370,11 +370,16 @@ describe('OfflineLogger', () => {
       target.dispatchEvent(rejEvent);
 
       target.dispatchEvent(new Event('webglcontextlost'));
+      target.addEventListener('webglcontextlost', event => event.preventDefault(), { once: true });
+      target.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+      target.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+      await new Promise(resolve => setTimeout(resolve, 0));
 
       const records = await logger.getRecords();
       expect(records.some((r) => r.fatal && r.category === 'WindowError' && r.message.includes('boom'))).toBe(true);
       expect(records.some((r) => r.level === 'Error' && r.category === 'UnhandledRejection' && r.message.includes('async boom'))).toBe(true);
-      expect(records.some((r) => r.fatal && r.category === 'WebGL')).toBe(true);
+      expect(records.filter(r => r.fatal && r.category === 'WebGL')).toHaveLength(2);
+      expect(records.filter(r => r.level === 'Warn' && r.category === 'WebGL')).toHaveLength(1);
 
       uninstall();
       expect(removeSpy).toHaveBeenCalledTimes(4);

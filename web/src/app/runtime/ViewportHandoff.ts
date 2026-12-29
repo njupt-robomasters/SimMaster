@@ -1,0 +1,296 @@
+import type { IRenderBackend, RenderBackendId, RenderFrameState, RenderQualityConfig, RobotAppearanceConfig } from '@/contracts';
+import { resolveLanguagePreference } from '@/i18n';
+import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
+import { offlineLogger } from '@/logging';
+import { DecodedAssetPool } from '@/render/DecodedAssetPool';
+import { useAppStore } from '@/store';
+import type { RenderBackendFactoryLike } from '../ArenaViewportController';
+import type { SimMasterRuntime } from '../SimMasterRuntime';
+import { RenderQualityTransition } from './RenderQualityTransition';
+import { effectiveQuality, prepareViewportBackend, type PreparedArena, type RenderPhase } from './prepareViewportBackend';
+
+export interface RenderProgress {
+  id: RenderBackendId;
+  phase: RenderPhase;
+  percent: number;
+  error?: string;
+}
+
+export interface ViewportLayers {
+  create(id: RenderBackendId): HTMLCanvasElement;
+  reveal(canvas: HTMLCanvasElement): void;
+  discard(canvas: HTMLCanvasElement): void;
+  /** True only after a real copy has been made visible on a constrained GPU. */
+  freeze?(signal: AbortSignal): Promise<boolean>;
+  remember?(canvas: HTMLCanvasElement): void;
+}
+
+interface Callbacks {
+  layers?: ViewportLayers;
+  progress?(progress: RenderProgress | null): void;
+  activate(backend: IRenderBackend, canvas: HTMLCanvasElement, arena: PreparedArena, initial: boolean): void;
+  invalidate(): void;
+  presented(): void;
+  modelFailure(profile: string, error: unknown): void;
+}
+
+interface Surface {
+  id: RenderBackendId;
+  canvas: HTMLCanvasElement;
+  initial: boolean;
+  cancel: AbortController;
+  backend?: IRenderBackend;
+  arena?: PreparedArena;
+  quality?: RenderQualityTransition;
+  unwatch?: () => void;
+  deadline?: ReturnType<typeof setTimeout>;
+  presented: boolean;
+  percent: number;
+}
+
+const labels: Record<RenderBackendId, string> = {
+  'three-webgl2': 'WebGL2', 'three-webgpu': 'WebGPU', 'render-shm': '光追渲染器', 'wgpu-native': 'WebGPU',
+};
+
+/**
+ * One front surface, at most one candidate. The controller is the only owner of
+ * animation time, session stepping and input. A candidate consumes the same
+ * RenderFrameState as the front until it confirms a presented image.
+ */
+export class ViewportHandoff {
+  private readonly assets = new DecodedAssetPool();
+  private front?: Surface;
+  private candidate?: Surface;
+  private started = false;
+  private disposed = false;
+  private failures = 0;
+  private stableFrames = 0;
+  private rememberedView = '';
+
+  constructor(
+    private readonly runtime: SimMasterRuntime,
+    private readonly factory: RenderBackendFactoryLike,
+    private readonly callbacks: Callbacks,
+  ) {}
+
+  get active(): IRenderBackend | undefined { return this.front?.presented ? this.front.backend : undefined; }
+
+  request(id: RenderBackendId, force = false, initialCanvas?: HTMLCanvasElement): void {
+    if (this.disposed || (!force && this.candidate?.id === id)) return;
+    this.cancelCandidate();
+    if (!force && this.front?.id === id) {
+      this.callbacks.progress?.(null);
+      return;
+    }
+    const canvas = initialCanvas ?? this.callbacks.layers?.create(id) ?? document.createElement('canvas');
+    const surface: Surface = {
+      id, canvas, initial: !this.started, cancel: new AbortController(), presented: false, percent: 0,
+    };
+    this.candidate = surface;
+    if (!surface.initial || id === 'render-shm') {
+      surface.deadline = setTimeout(() => this.failed(surface, new Error('首帧超时')), 90_000);
+    }
+    this.report(surface, this.failures && !this.front ? 'recover' : 'init', 5);
+    void this.start(surface).catch(error => this.failed(surface, error));
+  }
+
+  private report(surface: Surface, phase: RenderPhase, percent: number): void {
+    if (surface.initial || this.candidate !== surface || surface.percent > percent) return;
+    surface.percent = percent;
+    this.callbacks.progress?.({ id: surface.id, phase, percent });
+  }
+
+  private async start(surface: Surface): Promise<void> {
+    const { signal } = surface.cancel;
+    const previous = this.front;
+    if (previous?.presented && previous.id !== 'render-shm' && surface.id !== 'render-shm'
+      && await this.callbacks.layers?.freeze?.(signal) && this.front === previous && !signal.aborted) {
+      this.invalidate(previous);
+    }
+    if (signal.aborted) return;
+
+    const bootAssetsReady = this.runtime.waitForBootAssetsReady();
+    const created = this.factory(surface.id, {
+      assetBaseUrl: './assets', bootAssetsReady, decodedAssets: this.assets,
+      assetUrlResolver: rel => this.runtime.resolveAssetUrl(rel),
+      assetArrayBufferResolver: rel => this.runtime.resolveRobotModelBuffer(rel),
+    });
+    const backend = 'then' in created ? await created : created;
+    if (signal.aborted) {
+      backend.dispose();
+      return;
+    }
+    surface.backend = backend;
+    surface.unwatch = backend.onDeviceLost?.(error => this.failed(surface, error));
+    const quality = effectiveQuality();
+    const arena = await prepareViewportBackend(backend, surface.canvas, this.runtime, {
+      quality, bootAssetsReady, initial: surface.initial, signal,
+      progress: (phase, percent) => this.report(surface, phase, percent),
+      modelFailure: this.callbacks.modelFailure,
+    });
+    if (signal.aborted) return;
+    surface.arena = arena;
+    surface.quality = new RenderQualityTransition(backend, quality, percent => {
+      if (surface === this.front && !this.candidate) {
+        this.callbacks.progress?.(percent === null ? null : { id: surface.id, phase: 'quality', percent });
+      }
+    }, error => this.failed(surface, error));
+    const latest = effectiveQuality();
+    if (quality !== latest) surface.quality.request(latest);
+    if (!this.front) this.activate(surface);
+  }
+
+  private activate(surface: Surface): void {
+    const previous = this.front;
+    this.front = surface;
+    this.candidate = undefined;
+    this.started = true;
+    this.callbacks.activate(surface.backend!, surface.canvas, surface.arena!, surface.initial);
+    if (surface.presented) this.reveal(surface);
+    if (previous) this.retire(previous);
+  }
+
+  private reveal(surface: Surface): void {
+    clearTimeout(surface.deadline);
+    this.callbacks.layers?.reveal(surface.canvas);
+    this.rememberedView = '';
+    this.callbacks.progress?.(null);
+    const stats = surface.backend!.getStats();
+    const store = useAppStore.getState();
+    store.setRenderStats(stats);
+    offlineLogger.samples.beginBackend(stats.backendBadge);
+    offlineLogger.updateEnvironment({ renderBackend: stats.backendBadge, gpuName: stats.gpuName });
+    offlineLogger.info('RENDER', `Presented ${stats.backendBadge} (${stats.gpuName})`);
+  }
+
+  draw(frame: RenderFrameState): void {
+    const front = this.front;
+    const candidate = this.candidate;
+    let submitted = front && this.drawSurface(front, frame);
+    if (candidate?.arena && candidate === this.candidate
+      && candidate.arena.arenaId === frame.arenaId && candidate.arena.venueId === frame.venueId) {
+      submitted = this.drawSurface(candidate, frame) || submitted;
+    }
+    if (submitted && this.front?.presented) {
+      const view = `${frame.arenaId}|${frame.venueId}|${frame.cameraMode}|${frame.quality.previewAimbotCamera}|${frame.robots.length > 0}`;
+      if (view !== this.rememberedView) {
+        this.rememberedView = view;
+        this.callbacks.layers?.remember?.(this.front.canvas);
+      }
+      this.callbacks.presented();
+      if (this.failures && ++this.stableFrames >= 120) this.failures = 0;
+    }
+  }
+
+  private drawSurface(surface: Surface, frame: RenderFrameState): boolean {
+    const backend = surface.backend!;
+    try {
+      const quality = surface.quality!.beforeDraw(frame.quality);
+      backend.render(quality === frame.quality ? frame : { ...frame, quality });
+      if (surface.cancel.signal.aborted || backend.hasPresentedFrame?.() === false) return false;
+      if (!surface.presented) {
+        surface.presented = true;
+        if (surface === this.candidate) this.activate(surface);
+        else this.reveal(surface);
+      }
+      return surface === this.front;
+    } catch (error) {
+      this.failed(surface, error);
+      return false;
+    }
+  }
+
+  private apply(fn: (backend: IRenderBackend, surface: Surface) => void): void {
+    for (const surface of [this.front, this.candidate]) {
+      if (!surface?.arena || !surface.backend) continue;
+      try { fn(surface.backend, surface); }
+      catch (error) { this.failed(surface, error); }
+    }
+  }
+
+  setQuality(quality: RenderQualityConfig): void {
+    this.apply((_, surface) => surface.quality!.request(quality));
+  }
+
+  setAppearance(appearance: RobotAppearanceConfig): void {
+    this.apply(backend => backend.setRobotAppearance?.(appearance));
+  }
+
+  resize(width: number, height: number, dpr: number): void {
+    this.apply(backend => backend.resize(width, height, dpr));
+  }
+
+  /** Do not compile a candidate against a retired arena. Resume after the new map has mounted. */
+  deferCandidate(): RenderBackendId | undefined {
+    const id = this.candidate?.id;
+    this.cancelCandidate();
+    if (id) this.callbacks.progress?.(null);
+    return id;
+  }
+
+  private invalidate(surface: Surface): void {
+    this.front = undefined;
+    this.callbacks.invalidate();
+    this.runtime.invalidateArenaVisualReady?.();
+    this.retire(surface);
+  }
+
+  private failed(surface: Surface, error: unknown): void {
+    if (this.disposed || surface.cancel.signal.aborted) return;
+    const state = useAppStore.getState();
+    const en = resolveLanguagePreference(state.language) === 'en-US';
+    const message = localizeRuntimeError(error, en ? 'Check the graphics driver' : '请检查显卡驱动');
+    offlineLogger.warn('RENDER', `${surface.id} failed: ${String(error)}`);
+    if (surface === this.candidate) this.cancelCandidate();
+    else if (surface === this.front) this.invalidate(surface);
+    else return;
+    if (this.front) {
+      const working = this.front.id;
+      this.callbacks.progress?.(null);
+      const label = en && working === 'render-shm' ? 'Ray tracing' : labels[working];
+      state.pushToast('warning', en ? `Switch failed. Kept ${label}.` : `切换失败，已保留${label}`, 4800, 'render:backend-error');
+      state.setActiveRenderBackendId(working);
+      return;
+    }
+    if (this.candidate) return;
+    this.stableFrames = 0;
+    this.failures++;
+    const retrySame = surface.presented && this.failures === 1 && surface.id !== 'render-shm';
+    if (retrySame || (surface.id !== 'three-webgl2' && this.failures <= 2)) {
+      const next = retrySame ? surface.id : 'three-webgl2';
+      if (next !== surface.id) {
+        state.pushToast('warning', en ? 'Switching to WebGL2' : '正在回退至 WebGL2', 3200, 'render:backend-error');
+      }
+      this.request(next);
+      if (state.activeRenderBackendId !== next) state.setActiveRenderBackendId(next);
+      return;
+    }
+    state.setRenderStats({ ...state.renderStats, fps: 0, frameTimeMs: 0, renderWorkMs: null, gpuUtilizationPct: null });
+    this.runtime.notifyArenaVisualFailure(state.arenaId, state.venueId, message);
+    this.callbacks.progress?.({ id: surface.id, phase: 'recover', percent: 0, error: message });
+  }
+
+  private retire(surface: Surface): void {
+    surface.cancel.abort();
+    clearTimeout(surface.deadline);
+    surface.unwatch?.();
+    surface.quality?.cancel();
+    this.callbacks.layers?.discard(surface.canvas);
+    try { surface.backend?.dispose(); }
+    catch (error) { offlineLogger.warn('RENDER', `Failed to release ${surface.id}: ${String(error)}`); }
+  }
+
+  private cancelCandidate(): void {
+    const surface = this.candidate;
+    this.candidate = undefined;
+    if (surface) this.retire(surface);
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.cancelCandidate();
+    if (this.front) this.retire(this.front);
+    this.front = undefined;
+    this.assets.dispose();
+  }
+}

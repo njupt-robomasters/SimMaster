@@ -27,6 +27,9 @@ import {
   formatSeatLoginNotice,
   shouldClearNoticesOnStageTransition,
 } from '@/ui/hud/utils/officialBattleMessageFormatter';
+import { ViewportSurfaces } from './arena/ViewportSurfaces';
+import { RenderProgressOverlay } from './arena/RenderProgressOverlay';
+import type { RenderProgress } from '@/app/runtime/ViewportHandoff';
 import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
 import { HudConsole } from '@/ui/arena/HudConsole';
 import { HudRoomPanel } from '@/ui/arena/HudRoomPanel';
@@ -143,7 +146,8 @@ function toggleArenaSettings() {
  * and industrial camera streaming to headless `ArenaViewportController`.
  */
 export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boolean }) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const [renderProgress, setRenderProgress] = useState<RenderProgress | null>(null);
   const freezeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const inputRef = useRef<InputAdapter | null>(null);
   const controllerRef = useRef<ArenaViewportController | null>(null);
@@ -159,7 +163,6 @@ export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boo
   const selectedTeam = useAppStore((s) => s.selectedTeam);
   const controlSource = useAppStore((s) => s.controlSource);
   const cameraMode = useAppStore((s) => s.cameraMode);
-  const activeRenderBackendId = useAppStore((s) => s.activeRenderBackendId);
   const renderQuality = useAppStore((s) => s.renderQuality);
   const renderStats = useAppStore((s) => s.renderStats);
   const perfStats = useAppStore((s) => s.perfStats);
@@ -815,31 +818,30 @@ export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boo
   }, [isArenaScreen, anyModalOpen, keepCanvasOpaque]);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    inputAdapter.attach(canvas);
-    return () => inputAdapter.detach();
-  }, [inputAdapter, activeRenderBackendId]);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const host = viewportRef.current;
+    const freeze = freezeCanvasRef.current;
+    if (!host || !freeze) return;
+    inputAdapter.attach(host);
+    const layers = new ViewportSurfaces(host, freeze, setFreezeVisible,
+      target => controllerRef.current?.drawLastFrameToCanvas(target) ?? false);
     const ctrl = new ArenaViewportController({
-      onVisualReadyKeyChange: setVisualReadyKey,
+      layers,
+      onRenderProgress: setRenderProgress,
+      onVisualReadyKeyChange: key => {
+        layers.markReady(key !== null);
+        setVisualReadyKey(key);
+      },
       onArmorHit: (hit) => { if (hit.incoming !== false) setHitMarker(hit); },
     });
     controllerRef.current = ctrl;
-    ctrl.mount(canvas, activeRenderBackendId, inputAdapter);
+    const id = useAppStore.getState().activeRenderBackendId;
+    ctrl.mount(layers.create(id), id, inputAdapter);
     return () => {
-      if (hasShownAnyFrameRef.current && freezeCanvasRef.current && ctrl.drawLastFrameToCanvas(freezeCanvasRef.current)) {
-        setFreezeVisible(true);
-        const stNow = useAppStore.getState();
-        simMasterRuntime.beginBackendSwitch(stNow.arenaId, stNow.venueId);
-      }
+      inputAdapter.detach();
       ctrl.dispose();
       if (controllerRef.current === ctrl) controllerRef.current = null;
     };
-  }, [activeRenderBackendId, inputAdapter]);
+  }, [inputAdapter]);
 
   useEffect(() => { if (!isArenaScreen) { setSupplyModal('none'); setBigMapOpen(false); } controllerRef.current?.syncOrbitMenuMode(isArenaScreen); }, [isArenaScreen]);
   useEffect(() => {
@@ -851,7 +853,7 @@ export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boo
   }, [isSpectator, snapshot.stage, snapshot.resetSequence, isDeadRespawnOverlayOpen]);
   useEffect(
     () => controllerRef.current?.bindArmorHitFeedback(selectedRobotId),
-    [selectedRobotId, activeRenderBackendId],
+    [selectedRobotId],
   );
   const prevArenaIdRef = useRef(arenaId);
   useEffect(() => {
@@ -886,7 +888,6 @@ export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boo
       resolveIndustrialCameraConfigFromState({ capabilities, lease, sensorsStatus, renderQuality }),
     );
   }, [
-    activeRenderBackendId,
     capabilities,
     lease,
     sensorsStatus,
@@ -895,7 +896,7 @@ export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boo
 
   useEffect(() => {
     controllerRef.current?.setVideoOrientation(hudUiPrefs.videoOrientation);
-  }, [hudUiPrefs.videoOrientation, activeRenderBackendId]);
+  }, [hudUiPrefs.videoOrientation]);
 
   useEffect(() => { setMinimapPings([]); }, [selectedTeam, selectedRobotId, lobbyRules.minimapVisibility]);
 
@@ -1102,13 +1103,14 @@ export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boo
 
   return (
     <div className="fixed inset-0 z-0 bg-[#05080d] overflow-hidden select-none">
-      <canvas
-        key={activeRenderBackendId}
-        ref={canvasRef}
-        data-arena-visual-ready={arenaVisualReady ? 'true' : 'false'}
+      <div
+        ref={viewportRef}
+        data-arena-viewport
+        data-render-phase={renderProgress?.phase}
+        data-render-target={renderProgress?.id}
         data-video-orientation={hudUiPrefs.videoOrientation}
         data-pointer-captured={pointerCaptured ? 'true' : undefined}
-        className={`block w-full h-full ${blockingSplash ? 'transition-none' : 'transition-opacity duration-300 ease-out'} ${
+        className={`relative block w-full h-full ${blockingSplash ? 'transition-none' : 'transition-opacity duration-300 ease-out'} ${
           keepCanvasOpaque ? 'opacity-100' : 'opacity-0'
         } ${
           !isArenaScreen || !keepCanvasOpaque
@@ -1120,10 +1122,11 @@ export function ArenaViewport({ blockingSplash = false }: { blockingSplash?: boo
                 : 'cursor-default'
         }`}
       />
+      {renderProgress && !blockingSplash && <RenderProgressOverlay progress={renderProgress} />}
       <canvas
         ref={freezeCanvasRef}
         aria-hidden="true"
-        className={`pointer-events-none fixed inset-0 z-[1] block w-full h-full transition-opacity duration-200 ease-out ${
+        className={`pointer-events-none fixed inset-0 z-[1] block w-full h-full ${
           freezeVisible ? 'opacity-100' : 'opacity-0'
         }`}
       />

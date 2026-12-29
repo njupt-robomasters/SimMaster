@@ -953,6 +953,10 @@ describe('GPU Lifecycle Guards, Leak Fixes & Video Orientation', () => {
         },
       );
       ctrl.mount(canvas, 'three-webgl2', { poll: () => null } as unknown as InputAdapter);
+      // The controller must never submit on a surface that is still initializing.
+      expect(renderedFrames).toHaveLength(0);
+      await vi.waitFor(() => expect(mockRuntime.reportRestoreProgress)
+        .toHaveBeenCalledWith(expect.objectContaining({ percent: 96 })));
 
       ctrl.setVideoOrientation('reversed');
       expect(ctrl.getVideoOrientation()).toBe('reversed');

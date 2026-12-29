@@ -9,6 +9,7 @@ import type {
   RenderStats,
 } from '@/contracts';
 import type { AssetModelLoaderOptions } from './AssetModelLoader';
+import { webGpuRecoveryReason } from './WebGpuRecovery';
 
 export type RenderBackendFactoryOptions = Pick<
   AssetModelLoaderOptions, 'assetBaseUrl' | 'assetUrlResolver' | 'assetArrayBufferResolver' | 'decodedAssets'
@@ -198,7 +199,7 @@ export class RenderBackendRegistry {
 
     this.register({
       id: 'render-shm',
-      displayName: '光追渲染器 · D3D12/Vulkan',
+      displayName: '光追渲染器',
       asyncFactory: async () => {
         const { RenderShmBackend } = await import('./RenderShmBackend');
         return new RenderShmBackend();
@@ -275,6 +276,9 @@ export class RenderBackendRegistry {
     capabilities?: Partial<EngineCapabilities>,
   ): RenderBackendId {
     const available = this.getAvailableBackends(capabilities);
+    if (webGpuRecoveryReason() && (!preferred || preferred === 'three-webgpu' || !available.includes(preferred))) {
+      return 'three-webgl2';
+    }
     if (preferred && available.includes(preferred)) {
       return preferred;
     }

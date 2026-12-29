@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { beginWebGpuAttempt, type WebGpuAttempt } from './WebGpuRecovery';
+import { FramePresentation } from './FramePresentation';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -88,14 +90,11 @@ interface GpuAdapterInfoLike {
   architecture?: string;
 }
 
-interface GpuAdapterWithInfo {
-  info?: GpuAdapterInfoLike;
-}
-
 interface WebGpuRendererLike {
   init(): Promise<unknown>;
   dispose(): void;
-  onDeviceLost?: (info: unknown) => void;
+  onDeviceLost?: (info: { message?: string }) => void;
+  _getFallback?: unknown;
   outputColorSpace: string;
   toneMapping: THREE.ToneMapping;
   toneMappingExposure: number;
@@ -105,6 +104,8 @@ interface WebGpuRendererLike {
     context?: { unconfigure?: () => void };
     device?: {
       adapterInfo?: GpuAdapterInfoLike;
+      queue?: GPUQueue;
+      lost?: Promise<GPUDeviceLostInfo>;
       destroy?: () => void;
     };
   };
@@ -148,8 +149,6 @@ interface PassNodeLike {
   getMRT?: () => unknown;
   dispose?: () => void;
 }
-
-let cachedWebGpuAdapterName: string | null = null;
 
 function formatGpuAdapterInfo(info?: GpuAdapterInfoLike | null): string | null {
   if (!info) return null;
@@ -422,24 +421,24 @@ function mapGpuPreference(pref: GpuPreference): WebGLPowerPreference {
   return 'default';
 }
 
-function detectWebGlGpuName(renderer: THREE.WebGLRenderer): string {
+function detectWebGlGpuName(renderer: THREE.WebGLRenderer): Pick<RenderStats, 'gpuName' | 'gpuSource'> {
   try {
     const gl = renderer.getContext();
     const debugExt = gl.getExtension('WEBGL_debug_renderer_info');
     if (debugExt) {
       const unmasked = gl.getParameter(debugExt.UNMASKED_RENDERER_WEBGL);
       if (typeof unmasked === 'string' && unmasked.trim().length > 0) {
-        return unmasked.trim();
+        return { gpuName: unmasked.trim(), gpuSource: 'WEBGL_debug_renderer_info' };
       }
     }
     const fallback = gl.getParameter(gl.RENDERER);
     if (typeof fallback === 'string' && fallback.trim().length > 0) {
-      return fallback.trim();
+      return { gpuName: fallback.trim(), gpuSource: 'WebGL.RENDERER' };
     }
   } catch {
     // ignore WebGL parameter query failures
   }
-  return 'WebGL2 GPU';
+  return { gpuName: 'WebGL2 GPU' };
 }
 
 interface WebGlIspUniforms {
@@ -458,8 +457,8 @@ interface WebGlDisjointTimerQueryExt {
 
 /**
  * Default deterministic PBR Three.js render backend (`IRenderBackend`).
- * Attempts `WebGPURenderer` when `navigator.gpu` is available and preferred,
- * transparently falling back to `THREE.WebGLRenderer` (WebGL2) otherwise.
+ * A device owns its canvas exclusively. The viewport retries on a fresh
+ * WebGL2 surface if the preferred WebGPU device cannot be initialized.
  * Supports true HDR Bloom on both WebGPU (`PostProcessing` + `BloomNode`) and WebGL2 (`EffectComposer` + `UnrealBloomPass`),
  * ACES Filmic tone mapping for vivid saturated LEDs, and authentic low-exposure Hikvision industrial camera rendering.
  */
@@ -508,6 +507,9 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   private viewportHeight = 720;
   private viewportDpr = 1;
 
+  private readonly presentation = new FramePresentation();
+  private webGpuAttempt: WebGpuAttempt | null = null;
+  private gpuSource?: string;
   private contextLost = false;
   private disposed = false;
 
@@ -529,11 +531,31 @@ export class ThreeJsRenderBackend implements IRenderBackend {
 
   private readonly handleContextLost = (ev: Event) => {
     ev.preventDefault();
-    this.contextLost = true;
+    this.deviceLost('WebGL2 context lost');
   };
   private readonly handleContextRestored = () => {
-    this.contextLost = false;
+    // Do not reuse pre-loss postprocessing targets or report the old frame.
+    this.hasRenderedFrame = false;
+    this.deviceLost('WebGL2 context restored');
   };
+
+  private deviceLost(message: string): void {
+    if (this.disposed || this.contextLost) return;
+    this.contextLost = true;
+    this.hasRenderedFrame = false;
+    this.presentation.fail(new Error(message));
+  }
+
+  onDeviceLost(listener: (error: Error) => void): () => void {
+    return this.presentation.watch(listener);
+  }
+
+  hasPresentedFrame(): boolean {
+    if (this.disposed || this.contextLost || !this.hasRenderedFrame) return false;
+    const ready = this.presentation.presented(this.webglRenderer?.getContext() as WebGL2RenderingContext | undefined);
+    if (ready) this.webGpuAttempt?.ready();
+    return ready;
+  }
 
   constructor(options: ThreeJsRenderBackendOptions = {}) {
     this.bootAssetsReady = options.bootAssetsReady;
@@ -578,6 +600,10 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     }
 
     if (!initializedWebGpu) {
+      if (this.preferredBackend === 'three-webgpu') {
+        this.webGpuAttempt?.dispose();
+        throw new Error('WebGPU unavailable');
+      }
       this.initWebGl2(canvas, powerPref);
     }
 
@@ -641,6 +667,8 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       return false;
     }
 
+    this.webGpuAttempt = beginWebGpuAttempt();
+    if (!this.webGpuAttempt) return false;
     let webgpuRenderer: WebGpuRendererLike | null = null;
 
     try {
@@ -667,6 +695,10 @@ export class ThreeJsRenderBackend implements IRenderBackend {
         powerPreference: gpuPower,
       }) as unknown as WebGpuRendererLike;
 
+      // Three r175 otherwise tries WebGL on the very same canvas when Dawn
+      // fails after getContext('webgpu'). Only the viewport owns fallback.
+      webgpuRenderer._getFallback = null;
+      webgpuRenderer.onDeviceLost = info => this.deviceLost(info.message || 'WebGPU device lost');
       await webgpuRenderer.init();
       if (this.disposed) {
         disposeWebGpuRendererCleanly(webgpuRenderer);
@@ -679,11 +711,11 @@ export class ThreeJsRenderBackend implements IRenderBackend {
         return false;
       }
 
+      void backend.device?.lost?.then(info => {
+        if (this.webgpuRenderer === webgpuRenderer) this.deviceLost(info.message || 'WebGPU device lost');
+      });
       const syncAdapterName = formatGpuAdapterInfo(backend.device?.adapterInfo);
-      if (syncAdapterName) {
-        cachedWebGpuAdapterName = syncAdapterName;
-      }
-      const detectedName = syncAdapterName ?? cachedWebGpuAdapterName ?? 'WebGPU Adapter';
+      this.gpuSource = syncAdapterName ? 'GPUDevice.adapterInfo' : undefined;
 
       // Keep shadowMap.enabled permanently true after init so toggling real-time shadows
       // modulates light.shadow.intensity + autoUpdate in 0 ms with 0 WGSL recompiles.
@@ -700,23 +732,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       this.maxAnisotropy = 16;
       this._id = 'three-webgpu';
       this.backendBadge = 'Three.js · WebGPU';
-      this.gpuName = detectedName;
-
-      // Fallback only for older browsers lacking synchronous GPUDevice.adapterInfo — strictly non-blocking.
-      if (!syncAdapterName && !cachedWebGpuAdapterName && navigator.gpu?.requestAdapter) {
-        void navigator.gpu
-          .requestAdapter(gpuPower ? { powerPreference: gpuPower } : undefined)
-          .then((adapter) => {
-            const resolved = formatGpuAdapterInfo((adapter as GpuAdapterWithInfo | null)?.info);
-            if (resolved) {
-              cachedWebGpuAdapterName = resolved;
-              if (!this.disposed && this.isWebGpuActive) {
-                this.gpuName = resolved;
-              }
-            }
-          })
-          .catch(() => {});
-      }
+      this.gpuName = syncAdapterName ?? 'WebGPU Adapter';
 
       const WebGpuPmremCtor = (webgpuMod as unknown as {
         PMREMGenerator?: new (r: unknown) => PmremGeneratorLike;
@@ -727,9 +743,8 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       return true;
     } catch (err) {
       disposeWebGpuRendererCleanly(webgpuRenderer);
-      if (!this.disposed) {
-        console.warn('[ThreeJsRenderBackend] WebGPU unavailable, falling back to WebGL2:', err);
-      }
+      this.webGpuAttempt?.dispose();
+      if (!this.disposed) throw err;
       return false;
     }
   }
@@ -827,7 +842,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.maxAnisotropy = Math.min(16, Math.max(1, glRenderer.capabilities?.getMaxAnisotropy?.() ?? 16));
     this._id = 'three-webgl2';
     this.backendBadge = 'Three.js · WebGL2';
-    this.gpuName = detectWebGlGpuName(glRenderer);
+    ({ gpuName: this.gpuName, gpuSource: this.gpuSource } = detectWebGlGpuName(glRenderer));
 
     this.pmremGenerator = new THREE.PMREMGenerator(glRenderer);
   }
@@ -1685,6 +1700,12 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       }
     }
 
+    if (!this.hasRenderedFrame) {
+      this.presentation.submitted(
+        this.webglRenderer?.getContext() as WebGL2RenderingContext | undefined,
+        this.webgpuRenderer?.backend?.device?.queue,
+      );
+    }
     this.initialShadowMapBaked = true;
     this.hasRenderedFrame = true;
     this.renderedInCurrentTick = true;
@@ -1818,6 +1839,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       backendId: this._id,
       backendBadge: this.backendBadge,
       gpuName: this.gpuName,
+      gpuSource: this.gpuSource,
       fps: Math.round(this.smoothedFps * 10) / 10,
       frameTimeMs: Math.round(this.smoothedFrameMs * 100) / 100,
       gpuUtilizationPct: null,
@@ -1830,7 +1852,10 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   }
 
   dispose(): void {
+    if (this.disposed) return;
     this.disposed = true;
+    this.webGpuAttempt?.dispose();
+    this.presentation.reset(this.webglRenderer?.getContext() as WebGL2RenderingContext | undefined);
     this.teardownResources();
   }
 
@@ -1882,7 +1907,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
         // ignore partial WebGL dispose errors
       }
       try {
-        glRenderer.forceContextLoss?.();
+        if (!glRenderer.getContext().isContextLost?.()) glRenderer.forceContextLoss?.();
       } catch {
         // ignore environments without WEBGL_lose_context
       }
