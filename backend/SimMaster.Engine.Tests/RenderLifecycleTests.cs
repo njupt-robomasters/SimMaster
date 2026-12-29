@@ -38,6 +38,19 @@ public sealed class RenderLifecycleTests : IDisposable
         Assert.Contains("exitCode=7", error);
         Assert.Contains("[stderr] " + message, error);
         Assert.Contains("[stdout] process starting", error);
+        Assert.Equal("未检测到可用硬件 Vulkan 驱动 (exitCode=7)", RenderChild.PublicError(error));
+    }
+
+    [Theory]
+    [InlineData("光追渲染器已退出 (exitCode=-8)\n[stderr] /home/test/私密", "光追渲染器已退出 (exitCode=-8)")]
+    [InlineData("Vulkan ICD /private/settings (exitCode=1)/leak", "未检测到可用硬件 Vulkan 驱动")]
+    [InlineData("Arena asset not found: /Users/test/私密\n(exitCode=2)", "场地资源未就绪")]
+    [InlineData("Invalid render dimensions (exitCode=token)", "渲染尺寸无效")]
+    [InlineData("No Metal device in /private/tmp", "光追渲染器不可用")]
+    [InlineData("C:\\Users\\admin\\settings.json", "光追渲染器已退出")]
+    public void RemoteErrorsOnlyCarryACategoryAndNumericExitCode(string raw, string expected)
+    {
+        Assert.Equal(expected, RenderChild.PublicError(raw));
     }
 
     [Fact]

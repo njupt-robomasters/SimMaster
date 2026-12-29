@@ -183,10 +183,36 @@ internal sealed class RenderChild
     {
         var lines = stderr.Select(line => $"[stderr] {line}").Concat(stdout.Select(line => $"[stdout] {line}"));
         var detail = string.Join('\n', lines);
-        var vulkan = detail.Contains("libvulkan.so", StringComparison.OrdinalIgnoreCase) ||
-                     detail.Contains("Vulkan ICD", StringComparison.OrdinalIgnoreCase) ||
-                     detail.Contains("No hardware Vulkan driver", StringComparison.OrdinalIgnoreCase);
-        var title = vulkan ? "未检测到可用硬件 Vulkan 驱动" : "光追渲染器已退出";
-        return $"{title} (exitCode={code})\n{detail}".TrimEnd();
+        return $"{FailureKind(detail)} (exitCode={code})\n{detail}".TrimEnd();
+    }
+
+    private static string FailureKind(string raw)
+    {
+        bool Has(string text) => raw.Contains(text, StringComparison.OrdinalIgnoreCase);
+        if (Has("libvulkan.so") || Has("Vulkan ICD") || Has("No hardware Vulkan driver") ||
+            Has("未检测到可用硬件 Vulkan 驱动")) return "未检测到可用硬件 Vulkan 驱动";
+        if (Has("光追渲染器不可用") || Has("No hardware graphics adapter") || Has("No Metal device")) return "光追渲染器不可用";
+        if (Has("正在切换渲染器")) return "正在切换渲染器";
+        if (Has("场地资源未就绪") || Has("Arena asset not found")) return "场地资源未就绪";
+        if (Has("Invalid render dimensions")) return "渲染尺寸无效";
+        if (Has("render did not establish its local channel")) return "渲染连接超时";
+        return "光追渲染器已退出";
+    }
+
+    // Only the local diagnostics UI may see raw driver output. For a remote peer,
+    // rebuild the message from a closed vocabulary and an optional numeric exit code.
+    internal static string PublicError(string raw)
+    {
+        var title = FailureKind(raw);
+        const string key = "(exitCode=";
+        var line = raw.AsSpan();
+        var newline = line.IndexOfAny('\r', '\n');
+        if (newline >= 0) line = line[..newline];
+        var marker = line.IndexOf(key, StringComparison.Ordinal);
+        if (marker < 0 || line[^1] != ')') return title;
+        var code = line[(marker + key.Length)..^1];
+        return int.TryParse(code, System.Globalization.NumberStyles.AllowLeadingSign,
+            System.Globalization.CultureInfo.InvariantCulture, out var number)
+            ? $"{title} (exitCode={number})" : title;
     }
 }
