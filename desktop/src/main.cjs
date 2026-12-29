@@ -30,7 +30,6 @@ const {
   saveDesktopConfig,
   resolveWindowIconPath: resolveWindowIconPathFromRoots,
 } = require('./config.cjs');
-const { NativeSharedFramebufferReader } = require('./shm-bridge.cjs');
 const {
   DEFAULT_GITHUB_REPO,
   checkForReleaseUpdate,
@@ -109,14 +108,6 @@ let engineProcess = null;
 let engineEndpoint = makeEngineEndpoint(0);
 let rendererReady = false;
 const pendingDeepLinks = [];
-const shmReader = new NativeSharedFramebufferReader();
-const SHM_FRAME_ACK_WATCHDOG_MS = 250;
-const SHM_MAX_IN_FLIGHT = 2;
-const shmFrameSentTimes = [];
-let lastShmFrame = null;
-let lastRenderConfig = null;
-let hasRenderFrameState = false;
-let shmTargetFps = 60;
 let protocolStatus = {
   scheme: PROTOCOL_SCHEME,
   registered: false,
@@ -858,59 +849,15 @@ function requestEngineCacheClearAsync(timeoutMs = 6000) {
   });
 }
 
-function resetShmIpcState() {
-  shmFrameSentTimes.length = 0;
-  lastShmFrame = null;
-}
-
-function pruneStaleShmInFlight(nowMs) {
-  while (
-    shmFrameSentTimes.length > 0 &&
-    nowMs - shmFrameSentTimes[0] >= SHM_FRAME_ACK_WATCHDOG_MS
-  ) {
-    shmFrameSentTimes.shift();
-  }
-}
-
-function canSendShmFrame() {
-  if (!mainWindow || mainWindow.isDestroyed()) return false;
-  pruneStaleShmInFlight(Date.now());
-  return shmFrameSentTimes.length < SHM_MAX_IN_FLIGHT;
-}
-
-function sendShmFrameWithBackpressure(frame) {
-  if (!frame || !mainWindow || mainWindow.isDestroyed()) return;
-  lastShmFrame = frame;
-  shmFrameSentTimes.push(Date.now());
-  mainWindow.webContents.send('simmaster:shm-frame', frame);
-}
-
-function startShmFramePump(fps) {
-  shmTargetFps = fps;
-  shmReader.startFrameLoop(
-    (frame) => {
-      sendShmFrameWithBackpressure(frame);
-    },
-    fps,
-    {
-      canSend: canSendShmFrame,
-    },
-  );
-}
-
 function cleanupResources() {
   if (isShuttingDown) return;
   isShuttingDown = true;
-  resetShmIpcState();
-  shmReader.close();
   stopEmbeddedEngineSync();
 }
 
 function cleanupResourcesAsync(timeoutMs = ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS) {
   if (shutdownPromise) return shutdownPromise;
   isShuttingDown = true;
-  resetShmIpcState();
-  shmReader.close();
   shutdownPromise = stopEmbeddedEngineGracefully(timeoutMs);
   return shutdownPromise;
 }
@@ -1013,9 +960,6 @@ function createMainWindow() {
   });
   win.on('closed', () => {
     roomExit.reset();
-    resetShmIpcState();
-    hasRenderFrameState = false;
-    shmReader.close();
     saveDesktopConfig(configDir, desktopConfig);
     mainWindow = null;
     rendererReady = false;
@@ -1163,111 +1107,6 @@ function registerIpcHandlers() {
     };
   });
 
-  ipcMain.handle('simmaster:open-shm', async (_event, payload = {}) => {
-    const { shmName, width, height, slotBytes, options = {} } = payload;
-    const reqWidth = Number(width);
-    const reqHeight = Number(height);
-    const reqSlotBytes = Number(slotBytes);
-    // Skip redundant main-process CPU BGRA->RGBA swizzle by default: RenderShmBackend
-    // swizzles BGRA8 on the GPU via WebGL2 (`uSwapBR`) at zero CPU cost.
-    const resolvedOptions = { convertToRgba: false, ...options };
-    const fps = Number(resolvedOptions.targetFps) || shmTargetFps || getTargetRefreshRate();
-
-    // Idempotent reopen guard: avoid tearing down & reallocating a multi-MB mapping when already open.
-    if (
-      shmReader.isOpen &&
-      shmReader.name === shmName &&
-      shmReader.width === reqWidth &&
-      shmReader.height === reqHeight &&
-      shmReader.slotBytes === reqSlotBytes
-    ) {
-      if (fps !== shmTargetFps) {
-        startShmFramePump(fps);
-      }
-      return { ok: true, error: null, reused: true, status: shmReader.getStatus(), targetFps: shmTargetFps };
-    }
-
-    resetShmIpcState();
-    const ok = shmReader.open(shmName, reqWidth, reqHeight, reqSlotBytes, resolvedOptions);
-    if (!ok) {
-      return { ok: false, error: shmReader.lastError, status: shmReader.getStatus() };
-    }
-    startShmFramePump(fps);
-    return { ok: true, error: null, status: shmReader.getStatus(), targetFps: fps };
-  });
-
-  ipcMain.handle('simmaster:close-shm', async () => {
-    resetShmIpcState();
-    shmReader.close();
-    return { ok: true };
-  });
-
-  ipcMain.on('simmaster:shm-frame-ack', () => {
-    if (shmFrameSentTimes.length > 0) {
-      shmFrameSentTimes.shift();
-    }
-    if (shmReader.isOpen && canSendShmFrame()) {
-      setImmediate(() => {
-        shmReader.pumpNow();
-      });
-    }
-  });
-
-  ipcMain.on('simmaster:shm-frame-replay', () => {
-    shmFrameSentTimes.length = 0;
-    if (lastShmFrame && mainWindow && !mainWindow.isDestroyed()) {
-      sendShmFrameWithBackpressure(lastShmFrame);
-    }
-  });
-
-  ipcMain.handle('simmaster:shm-status', async () => shmReader.getStatus());
-
-  ipcMain.on('simmaster:render-frame-state', (_event, frame) => {
-    if (!frame || typeof frame !== 'object') return;
-    hasRenderFrameState = true;
-  });
-
-  ipcMain.handle('simmaster:render-configure', async (_event, cfg = {}) => {
-    if (!cfg || typeof cfg !== 'object') {
-      return { ok: false, error: 'Invalid render configuration payload.' };
-    }
-    lastRenderConfig = {
-      width: Number(cfg.width) || 1280,
-      height: Number(cfg.height) || 720,
-      arenaId: typeof cfg.arenaId === 'string' ? cfg.arenaId : undefined,
-      venueId: typeof cfg.venueId === 'string' ? cfg.venueId : undefined,
-      quality: cfg.quality && typeof cfg.quality === 'object' ? cfg.quality : undefined,
-    };
-
-    const requestedMaxFps = Number(lastRenderConfig.quality?.maxFps);
-    const desiredFps =
-      Number.isFinite(requestedMaxFps) && requestedMaxFps >= 24
-        ? Math.max(24, Math.min(144, Math.round(requestedMaxFps)))
-        : getTargetRefreshRate();
-
-    if (shmReader.isOpen && desiredFps !== shmTargetFps) {
-      startShmFramePump(desiredFps);
-    }
-
-    return {
-      ok: true,
-      engineWsUrl: engineEndpoint.wsUrl,
-      engineRunning: engineEndpoint.running,
-      shmOpen: shmReader.isOpen,
-      targetFps: desiredFps,
-      hasFrameState: hasRenderFrameState,
-      config: lastRenderConfig,
-    };
-  });
-
-  ipcMain.on('simmaster:render-ray-fallback-notify', (_event, fallbackEvent) => {
-    if (!fallbackEvent || typeof fallbackEvent !== 'object') return;
-    appendLog('WARN', `[render] Hardware ray tracing fallback: ${fallbackEvent.reason || 'unknown'}`);
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('simmaster:render-ray-fallback', fallbackEvent);
-    }
-  });
-
   ipcMain.handle('simmaster:toggle-fullscreen', async () => {
     if (!mainWindow || mainWindow.isDestroyed()) return { fullscreen: false };
     const next = !mainWindow.isFullScreen();
@@ -1291,10 +1130,6 @@ function registerIpcHandlers() {
       userDataDir: app.getPath('userData'),
       installDir: resolveInstallDir(),
       platform: process.platform,
-      closeShm: () => {
-        resetShmIpcState();
-        shmReader.close();
-      },
       requestEngineCacheClear: () => requestEngineCacheClearAsync(6000),
       clearSessionCaches: async (storages = ELECTRON_SAFE_CLEAR_STORAGES) => {
         const ses = session && session.defaultSession;

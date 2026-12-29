@@ -79,20 +79,15 @@ test('clearDesktopCaches deletes Cache/shaders/* and MuJoCo physics cache while 
     const expectedBytes =
       4096 + 2048 + 1024 + 8192 + fs.statSync(manifestPath).size + 256;
 
-    let shmClosed = false;
     let clearedStorages = null;
     const result = await clearDesktopCaches({
       configDir,
       userDataDir: configDir,
-      closeShm: () => {
-        shmClosed = true;
-      },
       clearSessionCaches: async (storages) => {
         clearedStorages = [...storages];
       },
     });
 
-    assert.equal(shmClosed, true);
     assert.deepEqual(clearedStorages, ['cachestorage', 'shadercache', 'serviceworkers']);
     assert.equal(result.ok, true);
     assert.equal(result.shaderCacheCleared, true);

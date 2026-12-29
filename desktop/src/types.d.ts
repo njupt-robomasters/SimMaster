@@ -23,20 +23,6 @@ export interface DesktopShmFramePayload {
   pixels: Uint8Array;
 }
 
-export interface DesktopShmStatus {
-  isOpen: boolean;
-  platform: string;
-  name: string;
-  width: number;
-  height: number;
-  stride: number;
-  slotBytes: number;
-  lastFrameSeq: string;
-  framesRead: number;
-  tearRetries: number;
-  lastError: string | null;
-}
-
 export interface DesktopDeepLinkPayload {
   url: string;
   raw: string;
@@ -91,21 +77,19 @@ export interface SimMasterDesktopBridge {
     pref: 'auto' | 'high-performance' | 'low-power',
     adapterId?: string | null,
   ): Promise<{ ok: boolean; relaunching: boolean }>;
-  openRenderShm(
-    shmName: string,
-    width: number,
-    height: number,
-    slotBytes: number,
-    options?: { convertToRgba?: boolean; targetFps?: number },
-  ): Promise<{ ok: boolean; error: string | null; status: DesktopShmStatus; targetFps?: number }>;
-  closeRenderShm(): Promise<{ ok: boolean }>;
-  getRenderShmStatus(): Promise<DesktopShmStatus>;
-  primeRenderFrame(): boolean;
+  readonly hasDirectRenderShm: true;
+  openDirectRenderShm(
+    name: string, width: number, height: number, slotBytes: number,
+  ): { ok: boolean; error?: string | null };
+  closeDirectRenderShm(name: string): void;
   pollRenderFrame(
-    options?: { replayIfNoNew?: boolean; textureWidth?: number; textureHeight?: number },
+    name: string,
+    options: {
+      switchEpoch: number; minCameraSeq: number; maxCameraSeq: number;
+      replayIfNoNew?: boolean; textureWidth?: number; textureHeight?: number;
+    },
     canvas?: HTMLCanvasElement,
-  ): DesktopShmFramePayload | (Pick<DesktopShmFramePayload, 'width' | 'height' | 'format'> & { textureUploaded: true }) | null;
-  onRenderFrame(cb: (frame: DesktopShmFramePayload) => void): () => void;
+  ): DesktopShmFramePayload | (Pick<DesktopShmFramePayload, 'width' | 'height' | 'format' | 'timestampNs'> & { textureUploaded: true }) | null;
   toggleFullscreen(): Promise<{ fullscreen: boolean }>;
   registerProtocolStatus(): Promise<DesktopProtocolStatus>;
   onDeepLink(cb: (payload: DesktopDeepLinkPayload) => void): () => void;

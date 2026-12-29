@@ -6,85 +6,61 @@ const { McuPoseReader } = require('./pose-shm-bridge.cjs');
 const poseReader = new McuPoseReader();
 if (typeof window !== 'undefined') window.addEventListener('beforeunload', () => poseReader.close());
 
-let directShmReader = null;
-let lastDirectShmFrame = null;
+const { NativeSharedFramebufferReader } = require('./shm-bridge.cjs');
 
-try {
-  const { NativeSharedFramebufferReader } = require('./shm-bridge.cjs');
-  directShmReader = new NativeSharedFramebufferReader();
-  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    window.addEventListener('beforeunload', () => {
-      lastDirectShmFrame = null;
-      try {
-        directShmReader?.close();
-      } catch {
-        // Ignore cleanup errors on unload
-      }
-    });
-  }
-} catch {
-  directShmReader = null;
+// A second canvas may be warming while the first one still presents frames.
+// The surface name is unique to each v2 session and resize, including rollback.
+const surfaces = new Map();
+
+function closeDirectRenderShm(name) {
+  surfaces.get(name)?.reader.close();
+  surfaces.delete(name);
 }
 
-function openDirectRenderShm(shmName, width, height, slotBytes, options = {}) {
-  if (!directShmReader) {
-    return { ok: false, direct: false, error: 'Direct renderer SHM reader is unavailable.' };
-  }
-  const reqWidth = Number(width);
-  const reqHeight = Number(height);
-  const reqSlotBytes = Number(slotBytes);
-  const resolvedOptions = { convertToRgba: false, ...(options || {}) };
-
-  if (
-    directShmReader.isOpen &&
-    directShmReader.name === shmName &&
-    directShmReader.width === reqWidth &&
-    directShmReader.height === reqHeight &&
-    directShmReader.slotBytes === reqSlotBytes
-  ) {
-    return {
-      ok: true,
-      direct: true,
-      reused: true,
-      error: null,
-      status: directShmReader.getStatus(),
-    };
-  }
-
-  lastDirectShmFrame = null;
-  const ok = directShmReader.open(shmName, reqWidth, reqHeight, reqSlotBytes, resolvedOptions);
-  return {
-    ok,
-    direct: true,
-    error: ok ? null : directShmReader.lastError,
-    status: directShmReader.getStatus(),
-  };
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', () => {
+    for (const name of surfaces.keys()) closeDirectRenderShm(name);
+  });
 }
 
-function closeDirectRenderShm() {
-  lastDirectShmFrame = null;
-  if (directShmReader) {
-    try {
-      directShmReader.close();
-    } catch {
-      // Ignore close cleanup errors
-    }
+function openDirectRenderShm(name, width, height, slotBytes) {
+  if (typeof name !== 'string' || !/^simmaster_fb_[0-9a-f]{16}$/.test(name)) {
+    return { ok: false, error: 'Invalid render surface name.' };
   }
+  const previous = surfaces.get(name);
+  if (previous) {
+    const { reader } = previous;
+    return { ok: reader.width === width && reader.height === height && reader.slotBytes === slotBytes };
+  }
+  if (surfaces.size >= 2) return { ok: false, error: 'Both render surfaces are in use.' };
+  const reader = new NativeSharedFramebufferReader();
+  if (!reader.open(name, width, height, slotBytes, { convertToRgba: false, requireCameraStamp: true })) {
+    return { ok: false, error: reader.lastError };
+  }
+  surfaces.set(name, { reader, last: null });
   return { ok: true };
 }
 
-function readRenderFrame(replayIfNoNew) {
-  if (!directShmReader || !directShmReader.isOpen) return null;
-  const frame = directShmReader.tryReadLatestFrame(!replayIfNoNew);
-  if (frame) lastDirectShmFrame = frame;
-  return replayIfNoNew ? lastDirectShmFrame : frame;
+function readRenderFrame(name, options) {
+  const surface = surfaces.get(name);
+  if (!surface) return null;
+  const frame = surface.reader.tryReadLatestFrame(!options.replayIfNoNew) ??
+    (options.replayIfNoNew ? surface.last : null);
+  if (!frame) return null;
+  // Reject stale readbacks before they can overwrite a live texture.
+  const stamp = BigInt(frame.timestampNs);
+  const seq = Number(stamp & 0xffffffffn);
+  if (Number(stamp >> 32n) !== options.switchEpoch ||
+      seq < options.minCameraSeq || seq > options.maxCameraSeq) return null;
+  surface.last = frame;
+  return frame;
 }
 
 // contextBridge clones typed arrays. The canvas is a shared DOM object so its
 // bound WebGL2 texture can consume the verified staging buffer in this world.
 // Keep the raw bytes here except when the renderer needs the Canvas2D path.
-function pollRenderFrame(options, canvas) {
-  const frame = readRenderFrame(options?.replayIfNoNew);
+function pollRenderFrame(name, options, canvas) {
+  const frame = readRenderFrame(name, options);
   if (!frame || !canvas || !(canvas instanceof HTMLCanvasElement)) return frame;
   // Resolve the DOM method in this isolated world, never via a page-supplied override.
   const gl = HTMLCanvasElement.prototype.getContext.call(canvas, 'webgl2');
@@ -155,52 +131,10 @@ contextBridge.exposeInMainWorld('simmasterDesktop', {
       relaunch: true,
     }),
 
-  hasDirectRenderShm: Boolean(directShmReader),
-
-  isDirectRenderShmOpen: () => Boolean(directShmReader && directShmReader.isOpen),
-
+  hasDirectRenderShm: true,
   openDirectRenderShm,
-
   closeDirectRenderShm,
-
-  primeRenderFrame: () => Boolean(readRenderFrame(true)),
-
   pollRenderFrame,
-
-  openRenderShm: (shmName, width, height, slotBytes, options = {}) =>
-    ipcRenderer.invoke('simmaster:open-shm', {
-      shmName,
-      width,
-      height,
-      slotBytes,
-      options,
-    }),
-
-  closeRenderShm: () => ipcRenderer.invoke('simmaster:close-shm'),
-
-  getRenderShmStatus: () => ipcRenderer.invoke('simmaster:shm-status'),
-
-  onRenderFrame: (cb) => subscribe('simmaster:shm-frame', cb),
-
-  ackRenderFrame: () => {
-    ipcRenderer.send('simmaster:shm-frame-ack');
-  },
-
-  requestRenderFrameReplay: () => {
-    ipcRenderer.send('simmaster:shm-frame-replay');
-  },
-
-  sendRenderFrameState: (frame) => {
-    ipcRenderer.send('simmaster:render-frame-state', frame);
-  },
-
-  configureRender: (cfg) => ipcRenderer.invoke('simmaster:render-configure', cfg),
-
-  onRenderRayFallback: (cb) => subscribe('simmaster:render-ray-fallback', cb),
-
-  notifyRenderRayFallback: (event) => {
-    ipcRenderer.send('simmaster:render-ray-fallback-notify', event);
-  },
 
   toggleFullscreen: () => ipcRenderer.invoke('simmaster:toggle-fullscreen'),
 

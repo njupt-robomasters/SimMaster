@@ -26,6 +26,9 @@ export interface RenderShmFrame {
 }
 
 export interface RenderShmPollOptions {
+  switchEpoch: number;
+  minCameraSeq: number;
+  maxCameraSeq: number;
   replayIfNoNew?: boolean;
   textureWidth?: number;
   textureHeight?: number;

@@ -593,13 +593,11 @@ test('desktop/src/main.cjs, preload.cjs, config.cjs and logger.cjs pass syntax c
   assert.doesNotMatch(mainSrc, /launchedSilentBg/);
   assert.doesNotMatch(configSrc, /--background-engine|backgroundEngine/);
   assert.doesNotMatch(mainSrc, /process\.kill\(pid,\s*'SIGTERM'\)[\s\S]{0,120}process\.kill\(pid,\s*'SIGKILL'\)/);
-  assert.match(mainSrc, /simmaster:render-frame-state/);
-  assert.match(mainSrc, /simmaster:render-configure/);
-  assert.match(mainSrc, /simmaster:shm-frame-ack/);
-  assert.match(mainSrc, /simmaster:shm-frame-replay/);
-  assert.match(mainSrc, /reused:\s*true/);
-  assert.match(mainSrc, /convertToRgba:\s*false/);
-  assert.match(mainSrc, /const SHM_MAX_IN_FLIGHT = 2;/);
+  for (const source of [mainSrc, preloadSrc]) {
+    assert.doesNotMatch(source, /simmaster:(render-frame-state|render-configure|render-ray-fallback|shm-frame|open-shm|close-shm)/);
+  }
+  assert.doesNotMatch(mainSrc, /NativeSharedFramebufferReader/);
+  assert.match(preloadSrc, /convertToRgba:\s*false/);
   assert.match(mainSrc, /contextIsolation:\s*true/);
   assert.match(mainSrc, /nodeIntegration:\s*false/);
   assert.match(mainSrc, /sandbox:\s*false/);
@@ -617,11 +615,7 @@ test('desktop/src/main.cjs, preload.cjs, config.cjs and logger.cjs pass syntax c
   assert.match(preloadSrc, /closeDirectRenderShm/);
   assert.match(preloadSrc, /pollRenderFrame/);
   assert.match(preloadSrc, /saveGpuPreference:/);
-  assert.match(preloadSrc, /sendRenderFrameState:/);
-  assert.match(preloadSrc, /configureRender:/);
-  assert.match(preloadSrc, /ackRenderFrame:/);
-  assert.match(preloadSrc, /requestRenderFrameReplay:/);
-  assert.match(preloadSrc, /onRenderRayFallback:/);
+  assert.doesNotMatch(preloadSrc, /sendRenderFrameState|configureRender|onRenderRayFallback|notifyRenderRayFallback/);
 });
 
 test('resolveWindowIconPath prefers packaged resources/app/icons over repo dev fallback resources/', () => {
@@ -676,39 +670,6 @@ test('resolveWindowIconPath prefers packaged resources/app/icons over repo dev f
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
-});
-
-test('NativeSharedFramebufferReader startFrameLoop honors backpressure canSend gate', async () => {
-  const reader = new NativeSharedFramebufferReader();
-  reader.isOpen = true;
-  let readCalls = 0;
-  let allowSend = false;
-  const received = [];
-  reader.tryReadLatestFrame = () => {
-    readCalls += 1;
-    return { seq: String(readCalls), width: 2, height: 2, stride: 8, format: 'bgra8', timestampNs: '1', pixels: new Uint8Array(16) };
-  };
-
-  reader.startFrameLoop(
-    (frame) => {
-      received.push(frame);
-      allowSend = false;
-    },
-    100,
-    { canSend: () => allowSend },
-  );
-
-  await new Promise((r) => setTimeout(r, 45));
-  assert.equal(readCalls, 0, 'tryReadLatestFrame must not run while canSend() is false');
-  assert.equal(received.length, 0);
-
-  // Immediate event-driven pumpNow() dispatches right away once canSend() flips true
-  allowSend = true;
-  assert.equal(reader.pumpNow(), true);
-  reader.stopFrameLoop();
-  reader.isOpen = false;
-  assert.equal(readCalls, 1, 'exactly one frame should be read before backpressure closes the gate again');
-  assert.equal(received.length, 1);
 });
 
 test('NativeSharedFramebufferReader Linux fstat size check, bounds validation, and munmap ordering', () => {
