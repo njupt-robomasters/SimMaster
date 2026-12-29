@@ -59,16 +59,20 @@ public sealed partial class EngineServer
             return Results.NoContent();
         });
         app.MapGet("/v1/lan", (HttpContext ctx) =>
-            EngineAccess.HasBearer(ctx, _access.LocalToken) ? LanInfo() : Results.StatusCode(403));
+            EngineAccess.HasBearer(ctx, _access.LocalToken) ? LanInfo(ctx) : Results.StatusCode(403));
         app.MapPost("/v1/lan", async (HttpContext ctx, LanRequest request) =>
         {
             if (!EngineAccess.HasBearer(ctx, _access.LocalToken) || _options.LoopbackOnly)
                 return Results.StatusCode(403);
+            // A local operator may always shut down remote access, even after handing over control.
+            var grant = CaptureController(ctx, true);
+            if (request.Enabled && grant is null) return Results.StatusCode(403);
             try
             {
-                await SetLanAsync(request.Enabled, ctx.RequestAborted);
-                return LanInfo();
+                await SetLanAsync(request.Enabled, ctx.RequestAborted, owner: grant?.Revoked ?? default);
+                return LanInfo(ctx);
             }
+            catch (UnauthorizedAccessException) { return Results.StatusCode(403); }
             catch (IOException ex)
             {
                 _session.LogWarn("LAN", ex.Message);
@@ -78,7 +82,11 @@ public sealed partial class EngineServer
     }
 
     internal sealed record LanRequest(bool Enabled);
-    private IResult LanInfo() => Results.Json(new { enabled = _lan != null, addresses = _addresses, pairingCode = _pairing });
+    private IResult LanInfo(HttpContext ctx) => Results.Json(new
+    {
+        enabled = _lan != null, addresses = _addresses,
+        pairingCode = CaptureController(ctx, true) is null ? null : _pairing
+    });
 
     internal static IPAddress[] LanAddresses() => NetworkInterface.GetAllNetworkInterfaces()
         .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
@@ -88,7 +96,7 @@ public sealed partial class EngineServer
         .Distinct().ToArray();
 
     // Keep loopback and its controller intact while adding or removing only the selected network interfaces.
-    internal async Task SetLanAsync(bool enabled, CancellationToken ct, IPAddress[]? bindAddresses = null)
+    internal async Task SetLanAsync(bool enabled, CancellationToken ct, IPAddress[]? bindAddresses = null, CancellationToken owner = default)
     {
         await _lanChange.WaitAsync(ct);
         try
@@ -96,11 +104,17 @@ public sealed partial class EngineServer
             if (enabled == (_lan != null)) return;
             if (enabled)
             {
+                if (owner.IsCancellationRequested) throw new UnauthorizedAccessException();
                 if (_options.Embedded || _options.LoopbackOnly || _disposed) throw new InvalidOperationException();
                 var addresses = bindAddresses ?? LanAddresses();
                 if (addresses.Length == 0) throw new IOException("No active LAN interface.");
                 var pairing = EngineAccess.NewToken();
                 var (host, port) = await TryStartOnPortAsync(bindAddresses == null ? _boundPort : 0, ct, addresses, pairing);
+                if (owner.IsCancellationRequested)
+                {
+                    await host.DisposeAsync();
+                    throw new UnauthorizedAccessException();
+                }
                 _lan = host;
                 _pairing = pairing;
                 _addresses = addresses.Select(ip => $"{ip}:{port}").ToArray();

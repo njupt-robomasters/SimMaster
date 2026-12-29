@@ -90,8 +90,11 @@ export class EngineHttpClient implements EngineAssetTransport {
   }
 
   async lan(enabled?: boolean): Promise<EngineLanStatus> {
-    const response = await this.request('lan', enabled === undefined ? {} : {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }),
+    const headers = new Headers();
+    if (this.assetSession) headers.set('X-SimMaster-Client', this.assetSession);
+    if (enabled !== undefined) headers.set('Content-Type', 'application/json');
+    const response = await this.request('lan', enabled === undefined ? { headers } : {
+      method: 'POST', headers, body: JSON.stringify({ enabled }),
     });
     return response.json();
   }

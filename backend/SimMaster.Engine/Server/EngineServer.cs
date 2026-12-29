@@ -221,7 +221,8 @@ public sealed partial class EngineServer : IClientMessenger, IAsyncDisposable
 
         app.MapPost("/api/cache/clear", async (HttpContext ctx) =>
         {
-            if (pairing is not null || !EngineAccess.HasBearer(ctx, credential))
+            if (pairing is not null || !EngineAccess.HasBearer(ctx, credential)
+                || !_options.Embedded && _session.LeaseManager.ActiveControllerClientId != null && CaptureController(ctx, true) == null)
             {
                 ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
                 return Results.Json(new EngineErrorPayload("FORBIDDEN", "Loopback requests only."), EngineJson.Options, statusCode: StatusCodes.Status403Forbidden);
@@ -284,6 +285,16 @@ public sealed partial class EngineServer : IClientMessenger, IAsyncDisposable
         }
 
         return (app, actualPort);
+    }
+
+    private ControllerGrant? CaptureController(HttpContext ctx, bool local)
+    {
+        var lease = _session.LeaseManager;
+        var id = lease.ActiveControllerClientId;
+        var token = ctx.Request.Headers["X-SimMaster-Client"].ToString();
+        return id != null && _connections.TryGetValue(id, out var conn) &&
+            conn.IsLoopback == local && conn.Socket.State == WebSocketState.Open &&
+            EngineAccess.Matches(conn.ConnectionToken, token) ? lease.CaptureController(id, token) : null;
     }
 
     public async Task SendToClientAsync<T>(string clientId, string type, T payload, string? requestId = null, CancellationToken ct = default)

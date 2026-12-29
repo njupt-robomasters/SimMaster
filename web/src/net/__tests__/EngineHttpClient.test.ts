@@ -24,10 +24,11 @@ describe('private local engine credentials', () => {
   it('never includes a pairing code in a URL or follows a redirect', async () => {
     const fetch = vi.fn().mockResolvedValue(Response.json({ enabled: true }));
     vi.stubGlobal('fetch', fetch);
-    expect(await new EngineHttpClient('127.0.0.1:51001', token).lan(true)).toEqual({ enabled: true });
+    expect(await new EngineHttpClient('127.0.0.1:51001', token, 'active-controller').lan(true)).toEqual({ enabled: true });
     const [url, request] = fetch.mock.calls[0];
     expect(url).toBe('http://127.0.0.1:51001/v1/lan');
     expect(request.headers.get('Authorization')).toBe('Bearer ' + token);
+    expect(request.headers.get('X-SimMaster-Client')).toBe('active-controller');
     expect(request.redirect).toBe('error');
     expect(JSON.parse(request.body)).toEqual({ enabled: true });
   });

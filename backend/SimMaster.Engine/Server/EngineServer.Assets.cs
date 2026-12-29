@@ -1,4 +1,3 @@
-using System.Net.WebSockets;
 using System.Text.Json;
 using System.Xml;
 using Microsoft.AspNetCore.Builder;
@@ -19,16 +18,9 @@ public sealed partial class EngineServer
 
         async Task<IResult> Handle(HttpContext ctx, string method, string? hash = null)
         {
-            var lease = _session.LeaseManager;
-            var owner = lease.ActiveControllerClientId;
-            var epoch = lease.LeaseEpoch;
-            var token = ctx.Request.Headers["X-SimMaster-Client"].ToString();
-            bool Authorized() => owner != null && _connections.TryGetValue(owner, out var connection)
-                && connection.IsLoopback == local && connection.Socket.State == WebSocketState.Open
-                && EngineAccess.Matches(connection.ConnectionToken, token)
-                && lease.OwnsConnection(owner, token) && lease.IsActiveController(owner) && lease.LeaseEpoch == epoch;
-            if (!EngineAccess.HasBearer(ctx, credential) || !Authorized()) return Results.StatusCode(403);
-
+            if (!EngineAccess.HasBearer(ctx, credential) || CaptureController(ctx, local) is not { } grant)
+                return Results.StatusCode(403);
+            bool Authorized() => !grant.Revoked.IsCancellationRequested;
             var ct = ctx.RequestAborted;
             var limit = hash is null ? 1024 * 1024 : AssetBlobStore.MaxArchive;
             if (ctx.Request.ContentLength > limit) return Results.StatusCode(413);

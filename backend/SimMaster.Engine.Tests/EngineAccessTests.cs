@@ -43,12 +43,12 @@ public sealed class EngineAccessTests : IDisposable
         Assert.Contains("403", error.Message);
     }
 
-    internal static async Task<JsonElement> Hello(ClientWebSocket socket, string token)
+    internal static async Task<JsonElement> Hello(ClientWebSocket socket, string token, string clientId = "access-test")
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var request = JsonSerializer.SerializeToUtf8Bytes(new {
             type = "engine.hello", id = "hi", payload = new {
-                token, clientId = "access-test", clientKind = "browser", appVersion = "test", protocolVersion = 1,
+                token, clientId, clientKind = "browser", appVersion = "test", protocolVersion = 1,
                 clientLabel = "test"
             }
         });
@@ -144,7 +144,20 @@ public sealed class EngineAccessTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, (await controller.GetAsync("/v1/lan")).StatusCode);
         var local = await controller.AuthorizeEngineAsync();
         Assert.False((await controller.GetFromJsonAsync<JsonElement>("/v1/lan")).GetProperty("enabled").GetBoolean());
+        using var main = await Connect(server.WebSocketUrl, local, "http://localhost");
+        var mainHello = (await Hello(main, local, "owner")).GetProperty("payload");
+        controller.DefaultRequestHeaders.Add("X-SimMaster-Client", mainHello.GetProperty("assetSession").GetString());
+        using var observer = new HttpClient { BaseAddress = controller.BaseAddress };
+        await observer.AuthorizeEngineAsync();
+        using var follower = await Connect(server.WebSocketUrl, local, "http://localhost");
+        var other = (await Hello(follower, local, "observer")).GetProperty("payload");
+        observer.DefaultRequestHeaders.Add("X-SimMaster-Client", other.GetProperty("assetSession").GetString());
         await server.SetLanAsync(true, CancellationToken.None, [IPAddress.Loopback]);
+        Assert.Equal(HttpStatusCode.Forbidden, (await observer.PostAsJsonAsync("/v1/lan", new { enabled = true })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await observer.PostAsync("/api/cache/clear", null)).StatusCode);
+        var masked = await observer.GetFromJsonAsync<JsonElement>("/v1/lan");
+        Assert.True(masked.GetProperty("enabled").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, masked.GetProperty("pairingCode").ValueKind);
         var lan = await controller.GetFromJsonAsync<JsonElement>("/v1/lan");
         var endpoint = lan.GetProperty("addresses")[0].GetString();
         var code = lan.GetProperty("pairingCode").GetString()!;
@@ -176,7 +189,7 @@ public sealed class EngineAccessTests : IDisposable
                 break;
             }
         }
-        using var result = await controller.PostAsJsonAsync("/v1/lan", new { enabled = false });
+        using var result = await observer.PostAsJsonAsync("/v1/lan", new { enabled = false });
         Assert.True(result.IsSuccessStatusCode);
         Assert.Equal(JsonValueKind.Null, (await controller.GetFromJsonAsync<JsonElement>("/v1/lan")).GetProperty("pairingCode").ValueKind);
         await Assert.ThrowsAsync<HttpRequestException>(() => remote.GetAsync("/health"));
