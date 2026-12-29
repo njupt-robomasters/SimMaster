@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Volume2, VolumeX } from 'lucide-react';
+import { Gamepad2, Monitor, Volume2, VolumeX } from 'lucide-react';
 import type {
   ControlSource,
   McuBoardTelemetry,
@@ -76,17 +76,19 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
   inline = false,
   className = '',
 }: GlobalTopChromeViewProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const inArena = useAppStore((s) => s.screen === 'arena');
   const scale = useHudScale();
   const rootRef = useRef<HTMLDivElement>(null);
   const [internalPopover, setInternalPopover] = useState<TopChromePopoverId>('none');
-  const [viewportH, setViewportH] = useState<number>(() =>
-    typeof window !== 'undefined' ? window.innerHeight : 1080
-  );
+  const [viewport, setViewport] = useState(() => ({
+    height: typeof window !== 'undefined' ? window.innerHeight : 1080,
+    width: typeof window !== 'undefined' ? window.innerWidth : 1920,
+  }));
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const onResize = () => setViewportH(window.innerHeight);
+    const onResize = () => setViewport({ height: window.innerHeight, width: window.innerWidth });
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
@@ -94,7 +96,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
   const activePopover = controlledPopover ?? internalPopover;
   const maxPopoverHeightPx = Math.max(
     420,
-    Math.floor((viewportH - 86) / Math.max(0.5, scale))
+    Math.floor((viewport.height - 86) / Math.max(0.5, scale))
   );
   const setPopover = useCallback(
     (next: TopChromePopoverId) => {
@@ -259,6 +261,13 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
   const graphicsLabel = t('settings.Graphics');
   const audioLabel = audioEnabled ? t('globalTopChrome.Audio') : t('globalTopChrome.Muted');
 
+  // Below the minimum 0.5 HUD scale, the scoreboard still occupies 597px.
+  // Longer control labels and MCU telemetry also need room beside the blue outpost.
+  const compact = inArena && !inline && viewport.width < 960;
+  const roomForChrome = (viewport.width / scale - 1194) / 2 - 12 / scale;
+  const toolbarWidth = (language === 'en-US' ? 400 : 336) + (mcuRate ? 60 : 0);
+  const compactRobot = compact || (inArena && !inline && roomForChrome < toolbarWidth);
+
   const containerStyle: React.CSSProperties = inline
     ? {}
     : {
@@ -292,24 +301,24 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
               activePopover === 'sim' ? 'bg-[#00B4D8]/22' : 'hover:bg-[#19304A]/85'
             }`}
             title={robotControlsLabel}
+            aria-label={robotControlsLabel}
           >
-            <span
-              className="w-[6.5px] h-[6.5px] rounded-full shrink-0"
-              style={{
-                backgroundColor: SM_THEME.blue,
-              }}
-            />
-            <span>{robotControlsLabel}</span>
+            {compactRobot ? <Gamepad2 size={18} color={SM_THEME.blue} /> : (
+              <>
+                <span className="w-[6.5px] h-[6.5px] rounded-full shrink-0" style={{ backgroundColor: SM_THEME.blue }} />
+                <span>{robotControlsLabel}</span>
+              </>
+            )}
             {mcuRate && (
               <span
-                className="font-mono text-[10.8px] font-bold"
+                className={compact ? 'sr-only' : 'font-mono text-[10.8px] font-bold'}
                 style={{ color: mcuRateColor }}
                 data-mcu-rtf-badge
               >
                 {mcuRate}
               </span>
             )}
-            <span className="text-[11px] text-[#A2BBD4]">▾</span>
+            {!compact && <span className="text-[11px] text-[#A2BBD4]">▾</span>}
             {activePopover === 'sim' && (
               <span
                 aria-hidden="true"
@@ -327,23 +336,26 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
             activePopover === 'graphics' ? 'bg-[#00B4D8]/22' : 'hover:bg-[#19304A]/85'
           }`}
           title={t('web.topChrome.graphicsTooltip')}
+          aria-label={graphicsLabel}
         >
+          {compact ? <Monitor size={18} color={isHikvisionMode ? SM_THEME.amber : SM_THEME.blue} /> : (
+            <>
+              <span
+                className="w-[6.5px] h-[6.5px] rounded-full shrink-0"
+                style={{ backgroundColor: isHikvisionMode ? SM_THEME.amber : SM_THEME.blue }}
+              />
+              <span>{graphicsLabel}</span>
+              <span className="text-[#5D7B9B]">·</span>
+            </>
+          )}
           <span
-            className="w-[6.5px] h-[6.5px] rounded-full shrink-0"
-            style={{
-              backgroundColor: isHikvisionMode ? SM_THEME.amber : SM_THEME.blue,
-            }}
-          />
-          <span>{graphicsLabel}</span>
-          <span className="text-[#5D7B9B]">·</span>
-          <span
-            className="font-mono text-[11.5px] font-bold sm-tabular"
+            className={compact ? 'sr-only' : 'font-mono text-[11.5px] font-bold sm-tabular'}
             style={{ color: fpsColor }}
             data-top-chrome-fps
           >
             {fpsLabel}
           </span>
-          <span className="text-[11px] text-[#A2BBD4]">▾</span>
+          {!compact && <span className="text-[11px] text-[#A2BBD4]">▾</span>}
           {activePopover === 'graphics' && (
             <span
               aria-hidden="true"
@@ -359,7 +371,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
             closePopover();
             useAppStore.getState().patchAudioConfig({ enabled: !audioEnabled });
           }}
-          className={`group relative h-full min-w-[78px] px-3 flex items-center justify-center gap-1.5 text-[11.8px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+          className={`group relative h-full ${compact ? '' : 'min-w-[78px]'} px-3 flex items-center justify-center gap-1.5 text-[11.8px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
             audioEnabled
                 ? 'text-white hover:bg-[#19304A]/85'
                 : 'text-[#94A3B8] hover:bg-[#19304A]/85 hover:text-[#E2E8F0]'
@@ -378,7 +390,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
               data-muted-speaker-icon
             />
           )}
-          <span>{audioLabel}</span>
+          {!compact && <span>{audioLabel}</span>}
         </button>
       </div>
 

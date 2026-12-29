@@ -305,15 +305,20 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
       ? Math.max(bounds.min, Math.min(bounds.max, parsed))
       : bounds.current;
     setValEditor((prev) => (prev ? { ...prev, draft: String(clamped) } : null));
-    onScoreEdit?.(valEditor.target, clamped);
-    if (!onScoreEdit && dispatchReferee) {
-      if (valEditor.target === 'red-gold') {
-        dispatchReferee('add-gold', 1, clamped - snapshot.redGold);
-      } else if (valEditor.target === 'blue-gold') {
-        dispatchReferee('add-gold', 2, clamped - snapshot.blueGold);
-      } else {
-        dispatchReferee(`set-${valEditor.target}`, undefined, clamped);
-      }
+    // The primary bar represents a different referee field on each arena.
+    // Both the scoreboard and the masked referee shortcuts share this editor.
+    const { target } = valEditor;
+    const primary = target === 'red-base-hp' || target === 'blue-base-hp';
+    const red = target === 'red-base-hp';
+    if (primary && snapshot.arenaId === 'rmul2027_1v1') {
+      const [{ robotId }] = red ? redRoster : blueRoster;
+      dispatchReferee?.('set-robot-hp', robotId, clamped);
+    } else {
+      const field = primary && is3v3 ? (red ? 'red-control' : 'blue-control') : target;
+      if (onScoreEdit) onScoreEdit(field, clamped);
+      else if (field === 'red-gold') dispatchReferee?.('add-gold', 1, clamped - snapshot.redGold);
+      else if (field === 'blue-gold') dispatchReferee?.('add-gold', 2, clamped - snapshot.blueGold);
+      else dispatchReferee?.(`set-${field}`, undefined, clamped);
     }
     if (closeAfter) setValEditor(null);
   };
@@ -443,7 +448,7 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
                 team="red"
                 metric={redMetric}
                 showInvincible={redBaseInvincible}
-                canEdit={canManageRoom}
+                canEdit={canManageRoom && !isFreeRoam}
                 onEdit={openValueEditorAt}
               />
 
@@ -469,7 +474,7 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
                 team="blue"
                 metric={blueMetric}
                 showInvincible={blueBaseInvincible}
-                canEdit={canManageRoom}
+                canEdit={canManageRoom && !isFreeRoam}
                 onEdit={openValueEditorAt}
               />
 

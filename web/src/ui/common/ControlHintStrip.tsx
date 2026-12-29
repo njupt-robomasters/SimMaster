@@ -415,14 +415,33 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
     handleMenu,
   ]);
 
-  const applyScale = hudScale < 0.98;
-  const scaledRowStyle: React.CSSProperties = applyScale
-    ? {
-        width: `${(100 / hudScale).toFixed(4)}%`,
-        transform: `scale(${hudScale})`,
-        transformOrigin: 'left center',
+  // Keep the two groups on one row. Long translations and optional controls can
+  // exceed the virtual canvas at the minimum HUD scale, covering the M/P buttons.
+  const rowRef = React.useRef<HTMLDivElement>(null);
+  const [fitScale, setFitScale] = React.useState(1);
+  const baseScale = hudScale < 0.98 ? hudScale : 1;
+  React.useLayoutEffect(() => {
+    const row = rowRef.current;
+    const footer = row?.parentElement;
+    if (context !== 'arena' || !row || !footer || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      if (row.offsetWidth && footer.clientWidth) {
+        setFitScale(Math.min(1, footer.clientWidth / row.offsetWidth));
       }
-    : { width: '100%' };
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(row);
+    observer.observe(footer);
+    update();
+    return () => observer.disconnect();
+  }, [context]);
+  const scale = context === 'arena' ? Math.min(baseScale, fitScale) : baseScale;
+  const scaledRowStyle: React.CSSProperties = {
+    width: `${100 / baseScale}%`,
+    minWidth: context === 'arena' ? 'max-content' : undefined,
+    transform: scale < 1 ? `scale(${scale})` : undefined,
+    transformOrigin: 'left center',
+  };
 
   return (
     <footer
@@ -431,6 +450,7 @@ export const ControlHintStrip = React.memo(function ControlHintStrip({
     >
       <div
         className="shrink-0 flex items-center justify-between gap-2 px-3.5"
+        ref={rowRef}
         style={scaledRowStyle}
       >
         {/* Left context-sensitive gameplay/navigation hints */}

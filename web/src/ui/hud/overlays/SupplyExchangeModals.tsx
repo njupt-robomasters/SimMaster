@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { useI18n } from '@/i18n';
 import type {
   MatchRobotSnapshot,
   MatchSnapshot,
@@ -46,6 +47,7 @@ export function SupplyExchangeModals({
   outOfCombatSeconds = 0,
   onPlayerAction,
 }: SupplyExchangeModalsProps) {
+  const { language } = useI18n();
   const isHeavySeat = Boolean(robot && robot.robotId % 100 === 1);
   const [supplyAmount, setSupplyAmount] = useState(isHeavySeat ? 5 : 50);
   const [supplyStep2, setSupplyStep2] = useState(false);
@@ -498,6 +500,9 @@ export function SupplyExchangeModals({
       {/* Respawn Card Modal */}
       {derived.showRespawnModal && (
         <RespawnCardModal
+          language={language}
+          isPractice={derived.isPractice}
+          paused={derived.isPaused}
           is7v7={derived.is7v7}
           timedRespawn={derived.timedRespawn}
           respawnCost={derived.respawnCost}

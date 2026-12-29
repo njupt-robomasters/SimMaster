@@ -115,6 +115,7 @@ export interface DerivedSupplyModalsState {
   supplyModal: SupplyModalMode;
   showRespawnModal: boolean;
   timedRespawn: boolean;
+  isPaused: boolean;
   respawnCost: number;
   respawnRemaining: number;
   respawnReady: boolean;
@@ -123,11 +124,12 @@ export interface DerivedSupplyModalsState {
 }
 
 function isPracticeStage(snapshot: MatchSnapshot): boolean {
+  const stage = snapshot.stage === MatchStage.Paused ? snapshot.pausedFromStage : snapshot.stage;
   return snapshot.arenaId === 'lab_flat' ||
-    snapshot.stage === MatchStage.NotStarted ||
-    snapshot.stage === MatchStage.Preparation ||
-    snapshot.stage === MatchStage.SelfCheck ||
-    snapshot.stage === MatchStage.Countdown5s;
+    stage === MatchStage.NotStarted ||
+    stage === MatchStage.Preparation ||
+    stage === MatchStage.SelfCheck ||
+    stage === MatchStage.Countdown5s;
 }
 
 export function canBuyRespawn(snapshot: MatchSnapshot, robot: MatchRobotSnapshot | undefined): boolean {
@@ -273,10 +275,10 @@ export function deriveSupplyModalsState(params: {
   const supplyModal = mask || activeModal === 'respawn' ? 'none' : activeModal;
   const timedRespawn = !is1v1;
   const isPaused = snapshot.stage === MatchStage.Paused;
-  const respawnCost = computeImmediateRespawnCost(snapshot.elapsedSeconds, robot?.level ?? 1);
+  const respawnCost = isPractice ? 0 : computeImmediateRespawnCost(snapshot.elapsedSeconds, robot?.level ?? 1);
   const respawnRemaining = Math.max(0, robot?.respawnRemainingSeconds ?? 0);
   const respawnTotal = Math.max(1, robot?.respawnTotalSeconds ?? 15);
-  const respawnReady = !isPaused && (isPractice || !timedRespawn || respawnRemaining <= 0.05);
+  const respawnReady = !isPaused && (isPractice || (timedRespawn && respawnRemaining <= 0.05));
   const respawnPct = respawnReady
     ? 100
     : Math.max(0, Math.min(100, ((respawnTotal - respawnRemaining) / respawnTotal) * 100));
@@ -310,6 +312,7 @@ export function deriveSupplyModalsState(params: {
     supplyModal,
     showRespawnModal,
     timedRespawn,
+    isPaused,
     respawnCost,
     respawnRemaining,
     respawnReady,

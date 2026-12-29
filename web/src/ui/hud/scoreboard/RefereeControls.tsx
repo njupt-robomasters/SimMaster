@@ -64,11 +64,11 @@ export const RefereeControls = React.memo(function RefereeControls({
     >
       <div className="flex h-[70px] items-center gap-2 pt-[10px]">
         {is7v7 && button('red-outpost-hp', outpost, 108)}
-        {button('red-base-hp', metric, 252)}
+        {arenaId !== 'lab_flat' && button('red-base-hp', metric, 252)}
         {button('red-score', score, 80)}
         {button('rounds', en ? 'Rounds' : '局数', 120)}
         {button('blue-score', score, 80)}
-        {button('blue-base-hp', metric, 252)}
+        {arenaId !== 'lab_flat' && button('blue-base-hp', metric, 252)}
         {is7v7 && button('blue-outpost-hp', outpost, 108)}
       </div>
       <div className="flex items-center gap-2">

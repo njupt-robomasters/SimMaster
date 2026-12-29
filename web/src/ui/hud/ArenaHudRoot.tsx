@@ -5,6 +5,7 @@ import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import type { ArenaHudRootProps, PenaltyScreenState, SupplyModalMode } from './hudTypes';
 import { computeHudScale } from './hudUtils';
+import { playerMaskScale } from './scoreboard/scoreboardHelpers';
 import { TopScoreboardBar } from './TopScoreboardBar';
 import { BottomLeftStatusPanel } from './BottomLeftStatusPanel';
 import { HeatReticleCanvas } from './HeatReticleCanvas';
@@ -21,21 +22,22 @@ import { UnderGoldCaptureBanners } from './overlays/UnderGoldCaptureBanners';
 import { DeliveryCountdownBanner } from './overlays/DeliveryCountdownBanner';
 import { UnderGoldToastHost } from './overlays/UnderGoldToastHost';
 
-function useHudScale(): number {
-  const [scale, setScale] = useState<number>(() => {
-    if (typeof window === 'undefined') return 1;
-    return computeHudScale(window.innerWidth, window.innerHeight);
-  });
+function hudViewport() {
+  if (typeof window === 'undefined') return { hudScale: 1, maskScale: 1 };
+  return {
+    hudScale: computeHudScale(window.innerWidth, window.innerHeight),
+    maskScale: playerMaskScale(window.innerWidth),
+  };
+}
 
+function useHudViewport() {
+  const [viewport, setViewport] = useState(hudViewport);
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const update = () => setScale(computeHudScale(window.innerWidth, window.innerHeight));
-    update();
+    const update = () => setViewport(hudViewport());
     window.addEventListener('resize', update);
     return () => window.removeEventListener('resize', update);
   }, []);
-
-  return scale;
+  return viewport;
 }
 
 export type ExtendedArenaHudRootProps = ArenaHudRootProps & {
@@ -130,7 +132,7 @@ export function ArenaHudRoot({
   resolveRobotSnapshot,
 }: ExtendedArenaHudRootProps) {
   const { t, language } = useI18n();
-  const hudScale = useHudScale();
+  const { hudScale, maskScale } = useHudViewport();
   const hideInlineArenaToasts = useAppStore(
     (s) => s.openOverlays.settings || s.openOverlays.identityModal,
   );
@@ -290,10 +292,11 @@ export function ArenaHudRoot({
     <div
       className="pointer-events-none fixed inset-0 z-20 select-none overflow-hidden text-slate-100"
       data-arena-hud-root
+      style={competitionBlocked && showRightDock ? { '--player-mask-scale': maskScale } as React.CSSProperties : undefined}
       data-competition-mask={mask ?? undefined}
       data-hud-scale={hudScale.toFixed(3)}
     >
-      <PenaltyScreen penalty={resolvedPenalty} />
+      <PenaltyScreen penalty={resolvedPenalty} language={language} />
       {!competitionBlocked && (
         <>
           {/* Official Hit Flash (Mask-Bleeding) & Low-HP / Penalty Vignette (Mask-Bleeding2) */}

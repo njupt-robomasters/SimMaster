@@ -99,6 +99,8 @@ export function RobotPrecisionRefereeMenu({
       style={{
         left: ctxMenu.pos.left,
         top: ctxMenu.pos.top,
+        scale: ctxMenu.pos.scale,
+        transformOrigin: 'top left',
         background: 'rgba(10, 16, 26, 0.97)',
         borderColor: 'rgba(0, 180, 216, 0.58)',
       }}

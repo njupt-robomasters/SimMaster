@@ -3,6 +3,7 @@ import type { ArenaId, MatchSnapshot, MatchTerritorySnapshot } from '@/contracts
 export interface AnchorPos {
   left: number;
   top: number;
+  scale?: number;
 }
 
 export type FortressState = 'occupied' | 'neutral' | 'contested';
@@ -188,15 +189,19 @@ export function computeAnchoredPos(
   return { left, top };
 }
 
-/** Avoid the wider of the warning plaque (584px) and respawn card (496px), where space permits. */
+/** At 800px the 209px right dock needs ~12px clearance from the wider (584px) plaque. */
+export function playerMaskScale(viewportWidth: number): number {
+  return Math.min(1, Math.max(0.5, viewportWidth / 1280));
+}
+
 export function placeBesidePlayerMask(pos: AnchorPos, team: 'red' | 'blue', viewportWidth: number): AnchorPos {
   const margin = 10;
-  const popupWidth = 276;
   const gap = 12;
-  const edge = (viewportWidth - 584) / 2 - gap;
-  if (edge < popupWidth + margin) return pos;
+  const edge = (viewportWidth - 584 * playerMaskScale(viewportWidth)) / 2 - gap;
+  const scale = Math.min(1, Math.max(0.5, (edge - margin) / 276));
+  const popupWidth = 276 * scale;
   const left = team === 'red'
-    ? Math.min(pos.left, edge - popupWidth)
-    : Math.max(pos.left, viewportWidth - edge);
-  return { left, top: pos.top };
+    ? Math.max(margin, Math.min(pos.left, edge - popupWidth))
+    : Math.min(viewportWidth - popupWidth - margin, Math.max(pos.left, viewportWidth - edge));
+  return scale === 1 ? { left, top: pos.top } : { left, top: pos.top, scale };
 }
