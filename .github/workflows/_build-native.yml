@@ -71,6 +71,7 @@ jobs:
         timeout-minutes: 2
         run: |
           echo "os=${ImageOS:-$RUNNER_OS}" >> "$GITHUB_OUTPUT"
+          echo "version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
           if [ "${{ inputs.packages }}" = true ]; then
             test -n "$ARCHIVE_VERSION"
             test "${{ inputs.engine }}" = true
@@ -97,13 +98,30 @@ jobs:
           command -v ninja || brew install ninja
           command -v nasm || brew install nasm
 
+      # Match all native inputs, including the build recipe and runner image. The
+      # web stamp and release manifest are always generated for this revision.
+      # Native logs identify the build that produced the reused binaries.
+      - name: Cache Windows native binaries and their contract tests
+        id: windows
+        if: runner.os == 'Windows' && inputs.engine && inputs.render && inputs.packages && !inputs.clean
+        uses: actions/cache@v4
+        timeout-minutes: 2
+        with:
+          path: |
+            build/render/windows-x64/render.exe
+            build/render/windows-x64/*.dll
+            build/render/windows-x64/cmake/render_*_tests.exe
+            build/render/windows-x64/cmake/CTestTestfile.cmake
+            build/engine/windows-x64/engine
+          key: native-v1-${{ steps.image.outputs.os }}-${{ steps.image.outputs.version }}-${{ hashFiles('backend/**', 'scripts/build-*.mjs', 'scripts/portable-dmg.mjs', 'scripts/engine-deps.mjs', 'desktop/resources/icon.ico', 'LICENSE', 'THIRD-PARTY-LICENSES.md', '.github/workflows/_build-native.yml') }}
+
       - name: Enable Windows C and C++ compiler cache
-        if: runner.os == 'Windows' && !inputs.clean
+        if: runner.os == 'Windows' && !inputs.clean && steps.windows.outputs.cache-hit != 'true'
         uses: mozilla-actions/sccache-action@v0.0.9
         timeout-minutes: 2
 
       - name: Cache Engine downloads and static JPEG library
-        if: inputs.engine && !inputs.clean
+        if: inputs.engine && !inputs.clean && steps.windows.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -113,7 +131,7 @@ jobs:
           key: engine-deps-v1-${{ steps.image.outputs.os }}-${{ matrix.rid }}-${{ hashFiles('scripts/engine-deps.mjs', 'scripts/build-engine.mjs', 'scripts/portable-dmg.mjs', 'backend/common/toolchain.cmake') }}
 
       - name: Cache renderer dependencies and compiled third-party objects
-        if: inputs.render && !inputs.clean
+        if: inputs.render && !inputs.clean && steps.windows.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -125,7 +143,7 @@ jobs:
           key: render-deps-v4-${{ steps.image.outputs.os }}-${{ matrix.rid }}-${{ hashFiles('backend/render/CMakeLists.txt', 'backend/render/cmake/**', 'scripts/build-render.mjs') }}
 
       - name: Build render once (${{ matrix.backend }})
-        if: inputs.render
+        if: inputs.render && steps.windows.outputs.cache-hit != 'true'
         env:
           CCACHE_MAXSIZE: 1G
         timeout-minutes: 12
@@ -213,9 +231,18 @@ jobs:
           key: ${{ steps.qemu.outputs.cache-primary-key }}
 
       - name: Compile the native Engine and verify HTTP, WebSocket, HIL and sensor contracts
-        if: inputs.engine
+        if: inputs.engine && steps.windows.outputs.cache-hit != 'true'
         timeout-minutes: 8
         run: node scripts/build-engine.mjs --rid "$RID" --test
+
+      - name: Verify cached Windows renderer and Engine against the current assets and protocols
+        if: steps.windows.outputs.cache-hit == 'true'
+        timeout-minutes: 2
+        run: |
+          ctest --test-dir "build/render/$RID/cmake" -C Release -R '^render_' --no-tests=error --output-on-failure
+          engine="build/engine/$RID/engine/SimMaster.Engine.exe"
+          node scripts/engine-contract.mjs "$engine"
+          node scripts/engine-hil.mjs "$engine"
 
       - name: Test native boards, peripherals, debug and lockstep
         if: inputs.mcu
