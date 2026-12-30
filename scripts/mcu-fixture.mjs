@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { connectTcl, openEngine } from './mcu-debug-client.mjs';
+import { archiveTool } from './engine-deps.mjs';
 import { root, readJson, run, seedFirmwareSlot, writeJson } from './mcu-lab.mjs';
 
 export const mcuSources = path.join(root, 'scripts', 'fixtures', 'mcu');
@@ -35,7 +36,7 @@ export async function fetchFixture(cache, env, { repository, tag, sha256, files 
   }
   if (!fs.existsSync(marker) || fs.readFileSync(marker, 'utf8') !== sha256 ||
       files.some(rel => !fs.existsSync(path.join(source, rel)))) {
-    await run('tar', ['-xzf', archive, ...files.map(rel => folder + '/' + rel)], { cwd: cache, env, timeout: 120000 });
+    await run(archiveTool, ['-xzf', archive, ...files.map(rel => folder + '/' + rel)], { cwd: cache, env, timeout: 120000 });
     fs.writeFileSync(marker, sha256);
   }
   return source;

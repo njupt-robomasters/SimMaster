@@ -233,8 +233,11 @@ class Session {
             if (surface.sink) surface.sink->poll();
             if (epoch) updateCamera(false);
             const auto now = Clock::now();
-            const bool present = pending && (!settings.primary.targetFps || viewport.consume(now,frame.cameraSeq));
             const bool capture = exposure(now);
+            // During capture keep at most one display readback in flight. Coalesce
+            // updates before drawing so the next exposure can use a fresh pose.
+            const bool present = pending && (!sensor.sink || !driver.viewportInFlight()) &&
+                                 (!settings.primary.targetFps || viewport.consume(now,frame.cameraSeq));
             submitted = present || capture;
             if (!submitted) continue;
             driver.draw(frame, present ? surface : Surface{}, capture ? sensor : Surface{});

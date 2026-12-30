@@ -154,7 +154,7 @@ jobs:
       - name: Cache native QEMU and its checksummed source archives
         id: qemu
         if: (inputs.mcu || inputs.packages) && !inputs.clean
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             build/qemu/${{ matrix.rid }}
@@ -201,6 +201,16 @@ jobs:
             $env:MSYS = 'winsymlinks:native'
           }
           node scripts/build-qemu.mjs --rid $env:RID
+
+      - name: Save the verified QEMU build before the Engine and package checks
+        if: (inputs.mcu || inputs.packages) && !inputs.clean && steps.qemu.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        timeout-minutes: 2
+        with:
+          path: |
+            build/qemu/${{ matrix.rid }}
+            tools/cache/qemu/*.tar.*
+          key: ${{ steps.qemu.outputs.cache-primary-key }}
 
       - name: Compile the native Engine and verify HTTP, WebSocket, HIL and sensor contracts
         if: inputs.engine

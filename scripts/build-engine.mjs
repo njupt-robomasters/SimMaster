@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs as parse } from 'node:util';
 import { detectHostRid, SUPPORTED_RIDS } from './build-render.mjs';
-import { engineDependencies, runNative, verifiedSource } from './engine-deps.mjs';
+import { archiveTool, engineDependencies, runNative, verifiedSource } from './engine-deps.mjs';
 import { extractMujocoFramework, withReadOnlyDiskImage } from './portable-dmg.mjs';
 
 export { detectHostRid };
@@ -70,7 +70,7 @@ export function prepareMujoco(options) {
       runNative('install_name_tool', ['-id', '@rpath/libmujoco.dylib', library]);
       runNative('codesign', ['--force', '--sign', '-', '--timestamp=none', library]);
     } else {
-      runNative('tar', ['-xf', archive, '-C', tmp]);
+      runNative(archiveTool, ['-xf', archive, '-C', tmp]);
     }
     const files = fs.readdirSync(tmp, { recursive: true }).map(file => path.join(tmp, file));
     const header = files.find(file => path.basename(file) === 'mujoco.h');

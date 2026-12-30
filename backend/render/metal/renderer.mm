@@ -304,6 +304,7 @@ class MetalRenderer final : public IHostedRenderer {
     bool ensureRobot(const std::string &profile) override {
         @autoreleasepool { return assets.robot(profile) != nullptr; }
     }
+    bool viewportInFlight() const override { return primary.slots[1 - primary.current].command != nil; }
     void draw(const FrameState &frame, const Surface &main, const Surface &aux) override {
         @autoreleasepool {
             auto &target = main.sink ? primary : sensor;

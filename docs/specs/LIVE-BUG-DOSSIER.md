@@ -359,3 +359,9 @@
 
 ### Windows 净空构建误报 dirty
 - 在启用 `core.autocrlf` 的新检出目录执行协议生成后，同时核对 `git diff --exit-code`、`git status --porcelain` 与最终 Web 版本戳。生成器固定写 LF 的跟踪文件须在 `.gitattributes` 固定 LF，否则内容哈希相同也可能因工作区字节数改变而被版本探测判脏。
+
+### Windows 构建环境的归档工具
+- Git Bash 和 MSYS2 会把 GNU tar 放在 PATH 前面。解压带盘符的绝对路径或 ZIP 时固定使用 System32 的 tar.exe。复验应从 Git Bash 启动 Node，覆盖 MuJoCo ZIP 和源码 tar.gz 两种输入。
+
+### 同时渲染主视口和工业相机
+- 分开记录主视口绘制和 MVS、V4L2 实收。两路均启用时，积压的主画面读回会让相机在旧位姿上等待。采集期间检测上一张主画面的 GPU 完成状态，合并未提交的场景更新，优先提交定时曝光，并检查光追、反射、阴影和 MSAA 的实际档位。

@@ -5,6 +5,8 @@ import { createHash } from 'node:crypto';
 import { nativeToolchain } from './build-render.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
+// Git Bash's GNU tar treats a Windows drive letter as a remote host and lacks ZIP support.
+export const archiveTool = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
 const cache = path.join(root, 'tools', 'cache', 'engine');
 const github = 'https://codeload.github.com/';
 const json = 'https://raw.githubusercontent.com/nlohmann/json/v3.12.0/';
@@ -62,7 +64,7 @@ function prepare(name, destination) {
   };
   fs.rmSync(output, { recursive: true, force: true });
   fs.mkdirSync(output, { recursive: true });
-  runNative('tar', ['-xf', archive, '-C', output, '--strip-components=1', ...members[name] ?? []]);
+  runNative(archiveTool, ['-xf', archive, '-C', output, '--strip-components=1', ...members[name] ?? []]);
   fs.writeFileSync(marker, digest);
 }
 

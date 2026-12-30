@@ -125,6 +125,7 @@ class DiligentRenderer final : public IHostedRenderer {
     }
 
     bool ensureRobot(const std::string &profile) override { return scene && scene->hasRobot(profile); }
+    bool viewportInFlight() const override { return main.pending[1 - main.writeSlot].sink != nullptr; }
 
     void draw(const FrameState &frame, const Surface &out, const Surface &aux) override {
         scene->setRenderClock(float(frame.simulationNs * 1.e-9));
@@ -135,9 +136,9 @@ class DiligentRenderer final : public IHostedRenderer {
             restingRevision = frame.restingRevision;
         }
         const bool preview = settings.preview && frame.sensor;
-        if (out.sink) submit(main, out, frame.stamp(), preview ? *frame.sensor : frame.main, settings.primary, frame.props, preview);
         if (aux.sink && frame.sensor)
             submit(sensor, aux, frame.sensorSampleNs, *frame.sensor, settings.sensor, frame.props, true);
+        if (out.sink) submit(main, out, frame.stamp(), preview ? *frame.sensor : frame.main, settings.primary, frame.props, preview);
         g.context->FinishFrame();
         g.device->ReleaseStaleResources();
         if (!warmed) {
