@@ -1,20 +1,22 @@
 #include "rpc.hpp"
 #include "logger.hpp"
+#include <stdexcept>
 
 namespace render {
 
-bool RpcChannel::connect(uint16_t port, int timeoutMs) {
+bool RpcChannel::connect(uint16_t port, const std::string &token, int timeoutMs) {
     if (!client_.connectLoopback(port, timeoutMs)) {
         logMsg(LogLevel::Error, "Failed to connect JSON-RPC control channel on 127.0.0.1:", port);
         return false;
     }
+    if (!client_.writeAll(token.data(), token.size())) return false;
     logMsg(LogLevel::Info, "Connected JSON-RPC control channel on 127.0.0.1:", port);
     return true;
 }
 
 void RpcChannel::disconnect() { client_.close(); }
 
-int RpcChannel::tryReceive(json::Value &out, int timeoutMs) {
+int RpcChannel::tryReceive(json::Value &out, std::string &payload, int timeoutMs) {
     if (!client_.isConnected()) return -1;
     const int ready = client_.pollReadable(timeoutMs);
     if (ready == 0) return 0;
@@ -30,23 +32,25 @@ int RpcChannel::tryReceive(json::Value &out, int timeoutMs) {
         disconnect();
         return -1;
     }
-    const uint32_t len = static_cast<uint32_t>(lenBuf[0]) |
+    const uint32_t tag = static_cast<uint32_t>(lenBuf[0]) |
                          (static_cast<uint32_t>(lenBuf[1]) << 8) |
                          (static_cast<uint32_t>(lenBuf[2]) << 16) |
                          (static_cast<uint32_t>(lenBuf[3]) << 24);
+    const uint32_t len = tag & 0x7fffffffu;
     if (len == 0 || len > kMaxMessageBytes) {
         logMsg(LogLevel::Error, "JSON-RPC invalid frame length ", len, " bytes (limit ", kMaxMessageBytes, "); disconnecting");
         disconnect();
         return -1;
     }
 
-    std::string payload(len, '\0');
+    payload.resize(len);
     if (!client_.readExact(payload.data(), len, 5000)) {
         logMsg(LogLevel::Error, "JSON-RPC truncated payload (", len, " bytes); disconnecting");
         disconnect();
         return -1;
     }
 
+    if (tag >> 31) return 2;
     try {
         out = json::parse(payload);
         if (!out.isObject() || !out.find("jsonrpc") || out.find("jsonrpc")->asString() != "2.0") {
@@ -62,13 +66,19 @@ int RpcChannel::tryReceive(json::Value &out, int timeoutMs) {
     }
 }
 
+bool RpcChannel::sendBinary(const void *header, uint32_t headerBytes, const void *data, uint32_t dataBytes) {
+    const auto tag = 0x80000000u | (headerBytes + dataBytes);
+    if (client_.isConnected() && client_.writeAll(&tag, 4) &&
+        client_.writeAll(header, headerBytes) && client_.writeAll(data, dataBytes)) return true;
+    disconnect();
+    return false;
+}
+
 bool RpcChannel::sendMessage(const json::Value &msg) {
     if (!client_.isConnected()) return false;
     const std::string payload = json::stringify(msg);
     if (payload.size() > kMaxMessageBytes) {
-        logMsg(LogLevel::Error, "JSON-RPC outgoing message exceeds limit: ", payload.size());
-        disconnect();
-        return false;
+        throw std::runtime_error("Render control message exceeds 1 MiB");
     }
     const uint32_t len = static_cast<uint32_t>(payload.size());
     uint8_t header[4] = {
@@ -78,7 +88,6 @@ bool RpcChannel::sendMessage(const json::Value &msg) {
         static_cast<uint8_t>((len >> 24) & 0xFFu)
     };
     if (!client_.writeAll(header, 4) || !client_.writeAll(payload.data(), payload.size())) {
-        logMsg(LogLevel::Error, "JSON-RPC write failed; disconnecting");
         disconnect();
         return false;
     }

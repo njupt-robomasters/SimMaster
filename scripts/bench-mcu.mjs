@@ -8,11 +8,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { firmwareSets, lab, root, readJson, run, stringOption, writeJson } from './mcu-lab.mjs';
+import { firmwareSets, lab, prepareBenchAssembly, root, readJson, run, stringOption, writeJson } from './mcu-lab.mjs';
 
 const settings = lab('mcu-bench', {
   steps: stringOption, mips: stringOption, repeat: stringOption, 'both-firmware': { type: 'boolean' },
-  'include-repository': { type: 'boolean' }, 'qemu-profile': { type: 'boolean' },
+  'include-repository': { type: 'boolean' }, 'qemu-profile': { type: 'boolean' }, 'no-build': { type: 'boolean' },
 });
 const { values, runtimes, assets, backends, out, env, scenarios, rid, dotnet, spec } = settings;
 function integer(value, max) {
@@ -69,9 +69,7 @@ for (const id of backends) {
   sizes[id] = { runtimeMiB: installedBytes(runtimes[id]) / 1048576, sha256: hash(file) };
 }
 writeJson(path.join(out, 'environment.json'), { machine, sizes });
-const bench = path.join(root, 'build', 'backend', rid, 'bin', 'SimMaster.Mcu.Bench', 'release', 'SimMaster.Mcu.Bench.dll');
-await run(dotnet, ['build', 'backend/SimMaster.Mcu.Bench', '-c', 'Release', '--nologo', '--disable-build-servers'],
-  { env, log: path.join(out, 'build.log'), timeout: 180000 });
+const bench = await prepareBenchAssembly(settings);
 
 async function measure(backend, scenario, set, attempt) {
   const profiling = attempt === 'profile';

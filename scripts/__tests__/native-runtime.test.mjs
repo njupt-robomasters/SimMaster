@@ -46,6 +46,5 @@ test('native apphost relative paths point at the same self-contained runtime in 
     const managed = path.resolve(layout.proxy, 'bin', desktopProxyAssembly(spec));
     assert.equal(managed, path.resolve(layout.engine, 'SimMaster.OpenOcd.dll'));
     assert.equal(layout.usbip, platformDir !== 'macos');
-    assert.equal(layout.nativeRender, platformDir !== 'macos');
   }
 });

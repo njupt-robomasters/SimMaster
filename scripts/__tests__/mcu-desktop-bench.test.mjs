@@ -2,28 +2,76 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { observeNativeRender, parseProcessTime, processDeltas, processRole, processTree, verifyNativeRender } from '../mcu-desktop-bench.mjs';
 
-test('native benchmark requires a running renderer and a balanced hardware RT request without fallback', () => {
+const quality = { maxFps: 60, preset: 'high', rayTracing: true };
+const init = {
+  protocolVersion: 2, switchEpoch: 7, surfaceSeq: 1, transport: 'shm', width: 1920, height: 1080,
+  settings: { quality, appearance: { unused: 'private' } },
+};
+const ready = {
+  protocolVersion: 2, backend: 'Render · D3D12', activeAdapterIndex: 0,
+  adapterDetails: [{ name: 'adapter', hwRtCapable: true }],
+};
+const surface = { switchEpoch: 7, surfaceSeq: 1, kind: 'shm', format: 'BGRA8', width: 1920, height: 1080 };
+
+function peer() {
   const state = {};
-  const send = (type, payload) => observeNativeRender(state, JSON.stringify({ type, payload }));
-  const quality = { maxFps: 60, preset: 'high', rayTracing: true };
-  const status = { running: true, backendName: 'Render · D3D12', width: 1920, height: 1080, activeGpu: 'adapter' };
-  send('render.configure', { enabled: true, quality });
-  send('render.configure', { enabled: true, frame: {} });
+  const send = (method, params, socket = 'A') =>
+    observeNativeRender(state, JSON.stringify({ jsonrpc: '2.0', method, params }), socket);
+  send('session.init', init);
+  return { state, send };
+}
+
+test('native benchmark requires balanced hardware RT, session.ready and a matching SHM surface', () => {
+  const { state, send } = peer();
+  observeNativeRender(state, JSON.stringify({ type: 'render.status', payload: { ticket: 'private' } }), 'engine');
+  send('session.ready', ready);
   assert.throws(() => verifyNativeRender(state, true));
-  send('render.status', status);
+  send('surface.ready', { ...surface, switchEpoch: 6 });
+  assert.throws(() => verifyNativeRender(state, true));
+  send('surface.ready', surface);
   assert.equal(verifyNativeRender(state, true).width, 1920);
-  send('render.status', { ...status, backendName: 'Render · Vulkan' });
+  assert.doesNotMatch(JSON.stringify(state), /private/);
+  send('session.ready', { ...ready, backend: 'Vulkan' });
   assert.throws(() => verifyNativeRender(state, true));
   assert.equal(verifyNativeRender(state, false).maxFps, 60);
-  send('render.status', status);
-  for (const patch of [{ maxFps: 30 }, { rayTracing: false }, { preset: 'ultra' }, { rayTracingMode: 'off' }]) {
-    send('render.configure', { enabled: true, quality: { ...quality, ...patch } });
+  send('session.ready', ready);
+  for (const patch of [{ maxFps: 30 }, { rayTracing: false }, { preset: 'ultra' }, { rayTracing: 'off' }]) {
+    send('settings.apply', { quality: { ...quality, ...patch } });
     assert.throws(() => verifyNativeRender(state, true));
   }
-  send('render.configure', { enabled: true, quality });
-  send('render.status', { ...status, event: 'render.rayFallback', rayFallback: { reason: 'unsupported' } });
-  send('render.status', status);
+  send('settings.apply', { quality });
+  send('session.ready', { ...ready, adapterDetails: [{ ...ready.adapterDetails[0], hwRtCapable: 'false' }] });
+  assert.throws(() => verifyNativeRender(state, true));
+  send('render.rayFallback', { reason: 'unsupported', hwRtCapable: false, rayTracing: 'off' });
+  send('session.ready', ready);
   assert.throws(() => verifyNativeRender(state, true), /unsupported/);
+});
+
+test('resizes, overlapping native sessions, loss of RT and disconnection cannot leave a stale success', () => {
+  const { state, send } = peer();
+  send('session.ready', ready);
+  send('surface.ready', surface);
+  send('transport.select', { ...init, surfaceSeq: 2 });
+  send('surface.ready', surface);
+  assert.throws(() => verifyNativeRender(state, true));
+  send('surface.ready', { ...surface, surfaceSeq: 2 });
+  assert.equal(verifyNativeRender(state, true).kind, 'shm');
+  send('session.init', init, 'B');
+  send('surface.ready', surface);
+  send('session.ready', ready, 'B');
+  assert.throws(() => verifyNativeRender(state, true));
+  send('session.shutdown', {});
+  observeNativeRender(state, null, 'A');
+  send('surface.ready', surface, 'B');
+  assert.equal(verifyNativeRender(state, true).activeGpu, 'adapter');
+  observeNativeRender(state, null, 'B');
+  assert.throws(() => verifyNativeRender(state, true));
+  for (const change of [{ adapterFallback: true }, { adapterDetails: [{ hwRtCapable: false }] }]) {
+    send('session.init', init);
+    send('session.ready', { ...ready, ...change });
+    send('surface.ready', surface);
+    assert.throws(() => verifyNativeRender(state, true));
+  }
 });
 
 test('desktop process times handle Darwin fractions and procps days', () => {

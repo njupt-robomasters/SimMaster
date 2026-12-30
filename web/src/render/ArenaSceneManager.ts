@@ -4,6 +4,7 @@ import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { assetManager } from '@/assets';
 import type {
   ArenaDecodeProgress,
+  CameraImagingPreset,
   AssetManifest,
   RenderProjectileState,
   RenderPropState,
@@ -15,6 +16,7 @@ import {
   type PmremGeneratorLike,
 } from './ArenaEnvironmentAndLighting';
 import { AssetModelLoader } from './AssetModelLoader';
+import { isSharedBitmap } from './DecodedAssetPool';
 import { ProjectileTrailRenderer } from './ProjectileTrailRenderer';
 import {
   PROP_GROUP_CROWN_BLUE,
@@ -29,14 +31,14 @@ import {
 import {
   bakeInteractivePropMeshUvs,
   calibrateStructuralPropMaterial,
-  createEnergyRunePatternTextures,
+  createEnergyRunePatterns,
   createOpticalCrystalSleeveMaterial,
   prepareInteractivePropLightTarget,
   resolveEffectivePropLightRole,
   updateArenaPropEmissiveMaterials,
   type ArenaPropHpTracker,
   type ArenaPropLightTarget,
-  type EnergyRunePatternTextures,
+  type EnergyRunePatterns,
 } from './ArenaPropMaterials';
 import {
   createWebGpuFloorPrintMaterial,
@@ -45,7 +47,7 @@ import {
 } from './WebGpuNodeMaterials';
 
 interface AssetManifestLite extends Pick<AssetManifest, 'arenas' | 'venues'> {
-  files?: Array<{ path: string }>;
+  files?: Array<{ path: string; sha256?: string }>;
 }
 
 export interface ArenaAssetSource {
@@ -91,7 +93,7 @@ function disposeOwnedTexture(tex: THREE.Texture | null | undefined): void {
   if (!tex) return;
   const img = tex.image as { close?: () => void } | null;
   tex.dispose();
-  if (img && typeof img.close === 'function') {
+  if (img && !isSharedBitmap(img) && typeof img.close === 'function') {
     img.close();
   }
 }
@@ -925,7 +927,7 @@ export class ArenaSceneManager {
     blue: null,
   };
   private propHpTracker: ArenaPropHpTracker = { baseMaxHp: 10000, outpostMaxHp: 1000 };
-  private energyRunePatterns: EnergyRunePatternTextures | null = null;
+  private energyRunePatterns: EnergyRunePatterns | null = null;
   private disposableArenaResources: Array<{ dispose(): void }> = [];
   private disposableVenueResources: Array<{ dispose(): void }> = [];
   private awaitingCommitDisposals: Array<{ dispose(): void }> = [];
@@ -991,6 +993,14 @@ export class ArenaSceneManager {
     return this.envAndLighting.getEnvironmentTexture();
   }
 
+  get runePatternTextures(): readonly THREE.DataTexture[] {
+    const textures: THREE.DataTexture[] = [];
+    for (const target of this.propLightTargets) {
+      if (target.runeDisplay) textures.push(target.runeDisplay.texture);
+    }
+    return textures;
+  }
+
   getActiveArenaId(): string {
     return this.activeArenaId;
   }
@@ -1031,6 +1041,10 @@ export class ArenaSceneManager {
 
   private syncExplicitEnvMaps(): void {
     this.envAndLighting.syncExplicitEnvMaps();
+  }
+
+  prepareShadowSize(quality: RenderQualityConfig, renderer: THREE.WebGLRenderer | null) {
+    return this.envAndLighting.prepareShadowSize(quality, renderer);
   }
 
   applyQuality(quality: RenderQualityConfig): void {
@@ -1399,7 +1413,10 @@ export class ArenaSceneManager {
     };
 
     const decodeBlobOffThread = async (blob: Blob): Promise<THREE.Texture> => {
-      const bitmap = await createImageBitmap(blob, FLOOR_PRINT_BITMAP_OPTIONS);
+      const pool = this.loader.decodedAssets;
+      const digest = pool && this.assets.getManifest?.()?.files?.find(file => file.path === relPath)?.sha256;
+      const decode = () => createImageBitmap(blob, FLOOR_PRINT_BITMAP_OPTIONS);
+      const bitmap = await (pool && digest ? pool.image(digest, decode) : decode());
       return this.configureRawLinearTexture(new THREE.Texture(bitmap));
     };
 
@@ -1686,10 +1703,9 @@ export class ArenaSceneManager {
       this.attachOutpostInstance(outpostGltf.scene.clone(true), 1, outpostStructuralCache);
     }
 
-    // Keep EnergyRunePatternTextures (tiny 192 KB) resident for the lifetime of ArenaSceneManager
-    // (disposed ONLY in `dispose()`, never per arena switch).
+    // Share immutable pattern pixels across arena switches. Display textures belong to each prop.
     if (energyGltf && !this.energyRunePatterns) {
-      this.energyRunePatterns = createEnergyRunePatternTextures();
+      this.energyRunePatterns = createEnergyRunePatterns();
     }
 
     // Door-gated chamber interior warm lamp for supply / dart stations (Base core intentionally omits
@@ -2232,6 +2248,8 @@ export class ArenaSceneManager {
     projectiles: readonly RenderProjectileState[],
     timestampMs: number,
     cameraFar?: number,
+    imaging?: CameraImagingPreset,
+    camera?: THREE.PerspectiveCamera,
   ): void {
     // 1. Snap infinite lab floor, sky-dome & shadow frustum around camera
     if (this.labSkyDome) {
@@ -2292,7 +2310,7 @@ export class ArenaSceneManager {
     }
 
     // 3. Update instanced 17mm/42mm fluorescent balls, velocity streaks & muzzle flashes
-    this.projectileRenderer.update(projectiles, cameraPosThree, timestampMs);
+    this.projectileRenderer.update(projectiles, cameraPosThree, timestampMs, imaging, camera);
   }
 
   getProjectileRenderer(): ProjectileTrailRenderer {
@@ -2581,10 +2599,7 @@ export class ArenaSceneManager {
     this.assembledArenaCache.clear();
     this.clearVenueResources(false);
 
-    if (this.energyRunePatterns) {
-      this.energyRunePatterns.dispose();
-      this.energyRunePatterns = null;
-    }
+    this.energyRunePatterns = null;
     for (const entry of this.floorPrintCache.values()) {
       this.disposeFloorPrintEntry(entry, false);
     }

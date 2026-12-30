@@ -2,16 +2,17 @@ import React, { useState } from 'react';
 import { Loader2, X } from 'lucide-react';
 import type {
   EngineCapabilities,
-  GpuPreference,
   IspProfile,
   QualityPreset,
   RenderBackendId,
   RenderQualityConfig,
   RenderStats,
-  RobotCncFinish,
-  RobotPlateFinish,
   VenueId,
 } from '@/contracts';
+import { resolveNativeLighting } from '@/contracts/RenderProtocol';
+import { retryWebGpu, webGpuRecoveryMessageKey } from '@/app/WebGpuRecovery';
+import { useI18n } from '@/i18n';
+import { GpuRestartNotice, NativeGpuControls, reportedGpuName, WebGpuControls } from './GraphicsGpuControls';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { useAppStore } from '@/store';
 import { DesktopClientHoverTip } from '@/ui/common/DesktopClientHoverTip';
@@ -23,13 +24,10 @@ import {
   applyQualityPreset,
   applyRayTracingMode,
   DESKTOP_CLIENT_REQUIRED_TIP,
-  formatDetectedGpuName,
-  formatRenderGpuOptionLabel,
   FPS_LIMIT_OPTIONS,
   getRayTracingMode,
   getRayTracingOptions,
   getRenderBackendOptions,
-  GPU_PREFERENCE_OPTIONS,
   invokeLocalClientWakeup,
   ISP_PROFILE_OPTIONS_COMPACT,
   notifyDesktopClientDownload,
@@ -242,18 +240,6 @@ const DEFAULT_CAMERA_FOV_DEG = 68;
 const MIN_CAMERA_FOV_DEG = 45;
 const MAX_CAMERA_FOV_DEG = 105;
 
-const PLATE_FINISH_OPTIONS: Array<{ value: RobotPlateFinish; label: string }> = [
-  { value: 'carbon', label: '3K 碳纤' },
-  { value: 'matte', label: '黑玻纤' },
-  { value: 'green', label: '绿 FR-4' },
-  { value: 'amber', label: '琥珀' },
-];
-
-const CNC_FINISH_OPTIONS: Array<{ value: RobotCncFinish; label: string }> = [
-  { value: 'anodized', label: '黑色阳极氧化' },
-  { value: 'raw', label: '本色拉丝铝' },
-];
-
 /**
  * Top-right Quick Graphics popover sharing preset/ISP helpers with `SettingsGraphicsTab`.
  */
@@ -298,7 +284,6 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
   const activeRenderBackendId = activeRenderBackendIdOverride ?? storeActiveRenderBackendId;
   const renderStarting = useAppStore((s) => s.renderStarting);
   const renderStatus = useAppStore((s) => s.renderStatus);
-  const availableGpus = useAppStore((s) => s.availableGpus);
   const storeCapabilities = useAppStore((s) => s.capabilities);
   const capabilities = capabilitiesOverride
     ? { ...storeCapabilities, ...capabilitiesOverride }
@@ -315,54 +300,18 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
   const popFpsColor = hasLiveFps
     ? getFpsStatusColor(roundedFps, renderQuality.maxFps)
     : SM_THEME.gold;
-  const hasHardwareRt = Boolean(capabilities.canUseNativeRender);
+  const { t } = useI18n();
+  const recoveryKey = webGpuRecoveryMessageKey();
   const isNativeRenderActive = activeRenderBackendId === 'render-shm';
-  const renderGpuOptions =
-    renderStatus.adapterDetails && renderStatus.adapterDetails.length > 0
-      ? renderStatus.adapterDetails.map((d) => ({
-          id: `adapter-${d.index}`,
-          name: d.name,
-          isDiscrete: d.type.toLowerCase() === 'discrete',
-          hwRtCapable: Boolean(d.hwRtCapable),
-        }))
-      : availableGpus
-          .filter((g) => !g.id.startsWith('pref:'))
-          .map((g) => ({
-            id: g.id,
-            name: g.name,
-            isDiscrete: g.kind === 'discrete',
-            hwRtCapable: Boolean(g.hwRtCapable),
-          }));
-  const resolvedRenderAdapterId = (() => {
-    if (renderGpuOptions.length === 0) return '';
-    if (
-      renderQuality.selectedAdapterId &&
-      renderGpuOptions.some((o) => o.id === renderQuality.selectedAdapterId)
-    ) {
-      return renderQuality.selectedAdapterId;
-    }
-    if (
-      renderStatus.adapterDetails &&
-      renderStatus.adapterDetails.length > 0 &&
-      typeof renderStatus.activeAdapterIndex === 'number'
-    ) {
-      const activeByIndex = renderGpuOptions.find(
-        (o) => o.id === `adapter-${renderStatus.activeAdapterIndex}`,
-      );
-      if (activeByIndex) return activeByIndex.id;
-    }
-    const activeName = (renderStatus.activeGpu || '').trim().toLowerCase();
-    if (activeName) {
-      const activeByName = renderGpuOptions.find(
-        (o) => o.name.trim().toLowerCase() === activeName,
-      );
-      if (activeByName) return activeByName.id;
-    }
-    const firstDiscrete = renderGpuOptions.find((o) => o.isDiscrete);
-    return (firstDiscrete ?? renderGpuOptions[0]).id;
-  })();
-  const detectedGpuLabel = formatDetectedGpuName(renderGpuName);
-  const rtMode = getRayTracingMode(renderQuality);
+  const nativeLighting = isNativeRenderActive ? resolveNativeLighting(renderQuality, renderStatus) : null;
+  const hasHardwareRt = capabilities.canUseNativeRender && nativeLighting?.hardware !== false;
+  const detectedGpuLabel = reportedGpuName(isNativeRenderActive ? renderStatus.activeGpu : renderGpuName);
+  const pipeline = getRayTracingMode({
+    ...renderQuality, ...(nativeLighting?.settings ?? { rayTracing: false }),
+  });
+  const rtOptions = getRayTracingOptions(hasHardwareRt, capabilities.isElectronShell || isNativeRenderActive)
+    .filter(({ value }) => (value !== 'planar' || nativeLighting?.planar !== false) &&
+      (value !== 'sim' || nativeLighting?.simulated !== false));
 
   const mainImaging = renderQuality.mainImaging;
   const isHikvision = mainImaging.ispProfile === 'hikvision-low-exp';
@@ -373,8 +322,7 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
     typeof renderQuality.cameraFovDeg === 'number' && Number.isFinite(renderQuality.cameraFovDeg)
       ? Math.min(MAX_CAMERA_FOV_DEG, Math.max(MIN_CAMERA_FOV_DEG, Math.round(renderQuality.cameraFovDeg)))
       : DEFAULT_CAMERA_FOV_DEG;
-  const plateFinish: RobotPlateFinish = renderQuality.plateFinish ?? 'carbon';
-  const cncFinish: RobotCncFinish = renderQuality.cncFinish ?? 'anodized';
+
 
   const handleCameraFovChange = (nextFov: number) => {
     const clamped = Math.min(
@@ -446,6 +394,8 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
         </div>
       </div>
 
+      <GpuRestartNotice />
+
       {/* Scrollable Body */}
       <div className="mt-2 flex-1 overflow-y-auto sm-scroll pr-1 space-y-2 text-xs">
         {/* GROUP 1: Venue, Backend, GPU & FPS Limit */}
@@ -468,45 +418,28 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
               height={25}
               value={activeRenderBackendId}
               options={getRenderBackendOptions(capabilities, renderStarting)}
-              onChange={setActiveRenderBackendId}
+              onChange={(id) => {
+                if (id === 'three-webgpu') {
+                  if (!retryWebGpu()) {
+                    pushToast('warning', t('gpu.retryFailed'), 3600, 'gpu:retry-failed');
+                    return;
+                  }
+                  useAppStore.getState().dismissToastByKey('gpu:retry-failed');
+                }
+                setActiveRenderBackendId(id);
+              }}
               tipPlacement="bottom"
               onWakeup={handleWakeup}
               onDownload={handleDownload}
             />
           </div>
 
-          {isNativeRenderActive && (
-            <div className="space-y-1" data-native-render-gpu-section>
-              <div className="text-[11px] text-[#B4C6DA]">当前显卡</div>
-              {renderGpuOptions.length > 0 ? (
-                <select
-                  aria-label="当前显卡"
-                  value={resolvedRenderAdapterId}
-                  onChange={(e) => {
-                    const nextId = e.target.value || null;
-                    patchRenderQuality({ selectedAdapterId: nextId });
-                  }}
-                  className="w-full h-[26px] px-2 rounded-[3px] bg-[#0E1624] border border-[#304663] text-[11px] text-[#F1F6FC] focus:outline-none focus:border-[#00D4FF] cursor-pointer"
-                >
-                  {renderGpuOptions.map((gpu) => (
-                    <option key={gpu.id} value={gpu.id}>
-                      {formatRenderGpuOptionLabel(gpu.name, gpu.hwRtCapable)}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <select
-                  aria-label="当前显卡"
-                  disabled
-                  value={detectedGpuLabel}
-                  onChange={() => {}}
-                  className="w-full h-[26px] px-2 rounded-[3px] bg-[#0B121F]/75 border border-[#253852] text-[11px] text-[#7E96B2] opacity-75"
-                >
-                  <option value={detectedGpuLabel}>{detectedGpuLabel}</option>
-                </select>
-              )}
+          {recoveryKey && activeRenderBackendId === 'three-webgl2' && (
+            <div data-webgpu-recovery role="status" className="text-[11px] text-[#FFD687]">
+              {t(recoveryKey)}
             </div>
           )}
+          {isNativeRenderActive && <NativeGpuControls />}
 
           <div className="space-y-1">
             <div className="text-[11px] text-[#B4C6DA]">帧率上限</div>
@@ -547,62 +480,42 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
                 className="p-2 rounded-[4px] bg-[#070C15]/85 border border-[#283C54] space-y-1.5"
                 data-quality-details-panel
               >
-                <div className="space-y-1">
-                  <div className="text-[11px] text-[#B4C6DA]">渲染分辨率倍率</div>
-                  <NativeSegmentedSelector<number>
-                    height={24}
-                    value={snapRenderScale(renderQuality.renderScale)}
-                    options={RENDER_SCALE_OPTIONS}
-                    onChange={(renderScale) => patchRenderQuality({ renderScale })}
-                  />
-                </div>
+                {!isNativeRenderActive && (
+                  <div className="space-y-1">
+                    <div className="text-[11px] text-[#B4C6DA]">渲染分辨率倍率</div>
+                    <NativeSegmentedSelector<number>
+                      height={24}
+                      value={snapRenderScale(renderQuality.renderScale)}
+                      options={RENDER_SCALE_OPTIONS}
+                      onChange={(renderScale) => patchRenderQuality({ renderScale })}
+                    />
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-x-3">
-                  <TacticalToggleSwitch title="实时阴影" compact checked={renderQuality.shadows} onChange={(shadows) => patchRenderQuality({ shadows })} />
-                  <TacticalToggleSwitch title="泛光 Bloom" compact checked={renderQuality.bloom} onChange={(bloom) => patchRenderQuality({ bloom })} />
+                  {nativeLighting?.pbr !== false && (
+                    <>
+                      <TacticalToggleSwitch title="实时阴影" compact checked={renderQuality.shadows} onChange={(shadows) => patchRenderQuality({ shadows })} />
+                      <TacticalToggleSwitch title="泛光 Bloom" compact checked={renderQuality.bloom} onChange={(bloom) => patchRenderQuality({ bloom })} />
+                    </>
+                  )}
                   <TacticalToggleSwitch title="多重采样 MSAA" compact checked={renderQuality.msaa} onChange={(msaa) => patchRenderQuality({ msaa })} />
-                  <TacticalToggleSwitch
-                    title="平面反射"
-                    compact
-                    checked={renderQuality.planarReflections}
-                    onChange={(planarReflections) =>
-                      patchRenderQuality(
-                        planarReflections
-                          ? { planarReflections: true }
-                          : { planarReflections: false, simulatedRayTracing: false }
-                      )
-                    }
-                  />
-                </div>
-                <div className="pt-1 border-t border-[#1D3048] space-y-1.5" data-surface-finish-controls>
-                  <div className="space-y-1">
-                    <div className="text-[10.5px] text-[#95ABC6]">战车板材</div>
-                    <NativeSegmentedSelector<RobotPlateFinish>
-                      height={23}
-                      value={plateFinish}
-                      options={PLATE_FINISH_OPTIONS}
-                      onChange={(nextPlate) => patchRenderQuality({ plateFinish: nextPlate })}
+                  {nativeLighting?.planar !== false && (
+                    <TacticalToggleSwitch
+                      title="平面反射"
+                      compact
+                      checked={nativeLighting?.settings.planarReflections ?? renderQuality.planarReflections}
+                      onChange={(planarReflections) =>
+                        patchRenderQuality(
+                          planarReflections
+                            ? { planarReflections: true }
+                            : { planarReflections: false, simulatedRayTracing: false }
+                        )
+                      }
                     />
-                  </div>
-                  <div className="space-y-1">
-                    <div className="text-[10.5px] text-[#95ABC6]">战车 CNC 件</div>
-                    <NativeSegmentedSelector<RobotCncFinish>
-                      height={23}
-                      value={cncFinish}
-                      options={CNC_FINISH_OPTIONS}
-                      onChange={(nextCnc) => patchRenderQuality({ cncFinish: nextCnc })}
-                    />
-                  </div>
+                  )}
                 </div>
                 {!isNativeRenderActive && (
-                  <div className="pt-1 border-t border-[#1D3048] space-y-1">
-                    <div className="text-[10.5px] text-[#95ABC6]">显卡电源偏好</div>
-                    <NativeSegmentedSelector<GpuPreference>
-                      height={23}
-                      value={renderQuality.gpuPreference}
-                      options={GPU_PREFERENCE_OPTIONS}
-                      onChange={(gpuPreference) => patchRenderQuality({ gpuPreference })}
-                    />
-                  </div>
+                  <WebGpuControls desktop={!!capabilities.isElectronShell} stats={renderStatsOverride} />
                 )}
               </div>
             )}
@@ -622,19 +535,12 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
             <CapabilitySegmentedBar<RayTracingMode>
               height={25}
               accentColor={SM_THEME.amber}
-              value={rtMode}
-              options={getRayTracingOptions(hasHardwareRt, capabilities.isElectronShell)}
+              value={pipeline}
+              options={rtOptions}
               onChange={(mode) => {
                 applyRayTracingMode(mode, patchRenderQuality);
                 if (mode === 'hw' && hasHardwareRt && activeRenderBackendId !== 'render-shm') {
-                  const extCommands = commands as typeof commands & {
-                    selectRenderBackend?: (id: RenderBackendId) => Promise<void> | void;
-                  };
-                  if (extCommands.selectRenderBackend) {
-                    void extCommands.selectRenderBackend('render-shm');
-                  } else {
-                    setActiveRenderBackendId('render-shm');
-                  }
+                  setActiveRenderBackendId('render-shm');
                 }
               }}
               tipPlacement="top"
@@ -649,17 +555,18 @@ export const QuickGraphicsPopover = React.memo(function QuickGraphicsPopover({
                 <div>
                   当前管线：
                   <span className="text-[#DCE8F5]">
-                    {activeRenderBackendId === 'render-shm' && renderQuality.rayTracing
+                    {pipeline === 'hw'
                       ? '硬件光追（光追渲染器）'
-                      : renderQuality.simulatedRayTracing
+                      : pipeline === 'sim'
                         ? '模拟光追（柔化平面反射 + 菲涅尔高光 + 软阴影 GI）'
-                        : renderQuality.planarReflections
+                        : pipeline === 'planar'
                           ? '平面反射 + PBR'
                           : '标准光栅化'}
                   </span>
                 </div>
                 <div>
-                  当前显卡：{detectedGpuLabel} · 绘制调用 {rtDrawCalls}
+                  {detectedGpuLabel && <>{t('gpu.actual')} {detectedGpuLabel}</>}
+                  {!isNativeRenderActive && <>{detectedGpuLabel && ' · '}绘制调用 {rtDrawCalls}</>}
                 </div>
               </div>
             )}

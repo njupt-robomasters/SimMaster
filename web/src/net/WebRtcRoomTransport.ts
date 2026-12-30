@@ -99,6 +99,8 @@ export interface WebRtcRoomTransportOptions {
   mqttRelayUrls?: string[];
   nostrRelayUrls?: string[];
   awaitingHost?: () => boolean;
+  isTrustedPeer?: (id: string) => boolean;
+  iceTransportPolicy?: RTCIceTransportPolicy;
   /** Strategies to activate in parallel for signaling redundancy. Default: ['mqtt', 'nostr']. */
   strategies?: SignalingStrategyKind[];
   statsPollIntervalMs?: number;
@@ -141,6 +143,7 @@ interface PeerChannelBundle {
 
 export interface WebRtcRoomCallbacks {
   onSelfIdReady?: (selfId: string) => void;
+  onRoomControl?: (peerId: string, payload: string) => void;
   onPeerJoin?: (peerId: string) => void;
   onPeerLeave?: (peerId: string) => void;
   onMessage?: (peerId: string, channel: DataChannelIndex, payload: Uint8Array) => void;
@@ -204,6 +207,10 @@ export class WebRtcRoomTransport {
    */
   getSignalingDiagnostics(): DirectMqttSignalingDiagnostics | null {
     return this.directMqttTransport?.getDiagnostics() ?? null;
+  }
+
+  sendRoomControl(payload: string, peerId?: string): void {
+    this.directMqttTransport?.sendRoomControl(payload, peerId);
   }
 
   setLocalNatType(natType: NatType): void {
@@ -310,6 +317,8 @@ export class WebRtcRoomTransport {
           mqttRelayUrls: mqttUrls,
           nostrRelayUrls: nostrUrls,
           awaitingHost: this.options.awaitingHost,
+          isTrustedPeer: this.options.isTrustedPeer,
+          iceTransportPolicy: this.options.iceTransportPolicy,
           selfId: this.options.selfId,
           handshakeTimeoutMs: this.options.handshakeTimeoutMs,
           statsPollIntervalMs: this.options.statsPollIntervalMs,
@@ -320,6 +329,7 @@ export class WebRtcRoomTransport {
           rtcPeerConnectionCtor: pcCtor,
         },
         {
+          onRoomControl: this.callbacks.onRoomControl,
           onSelfIdReady: (selfId) => {
             this.localSelfId = selfId;
             this.callbacks.onSelfIdReady?.(selfId);

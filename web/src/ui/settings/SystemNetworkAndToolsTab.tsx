@@ -20,6 +20,7 @@ import {
   SM_THEME,
   TacticalActionBtn,
 } from '@/ui/arena/arenaTheme';
+import { EngineNetworkPanel } from './EngineNetworkPanel';
 import { NatDiagnostics } from './NatDiagnostics';
 
 const CARD_SURFACE = 'rgba(11, 18, 31, 0.86)';
@@ -289,6 +290,7 @@ export function SystemNetworkAndToolsTab() {
       </div>
 
       <div className="min-w-0 min-h-0 lg:overflow-y-auto sm-scroll pr-1 space-y-4 [scrollbar-gutter:stable]">
+        <EngineNetworkPanel />
         <ArenaChamferFrame
           cutSize={10}
           accentEdge="left"

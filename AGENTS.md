@@ -10,17 +10,17 @@
 - **对齐**：UI/交互/2027 裁判 1:1 对齐原版与官方端（[REA](docs/specs/OFFICIAL-CLIENT-REA-SPEC.md)）；微调限配色样式，位置/形态/流程差异先确认。
 - **极简文案**：面向玩家简练客观，禁堆副标题/啰嗦空态，无功能直隐；禁露开发史、内部代号或纠偏词。
 - **举一反三**：容错理解语音。修一处提炼模式入 [排坑手册](docs/specs/LIVE-BUG-DOSSIER.md) 扫全仓，合流发版按 [验收矩阵](docs/specs/E2E-VERIFICATION-MATRIX.md) 复查。
-- **按需装工具链**：按职责装工具链，禁全装；先跑 `setup web`/`doctor`（Web 仅需 Node 22+ 与 pnpm 9+，免 Electron/.NET/C++/Renode/Python），优先 `tools/` 或用户目录，禁污染系统。
+- **按需装工具链**：禁全装；先跑 `setup web`/`doctor`（Web 仅需 Node 22+ 与 pnpm 9+），优先 `tools/` 或用户目录，禁污染系统。
 - **打包与 Git 红线**：① **保留完整便携 Renode**；② **禁压 `assets/audio/`**；③ **`ZIP_DEFLATED level 6`**（验 `PK\x03\x04` 与中文空格路径冷启）；④ 渲染器小写 **`render`/`render.exe`**（句首 `Render`，UI「光追渲染器」），品牌 `SimMaster`；⑤ **禁 `git add -A`，仅暂存职责路径；可本地 `commit`，非 `master` 功能分支完工自测可自主 `push` 并保 CI 绿；建 PR 听用户；直推 `master`/合 PR/打标/发布须经用户同意**。
 
 ## 工程边界
 
-- `web/`：Vite 6/React 19/TS 5/Zustand 5/Tailwind v4，Three.js WebGPU/WebGL2、Worker `mujoco-js`、2027 裁判、MQTT/Nostr+WebRTC、IndexedDB、触控，产物 `build/web/`。
-- `desktop/`：Electron（Win/Linux，预留 macOS），`simmaster://`、禁 EcoQoS、`koffi` SHM；含 `resources/app/icons/`、`resources/runtime/scripts/usbip_attach.py`、`LICENSE` 与 `THIRD-PARTY-LICENSES.md`。
-- `backend/`：无头 `.NET 8 SimMaster.Engine`（仅 `127.0.0.1`，**无 mDNS/局域网 Web 服**；1 kHz MuJoCo HIL+Renode 1.17.1+OpenOCD+WSL 桥），产物 `build/backend/<rid>/`；C++17 光追 `backend/render/`（`build/render/<rid>/`）。
+- `web/`：Vite 6/React 19/TS 5/Zustand 5/Tailwind 4，Three.js WebGPU/WebGL2、Worker `mujoco-js`、2027 裁判、MQTT/Nostr+WebRTC、IndexedDB、触控，产物 `build/web/`。
+- `desktop/`：Electron（Win/Linux/Apple Silicon），`simmaster://`、禁 EcoQoS、`koffi` SHM；含 `resources/app/icons/`、`resources/runtime/scripts/usbip_attach.py`、`LICENSE` 与 `THIRD-PARTY-LICENSES.md`。
+- `backend/`：`.NET 8 SimMaster.Engine`（仅回环，独立版显式 LAN 调试须配对，禁 mDNS、LAN 静态站和外网取资产，1 kHz HIL+Renode 1.17.1+QEMU+OpenOCD）；`backend/render/` 用 v2（WS/SHM），D3D12/Vulkan/Metal。产物入 `build/{backend,render}/<rid>/`。
 - `proto/`：唯一 Proto3（握手强校验 `0.13.0`，C#/TS 同源）；右手 Z-up，米，2027 ID。
 - `assets/`：Meshopt+WebP（无损 `floor-print.png`，音频不压，单文件 `≤25 MiB`）与 SHA-256 `manifest.json`；生产码禁引 `refs/`/`experiments/`。
-- 根入口 `SimMaster.ps1`/`SimMaster.sh`（`setup`/`doctor`/`build`/`test`/`ci`/`web`/`desktop`/`package`/`clean`）与 `SimSensors.py`；`scripts/` 禁入包或运行时调用。
+- 根入口 `SimMaster.ps1`/`SimMaster.sh`与 `SimSensors.py`；`scripts/` 禁入包或运行时调用。
 
 ## 五条维护门禁
 
@@ -28,7 +28,7 @@
 2. **渲染严格抽象**：仅经 `IRenderBackend` 传纯数据 `RenderFrameState`（预留 `wgpu`），禁漏底层对象。
 3. **本机降速隔离**：联机时钟以房主为准，本机慢仅降速本车，禁拖慢全场。
 4. **单源同更与视图解耦**：`proto/`、WS 与清单双端同更附契约测试；视图仅显示与输入，核心无头可测。
-5. **AI 卫生与零历史包袱**：单文件宜 ≤500 行，禁过度防御与静默兜底，随手清死代码；除非特殊说明，绝不考虑历史版本兼容；`MODULE.md <= 40` 行。
+5. **AI 卫生与零历史包袱**：单文件宜 ≤500 行，禁过度防御与静默兜底，随手清死代码；默认不兼容旧版；`MODULE.md <= 40` 行。
 
 ## 交付与协作
 

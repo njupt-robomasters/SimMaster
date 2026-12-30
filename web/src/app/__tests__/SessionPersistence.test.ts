@@ -369,14 +369,14 @@ describe('SessionPersistence & Zero-Splash Boot Restore', () => {
       controlSource: 'mcu',
     });
     session.setItem(SESSION_STORAGE_KEY, JSON.stringify(saved));
-    const restored = loadPersistedSession({ local, session });
+    const restored = loadPersistedSession({ local, session }, { navigationType: 'reload' });
     expect(restored).toMatchObject({
       selectedRobotId: 0, selectedTeam: 'spectator', controlSource: 'direct', cameraMode: 3, roomCode: saved.roomCode,
     });
     expect(restored?.lastRobotId).toBeUndefined();
   });
 
-  it('prefers the current tab, restores completed visits after closing the browser and discards stale legacy data', () => {
+  it('restores only explicit reloads and erases profile-scoped room state while preserving the build stamp', () => {
     const manifest = makeManifest();
     const local = createMemoryStorage();
     const session = createMemoryStorage();
@@ -386,6 +386,7 @@ describe('SessionPersistence & Zero-Splash Boot Restore', () => {
 
     // Pre-seed a legacy cross-tab localStorage arena session (pre-fix bug vector)
     local.setItem(SESSION_STORAGE_KEY, JSON.stringify(stateArena));
+    local.setItem(RESUME_STORAGE_KEY, JSON.stringify(stateArena));
 
     // Fresh tab with empty sessionStorage MUST NEVER inherit stale arena from localStorage!
     expect(loadPersistedSession({ local, session })).toBeNull();
@@ -397,23 +398,23 @@ describe('SessionPersistence & Zero-Splash Boot Restore', () => {
 
     const saved = { ...stateArena, roomId: 'room_482916_live', roomPlayerId: 'player', lastRobotId: 3 };
     savePersistedSession(saved, { local, session });
-    expect(JSON.parse(local.getItem(RESUME_STORAGE_KEY)!)).toEqual(saved);
+    expect(local.getItem(RESUME_STORAGE_KEY)).toBeNull();
     expect(isReloadNavigation('reload')).toBe(true);
     expect(isReloadNavigation('navigate')).toBe(false);
     expect(isReloadNavigation('back_forward')).toBe(false);
     expect(loadPersistedSession({ local, session }, { navigationType: 'reload' })).toEqual(saved);
+    for (const navigationType of ['navigate', 'back_forward', 'prerender', 'unknown'] as const) {
+      expect(loadPersistedSession({ local, session }, { navigationType })).toBeNull();
+    }
+    expect(loadFreshPersistedSession({ local, session }, {
+      navigationType: 'reload', nowMs: saved.savedAtMs + DEFAULT_SESSION_MAX_AGE_MS + 1,
+    })).toBeNull();
     session.removeItem(SESSION_STORAGE_KEY);
     expect(loadFreshPersistedSession({ local, session }, {
       nowMs: saved.savedAtMs + 1000, navigationType: 'navigate',
-    })).toEqual(saved);
-    expect(loadPersistedSession({ local, session }, { navigationType: 'navigate', requireReloadNavigation: true })).toBeNull();
-    session.setItem(SESSION_STORAGE_KEY, JSON.stringify(stateMenu));
-    expect(loadPersistedSession({ local, session }, { navigationType: 'back_forward' })).toEqual(stateMenu);
-    session.setItem(SESSION_STORAGE_KEY, '{corrupted-json!!!');
-    expect(loadPersistedSession({ local, session })).toEqual(saved);
-    expect(loadFreshPersistedSession({ local, session }, {
-      nowMs: saved.savedAtMs + DEFAULT_SESSION_MAX_AGE_MS + 1,
     })).toBeNull();
+    session.setItem(SESSION_STORAGE_KEY, '{corrupted-json!!!');
+    expect(loadPersistedSession({ local, session }, { navigationType: 'reload' })).toBeNull();
 
     // Invalid enum / field validation checks
     expect(parsePersistedSession('')).toBeNull();

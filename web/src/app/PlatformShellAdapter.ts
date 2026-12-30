@@ -1,5 +1,5 @@
-import type { GpuAdapterInfo, GpuPreference } from '@/contracts';
-import type { SimMasterDesktopBridge } from '@/render/RenderShmBackend';
+import type { GpuPreference } from '@/contracts';
+import type { SimMasterDesktopBridge } from '@/contracts/DesktopBridge';
 import { useAppStore } from '@/store';
 
 type DesktopBridgeWithSystemUsername = SimMasterDesktopBridge & {
@@ -18,27 +18,6 @@ export interface DesktopDeepLinkPayload {
   action: string;
   params: Record<string, string>;
 }
-
-export interface PlatformGpuInfo {
-  adapters: GpuAdapterInfo[];
-  currentPreference?: GpuPreference;
-  selectedAdapterId?: string | null;
-}
-
-export const DEFAULT_WEB_GPU_ADAPTERS: GpuAdapterInfo[] = [
-  {
-    id: 'pref:high-performance',
-    name: '高性能 GPU（独显优先）',
-    vendor: 'Browser',
-    kind: 'discrete',
-  },
-  {
-    id: 'pref:low-power',
-    name: '节能 GPU（核显优先）',
-    vendor: 'Browser',
-    kind: 'integrated',
-  },
-];
 
 export function getDesktopBridge(): SimMasterDesktopBridge | undefined {
   return typeof window !== 'undefined' ? window.simmasterDesktop : undefined;
@@ -104,12 +83,6 @@ export function isSecureContextEnv(): boolean {
   return typeof window !== 'undefined' ? window.isSecureContext : true;
 }
 
-export function computeRenderSlotBytes(width: number, height: number): number {
-  const w = Math.max(1, Math.round(width));
-  const h = Math.max(1, Math.round(height));
-  return (w * 4 * h + 63) & ~63;
-}
-
 /**
  * Single cross-platform fullscreen toggle used by both the desktop Electron shell
  * and standard browser fullscreen APIs (zero duplicate helpers in UI components).
@@ -131,7 +104,7 @@ export function togglePlatformFullscreen(): void {
 
 /**
  * Unified adapter encapsulating Electron desktop shell capabilities, fullscreen toggling,
- * GPU preference/adapter enumeration, deep-link subscriptions, and native render SHM handles.
+ * desktop GPU power preferences and deep-link subscriptions.
  */
 export class PlatformShellAdapter {
   private readonly bridgeResolver: () => SimMasterDesktopBridge | undefined;
@@ -193,15 +166,6 @@ export class PlatformShellAdapter {
     return isSecureContextEnv();
   }
 
-  hasRenderShmBridge(): boolean {
-    const bridge = this.bridgeResolver();
-    return Boolean(
-      bridge?.isElectron &&
-        (typeof bridge.openDirectRenderShm === 'function' ||
-          typeof bridge.openRenderShm === 'function'),
-    );
-  }
-
   toggleFullscreen(): void {
     const bridge = this.bridgeResolver();
     if (bridge?.isElectron && bridge.toggleFullscreen) {
@@ -211,84 +175,19 @@ export class PlatformShellAdapter {
     togglePlatformFullscreen();
   }
 
-  async queryGpuInfo(): Promise<PlatformGpuInfo> {
+  async queryGpuInfo() {
     const bridge = this.bridgeResolver();
-    if (bridge?.isElectron && bridge.getGpuList) {
-      try {
-        const info = await bridge.getGpuList();
-        return {
-          adapters: info.adapters,
-          currentPreference: info.currentPreference,
-          selectedAdapterId: info.selectedAdapterId,
-        };
-      } catch {
-        // Fall through to default browser/shell adapters
-      }
-    }
-    return {
-      adapters: DEFAULT_WEB_GPU_ADAPTERS.map((a) => ({ ...a })),
-    };
+    return bridge?.isElectron ? bridge.getGpuPreference?.() ?? null : null;
   }
 
-  async saveGpuPreference(
-    preference: GpuPreference,
-    adapterId?: string | null,
-  ): Promise<{ ok: boolean; relaunching?: boolean } | null> {
+  async saveGpuPreference(preference: GpuPreference) {
     const bridge = this.bridgeResolver();
-    if (!bridge?.isElectron || !bridge.saveGpuPreference) return null;
-    return bridge.saveGpuPreference(preference, adapterId);
+    return bridge?.isElectron ? bridge.saveGpuPreference?.(preference) ?? null : null;
   }
 
-  async setGpuPreferenceAndRestart(
-    preference: GpuPreference,
-    adapterId?: string | null,
-  ): Promise<{ ok: boolean; relaunching?: boolean } | null> {
+  async setGpuPreferenceAndRestart(preference: GpuPreference) {
     const bridge = this.bridgeResolver();
-    if (!bridge?.isElectron || !bridge.setGpuPreferenceAndRestart) return null;
-    return bridge.setGpuPreferenceAndRestart(preference, adapterId);
-  }
-
-  async openRenderShm(
-    shmName: string,
-    width: number,
-    height: number,
-  ): Promise<{ ok: boolean; error?: string | null; direct?: boolean } | null> {
-    const bridge = this.bridgeResolver();
-    if (!bridge?.isElectron || !shmName) return null;
-    const w = width || 1280;
-    const h = height || 720;
-    const slotBytes = computeRenderSlotBytes(w, h);
-
-    if (typeof bridge.openDirectRenderShm === 'function' && bridge.hasDirectRenderShm !== false) {
-      try {
-        const directRes = await Promise.resolve(
-          bridge.openDirectRenderShm(shmName, w, h, slotBytes, { convertToRgba: false }),
-        );
-        if (directRes?.ok) {
-          return directRes;
-        }
-      } catch {
-        // Fall back to main-process IPC SHM reader cleanly
-      }
-    }
-
-    if (!bridge.openRenderShm) return null;
-    return bridge.openRenderShm(shmName, w, h, slotBytes);
-  }
-
-  async closeRenderShm(): Promise<void> {
-    const bridge = this.bridgeResolver();
-    if (!bridge?.isElectron) return;
-    if (typeof bridge.closeDirectRenderShm === 'function') {
-      try {
-        await Promise.resolve(bridge.closeDirectRenderShm());
-      } catch {
-        // Ignore direct SHM close errors
-      }
-    }
-    if (bridge.closeRenderShm) {
-      await bridge.closeRenderShm().catch(() => {});
-    }
+    return bridge?.isElectron ? bridge.setGpuPreferenceAndRestart?.(preference) ?? null : null;
   }
 
   subscribeDeepLinks(cb: (payload: DesktopDeepLinkPayload) => void): (() => void) | null {

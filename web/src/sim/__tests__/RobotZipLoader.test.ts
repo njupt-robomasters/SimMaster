@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import type { AssetManifest } from '@/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import { Zip, ZipDeflate, zipSync } from 'fflate';
 import { resolveAssetObjectUrl, resolveImportedModelBuffer } from '@/app/runtime/bundleCatalogResolver';
 import { AssetManager } from '@/assets';
 import { AssetModelLoader } from '@/render/AssetModelLoader';
-import { loadRobotZipPackageSync, WebLocalSession } from '../index';
+import { loadRobotZipPackage, loadRobotZipPackageSync, WebLocalSession } from '../index';
 
 function utf8(str: string): Uint8Array {
   return new TextEncoder().encode(str);
@@ -86,8 +89,6 @@ function buildValidPackageFiles(prefix = ''): Record<string, Uint8Array> {
       accelMps2: 24,
       reverseBrakeMps2: 32,
       stopDecelMps2: 20,
-      airAccelMps2: 4,
-      airDrag: 0.4,
       chassisFollowGain: 9,
       chassisFollowMaxRateRadS: 7,
       spinTopRateRadS: 9,
@@ -179,15 +180,56 @@ function buildValidPackageFiles(prefix = ''): Record<string, Uint8Array> {
 }
 
 describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
+  it.each(['wheel_leg', 'tunnel_sentry'])('imports the complete published %s package with a localized wrapper', async profileId => {
+    const root = resolve(__dirname, '../../../../assets');
+    const manifest: AssetManifest = JSON.parse(readFileSync(resolve(root, 'manifest.json'), 'utf8'));
+    const prefix = 'robots/' + profileId + '/';
+    const files: Record<string, Uint8Array> = {};
+    for (const file of manifest.files) {
+      if (file.path.startsWith(prefix)) {
+        files['我的战车 1/' + file.path.slice(prefix.length)] = new Uint8Array(readFileSync(resolve(root, file.path)));
+      }
+    }
+    const result = await loadRobotZipPackage(zipSync(files, { level: 6 }));
+    const expected = new Map(manifest.files.filter(f => f.path.startsWith(prefix))
+      .map(f => [f.path.slice(prefix.length), f.sha256]));
+    expect(result.fileHashes).toEqual(expected);
+    expect(result.errors).toEqual([]);
+    expect(result.package?.profileId).toBe(profileId);
+    expect(result.package?.visualBytes.length).toBe(files['我的战车 1/model/robot.glb'].length);
+    result.package?.dispose();
+  });
+
+  it('counts transform links, rejects invalid child references and blocks external images', () => {
+    const files = buildValidPackageFiles();
+    const names = ['base_link', 'wheel_l_link', 'wheel_r_link', 'yaw_link', 'pitch_link'];
+    const links = [...names, ...Array.from({ length: 23 }, (_, i) => 'link_' + i)].map(name => ({ name }));
+    const validate = (overrides: object) => {
+      files['model/robot.glb'] = buildMinimalValidGlb(names, ['base_link.cnc'], overrides);
+      const result = loadRobotZipPackageSync(zipSync(files));
+      result.package?.dispose();
+      return result.valid;
+    };
+    const parent = { name: 'base_link', children: [28] };
+    expect(validate({ nodes: [parent, ...links.slice(1), { mesh: 0 }] })).toBe(true);
+    expect(validate({ nodes: [parent, ...links.slice(1), { name: 'extra', mesh: 0 }] })).toBe(false);
+    expect(validate({ nodes: [...links, { mesh: 0 }] })).toBe(false);
+    expect(validate({ nodes: [{ ...parent, children: [28, 28] }, ...links.slice(1), { mesh: 0 }] })).toBe(false);
+    expect(validate({ nodes: [parent, ...links.slice(1)] })).toBe(false);
+    expect(validate({ images: [{ uri: 'external.webp' }] })).toBe(false);
+    expect(validate({ images: [{ uri: 'data:image/png;base64,AAAA' }] })).toBe(false);
+    expect(validate({ images: [{ bufferView: 0, mimeType: 'image/webp' }], bufferViews: [{ buffer: 0 }] })).toBe(true);
+  });
+
   it('accepts the Meshopt virtual fallback buffer only when backed by the embedded BIN', () => {
     const files = buildValidPackageFiles();
     const fallback = { byteLength: 64, extensions: { EXT_meshopt_compression: { fallback: true } } };
-    const validate = (buffer: object, source: number) => {
+    const validate = (buffer: object, source: number, extraViews: object[] = []) => {
       files['model/robot.glb'] = buildMinimalValidGlb(
         ['base_link', 'wheel_l_link', 'wheel_r_link', 'yaw_link', 'pitch_link'], ['base_link.cnc'], {
           extensionsRequired: ['EXT_meshopt_compression'],
           buffers: [{ byteLength: 4 }, buffer],
-          bufferViews: [{ buffer: 1, extensions: { EXT_meshopt_compression: { buffer: source } } }],
+          bufferViews: [{ buffer: 1, extensions: { EXT_meshopt_compression: { buffer: source } } }, ...extraViews],
         },
       );
       return loadRobotZipPackageSync(zipSync(files)).valid;
@@ -196,6 +238,10 @@ describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
     expect(validate({ byteLength: 64 }, 0)).toBe(false);
     expect(validate({ ...fallback, uri: 'other.bin' }, 0)).toBe(false);
     expect(validate(fallback, 1)).toBe(false);
+    expect(validate(fallback, 0, [{ buffer: 2 }])).toBe(false);
+    expect(validate(fallback, 0, [{}])).toBe(false);
+    expect(validate({ ...fallback, byteLength: 1.5 }, 0)).toBe(false);
+    expect(validate({ ...fallback, byteLength: 128 * 1024 * 1024 + 1 }, 0)).toBe(false);
   });
 
   it.each(['robot.xml', 'mujoco.xml', 'custom.xml'])('resolves the imported manifest and its declared files locally with %s', async name => {
@@ -258,6 +304,38 @@ describe('RobotZipLoader — Drag-and-Drop Robot Zip Validation', () => {
     expect(wrappedRes.warnings).toHaveLength(0);
     expect(wrappedRes.package?.profileId).toBe('custom_omni');
     wrappedRes.package?.dispose();
+  });
+
+  it('reloads a same-ID mesh or manifest change while retaining the live seat and referee', async () => {
+    const files = buildValidPackageFiles();
+    const read = () => loadRobotZipPackageSync(zipSync(files)).package!;
+    const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
+    const register = () => session.registerCustomRobotPackage(read());
+    register();
+    await session.startArena('lab_flat', 'none', 'custom_omni', 3);
+    const physics = session.getPhysicsBridge();
+    const reload = vi.spyOn(physics, 'loadArena');
+    const sameSeat = () => session.setLocalPlayerSeat(3, 'custom_omni');
+    const referee = session.getRefereeEngine();
+    const snapshot = session.getLatestMatchSnapshot();
+    const pose = session.resolveLivePose(3)!;
+    register();
+    await sameSeat();
+    expect(reload).not.toHaveBeenCalled();
+    files['physics/collision/base.stl'][0]++;
+    register();
+    await sameSeat();
+    expect(reload).toHaveBeenCalledOnce();
+    const manifest = JSON.parse(new TextDecoder().decode(files['robot.json']));
+    manifest.kinematics.canStrafe = !manifest.kinematics.canStrafe;
+    files['robot.json'] = utf8(JSON.stringify(manifest));
+    register();
+    await sameSeat();
+    expect(reload).toHaveBeenCalledTimes(2);
+    expect(session.resolveLivePose(3)).toEqual(pose);
+    expect(session.getRefereeEngine()).toBe(referee);
+    expect(session.getLatestMatchSnapshot().resetSequence).toBe(snapshot.resetSequence);
+    session.dispose();
   });
 
   it('registers a dropped custom robot .zip into WebLocalSession for immediate preview and driving', async () => {

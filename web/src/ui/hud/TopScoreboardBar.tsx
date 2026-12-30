@@ -26,6 +26,7 @@ import {
 import { ControlZoneStrip } from './ControlZoneStrip';
 import {
   computeAnchoredPos,
+  placeBesidePlayerMask,
   formatArenaPrimaryMetric,
   getStandbyStandardClockText,
   resolveFortressState,
@@ -50,6 +51,7 @@ import {
   type ValueEditorState,
 } from './scoreboard/ScoreboardPopovers';
 import { HOVER_POPUP_WIDTH } from './scoreboard/RobotHoverPopup';
+import { RefereeControls } from './scoreboard/RefereeControls';
 
 const HOVER_LEAVE_DELAY_MS = 180;
 
@@ -65,6 +67,7 @@ export interface TopScoreboardBarProps {
   notices?: readonly HudNoticeEntry[];
   membersByRobotId?: ReadonlyMap<number, ArenaHudMemberInfo>;
   collapsed: boolean;
+  controlsOnly?: boolean;
   onToggleCollapse: () => void;
   onAttachRobot?: (robotId: number) => void;
   onRefereeAction?: (action: string, targetRobotId?: number, value?: number) => void;
@@ -119,6 +122,7 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
   rttMs,
   membersByRobotId,
   collapsed,
+  controlsOnly = false,
   onToggleCollapse,
   onAttachRobot,
   onRefereeAction,
@@ -169,7 +173,13 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
 
   useEffect(() => {
     closeAllFloating();
-  }, [snapshot.arenaId, snapshot.resetSequence]);
+  }, [snapshot.arenaId, snapshot.resetSequence, canManageRoom, closeAllFloating]);
+
+  useEffect(() => {
+    if (!controlsOnly) return;
+    cancelHoverCloseTimer();
+    setHoverInfo(null);
+  }, [controlsOnly, cancelHoverCloseTimer]);
 
   useEffect(() => {
     if (!ctxMenu && !valEditor && !roundEditor) return;
@@ -295,15 +305,20 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
       ? Math.max(bounds.min, Math.min(bounds.max, parsed))
       : bounds.current;
     setValEditor((prev) => (prev ? { ...prev, draft: String(clamped) } : null));
-    onScoreEdit?.(valEditor.target, clamped);
-    if (!onScoreEdit && dispatchReferee) {
-      if (valEditor.target === 'red-gold') {
-        dispatchReferee('add-gold', 1, clamped - snapshot.redGold);
-      } else if (valEditor.target === 'blue-gold') {
-        dispatchReferee('add-gold', 2, clamped - snapshot.blueGold);
-      } else {
-        dispatchReferee(`set-${valEditor.target}`, undefined, clamped);
-      }
+    // The primary bar represents a different referee field on each arena.
+    // Both the scoreboard and the masked referee shortcuts share this editor.
+    const { target } = valEditor;
+    const primary = target === 'red-base-hp' || target === 'blue-base-hp';
+    const red = target === 'red-base-hp';
+    if (primary && snapshot.arenaId === 'rmul2027_1v1') {
+      const [{ robotId }] = red ? redRoster : blueRoster;
+      dispatchReferee?.('set-robot-hp', robotId, clamped);
+    } else {
+      const field = primary && is3v3 ? (red ? 'red-control' : 'blue-control') : target;
+      if (onScoreEdit) onScoreEdit(field, clamped);
+      else if (field === 'red-gold') dispatchReferee?.('add-gold', 1, clamped - snapshot.redGold);
+      else if (field === 'blue-gold') dispatchReferee?.('add-gold', 2, clamped - snapshot.blueGold);
+      else dispatchReferee?.(`set-${field}`, undefined, clamped);
     }
     if (closeAfter) setValEditor(null);
   };
@@ -376,17 +391,17 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
   return (
     // The bar owns the stacking context for all roster popovers, above the z-20 HUD docks.
     <div className="pointer-events-none fixed inset-x-0 top-0 z-[21] flex flex-col items-center">
-      {/* Top gradient scrim */}
-      <div
+      {!controlsOnly && <div
         className="pointer-events-none absolute inset-x-0 top-0"
         style={{
           height: Math.round(184 * hudScale),
           background:
             'linear-gradient(180deg, rgba(10,15,22,0.77) 0%, rgba(14,20,30,0.40) 58%, rgba(14,20,30,0) 100%)',
         }}
-      />
+      />}
 
       <TopScoreboardCornerChrome
+        controlsOnly={controlsOnly}
         snapshot={snapshot}
         clockText={clockText}
         renderStats={renderStats}
@@ -400,7 +415,17 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
       />
 
       {/* Main 2027 official top scoreboard (Row 1 unified horizontal axis centerY=40, total width ~1194px @ 1080p) */}
-      {!collapsed && (
+      {controlsOnly && canManageRoom && (
+        <RefereeControls
+          arenaId={snapshot.arenaId}
+          red={redRoster}
+          blue={blueRoster}
+          hudScale={hudScale}
+          onRobot={handleRosterRightClick}
+          onEdit={openValueEditorAt}
+        />
+      )}
+      {!controlsOnly && !collapsed && (
         <div
           className="relative z-20 flex w-max shrink-0 flex-col items-center gap-[10px]"
           style={{ transform: `scale(${hudScale})`, transformOrigin: 'top center' }}
@@ -423,7 +448,7 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
                 team="red"
                 metric={redMetric}
                 showInvincible={redBaseInvincible}
-                canEdit={canManageRoom}
+                canEdit={canManageRoom && !isFreeRoam}
                 onEdit={openValueEditorAt}
               />
 
@@ -449,7 +474,7 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
                 team="blue"
                 metric={blueMetric}
                 showInvincible={blueBaseInvincible}
-                canEdit={canManageRoom}
+                canEdit={canManageRoom && !isFreeRoam}
                 onEdit={openValueEditorAt}
               />
 
@@ -548,8 +573,12 @@ export const TopScoreboardBar = React.memo(function TopScoreboardBar({
         canManageRoom={canManageRoom}
         canInspectTelemetry={canInspectTelemetry}
         localRobotId={resolvedLocalRobotId}
-        hoverInfo={hoverInfo}
-        ctxMenu={ctxMenu}
+        hoverInfo={controlsOnly ? null : hoverInfo}
+        ctxMenu={controlsOnly && ctxMenu ? {
+          ...ctxMenu,
+          refereeOnly: true,
+          pos: placeBesidePlayerMask(ctxMenu.pos, ctxMenu.meta.team, window.innerWidth),
+        } : ctxMenu}
         valEditor={valEditor}
         roundEditor={roundEditor}
         onHoverPopupEnter={handleHoverPopupEnter}

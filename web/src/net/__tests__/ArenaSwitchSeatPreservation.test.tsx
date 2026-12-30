@@ -514,9 +514,10 @@ describe('Multiplayer Arena Switch — Host + Guests Seat Preservation & Sentry 
       const guest1State = bindGuestArenaSwitch(guest1Mgr, guest1Session, { robotId: 103, camMode: 2 });
       const guest2State = bindGuestArenaSwitch(guest2Mgr, guest2Session, { robotId: 104, camMode: 1 });
 
-      // 1) Switch 7V7 -> 3V3 with multiplayer default rules (allowManualSentryControl: false)!
-      const rules3v3 = getDefaultLobbyRulesForMode('rmul2027_3v3', true);
-      expect(rules3v3.allowManualSentryControl).toBe(false);
+      // 1) Switch 7V7 -> 3V3: default rules enable manual sentry, and explicit false still evicts sentry seats.
+      const defaultRules3v3 = getDefaultLobbyRulesForMode('rmul2027_3v3', true);
+      expect(defaultRules3v3.allowManualSentryControl).toBe(true);
+      const rules3v3 = { ...defaultRules3v3, allowManualSentryControl: false };
       expect(hostMgr.updateArena('rmul2027_3v3', undefined, rules3v3)).toBe(true);
       await settleAsync(120);
 

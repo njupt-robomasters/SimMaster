@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
+import { BottomLeftStatusPanel } from '../BottomLeftStatusPanel';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -49,6 +50,7 @@ import {
 import { HudConsole } from '@/ui/arena/HudConsole';
 import { OfficialMouseInputStrip } from '@/ui/arena/OfficialMouseInputStrip';
 import { BigMapOverlay } from '../overlays/BigMapOverlay';
+import { PowerRuneHudCluster } from '../overlays/PowerRuneHudCluster';
 import { SupplyExchangeModals } from '../overlays/SupplyExchangeModals';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -189,6 +191,8 @@ function createRecordingCanvasContext() {
     textBaseline: 'alphabetic',
     setTransform: vi.fn(),
     clearRect: vi.fn(),
+    rect: vi.fn(),
+    clip: vi.fn(),
     save: vi.fn(),
     restore: vi.fn(),
     translate: vi.fn(),
@@ -287,7 +291,128 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('refreshes large rune ring scores, group highlights and team colors during continuous fire', () => {
+  const render = (rings: number[], groups: number, blanking = false, blue = false) => {
+    const team = blue ? 'blue' : 'red';
+    const snapshot = makeSnapshot();
+    snapshot.rune = { ...snapshot.rune, isLarge: true, redStage: 1, blueStage: 1 };
+    return (
+      <PowerRuneHudCluster
+        snapshot={snapshot} robot={makeRobot({ team, robotId: blue ? 103 : 3 })}
+        viewerTeam={team} hudScale={1} externalHoldProgress={0}
+        largeRuneDetails={{ rings, groups, blanking, minimumRing: blue ? 4 : 1 }}
+      />
+    );
+  };
+  const pane = mountElement(render([], 0));
+  const table = pane.querySelector('[data-large-rune-table]')!;
+  const stroke = () => table.querySelector('svg path')?.getAttribute('stroke');
+  const initialColor = stroke();
+  act(() => mountedRoot!.render(render([9, 0], 0)));
+  expect(table.textContent).toContain('+9');
+  act(() => mountedRoot!.render(render([9, 7], 0)));
+  expect(table.textContent).toContain('8.0');
+  expect(table.textContent).toContain('+7');
+  act(() => mountedRoot!.render(render([9, 7], 1, true)));
+  const blanked = table.innerHTML;
+  act(() => mountedRoot!.render(render([9, 7], 1)));
+  expect(table.innerHTML).not.toBe(blanked);
+  act(() => mountedRoot!.render(render([9, 7], 1, false, true)));
+  expect(stroke()).not.toBe(initialColor);
+  expect(table.textContent).toContain('不可命中环数1 2 3');
+});
+
+it('refreshes the FPV log, chassis status and signal lights when their displayed values change', () => {
+  const render = (video: boolean, inCombat: boolean, message: string) => (
+    <BottomLeftStatusPanel
+      snapshot={makeSnapshot()} robot={makeRobot()}
+      moduleLinks={{ video }} outOfCombatSeconds={inCombat ? 5 : 0}
+      notices={[{ id: 1, timestamp24h: '06:40', tone: 'info', message }]}
+    />
+  );
+  const pane = mountElement(render(true, false, '补给'));
+  const link = () => pane.querySelector('[data-module-item="video"]')?.getAttribute('data-module-online');
+  expect(link()).toBe('true');
+  expect(pane.querySelector('[data-combat-crossed-swords]')).toBeNull();
+  expect(pane.querySelector('[data-sys-ticker]')?.textContent).toContain('补给');
+  act(() => mountedRoot!.render(render(false, true, '战斗')));
+  expect(link()).toBe('false');
+  expect(pane.querySelector('[data-combat-crossed-swords]')).not.toBeNull();
+  expect(pane.querySelector('[data-sys-ticker]')?.textContent).toContain('战斗');
+});
+
 describe('FPV Right-Flank Reticle Telemetry Box Parity (HeatReticleCanvas)', () => {
+  it('limits heat ticks to the reticle, repaints changed telemetry and restores a full frame on resize', () => {
+    const { ctx, texts } = createRecordingCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
+    const listen = vi.spyOn(window, 'addEventListener');
+    const render = (heat: number, ammo = 99, reserve = 0) => (
+      <HeatReticleCanvas
+        visible robot={makeRobot({ currentHeat: heat, heatLimit: 100, ammoRemaining: ammo, ammoReserve: reserve })}
+        muzzleSpeedMps={24}
+      />
+    );
+    const canvas = mountElement(render(0)).querySelector('canvas')!;
+    const clear = vi.mocked(ctx.clearRect);
+    expect(clear).toHaveBeenCalledWith(0, 0, canvas.width, canvas.height);
+    const resizeListeners = () => listen.mock.calls.filter(([event]) => String(event) === 'resize').length;
+    const initialListeners = resizeListeners();
+    const layout = vi.spyOn(canvas, 'clientWidth', 'get');
+    clear.mockClear();
+    texts.length = 0;
+    for (const heat of [10, 9, 8, 60, 85, 0]) act(() => mountedRoot!.render(render(heat)));
+    expect(clear).toHaveBeenCalledTimes(6);
+    expect(ctx.clip).toHaveBeenCalledTimes(6);
+    for (const [x, y, width, height] of clear.mock.calls) {
+      expect([x, y, width, height].every(Number.isInteger)).toBe(true);
+      expect(width).toBeLessThan(canvas.width / 4);
+      expect(height).toBeLessThan(canvas.height / 3);
+    }
+    expect(texts).toHaveLength(0);
+    expect(layout).not.toHaveBeenCalled();
+    expect(resizeListeners()).toBe(initialListeners);
+
+    for (const [ammo, reserve] of [[98, 0], [98, 12], [97, 0]]) {
+      clear.mockClear();
+      texts.length = 0;
+      act(() => mountedRoot!.render(render(20, ammo, reserve)));
+      expect(clear).toHaveBeenCalledTimes(2);
+      expect(texts.map((row) => row.text)).toContain(String(ammo));
+      expect(texts.at(-1)?.text).toBe(reserve ? '+' + reserve : String(ammo));
+    }
+    texts.length = 0;
+    layout.mockReturnValue(1201);
+    act(() => { window.dispatchEvent(new Event('resize')); });
+    expect(layout).toHaveBeenCalled();
+    expect(canvas.width).toBe(Math.round(1201 * Math.min(window.devicePixelRatio || 1, 2)));
+    expect(clear).toHaveBeenLastCalledWith(0, 0, canvas.width, canvas.height);
+    expect(texts.at(-1)?.text).toBe('97');
+    expect(vi.mocked(ctx.save).mock.calls.length).toBe(vi.mocked(ctx.restore).mock.calls.length);
+  });
+
+  it.each([1, 101])('repaints at 16.5001 even when the displayed text remains 16.5 for hero %i', (robotId) => {
+    const recorder = createRecordingCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(recorder.ctx as never);
+    const hero = makeRobot({ robotId });
+    const render = (muzzleSpeedMps: number, robot = hero) =>
+      <HeatReticleCanvas robot={robot} muzzleSpeedMps={muzzleSpeedMps} visible showOuterArcs />;
+    mountElement(render(16.5));
+    expect(recorder.texts[1]).toMatchObject({ text: '16.5', fillStyle: RETICLE_VALUE_COLOR });
+    for (const [speed, unit, color] of [
+      [16.5001, hero, RETICLE_ALERT_COLOR],
+      [16.5, hero, RETICLE_VALUE_COLOR],
+      [17, hero, RETICLE_ALERT_COLOR],
+      [17, makeRobot(), RETICLE_VALUE_COLOR],
+      [17, makeRobot({ launcherCaliberMm: 42 }), RETICLE_ALERT_COLOR],
+      [25, makeRobot(), RETICLE_VALUE_COLOR],
+      [25.0001, makeRobot(), RETICLE_ALERT_COLOR],
+    ] as const) {
+      recorder.texts.length = 0;
+      act(() => mountedRoot!.render(render(speed, unit)));
+      expect(recorder.texts[1]).toMatchObject({ text: speed.toFixed(1), fillStyle: color });
+    }
+  });
+
   it('computes exact concave left edge strictly outside outer ellipse and symmetric 4-row vs 5-row layouts', () => {
     const cx = 960;
     const cy = 540;
@@ -511,7 +636,7 @@ describe('Bottom-Right Minimap & Stacked Console / Input Strip Flush Alignment',
       React.createElement(MinimapOverlay, {
         snapshot: snap,
         viewerTeam: 'red',
-        minimapVisibility: 0,
+        minimapVisibility: 1,
         robots: [],
         hudScale: 1,
         rightDockSlot: React.createElement(HudConsole, { defaultTab: 'referee' }),
@@ -538,7 +663,7 @@ describe('Bottom-Right Minimap & Stacked Console / Input Strip Flush Alignment',
       React.createElement(MinimapOverlay, {
         snapshot: snap,
         viewerTeam: 'red',
-        minimapVisibility: 0,
+        minimapVisibility: 1,
         robots: [],
         hudScale: scale720,
         showMouseStrip: true,

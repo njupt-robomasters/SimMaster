@@ -275,7 +275,7 @@ export function didRayTracingStartupSucceed(input: {
   activeRenderBackendId: RenderBackendId;
 }): boolean {
   return (
-    input.activeRenderBackendId === 'render-shm' ||
+    input.activeRenderBackendId === 'render-shm' &&
     Boolean(input.renderStatus?.running && input.renderStatus.startupStage === 'ready')
   );
 }
@@ -296,18 +296,21 @@ export function resolveRtStartupStageText(
   const current =
     typeof status?.startupCurrent === 'number' &&
     Number.isFinite(status.startupCurrent) &&
-    status.startupCurrent > 0
+    status.startupCurrent >= 0
       ? Math.trunc(status.startupCurrent)
-      : 0;
+      : null;
   const total =
     typeof status?.startupTotal === 'number' &&
     Number.isFinite(status.startupTotal) &&
     status.startupTotal > 0
       ? Math.trunc(status.startupTotal)
       : 0;
-  const hasCount = current > 0 && total > 0;
+  const hasCount = current !== null && total > 0;
 
-  if (stage === 'shaders' || stage === 'compile_shaders' || stage === 'first_frame') {
+  if (stage === 'first_frame') {
+    return t('web.render.rtStartup.stage.firstFrame');
+  }
+  if (stage === 'shaders' || stage === 'compile_shaders') {
     return hasCount
       ? t('web.render.rtStartup.stage.shadersCount', Math.min(current, total), total)
       : t('web.render.rtStartup.stage.shaders');

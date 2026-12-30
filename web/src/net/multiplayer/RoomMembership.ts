@@ -10,12 +10,40 @@ const MAX_DEPARTED = 128;
 export class RoomMembership {
   private readonly departed = new Map<string, { isAdmin: boolean; expiresAtMs: number }>();
   private readonly kicked = new Set<string>();
+  private readonly replaced = new Map<string, string>();
+  private readonly shotSequences = new Map<number, number>();
 
   constructor(private readonly now: () => number = Date.now) {}
 
   clear(): void {
     this.departed.clear();
     this.kicked.clear();
+    this.replaced.clear();
+    this.shotSequences.clear();
+  }
+
+  lastShotSequence(joinSeq: number): number {
+    return this.shotSequences.get(joinSeq) ?? 0;
+  }
+
+  recordShot(joinSeq: number | undefined, shotId: number): void {
+    if (!joinSeq || (shotId >>> 16) !== (joinSeq & 0xffff)) return;
+    this.advanceShotSequence(joinSeq, shotId & 0xffff);
+  }
+
+  private advanceShotSequence(joinSeq: number, seq: number): void {
+    const previous = this.lastShotSequence(joinSeq);
+    // Ch2 is unordered. Compare forward distance on the 1..65535 ring, skipping zero.
+    if (!seq || (previous && (seq - previous + 0xffff) % 0xffff > 0x7fff)) return;
+    this.shotSequences.set(joinSeq, seq);
+  }
+
+  private pruneShots(members: readonly RoomMemberView[]): void {
+    if (!this.shotSequences.size) return;
+    const active = new Set(members.filter(m => m?.isVerifiedIdentity).map(m => m.joinSeq));
+    for (const seq of this.shotSequences.keys()) {
+      if (!active.has(seq)) this.shotSequences.delete(seq);
+    }
   }
 
   remember(member?: RoomMemberView): void {
@@ -29,6 +57,20 @@ export class RoomMembership {
       isAdmin: member.isAdmin && !member.isOwner && !member.isActingHost,
       expiresAtMs: this.now() + RETENTION_MS,
     });
+  }
+
+  replace(peerId: string, publicPlayerId: string): void {
+    if (!peerId || !publicPlayerId) return;
+    if (this.replaced.size >= MAX_DEPARTED) this.replaced.delete(this.replaced.keys().next().value!);
+    this.replaced.set(peerId, publicPlayerId);
+  }
+
+  reclaim(peerId: string): void {
+    this.replaced.delete(peerId);
+  }
+
+  isReplaced(peerId: string, uid: string): boolean {
+    return this.replaced.get(peerId) === uid;
   }
 
   kick(publicPlayerId: string): void {
@@ -56,7 +98,7 @@ export class RoomMembership {
     return Boolean(resuming && record?.isAdmin && record.expiresAtMs > this.now());
   }
 
-  capture(): MembershipSnapshot | undefined {
+  capture(members: readonly RoomMemberView[]): MembershipSnapshot | undefined {
     const now = this.now();
     const departed: MembershipSnapshot['departed'] = [];
     for (const [publicPlayerId, record] of this.departed) {
@@ -64,13 +106,35 @@ export class RoomMembership {
       if (remainingMs <= 0) this.departed.delete(publicPlayerId);
       else departed.push({ publicPlayerId, isAdmin: record.isAdmin, remainingMs });
     }
-    if (!departed.length && !this.kicked.size) return undefined;
-    return { departed, kicked: Array.from(this.kicked) };
+    this.pruneShots(members);
+    if (!departed.length && !this.kicked.size && !this.replaced.size && !this.shotSequences.size) return undefined;
+    return {
+      departed, kicked: [...this.kicked],
+      ...(this.replaced.size ? { replaced: [...this.replaced] } : {}),
+      ...(this.shotSequences.size ? { shotSequences: [...this.shotSequences] } : {}),
+    };
   }
 
-  restore(snapshot: MembershipSnapshot | undefined): void {
+  restore(snapshot: MembershipSnapshot | undefined, members: readonly RoomMemberView[]): void {
     this.departed.clear();
+    this.replaced.clear();
+    // A local shot or a host-relayed Ch2 event may already be newer than the ordered Ch3 snapshot.
+    if (Array.isArray(snapshot?.shotSequences)) {
+      for (const pair of snapshot.shotSequences.slice(-MAX_DEPARTED)) {
+        if (!Array.isArray(pair)) continue;
+        const [joinSeq, seq] = pair;
+        if (Number.isSafeInteger(joinSeq) && joinSeq > 0 && Number.isInteger(seq) && seq > 0 && seq <= 0xffff) {
+          this.advanceShotSequence(joinSeq, seq);
+        }
+      }
+    }
+    this.pruneShots(members);
     if (!snapshot) return;
+    if (Array.isArray(snapshot.replaced)) {
+      for (const pair of snapshot.replaced.slice(-MAX_DEPARTED)) {
+        if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string') this.replace(pair[0], pair[1]);
+      }
+    }
     if (Array.isArray(snapshot.kicked)) {
       for (const id of snapshot.kicked) {
         if (typeof id === 'string' && id) this.kicked.add(id);
@@ -100,14 +164,14 @@ interface AdmissionContext {
 }
 
 /** Run at Hello and again after asynchronous verification, before releasing any stale peer. */
-export function checkAdmission(ctx: AdmissionContext, peerId: string, publicId: string, resumeRoomId?: string) {
+export function checkAdmission(ctx: AdmissionContext, peerId: string, publicId: string, resumeRoomId?: string, replacing = false) {
   if (resumeRoomId && resumeRoomId !== ctx.roomId) return JoinRejectCode.ROOM_CHANGED;
   if (ctx.membership.isKicked(publicId)) return JoinRejectCode.MEMBERSHIP_ENDED;
   const verified = ctx.members.filter((m) => m.isVerifiedIdentity);
   if (verified.some((m) => m.peerId === peerId && m.publicPlayerId === publicId)) return JoinRejectCode.NONE;
   const previous = verified.find((m) => m.publicPlayerId === publicId);
   const original = publicId === ctx.originalHostPublicId;
-  const returning = resumeRoomId && (previous || original || ctx.membership.hasDeparted(publicId));
+  const returning = (replacing && previous) || (resumeRoomId && (previous || original || ctx.membership.hasDeparted(publicId)));
   if (!ctx.allowJoin && !returning) return JoinRejectCode.ROOM_LOCKED;
   const count = verified.filter((m) => m.isOnline && m !== previous).length;
   if (ctx.maxMembers > 0 && count >= ctx.maxMembers && !(returning && original)) return JoinRejectCode.ROOM_LOCKED;

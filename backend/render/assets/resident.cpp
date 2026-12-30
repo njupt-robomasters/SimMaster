@@ -1,11 +1,11 @@
 #include "asset_io.hpp"
 #include "logger.hpp"
 #include "gltf_io.hpp"
-#include "json.hpp"
+#include "robot_manifest.hpp"
+#include "robot_finish.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <limits>
@@ -24,86 +24,7 @@ using namespace render::asset_io;
 namespace {
 using render::json::Value;
 
-Value readManifest(const fs::path &path) {
-    std::ifstream input(path, std::ios::binary);
-    if (!input) throw std::runtime_error("Missing manifest: " + path.u8string());
-    std::ostringstream text;
-    text << input.rdbuf();
-    return render::json::parse(text.str());
-}
-
-const Value &field(const Value &object, const char *key) {
-    static const Value empty;
-    const auto *v = object.find(key);
-    return v ? *v : empty;
-}
-
-bool isInside(const fs::path &root, const fs::path &candidate) {
-    const auto relative = fs::weakly_canonical(candidate).lexically_relative(fs::weakly_canonical(root));
-    return !relative.empty() && *relative.begin() != "..";
-}
-
-fs::path packageFile(const fs::path &folder, const std::string &name) {
-    const auto path = render::pathFromUtf8(name);
-    if (name.empty() || name.find_first_of(":\\") != std::string::npos || path.has_root_path() ||
-        std::find(path.begin(), path.end(), "..") != path.end() || !isInside(folder, folder / path))
-        throw std::runtime_error("Invalid relative robot asset path: " + name);
-    if (!fs::is_regular_file(folder / path)) throw std::runtime_error("Missing robot asset: " + name);
-    return folder / path;
-}
-
-// Parses MuJoCo <body name="..." pos="x y z"> pivots (converted Z-up -> glTF Y-up) so
-// KHR_mesh_quantization leaf nodes that folded bounding-box offsets into node.translation
-// preserve their exact mechanical joint pivot.
-std::map<std::string, std::array<float, 3>> readRobotXmlPivots(const fs::path &folder, const Value &profile) {
-    std::map<std::string, std::array<float, 3>> pivots;
-    const auto &physVal = field(profile, "physicsPath");
-    if (!physVal.isString() || physVal.asString().empty()) return pivots;
-    fs::path xmlPath;
-    try {
-        xmlPath = packageFile(folder, physVal.asString());
-    } catch (...) {
-        return pivots;
-    }
-    std::ifstream input(xmlPath, std::ios::binary);
-    if (!input) return pivots;
-    std::ostringstream ss;
-    ss << input.rdbuf();
-    const std::string xml = ss.str();
-
-    static const std::regex kBodyRe(R"(<body\b([^>]*?)>)");
-    static const std::regex kNameRe(R"(\bname\s*=\s*["']([^"']+)["'])");
-    static const std::regex kPosRe(R"(\bpos\s*=\s*["']([^"']+)["'])");
-    for (std::sregex_iterator it(xml.begin(), xml.end(), kBodyRe), end; it != end; ++it) {
-        const std::string attrs = (*it)[1].str();
-        std::smatch nm, pm;
-        if (!std::regex_search(attrs, nm, kNameRe) || !std::regex_search(attrs, pm, kPosRe)) continue;
-        std::istringstream ps(pm[1].str());
-        float x = 0.f, y = 0.f, z = 0.f;
-        if (ps >> x >> y >> z) {
-            // MuJoCo Z-up -> glTF Y-up: (x, y, z) -> (x, z, -y)
-            pivots[nm[1].str()] = {x, z, -y};
-        }
-    }
-    return pivots;
-}
-
-void bindNode(const Value &profile, const Value &slots, RobotNodeAsset &node) {
-    const auto &links = field(slots, "links");
-    const auto *entry = links.find(node.name);
-    if (!entry) return;
-    const auto &joint = field(*entry, "joint").asString();
-    const auto &axis = field(*entry, "axis").asArray();
-    const auto &sync = field(profile, "syncJoints").asArray();
-    const auto found = std::find_if(sync.begin(), sync.end(), [&](const Value &v) { return v.asString() == joint; });
-    if (found == sync.end() || axis.size() != 3) throw std::runtime_error("Invalid joint: " + joint);
-    node.jointIndex = static_cast<int>(found - sync.begin());
-    for (int i = 0; i < 3; ++i) node.axis[i] = static_cast<float>(axis[i].asDouble());
-    node.jointScale = static_cast<float>(field(*entry, "scale").asDouble(1));
-    node.restValue = static_cast<float>(field(*entry, "rest").asDouble());
-    node.slide = field(*entry, "slide").asBool();
-    node.hideInFpv = node.name == field(field(field(profile, "mounts"), "fpv"), "mountLink").asString();
-}
+using namespace render::rig;
 
 // One vertex/index allocation and one material table back every resident profile.
 struct RobotReader {
@@ -141,9 +62,9 @@ void RobotReader::add(const fs::path &folder) {
         if (!img)
             return fallbackTexIdx;
         if (img->uri) {
-            const auto resolvedPath = resolveImageUriPath(file.parent_path(), img->uri);
+            const auto resolvedPath = resolveImageUriPath(folder.parent_path().parent_path(), file.parent_path(), img->uri);
             const auto stickerDir = folder.parent_path().parent_path() / "images" / "stickers";
-            if (!isInside(folder, resolvedPath) && !isInside(stickerDir, resolvedPath))
+            if (!render::isAssetPath(folder, resolvedPath) && !render::isAssetPath(stickerDir, resolvedPath))
                 throw std::runtime_error("Robot texture outside package: " + resolvedPath.u8string());
             std::error_code ec;
             if (!fs::is_regular_file(resolvedPath, ec))
@@ -175,8 +96,7 @@ void RobotReader::add(const fs::path &folder) {
     if (cgltf_parse_file(&options, name.c_str(), &parsed) != cgltf_result_success)
         throw std::runtime_error("Cannot open robot GLB: " + name);
     std::unique_ptr<cgltf_data, decltype(&cgltf_free)> document(parsed, cgltf_free);
-    for (size_t i = 0; i < parsed->buffers_count; ++i)
-        if (parsed->buffers[i].uri) throw std::runtime_error("External GLB buffer in robot: " + id);
+    requireEmbeddedGeometry(parsed);
     if (cgltf_load_buffers(&options, parsed, name.c_str()) != cgltf_result_success)
         throw std::runtime_error("Invalid robot GLB: " + name);
     decodeMeshoptBuffers(parsed);
@@ -202,18 +122,23 @@ void RobotReader::add(const fs::path &folder) {
         if (group == "armor_led") m.animation[1] = 17.f;
         else if (group == "health_bar") m.animation[1] = 19.f;
         else if (group == "aux_led") m.animation[1] = 20.f;
-        else if (group == "plate") m.animation[2] = 1.f;
-        else if (group == "cnc") m.animation[2] = 2.f;
         else if (group == "sticker") m.animation[2] = 3.f;
+        else m.animation[2] = static_cast<float>(robotFinish(group));
         if (m.animation[2] != 0.f) m.animation[3] = -1.f;
-        // Rubber keeps the package's base colour, roughness and metalness.
-        if (group == "rubber") m.animation[2] = 4.f;
         m.alphaBlend = src.alpha_mode == cgltf_alpha_mode_blend;
         if (!m.alphaBlend) m.base[3] = 1.f;
         m.maps = {loadTexForFile(p.base_color_texture, true, defaultWhiteTex),
                   loadTexForFile(src.normal_texture, false, defaultFlatNormalTex),
                   loadTexForFile(p.metallic_roughness_texture, false, defaultNeutralMrTex), 0};
         m.maps[3] = src.emissive_texture.texture ? loadTexForFile(src.emissive_texture, true, defaultWhiteTex) : m.maps[0];
+        if (const auto *rubber = robotRubber(group)) {
+            m.animation[2] = 4.f;
+            m.base = *rubber;
+            m.factors = {rubberRoughness, 0.f, 0.f, 0.f};
+            m.emission = {};
+            m.maps = {defaultWhiteTex, defaultFlatNormalTex, defaultNeutralMrTex, defaultWhiteTex};
+            m.alphaBlend = false;
+        }
         materials.push_back(m);
     }
 
@@ -401,11 +326,7 @@ void RobotReader::add(const fs::path &folder) {
 void RobotGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const fs::path &root,
                          const LoadProgressCallback &onProgress) {
     std::vector<fs::path> folders;
-    if (const auto *configured = std::getenv("SIMMASTER_ROBOT_MANIFESTS")) {
-        // Hosted sessions use exactly the host's validated and sorted, overlay-aware catalog.
-        const auto directories = render::json::parse(configured);
-        for (const auto &item : directories.asArray()) folders.push_back(render::pathFromUtf8(item.asString()));
-    } else if (fs::is_directory(root)) {
+    if (fs::is_directory(root)) {
         for (const auto &p : fs::directory_iterator(root))
             if (fs::is_regular_file(p.path() / "robot.json")) folders.push_back(p.path());
         std::sort(folders.begin(), folders.end());
@@ -466,7 +387,7 @@ void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
         if (!img)
             return fallbackTexIdx;
         if (img->uri) {
-            const auto resolvedPath = resolveImageUriPath(file.parent_path(), img->uri);
+            const auto resolvedPath = resolveImageUriPath(file.parent_path().parent_path().parent_path(), file.parent_path(), img->uri);
             std::error_code ec;
             if (!fs::is_regular_file(resolvedPath, ec))
                 return fallbackTexIdx;
@@ -493,6 +414,7 @@ void VenueGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
     if (cgltf_parse_file(&options, name.c_str(), &parsed) != cgltf_result_success)
         throw std::runtime_error("Cannot open venue GLB: " + name);
     std::unique_ptr<cgltf_data, decltype(&cgltf_free)> document(parsed, cgltf_free);
+    requireEmbeddedGeometry(parsed);
     if (cgltf_load_buffers(&options, parsed, name.c_str()) != cgltf_result_success)
         throw std::runtime_error("Invalid venue GLB: " + name);
     decodeMeshoptBuffers(parsed);
@@ -610,8 +532,5 @@ SharedRenderAssets::SharedRenderAssets(IRenderDevice *device, IDeviceContext *co
 
     robot.load(device, context, robotRoot, onProgress);
 
-    fs::path hdrPath = studio / "env.hdr";
-    if (!fs::is_regular_file(hdrPath)) hdrPath = arenaDir / "env.hdr";
-    if (!fs::is_regular_file(hdrPath)) hdrPath = arenaDir / "stadium.hdr";
-    environment = loadImage(device, context, hdrPath, false, true);
+    environment = loadImage(device, context, render::asset_io::environmentPath(arenaDir), false, true);
 }

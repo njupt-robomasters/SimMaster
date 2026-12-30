@@ -292,11 +292,6 @@ void PanelState::applyJson(const json::Value &obj, bool hwRtSupported) {
         const int raw = v->isString() ? std::atoi(v->asString().c_str()) : v->asInt(targetFps);
         // Render-3.4 / UI-1.7: Official 3-tier FPS (30 / 60 / 120) with smooth legacy migration.
         targetFps = (raw <= 0) ? 60 : (raw <= 45) ? 30 : (raw <= 90) ? 60 : 120;
-        if (!obj.find("paceFps")) paceFps = 0;
-    }
-    if (auto *v = obj.find("paceFps")) {
-        const int raw = v->asInt(0);
-        paceFps = raw >= 24 ? std::clamp(raw, 24, 360) : 0;
     }
     if (auto *v = obj.find("vsync")) vsync = v->asBool(vsync);
     if (auto *v = obj.find("venue")) venue = (v->asString() == "none") ? 1 : 0;

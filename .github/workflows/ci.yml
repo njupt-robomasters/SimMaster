@@ -2,16 +2,15 @@ name: CI
 
 on:
   push:
-    branches:
-      - '**'
+    branches: [master]
   pull_request:
-    branches:
-      - main
-      - master
+    branches: [master]
+    # Read package-preview on each revision. Other label edits must never cancel the running gate.
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -22,115 +21,153 @@ jobs:
     name: Detect changed scopes
     timeout-minutes: 5
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     outputs:
-      mcu: ${{ steps.mode.outputs.mcu }}
-      web: ${{ steps.mode.outputs.web }}
-      engine: ${{ steps.mode.outputs.engine }}
-      render: ${{ steps.mode.outputs.render }}
+      web: ${{ steps.plan.outputs.web }}
+      engine: ${{ steps.plan.outputs.engine }}
+      render: ${{ steps.plan.outputs.render }}
+      mcu: ${{ steps.plan.outputs.mcu }}
+      packages: ${{ steps.plan.outputs.packages }}
+      preview: ${{ steps.plan.outputs.preview }}
+      comment: ${{ steps.plan.outputs.comment }}
+      tree: ${{ steps.plan.outputs.tree }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Filter changed paths
-        id: filter
-        if: github.event_name != 'workflow_dispatch'
-        uses: dorny/paths-filter@v3
+      - uses: actions/setup-node@v4
         with:
-          filters: |
-            mcu:
-              - 'backend/qemu-mcu/**'
-              - 'backend/SimMaster.Core/Boards/**'
-              - 'backend/SimMaster.Mcu*/**'
-              - 'backend/SimMaster.RenodePlugins/**'
-              - 'scripts/*qemu*.mjs'
-              - 'scripts/*mcu*.mjs'
-              - 'scripts/__tests__/qemu-*.mjs'
-              - '.github/workflows/_package-desktop.yml'
-              - '.github/workflows/ci.yml'
-            web:
-              - 'web/**'
-              - '!web/**/*.md'
-              - 'desktop/**'
-              - '!desktop/**/*.md'
-              - 'scripts/**'
-              - '!scripts/**/*.md'
-              - 'assets/**'
-              - 'proto/**'
-              - 'functions/**'
-              - 'package.json'
-              - 'pnpm-lock.yaml'
-              - 'pnpm-workspace.yaml'
-              - '.npmrc'
-              - 'SimMaster.ps1'
-              - 'SimMaster.sh'
-              - 'THIRD-PARTY-LICENSES.md'
-              - '.github/workflows/ci.yml'
-              - '.github/workflows/_build-web.yml'
-            engine:
-              - 'backend/**'
-              - '!backend/render/**'
-              - '!backend/**/*.md'
-              - 'proto/**'
-              - 'scripts/build-engine.mjs'
-              - 'scripts/ci-check.mjs'
-              - '.github/workflows/ci.yml'
-              - '.github/workflows/_build-engine.yml'
-            render:
-              - 'backend/render/**'
-              - '!backend/render/**/*.md'
-              - 'scripts/build-render.mjs'
-              - 'scripts/ci-check.mjs'
-              - '.github/workflows/ci.yml'
-              - '.github/workflows/_build-render.yml'
+          node-version: '22'
 
-      - name: Resolve active CI jobs
-        id: mode
-        shell: bash
-        run: |
-          # A board or wire change needs real native executables in both packages.
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ steps.filter.outputs.mcu }}" = true ]; then
-            echo "mcu=true" >> "$GITHUB_OUTPUT"
-            echo "web=true" >> "$GITHUB_OUTPUT"
-            echo "engine=true" >> "$GITHUB_OUTPUT"
-            echo "render=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "mcu=false" >> "$GITHUB_OUTPUT"
-            echo "web=${{ steps.filter.outputs.web || 'false' }}" >> "$GITHUB_OUTPUT"
-            echo "engine=${{ steps.filter.outputs.engine || 'false' }}" >> "$GITHUB_OUTPUT"
-            echo "render=${{ steps.filter.outputs.render || 'false' }}" >> "$GITHUB_OUTPUT"
-          fi
+      - name: Resolve changed paths and package dependencies
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        run: node scripts/ci-path-filter.mjs
 
-  web-and-desktop-ci:
-    name: Web & Desktop
+  web:
     needs: changes
     if: needs.changes.outputs.web == 'true'
     uses: ./.github/workflows/_build-web.yml
     with:
-      run_tests: true
-      upload_artifact: ${{ needs.changes.outputs.mcu == 'true' }}
+      upload_artifact: ${{ needs.changes.outputs.packages == 'true' || needs.changes.outputs.preview == 'true' }}
+      vite_enable_cf_turn: ${{ vars.VITE_ENABLE_CF_TURN == 'true' && 'true' || 'false' }}
 
-  engine-ci:
-    name: Engine .NET 8
-    needs: changes
-    if: needs.changes.outputs.engine == 'true'
-    uses: ./.github/workflows/_build-engine.yml
+  native:
+    needs: [changes, web]
+    if: >-
+      !cancelled() && needs.changes.result == 'success' &&
+      (needs.changes.outputs.engine == 'true' || needs.changes.outputs.render == 'true') &&
+      (needs.changes.outputs.packages != 'true' || needs.web.result == 'success')
+    uses: ./.github/workflows/_build-native.yml
     with:
-      upload_artifact: ${{ needs.changes.outputs.mcu == 'true' }}
+      engine: ${{ needs.changes.outputs.engine == 'true' }}
+      render: ${{ needs.changes.outputs.render == 'true' }}
+      mcu: ${{ needs.changes.outputs.mcu == 'true' }}
+      packages: ${{ needs.changes.outputs.packages == 'true' }}
+      version: ${{ needs.web.outputs.version }}
+      retention_days: 3
 
-  render-ci:
-    name: Render C++17
-    needs: changes
-    if: needs.changes.outputs.render == 'true'
-    uses: ./.github/workflows/_build-render.yml
+  preview:
+    needs: [changes, web]
+    if: needs.changes.outputs.preview == 'true'
+    uses: ./.github/workflows/_preview-web.yml
     with:
-      upload_artifact: ${{ needs.changes.outputs.mcu == 'true' }}
+      version: ${{ needs.web.outputs.version }}
+      vite_enable_cf_turn: ${{ vars.VITE_ENABLE_CF_TURN == 'true' && 'true' || 'false' }}
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
-  mcu-packages:
-    name: Native MCU and Desktop
-    needs: [changes, web-and-desktop-ci, engine-ci, render-ci]
-    if: needs.changes.outputs.mcu == 'true'
-    uses: ./.github/workflows/_package-desktop.yml
-    with:
-      with_qemu: true
+  comment:
+    name: Update PR preview
+    needs: [changes, preview]
+    if: >-
+      !cancelled() && needs.changes.outputs.comment == 'true' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@v7
+        env:
+          PREVIEW_URL: ${{ needs.preview.outputs.url }}
+          HAS_WEB: ${{ needs.changes.outputs.preview }}
+          HAS_PACKAGES: ${{ needs.changes.outputs.packages }}
+        with:
+          script: |
+            const marker = '<!-- simmaster-pr-preview -->';
+            const { owner, repo } = context.repo;
+            const { number, head } = context.payload.pull_request;
+            const current = await github.rest.pulls.get({ owner, repo, pull_number: number });
+            if (current.data.head.sha !== head.sha) return;
+            const run = process.env.GITHUB_SERVER_URL + '/' + owner + '/' + repo + '/actions/runs/' + context.runId;
+            const lines = [marker, '### PR Preview', '', 'Commit `' + head.sha.slice(0, 7) + '`', ''];
+            const origin = process.env.HAS_WEB === 'true' && process.env.PREVIEW_URL;
+            if (origin && !/^https:\/\/[0-9a-f]{8,}\.[a-z0-9-]+\.pages\.dev$/.test(origin)) {
+              throw new Error('Expected an immutable Cloudflare Pages origin');
+            }
+            if (process.env.HAS_WEB === 'true') {
+              lines.push('- Web · ' + (origin || '[Deployment failed](' + run + ')'));
+            }
+            if (process.env.HAS_PACKAGES === 'true') {
+              lines.push('- Desktop & Engine · Windows, Linux, macOS arm64 · [Build status and ZIPs](' + run + '#artifacts) (3 days)');
+            }
+            if (origin) {
+              lines.push('', 'If you trust this preview, start the standalone Engine from its extracted folder.', '',
+                '- Windows · `.\\SimMaster.Engine.exe --allow-origin ' + origin + '`',
+                '- macOS / Linux · `./SimMaster.Engine --allow-origin ' + origin + '`');
+            }
+            const body = lines.join('\n');
+            const issue = { owner, repo, issue_number: number };
+            const comments = await github.paginate(github.rest.issues.listComments, { ...issue, per_page: 100 });
+            const existing = comments.find(c => c.user?.login === 'github-actions[bot]' && c.body?.includes(marker));
+            if (existing) await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            else await github.rest.issues.createComment({ ...issue, body });
+
+  gate:
+    name: CI Gate
+    needs: [changes, web, native, preview, comment]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every selected job to succeed, including dependencies
+        uses: actions/github-script@v7
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        with:
+          script: |
+            const jobs = JSON.parse(process.env.RESULTS);
+            const plan = jobs.changes.outputs;
+            for (const key of ['web', 'engine', 'render', 'mcu', 'packages', 'preview', 'comment']) {
+              if (!['true', 'false'].includes(plan[key])) core.setFailed('Missing or invalid plan output: ' + key);
+            }
+            const required = {
+              changes: true, web: plan.web === 'true',
+              native: plan.engine === 'true' || plan.render === 'true',
+              preview: plan.preview === 'true', comment: plan.comment === 'true',
+            };
+            for (const [id, enabled] of Object.entries(required)) {
+              const expected = enabled ? 'success' : 'skipped';
+              if (jobs[id].result !== expected) core.setFailed(id + ' ' + jobs[id].result + ', expected ' + expected);
+            }
+
+      - name: Record the checked merge tree
+        if: github.event_name == 'pull_request' && needs.changes.outputs.packages == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          TREE: ${{ needs.changes.outputs.tree }}
+        run: echo "$TREE" > checked-tree.txt
+
+      - name: Identify verified packages on a later master push
+        if: github.event_name == 'pull_request' && needs.changes.outputs.packages == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-packages-${{ needs.changes.outputs.tree }}
+          path: checked-tree.txt
+          if-no-files-found: error

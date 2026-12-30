@@ -273,14 +273,20 @@ export class AssetStorage {
     }
   }
 
-  private readAllRecords(): Promise<CachedAssetRecord[]> {
+  private readAllRecords(waitForCommit = false): Promise<CachedAssetRecord[]> {
     return new Promise((resolve, reject) => {
       const tx = this.db!.transaction(STORE_ASSETS, 'readonly');
       const store = tx.objectStore(STORE_ASSETS);
       tx.onabort = () => reject(tx.error ?? new Error('IDB meta scan transaction aborted'));
+      // A successful request can still be followed by an aborted transaction.
+      const finish = (records: CachedAssetRecord[]) => {
+        if (waitForCommit) tx.oncomplete = () => resolve(records);
+        else resolve(records);
+      };
+      tx.onerror = () => reject(tx.error ?? new Error('IDB meta scan failed'));
       if (typeof store.getAll === 'function') {
         const req = store.getAll();
-        req.onsuccess = () => resolve(req.result);
+        req.onsuccess = () => finish(req.result);
         req.onerror = () => reject(req.error);
         return;
       }
@@ -288,7 +294,7 @@ export class AssetStorage {
       const req = store.openCursor();
       req.onsuccess = () => {
         const cursor = req.result;
-        if (!cursor) return resolve(records);
+        if (!cursor) return finish(records);
         records.push(cursor.value);
         cursor.continue();
       };
@@ -445,6 +451,32 @@ export class AssetStorage {
 
   async getMetaMap(): Promise<ReadonlyMap<string, CachedAssetMeta>> {
     return this.ensureMetaCache();
+  }
+
+  /** Export is observational only. Never open/rebuild storage or trust the UI's warm index. */
+  async readDiagnosticMeta(): Promise<ReadonlyMap<string, CachedAssetMeta>> {
+    await this.initPromise;
+    await this.writes;
+    if (this.disposed || (!this.db && !this.forceMemory && resolveIndexedDb(this.indexedDbOverride))) {
+      throw new Error('Asset storage unavailable');
+    }
+    const memory = Array.from(this.memRecords.values());
+    const records = this.db ? await this.readAllRecords(true) : [];
+    const snapshot = new Map<string, CachedAssetMeta>();
+    for (const record of records) {
+      if (record?.schemaVersion !== ASSET_CACHE_SCHEMA_VERSION || !await validStoredAsset(record)) {
+        throw new Error('Invalid asset cache record');
+      }
+      snapshot.set(record.path, toMeta(record));
+    }
+    // The in-process fallback already holds verified writes and shadows stale IDB values.
+    for (const record of memory) {
+      if (record.schemaVersion !== ASSET_CACHE_SCHEMA_VERSION || !isValidBlobLike(record.blob, record.sizeBytes)) {
+        throw new Error('Invalid in-memory asset');
+      }
+      snapshot.set(record.path, toMeta(record));
+    }
+    return snapshot;
   }
 
   async getAllMeta(): Promise<CachedAssetMeta[]> {

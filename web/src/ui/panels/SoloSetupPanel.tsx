@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Play } from 'lucide-react';
-import { getDefaultLobbyRulesForMode, type ArenaId, type LobbyRules } from '@/contracts';
+import { getDefaultLobbyRulesForMode, type ArenaId, type LobbyRules, type MinimapVisibilityMode } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { useAppStore } from '@/store';
@@ -15,7 +15,8 @@ import {
   TacticalToggleRow,
   type ChamferAccent,
 } from '@/ui/common';
-import { getMinimapImageUrl } from '@/ui/hud/utils/minimapMath';
+import { minimapOptions } from '@/ui/hud/utils/minimapMath';
+import { useMinimapImageUrl } from '@/ui/hud/useMinimapImageUrl';
 
 type MatchNetworkMode = 'solo' | 'multiplayer';
 
@@ -98,11 +99,13 @@ const VISION_RULES: ReadonlyArray<{ key: keyof LobbyRules; zh: string; en: strin
  * Players always enter as Spectator and press P inside the arena to log into a robot seat.
  */
 export function SoloSetupPanel() {
-  const { language } = useI18n();
+  const { language, t } = useI18n();
   const isEn = language === 'en-US';
 
   const arenaCatalog = useAppStore((s) => s.arenaCatalog);
-  const arenaId = useAppStore((s) => s.arenaId);
+  // Editing this card must not switch the live background or the engine's active scene.
+  const [arenaId, setArenaId] = useState(() => useAppStore.getState().arenaId);
+  const minimapUrl = useMinimapImageUrl(arenaId);
   const venueId = useAppStore((s) => s.venueId);
   const selectedProfileId = useAppStore((s) => s.selectedProfileId);
   const controlSource = useAppStore((s) => s.controlSource);
@@ -111,7 +114,6 @@ export function SoloSetupPanel() {
   const pushToast = useAppStore((s) => s.pushToast);
 
   const setScreen = useAppStore((s) => s.setScreen);
-  const setArenaId = useAppStore((s) => s.setArenaId);
   const setLobbyRules = useAppStore((s) => s.setLobbyRules);
   const patchLobbyRules = useAppStore((s) => s.patchLobbyRules);
   const requestIdentityThen = useAppStore((s) => s.requestIdentityThen);
@@ -142,7 +144,6 @@ export function SoloSetupPanel() {
   const handleSelectArena = (nextArenaId: ArenaId) => {
     setArenaId(nextArenaId);
     setLobbyRules(getDefaultLobbyRulesForMode(nextArenaId, networkMode === 'multiplayer'));
-    void commands.previewArena?.(nextArenaId, venueId);
   };
 
   const handleNetworkModeChange = (nextMode: MatchNetworkMode) => {
@@ -288,13 +289,13 @@ export function SoloSetupPanel() {
                   backgroundSize: '16px 16px',
                 }}
               >
-                <img
-                  src={getMinimapImageUrl(arenaId)}
+                {minimapUrl && <img
+                  src={minimapUrl}
                   alt={isEn ? activeMeta.enTitle : activeMeta.zhTitle}
                   className="block w-full h-full object-cover select-none"
                   decoding="async"
                   draggable={false}
-                />
+                />}
               </div>
             </div>
 
@@ -388,15 +389,11 @@ export function SoloSetupPanel() {
                     {isEn ? 'Minimap' : '小地图'}
                   </span>
                   <div className="w-[240px] max-w-full">
-                    <SegmentedControl<number>
+                    <SegmentedControl<MinimapVisibilityMode>
                       fullWidth
                       size="xs"
                       value={lobbyRules.minimapVisibility}
-                      options={[
-                        { value: 0, label: isEn ? 'Off' : '关闭' },
-                        { value: 1, label: isEn ? 'Allies' : '仅己方' },
-                        { value: 2, label: isEn ? 'Both' : '双方' },
-                      ]}
+                      options={minimapOptions(t)}
                       onChange={(minimapVisibility) => patchLobbyRules({ minimapVisibility })}
                     />
                   </div>

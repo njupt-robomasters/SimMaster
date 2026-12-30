@@ -149,8 +149,8 @@ function formatPeerBadgeFromRoute(isOnline: boolean, isSelf: boolean, route?: Ro
   if (!isOnline) return makeBadge('offline', '离线', null);
   if (!route) return makeBadge('offline', '重连中', null);
   const rtt = Math.max(0, Math.round(route.estimatedRttMs));
-  if (route.relayCount > 0) return makeBadge('multihop', '中继', rtt, route.relayCount);
-  if (route.usesTurn || route.directTransport === 'turn') return makeBadge('relay', '中继', rtt);
+  if (route.hops > 1) return makeBadge('multihop', '中继', rtt, route.relayCount);
+  if (route.usesTurn || route.directTransport === 'turn') return makeBadge('relay', '中继', rtt, route.relayCount);
   if (route.directTransport === 'lan') return makeBadge('lan', `直连·LAN ${rtt}ms`, rtt);
   if (route.directTransport === 'ipv6') return makeBadge('ipv6', `直连·IPv6 ${rtt}ms`, rtt);
   return makeBadge('ipv4', `直连·IPv4 ${rtt}ms`, rtt);
@@ -305,7 +305,7 @@ export function buildRoomTopologyModel(input: RoomTopologyBuildInput): RoomTopol
       if (!isOnline || !route || unreachable.has(peerId)) unreachable.add(peerId);
       else {
         rtts.push(route.estimatedRttMs);
-        if (route.relayCount > 0) multiHopCount++;
+        if (route.hops > 1) multiHopCount++;
         else if (route.usesTurn || route.directTransport === 'turn') relayCount++;
         else directCount++;
       }
@@ -410,12 +410,12 @@ export function computeEdgeLabelPositions(
 ): Map<string, EdgeLabelPlacement> {
   const placements = new Map<string, EdgeLabelPlacement>();
   const placedBoxes: Box2D[] = [];
-  // Include the owner star and the 12-character nameplate below the ring.
+  // Include the authority badge and the 12-character nameplate below the ring.
   const nodeBoxes: Box2D[] = Array.from(layout.values(), (pt) => ({
     x: pt.x - 65,
-    y: pt.y - 36,
+    y: pt.y - 40,
     w: 130,
-    h: 76,
+    h: 80,
   }));
   const cx = canvasW / 2;
   const cy = canvasH / 2;

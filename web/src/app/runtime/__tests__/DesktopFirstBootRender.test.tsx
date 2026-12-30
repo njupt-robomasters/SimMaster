@@ -4,6 +4,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  DEFAULT_RENDER_QUALITY,
   DEFAULT_WEB_CAPABILITIES,
   LOCAL_ENGINE_PROTOCOL_VERSION,
   type AssetManifest,
@@ -11,6 +12,9 @@ import {
   type McuHilStatusPayload,
 } from '@/contracts';
 import { AssetManager } from '@/assets';
+import { RenderShmBackend } from '@/render/RenderShmBackend';
+import { canvasFixture, gpu, RenderPeer } from '@/render/__tests__/nativeRenderFixture';
+import { createSampleFrame } from '@/render/__tests__/renderFrameFixture';
 import { I18nProvider } from '@/i18n';
 import {
   LocalEngineClient,
@@ -37,6 +41,9 @@ import { LocalEngineBridge } from '../LocalEngineBridge';
 function makeWelcomePayload(overrides: Partial<EngineWelcomePayload> = {}): EngineWelcomePayload {
   return {
     protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+    engineApiVersion: 2,
+    hostMode: 'desktop-embedded' as const,
+    assetsLocal: true,
     engineVersion: '0.13.0',
     enginePid: 4242,
     osPlatform: 'windows',
@@ -59,7 +66,7 @@ function makeWelcomePayload(overrides: Partial<EngineWelcomePayload> = {}): Engi
     },
     gpus: [
       {
-        id: 'win-gpu-0000',
+        id: 'dxgi:1234',
         name: 'NVIDIA GeForce RTX 4070',
         vendor: 'NVIDIA',
         kind: 'discrete',
@@ -69,11 +76,8 @@ function makeWelcomePayload(overrides: Partial<EngineWelcomePayload> = {}): Engi
     render: {
       available: true,
       running: false,
-      shmName: '',
       width: 0,
       height: 0,
-      backendName: 'Render · D3D12',
-      activeGpu: 'NVIDIA GeForce RTX 4070',
     },
     sensors: {
       enabled: false,
@@ -83,7 +87,6 @@ function makeWelcomePayload(overrides: Partial<EngineWelcomePayload> = {}): Engi
       cameraWidth: 1280,
       cameraHeight: 720,
       cameraFps: 60,
-      cameraSource: 'threejs-stream',
       cameraBandwidthMbps: 0,
       cdcSerialAttached: false,
       mid360UdpEnabled: false,
@@ -105,7 +108,6 @@ interface FakeServerController {
   refuseDelayMs: number;
   attemptedPorts: number[];
   activeSockets: FakeEngineWs[];
-  onRenderConfigure?: (payload: Record<string, unknown>) => Record<string, unknown>;
   WsCtor: new (url: string) => EngineWebSocketLike;
 }
 
@@ -181,17 +183,10 @@ class FakeEngineWs implements EngineWebSocketLike {
     } else if (req.type === 'render.configure') {
       queueMicrotask(() => {
         if (this.readyState !== 1) return;
-        const payload = this.ctrl.onRenderConfigure
-          ? this.ctrl.onRenderConfigure(req.payload)
-          : {
-              available: true,
-              running: Boolean(req.payload.enabled),
-              shmName: req.payload.enabled ? 'Local\\RenderShmTest' : '',
-              width: Number(req.payload.width) || 1280,
-              height: Number(req.payload.height) || 720,
-              backendName: 'Render · D3D12',
-              activeGpu: 'NVIDIA GeForce RTX 4070',
-            };
+        const payload = {
+          available: true, running: true, ticket: 'test-ticket',
+          width: Number(req.payload.width), height: Number(req.payload.height),
+        };
         this.onmessage?.({
           data: JSON.stringify({
             id: req.id,
@@ -307,7 +302,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     expect(client.isConnected()).toBe(false);
   });
 
-  it('2) onEngineEndpoint({ port: 18740, ready: true }) arriving WHILE localEngine is in status === probing is NOT dropped and connects immediately once probing settles', async () => {
+  it('retains a new private endpoint while the previous engine port is still connecting', async () => {
     const server = createFakeServer({ openPorts: [], refuseDelayMs: 30 });
     const client = new LocalEngineClient({
       clientKind: 'electron',
@@ -315,8 +310,9 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
       probeTimeoutMs: 120,
     });
 
+    const credentials = vi.spyOn(client, 'setToken');
     const endpointBus: {
-      cb?: (ep: { port?: number; ready?: boolean; running?: boolean }) => void;
+      cb?: (ep: { port?: number; token?: string; ready?: boolean; running?: boolean }) => void;
     } = {};
     const shell = new PlatformShellAdapter(
       () =>
@@ -324,7 +320,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
           isElectron: true,
           platform: 'win32',
           getEngineEndpoint: vi.fn(async () => ({ port: 18740, running: false, ready: false })),
-          onEngineEndpoint: (cb: (ep: { port?: number; ready?: boolean; running?: boolean }) => void) => {
+          onEngineEndpoint: (cb: (ep: { port?: number; token?: string; ready?: boolean; running?: boolean }) => void) => {
             endpointBus.cb = cb;
             return () => {
               endpointBus.cb = undefined;
@@ -337,36 +333,27 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     const bridge = new LocalEngineBridge({ localEngine: client, shell });
     bridge.bind();
 
-    // Start a multi-port probe scan that scans closed ports 18740..18744 (`status === 'probing'`)
-    const probePromise = client.probeAndConnect({ mode: 'manual-full' });
-
-    // Wait until port 18740 has already failed and scan is mid-flight on later ports
-    await vi.waitFor(() => {
-      expect(server.attemptedPorts.includes(18741)).toBe(true);
-    });
+    // A restarted child can signal readiness while the former socket is still failing.
+    endpointBus.cb?.({ port: 44101, token: 'a'.repeat(64), running: true, ready: true });
     expect(client.isConnecting()).toBe(true);
     expect(client.isConnected()).toBe(false);
-
-    // Engine finishes cold-booting on 18740 while probeAndConnect is STILL scanning 18741..18744!
-    server.openPorts.add(18740);
-    endpointBus.cb?.({ port: 18740, running: true, ready: true });
-
-    // Wait for the stale probe scan to settle
-    await probePromise;
-
-    // Immediately after probing settles, pendingReadyEndpointPort MUST drain & connect straight to 18740!
-    await vi.waitFor(() => {
-      expect(client.isConnected()).toBe(true);
-    });
-    expect(client.getSnapshot().connectedPort).toBe(18740);
+    server.openPorts.add(44102);
+    endpointBus.cb?.({ port: 44102, token: 'b'.repeat(64), running: true, ready: true });
+    await vi.waitFor(() => expect(client.isConnected()).toBe(true));
+    expect(server.attemptedPorts).toEqual([44101, 44102]);
+    expect(client.getSnapshot().connectedPort).toBe(44102);
     expect(useAppStore.getState().capabilities.localEngineConnected).toBe(true);
     expect(useAppStore.getState().capabilities.canUseNativeRender).toBe(true);
 
+    expect(credentials.mock.calls).toEqual([['a'.repeat(64)], ['b'.repeat(64)]]);
+    endpointBus.cb?.({ ready: false, running: false });
+    expect(client.isConnected()).toBe(false);
+    expect(credentials).toHaveBeenLastCalledWith(undefined);
     bridge.dispose();
     client.disconnect();
   });
 
-  it('3) Slow cold-booting embedded Engine (ready after 12s, past the initial 6 retries) uses fast single-port checks and connects cleanly on launch #1 without restart', async () => {
+  it('3) Slow cold-booting embedded Engine (ready after 12s, past the initial 6 retries) waits for IPC without scanning and connects cleanly on launch #1 without restart', async () => {
     vi.useFakeTimers();
 
     const server = createFakeServer({ openPorts: [], refuseDelayMs: 10 });
@@ -383,7 +370,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
           isElectron: true,
           platform: 'win32',
           getEngineEndpoint: vi.fn(async () => ({
-            port: 18740,
+            port: engineReady ? 43210 : 18740,
             running: true,
             ready: engineReady,
           })),
@@ -396,25 +383,23 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     bridge.bind();
     bridge.probeSilently();
 
-    // Advance 5.5s while Engine is still cold-booting:
-    // Early attempts MUST only check ep.port (18740), NOT waste budget scanning 18741..18744!
+    // Even if an old port happens to be listening, no socket should open until IPC is ready.
     await vi.advanceTimersByTimeAsync(5500);
     expect(client.isConnected()).toBe(false);
-    expect(server.attemptedPorts.length).toBeGreaterThanOrEqual(3);
-    expect(server.attemptedPorts.every((p) => p === 18740)).toBe(true);
+    expect(server.attemptedPorts).toEqual([]);
 
     // Advance past the initial 6 backoff entries (~8s total) -> still NOT connected yet
     await vi.advanceTimersByTimeAsync(6500);
     expect(client.isConnected()).toBe(false);
 
-    // At t = 12.5s (well past the original 6 finite retries!), Engine finally binds port 18740
+    expect(server.attemptedPorts).toEqual([]);
     // even WITHOUT an onEngineEndpoint push -> gentle 2000ms polling connects cleanly!
     engineReady = true;
-    server.openPorts.add(18740);
+    server.openPorts.add(43210);
     await vi.advanceTimersByTimeAsync(2500);
 
     expect(client.isConnected()).toBe(true);
-    expect(client.getSnapshot().connectedPort).toBe(18740);
+    expect(client.getSnapshot().connectedPort).toBe(43210);
     expect(useAppStore.getState().capabilities.canUseNativeRender).toBe(true);
 
     // Transient disconnect while Engine is still running triggers automatic reconnect
@@ -430,49 +415,112 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     client.disconnect();
   });
 
-  it.each(['cold', 'reload'])('waits for a native frame before restoring the saved backend on %s', async (boot) => {
+  it.each(['cold', 'reload'])('requires a fresh ticket and the current camera before presenting on %s', async (boot) => {
     patchUserPreferences({ activeRenderBackendId: 'render-shm' });
     useAppStore.setState(createInitialDataState(true));
     const server = createFakeServer({ openPorts: [18740] });
-    if (boot === 'reload') {
-      server.initialRender = { ...makeWelcomePayload().render, running: true, shmName: 'live', width: 1280, height: 720 };
-    }
+    if (boot === 'reload') server.initialRender = { ...makeWelcomePayload().render, running: true };
     const client = new LocalEngineClient({ clientKind: 'electron', WebSocketImpl: server.WsCtor });
+    const peer = new RenderPeer();
     const configure = vi.spyOn(client, 'configureRender');
-    const openRenderShm = vi.fn(async () => ({ ok: true }));
-    let frameReady = false;
-    const primeRenderFrame = vi.fn(() => frameReady);
-    const pollRenderFrame = vi.fn(() => frameReady ? { width: 1, height: 1, pixels: new Uint8Array(4) } : null);
+    const prepare = vi.spyOn(client, 'prepareAssets');
+    const socket = vi.spyOn(client, 'openRenderSocket').mockReturnValue(peer.asSocket());
+    const open = vi.fn(() => ({ ok: true }));
+    const poll = vi.fn();
+    const close = vi.fn();
     const shell = new PlatformShellAdapter(() => ({
-      isElectron: true,
-      openRenderShm,
-      primeRenderFrame: boot === 'cold' ? primeRenderFrame : undefined,
-      pollRenderFrame,
-    }) as never);
+      isElectron: true, hasDirectRenderShm: true,
+      openDirectRenderShm: open, pollRenderFrame: poll, closeDirectRenderShm: close,
+    }));
     let showScene!: () => void;
     const scene = new Promise<void>(resolve => { showScene = resolve; });
     const waitForInitialViewport = vi.fn(() => scene);
     const bridge = new LocalEngineBridge({ localEngine: client, shell, waitForInitialViewport });
+    const backend = new RenderShmBackend();
+    const { canvas, ctx } = canvasFixture();
+    const frame = createSampleFrame();
     bridge.bind();
     try {
-      expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgpu');
       await client.connectToPort(18740, 250);
-      expect(waitForInitialViewport).toHaveBeenCalledTimes(boot === 'cold' ? 1 : 0);
+      expect(waitForInitialViewport).toHaveBeenCalledOnce();
+      expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgpu');
       expect(configure).not.toHaveBeenCalled();
       showScene();
-      await vi.waitFor(() => expect(openRenderShm).toHaveBeenCalledOnce());
-      expect(configure).toHaveBeenCalledTimes(boot === 'cold' ? 1 : 0);
+      await vi.waitFor(() => expect(useAppStore.getState().activeRenderBackendId).toBe('render-shm'));
+      // The incoming backend owns a hidden canvas until this predicate becomes true.
+      await backend.init(canvas, DEFAULT_RENDER_QUALITY);
+      expect(prepare).toHaveBeenCalledBefore(configure);
+      expect(configure).toHaveBeenCalledTimes(1);
+      expect(socket).toHaveBeenCalledExactlyOnceWith('test-ticket');
+      expect(useAppStore.getState().renderStarting).toBe(true);
+      expect(useAppStore.getState().renderStatus).not.toHaveProperty('ticket');
+      expect(readUserPreferences().activeRenderBackendId).toBe('render-shm');
+      backend.render(frame);
+      const discovered = { ...gpu, name: 'Discovered GPU' };
+      server.activeSockets.at(-1)!.onmessage!({ data: JSON.stringify({
+        type: 'render.status',
+        payload: { available: true, running: true, width: 99, height: 66, adapterDetails: [discovered] },
+      }) });
+      peer.notify('load.progress', { stage: 'shaders', progress: 0.02 });
+      expect(useAppStore.getState().renderStatus).toMatchObject({
+        adapterDetails: [discovered], running: false, width: 96, height: 64,
+      });
+      peer.ready();
+      expect(useAppStore.getState().renderStatus.adapterDetails).toEqual([gpu]);
+      expect(open).toHaveBeenCalledOnce();
+      const raw = { width: 96, height: 64, format: 'bgra8', pixels: new Uint8Array(96 * 64 * 4) };
+      const epoch = BigInt(peer.init.switchEpoch) << 32n;
+      poll.mockReturnValueOnce({ ...raw, timestampNs: String(epoch + 2n) });
+      backend.render(frame);
+      expect(backend.hasPresentedFrame()).toBe(false);
+      expect(ctx.putImageData).not.toHaveBeenCalled();
+      poll.mockReturnValueOnce({ ...raw, timestampNs: String(epoch + 1n) });
+      backend.render(frame);
+      expect(backend.hasPresentedFrame()).toBe(true);
+      expect(useAppStore.getState().renderStarting).toBe(false);
+      expect(useAppStore.getState().renderStatus.startupStage).toBe('ready');
+      expect(useAppStore.getState().toastNotifications.some(t => t.kind === 'error')).toBe(false);
+      await bridge.switchRenderBackend('three-webgl2');
+      expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgl2');
+      expect(close).not.toHaveBeenCalled();
+      backend.dispose();
+      expect(close).toHaveBeenCalledOnce();
+      expect(configure).toHaveBeenCalledTimes(1);
+    } finally {
+      backend.dispose();
+      bridge.dispose();
+      client.disconnect();
+    }
+  });
+
+  it('4) awaits an on-demand private engine connection before requesting native presentation', async () => {
+    const server = createFakeServer({ openPorts: [] });
+    const client = new LocalEngineClient({ clientKind: 'electron', WebSocketImpl: server.WsCtor, probeTimeoutMs: 250 });
+    let engineReady = false;
+    const endpoint = () => ({ port: 44321, running: true, ready: engineReady });
+    const eventBus: { cb?: (ep: ReturnType<typeof endpoint>) => void } = {};
+    const shell = new PlatformShellAdapter(() => ({
+      isElectron: true,
+      getEngineEndpoint: async () => endpoint(),
+      onEngineEndpoint: (cb: typeof eventBus.cb) => {
+        eventBus.cb = cb;
+        return () => { eventBus.cb = undefined; };
+      },
+    }) as never);
+    const bridge = new LocalEngineBridge({ localEngine: client, shell });
+    bridge.bind();
+    try {
+      expect(useAppStore.getState().capabilities.localEngineConnected).toBe(false);
+      const request = bridge.switchRenderBackend('render-shm');
       expect(useAppStore.getState().renderStarting).toBe(true);
       expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgpu');
-      expect(readUserPreferences().activeRenderBackendId).toBe('render-shm');
-      frameReady = true;
-      await vi.waitFor(() => expect(useAppStore.getState().activeRenderBackendId).toBe('render-shm'));
-      if (boot === 'cold') {
-        expect(primeRenderFrame).toHaveBeenCalled();
-        expect(pollRenderFrame).not.toHaveBeenCalled();
-      } else {
-        expect(pollRenderFrame).toHaveBeenCalled();
-      }
+      engineReady = true;
+      server.openPorts.add(44321);
+      eventBus.cb?.(endpoint());
+      await request;
+      expect(client.getSnapshot().connectedPort).toBe(44321);
+      expect(useAppStore.getState().activeRenderBackendId).toBe('render-shm');
+      expect(useAppStore.getState().capabilities.canUseNativeRender).toBe(true);
       expect(useAppStore.getState().toastNotifications.some(t => t.kind === 'error')).toBe(false);
     } finally {
       bridge.dispose();
@@ -480,95 +528,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     }
   });
 
-  it('4) Clicking switchRenderBackend(render-shm) in Electron while WS is still cold-connecting awaits on-demand engine connect and succeeds', async () => {
-    const server = createFakeServer({ openPorts: [], refuseDelayMs: 0 });
-    const client = new LocalEngineClient({
-      clientKind: 'electron',
-      WebSocketImpl: server.WsCtor,
-      probeTimeoutMs: 250,
-    });
-
-    let engineReady = false;
-    const eventBus: {
-      endpointCb?: (ep: { port?: number; ready?: boolean; running?: boolean }) => void;
-      frameCb?: (frame: Record<string, unknown>) => void;
-    } = {};
-
-    const openRenderShm = vi.fn(async () => ({ ok: true }));
-    const closeRenderShm = vi.fn(async () => ({ ok: true }));
-    const ackRenderFrame = vi.fn();
-
-    const shell = new PlatformShellAdapter(
-      () =>
-        ({
-          isElectron: true,
-          platform: 'win32',
-          getEngineEndpoint: vi.fn(async () => ({
-            port: 18740,
-            running: true,
-            ready: engineReady,
-          })),
-          onEngineEndpoint: (cb: (ep: { port?: number; ready?: boolean; running?: boolean }) => void) => {
-            eventBus.endpointCb = cb;
-            return () => {
-              eventBus.endpointCb = undefined;
-            };
-          },
-          notifyRendererReady: vi.fn(),
-          openRenderShm,
-          closeRenderShm,
-          onRenderFrame: (cb: (frame: Record<string, unknown>) => void) => {
-            eventBus.frameCb = cb;
-            return () => {
-              eventBus.frameCb = undefined;
-            };
-          },
-          ackRenderFrame,
-          requestRenderFrameReplay: () => {
-            // Deliver Frame 1 immediately when requested
-            queueMicrotask(() => {
-              eventBus.frameCb?.({
-                width: 1280,
-                height: 720,
-                pixels: new Uint8Array(16),
-              });
-            });
-          },
-        }) as never,
-    );
-
-    const bridge = new LocalEngineBridge({ localEngine: client, shell });
-    bridge.bind();
-
-    // Before Engine connects: Electron shell is active, WS not yet connected, canUseNativeRender is false
-    expect(useAppStore.getState().capabilities.isElectronShell).toBe(true);
-    expect(useAppStore.getState().capabilities.localEngineConnected).toBe(false);
-    expect(useAppStore.getState().capabilities.canUseNativeRender).toBe(false);
-    useAppStore.getState().setActiveRenderBackendId('three-webgpu');
-
-    // Engine becomes ready 80ms AFTER user clicks "本地渲染器"
-    setTimeout(() => {
-      engineReady = true;
-      server.openPorts.add(18740);
-      eventBus.endpointCb?.({ port: 18740, running: true, ready: true });
-    }, 80);
-
-    await bridge.switchRenderBackend('render-shm');
-
-    // Did NOT reject with "本地渲染器需使用桌面端" — connected on-demand, opened SHM, received Frame 1, switched!
-    const st = useAppStore.getState();
-    expect(client.isConnected()).toBe(true);
-    expect(st.capabilities.canUseNativeRender).toBe(true);
-    expect(openRenderShm).toHaveBeenCalledTimes(1);
-    expect(ackRenderFrame).toHaveBeenCalledTimes(1);
-    expect(st.activeRenderBackendId).toBe('render-shm');
-    expect(st.toastNotifications.some((t) => t.message.includes('光追渲染器需使用桌面端'))).toBe(false);
-
-    bridge.dispose();
-    client.disconnect();
-  });
-
-  it('5) QuickGraphicsPopover & getRenderBackendOptions keep 本地渲染器 clickable with connecting hint during Electron cold boot (never misleads with 需下载桌面端)', () => {
+  it('5) QuickGraphicsPopover & getRenderBackendOptions keep 本地渲染器 clickable with connecting hint during Electron cold boot (never misleads with 需下载桌面端)', async () => {
     const coldElectronCaps = {
       ...DEFAULT_WEB_CAPABILITIES,
       isElectronShell: true,
@@ -589,7 +549,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     hostEl = document.createElement('div');
     document.body.appendChild(hostEl);
     root = createRoot(hostEl);
-    act(() => {
+    await act(async () => {
       root!.render(
         <I18nProvider language="zh-CN">
           <QuickGraphicsPopover onClose={() => {}} />
@@ -614,6 +574,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
   });
 
   it('6) SimMasterRuntime starts probeSilently right after bind() (in parallel with startup asset orchestration) and full-reload-updated in Electron preserves GPU preference/adapter without triggering saveGpuPreference or pendingGpuRestart', async () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
     // Seed an older desktop build stamp so SimMasterRuntime enters `full-reload-updated`
     saveBuildStamp({
       schemaVersion: 1,
@@ -646,6 +607,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
       forceMemory: true,
     });
 
+    useAppStore.getState().patchRenderQuality({ selectedAdapterId: 'dxgi:9007199254740993' });
     const saveGpuPreference = vi.fn(async () => ({ ok: true, relaunching: false }));
     const getEngineEndpoint = vi.fn(async () => ({
       port: 18740,
@@ -665,18 +627,9 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
         ({
           isElectron: true,
           platform: 'win32',
-          getGpuList: vi.fn(async () => ({
-            currentPreference: 'high-performance',
-            selectedAdapterId: 'win-gpu-0000',
-            adapters: [
-              {
-                id: 'win-gpu-0000',
-                name: 'NVIDIA GeForce RTX 4070',
-                vendor: 'NVIDIA',
-                kind: 'discrete',
-                isActive: true,
-              },
-            ],
+          getGpuPreference: vi.fn(async () => ({
+            currentPreference: 'low-power',
+            appliedPreference: 'low-power',
           })),
           saveGpuPreference,
           getEngineEndpoint,
@@ -717,8 +670,9 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     const st = useAppStore.getState();
     expect(st.bootDecision?.mode).toBe('full-reload-updated');
     // Electron GPU config MUST be preserved — NEVER overwritten with adapter=auto or bogus restart banner!
-    expect(st.renderQuality.gpuPreference).toBe('high-performance');
-    expect(st.renderQuality.selectedAdapterId).toBe('win-gpu-0000');
+    expect(st.renderQuality.gpuPreference).toBe('low-power');
+    expect(st.renderQuality.selectedAdapterId).toBe('dxgi:9007199254740993');
+    expect(readUserPreferences().renderQuality?.selectedAdapterId).toBe('dxgi:9007199254740993');
     expect(saveGpuPreference).not.toHaveBeenCalled();
     expect(st.pendingGpuRestart).toBeNull();
     expect(
@@ -982,7 +936,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     hostEl = document.createElement('div');
     document.body.appendChild(hostEl);
     root = createRoot(hostEl);
-    act(() => {
+    await act(async () => {
       root!.render(
         <I18nProvider language="zh-CN">
           <>

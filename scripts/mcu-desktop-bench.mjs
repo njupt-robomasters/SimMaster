@@ -9,31 +9,66 @@ import os from 'node:os';
 const execute = promisify(execFile);
 const win = process.platform === 'win32';
 
-// Read only control messages. The same socket carries large per-frame
-// render.configure payloads which the benchmark must not decode or retain.
-export function observeNativeRender(state, raw) {
-  if (!raw.includes('"render.status"') &&
-      !(raw.includes('"render.configure"') && raw.includes('"quality"'))) return;
-  const { type, payload } = JSON.parse(raw);
-  if (type === 'render.configure' && payload?.enabled && payload.quality) {
-    const { preset, maxFps, rayTracing, rayTracingMode } = payload.quality;
-    state.request = { preset, maxFps, rayTracing, rayTracingMode };
-  } else if (type === 'render.status' && payload) {
-    if (payload.rayFallback) state.fallback = payload.rayFallback;
-    const { running, backendName, activeGpu, width, height } = payload;
-    state.status = { running, backendName, activeGpu, width, height };
+// Keep only whitelisted JSON-RPC fields from the newest render socket. During a
+// handoff the old socket can still send notifications and close after the new one.
+export function observeNativeRender(state, raw, socketId) {
+  if (raw === null) {
+    if (state.socketId === socketId) state.closed = true;
+    return;
+  }
+  if (!/"method"\s*:\s*"(?:session\.(?:init|ready|error|shutdown)|transport\.select|surface\.ready|settings\.apply|render\.rayFallback)"/.test(raw)) return;
+  const { jsonrpc, method, params } = JSON.parse(raw);
+  if (jsonrpc !== '2.0' || !params) return;
+  if (method === 'session.init') {
+    const { protocolVersion, switchEpoch } = params;
+    Object.assign(state, {
+      socketId, protocolVersion, switchEpoch, closed: false, fallback: null,
+      request: null, status: null, surface: null,
+    });
+  }
+  if (state.socketId !== socketId || state.closed || state.protocolVersion !== 2) return;
+  if (method === 'session.init' || method === 'transport.select') {
+    const { width, height, transport, surfaceSeq } = params;
+    state.expected = { width, height, transport, surfaceSeq };
+    state.surface = null;
+  }
+  const quality = method === 'session.init' ? params.settings?.quality :
+    method === 'settings.apply' ? params.quality : null;
+  if (quality) {
+    const { preset, maxFps, rayTracing } = quality;
+    state.request = { preset, maxFps, rayTracing };
+  }
+  if (method === 'session.ready') {
+    const gpu = params.adapterDetails?.[params.activeAdapterIndex];
+    state.status = {
+      running: params.protocolVersion === 2, backendName: params.backend,
+      activeGpu: gpu?.name, hwRtCapable: gpu?.hwRtCapable,
+    };
+    if (params.adapterFallback) state.fallback = 'adapter';
+  } else if (method === 'surface.ready') {
+    const { width, height, surfaceSeq, switchEpoch, kind, format } = params;
+    const expected = state.expected;
+    if (switchEpoch === state.switchEpoch && surfaceSeq === expected.surfaceSeq &&
+        width === expected.width && height === expected.height && kind === expected.transport && format === 'BGRA8') {
+      state.surface = { width, height, kind };
+    }
+  } else if (method === 'render.rayFallback') {
+    state.fallback = params.reason || 'ray tracing';
+  } else if (method === 'session.error' || method === 'session.shutdown') {
+    state.closed = true;
   }
 }
 
 export function verifyNativeRender(state, expectD3D12 = win) {
-  const { request, status, fallback } = state;
-  if (!request?.rayTracing || request.maxFps !== 60 || request.preset !== 'high' ||
-      (request.rayTracingMode && request.rayTracingMode !== 'balanced') ||
-      !status?.running || !(status.width > 0 && status.height > 0) || !status.backendName ||
+  const { request, status, surface, fallback } = state;
+  // Protocol v2 maps high + hardware rays to balanced. Ultra requests full tracing.
+  if (request?.rayTracing !== true || request.maxFps !== 60 || request.preset !== 'high' ||
+      !status?.running || status.hwRtCapable !== true || !status.backendName || state.closed ||
+      surface?.kind !== 'shm' || !(surface.width > 0 && surface.height > 0) ||
       (expectD3D12 && !/D3D12/i.test(status.backendName)) || fallback) {
     throw new Error('Expected active balanced hardware ray tracing at a 60 FPS cap: ' + JSON.stringify(state));
   }
-  return { ...request, ...status };
+  return { ...request, ...status, ...surface };
 }
 
 export function parseProcessTime(value) {

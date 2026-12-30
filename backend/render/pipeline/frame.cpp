@@ -104,20 +104,21 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
         history = false;
     }
     Frame f{};
-    if (sensor) {
+    if (const auto *pose = sensor ? sensor : cam.pose) {
         const auto vector = [](const auto &v) -> Vec { return {v[0], v[1], v[2], 0.f}; };
-        f.now = {vector(sensor->eye), vector(sensor->right), vector(sensor->up), vector(sensor->forward)};
+        f.now = {vector(pose->eye), vector(pose->right), vector(pose->up), vector(pose->forward)};
     } else {
         f.now = cameraPose(cam);
     }
     f.previous = history ? prior : f.now;
     const bool calibrated = sensor || optics.preset == 2;
-    f.frameMeta = {calibrated ? 1.f : 0.f, float(quality.samples), float(sensor ? w : outWidth), float(sensor ? h : outHeight)};
+    f.clipPlanes = {cam.nearM, cam.farM, cam.nearM / (cam.farM - cam.nearM), 0.f};
+    f.frameMeta = {calibrated ? 1.f : 0.f, float(sensor ? 1 : quality.samples), float(sensor ? w : outWidth), float(sensor ? h : outHeight)};
     f.lens = {cam.focal * float(height) / float(width), cam.focal, 1.f / float(width), 1.f / float(height)};
     if (sensor) f.lens = {cam.focal * float(h) / float(w), cam.focal, 1.f / float(w), 1.f / float(h)};
     for (unsigned index = 0; index < planes.size(); ++index) {
         auto &plane = planes[index];
-        plane[3] = index == 4 ? -.045f : index == 5 ? 100.f : 0.f;
+        plane[3] = index == 4 ? -cam.nearM : index == 5 ? cam.farM : 0.f;
         for (unsigned axis = 0; axis < 3; ++axis) {
             plane[axis] = f.now.forward[axis] * (index == 5 ? -1.f : 1.f);
             if (index < 4)
@@ -130,11 +131,7 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
                   float(std::memcmp(&f.now, &f.previous, sizeof(Pose)) != 0)};
     const auto &image = optics.imaging;
     const auto &raysCfg = optics.rays;
-    // The auto meter supplies residual gain. Split EV at the shutter limit so
-    // that brightness retains its full range while motion stays physically bounded.
-    const float targetMs = 10.f * std::exp2(image.ev);
-    const float shutterMs = image.automatic ? std::min(targetMs, 30.f) : optics.exposureMs;
-    const float gain = image.automatic ? targetMs / shutterMs : std::pow(10.f, image.gainDb / 20.f);
+    const auto [shutterMs, gain] = optics.exposure();
     f.optics = {shutterMs * gain / 3000.f,
                 image.bloom ? image.strength : 0.f, image.gamma, float(stadium)};
     f.rayCount = {float(raysCfg.shadow), float(raysCfg.ao), float(raysCfg.reflections), raysCfg.cutoff};
@@ -176,7 +173,7 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
     const bool robotsMoved = prepareRobotsForFrame(f, sensor);
     f.dynamicLightMeta[1] = static_cast<float>(optics.plateMaterial);
     f.dynamicLightMeta[2] = static_cast<float>(optics.cncMaterial);
-    const bool reflectCourt = !sensor && optics.preset != 2 && !optics.inspection && quality.pbr && view == 1 &&
+    const bool reflectCourt = optics.planarReflections && !sensor && optics.preset != 2 && !optics.inspection && quality.pbr && view == 1 &&
                               arena.courtPlanes[0][1] > 0.f && arena.courtPlanes[1][1] > 0.f;
     f.renderClockSec[2] = reflectCourt ? 1.f : 0.f;
 
@@ -217,7 +214,7 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
 
     if (sensor) {
         // Single-sample forward pass with its own lens, target and depth buffer.
-        // Temporal reprojection, shadow history and the HUD belong to the main view.
+        // Temporal reprojection and shadow history belong to the main view.
         ensureForwardPass(sensorPass);
         ctx->SetRenderTargets(1, &target, depth, kTransition);
         setViewport(w, h);
@@ -226,6 +223,8 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
         ctx->ClearDepthStencil(depth, CLEAR_DEPTH_FLAG, 0.f, 0, kTransition);
         drawOpaqueWorld(sensorPass, active->bindings.sensorMaterials, venueBindings.sensorMaterials,
                         robotBindings.sensorMaterials);
+        if (restingCount) drawProjectiles(target, depth, true, true);
+        if (!projectiles.empty()) drawProjectiles(target, depth, false, true);
         ctx->SetRenderTargets(0, nullptr, nullptr, kTransition);
         return;
     }
@@ -484,12 +483,6 @@ void Scene::Impl::draw(ITextureView *target, ITextureView *depth, unsigned w, un
         }
     } else if (needUpscale) {
         upscaleTo(mapped.RawPtr(), target, optics.preset == 2);
-    }
-    if (view == 1 && activeOverheadBarCount > 0) {
-        drawOverheadBars(target, outWidth, outHeight);
-    }
-    if (!sensor && optics.preset != 2 && activeDebugLineCount > 0) {
-        drawDebugLines(target, outWidth, outHeight);
     }
     profEnd(6);
     if (recordProf) profRecorded[pSlot] = true;

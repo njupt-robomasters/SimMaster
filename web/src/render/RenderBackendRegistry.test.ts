@@ -11,7 +11,9 @@ import {
   PropAssembly,
 } from './PropAssembly';
 import { RenderBackendRegistry } from './RenderBackendRegistry';
-import { RenderShmBackend, type RenderShmFrame } from './RenderShmBackend';
+import { bindNativeRenderHost } from './NativeRenderHost';
+import { RenderPeer, canvasFixture } from './__tests__/nativeRenderFixture';
+import { createSampleFrame } from './__tests__/renderFrameFixture';
 
 const DEFAULT_PROPS: RenderPropState = {
   redBaseOpening: 0,
@@ -63,120 +65,29 @@ describe('RenderBackendRegistry, RenderShmBackend & PropAssembly', () => {
     expect(registry.create('render-shm').id).toBe('render-shm');
   });
 
-  it('RenderShmBackend ingests BGRA/RGBA frames and reports native badge', async () => {
-    const backend = new RenderShmBackend();
-    const fakeCanvas = {
-      width: 640,
-      height: 480,
-      getBoundingClientRect: () => ({ width: 640, height: 480 }),
-      getContext: () => null,
-    } as unknown as HTMLCanvasElement;
-
-    await backend.init(fakeCanvas, DEFAULT_RENDER_QUALITY);
-    expect(backend.getStats().backendBadge).toBe('光追渲染器 · D3D12/Vulkan');
-    expect(backend.getIndustrialCameraSource()).toBeNull();
-
-    const frame: RenderShmFrame = {
-      width: 4,
-      height: 2,
-      pixelFormat: 'bgra',
-      backendName: 'Render · D3D12',
-      gpuName: 'NVIDIA GeForce RTX 4090',
-      frameTimeMs: 3.5,
-      drawCalls: 120,
-      triangles: 250000,
-      data: new Uint8Array(4 * 2 * 4),
-    };
-    backend.pushFrame(frame);
-
-    const stats = backend.getStats();
-    expect(backend.getReceivedFrameCount()).toBe(1);
-    expect(stats.backendBadge).toBe('光追渲染器 · D3D12');
-    expect(stats.gpuName).toBe('NVIDIA GeForce RTX 4090');
-    expect(stats.drawCalls).toBe(120);
-    expect(stats.triangles).toBe(250000);
-    // Unmeasured GPU utilization / render work stays null (never fakes from arrival dt)
-    expect(stats.gpuUtilizationPct).toBeNull();
-    expect(stats.renderWorkMs).toBeNull();
-
-    // Native telemetry fields are forwarded accurately when provided
-    backend.pushFrame({
-      ...frame,
-      gpuUtilizationPct: 47.4,
-      renderWorkMs: 4.2,
-    });
-    const nativeStats = backend.getStats();
-    expect(nativeStats.gpuUtilizationPct).toBe(47.4);
-    expect(nativeStats.renderWorkMs).toBe(4.2);
-    backend.dispose();
-  });
-
-  it('RenderShmBackend subscribes to window.simmasterDesktop.onRenderFrame and swizzles BGRA on 2D fallback', async () => {
-    let pushedCb: ((f: RenderShmFrame) => void) | null = null;
-    let unsubscribed = false;
-    let capturedImageData: { data: Uint8ClampedArray } | null = null;
-
-    const prevWindow = globalThis.window;
-    const prevImageData = globalThis.ImageData;
-    (globalThis as Record<string, unknown>).window = {
-      simmasterDesktop: {
-        onRenderFrame: (cb: (f: RenderShmFrame) => void) => {
-          pushedCb = cb;
-          return () => {
-            unsubscribed = true;
-          };
-        },
-      },
-    };
-    (globalThis as Record<string, unknown>).ImageData = class MockImageData {
-      readonly data: Uint8ClampedArray;
-      readonly width: number;
-      readonly height: number;
-      constructor(data: Uint8ClampedArray, w: number, h: number) {
-        this.data = data;
-        this.width = w;
-        this.height = h;
-      }
-    };
-
+  it('uses the runtime host in a lazily created native backend and presents an actual v2 BGRA frame', async () => {
+    const peer = new RenderPeer();
+    const unbind = bindNativeRenderHost(() => peer.host);
+    const { canvas, ctx } = canvasFixture();
+    const backend = new RenderBackendRegistry().create('render-shm');
     try {
-      const backend = new RenderShmBackend();
-      const fakeCanvas = {
-        width: 2,
-        height: 1,
-        getBoundingClientRect: () => ({ width: 2, height: 1 }),
-        getContext: (kind: string) =>
-          kind === '2d'
-            ? {
-                putImageData: (img: { data: Uint8ClampedArray }) => {
-                  capturedImageData = img;
-                },
-              }
-            : null,
-      } as unknown as HTMLCanvasElement;
-
-      await backend.init(fakeCanvas, DEFAULT_RENDER_QUALITY);
-      expect(pushedCb).not.toBeNull();
-
-      // Push 1x1 BGRA pixel: B=10, G=20, R=240, A=255 -> expect RGBA (240, 20, 10, 255)
-      pushedCb!({
-        width: 1,
-        height: 1,
-        pixelFormat: 'bgra',
-        backendName: 'Render · Vulkan',
-        data: new Uint8Array([10, 20, 240, 255]),
+      await backend.init(canvas, DEFAULT_RENDER_QUALITY);
+      const frame = createSampleFrame();
+      backend.render(frame);
+      peer.ready();
+      peer.image();
+      backend.render(frame);
+      expect(backend.getStats()).toMatchObject({
+        backendBadge: '光追渲染器 · Metal', gpuName: 'Apple M4', gpuUtilizationPct: null, renderWorkMs: null,
       });
-
-      expect(backend.getStats().backendBadge).toBe('光追渲染器 · Vulkan');
-      expect(capturedImageData).not.toBeNull();
-      expect(Array.from(capturedImageData!.data)).toEqual([240, 20, 10, 255]);
-
-      backend.dispose();
-      expect(unsubscribed).toBe(true);
+      expect(Array.from(ctx.putImageData.mock.calls[0][0].data.slice(0, 4))).toEqual([240, 20, 10, 255]);
+      peer.notify('frame.stats', { fps: 60, renderWorkMs: 4.2, gpuUtilizationPct: 47.4 });
+      expect(backend.getStats()).toMatchObject({ gpuUtilizationPct: 47.4, renderWorkMs: 4.2 });
     } finally {
-      (globalThis as Record<string, unknown>).window = prevWindow;
-      (globalThis as Record<string, unknown>).ImageData = prevImageData;
+      backend.dispose();
+      unbind();
     }
+    expect(peer.close).toHaveBeenCalledOnce();
   });
 
   it('PropAssembly parses rmuc2027_7v7 physics/props.xml and evaluates animated prop matrices', () => {

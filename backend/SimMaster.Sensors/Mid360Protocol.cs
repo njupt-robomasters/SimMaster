@@ -133,7 +133,7 @@ internal sealed class Mid360Protocol
                 if (length != 8) return Error(InvalidLength);
                 var endpoint = new IPEndPoint(new IPAddress(value[..4]), ReadUInt16LittleEndian(value[4..]));
                 if (endpoint.Port == 0 || endpoint.Address.Equals(IPAddress.Any) || endpoint.Address.Equals(IPAddress.Broadcast)
-                    || loopback && !IPAddress.IsLoopback(endpoint.Address))
+                    || (loopback ? !IPAddress.IsLoopback(endpoint.Address) : !endpoint.Address.Equals(settings.PointHost.Address)))
                     return Error(3);
                 if (key is 5 or 6 or 7)
                 {

@@ -7,7 +7,7 @@ import { DEFAULT_LOBBY_RULES, MatchStage, type MatchRobotSnapshot, type MatchSna
 import { I18nProvider } from '@/i18n';
 import { useAppStore } from '@/store';
 import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
-import { QuickAudioPopover } from '@/ui/arena/QuickAudioPopover';
+import { AudioVolumeControls } from '@/ui/settings/AudioVolumeControls';
 import { RoomFairnessSection } from '@/ui/arena/room/RoomFairnessSection';
 import { RefereeActionGrid } from '@/ui/arena/console/RefereeActionGrid';
 import { ArenaHudRoot } from '../ArenaHudRoot';
@@ -216,7 +216,7 @@ describe('ArenaHudRoot Right-Edge Collapse/Expand Tab & Referee Verdict Parity',
 });
 
 describe('P0 i18n English Translation Parity across Owned Arena Components', () => {
-  it('translates GlobalTopChromeView, QuickAudioPopover, RoomFairnessSection, RefereeActionGrid and ArenaHudRoot cleanly to en-US', () => {
+  it('translates GlobalTopChromeView, AudioVolumeControls, RoomFairnessSection, RefereeActionGrid and ArenaHudRoot cleanly to en-US', () => {
     const renderEn = (node: React.ReactElement) =>
       renderToStaticMarkup(<I18nProvider language="en-US">{node}</I18nProvider>);
 
@@ -230,12 +230,9 @@ describe('P0 i18n English Translation Parity across Owned Arena Components', () 
     expect(chromeEn).not.toContain('画质');
     expect(chromeEn).not.toContain('音频');
 
-    const audioEn = renderEn(React.createElement(QuickAudioPopover, { onClose: () => {} }));
-    expect(audioEn).toContain('Audio Control');
-    expect(audioEn).toContain('Mute All');
-    expect(audioEn).toContain('Volume');
+    const audioEn = renderEn(React.createElement(AudioVolumeControls));
+    expect(audioEn).toContain('Sound effects');
     expect(audioEn).toContain('BGM Volume');
-    expect(audioEn).toContain('Test');
     expect(audioEn).not.toContain('音频控制');
     expect(audioEn).not.toContain('全局静音');
 
@@ -257,7 +254,7 @@ describe('P0 i18n English Translation Parity across Owned Arena Components', () 
     expect(fairnessEn).toContain('Minimap Visibility');
     expect(fairnessEn).toContain('Full Map');
     expect(fairnessEn).not.toContain('允许游戏直控');
-    expect(fairnessEn).not.toContain('全图可见');
+    expect(fairnessEn).not.toContain('全部可见');
 
     const refereeEn = renderEn(
       React.createElement(RefereeActionGrid, {

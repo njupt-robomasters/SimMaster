@@ -93,7 +93,6 @@ export const DEFAULT_SENSORS_STATUS: SensorsBridgeStatus = {
   cameraHeight: 1024,
   cameraFps: 60,
   cameraMeasuredFps: 0,
-  cameraSource: 'threejs-stream',
   cameraBandwidthMbps: 0,
   cdcSerialEnabled: false,
   cdcSerialAttached: false,

@@ -559,6 +559,41 @@ export class ArenaEnvironmentAndLighting {
     }
   }
 
+  /** Reserve a WebGL target before the swap. WebGPU's ShadowNode owns its target
+   * and must resize it in place during the preceding warm frame. */
+  prepareShadowSize(quality: RenderQualityConfig, renderer: THREE.WebGLRenderer | null) {
+    const shadow = this.keyLight.shadow;
+    const size = shadowMapSizeForPreset(quality.preset, quality.simulatedRayTracing);
+    if (size === shadow.mapSize.x) return;
+    const resize = (value: number) => {
+      shadow.mapSize.set(value, value);
+      shadow.needsUpdate = true;
+    };
+    if (this.isWebGpu) {
+      const previous = shadow.mapSize.x;
+      resize(size);
+      return { cancel: () => resize(previous) };
+    }
+    if (!renderer || !shadow.map || size > renderer.capabilities.maxTextureSize) return;
+    const target = shadow.map.clone();
+    target.setSize(size, size);
+    try {
+      renderer.initRenderTarget(target);
+    } catch (error) {
+      target.dispose();
+      throw error;
+    }
+    return {
+      cancel: () => target.dispose(),
+      commit: () => {
+        shadow.map?.dispose();
+        shadow.map = target;
+        resize(size);
+        shadow.camera.updateProjectionMatrix();
+      },
+    };
+  }
+
   applyQuality(
     quality: RenderQualityConfig,
     isLabFlat: boolean,

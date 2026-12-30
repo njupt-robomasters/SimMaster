@@ -44,6 +44,7 @@ import {
   queryGroundZ,
   resolveOverlapsSmoothly,
 } from './mujocoContactGuard';
+import { foldSubsteps, projectFoldContacts } from './mujocoFoldGuard';
 import { applyDirectController, stepDualYawFoldDriver } from './mujocoDirectController';
 import {
   extractArenaColliderFromMujoco,
@@ -426,7 +427,8 @@ export class MujocoDirectEngine {
     }
     const trips = this.guard.circuitBreakerTrips;
 
-    const substeps = Math.max(1, Math.min(40, Math.round(clampedDt / MUJOCO_SUBSTEP_SEC)));
+    const normalSteps = Math.max(1, Math.min(40, Math.round(clampedDt / MUJOCO_SUBSTEP_SEC)));
+    const substeps = foldSubsteps(this.activeArenaId, this.bindings, this.data, clampedDt, normalSteps);
     const stepDt = clampedDt / substeps;
     const opt = this.model.opt;
     if (opt) {
@@ -470,7 +472,7 @@ export class MujocoDirectEngine {
         for (const c of this.guard.remoteObstacleContacts.values()) {
           if (!c.pushable || c.robotId <= 0) continue;
           const approachSpeed = Math.max(0, preVx * c.nx + preVy * c.ny);
-          const cmdPushSpeed = Math.max(0, cmdVx * c.nx + cmdVy * c.ny) * 0.48;
+          const cmdPushSpeed = Math.max(0, cmdVx * c.nx + cmdVy * c.ny) * 0.48 * this.guard.traction;
           const pushSpeedMps = clamp(Math.max(approachSpeed * 0.65, cmdPushSpeed), 0, 3.2);
           if (pushSpeedMps <= 0.02 && c.maxPen <= 0.002) continue;
           const prev = pushMap.get(c.robotId);
@@ -618,15 +620,21 @@ export class MujocoDirectEngine {
     this.controller.legLength = manifest.kinematics.lowLengthM ?? 0.14;
     this.controller.legDriveRateMps = 0;
     this.controller.wantFold = false;
+    this.controller.unfoldBlocked = false;
+    this.controller.foldActive = false;
     this.controller.isSpinning = false;
     this.controller.spinDirection = 0;
     this.controller.followYawRateRadS = 0;
-    this.controller.coyoteTimer = 0.08;
+    this.controller.airborneSec = 0;
+    this.controller.spinBrakeSec = 0;
+    this.controller.coyoteTimer = 0;
     this.controller.jumpBufferTimer = 0;
     this.controller.prevJumpHeld = false;
 
-    this.guard.isGrounded = true;
-    this.guard.groundContactGraceTimer = 0.04;
+    this.guard.isGrounded = false;
+    this.guard.supportLoadN = 0;
+    this.guard.wheelLoadN = 0;
+    this.guard.traction = 0;
     this.guard.jumpLockoutTimer = 0;
     this.guard.wallGraceSeconds = 0;
 
@@ -666,6 +674,12 @@ export class MujocoDirectEngine {
     const prevSimTimeSec = Number.isFinite(data.time) ? data.time : 0;
 
     captureSafeSnapshot(data.qpos, this.bindings, this.guard);
+    // mj_step leaves contacts at its *pre*-integration pose. Re-evaluate all supports
+    // at the new pose so the first step over a ledge cannot borrow the previous load.
+    // A buffered jump must use the first actual touchdown, before landing impulse.
+    if (this.guard.supportLoadN > 0 || jumpJustPressed || this.controller.jumpBufferTimer > 0) {
+      mj.mj_forward(model, data);
+    }
     analyzeContactsAndClampDepenetration(model, data, this.bindings, this.guard, dt);
     applyDirectController(
       {
@@ -687,6 +701,7 @@ export class MujocoDirectEngine {
     mj.mj_step(model, data);
     restorePropJoints(this.bindings.propJoints, data.qpos, data.qvel);
     analyzeContactsAndClampDepenetration(model, data, this.bindings, this.guard, 0);
+    projectFoldContacts(mj, model, data, this.bindings, this.activeArenaId);
     enforceCircuitBreaker(
       mj,
       model,
@@ -753,6 +768,7 @@ export class MujocoDirectEngine {
       joints,
       isGrounded: this.guard.isGrounded,
       isFolded: this.controller.foldState.folded,
+      unfoldBlocked: this.controller.unfoldBlocked,
       legHeightM: this.controller.legLength,
       pitchPivotWorld,
       dynamicPropTransforms: this.changedPropTransforms(data),

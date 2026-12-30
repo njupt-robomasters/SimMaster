@@ -16,10 +16,12 @@ describe('TURN direct link routing', () => {
     try {
       const out = room.host as unknown as Outbound;
       const sendDirect = vi.spyOn(out.webrtcTransport, 'send').mockImplementation(() => {});
-      const sendIndirect = vi.spyOn(out.overlayRelay, 'sendIndirectUnicast').mockReturnValue(true);
+      const sendIndirect = vi.spyOn(out.overlayRelay, 'sendIndirectUnicast').mockImplementation(
+        (_channel, _bytes, target) => target === 'a',
+      );
       const broadcast = vi.spyOn(out.overlayRelay, 'broadcastToIndirectPeers').mockReturnValue(0);
       vi.spyOn(out.webrtcTransport, 'getPeerDiagnosis').mockImplementation(id => ({
-        path: id === 'a' ? 'turn-relay' : 'ipv6-direct', rttMs: 10, inspectedAtMs: Date.now(),
+        path: id === 'a' ? 'ipv4-stun' : 'ipv6-direct', rttMs: 10, inspectedAtMs: Date.now(),
       }));
       const bytes = Uint8Array.of(4, 7, 8);
       out.sendRawChannelBytes(1, bytes, 'a');
@@ -31,7 +33,10 @@ describe('TURN direct link routing', () => {
       sendIndirect.mockClear();
 
       out.sendRawChannelBytes(2, bytes);
-      expect(sendIndirect).toHaveBeenCalledExactlyOnceWith(2, bytes, 'a');
+      // The overlay has the remote LSA as well as local diagnosis. It alone chooses the path.
+      expect(sendIndirect).toHaveBeenCalledWith(2, bytes, 'a');
+      expect(sendIndirect).toHaveBeenCalledWith(2, bytes, 'b');
+      expect(sendIndirect).toHaveBeenCalledTimes(2);
       expect(sendDirect).toHaveBeenCalledExactlyOnceWith(2, bytes, 'b');
       expect(broadcast).toHaveBeenCalledTimes(password ? 0 : 1);
 

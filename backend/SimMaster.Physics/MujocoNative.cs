@@ -104,6 +104,9 @@ public static unsafe partial class MujocoNative
             }
         }
 
+        if (EnginePackage.IsStandalone(AppContext.BaseDirectory))
+            throw new DllNotFoundException("Cannot load the bundled MuJoCo library from runtime/mujoco.");
+
         if (NativeLibrary.TryLoad(libraryName, assembly, searchPath, out var fallback))
         {
             _resolvedLibraryPath = libraryName;
@@ -124,6 +127,12 @@ public static unsafe partial class MujocoNative
             ? null
             : Directory.GetParent(normalizedBaseDir)?.FullName;
         var appRoot = UserDataPaths.ResolvePublishRoot(baseDir);
+        var fileNames = PlatformServices.LibraryNames("mujoco", "3.17.0");
+        if (EnginePackage.IsStandalone(appRoot))
+        {
+            foreach (var name in fileNames) yield return Path.Combine(appRoot, "runtime", "mujoco", name);
+            yield break;
+        }
         var repoRoot = AssetSlotLocator.FindRepoRoot(baseDir);
         var envOverride = Environment.GetEnvironmentVariable("SIMMASTER_MUJOCO_LIB");
 
@@ -135,7 +144,6 @@ public static unsafe partial class MujocoNative
             yield return preferred;
         }
 
-        var fileNames = PlatformServices.LibraryNames("mujoco", "3.17.0");
         var platformDir = PlatformServices.Name;
 
         var dirs = new List<string>

@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState, type RefObject } from 'react';
 
 const ESC_BLOCKING_SELECTORS =
-  '[data-keybind-capturing="true"], [data-identity-modal], [data-settings-overlay], [data-player-settings-panel], [data-quick-graphics-popover], [data-quick-sim-popover], [data-quick-audio-popover], [data-mesh-topology-window]';
+  '[data-keybind-capturing="true"], [data-identity-modal], [data-settings-overlay], [data-player-settings-panel], [data-quick-graphics-popover], [data-quick-sim-popover], [data-mesh-topology-window]';
 
 export interface UseRoomPopoverBehaviorParams {
   expanded: boolean;
+  hudScale: number;
   setExpanded: (next: boolean) => void;
   topologyOpen: boolean;
   blockingModalOpen: boolean;
@@ -18,6 +19,7 @@ export interface UseRoomPopoverBehaviorParams {
  */
 export function useRoomPopoverBehavior({
   expanded,
+  hudScale,
   setExpanded,
   topologyOpen,
   blockingModalOpen,
@@ -37,16 +39,13 @@ export function useRoomPopoverBehavior({
     );
   }, [triggerRef]);
 
-  useEffect(() => {
+  // A resize event still sees the previous HUD transform. Measure after React commits the new scale.
+  useLayoutEffect(() => {
     if (!expanded) return;
     updateAnchorPos();
-    window.addEventListener('resize', updateAnchorPos);
     window.addEventListener('scroll', updateAnchorPos, true);
-    return () => {
-      window.removeEventListener('resize', updateAnchorPos);
-      window.removeEventListener('scroll', updateAnchorPos, true);
-    };
-  }, [expanded, updateAnchorPos]);
+    return () => window.removeEventListener('scroll', updateAnchorPos, true);
+  }, [expanded, hudScale, updateAnchorPos]);
 
   useEffect(() => {
     if (blockingModalOpen && expanded) setExpanded(false);

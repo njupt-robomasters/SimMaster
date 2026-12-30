@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_WEB_CAPABILITIES,
   type EngineCapabilities,
@@ -314,7 +314,7 @@ describe('UnifiedMultiplayerManager helpers', () => {
     await hostMgr.dispose();
   });
 
-  it('enforces allowJoin=false (preserving online members & cascading publicVisible off), rejects duplicate login, syncs/restores followHostRobotParams, and handles kick vs transient disconnect', async () => {
+  it('enforces allowJoin=false (preserving online members & cascading publicVisible off), supports explicit session takeover and reclaim, syncs/restores followHostRobotParams, and handles kick vs transient disconnect', async () => {
     type Receiver = (data: unknown, peerId: string) => void;
     interface PeerBusEndpoint {
       selfId: string;
@@ -412,16 +412,26 @@ describe('UnifiedMultiplayerManager helpers', () => {
     expect(guestMgr.getSnapshot().rules.minimapVisibility).toBe(1);
     expect(guestMgr.getSnapshot().rules.allowRobotUpright).toBe(false);
 
-    // Duplicate login with GuestOne's identity is rejected and client receives the handshake error immediately
+    // One verified membership follows the active session in either direction.
     const dupMgr = new UnifiedMultiplayerManager({
       identityService: guestId, localEngineClient: new LocalEngineClient(),
       webrtcStrategyLoader: makeLoader('peer-dup'), hostMigrationConfig: { enableTimers: false },
     });
     await dupMgr.joinRoomByCode('515151');
-    await new Promise((r) => setTimeout(r, 60));
-    expect(dupMgr.getSnapshot().status).toBe('error');
-    expect(dupMgr.getSnapshot().lastError).toBe('Handshake rejected (code=2)');
-    expect(hostMgr.getSnapshot().members.filter((m) => m.isVerifiedIdentity)).toHaveLength(2);
+    const assertTakeover = async (active: UnifiedMultiplayerManager, replaced: UnifiedMultiplayerManager, peer: string) => {
+      await vi.waitFor(() => {
+        expect(active.getSnapshot().status).toBe('connected');
+        expect(replaced.getSnapshot()).toMatchObject({
+          status: 'idle', lastError: 'MEMBERSHIP_ENDED_SESSION_REPLACED',
+          connectionNotice: { reason: 'replaced', blocking: true },
+        });
+        const verified = hostMgr.getSnapshot().members.filter(m => m.isVerifiedIdentity && m.isOnline);
+        expect(verified.map(m => m.peerId).sort()).toEqual(['peer-host', peer].sort());
+      });
+    };
+    await assertTakeover(dupMgr, guestMgr, 'peer-dup');
+    await guestMgr.retryRoomConnection();
+    await assertTakeover(guestMgr, dupMgr, 'peer-guest');
     await dupMgr.dispose();
 
     // Toggling allowJoin=false cascades publicVisible=false, preserves online guest, and blocks new joiners
@@ -444,6 +454,7 @@ describe('UnifiedMultiplayerManager helpers', () => {
     await new Promise((r) => setTimeout(r, 60));
     expect(guestMgr.getSnapshot().status).toBe('idle');
     expect(guestMgr.getSnapshot().lastError).toBe('MEMBERSHIP_ENDED_KICKED');
+    expect(guestMgr.getSnapshot().connectionNotice).toEqual({ reason: 'kicked', blocking: true });
     expect(guestMgr.getSnapshot().robotParameters?.directControlMoveSpeedMps).toBe(3.1);
 
     await guestMgr.dispose();

@@ -27,6 +27,7 @@ export interface PersistedSessionState {
   roomCode?: string;
   roomName?: string;
   roomPlayerId?: string;
+  roomPeerId?: string;
   hasPassword?: boolean;
   wasRoomOwner?: boolean;
   wasSoloOwner?: boolean;
@@ -57,8 +58,6 @@ export type SessionNavigationType = 'navigate' | 'reload' | 'back_forward' | 'pr
 export interface LoadPersistedSessionOptions {
   /** Override detected browser Navigation Timing type for deterministic tests. */
   navigationType?: SessionNavigationType;
-  /** Optional strict reload-only lookup for callers that explicitly need this behavior. */
-  requireReloadNavigation?: boolean;
 }
 
 /** Alias kept for clarity across session persistence & contract consumers. */

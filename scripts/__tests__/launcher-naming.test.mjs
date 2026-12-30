@@ -12,6 +12,7 @@ import {
   MUJOCO_DOWNLOADS,
   MUJOCO_VERSION,
   RENODE_DOWNLOADS,
+  engineCommands,
   isPortableMujocoInstalled,
   parseArgs as parseBuildEngineArgs,
   resolveMujocoDownloadSpec,
@@ -464,6 +465,9 @@ test('SimMaster.ps1 parses cleanly and resolves/auto-extracts latest unpacked we
       desktopZipPath,
       buildZipBuffer([{ name: 'SimMaster.exe', content: 'FAKE-EXE-MARKER' }]),
     );
+    const engineZip = path.join(distDir, `SimMaster-Engine-v1-${rid}.zip`);
+    await fsp.writeFile(engineZip, buildZipBuffer([{ name: 'SimMaster.Engine.exe', content: 'ENGINE' }]));
+    await fsp.utimes(engineZip, tFuture, tFuture);
 
     // Dot-source helper functions from SimMaster.ps1 without executing top-level launcher
     const desktopCheckScript = path.join(tmpRepo, 'check-desktop-resolver.ps1');
@@ -713,6 +717,28 @@ test('SimMaster.sh passes bash -n syntax validation, menu dispatch, and LF check
           assert.equal(openFlag, '--no-open');
           assert.equal(outDir, path.join(tmpRepo, 'release', 'unpacked', 'SimMaster-20261226-2040-70383e4-web'));
           assert.equal(await fsp.readFile(path.join(outDir, 'index.html'), 'utf8'), '<h1>SH-WEB</h1>');
+
+          // Resolve only. Running the extracted file would start the desktop.
+          const rid = parseBuildEngineArgs([]).rid;
+          const desktop = `SimMaster-v1-${rid}`;
+          const engine = `SimMaster-Engine-v1-${rid}`;
+          const dist = path.join(tmpRepo, 'release', 'dist');
+          const unpacked = path.join(tmpRepo, 'release', 'unpacked');
+          await fsp.writeFile(path.join(dist, desktop + '.zip'), buildZipBuffer([
+            { name: 'SimMaster', content: 'desktop', mode: 0o100755 },
+          ]));
+          const engineZip = path.join(dist, engine + '.zip');
+          await fsp.writeFile(engineZip, buildZipBuffer([{ name: 'SimMaster.Engine', content: 'engine' }]));
+          const future = new Date(Date.now() + 60000);
+          await fsp.utimes(engineZip, future, future);
+          const helper = normalizedSh.slice(0, normalizedSh.indexOf('dispatch_command()'));
+          await fsp.writeFile(tmpShPath, helper + '\nresolve_or_extract_desktop_bin\n');
+          const expected = path.join(unpacked, desktop, 'SimMaster');
+          assert.equal(runSh([], '').trim(), expected);
+          await fsp.mkdir(path.join(unpacked, engine));
+          await fsp.writeFile(path.join(unpacked, engine, 'SimMaster'), 'unrelated', { mode: 0o755 });
+          await fsp.utimes(path.join(unpacked, engine), future, future);
+          assert.equal(runSh([], '').trim(), expected);
         }
       } finally {
         await fsp.rm(tmpRepo, { recursive: true, force: true });
@@ -794,6 +820,32 @@ test('portable MuJoCo 3.17.0 and Renode download metadata, CLI flags and staging
   } finally {
     await fsp.rm(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test('Engine tests and publish reuse the RID-specific apphosts of one solution build', () => {
+  for (const rid of ['win-x64', 'linux-x64', 'osx-arm64']) {
+    const options = parseBuildEngineArgs(['--rid', rid, '--test', '--publish', 'tmp/含 空格/publish']);
+    const { build, test: run, publish, artifacts } = engineCommands(options);
+    assert.equal(build[0], 'build');
+    assert.equal(run[0], 'test');
+    assert.equal(publish[0], 'publish');
+    assert.equal(run[run.indexOf('--runtime') + 1], rid);
+    assert.equal(publish[publish.indexOf('-r') + 1], rid);
+    for (const args of [build, run, publish]) assert.ok(args.includes('-p:ArtifactsPath=' + artifacts));
+    for (const args of [run, publish]) assert.ok(args.includes('--no-build'));
+    for (const args of [build, publish]) {
+      assert.ok(args.includes('-p:EnginePublishRid=' + rid));
+      assert.ok(args.includes('-p:EngineSelfContained=true'));
+      assert.match(args.find(arg => arg.startsWith('-p:OpenOcdSourceAssembly=')), /含 空格\/publish\/SimMaster\.OpenOcd\.dll$/);
+    }
+  }
+  const local = engineCommands(parseBuildEngineArgs(['--test', '--no-publish']));
+  assert.ok(!local.publish);
+  assert.ok(!local.test.includes('--runtime'));
+  assert.ok(!local.build.some(arg => arg.startsWith('-p:EnginePublishRid=')));
+  const development = engineCommands(parseBuildEngineArgs(['--framework-dependent']));
+  assert.ok(development.build.includes('-p:EngineSelfContained=false'));
+  assert.ok(!development.test);
 });
 
 test('build-render isX64DeveloperPrompt rejects 32-bit x86 VS prompts and accepts x64', () => {
@@ -931,4 +983,11 @@ test('SimMaster.ps1 and SimMaster.sh expose 1:1 parity for commands, targets, me
   assert.ok(doctorReport.rid.length > 0);
   assert.ok(Array.isArray(doctorReport.checks) && doctorReport.checks.length >= 6);
   assert.ok(Array.isArray(doctorReport.readyScopes));
+  for (const [arch, supported] of [['arm64', true], ['x64', false]]) {
+    const mac = inspectDoctorEnv({ repoRoot: REPO_ROOT, platform: 'darwin', arch });
+    const native = mac.checks.find(c => c.name.startsWith('CMake + Ninja'));
+    assert.equal(native.detail.startsWith('Metal'), supported);
+    assert.equal(mac.readyScopes.includes('render'), native.ok);
+    if (!supported) assert.equal(native.ok, false);
+  }
 });

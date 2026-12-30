@@ -1,3 +1,5 @@
+import type { I18nContextValue } from '@/i18n';
+
 export const DEFAULT_DESKTOP_RELEASES_URL =
   'https://github.com/njupt-robomasters/SimMaster/releases';
 export const DESKTOP_LAUNCH_URI = 'simmaster://launch';
@@ -148,21 +150,15 @@ export function formatVersionMismatchMessageZh(
   return `${localLabel}版本（${localTag}）高于${remoteLabel}版本（${remoteTag}），请将${remoteLabel}更新至 ${localTag}。`;
 }
 
-/**
- * Formats an objective Chinese notice when the detected local Desktop client is older than
- * the latest available version or active Web version.
- */
-export function formatDesktopOutdatedNoticeZh(
+export function formatDesktopOutdatedNotice(
   desktopVersion: string,
   latestVersion: string,
+  t: I18nContextValue['t'],
 ): string {
   const desktopTag = formatNormalizedVersionTag(desktopVersion);
-  const latestTag = formatNormalizedVersionTag(latestVersion);
-  const cmp = compareProtocolOrAppVersion(desktopVersion, latestVersion);
-  if (cmp === 'local-outdated') {
-    return `检测到本地桌面端版本为 ${desktopTag}，最新版本为 ${latestTag}，建议更新桌面端以保持完整兼容。`;
-  }
-  return `本地桌面端当前版本为 ${desktopTag}，已处于最新状态。`;
+  return compareProtocolOrAppVersion(desktopVersion, latestVersion) === 'local-outdated'
+    ? t('web.desktopUpdate.outdated', desktopTag, formatNormalizedVersionTag(latestVersion))
+    : t('web.desktopUpdate.current', desktopTag);
 }
 
 export function createInitialDesktopHandoffState(): DesktopHandoffState {

@@ -231,6 +231,7 @@ export function buildRobotSnapshot(state: RefereeRuntimeState, r: RobotInternalS
     respawnTotalSeconds: r.respawnTotal,
     invulnerableSeconds: r.invulnerableRemaining,
     weaknessRemainingSeconds: r.weaknessRemaining,
+    readBarRespawn: r.invulnerableFromReadBarRespawn,
     fireLockRemainingSeconds: r.matchLockActive ? state.matchRemaining : r.fireLockRemaining,
     isAlive: alive,
     isOnline: r.isOnline,
@@ -269,6 +270,7 @@ export function buildRobotSnapshot(state: RefereeRuntimeState, r: RobotInternalS
       remainingSeconds: b.remainingSeconds,
       totalSeconds: b.totalSeconds,
       sourceCode: b.sourceCode,
+      outpostSide: b.outpostSide,
       isSustainedActive: b.isSustainedActive,
     })),
   };

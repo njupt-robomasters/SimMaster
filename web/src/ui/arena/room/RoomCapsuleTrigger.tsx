@@ -1,5 +1,6 @@
 import React from 'react';
 import { Check, Copy } from 'lucide-react';
+import { useI18n } from '@/i18n';
 import { SM_THEME } from '../arenaTheme';
 import { RoomAuthorityBadge } from './RoomAuthorityBadge';
 
@@ -30,6 +31,13 @@ export function RoomCapsuleTrigger({
   onToggle,
   onCopyCode,
 }: RoomCapsuleTriggerProps) {
+  const { t } = useI18n();
+  const label = [
+    capsuleTitle,
+    roomCode && `#${roomCode}`,
+    t('hud.TotalPlayersWatching', playerCount + specCount, playerCount, specCount),
+    hasRoom && roleBadgeText,
+  ].filter(Boolean).join(' · ');
   const isConnectingBadge = roleBadgeText === '连接中…';
   const isErrorBadge = roleBadgeText === '未连接';
   const roleBadgeColor = isErrorBadge ? '#FCA5A5'
@@ -42,6 +50,8 @@ export function RoomCapsuleTrigger({
   return (
     <div
       role="button"
+      aria-label={label}
+      aria-expanded={expanded}
       tabIndex={0}
       onClick={onToggle}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); } }}
@@ -72,7 +82,7 @@ export function RoomCapsuleTrigger({
           )}
         </div>
         <div className="flex items-center gap-1.5 pl-3 text-[10.5px] text-[#B8CCE0]">
-          <span>参战 {playerCount} / 观战 {specCount}</span>
+          <span>{t('hud.PlayersWatching', playerCount, specCount)}</span>
           {hasRoom && (
             <>
               <span className="text-[#58708C]">·</span>

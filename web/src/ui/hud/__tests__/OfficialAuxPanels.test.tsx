@@ -646,38 +646,27 @@ describe('BigMapOverlay & OfficialAuxPanelsHost KeyM — 2027 Tactical Big Map',
     const snap7v7 = makeFull7v7Snapshot();
     const now = Date.now();
 
-    // Mode 0 (official): red sees allies (1,3) + spotted blue 103 only; unspotted blue 101 stays hidden
-    const htmlOfficial = renderToStaticMarkup(
-      React.createElement(BigMapOverlay, {
-        snapshot: snap7v7,
-        viewerTeam: 'red',
-        minimapVisibility: 0,
-        robots: sampleRobots,
-        spottedRobotIds: new Set([103]),
-        pings: [{ id: 9, x: 0, y: 0, team: 'red', label: '集火', createdAtMs: now, ttlMs: 3200 }],
-      }),
-    );
-    expect(htmlOfficial).toContain('data-official-aux-panel="map"');
-    expect(htmlOfficial).toContain('RMUC 2027 7V7');
-    expect(htmlOfficial).toContain('./assets/arenas/rmuc2027_7v7/minimap.png');
-    expect(htmlOfficial).toContain('data-bigmap-structure="red-base"');
-    expect(htmlOfficial).toContain('data-bigmap-structure="blue-outpost"');
-    expect(htmlOfficial).toContain('data-bigmap-robot="3"');
-    expect(htmlOfficial).toContain('data-bigmap-robot="1"');
-    expect(htmlOfficial).toContain('data-bigmap-robot="103"');
-    expect(htmlOfficial).not.toContain('data-bigmap-robot="101"');
-    expect(htmlOfficial).toContain('data-bigmap-ping="9"');
+    const props = {
+      snapshot: snap7v7, viewerTeam: 'red' as const, robots: sampleRobots,
+      pings: [
+        { id: 9, x: 0, y: 0, team: 'red' as const, label: '集火', createdAtMs: now, ttlMs: 3200 },
+        { id: 10, x: 1, y: 1, team: 'blue' as const, createdAtMs: now, ttlMs: 3200 },
+      ],
+    };
+    const htmlOff = renderToStaticMarkup(<BigMapOverlay {...props} minimapVisibility={0} />);
+    expect(htmlOff).toBe('');
 
-    // Mode 1 (team only): red sees allies only even when 103 is in spottedRobotIds
-    const htmlTeamOnly = renderToStaticMarkup(
-      React.createElement(BigMapOverlay, {
-        snapshot: snap7v7,
-        viewerTeam: 'red',
-        minimapVisibility: 1,
-        robots: sampleRobots,
-        spottedRobotIds: new Set([103]),
-      }),
-    );
+    const htmlTeamOnly = renderToStaticMarkup(<BigMapOverlay {...props} minimapVisibility={1} />);
+    expect(htmlTeamOnly).toContain('data-official-aux-panel="map"');
+    expect(htmlTeamOnly).toContain('RMUC 2027 7V7');
+    // SSR has no asset provider. The interactive surface remains available without a second image request.
+    expect(htmlTeamOnly).toContain('data-bigmap-surface');
+    expect(htmlTeamOnly).not.toContain('/minimap.png');
+    expect(htmlTeamOnly).toContain('data-bigmap-structure="red-base"');
+    expect(htmlTeamOnly).toContain('data-bigmap-structure="blue-outpost"');
+    expect(htmlTeamOnly).toContain('data-bigmap-robot="1"');
+    expect(htmlTeamOnly).toContain('data-bigmap-ping="9"');
+    expect(htmlTeamOnly).not.toContain('data-bigmap-ping="10"');
     expect(htmlTeamOnly).toContain('data-bigmap-robot="3"');
     expect(htmlTeamOnly).not.toContain('data-bigmap-robot="103"');
     expect(htmlTeamOnly).not.toContain('data-bigmap-robot="101"');

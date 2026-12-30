@@ -1,12 +1,10 @@
 import type { ClientKind, ControlLeaseState, EngineCapabilities, McuBackend } from './EngineCapabilities';
-import type { GpuAdapterInfo, QuatTuple, RenderQualityConfig, Vec3Tuple } from './IRenderBackend';
+import type { GpuAdapterInfo, QuatTuple, Vec3Tuple } from './IRenderBackend';
 import type {
   CameraLiveSettings,
-  DirectControlInput,
   MatchSnapshot,
   McuBoardTelemetry,
   SensorsBridgeStatus,
-  SensorSerialNodeInfo,
   SightGraphicPrimitive,
 } from './ISimulationSession';
 
@@ -17,7 +15,7 @@ export const LOCAL_ENGINE_PORT_RANGE = [18740, 18741, 18742, 18743, 18744] as co
 export const LOCAL_ENGINE_PROTOCOL_VERSION = 1;
 
 /**
- * Binary header for Three.js secondary industrial camera -> SimMaster.Engine/Sensors bridge.
+ * Binary header for Web and native industrial cameras -> SimMaster.Engine/Sensors bridge.
  * 32-byte little-endian header:
  *  0..3:   uint32 magic = 0x534D4943 ("SMIC")
  *  4..7:   uint32 codec (1 = MJPEG, 2 = H264 AnnexB, 3 = RGBA8, 4 = BayerRG8)
@@ -64,7 +62,6 @@ export const LOCAL_ENGINE_CLIENT_MESSAGE_TYPES = [
   'engine.hello',
   'engine.ping',
   'control.takeover',
-  'sim.input',
   'sim.startArena',
   'sim.playerAction',
   'sim.refereeCommand',
@@ -77,13 +74,14 @@ export const LOCAL_ENGINE_CLIENT_MESSAGE_TYPES = [
   'mcu.scopeSubscribe',
   'mcu.loadFirmware',
   'mcu.resetBoard',
+  'mcu.setGdb',
   'mcu.openOcdToggle',
   'mcu.vt13',
   'mcu.triggerHit',
   'mcu.clearCustomUi',
+  'sensors.mid360Frame',
   'sensors.configure',
   'sensors.wslList',
-  'net.relayFrame',
   'render.configure',
   'logs.bundleRequest',
   'logs.setPolicy',
@@ -108,7 +106,6 @@ export const LOCAL_ENGINE_SERVER_MESSAGE_TYPES = [
   'mcu.telemetry',
   'sensors.status',
   'sensors.wslList',
-  'net.relayFrame',
   'render.status',
   'logs.bundleResponse',
 ] as const;
@@ -147,6 +144,10 @@ export interface EngineErrorPayload {
 }
 
 export interface RenderAdapterDetail {
+  id: string;
+  vendorId: number;
+  deviceId: number;
+  unifiedMemory?: boolean;
   index: number;
   name: string;
   type: string;
@@ -154,18 +155,33 @@ export interface RenderAdapterDetail {
   hwRtCapable: boolean;
 }
 
+export type RenderRayFallback = 'simulated' | 'off';
 export type RenderStartupStage = 'arenas' | 'shaders' | 'accel' | 'ready' | (string & {});
 
-export interface RenderStatus {
+export interface RenderProcessStatus {
   available: boolean;
   running: boolean;
-  shmName: string;
   width: number;
   height: number;
+  adapterDetails?: RenderAdapterDetail[] | null;
+  /** Single-use capability returned only by a successful launch request. Never persist it. */
+  ticket?: string | null;
+  error?: string | null;
+}
+
+/** Viewport status assembled by the render client from v2 session notifications. */
+export interface RenderStatus extends Omit<RenderProcessStatus, 'ticket'> {
+  shmName: string;
   backendName: string; // e.g. "Render · D3D12" or "Render · Vulkan"
   activeGpu: string;
   activeAdapterIndex?: number;
-  adapterDetails?: RenderAdapterDetail[] | null;
+  activeAdapterId?: string;
+  adapterFallback?: boolean;
+  hwRtCapable?: boolean;
+  supportsPlanarReflections?: boolean;
+  supportsSimulatedRayTracing?: boolean;
+  /** Effective mode after hardware failure. The user's preference is retained for the next adapter. */
+  rayFallback?: RenderRayFallback;
   /** Optional real GPU utilization percentage (0..100) reported by native render telemetry. */
   gpuUtilizationPct?: number | null;
   /** Optional real per-frame render work duration in ms reported by native render telemetry. */
@@ -184,7 +200,18 @@ export interface RenderStatus {
   startupMessage?: string | null;
 }
 
+export const minEngineApiVersion = 2;
+export type EngineHostMode = 'desktop-embedded' | 'standalone';
+
 export interface EngineWelcomePayload {
+  /** The engine can read the official asset tree directly. Imported robots still need a plan. */
+  assetsLocal?: boolean;
+  /** The local tree still has a custom overlay from the previous controller. */
+  assetsOverridden?: boolean;
+  /** Per-socket authorization for asset publication. Keep out of snapshots and logs. */
+  assetSession?: string;
+  engineApiVersion: number;
+  hostMode: EngineHostMode;
   protocolVersion: number;
   engineVersion: string;
   enginePid: number;
@@ -192,10 +219,32 @@ export interface EngineWelcomePayload {
   capabilities: EngineCapabilities;
   lease: ControlLeaseState;
   gpus: GpuAdapterInfo[];
-  render: RenderStatus;
+  render: RenderProcessStatus;
   sensors: SensorsBridgeStatus;
   mcuBoards: McuBoardTelemetry[];
   systemUserName?: string;
+}
+
+export interface EngineAssetEntry {
+  path: string;
+  sha256: string;
+  size: number;
+}
+
+export interface EngineAssetPlan {
+  files: EngineAssetEntry[];
+}
+
+export interface EngineAssetDelta {
+  missing: string[];
+  local: boolean;
+  ready: boolean;
+}
+
+export interface EngineAssetTransport {
+  planAssets(plan: EngineAssetPlan, signal: AbortSignal): Promise<EngineAssetDelta>;
+  putAsset(sha256: string, blob: Blob, signal: AbortSignal): Promise<void>;
+  commitAssets(plan: EngineAssetPlan, signal: AbortSignal): Promise<void>;
 }
 
 export interface EngineControlTakeoverReq {
@@ -208,11 +257,6 @@ export interface ControlRejectedPayload {
   reason: string;
   activeControllerClientId: string | null;
   leaseEpoch: number;
-}
-
-export interface EngineSimInputPayload {
-  input: DirectControlInput;
-  seq: number;
 }
 
 export interface SimStartArenaPayload {
@@ -367,6 +411,7 @@ export interface McuMotorTelemetry {
 }
 
 export interface HilShotEvent {
+  speedMps: number;
   origin: Vec3Tuple;
   velocity: Vec3Tuple;
 }
@@ -521,7 +566,6 @@ export interface SensorsConfigurePayload {
   cameraWidth?: number | null;
   cameraHeight?: number | null;
   cameraFps?: number | null;
-  cameraSource?: 'threejs-stream' | 'render-shm' | null;
   selectedWslDistro?: string | null;
   mid360UdpEnabled?: boolean | null;
   mid360TargetHost?: string | null;
@@ -530,14 +574,12 @@ export interface SensorsConfigurePayload {
   usbipPort?: number | null;
   cameraExposureMs?: number | null;
   cameraGainDb?: number | null;
-  cameraNodes?: string[] | null;
   cameraVendorProduct?: string | null;
   cameraModelName?: string | null;
   cameraSerialNumber?: string | null;
   cameraCustomName?: string | null;
   cameraDeviceName?: string | null;
   cameraSymlink?: string | null;
-  serialNodes?: SensorSerialNodeInfo[] | null;
   serialVendorProduct?: string | null;
   serialDeviceName?: string | null;
   serialSerialNumber?: string | null;
@@ -553,10 +595,27 @@ export interface SensorsWslListResponse {
   selectedDistro: string;
 }
 
-export interface EngineNetRelayPayload {
-  peerId: string;
-  channel: 0 | 1 | 2 | 3;
-  dataBase64: string;
+export interface Mid360FramePoint {
+  x: number;
+  y: number;
+  z: number;
+  reflectivity?: number;
+  tag?: number;
+}
+
+export interface Mid360ImuSample {
+  timestampNs?: number;
+  angularVelocity: Vec3Tuple;
+  specificForce: Vec3Tuple;
+}
+
+export interface Mid360FrameBatch {
+  sensorIndex?: number;
+  timestampNs?: bigint | number;
+  seq?: number;
+  smldBase64?: string;
+  points?: readonly Mid360FramePoint[];
+  imu?: Mid360ImuSample | readonly Mid360ImuSample[];
 }
 
 export interface EngineLogsBundleResp {
@@ -579,15 +638,13 @@ export interface EngineRenderConfigurePayload {
   height: number;
   adapterId?: string | null;
   arenaId?: string;
-  venueId?: string;
-  quality?: RenderQualityConfig;
 }
 
 export interface EngineStatePushPayload {
   match?: MatchSnapshot;
   mcuBoards?: McuBoardTelemetry[];
   sensors?: SensorsBridgeStatus;
-  render?: RenderStatus;
+  render?: RenderProcessStatus;
   systemUserName?: string;
 }
 
@@ -595,7 +652,6 @@ export interface LocalEngineClientPayloadMap {
   'engine.hello': EngineHelloPayload;
   'engine.ping': Record<string, never>;
   'control.takeover': EngineControlTakeoverReq;
-  'sim.input': EngineSimInputPayload;
   'sim.startArena': SimStartArenaPayload;
   'sim.playerAction': SimPlayerActionPayload;
   'sim.refereeCommand': SimRefereeCommandPayload;
@@ -608,13 +664,14 @@ export interface LocalEngineClientPayloadMap {
   'mcu.scopeSubscribe': McuScopeSubscribePayload;
   'mcu.loadFirmware': McuLoadFirmwarePayload;
   'mcu.resetBoard': McuResetBoardPayload;
+  'mcu.setGdb': McuOpenOcdTogglePayload;
   'mcu.openOcdToggle': McuOpenOcdTogglePayload;
   'mcu.vt13': McuVt13Payload;
   'mcu.triggerHit': McuTriggerHitPayload;
   'mcu.clearCustomUi': McuClearCustomUiPayload;
+  'sensors.mid360Frame': Mid360FrameBatch;
   'sensors.configure': SensorsConfigurePayload;
   'sensors.wslList': Record<string, never>;
-  'net.relayFrame': EngineNetRelayPayload;
   'render.configure': EngineRenderConfigurePayload;
   'logs.bundleRequest': Record<string, never>;
   'logs.setPolicy': EngineLogsSetPolicyPayload;
@@ -632,8 +689,7 @@ export interface LocalEngineServerPayloadMap {
   'mcu.telemetry': McuTelemetryEventPayload;
   'sensors.status': SensorsBridgeStatus;
   'sensors.wslList': SensorsWslListResponse;
-  'net.relayFrame': EngineNetRelayPayload;
-  'render.status': RenderStatus;
+  'render.status': RenderProcessStatus;
   'logs.bundleResponse': EngineLogsBundleResp;
 }
 

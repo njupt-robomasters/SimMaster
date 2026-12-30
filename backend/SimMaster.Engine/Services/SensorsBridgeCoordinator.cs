@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -52,7 +51,8 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
     }
 
     private readonly EngineCliOptions _options;
-    private readonly AssetSlotPaths _assets;
+    private volatile AssetSlotPaths _assets;
+    internal void UpdateAssets(AssetSlotPaths assets) => _assets = assets;
     private readonly string _appRoot;
     private readonly string _settingsFilePath;
     private readonly Action<string, string> _logInfo;
@@ -82,7 +82,6 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
     private const int CameraLiveBroadcastCoalesceMs = 25;
 
     public event Action<SensorsBridgeStatusDto>? StatusChanged;
-    public event Action? CameraConfigChanged;
 
     private readonly SensorSettings _sensorSettings = new();
     private readonly SensorTrafficMeter _trafficMeter = new();
@@ -116,13 +115,12 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
     private int _mid360ActiveTargetPort;
     private string _mid360ActiveDistro = string.Empty;
     private string _mid360ProfileId = string.Empty;
+    private IReadOnlyList<RobotMount> _mid360Mounts = [];
     private string _mid360AutoWslHost = string.Empty;
     private bool _mid360HasExplicitTarget;
 
     private bool _sensorsEnabled;
-    private bool _nativeRenderCameraActive;
     private string _cameraMode = "hikvision-u3v";
-    private string _cameraSource = "threejs-stream";
     private bool _cdcSerialEnabled;
     private bool _mid360UdpEnabled;
     private string _mid360TargetHost = "127.0.0.1";
@@ -133,21 +131,8 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
 
     public IndustrialCameraBridge CameraBridge => _cameraBridge;
     public CameraStream CameraStream => _cameraStream;
-    public bool IsCameraBridgeEnabled { get { lock (_stateGate) return _sensorsEnabled; } }
     public Mid360Feed? Mid360Feed { get { lock (_stateGate) return _mid360Feed; } }
 
-    public void SetNativeRenderCameraActive(bool active)
-    {
-        bool changed;
-        lock (_stateGate)
-        {
-            changed = _nativeRenderCameraActive != active;
-            _nativeRenderCameraActive = active;
-            _cameraSource = active ? "render-shm" : "threejs-stream";
-        }
-        if (changed && !_disposed)
-            ScheduleCameraLiveStatusBroadcast();
-    }
     public Mid360Bridge? Mid360Bridge { get { lock (_stateGate) return _mid360Bridge; } }
     internal UsbIpServer? ActiveUsbIpServer { get { lock (_stateGate) return _usbIpServer; } }
     internal IPAddress? ActiveUsbIpBoundHost { get { lock (_stateGate) return _usbIpBoundHost; } }
@@ -363,7 +348,6 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
         }
 
         Interlocked.Increment(ref _cameraLiveRevision);
-        CameraConfigChanged?.Invoke();
         ScheduleCameraLiveStatusBroadcast();
     }
 
@@ -440,17 +424,6 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
         }
     }
 
-    public static string ClassifyBinaryFrameRequestType(ReadOnlySpan<byte> span)
-    {
-        if (span.Length >= 4)
-        {
-            var magic = BinaryPrimitives.ReadUInt32LittleEndian(span[..4]);
-            if (magic == EngineProtocolConstants.SmldMagic) return "binary.smld";
-            if (magic == EngineProtocolConstants.SmicMagic) return "binary.smic";
-        }
-        return "binary.frame";
-    }
-
     public SensorsBridgeStatusDto GetStatus()
     {
         var camStats = _cameraBridge.GetStats();
@@ -525,7 +498,6 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
                 CameraWidth: effectiveWidth,
                 CameraHeight: effectiveHeight,
                 CameraFps: targetFps,
-                CameraSource: _cameraSource,
                 CameraBandwidthMbps: camStats.BandwidthMbps,
                 CdcSerialAttached: serialAttached,
                 Mid360UdpEnabled: _mid360UdpEnabled && _mid360Bridge is not null
@@ -720,85 +692,6 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
         }
     }
 
-    public async Task HandleBinaryFrameAsync(
-        string clientId,
-        ReadOnlyMemory<byte> payload,
-        IClientMessenger? messenger,
-        CancellationToken ct = default)
-    {
-        if (_disposed) return;
-
-        if (_lease is not null && !_lease.IsActiveController(clientId))
-        {
-            if (messenger is not null)
-            {
-                var lease = _lease.GetStateForClient(clientId);
-                await messenger.SendToClientAsync(
-                    clientId,
-                    "control.rejected",
-                    new ControlRejectedPayload(
-                        RequestType: ClassifyBinaryFrameRequestType(payload.Span),
-                        Reason: "Client is in read-only follower mode. Send control.takeover to acquire control.",
-                        ActiveControllerClientId: lease.ActiveControllerClientId,
-                        LeaseEpoch: lease.LeaseEpoch),
-                    ct: ct).ConfigureAwait(false);
-            }
-            return;
-        }
-
-        if (TryHandleMid360BinaryFrame(payload.Span, out var isSmldMagic, out var smldErr))
-            return;
-
-        if (isSmldMagic)
-        {
-            if (!_disposed && messenger is not null && !string.IsNullOrWhiteSpace(smldErr))
-            {
-                await messenger.SendToClientAsync(
-                    clientId,
-                    "engine.error",
-                    new EngineErrorPayload("SMLD_FRAME_ERROR", smldErr, "binary.smld"),
-                    ct: ct).ConfigureAwait(false);
-            }
-            return;
-        }
-
-        if (!_cameraBridge.IngestFrame(payload.Span, out _, out var err)
-            && !_disposed
-            && messenger is not null
-            && !string.IsNullOrWhiteSpace(err))
-        {
-            await messenger.SendToClientAsync(
-                clientId,
-                "engine.error",
-                new EngineErrorPayload("SMIC_FRAME_ERROR", err, "binary.smic"),
-                ct: ct).ConfigureAwait(false);
-        }
-    }
-
-    private bool TryHandleMid360BinaryFrame(ReadOnlySpan<byte> span, out bool isSmldMagic, out string? error)
-    {
-        error = null;
-        isSmldMagic = span.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(span[..4]) == EngineProtocolConstants.SmldMagic;
-        if (!isSmldMagic) return false;
-        if (_disposed) return true;
-
-        Mid360Feed? feed;
-        lock (_stateGate)
-        {
-            if (_disposed) return true;
-            feed = _mid360Feed;
-        }
-        if (feed is null) return true;
-        try
-        {
-            return feed.TryPublishBinaryFrame(span, out _, out error);
-        }
-        catch (ObjectDisposedException)
-        {
-            return true;
-        }
-    }
-
     public async Task HandleConfigureAsync(
         string clientId,
         SensorsConfigurePayload? req,
@@ -870,12 +763,6 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
                 if (req.CameraWidth is >= 64 and <= 1440) _sensorSettings.CameraWidth = req.CameraWidth.Value & ~1;
                 if (req.CameraHeight is >= 64 and <= 1080) _sensorSettings.CameraHeight = req.CameraHeight.Value & ~1;
                 if (req.CameraFps is >= 10 and <= 240) _sensorSettings.CameraFps = req.CameraFps.Value;
-                if (!string.IsNullOrWhiteSpace(req.CameraSource))
-                {
-                    _cameraSource = string.Equals(req.CameraSource, "render-shm", StringComparison.OrdinalIgnoreCase)
-                        ? "render-shm"
-                        : "threejs-stream";
-                }
                 if (req.SelectedWslDistro is not null)
                 {
                     _selectedWslDistro = req.SelectedWslDistro.Trim();
@@ -1029,7 +916,7 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
                         && _usbIpServer is not null
                         && req.UsbipPort.Value > 0
                         && _usbIpServer.Port != req.UsbipPort.Value;
-                    var expectedBindHost = ResolveUsbIpBindHost(route);
+                    var expectedBindHost = IPAddress.Loopback;
                     var hostChanged = _usbIpBoundHost is not null && !_usbIpBoundHost.Equals(expectedBindHost);
                     var forceRecreate = explicitPortChanged || hostChanged || (distroChanged && _usbIpServer is not null);
 
@@ -1116,7 +1003,6 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
         }
 
         if (_disposed) return;
-        CameraConfigChanged?.Invoke();
         var status = GetStatus();
         if (messenger is not null)
         {
@@ -1266,11 +1152,6 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
         return (SensorRoute.Local, selectedDistro, routeError);
     }
 
-    private IPAddress ResolveUsbIpBindHost(SensorRoute route) =>
-        // On Windows -> WSL2, auto-mount exclusively uses outbound ConnectReverseAsync(),
-        // so binding the listening socket to 127.0.0.1 avoids Windows Defender Firewall popups.
-        (_options.LoopbackOnly || SupportsWsl) ? IPAddress.Loopback : route.Host;
-
     private async Task EnsureUsbIpServerUnlockedAsync(SensorRoute route, string selectedDistro, int requestedPort, bool forceRecreate)
     {
         if (forceRecreate && _usbIpServer is not null)
@@ -1282,7 +1163,7 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
         if (_usbIpServer is not null)
             return;
 
-        var bindHost = ResolveUsbIpBindHost(route);
+        var bindHost = IPAddress.Loopback;
         UsbIpServer created;
         try
         {
@@ -1768,205 +1649,6 @@ public sealed partial class SensorsBridgeCoordinator : IAsyncDisposable
         catch (Exception ex)
         {
             _logWarn("SENSORS", $"USB/IP auto-detach bus {bus} exception: {ex.Message}");
-        }
-    }
-
-    private async Task ConfigureMid360BridgeUnlockedAsync(
-        bool enabled,
-        string configuredTargetHost,
-        bool hasExplicitTarget,
-        int targetPort,
-        string profileId,
-        string selectedDistro,
-        SensorRoute route,
-        CancellationToken ct)
-    {
-        if (!enabled)
-        {
-            Mid360Bridge? toDispose;
-            lock (_stateGate)
-            {
-                toDispose = _mid360Bridge;
-                _mid360Bridge = null;
-                _mid360Feed = null;
-                _mid360ActiveTargetHost = string.Empty;
-                _mid360ActiveTargetPort = 0;
-                _mid360ActiveDistro = string.Empty;
-                if (!_mid360HasExplicitTarget)
-                    _mid360TargetHost = "127.0.0.1";
-                _mid360AutoWslHost = string.Empty;
-            }
-            if (toDispose is not null)
-            {
-                toDispose.Dispose();
-                _logInfo("MID360", "MID-360 UDP bridge stopped.");
-            }
-            await CleanupWslLidarAliasUnlockedAsync().ConfigureAwait(false);
-            return;
-        }
-
-        // Remove stale same-/24 alias if WSL distro or /24 host subnet changed.
-        WslSubnetAlias? existingAlias;
-        lock (_stateGate) existingAlias = _activeWslLidarAlias;
-        if (existingAlias is not null
-            && (!string.Equals(existingAlias.Distro, selectedDistro, StringComparison.Ordinal)
-                || !SensorRoute.IsSameSlash24(route.Host, existingAlias.Address)))
-        {
-            await CleanupWslLidarAliasUnlockedAsync().ConfigureAwait(false);
-            existingAlias = null;
-        }
-
-        IPAddress? effectiveWslTarget = null;
-        if (!_options.LoopbackOnly
-            && SupportsWsl
-            && !string.IsNullOrWhiteSpace(selectedDistro)
-            && !IPAddress.IsLoopback(route.Host))
-        {
-            if (existingAlias is not null)
-            {
-                effectiveWslTarget = existingAlias.Address;
-            }
-            else
-            {
-                try
-                {
-                    var (hostIp, createdAlias) = await SensorRoute.EnsureWslSameSlash24AliasAsync(
-                        selectedDistro,
-                        route.Host,
-                        route.Client,
-                        ct).ConfigureAwait(false);
-                    effectiveWslTarget = hostIp;
-                    if (createdAlias is not null)
-                    {
-                        lock (_stateGate) _activeWslLidarAlias = createdAlias;
-                        _logInfo("MID360", $"Added WSL2 same-/24 alias {createdAlias.Address}/{createdAlias.PrefixLength} on {createdAlias.Distro}:{createdAlias.InterfaceName}");
-                    }
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    _logWarn("MID360", $"WSL2 same-/24 alias setup warning: {ex.Message}");
-                    effectiveWslTarget = route.Client;
-                }
-            }
-        }
-        else
-        {
-            await CleanupWslLidarAliasUnlockedAsync().ConfigureAwait(false);
-        }
-
-        if (_disposed)
-        {
-            await CleanupWslLidarAliasUnlockedAsync().ConfigureAwait(false);
-            return;
-        }
-
-        var targetIp = (!hasExplicitTarget && effectiveWslTarget is not null)
-            ? effectiveWslTarget
-            : (IPAddress.TryParse(configuredTargetHost, out var parsed) && parsed.AddressFamily == AddressFamily.InterNetwork
-                ? parsed
-                : IPAddress.Loopback);
-        if (_options.LoopbackOnly && !IPAddress.IsLoopback(targetIp))
-            targetIp = IPAddress.Loopback;
-
-        var resolvedTargetText = targetIp.ToString();
-        float noiseMm;
-        lock (_stateGate)
-        {
-            noiseMm = _sensorSettings.LidarNoiseMm;
-            if (_mid360Bridge is not null
-                && string.Equals(_mid360ProfileId, profileId, StringComparison.Ordinal)
-                && string.Equals(_mid360ActiveTargetHost, resolvedTargetText, StringComparison.Ordinal)
-                && _mid360ActiveTargetPort == targetPort
-                && string.Equals(_mid360ActiveDistro, selectedDistro, StringComparison.Ordinal))
-            {
-                _mid360Bridge.NoiseMm = noiseMm;
-                return;
-            }
-        }
-
-        Mid360Bridge? previous;
-        lock (_stateGate)
-        {
-            previous = _mid360Bridge;
-            _mid360Bridge = null;
-            _mid360Feed = null;
-        }
-        previous?.Dispose();
-
-        try
-        {
-            var localIp = ResolveLocalIpv4ForTarget(targetIp, _options.LoopbackOnly);
-            IReadOnlyList<RobotMount>? mounts = null;
-            try
-            {
-                var desc = EngineAssetLocator.ResolveRobotDescriptor(_assets, profileId);
-                if (desc.Lidars.Count > 0) mounts = desc.Lidars;
-            }
-            catch { }
-
-            var feed = new Mid360Feed(mounts);
-            var bridge = new Mid360Bridge(
-                feed,
-                feed.Sensors.Count,
-                targetIp,
-                localIp,
-                ephemeral: _options.LoopbackOnly || (_testHooks?.UseEphemeralMid360 ?? false),
-                log: msg => _logWarn("MID360", msg),
-                basePortOffset: _sensorSettings.LidarPortOffset,
-                targetPointPort: targetPort,
-                ownsSource: true,
-                noiseMm: noiseMm);
-
-            lock (_stateGate)
-            {
-                _mid360Feed = feed;
-                _mid360Bridge = bridge;
-                _mid360ProfileId = profileId;
-                _mid360TargetHost = resolvedTargetText;
-                _mid360ActiveTargetHost = resolvedTargetText;
-                _mid360ActiveTargetPort = targetPort;
-                _mid360ActiveDistro = selectedDistro;
-                _mid360AutoWslHost = !hasExplicitTarget && effectiveWslTarget is not null ? resolvedTargetText : string.Empty;
-            }
-
-            _logInfo("MID360", $"MID-360 UDP bridge started: local={bridge.PrimarySourceAddress}:{bridge.PointPort} -> {targetIp}:{targetPort} (mounts={feed.Sensors.Count})");
-        }
-        catch (Exception ex)
-        {
-            lock (_stateGate) _sensorsLastError = ex.Message;
-            _logWarn("MID360", $"MID-360 UDP bridge start failed: {ex.Message}");
-        }
-    }
-
-    private async Task CleanupWslLidarAliasUnlockedAsync(int timeoutMs = 5000)
-    {
-        WslSubnetAlias? alias;
-        lock (_stateGate)
-        {
-            alias = _activeWslLidarAlias;
-            _activeWslLidarAlias = null;
-        }
-        if (alias is null) return;
-
-        try
-        {
-            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(timeoutMs));
-            if (await SensorRoute.RemoveWslSubnetAliasAsync(alias, cts.Token).ConfigureAwait(false))
-            {
-                _logInfo("MID360", $"Removed WSL2 subnet alias {alias.Address}/{alias.PrefixLength} on {alias.Distro}:{alias.InterfaceName}");
-            }
-            else
-            {
-                _logWarn("MID360", $"Failed to remove WSL2 subnet alias {alias.Address}/{alias.PrefixLength} on {alias.Distro}:{alias.InterfaceName}");
-            }
-        }
-        catch (Exception ex)
-        {
-            _logWarn("MID360", $"WSL2 subnet alias cleanup warning: {ex.Message}");
         }
     }
 

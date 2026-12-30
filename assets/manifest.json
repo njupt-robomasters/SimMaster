@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.13.0",
-  "generatedAtIso": "2026-12-27T23:16:39.769Z",
+  "generatedAtIso": "2026-12-29T22:30:10.374Z",
   "maxSingleFileBytes": 15018504,
-  "totalBytes": 70576830,
+  "totalBytes": 70838476,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -48,7 +48,7 @@
       "labelKey": "assetBundle.core",
       "stage": 0,
       "kind": "core",
-      "totalBytes": 277738,
+      "totalBytes": 279986,
       "fileCount": 25,
       "dependencies": []
     },
@@ -92,7 +92,7 @@
       "labelKey": "arena.rmul2027_3v3.label",
       "stage": 1,
       "kind": "arena",
-      "totalBytes": 511004,
+      "totalBytes": 512870,
       "fileCount": 4,
       "dependencies": [
         "core",
@@ -129,7 +129,7 @@
       "labelKey": "robotPackage.WheelLeggedInfantry",
       "stage": 1,
       "kind": "robot",
-      "totalBytes": 12833455,
+      "totalBytes": 13061635,
       "fileCount": 12,
       "dependencies": [
         "core"
@@ -140,7 +140,7 @@
       "labelKey": "robotPackage.TunnelSentry",
       "stage": 1,
       "kind": "robot",
-      "totalBytes": 8869901,
+      "totalBytes": 8899253,
       "fileCount": 11,
       "dependencies": [
         "core"
@@ -435,8 +435,8 @@
     },
     {
       "path": "arenas/rmul2027_3v3/physics/mujoco.xml",
-      "sizeBytes": 9390,
-      "sha256": "ab46a69719f15a0010ab07f37f45789e5cc8ee73422ac8639cf739fe5b7a12cb",
+      "sizeBytes": 11256,
+      "sha256": "768e21eba19f670f9a817fbb161169494e02cf9234beee7e36c2a45e5a33f65e",
       "contentType": "application/xml",
       "bundleId": "arena_rmul2027_3v3",
       "stage": 1,
@@ -696,8 +696,8 @@
     },
     {
       "path": "i18n/en-US.json",
-      "sizeBytes": 76912,
-      "sha256": "6563a0778c393536233c76da35e40a508b9351fbea4101ae46ca24f91dc4ca63",
+      "sizeBytes": 78091,
+      "sha256": "2da15f3cf9d14b61af1f6ba6c4bdfa131d815286295bd70f6c6ce68e4a1baf94",
       "contentType": "application/json",
       "bundleId": "core",
       "stage": 0,
@@ -714,8 +714,8 @@
     },
     {
       "path": "i18n/zh-CN.json",
-      "sizeBytes": 81813,
-      "sha256": "2f6f52e6ada74d52eae138f6f05283bf7dc63dd7697433c237980b87ef8c6a6b",
+      "sizeBytes": 82882,
+      "sha256": "ec81fd2fa22f8d619de89d363bd37de79934bbcdcf3213625dc9c0f1ed4e0205",
       "contentType": "application/json",
       "bundleId": "core",
       "stage": 0,
@@ -939,8 +939,8 @@
     },
     {
       "path": "robots/tunnel_sentry/model/materials.json",
-      "sizeBytes": 5528,
-      "sha256": "a4001bf3f7ff733a1866edeff7a5bd98ce7a09eda868e06ebb01302dcc0e52af",
+      "sizeBytes": 6162,
+      "sha256": "c632647551c9f4b2f17b286a51bf56bb2efb08eb6d6d1bd271e1d6dce1398f65",
       "contentType": "application/json",
       "bundleId": "robot_tunnel_sentry",
       "stage": 1,
@@ -948,8 +948,8 @@
     },
     {
       "path": "robots/tunnel_sentry/model/robot.glb",
-      "sizeBytes": 8704204,
-      "sha256": "2eb0ef15ca88455d2d0d0fec45fc56d9caae21fb94f4d205a3404beed361275f",
+      "sizeBytes": 8732968,
+      "sha256": "04780fcc61cce10dd68905dd5b6eb41cc702b9aa87731aef7d5f6dd71bcd568a",
       "contentType": "model/gltf-binary",
       "bundleId": "robot_tunnel_sentry",
       "stage": 1,
@@ -1020,8 +1020,8 @@
     },
     {
       "path": "robots/tunnel_sentry/robot.json",
-      "sizeBytes": 5282,
-      "sha256": "99c950ef86a219499004efc41f079c8221be26a1e1024e6ea8e68524ca434a20",
+      "sizeBytes": 5236,
+      "sha256": "e299552a9929b4a43b27ca2df1c746c6f403f46fbe0a680a9541a8f214b45e52",
       "contentType": "application/json",
       "bundleId": "robot_tunnel_sentry",
       "stage": 1,
@@ -1056,8 +1056,8 @@
     },
     {
       "path": "robots/wheel_leg/model/materials.json",
-      "sizeBytes": 8057,
-      "sha256": "bdbc8731afaf1e52ad1f65732eb735da3f1473ec0b5f2eaedc956efbb6bb6793",
+      "sizeBytes": 9835,
+      "sha256": "2d00583593de69209a8b317cb3aad410b95b61b277de41983a7599991c6c5675",
       "contentType": "application/json",
       "bundleId": "robot_wheel_leg",
       "stage": 1,
@@ -1065,8 +1065,8 @@
     },
     {
       "path": "robots/wheel_leg/model/robot.glb",
-      "sizeBytes": 12568972,
-      "sha256": "7a86385e9323d1dbb8e94786377d4e24fa6786eb816673c3bc9d108a9c7638f3",
+      "sizeBytes": 12795420,
+      "sha256": "e52f71c344aae6740d3e6eb702fec3479392397cd1041f27749ab5e1e6b3c9c0",
       "contentType": "model/gltf-binary",
       "bundleId": "robot_wheel_leg",
       "stage": 1,
@@ -1146,8 +1146,8 @@
     },
     {
       "path": "robots/wheel_leg/robot.json",
-      "sizeBytes": 5755,
-      "sha256": "053efe7f94045f8fb0cd35377b3fb47d8383dd47f74e26e3f28f8719a7fcf390",
+      "sizeBytes": 5709,
+      "sha256": "add1a38d39f2cdd1f82246d95677b94254987d0f66684ba3698233a3c7ae0733",
       "contentType": "application/json",
       "bundleId": "robot_wheel_leg",
       "stage": 1,

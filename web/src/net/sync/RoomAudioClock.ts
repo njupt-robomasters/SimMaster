@@ -88,15 +88,18 @@ export class RoomAudioClock {
   }
 
   /** Called for local host ticks, including the first frame after a transfer or reconnect. */
-  publish(tick: MatchTickMsg, authorityEpoch: number): boolean {
+  publish(tick: MatchTickMsg, authorityEpoch: number, cursor?: (stage: MatchStage) => number | null, reset = false): boolean {
     const sent = tick.serverUnixMs;
     if (!sent || !Number.isSafeInteger(sent) || sent < 0) return false;
     const prev = this.segment;
     const stage = phaseOf(tick);
     const paused = tick.stage === MatchStage.Paused;
-    const round = [tick.resetSequence ?? 0, tick.currentRound ?? 0].join('/');
+    const round = String(tick.currentRound ?? 0);
     const remaining = tick.phaseRemainingSeconds ?? 0;
-    const restarted = this.lastStage === tick.stage && remaining > this.lastRemaining + 0.1 && !paused && this.wasHost;
+    // Map/seat changes also increment resetSequence. Only a real match restart
+    // or a restarted countdown changes the audio segment.
+    const restarted = reset || (stage === MatchStage.Countdown5s && this.lastStage === tick.stage &&
+      remaining > this.lastRemaining + 0.1 && !paused && this.wasHost);
     this.lastRemaining = remaining;
     this.lastStage = tick.stage;
     const transferred = !this.wasHost || this.authority !== String(authorityEpoch);
@@ -106,6 +109,10 @@ export class RoomAudioClock {
     let position = sameTrack ? prev.positionMs() : 0;
     if (stage === MatchStage.Countdown5s) position = Math.max(0, 5000 - remaining * 1000);
     if (!sameTrack && stage === MatchStage.InProgress) position = Math.max(0, (tick.elapsed ?? 0) * 1000);
+    if (!prev && !reset) {
+      const local = cursor?.(stage);
+      if (local != null && Number.isFinite(local) && local >= 0) position = local;
+    }
     this.anchor(tick, position, Math.round(sent - position));
     this.round = round;
     this.authority = String(authorityEpoch);
@@ -130,7 +137,7 @@ export class RoomAudioClock {
     const hostNow = this.host.at(authority, now);
     const stage = phaseOf(tick);
     const paused = tick.stage === MatchStage.Paused;
-    const round = [tick.resetSequence ?? 0, tick.currentRound ?? 0].join('/');
+    const round = String(tick.currentRound ?? 0);
     const correctedPause = paused && paired && Math.abs(this.frozenMs - (sent - epoch)) >= 1;
     const changed = correctedPause || this.wasHost || this.authority !== authority || this.round !== round || this.epoch !== epoch ||
       stage !== this.segment?.stage || paused !== this.segment?.paused;

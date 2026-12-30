@@ -1,21 +1,5 @@
 #!/usr/bin/env node
-/**
- * Local pre-push CI verification runner for SimMaster.
- * Executes the same verification gates as GitHub Actions CI locally with
- * per-step timing and a summary table.
- *
- * Usage:
- *   node scripts/ci-check.mjs [web|engine|render|all] [options]
- *
- * Options:
- *   --profile <name>       Preset step group: web | engine | render | all
- *   --fast                 Skip web-build for a fast pre-push verification pass
- *   --with-render          Include native C++17 Render Release build
- *   --only <step1,step2>   Run only the specified step(s)
- *   --keep-going           Continue running remaining steps after a failure
- *   --help, -h             Show this help message
- */
-
+// Shared local and Actions CI runner. See --help for profiles and steps.
 import fs from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -90,7 +74,7 @@ export const ALL_STEPS = [
   },
   {
     id: 'render-build',
-    label: 'Native Render C++17 Release build',
+    label: 'Native Render C++17 Release build & CTest',
     defaultEnabled: false,
     fastEnabled: false,
   },
@@ -128,7 +112,7 @@ export function formatHelpText() {
     'Options:',
     '  --profile <name>       Preset step group: web | engine | render | all',
     '  --fast                 Skip web-build for a fast pre-push verification pass',
-    '  --with-render          Also compile native C++17 Render (Release)',
+    '  --with-render          Build and test native C++17 Render (Release)',
     '  --only <s1,s2,...>     Run only the comma-separated step ID(s)',
     '  --keep-going           Run remaining steps even if a step fails',
     '  --help, -h             Show this help message',
@@ -319,7 +303,7 @@ function getPnpmBin() {
   return process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 }
 
-function executeStep(stepId) {
+function executeStep(stepId, results) {
   const pnpm = getPnpmBin();
   const nodeExe = process.execPath;
 
@@ -350,11 +334,14 @@ function executeStep(stepId) {
         displayCmd: 'pnpm --filter @simmaster/web test',
       });
 
-    case 'web-build':
-      return runSubcommand(pnpm, ['--filter', '@simmaster/web', 'build'], {
+    case 'web-build': {
+      // The normal profile already ran tsc. Keep its check for --only web-build.
+      const target = results.some(row => row.id === 'web-tsc' && row.status === 'PASS') ? 'build:fast' : 'build';
+      return runSubcommand(pnpm, ['--filter', '@simmaster/web', target], {
         useShellOnWin: true,
-        displayCmd: 'pnpm --filter @simmaster/web build',
+        displayCmd: 'pnpm --filter @simmaster/web ' + target,
       });
+    }
 
     case 'desktop-build-test': {
       const buildCode = runSubcommand(pnpm, ['--filter', '@simmaster/desktop', 'build'], {
@@ -400,8 +387,8 @@ function executeStep(stepId) {
     }
 
     case 'render-build':
-      return runSubcommand(nodeExe, [path.join('scripts', 'build-render.mjs'), '--configuration', 'Release'], {
-        displayCmd: 'node scripts/build-render.mjs --configuration Release',
+      return runSubcommand(nodeExe, [path.join('scripts', 'build-render.mjs'), '--configuration', 'Release', '--test'], {
+        displayCmd: 'node scripts/build-render.mjs --configuration Release --test',
       });
 
     default:
@@ -479,7 +466,7 @@ function main() {
     console.log(bar);
 
     const stepStart = performance.now();
-    const exitCode = executeStep(step.id);
+    const exitCode = executeStep(step.id, results);
     const durationMs = performance.now() - stepStart;
 
     if (exitCode === 0) {

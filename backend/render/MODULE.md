@@ -1,18 +1,19 @@
 # render
 
-基于 C++17 / HLSL + Diligent Engine（D3D12 / Vulkan / Metal 预留）的双模高真实度渲染引擎，支持硬件 Inline RayQuery 实时光线追踪。
+C++17 独立渲染进程。Windows D3D12 和 Linux Vulkan 使用 Diligent Engine + HLSL，macOS 14 及以上 Apple Silicon 使用 Objective-C++ 和 Metal Shading Language。
 
 ## 职责边界
-- **双模与托管会话**（`main.cpp`、`ipc/hosted_session.cpp`）通过 `--host-port` 选择独立或离屏托管模式。双槽异步回读、平台围栏和 TDR 检测配合每帧优先处理 RPC，输出帧率及 P95、P99 和 1% 低帧率。
-- **工业相机**（`ipc/industrial.cpp`）按最新挂点和独立曝光节拍领用离屏目标（硬件光追上限 60 FPS，GPU 积压时退到 30 FPS），复用场景与骨骼，前向单采样着色，GPU 围栏完成后发布带仿真时戳的 BGRA8 图像。
-- **高精度帧节拍与多刷新率**（`platform/{win,linux,macos}.cpp`、`core/options.cpp`、`pipeline/overlay.cpp`）：Windows 采用 `CreateWaitableTimerEx(HIGH_RESOLUTION)` + 亚毫秒自旋，Linux 采用 `clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME)` + `sched_yield` 自旋；按 30、60、120 FPS 限帧，按视口物理像素输出。
-- **模块化渲染、无限平地与 3D 空间血条**（`core/`、`assets/`、`pipeline/`、`shaders/`）按通道并行编译 HLSL，共享材质、光照与帧常量。支持 4 赛场（`rmuc2027_7v7` / `rmul2027_3v3` / `rmul2027_1v1` / `lab_flat`）按需加载与热切与独立体育馆 `assets/environments/default_studio/`；`lab_flat` 无围墙着色器解析滤波无限抗锯齿网格；后处理前叠加带深度遮挡与离线灰显的机器人头顶 3D 空间血条；共用 `assets/manifest.json` + [`cmake/render_settings.json`](cmake/render_settings.json) + `assets/i18n/{zh-CN,en-US}.json`。
-- **赛场道具**由 `core/props_mjcf.cpp` 解析标准 [props.xml](../../assets/arenas/rmuc2027_7v7/physics/props.xml)，按父子层级复合关节位姿。场地与道具 GLB 共享 STEP 版本校验，独立和托管模式共用同一变换路径。
-- **平台隔离**（`platform/`）由 `platform/common.cpp` 处理共享帧发布和父进程 EOF，`platform/posix.cpp` 复用映射与管道。原生 API 收口到各端实现。Vulkan 从 1.3 降至 1.2 或 1.1，光追管线失败后记录警告并回退光栅。WARP 和 Lavapipe 需显式传入 `--allow-software-adapter`。
-
-## 依赖方向
-- 运行素材来自 `assets/`（赛场、双语资源、场馆和机器人）。画质设置由 CMake 通过 `cmake/embed_render_settings.py` 将 `cmake/render_settings.json` 在编译期内嵌，构建依赖缓存默认位于 `tools/cache/`。
-- 由 `SimMaster.Engine` 的 [`RenderProcessManager.cs`](../SimMaster.Engine/Services/RenderProcessManager.cs) 通过 4 字节小端长度前缀 JSON-RPC 2.0、64 字节 v2 `SMFB` 共享帧内存、日志与子进程生命周期四通道托管，亦可独立启动调试。
+- [Render Protocol v2](../../proto/render-v2.md) 由 `ipc/host.cpp` 处理会话，`ipc/payload.cpp` 在原生边界把 Z-up 转为 Y-up 并按 `robot.json` 映射关节。首帧使用完整相机与场景。HUD 由 Web 合成。
+- `IHostedRenderer` 绑定 Diligent 或 Metal，`IFrameTransport` 选择双槽 SMFB 共享内存或 WS 帧。渲染器仅连接宿主提供的回环端口，监视父进程 EOF。通过 `frame.stats` 报告帧间隔及渲染耗时。
+- 工业副相机复用场景和骨骼，独立曝光、节拍与回读，输出带仿真时间的 SMIC RGBA8。硬件光追时最多 60 FPS。
+- 资产直接读取 `assets/` 或 Engine 提供的离线缓存，`assets/gltf_io.hpp` 解码 Meshopt、WebP，`assets/robot_manifest.hpp` 复用 MJCF 骨架支点与材质绑定，`core/props_mjcf.cpp` 解析赛场道具关节。
+- Diligent 在 DXGI LUID 或 Vulkan deviceUUID 选卡后核对实际设备，Vulkan 依次尝试 1.3、1.2、1.1。WARP 和 Lavapipe 仅供显式 `--allow-software-adapter` 诊断。Windows/Linux 保留独立调试窗口。
+- Metal 按 registryID 选卡，通过离屏 HDR、MSAA、反向深度与异步双槽缓冲区读回。支持硬件光追的 GPU 在主视口查询场地加速结构；无法启用时使用光栅阴影并报告降级。macOS 提供托管和离线截图模式。
+- 渲染后端共用线性 HDR 场馆探针、曝光与快门换算、材质参数、GGX 及 AgX 色调映射。校色时固定同一 RenderFrameState，检查碳纤维、玻纤、车号、灯条与场地各自的明暗分布。
+- 便携构建不依赖未公开的 DiligentCorePro Metal 模块。着色器与画质配置由 CMake 内嵌。
 
 ## 开发与测试
-- 构建见 [README.md](../../README.md) 与 [`scripts/build-render.mjs`](../../scripts/build-render.mjs)（输出 `build/render/<rid>/`）。托管与资产兼容性测试见 [`EngineWebSocketIntegrationTests.cs`](../SimMaster.Engine.Tests/EngineWebSocketIntegrationTests.cs)，道具运动对齐测试见 [`ArenaPropsControlParity.test.ts`](../../web/src/sim/__tests__/ArenaPropsControlParity.test.ts)。
+- `node scripts/build-render.mjs --rid osx-arm64 --test` 构建并运行 CTest，另支持 `win-x64`、`linux-x64`，产物位于 `build/render/<rid>/render[.exe]`。
+- 在仓库根目录运行 `node --experimental-strip-types backend/render/tests/protocol.mjs build/render/osx-arm64/render --shm`。Web 帧编码器与真实产物联测相机、硬件 ID、42/17 mm、材质、道具、换场和 SMIC，截图位于 `tmp/render-protocol-<pid>/`。本机验证 Metal 时设置 `MTL_DEBUG_LAYER=1`。SHM 测试需要桌面依赖 koffi。
+- `--asset-view=<目录>` 联测仅含指定赛场和车型的缓存视图，`--close-during-stream` 检查读回中止后进程正常退出。主、副相机均核对落地 8 秒后的 42 mm 发光弹和白球。
+- 净空后单独执行 `--sustain`。脚本串行提交相机变化的 SRF2 帧，通过回环套接字读取 SMFB 像素，预热 30 帧后记录 600 帧至 `sustain.json`。该测试含 GPU 读回与本地传输，不含浏览器、Engine WebSocket 和 HUD。

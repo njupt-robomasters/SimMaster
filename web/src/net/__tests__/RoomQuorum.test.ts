@@ -6,7 +6,7 @@ import { WebRtcRoomTransport } from '../WebRtcRoomTransport';
 import { recoveryRoom } from './roomRecoveryFixture';
 
 describe('Room quorum', () => {
-  it('a lone guest never becomes host and can still drive and aim with adjudication suspended', async () => {
+  it('a lone guest freezes driving, aim, heat and scoring during an outage', async () => {
     const room = await recoveryRoom(undefined, ['pilot']);
     const player = room.guests[0];
     const session = new WebLocalSession({ enableWasmWorker: false, allowKinematicFallback: true });
@@ -17,7 +17,8 @@ describe('Room quorum', () => {
       await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 103);
       bridge.start();
       session.applyRefereeCommand('start-running');
-      await room.host.leaveRoom();
+      room.bus.endpoints.delete('host');
+      for (const leave of room.bus.endpoints.get('pilot')!.leaveListeners) leave('host');
       room.advance(20000);
       player.tickSelfHealing();
       expect(player.getSnapshot()).toMatchObject({ isHost: false, lastError: 'ROOM_QUORUM_LOST' });
@@ -32,8 +33,8 @@ describe('Room quorum', () => {
       session.stepFrame(0.05);
       expect(current().phaseRemainingSeconds).toBe(clock);
       expect(current().redScore).toBe(score);
-      expect(Math.hypot(state().position.x - start.x, state().position.y - start.y)).toBeGreaterThan(0.001);
-      expect(state().gimbalWorldYawRad).not.toBeCloseTo(yaw, 3);
+      expect(Math.hypot(state().position.x - start.x, state().position.y - start.y)).toBe(0);
+      expect(state().gimbalWorldYawRad).toBeCloseTo(yaw, 3);
       bridge.stop();
       session.stepFrame(0.05);
       expect(current().phaseRemainingSeconds).toBeLessThan(clock);
@@ -92,6 +93,12 @@ describe('Room quorum', () => {
       expect(room.host.getHostMigrationController().isMutationFrozen()).toBe(true);
       expect(room.host.getSnapshot().lastError).toBe('ROOM_QUORUM_LOST');
       expect(room.host.publishAuthoritativeMatchTick({ sequence: 42 })).toBe(false);
+      const before = room.host.getSnapshot();
+      expect(room.host.updateArena('rmul2027_3v3')).toBe(false);
+      room.host.applyLobbyRules({ allowDirectControl: !before.rules.allowDirectControl });
+      room.host.setRoomAccess({ allowJoin: !before.allowJoin });
+      expect(room.host.selectSeat(103, 0).ok).toBe(false);
+      expect(room.host.getSnapshot()).toEqual(before);
       for (const join of room.bus.endpoints.get('host')!.joinListeners) join('pilot');
       expect(room.host.getHostMigrationSnapshot().unreachablePeerIds).toEqual(['pilot']);
       expect(room.host.getHostMigrationController().isMutationFrozen()).toBe(true);

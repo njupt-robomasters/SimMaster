@@ -1,23 +1,25 @@
+import { EngineHttpClient, pairedEndpoint, requestLocalSession } from './EngineHttpClient';
 import {
   DEFAULT_WEB_CAPABILITIES,
   LOCAL_ENGINE_DEFAULT_PORT,
   LOCAL_ENGINE_PORT_RANGE,
   LOCAL_ENGINE_PROTOCOL_VERSION,
+  minEngineApiVersion,
+  type Mid360FrameBatch,
+  type Vec3Tuple,
+  type Mid360FramePoint,
   SMIC_HEADER_BYTES,
   SMIC_MAGIC,
   SMLD_HEADER_BYTES,
   SMLD_MAGIC,
   type ClientKind,
   type ControlLeaseState,
-  type DataChannelIndex,
-  type DirectControlInput,
+  type EngineAssetTransport,
   type EngineCapabilities,
   type EngineControlTakeoverReq,
   type EngineHelloPayload,
   type EngineLogsBundleResp,
   type EngineLogsSetPolicyPayload,
-  type EngineNetRelayPayload,
-  type EngineSimInputPayload,
   type EngineRenderConfigurePayload,
   type EngineStatePushPayload,
   type EngineWelcomePayload,
@@ -36,20 +38,18 @@ import {
   type McuTelemetryEventPayload,
   type McuTriggerHitPayload,
   type McuVt13Payload,
-  type RenderStatus,
+  type RenderProcessStatus,
   type SensorsBridgeStatus,
   type SensorsWslListResponse,
   type SimPropSyncPayload,
   type SimRemotePosesPayload,
-  type Vec3Tuple,
 } from '@/contracts';
 import {
-  base64ToBytes,
   bytesToBase64,
   bytesToHex,
   getRandomBytes,
 } from '@/identity/cryptoPrimitives';
-import { APP_VERSION } from './ProtoCodec';
+import { APP_BUILD_VERSION } from '@/version';
 
 export const SMIC_CODEC = {
   Mjpeg: 1,
@@ -77,28 +77,7 @@ export interface SmldFrameHeader {
   payloadLength: number;
 }
 
-export interface Mid360FramePoint {
-  x: number;
-  y: number;
-  z: number;
-  reflectivity?: number;
-  tag?: number;
-}
-
-export interface Mid360ImuSample {
-  timestampNs?: number;
-  angularVelocity: Vec3Tuple;
-  specificForce: Vec3Tuple;
-}
-
-export interface Mid360FrameBatch {
-  sensorIndex?: number;
-  timestampNs?: bigint | number;
-  seq?: number;
-  smldBase64?: string;
-  points?: readonly Mid360FramePoint[];
-  imu?: Mid360ImuSample | readonly Mid360ImuSample[];
-}
+export type { Mid360FramePoint, Mid360ImuSample, Mid360FrameBatch } from '@/contracts';
 
 /**
  * Encodes a binary SMLD frame (`32-byte little-endian header + packed points`)
@@ -222,7 +201,7 @@ export interface EngineWebSocketLike {
   close(code?: number, reason?: string): void;
 }
 
-export type EngineWebSocketConstructor = new (url: string) => EngineWebSocketLike;
+export type EngineWebSocketConstructor = new (url: string, protocols?: string[]) => EngineWebSocketLike;
 
 const WS_OPEN = 1;
 
@@ -238,13 +217,15 @@ export interface LocalEngineSnapshot {
   status: LocalEngineConnectionStatus;
   connectedPort: number | null;
   engineVersion: string | null;
+  engineApiVersion: number | null;
+  hostMode: EngineWelcomePayload['hostMode'] | null;
   enginePid: number | null;
   osPlatform: 'windows' | 'linux' | 'macos' | null;
   systemUserName: string | null;
   capabilities: EngineCapabilities;
   lease: ControlLeaseState;
   gpus: GpuAdapterInfo[];
-  render: RenderStatus | null;
+  render: RenderProcessStatus | null;
   sensors: SensorsBridgeStatus | null;
   mcuBoards: McuBoardTelemetry[];
   mcuHilStatus: McuHilStatusPayload | null;
@@ -267,7 +248,7 @@ export interface LocalEngineClientOptions {
 export interface ProbeLocalEngineOptions {
   /**
    * - `'auto-silent'`: startup background detection. Skips probing entirely on non-Electron remote hosts,
-   *   probes ONLY the default port (`18740`) once on browser `localhost`/`127.0.0.1`, and scans full range in Electron.
+   *   probes ONLY the default port (`18740`) once on browser `localhost`/`127.0.0.1`, and never scans in Electron.
    * - `'manual-full'` (default): explicit user-triggered connection/wakeup scanning all ports (`18740..18744`).
    */
   mode?: 'auto-silent' | 'manual-full';
@@ -279,12 +260,6 @@ export function isLoopbackHostname(hostname: string | null | undefined): boolean
   if (!hostname) return false;
   const h = hostname.trim().toLowerCase();
   return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
-}
-
-export interface InboundNetRelayEvent {
-  peerId: string;
-  channel: DataChannelIndex;
-  data: Uint8Array;
 }
 
 const DEFAULT_CONTROL_LEASE: ControlLeaseState = {
@@ -333,42 +308,27 @@ function buildDefaultCapabilities(isElectronShell: boolean): EngineCapabilities 
   };
 }
 
-/**
- * Returns the plain zero-parameter `simmaster://launch` protocol URI used to open
- * an installed local desktop client directly to its home menu.
- */
-export function buildDesktopLaunchUri(): string {
-  return 'simmaster://launch';
-}
-
-/**
- * Triggers the plain `simmaster://launch` custom protocol wakeup on user click
- * without navigating away from the current web application.
- */
-export function triggerDesktopEngineLaunch(): string {
-  const uri = buildDesktopLaunchUri();
-  if (typeof document !== 'undefined' && document.body) {
-    const anchor = document.createElement('a');
-    anchor.href = uri;
-    anchor.style.display = 'none';
-    document.body.appendChild(anchor);
-    anchor.click();
-    document.body.removeChild(anchor);
-  }
-  return uri;
-}
-
 interface PendingRequest {
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
   timer: ReturnType<typeof setTimeout>;
 }
 
+type AssetPreparer = (
+  transport: EngineAssetTransport, mode: { local: boolean; overridden: boolean },
+  signal: AbortSignal, onCommitted: () => void,
+) => Promise<void>;
+
 export class LocalEngineClient {
   readonly clientId: string;
   readonly clientKind: ClientKind;
   readonly clientLabel: string;
-  private readonly host: string;
+  private host: string;
+  private http: EngineHttpClient | null = null;
+  private assetPreparer: AssetPreparer | null = null;
+  private assetLease: AbortController | null = null;
+  private hilRequest = 0;
+  private paired = false;
   private readonly wsPath: string;
   private readonly ports: readonly number[];
   private readonly probeTimeoutMs: number;
@@ -381,6 +341,8 @@ export class LocalEngineClient {
   private pending = new Map<string, PendingRequest>();
   private activeProbePromise: Promise<EngineWelcomePayload | null> | null = null;
   private probingActive = false;
+  private probeGeneration = 0;
+  private pendingDial: AbortController | null = null;
   private activeConnectPromise: Promise<EngineWelcomePayload> | null = null;
   private activeConnectPort: number | null = null;
   private lastWelcome: EngineWelcomePayload | null = null;
@@ -389,8 +351,8 @@ export class LocalEngineClient {
 
   private snapshot: LocalEngineSnapshot;
   private latestMcuHilPose: McuHilPosePayload | null = null;
+  private readonly assetListeners = new Set<() => void>();
   private readonly stateListeners = new Set<(snap: LocalEngineSnapshot) => void>();
-  private readonly relayListeners = new Set<(ev: InboundNetRelayEvent) => void>();
   private readonly statePushListeners = new Set<(push: EngineStatePushPayload) => void>();
   private readonly mcuHilStatusListeners = new Set<(status: McuHilStatusPayload) => void>();
   private readonly mcuHilPoseListeners = new Set<(pose: McuHilPosePayload) => void>();
@@ -411,6 +373,8 @@ export class LocalEngineClient {
       status: 'disconnected',
       connectedPort: null,
       engineVersion: null,
+      engineApiVersion: null,
+      hostMode: null,
       enginePid: null,
       osPlatform: null,
       systemUserName: null,
@@ -468,6 +432,69 @@ export class LocalEngineClient {
     );
   }
 
+  openRenderSocket(ticket: string): WebSocket {
+    const { connectedPort } = this.snapshot;
+    if (!this.isConnected() || !connectedPort || !ticket) throw new Error('Render session unavailable');
+    return new WebSocket(`ws://${this.host}:${connectedPort}/render`, ['simmaster-render-v2', 'ticket.' + ticket]);
+  }
+
+  getHttpClient(): EngineHttpClient | null {
+    return this.http;
+  }
+
+  setAssetPreparer(prepare: AssetPreparer | null): void {
+    this.assetLease?.abort();
+    this.assetLease = null;
+    this.assetPreparer = prepare;
+  }
+
+  /** A successful commit changes the asset root used by a running native renderer. */
+  onAssetsCommitted(listener: () => void): () => void {
+    this.assetListeners.add(listener);
+    return () => { this.assetListeners.delete(listener); };
+  }
+
+  /** Wait for the current scene before starting native services under this controller lease. */
+  async prepareAssets(): Promise<void> {
+    if (!this.isConnected() || !this.snapshot.lease.isSelfActiveController) {
+      throw new Error('Engine controller lease required');
+    }
+    const welcome = this.lastWelcome!;
+    const local = welcome.assetsLocal;
+    if (!this.assetPreparer || !this.http) {
+      if (local === false || welcome.assetsOverridden) throw new Error('Engine asset synchronization unavailable');
+      return;
+    }
+    const lease = this.assetLease ??= new AbortController();
+    // A follower can take control after the previous writer changed the overlay.
+    const overridden = !!welcome.assetsOverridden || this.snapshot.lease.leaseEpoch !== welcome.lease.leaseEpoch;
+    await this.assetPreparer(this.http, { local: local === true, overridden }, lease.signal, () => {
+      lease.signal.throwIfAborted();
+      for (const listener of this.assetListeners) listener();
+    });
+    lease.signal.throwIfAborted();
+  }
+
+  isPaired(): boolean {
+    return this.paired;
+  }
+
+  async connectPaired(address: string, pairingCode: string): Promise<EngineWelcomePayload> {
+    if (this.clientKind === 'electron' || this.isConnected() || this.isConnecting()) {
+      throw new Error('Engine already in use');
+    }
+    const endpoint = pairedEndpoint(address, pairingCode.trim());
+    this.host = endpoint.host;
+    this.token = endpoint.token;
+    this.paired = true;
+    try {
+      return await this.connectToPort(endpoint.port, 4000);
+    } catch (error) {
+      this.disconnect();
+      throw error;
+    }
+  }
+
   setToken(token: string | undefined): void {
     this.token = token;
   }
@@ -476,13 +503,6 @@ export class LocalEngineClient {
     this.stateListeners.add(listener);
     return () => {
       this.stateListeners.delete(listener);
-    };
-  }
-
-  onNetRelay(listener: (ev: InboundNetRelayEvent) => void): () => void {
-    this.relayListeners.add(listener);
-    return () => {
-      this.relayListeners.delete(listener);
     };
   }
 
@@ -510,13 +530,15 @@ export class LocalEngineClient {
   /**
    * Probes local `SimMaster.Engine` instance(s) and completes `engine.hello` -> `engine.welcome`.
    * - `mode: 'auto-silent'`: silent startup check; avoids console red-error floods on pure web origins
-   *   (skips on remote domains, tries only default port `18740` once on `localhost/127.0.0.1`, full scan in Electron).
+   *   (skips on remote domains, tries only default port `18740` once on `localhost/127.0.0.1`, Electron receives its endpoint over IPC).
    * - `mode: 'manual-full'` (default): scans full port range `18740..18744` on explicit user request.
    */
   async probeAndConnect(options: ProbeLocalEngineOptions = {}): Promise<EngineWelcomePayload | null> {
     if (this.isConnected()) {
       return null;
     }
+    const generation = this.probeGeneration;
+    if (this.activeProbePromise) return this.activeProbePromise;
     if (this.activeConnectPromise) {
       try {
         const welcome = await this.activeConnectPromise;
@@ -524,14 +546,13 @@ export class LocalEngineClient {
       } catch {
         // Fall through to port-range probe if targeted connect failed.
       }
-      if (this.isConnected()) {
-        return null;
-      }
+      if (generation !== this.probeGeneration || this.isConnected()) return null;
     }
     if (this.activeProbePromise) {
       return this.activeProbePromise;
     }
 
+    if (this.clientKind === 'electron' || this.paired) return null;
     const mode = options.mode ?? 'manual-full';
     let portsToProbe: readonly number[] = this.ports;
 
@@ -541,16 +562,14 @@ export class LocalEngineClient {
       }
       this.silentProbeAttempted = true;
 
-      if (this.clientKind !== 'electron') {
-        const hostname =
-          options.pageHostname ??
-          (typeof window !== 'undefined' && window.location ? window.location.hostname : '');
-        if (!isLoopbackHostname(hostname)) {
-          return null;
-        }
-        const defaultPort = this.ports[0] ?? LOCAL_ENGINE_DEFAULT_PORT;
-        portsToProbe = [defaultPort];
+      const hostname =
+        options.pageHostname ??
+        (typeof window !== 'undefined' && window.location ? window.location.hostname : '');
+      if (!isLoopbackHostname(hostname)) {
+        return null;
       }
+      const defaultPort = this.ports[0] ?? LOCAL_ENGINE_DEFAULT_PORT;
+      portsToProbe = [defaultPort];
     }
 
     const runProbe = async (): Promise<EngineWelcomePayload | null> => {
@@ -560,13 +579,19 @@ export class LocalEngineClient {
       this.updateSnapshot({ status: 'probing', lastError: null });
 
       for (const port of portsToProbe) {
+        if (generation !== this.probeGeneration) return null;
         if (this.isConnected()) {
           return this.lastWelcome;
         }
         try {
           const welcome = await this.connectToPort(port, this.probeTimeoutMs);
           return welcome;
-        } catch {
+        } catch (error) {
+          if (generation !== this.probeGeneration) return null;
+          if (error instanceof Error && error.message === 'ENGINE_UPGRADE_REQUIRED') {
+            this.updateSnapshot({ status: 'disconnected', lastError: error.message });
+            return null;
+          }
           // Continue probing next candidate port.
         }
       }
@@ -590,11 +615,13 @@ export class LocalEngineClient {
     };
 
     this.probingActive = true;
-    this.activeProbePromise = runProbe().finally(() => {
+    const probe = runProbe().finally(() => {
+      if (this.activeProbePromise !== probe) return;
       this.probingActive = false;
       this.activeProbePromise = null;
     });
-    return this.activeProbePromise;
+    this.activeProbePromise = probe;
+    return probe;
   }
 
   async connectToPort(
@@ -609,7 +636,9 @@ export class LocalEngineClient {
       if (this.activeConnectPort === port) {
         return this.activeConnectPromise;
       }
+      const generation = this.probeGeneration;
       await this.activeConnectPromise.catch(() => {});
+      if (generation !== this.probeGeneration) throw new Error('Engine connection cancelled');
       if (this.isConnected() && this.snapshot.connectedPort === port && this.lastWelcome) {
         return this.lastWelcome;
       }
@@ -617,9 +646,10 @@ export class LocalEngineClient {
 
     const runConnect = async (): Promise<EngineWelcomePayload> => {
       if (this.ws || this.snapshot.status === 'connected') {
-        this.disconnect();
+        this.closeConnection();
       }
       const myEpoch = ++this.connectEpoch;
+      const dial = this.pendingDial = new AbortController();
 
       const WsCtor =
         this.wsCtor ??
@@ -634,7 +664,15 @@ export class LocalEngineClient {
       this.updateSnapshot({ status: 'handshaking', lastError: null });
 
       let socket: EngineWebSocketLike;
+      let token = this.token;
       try {
+        if (!this.wsCtor && !token) {
+          if (this.clientKind === 'electron' || this.host !== '127.0.0.1') {
+            throw new Error('Private engine credential required');
+          }
+          token = await requestLocalSession(port, timeoutMs, dial.signal);
+          if (myEpoch !== this.connectEpoch) throw new Error('Engine connection superseded');
+        }
         socket = await new Promise<EngineWebSocketLike>((resolve, reject) => {
           let settled = false;
           const timer = setTimeout(() => {
@@ -651,7 +689,7 @@ export class LocalEngineClient {
 
           let ws: EngineWebSocketLike;
           try {
-            ws = new WsCtor(url);
+            ws = new WsCtor(url, token ? ['simmaster', 'auth.' + token] : undefined);
             ws.binaryType = 'arraybuffer';
           } catch (err) {
             clearTimeout(timer);
@@ -659,6 +697,15 @@ export class LocalEngineClient {
             return;
           }
 
+          const abort = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            ws.close();
+            reject(new Error('Engine connection cancelled'));
+          };
+          if (dial.signal.aborted) return abort();
+          dial.signal.addEventListener('abort', abort, { once: true });
           ws.onopen = () => {
             if (!settled) {
               settled = true;
@@ -704,11 +751,11 @@ export class LocalEngineClient {
 
       const helloPayload: EngineHelloPayload = {
         protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
-        appVersion: APP_VERSION,
+        appVersion: APP_BUILD_VERSION,
         clientId: this.clientId,
         clientKind: this.clientKind,
         clientLabel: this.clientLabel,
-        ...(this.token ? { token: this.token } : {}),
+        ...(token ? { token } : {}),
       };
 
       try {
@@ -720,6 +767,18 @@ export class LocalEngineClient {
         if (myEpoch !== this.connectEpoch) {
           throw new Error(`Handshake on ${url} aborted`);
         }
+        if (!Number.isInteger(welcome.engineApiVersion) || welcome.engineApiVersion < minEngineApiVersion ||
+            welcome.protocolVersion !== LOCAL_ENGINE_PROTOCOL_VERSION) {
+          throw new Error('ENGINE_UPGRADE_REQUIRED');
+        }
+        if (welcome.hostMode !== (this.clientKind === 'electron' ? 'desktop-embedded' : 'standalone')) {
+          throw new Error('ENGINE_HOST_MISMATCH');
+        }
+        if (token) this.http = new EngineHttpClient(this.host + ':' + port, token, welcome.assetSession);
+        if (welcome.render && 'ticket' in welcome.render) {
+          const { ticket, ...render } = welcome.render;
+          welcome.render = render;
+        }
         this.lastWelcome = welcome;
         if (this.snapshot.status !== 'connected') {
           this.applyWelcome(welcome, port);
@@ -727,7 +786,8 @@ export class LocalEngineClient {
         return welcome;
       } catch (err) {
         if (myEpoch === this.connectEpoch) {
-          this.disconnect();
+          this.closeConnection();
+          this.updateSnapshot({ lastError: err instanceof Error ? err.message : String(err) });
         }
         throw err;
       }
@@ -738,13 +798,36 @@ export class LocalEngineClient {
       if (this.activeConnectPromise === promise) {
         this.activeConnectPromise = null;
         this.activeConnectPort = null;
+        this.pendingDial = null;
       }
     });
     this.activeConnectPromise = promise;
     return promise;
   }
 
+  cancelProbe(): void {
+    if (this.probingActive && (this.snapshot.status === 'probing' || this.snapshot.status === 'handshaking'))
+      this.disconnect();
+  }
+
   disconnect(): void {
+    this.probeGeneration++;
+    this.activeProbePromise = null;
+    this.probingActive = false;
+    this.activeConnectPromise = null;
+    this.activeConnectPort = null;
+    this.pendingDial?.abort();
+    this.pendingDial = null;
+    this.closeConnection();
+  }
+
+  private closeConnection(): void {
+    this.http = null;
+    if (this.paired) {
+      this.paired = false;
+      this.token = undefined;
+      this.host = '127.0.0.1';
+    }
     this.connectEpoch += 1;
     this.lastWelcome = null;
     const socket = this.ws;
@@ -773,6 +856,8 @@ export class LocalEngineClient {
       status: 'disconnected',
       connectedPort: null,
       engineVersion: null,
+      engineApiVersion: null,
+      hostMode: null,
       enginePid: null,
       osPlatform: null,
       systemUserName: null,
@@ -805,11 +890,6 @@ export class LocalEngineClient {
     return this.getControlLease();
   }
 
-  sendSimInput(input: DirectControlInput, seq: number): boolean {
-    const payload: EngineSimInputPayload = { input, seq };
-    return this.sendEnvelope({ type: 'sim.input', payload });
-  }
-
   /**
    * Sends a raw binary 32-byte SMIC industrial camera frame to `SimMaster.Engine` / Sensors bridge.
    */
@@ -832,14 +912,12 @@ export class LocalEngineClient {
 
   async configureRender(
     config: EngineRenderConfigurePayload
-  ): Promise<RenderStatus> {
-    const status = await this.sendRequest<EngineRenderConfigurePayload, RenderStatus>(
+  ): Promise<RenderProcessStatus> {
+    return this.sendRequest<EngineRenderConfigurePayload, RenderProcessStatus>(
       'render.configure',
       config,
       config.enabled ? 30_000 : 10_000
     );
-    this.updateSnapshot({ render: status });
-    return status;
   }
 
   async requestLogsBundle(): Promise<EngineLogsBundleResp> {
@@ -850,23 +928,14 @@ export class LocalEngineClient {
     return this.sendEnvelope({ type: 'logs.setPolicy', payload: policy });
   }
 
-  /**
-   * Relays an inbound WebRTC binary frame to the local authoritative engine host.
-   */
-  relayWebRtcFrame(peerId: string, channel: DataChannelIndex, data: Uint8Array): boolean {
-    const payload: EngineNetRelayPayload = {
-      peerId,
-      channel,
-      dataBase64: bytesToBase64(data),
-    };
-    return this.sendEnvelope({ type: 'net.relayFrame', payload });
-  }
-
   async sensorsWslList(): Promise<SensorsWslListResponse> {
     return this.sendRequest<Record<string, never>, SensorsWslListResponse>('sensors.wslList', {});
   }
 
   async mcuStartHil(payload: McuStartHilPayload = {}): Promise<McuHilStatusPayload> {
+    const request = ++this.hilRequest;
+    await this.prepareAssets();
+    if (request !== this.hilRequest) throw new Error('MCU start superseded');
     return this.sendRequest<McuStartHilPayload, McuHilStatusPayload>(
       'mcu.startHil',
       payload,
@@ -875,6 +944,7 @@ export class LocalEngineClient {
   }
 
   async mcuStopHil(reason?: string): Promise<McuHilStatusPayload> {
+    this.hilRequest++;
     return this.sendRequest<{ reason?: string }, McuHilStatusPayload>(
       'mcu.stopHil',
       reason ? { reason } : {}
@@ -1037,13 +1107,6 @@ export class LocalEngineClient {
     });
   }
 
-  /**
-   * Triggers user-level `simmaster://launch` wakeup on user click.
-   */
-  launchDesktopEngine(): string {
-    return triggerDesktopEngineLaunch();
-  }
-
   sendRequest<TReq, TResp>(
     type: string,
     payload: TReq,
@@ -1094,19 +1157,19 @@ export class LocalEngineClient {
   private attachSocket(socket: EngineWebSocketLike, port: number): void {
     this.ws = socket;
     socket.onmessage = (ev) => {
-      this.handleMessage(ev.data, port);
+      this.handleMessage(ev.data);
     };
     socket.onerror = () => {
       this.updateSnapshot({ lastError: `Local engine socket error on port ${port}` });
     };
     socket.onclose = () => {
       if (this.ws === socket) {
-        this.disconnect();
+        this.closeConnection();
       }
     };
   }
 
-  private handleMessage(rawData: unknown, port: number): void {
+  private handleMessage(rawData: unknown): void {
     if (typeof rawData !== 'string') {
       return;
     }
@@ -1135,19 +1198,16 @@ export class LocalEngineClient {
         );
         return;
       }
-      this.applyTypedEnvelope(env.type, env.payload, port);
+      this.applyTypedEnvelope(env.type, env.payload);
       pending.resolve(env.payload);
       return;
     }
 
-    this.applyTypedEnvelope(env.type, env.payload, port);
+    this.applyTypedEnvelope(env.type, env.payload);
   }
 
-  private applyTypedEnvelope(type: string, payload: unknown, port: number): void {
+  private applyTypedEnvelope(type: string, payload: unknown): void {
     switch (type) {
-      case 'engine.welcome':
-        this.applyWelcome(payload as EngineWelcomePayload, port);
-        break;
       case 'control.leaseChanged':
         if (payload && typeof payload === 'object') {
           this.updateSnapshot({ lease: payload as ControlLeaseState });
@@ -1194,26 +1254,7 @@ export class LocalEngineClient {
       }
       case 'render.status': {
         if (payload && typeof payload === 'object') {
-          this.applyStatePush({ render: payload as RenderStatus });
-        }
-        break;
-      }
-      case 'net.relayFrame': {
-        const relay = payload as EngineNetRelayPayload;
-        if (
-          relay &&
-          typeof relay.peerId === 'string' &&
-          typeof relay.dataBase64 === 'string' &&
-          (relay.channel === 0 || relay.channel === 1 || relay.channel === 2 || relay.channel === 3)
-        ) {
-          try {
-            const data = base64ToBytes(relay.dataBase64);
-            for (const listener of this.relayListeners) {
-              listener({ peerId: relay.peerId, channel: relay.channel, data });
-            }
-          } catch {
-            // Ignore malformed relay payloads.
-          }
+          this.applyStatePush({ render: payload as RenderProcessStatus });
         }
         break;
       }
@@ -1224,6 +1265,11 @@ export class LocalEngineClient {
 
   private applyStatePush(push: EngineStatePushPayload | null | undefined): void {
     if (!push || typeof push !== 'object') return;
+    // A correlated render.status is also a state push. Only its caller receives the capability.
+    if (push.render && 'ticket' in push.render) {
+      const { ticket, ...render } = push.render;
+      push = { ...push, render };
+    }
     const nextSystemUserName =
       typeof push.systemUserName === 'string' && push.systemUserName.trim().length > 0
         ? push.systemUserName.trim()
@@ -1308,6 +1354,8 @@ export class LocalEngineClient {
       status: 'connected',
       connectedPort: port,
       engineVersion: welcome.engineVersion,
+      engineApiVersion: welcome.engineApiVersion,
+      hostMode: welcome.hostMode,
       enginePid: welcome.enginePid,
       osPlatform: welcome.osPlatform,
       systemUserName,
@@ -1322,6 +1370,11 @@ export class LocalEngineClient {
   }
 
   private updateSnapshot(patch: Partial<LocalEngineSnapshot>): void {
+    if (patch.lease && (!patch.lease.isSelfActiveController || patch.lease.leaseEpoch !== this.snapshot.lease.leaseEpoch)) {
+      this.assetLease?.abort();
+      this.assetLease = null;
+      this.hilRequest++;
+    }
     this.snapshot = { ...this.snapshot, ...patch };
     const snap = this.getSnapshot();
     for (const listener of this.stateListeners) {

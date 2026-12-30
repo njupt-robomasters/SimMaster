@@ -1,6 +1,9 @@
+import { RobotModelTasks } from './runtime/RobotModelTasks';
+import { ViewportHandoff, type RenderProgress, type ViewportLayers } from './runtime/ViewportHandoff';
+import type { PreparedArena, PrewarmableBackend } from './runtime/prepareViewportBackend';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import {
-  type ArenaId, type CameraMode, type ControlSource, type HostMigrationSnapshot, type IRenderBackend, type MatchRobotSnapshot,
+  type ArenaId, type CameraMode, type ControlSource, type HostMigrationSnapshot, type IRenderBackend,
   type MatchSnapshot, type QuatTuple, type RenderBackendId, type RenderCameraPose, type RenderFrameState, type RenderQualityConfig, type RoomDirectoryEntry, type RoomMemberView,
   type SimPerformanceStats, type TeamSide, type Vec3Tuple, type VenueId,
 } from '@/contracts';
@@ -21,65 +24,22 @@ import {
 } from '@/sim';
 import { Mid360ReflectivityModel } from '@/sim/sensors/Mid360ReflectivityModel';
 import { selectSessionMcuBackend, useAppStore, type AppScreen, type RobotCatalogEntry } from '@/store';
-import {
-  BOOT_PREWARM_END, COLD_BOOT_DECODE_END, COLD_BOOT_DOWNLOAD_END,
-  getArenaDisplayLabel, waitOneAnimationFrame,
-} from './runtime/bundleCatalogResolver';
+import { waitOneAnimationFrame } from './runtime/bundleCatalogResolver';
 import { McuScopeBuffer, collectScopeSamples } from './runtime/ScopeSamples';
 import { getDesktopBridge } from './PlatformShellAdapter';
 import { computeVt13MouseCounts } from './runtime/LocalEngineBridge';
 import { simMasterRuntime, type SimMasterRuntime } from './SimMasterRuntime';
 
-interface RenderBackendExtended extends IRenderBackend {
+interface RenderBackendExtended extends PrewarmableBackend {
   captureFreezeFrameDataUrl?: (mimeType?: 'image/jpeg' | 'image/png', quality?: number) => string | null;
   drawLastFrameToCanvas?: (target: HTMLCanvasElement) => boolean;
-  prewarmSceneAsync?: (options?: {
-    coldBoot?: boolean;
-    cameraPose?: RenderFrameState['mainCamera'];
-    robots?: RenderFrameState['robots'];
-    onStage?: (fraction01: number, stageLabel: string, currentFile?: string) => void;
-  }) => Promise<void>;
 }
-
-// Persisted across React controller recreations when `activeRenderBackendId` changes so failed
-// mid-session backend switches always roll back cleanly to the last known working backend.
-let lastConfirmedWorkingBackendId: RenderBackendId | null = null;
-const failedBackendsSinceSuccess = new Set<RenderBackendId>();
 
 export const CAMERA_MODE_NAMES: Record<CameraMode, string> = {
   1: '第一人称 (FPV)', 2: '第三人称 (TPV)', 3: '导播视角', 4: '俯视视角', 5: '自由视角',
 };
 
-const RENDER_BACKEND_LABELS: Record<RenderBackendId, string> = {
-  'three-webgpu': 'WebGPU',
-  'three-webgl2': 'WebGL2',
-  'render-shm': '光追渲染器',
-  'wgpu-native': 'WebGPU 原生',
-};
-
-const PENALTY_ROLE_LABELS: Record<number, string> = {
-  1: '重装', 2: '工程', 3: '步兵', 4: '步兵', 5: '步兵', 6: '空中', 7: '哨兵',
-};
-
-export type ExtendedPenaltyRobotSnapshot = MatchRobotSnapshot & {
-  screenBlockSeconds?: number;
-  penaltyPercent?: number;
-  penaltyOffenderId?: number;
-  isEjected?: boolean;
-};
-
-export interface ViewportPenaltyScreenState {
-  kind: 'yellow' | 'red';
-  offenderLabel: string;
-  robotName: string;
-  penaltyPercent: number;
-  remainingSeconds: number;
-  yellowCards?: number;
-  isDual?: boolean;
-  offenderRobotId?: number;
-  isOffender?: boolean;
-  isTeammateOffender?: boolean;
-}
+export { derivePenaltyScreenState, type ExtendedPenaltyRobotSnapshot, type ViewportPenaltyScreenState } from './runtime/PlayerScreen';
 
 export interface ViewportHitMarker {
   timestampMs: number;
@@ -100,10 +60,11 @@ export interface ViewportPlayerVehicleApplyConfig {
   sensitivity: number;
   chassisPriority: ChassisPriority;
   weaponPriority: WeaponPriority;
-  muzzleSpeedMps: number;
 }
 
 export interface ArenaViewportControllerCallbacks {
+  layers?: ViewportLayers;
+  onRenderProgress?: (progress: RenderProgress | null) => void;
   onVisualReadyKeyChange?: (key: string | null) => void;
   onArmorHit?: (hit: ViewportHitMarker) => void;
 }
@@ -122,61 +83,6 @@ export interface ArenaViewportControllerDeps {
 export function resolveRobotInputCapabilities(catalog: readonly RobotCatalogEntry[], profileId: string): RobotInputCapabilities {
   const entry = catalog.find((r) => r.profileId === profileId);
   return { canJump: Boolean(entry?.canJump), hasFold: Boolean(entry?.hasFold), hasLegs: Boolean(entry?.hasLegs) };
-}
-
-export function derivePenaltyScreenState(robot: ExtendedPenaltyRobotSnapshot | undefined): ViewportPenaltyScreenState | null {
-  if (!robot) return null;
-
-  // Official Red Card (`ServerKillMask`): grayscale-only FPV + compact `罚下` plaque (ZERO opaque blackout).
-  if (robot.isRedCardEjected || robot.isEjected || (robot.yellowCards ?? 0) >= 3) {
-    const slot = robot.robotId % 100;
-    const offenderLabel = `${robot.robotId < 100 ? 'R' : 'B'}${slot}`;
-    const robotName = `${robot.robotId < 100 ? '红' : '蓝'} ${slot} ${PENALTY_ROLE_LABELS[slot] ?? `单位${slot}`}`;
-    return {
-      kind: 'red',
-      offenderLabel,
-      robotName,
-      penaltyPercent: 100,
-      remainingSeconds: 0,
-      yellowCards: robot.yellowCards,
-      offenderRobotId: robot.robotId,
-      isOffender: true,
-    };
-  }
-
-  const blockSec =
-    typeof robot.screenBlockSeconds === 'number' && Number.isFinite(robot.screenBlockSeconds)
-      ? robot.screenBlockSeconds
-      : 0;
-  if (blockSec <= 0) return null;
-
-  const isDual = robot.penaltyOffenderId === 0;
-  const offenderId =
-    typeof robot.penaltyOffenderId === 'number' && robot.penaltyOffenderId > 0
-      ? Math.trunc(robot.penaltyOffenderId)
-      : robot.robotId;
-  const slot = offenderId % 100;
-  const offenderLabel = isDual ? '' : `${offenderId < 100 ? 'R' : 'B'}${slot}`;
-  const robotName = `${offenderId < 100 ? '红' : '蓝'} ${slot} ${PENALTY_ROLE_LABELS[slot] ?? `单位${slot}`}`;
-  const rawPct =
-    typeof robot.penaltyPercent === 'number' && Number.isFinite(robot.penaltyPercent) && robot.penaltyPercent > 0
-      ? Math.round(robot.penaltyPercent)
-      : 15;
-
-  const isOffender = !isDual && offenderId === robot.robotId;
-
-  return {
-    kind: 'yellow',
-    offenderLabel,
-    robotName,
-    penaltyPercent: rawPct,
-    remainingSeconds: blockSec,
-    yellowCards: robot.yellowCards,
-    isDual,
-    offenderRobotId: isDual ? 0 : offenderId,
-    isOffender,
-    isTeammateOffender: !isDual && !isOffender,
-  };
 }
 
 export function deriveCanManageRoom(params: {
@@ -604,6 +510,7 @@ export function generateMid360ScanBatch(params: {
  */
 export class ArenaViewportController {
   private readonly runtime: SimMasterRuntime;
+  private readonly models: RobotModelTasks;
   private readonly backendFactory: RenderBackendFactoryLike;
   private readonly nowFn: () => number;
   private readonly callbacks: ArenaViewportControllerCallbacks;
@@ -620,13 +527,14 @@ export class ArenaViewportController {
   private queuedArenaCommit: { arenaId: ArenaId; venueId: VenueId } | null = null;
   private renderedArena: { arenaId: ArenaId; venueId: VenueId };
   private pendingVisualNotify: { arenaId: ArenaId; venueId: VenueId; framesRemaining: number } | null = null;
-  private lastWorkingBackendId: RenderBackendId | null = lastConfirmedWorkingBackendId;
+  private handoff?: ViewportHandoff;
+  private deferredBackend?: { id: RenderBackendId; force: boolean };
+  private unsubBackend?: () => void;
   private orbitElapsedSec = 0;
   private rafId = 0;
   private lastTickMs = 0;
   private readonly fpsPacer = new FpsCapPacer();
   private lastUiSyncMs = 0;
-  private inputSeq = 0;
   private resizeObserver: ResizeObserver | null = null;
   private unsubIndustrial: (() => void) | null = null;
   private unsubArenaReady: (() => void) | null = null;
@@ -662,6 +570,7 @@ export class ArenaViewportController {
   constructor(callbacks: ArenaViewportControllerCallbacks = {}, deps: ArenaViewportControllerDeps = {}) {
     this.callbacks = callbacks;
     this.runtime = deps.runtime ?? simMasterRuntime;
+    this.models = new RobotModelTasks(this.runtime);
     this.backendFactory = deps.backendFactory ?? createRenderBackendAsync;
     this.nowFn = deps.now ?? (() => (typeof performance !== 'undefined' ? performance.now() : Date.now()));
     const { arenaId, venueId } = useAppStore.getState();
@@ -673,6 +582,7 @@ export class ArenaViewportController {
     this.disposed = false;
     const token = ++this.mountToken;
     this.mountedCanvas = canvas;
+    this.deferredBackend = undefined;
     this.inputAdapter = inputAdapter;
     this.backendReady = false;
     this.arenaSwitchInFlight = false;
@@ -682,7 +592,17 @@ export class ArenaViewportController {
     this.callbacks.onVisualReadyKeyChange?.(null);
 
     this.unsubViewportDriver = this.runtime.attachViewportBootDriver();
-    this.unsubArenaReady = this.runtime.subscribeArenaAssetsReady((a, v) => { void this.loadAndCommitArena(a, v); });
+    this.unsubArenaReady = this.runtime.subscribeArenaAssetsReady(
+      (a, v) => { void this.loadAndCommitArena(a, v); },
+      async profileId => {
+        const backend = this.backend;
+        if (!backend || !this.backendReady) return;
+        // Initial decoding belongs to the entry bar. Only subsequent changes own a robot bar.
+        await backend.ensureRobotModel(profileId).catch(error => {
+          if (this.backend === backend) this.models.reportFailure(profileId, error);
+        });
+      },
+    );
     this.unsubMcuHilPose = this.runtime.localEngine?.onMcuHilPose?.((pose) => this.handleMcuHilPose(pose)) ?? null;
     this.unsubMcuHilStatus = this.runtime.localEngine?.onMcuHilStatus?.(status => this.syncPoseSource(status)) ?? null;
     this.unsubMcuCaptureGuard = useAppStore.subscribe((state, previous) => {
@@ -698,6 +618,9 @@ export class ArenaViewportController {
     if (existingPose?.running) this.handleMcuHilPose(existingPose, true);
     this.unsubIndustrialSync = useAppStore.subscribe((state, prevState) => {
       if (this.disposed) return;
+      if (state.robotAppearance !== prevState.robotAppearance) {
+        this.handoff?.setAppearance(state.robotAppearance);
+      }
       const aimbotChanged = state.renderQuality.aimbotImaging !== prevState.renderQuality.aimbotImaging;
       const sensorsChanged =
         state.sensorsStatus !== prevState.sensorsStatus ||
@@ -724,7 +647,7 @@ export class ArenaViewportController {
         this.rafId = 0;
         this.inputAdapter?.clearTransientInputs?.();
         this.inputAdapter?.exitPointerLock?.();
-      } else if (!parked && wasParked && !this.disposed && this.backend && this.renderLoopFn) {
+      } else if (!parked && wasParked && !this.disposed && this.renderLoopFn) {
         this.lastTickMs = this.nowFn();
         this.fpsPacer.reset();
         if (!this.rafId && typeof requestAnimationFrame === 'function') {
@@ -745,18 +668,63 @@ export class ArenaViewportController {
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver((entries) => {
         const entry = entries[0];
-        if (!entry || !this.backend) return;
+        if (!entry) return;
         const { width, height } = entry.contentRect;
         const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-        this.backend.resize(Math.max(1, width), Math.max(1, height), dpr);
+        this.handoff?.resize(Math.max(1, width), Math.max(1, height), dpr);
       });
-      this.resizeObserver.observe(canvas);
+      this.resizeObserver.observe(canvas.parentElement ?? canvas);
     }
-    void this.bootBackend(canvas, backendId, token);
+    this.handoff = new ViewportHandoff(this.runtime, this.backendFactory, {
+      layers: this.callbacks.layers,
+      progress: this.callbacks.onRenderProgress,
+      activate: (backend, next, arena, initial) => {
+        this.activateBackend(backend, next, arena, initial);
+        this.startFrameLoop(token);
+      },
+      invalidate: () => {
+        this.unsubIndustrial?.();
+        this.unsubIndustrial = null;
+        this.lastAppliedIndustrialBackend = null;
+        this.backendReady = false;
+        this.pendingVisualNotify = null;
+        // Let the overlay copy the last presented view before releasing the surface.
+        this.callbacks.onVisualReadyKeyChange?.(null);
+        this.backend = null;
+        this.mountedCanvas = null;
+      },
+      stalled: () => {
+        this.callbacks.onVisualReadyKeyChange?.(null);
+        this.runtime.invalidateArenaVisualReady();
+        this.pendingVisualNotify ??= { ...this.renderedArena, framesRemaining: 1 };
+      },
+      presented: () => this.onFrameSubmitted(),
+      modelFailure: (profile, error) => this.models.reportFailure(profile, error),
+    });
+    this.unsubBackend = useAppStore.subscribe((state, previous) => {
+      if (state.robotCatalog !== previous.robotCatalog) {
+        for (const entry of state.robotCatalog) {
+          if (!entry.isCustomImported || previous.robotCatalog.includes(entry)) continue;
+          const id = entry.profileId;
+          this.models.invalidate(id);
+          this.handoff?.invalidateRobotModel(id);
+          if (id === state.selectedProfileId && this.backend?.invalidateRobotModel) {
+            this.ensureSelectedRobotModel(state.screen, id);
+          }
+        }
+      }
+      const force = state.renderContextRevision !== previous.renderContextRevision;
+      if (!force && state.activeRenderBackendId === previous.activeRenderBackendId) return;
+      const id = state.activeRenderBackendId;
+      if (this.arenaSwitchInFlight) this.deferredBackend = { id, force };
+      else this.handoff?.request(id, force);
+    });
+    this.handoff.request(backendId, false, canvas);
   }
 
   dispose(): void {
     this.disposed = true;
+    this.models.dispose();
     this.mountToken += 1;
     this.backendReady = false;
     this.arenaSwitchInFlight = false;
@@ -795,12 +763,16 @@ export class ArenaViewportController {
       document.removeEventListener('visibilitychange', this.onVisibilityChange);
     }
     this.onVisibilityChange = null;
-    this.backend?.dispose(); this.backend = null;
+    this.unsubBackend?.();
+    this.unsubBackend = undefined;
+    this.handoff?.dispose();
+    this.handoff = undefined;
+    this.backend = null;
     this.mountedCanvas = null;
   }
 
   getLastWorkingBackendId(): RenderBackendId | null {
-    return this.lastWorkingBackendId ?? lastConfirmedWorkingBackendId;
+    return this.handoff?.active?.id ?? null;
   }
 
   /**
@@ -808,13 +780,11 @@ export class ArenaViewportController {
    * pin the outgoing frame smoothly until 2 new frames render (zero black flash).
    */
   drawLastFrameToCanvas(target: HTMLCanvasElement): boolean {
-    const ext = this.backend as RenderBackendExtended | null;
-    if (ext?.drawLastFrameToCanvas) {
-      return ext.drawLastFrameToCanvas(target);
-    }
-    const src = this.mountedCanvas;
-    if (!src || src.width <= 0 || src.height <= 0) return false;
     try {
+      const ext = this.backend as RenderBackendExtended | null;
+      if (ext?.drawLastFrameToCanvas) return ext.drawLastFrameToCanvas(target);
+      const src = this.mountedCanvas;
+      if (!src || src.width <= 0 || src.height <= 0) return false;
       if (target.width !== src.width || target.height !== src.height) {
         target.width = src.width;
         target.height = src.height;
@@ -847,25 +817,20 @@ export class ArenaViewportController {
   }
 
   requestArenaSwitch(arenaId: ArenaId, venueId: VenueId): void {
-    if (this.backendReady && this.loadedArenaKey !== `${arenaId}|${venueId}`) {
+    if (this.backendReady) {
       void this.runtime.switchArenaPreview(arenaId, venueId);
     }
   }
 
   ensureSelectedRobotModel(screen: AppScreen, profileId: string): void {
-    if (this.backend && this.backendReady && (screen === 'arena' || screen === 'solo-setup')) {
-      void this.backend.ensureRobotModel(profileId).catch((err) => {
-        offlineLogger.warn(
-          'RENDER',
-          `ensureRobotModel(${profileId}) failed: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      });
+    if (this.backend && this.backendReady && screen === 'arena') {
+      void this.models.load(this.backend, profileId);
     }
   }
 
   applyRenderQuality(quality: RenderQualityConfig): void {
     this.runtime.session.setRenderQuality(quality);
-    this.backend?.setQuality(quality);
+    this.handoff?.setQuality(quality);
   }
 
   configureIndustrialCamera(cfg: ViewportIndustrialCameraConfig): void {
@@ -1095,40 +1060,18 @@ export class ArenaViewportController {
       this.clearLatestMcuHilPose();
     }
 
-    const modelFile = `robots/${cfg.profileId}/model/robot.glb`;
-    const progressToken = this.runtime.beginTransientTaskProgress?.('正在部署战车…', modelFile);
-    try {
-      // Yield 1 animation frame so PlayerSettingsPanelView closes and the non-blocking progress bar paints (< 16ms).
-      await waitOneAnimationFrame();
-      if (this.disposed) return;
-
-      this.runtime.updateTransientTaskProgress?.(45, '正在加载战车模型与物理…', modelFile);
-      const modelPromise =
-        this.backend && this.backendReady
-          ? Promise.resolve(this.backend.ensureRobotModel(cfg.profileId)).catch((err) => {
-              offlineLogger.warn(
-                'RENDER',
-                `ensureRobotModel(${cfg.profileId}) failed during vehicle switch: ${err instanceof Error ? err.message : String(err)}`,
-              );
-            })
-          : Promise.resolve();
-
-      await Promise.all([modelPromise, login()]);
-      if (useAppStore.getState().selectedRobotId !== cfg.robotId) return;
-      this.applyRobotPerformance(cfg.robotId, cfg.chassisPriority, cfg.weaponPriority);
-      useAppStore.getState().setMatchSnapshot(this.runtime.session.getLatestMatchSnapshot());
-      this.runtime.updateTransientTaskProgress?.(100, '战车已就绪', modelFile);
-    } finally {
-      if (progressToken !== undefined) {
-        this.runtime.endTransientTaskProgress?.(progressToken);
-      }
-    }
+    await waitOneAnimationFrame();
+    if (this.disposed) return;
+    if (this.backend && this.backendReady) await this.models.load(this.backend, cfg.profileId, login);
+    else await login();
+    if (this.disposed || useAppStore.getState().selectedRobotId !== cfg.robotId) return;
+    this.applyRobotPerformance(cfg.robotId, cfg.chassisPriority, cfg.weaponPriority);
+    useAppStore.getState().setMatchSnapshot(this.runtime.session.getLatestMatchSnapshot());
   }
 
   /** Executes one simulation + render stepping tick (public for headless unit testing). */
   stepFrameTick(nowMs: number): void {
-    const backend = this.backend;
-    if (this.disposed || !backend) return;
+    if (this.disposed || !this.handoff) return;
 
     const dtSec = Math.min(0.05, Math.max(0.001, (nowMs - this.lastTickMs) / 1000));
     this.lastTickMs = nowMs;
@@ -1138,15 +1081,15 @@ export class ArenaViewportController {
     const shouldRender = this.fpsPacer.shouldRender(nowMs, st.renderQuality.maxFps);
 
     if (st.screen !== 'arena') {
+      this.models.stopWarmup();
       this.orbitElapsedSec += dtSec;
       if (shouldRender && !this.arenaSwitchInFlight) {
         const { arenaId, venueId } = this.renderedArena;
-        backend.render(buildMenuOrbitFrame(arenaId, venueId, this.orbitElapsedSec, nowMs, st.renderQuality));
-        this.onFrameSubmitted();
+        this.handoff.draw(buildMenuOrbitFrame(arenaId, venueId, this.orbitElapsedSec, nowMs, st.renderQuality));
       }
       if (nowMs - this.lastUiSyncMs >= 250) {
         this.lastUiSyncMs = nowMs;
-        st.setRenderStats(backend.getStats());
+        if (this.backend) st.setRenderStats(this.backend.getStats());
       }
       return;
     }
@@ -1202,13 +1145,13 @@ export class ArenaViewportController {
         },
         this.videoOrientation,
       );
-      backend.render(frameToRender);
-      this.onFrameSubmitted();
+      this.handoff.draw(frameToRender);
+      this.models.afterFrame(`${st.currentRoom?.roomId ?? ''}|${st.arenaId}`, frameToRender.robots);
     }
 
     if (nowMs - this.lastUiSyncMs >= 40) {
       this.lastUiSyncMs = nowMs;
-      this.syncArenaHudAndScope(nowMs, frame, backend);
+      this.syncArenaHudAndScope(nowMs, frame, this.backend);
     }
   }
 
@@ -1241,11 +1184,6 @@ export class ArenaViewportController {
   }
 
   private readonly controlInputSink: ControlInputSink = {
-    sendDirect: (input) => {
-      if (this.runtime.localEngine.isConnected() && useAppStore.getState().lease.isSelfActiveController) {
-        this.runtime.localEngine.sendSimInput(input, ++this.inputSeq);
-      }
-    },
     sendVt13: (input, driving) => this.forwardMcuVt13Frame(this.lastTickMs, input, driving),
   };
 
@@ -1369,7 +1307,7 @@ export class ArenaViewportController {
     this.runtime.engineBridge.sendMid360Frame(batch);
   }
 
-  private syncArenaHudAndScope(nowMs: number, frame: RenderFrameState, backend: IRenderBackend): void {
+  private syncArenaHudAndScope(nowMs: number, frame: RenderFrameState, backend: IRenderBackend | null): void {
     const st = useAppStore.getState();
     const snap = this.runtime.session.getLatestMatchSnapshot();
     const perf = this.runtime.session.getPerformanceStats();
@@ -1427,7 +1365,7 @@ export class ArenaViewportController {
     }) ? st.minimapRobots : poses;
     // Publish a coherent display tick. No backend selection or scope subscription changes here.
     useAppStore.setState({
-      matchSnapshot: snap, perfStats: effectivePerf, renderStats: backend.getStats(), minimapRobots, mcuRuntime,
+      matchSnapshot: snap, perfStats: effectivePerf, renderStats: backend?.getStats() ?? st.renderStats, minimapRobots, mcuRuntime,
     });
 
     const isSpectatorNow = st.selectedTeam === 'spectator' || st.selectedRobotId <= 0;
@@ -1463,6 +1401,7 @@ export class ArenaViewportController {
   }
 
   private onFrameSubmitted(): void {
+    offlineLogger.samples.frame();
     const pending = this.pendingVisualNotify;
     if (!pending || this.loadedArenaKey !== `${pending.arenaId}|${pending.venueId}`) return;
     pending.framesRemaining -= 1;
@@ -1479,290 +1418,64 @@ export class ArenaViewportController {
     this.runtime.notifyArenaVisualReady(arenaId, venueId);
   }
 
-  private resolveRollbackBackendId(failedId: RenderBackendId): RenderBackendId | null {
-    const previousWorking = this.lastWorkingBackendId ?? lastConfirmedWorkingBackendId;
-    if (
-      previousWorking &&
-      previousWorking !== failedId &&
-      !failedBackendsSinceSuccess.has(previousWorking)
-    ) {
-      return previousWorking;
+  private activateBackend(
+    backend: IRenderBackend, canvas: HTMLCanvasElement, arena: PreparedArena, initial: boolean,
+  ): void {
+    this.backend = backend;
+    this.mountedCanvas = canvas;
+    this.backendReady = true;
+    this.loadedArenaKey = `${arena.arenaId}|${arena.venueId}`;
+    this.renderedArena = { arenaId: arena.arenaId, venueId: arena.venueId };
+    this.pendingVisualNotify = { ...this.renderedArena, framesRemaining: initial ? 2 : 1 };
+    this.unsubIndustrial?.();
+    this.unsubIndustrial = null;
+    const camSrc = backend.getIndustrialCameraSource();
+    if (camSrc) {
+      this.configureIndustrialCamera(this.resolveCurrentIndustrialCameraConfig());
+      this.unsubIndustrial = camSrc.subscribe((pkt, smic) => {
+        const current = useAppStore.getState();
+        if (this.backend !== backend || !this.runtime.localEngine.isConnected() ||
+          !current.lease.isSelfActiveController || !current.sensorsStatus.enabled) return;
+        if (smic) {
+          this.runtime.localEngine.sendSmicFrame(smic);
+          return;
+        }
+        const packed = packSmicFrameInto(pkt, this.smicPackBuffer);
+        this.smicPackBuffer = packed.buffer;
+        this.runtime.localEngine.sendSmicFrame(packed.packet);
+      });
     }
-    if (failedId !== 'three-webgl2' && !failedBackendsSinceSuccess.has('three-webgl2')) {
-      return 'three-webgl2';
+    const state = useAppStore.getState();
+    if (state.selectedProfileId !== arena.profileId) {
+      this.ensureSelectedRobotModel(state.screen, state.selectedProfileId);
     }
-    return null;
+    const queued = this.queuedArenaCommit;
+    this.queuedArenaCommit = null;
+    if (queued && queued.arenaId === state.arenaId && queued.venueId === state.venueId) {
+      void this.loadAndCommitArena(queued.arenaId, queued.venueId);
+    } else if (state.arenaId !== arena.arenaId || state.venueId !== arena.venueId) {
+      void this.loadAndCommitArena(state.arenaId, state.venueId);
+    }
   }
 
-  private async bootBackend(canvas: HTMLCanvasElement, backendId: RenderBackendId, token: number): Promise<void> {
-    let backend: IRenderBackend | null = null;
-    const stale = () => {
-      if (!this.disposed && token === this.mountToken && this.backend === backend) return false;
-      try {
-        backend?.dispose();
-      } catch {
-        // ignore repeated/partial teardown errors
-      }
-      if (backend && this.backend === backend) {
-        this.backend = null;
-      }
-      return true;
-    };
-
-    try {
-      // Overlap dynamic render backend chunk loading & GPU device init with boot asset verification
-      const bootAssetsPromise = this.runtime.waitForBootAssetsReady();
-      const maybeBackend = this.backendFactory(backendId, {
-        assetBaseUrl: './assets',
-        bootAssetsReady: bootAssetsPromise,
-        assetUrlResolver: (rel) => this.runtime.resolveAssetUrl(rel),
-        assetArrayBufferResolver: (rel) => this.runtime.resolveRobotModelBuffer(rel),
-      });
-      const resolvedBackend =
-        maybeBackend && typeof (maybeBackend as PromiseLike<IRenderBackend>).then === 'function'
-          ? await maybeBackend
-          : (maybeBackend as IRenderBackend);
-      backend = resolvedBackend;
-      if (this.disposed || token !== this.mountToken) {
-        try {
-          backend.dispose();
-        } catch {
-          // ignore repeated/partial teardown errors
-        }
-        return;
-      }
-      this.backend = backend;
-
-      const initPromise = backend.init(canvas, useAppStore.getState().renderQuality).then(() => {
-        if (stale() || !backend) return;
-
-        // Re-apply active industrial camera config right after backend init succeeds so
-        // WebGPU <-> WebGL2 switches never drop an active camera stream.
-        this.configureIndustrialCamera(this.resolveCurrentIndustrialCameraConfig());
-
-        const rect = canvas.getBoundingClientRect();
-        const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-        backend.resize(Math.max(1, rect.width), Math.max(1, rect.height), dpr);
-
-        const initStats = backend.getStats();
-        this.runtime.reportRestoreProgress({
-          percent: 30,
-          phaseLabel: `GPU 渲染后端就绪 · ${initStats.backendBadge}`,
-          currentFile: initStats.gpuName,
-        });
-      });
-
-      await Promise.all([initPromise, bootAssetsPromise]);
-      if (stale()) return;
-
-      const stInit = useAppStore.getState();
-      const { arenaId: initArena, venueId: initVenue } = stInit;
-      const arenaLabel = getArenaDisplayLabel(initArena);
-      const initEpoch = ++this.arenaLoadEpoch;
-      const coldBoot = Boolean(this.runtime.getLastLoadProgress?.()?.isBlocking);
-      const decodeStart = coldBoot ? COLD_BOOT_DOWNLOAD_END : 45;
-      const compileStart = coldBoot ? COLD_BOOT_DECODE_END : 70;
-
-      const shouldPreloadRobot =
-        stInit.screen === 'arena' ||
-        (stInit.bootDecision?.mode === 'instant-restore' && stInit.bootDecision.targetState.screen === 'arena');
-
-      this.runtime.reportRestoreProgress({
-        percent: decodeStart,
-        phaseLabel: shouldPreloadRobot
-          ? `并行解码赛场与战车 3D 资产 · ${arenaLabel}`
-          : `解码 3D 赛场与贴图 · ${arenaLabel}`,
-        currentFile: `arenas/${initArena}/field.glb`,
-      });
-
-      const arenaReady = backend.loadArena(initArena, initVenue, (fraction, currentFile) => {
-        if (this.disposed || token !== this.mountToken || initEpoch !== this.arenaLoadEpoch) return;
-        this.runtime.reportRestoreProgress({
-          percent: Math.round(decodeStart + fraction * (compileStart - decodeStart)),
-          phaseLabel: `解码 3D 赛场与贴图 · ${arenaLabel}`,
-          currentFile,
-        });
-      });
-      if (shouldPreloadRobot) {
-        // Arena (`ArenaRoot`/`VenueRoot`/`PropsRoot`) and Robot (`RobotsRoot`) load independent GLBs safely in parallel
-        await Promise.all([
-          arenaReady,
-          backend.ensureRobotModel(stInit.selectedProfileId).then(() => {
-            if (!this.disposed && token === this.mountToken) {
-              this.runtime.reportRestoreProgress({
-                percent: 60,
-                phaseLabel: `战车 3D 模型已就绪 · ${stInit.selectedProfileId}`,
-                currentFile: `robots/${stInit.selectedProfileId}/model/robot.glb`,
-              });
-            }
-          }),
-        ]);
-      } else {
-        await arenaReady;
-      }
-      if (stale()) return;
-
-      this.runtime.reportRestoreProgress({
-        percent: compileStart,
-        phaseLabel: `预热 GPU 着色器管线 · ${arenaLabel}`,
-        currentFile: `arenas/${initArena}/field.glb`,
-      });
-      const backendExt = backend as RenderBackendExtended;
-      if (typeof backendExt.prewarmSceneAsync === 'function') {
-        const initialFrame = shouldPreloadRobot
-          ? this.runtime.session?.getLatestRenderFrame?.()
-          : undefined;
-        await backendExt.prewarmSceneAsync({
-          coldBoot,
-          cameraPose: initialFrame?.mainCamera ?? computeMenuOrbitPose(initArena, 0),
-          ...(initialFrame?.robots && initialFrame.robots.length > 0
-            ? { robots: initialFrame.robots }
-            : {}),
-          onStage: (fraction01, stageLabel, currentFile) => {
-            if (this.disposed || token !== this.mountToken) return;
-            const percent = Math.round(compileStart + Math.max(0, Math.min(1, fraction01)) * (BOOT_PREWARM_END - compileStart));
-            this.runtime.reportRestoreProgress({
-              percent,
-              phaseLabel: `${stageLabel} · ${arenaLabel}`,
-              ...(currentFile ? { currentFile } : {}),
-            });
-          },
-        });
-        if (stale()) return;
-      }
-
-      // Promote confirmed working backend ONLY after init, loadArena, and prewarmSceneAsync succeed.
-      this.lastWorkingBackendId = backend.id;
-      lastConfirmedWorkingBackendId = backend.id;
-      failedBackendsSinceSuccess.clear();
-
-      // If F5 refreshed directly into `'arena'`, wait for `WebLocalSession.startArena()`
-      // (which runs in parallel with 3D GLB decode & shader prewarm) so Frame 1 renders
-      // with the real spawned robot & saved camera pose — zero post-fade camera/robot jump.
-      if (
-        useAppStore.getState().screen === 'arena' &&
-        this.runtime.isArenaRestoreSessionPending?.()
-      ) {
-        this.runtime.reportRestoreProgress({
-          percent: 96,
-          phaseLabel: `同步仿真物理与战车出生点 · ${arenaLabel}`,
-          currentFile: `arenas/${initArena}/physics/mujoco.xml`,
-        });
-        await this.runtime.waitForArenaSessionReady?.();
-        if (stale()) return;
-      }
-
-      if (initEpoch === this.arenaLoadEpoch) {
-        this.runtime.reportRestoreProgress({
-          percent: BOOT_PREWARM_END,
-          phaseLabel: `渲染 3D 赛场首帧 · ${arenaLabel}`,
-          currentFile: `arenas/${initArena}/field.glb`,
-        });
-        this.loadedArenaKey = `${initArena}|${initVenue}`;
-        this.renderedArena = { arenaId: initArena, venueId: initVenue };
-        this.pendingVisualNotify = {
-          arenaId: initArena,
-          venueId: initVenue,
-          framesRemaining: 2,
-        };
-      }
-      this.backendReady = true;
-
-      const queued = this.queuedArenaCommit;
-      this.queuedArenaCommit = null;
-      const stAfter = useAppStore.getState();
-      if (!shouldPreloadRobot || stAfter.selectedProfileId !== stInit.selectedProfileId) {
-        this.ensureSelectedRobotModel(stAfter.screen, stAfter.selectedProfileId);
-      }
-      if (queued && (queued.arenaId !== initArena || queued.venueId !== initVenue) && queued.arenaId === stAfter.arenaId && queued.venueId === stAfter.venueId) {
-        void this.loadAndCommitArena(queued.arenaId, queued.venueId);
-      } else if (stAfter.arenaId !== initArena || stAfter.venueId !== initVenue) {
-        void this.loadAndCommitArena(stAfter.arenaId, stAfter.venueId);
-      }
-
-      const stats = backend.getStats();
-      useAppStore.getState().setRenderStats(stats);
-      offlineLogger.updateEnvironment({ renderBackend: stats.backendBadge, gpuName: stats.gpuName });
-      offlineLogger.info('RENDER', `Initialized Layer 0 ${stats.backendBadge} (${stats.gpuName})`);
-
-      const camSrc = backend.getIndustrialCameraSource();
-      if (camSrc) {
-        this.unsubIndustrial?.();
-        this.unsubIndustrial = null;
-        this.configureIndustrialCamera(this.resolveCurrentIndustrialCameraConfig());
-        this.unsubIndustrial = camSrc.subscribe((pkt) => {
-          // Readbacks started before a lease transfer can finish after capture stops.
-          const current = useAppStore.getState();
-          if (!this.runtime.localEngine.isConnected() || !current.lease.isSelfActiveController || !current.sensorsStatus.enabled) return;
-          const packed = packSmicFrameInto(pkt, this.smicPackBuffer);
-          this.smicPackBuffer = packed.buffer;
-          this.runtime.localEngine.sendSmicFrame(packed.packet);
-        });
-      }
-    } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      offlineLogger.error('RENDER', `Backend init error (${backendId}): ${errMsg}`);
-      try {
-        backend?.dispose();
-      } catch {
-        // ignore partial dispose errors
-      }
-      if (backend && this.backend === backend) this.backend = null;
-      this.backendReady = false;
-
-      if (!this.disposed && token === this.mountToken) {
-        failedBackendsSinceSuccess.add(backendId);
-        const rollbackTarget = this.resolveRollbackBackendId(backendId);
-        const st = useAppStore.getState();
-        const localizedErr = localizeRuntimeError(err, '请检查显卡驱动或刷新页面');
-        if (rollbackTarget) {
-          const targetLabel = RENDER_BACKEND_LABELS[rollbackTarget] ?? rollbackTarget;
-          st.pushToast(
-            'error',
-            `渲染切换失败，已回退至 ${targetLabel}（${localizedErr}）`,
-            4800,
-            'render:backend-error',
-          );
-          st.setActiveRenderBackendId(rollbackTarget);
-        } else {
-          st.pushToast('error', `渲染初始化失败：${localizedErr}`, 4800, 'render:backend-error');
-          st.setRenderStats({
-            ...st.renderStats,
-            fps: 0,
-            frameTimeMs: 0,
-            gpuUtilizationPct: null,
-            renderWorkMs: null,
-          });
-          this.runtime.notifyArenaVisualFailure(st.arenaId, st.venueId, localizedErr);
-        }
-      }
-      return;
-    }
-
-    if (stale()) return;
-    this.lastTickMs = this.nowFn(); this.fpsPacer.reset(); this.lastUiSyncMs = 0; this.inputSeq = 0;
+  private startFrameLoop(token: number): void {
+    if (this.renderLoopFn) return;
+    this.lastTickMs = this.nowFn();
+    this.fpsPacer.reset();
+    this.lastUiSyncMs = 0;
+    const runnable = () => !this.disposed && token === this.mountToken &&
+      useAppStore.getState().desktopHandoffState.status !== 'parked-in-desktop';
     const loop = (nowMs: number) => {
       this.rafId = 0;
-      if (this.disposed || token !== this.mountToken || this.backend !== backend) return;
-      if (useAppStore.getState().desktopHandoffState.status === 'parked-in-desktop') return;
-      this.stepFrameTick(nowMs);
-      if (
-        !this.disposed &&
-        token === this.mountToken &&
-        this.backend === backend &&
-        useAppStore.getState().desktopHandoffState.status !== 'parked-in-desktop' &&
-        typeof requestAnimationFrame === 'function'
-      ) {
-        this.rafId = requestAnimationFrame(loop);
+      if (!runnable()) return;
+      try {
+        this.stepFrameTick(nowMs);
+      } finally {
+        if (runnable() && !this.rafId) this.rafId = requestAnimationFrame(loop);
       }
     };
     this.renderLoopFn = loop;
-    if (
-      useAppStore.getState().desktopHandoffState.status !== 'parked-in-desktop' &&
-      typeof requestAnimationFrame === 'function'
-    ) {
-      this.rafId = requestAnimationFrame(loop);
-    }
+    if (runnable() && typeof requestAnimationFrame === 'function') this.rafId = requestAnimationFrame(loop);
   }
 
   private async loadAndCommitArena(nextArenaId: ArenaId, nextVenueId: VenueId): Promise<void> {
@@ -1773,12 +1486,14 @@ export class ArenaViewportController {
       return;
     }
     const targetKey = `${nextArenaId}|${nextVenueId}`;
-    if (this.loadedArenaKey === targetKey && this.renderedArena.arenaId === nextArenaId && this.renderedArena.venueId === nextVenueId) {
+    if (!this.arenaSwitchInFlight && this.loadedArenaKey === targetKey && this.renderedArena.arenaId === nextArenaId && this.renderedArena.venueId === nextVenueId) {
       if (!this.pendingVisualNotify) this.commitVisualReady(nextArenaId, nextVenueId);
       return;
     }
     const isVenueOnlyToggle = this.renderedArena.arenaId === nextArenaId && this.renderedArena.venueId !== nextVenueId;
+    this.deferredBackend = this.handoff?.deferCandidate() ?? this.deferredBackend;
     const epoch = ++this.arenaLoadEpoch;
+    this.runtime.invalidateArenaVisualReady();
     this.arenaSwitchInFlight = !isVenueOnlyToggle;
     try {
       if (!isVenueOnlyToggle) {
@@ -1834,10 +1549,16 @@ export class ArenaViewportController {
       };
     } catch (err) {
       offlineLogger.warn('RENDER', `Arena switch mount error (${nextArenaId}): ${err instanceof Error ? err.message : String(err)}`);
-      if (epoch === this.arenaLoadEpoch) this.commitVisualReady(nextArenaId, nextVenueId);
+      if (epoch === this.arenaLoadEpoch && !this.disposed) {
+        this.runtime.notifyArenaVisualFailure(nextArenaId, nextVenueId, localizeRuntimeError(err, '赛场渲染失败'));
+      }
     } finally {
       if (epoch === this.arenaLoadEpoch) {
         this.arenaSwitchInFlight = false;
+        if (this.deferredBackend) {
+          this.handoff?.request(this.deferredBackend.id, this.deferredBackend.force);
+          this.deferredBackend = undefined;
+        }
       }
     }
   }

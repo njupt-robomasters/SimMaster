@@ -114,6 +114,7 @@ export interface WorkerStateResponse {
   joints: Record<string, number>;
   isGrounded: boolean;
   isFolded: boolean;
+  unfoldBlocked?: boolean;
   legHeightM: number;
   pitchPivotWorld?: Vec3Tuple;
   /** Packed `[geomId, px, py, pz, r0..r8]` (13 floats/geom) when dynamic prop poses change. */
@@ -151,6 +152,7 @@ export const MAX_DEPENETRATION_SPEED_MPS = 1.8;
 export const MAX_LINEAR_SPEED_MPS = 12.0;
 export const MAX_ANGULAR_SPEED_RAD_S = 30.0;
 export const DEFAULT_WHEEL_FRICTION = 1.0;
+export const TIRE_LOAD_RAMP_SEC = 0.03;
 
 export interface JointMapping {
   name: string;
@@ -185,6 +187,7 @@ export interface FoldBinding {
   foldPitchQpos: number;
   followerQpos: number;
   foldDofs: number[];
+  movingBodies: Set<number>;
 }
 
 export interface GimbalFoldState {
@@ -269,7 +272,10 @@ export interface RobotModelBindings {
   allRobotActIds: number[];
   legs: LegBinding[];
   wheels: WheelBinding[];
+  wheelContactBodyIds: Set<number>;
+  pyramidalCone: boolean;
   hasRollerContacts: boolean;
+  isBalanceWheelLeg: boolean;
   propJoints: PropJointBinding[];
   gimbalYawQposAdr: number;
   gimbalYawDofAdr: number;
@@ -282,7 +288,10 @@ export interface RobotModelBindings {
 
 export interface ContactGuardState {
   isGrounded: boolean;
-  groundContactGraceTimer: number;
+  /** Solved upward arena reactions, including a grounded leg or chassis. */
+  supportLoadN: number;
+  wheelLoadN: number;
+  traction: number;
   jumpLockoutTimer: number;
   wallGraceSeconds: number;
   wallNormals: Array<{ x: number; y: number }>;
@@ -295,12 +304,17 @@ export interface ContactGuardState {
 
 export interface DirectControllerState {
   foldState: GimbalFoldState;
+  unfoldBlocked: boolean;
+  foldActive: boolean;
   wantFold: boolean;
   legLength: number;
   legDriveRateMps: number;
   isSpinning: boolean;
   spinDirection: SpinDirection;
   followYawRateRadS: number;
+  airborneSec: number;
+  /** Loaded spin time still required to end the touchdown transition. */
+  spinBrakeSec: number;
   coyoteTimer: number;
   jumpBufferTimer: number;
   prevJumpHeld: boolean;
@@ -326,7 +340,10 @@ export function createEmptyModelBindings(): RobotModelBindings {
     allRobotActIds: [],
     legs: [],
     wheels: [],
+    wheelContactBodyIds: new Set<number>(),
+    pyramidalCone: true,
     hasRollerContacts: false,
+    isBalanceWheelLeg: false,
     propJoints: [],
     gimbalYawQposAdr: -1,
     gimbalYawDofAdr: -1,
@@ -340,8 +357,10 @@ export function createEmptyModelBindings(): RobotModelBindings {
 
 export function createInitialContactGuardState(): ContactGuardState {
   return {
-    isGrounded: true,
-    groundContactGraceTimer: 0.04,
+    isGrounded: false,
+    supportLoadN: 0,
+    wheelLoadN: 0,
+    traction: 0,
     jumpLockoutTimer: 0,
     wallGraceSeconds: 0,
     wallNormals: [],
@@ -357,12 +376,16 @@ export function createInitialDirectControllerState(): DirectControllerState {
   return {
     foldState: { yawRad: 0, pitchRad: 0, folded: false },
     wantFold: false,
+    unfoldBlocked: false,
+    foldActive: false,
     legLength: 0.14,
     legDriveRateMps: 0,
     isSpinning: false,
     spinDirection: 0,
     followYawRateRadS: 0,
-    coyoteTimer: 0.08,
+    airborneSec: 0,
+    spinBrakeSec: 0,
+    coyoteTimer: 0,
     jumpBufferTimer: 0,
     prevJumpHeld: false,
   };

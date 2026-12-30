@@ -1,17 +1,36 @@
 # 单片机仿真、SWD 调试与算法外设桥接指南
 
-连接本地无头引擎 `SimMaster.Engine`（桌面客户端自动拉起，亦可独立运行）后，即可使用真单片机硬件在环仿真（QEMU 9.2.4 或 Renode 1.17.1 与原生 MuJoCo 3.17.0 以 1 kHz 锁步）、OpenOCD 虚拟 SWD 调试、WSL2 / 原生 Linux 算法外设桥接以及可选的本地原生 `Render` 渲染器。
+本地引擎 `SimMaster.Engine` 使用 QEMU 9.2.4 或 Renode 1.17.1 运行单片机固件，与原生 MuJoCo 3.17.0 以 1 kHz 锁步。连接后可使用 OpenOCD 虚拟 SWD、算法外设和光追渲染器。
 
-## 本地引擎连接与单一操作权租约
+## 连接本地引擎
 
-- **通信端点**：`SimMaster.Engine` 默认监听回环 `127.0.0.1:18740`（端口占用时自动顺延至 `18740..18744`，支持 `--port <N>` 指定端口），WebSocket 路径 `/ws`，并下发 `Access-Control-Allow-Private-Network: true` 响应头，支持桌面壳与本机浏览器直接连接。
-- **命令行常用参数**：
-  ```text
-  SimMaster.Engine --port 18740 --assets-dir <assets> --web-dist-dir <web> \
-                   [--renode-dir <renode>] [--qemu-dir <qemu>] [--render-path <render>] \
-                   --config-dir <config> --log-dir <logs> [--loopback-only]
-  ```
-- **单一操作权租约**：允许桌面端与多个浏览器标签页同时连接引擎。任意时刻仅一个活跃控制器拥有写入权限，其余连接自动处于只读跟随态；任意跟随端可发起一键接管（`control.takeover`），原子获得最新现场快照，接管期间仿真单片机、OpenOCD、WSL 外设与联机会话均保持不中断。
+**桌面端**自动连接内置引擎，使用随机回环端口和私有凭据，与独立引擎互不干扰。
+
+**浏览器**可连接[独立引擎](specs/MCU-DESKTOP.md#浏览器配合独立引擎)。先打开网页版，再从解压目录运行 `.\SimMaster.Engine.exe`（Windows）或 `./SimMaster.Engine`（Linux / macOS）。点击网页主菜单的「连接本地引擎」，看到「引擎已连接」后继续在当前页操作。
+
+- 默认仅监听 `127.0.0.1`，从 `18740` 到 `18744` 顺次尝试。指定 `--port <N>` 时只尝试该端口。网页仅在上述五个端口查找本机引擎。
+- 终端显示的本机地址可查看连接数或退出引擎。连续 30 秒没有客户端和活跃外设时自动退出。需要长时间等待时，启动命令加 `--keep-alive`。
+- 同一引擎只有一个主控。其他网页可跟随或接管。看到「请升级本地引擎」时，请下载与网页匹配的新版本。
+
+### 离线使用与资产同步
+
+桌面包已包含网页和资源。独立包包含 QEMU、Renode、MuJoCo、OpenOCD 代理和 `render`，需另备网页与资产。
+
+- **断网前**，在「系统设置 → 常规与缓存 → 资源缓存」点击「下载全部」，等到「已全部缓存」。断网后保持该网页打开。若要离线重新打开网页，可提前在源码仓库构建 Web，保留仓库的 `assets/`，在仓库根目录用 `./SimMaster.sh web --dir build/web`（Windows 用 `.\SimMaster.ps1 web --dir build/web`）启动。
+- **已有完整资产时**，启动前将同版本的完整 `assets/` 放到 `SimMaster.Engine` 旁，或用 `--assets-dir <目录>` 指定。检测到 `manifest.json` 后引擎直接读取官方资产，请保留清单中的文件。浏览器仍需自己的网页资源。
+- **没有本地资产时**，主控浏览器按需同步当前赛场、战车和固件。引擎按 SHA-256 列出缺失文件，浏览器从缓存读取并上传。未缓存的文件需先从网页的资源来源获取。
+
+无论是否提供本地资产，导入的自定义战车 ZIP 都按需同步，不改写原件。引擎和渲染器共用已校验的本地资源，不从外网下载资产。
+
+### 局域网配对
+
+仅在可信网络中使用，调试流量为明文。默认关闭，桌面内置引擎不提供此入口。
+
+1. 在引擎所在电脑用网页版连接独立引擎。主控打开「系统设置 → 工具与网络 → 引擎 · 局域网调试」，点击「开启」，查看地址和配对口令。也可启动时加 `--allow-lan`，从终端读取。
+2. 在另一台电脑用尚未连接引擎的浏览器打开同一设置，填入显示的 `IPv4:端口` 和完整口令，点击「连接」。需要控制时先接管。使用 OpenOCD 或 USB/IP 时，保留该机网页连接，并使用已启用的对应外设端口。
+3. 调试结束后，在引擎所在电脑点击「关闭」。即使已让出控制权也能关闭。关闭会断开跨机连接并撤销口令。
+
+浏览器若限制 HTTPS 页面连接局域网明文服务，可在第二台电脑用本机 HTTP 预览打开网页。自建网页来源需在引擎启动时用 `--allow-origin <来源>` 明确允许，来源应包含协议、主机和非默认端口。本机回环来源与官方站点已获允许。`SimMaster.sh web --lan` 只开放网页预览，不开启引擎配对。
 
 ## 单片机仿真与后端切换
 
@@ -19,7 +38,7 @@
 
 切换后端会重启当前车的固件。调试会话会断开，板载存储与自定义固件按车和板保留。切换前先结束烧录，切换后等待板卡运行，再按需连接 GDB。仅有一个后端时隐藏选择器。
 
-macOS arm64 的双后端包支持原生 MuJoCo、虚拟 SWD、GDB 和实时示波器。场景由 WebGPU / WebGL2 绘制。板内 CDC 可由固件和仿真端收发，挂载到外部系统的 USB/IP 设备需要 Windows 或 Linux。参见[桌面组装](specs/MCU-DESKTOP.md)和[自动验证](specs/MCU-BENCHMARK.md)。
+macOS arm64 的双后端包支持原生 MuJoCo、虚拟 SWD、GDB 和实时示波器。可使用 WebGPU / WebGL2 或 Metal 渲染。板内 CDC 可由固件和仿真端收发，挂载到外部系统的 USB/IP 设备需要 Windows 或 Linux。参见[桌面组装](specs/MCU-DESKTOP.md)和[自动验证](specs/MCU-BENCHMARK.md)。
 
 双固件包默认使用 [rmpp 内置 2027 协议头构建的版本](specs/MCU-FIRMWARE.md)，原版 ELF 位于 `runtime/firmware/original/`。原版裁判状态包长度与 2027 不同，会影响自绘 UI 和自主巡航。过洞车的自主射击还取决于 CDC1 视觉许可。
 
@@ -50,7 +69,7 @@ macOS arm64 的双后端包支持原生 MuJoCo、虚拟 SWD、GDB 和实时示�
 
 ### IDE 与 EmberProbe
 
-桌面版从解压根目录使用 `openocd_proxy/`。源码版在项目根目录运行 `node scripts/build-engine.mjs` 后，使用同名目录。启动器与引擎共用 .NET 8 运行时，移动桌面版时请保留完整目录。
+下表和命令示例以桌面包根目录或源码项目根目录为准。源码版先运行 `node scripts/build-engine.mjs`。独立包可直接指定根目录的 `openocd_proxy`（Windows 带 `.exe`）。独立包使用 EmberProbe 或命令行示例时，以 `runtime/` 为下表的起始目录。移动时请保留完整目录。
 
 | 配置项 | 相对根目录路径或端口 |
 | --- | --- |
@@ -76,7 +95,7 @@ macOS arm64 的双后端包支持原生 MuJoCo、虚拟 SWD、GDB 和实时示�
 
 ### 仿真板命令行
 
-从桌面版解压根目录或项目根目录运行。以下 PowerShell 示例连接 F407，使用默认端口。
+以下 PowerShell 示例连接 F407，使用默认端口。
 
 ```powershell
 & ".\openocd_proxy\bin\openocd.exe" -s ".\openocd_proxy\scripts" -f interface/simmaster.cfg -f target/stm32f4x.cfg
@@ -97,7 +116,7 @@ macOS arm64 的双后端包支持原生 MuJoCo、虚拟 SWD、GDB 和实时示�
 
 ### 1. 工业相机（USB/IP `1-1`）
 
-- **画面来源**：支持前端 Three.js 副相机低曝光实时推流（32 字节小端 `SMIC` `0x534D4943` 二进制 WebSocket 帧，支持 MJPEG / H.264 / RGBA8）或本地 `Render` 离屏目标；主界面可一键切换预览自瞄相机画面并独立调节曝光（默认 `-4.0 EV`）与对比度。
+- **画面来源**：支持前端 Three.js 副相机低曝光实时推流（32 字节小端 `SMIC` `0x534D4943` 二进制 WebSocket 帧，支持 MJPEG / H.264 / RGBA8）或光追渲染器的离屏目标；主界面可一键切换预览自瞄相机画面并独立调节曝光（默认 `-4.0 EV`）与对比度。
 - **标准 UVC 1.1 模式**：默认标识 `0c45:6366`，映射为 `/dev/video*`，支持自定义分辨率、帧率及固定软链（如 `/dev/video0`）。
 - **海康 USB3 Vision 1.2 模式**：默认型号 `MV-CS016-10UC`、序列号 `DA0000001`（`2bdf:0001`），挂载为标准 `/dev/bus/usb/BBB/DDD`，兼容海康官方 Linux MVS 与开源 Aravis（`arv-viewer-0.8` / `arv-tool-0.8`）。
 
@@ -145,10 +164,10 @@ python3 SimSensors.py serial hex -d /dev/ttyACM0 -b 115200 --send "AA 55 01 02"
 python3 SimSensors.py lidar check --duration 3
 ```
 
-## 可选本地原生 `Render` 渲染热切
+## 热切换光追渲染器
 
-桌面端包含 `render`（Windows D3D12 / Linux Vulkan，支持硬件光线追踪）时，可在画质设置中热切至原生渲染后端：
+桌面端或连接独立引擎的主控网页可在「画质与光追」中切换 Three.js（WebGPU / WebGL2）与光追渲染器。新视口收到匹配当前场景和相机的首帧后才显示，切换失败时保留原画面。切换渲染器无需重启固件。
 
-- `SimMaster.Engine` 通过 4 字节长度前缀 JSON-RPC 2.0 托管 `render` 子进程。
-- Electron 壳通过 `koffi` 直接只读映射 64 字节 v2 `SMFB` 双缓冲共享帧内存并同步至主视口，零重启即可与 Three.js WebGPU/WebGL2 双向切换。
-- 在系统设置中可随时导出包含前端日志、桌面壳日志、`SimMaster.Engine`、MCU（`logs/mcu.log`）与 `render` 日志的合并诊断 `.zip` 包。
+- Windows 使用 D3D12，Linux 使用 Vulkan，Apple Silicon 使用 Metal（macOS 14+）。硬件光追是否可用取决于显卡与当前画质设置。
+- 引擎托管 `render`（Windows 为 `render.exe`）。两端均通过 [Render Protocol v2](../proto/render-v2.md) 的 `/render` WebSocket 控制。浏览器接收 WebSocket 帧，桌面端通过 SMFB 双槽共享内存读取画面。
+- 桌面端可在系统设置中导出合并诊断 ZIP。

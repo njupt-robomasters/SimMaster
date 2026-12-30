@@ -9,7 +9,6 @@
     <FileDescription>SimMaster</FileDescription>
     <Company>SimMaster Contributors</Company>
     <ApplicationIcon>..\..\desktop\resources\icon.ico</ApplicationIcon>
-    <Version>0.1.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ServerGarbageCollection>true</ServerGarbageCollection>
     <!-- Default RID publishes to standalone self-contained with safe ILLink trimming:
@@ -47,7 +46,9 @@
     <ProjectReference Include="..\SimMaster.Physics\SimMaster.Physics.csproj" />
     <ProjectReference Include="..\SimMaster.Mcu\SimMaster.Mcu.csproj" />
     <ProjectReference Include="..\SimMaster.Sensors\SimMaster.Sensors.csproj" />
-    <ProjectReference Include="..\SimMaster.OpenOcd\SimMaster.OpenOcd.csproj" ReferenceOutputAssembly="false" />
+    <!-- Build order and trimming only. A copied apphost without the proxy's
+         managed DLL would hide the complete sibling output during tests. -->
+    <ProjectReference Include="..\SimMaster.OpenOcd\SimMaster.OpenOcd.csproj" ReferenceOutputAssembly="false" Private="false" />
   </ItemGroup>
 
   <!-- ChildProcessGuard uses the same native parent-death helper for the engine
@@ -61,7 +62,7 @@
       <ChildCompiler Condition="'$(ChildCompiler)' == ''">cc</ChildCompiler>
     </PropertyGroup>
     <MakeDir Directories="$(IntermediateOutputPath)" />
-    <Exec Command="&quot;$(ChildCompiler)&quot; -std=c11 -O2 -Wall -Wextra -Werror ../SimMaster.Core/Platform/sim-child.c -o &quot;$(ChildLauncher)&quot;" />
+    <Exec Condition="'$(NoBuild)' != 'true'" Command="&quot;$(ChildCompiler)&quot; -std=c11 -O2 -Wall -Wextra -Werror ../SimMaster.Core/Platform/sim-child.c -o &quot;$(ChildLauncher)&quot;" />
     <ItemGroup>
       <None Include="$(ChildLauncher)" Link="sim-child" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>

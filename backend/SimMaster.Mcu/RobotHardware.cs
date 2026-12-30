@@ -46,7 +46,7 @@ public sealed class RobotHardware : IDisposable
     public IReadOnlyList<CdcChannel> Cdc => session.Cdc;
     public RefereeLink Referee { get; }
     public BallisticDispersion Dispersion { get; set; }
-    public event Action<System.Numerics.Vector3, System.Numerics.Vector3>? Fired;
+    public event Action<System.Numerics.Vector3, System.Numerics.Vector3, float>? Fired;
     public float SpeedMps => launcher?.SpeedMps ?? 0;
     public float RateHz => launcher?.RateHz ?? 0;
 
@@ -169,11 +169,10 @@ public sealed class RobotHardware : IDisposable
         {
             (System.Numerics.Vector3 Position, System.Numerics.Vector3 Forward) muzzle;
             lock (WorldGate) muzzle = world.ReadMuzzle(slot);
-            var velocity = Dispersion.SampleVelocity(muzzle.Forward, SpeedMps, Random.Shared);
-            var shotSpeed = velocity.Length();
+            var (velocity, shotSpeed) = Dispersion.SampleVelocity(muzzle.Forward, SpeedMps, Random.Shared);
             lastShotSpeedMps = shotSpeed;
             Referee.TriggerShot(shotSpeed, (int)Math.Round(RateHz), TimeUs);
-            Fired?.Invoke(muzzle.Position, velocity);
+            Fired?.Invoke(muzzle.Position, velocity, shotSpeed);
         }
         return shots;
     }

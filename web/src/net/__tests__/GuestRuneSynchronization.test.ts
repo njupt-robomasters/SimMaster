@@ -131,6 +131,44 @@ describe('Guest rune phase', () => {
     }
   });
 
+  it('replays the freshest accepted paused frame after late arena load, never after a reset', async () => {
+    const room = await recoveryRoom(undefined, ['pilot']);
+    const guest = room.guests[0];
+    const session = new WebLocalSession({ enableWasmWorker: false });
+    const bridge = new MultiplayerSessionBridge(guest, session, { enableFallbackTimer: false });
+    try {
+      const reset = room.host.getArenaEpoch();
+      const publish = (sequence: number, angle: number) => room.host.publishAuthoritativeMatchTick({
+        ...sample(sequence, angle, 1, 5, reset),
+        stage: MatchStage.Paused, pausedFromPhase: MatchStage.InProgress,
+        elapsed: 83.25, phaseRemainingSeconds: 336.75, redScore: sequence,
+      });
+      publish(10, 1);
+      room.host.getHostMigrationController().broadcastCheckpoint();
+      const checkpoint = () => guest.getHostMigrationController().getLatestCheckpoint()?.matchTick;
+      await vi.waitFor(() => expect(checkpoint()?.redScore).toBe(10));
+      publish(11, 2);
+      await vi.waitFor(() => expect(guest.getAcceptedMatchTick()?.redScore).toBe(11));
+      expect(checkpoint()?.redScore).toBe(10);
+      bridge.start();
+      const enter = () => session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3,
+        { minResetSequence: guest.getArenaEpoch() });
+      await enter();
+      expect(session.getLatestRenderFrame().props.powerRuneAngleRad).toBeCloseTo(2, 5);
+      expect(session.getRefereeEngine().getSnapshot()).toMatchObject({
+        stage: MatchStage.Paused, elapsedSeconds: 83.25, phaseRemainingSeconds: 336.75, redScore: 11,
+      });
+      guest.syncArenaEpoch(reset + 1);
+      await enter();
+      expect(guest.getAcceptedMatchTick()).toBeNull();
+      expect(session.getRefereeEngine().currentStage).toBe(MatchStage.NotStarted);
+    } finally {
+      bridge.stop();
+      session.dispose();
+      await room.dispose();
+    }
+  });
+
   it('uses one cursor for Ch1 ticks and late Ch3 checkpoints, scoped to the reset and authority epochs', async () => {
     const room = await recoveryRoom(undefined, ['pilot']);
     const guest = room.guests[0];

@@ -6,6 +6,7 @@ internal sealed class WsClientConnection(string clientId, WebSocket socket, bool
 {
     public volatile string ClientId = clientId;
     public volatile string? ClientKind;
+    public volatile bool Registered;
     public readonly bool IsLoopback = isLoopback;
     public readonly string ConnectionToken = Guid.NewGuid().ToString("N");
     public readonly WebSocket Socket = socket;

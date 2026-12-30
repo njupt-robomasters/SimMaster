@@ -495,6 +495,24 @@ describe('Supercapacitor & Buffer Energy Flow in Real MuJoCo WASM', () => {
 });
 
 describe('BottomLeftStatusPanel — Native ChassisEnergyBars, RFID Lamp & Buff Strip Parity', () => {
+  it.each([
+    [2, 0, '黄牌断电 2.0s', '100.0%'],
+    [2, 1, '黄牌断电 2.0s', '100.0%'],
+    [1, 0, '黄牌断电 1.0s', '50.0%'],
+    [5, 5, '超限断电 5.0s', '100.0%'],
+  ] as const)('shows the active cut source and remaining fraction at %s/%s s', (cut, overpower, label, fill) => {
+    const robot = makeRobot({
+      robotId: 7, yellowCards: 1, yellowWindowSeconds: 30,
+      chassisCutSeconds: cut, overpowerRemainingSeconds: overpower,
+    });
+    const html = renderToStaticMarkup(React.createElement(BottomLeftStatusPanel, {
+      robot, snapshot: makeSnapshot({ robots: [robot] }), superCapEnabled: true,
+    }));
+    const warning = html.slice(html.indexOf('data-overpower-strip'), html.indexOf('data-chassis-buffer-bar'));
+    expect(warning).toContain(label);
+    expect(warning).toContain('width:' + fill);
+  });
+
   it('renders exact native buffer colors (#CAFCF8 / #FFDA61 / #FF5454), steady #48E5AA supercap with zero animate-pulse, and hides supercap when disabled', () => {
     // 1. High buffer (>50%): #CAFCF8 + steady #48E5AA supercap (even when overpowering!)
     const overPowerRobot = makeRobot({

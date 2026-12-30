@@ -35,7 +35,7 @@ import {
   getMcuRtfColor,
   trBlChamferClipPath,
 } from '../index';
-import { QuickAudioPopover } from '../QuickAudioPopover';
+import { AudioVolumeControls } from '@/ui/settings/AudioVolumeControls';
 import { SettingsOverlay } from '@/ui/panels/SettingsOverlay';
 import { OscilloscopeOverlay } from '@/ui/panels/OscilloscopeOverlay';
 import { PositionIndicatorsOverlay } from '@/ui/panels/PositionIndicatorsOverlay';
@@ -340,9 +340,9 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(simHtml).not.toContain('simmaster://');
 
     const audioHtml = renderWithI18n(
-      React.createElement(QuickAudioPopover, { onClose: () => {} })
+      React.createElement(AudioVolumeControls)
     );
-    expect(audioHtml).toContain('音频控制');
+    expect(audioHtml).toContain('音效音量');
     expect(audioHtml).not.toContain('完整设置');
 
     const gfxHtml = renderWithI18n(
@@ -493,7 +493,8 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
   it('renders HudRoomPanel, HudConsole, OfficialMouseInputStrip & PlayerSettingsPanelView', () => {
     const roomHtml = renderWithI18n(React.createElement(HudRoomPanel, { inline: true }));
     expect(roomHtml).toContain('单机 ·');
-    expect(roomHtml).toContain('参战 1 / 观战 0');
+    expect(roomHtml).toContain('>参赛 1 / 观赛 0<');
+    expect(roomHtml).toContain('共 1 人（参赛 1 / 观赛 0）');
 
     const refConsoleHtml = renderWithI18n(
       React.createElement(HudConsole, { defaultTab: 'referee' })
@@ -799,7 +800,8 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     expect(coldSplashHtml).toContain('正在装配 3D 赛场...');
     expect(coldSplashHtml).toContain('76%');
     expect(coldSplashHtml).toContain('3D 装配中');
-    expect(coldSplashHtml).toContain('缓存命中 63/63');
+    expect(coldSplashHtml).toContain('>63/63<');
+    expect(coldSplashHtml).not.toContain('缓存命中');
 
     // Zero-splash instant-restore MUST never render SplashView
     expect(

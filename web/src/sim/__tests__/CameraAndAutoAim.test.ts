@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ExtendedDirectControlInput } from '@/contracts';
 import {
   BallisticsEngine,
@@ -337,7 +337,7 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
     expect(res17.solution!.pitchRad).toBeGreaterThan(0.03);
     expect(res17.nextYawRad).toBeGreaterThan(0);
 
-    // 42mm Hero (15 m/s) needs MORE gravity drop elevation & longer flight time than 17mm (25 m/s)
+    // 42mm Hero (16 m/s) needs MORE gravity drop elevation & longer flight time than 17mm (25 m/s)
     const res42 = aim42.update({
       dtSec: 0.05,
       active: true,
@@ -356,7 +356,7 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
       targets: [nearEnemy],
     });
     expect(WEB_AUTO_AIM_17MM_SPEED_MPS).toBe(25.0);
-    expect(WEB_AUTO_AIM_42MM_SPEED_MPS).toBe(15.0);
+    expect(WEB_AUTO_AIM_42MM_SPEED_MPS).toBe(16.0);
     expect(res42.solution).not.toBeNull();
     expect(res42.solution!.flightTimeSeconds).toBeGreaterThan(res17.solution!.flightTimeSeconds);
     expect(res42.solution!.pitchRad).toBeGreaterThan(res17.solution!.pitchRad);
@@ -380,6 +380,48 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
     });
     expect(farRes.telemetry.locked).toBe(false);
     expect(farRes.telemetry.lockedTargetId).toBeNull();
+  });
+
+  it.each([16, 16.5, 16.5001, 17])('feeds %f m/s and arena drag into the live aimer, solver and forward fire check', async (speed) => {
+    const session = new WebLocalSession({ enableWasmWorker: false, autoRunLoop: false });
+    const update = vi.spyOn(WebSimpleAutoAim.prototype, 'update');
+    const flightTimes: number[] = [];
+    try {
+      for (const arena of ['rmuc2027_7v7', 'rmul2027_3v3'] as const) {
+        await session.startArena(arena, 'default_studio', 'wheel_leg', 1);
+        if (speed !== 16) session.setRobotParameters({ projectileMuzzleSpeedMps: speed });
+        session.pushInput(idleInput(1, { fireSecondary: true }));
+        session.stepFrame(0.02);
+        const params = update.mock.calls.at(-1)![0];
+        expect(params.isHeavy42mm).toBe(true);
+        expect(params.projectileSpeedMps).toBe(speed);
+        expect(params.ballisticsSettings).toBe(session.getBallisticsEngine().config);
+        expect(params.ballisticsSettings?.mass42mmKg).toBe(arena === 'rmuc2027_7v7' ? 0.0445 : 0.041);
+
+        // Hold geometry and speed constant across maps to isolate the effect of mass.
+        const target = makeEnemyRobot(103, vec3(10, 0, 0.35));
+        const muzzlePosition = vec3(0, 0, 0.35);
+        const result = new WebSimpleAutoAim().update({
+          ...params, targets: [target],
+          muzzlePosition, cameraPosition: muzzlePosition, cameraForward: vec3(1, 0, 0),
+          gimbalPivot: muzzlePosition, barrelLengthM: 0, currentYawRad: 0, currentPitchRad: 0,
+          hasClearLineOfSight: undefined,
+        });
+        const solution = result.solution!;
+        expect(solution).toBeTruthy();
+        flightTimes.push(solution.flightTimeSeconds);
+        const verified = willBallisticShotHit({
+          shooterId: 1, targets: [target], projectileSpeedMps: speed, ammoType: '42mm',
+          muzzlePosition, muzzleForward: directionFromYawPitch(solution.yawRad, solution.pitchRad),
+          settings: params.ballisticsSettings,
+        });
+        expect(verified?.targetId).toBe(103);
+      }
+      expect(flightTimes[0]).toBeLessThan(flightTimes[1]);
+    } finally {
+      update.mockRestore();
+      session.dispose();
+    }
   });
 
   it('COMPLETELY blocks robot driving/firing/gimbal in Camera Modes 3/4/5 and publishes autoAimTelemetry in Modes 1-2', async () => {

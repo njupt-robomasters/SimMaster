@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const { randomBytes } = require('node:crypto');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
@@ -23,13 +24,11 @@ const {
   normalizeGpuPreference,
   buildGpuChromiumSwitches,
   applyGpuEnv,
-  resolveEffectiveGpuPreference,
-  normalizeGpuAdapters,
+  engineEnvironment,
   loadDesktopConfig,
   saveDesktopConfig,
   resolveWindowIconPath: resolveWindowIconPathFromRoots,
 } = require('./config.cjs');
-const { NativeSharedFramebufferReader } = require('./shm-bridge.cjs');
 const {
   DEFAULT_GITHUB_REPO,
   checkForReleaseUpdate,
@@ -39,6 +38,9 @@ const {
   cleanupUpdateBackup,
 } = require('./updater.cjs');
 const { createDesktopLogger } = require('./logger.cjs');
+const { detectLinuxGpu } = require('./linux-gpu.cjs');
+const { createGpuHealth } = require('./gpu-health.cjs');
+const { createRoomExitGate } = require('./room-exit.cjs');
 
 const DEFAULT_RELEASES_URL = `https://github.com/${DEFAULT_GITHUB_REPO}/releases`;
 
@@ -67,15 +69,17 @@ function appendLog(level, message) {
 
 // Load persisted GPU preference BEFORE app ready so Chromium GPU flags take effect
 const desktopConfig = loadDesktopConfig(configDir);
-let lastEnumeratedGpuAdapters = Array.isArray(desktopConfig.cachedGpuAdapters)
-  ? desktopConfig.cachedGpuAdapters
-  : [];
-let effectiveGpuPreference = resolveEffectiveGpuPreference(
-  desktopConfig,
-  lastEnumeratedGpuAdapters,
-);
-const gpuSwitches = buildGpuChromiumSwitches(effectiveGpuPreference);
-for (const sw of gpuSwitches) {
+const appliedPreference = desktopConfig.gpuPreference;
+const graphicsFlags = {
+  ozone: app.commandLine.getSwitchValue('ozone-platform'),
+  ozoneHint: app.commandLine.getSwitchValue('ozone-platform-hint'),
+  gl: app.commandLine.getSwitchValue('use-gl'),
+  angle: app.commandLine.getSwitchValue('use-angle'),
+};
+const linuxGpu = process.platform === 'linux' && appliedPreference === 'high-performance'
+  ? detectLinuxGpu(graphicsFlags) : undefined;
+const gpuEnv = applyGpuEnv(process.env, appliedPreference, process.platform, linuxGpu);
+for (const sw of buildGpuChromiumSwitches(appliedPreference)) {
   app.commandLine.appendSwitch(sw);
 }
 // Disable Windows 11 EcoQoS & background tab/window throttling so desktop 3D simulation,
@@ -84,8 +88,6 @@ app.commandLine.appendSwitch('disable-features', 'UseEcoQoSForBackgroundProcess'
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
-// Always scrub managed GPU env keys first so stale values never leak across app.relaunch()
-let gpuEnv = applyGpuEnv(process.env, effectiveGpuPreference, process.platform);
 
 function makeEngineEndpoint(port, overrides = {}) {
   return {
@@ -104,18 +106,9 @@ function makeEngineEndpoint(port, overrides = {}) {
 const isMac = process.platform === 'darwin';
 let mainWindow = null;
 let engineProcess = null;
-const initialEnginePort = cli.enginePort ?? desktopConfig.lastEnginePort ?? 18740;
-let engineEndpoint = makeEngineEndpoint(initialEnginePort);
+let engineEndpoint = makeEngineEndpoint(0);
 let rendererReady = false;
 const pendingDeepLinks = [];
-const shmReader = new NativeSharedFramebufferReader();
-const SHM_FRAME_ACK_WATCHDOG_MS = 250;
-const SHM_MAX_IN_FLIGHT = 2;
-const shmFrameSentTimes = [];
-let lastShmFrame = null;
-let lastRenderConfig = null;
-let hasRenderFrameState = false;
-let shmTargetFps = 60;
 let protocolStatus = {
   scheme: PROTOCOL_SCHEME,
   registered: false,
@@ -125,6 +118,16 @@ let protocolStatus = {
 };
 let isShuttingDown = false;
 let isQuitting = false;
+const gpuHealth = createGpuHealth({
+  app, configDir, config: desktopConfig, log: appendLog,
+  reload() {
+    const win = mainWindow;
+    setImmediate(() => {
+      if (win && !win.isDestroyed() && !isShuttingDown && !isQuitting) win.webContents.reload();
+    });
+  },
+});
+const roomExit = createRoomExitGate({ getWindow: () => mainWindow, ipcMain, log: appendLog });
 let shutdownPromise = null;
 const updatedFromVersion = parseUpdatedFromArg(process.argv.slice(1));
 let startupUpdateCheckStarted = false;
@@ -345,6 +348,12 @@ async function runDownloadAndInstallUpdate() {
       };
     }
 
+    if (!(await roomExit.request('update'))) {
+      updateInstallInFlight = false;
+      const state = broadcastUpdateState({ stage: 'idle', percent: 0 });
+      return { ok: false, cancelled: true, state };
+    }
+
     broadcastUpdateState({
       stage: 'restarting',
       percent: 100,
@@ -382,6 +391,7 @@ async function runDownloadAndInstallUpdate() {
       state: desktopUpdateState,
     };
   } catch (err) {
+    roomExit.abortRestart('update');
     updateInstallInFlight = false;
     const msg = err instanceof Error ? err.message : String(err);
     appendLog('ERROR', `Auto-update failed: ${msg}`);
@@ -429,6 +439,19 @@ app.on('open-url', (event, rawUrl) => {
   }
 });
 
+function protocolRegistrationError() {
+  if (process.platform !== 'linux') return 'The OS declined the protocol handler.';
+  const desktop = path.basename(process.env.CHROME_DESKTOP || '');
+  const apps = [
+    process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'),
+    ...(process.env.XDG_DATA_DIRS || '/usr/local/share:/usr/share').split(':'),
+  ];
+  if (!desktop || !apps.some(dir => fs.existsSync(path.join(dir, 'applications', desktop)))) {
+    return 'Linux desktop entry not found: ' + (desktop || 'CHROME_DESKTOP unset');
+  }
+  return 'Linux declined the scheme handler for ' + desktop + '. Check xdg-settings and session permissions.';
+}
+
 function registerProtocolClient() {
   if (isMac) {
     // macOS protocol registration is configured through app bundle CFBundleURLTypes
@@ -455,9 +478,10 @@ function registerProtocolClient() {
       registered: ok,
       platform: process.platform,
       supported: true,
-      error: ok ? null : 'Protocol registration returned false.',
+      error: ok ? null : protocolRegistrationError(),
     };
-    appendLog('INFO', `Protocol ${PROTOCOL_SCHEME}:// registration: ${ok}`);
+    appendLog(ok ? 'INFO' : 'WARN', `Protocol ${PROTOCOL_SCHEME}:// registration: ${ok}` +
+      (ok ? '' : ' (' + protocolStatus.error + ')'));
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     protocolStatus = {
@@ -544,7 +568,13 @@ function detectHostRid() {
 }
 
 function resolveWebEntryUrl() {
-  if (cli.url) return cli.url;
+  if (cli.url) {
+    const url = new URL(cli.url);
+    if (!['http:', 'https:'].includes(url.protocol) || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) {
+      throw new Error('Desktop development URL must be loopback');
+    }
+    return url.href;
+  }
   const { desktopRoot, repoRoot, resourcesPath } = resolveBundledRoots();
   const candidates = [
     path.join(resourcesPath, 'app', 'web', 'index.html'),
@@ -615,18 +645,15 @@ function startEmbeddedEngineIfAvailable() {
   }
 
   const { resourcesPath } = resolveBundledRoots();
+  const token = randomBytes(32).toString('hex');
   const childArgs = [
     ...spec.args,
+    '--port', '0', '--session-token', token,
     '--exit-on-stdin-eof',
     '--config-dir', configDir,
     '--log-dir', logDir,
     '--cache-dir', cacheDir,
   ];
-  // Only pass --port when explicitly requested on CLI; otherwise allow SimMaster.Engine
-  // to bind 18740 with automatic 18740..18744 fallback if the default port is busy.
-  if (cli.enginePort !== null) {
-    childArgs.push('--port', String(cli.enginePort));
-  }
   childArgs.push(...bundledMcuArgs(resourcesPath));
   const bundledAssetsDir = path.join(resourcesPath, 'app', 'web', 'assets');
   if (
@@ -641,16 +668,16 @@ function startEmbeddedEngineIfAvailable() {
     childArgs.push('--render-path', bundledRenderPath);
   }
   try {
-    appendLog('INFO', `Spawning SimMaster.Engine: ${spec.command} ${childArgs.join(' ')}`);
+    appendLog('INFO', `Spawning SimMaster.Engine: ${spec.command} (private endpoint)`);
     const child = spawn(spec.command, childArgs, {
       cwd: spec.cwd,
-      env: { ...process.env, ...gpuEnv },
+      env: engineEnvironment(process.env),
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: process.platform === 'linux',
       windowsHide: true,
     });
     engineProcess = child;
-    engineEndpoint = makeEngineEndpoint(cli.enginePort ?? initialEnginePort, {
+    engineEndpoint = makeEngineEndpoint(0, {
       pid: child.pid || null,
       running: true,
       ready: false,
@@ -669,12 +696,12 @@ function startEmbeddedEngineIfAvailable() {
         const boundPort = parseEngineListeningPort(line);
         if (boundPort !== null && engineProcess === child) {
           engineEndpoint = makeEngineEndpoint(boundPort, {
+            token,
             pid: child.pid || null,
             running: true,
             ready: true,
             executable: spec.command,
           });
-          desktopConfig.lastEnginePort = boundPort;
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('simmaster:engine-endpoint', engineEndpoint);
           }
@@ -688,7 +715,7 @@ function startEmbeddedEngineIfAvailable() {
       appendLog('INFO', `SimMaster.Engine exited (code=${code}, signal=${signal})`);
       if (engineProcess === child) {
         engineProcess = null;
-        engineEndpoint = { ...engineEndpoint, pid: null, running: false, ready: false };
+        engineEndpoint = makeEngineEndpoint(0);
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('simmaster:engine-endpoint', engineEndpoint);
         }
@@ -698,7 +725,7 @@ function startEmbeddedEngineIfAvailable() {
       appendLog('ERROR', `SimMaster.Engine spawn error: ${err.message}`);
       if (engineProcess === child) {
         engineProcess = null;
-        engineEndpoint = { ...engineEndpoint, pid: null, running: false, ready: false };
+        engineEndpoint = makeEngineEndpoint(0);
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('simmaster:engine-endpoint', engineEndpoint);
         }
@@ -753,60 +780,7 @@ function stopEmbeddedEngineSync() {
   const proc = engineProcess;
   engineProcess = null;
   killEngineProcessSync(proc, { force: false });
-  engineEndpoint = { ...engineEndpoint, pid: null, running: false, ready: false };
-}
-
-function requestEngineCacheClearAsync(timeoutMs = 6000) {
-  const port = engineEndpoint && Number(engineEndpoint.port);
-  if (!Number.isInteger(port) || port <= 0 || (!engineEndpoint.ready && !engineEndpoint.running)) {
-    return Promise.resolve(null);
-  }
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (val) => {
-      if (settled) return;
-      settled = true;
-      resolve(val);
-    };
-    const req = http.request(
-      {
-        hostname: '127.0.0.1',
-        port,
-        path: '/api/cache/clear',
-        method: 'POST',
-        timeout: timeoutMs,
-      },
-      (res) => {
-        let body = '';
-        res.setEncoding('utf8');
-        res.on('data', (chunk) => {
-          body += chunk;
-        });
-        res.on('end', () => {
-          if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
-            try {
-              finish(JSON.parse(body));
-              return;
-            } catch {
-              finish(null);
-              return;
-            }
-          }
-          finish(null);
-        });
-      },
-    );
-    req.on('timeout', () => {
-      try {
-        req.destroy();
-      } catch {
-        // Ignore destroy errors
-      }
-      finish(null);
-    });
-    req.on('error', () => finish(null));
-    req.end();
-  });
+  engineEndpoint = makeEngineEndpoint(0);
 }
 
 async function stopEmbeddedEngineGracefully(timeoutMs = ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS) {
@@ -842,12 +816,12 @@ async function stopEmbeddedEngineGracefully(timeoutMs = ENGINE_GRACEFUL_SHUTDOWN
       }
     });
   }
-  engineEndpoint = { ...engineEndpoint, pid: null, running: false, ready: false };
+  engineEndpoint = makeEngineEndpoint(0);
 }
 
 function requestEngineCacheClearAsync(timeoutMs = 6000) {
   const port = engineEndpoint && Number(engineEndpoint.port);
-  if (!Number.isInteger(port) || port <= 0 || (!engineEndpoint.ready && !engineEndpoint.running)) {
+  if (!Number.isInteger(port) || port <= 0 || (!engineEndpoint.ready || !engineEndpoint.token)) {
     return Promise.resolve(null);
   }
   return new Promise((resolve) => {
@@ -862,6 +836,7 @@ function requestEngineCacheClearAsync(timeoutMs = 6000) {
         hostname: '127.0.0.1',
         port,
         path: '/api/cache/clear',
+        headers: { Authorization: `Bearer ${engineEndpoint.token}` },
         method: 'POST',
         timeout: timeoutMs,
       },
@@ -898,59 +873,15 @@ function requestEngineCacheClearAsync(timeoutMs = 6000) {
   });
 }
 
-function resetShmIpcState() {
-  shmFrameSentTimes.length = 0;
-  lastShmFrame = null;
-}
-
-function pruneStaleShmInFlight(nowMs) {
-  while (
-    shmFrameSentTimes.length > 0 &&
-    nowMs - shmFrameSentTimes[0] >= SHM_FRAME_ACK_WATCHDOG_MS
-  ) {
-    shmFrameSentTimes.shift();
-  }
-}
-
-function canSendShmFrame() {
-  if (!mainWindow || mainWindow.isDestroyed()) return false;
-  pruneStaleShmInFlight(Date.now());
-  return shmFrameSentTimes.length < SHM_MAX_IN_FLIGHT;
-}
-
-function sendShmFrameWithBackpressure(frame) {
-  if (!frame || !mainWindow || mainWindow.isDestroyed()) return;
-  lastShmFrame = frame;
-  shmFrameSentTimes.push(Date.now());
-  mainWindow.webContents.send('simmaster:shm-frame', frame);
-}
-
-function startShmFramePump(fps) {
-  shmTargetFps = fps;
-  shmReader.startFrameLoop(
-    (frame) => {
-      sendShmFrameWithBackpressure(frame);
-    },
-    fps,
-    {
-      canSend: canSendShmFrame,
-    },
-  );
-}
-
 function cleanupResources() {
   if (isShuttingDown) return;
   isShuttingDown = true;
-  resetShmIpcState();
-  shmReader.close();
   stopEmbeddedEngineSync();
 }
 
 function cleanupResourcesAsync(timeoutMs = ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS) {
   if (shutdownPromise) return shutdownPromise;
   isShuttingDown = true;
-  resetShmIpcState();
-  shmReader.close();
   shutdownPromise = stopEmbeddedEngineGracefully(timeoutMs);
   return shutdownPromise;
 }
@@ -997,6 +928,9 @@ function createMainWindow() {
   }
 
   // Route target="_blank" external https:// links (e.g. open-source attribution URLs) to the system browser
+  // Keep privileged preload and the embedded engine credential on the initial document.
+  win.webContents.on('will-navigate', (event) => event.preventDefault());
+  win.webContents.on('will-redirect', (event) => event.preventDefault());
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url.trim())) {
       void shell.openExternal(url.trim()).catch(() => {});
@@ -1041,10 +975,22 @@ function createMainWindow() {
     desktopConfig.windowBounds = { width, height };
   });
 
+  win.on('close', (event) => {
+    if (!isQuitting) roomExit.intercept(event, 'close', () => win.close());
+  });
+  win.webContents.on('render-process-gone', (_event, details) => {
+    gpuHealth.processGone('render-process-gone', details, isShuttingDown || isQuitting);
+    roomExit.reset();
+  });
+  win.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
+    if (mainFrame && !inPlace) {
+      gpuHealth.closeDocument();
+      roomExit.reset();
+    }
+  });
   win.on('closed', () => {
-    resetShmIpcState();
-    hasRenderFrameState = false;
-    shmReader.close();
+    gpuHealth.closeDocument();
+    roomExit.reset();
     saveDesktopConfig(configDir, desktopConfig);
     mainWindow = null;
     rendererReady = false;
@@ -1099,194 +1045,49 @@ function createMainWindow() {
 }
 
 function registerIpcHandlers() {
-  ipcMain.handle('simmaster:get-gpu-list', async () => {
-    try {
-      const info = await app.getGPUInfo('complete');
-      const adapters = normalizeGpuAdapters(info);
-      if (adapters.length > 0) {
-        lastEnumeratedGpuAdapters = adapters;
-        desktopConfig.cachedGpuAdapters = adapters;
-        try {
-          saveDesktopConfig(configDir, desktopConfig);
-        } catch (saveErr) {
-          appendLog('WARN', `Failed to cache GPU adapters: ${saveErr instanceof Error ? saveErr.message : String(saveErr)}`);
-        }
-      }
-      return {
-        preference: desktopConfig.gpuPreference,
-        currentPreference: desktopConfig.gpuPreference,
-        effectivePreference: resolveEffectiveGpuPreference(desktopConfig, adapters),
-        selectedAdapterId: desktopConfig.selectedAdapterId,
-        adapters,
-      };
-    } catch (err) {
-      appendLog('WARN', `getGPUInfo failed: ${err instanceof Error ? err.message : String(err)}`);
-      return {
-        preference: desktopConfig.gpuPreference,
-        currentPreference: desktopConfig.gpuPreference,
-        effectivePreference: resolveEffectiveGpuPreference(desktopConfig, lastEnumeratedGpuAdapters),
-        selectedAdapterId: desktopConfig.selectedAdapterId,
-        adapters: [],
-      };
-    }
+  const fromMainFrame = event =>
+    event.sender === mainWindow?.webContents && event.senderFrame === event.sender.mainFrame;
+  ipcMain.on('simmaster:webgpu-state', event => {
+    event.returnValue = fromMainFrame(event) ? {
+      recovery: gpuHealth.recovery(), appliedPreference,
+    } : null;
   });
+  ipcMain.on('simmaster:webgpu-attempt', (event, action, id) => {
+    event.returnValue = fromMainFrame(event) && gpuHealth.attempt(action, id);
+  });
+  ipcMain.handle('simmaster:get-gpu-preference', () => ({
+    currentPreference: desktopConfig.gpuPreference,
+    appliedPreference,
+  }));
 
-  ipcMain.handle('simmaster:set-gpu-preference', async (_event, payload = {}) => {
+  ipcMain.handle('simmaster:set-gpu-preference', async (event, payload = {}) => {
     const nextPref = normalizeGpuPreference(payload.gpuPreference);
-    const nextAdapter =
-      typeof payload.selectedAdapterId === 'string' && payload.selectedAdapterId.trim()
-        ? payload.selectedAdapterId.trim()
-        : null;
-    if (nextAdapter && lastEnumeratedGpuAdapters.length === 0) {
-      try {
-        const info = await app.getGPUInfo('complete');
-        const enumerated = normalizeGpuAdapters(info);
-        if (enumerated.length > 0) {
-          lastEnumeratedGpuAdapters = enumerated;
-        }
-      } catch (err) {
-        appendLog('WARN', `getGPUInfo during preference change failed: ${err instanceof Error ? err.message : String(err)}`);
-      }
+    if (!fromMainFrame(event) || nextPref !== payload.gpuPreference) {
+      return { ok: false, relaunching: false };
     }
-    desktopConfig.gpuPreference = nextPref;
-    desktopConfig.selectedAdapterId = nextAdapter;
-    if (lastEnumeratedGpuAdapters.length > 0) {
-      desktopConfig.cachedGpuAdapters = lastEnumeratedGpuAdapters;
+    const shouldRelaunch = payload.relaunch === true;
+    if (shouldRelaunch && !(await roomExit.request('restart'))) {
+      return { ok: false, relaunching: false, cancelled: true };
     }
-    const nextEffectivePref = resolveEffectiveGpuPreference(
-      desktopConfig,
-      lastEnumeratedGpuAdapters,
-    );
-    const shouldRelaunch = payload.relaunch !== false;
-    effectiveGpuPreference = nextEffectivePref;
-    saveDesktopConfig(configDir, desktopConfig);
-    appendLog(
-      'INFO',
-      `Saved GPU preference=${nextPref} adapter=${nextAdapter || 'auto'} effective=${nextEffectivePref}; ${shouldRelaunch ? 'relaunching.' : 'deferred restart.'}`,
-    );
-
+    try {
+      saveDesktopConfig(configDir, { ...desktopConfig, gpuPreference: nextPref });
+      desktopConfig.gpuPreference = nextPref;
+    } catch (error) {
+      if (shouldRelaunch) roomExit.abortRestart('restart');
+      throw error;
+    }
+    appendLog('INFO', `Saved GPU preference=${nextPref} applied=${appliedPreference} restart=${shouldRelaunch}`);
     if (shouldRelaunch) {
-      setTimeout(() => {
+      setImmediate(() => {
         void cleanupResourcesAsync(ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS).finally(() => {
-          gpuEnv = applyGpuEnv(process.env, nextEffectivePref, process.platform);
+          applyGpuEnv(process.env, 'auto');
           app.relaunch({ args: stripUpdatedFromArgs(buildRelaunchArgs(process.argv.slice(1))) });
           isQuitting = true;
           app.quit();
         });
-      }, 80);
-    }
-    return {
-      ok: true,
-      relaunching: shouldRelaunch,
-      gpuPreference: nextPref,
-      effectiveGpuPreference: nextEffectivePref,
-      selectedAdapterId: nextAdapter,
-    };
-  });
-
-  ipcMain.handle('simmaster:open-shm', async (_event, payload = {}) => {
-    const { shmName, width, height, slotBytes, options = {} } = payload;
-    const reqWidth = Number(width);
-    const reqHeight = Number(height);
-    const reqSlotBytes = Number(slotBytes);
-    // Skip redundant main-process CPU BGRA->RGBA swizzle by default: RenderShmBackend
-    // swizzles BGRA8 on the GPU via WebGL2 (`uSwapBR`) at zero CPU cost.
-    const resolvedOptions = { convertToRgba: false, ...options };
-    const fps = Number(resolvedOptions.targetFps) || shmTargetFps || getTargetRefreshRate();
-
-    // Idempotent reopen guard: avoid tearing down & reallocating a multi-MB mapping when already open.
-    if (
-      shmReader.isOpen &&
-      shmReader.name === shmName &&
-      shmReader.width === reqWidth &&
-      shmReader.height === reqHeight &&
-      shmReader.slotBytes === reqSlotBytes
-    ) {
-      if (fps !== shmTargetFps) {
-        startShmFramePump(fps);
-      }
-      return { ok: true, error: null, reused: true, status: shmReader.getStatus(), targetFps: shmTargetFps };
-    }
-
-    resetShmIpcState();
-    const ok = shmReader.open(shmName, reqWidth, reqHeight, reqSlotBytes, resolvedOptions);
-    if (!ok) {
-      return { ok: false, error: shmReader.lastError, status: shmReader.getStatus() };
-    }
-    startShmFramePump(fps);
-    return { ok: true, error: null, status: shmReader.getStatus(), targetFps: fps };
-  });
-
-  ipcMain.handle('simmaster:close-shm', async () => {
-    resetShmIpcState();
-    shmReader.close();
-    return { ok: true };
-  });
-
-  ipcMain.on('simmaster:shm-frame-ack', () => {
-    if (shmFrameSentTimes.length > 0) {
-      shmFrameSentTimes.shift();
-    }
-    if (shmReader.isOpen && canSendShmFrame()) {
-      setImmediate(() => {
-        shmReader.pumpNow();
       });
     }
-  });
-
-  ipcMain.on('simmaster:shm-frame-replay', () => {
-    shmFrameSentTimes.length = 0;
-    if (lastShmFrame && mainWindow && !mainWindow.isDestroyed()) {
-      sendShmFrameWithBackpressure(lastShmFrame);
-    }
-  });
-
-  ipcMain.handle('simmaster:shm-status', async () => shmReader.getStatus());
-
-  ipcMain.on('simmaster:render-frame-state', (_event, frame) => {
-    if (!frame || typeof frame !== 'object') return;
-    hasRenderFrameState = true;
-  });
-
-  ipcMain.handle('simmaster:render-configure', async (_event, cfg = {}) => {
-    if (!cfg || typeof cfg !== 'object') {
-      return { ok: false, error: 'Invalid render configuration payload.' };
-    }
-    lastRenderConfig = {
-      width: Number(cfg.width) || 1280,
-      height: Number(cfg.height) || 720,
-      arenaId: typeof cfg.arenaId === 'string' ? cfg.arenaId : undefined,
-      venueId: typeof cfg.venueId === 'string' ? cfg.venueId : undefined,
-      quality: cfg.quality && typeof cfg.quality === 'object' ? cfg.quality : undefined,
-    };
-
-    const requestedMaxFps = Number(lastRenderConfig.quality?.maxFps);
-    const desiredFps =
-      Number.isFinite(requestedMaxFps) && requestedMaxFps >= 24
-        ? Math.max(24, Math.min(144, Math.round(requestedMaxFps)))
-        : getTargetRefreshRate();
-
-    if (shmReader.isOpen && desiredFps !== shmTargetFps) {
-      startShmFramePump(desiredFps);
-    }
-
-    return {
-      ok: true,
-      engineWsUrl: engineEndpoint.wsUrl,
-      engineRunning: engineEndpoint.running,
-      shmOpen: shmReader.isOpen,
-      targetFps: desiredFps,
-      hasFrameState: hasRenderFrameState,
-      config: lastRenderConfig,
-    };
-  });
-
-  ipcMain.on('simmaster:render-ray-fallback-notify', (_event, fallbackEvent) => {
-    if (!fallbackEvent || typeof fallbackEvent !== 'object') return;
-    appendLog('WARN', `[render] Hardware ray tracing fallback: ${fallbackEvent.reason || 'unknown'}`);
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('simmaster:render-ray-fallback', fallbackEvent);
-    }
+    return { ok: true, relaunching: shouldRelaunch };
   });
 
   ipcMain.handle('simmaster:toggle-fullscreen', async () => {
@@ -1298,7 +1099,12 @@ function registerIpcHandlers() {
 
   ipcMain.handle('simmaster:protocol-status', async () => protocolStatus);
 
-  ipcMain.handle('simmaster:get-engine-endpoint', async () => engineEndpoint);
+  ipcMain.handle('simmaster:get-engine-endpoint', async (event) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      throw new Error('Private engine endpoint');
+    }
+    return engineEndpoint;
+  });
 
   ipcMain.handle('simmaster:clear-cache', async () => {
     return clearDesktopCaches({
@@ -1307,10 +1113,6 @@ function registerIpcHandlers() {
       userDataDir: app.getPath('userData'),
       installDir: resolveInstallDir(),
       platform: process.platform,
-      closeShm: () => {
-        resetShmIpcState();
-        shmReader.close();
-      },
       requestEngineCacheClear: () => requestEngineCacheClearAsync(6000),
       clearSessionCaches: async (storages = ELECTRON_SAFE_CLEAR_STORAGES) => {
         const ses = session && session.defaultSession;
@@ -1370,7 +1172,16 @@ function registerIpcHandlers() {
 }
 
 if (hasInstanceLock) {
+  app.on('child-process-gone', (_event, details) => {
+    gpuHealth.processGone('child-process-gone', details, isShuttingDown || isQuitting);
+  });
+  app.on('gpu-info-update', () => { void gpuHealth.snapshot('gpu-info-update'); });
   app.whenReady().then(() => {
+    appendLog('INFO', 'GPU startup ' + JSON.stringify({
+      appliedPreference, graphicsFlags, gpuEnv, linuxGpu, recovery: gpuHealth.recovery(),
+      platform: process.platform, session: process.env.XDG_SESSION_TYPE,
+    }));
+    void gpuHealth.snapshot('ready');
     if (!cli.headless) {
       registerProtocolClient();
     }
@@ -1402,6 +1213,7 @@ if (hasInstanceLock) {
   });
 
   app.on('before-quit', (event) => {
+    if (!isQuitting && roomExit.intercept(event, 'quit', () => app.quit())) return;
     saveDesktopConfig(configDir, desktopConfig);
     if (engineProcess && !isQuitting) {
       event.preventDefault();

@@ -81,7 +81,9 @@ export function packSmicFrameInto(
 /**
  * Unpack and validate a binary SMIC frame back into an IndustrialFramePacket.
  */
-export function unpackSmicFrame(buffer: Uint8Array): IndustrialFramePacket {
+export function unpackSmicFrame(
+  buffer: Uint8Array, options?: { borrowPayload?: boolean },
+): IndustrialFramePacket {
   if (buffer.byteLength < SMIC_HEADER_BYTES) {
     throw new RangeError(
       `SMIC frame too short: expected at least ${SMIC_HEADER_BYTES} bytes, got ${buffer.byteLength}`,
@@ -116,7 +118,7 @@ export function unpackSmicFrame(buffer: Uint8Array): IndustrialFramePacket {
     );
   }
 
-  const payload = buffer.slice(SMIC_HEADER_BYTES, SMIC_HEADER_BYTES + payloadLength);
+  const payload = options?.borrowPayload ? buffer.subarray(SMIC_HEADER_BYTES) : buffer.slice(SMIC_HEADER_BYTES);
   return {
     seq,
     timestampNs,

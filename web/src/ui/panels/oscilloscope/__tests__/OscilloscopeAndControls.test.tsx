@@ -331,7 +331,7 @@ describe('DesktopClientHoverTip', () => {
     const popover = container.querySelector('[data-desktop-hover-popover]')!;
     expect(popover).toBeTruthy();
     expect(popover.textContent).toContain('真单片机仿真');
-    expect(popover.textContent).toContain('启动桌面端');
+    expect(popover.textContent).toContain('连接本地引擎');
     expect(popover.textContent).toContain('下载桌面端');
 
     // Mouse leaves trigger, enters popover within grace delay -> stays open
@@ -343,7 +343,7 @@ describe('DesktopClientHoverTip', () => {
     });
     expect(container.querySelector('[data-desktop-hover-popover]')).toBeTruthy();
 
-    // Click「启动桌面端」-> calls wakeupLocalEngine
+    // Click「连接本地引擎」-> calls wakeupLocalEngine
     act(() => {
       container
         .querySelector('[data-desktop-action="wakeup"]')!

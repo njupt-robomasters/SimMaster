@@ -210,7 +210,7 @@ export function DesktopClientHoverTip({
         <DesktopClientActions
           size="xs"
           layout="equal"
-          launchLabel={isEn ? 'Launch Desktop' : '启动桌面端'}
+          launchLabel={isEn ? 'Connect Engine' : '连接本地引擎'}
           downloadLabel={isEn ? 'Download Desktop' : '下载桌面端'}
           onWakeup={handleWakeup}
           onDownload={handleDownload}
@@ -219,7 +219,10 @@ export function DesktopClientHoverTip({
     </div>
   ) : null;
 
-  const usePortal = typeof document !== 'undefined' && Boolean(document.body) && coords !== null;
+  // A native modal makes body-level portals inert, including the tooltip actions.
+  const portal = coords && typeof document !== 'undefined'
+    ? triggerRef.current?.closest('dialog[open]') ?? document.body
+    : null;
 
   return (
     <div
@@ -240,7 +243,7 @@ export function DesktopClientHoverTip({
         </span>
       )}
 
-      {tooltipNode && (usePortal ? createPortal(tooltipNode, document.body) : tooltipNode)}
+      {tooltipNode && (portal ? createPortal(tooltipNode, portal) : tooltipNode)}
     </div>
   );
 }

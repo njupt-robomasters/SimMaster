@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_LOBBY_RULES,
   MatchStage,
@@ -134,6 +134,7 @@ async function createPeerRig(
     registerCustomPackage: () => {},
     switchArenaPreview: async () => {},
     startSoloSession: async (p) => {
+      useAppStore.getState().setPlayerSelection(p);
       await session.startArena(
         p.arenaId,
         p.venueId,
@@ -141,6 +142,8 @@ async function createPeerRig(
         p.team === 'spectator' ? 0 : p.robotId,
         p.initialCameraMode,
       );
+      // Commit a successful entry just as SimMasterRuntime does. An uncommitted room is left.
+      useAppStore.getState().setScreen('arena');
     },
     joinRoomByCode: async () => {},
   };
@@ -169,6 +172,8 @@ async function setupHostAndGuest7v7(options?: {
   hostRobotId?: number;
   guestRobotId?: number;
 }) {
+  // Path A and Path B can run in the same test. Neither may inherit the previous room's screen.
+  useAppStore.getState().resetStore();
   const nowRef = { now: 10_000 };
   const bcCtor = createMockBroadcastChannelHub();
   const host = await createPeerRig('HostAlpha', bcCtor, nowRef);
@@ -200,6 +205,7 @@ async function setupHostAndGuest7v7(options?: {
     });
   } else {
     // Path B: Host opens room -> enters Arena as spectator -> logs into Red 3
+    useAppStore.getState().setScreen('solo-setup');
     await host.commands.createRoom!({
       roomName: 'MatchLobbyRoom',
       arenaId,
@@ -207,6 +213,8 @@ async function setupHostAndGuest7v7(options?: {
       rules: { ...DEFAULT_LOBBY_RULES },
       preserveArenaSession: false,
     });
+    expect(useAppStore.getState().screen).toBe('arena');
+    expect(host.mp.getSnapshot()).toMatchObject({ status: 'connected', isHost: true });
     const hostSeatRes = host.mp.selectSeat(hostRobotId, 0, hostProfileId);
     expect(hostSeatRes.ok).toBe(true);
     await host.session.setLocalPlayerSeat(hostRobotId, hostProfileId, 1);
@@ -219,23 +227,30 @@ async function setupHostAndGuest7v7(options?: {
 
   await guest.mp.joinRoomByCode(roomCode);
   await guest.session.startArena(arenaId, venueId, guestProfileId, 0, 3);
-  // Allow Ed25519 challenge-response handshake & RoomMeta sync over BroadcastChannel
-  await wait(90);
+  const guestOnHost = () => host.mp.getSnapshot().members.find(m => m.peerId === guest.mp.getSelfPeerId());
+  await vi.waitFor(() => {
+    expect(guest.mp.getSnapshot()).toMatchObject({ status: 'connected', roomCode });
+    expect(guestOnHost()).toMatchObject({ isVerifiedIdentity: true, isOnline: true });
+  });
 
   // Guest logs into Blue 3
   const guestSeatRes = guest.mp.selectSeat(guestRobotId, 0, guestProfileId);
   expect(guestSeatRes.ok).toBe(true);
   await guest.session.setLocalPlayerSeat(guestRobotId, guestProfileId, 1);
-  await wait(40);
+  await vi.waitFor(() => expect(guestOnHost()?.robotId).toBe(guestRobotId));
 
   const pumpBoth = async (advanceMs = 60) => {
     nowRef.now += advanceMs;
+    host.mp.getHostMigrationController().checkWatchdog();
+    host.mp.getHostMigrationController().broadcastHostHeartbeat();
     host.bridge.pumpNow(nowRef.now, true);
     guest.bridge.pumpNow(nowRef.now, true);
     await wait(25);
     host.session.stepFrame(1 / 60);
     guest.session.stepFrame(1 / 60);
     nowRef.now += advanceMs;
+    host.mp.getHostMigrationController().checkWatchdog();
+    host.mp.getHostMigrationController().broadcastHostHeartbeat();
     host.bridge.pumpNow(nowRef.now, true);
     guest.bridge.pumpNow(nowRef.now, true);
     await wait(25);
@@ -299,7 +314,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       }
       await flushMicrotasks();
       expect(received).toHaveLength(count);
-      expect(received.every(shot => shot.measuredDischarge && !shot.protectHeat)).toBe(true);
+      expect(received.every(shot => shot.measuredSpeedMps === 24 && !shot.protectHeat)).toBe(true);
       expect(robot()).toMatchObject({ ammoRemaining: -count, currentHeat: 10 * count, isHeatLocked: true });
       expect(host.session.getBallisticsEngine().activeProjectiles).toHaveLength(count);
       host.bridge.pumpNow(undefined, true);
@@ -660,6 +675,11 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       // advance 2.75s at midfield so the lingering Base defense buff expires and raw 20 HP damage applies.
       for (let i = 0; i < 55; i++) {
         nowRef.now += 50;
+        if (i % 15 === 14) {
+          host.mp.getHostMigrationController().checkWatchdog();
+          host.mp.getHostMigrationController().broadcastHostHeartbeat();
+          await flushMicrotasks();
+        }
         host.session.stepFrame(0.05);
       }
       await pumpBoth();
@@ -720,7 +740,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       // Host immediately accounted shot & heat when inbound FireShot arrived (without accumulating negative warmup ammo debt)
       expect(directShots).toHaveLength(1);
       expect(directShots[0].protectHeat).toBe(true);
-      expect(Boolean(directShots[0].measuredDischarge)).toBe(false);
+      expect(Boolean(directShots[0].measuredSpeedMps)).toBe(false);
       const hostBlue3RightAfterFire = host.session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)!;
       expect(host.session.getRefereeEngine().getTeamInternalStats('blue').ammoFired).toBe(blueShotsBefore + 1);
       expect(hostBlue3RightAfterFire.ammoRemaining).toBe(ammoBefore);

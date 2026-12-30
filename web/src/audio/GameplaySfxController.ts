@@ -5,7 +5,10 @@ import { audioManager, type AudioManager, type SfxTrackId } from './AudioManager
 export const BASE_ALARM_COOLDOWN_MS = 30_000;
 const FIRE_SFX_MIN_INTERVAL_MS = 30;
 const HIT_SFX_MIN_INTERVAL_MS = 45;
+const RUNE_STAGE_ACTIVATING = 1;
 const RUNE_STAGE_ACTIVE = 2;
+
+type GameplayAudio = Pick<AudioManager, 'playSfx'> & Partial<Pick<AudioManager, 'preloadSfx'>>;
 
 export interface GameplaySfxContext {
   localRobotId: number;
@@ -14,7 +17,7 @@ export interface GameplaySfxContext {
 }
 
 export interface GameplaySfxControllerOptions {
-  audio?: Pick<AudioManager, 'playSfx'>;
+  audio?: GameplayAudio;
   now?: () => number;
 }
 
@@ -29,7 +32,7 @@ function isRobotParticipated(robot: MatchRobotSnapshot): boolean {
  * RoboMaster audio clips. UI clicks, modal actions, and minimap pings emit ZERO SFX.
  */
 export class GameplaySfxController {
-  private readonly audio: Pick<AudioManager, 'playSfx'>;
+  private readonly audio: GameplayAudio;
   private readonly now: () => number;
 
   private prevSnapshot: MatchSnapshot | null = null;
@@ -101,6 +104,14 @@ export class GameplaySfxController {
   handleMatchSnapshot(snapshot: MatchSnapshot, ctx: GameplaySfxContext): void {
     const prev = this.prevSnapshot;
     const openMask = ctx.openBaseBitmask;
+
+    // The first lit group precedes the activation cue. Never start audio on a state snapshot.
+    if (
+      (prev?.rune?.redStage !== RUNE_STAGE_ACTIVATING && snapshot.rune?.redStage === RUNE_STAGE_ACTIVATING) ||
+      (prev?.rune?.blueStage !== RUNE_STAGE_ACTIVATING && snapshot.rune?.blueStage === RUNE_STAGE_ACTIVATING)
+    ) {
+      void this.audio.preloadSfx?.('rune_activate');
+    }
 
     if (!prev) {
       this.prevSnapshot = snapshot;

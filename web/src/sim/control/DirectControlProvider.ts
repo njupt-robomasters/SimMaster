@@ -1,11 +1,10 @@
 import type { ExtendedDirectControlInput } from '@/contracts';
 import { applyDrivingModeGate } from '../sessionFrameAssembler';
-import type { ControlInputSink, LocalControlProvider, LocalDriveSnapshot, LocalDriveStep } from './RobotControlProvider';
+import type { LocalControlProvider, LocalDriveSnapshot, LocalDriveStep } from './RobotControlProvider';
 
 /** Direct drive uses the simulation clock of the local robot, with independent chassis and gimbal rails. */
 export class DirectControlProvider implements LocalControlProvider {
-  routeInput(input: ExtendedDirectControlInput, sink?: ControlInputSink): ExtendedDirectControlInput {
-    sink?.sendDirect(input);
+  routeInput(input: ExtendedDirectControlInput): ExtendedDirectControlInput {
     return input;
   }
 

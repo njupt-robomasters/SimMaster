@@ -7,6 +7,7 @@ import {
   type IRenderBackend,
   type RenderFrameState,
 } from '@/contracts';
+import { PlatformShellAdapter } from '@/app/PlatformShellAdapter';
 import { ArenaViewportController } from '@/app/ArenaViewportController';
 import { SimMasterRuntime } from '@/app/SimMasterRuntime';
 import {
@@ -19,7 +20,7 @@ import { LocalEngineClient, type EngineWebSocketLike, type McuHilPosePayload } f
 import { DEFAULT_VT13_STATE, useAppStore } from '@/store';
 import type { Vt13ControlState } from '@/store/types';
 
-function createFakeLocalEngineWs() {
+function createFakeLocalEngineWs(assetInfo: Pick<EngineWelcomePayload, 'assetsLocal' | 'assetSession'> = {}) {
   const sentEnvelopes: Array<{ id?: string; type: string; payload: Record<string, unknown> }> = [];
   let activeSocket: FakeWs | null = null;
 
@@ -52,7 +53,10 @@ function createFakeLocalEngineWs() {
 
       if (env.type === 'engine.hello') {
         const welcome: EngineWelcomePayload = {
+          ...assetInfo,
           protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+          engineApiVersion: 2,
+          hostMode: 'standalone' as const,
           engineVersion: '0.13.0',
           enginePid: 4242,
           osPlatform: 'windows',
@@ -74,11 +78,8 @@ function createFakeLocalEngineWs() {
           render: {
             available: false,
             running: false,
-            shmName: '',
             width: 0,
             height: 0,
-            backendName: 'Render',
-            activeGpu: '',
           },
           sensors: {
             enabled: false,
@@ -88,7 +89,6 @@ function createFakeLocalEngineWs() {
             cameraWidth: 1280,
             cameraHeight: 720,
             cameraFps: 60,
-            cameraSource: 'threejs-stream',
             cameraBandwidthMbps: 0,
             cdcSerialAttached: false,
             mid360UdpEnabled: false,
@@ -339,6 +339,58 @@ describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Senso
     useAppStore.getState().resetStore();
   });
 
+  it('notifies a running renderer only when the asset root changes', async () => {
+    const { WsCtor } = createFakeLocalEngineWs({ assetsLocal: true, assetSession: 'socket' });
+    const client = new LocalEngineClient({ token: 'token', WebSocketImpl: WsCtor });
+    await client.connectToPort(18740);
+    const listener = vi.fn();
+    const unsubscribe = client.onAssetsCommitted(listener);
+    client.setAssetPreparer(async () => {});
+    await client.prepareAssets();
+    expect(listener).not.toHaveBeenCalled();
+    client.setAssetPreparer(async (_transport, _local, _signal, onCommitted) => onCommitted());
+    await client.prepareAssets();
+    unsubscribe();
+    await client.prepareAssets();
+    expect(listener).toHaveBeenCalledTimes(1);
+    client.disconnect();
+  });
+
+  it('waits for asset publication and cancels pending MCU starts on stop or lease loss', async () => {
+    const { WsCtor, sentEnvelopes, getSocket } = createFakeLocalEngineWs({ assetsLocal: false, assetSession: 'lease-secret' });
+    const client = new LocalEngineClient({ token: 'client-token', WebSocketImpl: WsCtor });
+    await client.connectToPort(18740);
+    expect(JSON.stringify(client.getSnapshot())).not.toContain('lease-secret');
+    await expect(client.mcuStartHil()).rejects.toThrow('asset synchronization');
+    let release!: () => void;
+    let signal!: AbortSignal;
+    client.setAssetPreparer((transport, mode, lease) => {
+      expect(transport).toBe(client.getHttpClient());
+      expect(mode).toEqual({ local: false, overridden: false });
+      signal = lease;
+      return new Promise(resolve => { release = resolve; });
+    });
+    const starts = () => sentEnvelopes.filter(e => e.type === 'mcu.startHil');
+    const cancelled = client.mcuStartHil();
+    await client.mcuStopHil();
+    release();
+    await expect(cancelled).rejects.toThrow('superseded');
+    const start = client.mcuStartHil();
+    expect(starts()).toHaveLength(0);
+    release();
+    await expect(start).resolves.toMatchObject({ running: true });
+    const stale = client.mcuStartHil();
+    getSocket()!.emitServer('control.leaseChanged', {
+      ...client.getControlLease(), isSelfActiveController: false, leaseEpoch: 2,
+    });
+    expect(signal.aborted).toBe(true);
+    release();
+    await expect(stale).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(client.prepareAssets()).rejects.toThrow('controller lease');
+    expect(starts()).toHaveLength(1);
+    client.disconnect();
+  });
+
   it('auto-fetches sensors.wslList on engine.welcome, wires mcu.startHil/stopHil on mode/robot/arena transitions, and throttles propSync/refereeSync', async () => {
     const { WsCtor, sentEnvelopes } = createFakeLocalEngineWs();
     const client = new LocalEngineClient({ clientId: 'hil-cli', WebSocketImpl: WsCtor });
@@ -479,6 +531,64 @@ describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Senso
     client.disconnect();
   });
 
+  it.each(['success', 'rollback', 'lease loss', 'seat switch', 'stop failed'])('coordinates MCU package replacement on %s', async outcome => {
+    const { WsCtor, getSocket, sentEnvelopes } = createFakeLocalEngineWs();
+    const client = new LocalEngineClient({ clientId: 'hil-packages', WebSocketImpl: WsCtor });
+    const spawn = { position: { x: 1, y: 2, z: 0.12 }, yawRad: 0.5 };
+    const live = { position: { x: 7, y: 8, z: 0.14 }, yawRad: 1.5 };
+    const bridge = new LocalEngineBridge({ localEngine: client, resolveSpawnPose: () => spawn, resolveLivePose: () => live });
+    bridge.bind();
+    const commands = () => sentEnvelopes.filter(e => /mcu\.(start|stop)Hil/.test(e.type)).map(e => e.type);
+    try {
+      await client.connectToPort(18740);
+      useAppStore.setState({
+        screen: 'arena', selectedProfileId: 'wheel_leg', selectedTeam: 'red', selectedRobotId: 3, controlSource: 'mcu',
+      });
+      await vi.waitFor(() => expect(useAppStore.getState().mcuRuntime.phase).toBe('running'));
+      await bridge.updateMcuPackage('tunnel_sentry', async () => {});
+      expect(commands()).toEqual(['mcu.startHil']);
+      if (outcome === 'stop failed') {
+        vi.spyOn(client, 'mcuStopHil').mockRejectedValueOnce(new Error('stop failed'));
+        const publish = vi.fn();
+        await expect(bridge.updateMcuPackage('wheel_leg', publish)).rejects.toThrow('stop failed');
+        expect(publish).not.toHaveBeenCalled();
+        expect(bridge.isMcuHilActive()).toBe(true);
+        expect(commands()).toEqual(['mcu.startHil']);
+        return;
+      }
+      const change = bridge.updateMcuPackage('wheel_leg', async () => {
+        expect(commands()).toEqual(['mcu.startHil', 'mcu.stopHil']);
+        expect(bridge.isMcuHilActive()).toBe(false);
+        bridge.reconcileMcuHilLifecycle();
+        expect(commands()).toHaveLength(2);
+        if (outcome === 'lease loss') {
+          getSocket()!.emitServer('control.leaseChanged', {
+            ...client.getControlLease(), isSelfActiveController: false, leaseEpoch: 2,
+          });
+          throw new Error('lease loss');
+        }
+        if (outcome === 'seat switch') useAppStore.getState().setSelectedRobotId(4);
+        if (outcome === 'rollback') throw new Error('rollback');
+      });
+      if (outcome === 'success' || outcome === 'seat switch') await change;
+      else await expect(change).rejects.toThrow(outcome);
+      if (outcome === 'lease loss') {
+        expect(bridge.isMcuHilActive()).toBe(false);
+        expect(commands()).toEqual(['mcu.startHil', 'mcu.stopHil']);
+      } else {
+        await vi.waitFor(() => expect(useAppStore.getState().mcuRuntime.phase).toBe('running'));
+        expect(commands()).toEqual(['mcu.startHil', 'mcu.stopHil', 'mcu.startHil']);
+        const starts = sentEnvelopes.filter(e => e.type === 'mcu.startHil');
+        const expected = outcome === 'seat switch' ? spawn : live;
+        expect(starts[0].payload).toMatchObject({ spawnPosition: spawn.position, spawnYawRad: spawn.yawRad });
+        expect(starts[1].payload).toMatchObject({ spawnPosition: expected.position, spawnYawRad: expected.yawRad });
+      }
+    } finally {
+      bridge.dispose();
+      client.disconnect();
+    }
+  });
+
   it('retains the pending seat across a late stop and stops it when leaving the arena', async () => {
     const { WsCtor, getSocket, sentEnvelopes } = createFakeLocalEngineWs();
     const client = new LocalEngineClient({ clientId: 'hil-swap', WebSocketImpl: WsCtor });
@@ -507,7 +617,7 @@ describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Senso
     }
   });
 
-  it('forwards supplyVoltage and wheelFriction via mcu.startHil and launches native render at HiDPI physical pixels', async () => {
+  it('forwards supplyVoltage and wheelFriction via mcu.startHil and keeps HIL live while changing rendering devices', async () => {
     const { WsCtor, sentEnvelopes } = createFakeLocalEngineWs();
     const client = new LocalEngineClient({ clientId: 'cfg-cli', WebSocketImpl: WsCtor });
     const bridge = new LocalEngineBridge({ localEngine: client });
@@ -568,184 +678,71 @@ describe('LocalEngineBridge MCU HIL Lifecycle & WSL Auto-Fetch (MCU P0-1 & Senso
       ballisticDispersionDistM: 8,
     });
 
-    // Verify HiDPI physical pixel calculation in switchRenderBackend('render-shm')
+    // The viewport owns the v2 ticket and physical size. Changing its GPU must
+    // neither relaunch the simulation nor stop/start a renderer from the MCU path.
     useAppStore.getState().patchCapabilities({
       canUseNativeRender: true,
       availableRenderBackends: ['three-webgpu', 'three-webgl2', 'render-shm'],
     });
-    const configureSpy = vi.spyOn(client, 'configureRender').mockResolvedValue({
-      available: true,
-      running: true,
-      shmName: 'sm-hidpi-test',
-      width: 1920,
-      height: 1080,
-      backendName: 'Render · D3D12',
-      activeGpu: 'MockGPU',
-    });
-
-    const origWindow = globalThis.window;
-    Object.defineProperty(globalThis, 'window', {
-      configurable: true,
-      value: {
-        innerWidth: 1280,
-        innerHeight: 720,
-        devicePixelRatio: 1.5,
-      },
-    });
-    try {
-      await bridge.switchRenderBackend('render-shm');
-      expect(configureSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          enabled: true,
-          width: 1920,
-          height: 1080,
-        }),
-      );
-    } finally {
-      Object.defineProperty(globalThis, 'window', {
-        configurable: true,
-        value: origWindow,
-      });
-      configureSpy.mockRestore();
-    }
-
+    const configure = vi.spyOn(client, 'configureRender');
+    await bridge.switchRenderBackend('render-shm');
+    expect(useAppStore.getState().renderStarting).toBe(true);
+    expect(useAppStore.getState().activeRenderBackendId).toBe('render-shm');
+    st.patchRenderQuality({ selectedAdapterId: 'metal:987654321' });
+    expect(useAppStore.getState().renderContextRevision).toBe(1);
+    expect(configure).not.toHaveBeenCalled();
+    expect(bridge.isMcuHilActive()).toBe(true);
+    expect(sentEnvelopes.filter((e) => e.type === 'mcu.startHil')).toHaveLength(1);
+    expect(sentEnvelopes.filter((e) => e.type === 'mcu.stopHil')).toHaveLength(0);
+    await bridge.switchRenderBackend('three-webgl2');
+    expect(useAppStore.getState().renderStarting).toBe(false);
+    expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgl2');
     bridge.dispose();
     client.disconnect();
   });
 
-  it('caps oversized native render viewport to 1080p budget, cancels in-flight startup immediately on switch-back, and switches GPU live without Electron restart', async () => {
+  it('rebuilds native sessions only for a changed hardware ID or automatic selection, isolated from desktop power hints', async () => {
     const { WsCtor } = createFakeLocalEngineWs();
-    const client = new LocalEngineClient({ clientId: 'wt58-cli', WebSocketImpl: WsCtor });
-    const closeShm = vi.fn().mockResolvedValue(undefined);
-    const saveGpuPreference = vi.fn().mockResolvedValue({ ok: true });
-    const fakeShell = {
-      isElectron: () => true,
-      hasWebGpu: () => true,
-      isSecureContext: () => true,
-      hasRenderShmBridge: () => true,
-      getPlatformLabel: () => 'electron-win32',
-      subscribeDeepLinks: () => null,
-      queryGpuInfo: () => Promise.resolve({ adapters: [] }),
+    const client = new LocalEngineClient({ clientId: 'gpu-cli', WebSocketImpl: WsCtor });
+    const saveGpuPreference = vi.fn();
+    const restart = vi.fn();
+    const shell = new PlatformShellAdapter(() => ({
+      isElectron: true,
+      getGpuPreference: async () => ({ currentPreference: 'auto', appliedPreference: 'auto' }),
       saveGpuPreference,
-      setGpuPreferenceAndRestart: vi.fn(),
-      openRenderShm: vi.fn().mockResolvedValue({ ok: true, direct: true }),
-      closeRenderShm: closeShm,
-      getBridge: () => ({
-        isElectron: true,
-        hasDirectRenderShm: true,
-        isDirectRenderShmOpen: () => true,
-        pollRenderFrame: () => null,
-        notifyRendererReady: vi.fn(),
-      }),
-    };
-
-    const bridge = new LocalEngineBridge({ localEngine: client, shell: fakeShell as never });
+      setGpuPreferenceAndRestart: restart,
+    }));
+    const bridge = new LocalEngineBridge({ localEngine: client, shell });
     bridge.bind();
-    await client.connectToPort(18740);
-    await new Promise((r) => setTimeout(r, 20));
-
-    useAppStore.getState().patchCapabilities({
-      isElectronShell: true,
-      canUseNativeRender: true,
-      availableRenderBackends: ['three-webgpu', 'three-webgl2', 'render-shm'],
-    });
-    useAppStore.getState().setActiveRenderBackendId('three-webgpu');
-
-    const pendingStartHolder: {
-      resolve: ((val: import('@/contracts').RenderStatus) => void) | null;
-    } = { resolve: null };
-    const configureSpy = vi.spyOn(client, 'configureRender').mockImplementation((payload) => {
-      if (!payload.enabled) {
-        return Promise.resolve({
-          available: true,
-          running: false,
-          shmName: '',
-          width: 1280,
-          height: 720,
-          backendName: 'Render · D3D12',
-          activeGpu: '',
-        });
-      }
-      return new Promise((resolve) => {
-        pendingStartHolder.resolve = resolve;
-      });
-    });
-
-    const origWindow = globalThis.window;
-    Object.defineProperty(globalThis, 'window', {
-      configurable: true,
-      value: { innerWidth: 2560, innerHeight: 1353, devicePixelRatio: 1 },
-    });
     try {
-      // 1. Start 光追渲染器 -> immediately sets renderStarting=true and requests 1080p-budget size
-      const startPromise = bridge.switchRenderBackend('render-shm');
-      expect(useAppStore.getState().renderStarting).toBe(true);
-      expect(configureSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ enabled: true, width: 1980, height: 1046 }),
-      );
-
-      // 2. User immediately cancels by switching to WebGL2 while startup is still pending
-      await bridge.switchRenderBackend('three-webgl2');
-      expect(useAppStore.getState().renderStarting).toBe(false);
-      expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgl2');
-
-      // Resolving the stale start promise afterward MUST NOT flip backend back or emit an error toast
-      pendingStartHolder.resolve?.({
-        available: true,
-        running: true,
-        shmName: 'late-shm',
-        width: 1980,
-        height: 1046,
-        backendName: 'Render · D3D12',
-        activeGpu: 'RTX 4090',
+      const state = useAppStore.getState;
+      state().registerCommands({ applyRenderQuality: (quality) => bridge.applyGpuPreference(quality) });
+      await client.connectToPort(18740);
+      await vi.waitFor(() => expect(state().renderQuality.gpuPreference).toBe('auto'));
+      state().patchCapabilities({
+        isElectronShell: true, canUseNativeRender: true,
+        availableRenderBackends: ['three-webgpu', 'three-webgl2', 'render-shm'],
       });
-      await startPromise;
-      await new Promise((r) => setTimeout(r, 10));
-      expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgl2');
-      expect(closeShm).toHaveBeenCalled();
-      expect(configureSpy).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }));
-      expect(
-        useAppStore.getState().toastNotifications.some((t) => t.kind === 'error'),
-      ).toBe(false);
-
-      // 3. Live GPU switch while 光追渲染器 is active calls configureRender with ZERO Electron restart
-      configureSpy.mockClear();
-      configureSpy.mockResolvedValue({
-        available: true,
-        running: true,
-        shmName: 'live-shm-2',
-        width: 1980,
-        height: 1046,
-        backendName: 'Render · D3D12',
-        activeGpu: 'Intel UHD',
-        activeAdapterIndex: 0,
-      });
-      useAppStore.getState().setActiveRenderBackendId('render-shm');
-      useAppStore.getState().setRenderStatus({
-        available: true,
-        running: true,
-        shmName: 'live-shm-1',
-        width: 1980,
-        height: 1046,
-        backendName: 'Render · D3D12',
-        activeGpu: 'RTX 4090',
-        activeAdapterIndex: 1,
-      });
-      bridge.applyGpuPreference({
-        ...useAppStore.getState().renderQuality,
-        selectedAdapterId: 'adapter-0',
-      });
+      const configure = vi.spyOn(client, 'configureRender');
+      state().patchRenderQuality({ selectedAdapterId: 'dxgi:80' });
+      expect(state().renderContextRevision).toBe(0);
+      await bridge.switchRenderBackend('render-shm');
+      expect(state().activeRenderBackendId).toBe('render-shm');
+      state().setRenderStarting(false);
+      state().patchRenderQuality({ selectedAdapterId: 'dxgi:101' });
+      expect(state().renderContextRevision).toBe(1);
+      state().setRenderQuality({ ...state().renderQuality, selectedAdapterId: 'dxgi:101' });
+      expect(state().renderContextRevision).toBe(1);
+      state().patchRenderQuality({ selectedAdapterId: null });
+      expect(state().renderContextRevision).toBe(2);
+      expect(state().pendingGpuRestart).toBeNull();
       expect(saveGpuPreference).not.toHaveBeenCalled();
-      expect(useAppStore.getState().pendingGpuRestart).toBeNull();
-      expect(configureSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ enabled: true, adapterId: 'adapter-0' }),
-      );
+      expect(restart).not.toHaveBeenCalled();
+      expect(configure).not.toHaveBeenCalled();
+      state().setAvailableGpus([{ id: 'dxgi:80', name: 'Intel', vendor: 'Intel', kind: 'integrated' }]);
+      state().clearLocalEngineConnection();
+      expect(state().availableGpus).toEqual([]);
     } finally {
-      Object.defineProperty(globalThis, 'window', {
-        configurable: true,
-        value: origWindow,
-      });
-      configureSpy.mockRestore();
       bridge.dispose();
       client.disconnect();
     }
@@ -852,7 +849,7 @@ describe('ArenaViewportController MCU HIL Consumption, Slowdown Banner & MID-360
       memoryMb: 210,
       circuitBreakerTrips: 0,
       boards: [],
-      shots: [{ origin: { x: 2.9, y: -1.25, z: 0.45 }, velocity: { x: 24, y: 0, z: 1 } }],
+      shots: [{ speedMps: Math.hypot(24, 1), origin: { x: 2.9, y: -1.25, z: 0.45 }, velocity: { x: 24, y: 0, z: 1 } }],
     };
     getSocket()!.emitServer('mcu.hilPose', { ...hilPose, backend: 'qemu' });
     expect(client.getLatestMcuHilPose()).toBeNull();

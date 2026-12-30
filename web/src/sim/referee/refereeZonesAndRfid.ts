@@ -56,6 +56,12 @@ export function collectSentryAmmo(state: RefereeRuntimeState, robot: RobotIntern
   state.onSupplyDelivered?.(robot.id, amount, 0);
 }
 
+export function terrainWindowOpen(first: ZoneKind, elapsed: number): boolean {
+  if (first === ZoneKind.HighlandLow) return elapsed >= 0 && elapsed <= 5 + 1e-8;
+  return (first === ZoneKind.RoadLow || first === ZoneKind.TunnelA || first === ZoneKind.TunnelB)
+    && elapsed >= 0 && elapsed <= 3 + 1e-8;
+}
+
 function updateTerrain(
   state: RefereeRuntimeState,
   r: RobotInternalState,
@@ -90,7 +96,7 @@ function updateTerrain(
     existing &&
     existing.route === card.route &&
     existing.side === side &&
-    state.fieldClockSeconds - existing.time <= (existing.first === ZoneKind.HighlandLow ? 5 : 3)
+    terrainWindowOpen(existing.first, state.fieldClockSeconds - existing.time)
   ) {
     if (card.kind === ZoneKind.TunnelMiddle) {
       existing.middle = true;
@@ -100,7 +106,7 @@ function updateTerrain(
     if (
       existing.first === ZoneKind.RoadLow &&
       card.kind === ZoneKind.RoadHigh &&
-      (state.roadCooldown.get(r.id) ?? 0) <= state.fieldClockSeconds
+      (state.roadCooldown.get(r.id) ?? 0) <= state.fieldClockSeconds + 1e-8
     ) {
       source = 'terrain.RoadCrossing';
     } else if (existing.first === ZoneKind.HighlandLow && card.kind === ZoneKind.HighGround) {

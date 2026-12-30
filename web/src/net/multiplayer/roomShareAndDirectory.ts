@@ -1,3 +1,4 @@
+import type { RoomConnectionNotice } from '@/contracts/RoomRecovery';
 import { defaultSeatProfile, type SeatVehicles } from '@/sim/seatVehicles';
 import {
   DEFAULT_LOBBY_RULES,
@@ -53,6 +54,7 @@ export interface SeatEligibility {
 export type MultiplayerStatus = 'idle' | 'hosting' | 'joining' | 'connected' | 'error';
 
 export interface MultiplayerSnapshot {
+  connectionNotice?: RoomConnectionNotice | null;
   status: MultiplayerStatus;
   isHost: boolean;
   transportKind: 'none' | 'webrtc';
@@ -111,8 +113,11 @@ export interface HostRoomOptions {
 }
 
 export interface JoinRoomOptions {
-  /** Only automatic rejoin: require the same authoritative room instance, even if a code is reused. */
+  /** Pin recovery or manual reclaim to one room instance, even if a code is reused. */
   resumeRoomId?: string;
+  /** Same-tab reload may replace its prior session only. Background retries supply neither field. */
+  previousPeerId?: string;
+  explicitReclaim?: boolean;
   password?: string;
   preferredRobotId?: number;
   profileId?: string;
@@ -127,6 +132,7 @@ export interface JoinRoomOptions {
 }
 
 export interface UnifiedMultiplayerOptions {
+  audioCursorMs?: (stage: import('@/contracts').MatchStage) => number | null;
   natDetector?: Pick<NatTypeDetector, 'detect' | 'subscribe' | 'getSnapshot'>;
   identityService?: IdentityService;
   relayPool?: RelayPool;
@@ -356,6 +362,7 @@ export function createInitialMultiplayerSnapshot(
   return {
     status: 'idle',
     isHost: false,
+    connectionNotice: null,
     transportKind: 'none',
     roomId: null,
     roomCode: null,

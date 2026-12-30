@@ -53,8 +53,12 @@ export const MembershipEndCode = {
   HOST_CLOSED: 1,
   KICKED: 2,
   KICKED_SPECTATOR: 3,
+  SESSION_REPLACED: 4,
 } as const;
 export type MembershipEndCodeValue = (typeof MembershipEndCode)[keyof typeof MembershipEndCode];
+
+export const JoinIntent = { EXPLICIT: 1, RELOAD: 2, AUTOMATIC: 3 } as const;
+export type JoinIntentValue = (typeof JoinIntent)[keyof typeof JoinIntent];
 
 export const RoomCommandKind = {
   NONE: 0,
@@ -184,6 +188,8 @@ export interface HelloReqMsg {
   natType?: NatType;
   resumeRoomId?: string;
   supportsPasswordProof?: boolean;
+  joinIntent?: JoinIntentValue;
+  previousPeerId?: string;
 }
 
 export interface HelloRespMsg {
@@ -191,6 +197,7 @@ export interface HelloRespMsg {
   serverAppVersion?: string;
   rejectCode?: number;
   assignedPeerId?: string;
+  joinIntent?: JoinIntentValue;
 }
 
 export interface RoomMemberMsg {
@@ -239,6 +246,8 @@ export interface RobotParametersStateMsg {
   projectileMuzzleSpeedMps?: number;
   directControlFireRateHz?: number;
   projectileSpeedRangeMps?: number;
+  heavyMuzzleSpeedMps?: number;
+  heavySpeedRangeMps?: number;
   dispersionDistanceM?: number;
   directControlHeatProtectionEnabled?: boolean;
   autoAimMode?: number;
@@ -368,7 +377,17 @@ export interface RoomPongMsg {
   pingSeq?: number;
 }
 
+export interface TerrainSyncState {
+  awards?: number;
+  lastCard?: number;
+  startCard?: number;
+  elapsed?: number;
+  middle?: boolean;
+  roadCooldown?: number;
+}
+
 export interface RobotMatchStatusMsg {
+  terrain?: TerrainSyncState;
   robotId?: number;
   hp?: number;
   maxHp?: number;
@@ -402,6 +421,8 @@ export interface RobotMatchStatusMsg {
   isWeak?: boolean;
   invulnerableElapsed?: number;
   respawnPowerBoost?: number;
+  respawnCount?: number;
+  baseChassisPowerLimitWatts?: number;
   isFortressActive?: boolean;
   weaknessRemaining?: number;
   weaknessTotal?: number;
@@ -449,6 +470,7 @@ export interface TeamStatsMsg {
   dartWindowSeconds?: number;
   minimumBaseHp?: number;
   controlRemainder?: number;
+  compensationSteps?: number;
 }
 
 export interface ZoneStateMsg {
@@ -501,6 +523,8 @@ export interface RobotBuffSnapshotMsg {
   totalDurationSeconds?: number;
   sustainedActive?: boolean;
   outpostSide?: number;
+  sourceId?: number;
+  customSource?: string;
 }
 
 export interface TerritoryControlStateMsg {
@@ -546,6 +570,7 @@ export interface MatchTickMsg {
   blueScore?: number;
   sequence?: number;
   eventSequence?: number;
+  heatAccumulator?: number;
   currentRound?: number;
   totalRounds?: number;
   lastEventSeverity?: number;
@@ -576,7 +601,7 @@ export interface FireShotMsg {
   ammoType?: number;
   serverTimeMs?: number;
   protectHeat?: boolean;
-  measuredDischarge?: boolean;
+  measuredSpeedMps?: number;
 }
 
 export interface ClientFrameMsg {
@@ -647,6 +672,7 @@ export interface RestingShotMsg {
   shotId?: number;
   position?: Vec3Proto;
   firedAtMs?: number;
+  ammoType?: AmmoTypeValue;
 }
 
 export interface RestingShotsMsg {
@@ -849,6 +875,10 @@ export function validateAppVersion(version: string | undefined | null): boolean 
   return typeof version === 'string' && version === APP_VERSION;
 }
 
+function validIntent(value: unknown): value is JoinIntentValue {
+  return value === JoinIntent.AUTOMATIC || value === JoinIntent.EXPLICIT || value === JoinIntent.RELOAD;
+}
+
 export function validateHelloReq(req: HelloReqMsg | undefined): {
   ok: boolean;
   rejectCode: HelloRejectCodeValue;
@@ -872,10 +902,18 @@ export function validateHelloReq(req: HelloReqMsg | undefined): {
       reason: `${errorCode}: local=${APP_VERSION}, remote=${req.appVersion ?? ''}`,
     };
   }
+  if (!validIntent(req.joinIntent) || (req.joinIntent === JoinIntent.RELOAD
+    ? !req.resumeRoomId || !req.previousPeerId || req.previousPeerId.length > 256
+    : !!req.previousPeerId)) {
+    return {
+      ok: false, rejectCode: HelloRejectCode.APP_VERSION_MISMATCH,
+      errorCode: 'VERSION_REMOTE_OUTDATED', reason: 'VERSION_REMOTE_OUTDATED',
+    };
+  }
   return { ok: true, rejectCode: HelloRejectCode.NONE };
 }
 
-export function validateHelloResp(resp: HelloRespMsg | undefined): {
+export function validateHelloResp(resp: HelloRespMsg | undefined, expected?: JoinIntentValue): {
   ok: boolean;
   errorCode?: VersionMismatchErrorCode;
   reason?: string;
@@ -890,6 +928,9 @@ export function validateHelloResp(resp: HelloRespMsg | undefined): {
       errorCode,
       reason: `${errorCode}: local=${APP_VERSION}, remote=${resp.serverAppVersion ?? ''}`,
     };
+  }
+  if (!validIntent(resp.joinIntent) || (expected !== undefined && expected !== resp.joinIntent)) {
+    return { ok: false, errorCode: 'VERSION_REMOTE_OUTDATED', reason: 'VERSION_REMOTE_OUTDATED' };
   }
   if (!resp.accepted) {
     if (resp.rejectCode === HelloRejectCode.APP_VERSION_MISMATCH) {
@@ -1076,6 +1117,7 @@ function normalizeDecodedTeamStats(stats: TeamStatsMsg): void {
   if (stats.shield === undefined) stats.shield = false;
   if (stats.ammoPurchased === undefined) stats.ammoPurchased = 0;
   if (stats.controlRemainder === undefined) stats.controlRemainder = 0;
+  if (stats.compensationSteps === undefined) stats.compensationSteps = 0;
   // proto3_optional fields (`firstDamage`, `firstShot`, `dartWindowSeconds`, `minimumBaseHp`)
   // intentionally remain `undefined` when absent on the wire.
 }
@@ -1116,6 +1158,8 @@ function normalizeDecodedRobotMatchStatus(robot: RobotMatchStatusMsg): void {
   if (robot.isWeak === undefined) robot.isWeak = false;
   if (robot.invulnerableElapsed === undefined) robot.invulnerableElapsed = 0;
   if (robot.respawnPowerBoost === undefined) robot.respawnPowerBoost = 0;
+  if (robot.respawnCount === undefined) robot.respawnCount = 0;
+  if (robot.baseChassisPowerLimitWatts === undefined) robot.baseChassisPowerLimitWatts = 0;
   if (robot.isFortressActive === undefined) robot.isFortressActive = false;
   if (robot.weaknessRemaining === undefined) robot.weaknessRemaining = 0;
   if (robot.weaknessTotal === undefined) robot.weaknessTotal = 0;
@@ -1237,6 +1281,7 @@ function normalizeDecodedMatchTick(tick: MatchTickMsg): void {
   if (tick.blueScore === undefined) tick.blueScore = 0;
   if (tick.sequence === undefined) tick.sequence = 0;
   if (tick.eventSequence === undefined) tick.eventSequence = 0;
+  if (tick.heatAccumulator === undefined) tick.heatAccumulator = 0;
   if (tick.lastEventSeverity === undefined) tick.lastEventSeverity = 0;
   if (tick.resetSequence === undefined) tick.resetSequence = 0;
   if (tick.redFortressSeconds === undefined) tick.redFortressSeconds = 0;

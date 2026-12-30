@@ -18,7 +18,7 @@ function pose(): McuHilPosePayload {
       powerW: 71, bufferJ: 52, capacitorJ: 1440, capacityJ: 2000, thrustScale: 1,
       cutSeconds: 0, capacitorEnabled: true, limitEnabled: true, limitW: 80,
     },
-    shots: [{ origin: { x: 3.1, y: 0, z: 0.8 }, velocity: { x: -25, y: 0, z: 0 } }],
+    shots: [{ speedMps: 25, origin: { x: 3.1, y: 0, z: 0.8 }, velocity: { x: -25, y: 0, z: 0 } }],
     customUiGraphics: [{
       name: 1, type: 0, layer: 1, color: 6, width: 2, x: 10, y: 10, endX: 80, endY: 80,
       radius: 0, startAngle: 0, endAngle: 0, fontSize: 0, text: '',
@@ -193,7 +193,7 @@ describe('WebLocalSession drive providers', () => {
     const mcuStep = vi.spyOn(mcu, 'step');
     const remoteStep = vi.spyOn(remote, 'step');
     const session = new WebLocalSession({ enableWasmWorker: false, controlProviders: { direct, mcu, remote } });
-    const inputSink = { sendDirect: vi.fn(), sendVt13: vi.fn() };
+    const inputSink = { sendVt13: vi.fn() };
     const fired = vi.fn();
     session.subscribeShotFired(fired);
     try {
@@ -207,7 +207,7 @@ describe('WebLocalSession drive providers', () => {
       session.pushInput({ ...EMPTY_DIRECT_INPUT, moveForward: 1 }, inputSink);
       session.stepFrame(0.02);
       expect(directStep).toHaveBeenCalledOnce();
-      expect(inputSink.sendDirect).toHaveBeenCalledOnce();
+      expect(inputSink.sendVt13).not.toHaveBeenCalled();
       expect(remoteStep.mock.results[0].value).toHaveLength(1);
 
       const telemetry = pose();

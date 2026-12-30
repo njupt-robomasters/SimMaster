@@ -12,7 +12,7 @@ node scripts/bench-mcu-suite.mjs
 
 脚本重新配置并编译本机 QEMU，运行全部原生测试，构建 Engine、Web 与 Desktop，在 Windows 还构建光追渲染器。随后用新解包的双后端桌面和仓内出厂固件各跑三轮 10,000 步，串行测量 7V7 WebGPU，Windows 另测高画质硬件光追（均衡）。复用已有成品可加 `--package latest`。只复测单一路径可用 `--renderer three-webgpu` 或 `--renderer render-shm`。结果在 `tmp/mcu-suite/run-*/summary.md`，同目录保存分项日志与桌面原始读数。
 
-每组由静音无头的成品应用切换后端、登录席位、驱动 VT13，切回第三人称并预热到至少 10 个仿真秒。画面上限设为 60 FPS，连续记录 60 墙钟秒。探针每 500 ms 读取最新状态，保留每 10 秒 RTF。首次位姿从匹配车型、机器人和后端的启动请求算到首个非零板卡时刻。光追场景同时核对 `render.configure`、`render.status` 与实际渲染后端。发生光追回退或 Windows 没有运行 D3D12 时，本轮失败。
+每组由静音无头的成品应用切换后端、登录席位、驱动 VT13，切回第三人称并预热到至少 10 个仿真秒。画面上限设为 60 FPS，连续记录 60 墙钟秒。探针每 500 ms 读取最新状态，保留每 10 秒 RTF。首次位姿从匹配车型、机器人和后端的启动请求算到首个非零板卡时刻。光追场景按同一条渲染通道核对 `session.init` 和 `settings.apply` 请求的画质、`session.ready` 报告的显卡、`surface.ready` 确认的共享内存画面与实际渲染后端。通道关闭、显卡或光追回退、共享画面未就绪或 Windows 未运行 D3D12 时，本轮失败。
 
 整机 CPU 取应用遥测，Windows 优先使用 PDH 利用率。应用各进程 CPU 取窗口两端的累计进程时间差，单位为逻辑核。应用占比为核数之和除以机器逻辑核数。两种 CPU 口径在变频时不可直接相减。位姿 P95/P99 为 WebSocket 到达间隔，单步分位数另见独立基准。
 

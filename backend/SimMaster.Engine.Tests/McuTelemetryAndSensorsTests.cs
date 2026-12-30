@@ -44,7 +44,7 @@ public sealed class McuTelemetryAndSensorsTests : IDisposable
         await server.StartAsync();
 
         using var ws = new ClientWebSocket();
-        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(ws, "h1", "engine.hello", new EngineHelloPayload(1, "0.13.0", "t-ctrl", "electron", "Telemetry Test"));
         var welcome = (await ReceiveTypeAsync(ws, "engine.welcome", e => e.Id == "h1"))
             .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
@@ -132,7 +132,7 @@ public sealed class McuTelemetryAndSensorsTests : IDisposable
         await server.StartAsync();
 
         using var ws = new ClientWebSocket();
-        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(ws, "h2", "engine.hello", new EngineHelloPayload(1, "0.13.0", "s-ctrl", "electron", "Sensors Test"));
         _ = await ReceiveTypeAsync(ws, "engine.welcome", e => e.Id == "h2");
 
@@ -194,7 +194,7 @@ public sealed class McuTelemetryAndSensorsTests : IDisposable
         await server.StartAsync();
 
         using var ws = new ClientWebSocket();
-        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(ws, "h3", "engine.hello", new EngineHelloPayload(1, "0.13.0", "id-ctrl", "electron", "Parity Sensors Test"));
         var welcome = (await ReceiveTypeAsync(ws, "engine.welcome", e => e.Id == "h3"))
             .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;

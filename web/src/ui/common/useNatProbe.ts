@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { natTypeDetector } from '@/net/NatTypeDetector';
-import { resolveIceServers } from '@/net/TurnCredentialResolver';
+import { availableTurnMode, resolveIceServers } from '@/net/TurnCredentialResolver';
 import { useAppStore } from '@/store';
 
 const subscribe = (update: () => void) => natTypeDetector.subscribeLive(update);
@@ -22,11 +22,22 @@ export function useNatProbe(autoStart = false) {
     setStatus('testing');
     setTurnError(undefined);
     try {
-      const ice = await resolveIceServers(turnConfig, { peerId: identity?.publicPlayerId ?? 'lobby' });
-      if (useAppStore.getState().turnConfig === turnConfig) {
-        setTestedConfig(turnConfig);
-        setTurnError(ice.error && ice.mode === 'host-local-secret' ? ice.mode : ice.error);
-        await natTypeDetector.detect(ice.iceServers, force);
+      const resolving = resolveIceServers(turnConfig, { peerId: identity?.publicPlayerId ?? 'lobby' });
+      setTestedConfig(turnConfig);
+      if (availableTurnMode(turnConfig.mode) === 'cf-functions') {
+        // Credential HTTP and TURN allocation are independent from the STUN result.
+        const stun = turnConfig.stunUrls.map(urls => ({ urls }));
+        const servers = resolving.then(ice => {
+          if (useAppStore.getState().turnConfig === turnConfig) setTurnError(ice.error);
+          return ice.iceServers;
+        });
+        await natTypeDetector.detect(stun, force, { endpoint: turnConfig.cfEndpointUrl, servers });
+      } else {
+        const ice = await resolving;
+        if (useAppStore.getState().turnConfig === turnConfig) {
+          setTurnError(ice.error && ice.mode === 'host-local-secret' ? ice.mode : ice.error);
+          await natTypeDetector.detect(ice.iceServers, force);
+        }
       }
       setStatus('idle');
     } catch {

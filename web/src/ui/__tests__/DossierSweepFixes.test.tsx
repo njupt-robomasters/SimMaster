@@ -844,7 +844,7 @@ describe('5. Remaining Copy Sweeps (HeatReticleCanvas, RoomMembersAndAdminsSecti
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
     const container = mount(<DesktopClientActions />);
     expect(container.querySelector('[data-web-desktop-actions]')).not.toBeNull();
-    expect(container.textContent).toContain('启动桌面端');
+    expect(container.textContent).toContain('连接本地引擎');
     expect(container.textContent).toContain('下载桌面端');
 
     click(container.querySelector('[data-desktop-action="download"]'));

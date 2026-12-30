@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -30,7 +29,7 @@ public sealed partial class EngineWebSocketIntegrationTests
         using var controller = new ClientWebSocket();
         using var follower = new ClientWebSocket();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        await controller.ConnectAsync(new Uri(server.WebSocketUrl), timeout.Token);
+        await controller.ConnectEngineAsync(server, timeout.Token);
         const string hello = """
             {"id":"入口","type":"engine.hello","payload":{"protocolVersion":1,"appVersion":"0.13.0",
               "clientId":"controller","clientKind":"electron","clientLabel":"测试"}}
@@ -52,10 +51,10 @@ public sealed partial class EngineWebSocketIntegrationTests
         await SendEnvelopeAsync(controller, "ping", "engine.ping", new { });
         Assert.Equal("ping", (await ReceiveTypeAsync(controller, "engine.pong")).Id);
 
-        await follower.ConnectAsync(new Uri(server.WebSocketUrl), timeout.Token);
+        await follower.ConnectEngineAsync(server, timeout.Token);
         await SendEnvelopeAsync(follower, "f", "engine.hello", new EngineHelloPayload(1, "0.13.0", "viewer", "browser", "Viewer"));
         _ = await ReceiveTypeAsync(follower, "engine.welcome");
-        foreach (var type in new[] { "mcu.setGdb", "sensors.mid360Frame" })
+        foreach (var type in new[] { "mcu.setGdb", "sensors.mid360Frame", "logs.setPolicy" })
         {
             await SendEnvelopeAsync(follower, type, type, new { enabled = false });
             Assert.Equal(type, (await ReceiveTypeAsync(follower, "control.rejected")).Id);
@@ -71,27 +70,14 @@ public sealed partial class EngineWebSocketIntegrationTests
     }
 
     [Fact]
-    public void EngineJsonPacket_BatchLengthPrefixesSurviveMultipleGrowths()
+    public void EngineJsonPacket_Utf8PayloadSurvivesMultipleGrowths()
     {
         using var packet = new JsonPacket();
         var values = new[] { "短", new string('测', 5000), new string('长', 20000), "end" };
-        foreach (var value in values)
-        {
-            var writer = packet.BeginNotification("test.utf8");
-            writer.WriteStringValue(value);
-            packet.EndNotification();
-        }
-
-        var remaining = packet.Bytes;
-        foreach (var value in values)
-        {
-            int len = BinaryPrimitives.ReadInt32LittleEndian(remaining.Span);
-            using var json = JsonDocument.Parse(remaining.Slice(sizeof(int), len));
-            Assert.Equal("2.0", json.RootElement.GetProperty("jsonrpc").GetString());
-            Assert.Equal("test.utf8", json.RootElement.GetProperty("method").GetString());
-            Assert.Equal(value, json.RootElement.GetProperty("params").GetString());
-            remaining = remaining[(sizeof(int) + len)..];
-        }
-        Assert.True(remaining.IsEmpty);
+        packet.Writer.WriteStartArray();
+        foreach (var value in values) packet.Writer.WriteStringValue(value);
+        packet.Writer.WriteEndArray();
+        packet.Writer.Flush();
+        Assert.Equal(values, JsonSerializer.Deserialize<string[]>(packet.Bytes.Span));
     }
 }

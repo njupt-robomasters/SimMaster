@@ -34,10 +34,6 @@ const {
   buildGpuChromiumSwitches,
   buildGpuEnv,
   applyGpuEnv,
-  resolveEffectiveGpuPreference,
-  normalizeGpuAdapters,
-  loadDesktopConfig,
-  saveDesktopConfig,
   resolveWindowIconPath,
 } = require('../src/config.cjs');
 
@@ -381,12 +377,12 @@ test('headless desktop sessions stay hidden and only smoke checks exit on load',
   const session = parseCliArgs(['--headless=new', '--mute-audio', '--engine-port=0']);
   assert.equal(session.headless, true);
   assert.equal(session.headlessCheck, false);
-  assert.equal(session.enginePort, 0);
+  assert.equal('enginePort' in session, false);
   assert.equal(parseCliArgs(['--headless-check']).headless, true);
   assert.equal(parseCliArgs([]).headless, false);
 });
 
-test('CLI arg parsing, GPU switches/env, and adapter normalization', () => {
+test('CLI arg parsing and GPU switch defaults', () => {
   const parsed = parseCliArgs([
     '--config-dir', 'tmp/cfg',
     '--log-dir=tmp/logs',
@@ -402,33 +398,10 @@ test('CLI arg parsing, GPU switches/env, and adapter normalization', () => {
   assert.deepEqual(buildGpuChromiumSwitches('low-power'), ['force_low_power_gpu']);
   assert.deepEqual(buildGpuChromiumSwitches('auto'), []);
 
-  const linuxEnv = buildGpuEnv('high-performance', 'linux');
-  assert.equal(linuxEnv.DRI_PRIME, '1');
-  assert.equal(linuxEnv.__NV_PRIME_RENDER_OFFLOAD, '1');
-
-  const adapters = normalizeGpuAdapters({
-    gpuDevice: [
-      { vendorId: 0x10de, deviceId: 0x2684, deviceString: 'NVIDIA GeForce RTX 4090', active: true },
-      { vendorId: 0x8086, deviceId: 0xa780, deviceString: 'Intel UHD Graphics 770', active: false },
-    ],
-  });
-  assert.equal(adapters.length, 2);
-  assert.equal(adapters[0].kind, 'discrete');
-  assert.equal(adapters[0].vendor, 'NVIDIA');
-  assert.equal(adapters[0].isActive, true);
-  assert.equal(adapters[1].kind, 'integrated');
-  assert.equal(adapters[1].vendor, 'Intel');
+  assert.deepEqual(buildGpuEnv('high-performance', 'linux'), {});
 });
 
-test('applyGpuEnv cleans and overwrites all managed GPU env keys across preference transitions', () => {
-  assert.deepEqual(MANAGED_GPU_ENV_KEYS, [
-    'SHIM_MCCOMPAT',
-    'DXGI_GPU_PREFERENCE',
-    'DRI_PRIME',
-    '__NV_PRIME_RENDER_OFFLOAD',
-    '__GLX_VENDOR_LIBRARY_NAME',
-  ]);
-
+test('applyGpuEnv cleans all managed GPU env keys across preference transitions', () => {
   // Windows: high-performance -> low-power -> auto (zero SHIM_MCCOMPAT / DXGI_GPU_PREFERENCE / DRI_PRIME leak)
   const winEnv = {
     KEEP_UNRELATED: 'preserved',
@@ -456,89 +429,11 @@ test('applyGpuEnv cleans and overwrites all managed GPU env keys across preferen
   }
   assert.equal(winEnv.KEEP_UNRELATED, 'preserved');
 
-  // Linux: high-performance -> low-power -> auto (zero stale PRIME/NVIDIA env leak)
-  const linuxEnv = {
-    KEEP_UNRELATED: 'preserved',
-    SHIM_MCCOMPAT: '0x800000001',
-    DXGI_GPU_PREFERENCE: 'high-performance',
-  };
-  applyGpuEnv(linuxEnv, 'high-performance', 'linux');
-  assert.equal(linuxEnv.DRI_PRIME, '1');
-  assert.equal(linuxEnv.__NV_PRIME_RENDER_OFFLOAD, '1');
-  assert.equal(linuxEnv.__GLX_VENDOR_LIBRARY_NAME, 'nvidia');
-  assert.equal('SHIM_MCCOMPAT' in linuxEnv, false);
-  assert.equal('DXGI_GPU_PREFERENCE' in linuxEnv, false);
-
-  applyGpuEnv(linuxEnv, 'low-power', 'linux');
-  assert.equal(linuxEnv.DRI_PRIME, '0');
-  assert.equal('__NV_PRIME_RENDER_OFFLOAD' in linuxEnv, false);
-  assert.equal('__GLX_VENDOR_LIBRARY_NAME' in linuxEnv, false);
-
-  applyGpuEnv(linuxEnv, 'auto', 'linux');
-  for (const key of MANAGED_GPU_ENV_KEYS) {
-    assert.equal(key in linuxEnv, false, `expected ${key} to be deleted on linux auto`);
-  }
-  assert.equal(linuxEnv.KEEP_UNRELATED, 'preserved');
-});
-
-test('resolveEffectiveGpuPreference derives boot preference from selectedAdapterId and persists cached adapters', () => {
-  const adapters = normalizeGpuAdapters({
-    gpuDevice: [
-      { vendorId: 0x10de, deviceId: 0x2684, deviceString: 'NVIDIA GeForce RTX 4090', active: true },
-      { vendorId: 0x8086, deviceId: 0xa780, deviceString: 'Intel UHD Graphics 770', active: false },
-      { vendorId: 0x1414, deviceId: 0x008c, deviceString: 'Microsoft Basic Render Driver', active: false },
-    ],
-  });
-
-  // Discrete adapter overrides fallback to high-performance
-  assert.equal(
-    resolveEffectiveGpuPreference(
-      { gpuPreference: 'auto', selectedAdapterId: adapters[0].id, cachedGpuAdapters: adapters },
-    ),
-    'high-performance',
-  );
-  // Integrated adapter overrides fallback to low-power
-  assert.equal(
-    resolveEffectiveGpuPreference(
-      { gpuPreference: 'high-performance', selectedAdapterId: adapters[1].id, cachedGpuAdapters: adapters },
-    ),
-    'low-power',
-  );
-  // Software / unknown / unmatched adapter falls back to gpuPreference
-  assert.equal(
-    resolveEffectiveGpuPreference(
-      { gpuPreference: 'auto', selectedAdapterId: adapters[2].id, cachedGpuAdapters: adapters },
-    ),
-    'auto',
-  );
-  assert.equal(
-    resolveEffectiveGpuPreference(
-      { gpuPreference: 'low-power', selectedAdapterId: 'ffff:ffff:9', cachedGpuAdapters: adapters },
-    ),
-    'low-power',
-  );
-  assert.equal(
-    resolveEffectiveGpuPreference({ gpuPreference: 'auto', selectedAdapterId: null, cachedGpuAdapters: adapters }),
-    'auto',
-  );
-
-  // Persist and reload cached adapters across boot
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'simmaster-desktop-cfg-'));
-  try {
-    saveDesktopConfig(tmpDir, {
-      version: 1,
-      gpuPreference: 'high-performance',
-      selectedAdapterId: adapters[1].id,
-      cachedGpuAdapters: adapters,
-      windowBounds: { width: 1440, height: 900 },
-      lastEnginePort: 18740,
-    });
-    const reloaded = loadDesktopConfig(tmpDir);
-    assert.equal(reloaded.selectedAdapterId, adapters[1].id);
-    assert.equal(reloaded.cachedGpuAdapters.length, 3);
-    assert.equal(resolveEffectiveGpuPreference(reloaded), 'low-power');
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+  for (const preference of ['high-performance', 'low-power', 'auto']) {
+    const linuxEnv = Object.fromEntries(MANAGED_GPU_ENV_KEYS.map(key => [key, 'stale']));
+    linuxEnv.KEEP_UNRELATED = 'preserved';
+    applyGpuEnv(linuxEnv, preference, 'linux');
+    assert.deepEqual(linuxEnv, { KEEP_UNRELATED: 'preserved' });
   }
 });
 
@@ -588,23 +483,23 @@ test('desktop/src/main.cjs, preload.cjs, config.cjs and logger.cjs pass syntax c
   assert.match(mainSrc, /require\('\.\/logger\.cjs'\)/);
   assert.match(mainSrc, /createDesktopLogger\(\{\s*logDir\s*\}\)/);
   assert.match(mainSrc, /const ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS = 4000;/);
-  assert.match(mainSrc, /applyGpuEnv\(process\.env,\s*effectiveGpuPreference,\s*process\.platform\)/);
-  assert.match(mainSrc, /applyGpuEnv\(process\.env,\s*nextEffectivePref,\s*process\.platform\)/);
+  assert.match(mainSrc, /applyGpuEnv\(process\.env, appliedPreference, process\.platform, linuxGpu\)/);
+  assert.match(mainSrc, /env: engineEnvironment\(process\.env\)/);
+  assert.match(mainSrc, /applyGpuEnv\(process\.env, 'auto'\)/);
   assert.doesNotMatch(mainSrc, /if\s*\(\s*process\.env\[key\]\s*===\s*undefined\s*\)/);
   assert.doesNotMatch(mainSrc, /launchedSilentBg/);
   assert.doesNotMatch(configSrc, /--background-engine|backgroundEngine/);
   assert.doesNotMatch(mainSrc, /process\.kill\(pid,\s*'SIGTERM'\)[\s\S]{0,120}process\.kill\(pid,\s*'SIGKILL'\)/);
-  assert.match(mainSrc, /simmaster:render-frame-state/);
-  assert.match(mainSrc, /simmaster:render-configure/);
-  assert.match(mainSrc, /simmaster:shm-frame-ack/);
-  assert.match(mainSrc, /simmaster:shm-frame-replay/);
-  assert.match(mainSrc, /reused:\s*true/);
-  assert.match(mainSrc, /convertToRgba:\s*false/);
-  assert.match(mainSrc, /const SHM_MAX_IN_FLIGHT = 2;/);
+  for (const source of [mainSrc, preloadSrc]) {
+    assert.doesNotMatch(source, /simmaster:(render-frame-state|render-configure|render-ray-fallback|shm-frame|open-shm|close-shm)/);
+  }
+  assert.doesNotMatch(mainSrc, /NativeSharedFramebufferReader/);
+  assert.match(preloadSrc, /convertToRgba:\s*false/);
   assert.match(mainSrc, /contextIsolation:\s*true/);
   assert.match(mainSrc, /nodeIntegration:\s*false/);
   assert.match(mainSrc, /sandbox:\s*false/);
-  assert.match(mainSrc, /payload\.relaunch !== false/);
+  assert.match(mainSrc, /payload\.relaunch === true/);
+  assert.match(mainSrc, /roomExit\.request\('restart'\)/);
   assert.match(mainSrc, /stripUpdatedFromArgs\(buildRelaunchArgs\(process\.argv\.slice\(1\)\)\)/);
   assert.match(mainSrc, /detached:\s*process\.platform === 'linux'/);
   assert.match(mainSrc, /process\.kill\(-pid,\s*'SIGKILL'\)/);
@@ -618,11 +513,7 @@ test('desktop/src/main.cjs, preload.cjs, config.cjs and logger.cjs pass syntax c
   assert.match(preloadSrc, /closeDirectRenderShm/);
   assert.match(preloadSrc, /pollRenderFrame/);
   assert.match(preloadSrc, /saveGpuPreference:/);
-  assert.match(preloadSrc, /sendRenderFrameState:/);
-  assert.match(preloadSrc, /configureRender:/);
-  assert.match(preloadSrc, /ackRenderFrame:/);
-  assert.match(preloadSrc, /requestRenderFrameReplay:/);
-  assert.match(preloadSrc, /onRenderRayFallback:/);
+  assert.doesNotMatch(preloadSrc, /sendRenderFrameState|configureRender|onRenderRayFallback|notifyRenderRayFallback/);
 });
 
 test('resolveWindowIconPath prefers packaged resources/app/icons over repo dev fallback resources/', () => {
@@ -677,39 +568,6 @@ test('resolveWindowIconPath prefers packaged resources/app/icons over repo dev f
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
-});
-
-test('NativeSharedFramebufferReader startFrameLoop honors backpressure canSend gate', async () => {
-  const reader = new NativeSharedFramebufferReader();
-  reader.isOpen = true;
-  let readCalls = 0;
-  let allowSend = false;
-  const received = [];
-  reader.tryReadLatestFrame = () => {
-    readCalls += 1;
-    return { seq: String(readCalls), width: 2, height: 2, stride: 8, format: 'bgra8', timestampNs: '1', pixels: new Uint8Array(16) };
-  };
-
-  reader.startFrameLoop(
-    (frame) => {
-      received.push(frame);
-      allowSend = false;
-    },
-    100,
-    { canSend: () => allowSend },
-  );
-
-  await new Promise((r) => setTimeout(r, 45));
-  assert.equal(readCalls, 0, 'tryReadLatestFrame must not run while canSend() is false');
-  assert.equal(received.length, 0);
-
-  // Immediate event-driven pumpNow() dispatches right away once canSend() flips true
-  allowSend = true;
-  assert.equal(reader.pumpNow(), true);
-  reader.stopFrameLoop();
-  reader.isOpen = false;
-  assert.equal(readCalls, 1, 'exactly one frame should be read before backpressure closes the gate again');
-  assert.equal(received.length, 1);
 });
 
 test('NativeSharedFramebufferReader Linux fstat size check, bounds validation, and munmap ordering', () => {

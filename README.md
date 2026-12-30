@@ -64,7 +64,7 @@
 
 ### 光栅与光追双引擎 · 多视角切换
 
-支持第一人称、第三人称、导播、俯视与自由视角。网页端和桌面端均可使用 **Three.js WebGPU / WebGL2 实时光栅**。Windows 与 Linux 另提供 **Diligent Engine C++17 硬件光线追踪（D3D12 / Vulkan）**，支持选择显卡、调整光追档位和共享内存热切换。
+支持第一人称、第三人称、导播、俯视与自由视角。网页端和桌面端均可使用 **Three.js WebGPU / WebGL2 实时光栅**。桌面端和连接独立引擎的浏览器还可热切至**光追渲染器**。Windows 使用 D3D12，Linux 使用 Vulkan，Apple Silicon 使用 Metal（macOS 14+）。硬件光追取决于显卡能力。
 
 <table>
   <tr>
@@ -110,9 +110,9 @@
 | 仿真场景 | 运行形态 | 数据与外设链路 | 典型用途 |
 | :--- | :--- | :--- | :--- |
 | **游戏直控** | 网页端 / 桌面端 | 键鼠 · 手柄 · 触控 → MuJoCo 物理与 2027 裁判 → Direct-MQTT + WebRTC 跨网联机（4 通道 Proto3 `0.13.0`） | 7V7 / 3V3 / 1V1 战术对抗、操作手训练、跨网组队 |
-| **单片机仿真** | 桌面端（QEMU 9.2.4 / Renode 1.17.1） | 真实 `.elf` 固件（STM32F407 / H723）↔ 1 kHz 原生 MuJoCo 锁步 · CAN / FDCAN / UART / IMU · 虚拟 VT13 & 裁判链路 · OpenOCD 虚拟 SWD/GDB & 100 Hz 示波器 | 不接实车跑通电控固件、IDE 断点调试与控制参数整定 |
-| **自瞄仿真** | 桌面端 → WSL2 / Linux / Docker | 低曝光工业相机实时渲染 → USB/IP 虚拟海康 U3V（`2bdf:0001`，支持 GenICam 曝光/增益同步）与 UVC（`/dev/video*`）→ 视觉自瞄 → USB CDC 串口（`/dev/ttyACM*`）回传电控 | 装甲板识别、预测跟踪、曝光联动与弹道闭环联调 |
-| **导航仿真** | 桌面端 → WSL2 / Linux / Docker | 3D 场景扫描点云与 IMU → 标准 Livox MID-360 UDP 协议（点云 `:56300` / IMU `:56400`）→ SLAM 定位与路径规划 → USB CDC 串口下发底盘指令 | 建图重定位、过洞/爬坡避障规划与自主哨兵联调 |
+| **单片机仿真** | 桌面端或浏览器配合独立引擎（QEMU 9.2.4 / Renode 1.17.1） | 真实 `.elf` 固件（STM32F407 / H723）↔ 1 kHz 原生 MuJoCo 锁步 · CAN / FDCAN / UART / IMU · 虚拟 VT13 & 裁判链路 · OpenOCD 虚拟 SWD/GDB & 100 Hz 示波器 | 不接实车跑通电控固件、IDE 断点调试与控制参数整定 |
+| **自瞄仿真** | 桌面端或独立引擎 → WSL2 / Linux / Docker | 低曝光工业相机实时渲染 → USB/IP 虚拟海康 U3V（`2bdf:0001`，支持 GenICam 曝光/增益同步）与 UVC（`/dev/video*`）→ 视觉自瞄 → USB CDC 串口（`/dev/ttyACM*`）回传电控 | 装甲板识别、预测跟踪、曝光联动与弹道闭环联调 |
+| **导航仿真** | 桌面端或独立引擎 → WSL2 / Linux / Docker | 3D 场景扫描点云与 IMU → 标准 Livox MID-360 UDP 协议（点云 `:56300` / IMU `:56400`）→ SLAM 定位与路径规划 → USB CDC 串口下发底盘指令 | 建图重定位、过洞/爬坡避障规划与自主哨兵联调 |
 
 ---
 
@@ -133,9 +133,17 @@
 - **Linux (`x64`)**：解压 `SimMaster-<version>-linux-x64.zip`，终端执行 **`./SimMaster`**
 - **macOS（Apple Silicon）** 解压 `SimMaster-<version>-osx-arm64.zip`，打开 **`SimMaster.app`**。
 
-在「战车与操控 → 单片机仿真」中，双后端包默认使用 QEMU，切换后记住你的选择。仅含 Renode 时自动使用 Renode。macOS 支持 WebGPU / WebGL2 与 OpenOCD 虚拟调试。USB/IP 外设挂载需要 Windows 或 Linux。
+在「战车与操控 → 单片机仿真」中，双后端包默认使用 QEMU，切换后记住你的选择。仅含 Renode 时自动使用 Renode。三平台均支持 OpenOCD 虚拟调试。USB/IP 外设挂载需要 Windows 或 Linux。
 
-### 方式 3：从源码运行与构建
+### 方式 3：浏览器配合独立引擎
+
+1. 从 [GitHub Releases][releases] 选择 `SimMaster-Engine-<版本>-<rid>.zip`（`win-x64`、`linux-x64` 或 `osx-arm64`）。核对 `SHA256SUMS.txt` 后完整解压到可写目录。
+2. 打开[网页版][web-demo]，在解压目录运行 `.\SimMaster.Engine.exe`（Windows）或 `./SimMaster.Engine`（Linux / macOS）。
+3. 在网页主菜单点击「连接本地引擎」。看到「引擎已连接」后即可在当前页使用单片机、调试和光追功能。
+
+独立包自带运行时，不含网页、赛场和战车资产。浏览器按需同步资源。离线使用前先[准备资源](docs/mcu-and-sensors-guide.md#离线使用与资产同步)。配套的 `*-qemu-source.zip` 仅供查阅和构建 QEMU，运行时无需解压。
+
+### 方式 4：从源码运行与构建
 
 环境要求：**Node.js 22+**、**`pnpm` 9+**（构建桌面/本地引擎按需 **.NET 8 SDK**，Linux / WSL2 外设自检按需 **Python 3.10+**）。
 
@@ -147,7 +155,7 @@ cd SimMaster
 ./SimMaster.sh ci web          # 本地运行与云端同源的 CI 校验（打包用 build）
 ```
 
-> 无参直接运行 `.\SimMaster.ps1` / `./SimMaster.sh` 即可进入交互式菜单；WSL2 / Linux 外设自检请在开启桌面端外设桥接后运行 `python3 SimSensors.py`（详见 [单片机与外设指南](docs/mcu-and-sensors-guide.md)）。
+> 无参直接运行 `.\SimMaster.ps1` / `./SimMaster.sh` 即可进入交互式菜单；WSL2 / Linux 外设自检请在开启引擎外设桥接后运行 `python3 SimSensors.py`（详见 [单片机与外设指南](docs/mcu-and-sensors-guide.md)）。
 
 ---
 
@@ -157,7 +165,7 @@ cd SimMaster
 | :--- | :--- |
 | **[架构导图与设计契约](docs/ARCHITECTURE-MAP.md)** | 全仓模块思维导图、[拓扑与 CI/PR 闭环图](docs/ARCHITECTURE-DIAGRAMS.md)、[架构硬契约](docs/specs/ARCHITECTURE-CONTRACT.md)与 [RFC](docs/rfcs/) |
 | **[机器人包制作与配置指南](docs/robot-package-guide.md)** | 坐标系规范、自研战车清单结构、固件绑定与资产压制流程 |
-| **[单片机仿真与外设桥接指南](docs/mcu-and-sensors-guide.md)** | QEMU / Renode 1 kHz 仿真、OpenOCD SWD/GDB、虚拟相机/串口、MID-360 与 `SimSensors.py` |
+| **[单片机仿真与外设桥接指南](docs/mcu-and-sensors-guide.md)** | 独立引擎连接、离线资源、局域网配对、QEMU / Renode、OpenOCD、虚拟相机/串口与 MID-360 |
 | **[WebRTC 多人联机部署指南](docs/multiplayer-webrtc-guide.md)** | 无账号 PKCS#8 身份、MQTT/Nostr 信令池、STUN 诊断与自建 TURN 中继 |
 | **[CAD 离线加工管线](cad/README.md)** | 官方 2027 STEP 图纸校验、网格剖分与碰撞生成管线 |
 

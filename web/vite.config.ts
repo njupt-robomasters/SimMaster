@@ -94,6 +94,7 @@ export default defineConfig({
   base: './',
   define: {
     __SIMMASTER_BUILD_VERSION__: JSON.stringify(APP_BUILD_VERSION),
+    __SIMMASTER_GIT_SHA__: JSON.stringify(runGit(path.resolve(__dirname, '..'), ['rev-parse', 'HEAD'])?.trim() || 'n/a'),
     __SIMMASTER_BUILD_DATE__: JSON.stringify(APP_BUILD_DATE),
     __SIMMASTER_BUILD_ID__: JSON.stringify(APP_BUILD_ID),
   },

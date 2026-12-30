@@ -46,6 +46,7 @@ export {
 
 export interface HudConsoleProps {
   defaultCollapsed?: boolean;
+  refereeOnly?: boolean;
   defaultTab?: 'referee' | 'props';
   defaultVerdictOpen?: boolean;
   session?: WebLocalSession;
@@ -62,6 +63,7 @@ export interface HudConsoleProps {
  */
 export function HudConsole({
   defaultCollapsed = false,
+  refereeOnly = false,
   defaultTab = 'referee',
   defaultVerdictOpen = false,
   session,
@@ -72,7 +74,7 @@ export function HudConsole({
 }: HudConsoleProps) {
   const activeSession = session ?? simMasterRuntime.session;
   const matchStage = useAppStore((s) => s.matchSnapshot?.stage);
-  const hasProps = useAppStore((s) => s.arenaCatalog.find((arena) => arena.id === s.arenaId)?.format === '7V7');
+  const hasProps = useAppStore((s) => !refereeOnly && s.arenaCatalog.find((arena) => arena.id === s.arenaId)?.format === '7V7');
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [collapsed, setCollapsed] = useState(defaultCollapsed);

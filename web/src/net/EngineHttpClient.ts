@@ -1,0 +1,101 @@
+import {
+  minEngineApiVersion, type EngineAssetDelta, type EngineAssetPlan, type EngineAssetTransport,
+} from '@/contracts';
+
+export interface EngineLanStatus {
+  enabled: boolean;
+  addresses: string[];
+  pairingCode: string | null;
+}
+
+export function pairedEndpoint(address: string, token: string) {
+  const [host, port, ...extra] = address.trim().split(':');
+  const octets = host.split('.');
+  if (extra.length || octets.length !== 4 || octets.some(n => !/^(0|[1-9]\d{0,2})$/.test(n) || Number(n) > 255)
+      || !/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535 || !/^[a-f0-9]{64}$/i.test(token)) {
+    throw new Error('Invalid pairing address or code');
+  }
+  return { host, port: Number(port), token };
+}
+
+const httpOptions = { credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer' } as const;
+
+// Only called for an explicitly selected local engine. No cookies or persistent credentials.
+export async function requestLocalSession(port: number, timeoutMs: number, signal?: AbortSignal): Promise<string> {
+  const root = `http://127.0.0.1:${port}`;
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const options = { ...httpOptions, signal: signal ? AbortSignal.any([signal, timeout]) : timeout };
+  const response = await fetch(root + '/v1/session', {
+    ...options, method: 'POST', headers: { 'X-SimMaster-Client': '1' },
+  });
+  if (!response.ok) {
+    if (response.status === 404) {
+      const health = await fetch(root + '/health', options);
+      if (health.ok && (await health.json()).engineVersion) throw new Error('ENGINE_UPGRADE_REQUIRED');
+    }
+    throw new Error('Engine session unavailable');
+  }
+  const { token, engineApiVersion } = await response.json();
+  if (!Number.isInteger(engineApiVersion) || engineApiVersion < minEngineApiVersion) {
+    throw new Error('ENGINE_UPGRADE_REQUIRED');
+  }
+  if (!/^[a-f0-9]{64}$/i.test(token)) throw new Error('Invalid engine session');
+  return token;
+}
+
+export class EngineHttpClient implements EngineAssetTransport {
+  constructor(
+    private readonly address: string,
+    private readonly token: string,
+    private readonly assetSession?: string,
+  ) {}
+
+  async request(path: string, init: RequestInit = {}) {
+    const headers = new Headers(init.headers);
+    headers.set('Authorization', 'Bearer ' + this.token);
+    const res = await fetch('http://' + this.address + '/v1/' + path, {
+      signal: AbortSignal.timeout(15_000), ...init, ...httpOptions, headers,
+    });
+    if (!res.ok) throw new Error('Engine request failed (' + res.status + ')');
+    return res;
+  }
+
+  private assetRequest(path: string, payload: EngineAssetPlan | Blob, signal: AbortSignal) {
+    if (!this.assetSession) throw new Error('Engine asset session unavailable');
+    const upload = payload instanceof Blob;
+    return this.request('assets/' + path, {
+      method: upload ? 'PUT' : 'POST',
+      headers: {
+        'X-SimMaster-Client': this.assetSession,
+        'Content-Type': upload ? 'application/octet-stream' : 'application/json',
+      },
+      body: upload ? payload : JSON.stringify(payload),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+    });
+  }
+
+  async planAssets(plan: EngineAssetPlan, signal: AbortSignal): Promise<EngineAssetDelta> {
+    const response = await this.assetRequest('plan', plan, signal);
+    return response.json();
+  }
+
+  async putAsset(sha256: string, blob: Blob, signal: AbortSignal): Promise<void> {
+    if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error('Invalid asset SHA-256');
+    await this.assetRequest('blobs/' + sha256, blob, signal);
+  }
+
+  async commitAssets(plan: EngineAssetPlan, signal: AbortSignal): Promise<void> {
+    const response = await this.assetRequest('commit', plan, signal);
+    if (response.status !== 204) throw new Error('Engine asset commit failed');
+  }
+
+  async lan(enabled?: boolean): Promise<EngineLanStatus> {
+    const headers = new Headers();
+    if (this.assetSession) headers.set('X-SimMaster-Client', this.assetSession);
+    if (enabled !== undefined) headers.set('Content-Type', 'application/json');
+    const response = await this.request('lan', enabled === undefined ? { headers } : {
+      method: 'POST', headers, body: JSON.stringify({ enabled }),
+    });
+    return response.json();
+  }
+}

@@ -31,6 +31,25 @@ import {
 } from '../index';
 
 describe('BallisticsEngine — 1 ms Physics, Dispersion, 0x0206 Armor Hit & AutoAim', () => {
+  it('uses the same 42 mm ammunition profile for drag and rendering after arena changes', () => {
+    const engine = new BallisticsEngine();
+    for (const arena of ['rmuc2027_7v7', 'rmul2027_3v3'] as const) {
+      engine.clear();
+      engine.configureArena(arena);
+      const luminous = arena === 'rmuc2027_7v7';
+      const mass = luminous ? .0445 : .041;
+      expect(engine.config.mass42mmKg).toBe(mass);
+      expect(engine.config.dragCoefficient42mm).toBeCloseTo(
+        computeQuadraticDragFactor(PROJECTILE_42MM_RADIUS_M, mass, PROJECTILE_42MM_CD_DIMPLED), 10,
+      );
+      engine.spawnProjectile(1, vec3(0, 0, 1), vec3(1, 0, 0), 16, '42mm');
+      engine.spawnProjectile(3, vec3(0, 0, 1), vec3(1, 0, 0), 24, '17mm');
+      expect(engine.getRenderProjectiles()).toMatchObject([
+        { caliberMm: 42, luminous }, { caliberMm: 17, luminous: true },
+      ]);
+    }
+  });
+
   it('integrates gravity (9.7833 m/s²) + aerodynamic drag and settles floor shots to resting state', () => {
     const engine = new BallisticsEngine();
     const shot = engine.spawnProjectile(3, vec3(0, 0, 1.0), vec3(1, 0, 0), 10.0, '17mm');
@@ -120,9 +139,8 @@ describe('BallisticsEngine — 1 ms Physics, Dispersion, 0x0206 Armor Hit & Auto
     const rollEng = new BallisticsEngine();
     const heavyShot = rollEng.spawnProjectile(1, vec3(0, 0, 0.8), vec3(1, 0, 0), 10.0, '42mm');
     const airborneRender = rollEng.getRenderProjectiles().find((p) => p.id === heavyShot.id)!;
-    expect(airborneRender.ammoType).toBe('42mm');
+    expect(airborneRender.luminous).toBe(false);
     expect(airborneRender.caliberMm).toBe(42);
-    expect(airborneRender.radiusM).toBeCloseTo(0.02125, 6);
     expect(airborneRender.isResting).toBe(false);
 
     let firstBounceX = -1;
@@ -139,9 +157,8 @@ describe('BallisticsEngine — 1 ms Physics, Dispersion, 0x0206 Armor Hit & Auto
     // Rolls noticeably beyond first bounce point
     expect(restingShot!.position.x).toBeGreaterThan(firstBounceX + 4.0);
     const restingRender = rollEng.getRenderProjectiles().find((p) => p.id === heavyShot.id)!;
-    expect(restingRender.ammoType).toBe('42mm');
+    expect(restingRender.luminous).toBe(false);
     expect(restingRender.caliberMm).toBe(42);
-    expect(restingRender.radiusM).toBeCloseTo(0.02125, 6);
     expect(restingRender.isResting).toBe(true);
   });
 
@@ -819,7 +836,7 @@ describe('LocalClockIsolator & WebLocalSession — Slow-Host Local-Only Slowdown
 
     // 7. Arena switch to 42mm Heavy (#1) clears speed to 0 ('-') and applies speed spread to 42mm shots
     await session.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', 1);
-    session.setRobotParameters({ projectileMuzzleSpeedMps: 24.0, projectileSpeedRangeMps: 1.0, dispersionDistanceM: 10 });
+    session.setRobotParameters({ projectileMuzzleSpeedMps: 16.0, projectileSpeedRangeMps: 1.0, dispersionDistanceM: 10 });
     expect(session.getLatestMatchSnapshot().muzzleSpeedMps).toBe(0);
     const heavyStart = firedShots.length;
     const releaseInput = { ...fireInput, firePrimary: false };
@@ -832,8 +849,8 @@ describe('LocalClockIsolator & WebLocalSession — Slow-Host Local-Only Slowdown
     const heavyShots = firedShots.slice(heavyStart);
     expect(heavyShots.length).toBe(6);
     for (const s of heavyShots) {
-      expect(s.speed).toBeGreaterThanOrEqual(14.5);
-      expect(s.speed).toBeLessThanOrEqual(15.5);
+      expect(s.speed).toBeGreaterThanOrEqual(15.5);
+      expect(s.speed).toBeLessThanOrEqual(16.5);
     }
     expect(new Set(heavyShots.map((s) => Math.round(s.speed * 10000) / 10000)).size).toBeGreaterThanOrEqual(4);
 

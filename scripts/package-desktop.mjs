@@ -22,6 +22,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { desktopLayout } from './desktop-layout.mjs';
+import { SUPPORTED_RIDS as renderTargets } from './build-render.mjs';
 import { containsBoardProfiles, lockFactoryImages, stageDesktopFirmware, verifyPackagedQemu } from './desktop-firmware.mjs';
 import { configureMacBundle, includeMacLocale, macLocaleDirs, macLocaleRoot, signMacBundle } from './macos-bundle.mjs';
 import { boardDescriptionNames } from './board-repl.mjs';
@@ -153,6 +154,7 @@ export function parseArgs(argv) {
   let firmwareDir = null;
   let extraFirmwareDir = null;
   let withQemu = false;
+  let requireBuilt = false;
   let skipZip = false;
   let webOnly = false;
   let skipWeb = false;
@@ -172,6 +174,8 @@ export function parseArgs(argv) {
       skipWeb = true;
     } else if (arg === '--with-qemu') {
       withQemu = true;
+    } else if (arg === '--require-built') {
+      requireBuilt = true;
     } else if (/^--(?:extra-)?firmware-dir(?:=|$)/.test(arg)) {
       const option = arg.split('=', 1)[0];
       const dir = arg === option ? argv[++i] : arg.slice(option.length + 1);
@@ -210,6 +214,7 @@ export function parseArgs(argv) {
     firmwareDir,
     extraFirmwareDir,
     withQemu,
+    requireBuilt,
     skipZip,
     webOnly,
     skipWeb,
@@ -480,7 +485,7 @@ function isCompleteRenodeRuntimeDir(renodeDir, spec) {
   });
 }
 
-function hasArmMTranslatorIfPlatformLibPresent(renodeDir) {
+export function hasArmMTranslatorIfPlatformLibPresent(renodeDir) {
   const platRoot = path.join(renodeDir, 'platform-lib');
   if (!exists(platRoot)) return true;
   const subdirs = fsSync.readdirSync(platRoot, { withFileTypes: true }).filter((d) => d.isDirectory());
@@ -507,7 +512,7 @@ function hasOpenOcdProxy(root, spec) {
   });
 }
 
-async function ensureSelfContainedEngineAndRuntimes(opts, sources) {
+export async function ensureSelfContainedEngineAndRuntimes(opts, sources) {
   const engineReady = isSelfContainedEngineDir(sources.engineSource, opts.spec);
   const proxyReady = sources.engineSource && hasOpenOcdProxy(path.join(sources.engineSource, 'runtime'), opts.spec);
   const renodeReady = isCompleteRenodeRuntimeDir(sources.renodeDir, opts.spec);
@@ -520,6 +525,7 @@ async function ensureSelfContainedEngineAndRuntimes(opts, sources) {
     if (!proxyReady) reasons.push('OpenOCD launcher and scripts');
     if (!boardsReady) reasons.push('current board profiles');
     if (!renodeReady) reasons.push('staged runtime/renode (SimMaster.RenodePlugins.dll + .repl)');
+    if (opts.requireBuilt) throw new Error('Missing prebuilt ' + reasons.join(' and ') + ' for ' + opts.rid);
     console.log(`[package-desktop] Building ${reasons.join(' and ')} for ${opts.rid}...`);
 
     const buildScript = path.join(REPO_ROOT, 'scripts', 'build-engine.mjs');
@@ -546,6 +552,7 @@ async function ensureSelfContainedEngineAndRuntimes(opts, sources) {
   }
 
   if (!isPortableMujocoInstalled(currentSources.mujocoDir, opts.spec.mujocoLib)) {
+    if (opts.requireBuilt) throw new Error('Missing prebuilt MuJoCo for ' + opts.rid);
     const ensuredMujocoDir = await ensurePortableMujoco(opts.spec.platformDir, opts.spec.mujocoLib, {
       rid: opts.rid,
       autoDownload: true,
@@ -555,11 +562,20 @@ async function ensureSelfContainedEngineAndRuntimes(opts, sources) {
     }
   }
 
-  if (opts.withQemu && !currentSources.qemuDir) {
+  if ((opts.withQemu || opts.requireBuilt) && !currentSources.qemuDir) {
     throw new Error(`QEMU runtime missing. Run node scripts/build-qemu.mjs --rid ${opts.rid} before packaging.`);
   }
   if (currentSources.qemuDir && !await containsBoardProfiles(currentSources.engineSource, BOARD_ROOT)) {
     throw new Error('Published SimMaster.Core.dll is missing the current board profiles.');
+  }
+  if (opts.requireBuilt) {
+    const publish = path.join(BUILD_ROOT, 'backend', opts.rid, 'publish');
+    const render = path.join(BUILD_ROOT, 'render', opts.rid);
+    if (currentSources.engineSource !== publish || currentSources.renodeDir !== path.join(publish, 'runtime', 'renode'))
+      throw new Error('Expected a complete prebuilt engine in ' + publish);
+    if (!renderTargets[opts.rid] || currentSources.renderDir !== render ||
+        !renderTargets[opts.rid].requiredFiles.every(file => fsSync.statSync(path.join(render, file), { throwIfNoEntry: false })?.size > 0))
+      throw new Error('Missing prebuilt render or native dependencies in ' + render);
   }
   return currentSources;
 }
@@ -657,7 +673,7 @@ function resolveSources(rid, spec) {
       path.join(REPO_ROOT, 'backend', '.artifacts', rid, 'publish', 'SimMaster.Engine', 'release'),
       path.join(REPO_ROOT, 'backend', '.artifacts', rid, 'bin', 'SimMaster.Engine', 'release'),
     ]),
-    renderDir: layout.nativeRender ? resolveRenderDir(rid, spec) : null,
+    renderDir: renderTargets[rid] ? resolveRenderDir(rid, spec) : null,
     qemuDir: exists(path.join(qemuDir, layout.qemuBin)) ? qemuDir : null,
     renodeDir: stagedRenodeDir || portableRenodeDir,
     usbipAttachScript: layout.usbip ? firstExistingFile([
@@ -1077,7 +1093,7 @@ export async function createZipArchive(srcDir, destZip, { posixExec = false } = 
     'import os, shutil, stat, sys, zipfile',
     'src, out, posix_flag = sys.argv[1], sys.argv[2], sys.argv[3] == "1"',
     'EXACT_EXEC_NAMES = {',
-    '    "SimMaster", "SimMaster.Engine", "openocd", "sim-child", "render", "qemu-system-arm",',
+    '    "SimMaster", "SimMaster.Engine", "openocd", "openocd_proxy", "sim-child", "render", "qemu-system-arm",',
     '    "chrome_crashpad_handler", "chrome-sandbox",',
     '    "renode", "renode-test", "dotnet", "mono", "dxc", "glslangValidator",',
     '    "usbip_attach.py",',
@@ -1129,6 +1145,8 @@ export async function createZipArchive(srcDir, destZip, { posixExec = false } = 
     '                st = os.stat(full)',
     '                zi = zipfile.ZipInfo.from_file(full, rel)',
     '                zi.compress_type = compression',
+    '                if hasattr(zi, "compress_level"): zi.compress_level = 6',
+    '                else: zi._compresslevel = 6',
     '                zi.create_system = 3',
     '                mode = 0o100755 if is_exec_entry(full, rel, st) else 0o100644',
     '                if "/runtime/firmware/original/" in ("/" + rel) or ("/firmware/" in rel and rel.lower().endswith(".elf")):',
@@ -1322,7 +1340,7 @@ export async function pruneOldDistArchives(distDir, matchRegex, keepFileName) {
 
 async function pruneStaleDistArchives(distDir, releaseVer) {
   if (!exists(distDir)) return;
-  const currentBatchRe = new RegExp(`^SimMaster-${escapeRegex(releaseVer)}-.+\\.zip$`, 'i');
+  const currentBatchRe = new RegExp(`^SimMaster-(?:Engine-)?${escapeRegex(releaseVer)}-.+\\.zip$`, 'i');
   const entries = await fs.readdir(distDir, { withFileTypes: true });
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.zip')) continue;
@@ -1415,7 +1433,7 @@ export async function copyKoffiForAbi(koffiSrc, koffiDst, koffiAbi) {
   }
 }
 
-async function copyMujocoFiles(mujocoSrc, mujocoDst, spec) {
+export async function copyMujocoFiles(mujocoSrc, mujocoDst, spec) {
   if (!mujocoSrc) return;
   await fs.mkdir(mujocoDst, { recursive: true });
   const entries = await fs.readdir(mujocoSrc, { withFileTypes: true });
@@ -1469,13 +1487,14 @@ export async function stageDesktopRuntimes({ stageDir, sources, spec }) {
     await copyDir(sources.qemuDir, qemuDst);
     if (spec.isPosixTarget && process.platform !== 'win32') await fs.chmod(path.join(qemuDst, layout.qemuBin), 0o755);
   }
-  if (layout.nativeRender && sources.renderDir) {
+  if (sources.renderDir) {
     await copyDir(sources.renderDir, renderDst, makeRenderStageFilter(sources.renderDir));
+    if (spec.isPosixTarget && process.platform !== 'win32') await fs.chmod(path.join(renderDst, 'render'), 0o755);
   }
   if (sources.renodeDir) {
     await copyDir(sources.renodeDir, renodeDst);
     // Downloaded CI artifacts have lost the executable bits of native tools.
-    if (spec.platformDir === 'linux' && process.platform !== 'win32') {
+    if (spec.isPosixTarget && process.platform !== 'win32') {
       await fs.chmod(path.join(renodeDst, spec.renodeBin), 0o755);
       await fs.chmod(path.join(renodeDst, 'renode-test'), 0o755);
     }
@@ -1625,7 +1644,7 @@ export async function packageWebRelease(sources, opts, releaseVer) {
       `[package-desktop] Verified Cloudflare Pages <= 25 MiB/file gate (${cfSizeStats.fileCount} files; ${largestSummary})`,
     );
 
-    if (!opts.skipZip || opts.webOnly) {
+    if (!opts.skipZip) {
       await fs.mkdir(distDir, { recursive: true });
       await createZipArchive(stageDir, destZip, { posixExec: false });
       await pruneOldDistArchives(distDir, /^SimMaster-.+-web\.zip$/i, zipName);
@@ -1636,7 +1655,7 @@ export async function packageWebRelease(sources, opts, releaseVer) {
     }
 
     await publishUnpackedArtifact(stageDir, unpackedRoot, webBaseName, 'unpacked web');
-    return destZip;
+    return opts.skipZip ? null : destZip;
   } finally {
     if (exists(stageDir)) {
       await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
@@ -1890,7 +1909,7 @@ async function finalizeDesktopStage(stageDir, opts, sources, appVersion, release
     await fs.mkdir(distDir, { recursive: true });
     const archiveName = `${unpackedBaseName}.zip`;
     const archivePath = path.join(distDir, archiveName);
-    const oldRidPattern = new RegExp(`^SimMaster-.+-${escapeRegex(rid)}\\.(zip|tar\\.gz|dmg|AppImage)$`, 'i');
+    const oldRidPattern = new RegExp(`^SimMaster-(?!Engine-).+-${escapeRegex(rid)}\\.(zip|tar\\.gz|dmg|AppImage)$`, 'i');
     await createZipArchive(stageDir, archivePath, { posixExec: spec.isPosixTarget });
     await pruneOldDistArchives(distDir, oldRidPattern, archiveName);
     const st = await fs.stat(archivePath);
@@ -2132,6 +2151,7 @@ async function main() {
         '  --firmware-dir <dir>   Stage stripped factory <profile>/<firmware>.elf and refresh asset hashes',
         '  --extra-firmware-dir <dir>  Archive original ELF images in runtime/firmware/original',
         '  --with-qemu            Require a built build/qemu/<rid>/ runtime in the desktop package',
+        '  --require-built        Use existing outputs only, fail on missing or stale inputs',
         '  --skip-zip             Build unpacked directories only; skip creating .zip archives',
         '  --web-only             Package only release/unpacked/SimMaster-<ver>-web/, release/dist/SimMaster-<ver>-web.zip, and SHA256SUMS.txt',
         '  --skip-web             Skip updating release/unpacked/SimMaster-<ver>-web/ and release/dist/SimMaster-<ver>-web.zip',
@@ -2152,12 +2172,13 @@ async function main() {
   if (versionInfo.isDirty) {
     console.warn(`[package-desktop] WARNING: packaging a dirty working tree (${releaseVer}); commit changes first for clean release hashes.`);
   }
-  if (!opts.dryRun && !opts.skipWeb) {
+  if (!opts.dryRun && (!opts.skipWeb || opts.requireBuilt)) {
     const webStampPath = path.join(BUILD_ROOT, 'web-build-version.txt');
     const stampedVer = exists(webStampPath) ? fsSync.readFileSync(webStampPath, 'utf8').trim() : '';
     const webBuilt = exists(path.join(BUILD_ROOT, 'web', 'index.html'));
     const expectedStamp = versionInfo.expectedWebStampVersion;
     if (!webBuilt || (expectedStamp && stampedVer !== expectedStamp)) {
+      if (opts.requireBuilt) throw new Error('Expected prebuilt Web ' + expectedStamp + ', found ' + (stampedVer || 'no build stamp'));
       console.log(
         `[package-desktop] Rebuilding build/web to match build version ${expectedStamp || releaseVer} (was: ${stampedVer || 'unbuilt'})...`,
       );
@@ -2230,14 +2251,15 @@ async function main() {
   );
 
   if (opts.dryRun) {
-    // Verify Python zipfile availability even in dry-run
-    const py = resolvePythonCommand();
-    console.log(`[package-desktop] Archive:   Python zipfile (${py.bin}${py.prefixArgs.length ? ' ' + py.prefixArgs.join(' ') : ''}, ZIP_DEFLATED level 6 + PK\\x03\\x04 gate)`);
+    if (!opts.skipZip) {
+      const py = resolvePythonCommand();
+      console.log(`[package-desktop] Archive:   Python zipfile (${py.bin}${py.prefixArgs.length ? ' ' + py.prefixArgs.join(' ') : ''}, ZIP_DEFLATED level 6 + PK\\x03\\x04 gate)`);
+    }
     console.log('[package-desktop] Planned outputs (symmetric 2-dir layout: release/dist/ + release/unpacked/):');
     if (!opts.skipWeb) {
       console.log(`  - ${path.join(webUnpackedDir, 'index.html')} (lock-safe suffix -2/-3 if in use)`);
       console.log(`  - ${path.join(webUnpackedDir, '_headers')} (Cloudflare Pages publish-root headers beside index.html)`);
-      if (!opts.skipZip || opts.webOnly) {
+      if (!opts.skipZip) {
         console.log(`  - ${path.join(distDir, webZipName)} (root contains _headers beside index.html; <= 25 MiB/file gate)`);
       }
       if (sources.sharedAssets) {
@@ -2255,7 +2277,11 @@ async function main() {
         console.log(`  - ${path.join(distDir, desktopArchiveName)}`);
       }
     }
-    console.log(`  - ${path.join(distDir, 'SHA256SUMS.txt')}`);
+    if (!opts.skipZip) console.log(`  - ${path.join(distDir, 'SHA256SUMS.txt')}`);
+    if (opts.webOnly) {
+      console.log('[package-desktop] Dry run complete.');
+      return;
+    }
 
     const mac = opts.spec.platformDir === 'macos';
     const localesDir = mac
@@ -2314,8 +2340,10 @@ async function main() {
   }
 
   await fs.mkdir(opts.releaseDir, { recursive: true });
-  await fs.mkdir(distDir, { recursive: true });
-  await cleanupObsoleteReleaseArtifacts(opts.releaseDir);
+  if (!opts.skipZip) {
+    await fs.mkdir(distDir, { recursive: true });
+    await cleanupObsoleteReleaseArtifacts(opts.releaseDir);
+  }
 
   if (!opts.skipWeb) {
     await packageWebRelease(sources, opts, releaseVer);
@@ -2325,7 +2353,8 @@ async function main() {
     await runDeterministicAssembler(opts, sources, effectiveAppVersion, releaseVer);
   }
 
-  if ((!opts.skipZip && !opts.webOnly && !opts.skipWeb && versionInfo.isTagBuild)) {
+  if (opts.skipZip) return;
+  if (!opts.webOnly && !opts.skipWeb && versionInfo.isTagBuild) {
     await pruneStaleDistArchives(distDir, releaseVer);
   }
   const checksumLines = await writeSha256Sums(distDir);

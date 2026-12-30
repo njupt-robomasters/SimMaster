@@ -45,16 +45,17 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
 
         // 1. Verify GET /health and OPTIONS PNA preflight headers
         using var http = new HttpClient { BaseAddress = new Uri(server.BaseHttpUrl) };
+        http.DefaultRequestHeaders.Add("Origin", "https://preview.simmaster.pages.dev");
         var healthResp = await http.GetAsync("/health");
         Assert.Equal(HttpStatusCode.OK, healthResp.StatusCode);
         Assert.Equal("true", healthResp.Headers.GetValues("Access-Control-Allow-Private-Network").First());
-        Assert.Equal("*", healthResp.Headers.GetValues("Access-Control-Allow-Origin").First());
+        Assert.Equal("https://preview.simmaster.pages.dev", healthResp.Headers.GetValues("Access-Control-Allow-Origin").First());
 
         var health = JsonSerializer.Deserialize<HealthResponseDto>(
             await healthResp.Content.ReadAsStringAsync(), EngineJson.Options);
         Assert.NotNull(health);
         Assert.True(health!.Ok);
-        Assert.Equal("0.13.0", health.EngineVersion);
+        Assert.Equal(EngineProtocolConstants.EngineVersion, health.EngineVersion);
         Assert.Equal(Environment.ProcessId, health.Pid);
         Assert.Equal(1, health.ProtocolVersion);
         Assert.Equal(server.BoundPort, health.Port);
@@ -66,7 +67,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
 
         // 2. Client 1 connects -> hello -> welcome (automatically ActiveController)
         using var ws1 = new ClientWebSocket();
-        await ws1.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws1.ConnectEngineAsync(server, CancellationToken.None);
 
         await SendEnvelopeAsync(ws1, "req-1", "engine.hello", new EngineHelloPayload(
             ProtocolVersion: 1,
@@ -79,12 +80,18 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         Assert.Equal("req-1", welcome1Env.Id);
         var welcome1 = welcome1Env.Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
         Assert.Equal(1, welcome1.ProtocolVersion);
-        Assert.Equal("0.13.0", welcome1.EngineVersion);
+        Assert.Equal(EngineProtocolConstants.EngineVersion, welcome1.EngineVersion);
+        Assert.Equal(2, welcome1.EngineApiVersion);
+        Assert.Equal("standalone", welcome1.HostMode);
         Assert.True(welcome1.Capabilities.LocalEngineConnected);
         Assert.True(welcome1.Lease.IsSelfActiveController);
         Assert.Equal("browser-1", welcome1.Lease.ActiveControllerClientId);
         Assert.Equal(1, welcome1.Lease.LeaseEpoch);
-        Assert.NotEmpty(welcome1.Gpus);
+        // Discovery is asynchronous. A host without render advertises no native devices.
+        Assert.Equal(welcome1.Capabilities.CanUseNativeRender, welcome1.Render.Available);
+        Assert.Equal(GpuEnumerator.Enumerate(welcome1.Render.AdapterDetails ?? []), welcome1.Gpus);
+        if (!welcome1.Render.Available) Assert.Empty(welcome1.Gpus);
+        Assert.All(welcome1.Gpus, gpu => Assert.Matches("^(vulkan|metal|dxgi):[0-9a-f]+$", gpu.Id));
 
         // Client 1 enables sensors (USB/IP on ephemeral port 0) so we verify takeover does NOT interrupt it!
         await SendEnvelopeAsync(ws1, "req-sens", "sensors.configure", new SensorsConfigurePayload(
@@ -104,7 +111,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
 
         // 3. Client 2 connects -> joins in read-only follower mode
         using var ws2 = new ClientWebSocket();
-        await ws2.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws2.ConnectEngineAsync(server, CancellationToken.None);
 
         await SendEnvelopeAsync(ws2, "req-2", "engine.hello", new EngineHelloPayload(
             ProtocolVersion: 1,
@@ -159,7 +166,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
             await Task.Delay(15);
         Assert.Equal(1, server.Session.CameraBridge.GetStats().DecodedFrames);
 
-        // 6. Verify logs.setPolicy + logs.bundleRequest + sensors.wslList + mcu.vt13/openOcdToggle + render.configure + net.relayFrame
+        // 6. Verify logs.setPolicy + logs.bundleRequest + sensors.wslList + mcu.vt13/openOcdToggle + render.configure
         Assert.Equal(2L * 1024L * 1024L, SimMaster.Core.RollingLogger.DefaultMaxFileBytes);
         Assert.Equal(10L * 1024L * 1024L, SimMaster.Core.RollingLogger.DefaultMaxTotalBytes);
         Assert.Equal(7, SimMaster.Core.RollingLogger.DefaultRetentionDays);
@@ -220,14 +227,6 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
             .Payload.Deserialize<RenderStatusDto>(EngineJson.Options)!;
         Assert.False(srResp.Running);
 
-        var relayData = Convert.ToBase64String(Encoding.UTF8.GetBytes("hello-peer"));
-        await SendEnvelopeAsync(ws2, null, "net.relayFrame", new EngineNetRelayPayload("browser-1", 3, relayData));
-        var relayed = (await ReceiveTypeAsync(ws1, "net.relayFrame"))
-            .Payload.Deserialize<EngineNetRelayPayload>(EngineJson.Options)!;
-        Assert.Equal("electron-2", relayed.PeerId);
-        Assert.Equal(3, relayed.Channel);
-        Assert.Equal(relayData, relayed.DataBase64);
-
         await ws1.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
         await ws2.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
     }
@@ -269,7 +268,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
     }
 
     [Fact]
-    public void RenderProcessManager_AcceptsCompressedPrimaryAssetsNatively_AndFailsFastWhenFieldMissing()
+    public async Task RenderProcessManager_HonorsCompressedAndEmptyAssetViewsWithoutMixingRevisions()
     {
         var resourcesRoot = Path.Combine(_tempRoot, "packaged-render", "resources");
         var engineDir = Path.Combine(resourcesRoot, "runtime", "engine");
@@ -285,71 +284,31 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         File.WriteAllText(fakeExe, "stub");
 
         // Primary compressed GLB declaring EXT_meshopt_compression + EXT_texture_webp + KHR_mesh_quantization
-        WriteMinimalGlb(webAssetsField, "{\"asset\":{\"version\":\"2.0\"},\"extensionsRequired\":[\"EXT_meshopt_compression\",\"EXT_texture_webp\",\"KHR_mesh_quantization\"]}");
+        GlbFixture.WriteMinimal(webAssetsField, "{\"asset\":{\"version\":\"2.0\"},\"extensionsRequired\":[\"EXT_meshopt_compression\",\"EXT_texture_webp\",\"KHR_mesh_quantization\"]}");
 
         var webAssets = EngineAssetLocator.BuildAssetSlotPaths(webAssetsRoot);
         var paths = SimMaster.Core.UserDataPaths.Resolve(appBaseDir: engineDir);
 
-        var (resolved, compatible) = RenderProcessManager.ResolveCompatibleAssets(webAssets, paths, fakeExe);
-        Assert.True(compatible);
-        Assert.Equal(Path.GetFullPath(webAssetsRoot), Path.GetFullPath(resolved.AssetsRootDir!));
+        using var log = new SimMaster.Core.RollingLogger(_tempRoot);
+        await using var manager = new RenderProcessManager(paths, webAssets, log, new(), fakeExe);
+        var resolved = manager.AssetView;
+        Assert.Same(webAssets, resolved);
+        Assert.Equal(webAssetsField, resolved.Rmuc2027FieldGlbPath);
+        Assert.True(GlbFixture.HasWebCompression(resolved.Rmuc2027FieldGlbPath));
 
-        // Explicit SIMMASTER_RENDER_ASSETS_DIR override still takes precedence when configured
-        var customDir = Path.Combine(_tempRoot, "custom-render-assets");
-        var customField = Path.Combine(customDir, "arenas", "rmuc2027_7v7", "field.glb");
-        Directory.CreateDirectory(Path.GetDirectoryName(customField)!);
-        WriteMinimalGlb(customField, "{\"asset\":{\"version\":\"2.0\"}}");
-        var prevEnv = Environment.GetEnvironmentVariable("SIMMASTER_RENDER_ASSETS_DIR");
-        try
-        {
-            Environment.SetEnvironmentVariable("SIMMASTER_RENDER_ASSETS_DIR", customDir);
-            var (overrideResolved, overrideCompat) = RenderProcessManager.ResolveCompatibleAssets(webAssets, paths, fakeExe);
-            Assert.True(overrideCompat);
-            Assert.Equal(Path.GetFullPath(customDir), Path.GetFullPath(overrideResolved.AssetsRootDir!));
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("SIMMASTER_RENDER_ASSETS_DIR", prevEnv);
-        }
+        // An explicit empty view must remain empty even when a packaged fallback exists.
+        var empty = Path.Combine(_tempRoot, "待同步 资源");
+        Directory.CreateDirectory(empty);
+        var next = EngineAssetLocator.BuildAssetSlotPaths(empty);
+        manager.UpdateAssets(next);
+        Assert.Same(next, manager.AssetView);
+        Assert.Null(next.Rmuc2027FieldGlbPath);
 
-        // Truly missing field.glb in an isolated directory must still report incompatible
-        var isolatedRoot = Path.Combine(Path.GetTempPath(), $"sm-isolated-{Guid.NewGuid():N}");
-        try
-        {
-            var isoAssetsDir = Path.Combine(isolatedRoot, "resources", "app", "web", "assets");
-            var isoRenderExe = Path.Combine(isolatedRoot, "resources", "runtime", "render", SimMaster.Core.Platform.PlatformServices.Executable("render"));
-            Directory.CreateDirectory(isoAssetsDir);
-            Directory.CreateDirectory(Path.GetDirectoryName(isoRenderExe)!);
-            File.WriteAllText(isoRenderExe, "stub");
-
-            var isoAssets = EngineAssetLocator.BuildAssetSlotPaths(isoAssetsDir);
-            var isoPaths = SimMaster.Core.UserDataPaths.Resolve(appBaseDir: Path.Combine(isolatedRoot, "resources", "runtime", "engine"));
-            var (_, isoCompat) = RenderProcessManager.ResolveCompatibleAssets(isoAssets, isoPaths, isoRenderExe);
-            Assert.False(isoCompat);
-        }
-        finally
-        {
-            if (Directory.Exists(isolatedRoot))
-                Directory.Delete(isolatedRoot, recursive: true);
-        }
-    }
-
-    private static void WriteMinimalGlb(string path, string json)
-    {
-        var raw = Encoding.UTF8.GetBytes(json);
-        int paddedLen = (raw.Length + 3) & ~3;
-        var padded = new byte[paddedLen];
-        Array.Copy(raw, padded, raw.Length);
-        for (int i = raw.Length; i < paddedLen; i++) padded[i] = (byte)' ';
-
-        var glb = new byte[12 + 8 + paddedLen];
-        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(0, 4), 0x46546C67u); // glTF
-        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(4, 4), 2u);
-        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(8, 4), (uint)glb.Length);
-        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(12, 4), (uint)paddedLen);
-        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(16, 4), 0x4E4F534Au); // JSON
-        Array.Copy(padded, 0, glb, 20, paddedLen);
-        File.WriteAllBytes(path, glb);
+        // Even an unresolved view cannot borrow a previous revision from the package.
+        var missing = next with { AssetsRootDir = null };
+        await using var fresh = new RenderProcessManager(paths, missing, log, new(), fakeExe);
+        Assert.Same(missing, fresh.AssetView);
+        Assert.Null(fresh.AssetView.Rmuc2027FieldGlbPath);
     }
 
     [Fact]
@@ -372,7 +331,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         await server.StartAsync();
 
         using var ws = new ClientWebSocket();
-        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(ws, "h-fw", "engine.hello", new EngineHelloPayload(1, "0.13.0", "fw-ctrl", "browser", "FW Test"));
         var welcome = (await ReceiveTypeAsync(ws, "engine.welcome", e => e.Id == "h-fw"))
             .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
@@ -489,7 +448,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         await server.StartAsync();
 
         using var ws = new ClientWebSocket();
-        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(ws, "h-ocd", "engine.hello", new EngineHelloPayload(1, "0.13.0", "ocd-ctrl", "browser", "OCD Test"));
         _ = await ReceiveTypeAsync(ws, "engine.welcome", e => e.Id == "h-ocd");
 
@@ -552,7 +511,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         };
 
         using var ws1 = new ClientWebSocket();
-        await ws1.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws1.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(ws1, "h1", "engine.hello", new EngineHelloPayload(1, "0.13.0", "hil-ctrl-1", "browser", "HIL Integration"));
         var welcome = (await ReceiveTypeAsync(ws1, "engine.welcome", e => e.Id == "h1"))
             .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
@@ -723,7 +682,7 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         await ws1.CloseAsync(WebSocketCloseStatus.NormalClosure, "f5-reload", CancellationToken.None);
         await Task.Delay(80);
         using var ws2 = new ClientWebSocket();
-        await ws2.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws2.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(ws2, "h2", "engine.hello", new EngineHelloPayload(1, "0.13.0", "hil-ctrl-2", "browser", "Reconnected"));
         _ = await ReceiveTypeAsync(ws2, "engine.welcome", e => e.Id == "h2");
         await Task.Delay(450);
@@ -764,12 +723,12 @@ public sealed partial class EngineWebSocketIntegrationTests : IDisposable
         await server.StartAsync();
 
         using var ctrlWs = new ClientWebSocket();
-        await ctrlWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ctrlWs.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(ctrlWs, "h-ctrl", "engine.hello", new EngineHelloPayload(1, "0.13.0", "ctrl-glue", "browser", "Main"));
         _ = await ReceiveTypeAsync(ctrlWs, "engine.welcome", e => e.Id == "h-ctrl");
 
         using var followWs = new ClientWebSocket();
-        await followWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await followWs.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(followWs, "h-follow", "engine.hello", new EngineHelloPayload(1, "0.13.0", "follow-glue", "browser", "Follower"));
         _ = await ReceiveTypeAsync(followWs, "engine.welcome", e => e.Id == "h-follow");
 

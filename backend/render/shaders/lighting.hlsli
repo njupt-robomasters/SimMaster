@@ -49,16 +49,6 @@ float visibility(float3 p,float3 n){
     }
     return s/((radius*2+1)*(radius*2+1));
 }
-float3 direct(float3 N,float3 V,float3 L,float3 albedo,float metal,float rough,float3 flux){
-    float nl=dot(N,L);
-    if(nl<=0.) return 0;
-    float3 H=safeUnit(V+L,N); float nv=max(dot(N,V),.001),nh=saturate(dot(N,H)),vh=saturate(dot(V,H));
-    float a=rough*rough, a2=a*a, dh=nh*nh*(a2-1)+1;
-    float D=a2/max(3.141593*dh*dh,.00001);
-    float vis=.5/max(nl*sqrt(nv*nv*(1-a2)+a2)+nv*sqrt(nl*nl*(1-a2)+a2),.0001);
-    float3 F0=lerp(.04,albedo,metal), F=F0+(1-F0)*pow(1-vh,5);
-    return ((1-F)*(1-metal)*albedo*.31831+D*vis*F)*flux*nl;
-}
 Texture2D VisibilityAO, SpecularLight, DiffuseLight, RawVisibilityAO, RawSpecular, RawDiffuse, RayGuide, SsaoMap;
 Texture2D CourtReflection;
 SamplerState CourtReflection_sampler;

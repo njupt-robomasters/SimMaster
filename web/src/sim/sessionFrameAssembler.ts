@@ -7,6 +7,8 @@ import {
   type RenderRobotState, type RobotLedState, type Vec3Tuple, type VenueId,
 } from '@/contracts';
 import type { PhysicsRobotState, RobotManifest, RobotParameters } from './types';
+import { resolveWeaponAmmoType } from './launcherSettings';
+export { resolveWeaponAmmoType } from './launcherSettings';
 import { clamp, DEG_TO_RAD, normalizeVec3, TWO_PI, vec3 } from './math3d';
 import type { RobotManifestRegistry } from './RobotManifestRegistry';
 import {
@@ -337,6 +339,7 @@ export function assembleRenderFrameState(
   matchSnap: MatchSnapshot,
   localRobotId: number,
   isSpectator: boolean,
+  viewedRobotId: number | undefined,
   projectiles: RenderFrameState['projectiles'],
   props: RenderPropState,
   quality: RenderQualityConfig,
@@ -346,6 +349,7 @@ export function assembleRenderFrameState(
     arenaId,
     venueId,
     cameraMode,
+    viewedRobotId,
     mainCamera,
     industrialCamera,
     robots: assembleRenderRobots(physicsRobots, matchSnap, localRobotId, isSpectator),
@@ -417,29 +421,15 @@ export function applyDrivingModeGate(
   };
 }
 
-/**
- * Resolves the launcher caliber (`'42mm' | '17mm'`) from weapon capability slots
- * (`Launcher42mm` / `42mm`) or 2027 Heavy robot seat rules (slot #1 = 42mm launcher).
- */
-export function resolveWeaponAmmoType(
-  robotId: number,
-  manifest?: Pick<RobotManifest, 'capabilitySlots'> | null,
-): '17mm' | '42mm' {
-  const slots = manifest?.capabilitySlots;
-  if (Array.isArray(slots) && slots.some((s) => /launcher42mm|\b42mm\b/i.test(s))) {
-    return '42mm';
-  }
-  return robotId > 0 && robotId % 100 === 1 ? '42mm' : '17mm';
-}
-
 /** Heavy 42mm launchers fire semi-auto (1 shot per LMB press); 17mm launchers remain full-auto. */
 export function isSemiAutoLauncher(ammoType: '17mm' | '42mm'): boolean {
   return ammoType === '42mm';
 }
 
 export function resolveMuzzleSpeedMps(isHeavy42mm: boolean, parameters: RobotParameters): number {
-  if (isHeavy42mm) return Math.min(parameters.projectileMuzzleSpeedMps, WEB_AUTO_AIM_42MM_SPEED_MPS);
-  return parameters.projectileMuzzleSpeedMps > 0 ? parameters.projectileMuzzleSpeedMps : WEB_AUTO_AIM_17MM_SPEED_MPS;
+  const speed = isHeavy42mm ? parameters.heavyMuzzleSpeedMps : parameters.projectileMuzzleSpeedMps;
+  if (Number.isFinite(speed) && speed > 0) return speed;
+  return isHeavy42mm ? WEB_AUTO_AIM_42MM_SPEED_MPS : WEB_AUTO_AIM_17MM_SPEED_MPS;
 }
 
 export function buildAutoAimUpdateParams(
@@ -454,6 +444,7 @@ export function buildAutoAimUpdateParams(
   colliderOverride?: IArenaBallisticsCollider | null,
   activeCameraPose?: RenderCameraPose | null,
   viewportAspect?: number,
+  ballisticsSettings?: WebAutoAimUpdateParams['ballisticsSettings'],
 ): WebAutoAimUpdateParams {
   const isHeavy = resolveWeaponAmmoType(shooterId, localManifest) === '42mm';
   const aimCam = activeCameraPose ?? mounts.industrialCamera ?? mounts.fpvCamera;
@@ -470,6 +461,7 @@ export function buildAutoAimUpdateParams(
     active: true,
     shooterId,
     isHeavy42mm: isHeavy,
+    ballisticsSettings,
     projectileSpeedMps: resolveMuzzleSpeedMps(isHeavy, parameters),
     currentYawRad: localState.gimbalWorldYawRad,
     currentPitchRad: localState.gimbalPitchRad,

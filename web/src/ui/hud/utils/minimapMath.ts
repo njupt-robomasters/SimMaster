@@ -1,4 +1,4 @@
-import type { ArenaId, QuatTuple, TeamSide } from '@/contracts';
+import { MinimapVisibilityMode, type ArenaId, type QuatTuple, type TeamSide } from '@/contracts';
 import type { MinimapRobotPose } from '../hudTypes';
 
 export interface ArenaDimensions {
@@ -134,30 +134,32 @@ export function worldYawToMinimapAngleRad(yawRad: number): number {
   return Math.atan2(Math.sin(yawRad), -Math.cos(yawRad));
 }
 
-/**
- * Enforces official minimap visibility fairness filter:
- * - `0` (official): spectators see all; players see allies + optional radar-spotted enemies.
- * - `1` (team): spectators see all; players see only own team.
- * - `2` (all): everyone sees both teams.
- */
+export const MINIMAP_LABELS = {
+  [MinimapVisibilityMode.Off]: 'web.room.minimapOff',
+  [MinimapVisibilityMode.TeamOnly]: 'web.room.minimapTeam',
+  [MinimapVisibilityMode.Both]: 'web.room.minimapAll',
+} as const;
+
+export function minimapOptions(t: (key: string) => string, disabled = false) {
+  return [MinimapVisibilityMode.Off, MinimapVisibilityMode.TeamOnly, MinimapVisibilityMode.Both]
+    .map(value => ({ value, label: t(MINIMAP_LABELS[value]), disabled }));
+}
+
+/** Host and administrator privileges do not confer spectator map access. */
+export function resolveMapVisibility(viewerTeam: TeamSide, mode: MinimapVisibilityMode): MinimapVisibilityMode {
+  if (viewerTeam === 'spectator' || mode === MinimapVisibilityMode.Both) return MinimapVisibilityMode.Both;
+  return mode === MinimapVisibilityMode.TeamOnly ? mode : MinimapVisibilityMode.Off;
+}
+
 export function filterVisibleRobotsForMinimap(
   robots: readonly MinimapRobotPose[],
   viewerTeam: TeamSide,
-  minimapVisibility: number,
-  spottedRobotIds?: ReadonlySet<number>,
+  minimapVisibility: MinimapVisibilityMode,
 ): MinimapRobotPose[] {
-  const mode = Math.max(0, Math.min(2, Math.trunc(minimapVisibility)));
-  if (viewerTeam === 'spectator' || mode === 2) {
-    return robots.slice();
-  }
-  if (mode === 1) {
-    return robots.filter((r) => r.team === viewerTeam);
-  }
-  return robots.filter(
-    (r) =>
-      r.team === viewerTeam ||
-      (spottedRobotIds ? spottedRobotIds.has(r.robotId) : false),
-  );
+  const mode = resolveMapVisibility(viewerTeam, minimapVisibility);
+  if (mode === MinimapVisibilityMode.Both) return robots.slice();
+  if (mode === MinimapVisibilityMode.TeamOnly) return robots.filter((r) => r.team === viewerTeam);
+  return [];
 }
 
 /** Control-zone geometry in MuJoCo Z-up meters for RMUL 3v3 minimap overlay. */

@@ -23,6 +23,7 @@ public sealed record BoardProfile(
     BoardMemory[] Memory, BoardPeripheral[] Peripherals)
 {
     public const uint WireVersion = 7;
+    public const string RenodeTranslatorPrefix = "simmaster-tlib-";
 
     public string[] HighFreqTimerWhitelist { get; init; } = [];
     public string[] SerialPorts { get; } = Peripherals.Where(p => p.Enabled && p.Kind == "uart")

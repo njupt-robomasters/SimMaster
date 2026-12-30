@@ -71,6 +71,8 @@ export interface MatchRobotSnapshot {
   respawnTotalSeconds: number;
   invulnerableSeconds: number;
   weaknessRemainingSeconds: number;
+  /** Free respawn keeps weakness active until a valid RFID card. Its positive value is not a timer. */
+  readBarRespawn?: boolean;
   fireLockRemainingSeconds: number;
   isAlive: boolean;
   isOnline: boolean;
@@ -97,6 +99,8 @@ export interface MatchRobotSnapshot {
   penaltyOffenderId?: number;
   /** Last sampled projectile muzzle speed (m/s) fired by this robot; 0 / omitted when unfired or after reset. */
   lastShotSpeedMps?: number;
+  /** Resolved from the viewed robot's launcher capability and the 2027 seat rules. */
+  launcherCaliberMm?: 17 | 42;
   inSupplyZone: boolean;
   damageDealt: number;
   kills: number;
@@ -126,6 +130,7 @@ export interface MatchRobotSnapshot {
     remainingSeconds: number;
     totalSeconds: number;
     sourceCode?: number;
+    outpostSide?: 'red' | 'blue';
     isSustainedActive?: boolean;
   }>;
 }
@@ -318,7 +323,6 @@ export interface SensorsBridgeStatus {
   cameraWidth: number;
   cameraHeight: number;
   cameraFps: number;
-  cameraSource: 'threejs-stream' | 'render-shm';
   cameraBandwidthMbps: number;
   cdcSerialAttached: boolean;
   mid360UdpEnabled: boolean;

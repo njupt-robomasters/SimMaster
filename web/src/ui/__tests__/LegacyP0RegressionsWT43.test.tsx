@@ -8,6 +8,7 @@ import {
   type MatchSnapshot,
 } from '@/contracts';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
+import { McuHilClient } from '@/app/runtime/McuHilClient';
 import { I18nProvider } from '@/i18n';
 import { InputAdapter } from '@/input';
 import { resolveRobotLedState } from '@/sim/sessionFrameAssembler';
@@ -528,7 +529,7 @@ describe('WT-43 Legacy P0 & P1 Regressions Suite', () => {
 
       const startHilSpy = vi.fn().mockResolvedValue({ running: true });
       const updateConfigSpy = vi.fn().mockReturnValue(true);
-      vi.spyOn(simMasterRuntime.engineBridge, 'isMcuHilActive').mockReturnValue(true);
+      vi.spyOn(McuHilClient.prototype, 'isMcuHilActive').mockReturnValue(true);
       vi.spyOn(simMasterRuntime.localEngine, 'isConnected').mockReturnValue(true);
       vi.spyOn(simMasterRuntime.localEngine, 'mcuStartHil').mockImplementation(startHilSpy);
       vi.spyOn(simMasterRuntime.localEngine, 'sendMcuUpdateConfig').mockImplementation(updateConfigSpy);

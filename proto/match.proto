@@ -37,7 +37,7 @@ message RobotMatchStatus {
   uint32 level = 7;
   reserved 8, 9;
   double current_heat = 12;
-  double cooling = 13;
+  double cooling = 13; // Base rate. Apply the transmitted buffs exactly once.
   int32 reserve = 14;
   int32 experience = 15;
   bool online = 16;
@@ -89,8 +89,22 @@ message RobotMatchStatus {
   bool custom_override = 62;
   uint32 chassis_power_limit_watts = 63;
   optional int32 custom_cooling_rate = 64;
+  uint32 respawn_count = 65;
+  // During a buyback, field 63 is the effective limit capped at 200 W.
+  uint32 base_chassis_power_limit_watts = 66;
+  TerrainSyncState terrain = 67;
   uint32 rfid_mask_1 = 10;
   uint32 rfid_mask_2 = 11;
+}
+
+// Only sent for robots with a claimed award, active RFID card, crossing or cooldown.
+message TerrainSyncState {
+  uint32 awards = 1; // Bits 0..3: road, high ground, tunnel and sniper point.
+  sint32 last_card = 2; // Signed (route * 16 + zone kind), zero for no card.
+  sint32 start_card = 3;
+  double elapsed = 4; // Seconds since the crossing began.
+  bool middle = 5;
+  double road_cooldown = 6; // Remaining seconds, independent of the local clock.
 }
 
 message TeamStats {
@@ -106,6 +120,7 @@ message TeamStats {
   optional double dart_window_seconds = 10; // Absent while closed, zero when the open gate's window has elapsed.
   optional int32 minimum_base_hp = 11; // Lowest HP this round. An absent value falls back to the current HP.
   double control_remainder = 12; // Fraction not included in the integer scoreboard, retained across host migration.
+  uint32 compensation_steps = 13; // Comeback tiers already credited this round, even if the lead changes.
 }
 
 message ZoneState {
@@ -166,6 +181,7 @@ message MatchTick {
   int32 red_fortress_spent = 50;
   int32 blue_fortress_spent = 51;
   PowerRuneTick rune = 52;
+  double heat_accumulator = 53; // Seconds accrued toward the next 10 Hz cooling step.
 }
 
 message PowerRuneTick {
@@ -209,6 +225,8 @@ message RobotBuffSnapshot {
   float total_duration_seconds = 6;
   bool sustained_active = 7;
   uint32 outpost_side = 8; // 0 unspecified, 1 red half, 2 blue half. Identifies which tower grants healing during RFID grace.
+  uint32 source_id = 9; // Specific buff origin within source_code. See refereeTerrainSync.ts.
+  string custom_source = 10; // Used only for a non-standard origin.
 }
 
 message TerritoryControlState {

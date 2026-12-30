@@ -250,7 +250,7 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
         await server.StartAsync();
 
         using var ws = new ClientWebSocket();
-        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(ws, "h1", "engine.hello", new EngineHelloPayload(1, "0.13.0", "hil-ctrl", "browser", "HIL Test"));
         var welcome = (await ReceiveTypeAsync(ws, "engine.welcome")).Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
         Assert.Empty(welcome.Capabilities.AvailableMcuBackends);
@@ -299,18 +299,19 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
         await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
     }
 
-    [Fact]
+    [StagedMcuFact("renode"), Trait("Category", "DualMcu")]
     public async Task EngineSessionHost_RealRenodeMcuHil_EndToEndLockstepAnd60HzPoseStream()
     {
         Directory.CreateDirectory(_tempRoot);
         var repoRoot = TestPaths.FindRepoRoot();
 
-        // Auto-discover complete Renode runtime (including sibling SimMaster/build/<platform>/out/runtime/renode).
         var options = new EngineCliOptions
         {
             Port = 0,
+            RenodeDir = TestPaths.StagedRuntimes().Find("renode"),
             AssetsDir = Path.Combine(repoRoot, "assets"),
-            ConfigDir = Path.Combine(_tempRoot, "config"),
+            // Renode extracts a native CPU library for each board under this session.
+            ConfigDir = Path.Combine(_tempRoot, "中文 配置"),
             LogDir = Path.Combine(_tempRoot, "logs"),
             LoopbackOnly = true
         };
@@ -319,14 +320,10 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
         await server.StartAsync();
 
         using var ws = new ClientWebSocket();
-        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(ws, "h-real", "engine.hello", new EngineHelloPayload(1, "0.13.0", "hil-real", "browser", "Real HIL"));
         var welcome = (await ReceiveTypeAsync(ws, "engine.welcome")).Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
-        if (!welcome.Capabilities.AvailableMcuBackends.Contains("renode"))
-        {
-            output.WriteLine("Skipping live Renode lockstep check: no portable Renode runtime on host.");
-            return;
-        }
+        Assert.Contains("renode", welcome.Capabilities.AvailableMcuBackends);
 
         // Start real single-robot MCU HIL (wheel_leg with factory up.elf + down.elf on lab_flat)
         await SendEnvelopeAsync(ws, "start-real", "mcu.startHil", new McuStartHilPayload(
@@ -336,16 +333,13 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
             PublishHz: 60,
             Backend: "renode"));
 
-        var startResp = (await ReceiveTypeAsync(ws, "mcu.hilStatus", e => e.Id == "start-real", timeoutSec: 15))
+        var startResp = (await ReceiveTypeAsync(ws, "mcu.hilStatus", e => e.Id == "start-real", timeoutSec: 60))
             .Payload.Deserialize<McuHilStatusDto>(EngineJson.Options)!;
-        if (!startResp.Running && startResp.Error is not null && startResp.Error.Contains(".repl", StringComparison.OrdinalIgnoreCase))
-        {
-            output.WriteLine($"Skipping live Renode check (bare Renode without plugin repl): {startResp.Error}");
-            return;
-        }
-
         Assert.True(startResp.Running, $"Expected real MCU HIL to start cleanly, got error: {startResp.Error}");
         Assert.Equal("renode", startResp.Backend);
+        Assert.Equal(2, startResp.Boards.Count);
+        Assert.NotEqual(startResp.Boards[0].BoardId, startResp.Boards[1].BoardId);
+        Assert.All(startResp.Boards, board => Assert.True(board.Running, board.BoardId));
         Assert.NotNull(server.Session.ActiveHilWorld);
         Assert.NotNull(server.Session.ActiveMcuSimulation);
 
@@ -356,7 +350,12 @@ public sealed class PhysicsCrossEndParityTests(ITestOutputHelper output) : IDisp
         ]));
         await SendEnvelopeAsync(ws, null, "mcu.vt13", new McuVt13Payload(Mode: 1, LeftY: 0.1f));
 
-        // Receive real 60 Hz mcu.hilPose frame once McuSimulation has stepped past t=0
+        // A 60 Hz pose can already be queued before these fire-and-forget messages
+        // reach the server. The same WebSocket dispatches envelopes in order, so
+        // consume through the matching pong before checking the next physics frame.
+        await SendEnvelopeAsync(ws, "hil-sync", "engine.ping", new { });
+        await ReceiveTypeAsync(ws, "engine.pong", e => e.Id == "hil-sync");
+
         var poseEnv = await ReceiveTypeAsync(ws, "mcu.hilPose", e =>
             e.Payload.TryGetProperty("running", out var r) && r.GetBoolean()
             && e.Payload.TryGetProperty("simTimeSec", out var t) && t.GetDouble() > 0.01,

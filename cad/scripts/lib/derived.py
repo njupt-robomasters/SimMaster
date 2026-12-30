@@ -505,6 +505,14 @@ def export_arena_physics_3v3(assets_dir: Path):
         solid('lintel', .27, [(2.325,-3.86), (2.675,-3.86), (2.675,-3.06), (2.325,-3.06)], .25)
         for i, y in enumerate((-3.94, -3.06)):
             solid(f'jamb_{i}', .27, [(2.325,y), (2.675,y), (2.675,y+.08), (2.325,y+.08)])
+        # The 60 mm chamfers run outwards from each jamb onto the 200 mm deck.
+        # Rotate the slope as well as the footprint on the opposite half of the field.
+        for i, (edge, slope) in enumerate(((-3.94, 1), (-2.98, -1))):
+            outer = edge - slope * .06
+            footprint = shapely.Polygon(np.array([(2.325, edge), (2.675, edge),
+                                                 (2.675, outer), (2.325, outer)]) * sign)
+            add_surface(asset, wb, f'{team}_shoulder_{i}', footprint,
+                        (0, sign * slope, .27 - slope * edge), (0, 0, .2))
         solid('supply', .403, [(5.3,-4), (5.95,-4), (6,-3.95), (6,-3.6),
                                (5.95,-3.55), (5.3,-3.55), (5.25,-3.6), (5.25,-3.95)])
 

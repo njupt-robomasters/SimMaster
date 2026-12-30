@@ -81,6 +81,8 @@ class MockPeripheralsSocket implements EngineWebSocketLike {
         type: 'engine.welcome',
         payload: {
           protocolVersion: 1,
+          engineApiVersion: 2,
+          hostMode: 'desktop-embedded' as const,
           engineVersion: '0.13.0',
           enginePid: 1001,
           osPlatform: 'windows',
@@ -107,11 +109,8 @@ class MockPeripheralsSocket implements EngineWebSocketLike {
           render: {
             available: false,
             running: false,
-            shmName: '',
             width: 1280,
             height: 720,
-            backendName: 'Render',
-            activeGpu: '',
           },
           sensors: makeStatus({
             enabled: false,

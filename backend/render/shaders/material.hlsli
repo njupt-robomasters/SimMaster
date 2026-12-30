@@ -86,7 +86,7 @@ float4 robotSurface(float3 local, out float roughness) {
     uint group = uint(animation.z);
     float4 finish = robotFinish(group, roughness);
     bool carbon = group == 1u && dynamicLightMeta.y < .5;
-    bool brushed = group == 2u && dynamicLightMeta.z > .5;
+    bool brushed = rawRobotMetal(group);
     // Object-space textile coordinates stay attached to moving links. Fade at the Nyquist limit.
     float2 uv = local.xy + local.z * float2(.68, -.72);
     float2 cell = uv * (carbon ? 385. : brushed ? 1800. : 895.);
@@ -150,10 +150,10 @@ void finishSurface(float3 local, inout float4 base, inout float4 normal) {
             normal.w -= .064 * twill;
         } else {
             // Long tool marks along the machining axis, softer on anodised aluminium.
-            bool metal = group == 2u;
+            bool metal = group != 1u;
             float3 scale = metal ? float3(65., 880., 660.) : float3(650., 650., 650.);
             float grain = surfaceGrain(local * scale);
-            float contrast = metal ? (dynamicLightMeta.z > .5 ? 1. : .78) : .55;
+            float contrast = metal ? (rawRobotMetal(group) ? 1. : .78) : .55;
             base.rgb *= 1. + .17 * grain * contrast;
             normal.w += .069 * grain * contrast;
         }
@@ -230,8 +230,8 @@ float3 infiniteLabGridAlbedo(float2 worldXZ, float3 eyePos, out float roughOut) 
 // albedo and GGX roughness before the finest period falls below two pixels.
 void filterRobotFinish(float3 local, inout float4 base, inout float roughness) {
     uint group = uint(animation.z);
-    float frequency = group == 2u ? (dynamicLightMeta.z > .5 ? 1800. : 895.)
-                                 : (dynamicLightMeta.y < .5 ? 385. : 895.);
+    bool carbon = group == 1u && dynamicLightMeta.y < .5;
+    float frequency = carbon ? 385. : rawRobotMetal(group) ? 1800. : 895.;
     float3 span = fwidth(local) * frequency;
     float fade = smoothstep(.15, .50, max(span.x, max(span.y, span.z)));
     float meanRoughness;

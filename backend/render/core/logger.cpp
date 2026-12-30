@@ -1,6 +1,8 @@
 #include "logger.hpp"
+#include "json.hpp"
+#include <cstdlib>
 #include "app_version.hpp"
-#include "platform/platform.hpp"
+#include "platform/host.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -96,21 +98,15 @@ void RollingLogger::configure(const std::filesystem::path &logDir, LogLevel leve
     }
 }
 
-namespace {
-std::string graphicsField(std::string text) {
-    if (text.size() > 192) text = "gpu=see-handshake driver=see-handshake";
-    text.resize(192, ' ');
-    return text;
-}
-} // namespace
-
 void RollingLogger::setGraphicsInfo(const std::string &name, const std::string &driver) {
     std::lock_guard lock(mutex_);
     graphics_ = "gpu=" + name + " driver=" + driver;
+    if (std::getenv("SIMMASTER_RENDER_NONCE"))
+        std::cerr << "SIMMASTER_GRAPHICS " << json::stringify(json::Object{{"gpu", name}, {"driver", driver}}) << '\n';
     if (stream_.is_open()) {
-        stream_.seekp(graphicsOffset_);
-        stream_ << graphicsField(graphics_);
-        stream_.seekp(0, std::ios::end);
+        const auto line = formatTimestamp(false) + " INFO  [RENDER] " + graphics_ + "\n";
+        stream_ << line;
+        currentBytes_ += line.size();
     }
 }
 
@@ -219,8 +215,7 @@ void RollingLogger::ensureWriterLocked(size_t incomingBytes) {
     } while (true);
     stream_.open(activeFile_, std::ios::binary | std::ios::out);
     const std::string prefix = formatTimestamp(false) + " INFO  [RENDER] os=" RENDER_OS " ";
-    graphicsOffset_ = static_cast<std::streamoff>(prefix.size());
-    const std::string header = prefix + graphicsField(graphics_) + " version=" + kAppVersion + "\n";
+    const std::string header = prefix + "version=" + kAppVersion + (graphics_.empty() ? "" : " " + graphics_) + "\n";
     stream_ << header;
     currentBytes_ = header.size();
 }

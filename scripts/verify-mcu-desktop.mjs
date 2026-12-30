@@ -103,7 +103,11 @@ function observe(event) {
   if (method === 'Runtime.consoleAPICalled' && params.type === 'error') {
     report.errors.push(params.args.map(arg => arg.value ?? arg.description).join(' '));
   }
-  if (values.renderer === 'render-shm' && params?.response?.opcode === 1) observeNativeRender(native, params.response.payloadData);
+  if (values.renderer === 'render-shm') {
+    if (method === 'Network.webSocketClosed') observeNativeRender(native, null, params.requestId);
+    else if ((method === 'Network.webSocketFrameSent' || method === 'Network.webSocketFrameReceived') &&
+             params.response.opcode === 1) observeNativeRender(native, params.response.payloadData, params.requestId);
+  }
   if (method === 'Network.webSocketFrameSent' && params.response.opcode === 1 &&
       params.response.payloadData.includes('"mcu.')) {
     const { type, payload } = JSON.parse(params.response.payloadData);

@@ -1,0 +1,363 @@
+import { DEFAULT_WEB_CAPABILITIES, LOCAL_ENGINE_PROTOCOL_VERSION, type EngineCapabilities } from '@/contracts';
+import { resolveLanguagePreference } from '@/i18n';
+import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
+import { offlineLogger } from '@/logging';
+import type { LocalEngineClient } from '@/net';
+import { selectSessionMcuBackend, useAppStore } from '@/store';
+import type { ExtendedDesktopBridge } from './EngineContext';
+import type { EngineContext } from './EngineContext';
+import type { McuHilClient } from './McuHilClient';
+import type { SensorsClient } from './SensorsClient';
+import type { EngineConnection } from './EngineConnection';
+import type { ShellBridge } from './ShellBridge';
+import type { GpuSelection } from './GpuSelection';
+import type { NativeRenderClient } from './NativeRenderClient';
+import type { EngineDiagnostics } from './EngineDiagnostics';
+
+export class EngineBindings {
+  constructor(
+    private readonly context: EngineContext,
+    private readonly desktop: ShellBridge,
+    private readonly gpu: GpuSelection,
+    private readonly connection: EngineConnection,
+    private readonly sensors: SensorsClient,
+    private readonly render: NativeRenderClient,
+    private readonly diagnostics: EngineDiagnostics,
+    private readonly hil: McuHilClient,
+  ) {}
+
+  private cleanupFns: Array<() => void> = [];
+  private wasEngineConnected = false;
+  private wslListFetchedForConnection = false;
+  private bound = false;
+
+  bind(): void {
+    if (this.bound) return;
+    this.bound = true;
+    this.context.disposed = false;
+    this.render.bind();
+
+    const store = useAppStore.getState();
+    store.registerCommands({
+      launchLocalEngine: () => this.desktop.launchLocalEngine(),
+      switchToDesktop: () => this.desktop.switchToDesktop(),
+      wakeupLocalEngine: () => this.desktop.wakeupLocalEngine(),
+      reclaimFromDesktop: () => this.desktop.reclaimFromDesktop(),
+      cancelDesktopHandoff: () => this.desktop.cancelDesktopHandoff(),
+      checkDesktopUpdates: () => this.desktop.checkDesktopUpdates(),
+      downloadAndInstallDesktopUpdate: () => this.desktop.downloadAndInstallDesktopUpdate(),
+      openDesktopManualDownload: (url) => this.desktop.openManualDownload(url),
+      restartDesktopForGpuChange: () => this.gpu.restartDesktopForGpuChange(),
+    });
+
+    // 1. Desktop shell capability detection, GPU preference, updater & deep links
+    if (this.context.shell.isElectron()) {
+      store.setCapabilities({
+        ...DEFAULT_WEB_CAPABILITIES,
+        ...store.capabilities,
+        isElectronShell: true,
+        hasWebGpu: this.context.shell.hasWebGpu(),
+        isSecureContext: this.context.shell.isSecureContext(),
+      });
+
+      const unsubDeepLink = this.context.shell.subscribeDeepLinks((dl) => {
+        offlineLogger.info('DESKTOP', 'Deep link received');
+        const rawCode = dl.params?.code ?? (dl as unknown as { code?: string | null }).code ?? '';
+        const normalizedCode = rawCode.trim().toUpperCase();
+        if (dl.action === 'join' && normalizedCode) {
+          useAppStore.getState().requestMultiplayerEntry();
+          this.context.onDeepLinkJoinCode?.(normalizedCode);
+        }
+      });
+      if (unsubDeepLink) this.cleanupFns.push(unsubDeepLink);
+
+      const rawBridge = this.context.shell.getBridge() as ExtendedDesktopBridge | undefined;
+      if (rawBridge?.onUpdateState) {
+        const unsubUpdate = rawBridge.onUpdateState((nextState) => {
+          if (this.context.disposed || !nextState) return;
+          this.desktop.applyDesktopUpdateStateFromShell(nextState);
+        });
+        this.cleanupFns.push(unsubUpdate);
+      }
+      if (rawBridge?.getUpdateState) {
+        void rawBridge
+          .getUpdateState()
+          .then((initialState) => {
+            if (this.context.disposed || !initialState) return;
+            this.desktop.applyDesktopUpdateStateFromShell(initialState);
+          })
+          .catch(() => {});
+      }
+      if (rawBridge?.onEngineEndpoint) {
+        const unsubEndpoint = rawBridge.onEngineEndpoint(ep => this.connection.onEndpoint(ep));
+        this.cleanupFns.push(unsubEndpoint);
+      }
+      // Flush any cold-start deep links, handoffs, and update state only AFTER listeners are registered.
+      rawBridge?.notifyRendererReady?.();
+    }
+
+    this.gpu.bind();
+
+    // 2. LocalEngineClient welcome & disconnect lifecycle
+    const unsubEngine = this.context.localEngine.subscribe((snap) => {
+      const s = useAppStore.getState();
+      if (snap.lastError === 'ENGINE_UPGRADE_REQUIRED') {
+        if (s.desktopHandoffState.status === 'requesting' || s.desktopHandoffState.status === 'not-installed-fallback') this.desktop.reclaimFromDesktop();
+        this.connection.clearRetryTimer();
+        s.pushToast('warning', resolveLanguagePreference(s.language) === 'en-US' ? 'Update the local engine' : '请升级本地引擎', 4500, 'engine:api');
+      }
+      if (snap.status === 'connected') {
+        this.connection.clearRetryTimer();
+        if (!this.wasEngineConnected) {
+          s.dismissToastByKey('engine:api');
+          this.wasEngineConnected = true;
+          this.context.engineConnectionSeq += 1;
+          this.sensors.wslListResolvedForConnection = false;
+          this.sensors.autoMountedVisionLidarKey = null;
+          this.sensors.autoMountedSerialKey = null;
+          const mergedCaps: EngineCapabilities = {
+            ...snap.capabilities,
+            isElectronShell: this.context.shell.isElectron() || snap.capabilities.isElectronShell,
+            hasWebGpu: this.context.shell.hasWebGpu(),
+            isSecureContext: this.context.shell.isSecureContext(),
+          };
+          s.applyEngineWelcome({
+            protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+            engineVersion: snap.engineVersion ?? '',
+            engineApiVersion: snap.engineApiVersion ?? 0,
+            hostMode: snap.hostMode ?? 'standalone',
+            enginePid: snap.enginePid ?? 0,
+            osPlatform: snap.osPlatform ?? 'windows',
+            ...(snap.systemUserName ? { systemUserName: snap.systemUserName } : {}),
+            capabilities: mergedCaps,
+            lease: snap.lease,
+            gpus: snap.gpus,
+            render: snap.render ?? { available: false, running: false, width: 0, height: 0 },
+            sensors: snap.sensors ?? s.sensorsStatus,
+            mcuBoards: snap.mcuBoards,
+          });
+          if (snap.sensors) {
+            this.sensors.syncCameraLiveSettingsFromEngine(snap.sensors);
+          }
+          if (mergedCaps.canUseNativeRender && snap.lease.isSelfActiveController) {
+            void this.render.restoreNativeRender();
+          }
+          offlineLogger.updateEnvironment({ sessionMode: 'local-engine' });
+          this.diagnostics.syncLogPolicyToEngine();
+          if (snap.hostMode === 'standalone') {
+            if (s.desktopHandoffState.status === 'requesting' || s.desktopHandoffState.status === 'not-installed-fallback') this.desktop.reclaimFromDesktop();
+          }
+          if (!this.wslListFetchedForConnection) {
+            this.wslListFetchedForConnection = true;
+            void this.sensors.refreshWslDistros();
+          }
+          this.hil.reconcileMcuHilLifecycle();
+          this.sensors.reconcileSavedPeripheralsAutoMount();
+        } else if (
+          snap.lease.leaseEpoch !== s.lease.leaseEpoch ||
+          snap.lease.activeControllerClientId !== s.lease.activeControllerClientId ||
+          snap.lease.isSelfActiveController !== s.lease.isSelfActiveController ||
+          snap.lease.connectedClientsCount !== s.lease.connectedClientsCount
+        ) {
+          s.setLease(snap.lease);
+          if (snap.lease.isSelfActiveController && !s.lease.isSelfActiveController) {
+            this.diagnostics.syncLogPolicyToEngine();
+            if (snap.capabilities.canUseNativeRender) void this.render.restoreNativeRender();
+          }
+        }
+      } else if (snap.status === 'disconnected') {
+        const wasPreviouslyConnected = this.wasEngineConnected;
+        this.wasEngineConnected = false;
+        this.hil.scopeSubscribed = false;
+        this.wslListFetchedForConnection = false;
+        this.sensors.wslListResolvedForConnection = false;
+        this.sensors.autoMountedVisionLidarKey = null;
+        this.sensors.autoMountedSerialKey = null;
+        this.hil.hilSyncSeq++;
+        this.hil.hilStartPending = false;
+        this.hil.activeHilKey = null;
+        this.hil.clearMcuConfigDebounceTimer();
+        this.hil.lastPropSyncMs = 0;
+        this.hil.lastRefereeSyncMs = 0;
+        this.hil.lastSyncedRefereeStage = null;
+        this.hil.lastSyncedRefereeResetSeq = null;
+        this.sensors.lastAppliedCameraLiveRevision = 0;
+        this.sensors.lastAppliedCameraLiveSignature = '';
+        if (s.capabilities.localEngineConnected) {
+          s.clearLocalEngineConnection();
+          offlineLogger.updateEnvironment({ sessionMode: 'web-local' });
+        }
+        if (!this.context.disposed && this.context.shell.isElectron()) {
+          if (this.connection.pending !== null) {
+            this.connection.schedulePendingReadyEndpointDrain();
+          } else if (wasPreviouslyConnected) {
+            this.connection.scheduleElectronReconnectAfterDisconnect();
+          }
+        }
+      }
+    });
+    this.cleanupFns.push(unsubEngine);
+
+    // 3. Engine state pushes (MCU telemetry, sensors, native adapter discovery)
+    const unsubPush = this.context.localEngine.onStatePush((push) => {
+      const s = useAppStore.getState();
+      if (push.systemUserName) s.setDesktopSystemUsername(push.systemUserName);
+      if (push.mcuBoards) s.setMcuBoards(push.mcuBoards);
+      if (push.sensors) {
+        s.setSensorsStatus(push.sensors);
+        this.sensors.syncCameraLiveSettingsFromEngine(push.sensors);
+      }
+      // An engine may host two renderers during handoff. Only the v2 stream owns its viewport.
+      if (push.render) {
+        const { available, adapterDetails, error } = push.render;
+        if (s.activeRenderBackendId !== 'render-shm' && !s.renderStarting) {
+          s.setRenderStatus({ ...s.renderStatus, available, adapterDetails, error });
+        } else if (adapterDetails?.length && !s.renderStatus.adapterDetails?.length) {
+          // Discovery can finish before session.ready while the first shader compiles.
+          s.setRenderStatus({ ...s.renderStatus, adapterDetails });
+        }
+      }
+    });
+    this.cleanupFns.push(unsubPush);
+
+    // 4. Live MCU HIL status notifications
+    const unsubHilStatus = this.context.localEngine.onMcuHilStatus((status) => {
+      // An earlier stop may arrive while the same seat is starting again. Only the
+      // matching start request can settle that transition.
+      if (this.hil.hilStartPending && status.phase !== 'starting') return;
+      this.hil.applyMcuHilStatusToRuntime(status);
+    });
+    this.cleanupFns.push(unsubHilStatus);
+
+    // 5. Subscribe to store controlSource / robot / profile / arena / connection / referee state
+    const unsubStore = useAppStore.subscribe((state, prevState) => {
+      if (this.context.disposed) return;
+      const hilInputsChanged =
+        state.controlSource !== prevState.controlSource ||
+        state.screen !== prevState.screen ||
+        state.selectedTeam !== prevState.selectedTeam ||
+        state.selectedRobotId !== prevState.selectedRobotId ||
+        state.selectedProfileId !== prevState.selectedProfileId ||
+        state.arenaId !== prevState.arenaId ||
+        state.capabilities.localEngineConnected !== prevState.capabilities.localEngineConnected ||
+        state.mcuBackend !== prevState.mcuBackend ||
+        (state.mcuRuntime.phase === 'starting' && !state.mcuRuntime.backend &&
+          selectSessionMcuBackend(state) !== selectSessionMcuBackend(prevState)) ||
+        state.capabilities.availableMcuBackends.length !== prevState.capabilities.availableMcuBackends.length ||
+        state.lease.isSelfActiveController !== prevState.lease.isSelfActiveController;
+
+      if (hilInputsChanged) {
+        this.hil.reconcileMcuHilLifecycle();
+      }
+
+      if (!hilInputsChanged && state.openOverlays.oscilloscope !== prevState.openOverlays.oscilloscope) {
+        this.hil.syncScopeSubscription();
+      }
+
+      const sensorsAutoMountInputsChanged =
+        hilInputsChanged ||
+        state.capabilities.canBridgeWslSensors !== prevState.capabilities.canBridgeWslSensors ||
+        state.mcuRuntime.phase !== prevState.mcuRuntime.phase;
+      if (sensorsAutoMountInputsChanged) {
+        this.sensors.reconcileSavedPeripheralsAutoMount();
+      }
+
+      if (
+        this.hil.isMcuHilActive() &&
+        state.matchSnapshot &&
+        state.matchSnapshot !== prevState.matchSnapshot
+      ) {
+        const forceSync =
+          state.matchSnapshot.stage !== this.hil.lastSyncedRefereeStage ||
+          state.matchSnapshot.resetSequence !== this.hil.lastSyncedRefereeResetSeq;
+        this.hil.syncRefereeSnapshot(state.matchSnapshot, forceSync);
+      }
+    });
+    this.cleanupFns.push(unsubStore);
+  }
+
+  async requestControlTakeover(): Promise<void> {
+    try {
+      await this.context.localEngine.requestTakeover('User requested seamless takeover');
+      useAppStore
+        .getState()
+        .pushToast('success', '已无缝接管桌面端会话', 3200, 'engine:takeover');
+    } catch (err) {
+      useAppStore
+        .getState()
+        .pushToast('error', `接管失败：${localizeRuntimeError(err, '请稍后重试')}`, 4200, 'engine:takeover');
+    }
+  }
+
+  sendPlayerAction(action: string, amount?: number, robotId?: number): boolean {
+    if (!this.context.localEngine.isConnected()) return false;
+    const resolvedRobotId = robotId ?? useAppStore.getState().selectedRobotId;
+    const spawnPose =
+      action === 'return-to-spawn' && resolvedRobotId > 0
+        ? this.context.resolveSpawnPoseFn?.(resolvedRobotId) ?? null
+        : null;
+    return this.context.localEngine.sendPlayerAction(action, amount, robotId, spawnPose);
+  }
+
+  sendRefereeCommand(action: string, targetId?: number, value?: number): boolean {
+    if (!this.context.localEngine.isConnected()) return false;
+    const normalized = action.trim().toLowerCase();
+    const isSpawnReset =
+      normalized === 'reset' ||
+      normalized === 'reset_match' ||
+      normalized === 'reset-match' ||
+      normalized === 'reset_robot' ||
+      normalized === 'reset-robot' ||
+      normalized === 'teleport_spawn' ||
+      normalized === 'teleport-spawn';
+    const localRobotId = useAppStore.getState().selectedRobotId;
+    const spawnRobotId =
+      normalized === 'reset' || normalized === 'reset_match' || normalized === 'reset-match'
+        ? localRobotId
+        : (targetId ?? localRobotId);
+    const spawnPose =
+      isSpawnReset && spawnRobotId > 0
+        ? this.context.resolveSpawnPoseFn?.(spawnRobotId) ?? null
+        : null;
+    return this.context.localEngine.sendRefereeCommand(action, targetId, value, spawnPose);
+  }
+
+  dispose(): void {
+    this.context.disposed = true;
+    this.hil.syncScopeSubscription();
+    this.hil.scopeSubscribed = false;
+    this.wasEngineConnected = false;
+    this.connection.clearEndpoint();
+    this.connection.pendingReadyDrainScheduled = false;
+    this.connection.reconnectAfterDisconnectScheduled = false;
+    this.gpu.dispose();
+    this.hil.activeHilKey = null;
+    this.wslListFetchedForConnection = false;
+    this.sensors.wslListResolvedForConnection = false;
+    this.sensors.autoMountedVisionLidarKey = null;
+    this.sensors.autoMountedSerialKey = null;
+    this.desktop.parkedAudioByHandoff = false;
+    this.render.dispose();
+    this.desktop.manualUpdateCheckInFlight = false;
+    this.sensors.lastAppliedCameraLiveRevision = 0;
+    this.sensors.lastAppliedCameraLiveSignature = '';
+    this.sensors.sensorConfigSeq = { serial: 0, camera: 0, mid360: 0 };
+    useAppStore.getState().clearSensorsPending();
+    this.connection.clearRetryTimer();
+    this.desktop.clearHandoffTimeoutTimer();
+    this.hil.clearMcuConfigDebounceTimer();
+    for (const cancel of Array.from(this.connection.activeEnsureCancels)) {
+      cancel();
+    }
+    this.connection.activeEnsureCancels.clear();
+    const fns = this.cleanupFns.splice(0);
+    for (const fn of fns) {
+      try {
+        fn();
+      } catch {
+        // ignore listener cleanup errors
+      }
+    }
+    this.bound = false;
+  }
+}

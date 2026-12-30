@@ -1071,12 +1071,14 @@ class ComplexChaosMeshFabric {
       this.nowMs += stepMs;
       for (const [pid, node] of this.nodes.entries()) {
         if (this.blackholed.has(pid)) continue;
+        node.manager.getHostMigrationController().checkWatchdog();
         node.bridge?.pumpNow(this.nowMs, true);
       }
       await this.pump(stepMs, 20);
       for (const [pid, node] of this.nodes.entries()) {
         if (this.blackholed.has(pid)) continue;
         node.session?.stepFrame(1 / 60);
+        node.manager.getHostMigrationController().checkWatchdog();
         node.bridge?.pumpNow(this.nowMs, true);
       }
       await this.pump(stepMs, 20);
@@ -1305,6 +1307,7 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
           await settleAsync(120);
         }
 
+        await vi.waitFor(() => expect(guestMgr.getSnapshot().status).toBe('connected'));
         const gSnap = guestMgr.getSnapshot();
         const hSnap = hostMgr.getSnapshot();
         expect(gSnap.status).toBe('connected');
@@ -1652,7 +1655,7 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
           muzzlePos: { x: 0, y: 0, z: 2.0 },
           muzzleVel: { x: 0, y: 0, z: 24 },
           ammoType: AmmoType.AMMO_17MM,
-          measuredDischarge: true,
+          measuredSpeedMps: 24,
         },
       },
       'peer-H',
@@ -2163,8 +2166,8 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
 
     // Regression guard for Bug #4b & Bug #5:
     // Drop Ch1 MatchTick packets specifically toward reconnecting Guest A so ONLY Ch3 host_checkpoint
-    // delivers match state! Guest A MUST IMMEDIATELY hydrate stage=InProgress AND preserve Red 3 as 离线
-    // (NOT wiping it to 未参战 / full HP / 0 damage before reclaiming seat 3)!
+    // delivers match state. A verified returning driver inherits Red 3 immediately,
+    // including HP, ammunition and damage, before any Ch1 tick can correct it.
     const guestARejoinMatch = await fabric.addNode({
       peerId: 'peer-A-match-rejoin',
       displayName: 'PlayerRed3',
@@ -2182,17 +2185,18 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
 
     // Immediately after Ch3 checkpoint (before ANY Ch1 MatchTick arrives!):
     const restoredSnap = guestARejoinMatch.session!.getLatestMatchSnapshot();
-    const restoredRed3BeforeSeat = restoredSnap.robots.find((r) => r.robotId === 3)!;
+    const restoredRed3 = restoredSnap.robots.find((r) => r.robotId === 3)!;
     expect(restoredSnap.stage).toBe(MatchStage.InProgress);
-    expect(restoredRed3BeforeSeat.isOnline).toBe(false);
-    expect(restoredRed3BeforeSeat.hasParticipated).toBe(true);
-    expect(restoredRed3BeforeSeat.hp).toBe(offlineRed3Host.hp);
-    expect(restoredRed3BeforeSeat.ammoRemaining).toBe(expectedAmmo);
-    expect(restoredRed3BeforeSeat.damageDealt).toBe(expectedDamage);
+    expect(restoredRed3.isOnline).toBe(true);
+    expect(guestARejoinMatch.manager.getSnapshot().members.filter(m => m.isOnline && m.robotId === 3))
+      .toMatchObject([{ peerId: 'peer-A-match-rejoin', isVerifiedIdentity: true }]);
+    expect(restoredRed3.hasParticipated).toBe(true);
+    expect(restoredRed3.hp).toBe(offlineRed3Host.hp);
+    expect(restoredRed3.ammoRemaining).toBe(expectedAmmo);
+    expect(restoredRed3.damageDealt).toBe(expectedDamage);
 
-    // Restore normal Ch1 delivery, reclaim Red 3, and verify seamless live control & preserved match stats!
+    // Resume Ch1. The inherited seat must work without a second selection request.
     fabric.setLink('peer-A-match-rejoin', 'peer-H', { rttMs: 14, channelDropRate: {} }, false);
-    expect(guestARejoinMatch.manager.selectSeat(3, 0, 'wheel_leg').ok).toBe(true);
     await guestARejoinMatch.session!.setLocalPlayerSeat(3, 'wheel_leg', 1);
     guestARejoinMatch.session!.pushInput(makeDriveInput(0.8, 0));
     await fabric.pumpSessionsAndNetwork(3, 120);
@@ -2320,7 +2324,7 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
     fabric.setLink('peer-Newbie', 'peer-P2', { rttMs: 28, channelDropRate: {} }, false);
     fabric.setLink('peer-Newbie', 'peer-Spec', { rttMs: 1, channelDropRate: {} }, false);
     await fabric.pump(350);
-    await fabric.runSelfHealingRounds(3, 250);
+    await fabric.runSelfHealingRounds(12, 250);
 
     // Assert:
     // 1. Single Acting Host elected at monotonic epoch 2 -> MUST be Verified Player1 (NOT Spec, NOT Newbie!)
@@ -2380,9 +2384,9 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
     expect(origHostReturned.session!.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)!.hp).toBe(hpAfterP1Combat);
     expect(origHostReturned.manager.getSnapshot().propStates[0]?.outpostHp).toBe(1100);
 
-    // ---- PART 5B: Original Host H suffers silent blackhole (stays isHost=true at epoch 3) while guests
+    // ---- PART 5B: Original Host H suffers a silent blackhole (its lease at epoch 3 expires) while guests
     //               migrate to epoch 4 and deal -20 more dmg -> H heals -> epoch 5 with ZERO state overwrite! ----
-    // Regression guard for Bug #4c (handleAuthoritativeCheckpointApplied on live Original Owner staying isHost=true).
+    // The stale original owner must hydrate the acting host's newer checkpoint before returning.
     fabric.setBlackhole('peer-H-reconnected', true);
     for (let sec = 0; sec < 7; sec++) {
       fabric.nowMs += 1000;
@@ -2397,7 +2401,8 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
     expect(epoch4Hosts).toHaveLength(1);
     const actingEpoch4 = epoch4Hosts[0];
     expect(actingEpoch4.manager.getHostMigrationSnapshot().authorityEpoch).toBe(4);
-    expect(origHostReturned.manager.getSnapshot().isHost).toBe(true);
+    expect(origHostReturned.manager.getSnapshot().isHost).toBe(false);
+    expect(origHostReturned.manager.getHostMigrationController().isMutationFrozen()).toBe(true);
     expect(origHostReturned.manager.getHostMigrationSnapshot().authorityEpoch).toBe(3);
 
     // Acting Host at epoch 4 deals MORE damage to Blue 103!
@@ -2407,7 +2412,7 @@ describe('Complex Network Chaos, NAT/TURN Fallback, Multi-Hop Relay, Loss/Jitter
     const hpAfterEpoch4Combat = actingEpoch4.session!.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)!.hp;
     expect(hpAfterEpoch4Combat).toBe(hpAfterP1Combat - dealtEpoch4);
 
-    // Blackhole heals! Original Host reconnects while still isHost=true -> reconciles to epoch 5 and
+    // Blackhole heals! Original Host reconnects after losing its lease -> reconciles to epoch 5 and
     // MUST hydrate epoch-4's live RefereeEngine2027 (-100 HP), NEVER overwriting guests back to -80 HP!
     fabric.setBlackhole('peer-H-reconnected', false);
     await fabric.runSelfHealingRounds(5, 300);

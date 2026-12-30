@@ -263,8 +263,7 @@ export function DesktopMenuUpdateSlot({
             type="button"
             onClick={canAutoUpdate ? handleAutoUpdate : handleManualDownload}
             title={
-              releaseState?.errorMessage ||
-              (isEn ? 'Auto-update failed. Click to retry.' : '自动更新失败，点击重试')
+              isEn ? 'Auto-update failed. Click to retry.' : '自动更新失败，点击重试'
             }
             data-desktop-update-action={canAutoUpdate ? 'auto-update' : 'manual-download'}
             className={BTN_ERROR}
@@ -328,13 +327,12 @@ export function DesktopMenuUpdateSlot({
         </>
       ) : (
         renderCompactRefreshButton(
-          status === 'offline'
-            ? isEn
-              ? 'Check Updates · Offline'
-              : '检查更新 · 离线'
-            : isEn
-              ? 'Check Updates'
-              : '检查更新',
+          ({
+            'no-stable-release': isEn ? 'No stable release yet' : '暂无正式版本',
+            'rate-limited': isEn ? 'Rate limited · Retry later' : '请求受限，请稍后重试',
+            'missing-platform': isEn ? 'No build for this platform' : '暂无此平台安装包',
+            offline: isEn ? 'Network error' : '网络连接异常',
+          } as Record<string, string>)[status] ?? (isEn ? 'Check Updates' : '检查更新'),
           status === 'offline'
             ? isEn
               ? 'Unable to reach update server. Click to retry.'

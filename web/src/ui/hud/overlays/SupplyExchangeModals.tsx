@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { useI18n } from '@/i18n';
 import type {
   MatchRobotSnapshot,
   MatchSnapshot,
@@ -46,6 +47,7 @@ export function SupplyExchangeModals({
   outOfCombatSeconds = 0,
   onPlayerAction,
 }: SupplyExchangeModalsProps) {
+  const { language } = useI18n();
   const isHeavySeat = Boolean(robot && robot.robotId % 100 === 1);
   const [supplyAmount, setSupplyAmount] = useState(isHeavySeat ? 5 : 50);
   const [supplyStep2, setSupplyStep2] = useState(false);
@@ -108,21 +110,31 @@ export function SupplyExchangeModals({
   // Keyboard shortcuts:
   // - O/I-key Supply: Enter -> Step 2, Y/Enter -> Confirm, N -> Back, O/I/Escape -> Close
   // - H-key Remote: Ctrl+1 -> HP, Ctrl+2 -> 17mm (100), Ctrl+3 -> 42mm (10), Y/Enter -> Confirm, N -> Back, H/Escape -> Close
-  // - RespawnCard: Y -> Free Respawn, F1 -> Buy Respawn, N/Escape -> Dismiss (when manual modal)
+  // - RespawnCard: Y -> Free Respawn, F1 -> Buy Respawn
   // Keep a stable listener across 25Hz matchSnapshot ticks so sibling listeners cannot
   // flush React effects and tear down this listener mid-dispatch (React 18 SyncLane race).
   const modalKeyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
   modalKeyHandlerRef.current = (e: KeyboardEvent) => {
     const target = e.target as HTMLElement | null;
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+    if (target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName ?? '')) return;
 
-    if (e.code === 'Escape' && activeModal !== 'none') {
+    if (derived.showRespawnModal) {
+      if (e.ctrlKey || e.altKey || e.metaKey || (e.code !== 'KeyY' && e.code !== 'F1')) return;
+      e.preventDefault();
+      if (e.repeat || document.querySelector('[data-settings-overlay], [data-identity-modal], [data-keybind-capturing="true"]')) return;
+      if (e.code === 'KeyY' ? !derived.respawnReady : !derived.canBuyImmediateRespawn) return;
+      onPlayerAction?.(e.code === 'KeyY' ? 'confirm-respawn' : 'buy-respawn');
+      onModalChange?.('none');
+      return;
+    }
+
+    if (e.code === 'Escape' && derived.supplyModal !== 'none') {
       e.preventDefault();
       onModalChange?.('none');
       return;
     }
 
-    if (activeModal === 'ammo') {
+    if (derived.supplyModal === 'ammo') {
       if (
         !e.repeat &&
         !e.ctrlKey &&
@@ -149,7 +161,7 @@ export function SupplyExchangeModals({
       return;
     }
 
-    if (activeModal === 'hp') {
+    if (derived.supplyModal === 'hp') {
       if (!e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && e.code === 'KeyH') {
         e.preventDefault();
         onModalChange?.('none');
@@ -173,45 +185,24 @@ export function SupplyExchangeModals({
         e.preventDefault();
         if (!derived.remoteAmmo42Error) setRemotePending('ammo42');
       }
-      return;
-    }
-
-    if (derived.showRespawnModal) {
-      if (e.code === 'KeyY') {
-        e.preventDefault();
-        if (derived.isDeadOverlay && derived.respawnReady) {
-          onPlayerAction?.('confirm-respawn');
-          onModalChange?.('none');
-        } else if (!derived.isDeadOverlay && derived.canBuyImmediateRespawn) {
-          onPlayerAction?.('buy-respawn');
-          onModalChange?.('none');
-        }
-      } else if (e.code === 'F1' && derived.canBuyImmediateRespawn) {
-        e.preventDefault();
-        onPlayerAction?.('buy-respawn');
-        onModalChange?.('none');
-      } else if (e.code === 'KeyN' && !derived.isDeadOverlay) {
-        e.preventDefault();
-        onModalChange?.('none');
-      }
     }
   };
 
   const isSpectatorViewer = viewerTeam === 'spectator';
 
   useEffect(() => {
-    if (isSpectatorViewer || (activeModal === 'none' && !derived.showRespawnModal)) return;
+    if (isSpectatorViewer || (derived.supplyModal === 'none' && !derived.showRespawnModal)) return;
     const onKeyDown = (e: KeyboardEvent) => modalKeyHandlerRef.current(e);
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isSpectatorViewer, activeModal, derived.showRespawnModal]);
+  }, [isSpectatorViewer, derived.supplyModal, derived.showRespawnModal]);
 
   if (isSpectatorViewer) return null;
 
   return (
     <>
       {/* O/I-Key: Official 17mm / 42mm Supply Ammo Modal (no backdrop click-to-close) */}
-      {activeModal === 'ammo' && !derived.isDeadOverlay && (
+      {derived.supplyModal === 'ammo' && (
         <div
           className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#050A12]/44 p-4 backdrop-blur-[2px]"
           data-supply-backdrop="ammo"
@@ -335,7 +326,7 @@ export function SupplyExchangeModals({
       )}
 
       {/* H-Key: Official 3-Card Remote Exchange Modal (no backdrop click-to-close) */}
-      {activeModal === 'hp' && !derived.isDeadOverlay && (
+      {derived.supplyModal === 'hp' && (
         <div
           className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#050A12]/50 p-4 backdrop-blur-[2px]"
           data-supply-backdrop="hp"
@@ -509,8 +500,10 @@ export function SupplyExchangeModals({
       {/* Respawn Card Modal */}
       {derived.showRespawnModal && (
         <RespawnCardModal
+          language={language}
+          isPractice={derived.isPractice}
+          paused={derived.isPaused}
           is7v7={derived.is7v7}
-          isDeadOverlay={derived.isDeadOverlay}
           timedRespawn={derived.timedRespawn}
           respawnCost={derived.respawnCost}
           respawnRemaining={derived.respawnRemaining}

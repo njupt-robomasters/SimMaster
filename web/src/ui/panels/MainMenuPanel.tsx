@@ -291,7 +291,7 @@ export function MainMenuPanel({ onOpenSettings, readSplashText }: MainMenuPanelP
       {/* Main Content Grid (Hero Rail Left + Live Arena Switcher Bottom-Right) */}
       <div className="relative z-10 flex-1 min-h-0 flex items-stretch justify-between">
         {/* LEFT FLOATING HERO NAVIGATION RAIL */}
-        <aside className="pointer-events-auto w-full max-w-[448px] flex flex-col justify-between pl-8 sm:pl-[52px] pr-6 pt-8 sm:pt-[42px] pb-5">
+        <aside className="pointer-events-auto min-w-0 w-full max-w-[448px] flex flex-col justify-between pl-8 sm:pl-[52px] pr-6 pt-8 sm:pt-[42px] pb-5">
           {/* Top Brand Identity + Slogan */}
           <div className="space-y-3">
             <div className="flex items-stretch gap-3.5">
@@ -458,7 +458,7 @@ export function MainMenuPanel({ onOpenSettings, readSplashText }: MainMenuPanelP
           </nav>
 
           {/* Bottom-Left Diagnostics Stamp & One-Click Jump to System Settings -> About */}
-          <div className="space-y-1 pl-0.5">
+          <div className="@container min-w-0 max-w-full pl-0.5">
             <button
               type="button"
               onPointerEnter={() => {
@@ -470,48 +470,39 @@ export function MainMenuPanel({ onOpenSettings, readSplashText }: MainMenuPanelP
               onClick={() => openSystemPreferences('about')}
               data-open-about-btn
               title={isEn ? 'Open About & Open-Source Notices' : '查看关于与开源版权声明'}
-              className="group flex flex-col items-start gap-1 text-left cursor-pointer focus:outline-none"
+              className="group flex w-full min-w-0 max-w-full flex-col items-start gap-1 text-left cursor-pointer focus-visible:outline-cyan-300"
             >
               <div
                 data-app-version
-                className="flex flex-nowrap items-center gap-x-2.5 sm-mono text-[12px] leading-tight text-[#7D95B2] group-hover:text-[#A4BDD8] whitespace-nowrap transition-colors"
+                className="flex w-full min-w-0 flex-nowrap items-center gap-x-1.5 sm-mono text-[11px] leading-tight text-[#7D95B2] group-hover:text-[#A4BDD8] whitespace-nowrap transition-colors"
               >
                 <span>
                   <span className="text-[#6F88A6] mr-1">{isEn ? 'Version' : '软件版本'}</span>
                   <span className="font-semibold text-[#D6E7F7] group-hover:text-white">{APP_BUILD_VERSION}</span>
                 </span>
                 {APP_BUILD_DATE && (
-                  <>
-                    <span aria-hidden="true" className="text-[#3C5675]">·</span>
-                    <span data-app-build-date>
-                      <span className="text-[#6F88A6] mr-1">{isEn ? 'Built' : '编译时间'}</span>
-                      <span className="text-[#95ABC6]">{APP_BUILD_DATE}</span>
-                    </span>
-                  </>
+                  <span data-app-build-date className="hidden @[300px]:inline text-[#95ABC6]" title={APP_BUILD_DATE}>
+                    · {APP_BUILD_DATE.split(' UTC')[0]}
+                  </span>
                 )}
                 {!isDesktopApp && (
-                  <>
-                    <span aria-hidden="true" className="text-[#3C5675]">·</span>
-                    <span data-app-browser>
-                      <span className="text-[#6F88A6] mr-1">{isEn ? 'Browser' : '浏览器'}</span>
-                      <span className="text-[#8DA6C2]">{formatCompactBrowserVersion()}</span>
-                    </span>
-                  </>
+                  <span data-app-browser className={APP_BUILD_VERSION.length <= 13 ? 'hidden @[370px]:inline text-[#8DA6C2]' : 'hidden'}>
+                    · {formatCompactBrowserVersion()}
+                  </span>
                 )}
               </div>
 
               <div
-                className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-tight text-[#6C84A0]"
+                className="flex w-full min-w-0 whitespace-nowrap items-center gap-x-2 text-[11px] leading-tight text-[#6C84A0]"
                 data-open-source-footer
               >
-                <span>
-                  {isEn
-                    ? 'MIT Code · Arena & Robot Assets CC BY-NC-SA 4.0 (Non-Commercial)'
-                    : '代码 MIT · 赛场与战车资产 CC BY-NC-SA 4.0（非商用）'}
+                <span className="hidden @[350px]:inline">
+                  {isEn ? 'Code MIT · Assets CC BY-NC-SA 4.0' : '代码 MIT · 资产 CC BY-NC-SA 4.0'}
                 </span>
-                <span aria-hidden="true" className="text-[#3C5675]">·</span>
-                <span className="text-[#7CE6FC]/90 group-hover:text-[#BDF3FF] group-hover:underline transition-colors">
-                  {isEn ? 'About & Open-Source Notices ▸' : '关于与开源声明 ▸'}
+                <span className="hidden @[305px]:inline @[350px]:hidden">MIT · CC BY-NC-SA 4.0</span>
+                <span aria-hidden="true" className="hidden @[305px]:inline text-[#3C5675]">·</span>
+                <span className="shrink-0 text-[#7CE6FC]/90 group-hover:text-[#BDF3FF] group-hover:underline transition-colors">
+                  {isEn ? 'About & Licenses ▸' : '关于与开源声明 ▸'}
                 </span>
               </div>
             </button>
@@ -538,7 +529,10 @@ export function MainMenuPanel({ onOpenSettings, readSplashText }: MainMenuPanelP
                 { value: 'rmul2027_1v1', label: '1V1' },
                 { value: 'lab_flat', label: isEn ? 'Flat' : '平地' },
               ]}
-              onChange={(nextArena) => setArenaId(nextArena)}
+              onChange={(nextArena) => {
+                setArenaId(nextArena);
+                void commands.previewArena?.(nextArena, useAppStore.getState().venueId);
+              }}
             />
           </ChamferPanel>
         </div>

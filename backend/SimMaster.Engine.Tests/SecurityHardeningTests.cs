@@ -72,7 +72,7 @@ public sealed class SecurityHardeningTests : IDisposable
 
         // 1. Victim connects and acquires active controller lease as "browser-1"
         using var victimWs = new ClientWebSocket();
-        await victimWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await victimWs.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(victimWs, "v-hello", "engine.hello", new EngineHelloPayload(1, "0.13.0", "browser-1", "browser", "Victim Tab"));
         var victimWelcome = (await ReceiveTypeAsync(victimWs, "engine.welcome", e => e.Id == "v-hello"))
             .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
@@ -83,7 +83,7 @@ public sealed class SecurityHardeningTests : IDisposable
         // 2. Attacker opens a second WS and sends engine.hello with colliding clientId "browser-1"
         using (var attackerWs = new ClientWebSocket())
         {
-            await attackerWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+            await attackerWs.ConnectEngineAsync(server, CancellationToken.None);
             await SendEnvelopeAsync(attackerWs, "a-hello", "engine.hello", new EngineHelloPayload(1, "0.13.0", "browser-1", "browser", "Attacker"));
 
             var errEnv = await ReceiveTypeAsync(attackerWs, "engine.error", e => e.Id == "a-hello");
@@ -113,7 +113,7 @@ public sealed class SecurityHardeningTests : IDisposable
 
         // 4. Legitimate follower with unique clientId joins and performs explicit control.takeover
         using var followerWs = new ClientWebSocket();
-        await followerWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await followerWs.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(followerWs, "f-hello", "engine.hello", new EngineHelloPayload(1, "0.13.0", "electron-2", "electron", "Desktop"));
         var fWelcome = (await ReceiveTypeAsync(followerWs, "engine.welcome", e => e.Id == "f-hello"))
             .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
@@ -131,7 +131,7 @@ public sealed class SecurityHardeningTests : IDisposable
         await Task.Delay(60);
 
         using var reconnectedWs = new ClientWebSocket();
-        await reconnectedWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await reconnectedWs.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(reconnectedWs, "r-hello", "engine.hello", new EngineHelloPayload(1, "0.13.0", "browser-1", "browser", "Reconnected Tab"));
         var rWelcome = (await ReceiveTypeAsync(reconnectedWs, "engine.welcome", e => e.Id == "r-hello"))
             .Payload.Deserialize<EngineWelcomePayload>(EngineJson.Options)!;
@@ -160,7 +160,7 @@ public sealed class SecurityHardeningTests : IDisposable
 
         // 1. First loopback Electron connection connects and acquires controller lease
         using var staleDesktopWs = new ClientWebSocket();
-        await staleDesktopWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await staleDesktopWs.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(
             staleDesktopWs,
             "e1-hello",
@@ -172,7 +172,7 @@ public sealed class SecurityHardeningTests : IDisposable
 
         // 2. While staleDesktopWs is still open, a second loopback Electron socket reconnects with the SAME clientId -> cleanly supersedes!
         using var freshDesktopWs = new ClientWebSocket();
-        await freshDesktopWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await freshDesktopWs.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(
             freshDesktopWs,
             "e2-hello",
@@ -193,7 +193,7 @@ public sealed class SecurityHardeningTests : IDisposable
         // 4. A browser client claiming the same Electron clientId MUST STILL be rejected with CLIENT_ID_CONFLICT!
         using (var browserSpoofWs = new ClientWebSocket())
         {
-            await browserSpoofWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+            await browserSpoofWs.ConnectEngineAsync(server, CancellationToken.None);
             await SendEnvelopeAsync(
                 browserSpoofWs,
                 "b-hello",
@@ -229,7 +229,7 @@ public sealed class SecurityHardeningTests : IDisposable
 
         // Active controller ws1 enables camera + MID-360 UDP bridge
         using var controllerWs = new ClientWebSocket();
-        await controllerWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await controllerWs.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(controllerWs, "c-hello", "engine.hello", new EngineHelloPayload(1, "0.13.0", "ctrl-1", "browser", "Controller"));
         _ = await ReceiveTypeAsync(controllerWs, "engine.welcome", e => e.Id == "c-hello");
 
@@ -247,20 +247,19 @@ public sealed class SecurityHardeningTests : IDisposable
 
         // Follower ws2
         using var followerWs = new ClientWebSocket();
-        await followerWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await followerWs.ConnectEngineAsync(server, CancellationToken.None);
         await SendEnvelopeAsync(followerWs, "f-hello", "engine.hello", new EngineHelloPayload(1, "0.13.0", "follower-2", "browser", "Follower"));
         _ = await ReceiveTypeAsync(followerWs, "engine.welcome", e => e.Id == "f-hello");
 
         // Unauthenticated socket wsAnon (never sent engine.hello)
         using var anonWs = new ClientWebSocket();
-        await anonWs.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await anonWs.ConnectEngineAsync(server, CancellationToken.None);
 
         var rgba = new byte[64 * 64 * 4];
         var smicPkt = SmicFrameParser.Encode(SmicCodec.Rgba8, 64, 64, 1_000_000UL, 1, rgba);
         var smldPkt = Mid360BinaryFrameParser.Encode(0, 2_000_000UL, 1, [new Mid360Point(1f, 1f, 0.5f, 120, 0)], includeReflectivity: true);
-        var relayPayload = new EngineNetRelayPayload("*", 3, Convert.ToBase64String(Encoding.UTF8.GetBytes("spoofed")));
 
-        // Follower attempts SMIC, SMLD, and net.relayFrame -> ALL rejected with control.rejected!
+        // Follower attempts SMIC, SMLD -> ALL rejected with control.rejected!
         await followerWs.SendAsync(smicPkt, WebSocketMessageType.Binary, endOfMessage: true, CancellationToken.None);
         var fSmicRej = (await ReceiveTypeAsync(followerWs, "control.rejected")).Payload.Deserialize<ControlRejectedPayload>(EngineJson.Options)!;
         Assert.Equal("binary.smic", fSmicRej.RequestType);
@@ -269,31 +268,21 @@ public sealed class SecurityHardeningTests : IDisposable
         var fSmldRej = (await ReceiveTypeAsync(followerWs, "control.rejected")).Payload.Deserialize<ControlRejectedPayload>(EngineJson.Options)!;
         Assert.Equal("binary.smld", fSmldRej.RequestType);
 
-        await SendEnvelopeAsync(followerWs, "f-relay", "net.relayFrame", relayPayload);
-        var fRelayRejEnv = await ReceiveTypeAsync(followerWs, "control.rejected", e => e.Id == "f-relay");
-        var fRelayRej = fRelayRejEnv.Payload.Deserialize<ControlRejectedPayload>(EngineJson.Options)!;
-        Assert.Equal("net.relayFrame", fRelayRej.RequestType);
 
-        // Unauthenticated socket attempts SMIC, SMLD, and net.relayFrame -> ALL rejected!
+        // Unauthenticated socket attempts SMIC, SMLD -> ALL rejected!
         await anonWs.SendAsync(smicPkt, WebSocketMessageType.Binary, endOfMessage: true, CancellationToken.None);
         _ = await ReceiveTypeAsync(anonWs, "control.rejected");
         await anonWs.SendAsync(smldPkt, WebSocketMessageType.Binary, endOfMessage: true, CancellationToken.None);
         _ = await ReceiveTypeAsync(anonWs, "control.rejected");
-        await SendEnvelopeAsync(anonWs, "anon-relay", "net.relayFrame", relayPayload);
-        _ = await ReceiveTypeAsync(anonWs, "control.rejected", e => e.Id == "anon-relay");
 
         await Task.Delay(50);
         Assert.Equal(0, server.Session.CameraBridge.GetStats().TotalFrames);
-        Assert.Equal(0, server.Session.RelayedFrames);
         Assert.Equal(0, udpReceiver.Available);
 
-        // Active controller CAN still send SMIC, SMLD, and net.relayFrame cleanly!
+        // Active controller CAN still send SMIC, SMLD cleanly!
         await controllerWs.SendAsync(smicPkt, WebSocketMessageType.Binary, endOfMessage: true, CancellationToken.None);
         await controllerWs.SendAsync(smldPkt, WebSocketMessageType.Binary, endOfMessage: true, CancellationToken.None);
-        await SendEnvelopeAsync(controllerWs, null, "net.relayFrame", new EngineNetRelayPayload("follower-2", 3, Convert.ToBase64String(Encoding.UTF8.GetBytes("legit"))));
 
-        var relayed = (await ReceiveTypeAsync(followerWs, "net.relayFrame")).Payload.Deserialize<EngineNetRelayPayload>(EngineJson.Options)!;
-        Assert.Equal("ctrl-1", relayed.PeerId);
 
         using var udpCts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         var udpPkt = await udpReceiver.ReceiveAsync(udpCts.Token);
@@ -303,7 +292,6 @@ public sealed class SecurityHardeningTests : IDisposable
         while (server.Session.CameraBridge.GetStats().DecodedFrames < 1 && DateTime.UtcNow < deadline)
             await Task.Delay(15);
         Assert.Equal(1, server.Session.CameraBridge.GetStats().DecodedFrames);
-        Assert.Equal(1, server.Session.RelayedFrames);
 
         await anonWs.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
         await followerWs.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
@@ -366,7 +354,7 @@ public sealed class SecurityHardeningTests : IDisposable
 
             var rgba = new byte[64 * 64 * 4];
             var smic = SmicFrameParser.Encode(SmicCodec.Rgba8, 64, 64, 1_000UL, 1, rgba);
-            await coordinator.HandleBinaryFrameAsync("ctrl-1", smic, messenger: null);
+            await coordinator.HandleBinaryFrameAsync("ctrl-1", "test-socket", smic, messenger: null);
 
             var finalStatus = coordinator.GetStatus();
             Assert.False(finalStatus.UsbipListening);

@@ -17,11 +17,12 @@ markmap:
   - 三层浏览器持久化
     - 永久身份层（IndexedDB `simmaster-identity`，清缓存与升级豁免）
     - 同步偏好层（`localStorage`，音量/画质/键位/语言首帧同步）
-    - 会话恢复层（`sessionStorage` + `localStorage`，刷新自动回房与恢复席位）
+    - 会话恢复层（主标签页 `sessionStorage`，仅同页刷新自动续房与恢复席位）
 - **渲染抽象与双端引擎 (`src/render/`)**
   - 唯一渲染契约：`IRenderBackend` 接收纯数据 `RenderFrameState`（右手 Z-up → 边界转 Y-up）
+  - `ViewportHandoff` 在同一个显示循环内预备候选画布。收到首帧确认后才替换原画布。输入宿主与模拟状态在切换期间保留。
   - `ThreeJsRenderBackend`：WebGPU 优先，自动回退 WebGL2；主视口 + 低曝光自瞄副相机（`SMIC`）
-  - `ShmRenderBackend`：Electron 桌面端热切原生 C++17 光追 `render`（零拷贝 `SMFB` 共享内存）
+  - `RenderShmBackend`：`RenderProtocolClient` 通过 [Render Protocol v2](../proto/render-v2.md) 控制本机原生渲染。Electron 直读 `SMFB` 共享内存，标准浏览器使用 WebSocket 二进制帧流。两种传输共用首帧相机序号和切换代次
   - 预留槽位：`wgpu-native`
 - **物理与 2027 裁判 (`src/sim/`)**
   - Web Worker `mujoco-js`（WASM 物理步进，按 `robot.json` + `mujoco.xml` 声明式驱动）
@@ -32,7 +33,7 @@ markmap:
   - MQTT 大厅发现，房间逻辑话题经 `SignalingEnvelope` 加密后交给 MQTT / Nostr 适配器
   - 纯 WebRTC 4 通道 Proto3 `0.13.0`（`ch0-pose` / `ch1-state` / `ch2-combat` / `ch3-control`）
   - STUN 映射流式探测（锥形 / 对称）、CF Functions / 自建 TURN 逐客短效凭证、队友中继择路
-  - 已验证名册与过半选举、孤岛冻结裁决、原房主验签回归与脑裂和解（`reconcileSplitBrainCheckpoints`）
+  - 已验证名册与多数租约（`AuthorityLease`）、信令失联与双主证据（`RoomConnection`）、主动退票（`RoomDeparture`）、原房主验签及检查点和解
   - `MatchTick` 与检查点共用单调序号，客机平滑校正能量机关相位
 - **HUD 与交互 (`src/ui/`, `src/input/`, `src/audio/`)**
   - 1:1 对齐 2027 官方选手端 HUD（小地图、准星、状态栏、极简 4 项 `F12` 帮助、设置面板）
@@ -47,17 +48,18 @@ markmap:
   - `updater.cjs` & `logger.cjs`：GitHub Releases 校验更新与滚动日志
 
 ## 3. 无头本地引擎 (`backend/`)
-- **宿主 (`SimMaster.Engine`)**：.NET 8 Kestrel 严格回环 `127.0.0.1:18740`（无 mDNS / 无局域网 Web 服）
+- **宿主 (`SimMaster.Engine`)**：.NET 8 Kestrel 独立版默认回环 `127.0.0.1:18740`，仅显式 LAN 模式允许配对调试。桌面内置版用随机回环端口与 IPC 密钥。
   - 单一控制权租约（`ActiveControllerClientId` + 原子接管 `control.takeover`）
-  - `EngineCapabilities` 声明 `availableMcuBackends`、`canUseOpenOcd`、`canUseNativeRender` 与 `canBridgeWslSensors`。macOS 使用 WebGPU / WebGL2，支持 MCU 与 OpenOCD
+  - `EngineCapabilities` 声明 `availableMcuBackends`、`canUseOpenOcd`、`canUseNativeRender` 与 `canBridgeWslSensors`。macOS 支持 MCU 与 OpenOCD，在 Apple Silicon 上检测到 `render` 时开放 Metal
   - `availableMcuBackends` 按 QEMU、Renode 顺序列出已就绪的运行时。新会话优先使用可用的本地偏好，未设置或不可用时选首项
+  - `EngineAssetBinding` 选择当前地图、环境、车包和固件。独立引擎经已认证的 HTTP 从浏览器接收缺失 Blob。计算、传感器和原生渲染读取同一份已校验视图。
   - 本机 HIL 可协商 SMP1。1 kHz 硬件步末发布双槽位姿，preload 同步只读，前端同一拍更新车体和相机。WS 继续传送遥测、事件、示波器和无映射时的位姿。
   - 单车 HIL 切换后端时重启会话，串行释放旧板卡与调试端点。控制端与同席位跟随端通过 `mcu.scopeSubscribe` 分别订阅。任一连接订阅时，100 Hz 样本按仿真时钟随 `mcu.hilPose` 分批下发。跟随及接管复用当前后端，保留本地偏好
 - **核心与物理 (`SimMaster.Core`, `SimMaster.Physics`)**
   - 2027 赛规模型、声明式机器人/板卡包校验
   - 进程内原生 MuJoCo 3.17.0 单车 1 kHz 锁步物理
   - 位姿与示波器使用各自所需的快照。HIL 本车由宿主推进，Web 端按射线查询更新已编译机关的碰撞几何
-  - 光追帧进入有界队列，`RenderFrameWriter` 直接生成 UTF-8 增量。比较基准随发送成功提交，换场与进程重启时重建
+  - `RenderProcessManager` 按显式资产目录启动独立进程。主控凭一次性票据连接 `/render`，`RenderTunnel` 双向转发控制消息和二进制数据。主控连接或租约失效时同时撤销票据与隧道
 - **单片机仿真 (`SimMaster.Mcu`, `SimMaster.RenodePlugins`, `SimMaster.OpenOcd`)**
   - `SimMaster.Core/Boards/*.board.json` 是存储、总线、IRQ 和芯片标识的公用声明，`ecu.json` 连接板卡、执行器与裁判
   - `IMcuEmulatorSession` 统一 Wire v7 与虚拟 SWD。每车一个完整便携 Renode 1.17.1 进程，或每板一个 [QEMU](../backend/qemu-mcu/MODULE.md) ARM TCG 进程
@@ -70,9 +72,9 @@ markmap:
   - Livox MID-360 标准 UDP 协议（点云 `:56300` / IMU `:56400`，`SMLD` 内部帧）
 
 ## 4. 原生光追渲染器 (`backend/render/`)
-- **技术栈**：C++17 / HLSL + Diligent Engine（Windows D3D12 / Linux Vulkan；macOS 预留未实现）
+- **技术栈**：Windows D3D12 与 Linux Vulkan 使用 C++17 / HLSL + Diligent Engine。macOS 14+ Apple Silicon 使用 Objective-C++ / Metal / MSL，无需窗口或额外运行库
 - **产物命名**：全小写 `render` / `render.exe`（产物 `build/render/<rid>/`）
-- **能力**：读取同一套 `assets/`（Meshopt + WebP）、硬件光追 BLAS/TLAS、动态赛场道具同步、着色器/PSO 磁盘热缓存、64 字节 `SMFB` 零拷贝推帧与副相机低曝光输出
+- **数据流**：共用 `assets/`（Meshopt + WebP），`SRF2` 传输相机、机器人、动态赛场和增量弹丸状态。渲染边界统一从 Z-up 转 Y-up，按设备能力启用光追。主相机双槽异步回读，副相机独立曝光并输出 `SMIC`。比赛 HUD 归前端管理
 
 ## 5. 唯一协议与共享资产 (`proto/`, `assets/`, `cad/`)
 - **Proto3 单源 (`proto/`)**：`common` / `room` / `match` / `combat` / `envelope`，握手强校验 `0.13.0`；`scripts/gen-proto.mjs` 同步生成 TS 描述符，C# 共用同源 `.proto`
@@ -83,10 +85,15 @@ markmap:
 - **双端统一 CLI**：`SimMaster.ps1` / `SimMaster.sh`
   - `setup <web|desktop|engine|all>`（纯 CLI 按需装工具链，无参打印引导）
   - `doctor`（工具链体检）、`build` / `test` / `ci`（按模块细分）、`web` / `desktop` / `package` / `clean`
+  - [`package engine`](./specs/MCU-DESKTOP.md#浏览器配合独立引擎) 复用原生构建，组装 `SimMaster-Engine-<ver>-<rid>.zip`，从中文空格目录冷启。包根放置 Engine、`render` 和 `openocd_proxy`，依赖位于 `runtime/`，运行数据默认写在包内 `user_data/`
 - `build qemu` 只编译 `arm-softmmu`。上游缓存在 `tools/cache/qemu/`，输出到 `build/qemu/<rid>/`，配套源码归档按成品指纹校验
-- **本地与云端同源 CI**：`scripts/ci-check.mjs` + `.github/workflows/ci.yml`（按改动路径自动过滤 `web` / `engine` / `render`）
-- **PR 短哈希预览**：`.github/workflows/pr-preview.yml`（同仓库分支 PR 自动推 Cloudflare Pages 短哈希快照，Bot 原地刷新同一条评论）
-- **发版管线**：`.github/workflows/release.yml`（`v*` Tag 触发三端构建、`ZIP_DEFLATED level 6` 打包、GitHub Release 与 Pages 部署）
+- [ci.yml](../.github/workflows/ci.yml) 接收面向 `master` 的 PR、`master` 推送和手动验证。普通分支推送不自动构建。`scripts/ci-path-filter.mjs` 先按路径划分 Web、Engine、render 和 MCU，再计算打包依赖。`CI Gate` 汇总所选任务。
+- [_build-web.yml](../.github/workflows/_build-web.yml) 运行本地同源的 `node scripts/ci-check.mjs --profile web`，将已测 Web 产物与版本戳共享给预览和打包。[_preview-web.yml](../.github/workflows/_preview-web.yml) 在 Web 变更时部署 Cloudflare Pages，同仓 PR 原地更新短哈希链接，合入后刷新 `master` 预览。
+- [_build-native.yml](../.github/workflows/_build-native.yml) 按 `win-x64`、`linux-x64`、`osx-arm64` 分别在同一运行器构建、测试并按需打包。PR 预览包按路径或本次修订已有的 `package-preview` 标签生成。合入的 Git 树与已验收的同仓 PR 一致且验收记录有效时，跳过重复打包。
+- [release.yml](../.github/workflows/release.yml) 仅由 `v*` 标签触发独立洁净全量构建。发版核对 10 份 ZIP 和 `SHA256SUMS.txt`，发布 GitHub Release 后从该版 Web ZIP 部署 Pages。
+  - Web 一份 `SimMaster-<ver>-web.zip`。
+  - 每个 RID 各三份 `SimMaster-<ver>-<rid>.zip`、`SimMaster-Engine-<ver>-<rid>.zip`、`SimMaster-<ver>-<rid>-qemu-source.zip`。两种应用的 QEMU 声明与配套源码指纹必须一致。
+  - 归档使用 `ZIP_DEFLATED` 级别 6，音频原样存储。应用完整保留便携 Renode，独立引擎在含中文与空格的解压路径冷启动验收。
 
 ## 7. 架构规范与远期 RFC (`docs/`)
 - **工程规格与领域约定 (`docs/specs/`)**

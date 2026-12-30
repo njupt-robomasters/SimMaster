@@ -21,9 +21,11 @@ namespace SimMaster.Engine.Server;
 /// Binds loopback 127.0.0.1:18740 (with automatic fallback 18740..18744 when default port is busy,
 /// or explicit --port including 0 for ephemeral test ports).
 /// </summary>
-public sealed class EngineServer : IClientMessenger, IAsyncDisposable
+public sealed partial class EngineServer : IClientMessenger, IAsyncDisposable
 {
     private readonly EngineCliOptions _options;
+    private readonly EngineAccess _access;
+    private readonly CancellationTokenSource _shutdown = new();
     private readonly EngineSessionHost _session;
     private readonly ConcurrentDictionary<string, WsClientConnection> _connections = new(StringComparer.Ordinal);
     private readonly object _rebindGate = new();
@@ -32,6 +34,7 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
     private bool _disposed;
 
     public int BoundPort => _boundPort;
+    public bool IsLocalClient(string clientId) => _connections.TryGetValue(clientId, out var conn) && conn.IsLoopback;
     public string BaseHttpUrl => $"http://127.0.0.1:{_boundPort}";
     public string WebSocketUrl => $"ws://127.0.0.1:{_boundPort}/ws";
     public EngineSessionHost Session => _session;
@@ -39,7 +42,8 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
     public EngineServer(EngineCliOptions options)
     {
         _options = options;
-        _session = new EngineSessionHost(options);
+        _access = new EngineAccess(options);
+        _session = new EngineSessionHost(options with { PairedPeer = ip => _pairing != null && _remotePeers.Values.Contains(ip) });
         _session.AttachTransport(this);
     }
 
@@ -59,11 +63,23 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
                 var (app, actualPort) = await TryStartOnPortAsync(candidatePort, ct).ConfigureAwait(false);
                 _app = app;
                 _boundPort = actualPort;
+                if (_options.AllowLan)
+                {
+                    await SetLanAsync(true, ct);
+                    Console.WriteLine($"LAN {string.Join(", ", _addresses)} · Pairing code: {_pairing}");
+                }
+                if (!_options.KeepAlive && !_options.Embedded) _ = MonitorIdleAsync(_shutdown.Token);
                 _session.LogInfo("SERVER", $"SimMaster.Engine listening on http://127.0.0.1:{_boundPort} (ws://127.0.0.1:{_boundPort}/ws)");
                 return;
             }
             catch (Exception ex) when (IsAddressInUse(ex) && _options.UseFallbackPortRange)
             {
+                if (_app != null)
+                {
+                    await _app.StopAsync(ct);
+                    await _app.DisposeAsync();
+                    _app = null;
+                }
                 lastBindError = ex;
                 _session.LogWarn("SERVER", $"Port {candidatePort} is busy, trying next fallback port.");
             }
@@ -77,13 +93,16 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
         if (_app is null) return;
         try
         {
-            await Task.Delay(Timeout.Infinite, ct).ConfigureAwait(false);
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdown.Token);
+            await Task.Delay(Timeout.Infinite, lifetime.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { }
     }
 
     public async Task StopAsync(CancellationToken ct = default)
     {
+        _shutdown.Cancel();
+        await SetLanAsync(false, CancellationToken.None);
         var app = _app;
         _app = null;
         if (app is null) return;
@@ -139,7 +158,7 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
         catch { }
     }
 
-    private async Task<(WebApplication App, int BoundPort)> TryStartOnPortAsync(int port, CancellationToken ct)
+    private async Task<(WebApplication App, int BoundPort)> TryStartOnPortAsync(int port, CancellationToken ct, IPAddress[]? interfaces = null, string? pairing = null)
     {
         // A launcher can run from a large mounted workspace. Keep ASP.NET's
         // configuration and file watchers local to the engine installation.
@@ -150,7 +169,7 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
-            kestrel.Listen(IPAddress.Loopback, port);
+            foreach (var address in interfaces ?? [IPAddress.Loopback]) kestrel.Listen(address, port);
         });
 
         var app = builder.Build();
@@ -161,7 +180,11 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
 
         app.Use(async (context, next) =>
         {
-            ApplyCorsAndPnaHeaders(context.Response);
+            if (!_access.AllowRequest(context))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
             if (HttpMethods.IsOptions(context.Request.Method))
             {
                 context.Response.StatusCode = StatusCodes.Status204NoContent;
@@ -169,6 +192,21 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
             }
             await next().ConfigureAwait(false);
         });
+
+        var credential = pairing ?? _access.LocalToken;
+        MapRender(app);
+        MapAssets(app, credential, pairing is null);
+        if (pairing is null)
+        {
+            MapLocalManagement(app);
+            if (!_options.Embedded)
+            {
+                app.MapPost("/v1/session", (HttpContext ctx) =>
+                    ctx.Request.Headers["X-SimMaster-Client"].ToString() == "1"
+                        ? Results.Json(new { token = _access.LocalToken, engineApiVersion = EngineProtocolConstants.EngineApiVersion })
+                        : Results.StatusCode(403));
+            }
+        }
 
         app.MapGet("/health", (HttpContext ctx) =>
         {
@@ -183,7 +221,8 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
 
         app.MapPost("/api/cache/clear", async (HttpContext ctx) =>
         {
-            if (ctx.Connection.RemoteIpAddress is not null && !IPAddress.IsLoopback(ctx.Connection.RemoteIpAddress))
+            if (pairing is not null || !EngineAccess.HasBearer(ctx, credential)
+                || !_options.Embedded && _session.LeaseManager.ActiveControllerClientId != null && CaptureController(ctx, true) == null)
             {
                 ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
                 return Results.Json(new EngineErrorPayload("FORBIDDEN", "Loopback requests only."), EngineJson.Options, statusCode: StatusCodes.Status403Forbidden);
@@ -203,8 +242,22 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
                 return;
             }
 
-            using var ws = await ctx.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
-            await HandleWebSocketConnectionAsync(ws, ctx, ctx.RequestAborted).ConfigureAwait(false);
+            var nativeBearer = EngineAccess.HasBearer(ctx, credential);
+            if (!nativeBearer && !EngineAccess.HasProtocolToken(ctx, credential))
+            {
+                ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
+            using var ws = await ctx.WebSockets.AcceptWebSocketAsync(nativeBearer ? null : "simmaster").ConfigureAwait(false);
+            try { await HandleWebSocketConnectionAsync(ws, ctx, credential, nativeBearer, ctx.RequestAborted).ConfigureAwait(false); }
+            finally
+            {
+                if (_remotePeers.TryRemove(ws, out var peer) && !_remotePeers.Values.Contains(peer))
+                {
+                    _peripherals?.Revoke(peer);
+                    await _session.CloseUnpairedSensorsAsync();
+                }
+            }
         });
 
         try
@@ -234,154 +287,14 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
         return (app, actualPort);
     }
 
-    private async Task HandleWebSocketConnectionAsync(WebSocket ws, HttpContext ctx, CancellationToken ct)
+    private ControllerGrant? CaptureController(HttpContext ctx, bool local)
     {
-        var tempId = $"anon-{Guid.NewGuid():N}";
-        var isLoopback = ctx.Connection.RemoteIpAddress is null || IPAddress.IsLoopback(ctx.Connection.RemoteIpAddress);
-        var conn = new WsClientConnection(tempId, ws, isLoopback);
-        _connections[tempId] = conn;
-
-        ClientIdBindResult TryRebindClientId(string requestedClientId, string requestedClientKind)
-        {
-            var normalizedKind = ControlLeaseManager.NormalizeClientKind(requestedClientKind);
-            if (string.IsNullOrWhiteSpace(requestedClientId))
-            {
-                conn.ClientKind = normalizedKind;
-                return new ClientIdBindResult(Accepted: true);
-            }
-
-            var normalized = requestedClientId.Trim();
-            if (string.Equals(conn.ClientId, normalized, StringComparison.Ordinal))
-            {
-                conn.ClientKind = normalizedKind;
-                return new ClientIdBindResult(Accepted: true);
-            }
-
-            WebSocket? supersededSocket = null;
-            ClientIdBindResult result;
-
-            lock (_rebindGate)
-            {
-                var replacedClosed = false;
-                var supersededActive = false;
-                if (_connections.TryGetValue(normalized, out var existing) && !ReferenceEquals(existing, conn))
-                {
-                    if (existing.Socket.State is WebSocketState.Open or WebSocketState.Connecting)
-                    {
-                        var canSupersedeDesktop =
-                            string.Equals(normalizedKind, "electron", StringComparison.Ordinal)
-                            && string.Equals(existing.ClientKind, "electron", StringComparison.Ordinal)
-                            && conn.IsLoopback
-                            && existing.IsLoopback;
-                        if (!canSupersedeDesktop)
-                        {
-                            return new ClientIdBindResult(Accepted: false);
-                        }
-                        // Fast loopback Electron reconnect/reload: gracefully supersede stale socket
-                        // instead of deadlocking the desktop shell in a CLIENT_ID_CONFLICT retry loop.
-                        supersededActive = true;
-                        supersededSocket = existing.Socket;
-                    }
-                    else
-                    {
-                        // Previous socket is already closed/aborted (legitimate reconnect): allow safe takeover.
-                        replacedClosed = true;
-                    }
-                }
-
-                var oldId = conn.ClientId;
-                _connections.TryRemove(KeyValuePair.Create(oldId, conn));
-                conn.ClientId = normalized;
-                conn.ClientKind = normalizedKind;
-                _connections[normalized] = conn;
-                result = new ClientIdBindResult(
-                    Accepted: true,
-                    ReplacedClosedConnection: replacedClosed,
-                    SupersededPreviousConnection: supersededActive);
-            }
-
-            if (supersededSocket is not null)
-            {
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        if (supersededSocket.State == WebSocketState.Open)
-                        {
-                            await supersededSocket.CloseAsync(
-                                WebSocketCloseStatus.NormalClosure,
-                                "Superseded by newer desktop connection",
-                                CancellationToken.None).WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false);
-                        }
-                    }
-                    catch
-                    {
-                        try { supersededSocket.Abort(); } catch { }
-                    }
-                });
-            }
-
-            return result;
-        }
-
-        const int maxMessageBytes = 32 * 1024 * 1024;
-        var message = new ArrayBufferWriter<byte>(32 * 1024);
-        var limitProbe = new byte[1];
-
-        try
-        {
-            while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested)
-            {
-                message.ResetWrittenCount();
-                ValueWebSocketReceiveResult result;
-                do
-                {
-                    // A final empty fragment is legal at the size limit. Probe one
-                    // byte there, instead of growing the receive buffer to 64 MiB.
-                    var target = message.WrittenCount == maxMessageBytes ? limitProbe.AsMemory() : message.GetMemory(1);
-                    result = await ws.ReceiveAsync(target, ct).ConfigureAwait(false);
-                    if (result.MessageType == WebSocketMessageType.Close)
-                    {
-                        if (ws.State == WebSocketState.CloseReceived)
-                        {
-                            await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "Bye", CancellationToken.None).ConfigureAwait(false);
-                        }
-                        return;
-                    }
-
-                    if (result.Count > 0)
-                    {
-                        if (message.WrittenCount + result.Count > maxMessageBytes)
-                        {
-                            await ws.CloseAsync(WebSocketCloseStatus.MessageTooBig, "Frame exceeds 32 MiB limit", CancellationToken.None).ConfigureAwait(false);
-                            return;
-                        }
-                        message.Advance(result.Count);
-                    }
-                }
-                while (!result.EndOfMessage);
-
-                if (result.MessageType == WebSocketMessageType.Text)
-                {
-                    await _session.HandleTextEnvelopeAsync(conn.ClientId, conn.ConnectionToken, TryRebindClientId, message.WrittenMemory, ct).ConfigureAwait(false);
-                }
-                else if (result.MessageType == WebSocketMessageType.Binary)
-                {
-                    await _session.HandleBinaryFrameAsync(conn.ClientId, message.WrittenMemory, ct).ConfigureAwait(false);
-                }
-            }
-        }
-        catch (OperationCanceledException) { }
-        catch (WebSocketException) { }
-        finally
-        {
-            var removedOwn = _connections.TryRemove(KeyValuePair.Create(conn.ClientId, conn));
-            if (removedOwn)
-            {
-                await _session.OnClientDisconnectedAsync(conn.ClientId, conn.ConnectionToken, CancellationToken.None).ConfigureAwait(false);
-            }
-            conn.SendGate.Dispose();
-        }
+        var lease = _session.LeaseManager;
+        var id = lease.ActiveControllerClientId;
+        var token = ctx.Request.Headers["X-SimMaster-Client"].ToString();
+        return id != null && _connections.TryGetValue(id, out var conn) &&
+            conn.IsLoopback == local && conn.Socket.State == WebSocketState.Open &&
+            EngineAccess.Matches(conn.ConnectionToken, token) ? lease.CaptureController(id, token) : null;
     }
 
     public async Task SendToClientAsync<T>(string clientId, string type, T payload, string? requestId = null, CancellationToken ct = default)
@@ -389,7 +302,7 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
         if (!_connections.TryGetValue(clientId, out var conn))
             return;
 
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(requestId, type, payload), EngineJson.Options);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(requestId, type, payload), EngineOutboundJson.For(conn.IsLoopback));
         await conn.SendAsync(bytes, ct).ConfigureAwait(false);
     }
 
@@ -401,13 +314,14 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
         List<WsClientConnection>? others = null;
         foreach (var target in _connections.Values)
         {
-            if (target.ClientId == excludeClientId) continue;
+            if (!target.Registered || target.ClientId == excludeClientId) continue;
             if (first is null) first = target;
             else (others ??= []).Add(target);
         }
         if (first is null) return;
         using var packet = new JsonPacket();
-        JsonSerializer.Serialize(packet.Writer, new OutgoingEngineEnvelope<T>(null, type, payload), EngineJson.Options);
+        var message = new OutgoingEngineEnvelope<T>(null, type, payload);
+        JsonSerializer.Serialize(packet.Writer, message, EngineOutboundJson.For(first.IsLoopback));
         packet.Writer.Flush();
         if (others is null)
         {
@@ -417,19 +331,25 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
 
         var tasks = new Task[others.Count + 1];
         tasks[0] = first.SendAsync(packet.Bytes, ct);
+        byte[]? alternate = null;
         for (int i = 0; i < others.Count; i++)
-            tasks[i + 1] = others[i].SendAsync(packet.Bytes, ct);
+        {
+            var target = others[i];
+            var bytes = target.IsLoopback == first.IsLoopback ? packet.Bytes
+                : alternate ??= JsonSerializer.SerializeToUtf8Bytes(message, EngineOutboundJson.For(target.IsLoopback));
+            tasks[i + 1] = target.SendAsync(bytes, ct);
+        }
         await Task.WhenAll(tasks).ConfigureAwait(false);
     }
 
     public async Task BroadcastPersonalizedAsync<T>(string type, Func<string, T> payloadFactory, CancellationToken ct = default)
     {
-        var targets = _connections.Values.ToArray();
+        var targets = _connections.Values.Where(c => c.Registered).ToArray();
         if (targets.Length == 0) return;
         if (targets.Length == 1)
         {
             var payload = payloadFactory(targets[0].ClientId);
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(null, type, payload), EngineJson.Options);
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(null, type, payload), EngineOutboundJson.For(targets[0].IsLoopback));
             await targets[0].SendAsync(bytes, ct).ConfigureAwait(false);
             return;
         }
@@ -439,19 +359,10 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
         {
             var conn = targets[i];
             var payload = payloadFactory(conn.ClientId);
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(null, type, payload), EngineJson.Options);
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new OutgoingEngineEnvelope<T>(null, type, payload), EngineOutboundJson.For(conn.IsLoopback));
             tasks[i] = conn.SendAsync(bytes, ct);
         }
         await Task.WhenAll(tasks).ConfigureAwait(false);
-    }
-
-    private static void ApplyCorsAndPnaHeaders(HttpResponse response)
-    {
-        response.Headers["Access-Control-Allow-Origin"] = "*";
-        response.Headers["Access-Control-Allow-Methods"] = "GET, POST, HEAD, OPTIONS";
-        response.Headers["Access-Control-Allow-Headers"] = "*";
-        response.Headers["Access-Control-Allow-Private-Network"] = "true";
-        response.Headers["Access-Control-Max-Age"] = "86400";
     }
 
     private static bool IsAddressInUse(Exception ex)
@@ -472,5 +383,7 @@ public sealed class EngineServer : IClientMessenger, IAsyncDisposable
         _disposed = true;
         await StopAsync(CancellationToken.None).ConfigureAwait(false);
         await _session.DisposeAsync().ConfigureAwait(false);
+        _shutdown.Dispose();
+        _lanChange.Dispose();
     }
 }

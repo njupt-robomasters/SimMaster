@@ -7,7 +7,6 @@
     <Product>SimMaster</Product>
     <AssemblyTitle>SimMaster</AssemblyTitle>
     <Company>SimMaster Contributors</Company>
-    <Version>0.1.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
@@ -15,24 +14,4 @@
     <EmbeddedResource Include="../../assets/robots/wheel_leg/robot.json" LogicalName="SimMaster.defaultRobot.json" />
     <EmbeddedResource Include="../../assets/i18n/*.json" LogicalName="SimMaster.i18n.%(Filename).json" WithCulture="false" />
   </ItemGroup>
-  <Target Name="GenerateDisplayVersion" BeforeTargets="CoreCompile">
-    <PropertyGroup>
-      <BuildPython Condition="'$(OS)' == 'Windows_NT'">python</BuildPython>
-      <BuildPython Condition="'$(BuildPython)' == ''">python3</BuildPython>
-      <VersionSource>$(IntermediateOutputPath)AppVersionInfo.g.cs</VersionSource>
-      <BuildVersionScript>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', '..', 'scripts', 'build_version.py'))</BuildVersionScript>
-    </PropertyGroup>
-    <Exec Condition="Exists('$(BuildVersionScript)')" Command="$(BuildPython) &quot;$(BuildVersionScript)&quot; &quot;$(VersionSource)&quot;" />
-    <ItemGroup Condition="!Exists('$(BuildVersionScript)')">
-      <_FallbackVersionLines Include="namespace SimMaster.Core%3B" />
-      <_FallbackVersionLines Include="public static class AppVersionInfo" />
-      <_FallbackVersionLines Include="{" />
-      <_FallbackVersionLines Include="    public static string Version =&gt; &quot;0.1.0&quot;%3B" />
-      <_FallbackVersionLines Include="}" />
-    </ItemGroup>
-    <WriteLinesToFile Condition="!Exists('$(BuildVersionScript)')" File="$(VersionSource)" Lines="@(_FallbackVersionLines)" Overwrite="true" WriteOnlyWhenDifferent="true" />
-    <ItemGroup>
-      <Compile Include="$(VersionSource)" />
-    </ItemGroup>
-  </Target>
 </Project>

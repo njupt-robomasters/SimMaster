@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -413,6 +414,47 @@ describe('GPU Lifecycle Guards, Leak Fixes & Video Orientation', () => {
     expect(rcasDisposeSpy).toHaveBeenCalledTimes(4);
     expect(webglRendererInstances[0].dispose).toHaveBeenCalledTimes(1);
     expect(webglRendererInstances[0].forceContextLoss).toHaveBeenCalledTimes(1);
+  });
+
+  it('stages WebGL targets offscreen, releases a reversal and resizes the canvas once on commit', async () => {
+    const { canvas } = createMockCanvas();
+    const backend = new ThreeJsRenderBackend({ preferredBackend: 'three-webgl2' });
+    await backend.init(canvas, { ...DEFAULT_RENDER_QUALITY, renderScale: 1, preset: 'high', msaa: true });
+    const { scene, webglRenderer: gl } = backend as unknown as {
+      scene: THREE.Scene; webglRenderer: THREE.WebGLRenderer;
+    };
+    gl.setDrawingBufferSize = vi.fn();
+    gl.initRenderTarget = vi.fn();
+    const shadow = (scene.children.find(child => child instanceof THREE.DirectionalLight) as THREE.DirectionalLight).shadow;
+    const oldMap = shadow.map = new THREE.WebGLRenderTarget(2048, 2048);
+    const oldDispose = vi.spyOn(oldMap, 'dispose');
+    const rendering = vi.spyOn(EffectComposer.prototype, 'render').mockImplementation(function (this: EffectComposer) {
+      expect(this.renderToScreen).toBe(false);
+      expect(this.renderTarget1.width).toBe(960);
+      expect(this.renderTarget1.samples).toBe(0);
+    });
+    const retire = vi.spyOn(EffectComposer.prototype, 'dispose');
+    const low = { ...DEFAULT_RENDER_QUALITY, preset: 'low' as const, renderScale: 0.75, msaa: false };
+    const turn = new AbortController();
+    await backend.prepareQuality(low, turn.signal);
+    expect(rendering).toHaveBeenCalledOnce();
+    expect(gl.setDrawingBufferSize).not.toHaveBeenCalled();
+    expect(gl.initRenderTarget).toHaveBeenCalledWith(expect.objectContaining({ width: 1024 }));
+    expect(oldDispose).not.toHaveBeenCalled();
+    expect(retire).not.toHaveBeenCalled();
+    turn.abort();
+    expect(retire).toHaveBeenCalledOnce();
+    expect(shadow.map).toBe(oldMap);
+    await backend.prepareQuality(low, new AbortController().signal);
+    backend.setQuality(low);
+    backend.resize(1280, 720, 1);
+    expect(gl.setDrawingBufferSize).toHaveBeenCalledOnce();
+    expect(gl.setDrawingBufferSize).toHaveBeenCalledWith(1280, 720, 0.75);
+    expect(oldDispose).toHaveBeenCalledOnce();
+    expect(shadow.map.width).toBe(1024);
+    expect(retire).toHaveBeenCalledTimes(2);
+    backend.dispose();
+    expect(retire).toHaveBeenCalledTimes(3);
   });
 
   it('GPU-3 & GPU-5a: cloned Floor markings geometries are tracked for disposal and procedural PMREM scene is disposed immediately', async () => {
@@ -932,7 +974,7 @@ describe('GPU Lifecycle Guards, Leak Fixes & Video Orientation', () => {
       waitForBootAssetsReady: vi.fn(async () => {}),
       notifyArenaVisualReady: vi.fn(),
       isTestSlowdownEnabled: () => false,
-      localEngine: { isConnected: () => false, sendSmicFrame: vi.fn(), sendSimInput: vi.fn() },
+      localEngine: { isConnected: () => false, sendSmicFrame: vi.fn() },
       session: {
         pushInput: vi.fn(),
         stepFrame: vi.fn(),
@@ -953,6 +995,10 @@ describe('GPU Lifecycle Guards, Leak Fixes & Video Orientation', () => {
         },
       );
       ctrl.mount(canvas, 'three-webgl2', { poll: () => null } as unknown as InputAdapter);
+      // The controller must never submit on a surface that is still initializing.
+      expect(renderedFrames).toHaveLength(0);
+      await vi.waitFor(() => expect(mockRuntime.reportRestoreProgress)
+        .toHaveBeenCalledWith(expect.objectContaining({ percent: 96 })));
 
       ctrl.setVideoOrientation('reversed');
       expect(ctrl.getVideoOrientation()).toBe('reversed');

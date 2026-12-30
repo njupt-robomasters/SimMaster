@@ -100,6 +100,7 @@ public sealed class Mid360Bridge : IDisposable
     private readonly IMid360Source source;
     private readonly bool ownsSource;
     private readonly List<Device> devices = [];
+    private readonly IPAddress? pairedPeer;
     private readonly HashSet<IPAddress> deviceAddresses = [];
     private readonly UdpClient? broadcastDiscovery;
     private readonly CancellationTokenSource stop = new();
@@ -180,6 +181,8 @@ public sealed class Mid360Bridge : IDisposable
         }
     }
 
+    private long _lastClientMs = -10000;
+    public bool HasRecentClient => Environment.TickCount64 - Interlocked.Read(ref _lastClientMs) < 5000;
     public string ConfigJson { get; }
     public IReadOnlyList<string> SourceAddresses { get; }
     public string PrimarySourceAddress => SourceAddresses.Count > 0 ? SourceAddresses[0] : "";
@@ -206,8 +209,10 @@ public sealed class Mid360Bridge : IDisposable
         int? targetPointPort = null,
         int? targetImuPort = null,
         bool ownsSource = true,
-        float noiseMm = 0f)
+        float noiseMm = 0f,
+        bool pairedOnly = false)
     {
+        if (pairedOnly && !IPAddress.IsLoopback(target)) pairedPeer = target;
         this.source = source;
         this.ownsSource = ownsSource;
         this.log = log ?? (message => Trace.TraceWarning(message));
@@ -226,7 +231,7 @@ public sealed class Mid360Bridge : IDisposable
             }
             SourceAddresses = devices.Select(d => Endpoint(d.Command).Address.ToString()).ToArray();
             ConfigJson = Config(target);
-            if (ShouldBindWildcardBroadcastDiscovery(ephemeral, local))
+            if (pairedPeer is null && ShouldBindWildcardBroadcastDiscovery(ephemeral, local))
                 broadcastDiscovery = TryBindBroadcastDiscovery(Endpoint(devices[0].Discovery).Port);
             foreach (var device in devices)
             {
@@ -376,7 +381,9 @@ public sealed class Mid360Bridge : IDisposable
                     payload = request.Buffer;
                     sender = request.RemoteEndPoint;
                 }
+                if (pairedPeer != null && sender is IPEndPoint origin && !origin.Address.Equals(pairedPeer)) continue;
                 var response = device.Protocol.Respond(payload.Span, isDiscovery);
+                if (response != null && !isDiscovery) Interlocked.Exchange(ref _lastClientMs, Environment.TickCount64);
                 if (response != null && sender is IPEndPoint replyTo)
                     await socket.SendAsync(response, replyTo, ct).ConfigureAwait(false);
             }
@@ -445,7 +452,7 @@ public sealed class Mid360Bridge : IDisposable
     {
         int port = DiscoveryPort;
         var targets = new List<IPEndPoint> { new(target, port) };
-        if (FindSubnetBroadcast(local) is { } subnet && !subnet.Equals(target))
+        if (pairedPeer is null && FindSubnetBroadcast(local) is { } subnet && !subnet.Equals(target))
             targets.Add(new(subnet, port));
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
         while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))

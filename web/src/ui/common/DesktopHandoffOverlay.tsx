@@ -122,25 +122,10 @@ export function DesktopHandoffOverlay({
               id="sm-desktop-handoff-title"
               className="text-[16px] font-semibold tracking-wide text-[#F3F8FD]"
             >
-              {isEn ? 'Launching Desktop App…' : '正在唤起桌面端…'}
+              {isEn ? 'Connecting to engine…' : '正在连接引擎…'}
             </h2>
 
-            <p className="mt-2 text-[12.5px] leading-relaxed text-[#9BB0C9]">
-              {isEn
-                ? 'Please allow your browser or system prompt to open SimMaster Desktop.'
-                : '请在浏览器或系统弹窗中允许打开 SimMaster 桌面端。'}
-            </p>
-
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-              <button
-                type="button"
-                onClick={handleDownload}
-                data-handoff-action="download-desktop"
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-[12.5px] font-semibold bg-[#00B4D8]/16 hover:bg-[#00B4D8]/26 border border-[#00B4D8]/60 hover:border-[#38C8E8] text-[#8CE7FB] hover:text-white transition-colors cursor-pointer"
-              >
-                <Download className="h-3.5 w-3.5 text-[#38C8E8]" />
-                <span>{isEn ? 'Download Desktop' : '下载桌面端'}</span>
-              </button>
+            <div className="mt-5 flex items-center justify-center">
               <button
                 type="button"
                 onClick={onCancel}
@@ -190,56 +175,40 @@ export function DesktopHandoffOverlay({
         )}
 
         {status === 'not-installed-fallback' && (
-          <div className="p-6">
-            <div className="flex items-start gap-3.5">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#271C10] border border-[#6E4D2A] text-[#F4A261]">
-                <AlertCircle className="h-5 w-5" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <h2
-                  id="sm-desktop-handoff-title"
-                  className="text-[16px] font-semibold tracking-wide text-[#F3F8FD]"
-                >
-                  {isEn ? 'SimMaster Desktop Not Detected' : '未检测到 SimMaster 桌面端'}
-                </h2>
-                <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#9BB0C9]">
-                  {isEn
-                    ? 'Download and install the desktop app, retry launching, or continue using the web version.'
-                    : '请先下载安装桌面端，或重新尝试唤起；也可以继续使用网页端。'}
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-5 flex flex-col gap-2.5">
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={handleDownload}
-                  data-handoff-action="download-desktop"
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2.5 text-[13px] font-semibold bg-[#009EC0] hover:bg-[#14C1E6] active:bg-[#0086A3] text-[#051018] shadow-[0_6px_18px_rgba(0,180,216,0.24)] transition-colors cursor-pointer"
-                >
-                  <Download className="h-4 w-4" />
-                  <span>{isEn ? 'Download Desktop' : '下载桌面端'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleRetryWakeup}
-                  data-handoff-action="retry-wakeup"
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2.5 text-[13px] font-semibold bg-[#00B4D8]/16 hover:bg-[#00B4D8]/26 border border-[#00B4D8]/60 hover:border-[#38C8E8] text-[#8CE7FB] hover:text-white transition-colors cursor-pointer"
-                >
-                  <RotateCw className="h-3.5 w-3.5 text-[#38C8E8]" />
-                  <span>{isEn ? 'Retry Launch' : '重新唤起'}</span>
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={handleContinueWeb}
-                data-handoff-action="continue-web"
-                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-[12.5px] font-medium bg-[#152236] hover:bg-[#1D2F4A] border border-[#314A68] text-[#D7E6F6] transition-colors cursor-pointer"
-              >
-                <span>{isEn ? 'Continue on Web' : '继续使用网页端'}</span>
+          <div className="p-5 sm:p-6">
+            <h2 id="sm-desktop-handoff-title" className="flex items-center gap-2 text-base font-semibold">
+              <AlertCircle className="h-5 w-5 text-[#F4A261]" />
+              {isEn ? 'Local engine not detected' : '未检测到本地引擎'}
+            </h2>
+            <div className="mt-5 grid gap-2.5 min-[400px]:grid-cols-2 text-[13px]">
+              <a href={downloadUrl + '#:~:text=SimMaster-Engine-'} target="_blank" rel="noopener noreferrer"
+                data-handoff-action="download-engine"
+                className="p-3 text-left rounded-lg border border-[#00B4D8]/60 bg-[#00B4D8]/10 hover:bg-[#00B4D8]/20">
+                <Download className="mb-2 h-4 w-4 text-[#8CE7FB]" />
+                <strong>{isEn ? 'Download Engine' : '下载独立引擎'}</strong>
+                <span className="mt-1 block text-xs text-[#BCD1E9]">{isEn ? 'Keep using your browser' : '在浏览器中继续使用'}</span>
+              </a>
+              <button type="button" onClick={handleDownload} data-handoff-action="download-desktop"
+                className="p-3 text-left rounded-lg border border-[#365374] bg-[#172638] hover:bg-[#233951]">
+                <Download className="mb-2 h-4 w-4 text-[#8CE7FB]" />
+                <strong>{isEn ? 'Download Desktop' : '下载完整桌面端'}</strong>
+                <span className="mt-1 block text-xs text-[#BCD1E9]">{isEn ? 'App and engine' : '含客户端与引擎'}</span>
               </button>
             </div>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <button onClick={handleRetryWakeup} data-handoff-action="retry-wakeup"
+                className="flex items-center gap-1 py-2 text-[#8CE7FB] hover:text-white">
+                <RotateCw className="h-3.5 w-3.5" />{isEn ? 'Retry' : '重新连接'}
+              </button>
+              <button onClick={handleContinueWeb} data-handoff-action="continue-web"
+                className="rounded-md py-2 px-3 bg-[#142033] hover:bg-[#1C2D45]">
+                {isEn ? 'Stay in browser' : '继续使用网页端'}
+              </button>
+            </div>
+            <button type="button" onClick={() => useAppStore.getState().commands.switchToDesktop?.()}
+              className="mt-2 text-[11px] text-[#9BB0C9] hover:text-white" data-handoff-action="switch-desktop">
+              {isEn ? 'End web session and open installed app' : '结束网页会话并打开已安装的桌面端'}
+            </button>
           </div>
         )}
       </div>

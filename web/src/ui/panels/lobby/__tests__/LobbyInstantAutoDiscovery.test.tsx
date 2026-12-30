@@ -663,6 +663,8 @@ describe('Join Match Instant Auto-Discovery', () => {
                 type: 'engine.welcome',
                 payload: {
                   protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+                  engineApiVersion: 2,
+                  hostMode: 'desktop-embedded' as const,
                   engineVersion: APP_VERSION,
                   enginePid: 1001,
                   osPlatform: 'windows',
@@ -682,11 +684,8 @@ describe('Join Match Instant Auto-Discovery', () => {
                   render: {
                     available: false,
                     running: false,
-                    shmName: '',
                     width: 0,
                     height: 0,
-                    backendName: '',
-                    activeGpu: '',
                   },
                   sensors: {
                     enabled: false,
@@ -696,7 +695,6 @@ describe('Join Match Instant Auto-Discovery', () => {
                     cameraWidth: 1280,
                     cameraHeight: 720,
                     cameraFps: 60,
-                    cameraSource: 'threejs-stream',
                     cameraBandwidthMbps: 0,
                     cdcSerialAttached: false,
                     mid360UdpEnabled: false,

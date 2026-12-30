@@ -36,6 +36,14 @@ enum MembershipEndCode {
   MEMBERSHIP_END_HOST_CLOSED = 1;
   MEMBERSHIP_END_KICKED = 2;
   MEMBERSHIP_END_KICKED_SPECTATOR = 3;
+  MEMBERSHIP_END_SESSION_REPLACED = 4;
+}
+
+enum JoinIntent {
+  JOIN_INTENT_UNSPECIFIED = 0; // Not a valid handshake.
+  JOIN_INTENT_EXPLICIT = 1;
+  JOIN_INTENT_RELOAD = 2;
+  JOIN_INTENT_AUTOMATIC = 3;
 }
 
 message HelloReq {
@@ -49,6 +57,8 @@ message HelloReq {
   string nat_type = 8; // Classification only. ICE candidates stay local to diagnostics.
   string resume_room_id = 9; // Pin an automatic reconnect to the original room instance.
   bool supports_password_proof = 10; // Negotiates the signed SMA1 HMAC-SHA256 challenge.
+  JoinIntent join_intent = 11; // Background retries never replace a live session.
+  string previous_peer_id = 12; // Reload is limited to this tab's last authenticated peer.
 }
 
 message HelloResp {
@@ -57,6 +67,7 @@ message HelloResp {
   HelloRejectCode reject_code = 3;
   string assigned_peer_id = 4;
   reserved 5;
+  JoinIntent join_intent = 6; // Echo the actual request intent on Ch3.
 }
 
 message RoomMember {
@@ -89,6 +100,7 @@ message LobbyRulesState {
   bool allow_direct_control = 3;
   bool allow_robot_upright = 4;
   bool allow_debug_mode = 5;
+  // Players (including hosts): 0 off, 1 allies only, 2 both teams. Spectators see both.
   uint32 minimap_visibility = 6;
   bool allow_overhead_health_bars = 7;
   bool show_enemy_info = 8;
@@ -124,6 +136,9 @@ message RobotParametersState {
   optional double battery_resistance_milli_ohm = 18;
   optional float direct_control_move_accel_mps2 = 19;
   optional float direct_control_spin_accel_rad_s2 = 20;
+  // Nominal 42 mm speed and the full spread width. Fields 10 and 12 configure 17 mm.
+  optional double heavy_muzzle_speed_mps = 21;
+  optional double heavy_speed_range_mps = 22;
 }
 
 message SimulationConfigState {

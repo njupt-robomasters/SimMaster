@@ -3,14 +3,13 @@ import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { exposureEvToMs, type MatchRobotSnapshot } from '@/contracts';
 import { useI18n, type SupportedLanguage } from '@/i18n';
 import { normalizeAutoAimFovDeg } from '@/sim/autoaim/AutoAimProjection';
+import { launcherSpeedLimitMps } from '@/sim/launcherSettings';
 import { useAppStore } from '@/store';
 import {
-  computeVirtualViewportTransform,
   HUD_VIRTUAL_HEIGHT,
   HUD_VIRTUAL_WIDTH,
-  RM_17MM_SPEED_LIMIT_MPS,
-  RM_42MM_SPEED_LIMIT_MPS,
 } from './hudUtils';
+import { beginReticlePaint, type ReticlePaintState } from './utils/reticlePaint';
 import {
   AUTO_AIM_FOV_SLIDER_PREVIEW_KEYS,
   drawAutoAimFovFrame,
@@ -245,24 +244,14 @@ function drawReticleTelemetryBox(
   ctx.stroke();
 }
 
-function resolveReticleSpeedLimitMps(robotId?: number): number {
-  return typeof robotId === 'number' && robotId % 100 === 1
-    ? RM_42MM_SPEED_LIMIT_MPS
-    : RM_17MM_SPEED_LIMIT_MPS;
-}
-
 /** Formats official FPV right-flank muzzle velocity, allowed ammo & Fortress reserve ammo (+N). */
 export function formatReticleTelemetry(
-  robot:
-    | (Pick<MatchRobotSnapshot, 'ammoRemaining' | 'ammoReserve'> &
-        Partial<Pick<MatchRobotSnapshot, 'robotId'>>)
-    | undefined,
+  robot: Pick<MatchRobotSnapshot, 'robotId' | 'launcherCaliberMm' | 'ammoRemaining' | 'ammoReserve'> | undefined,
   muzzleSpeedMps: number,
   isMatchFinished = false,
 ): ReticleTelemetryDisplay {
   const validSpeed = Number.isFinite(muzzleSpeedMps) && muzzleSpeedMps > 0;
-  const speedLimitMps = resolveReticleSpeedLimitMps(robot?.robotId);
-  const overspeed = validSpeed && muzzleSpeedMps > speedLimitMps + 0.001;
+  const overspeed = validSpeed && muzzleSpeedMps > launcherSpeedLimitMps(robot);
   const speedText = validSpeed ? muzzleSpeedMps.toFixed(1) : '-';
   const ammoValue = isMatchFinished ? 0 : Math.trunc(robot?.ammoRemaining ?? 0);
   const reserveValue = isMatchFinished ? 0 : Math.max(0, Math.trunc(robot?.ammoReserve ?? 0));
@@ -338,8 +327,8 @@ function areHeatReticlePropsEqual(
     if (prevValid !== nextValid) return false;
     if (prevValid) {
       if (prev.muzzleSpeedMps.toFixed(1) !== next.muzzleSpeedMps.toFixed(1)) return false;
-      const prevOver = prev.muzzleSpeedMps > resolveReticleSpeedLimitMps(prev.robot?.robotId) + 0.001;
-      const nextOver = next.muzzleSpeedMps > resolveReticleSpeedLimitMps(next.robot?.robotId) + 0.001;
+      const prevOver = prev.muzzleSpeedMps > launcherSpeedLimitMps(prev.robot);
+      const nextOver = next.muzzleSpeedMps > launcherSpeedLimitMps(next.robot);
       if (prevOver !== nextOver) return false;
     }
   }
@@ -347,7 +336,7 @@ function areHeatReticlePropsEqual(
   const nr = next.robot;
   if (pr === nr) return true;
   if (!pr || !nr) return false;
-  if (pr.robotId !== nr.robotId) return false;
+  if (pr.robotId !== nr.robotId || pr.launcherCaliberMm !== nr.launcherCaliberMm) return false;
   const prevHeatState = computeHeatRingState(pr.currentHeat, pr.heatLimit, Boolean(prev.isMatchFinished));
   const nextHeatState = computeHeatRingState(nr.currentHeat, nr.heatLimit, Boolean(next.isMatchFinished));
   const prevFireLock = Math.max(0, pr.fireLockRemainingSeconds);
@@ -567,6 +556,22 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
       (storeLanguage === 'en-US' || (languagePreference === 'en-US' && i18nLanguage === 'en-US')));
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rafRef = useRef<number | null>(null);
+  const lastPaint = useRef<ReticlePaintState | null>(null);
+  const redraw = useRef<(() => void) | null>(null);
+  const mounted = visible || previewAimbotCamera || showFovPreview;
+  useEffect(() => {
+    if (!mounted) return;
+    const onResize = () => {
+      lastPaint.current = null;
+      if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
+      redraw.current?.();
+    };
+    window.addEventListener('resize', onResize);
+    return () => {
+      lastPaint.current = null;
+      window.removeEventListener('resize', onResize);
+    };
+  }, [mounted]);
 
   // Extract primitive display values before useEffect so 25 Hz robot snapshot object churn
   // never triggers full-viewport 2D canvas clear+repaint when reticle telemetry is static.
@@ -585,8 +590,6 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
   const isFireLocked = shouldShowReticleFireLock(robot, isMatchFinished);
   const fireLockQ = isFireLocked ? Math.round(rawFireLock * 10) : 0;
   const fireLockSec = isFireLocked ? Math.ceil(rawFireLock) : 0;
-  const muzzleQ =
-    Number.isFinite(muzzleSpeedMps) && muzzleSpeedMps > 0 ? Math.round(muzzleSpeedMps * 10) : 0;
   const {
     speedLabel,
     speedText,
@@ -595,7 +598,7 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
     ammoText,
     ammoAlert,
     reserveText,
-  } = formatReticleTelemetry({ ammoRemaining, ammoReserve }, muzzleSpeedMps, isMatchFinished);
+  } = formatReticleTelemetry(robot, muzzleSpeedMps, isMatchFinished);
   const exposureText = previewAimbotCamera
     ? (aimbotExposureMs !== undefined && Number.isFinite(aimbotExposureMs)
         ? aimbotExposureMs
@@ -606,33 +609,15 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    if (!visible && !previewAimbotCamera && !showFovPreview) {
-      const ctx = canvas.getContext('2d');
-      if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
-      return;
-    }
+    const telemetryKey = previewAimbotCamera || showFovPreview ? null :
+      [speedText, overspeed, ammoText, reserveText].join('|');
 
     const renderFrame = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const cssW = canvas.clientWidth || window.innerWidth;
-      const cssH = canvas.clientHeight || window.innerHeight;
-      const targetW = Math.max(1, Math.round(cssW * dpr));
-      const targetH = Math.max(1, Math.round(cssH * dpr));
-      if (canvas.width !== targetW || canvas.height !== targetH) {
-        canvas.width = targetW;
-        canvas.height = targetH;
-      }
-
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
-
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, cssW, cssH);
-
-      const { scale, offsetX, offsetY } = computeVirtualViewportTransform(cssW, cssH);
-      ctx.save();
-      ctx.translate(offsetX, offsetY);
-      ctx.scale(scale, scale);
+      const paint = beginReticlePaint(ctx, canvas, lastPaint.current, telemetryKey, showOuterArcs);
+      lastPaint.current = paint;
+      const { cssW, cssH, paintTelemetry } = paint;
 
       const cx = HUD_VIRTUAL_WIDTH * 0.5;
       const cy = HUD_VIRTUAL_HEIGHT * 0.5;
@@ -679,8 +664,10 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
           ctx.lineCap = 'butt';
           ctx.strokeStyle = 'rgba(189, 189, 189, 0.28)';
           ctx.lineWidth = 2;
-          drawArc(ctx, cx, cy, radiusX, radiusY, -42.5, 42.5);
-          drawArc(ctx, cx, cy, radiusX, radiusY, 137.5, 222.5);
+          if (paintTelemetry) {
+            drawArc(ctx, cx, cy, radiusX, radiusY, -42.5, 42.5);
+            drawArc(ctx, cx, cy, radiusX, radiusY, 137.5, 222.5);
+          }
 
           // Crisp subtle left & right horizontal crosshair hairlines terminating cleanly at the outer arc
           ctx.strokeStyle = 'rgba(208, 220, 232, 0.24)';
@@ -691,7 +678,8 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
           ctx.moveTo(cx + (innerR + 6), cy);
           ctx.lineTo(cx + radiusX, cy);
           ctx.stroke();
-
+        }
+        if (showOuterArcs && paintTelemetry) {
           const boxLayout = computeReticleBoxLayout(cx, cy, reserveText !== null);
           drawReticleTelemetryBox(ctx, cx, cy, boxLayout);
 
@@ -856,6 +844,7 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
         });
       }
 
+      ctx.restore();
       if (needNextFrame) {
         rafRef.current = window.requestAnimationFrame(renderFrame);
       } else {
@@ -863,11 +852,10 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
       }
     };
 
+    redraw.current = renderFrame;
     renderFrame();
-    const onResize = () => renderFrame();
-    window.addEventListener('resize', onResize);
     return () => {
-      window.removeEventListener('resize', onResize);
+      redraw.current = null;
       if (rafRef.current !== null) {
         window.cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
@@ -895,7 +883,6 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
     fireLockSec,
     ammoRemaining,
     ammoReserve,
-    muzzleQ,
     speedLabel,
     speedText,
     overspeed,
@@ -905,7 +892,7 @@ export const HeatReticleCanvas = React.memo(function HeatReticleCanvas({
     reserveText,
   ]);
 
-  if (!visible && !previewAimbotCamera && !showFovPreview) return null;
+  if (!mounted) return null;
 
   return (
     <canvas

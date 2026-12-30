@@ -12,12 +12,13 @@ import {
   type TeamSide,
 } from '@/contracts';
 import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
-import { loadFreshPersistedSession } from '@/app/SessionPersistence';
+import { currentTabLastRobotId } from '@/app/SessionPersistence';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import type { AutoAimMode, ChassisPriority, WeaponPriority } from '@/sim/types';
 import { DEFAULT_AUDIO_CONFIG, useAppStore } from '@/store';
+import { useViewportHudScale } from '@/ui/common/ScaledAnchorBox';
 import { applyImagingPreset, applyQualityPreset } from '@/ui/settings/graphicsPresetUtils';
 import { useHudScale } from './arenaTheme';
 
@@ -48,7 +49,6 @@ export interface PlayerVehicleConfig {
   weaponPriority: WeaponPriority;
   powerLimitWatts: number;
   heatLimit: number;
-  muzzleSpeedMps: number;
   initialAmmo: number;
   spawnSlotIndex: number;
 }
@@ -103,7 +103,6 @@ interface PlayerPanelPrefs {
   sensitivity: number;
   chassisPriority: ChassisPriority;
   weaponPriority: WeaponPriority;
-  muzzleSpeedMps: number;
   uiPrefs: OfficialHudUiPrefs;
 }
 
@@ -112,7 +111,6 @@ const DEFAULT_PLAYER_PANEL_PREFS: PlayerPanelPrefs = {
   sensitivity: 36,
   chassisPriority: 'health',
   weaponPriority: 'cooling',
-  muzzleSpeedMps: 24,
   uiPrefs: { ...DEFAULT_UI_PREFS },
 };
 
@@ -129,7 +127,6 @@ function readHydratedPlayerPanelPrefs(): PlayerPanelPrefs {
     sensitivity: saved.sensitivity ?? DEFAULT_PLAYER_PANEL_PREFS.sensitivity,
     chassisPriority: saved.chassisPriority ?? DEFAULT_PLAYER_PANEL_PREFS.chassisPriority,
     weaponPriority: saved.weaponPriority ?? DEFAULT_PLAYER_PANEL_PREFS.weaponPriority,
-    muzzleSpeedMps: saved.muzzleSpeedMps ?? DEFAULT_PLAYER_PANEL_PREFS.muzzleSpeedMps,
     uiPrefs: {
       ...DEFAULT_UI_PREFS,
       ...saved.uiPrefs,
@@ -150,7 +147,6 @@ function persistPlayerPanelPrefs(next: PlayerPanelPrefs): void {
       sensitivity: next.sensitivity,
       chassisPriority: next.chassisPriority,
       weaponPriority: next.weaponPriority,
-      muzzleSpeedMps: next.muzzleSpeedMps,
       uiPrefs: { ...next.uiPrefs },
     },
   });
@@ -287,7 +283,9 @@ export function PlayerSettingsPanelView({
   onUiPrefsChange,
   onClearCustomUi,
 }: PlayerSettingsPanelViewProps) {
-  const hudScale = useHudScale();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const panelScale = useViewportHudScale(1380 + 32, 462 + 32, 0, 1);
+  const fitScale = Math.min(useHudScale(), panelScale);
 
   const arenaId = useAppStore((s) => s.arenaId);
   const arenaCatalog = useAppStore((s) => s.arenaCatalog);
@@ -323,7 +321,7 @@ export function PlayerSettingsPanelView({
 
   const pickDefaultSeat = () => {
     if (loggedIn && canLogin(selectedRobotId)) return selectedRobotId;
-    const last = loadFreshPersistedSession()?.lastRobotId;
+    const last = currentTabLastRobotId();
     if (last && allSeats.includes(last) && canLogin(last)) return last;
     if (redSeats.includes(3) && canLogin(3)) return 3;
     return allSeats.find(canLogin) ?? 0;
@@ -394,6 +392,17 @@ export function PlayerSettingsPanelView({
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (useAppStore.getState().openOverlays.identityModal) return;
+      const panel = panelRef.current;
+      if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey && panel && panel.scrollWidth > panel.clientWidth) {
+        // The logged-in HUD also claims Tab. Keep keyboard navigation inside the dialog.
+        const controls = Array.from(panel.querySelectorAll<HTMLElement>('button:enabled, select:enabled, input:enabled'));
+        const current = controls.findIndex((control) => control === document.activeElement);
+        const next = e.shiftKey ? (current <= 0 ? controls.length - 1 : current - 1) : (current + 1) % controls.length;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        controls[next].focus();
+        return;
+      }
       if (isTextEntryTarget(e.target)) return;
       if (e.key === 'Escape' || e.code === 'Escape' || e.code === 'KeyP') {
         e.preventDefault();
@@ -449,7 +458,6 @@ export function PlayerSettingsPanelView({
         weaponPriority: nextWeapon,
         powerLimitWatts: liveRobot?.chassisPowerLimitWatts ?? 80,
         heatLimit: liveRobot?.heatLimit ?? 200,
-        muzzleSpeedMps: lastAppliedPrefs.muzzleSpeedMps,
         initialAmmo: liveRobot?.ammoRemaining ?? 200,
         spawnSlotIndex: 0,
       });
@@ -625,22 +633,32 @@ export function PlayerSettingsPanelView({
   const vtLinkColor = linkActive ? dotOnline : dotOffline;
   const vtRateColor = hasActiveCamera || loggedIn ? dotOnline : dotOffline;
 
-  // Ensure 1380px official-ratio panel fits comfortably inside 1280x720 viewports as well as 1920px+
-  const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1920;
-  const fitScale = Math.min(1, hudScale, Math.max(0.5, (viewportWidth - 32) / 1380));
-
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#05080E]/50 select-none"
+      ref={panelRef}
+      className="fixed inset-0 z-50 flex bg-[#05080E]/50 select-none md:items-center md:justify-center max-md:overflow-auto max-md:overscroll-contain max-md:scroll-p-3 max-md:p-3 max-md:touch-auto"
       role="dialog"
       aria-modal="true"
       aria-label="设置面板"
       data-player-settings-panel
+      onFocusCapture={({ currentTarget: panel, target }) => {
+        if (panel.scrollWidth <= panel.clientWidth || !target.matches(':focus-visible')) return;
+        // Native focus can leave a partially visible slider clipped. Reveal its label, too.
+        const column = target.closest<HTMLElement>('[data-player-settings-columns] > div');
+        const fits = (el: HTMLElement) => el.offsetWidth <= panel.clientWidth && el.offsetHeight <= panel.clientHeight;
+        const row = target.parentElement;
+        const reveal = column && fits(column) ? column : row && fits(row) ? row : target;
+        reveal.scrollIntoView({ block: 'nearest', inline: column && reveal !== column ? 'center' : 'nearest' });
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget && !loginBusy) onClose();
       }}
     >
-      <div style={{ transform: `scale(${fitScale})`, transformOrigin: 'center center' }}>
+      {/* Preserve native text and control sizes in a scrollable viewport on narrow screens. */}
+      <div
+        className="max-md:m-auto max-md:shrink-0 md:[transform:scale(var(--player-panel-scale))]"
+        style={{ '--player-panel-scale': fitScale } as React.CSSProperties}
+      >
         <div className="w-[1380px] flex flex-col overflow-hidden rounded-[5px] border border-[#3B424D] bg-[#1D2026]/95 shadow-[0_12px_40px_rgba(0,0,0,0.72)]">
           {/* TOP HEADER BAR (54px — Exact Native & Official RoboMaster Client Header) */}
           <div className="h-[54px] px-[24px] bg-[#191C22] border-b border-[#313640] flex items-center justify-between gap-4">
@@ -678,6 +696,7 @@ export function PlayerSettingsPanelView({
 
           {/* 4-COLUMN BORDERED SUB-CARDS BODY (Official 320/360/360/400 proportions in Native dark palette) */}
           <div
+            data-player-settings-columns
             className="grid gap-[16px] px-[22px] py-[16px]"
             style={{ gridTemplateColumns: '0.92fr 1.04fr 1.04fr 1.14fr' }}
           >

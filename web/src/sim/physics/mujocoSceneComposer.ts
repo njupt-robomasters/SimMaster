@@ -1,3 +1,4 @@
+import { configureFoldContacts } from './mujocoFoldGuard';
 import type { MainModule, MjData, MjModel } from 'mujoco-js';
 import type { RenderPropState, Vec3Tuple } from '@/contracts';
 import type { RobotManifest } from '../types';
@@ -315,6 +316,7 @@ export function bindRobotModelMetadata(
         foldPitchQpos: model.jnt_qposadr[foldPitchId],
         followerQpos: followerId >= 0 ? model.jnt_qposadr[followerId] : -1,
         foldDofs,
+        movingBodies: configureFoldContacts(model, foldDofs),
       };
     }
   }
@@ -348,15 +350,28 @@ export function bindRobotModelMetadata(
     });
   }
 
-  let hasRollerContacts = false;
+  const wheelContactBodyIds = new Set(wheelBodySet);
   for (const bid of ownedBodyIds) {
-    if (wheelBodySet.has(bodyParent[bid])) {
-      hasRollerContacts = true;
-      break;
+    if (wheelContactBodyIds.has(bodyParent[bid])) wheelContactBodyIds.add(bid);
+  }
+
+  const isBalanceWheelLeg = legs.length > 0 && wheels.length <= 2;
+  if (isBalanceWheelLeg) {
+    // Use the housing's own low sliding friction against rough ground and walls.
+    // A 16 ms response spreads a sharp edge impact across several substeps.
+    // The 16 cm rolling friction length represents a broad bumper contact.
+    // These are passive collision constraints, separate from tire friction.
+    for (let g = 0; g < model.ngeom; g++) {
+      if (model.geom_bodyid[g] !== baseBodyId) continue;
+      model.geom_priority[g] = Math.max(1, model.geom_priority[g]);
+      model.geom_condim[g] = 6;
+      if (model.geom_solref[2 * g] > 0) model.geom_solref[2 * g] = Math.max(0.016, model.geom_solref[2 * g]);
+      model.geom_friction[3 * g + 2] = Math.max(0.16, model.geom_friction[3 * g + 2]);
     }
   }
 
   return {
+    isBalanceWheelLeg,
     baseBodyId,
     pitchBodyId,
     rootQposAdr,
@@ -375,7 +390,9 @@ export function bindRobotModelMetadata(
     allRobotActIds,
     legs,
     wheels,
-    hasRollerContacts,
+    wheelContactBodyIds,
+    pyramidalCone: mj.mj_isPyramidal(model) !== 0,
+    hasRollerContacts: wheelContactBodyIds.size > wheelBodySet.size,
     propJoints,
     gimbalYawQposAdr,
     gimbalYawDofAdr,

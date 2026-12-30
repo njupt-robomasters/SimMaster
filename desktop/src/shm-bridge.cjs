@@ -5,7 +5,7 @@ const fs = require('node:fs');
 /**
  * Cross-platform native shared memory framebuffer reader for render.
  * Uses `koffi` FFI to map Windows named file mappings (`OpenFileMappingW` / `MapViewOfFile`)
- * and Linux POSIX shared memory (`shm_open` / `mmap`) with zero native compilation.
+ * and Linux/macOS POSIX shared memory (`shm_open` / `mmap`) with zero native compilation.
  *
  * Matches the byte-exact 64-byte v2 `SharedFrameHeader` in `backend/render/platform/platform.hpp`:
  *   0..3:   uint32 magic      = 0x534D4642 ('SMFB')
@@ -19,8 +19,8 @@ const fs = require('node:fs');
  *   32..39: uint64 frameSeq   (atomic monotonic sequence)
  *   40..43: uint32 activeSlot (0 or 1; matches frameSeq & 1)
  *   44..47: uint32 flags
- *   48..55: uint64 timestamp0 (simulation ns for slot 0)
- *   56..63: uint64 timestamp1 (simulation ns for slot 1)
+ *   48..55: uint64 timestamp0 (viewport epoch:cameraSeq for slot 0, flags & 2)
+ *   56..63: uint64 timestamp1 (viewport epoch:cameraSeq for slot 1, flags & 2)
  */
 
 const SHM_MAGIC = 0x534d4642;
@@ -309,9 +309,6 @@ class NativeSharedFramebufferReader {
     this.platform = deps.platform || process.platform;
     this._convertToRgba = true;
     this._unpackSource = null;
-    this._timer = null;
-    this._onFrame = null;
-    this._canSend = null;
     this._stats = {
       framesRead: 0,
       tearRetries: 0,
@@ -348,12 +345,12 @@ class NativeSharedFramebufferReader {
       return true;
     }
 
-    if (this.platform === 'linux') {
+    if (this.platform === 'linux' || this.platform === 'darwin') {
       if (!this._posix) {
-        const libc = this._koffi.load('libc.so.6');
+        const libc = this._koffi.load(this.platform === 'darwin' ? '/usr/lib/libSystem.B.dylib' : 'libc.so.6');
         let rt;
         try {
-          rt = this._koffi.load('librt.so.1');
+          rt = this.platform === 'darwin' ? libc : this._koffi.load('librt.so.1');
         } catch {
           rt = libc;
         }
@@ -378,7 +375,7 @@ class NativeSharedFramebufferReader {
     const srcAddr = this._baseAddr + BigInt(byteOffset);
     if (this.platform === 'win32' && this._win32) {
       this._win32.RtlMoveMemory(dstUint8, srcAddr, byteLength);
-    } else if (this.platform === 'linux' && this._posix) {
+    } else if (this._posix) {
       this._posix.memcpy(dstUint8, srcAddr, byteLength);
     }
   }
@@ -425,7 +422,7 @@ class NativeSharedFramebufferReader {
           return false;
         }
         this._handle = handle;
-      } else if (this.platform === 'linux') {
+      } else if (this.platform === 'linux' || this.platform === 'darwin') {
         const posixName = normalizePosixShmName(name);
         const fd = this._posix.shm_open(posixName, POSIX_O_RDONLY, 0);
         if (fd < 0) {
@@ -466,6 +463,11 @@ class NativeSharedFramebufferReader {
         return false;
       }
 
+      if (options.requireCameraStamp && !(hdr.flags & 2)) {
+        this.lastError = 'SMFB has no camera stamp.';
+        this.close();
+        return false;
+      }
       this.name = name;
       this.width = hdr.width;
       this.height = hdr.height;
@@ -545,44 +547,6 @@ class NativeSharedFramebufferReader {
     return null;
   }
 
-  pumpNow() {
-    if (!this.isOpen || typeof this._onFrame !== 'function') return false;
-    if (this._canSend && !this._canSend()) return false;
-    const frame = this.tryReadLatestFrame();
-    if (!frame) return false;
-    this._onFrame(frame);
-    return true;
-  }
-
-  startFrameLoop(onFrame, targetFps = 60, options = {}) {
-    this.stopFrameLoop();
-    const clampedFps = Math.max(15, Math.min(144, Math.round(targetFps || 60)));
-    // Poll SHM 64-byte header at 2x target rate (min 4ms) so ready frames never miss a VSync notch.
-    const intervalMs = Math.max(4, Math.floor(1000 / Math.min(144, clampedFps * 2)));
-    const canSend = typeof options?.canSend === 'function' ? options.canSend : null;
-    this._onFrame = onFrame;
-    this._canSend = canSend;
-    this._timer = setInterval(() => {
-      if (!this.isOpen) {
-        this.stopFrameLoop();
-        return;
-      }
-      this.pumpNow();
-    }, intervalMs);
-    if (typeof this._timer.unref === 'function') {
-      this._timer.unref();
-    }
-  }
-
-  stopFrameLoop() {
-    if (this._timer !== null) {
-      clearInterval(this._timer);
-      this._timer = null;
-    }
-    this._onFrame = null;
-    this._canSend = null;
-  }
-
   getStatus() {
     return {
       isOpen: this.isOpen,
@@ -600,7 +564,6 @@ class NativeSharedFramebufferReader {
   }
 
   close() {
-    this.stopFrameLoop();
     this._slotBufs = null;
     this._slotBufIdx = 0;
     this._unpackSource = null;
@@ -610,7 +573,7 @@ class NativeSharedFramebufferReader {
       try {
         if (this.platform === 'win32' && this._win32) {
           this._win32.UnmapViewOfFile(this._ptr);
-        } else if (this.platform === 'linux' && this._posix) {
+        } else if (this._posix) {
           this._posix.munmap(this._ptr, this._totalBytes);
         }
       } catch {

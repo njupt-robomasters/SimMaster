@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text;
 
 namespace SimMaster.Core;
@@ -34,33 +35,24 @@ public sealed class RollingLogger : IDisposable
     private string? _activeFilePath;
     private StreamWriter? _writer;
     private long _currentFileBytes;
+    private bool _disposed;
     private volatile LogLevel _minLevel;
 
-    private string _graphics = "gpu=pending driver=pending";
-    private long _graphicsOffset;
-    private const int GraphicsBytes = 192;
+    private string? _graphics;
+    private static readonly string Version = typeof(RollingLogger).Assembly
+        .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
 
-    // GPU selection completes after startup. Patch just the reserved field, preserving the timestamp.
+    // The native device is known only after launch. Keep startup append-only and carry
+    // the last reported adapter into subsequent files when the log rolls over.
     public void SetGraphicsInfo(string gpu, string driver)
     {
+        var current = $"gpu={gpu} driver={driver}".Replace('\r', ' ').Replace('\n', ' ');
         lock (_gate)
         {
-            _graphics = $"gpu={gpu} driver={driver}";
-            if (_writer?.BaseStream is not FileStream stream) return;
-            try
-            {
-                _writer.Flush();
-                RandomAccess.Write(stream.SafeFileHandle, Encoding.UTF8.GetBytes(GraphicsField()), _graphicsOffset);
-            }
-            catch (IOException) { }
+            if (_graphics == current) return;
+            Info("Graphics", current);
+            _graphics = current;
         }
-    }
-
-    private string GraphicsField()
-    {
-        var size = Encoding.UTF8.GetByteCount(_graphics);
-        return size <= GraphicsBytes ? _graphics + new string(' ', GraphicsBytes - size)
-            : "gpu=see-handshake driver=see-handshake".PadRight(GraphicsBytes);
     }
 
     public string LogDirectory { get; }
@@ -132,6 +124,7 @@ public sealed class RollingLogger : IDisposable
 
         lock (_gate)
         {
+            if (_disposed) return;
             try
             {
                 EnsureWriterUnlocked(byteCount);
@@ -224,10 +217,9 @@ public sealed class RollingLogger : IDisposable
                 var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
                 _writer = new StreamWriter(fs, new UTF8Encoding(false));
                 _activeFilePath = path;
-                var prefix = FormatLine(LogLevel.Info, "Startup",
-                    $"os={System.Runtime.InteropServices.RuntimeInformation.OSDescription} ", null);
-                _graphicsOffset = Encoding.UTF8.GetByteCount(prefix);
-                var header = $"{prefix}{GraphicsField()} version={AppVersionInfo.Version}";
+                var header = FormatLine(LogLevel.Info, "Startup",
+                    $"os={System.Runtime.InteropServices.RuntimeInformation.OSDescription} version={Version}"
+                    + (_graphics is null ? "" : $" {_graphics}"), null);
                 _writer.WriteLine(header);
                 _currentFileBytes = Encoding.UTF8.GetByteCount(header) + Environment.NewLine.Length;
                 return;
@@ -344,6 +336,7 @@ public sealed class RollingLogger : IDisposable
     {
         lock (_gate)
         {
+            _disposed = true;
             CloseWriterUnlocked();
         }
     }

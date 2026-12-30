@@ -1,6 +1,7 @@
 import React, { useCallback } from 'react';
 import { Lock } from 'lucide-react';
-import type { ArenaId, LobbyRules } from '@/contracts';
+import type { ArenaId, LobbyRules, MinimapVisibilityMode } from '@/contracts';
+import { minimapOptions } from '@/ui/hud/utils/minimapMath';
 import { BUILTIN_FALLBACK_ZH, useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import { TacticalToggleSwitch } from '../arenaTheme';
@@ -64,12 +65,6 @@ export function RoomFairnessSection({
     { value: 'rmul2027_3v3', label: '3V3', disabled: !canManageRoom },
     { value: 'rmul2027_1v1', label: '1V1', disabled: !canManageRoom },
     { value: 'lab_flat', label: t('web.room.arenaFlat'), disabled: !canManageRoom },
-  ];
-
-  const minimapOptions: ReadonlyArray<{ value: number; label: string; disabled: boolean }> = [
-    { value: 0, label: t('web.room.minimapOff'), disabled: !canManageRoom },
-    { value: 1, label: t('web.room.minimapTeam'), disabled: !canManageRoom },
-    { value: 2, label: t('web.room.minimapAll'), disabled: !canManageRoom },
   ];
 
   return (
@@ -144,10 +139,10 @@ export function RoomFairnessSection({
               {t('web.room.ruleMinimap')}
             </span>
             <div className="w-[228px]">
-              <EnclosedSegmentedControl<number>
+              <EnclosedSegmentedControl<MinimapVisibilityMode>
                 height={24}
                 value={rules.minimapVisibility}
-                options={minimapOptions}
+                options={minimapOptions(t, !canManageRoom)}
                 onChange={(minimapVisibility) => {
                   if (canManageRoom) onRulePatch({ minimapVisibility });
                 }}

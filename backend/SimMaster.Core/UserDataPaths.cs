@@ -4,8 +4,7 @@ namespace SimMaster.Core;
 
 /// <summary>
 /// Resolves green sibling-directory paths for SimMaster (zero OS AppData/XDG pollution, read-only assets/).
-/// Layout under publish root: <root>/SimMaster(.exe), <root>/runtime/app/, <root>/runtime/render/, <root>/assets/,
-/// <root>/settings.json, <root>/logs/, <root>/cache/.
+/// Standalone packages keep render beside the host and all writable state under user_data/.
 /// CLI overrides:
 /// - --config-dir redirects settings.json (and defaults logs/ and cache/ under config-dir for clean test isolation)
 /// - --log-dir overrides logs/ independently
@@ -44,7 +43,7 @@ public sealed record UserDataPaths(
         var hasCustomConfig = !string.IsNullOrWhiteSpace(cliConfigDir);
         var configDir = hasCustomConfig
             ? Path.GetFullPath(cliConfigDir!.Trim())
-            : appRoot;
+            : EnginePackage.DefaultConfigDir(appRoot);
 
         var hasCustomLog = !string.IsNullOrWhiteSpace(cliLogDir);
         var logsDir = hasCustomLog
@@ -72,6 +71,7 @@ public sealed record UserDataPaths(
 
     public static string ResolvePublishRoot(string baseDir)
     {
+        if (EnginePackage.IsStandalone(baseDir)) return baseDir;
         try
         {
             var di = new DirectoryInfo(baseDir);
@@ -115,6 +115,11 @@ public sealed record UserDataPaths(
     public static string? FindRenderExecutable(string appRoot, string baseDir)
     {
         var exeName = PlatformServices.Executable("render");
+        if (EnginePackage.IsStandalone(appRoot))
+        {
+            var bundled = Path.Combine(appRoot, exeName);
+            return File.Exists(bundled) ? bundled : null;
+        }
         var normalizedBaseDir = Path.GetFullPath(baseDir)
             .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var baseParent = string.IsNullOrEmpty(normalizedBaseDir)

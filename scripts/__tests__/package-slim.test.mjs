@@ -531,7 +531,7 @@ test('packageWebRelease bundles repo-root LICENSE and THIRD-PARTY-LICENSES.md al
       '_headers': '/*\n  Cache-Control: no-cache\n',
     });
 
-    await packageWebRelease(
+    const archive = await packageWebRelease(
       {
         webSource,
         webHeadersFile: path.join(webSource, '_headers'),
@@ -539,11 +539,13 @@ test('packageWebRelease bundles repo-root LICENSE and THIRD-PARTY-LICENSES.md al
         licenseFile: path.join(REPO_ROOT, 'LICENSE'),
         thirdPartyFile: path.join(REPO_ROOT, 'THIRD-PARTY-LICENSES.md'),
       },
-      { releaseDir, skipZip: true, webOnly: false },
+      { releaseDir, skipZip: true, webOnly: true },
       'v0.0.0-test',
     );
 
     const unpackedWeb = path.join(releaseDir, 'unpacked', 'SimMaster-v0.0.0-test-web');
+    assert.equal(archive, null);
+    assert.equal(fs.existsSync(path.join(releaseDir, 'dist', 'SimMaster-v0.0.0-test-web.zip')), false);
     assert.equal(fs.existsSync(path.join(unpackedWeb, 'index.html')), true);
     assert.equal(fs.existsSync(path.join(unpackedWeb, '_headers')), true);
     assert.equal(fs.existsSync(path.join(unpackedWeb, 'LICENSE')), true);

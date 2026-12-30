@@ -306,16 +306,16 @@ export function computeModuleStatus11(
 export function computeRobotUnitStatus(
   robot: Pick<
     MatchRobotSnapshot,
-    'isRedCardEjected' | 'isAlive' | 'isOnline' | 'weaknessRemainingSeconds'
+    'isRedCardEjected' | 'isAlive' | 'isOnline' | 'weaknessRemainingSeconds' | 'readBarRespawn'
   >,
   outOfCombatRemainingSeconds = 0,
 ): { text: string; color: string } {
   if (robot.isRedCardEjected) return { text: '罚下', color: '#FF6B77' };
   if (!robot.isOnline) return { text: '离线', color: '#F4C461' };
   if (!robot.isAlive) return { text: '阵亡', color: '#FF6B77' };
-  if (robot.weaknessRemainingSeconds > 0.05) {
+  if (robot.weaknessRemainingSeconds > 0) {
     return {
-      text: `虚弱 ${Math.ceil(robot.weaknessRemainingSeconds)}s`,
+      text: robot.readBarRespawn ? '虚弱' : `虚弱 ${Math.ceil(robot.weaknessRemainingSeconds)}s`,
       color: '#F4C461',
     };
   }

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { MatchStage, type ArenaId, type MatchRobotSnapshot, type MatchSnapshot, type TeamSide } from '@/contracts';
+import { MatchStage, MinimapVisibilityMode, type ArenaId, type MatchRobotSnapshot, type MatchSnapshot, type TeamSide } from '@/contracts';
 import { useAppStore } from '@/store';
 import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose } from '../hudTypes';
 import { TabMatchStatsModal } from './TabMatchStatsModal';
@@ -10,6 +10,7 @@ import {
 } from './TildeDiagnosticsModal';
 import { F12ShortcutsHelpModal } from './F12ShortcutsHelpModal';
 import { BigMapOverlay } from './BigMapOverlay';
+import { resolveMapVisibility } from '../utils/minimapMath';
 
 export type OfficialAuxPanelKind = 'tab' | 'tilde' | 'f12' | 'map';
 
@@ -17,7 +18,7 @@ export type OfficialAuxPanelKind = 'tab' | 'tilde' | 'f12' | 'map';
 const MAP_HOLD_THRESHOLD_MS = 320;
 
 const BLOCKING_MODAL_SELECTOR =
-  '[data-keybind-capturing="true"], [data-identity-modal], [data-settings-overlay], [data-player-settings-panel], [data-settlement-overlay], [data-quick-graphics-popover], [data-quick-sim-popover], [data-quick-audio-popover], [data-mesh-topology-window], [data-room-popover]';
+  '[data-keybind-capturing="true"], [data-identity-modal], [data-settings-overlay], [data-player-settings-panel], [data-settlement-overlay], [data-quick-graphics-popover], [data-quick-sim-popover], [data-mesh-topology-window], [data-room-popover]';
 
 export interface OfficialAuxPanelsHostProps {
   snapshot: MatchSnapshot;
@@ -33,9 +34,8 @@ export interface OfficialAuxPanelsHostProps {
   moduleStatusOverrides?: Partial<Record<DiagnosticModuleKey, boolean>>;
   /** Minimap & tactical Big Map props forwarded from ArenaHudRoot. */
   viewerTeam?: TeamSide;
-  minimapVisibility?: number;
+  minimapVisibility?: MinimapVisibilityMode;
   minimapRobots?: readonly MinimapRobotPose[];
-  spottedRobotIds?: ReadonlySet<number>;
   observerPose?: { x: number; y: number; yawRad: number };
   minimapPings?: readonly MinimapPing[];
   controlZones?: readonly ControlZoneDisplayItem[];
@@ -82,10 +82,9 @@ export function OfficialAuxPanelsHost({
   forcedPanel,
   damageBreakdown,
   moduleStatusOverrides,
-  viewerTeam = 'spectator',
-  minimapVisibility = 0,
+  viewerTeam,
+  minimapVisibility = MinimapVisibilityMode.Off,
   minimapRobots = [],
-  spottedRobotIds,
   observerPose,
   minimapPings = [],
   controlZones,
@@ -94,7 +93,10 @@ export function OfficialAuxPanelsHost({
   onBigMapOpenChange,
 }: OfficialAuxPanelsHostProps) {
   const [activePanel, setActivePanel] = useState<OfficialAuxPanelKind | null>(null);
-  const resolvedIsSpectator = isSpectator ?? !localRobot;
+  const resolvedIsSpectator = isSpectator ?? (viewerTeam ? viewerTeam === 'spectator' : !localRobot);
+  const mapTeam = resolvedIsSpectator ? 'spectator' : (localRobot?.team ?? viewerTeam);
+  const canOpenMap = mapTeam !== undefined && resolveMapVisibility(mapTeam, minimapVisibility) !== MinimapVisibilityMode.Off
+    && snapshot.stage !== MatchStage.Settlement;
   const mapOpenedAtRef = useRef<number>(0);
   const onBigMapOpenChangeRef = useRef(onBigMapOpenChange);
   onBigMapOpenChangeRef.current = onBigMapOpenChange;
@@ -125,7 +127,7 @@ export function OfficialAuxPanelsHost({
       setActivePanel((prev) => (prev === 'map' ? null : prev));
       mapOpenedAtRef.current = 0;
     };
-    if (snapshot.stage === MatchStage.Settlement || hasBlockingModalOpen()) {
+    if (!canOpenMap || hasBlockingModalOpen()) {
       dismissMap();
       return;
     }
@@ -162,17 +164,19 @@ export function OfficialAuxPanelsHost({
       window.removeEventListener('click', scheduleModalCheck);
       window.removeEventListener('keydown', scheduleModalCheck);
     };
-  }, [activePanel, snapshot.stage]);
+  }, [activePanel, canOpenMap]);
 
   // Ref-backed listener keeps window handlers stable across 25Hz snapshot ticks.
   const stateRef = useRef({
     disabled,
     isSpectator: resolvedIsSpectator,
+    canOpenMap,
     activePanel,
   });
   stateRef.current = {
     disabled,
     isSpectator: resolvedIsSpectator,
+    canOpenMap,
     activePanel,
   };
 
@@ -198,7 +202,7 @@ export function OfficialAuxPanelsHost({
 
       // KeyM: non-repeat toggle + hold-to-peek Tactical Big Map (blocked while modals are open).
       if (e.code === 'KeyM' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
-        if (hasBlockingModalOpen()) return;
+        if (!stateRef.current.canOpenMap || hasBlockingModalOpen()) return;
         e.preventDefault();
         if (e.repeat) return;
         if (cur === 'map') {
@@ -301,9 +305,8 @@ export function OfficialAuxPanelsHost({
     };
   }, []);
 
-  const effectivePanel: OfficialAuxPanelKind | null =
-    forcedPanel !== undefined ? forcedPanel : disabled ? null : activePanel;
-  const isBigMapVisible = effectivePanel === 'map';
+  const effectivePanel = disabled ? null : forcedPanel === undefined ? activePanel : forcedPanel;
+  const isBigMapVisible = effectivePanel === 'map' && canOpenMap;
 
   // Release browser pointer lock & notify ArenaViewport to suspend driving/firing while Big Map is open.
   useEffect(() => {
@@ -349,14 +352,13 @@ export function OfficialAuxPanelsHost({
     return <F12ShortcutsHelpModal arenaId={snapshot.arenaId} hudScale={hudScale} />;
   }
 
-  if (effectivePanel === 'map') {
+  if (isBigMapVisible) {
     return (
       <BigMapOverlay
         snapshot={snapshot}
-        viewerTeam={viewerTeam}
+        viewerTeam={mapTeam}
         minimapVisibility={minimapVisibility}
         robots={minimapRobots}
-        spottedRobotIds={spottedRobotIds}
         observerPose={observerPose}
         pings={minimapPings}
         controlZones={controlZones}

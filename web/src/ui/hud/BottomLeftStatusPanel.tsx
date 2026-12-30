@@ -150,7 +150,7 @@ const OfficialRobotBarConnectorSvg = React.memo(function OfficialRobotBarConnect
   );
 });
 
-function OfficialMyRobotBadgeSvg({
+const OfficialMyRobotBadgeSvg = React.memo(function OfficialMyRobotBadgeSvg({
   unitNumber, roleLabel, factionColor, expRatio, level, showLevel, hideLevelBadge = false,
 }: {
   unitNumber: string; roleLabel: string; factionColor: string; expRatio: number; level: number; showLevel: boolean; hideLevelBadge?: boolean;
@@ -205,9 +205,9 @@ function OfficialMyRobotBadgeSvg({
       <text x={numX} y={numY + 0.5} textAnchor="middle" dominantBaseline="central" fill="#FFFFFF" fontSize="17.5" fontWeight="900" fontFamily='"Consolas", "Cascadia Mono", monospace'>{unitNumber}</text>
     </svg>
   );
-}
+});
 
-function OfficialCombatStateBadge({
+const OfficialCombatStateBadge = React.memo(function OfficialCombatStateBadge({
   text,
   color,
   inCombat = false,
@@ -261,13 +261,13 @@ function OfficialCombatStateBadge({
       <span className="text-[15px] font-bold leading-none whitespace-nowrap" style={{ color, textShadow: '0.8px 1.1px 2px rgba(5,8,14,0.85)' }}>{text}</span>
     </div>
   );
-}
+});
 
 /** Official RoboMaster Compact Vertical-Tab Log Box (`26px` tab + `2px` gap + dark glass body, aligned `MM:SS` / `00:00` clock). */
-function OfficialBattleLogBox({
-  tabChars, entries, testAttr, bodyHeight = 106, neutralOnly = false, requireClockPrefix = false,
+const OfficialBattleLogBox = React.memo(function OfficialBattleLogBox({
+  tab, entries, testAttr, bodyHeight = 106, neutralOnly = false, requireClockPrefix = false,
 }: {
-  tabChars: readonly string[]; entries: readonly HudNoticeEntry[]; testAttr: string; bodyHeight?: number; neutralOnly?: boolean; requireClockPrefix?: boolean;
+  tab: string; entries: readonly HudNoticeEntry[]; testAttr: string; bodyHeight?: number; neutralOnly?: boolean; requireClockPrefix?: boolean;
 }) {
   return (
     <div className="grid w-[456px] grid-cols-[26px_1fr] gap-[2px]">
@@ -278,7 +278,7 @@ function OfficialBattleLogBox({
           border: '1px solid rgba(176, 192, 206, 0.53)',
         }}
       >
-        {tabChars.map((ch, idx) => <span key={idx}>{ch}</span>)}
+        {Array.from(tab).map((ch, idx) => <span key={idx}>{ch}</span>)}
       </div>
       <div
         className="flex flex-col justify-start gap-[4px] overflow-hidden rounded-[3px] p-[8px]"
@@ -312,7 +312,7 @@ function OfficialBattleLogBox({
       </div>
     </div>
   );
-}
+});
 
 /**
  * Official 2-Row Borderless Module Status Strip (`Signallamp` spec):
@@ -320,7 +320,7 @@ function OfficialBattleLogBox({
  * `#EA3B36`/`#FF4545` pulsing red offline), crisp `16px` medium `#F2F6FA` text with drop shadow,
  * strictly green/red for RFID, explicitly labeling Row 1 Item 3 as `自定义客户端`.
  */
-function OfficialModuleStatusStripView({ items }: { items: readonly ModuleStatusItem11[] }) {
+const OfficialModuleStatusStripView = React.memo(function OfficialModuleStatusStripView({ items }: { items: readonly ModuleStatusItem11[] }) {
   const renderItem = (item: ModuleStatusItem11) => {
     const isWarning = (item.state as string) === 'warning';
     const isOffline = !isWarning && (!item.online || item.state === 'fault');
@@ -355,7 +355,11 @@ function OfficialModuleStatusStripView({ items }: { items: readonly ModuleStatus
       <div className="flex items-center gap-[22px]">{items.filter((i) => i.row === 1).map(renderItem)}</div>
     </div>
   );
-}
+}, (prev, next) => prev.items.length === next.items.length && prev.items.every((item, index) => {
+  const other = next.items[index];
+  return item.key === other.key && item.label === other.label && item.row === other.row &&
+    item.state === other.state && item.online === other.online;
+}));
 
 interface SnapshotLocalChassisEnergy {
   robotId: number;
@@ -456,13 +460,15 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
     safeFinite(localEnergy?.cutSeconds, 0),
   );
 
+  const yellowCut = robot.chassisCutSeconds > robot.overpowerRemainingSeconds && (robot.yellowWindowSeconds ?? 0) > 0;
+  const cutDuration = yellowCut ? 2 : 5;
   const statusMeta = robot ? computeRobotUnitStatus(robot, outOfCombatSeconds) : { text: '已脱战', color: '#1CE08A' };
   const isInCombat = Boolean(
     robot &&
       robot.isAlive &&
       robot.isOnline &&
       !robot.isRedCardEjected &&
-      robot.weaknessRemainingSeconds <= 0.05 &&
+      robot.weaknessRemainingSeconds <= 0 &&
       (outOfCombatSeconds > 0.05 || statusMeta.text === '未脱战' || statusMeta.text.includes('后脱战')),
   );
   const isCustomOverride = Boolean(robot?.hasCustomPerformanceOverride);
@@ -497,8 +503,8 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
         data-bottom-left-status-panel
       >
         <div className="flex flex-col gap-[6px]">
-          <OfficialBattleLogBox tabChars={['系', '统']} entries={notices} testAttr="data-sys-ticker" bodyHeight={106} requireClockPrefix />
-          <OfficialBattleLogBox tabChars={['机', '器', '人']} entries={robotNotices} testAttr="data-bot-ticker" bodyHeight={78} neutralOnly />
+          <OfficialBattleLogBox tab="系统" entries={notices} testAttr="data-sys-ticker" bodyHeight={106} requireClockPrefix />
+          <OfficialBattleLogBox tab="机器人" entries={robotNotices} testAttr="data-bot-ticker" bodyHeight={78} neutralOnly />
         </div>
 
         <div className="flex w-[660px] flex-col gap-[10px]" data-my-robot-panel>
@@ -550,11 +556,12 @@ export const BottomLeftStatusPanel = React.memo(function BottomLeftStatusPanel({
                 </div>
               )}
 
-              <div className="absolute left-[108px] top-[97px] z-[2] flex w-[320px] flex-col">
+              {/* Keep the power stack in flow so a cut warning clears the module lamps. */}
+              <div className="relative z-[2] ml-[108px] flex w-[320px] flex-col pt-[97px]">
                 {activeCutSec > 0.02 && (
                   <div className="relative my-[1px] h-[21px] w-full overflow-hidden animate-pulse" style={{ background: 'rgba(84,23,34,0.83)', clipPath: computeSlantedPolygon(7) }} role="alert" data-overpower-strip>
-                    <div className="h-full bg-[#E53636] transition-[width] duration-75" style={{ width: `${Math.min(100, (activeCutSec / 5) * 100).toFixed(1)}%` }} />
-                    <span className="absolute inset-0 flex items-center justify-center font-mono text-[12.5px] font-bold text-white drop-shadow">底盘断电保护 · 超限断电 {activeCutSec.toFixed(1)}s</span>
+                    <div className="h-full bg-[#E53636] transition-[width] duration-75" style={{ width: `${Math.min(100, (activeCutSec / cutDuration) * 100).toFixed(1)}%` }} />
+                    <span className="absolute inset-0 flex items-center justify-center font-mono text-[12.5px] font-bold text-white drop-shadow">底盘断电保护 · {yellowCut ? '黄牌断电' : '超限断电'} {activeCutSec.toFixed(1)}s</span>
                   </div>
                 )}
 

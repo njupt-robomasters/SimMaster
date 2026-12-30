@@ -1,6 +1,7 @@
 import type { ArenaId, MatchSnapshot, MatchStage, SightGraphicPrimitive, Vec3Tuple } from '@/contracts';
 import { sameSightGraphics } from '@/contracts';
-import type { MatchTickMsg } from '@/net/ProtoCodec';
+import type { MatchTickMsg, TerrainSyncState } from '@/net/ProtoCodec';
+import { buffSourceName, captureTerrain, hydrateTerrain } from './refereeTerrainSync';
 import type { ChassisPriority, RuneMotionState, WeaponPriority } from '../types';
 import { TWO_PI, clamp, wrapAngleRad } from '../math3d';
 import {
@@ -21,6 +22,7 @@ import {
   getLogisticsLambdaForTeam,
   isBaseInvulnerableState,
   isInfantryId,
+  isInMatchStage,
   isOutpostRotationStoppedState,
   isPracticeStage,
   isRobotAlive,
@@ -142,9 +144,12 @@ export class RefereeEngine2027 {
   get arenaId(): ArenaId { return this.state.rules.arenaId; }
   get currentStage(): MatchStage { return this.state.stage; }
   get pausedFromStage(): MatchStage { return this.state.pausedFrom; }
+  get eventSequence(): number { return this.state.eventSequence; }
+  get heatAccumulator(): number { return this.state.heatAccumulator; }
   get openBaseBitmask(): number { return this.state.openBaseMask; }
   get outpostSpinStoppedMask(): number { return this.state.outpostSpinStoppedMask; }
   get isPractice(): boolean { return isPracticeStage(this.state); }
+  get isInMatch(): boolean { return isInMatchStage(this.state); }
   clearRuneCorrection(): void { this.runeCorrection = null; }
   getRuneMotion(): RuneMotionState { return { ...this.state.runeMotion }; }
   getRuneMeta(): { granted: number; stopped: boolean; practiceLarge: boolean } {
@@ -178,6 +183,7 @@ export class RefereeEngine2027 {
   getTeamInternalStats(team: 'red' | 'blue'): {
     control: number;
     controlRemainder: number;
+    compensationSteps: number;
     damageDealt: number;
     ammoFired: number;
     ammoPurchased: number;
@@ -196,6 +202,7 @@ export class RefereeEngine2027 {
     const controlRemainder = t.control - displayedControl;
     return {
       control: displayedControl,
+      compensationSteps: t.compensationSteps,
       controlRemainder: Math.abs(controlRemainder) > 1e-9 ? controlRemainder : 0,
       damageDealt: t.damageDealt,
       ammoFired: t.ammoFired,
@@ -237,6 +244,9 @@ export class RefereeEngine2027 {
     if (typeof tick.eventSequence === 'number' && Number.isFinite(tick.eventSequence)) {
       s.eventSequence = Math.max(s.eventSequence, Math.round(tick.eventSequence));
     }
+    if (typeof tick.heatAccumulator === 'number' && Number.isFinite(tick.heatAccumulator)) {
+      s.heatAccumulator = clamp(tick.heatAccumulator, 0, 0.1);
+    }
     if (typeof tick.stage === 'number' && Number.isInteger(tick.stage)) {
       s.stage = tick.stage as MatchStage;
     }
@@ -245,8 +255,8 @@ export class RefereeEngine2027 {
     }
     if (typeof tick.elapsed === 'number' && Number.isFinite(tick.elapsed)) {
       s.matchElapsed = Math.max(0, tick.elapsed);
-      if (s.matchElapsed >= 180 - 1e-8) s.milestone3MinNotified = true;
-      if (s.matchElapsed >= 240 - 1e-8) s.milestone4MinNotified = true;
+      s.milestone3MinNotified = s.matchElapsed >= 180 - 1e-8;
+      s.milestone4MinNotified = s.matchElapsed >= 240 - 1e-8;
     }
     if (typeof tick.phaseRemainingSeconds === 'number' && Number.isFinite(tick.phaseRemainingSeconds)) {
       const rem = Math.max(0, tick.phaseRemainingSeconds);
@@ -312,22 +322,23 @@ export class RefereeEngine2027 {
         const rem = typeof src.controlRemainder === 'number' && Number.isFinite(src.controlRemainder) ? src.controlRemainder : 0;
         dst.control = Math.max(0, src.control + rem);
       }
+      if (typeof src.compensationSteps === 'number' && Number.isSafeInteger(src.compensationSteps)) {
+        dst.compensationSteps = Math.max(0, src.compensationSteps);
+      }
       if (typeof src.damage === 'number' && Number.isFinite(src.damage)) dst.damageDealt = Math.max(0, src.damage);
       if (typeof src.shots === 'number' && Number.isFinite(src.shots)) dst.ammoFired = Math.max(0, src.shots);
       if (typeof src.ammoPurchased === 'number' && Number.isFinite(src.ammoPurchased)) dst.ammoPurchased = Math.max(0, src.ammoPurchased);
       if (typeof src.shield === 'boolean') s.baseShields[idx] = src.shield;
-      if (typeof src.dartWindowSeconds === 'number' && Number.isFinite(src.dartWindowSeconds)) {
-        dst.dartWindowSeconds = src.dartWindowSeconds;
-      } else if (src.dartWindowSeconds === undefined && s.stage === MATCH_STAGE.NotStarted) {
-        dst.dartWindowSeconds = null;
-      }
+      // TeamStats is a snapshot. An absent optional timestamp clears the previous round or partition.
+      dst.dartWindowSeconds = Number.isFinite(src.dartWindowSeconds) ? src.dartWindowSeconds! : null;
       if (typeof src.minimumBaseHp === 'number' && Number.isFinite(src.minimumBaseHp)) {
         dst.minimumBaseHp = Math.max(0, src.minimumBaseHp);
+        s.baseLowHpNotified[idx] = s.rules.arenaId === 'rmuc2027_7v7' && dst.minimumBaseHp < 4000;
       } else {
         dst.minimumBaseHp = Math.min(dst.minimumBaseHp, dst.baseHp);
       }
-      if (typeof src.firstDamage === 'number' && Number.isFinite(src.firstDamage)) dst.firstDamageTime = src.firstDamage;
-      if (typeof src.firstShot === 'number' && Number.isFinite(src.firstShot)) dst.firstShotTime = src.firstShot;
+      dst.firstDamageTime = Number.isFinite(src.firstDamage) ? src.firstDamage! : null;
+      dst.firstShotTime = Number.isFinite(src.firstShot) ? src.firstShot! : null;
     };
     hydrateTeam(tick.red, s.red, 0);
     hydrateTeam(tick.blue, s.blue, 1);
@@ -455,7 +466,7 @@ export class RefereeEngine2027 {
           value: typeof b.value === 'number' && Number.isFinite(b.value) ? b.value : 0,
           remainingSeconds: typeof b.remainingSeconds === 'number' && Number.isFinite(b.remainingSeconds) ? b.remainingSeconds : 0,
           totalSeconds: typeof b.totalDurationSeconds === 'number' && Number.isFinite(b.totalDurationSeconds) ? b.totalDurationSeconds : 0,
-          source: 'sync',
+          source: buffSourceName(b.sourceCode ?? 0, b.sourceId, b.customSource),
           sourceCode: (b.sourceCode ?? 0) as RefereeBuffSource,
           isSustainedActive: Boolean(b.sustainedActive),
           ...(b.outpostSide === 1 ? { outpostSide: 'red' as const } : b.outpostSide === 2 ? { outpostSide: 'blue' as const } : {}),
@@ -465,6 +476,8 @@ export class RefereeEngine2027 {
     }
 
     if (Array.isArray(tick.robots)) {
+      // A full roster replaces the previous round, including its first kill.
+      if (tick.robots.length === s.robots.size) s.firstBloodClaimed = false;
       s.fortressQueue.length = 0;
       s.fortressOwner[0] = s.fortressOwner[1] = null;
       for (const tr of tick.robots) {
@@ -472,6 +485,7 @@ export class RefereeEngine2027 {
         if (rid <= 0) continue;
         const r = s.robots.get(rid);
         if (!r) continue;
+        hydrateTerrain(s, rid, tr.terrain);
         if (typeof tr.hp === 'number' && Number.isFinite(tr.hp)) r.hp = Math.max(0, Math.round(tr.hp));
         if (typeof tr.maxHp === 'number' && Number.isFinite(tr.maxHp) && tr.maxHp > 0) r.maxHp = Math.round(tr.maxHp);
         if (typeof tr.heatLimit === 'number' && Number.isFinite(tr.heatLimit)) r.heatLimit = Math.max(0, tr.heatLimit);
@@ -490,12 +504,13 @@ export class RefereeEngine2027 {
               ? Math.max(0, tr.cooling)
               : undefined;
         if (syncedCooling !== undefined) r.coolingPerSecond = syncedCooling;
-        if (
-          typeof tr.chassisPowerLimitWatts === 'number' &&
-          Number.isFinite(tr.chassisPowerLimitWatts) &&
-          tr.chassisPowerLimitWatts > 0
-        ) {
-          r.chassisPowerWatts = Math.round(tr.chassisPowerLimitWatts);
+        // A buyback temporarily doubles the base limit, capped at 200 W. Never
+        // use that boosted display value as the base when authority transfers.
+        const basePower = (tr.respawnPowerBoost ?? 0) > 0
+          ? tr.baseChassisPowerLimitWatts
+          : tr.chassisPowerLimitWatts;
+        if (typeof basePower === 'number' && Number.isFinite(basePower) && basePower > 0) {
+          r.chassisPowerWatts = Math.round(basePower);
         }
         const isCustomOverride = Boolean(tr.customOverride);
         r.customPerformanceOverride = isCustomOverride;
@@ -549,9 +564,11 @@ export class RefereeEngine2027 {
         if (typeof tr.invulnerable === 'number' && Number.isFinite(tr.invulnerable)) r.invulnerableRemaining = Math.max(0, tr.invulnerable);
         if (typeof tr.invulnerableTotal === 'number' && Number.isFinite(tr.invulnerableTotal)) r.invulnerableTotal = Math.max(0, tr.invulnerableTotal);
         if (typeof tr.invulnerableElapsed === 'number' && Number.isFinite(tr.invulnerableElapsed)) r.invulnerableElapsed = Math.max(0, tr.invulnerableElapsed);
-        if (typeof tr.respawnPowerBoost === 'number' && Number.isFinite(tr.respawnPowerBoost)) {
-          r.respawnPowerBoostRemaining = Math.max(0, tr.respawnPowerBoost);
-        }
+        // Ch3 uses the compact checkpoint directly, without Ch1's protobuf default normalization.
+        const { respawnCount = 0, respawnPowerBoost = 0, sentryMinutesCollected = 0 } = tr;
+        if (Number.isSafeInteger(respawnCount)) r.respawnCount = Math.max(0, respawnCount);
+        if (Number.isFinite(respawnPowerBoost)) r.respawnPowerBoostRemaining = Math.max(0, respawnPowerBoost);
+        if (Number.isSafeInteger(sentryMinutesCollected)) r.sentryMinutesCollected = Math.max(0, sentryMinutesCollected);
         if (typeof tr.damage === 'number' && Number.isFinite(tr.damage)) r.damageDealt = Math.max(0, tr.damage);
         if (typeof tr.kills === 'number' && Number.isFinite(tr.kills)) {
           r.kills = Math.max(0, Math.round(tr.kills));
@@ -570,20 +587,13 @@ export class RefereeEngine2027 {
           r.weaknessRemaining = Math.max(0.1, r.invulnerableRemaining);
         }
         if (typeof tr.weaknessTotal === 'number' && Number.isFinite(tr.weaknessTotal)) r.weaknessTotal = Math.max(0, tr.weaknessTotal);
-        if (typeof tr.readBarRespawn === 'boolean') {
-          r.invulnerableFromReadBarRespawn = tr.readBarRespawn || (tr.weaknessTotal ?? 0) > 3;
-        } else if (typeof tr.weaknessTotal === 'number' && tr.weaknessTotal > 3) {
-          r.invulnerableFromReadBarRespawn = true;
-        }
+        if (typeof tr.readBarRespawn === 'boolean') r.invulnerableFromReadBarRespawn = tr.readBarRespawn;
         if (typeof tr.pendingAmmoDelay === 'number' && Number.isFinite(tr.pendingAmmoDelay)) r.pendingAmmoDelay = Math.max(0, tr.pendingAmmoDelay);
         if (typeof tr.pendingAmmo === 'number' && Number.isFinite(tr.pendingAmmo)) r.pendingAmmo = Math.max(0, Math.round(tr.pendingAmmo));
         if (r.pendingAmmoDelay > 0 && r.pendingAmmo === 0) r.pendingAmmo = REMOTE_AMMO_AMOUNT;
         if (typeof tr.pendingHealDelay === 'number' && Number.isFinite(tr.pendingHealDelay)) r.pendingHealDelay = Math.max(0, tr.pendingHealDelay);
         if (typeof tr.pendingHealAmount === 'number' && Number.isFinite(tr.pendingHealAmount)) r.pendingHealAmount = Math.max(0, Math.round(tr.pendingHealAmount));
         if (r.pendingHealDelay > 0 && r.pendingHealAmount === 0) r.pendingHealAmount = computeRemoteHealing(s, r);
-        if (typeof tr.sentryMinutesCollected === 'number' && Number.isFinite(tr.sentryMinutesCollected)) {
-          r.sentryMinutesCollected = Math.max(0, Math.round(tr.sentryMinutesCollected));
-        }
         if (typeof tr.lastAcceptedShot === 'number' && Number.isFinite(tr.lastAcceptedShot)) {
           r.lastAcceptedShot = Math.max(0, Math.round(tr.lastAcceptedShot));
         }
@@ -679,10 +689,7 @@ export class RefereeEngine2027 {
     this.state.lastCard.delete(robotId);
     this.state.crossings.delete(robotId);
 
-    const isNonMatchStage =
-      this.state.stage !== MATCH_STAGE.InProgress &&
-      this.state.stage !== MATCH_STAGE.Settlement &&
-      !(this.state.stage === MATCH_STAGE.Paused && this.state.pausedFrom === MATCH_STAGE.InProgress);
+    const isNonMatchStage = !this.isInMatch && this.state.stage !== MATCH_STAGE.Settlement;
 
     if (options?.forceUnjoined || isNonMatchStage) {
       // Non-match stages (NotStarted / Preparation / SelfCheck / Countdown5s) OR explicit orphan/ghost cleanup:
@@ -1171,6 +1178,10 @@ export class RefereeEngine2027 {
 
   getControlZones(): ReadonlyArray<ControlZoneInternal> {
     return this.state.controlZones;
+  }
+
+  getTerrainState(robotId: number): TerrainSyncState | undefined {
+    return captureTerrain(this.state, robotId);
   }
 
   getRobotInternal(robotId: number): Readonly<RobotInternalState> | undefined {

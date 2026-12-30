@@ -1,4 +1,7 @@
+import type { RoomConnectionNotice } from '@/contracts/RoomRecovery';
+import { initialWebBackend } from '@/app/WebGpuRecovery';
 import { create } from 'zustand';
+import type { RobotParameters } from '@/sim/types';
 import { availableTurnMode } from '@/net/TurnCredentialResolver';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import {
@@ -31,6 +34,7 @@ import {
   type RelayEndpointConfig,
   type RenderBackendId,
   type RenderQualityConfig,
+  type RobotAppearanceConfig,
   type RenderStats,
   type RenderStatus,
   type RoomDirectoryEntry,
@@ -200,7 +204,10 @@ export interface AppStoreState {
 
   // Render Pipeline
   renderQuality: RenderQualityConfig;
+  robotAppearance: RobotAppearanceConfig;
+  patchRobotAppearance: (patch: RobotAppearanceConfig) => void;
   activeRenderBackendId: RenderBackendId;
+  renderContextRevision: number;
   renderStarting: boolean;
   renderStats: RenderStats;
   availableGpus: GpuAdapterInfo[];
@@ -234,7 +241,9 @@ export interface AppStoreState {
   rooms: RoomDirectoryEntry[];
   currentRoom: RoomDirectoryEntry | null;
   roomMembers: RoomMemberView[];
+  roomRobotParameters: Partial<RobotParameters> | null;
   hostMigration: HostMigrationSnapshot | null;
+  roomConnectionNotice: RoomConnectionNotice | null;
   lobbyRules: LobbyRules;
   relays: RelayEndpointConfig[];
   turnConfig: TurnConfig;
@@ -305,6 +314,7 @@ export interface AppStoreState {
   togglePreviewAimbotCamera: () => void;
   setActiveRenderBackendId: (backendId: RenderBackendId) => void;
   requestRenderBackendSwitch: (backendId: RenderBackendId) => void;
+  rebuildRenderContext: () => void;
   setRenderStarting: (starting: boolean) => void;
   setRenderStats: (stats: RenderStats) => void;
   setAvailableGpus: (gpus: GpuAdapterInfo[]) => void;
@@ -378,6 +388,7 @@ export interface AppStoreState {
   // Actions — Toasts & Commands
   pushToast: (kind: ToastKind, message: string, durationMs?: number, dedupeKey?: string) => string;
   dismissToast: (id: string) => void;
+  dismissToastByKey: (key: string) => void;
   clearToasts: () => void;
   registerCommands: (commands: Partial<AppCommandBus>) => void;
   clearCommands: () => void;
@@ -444,10 +455,7 @@ const DEFAULT_MCU_BACKEND: McuBackend = 'qemu';
 export function createInitialDataState(hydrateFromStorage = false) {
   const hydrated = hydrateFromStorage ? readHydratedSessionInitials() : null;
   const savedPrefs = hydrateFromStorage ? readUserPreferences() : null;
-  // A saved SHM preference still needs a live engine and a first frame.
-  const savedBackend = savedPrefs?.activeRenderBackendId;
-  const activeRenderBackendId: RenderBackendId =
-    savedBackend === 'render-shm' ? 'three-webgpu' : savedBackend ?? 'three-webgpu';
+  const activeRenderBackendId = initialWebBackend(savedPrefs?.activeRenderBackendId);
   const initialArenaId = (hydrated?.arenaId ?? 'rmuc2027_7v7') as ArenaId;
   return {
     screen: (hydrated?.screen ?? 'menu') as AppScreen,
@@ -469,12 +477,17 @@ export function createInitialDataState(hydrateFromStorage = false) {
     isEngineConnecting: false,
     desktopUpdateState: null as DesktopUpdateState | null,
     desktopHandoffState: createInitialDesktopHandoffState(),
+    robotAppearance: savedPrefs?.robotAppearance ?? {},
     renderQuality: savedPrefs?.renderQuality
       ? resolveHydratedRenderQuality(savedPrefs.renderQuality)
       : cloneDefaultRenderQuality(),
     activeRenderBackendId,
+    renderContextRevision: 0,
     renderStarting: false,
-    renderStats: { ...INITIAL_RENDER_STATS, activeArenaId: initialArenaId },
+    renderStats: {
+      ...INITIAL_RENDER_STATS, activeArenaId: initialArenaId, backendId: activeRenderBackendId,
+      backendBadge: activeRenderBackendId === 'three-webgl2' ? 'WebGL2' : INITIAL_RENDER_STATS.backendBadge,
+    },
     availableGpus: [] as GpuAdapterInfo[],
     pendingGpuRestart: null as PendingGpuRestartState | null,
     arenaCatalog: DEFAULT_ARENAS.map((a) => ({ ...a, redSeatIds: [...a.redSeatIds], blueSeatIds: [...a.blueSeatIds] })),
@@ -500,7 +513,9 @@ export function createInitialDataState(hydrateFromStorage = false) {
     rooms: [] as RoomDirectoryEntry[],
     currentRoom: null as RoomDirectoryEntry | null,
     roomMembers: [] as RoomMemberView[],
+    roomRobotParameters: null,
     hostMigration: null as HostMigrationSnapshot | null,
+    roomConnectionNotice: null,
     lobbyRules: { ...DEFAULT_LOBBY_RULES },
     relays: DEFAULT_RELAYS.map((r) => ({ ...r })),
     turnConfig: {
@@ -840,7 +855,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         ...capabilityPatch(s, capabilities),
         lease: welcome.lease,
         availableGpus: welcome.gpus,
-        renderStatus: welcome.render,
+        // Process discovery cannot confirm a frame for this viewport. Never retain launch tickets.
+        renderStatus: {
+          ...INITIAL_RENDER_STATUS,
+          available: welcome.render.available,
+          adapterDetails: welcome.render.adapterDetails,
+          error: welcome.render.error,
+        },
         sensorsStatus: welcome.sensors,
         mcuBoards: welcome.mcuBoards,
         desktopSystemUsername: normalizedSystemUser ?? s.desktopSystemUsername,
@@ -856,7 +877,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         availableRenderBackends: ['three-webgpu', 'three-webgl2'],
       };
       const fallbackBackend: RenderBackendId =
-        s.activeRenderBackendId === 'render-shm' ? 'three-webgpu' : s.activeRenderBackendId;
+        s.activeRenderBackendId === 'render-shm' ? initialWebBackend() : s.activeRenderBackendId;
       const wasMcu = s.controlSource === 'mcu';
       return {
         capabilities: webCaps,
@@ -877,6 +898,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             }
           : {}),
         mcuBoards: [],
+        availableGpus: [],
         renderStatus: { ...INITIAL_RENDER_STATUS },
         sensorsStatus: {
           ...s.sensorsStatus,
@@ -891,9 +913,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       };
     }),
 
+  patchRobotAppearance: (patch) => {
+    const robotAppearance = { ...get().robotAppearance, ...patch };
+    set({ robotAppearance });
+    patchUserPreferences({ robotAppearance });
+  },
+
   setRenderQuality: (renderQuality) => {
-    const prevPreset = get().renderQuality.preset;
-    set({ renderQuality });
+    const { renderQuality: previous, activeRenderBackendId, renderContextRevision } = get();
+    const prevPreset = previous.preset;
+    const rebuild = activeRenderBackendId === 'render-shm' &&
+      previous.selectedAdapterId !== renderQuality.selectedAdapterId;
+    set({ renderQuality, renderContextRevision: renderContextRevision + (rebuild ? 1 : 0) });
     patchUserPreferences({ renderQuality });
     get().commands.applyRenderQuality?.(renderQuality);
     if (renderQuality.preset !== prevPreset) {
@@ -916,12 +947,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         },
       };
     }
-    set({ renderQuality: next });
-    patchUserPreferences({ renderQuality: next });
-    get().commands.applyRenderQuality?.(next);
-    if (patch.preset !== undefined && next.preset !== current.preset) {
-      logUserAction('render.preset', { from: current.preset, to: next.preset });
-    }
+    get().setRenderQuality(next);
   },
 
   patchMainImaging: (patch) => {
@@ -1023,6 +1049,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     patchUserPreferences({ activeRenderBackendId: backendId });
     set((s) => (s.activeRenderBackendId === backendId ? s : { activeRenderBackendId: backendId }));
   },
+
+  rebuildRenderContext: () => set((s) => ({ renderContextRevision: s.renderContextRevision + 1 })),
 
   setRenderStarting: (renderStarting) =>
     set((s) => (s.renderStarting === renderStarting ? s : { renderStarting })),
@@ -1370,6 +1398,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((s) => ({
       toastNotifications: s.toastNotifications.filter((t) => t.id !== id),
     })),
+
+  dismissToastByKey: (key) => {
+    const item = get().toastNotifications.find(t => t.dedupeKey === key);
+    if (item) get().dismissToast(item.id);
+  },
 
   clearToasts: () => set({ toastNotifications: [] }),
 

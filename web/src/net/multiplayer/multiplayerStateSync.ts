@@ -1,6 +1,7 @@
 import { readSeatVehicles, type SeatVehicles } from '@/sim/seatVehicles';
 import {
   DEFAULT_LOBBY_RULES,
+  MinimapVisibilityMode,
   MatchStage,
   createDefaultMatchFormations,
   getDefaultLobbyRulesForMode,
@@ -100,10 +101,9 @@ export function sanitizeLobbyRules(
   const r = raw as Record<string, unknown>;
   const minimapRaw = r.minimapVisibility;
   const minimapVisibility =
-    typeof minimapRaw === 'number' &&
-    Number.isSafeInteger(minimapRaw) &&
-    minimapRaw >= 0 &&
-    minimapRaw <= 2
+    minimapRaw === MinimapVisibilityMode.Off ||
+    minimapRaw === MinimapVisibilityMode.TeamOnly ||
+    minimapRaw === MinimapVisibilityMode.Both
       ? minimapRaw
       : fallback.minimapVisibility;
   return {
@@ -151,6 +151,9 @@ export function isValidMatchTick(tick: MatchTickMsg | undefined): tick is MatchT
         !isOptionalFiniteNumber(r.currentHeat) ||
         !isOptionalFiniteNumber(r.chassisPowerWatts) ||
         !isOptionalFiniteNumber(r.chassisPowerLimitWatts) ||
+        !isOptionalFiniteNumber(r.baseChassisPowerLimitWatts) ||
+        !isOptionalFiniteNumber(r.respawnPowerBoost) ||
+        !isOptionalFiniteNumber(r.respawnCount) ||
         !isOptionalFiniteNumber(r.customCoolingRate)
       ) {
         return false;
@@ -182,7 +185,7 @@ const PROTO3_ZERO_LOBBY_RULES: LobbyRules = {
   allowManualSentryControl: false,
   allowRobotUpright: false,
   allowDebugMode: false,
-  minimapVisibility: 0,
+  minimapVisibility: MinimapVisibilityMode.Off,
   allowOverheadHealthBars: false,
   showEnemyInfo: false,
   allowReturnToSpawn: false,
@@ -326,8 +329,11 @@ export function createMigrationControllerCallbacks(deps: {
   getLocalIdentity: () => LocalIdentityRecord | null;
   getDirectReachablePeers: () => Record<string, number>;
   getConnectedPeerIds?: () => readonly string[];
+  canVoteOnRejoin?: (peer: string, roomId: string) => boolean;
   canAssumeAuthority?: () => boolean;
   shouldApplyCheckpoint?: (cp: AuthoritativeRoomCheckpoint) => boolean;
+  onHostInterrupted?: (member: RoomMemberView) => void;
+  restoreInterruptedSeats?: (members: RoomMemberView[]) => void;
   sendControlFrame: (ch: 0 | 1 | 2 | 3, bytes: Uint8Array, target?: string) => void;
   requestIceRestart: (ids: string[]) => void;
   recordWorldSequence: (seq: number) => void;
@@ -346,7 +352,10 @@ export function createMigrationControllerCallbacks(deps: {
     getLocalIdentity: deps.getLocalIdentity,
     getDirectReachablePeers: deps.getDirectReachablePeers,
     getConnectedPeerIds: deps.getConnectedPeerIds,
+    canVoteOnRejoin: deps.canVoteOnRejoin,
     canAssumeAuthority: deps.canAssumeAuthority,
+    onHostInterrupted: deps.onHostInterrupted,
+    restoreInterruptedSeats: deps.restoreInterruptedSeats,
     getLocalHasEngine: () => deps.getCapabilities().localEngineConnected,
     getMemberCount: () => deps.getSnapshot().members.filter((m) => m.isOnline && m.isVerifiedIdentity).length,
     getMetaRevision: () => deps.stateSync.getAuthorityFence().metaRevision,
@@ -437,6 +446,15 @@ export class MultiplayerStateSync {
 
   getAuthorityFence(): RoomAuthorityFence {
     return this.roomStore.getFence();
+  }
+
+  /** Replay only the tick already accepted from Ch1 or a checkpoint for the current arena. */
+  getAcceptedMatchTick(): MatchTickMsg | null {
+    const tick = this.latestMatchTick;
+    if (!tick || (tick.resetSequence ?? 0) < this.roomStore.getFence().arenaEpoch) return null;
+    const arena = wireFormatToArenaId(tick.format);
+    if (arena && arena !== this.roomStore.getState().arenaId) return null;
+    return structuredClone(tick);
   }
 
   syncAudioTick(tick: MatchTickMsg, authority: string): void {
@@ -831,7 +849,7 @@ export class MultiplayerStateSync {
       propState: this.latestPropStates.map((p) => ({ ...p })),
       robotStates: remoteSync.exportSnapshotEntries(),
       members: snapshot.members.map((m) => ({ ...m })),
-      membership: this.membership.capture(),
+      membership: this.membership.capture(snapshot.members),
     };
   }
 
@@ -876,7 +894,7 @@ export class MultiplayerStateSync {
       return {};
     }
 
-    this.membership.restore(checkpoint.membership);
+    this.membership.restore(checkpoint.membership, checkpoint.members);
     const resolvedArenaId = resolveAuthoritativeArenaId(rawRoomMeta?.mapId);
     const resolvedFormat = resolveAuthoritativeFormat(rawRoomMeta?.format, resolvedArenaId);
     const resolvedVenueId = isValidVenueId(checkpoint.venueId) ? checkpoint.venueId : undefined;

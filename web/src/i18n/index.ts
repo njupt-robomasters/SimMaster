@@ -14,6 +14,7 @@ export {
 } from './fallbackDictionary';
 export {
   I18nProvider,
+  createLanguageTranslator,
   LANGUAGE_STORAGE_KEY,
   detectInitialLanguage,
   detectInitialLanguagePreference,

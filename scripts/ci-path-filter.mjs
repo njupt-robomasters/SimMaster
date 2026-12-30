@@ -1,0 +1,124 @@
+#!/usr/bin/env node
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+
+// Match one path at a time. A negated glob in an any-of filter matches almost every other file.
+export function classifyChanges(paths) {
+  const files = paths.filter(file => !/\.(?:md|mdx|rst)$/i.test(file));
+  const touches = (...patterns) => files.some(file => patterns.some(pattern => pattern.test(file)));
+  const pipeline = touches(
+    /^\.github\/workflows\/(?:ci|release|_build-native)\.yml$/,
+    /^scripts\/(?:ci-path-filter\.mjs|ci\/verify-packages\.py|__tests__\/test_ci_packages\.py)$/,
+  );
+  const shared = pipeline || touches(/^scripts\/ci-check\.mjs$/);
+  const preview = touches(
+    /^(?:web|assets|proto|functions)\//,
+    /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|LICENSE)$/,
+    /^scripts\/(?:gen-proto|package-desktop|ci\/preview-url)\.mjs$/,
+    /^\.github\/workflows\/(?:_build-web|_preview-web)\.yml$/,
+  );
+  const mcu = pipeline || touches(
+    /^backend\/(?:qemu-mcu|SimMaster\.Core\/Boards|SimMaster\.Mcu[^/]*|SimMaster\.RenodePlugins)\//,
+    /^scripts\/(?:__tests__\/)?[^/]*(?:qemu|mcu|board-repl)[^/]*\.mjs$/,
+    /^scripts\/fixtures\/mcu-/,
+  );
+  const engine = shared || touches(
+    /^backend\/(?!render\/|qemu-mcu\/)/,
+    /^proto\//,
+    /^scripts\/(?:build-engine|board-repl|portable-dmg|verify-mujoco-abi)\.mjs$/,
+  );
+  const render = shared || touches(/^backend\/render\//, /^scripts\/(?:build-render|ci\/linux-render)\.mjs$/);
+  const web = shared || preview || touches(
+    /^desktop\//, /^SimMaster\.(?:ps1|sh)$/,
+    /^scripts\/(?!(?:build-(?:engine|render|qemu)|ci\/linux-render)\.mjs$)/,
+  );
+  const packages = pipeline || mcu || touches(
+    /^desktop\/(?!test\/)/,
+    /^backend\/(?![^/]*\.Tests\/)/,
+    /^scripts\/(?:build-engine|build-render|ci\/linux-render|package-desktop|package-engine|verify-engine-package|desktop-layout|desktop-firmware|macos-bundle|portable-dmg)\.mjs$/,
+  );
+  return { web, engine, render, mcu, packages, preview };
+}
+
+export function resolveJobs(scopes, { event, sameRepo, packageLabel, verifiedTree }) {
+  const manual = event === 'workflow_dispatch';
+  const master = event === 'push';
+  const trustedPr = event === 'pull_request' && sameRepo;
+  // Fork MCU changes still need the real packaged backends, but never deploy or write comments.
+  const packages = manual || (trustedPr && (scopes.packages || packageLabel))
+    || (event === 'pull_request' && scopes.mcu) || (master && scopes.packages && !verifiedTree);
+  const mcu = manual || scopes.mcu;
+  const web = packages || scopes.web;
+  const engine = packages || scopes.engine || mcu;
+  const render = packages || scopes.render;
+  const preview = scopes.preview && (master || trustedPr);
+  return {
+    web, engine, render, mcu, packages, preview,
+    comment: trustedPr && (preview || packages),
+  };
+}
+
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+export function changedPaths(event, payload, cwd = process.cwd()) {
+  if (event === 'workflow_dispatch') return [];
+  const pr = payload.pull_request;
+  const [base, head] = event === 'pull_request' ? [pr.base.sha, pr.head.sha] : [payload.before, payload.after];
+  for (const sha of [base, head]) if (!/^[\da-f]{40}$/.test(sha)) throw new Error('Invalid git revision');
+  // --no-renames makes a move a deletion + addition. NUL keeps tabs, line breaks and non-ASCII intact.
+  const range = event === 'pull_request' ? base + '...' + head : base + '..' + head;
+  const data = /^0+$/.test(base)
+    ? git(cwd, 'ls-tree', '-r', '--name-only', '-z', head)
+    : git(cwd, 'diff', '--no-renames', '--name-only', '-z', range, '--');
+  return data.split('\0').filter(Boolean);
+}
+
+// GitHub squash, merge and rebase can all change the commit ID. A green PR records the
+// checked-out merge *tree* only after its three native runners have verified both ZIPs.
+export async function hasVerifiedPackages(tree, env = process.env, request = fetch) {
+  const api = env.GITHUB_API_URL + '/repos/' + env.GITHUB_REPOSITORY + '/actions/';
+  const get = async path => {
+    const response = await request(api + path, {
+      headers: { Authorization: 'Bearer ' + env.GITHUB_TOKEN, Accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) throw new Error('Actions API HTTP ' + response.status);
+    return response.json();
+  };
+  const name = 'ci-packages-' + tree;
+  const { artifacts } = await get('artifacts?name=' + name);
+  for (const marker of artifacts) {
+    if (marker.expired || marker.name !== name || !marker.workflow_run?.id) continue;
+    const run = await get('runs/' + marker.workflow_run.id);
+    // GitHub may return a bare workflow path or append @<ref>.
+    if (run.event === 'pull_request' && run.conclusion === 'success' &&
+        run.path?.split('@', 1)[0] === '.github/workflows/ci.yml' && run.head_repository?.full_name === env.GITHUB_REPOSITORY) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function main(env) {
+  const event = env.GITHUB_EVENT_NAME;
+  const payload = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
+  const scopes = classifyChanges(changedPaths(event, payload));
+  const tree = git(process.cwd(), 'rev-parse', 'HEAD^{tree}').trim();
+  let verifiedTree = false;
+  if (event === 'push' && scopes.packages) {
+    try {
+      verifiedTree = await hasVerifiedPackages(tree, env);
+    } catch (error) {
+      console.warn('::warning::Cannot confirm PR packages, rebuilding them. ' + error.message);
+    }
+  }
+  const pr = payload.pull_request;
+  const plan = resolveJobs(scopes, {
+    event, verifiedTree, sameRepo: pr?.head.repo?.full_name === env.GITHUB_REPOSITORY,
+    packageLabel: pr?.labels.some(label => label.name === 'package-preview'),
+  });
+  console.log({ scopes, tree, verifiedTree, plan });
+  for (const [key, value] of Object.entries({ ...plan, tree })) appendFileSync(env.GITHUB_OUTPUT, key + '=' + value + '\n');
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.env);

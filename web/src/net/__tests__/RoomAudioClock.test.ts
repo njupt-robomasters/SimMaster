@@ -7,6 +7,19 @@ const epoch = 1_800_000_000_000;
 const match = { stage: MatchStage.InProgress, serverUnixMs: epoch, elapsed: 0, resetSequence: 1 };
 
 describe('RoomAudioClock', () => {
+  it('seeds a new room from the same local track and ignores map and seat epochs', () => {
+    let now = 0;
+    const clock = new RoomAudioClock(() => now);
+    const tick = { ...match, stage: MatchStage.NotStarted };
+    expect(clock.publish(tick, 1, () => 12000)).toBe(true);
+    expect(clock.epochFor(tick)).toBe(epoch - 12000);
+    now += 500;
+    expect(clock.publish({ ...tick, resetSequence: 5 }, 1)).toBe(false);
+    expect(clock.current?.positionMs()).toBe(12500);
+    expect(clock.publish(tick, 1, () => 13000, true)).toBe(true);
+    expect(clock.current?.positionMs()).toBe(0);
+  });
+
   it('reuses the protocol 0.13.0 epoch and decodes absent epochs as an unsynchronized room', () => {
     const wire = decodeEnvelope(encodeEnvelope({ roomMeta: { bgmEpochUnixMs: epoch } }));
     const old = decodeEnvelope(encodeEnvelope({ roomMeta: { roomName: 'old' } }));
@@ -41,7 +54,7 @@ describe('RoomAudioClock', () => {
     expect(clock.publish(tick(MatchStage.SelfCheck, 15), 1)).toBe(true);
     now += 200;
     expect(clock.current?.positionMs()).toBe(10_200);
-    expect(clock.publish(tick(MatchStage.Preparation, 180, 2), 1)).toBe(true);
+    expect(clock.publish(tick(MatchStage.Preparation, 180, 2), 1, undefined, true)).toBe(true);
     expect(clock.current?.positionMs()).toBe(0);
   });
 

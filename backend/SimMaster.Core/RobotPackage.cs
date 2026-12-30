@@ -23,8 +23,6 @@ public sealed record DirectDriveTuning(
     float AccelMps2 = AppSettings.DefaultDirectControlMoveAccelMps2,
     float ReverseBrakeMps2 = 34.0f,
     float StopDecelMps2 = 22.0f,
-    float AirAccelMps2 = 5.0f,
-    float AirDrag = 0.45f,
     float ChassisFollowGain = 9.5f,
     float ChassisFollowMaxRateRadS = 7.2f,
     float SpinTopRateRadS = AppSettings.DefaultDirectControlSpinRateRadS,

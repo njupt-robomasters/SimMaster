@@ -1,3 +1,4 @@
+import { transferredSeatHandler } from './TransferredSeat';
 import {
   MatchStage,
   getDefaultLobbyRulesForMode,
@@ -12,8 +13,11 @@ import {
   type VenueId,
 } from '@/contracts';
 import type { AssetManager } from '@/assets';
+import { EngineAssetSyncError } from './EngineAssetBinding';
+import { LAUNCHER_FIELDS, selectedLauncherPatch } from '@/sim/launcherSettings';
 import { audioManager } from '@/audio';
-import { formatRefereeNotice, formatRefereeRobotLabel } from '@/i18n/formatRefereeNotice';
+import { createLanguageTranslator } from '@/i18n';
+import { formatParticipantNotice, formatRefereeNotice, formatRefereeRobotLabel } from '@/i18n/formatRefereeNotice';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { identityService } from '@/identity';
 import { logUserAction, offlineLogger } from '@/logging';
@@ -46,6 +50,7 @@ import {
 import { useAppStore } from '@/store';
 import type { AppCommandBus, RobotCatalogEntry, RobotPhysicsParamsPatch } from '@/store/types';
 import { getFormatForArena } from './bundleCatalogResolver';
+import { beginRoomEntry, isRoomEntryPending } from './RoomEntry';
 import type { LocalEngineBridge } from './LocalEngineBridge';
 
 export interface StartSoloCommandParams {
@@ -70,7 +75,9 @@ export interface RuntimeCommandRegistrarDeps {
   relayPool?: RelayPool;
   turnResolver: TurnCredentialResolver;
   engineBridge: LocalEngineBridge;
-  registerCustomPackage: (pkg: LoadedRobotZipPackage) => void;
+  registerCustomPackage: (
+    pkg: LoadedRobotZipPackage, archive: File, fileHashes: ReadonlyMap<string, string>,
+  ) => void | Promise<void>;
   switchArenaPreview: (arenaId: ArenaId, venueId: VenueId) => Promise<void>;
   startSoloSession: (params: StartSoloCommandParams) => Promise<void>;
   joinRoomByCode: (roomCode: string, password?: string) => Promise<void>;
@@ -78,7 +85,7 @@ export interface RuntimeCommandRegistrarDeps {
 
 let nextPlayerActionReqId = 0;
 
-function publishHostMatchTickNow(deps: RuntimeCommandRegistrarDeps): void {
+function publishHostMatchTickNow(deps: RuntimeCommandRegistrarDeps, resetAudio = false): void {
   const latest = deps.session.getLatestMatchSnapshot();
   const fence = deps.multiplayer.getAuthorityFence();
   const tick = buildMatchTickFromSnapshot(latest, latest.sequence + 1, Date.now(), {
@@ -86,7 +93,7 @@ function publishHostMatchTickNow(deps: RuntimeCommandRegistrarDeps): void {
     arenaEpoch: Math.max(fence.arenaEpoch, latest.resetSequence),
     referee: deps.session.getRefereeEngine(),
   });
-  deps.multiplayer.publishAuthoritativeMatchTick(tick);
+  deps.multiplayer.publishAuthoritativeMatchTick(tick, resetAudio);
 }
 
 function resolveActiveLocalRobotId(deps: RuntimeCommandRegistrarDeps): number {
@@ -96,21 +103,21 @@ function resolveActiveLocalRobotId(deps: RuntimeCommandRegistrarDeps): number {
   return st.selectedTeam !== 'spectator' && st.selectedRobotId > 0 ? st.selectedRobotId : 0;
 }
 
-function convertRobotParamsPatch(patch: RobotPhysicsParamsPatch): {
+export function convertRobotParamsPatch(
+  input: RobotPhysicsParamsPatch,
+  ammoType: keyof typeof LAUNCHER_FIELDS,
+): {
   simPatch: Partial<RobotParameters>;
   protoPatch: RobotParametersStateMsg;
 } {
   const simPatch: Partial<RobotParameters> = {};
   const protoPatch: RobotParametersStateMsg = {};
-  const muzzle =
-    typeof patch.projectileMuzzleSpeedMps === 'number'
-      ? patch.projectileMuzzleSpeedMps
-      : typeof patch.muzzleSpeedMps === 'number'
-        ? patch.muzzleSpeedMps
-        : undefined;
-  if (muzzle !== undefined) {
-    simPatch.projectileMuzzleSpeedMps = muzzle;
-    protoPatch.projectileMuzzleSpeedMps = muzzle;
+  const { muzzleSpeedMps, ...settings } = input;
+  if (typeof muzzleSpeedMps === 'number') settings.projectileMuzzleSpeedMps ??= muzzleSpeedMps;
+  const patch = selectedLauncherPatch(settings, ammoType);
+  for (const { speed, range } of Object.values(LAUNCHER_FIELDS)) {
+    if (typeof patch[speed] === 'number') simPatch[speed] = protoPatch[speed] = patch[speed];
+    if (typeof patch[range] === 'number') simPatch[range] = protoPatch[range] = patch[range];
   }
   if (typeof patch.directControlMoveSpeedMps === 'number') {
     simPatch.directControlMoveSpeedMps = patch.directControlMoveSpeedMps;
@@ -147,10 +154,6 @@ function convertRobotParamsPatch(patch: RobotPhysicsParamsPatch): {
   if (typeof patch.directControlFireRateHz === 'number') {
     simPatch.directControlFireRateHz = patch.directControlFireRateHz;
     protoPatch.directControlFireRateHz = patch.directControlFireRateHz;
-  }
-  if (typeof patch.projectileSpeedRangeMps === 'number') {
-    simPatch.projectileSpeedRangeMps = patch.projectileSpeedRangeMps;
-    protoPatch.projectileSpeedRangeMps = patch.projectileSpeedRangeMps;
   }
   if (typeof patch.dispersionDistanceM === 'number') {
     simPatch.dispersionDistanceM = patch.dispersionDistanceM;
@@ -271,6 +274,7 @@ function buildSessionAndArenaCommands(
 
   return {
     previewArena: (arenaId, venueId) => deps.switchArenaPreview(arenaId, venueId),
+    getMinimapUrl: (arenaId) => deps.assets.getObjectUrl(`arenas/${arenaId}/minimap.png`),
     // Official UX: enter arena in Spectator Broadcast overview (Mode 3) by default,
     // while preserving an explicitly requested valid combat seat (e.g. in-arena map switch).
     startSoloSession: (params) => {
@@ -292,7 +296,7 @@ function buildSessionAndArenaCommands(
     leaveToMenu: async () => {
       const st = useAppStore.getState();
       const mpSnap = deps.multiplayer.getSnapshot();
-      if (st.currentRoom || (mpSnap.roomId && mpSnap.status !== 'idle')) {
+      if (st.currentRoom || mpSnap.connectionNotice || (mpSnap.roomId && mpSnap.status !== 'idle')) {
         logUserAction('room.leave', {
           roomCode: st.currentRoom?.roomCode ?? mpSnap.roomCode ?? undefined,
           reason: 'leave-to-menu',
@@ -309,24 +313,30 @@ function buildSessionAndArenaCommands(
     },
 
     importRobotZip: async (file) => {
+      const t = createLanguageTranslator(useAppStore.getState().language);
       try {
         const result = await loadRobotZipPackage(file);
         if (!result.valid || !result.package) {
-          const firstErr = result.errors[0]?.message ?? '无效的战车压缩包结构';
-          useAppStore
-            .getState()
-            .pushToast('error', `战车包校验失败：${localizeRuntimeError(firstErr, '请检查压缩包结构')}`);
-          offlineLogger.error('ROBOT', `Robot zip validation failed: ${firstErr}`);
+          const issue = result.errors[0];
+          const message = issue?.stage === 'archive' ? t('robotPackage.InvalidArchive')
+            : issue?.stage === 'robot.json' ? t('robotPackage.InvalidManifest')
+            : t('robotPackage.InvalidContents');
+          useAppStore.getState().pushToast('error', message);
+          offlineLogger.error('ROBOT', `Robot zip validation failed: ${issue?.message ?? message}`);
           return;
         }
         const pkg = result.package;
-        deps.registerCustomPackage(pkg);
+        try {
+          await deps.registerCustomPackage(pkg, file, result.fileHashes);
+        } catch (error) {
+          pkg.dispose();
+          if (error instanceof EngineAssetSyncError) return;
+          throw error;
+        }
         const entry: RobotCatalogEntry = {
           profileId: pkg.profileId,
           displayNameKey: pkg.manifest.displayNameKey || pkg.profileId,
-          displayNameOverride: `${pkg.profileId} (自定义导入)`,
           chassisSummaryKey: pkg.manifest.chassisSummaryKey || 'Custom Robot Package',
-          chassisSummaryOverride: `Custom ZIP · ${pkg.manifest.capabilitySlots.join(', ')}`,
           roles: pkg.manifest.roles,
           capabilitySlots: pkg.manifest.capabilitySlots,
           canStrafe: Boolean(pkg.manifest.kinematics?.canStrafe),
@@ -340,22 +350,27 @@ function buildSessionAndArenaCommands(
         };
         const st = useAppStore.getState();
         st.registerCustomRobot(entry);
-        st.pushToast('success', `已导入战车包：${pkg.profileId}`);
+        st.pushToast('success', t('robotPackage.Imported', pkg.profileId));
         offlineLogger.info('ROBOT', `Imported custom robot package: ${pkg.profileId}`);
         return entry;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        useAppStore
-          .getState()
-          .pushToast('error', `战车包导入失败：${localizeRuntimeError(err, '请检查压缩包格式')}`);
+        useAppStore.getState().pushToast('error', t('robotPackage.ImportFailed'));
         offlineLogger.error('ROBOT', `Robot zip import failed: ${msg}`);
       }
     },
 
     updateRobotParams: async (patch) => {
-      const { simPatch, protoPatch } = convertRobotParamsPatch(patch);
+      const ammoType = deps.session.getLauncherAmmoType();
+      const launcher = LAUNCHER_FIELDS[ammoType];
+      const { simPatch, protoPatch } = convertRobotParamsPatch(patch, ammoType);
       const hasSim = Object.keys(simPatch).length > 0;
       const hasProto = Object.keys(protoPatch).length > 0;
+      const mpSnap = deps.multiplayer.getSnapshot();
+      const inMp = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
+      if (hasProto) deps.multiplayer.updateRobotParameters(protoPatch);
+      // Admin changes on a guest take effect on the returned authoritative snapshot.
+      if (inMp && !mpSnap.isHost && mpSnap.rules.followHostRobotParams) return;
       const mcuPatch: {
         wheelFriction?: number;
         chassisUnlimitedPower?: boolean;
@@ -368,8 +383,8 @@ function buildSessionAndArenaCommands(
         mcuPatch.chassisUnlimitedPower = simPatch.chassisUnlimitedPower;
       }
       if (simPatch.superCapEnabled !== undefined) mcuPatch.superCapEnabled = simPatch.superCapEnabled;
-      if (simPatch.projectileSpeedRangeMps !== undefined) {
-        mcuPatch.muzzleSpeedRangeMps = simPatch.projectileSpeedRangeMps;
+      if (simPatch[launcher.range] !== undefined) {
+        mcuPatch.muzzleSpeedRangeMps = simPatch[launcher.range];
       }
       if (simPatch.dispersionDistanceM !== undefined) {
         mcuPatch.ballisticDispersionDistM = simPatch.dispersionDistanceM;
@@ -377,20 +392,7 @@ function buildSessionAndArenaCommands(
       if (Object.keys(mcuPatch).length > 0) {
         deps.engineBridge?.setMcuElectricalConfig?.(mcuPatch);
       }
-      const mpSnap = deps.multiplayer.getSnapshot();
-      const inMp = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
-      if (inMp) {
-        if (hasProto) {
-          deps.multiplayer.updateRobotParameters(protoPatch);
-        }
-        if (hasSim && (mpSnap.isHost || !mpSnap.rules.followHostRobotParams)) {
-          deps.session.setRobotParameters(simPatch);
-        }
-        return;
-      }
-      if (hasSim) {
-        deps.session.setRobotParameters(simPatch);
-      }
+      if (hasSim) deps.session.setRobotParameters(simPatch);
     },
 
     sendPlayerAction: (action: PlayerActionKind, amount?: number) => {
@@ -624,16 +626,13 @@ function buildSessionAndArenaCommands(
       const stAfter = useAppStore.getState();
       stAfter.setMatchSnapshot(latest);
       if (inMp && mpSnap.isHost) {
-        if (
-          normalizedAction === 'reset' ||
-          normalizedAction === 'reset_match' ||
-          normalizedAction === 'reset-match'
-        ) {
+        const resetMatch = ['reset', 'reset_match', 'reset-match'].includes(normalizedAction);
+        if (resetMatch) {
           if (deps.multiplayer.getArenaEpoch() < latest.resetSequence) {
             deps.multiplayer.bumpArenaEpoch(latest.resetSequence);
           }
         }
-        publishHostMatchTickNow(deps);
+        publishHostMatchTickNow(deps, resetMatch);
       }
       const notice = formatRefereeNotice(normalizedAction, targetId, value, {
         snapshot: latest,
@@ -855,6 +854,7 @@ function buildMultiplayerCommands(
 
     createRoom: async (params) => {
       const pre = useAppStore.getState();
+      const entry = params.preserveArenaSession ? undefined : beginRoomEntry(deps.multiplayer);
       try {
         const arenas = pre.arenaCatalog;
         const effectiveRules: LobbyRules = {
@@ -889,9 +889,8 @@ function buildMultiplayerCommands(
           profileId: initialProfileId,
           slotVehicles: params.preserveArenaSession ? deps.session.getSeatVehicles() : undefined,
         });
+        if (entry && !entry.accept(snap.roomCode)) return;
         const st = useAppStore.getState();
-        st.setArenaId(params.arenaId);
-        st.setVenueId(params.venueId);
         st.setLobbyRules(snap.rules);
         if (
           params.preserveArenaSession &&
@@ -939,6 +938,7 @@ function buildMultiplayerCommands(
             controlSource: st.controlSource,
             initialCameraMode: 3,
           });
+          if (useAppStore.getState().screen !== 'arena') return;
         }
         st.pushToast('success', `房间已开启 [${snap.roomCode}] ${snap.roomName}`);
       } catch (err) {
@@ -947,16 +947,17 @@ function buildMultiplayerCommands(
           cur.setLobbyRules(getDefaultLobbyRulesForMode(pre.arenaId, false));
         }
         cur.pushToast('error', `创建房间失败：${formatRoomActionErrorZh(err)}`);
+      } finally {
+        await entry?.finish();
       }
     },
 
     joinRoom: async (entry, password) => {
+      const pending = beginRoomEntry(deps.multiplayer);
       try {
         const snap = await deps.multiplayer.joinDirectoryRoom(entry, { password });
-        if (!snap.roomId) return;
+        if (!snap.roomId || !pending.accept(snap.roomCode)) return;
         const st = useAppStore.getState();
-        st.setArenaId(snap.arenaId);
-        st.setVenueId(snap.venueId);
         if (snap.rules) st.setLobbyRules(snap.rules);
         if (snap.roomId) {
           logUserAction('room.join', {
@@ -1000,6 +1001,8 @@ function buildMultiplayerCommands(
         const localized = new Error(msg) as Error & { __toasted?: boolean };
         localized.__toasted = true;
         throw localized;
+      } finally {
+        await pending.finish();
       }
     },
 
@@ -1015,6 +1018,7 @@ function buildMultiplayerCommands(
       return code;
     },
 
+    retryRoomConnection: () => deps.multiplayer.retryRoomConnection(),
     leaveRoom: async () => {
       const prevRoomCode = useAppStore.getState().currentRoom?.roomCode;
       logUserAction('room.leave', { ...(prevRoomCode ? { roomCode: prevRoomCode } : {}) });
@@ -1209,12 +1213,11 @@ export async function joinRoomByCodeAndSync(
   password?: string,
   startSoloSession?: (params: StartSoloCommandParams) => Promise<void>,
 ): Promise<void> {
+  const entry = beginRoomEntry(multiplayer);
   try {
     const snap = await multiplayer.joinRoomByCode(roomCode, { password });
-    if (!snap.roomId) return;
+    if (!snap.roomId || !entry.accept(snap.roomCode)) return;
     const st = useAppStore.getState();
-    st.setArenaId(snap.arenaId);
-    st.setVenueId(snap.venueId);
     if (snap.rules) st.setLobbyRules(snap.rules);
     if (snap.roomId) {
       logUserAction('room.join', {
@@ -1251,6 +1254,8 @@ export async function joinRoomByCodeAndSync(
         initialCameraMode: 3,
       });
     } else {
+      st.setArenaId(snap.arenaId);
+      st.setVenueId(snap.venueId);
       st.setSelectedTeam('spectator');
       st.setSelectedRobotId(0);
       st.setCameraMode(3);
@@ -1266,6 +1271,8 @@ export async function joinRoomByCodeAndSync(
     const localized = new Error(msg) as Error & { __toasted?: boolean };
     localized.__toasted = true;
     throw localized;
+  } finally {
+    await entry.finish();
   }
 }
 
@@ -1350,6 +1357,9 @@ export function formatHostMigrationToastZh(
       return { kind: 'warning', message: '原房主离线，正在切换代理房主…' };
     }
     case 'host-migrated': {
+      // A fresh claim can follow the signed return of the original owner.
+      // Only a different identity can be a deputy.
+      if (evt.actingHostPublicId && evt.actingHostPublicId === evt.originalHostPublicId) return null;
       if (isSelfPeer(evt.actingHostPeerId, evt.actingHostPublicId)) {
         return { kind: 'info', message: '原房主离线，你已接任代理房主' };
       }
@@ -1377,11 +1387,8 @@ export function formatHostMigrationToastZh(
     case 'owner-return-rejected':
       return { kind: 'warning', message: '房主身份校验未通过，已保持当前房主' };
     case 'degraded-partial-mesh':
-      // The local disconnect is already surfaced by lastError.
-      if (evt.message === 'ROOM_QUORUM_LOST') return null;
-      if (evt.message === 'ROOM_MEMBERS_DISCONNECTED') {
-        return { kind: 'warning', message: '部分成员断连，正在重连…' };
-      }
+      // The authority publishes verified driver interruptions independently of mesh diagnostics.
+      if (evt.message === 'ROOM_QUORUM_LOST' || evt.message === 'ROOM_MEMBERS_DISCONNECTED') return null;
       return { kind: 'warning', message: '部分成员连接不稳定，正在尝试重连' };
     case 'ice-restart-requested':
       return null;
@@ -1407,7 +1414,7 @@ export function formatMultiplayerErrorToast(rawError: string): {
     };
   }
   if (rawError.startsWith('APP_VERSION_MISMATCH')) {
-    return { kind: 'error', message: '版本不一致，无法联机' };
+    return { kind: 'error', message: '版本不一致，请更新后再联机' };
   }
   if (rawError === 'ROOM_QUORUM_LOST') {
     return { kind: 'error', message: '已与房间断开连接，正在重连…' };
@@ -1573,12 +1580,13 @@ export function bindMultiplayerStoreSync(
   if (session) activeRegisteredSession = session;
   let lastSurfacedError: string | null = null;
   let lastSyncedRoomArenaKey: string | null = null;
+  const transferSeat = transferredSeatHandler(multiplayer);
 
   const findLocalMember = (snap: MultiplayerSnapshot) => {
     const peerId = multiplayer.getSelfPeerId?.();
     const publicId = multiplayer.getActiveIdentity?.()?.publicPlayerId ?? useAppStore.getState().identity?.publicPlayerId;
     return snap.members.find((member) => member.peerId === peerId) ??
-      (publicId ? snap.members.find((member) => member.publicPlayerId === publicId) : undefined);
+      (!peerId && publicId ? snap.members.find((member) => member.publicPlayerId === publicId) : undefined);
   };
   const adminState = (snap: MultiplayerSnapshot, member?: RoomMemberView) => {
     // A handover changes the host's implicit privileges in the same roster update.
@@ -1593,9 +1601,18 @@ export function bindMultiplayerStoreSync(
     useAppStore.getState().setRooms(initialSnap.directory);
   }
 
+  multiplayer.onParticipantPresence?.(event => {
+    const state = useAppStore.getState();
+    state.pushToast(event.kind === 'lost' ? 'warning' : 'success', formatParticipantNotice(event, state.language),
+      4000, 'room:presence:' + event.publicPlayerId);
+  });
+
   multiplayer.subscribe((mpSnap) => {
     const s = useAppStore.getState();
     const inActiveRoom = Boolean(mpSnap.roomId && mpSnap.status !== 'idle');
+    if (s.roomConnectionNotice !== (mpSnap.connectionNotice ?? null)) {
+      useAppStore.setState({ roomConnectionNotice: mpSnap.connectionNotice ?? null });
+    }
     const selfMember = inActiveRoom ? findLocalMember(mpSnap) : undefined;
     const currentAdmin = adminState(mpSnap, selfMember);
     const previous = previousAdmin;
@@ -1623,7 +1640,7 @@ export function bindMultiplayerStoreSync(
     if (inActiveRoom && mpSnap.roomId) {
       const activeSession = session ?? activeRegisteredSession;
       const nextArenaKey = `${mpSnap.roomId}:${mpSnap.arenaId}:${mpSnap.venueId}`;
-      if (lastSyncedRoomArenaKey !== nextArenaKey) {
+      if (lastSyncedRoomArenaKey !== nextArenaKey && !isRoomEntryPending(multiplayer)) {
         lastSyncedRoomArenaKey = nextArenaKey;
         const arenaChanged = s.arenaId !== mpSnap.arenaId || s.venueId !== mpSnap.venueId;
         // Preserve valid local combat seat across arena switches; evict ONLY when invalid for
@@ -1706,8 +1723,10 @@ export function bindMultiplayerStoreSync(
           stForSeat.selectedRobotId > 0 &&
           !isRobotSeatAvailableInArena(mpSnap.arenaId, stForSeat.selectedRobotId, mpSnap.rules),
       );
-      // A healed partition can retain a majority-side driver in our previous seat.
-      const reassignedSeat = mpSnap.isHost && selfMember?.isVerifiedIdentity && selfMember.role === 1 &&
+      // A returning owner may be eligible to drive (role 0) but have no seat.
+      // Keep the majority-side driver and detach our obsolete local body.
+      const reassignedSeat = mpSnap.isHost && selfMember?.isVerifiedIdentity &&
+        (selfMember.role === 1 || !selfMember.robotId) &&
         stForSeat.selectedRobotId > 0 && mpSnap.members.some((member) => member.isOnline && member.isVerifiedIdentity &&
           member.role === 0 && member.robotId === stForSeat.selectedRobotId);
       if (freshSeatReject || directControlRevoked || seatDisallowedInRoom || reassignedSeat) {
@@ -1757,13 +1776,16 @@ export function bindMultiplayerStoreSync(
         source: 'webrtc-public',
         lastSeenMs: Date.now(),
       });
+      transferSeat(mpSnap, selfMember, activeSession ?? undefined);
     } else if (mpSnap.status === 'idle' || !mpSnap.roomId) {
+      transferSeat(mpSnap);
       lastSyncedRoomArenaKey = null;
       s.setCurrentRoom(null);
       if (mpSnap.status === 'error' && s.screen === 'arena') s.setScreen('lobby');
     }
 
-    if (mpSnap.lastError && mpSnap.lastError !== lastSurfacedError) {
+    if (mpSnap.lastError && mpSnap.lastError !== lastSurfacedError && mpSnap.lastError !== 'ROOM_QUORUM_LOST' &&
+        !mpSnap.lastError.startsWith('MEMBERSHIP_ENDED_')) {
       lastSurfacedError = mpSnap.lastError;
       if (mpSnap.lastError.startsWith('JOIN_TIMEOUT_')) {
         const diag = multiplayer.getSignalingDiagnostics?.();
@@ -1782,7 +1804,7 @@ export function bindMultiplayerStoreSync(
       lastSurfacedError = null;
     }
 
-    offlineLogger.updateEnvironment({ webrtcPath: mpSnap.localConnectionPath });
+    offlineLogger.updateEnvironment({ webrtcPath: mpSnap.roomId ? mpSnap.localConnectionPath : 'n/a' });
   });
 
   multiplayer.onHostMigrationEvent((evt) => {
@@ -1802,7 +1824,9 @@ export function bindMultiplayerStoreSync(
     });
     if (toast) {
       const durationMs = toast.kind === 'warning' ? 6000 : 4500;
-      s.pushToast(toast.kind, toast.message, durationMs);
+      const authorityChanged = evt.kind === 'election-started' || evt.kind === 'host-migrated' ||
+        evt.kind === 'host-transferred' || evt.kind === 'owner-return-completed';
+      s.pushToast(toast.kind, toast.message, durationMs, authorityChanged ? 'room:authority' : undefined);
     }
     offlineLogger.info('NET', `HostMigration[${evt.kind}]: ${evt.message}`);
   });

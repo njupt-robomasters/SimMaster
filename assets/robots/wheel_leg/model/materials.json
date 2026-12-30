@@ -2,17 +2,25 @@
   "schemaVersion": 2,
   "profileId": "wheel_leg",
   "materials": {
-    "base_link.cnc": {
-      "partId": "base_link",
-      "materialGroup": "cnc"
-    },
     "base_link.armor_body": {
       "partId": "base_link",
       "materialGroup": "armor_body"
     },
+    "base_link.cnc": {
+      "partId": "base_link",
+      "materialGroup": "cnc"
+    },
     "base_link.plate": {
       "partId": "base_link",
       "materialGroup": "plate"
+    },
+    "base_link.led_housing": {
+      "partId": "base_link",
+      "materialGroup": "led_housing"
+    },
+    "base_link.motor": {
+      "partId": "base_link",
+      "materialGroup": "motor"
     },
     "base_link.sticker": {
       "partId": "base_link",
@@ -30,49 +38,69 @@
       "partId": "base_link",
       "materialGroup": "aux_led"
     },
-    "left_thigh_link.cnc": {
-      "partId": "left_thigh_link",
-      "materialGroup": "cnc"
-    },
     "left_thigh_link.plate": {
       "partId": "left_thigh_link",
       "materialGroup": "plate"
     },
-    "left_calf_link.cnc": {
-      "partId": "left_calf_link",
+    "left_thigh_link.cnc": {
+      "partId": "left_thigh_link",
       "materialGroup": "cnc"
     },
     "left_calf_link.plate": {
       "partId": "left_calf_link",
       "materialGroup": "plate"
     },
-    "left_wheel_link.motor": {
-      "partId": "left_wheel_link",
-      "materialGroup": "motor"
+    "left_calf_link.cnc": {
+      "partId": "left_calf_link",
+      "materialGroup": "cnc"
     },
-    "left_wheel_link.rubber": {
-      "partId": "left_wheel_link",
-      "materialGroup": "rubber"
+    "left_calf_link.motor": {
+      "partId": "left_calf_link",
+      "materialGroup": "motor"
     },
     "left_wheel_link.plate": {
       "partId": "left_wheel_link",
       "materialGroup": "plate"
     },
+    "left_wheel_link.cnc": {
+      "partId": "left_wheel_link",
+      "materialGroup": "cnc"
+    },
+    "left_wheel_link.rubber": {
+      "partId": "left_wheel_link",
+      "materialGroup": "rubber"
+    },
     "left_gas_spring_cyl_link.cnc": {
       "partId": "left_gas_spring_cyl_link",
       "materialGroup": "cnc"
+    },
+    "left_mid_rocker_link.plate": {
+      "partId": "left_mid_rocker_link",
+      "materialGroup": "plate"
     },
     "left_mid_rocker_link.cnc": {
       "partId": "left_mid_rocker_link",
       "materialGroup": "cnc"
     },
+    "left_calf_rod_link.plate": {
+      "partId": "left_calf_rod_link",
+      "materialGroup": "plate"
+    },
     "left_calf_rod_link.cnc": {
       "partId": "left_calf_rod_link",
       "materialGroup": "cnc"
     },
-    "left_calf_drive_crank_link.motor": {
+    "left_calf_drive_crank_link.plate": {
       "partId": "left_calf_drive_crank_link",
-      "materialGroup": "motor"
+      "materialGroup": "plate"
+    },
+    "left_calf_drive_crank_link.cnc": {
+      "partId": "left_calf_drive_crank_link",
+      "materialGroup": "cnc"
+    },
+    "left_thigh_rod_link.plate": {
+      "partId": "left_thigh_rod_link",
+      "materialGroup": "plate"
     },
     "left_thigh_rod_link.cnc": {
       "partId": "left_thigh_rod_link",
@@ -98,17 +126,21 @@
       "partId": "right_calf_link",
       "materialGroup": "plate"
     },
-    "right_wheel_link.motor": {
-      "partId": "right_wheel_link",
+    "right_calf_link.motor": {
+      "partId": "right_calf_link",
       "materialGroup": "motor"
-    },
-    "right_wheel_link.rubber": {
-      "partId": "right_wheel_link",
-      "materialGroup": "rubber"
     },
     "right_wheel_link.plate": {
       "partId": "right_wheel_link",
       "materialGroup": "plate"
+    },
+    "right_wheel_link.cnc": {
+      "partId": "right_wheel_link",
+      "materialGroup": "cnc"
+    },
+    "right_wheel_link.rubber": {
+      "partId": "right_wheel_link",
+      "materialGroup": "rubber"
     },
     "right_gas_spring_cyl_link.cnc": {
       "partId": "right_gas_spring_cyl_link",
@@ -118,41 +150,73 @@
       "partId": "right_mid_rocker_link",
       "materialGroup": "cnc"
     },
+    "right_mid_rocker_link.plate": {
+      "partId": "right_mid_rocker_link",
+      "materialGroup": "plate"
+    },
     "right_calf_rod_link.cnc": {
       "partId": "right_calf_rod_link",
       "materialGroup": "cnc"
     },
-    "right_calf_drive_crank_link.motor": {
-      "partId": "right_calf_drive_crank_link",
-      "materialGroup": "motor"
+    "right_calf_rod_link.plate": {
+      "partId": "right_calf_rod_link",
+      "materialGroup": "plate"
     },
     "right_calf_drive_crank_link.plate": {
       "partId": "right_calf_drive_crank_link",
       "materialGroup": "plate"
     },
+    "right_calf_drive_crank_link.cnc": {
+      "partId": "right_calf_drive_crank_link",
+      "materialGroup": "cnc"
+    },
     "right_thigh_rod_link.cnc": {
       "partId": "right_thigh_rod_link",
       "materialGroup": "cnc"
     },
+    "right_thigh_rod_link.plate": {
+      "partId": "right_thigh_rod_link",
+      "materialGroup": "plate"
+    },
     "right_gas_spring_rod_link.cnc": {
       "partId": "right_gas_spring_rod_link",
-      "materialGroup": "cnc"
-    },
-    "gimbal_yaw_link.cnc": {
-      "partId": "gimbal_yaw_link",
       "materialGroup": "cnc"
     },
     "gimbal_yaw_link.plate": {
       "partId": "gimbal_yaw_link",
       "materialGroup": "plate"
     },
+    "gimbal_yaw_link.cnc": {
+      "partId": "gimbal_yaw_link",
+      "materialGroup": "cnc"
+    },
+    "gimbal_yaw_link.armor_body": {
+      "partId": "gimbal_yaw_link",
+      "materialGroup": "armor_body"
+    },
     "gimbal_pitch_link.cnc": {
       "partId": "gimbal_pitch_link",
       "materialGroup": "cnc"
     },
+    "gimbal_pitch_link.motor": {
+      "partId": "gimbal_pitch_link",
+      "materialGroup": "motor"
+    },
     "gimbal_pitch_link.plate": {
       "partId": "gimbal_pitch_link",
       "materialGroup": "plate"
+    },
+    "gimbal_pitch_link.armor_body": {
+      "partId": "gimbal_pitch_link",
+      "materialGroup": "armor_body"
+    },
+    "gimbal_pitch_link.sensor_body": {
+      "partId": "gimbal_pitch_link",
+      "materialGroup": "sensor_body"
+    },
+    "gimbal_pitch_link.friction_rubber": {
+      "partId": "gimbal_pitch_link",
+      "materialGroup": "friction_rubber"
     }
   },
   "links": {

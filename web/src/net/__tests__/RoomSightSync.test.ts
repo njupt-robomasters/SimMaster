@@ -4,7 +4,7 @@ import { IdentityService } from '@/identity/IdentityService';
 import { WebLocalSession } from '@/sim/WebLocalSession';
 import { LocalEngineClient } from '../LocalEngineClient';
 import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
-import { encodeEnvelope, type SightStateMsg } from '../ProtoCodec';
+import { AmmoType, encodeEnvelope, type SightStateMsg } from '../ProtoCodec';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
 import { createFullMeshWebRtcBus, MemoryStorage } from './roomBus';
 
@@ -48,6 +48,112 @@ async function setup(hostId = 3) {
 }
 
 describe('SightState 0x0301', () => {
+  it('keeps independent launcher profiles and relays a 16.5001 m/s hero shot above the exact threshold', async () => {
+    const { host, pilot, peer } = await setup();
+    const hero = await peer('hero', 1);
+    const viewer = await peer('viewer', 0);
+    viewer.session.setObservedRobotId(1);
+    viewer.session.setCameraMode(1);
+    host.mp.applyLobbyRules({ followHostRobotParams: true });
+    expect(host.mp.updateRobotParameters({
+      projectileMuzzleSpeedMps: 23.8, projectileSpeedRangeMps: 0.8,
+      heavyMuzzleSpeedMps: 16.5001, heavySpeedRangeMps: 0,
+    })).toBe(true);
+    await vi.waitFor(() => expect(pilot.session.getRobotParameters(1)).toMatchObject({
+      projectileMuzzleSpeedMps: 16.5001, projectileSpeedRangeMps: 0,
+    }));
+    expect(pilot.session.getRobotParameters(103).projectileMuzzleSpeedMps).toBeCloseTo(23.8, 4);
+    expect(hero.session.getRobotParameters()).toMatchObject({
+      projectileMuzzleSpeedMps: 16.5001, projectileSpeedRangeMps: 0,
+    });
+    hero.session.applyMcuDischargedShot(1, { x: 0, y: 0, z: 1 }, { x: 16.5001, y: 0, z: 0 });
+    hero.pump();
+    await vi.waitFor(() => expect(viewer.session.getLatestMatchSnapshot().muzzleSpeedMps).toBeGreaterThan(16.5));
+    const snapshot = viewer.session.getLatestMatchSnapshot();
+    expect(snapshot.muzzleSpeedMps).toBeCloseTo(16.5001, 5);
+    expect(snapshot.robots.find(r => r.robotId === 1)?.launcherCaliberMm).toBe(42);
+  });
+
+  it('applies admin launcher profiles to host and guests and restores local settings on opt-out or exit', async () => {
+    const { host, pilot, peer } = await setup();
+    const hero = await peer('hero', 1);
+    hero.session.setRobotParameters({ projectileMuzzleSpeedMps: 15.7, projectileSpeedRangeMps: 0.6 });
+    host.mp.applyLobbyRules({ followHostRobotParams: true });
+    expect(host.mp.setMemberAdmin('pilot', true)).toBe(true);
+    await vi.waitFor(() => expect(pilot.mp.getSnapshot().members.find(m => m.peerId === 'pilot')?.isAdmin).toBe(true));
+    expect(pilot.mp.updateRobotParameters({
+      heavyMuzzleSpeedMps: 16.5001, heavySpeedRangeMps: 0, projectileMuzzleSpeedMps: 23.5,
+    })).toBe(true);
+    const room = { projectileMuzzleSpeedMps: 16.5001, projectileSpeedRangeMps: 0 };
+    const personal = { projectileMuzzleSpeedMps: 15.7, projectileSpeedRangeMps: 0.6 };
+    await vi.waitFor(() => expect(hero.session.getRobotParameters()).toMatchObject(room));
+    expect(host.session.getRobotParameters(1)).toMatchObject(room);
+    expect(host.session.getRobotParameters().projectileMuzzleSpeedMps).toBe(23.5);
+    expect(pilot.session.getRobotParameters(101)).toMatchObject(room);
+    host.mp.applyLobbyRules({ followHostRobotParams: false });
+    await vi.waitFor(() => expect(hero.session.getRobotParameters()).toMatchObject(personal));
+    host.mp.applyLobbyRules({ followHostRobotParams: true });
+    await vi.waitFor(() => expect(hero.session.getRobotParameters()).toMatchObject(room));
+    await hero.mp.leaveRoom();
+    expect(hero.session.getRobotParameters()).toMatchObject(personal);
+    expect(hero.session.getRobotParameters(3).projectileMuzzleSpeedMps).toBe(24);
+  });
+
+  it.each([
+    [3, 16.47738732345047, 0.8635432780085731, 16.500000000000004],
+    [7, 16.377011502081814, 2.0108441661849334, 16.5000001],
+  ])('keeps a %i° shot on the limit and rejects a marginal excess across all peers', async (_angle, vx, vy, over) => {
+    const { host, peer } = await setup();
+    const hero = await peer('hero', 1);
+    const viewer = await peer('viewer', 0);
+    viewer.session.setObservedRobotId(1);
+    viewer.session.setCameraMode(1);
+    host.session.applyRefereeCommand('skip-to-match');
+    const ref = host.session.getRefereeEngine();
+    ref.updateField(new Map([[1, { x: 12, y: 5.5, z: 0 }]]));
+    expect(ref.buyAmmo(1, { amount: 5 })).toBe(true);
+    host.session.applyAuthoritativeMatchTick(null);
+    host.pump();
+    await vi.waitFor(() => expect(hero.session.getRefereeEngine().getRobotSnapshot(1)?.ammoRemaining).toBe(5));
+    for (const [x, y, speed, lock] of [
+      [Math.fround(vx), Math.fround(vy), 16.5, 0],
+      [over, 0, over, 15],
+    ]) {
+      const shot = hero.session.applyMcuDischargedShot(1, { x: 0, y: 0, z: 1 }, { x, y, z: 0 }, speed);
+      expect(shot).not.toBeNull();
+      hero.pump();
+      await vi.waitFor(() => expect(ref.getRobotSnapshot(1)?.lastShotSpeedMps).toBe(speed));
+      expect(ref.getRobotSnapshot(1)?.fireLockRemainingSeconds).toBe(lock);
+      expect(hero.session.getRefereeEngine().getRobotSnapshot(1)?.fireLockRemainingSeconds).toBe(lock);
+      await vi.waitFor(() => expect(viewer.session.getLatestMatchSnapshot().muzzleSpeedMps).toBe(speed));
+    }
+  });
+
+  it('rejects delayed measured FireShot packets during a yellow card and resumes after the block', async () => {
+    const { host, pilot, peer } = await setup();
+    const viewer = await peer('viewer', 0);
+    host.session.applyRefereeCommand('skip-to-match');
+    const ref = host.session.getRefereeEngine();
+    expect(ref.issueYellowCard(103)).toBe(true);
+    const incoming: number[] = [];
+    const relayed: number[] = [];
+    host.mp.onEnvelope((_id, _ch, env) => { if (env.fireShot) incoming.push(env.fireShot.shotId!); });
+    viewer.mp.onEnvelope((_id, _ch, env) => { if (env.fireShot) relayed.push(env.fireShot.shotId!); });
+    const send = (shotId: number) => pilot.mp.sendEnvelope({ fireShot: {
+      shotId, shooterId: 103, measuredSpeedMps: 24, ammoType: AmmoType.AMMO_17MM,
+      muzzlePos: { x: 0, y: 0, z: 1 }, muzzleVel: { x: 24, y: 0, z: 0 },
+    } }, 'host');
+    send(1);
+    await vi.waitFor(() => expect(incoming).toEqual([1]));
+    expect(host.session.getBallisticsEngine().activeProjectiles).toHaveLength(0);
+    expect(ref.getRobotSnapshot(103)?.ammoRemaining).toBe(0);
+    ref.advance(5.01);
+    send(2);
+    await vi.waitFor(() => expect(relayed).toEqual([2]));
+    expect(host.session.getBallisticsEngine().activeProjectiles).toHaveLength(1);
+    expect(ref.getRobotSnapshot(103)?.ammoRemaining).toBe(-1);
+  });
+
   it('relays only to authenticated spectators, refreshes late viewers and clears on empty frames, seat changes and departure', async () => {
     const { host, pilot, peer, advance } = await setup();
     const peerPlayer = await peer('other-player', 4);

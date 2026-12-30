@@ -4,10 +4,12 @@
  * - Uses strictly isolated random ports (port 0) and `tmp/verify/` so persistent preview server (8080) is untouched.
  * - Drives real headless Chrome via raw CDP over Node 24 WebSocket to capture visual screenshots and assert DOM/3D state.
  * - Spawns real compiled `.NET 8 SimMaster.Engine` on port 0 to verify WS handshake, single-controller lease takeover,
- *   32-byte SMIC industrial camera binary ingestion, manual LAN Web Server toggle, and merged diagnostic logs.
+ *   32-byte SMIC industrial camera binary ingestion, default LAN isolation, and merged diagnostic logs.
  */
 
 import http from 'node:http';
+import { once } from 'node:events';
+import { runLiveEngineE2E } from './verify-e2e-engine.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -16,46 +18,13 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
-const VERIFY_DIR = path.join(REPO_ROOT, 'tmp', 'verify');
-const WEB_DIST = path.join(REPO_ROOT, 'web', 'dist');
+const out = path.join(REPO_ROOT, 'tmp', 'verify');
+await fsp.mkdir(out, { recursive: true });
+const VERIFY_DIR = await fsp.mkdtemp(path.join(out, 'run-'));
+const WEB_DIST = path.join(REPO_ROOT, 'build', 'web');
 const ASSETS_DIR = path.join(REPO_ROOT, 'assets');
-const HOST_RID =
-  process.platform === 'win32'
-    ? process.arch === 'arm64'
-      ? 'win-arm64'
-      : 'win-x64'
-    : process.platform === 'darwin'
-      ? process.arch === 'arm64'
-        ? 'osx-arm64'
-        : 'osx-x64'
-      : process.arch === 'arm64'
-        ? 'linux-arm64'
-        : 'linux-x64';
-const ENGINE_DLL_CANDIDATES = [
-  path.join(REPO_ROOT, 'backend', '.artifacts', 'publish', HOST_RID, 'SimMaster.Engine.dll'),
-  path.join(REPO_ROOT, 'backend', '.artifacts', HOST_RID, 'bin', 'SimMaster.Engine', 'release', 'SimMaster.Engine.dll'),
-  path.join(REPO_ROOT, 'backend', '.artifacts', HOST_RID, 'bin', 'SimMaster.Engine', 'debug', 'SimMaster.Engine.dll'),
-];
-const ENGINE_DLL = ENGINE_DLL_CANDIDATES.find((p) => fs.existsSync(p)) || ENGINE_DLL_CANDIDATES[0];
-function resolveDotnetBin() {
-  if (process.env.DOTNET_EXE && fs.existsSync(process.env.DOTNET_EXE)) {
-    return process.env.DOTNET_EXE;
-  }
-  const platformDir =
-    process.platform === 'win32'
-      ? 'windows'
-      : process.platform === 'darwin'
-        ? 'macos'
-        : 'linux';
-  const exeName = process.platform === 'win32' ? 'dotnet.exe' : 'dotnet';
-  const repoDotnet = path.join(REPO_ROOT, 'tools', platformDir, 'dotnet', exeName);
-  if (fs.existsSync(repoDotnet)) return repoDotnet;
-  return 'dotnet';
-}
-
-const DOTNET_BIN = resolveDotnetBin();
-
 const CHROME_CANDIDATES = [
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
   'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
@@ -89,9 +58,11 @@ function findChrome() {
 
 async function startTempStaticServer() {
   const server = http.createServer(async (req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Private-Network', 'true');
     const clean = decodeURIComponent((req.url || '/').split('?')[0]).replace(/^\/+/, '');
+    if (clean.split(/[\\/]/).includes('..') || clean.includes('\0')) {
+      res.writeHead(400).end();
+      return;
+    }
     let filePath = path.join(WEB_DIST, clean || 'index.html');
     if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
       if (clean.startsWith('assets/')) {
@@ -196,25 +167,20 @@ async function sleep(ms) {
 async function runBrowserE2E(baseUrl) {
   const chromePath = findChrome();
   const userDataDir = path.join(VERIFY_DIR, 'chrome-profile');
-  await fsp.rm(userDataDir, { recursive: true, force: true });
-  await fsp.mkdir(userDataDir, { recursive: true });
-
-  // Pick a random free port for CDP by briefly binding port 0
-  const probeSrv = http.createServer();
-  await new Promise((r) => probeSrv.listen(0, '127.0.0.1', r));
-  const cdpPort = probeSrv.address().port;
-  probeSrv.close();
-
   const chrome = spawn(
     chromePath,
     [
       '--headless=new',
-      `--remote-debugging-port=${cdpPort}`,
+      '--mute-audio',
+      '--remote-debugging-address=127.0.0.1',
+      '--remote-debugging-port=0',
+      '--disable-background-networking',
+      '--disable-component-update',
+      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
       `--user-data-dir=${userDataDir}`,
       '--window-size=1280,720',
       '--enable-webgl',
       '--ignore-gpu-blocklist',
-      '--use-gl=angle',
       '--no-first-run',
       '--no-default-browser-check',
       'about:blank',
@@ -227,6 +193,8 @@ async function runBrowserE2E(baseUrl) {
     let targetWsUrl = null;
     for (let i = 0; i < 40; i++) {
       try {
+        const active = await fsp.readFile(path.join(userDataDir, 'DevToolsActivePort'), 'utf8');
+        const cdpPort = Number(active.split('\n')[0]);
         const res = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
         const list = await res.json();
         const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
@@ -250,28 +218,51 @@ async function runBrowserE2E(baseUrl) {
       mobile: false,
     });
 
-    const pageErrors = [];
-    const origListener = cdp.ws.onmessage;
     await cdp.send('Page.navigate', { url: baseUrl });
-    await sleep(2500);
-
-    // Wait for __SIMMASTER_DIAG__ to be mounted
-    for (let i = 0; i < 20; i++) {
-      const ready = await cdp.eval('Boolean(window.__SIMMASTER_DIAG__)');
-      if (ready) break;
-      await sleep(250);
-    }
+    const until = async (expression, label) => {
+      for (let i = 0; i < 600; i++) {
+        if (await cdp.eval(expression)) return;
+        await sleep(150);
+      }
+      throw new Error('Missing ready state: ' + label);
+    };
+    const ready = `Boolean(document.querySelector('canvas[data-arena-visual-ready="true"]'))`;
+    await until(`window.__SIMMASTER_DIAG__?.getState().screen === "menu"
+      && !document.querySelector('[data-splash-percent]') && ${ready}`, 'menu first frame');
+    const pointer = async (selector, click = false) => {
+      const point = await cdp.eval(`(() => {
+        const target = document.querySelector(${JSON.stringify(selector)});
+        const rect = target.getBoundingClientRect();
+        const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+        if (!target.contains(document.elementFromPoint(x, y))) throw Error('Action is obscured');
+        return { x, y };
+      })()`);
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+      if (click) {
+        for (const type of ['mousePressed', 'mouseReleased'])
+          await cdp.send('Input.dispatchMouseEvent', { type, button: 'left', clickCount: 1, ...point });
+      }
+    };
 
     // 1. Main Menu + Zero forced identity on solo launch
     const menuState = await cdp.eval('window.__SIMMASTER_DIAG__.getState()');
     if (menuState.screen !== 'menu') throw new Error(`Expected menu screen, got ${menuState.screen}`);
     if (menuState.identity !== null) throw new Error('Identity should remain null on first solo launch!');
+    const settings = 'nav[aria-label="Main Menu"] > button:nth-of-type(3)';
+    await pointer(settings);
+    await sleep(300);
     await cdp.screenshot(path.join(VERIFY_DIR, '01-main-menu.png'));
+    await pointer(settings, true);
+    await until(`Boolean(document.querySelector('[data-system-tab-panel="general"]'))`, 'system settings');
+    await sleep(350);
+    await cdp.screenshot(path.join(VERIFY_DIR, '01b-system-settings.png'));
+    await cdp.eval('window.__SIMMASTER_DIAG__.closeOverlay("settings")');
+    await until("!document.querySelector('[data-system-preferences-page]')", 'settings closed');
     console.log('[E2E] 1/7 Main Menu verified (zero forced identity prompt)');
 
     // 2. Enter lab_flat 3D Arena
     await cdp.eval('window.__SIMMASTER_DIAG__.enterArena("lab_flat", "wheel_leg", 3)');
-    await sleep(2200);
+    await until(ready, 'lab_flat');
     const labState = await cdp.eval('window.__SIMMASTER_DIAG__.getState()');
     if (labState.screen !== 'arena') throw new Error('Failed to enter lab_flat arena');
     await cdp.screenshot(path.join(VERIFY_DIR, '02-arena-lab-flat.png'));
@@ -279,7 +270,7 @@ async function runBrowserE2E(baseUrl) {
 
     // 3. Enter RMUC 2027 7V7 Arena (props + minimap + HUD)
     await cdp.eval('window.__SIMMASTER_DIAG__.enterArena("rmuc2027_7v7", "tunnel_sentry", 7)');
-    await sleep(3200);
+    await until(ready, 'rmuc2027_7v7');
     await cdp.screenshot(path.join(VERIFY_DIR, '03-arena-7v7.png'));
     console.log('[E2E] 3/7 RMUC 2027 7V7 Arena + tunnel_sentry rendered');
 
@@ -292,14 +283,20 @@ async function runBrowserE2E(baseUrl) {
     await cdp.eval('window.__SIMMASTER_DIAG__.toggleAimbotPreview(false); window.__SIMMASTER_DIAG__.triggerTestSlowdown(false);');
     console.log(`[E2E] 4/7 Aimbot Preview + Slowdown Isolation verified (localScale=${aimState.perfStats?.localRobotTimeScale?.toFixed?.(2)})`);
 
-    // 5. Settings Overlay + VT13 + Oscilloscope (close Settings first so VT13 + Oscilloscope are unobstructed!)
+    // 5. Capture the ESC confirmation, VT13 controls and oscilloscope independently.
     await cdp.eval('window.__SIMMASTER_DIAG__.openOverlay("settings")');
     await sleep(400);
-    await cdp.screenshot(path.join(VERIFY_DIR, '05-settings.png'));
-    await cdp.eval('window.__SIMMASTER_DIAG__.closeOverlay("settings"); window.__SIMMASTER_DIAG__.openOverlay("vt13"); window.__SIMMASTER_DIAG__.openOverlay("oscilloscope");');
-    await sleep(500);
-    await cdp.screenshot(path.join(VERIFY_DIR, '06-vt13-oscilloscope.png'));
-    await cdp.eval('window.__SIMMASTER_DIAG__.closeOverlay("vt13"); window.__SIMMASTER_DIAG__.closeOverlay("oscilloscope");');
+    await until("Boolean(document.querySelector('[data-arena-esc-modal]'))", 'arena confirmation');
+    await cdp.screenshot(path.join(VERIFY_DIR, '05-arena-confirmation.png'));
+    await cdp.eval('window.__SIMMASTER_DIAG__.closeOverlay("settings"); window.__SIMMASTER_DIAG__.openOverlay("vt13");');
+    await until("Boolean(document.querySelector('[data-vt13-svg]'))", 'VT13');
+    await sleep(300);
+    await cdp.screenshot(path.join(VERIFY_DIR, '06-vt13.png'));
+    await cdp.eval('window.__SIMMASTER_DIAG__.closeOverlay("vt13"); window.__SIMMASTER_DIAG__.openOverlay("oscilloscope");');
+    await until("Boolean(document.querySelector('[data-scope-view]'))", 'oscilloscope');
+    await sleep(300);
+    await cdp.screenshot(path.join(VERIFY_DIR, '06b-oscilloscope.png'));
+    await cdp.eval('window.__SIMMASTER_DIAG__.closeOverlay("oscilloscope");');
     console.log('[E2E] 5/7 Settings, VT13 SVG & Canvas2D Oscilloscope verified');
 
     // 6. Lazy Identity Creation -> Copy/Import SMID-1 Code -> Unified Multiplayer Lobby
@@ -322,7 +319,17 @@ async function runBrowserE2E(baseUrl) {
       mobile: true,
     });
     await cdp.eval('window.__SIMMASTER_DIAG__.openOverlay("touchEditor")');
-    await sleep(450);
+    await until(`Boolean(document.querySelector('[data-testid="touch-layout-editor"] input[type=range]'))`, 'touch controls');
+    const clear = await cdp.eval(`(() => {
+      const ranges = document.querySelectorAll('[data-testid="touch-layout-editor"] input[type=range]');
+      return ranges.length >= 3 && [...ranges].every(input => {
+        const label = input.closest('label');
+        const track = input.getBoundingClientRect();
+        const value = input.nextElementSibling.getBoundingClientRect();
+        return track.width > 0 && track.right <= value.left && value.right <= label.getBoundingClientRect().right + 1;
+      });
+    })()`);
+    if (!clear) throw new Error('A touch setting value overlaps another control');
     await cdp.screenshot(path.join(VERIFY_DIR, '07-mobile-touch-editor.png'));
     console.log('[E2E] 6/7 Mobile Landscape Touch Layout Editor verified');
 
@@ -347,173 +354,23 @@ async function runBrowserE2E(baseUrl) {
     }
     cdp.close();
   } finally {
-    try {
-      chrome.kill('SIGKILL');
-    } catch {}
-  }
-}
-
-async function runLiveEngineE2E() {
-  if (!fs.existsSync(ENGINE_DLL)) {
-    throw new Error(`SimMaster.Engine.dll not found at ${ENGINE_DLL}`);
-  }
-  const cfgDir = path.join(VERIFY_DIR, 'engine-cfg');
-  const logDir = path.join(VERIFY_DIR, 'engine-log');
-  await fsp.rm(cfgDir, { recursive: true, force: true });
-  await fsp.rm(logDir, { recursive: true, force: true });
-  await fsp.mkdir(cfgDir, { recursive: true });
-  await fsp.mkdir(logDir, { recursive: true });
-
-  const proc = spawn(
-    DOTNET_BIN,
-    [
-      ENGINE_DLL,
-      '--port', '0',
-      '--loopback-only',
-      '--assets-dir', ASSETS_DIR,
-      '--web-dist-dir', WEB_DIST,
-      '--config-dir', cfgDir,
-      '--log-dir', logDir,
-    ],
-    { stdio: ['ignore', 'pipe', 'pipe'] }
-  );
-
-  let stdoutAll = '';
-  let boundPort = 0;
-
-  try {
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`Engine startup timeout. stdout=${stdoutAll}`)), 15000);
-      proc.stdout.on('data', (d) => {
-        stdoutAll += d.toString('utf8');
-        const m = stdoutAll.match(/127\.0\.0\.1:(\d+)/);
-        if (m) {
-          boundPort = Number(m[1]);
-          clearTimeout(timer);
-          resolve();
-        }
-      });
-      proc.on('exit', (code) => {
-        clearTimeout(timer);
-        reject(new Error(`Engine exited early (${code}): ${stdoutAll}`));
-      });
-    });
-
-    // 1. Probe /health + PNA header
-    const healthRes = await fetch(`http://127.0.0.1:${boundPort}/health`);
-    const healthJson = await healthRes.json();
-    const pnaHeader = healthRes.headers.get('access-control-allow-private-network');
-    if (!healthJson.ok || pnaHeader !== 'true') {
-      throw new Error(`Engine health/PNA failed: ${JSON.stringify(healthJson)} PNA=${pnaHeader}`);
+    if (chrome.exitCode === null && chrome.signalCode === null && chrome.pid) {
+      const closed = once(chrome, 'close');
+      chrome.kill();
+      const fallback = setTimeout(() => chrome.kill('SIGKILL'), 4000);
+      try { await closed; } finally { clearTimeout(fallback); }
     }
-
-    // Helper for WS JSON request/response
-    const openWs = async (clientId, clientKind) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${boundPort}/ws`);
-      const inbox = [];
-      await new Promise((res, rej) => {
-        ws.addEventListener('open', res, { once: true });
-        ws.addEventListener('error', rej, { once: true });
-      });
-      ws.addEventListener('message', (ev) => {
-        if (typeof ev.data === 'string') inbox.push(JSON.parse(ev.data));
-      });
-      const waitMsg = async (pred, timeoutMs = 5000) => {
-        const start = Date.now();
-        while (Date.now() - start < timeoutMs) {
-          const idx = inbox.findIndex(pred);
-          if (idx >= 0) return inbox.splice(idx, 1)[0];
-          await sleep(25);
-        }
-        throw new Error(`Timeout waiting for WS message on ${clientId}`);
-      };
-      ws.send(
-        JSON.stringify({
-          id: 'h1',
-          type: 'engine.hello',
-          payload: {
-            protocolVersion: 1,
-            appVersion: '0.13.0',
-            clientId,
-            clientKind,
-            clientLabel: clientId,
-          },
-        })
-      );
-      const welcome = await waitMsg((m) => m.type === 'engine.welcome');
-      return { ws, waitMsg };
-    };
-
-    // 2. Single-Controller Lease & Seamless Takeover (browser-A -> electron-B)
-    const cliA = await openWs('browser-A', 'browser');
-    const cliB = await openWs('electron-B', 'electron');
-    if (!cliA.welcome && !cliA) throw new Error('cliA missing');
-    const wA = await (async () => {
-      cliA.ws.send(JSON.stringify({ id: 'p1', type: 'engine.ping', payload: {} }));
-      return cliA.waitMsg((m) => m.type === 'engine.pong');
-    })();
-    if (!wA) throw new Error('engine.pong missing');
-
-    // Request takeover from electron-B
-    cliB.ws.send(JSON.stringify({ id: 'tk1', type: 'control.takeover', payload: { clientId: 'electron-B', reason: 'e2e' } }));
-    const leaseChangedB = await cliB.waitMsg((m) => m.type === 'control.leaseChanged' && m.payload.activeControllerClientId === 'electron-B');
-    const leaseChangedA = await cliA.waitMsg((m) => m.type === 'control.leaseChanged' && m.payload.activeControllerClientId === 'electron-B');
-    if (!leaseChangedB.payload.isSelfActiveController || leaseChangedA.payload.isSelfActiveController) {
-      throw new Error('Lease takeover visibility mismatch!');
-    }
-
-    // 3. Binary SMIC industrial camera frame ingestion (RGBA8 4x4)
-    const rgbaPayload = new Uint8Array(4 * 4 * 4).fill(180);
-    const smic = new Uint8Array(32 + rgbaPayload.length);
-    const dv = new DataView(smic.buffer);
-    dv.setUint32(0, 0x534d4943, true); // SMIC
-    dv.setUint32(4, 3, true); // Rgba8
-    dv.setUint32(8, 4, true);
-    dv.setUint32(12, 4, true);
-    dv.setBigUint64(16, 123456789n, true);
-    dv.setUint32(24, 1, true);
-    dv.setUint32(28, rgbaPayload.length, true);
-    smic.set(rgbaPayload, 32);
-    cliB.ws.send(smic);
-
-    // 4. Manual LAN Web Server Toggle ON (port 0) -> HTTP fetch -> Toggle OFF
-    cliB.ws.send(JSON.stringify({ id: 'lan1', type: 'lan.webServerToggle', payload: { enabled: true, port: 0 } }));
-    const lanOn = await cliB.waitMsg((m) => m.id === 'lan1' || (m.type === 'lan.webServerStatus' && m.payload.enabled === true));
-    if (!lanOn.payload.enabled || lanOn.payload.port <= 0) {
-      throw new Error(`LAN Web Server failed to start: ${JSON.stringify(lanOn)}`);
-    }
-    const lanIndex = await fetch(`http://127.0.0.1:${lanOn.payload.port}/index.html`);
-    if (!lanIndex.ok) throw new Error(`LAN Web Server index.html HTTP ${lanIndex.status}`);
-
-    cliB.ws.send(JSON.stringify({ id: 'lan2', type: 'lan.webServerToggle', payload: { enabled: false } }));
-    await cliB.waitMsg((m) => m.id === 'lan2' || (m.type === 'lan.webServerStatus' && m.payload.enabled === false));
-
-    // 5. Merged logs bundle request
-    cliB.ws.send(JSON.stringify({ id: 'log1', type: 'logs.bundleRequest', payload: {} }));
-    const logsResp = await cliB.waitMsg((m) => m.type === 'logs.bundleResponse' || m.id === 'log1');
-    if (!logsResp.payload?.engineLogText || logsResp.payload.engineLogText.length < 20) {
-      throw new Error('Engine logs bundle was empty');
-    }
-
-    cliA.ws.close();
-    cliB.ws.close();
-    console.log(
-      `[E2E-ENGINE] Live .NET 8 SimMaster.Engine verified on port ${boundPort}: health+PNA, lease takeover (epoch=${leaseChangedB.payload.leaseEpoch}), binary SMIC frame, LAN Web Server (port ${lanOn.payload.port}), merged logs (${logsResp.payload.engineLogText.length} chars)`
-    );
-  } finally {
-    try {
-      proc.kill();
-    } catch {}
   }
 }
 
 async function main() {
-  await fsp.mkdir(VERIFY_DIR, { recursive: true });
+  if (!fs.existsSync(path.join(WEB_DIST, 'index.html'))) throw new Error('Build the Web client first');
+  console.log('[E2E] Output:', VERIFY_DIR);
   const srv = await startTempStaticServer();
   console.log(`[E2E] Isolated test server started at ${srv.baseUrl}`);
   try {
     await runBrowserE2E(srv.baseUrl);
-    await runLiveEngineE2E();
+    await runLiveEngineE2E(VERIFY_DIR);
     console.log('\n[E2E] ALL END-TO-END CHECKS PASSED!');
   } finally {
     srv.server.close();

@@ -4,12 +4,16 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@/i18n';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
+import { McuHilClient } from '@/app/runtime/McuHilClient';
+import { clearUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
 import { useAppStore } from '@/store';
 import { DEFAULT_SENSORS_STATUS } from '@/store/catalog';
+import { ToastStack } from '@/ui/common/ToastStack';
 import { SoloSetupPanel } from '@/ui/panels/SoloSetupPanel';
 import { QuickGraphicsPopover } from '../QuickGraphicsPopover';
 import { PlayerSettingsPanelView } from '../PlayerSettingsPanelView';
 import { QuickSimPopover } from '../QuickSimPopover';
+import { RenderProgressOverlay } from '../RenderProgressOverlay';
 import { AlgorithmPeripheralsSection } from '../AlgorithmPeripheralsSection';
 import { clearMarkers } from '@/ui/panels/oscilloscope/markerSelectionStore';
 
@@ -67,6 +71,123 @@ afterEach(() => {
 });
 
 describe('Native Parity UI & Controls Suite', () => {
+  it('switches launcher presets with the seat, edits step 0.1, and displays the half-width of each spread', () => {
+    clearUserPreferences();
+    const patch = vi.fn();
+    useAppStore.setState({ selectedRobotId: 1, selectedTeam: 'red', controlSource: 'direct' });
+    const container = mount(<QuickSimPopover onClose={vi.fn()} onDirectParamsChange={patch} />);
+    const field = (label: string) => container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+    try {
+      expect(field('弹丸初速').step).toBe('0.1');
+      expect(field('弹丸初速 数值').value).toBe('16.0');
+      expect(field('弹速极差').step).toBe('0.1');
+      expect(field('弹速极差').value).toBe('0.2');
+      expect(field('弹速极差 数值').value).toBe('0.2 (±0.1) m/s');
+      setRangeValue(field('弹丸初速'), '16.7');
+      setRangeValue(field('弹速极差'), '0.3');
+      expect(field('弹速极差 数值').value).toBe('0.3 (±0.15) m/s');
+      expect(patch).toHaveBeenCalledWith({ heavyMuzzleSpeedMps: 16.7 });
+      expect(patch).toHaveBeenCalledWith({ heavySpeedRangeMps: 0.3 });
+      expect(readUserPreferences().directControlParams).toMatchObject({
+        heavyMuzzleSpeedMps: 16.7, heavySpeedRangeMps: 0.3,
+        projectileMuzzleSpeedMps: 24, projectileSpeedRangeMps: 1,
+      });
+      act(() => useAppStore.setState({ selectedRobotId: 3 }));
+      expect(field('弹丸初速 数值').value).toBe('24.0');
+      expect(field('弹速极差 数值').value).toBe('1.0 (±0.5) m/s');
+      act(() => useAppStore.setState({ selectedRobotId: 101, selectedTeam: 'blue' }));
+      expect(field('弹丸初速 数值').value).toBe('16.7');
+      click(container.querySelector('[data-sim-card="launcher"] button'));
+      expect(field('弹丸初速 数值').value).toBe('16.0');
+      expect(field('弹速极差 数值').value).toBe('0.2 (±0.1) m/s');
+    } finally {
+      clearUserPreferences();
+    }
+  });
+
+  it('shows the followed 42 mm settings and restores local values without saving a room override', () => {
+    clearUserPreferences();
+    useAppStore.setState({ selectedRobotId: 1, selectedTeam: 'red', controlSource: 'direct' });
+    const patch = vi.fn();
+    const container = mount(<QuickSimPopover onClose={vi.fn()} onDirectParamsChange={patch} />);
+    const input = (label: string) => container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+    try {
+      setRangeValue(input('弹丸初速'), '15.7');
+      act(() => {
+        useAppStore.getState().patchLobbyRules({ followHostRobotParams: true });
+        useAppStore.setState({ roomRobotParameters: { heavyMuzzleSpeedMps: 16.3, heavySpeedRangeMps: 0.4 } });
+      });
+      expect(input('弹丸初速').value).toBe('16.3');
+      expect(input('弹速极差 数值').value).toBe('0.4 (±0.2) m/s');
+      expect(input('弹丸初速').matches(':disabled')).toBe(true);
+      act(() => useAppStore.setState({ controlSource: 'mcu' }));
+      expect(input('弹速极差').value).toBe('0.4');
+      expect(input('弹速极差').matches(':disabled')).toBe(true);
+      act(() => useAppStore.setState({ roomRobotParameters: null, controlSource: 'direct' }));
+      expect(input('弹丸初速').matches(':disabled')).toBe(false);
+      expect(input('弹丸初速').value).toBe('15.7');
+      expect(input('弹速极差').value).toBe('0.2');
+      expect(readUserPreferences().directControlParams?.heavyMuzzleSpeedMps).toBe(15.7);
+      expect(patch).toHaveBeenCalledTimes(1);
+    } finally {
+      clearUserPreferences();
+    }
+  });
+
+  it('limits MCU controls to dispersion and applies the full 42 mm spread width', () => {
+    clearUserPreferences();
+    const patch = vi.spyOn(simMasterRuntime.engineBridge, 'setMcuElectricalConfig').mockImplementation(() => {});
+    useAppStore.setState({ selectedRobotId: 101, selectedTeam: 'blue' });
+    const container = mount(
+      <QuickSimPopover onClose={vi.fn()} controlSourceOverride="mcu"
+        capabilitiesOverride={{ localEngineConnected: true, availableMcuBackends: ['renode'] }} />,
+    );
+    try {
+      expect(container.querySelector('input[aria-label="弹丸初速"]')).toBeNull();
+      const width = container.querySelector<HTMLInputElement>('input[aria-label="弹速极差"]')!;
+      expect(width.value).toBe('0.2');
+      setRangeValue(width, '0.4');
+      expect(patch).toHaveBeenCalledWith({ muzzleSpeedRangeMps: 0.4 });
+      click(container.querySelector('[data-sim-card="mcu-spread"] button'));
+      expect(patch).toHaveBeenLastCalledWith({ muzzleSpeedRangeMps: 0.2, ballisticDispersionDistM: 10 });
+    } finally {
+      clearUserPreferences();
+    }
+  });
+
+  it('keeps package notifications and progress above menu and setup actions', async () => {
+    const store = useAppStore.getState();
+    store.setScreen('solo-setup');
+    store.pushToast('success', '已导入战车包');
+    await act(async () => {
+      mount(<><ToastStack /><RenderProgressOverlay progress={{ id: 'three-webgpu', phase: 'compile', percent: 60 }} /></>);
+    });
+    const host = hostEl!.querySelector('[data-global-toast-host]')!;
+    const progress = document.querySelector('[data-asset-switch-overlay]')!;
+    expect(host.classList).toContain('mb-12');
+    expect(host.classList).toContain('sm:mb-16');
+    expect(progress.classList).toContain('mb-12');
+    expect(progress.classList).toContain('pointer-events-none');
+    act(() => store.setScreen('menu'));
+    expect(progress.classList).toContain('sm:max-lg:right-4');
+    act(() => store.openOverlay('settings'));
+    expect(progress.classList).not.toContain('mb-12');
+    expect(host.classList).not.toContain('mb-12');
+    act(() => { store.closeOverlay('settings'); store.setScreen('lobby'); });
+    expect(host.classList).toContain('bottom-12');
+    expect(host.classList).not.toContain('mb-12');
+  });
+
+  it('localizes a custom robot again when the user changes language after importing it', async () => {
+    const store = useAppStore.getState();
+    store.registerCustomRobot({ ...store.robotCatalog[0], profileId: 'lab_demo' });
+    await act(async () => { mount(<QuickSimPopover onClose={vi.fn()} />); });
+    const label = () => hostEl!.querySelector('option[value="lab_demo"]')?.textContent;
+    expect(label()).toBe('lab_demo（自定义）');
+    await act(async () => root!.render(<I18nProvider language="en-US"><QuickSimPopover onClose={vi.fn()} /></I18nProvider>));
+    expect(label()).toBe('lab_demo (Custom)');
+  });
+
   it.each(['solo', 'quick'])('imports a dropped robot ZIP in %s without changing vehicles', (panel) => {
     const importRobotZip = vi.fn();
     const switchPlayerRobot = vi.fn();
@@ -127,7 +248,7 @@ describe('Native Parity UI & Controls Suite', () => {
     );
   });
 
-  it('2. QuickGraphicsPopover wires FOV (45°-105°) in 成像细节 and plateFinish/cncFinish in 画质细节 without cluttering collapsed presets', () => {
+  it('2. QuickGraphicsPopover wires FOV (45°-105°) in 成像细节 and separates appearance into robot controls without cluttering collapsed presets', () => {
     const collapsed = mount(<QuickGraphicsPopover onClose={() => {}} />);
     expect(collapsed.textContent).not.toContain('视场角 (FOV)');
     expect(collapsed.textContent).not.toContain('战车板材');
@@ -145,7 +266,7 @@ describe('Native Parity UI & Controls Suite', () => {
       />,
     );
     expect(expanded.querySelector('[data-quality-details-panel]')).not.toBeNull();
-    expect(expanded.querySelector('[data-surface-finish-controls]')).not.toBeNull();
+    expect(expanded.querySelector('[data-surface-finish-controls]')).toBeNull();
     expect(expanded.querySelector('[data-camera-fov-section]')).not.toBeNull();
 
     // Adjust FOV slider -> updates renderQuality.cameraFovDeg
@@ -153,17 +274,67 @@ describe('Native Parity UI & Controls Suite', () => {
     setRangeValue(fovSlider, '84');
     expect(useAppStore.getState().renderQuality.cameraFovDeg).toBe(84);
 
+    act(() => root!.unmount());
+    hostEl!.remove();
+    root = null;
+    hostEl = null;
+    const quality = useAppStore.getState().renderQuality;
+    const panel = mount(<QuickSimPopover onClose={vi.fn()} />);
+    expect(panel.querySelector('[data-surface-finish-controls]')).not.toBeNull();
     // Switch plateFinish -> green FR-4, cncFinish -> raw brushed aluminum
-    const greenBtn = Array.from(expanded.querySelectorAll('button[role="tab"]')).find(
+    const greenBtn = Array.from(panel.querySelectorAll('button[role="tab"]')).find(
       (b) => b.textContent?.trim() === '绿 FR-4',
     ) ?? null;
-    const rawBtn = Array.from(expanded.querySelectorAll('button[role="tab"]')).find(
+    const rawBtn = Array.from(panel.querySelectorAll('button[role="tab"]')).find(
       (b) => b.textContent?.trim() === '本色拉丝铝',
     ) ?? null;
     click(greenBtn);
     click(rawBtn);
-    expect(useAppStore.getState().renderQuality.plateFinish).toBe('green');
-    expect(useAppStore.getState().renderQuality.cncFinish).toBe('raw');
+    expect(useAppStore.getState().renderQuality).toBe(quality);
+    expect(useAppStore.getState().robotAppearance.plateFinish).toBe('green');
+    expect(useAppStore.getState().robotAppearance.cncFinish).toBe('raw');
+  });
+
+  it('keeps all four P panel columns at native size on narrow screens and wraps keyboard focus', async () => {
+    await act(async () => { mount(<PlayerSettingsPanelView isOpen onClose={vi.fn()} />); });
+    const panel = hostEl!.querySelector<HTMLElement>('[data-player-settings-panel]')!;
+    expect(panel.classList).toContain('max-md:overflow-auto');
+    expect(panel.firstElementChild?.classList).toContain('md:[transform:scale(var(--player-panel-scale))]');
+    Object.defineProperties(panel, { clientWidth: { value: 390, configurable: true }, scrollWidth: { value: 1404 } });
+    const first = panel.querySelector('button')!;
+    first.parentElement!.scrollIntoView = vi.fn();
+    const second = panel.querySelectorAll('button')[1];
+    second.parentElement!.scrollIntoView = vi.fn();
+    const last = panel.querySelector<HTMLSelectElement>('[data-control-command-source-row] select')!;
+    const lastColumn = panel.querySelector<HTMLElement>('[data-player-settings-columns] > :last-child')!;
+    lastColumn.scrollIntoView = vi.fn();
+    const tab = (shiftKey = false) => {
+      const event = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+      act(() => { window.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(first);
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(second);
+    expect(tab(true)).toBe(true);
+    expect(document.activeElement).toBe(first);
+    expect(tab(true)).toBe(true);
+    expect(document.activeElement).toBe(last);
+    expect(lastColumn.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' });
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(first);
+    const volume = panel.querySelector<HTMLInputElement>('[aria-label="音量设置"]')!;
+    const audioColumn = volume.closest<HTMLElement>('[data-player-settings-columns] > div')!;
+    audioColumn.scrollIntoView = vi.fn();
+    act(() => { volume.focus(); });
+    expect(audioColumn.scrollIntoView).toHaveBeenCalledOnce();
+    Object.defineProperty(lastColumn, 'offsetWidth', { value: 395 });
+    last.parentElement!.scrollIntoView = vi.fn();
+    act(() => { last.focus(); });
+    expect(last.parentElement!.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'center' });
+    Object.defineProperty(panel, 'clientWidth', { value: 1404 });
+    expect(tab()).toBe(false);
   });
 
   it('3. PlayerSettingsPanelView removes hollow vsync/videoDecode/linkStatus, disables 信道配置 like .NET parity, and wires real 4-card 1380px controls', () => {
@@ -196,7 +367,7 @@ describe('Native Parity UI & Controls Suite', () => {
   it('4. QuickSimPopover exposes 电池内阻 (0-100 mΩ) in MCU mode and dispatches live mcu.updateConfig WITHOUT cold-rebooting mcuStartHil', () => {
     const startHilSpy = vi.fn().mockResolvedValue({ running: true });
     const updateConfigSpy = vi.fn().mockReturnValue(true);
-    vi.spyOn(simMasterRuntime.engineBridge, 'isMcuHilActive').mockReturnValue(true);
+    vi.spyOn(McuHilClient.prototype, 'isMcuHilActive').mockReturnValue(true);
     vi.spyOn(simMasterRuntime.localEngine, 'isConnected').mockReturnValue(true);
     vi.spyOn(simMasterRuntime.localEngine, 'mcuStartHil').mockImplementation(startHilSpy);
     vi.spyOn(simMasterRuntime.localEngine, 'sendMcuUpdateConfig').mockImplementation(updateConfigSpy);

@@ -1,198 +1,24 @@
-using System.Buffers.Binary;
-using System.Text;
-using System.Text.Json;
 using SimMaster.Core;
-using SimMaster.Physics;
 
 namespace SimMaster.Engine.Services;
 
-/// <summary>
-/// Discovers shared assets (manifest.json, arenas, robots, environments)
-/// and native render asset compatibility.
-/// Catalog-driven robot resolution without hardcoded profile IDs.
-/// </summary>
+/// <summary>Compute, Sensors and Render resolve packages from the same validated asset view.</summary>
 public static class EngineAssetLocator
 {
-    public const string RootAssetManifestFileName = AssetSlotLocator.RootAssetManifestFileName;
-
-    public static AssetSlotPaths DiscoverAssets(string? explicitAssetsDir)
-    {
-        if (!string.IsNullOrWhiteSpace(explicitAssetsDir) && Directory.Exists(explicitAssetsDir))
-            return BuildAssetSlotPaths(explicitAssetsDir);
-
-        return AssetSlotLocator.Discover();
-    }
+    public static AssetSlotPaths DiscoverAssets(string? explicitAssetsDir) =>
+        string.IsNullOrWhiteSpace(explicitAssetsDir) ? AssetSlotLocator.Discover() : BuildAssetSlotPaths(explicitAssetsDir);
 
     public static AssetSlotPaths BuildAssetSlotPaths(string assetsRootDir) => AssetSlotLocator.FromRoot(assetsRootDir);
 
-    public static IReadOnlyList<RobotPackageDescriptor> EnumerateRobotDescriptors(AssetSlotPaths assets)
-    {
-        var catalog = RobotVehicleCatalog.For(assets);
-        if (catalog.Vehicles.Count > 0)
-            return catalog.Vehicles.Select(v => v.Descriptor).ToArray();
+    public static IReadOnlyList<RobotPackageDescriptor> EnumerateRobotDescriptors(AssetSlotPaths assets) =>
+        RobotVehicleCatalog.For(assets).Vehicles.Select(v => v.Descriptor).ToArray();
 
-        var byId = new Dictionary<string, RobotPackageDescriptor>(StringComparer.OrdinalIgnoreCase);
-        var roots = new List<string>();
-        if (!string.IsNullOrWhiteSpace(assets.AssetsRootDir))
-            roots.Add(Path.Combine(assets.AssetsRootDir, "robots"));
-        roots.AddRange(assets.RobotRoots);
-
-        foreach (var root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            if (!Directory.Exists(root)) continue;
-            foreach (var dir in Directory.EnumerateDirectories(root).OrderBy(d => d, StringComparer.Ordinal))
-            {
-                var robotJson = Path.Combine(dir, "robot.json");
-                if (!File.Exists(robotJson)) continue;
-                try
-                {
-                    var desc = HilRobotManifestLoader.Load(robotJson);
-                    byId.TryAdd(desc.ProfileId, desc);
-                }
-                catch { }
-            }
-        }
-
-        return byId.Values
-            .OrderBy(d => d.SortOrder)
-            .ThenBy(d => d.ProfileId, StringComparer.Ordinal)
-            .ToArray();
-    }
-
-    public static string ResolveDefaultProfileId(AssetSlotPaths assets)
-    {
-        var descriptors = EnumerateRobotDescriptors(assets);
-        return descriptors.Count > 0 ? descriptors[0].ProfileId : RobotVehicleCatalog.DefaultPackageId;
-    }
+    public static string ResolveDefaultProfileId(AssetSlotPaths assets) =>
+        RobotVehicleCatalog.For(assets).Vehicles.FirstOrDefault()?.Id ?? RobotVehicleCatalog.DefaultPackageId;
 
     public static RobotPackageDescriptor ResolveRobotDescriptor(AssetSlotPaths assets, string? profileId)
     {
         var resolvedId = string.IsNullOrWhiteSpace(profileId) ? ResolveDefaultProfileId(assets) : profileId.Trim();
-        try
-        {
-            return RobotVehicleCatalog.For(assets).Get(resolvedId).Descriptor;
-        }
-        catch
-        {
-            return HilRobotManifestLoader.LoadFromAssets(assets, resolvedId);
-        }
-    }
-
-    /// <summary>
-    /// Resolves the asset root for native render (which decodes standard, EXT_meshopt_compression,
-    /// KHR_mesh_quantization, and EXT_texture_webp GLBs natively). Honors SIMMASTER_RENDER_ASSETS_DIR
-    /// when set, prefers primary assets when arena geometry is present, and falls back to sibling asset
-    /// directories otherwise.
-    /// </summary>
-    public static AssetSlotPaths ResolveRenderAssets(
-        AssetSlotPaths primaryAssets,
-        bool renderAvailable,
-        Action<string, string> logInfo,
-        Action<string, string> logWarn,
-        string? appRootDir = null,
-        string? renderExecutablePath = null)
-    {
-        var overrideDir = Environment.GetEnvironmentVariable("SIMMASTER_RENDER_ASSETS_DIR");
-        if (!string.IsNullOrWhiteSpace(overrideDir) && Directory.Exists(overrideDir))
-        {
-            var custom = BuildAssetSlotPaths(overrideDir);
-            logInfo("RENDER", $"Using explicit render assets directory: {custom.AssetsRootDir}");
-            return custom;
-        }
-
-        var probeGlb = primaryAssets.Rmuc2027FieldGlbPath ?? primaryAssets.LabFlatFieldGlbPath;
-        if (!string.IsNullOrWhiteSpace(probeGlb) && File.Exists(probeGlb))
-            return primaryAssets;
-
-        var fallbackCandidates = new List<string>();
-        void AddCandidate(string? dir)
-        {
-            if (string.IsNullOrWhiteSpace(dir)) return;
-            try
-            {
-                var full = Path.GetFullPath(dir);
-                if (!fallbackCandidates.Contains(full, StringComparer.OrdinalIgnoreCase))
-                    fallbackCandidates.Add(full);
-            }
-            catch { }
-        }
-
-        if (!string.IsNullOrWhiteSpace(renderExecutablePath))
-        {
-            var renderExeDir = Path.GetDirectoryName(renderExecutablePath);
-            if (!string.IsNullOrWhiteSpace(renderExeDir))
-                AddCandidate(Path.Combine(renderExeDir, "assets"));
-        }
-
-        if (!string.IsNullOrWhiteSpace(AppContext.BaseDirectory))
-        {
-            var exeDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            AddCandidate(Path.Combine(exeDir, "assets"));
-            AddCandidate(Path.Combine(exeDir, "..", "render", "assets"));
-            AddCandidate(Path.Combine(exeDir, "..", "..", "runtime", "render", "assets"));
-        }
-
-        if (!string.IsNullOrWhiteSpace(appRootDir))
-        {
-            AddCandidate(Path.Combine(appRootDir, "runtime", "render", "assets"));
-            AddCandidate(Path.Combine(appRootDir, "app", "web", "assets"));
-        }
-
-        foreach (var candidate in fallbackCandidates)
-        {
-            if (!Directory.Exists(candidate)) continue;
-            var resolved = BuildAssetSlotPaths(candidate);
-            if (resolved.Rmuc2027FieldGlbPath is not null || resolved.LabFlatFieldGlbPath is not null)
-            {
-                logInfo("RENDER", $"Selected fallback assets for render: {resolved.AssetsRootDir}");
-                return resolved;
-            }
-        }
-
-        var message = $"Primary assets ({primaryAssets.AssetsRootDir ?? "<unresolved>"}) do not contain arena field.glb. Set SIMMASTER_RENDER_ASSETS_DIR if launching native render.";
-        if (renderAvailable)
-            logWarn("RENDER", message);
-        else
-            logInfo("RENDER", message);
-
-        return primaryAssets;
-    }
-
-    internal static bool HasWebCompressedGlbExtensions(string? glbPath)
-    {
-        if (string.IsNullOrWhiteSpace(glbPath) || !File.Exists(glbPath))
-            return false;
-
-        try
-        {
-            using var fs = new FileStream(glbPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            Span<byte> header = stackalloc byte[20];
-            if (fs.Read(header) < 20) return false;
-            if (BinaryPrimitives.ReadUInt32LittleEndian(header[..4]) != 0x46546C67u) return false; // "glTF"
-            uint jsonLength = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(12, 4));
-            uint chunkType = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(16, 4));
-            if (chunkType != 0x4E4F534Au || jsonLength == 0 || jsonLength > 4 * 1024 * 1024) return false;
-
-            var jsonBytes = new byte[jsonLength];
-            int read = fs.Read(jsonBytes, 0, (int)jsonLength);
-            if (read <= 0) return false;
-
-            using var doc = JsonDocument.Parse(jsonBytes.AsMemory(0, read));
-            if (!doc.RootElement.TryGetProperty("extensionsRequired", out var req) || req.ValueKind != JsonValueKind.Array)
-                return false;
-
-            foreach (var item in req.EnumerateArray())
-            {
-                var ext = item.GetString();
-                if (string.Equals(ext, "EXT_meshopt_compression", StringComparison.Ordinal)
-                    || string.Equals(ext, "EXT_texture_webp", StringComparison.Ordinal))
-                {
-                    return true;
-                }
-            }
-        }
-        catch { }
-
-        return false;
+        return RobotVehicleCatalog.For(assets).Get(resolvedId).Descriptor;
     }
 }

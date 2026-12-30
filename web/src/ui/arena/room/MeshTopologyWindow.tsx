@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Maximize2, Minus, Network, Plus, X } from 'lucide-react';
+import { Crown, Maximize2, Minus, Network, Plus, Shield, X } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { NatCounts } from '@/ui/common/NatBadge';
 import { RoomAuthorityBadge } from './RoomAuthorityBadge';
@@ -40,8 +40,6 @@ const TRANSPORT_EDGE_LABELS = {
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const getViewportBounds = () =>
   typeof window === 'undefined' ? { vw: 1280, vh: 720 } : { vw: window.innerWidth, vh: window.innerHeight };
-const getNodeRingColor = (n: RoomTopologyNodeView) =>
-  n.isOwner || n.isActingHost || n.isAdmin ? SM_THEME.roomAuthority : n.isSelf ? '#00D4FF' : '#64748B';
 const getDeviceShortTag = (cls: RoomTopologyNodeView['deviceClass']) =>
   cls === 'desktop' ? 'PC引擎' : cls === 'mobile' ? '移动' : '网页';
 
@@ -83,7 +81,7 @@ export function MeshTopologyWindow({
       if (
         typeof document !== 'undefined' &&
         document.querySelector(
-          '[data-keybind-capturing="true"], [data-identity-modal], [data-settings-overlay], [data-player-settings-panel], [data-quick-graphics-popover], [data-quick-sim-popover], [data-quick-audio-popover]'
+          '[data-keybind-capturing="true"], [data-identity-modal], [data-settings-overlay], [data-player-settings-panel], [data-quick-graphics-popover], [data-quick-sim-popover]'
         )
       ) {
         return;
@@ -280,7 +278,7 @@ export function MeshTopologyWindow({
                 const isFocused = activePeerId === node.nodeId;
                 const isOnPath = highlighted.nodeIds.has(node.nodeId);
                 const isRelayHop = Boolean(isOnPath && !isFocused && !node.isSelf && activePeerId && model.snapshot.routes.get(activePeerId)?.path.includes(node.nodeId));
-                const ringColor = getNodeRingColor(node);
+                const ringColor = node.seat.color;
 
                 return (
                   <g
@@ -295,15 +293,24 @@ export function MeshTopologyWindow({
                     onMouseEnter={() => onHoverPeer(node.nodeId)}
                     onMouseLeave={() => onHoverPeer(null)}
                   >
+                    {node.isSelf && <circle r="25" fill="none" stroke={ringColor} strokeWidth="1.3" />}
                     {(isFocused || isRelayHop) && (
-                      <circle r={isFocused ? 28 : 25} fill="none" stroke={node.isOwner || node.isActingHost || node.isAdmin ? ringColor : isRelayHop ? '#818CF8' : '#00D4FF'}
+                      <circle r={isFocused ? 28 : 25} fill="none" stroke={isRelayHop ? '#818CF8' : ringColor}
                         strokeWidth={isFocused ? 2.2 : 1.8} strokeDasharray={isRelayHop ? '4 3' : undefined} opacity={0.9} />
                     )}
                     <circle r="21" fill={isFocused ? '#12304A' : '#0D1B2D'} stroke={ringColor} strokeWidth={node.isSelf || node.isOwner || node.isActingHost ? 2.6 : 1.9} />
                     <text y="-1" textAnchor="middle" fill="#F1F6FC" fontSize="11" fontWeight="700">{node.seat.short}</text>
-                    <text y="11" textAnchor="middle" fill={ringColor} fontSize="8.2" fontFamily="Consolas, Menlo, monospace">{getDeviceShortTag(node.deviceClass)}</text>
+                    <text y="11" textAnchor="middle" fill="#ABC0D4" fontSize="8.2" fontFamily="Consolas, Menlo, monospace">{getDeviceShortTag(node.deviceClass)}</text>
+                    {(node.isOwner || node.isActingHost || node.isAdmin) && (
+                      <g color={SM_THEME.roomAuthority} data-topology-authority={node.roleLabel}>
+                        <rect x={node.isActingHost ? -15 : -9} y="-39" width={node.isActingHost ? 30 : 18} height="17" rx="4" fill="#0D1B2D" />
+                        {node.isOwner || node.isActingHost
+                          ? <Crown x={node.isActingHost ? -13 : -7} y="-37" size={14} />
+                          : <Shield x="-7" y="-37" size={14} />}
+                        {node.isActingHost && <text x="2" y="-27" fill="currentColor" fontSize="10">代</text>}
+                      </g>
+                    )}
                     <g paintOrder="stroke" stroke="#070E18" strokeWidth="3" strokeLinejoin="round">
-                      {(node.isOwner || node.isActingHost) && <text y="-25" textAnchor="middle" fill={ringColor} fontSize="11">★</text>}
                       <text y="34" textAnchor="middle" fill="#E5F0FA" fontSize="10.5" fontWeight={isFocused || node.isSelf ? '700' : '500'}>
                         {node.displayName.length > 12 ? `${node.displayName.slice(0, 11)}…` : node.displayName}
                       </text>

@@ -31,7 +31,7 @@ import { App } from '@/App';
 let hostEl: HTMLDivElement | null = null;
 let root: Root | null = null;
 
-function mount(node: React.ReactElement, language: SupportedLanguage = 'zh-CN'): HTMLDivElement {
+async function mount(node: React.ReactElement, language: SupportedLanguage = 'zh-CN'): Promise<HTMLDivElement> {
   if (root) {
     act(() => root!.unmount());
     root = null;
@@ -43,15 +43,15 @@ function mount(node: React.ReactElement, language: SupportedLanguage = 'zh-CN'):
   hostEl = document.createElement('div');
   document.body.appendChild(hostEl);
   root = createRoot(hostEl);
-  act(() => {
+  await act(async () => {
     root!.render(<I18nProvider language={language}>{node}</I18nProvider>);
   });
   return hostEl;
 }
 
-function rerender(node: React.ReactElement, language: SupportedLanguage = 'zh-CN'): void {
+async function rerender(node: React.ReactElement, language: SupportedLanguage = 'zh-CN'): Promise<void> {
   expect(root).not.toBeNull();
-  act(() => {
+  await act(async () => {
     root!.render(<I18nProvider language={language}>{node}</I18nProvider>);
   });
 }
@@ -129,20 +129,20 @@ afterEach(() => {
 });
 
 describe('DesktopMenuUpdateSlot visibility & MainMenuPanel integration', () => {
-  it('stays hidden in Web mode and renders in the exact MainMenuPanel slot in Desktop mode', () => {
-    const container = mount(<MainMenuPanel />);
+  it('stays hidden in Web mode and renders in the exact MainMenuPanel slot in Desktop mode', async () => {
+    const container = await mount(<MainMenuPanel />);
     expect(container.querySelector('[data-web-desktop-actions]')).not.toBeNull();
     expect(container.querySelector('[data-desktop-menu-update-slot]')).toBeNull();
 
     // Direct standalone mount also returns null in Web mode
-    rerender(<DesktopMenuUpdateSlot />);
+    await rerender(<DesktopMenuUpdateSlot />);
     expect(container.querySelector('[data-desktop-menu-update-slot]')).toBeNull();
 
     // Switch to Desktop mode -> MainMenuPanel swaps DesktopClientActions for DesktopMenuUpdateSlot
     act(() => {
       useAppStore.getState().patchCapabilities({ isElectronShell: true });
     });
-    rerender(<MainMenuPanel />);
+    await rerender(<MainMenuPanel />);
     expect(container.querySelector('[data-web-desktop-actions]')).toBeNull();
     const slot = container.querySelector('[data-desktop-menu-update-slot]');
     expect(slot).not.toBeNull();
@@ -166,9 +166,8 @@ describe('DesktopMenuUpdateSlot visibility & MainMenuPanel integration', () => {
       hasWebGpu: () => true,
       isSecureContext: () => true,
       getPlatformLabel: () => 'electron-win32',
-      queryGpuInfo: () => Promise.resolve({ adapters: [] }),
+      queryGpuInfo: () => Promise.resolve({ currentPreference: 'auto', appliedPreference: 'auto' }),
       subscribeDeepLinks: () => () => {},
-      hasRenderShmBridge: () => false,
       getBridge: () => ({
         isElectron: true,
         onUpdateState: (cb: (state: DesktopUpdateState) => void) => {
@@ -189,7 +188,7 @@ describe('DesktopMenuUpdateSlot visibility & MainMenuPanel integration', () => {
     });
     bridge.bind();
 
-    const container = mount(<App />);
+    const container = await mount(<App />);
 
     // Background startup check finds v0.14.0 -> shows BOTH startup banner AND persistent menu slot, with ZERO toasts
     act(() => {
@@ -241,7 +240,7 @@ describe('DesktopMenuUpdateSlot visibility & MainMenuPanel integration', () => {
 });
 
 describe('DesktopMenuUpdateSlot state matrix & command actions', () => {
-  it('renders checking, up-to-date, offline, update-available, busy progress stages, readonly-fallback, and error states cleanly (zh-CN & en-US)', () => {
+  it('renders checking, up-to-date, offline, update-available, busy progress stages, readonly-fallback, and error states cleanly (zh-CN & en-US)', async () => {
     const checkSpy = vi.fn();
     const installSpy = vi.fn();
     const manualSpy = vi.fn();
@@ -253,7 +252,7 @@ describe('DesktopMenuUpdateSlot state matrix & command actions', () => {
       openDesktopManualDownload: manualSpy,
     });
 
-    const container = mount(<DesktopMenuUpdateSlot />);
+    const container = await mount(<DesktopMenuUpdateSlot />);
 
     // 1. null / idle
     expect(container.textContent).toContain('检查更新');
@@ -288,10 +287,21 @@ describe('DesktopMenuUpdateSlot state matrix & command actions', () => {
     click(container.querySelector('[data-desktop-update-refresh]'));
     expect(checkSpy).toHaveBeenCalledTimes(2);
 
-    rerender(<DesktopMenuUpdateSlot />, 'en-US');
+    await rerender(<DesktopMenuUpdateSlot />, 'en-US');
     expect(container.textContent).toContain('Up to date');
     expect(container.textContent).toContain('Check Updates');
-    rerender(<DesktopMenuUpdateSlot />, 'zh-CN');
+    await rerender(<DesktopMenuUpdateSlot />, 'zh-CN');
+
+    for (const [status, label] of [
+      ['no-stable-release', '暂无正式版本'],
+      ['rate-limited', '请求受限'],
+      ['missing-platform', '暂无此平台安装包'],
+    ] as const) {
+      act(() => useAppStore.getState().setDesktopUpdateState({
+        mode: 'desktop-release', status, currentVersion: '0.13.0', stage: 'idle',
+      }));
+      expect(container.textContent).toContain(label);
+    }
 
     // 4. offline
     act(() => {
@@ -302,7 +312,7 @@ describe('DesktopMenuUpdateSlot state matrix & command actions', () => {
         stage: 'idle',
       });
     });
-    expect(container.textContent).toContain('检查更新 · 离线');
+    expect(container.textContent).toContain('网络连接异常');
     click(container.querySelector('[data-desktop-update-refresh]'));
     expect(checkSpy).toHaveBeenCalledTimes(3);
 
@@ -406,7 +416,7 @@ describe('DesktopMenuUpdateSlot state matrix & command actions', () => {
     expect(installSpy).toHaveBeenCalledTimes(1);
 
     // Bilingual en-US check for error / update-available
-    rerender(<DesktopMenuUpdateSlot />, 'en-US');
+    await rerender(<DesktopMenuUpdateSlot />, 'en-US');
     expect(container.textContent).toContain('Retry Update v0.14.0');
   });
 
@@ -440,9 +450,8 @@ describe('DesktopMenuUpdateSlot state matrix & command actions', () => {
       hasWebGpu: () => true,
       isSecureContext: () => true,
       getPlatformLabel: () => 'electron-win32',
-      queryGpuInfo: () => Promise.resolve({ adapters: [] }),
+      queryGpuInfo: () => Promise.resolve({ currentPreference: 'auto', appliedPreference: 'auto' }),
       subscribeDeepLinks: () => () => {},
-      hasRenderShmBridge: () => false,
       getBridge: () => ({
         isElectron: true,
         onUpdateState: (cb: (state: DesktopUpdateState) => void) => {
@@ -495,6 +504,12 @@ describe('DesktopMenuUpdateSlot state matrix & command actions', () => {
         .toastNotifications.some((t) => t.message === '暂时无法连接更新服务器'),
     ).toBe(true);
 
+    // A successful retry must clear the old error, including when a shell
+    // event arrives before the manual check resolves. Keep unrelated notices.
+    const other = useAppStore.getState().pushToast('info', 'Other', 0, 'other');
+    updateListener.cb?.({ ...SAMPLE_UPDATE_STATE });
+    expect(useAppStore.getState().toastNotifications.map(t => t.id)).toEqual([other]);
+
     // Bilingual en-US manual refresh toast
     useAppStore.getState().setLanguage('en-US');
     await useAppStore.getState().commands.checkDesktopUpdates?.();
@@ -503,6 +518,12 @@ describe('DesktopMenuUpdateSlot state matrix & command actions', () => {
         .getState()
         .toastNotifications.some((t) => t.message === 'You are on the latest version'),
     ).toBe(true);
+
+    checkForUpdates.mockResolvedValueOnce({ ...SAMPLE_UPDATE_STATE });
+    const retry = useAppStore.getState().commands.checkDesktopUpdates?.();
+    expect(useAppStore.getState().toastNotifications.map(t => t.id)).toEqual([other]);
+    await retry;
+    expect(useAppStore.getState().toastNotifications.map(t => t.id)).toEqual([other]);
 
     // Verify RuntimeCommandRegistrar also registers desktop update commands cleanly
     useAppStore.getState().clearCommands();

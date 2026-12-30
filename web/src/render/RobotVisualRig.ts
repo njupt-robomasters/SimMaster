@@ -1,3 +1,4 @@
+import { RobotProfileLoads } from './RobotProfileLoads';
 import * as THREE from 'three';
 import {
   RobotLedState,
@@ -58,7 +59,7 @@ interface RobotMaterialsJson {
   links?: Record<string, RobotLinkBinding>;
 }
 
-interface LoadedRobotProfile {
+export interface LoadedRobotProfile {
   profileId: string;
   manifest: RobotManifestJson;
   materialsCfg: RobotMaterialsJson;
@@ -585,22 +586,23 @@ function detectHealthBarUvReversed(mesh: THREE.Mesh): boolean | null {
 
 /**
  * Pure reference evaluator for the continuous LI01 main health strip mask,
- * matching `backend/render/shaders/props.hlsli:103-109` 1:1 (symmetric team HP,
- * unidirectional green healing sweep / full-supply solid green, and respawn progress).
+ * matching `backend/render/shaders/props.hlsli:118-132` 1:1 (left-anchored unidirectional
+ * progress bar across team HP, green healing sweep / full-supply solid green, and respawn).
  */
 export function evaluateHealthStripMask(
   u: number,
   fraction: number,
   wavePhase: number,
-  unidirectional: boolean,
+  _unidirectional: boolean,
   uvReversed: boolean,
 ): number {
   const clampedFrac = THREE.MathUtils.clamp(fraction, 0, 1);
   if (clampedFrac <= 0.001) return 0;
 
-  // lateral in [-1, +1] along link-local Z (-Z = left from behind, +Z = right from behind)
+  // lateral in [-1, +1] along link-local Z (-Z = left from behind, +Z = right from behind).
+  // Always anchor at the left root (position = 0) and shrink from right to left like a progress bar.
   const lateral = uvReversed ? 1 - 2 * u : 2 * u - 1;
-  const position = unidirectional ? 0.5 + 0.5 * lateral : Math.abs(lateral);
+  const position = 0.5 + 0.5 * lateral;
 
   if (clampedFrac >= 0.999 && wavePhase < 0) {
     return 1;
@@ -742,11 +744,18 @@ function applyPlateFinishStyle(
   mat.needsUpdate = true;
 }
 
+function isMachinedMetal(group: string): boolean {
+  return group === 'cnc' || group === 'motor' || group === 'armor_body' ||
+    group === 'led_housing' || group === 'sensor_body';
+}
+
 function applyCncFinishStyle(
   mat: THREE.MeshStandardMaterial,
   finish: RobotCncFinish,
   textures: ProceduralFinishTextures,
 ): void {
+  mat.map = null;
+  mat.metalnessMap = null;
   if (finish === 'raw') {
     // Gleaming brushed silver aluminum with rich tonal shading (pops starkly against black carbon/anodized)
     mat.color.setRGB(0.68, 0.71, 0.75);
@@ -781,37 +790,25 @@ function tuneRobotMaterial(
   cncFinish: RobotCncFinish,
   textures: ProceduralFinishTextures,
 ): void {
+  if (isMachinedMetal(group)) {
+    // Only CNC stock has a user-selectable finish. Housings always use black anodizing.
+    applyCncFinishStyle(mat, group === 'cnc' ? cncFinish : 'anodized', textures);
+    return;
+  }
   switch (group) {
     case 'plate': {
       applyPlateFinishStyle(mat, plateFinish, textures);
       return;
     }
-    case 'cnc': {
-      applyCncFinishStyle(mat, cncFinish, textures);
-      return;
-    }
-    case 'motor': {
-      // Dark brushed gunmetal motor housings: distinct metallic contrast vs black carbon/rubber
-      mat.color.setRGB(0.072, 0.082, 0.094);
-      mat.metalness = 0.78;
-      mat.roughness = 0.36;
-      mat.envMapIntensity = 0.34;
-      break;
-    }
-    case 'rubber': {
-      // Deep matte charcoal rubber tires with zero grey specular sheen
-      mat.color.setRGB(0.015, 0.017, 0.021);
+    case 'rubber':
+    case 'friction_rubber': {
+      if (group === 'friction_rubber') mat.color.setRGB(0.80, 0.80, 0.80);
+      else mat.color.setRGB(0.015, 0.017, 0.021);
+      mat.map = mat.roughnessMap = mat.metalnessMap = mat.emissiveMap = null;
+      mat.emissive.setRGB(0, 0, 0);
       mat.metalness = 0.0;
       mat.roughness = 0.90;
       mat.envMapIntensity = 0.08;
-      break;
-    }
-    case 'armor_body': {
-      // Deep black anodized/molded armor shell so white ID numbers & glowing LED bars pop sharply
-      mat.color.setRGB(0.015, 0.018, 0.023);
-      mat.metalness = 0.06;
-      mat.roughness = 0.60;
-      mat.envMapIntensity = 0.18;
       break;
     }
     case 'sticker': {
@@ -1136,8 +1133,7 @@ export class RobotVisualRigManager {
   private readonly contactShadowGeo: THREE.PlaneGeometry;
   private readonly contactShadowTex: THREE.CanvasTexture;
 
-  private readonly profiles = new Map<string, LoadedRobotProfile>();
-  private readonly loadingProfiles = new Map<string, Promise<LoadedRobotProfile | null>>();
+  private readonly profiles: RobotProfileLoads;
   private readonly stickerTextures = new Map<number, THREE.Texture>();
   private readonly loadingStickers = new Set<number>();
   private readonly instances = new Map<number, RobotInstance>();
@@ -1154,8 +1150,10 @@ export class RobotVisualRigManager {
     parentScene: THREE.Scene,
     isWebGpu = false,
     maxAnisotropy = 16,
+    createProfileLoader: (id: string) => AssetModelLoader = () => loader,
   ) {
     this.loader = loader;
+    this.profiles = new RobotProfileLoads(loader, createProfileLoader, this.readProfile.bind(this));
     this.isWebGpu = Boolean(isWebGpu);
     this.maxAnisotropy = Math.min(16, Math.max(1, maxAnisotropy));
     this.contactShadowGeo = new THREE.PlaneGeometry(1, 1);
@@ -1229,115 +1227,108 @@ export class RobotVisualRigManager {
   }
 
   /** Preload a robot profile (`robot.json`, `materials.json`, `physics/mujoco.xml`, `robot.glb`). */
-  async ensureRobotModel(profileId: string): Promise<void> {
-    if (!profileId || this.profiles.has(profileId)) return;
-    await this.loadProfileInternal(profileId);
+  ensureRobotModel(profileId: string, progress?: import('@/contracts').RobotModelProgress): Promise<void> {
+    return this.profiles.ensure(profileId, progress);
   }
 
-  private loadProfileInternal(profileId: string): Promise<LoadedRobotProfile | null> {
-    const existing = this.loadingProfiles.get(profileId);
-    if (existing) return existing;
+  invalidateRobotModel(profileId: string): void {
+    for (const [id, instance] of this.instances) {
+      if (instance.profileId !== profileId) continue;
+      this.disposeInstance(instance);
+      this.instances.delete(id);
+    }
+    this.profiles.invalidate(profileId);
+  }
 
-    const promise = (async (): Promise<LoadedRobotProfile | null> => {
-      try {
-        if (this.disposed) return null;
-        const baseDir = `robots/${profileId}`;
-        const manifest = await this.loader.loadJson<RobotManifestJson>(`${baseDir}/robot.json`);
-        if (this.disposed) return null;
-        const materialsRel = normalizeAssetPath(
-          `${baseDir}/${manifest.materialsPath ?? 'model/materials.json'}`,
-        );
-        const visualRel = normalizeAssetPath(
-          `${baseDir}/${manifest.visualPath ?? 'model/robot.glb'}`,
-        );
-        const physicsRel = normalizeAssetPath(
-          `${baseDir}/${manifest.physicsPath ?? 'physics/mujoco.xml'}`,
-        );
+  private async readProfile(
+    profileId: string, loader: AssetModelLoader, signal: AbortSignal, onDecode: () => void,
+  ): Promise<LoadedRobotProfile | null> {
+    const baseDir = `robots/${profileId}`;
+    const manifest = await loader.loadJson<RobotManifestJson>(`${baseDir}/robot.json`);
+    if (signal.aborted) return null;
+    const materialsRel = normalizeAssetPath(
+      `${baseDir}/${manifest.materialsPath ?? 'model/materials.json'}`,
+    );
+    const visualRel = normalizeAssetPath(
+      `${baseDir}/${manifest.visualPath ?? 'model/robot.glb'}`,
+    );
+    const physicsRel = normalizeAssetPath(
+      `${baseDir}/${manifest.physicsPath ?? 'physics/mujoco.xml'}`,
+    );
 
-        const [materialsCfg, gltf, xmlText] = await Promise.all([
-          this.loader.loadJson<RobotMaterialsJson>(materialsRel),
-          this.loader.loadGlb(visualRel),
-          this.loader.loadText(physicsRel).catch(() => ''),
-        ]);
-        if (this.disposed) return null;
+    const [materialsCfg, gltf, xmlText] = await Promise.all([
+      loader.loadJson<RobotMaterialsJson>(materialsRel),
+      loader.loadGlb(visualRel, onDecode),
+      loader.loadText(physicsRel).catch(() => ''),
+    ]);
+    if (signal.aborted) return null;
 
-        const xmlPivotsThree = xmlText
-          ? parseRobotXmlBodyPivots(xmlText)
-          : new Map<string, THREE.Vector3>();
-        const templateRoot = gltf.scene;
-        templateRoot.updateMatrixWorld(true);
-        const matMap = materialsCfg.materials ?? {};
-        const ownedGeometries: THREE.BufferGeometry[] = [];
-        const rearLedInverted = Boolean(manifest.mounts?.rearLed?.inverted);
-        let detectedHealthUvReversed: boolean | null = null;
+    const xmlPivotsThree = xmlText
+      ? parseRobotXmlBodyPivots(xmlText)
+      : new Map<string, THREE.Vector3>();
+    const templateRoot = gltf.scene;
+    templateRoot.updateMatrixWorld(true);
+    const matMap = materialsCfg.materials ?? {};
+    const ownedGeometries: THREE.BufferGeometry[] = [];
+    const rearLedInverted = Boolean(manifest.mounts?.rearLed?.inverted);
+    let detectedHealthUvReversed: boolean | null = null;
 
-        // Synthesize missing/degenerate UVs once on template meshes (health_bar, plate, cnc)
-        // using real-meter worldScale so quantized GLB links keep uniform weave density.
-        templateRoot.traverse((obj) => {
-          if (!(obj instanceof THREE.Mesh)) return;
-          obj.castShadow = true;
-          obj.receiveShadow = true;
+    // Synthesize missing/degenerate UVs once on template meshes (health bar, plate, metal)
+    // using real-meter worldScale so quantized GLB links keep uniform weave density.
+    templateRoot.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      obj.castShadow = true;
+      obj.receiveShadow = true;
 
-          const firstMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
-          if (!firstMat) return;
-          const group = matMap[firstMat.name]?.materialGroup ?? inferMaterialGroupFromName(firstMat.name);
-          if (group === 'health_bar') {
-            synthesizeHealthBarUvs(obj, ownedGeometries);
-            const detected = detectHealthBarUvReversed(obj);
-            if (detected !== null) {
-              detectedHealthUvReversed = detected;
-            }
-          } else if (group === 'plate') {
-            synthesizeBoxProjectedUvs(obj, 39, ownedGeometries);
-          } else if (group === 'cnc') {
-            synthesizeBoxProjectedUvs(obj, 28, ownedGeometries);
-          }
-        });
-
-        const bodyHeightM = manifest.standingPose?.bodyHeightM ?? 0.56;
-        const baseHeightM =
-          typeof manifest.standingPose?.baseHeightM === 'number' &&
-          Number.isFinite(manifest.standingPose.baseHeightM)
-            ? manifest.standingPose.baseHeightM
-            : 0;
-        const roofHeightM = Math.max(0.15, bodyHeightM - baseHeightM);
-        const collisionRadiusM =
-          typeof manifest.standingPose?.collisionRadiusM === 'number' &&
-          Number.isFinite(manifest.standingPose.collisionRadiusM) &&
-          manifest.standingPose.collisionRadiusM > 0.05
-            ? manifest.standingPose.collisionRadiusM
-            : 0.3;
-
-        const loaded: LoadedRobotProfile = {
-          profileId,
-          manifest,
-          materialsCfg,
-          xmlPivotsThree,
-          templateRoot,
-          ownedGeometries,
-          baseHeightM,
-          bodyHeightM,
-          roofHeightM,
-          collisionRadiusM,
-          rearLedInverted,
-          healthBarUvReversed: detectedHealthUvReversed ?? rearLedInverted,
-          gimbalYawJointName: manifest.joints?.gimbalYaw?.joint ?? null,
-          gimbalPitchJointName: manifest.joints?.gimbalPitch?.joint ?? null,
-          fpvMountLinkName: manifest.mounts?.fpv?.mountLink ?? null,
-        };
-
-        this.profiles.set(profileId, loaded);
-        return loaded;
-      } catch (err) {
-        console.warn(`[RobotVisualRig] Failed to load robot profile '${profileId}':`, err);
-        return null;
-      } finally {
-        this.loadingProfiles.delete(profileId);
+      const firstMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+      if (!firstMat) return;
+      const group = matMap[firstMat.name]?.materialGroup ?? inferMaterialGroupFromName(firstMat.name);
+      if (group === 'health_bar') {
+        synthesizeHealthBarUvs(obj, ownedGeometries);
+        const detected = detectHealthBarUvReversed(obj);
+        if (detected !== null) {
+          detectedHealthUvReversed = detected;
+        }
+      } else if (group === 'plate') {
+        synthesizeBoxProjectedUvs(obj, 39, ownedGeometries);
+      } else if (isMachinedMetal(group)) {
+        synthesizeBoxProjectedUvs(obj, 28, ownedGeometries);
       }
-    })();
+    });
 
-    this.loadingProfiles.set(profileId, promise);
-    return promise;
+    const bodyHeightM = manifest.standingPose?.bodyHeightM ?? 0.56;
+    const baseHeightM =
+      typeof manifest.standingPose?.baseHeightM === 'number' &&
+      Number.isFinite(manifest.standingPose.baseHeightM)
+        ? manifest.standingPose.baseHeightM
+        : 0;
+    const roofHeightM = Math.max(0.15, bodyHeightM - baseHeightM);
+    const collisionRadiusM =
+      typeof manifest.standingPose?.collisionRadiusM === 'number' &&
+      Number.isFinite(manifest.standingPose.collisionRadiusM) &&
+      manifest.standingPose.collisionRadiusM > 0.05
+        ? manifest.standingPose.collisionRadiusM
+        : 0.3;
+
+    const loaded: LoadedRobotProfile = {
+      profileId,
+      manifest,
+      materialsCfg,
+      xmlPivotsThree,
+      templateRoot,
+      ownedGeometries,
+      baseHeightM,
+      bodyHeightM,
+      roofHeightM,
+      collisionRadiusM,
+      rearLedInverted,
+      healthBarUvReversed: detectedHealthUvReversed ?? rearLedInverted,
+      gimbalYawJointName: manifest.joints?.gimbalYaw?.joint ?? null,
+      gimbalPitchJointName: manifest.joints?.gimbalPitch?.joint ?? null,
+      fpvMountLinkName: manifest.mounts?.fpv?.mountLink ?? null,
+    };
+
+    return loaded;
   }
 
   private ensureStickerTexture(stickerNum: number): THREE.Texture | null {
@@ -1382,18 +1373,14 @@ export class RobotVisualRigManager {
     showOverheadHealthBars: boolean,
     cameraMode: CameraMode,
     previewAimbotCamera: boolean,
+    viewedRobotId?: number,
   ): void {
     this.seenRobotIds.clear();
     const timeSec = timestampMs * 0.001;
 
     for (const r of robots) {
       this.seenRobotIds.add(r.robotId);
-      const profile = this.profiles.get(r.profileId);
-
-      if (!profile && r.profileId && !r.isPlaceholder) {
-        void this.loadProfileInternal(r.profileId);
-      }
-
+      const profile = this.profiles.visible(r.profileId, !!r.isPlaceholder);
       const wantPlaceholder = Boolean(r.isPlaceholder) || !profile;
       let inst = this.instances.get(r.robotId);
 
@@ -1414,8 +1401,9 @@ export class RobotVisualRigManager {
       mujocoQuatToThree(r.orientation, inst.root.quaternion);
 
       // Native CameraMode: 1 = FPV, 2 = TPV, 3 = Broadcast, 4 = TopDown, 5 = FreeFly
-      const hideEntireSelf = r.isLocalPlayer && previewAimbotCamera;
-      const hideFpvMount = r.isLocalPlayer && cameraMode === 1;
+      const attached = viewedRobotId === undefined ? r.isLocalPlayer : r.robotId === viewedRobotId;
+      const hideEntireSelf = attached && previewAimbotCamera;
+      const hideFpvMount = attached && cameraMode === 1;
       inst.visualContainer.visible = !hideEntireSelf;
 
       if (inst.isPlaceholderVisual) {
@@ -1870,7 +1858,7 @@ export class RobotVisualRigManager {
     let barIntensity = teamRailOn ? baseBar : 0;
     let barFraction = THREE.MathUtils.clamp(robot.hpRatio, 0, 1);
     let wavePhase = -1;
-    let unidirectional = false;
+    let unidirectional = true;
 
     switch (state) {
       case RobotLedState.Normal:
@@ -2070,13 +2058,7 @@ export class RobotVisualRigManager {
     }
     this.instances.clear();
     this.seenRobotIds.clear();
-    for (const prof of this.profiles.values()) {
-      for (const geo of prof.ownedGeometries) {
-        geo.dispose();
-      }
-    }
-    this.profiles.clear();
-    this.loadingProfiles.clear();
+    this.profiles.dispose();
     this.stickerTextures.clear();
     this.loadingStickers.clear();
 

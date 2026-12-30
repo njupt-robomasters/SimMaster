@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Volume2, VolumeX } from 'lucide-react';
+import { Gamepad2, Monitor, Volume2, VolumeX } from 'lucide-react';
 import type {
   ControlSource,
   McuBoardTelemetry,
@@ -13,17 +13,17 @@ import { useI18n } from '@/i18n';
 import { useAppStore } from '@/store';
 import type { McuRuntimeTelemetry } from '@/store/types';
 import { getFpsStatusColor, SM_THEME, useHudScale } from './arenaTheme';
-import { QuickAudioPopover } from './QuickAudioPopover';
 import { QuickGraphicsPopover } from './QuickGraphicsPopover';
 import { getMcuRtfColor, QuickSimPopover } from './QuickSimPopover';
 
 export { getFpsStatusColor };
 
-export type TopChromePopoverId = 'none' | 'sim' | 'graphics' | 'audio';
+export type TopChromePopoverId = 'none' | 'sim' | 'graphics';
 
 export interface GlobalTopChromeViewProps {
   /** Show the left-most 「战车与操控 ▾」 segment (true in arena, optional in lobby) */
   showRobotPill?: boolean;
+  extraActions?: React.ReactNode;
   /** Controlled active popover */
   activePopover?: TopChromePopoverId;
   onActivePopoverChange?: (next: TopChromePopoverId) => void;
@@ -60,6 +60,7 @@ export function formatBackendShortLabel(
  */
 export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
   showRobotPill = true,
+  extraActions,
   activePopover: controlledPopover,
   onActivePopoverChange,
   onOpenPlayerSettings,
@@ -75,17 +76,19 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
   inline = false,
   className = '',
 }: GlobalTopChromeViewProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const inArena = useAppStore((s) => s.screen === 'arena');
   const scale = useHudScale();
   const rootRef = useRef<HTMLDivElement>(null);
   const [internalPopover, setInternalPopover] = useState<TopChromePopoverId>('none');
-  const [viewportH, setViewportH] = useState<number>(() =>
-    typeof window !== 'undefined' ? window.innerHeight : 1080
-  );
+  const [viewport, setViewport] = useState(() => ({
+    height: typeof window !== 'undefined' ? window.innerHeight : 1080,
+    width: typeof window !== 'undefined' ? window.innerWidth : 1920,
+  }));
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const onResize = () => setViewportH(window.innerHeight);
+    const onResize = () => setViewport({ height: window.innerHeight, width: window.innerWidth });
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
@@ -93,7 +96,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
   const activePopover = controlledPopover ?? internalPopover;
   const maxPopoverHeightPx = Math.max(
     420,
-    Math.floor((viewportH - 86) / Math.max(0.5, scale))
+    Math.floor((viewport.height - 86) / Math.max(0.5, scale))
   );
   const setPopover = useCallback(
     (next: TopChromePopoverId) => {
@@ -136,14 +139,14 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
 
   useEffect(() => {
     if (activePopover === 'none') return;
-    if (blockingModalOpen) {
+    if (blockingModalOpen || (!showRobotPill && activePopover === 'sim')) {
       setPopover('none');
       return;
     }
     if (systemPreferencesOpen && !rootRef.current?.closest('[data-system-preferences-page]')) {
       setPopover('none');
     }
-  }, [activePopover, blockingModalOpen, systemPreferencesOpen]);
+  }, [activePopover, blockingModalOpen, systemPreferencesOpen, showRobotPill]);
 
   useEffect(() => {
     if (activePopover === 'none') return;
@@ -258,6 +261,13 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
   const graphicsLabel = t('settings.Graphics');
   const audioLabel = audioEnabled ? t('globalTopChrome.Audio') : t('globalTopChrome.Muted');
 
+  // Below the minimum 0.5 HUD scale, the scoreboard still occupies 597px.
+  // Longer control labels and MCU telemetry also need room beside the blue outpost.
+  const compact = inArena && !inline && viewport.width < 960;
+  const roomForChrome = (viewport.width / scale - 1194) / 2 - 12 / scale;
+  const toolbarWidth = (language === 'en-US' ? 400 : 336) + (mcuRate ? 60 : 0);
+  const compactRobot = compact || (inArena && !inline && roomForChrome < toolbarWidth);
+
   const containerStyle: React.CSSProperties = inline
     ? {}
     : {
@@ -281,6 +291,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
         className="pointer-events-auto inline-flex items-center h-[32px] rounded-[5px] overflow-hidden bg-[#0A111D]/[0.84] border border-[#3888C5] divide-x divide-[#2B4C70]/85 shadow-[0_4px_16px_rgba(2,6,14,0.55)] backdrop-blur-sm"
         data-top-chrome-capsule
       >
+        {extraActions}
         {/* Segment 1: Robot & Controls ▾ */}
         {showRobotPill && (
           <button
@@ -290,24 +301,24 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
               activePopover === 'sim' ? 'bg-[#00B4D8]/22' : 'hover:bg-[#19304A]/85'
             }`}
             title={robotControlsLabel}
+            aria-label={robotControlsLabel}
           >
-            <span
-              className="w-[6.5px] h-[6.5px] rounded-full shrink-0"
-              style={{
-                backgroundColor: SM_THEME.blue,
-              }}
-            />
-            <span>{robotControlsLabel}</span>
+            {compactRobot ? <Gamepad2 size={18} color={SM_THEME.blue} /> : (
+              <>
+                <span className="w-[6.5px] h-[6.5px] rounded-full shrink-0" style={{ backgroundColor: SM_THEME.blue }} />
+                <span>{robotControlsLabel}</span>
+              </>
+            )}
             {mcuRate && (
               <span
-                className="font-mono text-[10.8px] font-bold"
+                className={compact ? 'sr-only' : 'font-mono text-[10.8px] font-bold'}
                 style={{ color: mcuRateColor }}
                 data-mcu-rtf-badge
               >
                 {mcuRate}
               </span>
             )}
-            <span className="text-[11px] text-[#A2BBD4]">▾</span>
+            {!compact && <span className="text-[11px] text-[#A2BBD4]">▾</span>}
             {activePopover === 'sim' && (
               <span
                 aria-hidden="true"
@@ -325,23 +336,26 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
             activePopover === 'graphics' ? 'bg-[#00B4D8]/22' : 'hover:bg-[#19304A]/85'
           }`}
           title={t('web.topChrome.graphicsTooltip')}
+          aria-label={graphicsLabel}
         >
+          {compact ? <Monitor size={18} color={isHikvisionMode ? SM_THEME.amber : SM_THEME.blue} /> : (
+            <>
+              <span
+                className="w-[6.5px] h-[6.5px] rounded-full shrink-0"
+                style={{ backgroundColor: isHikvisionMode ? SM_THEME.amber : SM_THEME.blue }}
+              />
+              <span>{graphicsLabel}</span>
+              <span className="text-[#5D7B9B]">·</span>
+            </>
+          )}
           <span
-            className="w-[6.5px] h-[6.5px] rounded-full shrink-0"
-            style={{
-              backgroundColor: isHikvisionMode ? SM_THEME.amber : SM_THEME.blue,
-            }}
-          />
-          <span>{graphicsLabel}</span>
-          <span className="text-[#5D7B9B]">·</span>
-          <span
-            className="font-mono text-[11.5px] font-bold sm-tabular"
+            className={compact ? 'sr-only' : 'font-mono text-[11.5px] font-bold sm-tabular'}
             style={{ color: fpsColor }}
             data-top-chrome-fps
           >
             {fpsLabel}
           </span>
-          <span className="text-[11px] text-[#A2BBD4]">▾</span>
+          {!compact && <span className="text-[11px] text-[#A2BBD4]">▾</span>}
           {activePopover === 'graphics' && (
             <span
               aria-hidden="true"
@@ -350,20 +364,21 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
           )}
         </button>
 
-        {/* Segment 3: Audio / Muted ▾ */}
+        {/* Segment 3: Audio / Muted */}
         <button
           type="button"
-          onClick={() => setPopover(activePopover === 'audio' ? 'none' : 'audio')}
-          className={`group relative h-full min-w-[78px] px-3 flex items-center justify-center gap-1.5 text-[11.8px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-            activePopover === 'audio'
-              ? 'bg-[#00B4D8]/22 text-white'
-              : audioEnabled
+          onClick={() => {
+            closePopover();
+            useAppStore.getState().patchAudioConfig({ enabled: !audioEnabled });
+          }}
+          className={`group relative h-full ${compact ? '' : 'min-w-[78px]'} px-3 flex items-center justify-center gap-1.5 text-[11.8px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+            audioEnabled
                 ? 'text-white hover:bg-[#19304A]/85'
                 : 'text-[#94A3B8] hover:bg-[#19304A]/85 hover:text-[#E2E8F0]'
           }`}
           title={audioTooltip}
           aria-label={t('web.topChrome.audioSettingsAria')}
-          aria-expanded={activePopover === 'audio'}
+          aria-pressed={!audioEnabled}
           data-top-chrome-audio-btn
           data-audio-muted={!audioEnabled ? 'true' : 'false'}
         >
@@ -375,24 +390,11 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
               data-muted-speaker-icon
             />
           )}
-          <span>{audioLabel}</span>
-          <span className="text-[11px] text-[#A2BBD4]">▾</span>
-          {activePopover === 'audio' && (
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-[#00D4FF]"
-            />
-          )}
+          {!compact && <span>{audioLabel}</span>}
         </button>
       </div>
 
       {/* Popovers */}
-      {activePopover === 'audio' && (
-        <div className="pointer-events-auto">
-          <QuickAudioPopover onClose={closePopover} />
-        </div>
-      )}
-
       {activePopover === 'graphics' && (
         <div className="pointer-events-auto">
           <QuickGraphicsPopover
@@ -403,7 +405,7 @@ export const GlobalTopChromeView = React.memo(function GlobalTopChromeView({
         </div>
       )}
 
-      {activePopover === 'sim' && (
+      {showRobotPill && activePopover === 'sim' && (
         <div className="pointer-events-auto">
           <QuickSimPopover
             maxHeightPx={maxPopoverHeightPx}

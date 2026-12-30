@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { bindMultiplayerStoreSync, type StartSoloCommandParams } from '@/app/runtime/RuntimeCommandRegistrar';
 import type { LobbyRules, RoomDirectoryEntry, RoomMemberView } from '@/contracts';
 import { DEFAULT_BLUE_FORMATION, DEFAULT_RED_FORMATION } from '@/contracts';
@@ -113,6 +113,54 @@ afterEach(() => {
 });
 
 describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association List', () => {
+  it.each([
+    ['zh-CN', '单机 · 观赛', '参赛 0 / 观赛 1', '共 1 人（参赛 0 / 观赛 1）', '参赛 2 / 观赛 1'],
+    ['en-US', 'Solo · Watching', 'Playing 0 / Watching 1', '1 total · Playing 0 / Watching 1', 'Playing 2 / Watching 1'],
+  ] as const)('keeps %s capsule counts and the accessible name in sync outside the popover', (language, title, solo, total, room) => {
+    const st = useAppStore.getState();
+    st.setSelectedTeam('spectator');
+    const locale = vi.spyOn(navigator, 'language', 'get').mockReturnValue(language);
+    onTestFinished(() => locale.mockRestore());
+    const host = mountElement(<HudRoomPanel inline />);
+    const capsule = host.querySelector<HTMLElement>('[data-room-capsule-trigger]')!;
+    expect(capsule.textContent).toContain(title);
+    expect(capsule.textContent).toContain(solo);
+    expect(capsule.getAttribute('aria-label')).toBe(`${title} · ${total}`);
+    const [owner, player, spectator] = makeMembers();
+    act(() => {
+      st.setCurrentRoom(SAMPLE_ROOM);
+      st.setRoomMembers([owner, player, { ...spectator, role: 1, robotId: 0 }]);
+    });
+    clickEl(capsule);
+    expect(capsule.getAttribute('aria-expanded')).toBe('true');
+    expect(capsule.textContent).toContain(room);
+    expect(capsule.getAttribute('aria-label')).toContain(room);
+    expect(capsule.getAttribute('aria-label')).toContain('#654321');
+    expect(document.querySelector('[data-room-popover]')?.textContent).toContain('观众');
+  });
+
+  it('anchors an open member popover below the trigger after the new HUD scale is applied', () => {
+    vi.stubGlobal('innerWidth', 960);
+    vi.stubGlobal('innerHeight', 1080);
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const host = mountElement(<HudRoomPanel />);
+    const panel = host.querySelector<HTMLElement>('[data-hud-room-panel]')!;
+    // jsdom has no CSS layout. Report the bounds for the transform React has committed.
+    vi.spyOn(panel, 'getBoundingClientRect').mockImplementation(() => {
+      const scale = Number(panel.style.transform.slice(6, -1));
+      return new DOMRect(12, 8, 172 * scale, 40 * scale);
+    });
+    clickEl(host.querySelector('[data-room-capsule-trigger]'));
+    const popover = document.querySelector<HTMLElement>('[data-room-popover]')!;
+    expect(popover.style.top).toBe('34px');
+    vi.stubGlobal('innerWidth', 1440);
+    act(() => { window.dispatchEvent(new Event('resize')); });
+    expect(popover.style.top).toBe('44px');
+    vi.stubGlobal('innerWidth', 960);
+    act(() => { window.dispatchEvent(new Event('resize')); });
+    expect(popover.style.top).toBe('34px');
+  });
+
   it('keeps the connected capsule blue and green through a temporary host election', () => {
     const st = useAppStore.getState();
     const [owner, self, remote] = makeMembers();
@@ -143,8 +191,9 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     expect(document.querySelector('[data-member-row="p-relay"] button')).toBeNull();
     clickEl(document.querySelector('[data-toggle-topology-btn]'));
     const acting = document.querySelector('[data-topology-node="p-relay"]')!;
-    expect(acting.querySelector('circle')?.getAttribute('stroke')).toBe('#E09F5A');
-    expect(acting.querySelector('text[y="-25"]')?.getAttribute('fill')).toBe('#E09F5A');
+    expect(acting.querySelector('circle[r="21"]')?.getAttribute('stroke')).toBe('#E63946');
+    expect(acting.querySelector('[data-topology-authority]')?.textContent).toBe('代');
+    expect(acting.querySelector('.lucide-crown')).toBeTruthy();
   });
 
   it('portals dropdown to document.body at z-[45] above HUD and below blocking modals, removing legacy solo toy / LAN split copy', () => {
@@ -176,6 +225,23 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     expect(localBadge.className).toContain('#2ECC71');
   });
 
+  it('keeps only settings accessible when the local competition screen is blocked', () => {
+    const host = mountElement(<HudRoomPanel inline defaultExpanded />);
+    expect(document.querySelector('[data-member-row]')).not.toBeNull();
+    act(() => { root!.render(<HudRoomPanel inline settingsOnly />); });
+    expect(document.querySelector('[data-room-tab="members"], [data-room-tab="formation"], [data-member-row], [data-mesh-topology-window]')).toBeNull();
+    const trigger = host.querySelector('[data-room-capsule-trigger]')!;
+    expect(trigger.textContent).not.toMatch(/参赛|观赛|Playing|Watching/);
+    expect(document.querySelector('[data-room-popover]')!.textContent).toContain('小地图可见性');
+    clickEl(trigger);
+    expect(document.querySelector('[data-room-popover]')).toBeNull();
+    clickEl(trigger);
+    expect(document.querySelector('[data-room-tab="settings"]')).not.toBeNull();
+    act(() => { root!.render(<HudRoomPanel inline />); });
+    expect(document.querySelector('[data-room-tab="members"]')).not.toBeNull();
+    expect(document.querySelector('[data-room-tab="settings"]')!.getAttribute('data-tab-active')).toBe('true');
+  });
+
   it('syncs all native fairness controls live for solo owner and enforces strict read-only gating for regular multiplayer peers', () => {
     const ruleSpy = vi.fn<(rules: LobbyRules) => void>();
     useAppStore.getState().registerCommands({ updateLobbyRules: ruleSpy });
@@ -187,7 +253,7 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     for (const label of [
       '控制规则', '允许游戏直控', '哨兵手动控制', '机器人参数跟随房主和管理员', '允许一键扶正',
       '允许一键回出生点', '小地图可见性', '关闭', '仅己方',
-      '全图可见', '头顶血条', '显示敌方信息', '允许额外视角',
+      '全部可见', '头顶血条', '显示敌方信息', '允许额外视角',
     ]) {
       expect(text).toContain(label);
     }
@@ -205,7 +271,7 @@ describe('HudRoomPanel — Portal Elevation, Native Fairness & Admin Association
     expect(ruleSpy).toHaveBeenCalledWith(expect.objectContaining({ showEnemyInfo: !prevEnemyInfo }));
 
     const allMapTab = Array.from(popover.querySelectorAll('button[role="tab"]')).find(
-      (b) => b.textContent?.trim() === '全图可见'
+      (b) => b.textContent?.trim() === '全部可见'
     )!;
     clickEl(allMapTab);
     expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(2);

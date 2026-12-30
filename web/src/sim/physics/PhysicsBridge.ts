@@ -7,6 +7,8 @@ import type {
   SimPerformanceStats,
   Vec3Tuple,
 } from '@/contracts';
+import { bytesToHex, sha256Sync } from '@/identity/cryptoPrimitives';
+import type { LoadedRobotZipPackage } from '../RobotZipLoader';
 import type { PhysicsRobotState, RobotManifest, RobotParameters } from '../types';
 import { DEFAULT_ROBOT_PARAMETERS } from '../types';
 import { quatFromAxisAngle, yawFromQuat } from '../math3d';
@@ -83,6 +85,16 @@ export interface PhysicsBridgeOptions {
   fetchImpl?: typeof fetch;
   /** Invoked whenever MuJoCo WASM initialization, asset fetch, scene compilation, or execution fails. */
   onPhysicsError?: (error: PhysicsErrorInfo) => void;
+  onUnfoldBlocked?: () => void;
+}
+
+type CustomPhysicsAssets = Pick<LoadedRobotZipPackage, 'robotXml' | 'collisionMeshes'>;
+
+// A same-ID import can replace collision geometry or motor bindings without changing MJCF text.
+// Keep a content snapshot rather than retaining a second copy of all the collision buffers.
+function physicsRobotKey(manifest: RobotManifest, custom?: CustomPhysicsAssets): string {
+  const meshes = custom?.collisionMeshes.map(mesh => [mesh.relativePath, bytesToHex(sha256Sync(mesh.bytes))]);
+  return JSON.stringify([manifest, custom?.robotXml, meshes]);
 }
 
 export interface PhysicsStepOutput {
@@ -126,6 +138,7 @@ export class PhysicsBridge {
   private readonly workerFactory?: () => Worker;
   private readonly fetchImpl?: typeof fetch;
   private readonly onPhysicsError?: (error: PhysicsErrorInfo) => void;
+  private readonly onUnfoldBlocked?: () => void;
 
   private worker: Worker | null = null;
   private wasmReady = false;
@@ -155,8 +168,7 @@ export class PhysicsBridge {
   private activeLoadRequestId = 0;
   private activeArenaId: ArenaId | undefined;
   private loadedArenaId: ArenaId | null = null;
-  private loadedProfileId: string | null = null;
-  private loadedCustomRobotXml: string | null = null;
+  private loadedRobotKey: string | null = null;
   private discardInFlightState = false;
   private lastError: PhysicsErrorInfo | null = null;
   private pendingUpgradePromise: Promise<void> | null = null;
@@ -170,6 +182,7 @@ export class PhysicsBridge {
     this.workerFactory = options.workerFactory;
     this.fetchImpl = options.fetchImpl;
     this.onPhysicsError = options.onPhysicsError;
+    this.onUnfoldBlocked = options.onUnfoldBlocked;
   }
 
   setAssetUrlResolver(resolver?: PhysicsAssetUrlResolver): void {
@@ -198,17 +211,11 @@ export class PhysicsBridge {
    */
   matchesLoadedScene(
     arenaId: ArenaId,
-    profileId: string,
-    customRobotXml?: string,
+    manifest: RobotManifest,
+    custom?: CustomPhysicsAssets,
   ): boolean {
-    if (this.lastError !== null) return false;
-    if (this.loadedArenaId !== arenaId || this.loadedProfileId !== profileId) {
-      return false;
-    }
-    const expectedCustomXml = customRobotXml ?? null;
-    if (this.loadedCustomRobotXml !== expectedCustomXml) {
-      return false;
-    }
+    if (this.lastError !== null || this.loadedArenaId !== arenaId) return false;
+    if (this.loadedRobotKey !== physicsRobotKey(manifest, custom)) return false;
     if (this.enableWasmWorker) {
       return this.worker !== null && (this.wasmReady || this.wasmLoading);
     }
@@ -556,10 +563,7 @@ export class PhysicsBridge {
     localRobotId: number,
     localManifest: RobotManifest,
     additionalRobots: Array<{ robotId: number; manifest: RobotManifest }> = [],
-    customPhysicsAssets?: {
-      robotXml: string;
-      collisionMeshes: Array<{ relativePath: string; bytes: Uint8Array }>;
-    },
+    customPhysicsAssets?: CustomPhysicsAssets,
   ): Promise<void> {
     if (this.activeArenaId && this.arenaCollider) {
       unregisterArenaBallisticsCollider(this.activeArenaId, this.arenaCollider);
@@ -571,8 +575,7 @@ export class PhysicsBridge {
     this.externalDriveActive = false;
     this.externalEnergy = null;
     this.loadedArenaId = arenaId;
-    this.loadedProfileId = localManifest.profileId;
-    this.loadedCustomRobotXml = customPhysicsAssets?.robotXml ?? null;
+    this.loadedRobotKey = physicsRobotKey(localManifest, customPhysicsAssets);
     this.discardInFlightState = false;
     this.localRobotId = localRobotId;
     this.localManifest = localManifest;
@@ -885,8 +888,7 @@ export class PhysicsBridge {
     this.externalDriveActive = false;
     this.externalEnergy = null;
     this.loadedArenaId = null;
-    this.loadedProfileId = null;
-    this.loadedCustomRobotXml = null;
+    this.loadedRobotKey = null;
     this.discardInFlightState = false;
     this.wasmReady = false;
     this.wasmLoading = false;
@@ -976,6 +978,7 @@ export class PhysicsBridge {
             this.discardInFlightState = false;
           } else {
             if (msg.dynamicPropTransforms) this.arenaCollider?.updateDynamicPropTransforms(msg.dynamicPropTransforms);
+            if (msg.unfoldBlocked && !this.latestWorkerState?.unfoldBlocked) this.onUnfoldBlocked?.();
             this.latestWorkerState = msg;
             if (msg.overpowerTripped) {
               this.pendingWorkerOverpowerTripped = true;
@@ -1059,10 +1062,7 @@ export class PhysicsBridge {
     localRobotId: number,
     manifest: RobotManifest,
     fetchImpl: typeof fetch,
-    customPhysicsAssets?: {
-      robotXml: string;
-      collisionMeshes: Array<{ relativePath: string; bytes: Uint8Array }>;
-    },
+    customPhysicsAssets?: CustomPhysicsAssets,
   ): Promise<void> {
     const isStale = () => loadEpoch !== this.activeLoadRequestId;
     const worker = this.ensureWorker(arenaId);

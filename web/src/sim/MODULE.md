@@ -10,10 +10,13 @@
 - `physics/`：`physics/PhysicsBridge.ts`（主线程桥接与错误上报）、`physics/mujoco.worker.ts` & `physics/MujocoDirectCore.ts`（Web Worker `mujoco-js` 步进）、`physics/ArenaBallisticsCollider.ts` & `physics/ArenaColliderXmlParser.ts`（基于 MuJoCo 几何/凸包半空间的弹道墙体碰撞）、`physics/LocalClockIsolator.ts`（慢机仅降速本车隔离器）、`physics/KinematicFallbackWorld.ts`（无头单测运动学环境）。
 - `referee/`：`referee/RefereeEngine2027.ts`、`referee/RuleSet2027.ts`、`referee/ChassisEnergy2027.ts`、`referee/refereeCombatAndEconomy.ts`（伤害归因、击杀/复活、经验升级、金币经济与补给）及子模块 `referee/referee{Commands,InternalTypes,Lifecycle,PowerRune,Snapshots,StateFactory,TerritoriesAndFortress,TimersAndHeat,ZonesAndRfid}.ts`。
 - `combat/BallisticsEngine.ts` & `autoaim/WebSimpleAutoAim.ts`：17mm/42mm 弹道物理、装甲板命中判定与网页简化自瞄预测；[`sensors/`](sensors/MODULE.md)：MID-360 905 nm 光学反射率模型。
-- `RobotManifestRegistry.ts` / `RobotZipLoader.ts` / `CameraStateMachine.ts` / `math3d.ts` / `types.ts`：战车清单注册、`.zip` 战车包全套 Schema/MJCF/GLB 校验、1–5 视角与主菜单环绕相机状态机。
+- `RobotManifestRegistry.ts` / `RobotZipLoader.ts` / `CameraStateMachine.ts` / `math3d.ts` / `types.ts`：战车清单注册、`.zip` 战车包 Schema/MJCF 校验及 `robotGlb.ts` 内嵌 Meshopt 与骨骼检查、1–5 视角与主菜单环绕相机状态机。
 
 ## 契约与不变量
+- `combat/ProjectileSweep.ts` 每帧按扫掠范围筛选，缓存同一时刻的装甲变换。近场判定和最终开火验证均保持 1 ms。自瞄只在当前锁定失效时扩大搜索，续解失败恢复完整搜索。
+- `combat/ProjectileRenderList.ts` 仅限制落地弹的本机显示数量。权威弹号、失效时刻和伤害独立维护。[基线与验收](../../../scripts/combat/README.md)
 - HIL 接管后，`physics/PropColliderKinematics.ts` 依据 MuJoCo 编译后的关节链，在首次碰撞射线查询前更新动态几何。切回直接操控时，Worker 从最后的本车位姿继续，重新发布几何。
+- 同型号换包按清单、MJCF 和碰撞网格摘要判断物理场景复用。重新占用原席位保留裁判与位姿。
 - `control/McuHilControlProvider.ts` 合并底盘能量与自绘图元。连续遥测按需投影到快照，过功率、发射等离散事件逐包处理。
 - 逻辑真源严格为右手 Z-up、SI 国际单位与 2027 官方实体 ID；默认生产模式下物理 WASM 加载失败显式报错，绝不静默降级假运动学。
 

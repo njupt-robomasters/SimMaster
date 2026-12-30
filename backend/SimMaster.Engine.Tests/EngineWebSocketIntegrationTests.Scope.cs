@@ -9,19 +9,6 @@ namespace SimMaster.Engine.Tests;
 
 public sealed partial class EngineWebSocketIntegrationTests
 {
-    private static McuRuntimeCatalog StagedRuntimes() =>
-        new(new EngineCliOptions(), AppContext.BaseDirectory, TestPaths.FindRepoRoot());
-
-    private sealed class DualMcuFactAttribute : FactAttribute
-    {
-        public DualMcuFactAttribute()
-        {
-            var staged = StagedRuntimes();
-            if (staged.Find("renode") is null || staged.Find("qemu") is null)
-                Skip = "Real backend switch requires both the staged Renode runtime and QEMU.";
-        }
-    }
-
     private EngineServer ScopeServer(McuRuntimeCatalog? staged = null) => new(new EngineCliOptions
     {
         Port = 0,
@@ -57,15 +44,14 @@ public sealed partial class EngineWebSocketIntegrationTests
     {
         await using var server = ScopeServer();
         await server.StartAsync();
-        var uri = new Uri(server.WebSocketUrl);
         var lease = server.Session.LeaseManager;
 
         using var controller = new ClientWebSocket();
-        await controller.ConnectAsync(uri, CancellationToken.None);
+        await controller.ConnectEngineAsync(server, CancellationToken.None);
         Assert.True((await ScopeHelloAsync(controller, "primary", "browser")).Lease.IsSelfActiveController);
 
         using var observer = new ClientWebSocket();
-        await observer.ConnectAsync(uri, CancellationToken.None);
+        await observer.ConnectEngineAsync(server, CancellationToken.None);
         await SubscribeScopeAsync(observer, true);
         Assert.False(lease.HasMcuScopeSubscribers);
         Assert.False((await ScopeHelloAsync(observer, "viewer", "electron")).Lease.IsSelfActiveController);
@@ -87,7 +73,7 @@ public sealed partial class EngineWebSocketIntegrationTests
 
         // Reusing the same desktop client ID replaces the connection token.
         using var replacement = new ClientWebSocket();
-        await replacement.ConnectAsync(uri, CancellationToken.None);
+        await replacement.ConnectEngineAsync(server, CancellationToken.None);
         var hello = await ScopeHelloAsync(replacement, "viewer", "electron");
         Assert.False(hello.Lease.IsSelfActiveController);
         Assert.False(lease.HasMcuScopeSubscribers);
@@ -105,20 +91,19 @@ public sealed partial class EngineWebSocketIntegrationTests
         Assert.Equal("primary", lease.ActiveControllerClientId);
     }
 
-    [DualMcuFact, Trait("Category", "DualMcu")]
+    [StagedMcuFact("renode", "qemu"), Trait("Category", "DualMcu")]
     public async Task ScopeSubscription_FollowerKeeps100HzAcrossRenodeToQemuAndReleasesOnDisconnect()
     {
-        var staged = StagedRuntimes();
+        var staged = TestPaths.StagedRuntimes();
         await using var server = ScopeServer(staged);
         await server.StartAsync();
-        var uri = new Uri(server.WebSocketUrl);
         using var controller = new ClientWebSocket();
-        await controller.ConnectAsync(uri, CancellationToken.None);
+        await controller.ConnectEngineAsync(server, CancellationToken.None);
         var hello = await ScopeHelloAsync(controller, "driver", "browser");
         Assert.Equal(new[] { "qemu", "renode" }, hello.Capabilities.AvailableMcuBackends);
 
         using var follower = new ClientWebSocket();
-        await follower.ConnectAsync(uri, CancellationToken.None);
+        await follower.ConnectEngineAsync(server, CancellationToken.None);
         Assert.False((await ScopeHelloAsync(follower, "scope", "browser")).Lease.IsSelfActiveController);
         await SubscribeScopeAsync(follower, true);
 

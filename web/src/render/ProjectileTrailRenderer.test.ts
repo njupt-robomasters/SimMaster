@@ -1,36 +1,33 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import type { RenderProjectileState, RenderPropState } from '@/contracts';
+import { DEFAULT_RENDER_QUALITY, type RenderProjectileState, type RenderPropState } from '@/contracts';
 import { ArenaSceneManager } from './ArenaSceneManager';
+import { shutterSeconds } from './ProjectileExposure';
 import type { AssetModelLoader } from './AssetModelLoader';
 import { mujocoDirToThree, mujocoPosToThree } from './CoordinateTransform';
 import {
-  CAMERA_NEAR_MARGIN_M,
   FLYING_EMISSIVE_PEAK_17MM,
-  FLYING_EMISSIVE_PEAK_42MM,
   HEAVY_42MM_METALNESS,
-  HEAVY_42MM_RESTING_EMISSIVE_INTENSITY,
   HEAVY_42MM_RESTING_ROUGHNESS,
   HEAVY_42MM_ROUGHNESS,
-  HEAVY_42MM_STREAK_OPACITY,
+  STREAK_OPACITY,
   HEAVY_42MM_STREAK_RADIUS_SCALE,
   HEAVY_42MM_TRAIL_CHROMA_RGB,
+  RESTING_EMISSIVE_PEAK,
+  PHOSPHOR_TRAIL_PEAK,
+  WHITE_TRAIL_PEAK,
+  PHOSPHOR_CHROMA_RGB,
+} from './ProjectileAppearance';
+import {
   MAX_ACTIVE_INSTANCES,
   MAX_HEAVY_ACTIVE_INSTANCES,
   MAX_HEAVY_RESTING_INSTANCES,
   MAX_RESTING_INSTANCES,
-  PHOSPHOR_CHROMA_RGB,
   ProjectileTrailRenderer,
   RADIUS_17MM_M,
   RADIUS_42MM_M,
-  RESTING_EMISSIVE_PEAK,
-  STREAK_EMISSIVE_PEAK_17MM,
-  STREAK_EMISSIVE_PEAK_42MM,
-  STREAK_MAX_LENGTH_M,
-  STREAK_MIN_LENGTH_M,
   computeAdaptiveBallRadius,
   computePhosphorCharge,
-  computeStreakLengthM,
   isHeavy42mmProjectile,
 } from './ProjectileTrailRenderer';
 import { DEFAULT_BLOOM_THRESHOLD, computePeakBloomExcess } from './ThreeJsRenderBackend';
@@ -40,7 +37,9 @@ const LIVE_BLOOM_THRESHOLD_REF = 2.55;
 function makeProjectile(overrides: Partial<RenderProjectileState> = {}): RenderProjectileState {
   return {
     id: 1,
-    ammoType: '17mm',
+    ageSeconds: 0.05,
+    caliberMm: 17,
+    luminous: overrides.caliberMm !== 42,
     position: { x: 2.0, y: 0.0, z: 0.5 },
     velocity: { x: 24.0, y: 0.0, z: 0.0 },
     isResting: false,
@@ -68,13 +67,78 @@ function readInstanceColor(mesh: THREE.InstancedMesh, index: number): THREE.Colo
 }
 
 describe('ProjectileTrailRenderer', () => {
+  it('matches automatic EV, manual exposure, and the native 30 ms shutter limit independently of gain', () => {
+    const main = DEFAULT_RENDER_QUALITY.mainImaging;
+    expect(shutterSeconds(main)).toBeCloseTo(.01 * 2 ** .065, 7);
+    expect(shutterSeconds({ ...main, exposureEv: 3 })).toBe(.03);
+    expect(shutterSeconds({ ...main, autoExposure: false, exposureMs: .7, gainDb: 24 })).toBeCloseTo(.0007, 7);
+    expect(shutterSeconds({ ...main, ispProfile: 'hikvision-low-exp', exposureMs: 2 })).toBe(.002);
+  });
+
+  it('clips the second FPV frame and secondary view to their own shutter and screen dwell', () => {
+    const renderer = new ProjectileTrailRenderer(new THREE.Scene());
+    const camera = new THREE.PerspectiveCamera(51, 1.6, .02, 300);
+    camera.lookAt(1, 0, 0);
+    const main = { ...DEFAULT_RENDER_QUALITY.mainImaging, exposureEv: 0 };
+    const shot = makeProjectile({ ageSeconds: 0, position: { x: .16, y: 0, z: -.08 } });
+    renderer.update([shot], camera.position, 0, main, camera);
+    expect(renderer.activeStreakCount).toBe(0);
+    shot.ageSeconds = .016;
+    shot.position.x += .384;
+    renderer.update([shot], camera.position, 16, main, camera);
+    const trail = renderer.streakMesh;
+    const lengthOnHeadPlane = (meters: number) => meters * .08 / (.544 - meters);
+    expect(decomposeInstance(trail, 0).scale.y).toBeCloseTo(lengthOnHeadPlane(.24), 5);
+    const uv = trail.geometry.getAttribute('uv1');
+    expect((trail.material as THREE.MeshBasicMaterial).alphaMap?.channel).toBe(1);
+    expect(uv.count).toEqual(MAX_ACTIVE_INSTANCES);
+    const projected = lengthOnHeadPlane(.24);
+    expect((uv.getX(0) - .25) * 2).toBeCloseTo(2 * RADIUS_17MM_M / projected, 5);
+    renderer.exposeTrails(camera.position, DEFAULT_RENDER_QUALITY.aimbotImaging, camera);
+    expect(decomposeInstance(trail, 0).scale.y).toBeCloseTo(lengthOnHeadPlane(.048), 5);
+    expect(uv.getX(0)).toBeCloseTo(.75, 5);
+    renderer.exposeTrails(camera.position, { ...main, exposureEv: 3 }, camera);
+    expect(decomposeInstance(trail, 0).scale.y).toBeCloseTo(lengthOnHeadPlane(.384), 5);
+    renderer.exposeTrails(camera.position, main, camera);
+    expect(decomposeInstance(trail, 0).scale.y).toBeCloseTo(lengthOnHeadPlane(.24), 5);
+    expect(trail.geometry.getAttribute('uv1')).toBe(uv);
+    renderer.dispose();
+  });
+
+  it.each([17, 42] as const)('clips %i mm trails to flight before the first observed frame', (caliberMm) => {
+    const renderer = new ProjectileTrailRenderer(new THREE.Scene());
+    const camera = new THREE.Vector3();
+    const ball = caliberMm === 17 ? renderer.flyingBallMesh : renderer.heavyFlyingBallMesh;
+    const trail = caliberMm === 17 ? renderer.streakMesh : renderer.heavyStreakMesh;
+    const shot = makeProjectile({ caliberMm, ageSeconds: 0 });
+    renderer.update([shot], camera, 0);
+    expect(ball.geometry.instanceCount).toBe(1);
+    expect(trail.geometry.instanceCount).toBe(0);
+    renderer.update([shot], camera, 50);
+    expect(trail.geometry.instanceCount).toBe(0);
+    shot.ageSeconds = 0.001;
+    shot.position.x += 0.0239;
+    renderer.update([shot], camera, 66);
+    expect(trail.geometry.instanceCount).toBe(1);
+    expect(decomposeInstance(trail, 0).scale.y).toBeCloseTo(0.0239, 5);
+    // Re-entry sees one actual millisecond. The 35 mm minimum must not invent distance.
+    renderer.reset();
+    renderer.update([shot], camera, 500);
+    expect(decomposeInstance(trail, 0).scale.y).toBeCloseTo(0.024, 5);
+    renderer.update([], camera, 510);
+    shot.ageSeconds = 0;
+    renderer.update([shot], camera, 520);
+    expect(trail.geometry.instanceCount).toBe(0);
+    renderer.dispose();
+  });
+
   it('has ZERO muzzle-flash mesh, keeps InstancedMesh.count permanently fixed at capacity (WebGPU UBO-freeze guard), and zero-scales inactive slots', () => {
     const scene = new THREE.Scene();
     const renderer = new ProjectileTrailRenderer(scene);
 
     // Real electric friction-wheel launchers produce zero muzzle flash (no screen white flash).
-    // 3 InstancedMeshes for 17mm UV phosphor + 3 InstancedMeshes for 42mm Heavy white golf-ball TPE.
-    expect(renderer.group.children.length).toBe(6);
+    // Three 17 mm pools, two 42 mm sphere pairs and a shared per-instance 42 mm streak pool.
+    expect(renderer.group.children.length).toBe(8);
     expect(renderer.group.getObjectByName('ProjectileMuzzleFlashes')).toBeUndefined();
     expect('muzzleFlashMesh' in renderer).toBe(false);
 
@@ -117,6 +181,9 @@ describe('ProjectileTrailRenderer', () => {
     const camPos = new THREE.Vector3(0, 0.5, 0);
     const fpvShot = makeProjectile({ id: 42, position: { x: 0.45, y: 0.0, z: 0.44 }, velocity: { x: 24, y: 0, z: 0 } });
     renderer.update([fpvShot], camPos, 1000);
+    expect(renderer.flyingBallMesh.geometry.instanceCount).toBe(1);
+    expect(renderer.streakMesh.geometry.instanceCount).toBe(1);
+    expect(renderer.restingBallMesh.geometry.instanceCount).toBe(0);
     expect(renderer.activeFlyingCount).toBe(1);
     expect(renderer.activeStreakCount).toBe(1);
     expect(renderer.activeRestingCount).toBe(0);
@@ -136,6 +203,8 @@ describe('ProjectileTrailRenderer', () => {
       }),
     );
     renderer.update(rapidBurst, camPos, 1016);
+    expect(renderer.flyingBallMesh.geometry.instanceCount).toBe(8);
+    expect(renderer.streakMesh.geometry.instanceCount).toBe(8);
     expect(renderer.activeFlyingCount).toBe(8);
     expect(renderer.activeStreakCount).toBe(8);
     expect(renderer.flyingBallMesh.count).toBe(MAX_ACTIVE_INSTANCES);
@@ -149,6 +218,11 @@ describe('ProjectileTrailRenderer', () => {
 
     // Shrink burst from 8 down to 2 -> tail slots [2 .. 7] MUST be cleared back to zero-scale off-frustum!
     renderer.update(rapidBurst.slice(0, 2), camPos, 1032);
+    for (const mesh of [renderer.flyingBallMesh, renderer.streakMesh]) {
+      expect(mesh.geometry.instanceCount).toBe(2);
+      expect(mesh.instanceMatrix.updateRanges).toEqual([{ start: 0, count: 2 * 16 }]);
+      expect(mesh.instanceColor?.updateRanges).toEqual([{ start: 0, count: 2 * 3 }]);
+    }
     expect(renderer.activeFlyingCount).toBe(2);
     expect(renderer.activeStreakCount).toBe(2);
     expect(renderer.flyingBallMesh.count).toBe(MAX_ACTIVE_INSTANCES);
@@ -163,6 +237,8 @@ describe('ProjectileTrailRenderer', () => {
     }
 
     renderer.reset();
+    expect(renderer.flyingBallMesh.geometry.instanceCount).toBe(0);
+    expect(renderer.streakMesh.geometry.instanceCount).toBe(0);
     expect(renderer.activeFlyingCount).toBe(0);
     expect(renderer.activeStreakCount).toBe(0);
     expect(renderer.activeRestingCount).toBe(0);
@@ -178,15 +254,47 @@ describe('ProjectileTrailRenderer', () => {
     renderer.dispose();
   });
 
+  it('submits only the live prefix on both render paths for all eight projectile pools', () => {
+    const scene = new THREE.Scene();
+    const renderer = new ProjectileTrailRenderer(scene);
+    const camera = new THREE.PerspectiveCamera();
+    const gl = Object.create(THREE.WebGLRenderer.prototype);
+    const gpu = { isWebGPURenderer: true } as unknown as THREE.WebGLRenderer;
+    const active = [makeProjectile(), makeProjectile({ id: 2, caliberMm: 42 }),
+      makeProjectile({ id: 3, caliberMm: 42, luminous: true })];
+    const floor = active.map(p => ({ ...p, id: p.id + 3, isResting: true }));
+    renderer.update([...active, ...floor], camera.position, 0);
+    for (const child of renderer.group.children) {
+      const mesh = child as typeof renderer.flyingBallMesh;
+      const count = mesh === renderer.heavyStreakMesh ? 2 : 1;
+      expect(mesh.geometry.isInstancedBufferGeometry).toBe(true);
+      expect(mesh.geometry.instanceCount).toBe(count);
+      const args = [scene, camera, mesh.geometry, mesh.material as THREE.Material, renderer.group] as const;
+      mesh.onBeforeRender(gl, ...args);
+      expect(mesh.count).toBe(count);
+      mesh.onAfterRender(gl, ...args);
+      expect(mesh.count).toBe(mesh.instanceMatrix.count);
+      mesh.onBeforeRender(gpu, ...args);
+      expect(mesh.count).toBe(mesh.instanceMatrix.count);
+      mesh.onAfterRender(gpu, ...args);
+    }
+    renderer.update([], camera.position, 16);
+    for (const child of renderer.group.children) {
+      expect((child as typeof renderer.flyingBallMesh).geometry.instanceCount).toBe(0);
+      expect(child.visible).toBe(false);
+    }
+    renderer.dispose();
+  });
+
   it('renders authentic native render mint-cyan phosphor glow (G > B > R) calibrated above LIVE bloom threshold (2.55) without white blowout', () => {
     const scene = new THREE.Scene();
     const renderer = new ProjectileTrailRenderer(scene);
     const camNear = new THREE.Vector3(0, 0.5, 0);
 
-    const p17 = makeProjectile({ id: 10, ammoType: '17mm', position: { x: 1.5, y: 0, z: 0.5 } });
+    const p17 = makeProjectile({ id: 10, caliberMm: 17, position: { x: 1.5, y: 0, z: 0.5 } });
     const p42 = makeProjectile({
       id: 11,
-      ammoType: '42mm',
+      caliberMm: 42,
       position: { x: 1.8, y: 0, z: 0.5 },
       velocity: { x: 15, y: 0, z: 0 },
     });
@@ -269,7 +377,7 @@ describe('ProjectileTrailRenderer', () => {
     const speed = Math.hypot(velMj.x, velMj.y, velMj.z);
     const expectedDir = mujocoDirToThree(velMj).normalize();
 
-    // Frame 1 (birth): ~0.374m uniform capsule streak right out of muzzle, flush with ball radius
+    // First observed after 50 ms in flight. The full shutter fits behind this ball.
     const p1 = makeProjectile({ id: 21, position: { x: 2.0, y: 1.0, z: 0.6 }, velocity: velMj });
     renderer.update([p1], camPos, 1000);
 
@@ -280,15 +388,13 @@ describe('ProjectileTrailRenderer', () => {
     const streakAxis = new THREE.Vector3(0, 1, 0).applyQuaternion(streak1.quat).normalize();
     expect(streakAxis.dot(expectedDir)).toBeGreaterThan(0.9999);
     expect(streak1.scale.x).toBeCloseTo(ball1.scale.x, 5);
-    expect(streak1.scale.y).toBeCloseTo(speed / 60, 3);
-    expect(streak1.scale.y).toBeGreaterThanOrEqual(STREAK_MIN_LENGTH_M);
-    expect(streak1.scale.y).toBeLessThanOrEqual(STREAK_MAX_LENGTH_M);
+    expect(streak1.scale.y).toBeCloseTo(speed * .01, 3);
 
     const streakCol1 = readInstanceColor(renderer.streakMesh, 0);
-    expect(streakCol1.g).toBeCloseTo(STREAK_EMISSIVE_PEAK_17MM, 2);
+    expect(streakCol1.g).toBeCloseTo(PHOSPHOR_TRAIL_PEAK, 2);
     expect(streakCol1.b).toBeGreaterThan(streakCol1.r * 3.0);
 
-    // Capture spawn muzzle point from Frame 1 tail
+    // Save the first observed tail position.
     const head1 = mujocoPosToThree(p1.position);
     const spawnPos = head1.clone().addScaledVector(expectedDir, -streak1.scale.y);
 
@@ -328,12 +434,6 @@ describe('ProjectileTrailRenderer', () => {
     const tail3 = streak3.pos.clone().addScaledVector(dirBounce, -streak3.scale.y);
     expect(tail3.clone().sub(bouncePos).dot(dirBounce)).toBeGreaterThanOrEqual(-1e-4);
 
-    // Pure helper clamping checks
-    expect(computeStreakLengthM(1.2, 0.02, 1.0)).toBe(0);
-    expect(computeStreakLengthM(2.0, 0.03, 1.0)).toBeCloseTo(STREAK_MIN_LENGTH_M, 5);
-    expect(computeStreakLengthM(50.0, 0.8, 5.0)).toBeCloseTo(STREAK_MAX_LENGTH_M, 5);
-    expect(computeStreakLengthM(24.0, 0.4, 0.12)).toBeCloseTo(0.12, 5);
-
     // Verify capsule plateau texture: smooth feather at tail tip (alpha=0), solid high-opacity bar mid-body (>= 220), full head (255)
     const texData = streakMat.map!.image.data as Uint8Array;
     const midIdx = Math.floor(texData.length / 8) * 4;
@@ -341,11 +441,11 @@ describe('ProjectileTrailRenderer', () => {
     expect(texData[midIdx + 3]).toBeGreaterThanOrEqual(220);
     expect(texData[texData.length - 1]).toBe(255);
 
-    // FPV near-camera guard: CAMERA_NEAR_MARGIN_M = 0.055 keeps shots ahead of lens without
-    // zeroing close-range tunnel_sentry frame-0 streaks (muzzle 0.070m ahead of FPV camera),
-    // while a perpendicular shot passing 5m away is NOT falsely clipped.
-    expect(CAMERA_NEAR_MARGIN_M).toBeCloseTo(0.055, 6);
+    // Clip in-flight shots approaching the lens without cutting a distant crossing shot.
     const fpvCam = new THREE.Vector3(0, 0.5, 0);
+    const lens = new THREE.PerspectiveCamera(51, 1.6, .055, 300);
+    lens.position.copy(fpvCam);
+    lens.lookAt(1, .5, 0);
     const nearShot = makeProjectile({
       id: 77,
       position: { x: 0.22, y: 0.0, z: 0.45 }, // 0.22m ahead of lens along +X
@@ -353,24 +453,23 @@ describe('ProjectileTrailRenderer', () => {
     });
     const sentryMuzzleShot = makeProjectile({
       id: 79,
-      position: { x: 0.07, y: 0.0, z: 0.48 }, // tunnel_sentry muzzle 0.070m ahead of FPV lens at high FPS
+      position: { x: 0.07, y: 0.0, z: 0.48 },
       velocity: { x: 24.0, y: 0.0, z: 0.0 },
     });
     const distantCrossShot = makeProjectile({
       id: 78,
-      position: { x: 0.05, y: 5.0, z: 0.5 }, // 5m laterally away, small X projection
+      position: { x: 5, y: 5.0, z: 0.5 },
       velocity: { x: 24.0, y: 0.0, z: 0.0 },
     });
-    renderer.update([nearShot, sentryMuzzleShot, distantCrossShot], fpvCam, 1100);
+    renderer.update([nearShot, sentryMuzzleShot, distantCrossShot], fpvCam, 1100, undefined, lens);
     expect(renderer.activeStreakCount).toBe(3);
     expect(renderer.streakMesh.count).toBe(MAX_ACTIVE_INSTANCES);
     const nearStreak = decomposeInstance(renderer.streakMesh, 0);
     const sentryStreak = decomposeInstance(renderer.streakMesh, 1);
     const farStreak = decomposeInstance(renderer.streakMesh, 2);
-    expect(nearStreak.scale.y).toBeCloseTo(0.22 - CAMERA_NEAR_MARGIN_M, 3); // tail clamped >= 0.055m ahead of lens
-    expect(sentryStreak.scale.y).toBeCloseTo(0.07 - CAMERA_NEAR_MARGIN_M, 3); // frame-0 streak > 0 (0.015m)
-    expect(sentryStreak.scale.y).toBeGreaterThan(0.01);
-    expect(farStreak.scale.y).toBeCloseTo(24.0 / 60, 3); // distant cross-shot keeps full 0.40m capsule
+    expect(nearStreak.scale.y).toBeCloseTo((0.22 - lens.near) * .05 / lens.near, 3);
+    expect(sentryStreak.scale.y).toBeCloseTo((0.07 - lens.near) * .02 / lens.near, 3);
+    expect(farStreak.scale.y).toBeCloseTo(.24 * 5 / (5 - .24), 3);
 
     renderer.dispose();
   });
@@ -440,11 +539,8 @@ describe('ProjectileTrailRenderer', () => {
     const renderer = new ProjectileTrailRenderer(scene);
     const camPos = new THREE.Vector3(0, 0.6, 0);
 
-    // Detection works across ammoType, explicit caliberMm, and physical radiusM >= 0.015 (airborne & resting)
-    expect(isHeavy42mmProjectile(makeProjectile({ ammoType: '17mm' }))).toBe(false);
-    expect(isHeavy42mmProjectile(makeProjectile({ ammoType: '42mm' }))).toBe(true);
-    expect(isHeavy42mmProjectile(makeProjectile({ ammoType: '17mm', caliberMm: 42 }))).toBe(true);
-    expect(isHeavy42mmProjectile(makeProjectile({ ammoType: '17mm', radiusM: 0.02125 }))).toBe(true);
+    expect(isHeavy42mmProjectile(makeProjectile({ caliberMm: 17 }))).toBe(false);
+    expect(isHeavy42mmProjectile(makeProjectile({ caliberMm: 42 }))).toBe(true);
 
     // 42mm matte-satin white dimpled golf-ball TPE PBR materials (both airborne & resting)
     const heavyFlyMat = renderer.heavyFlyingBallMesh.material as THREE.MeshStandardMaterial;
@@ -457,8 +553,8 @@ describe('ProjectileTrailRenderer', () => {
     expect(heavyRestMat.roughness).toBeCloseTo(HEAVY_42MM_RESTING_ROUGHNESS, 3);
     expect(heavyFlyMat.metalness).toBeCloseTo(HEAVY_42MM_METALNESS, 3);
     expect(heavyRestMat.metalness).toBeCloseTo(HEAVY_42MM_METALNESS, 3);
-    expect(heavyFlyMat.emissiveIntensity).toBeCloseTo(FLYING_EMISSIVE_PEAK_42MM, 3);
-    expect(heavyRestMat.emissiveIntensity).toBeCloseTo(HEAVY_42MM_RESTING_EMISSIVE_INTENSITY, 3);
+    expect(heavyFlyMat.emissiveIntensity).toBe(0);
+    expect(heavyRestMat.emissiveIntensity).toBe(0);
 
     // Zero bloom blowout on both airborne & resting 42mm white golf balls (and no neon green cast)
     expect(
@@ -508,16 +604,16 @@ describe('ProjectileTrailRenderer', () => {
     // Restrained cool-silver-white flight trail material (NormalBlending, translucent, sub-bloom)
     expect(heavyStreakMat.blending).toBe(THREE.NormalBlending);
     expect(heavyStreakMat.transparent).toBe(true);
-    expect(heavyStreakMat.opacity).toBeCloseTo(HEAVY_42MM_STREAK_OPACITY, 3);
+    expect(heavyStreakMat.opacity).toBeCloseTo(STREAK_OPACITY, 3);
 
     // Mixed live frame: 1 flying 17mm + 1 resting 17mm + 2 flying 42mm + 2 resting 42mm
     const mixed: RenderProjectileState[] = [
-      makeProjectile({ id: 1, ammoType: '17mm', position: { x: 1.5, y: 0, z: 0.6 }, velocity: { x: 24, y: 0, z: 0 } }),
-      makeProjectile({ id: 2, ammoType: '17mm', position: { x: 1.8, y: 0.2, z: 0.0085 }, velocity: { x: 0, y: 0, z: 0 }, isResting: true }),
-      makeProjectile({ id: 3, ammoType: '42mm', caliberMm: 42, radiusM: 0.02125, position: { x: 1.6, y: -0.2, z: 0.6 }, velocity: { x: 15.5, y: 0, z: 0 } }),
-      makeProjectile({ id: 4, ammoType: '42mm', caliberMm: 42, radiusM: 0.02125, position: { x: 2.0, y: 0.1, z: 0.55 }, velocity: { x: 14.0, y: 0, z: 0 } }),
-      makeProjectile({ id: 5, ammoType: '42mm', caliberMm: 42, radiusM: 0.02125, position: { x: 1.2, y: 0.3, z: 0.02125 }, velocity: { x: 0, y: 0, z: 0 }, isResting: true }),
-      makeProjectile({ id: 6, ammoType: '42mm', caliberMm: 42, radiusM: 0.02125, position: { x: 1.4, y: -0.3, z: 0.02125 }, velocity: { x: 0, y: 0, z: 0 }, isResting: true }),
+      makeProjectile({ id: 1, caliberMm: 17, position: { x: 1.5, y: 0, z: 0.6 }, velocity: { x: 24, y: 0, z: 0 } }),
+      makeProjectile({ id: 2, caliberMm: 17, position: { x: 1.8, y: 0.2, z: 0.0085 }, velocity: { x: 0, y: 0, z: 0 }, isResting: true }),
+      makeProjectile({ id: 3, caliberMm: 42, position: { x: 1.6, y: -0.2, z: 0.6 }, velocity: { x: 15.5, y: 0, z: 0 } }),
+      makeProjectile({ id: 4, caliberMm: 42, position: { x: 2.0, y: 0.1, z: 0.55 }, velocity: { x: 14.0, y: 0, z: 0 } }),
+      makeProjectile({ id: 5, caliberMm: 42, position: { x: 1.2, y: 0.3, z: 0.02125 }, velocity: { x: 0, y: 0, z: 0 }, isResting: true }),
+      makeProjectile({ id: 6, caliberMm: 42, position: { x: 1.4, y: -0.3, z: 0.02125 }, velocity: { x: 0, y: 0, z: 0 }, isResting: true }),
     ];
 
     const heavyFlyMatBuf = renderer.heavyFlyingBallMesh.instanceMatrix.array;
@@ -545,14 +641,14 @@ describe('ProjectileTrailRenderer', () => {
     expect(fly42.scale.x).toBeCloseTo(RADIUS_42MM_M, 5);
     expect(rest42.scale.x).toBeCloseTo(RADIUS_42MM_M, 5);
     expect(streak42.scale.x).toBeCloseTo(RADIUS_42MM_M * HEAVY_42MM_STREAK_RADIUS_SCALE, 5);
-    expect(streak42.scale.y).toBeGreaterThanOrEqual(STREAK_MIN_LENGTH_M);
+    expect(streak42.scale.y).toBeGreaterThan(0);
 
     // Cool-silver-white streak color: neutral-cool (B >= G >= R, strictly below default bloom threshold 1.85)
     const streakCol42 = readInstanceColor(renderer.heavyStreakMesh, 0);
     expect(streakCol42.b).toBeGreaterThanOrEqual(streakCol42.g);
     expect(streakCol42.g).toBeGreaterThanOrEqual(streakCol42.r);
     expect(streakCol42.r / streakCol42.b).toBeCloseTo(HEAVY_42MM_TRAIL_CHROMA_RGB[0] / HEAVY_42MM_TRAIL_CHROMA_RGB[2], 3);
-    expect(Math.max(streakCol42.r, streakCol42.g, streakCol42.b)).toBeLessThanOrEqual(STREAK_EMISSIVE_PEAK_42MM + 0.01);
+    expect(Math.max(streakCol42.r, streakCol42.g, streakCol42.b)).toBeLessThanOrEqual(WHITE_TRAIL_PEAK + 0.01);
     expect(computePeakBloomExcess(streakCol42.r, streakCol42.g, streakCol42.b, DEFAULT_BLOOM_THRESHOLD)).toEqual([0, 0, 0]);
     expect(computePeakBloomExcess(streakCol42.r, streakCol42.g, streakCol42.b, LIVE_BLOOM_THRESHOLD_REF)).toEqual([0, 0, 0]);
 
@@ -575,9 +671,7 @@ describe('ProjectileTrailRenderer', () => {
       [
         makeProjectile({
           id: 99,
-          ammoType: '42mm',
           caliberMm: 42,
-          radiusM: 0.02125,
           position: { x: 3.0, y: 0, z: 0.8 },
           velocity: { x: 16.0, y: 0, z: 0 },
         }),
@@ -593,9 +687,7 @@ describe('ProjectileTrailRenderer', () => {
       [
         makeProjectile({
           id: 99,
-          ammoType: '42mm',
           caliberMm: 42,
-          radiusM: 0.02125,
           position: { x: 3.0 - 0.0636, y: 0, z: 0.8 + 0.0636 },
           velocity: { x: -5.66, y: 0, z: 5.66 },
         }),
@@ -614,9 +706,7 @@ describe('ProjectileTrailRenderer', () => {
       [
         makeProjectile({
           id: 99,
-          ammoType: '42mm',
           caliberMm: 42,
-          radiusM: 0.02125,
           position: { x: 2.2, y: 0, z: 0.02125 },
           velocity: { x: 0, y: 0, z: 0 },
           isResting: true,
@@ -742,7 +832,7 @@ describe('ProjectileTrailRenderer', () => {
     expect(pr.heavyFlyingBallMesh.count).toBe(MAX_HEAVY_ACTIVE_INSTANCES);
     expect(pr.heavyRestingBallMesh.count).toBe(MAX_HEAVY_RESTING_INSTANCES);
     expect(pr.heavyStreakMesh.count).toBe(MAX_HEAVY_ACTIVE_INSTANCES);
-    expect(pr.group.children.length).toBe(6);
+    expect(pr.group.children.length).toBe(8);
 
     mgr.dispose();
     expect(scene.getObjectByName('ProjectilesRoot')).toBeUndefined();

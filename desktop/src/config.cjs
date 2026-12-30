@@ -2,14 +2,17 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { linuxPrimeEnv } = require('./linux-gpu.cjs');
+
+function defaultGpuPreference(platform) {
+  return platform === 'linux' ? 'auto' : 'high-performance';
+}
 
 const DEFAULT_DESKTOP_CONFIG = {
   version: 1,
-  gpuPreference: 'high-performance', // 'auto' | 'high-performance' | 'low-power'
-  selectedAdapterId: null,
-  cachedGpuAdapters: [],
+  gpuPreference: defaultGpuPreference(process.platform),
+  webGpuRecovery: null,
   windowBounds: { width: 1440, height: 900 },
-  lastEnginePort: 18740,
 };
 
 const MANAGED_GPU_ENV_KEYS = Object.freeze([
@@ -18,6 +21,8 @@ const MANAGED_GPU_ENV_KEYS = Object.freeze([
   'DRI_PRIME',
   '__NV_PRIME_RENDER_OFFLOAD',
   '__GLX_VENDOR_LIBRARY_NAME',
+  '__NV_PRIME_RENDER_OFFLOAD_PROVIDER',
+  '__VK_LAYER_NV_optimus',
 ]);
 
 function resolveDotnetExecutable(repoRoot, resourcesPath, platform = process.platform) {
@@ -46,7 +51,6 @@ function parseCliArgs(argv) {
     cacheDir: null,
     url: null,
     enginePath: null,
-    enginePort: null,
     noEngine: false,
     headless: false,
     headlessCheck: false,
@@ -107,15 +111,6 @@ function parseCliArgs(argv) {
     if (arg.startsWith('--engine-path=')) {
       result.enginePath = path.resolve(arg.slice('--engine-path='.length));
       continue;
-    }
-    if (arg === '--engine-port' && argv[i + 1]) {
-      const p = Number(argv[++i]);
-      if (Number.isInteger(p) && p >= 0 && p <= 65535) result.enginePort = p;
-      continue;
-    }
-    if (arg.startsWith('--engine-port=')) {
-      const p = Number(arg.slice('--engine-port='.length));
-      if (Number.isInteger(p) && p >= 0 && p <= 65535) result.enginePort = p;
     }
   }
 
@@ -197,11 +192,11 @@ function parseEngineListeningPort(line) {
   return Number.isInteger(port) && port > 0 && port <= 65535 ? port : null;
 }
 
-function normalizeGpuPreference(value) {
+function normalizeGpuPreference(value, platform = process.platform) {
   if (value === 'high-performance' || value === 'low-power' || value === 'auto') {
     return value;
   }
-  return DEFAULT_DESKTOP_CONFIG.gpuPreference;
+  return defaultGpuPreference(platform);
 }
 
 function buildGpuChromiumSwitches(gpuPreference) {
@@ -215,18 +210,13 @@ function buildGpuChromiumSwitches(gpuPreference) {
   return [];
 }
 
-function buildGpuEnv(gpuPreference, platform = process.platform) {
-  const pref = normalizeGpuPreference(gpuPreference);
-  const env = {};
+function buildGpuEnv(gpuPreference, platform = process.platform, linuxGpu) {
+  const pref = normalizeGpuPreference(gpuPreference, platform);
   if (platform === 'linux') {
-    if (pref === 'high-performance') {
-      env.DRI_PRIME = '1';
-      env.__NV_PRIME_RENDER_OFFLOAD = '1';
-      env.__GLX_VENDOR_LIBRARY_NAME = 'nvidia';
-    } else if (pref === 'low-power') {
-      env.DRI_PRIME = '0';
-    }
-  } else if (platform === 'win32') {
+    return pref === 'high-performance' ? linuxPrimeEnv(linuxGpu) : {};
+  }
+  const env = {};
+  if (platform === 'win32') {
     if (pref === 'high-performance') {
       env.SHIM_MCCOMPAT = '0x800000001';
       env.DXGI_GPU_PREFERENCE = 'high-performance';
@@ -237,165 +227,33 @@ function buildGpuEnv(gpuPreference, platform = process.platform) {
   return env;
 }
 
-/**
- * Deletes every managed GPU env key from `targetEnv` first, then applies
- * `buildGpuEnv(gpuPreference, platform)` unconditionally so stale values never
- * leak across `app.relaunch()`.
- */
-function applyGpuEnv(targetEnv, gpuPreference, platform = process.platform) {
-  const env = targetEnv && typeof targetEnv === 'object' ? targetEnv : {};
-  for (const key of MANAGED_GPU_ENV_KEYS) {
-    delete env[key];
-  }
-  const applied = buildGpuEnv(gpuPreference, platform);
-  for (const [key, value] of Object.entries(applied)) {
-    env[key] = value;
-  }
+function applyGpuEnv(targetEnv, gpuPreference, platform = process.platform, linuxGpu) {
+  for (const key of MANAGED_GPU_ENV_KEYS) delete targetEnv[key];
+  const applied = buildGpuEnv(gpuPreference, platform, linuxGpu);
+  Object.assign(targetEnv, applied);
   return applied;
 }
 
-/**
- * Derives the effective GPU preference from `selectedAdapterId` when it matches
- * an enumerated/cached adapter kind ('discrete' -> 'high-performance',
- * 'integrated' -> 'low-power'), falling back to `config.gpuPreference`.
- */
-function resolveEffectiveGpuPreference(config, adapters = null) {
-  const cfg = config && typeof config === 'object' ? config : {};
-  const fallbackPref = normalizeGpuPreference(cfg.gpuPreference);
-  const selectedId =
-    typeof cfg.selectedAdapterId === 'string' && cfg.selectedAdapterId.trim()
-      ? cfg.selectedAdapterId.trim()
-      : null;
-  if (!selectedId) {
-    return fallbackPref;
-  }
-
-  const candidateAdapters = Array.isArray(adapters)
-    ? adapters
-    : Array.isArray(cfg.cachedGpuAdapters)
-      ? cfg.cachedGpuAdapters
-      : [];
-
-  const matched = candidateAdapters.find((adapter) => adapter && adapter.id === selectedId);
-  if (matched) {
-    if (matched.kind === 'discrete') return 'high-performance';
-    if (matched.kind === 'integrated') return 'low-power';
-  }
-  return fallbackPref;
-}
-
-function classifyGpuKind(vendorId, name) {
-  const lower = String(name || '').toLowerCase();
-  if (lower.includes('swiftshader') || lower.includes('llvmpipe') || lower.includes('warp') || lower.includes('basic render')) {
-    return 'software';
-  }
-  if (
-    vendorId === 0x10de || // NVIDIA
-    lower.includes('nvidia') ||
-    lower.includes('geforce') ||
-    lower.includes('rtx') ||
-    lower.includes('radeon rx') ||
-    lower.includes('arc a') ||
-    lower.includes('arc b')
-  ) {
-    return 'discrete';
-  }
-  if (
-    vendorId === 0x8086 || // Intel
-    lower.includes('intel') ||
-    lower.includes('uhd') ||
-    lower.includes('iris') ||
-    lower.includes('radeon graphics') ||
-    lower.includes('vega')
-  ) {
-    return 'integrated';
-  }
-  return 'unknown';
-}
-
-function normalizeVendorName(vendorId, vendorString) {
-  if (vendorString && String(vendorString).trim()) return String(vendorString).trim();
-  if (vendorId === 0x10de) return 'NVIDIA';
-  if (vendorId === 0x1002 || vendorId === 0x1022) return 'AMD';
-  if (vendorId === 0x8086) return 'Intel';
-  if (vendorId === 0x1414) return 'Microsoft';
-  return 'Unknown';
-}
-
-function normalizeGpuAdapters(gpuInfo) {
-  const list = [];
-  const devices = gpuInfo && Array.isArray(gpuInfo.gpuDevice) ? gpuInfo.gpuDevice : [];
-  const aux = gpuInfo && gpuInfo.auxAttributes ? gpuInfo.auxAttributes : {};
-
-  devices.forEach((dev, index) => {
-    const vendorId = typeof dev.vendorId === 'number' ? dev.vendorId : 0;
-    const deviceId = typeof dev.deviceId === 'number' ? dev.deviceId : index;
-    const id = `${vendorId.toString(16).padStart(4, '0')}:${deviceId.toString(16).padStart(4, '0')}:${index}`;
-    const name =
-      (dev.deviceString && String(dev.deviceString).trim()) ||
-      (index === 0 && aux.glRenderer ? String(aux.glRenderer) : `GPU Adapter #${index}`);
-    list.push({
-      id,
-      name,
-      vendor: normalizeVendorName(vendorId, dev.vendorString),
-      kind: classifyGpuKind(vendorId, name),
-      isActive: Boolean(dev.active || (devices.length === 1 && index === 0)),
-    });
-  });
-
-  if (list.length === 0 && aux.glRenderer) {
-    list.push({
-      id: 'default:0000:0',
-      name: String(aux.glRenderer),
-      vendor: normalizeVendorName(0, aux.glVendor),
-      kind: classifyGpuKind(0, aux.glRenderer),
-      isActive: true,
-    });
-  }
-  return list;
-}
-
-function sanitizeCachedGpuAdapters(rawAdapters) {
-  if (!Array.isArray(rawAdapters)) return [];
-  const result = [];
-  for (const item of rawAdapters) {
-    if (!item || typeof item !== 'object') continue;
-    const id = typeof item.id === 'string' ? item.id.trim() : '';
-    if (!id) continue;
-    const kind =
-      item.kind === 'discrete' ||
-      item.kind === 'integrated' ||
-      item.kind === 'software' ||
-      item.kind === 'unknown'
-        ? item.kind
-        : 'unknown';
-    result.push({
-      id,
-      name: typeof item.name === 'string' ? item.name : id,
-      vendor: typeof item.vendor === 'string' ? item.vendor : 'Unknown',
-      kind,
-      isActive: Boolean(item.isActive),
-    });
-  }
-  return result;
+// Native render selects its own hardware by LUID, UUID or registry ID.
+function engineEnvironment(source) {
+  const env = { ...source };
+  applyGpuEnv(env, 'auto');
+  return env;
 }
 
 function getConfigFilePath(configDir) {
   return path.join(configDir, 'desktop-config.json');
 }
 
-function loadDesktopConfig(configDir) {
+function loadDesktopConfig(configDir, platform = process.platform) {
   const filePath = getConfigFilePath(configDir);
   try {
     const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     return {
       version: 1,
-      gpuPreference: normalizeGpuPreference(raw.gpuPreference),
-      selectedAdapterId:
-        typeof raw.selectedAdapterId === 'string' && raw.selectedAdapterId.trim()
-          ? raw.selectedAdapterId.trim()
-          : null,
-      cachedGpuAdapters: sanitizeCachedGpuAdapters(raw.cachedGpuAdapters),
+      gpuPreference: normalizeGpuPreference(raw.gpuPreference, platform),
+      webGpuRecovery: ['gpu-crash', 'renderer-crash', 'interrupted'].includes(raw.webGpuRecovery)
+        ? raw.webGpuRecovery : null,
       windowBounds: {
         width:
           raw.windowBounds && Number.isFinite(raw.windowBounds.width)
@@ -406,15 +264,11 @@ function loadDesktopConfig(configDir) {
             ? Math.max(540, Math.round(raw.windowBounds.height))
             : DEFAULT_DESKTOP_CONFIG.windowBounds.height,
       },
-      lastEnginePort:
-        Number.isInteger(raw.lastEnginePort) && raw.lastEnginePort > 0 && raw.lastEnginePort <= 65535
-          ? raw.lastEnginePort
-          : DEFAULT_DESKTOP_CONFIG.lastEnginePort,
     };
   } catch {
     return {
       ...DEFAULT_DESKTOP_CONFIG,
-      cachedGpuAdapters: [],
+      gpuPreference: defaultGpuPreference(platform),
       windowBounds: { ...DEFAULT_DESKTOP_CONFIG.windowBounds },
     };
   }
@@ -476,8 +330,7 @@ module.exports = {
   buildGpuChromiumSwitches,
   buildGpuEnv,
   applyGpuEnv,
-  resolveEffectiveGpuPreference,
-  normalizeGpuAdapters,
+  engineEnvironment,
   loadDesktopConfig,
   saveDesktopConfig,
   resolveWindowIconPath,

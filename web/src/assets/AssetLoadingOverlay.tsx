@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { AlertTriangle, CheckCircle2, Download, Loader2, RefreshCw, X } from 'lucide-react';
 import type { AssetLoadProgress } from '@/contracts';
-import { formatBytes, formatSpeed } from './format';
+import { formatBytes, formatFileProgress, formatSpeed } from './format';
 
 export interface AssetLoadingOverlayProps {
   progress: AssetLoadProgress | null;
@@ -48,6 +48,7 @@ export function AssetLoadingOverlay({
   const hasError = Boolean(progress.error);
   const transferredText = `${formatBytes(progress.downloadedBytes)} / ${formatBytes(progress.totalBytes)}`;
   const speedText = formatSpeed(progress.speedBytesPerSec);
+  const fileProgress = formatFileProgress(progress);
 
   if (progress.isBlocking) {
     return (
@@ -107,23 +108,14 @@ export function AssetLoadingOverlay({
               </span>
             </div>
 
-            {/* Active file and cache hit stats */}
+            {/* Active file and verified file count */}
             <div className="flex items-center justify-between gap-3 text-[11px] font-mono text-slate-400 pt-1 border-t border-slate-800/80">
               <span className="truncate flex-1" title={progress.currentFile}>
                 {progress.currentFile || (hasError ? '加载中断' : '校验资源哈希…')}
               </span>
-              <span className="shrink-0 flex items-center gap-2">
-                <span className="inline-flex items-center gap-1 text-emerald-400/90">
-                  <CheckCircle2 className="w-3 h-3" />
-                  缓存 {progress.cachedFileCount}/{progress.totalFileCount}
-                </span>
-                {progress.updatedFileCount > 0 && (
-                  <span className="inline-flex items-center gap-1 text-amber-400">
-                    <Download className="w-3 h-3" />
-                    更新 {progress.updatedFileCount}
-                  </span>
-                )}
-              </span>
+              {fileProgress && (
+                <span data-asset-file-progress className="shrink-0 tabular-nums text-emerald-400/90">{fileProgress}</span>
+              )}
             </div>
           </div>
 
@@ -178,6 +170,7 @@ export function AssetLoadingOverlay({
     /\.[a-z0-9]{1,8}(?:[?#].*)?$/i.test(rawCurrentFile);
   const displayFilePath = (() => {
     if (!looksLikeFilePath) return rawCurrentFile;
+    if (!isNetworkTransfer && fileProgress) return '';
     if (/^https?:\/\//i.test(rawCurrentFile)) {
       try {
         const cleanPathname = new URL(rawCurrentFile).pathname.replace(/^\/+/, '');
@@ -238,9 +231,9 @@ export function AssetLoadingOverlay({
         />
       </div>
 
-      {(isNetworkTransfer || displayFilePath) && !hasError && (
+      {(isNetworkTransfer || displayFilePath || fileProgress) && !hasError && (
         <div className="mt-2 flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
-          <span className="truncate" title={displayFilePath || progress.currentFile || undefined}>
+          <span className="min-w-0 flex-1 truncate" title={displayFilePath || undefined}>
             {isNetworkTransfer
               ? displayFilePath
                 ? `${transferredText} · ${displayFilePath}`
@@ -248,6 +241,7 @@ export function AssetLoadingOverlay({
               : displayFilePath}
           </span>
           {showSpeed && <span className="shrink-0 text-sky-300/90 tabular-nums">{speedText}</span>}
+          {fileProgress && <span data-asset-file-progress className="shrink-0 tabular-nums">{fileProgress}</span>}
         </div>
       )}
 

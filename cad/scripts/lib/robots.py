@@ -8,25 +8,23 @@ import shutil
 import struct
 import xml.etree.ElementTree as ET
 
-import meshoptimizer
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
+from .robot_hardware import FINISHES, STRUCTURAL
+from .robot_parts import classify_link
+
 
 ROOT = Path(__file__).resolve().parents[3] / 'assets' / 'robots'
 # Linear sRGB, roughness and metallic. The renderer can override plate and cnc locally.
 MATERIALS = {
-    'plate': ((.032, .036, .043), .38, .15),
-    'cnc': ((.056, .065, .078), .48, .79),
-    'armor_body': ((.021, .024, .030), .68, .05),
+    **STRUCTURAL,
+    **FINISHES,
     'armor_led': ((1., .05, .04), .22, 0.),
-    'led_housing': ((.015, .018, .024), .51, .09),
     'health_bar': ((.085, .085, .09), .33, 0.),
     'aux_led': ((.085, .085, .09), .33, 0.),
-    'rubber': ((.018, .020, .025), .84, 0.),
-    'motor': ((.12, .138, .153), .34, .83),
     'sticker': ((1., 1., 1.), .65, 0.),
 }
 
@@ -92,7 +90,7 @@ def import_mjcf(source, xml, template, profile):
         if mesh is None or assets.find(f"mesh[@name='{mesh_name}']") is not None:
             continue
         from trimesh.convex import convex_hull
-        vertices = [points for _, points, _ in read_msh(source, name, None)]
+        vertices = [points for _, points, _ in read_msh(source, name)]
         if not vertices:
             raise ValueError(f'Missing visual mesh for collision hull {name}')
         convex_hull(np.vstack(vertices)).export(asset_path(out, mesh.get('file')))
@@ -131,7 +129,7 @@ def import_urdf(source, target, physics):
     return visual
 
 
-def read_dae(path, name):
+def read_dae(path, *, armor, wheel):
     root = ET.parse(path)
     if root.findtext('.//{*}up_axis') != 'Z_UP':
         raise ValueError(f'Expected Z-up source in {path}')
@@ -155,40 +153,21 @@ def read_dae(path, name):
         stride = 1 + max(int(el.get('offset')) for el in sub.findall('{*}input'))
         indices = np.fromstring(sub.find('{*}p').text, dtype='<u4', sep=' ')
         faces = indices.reshape(-1, 3, stride)[:, :, 0]
-        if name == 'base_link' and material == 5:
-            group = 'armor_body'
-        elif 'wheel' in name and material == 1:
-            group = 'rubber'
-        elif material in ((11, 16) if name == 'base_link' else (3, 5)):
-            group = 'plate'
-        elif 'drive_crank' in name or 'wheel' in name:
-            group = 'motor'
-        else:
-            group = 'cnc'
-        yield group, vertices, faces
+        # Source colours identify the purchased sleeves. Structural materials
+        # and motors are assigned later per connected solid across the whole link.
+        hint = 'armor_body' if armor and material == 5 else 'rubber' if wheel and material == 1 else 'structural'
+        yield hint, vertices, faces
 
 
-def read_msh(source, name, rear_link):
+def read_msh(source, name, *, armor=False, wheel=False):
     for path in sorted((source / 'meshes/visual').glob(name + '_vis_*.msh')):
         raw = path.read_bytes()
         nv, nn, nt, nf = struct.unpack_from('<4i', raw)
         pos = np.frombuffer(raw, '<f4', nv * 3, 16).reshape(-1, 3)
         faces = np.frombuffer(raw, '<u4', nf * 3, 16 + 12 * (nv + nn) + 8 * nt).reshape(-1, 3)
-        extent = np.sort(np.ptp(pos, axis=0))
         index = int(path.stem.split('_')[-1])
-        if name in ('base_link', rear_link) and index == 0:
-            group = 'armor_body'
-        elif name.startswith('wheel_') and index < 3:
-            group = ('motor', 'rubber', 'cnc')[index]
-        elif extent[0] < .016 and extent[2] > .045:
-            group = 'plate'
-        elif name == 'base_link' and index in (4, 7, 13, 14):
-            group = 'plate'
-        elif .04 < extent[0] < .11 and extent[2] < .16:
-            group = 'motor'
-        else:
-            group = 'cnc'
-        yield group, pos, faces
+        hint = 'armor_body' if armor and index == 0 else 'rubber' if wheel and index == 1 else 'structural'
+        yield hint, pos, faces
 
 
 def read_step(folder, link):
@@ -234,6 +213,7 @@ def smooth_corners(vertices, faces, group):
     """Split the corner graph at boundaries, nonmanifold edges and creases >= 30 degrees."""
     faces = np.ascontiguousarray(faces, dtype='<u4')
     if group not in ('armor_body', 'plate') and len(faces) > 4000:
+        import meshoptimizer
         # A metric error limit protects the silhouette. Keep every material seam locked.
         buf = np.empty(faces.size, dtype='<u4')
         count = meshoptimizer.simplify(
@@ -597,6 +577,8 @@ def build_robot(source: Path, profile_id: str, output: Path | None = None):
         node_index = len(model.gltf['nodes'])
         model.gltf['nodes'].append(node)
         sections = defaultdict(list)
+        wheel = joint is not None and joint.get('name') in profile['kinematics'].get('wheelJoints', [])
+        armor = any(m['parentLink'] == name for m in profile['mounts']['armor'])
         if use_step:
             meshes = list(read_step(source / 'step', name))
             if not meshes and not name.startswith('susp_'):
@@ -608,12 +590,18 @@ def build_robot(source: Path, profile_id: str, output: Path | None = None):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 convex_hull(np.vstack([points for _, points, _ in meshes])).export(path)
         elif use_urdf:
-            meshes = read_dae(visual[name], name)
+            meshes = list(read_dae(visual[name], armor=armor, wheel=wheel))
         else:
-            meshes = read_msh(source, name, rear_led and rear_led['mountLink'])
-        for group, points, faces in meshes:
-            if faces.size:
-                sections[group].append(smooth_corners(points, faces, group))
+            indicator = rear_led and name == rear_led['mountLink']
+            meshes = list(read_msh(source, name, armor=armor or indicator, wheel=wheel))
+        # Split before simplifying: one SolidWorks material may contain a motor,
+        # a plate with axial counterbores, and a bracket with transverse holes.
+        millimetres = [(hint, points.astype(float) * 1000, faces) for hint, points, faces in meshes if faces.size]
+        assigned = classify_link(millimetres, profile, name, authored=use_step, wheel=wheel)
+        for (_, points, faces), groups in zip(millimetres, assigned, strict=True):
+            vertices = (points * .001).astype('<f4')
+            for group, indices in groups.items():
+                sections[group].append(smooth_corners(vertices, faces[indices], group))
         primitives = []
         for group, chunks in sections.items():
             points, normals, indices = zip(*chunks)

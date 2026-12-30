@@ -1,8 +1,10 @@
 import React from 'react';
+import type { SupportedLanguage } from '@/i18n';
 import type { PenaltyScreenState } from './hudTypes';
 
 export interface PenaltyScreenProps {
   penalty: PenaltyScreenState | null;
+  language?: SupportedLanguage;
 }
 
 export interface YellowCardDisplayParts {
@@ -18,11 +20,11 @@ export interface YellowCardDisplayParts {
 }
 
 /**
- * Formats integer Yellow Card countdown seconds (`Math.max(1, Math.ceil(remainingSeconds))`, never decimals).
+ * Use the referee timer precision so accumulated substeps do not add a second.
  */
 export function formatYellowCardCountdownSeconds(remainingSeconds: number): number {
   const safe = Number.isFinite(remainingSeconds) ? remainingSeconds : 0;
-  return Math.max(1, Math.ceil(safe));
+  return Math.max(1, Math.ceil(safe - 1e-8));
 }
 
 /**
@@ -60,7 +62,10 @@ function resolveOffenderIdentity(penalty: PenaltyScreenState): {
 /**
  * Computes exact official `YellowWarningMask` strings (1:1 RoboMaster 2026 client + Manual p.11).
  */
-export function formatYellowCardDisplayParts(penalty: PenaltyScreenState): YellowCardDisplayParts {
+export function formatYellowCardDisplayParts(
+  penalty: PenaltyScreenState, language: SupportedLanguage = 'zh-CN',
+): YellowCardDisplayParts {
+  const en = language === 'en-US';
   const isDual = Boolean(penalty.isDual || penalty.offenderRobotId === 0);
   const { isBlue, slot } = resolveOffenderIdentity(penalty);
   const teamLetter = isBlue ? 'B' : 'R';
@@ -71,15 +76,15 @@ export function formatYellowCardDisplayParts(penalty: PenaltyScreenState): Yello
       : 15;
   const countdownSeconds = formatYellowCardCountdownSeconds(penalty.remainingSeconds);
   const countdownText = `${countdownSeconds}s`;
-  const suffix = '后解除界面遮挡';
+  const suffix = en ? '.' : '后解除界面遮挡';
 
   if (isDual) {
-    const prefix = `双方违规，扣血${penaltyPct}%，`;
+    const prefix = en ? `Both teams lose ${penaltyPct}% HP. Screen clears in ` : `双方违规，扣血${penaltyPct}%，`;
     return {
       isDual: true,
       isBlueOffender: false,
       headline: null,
-      title: '双方黄牌',
+      title: en ? 'Yellow cards for both teams' : '双方黄牌',
       prefix,
       countdownSeconds,
       countdownText,
@@ -88,17 +93,19 @@ export function formatYellowCardDisplayParts(penalty: PenaltyScreenState): Yello
     };
   }
 
-  const headline = `${teamLetter}${slot}违规`;
+  const headline = `${teamLetter}${slot}${en ? ' violation' : '违规'}`;
   const isTeammate = penalty.isTeammateOffender === true || penalty.isOffender === false;
-  const prefix = isTeammate
-    ? `${teamZh}${slot}号机器人违规，队友扣血${penaltyPct}%，`
-    : `${teamZh}${slot}号机器人违规，扣血${penaltyPct}%，`;
+  const prefix = en
+    ? `${isTeammate ? 'Teammates lose' : 'You lose'} ${penaltyPct}% HP. Screen clears in `
+    : isTeammate
+      ? `${teamZh}${slot}号机器人违规，队友扣血${penaltyPct}%，`
+      : `${teamZh}${slot}号机器人违规，扣血${penaltyPct}%，`;
 
   return {
     isDual: false,
     isBlueOffender: isBlue,
     headline,
-    title: '黄牌警告',
+    title: en ? 'Yellow card' : '黄牌警告',
     prefix,
     countdownSeconds,
     countdownText,
@@ -172,16 +179,16 @@ function OfficialCrimsonPenaltyPlaque({
 }
 
 /**
- * Viewport-only Official Penalty Overlay (`z-[8]`, `pointer-events-none`):
- * - Strictly below all HUD layers (`HeatReticleCanvas` z-10, `TopScoreboardBar` / `BottomLeftStatusPanel`
- *   / `HudConsole` / `MinimapOverlay` / right-click referee menus at z-20+) so HUD stays 100% visible & clickable.
+ * ArenaHudRoot removes competition data during a yellow warning. The warning and
+ * respawn surfaces leave pointer handling to the simulator controls and the card itself.
  * - Yellow Card (`YellowWarningMask`): dark crimson vignette over 3D/FPV + floating `${R|B}${slot}违规`
  *   headline (omitted on dual yellow) + 584x144 plaque (`黄牌警告` / `双方黄牌`) + integer countdown.
  * - Red Card (`ServerKillMask`): grayscale-only FPV filter (`backdropFilter: 'grayscale(1)'`, transparent
  *   background with ZERO opaque blackout) + compact 584x144 `罚下` plaque.
  */
-export function PenaltyScreen({ penalty }: PenaltyScreenProps) {
-  if (!penalty) return null;
+export function PenaltyScreen({ penalty, language = 'zh-CN' }: PenaltyScreenProps) {
+  const en = language === 'en-US';
+  if (!penalty || (penalty.kind === 'yellow' && penalty.remainingSeconds <= 0)) return null;
 
   if (penalty.kind === 'red') {
     return (
@@ -197,15 +204,15 @@ export function PenaltyScreen({ penalty }: PenaltyScreenProps) {
         role="alert"
       >
         <div className="flex w-full max-w-[1600px] flex-col items-center px-6">
-          <OfficialCrimsonPenaltyPlaque title="罚下">
-            严重违反规则规定；被处以红牌警告，不可复活
+          <OfficialCrimsonPenaltyPlaque title={en ? 'Ejected' : '罚下'}>
+            {en ? 'Red card for a serious violation. Respawn unavailable.' : '严重违反规则规定；被处以红牌警告，不可复活'}
           </OfficialCrimsonPenaltyPlaque>
         </div>
       </div>
     );
   }
 
-  const parts = formatYellowCardDisplayParts(penalty);
+  const parts = formatYellowCardDisplayParts(penalty, language);
   const offenderTitleColor = parts.isBlueOffender ? '#38B6FF' : '#F03A30';
   const offenderTitleShadow = parts.isBlueOffender
     ? '0 0 20px rgba(56, 182, 255, 0.55)'
@@ -222,7 +229,10 @@ export function PenaltyScreen({ penalty }: PenaltyScreenProps) {
       data-offender-team={parts.isDual ? 'both' : parts.isBlueOffender ? 'blue' : 'red'}
       role="alert"
     >
-      <div className="flex w-full max-w-[1600px] flex-col items-center px-6">
+      <div
+        className="flex w-full max-w-[1600px] flex-col items-center px-6"
+        style={{ scale: 'var(--player-mask-scale, 1)' }}
+      >
         {parts.headline && (
           <div
             className="mb-12 text-center text-[32px] font-black tracking-wide sm:text-[42px]"

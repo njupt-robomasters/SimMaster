@@ -11,11 +11,11 @@ import {
   TEAM_BLUE,
   TEAM_RED,
   WHITE,
-  redrawEnergyRuneFlowArm,
-  redrawEnergyRuneProgressSpine,
+  runeFlowPhase,
+  updateRuneDisplay,
   updateCrystalSleeveStrip,
   updateHpDataStrip,
-  type EnergyRunePatternTextures,
+  type EnergyRunePatterns,
 } from './arenaPropTextures';
 
 export interface ArenaPropHpTracker {
@@ -155,92 +155,52 @@ function resolveTeamRuneVisual(props: RenderPropState, team: 0 | 1): ResolvedTea
 function updateEnergyRuneTarget(
   target: ArenaPropLightTarget,
   teamCol: THREE.Color,
-  sideVis: ResolvedTeamRuneVisual,
-  runePatterns: EnergyRunePatternTextures | null,
-  activeFlowTex: THREE.DataTexture | null,
+  side: ResolvedTeamRuneVisual,
+  patterns: EnergyRunePatterns | null,
+  phase: number,
 ): void {
-  const { material, lightRole, slot } = target;
-  const { active: runeAnyActive, litMask5, lockedMask5, allCompleted: runeAllCompleted, large: runeLarge, progress: runeProgress } = sideVis;
-
-  if (!runeAnyActive) {
-    if (material.emissiveMap !== null) {
-      material.emissiveMap = null;
-      material.needsUpdate = true;
-    }
-    material.emissive.copy(OFF);
-    material.emissiveIntensity = 0;
-    material.color.copy(DIFFUSER_DARK);
-    return;
-  }
-
-  if (lightRole === 1 && slot === 5) {
+  const { material, lightRole, slot, runeDisplay } = target;
+  const { active, litMask5, lockedMask5, allCompleted, large, progress } = side;
+  if (active && lightRole === 1 && slot === 5) {
     material.emissive.copy(teamCol);
-    material.emissiveIntensity = runeAllCompleted ? 7.6 : 5.8;
+    material.emissiveIntensity = allCompleted ? 7.6 : 5.8;
     material.color.copy(teamCol).multiplyScalar(0.14);
     return;
   }
 
   const bit = 1 << Math.min(4, Math.max(0, slot));
-  const isLocked = (lockedMask5 & bit) !== 0;
-  const isLit = (litMask5 & bit) !== 0;
-  const showUnlitLargeProgress =
-    !runeAllCompleted && !isLocked && !isLit && runeLarge && lightRole === 1 && runeProgress > 0 && Boolean(runePatterns && target.hasRunePatternUvs);
-
-  if (runeAllCompleted || isLocked || isLit || showUnlitLargeProgress) {
-    let desiredMap: THREE.Texture | null = null;
-    if (runePatterns && target.hasRunePatternUvs) {
-      if (lightRole === 14) {
-        desiredMap = runeAllCompleted
-          ? runePatterns.completedBullseye
-          : isLocked
-            ? runePatterns.lockedBullseye
-            : runeLarge
-              ? runePatterns.largeBullseye
-              : runePatterns.smallBullseye;
-      } else {
-        desiredMap = runeAllCompleted
-          ? runePatterns.completedArm
-          : isLocked
-            ? runeLarge
-              ? runePatterns.lockedLargeArmTexture
-              : runePatterns.lockedArm
-            : isLit
-              ? activeFlowTex
-              : runePatterns.progressArmTexture;
-      }
-    }
-    if (material.emissiveMap !== desiredMap) {
-      material.emissiveMap = desiredMap;
-      // Preserve WebGPU bind-group refresh whenever swapping between distinct rune state DataTextures
-      // (lit -> locked -> completed -> off). In-place chevron animation uses `flowArmTexture.needsUpdate`
-      // without changing the texture reference, so there is zero per-frame material churn.
-      material.needsUpdate = true;
-    }
-
-    material.emissive.copy(teamCol);
-    material.emissiveIntensity = runeAllCompleted
-      ? lightRole === 14
-        ? 8.0
-        : 7.0
-      : isLocked
-        ? lightRole === 14
-          ? 6.0
-          : 5.4
-        : isLit
-          ? lightRole === 14
-            ? 7.6
-            : 6.8
-          : 6.4;
-    material.color.copy(DIFFUSER_DARK);
-  } else {
-    if (material.emissiveMap !== null) {
-      material.emissiveMap = null;
-      material.needsUpdate = true;
-    }
+  const locked = (lockedMask5 & bit) !== 0;
+  const lit = (litMask5 & bit) !== 0;
+  const bullseye = lightRole === 14;
+  const showProgress = large && !bullseye && progress > 0 && patterns && runeDisplay;
+  material.color.copy(DIFFUSER_DARK);
+  if (!active || !(allCompleted || locked || lit || showProgress)) {
+    // Blanking and reset switch off the emitter without removing its texture.
     material.emissive.copy(OFF);
     material.emissiveIntensity = 0;
-    material.color.copy(DIFFUSER_DARK);
+    return;
   }
+
+  if (patterns && runeDisplay) {
+    const level = THREE.MathUtils.clamp(Math.floor(progress), 0, 5);
+    const spine = large ? patterns.lockedLargeArms[level] : undefined;
+    let pattern: Uint8Array;
+    if (bullseye) {
+      if (allCompleted) pattern = patterns.completedBullseye;
+      else if (locked) pattern = patterns.lockedBullseye;
+      else pattern = large ? patterns.largeBullseye : patterns.smallBullseye;
+    } else if (allCompleted) pattern = patterns.completedArm;
+    else if (locked) pattern = spine ?? patterns.lockedArm;
+    else if (lit) pattern = patterns.flowArms[phase];
+    else pattern = patterns.progressArms[level];
+    const overlay = !bullseye && !allCompleted && !locked && lit ? spine : undefined;
+    updateRuneDisplay(runeDisplay, pattern, patterns.spineOffsets, overlay);
+  }
+  material.emissive.copy(teamCol);
+  if (allCompleted) material.emissiveIntensity = bullseye ? 8.0 : 7.0;
+  else if (locked) material.emissiveIntensity = bullseye ? 6.0 : 5.4;
+  else if (lit) material.emissiveIntensity = bullseye ? 7.6 : 6.8;
+  else material.emissiveIntensity = 6.4;
 }
 
 function updateOutpostBarTarget(
@@ -257,12 +217,7 @@ function updateOutpostBarTarget(
   const ownerTeam: 0 | 1 = owner === 'red' ? 0 : 1;
 
   if (lightRole === 16 && target.hpDataStrip) {
-    const nextTex = updateHpDataStrip(target.hpDataStrip, hpFrac, false, ownerTeam);
-    if (nextTex) {
-      material.emissiveMap = nextTex;
-      // Preserve WebGPU bind-group refresh when swapping vertical HP DataTexture on role 16
-      material.needsUpdate = true;
-    }
+    updateHpDataStrip(target.hpDataStrip, hpFrac, false, ownerTeam);
   }
 
   if (alive) {
@@ -293,12 +248,7 @@ function updateBaseCoreTarget(
   const openGain = THREE.MathUtils.smoothstep(opening, 0.0, 0.10);
 
   if (target.hpDataStrip) {
-    const nextTex = updateHpDataStrip(target.hpDataStrip, hpFrac, true, team);
-    if (nextTex && material.emissiveMap !== nextTex) {
-      material.emissiveMap = nextTex;
-      // Preserve WebGPU bind-group refresh when swapping vertical HP DataTexture on role 3
-      material.needsUpdate = true;
-    }
+    updateHpDataStrip(target.hpDataStrip, hpFrac, true, team);
   }
   if (hpFrac > 0 && openGain > 0.001) {
     // Always tint with saturated team primary (`TEAM_RED` / `TEAM_BLUE`), matching role 2 & 16
@@ -328,12 +278,7 @@ function updateBasePetalTarget(
   const alive = hp > 0;
 
   if (lightRole === 2 && target.hpDataStrip) {
-    const nextTex = updateHpDataStrip(target.hpDataStrip, hpFrac, false, team);
-    if (nextTex) {
-      material.emissiveMap = nextTex;
-      // Preserve WebGPU bind-group refresh when swapping vertical HP DataTexture on role 2
-      material.needsUpdate = true;
-    }
+    updateHpDataStrip(target.hpDataStrip, hpFrac, false, team);
   }
   if (alive) {
     material.emissive.copy(teamCol);
@@ -364,18 +309,7 @@ function updateCrystalSleeveTarget(
   const openGain = THREE.MathUtils.smoothstep(opening, 0.0, 0.14);
 
   if (target.crystalStrip) {
-    const maps = updateCrystalSleeveStrip(target.crystalStrip, hpFrac, opening);
-    if (maps) {
-      const changed =
-        material.emissiveMap !== maps.emissiveTexture ||
-        material.alphaMap !== maps.alphaTexture;
-      material.emissiveMap = maps.emissiveTexture;
-      material.alphaMap = maps.alphaTexture;
-      if (changed) {
-        // Preserve WebGPU bind-group refresh when swapping crystal sleeve DataTextures on role 10
-        material.needsUpdate = true;
-      }
-    }
+    updateCrystalSleeveStrip(target.crystalStrip, hpFrac, opening);
   }
   material.color.copy(CRYSTAL_GLASS_TINT);
   if (hpFrac > 0 && openGain > 0.001) {
@@ -531,7 +465,7 @@ export function updateArenaPropEmissiveMaterials(
   props: RenderPropState,
   timeSec: number,
   hpTracker: ArenaPropHpTracker,
-  runePatterns: EnergyRunePatternTextures | null,
+  runePatterns: EnergyRunePatterns | null,
 ): void {
   if (props.redBaseHp > hpTracker.baseMaxHp || props.blueBaseHp > hpTracker.baseMaxHp) {
     hpTracker.baseMaxHp = Math.max(hpTracker.baseMaxHp, props.redBaseHp, props.blueBaseHp, 10000);
@@ -546,31 +480,13 @@ export function updateArenaPropEmissiveMaterials(
 
   const redRuneVis = resolveTeamRuneVisual(props, 0);
   const blueRuneVis = resolveTeamRuneVisual(props, 1);
-  const primaryFlowSide =
-    redRuneVis.active && !redRuneVis.allCompleted
-      ? redRuneVis
-      : blueRuneVis.active && !blueRuneVis.allCompleted
-        ? blueRuneVis
-        : null;
+  const flowPhase = runeFlowPhase(timeSec);
   const redCoreStage = resolveTechCoreStage(props.redCoreStage);
   const blueCoreStage = resolveTechCoreStage(props.blueCoreStage);
   const redCoreTargetDeg = resolveTechCoreAngleDeg(props.redCoreTargetDeg, 45);
   const blueCoreTargetDeg = resolveTechCoreAngleDeg(props.blueCoreTargetDeg, 45);
   const redCoreRollDeg = resolveTechCoreAngleDeg(props.redCoreJoints?.roll, 0);
   const blueCoreRollDeg = resolveTechCoreAngleDeg(props.blueCoreJoints?.roll, 0);
-
-  if (runePatterns && primaryFlowSide) {
-    redrawEnergyRuneFlowArm(
-      runePatterns,
-      timeSec,
-      primaryFlowSide.large,
-      primaryFlowSide.progress,
-    );
-    if (primaryFlowSide.large) {
-      redrawEnergyRuneProgressSpine(runePatterns, primaryFlowSide.progress);
-    }
-  }
-  const activeFlowTex = runePatterns ? runePatterns.flowArmTexture : null;
 
   for (const target of targets) {
     const { material, lightRole, team } = target;
@@ -582,7 +498,7 @@ export function updateArenaPropEmissiveMaterials(
         teamCol,
         team === 0 ? redRuneVis : blueRuneVis,
         runePatterns,
-        activeFlowTex,
+        flowPhase,
       );
       continue;
     }

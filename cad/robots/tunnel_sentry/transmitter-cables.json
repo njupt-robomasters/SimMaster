@@ -1,0 +1,10 @@
+{
+  "link": "pitch2_link",
+  "diameterMm": 3.5,
+  "bodyInsertionMm": 1.5,
+  "plugInsertionMm": 0.8,
+  "leads": [
+    { "outletMm": [64.78, -127.65, 15.95], "mouthMm": [67.359, -4.104, 15.949] },
+    { "outletMm": [54.78, -127.45, 15.95], "mouthMm": [56.976, -3.905, 15.949] }
+  ]
+}

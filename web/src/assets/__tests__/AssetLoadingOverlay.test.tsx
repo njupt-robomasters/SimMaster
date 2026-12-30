@@ -20,6 +20,7 @@ describe('AssetLoadingOverlay', () => {
       percent: 50,
       speedBytesPerSec: 2.5 * 1024 * 1024,
       cachedFileCount: 12,
+      downloadedFileCount: 3,
       totalFileCount: 26,
       updatedFileCount: 1,
       isBlocking: true,
@@ -35,8 +36,8 @@ describe('AssetLoadingOverlay', () => {
     expect(html).toContain('50%');
     expect(html).toContain('2.5 MB/s');
     expect(html).toContain('i18n/zh-CN.json');
-    expect(html).toContain('缓存 12/26');
-    expect(html).toContain('更新 1');
+    expect(html).toContain('>15/26<');
+    expect(html).not.toContain('缓存');
   });
 
   it('renders Stage 2 non-blocking switch bar with cancel button', () => {
@@ -49,6 +50,7 @@ describe('AssetLoadingOverlay', () => {
       percent: 25,
       speedBytesPerSec: 4.2 * 1024 * 1024,
       cachedFileCount: 4,
+      downloadedFileCount: 2,
       totalFileCount: 16,
       updatedFileCount: 0,
       isBlocking: false,
@@ -64,6 +66,7 @@ describe('AssetLoadingOverlay', () => {
     expect(html).not.toContain('assets/assets/');
     expect(html).toContain('25%');
     expect(html).toContain('4.2 MB/s');
+    expect(html).toContain('>6/16<');
     expect(html).toContain('取消');
     expect(html).not.toContain('缓存命中');
   });
@@ -89,7 +92,8 @@ describe('AssetLoadingOverlay', () => {
     expect(html).toContain('data-asset-switch-overlay');
     expect(html).toContain('正在装配 3D 赛场...');
     expect(html).toContain('97%');
-    expect(html).toContain('assets/arenas/rmul2027_3v3/field.glb');
+    expect(html).not.toContain('field.glb');
+    expect(html).toContain('>16/16<');
     expect(html).not.toContain('assets/assets/');
     expect(html).not.toContain('arena_rmul2027_3v3');
     expect(html).not.toContain('缓存命中');

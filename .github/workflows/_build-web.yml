@@ -1,75 +1,71 @@
-name: Build Web & Desktop (Reusable)
+name: Build Web & Desktop
 
 on:
   workflow_call:
     inputs:
-      run_tests:
-        description: 'Run full shared local/CI Web & Desktop verification via scripts/ci-check.mjs'
-        type: boolean
-        default: true
       upload_artifact:
-        description: 'Upload build/web as a workflow artifact'
         type: boolean
         default: false
-      retention_days:
-        description: 'Artifact retention in days'
-        type: number
-        default: 1
       vite_enable_cf_turn:
-        description: 'Enable hosted Cloudflare Calls TURN client flow'
         type: string
         default: 'false'
+    outputs:
+      version:
+        value: ${{ jobs.build.outputs.version }}
 
 permissions:
   contents: read
 
-env:
-  NODE_VERSION: '22'
-  PNPM_VERSION: '9'
-  VITE_ENABLE_CF_TURN: ${{ inputs.vite_enable_cf_turn }}
-
 jobs:
   build:
-    name: Web & Desktop (${{ inputs.run_tests && 'ci-check' || 'build' }})
-    timeout-minutes: 15
+    name: Web & Desktop
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VITE_ENABLE_CF_TURN: ${{ inputs.vite_enable_cf_turn }}
+    outputs:
+      version: ${{ steps.stamp.outputs.version }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v4
         with:
-          version: ${{ env.PNPM_VERSION }}
+          version: '9'
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version: '22'
           cache: pnpm
 
-      - name: Install workspace dependencies (skip Electron binary download)
+      - name: Install without downloading Electron
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
         run: pnpm install --frozen-lockfile --config.side-effects-cache=false
 
-      - name: Run shared local/CI Web & Desktop verification profile
-        if: inputs.run_tests
+      - name: Run shared tests and build Web once
         run: node scripts/ci-check.mjs --profile web
 
-      - name: Build web frontend (fast package path)
-        if: ${{ !inputs.run_tests }}
-        run: pnpm --filter @simmaster/web build
-
-      - name: Verify web build outputs
+      - name: Verify build stamp and choose one version for every package
+        id: stamp
         run: |
           test -s build/web/index.html
           test -s build/web/_headers
-          test -s build/web-build-version.txt
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import { resolveReleaseVersionInfo } from './scripts/package-desktop.mjs';
+          const app = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const { releaseVersion, expectedWebStampVersion } = resolveReleaseVersionInfo(app.version);
+          const actual = fs.readFileSync('build/web-build-version.txt', 'utf8').trim();
+          if (!actual || actual !== expectedWebStampVersion || !/^[\w.+-]+$/.test(releaseVersion)) {
+            throw new Error('Unexpected web build version ' + actual + ', expected ' + expectedWebStampVersion);
+          }
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + releaseVersion + '\n');
+          JS
 
-      - name: Upload web build artifact
+      - name: Share the verified Web bundle
         if: inputs.upload_artifact
         uses: actions/upload-artifact@v4
         with:
@@ -78,4 +74,4 @@ jobs:
             build/web
             build/web-build-version.txt
           if-no-files-found: error
-          retention-days: ${{ inputs.retention_days }}
+          retention-days: 1

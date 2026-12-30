@@ -65,7 +65,7 @@ function ProbeResults({ report, turnError }: { report: NatReport; turnError?: st
         </div>
         <div className="px-1">
           <dt className="text-[#95ABC6]">{t('web.nat.relay')}</dt>
-          <dd className="font-semibold text-[#DCE8F5]" data-nat-turn-status>{report.probing && relayAvailable === false ? '…' : relayStatus(relayAvailable, turnError, t)}</dd>
+          <dd className="font-semibold text-[#DCE8F5]" data-nat-turn-status>{report.relayPending || report.probing && relayAvailable === false ? '…' : relayStatus(relayAvailable, turnError, t)}</dd>
         </div>
       </dl>
       <ul className="divide-y divide-[#243850] font-mono text-[10.5px] select-text">

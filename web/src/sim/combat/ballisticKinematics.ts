@@ -37,7 +37,7 @@ export const PROJECTILE_17MM_MASS_KG = 0.0032;
 export const PROJECTILE_17MM_CD = 0.47;
 
 /**
- * Official 42mm Heavy (`重装`) dimpled golf-ball TPE projectile specs:
+ * Official RMUL 42mm Heavy (`重装`) dimpled golf-ball TPE projectile specs:
  * - Appearance: crisp white golf-ball dimpled sphere
  * - Diameter: 42.5 ± 0.5 mm (`0.0425 m`, radius `0.02125 m`)
  * - Mass: 41 ± 1 g (`0.041 kg`)
@@ -48,6 +48,7 @@ export const PROJECTILE_17MM_CD = 0.47;
 export const PROJECTILE_42MM_DIAMETER_M = 0.0425;
 export const PROJECTILE_42MM_RADIUS_M = 0.02125;
 export const PROJECTILE_42MM_MASS_KG = 0.041;
+export const LUMINOUS_42MM_MASS_KG = 0.0445;
 export const PROJECTILE_42MM_SHORE_HARDNESS_HA = 90;
 export const PROJECTILE_42MM_CD_DIMPLED = 0.38;
 
@@ -78,7 +79,7 @@ export interface BallisticsSettings {
   dragCoefficient: number;
   /** 42mm dimpled golf-ball TPE quadratic drag factor `k` [1/m] (~0.008053). */
   dragCoefficient42mm: number;
-  /** 42mm projectile mass in kg (official 41 ± 1 g). */
+  /** 42mm projectile mass in kg (RMUL 41 g, RMUC 44.5 g). */
   mass42mmKg: number;
   /** 42mm dimpled sphere dimensionless drag coefficient `Cd` (`0.38` vs smooth `0.47`). */
   aerodynamicCd42mm: number;
@@ -221,28 +222,29 @@ export function tangentialFrictionForAmmo(
   return ammoType === '42mm' ? settings.tangentialFriction42mm : settings.tangentialFriction;
 }
 
-/** Deterministic 1 ms gravity + quadratic aerodynamic drag integrator (Z-up meters). */
+/** Deterministic 1 ms gravity + quadratic aerodynamic drag integrator (Z-up meters).
+ * Supply scratch state in substep loops. The default returns independent vectors.
+ */
 export function stepBallisticKinematics(
   position: Vec3Tuple,
   velocity: Vec3Tuple,
   dt: number,
   settings: BallisticsSettings = DEFAULT_BALLISTICS_SETTINGS,
   ammoType: ProjectileAmmoType = '17mm',
+  output = { position: vec3(0, 0, 0), velocity: vec3(0, 0, 0) },
 ): { position: Vec3Tuple; velocity: Vec3Tuple } {
   const speed = lengthVec3(velocity);
   const k = dragFactorForAmmo(ammoType, settings);
   const dragFactor = speed > 0 ? -k * speed : 0;
-  const nextVel: Vec3Tuple = {
-    x: velocity.x + dragFactor * velocity.x * dt,
-    y: velocity.y + dragFactor * velocity.y * dt,
-    z: velocity.z + (dragFactor * velocity.z - settings.gravityMps2) * dt,
-  };
-  const nextPos: Vec3Tuple = {
-    x: position.x + nextVel.x * dt,
-    y: position.y + nextVel.y * dt,
-    z: position.z + nextVel.z * dt,
-  };
-  return { position: nextPos, velocity: nextVel };
+  const nextVel = output.velocity;
+  const nextPos = output.position;
+  nextVel.x = velocity.x + dragFactor * velocity.x * dt;
+  nextVel.y = velocity.y + dragFactor * velocity.y * dt;
+  nextVel.z = velocity.z + (dragFactor * velocity.z - settings.gravityMps2) * dt;
+  nextPos.x = position.x + nextVel.x * dt;
+  nextPos.y = position.y + nextVel.y * dt;
+  nextPos.z = position.z + nextVel.z * dt;
+  return output;
 }
 
 /**

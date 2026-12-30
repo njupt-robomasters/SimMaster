@@ -4,6 +4,7 @@ import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { MeshoptDecoder } from 'meshoptimizer';
 import { assetManager } from '@/assets';
 import { AssetIntegrityError } from '@/assets/assetIntegrity';
+import { isSharedBitmap, type DecodedAssetPool } from './DecodedAssetPool';
 
 export type AssetUrlResolver = (relPath: string) => Promise<string>;
 
@@ -18,7 +19,7 @@ export interface AssetCorruptRecoveryHandler {
   /** Optional direct IndexedDB/memory Blob read bypassing `createObjectURL` + `fetch(blob:)`. */
   getBlob?(relPath: string): Promise<Blob | null>;
   /** Optional synchronous asset manifest snapshot for cache-presence checks. */
-  getManifest?(): { files?: Array<{ path: string }> } | null;
+  getManifest?(): { files?: Array<{ path: string; sha256?: string }> } | null;
 }
 
 export interface TextureLoadOptions {
@@ -35,6 +36,9 @@ export interface TextureLoadOptions {
 }
 
 export interface AssetModelLoaderOptions {
+  decodedAssets?: DecodedAssetPool;
+  /** A custom package must never repair a bad file from the built-in model at the same path. */
+  importedRobot?: boolean;
   /** Base URL prefix when no custom assetUrlResolver is supplied (default: './assets'). */
   assetBaseUrl?: string;
   /** Optional external resolver hook (e.g. IndexedDB AssetManager returning blob URLs). */
@@ -169,14 +173,14 @@ function canUseImageBitmapDecode(): boolean {
   return true;
 }
 
-function hashBufferContentKey(buffer: ArrayBuffer, mimeType: string): string {
+function hashBufferContentKey(buffer: ArrayBuffer | Uint8Array, mimeType: string): string {
   const len = buffer.byteLength;
-  const u8 = new Uint8Array(buffer);
+  const u8 = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   let h1 = 0x811c9dc5 ^ len;
   let h2 = 0x01000193 ^ (len >>> 1);
   const wordCount = len >>> 2;
   if (wordCount > 0) {
-    const view = new DataView(buffer);
+    const view = new DataView(u8.buffer, u8.byteOffset, len);
     for (let i = 0; i < wordCount; i += 1) {
       const w = view.getUint32(i << 2, true);
       h1 = Math.imul(h1 ^ w, 0x01000193);
@@ -208,7 +212,7 @@ async function decodeBlobToBitmapTexture(
 function disposeTextureAndBitmap(tex: THREE.Texture): void {
   const img = tex.image as { close?: () => void } | undefined;
   tex.dispose();
-  if (img && typeof img.close === 'function') {
+  if (img && !isSharedBitmap(img) && typeof img.close === 'function') {
     try {
       img.close();
     } catch {
@@ -378,6 +382,8 @@ export function disposeGltfResources(gltf: GLTF | null | undefined): void {
  * with automatic single-retry corrupt-blob self-healing back to network origin (`?v=<sha8>`).
  */
 export class AssetModelLoader {
+  readonly decodedAssets?: DecodedAssetPool;
+  private readonly importedRobot: boolean;
   private readonly assetBaseUrl: string;
   private readonly hasCustomAssetBaseUrl: boolean;
   private readonly assetUrlResolver?: AssetUrlResolver;
@@ -401,13 +407,15 @@ export class AssetModelLoader {
   private disposed = false;
 
   constructor(options: AssetModelLoaderOptions = {}) {
+    this.decodedAssets = options.decodedAssets;
+    this.importedRobot = !!options.importedRobot;
     this.hasCustomAssetBaseUrl = options.assetBaseUrl !== undefined;
     this.assetBaseUrl = (options.assetBaseUrl ?? './assets').replace(/\/+$/, '');
     this.assetUrlResolver = options.assetUrlResolver;
     this.assetArrayBufferResolver = options.assetArrayBufferResolver;
     this.assetBlobResolver = options.assetBlobResolver;
-    this.corruptAssetRecovery =
-      options.corruptAssetRecovery === undefined ? assetManager : options.corruptAssetRecovery;
+    this.corruptAssetRecovery = this.importedRobot ? null
+      : options.corruptAssetRecovery === undefined ? assetManager : options.corruptAssetRecovery;
     this.onWarn = options.onWarn;
   }
 
@@ -457,7 +465,26 @@ export class AssetModelLoader {
       if (existing) return existing;
     }
 
-    const promise = decodeBaseTexture().then((tex) => {
+    const bitmapPool = this.decodedAssets;
+    const key = cacheKey.replace(/^uri:/, '').replace(/:flipY$/, '');
+    const digest = bitmapPool && cacheKey.startsWith('uri:')
+      ? this.corruptAssetRecovery?.getManifest?.()?.files?.find(f => f.path === key)?.sha256
+      : undefined;
+    const content = digest ? digest + (cacheKey.endsWith(':flipY') ? ':flipY' : '')
+      : cacheKey.startsWith('buf:') ? cacheKey : null;
+    const decoded = bitmapPool && content && !bypassCache && canUseImageBitmapDecode()
+      ? bitmapPool.image(content, async () => {
+          const texture = await decodeBaseTexture();
+          const image = texture.image as ImageBitmap;
+          texture.dispose();
+          return image;
+        }).then(image => {
+          const texture = new THREE.Texture(image);
+          texture.needsUpdate = true;
+          return texture;
+        })
+      : decodeBaseTexture();
+    const promise = decoded.then((tex) => {
       if (this.disposed) {
         disposeTextureAndBitmap(tex);
         return tex;
@@ -715,6 +742,7 @@ export class AssetModelLoader {
     kind: CorruptAssetKind,
     err?: unknown,
   ): Promise<string> {
+    if (this.importedRobot) throw err ?? new Error(`Invalid imported robot file: ${relPath}`);
     const normalized = normalizeAssetPath(relPath);
     try {
       await this.corruptAssetRecovery?.evictCachedAsset(normalized);
@@ -965,7 +993,7 @@ export class AssetModelLoader {
    * and automatically self-heals corrupt cached `blob:` GLBs by evicting the bad entry from
    * `simmaster-assets` and retrying once directly from network origin (`?v=<sha8>`).
    */
-  async loadGlb(relPath: string): Promise<GLTF> {
+  async loadGlb(relPath: string, onDecode?: () => void): Promise<GLTF> {
     const key = normalizeAssetPath(relPath);
     const cached = this.glbCache.get(key);
     if (cached) return cached;
@@ -980,6 +1008,7 @@ export class AssetModelLoader {
         buffer: ArrayBuffer,
         forceOriginExternal: boolean,
       ): Promise<{ gltf: GLTF; buffer: ArrayBuffer }> => {
+        onDecode?.();
         if (buffer.byteLength < 20) {
           throw new Error(`Truncated/corrupt GLB payload for '${key}' (${buffer.byteLength} B)`);
         }
@@ -1044,7 +1073,16 @@ export class AssetModelLoader {
         });
 
         const loader = new GLTFLoader(manager);
-        loader.setMeshoptDecoder(MeshoptDecoder);
+        const pool = this.decodedAssets;
+        loader.setMeshoptDecoder(!pool ? MeshoptDecoder : {
+          ...MeshoptDecoder,
+          decodeGltfBufferAsync: (count: number, size: number, source: Uint8Array, mode: string, filter?: string) => {
+            // The GLTF parser creates device-local attributes over these read-only
+            // bytes. Dynamic geometry is cloned before it is edited by the scene.
+            const hash = hashBufferContentKey(source, [count, size, mode, filter].join(':'));
+            return pool.geometry(hash, () => MeshoptDecoder.decodeGltfBufferAsync(count, size, source, mode, filter));
+          },
+        });
         this.registerSharedGltfPlugins(loader, {
           glbDir,
           forceOriginExternal,
@@ -1127,6 +1165,7 @@ export class AssetModelLoader {
     relPath: string,
     options: TextureLoadOptions = {},
   ): Promise<THREE.Texture> {
+    if (this.decodedAssets && canUseImageBitmapDecode()) return this.loadTextureBitmap(relPath, options);
     const key = normalizeAssetPath(relPath);
     const cacheKey = `${key}|srgb=${options.srgb !== false}|flipY=${options.flipY === true}|wrapS=${options.wrapS ?? ''}|wrapT=${options.wrapT ?? ''}|fmt=${options.preserveFormat ? 'raw' : 'auto'}`;
     const cached = this.textureCache.get(cacheKey);
@@ -1259,42 +1298,31 @@ export class AssetModelLoader {
         return decoded;
       };
 
-      let fromCache = false;
-      let baseTex: THREE.Texture;
-      try {
-        baseTex = await this.getOrDecodeSharedImageTexture(sharedKey, async () => {
+      // The first requester can disappear during a switch. Keep both decode
+      // and its one repair inside the promise shared by all waiting devices.
+      const baseTex = await this.getOrDecodeSharedImageTexture(sharedKey, async () => {
+        let fromCache = false;
+        try {
           const directBlob = await this.tryReadDirectBlob(effectiveKey);
           if (directBlob) {
             fromCache = true;
-            return decodeBlobToBitmapTexture(directBlob, bitmapOpts);
+            return await decodeBlobToBitmapTexture(directBlob, bitmapOpts);
           }
           const targetUrl = preserveFormat
             ? await this.resolveUrl(key)
             : (await this.resolveTextureTarget(key)).url;
-          if (isBlobUrl(targetUrl)) {
-            fromCache = true;
-          }
+          fromCache = isBlobUrl(targetUrl);
           const resp = await fetch(targetUrl);
           if (!resp.ok) {
             throw new Error(`Failed to fetch texture '${effectiveKey}' (${resp.status})`);
           }
-          const blob = await resp.blob();
-          return decodeBlobToBitmapTexture(blob, bitmapOpts);
-        });
-      } catch (err) {
-        if (!fromCache) throw err;
-        const originUrl = await this.recoverCorruptAssetUrl(effectiveKey, 'texture', err);
-        if (this.disposed) {
-          const empty = new THREE.Texture();
-          empty.dispose();
-          return empty;
+          return await decodeBlobToBitmapTexture(await resp.blob(), bitmapOpts);
+        } catch (err) {
+          if (!fromCache) throw err;
+          const originUrl = await this.recoverCorruptAssetUrl(effectiveKey, 'texture', err);
+          return decodeFromOrigin(originUrl);
         }
-        baseTex = await this.getOrDecodeSharedImageTexture(
-          sharedKey,
-          () => decodeFromOrigin(originUrl),
-          true,
-        );
-      }
+      });
 
       if (this.disposed) {
         const empty = new THREE.Texture();
@@ -1451,19 +1479,8 @@ export class AssetModelLoader {
       );
     }
 
-    for (const sharedTex of this.resolvedSharedImages) {
-      disposeTextureAndBitmap(sharedTex);
-    }
+    for (const sharedTex of this.resolvedSharedImages) disposeTextureAndBitmap(sharedTex);
     this.resolvedSharedImages.clear();
-
-    for (const sharedPromise of this.sharedDecodedImageCache.values()) {
-      void sharedPromise.then(
-        (tex) => {
-          if (tex) disposeTextureAndBitmap(tex);
-        },
-        () => {},
-      );
-    }
 
     this.glbCache.clear();
     this.textureCache.clear();

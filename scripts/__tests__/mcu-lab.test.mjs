@@ -3,7 +3,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { flashDifference, scopeCounter, sysTickProbe, verifyScopeClock } from '../mcu-debug-client.mjs';
-import { root, seedFirmwareSlot, verifyMcuSelection } from '../mcu-lab.mjs';
+import { root, run, seedFirmwareSlot, verifyMcuSelection } from '../mcu-lab.mjs';
+
+test('long MCU faults retain the original exception and final frames across output truncation', async () => {
+  const script = `
+    process.stdout.write('x'.repeat(70000), () => {
+      process.stderr.write('Unhandled exception. 无法打开 中文 空格\\n' + 'at LoadBoard\\n'.repeat(6000) + 'at Thread.StartCallback()');
+      process.exitCode = 9;
+    });
+  `;
+  await assert.rejects(run(process.execPath, ['-e', script], {}), error => {
+    assert.match(error.message, /exited 9/);
+    assert.match(error.message, /Unhandled exception\. 无法打开 中文 空格/);
+    assert.match(error.message, /at Thread\.StartCallback\(\)$/);
+    assert.ok(error.message.length < 12000);
+    return true;
+  });
+});
 
 test('a read-only release image seeds a writable, independent firmware slot', (t) => {
   const tmp = path.join(root, 'tmp', 'qemu-mcu-macos');

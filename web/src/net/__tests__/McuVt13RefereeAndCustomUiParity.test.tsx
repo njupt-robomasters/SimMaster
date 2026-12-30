@@ -59,6 +59,8 @@ function createFakeLocalEngineWs() {
       if (env.type === 'engine.hello') {
         const welcome: EngineWelcomePayload = {
           protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+          engineApiVersion: 2,
+          hostMode: 'standalone' as const,
           engineVersion: '0.13.0',
           enginePid: 4242,
           osPlatform: 'windows',
@@ -80,11 +82,8 @@ function createFakeLocalEngineWs() {
           render: {
             available: false,
             running: false,
-            shmName: '',
             width: 0,
             height: 0,
-            backendName: 'Render',
-            activeGpu: '',
           },
           sensors: {
             enabled: false,
@@ -94,7 +93,6 @@ function createFakeLocalEngineWs() {
             cameraWidth: 1280,
             cameraHeight: 720,
             cameraFps: 60,
-            cameraSource: 'threejs-stream',
             cameraBandwidthMbps: 0,
             cdcSerialAttached: false,
             mid360UdpEnabled: false,
@@ -365,9 +363,9 @@ describe('MCU VT13 Mouse-Y, Referee Parity, Heat/Energy & 0x0301 Custom UI', () 
         limitW: 60,
       },
       shots: [
-        { origin: { x: 0.2, y: 0, z: 0.4 }, velocity: { x: 24.5, y: 0, z: 0 } },
-        { origin: { x: 0.2, y: 0, z: 0.4 }, velocity: { x: 24.5, y: 0, z: 0 } },
-        { origin: { x: 0.2, y: 0, z: 0.4 }, velocity: { x: 24.5, y: 0, z: 0 } },
+        { speedMps: 24.5, origin: { x: 0.2, y: 0, z: 0.4 }, velocity: { x: 24.5, y: 0, z: 0 } },
+        { speedMps: 24.5, origin: { x: 0.2, y: 0, z: 0.4 }, velocity: { x: 24.5, y: 0, z: 0 } },
+        { speedMps: 24.5, origin: { x: 0.2, y: 0, z: 0.4 }, velocity: { x: 24.5, y: 0, z: 0 } },
       ],
     };
     fake.getSocket()!.emitServer('mcu.hilPose', pose);

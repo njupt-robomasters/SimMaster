@@ -79,6 +79,7 @@ export interface StoredGossipRecord {
 }
 
 export interface AuthorityOps {
+  isAuthorityWritable?: () => boolean;
   callbacks: HostMigrationControllerCallbacks;
   nowFn: () => number;
   hostTimeoutMs: number;
@@ -199,9 +200,9 @@ export function applyInboundHostStepDown(
   ops.callbacks.onStateDriftDetected?.(0, 0);
 }
 
-/** A partition needs an actual teammate plus a strict majority or the original owner. */
-export function coversRoomQuorum(covered: number, electorate: number, withOwner: boolean): boolean {
-  return covered > 1 && (covered * 2 > electorate || withOwner);
+/** Owner preference only breaks candidate ties. It never substitutes for a vote. */
+export function coversRoomQuorum(covered: number, electorate: number): boolean {
+  return electorate > 0 && covered * 2 > electorate;
 }
 
 /** Pure, 100% deterministic full-mesh / degraded partial-mesh host election over candidate set `V`. */
@@ -247,6 +248,7 @@ export function electNextHost(input: HostElectionInput): HostElectionResult {
   entries.sort((a, b) => {
     if (a.coveredCount !== b.coveredCount) return b.coveredCount - a.coveredCount;
     if (requireEngine && a.hasLocalEngine !== b.hasLocalEngine) return a.hasLocalEngine ? -1 : 1;
+    if (owner && (a.peerId === owner.peerId || b.peerId === owner.peerId)) return a.peerId === owner.peerId ? -1 : 1;
     // Combat players (`role === 0`) are strictly prioritized over spectators (`role !== 0`).
     if (a.isSpectator !== b.isSpectator) return a.isSpectator ? 1 : -1;
     if (Math.abs(a.maxRttMs - b.maxRttMs) > 1e-6) return a.maxRttMs - b.maxRttMs;
@@ -264,7 +266,7 @@ export function electNextHost(input: HostElectionInput): HostElectionResult {
   const winner = entries.find(c => {
     if (input.localPeerId && (!local || c.unreachablePeerIds.includes(input.localPeerId))) return false;
     if (c.coveredCount === 1) return electorate === 1 && c.peerId === owner?.peerId;
-    return coversRoomQuorum(c.coveredCount, electorate, Boolean(owner && !c.unreachablePeerIds.includes(owner.peerId)));
+    return coversRoomQuorum(c.coveredCount, electorate);
   });
   if (!winner) {
     return { winner: null, status: 'degraded-partial-mesh', unreachablePeerIds: local?.unreachablePeerIds ?? [], rankings: entries };
@@ -475,6 +477,12 @@ export function applyInboundHeartbeat(
 
   if (msg.authorityEpoch < state.authorityEpoch) return;
 
+  // A plain heartbeat can solicit resync. Once a roster is committed, a change
+  // of authority requires the verified majority claim or an ordered handover.
+  if (state.electorate && (fromPeerId !== state.actingHostPeerId ||
+      (state.actingHostPublicId && msg.hostPublicId !== state.actingHostPublicId) ||
+      msg.authorityEpoch !== state.authorityEpoch)) return;
+
   // An unauthenticated host_heartbeat claiming originalHostPublicId from an unverified peer
   // must NEVER hijack authority or update originalHostPeerId.
   // Allow only the initial room-attach heartbeat when no acting host has been established yet.
@@ -589,17 +597,20 @@ export function applyInboundHeartbeat(
     if (!state.originalHostPublicId && msg.originalHostPublicId) state.originalHostPublicId = msg.originalHostPublicId;
     // SECURITY (SEC-2): NEVER set state.originalHostPeerId from an unverified host_heartbeat.
     state.lastHostHeartbeatMs = now;
-    const recovered = state.mutationFrozen && fromPeerId !== state.selfPeerId;
-    if ((recovered || state.status === 'electing' || isInitialUnattached || epochOrHostChanged) && fromPeerId !== state.selfPeerId) {
+    // A heartbeat can request a snapshot, but never resumes a partitioned simulation.
+    if (state.mutationFrozen) {
+      ops.callbacks.onStateDriftDetected?.(remoteMetaRevision, msg.seq);
+      return;
+    }
+    if ((state.status === 'electing' || isInitialUnattached || epochOrHostChanged) && fromPeerId !== state.selfPeerId) {
       state.status = msg.status;
       state.pendingElectionExpectedWinner = null;
       state.mutationFrozen = false;
       state.unreachablePeerIds = [];
       state.excludedElectionPeerIds.clear();
       state.departedPeerIds.clear();
-      if (recovered) state.lastEventMessage = null;
     }
-    if ((wasLocalActing || recovered || epochOrHostChanged) && !isLocalActing()) {
+    if ((wasLocalActing || epochOrHostChanged) && !isLocalActing()) {
       ops.callbacks.onAuthorityChanged?.(snapshotFromState(state), false);
     }
 
@@ -634,10 +645,10 @@ export function assumeActingHostAuthority(
   result: HostElectionResult,
   triggerReason: string,
   ops: AuthorityOps,
+  nextEpoch: number,
 ): void {
   const now = ops.nowFn();
   const prevHost = state.actingHostPeerId;
-  const nextEpoch = state.authorityEpoch + 1;
   const unreachableSet = new Set<string>(result.unreachablePeerIds);
   for (const id of state.excludedElectionPeerIds) {
     if (id !== state.selfPeerId && id !== prevHost && !state.departedPeerIds.has(id)) {
@@ -675,6 +686,11 @@ export function assumeActingHostAuthority(
     newActingHostDisplayName: localIdentity?.displayName,
   });
   if (prevHost && prevHost !== state.selfPeerId) {
+    // The transport can remove the old holder before the election completes.
+    // Preserve the last confirmed seat without keeping it occupied.
+    const departed = checkpoint.members.find(m => m.peerId === prevHost && m.isVerifiedIdentity) ??
+      state.latestCheckpoint?.members.find(m => m.peerId === prevHost && m.isVerifiedIdentity);
+    if (departed?.isOnline && departed.role === 0 && departed.robotId > 0) ops.callbacks.onHostInterrupted?.(departed);
     checkpoint.members = checkpoint.members.filter((m) => m.peerId !== prevHost);
   }
 

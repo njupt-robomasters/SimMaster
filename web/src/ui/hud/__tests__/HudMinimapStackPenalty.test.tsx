@@ -157,11 +157,11 @@ const BASE_PERF = {
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
 
-function mount(node: React.ReactElement): HTMLDivElement {
+async function mount(node: React.ReactElement): Promise<HTMLDivElement> {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
-  act(() => {
+  await act(async () => {
     root!.render(node);
   });
   return container;
@@ -187,8 +187,8 @@ afterEach(() => {
 
 describe('1. P-Key showMinimap <-> Minimap Collapse Bidirectional Sync (Never Hides HudConsole)', () => {
   it.each(['rmul2027_3v3', 'rmul2027_1v1', 'lab_flat'] as const)(
-    'closes the props debugger and hides its entry and tooltip on %s', (arenaId) => {
-      const host = mount(
+    'closes the props debugger and hides its entry and tooltip on %s', async (arenaId) => {
+      const host = await mount(
         <I18nProvider language="zh-CN" loadDictionary={async () => ({})}>
           <HudConsole defaultTab="props" />
         </I18nProvider>,
@@ -209,7 +209,7 @@ describe('1. P-Key showMinimap <-> Minimap Collapse Bidirectional Sync (Never Hi
     },
   );
 
-  it('keeps HudConsole (裁判操作 / 场地道具) fully visible when showMinimap=false and bidirectionally syncs P-key and minimap toggle', () => {
+  it('keeps HudConsole (裁判操作 / 场地道具) fully visible when showMinimap=false and bidirectionally syncs P-key and minimap toggle', async () => {
     function Harness() {
       const [uiPrefs, setUiPrefs] = useState<OfficialHudUiPrefs>({
         showCrosshair: true,
@@ -242,7 +242,7 @@ describe('1. P-Key showMinimap <-> Minimap Collapse Bidirectional Sync (Never Hi
       );
     }
 
-    const host = mount(<Harness />);
+    const host = await mount(<Harness />);
 
     const minimapSelect = host.querySelector<HTMLSelectElement>('select[aria-label="小地图设置"]');
     expect(minimapSelect).not.toBeNull();
@@ -432,7 +432,7 @@ describe('2. Outpost/Fortress Capture Color Policy (Blue Active / Amber Negative
     expect(fortHold?.accentColor).toBe('#F4A261');
   });
 
-  it('stacks simultaneous capture banner + 6s delivery countdown + 4-color toast vertically inside one centered [data-under-gold-stack="true"] with zero overlapping fixed children', () => {
+  it('stacks simultaneous capture banner + 6s delivery countdown + 4-color toast vertically inside one centered [data-under-gold-stack="true"] with zero overlapping fixed children', async () => {
     useAppStore.getState().setScreen('arena');
     useAppStore.getState().pushToast('info', '已切换至第一人称 (FPV)');
 
@@ -466,7 +466,7 @@ describe('2. Outpost/Fortress Capture Color Policy (Blue Active / Amber Negative
       ],
     });
 
-    const host = mount(
+    const host = await mount(
       <I18nProvider language="zh-CN" loadDictionary={async () => ({})}>
         <ArenaHudRoot
           snapshot={snap}
@@ -520,9 +520,11 @@ describe('2. Outpost/Fortress Capture Color Policy (Blue Active / Amber Negative
 });
 
 describe('3. Official Yellow Card (YellowWarningMask) & Red Card Grayscale (ServerKillMask)', () => {
-  it('renders official YellowWarningMask copy, geometry & z-[8] layering and grayscale-only Red Card ServerKillMask', () => {
+  it('renders official YellowWarningMask copy, geometry & z-[8] layering and grayscale-only Red Card ServerKillMask', async () => {
     expect(formatYellowCardCountdownText(5.0)).toBe('5s后解除界面遮挡');
     expect(formatYellowCardCountdownText(4.01)).toBe('5s后解除界面遮挡');
+    expect(formatYellowCardCountdownText(4.000000000000003)).toBe('4s后解除界面遮挡');
+    expect(formatYellowCardCountdownText(4.0001)).toBe('5s后解除界面遮挡');
     expect(formatYellowCardCountdownText(3.0)).toBe('3s后解除界面遮挡');
     expect(formatYellowCardCountdownText(0.2)).toBe('1s后解除界面遮挡');
     expect(formatYellowCardCountdownText(0)).toBe('1s后解除界面遮挡');
@@ -596,8 +598,8 @@ describe('3. Official Yellow Card (YellowWarningMask) & Red Card Grayscale (Serv
     expect(dualMarkup).toContain('>5s<');
     expect(dualMarkup).not.toContain('<svg');
 
-    // Yellow card renders inside ArenaHudRoot below ALL HUD layers (including Reticle/Telemetry), occluding ONLY 3D/CustomUI
-    const host = mount(
+    // A seated manager keeps the simulator controls, never live competition HUD elements.
+    const host = await mount(
       <I18nProvider language="zh-CN" loadDictionary={async () => ({})}>
         <ArenaHudRoot
           snapshot={makeSnapshot({
@@ -624,7 +626,7 @@ describe('3. Official Yellow Card (YellowWarningMask) & Red Card Grayscale (Serv
           localRobotId={3}
           cameraMode={1}
           minimapVisibility={2}
-          canManageRoom={false}
+          canManageRoom
           renderStats={BASE_RENDER_STATS}
           perf={BASE_PERF}
           penaltyState={{
@@ -654,16 +656,17 @@ describe('3. Official Yellow Card (YellowWarningMask) & Red Card Grayscale (Serv
     );
     expect(penaltyEl!.textContent).not.toContain('3.0s');
 
-    // All HUD controls & FPV Reticle stay mounted & clickable ON TOP of z-[8] viewport mask; Custom UI occluded
     expect(host.querySelector('[data-hud-console]')).not.toBeNull();
-    expect(host.querySelector('[data-official-minimap-dock]')).not.toBeNull();
-    expect(host.querySelector('[data-bottom-left-status-panel]')).not.toBeNull();
-    expect(host.querySelector('[data-under-gold-stack="true"]')).not.toBeNull();
-    expect(host.querySelector('[data-heat-reticle-canvas="true"]')).not.toBeNull();
+    expect(host.querySelector('[data-referee-controls]')).not.toBeNull();
+    expect(host.querySelector('[data-official-scoreboard]')).toBeNull();
+    expect(host.querySelector('[data-official-minimap-frameless]')).toBeNull();
+    expect(host.querySelector('[data-bottom-left-status-panel]')).toBeNull();
+    expect(host.querySelector('[data-under-gold-stack="true"]')).toBeNull();
+    expect(host.querySelector('[data-heat-reticle-canvas="true"]')).toBeNull();
     expect(host.querySelector('canvas[aria-label="0x0301 Custom UI"]')).toBeNull();
   });
 
-  it('auto-renders grayscale Red Card ServerKillMask inside ArenaHudRoot without hiding HUD and enforces CardPenalty.cs 15%/30%/5% teammate + dual yellow parity over Proto3', () => {
+  it('auto-renders grayscale Red Card ServerKillMask inside ArenaHudRoot without hiding HUD and enforces CardPenalty.cs 15%/30%/5% teammate + dual yellow parity over Proto3', async () => {
     // 1. ArenaHudRoot with local robot red-card ejected (no explicit penaltyState override)
     const ejectedSnap = makeSnapshot({
       robots: [
@@ -671,7 +674,7 @@ describe('3. Official Yellow Card (YellowWarningMask) & Red Card Grayscale (Serv
         makeRobot({ robotId: 103, team: 'blue' }),
       ],
     });
-    const host = mount(
+    const host = await mount(
       <I18nProvider language="zh-CN" loadDictionary={async () => ({})}>
         <ArenaHudRoot
           snapshot={ejectedSnap}
@@ -808,6 +811,13 @@ describe('3. Official Yellow Card (YellowWarningMask) & Red Card Grayscale (Serv
     });
     const guestDualRef = new RefereeEngine2027('rmuc2027_7v7');
     guestDualRef.hydrateFromMatchTick(decodeEnvelope(wireDual).matchTick!);
+    for (const id of [7, 107]) {
+      const sentry = guestDualRef.getRobotSnapshot(id)!;
+      expect(sentry).toMatchObject({ chassisCutSeconds: 0, chassisPowerOn: true, yellowCards: 0 });
+      expect(derivePenaltyScreenState(sentry)).toMatchObject({
+        kind: 'yellow', isDual: true, penaltyPercent: 5, remainingSeconds: 2,
+      });
+    }
     const guestDualR3 = guestDualRef.getSnapshot().robots.find((r) => r.robotId === 3)!;
     expect(guestDualR3.penaltyPercent).toBe(5);
     expect(guestDualR3.penaltyOffenderId).toBe(0);

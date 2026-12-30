@@ -1,10 +1,4 @@
 import type { SensorsBridgeStatus } from '@/contracts';
-import {
-  BUILTIN_FALLBACK_DICTIONARIES,
-  formatTemplate,
-  resolveLanguagePreference,
-  type LanguagePreference,
-} from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import type { SensorPeripheralKey, ToastKind } from '@/store/types';
 
@@ -16,12 +10,6 @@ export interface SensorToggleToastSpec {
 }
 
 export type TranslateFn = (key: string, ...args: unknown[]) => string;
-
-export function createLanguageTranslator(languagePref: LanguagePreference): TranslateFn {
-  const lang = resolveLanguagePreference(languagePref);
-  const dict = BUILTIN_FALLBACK_DICTIONARIES[lang];
-  return (key: string, ...args: unknown[]) => formatTemplate(dict[key] ?? key, args);
-}
 
 /**
  * Builds a concise user-facing toast specification for USB serial / industrial camera / MID-360 LiDAR

@@ -28,9 +28,12 @@ const MOCK_IDENTITY: PlayerIdentityRecord = {
 
 const MOCK_WELCOME: EngineWelcomePayload = {
   protocolVersion: 1,
+  engineApiVersion: 2,
+  hostMode: 'standalone' as const,
   engineVersion: '0.13.0',
   enginePid: 12345,
   osPlatform: 'windows',
+  assetsLocal: true,
   capabilities: {
     localEngineConnected: true,
     isElectronShell: true,
@@ -57,11 +60,8 @@ const MOCK_WELCOME: EngineWelcomePayload = {
   render: {
     available: true,
     running: false,
-    shmName: 'sm-shm-1',
     width: 1920,
     height: 1080,
-    backendName: 'Render · D3D12',
-    activeGpu: 'RTX 4090',
   },
   sensors: {
     enabled: true,
@@ -71,7 +71,6 @@ const MOCK_WELCOME: EngineWelcomePayload = {
     cameraWidth: 1280,
     cameraHeight: 1024,
     cameraFps: 90,
-    cameraSource: 'threejs-stream',
     cameraBandwidthMbps: 18.4,
     cdcSerialAttached: true,
     mid360UdpEnabled: true,
@@ -106,6 +105,15 @@ describe('useAppStore capability gating & state transitions', () => {
   beforeEach(() => {
     window.localStorage.clear();
     useAppStore.getState().resetStore();
+  });
+
+  it('does not treat a running process in the welcome as a viewport or retain a launch ticket', () => {
+    useAppStore.getState().applyEngineWelcome({
+      ...MOCK_WELCOME, render: { ...MOCK_WELCOME.render, running: true, ticket: 'single-use' },
+    });
+    const { renderStatus } = useAppStore.getState();
+    expect(renderStatus).toMatchObject({ available: true, running: false, shmName: '' });
+    expect(renderStatus).not.toHaveProperty('ticket');
   });
 
   it('restricts backend selection to the lease holder and the discovered runtimes', () => {

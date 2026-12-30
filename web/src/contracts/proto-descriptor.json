@@ -96,7 +96,16 @@
             "MEMBERSHIP_END_UNKNOWN": 0,
             "MEMBERSHIP_END_HOST_CLOSED": 1,
             "MEMBERSHIP_END_KICKED": 2,
-            "MEMBERSHIP_END_KICKED_SPECTATOR": 3
+            "MEMBERSHIP_END_KICKED_SPECTATOR": 3,
+            "MEMBERSHIP_END_SESSION_REPLACED": 4
+          }
+        },
+        "JoinIntent": {
+          "values": {
+            "JOIN_INTENT_UNSPECIFIED": 0,
+            "JOIN_INTENT_EXPLICIT": 1,
+            "JOIN_INTENT_RELOAD": 2,
+            "JOIN_INTENT_AUTOMATIC": 3
           }
         },
         "HelloReq": {
@@ -140,6 +149,14 @@
             "supportsPasswordProof": {
               "type": "bool",
               "id": 10
+            },
+            "joinIntent": {
+              "type": "JoinIntent",
+              "id": 11
+            },
+            "previousPeerId": {
+              "type": "string",
+              "id": 12
             }
           }
         },
@@ -160,6 +177,10 @@
             "assignedPeerId": {
               "type": "string",
               "id": 4
+            },
+            "joinIntent": {
+              "type": "JoinIntent",
+              "id": 6
             }
           },
           "reserved": [
@@ -401,6 +422,16 @@
               "oneof": [
                 "directControlSpinAccelRadS2"
               ]
+            },
+            "_heavyMuzzleSpeedMps": {
+              "oneof": [
+                "heavyMuzzleSpeedMps"
+              ]
+            },
+            "_heavySpeedRangeMps": {
+              "oneof": [
+                "heavySpeedRangeMps"
+              ]
             }
           },
           "fields": {
@@ -519,6 +550,20 @@
             "directControlSpinAccelRadS2": {
               "type": "float",
               "id": 20,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "heavyMuzzleSpeedMps": {
+              "type": "double",
+              "id": 21,
+              "options": {
+                "proto3_optional": true
+              }
+            },
+            "heavySpeedRangeMps": {
+              "type": "double",
+              "id": 22,
               "options": {
                 "proto3_optional": true
               }
@@ -1309,6 +1354,18 @@
                 "proto3_optional": true
               }
             },
+            "respawnCount": {
+              "type": "uint32",
+              "id": 65
+            },
+            "baseChassisPowerLimitWatts": {
+              "type": "uint32",
+              "id": 66
+            },
+            "terrain": {
+              "type": "TerrainSyncState",
+              "id": 67
+            },
             "rfidMask_1": {
               "type": "uint32",
               "id": 10
@@ -1332,6 +1389,34 @@
               9
             ]
           ]
+        },
+        "TerrainSyncState": {
+          "fields": {
+            "awards": {
+              "type": "uint32",
+              "id": 1
+            },
+            "lastCard": {
+              "type": "sint32",
+              "id": 2
+            },
+            "startCard": {
+              "type": "sint32",
+              "id": 3
+            },
+            "elapsed": {
+              "type": "double",
+              "id": 4
+            },
+            "middle": {
+              "type": "bool",
+              "id": 5
+            },
+            "roadCooldown": {
+              "type": "double",
+              "id": 6
+            }
+          }
         },
         "TeamStats": {
           "oneofs": {
@@ -1416,6 +1501,10 @@
             "controlRemainder": {
               "type": "double",
               "id": 12
+            },
+            "compensationSteps": {
+              "type": "uint32",
+              "id": 13
             }
           }
         },
@@ -1621,6 +1710,10 @@
             "rune": {
               "type": "PowerRuneTick",
               "id": 52
+            },
+            "heatAccumulator": {
+              "type": "double",
+              "id": 53
             }
           },
           "reserved": [
@@ -1804,6 +1897,14 @@
             "outpostSide": {
               "type": "uint32",
               "id": 8
+            },
+            "sourceId": {
+              "type": "uint32",
+              "id": 9
+            },
+            "customSource": {
+              "type": "string",
+              "id": 10
             }
           }
         },
@@ -1873,6 +1974,22 @@
             "AMMO_42MM": 1
           }
         },
+        "ShotVelocity": {
+          "fields": {
+            "x": {
+              "type": "double",
+              "id": 1
+            },
+            "y": {
+              "type": "double",
+              "id": 2
+            },
+            "z": {
+              "type": "double",
+              "id": 3
+            }
+          }
+        },
         "FireShot": {
           "fields": {
             "shotId": {
@@ -1892,7 +2009,7 @@
               "id": 4
             },
             "muzzleVel": {
-              "type": "Vec3",
+              "type": "ShotVelocity",
               "id": 5
             },
             "ammoType": {
@@ -1907,11 +2024,17 @@
               "type": "bool",
               "id": 8
             },
-            "measuredDischarge": {
-              "type": "bool",
-              "id": 9
+            "measuredSpeedMps": {
+              "type": "double",
+              "id": 10
             }
-          }
+          },
+          "reserved": [
+            [
+              9,
+              9
+            ]
+          ]
         },
         "ClientFrame": {
           "fields": {
@@ -2298,6 +2421,10 @@
             "firedAtMs": {
               "type": "uint64",
               "id": 4
+            },
+            "ammoType": {
+              "type": "AmmoType",
+              "id": 5
             }
           }
         },
@@ -2348,7 +2475,7 @@
               "id": 5
             },
             "muzzleSpeed": {
-              "type": "float",
+              "type": "double",
               "id": 6,
               "options": {
                 "proto3_optional": true

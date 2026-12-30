@@ -1,17 +1,4 @@
-export interface DesktopGpuAdapterInfo {
-  id: string;
-  name: string;
-  vendor: string;
-  kind: 'discrete' | 'integrated' | 'software' | 'unknown';
-  isActive?: boolean;
-}
-
-export interface DesktopGpuListResponse {
-  preference: 'auto' | 'high-performance' | 'low-power';
-  currentPreference: 'auto' | 'high-performance' | 'low-power';
-  selectedAdapterId: string | null;
-  adapters: DesktopGpuAdapterInfo[];
-}
+type GpuPreference = 'auto' | 'high-performance' | 'low-power';
 
 export interface DesktopShmFramePayload {
   seq: string;
@@ -21,20 +8,6 @@ export interface DesktopShmFramePayload {
   format: 'rgba8' | 'bgra8';
   timestampNs: string;
   pixels: Uint8Array;
-}
-
-export interface DesktopShmStatus {
-  isOpen: boolean;
-  platform: string;
-  name: string;
-  width: number;
-  height: number;
-  stride: number;
-  slotBytes: number;
-  lastFrameSeq: string;
-  framesRead: number;
-  tearRetries: number;
-  lastError: string | null;
 }
 
 export interface DesktopDeepLinkPayload {
@@ -56,6 +29,7 @@ export interface DesktopProtocolStatus {
 }
 
 export interface DesktopEngineEndpoint {
+  token?: string;
   host: string;
   port: number;
   wsUrl: string;
@@ -85,30 +59,32 @@ export interface SimMasterDesktopBridge {
   readonly platform: string;
   readonly systemUsername: string;
   getSystemUsername(): Promise<string>;
-  getGpuList(): Promise<DesktopGpuListResponse>;
-  setGpuPreferenceAndRestart(
-    pref: 'auto' | 'high-performance' | 'low-power',
-    adapterId?: string | null,
-  ): Promise<{ ok: boolean; relaunching: boolean }>;
-  openRenderShm(
-    shmName: string,
-    width: number,
-    height: number,
-    slotBytes: number,
-    options?: { convertToRgba?: boolean; targetFps?: number },
-  ): Promise<{ ok: boolean; error: string | null; status: DesktopShmStatus; targetFps?: number }>;
-  closeRenderShm(): Promise<{ ok: boolean }>;
-  getRenderShmStatus(): Promise<DesktopShmStatus>;
-  primeRenderFrame(): boolean;
+  readonly appliedGpuPreference: GpuPreference;
+  readonly webGpuRecovery: 'gpu-crash' | 'renderer-crash' | 'interrupted' | null;
+  webGpuAttempt(event: 'begin' | 'ready' | 'dispose' | 'retry', id: number): boolean;
+  getGpuPreference(): Promise<{ currentPreference: GpuPreference; appliedPreference: GpuPreference }>;
+  saveGpuPreference(pref: GpuPreference): Promise<{ ok: boolean; relaunching: boolean; cancelled?: boolean }>;
+  setGpuPreferenceAndRestart(pref: GpuPreference): Promise<{ ok: boolean; relaunching: boolean; cancelled?: boolean }>;
+  readonly hasDirectRenderShm: true;
+  openDirectRenderShm(
+    name: string, width: number, height: number, slotBytes: number,
+  ): { ok: boolean; error?: string | null };
+  closeDirectRenderShm(name: string): void;
   pollRenderFrame(
-    options?: { replayIfNoNew?: boolean; textureWidth?: number; textureHeight?: number },
+    name: string,
+    options: {
+      switchEpoch: number; minCameraSeq: number; maxCameraSeq: number;
+      replayIfNoNew?: boolean; textureWidth?: number; textureHeight?: number;
+    },
     canvas?: HTMLCanvasElement,
-  ): DesktopShmFramePayload | (Pick<DesktopShmFramePayload, 'width' | 'height' | 'format'> & { textureUploaded: true }) | null;
-  onRenderFrame(cb: (frame: DesktopShmFramePayload) => void): () => void;
+  ): DesktopShmFramePayload | (Pick<DesktopShmFramePayload, 'width' | 'height' | 'format' | 'timestampNs'> & { textureUploaded: true }) | null;
   toggleFullscreen(): Promise<{ fullscreen: boolean }>;
   registerProtocolStatus(): Promise<DesktopProtocolStatus>;
   onDeepLink(cb: (payload: DesktopDeepLinkPayload) => void): () => void;
   onKeyIntercept(cb: (payload: { key: string; fullscreen?: boolean; blocked?: boolean }) => void): () => void;
+  setRoomActive(active: boolean): void;
+  onRoomExitRequest(cb: (request: { id: number; reason: 'close' | 'quit' | 'restart' | 'update' }) => void): () => void;
+  replyRoomExit(id: number, stage: 'cancel' | 'leaving' | 'left' | 'failed'): void;
   getEngineEndpoint(): Promise<DesktopEngineEndpoint>;
   clearCache(): Promise<DesktopClearCacheResult>;
   onEngineEndpoint(cb: (endpoint: DesktopEngineEndpoint) => void): () => void;

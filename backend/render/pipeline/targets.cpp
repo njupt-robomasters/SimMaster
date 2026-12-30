@@ -116,8 +116,6 @@ void Scene::Impl::resize(unsigned ow, unsigned oh) {
     easuPass.resources.Release();
     rcasPass.resources.Release();
     easuBoundSource = nullptr;
-    overheadBarPass.resources.Release();
-    debugLinePass.resources.Release();
     smaaEdgePass.resources.Release();
     smaaWeightPass.resources.Release();
     smaaBlendPass.resources.Release();

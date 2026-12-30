@@ -10,7 +10,7 @@ import {
 import { IdentityService, type StorageLike } from '@/identity/IdentityService';
 import { utf8ToBytes } from '@/identity/cryptoPrimitives';
 import {
-  APP_VERSION,
+  APP_VERSION, JoinIntent,
   FieldDevice,
   FieldOperation,
   encodeEnvelope,
@@ -319,7 +319,7 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
     await hostMgr.dispose();
   });
 
-  it('blocks rejected and unverified peers from relaying to localEngine or self-unbanning via helloReq before auth.response succeeds', async () => {
+  it('blocks rejected and unverified peers from injecting frames or self-unbanning via helloReq before auth.response succeeds', async () => {
     const { endpoints, makeLoader } = createInMemoryWebRtcBus();
 
     const hostIdSvc = new IdentityService({ storage: new MemoryStorage() });
@@ -329,7 +329,6 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
 
     const fakeEngine = new LocalEngineClient();
     vi.spyOn(fakeEngine, 'isConnected').mockReturnValue(true);
-    const relaySpy = vi.spyOn(fakeEngine, 'relayWebRtcFrame').mockReturnValue(true);
 
     const hostMgr = new UnifiedMultiplayerManager({
       identityService: hostIdSvc,
@@ -348,7 +347,7 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
 
     const hostEp = endpoints.get('peer-host')!;
 
-    // 1. Unverified peer sends clientFrame before completing auth -> NOT accepted and NOT relayed!
+    // 1. Unverified peer sends clientFrame before completing auth -> NOT accepted!
     const rogueClientFrame = encodeEnvelope({
       clientFrame: hostMgr.remoteSync.encodeLocalClientFrame({
         robotId: 42,
@@ -360,7 +359,6 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
     });
     hostEp.receivers.get('ch0-pose')?.(rogueClientFrame, 'peer-unverified');
     await new Promise((r) => setTimeout(r, 20));
-    expect(relaySpy).not.toHaveBeenCalled();
     expect(hostMgr.remoteSync.getLatestRobotPose(42)).toBeNull();
 
     // 2. Peer fails version check -> added to rejectedPeers
@@ -370,13 +368,12 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
     );
     hostEp.receivers.get('ch3-control')?.(badHello, 'peer-attacker');
     await new Promise((r) => setTimeout(r, 20));
-    expect(relaySpy).not.toHaveBeenCalled();
 
     // 3. Rejected peer tries SEC-1 self-unban exploit: sends valid 0.13.0 helloReq WITHOUT finishing auth.response,
-    //    then immediately blasts clientFrame -> MUST STILL BE BLOCKED and NOT relayed!
+    //    then immediately blasts clientFrame -> MUST STILL BE BLOCKED!
     const goodHello = encodeEnvelope({
       helloReq: {
-        appVersion: APP_VERSION,
+        appVersion: APP_VERSION, joinIntent: JoinIntent.EXPLICIT,
         accountId: goodPeerId.publicPlayerId,
         displayName: goodPeerId.displayName,
         roomCode: '818181',
@@ -385,13 +382,12 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
     hostEp.receivers.get('ch3-control')?.(goodHello, 'peer-attacker');
     hostEp.receivers.get('ch0-pose')?.(rogueClientFrame, 'peer-attacker');
     await new Promise((r) => setTimeout(r, 20));
-    expect(relaySpy).not.toHaveBeenCalled();
     expect(hostMgr.remoteSync.getLatestRobotPose(42)).toBeNull();
     expect(hostMgr.getSnapshot().members.some((m) => m.peerId === 'peer-attacker')).toBe(false);
 
     // 4. Legitimate peer joins, completes full cryptographic handshake, and claims seat 103:
     //    - A spoofed ClientFrame for Host's seat (#3) MUST be rejected!
-    //    - A valid ClientFrame for its owned seat (#103) IS accepted and relayed!
+    //    - A valid ClientFrame for its owned seat (#103) IS accepted!
     const goodMgr = new UnifiedMultiplayerManager({
       identityService: goodPeerIdSvc,
       localEngineClient: new LocalEngineClient(),
@@ -403,7 +399,6 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
     expect(goodMgr.selectSeat(103, 0, 'wheel_leg').ok).toBe(true);
     await new Promise((r) => setTimeout(r, 40));
 
-    relaySpy.mockClear();
     const spoofedSeatFrame = encodeEnvelope({
       clientFrame: hostMgr.remoteSync.encodeLocalClientFrame({
         robotId: 3,
@@ -415,7 +410,6 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
     });
     hostEp.receivers.get('ch0-pose')?.(spoofedSeatFrame, 'peer-good');
     await new Promise((r) => setTimeout(r, 25));
-    expect(relaySpy).not.toHaveBeenCalled();
     expect(hostMgr.remoteSync.getLatestRobotPose(3)).toBeNull();
 
     const validClientFrame = encodeEnvelope({
@@ -429,7 +423,6 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
     });
     hostEp.receivers.get('ch0-pose')?.(validClientFrame, 'peer-good');
     await new Promise((r) => setTimeout(r, 25));
-    expect(relaySpy).toHaveBeenCalledTimes(1);
     expect(hostMgr.remoteSync.getLatestRobotPose(103)).not.toBeNull();
 
     await goodMgr.dispose();
@@ -440,6 +433,43 @@ describe('SEC-1: Sender-Authority Validation, Rejected-Peer Isolation & Authorit
 // ============================================================================
 // SEC-2: Host Migration & Owner-Return Authority Hardening
 // ============================================================================
+
+// A deputy needs a committed roster and a real second signature, even in race/forgery fixtures.
+async function electSignedDeputy(
+  candidate: HostMigrationController, frames: () => MigrationControlMessage[],
+  room: { roomId: string; roomCode: string; ownerPeer: string; candidatePeer: string; witnessPeer: string },
+  candidateUid: string, witness: IdentityService, advance: (ms: number) => number,
+) {
+  const ownerUid = candidate.getSnapshot().originalHostPublicId!;
+  const witnessUid = witness.getIdentity()!.publicPlayerId;
+  const members = [electionMember(room.ownerPeer, ownerUid), electionMember(room.candidatePeer, candidateUid),
+    electionMember(room.witnessPeer, witnessUid, 1)];
+  const cp = makeFakeValidCheckpoint({
+    roomId: room.roomId, roomCode: room.roomCode, originalHostPublicId: ownerUid, members,
+    electorate: { version: 3, voters: members.map(m => [m.publicPlayerId, m.peerId]) },
+  });
+  const votes: MigrationControlMessage[] = [];
+  const voter = new HostMigrationController({
+    identityService: witness, enableTimers: false, nowFn: () => advance(0),
+    callbacks: {
+      sendControlFrame: (_, bytes) => votes.push(tryDecodeMigrationFrame(bytes)!),
+      getLocalIdentity: () => witness.getIdentity(), getLocalHasEngine: () => false,
+      getDirectReachablePeers: () => ({ [room.candidatePeer]: 10 }),
+      applyCheckpointState: () => {}, captureCheckpointState: () => cp,
+    },
+  });
+  voter.startAsMember({ ...room, selfPeerId: room.witnessPeer, selfPublicId: witnessUid,
+    actingHostPeerId: room.ownerPeer, actingHostPublicId: ownerUid, authorityEpoch: 1 });
+  for (const ctrl of [candidate, voter]) {
+    await ctrl.handleControlMessage(room.ownerPeer, { type: 'host_checkpoint', checkpoint: cp });
+  }
+  advance(2300);
+  candidate.handlePeerLeave(room.ownerPeer);
+  const request = frames().find(m => m.type === 'authority_lease')!;
+  await voter.handleControlMessage(room.candidatePeer, request);
+  await candidate.handleControlMessage(room.witnessPeer, votes.find(m => m.type === 'authority_vote')!);
+  voter.stop();
+}
 
 describe('SEC-2: Host Heartbeat / Claim / Checkpoint Hijack Defense', () => {
   it('blocks unauthenticated host_heartbeat from setting originalHostPeerId or bypassing verifyInboundOwnerClaim, and blocks non-owner higher-epoch takeover of healthy hosts', async () => {
@@ -457,12 +487,13 @@ describe('SEC-2: Host Heartbeat / Claim / Checkpoint Hijack Defense', () => {
     const memberEvents: HostMigrationEvent[] = [];
     let memberAppliedCount = 0;
 
+    const frames: MigrationControlMessage[] = [];
     const actingCtrl = new HostMigrationController({
       identityService: actingIdSvc,
       enableTimers: false,
       nowFn: () => nowMs,
       callbacks: {
-        sendControlFrame: () => {},
+        sendControlFrame: (_, bytes) => frames.push(tryDecodeMigrationFrame(bytes)!),
         getLocalIdentity: () => actingId,
         getDirectReachablePeers: () => ({ 'peer-C': 10, 'peer-mallory': 10 }),
         getLocalHasEngine: () => false,
@@ -518,7 +549,9 @@ describe('SEC-2: Host Heartbeat / Claim / Checkpoint Hijack Defense', () => {
       actingHostPublicId: ownerId.publicPlayerId,
       authorityEpoch: 1,
     });
-    actingCtrl.handlePeerLeave('peer-A-gone');
+    await electSignedDeputy(actingCtrl, () => frames, {
+      roomId: 'room_sec2', roomCode: '222222', ownerPeer: 'peer-A-gone', candidatePeer: 'peer-B', witnessPeer: 'peer-C',
+    }, actingId.publicPlayerId, memberIdSvc, (delta) => nowMs += delta);
     expect(actingCtrl.isLocalActingHost()).toBe(true);
     expect(actingCtrl.getSnapshot().authorityEpoch).toBe(2);
 
@@ -869,7 +902,9 @@ describe('SEC-6: OwnerReturnVerifier Post-Await Authority Re-Check & Proof Scope
   });
 
   it('aborts handleProofAndHandover cleanly without mutating state or sending handover when room stops or epoch advances during async await', async () => {
-    const nowMs = 1_765_000_200_000;
+    let nowMs = 1_765_000_200_000;
+    const witness = new IdentityService({ storage: new MemoryStorage() });
+    const witnessIdentity = await witness.createIdentity('Witness');
     const ownerIdSvc = new IdentityService({ storage: new MemoryStorage() });
     const ownerId = await ownerIdSvc.createIdentity('ReturningOwner');
     const actingIdSvc = new IdentityService({ storage: new MemoryStorage() });
@@ -882,7 +917,7 @@ describe('SEC-6: OwnerReturnVerifier Post-Await Authority Re-Check & Proof Scope
     });
     const origVerify = actingIdSvc.verifyChallengeSignatureDetailed.bind(actingIdSvc);
     vi.spyOn(actingIdSvc, 'verifyChallengeSignatureDetailed').mockImplementation(async (resp, nonce) => {
-      await verifyGate;
+      if (nonce.includes(':owner-return:')) await verifyGate;
       return origVerify(resp, nonce);
     });
 
@@ -907,7 +942,7 @@ describe('SEC-6: OwnerReturnVerifier Post-Await Authority Re-Check & Proof Scope
           robotParameters: null,
           propState: [],
           robotStates: [],
-          members: [electionMember('peer-acting', actingId.publicPlayerId), electionMember('witness', 'spectator', 1)],
+          members: [electionMember('peer-acting', actingId.publicPlayerId), electionMember('witness', witnessIdentity.publicPlayerId, 1)],
         }),
         applyCheckpointState: () => {},
       },
@@ -923,7 +958,9 @@ describe('SEC-6: OwnerReturnVerifier Post-Await Authority Re-Check & Proof Scope
       actingHostPublicId: ownerId.publicPlayerId,
       authorityEpoch: 1,
     });
-    ctrl.handlePeerLeave('peer-owner-old');
+    await electSignedDeputy(ctrl, () => sentFrames.map(frame => frame.msg), {
+      roomId: 'room_race', roomCode: '909090', ownerPeer: 'peer-owner-old', candidatePeer: 'peer-acting', witnessPeer: 'witness',
+    }, actingId.publicPlayerId, witness, (delta) => nowMs += delta);
     expect(ctrl.isLocalActingHost()).toBe(true);
     expect(ctrl.getSnapshot().authorityEpoch).toBe(2);
 
@@ -973,7 +1010,7 @@ describe('SEC-6: OwnerReturnVerifier Post-Await Authority Re-Check & Proof Scope
     });
     const origVerify = actingIdSvc.verifyChallengeSignatureDetailed.bind(actingIdSvc);
     vi.spyOn(actingIdSvc, 'verifyChallengeSignatureDetailed').mockImplementation(async (resp, nonce) => {
-      await verifyGate;
+      if (nonce.includes(':owner-return:')) await verifyGate;
       return origVerify(resp, nonce);
     });
 

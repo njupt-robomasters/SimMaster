@@ -151,9 +151,9 @@ export function SystemAboutTab() {
                   href={item.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[11px] sm-mono text-[#52D6F5] hover:text-[#B5F1FF] hover:underline pt-0.5"
+                  className="inline-flex max-w-full items-center gap-1 text-[10px] sm:text-[11px] sm-mono text-[#52D6F5] hover:text-[#B5F1FF] hover:underline pt-0.5"
                 >
-                  <span>{item.url}</span>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{item.url}</span>
                   <ExternalLink className="w-3 h-3 shrink-0" />
                 </a>
               </div>

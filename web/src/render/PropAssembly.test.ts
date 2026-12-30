@@ -747,7 +747,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     coreMesh.geometry.dispose();
   });
 
-  it('refreshes WebGPU bind groups (material.needsUpdate) on Base core (role 3) and Crystal sleeve (role 10) texture swaps without steady-state churn', () => {
+  it('ping-pongs Base core and Crystal sleeve pixels without invalidating render objects during damage', () => {
     const disposables: Array<{ dispose(): void }> = [];
     const coreMesh = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.30, 0.07));
     coreMesh.position.set(11.611, 0.86, 0);
@@ -763,63 +763,32 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     const targets = [coreTarget, sleeveTarget];
     const tracker = { baseMaxHp: 5000, outpostMaxHp: OUTPOST_MAX_HP_REF };
 
-    const initCoreMap = coreMat.emissiveMap;
-    const initSleeveEmissive = sleeveMat.emissiveMap;
-    const initSleeveAlpha = sleeveMat.alphaMap;
-    expect(initCoreMap).not.toBeNull();
-    expect(initSleeveEmissive).not.toBeNull();
-    expect(initSleeveAlpha).not.toBeNull();
-
-    // Steady-state frame matching initial baked bucket (HP=5000, opening=0): zero needsUpdate churn
-    const coreVer0 = coreMat.version;
-    const sleeveVer0 = sleeveMat.version;
-    updateArenaPropEmissiveMaterials(
-      targets,
-      { ...REST_PROPS, redBaseHp: 5000, redBaseOpening: 0 },
-      0.1,
-      tracker,
-      null,
-    );
-    expect(coreMat.version).toBe(coreVer0);
-    expect(sleeveMat.version).toBe(sleeveVer0);
-
-    // Base HP & opening change -> ping-pong DataTextures swap AND material.version increments on BOTH role 3 & role 10
-    updateArenaPropEmissiveMaterials(
-      targets,
-      { ...REST_PROPS, redBaseHp: 2500, redBaseOpening: 1.0 },
-      0.2,
-      tracker,
-      null,
-    );
-    expect(coreMat.emissiveMap).not.toBe(initCoreMap);
-    expect(coreMat.version).toBeGreaterThan(coreVer0);
-    expect(sleeveMat.emissiveMap).not.toBe(initSleeveEmissive);
-    expect(sleeveMat.alphaMap).not.toBe(initSleeveAlpha);
-    expect(sleeveMat.version).toBeGreaterThan(sleeveVer0);
-
-    // Repeating same HP & opening bucket causes zero additional material.needsUpdate churn
-    const coreVer1 = coreMat.version;
-    const sleeveVer1 = sleeveMat.version;
-    updateArenaPropEmissiveMaterials(
-      targets,
-      { ...REST_PROPS, redBaseHp: 2500, redBaseOpening: 1.0 },
-      0.3,
-      tracker,
-      null,
-    );
-    expect(coreMat.version).toBe(coreVer1);
-    expect(sleeveMat.version).toBe(sleeveVer1);
-
-    // Opening-only change refreshes Crystal sleeve (role 10) bind group without churning Base core (role 3)
-    updateArenaPropEmissiveMaterials(
-      targets,
-      { ...REST_PROPS, redBaseHp: 2500, redBaseOpening: 0.5 },
-      0.4,
-      tracker,
-      null,
-    );
-    expect(coreMat.version).toBe(coreVer1);
-    expect(sleeveMat.version).toBeGreaterThan(sleeveVer1);
+    const { texture: core } = coreTarget.hpDataStrip!;
+    const { emissiveTexture: glow, alphaTexture: alpha } = sleeveTarget.crystalStrip!;
+    const textures = [core, glow, alpha];
+    const buffers = textures.map(t => t.image.data);
+    const initialVersions = textures.map(t => t.version);
+    const materialState = () => targets.map(t => [t.material.version, t.material.customProgramCacheKey()]);
+    const initialState = materialState();
+    const check = (hp: number, opening: number, increments: number[]) => {
+      updateArenaPropEmissiveMaterials(
+        targets, { ...REST_PROPS, redBaseHp: hp, redBaseOpening: opening }, 0.1, tracker, null,
+      );
+      expect(coreMat.emissiveMap).toBe(core);
+      expect(sleeveMat.emissiveMap).toBe(glow);
+      expect(sleeveMat.alphaMap).toBe(alpha);
+      expect(materialState()).toEqual(initialState);
+      textures.forEach((texture, i) => {
+        expect(texture.version).toBe(initialVersions[i] + increments[i]);
+        expect(texture.image.data === buffers[i]).toBe(increments[i] % 2 === 0);
+      });
+    };
+    check(5000, 0, [0, 0, 0]);
+    check(2500, 1, [1, 1, 1]);
+    check(2499, 1, [1, 1, 1]); // Same HP bucket.
+    check(2499, 0.5, [1, 2, 2]); // Only the sleeve tracks opening.
+    check(0, 0, [2, 3, 3]);
+    check(5000, 1, [3, 4, 4]);
 
     for (const d of disposables) d.dispose();
     coreMesh.geometry.dispose();
@@ -982,13 +951,11 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
       expect(m.metalnessMap).toBeNull();
     }
     expect(staticArmorMat.emissiveMap).toBeNull();
-    expect(runeBladeMat.emissiveMap).toBeNull();
-    for (const dynMat of [outpostBarMat, basePetalMat, baseCoreMat]) {
+    for (const dynMat of [outpostBarMat, basePetalMat, baseCoreMat, runeBladeMat]) {
       expect(dynMat.emissiveMap).not.toBeNull();
       expect(dynMat.emissiveMap).not.toBe(dummyWhiteTex);
       expect(dynMat.customProgramCacheKey()).not.toBe(staticArmorMat.customProgramCacheKey());
     }
-    expect(runeBladeMat.customProgramCacheKey()).not.toBe(staticArmorMat.customProgramCacheKey());
 
     const rowVal = (strip: NonNullable<typeof outpostBarTarget.hpDataStrip>, row: number) =>
       strip.buffers[strip.activeSlot][row * strip.width * 4];
@@ -1061,6 +1028,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
 
     // Converted/rebuilt to Blue team at 500 HP (50%): switches to Blue AND fills ONLY 50% (NOT 100%!)
     const verBeforeRebuild = outpostBarMat.version;
+    const texVerBeforeRebuild = outpostBarMat.emissiveMap!.version;
     updateArenaPropEmissiveMaterials(
       targets,
       { ...REST_PROPS, redBaseHp: 2000, redBaseOpening: 1.0, redOutpostHp: 500, redOutpostOwner: 'blue' },
@@ -1068,7 +1036,8 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
       tracker,
       null,
     );
-    expect(outpostBarMat.version).toBeGreaterThan(verBeforeRebuild);
+    expect(outpostBarMat.version).toBe(verBeforeRebuild);
+    expect(outpostBarMat.emissiveMap!.version).toBe(texVerBeforeRebuild + 1);
     expect(outpostBarMat.emissive.b).toBeGreaterThan(0.9);
     expect(outpostBarMat.emissive.r).toBeLessThan(0.1);
     expect(outpostBarMat.emissiveIntensity).toBeGreaterThan(4.0);
@@ -1458,7 +1427,7 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     runSuite('assembly');
   });
 
-  it('rebuilt 7V7 outpost (500 HP, flipped owner) renders 50% vertical LED fill, swaps ping-pong DataTexture, and refreshes WebGPU emissiveMap cache key', () => {
+  it('keeps independent stable WebGPU programs and half-lit LEDs when a 500 HP outpost changes owner', () => {
     const disposables: Array<{ dispose(): void }> = [];
     const buildBarMesh = () => {
       const geo = new THREE.PlaneGeometry(0.1, 0.581);
@@ -1524,11 +1493,14 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
     expect(sampleRow(48)).toBe(0); // upper half dark
     expect(sampleRow(60)).toBe(0); // top dark
 
-    // Cache key tracks both per-prop instance scope and active emissiveMap ID; flipping owner at same 500 HP still swaps ping-pong slot
+    // Flipping owner at the same HP still publishes the other pixel buffer under the same binding.
     const texBeforeFlip = blueMat.emissiveMap!;
     const keyBeforeFlip = blueMat.customProgramCacheKey();
     expect(keyBeforeFlip).toContain(`prop-emissive-map:t1:r16:s0:${texBeforeFlip.id}`);
-    expect(blueTexAt1000).toBeDefined();
+    expect(texBeforeFlip).toBe(blueTexAt1000);
+    expect(keyBeforeFlip).toBe(blueKeyAt1000);
+    const verBeforeFlip = texBeforeFlip.version;
+    const slotBeforeFlip = strip.activeSlot;
     expect(blueKeyAt1000).toContain(`prop-emissive-map:t1:r16:s0:${blueTexAt1000.id}`);
 
     updateArenaPropEmissiveMaterials(
@@ -1538,8 +1510,13 @@ describe('PropAssembly MJCF parser & interactive prop shaders', () => {
       tracker,
       null,
     );
-    expect(blueMat.emissiveMap).not.toBe(texBeforeFlip);
-    expect(blueMat.customProgramCacheKey()).not.toBe(keyBeforeFlip);
+    expect(blueMat.emissiveMap).toBe(texBeforeFlip);
+    expect(blueMat.customProgramCacheKey()).toBe(keyBeforeFlip);
+    expect(blueMat.emissive.b).toBeGreaterThan(0.9);
+    expect(blueMat.emissive.r).toBeLessThan(0.1);
+    expect(texBeforeFlip.version).toBe(verBeforeFlip + 1);
+    expect(strip.activeSlot).not.toBe(slotBeforeFlip);
+    expect(strip.texture.image.data).toBe(strip.buffers[strip.activeSlot]);
 
     for (const d of disposables) d.dispose();
     redMat.dispose();

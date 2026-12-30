@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_WEB_CAPABILITIES,
   LOCAL_ENGINE_PROTOCOL_VERSION,
@@ -9,17 +9,15 @@ import {
   MCU_LONG_REQUEST_TIMEOUT_MS,
   SMIC_CODEC,
   SMLD_FLAGS,
-  buildDesktopLaunchUri,
   decodeSmicHeader,
   decodeSmldHeader,
   encodeSmicFrame,
   encodeSmldFrame,
   type EngineWebSocketLike,
-  type InboundNetRelayEvent,
   type McuHilPosePayload,
   type McuHilStatusPayload,
 } from '../LocalEngineClient';
-import { bytesToBase64 } from '@/identity/cryptoPrimitives';
+import { APP_BUILD_VERSION } from '@/version';
 import { APP_VERSION } from '../ProtoCodec';
 
 describe('LocalEngineClient & SMIC framing', () => {
@@ -37,9 +35,10 @@ describe('LocalEngineClient & SMIC framing', () => {
     expect(header?.payloadLength).toBe(jpegBytes.byteLength);
   });
 
-  it('auto-probes 127.0.0.1:18740..18744, completes handshake, takeover, SMIC, render, logs, and relay', async () => {
+  it('auto-probes 127.0.0.1:18740..18744, completes handshake, takeover, SMIC, render and logs', async () => {
     const sentMessages: Array<string | Uint8Array> = [];
 
+    let apiVersion = 1;
     class FakeEngineWs implements EngineWebSocketLike {
       readyState = 0;
       binaryType = 'arraybuffer';
@@ -73,9 +72,11 @@ describe('LocalEngineClient & SMIC framing', () => {
 
         if (req.type === 'engine.hello') {
           expect(req.payload.protocolVersion).toBe(LOCAL_ENGINE_PROTOCOL_VERSION);
-          expect(req.payload.appVersion).toBe(APP_VERSION);
+          expect(req.payload.appVersion).toBe(APP_BUILD_VERSION);
           const welcome: EngineWelcomePayload = {
             protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+            engineApiVersion: apiVersion,
+            hostMode: 'standalone' as const,
             engineVersion: APP_VERSION,
             enginePid: 9912,
             osPlatform: 'windows',
@@ -98,11 +99,8 @@ describe('LocalEngineClient & SMIC framing', () => {
             render: {
               available: true,
               running: false,
-              shmName: 'RenderShm',
               width: 1920,
               height: 1080,
-              backendName: 'Render · D3D12',
-              activeGpu: 'RTX 4070',
             },
             sensors: {
               enabled: false,
@@ -112,7 +110,6 @@ describe('LocalEngineClient & SMIC framing', () => {
               cameraWidth: 1280,
               cameraHeight: 720,
               cameraFps: 60,
-              cameraSource: 'threejs-stream',
               cameraBandwidthMbps: 0,
               cdcSerialAttached: false,
               mid360UdpEnabled: false,
@@ -154,11 +151,9 @@ describe('LocalEngineClient & SMIC framing', () => {
                 payload: {
                   available: true,
                   running: true,
-                  shmName: 'RenderShm',
+                  ticket: 'one-shot',
                   width: 1920,
                   height: 1080,
-                  backendName: 'Render · D3D12',
-                  activeGpu: 'RTX 4070',
                 },
               }),
             });
@@ -192,6 +187,9 @@ describe('LocalEngineClient & SMIC framing', () => {
       probeTimeoutMs: 500,
     });
 
+    await expect(client.connectToPort(18742)).rejects.toThrow('ENGINE_UPGRADE_REQUIRED');
+    expect(client.getCapabilities().localEngineConnected).toBe(false);
+    apiVersion = 2;
     const welcome = await client.probeAndConnect();
     expect(welcome).not.toBeNull();
     expect(client.getSnapshot().connectedPort).toBe(18742);
@@ -202,24 +200,81 @@ describe('LocalEngineClient & SMIC framing', () => {
     expect(lease.isSelfActiveController).toBe(true);
     expect(lease.leaseEpoch).toBe(2);
 
+    const pushes: unknown[] = [];
+    client.onStatePush(push => pushes.push(push));
+    client.subscribe(snapshot => pushes.push(snapshot.render));
     const srStatus = await client.configureRender({ enabled: true, width: 1920, height: 1080 });
     expect(srStatus.running).toBe(true);
+    expect(srStatus.ticket).toBe('one-shot');
+    expect(client.getSnapshot().render).toMatchObject({ running: true, width: 1920, height: 1080 });
+    expect(client.getSnapshot().render).not.toHaveProperty('ticket');
+    expect(JSON.stringify(pushes)).not.toContain('one-shot');
+    const open = vi.fn();
+    vi.stubGlobal('WebSocket', open);
+    try {
+      client.openRenderSocket(srStatus.ticket!);
+      expect(open).toHaveBeenCalledWith('ws://127.0.0.1:18742/render', ['simmaster-render-v2', 'ticket.one-shot']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
 
     const logs = await client.requestLogsBundle();
     expect(logs.engineLogText).toContain('engine ok');
 
     const smic = encodeSmicFrame(SMIC_CODEC.Mjpeg, 640, 480, 1000n, 1, new Uint8Array([1, 2, 3]));
     expect(client.sendSmicFrame(smic)).toBe(true);
-    expect(client.relayWebRtcFrame('peer-9', 2, new Uint8Array([9, 8, 7]))).toBe(true);
 
-    const uri = buildDesktopLaunchUri();
-    expect(uri).toBe('simmaster://launch');
+    // Desktop wakeup is an explicit ShellBridge action. Connecting a transport
+    // must not expose another way to start the desktop application.
+    expect(client).not.toHaveProperty('launchDesktopEngine');
 
     client.disconnect();
     expect(client.isConnected()).toBe(false);
   });
 
-  it('keeps pure web startup silent probe clean (0 attempts on remote host, 1 attempt on localhost:18740, full scan on Electron or manual-full)', async () => {
+  it('cancels an unfinished session request and stops the entire probe before an immediate retry', async () => {
+    const pending: AbortSignal[] = [];
+    const request = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
+      pending.push(init.signal!);
+      init.signal!.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
+    }));
+    vi.stubGlobal('fetch', request);
+    vi.stubGlobal('WebSocket', class {});
+    try {
+      const client = new LocalEngineClient({ clientKind: 'browser', probeTimeoutMs: 1500 });
+      const first = client.probeAndConnect();
+      const joined = client.probeAndConnect();
+      client.cancelProbe();
+      expect(pending[0].aborted).toBe(true);
+      const second = client.probeAndConnect();
+      await expect(Promise.all([first, joined])).resolves.toEqual([null, null]);
+      expect(client.isConnecting()).toBe(true);
+      expect(pending[1].aborted).toBe(false);
+      client.disconnect();
+      await expect(second).resolves.toBeNull();
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(client.isConnecting()).toBe(false);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('cancels a pending WebSocket dial without contacting the next engine port', async () => {
+    const opened = vi.fn();
+    const close = vi.fn();
+    class Dial {
+      constructor() { opened(); }
+      close = close;
+    }
+    const client = new LocalEngineClient({
+      clientKind: 'browser', WebSocketImpl: Dial as unknown as new () => EngineWebSocketLike,
+    });
+    const probe = client.probeAndConnect();
+    client.disconnect();
+    await expect(probe).resolves.toBeNull();
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps pure web startup silent probe clean (0 attempts on remote host, 1 attempt on localhost:18740, no scans on Electron, full scan on manual-full)', async () => {
     const attemptedUrls: string[] = [];
 
     class AlwaysRefusedWs implements EngineWebSocketLike {
@@ -278,7 +333,7 @@ describe('LocalEngineClient & SMIC framing', () => {
       'ws://127.0.0.1:18744/ws',
     ]);
 
-    // 4) Electron desktop shell auto-silent scans all 5 ports
+    // 4) Electron only uses a private IPC endpoint
     attemptedUrls.length = 0;
     const electronClient = new LocalEngineClient({
       clientKind: 'electron',
@@ -286,10 +341,11 @@ describe('LocalEngineClient & SMIC framing', () => {
       probeTimeoutMs: 250,
     });
     expect(await electronClient.probeAndConnect({ mode: 'auto-silent' })).toBeNull();
-    expect(attemptedUrls).toHaveLength(5);
+    expect(await electronClient.probeAndConnect({ mode: 'manual-full' })).toBeNull();
+    expect(attemptedUrls).toHaveLength(0);
   });
 
-  it('handles canonical backend WS events (engine.statePush, net.relayFrame, control.leaseChanged, mcu.hilStatus, mcu.hilPose) and ignores legacy aliases', async () => {
+  it('handles canonical backend WS events (engine.statePush, control.leaseChanged, mcu.hilStatus, mcu.hilPose) and ignores legacy aliases', async () => {
     let activeSocket: FakePushWs | null = null;
 
     class FakePushWs implements EngineWebSocketLike {
@@ -323,6 +379,8 @@ describe('LocalEngineClient & SMIC framing', () => {
               'engine.welcome',
               {
                 protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+                engineApiVersion: 2,
+                hostMode: 'standalone' as const,
                 engineVersion: APP_VERSION,
                 enginePid: 1234,
                 osPlatform: 'windows',
@@ -339,11 +397,8 @@ describe('LocalEngineClient & SMIC framing', () => {
                 render: {
                   available: false,
                   running: false,
-                  shmName: '',
                   width: 0,
                   height: 0,
-                  backendName: 'Render',
-                  activeGpu: '',
                 },
                 sensors: {
                   enabled: false,
@@ -353,7 +408,6 @@ describe('LocalEngineClient & SMIC framing', () => {
                   cameraWidth: 1280,
                   cameraHeight: 720,
                   cameraFps: 60,
-                  cameraSource: 'threejs-stream',
                   cameraBandwidthMbps: 0,
                   cdcSerialAttached: false,
                   mid360UdpEnabled: false,
@@ -383,7 +437,6 @@ describe('LocalEngineClient & SMIC framing', () => {
     });
 
     const statePushes: Array<{ simRunning?: boolean; boardCount?: number }> = [];
-    const relayEvents: InboundNetRelayEvent[] = [];
     const hilStatuses: McuHilStatusPayload[] = [];
     const hilPoses: McuHilPosePayload[] = [];
 
@@ -393,7 +446,6 @@ describe('LocalEngineClient & SMIC framing', () => {
         boardCount: push.mcuBoards?.length,
       });
     });
-    client.onNetRelay((ev) => relayEvents.push(ev));
     client.onMcuHilStatus((st) => hilStatuses.push(st));
     client.onMcuHilPose((pose) => hilPoses.push(pose));
 
@@ -402,7 +454,7 @@ describe('LocalEngineClient & SMIC framing', () => {
 
     // 1. Canonical "engine.statePush" works; removed legacy alias "engine.state" is ignored
     activeSocket!.emitServer('engine.statePush', {
-      render: { available: true, running: true, shmName: 'sm-shm', width: 1280, height: 720, backendName: 'D3D12', activeGpu: 'RTX' },
+      render: { available: true, running: true, width: 1280, height: 720 },
     });
     activeSocket!.emitServer('engine.statePush', {
       mcuBoards: [
@@ -428,21 +480,6 @@ describe('LocalEngineClient & SMIC framing', () => {
     expect(statePushes).toHaveLength(2);
     expect(client.getSnapshot().render?.running).toBe(true);
     expect(client.getSnapshot().mcuBoards).toHaveLength(1);
-
-    // 2. Canonical "net.relayFrame" works; removed legacy alias "net.relay" is ignored
-    activeSocket!.emitServer('net.relayFrame', {
-      peerId: 'peer-a',
-      channel: 1,
-      dataBase64: bytesToBase64(new Uint8Array([1, 2, 3])),
-    });
-    activeSocket!.emitServer('net.relay', {
-      peerId: 'peer-b',
-      channel: 2,
-      dataBase64: bytesToBase64(new Uint8Array([4, 5])),
-    });
-    expect(relayEvents).toHaveLength(1);
-    expect(relayEvents[0].peerId).toBe('peer-a');
-    expect(Array.from(relayEvents[0].data)).toEqual([1, 2, 3]);
 
     // 3. "control.leaseChanged"
     activeSocket!.emitServer('control.leaseChanged', {
@@ -574,6 +611,8 @@ describe('LocalEngineClient & SMIC framing', () => {
                 type: 'engine.welcome',
                 payload: {
                   protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+                  engineApiVersion: 2,
+                  hostMode: 'standalone' as const,
                   engineVersion: APP_VERSION,
                   enginePid: 777,
                   osPlatform: 'windows',
@@ -590,11 +629,8 @@ describe('LocalEngineClient & SMIC framing', () => {
                   render: {
                     available: false,
                     running: false,
-                    shmName: '',
                     width: 0,
                     height: 0,
-                    backendName: 'Render',
-                    activeGpu: '',
                   },
                   sensors: {
                     enabled: false,
@@ -604,7 +640,6 @@ describe('LocalEngineClient & SMIC framing', () => {
                     cameraWidth: 1280,
                     cameraHeight: 720,
                     cameraFps: 60,
-                    cameraSource: 'threejs-stream',
                     cameraBandwidthMbps: 0,
                     cdcSerialAttached: false,
                     mid360UdpEnabled: false,
@@ -649,7 +684,6 @@ describe('LocalEngineClient & SMIC framing', () => {
                   cameraWidth: 640,
                   cameraHeight: 480,
                   cameraFps: 60,
-                  cameraSource: 'threejs-stream',
                   cameraBandwidthMbps: 0,
                   cdcSerialAttached: false,
                   mid360UdpEnabled: false,
@@ -754,6 +788,8 @@ describe('LocalEngineClient & SMIC framing', () => {
                 type: 'engine.welcome',
                 payload: {
                   protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+                  engineApiVersion: 2,
+                  hostMode: 'standalone' as const,
                   engineVersion: APP_VERSION,
                   enginePid: 100,
                   osPlatform: 'windows',
@@ -767,7 +803,7 @@ describe('LocalEngineClient & SMIC framing', () => {
                     leaseEpoch: 1,
                   },
                   gpus: [],
-                  render: { available: false, running: false, shmName: '', width: 0, height: 0, backendName: 'Render', activeGpu: '' },
+                  render: { available: false, running: false, width: 0, height: 0 },
                   sensors: {
                     enabled: false,
                     usbipPort: 0,
@@ -776,7 +812,6 @@ describe('LocalEngineClient & SMIC framing', () => {
                     cameraWidth: 1280,
                     cameraHeight: 720,
                     cameraFps: 60,
-                    cameraSource: 'threejs-stream',
                     cameraBandwidthMbps: 0,
                     cdcSerialAttached: false,
                     mid360UdpEnabled: false,
@@ -929,6 +964,8 @@ describe('LocalEngineClient & SMIC framing', () => {
                 type: 'engine.welcome',
                 payload: {
                   protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+                  engineApiVersion: 2,
+                  hostMode: 'desktop-embedded' as const,
                   engineVersion: APP_VERSION,
                   enginePid: 5555,
                   osPlatform: 'windows',
@@ -950,11 +987,8 @@ describe('LocalEngineClient & SMIC framing', () => {
                   render: {
                     available: true,
                     running: false,
-                    shmName: '',
                     width: 0,
                     height: 0,
-                    backendName: 'Render · D3D12',
-                    activeGpu: 'RTX 3060',
                   },
                   sensors: {
                     enabled: false,
@@ -964,7 +998,6 @@ describe('LocalEngineClient & SMIC framing', () => {
                     cameraWidth: 1280,
                     cameraHeight: 720,
                     cameraFps: 60,
-                    cameraSource: 'threejs-stream',
                     cameraBandwidthMbps: 0,
                     cdcSerialAttached: false,
                     mid360UdpEnabled: false,

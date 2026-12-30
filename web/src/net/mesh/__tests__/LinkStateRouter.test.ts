@@ -90,6 +90,98 @@ class SimulatedMeshNetwork {
 }
 
 describe('LinkStateRouter — Trusted Core Mesh V2 (Dynamic Scaling + Strict Role Isolation)', () => {
+  it.each([
+    { clean: 9, lossy: 5, intermediate: 'B', destination: 'C' },
+    { clean: 5, lossy: 4, intermediate: 'C', destination: 'B' },
+  ])('compares RTT bands after adding the final edge ($clean ms vs $lossy ms)', ({
+    clean, lossy, intermediate, destination,
+  }) => {
+    const net = new SimulatedMeshNetwork();
+    const a = net.addNode('A');
+    for (const id of 'BCDT') net.addNode(id);
+    net.connect('A', 'B', 2, 'lan');
+    net.connect('B', 'D', clean - 2, 'lan');
+    net.connect('A', 'C', 2, 'lan');
+    a.upsertDirectNeighbor('C', 2, 'lan', 1000, 1);
+    net.connect('C', 'D', lossy - 2, 'lan');
+    net.connect('D', 'T', 2, 'lan');
+    net.convergeGossip();
+    const route = ['A', destination, 'D', 'T'];
+    expect(a.getRoute('D')?.nextHopId).toBe(intermediate);
+    expect(a.getTopologySnapshot().routes.get('T')?.path).toEqual(route);
+    expect(net.sendPacket('A', 'T', 1).hops).toEqual(route);
+    expect(net.routers.get('T')?.getRoute('A')?.path).toEqual([...route].reverse());
+    expect(net.sendPacket('T', 'A', 2).hops).toEqual([...route].reverse());
+  });
+
+  it('keeps the sender’s stable tie-break after two relay legs without changing local routes', () => {
+    const net = new SimulatedMeshNetwork();
+    for (const id of 'ABCDFT') net.addNode(id);
+    net.connect('T', 'F', 1, 'lan');
+    net.connect('F', 'D', 1, 'lan');
+    net.connect('D', 'B', 2, 'lan');
+    net.connect('B', 'A', 3, 'lan');
+    net.connect('D', 'C', 2, 'lan');
+    net.connect('C', 'A', 2, 'lan');
+    net.convergeGossip();
+    const relay = net.routers.get('D')!;
+    expect(relay.getRoute('A')?.nextHopId).toBe('C');
+    const path = ['T', 'F', 'D', 'B', 'A'];
+    expect(net.routers.get('T')?.getTopologySnapshot().routes.get('A')?.path).toEqual(path);
+    expect(net.sendPacket('T', 'A', 1).hops).toEqual(path);
+    expect(net.sendPacket('D', 'A', 2).hops).toEqual(['D', 'C', 'A']);
+    expect(net.sendPacket('T', 'A', 3).hops).toEqual(path);
+  });
+
+  it('tracks a changed relay suffix even inside the sender’s hysteresis window', () => {
+    const net = new SimulatedMeshNetwork();
+    for (const id of 'ABCDTXY') net.addNode(id);
+    net.connect('A', 'B', 70, 'lan');
+    net.connect('B', 'C', 10, 'lan');
+    net.connect('C', 'T', 20, 'lan');
+    net.connect('B', 'D', 10, 'lan');
+    net.connect('D', 'T', 30, 'lan');
+    const check = (path: string, seq: number) => {
+      net.convergeGossip();
+      expect(net.routers.get('A')!.getTopologySnapshot().routes.get('T')?.path).toEqual([...path]);
+      expect(net.sendPacket('A', 'T', seq).hops).toEqual([...path]);
+    };
+    check('ABCT', 1);
+    net.connect('D', 'T', 14, 'lan');
+    check('ABDT', 2);
+    net.connect('A', 'X', 30, 'lan');
+    net.connect('X', 'Y', 30, 'lan');
+    net.connect('Y', 'T', 26, 'lan');
+    check('AXYT', 3);
+    // An unbranched previous suffix can still absorb a small improvement.
+    net.connect('D', 'T', 2, 'lan');
+    check('AXYT', 4);
+  });
+
+  it('keeps a second route to a relay when the cheaper path uses the whole TTL', () => {
+    const net = new SimulatedMeshNetwork();
+    for (const id of 'ABCDUXT') net.addNode(id);
+    for (const [from, to] of ['AB', 'BC', 'CD', 'DU', 'UT']) net.connect(from, to, 2, 'lan');
+    net.connect('A', 'X', 80, 'turn');
+    net.connect('X', 'U', 80, 'turn');
+    net.convergeGossip();
+    expect(net.routers.get('A')!.getRoute('U')?.path).toEqual(['A', 'B', 'C', 'D', 'U']);
+    expect(net.routers.get('A')!.getRoute('T')?.path).toEqual(['A', 'X', 'U', 'T']);
+    expect(net.sendPacket('A', 'T', 42)).toMatchObject({ delivered: true, hops: ['A', 'X', 'U', 'T'] });
+  });
+
+  it('does not prune the previous frontier when a newer layer undercuts its relay cost', () => {
+    const net = new SimulatedMeshNetwork();
+    for (const id of 'ABCUXVT') net.addNode(id);
+    for (const [from, to] of ['AB', 'BC', 'CU', 'UV', 'VT']) net.connect(from, to, 2, 'lan');
+    net.connect('A', 'X', 80, 'turn');
+    net.connect('X', 'U', 80, 'turn');
+    net.convergeGossip();
+    expect(net.routers.get('A')!.getRoute('U')?.path).toEqual(['A', 'B', 'C', 'U']);
+    expect(net.routers.get('A')!.getRoute('T')?.path).toEqual(['A', 'X', 'U', 'V', 'T']);
+    expect(net.sendPacket('A', 'T', 42)).toMatchObject({ delivered: true, hops: ['A', 'X', 'U', 'V', 'T'] });
+  });
+
   it('1. bridges NAT4 IPv4-only <-> Dual-Stack PC <-> IPv6-only in 1 hop with zero TURN', () => {
     const net = new SimulatedMeshNetwork();
     const nodeA = net.addNode('A-nat4', { deviceClass: 'browser-pc' });
@@ -132,7 +224,7 @@ describe('LinkStateRouter — Trusted Core Mesh V2 (Dynamic Scaling + Strict Rol
     expect(l1.getTopologySnapshot().peerLabels['V6']).toBe('直连·IPv6 14ms');
   });
 
-  it('2. avoids relaying through low-RTT mobile phone when a desktop PC bridge exists', () => {
+  it('2. uses measured RTT instead of device class for equal relay counts', () => {
     const net = new SimulatedMeshNetwork();
     const nodeA = net.addNode('A', { deviceClass: 'browser-pc' });
     const phone = net.addNode('M-phone', { deviceClass: 'mobile', isDualStack: true });
@@ -145,23 +237,51 @@ describe('LinkStateRouter — Trusted Core Mesh V2 (Dynamic Scaling + Strict Rol
     net.connect('D-pc', 'C', 28, 'ipv6', 1000);
     net.convergeGossip(1000);
 
-    expect(nodeA.getRoute('C')?.nextHopId).toBe('D-pc');
+    expect(nodeA.getRoute('C')?.nextHopId).toBe('M-phone');
     const tx = net.sendPacket('A', 'C', 201, 4, 1000);
     expect(tx.delivered).toBe(true);
-    expect(tx.hops).toEqual(['A', 'D-pc', 'C']);
-    expect(phone.getForwardStats().forwarded).toBe(0);
-    expect(pc.getForwardStats().forwarded).toBe(1);
+    expect(tx.hops).toEqual(['A', 'M-phone', 'C']);
+    expect(phone.getForwardStats().forwarded).toBe(1);
+    expect(pc.getForwardStats().forwarded).toBe(0);
 
     pc.setLocalRelayLoad(10, 1100);
     net.addNode('D-pc2', { deviceClass: 'desktop', isDualStack: true });
     net.connect('A', 'D-pc2', 30, 'ipv6', 1100);
     net.connect('D-pc2', 'C', 30, 'ipv6', 1100);
     net.convergeGossip(1100);
-    expect(nodeA.getRoute('C')?.nextHopId).toBe('D-pc2');
+    expect(nodeA.getRoute('C')?.nextHopId).toBe('M-phone');
+    expect(nodeA.getTopologySnapshot().nodes.find(n => n.nodeId === 'D-pc')?.activeRelayFlows).toBe(10);
 
     nodeA.onNeighborTimeout('D-pc', 2600);
     nodeA.onNeighborTimeout('D-pc2', 2600);
     expect(nodeA.getRoute('C')?.nextHopId).toBe('M-phone');
+  });
+
+  it('orders healthy routes by relay count, then 5ms RTT band, loss and stable ID', () => {
+    const net = new SimulatedMeshNetwork();
+    const a = net.addNode('A');
+    for (const id of ['B', 'C', 'D', 'E']) net.addNode(id);
+    net.connect('A', 'B', 1, 'lan');
+    net.connect('B', 'C', 1, 'lan');
+    net.connect('C', 'E', 1, 'lan');
+    net.connect('A', 'D', 50, 'ipv6');
+    net.connect('D', 'E', 50, 'ipv6');
+    net.convergeGossip();
+    expect(a.getRoute('E')?.nextHopId).toBe('D');
+    net.connect('B', 'E', 70, 'ipv6');
+    a.upsertDirectNeighbor('B', 1, 'lan', 1000, 2);
+    net.convergeGossip();
+    expect(a.getRoute('E')?.nextHopId).toBe('B');
+    net.connect('B', 'E', 100, 'ipv6');
+    net.convergeGossip();
+    expect(a.getRoute('E')?.nextHopId).toBe('D');
+    a.upsertDirectNeighbor('B', 1, 'lan', 1000, 0);
+    expect(a.getRoute('E')?.nextHopId).toBe('B');
+    a.upsertDirectNeighbor('B', 1, 'lan', 1000, 3);
+    expect(a.getRoute('E')?.nextHopId).toBe('D');
+    net.connect('A', 'E', 180, 'lan');
+    net.convergeGossip();
+    expect(a.getRoute('E')?.relayCount).toBe(0);
   });
 
   it('3. drops transient looping packets cleanly at TTL == 0 (TTL <= 4) plus dedup & Split-Horizon', () => {
@@ -249,7 +369,7 @@ describe('LinkStateRouter — Trusted Core Mesh V2 (Dynamic Scaling + Strict Rol
     expect(nodeA.sweepTimeouts(10000).expiredLsaOrigins).toContain('R-primary');
   });
 
-  it('5. dynamically scales to 64 core nodes (no 16/32 cap) with sub-millisecond Dijkstra and binary LSA round-trip', () => {
+  it('5. dynamically scales to 64 core nodes (no 16/32 cap) with sub-millisecond routing and binary LSA round-trip', () => {
     expect(MAX_MESH_NODES).toBe(Number.POSITIVE_INFINITY);
 
     const N = 64;
@@ -306,7 +426,7 @@ describe('LinkStateRouter — Trusted Core Mesh V2 (Dynamic Scaling + Strict Rol
     expect(target.getRoutingTable().size).toBe(N - 1);
     expect(target.getTopologySnapshot().unreachableIds).toEqual([]);
 
-    // Benchmark 64-node Dijkstra (500 recomputations) -> sub-millisecond average
+    // Benchmark 64-node routing (500 recomputations) -> sub-millisecond average
     for (let i = 0; i < 50; i++) target.recomputeRoutes(1000);
     const iters = 500;
     const t0 = performance.now();

@@ -1,8 +1,12 @@
+import { recordedShotSpeed } from '@/sim/launcherSettings';
+import { lengthVec3 } from '@/sim/math3d';
+import type { RobotParameters } from '@/sim/types';
 import { MatchStage, resolveRobotPowerRails, type ArenaId, type DataChannelIndex, type MatchSnapshot } from '@/contracts';
 import { getRandomBytes } from '@/identity/cryptoPrimitives';
 import type { ArmorHitEvent0x0206, ProjectileInstance } from '@/sim/combat/BallisticsEngine';
 import type { RemoteRobotMotionTarget } from '@/sim/physics/KinematicFallbackWorld';
 import type { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
+import { buffSourceId } from '@/sim/referee/refereeTerrainSync';
 import type { ShotPolicy, WebLocalSession, WebMatchSnapshot } from '@/sim/WebLocalSession';
 import {
   AmmoType,
@@ -31,23 +35,24 @@ import {
 import type { AuthoritativeRoomCheckpoint } from './HostMigrationController';
 import type { NormalizedRemoteRobotPose, RemoteSyncSource } from './RemoteRobotSyncAdapter';
 import type { MultiplayerSnapshot, UnifiedMultiplayerManager } from './UnifiedMultiplayerManager';
+import { MAX_RESTING_CONTACTS, RoomProjectiles } from './multiplayer/CombatRelay';
 import { RoomSightSync } from './sync/RoomSightSync';
 import { slideRemotePrediction } from './sync/RemoteMotion';
 
 const MAX_DEDUP_ENTRIES = 2048;
-const MAX_RESTING_SHOTS_PER_PACKET = 64;
 
 export interface MultiplayerSessionBridgeOptions {
   /** Pose broadcast rate in Hz (default: 30 Hz). */
   poseHz?: number;
   /** Authoritative MatchTick broadcast rate in Hz (default: 10 Hz). */
   matchTickHz?: number;
-  /** Resting shots sync rate in Hz (default: 2 Hz). */
+  /** Resting shots sync rate in Hz (default: 5 Hz). */
   restingShotsHz?: number;
   /** Enable fallback interval timer when stepFrame is not ticking (default: true). */
   enableFallbackTimer?: boolean;
   nowFn?: () => number;
   onMatchSnapshotUpdated?: (snap: WebMatchSnapshot) => void;
+  onRoomRobotParametersUpdated?: (params: Partial<RobotParameters> | null) => void;
 }
 
 export interface BuildMatchTickExtras {
@@ -75,19 +80,26 @@ export function buildMatchTickFromSnapshot(
 
   const robots: NonNullable<MatchTickMsg['robots']> = snap.robots.map((r) => {
     const internal = ref?.getRobotInternal(r.robotId);
-    for (const b of r.buffs) {
+    const experienceTenths = u32(r.experience * 10);
+    for (const b of internal?.buffs ?? r.buffs) {
+      const source = 'source' in b && typeof b.source === 'string' ? b.source : '';
+      const sourceId = buffSourceId(source);
       robotBuffs.push({
+        sourceId,
+        ...(!sourceId && source ? { customSource: source.slice(0, 64) } : {}),
         robotId: r.robotId,
         buffKind: b.kind,
         value: b.value,
         remainingSeconds: b.remainingSeconds,
         sourceCode: b.sourceCode,
+        ...(b.outpostSide ? { outpostSide: b.outpostSide === 'red' ? 1 : 2 } : {}),
         totalDurationSeconds: b.totalSeconds,
         sustainedActive: b.isSustainedActive,
       });
     }
     return {
       robotId: u32(r.robotId),
+      terrain: ref?.getTerrainState(r.robotId),
       hp: i32(r.hp),
       maxHp: i32(r.maxHp),
       heatLimit: i32(r.heatLimit),
@@ -96,10 +108,11 @@ export function buildMatchTickFromSnapshot(
       rfidMask1: u32(r.rfidMask1),
       rfidMask2: u32(r.rfidMask2),
       currentHeat: r.currentHeat,
-      cooling: i32(r.coolingRate),
+      cooling: r.baseCoolingRate ?? r.coolingRate,
       reserve: i32(r.ammoReserve),
       ...(ref ? { isFortressActive: ref.isFortressActive(r.robotId) } : {}),
-      experience: i32(r.experience),
+      experience: Math.floor(experienceTenths / 10),
+      ...(experienceTenths % 10 ? { experienceTenths: experienceTenths % 10 } : {}),
       online: r.isOnline,
       locked: Boolean(
         r.isHeatLocked ||
@@ -116,10 +129,16 @@ export function buildMatchTickFromSnapshot(
         chassis: internal.chassisPriority === 'power' ? 1 : 0,
         weapon: internal.weaponPriority === 'burst' ? 1 : 0,
         hasEverJoined: internal.participated,
+        ...(internal.sentryMinutesCollected ? { sentryMinutesCollected: internal.sentryMinutesCollected } : {}),
         yellowWindowSeconds: internal.yellowWindowSeconds,
         weaknessTotal: internal.weaknessTotal,
         invulnerableTotal: internal.invulnerableTotal,
         invulnerableElapsed: internal.invulnerableElapsed,
+        ...(internal.respawnCount > 0 ? { respawnCount: internal.respawnCount } : {}),
+        ...(internal.respawnPowerBoostRemaining > 0 ? {
+          respawnPowerBoost: internal.respawnPowerBoostRemaining,
+          baseChassisPowerLimitWatts: u32(internal.chassisPowerWatts),
+        } : {}),
         fireLockTotalSeconds: internal.fireLockTotal,
         isMatchFireLocked: internal.matchLockActive,
         heatAtLock: internal.heatAtLock,
@@ -131,6 +150,7 @@ export function buildMatchTickFromSnapshot(
       delivery: r.deliverySeconds,
       chassisPowerWatts: u32(r.chassisPowerWatts),
       weaknessRemaining: r.weaknessRemainingSeconds,
+      readBarRespawn: r.readBarRespawn,
       pendingAmmoDelay: r.pendingAmmoDelaySeconds,
       pendingHealDelay: r.pendingHealDelaySeconds,
       respawnTotal: r.respawnTotalSeconds,
@@ -196,6 +216,8 @@ export function buildMatchTickFromSnapshot(
 
   return {
     sequence: monotonicSequence,
+    eventSequence: ref?.eventSequence,
+    heatAccumulator: ref?.heatAccumulator,
     resetSequence: effectiveResetSeq,
     ...(typeof extras?.metaRevision === 'number' && extras.metaRevision > 0 ? { metaRevision: extras.metaRevision } : {}),
     format: arenaIdToWireFormat(snap.arenaId),
@@ -237,6 +259,7 @@ export function buildMatchTickFromSnapshot(
         ...(redStats.dartWindowSeconds !== null ? { dartWindowSeconds: redStats.dartWindowSeconds } : {}),
         minimumBaseHp: i32(redStats.minimumBaseHp),
         controlRemainder: redStats.controlRemainder,
+        compensationSteps: redStats.compensationSteps,
         ...(redStats.firstDamageTime !== null ? { firstDamage: redStats.firstDamageTime } : {}),
         ...(redStats.firstShotTime !== null ? { firstShot: redStats.firstShotTime } : {}),
       } : {}),
@@ -252,6 +275,7 @@ export function buildMatchTickFromSnapshot(
         ...(blueStats.dartWindowSeconds !== null ? { dartWindowSeconds: blueStats.dartWindowSeconds } : {}),
         minimumBaseHp: i32(blueStats.minimumBaseHp),
         controlRemainder: blueStats.controlRemainder,
+        compensationSteps: blueStats.compensationSteps,
         ...(blueStats.firstDamageTime !== null ? { firstDamage: blueStats.firstDamageTime } : {}),
         ...(blueStats.firstShotTime !== null ? { firstShot: blueStats.firstShotTime } : {}),
       } : {}),
@@ -268,7 +292,7 @@ export function buildMatchTickFromSnapshot(
       frequency: runeMotion?.frequency ?? 0,
       granted: runeMeta?.granted ?? 0,
       stopped: runeMeta?.stopped ?? snap.rune.isStopped,
-      practiceLarge: snap.rune.isLarge,
+      practiceLarge: runeMeta?.practiceLarge ?? snap.rune.isLarge,
       red: {
         stage: runeSides?.[0]?.stage ?? snap.rune.redStage,
         lit: runeSides?.[0]?.lit ?? snap.rune.redLitMask,
@@ -277,6 +301,8 @@ export function buildMatchTickFromSnapshot(
         remaining: runeSides?.[0]?.remaining ?? snap.rune.redRemainingSec,
         large: runeSides?.[0]?.large ?? snap.rune.isLarge,
         noTimeout: runeSides?.[0]?.noTimeout ?? false,
+        inStepMode: runeSides?.[0]?.inStepMode,
+        autoStepRemaining: runeSides?.[0]?.autoStepRemaining,
         opportunities: runeSides?.[0]?.opportunities ?? 1,
         completedLarge: runeSides?.[0]?.completedLarge ?? 0,
         armTime: runeSides?.[0]?.armTime ?? 0,
@@ -292,6 +318,8 @@ export function buildMatchTickFromSnapshot(
         remaining: runeSides?.[1]?.remaining ?? snap.rune.blueRemainingSec,
         large: runeSides?.[1]?.large ?? snap.rune.isLarge,
         noTimeout: runeSides?.[1]?.noTimeout ?? false,
+        inStepMode: runeSides?.[1]?.inStepMode,
+        autoStepRemaining: runeSides?.[1]?.autoStepRemaining,
         opportunities: runeSides?.[1]?.opportunities ?? 1,
         completedLarge: runeSides?.[1]?.completedLarge ?? 0,
         armTime: runeSides?.[1]?.armTime ?? 0,
@@ -333,6 +361,7 @@ export class MultiplayerSessionBridge {
   private readonly enableFallbackTimer: boolean;
   private readonly nowFn: () => number;
   private readonly onMatchSnapshotUpdated?: (snap: WebMatchSnapshot) => void;
+  private readonly onRoomRobotParametersUpdated?: MultiplayerSessionBridgeOptions['onRoomRobotParametersUpdated'];
 
   private started = false;
   private activeRoomId: string | null = null;
@@ -355,8 +384,9 @@ export class MultiplayerSessionBridge {
   private readonly onlineRemoteRobotProfiles = new Map<number, string>();
   private readonly knownMatchParticipantSeats = new Set<number>();
   private lastObservedStage: MatchStage = MatchStage.NotStarted;
-  private readonly projectiles = new Map<number, { wireId: number; local: boolean; sentResting: boolean }>();
-  private localShotSequence = 0;
+  private readonly projectiles = new RoomProjectiles();
+  private pendingCombatPublication = false;
+  private fallbackShotSequence = 0;
   private readonly fallbackShotPrefix = new DataView(getRandomBytes(2).buffer).getUint16(0);
   private readonly acceptedHostShots = new Set<string>();
   private readonly seenFireShotKeys = new Set<string>();
@@ -378,10 +408,11 @@ export class MultiplayerSessionBridge {
     this.sight = new RoomSightSync(multiplayer, session);
     this.poseIntervalMs = Math.max(10, Math.round(1000 / Math.max(1, options.poseHz ?? 30)));
     this.matchTickIntervalMs = Math.max(25, Math.round(1000 / Math.max(1, options.matchTickHz ?? 10)));
-    this.restingIntervalMs = Math.max(100, Math.round(1000 / Math.max(0.5, options.restingShotsHz ?? 2)));
+    this.restingIntervalMs = Math.max(100, Math.round(1000 / Math.max(0.5, options.restingShotsHz ?? 5)));
     this.enableFallbackTimer = options.enableFallbackTimer ?? true;
     this.nowFn = options.nowFn ?? (() => Date.now());
     this.onMatchSnapshotUpdated = options.onMatchSnapshotUpdated;
+    this.onRoomRobotParametersUpdated = options.onRoomRobotParametersUpdated;
   }
 
   isBound(): boolean {
@@ -391,6 +422,7 @@ export class MultiplayerSessionBridge {
   start(): void {
     if (this.started) return;
     this.started = true;
+    this.session.setAuthorityGuard(() => this.mp.getHostMigrationController().isMutationFrozen());
     this.unsubMpState = this.mp.subscribe((snap) => this.reconcileRoomLifecycle(snap));
     this.reconcileRoomLifecycle(this.mp.getSnapshot());
   }
@@ -398,6 +430,7 @@ export class MultiplayerSessionBridge {
   stop(): void {
     if (!this.started) return;
     this.started = false;
+    this.session.setAuthorityGuard();
     this.unsubMpState?.();
     this.unsubMpState = null;
     this.unbindRoom();
@@ -409,9 +442,9 @@ export class MultiplayerSessionBridge {
    * and callable directly in deterministic headless tests.
    */
   pumpNow(nowMs = this.nowFn(), force = false): void {
-    if (!this.activeRoomId) return;
+    if (!this.activeRoomId || this.mp.getHostMigrationController().isMutationFrozen()) return;
     const snap = this.mp.getSnapshot();
-    if (!snap.roomId || snap.status === 'idle') return;
+    if (!snap.roomId || snap.status === 'idle' || snap.arenaId !== this.session.getArenaId()) return;
 
     if (force || nowMs - this.lastPoseSendMs >= this.poseIntervalMs) {
       this.lastPoseSendMs = nowMs;
@@ -420,8 +453,9 @@ export class MultiplayerSessionBridge {
       this.sight.publish(snap, nowMs);
     }
 
+    if (this.pendingCombatPublication) this.publishMatchSnapshot();
+
     if (snap.isHost && (force || nowMs - this.lastMatchTickSendMs >= this.matchTickIntervalMs)) {
-      this.lastMatchTickSendMs = nowMs;
       this.pumpAuthoritativeMatchTick(nowMs);
     }
 
@@ -433,6 +467,7 @@ export class MultiplayerSessionBridge {
 
   private reconcileRoomLifecycle(snap: MultiplayerSnapshot): void {
     this.session.setAdjudicationSuspended(this.mp.getHostMigrationController().isMutationFrozen());
+    if (snap.roomId && this.mp.getHostMigrationController().isMutationFrozen()) return;
     this.sight.reconcile(snap, this.nowFn());
     const inRoom = Boolean(snap.roomId && snap.status !== 'idle');
     if (!inRoom) {
@@ -442,7 +477,7 @@ export class MultiplayerSessionBridge {
 
     if (this.activeRoomId !== snap.roomId) {
       this.unbindRoom();
-      this.bindRoom(snap.roomId!, snap.isHost);
+      this.bindRoom(snap);
       this.syncAuthoritativeSessionState(snap);
       this.reconcileRemoteMembers(snap);
       return;
@@ -456,10 +491,10 @@ export class MultiplayerSessionBridge {
     this.reconcileRemoteMembers(snap);
   }
 
-  private bindRoom(roomId: string, isHost: boolean): void {
-    this.activeRoomId = roomId;
+  private bindRoom(snap: MultiplayerSnapshot): void {
+    this.activeRoomId = snap.roomId;
     this.session.setAdjudicationSuspended(this.mp.getHostMigrationController().isMutationFrozen());
-    this.activeIsHost = isHost;
+    this.activeIsHost = snap.isHost;
     this.clientTickSeq = 0;
     this.outboundMatchTickSeq = Math.max(1, this.session.getLatestMatchSnapshot().sequence);
     this.lastPoseSendMs = 0;
@@ -467,13 +502,7 @@ export class MultiplayerSessionBridge {
     this.lastRestingSendMs = 0;
     this.clearTrackingSets();
 
-    if (isHost) {
-      this.lastHydratedHostAuthorityEpoch = Math.max(
-        1,
-        this.mp.getHostMigrationSnapshot().authorityEpoch,
-      );
-      this.session.applyAuthoritativeMatchTick(null);
-    }
+    this.restoreRoomMatch(snap);
 
     this.mp.remoteSync.setMotionConstraint((id, start, predicted) => {
       const physics = this.session.getPhysicsBridge();
@@ -554,17 +583,34 @@ export class MultiplayerSessionBridge {
     this.outboundMatchTickSeq = Math.max(this.outboundMatchTickSeq, tick.sequence ?? 0);
   }
 
+  // A verified takeover can finish before the provisional room ID resolves or the arena loads.
+  // Both transitions discard local state. Replay the accepted frame before any roster edit or
+  // host publication, including a newer Ch1 frame than the last reliable checkpoint.
+  private restoreRoomMatch(snap: MultiplayerSnapshot): boolean {
+    if (snap.arenaId !== this.session.getArenaId()) return false;
+    const tick = this.mp.getAcceptedMatchTick();
+    const epoch = this.mp.getAuthorityFence().authorityEpoch;
+    if (snap.isHost) {
+      this.lastHydratedHostAuthorityEpoch = epoch;
+      if (tick) this.hydrateHostMatchTick(snap, tick);
+      this.session.applyAuthoritativeMatchTick(null);
+    } else if (tick) {
+      this.lastGuestTick = null;
+      if (!this.acceptGuestTick(tick, epoch)) return false;
+      this.recordParticipantsFromMatchTick(tick);
+      this.session.applyAuthoritativeMatchTick(tick);
+    }
+    if (tick) this.publishMatchSnapshot();
+    return Boolean(tick);
+  }
+
   private handleHostRoleChanged(snap: MultiplayerSnapshot): void {
     this.activeIsHost = snap.isHost;
     if (snap.isHost) {
       // Promoted to Acting Host: ensure local RefereeEngine2027, props & formations are hydrated from
       // the latest authoritative checkpoint before releasing the client overlay so active matches NEVER reset!
       const cp = this.mp.getHostMigrationController().getLatestCheckpoint();
-      this.lastHydratedHostAuthorityEpoch = Math.max(
-        this.lastHydratedHostAuthorityEpoch,
-        cp?.authorityEpoch ?? this.mp.getHostMigrationSnapshot().authorityEpoch,
-      );
-      if (cp?.matchTick) this.hydrateHostMatchTick(snap, cp.matchTick);
+      this.restoreRoomMatch(snap);
       if (cp?.propState && cp.propState.length > 0) {
         this.session.hydrateFromPropStates(cp.propState);
       }
@@ -572,8 +618,6 @@ export class MultiplayerSessionBridge {
         this.session.setStartingFormations(cp.startingFormations);
       }
       this.outboundMatchTickSeq = Math.max(this.outboundMatchTickSeq, this.session.getLatestMatchSnapshot().sequence);
-      this.session.applyAuthoritativeMatchTick(null);
-      this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
       this.pumpNow(this.nowFn(), true);
     }
   }
@@ -623,18 +667,14 @@ export class MultiplayerSessionBridge {
       // hydrate the winning reconciled checkpoint into local RefereeEngine2027 & props so stale local state
       // NEVER overwrites the healed room's live match progress!
       if (cp.authorityEpoch <= this.lastHydratedHostAuthorityEpoch) return;
-      this.lastHydratedHostAuthorityEpoch = cp.authorityEpoch;
-      const tickToHydrate = appliedMatchTick ?? cp.matchTick;
-      if (tickToHydrate) this.hydrateHostMatchTick(snap, tickToHydrate);
+      this.restoreRoomMatch(snap);
       if (Array.isArray(cp.propState) && cp.propState.length > 0) {
         this.session.hydrateFromPropStates(cp.propState);
       }
       if (cp.startingFormations) {
         this.session.setStartingFormations(cp.startingFormations);
       }
-      this.session.applyAuthoritativeMatchTick(null);
       this.reconcileRemoteMembers(snap, { suppressHostTick: true });
-      this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
       return;
     }
 
@@ -655,11 +695,12 @@ export class MultiplayerSessionBridge {
     this.recordParticipantsFromMatchTick(appliedMatchTick);
     this.session.applyAuthoritativeMatchTick(appliedMatchTick);
     this.reconcileRemoteMembers(snap, { suppressHostTick: true });
-    this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
+    this.publishMatchSnapshot();
   }
 
   private clearCombatDedupCaches(): void {
     this.projectiles.clear();
+    this.pendingCombatPublication = false;
     this.acceptedHostShots.clear();
     this.seenFireShotKeys.clear();
     this.seenHitKeys.clear();
@@ -710,9 +751,10 @@ export class MultiplayerSessionBridge {
     this.lastObservedStage = this.session.getRefereeEngine().currentStage;
     const snap = this.mp.getSnapshot();
     if (!snap.roomId || snap.status === 'idle' || snap.arenaId !== arenaId) return;
-    this.reconcileRemoteMembers(snap, { forceResetToOnlineOnly: true });
+    const restored = this.restoreRoomMatch(snap);
+    this.reconcileRemoteMembers(snap, { forceResetToOnlineOnly: !restored, suppressHostTick: true });
     const nowMs = this.nowFn();
-    if (snap.isHost) {
+    if (snap.isHost && !restored) {
       this.syncRemoteTracksToSessionPoses(nowMs);
     }
     this.pumpNow(nowMs, true);
@@ -733,7 +775,7 @@ export class MultiplayerSessionBridge {
         : this.mp.getArenaEpoch();
     this.lastHandledResetEpoch = Math.max(this.lastHandledResetEpoch, effectiveEpoch);
     this.lastSyncedArenaEpoch = Math.max(this.lastSyncedArenaEpoch, effectiveEpoch);
-    this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
+    this.publishMatchSnapshot();
     this.pumpPoseFrame(snap);
     this.pumpAuthoritativeMatchTick(nowMs);
   }
@@ -749,7 +791,7 @@ export class MultiplayerSessionBridge {
     this.reconcileRemoteMembers(snap, { forceResetToOnlineOnly: true, suppressHostTick: true });
     this.session.applyRemoteMatchReset(nextResetSeq);
     this.pumpPoseFrame(snap);
-    this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
+    this.publishMatchSnapshot();
   }
 
   private syncAuthoritativeSessionState(snap: MultiplayerSnapshot): void {
@@ -782,14 +824,8 @@ export class MultiplayerSessionBridge {
       this.lastSyncedArenaEpoch = snap.arenaEpoch;
     }
 
-    // 3. Apply authoritative Host robotParameters when followHostRobotParams is enabled.
-    if (!snap.isHost && snap.rules.followHostRobotParams && snap.robotParameters) {
-      const json = JSON.stringify(snap.robotParameters);
-      if (json !== this.lastAppliedRobotParamsJson) {
-        this.lastAppliedRobotParamsJson = json;
-        this.session.setRobotParameters(this.convertProtoRobotParams(snap.robotParameters));
-      }
-    }
+    // 3. The host also consumes approved admin edits. Guests opt in via the room rule.
+    this.syncRoomRobotParameters(snap.isHost || snap.rules.followHostRobotParams ? snap.robotParameters : null);
 
     // 4. Synchronize authoritative startingFormations onto session BEFORE any reset snap.
     if (snap.startingFormations) {
@@ -830,8 +866,17 @@ export class MultiplayerSessionBridge {
     }
   }
 
-  private convertProtoRobotParams(p: RobotParametersStateMsg): Partial<ReturnType<WebLocalSession['getRobotParameters']>> {
-    const patch: Partial<ReturnType<WebLocalSession['getRobotParameters']>> = {};
+  private syncRoomRobotParameters(params: RobotParametersStateMsg | null): void {
+    const json = params ? JSON.stringify(params) : '';
+    if (json === this.lastAppliedRobotParamsJson) return;
+    this.lastAppliedRobotParamsJson = json;
+    const patch = params ? this.convertProtoRobotParams(params) : null;
+    this.session.setRoomRobotParameters(patch);
+    this.onRoomRobotParametersUpdated?.(patch);
+  }
+
+  private convertProtoRobotParams(p: RobotParametersStateMsg): Partial<RobotParameters> {
+    const patch: Partial<RobotParameters> = {};
     if (typeof p.directControlMoveSpeedMps === 'number') patch.directControlMoveSpeedMps = p.directControlMoveSpeedMps;
     if (typeof p.directControlSpinRateRadS === 'number') patch.directControlSpinRateRadS = p.directControlSpinRateRadS;
     if (typeof p.jumpHeightM === 'number') patch.jumpHeightM = p.jumpHeightM;
@@ -841,6 +886,8 @@ export class MultiplayerSessionBridge {
     if (typeof p.projectileMuzzleSpeedMps === 'number') patch.projectileMuzzleSpeedMps = p.projectileMuzzleSpeedMps;
     if (typeof p.directControlFireRateHz === 'number') patch.directControlFireRateHz = p.directControlFireRateHz;
     if (typeof p.projectileSpeedRangeMps === 'number') patch.projectileSpeedRangeMps = p.projectileSpeedRangeMps;
+    if (typeof p.heavyMuzzleSpeedMps === 'number') patch.heavyMuzzleSpeedMps = p.heavyMuzzleSpeedMps;
+    if (typeof p.heavySpeedRangeMps === 'number') patch.heavySpeedRangeMps = p.heavySpeedRangeMps;
     if (typeof p.dispersionDistanceM === 'number') patch.dispersionDistanceM = p.dispersionDistanceM;
     if (typeof p.directControlHeatProtectionEnabled === 'boolean') {
       patch.directControlHeatProtectionEnabled = p.directControlHeatProtectionEnabled;
@@ -869,7 +916,8 @@ export class MultiplayerSessionBridge {
     this.lastSyncedArenaEpoch = -1;
     this.lastHydratedHostAuthorityEpoch = 0;
     this.lastGuestTick = null;
-    this.lastAppliedRobotParamsJson = '';
+    this.fallbackShotSequence = 0;
+    this.syncRoomRobotParameters(null);
     this.lastAppliedFormationsJson = '';
     this.lastAppliedPropStatesJson = '';
   }
@@ -1047,7 +1095,7 @@ export class MultiplayerSessionBridge {
     }
 
     if (reconcileRes.changed || prunedTracks.length > 0) {
-      this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
+      this.publishMatchSnapshot();
       if (this.activeIsHost && reconcileRes.changed && !options?.suppressHostTick) {
         this.pumpAuthoritativeMatchTick(this.nowFn());
       }
@@ -1117,8 +1165,24 @@ export class MultiplayerSessionBridge {
     }
   }
 
-  private pumpAuthoritativeMatchTick(nowMs: number): void {
-    if (this.mp.getHostMigrationController().isMutationFrozen()) return;
+  private publishMatchSnapshot(): void {
+    this.pendingCombatPublication = false;
+    this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
+  }
+
+  private queueCombatPublication(previousStage: MatchStage): void {
+    this.pendingCombatPublication = true;
+    // Settlement must not wait for the next periodic tick.
+    if (this.activeIsHost && previousStage !== this.session.getRefereeEngine().currentStage) {
+      this.publishMatchSnapshot();
+      this.pumpAuthoritativeMatchTick(this.nowFn());
+    }
+  }
+
+  private pumpAuthoritativeMatchTick(nowMs: number, resetAudio = false): void {
+    if (this.mp.getHostMigrationController().isMutationFrozen() ||
+        this.mp.getSnapshot().arenaId !== this.session.getArenaId()) return;
+    this.lastMatchTickSendMs = nowMs;
     const matchSnap = this.session.getLatestMatchSnapshot();
     const fence = this.mp.getAuthorityFence();
     const effectiveArenaEpoch = Math.max(fence.arenaEpoch, matchSnap.resetSequence, this.session.getMonotonicResetSequence());
@@ -1131,50 +1195,30 @@ export class MultiplayerSessionBridge {
       arenaEpoch: effectiveArenaEpoch,
       referee: this.session.getRefereeEngine(),
     });
-    this.mp.publishAuthoritativeMatchTick(tick);
+    this.mp.publishAuthoritativeMatchTick(tick, resetAudio);
   }
 
   private pumpRestingShots(nowMs: number): void {
-    const active = this.session.getBallisticsEngine().activeProjectiles;
-    const contacts: RestingShotMsg[] = [];
-    for (const p of active) {
-      if (contacts.length >= MAX_RESTING_SHOTS_PER_PACKET) break;
-      if (!p.isResting) continue;
-      const tracked = this.projectiles.get(p.id);
-      if (!tracked?.local || tracked.sentResting) continue;
-      tracked.sentResting = true;
-      const key = `${p.shooterId}:${tracked.wireId}`;
-      addBoundedKey(this.seenRestingKeys, key);
-      contacts.push({
-        shooterId: p.shooterId,
-        shotId: tracked.wireId,
-        position: { x: p.position.x, y: p.position.y, z: p.position.z },
+    const pending = this.projectiles.pendingResting();
+    if (!pending.length) return;
+    const actingHost = this.activeIsHost ? undefined : this.mp.getHostMigrationSnapshot().actingHostPeerId;
+    if (!this.activeIsHost && !actingHost) return;
+    const sent = this.mp.sendRestingBatch({
+      contacts: pending.map(({ shot, wireId }) => ({
+        shooterId: shot.shooterId,
+        shotId: wireId,
+        position: { ...shot.position },
         firedAtMs: nowMs,
-      });
+        ammoType: shot.ammoType === '42mm' ? AmmoType.AMMO_42MM : AmmoType.AMMO_17MM,
+      })),
+      resetSequence: Math.max(this.mp.getArenaEpoch(), this.session.getLatestMatchSnapshot().resetSequence),
+      mapId: arenaIdToWireMapId(this.session.getArenaId()),
+    }, actingHost ? { only: actingHost } : undefined);
+    if (!sent) return;
+    for (const entry of pending) {
+      this.projectiles.markSent(entry);
+      addBoundedKey(this.seenRestingKeys, `${entry.shot.shooterId}:${entry.wireId}`);
     }
-    if (contacts.length > 0) {
-      const msg: RestingShotsMsg = {
-        contacts,
-        resetSequence: Math.max(this.mp.getArenaEpoch(), this.session.getLatestMatchSnapshot().resetSequence),
-        mapId: arenaIdToWireMapId(this.session.getArenaId()),
-      };
-      if (this.activeIsHost) {
-        this.mp.sendEnvelope({ restingShots: msg });
-      } else {
-        const actingHost = this.mp.getHostMigrationSnapshot().actingHostPeerId;
-        if (actingHost) {
-          this.mp.sendEnvelope({ restingShots: msg }, actingHost);
-        }
-      }
-    }
-  }
-
-  private trackProjectile(projectileId: number, wireId: number, local: boolean): void {
-    if (this.projectiles.size >= MAX_DEDUP_ENTRIES) {
-      const oldest = this.projectiles.keys().next().value;
-      if (oldest !== undefined) this.projectiles.delete(oldest);
-    }
-    this.projectiles.set(projectileId, { wireId, local, sentResting: false });
   }
 
   private handleLocalShotFired(shot: ProjectileInstance, policy: ShotPolicy): void {
@@ -1182,10 +1226,15 @@ export class MultiplayerSessionBridge {
     // The upper 16 bits identify this admission. Advance the low bits only on local
     // fire, so mirrored projectiles cannot consume the sequence or shorten its wrap.
     const member = this.findSelfMemberInSnap(this.mp.getSnapshot());
-    const prefix = member?.joinSeq || this.fallbackShotPrefix;
-    this.localShotSequence = (this.localShotSequence % 0xffff) + 1;
-    const shotId = (prefix & 0xffff) * 0x10000 + this.localShotSequence;
-    this.trackProjectile(shot.id, shotId, true);
+    const joinSeq = member?.joinSeq;
+    const prefix = joinSeq || this.fallbackShotPrefix;
+    const previous = joinSeq ? this.mp.lastShotSequence(joinSeq) : this.fallbackShotSequence;
+    const seq = (previous % 0xffff) + 1;
+    const shotId = (prefix & 0xffff) * 0x10000 + seq;
+    // Any verified peer can become the acting host before the next checkpoint.
+    if (joinSeq) this.mp.recordRoomShot(joinSeq, shotId);
+    else this.fallbackShotSequence = seq;
+    this.projectiles.track(shot, shotId, true);
     const key = `${shot.shooterId}:${shotId}`;
     addBoundedKey(this.seenFireShotKeys, key);
     if (this.activeIsHost) addBoundedKey(this.acceptedHostShots, key);
@@ -1199,7 +1248,7 @@ export class MultiplayerSessionBridge {
       ammoType: shot.ammoType === '42mm' ? AmmoType.AMMO_42MM : AmmoType.AMMO_17MM,
       serverTimeMs: this.nowFn(),
       protectHeat: policy.protectHeat,
-      measuredDischarge: policy.measuredDischarge,
+      measuredSpeedMps: policy.measuredSpeedMps,
     };
     if (this.activeIsHost) {
       this.mp.sendEnvelope({ fireShot: msg });
@@ -1214,7 +1263,7 @@ export class MultiplayerSessionBridge {
   private handleLocalOverpowerTripped(robotId: number): void {
     if (!this.activeRoomId || robotId <= 0) return;
     if (this.activeIsHost) {
-      this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
+      this.publishMatchSnapshot();
       this.pumpAuthoritativeMatchTick(this.nowFn());
       return;
     }
@@ -1335,7 +1384,7 @@ export class MultiplayerSessionBridge {
     }
     // Reconcile immediately after MatchTick so any orphan robot or non-match offline seat self-heals on Guest too!
     this.reconcileRemoteMembers(this.mp.getSnapshot(), { suppressHostTick: true });
-    this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
+    this.publishMatchSnapshot();
   }
 
   private handleInboundEnvelope(
@@ -1392,8 +1441,8 @@ export class MultiplayerSessionBridge {
         this.mp.bumpArenaEpoch(latestResetSeq);
       }
     }
-    this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
-    this.pumpAuthoritativeMatchTick(this.nowFn());
+    this.publishMatchSnapshot();
+    this.pumpAuthoritativeMatchTick(this.nowFn(), decoded.action === 'reset');
   }
 
   private handleInboundPlayerAction(senderPeerId: string, req: PlayerActionReqMsg): void {
@@ -1471,7 +1520,7 @@ export class MultiplayerSessionBridge {
     }
 
     this.session.applyAuthoritativeMatchTick(null);
-    this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
+    this.publishMatchSnapshot();
     this.pumpAuthoritativeMatchTick(this.nowFn());
   }
 
@@ -1482,7 +1531,7 @@ export class MultiplayerSessionBridge {
       if (!sender || !(sender.isOwner || sender.isActingHost || sender.isAdmin)) return;
       this.session.applyPropPoseState(prop);
       this.mp.publishAuthoritativePropOverride(prop);
-      this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
+      this.publishMatchSnapshot();
       this.pumpAuthoritativeMatchTick(this.nowFn());
       return;
     }
@@ -1491,7 +1540,7 @@ export class MultiplayerSessionBridge {
     const isAuthoritativeHost = Boolean(actingHost && senderPeerId === actingHost);
     if (!isAuthoritativeHost) return;
     this.session.applyPropPoseState(prop);
-    this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
+    this.publishMatchSnapshot();
   }
 
   private handleInboundFireShot(senderPeerId: string, shot: FireShotMsg): void {
@@ -1503,6 +1552,7 @@ export class MultiplayerSessionBridge {
     if (shooterId <= 0 || !isValidRobotSeatForArena(localArenaId, shooterId) || !shot.muzzlePos || !shot.muzzleVel) return;
 
     // Enforce sender authority BEFORE mutating seenFireShotKeys so unauthorized peers cannot poison dedup.
+    let senderJoinSeq: number | undefined;
     if (this.activeIsHost) {
       const sender = snap.members.find(
         (m) => m.peerId === senderPeerId && m.isVerifiedIdentity && m.isOnline,
@@ -1511,9 +1561,11 @@ export class MultiplayerSessionBridge {
       const isPrivileged = Boolean(sender.isAdmin || sender.isOwner || sender.isActingHost);
       const ownsShooter = sender.role === 0 && sender.robotId === shooterId;
       if (!ownsShooter && !isPrivileged) return;
+      senderJoinSeq = sender.joinSeq;
     } else {
       const actingHost = snap.hostMigration.actingHostPeerId;
       if (!actingHost || senderPeerId !== actingHost) return;
+      senderJoinSeq = snap.members.find(m => m.isVerifiedIdentity && m.role === 0 && m.robotId === shooterId)?.joinSeq;
     }
 
     const pos = {
@@ -1533,8 +1585,11 @@ export class MultiplayerSessionBridge {
       return;
     }
 
+    const speedMps = recordedShotSpeed(lengthVec3(vel), shot.measuredSpeedMps);
+    if (!Number.isFinite(speedMps) || speedMps <= 0.1) return;
     const dedupKey = `${shooterId}:${shotId}`;
     if (!addBoundedKey(this.seenFireShotKeys, dedupKey)) return;
+    this.mp.recordRoomShot(senderJoinSeq, shotId);
 
     const ammoType = shot.ammoType === AmmoType.AMMO_42MM ? '42mm' : '17mm';
 
@@ -1544,19 +1599,16 @@ export class MultiplayerSessionBridge {
       const ref = this.session.getRefereeEngine();
       const refRobot = ref.getRobotInternal(shooterId);
       if (!refRobot?.isOnline) return;
-      const speedMps = Math.round(Math.hypot(vel.x, vel.y, vel.z) * 10000) / 10000;
+      const previousStage = ref.currentStage;
       const perm = ref.tryFire(shooterId, speedMps, {
         heavy: ammoType === '42mm',
         shotId,
         protectHeat: Boolean(shot.protectHeat),
-        measuredDischarge: Boolean(shot.measuredDischarge),
+        measuredDischarge: Boolean(shot.measuredSpeedMps),
       });
-      this.session.applyAuthoritativeMatchTick(null);
-      this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
-      if (!perm.allowed) {
-        this.pumpAuthoritativeMatchTick(this.nowFn());
-        return;
-      }
+      this.session.invalidateRemoteCombat();
+      this.queueCombatPublication(previousStage);
+      if (!perm.allowed) return;
       if (shotId > 0) {
         addBoundedKey(this.acceptedHostShots, dedupKey);
       }
@@ -1564,18 +1616,14 @@ export class MultiplayerSessionBridge {
 
     // Ch1 may already have delivered the final position before this Ch2 fire event.
     if (!this.seenRestingKeys.has(dedupKey)) {
-      const spawned = this.session.spawnRemoteProjectile({ shooterId, position: pos, velocity: vel, ammoType });
-      if (shotId > 0) this.trackProjectile(spawned.id, shotId, false);
+      const spawned = this.session.spawnRemoteProjectile({
+        shooterId, position: pos, velocity: vel, ammoType, measuredSpeedMps: shot.measuredSpeedMps,
+      });
+      if (shotId > 0) this.projectiles.track(spawned, shotId, false);
     }
 
     // Host relays remote peer's FireShot to all OTHER peers, strictly excluding senderPeerId (zero echo).
-    if (this.activeIsHost) {
-      for (const peerId of this.mp.getConnectedPeerIds()) {
-        if (peerId !== senderPeerId) {
-          this.mp.sendEnvelope({ fireShot: shot }, peerId);
-        }
-      }
-    }
+    if (this.activeIsHost) this.mp.sendCombatRelay(senderPeerId, { fireShot: shot });
   }
 
   private handleInboundHitReport(senderPeerId: string, hit: HitReportMsg): void {
@@ -1626,6 +1674,7 @@ export class MultiplayerSessionBridge {
     if (this.activeIsHost && !this.acceptedHostShots.has(dedupKey)) return;
     if (!addBoundedKey(this.seenHitKeys, dedupKey)) return;
 
+    const previousStage = this.session.getRefereeEngine().currentStage;
     this.session.applyRemoteArmorHit({
       attackerId,
       victimId,
@@ -1636,16 +1685,8 @@ export class MultiplayerSessionBridge {
       hitPosYMm,
       ammoType: hit.ammoType === AmmoType.AMMO_42MM ? '42mm' : '17mm',
     });
-    this.onMatchSnapshotUpdated?.(this.session.getLatestMatchSnapshot());
-
-    if (this.activeIsHost) {
-      for (const peerId of this.mp.getConnectedPeerIds()) {
-        if (peerId !== senderPeerId) {
-          this.mp.sendEnvelope({ hitReport: hit }, peerId);
-        }
-      }
-      this.pumpAuthoritativeMatchTick(this.nowFn());
-    }
+    if (this.activeIsHost) this.mp.sendCombatRelay(senderPeerId, { hitReport: hit });
+    this.queueCombatPublication(previousStage);
   }
 
   private handleInboundRestingShots(senderPeerId: string, msg: RestingShotsMsg): void {
@@ -1675,7 +1716,7 @@ export class MultiplayerSessionBridge {
     }
 
     const freshContacts: RestingShotMsg[] = [];
-    const limit = Math.min(contacts.length, MAX_RESTING_SHOTS_PER_PACKET);
+    const limit = Math.min(contacts.length, MAX_RESTING_CONTACTS);
     for (let i = 0; i < limit; i++) {
       const c = contacts[i];
       const shooterId = c?.shooterId ?? 0;
@@ -1694,16 +1735,15 @@ export class MultiplayerSessionBridge {
       const z = pos.z ?? 0;
       if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
 
+      const kind = c.ammoType ?? AmmoType.AMMO_17MM;
+      if (kind !== AmmoType.AMMO_17MM && kind !== AmmoType.AMMO_42MM) continue;
+      const ammoType = kind === AmmoType.AMMO_42MM ? '42mm' : '17mm';
       const key = `${shooterId}:${shotId}`;
-      if (!addBoundedKey(this.seenRestingKeys, key)) continue;
-
-      const existing = this.session.getBallisticsEngine().activeProjectiles.find(p =>
-        p.shooterId === shooterId && this.projectiles.get(p.id)?.wireId === shotId);
-      this.session.addRemoteRestingShot({
-        shooterId,
-        position: { x, y, z },
-        ammoType: shooterId % 100 === 1 ? '42mm' : '17mm',
-      }, existing);
+      if (this.seenRestingKeys.has(key)) continue;
+      const existing = this.projectiles.findByWire(key);
+      if (existing && existing.ammoType !== ammoType) continue;
+      addBoundedKey(this.seenRestingKeys, key);
+      this.session.addRemoteRestingShot({ shooterId, position: { x, y, z }, ammoType }, existing);
       freshContacts.push(c);
     }
 
@@ -1713,11 +1753,7 @@ export class MultiplayerSessionBridge {
         resetSequence: msg.resetSequence ?? localArenaEpoch,
         mapId: arenaIdToWireMapId(localArenaId),
       };
-      for (const peerId of this.mp.getConnectedPeerIds()) {
-        if (peerId !== senderPeerId) {
-          this.mp.sendEnvelope({ restingShots: relayMsg }, peerId);
-        }
-      }
+      this.mp.sendRestingBatch(relayMsg, { except: senderPeerId });
     }
   }
 }

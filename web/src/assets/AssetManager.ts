@@ -788,6 +788,7 @@ export class AssetManager {
             percent: maxPercent,
             speedBytesPerSec: 0,
             cachedFileCount: totalFileCount,
+            downloadedFileCount: 0,
             totalFileCount,
             updatedFileCount: 0,
             isBlocking: false,
@@ -838,8 +839,28 @@ export class AssetManager {
     let totalBytesToDownload = toFetch.reduce((sum, item) => sum + item.entry.sizeBytes, 0);
     const totalBundleBytes = cachedBytes + totalBytesToDownload;
 
+    if (lifetime.aborted || opts.signal?.aborted) {
+      return {
+        bundleIds,
+        totalFileCount,
+        cachedFileCount,
+        updatedFileCount: 0,
+        downloadedFileCount: 0,
+        downloadedBytes: 0,
+        cachedBytes,
+        totalBytes: totalBundleBytes,
+        cancelled: true,
+        failedFiles: [],
+      };
+    }
+
     // Fast path: 100% cache hit, 0 network requests for asset blobs.
     if (toFetch.length === 0) {
+      if (emitProgress && this.activeLoadController) {
+        this.cancelActiveLoad();
+        this.activeLoadController = null;
+        if (skipEmitWhenFullyCached) this.clearProgress();
+      }
       this.logger?.info?.(
         'AssetManager',
         `Bundle [${bundleIds.join(', ')}] ready from cache (${cachedFileCount}/${totalFileCount} hits, 0 B transferred)`,
@@ -855,6 +876,7 @@ export class AssetManager {
             percent: maxPercent,
             speedBytesPerSec: 0,
             cachedFileCount,
+            downloadedFileCount: 0,
             totalFileCount,
             updatedFileCount: 0,
             isBlocking: opts.blocking,
@@ -881,29 +903,14 @@ export class AssetManager {
       };
     }
 
-    // Abort previous active load only when emitting foreground progress.
     const controller = new AbortController();
     const unlinkExternal = linkAbortSignals(opts.signal, controller);
     const unlinkLifetime = linkAbortSignals(lifetime, controller);
-    if (controller.signal.aborted) {
-      unlinkExternal();
-      unlinkLifetime();
-      return {
-        bundleIds,
-        totalFileCount,
-        cachedFileCount,
-        updatedFileCount: 0,
-        downloadedFileCount: 0,
-        downloadedBytes: 0,
-        cachedBytes,
-        totalBytes: totalBundleBytes,
-        cancelled: true,
-        failedFiles: [],
-      };
-    }
-
-    const ownsActiveController = emitProgress;
-    if (ownsActiveController) {
+    // An entry request can replace a menu preview while their common field is still streaming.
+    // Retain the shared files before aborting the old workers, even if the new queue is narrower.
+    const releaseShared = emitProgress && this.activeLoadController
+      ? this.transfers.retain(uniqueFiles) : undefined;
+    if (emitProgress) {
       this.cancelActiveLoad();
       this.activeLoadController = controller;
       this.speedSamples.length = 0;
@@ -911,8 +918,10 @@ export class AssetManager {
     }
 
     let currentFile = toFetch[0].entry.path;
+    let superseded = false;
     const pushProgress = (force = false, error: string | null = null) => {
       if (!emitProgress && !customOnProgress) return;
+      if (emitProgress && this.activeLoadController !== controller && !error) return;
       const clampedTotal = Math.max(totalBytesToDownload, downloadedBytes);
       const bytePercent = clampedTotal > 0 ? (downloadedBytes / clampedTotal) * 100 : 0;
       const filePercent =
@@ -932,6 +941,7 @@ export class AssetManager {
           percent,
           speedBytesPerSec: computeCurrentSpeed(),
           cachedFileCount,
+          downloadedFileCount,
           totalFileCount,
           updatedFileCount,
           isBlocking: opts.blocking,
@@ -1004,23 +1014,23 @@ export class AssetManager {
     } finally {
       unlinkExternal();
       unlinkLifetime();
-      if (ownsActiveController && this.activeLoadController === controller) {
-        this.activeLoadController = null;
+      releaseShared?.();
+      if (emitProgress) {
+        superseded = this.activeLoadController !== controller;
+        if (!superseded) this.activeLoadController = null;
       }
     }
 
-    if (fatalError && !opts.silent) {
+    if (fatalError && !opts.silent && !superseded) {
       const message = fatalError instanceof Error ? fatalError.message : String(fatalError);
       this.logger?.error?.('AssetManager', `Bundle [${bundleIds.join(', ')}] failed: ${message}`);
       pushProgress(true, message);
       throw fatalError;
     }
 
-    if (cancelled) {
+    if (cancelled || controller.signal.aborted || superseded) {
       this.logger?.info?.('AssetManager', `Bundle [${bundleIds.join(', ')}] load cancelled`);
-      if (emitProgress) {
-        this.clearProgress();
-      }
+      if (emitProgress && !superseded) this.clearProgress();
       return {
         bundleIds,
         totalFileCount,
@@ -1051,6 +1061,7 @@ export class AssetManager {
           percent: maxPercent,
           speedBytesPerSec: computeCurrentSpeed(),
           cachedFileCount,
+          downloadedFileCount,
           totalFileCount,
           updatedFileCount,
           isBlocking: opts.blocking,
@@ -1170,6 +1181,46 @@ export class AssetManager {
       if (error instanceof AssetHttpError) return null;
       throw error;
     }
+  }
+
+  watchFile(path: string, observer: (received: number, total: number) => void): () => void {
+    return this.transfers.watch(normalizeAssetPath(path), observer);
+  }
+
+  async prefetchRobotModel(profileId: string, signal: AbortSignal): Promise<void> {
+    if (this.localBundledMode) return;
+    const path = `robots/${profileId}/model/robot.glb`;
+    const file = this.filesByPath.get(path);
+    if (!file) return;
+    const lifetime = AbortSignal.any([signal, this.cacheLifetime.signal]);
+    const cached = await this.storage.getRecord(path);
+    lifetime.throwIfAborted();
+    if (!cached || !matchesAsset(cached, file)) {
+      await this.downloadAndCache(file, lifetime, undefined, undefined, 'low');
+    }
+  }
+
+  /** The engine requests content by digest. Prefer any cached alias before warming a cold entry. */
+  async getEngineBlob(aliases: readonly AssetFileEntry[], signal: AbortSignal): Promise<Blob> {
+    const lifetime = AbortSignal.any([signal, this.cacheLifetime.signal]);
+    await this.manifestReady;
+    lifetime.throwIfAborted();
+    for (const file of aliases) {
+      const current = this.filesByPath.get(normalizeAssetPath(file.path));
+      if (!current || !sameAssetContent(current, file)) throw new Error('Asset manifest changed');
+      const cached = await this.storage.getRecord(current.path);
+      lifetime.throwIfAborted();
+      if (cached && matchesAsset(cached, current)) return cached.blob;
+    }
+    // Firmware and newly selected vehicles may not be in the Web scene yet. Use the normal
+    // coalesced, verified cache write, then read from the same store as warm-cache uploads.
+    const file = this.filesByPath.get(normalizeAssetPath(aliases[0].path));
+    if (!file || !sameAssetContent(file, aliases[0])) throw new Error('Asset manifest changed');
+    await this.downloadAndCache(file, lifetime);
+    const stored = await this.storage.getRecord(file.path);
+    lifetime.throwIfAborted();
+    if (!stored || !matchesAsset(stored, file)) throw new Error('Asset cache unavailable: ' + file.path);
+    return stored.blob;
   }
 
   async getBlob(relPath: string): Promise<Blob | null> {
@@ -1425,9 +1476,10 @@ export class AssetManager {
     this.objectUrls.delete(normalized);
   }
 
-  async getCacheSummary(): Promise<AssetCacheSummary> {
+  async getCacheSummary(options: { snapshot?: boolean } = {}): Promise<AssetCacheSummary> {
     if (this.localBundledMode) {
       if (!this.manifest) {
+        if (options.snapshot) throw new Error('Asset manifest unavailable');
         return {
           totalCachedBytes: 0,
           totalCachedFiles: 0,
@@ -1459,7 +1511,9 @@ export class AssetManager {
       };
     }
 
-    const metaByPath = await this.storage.getMetaMap();
+    const metaByPath = options.snapshot
+      ? await this.storage.readDiagnosticMeta()
+      : await this.storage.getMetaMap();
 
     const bundleSummaries: AssetCacheSummary['bundles'] = [];
     let totalCachedBytes = 0;

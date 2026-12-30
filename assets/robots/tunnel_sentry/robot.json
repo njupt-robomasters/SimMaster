@@ -72,8 +72,6 @@
     "accelMps2": 24.0,
     "reverseBrakeMps2": 34.0,
     "stopDecelMps2": 22.0,
-    "airAccelMps2": 5.0,
-    "airDrag": 0.45,
     "chassisFollowGain": 9.5,
     "chassisFollowMaxRateRadS": 7.2,
     "spinTopRateRadS": 9.0,

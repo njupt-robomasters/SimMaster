@@ -20,7 +20,7 @@ export interface SettingsOverlayProps {
 }
 
 const SYSTEM_PAGE_POPOVER_SEL =
-  '[data-system-preferences-page] [data-quick-graphics-popover], [data-system-preferences-page] [data-quick-sim-popover], [data-system-preferences-page] [data-quick-audio-popover]';
+  '[data-system-preferences-page] [data-quick-graphics-popover], [data-system-preferences-page] [data-quick-sim-popover]';
 
 export function deriveIsMultiplayerHost(params: {
   currentRoom: RoomDirectoryEntry | null;

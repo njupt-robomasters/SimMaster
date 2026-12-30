@@ -318,20 +318,77 @@ const Diligent::NativeWindow &NativeWindow::nativeHandle() const { return impl_-
 
 // ---------------- Graphics Backend (Vulkan) ----------------
 
+namespace {
+std::string deviceId(VkPhysicalDevice gpu, PFN_vkGetPhysicalDeviceProperties2 query) {
+    VkPhysicalDeviceIDProperties id{};
+    id.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
+    VkPhysicalDeviceProperties2 properties{};
+    properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    properties.pNext = &id;
+    query(gpu, &properties);
+    constexpr char hex[] = "0123456789abcdef";
+    std::string result = "vulkan:";
+    for (const auto b : id.deviceUUID) {
+        result.push_back(hex[b >> 4]);
+        result.push_back(hex[b & 15]);
+    }
+    return result;
+}
+
+// Diligent uses vkEnumeratePhysicalDevices order, but only exposes vendor/device
+// IDs on its public descriptor. Query the same order without changing Volk's
+// global dispatch table. Recheck the UUID on the actual device after opening.
+std::vector<std::string> deviceIds() {
+    if (volkInitialize() != VK_SUCCESS)
+        throw std::runtime_error("Vulkan loader unavailable (libvulkan.so.1)");
+    VkApplicationInfo app{};
+    app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    app.apiVersion = VK_API_VERSION_1_1;
+    VkInstanceCreateInfo create{};
+    create.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    create.pApplicationInfo = &app;
+    VkInstance instance{};
+    if (vkCreateInstance(&create, nullptr, &instance) != VK_SUCCESS)
+        throw std::runtime_error("No compatible Vulkan ICD (Vulkan 1.1 required)");
+    const auto destroy = reinterpret_cast<PFN_vkDestroyInstance>(vkGetInstanceProcAddr(instance, "vkDestroyInstance"));
+    const auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(vkGetInstanceProcAddr(instance, "vkEnumeratePhysicalDevices"));
+    const auto query = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceProperties2"));
+    uint32_t count = 0;
+    if (!enumerate || enumerate(instance, &count, nullptr) != VK_SUCCESS || !count) {
+        destroy(instance, nullptr);
+        throw std::runtime_error("No hardware Vulkan driver detected (no Vulkan ICD devices)");
+    }
+    std::vector<VkPhysicalDevice> devices(count);
+    std::vector<std::string> ids;
+    if (enumerate && query && enumerate(instance, &count, devices.data()) == VK_SUCCESS && count == devices.size())
+        for (auto gpu : devices) ids.push_back(deviceId(gpu, query));
+    destroy(instance, nullptr);
+    if (ids.size() != devices.size()) throw std::runtime_error("Vulkan device UUIDs unavailable");
+    return ids;
+}
+} // namespace
+
 std::vector<AdapterInfo> enumerateAdapters(bool /*enableDebugLayer*/, bool allowSoftware) {
+    const auto ids = deviceIds();
     auto *factory = getFactory();
     constexpr Version kMinVer{1, 1};
     Uint32 count = 0;
     factory->EnumerateAdapters(kMinVer, count, nullptr);
     std::vector<GraphicsAdapterInfo> devices(count);
     if (count) factory->EnumerateAdapters(kMinVer, count, devices.data());
+    if (ids.size() != count) throw std::runtime_error("Vulkan devices changed during enumeration");
     std::vector<AdapterInfo> result;
     for (Uint32 i = 0; i < count; ++i) {
         if (devices[i].Type == ADAPTER_TYPE_DISCRETE || devices[i].Type == ADAPTER_TYPE_INTEGRATED ||
             (allowSoftware && devices[i].Type == ADAPTER_TYPE_SOFTWARE)) {
             const uint64_t vram = devices[i].Memory.LocalMemory ? devices[i].Memory.LocalMemory : devices[i].Memory.UnifiedMemory;
-            result.push_back({i, devices[i], 0, vram});
+            result.push_back({i, devices[i], 0, vram, ids.at(i)});
         }
+    }
+    if (result.empty()) {
+        std::string description;
+        for (const auto &d : devices) description += " " + std::string(d.Description);
+        throw std::runtime_error("No hardware Vulkan driver detected (software or unsupported devices:" + description + ")");
     }
     return result;
 }
@@ -357,6 +414,10 @@ void createGraphicsDevice(const AdapterInfo &adapter, bool /*enableDebugLayer*/,
             if (version < Version{1, 1}) throw std::runtime_error("Vulkan 1.1 required");
             logMsg(LogLevel::Info, "Vulkan ", version.Major, ".", version.Minor,
                    candidate.supportsInlineRays() ? " inline RayQuery" : " raster PBR");
+            RefCntAutoPtr<IRenderDeviceVk> native{candidate.device.RawPtr(), IID_RenderDeviceVk};
+            if (!native || !vkGetPhysicalDeviceProperties2 ||
+                deviceId(native->GetVkPhysicalDevice(), vkGetPhysicalDeviceProperties2) != adapter.hardwareId)
+                throw std::runtime_error("Vulkan device changed during initialization");
             candidate.backendName = "Vulkan";
             out = std::move(candidate);
             return;

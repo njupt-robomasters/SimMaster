@@ -1,5 +1,7 @@
 import { Unzip, UnzipInflate, unzipSync } from 'fflate';
+import { bytesToHex, sha256 } from '@/identity/cryptoPrimitives';
 import type { RobotManifest } from './types';
+import { inspectRobotGlb, type ParsedGlbSummary } from './robotGlb';
 
 export interface RobotZipValidationIssue {
   stage: string;
@@ -384,27 +386,6 @@ function inspectMujocoXml(xml: string): ParsedXmlSummary {
   };
 }
 
-interface ParsedGlbSummary {
-  nodes: Set<string>;
-  nodeCount: number;
-  materials: string[];
-}
-
-// EXT_meshopt_compression reserves a virtual buffer for decoded data. Its bytes
-// live in the GLB's single BIN chunk, just like the uncompressed buffer views.
-function hasMeshoptFallback(gltf: Record<string, unknown>, buffers: unknown[]): boolean {
-  const ext = 'EXT_meshopt_compression';
-  if (buffers.length !== 2 || !Array.isArray(gltf.extensionsRequired) || !gltf.extensionsRequired.includes(ext)) {
-    return false;
-  }
-  const fallback = buffers[1] as { byteLength?: number; extensions?: Record<string, { fallback?: boolean }> };
-  if (!fallback || typeof fallback !== 'object' || 'uri' in fallback || fallback.extensions?.[ext]?.fallback !== true ||
-      !isFiniteNumber(fallback.byteLength, 1, MAX_UNCOMPRESSED_BYTES)) return false;
-  if (!Array.isArray(gltf.bufferViews)) return false;
-  const views = gltf.bufferViews.filter((view) => view?.buffer === 1);
-  return views.length > 0 && views.every((view) => view.extensions?.[ext]?.buffer === 0);
-}
-
 function inspectGlb(bytes: Uint8Array, errors: RobotZipValidationIssue[]): ParsedGlbSummary | null {
   const stage = 'model/robot.glb';
   if (bytes.byteLength < 28) {
@@ -431,18 +412,6 @@ function inspectGlb(bytes: Uint8Array, errors: RobotZipValidationIssue[]): Parse
   const gltf = parseJsonStrict(jsonBytes, `${stage} (JSON chunk)`, errors);
   if (!gltf) return null;
 
-  const buffers = gltf.buffers;
-  if (!Array.isArray(buffers) || !buffers[0] || typeof buffers[0] !== 'object' ||
-      (buffers.length !== 1 && !hasMeshoptFallback(gltf, buffers))) {
-    errors.push({ stage, severity: 'error', message: 'GLB must declare exactly one embedded buffer.' });
-    return null;
-  }
-  const buffer0 = buffers[0] as Record<string, unknown>;
-  if ('uri' in buffer0) {
-    errors.push({ stage, severity: 'error', message: 'GLB buffers must be embedded (no external uri).' });
-    return null;
-  }
-
   const binOffset = 20 + jsonChunkLen;
   if (binOffset + 8 > bytes.byteLength) {
     errors.push({ stage, severity: 'error', message: 'Missing GLB binary chunk header.' });
@@ -450,42 +419,16 @@ function inspectGlb(bytes: Uint8Array, errors: RobotZipValidationIssue[]): Parse
   }
   const binChunkLen = view.getUint32(binOffset, true);
   const binChunkType = view.getUint32(binOffset + 4, true);
-  const declaredBinLen = typeof buffer0.byteLength === 'number' ? buffer0.byteLength : -1;
-  if (
-    binChunkType !== GLB_BIN_CHUNK ||
-    bytes.byteLength - (binOffset + 8) !== binChunkLen ||
-    declaredBinLen < 0 ||
-    binChunkLen < declaredBinLen ||
-    binChunkLen - declaredBinLen > 3
-  ) {
+  if (binChunkType !== GLB_BIN_CHUNK || bytes.byteLength - (binOffset + 8) !== binChunkLen) {
     errors.push({ stage, severity: 'error', message: 'Invalid GLB binary chunk length or type.' });
     return null;
   }
-
-  const rawNodes = Array.isArray(gltf.nodes) ? gltf.nodes : [];
-  const nodes = new Set<string>();
-  for (const n of rawNodes) {
-    if (n && typeof n === 'object' && isNonEmptyString((n as Record<string, unknown>).name)) {
-      nodes.add((n as Record<string, unknown>).name as string);
-    }
+  const result = inspectRobotGlb(gltf, binChunkLen, MAX_UNCOMPRESSED_BYTES);
+  if (typeof result === 'string') {
+    errors.push({ stage, severity: 'error', message: result });
+    return null;
   }
-  if (!nodes.has('base_link') || rawNodes.length > 28) {
-    errors.push({
-      stage,
-      severity: 'error',
-      message: 'GLB must contain a base_link node and at most 28 nodes.',
-    });
-  }
-
-  const rawMats = Array.isArray(gltf.materials) ? gltf.materials : [];
-  const materials: string[] = [];
-  for (const m of rawMats) {
-    if (m && typeof m === 'object' && isNonEmptyString((m as Record<string, unknown>).name)) {
-      materials.push((m as Record<string, unknown>).name as string);
-    }
-  }
-
-  return { nodes, nodeCount: rawNodes.length, materials };
+  return result;
 }
 
 function normalizeArchiveEntries(
@@ -709,17 +652,34 @@ function validateManifestSchema(
  */
 export async function loadRobotZipPackage(
   source: Uint8Array | ArrayBuffer | Blob,
-): Promise<RobotZipValidationResult> {
+): Promise<RobotZipValidationResult & { fileHashes: ReadonlyMap<string, string> }> {
   const bytes =
     source instanceof Uint8Array
       ? source
       : source instanceof ArrayBuffer
         ? new Uint8Array(source)
         : new Uint8Array(await source.arrayBuffer());
-  return loadRobotZipPackageSync(bytes);
+  const { files, ...result } = inspectPackage(bytes);
+  // The same files may be packed under another wrapper or with new ZIP timestamps.
+  // Compare normalized entries (including firmware) to avoid interrupting a running MCU.
+  const fileHashes = new Map<string, string>();
+  try {
+    if (files) {
+      for (const [path, data] of files) fileHashes.set(path, bytesToHex(await sha256(data)));
+    }
+    return { ...result, fileHashes };
+  } catch (error) {
+    result.package?.dispose();
+    throw error;
+  }
 }
 
 export function loadRobotZipPackageSync(zipBytes: Uint8Array): RobotZipValidationResult {
+  const { files: _files, ...result } = inspectPackage(zipBytes);
+  return result;
+}
+
+function inspectPackage(zipBytes: Uint8Array): RobotZipValidationResult & { files?: Map<string, Uint8Array> } {
   const errors: RobotZipValidationIssue[] = [];
   const warnings: RobotZipValidationIssue[] = [];
 
@@ -1030,5 +990,5 @@ export function loadRobotZipPackageSync(zipBytes: Uint8Array): RobotZipValidatio
     },
   };
 
-  return { valid: true, package: pkg, errors, warnings };
+  return { valid: true, package: pkg, errors, warnings, files };
 }

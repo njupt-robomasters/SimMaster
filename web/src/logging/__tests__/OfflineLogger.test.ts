@@ -71,7 +71,7 @@ describe('OfflineLogger', () => {
     expect(DEFAULT_LOG_RETENTION_DAYS).toBe(7);
     expect(logger.getMaxBytes()).toBe(10 * 1024 * 1024);
     expect(logger.getRetentionDays()).toBe(7);
-    expect(logger.getEnvironment().appVersion).toBe(APP_BUILD_VERSION);
+    expect(logger.getEnvironment().buildVersion).toBe(APP_BUILD_VERSION);
     expect(clampLogRetentionDays(0)).toBe(1);
     expect(clampLogRetentionDays(999)).toBe(365);
     expect(clampLogRetentionDays(Number.NaN)).toBe(7);
@@ -154,7 +154,7 @@ describe('OfflineLogger', () => {
     };
 
     const logger = new OfflineLogger({
-      appVersion: '0.13.0',
+      buildVersion: '0.13.0',
       forceMemory: true,
       persistLevel: false,
       mirrorConsole: false,
@@ -222,6 +222,7 @@ describe('OfflineLogger', () => {
       'state/environment.json',
       'state/runtime-state.json',
       'state/asset-cache.json',
+      'state/samples.json',
     ]);
 
     const webZip = unzipSync(webBundle.zipBytes);
@@ -230,7 +231,7 @@ describe('OfflineLogger', () => {
     expect(summaryMd).toContain('NVIDIA RTX 4090');
     expect(summaryMd).toContain('Chrome 134');
     expect(summaryMd).toContain('rmuc2027_7v7 / default_studio');
-    expect(summaryMd).toContain('code=654321 (4/14 members');
+    expect(summaryMd).toContain('code=[anon-1] (4/14 members');
     expect(summaryMd).toContain('Recent Errors & Warnings (Last 20)');
     expect(summaryMd).toContain('ERROR [FATAL] [Render] simulated fatal');
     expect(summaryMd).toContain('warn-item-24');
@@ -308,6 +309,7 @@ describe('OfflineLogger', () => {
       'state/environment.json',
       'state/runtime-state.json',
       'state/asset-cache.json',
+      'state/samples.json',
     ]);
 
     const mergedZip = unzipSync(mergedBundle.zipBytes);
@@ -368,11 +370,16 @@ describe('OfflineLogger', () => {
       target.dispatchEvent(rejEvent);
 
       target.dispatchEvent(new Event('webglcontextlost'));
+      target.addEventListener('webglcontextlost', event => event.preventDefault(), { once: true });
+      target.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+      target.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+      await new Promise(resolve => setTimeout(resolve, 0));
 
       const records = await logger.getRecords();
       expect(records.some((r) => r.fatal && r.category === 'WindowError' && r.message.includes('boom'))).toBe(true);
       expect(records.some((r) => r.level === 'Error' && r.category === 'UnhandledRejection' && r.message.includes('async boom'))).toBe(true);
-      expect(records.some((r) => r.fatal && r.category === 'WebGL')).toBe(true);
+      expect(records.filter(r => r.fatal && r.category === 'WebGL')).toHaveLength(2);
+      expect(records.filter(r => r.level === 'Warn' && r.category === 'WebGL')).toHaveLength(1);
 
       uninstall();
       expect(removeSpy).toHaveBeenCalledTimes(4);

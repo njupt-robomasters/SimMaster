@@ -1,7 +1,7 @@
 import type { AssetManager } from '@/assets/AssetManager';
 import { AssetIntegrityError } from '@/assets/assetIntegrity';
 import type { RoomAudioAnchor } from '@/net/sync/RoomAudioClock';
-import { alignBgmElement, RoomAudioPlayback, type CueCursor } from './RoomAudioPlayback';
+import { alignBgmElement, stageTrack, RoomAudioPlayback, type CueCursor } from './RoomAudioPlayback';
 
 export type BgmTrackId = 'prep_3min' | 'match_loop' | 'robot_heart';
 export type CueTrackId = 'countdown_5s' | 'match_end';
@@ -383,6 +383,11 @@ export class AudioManager {
     };
   }
 
+  cursorForStage(stage: import('@/contracts').MatchStage): number | null {
+    if (!this.bgmElement || !this.activeBgm || stageTrack(stage) !== this.activeBgm) return null;
+    return this.bgmElement.currentTime * 1000;
+  }
+
   setRoomAudioAnchor(anchor: RoomAudioAnchor | null): void {
     this.roomAudio.setAnchor(anchor);
   }
@@ -612,6 +617,7 @@ export class AudioManager {
     }
 
     if (this.bgmElement) {
+      this.alignBgm(null);
       this.bgmElement.muted = this.muted;
       // If routed through WebAudio MediaElementSourceNode, gain is controlled by bgmGain/masterGain.
       this.bgmElement.volume = this.muted
@@ -687,7 +693,10 @@ export class AudioManager {
     // but NEVER instantiate HTMLAudioElement, wake AudioContext, or call el.play() while muted!
     if (this.muted) {
       this.bgmRequestToken += 1;
-      this.teardownBgmElement();
+      // Muting already paused the element. A same-track page or room change
+      // still needs its cursor for resume and for the host's initial anchor.
+      if (this.activeBgm !== trackId) this.teardownBgmElement();
+      else if (this.bgmElement) this.bgmElement.loop = loop;
       this.activeBgm = trackId;
       this.activeBgmLoop = loop;
       this.emitState();
@@ -950,6 +959,7 @@ export class AudioManager {
   }
 
   private teardownBgmElement(): void {
+    this.alignBgm(null);
     this.clearBgmFadeTimer();
     if (this.bgmSourceNode) {
       try {
@@ -1033,7 +1043,7 @@ export class AudioManager {
         }
         if (!bytes || bytes.byteLength === 0) return null;
         const decoded = await ctx.decodeAudioData(bytes.slice(0));
-        this.decodedBuffers.set(trackId, decoded);
+        if (this.ctx === ctx) this.decodedBuffers.set(trackId, decoded);
         return decoded;
       } catch {
         return null;
@@ -1399,6 +1409,12 @@ export class AudioManager {
 
     clearCueRef();
     return false;
+  }
+
+  /** Decode on the existing unlocked context, without creating a source or starting playback. */
+  async preloadSfx(sfxId: SfxTrackId): Promise<boolean> {
+    if (this.muted || this.sfxVolume <= 0 || this.ctx?.state !== 'running') return false;
+    return Boolean(await this.loadDecodedBuffer(this.ctx, sfxId, AUDIO_TRACKS[sfxId]));
   }
 
   /**

@@ -342,7 +342,7 @@ export function buildQemu(rid, reconfigure = false) {
   for (const fn of ['COPYING', 'COPYING.LIB']) fs.copyFileSync(path.join(source, fn), path.join(plan.output, fn));
   const notices = ['QEMU ' + version + ' with SimMaster STM32 HIL, GPL-2.0-or-later.',
     'Build scripts and machine sources: scripts/build-qemu.mjs and backend/qemu-mcu/.',
-    'Corresponding source: SimMaster-<same version>-qemu-source.zip',
+    'Corresponding source: SimMaster-<same version>-' + rid + '-qemu-source.zip',
     'Source SHA-256 ' + sourceId];
   const licenses = path.join(plan.output, 'LICENSES');
   fs.mkdirSync(licenses, { recursive: true });

@@ -1,5 +1,13 @@
+import type { AssetLoadProgress } from '@/contracts';
+
 const MIB = 1024 * 1024;
 const KIB = 1024;
+
+export function formatFileProgress(progress?: AssetLoadProgress | null): string {
+  if (!progress?.totalFileCount) return '';
+  const ready = progress.cachedFileCount + (progress.downloadedFileCount ?? 0);
+  return `${ready}/${progress.totalFileCount}`;
+}
 
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0.00 MB';

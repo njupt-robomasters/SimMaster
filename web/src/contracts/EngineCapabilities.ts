@@ -17,7 +17,7 @@ export interface EngineCapabilities {
   canUseOpenOcd: boolean;
   /** WSL/Linux USB/IP UVC/Hikvision U3V + CDC + MID-360 UDP bridge */
   canBridgeWslSensors: boolean;
-  /** Local native render hot-switch via N-API shared memory */
+  /** Native rendering through a local WS stream or SMFB shared memory */
   canUseNativeRender: boolean;
   /** True if direct control is permitted in current room rules */
   allowDirectControlInRoom: boolean;

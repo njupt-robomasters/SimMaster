@@ -81,7 +81,7 @@ struct RenderOptionsSchema {
     static RenderOptionsSchema loadOrDefault(const std::filesystem::path &assetsDir);
 };
 
-// Runtime render state shared between standalone ImGui panel, settings.json reader, and JSON-RPC.
+// Standalone ImGui panel and its local settings. Hosted input uses ViewSettings.
 struct PanelState {
     bool useChinese = true;
     int tier = 2;        // 1=basic, 2=medium, 3=high, 4=custom
@@ -96,7 +96,6 @@ struct PanelState {
     int preset = 0;      // 0=broadcast, 1=fpv, 2=hikvision, 3=custom
     int device = 0;
     int targetFps = 60;
-    int paceFps = 0;
     int delayMs = 0;
     float exposureMs = 2.f;
     float fovDeg = 68.f;
@@ -110,11 +109,6 @@ struct PanelState {
     QualityLimits limits;
     RaySettings rays;
     Imaging imaging;
-
-    int effectiveHostedFps() const {
-        const int cap = (vsync && paceFps >= 24) ? std::min(targetFps, paceFps) : targetFps;
-        return cap > 0 ? cap : 60;
-    }
 
     void apply(bool hwRtSupported) {
         rt = !quality.pbr ? 0 : (requestedRt >= 2 && !hwRtSupported) ? 1 : requestedRt;

@@ -1,10 +1,15 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ParticipantPresence } from '../multiplayer/ParticipantPresence';
+import { RoomMembership } from '../multiplayer/RoomMembership';
+import { formatParticipantNotice } from '@/i18n/formatRefereeNotice';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { IdentityService } from '@/identity/IdentityService';
+import { bindMultiplayerStoreSync } from '@/app/runtime/RuntimeCommandRegistrar';
+import { useAppStore } from '@/store';
 import { WebLocalSession } from '@/sim/WebLocalSession';
 import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
 import type { FireShotMsg, HitReportMsg, RestingShotsMsg } from '../ProtoCodec';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
-import { joinElectionWitness } from './roomRecoveryFixture';
+import { electionMember, joinElectionWitness } from './roomRecoveryFixture';
 import { electNextHost } from '../HostMigrationController';
 import { LocalEngineClient } from '../LocalEngineClient';
 import { createFullMeshWebRtcBus, MemoryStorage } from './roomBus';
@@ -60,7 +65,104 @@ function member(mp: UnifiedMultiplayerManager, peerId: string) {
 }
 
 describe('Automatic room rejoin', () => {
-  it('keeps in-flight hits and floor pellets distinct when the same seat fires local shot 1 again after refresh', async () => {
+  it('keeps shot order across Ch2 reordering and wrap only for active admissions', () => {
+    const membership = new RoomMembership();
+    const joinSeq = 0x10003;
+    const pilot = { ...electionMember('pilot', 'uid'), joinSeq };
+    for (const seq of [0xfffe, 1, 0xffff, 0]) membership.recordShot(joinSeq, 0x30000 + seq);
+    membership.recordShot(joinSeq, 0x40002);
+    expect(membership.lastShotSequence(joinSeq)).toBe(1);
+    const checkpoint = membership.capture([pilot]);
+    expect(checkpoint?.shotSequences).toEqual([[joinSeq, 1]]);
+    const next = new RoomMembership();
+    next.restore(JSON.parse(JSON.stringify(checkpoint)), [pilot]);
+    expect(next.lastShotSequence(joinSeq)).toBe(1);
+    next.recordShot(joinSeq, 0x30002);
+    next.restore(checkpoint, [pilot]);
+    next.restore(undefined, [pilot]);
+    expect(next.lastShotSequence(joinSeq)).toBe(2);
+    expect(next.capture([])).toBeUndefined();
+    expect(next.lastShotSequence(joinSeq)).toBe(0);
+  });
+
+  it('suppresses spectators, unverified users, hiccups, intentional departure and stale presence frames', async () => {
+    const { host } = await room();
+    const notices = new ParticipantPresence();
+    const emit = vi.fn();
+    const spectator = member(host.mp, 'peer-B')!;
+    const driver = { ...spectator, role: 0, robotId: 3 };
+    notices.interrupt(spectator, 0);
+    notices.interrupt({ ...driver, isVerifiedIdentity: false }, 0);
+    notices.flush(3000, 'room', 1, emit);
+    notices.interrupt(driver, 4000);
+    notices.verified(driver);
+    notices.flush(7000, 'room', 1, emit);
+    notices.interrupt(driver, 8000);
+    notices.cancel(driver.publicPlayerId);
+    notices.flush(11000, 'room', 1, emit);
+    expect(emit).not.toHaveBeenCalled();
+    notices.interrupt(driver, 12000);
+    notices.flush(14000, 'room', 1, emit);
+    const event = emit.mock.calls[0][0];
+    expect(notices.accept(event, 'elsewhere', 1)).toBe(false);
+    expect(notices.accept(event, 'room', 2)).toBe(false);
+    expect(notices.accept(event, 'room', 1)).toBe(true);
+    expect(notices.accept(event, 'room', 1)).toBe(false);
+  });
+
+  it('reports a verified driver once per disruption to the host and connected observers', async () => {
+    const { host, guest, bus, advance, client, rejoin } = await room();
+    const { mp: observer } = await client('observer');
+    await observer.joinRoomByCode(code);
+    await vi.waitFor(() => expect(observer.getSnapshot().status).toBe('connected'));
+    guest.mp.selectSeat(103, 0, 'wheel_leg');
+    await vi.waitFor(() => expect(member(host.mp, 'peer-B')?.robotId).toBe(103));
+    const { publicPlayerId, displayName, profileId } = member(host.mp, 'peer-B')!;
+    const local = vi.fn(), remote = vi.fn();
+    host.mp.onParticipantPresence(local);
+    observer.onParticipantPresence(remote);
+    bus.endpoints.delete('peer-B');
+    for (const key of ['observer', 'host-A']) {
+      for (const leave of bus.endpoints.get(key)!.leaveListeners) leave('peer-B');
+    }
+    for (let i = 0; i < 10 && member(host.mp, 'peer-B'); i++) {
+      advance(1000);
+      observer.tickSelfHealing();
+      host.mp.tickSelfHealing();
+      await new Promise(resolve => setTimeout(resolve, 12));
+    }
+    expect(member(host.mp, 'peer-B')).toBeUndefined();
+    advance(1900);
+    host.mp.tickSelfHealing();
+    expect(local).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(host.mp.getSnapshot().isHost).toBe(true));
+    advance(150);
+    host.mp.tickSelfHealing();
+    host.mp.tickSelfHealing();
+    expect(local).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(remote).toHaveBeenCalledTimes(1));
+    expect(local.mock.calls).toEqual(remote.mock.calls);
+    const lost = local.mock.calls[0][0];
+    expect(lost).toMatchObject({ kind: 'lost', robotId: 103, displayName, publicPlayerId, profileId });
+    expect(formatParticipantNotice(lost, 'zh-CN')).toBe('蓝 3 步兵 · ' + displayName + ' 断开连接');
+    const fresh = await rejoin('fresh-driver');
+    await vi.waitFor(() => expect(member(fresh, 'fresh-driver')?.robotId).toBe(103));
+    await vi.waitFor(() => {
+      host.mp.tickSelfHealing();
+      expect(remote).toHaveBeenCalledTimes(2);
+    });
+    expect(local.mock.calls).toEqual(remote.mock.calls);
+    const restored = local.mock.calls[1][0];
+    expect(restored).toMatchObject({ kind: 'restored', robotId: 103, publicPlayerId, profileId });
+    expect(formatParticipantNotice(restored, 'en-US')).toBe('Blue 3 Infantry · ' + displayName + ' reconnected');
+    await fresh.leaveRoom();
+    await observer.leaveRoom();
+    advance(3000);
+    host.mp.tickSelfHealing();
+    expect(local).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([false, true])('keeps in-flight hits and floor pellets distinct when a seat fires local shot 1 again, takeover=%s', async takeover => {
     const { host, guest, client, rejoin } = await room();
     const viewer = await client('viewer');
     await viewer.mp.joinRoomByCode(code);
@@ -99,9 +201,17 @@ describe('Automatic room rejoin', () => {
       expect(shoot(pilot.session).id).toBe(1);
       await vi.waitFor(() => expect(fires).toHaveLength(1));
       expect(authority.shots).toHaveLength(1);
-      await guest.mp.leaveRoom();
-      const refreshed = await rejoin('refreshed');
+      const originalSeq = member(guest.mp, 'peer-B')!.joinSeq;
+      // Either guest may become the deputy before the next Ch3 checkpoint.
+      for (const peer of [guest, viewer]) expect(peer.mp.lastShotSequence(originalSeq!)).toBe(1);
+      if (!takeover) await guest.mp.leaveRoom();
+      const refreshed = takeover ? (await client('refreshed', guest.id)).mp : await rejoin('refreshed');
+      if (takeover) await refreshed.joinRoomByCode(code);
       await vi.waitFor(() => expect(refreshed.getSnapshot().status).toBe('connected'));
+      if (takeover) {
+        await vi.waitFor(() => expect(guest.mp.getSnapshot().connectionNotice?.reason).toBe('replaced'));
+        expect(member(refreshed, 'refreshed')?.joinSeq).toBe(originalSeq);
+      }
       const next = await play(refreshed, 103);
       // Host still owns the previous projectile when the seat is reoccupied.
       for (let i = 0; i < 5; i++) authority.session.stepFrame(0.02);
@@ -113,6 +223,7 @@ describe('Automatic room rejoin', () => {
       expect(shot.id).toBe(1);
       await vi.waitFor(() => expect(fires).toHaveLength(2));
       expect(fires[1].shotId).not.toBe(fires[0].shotId);
+      if (takeover) expect(fires[1].shotId).toBe(fires[0].shotId! + 1);
       expect(authority.shots).toHaveLength(2);
       expect(spectator.shots).toHaveLength(2);
       // Let the shooter report first and the host compute its mirrored impact second.
@@ -154,7 +265,7 @@ describe('Automatic room rejoin', () => {
     }
   });
 
-  it('keeps a public-room guest pending if the host exits between HelloResp and identity verification', async () => {
+  it('reports an explicit closure if the host exits between HelloResp and identity verification', async () => {
     const { host, guest, client, advance } = await room();
     await guest.mp.leaveRoom();
     const pending = await client('pending');
@@ -177,7 +288,7 @@ describe('Automatic room rejoin', () => {
       expect(controller.triggerElection('host left during verification').winner).toBeNull();
       advance(13000);
       pending.mp.tickSelfHealing();
-      expect(pending.mp.getSnapshot()).toMatchObject({ isHost: false, status: 'error', lastError: 'JOIN_TIMEOUT_HOST_NOT_FOUND' });
+      expect(pending.mp.getSnapshot()).toMatchObject({ isHost: false, status: 'idle', lastError: 'MEMBERSHIP_ENDED_HOST_CLOSED' });
     } finally {
       release();
       await Promise.all(delayed.mock.results.map((entry) => entry.value));
@@ -190,6 +301,60 @@ describe('Automatic room rejoin', () => {
       peerId: 'pending', publicPlayerId: 'pending', isVerified: false, hasLocalEngine: true, reachablePeers: {},
     }] });
     expect(election.winner).toBeNull();
+  });
+
+  it('atomically replaces a live signed-in session in a locked full room and allows a manual reclaim', async () => {
+    const { host, guest, client, resumeRoomId, advance } = await room(2);
+    expect(host.mp.setMemberAdmin('peer-B', true)).toBe(true);
+    expect(guest.mp.selectSeat(103, 0, 'wheel_leg').ok).toBe(true);
+    await vi.waitFor(() => expect(member(host.mp, 'peer-B')?.robotId).toBe(103));
+    host.mp.setRoomAccess({ allowJoin: false });
+    const { joinSeq, publicPlayerId } = member(host.mp, 'peer-B')!;
+    const counts: number[] = [];
+    const stop = host.mp.subscribe(s => counts.push(s.members.filter(m => m.publicPlayerId === publicPlayerId &&
+      m.isVerifiedIdentity && m.robotId === 103).length));
+    const { mp: second } = await client('second', guest.id);
+    await second.joinRoomByCode(code);
+    await vi.waitFor(() => expect(second.getSnapshot().status).toBe('connected'));
+    expect(member(host.mp, 'peer-B')).toBeUndefined();
+    expect(member(second, 'second')).toMatchObject({ isAdmin: true, robotId: 103, joinSeq, publicPlayerId });
+    const replaced = { status: 'idle', roomId: null, connectionNotice: { reason: 'replaced', blocking: true } };
+    await vi.waitFor(() => expect(guest.mp.getSnapshot()).toMatchObject(replaced));
+    expect(guest.mp.getConnectedPeerIds()).toHaveLength(0);
+    guest.mp.tickSelfHealing();
+    advance(7_000);
+    guest.mp.tickSelfHealing();
+    expect(member(host.mp, 'second')?.robotId).toBe(103);
+    await Promise.all([guest.mp.retryRoomConnection(), guest.mp.retryRoomConnection()]);
+    await vi.waitFor(() => expect(guest.mp.getSnapshot()).toMatchObject({
+      roomId: resumeRoomId, status: 'connected', connectionNotice: null,
+    }));
+    expect(member(host.mp, 'peer-B')).toMatchObject({ isAdmin: true, robotId: 103, joinSeq, publicPlayerId });
+    await vi.waitFor(() => expect(second.getSnapshot()).toMatchObject(replaced));
+    stop();
+    expect([...new Set(counts)]).toEqual([1]);
+    await second.leaveRoom();
+    await second.retryRoomConnection();
+    expect(second.getSnapshot().connectionNotice).toBeNull();
+    expect(member(host.mp, 'peer-B')?.isAdmin).toBe(true);
+  });
+
+  it('allows a reload only for the exact incumbent and never a background rejoin over its successor', async () => {
+    const { host, guest, client, resumeRoomId } = await room(2);
+    const { mp: reload } = await client('reload', guest.id);
+    await reload.joinRoomByCode(code, { resumeRoomId, previousPeerId: 'peer-B' });
+    await vi.waitFor(() => expect(reload.getSnapshot().status).toBe('connected'));
+    expect(member(host.mp, 'peer-B')).toBeUndefined();
+    await vi.waitFor(() => expect(guest.mp.getSnapshot().connectionNotice?.reason).toBe('replaced'));
+    const { mp: stale } = await client('stale', guest.id);
+    await stale.joinRoomByCode(code, { resumeRoomId, previousPeerId: 'peer-B' });
+    stale.tickSelfHealing();
+    expect(member(host.mp, 'reload')?.isVerifiedIdentity).toBe(true);
+    expect(stale.getSnapshot().status).toBe('joining');
+    expect(host.mp.kickPeer('reload')).toBe(true);
+    await vi.waitFor(() => expect(reload.getSnapshot().connectionNotice?.reason).toBe('kicked'));
+    await reload.retryRoomConnection();
+    expect(reload.getSnapshot().status).toBe('idle');
   });
 
   it('holds duplicate identity during refresh, then restores a verified administrator through locked admission', async () => {
@@ -223,6 +388,8 @@ describe('Automatic room rejoin', () => {
     advance(9200);
     guest.mp.getHostMigrationController().broadcastReachabilityGossip();
     await Promise.resolve();
+    host.mp.tickSelfHealing();
+    await vi.waitFor(() => expect(host.mp.getSnapshot().isHost).toBe(true));
     duplicate.tickSelfHealing();
     await vi.waitFor(() => expect(duplicate.getSnapshot().lastError).toBe('Handshake rejected (code=2)'));
     expect(member(host.mp, 'peer-B')?.isVerifiedIdentity).toBe(true);
@@ -270,6 +437,27 @@ describe('Automatic room rejoin', () => {
     expect(guest.mp.getSnapshot().isHost).toBe(false);
   });
 
+  it('restores a disconnected owner’s free driver seat after the deputy removes the old peer', async () => {
+    const { host, guest, bus, rejoin, advance, addWitness } = await room();
+    const witness = await addWitness();
+    expect(member(guest.mp, 'host-A')?.robotId).toBe(3);
+    bus.endpoints.delete('host-A');
+    advance(2300);
+    for (const peer of ['peer-B', 'witness']) {
+      for (const leave of bus.endpoints.get(peer)!.leaveListeners) leave('host-A');
+    }
+    await vi.waitFor(() => expect(guest.mp.getSnapshot().isHost).toBe(true));
+    expect(member(guest.mp, 'host-A')).toBeUndefined();
+    const owner = await rejoin('owner-back', host.id);
+    await vi.waitFor(() => {
+      expect(owner.getSnapshot().isHost).toBe(true);
+      for (const mp of [owner, guest.mp, witness]) {
+        expect(member(mp, 'owner-back')).toMatchObject({ robotId: 3, role: 0, isVerifiedIdentity: true });
+        expect(mp.getSnapshot().members.filter(m => m.robotId === 3)).toHaveLength(1);
+      }
+    });
+  });
+
   it('expires a lost owner peer without stealing its successor’s seat or leaving a duplicate UID after refresh', async () => {
     const { host, guest, bus, rejoin, advance, addWitness } = await room();
     const witness = await addWitness();
@@ -288,6 +476,22 @@ describe('Automatic room rejoin', () => {
     expect(guest.mp.selectSeat(3, 0).ok).toBe(true);
     const returned = await rejoin('owner-new', host.id);
     await vi.waitFor(() => expect(returned.getSnapshot().isHost).toBe(true));
+    const session = new WebLocalSession({ enableWasmWorker: false });
+    onTestFinished(() => {
+      session.dispose();
+      useAppStore.getState().resetStore();
+    });
+    await session.startArena('rmul2027_3v3', 'default_studio', 'wheel_leg', 3);
+    const store = useAppStore.getState();
+    store.setPlayerSelection({ arenaId: session.getArenaId(), venueId: 'default_studio', team: 'red', robotId: 3 });
+    store.setScreen('arena');
+    bindMultiplayerStoreSync(returned, undefined, session);
+    expect(returned.setReady(true)).toBe(true);
+    await vi.waitFor(() => expect(useAppStore.getState()).toMatchObject({
+      selectedTeam: 'spectator', selectedRobotId: 0, cameraMode: 3,
+    }));
+    expect(session.isSpectatorMode()).toBe(true);
+    expect(session.getLocalRobotId()).toBe(0);
     expect(returned.selectSeat(3, 0).ok).toBe(false);
     for (const mp of [returned, guest.mp]) {
       expect(member(mp, 'peer-B')?.robotId).toBe(3);

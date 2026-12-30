@@ -1,8 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { DEFAULT_RENDER_QUALITY, type RenderFrameState } from '@/contracts';
-import { RenderShmBackend, type SimMasterDesktopBridge } from '../RenderShmBackend';
+import { DEFAULT_RENDER_QUALITY } from '@/contracts';
+import { RenderShmBackend } from '../RenderShmBackend';
+import { RenderPeer } from './nativeRenderFixture';
+import { createSampleFrame } from './renderFrameFixture';
 
-function createSurface() {
+function createSurface(direct = true) {
   const gl = {
     createShader: () => ({}), shaderSource: vi.fn(), compileShader: vi.fn(), getShaderParameter: () => true,
     createProgram: () => ({}), attachShader: vi.fn(), linkProgram: vi.fn(), deleteShader: vi.fn(),
@@ -17,69 +19,105 @@ function createSurface() {
   const canvas = Object.assign(events, {
     width: 640, height: 320, getContext: () => gl,
   }) as unknown as HTMLCanvasElement;
-  const backend = new RenderShmBackend({
-    engineClient: { isConnected: () => false, sendRequest: vi.fn(), onStatePush: () => () => {} },
-  });
+  const poll = vi.fn();
+  const open = vi.fn(() => ({ ok: true }));
+  const close = vi.fn();
+  const peer = new RenderPeer(direct ? {
+    hasDirectRenderShm: true, openDirectRenderShm: open, closeDirectRenderShm: close, pollRenderFrame: poll,
+  } : undefined);
+  const backend = new RenderShmBackend(() => peer.host);
   const drawImage = vi.fn();
   const frozen = { getContext: () => ({ drawImage }) } as unknown as HTMLCanvasElement;
-  const render = () => backend.render({ arenaId: 'rmuc2027_7v7', venueId: 'default_studio' } as RenderFrameState);
-  const init = async (bridge: SimMasterDesktopBridge) => {
-    vi.stubGlobal('window', { simmasterDesktop: bridge });
+  const frame = createSampleFrame();
+  const render = () => backend.render(frame);
+  const init = async () => {
     await backend.init(canvas, DEFAULT_RENDER_QUALITY);
+    render();
+    peer.ready();
   };
-  return { gl, canvas, backend, init, render, drawImage, frozen };
+  const publish = (seq: number, width = 640, height = 320, format = 'bgra8') => {
+    const stamp = (BigInt(peer.init.switchEpoch) << 32n) | BigInt(seq);
+    poll.mockReturnValueOnce({ width, height, textureUploaded: true, format, timestampNs: String(stamp) });
+  };
+  return { gl, canvas, backend, frame, init, render, drawImage, frozen, peer, poll, open, close, publish };
 }
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-it('draws uploaded frames once, retains the texture through resize and freezes without uploading again', async () => {
-  const { gl, canvas, backend, init, render, drawImage, frozen } = createSurface();
-  const poll = vi.fn()
-    .mockReturnValueOnce({ width: 4, height: 2, textureUploaded: true, format: 'bgra8' })
-    .mockReturnValueOnce(null)
-    .mockReturnValueOnce({ width: 8, height: 3, textureUploaded: true, format: 'rgba8' });
-  await init({ isDirectRenderShmOpen: () => true, pollRenderFrame: poll });
-  expect(poll).toHaveBeenCalledWith({ replayIfNoNew: true, textureWidth: 0, textureHeight: 0 }, canvas);
+it('draws a verified upload once, retains its texture through resize and freezes without re-uploading', async () => {
+  const { gl, canvas, backend, init, render, drawImage, frozen, peer, poll, publish, close } = createSurface();
+  await init();
+  const name = 'simmaster_fb_0000000000000001';
+  publish(1);
+  render();
+  expect(poll).toHaveBeenCalledWith(name, {
+    switchEpoch: peer.init.switchEpoch, minCameraSeq: 1, maxCameraSeq: 1,
+    replayIfNoNew: false, textureWidth: 0, textureHeight: 0,
+  }, canvas);
   expect(gl.uniform1f).toHaveBeenLastCalledWith(expect.anything(), 1);
   render();
   expect(gl.drawArrays).toHaveBeenCalledTimes(1);
   backend.resize(800, 300, 1);
   render();
-  expect(poll).toHaveBeenLastCalledWith({ replayIfNoNew: false, textureWidth: 4, textureHeight: 2 }, canvas);
+  expect(close).toHaveBeenCalledExactlyOnceWith(name);
+  peer.surface();
+  publish(4, 800, 300, 'rgba8');
+  render();
+  expect(poll).toHaveBeenLastCalledWith('simmaster_fb_0000000000000002',
+    expect.objectContaining({ replayIfNoNew: false, textureWidth: 640, textureHeight: 320 }), canvas);
   expect(gl.uniform1f).toHaveBeenLastCalledWith(expect.anything(), 0);
   expect(backend.drawLastFrameToCanvas(frozen)).toBe(true);
   expect(drawImage).toHaveBeenCalledWith(canvas, 0, 0, 800, 300);
   expect(gl.drawArrays).toHaveBeenCalledTimes(3);
   expect(gl.texImage2D).not.toHaveBeenCalled();
   expect(gl.texSubImage2D).not.toHaveBeenCalled();
-  expect(backend.getReceivedFrameCount()).toBe(2);
   backend.dispose();
+  expect(close).toHaveBeenCalledTimes(2);
+});
+
+it('can freeze the last confirmed texture after the WS closes without reporting a healthy stream', async () => {
+  const { backend, init, peer, render, frozen, drawImage, gl } = createSurface(false);
+  await init();
+  expect(backend.drawLastFrameToCanvas(frozen)).toBe(false);
+  peer.image();
+  render();
+  peer.onclose!();
+  expect(backend.hasPresentedFrame()).toBe(false);
+  expect(backend.drawLastFrameToCanvas(frozen)).toBe(true);
+  expect(drawImage).toHaveBeenCalledOnce();
+  expect(gl.texImage2D).toHaveBeenCalledOnce();
+  backend.dispose();
+  expect(backend.drawLastFrameToCanvas(frozen)).toBe(false);
 });
 
 it('blocks reads while lost, then recreates all resources before replaying the direct frame', async () => {
-  const { gl, canvas, backend, init, render, frozen } = createSurface();
-  const poll = vi.fn().mockReturnValue({ width: 4, height: 2, textureUploaded: true, format: 'bgra8' });
-  const ack = vi.fn();
-  await init({ pollRenderFrame: poll, ackRenderFrame: ack });
+  const { gl, canvas, backend, init, render, frozen, poll, publish } = createSurface();
+  await init();
+  publish(1);
+  render();
   const oldTexture = gl.bindTexture.mock.calls[0][1];
   gl.isContextLost.mockReturnValue(true);
-  render(); // Loss can precede the event.
+  render();
   const loss = new Event('webglcontextlost', { cancelable: true });
   canvas.dispatchEvent(loss);
   expect(loss.defaultPrevented).toBe(true);
   render();
+  expect(backend.hasPresentedFrame()).toBe(false);
+  expect(backend.isPresentationLost()).toBe(true);
   expect(backend.drawLastFrameToCanvas(frozen)).toBe(false);
-  backend.pushFrame({ width: 4, height: 2, pixels: new Uint8Array(32) });
-  expect(ack).toHaveBeenCalledOnce();
   expect(poll).toHaveBeenCalledOnce();
-  expect(backend.getReceivedFrameCount()).toBe(1);
-
   gl.isContextLost.mockReturnValue(false);
   canvas.dispatchEvent(new Event('webglcontextrestored'));
-  expect(poll).toHaveBeenLastCalledWith({ replayIfNoNew: true, textureWidth: 0, textureHeight: 0 }, canvas);
+  expect(backend.isPresentationLost()).toBe(true);
+  publish(1);
+  render();
+  expect(poll).toHaveBeenLastCalledWith(expect.any(String),
+    expect.objectContaining({ replayIfNoNew: true, textureWidth: 0, textureHeight: 0 }), canvas);
   expect(gl.bindTexture.mock.lastCall![1]).not.toBe(oldTexture);
   expect(gl.linkProgram).toHaveBeenCalledTimes(2);
   expect(gl.drawArrays).toHaveBeenCalledTimes(2);
+  expect(backend.hasPresentedFrame()).toBe(true);
+  expect(backend.isPresentationLost()).toBe(false);
   backend.dispose();
   expect(gl.deleteTexture).toHaveBeenCalledOnce();
   expect(gl.deleteVertexArray).toHaveBeenCalledOnce();
@@ -88,21 +126,37 @@ it('blocks reads while lost, then recreates all resources before replaying the d
   expect(poll).toHaveBeenCalledTimes(2);
 });
 
-it('asks the IPC producer to replay after restoration and allocates a fresh texture', async () => {
-  const { gl, canvas, backend, init } = createSurface();
-  const replay = vi.fn();
-  const ack = vi.fn();
-  await init({ onRenderFrame: vi.fn(), requestRenderFrameReplay: replay, ackRenderFrame: ack });
-  const frame = { width: 4, height: 2, pixels: new Uint8Array(32) };
-  backend.pushFrame(frame);
-  backend.pushFrame(frame);
+it('allocates a fresh texture for a WS readback after context restoration', async () => {
+  const { gl, canvas, backend, init, peer, render } = createSurface(false);
+  await init();
+  peer.image();
+  render();
+  peer.image(2);
+  render();
   canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
-  backend.pushFrame(frame);
+  peer.image(3);
+  render();
   canvas.dispatchEvent(new Event('webglcontextrestored'));
-  expect(replay).toHaveBeenCalledTimes(2);
-  backend.pushFrame(frame);
-  expect(ack).toHaveBeenCalledTimes(4);
+  render();
   expect(gl.texImage2D).toHaveBeenCalledTimes(2);
   expect(gl.texSubImage2D).toHaveBeenCalledOnce();
+  backend.dispose();
+});
+
+it('distinguishes an in-flight camera change from a lost presentation context', async () => {
+  const { backend, frame, init, render, publish, frozen } = createSurface();
+  await init();
+  publish(1);
+  render();
+  expect(backend.hasPresentedFrame()).toBe(true);
+  frame.viewedRobotId = 103;
+  publish(2);
+  render();
+  expect(backend.hasPresentedFrame()).toBe(false);
+  expect(backend.isPresentationLost()).toBe(false);
+  expect(backend.drawLastFrameToCanvas(frozen)).toBe(false);
+  publish(3);
+  render();
+  expect(backend.hasPresentedFrame()).toBe(true);
   backend.dispose();
 });

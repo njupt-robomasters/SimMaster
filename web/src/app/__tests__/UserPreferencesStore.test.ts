@@ -187,8 +187,6 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
         rayTracing: true,
         maxFps: 120,
         cameraFovDeg: 82,
-        plateFinish: 'green',
-        cncFinish: 'raw',
         gpuPreference: 'low-power',
         mainImaging: {
           ...DEFAULT_RENDER_QUALITY.mainImaging,
@@ -222,6 +220,8 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
         wheelFriction: 1.85,
         superCapEnabled: false,
         projectileMuzzleSpeedMps: 28.5,
+        heavyMuzzleSpeedMps: 16.3,
+        heavySpeedRangeMps: 0.4,
         autoAimMode: 'both',
       },
       mcuSupplyVoltageV: 23.4,
@@ -248,8 +248,6 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
       rayTracing: true,
       maxFps: 120,
       cameraFovDeg: 82,
-      plateFinish: 'green',
-      cncFinish: 'raw',
       gpuPreference: 'low-power',
     });
     expect(loaded.renderQuality?.mainImaging?.ispProfile).toBe('fpv-link');
@@ -273,6 +271,8 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
       wheelFriction: 1.85,
       superCapEnabled: false,
       projectileMuzzleSpeedMps: 28.5,
+      heavyMuzzleSpeedMps: 16.3,
+      heavySpeedRangeMps: 0.4,
       autoAimMode: 'both',
     });
     expect(loaded.mcuSupplyVoltageV).toBe(23.4);
@@ -349,10 +349,9 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
       bloom: false,
       maxFps: 120,
       cameraFovDeg: 90,
-      plateFinish: 'amber',
-      cncFinish: 'raw',
       gpuPreference: 'low-power',
     });
+    store.patchRobotAppearance({ plateFinish: 'amber', cncFinish: 'raw' });
     store.setActiveRenderBackendId('three-webgl2');
     store.setKeyBinding('moveForward', 'KeyU');
 
@@ -363,8 +362,8 @@ describe('Task 1: Tier-2 UserPreferencesStore F5 Round-Trip & Safety', () => {
     expect(hydrated.renderQuality.bloom).toBe(false);
     expect(hydrated.renderQuality.maxFps).toBe(120);
     expect(hydrated.renderQuality.cameraFovDeg).toBe(90);
-    expect(hydrated.renderQuality.plateFinish).toBe('amber');
-    expect(hydrated.renderQuality.cncFinish).toBe('raw');
+    expect(hydrated.robotAppearance.plateFinish).toBe('amber');
+    expect(hydrated.robotAppearance.cncFinish).toBe('raw');
     expect(hydrated.renderQuality.gpuPreference).toBe('low-power');
     expect(hydrated.activeRenderBackendId).toBe('three-webgl2');
     expect(hydrated.keyBindings.moveForward).toBe('KeyU');
@@ -832,7 +831,6 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
     const respawnHtml = renderToStaticMarkup(
       React.createElement(RespawnCardModal, {
         is7v7: true,
-        isDeadOverlay: true,
         timedRespawn: true,
         respawnCost: 180,
         respawnRemaining: 8,

@@ -1,4 +1,5 @@
 import React from 'react';
+import { playerScreenMask } from '@/app/runtime/PlayerScreen';
 import type {
   MatchRobotSnapshot,
   MatchSnapshot,
@@ -57,9 +58,10 @@ export function PowerRuneAndSupplyOverlays({
   onSelectPracticeRune,
   hudScale = 1,
 }: PowerRuneAndSupplyOverlaysProps) {
+  const blocked = viewerTeam !== 'spectator' && playerScreenMask(snapshot.stage, robot) !== null;
   return (
     <>
-      <PowerRuneHudCluster
+      {!blocked && <PowerRuneHudCluster
         snapshot={snapshot}
         robot={robot}
         viewerTeam={viewerTeam}
@@ -68,9 +70,9 @@ export function PowerRuneAndSupplyOverlays({
         onTrigger={() => onPlayerAction?.('trigger-power-rune')}
         onSelectPracticeRune={onSelectPracticeRune}
         hudScale={hudScale}
-      />
+      />}
 
-      {renderDeliveryBanner && pendingDelivery && pendingDelivery.remainingSeconds > 0 && (
+      {!blocked && renderDeliveryBanner && pendingDelivery && pendingDelivery.remainingSeconds > 0 && (
         <DeliveryCountdownBanner delivery={pendingDelivery} hudScale={hudScale} />
       )}
 

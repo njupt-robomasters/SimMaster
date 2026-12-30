@@ -13,10 +13,11 @@ class FrameDelay {
     using Time = std::chrono::steady_clock::time_point;
     struct Frame {
         Time captured;
+        uint64_t stamp = 0;
         std::vector<uint8_t> pixels;
     };
     // 250 ms at the highest supported rate (120 Hz) plus two jitter slots.
-    static constexpr size_t capacity = 32;
+    size_t capacity = 32;
     std::vector<Frame> frames;
     size_t head = 0, count = 0;
 
@@ -27,23 +28,28 @@ class FrameDelay {
     }
 
     template <class Publish>
-    void submit(const uint8_t *pixels, unsigned stride, unsigned rowBytes, unsigned height,
-                int delayMs, Publish publish, Time now) {
-        if (!delayMs) {
-            if (!frames.empty()) clear();
-            publish(pixels, stride);
-            return;
-        }
-        if (frames.empty()) frames.reserve(capacity);
+    void poll(unsigned rowBytes, int delayMs, Publish publish, Time now) {
         const auto cutoff = now - std::chrono::milliseconds(delayMs);
         while (count && frames[head].captured <= cutoff) {
             const auto &due = frames[head];
             head = (head + 1) % frames.size();
             --count;
-            if (!count || frames[head].captured > cutoff) publish(due.pixels.data(), rowBytes);
+            if (!count || frames[head].captured > cutoff) publish(due.pixels.data(), rowBytes, due.stamp);
         }
-        // Back pressure must not evict the oldest frame before its deadline.
-        if (count == capacity) return;
+    }
+
+    template <class Publish>
+    void submit(const uint8_t *pixels, unsigned stride, unsigned rowBytes, unsigned height,
+                uint64_t stamp, int delayMs, Publish publish, Time now) {
+        if (frames.empty()) {
+            // Keep UHD simulation buffers within 128 MiB.
+            capacity = std::clamp<size_t>((128u << 20) / (rowBytes * height), 2, 32);
+            frames.reserve(capacity);
+        }
+        poll(rowBytes, delayMs, publish, now);
+        // Preserve the oldest deadline. Coalesce the newest queued exposure so a
+        // client limiting unacknowledged frames always gets the latest stamp.
+        if (count == capacity) --count;
         if (count == frames.size()) {
             std::rotate(frames.begin(), frames.begin() + head, frames.end());
             head = 0;
@@ -51,6 +57,7 @@ class FrameDelay {
         }
         auto &next = frames[(head + count) % frames.size()];
         next.captured = now;
+        next.stamp = stamp;
         next.pixels.resize(size_t(rowBytes) * height);
         for (unsigned row = 0; row < height; ++row)
             std::memcpy(next.pixels.data() + size_t(row) * rowBytes, pixels + size_t(row) * stride, rowBytes);

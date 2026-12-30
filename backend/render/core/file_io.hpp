@@ -11,6 +11,26 @@ inline std::filesystem::path pathFromUtf8(std::string_view text) {
     return std::filesystem::u8path(text.begin(), text.end());
 }
 
+inline bool isAssetPath(const std::filesystem::path &root, const std::filesystem::path &candidate) {
+    namespace fs = std::filesystem;
+    const auto relative = fs::weakly_canonical(candidate).lexically_relative(fs::weakly_canonical(root));
+    return !relative.empty() && *relative.begin() != "..";
+}
+
+// GLB textures may reference the shared textures/ folder by relative paths.
+// Check the URI and lexical boundary before any file probe (notably UNC paths).
+inline std::filesystem::path assetUri(const std::filesystem::path &root,
+                                      const std::filesystem::path &folder, std::string_view uri) {
+    const auto path = pathFromUtf8(uri);
+    if (uri.empty() || uri.find_first_of(":\\") != std::string_view::npos || path.has_root_path())
+        throw std::runtime_error("Expected a local relative texture URI");
+    const auto file = (folder / path).lexically_normal();
+    const auto relative = file.lexically_relative(root.lexically_normal());
+    if (relative.empty() || *relative.begin() == ".." || !isAssetPath(root, file))
+        throw std::runtime_error("Texture outside asset root");
+    return file;
+}
+
 inline std::vector<unsigned char> readBinary(const std::filesystem::path &path) {
     std::ifstream input(path, std::ios::binary | std::ios::ate);
     const std::streamoff size = input.tellg();

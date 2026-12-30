@@ -170,7 +170,7 @@ describe('STUN mapping evidence', () => {
     for (const peer of FakePeer.peers) expect(peer.close).toHaveBeenCalledOnce();
   });
 
-  it('rejects isolated-only success and times out without inferring a cone from partial samples', async () => {
+  it('rejects isolated-only success but accepts two attributed replies even if gathering stalls', async () => {
     let hang = false;
     FakePeer.respond = (pc) => {
       if (pc.urls.length === 1) pc.emit(reflexive(''));
@@ -184,8 +184,8 @@ describe('STUN mapping evidence', () => {
     expect((await detector.detect(servers)).natType).toBe('unknown');
     hang = true;
     const task = detector.detect(servers, true);
-    await vi.advanceTimersByTimeAsync(4500);
-    expect((await task).natType).toBe('unknown');
+    await vi.advanceTimersByTimeAsync(50);
+    expect((await task).natType).toBe('cone');
   });
 
   it('suppresses only 701 host lookup errors for the URL which already returned IPv4', async () => {
@@ -307,6 +307,51 @@ describe('live STUN diagnostics', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('stops after two different fast sources, retaining the fourth for full diagnostics', async () => {
+    const [a, b] = DEFAULT_STUN_URLS;
+    FakePeer.respond = pc => {
+      if (pc.urls.length !== 2) return;
+      setTimeout(() => pc.emit(reflexive(a)), 10);
+      setTimeout(() => pc.emit(reflexive(b)), 34);
+    };
+    const task = detector.detect([]);
+    await vi.advanceTimersByTimeAsync(35);
+    expect(await task).toMatchObject({ natType: 'cone', mappingConsistent: true });
+    expect(FakePeer.peers.flatMap(pc => pc.urls)).toEqual([a, b, a, b]);
+    expect(vi.getTimerCount()).toBe(0);
+    for (const pc of FakePeer.peers) expect(pc.close).toHaveBeenCalledOnce();
+  });
+
+  it('hedges at 250ms, never comparing local sockets across separate gatherings', async () => {
+    const [a, , c, d] = DEFAULT_STUN_URLS;
+    FakePeer.respond = pc => {
+      if (pc.urls.length === 2) pc.emit(reflexive(a, 10_000));
+      if (pc.urls.length === 3) {
+        pc.emit(reflexive(a, 20_000));
+        pc.emit(reflexive(c, 20_000));
+      }
+    };
+    const task = detector.detect([]);
+    await vi.advanceTimersByTimeAsync(249);
+    expect(FakePeer.peers.some(pc => pc.urls.includes(c))).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(FakePeer.peers.some(pc => pc.urls.includes(c))).toBe(true);
+    expect(FakePeer.peers.some(pc => pc.urls.includes(d))).toBe(false);
+    expect(await task).toMatchObject({ natType: 'cone', mappingConsistent: true });
+  });
+
+  it('expires one reply after 15 seconds and records why it was insufficient', async () => {
+    FakePeer.respond = pc => {
+      if (pc.urls[0] === A) pc.emit(reflexive(A));
+      pc.complete();
+    };
+    const first = await detector.detect(servers);
+    expect(first).toMatchObject({ natType: 'unknown', missingEvidence: 'single-server' });
+    expect(await detector.detect(servers)).toBe(first);
+    await vi.advanceTimersByTimeAsync(15_001);
+    expect(await detector.detect(servers)).not.toBe(first);
+  });
+
   it('settles on the second shared mapping immediately and closes even hung isolated probes', async () => {
     FakePeer.respond = (pc) => {
       if (pc.urls.length > 1) {
@@ -327,6 +372,21 @@ describe('live STUN diagnostics', () => {
     for (const pc of FakePeer.peers) expect(pc.close).toHaveBeenCalledOnce();
   });
 
+  it('starts STUN before remote relay credentials arrive', async () => {
+    let finish!: (servers: RTCIceServer[]) => void;
+    const pending = new Promise<RTCIceServer[]>(resolve => { finish = resolve; });
+    FakePeer.respond = pc => {
+      if (pc.urls.length !== 2) return;
+      pc.emit(reflexive(A));
+      pc.emit(reflexive(B));
+    };
+    const result = await detector.detect(servers, false, { endpoint: '/api/turn', servers: pending });
+    expect(result).toMatchObject({ natType: 'cone', relayPending: true });
+    finish([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(detector.getSnapshot()).toMatchObject({ natType: 'cone', relayAvailable: null, relayPending: false });
+  });
+
   it('keeps TURN allocation independent when a symmetric result ends STUN early', async () => {
     FakePeer.respond = (pc) => {
       if (pc.config.iceTransportPolicy === 'relay') {
@@ -339,8 +399,9 @@ describe('live STUN diagnostics', () => {
     const task = detector.detect([...servers, { urls: 'turn:c.example' }]);
     await vi.advanceTimersByTimeAsync(10);
     expect(detector.getSnapshot('live')?.natType).toBe('symmetric');
+    expect(await task).toMatchObject({ natType: 'symmetric', relayPending: true });
     await vi.advanceTimersByTimeAsync(90);
-    expect(await task).toMatchObject({ natType: 'symmetric', relayAvailable: true });
+    expect(detector.getSnapshot()).toMatchObject({ natType: 'symmetric', relayAvailable: true, relayPending: false });
     expect(vi.getTimerCount()).toBe(0);
   });
 

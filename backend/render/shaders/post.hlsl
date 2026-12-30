@@ -203,14 +203,12 @@ float4 BloomPS(Screen s):SV_Target {
         // Four bilinear samples integrate the full 4x4 footprint. Threshold
         // each pair of rows before reduction to keep subpixel emitters stable.
         float3 total=0;
-        float threshold=cameraFx.x, knee=max(.001,.45*threshold);
+        float threshold=cameraFx.x;
         float exposure=optics.x*meterGain();
         [unroll] for(int y=-1;y<=1;y+=2) [unroll] for(int x=-1;x<=1;x+=2) {
             float3 c=finiteColor(Hdr.SampleLevel(Hdr_sampler,s.uv+float2(x,y)*lens.zw,0).rgb)*exposure;
             float peak=max(c.r,max(c.g,c.b));
-            float soft=clamp(peak-threshold+knee,0.,2.*knee);
-            float energy=max(soft*soft/(4.*knee),peak-threshold);
-            total+=c*(min(energy,16.)/max(.001,peak));
+            total+=c*bloomWeight(peak,threshold);
         }
         return float4(total*.25,1.);
     }
@@ -243,34 +241,6 @@ float4 BloomTentPS(Screen s):SV_Target {
     return float4(lerp(nearLight,tent(s.uv),.68),1.);
 }
 
-// AgX: compress the primaries before the logarithmic transform, apply the
-// toe and shoulder about 18% grey, then return to the display primaries.
-// The two smooth power curves share a 2.4 contrast tangent at middle grey.
-float3 agx(float3 linearRgb) {
-    const float3x3 inset=float3x3(.84248,.07843,.07922,
-                                 .04233,.87847,.07917,
-                                 .04238,.07843,.87914);
-    const float3x3 outset=float3x3(1.19688,-.09802,-.09903,
-                                  -.05290,1.15190,-.09896,
-                                  -.05297,-.09804,1.15107);
-    float3 stops=clamp(log2(max(mul(inset,linearRgb),1e-6)),-12.47393,4.02607);
-    float3 delta=(stops-log2(.18))*(2.4/16.5);
-    float3 side=step(0.,delta);
-    float3 limit=.4+.2*side;
-    float3 power=2.1+.72*side;
-    float3 sigmoid=.4+delta*pow(1.+pow(abs(delta)/limit,power),-1./power);
-    float3 mapped=saturate(mul(outset,sigmoid));
-    // Keep the hue of saturated LEDs as the bright channels roll off.
-    // Use the same shoulder for all channels, so the red and blue signals
-    // remain distinguishable even with the local white core enabled.
-    float peak=max(linearRgb.r,max(linearRgb.g,linearRgb.b));
-    float3 chroma=linearRgb/max(peak,.0001);
-    float purity=1.-min(chroma.r,min(chroma.g,chroma.b));
-    float emitter=smoothstep(.75,3.,peak)*smoothstep(.48,.94,purity);
-    float3 corrected=pow(mapped,2.2);
-    return lerp(corrected,chroma,emitter*.80);
-}
-
 float4 DebugPS(Screen s):SV_Target {
     uint gw,gh; Albedo.GetDimensions(gw,gh);
     int3 pixel=int3(clamp(int2(floor(s.uv*float2(gw,gh))),int2(0,0),int2(gw-1,gh-1)),0);
@@ -290,7 +260,7 @@ float4 DebugPS(Screen s):SV_Target {
 }
 float axisLine(float2 pixel,float3 origin,float3 endPoint) {
     float4 startClip=project(origin,now), endClip=project(endPoint,now);
-    if(min(startClip.w,endClip.w)<.045) return 0;
+    if(min(startClip.w,endClip.w)<clipPlanes.x) return 0;
     float2 start=(startClip.xy/startClip.w*float2(.5,-.5)+.5)/lens.zw;
     float2 delta=(endClip.xy/endClip.w*float2(.5,-.5)+.5)/lens.zw-start;
     float along=saturate(dot(pixel-start,delta)/max(dot(delta,delta),.01));

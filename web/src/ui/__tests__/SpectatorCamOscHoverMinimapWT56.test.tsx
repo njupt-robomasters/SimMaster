@@ -497,7 +497,7 @@ describe('WT-56 #4: Zero Phantom Center Cyan Dot & Triangle FOV Cone on Minimap 
       React.createElement(BigMapOverlay, {
         snapshot: makeSnapshot('rmuc2027_7v7', [3]),
         viewerTeam: 'red',
-        minimapVisibility: 0,
+        minimapVisibility: 1,
         robots: [
           {
             robotId: 3,

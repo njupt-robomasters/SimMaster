@@ -4,6 +4,7 @@ import type {
   MatchRobotSnapshot,
   MatchSnapshot,
   MinimapRobotPose,
+  MinimapVisibilityMode,
   PeerConnectionPath,
   PlayerActionKind,
   RenderStats,
@@ -165,22 +166,7 @@ export interface LargeRuneScoreState {
   noTimeout?: boolean;
 }
 
-export interface PenaltyScreenState {
-  kind: 'yellow' | 'red';
-  offenderLabel: string;
-  robotName: string;
-  penaltyPercent: number;
-  remainingSeconds: number;
-  yellowCards?: number;
-  /** True when both teams receive a simultaneous yellow card (`双方黄牌`). */
-  isDual?: boolean;
-  /** Offending robotId (`> 0` for single-robot violation, `0` for dual yellow card). */
-  offenderRobotId?: number;
-  /** True when the viewed robot is the offending robot itself (`false` for teammate penalty or dual yellow). */
-  isOffender?: boolean;
-  /** True when the viewed robot is a teammate of the offending robot rather than the offender itself. */
-  isTeammateOffender?: boolean;
-}
+export type PenaltyScreenState = import('@/app/runtime/PlayerScreen').ViewportPenaltyScreenState;
 
 export type HudMemberAction = 'toggle-admin' | 'transfer-host' | 'kick';
 
@@ -211,10 +197,9 @@ export interface ArenaHudRootProps {
   perf: SimPerformanceStats;
   /** Average/local network round-trip latency in ms */
   rttMs?: number;
-  /** 0=official, 1=team, 2=all */
-  minimapVisibility: number;
-  /** Optional enemy robot IDs currently revealed by radar/official spotting */
-  spottedRobotIds?: ReadonlySet<number>;
+  minimapVisibility: MinimapVisibilityMode;
+  /** Independent room rule for opposing team details on the scoreboard. */
+  showEnemyInfo?: boolean;
   /** Live Z-up robot poses for minimap rendering */
   minimapRobots?: readonly MinimapRobotPose[];
   /** Self camera/observer Z-up position & yaw for minimap frustum cone */

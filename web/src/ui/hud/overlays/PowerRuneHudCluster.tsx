@@ -2,11 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { MatchRobotSnapshot, MatchSnapshot, TeamSide } from '@/contracts';
 import { MatchStage } from '@/contracts';
 import type { LargeRuneScoreState } from '../hudTypes';
-import {
-  computeLargeRuneTableStats,
-  hasOfficial7v7Props,
-  type LargeRuneTableStats,
-} from '../hudUtils';
+import { computeLargeRuneTableStats, hasOfficial7v7Props } from '../hudUtils';
 
 const RUNE_HOLD_DURATION_MS = 1000;
 
@@ -166,15 +162,9 @@ export function PowerRuneHudCluster({
         ? Math.max(0, Math.floor((largeRuneDetails.minimumRing - 1) / 3))
         : 0;
 
-  const largeRings = largeRuneDetails?.rings ?? [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-  const largeStats = computeLargeRuneTableStats(
-    largeRings,
-    largeRuneDetails?.groups ?? 0,
-    largeRuneDetails?.minimumRing ?? 1,
-    largeRuneDetails?.blanking ?? false,
-  );
-  const showLargeTable = Boolean(
-    isLarge && (stage === 1 || stage === 2 || largeStats.hits > 0 || (largeRuneDetails?.groups ?? 0) > 0),
+  const showLargeTable = isLarge && (
+    stage === 1 || stage === 2 || (largeRuneDetails?.groups ?? 0) > 0 ||
+    largeRuneDetails?.rings.some((ring, i) => i < 10 && ring > 0)
   );
 
   const remSecInt = Math.ceil(Math.max(0, remainingSec));
@@ -330,18 +320,24 @@ export function PowerRuneHudCluster({
         </div>
       )}
 
-      {showLargeTable && <LargeRuneScoreTable stats={largeStats} teamStroke={teamStroke} />}
+      {showLargeTable && (
+        <LargeRuneScoreTable
+          teamStroke={teamStroke}
+          rings={largeRuneDetails?.rings ?? []}
+          groups={largeRuneDetails?.groups ?? 0}
+          minimumRing={largeRuneDetails?.minimumRing ?? 1}
+          blanking={largeRuneDetails?.blanking ?? false}
+        />
+      )}
     </div>
   );
 }
 
-function LargeRuneScoreTable({
-  stats,
-  teamStroke,
-}: {
-  stats: LargeRuneTableStats;
-  teamStroke: string;
-}) {
+// Referee snapshots copy the ten ring scores on each display tick.
+const LargeRuneScoreTable = React.memo(function LargeRuneScoreTable({
+  teamStroke, rings, groups, minimumRing, blanking,
+}: Pick<LargeRuneScoreState, 'rings' | 'groups' | 'minimumRing' | 'blanking'> & { teamStroke: string }) {
+  const stats = computeLargeRuneTableStats(rings, groups, minimumRing, blanking);
   return (
     <div
       className="pointer-events-none relative w-[280px] overflow-hidden"
@@ -481,4 +477,8 @@ function LargeRuneScoreTable({
       </div>
     </div>
   );
-}
+}, (prev, next) =>
+  prev.teamStroke === next.teamStroke && prev.groups === next.groups &&
+  prev.minimumRing === next.minimumRing && prev.blanking === next.blanking &&
+  prev.rings.length === next.rings.length && prev.rings.every((ring, i) => ring === next.rings[i]),
+);

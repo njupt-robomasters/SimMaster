@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import type { PostPipelineOptions } from '../PostProcessingSettings';
+import type { WebGpuPostSharpPipelineHandle } from '../WebGpuNodeMaterials';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_RENDER_QUALITY,
@@ -39,6 +41,7 @@ interface CompileObservation {
 const compileObservations: CompileObservation[] = [];
 const projectilePools = [
   'ProjectileFlyingBalls', 'ProjectileRestingBalls', 'ProjectileMotionStreaks',
+  'ProjectileLuminous42mmFlyingBalls', 'ProjectileLuminous42mmRestingBalls',
   'ProjectileHeavy42mmFlyingBalls', 'ProjectileHeavy42mmRestingBalls', 'ProjectileHeavy42mmMotionStreaks',
 ];
 const mockScenePassSizeCalls: Array<{ w: number; h: number }> = [];
@@ -57,7 +60,7 @@ vi.mock('../WebGpuNodeMaterials', async () => {
         _renderer: unknown,
         _scene: THREE.Scene,
         _camera: THREE.Camera,
-        options: { msaaEnabled: boolean; bloomStrength: number; bloomRadius: number; bloomThreshold: number; sharpness: number },
+        options: PostPipelineOptions,
       ) => {
         const depthTex = new actualThree.DepthTexture(1, 1);
         (depthTex as THREE.DepthTexture & { isRenderTargetTexture?: boolean }).isRenderTargetTexture = true;
@@ -85,6 +88,7 @@ vi.mock('../WebGpuNodeMaterials', async () => {
 
         return {
           postProcessing: { render: vi.fn(), dispose: vi.fn() },
+          warm: vi.fn(),
           scenePass,
           disposeResources: vi.fn(() => rt.dispose()),
           bloomStrengthUniform: { value: options.bloomStrength },
@@ -98,7 +102,7 @@ vi.mock('../WebGpuNodeMaterials', async () => {
           exposureUniform: { value: 1 },
           sharpnessUniform: { value: options.sharpness },
           msaaEnabled: options.msaaEnabled,
-          smaaEnabled: false,
+          smaaEnabled: !!options.smaaEnabled,
         };
       },
     ),
@@ -163,13 +167,14 @@ vi.mock('three/webgpu', async () => {
       });
     });
 
+    _nodes = { needsRefresh: () => false };
     backend = {
       isWebGPUBackend: true,
       context: { unconfigure: vi.fn() },
-      device: {
+      device: Object.assign(new EventTarget(), {
         adapterInfo: { description: 'Mock WebGPU Adapter' },
         destroy: vi.fn(),
-      },
+      }),
     };
 
     constructor(params?: { canvas?: HTMLCanvasElement }) {
@@ -285,6 +290,52 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
     } else {
       delete (globalThis as { createImageBitmap?: unknown }).createImageBitmap;
     }
+  });
+
+  it('warms WebGPU offscreen, refreshes every shadow binding once and handles rejected queue submissions', async () => {
+    Object.defineProperty(navigator, 'gpu', { configurable: true, value: {} });
+    globalThis.requestAnimationFrame = cb => { cb(0); return 1; };
+    const backend = new ThreeJsRenderBackend({ preferredBackend: 'three-webgpu' });
+    const lost = vi.fn();
+    backend.onDeviceLost(lost);
+    await backend.init(createMockCanvas(), DEFAULT_RENDER_QUALITY);
+    const state = backend as unknown as {
+      webgpuRenderer: { backend: { device: EventTarget }; _nodes: { needsRefresh(object: object): boolean } };
+      webGpuBloom: WebGpuPostSharpPipelineHandle;
+    };
+    const before = state.webGpuBloom;
+    const ultra = { ...DEFAULT_RENDER_QUALITY, preset: 'ultra' as const, renderScale: 1.25 };
+    const texture = { isDepthTexture: true, version: 1 };
+    const target = () => {
+      const binding = { isSampledTexture: true, texture, generation: 1 };
+      return { binding, getBindings: () => [{ bindings: [binding] }] };
+    };
+    const visible = target(), offCamera = target();
+    const nodes = state.webgpuRenderer._nodes;
+    expect(nodes.needsRefresh(visible)).toBe(false);
+    await backend.prepareQuality(ultra, new AbortController().signal);
+    expect(state.webGpuBloom).toBe(before);
+    // The reflection camera can see the old map until the main shadow draw.
+    expect(nodes.needsRefresh(visible)).toBe(false);
+    texture.version++;
+    expect(nodes.needsRefresh(visible)).toBe(true);
+    visible.binding.generation = texture.version;
+    expect(nodes.needsRefresh(visible)).toBe(false);
+    backend.setQuality(ultra);
+    expect(nodes.needsRefresh(offCamera)).toBe(true);
+    expect(state.webGpuBloom).not.toBe(before);
+    expect(state.webGpuBloom.smaaEnabled).toBe(true);
+    expect(state.webGpuBloom.warm).toHaveBeenCalledWith(1600, 900, 1.25);
+    const device = state.webgpuRenderer.backend.device;
+    const dispose = vi.spyOn(device, 'removeEventListener');
+    const event = Object.assign(new Event('uncapturederror'), { error: new Error('invalid command buffer') });
+    device.dispatchEvent(event);
+    device.dispatchEvent(event);
+    expect(lost).toHaveBeenCalledOnce();
+    expect(lost.mock.calls[0][0].message).toBe('invalid command buffer');
+    expect(backend.hasPresentedFrame()).toBe(false);
+    backend.dispose();
+    expect(dispose).toHaveBeenCalledWith('uncapturederror', expect.any(Function));
   });
 
   it('FIX #1: prewarmSceneAsync binds PassNode HalfFloatType (rgba16float) RenderTarget, preserves all lights & RobotsRoot, and restores state cleanly', async () => {
@@ -733,6 +784,7 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
           }),
       ),
       isArenaRestoreSessionPending: () => false,
+      invalidateArenaVisualReady: vi.fn(),
       notifyArenaVisualReady: vi.fn(),
       localEngine: { isConnected: () => false, sendSmicFrame: vi.fn() },
       session: {
@@ -875,6 +927,7 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
       isArenaRestoreSessionPending: () => false,
       isArenaSwitchSessionPending: () => false,
       isTestSlowdownEnabled: () => false,
+      invalidateArenaVisualReady: vi.fn(),
       notifyArenaVisualReady: notifyVisualReady,
       engineBridge: { isMcuHilActive: () => false },
       localEngine: { isConnected: () => false, sendSmicFrame: vi.fn() },
@@ -928,6 +981,7 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
       });
       // A duplicate assets-ready event cannot bypass either frame.
       arenaReadyCb!('rmuc2027_7v7', 'default_studio');
+      expect(mockRuntime.invalidateArenaVisualReady).not.toHaveBeenCalled();
       ctrl.stepFrameTick(16);
       expect(notifyVisualReady).not.toHaveBeenCalled();
       ctrl.stepFrameTick(36);
@@ -944,6 +998,9 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
       await vi.waitFor(() => {
         expect(switchLoadCount).toBe(1);
       });
+      expect(mockRuntime.invalidateArenaVisualReady).toHaveBeenCalledOnce();
+      expect(vi.mocked(mockRuntime.invalidateArenaVisualReady).mock.invocationCallOrder[0])
+        .toBeLessThan(vi.mocked(mockBackend.loadArena).mock.invocationCallOrder[1]);
 
       // While arenaSwitchInFlight is true, stepFrameTick MUST NOT call backend.render() with stale 7V7 frame!
       ctrl.stepFrameTick(56);

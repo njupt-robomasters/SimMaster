@@ -1,5 +1,6 @@
 import type { MatchRobotSnapshot, MatchSnapshot, TeamSide } from '@/contracts';
 import { MatchStage } from '@/contracts';
+import { playerScreenMask } from '@/app/runtime/PlayerScreen';
 import type { PendingDeliveryState, SupplyModalMode } from '../hudTypes';
 import {
   computeAmmoQuotaStatus,
@@ -111,14 +112,31 @@ export interface DerivedSupplyModalsState {
   remoteAmmoError: string | null;
   remoteAmmo17Error: string | null;
   remoteAmmo42Error: string | null;
-  isDeadOverlay: boolean;
+  supplyModal: SupplyModalMode;
   showRespawnModal: boolean;
   timedRespawn: boolean;
+  isPaused: boolean;
   respawnCost: number;
   respawnRemaining: number;
   respawnReady: boolean;
   respawnPct: number;
   canBuyImmediateRespawn: boolean;
+}
+
+function isPracticeStage(snapshot: MatchSnapshot): boolean {
+  const stage = snapshot.stage === MatchStage.Paused ? snapshot.pausedFromStage : snapshot.stage;
+  return snapshot.arenaId === 'lab_flat' ||
+    stage === MatchStage.NotStarted ||
+    stage === MatchStage.Preparation ||
+    stage === MatchStage.SelfCheck ||
+    stage === MatchStage.Countdown5s;
+}
+
+export function canBuyRespawn(snapshot: MatchSnapshot, robot: MatchRobotSnapshot | undefined): boolean {
+  if (!robot || !hasOfficial7v7Props(snapshot.arenaId) || snapshot.stage === MatchStage.Paused ||
+      playerScreenMask(snapshot.stage, robot) !== 'respawn') return false;
+  const gold = robot.team === 'red' ? snapshot.redGold : snapshot.blueGold;
+  return isPracticeStage(snapshot) || gold >= computeImmediateRespawnCost(snapshot.elapsedSeconds, robot.level);
 }
 
 export function deriveSupplyModalsState(params: {
@@ -146,12 +164,7 @@ export function deriveSupplyModalsState(params: {
 
   const is7v7 = hasOfficial7v7Props(snapshot.arenaId);
   const is1v1 = snapshot.arenaId === 'rmul2027_1v1';
-  const isPractice =
-    snapshot.arenaId === 'lab_flat' ||
-    snapshot.stage === MatchStage.NotStarted ||
-    snapshot.stage === MatchStage.Preparation ||
-    snapshot.stage === MatchStage.SelfCheck ||
-    snapshot.stage === MatchStage.Countdown5s;
+  const isPractice = isPracticeStage(snapshot);
 
   // Slot #1 is Heavy (重装, 42mm); Infantry/other slots use 17mm.
   const isHero = Boolean(robot && robot.robotId % 100 === 1);
@@ -257,35 +270,19 @@ export function deriveSupplyModalsState(params: {
           : null);
   const remoteAmmoError = isHero ? remoteAmmo42Error : remoteAmmo17Error;
 
-  const isDeadOverlay = Boolean(
-    robot &&
-      !robot.isAlive &&
-      robot.isOnline &&
-      !robot.isRedCardEjected &&
-      snapshot.stage !== MatchStage.Settlement,
-  );
-  // Show RespawnCardModal strictly while the local robot is actually dead & eligible to respawn,
-  // preventing stale activeModal='respawn' from lingering after revive, reset, arena switch, or logout.
-  const showRespawnModal = isDeadOverlay || (activeModal === 'respawn' && isDeadOverlay);
+  const mask = viewerTeam === 'spectator' ? null : playerScreenMask(snapshot.stage, robot);
+  const showRespawnModal = mask === 'respawn';
+  const supplyModal = mask || activeModal === 'respawn' ? 'none' : activeModal;
   const timedRespawn = !is1v1;
   const isPaused = snapshot.stage === MatchStage.Paused;
-  const respawnCost = computeImmediateRespawnCost(snapshot.elapsedSeconds, robot?.level ?? 1);
+  const respawnCost = isPractice ? 0 : computeImmediateRespawnCost(snapshot.elapsedSeconds, robot?.level ?? 1);
   const respawnRemaining = Math.max(0, robot?.respawnRemainingSeconds ?? 0);
   const respawnTotal = Math.max(1, robot?.respawnTotalSeconds ?? 15);
-  const respawnReady = !isPaused && (isPractice || !timedRespawn || respawnRemaining <= 0.05);
+  const respawnReady = !isPaused && (isPractice || (timedRespawn && respawnRemaining <= 0.05));
   const respawnPct = respawnReady
     ? 100
     : Math.max(0, Math.min(100, ((respawnTotal - respawnRemaining) / respawnTotal) * 100));
-  const canBuyImmediateRespawn = Boolean(
-    is7v7 &&
-      robot &&
-      !robot.isAlive &&
-      robot.isOnline &&
-      !robot.isRedCardEjected &&
-      (isPractice || teamGold >= respawnCost) &&
-      snapshot.stage !== MatchStage.Settlement &&
-      snapshot.stage !== MatchStage.Paused,
-  );
+  const canBuyImmediateRespawn = showRespawnModal && canBuyRespawn(snapshot, robot);
 
   return {
     is7v7,
@@ -312,9 +309,10 @@ export function deriveSupplyModalsState(params: {
     remoteAmmoError,
     remoteAmmo17Error,
     remoteAmmo42Error,
-    isDeadOverlay,
+    supplyModal,
     showRespawnModal,
     timedRespawn,
+    isPaused,
     respawnCost,
     respawnRemaining,
     respawnReady,

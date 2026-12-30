@@ -56,6 +56,8 @@ class MockEngineSocket implements EngineWebSocketLike {
         type: 'engine.welcome',
         payload: {
           protocolVersion: 1,
+          engineApiVersion: 2,
+          hostMode: 'desktop-embedded' as const,
           engineVersion: '0.13.0',
           enginePid: 4242,
           osPlatform: 'windows',
@@ -82,11 +84,8 @@ class MockEngineSocket implements EngineWebSocketLike {
           render: {
             available: false,
             running: false,
-            shmName: '',
             width: 1280,
             height: 720,
-            backendName: 'Render',
-            activeGpu: '',
           },
           sensors: makeSensorsStatus({
             enabled: true,
@@ -137,7 +136,6 @@ function makeSensorsStatus(overrides: Partial<SensorsBridgeStatus> = {}): Sensor
     cameraWidth: 640,
     cameraHeight: 480,
     cameraFps: 30,
-    cameraSource: 'threejs-stream',
     cameraBandwidthMbps: 0,
     cdcSerialAttached: false,
     mid360UdpEnabled: false,

@@ -1,3 +1,4 @@
+import { AudioVolumeControls } from './AudioVolumeControls';
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, FileText, Globe, Trash2 } from 'lucide-react';
 import type { LogLevel } from '@/contracts';
@@ -256,6 +257,18 @@ export function SystemGeneralAndCacheTab({ onCopyText }: SystemGeneralAndCacheTa
             options={languageOptions}
             onChange={setLanguage}
           />
+        </ArenaChamferFrame>
+
+        <ArenaChamferFrame
+          cutSize={10}
+          accentEdge="left"
+          accentColor={SM_THEME.blue}
+          surfaceColor={CARD_SURFACE}
+          borderColor={CARD_BORDER}
+          className="p-4 space-y-3"
+        >
+          <h2 className="text-[13.5px] font-bold text-[#F1F6FC]">{t('web.audio.title')}</h2>
+          <AudioVolumeControls />
         </ArenaChamferFrame>
 
         <ArenaChamferFrame

@@ -27,6 +27,19 @@ public sealed class LocalEngineProtocolParityTests : IDisposable
     }
 
     [Theory]
+    [InlineData(typeof(EngineHelloPayload), "EngineHelloPayload")]
+    [InlineData(typeof(EngineWelcomePayload), "EngineWelcomePayload")]
+    [InlineData(typeof(AssetEntry), "EngineAssetEntry")]
+    [InlineData(typeof(AssetPlan), "EngineAssetPlan")]
+    [InlineData(typeof(AssetDelta), "EngineAssetDelta")]
+    [InlineData(typeof(SensorsConfigurePayload), "SensorsConfigurePayload")]
+    [InlineData(typeof(SensorsBridgeStatusDto), "SensorsBridgeStatus")]
+    [InlineData(typeof(SensorSerialNodeInfoDto), "SensorSerialNodeInfo")]
+    [InlineData(typeof(CameraLiveSettingsDto), "CameraLiveSettings")]
+    [InlineData(typeof(SensorsWslListResponseDto), "SensorsWslListResponse")]
+    [InlineData(typeof(EngineRenderConfigurePayload), "EngineRenderConfigurePayload")]
+    [InlineData(typeof(RenderStatusDto), "RenderProcessStatus")]
+    [InlineData(typeof(RenderAdapterDetailDto), "RenderAdapterDetail")]
     [InlineData(typeof(EngineCapabilitiesDto), "EngineCapabilities")]
     [InlineData(typeof(EngineLogsBundleResp), "EngineLogsBundleResp")]
     [InlineData(typeof(McuStartHilPayload), "McuStartHilPayload")]
@@ -40,9 +53,14 @@ public sealed class LocalEngineProtocolParityTests : IDisposable
     [InlineData(typeof(McuEnergyTelemetryDto), "McuEnergyTelemetry")]
     [InlineData(typeof(McuBatteryTelemetryDto), "McuBatteryTelemetry")]
     [InlineData(typeof(McuCapacitorTelemetryDto), "McuCapacitorTelemetry")]
-    public void McuWireFields_MatchPublicTypeScriptContract(Type dto, string name)
+    public void WireFields_MatchPublicTypeScriptContract(Type dto, string name)
     {
-        var file = name == "EngineCapabilities" ? "EngineCapabilities.ts" : "LocalEngineProtocol.ts";
+        var file = name switch
+        {
+            "EngineCapabilities" => "EngineCapabilities.ts",
+            "SensorsBridgeStatus" or "SensorSerialNodeInfo" or "CameraLiveSettings" => "ISimulationSession.ts",
+            _ => "LocalEngineProtocol.ts"
+        };
         var path = Path.Combine(TestPaths.FindRepoRoot(), "web", "src", "contracts", file);
         var declaration = Regex.Match(File.ReadAllText(path),
             @"export interface " + name + @"\s*\{(?<fields>.*?)\r?\n\}", RegexOptions.Singleline);
@@ -141,7 +159,7 @@ public sealed class LocalEngineProtocolParityTests : IDisposable
         await server.StartAsync();
 
         using var ws = new ClientWebSocket();
-        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws.ConnectEngineAsync(server, CancellationToken.None);
 
         await SendEnvelopeAsync(ws, "hello-1", "engine.hello", new EngineHelloPayload(1, "0.13.0", "parity-cli", "browser", "Parity Test"));
         _ = await ReceiveTypeAsync(ws, "engine.welcome", e => e.Id == "hello-1");
@@ -149,6 +167,8 @@ public sealed class LocalEngineProtocolParityTests : IDisposable
         string[] removedAliases =
         [
             "net.relay",
+            "net.relayFrame",
+            "sim.input",
             "mcu.startSession",
             "mcu.stopSession",
             "sim.matchSnapshot",
@@ -225,9 +245,9 @@ public sealed class LocalEngineProtocolParityTests : IDisposable
         var fieldGlb = assets.Rmuc2027FieldGlbPath;
         if (fieldGlb is not null && File.Exists(fieldGlb))
         {
-            Assert.True(EngineAssetLocator.HasWebCompressedGlbExtensions(fieldGlb));
+            Assert.True(GlbFixture.HasWebCompression(fieldGlb));
         }
-        Assert.False(EngineAssetLocator.HasWebCompressedGlbExtensions(Path.Combine(_tempRoot, "missing.glb")));
+        Assert.False(GlbFixture.HasWebCompression(Path.Combine(_tempRoot, "missing.glb")));
     }
 
     private static HashSet<string> ExtractTsConstStringArray(string tsSource, string constName)

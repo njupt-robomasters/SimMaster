@@ -19,7 +19,7 @@ public readonly record struct McuBoardOverride(string? FirmwarePath = null, int?
 public sealed class McuSimulation : IDisposable
 {
     private readonly CancellationTokenSource stop = new();
-    private readonly ConcurrentQueue<(Vector3 Origin, Vector3 Velocity)> shots = new();
+    private readonly ConcurrentQueue<(Vector3 Origin, Vector3 Velocity, float SpeedMps)> shots = new();
     private readonly ConcurrentQueue<Action<RobotHardware, IMcuEmulatorSession>> commands = new();
     private readonly object radioLock = new();
     private readonly object bindingGate = new();
@@ -31,9 +31,9 @@ public sealed class McuSimulation : IDisposable
     private Vt13State radio, held, pending, tapped;
     public Vt13State LastRemote => snapshot?.RadioFrame ?? default;
     public string Backend { get; }
-    // Preserve the simulation clock across slower WS publishing and render cadences.
+    // Preserve the simulation clock across slower WS publishing, GC/JIT stalls, and render cadences (2s at 100 Hz).
     private readonly Channel<McuScopeFrame> scopeFrames = Channel.CreateBounded<McuScopeFrame>(
-        new BoundedChannelOptions(50) { FullMode = BoundedChannelFullMode.DropOldest, SingleWriter = true, SingleReader = true });
+        new BoundedChannelOptions(200) { FullMode = BoundedChannelFullMode.DropOldest, SingleWriter = true, SingleReader = true });
     public ChannelReader<McuScopeFrame> ScopeFrames => scopeFrames.Reader;
     private volatile McuInputs inputs;
     private volatile McuSnapshot? snapshot;
@@ -149,7 +149,7 @@ public sealed class McuSimulation : IDisposable
                 lock (bindingGate)
                     activeHardware = new RobotHardware(session, ecu, package, activeWorld, slot, stop.Token) { WorldGate = bindingGate };
                 using var hardware = activeHardware;
-                hardware.Fired += (origin, velocity) => shots.Enqueue((origin, velocity));
+                hardware.Fired += (origin, velocity, speed) => shots.Enqueue((origin, velocity, speed));
                 Run(hardware, session);
             }
             catch (Exception e)
@@ -212,7 +212,7 @@ public sealed class McuSimulation : IDisposable
         commands.Enqueue((hardware, _) => hardware.Referee.TriggerHit(armor, reason, hardware.TimeUs, x, y));
     public void ClearGraphics() => commands.Enqueue((hardware, _) => hardware.Referee.ClearGraphics());
     public void ResetEnergy() => commands.Enqueue((hardware, _) => hardware.ResetEnergy());
-    public bool TryReadShot(out (Vector3 Origin, Vector3 Velocity) shot) => shots.TryDequeue(out shot);
+    public bool TryReadShot(out (Vector3 Origin, Vector3 Velocity, float SpeedMps) shot) => shots.TryDequeue(out shot);
 
     public void SetRemote(Vt13State next)
     {

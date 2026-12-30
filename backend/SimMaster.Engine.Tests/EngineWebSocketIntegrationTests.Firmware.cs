@@ -46,13 +46,13 @@ public sealed partial class EngineWebSocketIntegrationTests
         }
     }
 
-    [DualMcuFact, Trait("Category", "DualMcu")]
+    [StagedMcuFact("renode", "qemu"), Trait("Category", "DualMcu")]
     public async Task FirmwareState_OpenOcdProgramsAndLiveResetsKeepPathAndSourceTogetherAcrossBackendSwitch()
     {
-        await using var server = ScopeServer(StagedRuntimes());
+        await using var server = ScopeServer(TestPaths.StagedRuntimes());
         await server.StartAsync();
         using var ws = new ClientWebSocket();
-        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws.ConnectEngineAsync(server, CancellationToken.None);
         await ScopeHelloAsync(ws, "firmware", "browser");
         string userPath = Path.Combine(_tempRoot, "config", "user_data", "robots", "tunnel_sentry", "boards", "main", "firmware.elf");
         string source = Path.Combine(_tempRoot, "固件 verify.elf");
@@ -101,8 +101,14 @@ public sealed partial class EngineWebSocketIntegrationTests
                 var current = Assert.Single(reply.Payload.Deserialize<McuTelemetryEventPayload>(EngineJson.Options)!.Boards);
                 Assert.Null(current.FaultText);
                 AssertFirmware(current, user);
-                var next = await ReceiveTypeAsync(ws, "mcu.hilPose", timeoutSec: 10);
+                // One in-flight 60 Hz pose frame captured before RefreshBoardFirmwareLocked can arrive
+                // right after the reset's mcu.telemetry reply; confirm the stream converges and stays on it.
+                var next = await ReceiveTypeAsync(ws, "mcu.hilPose", e =>
+                    e.Payload.GetProperty("backend").GetString() == backend &&
+                    e.Payload.GetProperty("boards")[0].GetProperty("userFirmware").GetBoolean() == user, timeoutSec: 10);
                 AssertFirmware(Assert.Single(next.Payload.Deserialize<McuHilPosePayload>(EngineJson.Options)!.Boards), user);
+                var steady = await ReceiveTypeAsync(ws, "mcu.hilPose", timeoutSec: 10);
+                AssertFirmware(Assert.Single(steady.Payload.Deserialize<McuHilPosePayload>(EngineJson.Options)!.Boards), user);
             }
 
             void AssertFirmware(McuBoardTelemetryDto current, bool user)
@@ -114,13 +120,13 @@ public sealed partial class EngineWebSocketIntegrationTests
         }
     }
 
-    [DualMcuFact, Trait("Category", "DualMcu")]
+    [StagedMcuFact("renode", "qemu"), Trait("Category", "DualMcu")]
     public async Task FirmwareState_PreloadedImageAndPausedOpenOcdProgramStayOnSelectedBoard()
     {
-        await using var server = ScopeServer(StagedRuntimes());
+        await using var server = ScopeServer(TestPaths.StagedRuntimes());
         await server.StartAsync();
         using var ws = new ClientWebSocket();
-        await ws.ConnectAsync(new Uri(server.WebSocketUrl), CancellationToken.None);
+        await ws.ConnectEngineAsync(server, CancellationToken.None);
         var hello = await ScopeHelloAsync(ws, "preload", "browser");
         var factory = hello.McuBoards.ToDictionary(b => b.BoardId, b => b.FirmwarePath);
         string userPath = Path.Combine(_tempRoot, "config", "user_data", "robots", "wheel_leg", "boards", "up", "firmware.elf");

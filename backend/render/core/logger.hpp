@@ -56,8 +56,7 @@ class RollingLogger {
     int retentionDays_ = kDefaultRetentionDays;
     int sequence_ = 0;
     std::string sessionStamp_;
-    std::string graphics_ = "gpu=pending driver=pending";
-    std::streamoff graphicsOffset_ = 0;
+    std::string graphics_;
     std::atomic<int> minLevel_{static_cast<int>(LogLevel::Info)};
     bool configured_ = false;
 };

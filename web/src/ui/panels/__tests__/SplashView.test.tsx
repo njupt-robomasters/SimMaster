@@ -96,7 +96,8 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
     expect(defaultHtml).toContain('data-splash-update-notice');
     expect(defaultHtml).toContain('已升级至新版本，正在初始化本地环境');
     expect(defaultHtml).toContain('正在读取本地资源清单…');
-    expect(defaultHtml).toContain('本地就绪 10/20');
+    expect(defaultHtml).toContain('>10/20<');
+    expect(defaultHtml).not.toContain('本地就绪');
     expect(defaultHtml).not.toContain('云端资源');
 
     // Even when a caller supplies legacy cloud-wording updateReason, SplashView normalizes it cleanly
@@ -111,6 +112,15 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
     expect(legacyCallerHtml).not.toContain('云端资源');
   });
 
+  it.each(['zh-CN', 'en-US'] as const)('counts each verified file once without a cache label in %s', language => {
+    const progress = { ...BLOCKING_PROGRESS, downloadedFileCount: 7, updatedFileCount: 3 };
+    const html = renderSplash(<SplashView progress={progress} />, language);
+    expect(html).toContain('>17/20<');
+    expect(html).not.toMatch(/缓存命中|本地就绪|Cache |Local \d|Updated 3|更新 3/);
+    expect(renderSplash(<SplashView progress={{ ...progress, totalFileCount: 0 }} />, language))
+      .not.toContain('data-asset-file-progress');
+  });
+
   it('never displays 云端资源 in Web / LAN preview and shows concise asset update wording', () => {
     delete (window as { simmasterDesktop?: unknown }).simmasterDesktop;
 
@@ -123,7 +133,8 @@ describe('SplashView Desktop vs Web version refresh wording, update indicator & 
     expect(webHtml).toContain('data-splash-update-notice');
     expect(webHtml).toContain('检测到资源更新，正在同步最新素材');
     expect(webHtml).toContain('校验资源清单 SHA-256 哈希…');
-    expect(webHtml).toContain('缓存命中 10/20');
+    expect(webHtml).toContain('>10/20<');
+    expect(webHtml).not.toContain('缓存命中');
     expect(webHtml).not.toContain('云端资源');
     // Minimalist cleanup: omits redundant 0.00 MB / 0.00 MB noise when totalBytes === 0
     expect(webHtml).not.toContain('0.00 MB');

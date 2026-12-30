@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { strFromU8, unzipSync } from 'fflate';
+import { offlineLogger } from '@/logging';
 import { createHash } from 'node:crypto';
 import { Blob as NodeBlob } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -182,6 +184,9 @@ function makeMockAssetManager(manifest: AssetManifest, fetchDelayMs = 0) {
 
 describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash restore & arena switch', () => {
   beforeEach(() => {
+    // A saved fixture represents the same tab after an explicit reload.
+    vi.spyOn(performance, 'getEntriesByType').mockImplementation(type =>
+      type === 'navigation' ? [{ type: 'reload' } as PerformanceNavigationTiming] : []);
     window.localStorage.clear();
     window.sessionStorage.clear();
     clearPersistedSession();
@@ -194,6 +199,31 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('exports the live cache through the player command, including after eviction', async () => {
+    const { manager } = makeMockAssetManager(makeTestManifest());
+    const runtime = new SimMasterRuntime({ assetManager: manager, enableWasmWorker: false, registerGlobalDiag: false });
+    runtime.subscribeArenaAssetsReady((arena, venue) => runtime.notifyArenaVisualReady(arena, venue));
+    try {
+      await runtime.bootstrap();
+      const capture = vi.spyOn(offlineLogger, 'exportDiagnosticBundle');
+      for (const empty of [false, true]) {
+        if (empty) await manager.clearCache();
+        const summary = await manager.getCacheSummary();
+        await useAppStore.getState().commands.exportDiagnosticLogsZip!();
+        const exportResult = await capture.mock.results.at(-1)!.value;
+        const zip = unzipSync(exportResult.zipBytes);
+        expect(JSON.parse(strFromU8(zip['state/asset-cache.json']))).toMatchObject({ ...summary, status: 'ok' });
+        expect(strFromU8(zip['summary.md'])).toContain(empty ? '0 bundles · 0 files · 0 B' : '4 bundles · 4 files');
+        expect(JSON.parse(strFromU8(zip['state/environment.json']))).toMatchObject({
+          protocolVersion: '0.13.0', manifestVersion: '0.13.0', webrtcPath: 'n/a',
+        });
+      }
+    } finally {
+      await runtime.dispose();
+      manager.dispose();
+    }
   });
 
   it('saves a signaling list once per edit without dispatching another save while mirroring it', async () => {
@@ -1057,12 +1087,15 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
       st.setScreen('arena');
       st.setPlayerSelection({ robotId: 3, team: 'red', profileId: 'wheel_leg' });
       st.setCameraMode(2);
+      // Hosting may commit the initial occupied seat before the view persists its state.
+      const revision = mp.getSnapshot().metaRevision;
+      expect(revision).toBeGreaterThanOrEqual(15);
       expect(loadPersistedSession()).toMatchObject({
         wasRoomOwner: true, wasSoloOwner: true, roomCode: room.roomCode, roomId: room.roomId,
         roomPlayerId: player.publicPlayerId, roomName: 'owner', hasPassword: false, rules: room.rules,
         allowJoin: true, publicVisible: false, startingFormations: room.startingFormations,
         slotVehicles: { 3: 'wheel_leg', 7: 'tunnel_sentry' }, selectedRobotId: 3, cameraMode: 2,
-        authorityEpoch: 4, metaRevision: 15, arenaEpoch: 3,
+        authorityEpoch: 4, metaRevision: revision, arenaEpoch: 3,
       });
       mp.setRoomAccess({ allowJoin: false });
       mp.applyLobbyRules({ allowDebugMode: true });
@@ -1079,7 +1112,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     }
   });
 
-  it('uses the build stamp for silent updates and restores a fresh arena after browser restart', async () => {
+  it('uses the build stamp for silent updates and opens the menu after browser restart', async () => {
     // jsdom Blob lacks arrayBuffer(), which is required for payload validation during migration.
     vi.stubGlobal('Blob', NodeBlob);
     const manifest = makeTestManifest();
@@ -1133,7 +1166,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     expect(loadBuildStamp()?.buildVersion).toBe('new-build#2');
     await runtime1.dispose();
 
-    // A new browser process loses sessionStorage. Reopening should still restore the seat.
+    // A new browser process loses sessionStorage. Reopening must start at the menu.
     useAppStore.getState().resetStore();
     clearCacheSpy.mockClear();
     saveBuildStamp({
@@ -1184,7 +1217,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     unsub2();
     navSpy.mockRestore();
 
-    expect(useAppStore.getState()).toMatchObject({ screen: 'arena', selectedRobotId: 3, cameraMode: 1 });
+    expect(useAppStore.getState().screen).toBe('menu');
     expect(clearCacheSpy).not.toHaveBeenCalled();
 
     await runtime2.dispose();
@@ -1335,6 +1368,8 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     expect(useAppStore.getState().bootDecision?.skipSplash).toBe(true);
     expect(warmEvents.some((e) => Boolean(e && e.isBlocking))).toBe(false);
     expect(warmEvents.some((e) => Boolean(e && !e.isBlocking))).toBe(true);
+    // The uncached 3V3 bundle is unrelated to the ready menu scene.
+    expect(warmEvents.at(-1)).toMatchObject({ cachedFileCount: 4, totalFileCount: 4 });
     warmRuntime.notifyArenaVisualReady('rmuc2027_7v7', 'default_studio');
     await new Promise((r) => setTimeout(r, 25));
     expect(warmRuntime.getLastLoadProgress()).toBeNull();

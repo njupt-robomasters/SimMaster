@@ -20,7 +20,7 @@ import { HeatReticleCanvas } from '@/ui/hud/HeatReticleCanvas';
 import { TopScoreboardBar } from '@/ui/hud/TopScoreboardBar';
 import { OfficialAuxPanelsHost } from '@/ui/hud/overlays/OfficialAuxPanelsHost';
 import { canRobotUseLocalSupplyZone, deriveSupplyModalsState } from '@/ui/hud/overlays/supplyModalState';
-import { DEFAULT_WEB_GPU_ADAPTERS } from '@/app/PlatformShellAdapter';
+import { PlatformShellAdapter } from '@/app/PlatformShellAdapter';
 import { LocalEngineBridge } from '@/app/runtime/LocalEngineBridge';
 import { registerRuntimeCommands } from '@/app/runtime/RuntimeCommandRegistrar';
 import { ControlHintStrip } from '@/ui/common/ControlHintStrip';
@@ -40,6 +40,7 @@ const startLobbyDiscovery = vi.hoisted(() => vi.fn(async () => {}));
 
 vi.mock('@/app/SimMasterRuntime', () => ({
   simMasterRuntime: {
+    localEngine: { isPaired: () => false, getHttpClient: () => null },
     subscribeLoadProgress: () => () => {},
     bootstrap: () => Promise.resolve(),
     multiplayer: { startLobbyDiscovery },
@@ -180,90 +181,19 @@ afterEach(() => {
   useAppStore.getState().resetStore();
 });
 
-describe('Top-right QuickAudioPopover & GlobalTopChromeView', () => {
-  it('opens audio dropdown with global mute toggle, SFX/BGM TacticalNumberSliders, test buttons, and closes cleanly', () => {
-    const playSfxSpy = vi.spyOn(audioManager, 'playSfx').mockResolvedValue(true);
-    const playBgmSpy = vi.spyOn(audioManager, 'playBgm').mockResolvedValue(true);
-    const container = mount(
-      React.createElement(GlobalTopChromeView, { showRobotPill: false, inline: true }),
-    );
-
-    const audioBtn = container.querySelector('[data-top-chrome-audio-btn]');
-    expect(audioBtn?.textContent).toContain('音频');
+describe('Top-right mute', () => {
+  it('toggles audio directly without opening a panel or changing levels', () => {
+    const container = mount(React.createElement(GlobalTopChromeView, { showRobotPill: false, inline: true }));
+    const btn = container.querySelector('[data-top-chrome-audio-btn]');
+    const before = useAppStore.getState().audioConfig;
+    expect(btn?.getAttribute('aria-pressed')).toBe('false');
+    click(btn);
+    expect(btn?.getAttribute('aria-pressed')).toBe('true');
+    expect(btn?.querySelector('[data-muted-speaker-icon]')).not.toBeNull();
+    expect(useAppStore.getState().audioConfig).toEqual({ ...before, enabled: false });
     expect(container.querySelector('[data-quick-audio-popover]')).toBeNull();
-
-    // Open audio popover
-    click(audioBtn);
-    const popover = container.querySelector('[data-quick-audio-popover]');
-    expect(popover).not.toBeNull();
-    expect(popover!.textContent).toContain('全局静音');
-    expect(popover!.textContent).toContain('音量');
-    expect(popover!.textContent).toContain('背景音乐');
-    expect(popover!.textContent).not.toContain('SFX 75%');
-    expect(popover!.querySelectorAll('[data-tactical-number-slider]').length).toBe(2);
-
-    // Adjust SFX & BGM sliders (0..100%)
-    const sfxSlider = popover!.querySelector<HTMLInputElement>('input[type="range"][aria-label="音量"]');
-    const bgmSlider = popover!.querySelector<HTMLInputElement>('input[type="range"][aria-label="背景音乐"]');
-    expect(sfxSlider).not.toBeNull();
-    expect(bgmSlider).not.toBeNull();
-
-    setRangeValue(sfxSlider!, 42);
-    setRangeValue(bgmSlider!, 65);
-    expect(useAppStore.getState().audioConfig.sfxVolume).toBeCloseTo(0.42, 2);
-    expect(useAppStore.getState().audioConfig.bgmVolume).toBeCloseTo(0.65, 2);
-
-    // Click test sound buttons (SFX auditions official level_up, BGM auditions real official BGM — ZERO fake synth)
-    click(popover!.querySelector('[data-audio-test="sfx"]'));
-    click(popover!.querySelector('[data-audio-test="bgm"]'));
-    expect(playSfxSpy).toHaveBeenCalledWith('level_up');
-    expect(playBgmSpy).toHaveBeenCalledWith('robot_heart', { fadeMs: 0 });
-    const cue = vi.spyOn(audioManager, 'isCuePlaying').mockReturnValue(true);
-    click(popover!.querySelector('[data-audio-test="bgm"]'));
-    expect(playBgmSpy).toHaveBeenCalledTimes(1);
-    cue.mockRestore();
-    playBgmSpy.mockRestore();
-
-    // Toggle Global Mute ON -> audioConfig.enabled becomes false & crisp cool-slate muted speaker (zero red/yellow fill or muddy dark-red!)
-    const muteSwitch = popover!.querySelector('button[role="switch"]');
-    expect(muteSwitch?.getAttribute('aria-checked')).toBe('false');
-    click(muteSwitch);
-    expect(useAppStore.getState().audioConfig.enabled).toBe(false);
-    expect(muteSwitch?.getAttribute('aria-checked')).toBe('true');
-    expect(audioBtn?.textContent).toContain('静音');
-    expect(audioBtn?.getAttribute('data-audio-muted')).toBe('true');
-    expect(audioBtn?.className).not.toMatch(/bg-\[#E63946\]|bg-red|bg-amber|bg-yellow|F4A261|D4942A|E8848E/i);
-    const topMutedIcon = audioBtn?.querySelector('[data-muted-speaker-icon]');
-    expect(topMutedIcon).not.toBeNull();
-    expect(topMutedIcon?.getAttribute('class') ?? '').toContain('text-[#94A3B8]');
-    expect(topMutedIcon?.getAttribute('class') ?? '').not.toMatch(/E8848E|E63946|F4A261|D4942A|text-red|text-amber|text-yellow/i);
-    const popoverMutedIcon = popover!.querySelector('[data-muted-speaker-icon]');
-    expect(popoverMutedIcon).not.toBeNull();
-    expect(popoverMutedIcon?.getAttribute('class') ?? '').toContain('text-[#94A3B8]');
-    expect(popover!.innerHTML).not.toContain('#E63946');
-    expect(popover!.innerHTML).not.toContain('#E8848E');
-
-    // Pressing ESC closes QuickAudioPopover
-    pressEscape();
-    expect(container.querySelector('[data-quick-audio-popover]')).toBeNull();
-
-    // Reopen then click another top-right popover (画质) -> Audio popover closes cleanly
-    click(audioBtn);
-    expect(container.querySelector('[data-quick-audio-popover]')).not.toBeNull();
-    const graphicsBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('画质'),
-    ) ?? null;
-    click(graphicsBtn);
-    expect(container.querySelector('[data-quick-audio-popover]')).toBeNull();
-    expect(container.querySelector('[data-quick-graphics-popover]')).not.toBeNull();
-
-    // Reopen Audio popover then click outside -> closes cleanly
-    click(audioBtn);
-    expect(container.querySelector('[data-quick-audio-popover]')).not.toBeNull();
-    act(() => {
-      document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
-    });
-    expect(container.querySelector('[data-quick-audio-popover]')).toBeNull();
+    click(btn);
+    expect(useAppStore.getState().audioConfig).toEqual(before);
   });
 });
 
@@ -854,7 +784,7 @@ describe('MainMenuPanel bottom-left diagnostics & concise system subtitle', () =
       expect(stamp!.textContent).toContain(APP_BUILD_VERSION);
       expect(stamp!.textContent).toContain('Chrome 134');
       if (APP_BUILD_DATE) {
-        expect(stamp!.textContent).toContain(APP_BUILD_DATE);
+        expect(stamp!.querySelector('[data-app-build-date]')?.getAttribute('title')).toBe(APP_BUILD_DATE);
       }
       expect(formatCompactBrowserVersion('Mozilla/5.0 Edg/134.0.0.0')).toMatch(/^Edge 134/);
       expect(formatCompactBrowserVersion('Mozilla/5.0 Electron/35.1.0 Chrome/134.0')).toMatch(/^Electron 35/);
@@ -988,19 +918,23 @@ describe('Round-2 UI Polish (UI-1..UI-4, COPY-1, CreateRoom Auto-Enter)', () => 
 
   it('COPY-1 & Bonus-1: LocalEngineBridge uses player-facing copy and createRoom auto-enters arena as spectator', async () => {
     const fakeEngine = {
-      probeAndConnect: vi.fn().mockResolvedValue({ engineVersion: '0.13.0' }),
-      launchDesktopEngine: vi.fn(),
+      probeAndConnect: vi.fn().mockResolvedValue({ engineVersion: '1.0.0', hostMode: 'standalone' }),
+      cancelProbe: vi.fn(),
       configureRender: vi.fn(),
       isConnected: vi.fn().mockReturnValue(false),
     };
-    const bridge = new LocalEngineBridge({ localEngine: fakeEngine as never });
+    const triggerProtocolUri = vi.fn();
+    const bridge = new LocalEngineBridge({ localEngine: fakeEngine as never, triggerProtocolUri });
     await bridge.wakeupLocalEngine();
+    expect(triggerProtocolUri).not.toHaveBeenCalled();
+    useAppStore.getState().setLanguage('zh-CN');
     await bridge.switchRenderBackend('render-shm');
 
     const toasts = useAppStore.getState().toastNotifications.map((t) => t.message);
-    // Pure Web one-way handoff parks Web directly in DesktopHandoffOverlay without echoing "桌面端已连接".
-    expect(useAppStore.getState().desktopHandoffState.status).toBe('parked-in-desktop');
-    expect(toasts.some((m) => m.includes('光追渲染器需使用桌面端'))).toBe(true);
+    // Standalone engine discovery keeps the active web page alive.
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('idle');
+    expect(toasts).toContain('光追渲染器不可用');
+    expect(fakeEngine.configureRender).not.toHaveBeenCalled();
     expect(toasts.some((m) => m.includes('render.exe') || m.includes('SimMaster.Engine'))).toBe(false);
 
     // Verify createRoom auto-enters arena as spectator and emits aligned toast
@@ -1106,7 +1040,6 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
   it('P0-1: clicking 唤起本地端 / 下载客户端 inside a portaled DesktopClientHoverTip is NOT swallowed by GlobalTopChromeView pointerdown', () => {
     const wakeupSpy = vi.fn();
     useAppStore.getState().registerCommands({ wakeupLocalEngine: wakeupSpy });
-    useAppStore.getState().setAvailableGpus(DEFAULT_WEB_GPU_ADAPTERS);
 
     const container = mount(
       React.createElement(GlobalTopChromeView, { showRobotPill: true, inline: true }),
@@ -1162,8 +1095,7 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
     ).toBe(true);
   });
 
-  it('P0-2: QuickGraphicsPopover hides 当前显卡 on WebGPU/WebGL2 and unlocks legacy-formatted picker only when 光追渲染器 is active', () => {
-    useAppStore.getState().setAvailableGpus(DEFAULT_WEB_GPU_ADAPTERS);
+  it('P0-2: WebGPU and WebGL2 expose power hints and explicit rebuild while only native rendering exposes hardware IDs', async () => {
     useAppStore.getState().patchCapabilities({ canUseNativeRender: false, localEngineConnected: false });
     useAppStore.getState().setActiveRenderBackendId('three-webgpu');
 
@@ -1171,8 +1103,9 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
       React.createElement(QuickGraphicsPopover, { onClose: () => {} }),
     );
 
-    // On WebGPU/WebGL2, 当前显卡 selector is completely hidden
-    expect(container.querySelector<HTMLSelectElement>('select[aria-label="当前显卡"]')).toBeNull();
+    await act(async () => Promise.resolve());
+    // Browser power hints cannot select a native adapter.
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="渲染显卡"]')).toBeNull();
 
     // Expanding 画质细节 reveals 显卡电源偏好 on WebGPU/WebGL2
     const detailsBtn = Array.from(container.querySelectorAll('button')).find((b) =>
@@ -1181,18 +1114,28 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
     click(detailsBtn);
     expect(container.textContent).toContain('显卡电源偏好');
 
-    // When 光追渲染器 is active with real hardware GPU adapters, picker appears cleanly in legacy format
+    expect(container.textContent).toContain('浏览器未提供');
+    expect(container.textContent).toContain('识别来源');
+    expect(container.textContent).not.toContain('独显优先');
+    expect(container.textContent).not.toContain('核显优先');
+    const revision = useAppStore.getState().renderContextRevision;
+    click(container.querySelector('[data-gpu-rebuild]'));
+    expect(useAppStore.getState().renderContextRevision).toBe(revision + 1);
+    expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgpu');
+
+    // Only an actual, stable hardware ID can be passed to the native renderer.
     act(() => {
       useAppStore.getState().patchCapabilities({ canUseNativeRender: true, localEngineConnected: true });
       useAppStore.getState().setActiveRenderBackendId('render-shm');
       useAppStore.getState().setAvailableGpus([
-        ...DEFAULT_WEB_GPU_ADAPTERS,
-        { id: 'nv-4090', name: 'NVIDIA GeForce RTX 4090', vendor: 'NVIDIA', kind: 'discrete', hwRtCapable: true },
+        { id: 'dxgi:10987654', name: 'NVIDIA GeForce RTX 4090', vendor: 'NVIDIA', kind: 'discrete', hwRtCapable: true },
       ]);
     });
-    const unlockedSelect = container.querySelector<HTMLSelectElement>('select[aria-label="当前显卡"]');
+    const unlockedSelect = container.querySelector<HTMLSelectElement>('select[aria-label="渲染显卡"]');
     expect(unlockedSelect).not.toBeNull();
     expect(unlockedSelect!.disabled).toBe(false);
+    expect(unlockedSelect!.value).toBe('');
+    expect(unlockedSelect!.options[1].value).toBe('dxgi:10987654');
     expect(unlockedSelect!.closest('[data-desktop-hover-tip]')).toBeNull();
     expect(unlockedSelect!.textContent).toContain('NVIDIA GeForce RTX 4090 (支持硬件光追)');
     expect(unlockedSelect!.textContent).not.toContain('高性能 GPU');
@@ -1470,7 +1413,6 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
           sensitivity: 50,
           chassisPriority: 'health',
           weaponPriority: 'cooling',
-          muzzleSpeedMps: 24,
         },
         null,
       );
@@ -1489,13 +1431,21 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
           sensitivity: 50,
           chassisPriority: 'health',
           weaponPriority: 'cooling',
-          muzzleSpeedMps: 24,
         },
         null,
       );
       expect(session.getRefereeEngine().currentStage).toBe(MatchStage.InProgress);
       expect(session.isSpectatorMode()).toBe(false);
       expect(session.getRefereeEngine().getRobotInternal(4)?.isOnline).toBe(true);
+      expect(session.getRobotParameters().projectileMuzzleSpeedMps).toBe(19.5);
+      await ctrl.applyPlayerVehicleConfig({
+        team: 'red', robotId: 1, profileId: 'wheel_leg', controlSource: 'direct',
+        autoAimMode: 'enemy', sensitivity: 50, chassisPriority: 'health', weaponPriority: 'cooling',
+      }, null);
+      expect(session.getRobotParameters()).toMatchObject({
+        projectileMuzzleSpeedMps: 16, projectileSpeedRangeMps: 0.2,
+      });
+      expect(session.getRobotParameters(4).projectileMuzzleSpeedMps).toBe(19.5);
     } finally {
       session.dispose();
     }
@@ -1722,8 +1672,8 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
     expect(canRobotUseLocalSupplyZone(capturedOutpostSnap, redOutpostRobot)).toBe(false);
   });
 
-  it('Wave 6B: mounts DesktopUpdateBanner & DesktopHandoffOverlay in App with zero-parameter simmaster://launch, strict button-only dismissal, and low-version detection', async () => {
-    // 1. Web low-version detection on engine.welcome + full parking + button-only return to home
+  it('Wave 6B: mounts DesktopUpdateBanner & DesktopHandoffOverlay in App with zero-parameter simmaster://launch, strict button-only dismissal, and no automatic handoff', async () => {
+    // Only an explicit switch may park the active browser.
     const subscribers: Array<(snap: unknown) => void> = [];
     const triggeredUris: string[] = [];
     const leaveRoomSpy = vi.fn().mockResolvedValue(undefined);
@@ -1780,28 +1730,14 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
       await vi.dynamicImportSettled();
     });
 
+    expect(triggeredUris).toEqual([]);
+    expect(useAppStore.getState().desktopHandoffState.status).toBe('not-installed-fallback');
+    expect(parkSessionSpy).not.toHaveBeenCalled();
+    expect(leaveRoomSpy).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-handoff-action="download-engine"]')).not.toBeNull();
+    expect(container.querySelector('[data-handoff-action="download-desktop"]')).not.toBeNull();
+    click(container.querySelector('[data-handoff-action="switch-desktop"]'));
     expect(triggeredUris).toEqual(['simmaster://launch']);
-    expect(useAppStore.getState().desktopHandoffState.status).toBe('requesting');
-    expect(container.querySelector('[data-desktop-handoff-overlay="requesting"]')).not.toBeNull();
-
-    // Simulate older Desktop engine v0.13.0 coming online -> parks Web completely + populates outdated Desktop notice
-    act(() => {
-      subscribers[0]?.({
-        status: 'connected',
-        engineVersion: '0.13.0',
-        enginePid: 9001,
-        osPlatform: 'windows',
-        capabilities: {
-          ...useAppStore.getState().capabilities,
-          localEngineConnected: true,
-          isElectronShell: false,
-        },
-        lease: useAppStore.getState().lease,
-        gpus: [],
-        mcuBoards: [],
-      });
-    });
-
     expect(useAppStore.getState().desktopHandoffState.status).toBe('parked-in-desktop');
     expect(parkSessionSpy).toHaveBeenCalledTimes(1);
     expect(leaveRoomSpy).toHaveBeenCalledTimes(1);
@@ -1813,12 +1749,7 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
     const parkedOverlay = container.querySelector('[data-desktop-handoff-overlay="parked-in-desktop"]') as HTMLElement | null;
     expect(parkedOverlay).not.toBeNull();
 
-    // Web detected Desktop v0.13.0 < Web v0.14.0 -> desktopUpdateState populated
-    expect(useAppStore.getState().desktopUpdateState).toMatchObject({
-      mode: 'web-desktop-outdated',
-      currentVersion: '0.13.0',
-      latestVersion: 'v0.14.0',
-    });
+    expect(useAppStore.getState().desktopUpdateState).toBeNull();
 
     // ESC key AND backdrop click MUST NOT dismiss parked-in-desktop
     pressEscape();
@@ -1836,7 +1767,11 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
     expect(audioManager.getState().muted).toBe(false);
     expect(container.querySelector('[data-desktop-handoff-overlay]')).toBeNull();
 
-    // Main Menu -> DesktopUpdateBanner mounts cleanly and supports 「稍后再说」
+    // Banner state is supplied by the updater independently from engine API versions.
+    act(() => useAppStore.getState().setDesktopUpdateState({
+      mode: 'desktop-release', status: 'update-available', stage: 'idle', dismissed: false,
+      currentVersion: '0.13.0', latestVersion: 'v0.14.0',
+    }));
     const banner = container.querySelector('[data-desktop-update-banner]');
     expect(banner).not.toBeNull();
     expect(banner!.textContent).toContain('发现新版本 v0.14.0');
@@ -1856,9 +1791,8 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
       hasWebGpu: () => true,
       isSecureContext: () => true,
       getPlatformLabel: () => 'electron-win32',
-      queryGpuInfo: () => Promise.resolve({ adapters: [] }),
+      queryGpuInfo: () => Promise.resolve(null),
       subscribeDeepLinks: () => () => {},
-      hasRenderShmBridge: () => false,
       getBridge: () => ({
         isElectron: true,
         onUpdateState: (cb: (state: unknown) => void) => {
@@ -1901,7 +1835,7 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
     desktopBridge.dispose();
   });
 
-  it('Wave 6B: transitions to not-installed-fallback on timeout and supports retry-wakeup via plain simmaster://launch', async () => {
+  it('Wave 6B: offers both downloads on failed probes and retries without switching the browser', async () => {
     vi.useFakeTimers();
     try {
       const triggeredUris: string[] = [];
@@ -1924,23 +1858,19 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
         await bridge.wakeupLocalEngine();
         await vi.dynamicImportSettled();
       });
-      expect(useAppStore.getState().desktopHandoffState.status).toBe('requesting');
-      expect(triggeredUris).toEqual(['simmaster://launch']);
-
-      act(() => {
-        vi.advanceTimersByTime(6000);
-      });
+      expect(triggeredUris).toEqual([]);
       expect(useAppStore.getState().desktopHandoffState.status).toBe('not-installed-fallback');
       const retryBtn = container.querySelector('[data-handoff-action="retry-wakeup"]');
       expect(retryBtn).not.toBeNull();
-      expect(retryBtn!.textContent).toContain('重新唤起');
+      expect(retryBtn!.textContent).toContain('重新连接');
 
       await act(async () => {
         click(retryBtn);
         await Promise.resolve();
       });
-      expect(useAppStore.getState().desktopHandoffState.status).toBe('requesting');
-      expect(triggeredUris).toEqual(['simmaster://launch', 'simmaster://launch']);
+      expect(useAppStore.getState().desktopHandoffState.status).toBe('not-installed-fallback');
+      expect(fakeEngine.probeAndConnect).toHaveBeenCalledTimes(2);
+      expect(triggeredUris).toEqual([]);
 
       bridge.reclaimFromDesktop();
       expect(useAppStore.getState().desktopHandoffState.status).toBe('idle');
@@ -2020,10 +1950,9 @@ describe('Desktop native render UX & Layout Regression Fixes (WT-18)', () => {
       isElectron: () => true,
       hasWebGpu: () => true,
       isSecureContext: () => true,
-      hasRenderShmBridge: () => true,
       getPlatformLabel: () => 'electron-win32',
       subscribeDeepLinks: () => null,
-      queryGpuInfo: () => Promise.resolve({ adapters: [] }),
+      queryGpuInfo: () => Promise.resolve(null),
       getBridge: () => ({
         isElectron: true,
         getEngineEndpoint: () => Promise.resolve({ port: 18740, ready: true }),
@@ -2054,121 +1983,80 @@ describe('Desktop native render UX & Layout Regression Fixes (WT-18)', () => {
     bridge.dispose();
   });
 
-  it('Fix 4: GPU dropdown saves preference without abrupt auto-restart, skips restart for already-active GPU, and restarts only on explicit button click', async () => {
+  it('saves desktop power hints, cancels a pending restart on revert, and only restarts on explicit confirmation', async () => {
     const saveGpuPreference = vi.fn().mockResolvedValue({ ok: true, relaunching: false });
-    const setGpuPreferenceAndRestart = vi.fn().mockResolvedValue({ ok: true, relaunching: true });
-    const adapters = [
-      { id: 'win-gpu-0000', name: 'NVIDIA GeForce RTX 3060 Laptop GPU', vendor: 'NVIDIA', kind: 'discrete' as const, isActive: true },
-      { id: 'win-gpu-0001', name: 'Intel(R) UHD Graphics', vendor: 'Intel', kind: 'integrated' as const, isActive: false },
-    ];
-    const configureRender = vi.fn().mockResolvedValue({
-      available: true,
-      running: true,
-      shmName: 'sm-live-2',
-      width: 1920,
-      height: 1080,
-      backendName: 'Render · D3D12',
-      activeGpu: 'Intel(R) UHD Graphics',
-      activeAdapterIndex: 1,
-    });
+    const setGpuPreferenceAndRestart = vi.fn()
+      .mockResolvedValueOnce({ ok: false, relaunching: false, cancelled: true })
+      .mockResolvedValue({ ok: true, relaunching: true });
+    const shell = new PlatformShellAdapter(() => ({
+      isElectron: true,
+      getGpuPreference: async () => ({ currentPreference: 'auto', appliedPreference: 'auto' }),
+      saveGpuPreference,
+      setGpuPreferenceAndRestart,
+    }));
     const fakeEngine = {
       isConnected: () => true,
-      getSnapshot: () => ({ status: 'connected' }),
       subscribe: () => () => {},
       onStatePush: () => () => {},
       onMcuHilStatus: () => () => {},
-      configureRender,
     };
-    const fakeShell = {
-      isElectron: () => true,
-      hasWebGpu: () => true,
-      isSecureContext: () => true,
-      hasRenderShmBridge: () => true,
-      getPlatformLabel: () => 'electron-win32',
-      subscribeDeepLinks: () => null,
-      queryGpuInfo: () =>
-        Promise.resolve({
-          adapters,
-          currentPreference: 'high-performance' as const,
-          selectedAdapterId: null,
-        }),
-      saveGpuPreference,
-      setGpuPreferenceAndRestart,
-      getBridge: () => ({ isElectron: true, notifyRendererReady: vi.fn() }),
-    };
-
-    const bridge = new LocalEngineBridge({
-      localEngine: fakeEngine as never,
-      shell: fakeShell as never,
-    });
+    const bridge = new LocalEngineBridge({ localEngine: fakeEngine as never, shell });
     bridge.bind();
-    useAppStore.getState().registerCommands({
-      applyRenderQuality: (q) => bridge.applyGpuPreference(q),
-      restartDesktopForGpuChange: () => bridge.restartDesktopForGpuChange(),
-    });
-    await Promise.resolve();
-    await Promise.resolve();
-
-    useAppStore.getState().patchCapabilities({
-      isElectronShell: true,
-      localEngineConnected: true,
-      canUseNativeRender: true,
-    });
-    useAppStore.getState().setAvailableGpus(adapters);
-    useAppStore.getState().setActiveRenderBackendId('three-webgpu');
-
-    const container = mount(
-      React.createElement(QuickGraphicsPopover, { onClose: () => {} }),
-    );
-    // On WebGPU, 当前显卡 & GPU restart banners are completely hidden
-    expect(container.querySelector<HTMLSelectElement>('select[aria-label="当前显卡"]')).toBeNull();
-    expect(container.querySelector('[data-gpu-restart-notice]')).toBeNull();
-
-    // 1. Selecting the ALREADY-ACTIVE discrete GPU must NOT trigger relaunch
-    act(() => {
-      useAppStore.getState().patchRenderQuality({
-        selectedAdapterId: 'win-gpu-0000',
-        gpuPreference: 'high-performance',
-      });
-    });
+    const state = useAppStore.getState;
+    state().registerCommands({ applyRenderQuality: (q) => bridge.applyGpuPreference(q) });
+    await vi.waitFor(() => expect(state().renderQuality.gpuPreference).toBe('auto'));
+    state().patchCapabilities({ isElectronShell: true, localEngineConnected: true, canUseNativeRender: true });
+    state().setActiveRenderBackendId('three-webgpu');
+    const container = mount(<QuickGraphicsPopover onClose={() => {}} defaultQualityDetailsOpen />);
+    const notice = () => container.querySelector('[data-gpu-restart-notice]');
+    const power = async (text: string) => {
+      const option = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-web-gpu-section] button'))
+        .find((el) => el.textContent === text)!;
+      await act(async () => { option.click(); });
+    };
+    expect(container.querySelector('[data-gpu-rebuild]')).toBeNull();
+    expect(notice()).toBeNull();
+    expect(saveGpuPreference).not.toHaveBeenCalled();
+    await power('高性能');
+    expect(saveGpuPreference.mock.calls).toEqual([['high-performance']]);
+    expect(notice()?.textContent).toContain('立即重启生效');
     expect(setGpuPreferenceAndRestart).not.toHaveBeenCalled();
-    expect(saveGpuPreference).toHaveBeenCalledWith('high-performance', 'win-gpu-0000');
-    expect(useAppStore.getState().pendingGpuRestart).toBeNull();
-
-    // 2. Switching to 光追渲染器 reveals 当前显卡 and switches GPU LIVE with ZERO Electron restart
+    await power('自动');
+    expect(notice()).toBeNull();
+    expect(saveGpuPreference).toHaveBeenLastCalledWith('auto');
+    await power('节能');
+    expect(notice()?.textContent).toContain('节能');
+    const revision = state().renderContextRevision;
     act(() => {
-      useAppStore.getState().setActiveRenderBackendId('render-shm');
-      useAppStore.getState().setRenderStatus({
-        available: true,
-        running: true,
-        shmName: 'sm-live-1',
-        width: 1920,
-        height: 1080,
-        backendName: 'Render · D3D12',
-        activeGpu: 'NVIDIA GeForce RTX 4090',
-        activeAdapterIndex: 0,
+      state().setActiveRenderBackendId('render-shm');
+      state().setRenderStatus({
+        available: true, running: true, shmName: 'sm-live-1', width: 1920, height: 1080,
+        backendName: 'Render · D3D12', activeGpu: 'NVIDIA GeForce RTX 4090', activeAdapterId: 'dxgi:88',
         adapterDetails: [
-          { index: 0, name: 'NVIDIA GeForce RTX 4090', type: 'discrete', vramMb: 24576, hwRtCapable: true },
-          { index: 1, name: 'Intel(R) UHD Graphics', type: 'integrated', vramMb: 128, hwRtCapable: false },
+          { id: 'dxgi:88', vendorId: 0x10de, deviceId: 0x2684, index: 0, name: 'NVIDIA GeForce RTX 4090', type: 'discrete', vramMb: 24576, hwRtCapable: true },
+          { id: 'dxgi:42', vendorId: 0x8086, deviceId: 0x4680, index: 1, name: 'Intel(R) UHD Graphics', type: 'integrated', vramMb: 128, hwRtCapable: false },
         ],
       });
     });
-    saveGpuPreference.mockClear();
-    const select = container.querySelector<HTMLSelectElement>('select[aria-label="当前显卡"]')!;
-    expect(select).not.toBeNull();
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="渲染显卡"]')!;
     act(() => {
-      useAppStore.getState().patchRenderQuality({
-        selectedAdapterId: 'adapter-1',
-      });
+      select.value = 'dxgi:42';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
     });
-    expect(saveGpuPreference).not.toHaveBeenCalled();
+    expect(state().renderQuality.selectedAdapterId).toBe('dxgi:42');
+    expect(state().renderContextRevision).toBe(revision + 1);
+    expect(state().renderQuality.gpuPreference).toBe('low-power');
+    expect(saveGpuPreference.mock.calls).toEqual([['high-performance'], ['auto'], ['low-power']]);
     expect(setGpuPreferenceAndRestart).not.toHaveBeenCalled();
-    expect(configureRender).toHaveBeenCalledWith(
-      expect.objectContaining({ enabled: true, adapterId: 'adapter-1' }),
-    );
-    expect(container.querySelector('[data-gpu-restart-notice]')).toBeNull();
-
-    bridge.dispose();
+    const button = notice()!.querySelector('button')!;
+    await act(async () => { button.click(); });
+    expect(button.disabled).toBe(false);
+    expect(setGpuPreferenceAndRestart.mock.calls).toEqual([['low-power']]);
+    await act(async () => { button.click(); });
+    expect(button.disabled).toBe(true);
+    expect(button.textContent).toBe('正在重启…');
+    expect(setGpuPreferenceAndRestart.mock.calls).toEqual([['low-power'], ['low-power']]);
+    act(() => bridge.dispose());
   });
 
   it('Desktop Clear Cache invokes window.simmasterDesktop.clearCache() from both SystemPreferencesPage and MainMenuPanel, preserves Ed25519 identity, refreshes cache metrics, and shows shader cache confirmation toast', async () => {

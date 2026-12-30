@@ -131,7 +131,12 @@ export async function openEngine(lab, cwd) {
   try {
     const port = await Promise.race([listening, closed, delay(20000, null, { ref: false })]);
     assert.ok(port, 'No loopback Engine listener');
-    ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const session = await fetch(`http://127.0.0.1:${port}/v1/session`, {
+      method: 'POST', headers: { 'X-SimMaster-Client': '1' },
+    });
+    if (!session.ok) throw new Error('Engine session refused');
+    const { token } = await session.json();
+    ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ['simmaster', 'auth.' + token]);
     await Promise.race([closed, once(ws, 'open', { signal: AbortSignal.timeout(10000) })]);
     const waiting = new Map();
     let index = 0, pose, boards, status;
@@ -161,7 +166,7 @@ export async function openEngine(lab, cwd) {
       } finally { waiting.delete(id); }
     }
     const welcome = await call('engine.hello', {
-      protocolVersion: 1, appVersion: '0.13.0', clientId: 'mcu-debug-test',
+      token, protocolVersion: 1, appVersion: '0.13.0', clientId: 'mcu-debug-test',
       clientKind: 'electron', clientLabel: 'MCU debug test',
     }, 'engine.welcome');
     return { config, call, welcome, get pose() { return pose; },

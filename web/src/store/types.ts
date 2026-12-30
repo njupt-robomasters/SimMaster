@@ -49,8 +49,6 @@ export type {
 };
 
 export interface PendingGpuRestartState {
-  adapterId: string | null;
-  adapterLabel: string;
   gpuPreference: GpuPreference;
   restarting: boolean;
 }
@@ -82,7 +80,7 @@ export const DEFAULT_MCU_RUNTIME: McuRuntimeTelemetry = {
 
 export interface DesktopUpdateState {
   mode: DesktopUpdateMode;
-  status?: 'idle' | 'checking' | 'update-available' | 'up-to-date' | 'offline';
+  status?: 'idle' | 'checking' | 'update-available' | 'up-to-date' | 'offline' | 'no-stable-release' | 'missing-platform' | 'rate-limited';
   currentVersion: string;
   latestVersion?: string;
   tagName?: string;
@@ -152,9 +150,7 @@ export interface VenueCatalogEntry {
 export interface RobotCatalogEntry {
   profileId: string;
   displayNameKey: string;
-  displayNameOverride?: string;
   chassisSummaryKey: string;
-  chassisSummaryOverride?: string;
   roles: string[];
   capabilitySlots: string[];
   canStrafe: boolean;
@@ -211,6 +207,8 @@ export interface RobotPhysicsParamsPatch {
   projectileMuzzleSpeedMps?: number;
   directControlFireRateHz?: number;
   projectileSpeedRangeMps?: number;
+  heavyMuzzleSpeedMps?: number;
+  heavySpeedRangeMps?: number;
   dispersionDistanceM?: number;
   directControlHeatProtectionEnabled?: boolean;
   autoAimMode?: 'off' | 'enemy' | 'both';
@@ -223,6 +221,7 @@ export interface RobotPhysicsParamsPatch {
  */
 export interface AppCommandBus {
   wakeupLocalEngine?: () => Promise<void> | void;
+  switchToDesktop?: () => void;
   launchLocalEngine?: () => Promise<void> | void;
   openDesktopDownload?: () => void;
   reclaimFromDesktop?: () => void;
@@ -235,6 +234,7 @@ export interface AppCommandBus {
   applyRenderQuality?: (quality: RenderQualityConfig) => void;
   restartDesktopForGpuChange?: () => Promise<void> | void;
   previewArena?: (arenaId: ArenaId, venueId: VenueId) => Promise<void> | void;
+  getMinimapUrl?: (arenaId: ArenaId) => Promise<string | null>;
   startSoloSession?: (params: {
     arenaId: ArenaId;
     venueId: VenueId;
@@ -255,6 +255,7 @@ export interface AppCommandBus {
   importRoomShareCode?: (shareCode: string) => Promise<void> | void;
   copyRoomShareCode?: () => Promise<string | void> | string | void;
   leaveRoom?: () => Promise<void> | void;
+  retryRoomConnection?: () => Promise<void> | void;
   setReady?: (ready: boolean) => Promise<void> | void;
   selectSeat?: (robotId: number, role: 0 | 1, controlSource?: ControlSource) => Promise<void> | void;
   setMemberAdmin?: (peerId: string, isAdmin: boolean) => Promise<void> | void;

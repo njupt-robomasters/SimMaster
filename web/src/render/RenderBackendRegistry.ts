@@ -9,10 +9,11 @@ import type {
   RenderStats,
 } from '@/contracts';
 import type { AssetModelLoaderOptions } from './AssetModelLoader';
+import { webGpuRecoveryReason } from './WebGpuRecovery';
 
 export type RenderBackendFactoryOptions = Pick<
-  AssetModelLoaderOptions, 'assetBaseUrl' | 'assetUrlResolver' | 'assetArrayBufferResolver'
-> & { bootAssetsReady?: Promise<void> };
+  AssetModelLoaderOptions, 'assetBaseUrl' | 'assetUrlResolver' | 'assetArrayBufferResolver' | 'decodedAssets'
+> & { bootAssetsReady?: Promise<void>; isImportedRobot?: (profileId: string) => boolean };
 
 export type RenderBackendFactory = (options?: RenderBackendFactoryOptions) => IRenderBackend;
 export type RenderBackendAsyncFactory = (
@@ -37,7 +38,16 @@ class LazyRenderBackendProxy implements IRenderBackend {
   private readonly loader: () => Promise<IRenderBackend>;
   private instance: IRenderBackend | null = null;
   private pending: Promise<IRenderBackend> | null = null;
+  private readonly deviceListeners = new Set<(error: Error) => void>();
+  private unsubscribeDevice?: () => void;
   private disposed = false;
+  private appearance: import('@/contracts').RobotAppearanceConfig = {};
+
+  setRobotAppearance(appearance: import('@/contracts').RobotAppearanceConfig): void {
+    this.appearance = appearance;
+    this.instance?.setRobotAppearance?.(appearance);
+  }
+
   private pendingQuality: RenderQualityConfig | null = null;
   private pendingResize: { width: number; height: number; dpr: number } | null = null;
 
@@ -60,6 +70,9 @@ class LazyRenderBackendProxy implements IRenderBackend {
           throw new Error(`Render backend '${this.id}' disposed before initialization completed.`);
         }
         this.instance = inst;
+        this.unsubscribeDevice = inst.onDeviceLost?.(error => {
+          for (const listener of this.deviceListeners) listener(error);
+        });
         return inst;
       });
     }
@@ -72,6 +85,7 @@ class LazyRenderBackendProxy implements IRenderBackend {
       inst.dispose();
       return;
     }
+    inst.setRobotAppearance?.(this.appearance);
     await inst.init(canvas, this.pendingQuality ?? quality);
     if (this.disposed) {
       inst.dispose();
@@ -89,14 +103,39 @@ class LazyRenderBackendProxy implements IRenderBackend {
     await inst.loadArena(arenaId, venueId, onDecode);
   }
 
-  async ensureRobotModel(profileId: string): Promise<void> {
+  async ensureRobotModel(profileId: string, onProgress?: import('@/contracts').RobotModelProgress): Promise<void> {
     const inst = await this.ensureLoaded();
-    await inst.ensureRobotModel(profileId);
+    await inst.ensureRobotModel(profileId, onProgress);
+  }
+
+  invalidateRobotModel(profileId: string): void {
+    this.instance?.invalidateRobotModel?.(profileId);
   }
 
   setQuality(quality: RenderQualityConfig): void {
     this.pendingQuality = quality;
     this.instance?.setQuality(quality);
+  }
+
+  async prepareQuality(quality: RenderQualityConfig, signal: AbortSignal): Promise<void> {
+    await this.instance?.prepareQuality?.(quality, signal);
+  }
+
+  hasPresentedFrame(): boolean {
+    return !!this.instance && (this.instance.hasPresentedFrame?.() ?? true);
+  }
+
+  isSuperseded(): boolean {
+    return this.instance?.isSuperseded?.() ?? false;
+  }
+
+  isPresentationLost(): boolean {
+    return this.instance?.isPresentationLost?.() ?? false;
+  }
+
+  onDeviceLost(listener: (error: Error) => void): () => void {
+    this.deviceListeners.add(listener);
+    return () => this.deviceListeners.delete(listener);
   }
 
   resize(width: number, height: number, dpr: number): void {
@@ -130,6 +169,8 @@ class LazyRenderBackendProxy implements IRenderBackend {
 
   dispose(): void {
     this.disposed = true;
+    this.unsubscribeDevice?.();
+    this.deviceListeners.clear();
     this.instance?.dispose();
     this.instance = null;
   }
@@ -170,7 +211,7 @@ export class RenderBackendRegistry {
 
     this.register({
       id: 'render-shm',
-      displayName: '光追渲染器 · D3D12/Vulkan',
+      displayName: '光追渲染器',
       asyncFactory: async () => {
         const { RenderShmBackend } = await import('./RenderShmBackend');
         return new RenderShmBackend();
@@ -247,6 +288,9 @@ export class RenderBackendRegistry {
     capabilities?: Partial<EngineCapabilities>,
   ): RenderBackendId {
     const available = this.getAvailableBackends(capabilities);
+    if (webGpuRecoveryReason() && (!preferred || preferred === 'three-webgpu' || !available.includes(preferred))) {
+      return 'three-webgl2';
+    }
     if (preferred && available.includes(preferred)) {
       return preferred;
     }

@@ -1,4 +1,5 @@
 using SimMaster.Core;
+using SimMaster.Core.Platform;
 
 namespace SimMaster.Mcu;
 
@@ -15,7 +16,7 @@ public sealed class BoardStorage
         CheckId(profileId);
         CheckId(board.BoardId);
         this.board = board;
-        DirectoryPath = Path.GetFullPath(Path.Combine(configDir, "user_data", "robots", profileId, "boards", board.BoardId));
+        DirectoryPath = Path.Combine(EnginePackage.UserDataDir(configDir), "robots", profileId, "boards", board.BoardId);
     }
 
     private static void CheckId(string id)

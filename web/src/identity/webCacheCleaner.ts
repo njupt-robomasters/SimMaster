@@ -1,3 +1,5 @@
+import type { DesktopClearCacheResult } from '@/contracts/DesktopBridge';
+export type { DesktopClearCacheResult } from '@/contracts/DesktopBridge';
 import { ASSET_CACHE_DB_NAME } from '@/assets/assetDb';
 import {
   isIdentityDatabase,
@@ -32,20 +34,6 @@ export interface IndexedDbFactoryLike {
 
 export interface ServiceWorkerContainerLike {
   getRegistrations?: () => Promise<ReadonlyArray<{ unregister(): Promise<boolean> }>>;
-}
-
-export interface DesktopClearCacheResult {
-  ok: boolean;
-  clearedBytes: number;
-  deletedFiles: number;
-  shaderCacheCleared: boolean;
-  shaderCachePath: string | null;
-  physicsCacheCleared?: boolean;
-  browserCacheCleared?: boolean;
-  renderStopped?: boolean;
-  lockedFilesCount: number;
-  restartRequired?: boolean;
-  error?: string | null;
 }
 
 export interface ClearWebCachesOptions {

@@ -9,7 +9,8 @@ namespace SimMaster.Engine.Protocol;
 /// </summary>
 public static class EngineProtocolConstants
 {
-    public const string EngineVersion = "0.13.0";
+    public static readonly string EngineVersion = typeof(EngineProtocolConstants).Assembly.GetName().Version!.ToString(3);
+    public const int EngineApiVersion = 2;
     public const int ProtocolVersion = 1;
     public const int DefaultPort = 18740;
     public const uint SmicMagic = 0x534D4943u; // "SMIC"
@@ -104,28 +105,13 @@ public sealed record GpuAdapterInfoDto(
     bool? HwRtCapable = null);
 
 public sealed record RenderAdapterDetailDto(
-    int Index,
-    string Name,
-    string Type,
-    long VramMb,
-    bool HwRtCapable);
+    string Id, int Index, string Name, string Type, long VramMb, bool HwRtCapable,
+    uint VendorId, uint DeviceId, bool UnifiedMemory = false);
 
 public sealed record RenderStatusDto(
-    bool Available,
-    bool Running,
-    string ShmName,
-    int Width,
-    int Height,
-    string BackendName,
-    string ActiveGpu,
-    int ActiveAdapterIndex = 0,
+    bool Available, bool Running, int Width, int Height,
     IReadOnlyList<RenderAdapterDetailDto>? AdapterDetails = null,
-    string? StartupStage = null,
-    double? StartupProgress = null,
-    int? StartupCurrent = null,
-    int? StartupTotal = null,
-    bool? StartupColdCompile = null,
-    string? StartupMessage = null);
+    string? Ticket = null, string? Error = null);
 
 public sealed record SensorSerialNodeInfoDto(
     string BoardName,
@@ -153,7 +139,6 @@ public sealed record SensorsBridgeStatusDto(
     int CameraWidth,
     int CameraHeight,
     double CameraFps,
-    string CameraSource,
     double CameraBandwidthMbps,
     bool CdcSerialAttached,
     bool Mid360UdpEnabled,
@@ -218,7 +203,12 @@ public sealed record EngineWelcomePayload(
     RenderStatusDto Render,
     SensorsBridgeStatusDto Sensors,
     IReadOnlyList<McuBoardTelemetryDto> McuBoards,
-    string? SystemUserName = null);
+    string? SystemUserName = null,
+    int EngineApiVersion = EngineProtocolConstants.EngineApiVersion,
+    string HostMode = "standalone",
+    bool AssetsLocal = false,
+    bool AssetsOverridden = false,
+    string? AssetSession = null);
 
 public sealed record EngineControlTakeoverReq(
     string ClientId,
@@ -229,25 +219,6 @@ public sealed record ControlRejectedPayload(
     string Reason,
     string? ActiveControllerClientId,
     long LeaseEpoch);
-
-public sealed record DirectControlInputDto(
-    double MoveForward,
-    double MoveRight,
-    double GimbalYawDeltaRad,
-    double GimbalPitchDeltaRad,
-    bool FirePrimary,
-    bool FireSecondary,
-    bool SpinTop,
-    bool Jump,
-    bool CrouchOrFold,
-    bool BoostCap,
-    int CameraMode,
-    double FreeFlyUp,
-    bool FreeFlyFast);
-
-public sealed record EngineSimInputPayload(
-    DirectControlInputDto Input,
-    long Seq);
 
 public sealed record SimStartArenaPayload(
     string ArenaId,
@@ -314,7 +285,6 @@ public sealed record SensorsConfigurePayload(
     int? CameraWidth = null,
     int? CameraHeight = null,
     int? CameraFps = null,
-    string? CameraSource = null,
     string? SelectedWslDistro = null,
     bool? Mid360UdpEnabled = null,
     string? Mid360TargetHost = null,
@@ -342,41 +312,13 @@ public sealed record SensorsWslListResponseDto(
     IReadOnlyList<string> Distros,
     string SelectedDistro);
 
-public sealed record EngineNetRelayPayload(
-    string PeerId,
-    int Channel,
-    string DataBase64);
-
-public sealed record CameraImagingPresetDto(
-    double ExposureEv,
-    double Contrast,
-    double Saturation,
-    double Gamma,
-    double BloomStrength,
-    string IspProfile);
-
-public sealed record RenderQualityConfigDto(
-    string Preset,
-    double RenderScale,
-    bool Shadows,
-    bool Msaa,
-    bool PlanarReflections,
-    bool Bloom,
-    bool RayTracing,
-    int MaxFps,
-    string GpuPreference,
-    string? SelectedAdapterId,
-    CameraImagingPresetDto? MainImaging = null,
-    CameraImagingPresetDto? AimbotImaging = null,
-    bool PreviewAimbotCamera = false,
-    bool ShowOverheadHealthBars = true);
-
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record EngineRenderConfigurePayload(
-    bool Enabled,
-    int Width,
-    int Height,
+    [property: JsonRequired] bool Enabled,
+    [property: JsonRequired] int Width,
+    [property: JsonRequired] int Height,
     string? AdapterId = null,
-    RenderQualityConfigDto? Quality = null);
+    string? ArenaId = null);
 
 public sealed record EngineLogsBundleResp(
     string EngineLogText,
@@ -615,7 +557,8 @@ public sealed record SimRemotePosesPayload(
 
 public sealed record HilShotEventDto(
     Vec3Dto Origin,
-    Vec3Dto Velocity);
+    Vec3Dto Velocity,
+    double SpeedMps);
 
 public sealed record McuMotorTelemetryDto(
     string Name,

@@ -55,7 +55,7 @@
 
 - **便携工具链复用**：构建引擎优先查找 `tools/<platform>/{renode,mujoco}`（缺失时由 `scripts/build-engine.mjs` 自动从官方源下载并校验 SHA-256），兼顾回退本机 `../SimMaster/tools/`，禁止修改宿主机全局工具；后端中间产物按 RID 隔离于 `build/backend/<rid>/`。
 - **严格回环 WS 与单一操作权租约（无 mDNS / 无内嵌局域网服）**：本机 WS 严格仅绑定 **`127.0.0.1:18740`**（遇占顺延），彻底移除 mDNS 与内嵌局域网 Web Server 避免 Windows 防火墙弹窗，同时保留 `SimMaster.Engine.exe` 官方 `icon.ico` + `SimMaster` / `SimMaster Contributors` PE 元数据；同一时刻仅 1 个 `ActiveControllerClientId` 可写，支持 `control.takeover` 原子接管且接管期间 MCU/WSL/联机不断开。
-- **脚本边界**：运行时明文 `usbip_attach.py` 唯一归口 **`resources/runtime/scripts/usbip_attach.py`**（源码 `backend/SimMaster.Sensors/runtime/usbip_attach.py`，Windows 宿主零 Python 依赖）；根目录单文件纯标准库 `SimSensors.py` 面向用户（先 MVS 后 Aravis，不含 Livox Viewer 2 探测项，执行前打印最简底层命令，零开发纠偏文案）；`scripts/` 严禁进入发布 ZIP。
+- **挂载辅助脚本**从 `backend/SimMaster.Sensors/runtime/usbip_attach.py` 复制一份到桌面包 `resources/runtime/scripts/`（Windows、Linux）或独立引擎 `runtime/scripts/`。Windows 宿主无需安装 Python。根目录单文件纯标准库 `SimSensors.py` 面向用户（先 MVS 后 Aravis，不含 Livox Viewer 2 探测项，执行前打印最简底层命令，零开发纠偏文案）。仓库级 `scripts/` 严禁进入发布 ZIP。
 
 ---
 

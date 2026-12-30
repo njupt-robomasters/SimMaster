@@ -1,6 +1,4 @@
 using System.Diagnostics;
-using System.Numerics;
-using System.Text.Json;
 using SimMaster.Core;
 using SimMaster.Core.Platform;
 using SimMaster.Engine.Protocol;
@@ -16,6 +14,7 @@ namespace SimMaster.Engine.Services;
 /// </summary>
 public interface IClientMessenger
 {
+    bool IsLocalClient(string clientId) => false;
     Task SendToClientAsync<T>(string clientId, string type, T payload, string? requestId = null, CancellationToken ct = default);
     Task BroadcastAsync<T>(string type, T payload, string? excludeClientId = null, CancellationToken ct = default);
     Task BroadcastPersonalizedAsync<T>(string type, Func<string, T> payloadFactory, CancellationToken ct = default);
@@ -23,13 +22,16 @@ public interface IClientMessenger
 
 /// <summary>
 /// Thin facade coordinating headless SimMaster.Engine subsystems (MCU HIL, Sensors/USB-IP/MID-360,
-/// loopback WebRTC relay, native render child process, and unified logs).
+/// native render child process, and unified logs).
 /// Subsystems remain uninterrupted across active controller lease handovers.
 /// </summary>
 public sealed class EngineSessionHost : IAsyncDisposable
 {
     private readonly UserDataPaths _paths;
-    private readonly AssetSlotPaths _assets;
+    private readonly bool _embedded;
+    private volatile AssetSlotPaths _assets;
+    internal AssetBlobStore AssetStore { get; }
+    internal AssetSlotPaths AssetView => _assets;
     private readonly RollingLogger _logger;
     private readonly RollingLogBuffer _engineLogs = new(3000);
     private readonly RollingLogBuffer _mcuLogs = new(2000);
@@ -57,10 +59,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
     private MatchSnapshotDto _matchSnapshot;
     private long _matchSequence;
     private long _resetSequence;
-    private DirectControlInputDto? _lastDirectInput;
-    private long _lastInputSeq;
     private readonly LobbyRules _lobbyRules = new();
-    private long _relayedFrames;
 
     internal IClientMessenger? Messenger => _messenger;
     internal SensorsBridgeCoordinator Sensors => _sensors;
@@ -71,9 +70,38 @@ public sealed class EngineSessionHost : IAsyncDisposable
     public IndustrialCameraBridge CameraBridge => _sensors.CameraBridge;
     public CameraStream CameraStream => _sensors.CameraStream;
     public Mid360Feed? Mid360Feed => _sensors.Mid360Feed;
+    internal IEnumerable<int> LiveDebugPorts()
+    {
+        foreach (int port in _mcu.LiveDebugPorts()) yield return port;
+        if (_sensors.ActiveUsbIpServer is { } usb) yield return usb.Port;
+    }
+
+    internal Task CloseUnpairedSensorsAsync() => _sensors.CloseUnpairedSensorsAsync();
+
+    internal bool PeripheralsActive
+    {
+        get
+        {
+            if (_sensors.ActiveUsbIpServer is { CameraAttached: true } or { SerialAttached: true }
+                || Mid360Bridge?.HasRecentClient == true) return true;
+            var ports = _mcu.LiveDebugPorts();
+            if (ports.Length == 0) return false;
+            try
+            {
+                return System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties()
+                    .GetActiveTcpConnections().Any(connection =>
+                        connection.State == System.Net.NetworkInformation.TcpState.Established &&
+                        ports.Contains(connection.LocalEndPoint.Port));
+            }
+            catch (Exception e) when (e is PlatformNotSupportedException or System.Net.NetworkInformation.NetworkInformationException)
+            {
+                // If this OS cannot inspect TCP, preserve an attached debugger.
+                return true;
+            }
+        }
+    }
+
     public Mid360Bridge? Mid360Bridge => _sensors.Mid360Bridge;
-    public DirectControlInputDto? LastDirectInput { get { lock (_stateGate) return _lastDirectInput; } }
-    public long LastInputSequence { get { lock (_stateGate) return _lastInputSeq; } }
     public Vt13State LastVt13 => _mcu.LastVt13;
     public MujocoArenaPhysicsWorld? ActiveHilWorld => _mcu.ActiveHilWorld;
     public McuSimulation? ActiveMcuSimulation => _mcu.ActiveMcuSimulation;
@@ -88,10 +116,10 @@ public sealed class EngineSessionHost : IAsyncDisposable
     public RenderProcessManager Render => _render;
     public UserDataPaths Paths => _paths;
     public RollingLogger Logger => _logger;
-    public long RelayedFrames => Interlocked.Read(ref _relayedFrames);
 
     public EngineSessionHost(EngineCliOptions options)
     {
+        _embedded = options.Embedded;
         _paths = UserDataPaths.Resolve(
             cliConfigDir: options.ConfigDir,
             cliLogDir: options.LogDir,
@@ -102,17 +130,18 @@ public sealed class EngineSessionHost : IAsyncDisposable
         _logger = new RollingLogger(_paths.LogsDir, SimMaster.Core.LogLevel.Info, componentName: "SimMaster.Engine", filePrefix: "SimMasterEngine");
         LogInfo("BOOT", $"SimMaster.Engine v{EngineProtocolConstants.EngineVersion} initializing (PID={Environment.ProcessId}, config={_paths.ConfigDir}, logs={_paths.LogsDir}, cache={_paths.CacheDir})");
 
-        _assets = EngineAssetLocator.DiscoverAssets(options.AssetsDir);
+        // A missing explicit or portable tree must never inherit assets from a parent checkout.
+        var root = options.AssetsDir;
+        if (string.IsNullOrWhiteSpace(root) && EnginePackage.IsStandalone(_paths.AppRootDir))
+            root = Path.Combine(_paths.AppRootDir, "assets");
+        _assets = string.IsNullOrWhiteSpace(root)
+            ? EngineAssetLocator.DiscoverAssets(null)
+            : AssetSlotLocator.FromRoot(root);
+        AssetStore = new AssetBlobStore(_paths.CacheDir, _assets.AssetManifestPath is null ? null : _assets, UpdateAssets);
         _mcuRuntimes = new McuRuntimeCatalog(options, _paths.AppRootDir, _assets.RepoRoot);
         _activeProfileId = EngineAssetLocator.ResolveDefaultProfileId(_assets);
 
-        var renderExe = !string.IsNullOrWhiteSpace(options.RenderPath) && File.Exists(options.RenderPath)
-            ? options.RenderPath
-            : _paths.RenderExecutablePath;
-        var renderAvailable = !string.IsNullOrWhiteSpace(renderExe) && File.Exists(renderExe);
-        var renderAssets = EngineAssetLocator.ResolveRenderAssets(_assets, renderAvailable, LogInfo, LogWarn);
-
-        _render = new RenderProcessManager(_paths, renderAssets, _logger, _renderLogs, options.RenderPath, options.LoopbackOnly);
+        _render = new RenderProcessManager(_paths, _assets, _logger, _renderLogs, options.RenderPath);
         _render.StatusChanged += status =>
         {
             if (_messenger is not null)
@@ -122,25 +151,28 @@ public sealed class EngineSessionHost : IAsyncDisposable
         _matchSnapshot = McuHilBridgeSupport.CreateDefaultMatchSnapshot(_arenaMapId, _activeProfileId, _activeRobotId, _matchSequence, _resetSequence);
         _sensors = new SensorsBridgeCoordinator(options, _assets, LogInfo, LogWarn, _lease,
             getMessenger: () => _messenger, getProfileId: () => ActiveProfileId);
-        _render.AttachIndustrialCamera(
-            _sensors.CameraBridge,
-            _sensors.CameraStream,
-            () => _sensors.IsCameraBridgeEnabled,
-            active => _sensors.SetNativeRenderCameraActive(active));
-        _sensors.CameraConfigChanged += OnSensorsCameraConfigChanged;
         _mcu = new McuHilSessionCoordinator(
-            _paths, _assets, _mcuRuntimes, _logger, _mcuLogs, LogInfo, LogWarn,
-            GetSessionContext, UpdateActiveArenaContext, () => _messenger, () => _lease.HasMcuScopeSubscribers);
+            _paths, () => AssetView, _mcuRuntimes, _logger, _mcuLogs, LogInfo, LogWarn,
+            GetSessionContext, UpdateActiveArenaContextAsync, () => _messenger, () => _lease.HasMcuScopeSubscribers);
         _mcu.CdcChannelsChanged += OnMcuCdcChannelsChanged;
         _router = new EngineEnvelopeRouter(this, _lease, _mcu, _sensors, _uptime);
 
         _mcu.InitializeBoardsFromCatalog(_activeProfileId);
     }
 
-    private void OnSensorsCameraConfigChanged()
+    internal async Task CommitAssetsAsync(AssetPlan plan, Func<bool> authorized, CancellationToken ct)
     {
-        if (_disposed) return;
-        _render.RequestIndustrialCameraSync();
+        await AssetStore.CommitAsync(plan, authorized, ct).ConfigureAwait(false);
+        // The publication lock must be released before waiting for sensor I/O.
+        await _sensors.RefreshActiveLidarAsync().ConfigureAwait(false);
+    }
+
+    private void UpdateAssets(AssetSlotPaths assets)
+    {
+        _assets = assets;
+        _render.UpdateAssets(assets);
+        _sensors.UpdateAssets(assets);
+        _mcu.RefreshIdleBoards(ActiveProfileId);
     }
 
     private void OnMcuCdcChannelsChanged(IReadOnlyList<CdcChannel> channels)
@@ -193,6 +225,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
     public EngineWelcomePayload BuildWelcomePayload(string clientId, string clientKind)
     {
         CancelDisconnectGraceTimer();
+        var render = _render.BeginDiscovery();
         return new EngineWelcomePayload(
             ProtocolVersion: EngineProtocolConstants.ProtocolVersion,
             EngineVersion: EngineProtocolConstants.EngineVersion,
@@ -200,19 +233,21 @@ public sealed class EngineSessionHost : IAsyncDisposable
             OsPlatform: PlatformServices.Name,
             Capabilities: BuildCapabilities(clientKind),
             Lease: _lease.GetStateForClient(clientId),
-            Gpus: GpuEnumerator.Enumerate(_render.AdapterDetails, _render.ActiveAdapterIndex),
-            Render: _render.GetStatus(),
+            Gpus: GpuEnumerator.Enumerate(render.AdapterDetails ?? []),
+            Render: render,
             Sensors: GetSensorsStatus(),
             McuBoards: GetMcuBoardsSnapshot(),
-            SystemUserName: ResolveSystemUserName());
+            SystemUserName: _messenger?.IsLocalClient(clientId) == true ? ResolveSystemUserName() : null,
+            HostMode: _embedded ? "desktop-embedded" : "standalone",
+            AssetsLocal: AssetStore.Local,
+            AssetsOverridden: AssetStore.Overridden);
     }
 
     public EngineStatePushPayload BuildFullStateSnapshot() => new(
         Match: BuildMatchSnapshot(),
         McuBoards: GetMcuBoardsSnapshot(),
         Sensors: GetSensorsStatus(),
-        Render: _render.GetStatus(),
-        SystemUserName: ResolveSystemUserName());
+        Render: _render.GetStatus());
 
     private static string? ResolveSystemUserName()
     {
@@ -261,7 +296,8 @@ public sealed class EngineSessionHost : IAsyncDisposable
         {
             try
             {
-                await Task.Delay(grace, cts.Token).ConfigureAwait(false);
+                do { await Task.Delay(grace, cts.Token).ConfigureAwait(false); }
+                while (PeripheralsActive);
                 if (cts.IsCancellationRequested || _disposed) return;
                 if (_lease.ConnectedClientsCount > 0) return;
                 if (_mcu.IsRunning)
@@ -299,194 +335,16 @@ public sealed class EngineSessionHost : IAsyncDisposable
         }
     }
 
-    public async Task HandleBinaryFrameAsync(string clientId, ReadOnlyMemory<byte> payload, CancellationToken ct = default)
-    {
-        if (!_lease.IsActiveController(clientId))
-        {
-            var lease = _lease.GetStateForClient(clientId);
-            await SendReplyAsync(
-                clientId,
-                "control.rejected",
-                new ControlRejectedPayload(
-                    RequestType: SensorsBridgeCoordinator.ClassifyBinaryFrameRequestType(payload.Span),
-                    Reason: "Client is in read-only follower mode. Send control.takeover to acquire control.",
-                    ActiveControllerClientId: lease.ActiveControllerClientId,
-                    LeaseEpoch: lease.LeaseEpoch),
-                reqId: null,
-                ct).ConfigureAwait(false);
-            return;
-        }
-
-        await _sensors.HandleBinaryFrameAsync(clientId, payload, _messenger, ct).ConfigureAwait(false);
-    }
+    public Task HandleBinaryFrameAsync(string clientId, string connectionToken, ReadOnlyMemory<byte> payload, CancellationToken ct = default) =>
+        _sensors.HandleBinaryFrameAsync(clientId, connectionToken, payload, _messenger, ct);
 
     public Task HandleTextEnvelopeAsync(
         string connectionClientId,
         string connectionOwnerToken,
-        Func<string, string, ClientIdBindResult> tryBindClientId,
+        Func<string, string, string?, ClientIdBindResult> tryBindClientId,
         ReadOnlyMemory<byte> utf8Json,
         CancellationToken ct = default) =>
         _router.RouteTextEnvelopeAsync(connectionClientId, connectionOwnerToken, tryBindClientId, utf8Json, ct);
-
-    internal Task HandleSetGdbTextEnvelopeAsync(string clientId, IncomingEngineEnvelope envelope, CancellationToken ct)
-    {
-        McuOpenOcdTogglePayload? req = null;
-        if (envelope.Payload.ValueKind == JsonValueKind.Object)
-        {
-            bool enabled = envelope.Payload.TryGetProperty("enabled", out var en) && en.ValueKind is JsonValueKind.True or JsonValueKind.False
-                ? en.GetBoolean()
-                : (envelope.Payload.TryGetProperty("gdbEnabled", out var ge) && ge.ValueKind is JsonValueKind.True or JsonValueKind.False && ge.GetBoolean());
-            string? boardId = envelope.Payload.TryGetProperty("boardId", out var bid) && bid.ValueKind == JsonValueKind.String
-                ? bid.GetString()
-                : null;
-            int? gdbPort = envelope.Payload.TryGetProperty("gdbPort", out var gp) && gp.TryGetInt32(out var gpVal) ? gpVal : null;
-            int? tclPort = envelope.Payload.TryGetProperty("tclPort", out var tp) && tp.TryGetInt32(out var tpVal) ? tpVal : null;
-            req = new McuOpenOcdTogglePayload(enabled, boardId, gdbPort, tclPort);
-        }
-
-        return _mcu.HandleOpenOcdToggleAsync(clientId, req ?? new McuOpenOcdTogglePayload(false), envelope.Id, ct);
-    }
-
-    internal void HandleMid360TextEnvelope(IncomingEngineEnvelope envelope)
-    {
-        var feed = _sensors.Mid360Feed;
-        if (feed is null || _disposed || envelope.Payload.ValueKind != JsonValueKind.Object)
-            return;
-
-        var payload = envelope.Payload;
-        uint sensorIndex = ReadUInt32Property(payload, "sensorIndex", 0u);
-        ulong timestampNs = ReadUInt64Property(
-            payload,
-            "timestampNs",
-            (ulong)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000UL);
-
-        try
-        {
-            if (payload.TryGetProperty("smldBase64", out var b64Prop) && b64Prop.ValueKind == JsonValueKind.String)
-            {
-                var b64 = b64Prop.GetString();
-                if (!string.IsNullOrWhiteSpace(b64))
-                {
-                    var smldBytes = Convert.FromBase64String(b64);
-                    _ = feed.TryPublishBinaryFrame(smldBytes, out _, out _);
-                }
-            }
-            else if (payload.TryGetProperty("points", out var ptsProp) && ptsProp.ValueKind == JsonValueKind.Array)
-            {
-                var count = ptsProp.GetArrayLength();
-                if (count > 0 && count <= Mid360BinaryFrameParser.MaxPointsPerFrame && sensorIndex <= int.MaxValue)
-                {
-                    var pts = new Mid360Point[count];
-                    int idx = 0;
-                    foreach (var item in ptsProp.EnumerateArray())
-                    {
-                        if (TryReadMid360Point(item, out var pt))
-                            pts[idx++] = pt;
-                    }
-                    if (idx > 0)
-                    {
-                        long tsNs = timestampNs > long.MaxValue ? long.MaxValue : (long)timestampNs;
-                        _ = feed.TryPublishScan((int)sensorIndex, tsNs, pts.AsSpan(0, idx));
-                    }
-                }
-            }
-
-            if (payload.TryGetProperty("imu", out var imuProp))
-            {
-                long tsLong = timestampNs > long.MaxValue ? long.MaxValue : (long)timestampNs;
-                if (imuProp.ValueKind == JsonValueKind.Object)
-                {
-                    PublishImuElement(feed, (int)sensorIndex, tsLong, imuProp);
-                }
-                else if (imuProp.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var sample in imuProp.EnumerateArray())
-                    {
-                        if (sample.ValueKind == JsonValueKind.Object)
-                            PublishImuElement(feed, (int)sensorIndex, tsLong, sample);
-                    }
-                }
-            }
-        }
-        catch (FormatException) { }
-        catch (ObjectDisposedException) { }
-    }
-
-    private static void PublishImuElement(Mid360Feed feed, int sensorIndex, long defaultTimestampNs, JsonElement imuEl)
-    {
-        if (!TryReadVector3Property(imuEl, "angularVelocity", out var angVel))
-            angVel = Vector3.Zero;
-        if (!TryReadVector3Property(imuEl, "specificForce", out var specForce))
-            specForce = new Vector3(0f, 0f, 9.81f);
-        long tsNs = defaultTimestampNs;
-        if (imuEl.TryGetProperty("timestampNs", out var tsEl))
-        {
-            if (tsEl.TryGetInt64(out var parsed)) tsNs = parsed;
-            else if (tsEl.TryGetDouble(out var parsedD) && double.IsFinite(parsedD) && parsedD >= 0)
-                tsNs = (long)Math.Min(parsedD, long.MaxValue);
-        }
-        _ = feed.TryPublishImu(sensorIndex, tsNs, angVel, specForce);
-    }
-
-    private static bool TryReadMid360Point(JsonElement el, out Mid360Point pt)
-    {
-        pt = default;
-        if (el.ValueKind == JsonValueKind.Object)
-        {
-            float x = ReadSingleProperty(el, "x", 0f);
-            float y = ReadSingleProperty(el, "y", 0f);
-            float z = ReadSingleProperty(el, "z", 0f);
-            byte refl = (byte)Math.Clamp(ReadInt32Property(el, "reflectivity", (x == 0f && y == 0f && z == 0f) ? 0 : 100), 0, 255);
-            byte tag = (byte)Math.Clamp(ReadInt32Property(el, "tag", 0), 0, 255);
-            pt = new Mid360Point(x, y, z, refl, tag);
-            return true;
-        }
-        if (el.ValueKind == JsonValueKind.Array && el.GetArrayLength() >= 3)
-        {
-            float x = el[0].TryGetSingle(out var vx) ? vx : 0f;
-            float y = el[1].TryGetSingle(out var vy) ? vy : 0f;
-            float z = el[2].TryGetSingle(out var vz) ? vz : 0f;
-            byte refl = el.GetArrayLength() >= 4 && el[3].TryGetInt32(out var vr)
-                ? (byte)Math.Clamp(vr, 0, 255)
-                : (byte)((x == 0f && y == 0f && z == 0f) ? 0 : 100);
-            byte tag = el.GetArrayLength() >= 5 && el[4].TryGetInt32(out var vt)
-                ? (byte)Math.Clamp(vt, 0, 255)
-                : (byte)0;
-            pt = new Mid360Point(x, y, z, refl, tag);
-            return true;
-        }
-        return false;
-    }
-
-    private static bool TryReadVector3Property(JsonElement obj, string propName, out Vector3 value)
-    {
-        value = Vector3.Zero;
-        if (!obj.TryGetProperty(propName, out var el) || el.ValueKind != JsonValueKind.Object)
-            return false;
-        value = new Vector3(
-            ReadSingleProperty(el, "x", 0f),
-            ReadSingleProperty(el, "y", 0f),
-            ReadSingleProperty(el, "z", 0f));
-        return true;
-    }
-
-    private static float ReadSingleProperty(JsonElement obj, string name, float fallback) =>
-        obj.TryGetProperty(name, out var el) && el.TryGetSingle(out var v) && float.IsFinite(v) ? v : fallback;
-
-    private static int ReadInt32Property(JsonElement obj, string name, int fallback) =>
-        obj.TryGetProperty(name, out var el) && el.TryGetInt32(out var v) ? v : fallback;
-
-    private static uint ReadUInt32Property(JsonElement obj, string name, uint fallback) =>
-        obj.TryGetProperty(name, out var el) && el.TryGetUInt32(out var v) ? v : fallback;
-
-    private static ulong ReadUInt64Property(JsonElement obj, string name, ulong fallback)
-    {
-        if (!obj.TryGetProperty(name, out var el)) return fallback;
-        if (el.TryGetUInt64(out var u)) return u;
-        if (el.TryGetInt64(out var i) && i >= 0) return (ulong)i;
-        if (el.TryGetDouble(out var d) && double.IsFinite(d) && d >= 0) return (ulong)Math.Min(d, ulong.MaxValue);
-        return fallback;
-    }
 
     internal SessionContextSnapshot GetSessionContext()
     {
@@ -494,20 +352,16 @@ public sealed class EngineSessionHost : IAsyncDisposable
             return new SessionContextSnapshot(_arenaMapId, _activeProfileId, _activeRobotId, _matchSnapshot);
     }
 
-    internal void UpdateActiveArenaContext(ArenaMapId? mapId, string? profileId, int? robotId)
+    private Task UpdateActiveArenaContextAsync(ArenaMapId? mapId, string? profileId, int? robotId)
     {
         lock (_stateGate)
         {
             if (mapId.HasValue) _arenaMapId = mapId.Value;
-            if (!string.IsNullOrWhiteSpace(profileId)) _activeProfileId = profileId;
             if (robotId is > 0) _activeRobotId = robotId.Value;
+            if (string.IsNullOrWhiteSpace(profileId) || _activeProfileId == profileId) return Task.CompletedTask;
+            _activeProfileId = profileId;
         }
-    }
-
-    internal void HandleSimInput(EngineSimInputPayload? inputPayload)
-    {
-        if (inputPayload is null) return;
-        lock (_stateGate) { _lastDirectInput = inputPayload.Input; _lastInputSeq = inputPayload.Seq; }
+        return _sensors.RefreshActiveLidarAsync();
     }
 
     internal async Task HandleStartArenaAsync(SimStartArenaPayload? req, string? reqId, string clientId, CancellationToken ct)
@@ -527,6 +381,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
         }
 
         await _mcu.ResetForArenaChangeAsync(profileId, "arena-changed", ct).ConfigureAwait(false);
+        await _sensors.RefreshActiveLidarAsync().ConfigureAwait(false);
         LogInfo("ARENA", $"Started arena={ArenaMapMetadata.GetArenaIdString(_arenaMapId)}, venue={_venueId}, profile={profileId}, robotId={_activeRobotId}");
 
         var snapshot = BuildFullStateSnapshot();
@@ -596,30 +451,20 @@ public sealed class EngineSessionHost : IAsyncDisposable
             await _messenger.BroadcastAsync("engine.statePush", new EngineStatePushPayload(Match: synced), excludeClientId: senderClientId, ct).ConfigureAwait(false);
     }
 
-    internal async Task HandleNetRelayFrameAsync(string senderClientId, EngineNetRelayPayload? relay, CancellationToken ct)
+    internal async Task HandleRenderConfigureAsync(ControllerGrant owner, EngineRenderConfigurePayload? req, string? reqId, CancellationToken ct)
     {
-        if (relay is null || relay.Channel is < 0 or > 3 || string.IsNullOrEmpty(relay.DataBase64))
+        ArgumentNullException.ThrowIfNull(req);
+        var clientId = owner.ClientId;
+        RenderStatusDto status;
+        try { status = await _render.ConfigureAsync(owner, req, ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (owner.Revoked.IsCancellationRequested) { return; }
+        if (owner.Revoked.IsCancellationRequested) return;
+        if (req.Enabled && !status.Running && status.Error is { } error)
+        {
+            await SendReplyAsync(clientId, "engine.error",
+                new EngineErrorPayload("RENDER_START_FAILED", error, "render.configure"), reqId, ct).ConfigureAwait(false);
             return;
-
-        try { _ = Convert.FromBase64String(relay.DataBase64); }
-        catch (FormatException) { return; }
-
-        Interlocked.Increment(ref _relayedFrames);
-        if (_messenger is null) return;
-
-        var outgoing = new EngineNetRelayPayload(senderClientId, relay.Channel, relay.DataBase64);
-        if (string.IsNullOrWhiteSpace(relay.PeerId) || relay.PeerId == "*")
-            await _messenger.BroadcastAsync("net.relayFrame", outgoing, excludeClientId: senderClientId, ct).ConfigureAwait(false);
-        else
-            await _messenger.SendToClientAsync(relay.PeerId, "net.relayFrame", outgoing, ct: ct).ConfigureAwait(false);
-    }
-
-    internal async Task HandleRenderConfigureAsync(string clientId, EngineRenderConfigurePayload? req, string? reqId, CancellationToken ct)
-    {
-        if (req is null) return;
-        string arenaId;
-        lock (_stateGate) arenaId = ArenaMapMetadata.GetArenaIdString(_arenaMapId);
-        var status = await _render.ConfigureAsync(req, arenaId, ct).ConfigureAwait(false);
+        }
         await SendReplyAsync(clientId, "render.status", status, reqId, ct).ConfigureAwait(false);
     }
 
@@ -643,7 +488,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
         await SendReplyAsync(clientId, "logs.bundleResponse", resp, reqId, ct).ConfigureAwait(false);
     }
 
-    internal async Task HandleLogsSetPolicyAsync(EngineLogsSetPolicyPayload? req, CancellationToken ct)
+    internal void HandleLogsSetPolicy(EngineLogsSetPolicyPayload? req)
     {
         if (req is null) return;
         if (!string.IsNullOrWhiteSpace(req.Level)
@@ -662,7 +507,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
         }
 
         LogInfo("LOGS", $"Updated log policy: level={_logger.MinLevel} maxBytes={_logger.MaxTotalBytes} retentionDays={_logger.RetentionDays}");
-        await _render.NotifyLogPolicyChangedAsync(_logger.MinLevel, _logger.MaxTotalBytes, _logger.RetentionDays, ct).ConfigureAwait(false);
     }
 
     public async Task<CacheClearResponseDto> ClearCacheAsync(CancellationToken ct = default)
@@ -882,7 +726,6 @@ public sealed class EngineSessionHost : IAsyncDisposable
             return;
 
         _disposed = true;
-        _sensors.CameraConfigChanged -= OnSensorsCameraConfigChanged;
         _mcu.CdcChannelsChanged -= OnMcuCdcChannelsChanged;
         CancelDisconnectGraceTimer();
 
@@ -896,6 +739,7 @@ public sealed class EngineSessionHost : IAsyncDisposable
         try
         {
             await Task.WhenAll(shutdownTasks).WaitAsync(TimeSpan.FromMilliseconds(3200)).ConfigureAwait(false);
+            AssetStore.ReleaseViews(message => LogWarn("ASSETS", message));
         }
         catch (TimeoutException)
         {

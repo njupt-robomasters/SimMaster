@@ -12,6 +12,14 @@ export type RenderBackendId =
 
 export type GpuPreference = 'auto' | 'high-performance' | 'low-power';
 
+/** Preserve native hardware identity as text. Numeric desktop IDs may exceed JS integer precision. */
+export function isNativeAdapterId(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  if (/^vulkan:[0-9a-f]{32}$/.test(value)) return true;
+  const decimal = /^(?:dxgi|metal):([1-9][0-9]{0,19})$/.exec(value)?.[1];
+  return !!decimal && (decimal.length < 20 || decimal <= '18446744073709551615');
+}
+
 export type QualityPreset = 'low' | 'medium' | 'high' | 'ultra';
 
 export type CameraMode = 1 | 2 | 3 | 4 | 5; // 1=FPV, 2=TPV, 3=Broadcast, 4=TopDown, 5=FreeFly
@@ -71,6 +79,13 @@ export function exposureEvToMs(exposureEv: number): number {
   return Number(clampedMs.toFixed(2));
 }
 
+export interface RobotAppearanceConfig {
+  /** Optional procedural robot plate surface finish (defaults to carbon weave) */
+  plateFinish?: RobotPlateFinish;
+  /** Optional procedural robot CNC metal finish (defaults to dark anodized) */
+  cncFinish?: RobotCncFinish;
+}
+
 export interface RenderQualityConfig {
   preset: QualityPreset;
   renderScale: number; // 0.5 .. 1.5
@@ -82,7 +97,9 @@ export interface RenderQualityConfig {
   bloom: boolean;
   rayTracing: boolean; // Honored by native render / future wgpu hardware ray tracing
   maxFps: number; // 0 = uncapped
+  /** Browser/Chromium power hint, independent of the native adapter. */
   gpuPreference: GpuPreference;
+  /** Stable DXGI LUID, Vulkan device UUID or Metal registry ID. Null requests automatic selection. */
   selectedAdapterId: string | null;
   /** Main viewport imaging preset (shares base quality & lighting with aimbot camera) */
   mainImaging: CameraImagingPreset;
@@ -93,10 +110,6 @@ export interface RenderQualityConfig {
   /** Toggle to preview the industrial aimbot camera (Hikvision view) in main viewport */
   previewAimbotCamera: boolean;
   showOverheadHealthBars: boolean;
-  /** Optional procedural robot plate surface finish (defaults to carbon weave) */
-  plateFinish?: RobotPlateFinish;
-  /** Optional procedural robot CNC metal finish (defaults to dark anodized) */
-  cncFinish?: RobotCncFinish;
   /** Optional vertical camera field-of-view in degrees (45..105, defaults to 68) */
   cameraFovDeg?: number;
 }
@@ -195,13 +208,16 @@ export interface RenderRobotState {
   isPlaceholder?: boolean;
 }
 
+/** Per-view floor display limits. Never bound live simulation, damage or network state. */
+export const RESTING_PROJECTILE_BUDGET = { 17: 768, 42: 256 } as const;
+
 export interface RenderProjectileState {
   id: number;
-  ammoType: '17mm' | '42mm';
-  /** Optional explicit caliber in mm (`17` or `42`) for renderer disambiguation. */
-  caliberMm?: 17 | 42;
-  /** Optional physical sphere radius in meters (`0.0085` for 17mm, `0.02125` for 42.5mm). */
-  radiusM?: number;
+  /** Simulated time since launch at this position. Zero is the muzzle, before any flight. */
+  ageSeconds: number;
+  caliberMm: 17 | 42;
+  /** UV phosphor for 17 mm and translucent luminous 42 mm ammunition. */
+  luminous: boolean;
   position: Vec3Tuple;
   velocity: Vec3Tuple;
   isResting: boolean;
@@ -291,11 +307,13 @@ export interface RenderFrameState {
   arenaId: string;
   venueId: string;
   cameraMode: CameraMode;
+  /** Robot used for camera mounts, including a spectator target. Grants no local control. */
+  viewedRobotId?: number;
   mainCamera: RenderCameraPose;
   /** Optional secondary industrial aimbot camera pose (robot gimbal mount) */
   industrialCamera?: RenderCameraPose;
   robots: RenderRobotState[];
-  projectiles: RenderProjectileState[];
+  projectiles: readonly RenderProjectileState[];
   props: RenderPropState;
   quality: RenderQualityConfig;
 }
@@ -326,6 +344,8 @@ export interface RenderStats {
   /** Short badge label shown at top-right, e.g. "WebGPU", "WebGL2", "Render · D3D12" */
   backendBadge: string;
   gpuName: string;
+  /** API that reported this context’s adapter, when exposed by the driver. */
+  gpuSource?: string;
   fps: number;
   /** Frame-to-frame interval in ms (e.g. ~16.67 ms at 60 FPS). */
   frameTimeMs: number;
@@ -340,21 +360,37 @@ export interface RenderStats {
 
 export interface IIndustrialCameraSource {
   configure(config: IndustrialCameraConfig): void;
-  subscribe(listener: (packet: IndustrialFramePacket) => void): () => void;
+  /** Sources that receive a complete SMIC packet may lend its validated bytes to a synchronous consumer. */
+  subscribe(listener: (packet: IndustrialFramePacket, smic?: Uint8Array) => void): () => void;
   getBandwidthMbps(): number;
 }
 
 /** Fraction of arena asset decode and assembly work completed, before shader compilation. */
+export type RobotModelProgress = (phase: 'loading' | 'decoding' | 'ready' | 'failed') => void;
+
 export type ArenaDecodeProgress = (fraction01: number, currentFile: string) => void;
 
 export interface IRenderBackend {
   readonly id: RenderBackendId;
   init(canvas: HTMLCanvasElement, quality: RenderQualityConfig): Promise<void>;
   loadArena(arenaId: string, venueId: string, onDecode?: ArenaDecodeProgress): Promise<void>;
-  ensureRobotModel(profileId: string): Promise<void>;
+  ensureRobotModel(profileId: string, onProgress?: RobotModelProgress): Promise<void>;
+  /** Retire the previous package and its pending decode when a profile is replaced. */
+  invalidateRobotModel?(profileId: string): void;
+  setRobotAppearance?(appearance: RobotAppearanceConfig): void;
+  /** Prepare expensive targets offscreen. Commit with setQuality at the next draw. */
+  prepareQuality?(quality: RenderQualityConfig, signal: AbortSignal): Promise<void>;
   setQuality(quality: RenderQualityConfig): void;
   resize(width: number, height: number, dpr: number): void;
   render(frame: RenderFrameState): void;
+  /** Asynchronous presenters must confirm that this surface contains a valid frame. */
+  hasPresentedFrame?(): boolean;
+  /** A newer asset root permanently superseded this instance. Its last image is display-only. */
+  isSuperseded?(): boolean;
+  /** The last image can no longer be shown, even while waiting for a new camera frame. */
+  isPresentationLost?(): boolean;
+  /** Signals a terminal fault on this instance. Never fired for intentional disposal. */
+  onDeviceLost?(listener: (error: Error) => void): () => void;
   getIndustrialCameraSource(): IIndustrialCameraSource | null;
   getStats(): RenderStats;
   dispose(): void;

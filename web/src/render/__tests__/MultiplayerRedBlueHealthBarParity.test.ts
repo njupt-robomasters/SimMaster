@@ -262,9 +262,16 @@ describe('Multiplayer Red vs Blue Health Bar Full-Strip Coverage & WebGPU Isolat
         const redRowWhileBlue50 = sampleRowBytes(redMat.emissiveMap as THREE.DataTexture);
         const blueRowAt50 = sampleRowBytes(blueMat.emissiveMap as THREE.DataTexture);
         expect(redRowWhileBlue50.every((v) => v === 255)).toBe(true);
-        expect(blueRowAt50[0]).toBe(0);
-        expect(blueRowAt50[63]).toBe(255);
-        expect(blueRowAt50[127]).toBe(0);
+        // Unidirectional left-anchored (-Z) shrink from right to left at 50% HP
+        if (rearLedInverted) {
+          expect(blueRowAt50[127]).toBe(255);
+          expect(blueRowAt50[65]).toBe(255);
+          expect(blueRowAt50[0]).toBe(0);
+        } else {
+          expect(blueRowAt50[0]).toBe(255);
+          expect(blueRowAt50[62]).toBe(255);
+          expect(blueRowAt50[127]).toBe(0);
+        }
 
         // 4. Symmetric check: Red drops to 50% while Blue restores to 100%
         fixture.rig.syncRobots(

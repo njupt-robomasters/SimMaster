@@ -20,6 +20,7 @@ internal sealed partial class WireProcess : IDisposable
     private readonly string discovery;
     private readonly Process process = new();
     private Task output = Task.CompletedTask;
+    private readonly List<string> stderrHead = [];
     private readonly Queue<string> tail = new();
     private readonly Action<string>? log;
     private readonly string logPrefix;
@@ -41,7 +42,7 @@ internal sealed partial class WireProcess : IDisposable
         boardEpochUs = new long[machines.Length];
         log = logger;
         logPrefix = $"[{string.Join(',', boards.Select(b => b.BoardId))}] ";
-        var data = Path.GetFullPath(Path.Combine(configDir, "user_data"));
+        var data = EnginePackage.UserDataDir(configDir);
         discovery = Path.Combine(data, "swd");
         work = Path.Combine(data, backend, $"{Environment.ProcessId}-{Guid.NewGuid():N}");
     }
@@ -66,8 +67,22 @@ internal sealed partial class WireProcess : IDisposable
         catch (Exception e)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var reason = e.Message;
+            bool brokenHandshake = client != null && e is IOException or SocketException;
+            if (started && (brokenHandshake || process.HasExited))
+            {
+                // A partial handshake can reach EOF before the peer writes its error and exits.
+                client?.Dispose();
+                await DrainOutputAsync(cancellationToken, waitForExit: true).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (process.HasExited)
+                {
+                    var exit = $"exited {process.ExitCode}";
+                    reason = e is OperationCanceledException ? exit : $"{reason} ({exit})";
+                }
+            }
             lock (tail)
-                throw new InvalidOperationException($"{backend}: {e.Message}\n{string.Join('\n', tail)}", e);
+                throw new InvalidOperationException($"{backend}: {reason}\n{string.Join('\n', stderrHead.Concat(tail))}", e);
         }
     }
 
@@ -101,8 +116,8 @@ internal sealed partial class WireProcess : IDisposable
         // Closing the socket releases a blocking receive and lets the emulator
         // persist non-volatile state. Dispose enforces a bounded exit deadline.
         killRegistration = cancellationToken.Register(() => client?.Dispose());
-        output = Task.WhenAll(ChildProcessGuard.DrainLinesAsync(process.StandardOutput, Record),
-            ChildProcessGuard.DrainLinesAsync(process.StandardError, Record));
+        output = Task.WhenAll(ChildProcessGuard.DrainLinesAsync(process.StandardOutput, line => Record(line, false)),
+            ChildProcessGuard.DrainLinesAsync(process.StandardError, line => Record(line, true)));
         ChildProcessGuard.PrioritizeRealtimeWorker(process, log);
         client = await listener.AcceptTcpClientAsync(deadline.Token).ConfigureAwait(false);
         client.ReceiveTimeout = client.SendTimeout = 10000;
@@ -136,11 +151,13 @@ internal sealed partial class WireProcess : IDisposable
                 var name = dir.Name.Split('-', 2);
                 if (name.Length != 2 || !Guid.TryParseExact(name[1], "N", out _) ||
                     !Exited(name[0]) || dir.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
-                    !File.Exists(Path.Combine(dir.FullName, "child.pid")) ||
-                    !Exited(File.ReadAllText(Path.Combine(dir.FullName, "child.pid")))) continue;
-                var children = dir.GetDirectories();
-                if (children.Any(d => !d.Name.StartsWith("renode-", StringComparison.Ordinal) ||
-                    d.Attributes.HasFlag(FileAttributes.ReparsePoint) || !Exited(d.Name.Split('-')[1]))) continue;
+                    !File.Exists(Path.Combine(dir.FullName, "child.pid"))) continue;
+                var child = File.ReadAllText(Path.Combine(dir.FullName, "child.pid"));
+                if (!Exited(child)) continue;
+                var translator = BoardProfile.RenodeTranslatorPrefix + child;
+                if (dir.EnumerateDirectories().Any(d => d.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+                    d.Name != "profile" && d.Name != translator &&
+                    (!d.Name.StartsWith("renode-", StringComparison.Ordinal) || !Exited(d.Name.Split('-')[1])))) continue;
                 dir.Delete(recursive: true);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -162,13 +179,37 @@ internal sealed partial class WireProcess : IDisposable
         }
     }
 
-    private void Record(string line)
+    private async Task DrainOutputAsync(CancellationToken cancellationToken = default, bool waitForExit = false)
+    {
+        // One shared deadline for EOF on both pipes and the process exit notification.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(1));
+        try
+        {
+            if (waitForExit) await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
+            await output.WaitAsync(deadline.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            log?.Invoke($"{logPrefix}output: timed out");
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException)
+        { log?.Invoke($"{logPrefix}output: {e.Message}"); }
+    }
+
+    private void Record(string line, bool stderr)
     {
         if (string.IsNullOrWhiteSpace(line)) return;
         lock (tail)
         {
-            if (tail.Count == 10) tail.Dequeue();
-            tail.Enqueue(line);
+            // Long managed stack traces otherwise evict the exception that explains the failure.
+            if (stderr && stderrHead.Count < 4) stderrHead.Add(line);
+            else
+            {
+                if (tail.Count == 10) tail.Dequeue();
+                tail.Enqueue(line);
+            }
         }
         log?.Invoke(logPrefix + line);
     }
@@ -268,9 +309,7 @@ internal sealed partial class WireProcess : IDisposable
             }
             // The final profile record can still be in the pipe after the
             // child exits. Drain it before the caller closes its log.
-            try { output.WaitAsync(TimeSpan.FromSeconds(1)).GetAwaiter().GetResult(); }
-            catch (Exception e) when (e is IOException or TimeoutException or ObjectDisposedException)
-            { log?.Invoke($"{logPrefix}output: {e.Message}"); }
+            DrainOutputAsync().GetAwaiter().GetResult();
             ClearDiscovery();
             if (Directory.Exists(work)) Directory.Delete(work, recursive: true);
         }

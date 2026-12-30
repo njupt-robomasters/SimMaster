@@ -122,6 +122,8 @@ const LOCKED_ROOM: RoomDirectoryEntry = {
 
 const ENGINE_WELCOME_WITH_USER: EngineWelcomePayload = {
   protocolVersion: 1,
+  engineApiVersion: 2,
+  hostMode: 'standalone' as const,
   engineVersion: '0.13.0',
   enginePid: 24680,
   osPlatform: 'windows',
@@ -143,11 +145,8 @@ const ENGINE_WELCOME_WITH_USER: EngineWelcomePayload = {
   render: {
     available: false,
     running: false,
-    shmName: '',
     width: 1280,
     height: 720,
-    backendName: 'Render',
-    activeGpu: '',
   },
   sensors: {
     enabled: false,
@@ -157,7 +156,6 @@ const ENGINE_WELCOME_WITH_USER: EngineWelcomePayload = {
     cameraWidth: 1280,
     cameraHeight: 720,
     cameraFps: 60,
-    cameraSource: 'threejs-stream',
     cameraBandwidthMbps: 0,
     cdcSerialAttached: false,
     mid360UdpEnabled: false,

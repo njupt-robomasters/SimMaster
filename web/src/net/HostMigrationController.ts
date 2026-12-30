@@ -1,3 +1,5 @@
+import { SessionTransfer } from './migration/SessionTransfer';
+import { AuthorityLease } from './migration/AuthorityLease';
 import type { DataChannelIndex, HostMigrationEvent, HostMigrationSnapshot, MatchStartingFormations, RoomMemberView } from '@/contracts';
 import type { IdentityService } from '@/identity/IdentityService';
 import {
@@ -7,14 +9,14 @@ import {
   buildCheckpointSnapshot, cloneCheckpoint, createInitialMigrationState,
   encodeMigrationFrame, recordKnownVerifiedMembers, recordKnownVerifiedPeer,
   snapshotFromState,
-  type AuthoritativeRoomCheckpoint, type FormationUpdateMessage, type HostCheckpointMessage,
-  type HostMigrationControllerCallbacks, type HostMigrationControllerOptions,
+  type AuthoritativeRoomCheckpoint, type FormationUpdateMessage, type HostCheckpointMessage, type HostClaimMessage,
+  type HostMigrationControllerCallbacks, type HostMigrationControllerOptions, type HostHandoverSnapshotMessage,
   type MeshReachabilityMessage, type MigrationControlMessage, type MigrationRuntimeState,
   type StateSyncRequestMessage,
 } from './migration/migrationFrames';
 import {
   applyInboundHeartbeat, applyInboundHostStepDown, assumeActingHostAuthority,
-  buildElectionCandidates, coversRoomQuorum, electNextHost, ingestMeshReachability,
+  buildElectionCandidates, coversRoomQuorum, electNextHost, ingestMeshReachability, reassertCurrentAuthority,
   type AuthorityOps, type HostElectionResult, type StoredGossipRecord,
 } from './migration/hostElection';
 import { OwnerReturnVerifier, applyInboundHostClaim, isValidCheckpointShape } from './migration/ownerReturnVerifier';
@@ -58,8 +60,17 @@ export class HostMigrationController {
   private readonly gossipByPeerId = new Map<string, StoredGossipRecord>();
 
   // One vote per verified identity. Transport loss alone never constitutes a resignation.
-  private readonly voters = new Map<string, string>();
+  private lease: AuthorityLease;
+  private readonly sessionTransfer: SessionTransfer;
+  private readonly leaseClock: () => number;
+  private get voters() { return this.lease.voters; }
+  private blocked: 'signal' | 'conflict' | null = null;
+  private departing?: HostHandoverSnapshotMessage;
+  private pendingElection?: { result: HostElectionResult; reason: string };
+
   private nextRecoveryAtMs = 0;
+  private nextDiscoveryAtMs = 0;
+  private ownerClaim?: Pick<HostClaimMessage, 'authorityEpoch' | 'ownerProof'>;
 
   private state: MigrationRuntimeState = createInitialMigrationState();
   private timers: Array<ReturnType<typeof setInterval>> = [];
@@ -74,6 +85,9 @@ export class HostMigrationController {
     this.electionClaimGraceMs = Math.max(300, options.electionClaimGraceMs ?? DEFAULT_ELECTION_CLAIM_GRACE_MS);
     this.enableTimers = options.enableTimers ?? true;
     this.nowFn = options.nowFn ?? (() => Date.now());
+    this.sessionTransfer = new SessionTransfer(this.identityService);
+    this.leaseClock = options.nowFn ?? (() => performance.now());
+    this.lease = new AuthorityLease(this.identityService, this.leaseClock, this.nowFn);
     this.ownerReturn = new OwnerReturnVerifier(
       this.identityService,
       Math.max(1000, options.ownerChallengeTtlMs ?? DEFAULT_OWNER_CHALLENGE_TTL_MS),
@@ -105,13 +119,15 @@ export class HostMigrationController {
       lastHostHeartbeatMs: now,
       checkpointSeq: 1,
     });
+    const initial = this.callbacks.captureCheckpointState();
+    this.lease.seed(this.state, initial.members);
     this.state.latestCheckpoint = buildCheckpointSnapshot(
       this.state,
       this.state.authorityEpoch,
       now,
-      this.callbacks.captureCheckpointState(),
+      initial,
     );
-    this.replaceVoters(this.state.latestCheckpoint.members);
+    recordKnownVerifiedMembers(this.state, initial.members);
     this.startTimers();
     this.callbacks.onAuthorityChanged?.(this.getSnapshot(), true);
   }
@@ -149,9 +165,14 @@ export class HostMigrationController {
     this.state.active = false;
     this.clearTimers();
     this.ownerReturn.clear();
+    this.sessionTransfer.clear();
     this.gossipByPeerId.clear();
-    this.voters.clear();
-    this.nextRecoveryAtMs = 0;
+    this.lease = new AuthorityLease(this.identityService, this.leaseClock, this.nowFn);
+    this.pendingElection = undefined;
+    this.departing = undefined;
+    this.blocked = null;
+    this.nextRecoveryAtMs = this.nextDiscoveryAtMs = 0;
+    this.ownerClaim = undefined;
     this.state = createInitialMigrationState();
   }
 
@@ -159,12 +180,50 @@ export class HostMigrationController {
     return this.state.active && this.state.actingHostPeerId !== null && this.state.actingHostPeerId === this.state.selfPeerId;
   }
 
+  isSoloOwner(): boolean {
+    return this.isLocalActingHost() && this.isLocalOriginalOwner() && !this.isMutationFrozen() &&
+      this.voters.size === 1 && !this.state.electorate?.previous;
+  }
+
   isLocalOriginalOwner(): boolean {
     return this.state.active && this.state.originalHostPublicId !== null && this.state.originalHostPublicId === this.state.selfPublicId;
   }
 
   isMutationFrozen(): boolean {
-    return this.state.mutationFrozen;
+    if (this.blocked !== null || this.sessionTransfer.sending || this.lease.isRetired() || this.state.mutationFrozen) return true;
+    if (this.isLocalActingHost()) return !this.lease.isHeld(this.state);
+    return this.state.active && !!this.state.electorate && this.heartbeatAgeMs >= 2_000 &&
+      this.callbacks.canAssumeAuthority?.() !== false;
+  }
+
+  get heartbeatAgeMs(): number {
+    return this.isLocalActingHost() || !this.state.actingHostPeerId ? 0 : this.nowFn() - this.state.lastHostHeartbeatMs;
+  }
+
+  knowsVoter(uid: string, peer: string): boolean {
+    return this.voters.get(uid) === peer;
+  }
+
+  canAuthenticate(uid: string): boolean {
+    return !this.isMutationFrozen() || (!this.blocked && this.voters.has(uid));
+  }
+
+  setBlocked(reason: 'signal' | 'conflict' | null): void {
+    if (!this.state.active || this.blocked === reason) return;
+    const prior = this.blocked;
+    this.blocked = reason;
+    if (reason) {
+      this.suspendForQuorum([...this.state.unreachablePeerIds]);
+      this.callbacks.onAuthorityChanged?.(this.getSnapshot(), this.isLocalActingHost());
+    } else {
+      if (prior === 'conflict') {
+        // All participants wait out the competing promises, then require a fresh majority.
+        this.state.actingHostPeerId = this.state.actingHostPublicId = null;
+        this.triggerElection('Conflicting room authorities');
+      } else if (this.isLocalActingHost()) this.checkHostQuorum();
+      else this.sendStateSyncRequest(0, 0);
+      this.checkWatchdog();
+    }
   }
 
   getLatestCheckpoint(): AuthoritativeRoomCheckpoint | null {
@@ -193,20 +252,23 @@ export class HostMigrationController {
     const replaced = this.voters.get(publicPlayerId);
     if (replaced && replaced !== peerId) this.state.knownVerifiedPeers?.delete(replaced);
     recordKnownVerifiedPeer(this.state, peerId, publicPlayerId);
-    this.voters.set(publicPlayerId, peerId);
+    if (this.isLocalActingHost()) this.lease.change(this.state, publicPlayerId, peerId);
   }
 
-  private replaceVoters(members: readonly RoomMemberView[]): void {
-    this.voters.clear();
-    for (const member of members) {
-      if (member?.isVerifiedIdentity && member.isOnline) this.recordVerifiedMember(member.peerId, member.publicPlayerId);
-    }
-  }
-
-  forgetVerifiedMember(peerId: string): void {
-    const publicId = this.state.knownVerifiedPeers?.get(peerId);
-    if (publicId && this.voters.get(publicId) === peerId) this.voters.delete(publicId);
+  forgetVerifiedMember(peerId: string, signedDepartureId?: string): boolean {
+    const uid = signedDepartureId ?? this.state.knownVerifiedPeers?.get(peerId);
+    if (!uid || !this.isLocalActingHost()) return false;
+    const current = this.voters.get(uid);
+    if (current === peerId) this.lease.change(this.state, uid, null, !!signedDepartureId);
+    else if (!signedDepartureId || !this.lease.releasePrevious(this.state, uid, peerId)) return false;
     this.state.knownVerifiedPeers?.delete(peerId);
+    if (signedDepartureId && this.state.mutationFrozen) this.requestLease();
+    return true;
+  }
+
+  retireVote(): boolean {
+    this.state.mutationFrozen = true;
+    return this.lease.retire(this.state);
   }
 
   confirmRejoinedMember(peerId: string, publicPlayerId: string): void {
@@ -214,6 +276,7 @@ export class HostMigrationController {
     this.state.excludedElectionPeerIds.delete(peerId);
     this.state.departedPeerIds.delete(peerId);
     this.checkHostQuorum();
+    if (this.state.mutationFrozen) this.requestLease();
   }
 
   /** A verified rejoin or a disconnection changes which side can keep serving the room. */
@@ -222,18 +285,16 @@ export class HostMigrationController {
     if (!this.isLocalActingHost() || s.status === 'returning-to-owner') return;
     const reachable = this.callbacks.getDirectReachablePeers();
     const others = [...this.voters.values()].filter(id => id !== s.selfPeerId);
-    const missing = others.filter(id => !Object.hasOwn(reachable, id) || s.departedPeerIds.has(id));
-    const covered = 1 + others.length - missing.length;
-    const ownerId = s.originalHostPublicId && this.voters.get(s.originalHostPublicId);
-    const withOwner = this.isLocalOriginalOwner() || Boolean(ownerId && !missing.includes(ownerId));
-    if (others.length && !coversRoomQuorum(covered, others.length + 1, withOwner)) {
-      if (!this.isLocalOriginalOwner()) {
-        s.actingHostPeerId = null;
-        s.actingHostPublicId = null;
-      }
-      this.suspendForQuorum(missing);
+    const absent = others.filter(id => !Object.hasOwn(reachable, id) || s.departedPeerIds.has(id));
+    const covered = 1 + others.length - absent.length;
+    if (this.blocked || !this.lease.isHeld(s) || !coversRoomQuorum(covered, others.length + 1)) {
+      this.suspendForQuorum(absent);
       return;
     }
+    // Retain the missing former authority in the denominator, but avoid announcing
+    // that same loss again after the election has already notified the room.
+    const missing = absent.filter(id => s.unreachablePeerIds.includes(id) ||
+      s.latestCheckpoint?.members.some(m => m.peerId === id));
     const recovered = s.mutationFrozen;
     const wasDegraded = s.status === 'degraded-partial-mesh';
     if (!recovered && !wasDegraded && !missing.length) return;
@@ -246,6 +307,10 @@ export class HostMigrationController {
     if (missing.length) this.emitEvent('degraded-partial-mesh', 'ROOM_MEMBERS_DISCONNECTED');
     else s.lastEventMessage = null;
     this.callbacks.onAuthorityChanged?.(this.getSnapshot(), true);
+    if (recovered) {
+      this.broadcastHostHeartbeat(undefined, 3);
+      this.broadcastCheckpoint();
+    }
   }
 
   private suspendForQuorum(unreachable: string[]): void {
@@ -279,8 +344,9 @@ export class HostMigrationController {
     if (!s.active || !nextSelfPeerId || s.selfPeerId === nextSelfPeerId) return;
     const prevSelfPeerId = s.selfPeerId;
     s.selfPeerId = nextSelfPeerId;
-    if (this.voters.has(s.selfPublicId)) this.recordVerifiedMember(nextSelfPeerId, s.selfPublicId);
     if (s.actingHostPeerId === prevSelfPeerId) s.actingHostPeerId = nextSelfPeerId;
+    if (this.voters.has(s.selfPublicId)) this.recordVerifiedMember(nextSelfPeerId, s.selfPublicId);
+    if (this.isLocalActingHost() && this.voters.size === 1 && !s.electorate?.previous) this.lease.transfer(s, true);
     if (s.originalHostPeerId === prevSelfPeerId) s.originalHostPeerId = nextSelfPeerId;
     if (s.latestCheckpoint) {
       s.latestCheckpoint.members = s.latestCheckpoint.members.map((m) =>
@@ -324,23 +390,40 @@ export class HostMigrationController {
     targetPublicId: string,
     targetDisplayName?: string,
   ): boolean {
+    if (this.isMutationFrozen()) return false;
     return transferAuthority(this.state, targetPeerId, targetPublicId, this.authorityOps(), targetDisplayName);
+  }
+
+  async transferOwnSession(target: RoomMemberView): Promise<boolean> {
+    if (this.isMutationFrozen()) return false;
+    return this.sessionTransfer.send(this.state, target, this.authorityOps(), () =>
+      !this.blocked && this.lease.isHeld(this.state) && this.retireVote());
+  }
+
+  transferOnDeparture(target: RoomMemberView): boolean {
+    if (this.isMutationFrozen()) return false;
+    return transferAuthority(this.state, target.peerId, target.publicPlayerId, this.authorityOps(), target.displayName, true);
+  }
+
+  retryDepartureTransfer(): void {
+    if (this.departing) this.sendControl(3, this.departing, this.departing.targetOwnerPeerId);
   }
 
   broadcastCheckpoint(targetPeerId?: string): AuthoritativeRoomCheckpoint | null {
     const s = this.state;
-    if (!s.active || !this.isLocalActingHost() || s.mutationFrozen) return null;
+    if (!s.active || !this.isLocalActingHost() || this.isMutationFrozen()) return null;
     s.checkpointSeq += 1;
     const cp = buildCheckpointSnapshot(s, s.authorityEpoch, this.nowFn(), this.callbacks.captureCheckpointState());
     recordKnownVerifiedMembers(s, cp.members);
     s.latestCheckpoint = cp;
     this.sendControl(3, { type: 'host_checkpoint', checkpoint: cp }, targetPeerId);
+    if (!targetPeerId) this.requestLease();
     return cloneCheckpoint(cp);
   }
 
   broadcastHostHeartbeat(targetPeerId?: string, channel: DataChannelIndex = 1): void {
     const s = this.state;
-    if (!s.active || !this.isLocalActingHost() || (s.mutationFrozen && !targetPeerId)) return;
+    if (!s.active || !this.isLocalActingHost() || this.isMutationFrozen()) return;
     const memberCount =
       this.callbacks.getMemberCount?.() ??
       s.latestCheckpoint?.members?.filter((m) => m.isOnline).length ??
@@ -384,7 +467,7 @@ export class HostMigrationController {
     if (!s.active || this.isLocalActingHost()) return false;
     const target = targetPeerId ?? s.actingHostPeerId ?? undefined;
     const msg: StateSyncRequestMessage = {
-      type: 'state_sync_request',
+      type: 'state_sync_request', knownAuthorityEpoch: s.authorityEpoch,
       fromPeerId: s.selfPeerId,
       localMetaRevision,
       localArenaEpoch,
@@ -402,6 +485,7 @@ export class HostMigrationController {
     const s = this.state;
     if (!s.active || this.isLocalActingHost()) return false;
     const target = targetPeerId ?? s.actingHostPeerId ?? undefined;
+    if (this.isMutationFrozen()) return false;
     const msg: FormationUpdateMessage = {
       type: 'formation_update',
       fromPeerId: s.selfPeerId,
@@ -490,7 +574,7 @@ export class HostMigrationController {
   }
 
   requestOriginalHostReturn(actingHostPeerId?: string): boolean {
-    if (this.callbacks.canAssumeAuthority?.() === false) return false;
+    if (this.departing || this.callbacks.canAssumeAuthority?.() === false) return false;
     return this.ownerReturn.requestReturn(this.state, this.authorityOps(), actingHostPeerId);
   }
 
@@ -498,19 +582,40 @@ export class HostMigrationController {
     const s = this.state;
     if (!s.active) return;
     const now = this.nowFn();
+    if (this.blocked || this.lease.isRetired()) return;
     const retryPeerId = this.ownerReturn.takeDirectRetry(s, now);
     if (retryPeerId) this.requestOriginalHostReturn(retryPeerId);
-    if (s.mutationFrozen && s.status === 'degraded-partial-mesh') {
-      if (now < this.nextRecoveryAtMs) return;
-      if (this.isLocalActingHost()) {
-        this.suspendForQuorum(s.unreachablePeerIds);
-      } else {
-        this.triggerElection('Rechecking partition reachability');
+    if (this.isLocalActingHost()) {
+      if (s.mutationFrozen && this.lease.stalled()) {
+        const reachable = this.callbacks.getDirectReachablePeers();
+        const connected = [...this.voters.values()].filter(p => p === s.selfPeerId || Object.hasOwn(reachable, p));
+        if (coversRoomQuorum(connected.length, this.voters.size)) {
+          // A tie in an earlier term must not make two nominees renew forever.
+          // Stand down before seeking a strictly newer term from a majority.
+          this.lease.cancelBallot();
+          s.actingHostPeerId = s.actingHostPublicId = null;
+          this.triggerElection('Unconfirmed authority timed out');
+          return;
+        }
       }
+      this.requestLease();
+      this.checkHostQuorum();
       return;
     }
-    if (this.isLocalActingHost()) return;
-
+    if (s.actingHostPeerId && this.heartbeatAgeMs >= 2_000 && !s.mutationFrozen &&
+        this.callbacks.canAssumeAuthority?.() !== false && this.heartbeatAgeMs < this.hostTimeoutMs) {
+      this.suspendForQuorum([s.actingHostPeerId]);
+      this.sendStateSyncRequest(0, 0);
+    }
+    if (s.status === 'electing' && this.pendingElection) {
+      this.requestLease(true);
+      return;
+    }
+    if (s.mutationFrozen && s.status === 'degraded-partial-mesh') {
+      if (now < this.nextRecoveryAtMs) return;
+      this.triggerElection('Rechecking partition reachability');
+      return;
+    }
     if (s.status === 'electing' && s.pendingElectionExpectedWinner) {
       if (now >= s.pendingElectionDeadlineMs) {
         s.excludedElectionPeerIds.add(s.pendingElectionExpectedWinner);
@@ -531,7 +636,7 @@ export class HostMigrationController {
     const s = this.state;
     // A joining guest that has NEVER completed an authoritative Host handshake/checkpoint
     // (`authorityEpoch === 0 && actingHostPeerId === null`) MUST NEVER self-elect as Acting Host.
-    if (!s.active || this.callbacks.canAssumeAuthority?.() === false || (s.authorityEpoch === 0 && s.actingHostPeerId === null)) {
+    if (this.blocked || !s.active || this.callbacks.canAssumeAuthority?.() === false || (s.authorityEpoch === 0 && s.actingHostPeerId === null)) {
       return {
         winner: null,
         status: 'degraded-partial-mesh',
@@ -544,6 +649,7 @@ export class HostMigrationController {
     // never stall in a symmetric deadlock over stale pre-partition gossip!
     this.broadcastReachabilityGossip();
 
+    this.pendingElection = undefined;
     const result = this.evaluateElection(now);
 
     if (!result.winner) {
@@ -555,11 +661,12 @@ export class HostMigrationController {
     }
 
     s.status = 'electing';
+    s.mutationFrozen = true;
     s.lastTransitionAtMs = now;
     if (result.winner.peerId === s.selfPeerId) {
-      // Local peer is already the top deterministic candidate — assume authority directly
-      // without emitting an intermediate `election-started` notice.
-      assumeActingHostAuthority(s, result, reason, this.authorityOps());
+      this.pendingElection = { result, reason };
+      this.callbacks.onAuthorityChanged?.(this.getSnapshot(), false);
+      this.requestLease(true);
     } else {
       this.emitEvent('election-started', `Host election started: ${reason}`);
       s.pendingElectionExpectedWinner = result.winner.peerId;
@@ -567,6 +674,12 @@ export class HostMigrationController {
       this.callbacks.onAuthorityChanged?.(this.getSnapshot(), false);
     }
     return result;
+  }
+
+  private requestLease(election = false): void {
+    if (this.blocked || !this.state.active || this.isLocalActingHost() === election) return;
+    const request = this.lease.request(this.state, election);
+    if (request) this.sendControl(3, request);
   }
 
   private evaluateElection(now: number): HostElectionResult {
@@ -599,7 +712,31 @@ export class HostMigrationController {
     const s = this.state;
     if (!s.active) return;
 
+    if (msg.type === 'session_receipt') return this.sessionTransfer.acknowledge(s, fromPeerId, msg);
+    if (this.blocked || this.sessionTransfer.sending || this.lease.isRetired()) return;
     switch (msg.type) {
+      case 'authority_lease': {
+        const rejoining = this.callbacks.canAssumeAuthority?.() === false;
+        if (rejoining && !this.callbacks.canVoteOnRejoin?.(fromPeerId, msg.roomId)) return;
+        const vote = await this.lease.vote(s, fromPeerId, msg, rejoining);
+        if (vote && s.active && !this.blocked) this.sendControl(3, vote, fromPeerId);
+        return;
+      }
+      case 'authority_vote': {
+        const request = await this.lease.collect(s, fromPeerId, msg);
+        if (!request || !s.active || this.blocked) return;
+        if (this.isLocalActingHost() && request.epoch === s.authorityEpoch) {
+          this.checkHostQuorum();
+          if (this.lease.commitRoster(s)) this.broadcastCheckpoint();
+        } else if (request.epoch > s.authorityEpoch && s.status === 'electing' && this.pendingElection &&
+            this.callbacks.canAssumeAuthority?.() !== false) {
+          const { result, reason } = this.pendingElection;
+          this.pendingElection = undefined;
+          assumeActingHostAuthority(s, result, reason, this.authorityOps(), request.epoch);
+          this.checkHostQuorum();
+        }
+        return;
+      }
       case 'mesh_reachability': {
         const relays = ingestMeshReachability({
           fromPeerId,
@@ -618,30 +755,65 @@ export class HostMigrationController {
           const now = this.nowFn();
           const reeval = this.evaluateElection(now);
           if (reeval.winner?.peerId === s.selfPeerId) {
-            assumeActingHostAuthority(s, reeval, 'Fresh post-partition reachability gossip converged election', this.authorityOps());
+            this.pendingElection = { result: reeval, reason: 'Mesh reachability converged' };
+            this.requestLease(true);
           } else if (reeval.winner) {
+            if (this.pendingElection) {
+              this.pendingElection = undefined;
+              this.lease.cancelBallot();
+              s.pendingElectionDeadlineMs = now + this.electionClaimGraceMs;
+            }
             s.pendingElectionExpectedWinner = reeval.winner.peerId;
           }
         }
         return;
       }
       case 'host_heartbeat':
+        // A temporarily offline follower may have missed the winner's ordered claim.
+        // A plain heartbeat is only a discovery hint, never proof of a changed epoch.
+        if (s.electorate && !this.isLocalActingHost() && msg.authorityEpoch > s.authorityEpoch &&
+            fromPeerId === msg.hostPeerId && this.voters.has(msg.hostPublicId) && this.nowFn() >= this.nextDiscoveryAtMs) {
+          this.nextDiscoveryAtMs = this.nowFn() + 500;
+          this.sendStateSyncRequest(0, 0, fromPeerId);
+        }
         return applyInboundHeartbeat(s, fromPeerId, msg, this.authorityOps());
       case 'host_checkpoint':
         return this.handleHostCheckpoint(fromPeerId, msg);
       case 'host_claim':
-        return applyInboundHostClaim(this.identityService, s, fromPeerId, msg, this.authorityOps(), this.ownerReturn);
+        if (msg.transferKind === undefined && s.electorate &&
+            (fromPeerId !== s.actingHostPeerId || msg.authorityEpoch !== s.authorityEpoch) &&
+            (msg.claimedByPublicId !== msg.certificate?.request?.candidateId ||
+              !await this.lease.verifyClaim(s, fromPeerId, msg.authorityEpoch, msg.certificate))) return;
+        await applyInboundHostClaim(this.identityService, s, fromPeerId, msg, this.authorityOps(), this.ownerReturn);
+        // Proof verification is asynchronous. A new owner's first renewal can arrive
+        // while a follower is still verifying its claim. Ask for it again once bound.
+        if (s.active && !this.blocked && msg.transferKind === 'owner-return' &&
+            s.actingHostPeerId === fromPeerId && s.authorityEpoch === msg.authorityEpoch) {
+          this.sendStateSyncRequest(0, 0, fromPeerId);
+        }
+        return;
       case 'owner_return_hello':
         return this.ownerReturn.handleHello(s, fromPeerId, msg, this.authorityOps());
       case 'owner_return_challenge':
         return this.ownerReturn.handleChallenge(s, fromPeerId, msg, this.authorityOps());
       case 'owner_return_proof':
+        if (this.isMutationFrozen()) return;
         return this.ownerReturn.handleProofAndHandover(s, fromPeerId, msg, this.authorityOps());
       case 'owner_return_rejected':
         s.ownerReturnRequestedToPeerId = null;
         return this.emitEvent('owner-return-rejected', `Original host return rejected by acting host: ${msg.reason}`);
       case 'host_handover_snapshot':
-        if (msg.transferKind === 'voluntary-transfer') {
+        if (msg.transferKind === 'session-transfer') {
+          const before = s.authorityEpoch;
+          await this.sessionTransfer.accept(s, fromPeerId, msg, this.authorityOps(), () =>
+            !this.blocked && this.lease.mayTransfer(fromPeerId, msg.targetOwnerPeerId, msg.authorityEpoch));
+          if (s.active && s.authorityEpoch > before && !this.isLocalActingHost()) {
+            this.sendStateSyncRequest(0, 0);
+          }
+          return;
+        }
+        if (msg.transferKind === 'voluntary-transfer' || msg.transferKind === 'departing-host') {
+          if (!this.lease.mayTransfer(fromPeerId, msg.targetOwnerPeerId, msg.authorityEpoch)) return;
           return acceptHostTransfer(s, fromPeerId, msg, this.authorityOps());
         }
         if (msg.transferKind !== 'owner-return') return;
@@ -650,11 +822,20 @@ export class HostMigrationController {
         return applyInboundHostStepDown(s, fromPeerId, msg, this.authorityOps());
       case 'state_sync_request':
         if (this.isLocalActingHost()) {
-          this.callbacks.onStateSyncRequested?.(fromPeerId, msg);
+          if (this.isMutationFrozen()) {
+            const renewal = this.lease.pendingRenewal(s, fromPeerId);
+            if (renewal) this.sendControl(3, renewal, fromPeerId);
+          } else {
+            if (msg.knownAuthorityEpoch && msg.knownAuthorityEpoch < s.authorityEpoch &&
+                s.electorate?.voters.some(([, id]) => id === fromPeerId)) {
+              reassertCurrentAuthority(s, fromPeerId, this.authorityOps());
+            }
+            this.callbacks.onStateSyncRequested?.(fromPeerId, msg);
+          }
         }
         return;
       case 'formation_update':
-        if (this.isLocalActingHost()) {
+        if (this.isLocalActingHost() && !this.isMutationFrozen()) {
           this.callbacks.onFormationUpdateRequested?.(fromPeerId, msg);
         }
         return;
@@ -666,7 +847,8 @@ export class HostMigrationController {
     const cp = msg.checkpoint;
     if (!fromPeerId || this.isLocalActingHost()) return;
     if (s.actingHostPeerId === null || fromPeerId !== s.actingHostPeerId) return;
-    if (!isValidCheckpointShape(cp)) return;
+    if (!isValidCheckpointShape(cp) || cp.roomCode !== s.roomCode ||
+        (s.roomId !== `room_${s.roomCode}` && cp.roomId !== s.roomId)) return;
     if (cp.authorityEpoch !== s.authorityEpoch || cp.seq <= s.checkpointSeq) return;
 
     if (!s.originalHostPublicId && cp.originalHostPublicId) s.originalHostPublicId = cp.originalHostPublicId;
@@ -678,9 +860,10 @@ export class HostMigrationController {
     ) {
       s.roomId = cp.roomId.trim();
     }
+    if (s.electorate && cp.electorate && cp.electorate.version < s.electorate.version) return;
     s.lastHostHeartbeatMs = this.nowFn();
     s.checkpointSeq = cp.seq;
-    this.replaceVoters(cp.members);
+    this.lease.adopt(s, cp);
     const missing = cp.unreachablePeerIds ?? [];
     const changed = missing.length !== s.unreachablePeerIds.length || missing.some(id => !s.unreachablePeerIds.includes(id));
     // A recovery heartbeat can report degradation before its ordered checkpoint
@@ -705,11 +888,18 @@ export class HostMigrationController {
 
   private authorityOps(): AuthorityOps {
     return {
+      isAuthorityWritable: () => this.isLocalActingHost() && !this.isMutationFrozen(),
       callbacks: {
         ...this.callbacks,
         applyCheckpointState: cp => {
-          this.replaceVoters(cp.members);
+          const state = this.state;
+          this.lease.adopt(state, cp);
           this.callbacks.applyCheckpointState(cp);
+          if (state.mutationFrozen && this.isLocalActingHost()) {
+            queueMicrotask(() => {
+              if (this.state === state && state.active && this.isLocalActingHost()) this.requestLease();
+            });
+          }
         },
       },
       nowFn: this.nowFn,
@@ -722,6 +912,15 @@ export class HostMigrationController {
   }
 
   private sendControl(channel: DataChannelIndex, msg: MigrationControlMessage, targetPeerId?: string): void {
+    if (msg.type === 'host_handover_snapshot' && msg.transferKind === 'departing-host') this.departing = msg;
+    if (msg.type === 'host_claim') {
+      if (msg.transferKind === 'owner-return') {
+        this.ownerClaim = { authorityEpoch: msg.authorityEpoch, ownerProof: msg.ownerProof };
+      } else if (!msg.transferKind && this.ownerClaim?.authorityEpoch === msg.authorityEpoch) {
+        msg.transferKind = 'owner-return';
+        msg.ownerProof = this.ownerClaim.ownerProof;
+      } else if (!msg.transferKind) msg.certificate = this.lease.currentCertificate();
+    }
     this.callbacks.sendControlFrame(channel, encodeMigrationFrame(msg), targetPeerId);
   }
 

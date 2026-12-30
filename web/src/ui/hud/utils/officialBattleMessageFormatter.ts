@@ -92,7 +92,9 @@ export function formatMatchNoticeClock(
 export function shouldClearNoticesOnStageTransition(
   prevStage: MatchStage | null | undefined,
   nextStage: MatchStage,
+  pausedFromStage?: MatchStage,
 ): boolean {
+  if (prevStage === MatchStage.Paused && pausedFromStage === nextStage) return false;
   if (prevStage === null || prevStage === undefined || prevStage === nextStage) return false;
   return (
     nextStage === MatchStage.Preparation ||

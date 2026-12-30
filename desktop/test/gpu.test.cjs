@@ -1,0 +1,282 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const {
+  MANAGED_GPU_ENV_KEYS, buildGpuEnv, applyGpuEnv, engineEnvironment,
+  loadDesktopConfig, saveDesktopConfig,
+} = require('../src/config.cjs');
+const { createGpuHealth } = require('../src/gpu-health.cjs');
+const { detectLinuxGpu } = require('../src/linux-gpu.cjs');
+const { createDesktopLogger } = require('../src/logger.cjs');
+
+function tempDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'simmaster-gpu '));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function linux(t) {
+  const root = tempDir(t);
+  const drmRoot = path.join(root, 'sys', 'class', 'drm');
+  const devRoot = path.join(root, 'dev', 'dri');
+  fs.mkdirSync(drmRoot, { recursive: true });
+  fs.mkdirSync(devRoot, { recursive: true });
+  function card(index, vendor, driver, slot, primary, accessible = true) {
+    const device = path.join(drmRoot, 'card' + index, 'device');
+    const node = 'renderD' + (128 + index);
+    fs.mkdirSync(path.join(device, 'drm', node), { recursive: true });
+    if (accessible) fs.writeFileSync(path.join(devRoot, node), '');
+    const values = [
+      'DRIVER=' + driver, 'PCI_CLASS=' + (primary ? '30000' : '30200'),
+      'PCI_ID=' + vendor + ':1234', 'PCI_SLOT_NAME=' + slot,
+    ];
+    fs.writeFileSync(path.join(device, 'uevent'), values.join('\n'));
+    if (primary !== null) fs.writeFileSync(path.join(device, 'boot_vga'), primary ? '1\n' : '0\n');
+  }
+  function probe(options = {}) {
+    return detectLinuxGpu({
+      drmRoot, devRoot, env: { DISPLAY: ':0' }, run: () => ({ status: 1 }), ...options,
+    });
+  }
+  function configured(options, preference = 'high-performance') {
+    return buildGpuEnv(preference, 'linux', probe(options));
+  }
+  return { card, probe, configured };
+}
+
+test('Linux defaults to auto, ignores stale Chromium adapter IDs, and never guesses from the card order', t => {
+  const dir = tempDir(t);
+  assert.equal(loadDesktopConfig(dir, 'linux').gpuPreference, 'auto');
+  assert.equal(loadDesktopConfig(dir, 'win32').gpuPreference, 'high-performance');
+  saveDesktopConfig(dir, {
+    gpuPreference: 'bogus', selectedAdapterId: '10de:1234:1',
+    cachedGpuAdapters: [{ id: '10de:1234:1', kind: 'discrete' }],
+  });
+  const config = loadDesktopConfig(dir, 'linux');
+  assert.equal(config.gpuPreference, 'auto');
+  assert.equal('selectedAdapterId' in config, false);
+  assert.equal('cachedGpuAdapters' in config, false);
+  assert.deepEqual(buildGpuEnv('high-performance', 'linux'), {});
+  assert.deepEqual(buildGpuEnv(undefined, 'linux'), {});
+  assert.deepEqual(buildGpuEnv('low-power', 'linux'), {});
+});
+
+for (const [vendor, driver] of [['8086', 'i915'], ['1002', 'amdgpu'], ['10DE', 'nvidia'], ['1af4', 'virtio-pci']]) {
+  test(driver + ' by itself never injects PRIME', t => {
+    const f = linux(t);
+    assert.deepEqual(f.configured(), {});
+    f.card(3, vendor, driver, '0000:03:00.0', true);
+    assert.deepEqual(f.configured(), {});
+  });
+}
+
+test('only a confirmed NVIDIA hybrid applies offload, GLX variables stay on X11', t => {
+  const f = linux(t);
+  f.card(0, '10de', 'nvidia', '0000:07:00.0', null);
+  f.card(2, '8086', 'i915', '0000:00:02.0', true);
+  assert.deepEqual(f.configured({}, 'auto'), {});
+  assert.deepEqual(f.configured({}, 'low-power'), {});
+  assert.deepEqual(f.configured(), {
+    __NV_PRIME_RENDER_OFFLOAD: '1', __GLX_VENDOR_LIBRARY_NAME: 'nvidia',
+  });
+  for (const options of [
+    { ozone: 'wayland' }, { ozoneHint: 'wayland' }, { gl: 'egl' }, { angle: 'vulkan' },
+    { gl: 'egl-angle' },
+    { env: { DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0' } },
+    { env: { XDG_SESSION_TYPE: 'wayland' } },
+  ]) {
+    assert.deepEqual(f.configured(options), { __NV_PRIME_RENDER_OFFLOAD: '1' });
+  }
+  for (const options of [
+    { env: {} }, { ozone: 'headless' }, { gl: 'swiftshader' }, { gl: 'disabled' },
+    { gl: 'angle', angle: 'swiftshader-webgl' },
+  ]) {
+    assert.deepEqual(f.configured(options), {});
+  }
+  f.card(4, '10de', 'nvidia', '0000:09:00.0', false);
+  assert.deepEqual(f.configured(), {});
+});
+
+for (const [name, vendor, driver, primary, accessible] of [
+  ['unbound NVIDIA', '10de', 'vfio-pci', false, true],
+  ['AMD without discrete proof', '1002', 'amdgpu', false, true],
+  ['Intel without discrete proof', '8086', 'xe', false, true],
+  ['multiple boot devices', '10de', 'nvidia', true, true],
+  ['unavailable render node', '10de', 'nvidia', false, false],
+  ['virtual display', '15ad', 'vmwgfx', false, true],
+]) {
+  test(name + ' leaves the system GPU selection untouched', t => {
+    const f = linux(t);
+    f.card(1, '8086', 'i915', '0000:00:02.0', true);
+    f.card(2, vendor, driver, '0000:01:00.0', primary, accessible);
+    assert.deepEqual(f.configured(), {});
+  });
+}
+
+test('Mesa uses only the exact discrete PCI selector, without ordinal or GLX cross-vendor overrides', t => {
+  const f = linux(t);
+  f.card(5, '8086', 'i915', '0000:00:02.0', true);
+  f.card(1, '1002', 'amdgpu', '0000:0A:02.1', false);
+  const makeRun = (slot, discrete) => () => ({
+    status: 0,
+    stdout: JSON.stringify({ type: 'aa{sv}', data: [{
+      Default: { type: 'b', data: false }, Discrete: { type: 'b', data: discrete },
+      Environment: { type: 'as', data: ['DRI_PRIME', slot, '__GLX_VENDOR_LIBRARY_NAME', 'nvidia'] },
+    }] }),
+  });
+  assert.deepEqual(f.configured({ run: makeRun('pci-0000_0a_02_1', true) }), { DRI_PRIME: 'pci-0000_0a_02_1' });
+  assert.deepEqual(f.configured({ run: makeRun('pci-0000_0a_02_1', false) }), {});
+  assert.deepEqual(f.configured({ run: makeRun('pci-0000_00_02_0', true) }), {});
+  assert.deepEqual(f.configured({ run: () => ({ status: 0, stdout: 'invalid' }) }), {});
+});
+
+test('the engine child process never inherits desktop GPU overrides', t => {
+  const f = linux(t);
+  f.card(1, '1002', 'amdgpu', '0000:00:02.0', true);
+  f.card(0, '10de', 'nvidia', '0000:01:00.0', false);
+  const env = { ...process.env, MARKER: 'preserved' };
+  applyGpuEnv(env, 'high-performance', 'linux', f.probe());
+  assert.equal(env.__NV_PRIME_RENDER_OFFLOAD, '1');
+  const result = execFileSync(process.execPath, [
+    '-e', 'console.log(JSON.stringify([process.env.MARKER, ...process.argv.slice(1).filter(k=>k in process.env)]))',
+    ...MANAGED_GPU_ENV_KEYS,
+  ], { env: engineEnvironment(env), encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(result), ['preserved']);
+  assert.equal(env.__GLX_VENDOR_LIBRARY_NAME, 'nvidia');
+  applyGpuEnv(env, 'auto', 'linux', f.probe());
+  assert.equal(env.__GLX_VENDOR_LIBRARY_NAME, undefined);
+});
+
+function monitor(t) {
+  const configDir = tempDir(t);
+  const logger = createDesktopLogger({ logDir: configDir });
+  const app = {
+    isReady: () => true,
+    getGPUInfo: async () => ({ auxAttributes: { glRenderer: 'ANGLE (llvmpipe)' } }),
+    getGPUFeatureStatus: () => ({ webgl: 'unavailable_software', webgpu: 'disabled_off' }),
+  };
+  let reloads = 0;
+  const read = () => loadDesktopConfig(configDir, 'linux');
+  const boot = () => createGpuHealth({
+    configDir, config: read(), app,
+    log: (level, message) => logger.append(level, message),
+    reload: () => { reloads++; },
+  });
+  const log = () => fs.readFileSync(path.join(configDir, 'desktop.log'), 'utf8');
+  return { app, boot, log, read, reloads: () => reloads };
+}
+
+test('a hard exit between device init and first frame fails closed on next boot, a deliberate retry rearms', t => {
+  const f = monitor(t);
+  const first = f.boot();
+  assert.equal(first.attempt('begin', 1), true);
+  assert.equal(f.read().webGpuRecovery, 'interrupted');
+  const next = f.boot();
+  assert.equal(next.recovery(), 'interrupted');
+  assert.equal(next.attempt('begin', 1), false);
+  assert.equal(next.attempt('retry', 0), true);
+  assert.equal(next.attempt('begin', 2), true);
+  assert.equal(next.attempt('ready', 2), true);
+  assert.equal(f.boot().recovery(), null);
+});
+
+test('overlapping probes, cancelled switches and clean navigation cannot leave a false marker', t => {
+  const f = monitor(t);
+  const health = f.boot();
+  assert.equal(health.attempt('begin', -1), false);
+  assert.equal(health.attempt('ready', 1), false);
+  assert.equal(health.attempt('begin', 1), true);
+  assert.equal(health.attempt('begin', 1), false);
+  assert.equal(health.attempt('begin', 2), true);
+  assert.equal(health.attempt('dispose', 1), true);
+  assert.equal(f.read().webGpuRecovery, 'interrupted');
+  assert.equal(health.attempt('ready', 2), true);
+  assert.equal(f.read().webGpuRecovery, null);
+  assert.equal(health.attempt('begin', 3), true);
+  health.closeDocument();
+  assert.equal(f.read().webGpuRecovery, null);
+  assert.equal(health.attempt('dispose', 3), false);
+});
+
+for (const [event, type, recovery] of [
+  ['child-process-gone', 'GPU', 'gpu-crash'], ['render-process-gone', 'Renderer', 'renderer-crash'],
+]) {
+  test(type + ' failure persists exact status and reloads once during a WebGPU probe or live session', async t => {
+    for (const live of [false, true]) {
+      const f = monitor(t);
+      const health = f.boot();
+      await health.snapshot('gpu-info-update');
+      const details = { reason: 'crashed', exitCode: 139, ...(type === 'GPU' && { type }) };
+      health.processGone(event, details, false);
+      assert.equal(f.reloads(), 0);
+      health.attempt('begin', 1);
+      if (live) health.attempt('ready', 1);
+      health.processGone('child-process-gone', { ...details, type: 'Utility' }, false);
+      health.processGone(event, { ...details, reason: 'clean-exit', exitCode: 0 }, false);
+      health.processGone(event, details, true);
+      assert.equal(f.reloads(), 0);
+      health.processGone(event, details, false);
+      health.closeDocument();
+      health.processGone(event, details, false);
+      assert.equal(f.reloads(), 1);
+      assert.equal(f.boot().recovery(), recovery);
+      assert.equal(health.attempt('ready', 1), false);
+      const output = f.log();
+      assert.match(output, /"GL_RENDERER":"ANGLE \(llvmpipe\)","software":true/);
+      assert.match(output, /"webgl":"unavailable_software"/);
+      assert.match(output, /"exitCode":139/);
+      assert.match(output, new RegExp('"type":"' + type + '"'));
+      assert.match(output, /"reason":"crashed"/);
+    }
+  });
+}
+
+test('GPU diagnostics log status even when the driver rejects device information', async t => {
+  const f = monitor(t);
+  f.app.getGPUInfo = async () => { throw new Error('GPU disabled'); };
+  await f.boot().snapshot('ready');
+  assert.match(f.log(), /GPU disabled.*webgpu/);
+});
+
+test('late GPU notifications do not trigger a new full probe until the device or features change', async t => {
+  const f = monitor(t);
+  const health = f.boot();
+  const requests = [];
+  const updates = [];
+  let deviceId = 1;
+  f.app.getGPUInfo = async type => {
+    requests.push(type);
+    const gpuDevice = [{ active: true, vendorId: 4203, deviceId }];
+    if (type === 'basic') return { gpuDevice };
+    // Electron can dispatch this notification after the complete query resolves.
+    updates.push(() => health.snapshot('gpu-info-update'));
+    return { gpuDevice, auxAttributes: { glRenderer: 'Adapter ' + deviceId } };
+  };
+  await health.snapshot('ready');
+  await updates.shift()();
+  assert.deepEqual(requests, ['basic', 'complete', 'basic']);
+  assert.equal(updates.length, 0);
+  assert.doesNotMatch(f.log(), /"GL_RENDERER":null/);
+
+  deviceId++;
+  await health.snapshot('gpu-info-update');
+  await updates.shift()();
+  assert.match(f.log(), /GPU gpu-info-update .*"GL_RENDERER":"Adapter 2"/);
+  f.app.getGPUFeatureStatus = () => ({ webgpu: 'enabled' });
+  await health.snapshot('gpu-info-update');
+  await updates.shift()();
+  assert.match(f.log(), /"webgpu":"enabled"/);
+  assert.equal(requests.filter(type => type === 'complete').length, 3);
+  assert.equal(updates.length, 0);
+
+  health.processGone('child-process-gone', { type: 'GPU', reason: 'clean-exit' }, false);
+  await health.snapshot('gpu-info-update');
+  await updates.shift()();
+  assert.equal(requests.filter(type => type === 'complete').length, 4);
+  assert.equal(updates.length, 0);
+});

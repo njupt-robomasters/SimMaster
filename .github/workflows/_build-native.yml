@@ -1,0 +1,314 @@
+name: Build Native
+
+on:
+  workflow_call:
+    inputs:
+      engine:
+        type: boolean
+        required: true
+      render:
+        type: boolean
+        required: true
+      mcu:
+        type: boolean
+        required: true
+      packages:
+        type: boolean
+        required: true
+      version:
+        type: string
+        required: true
+      clean:
+        type: boolean
+        default: false
+      retention_days:
+        type: number
+        default: 1
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+  DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
+  ARCHIVE_VERSION: ${{ inputs.version }}
+
+jobs:
+  native:
+    name: Native (${{ matrix.rid }})
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            os: windows-latest
+            platform: windows
+            backend: D3D12
+            renode: renode.exe
+            mujoco: mujoco.dll
+          - rid: linux-x64
+            os: ubuntu-24.04
+            platform: linux
+            backend: Vulkan
+            renode: renode
+            mujoco: libmujoco.so
+          - rid: osx-arm64
+            os: macos-15
+            platform: macos
+            backend: Metal
+            renode: renode
+            mujoco: libmujoco.dylib
+    runs-on: ${{ matrix.os }}
+    env:
+      RID: ${{ matrix.rid }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Resolve runner image and check package plan
+        id: image
+        run: |
+          echo "os=${ImageOS:-$RUNNER_OS}" >> "$GITHUB_OUTPUT"
+          if [ "${{ inputs.packages }}" = true ]; then
+            test -n "$ARCHIVE_VERSION"
+            test "${{ inputs.engine }}" = true
+            test "${{ inputs.render }}" = true
+          fi
+
+      - name: Test release manifest validation
+        if: inputs.packages && runner.os == 'Linux'
+        run: python3 scripts/__tests__/test_ci_packages.py
+
+      - name: Install Linux Vulkan development tools and Mesa's software ICD
+        if: inputs.render && runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld ninja-build ccache pkg-config binutils \
+            libvulkan-dev mesa-vulkan-drivers libxcb1-dev libx11-dev libx11-xcb-dev
+
+      # build-render activates MSVC only for its child processes. A global Platform=x64
+      # would select an invalid solution configuration for the .NET Any CPU build.
+      - name: Ensure Ninja is available on Windows
+        if: inputs.render && runner.os == 'Windows'
+        run: |
+          if ! command -v ninja >/dev/null; then choco install ninja -y --no-progress; fi
+          ninja --version
+
+      - name: Cache renderer dependencies and compiled third-party objects
+        if: inputs.render && !inputs.clean
+        uses: actions/cache@v4
+        with:
+          path: |
+            tools/cache/render
+            build/render/${{ matrix.rid }}/cmake/_deps/*-src
+            build/render/${{ matrix.rid }}/cmake/_deps/render-cmake-sha256.txt
+            build/render/${{ matrix.rid }}/cmake/render-headers
+            ~/.cache/ccache
+          key: render-deps-v3-${{ steps.image.outputs.os }}-${{ matrix.rid }}-${{ hashFiles('backend/render/CMakeLists.txt', 'backend/render/cmake/**', 'scripts/build-render.mjs') }}
+
+      - name: Build render once (${{ matrix.backend }})
+        if: inputs.render
+        env:
+          CCACHE_MAXSIZE: 1G
+        run: |
+          node scripts/build-render.mjs --rid "$RID" --configuration Release --test --cache-root tools/cache/render
+          dir="build/render/$RID"
+          if [ "$RUNNER_OS" = Windows ]; then
+            for file in render.exe dxcompiler.dll dxil.dll; do test -s "$dir/$file"; done
+          else
+            test -x "$dir/render"
+          fi
+
+      - name: Check Metal binary and adapter enumeration
+        if: inputs.render && runner.os == 'macOS'
+        run: |
+          lipo "build/render/$RID/render" -verify_arch arm64
+          "build/render/$RID/render" --headless --no-activate --mute-audio --list-adapters | \
+            node -e 'const devices = JSON.parse(require("fs").readFileSync(0, "utf8")); if (!Array.isArray(devices)) process.exit(1); console.log(devices)'
+
+      - name: Check Linux render linkage and Vulkan diagnostics
+        if: inputs.render && runner.os == 'Linux'
+        run: node scripts/ci/linux-render.mjs "build/render/$RID/render"
+
+      - uses: actions/setup-dotnet@v4
+        if: inputs.engine
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Cache NuGet dependencies
+        if: inputs.engine && !inputs.clean
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ matrix.rid }}-${{ hashFiles('backend/**/*.csproj', 'backend/Directory.Build.props') }}
+
+      - name: Cache portable Renode and MuJoCo
+        if: inputs.engine && !inputs.clean
+        uses: actions/cache@v4
+        with:
+          path: |
+            tools/${{ matrix.platform }}/renode
+            tools/${{ matrix.platform }}/mujoco
+          key: runtime-${{ matrix.rid }}-${{ hashFiles('scripts/build-engine.mjs', 'scripts/portable-dmg.mjs') }}
+
+      - name: Build, test and publish Engine once
+        if: inputs.engine
+        run: |
+          publish="build/backend/$RID/publish"
+          node scripts/build-engine.mjs --rid "$RID" --configuration Release --test --publish "$publish"
+          for file in "${{ matrix.renode }}" .renode-root SimMaster.RenodePlugins.dll f407.repl h723.repl scripts/monitor.py; do
+            test -s "$publish/runtime/renode/$file"
+          done
+          for file in "${{ matrix.mujoco }}" VERSION; do test -s "tools/${{ matrix.platform }}/mujoco/$file"; done
+
+      - name: Cache native QEMU and its checksummed source archives
+        id: qemu
+        if: (inputs.mcu || inputs.packages) && !inputs.clean
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/qemu/${{ matrix.rid }}
+            tools/cache/qemu/*.tar.*
+          key: qemu-v1-${{ steps.image.outputs.os }}-${{ matrix.rid }}-${{ hashFiles('backend/qemu-mcu/**', 'scripts/build-qemu.mjs') }}
+
+      - name: Set up the native Linux QEMU toolchain
+        if: (inputs.mcu || inputs.packages) && steps.qemu.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential ninja-build pkg-config libglib2.0-dev zlib1g-dev python3-venv python3-distlib flex bison
+
+      - name: Set up uv for the isolated macOS QEMU toolchain
+        if: (inputs.mcu || inputs.packages) && steps.qemu.outputs.cache-hit != 'true' && runner.os == 'macOS'
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+
+      - name: Set up the MSYS2 UCRT64 QEMU toolchain
+        id: msys2
+        if: (inputs.mcu || inputs.packages) && steps.qemu.outputs.cache-hit != 'true' && runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make diffutils grep sed flex bison
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils
+            mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-glib2
+            mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-libiconv
+            mingw-w64-ucrt-x86_64-python-pip mingw-w64-ucrt-x86_64-python-distlib
+
+      - name: Compile native QEMU STM32 machine
+        if: (inputs.mcu || inputs.packages) && steps.qemu.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          if ($IsWindows) {
+            $env:Path = "$env:MSYS2_LOCATION\ucrt64\bin;$env:MSYS2_LOCATION\usr\bin;$env:Path"
+            $env:MSYSTEM = 'UCRT64'
+            $env:MSYS = 'winsymlinks:native'
+          }
+          node scripts/build-qemu.mjs --rid $env:RID
+
+      - name: Test real MCU switching, Flash and OpenOCD with the compiled test suite
+        if: inputs.mcu || inputs.packages
+        shell: pwsh
+        run: |
+          dotnet test backend/SimMaster.Engine.Tests -c Release --no-build --runtime $env:RID --filter Category=DualMcu --logger "trx;LogFileName=dual.trx" --results-directory tmp/dual
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          [xml]$result = Get-Content tmp/dual/dual.trx -Raw
+          $counts = $result.TestRun.ResultSummary.Counters
+          if ([int]$counts.passed -lt 4 -or $counts.total -ne $counts.passed) { throw "Incomplete backend switch coverage" }
+
+      - name: Test native boards, peripherals, debug and lockstep
+        if: inputs.mcu || inputs.packages
+        env:
+          SIMMASTER_REQUIRE_QEMU: '1'
+        run: node --test --test-concurrency=1 scripts/__tests__/qemu-*.test.mjs
+
+      - uses: actions/setup-python@v5
+        if: inputs.packages
+        with:
+          python-version: '3.12'
+
+      - uses: pnpm/action-setup@v4
+        if: inputs.packages
+        with:
+          version: '9'
+
+      - name: Install desktop dependencies and verify Electron
+        if: inputs.packages
+        run: |
+          mirror=https://github.com/electron/electron/releases/download/
+          pnpm install --frozen-lockfile --config.side-effects-cache=false --config.electron_mirror="$mirror"
+          if [ ! -d desktop/node_modules/electron/dist ]; then
+            pnpm --config.electron_mirror="$mirror" --filter @simmaster/desktop exec node node_modules/electron/install.js
+          fi
+          test -d desktop/node_modules/electron/dist
+          node --test --test-concurrency=1 desktop/test/*.test.cjs
+
+      - name: Download tested Web bundle
+        if: inputs.packages
+        uses: actions/download-artifact@v4
+        with:
+          name: web-build
+          path: build
+
+      - name: Package desktop, standalone Engine and matching source ZIPs from this runner
+        if: inputs.packages
+        run: |
+          node scripts/package-desktop.mjs --require-built --rid "$RID" --version "$ARCHIVE_VERSION" --skip-web --with-qemu
+          node scripts/package-engine.mjs --rid "$RID" --version "$ARCHIVE_VERSION"
+          node scripts/package-qemu-source.mjs --rid "$RID"
+          python scripts/ci/verify-packages.py "$RID" "$ARCHIVE_VERSION"
+
+      - name: Verify both packaged Linux render binaries
+        if: inputs.packages && runner.os == 'Linux'
+        run: |
+          node scripts/ci/linux-render.mjs \
+            "release/unpacked/SimMaster-$ARCHIVE_VERSION-$RID/resources/runtime/render/render" \
+            "release/unpacked/SimMaster-Engine-$ARCHIVE_VERSION-$RID/render"
+
+      - name: Exercise both packaged MCU runtimes
+        if: inputs.packages && inputs.mcu
+        run: |
+          desktop="release/unpacked/SimMaster-$ARCHIVE_VERSION-$RID"
+          node scripts/verify-mcu-ranges.mjs --package "$desktop"
+          node scripts/bench-mcu.mjs --no-build --package "$desktop" --steps 10000 --qemu-profile
+          cat tmp/qemu-mcu-macos/mcu-bench-*/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload MCU test reports
+        if: inputs.mcu && !cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcu-${{ matrix.rid }}
+          path: |
+            tmp/dual/dual.trx
+            tmp/qemu-mcu-macos/mcu-bench-*/summary.*
+            tmp/qemu-mcu-macos/mcu-bench-*/environment.json
+            tmp/qemu-mcu-macos/mcu-bench-*/runs.json
+            tmp/qemu-mcu-macos/mcu-bench-*/**/result.json
+            tmp/qemu-mcu-macos/mcu-bench-*/**/*.log
+          retention-days: ${{ inputs.retention_days }}
+
+      - name: Upload verified desktop, standalone Engine and QEMU source ZIPs
+        if: inputs.packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.rid }}
+          path: release/dist/*.zip
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention_days }}
+          compression-level: 0

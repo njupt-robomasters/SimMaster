@@ -299,21 +299,12 @@ async function clearDesktopCaches(options = {}) {
     installDir = null,
     platform = process.platform,
     fsModule = fs,
-    closeShm = null,
     requestEngineCacheClear = null,
     clearSessionCaches = null,
     logger = null,
   } = options;
 
   const log = typeof logger === 'function' ? logger : () => {};
-
-  if (typeof closeShm === 'function') {
-    try {
-      closeShm();
-    } catch (err) {
-      log('WARN', `Failed to close SHM reader before cache clear: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
 
   let engineResult = null;
   let clearedBytes = 0;

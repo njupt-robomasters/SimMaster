@@ -27,6 +27,7 @@ import {
   needsLowProfileTunnel,
 } from '../referee/RuleSet2027';
 import { ChassisEnergy2027, type PowerControlPolicy } from '../referee/ChassisEnergy2027';
+import { consumeBufferedJump } from './jumpControl';
 import type { WorkerObstaclePush, WorkerRobotObstacle } from './mujocoWorkerTypes';
 
 export interface RobotSpawnPose {
@@ -63,6 +64,7 @@ interface InternalRobotBody {
   gimbalPitchRad: number;
   joints: Record<string, number>;
   wheelAngles: Record<string, number>;
+  wheelOmega: number;
   isGrounded: boolean;
   coyoteTimer: number;
   jumpBufferTimer: number;
@@ -246,8 +248,9 @@ export class KinematicFallbackWorld {
       gimbalPitchRad: initGimbalPitch,
       joints: initJoints,
       wheelAngles,
-      isGrounded: true,
-      coyoteTimer: 0.08,
+      wheelOmega: 0,
+      isGrounded: spawnZ <= minBaseZ + 1e-6,
+      coyoteTimer: 0,
       jumpBufferTimer: 0,
       prevJumpPressed: false,
       isFolded: false,
@@ -389,6 +392,7 @@ export class KinematicFallbackWorld {
       wheelAngles[w] = 0;
     }
     body.wheelAngles = wheelAngles;
+    body.wheelOmega = 0;
     body.isFolded = false;
     body.wantFold = false;
     const fold = manifest.kinematics.fold;
@@ -468,6 +472,9 @@ export class KinematicFallbackWorld {
     b.angularVelocity = vec3(0, 0, 0);
     b.orientation = quatFromAxisAngle(vec3(0, 0, 1), b.yawRad);
     b.collisionPushDampingActive = false;
+    b.isGrounded = true;
+    b.coyoteTimer = 0;
+    b.jumpBufferTimer = 0;
     this.resetChildJoints(b);
   }
 
@@ -504,6 +511,11 @@ export class KinematicFallbackWorld {
     if (joints) {
       for (const [k, v] of Object.entries(joints)) {
         b.joints[k] = v;
+      }
+      const fold = b.manifest.kinematics.fold;
+      if (fold) {
+        b.foldSmallYawRad = joints[fold.smallYawJoint] ?? b.foldSmallYawRad;
+        b.foldPitchRad = joints[fold.pitchJoint] ?? b.foldPitchRad;
       }
     }
     if (extras?.isGrounded !== undefined) b.isGrounded = extras.isGrounded;
@@ -553,7 +565,7 @@ export class KinematicFallbackWorld {
         b.gimbalPitchRad = clamp(basePitch + pitchDelta, minPitch, maxPitch);
         if (ext.wantFold !== undefined) b.wantFold = ext.wantFold;
         else if (b.manifest.kinematics.fold) b.wantFold = input.crouchOrFold;
-        // Update 3D turret/barrel joints immediately from live mouse aim (0-frame gimbal visual lag).
+        // Apply aim immediately to free gimbals. A folding linkage uses the solved pose.
         this.updateGimbalJoints(b, 0, b.wantFold);
       }
       if (ext.legStance) b.legStance = ext.legStance;
@@ -700,6 +712,7 @@ export class KinematicFallbackWorld {
     for (const [k, v] of Object.entries(standing)) {
       b.joints[k] = v;
     }
+    b.wheelOmega = 0;
     for (const w of b.manifest.kinematics.wheelJoints) {
       b.wheelAngles[w] = 0;
       b.joints[w] = 0;
@@ -771,6 +784,8 @@ export class KinematicFallbackWorld {
 
     // 3. Wheel-leg adjustable height (Z/X/C latched stance, or crouch fallback)
     const hasLegs = hasFiveBarLegs(b.manifest);
+    const wheelR = b.manifest.standingPose.wheelRadiusM;
+    const previousFootZ = b.position.z - (hasLegs ? b.legHeightM + wheelR : b.manifest.standingPose.baseHeightM);
     if (hasLegs) {
       const lowH = kin.lowLengthM ?? 0.14;
       const midH = kin.middleLengthM ?? 0.22;
@@ -795,6 +810,18 @@ export class KinematicFallbackWorld {
 
     // 4. Chassis drive & signed spin-top kinematics
     const driveCutActive = !b.drivePowered || b.externalCutSeconds > 0 || b.energy.snapshot.cutSeconds > 0;
+    // Jump (coyote + input buffer, exact sqrt(2 * 9.81 * jumpHeightM) impulse)
+    const jumpPressed = isDrivingMode && input.jump;
+    const jumpJustPressed = (ext.jumpJustPressed ?? false) || (jumpPressed && !b.prevJumpPressed);
+    b.prevJumpPressed = jumpPressed;
+    const jumpSpeed = consumeBufferedJump(
+      b, dt, b.isGrounded, jumpJustPressed, kin.canJump && !driveCutActive, this.parameters.jumpHeightM,
+    );
+    if (jumpSpeed > 0) {
+      b.linearVelocity.z = Math.max(b.linearVelocity.z, jumpSpeed);
+      b.isGrounded = false;
+    }
+
     const boostMult = isDrivingMode && input.boostCap && this.parameters.superCapEnabled ? 1.32 : 1.0;
     const maxSpeed = Math.max(0.5, (this.parameters.directControlMoveSpeedMps || cfg.maxSpeedMps) * boostMult);
     const inFwd = !isDrivingMode || driveCutActive ? 0 : clamp(input.moveForward, -1, 1);
@@ -822,7 +849,9 @@ export class KinematicFallbackWorld {
 
     let followTargetYaw = b.gimbalWorldYawRad;
     let yawStep = 0;
-    if (spinning) {
+    if (!b.isGrounded) {
+      yawStep = b.angularVelocity.z * dt;
+    } else if (spinning) {
       const targetWz = spinDir * effectiveSpinRate;
       b.angularVelocity.z += clamp(targetWz - b.angularVelocity.z, -dvYaw, dvYaw);
       yawStep = b.angularVelocity.z * dt;
@@ -898,61 +927,36 @@ export class KinematicFallbackWorld {
       tripEnabled,
       maxPowerW: b.chassisPowerLimitW,
     };
-    const thrustScale = b.energy.stepDirect(reqDriveW, policy, dt, quadW, 8.0);
+    const thrustScale = b.energy.stepDirect(b.isGrounded ? reqDriveW : 0, policy, dt, b.isGrounded ? quadW : 0, 8.0);
     const effectiveWishVx = wishVx * thrustScale;
     const effectiveWishVy = wishVy * thrustScale;
 
     const moveAccel = Math.max(1, this.parameters.directControlMoveAccelMps2 || cfg.accelMps2);
-    const accel = b.isGrounded
-      ? wishMag > 0.01
-        ? moveAccel
-        : cfg.stopDecelMps2
-      : cfg.airAccelMps2;
+    const accel = wishMag > 0.01 ? moveAccel : cfg.stopDecelMps2;
     const dvx = effectiveWishVx - b.linearVelocity.x;
     const dvy = effectiveWishVy - b.linearVelocity.y;
     const dvLen = Math.hypot(dvx, dvy);
-    const maxDv = accel * dt;
-    if (dvLen > maxDv && dvLen > 1e-9) {
-      b.linearVelocity.x += (dvx / dvLen) * maxDv;
-      b.linearVelocity.y += (dvy / dvLen) * maxDv;
-    } else {
-      b.linearVelocity.x = effectiveWishVx;
-      b.linearVelocity.y = effectiveWishVy;
+    if (b.isGrounded) {
+      const scale = Math.min(1, (accel * dt) / Math.max(1e-9, dvLen));
+      b.linearVelocity.x += dvx * scale;
+      b.linearVelocity.y += dvy * scale;
     }
 
-    // 5. Jump (coyote + input buffer, exact sqrt(2 * 9.81 * jumpHeightM) impulse)
-    const jumpPressed = isDrivingMode && input.jump;
-    const jumpJustPressed = (ext.jumpJustPressed ?? false) || (jumpPressed && !b.prevJumpPressed);
-    b.prevJumpPressed = jumpPressed;
-    if (jumpJustPressed && kin.canJump && !driveCutActive) {
-      b.jumpBufferTimer = 0.09;
-    } else {
-      b.jumpBufferTimer = Math.max(0, b.jumpBufferTimer - dt);
-    }
-
-    if (b.isGrounded) b.coyoteTimer = 0.08;
-    else b.coyoteTimer = Math.max(0, b.coyoteTimer - dt);
-
-    if (b.jumpBufferTimer > 0 && b.coyoteTimer > 0 && kin.canJump) {
-      const jumpH = this.parameters.jumpHeightM > 0 ? this.parameters.jumpHeightM : 0.45;
-      b.linearVelocity.z = Math.sqrt(2 * 9.81 * jumpH);
-      b.isGrounded = false;
-      b.coyoteTimer = 0;
-      b.jumpBufferTimer = 0;
-    }
-
-    // 6. Integrate position, yaw & vertical gravity
+    // 5. Integrate position, yaw & vertical gravity
     b.position.x += b.linearVelocity.x * dt;
     b.position.y += b.linearVelocity.y * dt;
     b.yawRad = nextYaw;
 
     const floorZ = sampleArenaFloorZ(this.arenaId, b.position.x, b.position.y);
-    const wheelR = b.manifest.standingPose.wheelRadiusM;
     // Wheel-leg rest height = legHeightM + wheelRadiusM (0.14 + 0.06 = 0.20m at Low stance!)
     const targetBaseZ =
       floorZ + (hasLegs ? b.legHeightM + wheelR : b.manifest.standingPose.baseHeightM);
 
-    if (!b.isGrounded || b.linearVelocity.z > 0) {
+    // A step down beyond the suspension's travel in this tick is a ledge.
+    // Use the previous foot height so retracting the legs on a slope cannot mimic a drop.
+    const suspensionTravel = 2.5 * dt;
+    if (previousFootZ - floorZ > suspensionTravel || b.linearVelocity.z > 0) b.isGrounded = false;
+    if (!b.isGrounded) {
       b.linearVelocity.z -= 9.81 * dt;
       b.position.z += b.linearVelocity.z * dt;
       if (b.position.z <= targetBaseZ) {
@@ -962,24 +966,25 @@ export class KinematicFallbackWorld {
       }
     } else {
       const dz = targetBaseZ - b.position.z;
-      b.position.z += clamp(dz, -2.5 * dt, 2.5 * dt);
+      b.position.z += clamp(dz, -suspensionTravel, suspensionTravel);
       b.linearVelocity.z = 0;
     }
 
     this.clampToArenaBounds(b);
     b.orientation = quatFromAxisAngle(vec3(0, 0, 1), b.yawRad);
 
-    // 7. Update wheel rolling joints
+    // 6. Update wheel rolling joints
     const safeWheelR = Math.max(0.02, wheelR);
     const fwdSpeed =
       b.linearVelocity.x * Math.cos(b.yawRad) + b.linearVelocity.y * Math.sin(b.yawRad);
-    const wheelDelta = (fwdSpeed / safeWheelR) * dt;
+    if (b.isGrounded) b.wheelOmega = fwdSpeed / safeWheelR;
+    const wheelDelta = b.wheelOmega * dt;
     for (const wJoint of kin.wheelJoints) {
       b.wheelAngles[wJoint] = wrapAngleRad((b.wheelAngles[wJoint] ?? 0) + wheelDelta);
       b.joints[wJoint] = b.wheelAngles[wJoint];
     }
 
-    // 8. Update fold linkage / wheel-leg five-bar joints & gimbal joints
+    // 7. Update fold linkage / wheel-leg five-bar joints & gimbal joints
     if (b.gimbalPowered) {
       this.updateGimbalJoints(b, dt, b.wantFold || inTunnel);
     }
@@ -992,23 +997,25 @@ export class KinematicFallbackWorld {
     const relYaw = wrapAngleRad(b.gimbalWorldYawRad - b.yawRad);
     const fold = b.manifest.kinematics.fold;
     if (fold) {
+      // Input-only updates already changed the aim target. Recomputing these
+      // coupled joints here would overwrite collision-limited WASM angles in
+      // the very next render/network frame, including a rejected unfold.
+      if (dt <= 0) return;
       const moveTowardLocal = (val: number, target: number, rate: number) =>
         val + clamp(target - val, -rate * dt, rate * dt);
-      if (dt > 0) {
-        if (wantFold) {
-          b.foldSmallYawRad = moveTowardLocal(b.foldSmallYawRad, fold.yawSafeRad, fold.yawRateRadS);
-          if (Math.abs(b.foldSmallYawRad - fold.yawSafeRad) < 0.005) {
-            b.foldPitchRad = moveTowardLocal(b.foldPitchRad, fold.pitchFoldRad, fold.pitchRateRadS);
-          }
-        } else {
-          b.foldPitchRad = moveTowardLocal(b.foldPitchRad, fold.pitchStandingRad, fold.pitchRateRadS);
-          if (Math.abs(b.foldPitchRad - fold.pitchStandingRad) < 0.005) {
-            b.foldSmallYawRad = moveTowardLocal(
-              b.foldSmallYawRad,
-              fold.yawStandingRad,
-              fold.yawRateRadS,
-            );
-          }
+      if (wantFold) {
+        b.foldSmallYawRad = moveTowardLocal(b.foldSmallYawRad, fold.yawSafeRad, fold.yawRateRadS);
+        if (Math.abs(b.foldSmallYawRad - fold.yawSafeRad) < 0.005) {
+          b.foldPitchRad = moveTowardLocal(b.foldPitchRad, fold.pitchFoldRad, fold.pitchRateRadS);
+        }
+      } else {
+        b.foldPitchRad = moveTowardLocal(b.foldPitchRad, fold.pitchStandingRad, fold.pitchRateRadS);
+        if (Math.abs(b.foldPitchRad - fold.pitchStandingRad) < 0.005) {
+          b.foldSmallYawRad = moveTowardLocal(
+            b.foldSmallYawRad,
+            fold.yawStandingRad,
+            fold.yawRateRadS,
+          );
         }
       }
       b.isFolded =

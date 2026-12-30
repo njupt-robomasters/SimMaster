@@ -1,4 +1,4 @@
-#include "platform.hpp"
+#include "host.hpp"
 #include "logger.hpp"
 
 #include <cstdlib>
@@ -34,7 +34,7 @@ bool SharedFramebuffer::create(const std::string &name, uint32_t width, uint32_t
     hdr->writeBeginSeq.store(0, std::memory_order_relaxed);
     hdr->frameSeq.store(0, std::memory_order_relaxed);
     hdr->activeSlot.store(0, std::memory_order_relaxed);
-    hdr->flags.store(1u, std::memory_order_release);
+    hdr->flags.store(3u, std::memory_order_release);
 
     name_ = name;
     width_ = width;

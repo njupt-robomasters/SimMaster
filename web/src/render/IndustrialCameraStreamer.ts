@@ -7,6 +7,7 @@ import {
   type IndustrialFramePacket,
   type RenderCameraPose,
 } from '@/contracts';
+import type { ProjectileTrailRenderer } from './ProjectileTrailRenderer';
 import { mujocoCameraToThree } from './CoordinateTransform';
 
 const DEFAULT_INDUSTRIAL_CONFIG: IndustrialCameraConfig = {
@@ -893,6 +894,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
     nowMs: number,
     webGpuCapture: WebGpuOffscreenCaptureHandle | null = null,
     localRobotId?: number | null,
+    projectiles?: ProjectileTrailRenderer,
   ): void {
     if (this.disposed || !this.config.enabled || this.listeners.size === 0) return;
 
@@ -920,6 +922,7 @@ export class IndustrialCameraStreamer implements IIndustrialCameraSource {
       this.camera.updateProjectionMatrix();
     }
 
+    projectiles?.exposeTrails(this.camera.position, aimbotImaging, this.camera);
     const grading = resolveIndustrialGradingParams(aimbotImaging, this.config.exposureEv);
     const timestampNs = BigInt(Math.round(nowMs * 1_000_000));
 

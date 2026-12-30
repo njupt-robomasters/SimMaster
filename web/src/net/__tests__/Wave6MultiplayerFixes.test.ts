@@ -234,6 +234,8 @@ describe('P0-1: BroadcastChannel Same-Origin Transport & LAN WS Host/Join', () =
                 type: 'engine.welcome',
                 payload: {
                   protocolVersion: LOCAL_ENGINE_PROTOCOL_VERSION,
+                  engineApiVersion: 2,
+                  hostMode: 'standalone' as const,
                   engineVersion: APP_VERSION,
                   enginePid: 4242,
                   osPlatform: 'windows',
@@ -247,10 +249,10 @@ describe('P0-1: BroadcastChannel Same-Origin Transport & LAN WS Host/Join', () =
                     leaseEpoch: 1,
                   },
                   gpus: [],
-                  render: { available: false, running: false, shmName: '', width: 0, height: 0, backendName: '', activeGpu: '' },
+                  render: { available: false, running: false, width: 0, height: 0 },
                   sensors: {
                     enabled: false, usbipPort: 3240, usbipListening: false, cameraMode: 'uvc-mjpeg',
-                    cameraWidth: 1280, cameraHeight: 720, cameraFps: 60, cameraSource: 'threejs-stream',
+                    cameraWidth: 1280, cameraHeight: 720, cameraFps: 60,
                     cameraBandwidthMbps: 0, cdcSerialAttached: false, mid360UdpEnabled: false,
                     mid360TargetHost: '127.0.0.1', mid360TargetPort: 56301, mid360PointsPerSec: 0,
                     selectedWslDistro: '', availableWslDistros: [], lastError: null,
@@ -606,7 +608,10 @@ describe('P0-3: MultiplayerSessionBridge Live 4-Channel Gameplay Sync', () => {
     hostSession.getBallisticsEngine().clear();
     const restingPayload = {
       restingShots: {
-        contacts: [{ shooterId: 103, shotId: 501, position: { x: 0.5, y: 0.5, z: 0.01 }, firedAtMs: Date.now() }],
+        contacts: [{
+          shooterId: 103, shotId: 501, position: { x: 0.5, y: 0.5, z: 0.02125 },
+          firedAtMs: Date.now(), ammoType: AmmoType.AMMO_42MM,
+        }],
         mapId: 1,
       },
     };
@@ -615,6 +620,10 @@ describe('P0-3: MultiplayerSessionBridge Live 4-Channel Gameplay Sync', () => {
     await new Promise((r) => setTimeout(r, 40));
     const restingOnHost = hostSession.getBallisticsEngine().activeProjectiles.filter((p) => p.isResting);
     expect(restingOnHost).toHaveLength(1);
+    expect(restingOnHost[0].ammoType).toBe('42mm');
+    expect(hostSession.getBallisticsEngine().getRenderProjectiles()[0]).toMatchObject({
+      caliberMm: 42, luminous: false, isResting: true,
+    });
 
     // 5. Clean unbind on leaveRoom
     await clientMgr.leaveRoom();
@@ -968,15 +977,14 @@ describe('P1-2 & P1-3: Room Commands, Admin/TransferHost, RelayPool, Store Sync 
     expect(useAppStore.getState().currentRoom?.hasPassword).toBe(true);
     expect(previewCalls.some((c) => c.startsWith('rmuc2027_7v7:'))).toBe(true);
 
-    // Kicking guest surfaces lastError as a clean Chinese toast
+    // Explicit membership loss must stay visible until acknowledged, without a duplicate toast.
     const toastsBefore = useAppStore.getState().toastNotifications.length;
     const guestPeerId = hostMgr.getSnapshot().members.find((m) => !m.isOwner)!.peerId;
     hostMgr.kickPeer(guestPeerId);
     await new Promise((r) => setTimeout(r, 60));
 
-    const toastsAfter = useAppStore.getState().toastNotifications;
-    expect(toastsAfter.length).toBeGreaterThan(toastsBefore);
-    expect(toastsAfter[toastsAfter.length - 1].message).toContain('移出');
+    expect(useAppStore.getState().roomConnectionNotice).toEqual({ blocking: true, reason: 'kicked' });
+    expect(useAppStore.getState().toastNotifications.length).toBe(toastsBefore);
 
     await guestMgr.dispose();
     await hostMgr.dispose();
@@ -1462,6 +1470,11 @@ describe('Part A: Seat Sync, Remote Profile Hot-Swap, Topology & Non-Wiping Mid-
       { selfPeerId: 'peer-hex-abcdef1234', selfPublicId: '1000-2000-3002' },
     );
     expect(zhMigratedSelf?.message).toBe('原房主离线，你已接任代理房主');
+    expect(formatHostMigrationToastZh(
+      { ...baseEvt, kind: 'host-migrated', actingHostPublicId: baseEvt.originalHostPublicId, message: 'Owner reasserted' },
+      sampleMembers,
+      { selfPeerId: baseEvt.actingHostPeerId },
+    )).toBeNull();
 
     const zhMigratedNamed = formatHostMigrationToastZh(
       { ...baseEvt, kind: 'host-migrated', message: 'Acting host switched to peer-hex-abcdef1234' },
@@ -1520,11 +1533,16 @@ describe('Part A: Seat Sync, Remote Profile Hot-Swap, Topology & Non-Wiping Mid-
     };
     bindMultiplayerStoreSync(fakeMpForToast as never);
     const toastCountBefore = useAppStore.getState().toastNotifications.length;
+    migrationListener!({ ...baseEvt, kind: 'election-started', message: 'Election' });
+    migrationListener!({ ...baseEvt, kind: 'host-migrated', message: 'Deputy elected' });
+    expect(useAppStore.getState().toastNotifications.at(-1)?.message).toBe('已由 云台手小明 接任代理房主');
+    const originalOwner = { ...baseEvt, authorityEpoch: 3, actingHostPeerId: 'owner', actingHostPublicId: baseEvt.originalHostPublicId };
     migrationListener!({
-      ...baseEvt,
+      ...originalOwner,
       kind: 'owner-return-completed',
       message: 'Original host returned and resumed authority at epoch 3',
     });
+    migrationListener!({ ...originalOwner, kind: 'host-migrated', message: 'Owner reasserted' });
     const toastsAfter = useAppStore.getState().toastNotifications;
     expect(toastsAfter.length).toBe(toastCountBefore + 1);
     expect(toastsAfter[toastsAfter.length - 1].message).toBe('原房主已重连并恢复房主权限');

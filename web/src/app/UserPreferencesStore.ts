@@ -1,5 +1,6 @@
 import {
   DEFAULT_RENDER_QUALITY,
+  isNativeAdapterId,
   NATIVE_KEY_BINDINGS,
   MCU_BACKEND_LABELS,
   type McuBackend,
@@ -10,6 +11,7 @@ import {
   type QualityPreset,
   type RenderBackendId,
   type RenderQualityConfig,
+  type RobotAppearanceConfig,
   type RobotCncFinish,
   type RobotPlateFinish,
 } from '@/contracts';
@@ -42,7 +44,6 @@ export interface PersistedPlayerPrefs {
   sensitivity?: number;
   chassisPriority?: ChassisPriority;
   weaponPriority?: WeaponPriority;
-  muzzleSpeedMps?: number;
   uiPrefs?: PersistedPlayerUiPrefs;
 }
 
@@ -73,6 +74,7 @@ export interface PersistedAlgorithmPeripheralsPrefs {
 export interface UserPreferencesV1 {
   version: 1;
   renderQuality?: Partial<RenderQualityConfig>;
+  robotAppearance?: RobotAppearanceConfig;
   activeRenderBackendId?: RenderBackendId;
   keyBindings?: Partial<NativeKeyBindingsConfig>;
   playerPrefs?: PersistedPlayerPrefs;
@@ -86,6 +88,7 @@ export interface UserPreferencesV1 {
 
 export interface UserPreferencesPatch {
   renderQuality?: Partial<RenderQualityConfig>;
+  robotAppearance?: RobotAppearanceConfig;
   activeRenderBackendId?: RenderBackendId;
   keyBindings?: Partial<NativeKeyBindingsConfig>;
   playerPrefs?: PersistedPlayerPrefs;
@@ -212,6 +215,24 @@ function sanitizeImagingPreset(
   return hasAny ? out : undefined;
 }
 
+function sanitizeAppearance(raw: unknown): RobotAppearanceConfig | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const out: RobotAppearanceConfig = {};
+  if (
+    typeof raw.plateFinish === 'string' &&
+    VALID_PLATE_FINISHES.has(raw.plateFinish as RobotPlateFinish)
+  ) {
+    out.plateFinish = raw.plateFinish as RobotPlateFinish;
+  }
+  if (
+    typeof raw.cncFinish === 'string' &&
+    VALID_CNC_FINISHES.has(raw.cncFinish as RobotCncFinish)
+  ) {
+    out.cncFinish = raw.cncFinish as RobotCncFinish;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 function sanitizeRenderQuality(raw: unknown): Partial<RenderQualityConfig> | undefined {
   if (!isPlainObject(raw)) return undefined;
   const out: Partial<RenderQualityConfig> = {};
@@ -246,7 +267,7 @@ function sanitizeRenderQuality(raw: unknown): Partial<RenderQualityConfig> | und
   }
   if (raw.selectedAdapterId === null) {
     out.selectedAdapterId = null;
-  } else if (typeof raw.selectedAdapterId === 'string' && raw.selectedAdapterId.length <= 160) {
+  } else if (isNativeAdapterId(raw.selectedAdapterId)) {
     out.selectedAdapterId = raw.selectedAdapterId;
   }
 
@@ -264,18 +285,6 @@ function sanitizeRenderQuality(raw: unknown): Partial<RenderQualityConfig> | und
   const showOverheadHealthBars = asBoolean(raw.showOverheadHealthBars);
   if (showOverheadHealthBars !== undefined) out.showOverheadHealthBars = showOverheadHealthBars;
 
-  if (
-    typeof raw.plateFinish === 'string' &&
-    VALID_PLATE_FINISHES.has(raw.plateFinish as RobotPlateFinish)
-  ) {
-    out.plateFinish = raw.plateFinish as RobotPlateFinish;
-  }
-  if (
-    typeof raw.cncFinish === 'string' &&
-    VALID_CNC_FINISHES.has(raw.cncFinish as RobotCncFinish)
-  ) {
-    out.cncFinish = raw.cncFinish as RobotCncFinish;
-  }
   const cameraFovDeg = clampInt(raw.cameraFovDeg, 45, 105);
   if (cameraFovDeg !== undefined) out.cameraFovDeg = cameraFovDeg;
 
@@ -332,8 +341,6 @@ function sanitizePlayerPrefs(raw: unknown): PersistedPlayerPrefs | undefined {
   ) {
     out.weaponPriority = raw.weaponPriority as WeaponPriority;
   }
-  const muzzleSpeedMps = clampFinite(raw.muzzleSpeedMps, 10, 35);
-  if (muzzleSpeedMps !== undefined) out.muzzleSpeedMps = muzzleSpeedMps;
   const uiPrefs = sanitizePlayerUiPrefs(raw.uiPrefs);
   if (uiPrefs) out.uiPrefs = uiPrefs;
   return Object.keys(out).length > 0 ? out : undefined;
@@ -367,6 +374,10 @@ function sanitizeDirectControlParams(raw: unknown): Partial<RobotParameters> | u
   if (fireRate !== undefined) out.directControlFireRateHz = fireRate;
   const speedRange = clampFinite(raw.projectileSpeedRangeMps, 0, 5);
   if (speedRange !== undefined) out.projectileSpeedRangeMps = speedRange;
+  const heavyMuzzleSpeed = clampFinite(raw.heavyMuzzleSpeedMps, 10, 35);
+  if (heavyMuzzleSpeed !== undefined) out.heavyMuzzleSpeedMps = heavyMuzzleSpeed;
+  const heavySpeedRange = clampFinite(raw.heavySpeedRangeMps, 0, 5);
+  if (heavySpeedRange !== undefined) out.heavySpeedRangeMps = heavySpeedRange;
   const dispersion = clampFinite(raw.dispersionDistanceM, 0, 20);
   if (dispersion !== undefined) out.dispersionDistanceM = dispersion;
 
@@ -455,10 +466,12 @@ function sanitizePreferencesRecord(raw: unknown): UserPreferencesV1 {
   const out: UserPreferencesV1 = { version: 1 };
   if (!isPlainObject(raw)) return out;
 
+  const appearance = sanitizeAppearance(raw.robotAppearance);
+  if (appearance) out.robotAppearance = appearance;
   const renderQuality = sanitizeRenderQuality(raw.renderQuality);
   if (renderQuality) out.renderQuality = renderQuality;
 
-  const rawBackendId = raw.activeRenderBackendId === 'simrender-shm' ? 'render-shm' : raw.activeRenderBackendId;
+  const rawBackendId = raw.activeRenderBackendId;
   if (
     typeof rawBackendId === 'string' &&
     VALID_RENDER_BACKENDS.has(rawBackendId as RenderBackendId)
@@ -522,6 +535,7 @@ export function patchUserPreferences(
   const current = readUserPreferences(storage);
   const mergedRaw: UserPreferencesV1 = {
     version: 1,
+    robotAppearance: { ...current.robotAppearance, ...patch.robotAppearance },
     ...(current.renderQuality || patch.renderQuality
       ? {
           renderQuality: {
