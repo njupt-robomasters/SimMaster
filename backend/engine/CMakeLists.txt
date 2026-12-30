@@ -13,12 +13,15 @@ find_package(Threads REQUIRED)
 add_library(http STATIC "${ENGINE_DEPS}/civetweb/src/civetweb.c")
 target_include_directories(http PUBLIC "${ENGINE_DEPS}/civetweb/include")
 target_compile_definitions(http PRIVATE NO_SSL NO_CGI NO_FILES NO_CACHING USE_WEBSOCKET SOCKET_TIMEOUT_QUANTUM=100)
-add_subdirectory("${ENGINE_DEPS}/miniz" miniz EXCLUDE_FROM_ALL)
-if(MSVC)
-    # miniz forces /Zi even in Release. Embed debug data per object so parallel
-    # compiler processes never depend on a shared writable PDB.
-    target_compile_options(miniz PRIVATE /Z7)
-endif()
+# Build the ZIP library with the same compiler flags as the other static libraries.
+# Upstream forces a common MSVC debug database even in cached Release builds.
+set(miniz_dir "${ENGINE_DEPS}/miniz")
+add_library(miniz STATIC "${miniz_dir}/miniz.c" "${miniz_dir}/miniz_tinfl.c"
+                         "${miniz_dir}/miniz_tdef.c" "${miniz_dir}/miniz_zip.c")
+include(GenerateExportHeader)
+generate_export_header(miniz)
+target_include_directories(miniz PUBLIC "${miniz_dir}" "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_definitions(miniz PUBLIC MINIZ_STATIC_DEFINE)
 add_library(xml STATIC "${ENGINE_DEPS}/pugixml/src/pugixml.cpp")
 target_include_directories(xml PUBLIC "${ENGINE_DEPS}/pugixml/src")
 find_library(TURBOJPEG NAMES turbojpeg-static turbojpeg PATHS "${JPEG_BUILD}" NO_DEFAULT_PATH REQUIRED)

@@ -363,7 +363,7 @@
 
 ### Windows 构建环境的归档工具
 - Git Bash 和 MSYS2 会把 GNU tar 放在 PATH 前面。解压带盘符的绝对路径或 ZIP 时固定使用 System32 的 tar.exe。复验应从 Git Bash 启动 Node，覆盖 MuJoCo ZIP 和源码 tar.gz 两种输入。
-- Windows 多进程编译遇 C1041 时检查第三方项目追加的 /Zi。miniz 在 Release 也启用了共享 PDB，sccache 加 /FS 时仍可能争写。对该目标使用 /Z7 将调试信息写进各自的目标文件。
+- Windows 多进程编译遇 C1041 时检查第三方项目追加的 /Zi。miniz 在 Release 也启用了共享 PDB，追加 /Z7 后 sccache 还会尝试打包缺失的 PDB。将 ZIP 读写源文件按引擎的静态库规则编译，检查最终编译命令和缓存写入。
 
 ### 同时渲染主视口和工业相机
 - 分开记录主视口绘制和 MVS、V4L2 实收。两路均启用时，积压的主画面读回会让相机在旧位姿上等待。采集期间检测上一张主画面的 GPU 完成状态，合并未提交的场景更新，优先提交定时曝光，并检查光追、反射、阴影和 MSAA 的实际档位。
