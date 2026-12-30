@@ -31,9 +31,9 @@ public sealed class McuSimulation : IDisposable
     private Vt13State radio, held, pending, tapped;
     public Vt13State LastRemote => snapshot?.RadioFrame ?? default;
     public string Backend { get; }
-    // Preserve the simulation clock across slower WS publishing and render cadences.
+    // Preserve the simulation clock across slower WS publishing, GC/JIT stalls, and render cadences (2s at 100 Hz).
     private readonly Channel<McuScopeFrame> scopeFrames = Channel.CreateBounded<McuScopeFrame>(
-        new BoundedChannelOptions(50) { FullMode = BoundedChannelFullMode.DropOldest, SingleWriter = true, SingleReader = true });
+        new BoundedChannelOptions(200) { FullMode = BoundedChannelFullMode.DropOldest, SingleWriter = true, SingleReader = true });
     public ChannelReader<McuScopeFrame> ScopeFrames => scopeFrames.Reader;
     private volatile McuInputs inputs;
     private volatile McuSnapshot? snapshot;

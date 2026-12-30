@@ -184,7 +184,24 @@ export async function verifyEngineArchive(archive, { rid, spec }, sources) {
     assert.match(invoke(path.join(target, SUPPORTED_RIDS[rid].binaryName),
       ['--headless', '--mute-audio', '--no-activate', '--help'], options), /--headless/);
     await verifyHost(path.join(target, spec.engineBin), options);
-    assert.deepEqual(await fs.readdir(profile), [], 'Package wrote into the user profile');
+    const leakedFiles = [];
+    const walkProfile = async (dir, prefix = '') => {
+      for (const item of await fs.readdir(dir, { withFileTypes: true })) {
+        const rel = prefix ? prefix + '/' + item.name : item.name;
+        if (item.isDirectory()) {
+          await walkProfile(path.join(dir, item.name), rel);
+        } else {
+          // Real Windows GPU drivers (NVIDIA/AMD/Intel D3D12) write hardware shader caches into
+          // USERPROFILE\AppData\Local[Low]\<Vendor>\DXCache during adapter probing. Ignore only
+          // those OS GPU driver cache files; fail closed on any app/runtime file in profile.
+          const isWindowsGpuDriverCache = process.platform === 'win32' &&
+            /^appdata\/(?:local|locallow)\/(?:nvidia\/(?:dxcache|glcache)|amd\/dxcache|intel\/shadercache|d3dscache)\//i.test(rel);
+          if (!isWindowsGpuDriverCache) leakedFiles.push(rel);
+        }
+      }
+    };
+    await walkProfile(profile);
+    assert.deepEqual(leakedFiles, [], 'Package wrote into the user profile');
     assert.deepEqual((await fs.readdir(target)).filter(file => !initial.includes(file)), ['user_data']);
     await fs.access(path.join(target, 'user_data', 'logs'));
     console.log('[package-engine] Cold start under 中文 空格 passed. The user profile stayed empty.');
