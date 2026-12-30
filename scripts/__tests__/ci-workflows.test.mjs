@@ -4,7 +4,6 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { execFileSync } from 'node:child_process';
 import { delimiter, join, resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
-import { prepareBenchAssembly } from '../mcu-lab.mjs';
 
 const directory = join(import.meta.dirname, '..', '..', '.github', 'workflows');
 const workflows = Object.fromEntries(readdirSync(directory).filter(f => /\.ya?ml$/.test(f)).map(name =>
@@ -39,25 +38,29 @@ test('Web, Engine and render each have one build site, and all consumers reuse c
     assert.equal(caller.match(/uses: .*\/_build-native.yml/g)?.length, 1);
   }
   const all = Object.values(workflows).join('\n');
-  for (const command of ['node scripts/ci-check.mjs --profile web', 'node scripts/build-engine.mjs', 'node scripts/build-render.mjs']) {
+  for (const command of ['node scripts/ci-check.mjs --only web-tsc,web-build', 'node scripts/build-engine.mjs', 'node scripts/build-render.mjs']) {
     assert.equal(all.split(command).length - 1, 1, command);
   }
-  assert.doesNotMatch(all, /pnpm .*@simmaster\/web (?:run )?build|dotnet (?:build|publish)/);
+  assert.doesNotMatch(all, /pnpm .*@simmaster\/web (?:run )?build/);
   for (const consumer of [native, preview, release]) {
     assert.match(consumer, /uses: actions\/download-artifact@[^\n]+\n\s+with:\n\s+name: web-build/);
     assert.match(consumer, /node scripts\/package-desktop\.mjs --require-built/);
   }
   assert.match(web, /uses: actions\/upload-artifact@[^\n]+\n\s+with:\n\s+name: web-build/);
-  assert.match(native, /dotnet test .* --no-build --runtime \$env:RID --filter Category=DualMcu /);
-  assert.match(native, /\$counts\.passed -lt 4 -or \$counts\.total -ne \$counts\.passed/);
-  assert.match(native, /node scripts\/bench-mcu\.mjs --no-build /);
+  assert.match(native, /node scripts\/build-engine.mjs .*--test/);
+  assert.match(native, /sccache-action/);
+  for (const workflow of [web, native]) {
+    for (const step of workflow.split('\n      - ').slice(1)) {
+      if (step.includes('\n        run:')) assert.match(step, /timeout-minutes: \d+/, step.split('\n')[0]);
+    }
+  }
   assert.match(native, /node scripts\/package-engine\.mjs/);
   assert.match(native, /node scripts\/package-qemu-source\.mjs/);
-  assert.match(native, /python scripts\/ci\/verify-packages.py/);
-  assert.deepEqual([...native.matchAll(/^          - rid: (\S+)/gm)].map(m => m[1]), ['win-x64', 'linux-x64', 'osx-arm64']);
+  assert.match(native, /scripts\/ci\/verify-packages.py/);
+  assert.deepEqual([...native.matchAll(/^          - rid: (\S+)/gm)].map(m => m[1]), ['windows-x64', 'linux-x64', 'macos-arm64']);
   assert.match(native, /lipo .* -verify_arch arm64/);
   assert.match(native, /node scripts\/build-render.mjs .*--test/);
-  assert.equal(native.match(/node scripts\/ci\/linux-render.mjs/g)?.length, 2);
+  assert.equal(native.match(/node scripts\/ci\/linux-render.mjs/g)?.length, 1);
 });
 
 function embeddedScript(job) {
@@ -161,19 +164,4 @@ test('local render verification also runs the native CTest suite in one build', 
   writeFileSync(join(scripts, 'build-render.mjs'), 'console.log("renderer flags", ...process.argv.slice(2))');
   const result = execFileSync(process.execPath, [cli, 'render'], { encoding: 'utf8' });
   assert.equal(result.match(/renderer flags --configuration Release --test/g)?.length, 1);
-});
-
-test('a packaged MCU check reuses the solution output and fails closed if it is missing', async t => {
-  mkdirSync('tmp/ci', { recursive: true });
-  const repo = mkdtempSync(resolve('tmp/ci/bench-'));
-  t.after(() => rmSync(repo, { recursive: true, force: true }));
-  const settings = { values: { 'no-build': true }, rid: 'win-x64', dotnet: join(repo, 'unused'), out: repo };
-  const output = join(repo, 'build', 'backend', settings.rid, 'bin', 'SimMaster.Mcu.Bench', 'release');
-  mkdirSync(output, { recursive: true });
-  const file = join(output, 'SimMaster.Mcu.Bench.dll');
-  await assert.rejects(prepareBenchAssembly(settings, repo), /Missing MCU bench assembly/);
-  writeFileSync(file, '');
-  await assert.rejects(prepareBenchAssembly(settings, repo), /Missing MCU bench assembly/);
-  writeFileSync(file, 'fixture');
-  assert.equal(await prepareBenchAssembly(settings, repo), file);
 });

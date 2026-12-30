@@ -1,7 +1,7 @@
 import type { EngineRenderConfigurePayload, RenderStatus } from '@/contracts';
 import type { SimMasterDesktopBridge } from '@/contracts/DesktopBridge';
 
-export type NativeRenderWarning = 'adapter' | 'ray' | 'shm';
+export type NativeRenderWarning = 'adapter' | 'ray' | 'shm' | 'video';
 
 /** One host binding per canvas. Only the runtime knows about leases, assets and the app store. */
 export interface NativeRenderHost {

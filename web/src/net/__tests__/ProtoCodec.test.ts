@@ -32,7 +32,7 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     }
   });
 
-  it('keeps measured shots and spectator alerts on the same side of 16.5 m/s in C# and TS', () => {
+  it('keeps measured shots and spectator alerts on the same side of 16.5 m/s on the wire', () => {
     const muzzleVel = { x: 16.377011502081814, y: 2.0108441661849334 };
     const shot = Uint8Array.from('BA011D2A120940A867D38360304011F5EE587735160040510000000000803040'.match(/../g)!, pair => parseInt(pair, 16));
     expect(encodeEnvelope({ fireShot: { muzzleVel, measuredSpeedMps: 16.5 } })).toEqual(shot);
@@ -44,7 +44,7 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     expect(decodeEnvelope(sight).sightState?.muzzleSpeed).toBe(16.5000001);
   });
 
-  it('shares the sparse terrain checkpoint and distinct buff origins with C#', () => {
+  it('shares the sparse terrain checkpoint and distinct buff origins across clients', () => {
     const terrain = { awards: 9, lastCard: -34, startCard: 33, elapsed: 0.625, middle: true, roadCooldown: 11.25 };
     const matchTick = {
       robots: [{ robotId: 103, terrain }],
@@ -55,7 +55,7 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     expect(decodeEnvelope(bytes).matchTick).toMatchObject(matchTick);
   });
 
-  it('shares credited tiers, sentry minutes, XP tenths and the next cooling step with C#', () => {
+  it('shares credited tiers, sentry minutes, XP tenths and the next cooling step across clients', () => {
     const matchTick = {
       robots: [{ robotId: 7, experienceTenths: 7, sentryMinutesCollected: 3 }],
       red: { compensationSteps: 2 }, blue: { compensationSteps: 1 }, heatAccumulator: 0.0625,
@@ -72,7 +72,7 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     expect(decodeEnvelope(bytes).matchTick?.robots?.[0]).toMatchObject(robot);
   });
 
-  it('shares the 42 mm calibration with C# independently of 17 mm values', () => {
+  it('shares the 42 mm calibration across clients independently of 17 mm values', () => {
     const payload = { updateConfig: { robotParameters: { heavyMuzzleSpeedMps: 16.5001, heavySpeedRangeMps: 0.2 } } };
     const bytes = Uint8Array.from('BA02165A14A901C7BAB88D06803040B1019A9999999999C93F'.match(/../g)!, pair => parseInt(pair, 16));
     expect(Array.from(encodeEnvelope(payload))).toEqual(Array.from(bytes));
@@ -88,7 +88,7 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     expect(decodeEnvelope(bytes)).toMatchObject(payload);
   });
 
-  it('matches the C# NAT vectors on Ch3, including a hello without a measurement', () => {
+  it('matches the NAT reference vectors on Ch3, including a hello without a measurement', () => {
     const vectors: [string, NetEnvelopePayload][] = [
       ['0A0E0A06302E31332E304204636F6E65', { helloReq: { appVersion: APP_VERSION, natType: 'cone' } }],
       ['5A0E520C82010973796D6D6574726963', { roomMeta: { members: [{ natType: 'symmetric' }] } }],

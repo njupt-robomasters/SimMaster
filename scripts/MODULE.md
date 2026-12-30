@@ -4,18 +4,19 @@
 
 ## 关键入口文件
 - `ci-check.mjs`：本地与 GitHub Actions 共用的 CI 门禁编排器，支持 `web`/`engine`/`render`/`all` 档位、`--fast`、`--with-render` 与 `--only`。Web 已通过 tsc 时复用结果直接运行 Vite。
-- `doctor.mjs`：只读工具链体检脚本（`./SimMaster.sh doctor` / `.\SimMaster.ps1 doctor`），报告 Node/pnpm/`.NET 8`/Renode/QEMU/MuJoCo/Python/CMake 与当前机器可开发范围。
+- `doctor.mjs`：只读工具链体检脚本（`./SimMaster.sh doctor` / `.\SimMaster.ps1 doctor`），报告 Node/pnpm/C++20/QEMU/MuJoCo/Python/CMake 与当前机器可开发范围。
 - `gen-proto.mjs`：由 `proto/*.proto` 生成前端运行时描述符 `web/src/contracts/proto-descriptor.json`（`pnpm run proto:gen`）。
 - `assets/build-assets.mjs`、`assets/asset-pipeline.config.json`、`assets/webp_worker.py`：声明式共享资产压缩管线（Meshopt 14-bit + WebP，合并可选 `assets/nir905-materials.json` 标定，强制单文件 `< 25 MiB` 并生成 SHA-256 `assets/manifest.json`）。
-- `build-engine.mjs`：按 RID 隔离构建、测试与发布 `.NET 8 SimMaster.Engine` 至 `build/backend/<rid>/publish/`，并可选联动原生 `render` 构建。
-- `build-render.mjs`：跨平台 CMake/Ninja 原生 C++17 `render`（`backend/render/CMakeLists.txt`）构建编排器，按 `win-x64`（D3D12）/ `linux-x64`（Vulkan）/ `osx-arm64`（Metal）输出至 `build/render/<rid>/`，`--test` 同步运行 CTest。
+- `build-engine.mjs`：按 RID 隔离构建、测试与发布 `SimMaster.Engine` 至 `build/engine/<rid>/engine/`，并可选联动原生 `render` 构建。
+- `build-render.mjs`：跨平台 CMake/Ninja 原生 C++17 `render`（`backend/render/CMakeLists.txt`）构建编排器，按 `windows-x64`（D3D12）/ `linux-x64`（Vulkan）/ `macos-arm64`（Metal）输出至 `build/render/<rid>/`，`--test` 同步运行 CTest。
 - `preview-server.mjs`：提供兼容非 HTTPS 局域网 IP 的静态预览服（默认端口 `8080`，冲突顺延 `8081..8089`，按 `--dir` / `build/web/` / 最新 `release/unpacked/SimMaster-*-web/` 自动解析，含 `/assets/*` 根资产回退与 `/__health` 探针）。
 - `build-qemu.mjs` 按 RID 编译 ARM 系统模拟器，`build-rmpp.mjs` 从独立工作树构建两种裁判协议的 ELF。`package-qemu-source.mjs` 校验桌面端及独立引擎的 NOTICE，生成对应的 `SimMaster-<ver>-<rid>-qemu-source.zip`。
-- `bench-mcu.mjs` 与 `verify-mcu-*.mjs` 使用独立进程、临时配置和回环端口。CI 用 `bench-mcu.mjs --no-build` 复用解决方案中的 Release 产物。详见 [HIL 验收](../docs/specs/MCU-BENCHMARK.md)。
-- `package-desktop.mjs` 暂存至 `build/desktop/`。CI 使用 `--require-built` 校验并复用已构建 Web 和运行时，叠加 `--web-only --skip-zip` 生成 Pages 目录。
+- `bench-mcu.mjs` 与 `verify-mcu-*.mjs` 使用独立进程、临时配置和回环端口。本机基准通过生产 WS、USB/IP 和示波器访问真机固件。详见 [HIL 验收](../docs/specs/MCU-BENCHMARK.md)。
+- `package-desktop.mjs` 暂存至 `build/desktop/<platform>/`。CI 使用 `--require-built` 校验并复用已构建 Web 和运行时，叠加 `--web-only --skip-zip` 生成 Pages 目录。
+- `engine-deps.mjs` 验证原生依赖。`engine-contract.mjs`、`engine-hil.mjs`、`engine-usb.mjs` 与 `engine-lidar.mjs` 验证可执行文件的协议。`release-archive.mjs` 统一版本、ZIP、校验清单与解压目录，`stamp-pe.py` 校验 Windows PE 的图标和版本。
 - `package-engine.mjs --rid <rid> --version <ver>` 复用完整 Engine、render、QEMU 产物，生成 `SimMaster-Engine-<ver>-<rid>.zip`。`verify-engine-package.mjs` 解压到含中文和空格的临时路径冷启动验收。
-- 桌面和引擎包共用 `release/unpacked/` 与 `release/dist/`，保留完整便携 Renode。ZIP 用 DEFLATE 6，`assets/audio/` 原样存储。
-- `verify-e2e.mjs`、`visual-parity-audit.mjs`、`stitch-parity-sheets.py`：用 `build/web` 与 `build/backend/<rid>` 产物运行静音无头 Chrome 和 `verify-e2e-engine.mjs`。回环随机端口验证主控交接、相机、LAN 隔离和日志，逐张核查 `tmp/verify/run-*`。
+- 桌面和引擎包共用 `release/unpacked/` 与 `release/dist/`，按文件摘要比对同源引擎。ZIP 用 DEFLATE 6，`assets/audio/` 原样存储。
+- `verify-e2e.mjs`、`visual-parity-audit.mjs`、`stitch-parity-sheets.py`：用 `build/web` 与 `build/engine/<rid>/engine` 产物运行静音无头 Chrome 和 `verify-e2e-engine.mjs`。回环随机端口验证主控交接、相机、LAN 隔离和日志，逐张核查 `tmp/verify/run-*`。
 - `__tests__/launcher-naming.test.mjs`、`__tests__/package-slim.test.mjs`：启动脚本命名与发布包精简/零泄漏回归测试。
 
 ## CI 与发布
@@ -28,8 +29,8 @@
 ## 契约与不变量
 - 顶层入口 `SimMaster.ps1` 与 `SimMaster.sh` 必须保持子命令、位置参数（`setup` / `build` / `test` / `ci` / `doctor`）及菜单编号 1:1 行为一致，变更须同步更新双方并跑过 `__tests__/launcher-naming.test.mjs`。
 - `setup` 为纯 CLI 命令，无参数时仅打印使用引导并退出，不做交互式安装，也不擅自默认装全量工具链。
-- `package-desktop.mjs` 在发布前检查仓库构建脚本零泄漏。OpenOCD、Renode 脚本与运行时所需的 `usbip_attach.py` 随包保留。
+- `package-desktop.mjs` 在发布前检查仓库构建脚本零泄漏。OpenOCD 脚本与运行时所需的 `usbip_attach.py` 随包保留。
 
 ## 依赖边界
-- **运行环境**：Node.js 22+（ESM）、Python 3.10+（Pillow 用于 `assets/webp_worker.py` / 拼图）、`.NET 8 SDK`。
+- **运行环境**：Node.js 22+（ESM）、Python 3.10+（Pillow 用于 `assets/webp_worker.py` / 拼图）、C++20、CMake 和 Ninja。
 - **禁止被引用**：`web/`、`desktop/`、`backend/` 生产代码不得导入本目录任何文件。

@@ -5,14 +5,14 @@ import { test } from 'node:test';
 import { checkQemuBuildPath, qemuPlan } from '../build-qemu.mjs';
 import { boards, elfImage, native, probe, u32 } from './qemu-harness.mjs';
 
-for (const rid of ['osx-arm64', 'linux-x64', 'win-x64']) {
+for (const rid of ['macos-arm64', 'linux-x64', 'windows-x64']) {
   test('minimal native QEMU build for ' + rid, () => {
     const plan = qemuPlan(rid);
-    const base = rid === 'win-x64' ? 'C:/work' : '/work';
+    const base = rid === 'windows-x64' ? 'C:/work' : '/work';
     checkQemuBuildPath(base + '/单片机', rid);
     assert.throws(() => checkQemuBuildPath(base + '/source build', rid), /spaces or colons/);
     assert.throws(() => checkQemuBuildPath(base + '/source:build', rid), /spaces or colons/);
-    assert.equal(plan.exe, rid === 'win-x64' ? 'qemu-system-arm.exe' : 'qemu-system-arm');
+    assert.equal(plan.exe, rid === 'windows-x64' ? 'qemu-system-arm.exe' : 'qemu-system-arm');
     assert.ok(plan.output.endsWith(path.join('build', 'qemu', rid)));
     assert.deepEqual(plan.configure.filter(k => k.startsWith('--target-list=')), ['--target-list=arm-softmmu']);
     for (const flag of ['--enable-tcg', '--without-default-devices', '--disable-plugins']) {

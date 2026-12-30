@@ -4,26 +4,25 @@ import type { PreparedArena, PrewarmableBackend } from './runtime/prepareViewpor
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import {
   type ArenaId, type CameraMode, type ControlSource, type HostMigrationSnapshot, type IRenderBackend,
-  type MatchSnapshot, type QuatTuple, type RenderBackendId, type RenderCameraPose, type RenderFrameState, type RenderQualityConfig, type RoomDirectoryEntry, type RoomMemberView,
+  type MatchSnapshot, type RenderBackendId, type RenderCameraPose, type RenderFrameState, type RenderQualityConfig, type RoomDirectoryEntry, type RoomMemberView,
   type SimPerformanceStats, type TeamSide, type Vec3Tuple, type VenueId,
 } from '@/contracts';
 import { GameplaySfxController } from '@/audio';
 import type { InputAdapter, RobotInputCapabilities } from '@/input';
 import { offlineLogger } from '@/logging';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
-import type { McuHilPosePayload, McuHilStatusPayload, Mid360FrameBatch, Mid360FramePoint } from '@/net';
+import type { McuHilPosePayload, McuHilStatusPayload } from '@/net';
 import {
   createRenderBackendAsync,
   type RenderBackendFactoryOptions,
 } from '@/render/RenderBackendRegistry';
 import { packSmicFrameInto } from '@/render/SmicPacker';
 import {
-  computeMenuOrbitPose, getArenaPlayableBounds, RobotManifestRegistry, sampleArenaFloorZ,
+  computeMenuOrbitPose, RobotManifestRegistry,
   yawFromQuat as yawFromQuatZUp,
   type AutoAimMode, type ChassisPriority, type ControlInputSink, type WeaponPriority,
 } from '@/sim';
-import { Mid360ReflectivityModel } from '@/sim/sensors/Mid360ReflectivityModel';
-import { selectSessionMcuBackend, useAppStore, type AppScreen, type RobotCatalogEntry } from '@/store';
+import { useAppStore, type AppScreen, type RobotCatalogEntry } from '@/store';
 import { waitOneAnimationFrame } from './runtime/bundleCatalogResolver';
 import { McuScopeBuffer, collectScopeSamples } from './runtime/ScopeSamples';
 import { getDesktopBridge } from './PlatformShellAdapter';
@@ -114,7 +113,7 @@ export interface ViewportIndustrialCameraConfig {
 }
 
 /**
- * Clamps industrial camera capture dimensions to even `64..1920` and FPS to `10..120`
+ * Clamps industrial camera capture dimensions to even `64..1920` and FPS to `10..240`
  * for Three.js offscreen capture parity with GenICam / UVC negotiated settings.
  */
 export function normalizeIndustrialCameraConfig(
@@ -125,7 +124,7 @@ export function normalizeIndustrialCameraConfig(
   const width = Math.max(64, Math.min(1920, rawW)) & ~1;
   const height = Math.max(64, Math.min(1920, rawH)) & ~1;
   const rawFps = Number.isFinite(cfg.targetFps) && cfg.targetFps > 0 ? cfg.targetFps : 30;
-  const targetFps = Math.max(10, Math.min(120, Math.round(rawFps)));
+  const targetFps = Math.max(10, Math.min(240, Math.round(rawFps)));
   const exposureEv = Number.isFinite(cfg.exposureEv) ? cfg.exposureEv : -3.0;
   return {
     enabled: Boolean(cfg.enabled),
@@ -161,7 +160,7 @@ export function resolveIndustrialCameraConfigFromState(
       ? live.frameRate
       : st.sensorsStatus.cameraFps || 30;
   return normalizeIndustrialCameraConfig({
-    enabled: Boolean(st.capabilities.localEngineConnected && st.lease.isSelfActiveController && st.sensorsStatus.enabled),
+    enabled: Boolean(st.capabilities.localEngineConnected && st.lease.isSelfActiveController && st.sensorsStatus.enabled && live?.streaming === true),
     width,
     height,
     targetFps,
@@ -285,28 +284,6 @@ export function buildMenuOrbitFrame(
   };
 }
 
-const MID360_SCAN_INTERVAL_MS = 100; // 10 Hz lightweight scan+IMU feed
-const MID360_RAYS_PER_SCAN = 96; // Exact Livox single-UDP-packet point batch
-const MID360_MOUNT_HEIGHT_M = 0.28;
-
-function rotateVecByQuat(v: Vec3Tuple, q: QuatTuple): Vec3Tuple {
-  const tx = 2 * (q.y * v.z - q.z * v.y);
-  const ty = 2 * (q.z * v.x - q.x * v.z);
-  const tz = 2 * (q.x * v.y - q.y * v.x);
-  return {
-    x: v.x + q.w * tx + (q.y * tz - q.z * ty),
-    y: v.y + q.w * ty + (q.z * tx - q.x * tz),
-    z: v.z + q.w * tz + (q.x * ty - q.y * tx),
-  };
-}
-
-function invertUnitQuat(q: QuatTuple): QuatTuple {
-  const normSq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
-  if (!Number.isFinite(normSq) || normSq < 1e-8) return { x: 0, y: 0, z: 0, w: 1 };
-  const inv = 1 / normSq;
-  return { x: -q.x * inv, y: -q.y * inv, z: -q.z * inv, w: q.w * inv };
-}
-
 /**
  * Computes incoming hit azimuth relative to the local robot's gimbal heading in
  * `OfficialHitFeedbackOverlay` convention (`0 = front/top`, `+pi/2 = right`, `pi = back`, `-pi/2 = left`),
@@ -334,173 +311,6 @@ export function computeIncomingHitRelativeAngleRad(params: {
   const forwardDot = dx * Math.cos(yaw) + dy * Math.sin(yaw);
   const rightDot = dx * Math.sin(yaw) - dy * Math.cos(yaw);
   return Math.atan2(rightDot, forwardDot);
-}
-
-/**
- * Generates a lightweight Livox MID-360 96-ray sensor-local point cloud + IMU batch
- * using `Mid360ReflectivityModel` (905 nm reflectivity + Livox tag bits).
- */
-export function generateMid360ScanBatch(params: {
-  arenaId: ArenaId;
-  robotId: number;
-  sensorOriginWorld: Vec3Tuple;
-  orientation: QuatTuple;
-  linearVelocity: Vec3Tuple;
-  angularVelocity: Vec3Tuple;
-  prevLinearVelocity: Vec3Tuple | null;
-  dtSec: number;
-  otherRobots: ReadonlyArray<{ robotId: number; position: Vec3Tuple }>;
-  seq: number;
-  timestampNs: bigint;
-  model: Mid360ReflectivityModel;
-}): Mid360FrameBatch {
-  const { arenaId, sensorOriginWorld: o, orientation, otherRobots, seq, timestampNs, model } = params;
-  const bounds = getArenaPlayableBounds(arenaId);
-  const floorZ = sampleArenaFloorZ(arenaId, o.x, o.y);
-  const qInv = invertUnitQuat(orientation);
-  const points: Mid360FramePoint[] = [];
-
-  const azOffset = (seq * 0.37) % (Math.PI * 2);
-  const minElevRad = (-7 * Math.PI) / 180;
-  const maxElevRad = (52 * Math.PI) / 180;
-
-  for (let i = 0; i < MID360_RAYS_PER_SCAN; i++) {
-    const frac = i / MID360_RAYS_PER_SCAN;
-    const az = azOffset + frac * Math.PI * 2;
-    // Non-repetitive rose-like elevation modulation across -7°..+52° MID-360 vertical FoV
-    const elevT = 0.5 + 0.5 * Math.sin(frac * Math.PI * 6 + seq * 0.53);
-    const elev = minElevRad + elevT * (maxElevRad - minElevRad);
-    const cosE = Math.cos(elev);
-    const dx = cosE * Math.cos(az);
-    const dy = cosE * Math.sin(az);
-    const dz = Math.sin(elev);
-
-    let bestDist = Infinity;
-    let bestNormal: Vec3Tuple = { x: 0, y: 0, z: 1 };
-    let bestMaterial: 'arena_pvc_floor' | 'concrete_wall' | 'acrylic_fence' | 'anodized_black_aluminum' = 'concrete_wall';
-
-    // 1. Arena floor plane
-    if (dz < -1e-4) {
-      const t = (floorZ - o.z) / dz;
-      if (t >= 0.15 && t < bestDist) {
-        const hx = o.x + dx * t;
-        const hy = o.y + dy * t;
-        if (
-          bounds.isInfinite ||
-          (hx >= bounds.minX - 0.05 &&
-            hx <= bounds.maxX + 0.05 &&
-            hy >= bounds.minY - 0.05 &&
-            hy <= bounds.maxY + 0.05)
-        ) {
-          bestDist = t;
-          bestNormal = { x: 0, y: 0, z: 1 };
-          bestMaterial = 'arena_pvc_floor';
-        }
-      }
-    }
-
-    // 2. Arena perimeter walls (minX/maxX, minY/maxY up to 1.8m wall/fence height on bounded arenas)
-    if (!bounds.isInfinite && Math.abs(dx) > 1e-4) {
-      const targetX = dx > 0 ? bounds.maxX : bounds.minX;
-      const t = (targetX - o.x) / dx;
-      if (t >= 0.15 && t < bestDist) {
-        const hy = o.y + dy * t;
-        const hz = o.z + dz * t;
-        if (hy >= bounds.minY - 0.05 && hy <= bounds.maxY + 0.05 && hz >= floorZ - 0.05 && hz <= floorZ + 1.8) {
-          bestDist = t;
-          bestNormal = { x: dx > 0 ? -1 : 1, y: 0, z: 0 };
-          bestMaterial = hz > floorZ + 0.8 ? 'acrylic_fence' : 'concrete_wall';
-        }
-      }
-    }
-    if (!bounds.isInfinite && Math.abs(dy) > 1e-4) {
-      const targetY = dy > 0 ? bounds.maxY : bounds.minY;
-      const t = (targetY - o.y) / dy;
-      if (t >= 0.15 && t < bestDist) {
-        const hx = o.x + dx * t;
-        const hz = o.z + dz * t;
-        if (hx >= bounds.minX - 0.05 && hx <= bounds.maxX + 0.05 && hz >= floorZ - 0.05 && hz <= floorZ + 1.8) {
-          bestDist = t;
-          bestNormal = { x: 0, y: dy > 0 ? -1 : 1, z: 0 };
-          bestMaterial = hz > floorZ + 0.8 ? 'acrylic_fence' : 'concrete_wall';
-        }
-      }
-    }
-
-    // 3. Other robots as bounding spheres (radius 0.36m)
-    for (const other of otherRobots) {
-      if (other.robotId === params.robotId) continue;
-      const cx = other.position.x - o.x;
-      const cy = other.position.y - o.y;
-      const cz = other.position.z + 0.22 - o.z;
-      const proj = cx * dx + cy * dy + cz * dz;
-      if (proj <= 0.1) continue;
-      const perpSq = cx * cx + cy * cy + cz * cz - proj * proj;
-      const rSq = 0.36 * 0.36;
-      if (perpSq >= rSq) continue;
-      const t = proj - Math.sqrt(rSq - perpSq);
-      if (t >= 0.15 && t < bestDist) {
-        bestDist = t;
-        const nx = o.x + dx * t - other.position.x;
-        const ny = o.y + dy * t - other.position.y;
-        const nz = o.z + dz * t - (other.position.z + 0.22);
-        const nLen = Math.hypot(nx, ny, nz) || 1;
-        bestNormal = { x: nx / nLen, y: ny / nLen, z: nz / nLen };
-        bestMaterial = 'anodized_black_aluminum';
-      }
-    }
-
-    if (!Number.isFinite(bestDist) || bestDist > 45) continue;
-
-    const cosTheta = Math.max(0, -(dx * bestNormal.x + dy * bestNormal.y + dz * bestNormal.z));
-    const evalRes = model.evaluate({
-      material: bestMaterial,
-      rangeM: bestDist,
-      cosTheta,
-    });
-    if (!evalRes.hit) continue;
-
-    const localPt = rotateVecByQuat({ x: dx * bestDist, y: dy * bestDist, z: dz * bestDist }, qInv);
-    points.push({
-      x: localPt.x,
-      y: localPt.y,
-      z: localPt.z,
-      reflectivity: evalRes.intensity,
-      tag: evalRes.tag,
-    });
-  }
-
-  const dt = params.dtSec > 0.005 ? params.dtSec : 0;
-  const accelWorld: Vec3Tuple =
-    dt > 0 && params.prevLinearVelocity
-      ? {
-          x: (params.linearVelocity.x - params.prevLinearVelocity.x) / dt,
-          y: (params.linearVelocity.y - params.prevLinearVelocity.y) / dt,
-          z: (params.linearVelocity.z - params.prevLinearVelocity.z) / dt,
-        }
-      : { x: 0, y: 0, z: 0 };
-
-  const specificForceLocal = rotateVecByQuat(
-    { x: accelWorld.x, y: accelWorld.y, z: accelWorld.z + 9.81 },
-    qInv,
-  );
-  const angularVelocityLocal = rotateVecByQuat(params.angularVelocity, qInv);
-
-  // Emit 20 timestamped 5ms-spaced IMU samples per 100ms scan (authentic Livox MID-360 200 Hz IMU rate).
-  const baseTsNs = Number(timestampNs);
-  const imuBatch = Array.from({ length: 20 }, (_, idx) => ({
-    timestampNs: baseTsNs + idx * 5_000_000,
-    angularVelocity: angularVelocityLocal,
-    specificForce: specificForceLocal,
-  }));
-
-  return {
-    sensorIndex: 0,
-    timestampNs,
-    seq,
-    points,
-    imu: imuBatch,
-  };
 }
 
 /**
@@ -557,11 +367,6 @@ export class ArenaViewportController {
   private smicPackBuffer: Uint8Array | null = null;
   private videoOrientation: ViewportVideoOrientation = 'normal';
   private readonly manifestRegistry = new RobotManifestRegistry();
-  private readonly mid360Model = new Mid360ReflectivityModel({ seed: 0x360905 });
-  private lastMid360PushMs = 0;
-  private mid360Seq = 0;
-  private prevMid360LinVel: Vec3Tuple | null = null;
-  private prevMid360TimeSec = 0;
   private lastVt13SendMs = 0;
   private lastVt13Signature = '';
   private mcuCaptureOverrideActive = false;
@@ -606,8 +411,7 @@ export class ArenaViewportController {
     this.unsubMcuHilPose = this.runtime.localEngine?.onMcuHilPose?.((pose) => this.handleMcuHilPose(pose)) ?? null;
     this.unsubMcuHilStatus = this.runtime.localEngine?.onMcuHilStatus?.(status => this.syncPoseSource(status)) ?? null;
     this.unsubMcuCaptureGuard = useAppStore.subscribe((state, previous) => {
-      if (selectSessionMcuBackend(state) !== selectSessionMcuBackend(previous) ||
-          state.selectedRobotId !== previous.selectedRobotId ||
+      if (state.selectedRobotId !== previous.selectedRobotId ||
           state.selectedProfileId !== previous.selectedProfileId || state.arenaId !== previous.arenaId || (previous.capabilities.localEngineConnected && !state.capabilities.localEngineConnected)) {
         this.clearLatestMcuHilPose();
       }
@@ -756,7 +560,6 @@ export class ArenaViewportController {
     this.lastSfxSnapshotRef = null;
     this.gameplaySfx.dispose();
     if (this.mcuCaptureOverrideActive) this.runtime.session.setControlSource('direct');
-    this.prevMid360LinVel = null;
     this.lastVt13Signature = '';
     this.mcuCaptureOverrideActive = false;
     if (this.onVisibilityChange && typeof document !== 'undefined') {
@@ -845,7 +648,7 @@ export class ArenaViewportController {
       (normalized.width & 3) === 0 &&
       (normalized.height & 1) === 0
         ? 'bayer_rg8'
-        : 'rgba';
+        : 'mjpeg';
     const key = `${normalized.enabled ? 1 : 0}|${normalized.width}x${normalized.height}@${normalized.targetFps}|${normalized.exposureEv}|${codec}`;
     if (this.lastAppliedIndustrialBackend === backend && this.lastAppliedIndustrialKey === key) {
       return;
@@ -1020,7 +823,6 @@ export class ArenaViewportController {
     this.scope.clear();
     this.lastVt13Signature = '';
     this.lastVt13SendMs = 0;
-    this.prevMid360LinVel = null;
     this.runtime.session.clearMcuHilPose?.();
   }
 
@@ -1100,7 +902,6 @@ export class ArenaViewportController {
     if (input) this.runtime.session.pushInput(input, this.controlInputSink);
     this.runtime.session.stepFrame(dtSec, this.runtime.isTestSlowdownEnabled() ? { measuredStepMs: 55 } : undefined);
     const frame = this.runtime.session.getLatestRenderFrame();
-    const activeHilPose = isMcuControl ? this.runtime.session.getMcuHilTelemetry() : null;
 
     if (isMcuControl && this.runtime.engineBridge.isMcuHilActive()) {
       this.runtime.engineBridge.syncPropState(frame.props);
@@ -1117,17 +918,6 @@ export class ArenaViewportController {
           };
         });
       this.runtime.engineBridge.syncRemotePoses(remoteRobots);
-    }
-
-    if (
-      st.capabilities.localEngineConnected &&
-      st.lease.isSelfActiveController &&
-      st.sensorsStatus.mid360UdpEnabled
-    ) {
-      this.maybePushMid360Frame(nowMs, frame, activeHilPose);
-    } else {
-      this.prevMid360LinVel = null;
-      this.prevMid360TimeSec = 0;
     }
 
     if (shouldRender && !this.arenaSwitchInFlight) {
@@ -1158,8 +948,7 @@ export class ArenaViewportController {
   private syncPoseSource(status?: McuHilStatusPayload | null): void {
     if (!status || !this.mcuCaptureOverrideActive) return;
     const st = useAppStore.getState();
-    if ((status.backend && status.backend !== selectSessionMcuBackend(st)) ||
-        status.robotId !== st.selectedRobotId || status.profileId !== st.selectedProfileId || status.arenaId !== st.arenaId) return;
+    if (status.robotId !== st.selectedRobotId || status.profileId !== st.selectedProfileId || status.arenaId !== st.arenaId) return;
     if (!status.running) this.clearLatestMcuHilPose();
     else this.runtime.session.setMcuPoseSource(getDesktopBridge(), status.poseShm);
   }
@@ -1175,7 +964,6 @@ export class ArenaViewportController {
       this.runtime.session.setControlSource(isMcuDriver ? 'mcu' : 'direct');
       if (isMcuDriver) this.syncPoseSource(this.runtime.localEngine?.getSnapshot?.()?.mcuHilStatus);
       this.lastVt13Signature = '';
-      this.prevMid360LinVel = null;
       this.inputAdapter.setDriverContext({
         allowDirectDrive: isMcuDriver || st.lobbyRules.allowDirectControl,
         isMcuMode: isMcuDriver,
@@ -1194,7 +982,7 @@ export class ArenaViewportController {
     // A viewer joining mid-session may receive a pose before the first status.
     if (pose.backend && !st.lease.isSelfActiveController && !st.mcuRuntime.backend && pose.running) {
       st.setMcuRuntime({ backend: pose.backend });
-    } else if (pose.backend && pose.backend !== selectSessionMcuBackend(st)) return;
+    }
     // Telemetry can resume after a timeout without a new start/status envelope.
     if (!this.runtime.session.getMcuHilTelemetry()) {
       const status = this.runtime.localEngine?.getSnapshot?.()?.mcuHilStatus;
@@ -1261,52 +1049,6 @@ export class ArenaViewportController {
     });
   }
 
-  private maybePushMid360Frame(
-    nowMs: number,
-    frame: RenderFrameState,
-    activeHilPose: McuHilPosePayload | null,
-  ): void {
-    if (nowMs - this.lastMid360PushMs < MID360_SCAN_INTERVAL_MS) return;
-    if (frame.robots.length === 0) return;
-
-    const st = useAppStore.getState();
-    const localRobot =
-      frame.robots.find((r) => r.robotId === st.selectedRobotId) ??
-      frame.robots.find((r) => r.isLocalPlayer) ??
-      frame.robots[0];
-    if (!localRobot) return;
-
-    this.lastMid360PushMs = nowMs;
-    const nowSec = nowMs / 1000;
-    const dtSec = this.prevMid360TimeSec > 0 ? Math.max(0.01, nowSec - this.prevMid360TimeSec) : 0;
-    this.prevMid360TimeSec = nowSec;
-
-    const phys = this.runtime.session.getPhysicsBridge().getRobotState(localRobot.robotId);
-    const linearVelocity = activeHilPose?.linearVelocity ?? phys?.linearVelocity ?? { x: 0, y: 0, z: 0 };
-    const angularVelocity = activeHilPose?.angularVelocity ?? phys?.angularVelocity ?? { x: 0, y: 0, z: 0 };
-
-    const batch = generateMid360ScanBatch({
-      arenaId: frame.arenaId as ArenaId,
-      robotId: localRobot.robotId,
-      sensorOriginWorld: {
-        x: localRobot.position.x,
-        y: localRobot.position.y,
-        z: localRobot.position.z + MID360_MOUNT_HEIGHT_M,
-      },
-      orientation: localRobot.orientation,
-      linearVelocity,
-      angularVelocity,
-      prevLinearVelocity: this.prevMid360LinVel,
-      dtSec,
-      otherRobots: frame.robots,
-      seq: ++this.mid360Seq,
-      timestampNs: BigInt(Math.max(0, Math.round(nowMs * 1_000_000))),
-      model: this.mid360Model,
-    });
-    this.prevMid360LinVel = { ...linearVelocity };
-    this.runtime.engineBridge.sendMid360Frame(batch);
-  }
-
   private syncArenaHudAndScope(nowMs: number, frame: RenderFrameState, backend: IRenderBackend | null): void {
     const st = useAppStore.getState();
     const snap = this.runtime.session.getLatestMatchSnapshot();
@@ -1332,7 +1074,7 @@ export class ArenaViewportController {
             : perf.physicsStepMs,
           physicsHz: 1000,
           isLocalSlowdownActive: rtf > 0 && rtf < 0.95,
-          engineBackend: 'local-dotnet-mujoco',
+          engineBackend: 'local-native-mujoco',
         };
         const cpu = typeof systemCpuPct === 'number' && Number.isFinite(systemCpuPct)
           ? systemCpuPct : mcuRuntime.systemCpuPct;
@@ -1432,14 +1174,10 @@ export class ArenaViewportController {
     const camSrc = backend.getIndustrialCameraSource();
     if (camSrc) {
       this.configureIndustrialCamera(this.resolveCurrentIndustrialCameraConfig());
-      this.unsubIndustrial = camSrc.subscribe((pkt, smic) => {
+      this.unsubIndustrial = camSrc.subscribe((pkt) => {
         const current = useAppStore.getState();
         if (this.backend !== backend || !this.runtime.localEngine.isConnected() ||
-          !current.lease.isSelfActiveController || !current.sensorsStatus.enabled) return;
-        if (smic) {
-          this.runtime.localEngine.sendSmicFrame(smic);
-          return;
-        }
+          !current.lease.isSelfActiveController || current.sensorsStatus.cameraLiveSettings?.streaming !== true) return;
         const packed = packSmicFrameInto(pkt, this.smicPackBuffer);
         this.smicPackBuffer = packed.buffer;
         this.runtime.localEngine.sendSmicFrame(packed.packet);

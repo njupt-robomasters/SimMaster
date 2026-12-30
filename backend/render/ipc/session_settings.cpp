@@ -81,10 +81,5 @@ void SessionSettings::apply(const json::Value &settings, RenderCapabilities caps
     primary = sensor = base;
     setImaging(primary, preview ? aux : main, preview, base.quality.pbr && flag(q, "bloom"));
     setImaging(sensor, aux, true, false);
-    const auto &cfg = field(settings, "industrial");
-    if (!cfg.isNull() && !cfg.isObject()) throw std::invalid_argument("Invalid industrial camera");
-    sensorWidth = number(cfg, "width", 1440, 64, 1440) & ~1u;
-    sensorHeight = number(cfg, "height", 1080, 64, 1080) & ~1u;
-    sensorFps = flag(cfg, "enabled") ? number(cfg, "targetFps", 60, 1, 120) : 0;
 }
 } // namespace render

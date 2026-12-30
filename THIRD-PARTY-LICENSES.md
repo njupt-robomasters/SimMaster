@@ -3,7 +3,7 @@
 > **许可范围**
 > - 除另有标注外，**SimMaster 源代码、构建与打包脚本、通信协议与原创文档**采用 [MIT License](./LICENSE)。`backend/qemu-mcu/` 中标有 `SPDX-License-Identifier: GPL-2.0-or-later` 的源码按 **GPL-2.0-or-later** 分发。
 > - **源自 DJI / RoboMaster 官方图纸与高校战队开源机械结构的 3D 赛场、道具与战车衍生资产**（`assets/arenas/`、`assets/robots/`）沿用 **CC BY-NC-SA 4.0**（署名-非商业-相同方式共享），**严禁商用**。
-> - **桌面发行包**在 `licenses/` 提供 Chromium、Electron、Koffi 和 MuJoCo 许可。QEMU、Renode 与 OpenOCD 脚本的许可位置见[第 3 节](#3-单片机协同仿真与虚拟调试组件)。下表仅列随仓库或发行包分发的组件与资产。
+> - **桌面发行包**在 `licenses/` 提供 Chromium、Electron和 Koffi 许可。引擎许可位于引擎根目录与 `runtime/mujoco/`。QEMU 与 OpenOCD 脚本的许可位置见[第 3 节](#3-单片机协同仿真与虚拟调试组件)。下表仅列随仓库或发行包分发的组件与资产。
 
 ---
 
@@ -33,13 +33,17 @@
 | `@noble/secp256k1` | 3.3.0 | MIT | Copyright (c) 2019 Paul Miller · https://github.com/paulmillr/noble-secp256k1 |
 | Chakra Petch SemiBold | 1.000 | SIL OFL 1.1 (见 §6) | Copyright 2018 The Chakra Petch Project Authors · https://github.com/google/fonts/tree/main/ofl/chakrapetch |
 
-### 1.3 本地引擎与物理（.NET 8 / C# / Native C）
+### 1.3 本地引擎与物理（C++20 / C）
 
 | Component | Version | License | Source / Copyright |
 | :--- | :--- | :--- | :--- |
-| .NET Runtime & Libraries | 8.0.x | MIT | Copyright (c) .NET Foundation and Contributors · https://github.com/dotnet/runtime |
-| SkiaSharp & Linux NativeAssets | 2.88.9 | MIT | Copyright (c) Microsoft Corporation · https://github.com/mono/SkiaSharp |
-| MuJoCo (`mujoco.dll` / `libmujoco.so` / `libmujoco.dylib`) | 3.17.0 | Apache-2.0 (`licenses/mujoco-LICENSE.txt`) | Copyright (c) DeepMind Technologies Limited · https://github.com/google-deepmind/mujoco |
+| CivetWeb | 1.16 | MIT | https://github.com/civetweb/civetweb |
+| Asio | 1.36.0 | BSL-1.0 | https://github.com/chriskohlhoff/asio |
+| nlohmann/json | 3.12.0 | MIT | https://github.com/nlohmann/json |
+| pugixml | 1.16 | MIT | https://github.com/zeux/pugixml |
+| miniz | 3.1.2 | MIT | https://github.com/richgel999/miniz |
+| libjpeg-turbo | 3.2.2 | IJG / BSD-3-Clause | https://github.com/libjpeg-turbo/libjpeg-turbo |
+| MuJoCo (`mujoco.dll` / `libmujoco.so` / `libmujoco.dylib`) | 3.17.0 | Apache-2.0 (`runtime/mujoco/LICENSE`) | Copyright (c) DeepMind Technologies Limited · https://github.com/google-deepmind/mujoco |
 
 ---
 
@@ -55,19 +59,20 @@
 | stb_image | f056911 | MIT / Public Domain | Copyright (c) 2017 Sean Barrett · https://github.com/nothings/stb |
 | DirectX Shader Compiler (`dxcompiler.dll`, `dxil.dll`, Windows) | Windows SDK 10.0.26100 | NCSA / MIT-style | Copyright (c) Microsoft Corporation · https://github.com/microsoft/DirectXShaderCompiler |
 
-> **Apache-2.0 Notice**：`render` 与本地物理引擎分别集成基于 Apache License 2.0 发布的 DiligentCore 与 MuJoCo，完整协议文本见随附 `licenses/mujoco-LICENSE.txt` 或 https://www.apache.org/licenses/LICENSE-2.0 。
+> **Apache-2.0 Notice**：`render` 与本地物理引擎分别集成基于 Apache License 2.0 发布的 DiligentCore 与 MuJoCo，完整协议文本见随附 `runtime/mujoco/LICENSE` 或 https://www.apache.org/licenses/LICENSE-2.0 。
 
 ---
 
 ## 3. 单片机协同仿真与虚拟调试组件
 
-本节的 `runtime/` 目录位于桌面包的 `resources/` 下。macOS 对应 `SimMaster.app/Contents/Resources/`。
+This software is based in part on the work of the Independent JPEG Group.
 
-- **rmpp 出厂固件** 由 [南京邮电大学 Potential 战队](https://github.com/njupt-robomasters/rmpp) 提供。2027 版适配裁判通信协议，打包时移除 DWARF 调试信息并保留 ELF 符号表。选装的原始 ELF 与哈希清单位于 `runtime/firmware/original/`。固件权利归对应作者所有。
+独立包根目录和桌面包的 `resources/engine/` 采用同一布局。macOS 对应 `SimMaster.app/Contents/Resources/engine/`。第 1.3 节各库的授权文本随引擎附在 `licenses/` 与 `runtime/mujoco/`。
+
+- **rmpp 出厂固件** 由 [南京邮电大学 Potential 战队](https://github.com/njupt-robomasters/rmpp) 提供。2027 版适配裁判通信协议，打包时移除 DWARF 调试信息并保留 ELF 符号表。选装的原始 ELF 与哈希清单位于 桌面包的 `resources/firmware/original/`。固件权利归对应作者所有。
 - **[QEMU](https://www.qemu.org/) 9.2.4** 包含 SimMaster STM32 机器和 TCG，主程序采用 GPL-2.0-or-later。随包提供 `runtime/qemu/{COPYING,COPYING.LIB,NOTICE,LICENSES/}`。同版本、同平台的 `SimMaster-<version>-<rid>-qemu-source.zip` 附对应源码、构建脚本、依赖及校验记录。
 - **QEMU 依赖** 包括 dtc `b6910bec`。Apple Silicon 包还静态链接 GLib 2.82.5、proxy-libintl 0.4、PCRE2 10.45 与 libffi 3.4.8。各组件的来源与哈希见 `runtime/qemu/NOTICE`，相应许可见 `runtime/qemu/LICENSES/`。
-- **[Renode](https://github.com/renode/renode) 1.17.1** 随桌面发行包提供完整便携运行时与组件许可（`runtime/renode/`）。主程序采用 BSD-3-Clause，Copyright © Antmicro。
-- **SimMaster.OpenOcd & OpenOCD 配置脚本**：`SimMaster.OpenOcd` 为本项目虚拟调试桥；`openocd_proxy/scripts/` 脚本取自 [Sysprogs OpenOCD 0.12.0](https://github.com/sysprogs/openocd)（2025-12-11），随附 GPL-2.0-or-later 许可 `COPYING`（其中 NanoXplore 两份配置适用 `BSD-3-Clause.txt`，7 份脚本已标注依赖路径修订，`interface/simmaster.cfg` 为本项目原创）。
+- **OpenOCD 配置脚本** 与本项目的虚拟调试桥 `openocd_proxy/bin/openocd` 配套使用。`openocd_proxy/scripts/` 脚本取自 [Sysprogs OpenOCD 0.12.0](https://github.com/sysprogs/openocd)（2025-12-11），随附 GPL-2.0-or-later 许可 `COPYING`（其中 NanoXplore 两份配置适用 `BSD-3-Clause.txt`，7 份脚本已标注依赖路径修订，`interface/simmaster.cfg` 为本项目原创）。
 
 ---
 

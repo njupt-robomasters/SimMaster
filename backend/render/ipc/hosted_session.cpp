@@ -60,7 +60,10 @@ class DiligentRenderer final : public IHostedRenderer {
         camera.pos = pose.view.eye;
         auto rtv = targets.color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
         auto dsv = targets.depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
-        scene->draw(rtv, dsv, surface.width, surface.height, camera, 1, p, props, industrial ? &pose.view : nullptr);
+        // A preview occupies the main surface and owns its own temporal history.
+        // Only USB exposures use the second set of targets.
+        scene->draw(rtv, dsv, surface.width, surface.height, camera, 1, p, props,
+                    industrial ? &pose.view : nullptr, &targets == &sensor);
         targets.submit(g, surface.sink, stamp);
     }
 
@@ -87,9 +90,11 @@ class DiligentRenderer final : public IHostedRenderer {
         settings = config;
         auto &state = settings.primary;
         state.quality = Scene::limits(g.device, kSessionColorFormat).effective(state.quality);
+        settings.sensor.quality = state.quality;
         if (scene) {
             scene->quality(state.quality);
             scene->rays(state.rt);
+            if (!settings.sensorFps && !settings.preview) scene->releaseCamera();
         }
         if (!settings.sensorFps && sensor.color) sensor.releaseAll(g);
     }
@@ -130,9 +135,9 @@ class DiligentRenderer final : public IHostedRenderer {
             restingRevision = frame.restingRevision;
         }
         const bool preview = settings.preview && frame.sensor;
-        submit(main, out, frame.stamp(), preview ? *frame.sensor : frame.main, settings.primary, frame.props, preview);
+        if (out.sink) submit(main, out, frame.stamp(), preview ? *frame.sensor : frame.main, settings.primary, frame.props, preview);
         if (aux.sink && frame.sensor)
-            submit(sensor, aux, frame.simulationNs, *frame.sensor, settings.sensor, frame.props, true);
+            submit(sensor, aux, frame.sensorSampleNs, *frame.sensor, settings.sensor, frame.props, true);
         g.context->FinishFrame();
         g.device->ReleaseStaleResources();
         if (!warmed) {

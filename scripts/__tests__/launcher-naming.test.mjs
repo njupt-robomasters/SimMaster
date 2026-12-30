@@ -11,36 +11,28 @@ import zlib from 'node:zlib';
 import {
   MUJOCO_DOWNLOADS,
   MUJOCO_VERSION,
-  RENODE_DOWNLOADS,
-  engineCommands,
-  isPortableMujocoInstalled,
-  parseArgs as parseBuildEngineArgs,
-  resolveMujocoDownloadSpec,
-  resolvePortableMujocoDir,
-  stageExtractedMujoco,
+  parseArgs as parseBuildEngineArgs, sdkDirectory,
 } from '../build-engine.mjs';
 import {
   ALL_STEPS as CI_CHECK_STEPS,
   PROFILES as CI_CHECK_PROFILES,
-  detectHostRid as detectCiHostRid,
   parseArgs as parseCiCheckArgs,
-  resolveDotnetExecutable as resolveCiDotnetExecutable,
   selectSteps as selectCiSteps,
 } from '../ci-check.mjs';
 import { inspectEnvironment as inspectDoctorEnv } from '../doctor.mjs';
 import {
-  isX64DeveloperPrompt,
+  detectHostRid as detectCiHostRid, isX64DeveloperPrompt,
 } from '../build-render.mjs';
 import {
   formatLocalBuildTimestamp,
   isReleaseTagString,
-  parseArgs as parsePackagerArgs,
   pruneOldDistArchives,
   publishUnpackedArtifact,
   resolveEffectiveAppVersion,
   resolveReleaseVersion,
   resolveReleaseVersionInfo,
-} from '../package-desktop.mjs';
+} from '../release-archive.mjs';
+import { parseArgs as parsePackagerArgs } from '../package-desktop.mjs';
 import {
   createPreviewServer,
   findNewestUnpackedWebDir,
@@ -110,11 +102,7 @@ function buildZipBuffer(entries) {
   return Buffer.concat([...localParts, cdBuf, eocd]);
 }
 
-function getHostWinRid() {
-  return process.env.PROCESSOR_ARCHITECTURE === 'ARM64' || process.env.PROCESSOR_ARCHITEW6432 === 'ARM64'
-    ? 'win-arm64'
-    : 'win-x64';
-}
+function getHostWinRid() { return 'windows-x64'; }
 
 function resolveGitBashOnWindows() {
   if (process.platform !== 'win32') return null;
@@ -294,14 +282,14 @@ test('publishUnpackedArtifact preserves history with -2/-3 suffix and pruneOldDi
     await fsp.mkdir(distDir, { recursive: true });
     await fsp.writeFile(path.join(distDir, 'SimMaster-20261226-2039-aaaaaaa-web.zip'), 'old-web');
     await fsp.writeFile(path.join(distDir, 'SimMaster-20261226-2040-70383e4-web.zip'), 'new-web');
-    await fsp.writeFile(path.join(distDir, 'SimMaster-20261226-2039-aaaaaaa-win-x64.zip'), 'desktop');
+    await fsp.writeFile(path.join(distDir, 'SimMaster-20261226-2039-aaaaaaa-windows-x64.zip'), 'desktop');
     await fsp.writeFile(path.join(distDir, 'SHA256SUMS.txt'), 'sums');
 
     await pruneOldDistArchives(distDir, /^SimMaster-.+-web\.zip$/i, 'SimMaster-20261226-2040-70383e4-web.zip');
     const remaining = (await fsp.readdir(distDir)).sort();
     assert.deepEqual(remaining, [
       'SHA256SUMS.txt',
-      'SimMaster-20261226-2039-aaaaaaa-win-x64.zip',
+      'SimMaster-20261226-2039-aaaaaaa-windows-x64.zip',
       'SimMaster-20261226-2040-70383e4-web.zip',
     ]);
   } finally {
@@ -749,103 +737,16 @@ test('SimMaster.sh passes bash -n syntax validation, menu dispatch, and LF check
   }
 });
 
-test('portable MuJoCo 3.17.0 and Renode download metadata, CLI flags and staging for Windows, Linux and macOS', async () => {
+test('MuJoCo SDK and installed engine use the same target triple', () => {
   assert.equal(MUJOCO_VERSION, '3.17.0');
-  for (const rid of ['win-x64', 'linux-x64', 'linux-arm64']) {
-    const spec = MUJOCO_DOWNLOADS[rid];
-    assert.ok(spec, `Expected MuJoCo download spec for ${rid}`);
-    assert.match(spec.url, /^https:\/\/github\.com\/google-deepmind\/mujoco\/releases\/download\/3\.17\.0\/mujoco-3\.17\.0-/);
-    assert.match(spec.sha256, /^[0-9a-f]{64}$/);
+  for (const rid of ['windows-x64', 'linux-x64', 'macos-arm64']) {
+    const opts = parseBuildEngineArgs(['--rid', rid, '--ensure-mujoco']);
+    assert.equal(opts.publishDir, path.join(REPO_ROOT, 'build', 'engine', rid, 'engine'));
+    assert.equal(sdkDirectory(rid), path.join(REPO_ROOT, 'tools', 'mujoco', rid));
+    const { url, sha256, fileName } = MUJOCO_DOWNLOADS[rid];
+    assert.ok(url.endsWith('/' + fileName) && fileName.includes(MUJOCO_VERSION));
+    assert.match(sha256, /^[a-f0-9]{64}$/);
   }
-  assert.equal(resolveMujocoDownloadSpec('windows')?.fileName, 'mujoco-3.17.0-windows-x86_64.zip');
-  assert.equal(resolveMujocoDownloadSpec('linux')?.fileName, 'mujoco-3.17.0-linux-x86_64.tar.gz');
-  assert.equal(resolveMujocoDownloadSpec('linux-arm64')?.fileName, 'mujoco-3.17.0-linux-aarch64.tar.gz');
-  const mac = resolveMujocoDownloadSpec('osx-arm64');
-  assert.equal(mac.fileName, 'mujoco-3.17.0-macos-universal2.dmg');
-  assert.equal(mac.sha256, 'f719172d3ee09012840812b2e06524c7e66cd46d9952fae26f5fcd3658f52833');
-  assert.equal(resolveMujocoDownloadSpec('macos'), mac);
-  assert.equal(RENODE_DOWNLOADS.macos.fileName, 'renode-1.17.1.osx-arm64-portable.dmg');
-  assert.equal(RENODE_DOWNLOADS.macos.sha256, '4582bf2e2e7b9e413559dac9c87839cd4067c7da37890765011c692e44561e60');
-
-  const parsedArgs = parseBuildEngineArgs(['--rid', 'linux-x64', '--ensure-mujoco', '--no-download-mujoco']);
-  assert.equal(parsedArgs.ensureMujocoOnly, true);
-  assert.equal(parsedArgs.noDownloadMujoco, true);
-  assert.equal(parsedArgs.platInfo.mujocoLib, 'libmujoco.so');
-
-  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-mujoco-stage-test-'));
-  try {
-    // 1. Windows staging from extracted zip layout (bin/mujoco.dll + top-level LICENSE vs nested LICENSE)
-    const winExtract = path.join(tmpRoot, 'win-extract');
-    const winStage = path.join(tmpRoot, 'win-stage');
-    await fsp.mkdir(path.join(winExtract, 'bin'), { recursive: true });
-    await fsp.mkdir(path.join(winExtract, 'include', 'third_party'), { recursive: true });
-    await fsp.writeFile(path.join(winExtract, 'bin', 'mujoco.dll'), Buffer.from('MZ-FAKE-MUJOCO-DLL'));
-    await fsp.writeFile(path.join(winExtract, 'LICENSE'), 'Apache-2.0 root license', 'utf8');
-    await fsp.writeFile(path.join(winExtract, 'include', 'third_party', 'LICENSE'), 'Nested license', 'utf8');
-
-    stageExtractedMujoco(winExtract, winStage, 'windows', 'mujoco.dll');
-    assert.equal(isPortableMujocoInstalled(winStage, 'mujoco.dll'), true);
-    assert.equal(await fsp.readFile(path.join(winStage, 'VERSION'), 'utf8'), '3.17.0');
-    assert.equal(await fsp.readFile(path.join(winStage, 'LICENSE'), 'utf8'), 'Apache-2.0 root license');
-
-    // Reject mismatched VERSION or empty library
-    await fsp.writeFile(path.join(winStage, 'VERSION'), '3.3.8', 'utf8');
-    assert.equal(isPortableMujocoInstalled(winStage, 'mujoco.dll'), false);
-    await fsp.writeFile(path.join(winStage, 'VERSION'), '3.17.0', 'utf8');
-    assert.equal(isPortableMujocoInstalled(winStage, 'mujoco.dll'), true);
-
-    // 2. Linux staging materializes libmujoco.so as a real regular file from libmujoco.so.3.17.0
-    const linuxExtract = path.join(tmpRoot, 'linux-extract', 'mujoco-3.17.0');
-    const linuxStage = path.join(tmpRoot, 'linux-stage');
-    await fsp.mkdir(path.join(linuxExtract, 'lib'), { recursive: true });
-    await fsp.writeFile(path.join(linuxExtract, 'lib', 'libmujoco.so.3.17.0'), Buffer.from('\x7fELF-FAKE-MUJOCO-SO'));
-    await fsp.writeFile(path.join(linuxExtract, 'LICENSE'), 'Apache-2.0 linux license', 'utf8');
-
-    stageExtractedMujoco(path.join(tmpRoot, 'linux-extract'), linuxStage, 'linux', 'libmujoco.so');
-    assert.equal(isPortableMujocoInstalled(linuxStage, 'libmujoco.so'), true);
-    assert.equal(fs.lstatSync(path.join(linuxStage, 'libmujoco.so')).isFile(), true);
-    assert.equal(fs.lstatSync(path.join(linuxStage, 'libmujoco.so.3.17.0')).isFile(), true);
-    assert.equal(await fsp.readFile(path.join(linuxStage, 'VERSION'), 'utf8'), '3.17.0');
-    assert.equal(await fsp.readFile(path.join(linuxStage, 'LICENSE'), 'utf8'), 'Apache-2.0 linux license');
-
-    // 3. Resolution strictly reads self-contained repo tools/<platform>/mujoco (zero external sibling lookup)
-    const fakeRepo = path.join(tmpRoot, 'repo');
-    const repoDir = path.join(fakeRepo, 'tools', 'windows', 'mujoco');
-    assert.equal(resolvePortableMujocoDir('windows', 'mujoco.dll', { repoRoot: fakeRepo }), null);
-
-    await fsp.mkdir(repoDir, { recursive: true });
-    await fsp.writeFile(path.join(repoDir, 'mujoco.dll'), Buffer.from('REPO'));
-    await fsp.writeFile(path.join(repoDir, 'VERSION'), '3.17.0', 'utf8');
-    assert.equal(resolvePortableMujocoDir('windows', 'mujoco.dll', { repoRoot: fakeRepo }), repoDir);
-  } finally {
-    await fsp.rm(tmpRoot, { recursive: true, force: true });
-  }
-});
-
-test('Engine tests and publish reuse the RID-specific apphosts of one solution build', () => {
-  for (const rid of ['win-x64', 'linux-x64', 'osx-arm64']) {
-    const options = parseBuildEngineArgs(['--rid', rid, '--test', '--publish', 'tmp/含 空格/publish']);
-    const { build, test: run, publish, artifacts } = engineCommands(options);
-    assert.equal(build[0], 'build');
-    assert.equal(run[0], 'test');
-    assert.equal(publish[0], 'publish');
-    assert.equal(run[run.indexOf('--runtime') + 1], rid);
-    assert.equal(publish[publish.indexOf('-r') + 1], rid);
-    for (const args of [build, run, publish]) assert.ok(args.includes('-p:ArtifactsPath=' + artifacts));
-    for (const args of [run, publish]) assert.ok(args.includes('--no-build'));
-    for (const args of [build, publish]) {
-      assert.ok(args.includes('-p:EnginePublishRid=' + rid));
-      assert.ok(args.includes('-p:EngineSelfContained=true'));
-      assert.match(args.find(arg => arg.startsWith('-p:OpenOcdSourceAssembly=')), /含 空格\/publish\/SimMaster\.OpenOcd\.dll$/);
-    }
-  }
-  const local = engineCommands(parseBuildEngineArgs(['--test', '--no-publish']));
-  assert.ok(!local.publish);
-  assert.ok(!local.test.includes('--runtime'));
-  assert.ok(!local.build.some(arg => arg.startsWith('-p:EnginePublishRid=')));
-  const development = engineCommands(parseBuildEngineArgs(['--framework-dependent']));
-  assert.ok(development.build.includes('-p:EngineSelfContained=false'));
-  assert.ok(!development.test);
 });
 
 test('build-render isX64DeveloperPrompt rejects 32-bit x86 VS prompts and accepts x64', () => {
@@ -857,36 +758,36 @@ test('build-render isX64DeveloperPrompt rejects 32-bit x86 VS prompts and accept
   assert.equal(isX64DeveloperPrompt({ VCINSTALLDIR: 'C:\\VS\\VC\\', Platform: 'Win32' }), false);
 });
 
-test('ci-check parses flags, selects steps, and resolves .NET 8+ SDK in priority order', () => {
+test('ci-check selects web, native contract and render profiles', () => {
   assert.deepEqual(
     CI_CHECK_STEPS.map((s) => s.id),
-    ['proto-check', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test', 'render-build'],
+    ['proto-check', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-contract', 'render-build'],
   );
-  assert.equal(detectCiHostRid('win32', 'x64'), 'win-x64');
+  assert.equal(detectCiHostRid('win32', 'x64'), 'windows-x64');
   assert.equal(detectCiHostRid('linux', 'x64'), 'linux-x64');
 
   // Full default skips opt-in render-build
   assert.deepEqual(
     selectCiSteps(parseCiCheckArgs([])).map((s) => s.id),
-    ['proto-check', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test'],
+    ['proto-check', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-contract'],
   );
 
   // --fast skips web-build
   assert.deepEqual(
     selectCiSteps(parseCiCheckArgs(['--fast'])).map((s) => s.id),
-    ['proto-check', 'web-tsc', 'web-test', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test'],
+    ['proto-check', 'web-tsc', 'web-test', 'desktop-build-test', 'scripts-test', 'engine-contract'],
   );
 
   // --with-render appends render-build
   assert.deepEqual(
     selectCiSteps(parseCiCheckArgs(['--fast', '--with-render'])).map((s) => s.id),
-    ['proto-check', 'web-tsc', 'web-test', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test', 'render-build'],
+    ['proto-check', 'web-tsc', 'web-test', 'desktop-build-test', 'scripts-test', 'engine-contract', 'render-build'],
   );
 
   // --only respects requested order and rejects unknown step names
   assert.deepEqual(
-    selectCiSteps(parseCiCheckArgs(['--only', 'scripts-test,desktop-build-test,engine-dotnet-test'])).map((s) => s.id),
-    ['scripts-test', 'desktop-build-test', 'engine-dotnet-test'],
+    selectCiSteps(parseCiCheckArgs(['--only', 'scripts-test,desktop-build-test,engine-contract'])).map((s) => s.id),
+    ['scripts-test', 'desktop-build-test', 'engine-contract'],
   );
   assert.throws(() => parseCiCheckArgs(['--only', 'nonexistent-step']), /Unknown CI step/);
   assert.throws(() => parseCiCheckArgs(['--bogus-flag']), /Unknown option/);
@@ -903,7 +804,7 @@ test('ci-check parses flags, selects steps, and resolves .NET 8+ SDK in priority
   );
   assert.deepEqual(
     selectCiSteps(parseCiCheckArgs(['--profile=engine'])).map((s) => s.id),
-    ['engine-dotnet-test'],
+    ['engine-contract'],
   );
   assert.deepEqual(
     selectCiSteps(parseCiCheckArgs(['render'])).map((s) => s.id),
@@ -911,36 +812,6 @@ test('ci-check parses flags, selects steps, and resolves .NET 8+ SDK in priority
   );
   assert.throws(() => parseCiCheckArgs(['--profile', 'unknown']), /Unknown CI profile/);
 
-  // .NET 8+ resolution order: DOTNET_EXE -> repo tools/<platform>/dotnet -> PATH (skips < 8)
-  const fakeRepo = path.join(os.tmpdir(), 'fake-ci-repo');
-  const repoDotnet = path.join(fakeRepo, 'tools', 'windows', 'dotnet', 'dotnet.exe');
-  const existing = new Set([repoDotnet]);
-
-  const resolved = resolveCiDotnetExecutable({
-    repoRoot: fakeRepo,
-    env: {},
-    platform: 'win32',
-    existsSyncImpl: (p) => existing.has(p),
-    spawnSyncImpl: (exe) => (exe === repoDotnet
-      ? { status: 0, stdout: '6.0.400\n' }
-      : { status: 0, stdout: '8.0.428\n' }),
-  });
-  assert.equal(resolved.executable, 'dotnet.exe');
-  assert.equal(resolved.source, 'PATH');
-  assert.equal(resolved.version, '8.0.428');
-
-  const resolvedLocal = resolveCiDotnetExecutable({
-    repoRoot: fakeRepo,
-    env: {},
-    platform: 'win32',
-    existsSyncImpl: (p) => existing.has(p),
-    spawnSyncImpl: (exe) => (exe === repoDotnet
-      ? { status: 0, stdout: '8.0.428\n' }
-      : { status: 0, stdout: '3.1.426\n' }),
-  });
-  assert.equal(resolvedLocal.executable, repoDotnet);
-  assert.equal(resolvedLocal.source, 'tools/windows/dotnet');
-  assert.equal(resolvedLocal.version, '8.0.428');
 });
 
 test('SimMaster.ps1 and SimMaster.sh expose 1:1 parity for commands, targets, menu items, and doctor', async () => {

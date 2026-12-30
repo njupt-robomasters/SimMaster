@@ -13,8 +13,8 @@
 - `CoordinateTransform.ts`：唯一逻辑边界变换，将 MuJoCo 右手 Z-up 转为 Three.js 右手 Y-up `(x, z, -y)`。
 - `IndustrialCameraStreamer.ts` / `SmicPacker.ts`：副相机低曝光推流与 32 字节小端 `SMIC` 封装；`WebGpuNodeMaterials.ts`：WebGPU TSL 节点材质。
 - `RenderShmBackend.ts` 实现光追渲染器的视口。通过 `NativeRenderHost.ts` 获取每个画布独立的会话，匹配相机与场景的首帧上传完成后才允许揭幕。
-- `RenderProtocolClient.ts` 按 [Render Protocol v2](../../../proto/render-v2.md) 发送控制消息和 `RenderFrameEncoder.ts` 生成的 SRF2。未提交的帧不推进增量基线。`NativeIndustrialCamera.ts` 接收副相机 SMIC。
-- `RenderFrameTransport.ts` 提供浏览器 WS 帧流和 Electron SMFB 双槽共享内存。`ShmWebGlBlitter.ts` 持有 WebGL2 纹理，支持预加载脚本直传，恢复上下文后重新请求完整帧。
+- `RenderProtocolClient.ts` 按 [Render Protocol v2](../../../proto/render-v2.md) 发送控制消息和 `RenderFrameEncoder.ts` 生成的 SRF2。未提交的帧不推进增量基线。原生副相机由渲染器写入引擎共享内存。
+- `VideoFrameTransport.ts` 使用 WebCodecs 解码 H.264 / HEVC。`RenderFrameTransport.ts` 提供浏览器 BGRA8 回退和 Electron SMFB 双槽共享内存。`ShmWebGlBlitter.ts` 持有 WebGL2 纹理，支持预加载脚本直传，恢复上下文后重新请求完整帧。
 
 ## 契约与不变量
 - 基地与前哨站血条交替写入两个像素缓冲，每个灯柱保留独立的纹理和程序缓存键。伤害、易主或开合只更新纹理数据。

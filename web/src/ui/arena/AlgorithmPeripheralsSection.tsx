@@ -466,11 +466,8 @@ export function AlgorithmPeripheralsSection({
       const trimmed = value.trim();
       if (!trimmed) return;
       try {
-        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(trimmed);
-        }
+        await navigator.clipboard.writeText(trimmed);
         onCopyNotice?.(trimmed);
-        showNotice('已复制');
       } catch {
         showNotice('复制失败，请重试');
       }
@@ -656,8 +653,7 @@ export function AlgorithmPeripheralsSection({
     ? 'custom'
     : `${matchedPreset.width}x${matchedPreset.height}`;
 
-  const isCapturing =
-    sensorsStatus.cameraBandwidthMbps > 0 || (sensorsStatus.cameraMeasuredFps ?? 0) > 0;
+  const isCapturing = sensorsStatus.cameraLiveSettings?.streaming === true;
   const isCameraMounted =
     (sensorsStatus.cameraNodes?.length ?? 0) > 0 ||
     (sensorsStatus.cameraNodes === undefined &&
@@ -675,13 +671,13 @@ export function AlgorithmPeripheralsSection({
           ? [sensorsStatus.cameraSymlink.trim()]
           : [];
 
-  const measuredFps =
-    sensorsStatus.cameraMeasuredFps !== undefined &&
-    Number.isFinite(sensorsStatus.cameraMeasuredFps)
-      ? Math.max(0, sensorsStatus.cameraMeasuredFps)
-      : sensorsStatus.cameraBandwidthMbps > 0 && Number.isFinite(sensorsStatus.cameraFps)
-        ? Math.max(0, sensorsStatus.cameraFps)
-        : 0;
+  const measuredFps = isCapturing && Number.isFinite(sensorsStatus.cameraMeasuredFps)
+    ? Math.max(0, sensorsStatus.cameraMeasuredFps ?? 0) : 0;
+  const delays = [
+    ['图像', isCapturing ? sensorsStatus.cameraLatencyMs : null],
+    ['IMU', serialOn ? sensorsStatus.imuLatencyMs : null],
+    ['Δt', isCapturing && serialOn ? sensorsStatus.imageImuDeltaMs : null],
+  ] as const;
   const resolvedMountCommand =
     cameraMountCommand ||
     `usbip attach --remote=127.0.0.1 --tcp-port=${sensorsStatus.usbipPort || 3240} --busid=1-1`;
@@ -717,6 +713,15 @@ export function AlgorithmPeripheralsSection({
     >
       {/* Section Header */}
       <div className="text-[11.5px] font-semibold text-[#EEF4FC]">算法外设</div>
+
+      {delays.some(([, value]) => Number.isFinite(value)) && (
+        <div className="flex flex-wrap justify-between gap-1 text-[10.5px] tabular-nums text-[#B4C6DA]"
+          title="采样至发送完成的平均延迟（近 1 秒），Δt = 图像 − IMU" data-sensor-latency>
+          {delays.map(([label, value]) => typeof value === 'number' && Number.isFinite(value) && (
+            <span key={label}>{label} <span className="text-[#7CE6FC]">{value.toFixed(1)} ms</span></span>
+          ))}
+        </div>
+      )}
 
       {/* WSL Distro Row */}
       {resolvedShowWslRow && (

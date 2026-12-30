@@ -3,7 +3,6 @@ import { DEFAULT_RENDER_QUALITY } from '@/contracts';
 import type { SimMasterDesktopBridge } from '@/contracts/DesktopBridge';
 import { RENDER_FRAME_MAGIC } from '../RenderFrameEncoder';
 import { computeRenderSurfaceSize, RenderShmBackend } from '../RenderShmBackend';
-import { packSmicFrame } from '../SmicPacker';
 import { canvasFixture, gpu, RenderPeer, smfb } from './nativeRenderFixture';
 import { createSampleFrame } from './renderFrameFixture';
 
@@ -376,36 +375,12 @@ describe('Render Protocol v2', () => {
     backend.dispose();
   });
 
-  it('forwards negotiated RGBA SMIC frames without copying, and rejects stale readbacks after disabling', async () => {
+  it('leaves capture and delivery to the local camera mapping', async () => {
     const { backend, peer, render, frame } = await setup();
-    const source = backend.getIndustrialCameraSource()!;
-    const listener = vi.fn();
-    const off = source.subscribe(listener);
-    const config = { enabled: true, width: 64, height: 64, targetFps: 30, exposureEv: -3, codec: 'bayer_rg8' as const, jpegQuality: .8 };
-    source.configure(config);
+    expect(backend.getIndustrialCameraSource()).toBeNull();
     frame.industrialCamera = frame.mainCamera;
     render();
-    expect(peer.init.settings.industrial).toEqual({ enabled: true, width: 64, height: 64, targetFps: 30 });
-    peer.ready();
-    const bytes = packSmicFrame({
-      seq: 31, timestampNs: 4356000000n, codec: 'rgba', width: 64, height: 64, payload: new Uint8Array(64 * 64 * 4),
-    });
-    const event = { data: bytes.buffer as ArrayBuffer };
-    peer.onmessage!(event);
-    expect(listener).toHaveBeenCalledOnce();
-    const packet = listener.mock.calls[0][0];
-    expect(packet).toMatchObject({ seq: 31, timestampNs: 4356000000n, codec: 'rgba', width: 64, height: 64 });
-    expect(packet.payload.buffer).toBe(bytes.buffer);
-    source.configure({ ...config, width: 1920, height: 1080 });
-    peer.image();
-    render();
-    expect(peer.commands('settings.apply').at(-1)?.industrial).toMatchObject({ width: 1440, height: 1080 });
-    peer.onmessage!(event);
-    expect(listener).toHaveBeenCalledOnce();
-    source.configure({ ...config, enabled: false });
-    peer.onmessage!(event);
-    expect(listener).toHaveBeenCalledOnce();
-    off();
+    expect(peer.init.settings).not.toHaveProperty('industrial');
     backend.dispose();
   });
 

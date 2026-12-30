@@ -16,8 +16,7 @@ const {
 
 const {
   parseCliArgs,
-  resolveDotnetExecutable,
-  bundledMcuArgs,
+  portableUserData,
   parseDeepLinkUrl,
   buildRelaunchArgs,
   parseEngineListeningPort,
@@ -48,13 +47,20 @@ const PROTOCOL_SCHEME = 'simmaster';
 const ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS = 4000;
 const cli = parseCliArgs(process.argv.slice(1));
 
-// Redirect Electron userData when automated tests pass --config-dir
-const configDir = cli.configDir || app.getPath('userData');
+// Set both paths before Electron opens the default session or takes its instance lock.
+const configDir = portableUserData({
+  executable: process.execPath, platform: process.platform, override: cli.configDir,
+  appData: process.platform === 'darwin' ? app.getPath('appData') : null,
+  version: require('../package.json').releaseVersion || app.getVersion(),
+});
 const logDir = cli.logDir || path.join(configDir, 'logs');
 const cacheDir = cli.cacheDir || path.join(configDir, 'cache');
-if (cli.configDir) {
-  app.setPath('userData', cli.configDir);
-}
+for (const dir of [configDir, logDir, cacheDir]) fs.mkdirSync(dir, { recursive: true });
+app.setPath('userData', configDir);
+app.setPath('sessionData', configDir);
+app.setPath('crashDumps', path.join(logDir, 'crashes'));
+app.setAppLogsPath(logDir);
+app.commandLine.appendSwitch('disk-cache-dir', path.join(cacheDir, 'chromium'));
 
 const desktopLogger = createDesktopLogger({ logDir });
 
@@ -562,8 +568,8 @@ function resolveWindowIconPath() {
 
 function detectHostRid() {
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-  if (process.platform === 'win32') return `win-${arch}`;
-  if (process.platform === 'darwin') return `osx-${arch}`;
+  if (process.platform === 'win32') return `windows-${arch}`;
+  if (process.platform === 'darwin') return `macos-${arch}`;
   return `linux-${arch}`;
 }
 
@@ -594,46 +600,10 @@ function resolveEngineLaunchSpec() {
   const hostRid = detectHostRid();
   const exeName = process.platform === 'win32' ? 'SimMaster.Engine.exe' : 'SimMaster.Engine';
 
-  if (cli.enginePath && fs.existsSync(cli.enginePath)) {
-    return cli.enginePath.endsWith('.dll')
-      ? { command: resolveDotnetExecutable(repoRoot, resourcesPath), args: [cli.enginePath], cwd: path.dirname(cli.enginePath) }
-      : { command: cli.enginePath, args: [], cwd: path.dirname(cli.enginePath) };
-  }
-
-  const exeCandidates = [
-    path.join(resourcesPath, 'runtime', 'engine', exeName),
-    path.join(repoRoot, 'build', 'backend', hostRid, 'publish', exeName),
-    path.join(repoRoot, 'build', 'backend', hostRid, 'bin', 'SimMaster.Engine', 'release', exeName),
-    path.join(repoRoot, 'build', 'backend', hostRid, 'bin', 'SimMaster.Engine', 'debug', exeName),
-    path.join(repoRoot, 'backend', '.artifacts', 'publish', hostRid, exeName),
-    path.join(repoRoot, 'backend', '.artifacts', hostRid, 'bin', 'SimMaster.Engine', 'release', exeName),
-    path.join(repoRoot, 'backend', '.artifacts', hostRid, 'bin', 'SimMaster.Engine', 'debug', exeName),
-  ];
-  for (const exe of exeCandidates) {
-    if (fs.existsSync(exe)) {
-      return { command: exe, args: [], cwd: path.dirname(exe) };
-    }
-  }
-
-  const dllCandidates = [
-    path.join(resourcesPath, 'runtime', 'engine', 'SimMaster.Engine.dll'),
-    path.join(repoRoot, 'build', 'backend', hostRid, 'publish', 'SimMaster.Engine.dll'),
-    path.join(repoRoot, 'build', 'backend', hostRid, 'bin', 'SimMaster.Engine', 'release', 'SimMaster.Engine.dll'),
-    path.join(repoRoot, 'build', 'backend', hostRid, 'bin', 'SimMaster.Engine', 'debug', 'SimMaster.Engine.dll'),
-    path.join(repoRoot, 'backend', '.artifacts', 'publish', hostRid, 'SimMaster.Engine.dll'),
-    path.join(repoRoot, 'backend', '.artifacts', hostRid, 'bin', 'SimMaster.Engine', 'release', 'SimMaster.Engine.dll'),
-    path.join(repoRoot, 'backend', '.artifacts', hostRid, 'bin', 'SimMaster.Engine', 'debug', 'SimMaster.Engine.dll'),
-  ];
-  for (const dll of dllCandidates) {
-    if (fs.existsSync(dll)) {
-      const dotnet = resolveDotnetExecutable(repoRoot, resourcesPath);
-      if (dotnet) {
-        return { command: dotnet, args: [dll], cwd: path.dirname(dll) };
-      }
-    }
-  }
-
-  return null;
+  const command = cli.enginePath || (app.isPackaged
+    ? path.join(resourcesPath, 'engine', exeName)
+    : path.join(repoRoot, 'build', 'engine', hostRid, 'engine', exeName));
+  return fs.existsSync(command) ? { command, cwd: path.dirname(command) } : null;
 }
 
 function startEmbeddedEngineIfAvailable() {
@@ -647,26 +617,16 @@ function startEmbeddedEngineIfAvailable() {
   const { resourcesPath } = resolveBundledRoots();
   const token = randomBytes(32).toString('hex');
   const childArgs = [
-    ...spec.args,
     '--port', '0', '--session-token', token,
     '--exit-on-stdin-eof',
     '--config-dir', configDir,
     '--log-dir', logDir,
     '--cache-dir', cacheDir,
   ];
-  childArgs.push(...bundledMcuArgs(resourcesPath));
-  const bundledAssetsDir = path.join(resourcesPath, 'app', 'web', 'assets');
-  if (
-    fs.existsSync(path.join(bundledAssetsDir, 'manifest.json')) ||
-    fs.existsSync(path.join(bundledAssetsDir, 'arenas'))
-  ) {
-    childArgs.push('--assets-dir', bundledAssetsDir);
-  }
-  const renderBin = process.platform === 'win32' ? 'render.exe' : 'render';
-  const bundledRenderPath = path.join(resourcesPath, 'runtime', 'render', renderBin);
-  if (fs.existsSync(bundledRenderPath)) {
-    childArgs.push('--render-path', bundledRenderPath);
-  }
+  const assets = app.isPackaged
+    ? path.join(resourcesPath, 'app', 'web', 'assets')
+    : path.join(resolveBundledRoots().repoRoot, 'assets');
+  childArgs.push('--assets-dir', assets);
   try {
     appendLog('INFO', `Spawning SimMaster.Engine: ${spec.command} (private endpoint)`);
     const child = spawn(spec.command, childArgs, {

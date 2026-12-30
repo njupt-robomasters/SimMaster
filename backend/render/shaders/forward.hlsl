@@ -63,8 +63,7 @@ ForwardVertex ForwardVS(Input v) {
     float key=saturate(dot(facing,-now.forward.xyz*.74+now.up.xyz*.54-now.right.xyz*.4));
     float rim=pow(saturate(1-abs(dot(N,now.forward.xyz))),3);
     o.viewSide=dot(N,now.eye.xyz-p);
-    o.light=calibratedCamera() ? .34+.14*facing.y+.53*key+.12*rim+.105*pow(key,18)
-                              : .49+.09*facing.y+.41*key+.045*rim;
+    o.light=.49+.09*facing.y+.41*key+.045*rim;
     return o;
 }
 float4 ForwardPS(ForwardVertex v):SV_Target {
@@ -83,11 +82,10 @@ float4 ForwardPS(ForwardVertex v):SV_Target {
     base=fieldPaint(base,v.worldPos);
     if (animation.w < 0. && animation.z != 3.) {
         float surfaceRoughness;
-        base = calibratedCamera() ? robotSurface(v.local, surfaceRoughness).rgb
-                                  : robotFinish(uint(animation.z), surfaceRoughness).rgb;
+        base = robotFinish(uint(animation.z), surfaceRoughness).rgb;
     }
     float3 glow=materialEmission(v.local,v.boneSlot);
-    if (!calibratedCamera() && v.viewSide <= 0.) {
+    if (v.viewSide <= 0.) {
         if (robotLamp(animation.y)) glow=0.;
         if (animation.w < 0. && animation.z == 3.) base=.021;
     }

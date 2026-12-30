@@ -67,7 +67,7 @@ function createFakeLocalEngineWs() {
           capabilities: {
             ...DEFAULT_WEB_CAPABILITIES,
             localEngineConnected: true,
-            availableMcuBackends: ['renode'], canUseOpenOcd: true,
+            availableMcuBackends: ['qemu'], canUseOpenOcd: true,
             canBridgeWslSensors: true,
           },
           lease: {
@@ -117,7 +117,7 @@ function createFakeLocalEngineWs() {
               robotId: Number(env.payload.robotId ?? 3),
               localRobotTimeScale: 1.0,
               publishHz: 60,
-              backend: 'renode',
+              backend: 'qemu',
               propJointCount: 40,
               activeRemoteCount: 0,
               boards: [],
@@ -166,7 +166,7 @@ const DEFAULT_PERF: SimPerformanceStats = {
   physicsStepMs: 0.5,
   physicsHz: 1000,
   isLocalSlowdownActive: false,
-  engineBackend: 'local-dotnet-mujoco',
+  engineBackend: 'local-native-mujoco',
 };
 
 describe('MCU VT13 Mouse-Y, Referee Parity, Heat/Energy & 0x0301 Custom UI', () => {

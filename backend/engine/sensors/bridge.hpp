@@ -1,0 +1,77 @@
+#pragma once
+#include "mount.hpp"
+#include "lidar.hpp"
+
+namespace sm {
+class Sensors {
+public:
+    struct Command {
+        string peer, type;
+        Json id, payload;
+        std::shared_ptr<std::atomic<bool>> valid;
+    };
+    struct Response { string peer, type; Json id, payload; };
+private:
+    const Options &opts;
+    Log &log;
+    const fs::path file;
+    Timing timing;
+    Mounts mounts;
+    DevicePtr video, serial;
+    std::unique_ptr<UsbServer> usb;
+    Channels channels;
+    UsbId cameraId, serialId;
+    string distro, error, protocol, videoLink, serialLink;
+    Strings distros;
+    Json settings = Json::object();
+    bool enabled = false, cdc = false;
+    int wantedPort;
+    struct Traffic {
+        uint64_t sent = 0, received = 0;
+        double tx = 0, rx = 0;
+    };
+    std::map<const Cdc *,Traffic> rates;
+    Clock::time_point lastRates{}, nextRetry{}, nextStatus{};
+    uint64_t revision = 0;
+    std::mutex gate;
+    std::condition_variable wake;
+    std::deque<Command> commands;
+    std::deque<Response> responses;
+    Channels desired;
+    std::shared_ptr<Scanner> requestedSource, source;
+    Json requestedMounts, lidarMounts;
+    std::set<string> paired;
+    bool peersChanged = false;
+    LidarRoute route;
+    std::shared_ptr<Lidar> lidar;
+    bool lidarEnabled = false;
+    string target;
+    int destination = 0;
+    Json snapshot;
+    std::atomic<int> port{0};
+    std::atomic<bool> occupied{false};
+    std::jthread thread;
+    void loop(std::stop_token stop);
+    void update(const Json &p);
+    void reconcile(const Channels &next);
+    void syncLidar();
+    void stopLidar();
+    void publish(const Command &cmd);
+    void list();
+    void remove(int bus);
+    UsbId identity(int bus, const Channels &next) const;
+    Json describe();
+public:
+    CameraStream camera;
+    Sensors(const Options &opts, Log &log);
+    ~Sensors();
+    void request(Command command);
+    void bind(Channels next, std::shared_ptr<Scanner> source, Json mounts);
+    void peers(std::set<string> addresses);
+    void submit(Scan scan);
+    Json status();
+    std::deque<Response> poll();
+    int usbPort() const { return port; }
+    bool busy() const { return occupied; }
+};
+} // namespace sm

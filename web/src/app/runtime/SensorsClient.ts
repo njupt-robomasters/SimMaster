@@ -1,7 +1,6 @@
 import { type SensorsBridgeStatus, type SensorsWslListResponse } from '@/contracts';
 import { createLanguageTranslator } from '@/i18n';
 import { logUserAction, offlineLogger } from '@/logging';
-import type { Mid360FrameBatch } from '@/net';
 import { useAppStore } from '@/store';
 import type { SensorPendingAction, SensorPeripheralKey } from '@/store/types';
 import { patchUserPreferences, readUserPreferences, type PersistedAlgorithmPeripheralsPrefs } from '../UserPreferencesStore';
@@ -273,8 +272,4 @@ export class SensorsClient {
     }
   }
 
-  sendMid360Frame(frame: Uint8Array | Mid360FrameBatch): boolean {
-    if (!this.context.localEngine.isConnected()) return false;
-    return this.context.localEngine.sendMid360Frame(frame);
-  }
 }

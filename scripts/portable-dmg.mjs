@@ -19,17 +19,6 @@ export function withReadOnlyDiskImage(archive, inspect) {
   }
 }
 
-// Renode expects its .NET dependencies, plugins and platform-lib beside its
-// native executable. Preserve the rest of Contents too, including the icon.
-export function extractRenodeBundle(volume, destination) {
-  const contents = path.join(volume, 'Renode.app', 'Contents');
-  const options = { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false };
-  fs.cpSync(path.join(contents, 'MacOS'), destination, options);
-  for (const entry of fs.readdirSync(contents)) {
-    if (entry !== 'MacOS') fs.cpSync(path.join(contents, entry), path.join(destination, entry), options);
-  }
-}
-
 // Only use the SDK's top-level framework. The image also carries private
 // framework copies within the viewer and the studio app bundles.
 export function extractMujocoFramework(volume, destination, version) {

@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 
-script = Path(__file__).resolve().parents[2] / 'backend/SimMaster.Sensors/runtime/usbip_attach.py'
+script = Path(__file__).resolve().parents[2] / 'backend/engine/sensors/usbip_attach.py'
 spec = importlib.util.spec_from_file_location('usbip_attach', script)
 helper = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helper)

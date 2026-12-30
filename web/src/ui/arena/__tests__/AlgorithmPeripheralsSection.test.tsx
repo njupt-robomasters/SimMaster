@@ -89,7 +89,7 @@ class MockPeripheralsSocket implements EngineWebSocketLike {
           capabilities: {
             localEngineConnected: true,
             isElectronShell: true,
-            availableMcuBackends: ['renode'], canUseOpenOcd: true,
+            availableMcuBackends: ['qemu'], canUseOpenOcd: true,
             canBridgeWslSensors: true,
             canUseNativeRender: false,
             allowDirectControlInRoom: true,
@@ -291,6 +291,12 @@ describe('AlgorithmPeripheralsSection order, defaults, integer target FPS, anti-
     const measuredBadge = container.querySelector('[data-camera-measured-fps]');
     expect(measuredBadge?.textContent?.trim()).toBe('6.1 FPS');
     expect(container.querySelector('[data-sensor-camera-body]')?.textContent).toContain('正在采集');
+    const stopped = { ...statusWithMeasured, cameraLatencyMs: 8.2,
+      cameraLiveSettings: { ...statusWithMeasured.cameraLiveSettings!, streaming: false } };
+    mount(<AlgorithmPeripheralsSection sensorsStatus={stopped} unlocked onConfigure={() => {}} />);
+    expect(container.querySelector('[data-sensor-camera-body]')?.textContent).toContain('已挂载');
+    expect(container.querySelector('[data-camera-measured-fps]')?.textContent).toBe('0.0 FPS');
+    expect(container.querySelector('[data-sensor-latency]')).toBeNull();
   });
 
   it('3. eliminates toggle flicker via per-card pending state (挂载中… / 卸载中…) and emits completion & failure toasts', async () => {

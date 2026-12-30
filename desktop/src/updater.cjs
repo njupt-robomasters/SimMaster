@@ -159,13 +159,13 @@ function compareSemver(localVer, remoteVer) {
 function resolvePlatformAssetTokens(platform = process.platform, arch = process.arch) {
   const normalizedArch = arch === 'arm64' ? 'arm64' : 'x64';
   if (platform === 'win32') {
-    return [`win-${normalizedArch}`];
+    return [`windows-${normalizedArch}`];
   }
   if (platform === 'linux') {
     return [`linux-${normalizedArch}`];
   }
   if (platform === 'darwin') {
-    return [`osx-${normalizedArch}`, `macos-${normalizedArch}`];
+    return [`macos-${normalizedArch}`];
   }
   return [`${platform}-${normalizedArch}`];
 }
@@ -1128,7 +1128,7 @@ function escapePosixSingleQuoted(value) {
  * Generates the detached swap updater script content for Windows (`.ps1`) or Linux/POSIX (`.sh`).
  * The script:
  *   1. Waits up to 15 seconds for `parentPid` to exit so DLL/EXE locks release;
- *   2. Moves existing files in `installDir` (excluding `.update` and `.prev-backup`) into `.prev-backup`;
+ *   2. Moves existing files in `installDir` (excluding `user_data`, `.update` and `.prev-backup`) into `.prev-backup`;
  *   3. Moves/copies staged files into `installDir` and cleans `.update`;
  *   4. Relaunches `exePath` with `--updated-from=<currentVersion>`, or restores `.prev-backup` on failure.
  */
@@ -1250,11 +1250,11 @@ function buildSwapScript({
       '  New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null',
       '  $backupPrepared = $true',
       '',
-      '  # 2. Move existing install files (excluding .update and .prev-backup) to .prev-backup',
+      '  # 2. Move existing install files (excluding user_data, .update and .prev-backup) to .prev-backup',
       '  Write-UpdaterLog "Step 2: moving existing installation entries into $BackupDir"',
       '  $existing = Get-ChildItem -LiteralPath $InstallDir -Force',
       '  foreach ($item in $existing) {',
-      '    if ($item.Name -eq $UpdateDirName -or $item.Name -eq $BackupDirName) { continue }',
+      '    if ($item.Name -eq $UpdateDirName -or $item.Name -eq $BackupDirName -or $item.Name -eq "user_data") { continue }',
       '    $dst = Join-Path $BackupDir $item.Name',
       `    Move-ItemWithRetry -Source $item.FullName -Destination $dst -MaxSeconds ${safeMoveRetrySec}`,
       '    $movedToBackup.Add($item.Name)',
@@ -1265,6 +1265,7 @@ function buildSwapScript({
       '  Write-UpdaterLog "Step 3: moving staged update entries into $InstallDir"',
       '  $stagedItems = Get-ChildItem -LiteralPath $StagedDir -Force',
       '  foreach ($item in $stagedItems) {',
+      '    if ($item.Name -eq "user_data") { throw "Invalid update content" }',
       '    $dst = Join-Path $InstallDir $item.Name',
       `    Move-ItemWithRetry -Source $item.FullName -Destination $dst -MaxSeconds ${safeMoveRetrySec}`,
       '  }',
@@ -1285,7 +1286,7 @@ function buildSwapScript({
       '  if ($step3Started) {',
       '    $currentItems = Get-ChildItem -LiteralPath $InstallDir -Force -ErrorAction SilentlyContinue',
       '    foreach ($item in $currentItems) {',
-      '      if ($item.Name -eq $UpdateDirName -or $item.Name -eq $BackupDirName) { continue }',
+      '      if ($item.Name -eq $UpdateDirName -or $item.Name -eq $BackupDirName -or $item.Name -eq "user_data") { continue }',
       '      Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction SilentlyContinue',
       '    }',
       '  }',
@@ -1381,6 +1382,7 @@ function buildSwapScript({
     '      name=$(basename "$entry")',
     '      [ "$name" = "$UPDATE_NAME" ] && continue',
     '      [ "$name" = "$BACKUP_NAME" ] && continue',
+    '      [ "$name" = "user_data" ] && continue',
     '      rm -rf "$entry"',
     '    done',
     '  fi',
@@ -1420,13 +1422,14 @@ function buildSwapScript({
     'mkdir -p "$BACKUP_DIR"',
     'BACKUP_PREPARED=1',
     '',
-    '# 2. Move existing install files (excluding .update and .prev-backup) into .prev-backup',
+    '# 2. Move existing install files (excluding user_data, .update and .prev-backup) into .prev-backup',
     'log_msg "Step 2: moving existing installation entries into $BACKUP_DIR"',
     'for entry in "$INSTALL_DIR"/* "$INSTALL_DIR"/.[!.]* "$INSTALL_DIR"/..?*; do',
     '  [ -e "$entry" ] || [ -L "$entry" ] || continue',
     '  name=$(basename "$entry")',
     '  [ "$name" = "$UPDATE_NAME" ] && continue',
     '  [ "$name" = "$BACKUP_NAME" ] && continue',
+    '  [ "$name" = "user_data" ] && continue',
     '  mv -f "$entry" "$BACKUP_DIR/" || rollback',
     'done',
     '',
@@ -1435,6 +1438,7 @@ function buildSwapScript({
     'log_msg "Step 3: moving staged update entries into $INSTALL_DIR"',
     'for entry in "$STAGED_DIR"/* "$STAGED_DIR"/.[!.]* "$STAGED_DIR"/..?*; do',
     '  [ -e "$entry" ] || [ -L "$entry" ] || continue',
+    '  [ "$(basename "$entry")" != "user_data" ] || rollback',
     '  mv -f "$entry" "$INSTALL_DIR/" || rollback',
     'done',
     '',

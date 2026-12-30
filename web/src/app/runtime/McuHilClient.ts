@@ -4,7 +4,7 @@ import { logUserAction, offlineLogger } from '@/logging';
 import type { McuHilStatusPayload } from '@/net';
 import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
 import { LAUNCHER_FIELDS, resolveWeaponAmmoType } from '@/sim/launcherSettings';
-import { selectSessionMcuBackend, useAppStore } from '@/store';
+import { useAppStore } from '@/store';
 import { sanitizeMatchSnapshotForRefereeSync } from './RefereeSnapshotForSync';
 import type { EngineContext, McuStartPose } from './EngineContext';
 import { EngineAssetSyncError } from './EngineAssetBinding';
@@ -377,14 +377,14 @@ export class McuHilClient {
     this.syncScopeSubscription();
     if (this.updatingPackage) return;
     const s = useAppStore.getState();
-    const backend = selectSessionMcuBackend(s);
+    const [backend] = s.capabilities.availableMcuBackends;
     const canRunHil =
       s.screen === 'arena' &&
       s.controlSource === 'mcu' &&
       s.selectedTeam !== 'spectator' &&
       s.selectedRobotId > 0 &&
       s.capabilities.localEngineConnected &&
-      s.capabilities.availableMcuBackends.includes(backend) &&
+      backend !== undefined &&
       s.lease.isSelfActiveController &&
       this.context.localEngine.isConnected();
 

@@ -32,7 +32,7 @@ export interface DirectControllerContext {
 
 type RotMat9 = [number, number, number, number, number, number, number, number, number];
 
-/** 1:1 port of native `DualYawFoldDriver` (`SimMaster.Physics/DirectDrivers.cs`). */
+/** 1:1 port of native `DualYawFoldDriver`. */
 export function stepDualYawFoldDriver(
   state: GimbalFoldState,
   geometry: RobotFoldKinematicsJson,

@@ -10,24 +10,16 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 
-const SLN_REL_PATH = path.join('backend', 'SimMaster.Engine.sln');
 const PROTO_DIR = path.join(REPO_ROOT, 'proto');
 const PROTO_DESCRIPTOR_REL_PATH = path.join('web', 'src', 'contracts', 'proto-descriptor.json');
 const SCRIPTS_TESTS_DIR = path.join(REPO_ROOT, 'scripts', '__tests__');
 
 export const PROFILES = {
   web: ['proto-check', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test'],
-  engine: ['engine-dotnet-test'],
+  engine: ['engine-contract'],
   render: ['render-build'],
-  all: ['proto-check', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-dotnet-test'],
+  all: ['proto-check', 'web-tsc', 'web-test', 'web-build', 'desktop-build-test', 'scripts-test', 'engine-contract'],
 };
-
-export function detectHostRid(platform = process.platform, arch = process.arch) {
-  const normArch = arch === 'arm64' ? 'arm64' : 'x64';
-  if (platform === 'win32') return `win-${normArch}`;
-  if (platform === 'darwin') return `osx-${normArch}`;
-  return `linux-${normArch}`;
-}
 
 export const ALL_STEPS = [
   {
@@ -67,8 +59,8 @@ export const ALL_STEPS = [
     fastEnabled: true,
   },
   {
-    id: 'engine-dotnet-test',
-    label: 'Engine .NET 8 Release build & xUnit tests',
+    id: 'engine-contract',
+    label: 'C++20 Engine build and black-box protocol tests',
     defaultEnabled: true,
     fastEnabled: true,
   },
@@ -111,6 +103,7 @@ export function formatHelpText() {
     '',
     'Options:',
     '  --profile <name>       Preset step group: web | engine | render | all',
+    '  --core                 Run only core Web integration tests',
     '  --fast                 Skip web-build for a fast pre-push verification pass',
     '  --with-render          Build and test native C++17 Render (Release)',
     '  --only <s1,s2,...>     Run only the comma-separated step ID(s)',
@@ -119,7 +112,7 @@ export function formatHelpText() {
     '',
     'Profiles:',
     '  web                    proto-check, web-tsc, web-test, web-build, desktop-build-test, scripts-test',
-    '  engine                 engine-dotnet-test',
+    '  engine                 engine-contract',
     '  render                 render-build',
     '  all                    All default steps (default when omitted)',
     '',
@@ -130,13 +123,14 @@ export function formatHelpText() {
     '  node scripts/ci-check.mjs web',
     '  node scripts/ci-check.mjs --fast',
     '  node scripts/ci-check.mjs --with-render',
-    '  node scripts/ci-check.mjs --only scripts-test,desktop-build-test,engine-dotnet-test',
+    '  node scripts/ci-check.mjs --only scripts-test,desktop-build-test,engine-contract',
   ].join('\n');
 }
 
 export function parseArgs(argv) {
   let profile = null;
   let fast = false;
+  let core = false;
   let withRender = false;
   let keepGoing = false;
   let showHelp = false;
@@ -172,6 +166,8 @@ export function parseArgs(argv) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') {
       showHelp = true;
+    } else if (arg === '--core') {
+      core = true;
     } else if (arg === '--fast') {
       fast = true;
     } else if (arg === '--with-render') {
@@ -199,7 +195,7 @@ export function parseArgs(argv) {
     }
   }
 
-  return { profile, fast, withRender, keepGoing, showHelp, only };
+  return { profile, fast, core, withRender, keepGoing, showHelp, only };
 }
 
 export function selectSteps(opts) {
@@ -220,65 +216,6 @@ export function selectSteps(opts) {
   return selected;
 }
 
-export function parseDotnetMajorVersion(versionOutput) {
-  const match = String(versionOutput || '').trim().match(/^(\d+)\.(\d+)/);
-  if (!match) return null;
-  return Number.parseInt(match[1], 10);
-}
-
-export function resolveDotnetExecutable({
-  repoRoot = REPO_ROOT,
-  env = process.env,
-  platform = process.platform,
-  existsSyncImpl = fs.existsSync,
-  spawnSyncImpl = spawnSync,
-} = {}) {
-  const isWin = platform === 'win32';
-  const exeName = isWin ? 'dotnet.exe' : 'dotnet';
-  const platDir = isWin ? 'windows' : platform === 'darwin' ? 'macos' : 'linux';
-
-  const candidates = [];
-  if (env.DOTNET_EXE && existsSyncImpl(env.DOTNET_EXE)) {
-    candidates.push({ executable: env.DOTNET_EXE, source: 'DOTNET_EXE' });
-  }
-
-  const repoCandidate = path.join(repoRoot, 'tools', platDir, 'dotnet', exeName);
-  if (existsSyncImpl(repoCandidate)) {
-    candidates.push({ executable: repoCandidate, source: `tools/${platDir}/dotnet` });
-  }
-
-  candidates.push({ executable: exeName, source: 'PATH' });
-
-  const rejected = [];
-  for (const cand of candidates) {
-    const res = spawnSyncImpl(cand.executable, ['--version'], {
-      cwd: repoRoot,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-      env: {
-        ...env,
-        DOTNET_CLI_TELEMETRY_OPTOUT: '1',
-        DOTNET_NOLOGO: '1',
-      },
-    });
-    if (res.error || res.status !== 0) {
-      rejected.push(`${cand.source} (${cand.executable}: ${res.error?.code || `exit ${res.status}`})`);
-      continue;
-    }
-    const version = String(res.stdout || '').trim();
-    const major = parseDotnetMajorVersion(version);
-    if (major !== null && major >= 8) {
-      return { executable: cand.executable, version, source: cand.source };
-    }
-    rejected.push(`${cand.source} (${cand.executable}: SDK ${version || 'unknown'} < 8)`);
-  }
-
-  throw new Error(
-    `No .NET 8+ SDK found. Checked: ${rejected.join(', ')}. Install .NET 8 SDK or set DOTNET_EXE.`,
-  );
-}
-
 function runSubcommand(command, args, { env = process.env, useShellOnWin = false, displayCmd } = {}) {
   const label = displayCmd || `${command} ${args.join(' ')}`;
   console.log(`$ ${label}`);
@@ -286,11 +223,7 @@ function runSubcommand(command, args, { env = process.env, useShellOnWin = false
     cwd: REPO_ROOT,
     stdio: 'inherit',
     shell: useShellOnWin && process.platform === 'win32',
-    env: {
-      ...env,
-      DOTNET_CLI_TELEMETRY_OPTOUT: '1',
-      DOTNET_NOLOGO: '1',
-    },
+    env, windowsHide: true, timeout: 600000,
   });
   if (res.error) {
     console.error(`[ci-check] Failed to execute "${command}": ${res.error.message}`);
@@ -303,7 +236,7 @@ function getPnpmBin() {
   return process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 }
 
-function executeStep(stepId, results) {
+function executeStep(stepId, results, opts) {
   const pnpm = getPnpmBin();
   const nodeExe = process.execPath;
 
@@ -328,11 +261,14 @@ function executeStep(stepId, results) {
         displayCmd: 'pnpm --filter @simmaster/web exec tsc --noEmit',
       });
 
-    case 'web-test':
-      return runSubcommand(pnpm, ['--filter', '@simmaster/web', 'test'], {
-        useShellOnWin: true,
-        displayCmd: 'pnpm --filter @simmaster/web test',
-      });
+    case 'web-test': {
+      const suites = opts.core ? [
+        'ProtoCodec', 'LocalEngine', 'Multiplayer', 'GenicamCameraLiveSync', 'VideoFrameTransport',
+        'RenderShmBackend', 'RefereeRulesParity', 'RobotCollisionParity', 'AlgorithmPeripheralsSection',
+        'NativeViewportHandoff', 'DesktopHandoff', 'RefereeSnapshotForSync', 'PowerRails2027', 'QuickSimBackend',
+      ] : [];
+      return runSubcommand(pnpm, ['--filter', '@simmaster/web', 'test', ...suites], { useShellOnWin: true });
+    }
 
     case 'web-build': {
       // The normal profile already ran tsc. Keep its check for --only web-build.
@@ -365,26 +301,8 @@ function executeStep(stepId, results) {
       });
     }
 
-    case 'engine-dotnet-test': {
-      let resolved;
-      try {
-        resolved = resolveDotnetExecutable();
-      } catch (err) {
-        console.error(`[ci-check] ${err.message}`);
-        return 1;
-      }
-      const rid = detectHostRid();
-      const ridArtifactsDir = path.join(REPO_ROOT, 'build', 'backend', rid);
-      const artifactsProp = `-p:ArtifactsPath=${ridArtifactsDir}`;
-      console.log(`[ci-check] Resolved .NET SDK ${resolved.version} (${resolved.source}: ${resolved.executable})`);
-      return runSubcommand(
-        resolved.executable,
-        ['test', SLN_REL_PATH, '-c', 'Release', '-warnaserror', artifactsProp, '--nologo'],
-        {
-          displayCmd: `dotnet test ${SLN_REL_PATH.replace(/\\/g, '/')} -c Release -warnaserror -p:ArtifactsPath=build/backend/${rid} --nologo`,
-        },
-      );
-    }
+    case 'engine-contract':
+      return runSubcommand(nodeExe, ['scripts/build-engine.mjs', '--test']);
 
     case 'render-build':
       return runSubcommand(nodeExe, [path.join('scripts', 'build-render.mjs'), '--configuration', 'Release', '--test'], {
@@ -466,7 +384,7 @@ function main() {
     console.log(bar);
 
     const stepStart = performance.now();
-    const exitCode = executeStep(step.id, results);
+    const exitCode = executeStep(step.id, results, opts);
     const durationMs = performance.now() - stepStart;
 
     if (exitCode === 0) {

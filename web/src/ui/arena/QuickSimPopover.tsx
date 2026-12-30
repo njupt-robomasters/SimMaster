@@ -3,7 +3,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Activity, AlertTriangle, Crosshair, Sliders, X } from 'lucide-react';
 import {
   MatchStage,
-  MCU_BACKEND_LABELS,
   NATIVE_KEY_BINDINGS,
   type ControlSource,
   type EngineCapabilities,
@@ -20,7 +19,7 @@ import { useI18n } from '@/i18n';
 import type { AutoAimMode, RobotParameters } from '@/sim/types';
 import { DEFAULT_ROBOT_PARAMETERS } from '@/sim/types';
 import { LAUNCHER_FIELDS, resolveWeaponAmmoType } from '@/sim/launcherSettings';
-import { selectSessionMcuBackend, useAppStore } from '@/store';
+import { useAppStore } from '@/store';
 import type { McuRuntimeTelemetry } from '@/store/types';
 import { DesktopClientHoverTip } from '@/ui/common/DesktopClientHoverTip';
 import { robotZipDrop } from '@/ui/common/robotZipDrop';
@@ -160,9 +159,6 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
   const capabilities = capabilitiesOverride
     ? { ...storeCapabilities, ...capabilitiesOverride }
     : storeCapabilities;
-  const mcuBackend = useAppStore(selectSessionMcuBackend);
-  const setMcuBackend = useAppStore((s) => s.setMcuBackend);
-  const canControl = useAppStore((s) => s.lease.isSelfActiveController);
   const mcuPhase = useAppStore((s) => (mcuRuntimeOverride ?? s.mcuRuntime).phase);
   const mcuError = useAppStore((s) => (mcuRuntimeOverride ?? s.mcuRuntime).error);
   const storeMcuBoards = useAppStore((s) => s.mcuBoards);
@@ -700,22 +696,6 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
             </div>
           ) : (
             <div className="space-y-1.5">
-              {capabilities.availableMcuBackends.length > 1 && (
-                <div className="flex items-center gap-3" data-mcu-backends>
-                  <span className="shrink-0 text-[11px] font-semibold text-[#DCE8F5]">{t('mcu.Backend')}</span>
-                  <NativeSegmentedSelector
-                    value={mcuBackend}
-                    height={28}
-                    options={capabilities.availableMcuBackends.map((id) => ({
-                      value: id,
-                      label: MCU_BACKEND_LABELS[id],
-                      disabled: !canControl || !!busyBoardId || mcuPhase === 'starting',
-                      title: id === mcuBackend ? undefined : t('mcu.RestartOnSwitch'),
-                    }))}
-                    onChange={setMcuBackend}
-                  />
-                </div>
-              )}
               <input
                 ref={elfPickerRef}
                 type="file"

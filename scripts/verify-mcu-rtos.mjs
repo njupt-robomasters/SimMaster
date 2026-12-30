@@ -46,7 +46,7 @@ async function recipe(name) {
   };
 }
 
-function verify(chip, kernel, backend, { words, mcuTimeUs, pc }) {
+function verify(chip, kernel, { words, mcuTimeUs, pc }) {
   const [magic, ticks, svc, pendsv, wfi, fast, slow, fpErrors, first, last,
     minCycles, maxCycles, checksA, checksB, fault, mpuRegions, resetLock, openLock,
     closedLock, lockedWrite, gatedDelta, wrapped, pausedDelta, mpuValid, debugId, flashSize] = words;
@@ -61,14 +61,10 @@ function verify(chip, kernel, backend, { words, mcuTimeUs, pc }) {
   assert.ok(Math.abs(1000 * cycles / chip.frequency - 1) < .01 && minCycles > 0, details);
   assert.ok(checksA >= 100 && (!chip.mpuRegions || mpuRegions === chip.mpuRegions), details);
   assert.ok(mpuValid && pausedDelta === 0 && wrapped > 0 && wrapped < chip.frequency / 10, details);
-  // Legacy portable Renode's DWT exposes LSR without enforcing write locks.
-  // Match the exact hardware contract on the accelerated machine.
-  if (backend === 'qemu') {
-    const lockAccess = chip.peripherals.find(p => p.kind === 'dwt').lockAccess;
-    assert.deepEqual([resetLock, openLock, closedLock], lockAccess ? [3, 1, 3] : [0, 0, 0], details);
-    assert.equal(lockedWrite, lockAccess ? 0x55aa : 0xffff, details);
-    assert.equal(gatedDelta, 0, details);
-  }
+  const lockAccess = chip.peripherals.find(p => p.kind === 'dwt').lockAccess;
+  assert.deepEqual([resetLock, openLock, closedLock], lockAccess ? [3, 1, 3] : [0, 0, 0], details);
+  assert.equal(lockedWrite, lockAccess ? 0x55aa : 0xffff, details);
+  assert.equal(gatedDelta, 0, details);
   assert.equal(debugId, chip.debugId, details);
   assert.equal(flashSize, chip.memory.find(m => m.name === 'flash').size / 1024, details);
   assert.deepEqual(uid, chip.uid, details);
@@ -97,7 +93,7 @@ for (const name of kernels) {
       const label = [name, chip.chip, backend].join(' ');
       try {
         const captured = await runFixture(settings, target, backend, elf, { ticks: 450, readWords: 32 });
-        record.result = verify(chip, name, backend, captured);
+        record.result = verify(chip, name, captured);
         console.log('PASS', label, JSON.stringify(record.result));
       } catch (err) {
         process.exitCode = 1;

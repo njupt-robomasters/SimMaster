@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Generates TypeScript-ready JSON descriptor bundle from `proto/*.proto`
- * so Web (protobufjs) and .NET (Google.Protobuf) share the exact single Proto3 wire contract.
+ * for the WebRTC Proto3 wire contract used by protobufjs.
  */
 
 import fs from 'node:fs/promises';

@@ -193,8 +193,8 @@ test('checkForReleaseUpdate queries GitHub Releases, matches platform ZIP + SHA2
         size: 12_000_000,
       },
       {
-        name: 'SimMaster-v0.14.0-win-x64.zip',
-        browser_download_url: 'https://example.invalid/SimMaster-v0.14.0-win-x64.zip',
+        name: 'SimMaster-v0.14.0-windows-x64.zip',
+        browser_download_url: 'https://example.invalid/SimMaster-v0.14.0-windows-x64.zip',
         size: 145_000_000,
       },
       {
@@ -232,8 +232,8 @@ test('checkForReleaseUpdate queries GitHub Releases, matches platform ZIP + SHA2
   assert.equal(winRes.currentVersion, '0.13.0');
   assert.equal(winRes.latestVersion, '0.14.0');
   assert.equal(winRes.tagName, 'v0.14.0');
-  assert.equal(winRes.assetName, 'SimMaster-v0.14.0-win-x64.zip');
-  assert.equal(winRes.assetUrl, 'https://example.invalid/SimMaster-v0.14.0-win-x64.zip');
+  assert.equal(winRes.assetName, 'SimMaster-v0.14.0-windows-x64.zip');
+  assert.equal(winRes.assetUrl, 'https://example.invalid/SimMaster-v0.14.0-windows-x64.zip');
   assert.equal(winRes.assetSizeBytes, 145_000_000);
   assert.equal(winRes.sha256Url, 'https://example.invalid/SHA256SUMS.txt');
   assert.match(winRes.releaseNotes, /Faster MuJoCo stepping/);
@@ -291,7 +291,7 @@ test('checkForReleaseUpdate queries GitHub Releases, matches platform ZIP + SHA2
 test('parseSha256Sums and verifyFileSha256 validate authentic files and reject tampering', async () => {
   const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'simmaster-sha-test-'));
   try {
-    const filePath = path.join(tmpDir, 'SimMaster-v0.14.0-win-x64.zip');
+    const filePath = path.join(tmpDir, 'SimMaster-v0.14.0-windows-x64.zip');
     const originalData = Buffer.from('SimMaster portable archive payload v0.14.0', 'utf8');
     await fsp.writeFile(filePath, originalData);
 
@@ -299,10 +299,10 @@ test('parseSha256Sums and verifyFileSha256 validate authentic files and reject t
     const sumsText = [
       '# SimMaster Release Checksums',
       `0000000000000000000000000000000000000000000000000000000000000000  SimMaster-v0.14.0-web.zip`,
-      `${expectedHex.toUpperCase()} *./dist/SimMaster-v0.14.0-win-x64.zip`,
+      `${expectedHex.toUpperCase()} *./dist/SimMaster-v0.14.0-windows-x64.zip`,
     ].join('\n');
 
-    assert.equal(parseSha256Sums(sumsText, 'SimMaster-v0.14.0-win-x64.zip'), expectedHex);
+    assert.equal(parseSha256Sums(sumsText, 'SimMaster-v0.14.0-windows-x64.zip'), expectedHex);
     assert.equal(parseSha256Sums(sumsText, 'missing.zip'), null);
 
     assert.equal(await computeFileSha256(filePath), expectedHex);
@@ -326,22 +326,22 @@ test('downloadAndStageUpdate streams progress, verifies SHA-256, flattens single
     const installDir = path.join(tmpRoot, 'install');
     await fsp.mkdir(installDir, { recursive: true });
 
-    // Create a single-top-level-folder ZIP (SimMaster-v0.14.0-win-x64/...)
+    // Create a single-top-level-folder ZIP (SimMaster-v0.14.0-windows-x64/...)
     const zipBuf = buildTestZipBuffer([
-      { name: 'SimMaster-v0.14.0-win-x64/', isDir: true },
-      { name: 'SimMaster-v0.14.0-win-x64/SimMaster.exe', content: 'NEW-BINARY-V0.14.0' },
+      { name: 'SimMaster-v0.14.0-windows-x64/', isDir: true },
+      { name: 'SimMaster-v0.14.0-windows-x64/SimMaster.exe', content: 'NEW-BINARY-V0.14.0' },
       {
-        name: 'SimMaster-v0.14.0-win-x64/resources/app/package.json',
+        name: 'SimMaster-v0.14.0-windows-x64/resources/app/package.json',
         content: JSON.stringify({ version: '0.14.0' }),
       },
       {
-        name: 'SimMaster-v0.14.0-win-x64/empty.txt',
+        name: 'SimMaster-v0.14.0-windows-x64/empty.txt',
         content: '',
         store: true,
       },
     ]);
     const zipSha = crypto.createHash('sha256').update(zipBuf).digest('hex');
-    const sumsText = `${zipSha}  SimMaster-v0.14.0-win-x64.zip\n`;
+    const sumsText = `${zipSha}  SimMaster-v0.14.0-windows-x64.zip\n`;
 
     const progressEvents = [];
     const mockFetch = async (url) => {
@@ -355,9 +355,9 @@ test('downloadAndStageUpdate streams progress, verifies SHA-256, flattens single
     };
 
     const result = await downloadAndStageUpdate({
-      assetUrl: 'https://example.invalid/SimMaster-v0.14.0-win-x64.zip',
+      assetUrl: 'https://example.invalid/SimMaster-v0.14.0-windows-x64.zip',
       sha256Url: 'https://example.invalid/SHA256SUMS.txt',
-      assetName: 'SimMaster-v0.14.0-win-x64.zip',
+      assetName: 'SimMaster-v0.14.0-windows-x64.zip',
       installDir,
       onProgress: (ev) => progressEvents.push(ev),
       fetchImpl: mockFetch,
@@ -367,7 +367,7 @@ test('downloadAndStageUpdate streams progress, verifies SHA-256, flattens single
     assert.equal(result.writable, true);
     assert.equal(result.sha256Verified, true);
     assert.equal(result.sha256Hex, zipSha);
-    assert.equal(result.flattenedRoot, 'SimMaster-v0.14.0-win-x64');
+    assert.equal(result.flattenedRoot, 'SimMaster-v0.14.0-windows-x64');
     assert.equal(result.extractedFiles, 3);
 
     // Flattened directly into <installDir>/.update/staged/
@@ -396,15 +396,15 @@ test('downloadAndStageUpdate streams progress, verifies SHA-256, flattens single
     const badSumsFetch = async (url) => {
       if (url.endsWith('.zip')) return createChunkedResponse(zipBuf);
       return createChunkedResponse(
-        Buffer.from(`${'a'.repeat(64)}  SimMaster-v0.14.0-win-x64.zip\n`, 'utf8'),
+        Buffer.from(`${'a'.repeat(64)}  SimMaster-v0.14.0-windows-x64.zip\n`, 'utf8'),
       );
     };
     await assert.rejects(
       () =>
         downloadAndStageUpdate({
-          assetUrl: 'https://example.invalid/SimMaster-v0.14.0-win-x64.zip',
+          assetUrl: 'https://example.invalid/SimMaster-v0.14.0-windows-x64.zip',
           sha256Url: 'https://example.invalid/SHA256SUMS.txt',
-          assetName: 'SimMaster-v0.14.0-win-x64.zip',
+          assetName: 'SimMaster-v0.14.0-windows-x64.zip',
           installDir,
           fetchImpl: badSumsFetch,
         }),
@@ -412,7 +412,7 @@ test('downloadAndStageUpdate streams progress, verifies SHA-256, flattens single
     );
     assert.equal(fs.existsSync(path.join(installDir, UPDATE_STAGING_DIRNAME, 'staged')), false);
     assert.equal(
-      fs.existsSync(path.join(installDir, UPDATE_STAGING_DIRNAME, 'SimMaster-v0.14.0-win-x64.zip')),
+      fs.existsSync(path.join(installDir, UPDATE_STAGING_DIRNAME, 'SimMaster-v0.14.0-windows-x64.zip')),
       false,
     );
 
@@ -458,9 +458,9 @@ test('downloadAndStageUpdate returns clean read-only fallback when installDir is
   try {
     let fetchCalled = false;
     const res = await downloadAndStageUpdate({
-      assetUrl: 'https://example.invalid/SimMaster-v0.14.0-win-x64.zip',
+      assetUrl: 'https://example.invalid/SimMaster-v0.14.0-windows-x64.zip',
       releaseUrl: 'https://github.com/njupt-robomasters/SimMaster/releases/tag/v0.14.0',
-      assetName: 'SimMaster-v0.14.0-win-x64.zip',
+      assetName: 'SimMaster-v0.14.0-windows-x64.zip',
       installDir: tmpDir,
       fallbackDir: path.join(tmpDir, 'manual'),
       accessImpl: async () => {
@@ -477,7 +477,7 @@ test('downloadAndStageUpdate returns clean read-only fallback when installDir is
     assert.equal(res.ok, false);
     assert.equal(res.writable, false);
     assert.equal(fetchCalled, false);
-    assert.ok(res.fallbackManualPath.endsWith('SimMaster-v0.14.0-win-x64.zip'));
+    assert.ok(res.fallbackManualPath.endsWith('SimMaster-v0.14.0-windows-x64.zip'));
     assert.equal(
       res.manualDownloadUrl,
       'https://github.com/njupt-robomasters/SimMaster/releases/tag/v0.14.0',
@@ -495,17 +495,17 @@ test('downloadAndStageUpdate fails closed when SHA256SUMS.txt is absent unless a
 
     const releaseUrl = 'https://github.com/njupt-robomasters/SimMaster/releases/tag/v0.14.0';
     const zipBuf = buildTestZipBuffer([
-      { name: 'SimMaster-v0.14.0-win-x64/', isDir: true },
-      { name: 'SimMaster-v0.14.0-win-x64/SimMaster.exe', content: 'UNVERIFIED-PAYLOAD' },
+      { name: 'SimMaster-v0.14.0-windows-x64/', isDir: true },
+      { name: 'SimMaster-v0.14.0-windows-x64/SimMaster.exe', content: 'UNVERIFIED-PAYLOAD' },
     ]);
 
     // 1. Missing sha256Url fails closed BEFORE downloading archive
     let fetchCalls = 0;
     const missingRes = await downloadAndStageUpdate({
-      assetUrl: 'https://example.invalid/SimMaster-v0.14.0-win-x64.zip',
+      assetUrl: 'https://example.invalid/SimMaster-v0.14.0-windows-x64.zip',
       sha256Url: null,
       releaseUrl,
-      assetName: 'SimMaster-v0.14.0-win-x64.zip',
+      assetName: 'SimMaster-v0.14.0-windows-x64.zip',
       installDir,
       fetchImpl: async () => {
         fetchCalls += 1;
@@ -521,10 +521,10 @@ test('downloadAndStageUpdate fails closed when SHA256SUMS.txt is absent unless a
 
     // 2. HTTP 404 on SHA256SUMS.txt fails closed and cleans up downloaded archive
     const notFoundRes = await downloadAndStageUpdate({
-      assetUrl: 'https://example.invalid/SimMaster-v0.14.0-win-x64.zip',
+      assetUrl: 'https://example.invalid/SimMaster-v0.14.0-windows-x64.zip',
       sha256Url: 'https://example.invalid/SHA256SUMS.txt',
       releaseUrl,
-      assetName: 'SimMaster-v0.14.0-win-x64.zip',
+      assetName: 'SimMaster-v0.14.0-windows-x64.zip',
       installDir,
       fetchImpl: async (url) => {
         if (url.endsWith('.zip')) return createChunkedResponse(zipBuf);
@@ -536,17 +536,17 @@ test('downloadAndStageUpdate fails closed when SHA256SUMS.txt is absent unless a
     assert.equal(notFoundRes.fallbackManualUrl, releaseUrl);
     assert.match(notFoundRes.error, /SHA256SUMS\.txt/i);
     assert.equal(
-      fs.existsSync(path.join(installDir, UPDATE_STAGING_DIRNAME, 'SimMaster-v0.14.0-win-x64.zip')),
+      fs.existsSync(path.join(installDir, UPDATE_STAGING_DIRNAME, 'SimMaster-v0.14.0-windows-x64.zip')),
       false,
     );
     assert.equal(fs.existsSync(path.join(installDir, UPDATE_STAGING_DIRNAME, 'staged')), false);
 
     // 3. Explicit test-only escape hatch allowUnverifiedForTest: true allows staging
     const allowedRes = await downloadAndStageUpdate({
-      assetUrl: 'https://example.invalid/SimMaster-v0.14.0-win-x64.zip',
+      assetUrl: 'https://example.invalid/SimMaster-v0.14.0-windows-x64.zip',
       sha256Url: null,
       releaseUrl,
-      assetName: 'SimMaster-v0.14.0-win-x64.zip',
+      assetName: 'SimMaster-v0.14.0-windows-x64.zip',
       installDir,
       allowUnverifiedForTest: true,
       fetchImpl: async () => createChunkedResponse(zipBuf),
@@ -1165,11 +1165,11 @@ test('stable release discovery distinguishes empty, throttled and missing deskto
   assert.equal((await run(async () => ({ status: 429 }))).status, 'rate-limited');
   assert.equal((await run(async () => { throw new DOMException('', 'AbortError'); })).reason, 'timeout');
   const assets = ['Engine-v1', 'v1-web', 'v1-engine'].map((part) => ({
-    name: 'SimMaster-' + part + '-osx-arm64.zip', browser_download_url: 'https://example.invalid/',
+    name: 'SimMaster-' + part + '-macos-arm64.zip', browser_download_url: 'https://example.invalid/',
   }));
   const check = () => run(async () => ok({ tag_name: 'v1.0.0', assets }));
   assert.equal((await check()).status, 'missing-platform');
-  assets.push({ name: 'SimMaster-v1.0.0-osx-arm64.zip', browser_download_url: 'https://example.invalid/app' });
+  assets.push({ name: 'SimMaster-v1.0.0-macos-arm64.zip', browser_download_url: 'https://example.invalid/app' });
   assert.equal((await check()).assetUrl, 'https://example.invalid/app');
 });
 

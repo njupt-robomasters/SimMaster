@@ -182,7 +182,7 @@ export class McuBoardClient {
     }
   }
   /**
-   * Fire-and-forget VT13 control push (`mcu.vt13`) with exact C# `McuVt13Payload` mapping.
+   * Fire-and-forget VT13 control push (`mcu.vt13`) with exact native `McuVt13Payload` mapping.
    * Uses `sendEnvelope` (no request ID or 5s timer allocation at 60-120 Hz).
    */
 

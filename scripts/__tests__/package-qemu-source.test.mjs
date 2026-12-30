@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { qemuSourcePlan } from '../build-qemu.mjs';
 import { publishSourceArchive, sourceArchiveName } from '../package-qemu-source.mjs';
 
-for (const rid of ['linux-x64', 'osx-arm64', 'win-x64']) {
+for (const rid of ['linux-x64', 'macos-arm64', 'windows-x64']) {
   test('source companion matches the desktop build and excludes native artifacts for ' + rid, () => {
     const version = 'SimMaster-20261227-1630-cafef00';
     const expected = version + '-' + rid + '-qemu-source.zip';
@@ -25,7 +25,7 @@ for (const rid of ['linux-x64', 'osx-arm64', 'win-x64']) {
     assert.ok(names.includes('scripts/build-qemu.mjs'));
     assert.ok(names.includes('tools/cache/qemu/qemu-' + plan.version + '.tar.xz'));
     assert.ok(names.includes('tools/cache/qemu/dtc.tar.gz'));
-    if (rid === 'osx-arm64') assert.ok(names.some(name => name.includes('glib-')));
+    if (rid === 'macos-arm64') assert.ok(names.some(name => name.includes('glib-')));
     for (const file of plan.files) {
       assert.match(file.sha256, /^[0-9a-f]{64}$/);
       assert.doesNotMatch(file.name, /(^\/|\.\.|\.dll$|\.dylib$|\.exe$|\.o$|\.a$|\.so$)/);
@@ -43,11 +43,11 @@ test('a second QEMU source package replaces only the previous companion of that 
   const dist = path.join(root, 'dist');
   await fs.mkdir(staging);
   await fs.writeFile(path.join(staging, 'NOTICE'), 'Test source');
-  const first = await publishSourceArchive(staging, dist, 'SimMaster-v1.0.0-osx-arm64.zip', 'osx-arm64');
+  const first = await publishSourceArchive(staging, dist, 'SimMaster-v1.0.0-macos-arm64.zip', 'macos-arm64');
   const other = await publishSourceArchive(staging, dist, 'SimMaster-v1.0.0-linux-x64.zip', 'linux-x64');
-  const app = 'SimMaster-Engine-20261230-0600-abcd123-osx-arm64.zip';
+  const app = 'SimMaster-Engine-20261230-0600-abcd123-macos-arm64.zip';
   await fs.copyFile(first, path.join(dist, app));
-  const next = await publishSourceArchive(staging, dist, app, 'osx-arm64');
+  const next = await publishSourceArchive(staging, dist, app, 'macos-arm64');
 
   const keep = [app, path.basename(other), path.basename(next)].sort();
   assert.deepEqual((await fs.readdir(dist)).sort(), ['SHA256SUMS.txt', ...keep].sort());

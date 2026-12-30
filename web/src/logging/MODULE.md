@@ -3,7 +3,7 @@
 纯网页端离线持久化滚动日志与诊断压缩包导出模块，支持四级过滤、容量/天数自动裁剪与本地引擎日志合并导出。
 
 ## 关键入口文件
-- `OfflineLogger.ts`：核心单例 `offlineLogger`，提供 `error` / `warn` / `info` / `debug` 分级写入（默认 `Info`，`simmaster.log.level`）、批量异步落盘、崩溃前同步刷写、环境诊断横幅生成以及 `fflate` `.zip` 诊断包导出（支持合并 `SimMaster.Engine` / MCU（Renode、QEMU 共用 `logs/mcu.log`）/ `render` 日志）。
+- `OfflineLogger.ts`：核心单例 `offlineLogger`，提供 `error` / `warn` / `info` / `debug` 分级写入（默认 `Info`，`simmaster.log.level`）、批量异步落盘、崩溃前同步刷写、环境诊断横幅生成以及 `fflate` `.zip` 诊断包导出（支持合并 `SimMaster.Engine` / MCU（由引擎聚合 QEMU 输出）/ `render` 日志）。
 - `DiagnosticBundle.ts` 合并导出时的单次缓存快照、环境、日志和状态。
 - `DiagnosticPrivacy.ts` 在包内关联匿名别名，扫描动态键、原生日志与事件，清除凭据、用户目录与私网地址。`DiagnosticSamples.ts` 保留最近 60 个采样窗的帧间隔 P95、后端代次、故障和匿名链路计数。
 - `logDb.ts`：`LogStore` IndexedDB 存储层（`simmaster-logs`），按默认 50 MB 上限与 7 天保留期自动滚动裁剪，版本不匹配静默重建，无 IndexedDB 时自动退化内存环。

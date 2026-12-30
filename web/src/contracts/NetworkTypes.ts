@@ -146,7 +146,7 @@ export interface TurnConfig {
   stunUrls: string[];
 }
 
-/** LobbyRulesState.minimap_visibility (field 6), shared with SimMaster.Core. */
+/** LobbyRulesState.minimap_visibility (field 6), defined in room.proto. */
 export enum MinimapVisibilityMode {
   Off = 0,
   TeamOnly = 1,

@@ -109,7 +109,7 @@ float surfaceGrain(float3 cell) {
     float3 footprint = fwidth(cell);
     float span = max(max(footprint.x, footprint.y), footprint.z);
     float value = SurfaceNoise.Sample(SurfaceNoise_sampler, cell / 64.).r;
-    float fade = calibratedCamera() ? smoothstep(.65, 2.4, span) : smoothstep(.28, .55, span);
+    float fade = smoothstep(.28, .55, span);
     return (2. * value - 1.) * (1. - fade);
 }
 
@@ -137,7 +137,7 @@ float carbonTwill(float3 local) {
 
 void finishSurface(float3 local, inout float4 base, inout float4 normal) {
     bool replaceFinish = animation.w < 0. && animation.z != 3.;
-    if (settings.x <= 1. || renderClockSec.y == 2.) {
+    if (settings.x <= 1.) {
         if (replaceFinish) base = robotSurface(local, normal.w);
         return;
     }
@@ -242,7 +242,7 @@ void filterRobotFinish(float3 local, inout float4 base, inout float roughness) {
 
 float sampleCutoutAlpha(float rawAlpha) {
     if (tint.a >= .99) return 1.;
-    if (frameMeta.y > 1.5 && !calibratedCamera()) {
+    if (frameMeta.y > 1.5) {
         float sharpened = saturate((rawAlpha - .5) / max(fwidth(rawAlpha), 1e-4) + .5);
         clip(sharpened - .002);
         return sharpened;
@@ -309,14 +309,12 @@ GBuffer sampleMaterial(Vertex v, out float cutoutAlpha) {
         }
     }
     float3 light = materialEmission(v.local, v.boneSlot);
-    if (!calibratedCamera()) {
-        if (animation.w < 0. && animation.z != 3.)
-            filterRobotFinish(v.local, o.base, o.normal.w);
-        // The housing is opaque behind the printed number and the face LEDs.
-        if (dot(v.n, now.eye.xyz - v.p) <= 0.) {
-            if (robotLamp(animation.y)) light = 0.;
-            if (animation.w < 0. && animation.z == 3.) o.base.rgb = .021;
-        }
+    if (animation.w < 0. && animation.z != 3.)
+        filterRobotFinish(v.local, o.base, o.normal.w);
+    // The housing is opaque behind the printed number and the face LEDs.
+    if (dot(v.n, now.eye.xyz - v.p) <= 0.) {
+        if (robotLamp(animation.y)) light = 0.;
+        if (animation.w < 0. && animation.z == 3.) o.base.rgb = .021;
     }
     o.base.rgb=diffuserColor(o.base.rgb,animation.y,light);
     o.emissive=float4(light.rgb*EmissionMap.Sample(EmissionMap_sampler,v.uv).rgb,factors.w); return o;

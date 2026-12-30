@@ -173,7 +173,7 @@ void encodeScene(id<MTLRenderCommandEncoder> e, Assets &assets, const FrameState
         std::vector<Mat> matrices;
         if (robot) matrices = pose(model,*robot);
         for (const auto &d : model.draws) {
-            if (robot && robot->hidePitchInFpv && model.bones[d.joint].hideInFpv) continue;
+            if (robot && (hidden.empty() ? robot->hidePitchInFpv : robot->id == hidden) && model.bones[d.joint].hideInFpv) continue;
             if (shadowMap && (d.paint.x || d.group == "net")) continue;
             Material m{matrix_identity_float4x4,d.color,d.emission,d.paint,
                        {d.roughness,d.metallic,float(d.group == "net"),float(isVenue)},{0,-1,0,0}};
@@ -196,7 +196,7 @@ void encodeScene(id<MTLRenderCommandEncoder> e, Assets &assets, const FrameState
     draw(assets.field,false,false,nullptr);
     for (const auto &prop : assets.props) draw(prop,true,false,nullptr);
     for (const auto &r : frame.robots) {
-        if (!r.visible || r.id == hidden) continue;
+        if (!r.visible) continue;
         if (const auto *model = assets.robot(r.profileId)) draw(*model,false,false,&r);
     }
     if (!shadowMap) {

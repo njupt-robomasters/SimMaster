@@ -3,7 +3,7 @@ import { resolveLanguagePreference } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { offlineLogger } from '@/logging';
 import type { LocalEngineClient } from '@/net';
-import { selectSessionMcuBackend, useAppStore } from '@/store';
+import { useAppStore } from '@/store';
 import type { ExtendedDesktopBridge } from './EngineContext';
 import type { EngineContext } from './EngineContext';
 import type { McuHilClient } from './McuHilClient';
@@ -240,9 +240,6 @@ export class EngineBindings {
         state.selectedProfileId !== prevState.selectedProfileId ||
         state.arenaId !== prevState.arenaId ||
         state.capabilities.localEngineConnected !== prevState.capabilities.localEngineConnected ||
-        state.mcuBackend !== prevState.mcuBackend ||
-        (state.mcuRuntime.phase === 'starting' && !state.mcuRuntime.backend &&
-          selectSessionMcuBackend(state) !== selectSessionMcuBackend(prevState)) ||
         state.capabilities.availableMcuBackends.length !== prevState.capabilities.availableMcuBackends.length ||
         state.lease.isSelfActiveController !== prevState.lease.isSelfActiveController;
 

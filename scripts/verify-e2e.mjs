@@ -3,7 +3,7 @@
  * Comprehensive End-to-End Verification Suite for SimMaster.
  * - Uses strictly isolated random ports (port 0) and `tmp/verify/` so persistent preview server (8080) is untouched.
  * - Drives real headless Chrome via raw CDP over Node 24 WebSocket to capture visual screenshots and assert DOM/3D state.
- * - Spawns real compiled `.NET 8 SimMaster.Engine` on port 0 to verify WS handshake, single-controller lease takeover,
+ * - Spawns real compiled `C++20 SimMaster.Engine` on port 0 to verify WS handshake, single-controller lease takeover,
  *   32-byte SMIC industrial camera binary ingestion, default LAN isolation, and merged diagnostic logs.
  */
 

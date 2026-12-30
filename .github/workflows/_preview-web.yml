@@ -51,6 +51,7 @@ jobs:
           path: build
 
       - name: Stage the verified bundle with assets, headers, licenses and Pages file-size checks
+        timeout-minutes: 2
         run: |
           node scripts/package-desktop.mjs --require-built --version "$VERSION" --web-only --skip-zip
           test -s "release/unpacked/SimMaster-$VERSION-web/index.html"
@@ -63,6 +64,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        timeout-minutes: 6
         run: |
           set -euo pipefail
           : "${CLOUDFLARE_API_TOKEN:?Missing CLOUDFLARE_API_TOKEN}"
@@ -74,4 +76,5 @@ jobs:
 
       - name: Resolve the branch alias or immutable PR URL
         id: deploy
+        timeout-minutes: 2
         run: node scripts/ci/preview-url.mjs "$RUNNER_TEMP/wrangler.log"

@@ -1,0 +1,198 @@
+/** Public wire contract, exercised against the same executable as the desktop launcher. */
+import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdirSync, mkdtempSync } from 'node:fs';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { launch, root } from './mcu-lab.mjs';
+
+export async function startEngine(binary, work, args = [], timeout = 180000) {
+  const listening = Promise.withResolvers();
+  const sockets = new Set();
+  const server = launch(path.resolve(binary), [
+    '--port', '0', '--loopback-only', '--exit-on-stdin-eof', '--config-dir', path.join(work, 'config'),
+    '--log-dir', path.join(work, 'logs'), '--cache-dir', path.join(work, 'cache'), ...args,
+  ], {
+    timeout, cwd: work,
+    onText(output) {
+      const address = output.match(/listening on (http:\/\/127\.0\.0\.1:\d+)/);
+      if (address) listening.resolve(address[1]);
+    },
+  });
+  const stop = async () => {
+    for (const socket of sockets) socket.close();
+    return server.stop();
+  };
+  try {
+    const base = await Promise.race([listening.promise, delay(15000, null, { ref: false }),
+      server.done.then(() => { throw Error('Engine closed before announcing its port'); })]);
+    assert.ok(base);
+    const request = (url, options) => fetch(base + url, { signal: AbortSignal.timeout(8000), ...options });
+    const health = await (await request('/health')).json();
+    assert.equal(health.ok, true);
+    assert.equal(health.pid, server.child.pid);
+    assert.equal(health.protocolVersion, 1);
+    assert.equal(health.port, Number(new URL(base).port));
+    const connect = async (token, clientId, clientKind = 'browser') => {
+      const ws = new WebSocket(base.replace('http:', 'ws:') + '/ws', ['simmaster', 'auth.' + token]);
+      sockets.add(ws);
+      const inbox = [];
+      ws.addEventListener('message', e => {
+        if (typeof e.data === 'string') inbox.push(JSON.parse(e.data));
+      });
+      await once(ws, 'open', { signal: AbortSignal.timeout(6000) });
+      assert.equal(ws.protocol, 'simmaster');
+      const take = async (predicate, label, timeout = 8000) => {
+        const end = Date.now() + timeout;
+        while (Date.now() < end) {
+          const index = inbox.findIndex(predicate);
+          if (index !== -1) return inbox.splice(index, 1)[0];
+          if (ws.readyState !== WebSocket.OPEN) throw Error('Closed while waiting for ' + label);
+          await delay(10);
+        }
+        throw Error('Timeout waiting for ' + label + ': ' + inbox.slice(-8).map(m => m.type).join(' '));
+      };
+      let sequence = 0;
+      const send = (type, payload = {}, id) => ws.send(JSON.stringify({ type, payload, id }));
+      const call = async (type, payload, response, timeout) => {
+        const id = String(++sequence);
+        send(type, payload, id);
+        const reply = await take(m => m.id === id, type, timeout);
+        assert.equal(reply.type, response, type + ' returned ' + (reply.payload?.message ?? reply.type));
+        return reply.payload;
+      };
+      const hello = { token, clientId, clientKind, clientLabel: clientId, protocolVersion: 1, appVersion: '0.13.0' };
+      return { ws, inbox, take, send, call, hello };
+    };
+    const session = async () => {
+      const session = await request('/v1/session', { method: 'POST', headers: { 'X-SimMaster-Client': '1' } });
+      assert.equal(session.status, 200);
+      const { token, engineApiVersion } = await session.json();
+      assert.ok(/^[a-f0-9]{64}$/i.test(token));
+      assert.equal(engineApiVersion, 2);
+      return token;
+    };
+    return { base, health, request, session, connect, stop, done: server.done };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}
+
+async function verifyController(engine) {
+  const { request } = engine;
+  for (const origin of ['http://localhost:8080', 'https://127.0.0.1', 'http://[::1]:5012', 'https://team.example',
+    'https://simmaster.pages.dev', 'https://a.b.simmaster.pages.dev', 'https://d67013fa.simmaster.pages.dev']) {
+    const res = await request('/v1/session', { method: 'OPTIONS', headers: { origin } });
+    assert.equal(res.status, 204, origin);
+    assert.equal(res.headers.get('access-control-allow-origin'), origin);
+    assert.equal(res.headers.get('access-control-allow-private-network'), 'true');
+  }
+  for (const origin of ['null', 'file://', 'https://simmaster.pages.dev.example', 'https://x-simmaster.pages.dev',
+    'https://a.simmaster.pages.dev:8443', 'http://a.simmaster.pages.dev']) {
+    const res = await request('/health', { headers: { origin } });
+    assert.equal(res.status, 403, origin);
+    assert.equal(res.headers.has('access-control-allow-origin'), false);
+  }
+  assert.equal((await request('/v1/session', { method: 'POST' })).status, 403);
+  assert.equal((await request('/index.html')).status, 404);
+  assert.equal((await request('/v1/lan')).status, 403);
+  const token = await engine.session();
+  const owner = await engine.connect(token, 'A');
+  const bad = await owner.call('engine.hello', { ...owner.hello, protocolVersion: 9 }, 'engine.error');
+  assert.equal(bad.code, 'PROTOCOL_MISMATCH');
+  const forbidden = await owner.call('engine.hello', { ...owner.hello, token: '' }, 'engine.error');
+  assert.equal(forbidden.code, 'FORBIDDEN');
+  const first = await owner.call('engine.hello', owner.hello, 'engine.welcome');
+  assert.equal(first.hostMode, 'standalone');
+  assert.equal(first.enginePid, engine.health.pid);
+  assert.equal(first.lease.isSelfActiveController, true);
+  assert.equal(first.lease.leaseEpoch, 1);
+  assert.equal(first.capabilities.canUseNativeRender, first.render.available);
+  assert.equal(first.assetsLocal, false);
+  assert.ok(first.assetSession);
+  assert.ok((await owner.call('engine.ping', {}, 'engine.pong')).uptimeMs >= 0);
+  const observer = await engine.connect(token, 'B');
+  const second = await observer.call('engine.hello', observer.hello, 'engine.welcome');
+  assert.equal(second.lease.isSelfActiveController, false);
+  assert.equal(second.lease.connectedClientsCount, 2);
+  assert.notEqual(first.assetSession, second.assetSession);
+  await observer.call('render.configure', { enabled: false }, 'control.rejected');
+  const snapshot = await observer.call('control.takeover', { clientId: 'B' }, 'engine.statePush');
+  assert.ok(snapshot.sensors && snapshot.match);
+  for (const peer of [owner, observer]) {
+    const { payload } = await peer.take(m => m.type === 'control.leaseChanged' && m.payload.activeControllerClientId === 'B', 'lease');
+    assert.equal(payload.isSelfActiveController, peer === observer);
+    assert.equal(payload.leaseEpoch, 2);
+  }
+  const post = (url, payload, session = second.assetSession) => request('/v1/' + url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SimMaster-Client': session, Authorization: 'Bearer ' + token },
+    body: JSON.stringify(payload),
+  });
+  assert.equal((await post('lan', { enabled: true })).status, 403);
+  const data = Buffer.from('{"files":[]}');
+  const sha256 = createHash('sha256').update(data).digest('hex');
+  const file = { path: 'manifest.json', sha256, size: data.length };
+  const plan = { files: [file] };
+  const put = body => request('/v1/assets/blobs/' + sha256, { method: 'PUT', body,
+    headers: { 'X-SimMaster-Client': second.assetSession, Authorization: 'Bearer ' + token } });
+  assert.equal((await post('assets/plan', plan, first.assetSession)).status, 403);
+  assert.equal((await post('assets/plan', { files: [file, file] })).status, 400);
+  assert.deepEqual(await (await post('assets/plan', plan)).json(), { missing: [sha256], local: false, ready: false });
+  assert.equal((await put(Buffer.alloc(data.length))).status, 400);
+  assert.equal((await post('assets/commit', plan)).status, 400);
+  assert.equal((await put(data)).status, 204);
+  assert.equal((await post('assets/commit', plan)).status, 204);
+  assert.deepEqual(await (await post('assets/plan', plan)).json(), { missing: [], local: false, ready: true });
+  const logs = await observer.call('logs.bundleRequest', {}, 'logs.bundleResponse');
+  assert.match(logs.engineLogText, /SimMaster.Engine/);
+  for (const secret of [token, first.assetSession, second.assetSession]) assert.ok(!JSON.stringify(logs).includes(secret));
+  console.log('OK  Origin/PNA, version, lease transfer, local management, logs, SHA-256 plan/upload/commit');
+}
+
+async function verifyPrivate(engine, token) {
+  const headers = { 'X-SimMaster-Client': '1', origin: 'null' };
+  assert.equal((await engine.request('/health', { headers })).status, 200);
+  assert.equal((await engine.request('/v1/session', { method: 'POST', headers })).status, 404);
+  const client = await engine.connect(token, 'private', 'electron');
+  const welcome = await client.call('engine.hello', client.hello, 'engine.welcome');
+  assert.equal(welcome.hostMode, 'desktop-embedded');
+  assert.equal(welcome.capabilities.isElectronShell, true);
+  assert.equal(welcome.assetsLocal, true);
+  assert.equal((await engine.request('/v1/lan', { headers: { Authorization: 'Bearer ' + token } })).status, 404);
+  console.log('OK  private endpoint, desktop IPC credential and embedded assets');
+}
+
+async function main() {
+  const parent = path.join(root, 'tmp', 'native');
+  mkdirSync(parent, { recursive: true });
+  const work = mkdtempSync(path.join(parent, 'contract-'));
+  const binary = process.argv[2];
+  const secret = randomBytes(32).toString('hex');
+  for (const embedded of [false, true]) {
+    const engine = await startEngine(binary, work, ['--assets-dir', embedded ? path.join(root, 'assets') : path.join(work, 'missing'),
+      '--allow-origin', 'https://team.example', ...(embedded ? ['--session-token', secret] : [])]);
+    try {
+      if (embedded) await verifyPrivate(engine, secret);
+      else await verifyController(engine);
+    } finally {
+      const output = await engine.stop();
+      assert.ok(!output.includes(secret));
+    }
+  }
+  const idle = await startEngine(binary, work, ['--idle-timeout-ms', '600']);
+  try {
+    const peer = await idle.connect(await idle.session(), 'idle');
+    await peer.call('engine.hello', peer.hello, 'engine.welcome');
+    await delay(850);
+    await peer.call('engine.ping', {}, 'engine.pong');
+    const time = performance.now();
+    peer.ws.close();
+    await Promise.race([idle.done, delay(4000, null, { ref: false })]);
+    const elapsed = performance.now() - time;
+    assert.ok(elapsed >= 550 && elapsed < 4000, 'Unexpected idle interval ' + elapsed);
+    console.log('OK  idle exit after socket close (' + Math.round(elapsed) + ' ms)');
+  } finally { await idle.stop(); }
+}
+if (path.resolve(process.argv[1]) === import.meta.filename) await main();

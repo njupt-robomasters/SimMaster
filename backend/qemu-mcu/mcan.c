@@ -148,7 +148,7 @@ void sm_mcan_receive(SmDevice *d, const SmFrame *frame)
 }
 
 /* Tx Event FIFO entries are two words, independent of TXESC. With zero
- * event slots Renode 1.17.1 always latches TEFL on successful transmission. */
+ * event slots, successful transmission sets TEFL. */
 static void tx_event(SmDevice *d, uint32_t id, uint32_t meta)
 {
     uint32_t cfg = R(0xf0), state = R(0xf4);

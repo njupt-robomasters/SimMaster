@@ -53,7 +53,6 @@ export class LocalEngineBridge {
   readonly sendVt13Input: McuBoardClient['sendVt13Input'];
   readonly sendMcuTriggerHit: McuBoardClient['sendMcuTriggerHit'];
   readonly sendMcuClearCustomUi: McuBoardClient['sendMcuClearCustomUi'];
-  readonly sendMid360Frame: SensorsClient['sendMid360Frame'];
   readonly sendPlayerAction: EngineBindings['sendPlayerAction'];
   readonly sendRefereeCommand: EngineBindings['sendRefereeCommand'];
   readonly syncLogPolicyToEngine: EngineDiagnostics['syncLogPolicyToEngine'];
@@ -108,7 +107,6 @@ export class LocalEngineBridge {
     this.sendVt13Input = boards.sendVt13Input.bind(boards);
     this.sendMcuTriggerHit = boards.sendMcuTriggerHit.bind(boards);
     this.sendMcuClearCustomUi = boards.sendMcuClearCustomUi.bind(boards);
-    this.sendMid360Frame = sensors.sendMid360Frame.bind(sensors);
     this.sendPlayerAction = bindings.sendPlayerAction.bind(bindings);
     this.sendRefereeCommand = bindings.sendRefereeCommand.bind(bindings);
     this.syncLogPolicyToEngine = diagnostics.syncLogPolicyToEngine.bind(diagnostics);

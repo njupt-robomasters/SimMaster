@@ -1380,7 +1380,6 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     }
     const renderWorkStartMs = performance.now();
 
-    let floorReflectorActive = false;
     try {
       const baseProps = normalizeRenderPropState(frame);
       const effectiveProps = inspectOverride?.props
@@ -1409,7 +1408,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       if (this.floorReflector) {
         if (simRtEnabled) {
           const activeArenaId = frame.arenaId || this.arenaManager?.getActiveArenaId() || '';
-          floorReflectorActive = this.floorReflector.updateAndRender(
+          this.floorReflector.updateAndRender(
             this.renderer as ReflectorRendererLike,
             this.mainCamera,
             {
@@ -1418,7 +1417,6 @@ export class ThreeJsRenderBackend implements IRenderBackend {
               viewportWidth: this.viewportWidth,
               viewportHeight: this.viewportHeight,
               preset: q.preset,
-              previewAimbot,
             },
           );
         } else {
@@ -1426,9 +1424,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
         }
       }
 
-      // Compute calibrated studio/FPV/Hikvision bloom & unified GPU ISP grading parameters
-      // Keep post-processing ACTIVE for ALL presets including Hikvision (subtle 0.023 bloom, RCAS OFF)
-      const wantBloom = Boolean(q.bloom);
+      const wantBloom = Boolean(q.bloom && !previewAimbot);
       const wantMsaa = Boolean(q.msaa);
       const rawBloomStrength = Number.isFinite(activeImaging.bloomStrength)
         ? activeImaging.bloomStrength
@@ -1562,7 +1558,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     }
 
     // Secondary offscreen industrial camera capture & compressed stream (MJPEG / WebCodecs H.264)
-    if (frame.industrialCamera) {
+    if (frame.industrialCamera && this.industrialStreamer.getConfig().enabled) {
       const cameraRobotId = frame.viewedRobotId ?? frame.robots.find(r => r.isLocalPlayer)?.robotId ?? null;
       const effectiveAimbotImaging: CameraImagingPreset =
         Number.isFinite(q.aimbotImaging.exposureMs) || !Number.isFinite(q.aimbotExposureMs)
@@ -1578,25 +1574,24 @@ export class ThreeJsRenderBackend implements IRenderBackend {
             }
           : null;
 
-      if (floorReflectorActive) {
-        this.floorReflector?.setOverlayVisible(false);
-      }
-      try {
-        this.industrialStreamer.captureIfDue(
-          this.scene,
-          frame.industrialCamera,
-          effectiveAimbotImaging,
-          this.webglRenderer,
-          perfStart,
-          webGpuHandle,
-          cameraRobotId,
-          this.arenaManager?.getProjectileRenderer(),
-        );
-      } finally {
-        if (floorReflectorActive) {
-          this.floorReflector?.setOverlayVisible(true);
-        }
-      }
+      this.industrialStreamer.captureIfDue(
+        this.scene,
+        frame.industrialCamera,
+        effectiveAimbotImaging,
+        this.webglRenderer,
+        perfStart,
+        webGpuHandle,
+        cameraRobotId,
+        this.arenaManager?.getProjectileRenderer(),
+        simRtEnabled ? camera => {
+          const { width, height } = this.industrialStreamer.getConfig();
+          this.floorReflector?.updateAndRender(this.renderer as ReflectorRendererLike, camera, {
+            isLabFlat: frame.arenaId === 'lab_flat', isWebGpu: this.isWebGpuActive,
+            viewportWidth: width, viewportHeight: height, preset: q.preset,
+          });
+        } : undefined,
+        q.msaa ? 4 : 0,
+      );
     }
   }
 

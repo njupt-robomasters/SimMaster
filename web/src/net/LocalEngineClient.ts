@@ -81,7 +81,7 @@ export type { Mid360FramePoint, Mid360ImuSample, Mid360FrameBatch } from '@/cont
 
 /**
  * Encodes a binary SMLD frame (`32-byte little-endian header + packed points`)
- * matching `Mid360BinaryFrameParser` in `SimMaster.Sensors/Mid360Feed.cs`.
+ * matching `backend/engine/sensors/scan_input.cpp`.
  */
 export function encodeSmldFrame(
   sensorIndex: number,
@@ -951,7 +951,7 @@ export class LocalEngineClient {
     );
   }
 
-  /** Fire-and-forget live MCU HIL electrical/power/ballistic parameter update (zero Renode reboot). */
+  /** Fire-and-forget live MCU HIL electrical/power/ballistic parameter update. */
   sendMcuUpdateConfig(payload: McuUpdateConfigPayload): boolean {
     return this.sendEnvelope({ type: 'mcu.updateConfig', payload });
   }
@@ -1291,12 +1291,6 @@ export class LocalEngineClient {
 
   private applyMcuHilStatus(status: McuHilStatusPayload | null | undefined): void {
     if (!status || typeof status !== 'object') return;
-    const active = this.snapshot.mcuHilStatus;
-    // A previous emulator can finish stopping after its replacement has started.
-    // Keep the new status as the source for the pose filter below.
-    if (!status.running && status.phase !== 'starting' && status.phase !== 'error' &&
-        active?.backend && status.backend && status.backend !== active.backend &&
-        (active.running || active.phase === 'starting')) return;
     const pose = this.latestMcuHilPose;
     const sameSeat = pose && status.arenaId === pose.arenaId &&
       status.profileId === pose.profileId && status.robotId === pose.robotId &&
@@ -1320,9 +1314,10 @@ export class LocalEngineClient {
 
   private applyMcuHilPose(pose: McuHilPosePayload | null | undefined): void {
     if (!pose || typeof pose !== 'object') return;
-    // A queued packet from the previous emulator must not seed a new viewport.
+    // Ignore poses delayed across seat or vehicle changes.
     const active = this.snapshot.mcuHilStatus;
-    if (active?.backend && pose.backend && active.backend !== pose.backend) return;
+    if (active?.running && (active.arenaId !== pose.arenaId || active.profileId !== pose.profileId ||
+        active.robotId !== pose.robotId || (pose.backend && active.backend !== pose.backend))) return;
     this.latestMcuHilPose = pose;
     if (Array.isArray(pose.boards)) {
       this.snapshot = { ...this.snapshot, mcuBoards: pose.boards };

@@ -17,10 +17,7 @@ try {
 } catch {}
 
 function Get-HostRid {
-    if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') {
-        return 'win-arm64'
-    }
-    return 'win-x64'
+    return 'windows-x64'
 }
 
 function Expand-DistZipToUnpacked([string]$ZipPath, [string]$RequiredRelPath) {
@@ -185,7 +182,7 @@ Targets:
   web        Install Web + root workspace dependencies (sets ELECTRON_SKIP_BINARY_DOWNLOAD=1)
              and generate Proto3 descriptors. Recommended for frontend work.
   desktop    Install full Node workspace dependencies (including Electron) and generate Proto3.
-  engine     Ensure repo-local portable Renode & MuJoCo and verify .NET 8+ SDK.
+  engine     Prepare the C++20 engine dependencies and MuJoCo SDK.
   all        Run both 'desktop' and 'engine' setup steps.
 "@
     if ($ToError) {
@@ -279,7 +276,7 @@ function Split-BuildArgs([string[]]$InputArgs) {
         } elseif (($arg -in '--output', '-o', '--version', '--firmware-dir', '--extra-firmware-dir') -and ($i + 1 -lt $InputArgs.Count)) {
             $val = $InputArgs[++$i]
             $pkgArgs.Add($arg); $pkgArgs.Add($val)
-        } elseif ($arg -like '--output=*' -or $arg -like '--version=*' -or $arg -like '--firmware-dir=*' -or $arg -like '--extra-firmware-dir=*' -or ($arg -in '--with-qemu', '--require-built', '--skip-zip', '--no-electron-builder', '--dry-run', '--web-only', '--skip-web')) {
+        } elseif ($arg -like '--output=*' -or $arg -like '--version=*' -or $arg -like '--firmware-dir=*' -or $arg -like '--extra-firmware-dir=*' -or ($arg -in '--require-built', '--skip-zip', '--dry-run', '--web-only', '--skip-web')) {
             $pkgArgs.Add($arg)
         } else {
             $engineArgs.Add($arg)
@@ -364,8 +361,7 @@ function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
                     }
                     'engine' {
                         Require-Tool 'node'
-                        Invoke-Step 'node' (@('scripts/build-engine.mjs', '--ensure-renode') + $setupRest)
-                        Invoke-Step 'node' (@('scripts/build-engine.mjs', '--ensure-mujoco') + $setupRest)
+                        Invoke-Step 'node' (@('scripts/build-engine.mjs', '--setup') + $setupRest)
                         Invoke-Step 'node' @('scripts/doctor.mjs')
                     }
                     'all' {
@@ -375,8 +371,7 @@ function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
                             Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'exec', 'node', 'node_modules/electron/install.js')
                         }
                         Invoke-Step 'node' @('scripts/gen-proto.mjs')
-                        Invoke-Step 'node' @('scripts/build-engine.mjs', '--ensure-renode')
-                        Invoke-Step 'node' @('scripts/build-engine.mjs', '--ensure-mujoco')
+                        Invoke-Step 'node' @('scripts/build-engine.mjs', '--setup')
                         Invoke-Step 'node' @('scripts/doctor.mjs')
                     }
                     default {
@@ -413,14 +408,14 @@ function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
                     $split = Split-BuildArgs $buildRest
                     Invoke-Step 'pnpm' @('--filter', '@simmaster/web', 'build')
                     Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'build')
-                    Invoke-Step 'node' (@('scripts/build-engine.mjs') + $split.EngineArgs)
+                    Invoke-Step 'node' (@('scripts/build-engine.mjs', '--build-render', '--with-qemu') + $split.EngineArgs)
                     Invoke-Step 'node' (@('scripts/package-desktop.mjs', '--skip-web') + $split.PackageArgs)
                 } else {
                     Require-Tool 'pnpm'
                     $split = Split-BuildArgs $buildRest
                     Invoke-Step 'pnpm' @('--filter', '@simmaster/web', 'build')
                     Invoke-Step 'pnpm' @('--filter', '@simmaster/desktop', 'build')
-                    Invoke-Step 'node' (@('scripts/build-engine.mjs') + $split.EngineArgs)
+                    Invoke-Step 'node' (@('scripts/build-engine.mjs', '--build-render', '--with-qemu') + $split.EngineArgs)
                     Invoke-Step 'node' (@('scripts/package-desktop.mjs') + $split.PackageArgs)
                 }
             }
@@ -450,7 +445,7 @@ function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
                         }
                     }
                     'engine' {
-                        Invoke-Step 'node' (@('scripts/build-engine.mjs', '--test', '--no-publish') + $testRest)
+                        Invoke-Step 'node' (@('scripts/build-engine.mjs', '--test') + $testRest)
                     }
                     'all' {
                         Require-Tool 'pnpm'
@@ -461,7 +456,7 @@ function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
                         if ($scriptTests.Count -gt 0) {
                             Invoke-Step 'node' (@('--test') + $scriptTests)
                         }
-                        Invoke-Step 'node' (@('scripts/build-engine.mjs', '--test', '--no-publish') + $testRest)
+                        Invoke-Step 'node' (@('scripts/build-engine.mjs', '--test') + $testRest)
                     }
                 }
             }
@@ -556,7 +551,7 @@ function Start-InteractiveMenu {
         Write-Host '  8. test             运行 web / desktop / backend 单元测试'
         Write-Host '  9. clean            清理 build/ 中间编译产物'
         Write-Host ' 10. setup web        安装 Web 依赖并生成 Proto3 描述符'
-        Write-Host ' 11. ci --fast        本地预跑 CI 检查（tsc / vitest / desktop / scripts / .NET 8）'
+        Write-Host ' 11. ci --fast        本地预跑 CI 检查（tsc / vitest / desktop / scripts / C++20）'
         Write-Host ' 12. doctor           检查本机工具链与可开发范围'
         Write-Host '  0. 退出'
         Write-Host ''

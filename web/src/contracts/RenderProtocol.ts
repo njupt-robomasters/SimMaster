@@ -1,5 +1,5 @@
 import type {
-  CameraImagingPreset, IndustrialCameraConfig, RenderQualityConfig, RobotAppearanceConfig,
+  CameraImagingPreset, RenderQualityConfig, RobotAppearanceConfig,
 } from './IRenderBackend';
 import type { RenderAdapterDetail, RenderRayFallback, RenderStatus } from './LocalEngineProtocol';
 
@@ -13,7 +13,6 @@ export interface NativeRenderSettings {
   mainImaging: CameraImagingPreset;
   aimbotImaging: CameraImagingPreset;
   previewAimbotCamera: boolean;
-  industrial?: Pick<IndustrialCameraConfig, 'enabled' | 'width' | 'height' | 'targetFps'>;
   venueId: string;
 }
 
@@ -42,6 +41,7 @@ export function resolveNativeLighting(quality: RenderQualityConfig, status: Rend
 interface TransportRequest extends RenderSize {
   transport: RenderTransportKind;
   surfaceSeq: number;
+  codecs?: string[];
 }
 
 export interface RenderControl {
@@ -58,9 +58,11 @@ export interface RenderControl {
   'session.shutdown': Record<string, never>;
 }
 
-export type RenderSurface = RenderSize & {
-  switchEpoch: number; surfaceSeq: number; format: 'BGRA8';
-} & ({ kind: 'ws' } | { kind: 'shm'; name: string; slotBytes: number; stride: number });
+export type RenderSurface = RenderSize & { switchEpoch: number; surfaceSeq: number } & (
+  | { kind: 'ws'; format: 'BGRA8' }
+  | { kind: 'ws'; format: 'annex-b'; codec: string; encoder: string }
+  | { kind: 'shm'; format: 'BGRA8'; name: string; slotBytes: number; stride: number }
+);
 
 export interface RenderNotifications {
   'session.ready': {
@@ -69,6 +71,7 @@ export interface RenderNotifications {
     supportsPlanarReflections: boolean; supportsSimulatedRayTracing: boolean;
   };
   'surface.ready': RenderSurface;
+  'render.videoFallback': { surfaceSeq: number };
   'load.progress': {
     stage: string; progress: number; current?: number; total?: number; coldCompile?: boolean; label?: string;
   };

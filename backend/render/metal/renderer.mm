@@ -125,7 +125,7 @@ class MetalRenderer final : public IHostedRenderer {
     Notice notify;
     SessionSettings settings;
     id<MTLDepthStencilState> depthState, translucent;
-    std::array<Projectiles, 2> projectiles;
+    std::array<Projectiles, 4> projectiles;
     id<MTLLibrary> rasterLib, rayLib;
     id<MTLAccelerationStructure> bvh;
     id<MTLRenderPipelineState> grading, shadow;
@@ -204,7 +204,7 @@ class MetalRenderer final : public IHostedRenderer {
         const auto &cfg = aux ? settings.sensor : settings.primary;
         const auto &camera = industrial ? *frame.sensor : frame.main;
         const auto constants = cameraConstants(camera,cfg,out,industrial);
-        unsigned samples = industrial ? 1 : cfg.quality.samples;
+        unsigned samples = cfg.quality.samples;
         if (![assets.device supportsTextureSampleCount:samples]) samples = 1;
         targets.ensure(assets.device, out.width, out.height, samples);
         const auto &passes = getPasses(samples);
@@ -220,7 +220,7 @@ class MetalRenderer final : public IHostedRenderer {
         d.depthAttachment.clearDepth = 0;
         d.depthAttachment.storeAction = MTLStoreActionDontCare;
         auto e = [command renderCommandEncoderWithDescriptor:d];
-        const bool rays = !industrial && cfg.rt >= 2 && bvh && passes.rays;
+        const bool rays = cfg.rt >= 2 && bvh && passes.rays;
         [e setRenderPipelineState:rays ? passes.rays : passes.solid];
         [e setDepthStencilState:depthState];
         [e setVertexBytes:&constants length:sizeof(constants) atIndex:1];
@@ -242,7 +242,7 @@ class MetalRenderer final : public IHostedRenderer {
         [grade setFragmentBytes:&constants length:sizeof(constants) atIndex:1];
         [grade drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         [grade endEncoding];
-        targets.readback(command,out,aux ? frame.simulationNs : frame.stamp());
+        targets.readback(command,out,aux ? frame.sensorSampleNs : frame.stamp());
     }
 
   public:
@@ -306,12 +306,13 @@ class MetalRenderer final : public IHostedRenderer {
     }
     void draw(const FrameState &frame, const Surface &main, const Surface &aux) override {
         @autoreleasepool {
-            primary.slots[primary.current].drain(primary.row,true);
-            auto &shots = projectiles[primary.current];
+            auto &target = main.sink ? primary : sensor;
+            target.slots[target.current].drain(target.row,true);
+            auto &shots = projectiles[(main.sink ? 0 : 2)+target.current];
             shots.prepare(assets.device,frame);
             auto command = [assets.queue commandBuffer];
             shadows(command,frame);
-            renderView(command,frame,main,false,shots);
+            if (main.sink) renderView(command,frame,main,false,shots);
             if (aux.sink && frame.sensor) renderView(command,frame,aux,true,shots);
             [command commit];
         }

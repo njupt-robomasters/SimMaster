@@ -251,8 +251,8 @@ export function SystemAboutTab() {
           </h3>
           <p className="text-[#96AFC8]">
             {isEn
-              ? 'Three.js (MIT), React (MIT), Zustand (MIT), MuJoCo (Apache-2.0), Diligent Engine (Apache-2.0), Renode (BSD-3-Clause), QEMU (GPL-2.0-or-later), Electron (MIT), .NET 8 (MIT), meshoptimizer (MIT), libwebp (BSD-3-Clause), Chakra Petch (SIL OFL 1.1).'
-              : 'Three.js (MIT)、React (MIT)、Zustand (MIT)、MuJoCo (Apache-2.0)、Diligent Engine (Apache-2.0)、Renode (BSD-3-Clause)、QEMU (GPL-2.0-or-later)、Electron (MIT)、.NET 8 (MIT)、meshoptimizer (MIT)、libwebp (BSD-3-Clause)、Chakra Petch (SIL OFL 1.1)。'}
+              ? 'Three.js (MIT), React (MIT), Zustand (MIT), MuJoCo (Apache-2.0), Diligent Engine (Apache-2.0), QEMU (GPL-2.0-or-later), Electron (MIT), libjpeg-turbo (IJG/BSD), meshoptimizer (MIT), libwebp (BSD-3-Clause), Chakra Petch (SIL OFL 1.1).'
+              : 'Three.js (MIT)、React (MIT)、Zustand (MIT)、MuJoCo (Apache-2.0)、Diligent Engine (Apache-2.0)、QEMU (GPL-2.0-or-later)、Electron (MIT)、libjpeg-turbo (IJG/BSD)、meshoptimizer (MIT)、libwebp (BSD-3-Clause)、Chakra Petch (SIL OFL 1.1)。'}
           </p>
           <p className="text-[11px] text-[#7891AD] pt-1 border-t border-[#1E3148]">
             {isEn

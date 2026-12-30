@@ -92,7 +92,7 @@ export function computeVt13KeyBitmaskFromRecord(
 
 /**
  * Maps UI `Vt13ControlState` plus live viewport mouse/keyboard capture state 1:1
- * onto C# `SimMaster.Engine.Protocol.McuVt13Payload`.
+ * onto `mcu.vt13` in the native engine.
  */
 export function mapVt13ControlStateToPayload(
   vt: Vt13ControlState,

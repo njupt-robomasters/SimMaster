@@ -8,9 +8,9 @@ detect_rid() {
     os_name="$(uname -s)"
     arch="$(uname -m)"
     if [[ "$os_name" == "Darwin" ]]; then
-        [[ "$arch" == "arm64" ]] && printf 'osx-arm64\n' || printf 'osx-x64\n'
+        [[ "$arch" == "arm64" ]] && printf 'macos-arm64\n' || return 1
     else
-        [[ "$arch" == "aarch64" || "$arch" == "arm64" ]] && printf 'linux-arm64\n' || printf 'linux-x64\n'
+        [[ "$arch" == "aarch64" || "$arch" == "arm64" ]] && return 1 || printf 'linux-x64\n'
     fi
 }
 
@@ -292,7 +292,7 @@ Targets:
   web        Install Web + root workspace dependencies (sets ELECTRON_SKIP_BINARY_DOWNLOAD=1)
              and generate Proto3 descriptors. Recommended for frontend work.
   desktop    Install full Node workspace dependencies (including Electron) and generate Proto3.
-  engine     Ensure repo-local portable Renode & MuJoCo and verify .NET 8+ SDK.
+  engine     Prepare the C++20 engine dependencies and MuJoCo SDK.
   all        Run both 'desktop' and 'engine' setup steps.
 EOF
 }
@@ -346,7 +346,7 @@ split_build_args() {
                     shift
                 fi
                 ;;
-            --output=*|--version=*|--firmware-dir=*|--extra-firmware-dir=*|--with-qemu|--require-built|--skip-zip|--no-electron-builder|--dry-run|--web-only|--skip-web)
+            --output=*|--version=*|--firmware-dir=*|--extra-firmware-dir=*|--require-built|--skip-zip|--dry-run|--web-only|--skip-web)
                 PKG_ARGS+=("$arg")
                 ;;
             *)
@@ -424,8 +424,7 @@ dispatch_command() {
                     ;;
                 engine)
                     require_tool node; cd "$REPO_ROOT"
-                    node scripts/build-engine.mjs --ensure-renode "$@"
-                    node scripts/build-engine.mjs --ensure-mujoco "$@"
+                    node scripts/build-engine.mjs --setup "$@"
                     node scripts/doctor.mjs
                     ;;
                 all)
@@ -435,8 +434,7 @@ dispatch_command() {
                         pnpm --filter @simmaster/desktop exec node node_modules/electron/install.js
                     fi
                     node scripts/gen-proto.mjs
-                    node scripts/build-engine.mjs --ensure-renode
-                    node scripts/build-engine.mjs --ensure-mujoco
+                    node scripts/build-engine.mjs --setup
                     node scripts/doctor.mjs
                     ;;
                 *)
@@ -476,14 +474,14 @@ dispatch_command() {
                 split_build_args "$@"
                 pnpm --filter @simmaster/web build
                 pnpm --filter @simmaster/desktop build
-                node scripts/build-engine.mjs ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"}
+                node scripts/build-engine.mjs --build-render --with-qemu ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"}
                 node scripts/package-desktop.mjs --skip-web ${PKG_ARGS[@]+"${PKG_ARGS[@]}"}
             else
                 require_tool pnpm
                 split_build_args "$@"
                 pnpm --filter @simmaster/web build
                 pnpm --filter @simmaster/desktop build
-                node scripts/build-engine.mjs ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"}
+                node scripts/build-engine.mjs --build-render --with-qemu ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"}
                 node scripts/package-desktop.mjs ${PKG_ARGS[@]+"${PKG_ARGS[@]}"}
             fi
             ;;
@@ -510,7 +508,7 @@ dispatch_command() {
                     node --test scripts/__tests__/*.test.mjs "$@"
                     ;;
                 engine)
-                    node scripts/build-engine.mjs --test --no-publish "$@"
+                    node scripts/build-engine.mjs --test "$@"
                     ;;
                 all)
                     require_tool pnpm
@@ -518,7 +516,7 @@ dispatch_command() {
                     pnpm --filter @simmaster/desktop build
                     pnpm --filter @simmaster/desktop test
                     node --test scripts/__tests__/*.test.mjs
-                    node scripts/build-engine.mjs --test --no-publish "$@"
+                    node scripts/build-engine.mjs --test "$@"
                     ;;
             esac
             ;;
@@ -594,7 +592,7 @@ interactive_menu() {
         printf '  8. test             运行 web / desktop / backend 单元测试\n'
         printf '  9. clean            清理 build/ 中间编译产物\n'
         printf ' 10. setup web        安装 Web 依赖并生成 Proto3 描述符\n'
-        printf ' 11. ci --fast        本地预跑 CI 检查（tsc / vitest / desktop / scripts / .NET 8）\n'
+        printf ' 11. ci --fast        本地预跑 CI 检查（tsc / vitest / desktop / scripts / C++20）\n'
         printf ' 12. doctor           检查本机工具链与可开发范围\n'
         printf '  0. 退出\n'
         printf '\n请选择编号 [0-12]: '

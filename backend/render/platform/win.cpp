@@ -10,6 +10,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <timeapi.h>
 #include <windowsx.h>
 #include <shellapi.h>
 #include <imm.h>
@@ -756,6 +757,13 @@ bool createExclusiveFile(const fs::path &path) {
 TcpClient::~TcpClient() { close(); }
 
 bool TcpClient::connectLoopback(uint16_t port, int timeoutMs) {
+    // WSAPoll(1) otherwise sleeps for a whole system timer interval (~16 ms)
+    // when the viewport is quiet, stalling an independent high-rate camera.
+    struct Resolution {
+        Resolution() { timeBeginPeriod(1); }
+        ~Resolution() { timeEndPeriod(1); }
+    };
+    static Resolution resolution;
     close();
     ensureWinsock();
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);

@@ -9,7 +9,7 @@
 
 namespace render {
 
-// Unified 4-level model aligned with SimMaster.Core.LogLevel.
+// Unified 4-level model aligned with the engine log policy.
 enum class LogLevel : int {
     Debug,
     Info,

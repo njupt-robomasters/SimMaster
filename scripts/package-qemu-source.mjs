@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { qemuPlan, qemuSourcePlan } from './build-qemu.mjs';
-import { createZipArchive, pruneOldDistArchives, resolvePythonCommand, writeSha256Sums } from './package-desktop.mjs';
+import { createZipArchive, pruneOldDistArchives, resolvePythonCommand, writeSha256Sums } from './release-archive.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
@@ -43,7 +43,7 @@ async function stageSources(dir, plan, notice) {
     const actual = createHash('sha256').update(await fs.readFile(dest)).digest('hex');
     if (actual !== sha256) throw new Error('Source hash mismatch for ' + name);
   }
-  const extra = ['backend/SimMaster.Core/Boards', 'scripts/__tests__'];
+  const extra = ['backend/engine/boards', 'scripts/__tests__'];
   for (const folder of extra) {
     const from = path.join(root, folder);
     const to = path.join(dir, folder);
@@ -121,6 +121,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const { values } = parseArgs({ options: {
     rid: { type: 'string' }, output: { type: 'string', short: 'o' }, help: { type: 'boolean', short: 'h' },
   } });
-  if (values.help) console.log('node scripts/package-qemu-source.mjs [--rid osx-arm64|linux-x64|win-x64] [--output release]');
+  if (values.help) console.log('node scripts/package-qemu-source.mjs [--rid macos-arm64|linux-x64|windows-x64] [--output release]');
   else console.log(await packageQemuSource(values));
 }

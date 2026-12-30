@@ -65,7 +65,7 @@ float3 incident(RayDesc r,float rough,bool diffuseBounce,inout uint seed) {
         else m.baseMetal = robotFinish(uint(anim.z), skinRoughness);
     }
     float3 emission=surfaceEmission(m.emission,anim,local,robotIndex);
-    if (backFace && robotLamp(anim.y) && !calibratedCamera()) emission=0.;
+    if (backFace && robotLamp(anim.y)) emission=0.;
     m.baseMetal.rgb=diffuserColor(m.baseMetal.rgb,anim.y,emission);
     if(m.emission.a>30. && all(abs(p.xz)<2.)) {
         float side = m.emission.r > m.emission.b ? 1. : -1.;
@@ -90,7 +90,7 @@ float3 incident(RayDesc r,float rough,bool diffuseBounce,inout uint seed) {
         float cone = rough * rough * distance;
         const float emitterRadius = .06;
         emission *= rcp(1. + cone * cone / (emitterRadius * emitterRadius));
-        if (robotLamp(anim.y) && !calibratedCamera()) {
+        if (robotLamp(anim.y)) {
             // A strip occupies only a slice of the reflected lobe. Integrate
             // its short dimension (armour, LI01 bar and corner diffuser, in m).
             float halfWidth = anim.y == 17. ? .0042 : (anim.y == 19. ? .010 : .002);
@@ -180,16 +180,11 @@ float3 ledIrradiance(float3 p,float3 n,bool localBounce,bool twoSamples,inout ui
         float limit=max(.001,dist-.002);
         float occult=blockedDistance(ray(p,L,limit));
         float vis=smoothstep(limit-.008,limit,occult);
-        if (calibratedCamera()) {
-            if(n.y>.92 && L.y>0.)
-                vis=1.-.85*smoothstep(.02,.10,limit-occult)*smoothstep(.28,.65,dist);
-        } else {
-            // Tight mechanical gaps must occlude even for upward-facing panels.
-            // Restore the broad penumbra only on distant horizontal receivers.
-            float broad=1.-.85*smoothstep(.02,.10,limit-occult);
-            float floorWeight=smoothstep(.84,.98,n.y)*smoothstep(0.,.18,L.y)*smoothstep(.17,.41,dist);
-            vis=lerp(vis,broad,floorWeight);
-        }
+        // Tight mechanical gaps must occlude even for upward-facing panels.
+        // Restore the broad penumbra only on distant horizontal receivers.
+        float broad=1.-.85*smoothstep(.02,.10,limit-occult);
+        float floorWeight=smoothstep(.84,.98,n.y)*smoothstep(0.,.18,L.y)*smoothstep(.17,.41,dist);
+        vis=lerp(vis,broad,floorWeight);
         totalLight+=vis*radiance*atten;
     }
     return totalLight;
@@ -216,7 +211,7 @@ float3 hemisphere(float3 n,float2 u) {
     float4 nr=Normals[gpx]; float3 n=normalize(nr.xyz); if(dot(n,d)>0)n=-n;
     float3 p=now.eye.xyz+z*d+n*.001;
     float3 lamp=float3(p.x,8.805,p.z);
-    if (!calibratedCamera() && nr.w < max(.78, rayCount.w)) {
+    if (nr.w < max(.78, rayCount.w)) {
         // Match the two derivatives in the raster quad at the primary hit,
         // even when tracing at reduced resolution. Clamp odd-sized borders.
         uint2 last=uint2(gW-1,gH-1);
@@ -274,7 +269,7 @@ float3 hemisphere(float3 n,float2 u) {
     // Distant studio probe has no local cavity occlusion; attenuate the fallback
     // lobe by traced shadow and AO so recessed dark vents/grilles never glow white
     // when roughness exceeds the reflection cutoff (e.g. balanced RT).
-    float studioOcc=calibratedCamera() ? 1. : (aoOut*lerp(.22,1.,visOut));
+    float studioOcc=aoOut*lerp(.22,1.,visOut);
     Result[px]=float2(visOut,aoOut);
     Specular[px]=float4(lerp(reflected/max(1u,rays),studio(mirror,nr.w)*studioOcc,matte),1);
     Diffuse[px]=float4(ledLight*lerp(22.,65.,matte)*rayMix.z+(hemiRays>0 ? gi*rayMix.y/hemiRays : 0.),1);

@@ -3,10 +3,12 @@
 #include "frame_delay.hpp"
 #include <memory>
 
+namespace sm { struct CameraMapping; }
+
 namespace render {
 
 // Readback bytes are borrowed synchronously. Stamp is epoch:cameraSeq for the
-// viewport, simulation ns for sensor SMIC. No simulation or HUD objects cross here.
+// viewport, host monotonic sample ns for the camera mapping.
 class IFrameTransport {
     uint64_t generation_ = 1;
   public:
@@ -35,7 +37,8 @@ struct PendingFrame {
 };
 
 enum class FrameTransport { SharedMemory, WebSocket, WebRtc };
-std::unique_ptr<IFrameTransport> makeTransport(RpcChannel &rpc, FrameTransport kind, unsigned width, unsigned height);
-std::unique_ptr<IFrameTransport> makeSensorTransport(RpcChannel &rpc, unsigned width, unsigned height);
+std::unique_ptr<IFrameTransport> makeTransport(RpcChannel &rpc, FrameTransport kind, unsigned width, unsigned height,
+    const std::string &adapter, const json::Array &codecs, uint32_t surfaceSeq, int targetFps);
+std::unique_ptr<IFrameTransport> makeSensorTransport(std::shared_ptr<sm::CameraMapping>, unsigned width, unsigned height);
 
 } // namespace render

@@ -120,8 +120,10 @@ int main(int argc, char **argv) try {
     check(main.plateMaterial == 2 && main.cncMaterial == 1 && main.imaging.bloom && main.imaging.gainDb == 12,
           "Appearance, optics and quality must be independent");
     check(!settings.sensor.imaging.bloom && !settings.sensor.imaging.automatic && settings.sensor.exposureMs == .7f &&
-          settings.sensor.imaging.gainDb == 0 && settings.sensorWidth == 1280 && settings.sensorHeight == 720 &&
-          settings.sensorFps == 100, "Incorrect industrial camera negotiation");
+          settings.sensor.imaging.gainDb == 0 && settings.sensorFps == 0, "Only USB acquisition may enable a sensor");
+    check(settings.sensor.rt == main.rt && settings.sensor.quality.samples == main.quality.samples &&
+          settings.sensor.quality.shadow == main.quality.shadow && settings.sensor.planarReflections,
+          "Industrial and viewport quality diverged");
     check(auxFlashOn(RobotLedState::Buff, 4783000000ull) &&
           auxFlashOn(RobotLedState::Buff, 137499999ull) &&
           !auxFlashOn(RobotLedState::Buff, 137500000ull) &&

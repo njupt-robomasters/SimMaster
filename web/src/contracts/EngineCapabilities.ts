@@ -2,17 +2,16 @@ import type { RenderBackendId } from './IRenderBackend';
 
 export type SessionMode = 'web-local' | 'web-multiplayer' | 'local-engine';
 
-export const MCU_BACKEND_LABELS = { renode: 'Renode 1.17.1', qemu: 'QEMU' } as const;
-export type McuBackend = keyof typeof MCU_BACKEND_LABELS;
+export type McuBackend = 'qemu';
 
 export type ClientKind = 'browser' | 'electron';
 
 export interface EngineCapabilities {
-  /** True when connected to local .NET SimMaster.Engine */
+  /** True when connected to the local SimMaster.Engine */
   localEngineConnected: boolean;
   /** True when running inside Electron desktop shell */
   isElectronShell: boolean;
-  /** Host order sets the fallback when the preferred backend is unavailable. */
+  /** Ready MCU runtimes discovered by the host. */
   availableMcuBackends: McuBackend[];
   canUseOpenOcd: boolean;
   /** WSL/Linux USB/IP UVC/Hikvision U3V + CDC + MID-360 UDP bridge */

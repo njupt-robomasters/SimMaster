@@ -20,9 +20,9 @@ describe('MCU simulation clock', () => {
     expect(queue.drain()).toEqual([]);
   });
 
-  it('clears unpainted samples and shot history on switch or same-backend reboot', () => {
+  it('clears unpainted samples and shot history on seat change or board reboot', () => {
     const queue = new McuScopeBuffer();
-    queue.push(pose('renode', 10000, [10000, 1]));
+    queue.push({ ...pose('qemu', 10000, [10000, 1]), robotId: 4 });
     queue.push(pose('qemu', 20000, [20000, 5]));
     expect(queue.drain().map(x => x.shotDelta)).toEqual([0]);
     queue.push(pose('qemu', 30000, [30000, 6]));

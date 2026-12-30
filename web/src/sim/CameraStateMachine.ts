@@ -141,7 +141,7 @@ export function computePropLocateCameraPose(
 
 /**
  * Computes the live elliptical `OrbitMenu` background camera pose matching native
- * `SimMaster.Core/CameraController.cs:587-600`, converted from glTF Y-up into MuJoCo Z-up
+ * Camera axes converted from glTF Y-up into MuJoCo Z-up
  * (`X_mj = X_gltf, Y_mj = -Z_gltf, Z_mj = Y_gltf`).
  */
 export function computeMenuOrbitPose(
@@ -300,7 +300,7 @@ export function computeRobotMountPosesWorld(
 }
 
 // =============================================================================
-// SpectatorCameraStateMachine — 1:1 Port of SimMaster.Core/SpectatorCameraStateMachine.cs
+// SpectatorCameraStateMachine — Spectator camera transitions
 // =============================================================================
 
 export interface SpectatorTabResult {

@@ -64,7 +64,7 @@ class MockEngineSocket implements EngineWebSocketLike {
           capabilities: {
             localEngineConnected: true,
             isElectronShell: true,
-            availableMcuBackends: ['renode'], canUseOpenOcd: true,
+            availableMcuBackends: ['qemu'], canUseOpenOcd: true,
             canBridgeWslSensors: true,
             canUseNativeRender: false,
             allowDirectControlInRoom: true,
@@ -252,7 +252,7 @@ describe('Hikrobot GenICam live exposure/gain/resolution back-propagation & pre-
     const sensorsConfigureBefore = activeSocket!.sentEnvelopes.filter((e) => e.type === 'sensors.configure').length;
     expect(sensorsConfigureBefore).toBe(0);
 
-    // Push device-driven GenICam update from Engine: ExposureTime=4000us (4ms), Gain=12dB, 1280x720@90fps (supported up to 120 FPS)
+    // Device-driven GenICam change at 1280x720, 90 fps, 4 ms and 12 dB.
     activeSocket!.emitServer({
       type: 'sensors.status',
       payload: makeSensorsStatus({
@@ -327,7 +327,7 @@ describe('Hikrobot GenICam live exposure/gain/resolution back-propagation & pre-
     const lastCfg2 = configuredCalls[configuredCalls.length - 1];
     expect(lastCfg2.width).toBe(1280); // even clamped
     expect(lastCfg2.height).toBe(64);  // min 64 even
-    expect(lastCfg2.targetFps).toBe(120); // 240 clamped to 120fps ceiling
+    expect(lastCfg2.targetFps).toBe(240);
 
     const packet: IndustrialFramePacket = {
       seq: 1, timestampNs: 123n, width: 2, height: 2, codec: 'bayer_rg8', payload: new Uint8Array(4),
@@ -340,6 +340,15 @@ describe('Hikrobot GenICam live exposure/gain/resolution back-propagation & pre-
     expect(send).not.toHaveBeenCalled();
     useAppStore.getState().setLease(lease);
     expect(configuredCalls.at(-1)?.enabled).toBe(true);
+    deliverFrame(packet);
+    expect(send).toHaveBeenCalledOnce();
+
+    const status = useAppStore.getState().sensorsStatus;
+    useAppStore.getState().patchSensorsStatus({
+      cameraMeasuredFps: 90, cameraBandwidthMbps: 10,
+      cameraLiveSettings: { ...status.cameraLiveSettings!, streaming: false, revision: 3 },
+    });
+    expect(configuredCalls.at(-1)?.enabled).toBe(false);
     deliverFrame(packet);
     expect(send).toHaveBeenCalledOnce();
 
@@ -356,7 +365,7 @@ describe('Hikrobot GenICam live exposure/gain/resolution back-propagation & pre-
     const norm = normalizeCameraLiveSettings({
       width: 129,
       height: 97,
-      frameRate: 240, // clamps to 120 fps ceiling
+      frameRate: 240,
       exposureUs: 5, // 0.005 ms -> clamps to 0.01 ms
       gainDb: -4,    // clamps to 0 dB
       autoExposure: false,
@@ -365,7 +374,7 @@ describe('Hikrobot GenICam live exposure/gain/resolution back-propagation & pre-
     });
     expect(norm.width).toBe(128);
     expect(norm.height).toBe(96);
-    expect(norm.frameRate).toBe(120);
+    expect(norm.frameRate).toBe(240);
     expect(norm.exposureMs).toBe(0.01);
     expect(norm.gainDb).toBe(0);
 

@@ -15,6 +15,7 @@ struct CameraState {
 struct FrameState {
     uint32_t epoch = 0, cameraSeq = 0, restingRevision = 0;
     uint64_t simulationNs = 0;
+    uint64_t sensorSampleNs = 0;
     CameraState main;
     std::optional<CameraState> sensor;
     std::vector<RobotRenderState> robots;
@@ -57,7 +58,6 @@ struct ViewSettings : CameraProfile {
 struct SessionSettings {
     ViewSettings primary, sensor;
     bool preview = false;
-    unsigned sensorWidth = 0, sensorHeight = 0;
     int sensorFps = 0;
     void apply(const json::Value &settings, RenderCapabilities caps);
 };

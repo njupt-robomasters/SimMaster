@@ -353,6 +353,10 @@ export interface SensorsBridgeStatus {
   lidarNoiseMm?: number;
   cameraLiveSettings?: CameraLiveSettings | null;
   cameraMeasuredFps?: number;
+  /** Host monotonic pose sample to completed USB/IP write, averaged over one second. */
+  cameraLatencyMs?: number | null;
+  imuLatencyMs?: number | null;
+  imageImuDeltaMs?: number | null;
   savedCdcSerialEnabled?: boolean;
   savedCameraEnabled?: boolean;
   savedMid360UdpEnabled?: boolean;
@@ -366,7 +370,7 @@ export interface SimPerformanceStats {
   physicsStepMs: number;
   physicsHz: number;
   isLocalSlowdownActive: boolean;
-  engineBackend: 'mujoco-wasm' | 'fallback-kinematic' | 'local-dotnet-mujoco';
+  engineBackend: 'mujoco-wasm' | 'fallback-kinematic' | 'local-native-mujoco';
 }
 
 export type PlayerActionKind =
@@ -388,9 +392,7 @@ export interface RobotPowerRails {
 }
 
 /**
- * Resolves exact 2027 RoboMaster 3-rail power states (1:1 legacy `.NET` `RefereeState.From` +
- * `MatchModels.HasShooterPower`), honoring explicit snapshot booleans with full backward-compatible
- * derivation when deserializing older or partial snapshots.
+ * Resolves the three power rails from explicit values or partial 2027 match snapshots.
  */
 export function resolveRobotPowerRails(
   robot: MatchRobotSnapshot | undefined,

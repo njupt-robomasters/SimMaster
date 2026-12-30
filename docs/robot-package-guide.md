@@ -105,7 +105,7 @@ SimMaster 采用清单驱动的机器人描述体系，能力、关节、挂点�
 
 ### 自定义 `motors.json` 与 `supercaps.json`
 
-包根放置 `motors.json` 或 `supercaps.json` 可按型号键覆写或新增器件描述（内置库位于 [`backend/SimMaster.Mcu/Devices/motors.json`](../backend/SimMaster.Mcu/Devices/motors.json) 与 [`supercaps.json`](../backend/SimMaster.Mcu/Devices/supercaps.json)）：
+包根放置 `motors.json` 或 `supercaps.json` 可按型号键覆写或新增器件描述（内置库位于 [`backend/engine/boards/motors.json`](../backend/engine/boards/motors.json) 与 [`supercaps.json`](../backend/engine/boards/supercaps.json)）：
 
 - **内置电机型号**：`M3508`、`M2006`、`GM6020`（`DJI_CURRENT`，支持 `voltage` 电压控表）、`DM8009`、`DM4310`（`DM_MIT`）、`RMD-L-7025`（`RMD`）、`VESC`、`EL05`。
 - **内置超电型号**：`birdfly_g474`。自定义超电支持标准/29 位扩展帧（`protocol.extended`）、`big`/`little` 字节序、使能位掩码、功率缩放与多路有符号 16 位反馈信号（`busVoltage`、`terminalVoltage`、`openCircuitVoltage`、`inputCurrent`、`outputCurrent`、`current`、`energy`、`buffer`、`targetPower`）。

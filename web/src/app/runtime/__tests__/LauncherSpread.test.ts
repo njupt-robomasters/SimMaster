@@ -11,7 +11,7 @@ describe('MCU launcher calibration', () => {
     const localEngine = new LocalEngineClient();
     vi.spyOn(localEngine, 'isConnected').mockReturnValue(true);
     const start = vi.spyOn(localEngine, 'mcuStartHil').mockImplementation(async (payload) => ({
-      running: true, phase: 'running', backend: 'renode',
+      running: true, phase: 'running', backend: 'qemu',
       arenaId: 'rmuc2027_7v7', profileId: 'wheel_leg', robotId: payload!.robotId!,
       localRobotTimeScale: 1, publishHz: 60, propJointCount: 0, activeRemoteCount: 0, boards: [],
     }));
@@ -24,8 +24,8 @@ describe('MCU launcher calibration', () => {
     try {
       useAppStore.setState({
         screen: 'arena', selectedRobotId: 1, selectedTeam: 'red', selectedProfileId: 'wheel_leg',
-        arenaId: 'rmuc2027_7v7', controlSource: 'mcu', mcuBackend: 'renode',
-        capabilities: { ...before.capabilities, localEngineConnected: true, availableMcuBackends: ['renode'] },
+        arenaId: 'rmuc2027_7v7', controlSource: 'mcu',
+        capabilities: { ...before.capabilities, localEngineConnected: true, availableMcuBackends: ['qemu'] },
         lease: { ...before.lease, isSelfActiveController: true },
       });
       hil.reconcileMcuHilLifecycle();

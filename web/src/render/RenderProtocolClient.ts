@@ -1,5 +1,5 @@
 import {
-  SMIC_MAGIC, type RenderFrameState, type RenderQualityConfig, type RenderStatus,
+  type RenderFrameState, type RenderQualityConfig, type RenderStatus,
   type RobotAppearanceConfig,
 } from '@/contracts';
 import type { RenderShmPollOptions } from '@/contracts/DesktopBridge';
@@ -8,9 +8,9 @@ import {
   type RenderSize, type RenderSurface,
 } from '@/contracts/RenderProtocol';
 import type { NativeRenderHost } from './NativeRenderHost';
-import { NativeIndustrialCamera } from './NativeIndustrialCamera';
 import { RenderFrameEncoder } from './RenderFrameEncoder';
 import { createFrameTransport, type FrameImage, type IFrameTransport, StreamFrameTransport } from './RenderFrameTransport';
+import { supportedVideoCodecs, VideoFrameTransport } from './VideoFrameTransport';
 
 let lastEpoch = 0;
 const MAX_OUTSTANDING = 3;
@@ -25,11 +25,11 @@ function cameraKey(frame: RenderFrameState, preview: boolean): string {
 
 /** One v2 socket per viewport. No control or scene messages pass through the engine command socket. */
 export class RenderProtocolClient {
-  readonly industrial = new NativeIndustrialCamera(() => { this.dirty = true; });
   readonly epoch = lastEpoch = (lastEpoch % 0x7fffffff) + 1;
   private readonly encoder = new RenderFrameEncoder();
   private readonly models = new Set<string>();
   private transport: IFrameTransport;
+  private codecs: string[] = [];
   private socket?: WebSocket;
   private surfaceSeq = 1;
   private cameraSeq = 0;
@@ -75,6 +75,9 @@ export class RenderProtocolClient {
 
   async connect(): Promise<void> {
     this.host.publish(this.status);
+    if (this.transport.kind === 'ws') this.codecs = await supportedVideoCodecs(this.size);
+    this.size = this.surfaceSize(this.size);
+    this.lifetime.signal.throwIfAborted();
     const socket = await this.host.launch({
       enabled: true, ...this.size, adapterId: this.quality.selectedAdapterId ?? 'auto',
     });
@@ -134,7 +137,7 @@ export class RenderProtocolClient {
     const settings: NativeRenderSettings = {
       quality: { preset, msaa, maxFps, ...resolveNativeLighting(this.quality, this.status).settings },
       appearance: this.appearance, mainImaging, aimbotImaging, previewAimbotCamera,
-      industrial: this.industrial.settings, venueId: this.venue,
+      venueId: this.venue,
     };
     this.dirty = false;
     return settings;
@@ -156,8 +159,7 @@ export class RenderProtocolClient {
   private receive(data: string | ArrayBuffer): void {
     if (typeof data !== 'string') {
       if (!(data instanceof ArrayBuffer) || data.byteLength < 4) throw new Error('Invalid render data');
-      if (new DataView(data).getUint32(0, true) === SMIC_MAGIC) this.industrial.receive(data);
-      else if (this.transport.receive) this.transport.receive(data, this.bounds());
+      if (this.transport.receive) this.transport.receive(data, this.bounds());
       else throw new Error('Unexpected render data');
       return;
     }
@@ -183,6 +185,9 @@ export class RenderProtocolClient {
       }
       case 'surface.ready':
         this.openSurface(event.params);
+        break;
+      case 'render.videoFallback':
+        if (event.params.surfaceSeq === this.surfaceSeq) this.rawSurface('Hardware encoder stopped');
         break;
       case 'load.progress': {
         if (this.presented) break;
@@ -221,13 +226,21 @@ export class RenderProtocolClient {
 
   private openSurface(surface: RenderSurface): void {
     if (surface.switchEpoch !== this.epoch || surface.surfaceSeq !== this.surfaceSeq) return;
-    if (!this.sessionReady || surface.kind !== this.transport.kind || surface.format !== 'BGRA8' ||
+    if (!this.sessionReady || surface.kind !== this.transport.kind ||
+        !(surface.format === 'BGRA8' || (surface.format === 'annex-b' && this.codecs.includes(surface.codec))) ||
         surface.width !== this.size.width || surface.height !== this.size.height) {
       throw new Error('Mismatched render surface');
+    }
+    if (surface.kind === 'ws') {
+      this.transport.close();
+      this.transport = surface.format === 'annex-b'
+        ? new VideoFrameTransport(reason => this.rawSurface(reason))
+        : new StreamFrameTransport();
     }
     try {
       this.transport.open(surface);
     } catch (error) {
+      if (surface.format === 'annex-b') return this.rawSurface(String(error));
       if (surface.kind !== 'shm') throw error;
       this.host.warn('shm', String(error));
       this.transport.close();
@@ -238,12 +251,32 @@ export class RenderProtocolClient {
     this.publish({ ...this.size, shmName: surface.kind === 'shm' ? surface.name : '' });
   }
 
+  private rawSurface(reason: string): void {
+    if (this.stopped || !(this.transport instanceof VideoFrameTransport)) return;
+    this.host.warn('video', reason);
+    this.codecs = [];
+    this.transport.close();
+    this.transport = new StreamFrameTransport();
+    this.selectSurface(this.size);
+  }
+
+  private transportRequest(): Pick<RenderControl['transport.select'], 'transport' | 'codecs'> {
+    return this.codecs.length ? { transport: 'ws', codecs: this.codecs } : { transport: this.transport.kind };
+  }
+
+  private surfaceSize(size: RenderSize): RenderSize {
+    // NV12 requires even dimensions. SHM and uncompressed WS retain their exact pixel grid.
+    if (!this.codecs.length || !((size.width | size.height) & 1)) return size;
+    return { width: size.width & ~1, height: size.height & ~1 };
+  }
+
   private selectSurface(size: RenderSize): void {
     this.transport.close();
     this.size = size;
-    this.send('transport.select', { ...size, transport: this.transport.kind, surfaceSeq: ++this.surfaceSeq });
+    this.send('transport.select', { ...size, ...this.transportRequest(), surfaceSeq: ++this.surfaceSeq });
     // The producer invalidates all in-flight copies for the old surface.
     this.acknowledged = this.cameraSeq;
+    this.lastProgress = performance.now();
   }
 
   /** Called once per display tick. Dropped submissions never advance the SRF2 delta baseline. */
@@ -253,6 +286,7 @@ export class RenderProtocolClient {
     const socket = this.socket;
     if (!socket || this.stopped || socket.readyState !== WebSocket.OPEN) return null;
     const now = performance.now();
+    size = this.surfaceSize(size);
     if (now - this.lastTick > 1000) this.lastProgress = now; // e.g. a suspended background tab
     this.lastTick = now;
     const bounds = { ...this.bounds(), ...upload };
@@ -307,7 +341,7 @@ export class RenderProtocolClient {
       this.settingsKey = JSON.stringify(settings);
       this.send('session.init', {
         protocolVersion: 2, switchEpoch: this.epoch, cameraSeq: 1,
-        ...size, transport: this.transport.kind, surfaceSeq: this.surfaceSeq,
+        ...size, ...this.transportRequest(), surfaceSeq: this.surfaceSeq,
         adapterId: this.quality.selectedAdapterId ?? 'auto', arenaId: this.arena, settings,
       });
       this.initialCamera = cameraKey(frame, this.quality.previewAimbotCamera);
@@ -354,6 +388,5 @@ export class RenderProtocolClient {
       }
     }
     this.transport.close();
-    this.industrial.dispose();
   }
 }

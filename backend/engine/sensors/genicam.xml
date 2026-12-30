@@ -1,0 +1,329 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<RegisterDescription ModelName="MV-CS016-10UC" VendorName="Hikrobot" StandardNameSpace="USB" SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0" MajorVersion="1" MinorVersion="0" SubMinorVersion="0" ProductGuid="88E51EAD-9B07-461F-9D22-025E3C2A43FA" VersionGuid="755AB6AE-F52B-416C-850B-60BE426C9F72" xmlns="http://www.genicam.org/GenApi/Version_1_1">
+  <StringReg Name="DeviceVendorName" NameSpace="Standard">
+    <Address>0x4</Address>
+    <Length>64</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>Device</pPort>
+    <Cachable>NoCache</Cachable>
+  </StringReg>
+  <StringReg Name="DeviceModelName" NameSpace="Standard">
+    <Address>0x44</Address>
+    <Length>64</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>Device</pPort>
+    <Cachable>NoCache</Cachable>
+  </StringReg>
+  <StringReg Name="DeviceVersion" NameSpace="Standard">
+    <Address>0xc4</Address>
+    <Length>64</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>Device</pPort>
+    <Cachable>NoCache</Cachable>
+  </StringReg>
+  <StringReg Name="DeviceSerialNumber" NameSpace="Standard">
+    <Address>0x144</Address>
+    <Length>64</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>Device</pPort>
+    <Cachable>NoCache</Cachable>
+  </StringReg>
+  <StringReg Name="DeviceUserID" NameSpace="Standard">
+    <Address>0x184</Address>
+    <Length>64</Length>
+    <AccessMode>RW</AccessMode>
+    <pPort>Device</pPort>
+    <Cachable>NoCache</Cachable>
+  </StringReg>
+  <IntReg Name="WidthReg" NameSpace="Custom">
+    <Address>0x4000</Address>
+    <Length>4</Length>
+    <AccessMode>RW</AccessMode>
+    <pPort>Device</pPort>
+    <Cachable>NoCache</Cachable>
+    <Sign>Unsigned</Sign>
+    <Endianess>LittleEndian</Endianess>
+  </IntReg>
+  <IntReg Name="HeightReg" NameSpace="Custom">
+    <Address>0x4004</Address>
+    <Length>4</Length>
+    <AccessMode>RW</AccessMode>
+    <pPort>Device</pPort>
+    <Cachable>NoCache</Cachable>
+    <Sign>Unsigned</Sign>
+    <Endianess>LittleEndian</Endianess>
+  </IntReg>
+  <IntReg Name="PixelFormatReg" NameSpace="Custom">
+    <Address>0x4008</Address>
+    <Length>4</Length>
+    <AccessMode>RW</AccessMode>
+    <pPort>Device</pPort>
+    <Cachable>NoCache</Cachable>
+    <Sign>Unsigned</Sign>
+    <Endianess>LittleEndian</Endianess>
+  </IntReg>
+  <Integer Name="Width" NameSpace="Standard">
+    <pValue>WidthReg</pValue>
+    <Min>64</Min>
+    <Max>1440</Max>
+    <Inc>2</Inc>
+  </Integer>
+  <Integer Name="Height" NameSpace="Standard">
+    <pValue>HeightReg</pValue>
+    <Min>64</Min>
+    <Max>1080</Max>
+    <Inc>2</Inc>
+  </Integer>
+  <Integer Name="WidthMax" NameSpace="Standard">
+    <Value>1440</Value>
+  </Integer>
+  <Integer Name="HeightMax" NameSpace="Standard">
+    <Value>1080</Value>
+  </Integer>
+  <Integer Name="OffsetX" NameSpace="Standard">
+    <Value>0</Value>
+    <Min>0</Min>
+    <Max>0</Max>
+  </Integer>
+  <Integer Name="OffsetY" NameSpace="Standard">
+    <Value>0</Value>
+    <Min>0</Min>
+    <Max>0</Max>
+  </Integer>
+  <Enumeration Name="PixelFormat" NameSpace="Standard">
+    <EnumEntry Name="BayerRG8" NameSpace="Standard">
+      <Value>17301513</Value>
+    </EnumEntry>
+    <EnumEntry Name="Mono8" NameSpace="Standard">
+      <Value>17301505</Value>
+    </EnumEntry>
+    <EnumEntry Name="RGB8" NameSpace="Standard">
+      <Value>35127316</Value>
+    </EnumEntry>
+    <EnumEntry Name="BGR8" NameSpace="Standard">
+      <Value>35127317</Value>
+    </EnumEntry>
+    <pValue>PixelFormatReg</pValue>
+  </Enumeration>
+  <IntReg Name="AcquireReg" NameSpace="Custom">
+    <Address>0x4024</Address>
+    <Length>4</Length>
+    <AccessMode>WO</AccessMode>
+    <pPort>Device</pPort>
+    <Cachable>NoCache</Cachable>
+    <Sign>Unsigned</Sign>
+    <Endianess>LittleEndian</Endianess>
+  </IntReg>
+  <IntReg Name="RateEnableReg" NameSpace="Custom">
+    <Address>0x4010</Address>
+    <Length>4</Length>
+    <AccessMode>RW</AccessMode>
+    <pPort>Device</pPort>
+    <Cachable>NoCache</Cachable>
+    <Sign>Unsigned</Sign>
+    <Endianess>LittleEndian</Endianess>
+  </IntReg>
+  <FloatReg Name="AcquisitionFrameRateReg" NameSpace="Custom">
+    <Address>0x400c</Address>
+    <Length>4</Length>
+    <AccessMode>RW</AccessMode>
+    <pPort>Device</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>LittleEndian</Endianess>
+  </FloatReg>
+  <FloatReg Name="MeasuredReg" NameSpace="Custom">
+    <Address>0x402c</Address>
+    <Length>4</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>Device</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>LittleEndian</Endianess>
+  </FloatReg>
+  <IntReg Name="ExposureAutoReg" NameSpace="Custom">
+    <Address>0x401c</Address>
+    <Length>4</Length>
+    <AccessMode>RW</AccessMode>
+    <pPort>Device</pPort>
+    <Cachable>NoCache</Cachable>
+    <Sign>Unsigned</Sign>
+    <Endianess>LittleEndian</Endianess>
+  </IntReg>
+  <FloatReg Name="ExposureTimeReg" NameSpace="Custom">
+    <Address>0x4014</Address>
+    <Length>4</Length>
+    <AccessMode>RW</AccessMode>
+    <pPort>Device</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>LittleEndian</Endianess>
+  </FloatReg>
+  <Enumeration Name="AcquisitionMode" NameSpace="Standard">
+    <EnumEntry Name="Continuous" NameSpace="Standard">
+      <Value>2</Value>
+    </EnumEntry>
+    <Value>2</Value>
+  </Enumeration>
+  <Enumeration Name="TriggerMode" NameSpace="Standard">
+    <EnumEntry Name="Off" NameSpace="Standard">
+      <Value>0</Value>
+    </EnumEntry>
+    <Value>0</Value>
+  </Enumeration>
+  <Command Name="AcquisitionStart" NameSpace="Standard">
+    <pValue>AcquireReg</pValue>
+    <CommandValue>1</CommandValue>
+  </Command>
+  <Command Name="AcquisitionStop" NameSpace="Standard">
+    <pValue>AcquireReg</pValue>
+    <CommandValue>0</CommandValue>
+  </Command>
+  <Boolean Name="AcquisitionFrameRateEnable" NameSpace="Standard">
+    <pValue>RateEnableReg</pValue>
+    <OnValue>1</OnValue>
+    <OffValue>0</OffValue>
+  </Boolean>
+  <Float Name="AcquisitionFrameRate" NameSpace="Standard">
+    <pValue>AcquisitionFrameRateReg</pValue>
+    <Min>10</Min>
+    <Max>240</Max>
+    <Unit>Hz</Unit>
+  </Float>
+  <Float Name="ResultingFrameRate" NameSpace="Standard">
+    <pValue>MeasuredReg</pValue>
+    <Unit>Hz</Unit>
+  </Float>
+  <Enumeration Name="ExposureAuto" NameSpace="Standard">
+    <EnumEntry Name="Off" NameSpace="Standard">
+      <Value>0</Value>
+    </EnumEntry>
+    <EnumEntry Name="Once" NameSpace="Standard">
+      <Value>1</Value>
+    </EnumEntry>
+    <EnumEntry Name="Continuous" NameSpace="Standard">
+      <Value>2</Value>
+    </EnumEntry>
+    <pValue>ExposureAutoReg</pValue>
+  </Enumeration>
+  <Float Name="ExposureTime" NameSpace="Standard">
+    <pValue>ExposureTimeReg</pValue>
+    <Min>10</Min>
+    <Max>1000000</Max>
+    <Unit>us</Unit>
+  </Float>
+  <IntReg Name="GainAutoReg" NameSpace="Custom">
+    <Address>0x4020</Address>
+    <Length>4</Length>
+    <AccessMode>RW</AccessMode>
+    <pPort>Device</pPort>
+    <Cachable>NoCache</Cachable>
+    <Sign>Unsigned</Sign>
+    <Endianess>LittleEndian</Endianess>
+  </IntReg>
+  <FloatReg Name="GainReg" NameSpace="Custom">
+    <Address>0x4018</Address>
+    <Length>4</Length>
+    <AccessMode>RW</AccessMode>
+    <pPort>Device</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>LittleEndian</Endianess>
+  </FloatReg>
+  <IntReg Name="BalanceWhiteAutoReg" NameSpace="Custom">
+    <Address>0x4030</Address>
+    <Length>4</Length>
+    <AccessMode>RW</AccessMode>
+    <pPort>Device</pPort>
+    <Cachable>NoCache</Cachable>
+    <Sign>Unsigned</Sign>
+    <Endianess>LittleEndian</Endianess>
+  </IntReg>
+  <Enumeration Name="GainAuto" NameSpace="Standard">
+    <EnumEntry Name="Off" NameSpace="Standard">
+      <Value>0</Value>
+    </EnumEntry>
+    <EnumEntry Name="Once" NameSpace="Standard">
+      <Value>1</Value>
+    </EnumEntry>
+    <EnumEntry Name="Continuous" NameSpace="Standard">
+      <Value>2</Value>
+    </EnumEntry>
+    <pValue>GainAutoReg</pValue>
+  </Enumeration>
+  <Float Name="Gain" NameSpace="Standard">
+    <pValue>GainReg</pValue>
+    <Min>0</Min>
+    <Max>48</Max>
+    <Unit>dB</Unit>
+  </Float>
+  <Enumeration Name="BalanceWhiteAuto" NameSpace="Standard">
+    <EnumEntry Name="Off" NameSpace="Standard">
+      <Value>0</Value>
+    </EnumEntry>
+    <EnumEntry Name="Once" NameSpace="Standard">
+      <Value>1</Value>
+    </EnumEntry>
+    <EnumEntry Name="Continuous" NameSpace="Standard">
+      <Value>2</Value>
+    </EnumEntry>
+    <pValue>BalanceWhiteAutoReg</pValue>
+  </Enumeration>
+  <IntReg Name="PayloadReg" NameSpace="Custom">
+    <Address>0x4028</Address>
+    <Length>4</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>Device</pPort>
+    <Cachable>NoCache</Cachable>
+    <Sign>Unsigned</Sign>
+    <Endianess>LittleEndian</Endianess>
+  </IntReg>
+  <Integer Name="PayloadSize" NameSpace="Standard">
+    <pValue>PayloadReg</pValue>
+  </Integer>
+  <Integer Name="TLParamsLocked" NameSpace="Standard">
+    <Value>0</Value>
+    <Min>0</Min>
+    <Max>1</Max>
+  </Integer>
+  <Category Name="Root" NameSpace="Standard">
+    <pFeature>DeviceControl</pFeature>
+    <pFeature>ImageFormatControl</pFeature>
+    <pFeature>AcquisitionControl</pFeature>
+    <pFeature>AnalogControl</pFeature>
+    <pFeature>TransportLayerControl</pFeature>
+  </Category>
+  <Category Name="DeviceControl" NameSpace="Standard">
+    <pFeature>DeviceVendorName</pFeature>
+    <pFeature>DeviceModelName</pFeature>
+    <pFeature>DeviceVersion</pFeature>
+    <pFeature>DeviceSerialNumber</pFeature>
+    <pFeature>DeviceUserID</pFeature>
+  </Category>
+  <Category Name="ImageFormatControl" NameSpace="Standard">
+    <pFeature>Width</pFeature>
+    <pFeature>Height</pFeature>
+    <pFeature>WidthMax</pFeature>
+    <pFeature>HeightMax</pFeature>
+    <pFeature>OffsetX</pFeature>
+    <pFeature>OffsetY</pFeature>
+    <pFeature>PixelFormat</pFeature>
+  </Category>
+  <Category Name="AcquisitionControl" NameSpace="Standard">
+    <pFeature>AcquisitionMode</pFeature>
+    <pFeature>TriggerMode</pFeature>
+    <pFeature>AcquisitionStart</pFeature>
+    <pFeature>AcquisitionStop</pFeature>
+    <pFeature>AcquisitionFrameRateEnable</pFeature>
+    <pFeature>AcquisitionFrameRate</pFeature>
+    <pFeature>ResultingFrameRate</pFeature>
+    <pFeature>ExposureAuto</pFeature>
+    <pFeature>ExposureTime</pFeature>
+  </Category>
+  <Category Name="AnalogControl" NameSpace="Standard">
+    <pFeature>GainAuto</pFeature>
+    <pFeature>Gain</pFeature>
+    <pFeature>BalanceWhiteAuto</pFeature>
+  </Category>
+  <Category Name="TransportLayerControl" NameSpace="Standard">
+    <pFeature>PayloadSize</pFeature>
+    <pFeature>TLParamsLocked</pFeature>
+  </Category>
+  <Port Name="Device" NameSpace="Standard" />
+</RegisterDescription>

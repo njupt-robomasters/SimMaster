@@ -26,8 +26,7 @@ const {
 const {
   MANAGED_GPU_ENV_KEYS,
   parseCliArgs,
-  resolveDotnetExecutable,
-  bundledMcuArgs,
+  portableUserData,
   parseDeepLinkUrl,
   buildRelaunchArgs,
   parseEngineListeningPort,
@@ -437,34 +436,25 @@ test('applyGpuEnv cleans all managed GPU env keys across preference transitions'
   }
 });
 
-for (const [platform, folder, suffix] of [['win32', 'windows', '.exe'], ['darwin', 'macos', ''], ['linux', 'linux', '']]) {
-  test(`${platform} uses only the host SDK and bundled emulators, preferring packaged dotnet`, () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop engine '));
-    const resources = path.join(root, 'Resources');
-    const touch = (...parts) => {
-      const file = path.join(...parts) + suffix;
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, '');
-      return file;
-    };
-    try {
-      assert.equal(resolveDotnetExecutable(root, resources, platform), 'dotnet');
-      const sdk = touch(root, 'tools', folder, 'dotnet', 'dotnet');
-      assert.equal(resolveDotnetExecutable(root, resources, platform), sdk);
-      const packaged = touch(resources, 'runtime', 'dotnet', 'dotnet');
-      assert.equal(resolveDotnetExecutable(root, resources, platform), packaged);
-      assert.deepEqual(bundledMcuArgs(resources, platform), []);
-      const qemu = touch(resources, 'runtime', 'qemu', 'qemu-system-arm');
-      assert.deepEqual(bundledMcuArgs(resources, platform), ['--qemu-dir', path.dirname(qemu)]);
-      const renode = touch(resources, 'runtime', 'renode', 'renode');
-      assert.deepEqual(bundledMcuArgs(resources, platform), [
-        '--renode-dir', path.dirname(renode), '--qemu-dir', path.dirname(qemu),
-      ]);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
+test('portable profile sits beside the executable or outside the signed application bundle', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop profile '));
+  try {
+    const appData = path.join(root, 'Library', 'Application Support');
+    const data = path.join(root, 'user_data');
+    for (const platform of ['win32', 'linux']) {
+      assert.equal(portableUserData({ executable: path.join(root, 'SimMaster'), platform }), data);
     }
-  });
-}
+    const options = { platform: 'darwin', appData, version: 'v1.2.3',
+      executable: path.join(root, 'SimMaster.app', 'Contents', 'MacOS', 'SimMaster') };
+    assert.equal(portableUserData(options), data);
+    fs.rmdirSync(data);
+    fs.writeFileSync(data, 'occupied');
+    assert.equal(portableUserData(options), path.join(appData, 'SimMaster', 'v1.2.3'));
+    assert.equal(portableUserData({ ...options, override: root }), root);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('desktop/src/main.cjs, preload.cjs, config.cjs and logger.cjs pass syntax check and P1 regression invariants', () => {
   const mainPath = path.resolve(__dirname, '../src/main.cjs');

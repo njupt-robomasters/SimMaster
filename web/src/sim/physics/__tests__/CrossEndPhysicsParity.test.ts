@@ -25,7 +25,7 @@ const SYNC_JOINTS = [
 
 /**
  * Verified backend Native MuJoCo 3.17.0 reference measurements from
- * `backend/SimMaster.Engine.Tests/PhysicsCrossEndParityTests.cs` on the exact same
+ * `backend/engine/physics/world.cpp` on the exact same
  * shared `assets/robots/wheel_leg/physics/mujoco.xml` + `assets/arenas/lab_flat/physics/mujoco.xml`.
  *
  * Cross-end version note:

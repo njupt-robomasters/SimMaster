@@ -551,8 +551,8 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
       tagName: 'v0.14.0',
       releaseUrl: 'https://github.com/njupt-robomasters/SimMaster/releases/tag/v0.14.0',
       releaseNotes: '## 本次更新\n- 物理步进加速\n- 桌面端自动更新',
-      assetName: 'SimMaster-v0.14.0-win-x64.zip',
-      assetUrl: 'https://example.invalid/SimMaster-v0.14.0-win-x64.zip',
+      assetName: 'SimMaster-v0.14.0-windows-x64.zip',
+      assetUrl: 'https://example.invalid/SimMaster-v0.14.0-windows-x64.zip',
       assetSizeBytes: 120 * 1024 * 1024,
       sha256Url: 'https://example.invalid/SHA256SUMS.txt',
     };

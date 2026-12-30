@@ -1,6 +1,6 @@
 /**
  * Runtime error & keybind localization helpers for SimMaster.
- * Converts raw English WebGPU / WebGL / WebSocket / C# engine / updater / ZIP / crypto
+ * Converts raw English WebGPU / WebGL / WebSocket / native engine / updater / ZIP / crypto
  * exceptions into concise, objective Chinese while preserving already-localized Chinese text.
  */
 
@@ -27,9 +27,9 @@ const ERROR_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/webgl2?|context\s+lost|shader|glsl|wgsl/i, '图形渲染上下文异常，请刷新页面或检查显卡驱动'],
   [/\brender\.exe\b|shared\s+memory|\bshm\b|d3d12|vulkan/i, '光追渲染器不可用或初始化失败，请检查桌面端状态'],
 
-  // MCU, Renode, QEMU, OpenOCD, Firmware & Sensors
+  // MCU, QEMU, OpenOCD, Firmware & Sensors
   [/openocd|\bgdb\b/i, '调试服务连接失败，请检查端口占用与桌面端状态'],
-  [/renode|qemu|\bmcu\b|\bhil\b/i, '单片机仿真引擎异常，请确认桌面端正常运行后重试'],
+  [/qemu|\bmcu\b|\bhil\b/i, '单片机仿真引擎异常，请确认桌面端正常运行后重试'],
   [/firmware|invalid\s+elf|elf32|\belf\b/i, '固件加载失败，请确认固件文件完整且与板卡型号匹配'],
   [/wsl|usbip|usb\/ip|mid-?360|hikvision|u3v|uvc/i, '本地传感器桥接异常，请检查桌面端与环境配置'],
 

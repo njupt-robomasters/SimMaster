@@ -14,10 +14,8 @@ function safeUint32(value: number | undefined): number {
 }
 
 /**
- * Project only fields read by MatchSnapshotDto and MatchRobotSnapshotDto. Per-robot damage
- * histories, recent events and client-side aiming and delivery details stay in the local HUD.
- * Sanitizes a `MatchSnapshot` for C# `sim.refereeSync` JSON deserialization so `NaN`/`Infinity`
- * or accidental floating-point values on integer DTO fields NEVER throw `JsonException`.
+ * Project the shared referee state for `sim.refereeSync`. Keep local histories and aiming
+ * telemetry in the HUD. Normalize non-finite values before JSON serialization.
  */
 export function sanitizeMatchSnapshotForRefereeSync(snapshot: MatchSnapshot): MatchSnapshot {
   return {

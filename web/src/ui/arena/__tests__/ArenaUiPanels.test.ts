@@ -1265,7 +1265,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
 
     const mcuCaps = {
       localEngineConnected: true,
-      availableMcuBackends: ['renode' as const], canUseOpenOcd: true,
+      availableMcuBackends: ['qemu' as const], canUseOpenOcd: true,
       canBridgeWslSensors: true,
     };
     const boards = [
@@ -1445,7 +1445,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
           rtf: 0,
           loadPct: -1,
           systemCpuPct: -1,
-          error: 'Renode crashed',
+          error: 'QEMU crashed',
         },
       }),
     );
@@ -1471,7 +1471,7 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
           ...useAppStore.getState().perfStats,
           localRobotTimeScale: 0.45,
           isLocalSlowdownActive: true,
-          engineBackend: 'local-dotnet-mujoco',
+          engineBackend: 'local-native-mujoco',
         },
       }),
     );

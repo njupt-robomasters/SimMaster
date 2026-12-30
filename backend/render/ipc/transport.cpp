@@ -1,5 +1,11 @@
 #include "transport.hpp"
+#include "camera_link.hpp"
+#include "video/stream.hpp"
+#if defined(_M_X64) || defined(__x86_64__)
+#include <tmmintrin.h>
+#endif
 #include <array>
+#include <algorithm>
 #include <cstring>
 #include <random>
 
@@ -32,6 +38,7 @@ class ViewportTransport final : public IFrameTransport {
     }
     void poll() override {
         if (delayMs_) video_.poll(row_, delayMs_, deliver(), std::chrono::steady_clock::now());
+        output_->poll();
     }
     void publish(const uint8_t *data, unsigned stride, uint64_t stamp) override {
         if (first_ || !delayMs_) {
@@ -67,48 +74,98 @@ class ShmTransport final : public IFrameTransport {
 class StreamTransport final : public IFrameTransport {
     RpcChannel &rpc_;
     unsigned width_, height_, sequence_ = 0;
-    bool sensor_;
     std::vector<uint8_t> scratch_;
   public:
-    StreamTransport(RpcChannel &rpc, unsigned w, unsigned h, bool sensor)
-        : rpc_(rpc), width_(w), height_(h), sensor_(sensor) {}
+    StreamTransport(RpcChannel &rpc, unsigned w, unsigned h) : rpc_(rpc), width_(w), height_(h) {}
     void publish(const uint8_t *bgra, unsigned stride, uint64_t stamp) override {
         const unsigned row = width_ * 4, length = row * height_;
         const uint8_t *pixels = bgra;
-        if (sensor_ || stride != row) {
+        if (stride != row) {
             scratch_.resize(length);
             for (unsigned y = 0; y < height_; ++y) {
                 const auto *src = bgra + y * stride;
                 auto *dst = scratch_.data() + y * row;
-                if (!sensor_) std::memcpy(dst, src, row);
-                else for (unsigned i = 0; i < row; i += 4) {
-                    dst[i] = src[i+2]; dst[i+1] = src[i+1]; dst[i+2] = src[i]; dst[i+3] = 255;
-                }
+                std::memcpy(dst, src, row);
             }
             pixels = scratch_.data();
         }
         const uint32_t header[] = {
-            sensor_ ? 0x534d4943u : 0x534d4642u, sensor_ ? 3u : 2u, width_, height_,
+            0x534d4642u, 2u, width_, height_,
             uint32_t(stamp), uint32_t(stamp >> 32), ++sequence_, length
         };
         if (!rpc_.sendBinary(header, sizeof(header), pixels, length))
             throw RenderPeerClosed{};
     }
     json::Value descriptor() const override {
-        return json::Object{{"kind", "ws"}, {"width", width_}, {"height", height_}, {"format", sensor_ ? "RGBA8" : "BGRA8"}};
+        return json::Object{{"kind", "ws"}, {"width", width_}, {"height", height_}, {"format", "BGRA8"}};
+    }
+};
+
+#if defined(__GNUC__) && defined(__x86_64__)
+__attribute__((target("ssse3")))
+#endif
+void bayerRow(const uint8_t *source, uint8_t *dest, unsigned width, unsigned odd) {
+    unsigned x = 0;
+#if defined(_M_X64) || defined(__x86_64__)
+    const auto mask = odd ? _mm_setr_epi8(1,4,9,12,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1)
+                          : _mm_setr_epi8(2,5,10,13,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1);
+    for (; x+4<=width; x+=4) {
+        auto pixels = _mm_loadu_si128(reinterpret_cast<const __m128i *>(source+4*x));
+        auto value = _mm_cvtsi128_si32(_mm_shuffle_epi8(pixels,mask));
+        std::memcpy(dest+x,&value,4);
+    }
+#endif
+    for (; x<width; ++x) dest[x] = source[4*x+2-odd-(x&1)];
+}
+class CameraTransport final : public IFrameTransport {
+    std::shared_ptr<sm::CameraMapping> mapping;
+    const unsigned width, height;
+public:
+    CameraTransport(std::shared_ptr<sm::CameraMapping> map, unsigned w, unsigned h)
+        : mapping(std::move(map)), width(w), height(h) {}
+    json::Value descriptor() const override { return {}; }
+    void publish(const uint8_t *bgra, unsigned stride, uint64_t stamp) override {
+        auto link = mapping->get<sm::CameraLink>();
+        const auto config = link->control.read();
+        if (!config.fps || width != config.width || height != config.height) return;
+        int index = link->reserve();
+        if (index<0) return;
+        auto &slot = link->slots[index];
+        slot.sampleNs = stamp;
+        slot.width = width;
+        slot.height = height;
+        slot.bayer = config.bayer;
+        for (unsigned y=0; y<height; ++y) {
+            const auto *src = bgra+y*stride;
+            if (config.bayer) bayerRow(src,slot.pixels+y*width,width,y&1);
+            else std::memcpy(slot.pixels+4*y*width,src,4*width);
+        }
+        link->commit(index);
     }
 };
 } // namespace
 
-std::unique_ptr<IFrameTransport> makeTransport(RpcChannel &rpc, FrameTransport kind, unsigned w, unsigned h) {
+std::unique_ptr<IFrameTransport> makeTransport(RpcChannel &rpc, FrameTransport kind, unsigned w, unsigned h,
+    const std::string &adapter, const json::Array &codecs, uint32_t surfaceSeq, int targetFps) {
     std::unique_ptr<IFrameTransport> output;
     if (kind == FrameTransport::SharedMemory) output = std::make_unique<ShmTransport>(w, h);
-    else if (kind == FrameTransport::WebSocket) output = std::make_unique<StreamTransport>(rpc, w, h, false);
+    else if (kind == FrameTransport::WebSocket) {
+        if (w % 2 == 0 && h % 2 == 0 && codecs.size() <= 2) {
+            for (const auto &value : codecs) {
+                const auto &codec = value.asString();
+                if (codec != "avc1.640034" && codec != "hev1.1.6.L153.B0") continue;
+                const unsigned fps = targetFps ? std::clamp(targetFps, 30, 120) : 120;
+                output = video::makeStream(rpc, {w, h, fps, adapter, codec}, surfaceSeq);
+                if (output) break;
+            }
+        }
+        if (!output) output = std::make_unique<StreamTransport>(rpc, w, h);
+    }
     else throw std::invalid_argument("Unsupported transport");
     return std::make_unique<ViewportTransport>(w, h, std::move(output));
 }
-std::unique_ptr<IFrameTransport> makeSensorTransport(RpcChannel &rpc, unsigned w, unsigned h) {
-    return std::make_unique<StreamTransport>(rpc, w, h, true);
+std::unique_ptr<IFrameTransport> makeSensorTransport(std::shared_ptr<sm::CameraMapping> mapping, unsigned w, unsigned h) {
+    return std::make_unique<CameraTransport>(std::move(mapping),w,h);
 }
 
 } // namespace render

@@ -27,18 +27,6 @@ fs.mkdirSync(tmp, { recursive: true });
 const out = fs.mkdtempSync(path.join(tmp, 'run-'));
 console.log('MCU suite · ' + out);
 
-function qemuEnvironment() {
-  if (!win) return process.env;
-  // Only configure the native build child. Keep MSYS sh, gcc and Python out
-  // of the CMake/MSVC, Engine, packaging and measurement processes.
-  const dir = process.env.MSYS2_ROOT ?? 'C:\\msys64';
-  const ucrt = path.join(dir, 'ucrt64', 'bin');
-  if (!fs.existsSync(path.join(ucrt, 'gcc.exe'))) return process.env;
-  const key = Object.keys(process.env).find(k => k.toUpperCase() === 'PATH') ?? 'Path';
-  return { ...process.env, MSYSTEM: 'UCRT64', MSYS: 'winsymlinks:native',
-    [key]: [ucrt, path.join(dir, 'usr', 'bin'), process.env[key]].join(';') };
-}
-
 async function execute(tag, args, env = process.env, command = process.execPath) {
   const log = path.join(out, tag + '.log');
   console.log('[' + tag + '] ' + args.join(' ') + ' → ' + log);
@@ -48,12 +36,11 @@ async function execute(tag, args, env = process.env, command = process.execPath)
 
 let packaged = values.package;
 if (!packaged) {
-  await execute('qemu', ['scripts/build-qemu.mjs', '--reconfigure'], qemuEnvironment());
+  await execute('qemu', ['scripts/build-qemu.mjs', '--reconfigure']);
   const tests = fs.readdirSync(path.join(root, 'scripts/__tests__'))
     .filter(f => /^qemu-.*\.test\.mjs$/.test(f)).map(f => 'scripts/__tests__/' + f);
   await execute('native', ['--test', '--test-concurrency=1', ...tests], { ...process.env, SIMMASTER_REQUIRE_QEMU: '1' });
-  await execute('engine', ['scripts/build-engine.mjs']);
-  if (renderers.includes('render-shm')) await execute('render', ['scripts/build-render.mjs']);
+  await execute('engine', ['scripts/build-engine.mjs', '--build-render']);
   for (const name of ['web', 'desktop']) {
     const argv = ['--filter', '@simmaster/' + name, 'build'];
     if (win) await execute(name, ['/d', '/c', 'pnpm', ...argv], process.env, process.env.ComSpec ?? 'cmd.exe');
@@ -61,7 +48,7 @@ if (!packaged) {
   }
   const release = path.join(root, 'release', 'unpacked');
   const existing = new Set(fs.existsSync(release) ? fs.readdirSync(release) : []);
-  await execute('package', ['scripts/package-desktop.mjs', '--skip-web', '--with-qemu', '--skip-zip']);
+  await execute('package', ['scripts/package-desktop.mjs', '--skip-web', '--skip-zip']);
   const fresh = fs.readdirSync(release).filter(f => f.startsWith('SimMaster-') && !existing.has(f));
   if (fresh.length !== 1) throw new Error('Expected one newly built desktop application in ' + release);
   packaged = path.join(release, fresh[0]);
@@ -75,7 +62,7 @@ async function lab(tag, script, args) {
   return folder;
 }
 
-const core = await lab('core', 'bench-mcu', ['--repeat', repeat, '--steps', '10000', '--qemu-profile']);
+const core = await lab('core', 'bench-mcu', ['--repeat', repeat, '--steps', '10000']);
 const lines = [fs.readFileSync(path.join(core, 'summary.md'), 'utf8').trim().replaceAll('](./',
   '](' + path.relative(out, core).split(path.sep).join('/') + '/'), '', '## 7v7 desktop · 60 FPS cap', '',
   'CPU shares use ' + os.cpus().length + ' logical cores. Process CPU is in cores. Timings are in ms. Pose gaps describe WebSocket delivery.',

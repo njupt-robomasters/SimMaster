@@ -73,7 +73,6 @@ void Scene::Impl::clearAllMaterialPassBindings(bool includeCore) {
         mb.depthPreMaterials.clear();
         mb.depthPreCutoutMaterials.clear();
         mb.cadMaterials.clear();
-        mb.sensorMaterials.clear();
         mb.forwardMaterials.clear();
         mb.tracedMaterials[0].clear();
         mb.tracedMaterials[1].clear();
@@ -190,7 +189,7 @@ void Scene::Impl::ensureDepthPrePass(unsigned samples) {
 void Scene::Impl::ensureForwardPassFor(Pass &pass, const std::vector<Material> &srcMats,
                                        const std::vector<RefCntAutoPtr<ITexture>> &srcTex,
                                        MaterialBindings &mb) {
-    auto &bindings = &pass == &sensorPass ? mb.sensorMaterials : mb.cadMaterials;
+    auto &bindings = mb.cadMaterials;
     if (!bindings.empty() || srcMats.empty()) return;
     bindings.reserve(srcMats.size());
     const char *t[] = {"BaseMap", "NormalMap", "MrMap", "EmissionMap"};
@@ -207,8 +206,7 @@ void Scene::Impl::ensureForwardPassFor(Pass &pass, const std::vector<Material> &
 
 void Scene::Impl::ensureForwardPass(Pass &pass) {
     if (!pass.pipeline) {
-        const bool sensor = &pass == &sensorPass;
-        pass = make("ForwardVS", "ForwardPS", &colorFormat, 1, true, true, false, sensor ? 1 : quality.samples, !sensor);
+        pass = make("ForwardVS", "ForwardPS", &colorFormat, 1, true, true, false, quality.samples, true);
     }
     auto &arena = activeArena();
     ensureForwardPassFor(pass, arena.materials, arena.textures, active->bindings);

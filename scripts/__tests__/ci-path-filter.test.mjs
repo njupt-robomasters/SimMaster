@@ -7,27 +7,27 @@ import { changedPaths, classifyChanges, hasVerifiedPackages, resolveJobs } from 
 
 const selected = record => Object.keys(record).filter(name => record[name]);
 for (const [label, paths, expected] of [
-  ['docs', ['README.md', 'web/MODULE.md', 'backend/render/a.MD', 'backend/SimMaster.Core/Boards/README.md',
+  ['docs', ['README.md', 'web/MODULE.md', 'backend/render/a.MD', 'backend/engine/boards/README.md',
     'scripts/nested/a.md', 'assets/help.md', 'docs/design/a.txt', 'desktop/test/notes.mdx'], []],
   ['unrelated', ['.gitignore', 'cad/a.py', 'refs/file.txt', 'not-web/foo.ts'], []],
   ['web', ['web/src/main.ts'], ['web', 'preview']],
   ['asset', ['assets/manifest.json'], ['web', 'preview']],
   ['hosted TURN', ['functions/api/turn.ts'], ['web', 'preview']],
-  ['engine', ['backend/SimMaster.Engine/Program.cs'], ['engine', 'packages']],
-  ['engine tests', ['backend/SimMaster.Engine.Tests/Smoke.cs'], ['engine']],
+  ['engine', ['backend/engine/main.cpp'], ['engine', 'packages']],
+  ['engine tests', ['scripts/engine-contract.mjs'], ['web', 'engine']],
   ['render', ['backend/render/platform/macos.mm'], ['render', 'packages']],
   ['Pages helper', ['scripts/ci/preview-url.mjs'], ['web', 'preview']],
   ['Linux linkage gate', ['scripts/ci/linux-render.mjs'], ['render', 'packages']],
   ['render script', ['scripts/build-render.mjs'], ['render', 'packages']],
   ['MCU', ['backend/qemu-mcu/clock.c'], ['mcu', 'packages']],
-  ['board', ['backend/SimMaster.Core/Boards/mcu.board.json'], ['engine', 'mcu', 'packages']],
+  ['board', ['backend/engine/boards/mcu.board.json'], ['engine', 'mcu', 'packages']],
   ['MCU tooling', ['scripts/build-qemu.mjs'], ['mcu', 'packages']],
   ['protocol', ['proto/pose.proto'], ['web', 'engine', 'preview']],
   ['desktop', ['desktop/src/main.cjs'], ['web', 'packages']],
   ['Engine ZIP cold start', ['scripts/verify-engine-package.mjs'], ['web', 'packages']],
   ['macOS runtime extraction', ['scripts/portable-dmg.mjs'], ['web', 'engine', 'packages']],
   ['desktop tests', ['desktop/test/cpu.test.cjs'], ['web']],
-  ['cross-domain', ['backend/render/main.cpp', 'web/foo.ts', 'backend/Foo.cs'], ['web', 'engine', 'render', 'packages', 'preview']],
+  ['cross-domain', ['backend/render/main.cpp', 'web/foo.ts', 'backend/engine/foo.cpp'], ['web', 'engine', 'render', 'packages', 'preview']],
   ['Web and docs', ['web/main.ts', 'backend/render/README.md'], ['web', 'preview']],
   ['pipeline', ['.github/workflows/ci.yml'], ['web', 'engine', 'render', 'mcu', 'packages']],
 ]) {
@@ -42,7 +42,7 @@ test('resolve package dependencies separately from the changed scopes', () => {
   assert.deepEqual(plan('web/main.ts'), ['web', 'preview', 'comment']);
   assert.deepEqual(plan('web/main.ts', 'pull_request', { sameRepo: false }), ['web']);
   assert.deepEqual(plan('web/main.ts', 'push'), ['web', 'preview']);
-  assert.deepEqual(plan('backend/SimMaster.Engine.Tests/Rpc.cs'), ['engine']);
+  assert.deepEqual(plan('scripts/engine-contract.mjs'), ['web', 'engine']);
   assert.deepEqual(plan('scripts/verify-engine-package.mjs'), ['web', 'engine', 'render', 'packages', 'comment']);
   assert.deepEqual(plan('backend/render/main.cpp'), ['web', 'engine', 'render', 'packages', 'comment']);
   assert.deepEqual(plan('backend/render/main.cpp', 'pull_request', { sameRepo: false }), ['render']);
@@ -97,18 +97,18 @@ test('real git diff and CLI handle moved, deleted, multiline and non-ASCII paths
   const beforeName = 'backend/render/中文 name.cpp';
   const afterName = process.platform === 'win32' ? 'web/中文 name.ts' : 'web/制表\t换行\nname.ts';
   writeFileSync(join(cwd, beforeName), 'moved');
-  writeFileSync(join(cwd, 'backend/delete.cs'), 'deleted');
+  writeFileSync(join(cwd, 'backend/delete.cpp'), 'deleted');
   const before = commit();
   git('switch', '-qc', 'feature');
   renameSync(join(cwd, beforeName), join(cwd, afterName));
-  rmSync(join(cwd, 'backend/delete.cs'));
+  rmSync(join(cwd, 'backend/delete.cpp'));
   const head = commit();
   git('switch', '-q', 'master');
   mkdirSync(join(cwd, 'backend/qemu-mcu'));
   writeFileSync(join(cwd, 'backend/qemu-mcu/can.c'), 'base only');
   const base = commit();
   const payload = { pull_request: { base: { sha: base }, head: { sha: head, repo: { full_name: 'org/ci' } }, labels: [] } };
-  const paths = [beforeName, afterName, 'backend/delete.cs'].sort();
+  const paths = [beforeName, afterName, 'backend/delete.cpp'].sort();
   assert.deepEqual(changedPaths('pull_request', payload, cwd).sort(), paths);
   assert.deepEqual(changedPaths('push', { before, after: head }, cwd).sort(), paths);
   assert.deepEqual(changedPaths('push', { before: '0'.repeat(40), after: head }, cwd), [afterName]);

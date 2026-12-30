@@ -1,0 +1,25 @@
+#include "engine_version.hpp"
+#include <windows.h>
+1 ICON "../../desktop/resources/icon.ico"
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "SimMaster Contributors\0"
+            VALUE "FileDescription", "SimMaster Engine\0"
+            VALUE "OriginalFilename", "SimMaster.Engine.exe\0"
+            VALUE "ProductName", "SimMaster\0"
+            VALUE "ProductVersion", ENGINE_VERSION "\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

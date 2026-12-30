@@ -2,7 +2,7 @@
 #include "debug.h"
 
 /* EmberProbe's hot reads execute in the emulator at a stable CPU boundary.
- * Forward every other command byte-for-byte to the managed OpenOCD shell.
+ * Forward every other command byte-for-byte to the native OpenOCD shell.
  * Never wait there synchronously: the shell can call us back via SWD. */
 struct SmTcl {
     int fd;

@@ -4,49 +4,18 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { launch } from './mcu-lab.mjs';
 
-const REPO_ROOT = path.resolve(import.meta.dirname, '..');
-const HOST_RID =
-  process.platform === 'win32'
-    ? process.arch === 'arm64'
-      ? 'win-arm64'
-      : 'win-x64'
-    : process.platform === 'darwin'
-      ? process.arch === 'arm64'
-        ? 'osx-arm64'
-        : 'osx-x64'
-      : process.arch === 'arm64'
-        ? 'linux-arm64'
-        : 'linux-x64';
-const ENGINE_DLL_CANDIDATES = [
-  path.join(REPO_ROOT, 'build', 'backend', HOST_RID, 'publish', 'SimMaster.Engine.dll'),
-  path.join(REPO_ROOT, 'build', 'backend', HOST_RID, 'bin', 'SimMaster.Engine', 'release', 'SimMaster.Engine.dll'),
-  path.join(REPO_ROOT, 'build', 'backend', HOST_RID, 'bin', 'SimMaster.Engine', 'debug', 'SimMaster.Engine.dll'),
-];
-const ENGINE_DLL = ENGINE_DLL_CANDIDATES.find((p) => fs.existsSync(p)) || ENGINE_DLL_CANDIDATES[0];
-function resolveDotnetBin() {
-  if (process.env.DOTNET_EXE && fs.existsSync(process.env.DOTNET_EXE)) {
-    return process.env.DOTNET_EXE;
-  }
-  const platformDir =
-    process.platform === 'win32'
-      ? 'windows'
-      : process.platform === 'darwin'
-        ? 'macos'
-        : 'linux';
-  const exeName = process.platform === 'win32' ? 'dotnet.exe' : 'dotnet';
-  const repoDotnet = path.join(REPO_ROOT, 'tools', platformDir, 'dotnet', exeName);
-  if (fs.existsSync(repoDotnet)) return repoDotnet;
-  return 'dotnet';
-}
+import { parseArgs } from './build-engine.mjs';
 
-const DOTNET_BIN = resolveDotnetBin();
+const REPO_ROOT = path.resolve(import.meta.dirname, '..');
+const { rid, publishDir, platInfo } = parseArgs([]);
+const engine = path.join(publishDir, platInfo.engineBin);
 
 export async function runLiveEngineE2E(work) {
-  assert.ok(fs.existsSync(ENGINE_DLL), 'Build SimMaster.Engine for ' + HOST_RID + ' first');
+  assert.ok(fs.existsSync(engine), 'Build SimMaster.Engine for ' + rid + ' first');
   const sockets = [];
   const listening = Promise.withResolvers();
-  const server = launch(DOTNET_BIN, [
-    ENGINE_DLL, '--port', '0', '--loopback-only', '--assets-dir', path.join(REPO_ROOT, 'assets'),
+  const server = launch(engine, [
+    '--exit-on-stdin-eof', '--port', '0', '--loopback-only', '--assets-dir', path.join(REPO_ROOT, 'assets'),
     '--config-dir', path.join(work, 'config'), '--log-dir', path.join(work, 'logs'),
     '--cache-dir', path.join(work, 'cache'),
   ], {
