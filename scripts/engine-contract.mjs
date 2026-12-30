@@ -11,7 +11,8 @@ export async function startEngine(binary, work, args = [], timeout = 180000) {
   const listening = Promise.withResolvers();
   const sockets = new Set();
   const server = launch(path.resolve(binary), [
-    '--port', '0', '--loopback-only', '--exit-on-stdin-eof', '--config-dir', path.join(work, 'config'),
+    '--port', '0', ...(args.includes('--ephemeral-sensors') ? [] : ['--loopback-only']),
+    '--exit-on-stdin-eof', '--config-dir', path.join(work, 'config'),
     '--log-dir', path.join(work, 'logs'), '--cache-dir', path.join(work, 'cache'), ...args,
   ], {
     timeout, cwd: work,
@@ -34,8 +35,8 @@ export async function startEngine(binary, work, args = [], timeout = 180000) {
     assert.equal(health.pid, server.child.pid);
     assert.equal(health.protocolVersion, 1);
     assert.equal(health.port, Number(new URL(base).port));
-    const connect = async (token, clientId, clientKind = 'browser') => {
-      const ws = new WebSocket(base.replace('http:', 'ws:') + '/ws', ['simmaster', 'auth.' + token]);
+    const connect = async (token, clientId, clientKind = 'browser', endpoint = base) => {
+      const ws = new WebSocket(endpoint.replace('http:', 'ws:') + '/ws', ['simmaster', 'auth.' + token]);
       sockets.add(ws);
       const inbox = [];
       ws.addEventListener('message', e => {
@@ -151,6 +152,45 @@ async function verifyController(engine) {
   console.log('OK  Origin/PNA, version, lease transfer, local management, logs, SHA-256 plan/upload/commit');
 }
 
+async function verifyPairing(engine) {
+  const token = await engine.session();
+  const local = await engine.connect(token, 'local');
+  const welcome = await local.call('engine.hello', local.hello, 'engine.welcome');
+  const lan = async enabled => {
+    const response = await engine.request('/v1/lan', {
+      headers: { Authorization: 'Bearer ' + token, 'X-SimMaster-Client': welcome.assetSession, 'Content-Type': 'application/json' },
+      method: enabled == null ? 'GET' : 'POST', body: enabled == null ? undefined : JSON.stringify({ enabled }),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  assert.equal((await lan()).enabled, false);
+  const { addresses, pairingCode } = await lan(true);
+  assert.equal(addresses.length, 1);
+  assert.match(addresses[0], /^127\.0\.0\.1:[1-9]\d*$/);
+  assert.ok(/^[a-f0-9]{64}$/.test(pairingCode) && pairingCode !== token);
+  const endpoint = 'http://' + addresses[0];
+  assert.notEqual(endpoint, engine.base);
+  for (const path of ['/', '/index.html', '/v1/lan']) {
+    assert.equal((await fetch(endpoint + path, { signal: AbortSignal.timeout(4000) })).status, 404);
+  }
+  const remote = await engine.connect(pairingCode, 'paired', 'browser', endpoint);
+  const peer = await remote.call('engine.hello', remote.hello, 'engine.welcome');
+  assert.equal(peer.systemUserName, undefined);
+  assert.equal(peer.lease.isSelfActiveController, false);
+  await remote.call('control.takeover', {}, 'engine.statePush');
+  assert.equal((await lan()).pairingCode, null);
+  const disconnected = new Promise(resolve => remote.ws.addEventListener('close', resolve, { once: true }));
+  assert.equal((await lan(false)).enabled, false);
+  await Promise.race([disconnected, delay(4000, null, { ref: false })]);
+  assert.equal(remote.ws.readyState, WebSocket.CLOSED);
+  await local.take(m => m.type === 'control.leaseChanged' && m.payload.leaseEpoch >= 3 && m.payload.isSelfActiveController, 'lease return');
+  const second = await lan(true);
+  assert.ok(second.pairingCode && second.pairingCode !== pairingCode);
+  assert.equal((await lan(false)).enabled, false);
+  console.log('OK  paired loopback endpoint, local-only management, disconnect, lease return and fresh pairing code');
+}
+
 async function verifyPrivate(engine, token) {
   const headers = { 'X-SimMaster-Client': '1', origin: 'null' };
   assert.equal((await engine.request('/health', { headers })).status, 200);
@@ -181,6 +221,8 @@ async function main() {
       assert.ok(!output.includes(secret));
     }
   }
+  const paired = await startEngine(binary, work, ['--ephemeral-sensors']);
+  try { await verifyPairing(paired); } finally { await paired.stop(); }
   const idle = await startEngine(binary, work, ['--idle-timeout-ms', '600']);
   try {
     const peer = await idle.connect(await idle.session(), 'idle');
