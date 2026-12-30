@@ -8,11 +8,8 @@ namespace SimMaster.Engine.Server;
 /// <summary>One private credential per process. A LAN credential never grants local management access.</summary>
 internal sealed class EngineAccess(EngineCliOptions options)
 {
+    private const string OfficialPagesDomain = "simmaster.pages.dev";
     private readonly string _session = options.SessionToken ?? NewToken();
-    private static readonly HashSet<string> Official = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "https://simmaster.pages.dev", "https://preview.simmaster.pages.dev", "https://master.simmaster.pages.dev"
-    };
 
     internal string LocalToken => _session;
     internal static string NewToken() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
@@ -20,13 +17,22 @@ internal sealed class EngineAccess(EngineCliOptions options)
         candidate is not null && candidate.Length == expected.Length &&
         CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(candidate));
 
+    private static bool IsOfficialOrigin(Uri uri) =>
+        string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+        && uri.IsDefaultPort
+        && (string.Equals(uri.Host, OfficialPagesDomain, StringComparison.OrdinalIgnoreCase)
+            || (uri.Host.EndsWith("." + OfficialPagesDomain, StringComparison.OrdinalIgnoreCase)
+                && uri.Host.Length > OfficialPagesDomain.Length + 1
+                && !uri.Host.StartsWith('.')
+                && !uri.Host.Contains("..", StringComparison.Ordinal)));
+
     private bool AcceptOrigin(string origin)
     {
         if (origin is "null" or "file://") return options.Embedded; // packaged file:// renderer still requires its IPC credential
         if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")
             || !string.IsNullOrEmpty(uri.UserInfo)
             || !string.Equals(origin, uri.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase)) return false;
-        return uri.Host is "127.0.0.1" or "localhost" or "[::1]" || Official.Contains(origin)
+        return uri.Host is "127.0.0.1" or "localhost" or "[::1]" || IsOfficialOrigin(uri)
             || options.AllowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase);
     }
 

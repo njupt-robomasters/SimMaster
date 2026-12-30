@@ -151,6 +151,10 @@ public sealed class EngineAccessTests : IDisposable
         await Forbidden(embedded.WebSocketUrl, token, "null");
         await Forbidden(standalone.WebSocketUrl, secret, "http://localhost:8080");
         await Forbidden(standalone.WebSocketUrl, token, "https://simmaster.pages.dev.evil.example");
+        await Forbidden(standalone.WebSocketUrl, token, "https://evil-simmaster.pages.dev");
+        await Forbidden(standalone.WebSocketUrl, token, "http://simmaster.pages.dev");
+        await Forbidden(standalone.WebSocketUrl, token, "http://d67013fa.simmaster.pages.dev");
+        await Forbidden(standalone.WebSocketUrl, token, "https://d67013fa.simmaster.pages.dev:8443");
         await Forbidden(standalone.WebSocketUrl, token, "null");
         await Forbidden(standalone.WebSocketUrl, token, "file://");
         await Forbidden(embedded.WebSocketUrl, token, "file://");
@@ -158,6 +162,12 @@ public sealed class EngineAccessTests : IDisposable
         using var file = await Connect(embedded.WebSocketUrl, secret, "file://");
         Assert.Equal("desktop-embedded", (await Hello(file, secret)).GetProperty("payload").GetProperty("hostMode").GetString());
         file.Abort();
+        using var preview = await Connect(standalone.WebSocketUrl, token, "https://d67013fa.simmaster.pages.dev");
+        Assert.Equal("standalone", (await Hello(preview, token)).GetProperty("payload").GetProperty("hostMode").GetString());
+        preview.Abort();
+        using var nested = await Connect(standalone.WebSocketUrl, token, "https://a.b.simmaster.pages.dev");
+        Assert.Equal("standalone", (await Hello(nested, token)).GetProperty("payload").GetProperty("hostMode").GetString());
+        nested.Abort();
         using var first = await Connect(standalone.WebSocketUrl, token, "https://simmaster.pages.dev");
         Assert.Equal("simmaster", first.SubProtocol);
         Assert.Equal("FORBIDDEN", (await Hello(first, secret)).GetProperty("payload").GetProperty("code").GetString());
