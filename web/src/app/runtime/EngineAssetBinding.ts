@@ -36,6 +36,13 @@ interface Publication {
 function seatedProfiles(state: State): string[] {
   const profiles = new Set<string>();
   if (state.selectedProfileId) profiles.add(state.selectedProfileId);
+  // A referee can put an unoccupied robot on the field without creating a room member.
+  if (state.screen === 'arena' && state.matchSnapshot?.arenaId === state.arenaId) {
+    for (const robot of state.matchSnapshot.robots) {
+      if (robot.isOnline && robot.robotId !== state.selectedRobotId &&
+          state.robotCatalog.some(entry => entry.profileId === robot.profileId)) profiles.add(robot.profileId);
+    }
+  }
   for (const member of state.roomMembers) {
     if (member.isOnline && member.isVerifiedIdentity && member.role === 0 && member.robotId > 0 &&
         state.robotCatalog.some(robot => robot.profileId === member.profileId)) profiles.add(member.profileId);
@@ -75,7 +82,8 @@ export class EngineAssetBinding {
           !this.previewImport?.pending) this.latest.cancel.abort();
       const changed = state.arenaId !== prev.arenaId || state.venueId !== prev.venueId ||
         state.selectedProfileId !== prev.selectedProfileId;
-      const seatsChanged = state.roomMembers !== prev.roomMembers &&
+      const seatsChanged = (state.roomMembers !== prev.roomMembers || state.matchSnapshot !== prev.matchSnapshot ||
+        state.selectedRobotId !== prev.selectedRobotId || state.robotCatalog !== prev.robotCatalog) &&
         JSON.stringify(seatedProfiles(state)) !== JSON.stringify(seatedProfiles(prev));
       const refreshed = state.assetCacheSummary !== prev.assetCacheSummary &&
         this.latest?.manifest !== this.assets.getManifest();

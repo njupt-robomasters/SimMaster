@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AssetManager } from '@/assets';
 import {
   LOCAL_ENGINE_PROTOCOL_VERSION, minEngineApiVersion,
-  type EngineAssetPlan, type EngineWelcomePayload, type RoomMemberView,
+  type EngineAssetPlan, type EngineWelcomePayload, type MatchSnapshot, type RoomMemberView,
 } from '@/contracts';
 import { LocalEngineClient, type EngineWebSocketLike } from '@/net';
 import { useAppStore } from '@/store';
@@ -217,6 +217,27 @@ describe('Engine scene lifecycle', () => {
     await Promise.all([engine.prepareAssets(), engine.prepareAssets()]);
     expect(plans).toHaveLength(5);
     expect(notify).toHaveBeenCalledTimes(5);
+  });
+
+  it('loads the model of a referee-activated robot without a room member and ignores telemetry changes', async () => {
+    useAppStore.setState({ screen: 'arena', selectedRobotId: 3 });
+    const { connect, engine, commits } = await createContext();
+    await connect();
+    await engine.prepareAssets();
+    const snapshot = (online: boolean, hp: number) => ({
+      arenaId: 'lab_flat', robots: [{ robotId: 107, profileId: 'tunnel_sentry', isOnline: online, hp }],
+    }) as MatchSnapshot;
+    const { setMatchSnapshot } = useAppStore.getState();
+    expect(paths(commits[0])).not.toContain('robots/tunnel_sentry/model/robot.glb');
+    setMatchSnapshot(snapshot(true, 400));
+    await vi.waitFor(() => expect(commits).toHaveLength(2));
+    expect(paths(commits[1])).toContain('robots/tunnel_sentry/model/robot.glb');
+    setMatchSnapshot(snapshot(true, 380));
+    await engine.prepareAssets();
+    expect(commits).toHaveLength(2);
+    setMatchSnapshot(snapshot(false, 0));
+    await vi.waitFor(() => expect(commits).toHaveLength(3));
+    expect(paths(commits[2])).not.toContain('robots/tunnel_sentry/model/robot.glb');
   });
 
   it('cancels a background plan on exit without pulling the next menu choice', async () => {
