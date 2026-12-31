@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { changedPaths, classifyChanges, hasVerifiedPackages, resolveJobs } from '../ci-path-filter.mjs';
+import { changedPaths, classifyChanges, hasVerifiedPackages, resolveIncludeMacos, resolveJobs } from '../ci-path-filter.mjs';
 
 const selected = record => Object.keys(record).filter(name => record[name]);
 for (const [label, paths, expected] of [
@@ -65,14 +65,19 @@ test('only a complete unexpired batch from this repository’s successful PR CI 
   const good = { conclusion: 'success', event: 'pull_request', path: '.github/workflows/ci.yml',
     head_repository: { full_name: env.GITHUB_REPOSITORY } };
   const version = '20261231-2030-123abcd';
-  const artifacts = [{ name: 'SimMaster-Web-' + version, size_in_bytes: 10 }];
-  for (const rid of ['windows-x64', 'linux-x64', 'macos-arm64']) {
-    for (const kind of ['Desktop', 'Engine', 'QEMU-Source']) {
-      artifacts.push({ name: 'SimMaster-' + kind + '-' + version + '-' + rid, size_in_bytes: 10 });
+  const makeArtifacts = platforms => {
+    const list = [{ name: 'SimMaster-Web-' + version, size_in_bytes: 10 }];
+    for (const rid of platforms) {
+      for (const kind of ['Desktop', 'Engine', 'QEMU-Source']) {
+        list.push({ name: 'SimMaster-' + kind + '-' + version + '-' + rid, size_in_bytes: 10 });
+      }
     }
-  }
-  const check = (patch, marker = {}, batch = artifacts) => hasVerifiedPackages('tree', env, async (url, options) => {
-    assert.equal(options.headers.Authorization, 'Bearer read');
+    return list;
+  };
+  const artifacts = makeArtifacts(['windows-x64', 'linux-x64']);
+  const fullArtifacts = makeArtifacts(['windows-x64', 'linux-x64', 'macos-arm64']);
+  const check = (patch, marker = {}, batch = artifacts, options = {}) => hasVerifiedPackages('tree', env, async (url, reqOptions) => {
+    assert.equal(reqOptions.headers.Authorization, 'Bearer read');
     const root = env.GITHUB_API_URL + '/repos/org/project/actions/';
     if (url === root + 'artifacts?name=ci-packages-tree') {
       return Response.json({ artifacts: [{ name: 'ci-packages-tree', workflow_run: { id: 123 }, ...marker }] });
@@ -80,8 +85,13 @@ test('only a complete unexpired batch from this repository’s successful PR CI 
     if (url === root + 'runs/123/artifacts?per_page=100') return Response.json({ artifacts: batch });
     assert.equal(url, root + 'runs/123');
     return Response.json({ ...good, ...patch });
-  });
+  }, options);
   assert.equal(await check({}), true);
+  assert.equal(await check({}, {}, artifacts, { includeMacos: true }), false);
+  assert.equal(await check({}, {}, fullArtifacts, { includeMacos: true }), true);
+  assert.equal(resolveIncludeMacos({}, []), false);
+  assert.equal(resolveIncludeMacos({ INCLUDE_MACOS: 'true' }, []), true);
+  assert.equal(resolveIncludeMacos({}, [{ name: 'include-macos' }]), true);
   assert.equal(await check({ path: good.path + '@refs/pull/123/merge' }), true);
   assert.equal(await check({ path: good.path + '.disabled@master' }), false);
   for (const patch of [{ conclusion: 'failure' }, { event: 'push' }, { path: 'other.yml' }, { head_repository: null }]) {
@@ -142,6 +152,7 @@ test('real git diff and CLI handle moved, deleted, multiline and non-ASCII paths
   const values = Object.fromEntries(readFileSync(output, 'utf8').trim().split('\n').map(line => line.split('=')));
   assert.deepEqual(values, {
     web: 'true', engine: 'true', render: 'true', mcu: 'false', packages: 'true', preview: 'true', comment: 'true',
+    include_macos: 'false',
     tree: git('rev-parse', 'HEAD^{tree}'),
   });
 });

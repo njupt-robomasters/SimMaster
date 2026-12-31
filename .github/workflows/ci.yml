@@ -8,6 +8,11 @@ on:
     # Read package-preview on each revision. Other label edits must never cancel the running gate.
     types: [opened, synchronize, reopened]
   workflow_dispatch:
+    inputs:
+      include_macos:
+        description: 'Include macOS arm64 native build and packages'
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
@@ -32,6 +37,7 @@ jobs:
       packages: ${{ steps.plan.outputs.packages }}
       preview: ${{ steps.plan.outputs.preview }}
       comment: ${{ steps.plan.outputs.comment }}
+      include_macos: ${{ steps.plan.outputs.include_macos }}
       tree: ${{ steps.plan.outputs.tree }}
     steps:
       - uses: actions/checkout@v4
@@ -47,6 +53,7 @@ jobs:
         id: plan
         env:
           GITHUB_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+          INCLUDE_MACOS: ${{ (inputs.include_macos == true || vars.INCLUDE_MACOS == 'true') && 'true' || 'false' }}
         timeout-minutes: 2
         run: node scripts/ci-path-filter.mjs
 
@@ -72,6 +79,7 @@ jobs:
       render: ${{ needs.changes.outputs.render == 'true' }}
       mcu: ${{ needs.changes.outputs.mcu == 'true' }}
       packages: ${{ needs.changes.outputs.packages == 'true' }}
+      include_macos: ${{ needs.changes.outputs.include_macos == 'true' }}
       version: ${{ needs.web.outputs.version }}
       retention_days: 3
 

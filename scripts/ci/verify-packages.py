@@ -40,11 +40,17 @@ def checksum(stream):
     return digest.hexdigest()
 
 
-def release_checksums(tag):
+def release_checksums(tag, excluded=()):
     if not tag.startswith('v'):
         raise ValueError('Expected a release tag')
+    unknown = set(excluded) - set(PLATFORMS)
+    if unknown:
+        raise ValueError(f'Unknown excluded platform(s): {sorted(unknown)}')
+    platforms = [rid for rid in PLATFORMS if rid not in excluded]
+    if not platforms:
+        raise ValueError('At least one native platform must be included')
     expected = {f'SimMaster-Web-{tag}.zip'}
-    for rid in PLATFORMS:
+    for rid in platforms:
         expected.update(filenames(rid, tag))
     verify_names(expected)
     rows = []
@@ -198,6 +204,15 @@ def verify_platform(rid, version):
 
 if __name__ == '__main__':
     if sys.argv[1] == '--release':
-        release_checksums(sys.argv[2])
+        excluded = []
+        args = sys.argv[3:]
+        index = 0
+        while index < len(args):
+            if args[index] == '--exclude' and index + 1 < len(args):
+                excluded.extend(part for part in args[index + 1].split(',') if part)
+                index += 2
+            else:
+                raise ValueError(f'Unexpected argument: {args[index]}')
+        release_checksums(sys.argv[2], excluded)
     else:
         verify_platform(*sys.argv[1:])

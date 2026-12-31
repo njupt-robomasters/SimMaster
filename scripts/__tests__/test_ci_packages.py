@@ -34,8 +34,8 @@ class ReleaseTest(unittest.TestCase):
             with ZipFile(self.dist / name, 'w', ZIP_DEFLATED, compresslevel=6) as package:
                 package.writestr('fixture', name)
 
-    def verify(self):
-        return subprocess.run([sys.executable, VERIFIER, '--release', self.tag],
+    def verify(self, *extra):
+        return subprocess.run([sys.executable, VERIFIER, '--release', self.tag, *extra],
                               cwd=self.base, capture_output=True, text=True, timeout=10)
 
     def test_checksums_match_all_ten_archives(self):
@@ -43,6 +43,23 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         expected = [f'{sha256((self.dist / name).read_bytes()).hexdigest()}  {name}' for name in sorted(self.names)]
         self.assertEqual((self.dist / 'SHA256SUMS.txt').read_text().splitlines(), expected)
+
+    def test_checksums_can_exclude_optional_platform(self):
+        kept = []
+        for name in self.names:
+            if name.endswith('-macos-arm64.zip'):
+                (self.dist / name).unlink()
+            else:
+                kept.append(name)
+        result = self.verify('--exclude', 'macos-arm64')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected = [f'{sha256((self.dist / name).read_bytes()).hexdigest()}  {name}' for name in sorted(kept)]
+        self.assertEqual((self.dist / 'SHA256SUMS.txt').read_text().splitlines(), expected)
+        # Reject unexpected excluded platform archive or unknown RID.
+        with ZipFile(self.dist / f'SimMaster-Desktop-{self.tag}-macos-arm64.zip', 'w', ZIP_DEFLATED) as pkg:
+            pkg.writestr('fixture', 'extra')
+        self.assertNotEqual(self.verify('--exclude', 'macos-arm64').returncode, 0)
+        self.assertNotEqual(self.verify('--exclude', 'unknown-rid').returncode, 0)
 
     def test_wrong_platform_or_version_is_rejected_even_with_the_same_count(self):
         (self.dist / self.names[2]).rename(self.dist / 'SimMaster-Engine-v1.2.0-linux-x64.zip')

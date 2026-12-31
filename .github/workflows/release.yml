@@ -15,6 +15,7 @@ permissions:
 env:
   NODE_VERSION: '22'
   VITE_ENABLE_CF_TURN: ${{ vars.VITE_ENABLE_CF_TURN == 'true' && 'true' || 'false' }}
+  INCLUDE_MACOS: ${{ vars.INCLUDE_MACOS == 'true' && 'true' || 'false' }}
 
 jobs:
   web:
@@ -33,6 +34,7 @@ jobs:
       render: true
       mcu: true
       packages: true
+      include_macos: ${{ vars.INCLUDE_MACOS == 'true' }}
       clean: true
 
   publish-release:
@@ -64,11 +66,15 @@ jobs:
           set -euo pipefail
           mkdir -p release/dist
           for artifact in build/archives/SimMaster-*; do
-            # Each runner includes its own manifest. Verify before combining the ten ZIPs.
+            # Each runner includes its own manifest. Verify before combining the release ZIPs.
             (cd "$artifact" && sha256sum --check --strict --ignore-missing SHA256SUMS.txt)
             mv "$artifact/${artifact##*/}.zip" release/dist/
           done
-          python3 scripts/ci/verify-packages.py --release "$GITHUB_REF_NAME"
+          if [ "$INCLUDE_MACOS" = true ]; then
+            python3 scripts/ci/verify-packages.py --release "$GITHUB_REF_NAME"
+          else
+            python3 scripts/ci/verify-packages.py --release "$GITHUB_REF_NAME" --exclude macos-arm64
+          fi
           cd release/dist
           sha256sum --check --strict SHA256SUMS.txt
 

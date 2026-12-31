@@ -22,7 +22,9 @@ test('one PR workflow, no branch push except master, independent clean v* releas
   assert.match(ci, /^  workflow_dispatch:/m);
   assert.match(release, /^  push:\n    tags:\n      - 'v\*'/m);
   assert.match(release, /\n      clean: true/);
-  assert.match(release, /python3 scripts\/ci\/verify-packages.py --release/);
+  assert.match(release, /include_macos: \$\{\{ vars\.INCLUDE_MACOS == 'true' \}\}/);
+  assert.match(release, /python3 scripts\/ci\/verify-packages.py --release "\$GITHUB_REF_NAME" --exclude macos-arm64/);
+  assert.match(ci, /include_macos: \$\{\{ needs\.changes\.outputs\.include_macos == 'true' \}\}/);
   assert.match(release, /sha256sum --check --strict SHA256SUMS.txt/);
   assert.match(preview, /CF_BRANCH: \$\{\{ github\.event_name == 'pull_request' && 'pr-preview' \|\| 'canary' \}\}/);
   assert.match(preview, /CF_PAGES_CANARY_URL: \$\{\{ vars\.CF_PAGES_CANARY_URL \|\| '' \}\}/);
@@ -59,7 +61,13 @@ test('Web, Engine and render each have one build site, and all consumers reuse c
   assert.match(native, /node scripts\/package-engine\.mjs/);
   assert.match(native, /node scripts\/package-qemu-source\.mjs/);
   assert.match(native, /scripts\/ci\/verify-packages.py/);
-  assert.deepEqual([...native.matchAll(/^          - rid: (\S+)/gm)].map(m => m[1]), ['windows-x64', 'linux-x64', 'macos-arm64']);
+  assert.match(native, /include_macos:\n        type: boolean\n        default: false/);
+  const matrixMatch = native.match(/matrix: \$\{\{ fromJSON\(inputs\.include_macos && '([^']+)' \|\| '([^']+)'\) \}\}/);
+  assert.ok(matrixMatch, 'Expected opt-in macOS fromJSON matrix expression');
+  const fullMatrix = JSON.parse(matrixMatch[1]).include;
+  const defaultMatrix = JSON.parse(matrixMatch[2]).include;
+  assert.deepEqual(fullMatrix.map(entry => entry.rid), ['windows-x64', 'linux-x64', 'macos-arm64']);
+  assert.deepEqual(defaultMatrix.map(entry => entry.rid), ['windows-x64', 'linux-x64']);
   assert.match(native, /lipo .* -verify_arch arm64/);
   assert.match(native, /node scripts\/build-render.mjs .*--test/);
   assert.equal(native.match(/node scripts\/ci\/linux-render.mjs/g)?.length, 1);
