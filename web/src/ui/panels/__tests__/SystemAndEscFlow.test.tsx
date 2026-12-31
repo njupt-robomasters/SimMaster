@@ -21,7 +21,7 @@ import { HeatReticleCanvas } from '@/ui/hud/HeatReticleCanvas';
 import { TopScoreboardBar } from '@/ui/hud/TopScoreboardBar';
 import { OfficialAuxPanelsHost } from '@/ui/hud/overlays/OfficialAuxPanelsHost';
 import { canRobotUseLocalSupplyZone, deriveSupplyModalsState } from '@/ui/hud/overlays/supplyModalState';
-import { PlatformShellAdapter } from '@/app/PlatformShellAdapter';
+import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
 import { LocalEngineBridge } from '@/app/runtime/LocalEngineBridge';
 import { registerRuntimeCommands } from '@/app/runtime/RuntimeCommandRegistrar';
 import { ControlHintStrip } from '@/ui/common/ControlHintStrip';
@@ -1084,6 +1084,8 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
     expect(wakeupSpy).toHaveBeenCalledTimes(1);
 
     // Dispatch pointerdown THEN click on 下载客户端 -> toast fires cleanly without closing popover
+    expect(portaledTip!.textContent).toContain('需要本地引擎');
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
     const downloadBtn = document.body.querySelector<HTMLButtonElement>('[data-desktop-action="download"]');
     expect(downloadBtn).not.toBeNull();
     act(() => {
@@ -1091,12 +1093,13 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
       downloadBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     });
     expect(container.querySelector('[data-quick-graphics-popover]')).not.toBeNull();
+    expect(open).toHaveBeenCalledWith(DEFAULT_DESKTOP_RELEASES_URL, '_blank', 'noopener,noreferrer');
     expect(
       useAppStore.getState().toastNotifications.some((t) => t.message === DESKTOP_CLIENT_DOWNLOAD_TOAST),
     ).toBe(true);
   });
 
-  it('P0-2: WebGPU and WebGL2 expose power hints and explicit rebuild while only native rendering exposes hardware IDs', async () => {
+  it('P0-2: only native rendering exposes the GPU selector', async () => {
     useAppStore.getState().patchCapabilities({ canUseNativeRender: false, localEngineConnected: false });
     useAppStore.getState().setActiveRenderBackendId('three-webgpu');
 
@@ -1105,24 +1108,15 @@ describe('UI Sweep P0/P1/P2 Hover, Layout & Toast Parity Fixes', () => {
     );
 
     await act(async () => Promise.resolve());
-    // Browser power hints cannot select a native adapter.
     expect(container.querySelector<HTMLSelectElement>('select[aria-label="渲染显卡"]')).toBeNull();
-
-    // Expanding 画质细节 reveals 显卡电源偏好 on WebGPU/WebGL2
+    expect(container.textContent).toContain('当前显卡');
     const detailsBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('画质细节'),
     ) ?? null;
     click(detailsBtn);
-    expect(container.textContent).toContain('显卡电源偏好');
-
-    expect(container.textContent).toContain('浏览器未提供');
-    expect(container.textContent).toContain('识别来源');
-    expect(container.textContent).not.toContain('独显优先');
-    expect(container.textContent).not.toContain('核显优先');
-    const revision = useAppStore.getState().renderContextRevision;
-    click(container.querySelector('[data-gpu-rebuild]'));
-    expect(useAppStore.getState().renderContextRevision).toBe(revision + 1);
-    expect(useAppStore.getState().activeRenderBackendId).toBe('three-webgpu');
+    expect(container.textContent).not.toContain('显卡电源偏好');
+    expect(container.textContent).not.toContain('识别来源');
+    expect(container.querySelector('[data-gpu-rebuild]')).toBeNull();
 
     // Only an actual, stable hardware ID can be passed to the native renderer.
     act(() => {
@@ -1989,49 +1983,13 @@ describe('Desktop native render UX & Layout Regression Fixes (WT-18)', () => {
     bridge.dispose();
   });
 
-  it('saves desktop power hints, cancels a pending restart on revert, and only restarts on explicit confirmation', async () => {
-    const saveGpuPreference = vi.fn().mockResolvedValue({ ok: true, relaunching: false });
-    const setGpuPreferenceAndRestart = vi.fn()
-      .mockResolvedValueOnce({ ok: false, relaunching: false, cancelled: true })
-      .mockResolvedValue({ ok: true, relaunching: true });
-    const shell = new PlatformShellAdapter(() => ({
-      isElectron: true,
-      getGpuPreference: async () => ({ currentPreference: 'auto', appliedPreference: 'auto' }),
-      saveGpuPreference,
-      setGpuPreferenceAndRestart,
-    }));
-    const fakeEngine = {
-      isConnected: () => true,
-      subscribe: () => () => {},
-      onStatePush: () => () => {},
-      onMcuHilStatus: () => () => {},
-    };
-    const bridge = new LocalEngineBridge({ localEngine: fakeEngine as never, shell });
-    bridge.bind();
+  it('switches hardware adapters without exposing a power preference or restart prompt', () => {
     const state = useAppStore.getState;
-    state().registerCommands({ applyRenderQuality: (q) => bridge.applyGpuPreference(q) });
-    await vi.waitFor(() => expect(state().renderQuality.gpuPreference).toBe('auto'));
     state().patchCapabilities({ isElectronShell: true, localEngineConnected: true, canUseNativeRender: true });
     state().setActiveRenderBackendId('three-webgpu');
     const container = mount(<QuickGraphicsPopover onClose={() => {}} defaultQualityDetailsOpen />);
-    const notice = () => container.querySelector('[data-gpu-restart-notice]');
-    const power = async (text: string) => {
-      const option = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-web-gpu-section] button'))
-        .find((el) => el.textContent === text)!;
-      await act(async () => { option.click(); });
-    };
     expect(container.querySelector('[data-gpu-rebuild]')).toBeNull();
-    expect(notice()).toBeNull();
-    expect(saveGpuPreference).not.toHaveBeenCalled();
-    await power('高性能');
-    expect(saveGpuPreference.mock.calls).toEqual([['high-performance']]);
-    expect(notice()?.textContent).toContain('立即重启生效');
-    expect(setGpuPreferenceAndRestart).not.toHaveBeenCalled();
-    await power('自动');
-    expect(notice()).toBeNull();
-    expect(saveGpuPreference).toHaveBeenLastCalledWith('auto');
-    await power('节能');
-    expect(notice()?.textContent).toContain('节能');
+    expect(container.querySelector('[data-gpu-restart-notice]')).toBeNull();
     const revision = state().renderContextRevision;
     act(() => {
       state().setActiveRenderBackendId('render-shm');
@@ -2051,18 +2009,7 @@ describe('Desktop native render UX & Layout Regression Fixes (WT-18)', () => {
     });
     expect(state().renderQuality.selectedAdapterId).toBe('dxgi:42');
     expect(state().renderContextRevision).toBe(revision + 1);
-    expect(state().renderQuality.gpuPreference).toBe('low-power');
-    expect(saveGpuPreference.mock.calls).toEqual([['high-performance'], ['auto'], ['low-power']]);
-    expect(setGpuPreferenceAndRestart).not.toHaveBeenCalled();
-    const button = notice()!.querySelector('button')!;
-    await act(async () => { button.click(); });
-    expect(button.disabled).toBe(false);
-    expect(setGpuPreferenceAndRestart.mock.calls).toEqual([['low-power']]);
-    await act(async () => { button.click(); });
-    expect(button.disabled).toBe(true);
-    expect(button.textContent).toBe('正在重启…');
-    expect(setGpuPreferenceAndRestart.mock.calls).toEqual([['low-power'], ['low-power']]);
-    act(() => bridge.dispose());
+    expect(container.querySelector('[data-gpu-restart-notice]')).toBeNull();
   });
 
   it('Desktop Clear Cache invokes window.simmasterDesktop.clearCache() from both SystemPreferencesPage and MainMenuPanel, preserves Ed25519 identity, refreshes cache metrics, and shows shader cache confirmation toast', async () => {

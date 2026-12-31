@@ -267,7 +267,7 @@ export function normalizeRenderPropState(frame: RenderFrameState): RenderPropSta
     frame.projectiles.length === 0 &&
     !frame.industrialCamera &&
     frame.cameraMode === 3 &&
-    Math.abs((frame.mainCamera?.fovDeg ?? 0) - 68) < 0.01;
+    frame.menuOrbit === true;
   if (!isMenuOrbitIdle) {
     return frame.props;
   }
@@ -757,7 +757,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     }
 
     // 2. If arena boot already decoded a robot profile & hydrated initial robot state, instantiate
-    // it in `RobotsRoot` now so robot PBR/carbon/CNC/LED pipelines precompile before Frame 1.
+    // it in `RobotsRoot` now so robot PBR and LED pipelines precompile before Frame 1.
     if (options.robots && options.robots.length > 0 && this.robotManager) {
       this.robotManager.syncRobots(
         options.robots,

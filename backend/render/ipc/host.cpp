@@ -81,9 +81,8 @@ class Session {
         settings.apply(params, caps);
         const auto &p = settings.primary;
         if (p.rt != p.requestedRt) {
-            const char *reason = !p.quality.pbr ? "Ray tracing requires PBR" :
-                p.requestedRt == 1 ? "Simulated ray tracing unavailable" : "Hardware ray queries unavailable";
-            notify("render.rayFallback", rayFallback(reason, p.rt == 1, caps.hardwareRt));
+            const char *reason = !p.quality.pbr ? "Ray tracing requires PBR" : "Hardware ray queries unavailable";
+            notify("render.rayFallback", rayFallback(reason, caps.hardwareRt));
         }
         viewport.configure(p.targetFps);
         updateCamera(true);
@@ -167,7 +166,7 @@ class Session {
         const auto caps = driver.capabilities();
         adapters[active].hardwareRt = caps.hardwareRt;
         notify("session.ready", json::Object{{"protocolVersion", 2}, {"backend", driver.backend()},
-            {"supportsPlanarReflections", caps.planarReflections}, {"supportsSimulatedRayTracing", caps.simulatedRays},
+            {"supportsPlanarReflections", caps.planarReflections},
             {"activeAdapterIndex", unsigned(active)}, {"adapterDetails", describe(adapters)}, {"adapterFallback", unavailable}});
         configure(required(params, "settings"));
         selectSurface(params);

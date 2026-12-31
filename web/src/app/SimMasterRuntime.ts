@@ -1482,7 +1482,6 @@ export class SimMasterRuntime {
           const defaultKeyBindings = { ...NATIVE_KEY_BINDINGS };
           const defaultLanguage = detectInitialLanguagePreference();
           useAppStore.setState({
-            robotAppearance: {},
             renderQuality: defaultRenderQuality,
             audioConfig: defaultAudioConfig,
             keyBindings: defaultKeyBindings,

@@ -1,7 +1,7 @@
 import type { IRenderBackend, RenderQualityConfig } from '@/contracts';
 
 function pipelineKey(q: RenderQualityConfig): string {
-  return [q.preset, q.msaa, q.renderScale, q.planarReflections, !!q.simulatedRayTracing].join('|');
+  return [q.preset, q.msaa, q.renderScale, q.planarReflections].join('|');
 }
 
 /**
@@ -61,8 +61,8 @@ export class RenderQualityTransition {
       this.progress(null);
       return next;
     }
-    const { preset, msaa, renderScale, planarReflections, simulatedRayTracing } = this.applied;
-    return { ...next, preset, msaa, renderScale, planarReflections, simulatedRayTracing };
+    const { preset, msaa, renderScale, planarReflections } = this.applied;
+    return { ...next, preset, msaa, renderScale, planarReflections };
   }
 
   cancel(): void {

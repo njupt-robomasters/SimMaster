@@ -618,7 +618,7 @@ describe('4. PlayerSettingsPanelView, QuickGraphicsPopover, DesktopClientHoverTi
     expect(openDownloadSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('QuickGraphicsPopover switches to render-shm on 硬件光追 click and only displays 硬件光追（光追渲染器） when backend is render-shm', () => {
+  it('QuickGraphicsPopover switches to render-shm on 硬件光追 click and only selects hardware RT when active', () => {
     const switchBackendSpy = vi.fn((id) => {
       useAppStore.getState().setActiveRenderBackendId(id);
     });
@@ -626,29 +626,19 @@ describe('4. PlayerSettingsPanelView, QuickGraphicsPopover, DesktopClientHoverTi
     useAppStore.getState().setActiveRenderBackendId('three-webgpu');
     useAppStore.getState().registerCommands({ switchRenderBackend: switchBackendSpy });
 
-    const container = mount(<QuickGraphicsPopover onClose={() => {}} defaultRtDetailsOpen />);
-
-    // Even if rayTracing=true while backend is still three-webgpu, badge MUST NOT falsely claim 硬件光追（光追渲染器）
+    const container = mount(<QuickGraphicsPopover onClose={() => {}} />);
     act(() => {
-      useAppStore.getState().patchRenderQuality({ rayTracing: true, simulatedRayTracing: true, planarReflections: true });
+      useAppStore.getState().patchRenderQuality({ rayTracing: true, planarReflections: false });
     });
-    expect(container.querySelector('[data-rt-details-panel]')?.textContent).not.toContain(
-      '硬件光追（光追渲染器）',
-    );
-
-    // Reset RT to off, click 硬件光追 -> switches backend to render-shm & now shows 硬件光追（光追渲染器）
-    act(() => {
-      useAppStore.getState().patchRenderQuality({ rayTracing: false, simulatedRayTracing: false, planarReflections: false });
-    });
-    const hwTab = Array.from(container.querySelectorAll('button[role="tab"]')).find(
+    const hardware = () => Array.from(container.querySelectorAll('button[role="tab"]')).find(
       (b) => b.textContent?.trim() === '硬件光追',
     )!;
-    click(hwTab);
+    expect(container.querySelector('[data-rt-details-panel]')).toBeNull();
+    expect(hardware().getAttribute('aria-selected')).toBe('false');
+    click(hardware());
     expect(switchBackendSpy).toHaveBeenCalledWith('render-shm');
     expect(useAppStore.getState().activeRenderBackendId).toBe('render-shm');
-    expect(container.querySelector('[data-rt-details-panel]')?.textContent).toContain(
-      '硬件光追（光追渲染器）',
-    );
+    expect(hardware().getAttribute('aria-selected')).toBe('true');
   });
 
   it('ControlLeaseBanner localizes client kind labels, localizes errors, and never emits a duplicate unconditional success toast', async () => {

@@ -54,7 +54,7 @@ int runStandaloneHeadless(const CliArgs &cli, const fs::path &assetsRoot,
         patch["msaa"] = cli.msaaOverride;
         state.applyJson(json::Value(std::move(patch)), hwRtSupported);
     }
-    state.requestedRt = cli.rt >= 0 ? cli.rt : (hwRtSupported ? 2 : 1);
+    state.requestedRt = cli.rt >= 0 ? cli.rt : (hwRtSupported ? 2 : 0);
     state.rays = RaySettings::preset(state.requestedRt);
     if (cli.rtAoSamples >= 0) {
         state.rays.ao = cli.rtAoSamples;
@@ -163,7 +163,7 @@ int runStandaloneWindowed(const CliArgs &cli, const fs::path &assetsRoot,
         patch["msaa"] = cli.msaaOverride;
         state.applyJson(json::Value(std::move(patch)), hwRtSupported);
     }
-    state.requestedRt = cli.rt >= 0 ? cli.rt : (hwRtSupported ? 2 : 1);
+    state.requestedRt = cli.rt >= 0 ? cli.rt : (hwRtSupported ? 2 : 0);
     state.rays = RaySettings::preset(state.requestedRt);
     state.venue = cli.venue;
     state.view = cli.view;

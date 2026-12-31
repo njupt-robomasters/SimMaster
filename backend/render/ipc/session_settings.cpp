@@ -71,8 +71,7 @@ void SessionSettings::apply(const json::Value &settings, RenderCapabilities caps
     if (!flag(q, "shadows")) base.quality.shadow = 0;
     base.targetFps = number(q, "maxFps", 60, 0, 360);
     base.planarReflections = base.quality.pbr && caps.planarReflections && flag(q, "planarReflections");
-    base.requestedRt = flag(q, "rayTracing") ? (preset == "ultra" ? 3 : 2) :
-                       flag(q, "simulatedRayTracing") ? 1 : 0;
+    base.requestedRt = flag(q, "rayTracing") ? (preset == "ultra" ? 3 : 2) : 0;
     base.apply(caps);
     base.stadium = field(settings, "venueId").asString() != "none";
 

@@ -227,9 +227,7 @@ RenderOptionsSchema RenderOptionsSchema::loadOrDefault(const fs::path &assetsDir
 
 json::Value PanelState::toJson(bool hwRtSupported) const {
     static constexpr const char *kQual[] = {"basic", "medium", "high", "custom"};
-    static constexpr const char *kRt[] = {"off", "simulated", "balanced", "full", "custom"};
     static constexpr const char *kImg[] = {"broadcast", "fpv", "hikvision", "custom"};
-    const int rtIdx = rayCustom ? 4 : std::clamp(rt, 0, 3);
 
     json::Object o;
     o["language"] = useChinese ? "zh-CN" : "en-US";
@@ -249,7 +247,7 @@ json::Value PanelState::toJson(bool hwRtSupported) const {
     o["shadowQuality"] = quality.shadow == 0 ? "off" : quality.shadow == 1 ? "standard" : "fine";
     o["anisotropy"] = std::to_string(quality.filter);
     o["ambientOcclusion"] = quality.ao;
-    o["rayTracing"] = kRt[rtIdx];
+    o["rayTracing"] = rayCustom ? "custom" : rt == 3 ? "full" : rt == 2 ? "balanced" : "off";
     o["hwRtSupported"] = hwRtSupported;
     o["hwRtActive"] = rt >= 2;
     o["rtShadowSamples"] = rays.shadow;
@@ -327,7 +325,6 @@ void PanelState::applyJson(const json::Value &obj, bool hwRtSupported) {
     if (auto *v = obj.find("rayTracing")) {
         const auto s = v->asString();
         if (s == "off") { requestedRt = 0; rayCustom = false; rays = RaySettings::preset(0); }
-        else if (s == "simulated") { requestedRt = 1; rayCustom = false; rays = RaySettings::preset(1); }
         else if (s == "balanced") { requestedRt = 2; rayCustom = false; rays = RaySettings::preset(2); }
         else if (s == "full") { requestedRt = 3; rayCustom = false; rays = RaySettings::preset(3); }
         else if (s == "custom") { rayCustom = true; if (requestedRt < 2) requestedRt = 2; }

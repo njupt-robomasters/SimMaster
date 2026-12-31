@@ -367,7 +367,6 @@ void Scene::Impl::ensureLightPassFor(const std::vector<Material> &srcMats,
                                      const std::vector<RefCntAutoPtr<ITexture>> &srcTex,
                                      MaterialBindings &mb) {
     if (!mb.forwardMaterials.empty() || srcMats.empty()) return;
-    auto &arena = activeArena();
     mb.forwardMaterials.reserve(srcMats.size());
     const char *t[] = {"BaseMap", "NormalMap", "MrMap", "EmissionMap"};
     for (size_t i = 0; i < srcMats.size(); ++i) {
@@ -377,8 +376,6 @@ void Scene::Impl::ensureLightPassFor(const std::vector<Material> &srcMats,
         setResource(light.resources, "Surface", cb);
         setResource(light.resources, "Surface", cb, SHADER_TYPE_VERTEX);
         for (int j = 0; j < 4; j++) setResource(light.resources, t[j], srvOf(srcTex[m.maps[j]]));
-        setResource(light.resources, "Emitters", arena.emitters->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
-        setResource(light.resources, "LightCells", arena.lightCells->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
         mb.forwardMaterials.push_back(light.resources);
     }
     if (gbuf[2]) bindForwardInputsFor(mb);
@@ -416,7 +413,6 @@ void Scene::Impl::bindForwardInputs() {
 }
 
 void Scene::Impl::prepareDeferred(Pass &lighting) {
-    auto &arena = activeArena();
     const auto format = TEX_FORMAT_RGBA16_FLOAT;
     ITexture *aoTex = ssaoFiltered ? ssaoFiltered.RawPtr() : gbuf[1].RawPtr();
     lighting = make("FullVS", "DeferredPS", &format, 1, false, false);
@@ -426,8 +422,6 @@ void Scene::Impl::prepareDeferred(Pass &lighting) {
     setResource(lighting.resources, "Shadow", srvOf(shadow));
     setResource(lighting.resources, "CourtReflection", srvOf(courtReflection));
     setResource(lighting.resources, "SsaoMap", srvOf(aoTex));
-    setResource(lighting.resources, "Emitters", arena.emitters->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
-    setResource(lighting.resources, "LightCells", arena.lightCells->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
 }
 
 void Scene::Impl::ensureRasterDeferred() {
@@ -465,7 +459,6 @@ void Scene::Impl::ensureTracedMaterialsFor(const std::vector<Material> &srcMats,
                                            const std::vector<RefCntAutoPtr<ITexture>> &srcTex,
                                            MaterialBindings &mb) {
     if ((!mb.tracedMaterials[0].empty() && !mb.tracedMaterials[1].empty()) || srcMats.empty()) return;
-    auto &arena = activeArena();
     const char *maps[] = {"BaseMap", "NormalMap", "MrMap", "EmissionMap"};
     for (unsigned slot = 0; slot < mb.tracedMaterials.size(); ++slot) {
         auto &bindings = mb.tracedMaterials[slot];
@@ -484,8 +477,6 @@ void Scene::Impl::ensureTracedMaterialsFor(const std::vector<Material> &srcMats,
             setResource(b, "Shadow", srvOf(shadow));
             setResource(b, "CourtReflection", srvOf(courtReflection));
             setResource(b, "SsaoMap", srvOf(ssaoFiltered ? ssaoFiltered.RawPtr() : gbuf[1].RawPtr()));
-            setResource(b, "Emitters", arena.emitters->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
-            setResource(b, "LightCells", arena.lightCells->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
             setResource(b, "VisibilityAO", srvOf(signal.visibility));
             setResource(b, "SpecularLight", srvOf(signal.specular));
             setResource(b, "DiffuseLight", srvOf(signal.diffuse));

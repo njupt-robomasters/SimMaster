@@ -83,11 +83,6 @@
           "requiresHwRt": false
         },
         {
-          "value": "simulated",
-          "labelKey": "render.option.rayTracing.choice.simulated",
-          "requiresHwRt": false
-        },
-        {
           "value": "balanced",
           "labelKey": "render.option.rayTracing.choice.balanced",
           "requiresHwRt": true
@@ -623,17 +618,6 @@
     },
     "rayTracing": {
       "off": {
-        "rtShadowSamples": 2,
-        "rtAoSamples": 1,
-        "rtReflectionRays": 2,
-        "rtRoughnessCutoff": 0.56,
-        "rtDiffuseGi": false,
-        "rtBounceScale": 1.0,
-        "rtLightSpill": 1.0,
-        "rtDenoise": true,
-        "rtHistoryBlend": 0.85
-      },
-      "simulated": {
         "rtShadowSamples": 2,
         "rtAoSamples": 1,
         "rtReflectionRays": 2,

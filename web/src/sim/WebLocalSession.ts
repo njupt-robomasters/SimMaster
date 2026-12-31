@@ -296,6 +296,7 @@ export class WebLocalSession implements ISimulationSession {
     this.lastAutoAimTelemetry = createIdleAutoAimTelemetry(this.parameters.autoAimFovDeg);
     this.personalParameters = this.parameters;
     this.renderQuality = { ...DEFAULT_RENDER_QUALITY, ...options.renderQuality };
+    this.camera.setFovDeg(this.renderQuality.cameraFovDeg);
     this.physics.setRobotParameters(this.parameters);
 
     this.latestMatchSnapshot = this.buildMatchSnapshot();
@@ -1016,7 +1017,7 @@ export class WebLocalSession implements ISimulationSession {
     prop: ArenaPropLocateTarget,
     team: 'red' | 'blue',
   ): RenderFrameState['mainCamera'] {
-    const preset = computePropLocateCameraPose(this.arenaId, prop, team, 68.0);
+    const preset = computePropLocateCameraPose(this.arenaId, prop, team, this.renderQuality.cameraFovDeg);
     const pose = this.camera.focusFreeCamera(preset.eye, preset.target, preset.fovDeg);
     this.pendingInput.cameraMode = 5;
     if (this.lastExternalInputCameraMode !== 5) {
@@ -1755,6 +1756,7 @@ export class WebLocalSession implements ISimulationSession {
 
   setRenderQuality(quality: Partial<RenderQualityConfig>): void {
     this.renderQuality = { ...this.renderQuality, ...quality };
+    this.camera.setFovDeg(this.renderQuality.cameraFovDeg);
   }
 
   setPowerRuneKeyHeld(held: boolean): void {

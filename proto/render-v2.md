@@ -8,16 +8,16 @@
 2. 宿主只转发整条 WS 消息。在与子进程的回环连接上先校验环境变量 `SIMMASTER_RENDER_NONCE` 的 ASCII 字节，再用小端 uint32 消息长度及 bit31 二进制标志分帧。客户端单帧最多 1 MiB。文本帧为 UTF-8 JSON-RPC 2.0，二进制帧为场景或图像。
 3. `session.init` 包含 `protocolVersion=2,switchEpoch,cameraSeq,width,height,surfaceSeq,transport,codecs?,arenaId,adapterId?,settings`，随后发送同代次、同相机序号的完整 SRF2。未收到匹配相机时禁止发布。客户端收到对应回读后才展示新画布。
 4. Engine 通过独立的 `render --list-adapters` 异步探测设备。`engine.welcome.gpus` 可为空数组，结果经 `render.status.adapterDetails` 推送。会话内带 `id` 的 `adapters.list` 查询同样返回稳定 ID、名称、类型、显存、厂商/设备与光追能力。选卡值为 `auto`、`dxgi:<LUID>`、`vulkan:<deviceUUID>` 或 `metal:<registryID>`。当前设备及选卡回退见 `session.ready`。
-5. `arena.load` 接受 `arenaId` 并重置增量。之后必须发送完整场景。`robot.load` 接受 `profileId`。`settings.apply` 和初始化共用 `quality,mainImaging,aimbotImaging,previewAimbotCamera?,venueId?`。机器人使用资源包内的 GLB 材质，灯条、装甲点阵和橡胶由材质分组绑定。主副相机分别应用成像参数。USB 采集开关和分辨率由 Engine 的相机控制块管理。
+5. `arena.load` 接受 `arenaId` 并重置增量。之后必须发送完整场景。`robot.load` 接受 `profileId`。`settings.apply` 和初始化共用 `quality,mainImaging,aimbotImaging,previewAimbotCamera?,venueId?`。机器人使用资源包内的 GLB 材质，灯条、装甲点阵和橡胶由材质分组绑定。主副相机分别应用成像参数。画质中的 `rayTracing` 和 `planarReflections` 分别控制硬件光追与平面反射。USB 采集开关和分辨率由 Engine 的相机控制块管理。
 6. `transport.select` 接受 `transport,width,height,surfaceSeq,codecs?`。`surfaceSeq` 从会话初始化的 1 开始，每次重选严格递增。消费者按 `surface.ready` 的代次和尺寸切换。视口尺寸至少 64×64，最多 7680×4320，像素总数最多 8294400。支持 `shm`、`ws`。WS 初始化与重选均可携带按优先级排列的 WebCodecs 编码名列表 `codecs`，缺省发送 BGRA8。其余通知有 `load.progress`、`frame.stats`、`render.rayFallback`、`session.error`。客户端以 `session.shutdown` 结束会话。
 
 ## 通知与交接
 
-- `session.ready` 携带 `protocolVersion=2,backend,activeAdapterIndex,adapterDetails,adapterFallback,supportsPlanarReflections,supportsSimulatedRayTracing`。低档基础着色关闭阴影、泛光和反射，切回 PBR 时恢复当前设备支持的选项。运行中设备以此处的 `adapterDetails[activeAdapterIndex]` 为准。进程状态和枚举结果都不能确认首帧。
+- `session.ready` 携带 `protocolVersion=2,backend,activeAdapterIndex,adapterDetails,adapterFallback,supportsPlanarReflections`。低档基础着色关闭阴影、泛光和反射，切回 PBR 时恢复当前设备支持的选项。运行中设备以此处的 `adapterDetails[activeAdapterIndex]` 为准。进程状态和枚举结果都不能确认首帧。
 - `surface.ready` 包含 `switchEpoch,surfaceSeq,width,height,kind,format`。`BGRA8` 同时支持 WS 和 SHM。SHM 另带 `name,stride,slotBytes`。客户端忽略已过期的画面描述符，切换尺寸时保留已显示图像，读取到匹配的新图后再调整画布。
 - `load.progress` 包含阶段 `stage`、0..1 的 `progress` 及可选的 `current,total,coldCompile,label`。计数从 0 开始。只有客户端将匹配图像画至目标画布后才能将视口标为就绪。
 - `frame.stats` 包含 `fps,renderWorkMs,frameIntervalP95Ms,frameIntervalP99Ms,onePercentLowFps`。没有可靠读数时省略 `gpuUtilizationPct,vramUsedMb`。
-- `render.rayFallback` 携带 `reason,hwRtCapable` 及实际生效的 `rayTracing`（`simulated` 或 `off`）。硬件不可用时 `hwRtCapable=false`。若仅当前画质档或模式受限，硬件能力不变。客户端展示本次会话的实际模式，保留用户偏好。`session.error.message` 报告会话错误。
+- `render.rayFallback` 携带 `reason,hwRtCapable` 及实际生效的 `rayTracing=off`。硬件不可用时 `hwRtCapable=false`。若仅当前画质档或模式受限，硬件能力不变。客户端展示本次会话的实际模式，保留用户偏好。`session.error.message` 报告会话错误。
 - 同一主控切换时旧、新视口可各持有一条通道。`cameraSeq` 单调递增。新视口首先等待首帧的指定相机回读，此后收到序号 N 可确认所有序号不大于 N 的在途帧。切换场景、画面传输、相机模式或跟拍对象会废弃旧的在途图像。新视口失败或超时保留旧画面。退役时仅向该会话发送 `session.shutdown` 并关闭其通道。
 
 ## SRF2 二进制场景

@@ -450,8 +450,9 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
     backend.dispose();
   });
 
-  it('FIX #1 bonus: normalizeRenderPropState sets redCoreStage=0 and blueCoreStage=0 on idle Main Menu OrbitMenu frames only', () => {
+  it('normalizes menu props independently of the lens and never overrides an empty live arena', () => {
     const menuFrame = {
+      menuOrbit: true,
       timestampMs: 0,
       arenaId: 'rmuc2027_7v7',
       venueId: 'default_studio',
@@ -495,6 +496,11 @@ describe('Speedup Part 2A: WebGPU Prewarm Target, Shared Texture Cache, HDR Wait
     expect(normalizedMenu.powerRuneLockedMask).toBe(0);
     expect(normalizedMenu.redCoreStage).toBe(0);
     expect(normalizedMenu.blueCoreStage).toBe(0);
+
+    expect(normalizeRenderPropState({
+      ...menuFrame, mainCamera: { ...menuFrame.mainCamera, fovDeg: 82 },
+    })).toMatchObject({ redCoreStage: 0, blueCoreStage: 0, powerRuneLitMask: 0 });
+    expect(normalizeRenderPropState({ ...menuFrame, menuOrbit: false })).toBe(menuFrame.props);
 
     // Live arena frame with a robot must NOT be overridden
     const liveFrame = {

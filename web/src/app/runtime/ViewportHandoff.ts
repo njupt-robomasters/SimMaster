@@ -1,4 +1,4 @@
-import type { IRenderBackend, RenderBackendId, RenderFrameState, RenderQualityConfig, RobotAppearanceConfig } from '@/contracts';
+import type { IRenderBackend, RenderBackendId, RenderFrameState, RenderQualityConfig } from '@/contracts';
 import { BUILTIN_FALLBACK_DICTIONARIES, resolveLanguagePreference } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { offlineLogger } from '@/logging';
@@ -44,7 +44,6 @@ interface Surface {
   arena?: PreparedArena;
   quality?: RenderQualityTransition;
   unwatch?: () => void;
-  appearance?: RobotAppearanceConfig;
   size?: [number, number, number];
   deadline?: ReturnType<typeof setTimeout>;
   presented: boolean;
@@ -165,10 +164,9 @@ export class ViewportHandoff {
       modelFailure: this.callbacks.modelFailure,
     });
     if (signal.aborted) return;
-    // Resize and appearance notifications may have arrived during mesh decode
+    // Resize notifications may have arrived during mesh decode
     // or compilation, while applying them to the candidate was unsafe.
     if (surface.size) backend.resize(...surface.size);
-    if (surface.appearance) backend.setRobotAppearance?.(surface.appearance);
     surface.arena = arena;
     surface.quality = new RenderQualityTransition(backend, quality, percent => {
       if (surface === this.front && !this.candidate) {
@@ -273,11 +271,6 @@ export class ViewportHandoff {
 
   setQuality(quality: RenderQualityConfig): void {
     this.apply((_, surface) => surface.quality!.request(quality));
-  }
-
-  setAppearance(appearance: RobotAppearanceConfig): void {
-    if (this.candidate && !this.candidate.arena) this.candidate.appearance = appearance;
-    this.apply(backend => backend.setRobotAppearance?.(appearance));
   }
 
   invalidateRobotModel(id: string): void {

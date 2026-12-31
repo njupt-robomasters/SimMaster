@@ -104,7 +104,7 @@ try {
       assert.ok(!msg.error && msg.method !== 'session.error', bytes.toString());
       if (msg.method === 'render.rayFallback') {
         assert.equal(typeof msg.params.hwRtCapable, 'boolean');
-        assert.ok(['simulated','off'].includes(msg.params.rayTracing));
+        assert.equal(msg.params.rayTracing, 'off');
         fallback = msg.params.reason;
         console.log('Ray mode:', msg.params);
       }
@@ -146,7 +146,9 @@ try {
   send(encoder.encode(frame, epoch, 1), true);
   const session = await receive('session.ready');
   assert.equal(session.adapterFallback, Boolean(view));
-  assert.equal(session.supportsSimulatedRayTracing, session.backend !== 'Metal');
+  assert.deepEqual(Object.keys(session).sort(), [
+    'activeAdapterIndex', 'adapterDetails', 'adapterFallback', 'backend', 'protocolVersion', 'supportsPlanarReflections',
+  ]);
   assert.equal(session.supportsPlanarReflections, session.backend !== 'Metal');
   const active = session.adapterDetails[session.activeAdapterIndex];
   assert.ok(active);
@@ -404,12 +406,6 @@ try {
     const low = await receive('render.rayFallback');
     assert.equal(low.rayTracing, 'off');
     if (active.hwRtCapable) assert.equal(low.hwRtCapable, true);
-    if (!session.supportsSimulatedRayTracing) {
-      call('settings.apply', { ...settings, quality: { ...settings.quality, rayTracing: false, simulatedRayTracing: true } });
-      const simulated = await receive('render.rayFallback');
-      assert.equal(simulated.rayTracing, 'off');
-      assert.equal(simulated.hwRtCapable, low.hwRtCapable);
-    }
   }
   if (!disconnect) call('session.shutdown', {});
   assert.deepEqual(await exit, [0, null]);

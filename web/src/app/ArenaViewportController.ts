@@ -270,8 +270,8 @@ export function buildMenuOrbitFrame(
   arenaId: ArenaId, venueId: VenueId, orbitSec: number, nowMs: number, quality: RenderQualityConfig,
 ): RenderFrameState {
   return {
-    timestampMs: Math.round(nowMs), arenaId, venueId, cameraMode: 3,
-    mainCamera: computeMenuOrbitPose(arenaId, orbitSec), robots: [], projectiles: [], quality,
+    timestampMs: Math.round(nowMs), arenaId, venueId, cameraMode: 3, menuOrbit: true,
+    mainCamera: computeMenuOrbitPose(arenaId, orbitSec, { fovDeg: quality.cameraFovDeg }), robots: [], projectiles: [], quality,
     props: {
       redBaseOpening: 0, blueBaseOpening: 0, redBaseHp: 10000, blueBaseHp: 10000,
       redOutpostAngleRad: orbitSec * 0.8 * Math.PI, blueOutpostAngleRad: orbitSec * 0.8 * Math.PI,
@@ -424,9 +424,6 @@ export class ArenaViewportController {
     if (existingPose?.running) this.handleMcuHilPose(existingPose, true);
     this.unsubIndustrialSync = useAppStore.subscribe((state, prevState) => {
       if (this.disposed) return;
-      if (state.robotAppearance !== prevState.robotAppearance) {
-        this.handoff?.setAppearance(state.robotAppearance);
-      }
       const aimbotChanged = state.renderQuality.aimbotImaging !== prevState.renderQuality.aimbotImaging;
       const sensorsChanged =
         state.sensorsStatus !== prevState.sensorsStatus ||

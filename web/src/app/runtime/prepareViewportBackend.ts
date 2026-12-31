@@ -49,7 +49,6 @@ export async function prepareViewportBackend(
     if (initial) runtime.reportRestoreProgress({ percent, phaseLabel, currentFile });
     options.progress(phase, percent);
   };
-  backend.setRobotAppearance?.(useAppStore.getState().robotAppearance);
   const init = backend.init(canvas, quality).then(() => {
     signal.throwIfAborted();
     const { width, height } = canvas.getBoundingClientRect();
