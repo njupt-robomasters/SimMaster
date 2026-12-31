@@ -70,6 +70,7 @@ markmap:
   - MID-360 独立线程按物理位姿对场地几何批量发射射线，通过 Livox UDP 发送点云与 IMU。
 
 ## 4. 原生光追渲染器 (`backend/render/`)
+- [原生模块](../backend/render/MODULE.md) 的 `platform/` 分离系统监测、窗口输入和设备初始化，`assets/` 管理场景导入与驻留，`pipeline/` 管理绘制和后处理，`ipc/` 处理宿主会话。
 - **技术栈**：Windows D3D12 与 Linux Vulkan 使用 C++17 / HLSL + Diligent Engine。macOS 14+ Apple Silicon 使用 Objective-C++ / Metal / MSL，无需窗口或额外运行库
 - **产物命名**：全小写 `render` / `render.exe`（产物 `build/render/<rid>/`）
 - **数据流**：共用 `assets/`（Meshopt + WebP），`SRF2` 传输相机、机器人、动态赛场和增量弹丸状态。渲染边界统一从 Z-up 转 Y-up，按设备能力启用光追。主相机双槽异步回读，副相机以独立节拍读取物理位姿并通过共享内存交付。比赛 HUD 归前端管理

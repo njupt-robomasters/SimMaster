@@ -175,9 +175,11 @@ endif()
 
 # Native implementations share the framebuffer and lifetime logic in platform/common.cpp.
 if(WIN32)
-    set(RENDER_PLATFORM_SRC platform/win.cpp video/foundation.cpp)
+    set(RENDER_PLATFORM_SRC platform/win.cpp platform/win_window.cpp
+        platform/win_d3d12.cpp platform/win_monitor.cpp video/foundation.cpp)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    set(RENDER_PLATFORM_SRC platform/linux.cpp platform/posix.cpp video/linux.cpp video/nvenc.cpp video/vaapi.cpp)
+    set(RENDER_PLATFORM_SRC platform/linux.cpp platform/linux_window.cpp
+        platform/linux_vulkan.cpp platform/posix.cpp video/linux.cpp video/nvenc.cpp video/vaapi.cpp)
 elseif(APPLE)
     set(RENDER_PLATFORM_SRC platform/macos.cpp platform/posix.cpp video/toolbox.mm)
 endif()
@@ -231,6 +233,7 @@ set(render_sources
     assets/asset.cpp
     assets/asset_io.cpp
     assets/floor_print.cpp
+    assets/gltf_scene.cpp
     assets/resident.cpp
     assets/stickers.cpp
     ipc/hosted_session.cpp
@@ -240,6 +243,8 @@ set(render_sources
     pipeline/frame.cpp
     pipeline/overlay.cpp
     pipeline/panel.cpp
+    pipeline/panel_options.cpp
+    pipeline/post_processing.cpp
     pipeline/prop_panel.cpp
     pipeline/reflection.cpp
     pipeline/scene.cpp

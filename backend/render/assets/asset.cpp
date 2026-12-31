@@ -1,19 +1,17 @@
 #define CGLTF_IMPLEMENTATION
-#include "asset_io.hpp"
+#include "gltf_scene.hpp"
 #include "armor.hpp"
 #include "logger.hpp"
-#include "gltf_io.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <fstream>
 #include <functional>
 #include <limits>
 #include <map>
-#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
+#include <utility>
 
 using namespace Diligent;
 namespace fs = std::filesystem;
@@ -46,6 +44,168 @@ struct Metadata {
     }
 };
 
+using LightClusters = std::map<std::tuple<int, int, int, unsigned>, ArmorEmitter>;
+
+void collectPropLights(LightClusters &propLightClusters, const Material &material, const std::string &matName,
+                       const Primitive &draw, const std::vector<Vertex> &vertexData, const std::vector<Uint32> &indexData) {
+    for (unsigned j = draw.first; j < indexData.size(); j += 3) {
+        const auto &a = vertexData[indexData[j]].position;
+        const auto &b = vertexData[indexData[j + 1]].position;
+        const auto &c = vertexData[indexData[j + 2]].position;
+        const float area = triangleArea(a, b, c);
+        if (area <= 1.e-8f) continue;
+        const float x = (a[0] + b[0] + c[0]) / 3;
+        const float y = (a[1] + b[1] + c[1]) / 3;
+        const float z = (a[2] + b[2] + c[2]) / 3;
+        constexpr float cell = .45f;
+        const auto key = std::make_tuple(static_cast<int>(std::floor(x / cell)),
+                                         static_cast<int>(std::floor(y / cell)),
+                                         static_cast<int>(std::floor(z / cell)), draw.material);
+        auto &light = propLightClusters[key];
+        light.animation = material.animation;
+        if (material.animation[1] == 1 || (material.animation[1] >= 7 && material.animation[1] <= 10)) {
+            float sign = material.animation[2] == 0 ? 1.f : -1.f;
+            light.outward = {sign * .70710678f, 0, sign * .70710678f};
+        } else if (matName.rfind("Prop LEDs white R", 0) == 0) {
+            light.outward = {x > 0 ? -1.f : 1.f, 0, 0};
+        }
+        light.area += area;
+        light.position[0] += area * x;
+        light.position[1] += area * y;
+        light.position[2] += area * z;
+        for (unsigned k = 0; k < 3; ++k)
+            light.radiance[k] = material.emission[k] * material.emission[3];
+    }
+}
+
+void uploadLightGrid(ArenaAsset &arena, IRenderDevice *device) {
+    std::vector<ArmorEmitter> lights;
+    const auto rest = arena.propAssembly.transforms(PropState{});
+    std::array<std::array<Uint32, 2>, 64 * 64> cells{};
+    for (int z = 0; z < 64; ++z)
+        for (int x = 0; x < 64; ++x) {
+            auto &cell = cells[z * 64 + x];
+            cell[0] = static_cast<Uint32>(lights.size());
+            for (const auto &source : arena.propLights) {
+                auto location = source.position;
+                const auto group = unsigned(source.animation[0]);
+                if (arena.assembled && (group == OutpostRedGroup || group == OutpostBlueGroup ||
+                                        group == OutpostFootGroup || group == OutpostFootGroup + 1)) {
+                    const auto &pose = rest[group];
+                    for (int row = 0; row < 3; ++row) {
+                        location[row] = pose.data[row][3];
+                        for (int col = 0; col < 3; ++col) location[row] += pose.data[row][col] * source.position[col];
+                    }
+                }
+                const float dx = std::max(0.f, std::abs(location[0] - (x - 31.5f)) - .5f);
+                const float dz = std::max(0.f, std::abs(location[2] - (z - 31.5f)) - .5f);
+                const float reach = group == 1 ? 3.35f : group >= 10 ? 3.f : group > 0 ? 2.2f : 1.5f;
+                if (source.area > 0 && dx * dx + dz * dz <= reach * reach) lights.push_back(source);
+            }
+            cell[1] = static_cast<Uint32>(lights.size()) - cell[0];
+        }
+    if (lights.empty()) lights.emplace_back();
+    auto structured = [&](const auto &data, const char *label, auto &result) {
+        BufferDesc desc{};
+        desc.Name = label;
+        desc.Size = data.size() * sizeof(data[0]);
+        desc.ElementByteStride = sizeof(data[0]);
+        desc.Mode = BUFFER_MODE_STRUCTURED;
+        desc.BindFlags = BIND_SHADER_RESOURCE;
+        desc.Usage = USAGE_IMMUTABLE;
+        BufferData initial{data.data(), desc.Size};
+        device->CreateBuffer(desc, &initial, &result);
+        if (!result) throw std::runtime_error(label);
+    };
+    structured(lights, "LED area light sources", arena.emitters);
+    structured(cells, "LED cell ranges", arena.lightCells);
+}
+
+void buildLabFloor(ArenaAsset &arena, IRenderDevice *device, bool trace,
+                   std::vector<Vertex> &vertexData, std::vector<Uint32> &indexData) {
+    // Infinite anti-aliased flat ground (no 32m perimeter walls).
+    // Vertex shader snaps XZ in 10m increments with the camera while fragment shader renders
+    // analytically filtered fwidth() world-space 1m/5m grid lines + origin crosshairs.
+    const int whiteTex = static_cast<int>(arena.textures.size());
+    arena.textures.push_back(createSolidTexture(device, "Lab flat white", 255, 255, 255, 255));
+    const int flatNormTex = static_cast<int>(arena.textures.size());
+    arena.textures.push_back(createSolidTexture(device, "Lab flat normal", 128, 128, 255, 255));
+
+    Material groundMat{};
+    groundMat.base = {1.f, 1.f, 1.f, 1.f};
+    groundMat.emission = {0.f, 0.f, 0.f, 0.f};
+    groundMat.factors = {0.58f, 0.08f, 0.f, 0.f};
+    groundMat.animation = {0.f, 18.f, 0.f, 0.f}; // 18 = procedural infinite anti-aliased lab grid
+    groundMat.maps = {whiteTex, flatNormTex, whiteTex, whiteTex};
+    const Uint32 matIdx = static_cast<Uint32>(arena.materials.size());
+    arena.materials.push_back(groundMat);
+
+    const Uint32 firstVertex = static_cast<Uint32>(vertexData.size());
+    const Uint32 firstIndex = static_cast<Uint32>(indexData.size());
+    constexpr int kGridN = 8;
+    constexpr float kHalfSpan = 200.f;
+    for (int iz = 0; iz <= kGridN; ++iz) {
+        const float z = -kHalfSpan + (2.f * kHalfSpan * static_cast<float>(iz)) / static_cast<float>(kGridN);
+        for (int ix = 0; ix <= kGridN; ++ix) {
+            const float x = -kHalfSpan + (2.f * kHalfSpan * static_cast<float>(ix)) / static_cast<float>(kGridN);
+            vertexData.push_back({{x, 0.f, z}, {0.f, 1.f, 0.f}, {x, z}});
+        }
+    }
+    auto &rayPart = arena.rayMeshes[0];
+    for (int iz = 0; iz < kGridN; ++iz) {
+        for (int ix = 0; ix < kGridN; ++ix) {
+            const Uint32 v00 = firstVertex + static_cast<Uint32>(iz * (kGridN + 1) + ix);
+            const Uint32 v10 = v00 + 1;
+            const Uint32 v01 = v00 + static_cast<Uint32>(kGridN + 1);
+            const Uint32 v11 = v01 + 1;
+            const Uint32 tri0[3] = {v00, v01, v10};
+            const Uint32 tri1[3] = {v10, v01, v11};
+            indexData.insert(indexData.end(), tri0, tri0 + 3);
+            indexData.insert(indexData.end(), tri1, tri1 + 3);
+            if (trace) {
+                rayPart.indices.insert(rayPart.indices.end(), tri0, tri0 + 3);
+                rayPart.surfaces.push_back({{0.f, 1.f, 0.f}, matIdx});
+                rayPart.indices.insert(rayPart.indices.end(), tri1, tri1 + 3);
+                rayPart.surfaces.push_back({{0.f, 1.f, 0.f}, matIdx});
+            }
+        }
+    }
+
+    Primitive pr{firstIndex, static_cast<Uint32>(indexData.size()) - firstIndex, matIdx};
+    pr.venue = false;
+    pr.visible = true;
+    pr.center = {0.f, 0.f, 0.f};
+    pr.extent = {1e6f, 1.f, 1e6f}; // Never frustum-cull infinite ground
+    arena.draws.push_back(pr);
+
+    arena.arenaHalfW = 16.f;
+    arena.arenaHalfD = 16.f;
+    arena.floorBaseY = 0.f;
+    arena.hasVenue = false;
+}
+
+void findCourtPlanes(ArenaAsset &arena, const std::vector<Vertex> &vertexData, const std::vector<Uint32> &indexData) {
+    // Sample the finished surface, including the replacement print meshes. The
+    // broadest horizontal facets exclude narrow seams, vertical skirts and pads.
+    float largest[2]{};
+    for (const auto &part : arena.draws) {
+        if (arena.materials[part.material].factors[3] != 2.f) continue;
+        for (unsigned i = part.first; i < part.first + part.count; i += 3) {
+            const auto &face = vertexData[indexData[i]];
+            if (face.normal[1] < .99f) continue;
+            const auto &a = face.position;
+            const auto &b = vertexData[indexData[i + 1]].position;
+            const auto &c = vertexData[indexData[i + 2]].position;
+            const float area = std::abs((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]));
+            const unsigned side = a[2] + b[2] + c[2] > 0.f ? 1 : 0;
+            if (area <= largest[side]) continue;
+            largest[side] = area;
+            const auto &n = face.normal;
+            arena.courtPlanes[side] = {n[0], n[1], n[2], -(a[0] * n[0] + a[1] * n[1] + a[2] * n[2])};
+        }
+    }
+}
+
 } // namespace
 
 ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs::path &path,
@@ -65,11 +225,9 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
     int armorMap = -1;
     std::vector<Vertex> vertexData;
     std::vector<Uint32> indexData;
-    std::map<std::tuple<int, int, int, unsigned>, ArmorEmitter> propLightClusters;
-    const bool trace =
-        device->GetDeviceInfo().Features.RayTracing == DEVICE_FEATURE_STATE_ENABLED &&
-        (device->GetAdapterInfo().RayTracing.CapFlags & RAY_TRACING_CAP_FLAG_INLINE_RAY_TRACING);
-    std::map<std::pair<std::string, bool>, int> cache;
+    LightClusters propLightClusters;
+    const bool trace = deviceSupportsInlineRt(device);
+    TextureCache cache;
 
     float fieldMinX = std::numeric_limits<float>::max();
     float fieldMaxX = std::numeric_limits<float>::lowest();
@@ -77,42 +235,9 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
     float fieldMinZ = std::numeric_limits<float>::max();
     float fieldMaxZ = std::numeric_limits<float>::lowest();
 
-    auto loadTexForFile = [&](const fs::path &file, const cgltf_texture_view &view, bool srgb) {
-        const auto *img = resolveTextureImage(view.texture);
-        if (!img)
-            throw std::runtime_error("Missing arena texture in " + file.u8string());
-        if (img->uri) {
-            const auto resolvedPath = resolveImageUriPath(root.parent_path().parent_path(), file.parent_path(), img->uri);
-            auto key = std::make_pair(resolvedPath.u8string(), srgb);
-            auto [entry, fresh] = cache.emplace(key, static_cast<int>(textures.size()));
-            if (fresh) textures.push_back(loadImage(device, context, resolvedPath, srgb));
-            return entry->second;
-        }
-        if (img->buffer_view) {
-            if (const auto *bytes = cgltf_buffer_view_data(img->buffer_view)) {
-                auto key = std::make_pair(file.u8string() + "#bv" + std::to_string(img->buffer_view->offset) + ":" + std::to_string(img->buffer_view->size), srgb);
-                auto [entry, fresh] = cache.emplace(key, static_cast<int>(textures.size()));
-                if (fresh) textures.push_back(loadImageFromMemory(device, context, key.first, bytes, img->buffer_view->size, srgb));
-                return entry->second;
-            }
-        }
-        throw std::runtime_error("Missing external or embedded arena texture in " + file.u8string());
-    };
-
     auto append = [&](const fs::path &file, bool trackFieldBounds = false) {
-        cgltf_options options{};
-        options.file.read = render::asset_io::readGltfFile;
-        cgltf_data *parsed = nullptr;
-        auto name = file.u8string();
-        if (cgltf_parse_file(&options, name.c_str(), &parsed) != cgltf_result_success)
-            throw std::runtime_error("Cannot open arena GLB: " + name);
-        std::unique_ptr<cgltf_data, decltype(&cgltf_free)> document(parsed, cgltf_free);
-        requireEmbeddedGeometry(parsed);
-        if (cgltf_load_buffers(&options, parsed, name.c_str()) != cgltf_result_success)
-            throw std::runtime_error("Invalid arena GLB: " + name);
-        decodeMeshoptBuffers(parsed);
-        if (cgltf_validate(parsed) != cgltf_result_success)
-            throw std::runtime_error("Invalid arena GLB: " + name);
+        const auto name = file.u8string();
+        auto parsed = loadGltfDocument(name, "arena");
         auto *scene = parsed->scene ? parsed->scene : parsed->scenes;
         if (!scene || !scene->nodes_count) throw std::runtime_error("Empty scene: " + name);
         const bool isProp = assembled && file == prop;
@@ -124,15 +249,11 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
         }
         const size_t offset = materials.size();
         std::map<std::string, unsigned> surfaces;
+        const SceneTextures maps{device, context, textures, cache, root.parent_path().parent_path(), file};
         for (size_t i = 0; i < parsed->materials_count; ++i) {
             const auto &src = parsed->materials[i];
-            const auto &p = src.pbr_metallic_roughness;
             if (!src.has_pbr_metallic_roughness) throw std::runtime_error("Missing PBR material");
-            Material m{};
-            std::copy_n(p.base_color_factor, 4, m.base.begin());
-            std::copy_n(src.emissive_factor, 3, m.emission.begin());
-            m.emission[3] = src.has_emissive_strength ? src.emissive_strength.emissive_strength : 1.f;
-            m.factors = {p.roughness_factor, p.metallic_factor, src.normal_texture.scale, 0.f};
+            auto m = readPbrFactors(src, src.normal_texture.scale);
             if (deviceProp) {
                 Metadata info(src.extras.data ? src.extras.data : "{}");
                 auto channel = [&](const char *key, unsigned limit) {
@@ -166,15 +287,10 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
                         throw std::runtime_error("Invalid prop binding: " + materialName);
                     m.animation = {float(group), float(role), float(team), float(slot)};
                 }
+                if (trackFieldBounds && materialName == "Matte PVC court") m.factors[3] = 2.f;
+                if (materialName.rfind("Tech core LED ", 0) == 0) m.factors[3] = -1.f;
             }
-            if (trackFieldBounds && src.name && std::string(src.name) == "Matte PVC court") m.factors[3] = 2.f;
-            if (src.name && std::string(src.name).rfind("Tech core LED ", 0) == 0) m.factors[3] = -1.f;
-            m.alphaBlend = src.alpha_mode == cgltf_alpha_mode_blend;
-            if (!m.alphaBlend) m.base[3] = 1.f;
-            m.maps = {loadTexForFile(file, p.base_color_texture, true),
-                      loadTexForFile(file, src.normal_texture, false),
-                      loadTexForFile(file, p.metallic_roughness_texture, false), 0};
-            m.maps[3] = src.emissive_texture.texture ? loadTexForFile(file, src.emissive_texture, true) : m.maps[0];
+            maps.bind(m, src);
             materials.push_back(m);
         }
         FloorPrintReplacement replaced;
@@ -200,24 +316,17 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
             for (size_t i = 0; i < mesh->primitives_count; ++i) {
                 auto &pr = mesh->primitives[i];
                 const std::string matName = pr.material && pr.material->name ? pr.material->name : "";
-                auto pos = cgltf_find_accessor(&pr, cgltf_attribute_type_position, 0);
-                auto normal = cgltf_find_accessor(&pr, cgltf_attribute_type_normal, 0);
-                auto uv = cgltf_find_accessor(&pr, cgltf_attribute_type_texcoord, 0);
-                if (!pos || !normal || !uv || !pr.indices || !pr.material ||
-                    pr.type != cgltf_primitive_type_triangles || pr.indices->count % 3)
+                const TriangleAttributes attributes{pr};
+                if (!attributes.complete())
                     throw std::runtime_error("Incomplete arena triangle attributes");
                 const bool floorPrint = matName.rfind("Floor markings ", 0) == 0 || matName == "Floor print undercoat";
-                Uint32 base = static_cast<Uint32>(vertexData.size());
-                vertexData.resize(base + pos->count);
-                for (size_t j = 0; j < pos->count; ++j) {
+                const auto base = static_cast<Uint32>(vertexData.size());
+                const auto count = attributes.position->count;
+                vertexData.resize(base + count);
+                for (size_t j = 0; j < count; ++j) {
                     auto &v = vertexData[base + j];
-                    if (!cgltf_accessor_read_float(pos, j, v.position, 3) ||
-                        !cgltf_accessor_read_float(normal, j, v.normal, 3) ||
-                        !cgltf_accessor_read_float(uv, j, v.uv, 2))
+                    if (!attributes.read(j, v, applyTransform ? world : nullptr, normalMat))
                         throw std::runtime_error("Unreadable arena attributes");
-                    if (applyTransform) {
-                        transformVertexAffine(v.position, v.normal, world, normalMat);
-                    }
                     if (trackFieldBounds) {
                         fieldMinX = std::min(fieldMinX, v.position[0]);
                         fieldMaxX = std::max(fieldMaxX, v.position[0]);
@@ -228,20 +337,12 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
                 }
                 Primitive draw{static_cast<Uint32>(indexData.size()), static_cast<Uint32>(pr.indices->count),
                                static_cast<Uint32>(offset + (pr.material - parsed->materials))};
-                for (unsigned axisIndex = 0; axisIndex < 3; ++axisIndex) {
-                    float low = vertexData[base].position[axisIndex], high = low;
-                    for (size_t vertex = base + 1; vertex < vertexData.size(); ++vertex) {
-                        low = std::min(low, vertexData[vertex].position[axisIndex]);
-                        high = std::max(high, vertexData[vertex].position[axisIndex]);
-                    }
-                    draw.center[axisIndex] = (high + low) * .5f;
-                    draw.extent[axisIndex] = (high - low) * .5f + .0001f;
-                }
+                fitPrimitiveBounds(draw, vertexData, base);
                 for (size_t j = 0; j < pr.indices->count; j += 3) {
                     const auto i0 = cgltf_accessor_read_index(pr.indices, j);
                     const auto i1 = cgltf_accessor_read_index(pr.indices, j + 1);
                     const auto i2 = cgltf_accessor_read_index(pr.indices, j + 2);
-                    if (i0 >= pos->count || i1 >= pos->count || i2 >= pos->count)
+                    if (i0 >= count || i1 >= count || i2 >= count)
                         throw std::runtime_error("Invalid arena index");
                     const Uint32 v0 = base + static_cast<Uint32>(i0);
                     const Uint32 v1 = base + static_cast<Uint32>(i1);
@@ -291,56 +392,18 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
                     }
                     if (draw.visible)
                         (surfaceMaterial.alphaBlend ? transparentDraws : draws).push_back(draw);
-                    const auto animation = materials[draw.material].animation[0];
-                    if (!floorPrint && !materials[draw.material].alphaBlend) {
+                    const auto animation = surfaceMaterial.animation[0];
+                    const bool opaque = !floorPrint && !surfaceMaterial.alphaBlend;
+                    if (opaque) {
                         if (animation >= 1.f) movingDraws.push_back(draw);
                         else shadowDraws.push_back(draw);
                     }
-                    if (!screen && (matName.rfind("Prop LEDs ", 0) == 0 || matName.rfind("Tech core LED ", 0) == 0)) {
-                        const auto &material = materials[draw.material];
-                        for (unsigned j = draw.first; j < indexData.size(); j += 3) {
-                            const auto &a = vertexData[indexData[j]].position;
-                            const auto &b = vertexData[indexData[j + 1]].position;
-                            const auto &c = vertexData[indexData[j + 2]].position;
-                            const float vx = b[0] - a[0], vy = b[1] - a[1], vz = b[2] - a[2];
-                            const float wx = c[0] - a[0], wy = c[1] - a[1], wz = c[2] - a[2];
-                            const float area = .5f * std::hypot(vy * wz - vz * wy, vz * wx - vx * wz, vx * wy - vy * wx);
-                            if (area <= 1.e-8f) continue;
-                            const float x = (a[0] + b[0] + c[0]) / 3;
-                            const float y = (a[1] + b[1] + c[1]) / 3;
-                            const float z = (a[2] + b[2] + c[2]) / 3;
-                            constexpr float cell = .45f;
-                            const auto key = std::make_tuple(static_cast<int>(std::floor(x / cell)),
-                                                             static_cast<int>(std::floor(y / cell)),
-                                                             static_cast<int>(std::floor(z / cell)), draw.material);
-                            auto &light = propLightClusters[key];
-                            light.animation = material.animation;
-                            if (material.animation[1] == 1 || (material.animation[1] >= 7 && material.animation[1] <= 10)) {
-                                float sign = material.animation[2] == 0 ? 1.f : -1.f;
-                                light.outward = {sign * .70710678f, 0, sign * .70710678f};
-                            } else if (matName.rfind("Prop LEDs white R", 0) == 0) {
-                                light.outward = {x > 0 ? -1.f : 1.f, 0, 0};
-                            }
-                            light.area += area;
-                            light.position[0] += area * x;
-                            light.position[1] += area * y;
-                            light.position[2] += area * z;
-                            for (unsigned k = 0; k < 3; ++k)
-                                light.radiance[k] = material.emission[k] * material.emission[3];
-                        }
-                    }
-                    if (trace && !floorPrint && !materials[draw.material].alphaBlend) {
-                        for (unsigned j = draw.first; j < indexData.size(); j += 3) {
-                            const auto *ids = &indexData[j];
-                            const auto &a = vertexData[ids[0]], &b = vertexData[ids[1]], &c = vertexData[ids[2]];
-                            unsigned group = static_cast<unsigned>(animation);
-                            auto &part = rayMeshes[group];
-                            part.indices.insert(part.indices.end(), ids, ids + 3);
-                            HitSurface surface{{}, draw.material};
-                            for (unsigned k = 0; k < 3; ++k)
-                                surface.normal[k] = (a.normal[k] + b.normal[k] + c.normal[k]) / 3.f;
-                            part.surfaces.push_back(surface);
-                        }
+                    if (!screen && (matName.rfind("Prop LEDs ", 0) == 0 || matName.rfind("Tech core LED ", 0) == 0))
+                        collectPropLights(propLightClusters, surfaceMaterial, matName, draw, vertexData, indexData);
+                    if (trace && opaque) {
+                        for (unsigned j = draw.first; j < indexData.size(); j += 3)
+                            appendRayTriangle(rayMeshes[static_cast<unsigned>(animation)], draw.material,
+                                              vertexData, &indexData[j]);
                     }
                 }
             }
@@ -350,65 +413,7 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
 
     report("load_field", "splash.LoadingArenaAndProps", 20);
     if (arenaId == "lab_flat") {
-        // Render-3.3: Infinite anti-aliased flat ground (no 32m perimeter walls).
-        // Vertex shader snaps XZ in 10m increments with the camera while fragment shader renders
-        // analytically filtered fwidth() world-space 1m/5m grid lines + origin crosshairs.
-        const int whiteTex = static_cast<int>(textures.size());
-        textures.push_back(createSolidTexture(device, "Lab flat white", 255, 255, 255, 255));
-        const int flatNormTex = static_cast<int>(textures.size());
-        textures.push_back(createSolidTexture(device, "Lab flat normal", 128, 128, 255, 255));
-
-        Material groundMat{};
-        groundMat.base = {1.f, 1.f, 1.f, 1.f};
-        groundMat.emission = {0.f, 0.f, 0.f, 0.f};
-        groundMat.factors = {0.58f, 0.08f, 0.f, 0.f};
-        groundMat.animation = {0.f, 18.f, 0.f, 0.f}; // 18 = procedural infinite anti-aliased lab grid
-        groundMat.maps = {whiteTex, flatNormTex, whiteTex, whiteTex};
-        const Uint32 matIdx = static_cast<Uint32>(materials.size());
-        materials.push_back(groundMat);
-
-        const Uint32 firstVertex = static_cast<Uint32>(vertexData.size());
-        const Uint32 firstIndex = static_cast<Uint32>(indexData.size());
-        constexpr int kGridN = 8;
-        constexpr float kHalfSpan = 200.f;
-        for (int iz = 0; iz <= kGridN; ++iz) {
-            const float z = -kHalfSpan + (2.f * kHalfSpan * static_cast<float>(iz)) / static_cast<float>(kGridN);
-            for (int ix = 0; ix <= kGridN; ++ix) {
-                const float x = -kHalfSpan + (2.f * kHalfSpan * static_cast<float>(ix)) / static_cast<float>(kGridN);
-                vertexData.push_back({{x, 0.f, z}, {0.f, 1.f, 0.f}, {x, z}});
-            }
-        }
-        auto &rayPart = rayMeshes[0];
-        for (int iz = 0; iz < kGridN; ++iz) {
-            for (int ix = 0; ix < kGridN; ++ix) {
-                const Uint32 v00 = firstVertex + static_cast<Uint32>(iz * (kGridN + 1) + ix);
-                const Uint32 v10 = v00 + 1;
-                const Uint32 v01 = v00 + static_cast<Uint32>(kGridN + 1);
-                const Uint32 v11 = v01 + 1;
-                const Uint32 tri0[3] = {v00, v01, v10};
-                const Uint32 tri1[3] = {v10, v01, v11};
-                indexData.insert(indexData.end(), tri0, tri0 + 3);
-                indexData.insert(indexData.end(), tri1, tri1 + 3);
-                if (trace) {
-                    rayPart.indices.insert(rayPart.indices.end(), tri0, tri0 + 3);
-                    rayPart.surfaces.push_back({{0.f, 1.f, 0.f}, matIdx});
-                    rayPart.indices.insert(rayPart.indices.end(), tri1, tri1 + 3);
-                    rayPart.surfaces.push_back({{0.f, 1.f, 0.f}, matIdx});
-                }
-            }
-        }
-
-        Primitive pr{firstIndex, static_cast<Uint32>(indexData.size()) - firstIndex, matIdx};
-        pr.venue = false;
-        pr.visible = true;
-        pr.center = {0.f, 0.f, 0.f};
-        pr.extent = {1e6f, 1.f, 1e6f}; // Never frustum-cull infinite ground
-        draws.push_back(pr);
-
-        arenaHalfW = 16.f;
-        arenaHalfD = 16.f;
-        floorBaseY = 0.f;
-        hasVenue = false;
+        buildLabFloor(*this, device, trace, vertexData, indexData);
     } else {
         append(path, true);
         const auto perimeter = root / "perimeter.glb";
@@ -454,71 +459,13 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
         propLights.push_back(light);
     }
 
-    // Sample the finished surface, including the replacement print meshes. The
-    // broadest horizontal facets exclude narrow seams, vertical skirts and pads.
-    float largest[2]{};
-    for (const auto &part : draws) {
-        if (materials[part.material].factors[3] != 2.f) continue;
-        for (unsigned i = part.first; i < part.first + part.count; i += 3) {
-            const auto &face = vertexData[indexData[i]];
-            if (face.normal[1] < .99f) continue;
-            const auto &a = face.position;
-            const auto &b = vertexData[indexData[i + 1]].position;
-            const auto &c = vertexData[indexData[i + 2]].position;
-            const float area = std::abs((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]));
-            const unsigned side = a[2] + b[2] + c[2] > 0.f ? 1 : 0;
-            if (area <= largest[side]) continue;
-            largest[side] = area;
-            const auto &n = face.normal;
-            courtPlanes[side] = {n[0], n[1], n[2], -(a[0] * n[0] + a[1] * n[1] + a[2] * n[2])};
-        }
-    }
+    findCourtPlanes(*this, vertexData, indexData);
 
     const auto uploadStarted = std::chrono::steady_clock::now();
     report("upload_gpu", "splash.CompilingShadersAndLighting", 79);
     vertexCount = static_cast<unsigned>(vertexData.size());
     uploadGeometryBuffers(device, vertexData, indexData, trace, vertices, indices);
-
-    std::vector<ArmorEmitter> lights;
-    const auto rest = propAssembly.transforms(PropState{});
-    std::array<std::array<Uint32, 2>, 64 * 64> cells{};
-    for (int z = 0; z < 64; ++z)
-        for (int x = 0; x < 64; ++x) {
-            auto &cell = cells[z * 64 + x];
-            cell[0] = static_cast<Uint32>(lights.size());
-            for (const auto &source : propLights) {
-                auto location = source.position;
-                const auto group = unsigned(source.animation[0]);
-                if (assembled && (group == OutpostRedGroup || group == OutpostBlueGroup ||
-                                  group == OutpostFootGroup || group == OutpostFootGroup + 1)) {
-                    const auto &pose = rest[group];
-                    for (int row = 0; row < 3; ++row) {
-                        location[row] = pose.data[row][3];
-                        for (int col = 0; col < 3; ++col) location[row] += pose.data[row][col] * source.position[col];
-                    }
-                }
-                const float dx = std::max(0.f, std::abs(location[0] - (x - 31.5f)) - .5f);
-                const float dz = std::max(0.f, std::abs(location[2] - (z - 31.5f)) - .5f);
-                const float reach = group == 1 ? 3.35f : group >= 10 ? 3.f : group > 0 ? 2.2f : 1.5f;
-                if (source.area > 0 && dx * dx + dz * dz <= reach * reach) lights.push_back(source);
-            }
-            cell[1] = static_cast<Uint32>(lights.size()) - cell[0];
-        }
-    if (lights.empty()) lights.emplace_back();
-    auto structured = [&](const auto &data, const char *label, auto &result) {
-        BufferDesc desc{};
-        desc.Name = label;
-        desc.Size = data.size() * sizeof(data[0]);
-        desc.ElementByteStride = sizeof(data[0]);
-        desc.Mode = BUFFER_MODE_STRUCTURED;
-        desc.BindFlags = BIND_SHADER_RESOURCE;
-        desc.Usage = USAGE_IMMUTABLE;
-        BufferData initial{data.data(), desc.Size};
-        device->CreateBuffer(desc, &initial, &result);
-        if (!result) throw std::runtime_error(label);
-    };
-    structured(lights, "LED area light sources", emitters);
-    structured(cells, "LED cell ranges", lightCells);
+    uploadLightGrid(*this, device);
 
     totalTriangles = 0;
     for (const auto &list : {&draws, &transparentDraws})
