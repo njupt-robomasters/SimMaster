@@ -178,8 +178,9 @@ export const QuickSimPopover = React.memo(function QuickSimPopover({
     resolveHydratedDirectParams(readUserPreferences().directControlParams),
   );
   const roomParams = useAppStore((s) => s.roomRobotParameters);
-  const selfMember = useAppStore((s) => s.roomMembers.find((m) => m.publicPlayerId === s.identity?.publicPlayerId));
-  const followsHost = Boolean(roomParams && lobbyRules.followHostRobotParams && !selfMember?.isOwner && !selfMember?.isActingHost);
+  const selfMember = useAppStore((s) => s.roomMembers.find((m) => m.uid === s.identity?.publicPlayerId));
+  const hostUid = useAppStore((s) => s.hostUid);
+  const followsHost = Boolean(roomParams && lobbyRules.followHostRobotParams && selfMember?.uid !== hostUid);
   const readOnlyParams = followsHost && !selfMember?.isAdmin;
   const params = roomParams ? { ...personalParams, ...roomParams } : personalParams;
   const [mcuSupplyVoltageV, setMcuSupplyVoltageV] = useState<number>(() => {

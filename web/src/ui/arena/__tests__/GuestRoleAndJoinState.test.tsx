@@ -4,40 +4,23 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deriveCanManageRoom } from '@/app/ArenaViewportController';
 import { formatMultiplayerErrorToast } from '@/app/runtime/RuntimeCommandRegistrar';
-import { createDefaultMatchFormations, type HostMigrationSnapshot, type RoomDirectoryEntry, type RoomMemberView } from '@/contracts';
+import { DEFAULT_WEB_CAPABILITIES, type RoomDirectoryEntry, type RoomMemberView } from '@/contracts';
 import type { MultiplayerSnapshot, UnifiedMultiplayerManager } from '@/net';
+import { initialRoom } from '@/net/multiplayer/roomShareAndDirectory';
+import { APP_VERSION } from '@/net/ProtoCodec';
 import { useAppStore } from '@/store';
 import { deriveIsMultiplayerHost } from '@/ui/panels/SettingsOverlay';
-import { HudRoomPanel, deriveHostMigrationStatus } from '../HudRoomPanel';
+import { HudRoomPanel } from '../HudRoomPanel';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const JOINING_ROOM: RoomDirectoryEntry = {
-  roomId: 'room_999999',
+  protocolVersion: APP_VERSION,
   roomCode: '999999',
   roomName: 'Room 999999',
-  hostName: 'Host',
-  arenaId: 'rmul2027_3v3',
-  venueId: 'default_studio',
   format: '3V3',
   memberCount: 1,
-  maxMembers: 6,
   hasPassword: false,
-  allowDirectControl: true,
-  source: 'webrtc-public',
-  lastSeenMs: 1_700_000_000_000,
-};
-
-const INITIAL_GUEST_MIGRATION: HostMigrationSnapshot = {
-  originalHostPublicId: null,
-  originalHostPeerId: null,
-  actingHostPeerId: null,
-  actingHostPublicId: null,
-  authorityEpoch: 0,
-  status: 'normal',
-  unreachablePeerIds: [],
-  lastEventMessage: null,
-  lastTransitionAtMs: 1_700_000_000_000,
 };
 
 let mountHost: HTMLDivElement | null = null;
@@ -53,43 +36,16 @@ function mountElement(node: React.ReactElement): HTMLDivElement {
 
 function makeFakeMultiplayer(initial: Partial<MultiplayerSnapshot>) {
   let snap: MultiplayerSnapshot = {
+    ...initialRoom(DEFAULT_WEB_CAPABILITIES),
     status: 'joining',
-    isHost: false,
-    transportKind: 'webrtc',
-    roomId: 'room_999999',
-    roomCode: '999999',
-    roomName: 'Room 999999',
-    shareCode: 'SMROOM-999999',
+    roomCode: JOINING_ROOM.roomCode,
+    roomName: JOINING_ROOM.roomName,
+    format: JOINING_ROOM.format,
     arenaId: 'rmul2027_3v3',
-    venueId: 'default_studio',
-    format: '3V3',
-    maxMembers: 6,
-    hasPassword: false,
-    allowJoin: true,
-    publicVisible: false,
-    rules: useAppStore.getState().lobbyRules,
-    seatEligibility: {
-      canJoinCombatSeat: true,
-      forcedRole: 0,
-      lockReason: null,
-      guidanceAction: 'none',
-      guidanceMessage: null,
-    },
-    members: [],
-    directory: [],
-    activeIceConfig: null,
-    localConnectionPath: 'connecting',
-    lastError: null,
-    hostMigration: INITIAL_GUEST_MIGRATION,
-    robotParameters: null,
-    metaRevision: 0,
-    arenaEpoch: 0,
-    startingFormations: createDefaultMatchFormations(),
-    propStates: [],
     ...initial,
   };
   const listeners = new Set<(s: MultiplayerSnapshot) => void>();
-  const retryJoinConnection = vi.fn(() => {
+  const retryRoomConnection = vi.fn(() => {
     snap = { ...snap, status: 'joining', lastError: null };
     for (const l of listeners) l(snap);
     return true;
@@ -97,13 +53,12 @@ function makeFakeMultiplayer(initial: Partial<MultiplayerSnapshot>) {
 
   const manager = {
     getSnapshot: () => snap,
-    getSelfPeerId: () => 'peer-guest-self',
-    getOverlayTopologySnapshot: () => null,
+    getSelfPeerId: () => '1000-0000-0099',
     subscribe: (l: (s: MultiplayerSnapshot) => void) => {
       listeners.add(l);
       return () => listeners.delete(l);
     },
-    retryJoinConnection,
+    retryRoomConnection,
     emit: (patch: Partial<MultiplayerSnapshot>) => {
       snap = { ...snap, ...patch };
       for (const l of listeners) l(snap);
@@ -140,7 +95,6 @@ describe('WT-55: Guest Joining Role Truth (NEVER Falsely Displays 房主)', () =
     });
     useAppStore.getState().setCurrentRoom(JOINING_ROOM);
     useAppStore.getState().setRoomMembers([]);
-    useAppStore.getState().setHostMigration(INITIAL_GUEST_MIGRATION);
 
     const fakeMp = makeFakeMultiplayer({ status: 'joining', isHost: false, lastError: null });
 
@@ -171,123 +125,76 @@ describe('WT-55: Guest Joining Role Truth (NEVER Falsely Displays 房主)', () =
     expect(switches.length).toBeGreaterThan(0);
     expect(switches.every((sw) => sw.disabled)).toBe(true);
 
-    // 4. Join watchdog times out with HOST_NOT_FOUND -> badge switches to 未连接 (NEVER 房主!), shows diagnostic + retry button
+    // 4. Join times out -> badge switches to 未连接 (NEVER 房主!), shows diagnostic + retry button
     act(() => {
-      fakeMp.emit({ status: 'error', lastError: 'JOIN_TIMEOUT_HOST_NOT_FOUND' });
+      fakeMp.emit({ status: 'error', lastError: '暂时无法连接房主' });
     });
     expect(host.querySelector('[data-capsule-role-badge]')?.textContent?.trim()).toBe('未连接');
     const errBanner = popover.querySelector('[data-guest-connection-banner]')!;
     expect(errBanner.getAttribute('data-guest-connection-state')).toBe('error');
-    expect(errBanner.textContent).toContain('未找到该房间或房主已离线');
+    expect(errBanner.textContent).toContain('暂时无法连接房主');
 
     const retryBtn = popover.querySelector('[data-retry-join-btn]')!;
     expect(retryBtn).not.toBeNull();
     act(() => {
       retryBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    expect(fakeMp.retryJoinConnection).toHaveBeenCalledTimes(1);
+    expect(fakeMp.retryRoomConnection).toHaveBeenCalledTimes(1);
     expect(host.querySelector('[data-capsule-role-badge]')?.textContent?.trim()).toBe('连接中…');
 
     // 5. Host connects and sends authoritative 2-member roster -> badge becomes 成员, banner disappears, Host shows 房主!
     const authoritativeMembers: RoomMemberView[] = [
       {
-        peerId: 'peer-host-alpha',
-        publicPlayerId: '1000-0000-0001',
+        uid: '1000-0000-0001',
+        joinSeq: 1,
         displayName: 'HostAlpha',
         role: 1,
         robotId: 0,
         profileId: 'wheel_leg',
         isReady: true,
-        isOwner: true,
-        isOriginalOwner: true,
-        isActingHost: true,
         isAdmin: true,
         isOnline: true,
         isVerifiedIdentity: true,
-        connectionPath: 'ipv4-stun',
+        connectionPath: 'direct',
         rttMs: 22,
         hasLocalEngine: false,
       },
       {
-        peerId: 'peer-guest-self',
-        publicPlayerId: '1000-0000-0099',
+        uid: '1000-0000-0099',
+        joinSeq: 2,
         displayName: 'GuestBravo',
         role: 1,
         robotId: 0,
         profileId: 'wheel_leg',
         isReady: false,
-        isOwner: false,
-        isOriginalOwner: false,
-        isActingHost: false,
         isAdmin: false,
         isOnline: true,
         isVerifiedIdentity: true,
-        connectionPath: 'ipv4-stun',
+        connectionPath: 'direct',
         rttMs: 22,
         hasLocalEngine: false,
       },
     ];
     act(() => {
       useAppStore.getState().setRoomMembers(authoritativeMembers);
-      useAppStore.getState().setHostMigration({
-        ...INITIAL_GUEST_MIGRATION,
-        originalHostPublicId: '1000-0000-0001',
-        actingHostPeerId: 'peer-host-alpha',
-        actingHostPublicId: '1000-0000-0001',
-        authorityEpoch: 1,
-      });
-      fakeMp.emit({ status: 'connected', lastError: null, members: authoritativeMembers });
+      const hostUid = authoritativeMembers[0].uid;
+      useAppStore.setState({ hostUid, ownerUid: hostUid });
+      fakeMp.emit({ status: 'connected', lastError: null, members: authoritativeMembers, hostUid, ownerUid: hostUid });
     });
     expect(host.querySelector('[data-capsule-role-badge]')?.textContent?.trim()).toBe('成员');
     expect(popover.querySelector('[data-guest-connection-banner]')).toBeNull();
   });
 
-  it('guards deriveHostMigrationStatus, deriveIsMultiplayerHost, deriveCanManageRoom, and formatMultiplayerErrorToast across all join-timeout states', () => {
-    const guestPlaceholder: RoomMemberView = {
-      peerId: 'peer-guest-self',
-      publicPlayerId: '1000-0000-0099',
-      displayName: 'GuestBravo',
-      role: 1,
-      robotId: 0,
-      profileId: 'wheel_leg',
-      isReady: false,
-      isOwner: false,
-      isOriginalOwner: false,
-      isActingHost: false,
-      isAdmin: false,
-      isOnline: true,
-      isVerifiedIdentity: true,
-      connectionPath: 'connecting',
-      rttMs: -1,
-      hasLocalEngine: false,
-    };
+  it('does not grant room permissions while the guest is waiting for WELCOME', () => {
+    const pending = { currentRoom: JOINING_ROOM, hostUid: null, localPublicPlayerId: '1000-0000-0099' };
+    expect(deriveIsMultiplayerHost(pending)).toBe(false);
+    expect(deriveCanManageRoom({ ...pending, roomMembers: [] })).toBe(false);
+  });
 
-    // Never falsely reports migrated or acting host for an unconnected guest placeholder
-    const mig = deriveHostMigrationStatus([guestPlaceholder], JOINING_ROOM, INITIAL_GUEST_MIGRATION);
-    expect(mig.isMigrated).toBe(false);
-    expect(mig.actingHostName).toBeNull();
-
-    // SettingsOverlay & ArenaViewportController never grant host/manage permissions to joining guest
-    expect(
-      deriveIsMultiplayerHost({
-        currentRoom: JOINING_ROOM,
-        roomMembers: [],
-        hostMigration: INITIAL_GUEST_MIGRATION,
-        localPublicPlayerId: '1000-0000-0099',
-      }),
-    ).toBe(false);
-    expect(
-      deriveCanManageRoom({
-        currentRoom: JOINING_ROOM,
-        roomMembers: [],
-        hostMigration: INITIAL_GUEST_MIGRATION,
-        localPublicPlayerId: '1000-0000-0099',
-      }),
-    ).toBe(false);
-
-    // Distinct actionable Chinese toasts for all 3 join-timeout diagnostic codes
-    expect(formatMultiplayerErrorToast('JOIN_TIMEOUT_NO_SIGNALING').message).toContain('信令服务器');
-    expect(formatMultiplayerErrorToast('JOIN_TIMEOUT_HOST_NOT_FOUND').message).toContain('未找到该房间或房主已离线');
-    expect(formatMultiplayerErrorToast('JOIN_TIMEOUT_ICE_FAILED').message).toContain('TURN');
+  it.each([
+    '房间密码错误',
+    '房间版本 (v9.9.9) 与当前客户端 (v' + APP_VERSION + ') 不一致，无法加入',
+  ])('preserves the specific join warning %s', message => {
+    expect(formatMultiplayerErrorToast(message)).toEqual({ kind: 'warning', message });
   });
 });

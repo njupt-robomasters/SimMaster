@@ -259,88 +259,117 @@ describe('Cloudflare Pages web/_headers CDN anti-stale cache contract', () => {
   });
 });
 
-describe('Cloudflare Pages Function functions/api/turn-credentials.ts Cache-Control contract', () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
+describe('Cloudflare Pages Realtime TURN credentials', () => {
+  const env = { CF_TURN_KEY_ID: 'key/123', CF_TURN_API_TOKEN: 'test-key-secret' };
+  const protectedEnv = { ...env, TURNSTILE_SECRET_KEY: 'test-captcha-secret' };
+  const request = (body?: unknown) => new Request('https://simmaster.example/api/turn-credentials', {
+    method: 'POST', body: JSON.stringify(body),
+  });
+  const check = (response: Response, status: number) => {
+    expect(response.status).toBe(status);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBe('*');
+  };
+
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('supports POST and OPTIONS only and never caches dynamic responses', async () => {
+    const preflight = await onRequestOptions();
+    check(preflight, 204);
+    expect(preflight.headers.get('Access-Control-Allow-Methods')).toBe('POST, OPTIONS');
+    const unsupported = await onRequest();
+    check(unsupported, 405);
+    expect(unsupported.headers.get('Allow')).toBe('POST, OPTIONS');
   });
 
-  it('sets Cache-Control: no-store on every dynamic response path (200, 204, 403, 405, 502, 503)', async () => {
-    const makePostReq = (body: unknown) =>
-      new Request('https://simmaster.example/api/turn-credentials', {
+  it('requires both bindings, without contacting the upstream when missing', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected request'));
+    for (const bindings of [{}, { ...env, CF_TURN_KEY_ID: ' ' }, { ...env, CF_TURN_API_TOKEN: '' }]) {
+      check(await onRequestPost({ request: request(), env: bindings }), 503);
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('requires a valid token if Turnstile is enabled and fails closed on verification errors', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ success: false }))
+      .mockResolvedValueOnce(new Response(null, { status: 500 }))
+      .mockRejectedValue(new Error('offline'));
+    const post = (turnstileToken?: string) => onRequestPost({
+      request: request({ turnstileToken }), env: protectedEnv,
+    });
+    check(await post(), 403);
+    expect(fetch).not.toHaveBeenCalled();
+    check(await post('invalid'), 403);
+    check(await post('token'), 502);
+    check(await post('token'), 502);
+    expect(fetch.mock.calls.every(([url]) => String(url).startsWith('https://challenges.cloudflare.com/'))).toBe(true);
+  });
+
+  it('shares one two-second request budget with optional Turnstile verification', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ success: true }))
+      .mockResolvedValueOnce(Response.json({
+        iceServers: [{ urls: 'turn:turn.cloudflare.com:3478', username: 'guest', credential: 'opaque' }],
+      }));
+    const req = request({ turnstileToken: 'test-token' });
+    req.headers.set('CF-Connecting-IP', '127.0.0.1');
+    check(await onRequestPost({ request: req, env: protectedEnv }), 200);
+    expect(timeout).toHaveBeenCalledExactlyOnceWith(2000);
+    const [[verifyUrl, verify], [, issue]] = fetch.mock.calls;
+    expect(verifyUrl).toBe('https://challenges.cloudflare.com/turnstile/v0/siteverify');
+    expect(Object.fromEntries(verify?.body as URLSearchParams)).toEqual({
+      secret: protectedEnv.TURNSTILE_SECRET_KEY, response: 'test-token', remoteip: '127.0.0.1',
+    });
+    expect(verify?.signal).toBeInstanceOf(AbortSignal);
+    expect(issue?.signal).toBe(verify?.signal);
+  });
+
+  it.each([
+    { input: undefined, customIdentifier: 'guest' },
+    { input: { playerId: 'pilot _01!' }, customIdentifier: 'pilot_01' },
+  ])('exchanges the key for one hour of opaque TURN credentials ($customIdentifier)', async ({ input, customIdentifier }) => {
+    const relay = {
+      username: 'cf-opaque-user',
+      credential: 'cf-opaque-cred',
+      urls: ['turn:turn.cloudflare.com:3478?transport=udp', 'turns:turn.cloudflare.com:443?transport=tcp'],
+    };
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+      iceServers: [
+        { urls: ['stun:stun.cloudflare.com:3478'] },
+        { ...relay, urls: [...relay.urls, 'stun:stun.cloudflare.com:3478', relay.urls[0]], extra: 'private' },
+        { ...relay, username: '' },
+      ],
+    }, { status: 201 }));
+    const start = Math.floor(Date.now() / 1000);
+    const result = await onRequestPost({ request: request(input), env });
+    check(result, 200);
+    expect(fetch).toHaveBeenCalledWith(
+      'https://rtc.live.cloudflare.com/v1/turn/keys/key%2F123/credentials/generate-ice-servers',
+      expect.objectContaining({
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-
-    // 204 CORS preflight
-    const resOptions = await onRequestOptions();
-    expect(resOptions.status).toBe(204);
-    expect(resOptions.headers.get('Cache-Control')).toBe('no-store');
-
-    // 405 unsupported method
-    const resMethod = await onRequest();
-    expect(resMethod.status).toBe(405);
-    expect(resMethod.headers.get('Cache-Control')).toBe('no-store');
-    expect(resMethod.headers.get('Allow')).toBe('POST, OPTIONS');
-
-    // 503 missing configuration
-    const resUnconfigured = await onRequestPost({ request: makePostReq({}), env: {} });
-    expect(resUnconfigured.status).toBe(503);
-    expect(resUnconfigured.headers.get('Cache-Control')).toBe('no-store');
-
-    // 403 missing Turnstile token
-    const resTurnstileReq = await onRequestPost({
-      request: makePostReq({ playerId: 'p1' }),
-      env: {
-        TURN_SHARED_SECRET: 'test-secret',
-        TURN_URLS: 'turn:turn.example.com:3478',
-        TURNSTILE_SECRET_KEY: 'ts-secret',
-      },
-    });
-    expect(resTurnstileReq.status).toBe(403);
-    expect(resTurnstileReq.headers.get('Cache-Control')).toBe('no-store');
-
-    // 403 failed Turnstile verification
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(JSON.stringify({ success: false }), { status: 200 }),
+        headers: { Authorization: 'Bearer test-key-secret', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ttl: 3600, customIdentifier }),
+        signal: expect.any(AbortSignal),
+      }),
     );
-    const resTurnstileFail = await onRequestPost({
-      request: makePostReq({ playerId: 'p1', turnstileToken: 'bad-token' }),
-      env: {
-        TURN_SHARED_SECRET: 'test-secret',
-        TURN_URLS: 'turn:turn.example.com:3478',
-        TURNSTILE_SECRET_KEY: 'ts-secret',
-      },
-    });
-    expect(resTurnstileFail.status).toBe(403);
-    expect(resTurnstileFail.headers.get('Cache-Control')).toBe('no-store');
+    const body = await result.json();
+    expect(body).toEqual({ iceServers: [relay], ttlSeconds: 3600, expiresAtUnixSec: expect.any(Number) });
+    expect(body.expiresAtUnixSec).toBeGreaterThanOrEqual(start + 3600);
+    expect(body.expiresAtUnixSec).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 3600);
+  });
 
-    // 502 Turnstile upstream error
-    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new Error('network error'));
-    const resTurnstileErr = await onRequestPost({
-      request: makePostReq({ playerId: 'p1', turnstileToken: 'tok' }),
-      env: {
-        TURN_SHARED_SECRET: 'test-secret',
-        TURN_URLS: 'turn:turn.example.com:3478',
-        TURNSTILE_SECRET_KEY: 'ts-secret',
-      },
-    });
-    expect(resTurnstileErr.status).toBe(502);
-    expect(resTurnstileErr.headers.get('Cache-Control')).toBe('no-store');
-
-    // 200 success
-    const resOk = await onRequestPost({
-      request: makePostReq({ playerId: 'pilot_01' }),
-      env: {
-        TURN_SHARED_SECRET: 'test-secret',
-        TURN_URLS: 'turn:turn.example.com:3478?transport=udp,turns:turn.example.com:5349?transport=tcp',
-      },
-    });
-    expect(resOk.status).toBe(200);
-    expect(resOk.headers.get('Cache-Control')).toBe('no-store');
-    const okBody = (await resOk.json()) as { iceServers: Array<{ urls: string[]; username: string; credential: string }> };
-    expect(okBody.iceServers[0].urls).toHaveLength(2);
-    expect(okBody.iceServers[0].username).toContain(':pilot_01');
-    expect(okBody.iceServers[0].credential.length).toBeGreaterThan(0);
+  it('returns no credentials or upstream details on failed or unusable responses', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('private', { status: 500 }))
+      .mockResolvedValueOnce(new Response('garbled'))
+      .mockResolvedValueOnce(Response.json({ iceServers: [{ urls: 'turn:host', username: 'no-password' }] }))
+      .mockRejectedValue(new Error('offline'));
+    for (let i = 0; i < 4; i++) {
+      const result = await onRequestPost({ request: request(), env });
+      check(result, 502);
+      expect(await result.json()).toEqual({ error: 'TURN_UPSTREAM_ERROR' });
+    }
   });
 });

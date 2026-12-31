@@ -8,7 +8,9 @@ import type { AssetLoadProgress, AssetManifest, IRenderBackend } from '@/contrac
 import { AssetManager } from '@/assets';
 import { IDENTITY_STORAGE_KEY, identityService } from '@/identity';
 import { LocalEngineClient } from '@/net';
-import { WebRtcRoomTransport } from '@/net/WebRtcRoomTransport';
+import { createRoomBus, flushBus } from '@/net/__tests__/roomBus';
+import { recoveryRoom } from '@/net/__tests__/roomRecoveryFixture';
+import { passwordHash } from '@/net/multiplayer/join';
 import type { InputAdapter } from '@/input';
 import type { ScenePrewarmOptions } from '@/render/ThreeJsRenderBackend';
 import { ArenaViewportController } from '../ArenaViewportController';
@@ -217,7 +219,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
         expect(JSON.parse(strFromU8(zip['state/asset-cache.json']))).toMatchObject({ ...summary, status: 'ok' });
         expect(strFromU8(zip['summary.md'])).toContain(empty ? '0 bundles · 0 files · 0 B' : '4 bundles · 4 files');
         expect(JSON.parse(strFromU8(zip['state/environment.json']))).toMatchObject({
-          protocolVersion: '0.13.0', manifestVersion: '0.13.0', webrtcPath: 'n/a',
+          protocolVersion: '0.13.0', manifestVersion: '0.13.0', connectionPath: 'n/a',
         });
       }
     } finally {
@@ -251,17 +253,17 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     }
   });
 
-  it('finishes a fast code join on the host arena when the checkpoint arrives during the first visual commit', async () => {
+  it('finishes a fast code join on the host arena when the map changes during the first visual commit', async () => {
     const { manager } = makeMockAssetManager(makeTestManifest());
     await manager.loadManifest();
     const runtime = new SimMasterRuntime({ assetManager: manager, enableWasmWorker: false, registerGlobalDiag: false });
     const roomCode = '612403';
     const provisional = {
-      ...runtime.multiplayer.getSnapshot(), roomCode, roomId: 'room_' + roomCode,
-      status: 'joining' as const, arenaId: 'rmul2027_3v3' as const,
+      ...runtime.multiplayer.getSnapshot(), roomCode,
+      status: 'connected' as const, arenaId: 'rmul2027_3v3' as const,
     };
     const authoritative = {
-      ...provisional, roomId: provisional.roomId + '_confirmed', status: 'connected' as const,
+      ...provisional,
       arenaId: 'rmuc2027_7v7' as const, format: '7V7', arenaEpoch: 5,
     };
     const snapshot = vi.spyOn(runtime.multiplayer, 'getSnapshot').mockReturnValue(provisional);
@@ -359,6 +361,7 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     expect(probeSpy).not.toHaveBeenCalled();
 
     // 4) Desktop download toast uses concise player-facing copy without raw internal dev paths
+    vi.spyOn(window, 'open').mockReturnValue(null);
     useAppStore.getState().commands.openDesktopDownload?.();
     const toasts = useAppStore.getState().toastNotifications;
     expect(toasts.some((t) => t.message.includes('SimMaster 桌面端'))).toBe(true);
@@ -1065,49 +1068,102 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
     manager.dispose();
   });
 
-  it('persists the verified owner and follows authority changes independently of navigation and seat changes', async () => {
+  it('saves only the verified JOIN inputs and personal view settings, and forgets the room on exit', async () => {
     const player = await identityService.createIdentity('Owner');
     const { manager } = makeMockAssetManager(makeTestManifest());
     const mockEngine = new LocalEngineClient({ clientKind: 'browser' });
     vi.spyOn(mockEngine, 'probeAndConnect').mockResolvedValue(null);
-    vi.spyOn(WebRtcRoomTransport.prototype, 'connect').mockResolvedValue();
     const runtime = new SimMasterRuntime({
-      assetManager: manager, localEngine: mockEngine, enableWasmWorker: false, registerGlobalDiag: false,
+      assetManager: manager, localEngine: mockEngine, network: createRoomBus(), enableWasmWorker: false, registerGlobalDiag: false,
     });
     runtime.subscribeArenaAssetsReady((arena, venue) => runtime.notifyArenaVisualReady(arena, venue));
     try {
       await runtime.bootstrap();
       const st = useAppStore.getState();
       const mp = runtime.multiplayer;
-      const room = await mp.hostRoom({
-        roomId: 'room_986201_live', roomCode: '986201', roomName: 'owner', arenaId: 'rmuc2027_7v7',
-        venueId: 'default_studio', broadcastInLobby: false, authorityEpoch: 4, metaRevision: 15, arenaEpoch: 3,
-        slotVehicles: { 7: 'tunnel_sentry' }, robotId: 3, profileId: 'wheel_leg',
+      const roomCode = '986201';
+      await mp.hostRoom({
+        roomCode, roomName: 'Room Private Name', arenaId: 'rmuc2027_7v7', password: 'secret-match-password',
+        venueId: 'default_studio', broadcastInLobby: false, robotId: 3, profileId: 'wheel_leg',
       });
       st.setScreen('arena');
       st.setPlayerSelection({ robotId: 3, team: 'red', profileId: 'wheel_leg' });
       st.setCameraMode(2);
-      // Hosting may commit the initial occupied seat before the view persists its state.
-      const revision = mp.getSnapshot().metaRevision;
-      expect(revision).toBeGreaterThanOrEqual(15);
+      const pwdHash = passwordHash(roomCode, 'secret-match-password');
       expect(loadPersistedSession()).toMatchObject({
-        wasRoomOwner: true, wasSoloOwner: true, roomCode: room.roomCode, roomId: room.roomId,
-        roomPlayerId: player.publicPlayerId, roomName: 'owner', hasPassword: false, rules: room.rules,
-        allowJoin: true, publicVisible: false, startingFormations: room.startingFormations,
-        slotVehicles: { 3: 'wheel_leg', 7: 'tunnel_sentry' }, selectedRobotId: 3, cameraMode: 2,
-        authorityEpoch: 4, metaRevision: revision, arenaEpoch: 3,
+        roomCode, pwdHash, cameraMode: 2, selectedRobotId: 0, selectedTeam: 'spectator',
       });
       mp.setRoomAccess({ allowJoin: false });
       mp.applyLobbyRules({ allowDebugMode: true });
       mp.bumpArenaEpoch(8);
-      expect(loadPersistedSession()).toMatchObject({
-        allowJoin: false, rules: { allowDebugMode: true }, arenaEpoch: 8, metaRevision: mp.getSnapshot().metaRevision,
-      });
+      const raw = window.sessionStorage.getItem(SESSION_STORAGE_KEY)!;
+      expect(raw).not.toContain(player.publicPlayerId);
+      expect(raw).not.toMatch(/Room Private Name|secret-match-password|slotVehicles|allowJoin|rules|epoch|metaRevision/i);
+      expect(window.localStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
       await mp.leaveRoom();
-      expect(loadPersistedSession()?.wasRoomOwner).toBeUndefined();
+      expect(loadPersistedSession()?.roomCode).toBeUndefined();
+      expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).not.toContain(pwdHash);
     } finally {
       await runtime.dispose();
       manager.dispose();
+      await identityService.clearIdentityAsync();
+    }
+  });
+
+  it.each([false, true])('reclaims the verified live seat on reload without issuing another seat request (delayed model %s)', async delayed => {
+    const room = await recoveryRoom([], 'reload');
+    const manifest = makeTestManifest();
+    const { manager } = makeMockAssetManager(manifest);
+    const engine = new LocalEngineClient({ clientKind: 'browser' });
+    vi.spyOn(engine, 'probeAndConnect').mockResolvedValue(null);
+    let runtime: SimMasterRuntime | undefined;
+    try {
+      const { publicPlayerId } = await identityService.createIdentity('Guest');
+      const previous = await room.client('Guest', identityService);
+      await previous.joinRoomByCode(room.code, { password: 'reload' });
+      expect(previous.selectSeat(103, 0).ok).toBe(true);
+      expect(room.host.setMemberAdmin(publicPlayerId, true)).toBe(true);
+      await flushBus();
+      const resume = previous.getResumeInfo()!;
+      await previous.dispose();
+      await flushBus();
+      await manager.loadBundlesWithDeps(['core', 'arena_rmuc2027_7v7', 'venue_default_studio']);
+      savePersistedSession({
+        schemaVersion: 2, appVersion: manifest.appVersion, manifestHash: computeManifestHash(manifest),
+        savedAtMs: Date.now(), hadCompletedInitialLoad: true, screen: 'arena',
+        arenaId: 'rmuc2027_7v7', venueId: 'default_studio', selectedProfileId: 'wheel_leg',
+        selectedTeam: 'spectator', selectedRobotId: 0, controlSource: 'direct', cameraMode: 2, ...resume,
+      });
+      runtime = new SimMasterRuntime({
+        assetManager: manager, localEngine: engine, network: room.bus, enableWasmWorker: false, registerGlobalDiag: false,
+      });
+      const mp = runtime.multiplayer;
+      const join = vi.spyOn(mp, 'joinRoomByCode');
+      const seat = vi.spyOn(mp, 'selectSeat');
+      const attach = runtime.session.setLocalPlayerSeat.bind(runtime.session);
+      const loadSeat = vi.spyOn(runtime.session, 'setLocalPlayerSeat');
+      let ready!: () => void;
+      const model = new Promise<void>(resolve => { ready = resolve; });
+      if (delayed) loadSeat.mockImplementation(async (...args) => { await model; return attach(...args); });
+      expect(runtime.session.getLocalRobotId()).toBe(0);
+      runtime.subscribeArenaAssetsReady((arena, venue) => runtime?.notifyArenaVisualReady(arena, venue));
+      await runtime.bootstrap();
+      await flushBus();
+      expect(join.mock.calls).toEqual([[room.code, { pwdHash: resume.pwdHash }]]);
+      await join.mock.results[0].value;
+      expect(loadSeat).toHaveBeenCalledOnce();
+      ready();
+      await loadSeat.mock.results[0].value;
+      expect(seat).not.toHaveBeenCalled();
+      expect(mp.getSnapshot().members.find(m => m.uid === publicPlayerId)).toMatchObject({ robotId: 103, isAdmin: true });
+      expect(useAppStore.getState()).toMatchObject({ selectedRobotId: 103, selectedTeam: 'blue', cameraMode: 2 });
+      expect(runtime.session.getLocalRobotId()).toBe(103);
+      expect(runtime.session.getCameraStateMachine().currentMode).toBe(2);
+      expect(loadPersistedSession()).toMatchObject({ ...resume, selectedRobotId: 0 });
+    } finally {
+      await runtime?.dispose();
+      manager.dispose();
+      await room.dispose();
       await identityService.clearIdentityAsync();
     }
   });

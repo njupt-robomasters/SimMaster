@@ -41,7 +41,7 @@ export async function loadScenario(run, id, ref, entry) {
   // Resolve SSR externals from the same installed web toolchain in both isolated runs.
   symlinkSync(realpathSync(join(repo, 'web', 'node_modules')), join(out, 'node_modules'), 'junction');
   const file = join(out, 'entry.ts');
-  writeFileSync(file, entry);
+  writeFileSync(file, typeof entry === 'function' ? entry(source) : entry);
   await build({
     configFile: false, root: join(repo, 'web'), publicDir: false, logLevel: 'error',
     resolve: { alias: { '@': source } },

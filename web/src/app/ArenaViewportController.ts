@@ -3,7 +3,7 @@ import { ViewportHandoff, type RenderProgress, type ViewportLayers } from './run
 import type { PreparedArena, PrewarmableBackend } from './runtime/prepareViewportBackend';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import {
-  type ArenaId, type CameraMode, type ControlSource, type HostMigrationSnapshot, type IRenderBackend,
+  type ArenaId, type CameraMode, type ControlSource, type IRenderBackend,
   type MatchSnapshot, type RenderBackendId, type RenderCameraPose, type RenderFrameState, type RenderQualityConfig, type RoomDirectoryEntry, type RoomMemberView,
   type SimPerformanceStats, type TeamSide, type Vec3Tuple, type VenueId,
 } from '@/contracts';
@@ -87,18 +87,14 @@ export function resolveRobotInputCapabilities(catalog: readonly RobotCatalogEntr
 export function deriveCanManageRoom(params: {
   currentRoom: RoomDirectoryEntry | null;
   roomMembers: readonly RoomMemberView[];
-  hostMigration: HostMigrationSnapshot | null;
+  hostUid: string | null;
   localPublicPlayerId: string | null | undefined;
 }): boolean {
   if (!params.currentRoom) return true;
   const selfId = params.localPublicPlayerId?.trim();
   if (!selfId) return false;
-  const selfMember = params.roomMembers.find((m) => m.publicPlayerId === selfId);
-  if (selfMember?.isAdmin) return true;
-  if (params.hostMigration?.actingHostPublicId && params.hostMigration.authorityEpoch > 0) {
-    return params.hostMigration.actingHostPublicId === selfId;
-  }
-  return Boolean(selfMember?.isActingHost || selfMember?.isOwner);
+  return params.roomMembers.some(m => m.uid === selfId && m.isOnline && m.isVerifiedIdentity &&
+    (selfId === params.hostUid || m.isAdmin));
 }
 
 export type ViewportVideoOrientation = 'normal' | 'reversed';
@@ -946,7 +942,7 @@ export class ArenaViewportController {
         this.videoOrientation,
       );
       this.handoff.draw(frameToRender);
-      this.models.afterFrame(`${st.currentRoom?.roomId ?? ''}|${st.arenaId}`, frameToRender.robots);
+      this.models.afterFrame(`${st.currentRoom?.roomCode ?? ''}|${st.arenaId}`, frameToRender.robots);
     }
 
     if (nowMs - this.lastUiSyncMs >= 40) {

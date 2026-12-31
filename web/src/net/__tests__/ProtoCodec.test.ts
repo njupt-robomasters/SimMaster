@@ -1,27 +1,35 @@
 import { describe, expect, it } from 'vitest';
+import { IdentityService } from '@/identity/IdentityService';
+import { passwordHash, signJoin, validateJoin } from '../multiplayer/join';
+import { ParticipantPresence } from '../multiplayer/ParticipantPresence';
 import {
   APP_VERSION,
   AmmoType,
-  HelloRejectCode,
-  JoinIntent, JoinRejectCode, MembershipEndCode,
+  JoinRejectCode, MembershipEndCode, SeatRejectCode, getProtoRoot,
   ProtoVersionMismatchError,
   RoomCommandKind,
   decodeEnvelope,
   encodeEnvelope,
   getChannelForEnvelope,
-  validateHelloReq,
-  validateHelloResp,
+
   type NetEnvelopePayload,
 } from '../ProtoCodec';
 
 describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
-  it('keeps password rotation on Ch3 field 13 and ignores retired plaintext credentials', () => {
-    const update = { updateConfig: { passwordRotation: { round: 2, sealedPassword: 's' } } };
-    const bytes = Uint8Array.of(0xba, 2, 7, 0x6a, 5, 8, 2, 0x32, 1, 0x73);
-    expect(Array.from(encodeEnvelope(update))).toEqual(Array.from(bytes));
-    expect(decodeEnvelope(bytes)).toMatchObject(update);
-    expect(getChannelForEnvelope(decodeEnvelope(bytes).payload)).toBe(3);
-    expect(decodeEnvelope(Uint8Array.of(0xba, 2, 3, 0x2a, 1, 0x73)).updateConfig).not.toHaveProperty('roomPassword');
+  it('scopes participant notices and sight updates to the six-digit room code', () => {
+    const root = getProtoRoot();
+    expect(root.lookupType('simmaster.ParticipantNotice').fields.roomCode.id).toBe(7);
+    expect(root.lookupType('simmaster.SightState').fields.roomCode.id).toBe(4);
+    const roomCode = '001122';
+    expect(decodeEnvelope(encodeEnvelope({ sightState: { roomCode } })).sightState?.roomCode).toBe(roomCode);
+    const notice = decodeEnvelope(encodeEnvelope({ presence: {
+      type: 'participant_presence', kind: 'lost', roomCode, authorityEpoch: 3, serial: 1,
+      uid: 'pilot', displayName: 'Pilot', robotId: 3, profileId: 'wheel_leg', joinSeq: 2,
+    } })).presence!;
+    const presence = new ParticipantPresence();
+    expect(presence.accept(notice, '123456', 3)).toBe(false);
+    expect(presence.accept(notice, roomCode, 3)).toBe(true);
+    expect(presence.accept(notice, roomCode, 3)).toBe(false);
   });
 
   it('preserves update intent and arena epoch presence, including explicit false and zero', () => {
@@ -97,102 +105,39 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     expect(decodeEnvelope(bytes)).toMatchObject(payload);
   });
 
-  it('matches the NAT reference vectors on Ch3, including a hello without a measurement', () => {
-    const vectors: [string, NetEnvelopePayload][] = [
-      ['0A0E0A06302E31332E304204636F6E65', { helloReq: { appVersion: APP_VERSION, natType: 'cone' } }],
-      ['5A0E520C82010973796D6D6574726963', { roomMeta: { members: [{ natType: 'symmetric' }] } }],
-      ['BA03090A07756E6B6E6F776E', { memberNetworkUpdate: { natType: 'unknown' } }],
-      ['0A080A06302E31332E30', { helloReq: { appVersion: APP_VERSION } }],
-      ['0A0B0A06302E31332E304A0152', { helloReq: { appVersion: APP_VERSION, resumeRoomId: 'R' } }],
-      ['0A0A0A06302E31332E305001', { helloReq: { appVersion: APP_VERSION, supportsPasswordProof: true } }],
-      ['0A0A0A06302E31332E305801', { helloReq: { appVersion: APP_VERSION, joinIntent: JoinIntent.EXPLICIT } }],
-      ['0A100A06302E31332E304A01525802620150', {
-        helloReq: { appVersion: APP_VERSION, resumeRoomId: 'R', joinIntent: JoinIntent.RELOAD, previousPeerId: 'P' },
-      }],
-      ['0A0A0A06302E31332E305803', { helloReq: { appVersion: APP_VERSION, joinIntent: JoinIntent.AUTOMATIC } }],
-      ['120C08011206302E31332E303001', {
-        helloResp: { accepted: true, serverAppVersion: APP_VERSION, joinIntent: JoinIntent.EXPLICIT },
-      }],
-      ['F202020804', { membershipEnded: { code: MembershipEndCode.SESSION_REPLACED } }],
-      ['9202020805', { joinRejected: { code: JoinRejectCode.ROOM_CHANGED } }],
-    ];
-    for (const [hex, payload] of vectors) {
-      const bytes = Uint8Array.from(hex.match(/../g)!, pair => parseInt(pair, 16));
-      expect(Array.from(encodeEnvelope(payload))).toEqual(Array.from(bytes));
-      const decoded = decodeEnvelope(bytes);
-      expect(decoded).toMatchObject(payload);
-      expect(getChannelForEnvelope(decoded.payload)).toBe(3);
-      if (payload.helloReq) expect(decoded.helloReq?.natType).toBe(payload.helloReq.natType);
+  it('binds the Ed25519 JOIN to both sessions and validates admission synchronously', async () => {
+    const identity = await new IdentityService().createIdentity('Pilot');
+    const room = { code: '012345', pwdHash: passwordHash('012345', '联机'), allow: true, kicked: false };
+    const join = signJoin(identity, room.pwdHash, room.code, 'host', 'guest');
+    const decoded = decodeEnvelope(encodeEnvelope({ join })).join!;
+    expect(Object.keys(decoded).sort()).toEqual(['appVersion', 'name', 'pubKey', 'pwdHash', 'sig']);
+    expect(decoded).toEqual(join);
+    expect(decoded.appVersion).toBe(APP_VERSION);
+    const check = (data = decoded, target = room, host = 'host', guest = 'guest', uid = identity.publicPlayerId) =>
+      validateJoin(data, uid, host, guest, target);
+    expect(check()).toBe(JoinRejectCode.NONE);
+    expect(check(join, room, 'other')).toBe(JoinRejectCode.INVALID_IDENTITY);
+    expect(check(join, room, 'host', 'other')).toBe(JoinRejectCode.INVALID_IDENTITY);
+    expect(check(join, room, 'host', 'guest', '1234-5678-9012')).toBe(JoinRejectCode.INVALID_IDENTITY);
+    expect(check(join, { ...room, code: '999999' })).toBe(JoinRejectCode.INVALID_IDENTITY);
+    expect(check({ ...join, sig: '!'.repeat(86) })).toBe(JoinRejectCode.INVALID_IDENTITY);
+    expect(check({ ...join, name: '' })).toBe(JoinRejectCode.INVALID_IDENTITY);
+    expect(check({ ...join, pwdHash: '' })).toBe(JoinRejectCode.WRONG_PASSWORD);
+    expect(check(join, { ...room, kicked: true })).toBe(JoinRejectCode.MEMBERSHIP_ENDED);
+    expect(check(join, { ...room, allow: false })).toBe(JoinRejectCode.ROOM_LOCKED);
+    expect(check({ ...join, appVersion: '9.9.9' })).toBe(JoinRejectCode.VERSION_MISMATCH);
+    expect(() => encodeEnvelope({ join: { ...join, appVersion: '9.9.9' } })).toThrow(ProtoVersionMismatchError);
+    expect(passwordHash(room.code)).toBe('');
+  });
+
+  it('welcomes with one coherent room snapshot without any local paths, passwords or credentials', () => {
+    const root = getProtoRoot();
+    for (const type of ['RoomMeta', 'RoomMember']) {
+      expect(Object.keys(root.lookupType('simmaster.' + type).fields).join(' ')).not.toMatch(/roomPassword|pwdHash|filePath|firmware|simConfig|secret|token|natType|address/i);
     }
-  });
-
-  it('rejects missing, mismatched and incomplete session intents even at the current version', () => {
-    const req = { appVersion: APP_VERSION };
-    const resp = { serverAppVersion: APP_VERSION, accepted: true };
-    expect(validateHelloReq(req)).toMatchObject({ ok: false, rejectCode: HelloRejectCode.APP_VERSION_MISMATCH });
-    expect(validateHelloResp(resp)).toMatchObject({ ok: false, errorCode: 'VERSION_REMOTE_OUTDATED' });
-    expect(validateHelloReq({ ...req, joinIntent: JoinIntent.RELOAD, previousPeerId: 'p' }).ok).toBe(false);
-    expect(validateHelloReq({ ...req, joinIntent: JoinIntent.RELOAD, resumeRoomId: 'r' }).ok).toBe(false);
-    expect(validateHelloReq({ ...req, joinIntent: JoinIntent.AUTOMATIC, previousPeerId: 'p' }).ok).toBe(false);
-    expect(validateHelloResp({ ...resp, joinIntent: JoinIntent.EXPLICIT }, JoinIntent.RELOAD).ok).toBe(false);
-    expect(validateHelloReq({ ...req, joinIntent: JoinIntent.RELOAD, previousPeerId: 'p', resumeRoomId: 'r' }).ok).toBe(true);
-  });
-
-  it('discards unknown classifications without dropping the rest of a handshake or roster', () => {
-    const invalid = 'untrusted' as never;
-    const hello = decodeEnvelope(encodeEnvelope({ helloReq: { appVersion: APP_VERSION, natType: invalid, joinIntent: JoinIntent.AUTOMATIC } }));
-    expect(hello.helloReq?.natType).toBeUndefined();
-    expect(validateHelloReq(hello.helloReq).ok).toBe(true);
-    const meta = decodeEnvelope(encodeEnvelope({ roomMeta: { members: [{ peerId: 'p', natType: invalid }] } }));
-    expect(meta.roomMeta?.members?.[0].peerId).toBe('p');
-    expect(meta.roomMeta?.members?.[0].natType).toBeUndefined();
-    expect(decodeEnvelope(encodeEnvelope({ memberNetworkUpdate: { natType: invalid } })).memberNetworkUpdate).toBeUndefined();
-  });
-
-  it('round-trips HelloReq and enforces strict APP_VERSION = 0.13.0 gate', () => {
-    const encoded = encodeEnvelope({
-      helloReq: {
-        appVersion: APP_VERSION,
-        accountId: 'sm1_a9f4c28e1b0d', joinIntent: JoinIntent.EXPLICIT,
-        displayName: 'Pilot Red-3',
-        authToken: 'tok-xyz',
-        platformKind: 'web',
-        platformId: 'cli_01',
-        roomCode: '482913',
-      },
-    });
-
-    const decoded = decodeEnvelope(encoded);
-    expect(decoded.payload).toBe('helloReq');
-    expect(decoded.helloReq?.appVersion).toBe('0.13.0');
-    expect(decoded.helloReq?.accountId).toBe('sm1_a9f4c28e1b0d');
-    expect(decoded.helloReq?.displayName).toBe('Pilot Red-3');
-    expect(decoded.helloReq?.roomCode).toBe('482913');
-    expect(validateHelloReq(decoded.helloReq).ok).toBe(true);
-
-    // Strict version gate throws on mismatch by default
-    expect(() =>
-      encodeEnvelope({
-        helloReq: { appVersion: '0.12.9', accountId: 'sm1_000000000000' },
-      })
-    ).toThrow(ProtoVersionMismatchError);
-
-    // Host validation rejects mismatched versions cleanly
-    const badWire = encodeEnvelope(
-      { helloReq: { appVersion: '0.12.9', accountId: 'sm1_000000000000' } },
-      { enforceVersionGate: false }
-    );
-    const badDecoded = decodeEnvelope(badWire);
-    const check = validateHelloReq(badDecoded.helloReq);
-    expect(check.ok).toBe(false);
-    expect(check.rejectCode).toBe(HelloRejectCode.APP_VERSION_MISMATCH);
-
-    expect(
-      validateHelloResp({ accepted: true, serverAppVersion: APP_VERSION, assignedPeerId: 'p1', joinIntent: JoinIntent.EXPLICIT }).ok
-    ).toBe(true);
-    expect(
-      validateHelloResp({ accepted: true, serverAppVersion: '0.12.0', assignedPeerId: 'p1' }).ok
-    ).toBe(false);
+    const welcome = { epoch: 3, roomMeta: { hostUid: 'h', ownerUid: 'o', roomCode: '001122', revision: 5 },
+      matchTick: { sequence: 9 }, props: [{ team: 1, device: 2, revision: 3 }] };
+    expect(decodeEnvelope(encodeEnvelope({ welcome })).welcome).toMatchObject(welcome);
   });
 
   it('round-trips MatchTick including robots, negative ammo debt, buffs, territories, and power rune', () => {
@@ -286,7 +231,6 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
           {
             robotId: 3,
             angles: [0.45, -0.12, 1.5],
-            profileId: 'standard_infantry',
           },
         ],
         ores: [
@@ -306,7 +250,7 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     expect(decoded.worldFrame?.serverTimeUs).toBe(9876543210);
     expect(decoded.worldFrame?.packedRobots).toBeInstanceOf(Uint8Array);
     expect(Array.from(decoded.worldFrame?.packedRobots ?? [])).toEqual(Array.from(packed));
-    expect(decoded.worldFrame?.joints?.[0].profileId).toBe('standard_infantry');
+    expect(decoded.worldFrame?.joints?.[0]).not.toHaveProperty('profileId');
     expect(decoded.worldFrame?.joints?.[0].angles?.[0]).toBeCloseTo(0.45, 5);
     expect(decoded.worldFrame?.ores?.[0].oreId).toBe(2001);
     expect(decoded.worldFrame?.ores?.[0].position?.z).toBeCloseTo(0.25, 5);
@@ -337,22 +281,31 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     expect(decoded.fireShot?.protectHeat).toBe(true);
   });
 
-  it('maps envelopes accurately to the 4 canonical WebRTC/LiteNetLib channels', () => {
+  it('matches the descriptor values of room commands and membership outcomes', () => {
+    const root = getProtoRoot();
+    expect(root.lookupEnum('simmaster.RoomCommand.Kind').values).toEqual(RoomCommandKind);
+    const prefixed = (prefix: string, codes: Record<string, number>) =>
+      Object.fromEntries(Object.entries(codes).map(([key, value]) => [prefix + key, value]));
+    expect(root.lookupEnum('simmaster.SeatRejectCode').values).toEqual(prefixed('SEAT_REJECT_', SeatRejectCode));
+    expect(root.lookupEnum('simmaster.MembershipEndCode').values).toEqual(prefixed('MEMBERSHIP_END_', MembershipEndCode));
+    expect(MembershipEndCode.SESSION_REPLACED).toBe(4);
+  });
+
+  it('maps envelopes to the four room transport channels', () => {
     expect(getChannelForEnvelope('clientFrame')).toBe(0);
     expect(getChannelForEnvelope('worldFrame')).toBe(0);
     expect(getChannelForEnvelope('matchTick')).toBe(1);
-    expect(getChannelForEnvelope('roomPing')).toBe(1);
     expect(getChannelForEnvelope('restingShots')).toBe(1);
     expect(getChannelForEnvelope('fireShot')).toBe(2);
     expect(getChannelForEnvelope('hitReport')).toBe(2);
-    expect(getChannelForEnvelope('helloReq')).toBe(3);
+    expect(getChannelForEnvelope('join')).toBe(3);
     expect(getChannelForEnvelope('roomMeta')).toBe(3);
     expect(getChannelForEnvelope('sightState')).toBe(3);
 
     const cmdWire = encodeEnvelope({
       roomCommand: {
         kind: RoomCommandKind.SELECT_VEHICLE,
-        targetPeerId: 'peer-1',
+        targetUid: 'peer-1',
         value: 3,
         text: 'hero_2027',
       },
@@ -360,12 +313,5 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     const cmdDecoded = decodeEnvelope(cmdWire);
     expect(cmdDecoded.roomCommand?.kind).toBe(RoomCommandKind.SELECT_VEHICLE);
     expect(cmdDecoded.roomCommand?.text).toBe('hero_2027');
-  });
-
-  it('keeps self-righting at field 4 and ignores reserved lobby rule 11 on Ch3', () => {
-    const current = Uint8Array.of(0xba, 0x02, 0x04, 0x12, 0x02, 0x20, 0x01);
-    const withReservedField = Uint8Array.of(0xba, 0x02, 0x06, 0x12, 0x04, 0x20, 0x01, 0x58, 0x01);
-    expect(encodeEnvelope({ updateConfig: { rules: { allowRobotUpright: true } } })).toEqual(current);
-    expect(decodeEnvelope(withReservedField).updateConfig?.rules).toEqual(decodeEnvelope(current).updateConfig?.rules);
   });
 });

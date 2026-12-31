@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LOBBY_RULES, createDefaultMatchFormations, type AssetManifest } from '@/contracts';
+import type { AssetManifest } from '@/contracts';
 import {
   BUILD_STAMP_STORAGE_KEY,
   clearBuildStamp,
@@ -163,26 +163,20 @@ function makePersistedState(
     controlSource: 'direct',
     cameraMode: 2,
     roomCode: '482916',
-    roomName: 'RMUC Scrim',
-    wasRoomOwner: false,
+    pwdHash: '',
     hadCompletedInitialLoad: true,
     ...overrides,
   };
 }
 
 describe('SessionPersistence & Zero-Splash Boot Restore', () => {
-  it('stores a complete owner recovery record and only carries permitted vehicle slots and settings', () => {
-    const state = makePersistedState(makeManifest(), {
-      roomId: 'room_482916_live', roomPlayerId: 'owner', hasPassword: true, wasRoomOwner: true, wasSoloOwner: false,
-      rules: { ...DEFAULT_LOBBY_RULES, allowExtraCameras: false }, startingFormations: createDefaultMatchFormations(),
-      allowJoin: false, publicVisible: false, slotVehicles: { 3: 'tunnel_sentry' },
-      authorityEpoch: 7, metaRevision: 11, arenaEpoch: 5,
-    });
+  it('accepts only a six-digit room code and a valid JOIN digest, without restoring local authority', () => {
+    const state = makePersistedState(makeManifest(), { pwdHash: 'a'.repeat(64) });
     expect(parsePersistedSession(JSON.stringify({
-      ...state, slotVehicles: { ...state.slotVehicles, 999: 'invalid' }, password: 'untrusted',
+      ...state, slotVehicles: { 3: 'tunnel_sentry' }, password: 'plaintext', epoch: 4, isAdmin: true,
     }))).toEqual(state);
-    for (const patch of [{ hasPassword: undefined }, { roomId: 'room_482916' }, { authorityEpoch: 0 },
-      { metaRevision: 1.5 }, { arenaEpoch: -1 }, { wasSoloOwner: undefined }, { rules: [] }]) {
+    for (const patch of [{ roomCode: '12345' }, { roomCode: '1234ab' }, { pwdHash: undefined },
+      { pwdHash: 'password' }, { pwdHash: 'g'.repeat(64) }]) {
       expect(parsePersistedSession(JSON.stringify({ ...state, ...patch }))).toBeNull();
     }
   });
@@ -396,7 +390,7 @@ describe('SessionPersistence & Zero-Splash Boot Restore', () => {
     expect(session.getItem(SESSION_STORAGE_KEY)).toBeTruthy();
     expect(local.getItem(SESSION_STORAGE_KEY)).toBeNull();
 
-    const saved = { ...stateArena, roomId: 'room_482916_live', roomPlayerId: 'player', lastRobotId: 3 };
+    const saved = { ...stateArena, lastRobotId: 3 };
     savePersistedSession(saved, { local, session });
     expect(local.getItem(RESUME_STORAGE_KEY)).toBeNull();
     expect(isReloadNavigation('reload')).toBe(true);

@@ -2,7 +2,6 @@ import type { RoomConnectionNotice } from '@/contracts/RoomRecovery';
 import { initialWebBackend } from '@/app/WebGpuRecovery';
 import { create } from 'zustand';
 import type { RobotParameters } from '@/sim/types';
-import { availableTurnMode } from '@/net/TurnCredentialResolver';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
 import {
   DEFAULT_LOBBY_RULES,
@@ -20,7 +19,6 @@ import {
   type EngineCapabilities,
   type EngineWelcomePayload,
   type GpuAdapterInfo,
-  type HostMigrationSnapshot,
   type LobbyRules,
   type LogLevel,
   type LogStorageStats,
@@ -40,7 +38,6 @@ import {
   type SensorsBridgeStatus,
   type SimPerformanceStats,
   type TeamSide,
-  type TurnConfig,
   type VenueId,
 } from '@/contracts';
 import {
@@ -78,7 +75,6 @@ import {
   DEFAULT_RELAYS,
   DEFAULT_ROBOTS,
   DEFAULT_SENSORS_STATUS,
-  DEFAULT_TURN_CONFIG,
   DEFAULT_VENUES,
   DEFAULT_VT13_STATE,
 } from './catalog';
@@ -235,11 +231,11 @@ export interface AppStoreState {
   currentRoom: RoomDirectoryEntry | null;
   roomMembers: RoomMemberView[];
   roomRobotParameters: Partial<RobotParameters> | null;
-  hostMigration: HostMigrationSnapshot | null;
+  hostUid: string | null;
+  ownerUid: string | null;
   roomConnectionNotice: RoomConnectionNotice | null;
   lobbyRules: LobbyRules;
   relays: RelayEndpointConfig[];
-  turnConfig: TurnConfig;
 
   // Controls, Audio & Diagnostics
   keyBindings: NativeKeyBindingsConfig;
@@ -267,7 +263,6 @@ export interface AppStoreState {
   openArenaEscModal: () => void;
   setCameraMode: (mode: CameraMode) => void;
   setBootDecision: (decision: BootRestoreDecision | null) => void;
-  setHostMigration: (migration: HostMigrationSnapshot | null) => void;
   enterMultiplayer: () => void;
   requestMultiplayerEntry: () => void;
   setPendingIdentityAction: (action: PendingIdentityAction | null) => void;
@@ -344,22 +339,14 @@ export interface AppStoreState {
   // Actions — Identity & Multiplayer
   setIdentity: (identity: PlayerIdentityRecord | null) => void;
   setRooms: (rooms: RoomDirectoryEntry[]) => void;
-  mergeRooms: (incoming: RoomDirectoryEntry[]) => void;
   setCurrentRoom: (room: RoomDirectoryEntry | null) => void;
   setRoomMembers: (members: RoomMemberView[]) => void;
   setLobbyRules: (rules: LobbyRules) => void;
   patchLobbyRules: (patch: Partial<LobbyRules>) => void;
   setRelays: (relays: RelayEndpointConfig[]) => void;
-  addRelay: (kind: 'mqtt' | 'nostr', url: string) => RelayEndpointConfig;
+  addRelay: (kind: 'mqtt', url: string) => RelayEndpointConfig;
   removeRelay: (id: string) => void;
   toggleRelay: (id: string) => void;
-  updateRelayProbe: (
-    id: string,
-    status: RelayEndpointConfig['status'],
-    latencyMs: number | null
-  ) => void;
-  setTurnConfig: (config: TurnConfig) => void;
-  patchTurnConfig: (patch: Partial<TurnConfig>) => void;
 
   // Actions — Controls, Audio, System & VT13
   setKeyBinding: (
@@ -500,15 +487,11 @@ export function createInitialDataState(hydrateFromStorage = false) {
     currentRoom: null as RoomDirectoryEntry | null,
     roomMembers: [] as RoomMemberView[],
     roomRobotParameters: null,
-    hostMigration: null as HostMigrationSnapshot | null,
+    hostUid: null,
+    ownerUid: null,
     roomConnectionNotice: null,
     lobbyRules: { ...DEFAULT_LOBBY_RULES },
     relays: DEFAULT_RELAYS.map((r) => ({ ...r })),
-    turnConfig: {
-      ...DEFAULT_TURN_CONFIG,
-      turnUrls: [...DEFAULT_TURN_CONFIG.turnUrls],
-      stunUrls: [...DEFAULT_TURN_CONFIG.stunUrls],
-    },
     keyBindings: savedPrefs?.keyBindings
       ? resolveHydratedKeyBindings(savedPrefs.keyBindings)
       : { ...NATIVE_KEY_BINDINGS },
@@ -521,13 +504,6 @@ export function createInitialDataState(hydrateFromStorage = false) {
     toastNotifications: [] as ToastItem[],
     commands: {} as AppCommandBus,
   };
-}
-
-function sortRooms(list: RoomDirectoryEntry[]): RoomDirectoryEntry[] {
-  return [...list].sort((a, b) => {
-    if (b.memberCount !== a.memberCount) return b.memberCount - a.memberCount;
-    return b.lastSeenMs - a.lastSeenMs;
-  });
 }
 
 function pickDefaultSeat(arenas: ArenaCatalogEntry[], arenaId: ArenaId, team: TeamSide): number {
@@ -702,7 +678,6 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     })),
   setCameraMode: (cameraMode) => set({ cameraMode }),
   setBootDecision: (bootDecision) => set({ bootDecision }),
-  setHostMigration: (hostMigration) => set({ hostMigration }),
 
   enterMultiplayer: () => {
     const state = get();
@@ -1141,21 +1116,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       };
     }),
 
-  setRooms: (rooms) => set({ rooms: sortRooms(rooms) }),
-
-  mergeRooms: (incoming) =>
-    set((s) => {
-      const map = new Map<string, RoomDirectoryEntry>();
-      for (const r of s.rooms) {
-        map.set(`${r.source}:${r.roomId}`, r);
-      }
-      for (const r of incoming) {
-        map.set(`${r.source}:${r.roomId}`, r);
-      }
-      return { rooms: sortRooms(Array.from(map.values())) };
-    }),
-
-  setCurrentRoom: (currentRoom) => set({ currentRoom }),
+  setRooms: (rooms) => set({
+    rooms: [...rooms].sort((a, b) => b.memberCount - a.memberCount || a.roomCode.localeCompare(b.roomCode)),
+  }),
+  setCurrentRoom: (currentRoom) => set(currentRoom
+    ? { currentRoom }
+    : { currentRoom: null, hostUid: null, ownerUid: null, roomMembers: [] }),
   setRoomMembers: (roomMembers) => set({ roomMembers }),
   setLobbyRules: (lobbyRules) => set({ lobbyRules }),
   patchLobbyRules: (patch) => set((s) => ({ lobbyRules: { ...s.lobbyRules, ...patch } })),
@@ -1165,48 +1131,21 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     get().commands.saveRelays?.(relays);
   },
 
-  addRelay: (kind, url) => {
-    const trimmed = url.trim();
+  addRelay: (kind, input) => {
+    const url = new URL(input).href;
+    const existing = get().relays.find(r => new URL(r.url).href === url);
+    if (existing) return existing;
     const entry: RelayEndpointConfig = {
       id: `${kind}-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       kind,
-      url: trimmed,
+      url,
       enabled: true,
-      latencyMs: null,
-      status: 'unknown',
     };
-    const next = [...get().relays, entry];
-    set({ relays: next });
-    get().commands.saveRelays?.(next);
+    get().setRelays([...get().relays, entry]);
     return entry;
   },
-
-  removeRelay: (id) => {
-    const next = get().relays.filter((r) => r.id !== id);
-    set({ relays: next });
-    get().commands.saveRelays?.(next);
-  },
-
-  toggleRelay: (id) => {
-    const next = get().relays.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r));
-    set({ relays: next });
-    get().commands.saveRelays?.(next);
-  },
-
-  updateRelayProbe: (id, status, latencyMs) =>
-    set((s) => ({
-      relays: s.relays.map((r) => (r.id === id ? { ...r, status, latencyMs } : r)),
-    })),
-
-  setTurnConfig: (turnConfig) => {
-    const next = { ...turnConfig, mode: availableTurnMode(turnConfig.mode) };
-    set({ turnConfig: next });
-    get().commands.saveTurnConfig?.(next);
-  },
-
-  patchTurnConfig: (patch) => {
-    get().setTurnConfig({ ...get().turnConfig, ...patch });
-  },
+  removeRelay: (id) => get().setRelays(get().relays.filter(r => r.id !== id)),
+  toggleRelay: (id) => get().setRelays(get().relays.map(r => r.id === id ? { ...r, enabled: !r.enabled } : r)),
 
   setKeyBinding: (action, code) => {
     const defaults: Partial<Record<keyof NativeKeyBindingsConfig, string>> = NATIVE_KEY_BINDINGS;

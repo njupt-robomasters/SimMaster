@@ -18,7 +18,7 @@ export type OfficialAuxPanelKind = 'tab' | 'tilde' | 'f12' | 'map';
 const MAP_HOLD_THRESHOLD_MS = 320;
 
 const BLOCKING_MODAL_SELECTOR =
-  '[data-keybind-capturing="true"], [data-identity-modal], [data-settings-overlay], [data-player-settings-panel], [data-settlement-overlay], [data-quick-graphics-popover], [data-quick-sim-popover], [data-mesh-topology-window], [data-room-popover]';
+  '[data-keybind-capturing="true"], [data-identity-modal], [data-settings-overlay], [data-player-settings-panel], [data-settlement-overlay], [data-quick-graphics-popover], [data-quick-sim-popover], [data-room-popover]';
 
 export interface OfficialAuxPanelsHostProps {
   snapshot: MatchSnapshot;

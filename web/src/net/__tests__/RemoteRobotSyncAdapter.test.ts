@@ -58,7 +58,9 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
   });
 
   it('Test 6: Decodes native 0.13.0 WorldFrame & ClientFrame robot poses + full articulated joint arrays for both wheel_leg and tunnel_sentry (including derived uwb_joint)', () => {
-    const adapter = new RemoteRobotSyncAdapter();
+    const adapter = new RemoteRobotSyncAdapter({
+      resolveProfileId: (id) => id === 107 ? 'tunnel_sentry' : 'wheel_leg',
+    });
 
     // Build wire-encoded 0.13.0 WorldFrame containing BOTH a wheel_leg (Red-3) and a tunnel_sentry (Blue-107)
     const wheelLegJoints: Record<string, number> = {
@@ -120,19 +122,22 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
     // Verify canonical 0.13.0 wire joint array lengths: syncJoints.length + 2
     expect(rawWorld.joints?.[0].angles).toHaveLength(8 + 2);
     expect(rawWorld.joints?.[1].angles).toHaveLength(12 + 2);
+    for (const joint of rawWorld.joints!) expect(joint).not.toHaveProperty('profileId');
 
     // Round-trip through full Proto3 NetEnvelope wire serialization!
     const wireBytes = encodeEnvelope({ worldFrame: rawWorld });
     const decodedEnv = decodeEnvelope(wireBytes);
     expect(decodedEnv.payload).toBe('worldFrame');
+    expect(decodedEnv.worldFrame?.joints?.[0]).not.toHaveProperty('profileId');
 
-    const ingested = adapter.ingestWorldFrame(decodedEnv.worldFrame!, 1000, 'webrtc', 'peer-host');
+    const ingested = adapter.ingestWorldFrame(decodedEnv.worldFrame!, 1000, 'peer-host');
     expect(ingested).toHaveLength(2);
 
     const red3 = adapter.getLatestRobotPose(3, 1000);
     expect(red3).not.toBeNull();
     expect(red3?.profileId).toBe('wheel_leg');
-    expect(red3?.source).toBe('webrtc');
+    expect(red3?.peerId).toBe('peer-host');
+    expect(adapter.getLatestWorldMeta()?.peerId).toBe('peer-host');
     expect(red3?.position.x).toBeCloseTo(4.25, 3);
     expect(red3?.position.y).toBeCloseTo(-1.5, 3);
     expect(red3?.gimbalWorldYawRad).toBeCloseTo(0.92, 5);
@@ -173,10 +178,10 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
     });
     const clientWire = encodeEnvelope({ clientFrame });
     const decodedClient = decodeEnvelope(clientWire);
+    expect(decodedClient.clientFrame).not.toHaveProperty('profileId');
     const ingestedClient = adapter.ingestClientFrame(
       decodedClient.clientFrame!,
       1050,
-      'webrtc',
       'peer-4'
     );
     expect(ingestedClient?.robotId).toBe(4);
@@ -184,8 +189,28 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
     expect(ingestedClient?.gimbalWorldYawRad).toBeCloseTo(0.5, 5);
   });
 
+  it('uses the latest seat layout for client and joint-only frames without transmitting profile IDs', () => {
+    const seats = new Map([[3, 'wheel_leg']]);
+    const adapter = new RemoteRobotSyncAdapter({ resolveProfileId: id => seats.get(id) });
+    const pose = { robotId: 3, position: { x: 0, y: 0, z: 0 }, orientation: { x: 0, y: 0, z: 0, w: 1 } };
+    const client = adapter.encodeLocalClientFrame({
+      ...pose, clientTick: 1, profileId: 'wheel_leg', joints: { left_hip_joint: 0.2 },
+    });
+    expect(client).not.toHaveProperty('profileId');
+    const first = adapter.ingestClientFrame(client, 1000)!;
+    expect(first.joints.left_hip_joint).toBeCloseTo(0.2);
+
+    seats.set(3, 'tunnel_sentry');
+    const { joints } = adapter.buildWorldFrame({ robots: [{ ...pose, profileId: 'tunnel_sentry', joints: { pitch1_joint: 0.4 } }] });
+    expect(joints?.[0]).not.toHaveProperty('profileId');
+    const [next] = adapter.ingestWorldFrame({ joints }, 1100);
+    expect(next.profileId).toBe('tunnel_sentry');
+    expect(next.joints.uwb_joint).toBeCloseTo(-0.4);
+    expect(next.joints).not.toHaveProperty('left_hip_joint');
+  });
+
   it('smoothly interpolates poses & joints and strictly clamps velocity extrapolation to <= 150 ms', () => {
-    const adapter = new RemoteRobotSyncAdapter();
+    const adapter = new RemoteRobotSyncAdapter({ resolveProfileId: () => 'tunnel_sentry' });
 
     // Frame 1 at t = 1000ms
     adapter.ingestClientFrame(
@@ -289,7 +314,6 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
 
     const metaWire = encodeEnvelope({
       roomMeta: {
-        roomId: 'room_999',
         roomName: 'Interop 7V7',
         roomCode: '112233',
         rules: {
@@ -330,5 +354,139 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
     expect(decodedProp.propOverride?.state?.outpostHp).toBe(900);
     const reEncodedProp = decodeEnvelope(encodeEnvelope({ propOverride: decodedProp.propOverride }));
     expect(reEncodedProp.propOverride?.state?.outpostHp).toBe(900);
+  });
+
+  it('keeps remote turret world yaw rock-steady (<0.005 rad) during 9 rad/s spinning top with 30 Hz pose and 10 Hz joints', () => {
+    for (const [profileId, robotId, yawJoint] of [
+      ['wheel_leg', 3, 'gimbal_yaw_joint'],
+      ['tunnel_sentry', 107, 'yaw1_joint'],
+    ] as const) {
+      const adapter = new RemoteRobotSyncAdapter({ resolveProfileId: () => profileId });
+      const omega = 9.0;
+      const targetWorldYaw = 0.75;
+      const quat = (yaw: number) => ({ x: 0, y: 0, z: Math.sin(yaw / 2), w: Math.cos(yaw / 2) });
+      const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+      let maxWorldErr = 0;
+      for (let frame = 0; frame < 30; frame++) {
+        const tMs = Math.round(frame * (1000 / 30));
+        const chassisYaw = wrap(omega * (tMs / 1000));
+        const relYaw = wrap(targetWorldYaw - chassisYaw);
+        const cf = adapter.encodeLocalClientFrame({
+          robotId,
+          profileId,
+          clientTick: frame + 1,
+          position: { x: 1, y: 0, z: 0.2 },
+          orientation: quat(chassisYaw),
+          angularVelocityZ: omega,
+          gimbalWorldYawRad: targetWorldYaw,
+          gimbalPitchRad: 0,
+          joints: { [yawJoint]: relYaw },
+          includeJoints: frame % 3 === 0,
+        });
+        adapter.ingestClientFrame(cf, tMs, 'pilot');
+
+        for (const sub of [0, 16]) {
+          const sampled = adapter.sampleRobot(robotId, tMs + sub)!;
+          const sampledChassis = 2 * Math.atan2(sampled.orientation.z, sampled.orientation.w);
+          const worldYaw = wrap(sampledChassis + sampled.joints[yawJoint]);
+          maxWorldErr = Math.max(maxWorldErr, Math.abs(wrap(worldYaw - targetWorldYaw)));
+        }
+      }
+      expect(maxWorldErr).toBeLessThan(0.005);
+
+      const wf = adapter.buildWorldFrameFromTracks({ includeJoints: true, nowMs: 1000 });
+      const peer = new RemoteRobotSyncAdapter({ resolveProfileId: () => profileId });
+      peer.ingestWorldFrame(wf, 1000, 'host');
+      const relayed = peer.getLatestRobotPose(robotId, 1000)!;
+      const relayedChassis = 2 * Math.atan2(relayed.orientation.z, relayed.orientation.w);
+      expect(Math.abs(wrap(relayedChassis + relayed.joints[yawJoint] - targetWorldYaw))).toBeLessThan(0.005);
+    }
+  });
+
+  it('keeps spinning-top chassis angular speed uniform without braking or reversing under heavy network jitter', () => {
+    const adapter = new RemoteRobotSyncAdapter({ resolveProfileId: () => 'wheel_leg' });
+    const omega = 9.0;
+    const targetWorldYaw = 0.5;
+    const quat = (yaw: number) => ({ x: 0, y: 0, z: Math.sin(yaw / 2), w: Math.cos(yaw / 2) });
+    const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+    // Realistic jittered arrival offsets (0..65ms late, including bursts after 80ms gap)
+    const jitters = [0, 5, 25, 55, 10, 0, 40, 65, 15, 5, 0, 30, 50, 8, 0, 20, 45, 5, 0, 12];
+    const packets = jitters.map((j, i) => {
+      const sendMs = i * (1000 / 30);
+      const chassisYaw = wrap(omega * (sendMs / 1000));
+      return {
+        recvMs: Math.round(sendMs + j),
+        frame: adapter.encodeLocalClientFrame({
+          robotId: 3, profileId: 'wheel_leg', clientTick: i + 1,
+          position: { x: 1, y: 0, z: 0.2 }, orientation: quat(chassisYaw),
+          angularVelocityZ: omega, gimbalWorldYawRad: targetWorldYaw, gimbalPitchRad: 0,
+          joints: { gimbal_yaw_joint: wrap(targetWorldYaw - chassisYaw) },
+          includeJoints: i % 3 === 0,
+        }),
+      };
+    });
+    packets.sort((a, b) => a.recvMs - b.recvMs);
+
+    let nextPkt = 0;
+    let prevYaw: number | null = null;
+    let minSpeed = Infinity, maxSpeed = -Infinity, maxTurretErr = 0;
+    for (let t = 0; t <= 620; t += 16) {
+      while (nextPkt < packets.length && packets[nextPkt].recvMs <= t) {
+        adapter.ingestClientFrame(packets[nextPkt].frame, packets[nextPkt].recvMs, 'pilot');
+        nextPkt++;
+      }
+      const s = adapter.sampleRobot(3, t);
+      if (!s) continue;
+      const yaw = 2 * Math.atan2(s.orientation.z, s.orientation.w);
+      const worldTurret = wrap(yaw + s.joints.gimbal_yaw_joint);
+      maxTurretErr = Math.max(maxTurretErr, Math.abs(wrap(worldTurret - targetWorldYaw)));
+      if (prevYaw !== null && t >= 48) {
+        const speed = wrap(yaw - prevYaw) / 0.016;
+        minSpeed = Math.min(minSpeed, speed);
+        maxSpeed = Math.max(maxSpeed, speed);
+      }
+      prevYaw = yaw;
+    }
+    expect(minSpeed).toBeGreaterThan(4.5);
+    expect(maxSpeed).toBeLessThan(14.0);
+    expect(maxTurretErr).toBeLessThan(0.01);
+
+    // Also verify default 12.5 rad/s spinning-top survives a 120ms packet blackout without braking or reversing.
+    const burst = new RemoteRobotSyncAdapter({ resolveProfileId: () => 'wheel_leg' });
+    const fastOmega = 12.5;
+    const arrivals = [0, 33, 67, 100, 220, 253, 287, 320, 353, 387];
+    const burstPkts = arrivals.map((ms, idx) => {
+      const yaw = wrap(fastOmega * (ms / 1000));
+      return {
+        recvMs: ms,
+        frame: burst.encodeLocalClientFrame({
+          robotId: 3, profileId: 'wheel_leg', clientTick: idx + 1,
+          position: { x: 0, y: 0, z: 0.2 }, orientation: quat(yaw),
+          angularVelocityZ: fastOmega, gimbalWorldYawRad: targetWorldYaw, gimbalPitchRad: 0,
+          joints: { gimbal_yaw_joint: wrap(targetWorldYaw - yaw) },
+          includeJoints: idx % 3 === 0,
+        }),
+      };
+    });
+    let idx = 0, lastYaw: number | null = null, fastMin = Infinity, fastMax = -Infinity;
+    for (let t = 0; t <= 420; t += 16) {
+      while (idx < burstPkts.length && burstPkts[idx].recvMs <= t) {
+        burst.ingestClientFrame(burstPkts[idx].frame, burstPkts[idx].recvMs, 'pilot');
+        idx++;
+      }
+      const s = burst.sampleRobot(3, t);
+      if (!s) continue;
+      const yaw = 2 * Math.atan2(s.orientation.z, s.orientation.w);
+      if (lastYaw !== null && t >= 48) {
+        const w = wrap(yaw - lastYaw) / 0.016;
+        fastMin = Math.min(fastMin, w);
+        fastMax = Math.max(fastMax, w);
+      }
+      lastYaw = yaw;
+    }
+    expect(fastMin).toBeGreaterThan(fastOmega * 0.6);
+    expect(fastMax).toBeLessThan(fastOmega * 1.4);
   });
 });

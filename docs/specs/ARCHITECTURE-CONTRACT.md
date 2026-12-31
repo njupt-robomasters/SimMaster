@@ -10,27 +10,91 @@
   - 蓝方：`101` 重装、`103/104` 步兵、`106` 空中、`107` 哨兵、`108` 飞镖、`109` 雷达、`110` 基地、`111` 前哨、`112` 能量机关
   - 动态道具：矿石 `2001~2099`、兑矿站 `2101~2104`
 
-## 2. 联机协议与通道分工（`proto/*.proto`，版本 `0.13.0`）
-- 沿用 5 份 Proto3 源文件（`common/room/match/combat/envelope.proto`），握手强校验 `app_version == "0.13.0"`；展示版本号与联机协议版本解耦。
-- MQTT 大厅使用 `simmaster/v1/lobby/rooms/<roomId>` 和 `simmaster/v1/lobby/query`，房间条目携带 `protocolVersion`。跨版本可见并提示升级。信令使用 `simmaster/v1/sig/<roomHash>/presence` 与同级 `peer/<peerId>`，哈希取 UTF-8 编码的 `simmaster-v1:<六位房间号>:<密码或空串>` 完整 SHA-256 小写十六进制。
-- 房间信令统一用纯 JS XChaCha20-Poly1305。密钥为 `SHA-256(UTF8(JSON.stringify(["simmaster:signal:aead:v1", roomCode.trim(), password])))`，与路由摘要分域。AAD 为逻辑话题 `presence` 或 `peer/<peerId>` 的 UTF-8 字节。线上负载为 `base64(24 字节随机 nonce || 密文 || 标签)`，明文为 `[timestampMs, innerJson]` 的 UTF-8 JSON。仅接收时差不超过 120 秒的认证包，按 `(from, id)` 跨适配器去重。无密码公开房的房号可见，需保密的房间应设置强密码。
-- MQTT / Nostr 传递同一信令，WebRTC 采用 Perfect Negotiation 与 Trickle ICE，同网通过 `host` 候选直连。禁用 mDNS 和内嵌局域网 Web 服。仅同步 `cone`、`symmetric` 或 `unknown` 及计数，探测地址留在本机。
-- 4 条 WebRTC DataChannel：
-  - `ch0-pose`：不可靠无序（`ordered: false, maxRetransmits: 0`），30 Hz 位姿 + 10 Hz 关节
-  - `ch1-state`：不可靠无序（`ordered: false, maxRetransmits: 0`），裁判 `MatchTick` / Ping / `RestingShots`
-  - `ch2-combat`：可靠无序（`ordered: false`），`FireShot` / `HitReport`
-  - `ch3-control`：可靠有序（`ordered: true`），握手、身份验签、房管、元数据、`RoomEvent`、`SightState`、在线成员口令轮换。口令由房主逐成员加密传递，房间元数据只带锁定状态
-- **权威收敛与本机慢速隔离**：房主维护全局权威实时时钟与单调 `(authorityEpoch, metaVersion, arenaEpoch)`；未完成握手成员严禁假冒房主或参与选举；各客户端独立驱动本机机器人并上报位姿，本机算力或 MCU 掉速仅放慢本车步进，严禁阻塞或拉慢全场。
-- **唯一可写房主**。按已验证名册中的身份计票，获严格多数且持有短租约者方可写入。名册变更需新旧多数确认，退票须有可验证的离房意图或权威移除。离线、超时、不可见均不减票。原房主仅保留候选优先与验签回归权，禁凭静默重建多人房。客机按权威代次过滤 `MatchTick` 与检查点的重复和旧序号。
-- **失联与冲突**。信令广播签名权威摘要。冲突立即锁定，全信令不可用满 2 秒亦按离线处理。失权时停发权威，冻结驾驶、开火、裁判时钟与房管操作，仍可查看设置和导出诊断。恢复需有效租约与权威快照。
-- 自建 TURN 的长期密钥仅限房主本机。向已验身份的客人定向下发一小时临时凭证并提前续签，客机仅在本次房间的 ICE 配置使用。
-- 管理员通过 `UpdateConfig.change_map` 区分主动选图和当前地图上的房规、参数更新。值为假时房主丢弃跨地图迟到的更新。道具指令携带 `PropOverrideCommand.arena_epoch`，接收端比对当前赛场代数。两个字段均为可选，缺失时按原语义处理。
+## 2. 联机协议与通道分工（`APP_VERSION = 0.13.0`）
+
+### 2.1 边界与替换点
+
+房间由客户端维护。联机只用公开协议哑管道和官方 TURN 凭证入口，禁止自建房间服务。上层仅依赖两个接口，构造时注入实现和事件回调。
+
+| 接口 | 契约 | 当前实现 | 预留实现 |
+| --- | --- | --- | --- |
+| [ILobbyDirectory](../../web/src/net/ILobbyDirectory.ts) | `startDiscovery(onRooms)`、`refreshNow()`、`publishRoom(entry \| null)`、`stop()` | `MqttLobbyDirectory` | `SteamLobbyDirectory` 对接 `ISteamMatchmaking` |
+| [IRoomTransport](../../web/src/net/IRoomTransport.ts) | `selfId`、`send(uid, ch, bytes)`、`disconnectPeer(uid)`、`getPeerLink(uid)`、`announceHost(epoch, ownerUid)`、`queryHost()`、`retryHost()`、`retrySignal()`、`close()` | `WebRtcMqttTransport` | `SteamRoomTransport` 对接 `ISteamNetworkingSockets` SDR |
+
+链路信息只含 `open`、`path` 和 `rttMs`。路径取值为 `lan`、`direct`、`relay`、`steam-sdr`、`connecting`。WebRTC 仅从 `getStats()` 的 `selectedCandidatePairId` 查两端候选与 `currentRoundTripTime × 1000`。统计采样不能刷新收包时间。
+
+### 2.2 三条 MQTT 话题
+
+| 发布路径 | 负载 |
+| --- | --- |
+| `simmaster/v1/lobby/query` | `{ id }` 查询公开房间 |
+| `simmaster/v1/lobby/<version>/<roomCode>` | 仅 `{ roomName, format, hasPassword, memberCount }`，赛制限 `7V7`、`3V3`、`1V1`、`LAB` |
+| `simmaster/v1/room/<version>/<roomCode>` | 下表五种明文 JSON 信令 |
+
+所有已订阅的 MQTT 节点并行发布。仅收到与本次订阅匹配的真实 SUBACK（`0x90` 且无 `0x80`）才就绪。按信令 `id` 去重。房号为六位数字，版本取联机协议版本，与展示用提交哈希无关。先验路径再读负载，异版负载解密、解析均为零字节。
+
+MQTT Keep Alive 为 12 秒。就绪后静默 1.5 秒发一次 `PINGREQ`，满 3 秒按半开连接处理，计入已过静默。若本机轮询长停，恢复时先探活并留出回包时间。节点各自按 0.5、1、2、4 秒退避，封顶 4 秒，就绪、网络恢复或手动重试时清零。
+
+公开房间在收到查询、目录变化时立即发布，并每 3 秒重发。目录按路径合并，收到同版空负载立即撤下对应房间，定期清理超过 `CONNECT_TIMEOUT_MS` 未更新的条目。
+
+大厅仅在主列表展示同版房间及在线人数。异版仅从路径读房号、版本，置于默认收起的「其他版本房间（N）」，无条目则隐藏，禁用加入。房号直连时，房主见异版路径至多每 500 ms 在本版路径回一次 `host`。客机见异版路径立即提示「房间版本 (vX.Y.Z) 与当前客户端 (v0.13.0) 不一致，无法加入」。不设总人数上限，席满仍可观战。
+
+### 2.3 五种信令与纯星型传输
+
+五种信令共用 `{ id, t, from, sid }`，`from` 为 UID，`sid` 为发送端会话盐。定向消息的 `id` 用 `目标sid/随机数` 区分同一 UID 的多个会话。信令没有口令、口令摘要、私钥或客户端时钟门禁。
+
+| `t` | 追加字段 | 行为 |
+| --- | --- | --- |
+| `who` | 无 | 客机查询房主 |
+| `host` | `epoch, ownerUid` | 房主每 3 秒、收到查询或接任时广播 |
+| `offer` | `to, epoch, sdp` | 仅客机发给房主。3 秒未收到应答，重发同一 SDP，不升代、不打断现有协商 |
+| `answer` | `to, epoch, sdp` | 仅房主应答客机，收到重复 `offer` 时重发原应答 |
+| `ice` | `to, epoch, candidates` | 两端边收集边发。收集完成或重发 `offer`、`answer` 时补发已收集的全部候选，空批跳过 |
+
+每台客机只连房主。大厅后台预取官方 `POST /api/turn-credentials`，Web 同源，桌面默认源 `https://simmaster.app`。仅 [Pages 函数](../../functions/api/turn-credentials.ts) 持有 `CF_TURN_KEY_ID` 和 `CF_TURN_API_TOKEN`，通过 Cloudflare Realtime 签发一小时凭证。客户端仅内存缓存，到 TTL 的 80% 后按需刷新。
+
+两端各自在新建 `RTCPeerConnection` 前取凭证，命中缓存即用，否则复用本机正在进行的预取，最多等 2 秒。将有效 TURN 和 STUN 一起交给原生 ICE，`iceTransportPolicy: 'all'`，优先直连。未启用、超时或失败均静默使用 STUN。等待期间关闭、重置或切换角色须取消旧协商。
+
+### 2.4 单往返入房与控制权
+
+四条通道全开后，客机立即在 DTLS 保护的 Ch3 发一次 `JOIN { appVersion, pubKey, name, pwdHash, sig }`。不传 UID。房主由公钥派生 12 位 UID，核对同一连接的 UID、版本、签名与口令摘要。
+
+- `pwdHash = SHA256(roomCode + ":" + password)`，无密码传空串。改密码不换话题、不打断在场成员。
+- `sig = Ed25519.sign(privKey, "join:" + roomCode + ":" + hostSid + ":" + guestSid)`。两个会话盐均绑定，验证无需对时。
+- 房主一次同步校验，成功回 `WELCOME { epoch, roomMeta, matchTick, props }`，失败回 `REJECT { code }` 并关闭该连接。仅通过验证的会话能发送房间指令或接任。
+- 同 UID 验签和验密成功后，旧端收 `END(REPLACED)` 并停重试，新端继承原席位、管理权与加入顺位。刷新只从本页 `sessionStorage` 取房号与摘要，复用同一条 JOIN。
+- `uid === hostUid` 才拥有房主权限。原房主 `ownerUid` 恢复或同页刷新后先接入代理，应用 `WELCOME`、完成进场且正常连通后自动发一次 `RECLAIM_HOST`。代理核验后回 `TRANSFER_HOST(flag=false)`，原房主以 `epoch + 1` 接任。主动移交用 `flag=true`，同时将 `ownerUid` 改为新房主。
+- 管理员不可踢房主或其他管理员，不得撤销管理员。切图意图由 `UpdateConfig.change_map` 标识，道具指令校验 `arena_epoch`。
+
+### 2.5 三个超时与交接
+
+所有房间超时由 [netConstants.ts](../../web/src/net/netConstants.ts) 导出，其他阈值均派生。按本地单调时间驱动纯状态机，见[毫秒验收表](conventions/net.md)。
+
+| 常数 | 判据 |
+| --- | --- |
+| `HOST_LOST_MS = 3000` | 静默前半程外推，满 1500 ms 黄条，满 3000 ms 且本机信令在线时第一顺位以 `epoch + 1` 接任。每后一位再等 1500 ms。本机长卡顿不计入静默，进场加载中禁止接任 |
+| `SIGNAL_OFFLINE_MS = 6000` | 所有节点均未就绪满 2000 ms 黄条，满 6000 ms 冻结并提示「无法连接信令服务器」，恢复自动解除。任何一个节点就绪即可继续 |
+| `CONNECT_TIMEOUT_MS = 10000` | 客机连接房主超时才提示「暂时无法连接房主」 |
+
+- 房主离房先在 Ch3 发 `LEAVE`。收到当前房主的 `LEAVE` 或明确远端关闭后，第一顺位立即接任。`onClose(uid, sid, graceful)` 仅在已连接的 Ch3 关闭且 PC 未处于 `failed` 或 `disconnected` 时传 `graceful=true`。传输失败立即查房重连，按正常静默计时。关房发送 `END(HOST_CLOSED)`，与移出、身份被替换同属终态。
+- 并发争主以高 `epoch` 优先，同代以顺位靠前者优先。与已认证房主正常通信时拒绝陌生 UID。孤立恢复时允许跟随更高代的陌生房主，凭 `WELCOME` 校验新代与名册。
+- 成员在线要求 Ch3 已开且距上次收包不足 3000 ms。新房主给其余原在线客机最多 3000 ms 重连宽限，期间保留在线状态和车辆轨迹。
+
+### 2.6 四通道与时钟
+
+| 通道 | 语义 | 数据 |
+| --- | --- | --- |
+| Ch0 | 不可靠无序 | 30 Hz 位姿，每第三帧带关节，高频帧不重复传车型字符串 |
+| Ch1 | 不可靠无序 | `MatchTick` 仅含在线或本局参战过的车辆，空闲 2 Hz、开赛或战斗 10 Hz。落地弹丸按包长分批 |
+| Ch2 | 可靠无序 | `FireShot`、`HitReport`。房主单点验弹量和热量，按 `(attackerId, shotId)` 去重，转发排除原发射者 |
+| Ch3 | 可靠有序 | 入房、房管、静态元数据、事件和电控自绘。已连接双方空闲 500 ms 时发 `HEARTBEAT`，接收时仅刷新活性。禁止将密码、本机路径写入 `RoomMeta`，禁重复大检查点与应用层分片 |
+
+帧循环以 `stepFrame` 为主，后台每 250 ms 低频兜底。房主控制全场时钟，各端独立推进本车。拒绝迟到的旧代次、旧修订与旧赛场帧，重连和切图保留合法席位并同步比赛、能量机关与 BGM 时钟。
 
 ## 3. 渲染抽象层（`IRenderBackend`）
 - 定义位置：`web/src/contracts/IRenderBackend.ts`。
 - 业务层仅提交纯数据 `RenderFrameState`（赛场/场馆 ID、主/副相机姿态、机器人位姿+关节+`LI01` 10 态灯条+血量/复活比例+点阵车号 `armorNumber`、场地道具权威状态、弹丸列表、画质/曝光配置、预览自瞄开关）。
 - 注册后端槽位：`three-webgpu`（自动回退 `three-webgl2`）、`render-shm`（浏览器和桌面均可热切原生光追渲染器，Web 经本地 WS 接收 SMVC H.264/HEVC 并用 WebCodecs 直绘，硬件能力不足时回退 BGRA8，Electron 通过 preload 读 SMFB，两端以 rAF 展示）、`wgpu-native`（预留）。
-- 机器人材质由资产绑定，Render Protocol v2 不传玩家材质覆盖。光追细节仅供原生后端。
 - 主画面与自瞄工业相机共用基础场景与画质底座，各自维护独立曝光与成像预设（工业相机跳过艺术泛光与 3D 调试指示器）。
 
 ## 4. 本地引擎通信协议（`SimMaster.Engine` WS，默认回环 `127.0.0.1:18740`）
@@ -61,4 +125,4 @@
 - **三层浏览器持久化架构**（全端统一单路径 `IndexedDB` + 轻量 `localStorage`，无 `CacheStorage` 双轨）：
   1. **永久身份层**（`simmaster-identity`：Ed25519 私钥 + 12 位 UID）：一键清缓存与版本升级硬豁免；
   2. **同步用户偏好层**（`simmaster.prefs.v1`：静音/音量、画质、语言、键位/灵敏度、3D 指示记忆）：同版 F5 须在音频与渲染初始化前 `t=0ms` 同步生效；
-  3. **会话与重连恢复层**（仅主标签页的 `sessionStorage`）：仅明确的同页刷新可恢复页面、房间与席位。关闭重开、复制标签、未知导航和历史返回均回首页。更新后清理不兼容旧态，保留身份、偏好和版本戳。密钥与房间口令不写入快照。
+  3. **会话与重连恢复层**使用本页 `sessionStorage`。同页刷新时仅凭 `roomCode` 和 `pwdHash` 重新入房，由房主按 UID 恢复席位。关闭重开、复制标签、未知导航和历史返回均回首页。更新后清理不兼容旧态，保留身份、偏好和版本戳。密钥与房间口令不写入快照。

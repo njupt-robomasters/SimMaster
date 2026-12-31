@@ -145,19 +145,12 @@ const SAMPLE_IDENTITY: PlayerIdentityRecord = {
 };
 
 const LOCKED_ROOM: RoomDirectoryEntry = {
-  roomId: 'room-locked-prefs',
+  protocolVersion: '0.13.0',
   roomCode: '778899',
   roomName: '密码测试房',
-  hostName: 'Host',
-  arenaId: 'rmuc2027_7v7',
-  venueId: 'default_studio',
   format: '7V7',
   memberCount: 2,
-  maxMembers: 14,
   hasPassword: true,
-  allowDirectControl: true,
-  source: 'webrtc-public',
-  lastSeenMs: 1_700_000_000_000,
 };
 
 beforeEach(() => {
@@ -621,13 +614,12 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
   it('keeps JoinPasswordModal open with inline error on wrong password, supports Enter/Escape/click-outside, and prevents duplicate lobby joins', async () => {
     useAppStore.getState().setIdentity(SAMPLE_IDENTITY);
     const fakeMp = {
-      joinDirectoryRoom: vi.fn().mockRejectedValue(new Error('JOIN_REJECTED_WRONG_PASSWORD')),
+      joinDirectoryRoom: vi.fn().mockRejectedValue(new Error('房间密码错误')),
     };
     registerRuntimeCommands({
       session: {} as never,
       assets: {} as never,
       multiplayer: fakeMp as never,
-      turnResolver: {} as never,
       engineBridge: {} as never,
       registerCustomPackage: vi.fn(),
       switchArenaPreview: vi.fn().mockResolvedValue(undefined),
@@ -672,7 +664,7 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
     let resolveJoin!: () => void;
     const pendingJoin = vi.fn(() => new Promise<void>((r) => { resolveJoin = r; }));
     useAppStore.getState().registerCommands({ joinRoom: pendingJoin });
-    useAppStore.getState().setRooms([{ ...LOCKED_ROOM, roomId: 'open-1', hasPassword: false }]);
+    useAppStore.getState().setRooms([{ ...LOCKED_ROOM, roomCode: '778898', hasPassword: false }]);
     const lobby = mount(
       React.createElement(LobbyRoomBrowserView, {
         copiedKey: null,
@@ -680,7 +672,7 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
         onRequestRoomPassword: () => {},
       }),
     );
-    const joinBtn = lobby.querySelector<HTMLButtonElement>('[data-lobby-join-room="open-1"]')!;
+    const joinBtn = lobby.querySelector<HTMLButtonElement>('[data-lobby-join-room="778898"]')!;
     act(() => {
       joinBtn.click();
       joinBtn.click();
@@ -694,9 +686,11 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
     expect(joinBtn.disabled).toBe(false);
 
     // Join rejection (locked room) emits 'warning', while critical network/transport failure emits 'error'
-    useAppStore.getState().clearToasts();
-    useAppStore.getState().registerCommands({
-      joinRoom: vi.fn().mockRejectedValue(new Error('JOIN_REJECTED_ROOM_LOCKED')),
+    act(() => {
+      useAppStore.getState().clearToasts();
+      useAppStore.getState().registerCommands({
+        joinRoom: vi.fn().mockRejectedValue(new Error('房间已关闭加入')),
+      });
     });
     await act(async () => {
       joinBtn.click();
@@ -705,9 +699,11 @@ describe('Task 2: Novice Mouse-Only UX P0/P1 Sweep', () => {
     });
     expect(useAppStore.getState().toastNotifications.at(-1)?.kind).toBe('warning');
 
-    useAppStore.getState().clearToasts();
-    useAppStore.getState().registerCommands({
-      joinRoom: vi.fn().mockRejectedValue(new Error('WebSocket disconnected')),
+    act(() => {
+      useAppStore.getState().clearToasts();
+      useAppStore.getState().registerCommands({
+        joinRoom: vi.fn().mockRejectedValue(new Error('WebSocket disconnected')),
+      });
     });
     await act(async () => {
       joinBtn.click();

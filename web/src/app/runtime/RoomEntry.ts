@@ -15,7 +15,9 @@ export function beginRoomEntry(manager: UnifiedMultiplayerManager) {
   let cancelled = false;
   let roomCode: string | null | undefined;
   const unsubscribe = useAppStore.subscribe(state => {
-    if (state.screen !== screen && state.screen === 'menu') cancelled = true;
+    if (cancelled || pending.get(manager) !== token || state.screen === screen || state.screen !== 'menu') return;
+    cancelled = true;
+    if (manager.getSnapshot().status === 'joining') void manager.leaveRoom();
   });
   return {
     accept(code: string | null | undefined) {

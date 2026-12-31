@@ -201,7 +201,7 @@ describe('One-Click Clear All Web Caches (Hard-Exempting Identity Private Key)',
     local.setItem('SIMMASTER_RESUME_V1', JSON.stringify({ roomCode: '123456' }));
     local.setItem('simmaster.log.level.v1', 'Debug');
     local.setItem('simmaster.relays.v1', '[]');
-    local.setItem('simmaster.turnConfig.v1', '{}');
+    local.setItem('simmaster.prefs.v1', '{}');
     local.setItem('simmaster.touchLayout', '{}');
     local.setItem('simmaster.language', 'en-US');
     session.setItem('SIMMASTER_SESSION_V2', JSON.stringify({ screen: 'arena' }));
@@ -254,6 +254,7 @@ describe('One-Click Clear All Web Caches (Hard-Exempting Identity Private Key)',
     expect(local.getItem('SIMMASTER_RESUME_V1')).toBeNull();
     expect(local.getItem('simmaster.log.level.v1')).toBeNull();
     expect(local.getItem('simmaster.relays.v1')).toBeNull();
+    expect(local.getItem('simmaster.prefs.v1')).toBeNull();
     expect(local.getItem('simmaster.language')).toBeNull();
     expect(session.getItem('SIMMASTER_SESSION_V2')).toBeNull();
     expect(result.removedLocalStorageKeys.length).toBe(7);
@@ -279,7 +280,7 @@ describe('One-Click Clear All Web Caches (Hard-Exempting Identity Private Key)',
     expect(vaultAfter?.publicPlayerId).toBe(created.publicPlayerId);
     expect(vaultAfter?.privateKeyB64).toBe(created.privateKeyB64);
 
-    // Reloaded fresh IdentityService reads exact same identity and still passes cryptographic auth!
+    // Re-import the reloaded backup to exercise key-pair and UID checks after cache clearing.
     const reloadedService = new IdentityService({
       storage: local,
       indexedDB: idb as unknown as IDBFactory,
@@ -291,9 +292,10 @@ describe('One-Click Clear All Web Caches (Hard-Exempting Identity Private Key)',
     expect(afterReload!.privateKeyB64).toBe(created.privateKeyB64);
     expect(parseIdentityBackup(afterReload!.identityCode).headerUid).toBe(created.publicPlayerId);
 
-    const challenge = reloadedService.createChallenge('post_cache_clear');
-    const signed = await reloadedService.signChallenge(afterReload!, challenge);
-    expect(await reloadedService.verifyChallengeSignature(signed, challenge.nonce)).toBe(true);
+    const restored = await new IdentityService({ storage: new InMemoryEnumerableStorage(), subtle: null })
+      .importIdentityPem(reloadedService.exportIdentityPem()!);
+    expect(restored.publicPlayerId).toBe(created.publicPlayerId);
+    expect(restored.privateKeyB64).toBe(created.privateKeyB64);
   });
 
   it('recovers identity from isolated simmaster-identity-vault if localStorage was wiped externally, and only deletes vault on explicit clearIdentityAsync()', async () => {

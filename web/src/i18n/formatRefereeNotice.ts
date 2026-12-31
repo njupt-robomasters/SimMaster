@@ -62,16 +62,19 @@ export function formatRefereeRobotLabel(robotId: number, en = false): string {
 }
 
 export function formatParticipantNotice(
-  member: { robotId: number; displayName: string; kind: 'lost' | 'restored' },
+  member: { robotId: number; displayName: string; kind: 'lost' | 'restored' | 'left' },
   language?: LanguagePreference,
 ): string {
   const en = isEnglish(language);
-  const label = formatRefereeRobotLabel(member.robotId, en);
+  const label = member.robotId > 0 ? formatRefereeRobotLabel(member.robotId, en) : '';
   const name = member.displayName.replace(/[\r\n]+/g, ' ').trim();
+  const who = label && name ? label + ' · ' + name : label || name;
   const action = member.kind === 'lost'
     ? (en ? 'disconnected' : '断开连接')
-    : (en ? 'reconnected' : '已恢复连接');
-  return (name ? label + ' · ' + name : label) + ' ' + action;
+    : member.kind === 'left'
+      ? (en ? 'left the room' : '已离开房间')
+      : (en ? 'reconnected' : '已恢复连接');
+  return who + ' ' + action;
 }
 
 function formatClock(seconds: number): string {

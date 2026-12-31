@@ -125,7 +125,7 @@ export function RoomMultiplayerSection({
               />
             </div>
             {canControlSession && currentRoom && (
-              <RoomPasswordEditor key={currentRoom.roomId} locked={currentRoom.hasPassword} onSave={onSavePassword} />
+              <RoomPasswordEditor key={currentRoom.roomCode} locked={currentRoom.hasPassword} onSave={onSavePassword} />
             )}
           </>
         )}

@@ -385,7 +385,7 @@ export function PlayerSettingsPanelView({
 
   const getSeatOccupant = (robotId: number) =>
     roomMembers.find(
-      (m) => m.isOnline && m.role === 0 && m.robotId === robotId && (!identity || m.publicPlayerId !== identity.publicPlayerId),
+      (m) => m.isOnline && m.role === 0 && m.robotId === robotId && (!identity || m.uid !== identity.publicPlayerId),
     );
 
   const activeSeatForPerf = loggedIn ? selectedRobotId : selectedSlotId;

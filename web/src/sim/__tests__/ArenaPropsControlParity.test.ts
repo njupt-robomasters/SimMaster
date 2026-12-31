@@ -6,7 +6,6 @@ import { DEFAULT_RENDER_QUALITY, MatchStage, type ExtendedDirectControlInput } f
 import { AssetManager } from '@/assets';
 import { buildMenuOrbitFrame } from '@/app/ArenaViewportController';
 import { registerRuntimeCommands } from '@/app/runtime/RuntimeCommandRegistrar';
-import { TurnCredentialResolver } from '@/net';
 import {
   PROP_GROUP_CROWN_RED,
   PropAssembly,
@@ -169,13 +168,11 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
     await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3);
 
     const assets = new AssetManager({ forceMemory: true });
-    const turnResolver = new TurnCredentialResolver();
 
     registerRuntimeCommands({
       session,
       assets,
       multiplayer: {} as never,
-      turnResolver,
       engineBridge: {
         wakeupLocalEngine: () => {},
         openDesktopDownload: () => {},

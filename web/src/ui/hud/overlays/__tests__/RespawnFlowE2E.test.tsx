@@ -1,18 +1,12 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatchStage, type PlayerActionKind } from '@/contracts';
 import type { AssetManager } from '@/assets';
-import { IdentityService, type StorageLike } from '@/identity/IdentityService';
-import {
-  LocalEngineClient,
-  MultiplayerSessionBridge,
-  TurnCredentialResolver,
-  UnifiedMultiplayerManager,
-  type BroadcastChannelConstructorLike,
-  type BroadcastChannelLike,
-} from '@/net';
+import { IdentityService } from '@/identity/IdentityService';
+import { LocalEngineClient, MultiplayerSessionBridge, UnifiedMultiplayerManager } from '@/net';
+import { createRoomBus, flushBus, MemoryStorage } from '@/net/__tests__/roomBus';
 import type { LocalEngineBridge } from '@/app/runtime/LocalEngineBridge';
 import { registerRuntimeCommands } from '@/app/runtime/RuntimeCommandRegistrar';
 import { WebLocalSession } from '@/sim/WebLocalSession';
@@ -24,54 +18,6 @@ import { SupplyExchangeModals } from '../SupplyExchangeModals';
 import type { SupplyModalMode } from '../../hudTypes';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-class MemoryStorage implements StorageLike {
-  private readonly map = new Map<string, string>();
-  getItem(k: string): string | null { return this.map.get(k) ?? null; }
-  setItem(k: string, v: string): void { this.map.set(k, v); }
-  removeItem(k: string): void { this.map.delete(k); }
-}
-
-function createMockBroadcastChannelHub(): BroadcastChannelConstructorLike {
-  const channelsByName = new Map<string, Set<MockBc>>();
-
-  class MockBc implements BroadcastChannelLike {
-    readonly name: string;
-    onmessage: ((ev: { data: unknown }) => void) | null = null;
-    private closed = false;
-
-    constructor(name: string) {
-      this.name = name;
-      let set = channelsByName.get(name);
-      if (!set) {
-        set = new Set();
-        channelsByName.set(name, set);
-      }
-      set.add(this);
-    }
-
-    postMessage(message: unknown): void {
-      if (this.closed) return;
-      const peers = Array.from(channelsByName.get(this.name) ?? []);
-      queueMicrotask(() => {
-        for (const peer of peers) {
-          if (peer === this || peer.closed) continue;
-          peer.onmessage?.({ data: message });
-        }
-      });
-    }
-
-    close(): void {
-      this.closed = true;
-      channelsByName.get(this.name)?.delete(this);
-    }
-  }
-
-  return MockBc;
-}
-
-const blockedWebRtcLoader = async () => null;
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const activeRoots: Array<{ root: Root; el: HTMLDivElement }> = [];
 
@@ -152,16 +98,13 @@ async function createSoloRuntimeHarness(robotId = 3) {
   const mp = new UnifiedMultiplayerManager({
     identityService: idSvc,
     localEngineClient: new LocalEngineClient(),
-    webrtcStrategyLoader: blockedWebRtcLoader,
-    enableBroadcastChannel: false,
-    hostMigrationConfig: { enableTimers: false },
+    network: createRoomBus(),
   });
 
   registerRuntimeCommands({
     session,
     assets: {} as AssetManager,
     multiplayer: mp,
-    turnResolver: new TurnCredentialResolver(),
     engineBridge: {} as LocalEngineBridge,
     registerCustomPackage: () => {},
     switchArenaPreview: async () => {},
@@ -193,6 +136,7 @@ describe('RespawnFlowE2E: Real UI + RuntimeCommandRegistrar + WebLocalSession + 
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     while (activeRoots.length > 0) {
       const { root, el } = activeRoots.pop()!;
       act(() => {
@@ -458,30 +402,17 @@ describe('RespawnFlowE2E: Real UI + RuntimeCommandRegistrar + WebLocalSession + 
   });
 
   it('Scenario 7 (Multiplayer Host + Guest): Guest clicks 买活 & 免费复活 -> routes PlayerActionReq to Host -> authoritative MatchTick dismisses Guest RespawnCardModal & revives robot on BOTH', async () => {
-    const MockBc = createMockBroadcastChannelHub();
+    const network = createRoomBus();
     const hostIdSvc = new IdentityService({ storage: new MemoryStorage() });
     await hostIdSvc.createIdentity('RespawnHost');
     const guestIdSvc = new IdentityService({ storage: new MemoryStorage() });
     await guestIdSvc.createIdentity('RespawnGuest');
 
-    const hostMgr = new UnifiedMultiplayerManager({
-      identityService: hostIdSvc,
-      localEngineClient: new LocalEngineClient(),
-      webrtcStrategyLoader: blockedWebRtcLoader,
-      enableBroadcastChannel: true,
-      broadcastChannelName: 'simmaster-test-mp-respawn-e2e',
-      BroadcastChannelImpl: MockBc,
-      hostMigrationConfig: { enableTimers: false },
+    const manager = (identityService: IdentityService) => new UnifiedMultiplayerManager({
+      identityService, localEngineClient: new LocalEngineClient(), network,
     });
-    const guestMgr = new UnifiedMultiplayerManager({
-      identityService: guestIdSvc,
-      localEngineClient: new LocalEngineClient(),
-      webrtcStrategyLoader: blockedWebRtcLoader,
-      enableBroadcastChannel: true,
-      broadcastChannelName: 'simmaster-test-mp-respawn-e2e',
-      BroadcastChannelImpl: MockBc,
-      hostMigrationConfig: { enableTimers: false },
-    });
+    const hostMgr = manager(hostIdSvc);
+    const guestMgr = manager(guestIdSvc);
 
     const hostSession = new WebLocalSession({
       enableWasmWorker: false,
@@ -520,24 +451,22 @@ describe('RespawnFlowE2E: Real UI + RuntimeCommandRegistrar + WebLocalSession + 
       roomName: 'Respawn E2E 7V7',
       arenaId: 'rmuc2027_7v7',
       venueId: 'default_studio',
-      format: '7V7',
       roomCode: '848484',
       broadcastInLobby: false,
       role: 0,
       robotId: 3,
     });
     await guestMgr.joinRoomByCode('848484');
-    await wait(90);
+    await flushBus();
 
     // Guest selects Blue 3 (#103) and binds real RuntimeCommandRegistrar to Guest's store!
     expect(guestMgr.selectSeat(103, 0, 'wheel_leg').ok).toBe(true);
-    await wait(60);
+    await flushBus();
 
     registerRuntimeCommands({
       session: guestSession,
       assets: {} as AssetManager,
       multiplayer: guestMgr,
-      turnResolver: new TurnCredentialResolver(),
       engineBridge: {} as LocalEngineBridge,
       registerCustomPackage: () => {},
       switchArenaPreview: async () => {},
@@ -558,7 +487,7 @@ describe('RespawnFlowE2E: Real UI + RuntimeCommandRegistrar + WebLocalSession + 
     hostSession.applyRefereeCommand('start-running');
     hostSession.applyRefereeCommand('set_hp', 103, 0);
     hostBridge.pumpNow(Date.now(), true);
-    await wait(70);
+    await flushBus();
 
     expect(useAppStore.getState().matchSnapshot?.stage).toBe(MatchStage.InProgress);
     expect(useAppStore.getState().matchSnapshot?.robots.find((r) => r.robotId === 103)?.isAlive).toBe(false);
@@ -570,7 +499,7 @@ describe('RespawnFlowE2E: Real UI + RuntimeCommandRegistrar + WebLocalSession + 
     expect(buyBtn).not.toBeNull();
     expect(buyBtn!.disabled).toBe(false);
     clickBtn(buyBtn);
-    await wait(80);
+    await flushBus();
 
     expect(container.querySelector('[data-hud-modal="respawn-card"]')).toBeNull();
     expect(hostSession.getLatestMatchSnapshot().blueGold).toBeLessThan(blueGoldBefore);
@@ -585,14 +514,14 @@ describe('RespawnFlowE2E: Real UI + RuntimeCommandRegistrar + WebLocalSession + 
     hostSession.getRefereeEngine().advance(remSec + 0.1);
     hostSession.applyAuthoritativeMatchTick(null);
     hostBridge.pumpNow(Date.now() + 200, true);
-    await wait(80);
+    await flushBus();
 
     expect(container.querySelector('[data-hud-modal="respawn-card"]')).not.toBeNull();
     const freeBtn = container.querySelector<HTMLButtonElement>('[data-respawn-free-btn]');
     expect(freeBtn).not.toBeNull();
     expect(freeBtn!.disabled).toBe(false);
     clickBtn(freeBtn);
-    await wait(80);
+    await flushBus();
 
     expect(container.querySelector('[data-hud-modal="respawn-card"]')).toBeNull();
     expect(hostSession.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)?.isAlive).toBe(true);
@@ -601,11 +530,11 @@ describe('RespawnFlowE2E: Real UI + RuntimeCommandRegistrar + WebLocalSession + 
     // 7c. Non-match Standby: Host resets -> Guest logs out to Spectator -> Host & Guest both mark #103 未参战 (hasParticipated=false)
     hostSession.applyRefereeCommand('reset');
     hostBridge.pumpNow(Date.now() + 400, true);
-    await wait(70);
+    await flushBus();
     await act(async () => {
       await useAppStore.getState().commands.selectSeat?.(0, 1);
     });
-    await wait(90);
+    await flushBus();
 
     const hostRobot103 = hostSession.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)!;
     const guestRobot103 = guestSession.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)!;
@@ -642,6 +571,8 @@ describe('RespawnFlowE2E: Real UI + RuntimeCommandRegistrar + WebLocalSession + 
     });
     expect(container.querySelector('[data-hud-modal="respawn-card"]')).toBeNull();
 
+    // jsdom has no canvas implementation. Exercise the real overlay actions in its no-context path.
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
     const SettlementHarness = () => {
       const snap = useAppStore((s) => s.matchSnapshot);
       if (!snap) return null;

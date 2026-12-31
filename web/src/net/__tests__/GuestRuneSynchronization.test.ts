@@ -5,7 +5,9 @@ import { TWO_PI, wrapAngleRad } from '@/sim/math3d';
 import { runeMotionAngleAt } from '@/sim/types';
 import { RuneStage } from '@/sim/referee/RuleSet2027';
 import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
-import type { MatchTickMsg } from '../ProtoCodec';
+import { HOST_LOST_MS } from '../netConstants';
+import { decodeEnvelope, encodeEnvelope, type MatchTickMsg } from '../ProtoCodec';
+import { flushBus } from './roomBus';
 import { recoveryRoom } from './roomRecoveryFixture';
 
 function sample(sequence: number, angle: number, direction: number, time: number, resetSequence = 1): MatchTickMsg {
@@ -47,13 +49,11 @@ describe('Guest rune phase', () => {
     }
   });
 
-  it('keeps a large accelerating rune smooth through lost, reordered 12–260 ms packets and 5-second-old checkpoints', async () => {
-    const room = await recoveryRoom(undefined, ['viewer']);
+  it('keeps a large accelerating rune smooth through lost, reordered 12–260 ms packets and 5-second-old WELCOME frames', async () => {
+    const room = await recoveryRoom(['viewer']);
     const guest = room.guests[0];
     const session = new WebLocalSession({ enableWasmWorker: false, initialRobotId: 0 });
     const bridge = new MultiplayerSessionBridge(guest, session, { enableFallbackTimer: false });
-    const direct = vi.spyOn(guest, 'onMatchTick');
-    const reliable = vi.spyOn(guest, 'onAuthoritativeCheckpoint');
     const motion = { angle: 2.95, direction: -1, amplitude: 0.95, frequency: 1.94, time: 0 };
     const angleAt = (time: number) => (runeMotionAngleAt(motion, time) + 10 * TWO_PI) % TWO_PI;
     const create = (sequence: number): MatchTickMsg => {
@@ -69,16 +69,20 @@ describe('Guest rune phase', () => {
     const angle = () => session.getLatestRenderFrame().props.powerRuneAngleRad;
     try {
       bridge.start();
-      const tick = direct.mock.calls[0][0];
-      const checkpoint = reliable.mock.calls[0][0];
-      const cp = guest.getHostMigrationController().getLatestCheckpoint()!;
+      const from = room.host.getSelfPeerId();
+      const to = guest.getSelfPeerId();
+      const initial = room.bus.sentWire.filter(packet => packet.ch === 3)
+        .map(packet => decodeEnvelope(packet.bytes).welcome).find(Boolean)!;
+      const tick = (matchTick: MatchTickMsg) => room.bus.inject(from, to, 1, encodeEnvelope({ matchTick }));
+      const welcome = (matchTick: MatchTickMsg) =>
+        room.bus.inject(from, to, 3, encodeEnvelope({ welcome: { ...initial, matchTick } }));
       const queue = [];
       for (let n = 2; n <= 160; ++n) {
-        if (n % 11 !== 0) queue.push({ seq: n, at: (n - 1) * 100 + [12, 260, 36, 18, 160, 248][n % 6], checkpoint: false });
-        if (n % 50 === 0) queue.push({ seq: n, at: (n - 1) * 100 + 5000, checkpoint: true });
+        if (n % 11 !== 0) queue.push({ seq: n, at: (n - 1) * 100 + [12, 260, 36, 18, 160, 248][n % 6], welcome: false });
+        if (n % 50 === 0) queue.push({ seq: n, at: (n - 1) * 100 + 5000, welcome: true });
       }
       queue.sort((a, b) => a.at - b.at);
-      tick(create(1), 'host');
+      tick(create(1));
       let newest = 1;
       let previous = angle();
       for (let frame = 1; frame <= 480; ++frame) {
@@ -88,8 +92,8 @@ describe('Guest rune phase', () => {
           const packet = queue.shift()!;
           const before = angle();
           const payload = create(packet.seq);
-          if (packet.checkpoint) checkpoint({ ...cp, matchTick: payload }, payload);
-          else tick(payload, 'host');
+          if (packet.welcome) welcome(payload);
+          else tick(payload);
           newest = Math.max(newest, packet.seq);
           expect(session.getLatestMatchSnapshot().sequence).toBe(newest);
           expect(angle()).toBe(before);
@@ -131,9 +135,34 @@ describe('Guest rune phase', () => {
     }
   });
 
+  it('applies a paused WELCOME before any Ch1 samples when already in the arena', async () => {
+    const room = await recoveryRoom([]);
+    const guest = await room.client('late observer');
+    const session = new WebLocalSession({ enableWasmWorker: false, initialRobotId: 0 });
+    const bridge = new MultiplayerSessionBridge(guest, session, { enableFallbackTimer: false });
+    try {
+      bridge.start();
+      room.host.publishAuthoritativeMatchTick({
+        ...sample(7, 2.5, 1, 5, room.host.getArenaEpoch()),
+        stage: MatchStage.Paused, pausedFromPhase: MatchStage.InProgress,
+        elapsed: 83.25, phaseRemainingSeconds: 336.75, redScore: 7,
+      });
+      await guest.joinRoomByCode(room.code);
+      expect(room.bus.sentWire.filter(packet => packet.ch === 1)).toHaveLength(0);
+      expect(session.getLatestRenderFrame().props.powerRuneAngleRad).toBeCloseTo(2.5, 5);
+      expect(session.getRefereeEngine().getSnapshot()).toMatchObject({
+        stage: MatchStage.Paused, elapsedSeconds: 83.25, phaseRemainingSeconds: 336.75, redScore: 7,
+      });
+    } finally {
+      bridge.stop();
+      session.dispose();
+      await room.dispose();
+    }
+  });
+
   it('replays the freshest accepted paused frame after late arena load, never after a reset', async () => {
-    const room = await recoveryRoom(undefined, ['pilot']);
-    const guest = room.guests[0];
+    const room = await recoveryRoom([]);
+    const guest = await room.client('pilot');
     const session = new WebLocalSession({ enableWasmWorker: false });
     const bridge = new MultiplayerSessionBridge(guest, session, { enableFallbackTimer: false });
     try {
@@ -144,12 +173,11 @@ describe('Guest rune phase', () => {
         elapsed: 83.25, phaseRemainingSeconds: 336.75, redScore: sequence,
       });
       publish(10, 1);
-      room.host.getHostMigrationController().broadcastCheckpoint();
-      const checkpoint = () => guest.getHostMigrationController().getLatestCheckpoint()?.matchTick;
-      await vi.waitFor(() => expect(checkpoint()?.redScore).toBe(10));
+      await guest.joinRoomByCode(room.code);
+      expect(guest.getAcceptedMatchTick()?.redScore).toBe(10);
       publish(11, 2);
-      await vi.waitFor(() => expect(guest.getAcceptedMatchTick()?.redScore).toBe(11));
-      expect(checkpoint()?.redScore).toBe(10);
+      await flushBus();
+      expect(guest.getAcceptedMatchTick()?.redScore).toBe(11);
       bridge.start();
       const enter = () => session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 0, 3,
         { minResetSequence: guest.getArenaEpoch() });
@@ -169,33 +197,70 @@ describe('Guest rune phase', () => {
     }
   });
 
-  it('uses one cursor for Ch1 ticks and late Ch3 checkpoints, scoped to the reset and authority epochs', async () => {
-    const room = await recoveryRoom(undefined, ['pilot']);
+  it('resumes the deputy rune immediately even when the isolated owner published more ticks', async () => {
+    const room = await recoveryRoom(['pilot']);
+    const { host, guests: [deputy], bus, step } = room;
+    const uid = host.getSelfPeerId();
+    const reset = host.getArenaEpoch();
+    try {
+      host.publishAuthoritativeMatchTick(sample(10, 1, 1, 1, reset));
+      await flushBus();
+      expect(deputy.getAcceptedMatchTick()?.sequence).toBe(10);
+      bus.silence(uid, true);
+      host.publishAuthoritativeMatchTick(sample(40, 4, 1, 4, reset));
+      step(HOST_LOST_MS, deputy);
+      await flushBus();
+      expect(deputy.getSnapshot().isHost).toBe(true);
+      deputy.publishAuthoritativeMatchTick(sample(11, 1.1, 1, 1.1, reset));
+      bus.silence(uid, false);
+      bus.announce();
+      await flushBus();
+      expect(host.getSnapshot()).toMatchObject({ epoch: 2, status: 'connected', isHost: false });
+      expect(host.getAcceptedMatchTick()?.sequence).toBe(11);
+      expect(host.getAcceptedMatchTick()?.rune?.angle).toBeCloseTo(1.1, 6);
+      step(16, host);
+      await flushBus();
+      expect(host.getSnapshot()).toMatchObject({ epoch: 3, isHost: true });
+      expect(host.getAcceptedMatchTick()?.rune?.angle).toBeCloseTo(1.1, 6);
+      host.publishAuthoritativeMatchTick(sample(12, 1.2, 1, 1.2, reset));
+      await flushBus();
+      expect(deputy.getAcceptedMatchTick()?.rune?.angle).toBeCloseTo(1.2, 6);
+    } finally {
+      await room.dispose();
+    }
+  });
+
+  it('uses one cursor for Ch1 ticks and late Ch3 WELCOME frames, scoped to the reset and authority epochs', async () => {
+    const room = await recoveryRoom(['pilot']);
     const guest = room.guests[0];
     const session = new WebLocalSession({ enableWasmWorker: false });
     const bridge = new MultiplayerSessionBridge(guest, session, { enableFallbackTimer: false });
     const direct = vi.spyOn(guest, 'onMatchTick');
-    const reliable = vi.spyOn(guest, 'onAuthoritativeCheckpoint');
+    const reliable = vi.spyOn(guest, 'onWelcome');
     try {
       bridge.start();
       const tick = direct.mock.calls[0][0];
-      const checkpoint = reliable.mock.calls[0][0];
-      const cp = guest.getHostMigrationController().getLatestCheckpoint()!;
+      const welcome = reliable.mock.calls[0][0];
       const reset = guest.getArenaEpoch();
       const latest = () => session.getLatestMatchSnapshot().sequence;
-      tick(sample(100, 3, 1, 5, reset), 'host');
-      tick(sample(99, 1, 1, 4.9, reset), 'host');
+      tick(sample(100, 3, 1, 5, reset), room.host.getSelfPeerId());
+      tick(sample(99, 1, 1, 4.9, reset), room.host.getSelfPeerId());
       const oldTick = sample(50, 0, 1, 0, reset);
-      checkpoint({ ...cp, seq: cp.seq + 1, matchTick: oldTick }, oldTick);
-      checkpoint(cp, sample(100, 0, 1, 1, reset));
+      welcome(oldTick);
+      welcome(sample(100, 0, 1, 1, reset));
       expect(latest()).toBe(100);
       expect(session.getLatestRenderFrame().props.powerRuneAngleRad).toBe(3);
-      checkpoint(cp, sample(101, 3.1, 1, 5.1, reset));
-      tick(sample(100, 1, 1, 4, reset), 'host');
+      welcome(sample(101, 3.1, 1, 5.1, reset));
+      tick(sample(100, 1, 1, 4, reset), room.host.getSelfPeerId());
       expect(latest()).toBe(101);
-      tick(sample(1, 0.3, 1, 0, reset + 1), 'host');
-      tick(sample(150, 2, 1, 0, reset), 'host');
-      checkpoint({ ...cp, authorityEpoch: cp.authorityEpoch - 1 }, sample(999, 1, 1, 4, reset + 1));
+      tick(sample(1, 0.3, 1, 0, reset + 1), room.host.getSelfPeerId());
+      tick(sample(150, 2, 1, 0, reset), room.host.getSelfPeerId());
+      // The manager rejects an old authority before invoking the bridge listener.
+      const initial = room.bus.sentWire.filter(packet => packet.ch === 3)
+        .map(packet => decodeEnvelope(packet.bytes).welcome).find(Boolean)!;
+      const stale = { ...initial, epoch: initial.epoch - 1, matchTick: sample(999, 1, 1, 4, reset + 1) };
+      room.bus.inject(room.host.getSelfPeerId(), guest.getSelfPeerId(), 3, encodeEnvelope({ welcome: stale }));
+      await flushBus();
       expect(latest()).toBe(1);
       expect(session.getLatestRenderFrame().props.powerRuneAngleRad).toBeCloseTo(0.3, 7);
     } finally {

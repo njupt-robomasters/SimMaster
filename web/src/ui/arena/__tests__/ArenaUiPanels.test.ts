@@ -6,12 +6,13 @@ import {
   bindMultiplayerStoreSync,
   registerRuntimeCommands,
 } from '@/app/runtime/RuntimeCommandRegistrar';
+import { resolveHoverMemberLinkInfo } from '../room/roomMemberLinks';
 import { ArenaPropsDebugger } from '../console/ArenaPropsDebugger';
 import { I18nProvider } from '@/i18n';
+import { APP_VERSION } from '@/net/ProtoCodec';
 import { useAppStore } from '@/store';
 import {
   ArenaChamferFrame,
-  ConnectionPathBadge,
   DualSegmentUsageBar,
   GlobalTopChromeView,
   HudConsole,
@@ -28,9 +29,7 @@ import {
   computeHudScale,
   createInitialPropsConsoleState,
   cycleRuneBladeState,
-  deriveHostMigrationStatus,
   formatBackendShortLabel,
-  formatConnectionPath,
   getFpsStatusColor,
   getMcuRtfColor,
   trBlChamferClipPath,
@@ -133,10 +132,12 @@ describe('Arena Theme, Scaling & DualSegmentUsageBar helpers', () => {
     expect(formatBackendShortLabel('three-webgl2')).toBe('WebGL2');
     expect(formatBackendShortLabel('render-shm')).toBe('光追渲染器');
 
-    expect(formatConnectionPath('lan-direct').shortLabel).toBe('局域网直连');
-    expect(formatConnectionPath('ipv6-direct').shortLabel).toBe('IPv6');
-    expect(formatConnectionPath('ipv4-stun').shortLabel).toBe('IPv4打洞');
-    expect(formatConnectionPath('turn-relay').shortLabel).toBe('TURN');
+    const path = (connectionPath: RoomMemberView['connectionPath']) =>
+      resolveHoverMemberLinkInfo({ isOnline: true, connectionPath, rttMs: 8 });
+    expect(path('lan')).toMatchObject({ label: '局域网直连', rttLabel: '8 ms' });
+    expect(path('direct').label).toBe('直连');
+    expect(path('relay').label).toBe('中继');
+    expect(path('steam-sdr').label).toBe('Steam 中继');
   });
 });
 
@@ -216,89 +217,6 @@ describe('HudConsole 5-Prop Debugger & Referee Grid State Mapping', () => {
     expect(b2[2]).toBe('locked');
     const b3 = cycleRuneBladeState(b2, 2); // locked -> off
     expect(b3[2]).toBe('off');
-  });
-});
-
-describe('HudRoomPanel Host Migration Derivation', () => {
-  const sampleRoom: RoomDirectoryEntry = {
-    roomId: 'room-1',
-    roomCode: '654321',
-    roomName: '华南测试房',
-    hostName: 'OriginalHost',
-    arenaId: 'rmuc2027_7v7',
-    venueId: 'default_studio',
-    format: '7V7',
-    memberCount: 2,
-    maxMembers: 14,
-    hasPassword: false,
-    allowDirectControl: true,
-    source: 'webrtc-public',
-    lastSeenMs: Date.now(),
-  };
-
-  it('reports healthy original host when owner is online', () => {
-    const members: RoomMemberView[] = [
-      {
-        peerId: 'p1',
-        publicPlayerId: '1000-2000-3001',
-        displayName: 'OriginalHost',
-        role: 0,
-        robotId: 3,
-        profileId: 'wheel_leg',
-        isReady: true,
-        isOwner: true,
-        isAdmin: true,
-        isOnline: true,
-        isVerifiedIdentity: true,
-        connectionPath: 'local-host',
-        rttMs: 0,
-        hasLocalEngine: true,
-      },
-    ];
-    const status = deriveHostMigrationStatus(members, sampleRoom);
-    expect(status.isMigrated).toBe(false);
-    expect(status.originalHostOnline).toBe(true);
-  });
-
-  it('detects acting-host migration when original host goes offline', () => {
-    const members: RoomMemberView[] = [
-      {
-        peerId: 'p1',
-        publicPlayerId: '1000-2000-3001',
-        displayName: 'OriginalHost',
-        role: 0,
-        robotId: 3,
-        profileId: 'wheel_leg',
-        isReady: true,
-        isOwner: true,
-        isAdmin: true,
-        isOnline: false,
-        isVerifiedIdentity: true,
-        connectionPath: 'turn-relay',
-        rttMs: 120,
-        hasLocalEngine: true,
-      },
-      {
-        peerId: 'p2',
-        publicPlayerId: '1000-2000-3002',
-        displayName: 'DeputyAdmin',
-        role: 0,
-        robotId: 103,
-        profileId: 'tunnel_sentry',
-        isReady: true,
-        isOwner: false,
-        isAdmin: true,
-        isOnline: true,
-        isVerifiedIdentity: true,
-        connectionPath: 'lan-direct',
-        rttMs: 8,
-        hasLocalEngine: false,
-      },
-    ];
-    const status = deriveHostMigrationStatus(members, sampleRoom);
-    expect(status.isMigrated).toBe(true);
-    expect(status.originalHostOnline).toBe(false);
-    expect(status.actingHostName).toBe('DeputyAdmin');
   });
 });
 
@@ -670,12 +588,10 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       React.createElement(
         ArenaChamferFrame,
         { showBrackets: true },
-        React.createElement(DualSegmentUsageBar, { appRatio: 0.4, totalRatio: 0.8, label: 'CPU' }),
-        React.createElement(ConnectionPathBadge, { path: 'ipv6-direct' })
+        React.createElement(DualSegmentUsageBar, { appRatio: 0.4, totalRatio: 0.8, label: 'CPU' })
       )
     );
     expect(barHtml).toContain('CPU');
-    expect(barHtml).toContain('IPv6 直连');
   });
 
   it('renders MainMenuPanel, SoloSetupPanel & UnifiedMultiplayerLobby with GlobalTopChromeView and clean native copy', () => {
@@ -1127,101 +1043,61 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     );
     expect(pPanelLiveHtml).toContain('18.4 Mbps');
 
-    // 2. P0-3: deriveCanManageRoom enforces solo=true, host/actingHost=true, guest=false
+    // Authority follows the current, verified host and the independent admin flag.
     const room: RoomDirectoryEntry = {
-      roomId: 'r-1',
+      protocolVersion: APP_VERSION,
       roomCode: '123456',
       roomName: 'Test Room',
-      hostName: 'Host',
-      arenaId: 'rmuc2027_7v7',
-      venueId: 'default_studio',
       format: '7V7',
       memberCount: 2,
-      maxMembers: 14,
       hasPassword: false,
-      allowDirectControl: true,
-      source: 'webrtc-public',
-      lastSeenMs: Date.now(),
     };
     const members: RoomMemberView[] = [
       {
-        peerId: 'p-host',
-        publicPlayerId: '1111-2222-3333',
+        uid: '1111-2222-3333',
+        joinSeq: 1,
         displayName: 'Host',
         role: 0,
         robotId: 3,
         profileId: 'wheel_leg',
         isReady: true,
-        isOwner: true,
-        isAdmin: true,
+        isAdmin: false,
         isOnline: true,
         isVerifiedIdentity: true,
         connectionPath: 'local-host',
         rttMs: 0,
         hasLocalEngine: false,
-        isActingHost: true,
       },
       {
-        peerId: 'p-guest',
-        publicPlayerId: '4444-5555-6666',
+        uid: '4444-5555-6666',
+        joinSeq: 2,
         displayName: 'Guest',
         role: 0,
         robotId: 103,
         profileId: 'tunnel_sentry',
         isReady: true,
-        isOwner: false,
         isAdmin: false,
         isOnline: true,
         isVerifiedIdentity: true,
-        connectionPath: 'ipv4-stun',
+        connectionPath: 'direct',
         rttMs: 22,
         hasLocalEngine: false,
-        isActingHost: false,
       },
     ];
 
-    expect(
-      deriveCanManageRoom({
-        currentRoom: null,
-        roomMembers: [],
-        hostMigration: null,
-        localPublicPlayerId: null,
-      }),
-    ).toBe(true);
-    expect(
-      deriveCanManageRoom({
-        currentRoom: room,
-        roomMembers: members,
-        hostMigration: null,
-        localPublicPlayerId: '1111-2222-3333',
-      }),
-    ).toBe(true);
-    expect(
-      deriveCanManageRoom({
-        currentRoom: room,
-        roomMembers: members,
-        hostMigration: null,
-        localPublicPlayerId: '4444-5555-6666',
-      }),
-    ).toBe(false);
-    expect(
-      deriveCanManageRoom({
-        currentRoom: room,
-        roomMembers: members,
-        hostMigration: {
-          originalHostPublicId: '1111-2222-3333',
-          originalHostPeerId: 'p-host',
-          actingHostPeerId: 'p-guest',
-          actingHostPublicId: '4444-5555-6666',
-          authorityEpoch: 2,
-          status: 'migrated',
-          unreachablePeerIds: [],
-          lastEventMessage: null,
-          lastTransitionAtMs: Date.now(),
-        },
-        localPublicPlayerId: '4444-5555-6666',
-      }),
-    ).toBe(true);
+    const [owner, guest] = members;
+    const canManage = (uid: string, hostUid: string | null, roomMembers = members) =>
+      deriveCanManageRoom({ currentRoom: room, roomMembers, hostUid, localPublicPlayerId: uid });
+    expect(deriveCanManageRoom({
+      currentRoom: null, roomMembers: [], hostUid: null, localPublicPlayerId: null,
+    })).toBe(true);
+    expect(canManage(owner.uid, owner.uid)).toBe(true);
+    expect(canManage(guest.uid, owner.uid)).toBe(false);
+    expect(canManage(guest.uid, guest.uid)).toBe(true);
+    expect(canManage(owner.uid, guest.uid)).toBe(false);
+    expect(canManage(owner.uid, guest.uid, [{ ...owner, isAdmin: true }, guest])).toBe(true);
+    expect(canManage(guest.uid, guest.uid, [{ ...guest, isOnline: false }])).toBe(false);
+    expect(canManage(guest.uid, guest.uid, [{ ...guest, isVerifiedIdentity: false }])).toBe(false);
 
     // 3. P0-6: Splash ControlHintStrip removes dead [R], Arena strip adapts to robot capabilities
     const splashStripHtml = renderWithI18n(
@@ -1522,12 +1398,11 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     const listeners: Array<(snap: unknown) => void> = [];
     const fakeMp = {
       leaveRoom: leaveRoomMock,
-      getSnapshot: () => ({ roomId: 'room-abc', status: 'connected', members: [] }),
+      getSnapshot: () => ({ roomCode: '123456', status: 'connected', members: [] }),
       subscribe: (cb: (snap: unknown) => void) => {
         listeners.push(cb);
         return () => {};
       },
-      onHostMigrationEvent: () => () => {},
     };
     const fakeSession = {
       startArena: startArenaMock,
@@ -1538,7 +1413,6 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
       session: fakeSession as never,
       assets: {} as never,
       multiplayer: fakeMp as never,
-      turnResolver: {} as never,
       engineBridge: {} as never,
       registerCustomPackage: () => {},
       switchArenaPreview: async () => {},
@@ -1547,19 +1421,12 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
     });
 
     useAppStore.getState().setCurrentRoom({
-      roomId: 'room-abc',
+      protocolVersion: APP_VERSION,
       roomCode: '123456',
       roomName: 'Room',
-      hostName: 'Host',
-      arenaId: 'rmuc2027_7v7',
-      venueId: 'default_studio',
       format: '7V7',
       memberCount: 2,
-      maxMembers: 14,
       hasPassword: false,
-      allowDirectControl: true,
-      source: 'webrtc-public',
-      lastSeenMs: Date.now(),
     });
     useAppStore.getState().setScreen('arena');
 
@@ -1577,21 +1444,18 @@ describe('SSR Smoke Rendering of Arena Consoles, Popovers, P-Key & Overlays', ()
 
     bindMultiplayerStoreSync(fakeMp as never, switchPreviewMock, fakeSession as never);
     listeners[0]({
-      roomId: 'room-abc',
       roomCode: '123456',
       roomName: 'Room',
       status: 'connected',
       arenaId: 'rmul2027_3v3',
       venueId: 'default_studio',
       format: '3V3',
-      maxMembers: 6,
       hasPassword: false,
-      transportKind: 'webrtc',
-      localConnectionPath: 'ipv4-stun',
+      localConnectionPath: 'direct',
       directory: [],
       members: [],
       rules: useAppStore.getState().lobbyRules,
-      hostMigration: null,
+      hostUid: null, ownerUid: null, epoch: 1,
       lastError: null,
     });
     expect(switchPreviewMock).toHaveBeenCalledWith('rmul2027_3v3', 'default_studio');

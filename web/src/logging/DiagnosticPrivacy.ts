@@ -16,10 +16,10 @@ const AUTH_HEADER = /\b(?:proxy-authorization|authorization|set-cookie|cookie|se
 const AUTH_TOKEN = /\b(?:auth|ticket)\.[\w-]+(?:\.[\w-]+)*|\bBearer\s+[\w.~+/-]+=*/gi;
 const CLI_SECRET = /--(?:session-token|pairing-code|password|token)(?:["']?\s*,\s*|\s*=\s*|\s+)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s&,;]+)/gi;
 const HOME = /(?:[a-z]:)?[\\/]+(?:Users|home)[\\/]+[^\\/\r\n"'<>|,;]+/gi;
-const SECRET = /((?:password|passwd|pwd|secret|token|ticket|x-simmaster-client|asset[ _-]?session|pairing[ _-]?(?:code|passphrase)|session[ _-]?token|private[ _-]?key(?:b64)?|identity[ _-]?code|credential|authorization|api[ _-]?key|turn[ _-]?key|cookie|ice-pwd|配对口令)["']?\s*[:=：]\s*)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s&,;]+)/gi;
-const FIELD_KEY = /^(?:displayName|nickname|(?:(?:desktop)?system)?userName|playerName|hostName|roomName|roomCode|peerId|publicPlayerId|roomId|uid|昵称|房间名)$/i;
+const SECRET = /((?:password|passwd|pwd(?:[ _-]?hash)?|secret|token|ticket|x-simmaster-client|asset[ _-]?session|pairing[ _-]?(?:code|passphrase)|session[ _-]?token|private[ _-]?key(?:b64)?|identity[ _-]?code|credential|authorization|api[ _-]?key|turn[ _-]?key|cookie|ice-pwd|配对口令)["']?\s*[:=：]\s*)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s&,;]+)/gi;
+const FIELD_KEY = /^(?:displayName|nickname|(?:(?:desktop)?system)?userName|playerName|hostName|roomName|roomCode|peerId|publicPlayerId|roomId|ownerUid|hostUid|uid|昵称|房间名)$/i;
 // Unquoted display names can contain spaces. An ID ends at the next space.
-const FIELD = /(?<!\w)((?:displayName|nickname|(?:(?:desktop)?system)?userName|playerName|hostName|roomName|昵称|房间名)["']?[ \t]*[:=：][ \t]*)("(?:\\.|[^"\\])*"|'[^']*'|[^,;&|\r\n}]+?(?=[ \t]+[\w.-]+[ \t]*[:=]|[,;&|\r\n}]|$))|(?<!\w)((?:roomCode|peerId|publicPlayerId|roomId|uid)["']?[ \t]*[:=：][ \t]*)("[^"]*"|'[^']*'|[^\s&,;]+)/gi;
+const FIELD = /(?<!\w)((?:displayName|nickname|(?:(?:desktop)?system)?userName|playerName|hostName|roomName|昵称|房间名)["']?[ \t]*[:=：][ \t]*)("(?:\\.|[^"\\])*"|'[^']*'|[^,;&|\r\n}]+?(?=[ \t]+[\w.-]+[ \t]*[:=]|[,;&|\r\n}]|$))|(?<!\w)((?:roomCode|peerId|publicPlayerId|roomId|ownerUid|hostUid|uid)["']?[ \t]*[:=：][ \t]*)("[^"]*"|'[^']*'|[^\s&,;]+)/gi;
 const SDP = /(?:^|[\r\n]|\\n)(?:v=0|[a-z]=.*(?:ICE|IN IP|m=)|a=(?:candidate|ice-|fingerprint|mid:|setup:|sctp-port:))|candidate:\d+\s+\d+\s+(?:udp|tcp)/i;
 
 function fieldValue(field: RegExpMatchArray): string {

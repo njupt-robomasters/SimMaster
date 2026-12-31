@@ -296,19 +296,12 @@ describe('Clean-Slate Version Update, MCU Runtime Telemetry & Zero-Freeze Robot 
       keyBindings: { ...NATIVE_KEY_BINDINGS, moveForward: 'KeyI' },
       language: 'en-US',
       currentRoom: {
-        roomId: 'old-room',
+        protocolVersion: '0.13.0',
         roomCode: '999888',
         roomName: 'Old Room',
-        hostName: 'AcePilot',
-        arenaId: 'rmul2027_3v3',
-        venueId: 'none',
         format: '3V3',
         memberCount: 1,
-        maxMembers: 6,
         hasPassword: false,
-        allowDirectControl: true,
-        source: 'webrtc-public',
-        lastSeenMs: Date.now(),
       },
     });
     useAppStore.getState().openOverlay('oscilloscope');

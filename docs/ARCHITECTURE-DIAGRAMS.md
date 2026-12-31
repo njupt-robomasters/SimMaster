@@ -11,7 +11,7 @@ flowchart LR
   subgraph Client["统一前端 (web/)"]
     UI["React 19 HUD & 设置"]
     Sim["Worker MuJoCo WASM & 2027 裁判"]
-    Net["MQTT/Nostr + WebRTC 4 通道"]
+    Net["MQTT 发现与信令 + 星型 WebRTC 4 通道"]
     RB["IRenderBackend 抽象层"]
     WebG["ThreeJsRenderBackend<br/>(WebGPU / WebGL2)"]
     NativeView["RenderShmBackend<br/>浏览器 WS / 桌面 SMFB"]
@@ -72,21 +72,33 @@ flowchart LR
 
 ```mermaid
 sequenceDiagram
-  participant Host as 房主客户端
-  participant Relay as MQTT / Nostr 信令池
-  participant STUN as STUN / TURN (ICE)
-  participant Peer as 加入成员
+  participant Host as 房主
+  participant Bus as MQTT 节点
+  participant Peer as 客机
+  participant CF as 官方凭证入口
 
-  Host->>Relay: 发布房间条目 (simmaster/v1/lobby/rooms/<roomId>)
-  Peer->>Relay: 订阅大厅 + 发布 query 探测
-  Relay-->>Peer: 实时回传在线房间列表
-  Peer->>Relay: 加入信令频道 (simmaster/v1/sig/<roomHash>/*)
-  Host->>STUN: 收集 host / srflx / relay ICE 候选
-  Peer->>STUN: 收集 host / srflx / relay ICE 候选
-  Host<<-->>Relay: W3C Perfect Negotiation (Offer / Answer / Trickle-ICE)
-  Peer<<-->>Relay: W3C Perfect Negotiation (Offer / Answer / Trickle-ICE)
-  Host<<->>Peer: WebRTC P2P (ch0-pose / ch1-state / ch2-combat / ch3-control, Proto3 0.13.0)
-  Note over Host,Peer: 房主维护权威时钟与 (authorityEpoch, metaVersion, arenaEpoch)<br/>本机算力慢仅降速本车，严禁拖慢全场
+  Note over Host,Peer: 大厅和房间按版本与六位房号隔离，各节点收到有效 SUBACK 才就绪
+  Peer->>CF: 大厅后台 POST /api/turn-credentials
+  Peer->>Bus: lobby/query
+  Bus-->>Host: query
+  Host->>Bus: lobby/版本/房号
+  Bus-->>Peer: 房名、赛制、密码标志、在线人数
+  opt 凭证可用
+    CF-->>Peer: 一小时临时凭证，仅内存缓存
+  end
+  Note over Host,Peer: 两端使用 STUN 和已有的 TURN，建连不等凭证
+  Peer->>Bus: room/版本/房号 · who
+  Bus-->>Host: who
+  Host->>Bus: host
+  Bus-->>Peer: host
+  Peer->>Bus: offer
+  Bus-->>Host: offer
+  Host->>Bus: answer
+  Bus-->>Peer: answer
+  Note over Host,Peer: 双向 ice 按候选发送，收集完再补整批
+  Peer->>Host: WebRTC 四通道全开，Ch3 JOIN
+  Host-->>Peer: Ch3 WELCOME 或 REJECT
+  Note over Host,Peer: Ch0 位姿、Ch1 比赛、Ch2 战斗、Ch3 控制<br/>仅房主与客机通信，本机降速只影响本车
 ```
 
 ---

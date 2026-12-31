@@ -11,13 +11,12 @@ import {
 } from '@/contracts';
 import { AudioManager } from '@/audio';
 import { I18nProvider } from '@/i18n';
+import { APP_VERSION } from '@/net/ProtoCodec';
 import { DEFAULT_AUDIO_CONFIG, useAppStore } from '@/store';
 import { HudRoomPanel } from '@/ui/arena/HudRoomPanel';
 import { AudioVolumeControls } from '@/ui/settings/AudioVolumeControls';
 import { QuickSimPopover } from '@/ui/arena/QuickSimPopover';
-import { MeshTopologyWindow } from '@/ui/arena/room/MeshTopologyWindow';
 import { RoomFairnessSection } from '@/ui/arena/room/RoomFairnessSection';
-import { buildRoomTopologyModel } from '@/ui/arena/room/meshTopologyAdapter';
 import { MainMenuPanel } from '@/ui/panels/MainMenuPanel';
 import { SoloSetupPanel } from '@/ui/panels/SoloSetupPanel';
 
@@ -44,33 +43,23 @@ function click(el: Element | null): void {
 }
 
 const SAMPLE_ROOM: RoomDirectoryEntry = {
-  roomId: 'room-wt23',
+  protocolVersion: APP_VERSION,
   roomCode: '882027',
   roomName: '战术训练房',
-  hostName: 'HostAce',
-  arenaId: 'rmuc2027_7v7',
-  venueId: 'default_studio',
   format: '7V7',
   memberCount: 3,
-  maxMembers: 14,
   hasPassword: false,
-  allowDirectControl: true,
-  source: 'webrtc-public',
-  lastSeenMs: Date.now(),
 };
 
 const SAMPLE_MEMBERS: RoomMemberView[] = [
   {
-    peerId: 'p-host',
-    publicPlayerId: '1000-0000-0001',
+    uid: '1000-0000-0001',
+    joinSeq: 1,
     displayName: 'HostAce',
     role: 0,
     robotId: 3,
     profileId: 'wheel_leg',
     isReady: true,
-    isOwner: true,
-    isOriginalOwner: true,
-    isActingHost: true,
     isAdmin: true,
     isOnline: true,
     isVerifiedIdentity: true,
@@ -79,34 +68,32 @@ const SAMPLE_MEMBERS: RoomMemberView[] = [
     hasLocalEngine: true,
   },
   {
-    peerId: 'p-admin',
-    publicPlayerId: '1000-0000-0002',
+    uid: '1000-0000-0002',
+    joinSeq: 2,
     displayName: 'AdminTwo',
     role: 0,
     robotId: 4,
     profileId: 'wheel_leg',
     isReady: true,
-    isOwner: false,
     isAdmin: true,
     isOnline: true,
     isVerifiedIdentity: true,
-    connectionPath: 'lan-direct',
+    connectionPath: 'lan',
     rttMs: 12,
     hasLocalEngine: false,
   },
   {
-    peerId: 'p-guest',
-    publicPlayerId: '1000-0000-0003',
+    uid: '1000-0000-0003',
+    joinSeq: 3,
     displayName: 'GuestThree',
     role: 1,
     robotId: 0,
     profileId: 'wheel_leg',
     isReady: false,
-    isOwner: false,
     isAdmin: false,
     isOnline: true,
     isVerifiedIdentity: true,
-    connectionPath: 'ipv6-direct',
+    connectionPath: 'direct',
     rttMs: 24,
     hasLocalEngine: false,
   },
@@ -316,6 +303,7 @@ describe('WT-23: Zero 「开房」 Copy, Pinned Top-Left Room Code, Non-Yellow H
       createdAtIso: '2026-12-26T00:00:00.000Z',
     });
     useAppStore.getState().setCurrentRoom(SAMPLE_ROOM);
+    useAppStore.setState({ hostUid: SAMPLE_MEMBERS[0].uid, ownerUid: SAMPLE_MEMBERS[0].uid });
     useAppStore.getState().setRoomMembers(SAMPLE_MEMBERS);
     useAppStore.getState().registerCommands({
       kickMember: kickSpy,
@@ -336,32 +324,32 @@ describe('WT-23: Zero 「开房」 Copy, Pinned Top-Left Room Code, Non-Yellow H
     expect(capsuleRoleBadge.textContent?.trim()).toBe('房主');
     expect(capsuleRoleBadge.style.color).toBe('rgb(224, 159, 90)');
 
-    const ownerBadge = popover.querySelector<HTMLElement>('[data-member-owner-badge="p-host"]')!;
+    const ownerBadge = popover.querySelector<HTMLElement>('[data-member-owner-badge="1000-0000-0001"]')!;
     expect(ownerBadge.textContent).toContain('房主');
     expect(ownerBadge.style.color).toBe(capsuleRoleBadge.style.color);
 
-    const selfRow = popover.querySelector<HTMLElement>('[data-member-row="p-host"]')!;
+    const selfRow = popover.querySelector<HTMLElement>('[data-member-row="1000-0000-0001"]')!;
     expect(selfRow.querySelector('button')).toBeNull();
-    for (const { peerId } of SAMPLE_MEMBERS) {
-      const nat = popover.querySelector(`[data-member-nat="${peerId}"]`)!;
-      const link = popover.querySelector(`[data-member-link-badge="${peerId}"]`)!;
-      expect(nat.nextElementSibling).toBe(link);
+    for (const { uid } of SAMPLE_MEMBERS) {
+      expect(popover.querySelector('[data-member-link-badge="' + uid + '"]')).not.toBeNull();
     }
+    expect(popover.querySelector('[data-member-nat]')).toBeNull();
+    expect(popover.querySelector('[data-mesh-topology-window]')).toBeNull();
     click(selfRow);
     expect(kickSpy).not.toHaveBeenCalled();
     expect(setAdminSpy).not.toHaveBeenCalled();
     expect(toggleAdminPropSpy).not.toHaveBeenCalled();
     expect(useAppStore.getState().roomMembers).toHaveLength(3);
 
-    const guestAdminBtn = popover.querySelector<HTMLButtonElement>('[data-member-admin-btn="p-guest"]')!;
+    const guestAdminBtn = popover.querySelector<HTMLButtonElement>('[data-member-admin-btn="1000-0000-0003"]')!;
     expect(guestAdminBtn.disabled).toBe(false);
-    const guestKickBtn = popover.querySelector<HTMLButtonElement>('[data-member-kick-btn="p-guest"]');
+    const guestKickBtn = popover.querySelector<HTMLButtonElement>('[data-member-kick-btn="1000-0000-0003"]');
     expect(guestKickBtn).not.toBeNull();
     expect(guestKickBtn!.disabled).toBe(false);
 
     // 4. Toggling multiplayer OFF in HudRoomPanel restores Solo defaults cleanly
     click(popover.querySelector('[data-room-tab="settings"]'));
-    useAppStore.getState().setLobbyRules(getDefaultLobbyRulesForMode('rmuc2027_7v7', true));
+    act(() => useAppStore.getState().setLobbyRules(getDefaultLobbyRulesForMode('rmuc2027_7v7', true)));
     expect(useAppStore.getState().lobbyRules.minimapVisibility).toBe(1);
     const mpSwitch = popover.querySelector<HTMLButtonElement>('[data-enable-multiplayer-row] button[role="switch"]');
     click(mpSwitch);
@@ -377,29 +365,6 @@ describe('WT-23: Zero 「开房」 Copy, Pinned Top-Left Room Code, Non-Yellow H
     expect(useAppStore.getState().lobbyRules.followHostRobotParams).toBe(false);
   });
 
-  it.each([false, true])('preserves team colors and separates authority from the local ring (acting %s)', acting => {
-    const model = buildRoomTopologyModel({
-      members: [
-        { ...SAMPLE_MEMBERS[0], isOriginalOwner: !acting, robotId: acting ? 103 : 3 },
-        SAMPLE_MEMBERS[1], SAMPLE_MEMBERS[2],
-        { ...SAMPLE_MEMBERS[1], peerId: 'p-player', isAdmin: false, robotId: 104 },
-      ],
-      selfPeerId: 'p-guest',
-    });
-    mount(<MeshTopologyWindow open model={model} selectedPeerId={null} hoveredPeerId={null}
-      onSelectPeer={() => {}} onHoverPeer={() => {}} onClose={() => {}} />);
-    const node = (id: string) => document.body.querySelector('[data-topology-node="p-' + id + '"]')!;
-    const ring = (id: string) => node(id).querySelector('circle[r="21"]')?.getAttribute('stroke');
-    expect(ring('host')).toBe(acting ? '#00B4D8' : '#E63946');
-    expect(ring('admin')).toBe('#E63946');
-    expect(ring('guest')).toBe('#7A92AD');
-    expect(ring('player')).toBe('#00B4D8');
-    expect(node('guest').querySelector('circle[r="25"]')?.getAttribute('stroke')).toBe('#7A92AD');
-    expect(node('host').querySelector('.lucide-crown')).toBeTruthy();
-    expect(node('host').querySelector('[data-topology-authority]')?.textContent).toBe(acting ? '代' : '');
-    expect(node('admin').querySelector('.lucide-shield')).toBeTruthy();
-    expect(node('player').querySelector('text[y="11"]')?.getAttribute('fill')).toBe('#ABC0D4');
-  });
 });
 
 describe('WT-23: Ballistic Spread Label (10 m - 小装甲板) & Unified 弹速极差', () => {

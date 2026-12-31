@@ -64,7 +64,7 @@ const TOP_POPOVER_SELECTOR =
   '[data-quick-graphics-popover], [data-quick-sim-popover]';
 
 const FLOATING_DISMISSIBLE_SELECTOR =
-  `${TOP_POPOVER_SELECTOR}, [data-mesh-topology-window], [data-room-popover], [data-official-aux-panel="map"], [data-hud-modal="supply-ammo"], [data-hud-modal="remote-exchange"], [data-robot-context-menu], [data-value-editor-popup], [data-round-editor-popup]`;
+  `${TOP_POPOVER_SELECTOR}, [data-room-popover], [data-official-aux-panel="map"], [data-hud-modal="supply-ammo"], [data-hud-modal="remote-exchange"], [data-robot-context-menu], [data-value-editor-popup], [data-round-editor-popup]`;
 
 const SYSTEM_PAGE_POPOVER_SELECTOR =
   '[data-system-preferences-page] [data-quick-graphics-popover], [data-system-preferences-page] [data-quick-sim-popover]';
@@ -216,6 +216,10 @@ function SimMasterShell() {
 
   // Warm main-menu sub-page chunks after initial paint so clicking 「开始比赛」/「加入比赛」/「系统设置」 is instant
   useEffect(() => {
+    if (screen === 'arena') {
+      void simMasterRuntime.multiplayer.stopLobbyDiscovery?.();
+      return;
+    }
     if (screen !== 'menu' || loadProgress?.isBlocking || desktopHandoffState.status !== 'idle') return;
     return scheduleMenuSubpagePreload(() => {
       void preloadMenuSubpages();
@@ -226,7 +230,7 @@ function SimMasterShell() {
   // Unified screen-aware ESC router strictly following visual z-index priority:
   // 1. Keybind capture (`[data-keybind-capturing="true"]`) always cancels capture first
   // 2. Blocking modals (`identityModal` z-60 > `settings` / `playerSettings` / `touchEditor` z-50)
-  // 3. Floating popovers & windows (`top-chrome` z-48 > `MeshTopologyWindow` z-46 > `HudRoomPanel` z-45)
+  // 3. Floating popovers & windows (`top-chrome` z-48 > `HudRoomPanel` z-45)
   // 4. Non-modal HUD tools (`oscilloscope` / `vt13` z-40)
   // 5. Screen navigation (Main Menu: no-op; Sub-pages: back to Menu; Arena: open ArenaEscConfirmModal)
   useEffect(() => {

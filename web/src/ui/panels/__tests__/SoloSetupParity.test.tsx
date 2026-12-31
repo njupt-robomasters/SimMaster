@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bindMultiplayerStoreSync } from '@/app/runtime/RuntimeCommandRegistrar';
 import { getDefaultLobbyRulesForMode } from '@/contracts';
 import { I18nProvider } from '@/i18n';
+import { createRoomBus } from '@/net/__tests__/roomBus';
 import { LocalEngineClient, UnifiedMultiplayerManager } from '@/net';
 import { useAppStore } from '@/store';
 import {
@@ -190,9 +191,7 @@ describe('SoloSetupPanel (开始比赛) Native Parity & Clean Aesthetics', () =>
   it('resets ALL modified fairness rules to exact target defaults on arena or mode switches and resists idle multiplayer directory ticks', async () => {
     const idleMp = new UnifiedMultiplayerManager({
       localEngineClient: new LocalEngineClient(),
-      webrtcStrategyLoader: async () => null,
-      enableBroadcastChannel: false,
-      hostMigrationConfig: { enableTimers: false },
+      network: createRoomBus(),
     });
     bindMultiplayerStoreSync(idleMp);
 

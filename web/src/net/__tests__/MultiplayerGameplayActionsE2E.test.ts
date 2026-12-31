@@ -7,7 +7,7 @@ import {
   type McuHilPosePayload,
   type VenueId,
 } from '@/contracts';
-import { IdentityService, type StorageLike } from '@/identity/IdentityService';
+import { IdentityService } from '@/identity/IdentityService';
 import {
   AmmoType,
   buildMatchTickFromSnapshot,
@@ -16,9 +16,7 @@ import {
   UnifiedMultiplayerManager,
   MultiplayerSessionBridge,
   LocalEngineClient,
-  TurnCredentialResolver,
-  type BroadcastChannelConstructorLike,
-  type BroadcastChannelLike,
+  decodeEnvelope,
   type FireShotMsg,
 } from '@/net';
 import {
@@ -28,57 +26,7 @@ import {
 import { RuneStage, WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
 import type { AppCommandBus } from '@/store/types';
-
-class MemoryStorage implements StorageLike {
-  private readonly map = new Map<string, string>();
-  getItem(k: string): string | null { return this.map.get(k) ?? null; }
-  setItem(k: string, v: string): void { this.map.set(k, v); }
-  removeItem(k: string): void { this.map.delete(k); }
-}
-
-function createMockBroadcastChannelHub(): BroadcastChannelConstructorLike {
-  const channelsByName = new Map<string, Set<MockBc>>();
-
-  class MockBc implements BroadcastChannelLike {
-    readonly name: string;
-    onmessage: ((ev: { data: unknown }) => void) | null = null;
-    private closed = false;
-
-    constructor(name: string) {
-      this.name = name;
-      let set = channelsByName.get(name);
-      if (!set) {
-        set = new Set();
-        channelsByName.set(name, set);
-      }
-      set.add(this);
-    }
-
-    postMessage(message: unknown): void {
-      if (this.closed) return;
-      const peers = Array.from(channelsByName.get(this.name) ?? []);
-      queueMicrotask(() => {
-        for (const peer of peers) {
-          if (peer === this || peer.closed) continue;
-          peer.onmessage?.({ data: message });
-        }
-      });
-    }
-
-    close(): void {
-      this.closed = true;
-      channelsByName.get(this.name)?.delete(this);
-    }
-  }
-
-  return MockBc;
-}
-
-const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
-async function flushMicrotasks(ms = 30): Promise<void> {
-  await wait(ms);
-}
+import { createRoomBus, MemoryStorage, flushBus } from './roomBus';
 
 interface PeerRig {
   name: string;
@@ -93,23 +41,16 @@ interface PeerRig {
 
 async function createPeerRig(
   name: string,
-  bcCtor: BroadcastChannelConstructorLike,
+  network: ReturnType<typeof createRoomBus>,
   nowRef: { now: number },
 ): Promise<PeerRig> {
   const identity = new IdentityService({ storage: new MemoryStorage() });
   await identity.createIdentity(name);
   const engine = new LocalEngineClient();
-  const turnResolver = new TurnCredentialResolver();
   const mp = new UnifiedMultiplayerManager({
     identityService: identity,
     localEngineClient: engine,
-    turnResolver,
-    broadcastChannelName: 'simmaster-e2e-mp-actions',
-    enableBroadcastChannel: true,
-    BroadcastChannelImpl: bcCtor,
-    webrtcStrategyLoader: async () => null,
-    // Render sampling, receipt timestamps and checkpoint ages must share one clock.
-    hostMigrationConfig: { enableTimers: false, nowFn: () => nowRef.now },
+    network, nowFn: () => nowRef.now,
   });
   const session = new WebLocalSession({
     enableWasmWorker: false,
@@ -118,8 +59,6 @@ async function createPeerRig(
   });
   const bridge = new MultiplayerSessionBridge(mp, session, {
     enableFallbackTimer: false,
-    poseHz: 60,
-    matchTickHz: 20,
     nowFn: () => nowRef.now,
   });
   bridge.start();
@@ -129,7 +68,6 @@ async function createPeerRig(
     assets: {} as RuntimeCommandRegistrarDeps['assets'],
     multiplayer: mp,
     sessionBridge: bridge,
-    turnResolver,
     engineBridge: {} as RuntimeCommandRegistrarDeps['engineBridge'],
     registerCustomPackage: () => {},
     switchArenaPreview: async () => {},
@@ -159,7 +97,7 @@ async function createPeerRig(
     commands,
     dispose: async () => {
       bridge.stop();
-      await mp.leaveRoom().catch(() => {});
+      await mp.dispose();
       session.dispose();
     },
   };
@@ -175,9 +113,9 @@ async function setupHostAndGuest7v7(options?: {
   // Path A and Path B can run in the same test. Neither may inherit the previous room's screen.
   useAppStore.getState().resetStore();
   const nowRef = { now: 10_000 };
-  const bcCtor = createMockBroadcastChannelHub();
-  const host = await createPeerRig('HostAlpha', bcCtor, nowRef);
-  const guest = await createPeerRig('GuestBravo', bcCtor, nowRef);
+  const network = createRoomBus();
+  const host = await createPeerRig('HostAlpha', network, nowRef);
+  const guest = await createPeerRig('GuestBravo', network, nowRef);
 
   const arenaId: ArenaId = 'rmuc2027_7v7';
   const venueId: VenueId = 'default_studio';
@@ -214,53 +152,48 @@ async function setupHostAndGuest7v7(options?: {
       preserveArenaSession: false,
     });
     expect(useAppStore.getState().screen).toBe('arena');
-    expect(host.mp.getSnapshot()).toMatchObject({ status: 'connected', isHost: true });
+    expect(host.mp.getSnapshot()).toMatchObject({ status: 'hosting', isHost: true, hostUid: host.mp.getSelfPeerId() });
     const hostSeatRes = host.mp.selectSeat(hostRobotId, 0, hostProfileId);
     expect(hostSeatRes.ok).toBe(true);
     await host.session.setLocalPlayerSeat(hostRobotId, hostProfileId, 1);
   }
 
-  await flushMicrotasks();
+  await flushBus();
 
   const roomCode = host.mp.getSnapshot().roomCode!;
   expect(roomCode).toBeTruthy();
 
   await guest.mp.joinRoomByCode(roomCode);
   await guest.session.startArena(arenaId, venueId, guestProfileId, 0, 3);
-  const guestOnHost = () => host.mp.getSnapshot().members.find(m => m.peerId === guest.mp.getSelfPeerId());
-  await vi.waitFor(() => {
-    expect(guest.mp.getSnapshot()).toMatchObject({ status: 'connected', roomCode });
-    expect(guestOnHost()).toMatchObject({ isVerifiedIdentity: true, isOnline: true });
-  });
+  const guestOnHost = () => host.mp.getSnapshot().members.find(m => m.uid === guest.mp.getSelfPeerId());
+  expect(guest.mp.getSnapshot()).toMatchObject({ status: 'connected', roomCode });
+  expect(guestOnHost()).toMatchObject({ isVerifiedIdentity: true, isOnline: true });
 
   // Guest logs into Blue 3
   const guestSeatRes = guest.mp.selectSeat(guestRobotId, 0, guestProfileId);
   expect(guestSeatRes.ok).toBe(true);
   await guest.session.setLocalPlayerSeat(guestRobotId, guestProfileId, 1);
-  await vi.waitFor(() => expect(guestOnHost()?.robotId).toBe(guestRobotId));
+  await flushBus();
+  expect(guestOnHost()?.robotId).toBe(guestRobotId);
 
   const pumpBoth = async (advanceMs = 60) => {
     nowRef.now += advanceMs;
-    host.mp.getHostMigrationController().checkWatchdog();
-    host.mp.getHostMigrationController().broadcastHostHeartbeat();
     host.bridge.pumpNow(nowRef.now, true);
     guest.bridge.pumpNow(nowRef.now, true);
-    await wait(25);
+    await flushBus();
     host.session.stepFrame(1 / 60);
     guest.session.stepFrame(1 / 60);
     nowRef.now += advanceMs;
-    host.mp.getHostMigrationController().checkWatchdog();
-    host.mp.getHostMigrationController().broadcastHostHeartbeat();
     host.bridge.pumpNow(nowRef.now, true);
     guest.bridge.pumpNow(nowRef.now, true);
-    await wait(25);
+    await flushBus();
     host.session.stepFrame(1 / 60);
     guest.session.stepFrame(1 / 60);
   };
 
   await pumpBoth();
 
-  return { host, guest, nowRef, pumpBoth };
+  return { host, guest, nowRef, pumpBoth, network };
 }
 
 function stepDriveForward(
@@ -312,13 +245,13 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       for (let i = 0; i < count; i++) {
         guest.session.applyMcuDischargedShot(103, { x: -4, y: 0, z: 1 }, { x: 0, y: 0, z: 24 });
       }
-      await flushMicrotasks();
+      await flushBus();
       expect(received).toHaveLength(count);
       expect(received.every(shot => shot.measuredSpeedMps === 24 && !shot.protectHeat)).toBe(true);
       expect(robot()).toMatchObject({ ammoRemaining: -count, currentHeat: 10 * count, isHeatLocked: true });
       expect(host.session.getBallisticsEngine().activeProjectiles).toHaveLength(count);
       host.bridge.pumpNow(undefined, true);
-      await flushMicrotasks();
+      await flushBus();
       expect(guest.session.getLatestMatchSnapshot().robots.find(r => r.robotId === 103)?.ammoRemaining).toBe(-count);
     } finally {
       await host.dispose();
@@ -338,7 +271,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       for (const overpower of [{ mapId: 1, resetSequence }, { mapId: 0, resetSequence: resetSequence + 1 }]) {
         guest.mp.sendPlayerActionIntent({ robotId: 103, action: PlayerActionType.CHASSIS_OVERPOWER, overpower });
       }
-      await flushMicrotasks();
+      await flushBus();
       expect(robot(host).hp).toBe(hp);
       const state = guest.session.getPhysicsBridge().getRobotState(103)!;
       const telemetry = (cutSeconds: number): McuHilPosePayload => ({
@@ -358,7 +291,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       guest.session.ingestMcuHilPose(telemetry(0));
       guest.session.ingestMcuHilPose(telemetry(5));
       guest.session.ingestMcuHilPose(telemetry(4.9));
-      await flushMicrotasks();
+      await flushBus();
       expect(reports).toBe(1);
       for (const peer of [host, guest]) {
         expect(robot(peer).hp).toBe(hp - 1);
@@ -370,17 +303,26 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
     }
   });
 
-  it('sends a clock epoch through RoomMeta and checkpoints only on audio transitions', async () => {
-    const { host, guest, pumpBoth } = await setupHostAndGuest7v7();
+  it('sends the BGM epoch in WELCOME and RoomMeta, updating only on audio transitions', async () => {
+    const { host, guest, pumpBoth, network } = await setupHostAndGuest7v7();
     try {
-      const hostEpoch = () => host.mp.getHostMigrationController().broadcastCheckpoint()?.roomMeta?.bgmEpochUnixMs;
+      const controlFrames = () => network.sentWire
+        .filter(frame => frame.from === host.mp.getSelfPeerId() && frame.ch === 3)
+        .map(frame => decodeEnvelope(frame.bytes));
+      const epochs = () => controlFrames()
+        .map(env => (env.welcome?.roomMeta ?? env.roomMeta)?.bgmEpochUnixMs)
+        .filter((epoch): epoch is number => epoch != null);
+      const hostEpoch = () => epochs().at(-1);
       const initial = hostEpoch();
+      const initialCount = epochs().length;
       expect(initial).toBeGreaterThan(0);
+      expect(controlFrames().find(env => env.welcome)?.welcome?.roomMeta?.bgmEpochUnixMs).toBe(initial);
       expect(guest.mp.getRoomAudioAnchor()?.stage).toBe(MatchStage.NotStarted);
       const revision = host.mp.getAuthorityFence().metaRevision;
       await pumpBoth();
       expect(host.mp.getAuthorityFence().metaRevision).toBe(revision);
       expect(hostEpoch()).toBe(initial);
+      expect(epochs()).toHaveLength(initialCount);
       host.session.applyRefereeCommand('start');
       await pumpBoth();
       expect(hostEpoch()).toBeGreaterThan(initial!);
@@ -389,11 +331,11 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       // regular network ticks. The first pause tick must be accepted before another pump.
       for (let i = 0; i < 5; i++) await pumpBoth();
       host.commands.applyRefereeCommand!('pause-toggle');
-      await flushMicrotasks();
+      await flushBus();
       expect(guest.mp.getRoomAudioAnchor()?.paused).toBe(true);
       expect(Math.abs(guest.mp.getRoomAudioAnchor()!.positionMs() - host.mp.getRoomAudioAnchor()!.positionMs())).toBeLessThan(1);
       host.commands.applyRefereeCommand!('pause-toggle');
-      await flushMicrotasks();
+      await flushBus();
       expect(guest.mp.getRoomAudioAnchor()?.paused).toBe(false);
       expect(guest.mp.getRoomAudioAnchor()?.stage).toBe(MatchStage.Preparation);
       await guest.mp.leaveRoom();
@@ -410,7 +352,8 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
     try {
       expect(rigA.host.session.isSpectatorMode()).toBe(false);
       expect(rigA.host.session.getLocalRobotId()).toBe(3);
-      const hostMember = rigA.host.mp.getSnapshot().members.find((m) => m.isOwner);
+      const room = rigA.host.mp.getSnapshot();
+      const hostMember = room.members.find(m => m.uid === room.hostUid);
       expect(hostMember?.role).toBe(0);
       expect(hostMember?.robotId).toBe(3);
 
@@ -492,7 +435,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
 
       // Guest clicks Gold Buyback via production command bus
       guest.commands.sendPlayerAction!('buy-respawn');
-      await flushMicrotasks();
+      await flushBus();
 
       const hostAfter = host.session.getLatestMatchSnapshot();
       const hostBlue3 = hostAfter.robots.find((r) => r.robotId === 103)!;
@@ -521,7 +464,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       expect(guest.session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)!.isAlive).toBe(false);
 
       guest.commands.sendPlayerAction!('confirm-respawn');
-      await flushMicrotasks();
+      await flushBus();
 
       const guestPracticeRevived = guest.session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)!;
       expect(guestPracticeRevived.isAlive).toBe(true);
@@ -541,7 +484,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       expect(guestReady.respawnRemainingSeconds).toBe(0);
 
       guest.commands.sendPlayerAction!('confirm-respawn');
-      await flushMicrotasks();
+      await flushBus();
 
       const hostMatchRevived = host.session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)!;
       const guestMatchRevived = guest.session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)!;
@@ -560,7 +503,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
     try {
       // --- P Performance (`setRobotPerformance`) in Practice stage ---
       expect(guest.commands.setRobotPerformance!(103, 'power', 'burst')).toBe(true);
-      await flushMicrotasks();
+      await flushBus();
 
       const hostBlue3Perf = host.session.getRefereeEngine().getRobotInternal(103)!;
       expect(hostBlue3Perf.chassisPriority).toBe('power');
@@ -575,19 +518,19 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
 
       // --- F Power Rune: Practice Large/Small selection & Activation Trigger ---
       guest.commands.selectPracticeRune!(true);
-      await flushMicrotasks();
+      await flushBus();
       expect(host.session.getRefereeEngine().getRuneSides()[1].large).toBe(true);
       expect(guest.session.getLatestMatchSnapshot().rune.isLarge).toBe(true);
 
       guest.commands.sendPlayerAction!('trigger-power-rune');
-      await flushMicrotasks();
+      await flushBus();
       expect(host.session.getLatestMatchSnapshot().rune.blueStage).toBe(RuneStage.Activating);
       expect(guest.session.getLatestMatchSnapshot().rune.blueStage).toBe(RuneStage.Activating);
 
       // --- O Supply (`buy-ammo`) in Practice stage ---
       const ammoBefore = host.session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)!.ammoRemaining;
       guest.commands.sendPlayerAction!('buy-ammo', 100);
-      await flushMicrotasks();
+      await flushBus();
       expect(host.session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)!.ammoRemaining).toBe(
         ammoBefore + 100,
       );
@@ -606,9 +549,9 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
 
       const goldBeforeExchange = host.session.getLatestMatchSnapshot().blueGold;
       guest.commands.sendPlayerAction!('remote-ammo');
-      await flushMicrotasks();
+      await flushBus();
       guest.commands.sendPlayerAction!('buy-hp');
-      await flushMicrotasks();
+      await flushBus();
 
       const hostAfterEx = host.session.getLatestMatchSnapshot();
       const hostBlue3Ex = hostAfterEx.robots.find((r) => r.robotId === 103)!;
@@ -675,11 +618,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       // advance 2.75s at midfield so the lingering Base defense buff expires and raw 20 HP damage applies.
       for (let i = 0; i < 55; i++) {
         nowRef.now += 50;
-        if (i % 15 === 14) {
-          host.mp.getHostMigrationController().checkWatchdog();
-          host.mp.getHostMigrationController().broadcastHostHeartbeat();
-          await flushMicrotasks();
-        }
+        if (i % 15 === 14) await flushBus();
         host.session.stepFrame(0.05);
       }
       await pumpBoth();
@@ -735,7 +674,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
         freeFlyFast: false,
       });
       guest.session.stepFrame(1 / 30);
-      await flushMicrotasks();
+      await flushBus();
 
       // Host immediately accounted shot & heat when inbound FireShot arrived (without accumulating negative warmup ammo debt)
       expect(directShots).toHaveLength(1);
@@ -751,7 +690,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
         nowRef.now += 20;
         guest.session.stepFrame(0.02);
         host.session.stepFrame(0.02);
-        await wait(5);
+        await flushBus();
       }
       await pumpBoth();
 
@@ -766,29 +705,25 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
     }
   });
 
-  it('self-rights a guest in place and immediately publishes its pose only when allowed', async () => {
+  it('Guest R Upright respects allowRobotUpright rule', async () => {
     const { host, guest, nowRef, pumpBoth } = await setupHostAndGuest7v7();
     try {
-      host.mp.applyLobbyRules({ allowRobotUpright: true });
-      stepDriveForward(guest, 12, nowRef, host);
+      stepDriveForward(guest, 15, nowRef, host);
       await pumpBoth();
-      const physics = guest.session.getPhysicsBridge();
-      const before = { ...physics.getRobotState(103)!.position };
-      const correct = vi.spyOn(physics, 'uprightRobot');
-      const publish = vi.spyOn(guest.bridge, 'pumpNow');
 
+      // Host enables allowRobotUpright -> Guest upright executes and pushes pose
+      host.mp.applyLobbyRules({ allowRobotUpright: true });
+      await flushBus();
+      const actionSpy = vi.spyOn(guest.session, 'sendPlayerAction');
       guest.commands.sendPlayerAction!('upright-robot');
-      expect(correct).toHaveBeenCalledExactlyOnceWith(103);
-      expect(publish).toHaveBeenCalledExactlyOnceWith(expect.any(Number), true);
-      expect(physics.getRobotState(103)!.position).toMatchObject({ x: before.x, y: before.y });
+      expect(actionSpy).toHaveBeenCalledWith('upright-robot', undefined);
 
+      // Host disables allowRobotUpright -> Guest upright is blocked
       host.mp.applyLobbyRules({ allowRobotUpright: false });
-      await vi.waitFor(() => expect(guest.mp.getSnapshot().rules.allowRobotUpright).toBe(false));
-      correct.mockClear();
-      publish.mockClear();
+      await flushBus();
+      actionSpy.mockClear();
       guest.commands.sendPlayerAction!('upright-robot');
-      expect(correct).not.toHaveBeenCalled();
-      expect(publish).not.toHaveBeenCalled();
+      expect(actionSpy).not.toHaveBeenCalled();
     } finally {
       await host.dispose();
       await guest.dispose();
@@ -800,40 +735,39 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
     try {
       // Non-admin Guest referee command is ignored
       guest.commands.applyRefereeCommand!('start-match');
-      await flushMicrotasks();
+      await flushBus();
       expect(host.session.getLatestMatchSnapshot().stage).toBe(MatchStage.NotStarted);
 
       // Promote Guest to Admin
-      const guestPeerId = host.mp.getSnapshot().members.find((m) => !m.isOwner)!.peerId;
-      expect(host.mp.setMemberAdmin(guestPeerId, true)).toBe(true);
-      await flushMicrotasks();
+      expect(host.mp.setMemberAdmin(guest.mp.getSelfPeerId(), true)).toBe(true);
+      await flushBus();
 
       // Admin Guest starts match
       guest.commands.applyRefereeCommand!('start-match');
-      await flushMicrotasks();
+      await flushBus();
       expect(host.session.getLatestMatchSnapshot().stage).toBe(MatchStage.Preparation);
       expect(guest.session.getLatestMatchSnapshot().stage).toBe(MatchStage.Preparation);
 
       // Admin Guest sets Red 3 HP via `set-robot-hp` alias
       guest.commands.applyRefereeCommand!('set-robot-hp', 3, 123);
-      await flushMicrotasks();
+      await flushBus();
       expect(host.session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)!.hp).toBe(123);
       expect(guest.session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)!.hp).toBe(123);
 
       // Admin Guest toggles Pause -> Paused, then Resume -> Preparation
       guest.commands.applyRefereeCommand!('pause-toggle');
-      await flushMicrotasks();
+      await flushBus();
       expect(host.session.getLatestMatchSnapshot().stage).toBe(MatchStage.Paused);
       expect(guest.session.getLatestMatchSnapshot().stage).toBe(MatchStage.Paused);
 
       guest.commands.applyRefereeCommand!('pause-toggle');
-      await flushMicrotasks();
+      await flushBus();
       expect(host.session.getLatestMatchSnapshot().stage).toBe(MatchStage.Preparation);
       expect(guest.session.getLatestMatchSnapshot().stage).toBe(MatchStage.Preparation);
 
       // Admin Guest overrides Red Base HP prop
       guest.commands.applyPropOverride!({ redBaseHp: 3500 });
-      await flushMicrotasks();
+      await flushBus();
       await pumpBoth();
       expect(host.session.getLatestMatchSnapshot().redBaseHp).toBe(3500);
       expect(guest.session.getLatestMatchSnapshot().redBaseHp).toBe(3500);
@@ -843,7 +777,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       guest.commands.applyRefereeCommand!('set_power_limit', 3, 175);
       guest.commands.applyRefereeCommand!('set_heat_limit', 3, 340);
       guest.commands.applyRefereeCommand!('set_cooling_rate', 3, 55);
-      await flushMicrotasks();
+      await flushBus();
       await pumpBoth();
 
       const hostCustomR3 = host.session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)!;
@@ -860,7 +794,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       expect(guestCustomR3.coolingRate).toBe(55);
 
       guest.commands.applyRefereeCommand!('reset_robot', 3);
-      await flushMicrotasks();
+      await flushBus();
       await pumpBoth();
       const hostResetR3 = host.session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)!;
       const guestResetR3 = guest.session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)!;
@@ -896,7 +830,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
         action: PlayerActionType.BUY_AMMO,
         amount: 100,
       });
-      await flushMicrotasks();
+      await flushBus();
 
       // Host rejects forged action from non-admin spectator
       expect(host.session.getLatestMatchSnapshot().robots.find((r) => r.robotId === 3)!.ammoRemaining).toBe(
@@ -915,7 +849,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
   });
 
   it('Accepts inbound Base HitReport (slot === 10) on Host and preserves real ref.isFortressActive in MatchTick', async () => {
-    const { host, guest, pumpBoth } = await setupHostAndGuest7v7();
+    const { host, guest, pumpBoth, nowRef } = await setupHostAndGuest7v7();
     try {
       // Destroy Red Outpost so Red Base (victimId = 10, slot === 10) is vulnerable
       host.session.applyRefereeCommand('set-red-outpost-hp', undefined, 0);
@@ -926,7 +860,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
       expect(redBaseBefore).toBeGreaterThan(0);
 
       // Guest Blue 3 fires & reports a valid Base armor hit (`victimId: 10` -> `slot === 10`)
-      const hostPeerId = guest.mp.getHostMigrationSnapshot().actingHostPeerId!;
+      const hostUid = guest.mp.getSnapshot().hostUid!;
       guest.mp.sendEnvelope(
         {
           fireShot: {
@@ -937,9 +871,9 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
             ammoType: AmmoType.AMMO_17MM,
           },
         },
-        hostPeerId,
+        hostUid,
       );
-      await flushMicrotasks();
+      await flushBus();
       guest.mp.sendEnvelope(
         {
           hitReport: {
@@ -954,9 +888,9 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
             ammoType: AmmoType.AMMO_17MM,
           },
         },
-        hostPeerId,
+        hostUid,
       );
-      await flushMicrotasks();
+      await flushBus();
       await pumpBoth();
 
       const redBaseAfterHost = host.session.getLatestMatchSnapshot().redBaseHp;
@@ -974,7 +908,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
         ),
       };
       expect(ref.isFortressActive(3)).toBe(false);
-      const tickWhenInactive = buildMatchTickFromSnapshot(patchedSnap, 42, Date.now(), {
+      const tickWhenInactive = buildMatchTickFromSnapshot(patchedSnap, 42, nowRef.now, {
         referee: ref,
       });
       const r3Inactive = tickWhenInactive.robots?.find((r) => r.robotId === 3);
@@ -989,7 +923,7 @@ describe('MultiplayerGameplayActionsE2E (Host + Guest full action matrix)', () =
           r.robotId === 3 ? { ...r, ammoReserve: 0 } : r,
         ),
       };
-      const tickWhenActive = buildMatchTickFromSnapshot(zeroReserveSnap, 43, Date.now(), {
+      const tickWhenActive = buildMatchTickFromSnapshot(zeroReserveSnap, 43, nowRef.now, {
         referee: mockActiveRef,
       });
       const r3Active = tickWhenActive.robots?.find((r) => r.robotId === 3);

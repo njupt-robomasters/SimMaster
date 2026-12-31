@@ -1,8 +1,6 @@
 import { ownsResumeSession, isReloadNavigation, RESUME_STORAGE_KEY, SESSION_STORAGE_KEY } from './SessionTab';
 export { detectNavigationType, isReloadNavigation, RESUME_STORAGE_KEY, SESSION_STORAGE_KEY } from './SessionTab';
 import { isRobotSeatAvailableInArena } from '@/net/sync/ArenaMapCodec';
-import { sanitizeStartingFormations } from '@/net/sync/AuthoritativeRoomStore';
-import { sanitizeLobbyRules } from '@/net/multiplayer/multiplayerStateSync';
 import { readSeatVehicles } from '@/sim/seatVehicles';
 import type {
   ArenaId,
@@ -362,38 +360,11 @@ export function parsePersistedSession(raw: string | null | undefined): Persisted
   if (typeof r.lastRobotId === 'number' && isRobotSeatAvailableInArena(state.arenaId, r.lastRobotId)) {
     state.lastRobotId = r.lastRobotId;
   }
-  if (typeof r.roomCode === 'string' && /^\d{6}$/.test(r.roomCode)) {
+  if (r.roomCode !== undefined) {
+    if (typeof r.roomCode !== 'string' || !/^\d{6}$/.test(r.roomCode) ||
+        typeof r.pwdHash !== 'string' || (r.pwdHash !== '' && !/^[a-f0-9]{64}$/.test(r.pwdHash))) return null;
     state.roomCode = r.roomCode;
-    if (typeof r.roomId === 'string' && r.roomId.length > 0) state.roomId = r.roomId;
-    if (typeof r.roomPeerId === 'string' && r.roomPeerId && r.roomPeerId.length <= 256) state.roomPeerId = r.roomPeerId;
-    if (typeof r.roomPlayerId === 'string' && r.roomPlayerId) state.roomPlayerId = r.roomPlayerId;
-    if (typeof r.hasPassword === 'boolean') state.hasPassword = r.hasPassword;
-  }
-  if (typeof r.roomName === 'string' && r.roomName.length > 0) {
-    state.roomName = r.roomName;
-  }
-  if (r.wasRoomOwner === true) {
-    // An incomplete owner record must never recreate a protected room as an open one.
-    if (!state.roomCode || !state.roomId || state.roomId === 'room_' + state.roomCode ||
-        !state.roomName || !state.roomPlayerId || state.hasPassword === undefined ||
-        typeof r.wasSoloOwner !== 'boolean' || typeof r.allowJoin !== 'boolean' || typeof r.publicVisible !== 'boolean' ||
-        !r.rules || typeof r.rules !== 'object' || Array.isArray(r.rules) ||
-        !r.startingFormations || typeof r.startingFormations !== 'object' || Array.isArray(r.startingFormations) ||
-        typeof r.authorityEpoch !== 'number' || !Number.isSafeInteger(r.authorityEpoch) || r.authorityEpoch < 1 ||
-        typeof r.metaRevision !== 'number' || !Number.isSafeInteger(r.metaRevision) || r.metaRevision < 1 ||
-        typeof r.arenaEpoch !== 'number' || !Number.isSafeInteger(r.arenaEpoch) || r.arenaEpoch < 0) return null;
-    state.wasRoomOwner = true;
-    state.wasSoloOwner = r.wasSoloOwner;
-    state.allowJoin = r.allowJoin;
-    state.publicVisible = r.publicVisible;
-    state.rules = sanitizeLobbyRules(r.rules);
-    state.startingFormations = sanitizeStartingFormations(r.startingFormations);
-    state.slotVehicles = vehicles;
-    state.authorityEpoch = r.authorityEpoch;
-    state.metaRevision = r.metaRevision;
-    state.arenaEpoch = r.arenaEpoch;
-  } else if (r.wasRoomOwner === false) {
-    state.wasRoomOwner = false;
+    state.pwdHash = r.pwdHash;
   }
   if (typeof r.buildVersion === 'string' && r.buildVersion.trim().length > 0) {
     state.buildVersion = r.buildVersion.trim();
@@ -509,7 +480,7 @@ function removeVisitRecords(local: StorageLike | null): void {
   }
 }
 
-/** Reload state has the lifetime of the primary tab, never that of the browser profile. */
+/** Reload state has the lifetime of this tab, never that of the browser profile. */
 export function savePersistedSession(state: PersistedSessionState, adapter?: SessionStorageAdapter): boolean {
   const { session } = resolveStorages(adapter);
   if (!session || !ownsResumeSession()) return false;

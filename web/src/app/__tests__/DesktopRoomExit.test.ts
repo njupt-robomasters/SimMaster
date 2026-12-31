@@ -5,10 +5,8 @@ import { useAppStore } from '@/store';
 import { bindDesktopRoomExit, type DesktopRoomExitPrompt } from '../DesktopRoomExit';
 
 const room: RoomDirectoryEntry = {
-  roomId: 'test-room', roomCode: '123456', roomName: 'Room', hostName: 'Host',
-  arenaId: 'rmuc2027_7v7', venueId: 'default_studio', format: '7V7',
-  memberCount: 2, maxMembers: 14, hasPassword: false, allowDirectControl: true,
-  source: 'webrtc-public', lastSeenMs: 1,
+  protocolVersion: '0.13.0', roomCode: '123456', roomName: 'Room', format: '7V7',
+  memberCount: 2, hasPassword: false,
 };
 
 function attach() {
@@ -54,7 +52,7 @@ describe('desktop room exit', () => {
     await prompt.confirm();
     expect(show).toHaveBeenLastCalledWith(null);
     request({ id: 3, reason: 'restart' });
-    useAppStore.getState().setCurrentRoom({ ...room, roomId: 'other' });
+    useAppStore.getState().setCurrentRoom({ ...room, roomCode: '654321' });
     await show.mock.lastCall![0]!.confirm();
     expect(leaveRoom).not.toHaveBeenCalled();
     expect(replyRoomExit.mock.calls).toEqual([[2, 'cancel'], [3, 'cancel']]);

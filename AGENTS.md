@@ -15,7 +15,7 @@
 
 ## 工程边界
 
-- `web/`：Vite 6/React 19/TS 5/Zustand 5/Tailwind 4，Three.js WebGPU/WebGL2、Worker `mujoco-js`、2027 裁判、MQTT/Nostr+WebRTC、IndexedDB、触控，产物 `build/web/`。
+- `web/` 用 Vite 6/React 19/TS 5/Zustand 5/Tailwind 4，Three.js WebGPU/WebGL2、Worker `mujoco-js`、2027 裁判、MQTT+WebRTC、IndexedDB、触控，产物 `build/web/`。
 - `desktop/`：Electron（Win/Linux/Apple Silicon），`simmaster://`、禁 EcoQoS、`koffi` SHM；含 `resources/app/icons/`、`resources/engine/runtime/scripts/usbip_attach.py`、`LICENSE` 与 `THIRD-PARTY-LICENSES.md`。
 - `backend/`：`engine/` C++20 `SimMaster.Engine`（仅回环，独立版显式 LAN 调试须配对，禁 mDNS、LAN 静态站和外网取资产，1 kHz HIL+QEMU 9.2.4+OpenOCD）；`backend/render/` 用 v2（WS 视频/SHM），D3D12/Vulkan/Metal。产物入 `build/{engine,render,qemu}/<platform>/`。
 - `proto/`：唯一 Proto3（握手强校验 `0.13.0`，C++/TS 同源）；右手 Z-up，米，2027 ID。
@@ -27,7 +27,7 @@
 
 1. **禁硬编码业务分支**：由 `EngineCapabilities` 与清单驱动，禁按车型 ID、板型名或 `if (isWeb)` 分叉。
 2. **渲染严格抽象**：仅经 `IRenderBackend` 传纯数据 `RenderFrameState`（预留 `wgpu`），禁漏底层对象。
-3. **联机**由房主控时，本机慢仅降速本车。
+3. **联机**由房主控时，本机慢仅降速本车。死守 0 服务器代码与公开协议哑管道，禁复杂共识、多跳拓扑、散落超时。核心须为纯状态机，单文件 ≤300 行，本地虚拟时钟 100% 覆盖，禁依赖公网真机反复调试。
 4. **单源同更与视图解耦**：`proto/`、WS 与清单双端同更附契约测试；视图仅显示与输入，核心无头可测。
 5. **AI 卫生**：清死代码，禁过度防御与静默兜底，默认不兼容旧版。单文件宜 ≤500 行，`MODULE.md` ≤40 行。
 

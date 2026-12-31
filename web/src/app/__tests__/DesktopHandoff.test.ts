@@ -243,19 +243,12 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
     useAppStore.getState().setSelectedRobotId(3);
     useAppStore.getState().openOverlay('settings');
     useAppStore.getState().setCurrentRoom({
-      roomId: 'room-live',
+      protocolVersion: '0.13.0',
       roomCode: '654321',
       roomName: 'Live Match Room',
-      hostName: 'Host',
-      arenaId: 'rmuc2027_7v7',
-      venueId: 'default_studio',
       format: '7V7',
       memberCount: 2,
-      maxMembers: 14,
       hasPassword: false,
-      allowDirectControl: true,
-      source: 'webrtc-public',
-      lastSeenMs: Date.now(),
     });
     useAppStore.getState().registerCommands({
       leaveRoom: leaveRoomSpy,
@@ -293,7 +286,7 @@ describe('DesktopHandoffOverlay & DesktopUpdateBanner UI rendering', () => {
         isMcuHilActive: () => false,
       },
       multiplayer: {
-        getSnapshot: () => ({ roomId: null, status: 'idle' }),
+        getSnapshot: () => ({ roomCode: null, status: 'idle' }),
       },
       attachViewportBootDriver: () => () => {},
       subscribeArenaAssetsReady: () => () => {},

@@ -1,98 +1,29 @@
 import React, { useState } from 'react';
-import {
-  Network,
-  Radio,
-  RefreshCw,
-  RotateCcw,
-  Save,
-  Trash2,
-  Wifi,
-} from 'lucide-react';
-import type { TurnConfig } from '@/contracts';
+import { Radio, RotateCcw, Save, Trash2 } from 'lucide-react';
+import { DEFAULT_RELAY_ENDPOINTS } from '@/contracts';
 import { useI18n } from '@/i18n';
-import { DEFAULT_RELAY_ENDPOINTS } from '@/net/RelayPool';
-import { isCfTurnEnabled } from '@/net/TurnCredentialResolver';
-import { isValidRelayWebSocketUrl, probeRelayWebSocket } from '@/net/relayProbe';
+import { isValidRelayWebSocketUrl } from '@/net/RelayPool';
 import { useAppStore } from '@/store';
 import {
   ArenaChamferFrame,
-  NativeSegmentedSelector,
   SM_THEME,
   TacticalActionBtn,
 } from '@/ui/arena/arenaTheme';
 import { EngineNetworkPanel } from './EngineNetworkPanel';
-import { NatDiagnostics } from './NatDiagnostics';
 
 const CARD_SURFACE = 'rgba(11, 18, 31, 0.86)';
 const CARD_BORDER = '#334964';
-
-const INPUT_CLASS = 'w-full min-w-0 h-[30px] px-2.5 rounded-[2px] bg-[#070C15] border border-[#2D425C] text-xs font-mono text-[#F1F6FC] focus:outline-none focus:border-[#00B4D8]';
-
-function ServerUrlsInput({
-  urls, onChange, label, kind,
-}: {
-  urls: string[];
-  onChange: (urls: string[]) => void;
-  label: string;
-  kind: 'stun' | 'turn';
-}) {
-  // Preserve trailing separators while the next address is being typed.
-  const [draft, setDraft] = useState<string | null>(null);
-  return (
-    <label className="block space-y-1 text-[11px] text-[#95ABC6]">
-      <span>{label}</span>
-      <input
-        type="text"
-        data-ice-urls={kind}
-        value={draft ?? urls.join(', ')}
-        onChange={(e) => {
-          const raw = e.target.value;
-          setDraft(raw);
-          onChange(raw.split(/[,，]/).map((url) => url.trim()).filter(Boolean));
-        }}
-        onBlur={() => setDraft(null)}
-        spellCheck={false}
-        placeholder={kind === 'turn' ? 'turn:coturn.example.com:3478?transport=udp' : 'stun:stun.example.com:3478'}
-        className={INPUT_CLASS}
-      />
-    </label>
-  );
-}
 
 export function SystemNetworkAndToolsTab() {
   const { t } = useI18n();
 
   const relays = useAppStore((s) => s.relays);
-  const turnConfig = useAppStore((s) => s.turnConfig);
-  const commands = useAppStore((s) => s.commands);
   const pushToast = useAppStore((s) => s.pushToast);
   const setRelays = useAppStore((s) => s.setRelays);
   const addRelay = useAppStore((s) => s.addRelay);
   const removeRelay = useAppStore((s) => s.removeRelay);
   const toggleRelay = useAppStore((s) => s.toggleRelay);
-  const updateRelayProbe = useAppStore((s) => s.updateRelayProbe);
-  const patchTurnConfig = useAppStore((s) => s.patchTurnConfig);
-
-  const [newRelayKind, setNewRelayKind] = useState<'mqtt' | 'nostr'>('mqtt');
   const [newRelayUrl, setNewRelayUrl] = useState('');
-  const [probingAll, setProbingAll] = useState(false);
-
-  const handleProbeRelay = async (id: string, url: string) => {
-    updateRelayProbe(id, 'checking', null);
-    const res = commands.probeRelay
-      ? await commands.probeRelay(id, url)
-      : await probeRelayWebSocket(url);
-    updateRelayProbe(id, res.ok ? 'online' : 'offline', res.latencyMs);
-  };
-
-  const handleProbeAllRelays = async () => {
-    setProbingAll(true);
-    try {
-      await Promise.all(relays.map((r) => handleProbeRelay(r.id, r.url)));
-    } finally {
-      setProbingAll(false);
-    }
-  };
 
   const handleAddRelay = () => {
     const trimmed = newRelayUrl.trim();
@@ -100,10 +31,9 @@ export function SystemNetworkAndToolsTab() {
       pushToast('warning', t('web.network.invalidUrlToast'));
       return;
     }
-    const added = addRelay(newRelayKind, trimmed);
+    const added = addRelay('mqtt', trimmed);
     setNewRelayUrl('');
     pushToast('success', t('web.network.addedToast', added.url));
-    void handleProbeRelay(added.id, added.url);
   };
 
   const handleResetDefaultRelays = () => {
@@ -122,7 +52,6 @@ export function SystemNetworkAndToolsTab() {
       className="flex-1 min-h-0 grid grid-cols-1 grid-rows-[minmax(220px,40%)_auto] lg:grid-rows-1 lg:grid-cols-[1.15fr_0.85fr] gap-5 overflow-y-auto lg:overflow-hidden sm-scroll"
       data-system-tab-panel="network"
     >
-      {/* Left column: Signaling Server List (MQTT / Nostr) */}
       <div className="min-h-0 flex flex-col overflow-hidden">
         <ArenaChamferFrame
           cutSize={10}
@@ -139,19 +68,9 @@ export function SystemNetworkAndToolsTab() {
               <h2 className="text-[13.5px] font-bold text-[#F1F6FC]">
                 {t('web.network.signalingTitle')}
               </h2>
-              <span className="font-mono text-[10.5px] text-[#7D95B2]">MQTT / Nostr</span>
+              <span className="font-mono text-[10.5px] text-[#7D95B2]">MQTT</span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <TacticalActionBtn
-                variant="ghost"
-                className="py-1 px-2 text-[11px]"
-                disabled={probingAll}
-                onClick={() => void handleProbeAllRelays()}
-                data-probe-all-relays-btn
-              >
-                <RefreshCw className={`w-3 h-3 ${probingAll ? 'animate-spin' : ''}`} />
-                <span>{t('web.lobby.relayProbe')}</span>
-              </TacticalActionBtn>
               <TacticalActionBtn
                 variant="ghost"
                 className="py-1 px-2 text-[11px]"
@@ -175,17 +94,9 @@ export function SystemNetworkAndToolsTab() {
 
           {/* Add New Signaling Server Row */}
           <div className="shrink-0 flex flex-wrap sm:flex-nowrap items-center gap-2 pt-1">
-            <select
-              value={newRelayKind}
-              onChange={(e) => setNewRelayKind(e.target.value as 'mqtt' | 'nostr')}
-              aria-label={t('web.network.protocolAria')}
-              className="sm-select text-xs h-[32px]"
-            >
-              <option value="mqtt">MQTT</option>
-              <option value="nostr">Nostr</option>
-            </select>
             <input
               type="text"
+              aria-label={t('web.network.signalingTitle')}
               data-relay-url-input
               value={newRelayUrl}
               onChange={(e) => setNewRelayUrl(e.target.value)}
@@ -215,64 +126,19 @@ export function SystemNetworkAndToolsTab() {
                 data-relay-row={relay.id}
                 className="px-2.5 py-2 rounded-[3px] bg-[#070C15]/85 border border-[#243850] flex items-center justify-between gap-2"
               >
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={relay.enabled}
-                      onChange={() => toggleRelay(relay.id)}
-                      className="accent-[#00B4D8] cursor-pointer"
-                      aria-label={t('web.network.enableAria', relay.url)}
-                    />
-                    <span className="px-1.5 py-[1px] rounded-[2px] text-[10px] font-mono uppercase bg-[#0F1B2C] border border-[#334964] text-[#9BB0C9]">
-                      {relay.kind}
-                    </span>
-                    <span
-                      className={`inline-flex items-center gap-1 text-[10px] font-mono ${
-                        relay.status === 'online'
-                          ? 'text-[#2ECC71]'
-                          : relay.status === 'offline'
-                            ? 'text-[#E63946]'
-                            : relay.status === 'checking'
-                              ? 'text-[#F4A261]'
-                              : 'text-[#627893]'
-                      }`}
-                    >
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          relay.status === 'online'
-                            ? 'bg-[#2ECC71]'
-                            : relay.status === 'offline'
-                              ? 'bg-[#E63946]'
-                              : relay.status === 'checking'
-                                ? 'bg-[#F4A261] animate-pulse'
-                                : 'bg-[#627893]'
-                        }`}
-                      />
-                      {relay.status === 'online' && relay.latencyMs !== null
-                        ? `${relay.latencyMs} ms`
-                        : relay.status === 'offline'
-                          ? t('web.network.statusOffline')
-                          : relay.status === 'checking'
-                            ? t('web.network.statusChecking')
-                            : '--'}
-                    </span>
-                  </div>
-                  <div className="text-[11px] font-mono text-[#B4C6DA] truncate pl-5">
+                <label className="flex items-center gap-2 min-w-0 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={relay.enabled}
+                    onChange={() => toggleRelay(relay.id)}
+                    className="accent-[#00B4D8] cursor-pointer"
+                    aria-label={t('web.network.enableAria', relay.url)}
+                  />
+                  <span className="text-[11px] font-mono text-[#B4C6DA] truncate" title={relay.url}>
                     {relay.url}
-                  </div>
-                </div>
-
+                  </span>
+                </label>
                 <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => void handleProbeRelay(relay.id, relay.url)}
-                    className="p-1.5 rounded hover:bg-[#17283D] text-[#9BB0C9] hover:text-[#38C8E8] cursor-pointer"
-                    title={t('web.lobby.relayProbe')}
-                    aria-label={t('web.network.probeAria', relay.url)}
-                  >
-                    <Wifi className="w-3.5 h-3.5" />
-                  </button>
                   <button
                     type="button"
                     onClick={() => removeRelay(relay.id)}
@@ -291,92 +157,6 @@ export function SystemNetworkAndToolsTab() {
 
       <div className="min-w-0 min-h-0 lg:overflow-y-auto sm-scroll pr-1 space-y-4 [scrollbar-gutter:stable]">
         <EngineNetworkPanel />
-        <ArenaChamferFrame
-          cutSize={10}
-          accentEdge="left"
-          accentColor="#38C8E8"
-          surfaceColor={CARD_SURFACE}
-          borderColor={CARD_BORDER}
-          className="p-4 space-y-3"
-          data-system-turn-section
-        >
-          <h2 className="flex items-center gap-2 text-[13.5px] font-bold text-[#F1F6FC]">
-            <Network className="w-4 h-4 text-[#38C8E8]" />
-            {t('web.network.turnTitle')}
-          </h2>
-          <div className="space-y-2.5" data-turn-details>
-            <NativeSegmentedSelector<TurnConfig['mode']>
-              height={28}
-              value={turnConfig.mode}
-              options={[
-                { value: 'none', label: t('web.network.turnModeStunOnly') },
-                ...(isCfTurnEnabled() ? [{ value: 'cf-functions' as const, label: 'CF Functions' }] : []),
-                { value: 'host-local-secret', label: t('web.network.turnModeHostSecret') },
-              ]}
-              onChange={(mode) => patchTurnConfig({ mode })}
-            />
-            <ServerUrlsInput
-              kind="stun"
-              label={t('web.network.stunUrlsLabel')}
-              urls={turnConfig.stunUrls}
-              onChange={(stunUrls) => patchTurnConfig({ stunUrls })}
-            />
-            {isCfTurnEnabled() && turnConfig.mode === 'cf-functions' && (
-              <label className="block space-y-1 text-[11px] text-[#95ABC6]">
-                <span>{t('web.network.turnCfUrl')}</span>
-                <input
-                  type="text"
-                  value={turnConfig.cfEndpointUrl}
-                  onChange={(e) => patchTurnConfig({ cfEndpointUrl: e.target.value })}
-                  className={INPUT_CLASS}
-                />
-              </label>
-            )}
-            {turnConfig.mode === 'host-local-secret' && (
-              <>
-                <ServerUrlsInput
-                  kind="turn"
-                  label={t('web.network.turnUrlsLabel')}
-                  urls={turnConfig.turnUrls}
-                  onChange={(turnUrls) => patchTurnConfig({ turnUrls })}
-                />
-                <div className="grid grid-cols-[minmax(0,1fr)_112px] gap-2 text-[11px] text-[#95ABC6]">
-                  <label className="space-y-1">
-                    <span>{t('web.network.turnSecretLabel')}</span>
-                    <input
-                      type="password"
-                      value={turnConfig.sharedSecret}
-                      onChange={(e) => patchTurnConfig({ sharedSecret: e.target.value })}
-                      className={INPUT_CLASS}
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span>{t('web.network.turnTtlLabel')}</span>
-                    <input
-                      type="number"
-                      min={60}
-                      max={86400}
-                      value={turnConfig.ttlSeconds}
-                      onChange={(e) => patchTurnConfig({ ttlSeconds: Number(e.target.value) || 3600 })}
-                      className={INPUT_CLASS}
-                    />
-                  </label>
-                </div>
-              </>
-            )}
-          </div>
-        </ArenaChamferFrame>
-        <ArenaChamferFrame
-          cutSize={10}
-          accentEdge="left"
-          accentColor="#38C8E8"
-          surfaceColor={CARD_SURFACE}
-          borderColor={CARD_BORDER}
-          className="p-4"
-          data-system-nat-section
-        >
-          <NatDiagnostics />
-        </ArenaChamferFrame>
       </div>
     </div>
   );

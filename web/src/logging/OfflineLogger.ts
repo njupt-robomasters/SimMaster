@@ -154,7 +154,7 @@ function detectSecureContext(): boolean {
 export class OfflineLogger {
   readonly sessionId: string;
   readonly samples = new DiagnosticSamples();
-  getPrivateLabels?: () => Array<{ displayName: string; peerId?: string }>;
+  getPrivateLabels?: () => Array<{ displayName: string; uid?: string }>;
 
   private readonly store: LogStore;
   private readonly flushIntervalMs: number;
@@ -223,7 +223,7 @@ export class OfflineLogger {
       renderBackend: options.environment?.renderBackend ?? 'pending',
       gpuName: options.environment?.gpuName ?? 'pending',
       sessionMode: options.environment?.sessionMode ?? 'standalone',
-      webrtcPath: options.environment?.webrtcPath ?? 'n/a',
+      connectionPath: options.environment?.connectionPath ?? 'n/a',
       cachedBundlesCount: options.environment?.cachedBundlesCount ?? 0,
     };
   }
@@ -405,7 +405,7 @@ export class OfflineLogger {
       message:
         `Started ${versionLabel} | platform=${this.env.platform} ` +
         `secure=${this.env.isSecureContext} render=${this.env.renderBackend} ` +
-        `gpu=${this.env.gpuName} mode=${this.env.sessionMode} webrtc=${this.env.webrtcPath}`,
+        `gpu=${this.env.gpuName} mode=${this.env.sessionMode} path=${this.env.connectionPath}`,
       sessionId: this.sessionId,
     };
     this.enqueue(bannerRecord);

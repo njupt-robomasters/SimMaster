@@ -217,7 +217,7 @@ cd SimMaster
 | :--- | :--- |
 | **[Architecture Map & Contracts](docs/ARCHITECTURE-MAP.md)** | Full-repo Markmap, [system topology & CI/PR workflows](docs/ARCHITECTURE-DIAGRAMS.md), [hard contracts](docs/specs/ARCHITECTURE-CONTRACT.md) & [RFCs](docs/rfcs/) |
 | **[MCU & Algorithm Sensors Guide](docs/mcu-and-sensors-guide.md)** | Standalone engine, offline assets, LAN pairing, 1 kHz QEMU, OpenOCD SWD/GDB, virtual cameras/serial & MID-360 |
-| **[WebRTC Multiplayer Guide](docs/multiplayer-webrtc-guide.md)** | Zero-account PKCS#8 identity, MQTT/Nostr relays, STUN diagnostics & self-hosted TURN |
+| **[WebRTC Multiplayer Guide](docs/multiplayer-webrtc-guide.md)** | Account-free PKCS#8 identity, MQTT room discovery, direct connections to the host and Cloudflare Realtime TURN |
 | **[CAD Offline Pipeline](cad/README.md)** | Official 2027 STEP checksums, mesh tessellation & collision generation |
 
 ---

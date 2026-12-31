@@ -5,6 +5,11 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { App, preloadSettingsOverlay } from '@/App';
 import type { DesktopRoomExitRequest } from '@/contracts/DesktopBridge';
 import type { RoomConnectionNotice } from '@/contracts/RoomRecovery';
+import { bindMultiplayerStoreSync } from '@/app/runtime/RuntimeCommandRegistrar';
+import { flushBus } from '@/net/__tests__/roomBus';
+import { recoveryRoom } from '@/net/__tests__/roomRecoveryFixture';
+import { CONNECT_TIMEOUT_MS, SIGNAL_OFFLINE_MS } from '@/net/netConstants';
+import { APP_VERSION, RoomCommandKind } from '@/net/ProtoCodec';
 import { useAppStore } from '@/store';
 
 vi.mock('@/app/SimMasterRuntime', () => ({
@@ -90,6 +95,73 @@ describe('room connection UI', () => {
     expect(useAppStore.getState().toastNotifications).toEqual([]);
   });
 
+  it.each(['host', 'guest'])('shows the signal warning before blocking and resumes %s without manual retry', async role => {
+    const { host, guests: [guest], advance, bus, dispose } = await recoveryRoom(['pilot']);
+    const manager = role === 'host' ? host : guest;
+    const uid = manager.getSelfPeerId();
+    bindMultiplayerStoreSync(manager);
+    await mount();
+    try {
+      act(() => bus.setOnline(uid, false));
+      const warning = SIGNAL_OFFLINE_MS / 3;
+      const step = (delta: number) => act(async () => {
+        const at = advance(delta);
+        // Only signaling was lost. Keep the four-channel game link alive.
+        host.publishAuthoritativeMatchTick({});
+        guest.sendEnvelope({ roomCommand: { kind: RoomCommandKind.HEARTBEAT } });
+        await flushBus();
+        manager.tickSelfHealing(at);
+      });
+      await step(warning - 1);
+      expect(query('[data-room-connection-hint]')).toBeNull();
+      await step(1);
+      expect(query('[data-room-connection-hint]')?.textContent).toBe('连接波动，正在重连…');
+      await step(SIGNAL_OFFLINE_MS - warning - 1);
+      expect(query('dialog')).toBeNull();
+      await step(1);
+      expect(query('[data-room-dialog="signal"] h2')?.textContent).toBe('无法连接信令服务器');
+      expect(manager.isMutationFrozen()).toBe(true);
+      await act(async () => {
+        bus.setOnline(uid, true);
+        await flushBus();
+      });
+      expect(query('dialog')).toBeNull();
+      expect(query('[data-game-blocked=false]')).not.toBeNull();
+      expect(manager.isMutationFrozen()).toBe(false);
+      expect(manager.getSnapshot().hostUid).toBe(host.getSelfPeerId());
+    } finally {
+      await act(async () => { await dispose(); });
+    }
+  });
+
+  it('blocks an unanswered direct join only at the deadline and removes it on WELCOME', async () => {
+    const { host, client, code, advance, bus, dispose } = await recoveryRoom([]);
+    const guest = await client('guest');
+    bindMultiplayerStoreSync(guest);
+    await mount();
+    try {
+      bus.setOnline(host.getSelfPeerId(), false);
+      let join!: ReturnType<typeof guest.joinRoomByCode>;
+      await act(async () => {
+        join = guest.joinRoomByCode(code);
+        await flushBus();
+        guest.tickSelfHealing(advance(CONNECT_TIMEOUT_MS - 1));
+      });
+      expect(query('dialog')).toBeNull();
+      act(() => guest.tickSelfHealing(advance(1)));
+      expect(query('[data-room-dialog="host"] h2')?.textContent).toBe('暂时无法连接房主');
+      await act(async () => {
+        bus.setOnline(host.getSelfPeerId(), true);
+        await flushBus();
+      });
+      expect(guest.getSnapshot().status).toBe('connected');
+      expect((await join).hostUid).toBe(host.getSelfPeerId());
+      expect(query('dialog')).toBeNull();
+    } finally {
+      await act(async () => { await dispose(); });
+    }
+  });
+
   it('preserves the original toast expiry when recovery moves it between layers', async () => {
     await mount();
     vi.useFakeTimers();
@@ -104,11 +176,10 @@ describe('room connection UI', () => {
 
   it.each([
     ['signal', '无法连接信令服务器'],
-    ['host', '暂时无法联系房主'],
-    ['link', '对战链路中断'],
-    ['conflict', '检测到多个房主，对局已暂停'],
+    ['host', '暂时无法连接房主'],
   ] as const)('blocks %s and only dismisses on authoritative recovery', async (reason, message) => {
-    const retryRoomConnection = vi.fn();
+    let finish!: () => void;
+    const retryRoomConnection = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
     useAppStore.getState().registerCommands({ retryRoomConnection });
     await mount();
     notify('host', false);
@@ -119,7 +190,10 @@ describe('room connection UI', () => {
     expect(query('[data-room-retry]')?.textContent).toBe('立即重试');
     expect(query('[data-room-menu]')?.textContent).toBe('返回主界面');
     await click('[data-room-retry]');
+    expect(query('[data-room-retry][disabled]')).not.toBeNull();
     await click('[data-room-retry]');
+    await act(async () => finish());
+    expect(query('[data-room-retry][disabled]')).toBeNull();
     expect(retryRoomConnection).toHaveBeenCalledOnce();
     escape();
     expect(query('[data-arena-esc-modal]')).toBeNull();
@@ -142,6 +216,7 @@ describe('room connection UI', () => {
     expect(retryRoomConnection).toHaveBeenCalledOnce();
     for (const reason of ['kicked', 'closed'] as const) {
       notify(reason);
+      expect(query('h2')?.textContent).toBe(reason === 'kicked' ? '已被房主移出房间' : '房间已关闭');
       expect(query('[data-room-retry]')).toBeNull();
       expect(container.querySelectorAll('[data-room-card] button')).toHaveLength(1);
       await click('[data-room-menu]');
@@ -155,7 +230,7 @@ describe('room connection UI', () => {
     useAppStore.getState().registerCommands({ exportDiagnosticLogsZip });
     const audio = useAppStore.getState().audioConfig.enabled;
     await mount();
-    notify('link');
+    notify('signal');
     await click('[data-room-dialog] [data-top-chrome-audio-btn]');
     expect(useAppStore.getState().audioConfig.enabled).toBe(!audio);
     await click('[data-room-dialog] [data-top-chrome-fps]');
@@ -188,9 +263,8 @@ describe('room connection UI', () => {
     const leaveRoom = vi.fn(() => new Promise<void>((resolve) => { acknowledge = resolve; }));
     useAppStore.setState({
       currentRoom: {
-        roomId: 'one', roomName: 'Room', roomCode: '123456', hostName: 'Host',
-        arenaId: 'lab_flat', venueId: 'none', format: 'LAB', memberCount: 2, maxMembers: 14,
-        hasPassword: false, allowDirectControl: true, source: 'webrtc-public', lastSeenMs: 1,
+        protocolVersion: APP_VERSION, roomName: 'Room', roomCode: '123456',
+        format: 'LAB', memberCount: 2, hasPassword: false,
       },
       commands: { leaveRoom },
     });

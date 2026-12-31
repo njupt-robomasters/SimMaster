@@ -98,13 +98,16 @@ describe('RoomAudioClock', () => {
     expect(clock.current?.positionMs()).toBe(1000);
   });
 
-  it('uses the paired pause checkpoint when the first unreliable tick was lost', () => {
+  it('uses the pause cursor in WELCOME when the first unreliable tick was lost', () => {
     const clock = new RoomAudioClock(() => 0);
     const meta = { bgmEpochUnixMs: epoch };
     const paused = { ...match, stage: MatchStage.Paused, pausedFromPhase: MatchStage.Preparation };
     clock.receive({ ...paused, serverUnixMs: epoch + 1120 }, meta, '1/A');
     expect(clock.current?.positionMs()).toBe(1120);
-    clock.receive({ ...paused, serverUnixMs: epoch + 1000 }, meta, '1/A', true);
+    const { welcome } = decodeEnvelope(encodeEnvelope({ welcome: {
+      epoch: 1, roomMeta: meta, matchTick: { ...paused, serverUnixMs: epoch + 1000 },
+    } }));
+    clock.receive(welcome!.matchTick!, welcome!.roomMeta, '1/A', true);
     expect(clock.current?.positionMs()).toBe(1000);
     clock.receive({ ...paused, serverUnixMs: epoch + 2120 }, meta, '1/A');
     expect(clock.current?.positionMs()).toBe(1000);

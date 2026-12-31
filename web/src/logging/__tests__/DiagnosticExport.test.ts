@@ -5,7 +5,7 @@ import { OfflineLogger } from '../OfflineLogger';
 const create = () => new OfflineLogger({
   forceMemory: true, mirrorConsole: false, persistLevel: false,
   buildVersion: 'v0.1.0-alpha.9',
-  environment: { manifestVersion: 'assets-v2', protocolVersion: '0.13.0', cachedBundlesCount: 8, webrtcPath: 'connecting' },
+  environment: { manifestVersion: 'assets-v2', protocolVersion: '0.13.0', cachedBundlesCount: 8, connectionPath: 'connecting' },
 });
 
 async function exportZip(logger: OfflineLogger) {
@@ -36,7 +36,7 @@ describe('diagnostic exports', () => {
     expect(empty.summary).toContain('0 bundles · 0 files · 0 B');
     expect(empty.env).toMatchObject({
       buildVersion: 'v0.1.0-alpha.9', manifestVersion: 'assets-v2', protocolVersion: '0.13.0',
-      webrtcPath: 'n/a', bootId: logger.sessionId, cachedBundlesCount: 0,
+      connectionPath: 'n/a', bootId: logger.sessionId, cachedBundlesCount: 0,
     });
     expect(empty.summary).toContain(empty.env.gitSha);
     for (const value of ['v0.1.0-alpha.9', 'assets-v2', '0.13.0', logger.sessionId]) expect(empty.summary).toContain(value);
@@ -79,12 +79,14 @@ describe('diagnostic exports', () => {
   it('removes complete HTTP header values, tickets and pairing credentials in every export format', async () => {
     const logger = create();
     const auth = [
+      'pwdHash=sample-room-hash',
       'Authorization: Basic sample-secret',
       'Cookie: session=session-value; other=other-value',
       'WS ws://127.0.0.1:18740/render?ticket=sample-ticket&pairingCode=sample-pair',
       'pairingPassphrase="two words" session-token=sample-token',
     ].join('\n');
     logger.warn('ENGINE', auth, {
+      pwdHash: 'structured-room-hash',
       ticket: 'structured-ticket', pairingCode: 'structured-code', pairingPassphrase: 'structured-pass',
       'session-token': 'structured-token', nested: { Authorization: 'Basic nested-secret' },
     });
@@ -94,6 +96,7 @@ describe('diagnostic exports', () => {
     }, { autoDownload: false, runtimeState: { error: auth } });
     const all = Object.values(unzipSync(bundle.zipBytes)).map(file => strFromU8(file)).join('\n');
     for (const secret of [
+      'sample-room-hash', 'structured-room-hash',
       'sample-secret', 'session-value', 'other-value', 'sample-ticket', 'sample-pair', 'two words',
       'sample-token', 'structured-ticket', 'structured-code', 'structured-pass', 'structured-token', 'nested-secret',
     ]) expect(all).not.toContain(secret);
@@ -104,9 +107,8 @@ describe('diagnostic exports', () => {
     const logger = create();
     logger.samples.beginBackend('three-webgpu', 1);
     logger.samples.getLinkSample = () => ({
-      signaling: 1, transport: 'webrtc-public', forwarded: 7, droppedNoRoute: 0,
-      peers: [{ channelsOpen: 4, localCandidates: { host: 1 }, remoteCandidates: { host: 2 },
-        route: 'lan-direct', rttMs: 4, relayOnly: false }],
+      connection: 'online',
+      peers: [{ online: true, path: 'lan', rttMs: 4 }],
     });
     for (let i = 1; i <= 70_001; i += 20) logger.samples.frame(i);
     logger.error('RENDER', 'device lost');
@@ -114,8 +116,8 @@ describe('diagnostic exports', () => {
     const { samples } = await exportZip(logger);
     expect(samples.recent).toHaveLength(60);
     expect(samples.recent.at(-1)).toMatchObject({ generation: 1, frameP95Ms: 20 });
-    expect(samples.current).toMatchObject({ generation: 2, backend: 'three-webgl2', link: { forwarded: 7 } });
-    expect(samples.current.link.peers[0]).toMatchObject({ route: 'lan-direct', channelsOpen: 4 });
+    expect(samples.current).toMatchObject({ generation: 2, backend: 'three-webgl2', link: { connection: 'online' } });
+    expect(samples.current.link.peers[0]).toMatchObject({ path: 'lan', rttMs: 4, online: true });
     expect(samples.faults[0]).toMatchObject({ generation: 1, category: 'RENDER' });
     logger.dispose();
   });

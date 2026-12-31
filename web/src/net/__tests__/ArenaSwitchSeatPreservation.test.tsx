@@ -9,11 +9,8 @@ import {
   type ArenaId,
   type CameraMode,
 } from '@/contracts';
-import { IdentityService, type StorageLike } from '@/identity/IdentityService';
-import {
-  type BroadcastChannelConstructorLike,
-  type BroadcastChannelLike,
-} from '../BroadcastChannelRoomTransport';
+import { IdentityService } from '@/identity/IdentityService';
+import { createRoomBus, MemoryStorage, flushBus } from './roomBus';
 import { LocalEngineClient } from '../LocalEngineClient';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
 import { MultiplayerSessionBridge } from '../MultiplayerSessionBridge';
@@ -30,72 +27,24 @@ import { HudRoomPanel, getDefaultLobbyRulesForMode } from '@/ui/arena/HudRoomPan
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-class MemoryStorage implements StorageLike {
-  private readonly map = new Map<string, string>();
-  getItem(k: string): string | null { return this.map.get(k) ?? null; }
-  setItem(k: string, v: string): void { this.map.set(k, v); }
-  removeItem(k: string): void { this.map.delete(k); }
-}
-
-function createMockBroadcastChannelHub(): BroadcastChannelConstructorLike {
-  const channelsByName = new Map<string, Set<MockBc>>();
-
-  class MockBc implements BroadcastChannelLike {
-    readonly name: string;
-    onmessage: ((ev: { data: unknown }) => void) | null = null;
-    private closed = false;
-
-    constructor(name: string) {
-      this.name = name;
-      let set = channelsByName.get(name);
-      if (!set) {
-        set = new Set();
-        channelsByName.set(name, set);
-      }
-      set.add(this);
-    }
-
-    postMessage(message: unknown): void {
-      if (this.closed) return;
-      const peers = Array.from(channelsByName.get(this.name) ?? []);
-      queueMicrotask(() => {
-        for (const peer of peers) {
-          if (peer === this || peer.closed) continue;
-          peer.onmessage?.({ data: message });
-        }
-      });
-    }
-
-    close(): void {
-      this.closed = true;
-      channelsByName.get(this.name)?.delete(this);
-    }
-  }
-
-  return MockBc;
-}
-
-const blockedWebRtcLoader = async () => null;
-
 let mountEl: HTMLDivElement | null = null;
 let root: Root | null = null;
 
-function mountElement(node: React.ReactElement): HTMLDivElement {
-  if (root) {
-    act(() => root!.unmount());
-    root = null;
-  }
-  if (mountEl) {
-    mountEl.remove();
-    mountEl = null;
-  }
+function unmountPanel() {
+  if (root) act(() => root!.unmount());
+  mountEl?.remove();
+  root = null;
+  mountEl = null;
+}
+
+function mountElement(node: React.ReactElement) {
+  unmountPanel();
   mountEl = document.createElement('div');
   document.body.appendChild(mountEl);
   root = createRoot(mountEl);
   act(() => {
     root!.render(node);
   });
-  return mountEl;
 }
 
 async function clickArenaTab(label: string): Promise<void> {
@@ -107,13 +56,18 @@ async function clickArenaTab(label: string): Promise<void> {
   expect(btn).toBeTruthy();
   await act(async () => {
     btn!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    await new Promise((r) => setTimeout(r, 40));
+    await flushBus();
   });
 }
 
-async function settleAsync(ms = 70): Promise<void> {
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, ms));
+async function settleAsync(): Promise<void> {
+  await act(async () => { await flushBus(); });
+}
+
+const nowFn = () => 1_800_000_000_000;
+function manager(network = createRoomBus(), identityService = new IdentityService({ storage: new MemoryStorage() })) {
+  return new UnifiedMultiplayerManager({
+    network, identityService, nowFn, localEngineClient: new LocalEngineClient(),
   });
 }
 
@@ -122,14 +76,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (root) {
-    act(() => root!.unmount());
-    root = null;
-  }
-  if (mountEl) {
-    mountEl.remove();
-    mountEl = null;
-  }
+  unmountPanel();
   useAppStore.getState().resetStore();
 });
 
@@ -187,7 +134,6 @@ describe('Solo Arena Switch — Seat Preservation & Fallback', () => {
       session,
       assets: {} as never,
       multiplayer: mp,
-      turnResolver: {} as never,
       engineBridge: {} as never,
       registerCustomPackage: () => {},
       switchArenaPreview: async () => {},
@@ -211,13 +157,7 @@ describe('Solo Arena Switch — Seat Preservation & Fallback', () => {
 
   it('Red 3 switching 7V7 -> 3V3 -> 1V1 -> lab_flat stays logged in as Red 3 (preserving driver camera & official spawn slots)', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, allowKinematicFallback: true, autoRunLoop: false });
-    const mp = new UnifiedMultiplayerManager({
-      identityService: new IdentityService({ storage: new MemoryStorage() }),
-      localEngineClient: new LocalEngineClient(),
-      webrtcStrategyLoader: blockedWebRtcLoader,
-      enableBroadcastChannel: false,
-      hostMigrationConfig: { enableTimers: false },
-    });
+    const mp = manager();
     try {
       wireSoloRuntime(session, mp);
       await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3, 2);
@@ -273,6 +213,7 @@ describe('Solo Arena Switch — Seat Preservation & Fallback', () => {
       expect(poseLab.position.x).toBeCloseTo(2.0, 2);
       expect(poseLab.position.y).toBeCloseTo(0.9, 2);
     } finally {
+      unmountPanel();
       session.dispose();
       await mp.dispose();
     }
@@ -280,13 +221,7 @@ describe('Solo Arena Switch — Seat Preservation & Fallback', () => {
 
   it('Red 1 stays Red 1 on 7V7 -> 3V3 and falls back to spectator on 3V3 -> 1V1', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, allowKinematicFallback: true, autoRunLoop: false });
-    const mp = new UnifiedMultiplayerManager({
-      identityService: new IdentityService({ storage: new MemoryStorage() }),
-      localEngineClient: new LocalEngineClient(),
-      webrtcStrategyLoader: blockedWebRtcLoader,
-      enableBroadcastChannel: false,
-      hostMigrationConfig: { enableTimers: false },
-    });
+    const mp = manager();
     try {
       wireSoloRuntime(session, mp);
       await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 1, 1);
@@ -319,6 +254,7 @@ describe('Solo Arena Switch — Seat Preservation & Fallback', () => {
       expect(session.isSpectatorMode()).toBe(true);
       expect(session.getLocalRobotId()).toBe(0);
     } finally {
+      unmountPanel();
       session.dispose();
       await mp.dispose();
     }
@@ -326,13 +262,7 @@ describe('Solo Arena Switch — Seat Preservation & Fallback', () => {
 
   it('Red 4 falls back to spectator when switching 7V7 -> 3V3', async () => {
     const session = new WebLocalSession({ enableWasmWorker: false, allowKinematicFallback: true, autoRunLoop: false });
-    const mp = new UnifiedMultiplayerManager({
-      identityService: new IdentityService({ storage: new MemoryStorage() }),
-      localEngineClient: new LocalEngineClient(),
-      webrtcStrategyLoader: blockedWebRtcLoader,
-      enableBroadcastChannel: false,
-      hostMigrationConfig: { enableTimers: false },
-    });
+    const mp = manager();
     try {
       wireSoloRuntime(session, mp);
       await session.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 4, 1);
@@ -354,6 +284,7 @@ describe('Solo Arena Switch — Seat Preservation & Fallback', () => {
       expect(session.isSpectatorMode()).toBe(true);
       expect(session.getLocalRobotId()).toBe(0);
     } finally {
+      unmountPanel();
       session.dispose();
       await mp.dispose();
     }
@@ -362,8 +293,7 @@ describe('Solo Arena Switch — Seat Preservation & Fallback', () => {
 
 describe('Multiplayer Arena Switch — Host + Guests Seat Preservation & Sentry Rule Eviction', () => {
   it('Host (Red 3) + Guest1 (Blue 3) keep their seats across 7V7 -> 3V3 -> 1V1 -> lab_flat while Guest2 (Blue 4) and disallowed Sentry Guest3 (Red 7) revert to spectator', async () => {
-    const MockBc = createMockBroadcastChannelHub();
-    const channelName = 'simmaster-wt33-mp-keep-seat';
+    const network = createRoomBus();
 
     const hostIdSvc = new IdentityService({ storage: new MemoryStorage() });
     const hostId = await hostIdSvc.createIdentity('HostRed3');
@@ -374,42 +304,10 @@ describe('Multiplayer Arena Switch — Host + Guests Seat Preservation & Sentry 
     const guest3IdSvc = new IdentityService({ storage: new MemoryStorage() });
     const guest3Id = await guest3IdSvc.createIdentity('GuestRed7');
 
-    const hostMgr = new UnifiedMultiplayerManager({
-      identityService: hostIdSvc,
-      localEngineClient: new LocalEngineClient(),
-      webrtcStrategyLoader: blockedWebRtcLoader,
-      enableBroadcastChannel: true,
-      broadcastChannelName: channelName,
-      BroadcastChannelImpl: MockBc,
-      hostMigrationConfig: { enableTimers: false },
-    });
-    const guest1Mgr = new UnifiedMultiplayerManager({
-      identityService: guest1IdSvc,
-      localEngineClient: new LocalEngineClient(),
-      webrtcStrategyLoader: blockedWebRtcLoader,
-      enableBroadcastChannel: true,
-      broadcastChannelName: channelName,
-      BroadcastChannelImpl: MockBc,
-      hostMigrationConfig: { enableTimers: false },
-    });
-    const guest2Mgr = new UnifiedMultiplayerManager({
-      identityService: guest2IdSvc,
-      localEngineClient: new LocalEngineClient(),
-      webrtcStrategyLoader: blockedWebRtcLoader,
-      enableBroadcastChannel: true,
-      broadcastChannelName: channelName,
-      BroadcastChannelImpl: MockBc,
-      hostMigrationConfig: { enableTimers: false },
-    });
-    const guest3Mgr = new UnifiedMultiplayerManager({
-      identityService: guest3IdSvc,
-      localEngineClient: new LocalEngineClient(),
-      webrtcStrategyLoader: blockedWebRtcLoader,
-      enableBroadcastChannel: true,
-      broadcastChannelName: channelName,
-      BroadcastChannelImpl: MockBc,
-      hostMigrationConfig: { enableTimers: false },
-    });
+    const hostMgr = manager(network, hostIdSvc);
+    const guest1Mgr = manager(network, guest1IdSvc);
+    const guest2Mgr = manager(network, guest2IdSvc);
+    const guest3Mgr = manager(network, guest3IdSvc);
 
     const hostSession = new WebLocalSession({
       enableWasmWorker: false,
@@ -436,9 +334,9 @@ describe('Multiplayer Arena Switch — Host + Guests Seat Preservation & Sentry 
       initialCameraMode: 1,
     });
 
-    const hostBridge = new MultiplayerSessionBridge(hostMgr, hostSession, { enableFallbackTimer: false });
-    const guest1Bridge = new MultiplayerSessionBridge(guest1Mgr, guest1Session, { enableFallbackTimer: false });
-    const guest2Bridge = new MultiplayerSessionBridge(guest2Mgr, guest2Session, { enableFallbackTimer: false });
+    const hostBridge = new MultiplayerSessionBridge(hostMgr, hostSession, { enableFallbackTimer: false, nowFn });
+    const guest1Bridge = new MultiplayerSessionBridge(guest1Mgr, guest1Session, { enableFallbackTimer: false, nowFn });
+    const guest2Bridge = new MultiplayerSessionBridge(guest2Mgr, guest2Session, { enableFallbackTimer: false, nowFn });
 
     try {
       await hostSession.startArena('rmuc2027_7v7', 'default_studio', 'wheel_leg', 3, 1);
@@ -464,7 +362,6 @@ describe('Multiplayer Arena Switch — Host + Guests Seat Preservation & Sentry 
         roomName: 'WT33 Seat Keep 7V7',
         arenaId: 'rmuc2027_7v7',
         venueId: 'default_studio',
-        format: '7V7',
         roomCode: '337733',
         rules: { ...DEFAULT_LOBBY_RULES, allowManualSentryControl: true },
         role: 0,
@@ -475,21 +372,21 @@ describe('Multiplayer Arena Switch — Host + Guests Seat Preservation & Sentry 
       await guest1Mgr.joinRoomByCode('337733');
       await guest2Mgr.joinRoomByCode('337733');
       await guest3Mgr.joinRoomByCode('337733');
-      await settleAsync(100);
+      await settleAsync();
 
       expect(hostMgr.selectSeat(6, 0).ok).toBe(false);
       expect(guest1Mgr.selectSeat(106, 0).ok).toBe(false);
       expect(guest1Mgr.selectSeat(103, 0, 'wheel_leg').ok).toBe(true);
       expect(guest2Mgr.selectSeat(104, 0, 'wheel_leg').ok).toBe(true);
       expect(guest3Mgr.selectSeat(7, 0, 'tunnel_sentry').ok).toBe(true);
-      await settleAsync(80);
+      await settleAsync();
 
       // Verify initial 7V7 seats on Host
       const hostMembers7v7 = hostMgr.getSnapshot().members;
-      expect(hostMembers7v7.find((m) => m.publicPlayerId === hostId.publicPlayerId)).toMatchObject({ role: 0, robotId: 3 });
-      expect(hostMembers7v7.find((m) => m.publicPlayerId === guest1Id.publicPlayerId)).toMatchObject({ role: 0, robotId: 103 });
-      expect(hostMembers7v7.find((m) => m.publicPlayerId === guest2Id.publicPlayerId)).toMatchObject({ role: 0, robotId: 104 });
-      expect(hostMembers7v7.find((m) => m.publicPlayerId === guest3Id.publicPlayerId)).toMatchObject({ role: 0, robotId: 7 });
+      expect(hostMembers7v7.find((m) => m.uid === hostId.publicPlayerId)).toMatchObject({ role: 0, robotId: 3 });
+      expect(hostMembers7v7.find((m) => m.uid === guest1Id.publicPlayerId)).toMatchObject({ role: 0, robotId: 103 });
+      expect(hostMembers7v7.find((m) => m.uid === guest2Id.publicPlayerId)).toMatchObject({ role: 0, robotId: 104 });
+      expect(hostMembers7v7.find((m) => m.uid === guest3Id.publicPlayerId)).toMatchObject({ role: 0, robotId: 7 });
 
       // Simulate Guest1 & Guest2 local arena switch listener matching `bindMultiplayerStoreSync`
       const bindGuestArenaSwitch = (
@@ -499,7 +396,7 @@ describe('Multiplayer Arena Switch — Host + Guests Seat Preservation & Sentry 
       ) => {
         const state = { arenaId: 'rmuc2027_7v7' as ArenaId, robotId: initialSeat.robotId, camMode: initialSeat.camMode };
         mgr.subscribe((snap) => {
-          if (!snap.roomId || snap.status === 'idle' || snap.arenaId === state.arenaId) return;
+          if (!snap.roomCode || snap.status === 'idle' || snap.arenaId === state.arenaId) return;
           state.arenaId = snap.arenaId;
           const keep =
             state.robotId > 0 && isRobotSeatAvailableInArena(snap.arenaId, state.robotId, snap.rules);
@@ -519,16 +416,16 @@ describe('Multiplayer Arena Switch — Host + Guests Seat Preservation & Sentry 
       expect(defaultRules3v3.allowManualSentryControl).toBe(true);
       const rules3v3 = { ...defaultRules3v3, allowManualSentryControl: false };
       expect(hostMgr.updateArena('rmul2027_3v3', undefined, rules3v3)).toBe(true);
-      await settleAsync(120);
+      await settleAsync();
 
       // Host (Red 3) & Guest1 (Blue 3) BOTH preserved; Guest2 (Blue 4) & Guest3 (Red 7 sentry disallowed) evicted!
       for (const mgr of [hostMgr, guest1Mgr, guest2Mgr, guest3Mgr]) {
         const snap = mgr.getSnapshot();
         expect(snap.arenaId).toBe('rmul2027_3v3');
-        expect(snap.members.find((m) => m.publicPlayerId === hostId.publicPlayerId)).toMatchObject({ role: 0, robotId: 3 });
-        expect(snap.members.find((m) => m.publicPlayerId === guest1Id.publicPlayerId)).toMatchObject({ role: 0, robotId: 103 });
-        expect(snap.members.find((m) => m.publicPlayerId === guest2Id.publicPlayerId)).toMatchObject({ role: 1, robotId: 0 });
-        expect(snap.members.find((m) => m.publicPlayerId === guest3Id.publicPlayerId)).toMatchObject({ role: 1, robotId: 0 });
+        expect(snap.members.find((m) => m.uid === hostId.publicPlayerId)).toMatchObject({ role: 0, robotId: 3 });
+        expect(snap.members.find((m) => m.uid === guest1Id.publicPlayerId)).toMatchObject({ role: 0, robotId: 103 });
+        expect(snap.members.find((m) => m.uid === guest2Id.publicPlayerId)).toMatchObject({ role: 1, robotId: 0 });
+        expect(snap.members.find((m) => m.uid === guest3Id.publicPlayerId)).toMatchObject({ role: 1, robotId: 0 });
       }
 
       // Host store & live session kept Red 3 at 3V3 official center spawn (4.75, -1.5) AND spawned Guest1 Blue 3 at (-4.75, +1.5)!
@@ -565,7 +462,7 @@ describe('Multiplayer Arena Switch — Host + Guests Seat Preservation & Sentry 
 
       // 2) Switch 3V3 -> 1V1 -> lab_flat: Host (Red 3) & Guest1 (Blue 3) stay seated through both transitions!
       expect(hostMgr.updateArena('rmul2027_1v1', undefined, getDefaultLobbyRulesForMode('rmul2027_1v1', true))).toBe(true);
-      await settleAsync(100);
+      await settleAsync();
       expect(useAppStore.getState().selectedRobotId).toBe(3);
       expect(hostSession.getLocalRobotId()).toBe(3);
       expect(hostSession.getPhysicsBridge().getRobotState(3)!.position.x).toBeCloseTo(1.55, 2);
@@ -573,7 +470,7 @@ describe('Multiplayer Arena Switch — Host + Guests Seat Preservation & Sentry 
       expect(guest1Session.getPhysicsBridge().getRobotState(103)!.position.x).toBeCloseTo(-1.55, 2);
 
       expect(hostMgr.updateArena('lab_flat', undefined, getDefaultLobbyRulesForMode('lab_flat', true))).toBe(true);
-      await settleAsync(100);
+      await settleAsync();
       expect(useAppStore.getState().selectedRobotId).toBe(3);
       expect(hostSession.getLocalRobotId()).toBe(3);
       expect(hostSession.getPhysicsBridge().getRobotState(3)!.position.x).toBeCloseTo(2.0, 2);
@@ -594,27 +491,17 @@ describe('Multiplayer Arena Switch — Host + Guests Seat Preservation & Sentry 
   });
 
   it('keeps Sentry seat (Red 7) on 7V7 -> 3V3 when allowManualSentryControl is true', async () => {
-    const MockBc = createMockBroadcastChannelHub();
-    const channelName = 'simmaster-wt33-sentry-keep';
+    const network = createRoomBus();
 
     const hostIdSvc = new IdentityService({ storage: new MemoryStorage() });
     const hostId = await hostIdSvc.createIdentity('HostSentry7');
-    const hostMgr = new UnifiedMultiplayerManager({
-      identityService: hostIdSvc,
-      localEngineClient: new LocalEngineClient(),
-      webrtcStrategyLoader: blockedWebRtcLoader,
-      enableBroadcastChannel: true,
-      broadcastChannelName: channelName,
-      BroadcastChannelImpl: MockBc,
-      hostMigrationConfig: { enableTimers: false },
-    });
+    const hostMgr = manager(network, hostIdSvc);
 
     try {
       await hostMgr.hostRoom({
         roomName: 'WT33 Sentry Keep',
         arenaId: 'rmuc2027_7v7',
         venueId: 'default_studio',
-        format: '7V7',
         roomCode: '337707',
         rules: { ...DEFAULT_LOBBY_RULES, allowManualSentryControl: true },
         role: 0,
@@ -625,13 +512,13 @@ describe('Multiplayer Arena Switch — Host + Guests Seat Preservation & Sentry 
       // Switch 7V7 -> 3V3 keeping allowManualSentryControl: true -> Red 7 preserved!
       expect(hostMgr.updateArena('rmul2027_3v3', undefined, { allowManualSentryControl: true })).toBe(true);
       expect(
-        hostMgr.getSnapshot().members.find((m) => m.publicPlayerId === hostId.publicPlayerId),
+        hostMgr.getSnapshot().members.find((m) => m.uid === hostId.publicPlayerId),
       ).toMatchObject({ role: 0, robotId: 7 });
 
       // Switch 3V3 -> lab_flat with allowManualSentryControl: false -> Red 7 cleanly reverts to spectator!
       expect(hostMgr.updateArena('lab_flat', undefined, { allowManualSentryControl: false })).toBe(true);
       expect(
-        hostMgr.getSnapshot().members.find((m) => m.publicPlayerId === hostId.publicPlayerId),
+        hostMgr.getSnapshot().members.find((m) => m.uid === hostId.publicPlayerId),
       ).toMatchObject({ role: 1, robotId: 0 });
     } finally {
       await hostMgr.dispose();

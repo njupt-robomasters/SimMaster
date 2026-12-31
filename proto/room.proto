@@ -8,90 +8,71 @@ option csharp_namespace = "SimMaster.Proto";
 // 0. 握手鉴权与单线房主管理（Channel 3: Reliable Ordered）
 // ----------------------------------------------------------------------------
 
-enum HelloRejectCode {
-  HELLO_REJECT_NONE = 0;
-  HELLO_REJECT_APP_VERSION_MISMATCH = 1;
-  HELLO_REJECT_DUPLICATE_IDENTITY = 2;
-  HELLO_REJECT_ROOM_CODE_MISMATCH = 3;
-}
-
 enum JoinRejectCode {
   JOIN_REJECT_NONE = 0;
   JOIN_REJECT_ROOM_LOCKED = 1;
   JOIN_REJECT_WRONG_PASSWORD = 2;
   JOIN_REJECT_MEMBERSHIP_ENDED = 3;
-  JOIN_REJECT_MISSING_ROBOT = 4;
-  JOIN_REJECT_ROOM_CHANGED = 5;
+  JOIN_REJECT_INVALID_IDENTITY = 4;
+  JOIN_REJECT_VERSION_MISMATCH = 5;
 }
 
 enum SeatRejectCode {
   SEAT_REJECT_NONE = 0;
   SEAT_REJECT_UNAVAILABLE = 1;
   SEAT_REJECT_OCCUPIED = 2;
-  SEAT_REJECT_MISSING_ROBOT = 3;
+  reserved 3;
 }
 
 enum MembershipEndCode {
   MEMBERSHIP_END_UNKNOWN = 0;
   MEMBERSHIP_END_HOST_CLOSED = 1;
   MEMBERSHIP_END_KICKED = 2;
-  MEMBERSHIP_END_KICKED_SPECTATOR = 3;
+  reserved 3;
   MEMBERSHIP_END_SESSION_REPLACED = 4;
 }
 
-enum JoinIntent {
-  JOIN_INTENT_UNSPECIFIED = 0; // Not a valid handshake.
-  JOIN_INTENT_EXPLICIT = 1;
-  JOIN_INTENT_RELOAD = 2;
-  JOIN_INTENT_AUTOMATIC = 3;
-}
-
-message HelloReq {
-  string app_version = 1;        // 唯一强版本门禁
-  string account_id = 2;
-  string display_name = 3;
-  string auth_token = 4;
-  string platform_kind = 5;
-  string platform_id = 6;
-  string room_code = 7;
-  string nat_type = 8; // Classification only. ICE candidates stay local to diagnostics.
-  string resume_room_id = 9; // Pin an automatic reconnect to the original room instance.
-  bool supports_password_proof = 10; // Negotiates the signed SMA1 HMAC-SHA256 challenge.
-  JoinIntent join_intent = 11; // Background retries never replace a live session.
-  string previous_peer_id = 12; // Reload is limited to this tab's last authenticated peer.
-}
-
-message HelloResp {
-  bool accepted = 1;
-  string server_app_version = 2;
-  HelloRejectCode reject_code = 3;
-  string assigned_peer_id = 4;
-  reserved 5;
-  JoinIntent join_intent = 6; // Echo the actual request intent on Ch3.
+message Join {
+  string app_version = 1;
+  string pub_key = 2;
+  string name = 3;
+  string pwd_hash = 4;
+  string sig = 5;
 }
 
 message RoomMember {
-  string peer_id = 1;
-  string account_id = 2;
+  string uid = 1;
   string display_name = 3;
   uint32 role = 4;
   uint32 robot_id = 5;
   bool is_ready = 6;
-  bool is_owner = 7;
-  string platform_kind = 8;
-  string platform_id = 9;
   uint64 join_seq = 10;
   bool is_admin = 11;
-  int32 process_id = 12;
-  reserved 13;
   bool is_online = 14;
-  string address = 15;
-  string nat_type = 16;
+  bool has_local_engine = 17;
+  string connection_path = 18;
+  uint32 rtt_ms = 19;
+  uint32 last_shot = 20;
 }
 
-// Ch3: attached by the host to the authenticated sender, never a client-selected peer.
-message MemberNetworkUpdate {
-  string nat_type = 1;
+message Formation {
+  uint32 front_left = 1;
+  uint32 rear_left = 2;
+  uint32 front_right = 3;
+  uint32 rear_right = 4;
+}
+
+message FormationRow {
+  uint32 left = 1;
+  uint32 center = 2;
+  uint32 right = 3;
+}
+
+message StartingFormations {
+  Formation red = 1;
+  Formation blue = 2;
+  FormationRow red3v3 = 3;
+  FormationRow blue3v3 = 4;
 }
 
 message LobbyRulesState {
@@ -104,10 +85,9 @@ message LobbyRulesState {
   uint32 minimap_visibility = 6;
   bool allow_overhead_health_bars = 7;
   bool show_enemy_info = 8;
-  uint32 manual_rules = 9;
-  reserved 10;
+  reserved 9, 10;
   reserved "unlock_all_controls";
-  reserved 11;
+  bool allow_return_to_spawn = 11;
   reserved 12 to 20;
   reserved "allow_auto_aim", "allow_all_strafe", "allow_all_jump", "allow_all_tunnel",
            "enforce_shooting_params", "forced_speed_range_mps", "forced_dispersion_meters",
@@ -141,81 +121,38 @@ message RobotParametersState {
   optional double heavy_speed_range_mps = 22;
 }
 
-message SimulationConfigState {
-  uint32 control_source = 1;
-  reserved 2; // The vehicle ECU manifest owns its boards.
-  string firmware_path = 3;
-  reserved 4; // Instruction budgets are local to the board manifest.
-  bool enable_gdb_debug = 5;
-  int32 gdb_port = 6;
-  uint32 vision_nav = 7;
-  string selected_wsl_distro = 8;
-  string selected_docker_target = 9;
-  string docker_tar_import_path = 10;
-  string virtual_video_device = 11;
-  string virtual_serial_device = 12;
-  string selected_vehicle_package_id = 13;
-  double target_sim_speed = 14;
-  string open_ocd_board_id = 15;
-  map<uint32, string> slot_vehicles = 16; // Per-seat overrides. Unassigned seats use selected_vehicle_package_id.
-}
-
 message RoomMeta {
-  reserved 19, 22, 23, 24, 25;
-  string room_id = 1;
   string room_name = 2;
-  string host_address = 3;
-  uint32 host_port = 4;
   string map_id = 5;
-  string format = 6;
   LobbyRulesState rules = 7;
-  SimulationConfigState sim_config = 8;
-  bool in_arena = 9;
   repeated RoomMember members = 10;
-  reserved 11, 12, 26;
-  uint64 revision = 28;
-  reserved 13; // Credentials must never enter RoomMeta or checkpoints.
-  bool allow_lan_join = 14;
-  bool allow_wan_join = 15;
   bool has_password = 16;
-  uint32 network_mode = 17;
   bool accepts_new_connections = 18;
   string room_code = 20;
   bool broadcast_in_lobby = 21;
   int64 bgm_epoch_unix_ms = 27;
+  uint64 revision = 28;
   RobotParametersState robot_parameters = 29;
+  string host_uid = 30;
+  string owner_uid = 31;
+  uint32 epoch = 32;
+  uint32 arena_epoch = 33;
+  string venue_id = 34;
+  StartingFormations starting_formations = 35;
+  map<uint32, string> slot_vehicles = 36;
+  repeated string kicked = 37;
 }
 
-message RoomEvent {
-  uint64 id = 6;
-  int64 unix_ms = 1;
-  string text = 2;
-  string text_en = 5;
-  uint32 severity = 3;   // 0=Info, 1=Warn, 2=Error, 3=Success
-  uint32 target_team = 4; // 0=Global, 1=Red, 2=Blue, 3=Both teams
-}
-
-message ProbeRoom {
-}
-
-message ProbeResult {
-  string server_name = 1;
-  int32 member_count = 2;
-  bool has_password = 3;
-}
-
-message JoinRoomReq {
-  reserved 6;
-  string local_owner_token = 5;
-  string resume_room_id = 7; // Existing membership only, never silently join another room.
-  int64 resume_reset_sequence = 8;
-  uint32 resume_map = 9;
-  uint64 last_event_id = 10;
-  repeated string robot_profiles = 11; // Validated local assets. Profiles are never fetched from a peer.
-  string display_name = 1;
-  uint32 robot_id = 2;
-  reserved 3; // Admission uses the signed SMA1 proof.
-  int32 process_id = 4;
+message ParticipantNotice {
+  string uid = 1;
+  string display_name = 2;
+  uint32 robot_id = 3;
+  string profile_id = 4;
+  uint64 join_seq = 5;
+  string kind = 6;
+  string room_code = 7;
+  uint32 authority_epoch = 8;
+  uint64 serial = 9;
 }
 
 message JoinRejected {
@@ -228,16 +165,19 @@ message RoomCommand {
     SEAT_UPDATE = 1;
     RENAME_MEMBER = 2;
     SET_READY = 3;
-    STAGE_CHANGE = 4;
+    reserved 4, 6, 7;
     KICK_MEMBER = 5;
-    KICK_ALL_MEMBERS = 6;
-    KICK_ALL_SPECTATORS = 7;
     SET_ADMIN = 8;
     REVOKE_ADMINS = 9;
-    SELECT_VEHICLE = 10; // value: slot, text: profileId. Seat zero sets the room default.
+    SELECT_VEHICLE = 10;
+    TRANSFER_HOST = 11;
+    RECLAIM_HOST = 12;
+    LEAVE = 13;
+    REQUEST_STATE = 14;
+    HEARTBEAT = 15;
   }
   Kind kind = 1;
-  string target_peer_id = 2;
+  string target_uid = 2;
   uint32 value = 3;
   bool flag = 4;
   string text = 5;
@@ -248,46 +188,19 @@ message SeatRejected {
   SeatRejectCode code = 2;
 }
 
-// Directed Ch3 only. The host and each verified member sign a temporary exchange
-// key, then the host seals the new password separately for that member.
-message PasswordRotation {
-  uint64 round = 1;
-  bytes exchange_key = 2;
-  string identity_key = 3;
-  string algorithm = 4;
-  string signature = 5;
-  string sealed_password = 6; // Encrypted empty string clears the password.
-  string sealed_receipt = 7; // Per-member acknowledgement after installation.
-}
-
 message UpdateConfig {
   uint32 map_id = 1;
   LobbyRulesState rules = 2;
-  SimulationConfigState sim_config = 3;
-  optional string room_name = 4;
-  reserved 5; // Never send a plaintext password.
-  optional uint32 network_mode = 6;
+  reserved 4;
+  optional string pwd_hash = 5;
   optional bool accepts_new_connections = 7;
   optional bool broadcast_in_lobby = 8;
-  optional bool allow_lan_join = 9;
-  optional bool allow_wan_join = 10;
   RobotParametersState robot_parameters = 11;
-  // Legacy peers always send their current map, even for rule and parameter edits.
   optional bool change_map = 12;
-  PasswordRotation password_rotation = 13; // Sent alone, independent of map and rules.
+  string venue_id = 13;
+  StartingFormations starting_formations = 14;
 }
 
 message MembershipEnded {
   MembershipEndCode code = 1;
-}
-
-message RoomPing {
-  int64 timestamp_ms = 1;
-  int64 ping_seq = 2;
-  double last_rtt_ms = 3;
-}
-
-message RoomPong {
-  int64 timestamp_ms = 1;
-  int64 ping_seq = 2;
 }

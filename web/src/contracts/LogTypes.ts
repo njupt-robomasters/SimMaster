@@ -42,7 +42,7 @@ export interface DiagnosticEnvironmentInfo {
   renderBackend: string;
   gpuName: string;
   sessionMode: string;
-  webrtcPath: string;
+  connectionPath: string;
   cachedBundlesCount: number | null;
 }
 
@@ -51,9 +51,7 @@ export interface DiagnosticRuntimeRoomSummary {
   roomName?: string;
   format?: string;
   memberCount?: number;
-  maxMembers?: number;
   hasPassword?: boolean;
-  source?: string;
 }
 
 export interface DiagnosticRuntimeState {

@@ -34,6 +34,9 @@ function makeAssets(onFetch?: (path: string) => Promise<void>) {
 }
 
 beforeEach(() => {
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
   localStorage.clear();
   sessionStorage.clear();
   useAppStore.getState().resetStore();
@@ -169,7 +172,7 @@ const three = {
   robotId: 0, team: 'spectator', controlSource: 'direct',
 } as const;
 
-it('keeps progress continuous when a code join learns the actual map during robot download', async () => {
+it('keeps progress continuous when the host changes the map during robot download', async () => {
   const downloading = latch(), downloaded = latch();
   const { assets, requests } = makeAssets(async path => {
     if (path.startsWith('robots/') && path.endsWith('.glb')) { downloading.open(); await downloaded.promise; }
@@ -183,14 +186,14 @@ it('keeps progress continuous when a code join learns the actual map during robo
     await runtime.bootstrap();
     const state = useAppStore.getState();
     state.setScreen('lobby');
-    const room = { ...mp.getSnapshot(), roomId: 'room_993412', roomCode: '993412', status: 'joining' as const,
+    const room = { ...mp.getSnapshot(), roomCode: '993412', status: 'connected' as const,
       arenaId: state.arenaId, venueId: state.venueId };
     const snapshot = vi.spyOn(mp, 'getSnapshot').mockReturnValue(room);
     const progress: Array<number | undefined> = [];
     const unsubscribe = runtime.subscribeLoadProgress(p => progress.push(p?.percent));
     const entry = runtime.handleStartSolo({ ...three, arenaId: room.arenaId, joiningRoomCode: room.roomCode });
     await downloading.promise;
-    snapshot.mockReturnValue({ ...room, status: 'connected', roomId: 'real', arenaId: three.arenaId, format: '3V3' });
+    snapshot.mockReturnValue({ ...room, arenaId: three.arenaId, format: '3V3' });
     downloaded.open();
     await entry;
     unsubscribe();
@@ -324,7 +327,7 @@ it.each(['host', 'join', 'back', 'cancel', 'failed'])('avoids a separate map pre
     const state = useAppStore.getState();
     state.setScreen(hosting ? 'solo-setup' : 'lobby');
     const room = {
-      ...mp.getSnapshot(), roomCode: '739821', roomId: 'room_739821',
+      ...mp.getSnapshot(), roomCode: '739821',
       status: 'connected' as const, isHost: hosting, roomName: 'Match', arenaId: three.arenaId, format: '3V3' as const,
     };
     const sync = subscribe.mock.calls.at(-1)![0];
@@ -359,7 +362,7 @@ it.each(['host', 'join', 'back', 'cancel', 'failed'])('avoids a separate map pre
     if (action === 'host' || action === 'join') {
       expect(current.screen).toBe('arena');
       expect(current.arenaId).toBe(room.arenaId);
-      expect(current.currentRoom?.roomId).toBe(room.roomId);
+      expect(current.currentRoom?.roomCode).toBe(room.roomCode);
       expect(leave).not.toHaveBeenCalled();
     } else {
       expect(leave).toHaveBeenCalledOnce();

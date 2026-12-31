@@ -79,19 +79,6 @@ export function arenaIdToFormat(arenaId: ArenaId): CanonicalMatchFormat {
   return ARENA_TO_FORMAT[arenaId] ?? '7V7';
 }
 
-export function arenaIdToMaxMembers(arenaId: ArenaId): number {
-  switch (arenaId) {
-    case 'rmuc2027_7v7':
-      return 14;
-    case 'rmul2027_3v3':
-      return 6;
-    case 'rmul2027_1v1':
-      return 2;
-    case 'lab_flat':
-      return 14;
-  }
-}
-
 export function isValidRobotSeatForArena(arenaId: ArenaId, robotId: number): boolean {
   if (!Number.isInteger(robotId) || robotId <= 0) return false;
   return getRosterForArena(arenaId).some((entry) => entry.robotId === robotId);

@@ -2,7 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { RenderStats, SimPerformanceStats } from '@/contracts';
+import type { RenderStats, RoomMemberView, SimPerformanceStats } from '@/contracts';
 import { derivePenaltyScreenState } from '@/app/ArenaViewportController';
 import { registerRuntimeCommands } from '@/app/runtime/RuntimeCommandRegistrar';
 import { formatRefereeNotice } from '@/i18n/formatRefereeNotice';
@@ -15,6 +15,7 @@ import {
   WebLocalSession,
 } from '@/sim';
 import { useAppStore } from '@/store';
+import { buildHudMembersByRobotId } from '@/ui/arena/room/roomMemberLinks';
 import { getRosterForArena } from '@/ui/hud/hudUtils';
 import { SupplyExchangeModals } from '@/ui/hud/overlays/SupplyExchangeModals';
 import { RobotPrecisionRefereeMenu } from '@/ui/hud/scoreboard/RobotPrecisionRefereeMenu';
@@ -220,7 +221,7 @@ describe('WT-25: 2. Spectator Key Gate (O/H/I/F/N Completely Ignored When Not Lo
       assets: {} as never,
       multiplayer: {
         getSnapshot: () => ({
-          roomId: 'room-1',
+          roomCode: '123456',
           status: 'connected',
           isHost: false,
           rules: useAppStore.getState().lobbyRules,
@@ -230,7 +231,6 @@ describe('WT-25: 2. Spectator Key Gate (O/H/I/F/N Completely Ignored When Not Lo
         publishAuthoritativeMatchTick: vi.fn(),
         bumpArenaEpoch: vi.fn(),
       } as never,
-      turnResolver: {} as never,
       engineBridge: {} as never,
       registerCustomPackage: () => {},
       switchArenaPreview: async () => {},
@@ -429,86 +429,45 @@ describe('WT-25: 4. Robot Hover Info Card Privacy Gate & Zero Buffs Display', ()
   });
 });
 
-describe('WT-25: 5. RobotPrecisionRefereeMenu Disables & Greys Out Admin & Kick for Self / Host', () => {
-  it('disables and greys out both admin toggle and kick buttons for self and host while keeping them active for other regular members', () => {
-    const ref = new RefereeEngine2027('rmuc2027_7v7');
-    const snapshot = ref.getSnapshot();
-    const red3Meta = getRosterForArena('rmuc2027_7v7', 'red').find((m) => m.robotId === 3)!;
-    const blue3Meta = getRosterForArena('rmuc2027_7v7', 'blue').find((m) => m.robotId === 103)!;
-    const unit3 = snapshot.robots.find((r) => r.robotId === 3)!;
-    const unit103 = snapshot.robots.find((r) => r.robotId === 103)!;
-    const onMemberAction = vi.fn();
+describe('WT-25: 5. Scoreboard member permissions', () => {
+  it('hides actions targeting self or host and binds guest actions to the verified seat occupant', () => {
+    const arena = 'rmuc2027_7v7';
+    const snapshot = new RefereeEngine2027(arena).getSnapshot();
+    const action = vi.fn();
+    const host: RoomMemberView = {
+      uid: '100000000003', displayName: 'HostPlayer', robotId: 3, profileId: 'wheel_leg',
+      isOnline: true, isVerifiedIdentity: true, joinSeq: 1, isAdmin: false, role: 0,
+      connectionPath: 'local-host', isReady: true, rttMs: 0, hasLocalEngine: false,
+    };
+    const guest: RoomMemberView = {
+      ...host, uid: '100000000103', displayName: 'GuestPlayer', robotId: 103, joinSeq: 2, connectionPath: 'lan',
+    };
+    const render = (selfUid: string, target: RoomMemberView) => {
+      const members = buildHudMembersByRobotId({
+        members: [host, { ...guest, isAdmin: selfUid === guest.uid }],
+        selfUid, hostUid: host.uid, ownerUid: host.uid,
+      });
+      const meta = getRosterForArena(arena, target === host ? 'red' : 'blue').find(m => m.robotId === target.robotId)!;
+      return <RobotPrecisionRefereeMenu
+        ctxMenu={{ meta, pos: { left: 100, top: 100 } }}
+        unit={snapshot.robots.find(r => r.robotId === target.robotId)}
+        member={members.get(target.robotId)}
+        localRobotId={selfUid === host.uid ? host.robotId : guest.robotId}
+        onClose={() => {}} onMemberAction={action} />;
+    };
+    const el = mount(render(host.uid, host));
+    expect(el.querySelector('[data-member-action]')).toBeNull();
+    act(() => root!.render(render(guest.uid, host)));
+    expect(el.querySelector('[data-member-action]')).toBeNull();
+    act(() => root!.render(render(guest.uid, guest)));
+    expect(el.querySelector('[data-member-action]')).toBeNull();
+    expect(action).not.toHaveBeenCalled();
 
-    // Case A: Host viewing self (`robotId === localRobotId`, `member.isHost === true`)
-    const selfHostContainer = mount(
-      React.createElement(RobotPrecisionRefereeMenu, {
-        ctxMenu: { meta: red3Meta, pos: { left: 100, top: 100 } },
-        unit: unit3,
-        member: { robotId: 3, displayName: 'HostPlayer', isOnline: true, isHost: true, isAdmin: true, isSelf: true },
-        localRobotId: 3,
-        onClose: () => {},
-        onMemberAction,
-      }),
-    );
-    const selfAdminBtn = selfHostContainer.querySelector<HTMLButtonElement>('[data-member-action="toggle-admin"]')!;
-    const selfKickBtn = selfHostContainer.querySelector<HTMLButtonElement>('[data-member-action="kick"]')!;
-    expect(selfAdminBtn.disabled).toBe(true);
-    expect(selfKickBtn.disabled).toBe(true);
-    expect(selfAdminBtn.className).toContain('opacity-45');
-    expect(selfAdminBtn.className).toContain('cursor-not-allowed');
-    expect(selfKickBtn.className).toContain('opacity-45');
-    expect(selfKickBtn.className).toContain('cursor-not-allowed');
-    expect(selfAdminBtn.textContent).toBe('已是管理员');
-    expect(selfKickBtn.title).toContain('不能踢出自己');
-    act(() => {
-      selfAdminBtn.click();
-      selfKickBtn.click();
-    });
-    expect(onMemberAction).not.toHaveBeenCalled();
-    act(() => root!.unmount());
-    root = null;
-    hostEl!.remove();
-    hostEl = null;
-
-    // Case B: Admin viewing the Host (`robotId !== localRobotId`, `member.isHost === true`)
-    const targetHostContainer = mount(
-      React.createElement(RobotPrecisionRefereeMenu, {
-        ctxMenu: { meta: red3Meta, pos: { left: 100, top: 100 } },
-        unit: unit3,
-        member: { robotId: 3, displayName: 'RoomOwner', isOnline: true, isHost: true, isAdmin: true },
-        localRobotId: 103,
-        onClose: () => {},
-        onMemberAction,
-      }),
-    );
-    expect(targetHostContainer.querySelector<HTMLButtonElement>('[data-member-action="toggle-admin"]')!.disabled).toBe(true);
-    expect(targetHostContainer.querySelector<HTMLButtonElement>('[data-member-action="kick"]')!.disabled).toBe(true);
-    act(() => root!.unmount());
-    root = null;
-    hostEl!.remove();
-    hostEl = null;
-
-    // Case C: Host viewing another regular member -> BOTH buttons enabled & clickable
-    const guestContainer = mount(
-      React.createElement(RobotPrecisionRefereeMenu, {
-        ctxMenu: { meta: blue3Meta, pos: { left: 100, top: 100 } },
-        unit: unit103,
-        member: { robotId: 103, displayName: 'GuestPlayer', isOnline: true, isHost: false, isAdmin: false },
-        localRobotId: 3,
-        onClose: () => {},
-        onMemberAction,
-      }),
-    );
-    const guestAdminBtn = guestContainer.querySelector<HTMLButtonElement>('[data-member-action="toggle-admin"]')!;
-    const guestKickBtn = guestContainer.querySelector<HTMLButtonElement>('[data-member-action="kick"]')!;
-    expect(guestAdminBtn.disabled).toBe(false);
-    expect(guestKickBtn.disabled).toBe(false);
-    expect(guestAdminBtn.textContent).toBe('设为管理员');
-    act(() => {
-      guestAdminBtn.click();
-      guestKickBtn.click();
-    });
-    expect(onMemberAction).toHaveBeenCalledWith('toggle-admin', 103);
-    expect(onMemberAction).toHaveBeenCalledWith('kick', 103);
+    act(() => root!.render(render(host.uid, guest)));
+    const toggle = el.querySelector<HTMLButtonElement>('[data-member-action="toggle-admin"]')!;
+    const kick = el.querySelector<HTMLButtonElement>('[data-member-action="kick"]')!;
+    expect(toggle.textContent).toBe('设为管理员');
+    act(() => { toggle.click(); kick.click(); });
+    expect(action.mock.calls).toEqual([['toggle-admin', 103, guest.uid], ['kick', 103, guest.uid]]);
   });
 });

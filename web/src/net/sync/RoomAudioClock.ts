@@ -1,3 +1,4 @@
+import { HOST_LOST_MS } from '../netConstants';
 import { MatchStage } from '@/contracts';
 import type { MatchTickMsg, RoomMetaMsg } from '../ProtoCodec';
 
@@ -22,9 +23,9 @@ class HostClock {
 
   sample(authority: string, sentMs: number, receivedMs: number, rttMs: number): void {
     if (!Number.isSafeInteger(sentMs) || sentMs <= 0) return;
-    const delay = Number.isFinite(rttMs) && rttMs > 0 ? Math.min(rttMs, 1500) / 2 : 0;
+    const delay = Number.isFinite(rttMs) && rttMs > 0 ? Math.min(rttMs, HOST_LOST_MS / 2) / 2 : 0;
     const next = sentMs + delay - receivedMs;
-    if (this.offsetMs === null || this.authority !== authority || receivedMs - this.lastLocalMs > 4000) {
+    if (this.offsetMs === null || this.authority !== authority || receivedMs - this.lastLocalMs > HOST_LOST_MS) {
       this.offsetMs = next;
     } else {
       if (sentMs <= this.lastSentMs) return;
@@ -120,7 +121,7 @@ export class RoomAudioClock {
     return true;
   }
 
-  /** Only accepted authority ticks enter here. A checkpoint supplies position, never a clock sample. */
+  /** Only accepted authority ticks enter here. WELCOME supplies position, never a clock sample. */
   receive(tick: MatchTickMsg, meta: RoomMetaMsg | null, authority: string, paired = false): void {
     const epoch = meta?.bgmEpochUnixMs;
     const sent = tick.serverUnixMs;

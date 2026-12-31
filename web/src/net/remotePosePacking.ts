@@ -1,5 +1,6 @@
 import type { QuatTuple, Vec3Tuple } from '@/contracts';
-import { clamp, mulQuat, normalizeQuat, quatFromAxisAngle, wrapAngleRad } from '@/sim/math3d';
+import { clamp, mulQuat, normalizeQuat, quatFromAxisAngle, wrapAngleRad, yawFromQuat } from '@/sim/math3d';
+import { HOST_LOST_MS } from './netConstants';
 import { interpolatePosition, type RemoteMotionConstraint } from './sync/RemoteMotion';
 import {
   MAX_JOINT_ANGLES, MAX_ORES_PER_FRAME, MAX_PACKED_ROBOTS, PACKED_ROBOT_POSE_BYTES,
@@ -20,15 +21,14 @@ export const MIN_POSE_INTERVAL_MS = 16;
 export const MAX_POSE_INTERVAL_MS = 120;
 export const MIN_JOINT_INTERVAL_MS = 30;
 export const MAX_JOINT_INTERVAL_MS = 180;
-export const DEFAULT_STALE_THRESHOLD_MS = 1000;
+export const DEFAULT_STALE_THRESHOLD_MS = HOST_LOST_MS / 3;
 
 const Z_AXIS: Vec3Tuple = { x: 0, y: 0, z: 1 };
-
-export type RemoteSyncSource = 'webrtc';
 
 export interface RobotJointLayoutSpec {
   profileId: string;
   syncJoints: readonly string[];
+  gimbalYawJoint?: { name: string; sign: 1 | -1 };
   foldFollower?: { pitchJoint: string; followerJoint: string; scale?: number };
   slideJoints?: readonly string[];
 }
@@ -61,7 +61,6 @@ export interface NormalizedRemoteRobotPose extends NormalizedRobotMotionTarget {
   ageMs: number;
   extrapolationMs: number;
   isStale: boolean;
-  source: RemoteSyncSource;
   peerId?: string;
 }
 
@@ -101,25 +100,7 @@ export interface WorldFrameMetaState {
   baseOpenMask: number;
   ores: OrePoseStateProto[];
   receivedAtMs: number;
-  source: RemoteSyncSource;
-}
-
-export interface RemoteRobotSyncSnapshotEntry extends Omit<NormalizedRobotMotionTarget, 'angularVelocity'> {
-  profileId: string;
-  angularVelocityZ: number;
-  /** Relative times are portable between hosts whose wall clocks are not synchronized. */
-  history?: {
-    ageMs: number;
-    intervalMs: number;
-    previous?: PackedRobotPose;
-    recoveryRemainingMs?: number;
-    jointAgeMs: number;
-    jointIntervalMs: number;
-    previousJoints?: Record<string, number>;
-    previousGimbalYawRad: number;
-    previousGimbalPitchRad: number;
-    lastClientTick: number;
-  };
+  peerId?: string;
 }
 
 export interface WorldFrameIngestResult {
@@ -131,7 +112,6 @@ export interface WorldFrameIngestResult {
 export interface RobotTrackState {
   robotId: number;
   profileId: string;
-  source: RemoteSyncSource;
   peerId?: string;
   prevPose: PackedRobotPose;
   currPose: PackedRobotPose;
@@ -148,6 +128,8 @@ export interface RobotTrackState {
   currGimbalPitchRad: number;
   prevJoints: Record<string, number>;
   currJoints: Record<string, number>;
+  prevYawJointWorldRad?: number;
+  currYawJointWorldRad?: number;
   hasPrevJoints: boolean;
   jointReceivedMs: number;
   jointIntervalMs: number;
@@ -155,10 +137,6 @@ export interface RobotTrackState {
 
 export const isFiniteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isOptFinite = (v: unknown): boolean => v === undefined || isFiniteNum(v);
-const isFiniteVec3 = (v: { x?: number; y?: number; z?: number } | undefined): boolean =>
-  Boolean(v && isFiniteNum(v.x) && isFiniteNum(v.y) && isFiniteNum(v.z));
-const isFiniteQuat = (q: { x?: number; y?: number; z?: number; w?: number } | undefined): boolean =>
-  Boolean(q && isFiniteNum(q.x) && isFiniteNum(q.y) && isFiniteNum(q.z) && isFiniteNum(q.w));
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 const lerpAngle = (a: number, b: number, t: number): number => a + wrapAngleRad(b - a) * t;
 const isSlideJointName = (name: string): boolean => name.startsWith('susp_') || name.includes('_slide');
@@ -223,16 +201,45 @@ const toPackedPose = (r: WorldFrameRobotInput): PackedRobotPose => ({
 export function layoutFromManifest(manifest: {
   profileId: string;
   syncJoints: readonly string[];
+  joints?: { gimbalYaw?: { joint?: string; axisMj?: readonly [number, number, number] } };
   kinematics?: { fold?: { pitchJoint: string; followerJoint: string } };
 }): RobotJointLayoutSpec {
   const slideJoints = manifest.syncJoints.filter(isSlideJointName);
   const fold = manifest.kinematics?.fold;
+  const yaw = manifest.joints?.gimbalYaw;
+  const axisZ = yaw?.axisMj?.[2] ?? 1;
+  const gimbalYawJoint = yaw?.joint && Math.abs(axisZ) > 0.5
+    ? { name: yaw.joint, sign: (axisZ < 0 ? -1 : 1) as 1 | -1 }
+    : undefined;
   return {
     profileId: manifest.profileId,
     syncJoints: [...manifest.syncJoints],
+    ...(gimbalYawJoint ? { gimbalYawJoint } : {}),
     ...(fold ? { foldFollower: { pitchJoint: fold.pitchJoint, followerJoint: fold.followerJoint, scale: -1 } } : {}),
     ...(slideJoints.length > 0 ? { slideJoints } : {}),
   };
+}
+
+export function jointToWorldYaw(
+  spec: RobotJointLayoutSpec | undefined,
+  orientation: QuatTuple,
+  joints: Readonly<Record<string, number>>,
+): number | undefined {
+  const g = spec?.gimbalYawJoint;
+  if (!g) return undefined;
+  const rel = joints[g.name];
+  return isFiniteNum(rel) ? wrapAngleRad(yawFromQuat(orientation) + g.sign * rel) : undefined;
+}
+
+export function applyWorldYawJoint(
+  spec: RobotJointLayoutSpec | undefined,
+  orientation: QuatTuple,
+  joints: Record<string, number>,
+  worldYawRad: number | undefined,
+): void {
+  const g = spec?.gimbalYawJoint;
+  if (!g || !isFiniteNum(worldYawRad)) return;
+  joints[g.name] = wrapAngleRad(g.sign * (worldYawRad - yawFromQuat(orientation)));
 }
 
 export function applyFoldFollower(spec: RobotJointLayoutSpec | undefined, joints: Record<string, number>): void {
@@ -296,7 +303,6 @@ export function packLocalClientFrame(input: LocalRobotPoseInput, encodeJoints: J
   return {
     clientTick: input.clientTick >>> 0,
     packedRobot: encodePackedRobotPose(toPackedPose(input)),
-    profileId: input.profileId,
     ...(joints ? { joints } : {}),
     ...(input.ores?.length ? { ores: input.ores } : {}),
   };
@@ -306,7 +312,6 @@ export function packWorldFrame(input: BuildWorldFrameInput, nowMs: number, encod
   const joints: JointFrameMsg[] = (input.includeJoints ?? true)
     ? input.robots.map((r) => ({
         robotId: r.robotId,
-        profileId: r.profileId,
         angles: encodeJoints(r.profileId, r.gimbalWorldYawRad ?? 0, r.gimbalPitchRad ?? 0, r.joints),
       }))
     : [];
@@ -321,51 +326,9 @@ export function packWorldFrame(input: BuildWorldFrameInput, nowMs: number, encod
   };
 }
 
-export function sanitizeSnapshotEntry(
-  e: RemoteRobotSyncSnapshotEntry | undefined,
-  defaultProfileId: string,
-  getSpec: (profileId: string) => RobotJointLayoutSpec | undefined
-): { profileId: string; pose: PackedRobotPose; joints: Record<string, number>; yaw: number; pitch: number } | null {
-  if (
-    !e || !Number.isInteger(e.robotId) || e.robotId < 1 || e.robotId > 255 ||
-    !isFiniteVec3(e.position) || !isFiniteQuat(e.orientation) || !isFiniteVec3(e.linearVelocity) ||
-    !isFiniteNum(e.angularVelocityZ) || !isFiniteNum(e.gimbalWorldYawRad) || !isFiniteNum(e.gimbalPitchRad)
-  ) return null;
-
-  const joints: Record<string, number> = {};
-  if (e.joints && typeof e.joints === 'object') {
-    let count = 0;
-    for (const [k, v] of Object.entries(e.joints)) {
-      if (count >= MAX_JOINT_ANGLES_PER_ROBOT) break;
-      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-      if (isFiniteNum(v)) {
-        joints[k] = v;
-        count++;
-      }
-    }
-  }
-  const profileId = e.profileId || defaultProfileId;
-  applyFoldFollower(getSpec(profileId), joints);
-  return {
-    profileId,
-    pose: {
-      robotId: e.robotId,
-      flags: 0,
-      position: { ...e.position },
-      orientation: normalizeQuat(e.orientation),
-      linearVelocity: { ...e.linearVelocity },
-      angularVelocityZ: e.angularVelocityZ,
-    },
-    joints,
-    yaw: e.gimbalWorldYawRad,
-    pitch: e.gimbalPitchRad,
-  };
-}
-
 export function createTrackState(
   pose: PackedRobotPose,
   profileId: string,
-  source: RemoteSyncSource,
   peerId: string | undefined,
   serverTimeUs: number,
   receivedMs: number,
@@ -373,11 +336,11 @@ export function createTrackState(
   gimbalYaw: number,
   gimbalPitch: number,
   joints: Record<string, number>,
+  yawJointWorldRad?: number,
 ): RobotTrackState {
   return {
     robotId: pose.robotId,
     profileId,
-    source,
     peerId,
     prevPose: pose,
     currPose: pose,
@@ -392,6 +355,7 @@ export function createTrackState(
     currGimbalPitchRad: gimbalPitch,
     prevJoints: { ...joints },
     currJoints: { ...joints },
+    ...(yawJointWorldRad !== undefined ? { prevYawJointWorldRad: yawJointWorldRad, currYawJointWorldRad: yawJointWorldRad } : {}),
     hasPrevJoints: false,
     jointReceivedMs: receivedMs,
     jointIntervalMs: DEFAULT_JOINT_INTERVAL_MS,
@@ -426,7 +390,6 @@ export function formatTrackPose(
     ageMs,
     extrapolationMs,
     isStale: ageMs > staleThresholdMs,
-    source: track.source,
     peerId: track.peerId,
   };
 }
@@ -461,9 +424,27 @@ export function sampleTrackPose(
     z: basePos.z + track.currPose.linearVelocity.z * extraSec,
   };
   if (extraSec > 0 && constrain) position = constrain(track.robotId, basePos, position);
-  const deltaYaw = track.currPose.angularVelocityZ * extraSec;
-  const orientation =
-    Math.abs(deltaYaw) > 1e-6 ? normalizeQuat(mulQuat(quatFromAxisAngle(Z_AXIS, deltaYaw), baseRot)) : baseRot;
+  const spin = track.currPose.angularVelocityZ;
+  const spinning = track.hasPrevPose && Math.abs(spin) >= 2.0 && track.prevPose.angularVelocityZ * spin > 0;
+  let orientation: QuatTuple;
+  if (spinning) {
+    // Keep chassis spinning uniformly at angularVelocityZ across jitter instead of braking toward a static slerp target.
+    const playoutSec = DEFAULT_POSE_INTERVAL_MS / 1000;
+    const tSec = Math.min(ageMs / 1000, playoutSec + maxExtrapolationMs / 1000);
+    const prevYaw = yawFromQuat(track.prevPose.orientation);
+    const currYaw = yawFromQuat(track.currPose.orientation);
+    const phaseErr = wrapAngleRad(prevYaw - (currYaw - spin * playoutSec));
+    const convSec = Math.max(playoutSec, track.poseIntervalMs / 1000, Math.abs(phaseErr) / (Math.abs(spin) * 0.35));
+    const smoothYaw = wrapAngleRad(
+      currYaw + spin * (tSec - playoutSec) + phaseErr * (1 - clamp(tSec / convSec, 0, 1)),
+    );
+    const tilt = mulQuat(quatFromAxisAngle(Z_AXIS, -yawFromQuat(baseRot)), baseRot);
+    orientation = normalizeQuat(mulQuat(quatFromAxisAngle(Z_AXIS, smoothYaw), tilt));
+  } else {
+    const deltaYaw = spin * extraSec;
+    orientation =
+      Math.abs(deltaYaw) > 1e-6 ? normalizeQuat(mulQuat(quatFromAxisAngle(Z_AXIS, deltaYaw), baseRot)) : baseRot;
+  }
 
   let gimbalYaw = track.currGimbalYawRad;
   let gimbalPitch = track.currGimbalPitchRad;
@@ -479,9 +460,14 @@ export function sampleTrackPose(
       const linear = spec?.slideJoints?.includes(name) || isSlideJointName(name);
       joints[name] = isFiniteNum(prevVal) ? (linear ? lerp(prevVal, targetVal, jt) : lerpAngle(prevVal, targetVal, jt)) : targetVal;
     }
+    if (isFiniteNum(track.currYawJointWorldRad)) {
+      const prevWorld = isFiniteNum(track.prevYawJointWorldRad) ? track.prevYawJointWorldRad : track.currYawJointWorldRad;
+      applyWorldYawJoint(spec, orientation, joints, lerpAngle(prevWorld, track.currYawJointWorldRad, jt));
+    }
     applyFoldFollower(spec, joints);
   } else {
     Object.assign(joints, track.currJoints);
+    applyWorldYawJoint(spec, orientation, joints, track.currYawJointWorldRad);
   }
 
   return formatTrackPose(track, position, orientation, gimbalYaw, gimbalPitch, joints, ageMs, extrapolationMs, staleThresholdMs);

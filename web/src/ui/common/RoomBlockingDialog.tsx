@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { AlertTriangle, Download, LogOut, MonitorSmartphone, Settings, WifiOff } from 'lucide-react';
+import { Download, LogOut, MonitorSmartphone, Settings, WifiOff } from 'lucide-react';
 import type { DesktopRoomExitPrompt } from '@/app/DesktopRoomExit';
 import type { RoomConnectionNotice } from '@/contracts/RoomRecovery';
 import { useI18n } from '@/i18n';
@@ -12,9 +12,7 @@ type Reason = RoomConnectionNotice['reason'];
 
 const reasonLabels: Record<Reason, string> = {
   signal: 'web.recovery.signal',
-  link: 'web.recovery.link',
   host: 'web.recovery.host',
-  conflict: 'web.recovery.conflict',
   replaced: 'web.recovery.replaced',
   kicked: 'web.recovery.kicked',
   closed: 'web.recovery.closed',
@@ -79,11 +77,7 @@ function RecoveryActions({ reason }: { reason: Reason }) {
     setBusy(true);
     try {
       if (retry) {
-        // Starting a transport can return immediately, before a remote handshake.
-        await Promise.all([
-          commands.retryRoomConnection?.(),
-          new Promise((resolve) => window.setTimeout(resolve, 1000)),
-        ]);
+        await commands.retryRoomConnection?.();
       } else {
         await commands.leaveToMenu?.();
       }
@@ -138,7 +132,7 @@ export function RoomBlockingDialog({ blocker, children }: {
   const title = useRef<HTMLHeadingElement>(null);
   const { exit, reason } = blocker;
   const Icon = exit || reason === 'kicked' || reason === 'closed' ? LogOut
-    : reason === 'replaced' ? MonitorSmartphone : reason === 'conflict' ? AlertTriangle : WifiOff;
+    : reason === 'replaced' ? MonitorSmartphone : WifiOff;
   const accent = exit ? SM_THEME.amber : SM_THEME.redBright;
   const overlayOpen = !exit && Boolean(children);
 

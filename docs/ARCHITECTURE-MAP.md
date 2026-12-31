@@ -17,13 +17,12 @@ markmap:
   - 三层浏览器持久化
     - 永久身份层（IndexedDB `simmaster-identity`，清缓存与升级豁免）
     - 同步偏好层（`localStorage`，音量/画质/键位/语言首帧同步）
-    - 会话恢复层（主标签页 `sessionStorage`，仅同页刷新自动续房与恢复席位）
+    - 会话恢复层（本页 `sessionStorage` 仅凭房号和密码摘要刷新重连，房主按 UID 恢复席位）
 - **渲染抽象与双端引擎 (`src/render/`)**
   - 唯一渲染契约：`IRenderBackend` 接收纯数据 `RenderFrameState`（右手 Z-up → 边界转 Y-up）
   - `ViewportHandoff` 在同一个显示循环内预备候选画布。收到首帧确认后才替换原画布。输入宿主与模拟状态在切换期间保留。
   - `ThreeJsRenderBackend`：WebGPU 优先，自动回退 WebGL2；主视口 + 低曝光自瞄副相机（`SMIC`）
   - `RenderShmBackend`：`RenderProtocolClient` 通过 [Render Protocol v2](../proto/render-v2.md) 控制本机原生渲染。Electron 直读 `SMFB` 共享内存，浏览器优先用 WebCodecs 解码 WS 上传来的 H.264/HEVC，无硬件支持时接收 BGRA8。两种传输共用首帧相机序号和切换代次
-  - 战车外观由包内材质与功能件绑定决定，光追细节仅供原生后端。画质、光追与成像各自持有完整预设值
   - 预留槽位：`wgpu-native`
 - **物理与 2027 裁判 (`src/sim/`)**
   - Web Worker `mujoco-js`（WASM 物理步进，按 `robot.json` + `mujoco.xml` 声明式驱动）
@@ -31,22 +30,21 @@ markmap:
   - 虚拟传感器预览（工业相机成像预设）
 - **跨网联机与身份 (`src/net/`, `src/identity/`)**
   - 无账号 Ed25519 PKCS#8 身份（`.pem` 头部校验 + 公钥派生 12 位 UID）
-  - MQTT 大厅发现，房间逻辑话题经 `SignalingEnvelope` 加密后交给 MQTT / Nostr 适配器
-  - 纯 WebRTC 4 通道 Proto3 `0.13.0`（`ch0-pose` / `ch1-state` / `ch2-combat` / `ch3-control`）
-  - 房主通过可靠 Ch3 向已验证在线成员轮换口令，复用现有连接。大厅仅公布是否上锁
-  - STUN 映射流式探测（锥形 / 对称）、CF Functions / 自建 TURN 逐客短效凭证、队友中继择路
-  - 已验证名册与多数租约（`AuthorityLease`）、信令失联与双主证据（`RoomConnection`）、主动退票（`RoomDeparture`）、原房主验签及检查点和解
-  - `MatchTick` 与检查点共用单调序号，客机平滑校正能量机关相位
+  - `UnifiedMultiplayerManager` 仅依赖 [ILobbyDirectory](../web/src/net/ILobbyDirectory.ts) 和 [IRoomTransport](../web/src/net/IRoomTransport.ts)，预留 Steam 大厅和 SDR 实现
+  - `DumbMqttBus` 并行发布，逐节点验 SUBACK、独立退避重连。目录 `MqttLobbyDirectory` 与房内信令共三条话题，按版本路径隔离
+  - `StarRtcTransport.ts` 实现星型连接，客机只连房主。`TurnCredentialResolver` 与大厅共享官方 TURN 预取，冷启动建连最多等 2 秒。原生 ICE 优先直连
+  - `SimpleRoomCore` 按代次和已验顺位交接。管理器排除本机卡顿与入场加载，原房主恢复同步并进场后自动收回。断流、全信令丢失、建连三个超时统一在 [netConstants.ts](../web/src/net/netConstants.ts)
+  - `MultiplayerSessionBridge` 同步四通道。Ch0 位姿 30 Hz、关节 10 Hz，Ch1 裁判 2/10 Hz，Ch2 开火命中去重，Ch3 单往返入房、房管与电控自绘
+  - 房主负责比赛和 BGM 时钟，客机平滑校正能量机关相位。本机慢只影响本车
 - **HUD 与交互 (`src/ui/`, `src/input/`, `src/audio/`)**
   - 1:1 对齐 2027 官方选手端 HUD（小地图、准星、状态栏、极简 4 项 `F12` 帮助、设置面板）
-  - `ecu.json` 提供 VT13 与底栏键位说明和发射机构参数。示波器按裁判、电机、电池、超电分组，3D 标注只绘制名称
   - 键鼠 / 手柄 / 移动触控输入 + 联机同步 BGM 与无损音效
 
 ## 2. 桌面壳 (`desktop/`)
 - **架构**：Electron 35（Windows / Linux / macOS arm64），不承载物理/裁判/联机业务逻辑
 - **核心模块**
   - `main.cjs`：单实例锁、禁 Windows EcoQoS、拉起嵌入式 `SimMaster.Engine`、`simmaster://` 深链
-  - `preload.cjs`：经 `contextBridge` 暴露 `window.simmasterDesktop`（WebGPU 崩溃恢复、SHM 帧、缓存清理）
+  - `preload.cjs`：经 `contextBridge` 暴露 `window.simmasterDesktop`（GPU 选择、SHM 帧、缓存清理）
   - `shm-bridge.cjs` 只读映射 v2 `SMFB` 双槽，在 64 字节头两次验序后由预加载脚本直接上传已绑定的 WebGL2 纹理。Canvas2D 路径使用像素副本
   - `updater.cjs` & `logger.cjs`：GitHub Releases 校验更新与滚动日志
 
@@ -82,10 +80,10 @@ markmap:
 - `build qemu` 只编译 `arm-softmmu`。上游缓存在 `tools/cache/qemu/`，输出到 `build/qemu/<rid>/`，配套源码归档按成品指纹校验
 - [ci.yml](../.github/workflows/ci.yml) 接收面向 `master` 的 PR、`master` 推送和手动验证。普通分支推送不自动构建。`scripts/ci-path-filter.mjs` 先按路径划分 Web、Engine、render 和 MCU，再计算打包依赖。`CI Gate` 汇总所选任务。
 - [_build-web.yml](../.github/workflows/_build-web.yml) 从 `scripts/ci-check.mjs` 选择类型、构建与核心单测，将已测 Web 产物与版本戳共享给预览和打包。[_preview-web.yml](../.github/workflows/_preview-web.yml) 在 Web 变更时部署 Cloudflare Pages，同仓 PR 原地更新短哈希链接，合入后部署 Pages `canary` 分支并刷新 `canary.simmaster.app`。
-- [_build-native.yml](../.github/workflows/_build-native.yml) 按 `windows-x64`、`linux-x64`、`macos-arm64` 分别在同一运行器构建、测试并按需打包。PR 预览包按路径或本次修订已有的 `package-preview` 标签生成。各平台独立上传桌面、引擎和 QEMU 源码 ZIP。预览产物与验收标记均保留 3 天。仅在合入的 Git 树与已验收的同仓 PR 一致且该次构建的 10 个同版产物均有效时，跳过重复打包。
-- [release.yml](../.github/workflows/release.yml) 仅由 `v*` 标签触发独立洁净全量构建。发版先核对各工件自带的 `SHA256SUMS.txt`，再汇总 10 份 ZIP 生成统一校验清单。发布 GitHub Release 后从该版 Web ZIP 部署 Pages。
-  - Web 一份 `SimMaster-Web-<ver>.zip`。
-  - 每个 RID 各三份 `SimMaster-Desktop-<ver>-<rid>.zip`、`SimMaster-Engine-<ver>-<rid>.zip`、`SimMaster-QEMU-Source-<ver>-<rid>.zip`。两种应用的 QEMU 声明与配套源码指纹必须一致。
+- [_build-native.yml](../.github/workflows/_build-native.yml) 按 `windows-x64`、`linux-x64`、`macos-arm64` 分别在同一运行器构建、测试并按需打包。PR 预览包按路径或本次修订已有的 `package-preview` 标签生成。合入的 Git 树与已验收的同仓 PR 一致且验收记录有效时，跳过重复打包。
+- [release.yml](../.github/workflows/release.yml) 仅由 `v*` 标签触发独立洁净全量构建。发版核对 10 份 ZIP 和 `SHA256SUMS.txt`，发布 GitHub Release 后从该版 Web ZIP 部署 Pages。
+  - Web 一份 `SimMaster-<ver>-web.zip`。
+  - 每个 RID 各三份 `SimMaster-<ver>-<rid>.zip`、`SimMaster-Engine-<ver>-<rid>.zip`、`SimMaster-<ver>-<rid>-qemu-source.zip`。两种应用的 QEMU 声明与配套源码指纹必须一致。
   - 归档使用 `ZIP_DEFLATED` 级别 6，音频原样存储。桌面包的 `resources/engine/` 与独立包逐文件比对，独立引擎在含中文与空格的解压路径冷启动验收。
 
 ## 7. 架构规范与远期 RFC (`docs/`)
@@ -99,6 +97,6 @@ markmap:
   - **六大领域硬约定与防再犯清单 (`docs/specs/conventions/`)**：[desktop](./specs/conventions/desktop.md) · [engine](./specs/conventions/engine.md) · [hud](./specs/conventions/hud.md) · [net](./specs/conventions/net.md) · [physics](./specs/conventions/physics.md) · [render](./specs/conventions/render.md)
 - **远期蓝图与预研 (`docs/rfcs/`)**
   - [浏览器与独立引擎](./specs/MCU-DESKTOP.md#浏览器配合独立引擎)
-  - **网络与弹丸物理**：[overlay-mesh-routing-rfc.md](./rfcs/overlay-mesh-routing-rfc.md) · [projectile-sync-and-tire-slip-rfc.md](./rfcs/projectile-sync-and-tire-slip-rfc.md)
+  - [弹丸物理](./rfcs/projectile-sync-and-tire-slip-rfc.md)
   - **Sim2Real 视觉与雷达**：[mid360-905nm-calibration.md](./rfcs/mid360-905nm-calibration.md) · [mid360-reflectivity-calibration.md](./rfcs/mid360-reflectivity-calibration.md) · [photoreal-ruler-and-isp-pipeline.md](./rfcs/photoreal-ruler-and-isp-pipeline.md) · [synthetic-cv-dataset-pipeline.md](./rfcs/synthetic-cv-dataset-pipeline.md)
   - **赛事转播与多端生态**：[broadcast-ceremony.md](./rfcs/broadcast-ceremony.md)（自动导播/高光/颁奖） · [mobile-pwa-and-app-packaging.md](./rfcs/mobile-pwa-and-app-packaging.md)

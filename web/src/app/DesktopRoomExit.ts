@@ -19,8 +19,8 @@ export function bindDesktopRoomExit(
   if (!setRoomActive || !onRoomExitRequest || !replyRoomExit) return () => {};
 
   const unsubscribe = onRoomExitRequest(({ id, reason }) => {
-    const roomId = useAppStore.getState().currentRoom?.roomId;
-    if (!roomId) {
+    const roomCode = useAppStore.getState().currentRoom?.roomCode;
+    if (!roomCode) {
       replyRoomExit(id, 'left');
       return;
     }
@@ -37,7 +37,7 @@ export function bindDesktopRoomExit(
       async confirm() {
         if (decided) return;
         const { currentRoom, commands } = useAppStore.getState();
-        if (currentRoom && currentRoom.roomId !== roomId) return prompt.cancel();
+        if (currentRoom && currentRoom.roomCode !== roomCode) return prompt.cancel();
         decided = true;
         show({ ...prompt, leaving: true });
         replyRoomExit(id, 'leaving');
@@ -55,10 +55,10 @@ export function bindDesktopRoomExit(
     show(prompt);
   });
 
-  setRoomActive(Boolean(useAppStore.getState().currentRoom?.roomId));
+  setRoomActive(Boolean(useAppStore.getState().currentRoom?.roomCode));
   const unwatch = useAppStore.subscribe((state, previous) => {
-    if (state.currentRoom?.roomId !== previous.currentRoom?.roomId) {
-      setRoomActive(Boolean(state.currentRoom?.roomId));
+    if (state.currentRoom?.roomCode !== previous.currentRoom?.roomCode) {
+      setRoomActive(Boolean(state.currentRoom?.roomCode));
     }
   });
   return () => {

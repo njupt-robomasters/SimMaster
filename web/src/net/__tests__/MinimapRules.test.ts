@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { MinimapVisibilityMode } from '@/contracts';
 import { decodeEnvelope, encodeEnvelope } from '../ProtoCodec';
-import { extractLobbyRulesFromMeta, sanitizeLobbyRules } from '../multiplayer/multiplayerStateSync';
+import { extractLobbyRulesFromMeta, sanitizeLobbyRules } from '../multiplayer/RoomMembership';
 
-describe('LobbyRulesState minimap_visibility, shared with MinimapRulesTests.cs', () => {
+describe('LobbyRulesState minimap_visibility wire contract', () => {
   it.each([
     ['5A023A00', 'BA02021200', MinimapVisibilityMode.Off],
     ['5A043A023001', 'BA020412023001', MinimapVisibilityMode.TeamOnly],

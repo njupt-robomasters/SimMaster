@@ -757,14 +757,13 @@ describe('5. Remaining Copy Sweeps (HeatReticleCanvas, RoomMembersAndAdminsSecti
   it('removes 房主与管理员 from RoomMembersAndAdminsSection tooltips, 您的私钥 from IdentityModal, English errors from pemCodec, and 分享码/算法外设 from fallbackDictionary', () => {
     const members: RoomMemberView[] = [
       {
-        peerId: 'p1',
-        publicPlayerId: '1000-0000-0001',
+        uid: '1000-0000-0001',
+        joinSeq: 1,
         displayName: 'Host',
         role: 0,
         robotId: 3,
         profileId: 'wheel_leg',
         isReady: true,
-        isOwner: true,
         isAdmin: true,
         isOnline: true,
         isVerifiedIdentity: true,
@@ -776,17 +775,14 @@ describe('5. Remaining Copy Sweeps (HeatReticleCanvas, RoomMembersAndAdminsSecti
     const roomHtml = renderToStaticMarkup(
       <RoomMembersAndAdminsSection
         members={members}
-        selfPeerId="p1"
+        selfUid={members[0].uid}
+        hostUid={members[0].uid}
+        ownerUid={members[0].uid}
         isLocalHost
         isLocalAdmin
-        linkBadges={{}}
         remarkDraft=""
         onRemarkDraftChange={() => {}}
         onSaveRemark={() => {}}
-        selectedPeerId={null}
-        hoveredPeerId={null}
-        onSelectPeer={() => {}}
-        onHoverPeer={() => {}}
         onToggleAdmin={() => {}}
         onTransferHost={() => {}}
         onKickMember={() => {}}
@@ -877,7 +873,8 @@ describe('5. Remaining Copy Sweeps (HeatReticleCanvas, RoomMembersAndAdminsSecti
 
     click(container.querySelector('[data-system-tab="network"]'));
     expect(container.textContent).toContain('Signaling Servers');
-    expect(container.textContent).toContain('TURN Relay');
+    expect(container.textContent).toContain('MQTT');
+    expect(container.textContent).not.toContain('TURN Relay');
     expect(container.querySelector('[data-system-lan-share-section]')).toBeNull();
     expect(container.querySelector('[data-system-network-status-section]')).toBeNull();
   });

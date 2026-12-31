@@ -3,7 +3,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { MatchStage } from '@/contracts';
-import { IdentityService, type StorageLike } from '@/identity/IdentityService';
+import { IdentityService } from '@/identity/IdentityService';
 import { encodeEnvelope } from '../ProtoCodec';
 import { LocalEngineClient } from '../LocalEngineClient';
 import { UnifiedMultiplayerManager } from '../UnifiedMultiplayerManager';
@@ -12,82 +12,10 @@ import { WebLocalSession } from '@/sim/WebLocalSession';
 import { OfficialRobotRosterCardItem } from '@/ui/hud/scoreboard/RobotRosterCardItem';
 import { getRosterForArena } from '@/ui/hud/hudUtils';
 import type { ArenaHudMemberInfo } from '@/ui/hud/hudTypes';
-
-class MemoryStorage implements StorageLike {
-  private readonly map = new Map<string, string>();
-  getItem(k: string): string | null { return this.map.get(k) ?? null; }
-  setItem(k: string, v: string): void { this.map.set(k, v); }
-  removeItem(k: string): void { this.map.delete(k); }
-}
-
-type BusReceiver = (data: unknown, peerId: string) => void;
-interface BusEndpoint {
-  selfId: string;
-  receivers: Map<string, BusReceiver>;
-  joinListeners: Array<(peerId: string) => void>;
-  leaveListeners: Array<(peerId: string) => void>;
-}
-
-function createControllableWebRtcBus() {
-  const endpoints = new Map<string, BusEndpoint>();
-  const makeLoader = (selfId: string) => async (kind: 'mqtt' | 'nostr') => {
-    if (kind !== 'mqtt') return null;
-    return {
-      kind,
-      selfId,
-      joinRoom: () => {
-        const ep: BusEndpoint = {
-          selfId,
-          receivers: new Map(),
-          joinListeners: [],
-          leaveListeners: [],
-        };
-        endpoints.set(selfId, ep);
-        return {
-          makeAction: (ns: string) => {
-            const send = async (data: unknown, target?: string | string[] | null) => {
-              queueMicrotask(() => {
-                for (const [id, other] of endpoints.entries()) {
-                  if (id === selfId) continue;
-                  if (typeof target === 'string' && id !== target) continue;
-                  other.receivers.get(ns)?.(data, selfId);
-                }
-              });
-              return [];
-            };
-            return [send, (cb: BusReceiver) => { ep.receivers.set(ns, cb); }, () => {}];
-          },
-          onPeerJoin: (cb: (peerId: string) => void) => {
-            ep.joinListeners.push(cb);
-            queueMicrotask(() => {
-              for (const [id, other] of endpoints.entries()) {
-                if (id === selfId) continue;
-                cb(id);
-                for (const ocb of other.joinListeners) ocb(selfId);
-              }
-            });
-          },
-          onPeerLeave: (cb: (peerId: string) => void) => {
-            ep.leaveListeners.push(cb);
-          },
-          getPeers: () => ({}),
-          leave: async () => {
-            endpoints.delete(selfId);
-            for (const other of endpoints.values()) {
-              for (const cb of other.leaveListeners) cb(selfId);
-            }
-          },
-        } as unknown as import('trystero').Room;
-      },
-    };
-  };
-  return { endpoints, makeLoader };
-}
-
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+import { createRoomBus, MemoryStorage, flushBus } from './roomBus';
 
 async function createTwoPlayerRig(roomCode: string, hostRobotId = 3, guestRobotId = 103) {
-  const bus = createControllableWebRtcBus();
+  const bus = createRoomBus();
   const hostIdSvc = new IdentityService({ storage: new MemoryStorage() });
   const guestIdSvc = new IdentityService({ storage: new MemoryStorage() });
   const hostId = await hostIdSvc.createIdentity('GhostTestHost');
@@ -99,16 +27,12 @@ async function createTwoPlayerRig(roomCode: string, hostRobotId = 3, guestRobotI
   const hostMgr = new UnifiedMultiplayerManager({
     identityService: hostIdSvc,
     localEngineClient: new LocalEngineClient(),
-    webrtcStrategyLoader: bus.makeLoader('peer-host'),
-    enableBroadcastChannel: false,
-    hostMigrationConfig: { enableTimers: false, nowFn },
+    network: bus, nowFn,
   });
   const guestMgr = new UnifiedMultiplayerManager({
     identityService: guestIdSvc,
     localEngineClient: new LocalEngineClient(),
-    webrtcStrategyLoader: bus.makeLoader('peer-guest'),
-    enableBroadcastChannel: false,
-    hostMigrationConfig: { enableTimers: false, nowFn },
+    network: bus, nowFn,
   });
 
   const hostSession = new WebLocalSession({
@@ -146,7 +70,6 @@ async function createTwoPlayerRig(roomCode: string, hostRobotId = 3, guestRobotI
     roomName: 'Ghost Reconcile 7V7',
     arenaId: 'rmuc2027_7v7',
     venueId: 'default_studio',
-    format: '7V7',
     roomCode,
     broadcastInLobby: false,
     role: 0,
@@ -154,21 +77,21 @@ async function createTwoPlayerRig(roomCode: string, hostRobotId = 3, guestRobotI
     profileId: 'wheel_leg',
   });
   await guestMgr.joinRoomByCode(roomCode);
-  await wait(80);
+  await flushBus();
   expect(guestMgr.selectSeat(guestRobotId, 0, 'wheel_leg').ok).toBe(true);
-  await wait(60);
+  await flushBus();
 
   const pumpBoth = async () => {
     nowMs += 200;
     hostBridge.pumpNow(nowMs, true);
     guestBridge.pumpNow(nowMs, true);
-    await wait(40);
+    await flushBus();
     hostSession.stepFrame(1 / 60);
     guestSession.stepFrame(1 / 60);
     nowMs += 200;
     hostBridge.pumpNow(nowMs, true);
     guestBridge.pumpNow(nowMs, true);
-    await wait(40);
+    await flushBus();
   };
 
   await pumpBoth();
@@ -186,6 +109,7 @@ async function createTwoPlayerRig(roomCode: string, hostRobotId = 3, guestRobotI
     bus,
     hostId,
     guestId,
+    guestIdSvc,
     hostMgr,
     guestMgr,
     hostSession,
@@ -193,7 +117,6 @@ async function createTwoPlayerRig(roomCode: string, hostRobotId = 3, guestRobotI
     hostBridge,
     guestBridge,
     pumpBoth,
-    advanceNow: (deltaMs: number) => { nowMs += deltaMs; },
     getNow: () => nowMs,
     cleanup,
   };
@@ -210,9 +133,9 @@ describe('GhostRobotReconciliation — Authoritative Member Roster & Zero Ghost 
       // Guest rapidly switches seats: Red 4 -> Blue 103
       expect(rig.guestMgr.selectSeat(103, 0, 'wheel_leg').ok).toBe(true);
       await rig.guestSession.setLocalPlayerSeat(103, 'wheel_leg', 1);
-      await wait(60);
+      await flushBus();
 
-      // Stale / out-of-order ClientFrame for Red 4 arrives from Guest's peerId AFTER Guest already switched to Blue 103!
+      // Stale / out-of-order ClientFrame for Red 4 arrives from Guest's UID AFTER Guest already switched to Blue 103!
       const staleRed4Frame = encodeEnvelope({
         clientFrame: rig.guestMgr.remoteSync.encodeLocalClientFrame({
           robotId: 4,
@@ -222,7 +145,7 @@ describe('GhostRobotReconciliation — Authoritative Member Roster & Zero Ghost 
           orientation: { x: 0, y: 0, z: 0, w: 1 },
         }),
       });
-      rig.bus.endpoints.get('peer-host')!.receivers.get('ch0-pose')?.(staleRed4Frame, 'peer-guest');
+      rig.bus.inject(rig.guestId.publicPlayerId, rig.hostId.publicPlayerId, 0, staleRed4Frame);
       await rig.pumpBoth();
 
       // Red 4 MUST stay completely offline & 未参战 on BOTH Host and Guest, with zero remoteSync track or physics body!
@@ -286,7 +209,6 @@ describe('GhostRobotReconciliation — Authoritative Member Roster & Zero Ghost 
           orientation: { x: 0, y: 0, z: 0, w: 1 },
         }),
         rig.getNow(),
-        'webrtc',
         'ghost-peer',
       );
       rig.guestSession.setRemotePlayerOnline(7, true, 'tunnel_sentry');
@@ -312,7 +234,7 @@ describe('GhostRobotReconciliation — Authoritative Member Roster & Zero Ghost 
       rig.hostSession.applyRefereeCommand('force_login_robot', 101);
       rig.hostSession.setRemotePlayerOnline(4, true, 'wheel_leg');
       rig.hostSession.applyRefereeCommand('reset_match');
-      await wait(80);
+      await flushBus();
       await rig.pumpBoth();
 
       // After reset_match: stage is NotStarted; ONLY the 2 actually online seated players (#3 and #103) are active!
@@ -342,16 +264,12 @@ describe('GhostRobotReconciliation — Authoritative Member Roster & Zero Ghost 
     const blue3Meta = getRosterForArena('rmuc2027_7v7', 'blue').find((m) => m.robotId === 103)!;
     const offlineBlue3Member: ArenaHudMemberInfo = {
       robotId: 103,
-      peerId: 'peer-guest',
-      publicPlayerId: rig.guestId.publicPlayerId,
       displayName: 'GhostTestGuest',
       isOnline: false,
-      isOwner: false,
-      isActingHost: false,
       isHost: false,
       isAdmin: false,
       isSelf: false,
-      connectionPath: 'lan-direct',
+      connectionPath: 'lan',
     };
 
     try {
@@ -360,7 +278,7 @@ describe('GhostRobotReconciliation — Authoritative Member Roster & Zero Ghost 
       expect(rig.hostSession.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)?.isOnline).toBe(true);
 
       await rig.guestMgr.leaveRoom();
-      await wait(70);
+      await flushBus();
       await rig.pumpBoth();
 
       const nonMatchOff = rig.hostSession.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)!;
@@ -391,10 +309,10 @@ describe('GhostRobotReconciliation — Authoritative Member Roster & Zero Ghost 
 
       // --- Part B: Guest rejoins, claims Blue 103, match enters InProgress, then Guest disconnects mid-match -> 离线 ---
       await rig.guestMgr.joinRoomByCode('910003');
-      await wait(80);
+      await flushBus();
       expect(rig.guestMgr.selectSeat(103, 0, 'wheel_leg').ok).toBe(true);
       await rig.guestSession.setLocalPlayerSeat(103, 'wheel_leg', 1);
-      await wait(60);
+      await flushBus();
       await rig.pumpBoth();
 
       rig.hostSession.applyRefereeCommand('start-running');
@@ -402,9 +320,9 @@ describe('GhostRobotReconciliation — Authoritative Member Roster & Zero Ghost 
       expect(rig.hostSession.getLatestMatchSnapshot().stage).toBe(MatchStage.InProgress);
       expect(rig.hostSession.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)?.isOnline).toBe(true);
 
-      // Guest abruptly drops mid-match!
+      // The guest leaves while the match is in progress.
       await rig.guestMgr.leaveRoom();
-      await wait(70);
+      await flushBus();
       await rig.pumpBoth();
 
       const midMatchOff = rig.hostSession.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)!;
@@ -434,7 +352,7 @@ describe('GhostRobotReconciliation — Authoritative Member Roster & Zero Ghost 
 
       // --- Part C: Host triggers reset_match while Guest is still gone -> Blue 103 transitions 离线 -> 未参战 ---
       rig.hostSession.applyRefereeCommand('reset_match');
-      await wait(60);
+      await flushBus();
       await rig.pumpBoth();
 
       const afterReset103 = rig.hostSession.getLatestMatchSnapshot().robots.find((r) => r.robotId === 103)!;
@@ -448,50 +366,39 @@ describe('GhostRobotReconciliation — Authoritative Member Roster & Zero Ghost 
     }
   });
 
-  it('4. Reconnecting player with same publicPlayerId under a new peerId evicts stale offline duplicate member and never leaves behind a ghost robot', async () => {
+  it('4. A new session for an offline UID recovers its seat and leaves no duplicate or ghost after switching', async () => {
     const rig = await createTwoPlayerRig('910004', 3, 104);
+    const guest2Mgr = new UnifiedMultiplayerManager({
+      identityService: rig.guestIdSvc, localEngineClient: new LocalEngineClient(),
+      network: rig.bus, nowFn: rig.getNow,
+    });
     try {
-      expect(rig.hostSession.getLatestMatchSnapshot().robots.find((r) => r.robotId === 104)?.isOnline).toBe(true);
-
-      // Simulate an offline duplicate member entry left in Host snapshot for the Guest's publicPlayerId on seat #104
-      const hostSnapInternal = rig.hostMgr as unknown as {
-        snapshot: { members: Array<Record<string, unknown>> };
-        updateSnapshot: (patch: Record<string, unknown>) => void;
-      };
-      hostSnapInternal.updateSnapshot({
-        members: hostSnapInternal.snapshot.members.map((m) =>
-          m.peerId === 'peer-guest' ? { ...m, peerId: 'peer-guest-old', isOnline: false } : m,
-        ),
-      });
+      expect(rig.hostSession.getLatestMatchSnapshot().robots.find(r => r.robotId === 104)?.isOnline).toBe(true);
+      const uid = rig.guestId.publicPlayerId;
+      expect(rig.hostMgr.setMemberAdmin(uid, true)).toBe(true);
+      await flushBus();
+      const seat = rig.hostMgr.getSnapshot().members.find(m => m.uid === uid)!;
+      // Page close interrupts the link without explicitly giving up the seat.
+      rig.guestBridge.stop();
+      await rig.guestMgr.dispose();
+      await flushBus();
       await rig.pumpBoth();
-
-      // In NotStarted, offline member's seat #104 immediately becomes 未参战!
-      const offline104 = rig.hostSession.getLatestMatchSnapshot().robots.find((r) => r.robotId === 104)!;
+      const offline104 = rig.hostSession.getLatestMatchSnapshot().robots.find(r => r.robotId === 104)!;
       expect(offline104.isOnline).toBe(false);
       expect(offline104.hasParticipated).toBe(false);
 
-      // Same identity reconnects with a NEW peerId (`peer-guest-reconnected`) and claims Blue 103
-      const guest2Mgr = new UnifiedMultiplayerManager({
-        identityService: (rig.guestMgr as unknown as { identity: IdentityService }).identity,
-        localEngineClient: new LocalEngineClient(),
-        webrtcStrategyLoader: rig.bus.makeLoader('peer-guest-reconnected'),
-        enableBroadcastChannel: false,
-        hostMigrationConfig: { enableTimers: false, nowFn: rig.getNow },
-      });
-      await rig.guestMgr.leaveRoom();
       await guest2Mgr.joinRoomByCode('910004');
-      await wait(90);
+      expect(guest2Mgr.getSnapshot().members.find(m => m.uid === uid)).toMatchObject({
+        robotId: 104, isOnline: true, isAdmin: true, joinSeq: seat.joinSeq,
+      });
       expect(guest2Mgr.selectSeat(103, 0, 'wheel_leg').ok).toBe(true);
-      await wait(60);
+      await flushBus();
       await rig.pumpBoth();
 
-      // Old offline duplicate peer entry for the same publicPlayerId was evicted cleanly!
-      const matchingByPub = rig.hostMgr
-        .getSnapshot()
-        .members.filter((m) => m.publicPlayerId === rig.guestId.publicPlayerId);
-      expect(matchingByPub).toHaveLength(1);
-      expect(matchingByPub[0].peerId).toBe('peer-guest-reconnected');
-      expect(matchingByPub[0].robotId).toBe(103);
+      const matching = rig.hostMgr.getSnapshot().members.filter(m => m.uid === uid);
+      expect(matching).toHaveLength(1);
+      expect(matching[0].uid).toBe(guest2Mgr.getSelfPeerId());
+      expect(matching[0].robotId).toBe(103);
 
       // Seat #104 stays strictly 未参战 while #3 and #103 are the ONLY online robots!
       const h104 = rig.hostSession.getLatestMatchSnapshot().robots.find((r) => r.robotId === 104)!;
@@ -504,9 +411,8 @@ describe('GhostRobotReconciliation — Authoritative Member Roster & Zero Ghost 
           .map((r) => r.robotId)
           .sort((a, b) => a - b),
       ).toEqual([3, 103]);
-
-      await guest2Mgr.dispose();
     } finally {
+      await guest2Mgr.dispose();
       await rig.cleanup();
     }
   });

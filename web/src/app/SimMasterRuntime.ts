@@ -14,8 +14,8 @@ import { identityService } from '@/identity';
 import { logUserAction, offlineLogger } from '@/logging';
 import { bindDiagnosticSources } from './runtime/DiagnosticSources';
 import {
-  APP_VERSION, LocalEngineClient, MultiplayerSessionBridge, RelayPool, TurnCredentialResolver,
-  UnifiedMultiplayerManager,
+  APP_VERSION, LocalEngineClient, MultiplayerSessionBridge, RelayPool,
+  UnifiedMultiplayerManager, type MultiplayerSnapshot, type NetworkProvider,
 } from '@/net';
 import { WebLocalSession, type LoadedRobotZipPackage } from '@/sim';
 import { useAppStore } from '@/store';
@@ -43,6 +43,7 @@ import {
 import { LocalEngineBridge } from './runtime/LocalEngineBridge';
 import { EngineAssetBinding } from './runtime/EngineAssetBinding';
 import { resumeRoom } from './runtime/RoomRestore';
+import { isRoomEntryPending } from './runtime/RoomEntry';
 import { bindRoomUnloadGuard } from './SessionTab';
 import {
   bindMultiplayerStoreSync, convertRobotParamsPatch, joinRoomByCodeAndSync, registerRuntimeCommands,
@@ -71,6 +72,7 @@ interface ActiveSwitchProgressState {
 export interface SimMasterRuntimeOptions {
   assetManager?: AssetManager;
   localEngine?: LocalEngineClient;
+  network?: NetworkProvider;
   platformShell?: PlatformShellAdapter;
   enableWasmWorker?: boolean;
   visualReadyTimeoutMs?: number;
@@ -86,7 +88,6 @@ export interface SimMasterRuntimeOptions {
 export class SimMasterRuntime {
   readonly session: WebLocalSession;
   readonly relayPool = new RelayPool();
-  readonly turnResolver = new TurnCredentialResolver();
   readonly localEngine: LocalEngineClient;
   readonly multiplayer: UnifiedMultiplayerManager;
   readonly sessionBridge: MultiplayerSessionBridge;
@@ -235,8 +236,10 @@ export class SimMasterRuntime {
 
     this.localEngine = options.localEngine ?? new LocalEngineClient({ clientKind: this.shell.getClientKind() });
     this.multiplayer = new UnifiedMultiplayerManager({
+      isRoomEntryPending: () => isRoomEntryPending(this.multiplayer) || this.arenaEntryInFlight ||
+        !!this.restoreTracker || !!this.activeSwitchPromise,
       audioCursorMs: (stage) => audioManager.cursorForStage(stage),
-      identityService, relayPool: this.relayPool, turnResolver: this.turnResolver, localEngineClient: this.localEngine,
+      identityService, relayPool: this.relayPool, localEngineClient: this.localEngine, network: options.network,
     });
     this.multiplayer.updateRobotParameters(
       convertRobotParamsPatch(hydratedRobotParameters, this.session.getLauncherAmmoType()).protoPatch,
@@ -277,7 +280,7 @@ export class SimMasterRuntime {
           code,
           undefined,
           (p) => this.handleStartSolo(p),
-        );
+        ).catch(() => { /* The join flow already surfaced the error. */ });
       },
     });
   }
@@ -615,7 +618,7 @@ export class SimMasterRuntime {
     const store = useAppStore.getState();
     const existingId = identityService.getIdentity();
     if (existingId) store.setIdentity(existingId);
-    useAppStore.setState({ relays: this.relayPool.getRelays(), turnConfig: this.turnResolver.getConfig() });
+    useAppStore.setState({ relays: this.relayPool.getRelays() });
 
     audioManager.installUnlockHooks();
     audioManager.setAssetManager(this.assets);
@@ -644,13 +647,13 @@ export class SimMasterRuntime {
     this.engineBridge.bind();
     this.engineBridge.probeSilently();
     this.sessionBridge.start();
-    if (!this.shell.isElectron()) bindRoomUnloadGuard(this.multiplayer, this.lifetime.signal);
+    bindRoomUnloadGuard(this.multiplayer, this.lifetime.signal, !this.shell.isElectron());
     bindMultiplayerStoreSync(this.multiplayer, (a, v) => this.switchArenaPreview(a, v), this.session);
     this.enableBgmContextSync();
     registerRuntimeCommands({
       session: this.session, assets: this.assets, multiplayer: this.multiplayer,
       sessionBridge: this.sessionBridge,
-      relayPool: this.relayPool, turnResolver: this.turnResolver, engineBridge: this.engineBridge,
+      relayPool: this.relayPool, engineBridge: this.engineBridge,
       registerCustomPackage: (pkg, archive, files) => engineAssets.registerArchive(pkg.profileId, archive, files, async changed => {
         const current = useAppStore.getState();
         if (changed && current.screen === 'arena' && current.controlSource === 'mcu' &&
@@ -898,20 +901,25 @@ export class SimMasterRuntime {
       seq = ++this.activeSwitchSeq;
       if (!params.joiningRoomCode) return await this.enterArena(params, seq);
 
-      // An authoritative checkpoint can replace a code-only join's provisional arena.
-      // Keep a single progress owner until the final room map is ready.
+      // Map or seat ownership can change while the assets are loading.
+      const uid = this.multiplayer.getSelfPeerId();
+      const confirmedSeat = (room: MultiplayerSnapshot) => room.members.find(m =>
+        m.uid === uid && m.isOnline && m.isVerifiedIdentity && m.role === 0 && m.robotId > 0);
       while (seq === this.activeSwitchSeq && !this.lifetime.signal.aborted) {
         const room = this.multiplayer.getSnapshot();
-        if (!room.roomId || room.roomCode !== params.joiningRoomCode) return;
-        const peerId = this.multiplayer.getSelfPeerId();
-        const seat = room.members.find(m => m.peerId === peerId && m.isOnline &&
-          m.isVerifiedIdentity && m.role === 0 && m.robotId > 0);
-        const target = { ...params, arenaId: room.arenaId, venueId: room.venueId,
-          profileId: seat?.profileId || params.profileId };
+        if (room.roomCode !== params.joiningRoomCode) return;
+        const seat = confirmedSeat(room);
+        const robotId = seat?.robotId ?? 0;
+        const target: StartSoloCommandParams = {
+          ...params, arenaId: room.arenaId, venueId: room.venueId, robotId,
+          team: !robotId ? 'spectator' : robotId >= 100 ? 'blue' : 'red',
+          profileId: seat?.profileId || params.profileId,
+        };
         const isCurrent = () => {
           const latest = this.multiplayer.getSnapshot();
+          const next = confirmedSeat(latest);
           return latest.roomCode === room.roomCode && latest.arenaId === room.arenaId &&
-            latest.venueId === room.venueId;
+            latest.venueId === room.venueId && next?.robotId === seat?.robotId && next?.profileId === seat?.profileId;
         };
         await this.enterArena(target, seq, isCurrent);
         if (isCurrent() || useAppStore.getState().screen !== screen) return;
@@ -937,10 +945,8 @@ export class SimMasterRuntime {
     const isVenueOnlyToggle = Boolean(
       prevVisual && prevVisual.arenaId === params.arenaId && prevVisual.venueId !== params.venueId,
     );
-    // A code join may still replace the provisional scene. Reserve the assembly
-    // portion even when the menu happens to display that provisional arena.
-    const provisional = params.joiningRoomCode && this.multiplayer.getSnapshot().status === 'joining';
-    const showSwitchProgress = !params.silentRestore && (provisional || !!this.activeSwitchProgress ||
+    // Keep one progress bar through any room map change during asset loading.
+    const showSwitchProgress = !params.silentRestore && (!!params.joiningRoomCode || !!this.activeSwitchProgress ||
       (!isVenueOnlyToggle && this.activeVisualReadyKey !== targetKey));
     const arenaLabel = getArenaDisplayLabel(params.arenaId);
 
@@ -1615,7 +1621,7 @@ export class SimMasterRuntime {
       savedAtMs: Date.now(),
     });
     if (roomToResume && useAppStore.getState().screen === 'arena') {
-      // Retain the verified record through a second refresh while ICE or owner return is pending.
+      // Retain the verified JOIN inputs through a second refresh while waiting for WELCOME.
       void resumeRoom(this.multiplayer, roomToResume, this.lifetime.signal).finally(() => this.enableSessionPersistence());
     } else {
       this.enableSessionPersistence();
@@ -1738,26 +1744,17 @@ export class SimMasterRuntime {
     let lastRobotId = loadFreshPersistedSession()?.lastRobotId;
     let lastSeatKey = '';
     let slotVehicles: Record<string, string> | undefined;
-    let lastRoom: ReturnType<typeof useAppStore.getState>['currentRoom'] = null;
-    let owner: ReturnType<typeof this.multiplayer.getOwnerResumeSnapshot> = null;
     this.unsubscribePersist = attachSessionPersistence(
       () => {
         const s = useAppStore.getState();
         const inArena = s.screen === 'arena' || s.screen === 'room';
         const room = inArena ? s.currentRoom : null;
-        const playerId = s.identity?.publicPlayerId;
-        const member = room && playerId ? s.roomMembers.find((m) => m.publicPlayerId === playerId &&
-          m.peerId === this.multiplayer.getSelfPeerId() && m.isVerifiedIdentity && m.isOnline) : undefined;
-        const verifiedRoom = member && room && room.roomId !== 'room_' + room.roomCode ? room : null;
-        // The room mirror changes on multiplayer updates. Do not clone the roster on every simulation tick.
-        if (verifiedRoom !== lastRoom) {
-          lastRoom = verifiedRoom;
-          owner = verifiedRoom && playerId ? this.multiplayer.getOwnerResumeSnapshot(verifiedRoom.roomId, playerId) : null;
+        const resume = room ? this.multiplayer.getResumeInfo() : null;
+        if (inArena && !room && s.selectedTeam !== 'spectator' && s.selectedRobotId > 0) {
+          lastRobotId = s.selectedRobotId;
         }
-        if (inArena && s.selectedTeam !== 'spectator' && s.selectedRobotId > 0 &&
-            (!room || (member && member.robotId === s.selectedRobotId))) lastRobotId = s.selectedRobotId;
         // Snapshot the seat map only on selection changes, never on the render loop.
-        const seatKey = [s.screen, s.arenaId, room?.roomId, s.selectedRobotId, s.selectedProfileId].join('|');
+        const seatKey = [s.screen, s.arenaId, room?.roomCode, s.selectedRobotId, s.selectedProfileId].join('|');
         if (seatKey !== lastSeatKey) {
           lastSeatKey = seatKey;
           slotVehicles = inArena && !room && s.arenaId === this.session.getArenaId()
@@ -1767,9 +1764,7 @@ export class SimMasterRuntime {
           }
         }
         const key = [s.screen, s.arenaId, s.venueId, s.selectedProfileId, s.selectedTeam, s.selectedRobotId,
-          s.controlSource, s.cameraMode, lastRobotId, verifiedRoom?.roomId, verifiedRoom?.roomName,
-          verifiedRoom?.hasPassword, playerId, member?.peerId, owner?.wasSoloOwner, owner?.authorityEpoch, owner?.metaRevision,
-          owner?.arenaEpoch, this.buildVersion].join('|');
+          s.controlSource, s.cameraMode, lastRobotId, resume?.roomCode, resume?.pwdHash, this.buildVersion].join('|');
         const state: PersistedSessionState = {
           schemaVersion: 2,
           appVersion: this.latestAppVersion,
@@ -1780,18 +1775,14 @@ export class SimMasterRuntime {
           arenaId: s.arenaId,
           venueId: s.venueId,
           selectedProfileId: s.selectedProfileId,
-          selectedTeam: s.selectedTeam,
-          selectedRobotId: s.selectedRobotId,
+          selectedTeam: room ? 'spectator' : s.selectedTeam,
+          selectedRobotId: room ? 0 : s.selectedRobotId,
           controlSource: s.controlSource,
           cameraMode: s.cameraMode,
           lastRobotId,
           slotVehicles,
           hadCompletedInitialLoad: true,
-          ...(verifiedRoom && {
-            roomId: verifiedRoom.roomId, roomCode: verifiedRoom.roomCode, roomName: verifiedRoom.roomName,
-            hasPassword: verifiedRoom.hasPassword, roomPlayerId: playerId, roomPeerId: member?.peerId, wasRoomOwner: Boolean(owner),
-            ...owner,
-          }),
+          ...resume,
         };
         return { key, state };
       },

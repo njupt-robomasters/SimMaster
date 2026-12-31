@@ -1,7 +1,5 @@
 import type { CameraMode } from './IRenderBackend';
 import type { ArenaId, ControlSource, TeamSide, VenueId } from './ISimulationSession';
-import type { LobbyRules } from './NetworkTypes';
-import type { MatchStartingFormations } from './StartingFormation';
 
 export type AppScreen = 'menu' | 'solo-setup' | 'lobby' | 'room' | 'arena';
 
@@ -23,21 +21,9 @@ export interface PersistedSessionState {
   controlSource: ControlSource;
   cameraMode: CameraMode;
   lastRobotId?: number;
-  roomId?: string;
+  /** Tab-local JOIN inputs only. A WELCOME determines the live seat, map and permissions. */
   roomCode?: string;
-  roomName?: string;
-  roomPlayerId?: string;
-  roomPeerId?: string;
-  hasPassword?: boolean;
-  wasRoomOwner?: boolean;
-  wasSoloOwner?: boolean;
-  rules?: LobbyRules;
-  allowJoin?: boolean;
-  publicVisible?: boolean;
-  startingFormations?: MatchStartingFormations;
-  authorityEpoch?: number;
-  metaRevision?: number;
-  arenaEpoch?: number;
+  pwdHash?: string;
   hadCompletedInitialLoad: boolean;
 }
 

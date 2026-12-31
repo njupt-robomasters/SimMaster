@@ -65,140 +65,72 @@
             }
           }
         },
-        "HelloRejectCode": {
-          "values": {
-            "HELLO_REJECT_NONE": 0,
-            "HELLO_REJECT_APP_VERSION_MISMATCH": 1,
-            "HELLO_REJECT_DUPLICATE_IDENTITY": 2,
-            "HELLO_REJECT_ROOM_CODE_MISMATCH": 3
-          }
-        },
         "JoinRejectCode": {
           "values": {
             "JOIN_REJECT_NONE": 0,
             "JOIN_REJECT_ROOM_LOCKED": 1,
             "JOIN_REJECT_WRONG_PASSWORD": 2,
             "JOIN_REJECT_MEMBERSHIP_ENDED": 3,
-            "JOIN_REJECT_MISSING_ROBOT": 4,
-            "JOIN_REJECT_ROOM_CHANGED": 5
+            "JOIN_REJECT_INVALID_IDENTITY": 4,
+            "JOIN_REJECT_VERSION_MISMATCH": 5
           }
         },
         "SeatRejectCode": {
           "values": {
             "SEAT_REJECT_NONE": 0,
             "SEAT_REJECT_UNAVAILABLE": 1,
-            "SEAT_REJECT_OCCUPIED": 2,
-            "SEAT_REJECT_MISSING_ROBOT": 3
-          }
+            "SEAT_REJECT_OCCUPIED": 2
+          },
+          "reserved": [
+            [
+              3,
+              3
+            ]
+          ]
         },
         "MembershipEndCode": {
           "values": {
             "MEMBERSHIP_END_UNKNOWN": 0,
             "MEMBERSHIP_END_HOST_CLOSED": 1,
             "MEMBERSHIP_END_KICKED": 2,
-            "MEMBERSHIP_END_KICKED_SPECTATOR": 3,
             "MEMBERSHIP_END_SESSION_REPLACED": 4
-          }
+          },
+          "reserved": [
+            [
+              3,
+              3
+            ]
+          ]
         },
-        "JoinIntent": {
-          "values": {
-            "JOIN_INTENT_UNSPECIFIED": 0,
-            "JOIN_INTENT_EXPLICIT": 1,
-            "JOIN_INTENT_RELOAD": 2,
-            "JOIN_INTENT_AUTOMATIC": 3
-          }
-        },
-        "HelloReq": {
+        "Join": {
           "fields": {
             "appVersion": {
               "type": "string",
               "id": 1
             },
-            "accountId": {
+            "pubKey": {
               "type": "string",
               "id": 2
             },
-            "displayName": {
+            "name": {
               "type": "string",
               "id": 3
             },
-            "authToken": {
+            "pwdHash": {
               "type": "string",
               "id": 4
             },
-            "platformKind": {
+            "sig": {
               "type": "string",
               "id": 5
-            },
-            "platformId": {
-              "type": "string",
-              "id": 6
-            },
-            "roomCode": {
-              "type": "string",
-              "id": 7
-            },
-            "natType": {
-              "type": "string",
-              "id": 8
-            },
-            "resumeRoomId": {
-              "type": "string",
-              "id": 9
-            },
-            "supportsPasswordProof": {
-              "type": "bool",
-              "id": 10
-            },
-            "joinIntent": {
-              "type": "JoinIntent",
-              "id": 11
-            },
-            "previousPeerId": {
-              "type": "string",
-              "id": 12
             }
           }
         },
-        "HelloResp": {
-          "fields": {
-            "accepted": {
-              "type": "bool",
-              "id": 1
-            },
-            "serverAppVersion": {
-              "type": "string",
-              "id": 2
-            },
-            "rejectCode": {
-              "type": "HelloRejectCode",
-              "id": 3
-            },
-            "assignedPeerId": {
-              "type": "string",
-              "id": 4
-            },
-            "joinIntent": {
-              "type": "JoinIntent",
-              "id": 6
-            }
-          },
-          "reserved": [
-            [
-              5,
-              5
-            ]
-          ]
-        },
         "RoomMember": {
           "fields": {
-            "peerId": {
+            "uid": {
               "type": "string",
               "id": 1
-            },
-            "accountId": {
-              "type": "string",
-              "id": 2
             },
             "displayName": {
               "type": "string",
@@ -216,18 +148,6 @@
               "type": "bool",
               "id": 6
             },
-            "isOwner": {
-              "type": "bool",
-              "id": 7
-            },
-            "platformKind": {
-              "type": "string",
-              "id": 8
-            },
-            "platformId": {
-              "type": "string",
-              "id": 9
-            },
             "joinSeq": {
               "type": "uint64",
               "id": 10
@@ -236,35 +156,81 @@
               "type": "bool",
               "id": 11
             },
-            "processId": {
-              "type": "int32",
-              "id": 12
-            },
             "isOnline": {
               "type": "bool",
               "id": 14
             },
-            "address": {
-              "type": "string",
-              "id": 15
+            "hasLocalEngine": {
+              "type": "bool",
+              "id": 17
             },
-            "natType": {
+            "connectionPath": {
               "type": "string",
-              "id": 16
+              "id": 18
+            },
+            "rttMs": {
+              "type": "uint32",
+              "id": 19
+            },
+            "lastShot": {
+              "type": "uint32",
+              "id": 20
             }
-          },
-          "reserved": [
-            [
-              13,
-              13
-            ]
-          ]
+          }
         },
-        "MemberNetworkUpdate": {
+        "Formation": {
           "fields": {
-            "natType": {
-              "type": "string",
+            "frontLeft": {
+              "type": "uint32",
               "id": 1
+            },
+            "rearLeft": {
+              "type": "uint32",
+              "id": 2
+            },
+            "frontRight": {
+              "type": "uint32",
+              "id": 3
+            },
+            "rearRight": {
+              "type": "uint32",
+              "id": 4
+            }
+          }
+        },
+        "FormationRow": {
+          "fields": {
+            "left": {
+              "type": "uint32",
+              "id": 1
+            },
+            "center": {
+              "type": "uint32",
+              "id": 2
+            },
+            "right": {
+              "type": "uint32",
+              "id": 3
+            }
+          }
+        },
+        "StartingFormations": {
+          "fields": {
+            "red": {
+              "type": "Formation",
+              "id": 1
+            },
+            "blue": {
+              "type": "Formation",
+              "id": 2
+            },
+            "red3v3": {
+              "type": "FormationRow",
+              "id": 3
+            },
+            "blue3v3": {
+              "type": "FormationRow",
+              "id": 4
             }
           }
         },
@@ -302,9 +268,9 @@
               "type": "bool",
               "id": 8
             },
-            "manualRules": {
-              "type": "uint32",
-              "id": 9
+            "allowReturnToSpawn": {
+              "type": "bool",
+              "id": 11
             },
             "followHostRobotParams": {
               "type": "bool",
@@ -313,14 +279,14 @@
           },
           "reserved": [
             [
+              9,
+              9
+            ],
+            [
               10,
               10
             ],
             "unlock_all_controls",
-            [
-              11,
-              11
-            ],
             [
               12,
               20
@@ -579,139 +545,28 @@
             "allow_all_tunnel"
           ]
         },
-        "SimulationConfigState": {
-          "fields": {
-            "controlSource": {
-              "type": "uint32",
-              "id": 1
-            },
-            "firmwarePath": {
-              "type": "string",
-              "id": 3
-            },
-            "enableGdbDebug": {
-              "type": "bool",
-              "id": 5
-            },
-            "gdbPort": {
-              "type": "int32",
-              "id": 6
-            },
-            "visionNav": {
-              "type": "uint32",
-              "id": 7
-            },
-            "selectedWslDistro": {
-              "type": "string",
-              "id": 8
-            },
-            "selectedDockerTarget": {
-              "type": "string",
-              "id": 9
-            },
-            "dockerTarImportPath": {
-              "type": "string",
-              "id": 10
-            },
-            "virtualVideoDevice": {
-              "type": "string",
-              "id": 11
-            },
-            "virtualSerialDevice": {
-              "type": "string",
-              "id": 12
-            },
-            "selectedVehiclePackageId": {
-              "type": "string",
-              "id": 13
-            },
-            "targetSimSpeed": {
-              "type": "double",
-              "id": 14
-            },
-            "openOcdBoardId": {
-              "type": "string",
-              "id": 15
-            },
-            "slotVehicles": {
-              "keyType": "uint32",
-              "type": "string",
-              "id": 16
-            }
-          },
-          "reserved": [
-            [
-              2,
-              2
-            ],
-            [
-              4,
-              4
-            ]
-          ]
-        },
         "RoomMeta": {
           "fields": {
-            "roomId": {
-              "type": "string",
-              "id": 1
-            },
             "roomName": {
               "type": "string",
               "id": 2
-            },
-            "hostAddress": {
-              "type": "string",
-              "id": 3
-            },
-            "hostPort": {
-              "type": "uint32",
-              "id": 4
             },
             "mapId": {
               "type": "string",
               "id": 5
             },
-            "format": {
-              "type": "string",
-              "id": 6
-            },
             "rules": {
               "type": "LobbyRulesState",
               "id": 7
-            },
-            "simConfig": {
-              "type": "SimulationConfigState",
-              "id": 8
-            },
-            "inArena": {
-              "type": "bool",
-              "id": 9
             },
             "members": {
               "rule": "repeated",
               "type": "RoomMember",
               "id": 10
             },
-            "revision": {
-              "type": "uint64",
-              "id": 28
-            },
-            "allowLanJoin": {
-              "type": "bool",
-              "id": 14
-            },
-            "allowWanJoin": {
-              "type": "bool",
-              "id": 15
-            },
             "hasPassword": {
               "type": "bool",
               "id": 16
-            },
-            "networkMode": {
-              "type": "uint32",
-              "id": 17
             },
             "acceptsNewConnections": {
               "type": "bool",
@@ -729,147 +584,89 @@
               "type": "int64",
               "id": 27
             },
+            "revision": {
+              "type": "uint64",
+              "id": 28
+            },
             "robotParameters": {
               "type": "RobotParametersState",
               "id": 29
-            }
-          },
-          "reserved": [
-            [
-              19,
-              19
-            ],
-            [
-              22,
-              22
-            ],
-            [
-              23,
-              23
-            ],
-            [
-              24,
-              24
-            ],
-            [
-              25,
-              25
-            ],
-            [
-              11,
-              11
-            ],
-            [
-              12,
-              12
-            ],
-            [
-              26,
-              26
-            ],
-            [
-              13,
-              13
-            ]
-          ]
-        },
-        "RoomEvent": {
-          "fields": {
-            "id": {
-              "type": "uint64",
-              "id": 6
             },
-            "unixMs": {
-              "type": "int64",
-              "id": 1
-            },
-            "text": {
+            "hostUid": {
               "type": "string",
-              "id": 2
+              "id": 30
             },
-            "textEn": {
+            "ownerUid": {
               "type": "string",
-              "id": 5
+              "id": 31
             },
-            "severity": {
+            "epoch": {
               "type": "uint32",
-              "id": 3
+              "id": 32
             },
-            "targetTeam": {
+            "arenaEpoch": {
               "type": "uint32",
-              "id": 4
-            }
-          }
-        },
-        "ProbeRoom": {
-          "fields": {}
-        },
-        "ProbeResult": {
-          "fields": {
-            "serverName": {
+              "id": 33
+            },
+            "venueId": {
               "type": "string",
-              "id": 1
+              "id": 34
             },
-            "memberCount": {
-              "type": "int32",
-              "id": 2
+            "startingFormations": {
+              "type": "StartingFormations",
+              "id": 35
             },
-            "hasPassword": {
-              "type": "bool",
-              "id": 3
-            }
-          }
-        },
-        "JoinRoomReq": {
-          "fields": {
-            "localOwnerToken": {
+            "slotVehicles": {
+              "keyType": "uint32",
               "type": "string",
-              "id": 5
+              "id": 36
             },
-            "resumeRoomId": {
-              "type": "string",
-              "id": 7
-            },
-            "resumeResetSequence": {
-              "type": "int64",
-              "id": 8
-            },
-            "resumeMap": {
-              "type": "uint32",
-              "id": 9
-            },
-            "lastEventId": {
-              "type": "uint64",
-              "id": 10
-            },
-            "robotProfiles": {
+            "kicked": {
               "rule": "repeated",
               "type": "string",
-              "id": 11
+              "id": 37
+            }
+          }
+        },
+        "ParticipantNotice": {
+          "fields": {
+            "uid": {
+              "type": "string",
+              "id": 1
             },
             "displayName": {
               "type": "string",
-              "id": 1
+              "id": 2
             },
             "robotId": {
               "type": "uint32",
-              "id": 2
+              "id": 3
             },
-            "processId": {
-              "type": "int32",
+            "profileId": {
+              "type": "string",
               "id": 4
+            },
+            "joinSeq": {
+              "type": "uint64",
+              "id": 5
+            },
+            "kind": {
+              "type": "string",
+              "id": 6
+            },
+            "roomCode": {
+              "type": "string",
+              "id": 7
+            },
+            "authorityEpoch": {
+              "type": "uint32",
+              "id": 8
+            },
+            "serial": {
+              "type": "uint64",
+              "id": 9
             }
-          },
-          "reserved": [
-            [
-              6,
-              6
-            ],
-            [
-              3,
-              3
-            ]
-          ]
+          }
         },
         "JoinRejected": {
           "fields": {
@@ -885,7 +682,7 @@
               "type": "Kind",
               "id": 1
             },
-            "targetPeerId": {
+            "targetUid": {
               "type": "string",
               "id": 2
             },
@@ -909,14 +706,30 @@
                 "SEAT_UPDATE": 1,
                 "RENAME_MEMBER": 2,
                 "SET_READY": 3,
-                "STAGE_CHANGE": 4,
                 "KICK_MEMBER": 5,
-                "KICK_ALL_MEMBERS": 6,
-                "KICK_ALL_SPECTATORS": 7,
                 "SET_ADMIN": 8,
                 "REVOKE_ADMINS": 9,
-                "SELECT_VEHICLE": 10
-              }
+                "SELECT_VEHICLE": 10,
+                "TRANSFER_HOST": 11,
+                "RECLAIM_HOST": 12,
+                "LEAVE": 13,
+                "REQUEST_STATE": 14,
+                "HEARTBEAT": 15
+              },
+              "reserved": [
+                [
+                  4,
+                  4
+                ],
+                [
+                  6,
+                  6
+                ],
+                [
+                  7,
+                  7
+                ]
+              ]
             }
           }
         },
@@ -932,48 +745,11 @@
             }
           }
         },
-        "PasswordRotation": {
-          "fields": {
-            "round": {
-              "type": "uint64",
-              "id": 1
-            },
-            "exchangeKey": {
-              "type": "bytes",
-              "id": 2
-            },
-            "identityKey": {
-              "type": "string",
-              "id": 3
-            },
-            "algorithm": {
-              "type": "string",
-              "id": 4
-            },
-            "signature": {
-              "type": "string",
-              "id": 5
-            },
-            "sealedPassword": {
-              "type": "string",
-              "id": 6
-            },
-            "sealedReceipt": {
-              "type": "string",
-              "id": 7
-            }
-          }
-        },
         "UpdateConfig": {
           "oneofs": {
-            "_roomName": {
+            "_pwdHash": {
               "oneof": [
-                "roomName"
-              ]
-            },
-            "_networkMode": {
-              "oneof": [
-                "networkMode"
+                "pwdHash"
               ]
             },
             "_acceptsNewConnections": {
@@ -984,16 +760,6 @@
             "_broadcastInLobby": {
               "oneof": [
                 "broadcastInLobby"
-              ]
-            },
-            "_allowLanJoin": {
-              "oneof": [
-                "allowLanJoin"
-              ]
-            },
-            "_allowWanJoin": {
-              "oneof": [
-                "allowWanJoin"
               ]
             },
             "_changeMap": {
@@ -1011,20 +777,9 @@
               "type": "LobbyRulesState",
               "id": 2
             },
-            "simConfig": {
-              "type": "SimulationConfigState",
-              "id": 3
-            },
-            "roomName": {
+            "pwdHash": {
               "type": "string",
-              "id": 4,
-              "options": {
-                "proto3_optional": true
-              }
-            },
-            "networkMode": {
-              "type": "uint32",
-              "id": 6,
+              "id": 5,
               "options": {
                 "proto3_optional": true
               }
@@ -1043,20 +798,6 @@
                 "proto3_optional": true
               }
             },
-            "allowLanJoin": {
-              "type": "bool",
-              "id": 9,
-              "options": {
-                "proto3_optional": true
-              }
-            },
-            "allowWanJoin": {
-              "type": "bool",
-              "id": 10,
-              "options": {
-                "proto3_optional": true
-              }
-            },
             "robotParameters": {
               "type": "RobotParametersState",
               "id": 11
@@ -1068,15 +809,19 @@
                 "proto3_optional": true
               }
             },
-            "passwordRotation": {
-              "type": "PasswordRotation",
+            "venueId": {
+              "type": "string",
               "id": 13
+            },
+            "startingFormations": {
+              "type": "StartingFormations",
+              "id": 14
             }
           },
           "reserved": [
             [
-              5,
-              5
+              4,
+              4
             ]
           ]
         },
@@ -1085,34 +830,6 @@
             "code": {
               "type": "MembershipEndCode",
               "id": 1
-            }
-          }
-        },
-        "RoomPing": {
-          "fields": {
-            "timestampMs": {
-              "type": "int64",
-              "id": 1
-            },
-            "pingSeq": {
-              "type": "int64",
-              "id": 2
-            },
-            "lastRttMs": {
-              "type": "double",
-              "id": 3
-            }
-          }
-        },
-        "RoomPong": {
-          "fields": {
-            "timestampMs": {
-              "type": "int64",
-              "id": 1
-            },
-            "pingSeq": {
-              "type": "int64",
-              "id": 2
             }
           }
         },
@@ -1978,26 +1695,6 @@
             }
           }
         },
-        "TickPart": {
-          "fields": {
-            "frameId": {
-              "type": "uint64",
-              "id": 1
-            },
-            "index": {
-              "type": "uint32",
-              "id": 2
-            },
-            "count": {
-              "type": "uint32",
-              "id": 3
-            },
-            "data": {
-              "type": "bytes",
-              "id": 4
-            }
-          }
-        },
         "AmmoType": {
           "values": {
             "AMMO_17MM": 0,
@@ -2081,10 +1778,6 @@
               "type": "float",
               "id": 5
             },
-            "profileId": {
-              "type": "string",
-              "id": 6
-            },
             "ores": {
               "rule": "repeated",
               "type": "OrePoseState",
@@ -2092,6 +1785,10 @@
             }
           },
           "reserved": [
+            [
+              6,
+              6
+            ],
             [
               3,
               3
@@ -2108,12 +1805,14 @@
               "rule": "repeated",
               "type": "float",
               "id": 2
-            },
-            "profileId": {
-              "type": "string",
-              "id": 3
             }
-          }
+          },
+          "reserved": [
+            [
+              3,
+              3
+            ]
+          ]
         },
         "WorldFrame": {
           "fields": {
@@ -2496,7 +2195,7 @@
               "type": "int64",
               "id": 3
             },
-            "roomId": {
+            "roomCode": {
               "type": "string",
               "id": 4
             },
@@ -2575,19 +2274,6 @@
             "text": {
               "type": "string",
               "id": 14
-            }
-          }
-        },
-        "FloorAmmoHeatmap": {
-          "fields": {
-            "contacts": {
-              "rule": "repeated",
-              "type": "RestingShot",
-              "id": 2
-            },
-            "cells": {
-              "type": "bytes",
-              "id": 1
             }
           }
         },
@@ -2683,31 +2369,24 @@
             }
           }
         },
-        "PlayerFeedback": {
+        "Welcome": {
           "fields": {
-            "kind": {
-              "type": "Kind",
+            "epoch": {
+              "type": "uint32",
               "id": 1
             },
-            "action": {
-              "type": "PlayerActionType",
+            "roomMeta": {
+              "type": "RoomMeta",
               "id": 2
             },
-            "amount": {
-              "type": "int32",
+            "matchTick": {
+              "type": "MatchTick",
               "id": 3
-            }
-          },
-          "nested": {
-            "Kind": {
-              "values": {
-                "REJECTED": 0,
-                "ACCEPTED": 1,
-                "DELIVERED": 2,
-                "ADMIN_GRANTED": 3,
-                "ADMIN_REVOKED": 4,
-                "QUOTA_EXCEEDED": 5
-              }
+            },
+            "props": {
+              "rule": "repeated",
+              "type": "PropPoseState",
+              "id": 4
             }
           }
         },
@@ -2715,14 +2394,12 @@
           "oneofs": {
             "payload": {
               "oneof": [
-                "helloReq",
-                "helloResp",
+                "join",
+                "welcome",
+                "presence",
                 "roomMeta",
                 "matchTick",
-                "roomEvent",
-                "tickPart",
                 "sightState",
-                "memberNetworkUpdate",
                 "clientFrame",
                 "worldFrame",
                 "hitReport",
@@ -2730,31 +2407,27 @@
                 "refereeCmd",
                 "fireShot",
                 "propOverride",
-                "floorAmmoHeatmap",
-                "probeRoom",
-                "probeResult",
-                "joinRoomReq",
                 "joinRejected",
                 "roomCommand",
                 "seatRejected",
                 "updateConfig",
                 "membershipEnded",
-                "roomPing",
-                "roomPong",
-                "reliableBatch",
-                "restingShots",
-                "playerFeedback"
+                "restingShots"
               ]
             }
           },
           "fields": {
-            "helloReq": {
-              "type": "HelloReq",
+            "join": {
+              "type": "Join",
               "id": 1
             },
-            "helloResp": {
-              "type": "HelloResp",
+            "welcome": {
+              "type": "Welcome",
               "id": 2
+            },
+            "presence": {
+              "type": "ParticipantNotice",
+              "id": 56
             },
             "roomMeta": {
               "type": "RoomMeta",
@@ -2764,21 +2437,9 @@
               "type": "MatchTick",
               "id": 51
             },
-            "roomEvent": {
-              "type": "RoomEvent",
-              "id": 52
-            },
-            "tickPart": {
-              "type": "TickPart",
-              "id": 53
-            },
             "sightState": {
               "type": "SightState",
               "id": 54
-            },
-            "memberNetworkUpdate": {
-              "type": "MemberNetworkUpdate",
-              "id": 55
             },
             "clientFrame": {
               "type": "ClientFrame",
@@ -2808,22 +2469,6 @@
               "type": "PropOverrideCommand",
               "id": 24
             },
-            "floorAmmoHeatmap": {
-              "type": "FloorAmmoHeatmap",
-              "id": 25
-            },
-            "probeRoom": {
-              "type": "ProbeRoom",
-              "id": 31
-            },
-            "probeResult": {
-              "type": "ProbeResult",
-              "id": 32
-            },
-            "joinRoomReq": {
-              "type": "JoinRoomReq",
-              "id": 33
-            },
             "joinRejected": {
               "type": "JoinRejected",
               "id": 34
@@ -2844,25 +2489,9 @@
               "type": "MembershipEnded",
               "id": 46
             },
-            "roomPing": {
-              "type": "RoomPing",
-              "id": 47
-            },
-            "roomPong": {
-              "type": "RoomPong",
-              "id": 48
-            },
-            "reliableBatch": {
-              "type": "ReliableEnvelopeBatch",
-              "id": 29
-            },
             "restingShots": {
               "type": "RestingShots",
               "id": 30
-            },
-            "playerFeedback": {
-              "type": "PlayerFeedback",
-              "id": 50
             }
           },
           "reserved": [
@@ -2879,12 +2508,12 @@
               22
             ],
             [
-              26,
-              26
+              25,
+              27
             ],
             [
-              27,
-              27
+              29,
+              29
             ],
             [
               37,
@@ -2901,17 +2530,20 @@
             [
               49,
               49
+            ],
+            [
+              50,
+              50
+            ],
+            [
+              52,
+              52
+            ],
+            [
+              53,
+              53
             ]
           ]
-        },
-        "ReliableEnvelopeBatch": {
-          "fields": {
-            "envelopes": {
-              "rule": "repeated",
-              "type": "NetEnvelope",
-              "id": 1
-            }
-          }
         }
       }
     }

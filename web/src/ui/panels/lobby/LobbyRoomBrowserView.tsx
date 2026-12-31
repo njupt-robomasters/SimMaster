@@ -12,12 +12,10 @@ import type { RoomDirectoryEntry } from '@/contracts';
 import { useI18n } from '@/i18n';
 import { localizeRuntimeError } from '@/i18n/localizeRuntimeError';
 import { identityService } from '@/identity';
-import { APP_VERSION, classifyVersionMismatch } from '@/net/ProtoCodec';
+import { APP_VERSION } from '@/net/ProtoCodec';
 import { parseRoomShareCode } from '@/net/multiplayer/roomShareAndDirectory';
 import { useAppStore, type PendingIdentityAction } from '@/store';
 import { GlobalTopChromeView } from '@/ui/arena';
-import { NatCounts } from '@/ui/common/NatBadge';
-import { LobbyNatStatus } from './LobbyNatStatus';
 import {
   ChamferPanel,
   ControlHintStrip,
@@ -28,18 +26,6 @@ import {
   classifyLobbyActionErrorKind,
   formatArenaBadge,
 } from './lobbyBadges';
-
-export const LOBBY_AUTO_REFRESH_INTERVAL_MS = 4000;
-
-function versionHint(room: RoomDirectoryEntry, isEn: boolean): string | null {
-  const version = room.protocolVersion;
-  if (!version || version === APP_VERSION) return null;
-  switch (classifyVersionMismatch(APP_VERSION, version)) {
-    case 'VERSION_LOCAL_OUTDATED': return isEn ? 'Update your client to join' : '请更新客户端后加入';
-    case 'VERSION_REMOTE_OUTDATED': return isEn ? 'Host update required' : '请房主更新客户端';
-    default: return isEn ? 'Client versions differ' : '请使用与房主一致的客户端版本';
-  }
-}
 
 export interface LobbyRoomBrowserViewProps {
   copiedKey: string | null;
@@ -88,7 +74,9 @@ export function LobbyRoomBrowserView({
   const { t, language } = useI18n();
   const isEn = language === 'en-US';
 
-  const rooms = useAppStore((s) => s.rooms);
+  const directory = useAppStore((s) => s.rooms);
+  const rooms = directory.filter(room => room.protocolVersion === APP_VERSION);
+  const otherRooms = directory.filter(room => room.protocolVersion !== APP_VERSION);
   const identity = useAppStore((s) => s.identity);
   const localEngineConnected = useAppStore((s) => s.capabilities.localEngineConnected);
   const desktopSystemUsername = useAppStore((s) => s.desktopSystemUsername);
@@ -128,38 +116,20 @@ export function LobbyRoomBrowserView({
     }
   }, [identity, platformUsername]);
 
-  // Clear the initial scanning state immediately as soon as any room arrives.
-  useEffect(() => {
-    if (rooms.length > 0 && initialScanning) {
-      setInitialScanning(false);
-    }
-  }, [rooms.length, initialScanning]);
-
-  // Automatically start/refresh room directory discovery upon entering Join Match
-  // (re-arming immediately if `commands.refreshRooms` registers shortly after mount),
-  // keep a clean scanning state during the initial sweep, and gently auto-poll while open.
+  // The directory owns background updates and expiry. Query again only on a manual refresh.
   useEffect(() => {
     if (!refreshRoomsCmd) return;
     let disposed = false;
-    let pending = false;
-    const runDiscovery = async () => {
-      if (disposed || pending) return;
-      pending = true;
+    void (async () => {
       try {
         await refreshRoomsCmd();
       } catch (err) {
         if (!disposed) pushToast('error', localizeRuntimeError(err, '刷新房间列表失败，请稍后重试'));
       } finally {
-        pending = false;
         if (!disposed) setInitialScanning(false);
       }
-    };
-    void runDiscovery();
-    const autoPollTimer = window.setInterval(runDiscovery, LOBBY_AUTO_REFRESH_INTERVAL_MS);
-    return () => {
-      disposed = true;
-      window.clearInterval(autoPollTimer);
-    };
+    })();
+    return () => { disposed = true; };
   }, [refreshRoomsCmd, pushToast]);
 
   const handleRefresh = async () => {
@@ -173,7 +143,7 @@ export function LobbyRoomBrowserView({
     }
   };
 
-  const isScanningRooms = initialScanning || refreshing;
+  const isScanningRooms = (initialScanning && directory.length === 0) || refreshing;
 
   const handleSaveNickname = async () => {
     const nextName = nicknameDraft.trim().slice(0, 32);
@@ -230,76 +200,47 @@ export function LobbyRoomBrowserView({
       onRequestRoomPassword(entry);
       return;
     }
-    const rowKey = `${entry.source}:${entry.roomId}`;
-    runWithIdentity(async () => {
-      if (joiningKeyRef.current !== null) return;
-      joiningKeyRef.current = rowKey;
-      setJoiningKey(rowKey);
-      try {
-        await useAppStore.getState().commands.joinRoom?.(entry);
-      } catch (err) {
-        if (!(err as { __toasted?: boolean } | null)?.__toasted) {
-          useAppStore
-            .getState()
-            .pushToast(
-              classifyLobbyActionErrorKind(err),
-              localizeRuntimeError(err, '加入房间失败，请稍后重试'),
-            );
-        }
-      } finally {
-        if (joiningKeyRef.current === rowKey) {
-          joiningKeyRef.current = null;
-        }
-        setJoiningKey((cur) => (cur === rowKey ? null : cur));
-      }
-    });
+    join(entry.roomCode, () => useAppStore.getState().commands.joinRoom?.(entry));
   };
 
   const resolvedQuickCode = resolveDirectRoomCodeInput(quickCode);
 
   const handleJoinByCode = () => {
     if (!resolvedQuickCode || joiningKeyRef.current !== null) return;
-    const code = resolvedQuickCode;
-    const password = quickPassword || undefined;
+    join('__code__', () => useAppStore.getState().commands.joinRoomByCode?.(resolvedQuickCode, quickPassword || undefined));
+  };
+
+  const join = (key: string, action: () => unknown) => {
     runWithIdentity(async () => {
       if (joiningKeyRef.current !== null) return;
-      joiningKeyRef.current = '__code__';
-      setJoiningKey('__code__');
+      joiningKeyRef.current = key;
+      setJoiningKey(key);
       try {
-        await useAppStore.getState().commands.joinRoomByCode?.(code, password);
+        await action();
       } catch (err) {
         if (!(err as { __toasted?: boolean } | null)?.__toasted) {
-          useAppStore
-            .getState()
-            .pushToast(
-              classifyLobbyActionErrorKind(err),
-              localizeRuntimeError(err, '加入房间失败，请稍后重试'),
-            );
+          pushToast(classifyLobbyActionErrorKind(err), localizeRuntimeError(err, '加入房间失败，请稍后重试'));
         }
       } finally {
-        if (joiningKeyRef.current === '__code__') {
-          joiningKeyRef.current = null;
-        }
-        setJoiningKey((cur) => (cur === '__code__' ? null : cur));
+        joiningKeyRef.current = null;
+        setJoiningKey(null);
       }
     });
   };
 
   const renderRoomRow = (room: RoomDirectoryEntry) => {
-    const rowKey = `${room.source}:${room.roomId}`;
-    const isJoiningThisRow = joiningKey === rowKey;
-    const hint = versionHint(room, isEn);
+    const isJoiningThisRow = joiningKey === room.roomCode;
 
     return (
       <ChamferPanel
-        key={rowKey}
+        key={room.roomCode}
         accent="cyan"
         accentEdge="left"
         accentColor="#00B4D8"
         borderColor="#304662"
         surfaceColor="rgba(17, 27, 42, 0.80)"
         cutSize={8}
-        data-lobby-room-row={room.roomId}
+        data-lobby-room-row={room.roomCode}
         bodyClassName="px-4 py-3 flex items-center justify-between gap-4"
       >
         <div className="min-w-0 flex-1 space-y-1.5">
@@ -322,20 +263,8 @@ export function LobbyRoomBrowserView({
             <span aria-hidden="true" className="text-[#3A516E] select-none">
               ·
             </span>
-            <span
-              className={
-                room.allowDirectControl
-                  ? 'px-1.5 py-0.5 rounded-[2px] text-[10.5px] leading-none bg-[#2ECC71]/10 border border-[#2ECC71]/35 text-[#6EE7A8]'
-                  : 'px-1.5 py-0.5 rounded-[2px] text-[10.5px] leading-none bg-[#F4A261]/12 border border-[#F4A261]/40 text-[#F8C485]'
-              }
-            >
-              {room.allowDirectControl
-                ? t('web.lobby.directAllowed')
-                : t('web.lobby.directLocked')}
-            </span>
+            <span data-lobby-member-count>{room.memberCount} {isEn ? 'online' : '人在线'}</span>
           </div>
-          <NatCounts summary={room.natSummary} data-lobby-nat-summary className="block text-[10.5px] tabular-nums text-[#9EB5CE] leading-tight" />
-          {hint && <div className="text-[11px] text-[#E09F5A]">{hint}</div>}
         </div>
 
         <div className="flex items-center shrink-0">
@@ -344,8 +273,8 @@ export function LobbyRoomBrowserView({
             size="sm"
             className="min-w-[76px]"
             loading={isJoiningThisRow}
-            disabled={joiningKey !== null || Boolean(hint)}
-            data-lobby-join-room={room.roomId}
+            disabled={joiningKey !== null}
+            data-lobby-join-room={room.roomCode}
             onClick={() => handleJoinEntry(room)}
           >
             {isJoiningThisRow ? (isEn ? 'Joining…' : '加入中…') : isEn ? 'Join' : '加入'}
@@ -498,7 +427,6 @@ export function LobbyRoomBrowserView({
                 </span>
               </div>
               <div className="inline-flex items-center gap-2 shrink-0">
-                <LobbyNatStatus />
                 <TacticalButton
                   variant="ghost"
                   size="xs"
@@ -518,36 +446,35 @@ export function LobbyRoomBrowserView({
                   data-lobby-empty-state={isScanningRooms ? 'scanning' : 'empty'}
                   className="h-full min-h-[220px] flex flex-col items-center justify-center py-10 px-4 text-center space-y-2 rounded-[3px] bg-[#0B121F]/60 border border-[#223348]/85"
                 >
-                  {isScanningRooms ? (
-                    <>
-                      <RefreshCw className="w-6 h-6 text-[#00B4D8] animate-spin" />
-                      <p className="text-[12.5px] text-[#C4D6EA]">
-                        {isEn ? 'Searching for public rooms…' : '正在搜索公开房间…'}
-                      </p>
-                      <p className="text-[11px] text-[#667F9B]">
-                        {isEn
-                          ? 'Scanning public rooms automatically, or enter a 6-digit room code on the right'
-                          : '正在自动扫描公开房间，也可在右侧输入 6 位房间号直连'}
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <Users className="w-7 h-7 text-[#456284]" />
-                      <p className="text-[12.5px] text-[#9BB0C9]">
-                        {isEn ? 'No public rooms discovered yet' : '暂未发现可用公开房间'}
-                      </p>
-                      <p className="text-[11px] text-[#667F9B]">
-                        {isEn
-                          ? 'Auto-scanning in background · Click Refresh above or enter a 6-digit room code on the right'
-                          : '后台将持续自动扫描 · 可点击上方刷新列表，或在右侧输入 6 位房间号直连'}
-                      </p>
-                    </>
-                  )}
+                  {isScanningRooms
+                    ? <RefreshCw className="w-6 h-6 text-[#00B4D8] animate-spin" />
+                    : <Users className="w-7 h-7 text-[#456284]" />}
+                  <p className="text-[12.5px] text-[#C4D6EA]">
+                    {isScanningRooms
+                      ? (isEn ? 'Searching for public rooms…' : '正在搜索公开房间…')
+                      : (isEn ? 'No public rooms discovered yet' : '暂未发现可用公开房间')}
+                  </p>
                 </div>
               ) : (
                 <div className="space-y-2.5">{rooms.map(renderRoomRow)}</div>
               )}
             </div>
+            {otherRooms.length > 0 && (
+              <details data-lobby-other-versions className="max-h-[40%] overflow-y-auto sm-scroll shrink-0 border-t border-[#253952]">
+                <summary className="cursor-pointer pt-3 text-[12px] font-semibold text-[#9BB0C9] hover:text-[#C4D6EA]">
+                  {isEn ? 'Other versions (' + otherRooms.length + ')' : '其他版本房间（' + otherRooms.length + '）'}
+                </summary>
+                {otherRooms.map(({ roomCode, protocolVersion }) => (
+                  <div key={protocolVersion + '/' + roomCode} data-lobby-other-room={roomCode}
+                    className="mt-2.5 flex items-center justify-between gap-3 rounded-[3px] bg-[#0B121F]/75 px-4 py-2.5">
+                    <span className="text-[12px] sm-mono text-[#9BB0C9] truncate">#{roomCode} · v{protocolVersion}</span>
+                    <TacticalButton variant="ghost" size="sm" className="min-w-[76px]" disabled>
+                      {isEn ? 'Join' : '加入'}
+                    </TacticalButton>
+                  </div>
+                ))}
+              </details>
+            )}
           </ChamferPanel>
 
           {/* Single 6-Digit Room Code Direct Connect Card */}

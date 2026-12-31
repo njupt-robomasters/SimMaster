@@ -23,28 +23,24 @@ export const DEFAULT_ARENAS: ArenaCatalogEntry[] = [
     labelKey: 'arena.rmuc2027_7v7.label',
     format: '7V7',
     minimapPath: './assets/arenas/rmuc2027_7v7/minimap.png',
-    maxMembers: 14,
   }),
   arenaEntry({
     id: 'rmul2027_3v3',
     labelKey: 'arena.rmul2027_3v3.label',
     format: '3V3',
     minimapPath: './assets/arenas/rmul2027_3v3/minimap.png',
-    maxMembers: 8,
   }),
   arenaEntry({
     id: 'rmul2027_1v1',
     labelKey: 'arena.rmul2027_1v1.label',
     format: '1V1',
     minimapPath: './assets/arenas/rmul2027_1v1/minimap.png',
-    maxMembers: 4,
   }),
   arenaEntry({
     id: 'lab_flat',
     labelKey: 'arena.lab_flat.label',
     format: 'LAB',
     minimapPath: './assets/arenas/lab_flat/minimap.png',
-    maxMembers: 8,
   }),
 ];
 
@@ -81,8 +77,6 @@ export const DEFAULT_ROBOTS: RobotCatalogEntry[] = [
 ];
 
 export { DEFAULT_RELAY_ENDPOINTS as DEFAULT_RELAYS } from '@/contracts/NetworkTypes';
-
-export { DEFAULT_TURN_CONFIG } from '@/net/TurnCredentialResolver';
 
 export const DEFAULT_SENSORS_STATUS: SensorsBridgeStatus = {
   enabled: false,
