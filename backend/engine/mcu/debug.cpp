@@ -59,7 +59,7 @@ void Hil::startDebug() {
     } catch (...) { stopDebug(); throw; }
 }
 void Hil::toggle(const Json &p) {
-    std::lock_guard lock(gate);
+    GateGuard lock(*this);
     string target = field(p,"enabled",false) ? boards.at(boardIndex(field(p,"boardId"))).id : "";
     stopDebug();
     debugBoard = target;
@@ -71,7 +71,7 @@ void Hil::toggle(const Json &p) {
     }
 }
 void Hil::resetBoard(const Json &p) {
-    std::lock_guard lock(gate);
+    GateGuard lock(*this);
     auto i = boardIndex(field(p,"boardId"));
     auto &b = boards.at(i);
     string action = lower(field(p,"action"));
@@ -92,6 +92,7 @@ void Hil::resetBoard(const Json &p) {
         }
     }
     b.custom = fs::is_regular_file(b.storage / "firmware.elf");
+    std::lock_guard poseLock(poseGate);
     if (!lastPose.is_null()) lastPose["boards"] = telemetry();
 }
 void Hil::program(const fs::path &assets, const Json &p, bool restart) {

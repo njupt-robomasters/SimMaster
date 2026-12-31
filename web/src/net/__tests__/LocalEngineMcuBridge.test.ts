@@ -26,6 +26,7 @@ function createFakeLocalEngineWs(assetInfo: Pick<EngineWelcomePayload, 'assetsLo
 
   class FakeWs implements EngineWebSocketLike {
     readyState = 0;
+    bufferedAmount = 0;
     binaryType = 'arraybuffer';
     onopen: ((ev: unknown) => void) | null = null;
     onmessage: ((ev: { data: unknown }) => void) | null = null;
@@ -886,6 +887,107 @@ describe('ArenaViewportController MCU HIL Consumption, Slowdown Banner & MID-360
     ctrl.stepFrameTick(1600);
     const mid360Msgs = sentEnvelopes.filter((e) => e.type === 'sensors.mid360Frame');
     expect(mid360Msgs).toHaveLength(0);
+
+    ctrl.dispose();
+    runtime.engineBridge.dispose();
+    runtime.session.dispose();
+    client.disconnect();
+  });
+
+  it('aligns continuous mcu.vt13 motion to official 14 ms rate with mouse accumulation, flushes discrete edges immediately, and drops backpressured periodic syncs', async () => {
+    const { WsCtor, sentEnvelopes, getSocket } = createFakeLocalEngineWs();
+    const client = new LocalEngineClient({ clientId: 'vt13-rate-cli', WebSocketImpl: WsCtor });
+    const runtime = new SimMasterRuntime({ localEngine: client });
+    runtime.engineBridge.bind();
+
+    const st = useAppStore.getState();
+    st.setScreen('arena');
+    st.setArenaId('lab_flat');
+    st.setSelectedTeam('red');
+    st.setSelectedRobotId(3);
+    st.setSelectedProfileId('wheel_leg');
+
+    await client.connectToPort(18740);
+    await new Promise((r) => setTimeout(r, 20));
+    useAppStore.getState().setControlSource('mcu');
+    await new Promise((r) => setTimeout(r, 20));
+
+    const fakeBackend: IRenderBackend = {
+      id: 'three-webgl2',
+      init: async () => {},
+      loadArena: async () => {},
+      ensureRobotModel: async () => {},
+      setQuality: () => {},
+      resize: () => {},
+      render: () => {},
+      getIndustrialCameraSource: () => null,
+      getStats: () => ({
+        backendId: 'three-webgl2',
+        backendBadge: 'WebGL2',
+        gpuName: 'MockGPU',
+        fps: 240,
+        frameTimeMs: 4.1,
+        drawCalls: 1,
+        triangles: 10,
+        activeArenaId: 'lab_flat',
+      }),
+      dispose: () => {},
+    };
+    const adapter = new InputAdapter({
+      initialCameraMode: 1,
+      isLoggedInPlayer: true,
+      robotActiveOnline: true,
+      allowDirectDrive: true,
+    });
+    const fakeCanvas = {
+      width: 1280,
+      height: 720,
+      getBoundingClientRect: () => ({ width: 1280, height: 720 }),
+    } as unknown as HTMLCanvasElement;
+
+    const ctrl = new ArenaViewportController(
+      {},
+      { runtime, backendFactory: () => fakeBackend, now: () => 1000 },
+    );
+    ctrl.mount(fakeCanvas, 'three-webgl2', adapter);
+    await new Promise((r) => setTimeout(r, 20));
+    sentEnvelopes.length = 0;
+
+    // Initial discrete state flushes at t=1000.
+    ctrl.stepFrameTick(1000);
+    expect(sentEnvelopes.filter((e) => e.type === 'mcu.vt13')).toHaveLength(1);
+
+    // Rapid 250 Hz (4 ms) mouse updates within 14 ms window accumulate without flooding WS.
+    adapter.injectMouseDelta(5, -2);
+    ctrl.stepFrameTick(1004);
+    adapter.injectMouseDelta(5, -2);
+    ctrl.stepFrameTick(1008);
+    adapter.injectMouseDelta(5, -2);
+    ctrl.stepFrameTick(1012);
+    expect(sentEnvelopes.filter((e) => e.type === 'mcu.vt13')).toHaveLength(1);
+
+    // At >= 14 ms elapsed, all 3 accumulated mouse deltas flush in one frame.
+    ctrl.stepFrameTick(1015);
+    const vt13After14 = sentEnvelopes.filter((e) => e.type === 'mcu.vt13');
+    expect(vt13After14).toHaveLength(2);
+    expect(vt13After14[1].payload.mouseX as number).toBeGreaterThanOrEqual(15);
+    expect(Math.abs(vt13After14[1].payload.mouseY as number)).toBeGreaterThanOrEqual(6);
+
+    // Discrete key edge flushes immediately (< 14 ms) along with any pending mouse delta.
+    adapter.injectMouseDelta(4, 0);
+    adapter.injectKeyDown('KeyW');
+    ctrl.stepFrameTick(1019);
+    const vt13AfterKey = sentEnvelopes.filter((e) => e.type === 'mcu.vt13');
+    expect(vt13AfterKey).toHaveLength(3);
+    expect((vt13AfterKey[2].payload.keys as number) & 0x0001).toBe(0x0001);
+    expect(vt13AfterKey[2].payload.mouseX as number).toBeGreaterThan(0);
+
+    // Backpressure: >64 KiB buffered drops periodic prop/remote syncs while preserving VT13.
+    getSocket()!.bufferedAmount = 128 * 1024;
+    expect(client.sendPropSync({ redBaseOpening: 0.4 })).toBe(false);
+    expect(client.sendRemotePoses({ robots: [] })).toBe(false);
+    expect(client.sendVt13(mapVt13ControlStateToPayload(DEFAULT_VT13_STATE))).toBe(true);
+    getSocket()!.bufferedAmount = 0;
 
     ctrl.dispose();
     runtime.engineBridge.dispose();

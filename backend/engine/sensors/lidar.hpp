@@ -20,6 +20,7 @@ class Scanner {
     struct Sensor { Mount mount; Vec velocity{}; uint64_t last = 0; };
     std::vector<Sensor> sensors;
     uint64_t slice = 0;
+    bool pendingSweep = false;
     void rays(const Sensor &sensor, Scan &scan);
 public:
     const Json mounts;

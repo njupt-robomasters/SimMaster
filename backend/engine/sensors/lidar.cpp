@@ -1,5 +1,8 @@
 #include "lidar.hpp"
 #include "precision_timer.hpp"
+#ifdef __linux__
+#include <sys/resource.h>
+#endif
 
 namespace sm {
 namespace {
@@ -109,6 +112,10 @@ Lidar::~Lidar() {
     worker.join();
 }
 void Lidar::loop(std::stop_token stop) {
+#ifdef __linux__
+    // Yield CPU scheduling preference to the 1 kHz HIL loop and QEMU workers without requiring privileges.
+    setpriority(PRIO_PROCESS, 0, 5);
+#endif
     try {
         std::vector<Scan> scans;
         std::deque<Scan> queue;
@@ -117,7 +124,8 @@ void Lidar::loop(std::stop_token stop) {
         while (!stop.stop_requested()) {
             const auto start = Clock::now();
             for (auto &device : devices) device->receive(recent);
-            if (scanner) while (!stop.stop_requested() && scanner->read(scans)) for (auto &s : scans) publish(s);
+            if (scanner) for (int n = 0; n < 8 && !stop.stop_requested() && scanner->read(scans); ++n)
+                for (auto &s : scans) publish(s);
             {
                 std::lock_guard lock(gate);
                 queue.swap(incoming);

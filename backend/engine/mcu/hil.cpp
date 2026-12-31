@@ -11,6 +11,15 @@ namespace sm {
 namespace {
 constexpr const char *buttons[]{"pause","trigger","fn1","fn2","mouseLeft","mouseRight","mouseMiddle"};
 }
+Hil::GateGuard::GateGuard(Hil &hil) : hil(hil) {
+    hil.gateWaiters.fetch_add(1, std::memory_order_acq_rel);
+    lock = std::unique_lock(hil.gate);
+    hil.gateWaiters.fetch_sub(1, std::memory_order_acq_rel);
+}
+Hil::GateGuard::~GateGuard() {
+    lock.unlock();
+    hil.gateCv.notify_all();
+}
 Hil::Hil(const Options &opts, Log &log) : opts(opts), log(log) { loadMujoco(opts.root); }
 Hil::~Hil() { stop(); }
 void Hil::bind(const fs::path &assets, const string &arenaId, const string &profileId, int robotId) {
@@ -27,6 +36,9 @@ void Hil::bind(const fs::path &assets, const string &arenaId, const string &prof
     if (profileId != profile) debugBoard.clear();
     arena = arenaId; profile = profileId; robot = robotId;
     fault.clear(); props = remote = Json::object();
+    std::lock_guard inLock(inputGate);
+    pending.props = pending.remote = Json::object();
+    pending.hasProps = pending.hasRemote = false;
 }
 void Hil::start(const fs::path &assets, const Json &request, const Json &snapshot) {
     auto id = field(request,"profileId",profile), map = field(request,"arenaId",arena);
@@ -42,6 +54,14 @@ void Hil::start(const fs::path &assets, const Json &request, const Json &snapsho
     fault.clear(); tick = 0; loadPct = 0; rtf = 1;
     startParams = request;
     match = snapshot;
+    {
+        std::lock_guard inLock(inputGate);
+        if (pending.hasProps) { props = pending.props; pending.hasProps = false; }
+        if (pending.hasRemote) { remote = pending.remote; pending.hasRemote = false; }
+        if (pending.hasTuning) { tuning.update(pending.tuning); pending.tuning = Json::object(); pending.hasTuning = false; }
+        pending.hasMatch = pending.clearUi = false;
+        pending.hits.clear(); pending.actions.clear();
+    }
     tuning.update(request);
     publishHz = std::clamp(field(request,"publishHz",60),60,120);
     if (field(request,"mips",0) > 0) {
@@ -93,6 +113,7 @@ void Hil::stop() {
     running = false;
     if (thread.joinable()) {
         thread.request_stop();
+        gateCv.notify_all();
         if (proxy) { proxy->closeInput(); proxy->wait(300ms); }
         qemu->cancel();
         thread.join();
@@ -102,9 +123,19 @@ void Hil::stop() {
     loadPct = rtf = 0;
     publisher.reset();
     scanner.reset();
-    if (camera) camera->get<CameraLink>()->pose.publish({});
+    std::shared_ptr<CameraMapping> cam;
+    {
+        std::lock_guard inLock(inputGate);
+        pending.hasMatch = pending.clearUi = false;
+        pending.hits.clear(); pending.actions.clear();
+        cam = camera;
+    }
+    if (cam) cam->get<CameraLink>()->pose.publish({});
     drive.reset(); referee.reset(); world.reset();
-    lastPose = nullptr;
+    {
+        std::lock_guard poseLock(poseGate);
+        lastPose = nullptr;
+    }
     pendingShots = scope = Json::array();
     for (auto &b : boards) {
         for (auto &c : b.cdc) c->connect(false);
@@ -112,54 +143,123 @@ void Hil::stop() {
     }
 }
 void Hil::shutdown() { stop(); fault.clear(); debugBoard.clear(); }
-void Hil::input(const string &type, const Json &p) {
-    std::lock_guard lock(gate);
-    if (type == "mcu.vt13") {
-        auto next = p;
-        if (field(p,"disconnected",false)) latched = Json::object();
-        else {
-            for (auto key : {"mouseX","mouseY","mouseZ"}) next[key] = signed16(field(radio,key,0.) + field(p,key,0.));
-            for (auto key : buttons) if (field(p,key,false) && !field(radio,key,false)) latched[key] = true;
-            latched["keys"] = field(latched,"keys",0) | (field(p,"keys",0) & ~field(radio,"keys",0));
-        }
-        radio = std::move(next);
-    } else if (type == "mcu.updateConfig") {
-        tuning.update(p);
+void Hil::applyAction(const Json &p) {
+    if (!world || !drive) return;
+    auto action = lower(field(p,"action"));
+    std::replace(action.begin(),action.end(),'_','-');
+    bool global = action == "reset" || action == "reset-match";
+    if (global) drive->resetEnergy();
+    if (!global && field(p,"targetId",robot) != robot) return;
+    if (p.contains("spawnPosition") && !p.at("spawnPosition").is_null()) {
+        startParams["spawnPosition"] = p.at("spawnPosition");
+        startParams["spawnYawRad"] = field(p,"spawnYawRad",0.);
+    }
+    if (global || action == "upright-robot" || action == "reset-robot" || action == "teleport-spawn")
+        world->reset(startParams,action == "upright-robot");
+}
+void Hil::drainInputs() {
+    Json nextProps, nextRemote, nextMatch, nextTuning;
+    bool hasProps = false, hasRemote = false, hasMatch = false, hasTuning = false, clearUi = false;
+    std::vector<Json> hits, actions;
+    {
+        std::lock_guard inLock(inputGate);
+        if (pending.hasTuning) { nextTuning = std::exchange(pending.tuning, Json::object()); hasTuning = std::exchange(pending.hasTuning, false); }
+        if (pending.hasProps) { nextProps = std::move(pending.props); hasProps = std::exchange(pending.hasProps, false); }
+        if (pending.hasRemote) { nextRemote = std::move(pending.remote); hasRemote = std::exchange(pending.hasRemote, false); }
+        if (pending.hasMatch) { nextMatch = std::move(pending.match); hasMatch = std::exchange(pending.hasMatch, false); }
+        clearUi = std::exchange(pending.clearUi, false);
+        hits.swap(pending.hits);
+        actions.swap(pending.actions);
+    }
+    if (hasTuning) {
+        tuning.update(nextTuning);
         if (drive) drive->tuning = tuning;
         if (world) world->friction(tuning.friction);
-    } else if (type == "sim.propSync") {
-        props = p;
-        if (world) world->syncProps(p);
-    } else if (type == "sim.remotePoses") {
-        remote = p;
-        if (world) world->syncRemote(p);
-        if (referee) referee->remote(p);
-    } else if (!world) return;
-    else if (type == "mcu.triggerHit") referee->hit(p,tick*1000);
-    else if (type == "mcu.clearCustomUi") referee->clear();
-    else if (type == "sim.refereeSync") { match = p; referee->sync(p); }
-    else if (type == "sim.playerAction" || type == "sim.refereeCommand") {
-        auto action = lower(field(p,"action"));
-        std::replace(action.begin(),action.end(),'_','-');
-        bool global = action == "reset" || action == "reset-match";
-        if (global) drive->resetEnergy();
-        if (!global && field(p,"targetId",robot) != robot) return;
-        if (p.contains("spawnPosition") && !p.at("spawnPosition").is_null()) {
-            startParams["spawnPosition"] = p.at("spawnPosition");
-            startParams["spawnYawRad"] = field(p,"spawnYawRad",0.);
+    }
+    if (hasProps) {
+        props = std::move(nextProps);
+        if (world) world->syncProps(props);
+    }
+    if (hasRemote) {
+        remote = std::move(nextRemote);
+        if (world) world->syncRemote(remote);
+        if (referee) referee->remote(remote);
+    }
+    if (hasMatch) {
+        match = std::move(nextMatch);
+        if (referee) referee->sync(match);
+    }
+    if (!world) return;
+    if (clearUi && referee) referee->clear();
+    for (const auto &hit : hits) if (referee) referee->hit(hit, tick*1000);
+    for (const auto &action : actions) applyAction(action);
+}
+void Hil::input(const string &type, const Json &p) {
+    bool syncPause = false;
+    {
+        std::lock_guard inLock(inputGate);
+        if (type == "mcu.vt13") {
+            auto next = p;
+            if (field(p,"disconnected",false)) pending.latched = Json::object();
+            else {
+                for (auto key : {"mouseX","mouseY","mouseZ"}) next[key] = signed16(field(pending.radio,key,0.) + field(p,key,0.));
+                for (auto key : buttons) if (field(p,key,false) && !field(pending.radio,key,false)) pending.latched[key] = true;
+                pending.latched["keys"] = field(pending.latched,"keys",0) | (field(p,"keys",0) & ~field(pending.radio,"keys",0));
+            }
+            pending.radio = std::move(next);
+            return;
         }
-        if (global || action == "upright-robot" || action == "reset-robot" || action == "teleport-spawn")
-            world->reset(startParams,action == "upright-robot");
+        if (type == "mcu.updateConfig") {
+            if (!pending.tuning.is_object()) pending.tuning = Json::object();
+            if (p.is_object()) pending.tuning.update(p);
+            pending.hasTuning = true;
+            return;
+        }
+        if (type == "sim.propSync") {
+            pending.props = p;
+            pending.hasProps = true;
+            return;
+        }
+        if (type == "sim.remotePoses") {
+            pending.remote = p;
+            pending.hasRemote = true;
+            return;
+        }
+        if (!running.load(std::memory_order_acquire)) return;
+        if (type == "mcu.triggerHit") {
+            if (pending.hits.size() < 64) pending.hits.push_back(p);
+        } else if (type == "mcu.clearCustomUi") {
+            pending.clearUi = true;
+        } else if (type == "sim.refereeSync") {
+            pending.match = p;
+            pending.hasMatch = true;
+            syncPause = field(p,"stage",0) == 6;
+        } else if (type == "sim.playerAction" || type == "sim.refereeCommand") {
+            if (pending.actions.size() < 16) pending.actions.push_back(p);
+        }
+    }
+    if (syncPause) {
+        GateGuard lock(*this);
+        drainInputs();
+        if (world) publish(tick*1000, true);
     }
 }
 void Hil::setCamera(const std::shared_ptr<CameraMapping> &next) {
-    std::lock_guard lock(gate);
-    if (camera) camera->get<CameraLink>()->pose.publish({});
-    camera = next;
+    std::shared_ptr<CameraMapping> prev;
+    {
+        std::lock_guard inLock(inputGate);
+        prev = std::exchange(camera, next);
+    }
+    if (prev) prev->get<CameraLink>()->pose.publish({});
 }
 void Hil::publishCamera(uint64_t stamp) {
-    if (!camera || !world->camera) return;
-    auto link = camera->get<CameraLink>();
+    std::shared_ptr<CameraMapping> cam;
+    {
+        std::lock_guard inLock(inputGate);
+        cam = camera;
+    }
+    if (!cam || !world->camera) return;
+    auto link = cam->get<CameraLink>();
     if (!link->control.read().fps) return;
     Vec eye, forward, up;
     Quat rotation;
@@ -195,6 +295,7 @@ void Hil::loop(std::stop_token stop) {
             if (begin > next + 100ms) next = begin + 1ms;
             std::unique_lock lock(gate);
             if (stop.stop_requested()) break;
+            drainInputs();
             if (field(match,"stage",0) == 6) {
                 work = loadPct = 0;
                 steps = 0;
@@ -203,7 +304,10 @@ void Hil::loop(std::stop_token stop) {
                     nextFrozen = begin+std::chrono::microseconds(1000000/publishHz);
                 }
                 lock.unlock();
-                std::this_thread::sleep_for(4ms);
+                if (gateWaiters.load(std::memory_order_acquire) > 0) {
+                    std::unique_lock waitLock(gate);
+                    gateCv.wait(waitLock, [&] { return !gateWaiters.load(std::memory_order_acquire) || stop.stop_requested(); });
+                } else std::this_thread::sleep_for(4ms);
                 next = window = Clock::now();
                 continue;
             }
@@ -212,13 +316,20 @@ void Hil::loop(std::stop_token stop) {
             publishCamera(stamp);
             if (scanner) scanner->sample(*world,tick,stamp);
             serial.clear(); commands.clear();
-            if (tick%14 == 0 && !field(radio,"disconnected",false)) {
-                auto current = radio;
-                for (auto key : buttons) if (field(latched,key,false)) current[key] = true;
-                current["keys"] = field(current,"keys",0) | field(latched,"keys",0);
-                latched = Json::object();
-                for (auto &receiver : receivers) serial.push_back({receiver,vt13(current)});
-                for (auto key : {"mouseX","mouseY","mouseZ"}) radio[key] = 0;
+            if (tick%14 == 0) {
+                Json current;
+                {
+                    std::lock_guard inLock(inputGate);
+                    if (!field(pending.radio,"disconnected",false)) {
+                        current = pending.radio;
+                        for (auto key : buttons) if (field(pending.latched,key,false)) current[key] = true;
+                        current["keys"] = field(current,"keys",0) | field(pending.latched,"keys",0);
+                        pending.latched = Json::object();
+                        for (auto key : {"mouseX","mouseY","mouseZ"}) pending.radio[key] = 0;
+                    }
+                }
+                if (!current.is_null())
+                    for (auto &receiver : receivers) serial.push_back({receiver,vt13(current)});
             }
             drive->prepare(*world, referee->ports, tick*1000, commands);
             referee->update(tick*1000, *world, *drive, serial, commands);
@@ -242,7 +353,10 @@ void Hil::loop(std::stop_token stop) {
                 work = 0; steps = 0; window = now;
             }
             lock.unlock();
-            if (now >= next) std::this_thread::yield();
+            if (gateWaiters.load(std::memory_order_acquire) > 0) {
+                std::unique_lock waitLock(gate);
+                gateCv.wait(waitLock, [&] { return !gateWaiters.load(std::memory_order_acquire) || stop.stop_requested(); });
+            } else if (now >= next) std::this_thread::yield();
         }
     } catch (const std::exception &error) {
         if (!stop.stop_requested()) {
@@ -268,9 +382,9 @@ Json Hil::telemetry() {
     }
     return out;
 }
-Json Hil::boardStatus() { std::lock_guard lock(gate); return telemetry(); }
+Json Hil::boardStatus() { GateGuard lock(*this); return telemetry(); }
 Json Hil::status() {
-    std::lock_guard lock(gate);
+    GateGuard lock(*this);
     Json result = {{"running", bool(running)}, {"phase", running ? "running" : fault.empty() ? "idle" : "error"},
         {"backend", "qemu"}, {"arenaId",arena}, {"profileId",profile}, {"robotId",robot}, {"publishHz",publishHz},
         {"localRobotTimeScale",rtf}, {"rtf",rtf}, {"cpuLoadPct",loadPct}, {"loadPct",loadPct},
@@ -300,14 +414,15 @@ void Hil::publish(uint64_t endUs, bool frozen) {
                  {"physicsStepMs",world->stepMs}, {"isGrounded",world->grounded}, {"circuitBreakerTrips",world->trips},
                  {"cpuLoadPct",loadPct}, {"loadPct",loadPct}, {"customUiGraphics",referee->customUi()}});
     // Carry undelivered events forward, never attach a sample newer than this pose.
+    std::lock_guard poseLock(poseGate);
     for (auto key : {"shots", "scopeSamples"}) {
-        auto &pending = string_view(key) == "shots" ? pendingShots : scope;
+        auto &pendingList = string_view(key) == "shots" ? pendingShots : scope;
         if (lastPose.contains(key)) pose[key] = std::move(lastPose.at(key));
-        if (!pending.empty()) {
+        if (!pendingList.empty()) {
             auto &list = pose[key];
             if (list.is_null()) list = Json::array();
-            for (auto &item : pending) list.push_back(std::move(item));
-            pending.clear();
+            for (auto &item : pendingList) list.push_back(std::move(item));
+            pendingList.clear();
             if (list.size() > 50) list.erase(list.begin(), list.end()-50);
         }
     }
@@ -315,10 +430,14 @@ void Hil::publish(uint64_t endUs, bool frozen) {
 }
 Json Hil::pose() {
     metrics.sample(processes);
-    std::lock_guard lock(gate);
-    if (lastPose.is_null()) return nullptr;
-    metrics.append(lastPose);
-    return std::exchange(lastPose, nullptr);
+    Json out;
+    {
+        std::lock_guard poseLock(poseGate);
+        if (lastPose.is_null()) return nullptr;
+        out = std::exchange(lastPose, nullptr);
+    }
+    metrics.append(out);
+    return out;
 }
 Channels Hil::channels() {
     Channels result;

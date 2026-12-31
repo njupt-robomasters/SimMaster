@@ -61,12 +61,20 @@ void Scanner::rays(const Sensor &sensor, Scan &scan) {
 }
 bool Scanner::read(std::vector<Scan> &scans) {
     auto read = tail.load(std::memory_order_relaxed);
-    if (read == head.load(std::memory_order_acquire)) return false;
+    auto write = head.load(std::memory_order_acquire);
+    if (read == write) return false;
     auto &slot = queue[read%queue.size()];
+    bool staleRays = false;
+    if (slot.raySlice && write - read > 1) {
+        for (unsigned next = read + 1; next != write; ++next) {
+            if (queue[next%queue.size()].raySlice) { staleRays = true; break; }
+        }
+    }
     auto m = model.get();
     auto d = data.get();
     mj_setState(m,d,slot.state.data(),mask);
     if (slot.sweep) {
+        pendingSweep = true;
         for (size_t i=0; i<proxies.size(); ++i) {
             auto g = proxies[i];
             double radius = slot.dimensions[i*2], height = slot.dimensions[i*2+1];
@@ -75,13 +83,15 @@ bool Scanner::read(std::vector<Scan> &scans) {
             m->geom_rbound[g] = std::hypot(radius,height);
         }
     }
-    if (slot.raySlice) {
+    const bool castRays = slot.raySlice && !staleRays;
+    const bool endOfSweep = castRays && pendingSweep;
+    if (castRays) {
         ++slice;
-        mj_fwdPosition(m,d);
-    } else {
-        mj_kinematics(m,d);
-        mj_comPos(m,d);
+        pendingSweep = false;
     }
+    // mj_multiRay reads geom_xpos/geom_xmat/geom_rbound and static mesh BVH; skip full collision/constraint/CRB.
+    mj_kinematics(m,d);
+    mj_comPos(m,d);
     mj_comVel(m,d);
     scans.resize(sensors.size());
     for (size_t i=0; i<sensors.size(); ++i) {
@@ -89,9 +99,9 @@ bool Scanner::read(std::vector<Scan> &scans) {
         auto &scan = scans[i];
         scan.sensor = unsigned(i);
         scan.stamp = slot.stamp;
-        scan.endOfSweep = slot.sweep;
+        scan.endOfSweep = endOfSweep;
         scan.points.clear();
-        if (slot.raySlice) rays(sensor,scan);
+        if (castRays) rays(sensor,scan);
         Vec origin, linear, acceleration{};
         Quat rotation, inverse;
         sensor.mount.pose(d,origin,rotation);
