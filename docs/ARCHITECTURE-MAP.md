@@ -22,7 +22,8 @@ markmap:
 - **渲染抽象与双端引擎 (`src/render/`)**
   - 唯一渲染契约：`IRenderBackend` 接收纯数据 `RenderFrameState`（右手 Z-up → 边界转 Y-up）
   - `ViewportHandoff` 在同一个显示循环内预备候选画布。收到首帧确认后才替换原画布。输入宿主与模拟状态在切换期间保留。
-  - `ThreeJsRenderBackend`：WebGPU 优先，自动回退 WebGL2；主视口 + 低曝光自瞄副相机（`SMIC`）
+  - [Three.js 后端](../web/src/render/MODULE.md) 的 `three/` 管理设备、预热和后处理，`industrial/` 管理低曝光自瞄相机与 `SMIC` 推流。WebGPU 优先，失败后回退 WebGL2。
+  - `model/` 负责文件与贴图解码，`scene/` 组装场地、场馆和道具，`rig/` 同步机器人骨骼与装甲。
   - `RenderShmBackend`：`RenderProtocolClient` 通过 [Render Protocol v2](../proto/render-v2.md) 控制本机原生渲染。Electron 直读 `SMFB` 共享内存，浏览器优先用 WebCodecs 解码 WS 上传来的 H.264/HEVC，无硬件支持时接收 BGRA8。两种传输共用首帧相机序号和切换代次
   - 预留槽位：`wgpu-native`
 - **物理与 2027 裁判 (`src/sim/`)**

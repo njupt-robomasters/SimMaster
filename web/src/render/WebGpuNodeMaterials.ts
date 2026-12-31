@@ -1,224 +1,10 @@
 import type { PostPipelineOptions } from './PostProcessingSettings';
 import * as THREE from 'three';
+import { createDrawingBufferGrade } from './nodes/DrawingBufferGrade';
 
-/**
- * Lazy-loaded Three.js WebGPU / TSL (`three/webgpu` + `three/tsl`) node material factories.
- * Imported dynamically ONLY when WebGPU is active so WebGL2 & headless Node tests incur zero overhead.
- */
-
-// ACES-calibrated linear scene colors that display as exact sRGB #384557 (horizon) -> #142031 (zenith)
-// matching native backend/render/shaders/post.hlsl & 06-native-arena-lab-flat.png with zero horizon seam.
-const LAB_HORIZON_COL = new THREE.Color(0x444f5c);
-const LAB_ZENITH_COL = new THREE.Color(0x2a3544);
-
-/**
- * Analytic `fwidth()` infinite anti-aliased 1m/5m calibration grid for `lab_flat` on WebGPU.
- * Matches `backend/render/shaders/material.hlsli:158-194` & `06-native-arena-lab-flat.png` with shadow receiving
- * and seamless radial fog blend into the `#384557` horizon.
- */
-export async function createWebGpuLabGridMaterial(): Promise<THREE.Material> {
-  const [webgpu, tsl] = await Promise.all([import('three/webgpu'), import('three/tsl')]);
-  const {
-    Fn,
-    abs,
-    cameraPosition,
-    clamp,
-    color,
-    float,
-    floor,
-    fract,
-    fwidth,
-    length,
-    max,
-    mix,
-    mod,
-    positionWorld,
-    smoothstep,
-    step,
-    vec2,
-    vec3,
-  } = tsl;
-
-  const gridAlbedo = Fn(() => {
-    const worldXZ = positionWorld.xz;
-    const fw = max(fwidth(worldXZ), vec2(1e-5, 1e-5));
-
-    // 1m minor grid (~2.2 cm line width)
-    const uv1 = worldXZ.add(0.5);
-    const w1 = clamp(vec2(0.022, 0.022), fw, vec2(0.5, 0.5));
-    const aa1 = fw.mul(1.5);
-    const g1 = float(1.0).sub(abs(fract(uv1).mul(2.0).sub(1.0)));
-    const l1 = smoothstep(w1.add(aa1), w1.sub(aa1), g1).mul(
-      clamp(vec2(0.022, 0.022).div(w1), vec2(0.0, 0.0), vec2(1.0, 1.0)),
-    );
-    const minorLine = mix(l1.x, float(1.0), l1.y);
-
-    // 5m major grid (~4.2 cm line width)
-    const uv5 = worldXZ.mul(0.2).add(0.5);
-    const fw5 = fw.mul(0.2);
-    const w5 = clamp(vec2(0.0084, 0.0084), fw5, vec2(0.5, 0.5));
-    const aa5 = fw5.mul(1.5);
-    const g5 = float(1.0).sub(abs(fract(uv5).mul(2.0).sub(1.0)));
-    const l5 = smoothstep(w5.add(aa5), w5.sub(aa5), g5).mul(
-      clamp(vec2(0.0084, 0.0084).div(w5), vec2(0.0, 0.0), vec2(1.0, 1.0)),
-    );
-    const majorLine = mix(l5.x, float(1.0), l5.y);
-
-    // Subtle 1m checker for speed perception
-    const tile = floor(worldXZ);
-    const checker = mod(abs(tile.x.add(tile.y)), float(2.0));
-    const dist = length(worldXZ.sub(cameraPosition.xz));
-    const checkerFade = float(1.0).sub(smoothstep(float(14.0), float(44.0), dist));
-    const gridFade = float(1.0).sub(smoothstep(float(28.0), float(92.0), dist));
-
-    const baseCol = vec3(0.048, 0.060, 0.078).add(
-      vec3(0.008, 0.010, 0.014).mul(checker.mul(checkerFade)),
-    );
-    const c1 = mix(baseCol, vec3(0.14, 0.175, 0.228), minorLine.mul(0.68).mul(gridFade));
-    const c2 = mix(c1, vec3(0.27, 0.335, 0.435), majorLine.mul(0.92).mul(gridFade));
-
-    // Origin X (+X red) / Z (-Z north blue) crosshairs + white origin pad
-    const xAxisMask = float(1.0)
-      .sub(smoothstep(float(0.025), float(0.025).add(fw.y.mul(1.5)), abs(worldXZ.y)))
-      .mul(clamp(float(0.035).div(max(fw.y, float(0.035))), float(0.0), float(1.0)));
-    const zAxisMask = float(1.0)
-      .sub(smoothstep(float(0.025), float(0.025).add(fw.x.mul(1.5)), abs(worldXZ.x)))
-      .mul(clamp(float(0.035).div(max(fw.x, float(0.035))), float(0.0), float(1.0)));
-    const nearX = float(1.0).sub(smoothstep(float(2.5), float(5.0), abs(worldXZ.x)));
-    const nearZ = float(1.0).sub(smoothstep(float(2.5), float(5.0), abs(worldXZ.y)));
-
-    const xCol = mix(vec3(0.45, 0.52, 0.62), vec3(0.86, 0.20, 0.24), step(float(0.0), worldXZ.x));
-    const zCol = mix(vec3(0.45, 0.52, 0.62), vec3(0.18, 0.62, 0.92), step(worldXZ.y, float(0.0)));
-    const c3 = mix(c2, xCol, xAxisMask.mul(mix(float(0.28), float(0.95), nearX)).mul(gridFade));
-    const c4 = mix(c3, zCol, zAxisMask.mul(mix(float(0.28), float(0.95), nearZ)).mul(gridFade));
-
-    const maxFw = max(fw.x, fw.y);
-    const originDot = float(1.0).sub(
-      smoothstep(float(0.075), float(0.075).add(maxFw.mul(1.5)), max(abs(worldXZ.x), abs(worldXZ.y))),
-    );
-    const c5 = mix(c4, vec3(0.92, 0.95, 1.0), originDot.mul(gridFade));
-
-    // Radial fog into exact studio horizon color (#384557)
-    const fogT = smoothstep(float(36.0), float(115.0), dist);
-    return mix(c5, color(LAB_HORIZON_COL), fogT);
-  });
-
-  const mat = new webgpu.MeshStandardNodeMaterial({
-    roughness: 0.72,
-    metalness: 0.04,
-  });
-  mat.colorNode = gridAlbedo();
-  return mat;
-}
-
-/**
- * Seamless industrial studio sky-dome gradient (`zenith #142031` -> `horizon #384557`) for `lab_flat` on WebGPU.
- * Matches `backend/render/shaders/post.hlsl:343-351` & `06-native-arena-lab-flat.png`.
- */
-export async function createWebGpuLabSkyMaterial(): Promise<THREE.Material> {
-  const [webgpu, tsl] = await Promise.all([import('three/webgpu'), import('three/tsl')]);
-  const { Fn, color, float, mix, normalize, positionLocal, smoothstep } = tsl;
-
-  const skyCol = Fn(() => {
-    const dir = normalize(positionLocal);
-    const skyMix = smoothstep(float(-0.02), float(0.24), dir.y);
-    return mix(color(LAB_HORIZON_COL), color(LAB_ZENITH_COL), skyMix);
-  });
-
-  const mat = new webgpu.MeshBasicNodeMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-    toneMapped: false,
-  });
-  mat.colorNode = skyCol();
-  return mat;
-}
-
-/**
- * Port of `backend/render/shaders/material.hlsli:fieldPaint` + `props.hlsli:applyFieldPaint` for WebGPU.
- * Decodes the lossless linear 8192x4096 `floor-print.png` atlas where:
- *   R = Red markings coverage, G = White markings coverage, B = Blue markings coverage, A = SDF edge distance.
- * Applies native chart-gutter gradient clamping (`scale = 32 / max(32, span)` + `textureSampleGrad`)
- * and low-coverage anti-noise thresholding to eliminate far-field aliasing and red fringe bleed.
- */
-export async function createWebGpuFloorPrintMaterial(
-  floorPrintTex: THREE.Texture,
-  atlasW: number,
-  atlasH: number,
-): Promise<THREE.Material> {
-  const [webgpu, tsl] = await Promise.all([import('three/webgpu'), import('three/tsl')]);
-  const {
-    Fn,
-    clamp,
-    dFdx,
-    dFdy,
-    float,
-    fwidth,
-    length,
-    max,
-    mix,
-    smoothstep,
-    texture,
-    uv,
-    vec2,
-    vec3,
-    vec4,
-  } = tsl;
-
-  const atlasSize = vec2(atlasW, atlasH);
-  // Calibrated matte broadcast paint albedos matching native 0.75 * teamColor under ACES Filmic
-  const redCol = vec3(0.70, 0.016, 0.012);
-  const whiteCol = vec3(0.78, 0.80, 0.83);
-  const blueCol = vec3(0.014, 0.12, 0.72);
-
-  const sampleDecoded = Fn(() => {
-    const uvCoord = uv();
-    const dx = dFdx(uvCoord);
-    const dy = dFdy(uvCoord);
-    const span = length(dx.mul(atlasSize)).add(length(dy.mul(atlasSize)));
-    // Keep anisotropic footprint strictly inside the 64-texel chart gutter; attenuate beyond mip 5
-    const scale = float(32.0).div(max(float(32.0), span));
-    const mask = texture(floorPrintTex, uvCoord).grad(dx.mul(scale), dy.mul(scale));
-
-    const dist = mask.a.sub(0.5).mul(4.0);
-    const width = max(fwidth(dist).mul(0.85), float(0.0025));
-    const edge = clamp(dist.div(width).add(0.5), float(0.0), float(1.0));
-
-    const rgbSum = mask.r.add(mask.g).add(mask.b);
-    const normRgb = mask.rgb.div(max(rgbSum, float(0.001)));
-    // Prevent sub-threshold mip fringe traces from normalizing into saturated red/blue specks
-    const validRgb = smoothstep(float(0.015), float(0.06), rgbSum);
-
-    const footprint = fwidth(uvCoord).mul(atlasSize);
-    const fade = smoothstep(float(0.55), float(1.2), max(footprint.x, footprint.y));
-    const finalMask = mix(normRgb.mul(edge).mul(validRgb), mask.rgb, fade).mul(scale);
-    const coverage = clamp(finalMask.r.add(finalMask.g).add(finalMask.b), float(0.0), float(1.0));
-
-    const paintRgb = redCol
-      .mul(finalMask.r)
-      .add(whiteCol.mul(finalMask.g))
-      .add(blueCol.mul(finalMask.b))
-      .div(max(coverage, float(0.001)));
-
-    return vec4(paintRgb, coverage);
-  });
-
-  const decoded = sampleDecoded();
-  const mat = new webgpu.MeshStandardNodeMaterial({
-    transparent: true,
-    depthWrite: false,
-    roughness: 0.88,
-    metalness: 0.0,
-    envMapIntensity: 0.14,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  });
-  mat.colorNode = decoded.rgb;
-  mat.opacityNode = decoded.a;
-  return mat;
-}
+export {
+  createWebGpuFloorPrintMaterial, createWebGpuLabGridMaterial, createWebGpuLabSkyMaterial,
+} from './nodes/ArenaNodeMaterials';
 
 export interface WebGpuPostSharpPipelineHandle {
   postProcessing: { render(): unknown; dispose?: () => void };
@@ -265,7 +51,6 @@ export async function createWebGpuPostSharpPipeline(
 
   const {
     Fn,
-    NodeUpdateType,
     abs,
     clamp,
     dot,
@@ -273,14 +58,11 @@ export async function createWebGpuPostSharpPipeline(
     max,
     min,
     mix,
-    nodeObject,
     pass,
-    passTexture,
     pow,
     renderOutput,
     smoothstep,
     step,
-    texture,
     uniform,
     uv,
     vec2,
@@ -288,9 +70,8 @@ export async function createWebGpuPostSharpPipeline(
     vec4,
   } = tslMod;
 
-  const postProcessing = new webgpuMod.PostProcessing(
-    renderer as InstanceType<typeof webgpuMod.WebGPURenderer>,
-  );
+  const gpu = renderer as InstanceType<typeof webgpuMod.WebGPURenderer>;
+  const postProcessing = new webgpuMod.PostProcessing(gpu);
   postProcessing.outputColorTransform = false;
 
   const scenePass = pass(scene, camera, {
@@ -372,82 +153,8 @@ export async function createWebGpuPostSharpPipeline(
     return vec4(col, ldrOutput.a);
   })();
 
-  // Always-in-sync drawing-buffer render target node (avoids three@0.175.0 RTTNode autoSize freeze bug)
-  const sizeScratch = new THREE.Vector2();
-  const invSizeUniform = uniform(new THREE.Vector2(1 / 1280, 1 / 720));
-  const quadMesh = new webgpuMod.QuadMesh();
-  let rendererState: ReturnType<typeof webgpuMod.RendererUtils.resetRendererState> | undefined;
-
-  let warmSize: { width: number; height: number } | undefined;
-  class DrawingBufferGradeNode extends webgpuMod.TempNode {
-    inputNode: unknown;
-    _renderTarget: InstanceType<typeof webgpuMod.RenderTarget>;
-    _material: InstanceType<typeof webgpuMod.NodeMaterial>;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    _textureNode: any;
-
-    constructor(inputNode: unknown) {
-      super('vec4');
-      this.inputNode = inputNode;
-      this.updateBeforeType = NodeUpdateType.FRAME;
-      this._renderTarget = new webgpuMod.RenderTarget(1, 1, {
-        depthBuffer: false,
-        type: webgpuMod.HalfFloatType,
-        minFilter: webgpuMod.LinearFilter,
-        magFilter: webgpuMod.LinearFilter,
-      });
-      const rtTex = this._renderTarget.texture as THREE.Texture;
-      rtTex.name = 'SimMaster.gradedLdr';
-      rtTex.generateMipmaps = false;
-      rtTex.wrapS = webgpuMod.ClampToEdgeWrapping;
-      rtTex.wrapT = webgpuMod.ClampToEdgeWrapping;
-      this._material = new webgpuMod.NodeMaterial();
-      this._material.name = 'SimMaster.gradedLdrMat';
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      this._textureNode = passTexture(this as any, rtTex);
-    }
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    getTextureNode(): any {
-      return this._textureNode;
-    }
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    override updateBefore(frame: any): void {
-      const r = frame.renderer;
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      rendererState = webgpuMod.RendererUtils.resetRendererState(r, rendererState as any);
-      const size = warmSize ?? r.getDrawingBufferSize(sizeScratch);
-      const w = Math.max(1, Math.floor(size.width));
-      const h = Math.max(1, Math.floor(size.height));
-      if (this._renderTarget.width !== w || this._renderTarget.height !== h) {
-        this._renderTarget.setSize(w, h);
-      }
-      invSizeUniform.value.set(1 / w, 1 / h);
-      r.setRenderTarget(this._renderTarget);
-      quadMesh.material = this._material;
-      quadMesh.render(r);
-      webgpuMod.RendererUtils.restoreRendererState(r, rendererState);
-    }
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    override setup(builder: any): any {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      this._material.fragmentNode = (this.inputNode as any).context(builder.getSharedContext());
-      this._material.needsUpdate = true;
-      return this._textureNode;
-    }
-
-    override dispose(): void {
-      this._renderTarget.dispose();
-      this._material.dispose();
-    }
-  }
-
-  const gradePassRaw = new DrawingBufferGradeNode(gradedLdr);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const gradePassNode = nodeObject(gradePassRaw) as any;
-  const gradedTexNode = gradePassNode.getTextureNode();
+  const grade = createDrawingBufferGrade(webgpuMod, tslMod, gradedLdr);
+  const { gradedTexNode, invSizeUniform } = grade;
 
   // Full-drawing-buffer SMAA pass when enabled (Ultra + MSAA) for razor-smooth HDR-resolved LED edges
   const smaaNode =
@@ -517,7 +224,6 @@ export async function createWebGpuPostSharpPipeline(
     warm(width, height, scale) {
       // Warm the full scene pass at the future resolution without resizing or
       // drawing over the live canvas. Only the last fullscreen quad is tiny.
-      const gpu = renderer as InstanceType<typeof webgpuMod.WebGPURenderer>;
       const temporary = new webgpuMod.RenderTarget(4, 4, { type: webgpuMod.HalfFloatType, depthBuffer: false });
       const previous = gpu.getRenderTarget();
       const mapping = gpu.toneMapping;
@@ -525,11 +231,11 @@ export async function createWebGpuPostSharpPipeline(
       const xr = gpu.xr.enabled;
       try {
         scenePass.setResolution(scale);
-        warmSize = { width, height };
+        grade.setWarmSize({ width, height });
         gpu.setRenderTarget(temporary);
         postProcessing.render();
       } finally {
-        warmSize = undefined;
+        grade.setWarmSize(undefined);
         scenePass.setResolution(1);
         gpu.setRenderTarget(previous);
         gpu.toneMapping = mapping;
@@ -539,22 +245,22 @@ export async function createWebGpuPostSharpPipeline(
       }
     },
     disposeResources() {
-      gradePassRaw.dispose();
+      grade.dispose();
       smaaNode?.dispose?.();
       bloomNode.dispose?.();
       scenePass.dispose?.();
       postProcessing.dispose?.();
     },
-    bloomStrengthUniform: bloomNode.strength as unknown as { value: number },
-    bloomThresholdUniform: bloomThresholdUniform as unknown as { value: number },
-    bloomRadiusUniform: bloomNode.radius as unknown as { value: number },
-    contrastUniform: contrastUniform as unknown as { value: number },
-    saturationUniform: saturationUniform as unknown as { value: number },
-    gammaUniform: gammaUniform as unknown as { value: number },
-    temperatureUniform: temperatureUniform as unknown as { value: number },
-    tintUniform: tintUniform as unknown as { value: number },
-    exposureUniform: exposureUniform as unknown as { value: number },
-    sharpnessUniform: sharpnessUniform as unknown as { value: number },
+    bloomStrengthUniform: bloomNode.strength,
+    bloomThresholdUniform,
+    bloomRadiusUniform: bloomNode.radius,
+    contrastUniform,
+    saturationUniform,
+    gammaUniform,
+    temperatureUniform,
+    tintUniform,
+    exposureUniform,
+    sharpnessUniform,
     msaaEnabled: options.msaaEnabled,
     smaaEnabled,
   };

@@ -3,7 +3,6 @@ import * as THREE from 'three';
 import type { RenderPropState } from '@/contracts';
 import type { ArenaPropLightTarget } from './arenaPropSetup';
 import {
-  CORE_ALIGN_GREEN,
   CORE_UNLIT_FROSTED,
   CRYSTAL_GLASS_TINT,
   DART_GREEN,
@@ -11,27 +10,24 @@ import {
   OFF,
   TEAM_BLUE,
   TEAM_RED,
-  WHITE,
   runeFlowPhase,
-  updateRuneDisplay,
   updateCrystalSleeveStrip,
   updateHpDataStrip,
   type EnergyRunePatterns,
 } from './arenaPropTextures';
+import { resolveTeamRuneVisual, updateEnergyRuneTarget } from './energyRuneLights';
+import {
+  applyTechCoreLightState, resolveTechCoreAngleDeg, resolveTechCoreStage, type TechCoreLightStyle,
+} from './techCoreLights';
+
+export {
+  applyTechCoreLightState, coreAngleToTickSlot, matchesCoreTickSlot,
+  resolveTechCoreAngleDeg, resolveTechCoreStage, type TechCoreLightStyle,
+} from './techCoreLights';
 
 export interface ArenaPropHpTracker {
   baseMaxHp: number;
   outpostMaxHp: number;
-}
-
-export interface TechCoreLightStyle {
-  teamColor: THREE.Color;
-  unlitColor: THREE.Color;
-  diffuserDark: THREE.Color;
-  litColorScale: number;
-  idleBarIntensity: number;
-  activeIntensity: number;
-  whiteActiveIntensity: number;
 }
 
 const RED_CORE_STYLE: TechCoreLightStyle = {
@@ -44,46 +40,7 @@ const RED_CORE_STYLE: TechCoreLightStyle = {
   whiteActiveIntensity: 6.8,
 };
 
-const BLUE_CORE_STYLE: TechCoreLightStyle = {
-  teamColor: TEAM_BLUE,
-  unlitColor: CORE_UNLIT_FROSTED,
-  diffuserDark: DIFFUSER_DARK,
-  litColorScale: 0.14,
-  idleBarIntensity: 5.8,
-  activeIntensity: 7.2,
-  whiteActiveIntensity: 6.8,
-};
-
-function fract(value: number): number {
-  const f = value - Math.floor(value);
-  return f >= 1 ? 0 : f;
-}
-
-/**
- * Convert a Tech Core roll angle in degrees (`-90..+90`) to its 37-tick slot index (`0..36`, 5°/tick).
- * Matches `Core::tick` (`clamp(floor((angleDeg + 90) / 5 + 0.5), 0, 36)`).
- */
-export function coreAngleToTickSlot(angleDeg: number): number {
-  if (!Number.isFinite(angleDeg)) return 18;
-  return THREE.MathUtils.clamp(Math.floor((angleDeg + 90) / 5 + 0.5), 0, 36);
-}
-
-/**
- * Match a physical 36-slot arc diffuser index (`0..17, 19..36`) against a tick index (`0..36`).
- * At 0° apex (`tick === 18`), both adjacent slots `17` and `19` illuminate simultaneously.
- */
-export function matchesCoreTickSlot(slot: number, tick: number): boolean {
-  return tick === 18 ? slot === 17 || slot === 19 : slot === tick;
-}
-
-export function resolveTechCoreStage(stage: number | undefined): number {
-  if (typeof stage !== 'number' || !Number.isFinite(stage)) return 0;
-  return THREE.MathUtils.clamp(Math.trunc(stage), 0, 8);
-}
-
-export function resolveTechCoreAngleDeg(angle: number | undefined, fallback: number): number {
-  return typeof angle === 'number' && Number.isFinite(angle) ? angle : fallback;
-}
+const BLUE_CORE_STYLE: TechCoreLightStyle = { ...RED_CORE_STYLE, teamColor: TEAM_BLUE };
 
 function applyDartGuideLed(
   material: THREE.MeshStandardMaterial,
@@ -93,115 +50,6 @@ function applyDartGuideLed(
   material.emissive.copy(alive ? DART_GREEN : OFF);
   material.emissiveIntensity = alive ? intensity : 0;
   material.color.copy(alive ? DART_GREEN : DIFFUSER_DARK).multiplyScalar(alive ? 0.14 : 1.0);
-}
-
-interface ResolvedTeamRuneVisual {
-  active: boolean;
-  litMask5: number;
-  lockedMask5: number;
-  allCompleted: boolean;
-  large: boolean;
-  progress: number;
-}
-
-function resolveTeamRuneVisual(props: RenderPropState, team: 0 | 1): ResolvedTeamRuneVisual {
-  const hasPerTeam =
-    team === 0
-      ? props.redPowerRuneLitMask !== undefined ||
-        props.redPowerRuneLockedMask !== undefined ||
-        props.redPowerRuneStage !== undefined
-      : props.bluePowerRuneLitMask !== undefined ||
-        props.bluePowerRuneLockedMask !== undefined ||
-        props.bluePowerRuneStage !== undefined;
-
-  if (hasPerTeam) {
-    const litMask5 = (team === 0 ? (props.redPowerRuneLitMask ?? 0) : (props.bluePowerRuneLitMask ?? 0)) & 0x1f;
-    const lockedMask5 =
-      (team === 0 ? (props.redPowerRuneLockedMask ?? 0) : (props.bluePowerRuneLockedMask ?? 0)) & 0x1f;
-    const stage = team === 0 ? (props.redPowerRuneStage ?? 0) : (props.bluePowerRuneStage ?? 0);
-    const large = Boolean(
-      team === 0
-        ? (props.redPowerRuneLargeMode ?? props.powerRuneLargeMode)
-        : (props.bluePowerRuneLargeMode ?? props.powerRuneLargeMode),
-    );
-    const progress =
-      team === 0
-        ? (props.redPowerRuneProgress ?? props.powerRuneProgress ?? 0)
-        : (props.bluePowerRuneProgress ?? props.powerRuneProgress ?? 0);
-    const allCompleted = lockedMask5 === 0x1f || stage === 2;
-    const active = stage !== 0 || litMask5 !== 0 || lockedMask5 !== 0;
-    return { active, litMask5, lockedMask5, allCompleted, large, progress };
-  }
-
-  const teamMatch =
-    (props.powerRuneTeam === 'red' && team === 0) ||
-    (props.powerRuneTeam === 'blue' && team === 1);
-  if (!teamMatch) {
-    return { active: false, litMask5: 0, lockedMask5: 0, allCompleted: false, large: false, progress: 0 };
-  }
-  const litMask5 = props.powerRuneLitMask & 0x1f;
-  const lockedMask5 = props.powerRuneLockedMask & 0x1f;
-  const allCompleted = lockedMask5 === 0x1f;
-  const active = litMask5 !== 0 || lockedMask5 !== 0;
-  return {
-    active,
-    litMask5,
-    lockedMask5,
-    allCompleted,
-    large: Boolean(props.powerRuneLargeMode),
-    progress: props.powerRuneProgress ?? 0,
-  };
-}
-
-function updateEnergyRuneTarget(
-  target: ArenaPropLightTarget,
-  teamCol: THREE.Color,
-  side: ResolvedTeamRuneVisual,
-  patterns: EnergyRunePatterns | null,
-  phase: number,
-): void {
-  const { material, lightRole, slot, runeDisplay } = target;
-  const { active, litMask5, lockedMask5, allCompleted, large, progress } = side;
-  if (active && lightRole === 1 && slot === 5) {
-    material.emissive.copy(teamCol);
-    material.emissiveIntensity = allCompleted ? 7.6 : 5.8;
-    material.color.copy(teamCol).multiplyScalar(0.14);
-    return;
-  }
-
-  const bit = 1 << Math.min(4, Math.max(0, slot));
-  const locked = (lockedMask5 & bit) !== 0;
-  const lit = (litMask5 & bit) !== 0;
-  const bullseye = lightRole === 14;
-  const showProgress = large && !bullseye && progress > 0 && patterns && runeDisplay;
-  material.color.copy(DIFFUSER_DARK);
-  if (!active || !(allCompleted || locked || lit || showProgress)) {
-    // Blanking and reset switch off the emitter without removing its texture.
-    material.emissive.copy(OFF);
-    material.emissiveIntensity = 0;
-    return;
-  }
-
-  if (patterns && runeDisplay) {
-    const level = THREE.MathUtils.clamp(Math.floor(progress), 0, 5);
-    const spine = large ? patterns.lockedLargeArms[level] : undefined;
-    let pattern: Uint8Array;
-    if (bullseye) {
-      if (allCompleted) pattern = patterns.completedBullseye;
-      else if (locked) pattern = patterns.lockedBullseye;
-      else pattern = large ? patterns.largeBullseye : patterns.smallBullseye;
-    } else if (allCompleted) pattern = patterns.completedArm;
-    else if (locked) pattern = spine ?? patterns.lockedArm;
-    else if (lit) pattern = patterns.flowArms[phase];
-    else pattern = patterns.progressArms[level];
-    const overlay = !bullseye && !allCompleted && !locked && lit ? spine : undefined;
-    updateRuneDisplay(runeDisplay, pattern, patterns.spineOffsets, overlay);
-  }
-  material.emissive.copy(teamCol);
-  if (allCompleted) material.emissiveIntensity = bullseye ? 8.0 : 7.0;
-  else if (locked) material.emissiveIntensity = bullseye ? 6.0 : 5.4;
-  else if (lit) material.emissiveIntensity = bullseye ? 7.6 : 6.8;
-  else material.emissiveIntensity = 6.4;
 }
 
 function updateOutpostBarTarget(
@@ -320,138 +168,6 @@ function updateCrystalSleeveTarget(
     material.emissive.copy(OFF);
     material.emissiveIntensity = 0;
     material.opacity = 0.20;
-  }
-}
-
-/**
- * Evaluates all 9 official 2027 Tech Core LED stages (`0..8`) across all 3 light zones
- * (`role 7` 36-slot arc, `role 8` side strips, `role 9` MARK vision reticle).
- * Updates material uniforms only (zero `material.needsUpdate` churn).
- */
-export function applyTechCoreLightState(
-  material: THREE.MeshStandardMaterial,
-  lightRole: number,
-  slot: number,
-  stage: number,
-  targetDeg: number,
-  rollDeg: number,
-  timeSec: number,
-  style: TechCoreLightStyle,
-): void {
-  const {
-    teamColor,
-    unlitColor,
-    diffuserDark,
-    litColorScale,
-    idleBarIntensity,
-    activeIntensity,
-    whiteActiveIntensity,
-  } = style;
-
-  if (lightRole === 7) {
-    if (stage === 0) {
-      material.emissive.copy(OFF);
-      material.emissiveIntensity = 0;
-      material.color.copy(unlitColor);
-      return;
-    }
-
-    if (stage === 1) {
-      const pos = slot > 18 ? slot - 1 : slot;
-      const tail = fract(timeSec * 0.6 - pos / 36);
-      const glow = 1 - THREE.MathUtils.smoothstep(tail, 0.025, 0.24);
-      if (glow > 0.005) {
-        material.emissive.copy(WHITE);
-        material.emissiveIntensity = whiteActiveIntensity * glow;
-        material.color.copy(unlitColor);
-      } else {
-        material.emissive.copy(OFF);
-        material.emissiveIntensity = 0;
-        material.color.copy(unlitColor);
-      }
-      return;
-    }
-
-    if (stage >= 2 && stage <= 5) {
-      const on = fract(timeSec * 1.0) < 0.5;
-      if (on) {
-        material.emissive.copy(WHITE);
-        material.emissiveIntensity = whiteActiveIntensity;
-        material.color.copy(WHITE).multiplyScalar(litColorScale);
-      } else {
-        material.emissive.copy(OFF);
-        material.emissiveIntensity = 0;
-        material.color.copy(unlitColor);
-      }
-      return;
-    }
-
-    if (stage === 6) {
-      const targetTick = coreAngleToTickSlot(targetDeg);
-      const currentTick = coreAngleToTickSlot(rollDeg);
-      if (matchesCoreTickSlot(slot, targetTick)) {
-        material.emissive.copy(teamColor);
-        material.emissiveIntensity = activeIntensity;
-        material.color.copy(teamColor).multiplyScalar(litColorScale);
-      } else if (matchesCoreTickSlot(slot, currentTick)) {
-        material.emissive.copy(WHITE);
-        material.emissiveIntensity = whiteActiveIntensity;
-        material.color.copy(WHITE).multiplyScalar(litColorScale);
-      } else {
-        material.emissive.copy(OFF);
-        material.emissiveIntensity = 0;
-        material.color.copy(unlitColor);
-      }
-      return;
-    }
-
-    if (stage === 7) {
-      const targetTick = coreAngleToTickSlot(targetDeg);
-      if (matchesCoreTickSlot(slot, targetTick)) {
-        material.emissive.copy(CORE_ALIGN_GREEN);
-        material.emissiveIntensity = activeIntensity;
-        material.color.copy(CORE_ALIGN_GREEN).multiplyScalar(litColorScale);
-      } else {
-        material.emissive.copy(OFF);
-        material.emissiveIntensity = 0;
-        material.color.copy(unlitColor);
-      }
-      return;
-    }
-
-    // stage === 8: Confirmed / Recycling -> 3 Hz WHITE blink
-    const on = fract(timeSec * 3.0) < 0.5;
-    if (on) {
-      material.emissive.copy(WHITE);
-      material.emissiveIntensity = activeIntensity;
-      material.color.copy(WHITE).multiplyScalar(litColorScale);
-    } else {
-      material.emissive.copy(OFF);
-      material.emissiveIntensity = 0;
-      material.color.copy(unlitColor);
-    }
-    return;
-  }
-
-  // Group 2 (role 8, side strips) & Group 3 (role 9, MARK vision reticle)
-  let hz = 0;
-  if (stage === 2) {
-    hz = 1;
-  } else if (stage === 3) {
-    hz = lightRole === 9 ? 3 : 1;
-  } else if (stage === 4 || stage === 8) {
-    hz = 3;
-  }
-
-  const on = hz === 0 ? true : fract(timeSec * hz) < 0.5;
-  if (on) {
-    material.emissive.copy(teamColor);
-    material.emissiveIntensity = stage === 0 ? idleBarIntensity : activeIntensity;
-    material.color.copy(teamColor).multiplyScalar(litColorScale);
-  } else {
-    material.emissive.copy(OFF);
-    material.emissiveIntensity = 0;
-    material.color.copy(diffuserDark);
   }
 }
 
