@@ -21,6 +21,19 @@ string timestamp(const char *format, bool utc = false) {
 }
 constexpr size_t captureLimit = 1 << 20;
 
+// render's stderr already uses the rolling log format. Forward its severity
+// before applying the engine's threshold and keep the original crash time.
+constexpr bool renderError(string_view line) {
+    constexpr size_t prefix = string_view("YYYY-MM-DD HH:MM:SS.mmm ").size();
+    if (line.size() < prefix || line[4] != '-' || line[7] != '-' || line[10] != ' ' ||
+        line[13] != ':' || line[16] != ':' || line[19] != '.' || line[23] != ' ') return false;
+    const auto body = line.substr(prefix);
+    return body.starts_with("ERROR [RENDER] ") || body.starts_with("ERROR [FATAL] [RENDER] ");
+}
+static_assert(renderError("2027-01-01 12:00:00.123 ERROR [RENDER] submit failed"));
+static_assert(renderError("2027-01-01 12:00:00.123 ERROR [FATAL] [RENDER] lost"));
+static_assert(!renderError("2027-01-01 12:00:00.123 INFO  [RENDER] last level=ERROR"));
+
 struct DesktopFile {
     fs::path path;
     fs::file_time_type modified;
@@ -138,10 +151,12 @@ void Log::error(const string &section, const string &message) {
     record(section, message, Severity::Error);
 }
 void Log::record(const string &section, const string &message, Severity severity) {
+    const bool forwarded = section == "RENDER" && renderError(message);
+    if (forwarded) severity = Severity::Error;
     std::lock_guard lock(mutex);
     if (severity != Severity::Error && (level == "Error" || (level == "Warn" && severity == Severity::Info))) return;
     const char *label = severity == Severity::Error ? " ERROR [" : severity == Severity::Warn ? " WARN  [" : " INFO  [";
-    auto line = timestamp("%Y-%m-%d %H:%M:%S") + label + section + "] " + message + "\n";
+    auto line = forwarded ? message + "\n" : timestamp("%Y-%m-%d %H:%M:%S") + label + section + "] " + message + "\n";
     recent[section == "MCU" ? "mcu" : section == "RENDER" ? "render" : "engine"].append(line);
     std::error_code ec;
     if (fs::file_size(current, ec) >= (2 << 20) && !ec) {

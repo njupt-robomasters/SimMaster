@@ -217,9 +217,15 @@ describe('SimMasterRuntime startup preload, visual-ready handshake, zero-splash 
         const exportResult = await capture.mock.results.at(-1)!.value;
         const zip = unzipSync(exportResult.zipBytes);
         expect(JSON.parse(strFromU8(zip['state/asset-cache.json']))).toMatchObject({ ...summary, status: 'ok' });
-        expect(strFromU8(zip['summary.md'])).toContain(empty ? '0 bundles · 0 files · 0 B' : '4 bundles · 4 files');
+        expect(strFromU8(zip['SUMMARY.md'])).toContain(empty ? '0 bundles · 0 files · 0 B' : '4 bundles · 4 files');
         expect(JSON.parse(strFromU8(zip['state/environment.json']))).toMatchObject({
           protocolVersion: '0.13.0', manifestVersion: '0.13.0', connectionPath: 'n/a',
+        });
+        const { renderStats, renderContextRevision } = useAppStore.getState();
+        expect(JSON.parse(strFromU8(zip['state/runtime-state.json'])).state.render).toMatchObject({
+          backendId: renderStats.backendId, backendBadge: renderStats.backendBadge,
+          gpuName: renderStats.gpuName, contextRevision: renderContextRevision,
+          fps: renderStats.fps, frameTimeMs: renderStats.frameTimeMs,
         });
       }
     } finally {

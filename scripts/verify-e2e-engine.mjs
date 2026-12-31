@@ -13,7 +13,8 @@ export async function runLiveEngineE2E(work) {
   assert.ok(fs.existsSync(engine), 'Build SimMaster.Engine for ' + rid + ' first');
   const sockets = [];
   const server = launchEngine(engine, [
-    '--exit-on-stdin-eof', '--port', '0', '--loopback-only', '--assets-dir', path.join(REPO_ROOT, 'assets'),
+    '--headless=new', '--mute-audio', '--exit-on-stdin-eof', '--port', '0', '--loopback-only',
+    '--assets-dir', path.join(REPO_ROOT, 'assets'),
     '--config-dir', path.join(work, 'config'), '--log-dir', path.join(work, 'logs'),
     '--cache-dir', path.join(work, 'cache'),
   ], { timeout: 60000 });

@@ -12,7 +12,7 @@ import { APP_BUILD_VERSION, GIT_SHA } from '@/version';
 import { buildDiagnosticBundle, type DiagnosticExportResult, type ExportDiagnosticOptions } from './DiagnosticBundle';
 import { DiagnosticSamples } from './DiagnosticSamples';
 import {
-  type DiagnosticCache, MAX_SINGLE_CONTEXT_CHARS, formatLogLine, redactSensitiveData,
+  type DiagnosticCache, formatLogLine, redactContextJson, redactSensitiveData,
   redactStringValue, serializeContext, truncateText,
 } from './DiagnosticFormatting';
 import { BrowserLogHooks } from './BrowserLogHooks';
@@ -256,7 +256,7 @@ export class OfflineLogger {
 
     const rawContext =
       options.contextJson !== undefined
-        ? truncateText(redactStringValue(options.contextJson), MAX_SINGLE_CONTEXT_CHARS)
+        ? redactContextJson(options.contextJson)
         : serializeContext(options.context);
 
     const record: LogRecord = {
@@ -352,7 +352,7 @@ export class OfflineLogger {
 
   /**
    * Builds a timestamped AI-friendly `.zip` diagnostic bundle using `fflate.zipSync`:
-   * - `summary.md` (environment, sanitized runtime state, error/warn summary, recent user actions)
+   * - `SUMMARY.md` (environment, first and recurring failures, lifecycle timeline)
    * - `events.jsonl` (structured NDJSON frontend log stream)
    * - `logs/frontend.log` (+ `logs/engine.log`, `logs/render.log`, `logs/mcu.log`, `logs/desktop.log` when attached)
    * - `state/environment.json`, `state/runtime-state.json`, `state/asset-cache.json`
@@ -363,10 +363,12 @@ export class OfflineLogger {
   ): Promise<DiagnosticExportResult> {
     await this.flush();
     const nowMs = this.now();
-    const [rawRecords, stats] = await Promise.all([
-      this.store.getAllOrdered(),
-      this.store.getStats(this.policy.maxBytes, this.policy.retentionDays, this.policy.level),
-    ]);
+    const env = this.getEnvironment();
+    const samples = this.samples.snapshot();
+    const labels = this.getPrivateLabels?.();
+    const { records, stats, source } = await this.store.snapshot(
+      this.policy.maxBytes, this.policy.retentionDays, this.policy.level,
+    );
 
     let assetCache: DiagnosticCache;
     if (options.assetCacheSummary) {
@@ -393,9 +395,8 @@ export class OfflineLogger {
     }
 
     return buildDiagnosticBundle({
-      records: rawRecords, stats, samples: this.samples.snapshot(), env: this.env,
-      labels: this.getPrivateLabels?.(), cache: assetCache, runtimeState: rawRuntimeState,
-      engine: localEngineLogs, nowMs, autoDownload: options.autoDownload,
+      records, stats, source, samples, env, labels, cache: assetCache, runtimeState: rawRuntimeState,
+      engine: localEngineLogs, engineStatus: options.engineStatus, nowMs, autoDownload: options.autoDownload,
     });
   }
 

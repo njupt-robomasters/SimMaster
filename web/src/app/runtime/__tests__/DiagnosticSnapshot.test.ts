@@ -1,11 +1,14 @@
 import { createHash } from 'node:crypto';
 import { strFromU8, unzipSync } from 'fflate';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AssetManager } from '@/assets';
 import { ASSET_CACHE_SCHEMA_VERSION, type CachedAssetRecord } from '@/assets/assetDb';
 import { offlineLogger } from '@/logging';
-import type { UnifiedMultiplayerManager } from '@/net';
+import { LocalEngineClient, type UnifiedMultiplayerManager } from '@/net';
+import { useAppStore } from '@/store';
 import { bindDiagnosticSources } from '../DiagnosticSources';
+import { EngineContext } from '../EngineContext';
+import { EngineDiagnostics } from '../EngineDiagnostics';
 
 function store() {
   const payload = 'cache';
@@ -61,7 +64,7 @@ async function capture() {
   const cache = JSON.parse(strFromU8(zip['state/asset-cache.json']));
   const environment = JSON.parse(strFromU8(zip['state/environment.json']));
   expect(cache.sampledAtIso).toBe(environment.sampledAtIso);
-  return { cache, environment, summary: strFromU8(zip['summary.md']) };
+  return { cache, environment, summary: strFromU8(zip['SUMMARY.md']) };
 }
 
 describe('diagnostic asset snapshot', () => {
@@ -110,4 +113,40 @@ describe('diagnostic asset snapshot', () => {
       manager.dispose();
     }
   });
+});
+
+describe('diagnostic engine capture', () => {
+  it.each(['disconnected', 'paired', 'timeout', 'failed'])(
+    'keeps frontend diagnostics and identifies %s without exposing the transport error',
+    async status => {
+      const engine = new LocalEngineClient();
+      const diagnostics = new EngineDiagnostics(new EngineContext({ localEngine: engine }));
+      const previous = useAppStore.getState();
+      const attempted = status === 'timeout' || status === 'failed';
+      try {
+        vi.spyOn(engine, 'isConnected').mockReturnValue(status !== 'disconnected');
+        vi.spyOn(engine, 'isPaired').mockReturnValue(status === 'paired');
+        const reason = status === 'timeout' ? 'request timed out' : 'request closed';
+        const request = vi.spyOn(engine, 'requestLogsBundle').mockRejectedValue(new Error(reason + ' private-value'));
+        const exported = vi.spyOn(offlineLogger, 'exportDiagnosticBundle');
+        const toast = vi.fn(() => 'logs:export');
+        useAppStore.setState({ pushToast: toast });
+        const result = await diagnostics.exportDiagnosticLogs({ autoDownload: false });
+        expect(request).toHaveBeenCalledTimes(attempted ? 1 : 0);
+        expect(result?.files).toContain('SUMMARY.md');
+        expect(result?.files).not.toContain('logs/engine.log');
+        const bundle = await exported.mock.results[0].value;
+        const zip = unzipSync(bundle.zipBytes);
+        expect(JSON.parse(strFromU8(zip['state/environment.json'])).nativeCapture.status).toBe(status);
+        expect(strFromU8(zip['SUMMARY.md'])).toContain('**Local Engine Logs** ' + status);
+        for (const content of Object.values(zip)) expect(strFromU8(content)).not.toContain('private-value');
+        expect(toast).toHaveBeenCalledWith(
+          attempted ? 'warning' : 'success', expect.any(String), 3600, 'logs:export',
+        );
+      } finally {
+        vi.restoreAllMocks();
+        useAppStore.setState(previous, true);
+      }
+    },
+  );
 });

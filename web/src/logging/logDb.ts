@@ -82,6 +82,8 @@ export interface PruneResult {
   newestTimestampMs: number | null;
 }
 
+export type LogReadSource = 'indexeddb' | 'memory' | 'mixed' | 'read-error';
+
 /**
  * IndexedDB rolling log store (`simmaster-logs`, schema v1, object store `records`, index `timestampMs`)
  * with automatic silent rebuild on schema mismatch/corrupted open and an in-memory ring-buffer fallback.
@@ -261,28 +263,30 @@ export class LogStore {
   }
 
   async getAllOrdered(): Promise<LogRecord[]> {
-    await this.init();
-    if (!this.db) {
-      return [...this.memRecords].sort(
-        (a, b) => a.timestampMs - b.timestampMs || (a.id ?? 0) - (b.id ?? 0),
-      );
-    }
+    return (await this.readOrdered()).records;
+  }
 
-    try {
-      const dbRecords = await new Promise<LogRecord[]>((resolve, reject) => {
-        const tx = this.db!.transaction(STORE_RECORDS, 'readonly');
-        const req = tx.objectStore(STORE_RECORDS).getAll();
-        req.onsuccess = () => resolve((req.result as LogRecord[]) ?? []);
-        req.onerror = () => reject(req.error);
-        tx.onabort = () => reject(tx.error ?? new Error('Log IDB read aborted'));
-      });
-      const combined = this.memRecords.length > 0 ? dbRecords.concat(this.memRecords) : dbRecords;
-      return combined.sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0) || (a.id ?? 0) - (b.id ?? 0));
-    } catch {
-      return [...this.memRecords].sort(
-        (a, b) => (a.timestampMs || 0) - (b.timestampMs || 0) || (a.id ?? 0) - (b.id ?? 0),
-      );
+  async readOrdered(): Promise<{ records: LogRecord[]; source: LogReadSource }> {
+    await this.init();
+    let source: LogReadSource = 'memory';
+    let records: LogRecord[] = [];
+    if (this.db) {
+      try {
+        records = await new Promise<LogRecord[]>((resolve, reject) => {
+          const tx = this.db!.transaction(STORE_RECORDS, 'readonly');
+          const req = tx.objectStore(STORE_RECORDS).getAll();
+          req.onsuccess = () => resolve((req.result as LogRecord[]) ?? []);
+          req.onerror = () => reject(req.error);
+          tx.onabort = () => reject(tx.error ?? new Error('Log IDB read aborted'));
+        });
+        source = this.memRecords.length ? 'mixed' : 'indexeddb';
+      } catch {
+        source = 'read-error';
+      }
     }
+    if (this.memRecords.length) records = records.concat(this.memRecords);
+    records.sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0) || (a.id ?? 0) - (b.id ?? 0));
+    return { records, source };
   }
 
   async prune(maxBytes: number, retentionDays: number, nowMs = Date.now()): Promise<PruneResult> {
@@ -387,20 +391,30 @@ export class LogStore {
     retentionDays: number,
     currentLevel: LogLevel,
   ): Promise<LogStorageStats> {
-    const all = await this.getAllOrdered();
+    return (await this.snapshot(maxBytes, retentionDays, currentLevel)).stats;
+  }
+
+  /** Events and the storage figures in a ZIP must describe exactly the same read. */
+  async snapshot(
+    maxBytes: number,
+    retentionDays: number,
+    currentLevel: LogLevel,
+  ): Promise<{ records: LogRecord[]; stats: LogStorageStats; source: LogReadSource }> {
+    const { records, source } = await this.readOrdered();
     let estimatedBytes = 0;
-    for (const rec of all) {
+    for (const rec of records) {
       estimatedBytes += estimateLogRecordBytes(rec);
     }
-    return {
-      totalRecords: all.length,
+    const stats = {
+      totalRecords: records.length,
       estimatedBytes,
       maxBytes,
       retentionDays,
-      oldestTimestampMs: all.length > 0 ? all[0].timestampMs : null,
-      newestTimestampMs: all.length > 0 ? all[all.length - 1].timestampMs : null,
+      oldestTimestampMs: records[0]?.timestampMs ?? null,
+      newestTimestampMs: records.at(-1)?.timestampMs ?? null,
       currentLevel,
     };
+    return { records, stats, source };
   }
 
   async clear(): Promise<void> {

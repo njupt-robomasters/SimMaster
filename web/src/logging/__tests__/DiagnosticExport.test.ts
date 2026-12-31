@@ -15,7 +15,7 @@ async function exportZip(logger: OfflineLogger) {
     env: JSON.parse(strFromU8(zip['state/environment.json'])),
     cache: JSON.parse(strFromU8(zip['state/asset-cache.json'])),
     samples: JSON.parse(strFromU8(zip['state/samples.json'])),
-    summary: strFromU8(zip['summary.md']),
+    summary: strFromU8(zip['SUMMARY.md']),
   };
 }
 
@@ -71,7 +71,7 @@ describe('diagnostic exports', () => {
     for (const alias of [labels.roomCode, labels.displayName, labels.uid]) {
       expect(events.at(-2).msg).toContain(alias);
       expect(strFromU8(zip['logs/desktop.log'])).toContain(alias);
-      expect(strFromU8(zip['summary.md'])).toContain(alias);
+      expect(strFromU8(zip['SUMMARY.md'])).toContain(alias);
     }
     logger.dispose();
   });

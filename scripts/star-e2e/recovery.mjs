@@ -38,14 +38,21 @@ export async function checkDiagnostics(ctx, code, password) {
   } while (!file && Date.now() < end);
   assert.ok(file, 'Expected a diagnostic ZIP');
   const zip = unzipSync(await readFile(join(ctx.dir, file)));
+  assert.ok(zip['SUMMARY.md']?.length, 'Missing diagnostic summary');
+  const summary = strFromU8(zip['SUMMARY.md']);
+  assert.match(summary, /WebGPU|WebGL/i);
+  assert.match(summary, /MQTT|ICE/i);
   const events = strFromU8(zip['events.jsonl']).trim().split('\n').map(line => JSON.parse(line));
   const net = events.filter(e => e.cat === 'NET');
   const trace = JSON.stringify(net);
   for (const key of [/MQTT/i, /JOIN/i, /lan/i, /reclaim/i]) assert.ok(key.test(trace), 'Missing NET event ' + key);
   assert.ok(strFromU8(zip['logs/frontend.log']).includes('[NET]'));
   const hash = createHash('sha256').update(code + ':' + password).digest('hex');
-  for (const secret of [password, hash, 'PRIVATE KEY', 'a=ice-pwd:', ...ctx.players.map(p => p.uid)]) {
-    assert.ok(!trace.includes(secret), 'Sensitive data in NET event');
+  for (const [name, bytes] of Object.entries(zip)) {
+    const text = strFromU8(bytes);
+    for (const secret of [password, hash, 'PRIVATE KEY', 'a=ice-pwd:', ...ctx.players.map(p => p.uid)]) {
+      assert.ok(!name.includes(secret) && !text.includes(secret), 'Sensitive data in diagnostic ZIP entry ' + name);
+    }
   }
   ctx.record('networkDiagnostics', { file, events: net.length });
 }
