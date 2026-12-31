@@ -24,7 +24,7 @@ public:
     std::atomic<bool> exit{false};
     Http(const Options &opts, Log &log, Session &session, Lan &lan, Strings addresses = {}, string secret = {});
     ~Http();
-    void start(int requested);
+    void start(int first, int last);
 };
 
 class Lan {
@@ -43,5 +43,4 @@ public:
     Json info(string_view grant);
     void configure(bool enabled, int port, const Assets::Authorize &check = {});
 };
-bool trustedOrigin(string origin, const Options &opts, bool validateOnly = false);
 } // namespace sm

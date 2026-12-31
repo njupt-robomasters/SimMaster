@@ -27,6 +27,9 @@ for (const [label, paths, expected] of [
   ['MCU tooling', ['scripts/build-qemu.mjs'], ['mcu', 'packages']],
   ['protocol', ['proto/pose.proto'], ['web', 'engine', 'preview']],
   ['desktop', ['desktop/src/main.cjs'], ['web', 'packages']],
+  ['native CLI checks', ['scripts/__tests__/engine-cli.test.mjs'], ['web', 'engine']],
+  ['Windows stamp', ['scripts/stamp-pe.mjs'], ['web', 'packages']],
+  ['shared ZIP', ['scripts/package-zip.mjs'], ['web', 'packages', 'preview']],
   ['Engine ZIP cold start', ['scripts/verify-engine-package.mjs'], ['web', 'packages']],
   ['macOS runtime extraction', ['scripts/portable-dmg.mjs'], ['web', 'engine', 'packages']],
   ['desktop tests', ['desktop/test/cpu.test.cjs'], ['web']],
@@ -49,6 +52,7 @@ test('resolve package dependencies separately from the changed scopes', () => {
     ['web', 'engine', 'render', 'packages', 'preview', 'comment']);
   assert.deepEqual(plan('web/main.ts', 'push'), ['web', 'preview']);
   assert.deepEqual(plan('scripts/engine-contract.mjs'), ['web', 'engine']);
+  assert.deepEqual(plan('examples/engine/run.mjs'), ['web']);
   assert.deepEqual(plan('scripts/verify-engine-package.mjs'), ['web', 'engine', 'render', 'packages', 'comment']);
   assert.deepEqual(plan('backend/render/main.cpp'), ['web', 'engine', 'render', 'packages', 'comment']);
   assert.deepEqual(plan('backend/render/main.cpp', 'pull_request', { sameRepo: false }), ['render']);

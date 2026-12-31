@@ -1,4 +1,5 @@
 #include "system.hpp"
+#include <cerrno>
 #ifdef _WIN32
 #include <winsock2.h>
 #include <windows.h>
@@ -70,23 +71,24 @@ Strings arguments(int argc, char **argv) {
     return {argv + 1, argv + argc};
 #endif
 }
-fs::path executableDir() {
+fs::path executablePath() {
 #ifdef _WIN32
     std::wstring path(32768, L'\0');
     const auto n = GetModuleFileNameW(nullptr, path.data(), DWORD(path.size()));
     if (!n || n == path.size()) throw std::runtime_error("Invalid executable path");
     path.resize(n);
-    return fs::path(path).parent_path();
+    return fs::path(path);
 #elif defined(__APPLE__)
     uint32_t n = 0;
     _NSGetExecutablePath(nullptr, &n);
     string path(n, '\0');
     if (_NSGetExecutablePath(path.data(), &n)) throw std::runtime_error("Invalid executable path");
-    return fs::canonical(path.c_str()).parent_path();
+    return fs::canonical(path.c_str());
 #else
-    return fs::read_symlink("/proc/self/exe").parent_path();
+    return fs::read_symlink("/proc/self/exe");
 #endif
 }
+fs::path executableDir() { return executablePath().parent_path(); }
 string randomToken(size_t length) {
     Bytes bytes(length);
 #ifdef _WIN32
@@ -123,13 +125,13 @@ std::array<uint8_t, 20> sha1(View bytes) {
 #endif
     return result;
 }
-Strings lanAddresses() {
+Strings lanAddresses(const LanScope &scope) {
     std::set<string> addresses;
     auto append = [&](const sockaddr *addr) {
         if (!addr || addr->sa_family != AF_INET) return;
         auto ip = reinterpret_cast<const sockaddr_in *>(addr)->sin_addr;
         const auto host = ntohl(ip.s_addr);
-        if (!host || (host >> 24) == 127) return;
+        if (!host || (host >> 24) == 127 || !scope.contains(host)) return;
         addresses.insert(to_string(host >> 24) + "." + to_string((host >> 16) & 255) + "." +
                          to_string((host >> 8) & 255) + "." + to_string(host & 255));
     };
@@ -175,14 +177,18 @@ FileLock::FileLock(const fs::path &file) {
 #ifdef _WIN32
     handle = reinterpret_cast<intptr_t>(CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
                                                    FILE_FLAG_DELETE_ON_CLOSE, nullptr));
+    const bool busy = handle == -1 && GetLastError() == ERROR_SHARING_VIOLATION;
 #else
+    bool busy = false;
     handle = open(file.c_str(), O_CLOEXEC | O_CREAT | O_WRONLY | O_NOFOLLOW, 0600);
     if (handle != -1 && flock(int(handle), LOCK_EX | LOCK_NB) != 0) {
+        busy = errno == EWOULDBLOCK || errno == EAGAIN;
         close(int(handle));
         handle = -1;
     }
 #endif
-    if (handle == -1) throw std::runtime_error("Already running or directory is not writable: " + utf8(file.parent_path()));
+    if (busy) throw FileBusy("Already running: " + utf8(file.parent_path()));
+    if (handle == -1) throw std::runtime_error("Directory is not writable: " + utf8(file.parent_path()));
 }
 FileLock::~FileLock() {
 #ifdef _WIN32
