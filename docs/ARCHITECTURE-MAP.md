@@ -61,13 +61,15 @@ markmap:
 ## 3. 无头本地引擎 (`backend/engine/`)
 
 - [C++20 Engine](../backend/engine/MODULE.md) 由 CMake 与 Ninja 构建。`common/` 提供进程间映射、单调计时和版本生成。
-- `server/` 的 CivetWeb 宿主在本机 `127.0.0.1:18740..18744` 工作。桌面使用随机端口与私有凭据。显式启用 LAN 时独立生成配对口令。
+- [独立引擎](engine-cli.md) 的 `cli/` 处理启动、用户级协议注册、配置、外设自检与挂载命令。双击登记当前路径并打开网页，网页只在用户请求时通过 `simmaster-engine://launch` 唤起。
+- `server/` 的 CivetWeb 宿主默认监听 `127.0.0.1:18740..18744`，支持自定义端口和范围。桌面使用随机回环端口与私有凭据。显式开启局域网调试时，按本机网卡或网段筛选地址并独立配对。
+  - [无界面示例](../examples/engine/) 通过 `/v1/session`、`/ws`、`/render` 演示外部裁判快照、QEMU HIL 和原生图像回读。
   - 仅主控可修改状态。`control.takeover` 交接时撤销旧资产凭据和渲染票据，返回新快照。各连接独立订阅 100 Hz 示波器。
   - `core/` 校验板卡与战车包。主控按 SHA-256 上传缺失文件，物理与渲染共用已提交的资产视图。
 - `mcu/` 和 `physics/` 每 1 ms 并行派发 Wire v7 时间片，仲裁 CAN，调用 MuJoCo 3.17.0 C API，推进 UART、VT13、裁判串口和电源。WS 同步遥测，Electron 可读 SMP1 双槽位姿。
   - `boards/*.board.json` 描述芯片、存储、总线和 IRQ。`ecu.json` 绑定设备。每板一个 [QEMU 9.2.4 ARM TCG](../backend/qemu-mcu/MODULE.md) 进程。
   - `openocd/` 对接虚拟 SWD，提供 GDB `:3333`、FastTcl `:6666`。`EngineCapabilities` 按实际可用文件报告能力。
-- `sensors/` 以 USB/IP 1.1.1 接入海康 U3V、UVC 1.1 和 CDC。Windows 自动反连 WSL2，Linux 直接挂本机内核。
+- `sensors/` 以 USB/IP 1.1.1 接入海康 U3V、UVC 1.1 和 CDC。引擎内置挂载管理。Windows 自动反连 WSL2，Linux 直接挂本机内核。
   - 设备开流才采集。原生副相机经共享内存交给引擎，Three.js 通过 `SMIC` 输入。图像和串口以采样到发完的时间计延迟。
   - MID-360 独立线程按物理位姿对场地几何批量发射射线，通过 Livox UDP 发送点云与 IMU。
 
@@ -87,15 +89,15 @@ markmap:
 - **双端统一 CLI**：`SimMaster.ps1` / `SimMaster.sh`
   - `setup <web|desktop|engine|all>`（纯 CLI 按需装工具链，无参打印引导）
   - `doctor`（工具链体检）、`build` / `test` / `ci`（按模块细分）、`web` / `desktop` / `package` / `clean`
-  - [`package engine`](./specs/MCU-DESKTOP.md#浏览器配合独立引擎) 复用原生构建，组装 `SimMaster-Engine-<ver>-<rid>.zip`，从中文空格目录冷启。包根放置 Engine 和 `openocd_proxy/`，`runtime/` 含 render、QEMU、MuJoCo、板卡与挂载脚本，运行数据默认写在包内 `user_data/`
+  - [`package engine`](./specs/MCU-DESKTOP.md#浏览器配合独立引擎) 复用原生构建，组装 `SimMaster-Engine-<ver>-<rid>.zip`，从中文空格目录冷启。包根放置 Engine 和 `openocd_proxy/`，`runtime/` 含 render、QEMU、MuJoCo、板卡与相机描述。macOS 另带 `SimMaster Engine.app`，运行数据默认写在包内 `user_data/`
 - `build qemu` 只编译 `arm-softmmu`。上游缓存在 `tools/cache/qemu/`，输出到 `build/qemu/<rid>/`，配套源码归档按成品指纹校验
 - [工具脚本](../scripts/MODULE.md) 通过 `native-toolchain.mjs` 统一发现编译器、生成器与编译缓存，`render-staging.mjs` 校验平台二进制与可执行权限。
 - [ci.yml](../.github/workflows/ci.yml) 接收面向 `master` 或 `refactor/**` 基线的 PR、`master` 推送和手动验证。普通分支推送不自动构建。`scripts/ci-path-filter.mjs` 先按路径划分 Web、Engine、render 和 MCU，再计算打包依赖。`CI Gate` 汇总所选任务。
 - [_build-web.yml](../.github/workflows/_build-web.yml) 从 `scripts/ci-check.mjs` 选择类型、构建与核心单测，将已测 Web 产物与版本戳共享给预览和打包。[_preview-web.yml](../.github/workflows/_preview-web.yml) 在 Web 变更时部署 Cloudflare Pages，同仓 PR 原地更新短哈希链接，合入后部署 Pages `canary` 分支并刷新 `canary.simmaster.app`。
 - [_build-native.yml](../.github/workflows/_build-native.yml) 默认按 `windows-x64`、`linux-x64` 构建、测试并按需打包，`macos-arm64` 仅在显式指定时启用（仓库变量 `INCLUDE_MACOS=true`、PR 标签 `include-macos` 或手动 `workflow_dispatch`）。PR 预览包按路径或本次修订已有的 `package-preview` 标签生成。合入的 Git 树与已验收的同仓 PR 一致且验收记录有效时，跳过重复打包。
 - [release.yml](../.github/workflows/release.yml) 仅由 `v*` 标签触发独立洁净全量构建。默认核对 Web 与 Windows/Linux 共 7 份 ZIP（设 `INCLUDE_MACOS=true` 时核对含 macOS 共 10 份）及 `SHA256SUMS.txt`，发布 GitHub Release 后从该版 Web ZIP 部署 Pages。
-  - Web 一份 `SimMaster-<ver>-web.zip`。
-  - 每个 RID 各三份 `SimMaster-<ver>-<rid>.zip`、`SimMaster-Engine-<ver>-<rid>.zip`、`SimMaster-<ver>-<rid>-qemu-source.zip`。两种应用的 QEMU 声明与配套源码指纹必须一致。
+  - Web 一份 `SimMaster-Web-<ver>.zip`。
+  - 每个 RID 各三份 `SimMaster-Desktop-<ver>-<rid>.zip`、`SimMaster-Engine-<ver>-<rid>.zip`、`SimMaster-QEMU-Source-<ver>-<rid>.zip`。两种应用的 QEMU 声明与配套源码指纹必须一致。
   - 归档使用 `ZIP_DEFLATED` 级别 6，音频原样存储。桌面包的 `resources/engine/` 与独立包逐文件比对，独立引擎在含中文与空格的解压路径冷启动验收。
 
 ## 7. 架构规范与远期 RFC (`docs/`)

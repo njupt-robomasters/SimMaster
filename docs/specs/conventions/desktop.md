@@ -31,11 +31,11 @@
 3. **官方图标、许可证布局、品牌大小写与语言包瘦身**
    - 全平台用户可见位置（PE `ProductName / FileDescription / OriginalFilename`、任务管理器、防火墙弹窗、窗口标题、任务栏、favicon）一律统一标准 **`SimMaster`**（绝不出现全小写 `simmaster.exe` 或 `SimMaster-Web`）。
    - `desktop/resources/icon.svg` 的白色闪电 S 配深灰渐变底、斜切纹理和透明圆角。导出 16/32/48/64/128/256 px `icon.ico` 和 512 px `icon.png`，用于桌面 PE 和 `BrowserWindow({ icon })`。网站独立使用黑色 `app-icon.png`。Electron 只保留简体中文、繁体中文和英语语言包。
-   - **桌面包布局**由 [desktop-layout.mjs](../../../scripts/desktop-layout.mjs) 定义。Windows 和 Linux 的资源目录为 `resources/`，macOS 为 `SimMaster.app/Contents/Resources/`。图标在资源目录下的 `app/icons/`，引擎整体放入 `engine/`，挂载脚本位于 `engine/runtime/scripts/usbip_attach.py`。
+   - **桌面包布局**由 [desktop-layout.mjs](../../../scripts/desktop-layout.mjs) 定义。Windows 和 Linux 的资源目录为 `resources/`，macOS 为 `SimMaster.app/Contents/Resources/`。图标在资源目录下的 `app/icons/`，引擎整体放入 `engine/`。外设挂载和自检随引擎编译。
    - 用户数据写在桌面启动文件同级 `user_data/`。macOS 使用 .app 外部同级目录，只读时用 `~/Library/Application Support/SimMaster/<发布版本>/`。更新与回滚均保留该目录。
    - **许可证** `LICENSE` 和 `THIRD-PARTY-LICENSES.md` 放在包根，macOS 桌面包放在上述资源目录。桌面包在同一位置保留 `licenses/electron-LICENSE.txt` 和 `licenses/chromium.html`。
    - **Magpie 风格 GitHub Releases 自动更新**：强制校验 `SHA256SUMS.txt`、备份中断安全回滚不误删、支持 Win32 带空格路径安全重启。
-   - [桌面打包](../../../scripts/package-desktop.mjs) 与 [独立引擎](../../../scripts/package-engine.mjs) 共用同一份 `engine/`。包根含 `SimMaster.Engine`、`openocd_proxy/` 及 `runtime/{boards,mujoco,render,qemu,scripts}/`。
+   - [桌面打包](../../../scripts/package-desktop.mjs) 与 [独立引擎](../../../scripts/package-engine.mjs) 共用同一份 `engine/`。包根含 `SimMaster.Engine`、`openocd_proxy/` 及 `runtime/{boards,mujoco,render,qemu}/`。macOS 保留同层 `SimMaster Engine.app`，供 Finder 启动和系统协议注册使用。
 
 ---
 
