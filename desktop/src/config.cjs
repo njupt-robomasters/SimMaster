@@ -4,13 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { LINUX_GPU_REEXEC_ENV, linuxPrimeEnv } = require('./linux-gpu.cjs');
 
-function defaultGpuPreference() {
-  return 'high-performance';
-}
-
 const DEFAULT_DESKTOP_CONFIG = {
   version: 1,
-  gpuPreference: defaultGpuPreference(),
   webGpuRecovery: null,
   windowBounds: { width: 1440, height: 900 },
 };
@@ -167,8 +162,7 @@ function parseDeepLinkUrl(rawUrl) {
 }
 
 /**
- * Strips one-shot deep-link URIs when relaunching Electron
- * (e.g., after changing GPU preference) so old actions do not replay.
+ * Strip one-shot deep links so updating Electron never replays an action.
  */
 function buildRelaunchArgs(argv) {
   if (!Array.isArray(argv)) return [];
@@ -191,44 +185,21 @@ function parseEngineListeningPort(line) {
   return Number.isInteger(port) && port > 0 && port <= 65535 ? port : null;
 }
 
-function normalizeGpuPreference(value, platform = process.platform) {
-  if (value === 'high-performance' || value === 'low-power' || value === 'auto') {
-    return value;
-  }
-  return defaultGpuPreference(platform);
-}
-
-function buildGpuChromiumSwitches(gpuPreference) {
-  const pref = normalizeGpuPreference(gpuPreference);
-  if (pref === 'high-performance') {
-    return ['force_high_performance_gpu'];
-  }
-  if (pref === 'low-power') {
-    return ['force_low_power_gpu'];
-  }
-  return [];
-}
-
-function buildGpuEnv(gpuPreference, platform = process.platform, linuxGpu) {
-  const pref = normalizeGpuPreference(gpuPreference, platform);
-  if (platform === 'linux') {
-    return pref === 'high-performance' ? linuxPrimeEnv(linuxGpu) : {};
-  }
-  const env = {};
+function buildGpuEnv(platform = process.platform, linuxGpu) {
+  if (platform === 'linux') return linuxPrimeEnv(linuxGpu);
   if (platform === 'win32') {
-    if (pref === 'high-performance') {
-      env.SHIM_MCCOMPAT = '0x800000001';
-      env.DXGI_GPU_PREFERENCE = 'high-performance';
-    } else if (pref === 'low-power') {
-      env.DXGI_GPU_PREFERENCE = 'minimum-power';
-    }
+    return { SHIM_MCCOMPAT: '0x800000001', DXGI_GPU_PREFERENCE: 'high-performance' };
   }
-  return env;
+  return {};
 }
 
-function applyGpuEnv(targetEnv, gpuPreference, platform = process.platform, linuxGpu) {
-  for (const key of MANAGED_GPU_ENV_KEYS) delete targetEnv[key];
-  const applied = buildGpuEnv(gpuPreference, platform, linuxGpu);
+function clearGpuEnv(env) {
+  for (const key of MANAGED_GPU_ENV_KEYS) delete env[key];
+}
+
+function applyGpuEnv(targetEnv, platform = process.platform, linuxGpu) {
+  clearGpuEnv(targetEnv);
+  const applied = buildGpuEnv(platform, linuxGpu);
   Object.assign(targetEnv, applied);
   return applied;
 }
@@ -236,7 +207,7 @@ function applyGpuEnv(targetEnv, gpuPreference, platform = process.platform, linu
 // Native render selects its own hardware by LUID, UUID or registry ID.
 function engineEnvironment(source) {
   const env = { ...source };
-  applyGpuEnv(env, 'auto');
+  clearGpuEnv(env);
   delete env[LINUX_GPU_REEXEC_ENV];
   return env;
 }
@@ -245,13 +216,12 @@ function getConfigFilePath(configDir) {
   return path.join(configDir, 'desktop-config.json');
 }
 
-function loadDesktopConfig(configDir, platform = process.platform) {
+function loadDesktopConfig(configDir) {
   const filePath = getConfigFilePath(configDir);
   try {
     const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     return {
       version: 1,
-      gpuPreference: defaultGpuPreference(),
       webGpuRecovery: ['gpu-crash', 'renderer-crash', 'interrupted'].includes(raw.webGpuRecovery)
         ? raw.webGpuRecovery : null,
       windowBounds: {
@@ -268,7 +238,6 @@ function loadDesktopConfig(configDir, platform = process.platform) {
   } catch {
     return {
       ...DEFAULT_DESKTOP_CONFIG,
-      gpuPreference: defaultGpuPreference(platform),
       windowBounds: { ...DEFAULT_DESKTOP_CONFIG.windowBounds },
     };
   }
@@ -325,8 +294,6 @@ module.exports = {
   parseDeepLinkUrl,
   buildRelaunchArgs,
   parseEngineListeningPort,
-  normalizeGpuPreference,
-  buildGpuChromiumSwitches,
   buildGpuEnv,
   applyGpuEnv,
   engineEnvironment,

@@ -321,7 +321,7 @@ describe('GPU controls in the quick graphics panel', () => {
     const source = id === 'three-webgl2' ? 'WEBGL_debug_renderer_info' : 'GPUDevice.adapterInfo';
     const container = mount(<QuickGraphicsPopover
       onClose={() => {}} defaultQualityDetailsOpen
-      renderStatsOverride={makeStats({ backendId: id, gpuName: 'Apple M4', gpuSource: source })}
+      renderStatsOverride={makeStats({ backendId: id, gpuName: 'Apple M4' })}
     />, 'en-US');
     await act(async () => Promise.resolve());
     const web = container.querySelector('[data-web-gpu-section]')!;

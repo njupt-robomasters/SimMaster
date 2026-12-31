@@ -123,13 +123,7 @@ contextBridge.exposeInMainWorld('simmasterDesktop', {
   getSystemUsername: () => ipcRenderer.invoke('simmaster:getSystemUsername'),
 
   webGpuRecovery: browserGpu?.recovery ?? null,
-  appliedGpuPreference: browserGpu?.appliedPreference,
   webGpuAttempt: (action, id) => ipcRenderer.sendSync('simmaster:webgpu-attempt', action, id),
-  getGpuPreference: () => ipcRenderer.invoke('simmaster:get-gpu-preference'),
-  saveGpuPreference: (gpuPreference) =>
-    ipcRenderer.invoke('simmaster:set-gpu-preference', { gpuPreference, relaunch: false }),
-  setGpuPreferenceAndRestart: (gpuPreference) =>
-    ipcRenderer.invoke('simmaster:set-gpu-preference', { gpuPreference, relaunch: true }),
 
   hasDirectRenderShm: true,
   openDirectRenderShm,

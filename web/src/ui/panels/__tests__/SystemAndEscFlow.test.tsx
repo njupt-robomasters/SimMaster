@@ -11,7 +11,6 @@ import { offlineLogger } from '@/logging';
 import { WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
 import { ArenaViewportController } from '@/app/ArenaViewportController';
-import { DEFAULT_DESKTOP_RELEASES_URL } from '@/app/desktopHandoff';
 import { GlobalTopChromeView } from '@/ui/arena/GlobalTopChromeView';
 import { HudRoomPanel } from '@/ui/arena/HudRoomPanel';
 import { PlayerSettingsPanelView } from '@/ui/arena/PlayerSettingsPanelView';
@@ -1791,7 +1790,6 @@ describe('Wave-5 Pre-Experience P0/P1 Interaction Regressions', () => {
       hasWebGpu: () => true,
       isSecureContext: () => true,
       getPlatformLabel: () => 'electron-win32',
-      queryGpuInfo: () => Promise.resolve(null),
       subscribeDeepLinks: () => () => {},
       getBridge: () => ({
         isElectron: true,
@@ -1952,7 +1950,6 @@ describe('Desktop native render UX & Layout Regression Fixes (WT-18)', () => {
       isSecureContext: () => true,
       getPlatformLabel: () => 'electron-win32',
       subscribeDeepLinks: () => null,
-      queryGpuInfo: () => Promise.resolve(null),
       getBridge: () => ({
         isElectron: true,
         getEngineEndpoint: () => Promise.resolve({ port: 18740, ready: true }),

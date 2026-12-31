@@ -1,4 +1,3 @@
-import type { GpuPreference } from '@/contracts';
 import type { SimMasterDesktopBridge } from '@/contracts/DesktopBridge';
 import { useAppStore } from '@/store';
 
@@ -104,7 +103,7 @@ export function togglePlatformFullscreen(): void {
 
 /**
  * Unified adapter encapsulating Electron desktop shell capabilities, fullscreen toggling,
- * desktop GPU power preferences and deep-link subscriptions.
+ * and deep-link subscriptions.
  */
 export class PlatformShellAdapter {
   private readonly bridgeResolver: () => SimMasterDesktopBridge | undefined;
@@ -173,21 +172,6 @@ export class PlatformShellAdapter {
       return;
     }
     togglePlatformFullscreen();
-  }
-
-  async queryGpuInfo() {
-    const bridge = this.bridgeResolver();
-    return bridge?.isElectron ? bridge.getGpuPreference?.() ?? null : null;
-  }
-
-  async saveGpuPreference(preference: GpuPreference) {
-    const bridge = this.bridgeResolver();
-    return bridge?.isElectron ? bridge.saveGpuPreference?.(preference) ?? null : null;
-  }
-
-  async setGpuPreferenceAndRestart(preference: GpuPreference) {
-    const bridge = this.bridgeResolver();
-    return bridge?.isElectron ? bridge.setGpuPreferenceAndRestart?.(preference) ?? null : null;
   }
 
   subscribeDeepLinks(cb: (payload: DesktopDeepLinkPayload) => void): (() => void) | null {

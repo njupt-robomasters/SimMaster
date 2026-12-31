@@ -263,8 +263,6 @@ export function ArenaViewport({ blockingSplash = false, assetProgressVisible = f
       }
       if (action === 'upright-robot' && st.lobbyRules.allowRobotUpright) {
         useAppStore.getState().pushToast('success', '战车已扶正', 2200, 'player:upright');
-      } else if (action === 'return-to-spawn' && st.lobbyRules.allowReturnToSpawn) {
-        useAppStore.getState().pushToast('info', '已返回出生点', 2200, 'player:return-spawn');
       }
     },
     [],

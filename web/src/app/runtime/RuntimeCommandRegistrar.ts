@@ -186,11 +186,7 @@ function buildEngineAndHardwareCommands(
     openDesktopManualDownload: (url) => deps.engineBridge.openManualDownload(url),
     requestControlTakeover: () => deps.engineBridge.requestControlTakeover(),
     switchRenderBackend: (backendId) => deps.engineBridge.switchRenderBackend(backendId),
-    applyRenderQuality: (quality) => {
-      deps.session.setRenderQuality(quality);
-      deps.engineBridge.applyGpuPreference(quality);
-    },
-    restartDesktopForGpuChange: () => deps.engineBridge.restartDesktopForGpuChange(),
+    applyRenderQuality: (quality) => deps.session.setRenderQuality(quality),
     toggleMcuGdb: (boardId, enabled) => deps.engineBridge.toggleMcuGdb(boardId, enabled),
     restartMcuBoard: (boardId) => deps.engineBridge.restartMcuBoard(boardId),
     updateSensorsConfig: (patch) => deps.engineBridge.updateSensorsConfig(patch),

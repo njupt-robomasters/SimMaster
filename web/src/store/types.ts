@@ -4,7 +4,6 @@ import type {
   CameraMode,
   ControlSource,
   EngineCapabilities,
-  GpuPreference,
   HostMigrationSnapshot,
   KeyBindingsConfig,
   LobbyRules,
@@ -47,11 +46,6 @@ export type {
   PersistedSessionSnapshot,
   PersistedSessionState,
 };
-
-export interface PendingGpuRestartState {
-  gpuPreference: GpuPreference;
-  restarting: boolean;
-}
 
 export type DesktopUpdateMode = 'desktop-release' | 'web-desktop-outdated';
 
@@ -232,7 +226,6 @@ export interface AppCommandBus {
   requestControlTakeover?: () => Promise<void> | void;
   switchRenderBackend?: (backendId: RenderBackendId) => Promise<void> | void;
   applyRenderQuality?: (quality: RenderQualityConfig) => void;
-  restartDesktopForGpuChange?: () => Promise<void> | void;
   previewArena?: (arenaId: ArenaId, venueId: VenueId) => Promise<void> | void;
   getMinimapUrl?: (arenaId: ArenaId) => Promise<string | null>;
   startSoloSession?: (params: {

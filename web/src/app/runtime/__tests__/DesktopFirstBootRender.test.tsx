@@ -540,7 +540,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     expect(renderOpt).toBeDefined();
     expect(renderOpt?.disabled).toBe(false);
     expect(renderOpt?.requiresDesktopClient).toBe(false);
-    expect(renderOpt?.title).toContain('桌面端引擎连接中');
+    expect(renderOpt?.title).toContain('本地引擎连接中');
 
     const switchBackendSpy = vi.fn();
     useAppStore.getState().patchCapabilities(coldElectronCaps);
@@ -558,14 +558,14 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     });
 
     expect(hostEl.querySelector('[data-electron-engine-connecting]')?.textContent).toContain(
-      '桌面端引擎连接中',
+      '本地引擎连接中',
     );
     const renderBtn = Array.from(hostEl.querySelectorAll('button[role="tab"]')).find(
       (b) => b.textContent?.trim() === '光追渲染器',
     ) as HTMLButtonElement | undefined;
     expect(renderBtn).toBeDefined();
     expect(renderBtn!.disabled).toBe(false);
-    expect(hostEl.textContent).not.toContain('需安装本地桌面客户端');
+    expect(hostEl.textContent).not.toContain('需要本地引擎');
 
     act(() => {
       renderBtn!.click();
@@ -573,7 +573,7 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     expect(switchBackendSpy).toHaveBeenCalledWith('render-shm');
   });
 
-  it('6) SimMasterRuntime starts probeSilently right after bind() (in parallel with startup asset orchestration) and full-reload-updated in Electron preserves GPU preference/adapter without triggering saveGpuPreference or pendingGpuRestart', async () => {
+  it('6) SimMasterRuntime starts probeSilently right after bind() (in parallel with startup asset orchestration) and full-reload-updated in Electron preserves the native adapter ID', async () => {
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
     // Seed an older desktop build stamp so SimMasterRuntime enters `full-reload-updated`
     saveBuildStamp({
@@ -608,7 +608,6 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
     });
 
     useAppStore.getState().patchRenderQuality({ selectedAdapterId: 'dxgi:9007199254740993' });
-    const saveGpuPreference = vi.fn(async () => ({ ok: true, relaunching: false }));
     const getEngineEndpoint = vi.fn(async () => ({
       port: 18740,
       running: true,
@@ -627,11 +626,6 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
         ({
           isElectron: true,
           platform: 'win32',
-          getGpuPreference: vi.fn(async () => ({
-            currentPreference: 'low-power',
-            appliedPreference: 'low-power',
-          })),
-          saveGpuPreference,
           getEngineEndpoint,
           onEngineEndpoint: vi.fn(() => () => {}),
           notifyRendererReady: vi.fn(),
@@ -669,12 +663,8 @@ describe('Desktop first-boot native render cold-boot fixes', () => {
 
     const st = useAppStore.getState();
     expect(st.bootDecision?.mode).toBe('full-reload-updated');
-    // Electron GPU config MUST be preserved — NEVER overwritten with adapter=auto or bogus restart banner!
-    expect(st.renderQuality.gpuPreference).toBe('low-power');
     expect(st.renderQuality.selectedAdapterId).toBe('dxgi:9007199254740993');
     expect(readUserPreferences().renderQuality?.selectedAdapterId).toBe('dxgi:9007199254740993');
-    expect(saveGpuPreference).not.toHaveBeenCalled();
-    expect(st.pendingGpuRestart).toBeNull();
     expect(
       st.toastNotifications.some((t) => t.message.includes('立即重启生效') || t.message.includes('已保存显卡偏好')),
     ).toBe(false);

@@ -8,6 +8,7 @@
 - `WebRtcLobbyDirectory.ts` 与 `transport/DirectMqttLobbyClient.ts` 处理大厅预连、真实订阅确认、首轮查询和重连。房间目录独立于 TURN 和 WebRTC。
 - `WebRtcRoomTransport.ts` 与 `transport/DirectMqttSignalingTransport.ts` 承载房间信令和 4 条 DataChannel（`ch0-pose`..`ch3-control`）。
 - `transport/RoomSignaling.ts` 通过 `SignalingEnvelope.ts` 统一认证与去重，由 `MqttSignalingAdapter` 和 `NostrSignalingAdapter` 收发逻辑话题。
+- 房主通过可靠 Ch3 向已验成员定向轮换信令凭据。保持各条 DataChannel 与房规，公开房间目录只更新锁标。
 - `WebRtcPathDiagnosis.ts`：基于 `RTCPeerConnection.getStats()` 的路径诊断（`lan-direct`/`ipv6-direct`/`ipv4-stun`/`turn-relay`）。
 - `HostMigrationController.ts` 与 `migration/` 负责 Ch3 检查点、严格多数签票租约（`AuthorityLease`）、失联冻结与信令冲突证据（`RoomConnection`）、签名离房及回执（`RoomDeparture`）、原房主验签回归。
 - `multiplayer/`（`roomShareAndDirectory.ts`、`peerAuthProtocol.ts`、`multiplayerStateSync.ts`）& `sync/`（`ArenaMapCodec.ts`、`AuthoritativeRoomStore.ts`）：分享码与大厅融合、Ch3 身份鉴权、权威房间状态与赛场/席位线格式映射。

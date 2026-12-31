@@ -98,7 +98,7 @@ export class BroadcastChannelRoomTransport {
   private readonly callbacks: BroadcastChannelRoomCallbacks;
   private readonly localSelfId: string;
   private readonly topic: string;
-  private readonly authTag: string;
+  private authTag: string;
   private readonly channelName: string;
   private readonly peers = new Map<string, TrackedPeer>();
 
@@ -129,6 +129,11 @@ export class BroadcastChannelRoomTransport {
 
   get isActive(): boolean {
     return !this.closed && this.channel !== null;
+  }
+
+  rotatePassword(password: string): void {
+    this.options.password = password;
+    this.authTag = computeTopicAuthTag(this.topic, password);
   }
 
   hasPeer(peerId: string): boolean {

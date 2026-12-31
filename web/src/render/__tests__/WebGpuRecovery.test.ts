@@ -62,16 +62,6 @@ describe('WebGPU process recovery', () => {
     expect(webGpuAttempt).toHaveBeenLastCalledWith('begin', 1);
   });
 
-  it('uses the running desktop hint before hydration and never applies an unconfirmed change to another context', async () => {
-    const { contextPowerPreference } = await import('../WebGpuRecovery');
-    expect(contextPowerPreference('low-power')).toBe('low-power');
-    vi.stubGlobal('window', { simmasterDesktop: { isElectron: true, appliedGpuPreference: 'auto' } });
-    expect(contextPowerPreference('high-performance')).toBe('auto');
-    expect(contextPowerPreference('low-power')).toBe('auto');
-    vi.stubGlobal('window', { simmasterDesktop: { isElectron: true, appliedGpuPreference: 'low-power' } });
-    expect(contextPowerPreference('high-performance')).toBe('low-power');
-  });
-
   it('never starts a probe after a negative acknowledgement', async () => {
     vi.stubGlobal('window', { simmasterDesktop: { isElectron: true, webGpuAttempt: () => false } });
     const { beginWebGpuAttempt } = await import('../WebGpuRecovery');

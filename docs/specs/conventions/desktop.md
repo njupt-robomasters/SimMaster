@@ -26,7 +26,7 @@
    - `desktop/src/main.cjs` 必须注入 `--disable-features=UseEcoQoSForBackgroundProcess`、`--disable-renderer-backgrounding`、`--disable-background-timer-throttling`、`--disable-backgrounding-occluded-windows`，防止切窗口调单片机时渲染/WebRTC/定时器卡顿。
 2. **零拷贝原生共享内存桥、防冷启竞态与系统用户名预填**
    - `desktop/src/preload.cjs` 通过 `koffi` 直接零拷贝读取 `render` 64 B v2 双缓冲共享内存并由 `rAF` 驱动（绕开 14 MB Mojo IPC 瓶颈，1080p 预算拉满 60 FPS），读端带序列号前后核对与**显式内存屏障**（防 ARM64 撕裂读），撕裂帧直接丢弃。
-   - **冷启握手防卡死（WT-57）**：`LocalEngineClient` 握手失败立即退出 `handshaking` 态并支持重连，`onEngineEndpoint` 配合 `renderer-ready` 补发不丢包，新包保留 GPU 偏好与 MCU 冷启 35s 窗口。
+   - **冷启握手防卡死（WT-57）**：`LocalEngineClient` 握手失败立即退出 `handshaking` 态并支持重连，`onEngineEndpoint` 配合 `renderer-ready` 补发不丢包，新包保留原生显卡 ID与 MCU 冷启 35s 窗口。
    - 桌面端首次建档读取系统用户名（`os.userInfo().username`）作可编辑默认昵称。
 3. **官方图标、许可证布局、品牌大小写与语言包瘦身**
    - 全平台用户可见位置（PE `ProductName / FileDescription / OriginalFilename`、任务管理器、防火墙弹窗、窗口标题、任务栏、favicon）一律统一标准 **`SimMaster`**（绝不出现全小写 `simmaster.exe` 或 `SimMaster-Web`）。

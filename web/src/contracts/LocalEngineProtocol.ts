@@ -269,8 +269,6 @@ export interface SimPlayerActionPayload {
   action: string;
   amount?: number | null;
   robotId?: number | null;
-  spawnPosition?: Vec3Tuple | null;
-  spawnYawRad?: number | null;
 }
 
 export interface SimRefereeCommandPayload {

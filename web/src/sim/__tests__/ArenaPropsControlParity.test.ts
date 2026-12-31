@@ -181,7 +181,6 @@ describe('Arena Props 1:1 Native Parity — Locate Camera & All 5 Interactive Pr
         openDesktopDownload: () => {},
         requestControlTakeover: () => {},
         switchRenderBackend: () => {},
-        applyGpuPreference: () => {},
         toggleMcuGdb: () => {},
         restartMcuBoard: () => {},
         updateSensorsConfig: () => {},

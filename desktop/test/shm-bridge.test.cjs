@@ -30,7 +30,6 @@ const {
   parseDeepLinkUrl,
   buildRelaunchArgs,
   parseEngineListeningPort,
-  buildGpuChromiumSwitches,
   buildGpuEnv,
   applyGpuEnv,
   resolveWindowIconPath,
@@ -393,22 +392,18 @@ test('CLI arg parsing and GPU switch defaults', () => {
   assert.equal('backgroundEngine' in parsed, false);
   assert.deepEqual(parsed.deepLinks, ['simmaster://join?code=XYZ999', 'SIMMASTER://launch']);
 
-  assert.deepEqual(buildGpuChromiumSwitches('high-performance'), ['force_high_performance_gpu']);
-  assert.deepEqual(buildGpuChromiumSwitches('low-power'), ['force_low_power_gpu']);
-  assert.deepEqual(buildGpuChromiumSwitches('auto'), []);
 
-  assert.deepEqual(buildGpuEnv('high-performance', 'linux'), {});
+  assert.deepEqual(buildGpuEnv('linux'), {});
 });
 
-test('applyGpuEnv cleans all managed GPU env keys across preference transitions', () => {
-  // Windows: high-performance -> low-power -> auto (zero SHIM_MCCOMPAT / DXGI_GPU_PREFERENCE / DRI_PRIME leak)
+test('applyGpuEnv clears stale driver overrides before applying the platform policy', () => {
   const winEnv = {
     KEEP_UNRELATED: 'preserved',
     SHIM_MCCOMPAT: 'stale',
     DRI_PRIME: '1',
     __NV_PRIME_RENDER_OFFLOAD: '1',
   };
-  applyGpuEnv(winEnv, 'high-performance', 'win32');
+  applyGpuEnv(winEnv, 'win32');
   assert.equal(winEnv.SHIM_MCCOMPAT, '0x800000001');
   assert.equal(winEnv.DXGI_GPU_PREFERENCE, 'high-performance');
   assert.equal('DRI_PRIME' in winEnv, false);
@@ -416,24 +411,10 @@ test('applyGpuEnv cleans all managed GPU env keys across preference transitions'
   assert.equal('__GLX_VENDOR_LIBRARY_NAME' in winEnv, false);
   assert.equal(winEnv.KEEP_UNRELATED, 'preserved');
 
-  applyGpuEnv(winEnv, 'low-power', 'win32');
-  assert.equal('SHIM_MCCOMPAT' in winEnv, false);
-  assert.equal(winEnv.DXGI_GPU_PREFERENCE, 'minimum-power');
-  assert.equal('DRI_PRIME' in winEnv, false);
-  assert.equal(winEnv.KEEP_UNRELATED, 'preserved');
-
-  applyGpuEnv(winEnv, 'auto', 'win32');
-  for (const key of MANAGED_GPU_ENV_KEYS) {
-    assert.equal(key in winEnv, false, `expected ${key} to be deleted on auto`);
-  }
-  assert.equal(winEnv.KEEP_UNRELATED, 'preserved');
-
-  for (const preference of ['high-performance', 'low-power', 'auto']) {
-    const linuxEnv = Object.fromEntries(MANAGED_GPU_ENV_KEYS.map(key => [key, 'stale']));
-    linuxEnv.KEEP_UNRELATED = 'preserved';
-    applyGpuEnv(linuxEnv, preference, 'linux');
-    assert.deepEqual(linuxEnv, { KEEP_UNRELATED: 'preserved' });
-  }
+  const linuxEnv = Object.fromEntries(MANAGED_GPU_ENV_KEYS.map(key => [key, 'stale']));
+  linuxEnv.KEEP_UNRELATED = 'preserved';
+  applyGpuEnv(linuxEnv, 'linux');
+  assert.deepEqual(linuxEnv, { KEEP_UNRELATED: 'preserved' });
 });
 
 test('portable profile sits beside the executable or outside the signed application bundle', () => {
@@ -473,10 +454,9 @@ test('desktop/src/main.cjs, preload.cjs, config.cjs and logger.cjs pass syntax c
   assert.match(mainSrc, /require\('\.\/logger\.cjs'\)/);
   assert.match(mainSrc, /createDesktopLogger\(\{\s*logDir\s*\}\)/);
   assert.match(mainSrc, /const ENGINE_GRACEFUL_SHUTDOWN_TIMEOUT_MS = 4000;/);
-  assert.match(mainSrc, /applyGpuEnv\(process\.env, appliedPreference, process\.platform, linuxGpu\)/);
+  assert.match(mainSrc, /applyGpuEnv\(process\.env, process\.platform, linuxGpu\)/);
   assert.match(mainSrc, /needsLinuxGpuReexec\(process\.env, desiredGpuEnv, MANAGED_GPU_ENV_KEYS\)/);
   assert.match(mainSrc, /env: engineEnvironment\(process\.env\)/);
-  assert.match(mainSrc, /applyGpuEnv\(process\.env, nextPref, process\.platform, nextLinuxGpu\)/);
   assert.doesNotMatch(mainSrc, /if\s*\(\s*process\.env\[key\]\s*===\s*undefined\s*\)/);
   assert.doesNotMatch(mainSrc, /launchedSilentBg/);
   assert.doesNotMatch(configSrc, /--background-engine|backgroundEngine/);
@@ -489,8 +469,6 @@ test('desktop/src/main.cjs, preload.cjs, config.cjs and logger.cjs pass syntax c
   assert.match(mainSrc, /contextIsolation:\s*true/);
   assert.match(mainSrc, /nodeIntegration:\s*false/);
   assert.match(mainSrc, /sandbox:\s*false/);
-  assert.match(mainSrc, /payload\.relaunch === true/);
-  assert.match(mainSrc, /roomExit\.request\('restart'\)/);
   assert.match(mainSrc, /stripUpdatedFromArgs\(buildRelaunchArgs\(process\.argv\.slice\(1\)\)\)/);
   assert.match(mainSrc, /detached:\s*process\.platform === 'linux'/);
   assert.match(mainSrc, /process\.kill\(-pid,\s*'SIGKILL'\)/);
@@ -503,7 +481,11 @@ test('desktop/src/main.cjs, preload.cjs, config.cjs and logger.cjs pass syntax c
   assert.match(preloadSrc, /openDirectRenderShm/);
   assert.match(preloadSrc, /closeDirectRenderShm/);
   assert.match(preloadSrc, /pollRenderFrame/);
-  assert.match(preloadSrc, /saveGpuPreference:/);
+  assert.match(mainSrc, /appendSwitch\('force_high_performance_gpu'\)/);
+  for (const source of [mainSrc, preloadSrc]) {
+    assert.doesNotMatch(source, /simmaster:(get|set)-gpu-preference/);
+    assert.match(source, /simmaster:webgpu-attempt/);
+  }
   assert.doesNotMatch(preloadSrc, /sendRenderFrameState|configureRender|onRenderRayFallback|notifyRenderRayFallback/);
 });
 

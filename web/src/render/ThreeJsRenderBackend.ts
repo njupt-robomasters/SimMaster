@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { beginWebGpuAttempt, contextPowerPreference, type WebGpuAttempt } from './WebGpuRecovery';
+import { beginWebGpuAttempt, type WebGpuAttempt } from './WebGpuRecovery';
 import {
   DEFAULT_RCAS_SHARPNESS, LIVE_BLOOM_RADIUS, LIVE_BLOOM_REF_STRENGTH, LIVE_BLOOM_STRENGTH,
   LIVE_BLOOM_THRESHOLD, LIVE_EXPOSURE_EV_REF, postOptions,
@@ -14,7 +14,6 @@ import {
   exposureEvToMs,
   type ArenaDecodeProgress,
   type CameraImagingPreset,
-  type GpuPreference,
   type IIndustrialCameraSource,
   type IRenderBackend,
   type RenderBackendId,
@@ -282,30 +281,24 @@ export function normalizeRenderPropState(frame: RenderFrameState): RenderPropSta
   } as RenderPropState & { redCoreStage: number; blueCoreStage: number };
 }
 
-function mapGpuPreference(pref: GpuPreference): WebGLPowerPreference {
-  if (pref === 'high-performance') return 'high-performance';
-  if (pref === 'low-power') return 'low-power';
-  return 'default';
-}
-
-function detectWebGlGpuName(renderer: THREE.WebGLRenderer): Pick<RenderStats, 'gpuName' | 'gpuSource'> {
+function detectWebGlGpuName(renderer: THREE.WebGLRenderer): string {
   try {
     const gl = renderer.getContext();
     const debugExt = gl.getExtension('WEBGL_debug_renderer_info');
     if (debugExt) {
       const unmasked = gl.getParameter(debugExt.UNMASKED_RENDERER_WEBGL);
       if (typeof unmasked === 'string' && unmasked.trim().length > 0) {
-        return { gpuName: unmasked.trim(), gpuSource: 'WEBGL_debug_renderer_info' };
+        return unmasked.trim();
       }
     }
     const fallback = gl.getParameter(gl.RENDERER);
     if (typeof fallback === 'string' && fallback.trim().length > 0) {
-      return { gpuName: fallback.trim(), gpuSource: 'WebGL.RENDERER' };
+      return fallback.trim();
     }
   } catch {
     // ignore WebGL parameter query failures
   }
-  return { gpuName: 'WebGL2 GPU' };
+  return 'WebGL2 GPU';
 }
 
 interface WebGlDisjointTimerQueryExt {
@@ -362,7 +355,6 @@ export class ThreeJsRenderBackend implements IRenderBackend {
 
   private readonly presentation = new FramePresentation();
   private webGpuAttempt: WebGpuAttempt | null = null;
-  private gpuSource?: string;
   private contextLost = false;
   private disposed = false;
 
@@ -445,10 +437,9 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.viewportHeight = Math.max(1, Math.round(rect?.height || canvas.height || 720));
     this.viewportDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
 
-    const powerPref = mapGpuPreference(contextPowerPreference(this.quality.gpuPreference));
     const initializedWebGpu =
       this.preferredBackend === 'three-webgpu'
-        ? await this.tryInitWebGpu(canvas, powerPref)
+        ? await this.tryInitWebGpu(canvas)
         : false;
 
     if (this.disposed) {
@@ -461,7 +452,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
         this.webGpuAttempt?.dispose();
         throw new Error('WebGPU unavailable');
       }
-      this.initWebGl2(canvas, powerPref);
+      this.initWebGl2(canvas);
     }
 
     if (this.disposed) {
@@ -515,10 +506,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.arenaManager.initEnvironment(this.pmremGenerator);
   }
 
-  private async tryInitWebGpu(
-    canvas: HTMLCanvasElement,
-    powerPref: WebGLPowerPreference,
-  ): Promise<boolean> {
+  private async tryInitWebGpu(canvas: HTMLCanvasElement): Promise<boolean> {
     if (this.disposed) return false;
     if (typeof navigator === 'undefined' || !('gpu' in navigator) || !navigator.gpu) {
       return false;
@@ -529,9 +517,6 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     let webgpuRenderer: WebGpuRendererLike | null = null;
 
     try {
-      const gpuPower: GPUPowerPreference | undefined =
-        powerPref === 'default' ? undefined : powerPref;
-
       // Parallelize WebGPU core + TSL + BloomNode (+ SMAANode on Ultra) dynamic imports up-front so
       // the 3-hop module waterfall collapses into 1 parallel fetch overlapping with requestAdapter/requestDevice.
       const webgpuModPromise = import('three/webgpu');
@@ -549,7 +534,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       webgpuRenderer = new webgpuMod.WebGPURenderer({
         canvas,
         antialias: this.quality.msaa,
-        powerPreference: gpuPower,
+        powerPreference: 'high-performance',
       }) as unknown as WebGpuRendererLike;
 
       // Three r175 otherwise tries WebGL on the very same canvas when Dawn
@@ -573,7 +558,6 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       });
       backend.device?.addEventListener?.('uncapturederror', this.handleWebGpuError);
       const syncAdapterName = formatGpuAdapterInfo(backend.device?.adapterInfo);
-      this.gpuSource = syncAdapterName ? 'GPUDevice.adapterInfo' : undefined;
 
       // Keep shadowMap.enabled permanently true after init so toggling real-time shadows
       // modulates light.shadow.intensity + autoUpdate in 0 ms with 0 WGSL recompiles.
@@ -659,11 +643,11 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     await initTask;
   }
 
-  private initWebGl2(canvas: HTMLCanvasElement, powerPref: WebGLPowerPreference): void {
+  private initWebGl2(canvas: HTMLCanvasElement): void {
     const glRenderer = new THREE.WebGLRenderer({
       canvas,
       antialias: this.quality.msaa,
-      powerPreference: powerPref,
+      powerPreference: 'high-performance',
       alpha: false,
       stencil: false,
       preserveDrawingBuffer: false,
@@ -693,7 +677,7 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.maxAnisotropy = Math.min(16, Math.max(1, glRenderer.capabilities?.getMaxAnisotropy?.() ?? 16));
     this._id = 'three-webgl2';
     this.backendBadge = 'Three.js · WebGL2';
-    ({ gpuName: this.gpuName, gpuSource: this.gpuSource } = detectWebGlGpuName(glRenderer));
+    this.gpuName = detectWebGlGpuName(glRenderer);
 
     this.pmremGenerator = new THREE.PMREMGenerator(glRenderer);
   }
@@ -1711,7 +1695,6 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       backendId: this._id,
       backendBadge: this.backendBadge,
       gpuName: this.gpuName,
-      gpuSource: this.gpuSource,
       fps: Math.round(this.smoothedFps * 10) / 10,
       frameTimeMs: Math.round(this.smoothedFrameMs * 100) / 100,
       gpuUtilizationPct: null,

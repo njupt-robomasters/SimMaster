@@ -10,7 +10,6 @@ export type RenderBackendId =
   | 'render-shm'
   | 'wgpu-native'; // Reserved slot for future native/WebAssembly wgpu backend
 
-export type GpuPreference = 'auto' | 'high-performance' | 'low-power';
 
 /** Preserve native hardware identity as text. Numeric desktop IDs may exceed JS integer precision. */
 export function isNativeAdapterId(value: unknown): value is string {
@@ -84,8 +83,6 @@ export interface RenderQualityConfig {
   bloom: boolean;
   rayTracing: boolean; // Honored by native render / future wgpu hardware ray tracing
   maxFps: number; // 0 = uncapped
-  /** Browser/Chromium power hint, independent of the native adapter. */
-  gpuPreference: GpuPreference;
   /** Stable DXGI LUID, Vulkan device UUID or Metal registry ID. Null requests automatic selection. */
   selectedAdapterId: string | null;
   /** Main viewport imaging preset (shares base quality & lighting with aimbot camera) */
@@ -111,7 +108,6 @@ export const DEFAULT_RENDER_QUALITY: RenderQualityConfig = {
   bloom: true,
   rayTracing: false,
   maxFps: 60,
-  gpuPreference: 'high-performance',
   selectedAdapterId: null,
   mainImaging: {
     autoExposure: true,
@@ -333,8 +329,6 @@ export interface RenderStats {
   /** Short badge label shown at top-right, e.g. "WebGPU", "WebGL2", "Render · D3D12" */
   backendBadge: string;
   gpuName: string;
-  /** API that reported this context’s adapter, when exposed by the driver. */
-  gpuSource?: string;
   fps: number;
   /** Frame-to-frame interval in ms (e.g. ~16.67 ms at 60 FPS). */
   frameTimeMs: number;

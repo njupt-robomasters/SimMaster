@@ -42,7 +42,7 @@ export { getMcuRtfColor } from './McuRuntimeBadge';
 export interface QuickSimPopoverProps {
   onClose: () => void;
   onOpenPlayerSettings?: () => void;
-  onRobotAction?: (action: 'upright-robot' | 'return-to-spawn') => void;
+  onRobotAction?: (action: 'upright-robot') => void;
   onDirectParamsChange?: (patch: Partial<RobotParameters>) => void;
   profileIdOverride?: string;
   controlSourceOverride?: ControlSource;
