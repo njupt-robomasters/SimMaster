@@ -185,8 +185,6 @@
 <details>
 <summary><strong>进阶方式：浏览器配合独立引擎 / 从源码运行与构建</strong></summary>
 
-<br />
-
 #### 方式 3：浏览器配合独立引擎
 
 1. 从 [GitHub Releases][releases] 下载对应平台的 `SimMaster-Engine-<版本>-<平台>.zip`，解压到可写目录。
@@ -226,12 +224,14 @@ cd SimMaster
 
 - **软件代码**：除另有标注外采用 [MIT License](LICENSE)；QEMU 9.2.4 主程序及 [STM32 仿真模块](backend/qemu-mcu/)中标注源码采用 **GPL-2.0-or-later**，完整组件许可见 [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md)。
 - **衍生 3D 资产**：内置赛场与战车模型基于以下社区开源图纸二次适配与重建，沿用 [**CC BY-NC-SA 4.0**](https://creativecommons.org/licenses/by-nc-sa/4.0/)（署名-非商业-相同方式共享），已针对仿真与配套固件调整部分电机、机械与控制板参数。
+- **授权背景音乐**：背景音乐《机甲之心》来自 **华南理工大学 · 华南虎战队 · RoboSouls**，已取得授权用于本项目非商业展示与仿真体验。
 
-| 资产类别 | 原开源作品 | 原作者 / 开源战队 | 来源 |
+| 资产类别 | 原开源 / 授权作品 | 原作者 / 开源战队 | 来源 / 授权 |
 | :--- | :--- | :--- | :--- |
 | **官方场地** | `RMU 2027 场地图纸 & 可移动道具开源` | DJI / RoboMaster 组委会 | [论坛 #1970956](https://bbs.robomaster.com/article/1970956) |
 | **轮腿步兵** | `【RM2026-串联腿步兵机械结构开源】` | 南京航空航天大学金城学院 · Born of Fire 战队 | [论坛 #1938192](https://bbs.robomaster.com/article/1938192) |
 | **过洞哨兵** | `【RM2026-元胤哨兵机器人机械结构开源】` | 华南理工大学 · 华南虎战队 | [论坛 #1969791](https://bbs.robomaster.com/article/1969791) |
+| **背景音乐** | 《机甲之心》（`robot_heart.mp3`） | 华南理工大学 · 华南虎战队 · RoboSouls | 已取得授权 |
 
 <sub>声明：RoboMaster / RMUC / RMUL 名称与官方标识归深圳市大疆创新科技有限公司 / RoboMaster 组委会所有；SimMaster 为社区非商业开源仿真项目。</sub>
 
