@@ -1,0 +1,133 @@
+import { useMemo, useState } from 'react';
+import { patchUserPreferences, readUserPreferences } from '@/app/UserPreferencesStore';
+import type { ResolvedScopeChannel, SelectedScopeChannel } from './oscilloscopeTypes';
+import {
+  allocateChannelColor,
+  DEFAULT_SCOPE_SIGNAL_IDS,
+  getRefereeSignalById,
+  nextPaletteColor,
+} from './refereeSignalCatalog';
+
+function buildInitialSelectedChannels(): SelectedScopeChannel[] {
+  const savedChannels = readUserPreferences().oscilloscope?.selectedChannels;
+  if (savedChannels !== undefined) {
+    const valid: SelectedScopeChannel[] = [];
+    for (const ch of savedChannels) {
+      // Only migrate the channel preference. Old numeric samples have different units.
+      const signalId = ch.signalId.replace(/_rpm$/, '_rad_s');
+      if (!getRefereeSignalById(signalId) || valid.some((c) => c.signalId === signalId)) continue;
+      valid.push({
+        signalId,
+        visible: Boolean(ch.visible),
+        color: ch.color || allocateChannelColor(valid.map((c) => c.color)),
+      });
+    }
+    return valid;
+  }
+  const list: SelectedScopeChannel[] = [];
+  for (const id of DEFAULT_SCOPE_SIGNAL_IDS) {
+    const sig = getRefereeSignalById(id);
+    if (!sig) continue;
+    const color = allocateChannelColor(list.map((c) => c.color));
+    list.push({ signalId: sig.id, visible: true, color });
+  }
+  return list;
+}
+
+export function useScopePreferences() {
+  const [autoScale, setAutoScale] = useState(() => readUserPreferences().oscilloscope?.autoScale ?? true);
+  const [normalize, setNormalize] = useState(() => readUserPreferences().oscilloscope?.normalize ?? false);
+  const [timebaseSec, setTimebaseSec] = useState<number>(
+    () => readUserPreferences().oscilloscope?.timebaseSec ?? 10,
+  );
+  const [selectedChannels, setSelectedChannels] = useState<SelectedScopeChannel[]>(
+    buildInitialSelectedChannels,
+  );
+
+  const updateSelectedChannels = (updater: (prev: SelectedScopeChannel[]) => SelectedScopeChannel[]) => {
+    setSelectedChannels((prev) => {
+      const next = updater(prev);
+      if (next !== prev) {
+        patchUserPreferences({ oscilloscope: { selectedChannels: next } });
+      }
+      return next;
+    });
+  };
+
+  const handleAddChannel = (signalId: string) => {
+    const sig = getRefereeSignalById(signalId);
+    if (!sig) return;
+    updateSelectedChannels((prev) => {
+      const existing = prev.find((c) => c.signalId === sig.id);
+      if (existing) {
+        if (existing.visible) return prev;
+        return prev.map((c) => (c.signalId === sig.id ? { ...c, visible: true } : c));
+      }
+      const color = allocateChannelColor(prev.map((c) => c.color));
+      return [...prev, { signalId: sig.id, visible: true, color }];
+    });
+  };
+
+  const handleToggleChannel = (signalId: string, visible: boolean) => {
+    updateSelectedChannels((prev) =>
+      prev.map((c) => (c.signalId === signalId ? { ...c, visible } : c)),
+    );
+  };
+
+  const handleCycleChannelColor = (signalId: string) => {
+    updateSelectedChannels((prev) =>
+      prev.map((c) =>
+        c.signalId === signalId ? { ...c, color: nextPaletteColor(c.color) } : c,
+      ),
+    );
+  };
+
+  const handleRemoveChannel = (signalId: string) => {
+    updateSelectedChannels((prev) => prev.filter((c) => c.signalId !== signalId));
+  };
+
+  const handleClearChannels = () => {
+    updateSelectedChannels(() => []);
+  };
+
+  const handleTimebaseChange = (nextSec: number) => {
+    setTimebaseSec(nextSec);
+    patchUserPreferences({ oscilloscope: { timebaseSec: nextSec } });
+  };
+
+  const handleToggleAutoScale = () => {
+    setAutoScale((prev) => {
+      const next = !prev;
+      patchUserPreferences({ oscilloscope: { autoScale: next } });
+      return next;
+    });
+  };
+
+  const handleToggleNormalize = () => {
+    setNormalize((prev) => {
+      const next = !prev;
+      patchUserPreferences({ oscilloscope: { normalize: next } });
+      return next;
+    });
+  };
+
+  const resolvedChannels = useMemo<ResolvedScopeChannel[]>(() => {
+    const out: ResolvedScopeChannel[] = [];
+    for (const ch of selectedChannels) {
+      const sig = getRefereeSignalById(ch.signalId);
+      if (sig) out.push({ ...ch, signal: sig });
+    }
+    return out;
+  }, [selectedChannels]);
+
+  const activeChannels = useMemo(
+    () => resolvedChannels.filter((c) => c.visible),
+    [resolvedChannels],
+  );
+
+  return {
+    timebaseSec, autoScale, normalize, resolvedChannels, activeChannels,
+    handleTimebaseChange, handleToggleAutoScale, handleToggleNormalize,
+    handleAddChannel, handleToggleChannel, handleCycleChannelColor, handleRemoveChannel, handleClearChannels,
+  };
+}

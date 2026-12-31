@@ -1,0 +1,253 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { resolveRobotInputCapabilities } from '@/app/ArenaViewportController';
+import { togglePlatformFullscreen } from '@/app/PlatformShellAdapter';
+import { simMasterRuntime } from '@/app/SimMasterRuntime';
+import { readUserPreferences } from '@/app/UserPreferencesStore';
+import { InputAdapter, isTouchEnvironment, type MouseButtonState } from '@/input';
+import { computeNextFreeFlySpeedMps, FREE_FLY_DEFAULT_SPEED_MPS } from '@/sim/CameraStateMachine';
+import { DEFAULT_VT13_STATE, useAppStore } from '@/store';
+import type { OfficialHudUiPrefs } from '@/ui/arena/PlayerSettingsPanelView';
+import { handlePlayerAction } from './arenaCommands';
+import type { PlayerView } from './playerView';
+import type { useArenaPanels } from './useArenaPanels';
+import type { useSpectatorCamera } from './useSpectatorCamera';
+
+type Camera = ReturnType<typeof useSpectatorCamera>;
+type PanelShortcuts = ReturnType<typeof useArenaPanels>['shortcuts'];
+
+interface ArenaInputOptions {
+  player: PlayerView;
+  camera: Camera;
+  shortcuts: PanelShortcuts;
+  anyModalOpen: boolean;
+  keepCanvasOpaque: boolean;
+  keyboardControlSource: OfficialHudUiPrefs['keyboardControlSource'];
+  canActivatePowerRune: boolean;
+}
+
+function useInputAdapter({ inputRef, handleSelectCameraMode, cycleSpectatorTarget }: Camera, shortcuts: PanelShortcuts) {
+  const [mouseInput, setMouseInput] = useState<MouseButtonState>({ left: false, middle: false, right: false });
+  const [pointerCaptured, setPointerCaptured] = useState(false);
+  const [runeHoldProgress, setRuneHoldProgress] = useState(0);
+  const [showTouchControls] = useState<boolean>(() => isTouchEnvironment());
+  const freeFlySpeedRef = useRef<number>(FREE_FLY_DEFAULT_SPEED_MPS);
+
+  // Keep the adapter and DOM attachment stable. Driver context changes below in a layout effect.
+  const inputAdapter = useMemo(() => {
+    const init = useAppStore.getState();
+    const isSpectator = init.selectedTeam === 'spectator' || init.selectedRobotId <= 0;
+    const savedSensitivity = readUserPreferences().playerPrefs?.sensitivity;
+    const adapter = new InputAdapter({
+      keyBindings: init.keyBindings,
+      ...(typeof savedSensitivity === 'number'
+        ? { officialSensitivitySlider: savedSensitivity }
+        : {}),
+      initialCameraMode: init.cameraMode,
+      isLoggedInPlayer: !isSpectator,
+      robotActiveOnline: !isSpectator,
+      allowDirectDrive: true,
+      hasSpectatorFollowTarget: false,
+      robotCapabilities: resolveRobotInputCapabilities(init.robotCatalog, init.selectedProfileId),
+      callbacks: {
+        ...shortcuts,
+        onCameraModeChange: (mode) => handleSelectCameraMode(mode, false),
+        onCycleSpectatorTarget: cycleSpectatorTarget,
+        onAction: handlePlayerAction,
+        onOpenVt13: () => {
+          const st = useAppStore.getState();
+          if (st.screen !== 'arena' || st.controlSource !== 'mcu' || st.selectedTeam === 'spectator' || st.selectedRobotId <= 0) {
+            if (st.openOverlays.vt13) st.closeOverlay('vt13');
+            return;
+          }
+          st.toggleOverlay('vt13');
+        },
+        onToggleFullscreen: togglePlatformFullscreen,
+        onMouseButtonsChange: setMouseInput,
+        onPointerLockChange: setPointerCaptured,
+        onWheelZoom: (deltaNotches) => {
+          const st = useAppStore.getState();
+          if (st.screen !== 'arena' || inputRef.current?.getCameraMode() !== 5) return;
+          const nextSpeed = computeNextFreeFlySpeedMps(freeFlySpeedRef.current, deltaNotches);
+          freeFlySpeedRef.current = nextSpeed;
+          st.pushToast('info', `自由视角速度：${nextSpeed} m/s`, 1600, 'camera:freefly-speed');
+        },
+        onRuneHoldProgress: (progress) => {
+          setRuneHoldProgress(progress);
+          simMasterRuntime.session.setPowerRuneKeyHeld(progress > 0.01);
+        },
+        onVt13KeysChange: (_keyMask, pressed) => {
+          // Official binary parity: KeyF (bit 9 = 0x0200) & all 16 VT13 keys dual-dispatch cleanly
+          // without ever swallowing KeyF before the Power Rune hold handler.
+          const st = useAppStore.getState();
+          if (st.screen !== 'arena' || st.controlSource !== 'mcu') return;
+          if (st.selectedTeam === 'spectator' || st.selectedRobotId <= 0) return;
+          const pressedKeys: Record<string, boolean> = {};
+          for (const code of pressed) pressedKeys[code] = true;
+          st.patchVt13State({ pressedKeys });
+        },
+      },
+    });
+    return adapter;
+  }, [inputRef, handleSelectCameraMode, cycleSpectatorTarget, shortcuts]);
+  inputRef.current = inputAdapter;
+
+  return { inputAdapter, mouseInput, pointerCaptured, runeHoldProgress, showTouchControls };
+}
+
+function useMcuDriver(player: PlayerView, isMcuMode: boolean, selectedProfileId: string) {
+  const arenaId = useAppStore((s) => s.arenaId);
+  const { competitionBlocked, isArenaScreen, isSpectator, selectedRobotId } = player;
+  useLayoutEffect(() => {
+    if (!competitionBlocked) return;
+    const st = useAppStore.getState();
+    if (st.openOverlays.playerSettings) st.closeOverlay('playerSettings');
+    if (st.openOverlays.touchEditor) st.closeOverlay('touchEditor');
+    // A joystick drag or held trigger may have begun before the mask unmounted VT13.
+    if (st.controlSource === 'mcu') {
+      st.patchVt13State({ leftX: 0, leftY: 0, rightX: 0, rightY: 0, wheel: 0, trigger: false,
+        fn1: false, fn2: false, pause: false, pressedKeys: {} });
+    }
+  }, [competitionBlocked]);
+
+  const mcuRemoteTargetRef = useRef<string>('');
+  const isMcuDriver = isArenaScreen && isMcuMode && !isSpectator && selectedRobotId > 0;
+  useEffect(() => {
+    const st = useAppStore.getState();
+    if (!isMcuDriver) {
+      mcuRemoteTargetRef.current = '';
+      if (st.openOverlays.vt13) {
+        st.closeOverlay('vt13');
+      }
+      return;
+    }
+
+    const targetKey = `${arenaId}|${selectedRobotId}|${selectedProfileId}`;
+    if (mcuRemoteTargetRef.current !== targetKey) {
+      mcuRemoteTargetRef.current = targetKey;
+      st.setVt13State({
+        ...DEFAULT_VT13_STATE,
+        leds: [...DEFAULT_VT13_STATE.leds],
+        pressedKeys: {},
+      });
+      st.openOverlay('vt13');
+    }
+  }, [isMcuDriver, arenaId, selectedRobotId, selectedProfileId]);
+}
+
+const VT13_DISPLAY_LABELS: ReadonlyArray<readonly [string, string]> = [
+  ['KeyW', 'W'], ['KeyS', 'S'], ['KeyA', 'A'], ['KeyD', 'D'],
+  ['ShiftLeft', 'SHIFT'], ['ShiftRight', 'SHIFT'],
+  ['ControlLeft', 'CTRL'], ['ControlRight', 'CTRL'],
+  ['KeyQ', 'Q'], ['KeyE', 'E'], ['KeyR', 'R'], ['KeyF', 'F'],
+  ['KeyG', 'G'], ['KeyZ', 'Z'], ['KeyX', 'X'], ['KeyC', 'C'],
+  ['KeyV', 'V'], ['KeyB', 'B'],
+];
+
+function formatActiveControlText(activeKeys: Record<string, boolean>): string {
+  const keys: string[] = [];
+  for (const [code, label] of VT13_DISPLAY_LABELS) {
+    if (activeKeys[code] && !keys.includes(label)) keys.push(label);
+  }
+  return keys.join(' ');
+}
+
+function useActiveKeys(isArenaScreen: boolean, anyModalOpen: boolean, keepCanvasOpaque: boolean) {
+  const [activeKeys, setActiveKeys] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    if (!isArenaScreen || anyModalOpen || !keepCanvasOpaque) { setActiveKeys({}); return; }
+    const onDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLElement) {
+        if (e.target.isContentEditable || e.target.tagName === 'TEXTAREA') return;
+        if (
+          e.target.tagName === 'INPUT' &&
+          !['range', 'checkbox', 'radio', 'button'].includes((e.target as HTMLInputElement).type?.toLowerCase() ?? 'text')
+        ) {
+          return;
+        }
+      }
+      setActiveKeys((p) => (p[e.code] ? p : { ...p, [e.code]: true }));
+    };
+    const onUp = (e: KeyboardEvent) => setActiveKeys((prev) => {
+      if (!prev[e.code]) return prev;
+      const next = { ...prev };
+      delete next[e.code];
+      return next;
+    });
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    return () => {
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+    };
+  }, [isArenaScreen, anyModalOpen, keepCanvasOpaque]);
+
+  const activeControlText = useMemo(() => formatActiveControlText(activeKeys), [activeKeys]);
+  const activeTriggerText = useMemo(() => {
+    const raw = Object.keys(activeKeys).map((c) => c.replace(/^Key|^Digit/, ''));
+    return raw.join(' ');
+  }, [activeKeys]);
+  return { activeKeys, activeControlText, activeTriggerText };
+}
+
+export function useArenaInput({
+  player, camera, shortcuts, anyModalOpen, keepCanvasOpaque, keyboardControlSource, canActivatePowerRune,
+}: ArenaInputOptions) {
+  const { isArenaScreen, isSpectator, selectedRobotId, robotActiveOnline } = player;
+  const { cameraMode, hasValidSpectatorTarget } = camera;
+  const input = useInputAdapter(camera, shortcuts);
+  const { inputAdapter } = input;
+  const robotCatalog = useAppStore((s) => s.robotCatalog);
+  const selectedProfileId = useAppStore((s) => s.selectedProfileId);
+  const controlSource = useAppStore((s) => s.controlSource);
+  const lobbyRules = useAppStore((s) => s.lobbyRules);
+  const keyBindings = useAppStore((s) => s.keyBindings);
+  const isMcuMode = controlSource === 'mcu';
+  const activeRobotCapabilities = useMemo(
+    () => resolveRobotInputCapabilities(robotCatalog, selectedProfileId),
+    [robotCatalog, selectedProfileId],
+  );
+
+  useLayoutEffect(() => {
+    inputAdapter.setKeyBindings(keyBindings);
+    inputAdapter.setCameraMode(cameraMode);
+    inputAdapter.setSuspended(anyModalOpen || !keepCanvasOpaque);
+    inputAdapter.setDriverContext({
+      isLoggedInPlayer: isArenaScreen && !isSpectator,
+      robotActiveOnline,
+      allowDirectDrive: (isMcuMode || lobbyRules.allowDirectControl) && keyboardControlSource === 'official',
+      isMcuMode: isArenaScreen && isMcuMode && !isSpectator && selectedRobotId > 0,
+      allowExtraCameras: lobbyRules.allowExtraCameras,
+      allowRobotUpright: lobbyRules.allowRobotUpright,
+      hasSpectatorFollowTarget: hasValidSpectatorTarget,
+      canActivatePowerRune,
+      robotCapabilities: activeRobotCapabilities,
+    });
+  }, [
+    inputAdapter, keyBindings, cameraMode, anyModalOpen, keepCanvasOpaque, isArenaScreen, isSpectator,
+    robotActiveOnline, isMcuMode, lobbyRules.allowDirectControl, lobbyRules.allowExtraCameras,
+    lobbyRules.allowRobotUpright, hasValidSpectatorTarget, keyboardControlSource,
+    canActivatePowerRune, activeRobotCapabilities,
+  ]);
+
+  // Diagnostics use the same seat command for spectators and players.
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.__SIMMASTER_DIAG__) return;
+    const diag = window.__SIMMASTER_DIAG__ as Record<string, unknown>;
+    const loginSeat = async (robotId: number) => {
+      await useAppStore.getState().commands.selectSeat?.(robotId, robotId <= 0 ? 1 : 0);
+    };
+    diag.selectRobot = loginSeat;
+    diag.loginRobot = loginSeat;
+  }, []);
+
+  useEffect(() => {
+    inputAdapter.setRobotCapabilities(activeRobotCapabilities);
+    inputAdapter.setWantFold(false);
+    inputAdapter.setLegStance('middle');
+    inputAdapter.clearTransientInputs();
+  }, [inputAdapter, selectedProfileId, selectedRobotId, activeRobotCapabilities]);
+
+  useMcuDriver(player, isMcuMode, selectedProfileId);
+  const keys = useActiveKeys(isArenaScreen, anyModalOpen, keepCanvasOpaque);
+  return { ...input, ...keys, activeRobotCapabilities, isMcuMode };
+}
