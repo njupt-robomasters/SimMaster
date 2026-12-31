@@ -14,10 +14,6 @@ import { getArenaPlayableBounds, RefereeBuffKind } from './referee/RuleSet2027';
 import type { PhysicsRobotState, RobotManifest, RobotParameters } from './types';
 
 export {
-  assembleRenderPropState, createInitialPropAnimState, OUTPOST_ANGULAR_SPEED_RAD_S,
-  stepArenaPropAnimation, type ArenaPropAnimState,
-} from './frame/arenaProps';
-export {
   applyArmorHitsToReferee, assembleCombatTargets, buildAutoAimUpdateParams,
   computeBallisticsWorldBounds, isSemiAutoLauncher, resolveMuzzleSpeedMps,
 } from './frame/combat';

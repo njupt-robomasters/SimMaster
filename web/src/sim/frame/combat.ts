@@ -20,7 +20,6 @@ import { runeSecondWindow } from '../referee/refereePowerRune';
 import { getArenaDimensions, HERO_42MM_RAW_DAMAGE, INFANTRY_17MM_RAW_DAMAGE, RuneStage } from '../referee/RuleSet2027';
 import type { RobotManifestRegistry } from '../RobotManifestRegistry';
 import type { PhysicsRobotState, RobotManifest, RobotParameters } from '../types';
-import { OUTPOST_ANGULAR_SPEED_RAD_S, type ArenaPropAnimState } from './arenaProps';
 
 function armorTarget(
   rSnap: MatchRobotSnapshot, phys: PhysicsRobotState, manifest: RobotManifest,
@@ -69,7 +68,7 @@ export function assembleCombatTargets(
   matchSnap: MatchSnapshot,
   physicsRobots: readonly PhysicsRobotState[],
   registry: RobotManifestRegistry,
-  animOrController: ArenaPropAnimState | ArenaPropController,
+  props: ArenaPropController,
   referee: RefereeEngine2027,
 ): CombatTarget[] {
   const targets: CombatTarget[] = [];
@@ -85,29 +84,10 @@ export function assembleCombatTargets(
   }
 
   if (arenaId === 'rmuc2027_7v7') {
-    const isCtrl = 'getOutpostKinematicState' in animOrController;
-    const redOutpost = isCtrl
-      ? animOrController.getOutpostKinematicState('red')
-      : {
-          angleRad: animOrController.redOutpostAngleRad,
-          angularSpeedRadS: referee.isOutpostRotationStopped('red') ? 0 : OUTPOST_ANGULAR_SPEED_RAD_S,
-          hp: matchSnap.redOutpostHp,
-          owner: referee.getOutpostOwner('red'),
-        };
-    const blueOutpost = isCtrl
-      ? animOrController.getOutpostKinematicState('blue')
-      : {
-          angleRad: animOrController.blueOutpostAngleRad,
-          angularSpeedRadS: referee.isOutpostRotationStopped('blue') ? 0 : OUTPOST_ANGULAR_SPEED_RAD_S,
-          hp: matchSnap.blueOutpostHp,
-          owner: referee.getOutpostOwner('blue'),
-        };
-    const redBase = isCtrl
-      ? animOrController.getBaseKinematicState('red')
-      : { opening: animOrController.redBaseOpening, hp: matchSnap.redBaseHp };
-    const blueBase = isCtrl
-      ? animOrController.getBaseKinematicState('blue')
-      : { opening: animOrController.blueBaseOpening, hp: matchSnap.blueBaseHp };
+    const redOutpost = props.getOutpostKinematicState('red');
+    const blueOutpost = props.getOutpostKinematicState('blue');
+    const redBase = props.getBaseKinematicState('red');
+    const blueBase = props.getBaseKinematicState('blue');
 
     targets.push(
       buildOutpostTarget('red', redOutpost.angleRad, redOutpost.angularSpeedRadS, redOutpost.hp > 0, redOutpost.owner),
