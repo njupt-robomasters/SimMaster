@@ -829,7 +829,7 @@ test('SimMaster.ps1 and SimMaster.sh expose 1:1 parity for commands, targets, me
   for (const targetPattern of [
     /setup <web \| desktop \| engine \| all>/,
     /build \[web \| desktop \| engine \| qemu \| render \| all\]/,
-    /test \[web \| desktop \| scripts \| engine \| all\]/,
+    /test \[web \| desktop \| scripts \| engine \| render \| all\]/,
     /ci \[web \| engine \| render \| all\]/,
   ]) {
     assert.match(ps1Raw, targetPattern, `SimMaster.ps1 must match ${targetPattern}`);

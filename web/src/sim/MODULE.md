@@ -9,7 +9,7 @@
 - `sessionFrameAssembler.ts`：纯函数帧装配模块，组装 `RenderFrameState`、机器人灯效状态及建筑/能量机关战斗目标。
 - `physics/`：`physics/PhysicsBridge.ts`（主线程桥接与错误上报）、`physics/mujoco.worker.ts` & `physics/MujocoDirectCore.ts`（Web Worker `mujoco-js` 步进）、`physics/ArenaBallisticsCollider.ts` & `physics/ArenaColliderXmlParser.ts`（基于 MuJoCo 几何/凸包半空间的弹道墙体碰撞）、`physics/LocalClockIsolator.ts`（慢机仅降速本车隔离器）、`physics/KinematicFallbackWorld.ts`（无头单测运动学环境）。
 - `referee/`：`referee/RefereeEngine2027.ts`、`referee/RuleSet2027.ts`、`referee/ChassisEnergy2027.ts`、`referee/refereeCombatAndEconomy.ts`（伤害归因、击杀/复活、经验升级、金币经济与补给）及子模块 `referee/referee{Commands,InternalTypes,Lifecycle,PowerRune,Snapshots,StateFactory,TerritoriesAndFortress,TimersAndHeat,ZonesAndRfid}.ts`。
-- `combat/BallisticsEngine.ts` & `autoaim/WebSimpleAutoAim.ts`：17mm/42mm 弹道物理、装甲板命中判定与网页简化自瞄预测；[`sensors/`](sensors/MODULE.md)：MID-360 905 nm 光学反射率模型。
+- `combat/BallisticsEngine.ts` & `autoaim/WebSimpleAutoAim.ts`：17mm/42mm 弹道物理、按 111×96 mm 切角检测面判定命中与自瞄。`combat/armorMounts.json` 与 CAD 共用 7V7 装甲中心和法线；[`sensors/`](sensors/MODULE.md)：MID-360 905 nm 光学反射率模型。
 - `RobotManifestRegistry.ts` / `RobotZipLoader.ts` / `CameraStateMachine.ts` / `math3d.ts` / `types.ts`：战车清单注册、`.zip` 战车包 Schema/MJCF 校验及 `robotGlb.ts` 内嵌 Meshopt 与骨骼检查、1–5 视角与主菜单环绕相机状态机。
 
 ## 契约与不变量

@@ -50,7 +50,7 @@ async function buildPlan(selection: EngineAssetSelection, signal: AbortSignal) {
         const profile = path.split('/')[1];
         if (!profiles.has(profile) || archives.has(profile)) continue;
       } else if ((!included.has(file.bundleId) && path !== fallbackEnv) ||
-          !/^(arenas|environments|textures|images\/stickers)\//.test(path)) continue;
+          !/^(arenas|environments|textures)\//.test(path)) continue;
       plan.files.push({ path, sha256, size: sizeBytes });
       const aliases = sources.get(sha256);
       if (Array.isArray(aliases)) aliases.push(file);

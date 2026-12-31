@@ -687,7 +687,7 @@ describe('IndustrialCameraStreamer offscreen exposure, ACES/sRGB post-pass & zer
       robotId: 3,
       team: 'red',
       profileId: 'wheel_leg',
-      stickerNumber: 3,
+      armorNumber: 3,
       position: { x: 0, y: 0, z: 0.2 },
       orientation: { x: 0, y: 0, z: 0, w: 1 },
       joints: {},

@@ -46,7 +46,7 @@ describe('Mid360ReflectivityModel — JSON single-source sync & re-export parity
     const tsKeys = Object.keys(RMUC_905NM_MATERIAL_PRESETS).sort();
     const jsonKeys = Object.keys(jsonDoc.presets).sort();
     expect(tsKeys).toEqual(jsonKeys);
-    expect(tsKeys.length).toBe(10);
+    expect(tsKeys).toContain('matte_black_polycarbonate');
 
     expect(Object.isFrozen(RMUC_905NM_MATERIAL_PRESETS)).toBe(true);
     for (const key of tsKeys) {

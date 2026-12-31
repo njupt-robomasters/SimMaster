@@ -1,7 +1,6 @@
 #include "asset_io.hpp"
 #include "logger.hpp"
-#include "gltf_io.hpp"
-#include "robot_manifest.hpp"
+#include "armor_geometry.hpp"
 #include "robot_finish.hpp"
 #include <algorithm>
 #include <chrono>
@@ -32,6 +31,8 @@ struct RobotReader {
     IDeviceContext *context;
     RobotGpuAsset &out;
     bool trace;
+    const render::armor::ModuleGeometry &module;
+    int atlasIndex;
     std::vector<Vertex> vertexData;
     std::vector<Uint32> indexData;
     std::map<std::pair<std::string, bool>, int> cache;
@@ -63,8 +64,7 @@ void RobotReader::add(const fs::path &folder) {
             return fallbackTexIdx;
         if (img->uri) {
             const auto resolvedPath = resolveImageUriPath(folder.parent_path().parent_path(), file.parent_path(), img->uri);
-            const auto stickerDir = folder.parent_path().parent_path() / "images" / "stickers";
-            if (!render::isAssetPath(folder, resolvedPath) && !render::isAssetPath(stickerDir, resolvedPath))
+            if (!render::isAssetPath(folder, resolvedPath))
                 throw std::runtime_error("Robot texture outside package: " + resolvedPath.u8string());
             std::error_code ec;
             if (!fs::is_regular_file(resolvedPath, ec))
@@ -119,10 +119,8 @@ void RobotReader::add(const fs::path &folder) {
         const auto *slot = field(slots, "materials").find(matName);
         if (!slot) throw std::runtime_error("Missing robot material: " + matName);
         const auto &group = field(*slot, "materialGroup").asString();
-        if (group == "armor_led") m.animation[1] = 17.f;
-        else if (group == "health_bar") m.animation[1] = 19.f;
+        if (group == "health_bar") m.animation[1] = 19.f;
         else if (group == "aux_led") m.animation[1] = 20.f;
-        else if (group == "sticker") m.animation[2] = 3.f;
         else m.animation[2] = static_cast<float>(robotFinish(group));
         if (m.animation[2] != 0.f) m.animation[3] = -1.f;
         m.alphaBlend = src.alpha_mode == cgltf_alpha_mode_blend;
@@ -143,9 +141,9 @@ void RobotReader::add(const fs::path &folder) {
     }
 
     auto appendMeshToNode = [&](cgltf_mesh *mesh, RobotNodeAsset &targetNode, size_t targetNodeIdx,
-                                bool applyLocalTransform, const float localMat[16], const float normalMat[9]) {
+                                bool applyLocalTransform, const float localMat[16], const float normalMat[9],
+                                const render::armor::Mount *mount = nullptr) {
         const std::string &targetName = targetNode.name;
-        const bool isRootLink = targetNode.parent < 0;
         for (size_t i = 0; i < mesh->primitives_count; ++i) {
             auto &pr = mesh->primitives[i];
             auto pos = cgltf_find_accessor(&pr, cgltf_attribute_type_position, 0);
@@ -166,8 +164,31 @@ void RobotReader::add(const fs::path &folder) {
                     transformVertexAffine(v.position, v.normal, localMat, normalMat);
                 }
             }
-            Primitive draw{static_cast<Uint32>(indexData.size()), static_cast<Uint32>(pr.indices->count),
-                           firstMaterial + static_cast<Uint32>(pr.material - parsed->materials)};
+            Primitive draw{static_cast<Uint32>(indexData.size()), static_cast<Uint32>(pr.indices->count), 0};
+            if (mount) {
+                const std::string_view group = pr.material->name ? pr.material->name : "";
+                Material m{};
+                m.maps = {defaultWhiteTex, defaultFlatNormalTex, defaultNeutralMrTex, defaultWhiteTex};
+                if (group == "armor_screen") {
+                    m.animation[1] = render::armor::Robot;
+                    configureScreen(m, mount->center, atlasIndex);
+                    // The SRF2 light budget has four area channels per vehicle.
+                    if (mount->id < 4) {
+                        auto &lamp = rig.localLights[mount->id];
+                        lamp.nodeIndex = targetNodeIdx;
+                        lamp.position = mount->center;
+                        lamp.outward = mount->normal;
+                        lamp.area = render::armor::Width * render::armor::Height;
+                    }
+                } else if (group == "armor_body") {
+                    m.base = {1.f, 1.f, 1.f, 1.f};
+                    m.animation = {0.f, 0.f, float(robotFinish(group)), -1.f};
+                } else throw std::runtime_error("Invalid armor module material");
+                draw.material = static_cast<Uint32>(materials.size());
+                materials.push_back(m);
+            } else {
+                draw.material = firstMaterial + static_cast<Uint32>(pr.material - parsed->materials);
+            }
             for (unsigned axisIndex = 0; axisIndex < 3; ++axisIndex) {
                 float low = vertexData[base].position[axisIndex], high = low;
                 for (size_t vertex = base + 1; vertex < vertexData.size(); ++vertex) {
@@ -197,7 +218,7 @@ void RobotReader::add(const fs::path &folder) {
             else targetNode.draws.push_back(draw);
             robot.triangleCount += draw.count / 3;
 
-            if ((isRootLink && role == 17.f) || role == 19.f || role == 20.f) {
+            if (role == 19.f || role == 20.f) {
                 for (unsigned idx = draw.first; idx < draw.first + draw.count; idx += 3) {
                     const auto &a = vertexData[indexData[idx]].position;
                     const auto &b = vertexData[indexData[idx + 1]].position;
@@ -209,20 +230,15 @@ void RobotReader::add(const fs::path &folder) {
                     const float cx = (a[0] + b[0] + c[0]) / 3.f;
                     const float cy = (a[1] + b[1] + c[1]) / 3.f;
                     const float cz = (a[2] + b[2] + c[2]) / 3.f;
-                    unsigned channel = 4; // health
-                    if (role == 17.f)
-                        channel = std::abs(cx) > std::abs(cz) ? (cx > 0 ? 0u : 2u) : (cz < 0 ? 1u : 3u);
-                    else if (role == 20.f)
-                        channel = cz < draw.center[2] ? 5u : 6u;
+                    const unsigned channel = role == 19.f ? 4u : (cz < draw.center[2] ? 5u : 6u);
                     auto &l = rig.localLights[channel];
                     l.nodeIndex = targetNodeIdx;
                     l.area += area;
                     l.position[0] += area * cx;
                     l.position[1] += area * cy;
                     l.position[2] += area * cz;
-                    if (channel >= 4)
-                        for (unsigned axis = 0; axis < 3; ++axis)
-                            l.outward[axis] += area * vertexData[indexData[idx]].normal[axis];
+                    for (unsigned axis = 0; axis < 3; ++axis)
+                        l.outward[axis] += area * vertexData[indexData[idx]].normal[axis];
                 }
             }
 
@@ -307,16 +323,15 @@ void RobotReader::add(const fs::path &folder) {
     visitRobot(scene->nodes[0], -1);
     if (readerTriangleCount == robot.triangleCount) throw std::runtime_error("No robot primitives: " + name);
 
-    constexpr std::array<std::array<float, 3>, 4> kOutwards = {{
-        {1.f, 0.f, 0.f}, {0.f, 0.f, -1.f}, {-1.f, 0.f, 0.f}, {0.f, 0.f, 1.f}
-    }};
-    for (size_t q = 0; q < rig.localLights.size(); ++q) {
-        auto &l = rig.localLights[q];
+    for (auto &l : rig.localLights) {
         if (l.area <= 1e-6f) continue;
         for (float &v : l.position) v /= l.area;
-        if (q < kOutwards.size()) l.outward = kOutwards[q];
-        else for (float &v : l.outward) v /= l.area;
+        for (float &v : l.outward) v /= l.area;
     }
+    module.attach(profile, robot.nodes, rig.firstNode,
+        [&](const render::armor::Mount &mount, size_t index, cgltf_mesh *mesh, const float *transform, const float *normals) {
+            appendMeshToNode(mesh, robot.nodes[rig.firstNode + index], index, true, transform, normals, &mount);
+        });
     rig.nodeCount = robot.nodes.size() - rig.firstNode;
     robot.profiles.emplace(id, rig);
     render::logMsg(render::LogLevel::Debug, "Loaded robot profile ", id, " links=", rig.nodeCount);
@@ -324,7 +339,7 @@ void RobotReader::add(const fs::path &folder) {
 } // namespace
 
 void RobotGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const fs::path &root,
-                         const LoadProgressCallback &onProgress) {
+                         ITexture *atlas, const LoadProgressCallback &onProgress) {
     std::vector<fs::path> folders;
     if (fs::is_directory(root)) {
         for (const auto &p : fs::directory_iterator(root))
@@ -333,10 +348,12 @@ void RobotGpuAsset::load(IRenderDevice *device, IDeviceContext *context, const f
     }
     if (folders.empty()) return;
     if (onProgress) onProgress("load_vehicles", "splash.LoadingRobots", 74);
-    RobotReader reader{device, context, *this, deviceSupportsInlineRt(device), {}, {}, {}};
+    render::armor::ModuleGeometry module(root.parent_path());
     textures.push_back(createSolidTexture(device, "Robot default white", 255, 255, 255, 255));
     textures.push_back(createSolidTexture(device, "Robot default flat normal", 128, 128, 255, 255));
     textures.push_back(createSolidTexture(device, "Robot default neutral mr", 255, 255, 255, 255));
+    RobotReader reader{device, context, *this, deviceSupportsInlineRt(device), module, int(textures.size()), {}, {}, {}};
+    textures.emplace_back(atlas);
     for (const auto &folder : folders) {
         const auto verts = reader.vertexData.size(), inds = reader.indexData.size();
         const auto nodes = robot.nodes.size(), mats = materials.size();
@@ -530,7 +547,10 @@ SharedRenderAssets::SharedRenderAssets(IRenderDevice *device, IDeviceContext *co
         venue.load(device, context, venueFile, onProgress);
     }
 
-    robot.load(device, context, robotRoot, onProgress);
+    const auto atlas = render::readBinary(assetsRoot / render::armor::Atlas);
+    armorAtlas = loadImageFromMemory(device, context, render::armor::Atlas, atlas.data(), atlas.size(),
+                                     false, false, &armorCoverage);
+    robot.load(device, context, robotRoot, armorAtlas, onProgress);
 
     environment = loadImage(device, context, render::asset_io::environmentPath(arenaDir), false, true);
 }

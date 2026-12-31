@@ -16,6 +16,8 @@ DECK = ('Matte PVC court', 'Printed platform deck', 'Road deck', 'Industrial fie
 SCALE = 128
 WIDTH, HEIGHT = 8192, 4096
 PAD = 64
+# The two V1.1.0 shield prints stand 4.81 and 4.82 mm above the PVC.
+MAX_PRINT_HEIGHT = .005
 
 
 def read_faces(path):
@@ -52,9 +54,9 @@ def supports(points, normals, names):
     keys = planes.round(4)
     groups = defaultdict(list)
     for key in np.unique(keys[planar & ink], axis=0):
-        # The STEP embossing is 0.7–2.7 mm thick. A few non-floor red parts share its material.
+        # Pair raised ink with the nearest parallel support, including the deep shield reliefs.
         candidates = planar & ~ink & (keys[:, :2] == key[:2]).all(1)
-        candidates &= (keys[:, 2] <= key[2]) & (keys[:, 2] >= key[2] - .003)
+        candidates &= (keys[:, 2] <= key[2]) & (keys[:, 2] >= key[2] - MAX_PRINT_HEIGHT)
         if not candidates.any():
             continue
         support = keys[candidates][np.argmax(keys[candidates, 2])]
@@ -77,7 +79,7 @@ def rebuild(points, normals, names):
         # The underside of an embossed print may be assigned to the PVC or concrete body.
         # Only remove skins touching this plane. Keep tunnel ceilings and full-height walls.
         distance = points @ [plane[0], 1., plane[1]] - plane[2]
-        thin = keep & (distance.min(1) > -.0002) & (distance.max(1) < .0031)
+        thin = keep & (distance.min(1) > -.0002) & (distance.max(1) < MAX_PRINT_HEIGHT)
         thin &= normals[:, :, 1].max(1) < .7
         test = np.flatnonzero(thin)
         rim = geometry.buffer(.00055)

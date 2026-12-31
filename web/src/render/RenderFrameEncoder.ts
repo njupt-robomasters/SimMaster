@@ -102,7 +102,7 @@ export class RenderFrameEncoder {
       this.u16(r.robotId);
       const viewed = frame.viewedRobotId === undefined ? r.isLocalPlayer : frame.viewedRobotId === r.robotId;
       this.u8((r.team === 'blue' ? 1 : 0) | (r.isLocalPlayer ? 2 : 0) | (r.isAlive ? 4 : 0) | (viewed ? 8 : 0));
-      this.u8(r.stickerNumber); this.u8(r.ledState);
+      this.u8(r.armorNumber); this.u8(r.ledState);
       this.string(r.profileId);
       this.xyz(r.position); this.xyz(r.orientation); this.f(r.orientation.w);
       this.f(r.hp); this.f(r.maxHp); this.f(r.hpRatio); this.f(r.respawnProgress);

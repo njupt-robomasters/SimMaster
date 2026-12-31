@@ -1,3 +1,4 @@
+import { ARMOR_ROLE, updatePropArmor } from '../ArmorDisplay';
 import * as THREE from 'three';
 import type { RenderPropState } from '@/contracts';
 import type { ArenaPropLightTarget } from './arenaPropSetup';
@@ -216,7 +217,7 @@ function updateOutpostBarTarget(
   const col = owner === 'red' ? TEAM_RED : TEAM_BLUE;
   const ownerTeam: 0 | 1 = owner === 'red' ? 0 : 1;
 
-  if (lightRole === 16 && target.hpDataStrip) {
+  if (target.hpDataStrip) {
     updateHpDataStrip(target.hpDataStrip, hpFrac, false, ownerTeam);
   }
 
@@ -224,8 +225,8 @@ function updateOutpostBarTarget(
     material.emissive.copy(col);
     material.emissiveIntensity =
       lightRole === 4 ? 7.0 : target.hasVerticalHpStrip ? 6.4 : 6.4 * (0.25 + 0.75 * hpFrac);
-    material.color.copy(lightRole === 16 && target.hasVerticalHpStrip ? DIFFUSER_DARK : col);
-    if (!(lightRole === 16 && target.hasVerticalHpStrip)) {
+    material.color.copy(target.hasVerticalHpStrip ? DIFFUSER_DARK : col);
+    if (!target.hasVerticalHpStrip) {
       material.color.multiplyScalar(0.14);
     }
   } else {
@@ -272,21 +273,19 @@ function updateBasePetalTarget(
   props: RenderPropState,
   baseMaxHp: number,
 ): void {
-  const { material, lightRole, team } = target;
+  const { material, team } = target;
   const hp = team === 0 ? props.redBaseHp : props.blueBaseHp;
   const hpFrac = THREE.MathUtils.clamp(hp / baseMaxHp, 0, 1);
   const alive = hp > 0;
 
-  if (lightRole === 2 && target.hpDataStrip) {
+  if (target.hpDataStrip) {
     updateHpDataStrip(target.hpDataStrip, hpFrac, false, team);
   }
   if (alive) {
     material.emissive.copy(teamCol);
-    // Role 2 (exterior petal HP strip) hits crisp vivid red/blue with minimal rib halo; role 15 (small armor-plate
-    // LED lenses flanking the white Base stickers) stays saturated yet tightly contained with zero sticker bleed.
-    material.emissiveIntensity = lightRole === 2 ? 4.2 : 3.35;
-    material.color.copy(lightRole === 2 && target.hasVerticalHpStrip ? DIFFUSER_DARK : teamCol);
-    if (!(lightRole === 2 && target.hasVerticalHpStrip)) {
+    material.emissiveIntensity = target.lightRole === 2 ? 4.2 : 3.35;
+    material.color.copy(target.hasVerticalHpStrip ? DIFFUSER_DARK : teamCol);
+    if (!target.hasVerticalHpStrip) {
       material.color.multiplyScalar(0.14);
     }
   } else {
@@ -508,6 +507,12 @@ export function updateArenaPropEmissiveMaterials(
       continue;
     }
 
+    if (lightRole === ARMOR_ROLE.base || lightRole === ARMOR_ROLE.outpost) {
+      updatePropArmor(material, lightRole, team, props);
+      continue;
+    }
+
+    // Roles 4 and 15 are the two dart detectors’ steady team indicators.
     if (lightRole === 4 || lightRole === 16) {
       updateOutpostBarTarget(target, props, outpostMaxHp);
       continue;

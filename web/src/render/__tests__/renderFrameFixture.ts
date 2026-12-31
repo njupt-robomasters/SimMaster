@@ -19,7 +19,7 @@ export function createSampleFrame(arenaId = 'rmuc2027_7v7'): RenderFrameState {
         robotId: 3,
         team: 'red',
         profileId: 'wheel_leg',
-        stickerNumber: 3,
+        armorNumber: 3,
         position: { x: 1.5, y: 2.0, z: 0.2 },
         orientation: { x: 0, y: 0, z: 0, w: 1 },
         joints: { gimbal_yaw_joint: 0.4, gimbal_pitch_joint: -0.1 },

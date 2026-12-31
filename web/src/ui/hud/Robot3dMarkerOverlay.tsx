@@ -1,9 +1,10 @@
+import { ARMOR_HIT_AREA } from '@/contracts/Armor';
 import React, { useMemo } from 'react';
 import { simMasterRuntime } from '@/app/SimMasterRuntime';
 import {
   createRobotOriginMarker,
   getManifestSync,
-  resolveManifestMarkers,
+  useManifestMarkers,
   resolveMarkerWorldPose,
   ROBOT_ORIGIN_MARKER_ID,
   rotateVec3ByQuat,
@@ -524,41 +525,20 @@ function appendWireframeGeometry(
     }
 
     case 'armor': {
-      // Oriented 3D armor plate rectangle + light-bar strips + outward normal vector arrow
-      const [w, h] = marker.plateSizeM ?? [0.135, 0.125];
+      const [w, h] = marker.plateSizeM ?? [ARMOR_HIT_AREA.widthM, ARMOR_HIT_AREA.heightM];
       const hw = w * 0.5;
       const hh = h * 0.5;
+      const bevel = ARMOR_HIT_AREA.chamferM;
       const color = marker.color;
-      const corners: [Vec3, Vec3, Vec3, Vec3] = [
-        add(add(origin, scale(ey, hw)), scale(ez, hh)),
-        add(sub(origin, scale(ey, hw)), scale(ez, hh)),
-        sub(sub(origin, scale(ey, hw)), scale(ez, hh)),
-        sub(add(origin, scale(ey, hw)), scale(ez, hh)),
-      ];
+      const corners = [
+        [hw - bevel, hh], [-hw + bevel, hh], [-hw, hh - bevel], [-hw, -hh + bevel],
+        [-hw + bevel, -hh], [hw - bevel, -hh], [hw, -hh + bevel], [hw, hh - bevel],
+      ].map(([x, y]) => add(add(origin, scale(ey, x)), scale(ez, y)));
       const poly = projectPolygon(cam, corners, color, 0.18);
       if (poly) polygons.push(poly);
-      for (let i = 0; i < 4; i += 1) {
-        pushSeg(corners[i], corners[(i + 1) % 4], color, 2.0, 0.95, false);
+      for (let i = 0; i < corners.length; i++) {
+        pushSeg(corners[i], corners[(i + 1) % corners.length], color, 2.0, 0.95, false);
       }
-      // Subtle twin vertical light-bar indicators
-      const barY = hw * 0.8;
-      const barH = hh * 0.68;
-      pushSeg(
-        add(add(origin, scale(ey, barY)), scale(ez, barH)),
-        sub(add(origin, scale(ey, barY)), scale(ez, barH)),
-        '#FFE4E9',
-        1.6,
-        0.85,
-        false,
-      );
-      pushSeg(
-        add(sub(origin, scale(ey, barY)), scale(ez, barH)),
-        sub(sub(origin, scale(ey, barY)), scale(ez, barH)),
-        '#FFE4E9',
-        1.6,
-        0.85,
-        false,
-      );
       // Outward normal vector arrow (+ex)
       const normalTip = add(origin, scale(ex, 0.16));
       pushSeg(origin, normalTip, color, 2.2, 0.96, false);
@@ -684,7 +664,7 @@ export function projectRobotMarkerWireframesTo2D(
   );
   if (!cam) return [];
 
-  const manifest = getManifestSync(params.profileId ?? 'wheel_leg');
+  const manifest = getManifestSync(params.profileId ?? simMasterRuntime.session.getLocalProfileId());
   const robotCtx: LiveRobotPoseContext = {
     position: params.robotWorldPos,
     yawRad: robotYaw,
@@ -806,7 +786,7 @@ function formatCompactCoord(v: number): string {
  * - Robot Center Origin (`base_link`): 0.38 m right-handed RGB XYZ triad
  * - FPV (16:9) & Industrial Camera (4:3): true 3D FOV frustum pyramid + optical centerline
  * - Livox MID-360: 360° scan ring + upward +52° & downward -7° vertical FOV cone ribs
- * - Armor plates: oriented 3D plate rectangle + outward normal arrow
+ * - Armor plates: oriented 3D octagon + outward normal arrow
  * - Motors / actuators: 3D rotation axis arrow + dashed rotation circle
  * - Modules (MCU / IMU / RFID / UWB / Detector): mini-XYZ triad + oriented node diamond
  */
@@ -829,7 +809,7 @@ export function Robot3dMarkerOverlay({
   const storeSelected = useSelected3dMarkers();
   const activeIds = selectedMarkerIds ?? storeSelected;
 
-  const allMarkers = useMemo(() => resolveManifestMarkers(profileId), [profileId]);
+  const allMarkers = useManifestMarkers(profileId);
   const originMarker = useMemo(() => createRobotOriginMarker(), []);
 
   const activeMarkers = useMemo(() => {

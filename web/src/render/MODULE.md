@@ -9,7 +9,7 @@
 - `WebGlPostPipeline.ts` 和 `WebGpuNodeMaterials.ts` 在离屏目标预热 Bloom、SMAA 与锐化管线，在下一帧绘制前接管。WebGPU 阴影图由 ShadowNode 原位调整。
 - `DecodedAssetPool.ts` 在同一视口按内容哈希共享 Meshopt 解码结果、位图与在途修复。每个设备独立创建纹理、几何体与材质。
 - `ArenaSceneManager.ts` / `ArenaEnvironmentAndLighting.ts` / `ArenaPropMaterials.ts` / `PropAssembly.ts` / `props/`：4 赛场与场馆加载、光照与环境贴图、地板标线与反射（`SimulatedFloorReflector.ts`）、基地/前哨/能量机关/补给站/科技核心道具装配与动画及弹丸尾迹（`ProjectileTrailRenderer.ts`）。
-- `RobotVisualRig.ts` / `AssetModelLoader.ts`：机器人骨骼、`LI01` 尾灯/装甲贴纸、头顶血条驱动与 Meshopt / WebP 模型解码。
+- `RobotVisualRig.ts` / `AssetModelLoader.ts`：机器人骨骼、`LI01` 尾灯/按清单挂载点阵装甲、头顶血条驱动与 Meshopt / WebP 模型解码。
 - `CoordinateTransform.ts`：唯一逻辑边界变换，将 MuJoCo 右手 Z-up 转为 Three.js 右手 Y-up `(x, z, -y)`。
 - `IndustrialCameraStreamer.ts` / `SmicPacker.ts`：副相机低曝光推流与 32 字节小端 `SMIC` 封装；`WebGpuNodeMaterials.ts`：WebGPU TSL 节点材质。
 - `RenderShmBackend.ts` 实现光追渲染器的视口。通过 `NativeRenderHost.ts` 获取每个画布独立的会话，匹配相机与场景的首帧上传完成后才允许揭幕。

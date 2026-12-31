@@ -88,7 +88,8 @@ Json Drive::shot(const World &world) {
     if (tuning.dispersion > 0) {
         double x, y, r;
         do { x = noise(random); y = noise(random); r = std::hypot(x,y); } while (r == 0 || r > 3);
-        double angle = r * std::atan(.0675/tuning.dispersion)/3;
+        constexpr double armorHalfWidthM = .111 / 2;
+        double angle = r * std::atan(armorHalfWidthM/tuning.dispersion)/3;
         Vec axis = std::abs(forward[2]) < .9999 ? Vec{0,0,1} : Vec{0,1,0};
         Vec side, up;
         mju_cross(side.data(), axis.data(), forward.data());

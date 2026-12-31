@@ -17,7 +17,7 @@ struct Camera {
 };
 struct Surface {
     float4x4 model;
-    float4 color, emission, paint, pbr, robot;
+    float4 color, emission, paint, pbr, robot, tower;
     float probeStrength, scattering, healthSweep;
 };
 struct Varying {
@@ -115,9 +115,7 @@ fragment half4 shade(Varying v [[stage_in]],
 #endif
                      ) {
     constexpr sampler tex(coord::normalized, address::repeat, filter::linear, mip_filter::linear, max_anisotropy(8));
-    float2 uv = v.uv;
-    if (s.robot.z > 0.f) uv.x = (s.robot.z - 1 + mix(.008f,.992f,uv.x)) / 6;
-    float4 albedo = s.color * float4(baseMap.sample(tex, uv));
+    float4 albedo = s.color * float4(baseMap.sample(tex, v.uv));
     if (s.pbr.z > 0 && albedo.a < .35f) discard_fragment();
     if (s.paint.x > 0.f) {
         float2 st = v.world.xz * s.paint.xy + s.paint.zw;
@@ -175,7 +173,7 @@ fragment half4 shade(Varying v [[stage_in]],
 #endif
     float3 light = lightSurface(env,v.world,n,eye,albedo.rgb,rough,saturate(metalness),
                                 visibility,s.paint.x > 0.f,s.probeStrength);
-    // Broad scattering from brushed metal, fibre and reflective number film. The
+    // Broad scattering from brushed metal and fibre. The
     // substrate is lit only by the environment and follows the panel shadow.
     if (s.scattering > 0.f) {
         float3 bank = environment(env,float3(0,1,0),7.f);
@@ -187,6 +185,26 @@ fragment half4 shade(Varying v [[stage_in]],
     }
     if (s.pbr.w > .5f) light *= .035f;
     float3 emission = s.emission.rgb * s.emission.w;
+    uint role = uint(s.tower.x);
+    if (role == 2u || role == 3u || role == 16u) {
+        float2 range = role == 16u ? float2(.441f,1.022f) : role == 3u ? float2(.7096f,1.0086f) : float2(.614f,1.03f);
+        float h = saturate((v.local.y - range.x) / (range.y - range.x));
+        float aa = max(.001f, .75f*fwidth(h));
+        emission *= 1.f - smoothstep(s.tower.y-aa, s.tower.y+aa, h);
+        if (role == 3u) emission *= smoothstep(0.f, .1f, s.tower.z);
+    }
+    if (role >= 7u && role <= 9u && s.tower.z > 0.f) {
+        uint stage = uint(s.tower.z);
+        float3 color = coreLights(stage, role, uint(s.tower.y), uint(s.paint.z),
+                                  uint(s.paint.w), s.tower.w, s.emission.rgb);
+        bool whiteScale = role == 7u && stage != 8u && all(color == color.rrr);
+        emission = color * (whiteScale ? 6.8f : s.emission.w);
+    }
+    if (s.robot.z != 0.f) light *= .12f;
+    if (s.robot.z > 0.f) {
+        float mask = float(paint.sample(tex, armorUv(v.uv, s.robot.z)).r);
+        if (dot(v.normal, eye) > 0.f) emission = armorRadiance(uint(s.robot.w)) * mask;
+    }
     if (s.robot.y >= 0 && s.robot.y < 1.f) {
         float x = saturate(v.uv.x);
         float position = s.healthSweep >= 0.f ? x : abs(x-.5f)*2.f;
@@ -197,6 +215,23 @@ fragment half4 shade(Varying v [[stage_in]],
         emission *= s.robot.y == 0.f ? 0.f : 1.f - smoothstep(s.robot.y - .004f,s.robot.y + .004f,position);
     }
     return half4(half3(max(light + emission, 0.f)), 1.h);
+}
+
+// The inner light column writes depth. Composite the transparent wall last so
+// it transmits both that column and the moving links visible through it.
+fragment half4 crystal(Varying v [[stage_in]], constant Camera &c [[buffer(1)]], constant Surface &s [[buffer(2)]]) {
+    float3 n = normalize(v.normal), eye = normalize(c.eye.xyz-v.world);
+    float facing = dot(n,eye);
+    if (facing <= 0.f) discard_fragment();
+    float level = s.tower.y;
+    float height = saturate((v.local.y-.7096f)/.299f);
+    float lit = level > 0.f ? 1.f - smoothstep(level-.015f,level+.025f,height) : 0.f;
+    float fringe = level > 0.f ? exp2(-28.f*max(0.f,height-level)) : 0.f;
+    float3 team = s.emission.rgb * smoothstep(0.f,.14f,s.tower.z);
+    float fresnel = .04f + .96f*powr(1.f-saturate(facing),4.f);
+    float3 tint = float3(.055f,.075f,.095f) * (.35f + .85f*fresnel);
+    float3 light = team * (.28f + 3.2f*fresnel) * (lit + .55f*fringe);
+    return half4(half3(tint + light), half(.12f + .30f*fresnel + .11f*lit));
 }
 
 struct Shot { float4 center, velocity, state; };

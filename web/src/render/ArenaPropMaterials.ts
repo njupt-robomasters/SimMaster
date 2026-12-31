@@ -11,7 +11,6 @@ export {
   calibrateStructuralPropMaterial,
   createOpticalCrystalSleeveMaterial,
   prepareInteractivePropLightTarget,
-  resolveEffectivePropLightRole,
   type ArenaPropLightTarget,
 } from './props/arenaPropSetup';
 export {

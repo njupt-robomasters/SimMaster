@@ -270,7 +270,7 @@ Commands:
                                                Build target artifacts (web/desktop/all also package
                                                into release/unpacked/ and release/dist/)
   build-assets [args...]                       Build shared compressed 3D assets and manifest
-  test [web | desktop | scripts | engine | all] [args...]
+  test [web | desktop | scripts | engine | render | all] [args...]
                                                Run unit tests for the selected scope (default: all)
   ci [web | engine | render | all] [--fast | --with-render | --only STEP,...]
                                                Run shared local/CI verification checks
@@ -490,7 +490,7 @@ dispatch_command() {
             local test_target="all"
             if [[ $# -gt 0 ]]; then
                 case "$1" in
-                    web|desktop|scripts|engine|all) test_target="$1"; shift ;;
+                    web|desktop|scripts|engine|render|all) test_target="$1"; shift ;;
                 esac
             fi
             require_tool node; cd "$REPO_ROOT"
@@ -509,6 +509,9 @@ dispatch_command() {
                     ;;
                 engine)
                     node scripts/build-engine.mjs --test "$@"
+                    ;;
+                render)
+                    node scripts/build-render.mjs --test "$@"
                     ;;
                 all)
                     require_tool pnpm

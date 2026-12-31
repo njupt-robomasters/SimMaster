@@ -1,3 +1,4 @@
+import { BASE_ZONE_BOUNDARIES } from '@/contracts/RmucField';
 import { RM_17MM_SPEED_LIMIT_MPS, RM_42MM_SPEED_LIMIT_MPS } from '../launcherSettings';
 import type { ArenaId } from '@/contracts';
 import type { ChassisPriority, WeaponPriority } from '../types';
@@ -503,7 +504,8 @@ export const enum ZoneKind {
 export interface ArenaZone2027 {
   kind: ZoneKind;
   route: number;
-  boundary: ReadonlyArray<[number, number]>;
+  boundary: ReadonlyArray<readonly [number, number]>;
+  blueBoundary?: ReadonlyArray<readonly [number, number]>;
   tunnel?: ArenaTunnelGate;
 }
 
@@ -527,11 +529,11 @@ function rectZone(
   };
 }
 
-export function zoneContainsPoint(zone: ArenaZone2027, x: number, y: number, z = 0): boolean {
+export function zoneContainsPoint(zone: ArenaZone2027, x: number, y: number, z = 0, isRed = true): boolean {
   if (zone.kind === ZoneKind.TunnelMiddle && zone.tunnel && z >= tunnelCeilingZ(zone.tunnel, y)) {
     return false;
   }
-  const poly = zone.boundary;
+  const poly = !isRed && zone.blueBoundary ? zone.blueBoundary : zone.boundary;
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const [ax, ay] = poly[i];
@@ -588,14 +590,8 @@ const SEVEN_ZONES: readonly ArenaZone2027[] = [
   {
     kind: ZoneKind.Base,
     route: 0,
-    boundary: [
-      [11.6, -1.99],
-      [13.17, -1.12],
-      [13.17, 1.18],
-      [11.78, 2.01],
-      [9.8, 0.85],
-      [9.8, -0.85],
-    ],
+    boundary: BASE_ZONE_BOUNDARIES.red,
+    blueBoundary: BASE_ZONE_BOUNDARIES.blue,
   },
   {
     kind: ZoneKind.Fortress,
@@ -689,8 +685,8 @@ export function readRfidCards2027(
   const seven = arenaId === 'rmuc2027_7v7';
   let mask = !seven && Math.abs(localX) <= 1.5 && Math.abs(localY) <= 1.5 ? 1n << 13n : 0n;
   for (const zone of getZonesForArena(arenaId)) {
-    const own = zoneContainsPoint(zone, localX, localY, z);
-    if (!own && !zoneContainsPoint(zone, -localX, -localY, z)) continue;
+    const own = zoneContainsPoint(zone, localX, localY, z, isRed);
+    if (!own && !zoneContainsPoint(zone, -localX, -localY, z, !isRed)) continue;
     const team = isRed === own ? 0 : 1;
     let bit = -1;
     switch (zone.kind) {

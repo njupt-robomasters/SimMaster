@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MinimapVisibilityMode, type ArenaId, type MatchSnapshot, type TeamSide } from '@/contracts';
 import type { ControlZoneDisplayItem, MinimapPing, MinimapRobotPose, MouseInputDisplayState } from './hudTypes';
 import {
-  computeHudScale, computeMinimapFieldRect, filterVisibleRobotsForMinimap,
+  baseZonePixels, computeHudScale, computeMinimapFieldRect, filterVisibleRobotsForMinimap,
   getRobotNumber, hasOfficial7v7Props, minimapPixelToWorld,
   RMUC_7V7_STRUCTURES, TACTICAL_COLORS, worldToMinimapPixel,
   worldYawToMinimapAngleRad, resolveMapVisibility,
@@ -279,14 +279,14 @@ function InteractiveMinimap({
       const rf = worldToMinimapPixel(RMUC_7V7_STRUCTURES.redFortress.x, RMUC_7V7_STRUCTURES.redFortress.y, arenaId, rect);
       const bf = worldToMinimapPixel(RMUC_7V7_STRUCTURES.blueFortress.x, RMUC_7V7_STRUCTURES.blueFortress.y, arenaId, rect);
 
-      const drawBaseHex = (px: number, py: number, hp: number, col: string) => {
+      const drawBase = (team: 'red' | 'blue', px: number, py: number, hp: number, col: string) => {
         const r = 1.8 * rect.scale;
-        drawRegularPoly(ctx, px, py, r, 6, 0, col, `${col}26`, 1.3);
+        drawPolygon(ctx, baseZonePixels(team, rect), `${col}26`, col, 1.3);
         ctx.beginPath(); ctx.arc(px, py, r * 0.54, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * Math.max(0, Math.min(1, hp / 10000)));
         ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke();
       };
-      drawBaseHex(rb.x, rb.y, snapshot.redBaseHp, OFFICIAL_RED);
-      drawBaseHex(bb.x, bb.y, snapshot.blueBaseHp, OFFICIAL_BLUE);
+      drawBase('red', rb.x, rb.y, snapshot.redBaseHp, OFFICIAL_RED);
+      drawBase('blue', bb.x, bb.y, snapshot.blueBaseHp, OFFICIAL_BLUE);
 
       for (const [highlight, pt] of [[redHighlight, rf], [blueHighlight, bf]] as const) {
         if (highlight) {

@@ -160,7 +160,7 @@ Commands:
                                                Build target artifacts (web/desktop/all also package
                                                into release\unpacked\ and release\dist\)
   build-assets [args...]                       Build shared compressed 3D assets and manifest
-  test [web | desktop | scripts | engine | all] [args...]
+  test [web | desktop | scripts | engine | render | all] [args...]
                                                Run unit tests for the selected scope (default: all)
   ci [web | engine | render | all] [--fast | --with-render | --only STEP,...]
                                                Run shared local/CI verification checks
@@ -423,7 +423,7 @@ function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
             'test' {
                 $testTarget = 'all'
                 $testRest = $Rest
-                if ($Rest.Count -gt 0 -and ($Rest[0].ToLowerInvariant() -in 'web', 'desktop', 'scripts', 'engine', 'all')) {
+                if ($Rest.Count -gt 0 -and ($Rest[0].ToLowerInvariant() -in 'web', 'desktop', 'scripts', 'engine', 'render', 'all')) {
                     $testTarget = $Rest[0].ToLowerInvariant()
                     $testRest = if ($Rest.Count -gt 1) { @($Rest[1..($Rest.Count - 1)]) } else { @() }
                 }
@@ -446,6 +446,9 @@ function Invoke-SimMasterCommand([string]$Cmd, [string[]]$Rest) {
                     }
                     'engine' {
                         Invoke-Step 'node' (@('scripts/build-engine.mjs', '--test') + $testRest)
+                    }
+                    'render' {
+                        Invoke-Step 'node' (@('scripts/build-render.mjs', '--test') + $testRest)
                     }
                     'all' {
                         Require-Tool 'pnpm'

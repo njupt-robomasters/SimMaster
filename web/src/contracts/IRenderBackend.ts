@@ -189,7 +189,7 @@ export interface RenderRobotState {
   robotId: number; // 2027 official ID (1..11 red, 101..111 blue)
   team: 'red' | 'blue';
   profileId: string; // e.g. 'wheel_leg', 'tunnel_sentry'
-  stickerNumber: number; // 1,2,3,4,5,7
+  armorNumber: number; // 2027 dot matrix: 1, 3, 4, 7
   /** World pose in MuJoCo right-handed Z-up meters */
   position: Vec3Tuple;
   orientation: QuatTuple;

@@ -151,6 +151,20 @@ def add_field(asset, wb, field):
                                     (2.03923,-1.23406)], (-sign*1.02472, 0, 2.35628))
         # Restore the uninterrupted substrate under inlaid paint, lettering and RFID cards.
         solid('highway', [(-1.5013,6.3595), (1.39875,6.3595), (1.39875,7.4992), (-1.5013,7.4992)], road(.2))
+        # The two fan bays have hollow vertical fascias but continuous driving surfaces.
+        # Span the narrow bay and the surrounding platform with one slab. The wide
+        # bay is joined to the adjacent Road deck by planar_faces below.
+        solid('trapezoid', [(1.50128,-7.49944), (10.9,-7.49944), (10.9,-3.36827),
+                            (6.31381,-3.36827), (4.2184,-6.35983), (1.50128,-6.35983)],
+              (0, sign * GRADE, .199029))
+        # Flags and outlines cut the same plane into several disconnected islands.
+        # Emit each half only once to avoid coincident hulls at the new print edges.
+        outline = [(-3.87,0), (-3.87,1.956), (-1.8374,4.8583), (3.8202,4.8583),
+                   (3.4011,4.26), (3.4011,3.4604), (3.87,2.38), (3.87,0)]
+        cutout = [(-2.0073,0), (-2.0395,1.2334), (-1.0783,2.1945), (.8182,1.5958),
+                  (2.0176,.3965), (2.0073,0)]
+        central = shapely.Polygon(sign*np.array(outline)).difference(shapely.Polygon(sign*np.array(cutout)))
+        add_surface(asset, wb, team + '_highland', central, road(.3))
         solid('incline', [(3.87745,4.6709), (3.895,4.65853), (5.18645,4.65853),
                           (5.18645,5.40992), (4.2084,5.40992), (4.1464,5.05758)],
               (0, sign * .24008, -1.24162))
@@ -196,22 +210,8 @@ def add_field(asset, wb, field):
                     continue  # continuous crest above
                 if shape.area < 1:
                     continue
-                if abs(plane[2] - .199) < .001:
-                    # The inlaid road outline is a closed loop. Span the inscription
-                    # using the outside edges, retaining the diagonal approach.
-                    if shape.area > 14:
-                        continue
-                    sign = np.sign(x)
-                    shape = shapely.Polygon(sign * np.array([(1.5013,-7.4994), (10.9,-7.4994),
-                        (10.9,-3.3683), (6.3138,-3.3683), (4.2184,-6.3598), (1.5013,-6.3598)]))
-                elif abs(plane[2] - .299) < .001:
-                    # Reinstate all 40 mm paint strips, preserving the central cutout.
-                    sign = np.sign(y)
-                    outline = [(-3.87,0), (-3.87,1.956), (-1.8374,4.8583), (3.8202,4.8583),
-                               (3.4011,4.26), (3.4011,3.4604), (3.87,2.38), (3.87,0)]
-                    cutout = [(-2.0073,0), (-2.0395,1.2334), (-1.0783,2.1945), (.8182,1.5958),
-                              (2.0176,.3965), (2.0073,0)]
-                    shape = shapely.Polygon(sign*np.array(outline)).difference(shapely.Polygon(sign*np.array(cutout)))
+                if abs(plane[2] - .199) < .001 or abs(plane[2] - .299) < .001:
+                    continue  # continuous platform slabs above
             elif category == 'road':
                 if shape.area < .04:
                     continue
@@ -300,7 +300,9 @@ def render_tactical_minimap(out_path: Path, buckets: dict, half_w: float, half_d
             c = tuple(int(np.clip(v * boost, 0, 255)) for v in col)
             draw_list.append((ym, mi, tri, c))
 
-    draw_list.sort(key=lambda item: item[0])
+    # A long triangle on a banked deck can have a higher centroid than the
+    # short inlaid strokes at its low end. Paint the markings after the deck.
+    draw_list.sort(key=lambda item: (str(item[1]).startswith('Floor markings '), item[0]))
     for _ym, _mi, tri, col in draw_list:
         poly = [
             ((half_w - float(v[0])) / (2.0 * half_w) * W, (half_d - float(v[2])) / (2.0 * half_d) * H)
@@ -325,7 +327,8 @@ def export_7v7_minimap(assets_dir: Path):
     buckets = {}
     for mesh in scene.geometry.values():
         # Subpixel fasteners and vertical facades do not contribute to a top view.
-        keep = (mesh.face_normals[:, 1] > .15) & (mesh.area_faces > .00002)
+        min_area = 0 if mesh.visual.material.name.startswith('Floor markings ') else .00002
+        keep = (mesh.face_normals[:, 1] > .15) & (mesh.area_faces > min_area)
         buckets.setdefault(mesh.visual.material.name, []).extend(mesh.triangles[keep])
     render_tactical_minimap(output / "minimap.png", buckets, 14, 8, 1344, 768, palette)
 

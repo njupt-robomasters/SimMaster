@@ -1,3 +1,4 @@
+import { predictAimFrame } from '../combat/combatTargetBuilders';
 import type { Vec3Tuple } from '@/contracts';
 import { DEFAULT_42MM_MUZZLE_SPEED_MPS, type AutoAimMode } from '../types';
 import {
@@ -18,7 +19,6 @@ import {
 } from '../math3d';
 import {
   DEFAULT_BALLISTICS_SETTINGS,
-  predictArmorPlateFrame,
   type AutoAimSolution,
   type BallisticsSettings,
   type CombatTarget,
@@ -301,7 +301,7 @@ export class WebSimpleAutoAim {
         ) {
           continue;
         }
-        const frameNow = predictArmorPlateFrame(target, plate, 0);
+        const frameNow = predictAimFrame(target, plate, 0);
         const dist = distanceVec3(params.cameraPosition, frameNow.center);
         if (dist > maxRangeM) continue;
         const rel = subVec3(frameNow.center, params.cameraPosition);
@@ -348,7 +348,7 @@ export class WebSimpleAutoAim {
 
       const matchedPlate = target.armorPlates.find((p) => p.armorId === sol.armorId);
       const currentPlatePos = matchedPlate
-        ? predictArmorPlateFrame(target, matchedPlate, 0).center
+        ? predictAimFrame(target, matchedPlate, 0).center
         : sol.predictedHitPosition;
       const dist = distanceVec3(params.cameraPosition, currentPlatePos);
       if (dist > maxRangeM) return null;

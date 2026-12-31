@@ -4,11 +4,13 @@
 #include "props_mjcf.hpp"
 #include "frame_state.hpp"
 #include "groups.hpp"
+#include "dart_stickers.hpp"
+#include <memory>
+
+namespace render::armor { class ModuleGeometry; }
 
 namespace render::metal {
-struct Vertex {
-    float pos[3], normal[3], uv[2];
-};
+using asset_io::Vertex;
 struct Draw {
     uint32_t first = 0, count = 0, joint = 0;
     int role = 0, team = 0, slot = 0;
@@ -34,7 +36,8 @@ struct Model {
 struct Assets {
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
-    id<MTLTexture> white, environment;
+    id<MTLTexture> white, environment, armorAtlas;
+    std::shared_ptr<armor::ModuleGeometry> armorModule;
     Model field, venue, perimeter;
     std::vector<Model> props;
     std::map<std::string, Model> robots;

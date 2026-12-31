@@ -3,8 +3,7 @@
 #include <string_view>
 
 namespace render::rig {
-// GPU material slots. The other surfaces keep their own paths (3 sticker,
-// 4 rubber and 5 field wall). Only plate and CNC respond to user settings.
+// Rubber (4) and field walls (5) have separate shaders. Only plate and CNC respond to settings.
 enum class RobotFinish { None = 0, Plate = 1, Cnc = 2, FixedAnodized = 6 };
 
 constexpr RobotFinish robotFinish(std::string_view group) {

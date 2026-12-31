@@ -28,7 +28,7 @@
 
 ## 3. 渲染抽象层（`IRenderBackend`）
 - 定义位置：`web/src/contracts/IRenderBackend.ts`。
-- 业务层仅提交纯数据 `RenderFrameState`（赛场/场馆 ID、主/副相机姿态、机器人位姿+关节+`LI01` 10 态灯条+血量/复活比例+贴纸号、场地道具权威状态、弹丸列表、画质/曝光配置、预览自瞄开关）。
+- 业务层仅提交纯数据 `RenderFrameState`（赛场/场馆 ID、主/副相机姿态、机器人位姿+关节+`LI01` 10 态灯条+血量/复活比例+点阵车号 `armorNumber`、场地道具权威状态、弹丸列表、画质/曝光配置、预览自瞄开关）。
 - 注册后端槽位：`three-webgpu`（自动回退 `three-webgl2`）、`render-shm`（浏览器和桌面均可热切原生光追渲染器，Web 经本地 WS 接收 SMVC H.264/HEVC 并用 WebCodecs 直绘，硬件能力不足时回退 BGRA8，Electron 通过 preload 读 SMFB，两端以 rAF 展示）、`wgpu-native`（预留）。
 - 主画面与自瞄工业相机共用基础场景与画质底座，各自维护独立曝光与成像预设（工业相机跳过艺术泛光与 3D 调试指示器）。
 
@@ -56,7 +56,7 @@
 - 自定义包按 `imports/<profileId>.zip` 投递。同名覆盖不改原文件，仅大小写不同的 ID 不可并存。本地树提交空计划会撤销覆盖。量化 GLB 中挂在父节点下的无名网格叶子共用父变换。Meshopt 的虚拟缓冲区必须由内嵌数据供给。
 - 所有运行资产由 `scripts/assets/build-assets.mjs` 声明式生成，单文件严格 `≤ 25 MiB`（`26214400` 字节）；`floor-print.png` 永久无损 PNG，`assets/audio/` 原样无损严禁压缩，新增 3D 文件使用 `<= 64` 字符纯 ASCII 短名，严禁打包官方闭源原图；C++ `render` 与 Web 共用同一套压缩 `assets/`。
 - 根 `assets/manifest.json` 同时提供 `arenas`、`venues`、`bundles` 和 `files`。`web/_headers` 与本地预览对该清单使用 `Cache-Control: no-cache`。资源记录包含相对路径、字节数、SHA-256、分包与加载阶段（`0..3`），拉取时附加 `?v=<sha8>`。材质清单 `materials.json` 保留可选 `nir905` 与 `floor-nir905.png` 槽位。
-- 七目录为 `arenas/`、`robots/`、`environments/`、`textures/`、`audio/`、`images/`、`i18n/`。场地与机器人主模型为 `physics/mujoco.xml`，7V7 引入 `props.xml`，自定义车按 `robot.json` 中声明的相对路径加载。场馆和各赛场共用 `textures/`。赛场专属贴纸随场地分包，车号贴纸位于 `images/stickers/`。
+- 七目录为 `arenas/`、`robots/`、`environments/`、`textures/`、`audio/`、`images/`、`i18n/`。场地与机器人主模型为 `physics/mujoco.xml`，7V7 引入 `props.xml`，自定义车按 `robot.json` 中声明的相对路径加载。场馆和各赛场共用 `textures/`。飞镖检测贴纸随场地分包。`textures/armor-module.glb` 与线性无损 `textures/armor-matrix.png` 由 Web、D3D12/Vulkan、Metal 共享。挂点 `mounts.armor` 声明光窗中心和外法向。点阵图集左上原点，按行排列 1、3、4、7、基地、前哨站，光窗角色依次为机器人 21、基地 22、前哨站 23。
 - **三层浏览器持久化架构**（全端统一单路径 `IndexedDB` + 轻量 `localStorage`，无 `CacheStorage` 双轨）：
   1. **永久身份层**（`simmaster-identity`：Ed25519 私钥 + 12 位 UID）：一键清缓存与版本升级硬豁免；
   2. **同步用户偏好层**（`simmaster.prefs.v1`：静音/音量、画质、语言、键位/灵敏度、3D 指示记忆）：同版 F5 须在音频与渲染初始化前 `t=0ms` 同步生效；

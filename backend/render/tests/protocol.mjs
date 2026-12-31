@@ -125,7 +125,7 @@ try {
                    nearM: .02, farM: 300, fovDeg: 51 };
   const frame = {
     timestampMs: 4321, cameraMode: 3, mainCamera: camera, industrialCamera: camera,
-    robots: [{ robotId: 3, team: 'red', isAlive: true, stickerNumber: 3, ledState: 1,
+    robots: [{ robotId: 3, team: 'red', isAlive: true, armorNumber: 3, ledState: 1,
       profileId, position: v(origin, 0, .349), orientation: { x: 0, y: 0, z: 1, w: 0 },
       gimbalYawRad: 0, gimbalPitchRad: 0, hp: 250, maxHp: 400, hpRatio: .625,
       respawnProgress: 0, joints: { gimbal_pitch: .2 } }],
@@ -270,17 +270,18 @@ try {
       };
       const motor = fixedPatch('Drive motor', 416, 352, 15, 28);
       const uwb = fixedPatch('UWB module', 509, 166, 10, 6);
-      const housing = fixedPatch('Armor housing', 451, 380, 8, 43);
+      const housing = fixedPatch('Armor housing', 446, 385, 3, 35);
       assert.ok(Math.max(...motor, ...uwb, ...housing) < 80, 'Hardware lost its black anodized finish');
       const tire = fixedPatch('Tire', 377, 372, 10, 24);
       const roller = fixedPatch('Launcher roller', 450, 251, 15, 9);
       assert.ok(Math.max(...tire) < 45, 'Tire must be black');
       assert.ok(Math.min(...roller) > 115 && Math.max(...roller) - Math.min(...roller) < 25,
         'Launcher roller must be white');
-      const number = fixedPatch('Number decal', 461, 393, 37, 27);
-      const lamp = fixedPatch('Armor LED', 444, 390, 4, 25);
-      assert.ok(Math.min(...number) > 70 && lamp[0] > 180 && lamp[1] < 80 && lamp[2] < 80,
-        'Missing number or incorrect team LED');
+      const number = fixedPatch('Armor matrix digit', 467, 384, 26, 38);
+      const border = fixedPatch('Armor matrix border', 450, 385, 5, 35);
+      for (const [red, green, blue] of [number, border]) {
+        assert.ok(red > Math.max(green, blue) + 25, 'Armor digit or border lost its team color');
+      }
     }
 
     const balls = frame.projectiles;

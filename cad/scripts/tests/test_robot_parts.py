@@ -136,6 +136,13 @@ class MachiningTest(unittest.TestCase):
         groups, = classify_link([source], profile, 'base')
         np.testing.assert_array_equal(groups['armor_body'], np.arange(12))
         np.testing.assert_array_equal(groups['plate'], np.arange(12, 24))
+        imported, = classify_link([source], profile, 'base', omit_modules=True)
+        self.assertEqual(set(imported), {'plate'})
+        np.testing.assert_array_equal(imported['plate'], np.arange(12, 24))
+        shell = box([141, 24.6, 125]) + [0, -9.8, 0]
+        full = mesh('armor_body', shell @ rot.T + front, backing @ rot.T + front)
+        cleaned, = classify_link([full], profile, 'base', authored=True, omit_modules=True)
+        np.testing.assert_array_equal(cleaned['armor_body'], np.arange(12, 24))
         other, = classify_link([source], profile, 'turret')
         self.assertNotIn('armor_body', other)
 
@@ -190,7 +197,7 @@ class MachiningTest(unittest.TestCase):
         tyre = revolution([(55, -12.5), (60, -12.5), (60, 12.5), (55, 12.5)])
         pin = revolution([(.5, -5), (1.25, -5), (1.25, 5), (.5, 5)])
         entries = [mesh('plate', tyre), mesh('rubber', pin)]
-        windows = ('sticker', 'armor_led', 'aux_led', 'health_bar')
+        windows = ('aux_led', 'health_bar')
         entries.extend(mesh(tag, PLATE) for tag in windows)
         selected = classify_link(entries, {'mounts': {}}, 'bracket', wheel=True)
         self.assertEqual([next(iter(group)) for group in selected], ['rubber', 'cnc', *windows])

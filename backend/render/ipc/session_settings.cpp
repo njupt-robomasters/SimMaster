@@ -39,10 +39,13 @@ void setImaging(ViewSettings &view, const Value &o, bool industrial, bool bloom)
     auto &i = view.imaging;
     i = Imaging::preset(view.preset);
     i.automatic = view.preset != 2 && flag(o, "autoExposure", i.automatic);
-    i.bloom = !industrial && bloom;
+    i.bloom = !industrial && view.preset != 2 && bloom;
     view.delayMs = number(o, "delayMs", 0, 0, 250);
-    view.exposureMs = number(o, "exposureMs", 2.f, .1f, 30.f);
-    i.ev = number(o, "exposureEv", i.ev, -3.f, 3.f);
+    i.ev = number(o, "exposureEv", i.ev, i.automatic ? -3.f : -8.f, 3.f);
+    // Manual SRF2 cameras use the Web industrial reference, 16 ms at 0 EV.
+    const float fallbackMs = !i.automatic && o.find("exposureEv") ?
+        std::clamp(16.f * std::exp2(i.ev), .1f, 30.f) : 2.f;
+    view.exposureMs = number(o, "exposureMs", fallbackMs, .1f, 30.f);
     i.gainDb = number(o, "gainDb", i.gainDb, 0.f, 24.f);
     i.temperature = number(o, "temperature", i.temperature, -.3f, .3f);
     i.tint = number(o, "tint", i.tint, -.2f, .2f);

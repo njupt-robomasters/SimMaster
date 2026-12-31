@@ -4,7 +4,7 @@ cbuffer Surface { float4 tint, emission, factors, animation; };
 struct BoneSlot {
     float4 cur0, cur1, cur2;
     float4 prev0, prev1, prev2;
-    float4 meta; // robot index, moved flag, reserved, unit number
+    float4 meta; // robot index, moved flag, reserved, reserved
 };
 StructuredBuffer<BoneSlot> BoneTransforms;
 struct Input { float3 p:ATTRIB0; float3 n:ATTRIB1; float2 uv:ATTRIB2; uint instanceSlot:ATTRIB3; };
@@ -74,13 +74,13 @@ float3 fieldPaint(float3 base, float3 world) {
     float fade = smoothstep(.55, 1.2, max(footprint.x, footprint.y));
     return applyFieldPaint(base, lerp(color * edge, mask.rgb, fade) * scale);
 }
-float2 robotUv(float2 uv, uint slot) {
-    if (slot != 0u && animation.w < 0. && animation.z == 3.) {
-        uint unit = uint(BoneTransforms[slot].meta.w);
-        uint column = unit == 7u ? 5u : (unit >= 1u && unit <= 5u ? unit - 1u : 2u);
-        uv.x = (float(column) + lerp(.008, .992, uv.x)) / 6.;
+float3 sampledEmission(float3 local, uint slot, float2 uv) {
+    float3 light = materialEmission(local, slot);
+    if (armorScreen(animation.y)) {
+        uint robot = uint(BoneTransforms[slot].meta.x);
+        uv = armorUv(uv, screenTile(animation.y, robot));
     }
-    return uv;
+    return light * EmissionMap.Sample(EmissionMap_sampler, uv).rgb;
 }
 float4 robotSurface(float3 local, out float roughness) {
     uint group = uint(animation.z);
@@ -136,7 +136,7 @@ float carbonTwill(float3 local) {
 }
 
 void finishSurface(float3 local, inout float4 base, inout float4 normal) {
-    bool replaceFinish = animation.w < 0. && animation.z != 3.;
+    bool replaceFinish = animation.w < 0.;
     if (settings.x <= 1.) {
         if (replaceFinish) base = robotSurface(local, normal.w);
         return;
@@ -275,7 +275,7 @@ GBuffer sampleMaterial(Vertex v, out float cutoutAlpha) {
         o.emissive = float4(0, 0, 0, 0);
         return o;
     }
-    float4 baseSample = BaseMap.Sample(BaseMap_sampler, robotUv(v.uv, v.boneSlot));
+    float4 baseSample = BaseMap.Sample(BaseMap_sampler, v.uv);
     cutoutAlpha = sampleCutoutAlpha(baseSample.a);
     float3 n=safeUnit(v.n,float3(0,1,0));
     if(factors.z>0) {
@@ -308,16 +308,12 @@ GBuffer sampleMaterial(Vertex v, out float cutoutAlpha) {
             o.motion=(oldNdc-currentNdc)*float2(.5,-.5);
         }
     }
-    float3 light = materialEmission(v.local, v.boneSlot);
-    if (animation.w < 0. && animation.z != 3.)
-        filterRobotFinish(v.local, o.base, o.normal.w);
-    // The housing is opaque behind the printed number and the face LEDs.
-    if (dot(v.n, now.eye.xyz - v.p) <= 0.) {
-        if (robotLamp(animation.y)) light = 0.;
-        if (animation.w < 0. && animation.z == 3.) o.base.rgb = .021;
-    }
+    float3 light = sampledEmission(v.local, v.boneSlot, v.uv);
+    if (animation.w < 0.) filterRobotFinish(v.local, o.base, o.normal.w);
+    if (frontLamp(animation.y) && dot(v.n, now.eye.xyz - v.p) <= 0.) light = 0.;
     o.base.rgb=diffuserColor(o.base.rgb,animation.y,light);
-    o.emissive=float4(light.rgb*EmissionMap.Sample(EmissionMap_sampler,v.uv).rgb,factors.w); return o;
+    o.emissive=float4(light,factors.w);
+    return o;
 }
 
 GBuffer sampleMaterial(Vertex v) {

@@ -1,3 +1,4 @@
+import { ARMOR_ROLE, updatePropArmor } from './ArmorDisplay';
 import * as THREE from 'three';
 import type { RenderPropState } from '@/contracts';
 import { mjcfWxyzQuatToThree, mujocoDirToThree, mujocoPosToThree } from './CoordinateTransform';
@@ -536,8 +537,8 @@ export function configurePropRoleMaterial(
  * `backend/render/core/props.hpp:9-60`, and official 2027 prop lighting rules:
  *  - role 1, 14: Power rune blades, center R hub, and 5 target bullseyes (100% OFF when idle!)
  *  - role 6: Outpost green dart indicator (ALWAYS crisp emerald when alive)
- *  - role 4, 16: Outpost team armor & status bar LEDs
- *  - role 2, 3, 5, 15: Base status/armor/vertical HP core/green dart crown
+ *  - role 4, 23, 16: Outpost team armor & status bar LEDs
+ *  - role 2, 3, 5, 15, 22: Base status/armor/vertical HP core/green dart crown
  *  - role 7, 8, 9: Tech core 9-stage LEDs (36-slot arc, side strips, MARK reticle)
  *  - role 10: Base crystal sleeve glass tint + HP-driven inner scatter glow
  *  - role 11, 13: Supply station white R & warm chamber lamp
@@ -639,7 +640,11 @@ export function updatePropEmissiveMaterials(
       continue;
     }
 
-    // Outpost team armor & status LEDs (lightRole === 4, 16)
+    if (lightRole === ARMOR_ROLE.base || lightRole === ARMOR_ROLE.outpost) {
+      updatePropArmor(material, lightRole, team, props);
+      continue;
+    }
+
     if (lightRole === 4 || lightRole === 16) {
       const hp = team === 0 ? props.redOutpostHp : props.blueOutpostHp;
       const owner = team === 0 ? props.redOutpostOwner : props.blueOutpostOwner;
@@ -687,7 +692,6 @@ export function updatePropEmissiveMaterials(
       continue;
     }
 
-    // Base status & armor lenses (lightRole === 2, 15) — crisp glowing slits with soft studio halo
     if (lightRole === 2 || lightRole === 15) {
       const hp = team === 0 ? props.redBaseHp : props.blueBaseHp;
       const alive = hp > 0;

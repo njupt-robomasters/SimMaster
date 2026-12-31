@@ -1,10 +1,11 @@
+import { ARMOR_SHELL } from '@/contracts/Armor';
 import type { Vec3Tuple } from '@/contracts';
 import { runeMotionSpeedBound } from '../types';
 import { addVec3, clamp, distanceSqVec3, dotVec3, lengthVec3, lerpVec3, normalizeVec3, scaleVec3, subVec3, vec3 } from '../math3d';
 import type { IArenaBallisticsCollider } from '../physics/ArenaBallisticsCollider';
 import { overlaps, setSweepBounds, sweepRayMargin, type SweepBounds } from '../physics/SweepBounds';
 import {
-  dragFactorForAmmo, FIXED_BALLISTIC_STEP_SEC, intersectRaySphere,
+  dragFactorForAmmo, FIXED_BALLISTIC_STEP_SEC, insideArmorArea, intersectRaySphere,
   type ArenaBounds, type ArmorPlateDef, type BallisticMaterial, type BallisticSurfaceKind,
   type BallisticsSettings, type CombatTarget, type ProjectileInstance,
 } from './ballisticKinematics';
@@ -59,7 +60,8 @@ function prepareTarget(target: CombatTarget, duration: number): TargetSweep {
 
     const frame = predictArmorPlateFrame(target, plate, 0);
     const reach = lengthVec3(subVec3(frame.center, target.position));
-    const margin = 0.5 * (plate.widthM + plate.heightM) + reach * arcFactor;
+    const face = target.kind === 'power-rune-blade' ? plate : ARMOR_SHELL;
+    const margin = 0.5 * (face.widthM + face.heightM) + reach * arcFactor;
     const bounds = newBounds();
     setSweepBounds(bounds, frame.center, target.linearVelocity, -duration, margin);
     return { plate, bounds, frames: [frame] };
@@ -180,32 +182,31 @@ export class ProjectileSweep {
         const rel = subVec3(hitPos, frame.center);
         const localX = dotVec3(rel, frame.right);
         const localY = dotVec3(rel, frame.up);
-        if (
-          target.kind === 'power-rune-blade' &&
-          localX * localX + localY * localY > 0.155 * 0.155
-        ) {
-          continue;
-        }
-        const halfW = plate.widthM * 0.5 + radius;
-        const halfH = plate.heightM * 0.5 + radius;
-        if (Math.abs(localX) > halfW || Math.abs(localY) > halfH) continue;
-
-        // 2027 0x0206: bottom-left origin mm for robot/outpost/base armor; center-origin signed mm for Power Rune rings.
         const isRune = target.kind === 'power-rune-blade';
+        if (isRune) {
+          if (localX * localX + localY * localY > 0.155 * 0.155) continue;
+        } else {
+          // The ball can graze the frame, but only the normal contact point scores.
+          const dx = Math.max(0, Math.abs(localX) - ARMOR_SHELL.widthM * 0.5);
+          const dy = Math.max(0, Math.abs(localY) - ARMOR_SHELL.heightM * 0.5);
+          if (dx * dx + dy * dy > radius * radius) continue;
+        }
+        const scores = frontFace && (isRune || insideArmorArea(plate, localX, localY));
+        // 0x0206 uses the full face's lower left origin. Rune rings use signed centre coordinates.
         const localXMm = isRune
           ? Math.round(localX * 1000)
-          : clamp(Math.round((localX + plate.widthM * 0.5) * 1000), 0, Math.round(plate.widthM * 1000));
+          : Math.round(clamp(localX + plate.widthM * 0.5, 0, plate.widthM) * 1000);
         const localYMm = isRune
           ? Math.round(localY * 1000)
-          : clamp(Math.round((localY + plate.heightM * 0.5) * 1000), 0, Math.round(plate.heightM * 1000));
+          : Math.round(clamp(localY + plate.heightM * 0.5, 0, plate.heightM) * 1000);
 
         if (frontFace) hitFrontPlateOnTarget = true;
         best = {
           fraction: frac,
           position: hitPos,
           normal: frontFace ? frame.normal : scaleVec3(frame.normal, -1),
-          material: frontFace ? 'armor' : 'hull',
-          kind: frontFace ? target.kind : 'robot-hull',
+          material: scores ? 'armor' : 'hull',
+          kind: scores ? target.kind : 'robot-hull',
           targetId: target.targetId,
           armorId: plate.armorId,
           localXMm,

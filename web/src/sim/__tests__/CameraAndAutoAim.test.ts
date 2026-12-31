@@ -1,3 +1,4 @@
+import { ARMOR_HIT_AREA } from '@/contracts/Armor';
 import { describe, expect, it, vi } from 'vitest';
 import type { ExtendedDirectControlInput } from '@/contracts';
 import {
@@ -295,10 +296,10 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
       isAlive: true,
       isEnemy: true,
       armorPlates: [
-        { armorId: 0, localCenterM: vec3(0.26, 0, 0), localNormal: vec3(1, 0, 0), widthM: 0.14, heightM: 0.125 },
-        { armorId: 1, localCenterM: vec3(0, 0.26, 0), localNormal: vec3(0, 1, 0), widthM: 0.14, heightM: 0.125 },
-        { armorId: 2, localCenterM: vec3(-0.26, 0, 0), localNormal: vec3(-1, 0, 0), widthM: 0.14, heightM: 0.125 },
-        { armorId: 3, localCenterM: vec3(0, -0.26, 0), localNormal: vec3(0, -1, 0), widthM: 0.14, heightM: 0.125 },
+        { armorId: 0, localCenterM: vec3(0.26, 0, 0), localNormal: vec3(1, 0, 0), ...ARMOR_HIT_AREA },
+        { armorId: 1, localCenterM: vec3(0, 0.26, 0), localNormal: vec3(0, 1, 0), ...ARMOR_HIT_AREA },
+        { armorId: 2, localCenterM: vec3(-0.26, 0, 0), localNormal: vec3(-1, 0, 0), ...ARMOR_HIT_AREA },
+        { armorId: 3, localCenterM: vec3(0, -0.26, 0), localNormal: vec3(0, -1, 0), ...ARMOR_HIT_AREA },
       ],
     };
   }
@@ -532,7 +533,7 @@ describe('WebSimpleAutoAim & WebLocalSession Driving Mode Gate', () => {
     expect(realHits[0].targetId).toBe(103);
     expect(realHits[0].armorId).toBe(verified!.armorId);
 
-    // 2. A 1.8-degree yaw error at 7.5m misses the 14cm-wide armor plate (~23.5cm lateral error > 7cm half-width):
+    // 2. A 1.8-degree yaw error at 7.5m misses the 111 mm armor area (~235 mm lateral error > 55.5 mm half-width):
     //    must be REJECTED by willBallisticShotHit (even though it would have passed a naive 2.5 deg cone!)
     const offDir = directionFromYawPitch(sol!.yawRad + 1.8 * DEG_TO_RAD, sol!.pitchRad);
     const offHit = willBallisticShotHit({

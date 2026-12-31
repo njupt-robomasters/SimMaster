@@ -1,3 +1,6 @@
+import { RMUC_7V7_STRUCTURES } from '@/contracts/RmucField';
+import { ARMOR_HIT_AREA } from '@/contracts/Armor';
+import mounts from './armorMounts.json';
 import type { QuatTuple, Vec3Tuple } from '@/contracts';
 import type { RuneMotionState } from '../types';
 import { runeMotionAngleAt } from '../types';
@@ -47,6 +50,15 @@ export function predictArmorPlateFrame(
   const right = normalizeVec3(rotateVec3ByQuat(orientedRight, rot));
   const up = normalizeVec3(crossVec3(normal, right));
   return { center, normal, right, up };
+}
+
+/** Auto-aim follows the visible region. Ballistics and 0x0206 keep the full face origin. */
+export function predictAimFrame(target: CombatTarget, plate: ArmorPlateDef, dt: number): PlateWorldFrame {
+  const frame = predictArmorPlateFrame(target, plate, dt);
+  if (plate.coveredHeightM) {
+    frame.center = addVec3(frame.center, scaleVec3(frame.up, plate.coveredHeightM * 0.5));
+  }
+  return frame;
 }
 
 /** Build official 2027 Power Rune CombatTarget. */
@@ -104,29 +116,13 @@ export function buildOutpostTarget(
   ownerTeam: 'red' | 'blue' = team,
 ): CombatTarget {
   const isRed = team === 'red';
-  const plates: ArmorPlateDef[] = [
-    {
-      armorId: 0,
-      localCenterM: vec3(-0.27431, 0, 1.00557),
-      localNormal: normalizeVec3(vec3(-0.96593, 0, -0.25882)),
-      widthM: 0.115,
-      heightM: 0.1,
-    },
-    {
-      armorId: 1,
-      localCenterM: vec3(0.13778, 0.23719, 1.10725),
-      localNormal: normalizeVec3(vec3(0.48296, 0.83652, -0.25882)),
-      widthM: 0.115,
-      heightM: 0.1,
-    },
-    {
-      armorId: 2,
-      localCenterM: vec3(0.13781, -0.23724, 1.2097),
-      localNormal: normalizeVec3(vec3(0.48296, -0.83652, -0.25882)),
-      widthM: 0.115,
-      heightM: 0.1,
-    },
-  ];
+  // CAD and ballistics share the same Z-up, zero-angle rotor coordinates.
+  const plates: ArmorPlateDef[] = mounts.outpost.map(({ center, normal }, armorId) => ({
+    armorId,
+    localCenterM: vec3(...center),
+    localNormal: normalizeVec3(vec3(...normal)),
+    ...ARMOR_HIT_AREA,
+  }));
   const baseYaw = isRed ? Math.PI : 0;
   // Exact 1:1 native CombatTargets.Outpost mount: yaw(baseYaw) * pitchX(+1.5°)
   const mount = mulQuat(
@@ -138,7 +134,7 @@ export function buildOutpostTarget(
     targetId: isRed ? 11 : 111,
     kind: 'outpost-armor',
     team: ownerTeam,
-    position: isRed ? vec3(3.10003, 3.86414, 0.35027) : vec3(-3.10002, -3.86445, 0.35027),
+    position: { ...(isRed ? RMUC_7V7_STRUCTURES.redOutpost : RMUC_7V7_STRUCTURES.blueOutpost) },
     orientation: mulQuat(mount, quatFromAxisAngle(vec3(0, 0, 1), angleRad)),
     linearVelocity: vec3(0, 0, 0),
     angularVelocity: rotateVec3ByQuat(vec3(0, 0, angularSpeedRadS), mount),
@@ -156,44 +152,19 @@ export function buildBaseTarget(
   isAlive: boolean,
 ): CombatTarget {
   const isRed = team === 'red';
-  const sign = isRed ? 1 : -1;
-  const origin = vec3(sign * 11.611, 0, 0);
+  const origin = { ...(isRed ? RMUC_7V7_STRUCTURES.redBase : RMUC_7V7_STRUCTURES.blueBase) };
   const plates: ArmorPlateDef[] = [];
 
-  const addPlate = (id: number, x: number, y: number, z: number, nx: number, ny: number) => {
-    const normal = normalizeVec3(vec3(nx, ny, 0.88701));
-    const exposed = id < 3 ? 1 : clamp(opening, 0, 1);
-    if (exposed <= 0) return;
-    const up = normalizeVec3(
-      vec3(-normal.x * normal.z, -normal.y * normal.z, 1 - normal.z * normal.z),
-    );
-    const center = addVec3(
-      addVec3(subVec3(vec3(x, y, z), origin), scaleVec3(normal, 0.0012)),
-      scaleVec3(up, 0.053 * (1 - exposed)),
-    );
+  for (const [armorId, { center, normal }] of mounts.base[team].entries()) {
+    const exposed = armorId < 3 ? 1 : clamp(opening, 0, 1);
+    if (exposed <= 0) continue;
     plates.push({
-      armorId: id,
-      localCenterM: center,
-      localNormal: normal,
-      widthM: 0.122,
-      heightM: 0.106 * exposed,
+      armorId,
+      localCenterM: subVec3(vec3(...center), origin),
+      localNormal: normalizeVec3(vec3(...normal)),
+      ...ARMOR_HIT_AREA,
+      coveredHeightM: ARMOR_HIT_AREA.heightM * (1 - exposed),
     });
-  };
-
-  if (isRed) {
-    addPlate(0, 11.45524, -0.0002, 1.07729, -0.46175, 0);
-    addPlate(1, 11.65067, 0.11271, 1.07729, 0.23087, 0.39989);
-    addPlate(2, 11.65074, -0.11299, 1.07729, 0.23087, -0.39989);
-    addPlate(3, 11.45372, -0.0002, 0.68251, -0.46175, 0);
-    addPlate(4, 11.68947, 0.13631, 0.68251, 0.23087, 0.39989);
-    addPlate(5, 11.68981, -0.13611, 0.68251, 0.23087, -0.39989);
-  } else {
-    addPlate(0, -11.45683, -0.00012, 1.07729, 0.46175, 0);
-    addPlate(1, -11.65233, 0.11267, 1.07729, -0.23087, 0.39989);
-    addPlate(2, -11.65226, -0.11303, 1.07729, -0.23087, -0.39989);
-    addPlate(3, -11.45372, 0.0002, 0.68251, 0.46175, 0);
-    addPlate(4, -11.68981, 0.13611, 0.68251, -0.23087, 0.39989);
-    addPlate(5, -11.68947, -0.13631, 0.68251, -0.23087, -0.39989);
   }
 
   return {

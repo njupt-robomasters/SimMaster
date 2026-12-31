@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { RobotManifestRegistry } from '@/sim/RobotManifestRegistry';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1409,6 +1410,18 @@ describe('Robot3dMarkerOverlay & 3D->2D Perspective Projection', () => {
     expect(projRotated[0].depthM).toBeCloseTo(4.5, 4);
   });
 
+  it('uses imported armor coordinates without requiring side labels', () => {
+    const registry = new RobotManifestRegistry();
+    const profile = structuredClone(registry.getSync('wheel_leg'));
+    profile.profileId = 'mounts_only';
+    profile.mounts.armor = [{ id: 0, parentLink: 'base_link', localPosMj: [0.35, 0.03, -0.04], outwardNormalMj: [1, 0, 0] }];
+    registry.register(profile);
+    const markers = resolveManifestMarkers(profile.profileId, registry).filter(m => m.shape === 'armor');
+    expect(markers).toMatchObject([{
+      id: 'armor_front_0', label: '前装甲板', localXyz: [0.35, 0.03, -0.04], plateSizeM: [0.111, 0.096],
+    }]);
+  });
+
   it('builds true 3D wireframe geometry for camera FOV frustums (4:3 & 16:9), Livox MID-360 (+52°/-7° cone), armor plates, motors, modules, and robot origin triad', () => {
     const markers = resolveManifestMarkers('wheel_leg');
     const fpv = markers.find((m) => m.id === 'sensor_fpv')!;
@@ -1450,9 +1463,10 @@ describe('Robot3dMarkerOverlay & 3D->2D Perspective Projection', () => {
     expect(lidarWf.lines.length).toBeGreaterThan(100);
     expect(lidarWf.lines.some((l) => l.dashed)).toBe(true);
 
-    // Armor plate: oriented quad + 4 border + 2 light bars + normal shaft & barbs
+    expect(armor.plateSizeM).toEqual([0.111, 0.096]);
     expect(armorWf.polygons).toHaveLength(1);
-    expect(armorWf.lines.length).toBeGreaterThanOrEqual(10);
+    expect(armorWf.polygons[0].points.split(' ')).toHaveLength(8);
+    expect(armorWf.lines).toHaveLength(13); // eight edges, normal and four arrow barbs
 
     // Motor: rotation shaft + barbs + dashed circle
     expect(motorWf.lines.length).toBeGreaterThanOrEqual(24);

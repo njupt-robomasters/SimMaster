@@ -67,11 +67,7 @@ float3 simulatedIrradiance(float3 p,float3 n) {
         float3 L=delta*rsqrt(d2);
         float visible=dot(e.outward,e.outward)>.5 ? saturate(dot(transformNormal(e.outward,e.animation.x),-L)) : 1.;
         if(visible<=0) continue;
-        if(e.azimuth<=3.1416) {
-            float sn,cs; sincos(e.azimuth,sn,cs);
-            visible=smoothstep(-.28,.48,dot(-L.xz,float2(cs,sn))+.18*L.y);
-        }
-        result+=visible*propEmission(float4(e.radiance,1),e.animation,e.position)*(e.area*saturate(dot(n,L))/(3.14159*d2+e.area))*(1-smoothstep(1.,2.25,d2));
+        result+=visible*e.coverage*propEmission(float4(e.radiance,1),e.animation,e.position)*(e.area*saturate(dot(n,L))/(3.14159*d2+e.area))*(1-smoothstep(1.,2.25,d2));
     }
     uint dynCount = min(uint(dynamicLightMeta.x), 56u);
     [loop] for(uint k=0; k<dynCount; ++k) {
@@ -382,7 +378,12 @@ float4 shadeSurface(Vertex v,GBuffer surface) {
     }
     float3 glow=surface.emissive.rgb;
     float peak=max(glow.r,max(glow.g,glow.b));
-    float3 shaded=100*(c*lerp(.16,1.,key)*inspection.y+glow+cameraFx.y*max(peak-8.,0.));
+    // The smoked screen attenuates the hall reflection independently of
+    // direct LED emission. Keep its saturated cores out of the white boost.
+    bool screen = surface.emissive.w == -2.;
+    if (screen) c *= .12;
+    float whiteCore = screen ? 0. : cameraFx.y * max(peak - 8., 0.);
+    float3 shaded=100*(c*lerp(.16,1.,key)*inspection.y+glow+whiteCore);
     if (arenaBounds.z < -0.5) {
         float fogDist = length(v.p.xz - now.eye.xz);
         float fogFactor = smoothstep(32.0, 94.0, fogDist);

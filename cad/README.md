@@ -7,11 +7,11 @@
 ## 1. 官方原版图纸来源与 SHA-256 校验表
 
 - **官方发布页**：[RoboMaster 2027 官方开源赛场图纸（7V7 / 3V3 / 1V1 STEP）](https://bbs.robomaster.com/article/1970956?source=4)
-- **本地原始图纸目录**：`cad/raw/`（已 `.gitignore`，不入 Git；统一存放 `RMUC2027_V1.0.0.stp`、`RMUL2027_3V3_V1.0.0.stp`、`RMUL2027_1V1_V1.0.0.stp`）
+- **本地原始图纸目录**：`cad/raw/`（已 `.gitignore`，不入 Git；统一存放 `RMUC2027_V1.1.0.stp`、`RMUL2027_3V3_V1.0.0.stp`、`RMUL2027_1V1_V1.0.0.stp`）
 
 | 文件名 | 赛场 | 原始体积 | SHA-256 |
 | :--- | :--- | ---: | :--- |
-| `RMUC2027_V1.0.0.stp` | 7V7 超级对抗赛 | 623.17 MB | `a5ad3ede3b7674fc98f2e73b71717216383cb2b4b5dcdbe900c2038918bea8e0` |
+| `RMUC2027_V1.1.0.stp` | 7V7 超级对抗赛 | 474.11 MiB | `c41256f923d4f9e4abd72b41892f5a75a8a5c6e9533e7e9a33cade7ea45ad352` |
 | `RMUL2027_3V3_V1.0.0.stp` | 3V3 高校联盟赛 | 1.90 MB | `7d47c1b6a6a0253a732e46cb122bb84410b11d5134bcb5658104299db4a48ca4` |
 | `RMUL2027_1V1_V1.0.0.stp` | 1V1 步兵对抗赛 | 1.06 MB | `954936e74885493836d73ba215e1c42efc3b6d40279478f5e5d626109e2cf6d1` |
 
@@ -48,7 +48,7 @@ python -m cad.scripts.lib.robot_models assets/robots/tunnel_sentry \
 - 加工仅涉及一对相对面，含同轴台阶孔、沉孔和盲孔，归 `plate`。侧孔、侧向槽、多面加工件和可辨认的车削五金归 `cnc`。导轨侧槽和轮座横槽按侧向加工判定。控制板上的插座跟随控制板。
 - `lib/robot_hardware.py` 按毫米级外形、挂点和同连杆装配关系识别成品。电机、裁判硬件、后灯外壳和传感器壳固定黑色阳极。装甲模块按挂点法线和受击面坐标包围内部组件，支架和背板独立判定。轮胎与麦轮胶辊为黑色 `rubber`，轴销独立。发射机构中相邻且各有驱动的两只直径 60 mm 胶轮为白色 `friction_rubber`。
 - 报告按连杆列出原区段、首个三角面编号、中心和包围盒尺寸（MJCF 局部毫米）、分组及判据。已简化的网格可能缺失细孔或将接触件合并，新增设备应结合图纸复核报告。
-- `--output` 只写模型和材质表。同连杆同材质共用一个图元，`extras.cadTriangleOffsets` 保存合并前的区段边界。`--verify` 重读导出文件，逐面核对顶点、绕序、法线、UV、灯窗和号码贴，并比对节点、关节绑定及内嵌纹理。替换正式资产后按下文更新清单。
+- `--output` 只写模型和材质表。同连杆同材质共用一个图元，`extras.cadTriangleOffsets` 保存合并前的区段边界。`--verify` 重读导出文件，逐面核对顶点、绕序、法线、UV、灯窗和壳体，并比对节点、关节绑定及内嵌纹理。替换正式资产后按下文更新清单。
 
 ### 图传尾线
 
@@ -67,6 +67,15 @@ python -m cad.scripts.lib.robot_cables assets/robots/tunnel_sentry \
 2. `lib/occt_gltf.py` 使用 OCCT 剖分和 NURBS 解析法线。 `lib/arenas.py` 导出赛场与围网，`lib/environment.py` 从校验过的 ambientCG 素材生成共享 PBR 贴图，导出场馆和环境光。`lib/props.py` 修补结构、切分运动部件并导出 5 份 GLB 与 `assets/arenas/rmuc2027_7v7/physics/props.xml`。单跑第 2 步会自动完成内存导入。
 3. `lib/derived.py` 生成小地图及四赛场碰撞模型。7V7 的 `mujoco.xml` 通过标准 `<include file="props.xml"/>` 引入道具。`lib/floor_print.py` 由 `field.glb` 生成 7V7 各层画线承载面 `floor-print.json` 及覆盖率和边缘距离图 `floor-print.png`。更新场地后用 `--arena 7v7 --steps 3` 同步重建。联赛小地图依赖第 2 步产生的分区数据，重建时使用 `--steps 2,3`。
 4. STEP 产出原始 GLB 后，在仓库根目录运行 `pnpm run assets:build`，执行 Meshopt 量化和 WebP 纹理压缩。管线从 `assets/manifest.json` 读取赛场和场馆目录，在临时目录验证模型引用、大小与摘要后更新资产。独立 CAD 输出可运行 `node scripts/assets/build-assets.mjs --src <目录>`，管线将缺少根清单的导出目录叠加到已有资产。共享纹理位于 `textures/`，场馆位于 `environments/default_studio/`。
+
+7V7 V1.1.0 在 XCAF 中展开为 496 个节点、30 种颜色和 10 个道具定义。红蓝宽台阶分别挂于公路与根节点。两种台阶的涵道和防护网参与显示，碰撞采用覆盖整段的连续行车平面。堡垒五处外围角标由六片丝印组成，导出时将跨坡脊的角标镜像到靠近基地的一角。基地护盾的浮雕高约 4.82 mm，烘焙时与其下方 PVC 配对。
+
+`lib/armor.py` 从基地的 2027 装甲实体提取机器人共享外观，按制作规范图 3-16 补齐上部紧固件。`scripts/assets/armor-2027.json` 定义六幅图样与灯框。`web/src/sim/combat/armorMounts.json` 保存两座基地的世界位姿与前哨转子零位的局部位姿。导出时用 STEP 实测面核对光窗宽高和中心。完整重建可运行以下命令。
+
+```sh
+python cad/scripts/build.py --arena 7v7 --steps 1,2,3 --step-dir cad/raw --export-patched-step
+pnpm run assets:build
+```
 
 ## 4. 坐标与关节
 

@@ -72,10 +72,28 @@ SimMaster 采用清单驱动的机器人描述体系，能力、关节、挂点�
 
 - **GLB**：符合 glTF 2.0 二进制规范，单内置 Buffer（不含外部 URI），支持 `EXT_meshopt_compression` 的虚拟解压缓冲。包含 `base_link` 节点且总节点数 `<= 28`。
 - **`links`**：将可视化连杆名绑定到 `syncJoints` 中的关节、`axis` 旋转/平移轴、`scale`、`slide` 与 `rest`，必须覆盖 `syncJoints` 中的每一项。
-- **`materials`**：须覆盖 GLB 中的全部材质名，记录所属 `partId` 与 `materialGroup`（支持 `plate`、`cnc`、`armor_body`、`armor_led`、`sticker`、`motor`、`rubber`、`friction_rubber`、`sensor_body`、`led_housing`、`health_bar`、`aux_led`）。
+- **`materials`**：须覆盖 GLB 中的全部材质名，记录所属 `partId` 与 `materialGroup`（支持 `plate`、`cnc`、`armor_body`、`motor`、`rubber`、`friction_rubber`、`sensor_body`、`led_housing`、`health_bar`、`aux_led`）。
 - **加工面**：按单件区分。正反两面加工、通孔、沉孔或同轴台阶孔均归板材 `plate`。另有侧向钻孔、斜面加工等多向特征时归 `cnc`。外轮廓厚度、网格三角面数量不决定分组。
-- **固定件**：底盘轮胎 `rubber` 为黑色橡胶，发射摩擦轮 `friction_rubber` 为白色橡胶。轮毂和驱动电机分别建组。电机 `motor`、裁判系统外壳 `armor_body`、成品传感器外壳 `sensor_body` 和灯条外壳 `led_housing` 固定黑色阳极氧化。保留灯窗、血条、贴纸的独立分组。仅 `plate` 和 `cnc` 随玩家设置变化。
+- **固定件**：底盘轮胎 `rubber` 为黑色橡胶，发射摩擦轮 `friction_rubber` 为白色橡胶。轮毂和驱动电机分别建组。电机 `motor`、裁判系统外壳 `armor_body`、成品传感器外壳 `sensor_body` 和灯条外壳 `led_housing` 固定黑色阳极氧化。尾部灯窗和血条各自独立分组。仅 `plate` 和 `cnc` 随玩家设置变化。
 - **可选 905 nm 近红外参数**：每个材质条目支持附加可选 `nir905` 对象（`rhoD`、`ks`、`sigmaS`、`alpha`、`gRetro`、`tGlass`），用于激光雷达反射率扩展。两种橡胶的 905 nm 反射率沿用橡胶默认值。可见光颜色不用于推算红外参数。
+
+### 2027 点阵装甲（`mounts.armor`）
+
+Web、D3D12、Vulkan 与 Metal 会按清单为每个挂点安装共享装甲模块。车包只需提供车体、安装支架、碰撞几何与挂点。请将装甲外壳、屏幕、车号贴图和侧灯从战车视觉模型中移除，给模块留出安装空间。`armor_body` 仍可用于其他裁判硬件外壳。
+
+每个挂点在 `parentLink` 的局部 MJCF 坐标中定义。地面机器人按前、左、后、右声明四项，`id` 从 0 连续编号。`localPosMj` 是内凹屏前表面的中心，单位为米。`outwardNormalMj` 朝向来弹一侧，须为非零向量，法线与 Z 轴的锐角为 75°。以下为轮腿前装甲挂点。
+
+```json
+{
+  "id": 0,
+  "side": "front",
+  "parentLink": "base_link",
+  "localPosMj": [0.255848, 0.00002, -0.030718],
+  "outwardNormalMj": [0.9659258, 0, 0.258819]
+}
+```
+
+模块外宽 141 mm，正面投影总高 136 mm，斜面壳长 125 mm，屏面内凹 2.5 mm。有效检测区为居中的 111 × 96 mm 八边形，四角各切去 5 × 5 mm。显示图样由席位号 `1/3/4/7` 决定，阵亡、重要模块离线与复活读条期间熄灭。导入后从正面、斜前方和工业相机检查灯框是否完整，核对受击中心与 3D 定位标记。
 
 ### 可选尾部灯条（`mounts.rearLed`）
 

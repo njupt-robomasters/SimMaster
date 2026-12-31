@@ -1,3 +1,4 @@
+import { ARMOR_HIT_AREA } from '@/contracts/Armor';
 import type { ArenaId, QuatTuple, Vec3Tuple } from '@/contracts';
 import type { RobotParameters, RuneMotionState } from '../types';
 import type { IArenaBallisticsCollider } from '../physics/ArenaBallisticsCollider';
@@ -142,6 +143,20 @@ export interface ArmorPlateDef {
   localNormal: Vec3Tuple;
   widthM: number;
   heightM: number;
+  chamferM?: number;
+  /** Bottom of the full screen still hidden by the moving base shield. */
+  coveredHeightM?: number;
+}
+
+/** Test the contact point in full plate coordinates, including the four 45° cut corners. */
+export function insideArmorArea(plate: ArmorPlateDef, x: number, y: number): boolean {
+  const marginX = plate.widthM * 0.5 - Math.abs(x);
+  const marginY = plate.heightM * 0.5 - Math.abs(y);
+  // Metres. A small tolerance keeps exact boundaries inclusive after rigid transforms.
+  const epsilon = 1e-9;
+  return marginX >= -epsilon && marginY >= -epsilon &&
+    marginX + marginY >= (plate.chamferM ?? 0) - epsilon &&
+    y + plate.heightM * 0.5 >= (plate.coveredHeightM ?? 0) - epsilon;
 }
 
 export interface CombatTarget {
@@ -265,7 +280,7 @@ export function sampleDispersedVelocity(
   const distanceM = Number.isFinite(params.dispersionDistanceM)
     ? clamp(Math.round(params.dispersionDistanceM), 0, 20)
     : 0;
-  const angleSigma = distanceM === 0 ? 0 : Math.atan(0.0675 / distanceM) / 3.0;
+  const angleSigma = distanceM === 0 ? 0 : Math.atan(ARMOR_HIT_AREA.widthM * 0.5 / distanceM) / 3.0;
 
   let speed = nominalSpeedMps;
   if (speedSigma > 0) {

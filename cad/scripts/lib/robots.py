@@ -1,6 +1,5 @@
 """Offline CAD to articulated GLB. MJCF owns the joint hierarchy and physics."""
 from collections import defaultdict
-from io import BytesIO
 from pathlib import Path
 import json
 import math
@@ -9,7 +8,6 @@ import struct
 import xml.etree.ElementTree as ET
 
 import numpy as np
-from PIL import Image, ImageDraw
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
@@ -22,10 +20,8 @@ ROOT = Path(__file__).resolve().parents[3] / 'assets' / 'robots'
 MATERIALS = {
     **STRUCTURAL,
     **FINISHES,
-    'armor_led': ((1., .05, .04), .22, 0.),
     'health_bar': ((.085, .085, .09), .33, 0.),
     'aux_led': ((.085, .085, .09), .33, 0.),
-    'sticker': ((1., 1., 1.), .65, 0.),
 }
 
 
@@ -259,116 +255,6 @@ def smooth_corners(vertices, faces, group):
     return points, weighted, remap
 
 
-# 2026 production manual, appendix 2, figures 1–5. Coordinates are in a 256 px
-# square. Pairs end straight segments, six values specify a cubic Bézier segment.
-# Each second contour cuts out the digit counter or the inside of an emblem part.
-ARMOR_MARKS = {
-    1: [
-        [(72, 56), (94, 50, 118, 38, 135, 24), (163, 24), (163, 233),
-         (120, 233), (120, 72), (107, 82, 88, 89, 72, 92)],
-    ],
-    2: [
-        [(67, 40), (84, 28, 106, 21, 129, 21), (169, 21, 194, 42, 194, 81),
-         (194, 119, 174, 137, 145, 158), (118, 178, 107, 186, 106, 200),
-         (197, 200), (197, 235), (58, 235), (58, 219), (58, 183, 80, 162, 111, 140),
-         (133, 124, 151, 110, 151, 84), (151, 65, 140, 56, 121, 56),
-         (101, 56, 83, 64, 67, 77)],
-    ],
-    3: [
-        [(70, 32), (83, 25, 104, 20, 122, 20), (162, 20, 187, 40, 187, 72),
-         (187, 98, 174, 114, 147, 122), (178, 126, 195, 142, 195, 171),
-         (195, 213, 164, 236, 117, 236), (94, 236, 75, 232, 61, 225),
-         (61, 188), (74, 197, 92, 203, 111, 203), (137, 203, 152, 192, 152, 172),
-         (152, 151, 135, 141, 108, 141), (85, 141), (85, 108), (106, 108),
-         (132, 108, 145, 99, 145, 80), (145, 62, 133, 53, 111, 53),
-         (96, 53, 82, 58, 70, 65)],
-    ],
-    4: [
-        [(141, 23), (182, 23), (182, 156), (213, 156), (213, 186), (182, 186),
-         (182, 233), (142, 233), (142, 186), (46, 186), (46, 155),
-         (82, 114, 117, 68, 141, 23)],
-        [(84, 156), (107, 129, 126, 103, 142, 78), (142, 156)],
-    ],
-    # Extend the same upright weight and rounded bowl to the extra infantry slot.
-    5: [
-        [(75, 23), (189, 23), (189, 59), (109, 59), (106, 103),
-         (112, 101, 121, 100, 130, 100), (171, 100, 197, 125, 197, 164),
-         (197, 209, 166, 236, 117, 236), (94, 236, 75, 232, 61, 225),
-         (61, 187), (76, 197, 93, 202, 112, 202), (138, 202, 154, 189, 154, 166),
-         (154, 144, 137, 132, 110, 132), (93, 132, 79, 135, 67, 139)],
-    ],
-    # Sentry: sight hood, stepped barrel and neck above a separate hollow plinth.
-    7: [
-        [(38, 62), (68, 55), (77, 46), (147, 38), (149, 51), (169, 56),
-         (177, 71), (191, 69), (194, 66), (224, 63), (229, 105), (200, 108),
-         (197, 107), (156, 113), (152, 121, 147, 127, 141, 132), (144, 148),
-         (154, 148), (154, 167), (70, 167), (70, 148), (78, 148), (82, 130),
-         (77, 125), (44, 123)],
-        [(49, 70), (74, 64), (82, 56), (138, 49), (139, 60), (162, 65),
-         (171, 83), (197, 80), (199, 77), (214, 75), (217, 96), (200, 97),
-         (197, 96), (147, 104), (144, 114, 138, 122, 128, 127), (134, 157),
-         (88, 157), (94, 126), (89, 123, 85, 119, 82, 115), (54, 113)],
-        [(66, 172), (159, 172), (196, 218), (30, 218)],
-        [(72, 182), (154, 182), (175, 208), (51, 208)],
-    ],
-}
-
-
-def outline_points(path, scale):
-    x, y = path[0]
-    yield x * scale, y * scale
-    for segment in path[1:]:
-        if len(segment) == 2:
-            x, y = segment
-            yield x * scale, y * scale
-            continue
-        ax, ay, bx, by, end_x, end_y = segment
-        for step in range(1, 49):
-            t = step / 48
-            u = 1 - t
-            px = u**3 * x + 3 * u*u*t * ax + 3 * u*t*t * bx + t**3 * end_x
-            py = u**3 * y + 3 * u*u*t * ay + 3 * u*t*t * by + t**3 * end_y
-            yield round(px * scale), round(py * scale)
-        x, y = end_x, end_y
-
-
-def stickers(directory: Path) -> bytes:
-    directory.mkdir(parents=True, exist_ok=True)
-    size, scale = 256, 8
-    atlas = Image.new('RGB', (len(ARMOR_MARKS) * size, size))
-    for index, (number, contours) in enumerate(ARMOR_MARKS.items()):
-        image = Image.new('L', (size * scale, size * scale), 8)
-        draw = ImageDraw.Draw(image)
-        for layer, path in enumerate(contours):
-            draw.polygon(list(outline_points(path, scale)), fill=255 if layer % 2 == 0 else 8)
-        image = image.resize((size, size), Image.Resampling.LANCZOS).convert('RGB')
-        image.save(directory / f'{number}.png')
-        atlas.paste(image, (index * size, 0))
-    encoded = BytesIO()
-    atlas.save(encoded, format='PNG')
-    return encoded.getvalue()
-
-
-def armor_overlays(mounts, lift):
-    # 135 x 125 mm inclined face. Keep the number inside both 51 mm light strips.
-    for group, width, height, offsets in [('sticker', .108, .108, (0,)), ('armor_led', .0084, .051, (-.066, .066))]:
-        points, normals, uv, indices = [], [], [], []
-        for mount in mounts:
-            normal = np.array(mount['outwardNormalMj'])
-            right = np.cross([0, 0, 1], normal)
-            right /= np.linalg.norm(right)
-            up = np.cross(normal, right)
-            for x in offsets:
-                center = mount['localPosMj'] + normal * lift + x * right
-                base = len(points)
-                for u, v in [(0, 1), (1, 1), (1, 0), (0, 0)]:
-                    points.append(center + (u - .5) * width * right + (.5 - v) * height * up)
-                    normals.append(normal)
-                    uv.append([u, v])
-                indices.extend(base + np.array([0, 1, 2, 0, 2, 3]))
-        yield group, np.array(points), np.array(normals), np.array(indices), np.array(uv)
-
-
 def li01_main_window():
     """Outline of the STEP diffuser face in mm, with +Y pointing at the auxiliary lights."""
     # One side in perimeter order. The long edge has a 15° bevel, the inner
@@ -449,7 +335,6 @@ class Model:
     def __init__(self):
         self.gltf = dict(asset=dict(version='2.0', generator='SimMaster CAD'), scene=0, scenes=[dict(nodes=[0])],
                          meshes=[], nodes=[], materials=[], bufferViews=[], accessors=[],
-                         textures=[dict(source=0)],
                          extensionsUsed=['KHR_materials_emissive_strength', 'KHR_mesh_quantization'],
                          extensionsRequired=['KHR_mesh_quantization'])
         self.data = bytearray()
@@ -482,11 +367,9 @@ class Model:
         color, roughness, metallic = MATERIALS[group]
         pbr = dict(baseColorFactor=[*color, 1.], roughnessFactor=roughness, metallicFactor=metallic)
         material = dict(name=name, pbrMetallicRoughness=pbr)
-        if group in ('armor_led', 'health_bar', 'aux_led'):
+        if group in ('health_bar', 'aux_led'):
             material['emissiveFactor'] = [1, .04, .04]
             material['extensions'] = dict(KHR_materials_emissive_strength=dict(emissiveStrength=26))
-        if group == 'sticker':
-            pbr['baseColorTexture'] = dict(index=0)
         self.gltf['materials'].append(material)
         if uv is None:
             uv = np.zeros((len(points), 2))
@@ -503,12 +386,6 @@ class Model:
         materials = asset_path(target, profile['materialsPath'])
         glb.parent.mkdir(parents=True, exist_ok=True)
         materials.parent.mkdir(parents=True, exist_ok=True)
-        atlas = stickers(target.parents[1] / 'images/stickers')
-        views = self.gltf['bufferViews']
-        self.gltf['images'] = [dict(bufferView=len(views), mimeType='image/png')]
-        views.append(dict(buffer=0, byteOffset=len(self.data), byteLength=len(atlas)))
-        self.data.extend(atlas)
-        self.data.extend(bytes(-len(self.data) % 4))
         self.gltf.update(buffers=[dict(byteLength=len(self.data))])
         text = json.dumps(self.gltf, separators=(',', ':')).encode()
         text += b' ' * (-len(text) % 4)
@@ -597,7 +474,7 @@ def build_robot(source: Path, profile_id: str, output: Path | None = None):
         # Split before simplifying: one SolidWorks material may contain a motor,
         # a plate with axial counterbores, and a bracket with transverse holes.
         millimetres = [(hint, points.astype(float) * 1000, faces) for hint, points, faces in meshes if faces.size]
-        assigned = classify_link(millimetres, profile, name, authored=use_step, wheel=wheel)
+        assigned = classify_link(millimetres, profile, name, authored=use_step, wheel=wheel, omit_modules=True)
         for (_, points, faces), groups in zip(millimetres, assigned, strict=True):
             vertices = (points * .001).astype('<f4')
             for group, indices in groups.items():
@@ -609,9 +486,6 @@ def build_robot(source: Path, profile_id: str, output: Path | None = None):
             combined = np.concatenate([i + base for i, base in zip(indices, offsets)])
             if combined.size:
                 primitives.append(model.primitive(name, group, np.vstack(points), np.vstack(normals), combined))
-        if name == 'base_link':
-            for overlay in armor_overlays(profile['mounts']['armor'], profile.get('armorClearanceM', .00045)):
-                primitives.append(model.primitive(name, *overlay))
         if rear_led is not None and name == rear_led['mountLink']:
             for part in rear_led_module(rear_led):
                 primitives.append(model.primitive(name, *part))

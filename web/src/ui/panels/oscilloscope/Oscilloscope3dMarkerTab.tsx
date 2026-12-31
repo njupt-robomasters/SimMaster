@@ -17,7 +17,7 @@ import type {
 import {
   clearMarkers,
   getManifestSync,
-  resolveManifestMarkers,
+  useManifestMarkers,
   resolveMarkerWorldPose,
   ROBOT_ORIGIN_MARKER_ID,
   selectMarkers,
@@ -96,8 +96,8 @@ export function Oscilloscope3dMarkerTab({
 }: Oscilloscope3dMarkerTabProps) {
   const selectedIds = useSelected3dMarkers();
   const showRobotOrigin = useShowRobotOrigin();
-  const manifest = useMemo(() => getManifestSync(profileId), [profileId]);
-  const markers = useMemo(() => resolveManifestMarkers(profileId), [profileId]);
+  const manifest = getManifestSync(profileId);
+  const markers = useManifestMarkers(profileId);
 
   const selectedCount = useMemo(
     () => markers.filter((m) => selectedIds.has(m.id)).length,

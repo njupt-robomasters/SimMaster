@@ -53,9 +53,8 @@ const FULL_RMUC_MANIFEST_FILES = [
   { path: 'arenas/rmuc2027_7v7/props/energy.glb' },
   { path: 'arenas/rmuc2027_7v7/props/core.glb' },
   { path: 'arenas/rmuc2027_7v7/props/outpost.glb' },
-  { path: 'arenas/rmuc2027_7v7/stickers/base_armor_sticker.png' },
+  { path: 'textures/armor-matrix.png' },
   { path: 'arenas/rmuc2027_7v7/stickers/base_dart_sticker.png' },
-  { path: 'arenas/rmuc2027_7v7/stickers/outpost_armor_sticker.png' },
   { path: 'arenas/rmuc2027_7v7/stickers/outpost_dart_sticker.png' },
   { path: 'environments/default_studio/stadium.glb' },
   { path: 'arenas/rmul2027_1v1/field.glb' },
@@ -93,7 +92,7 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
     globalThis.fetch = origFetch;
   });
 
-  it('skips manifest.json reload when in-memory manifest exists and kicks off field, perimeter, venue, props.xml, floor-print, 5 prop GLBs, and 4 stickers in ONE parallel wave', async () => {
+  it('skips manifest.json reload when in-memory manifest exists and kicks off field, perimeter, venue, props.xml, floor-print, 5 prop GLBs, the armor atlas and dart stickers in ONE parallel wave', async () => {
     const started: string[] = [];
     let resolveField!: (g: GLTF) => void;
     const fieldDeferred = new Promise<GLTF>((r) => {
@@ -179,10 +178,9 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
     for (const propName of ['base', 'station', 'energy', 'core', 'outpost']) {
       expect(started).toContain(`glb:arenas/rmuc2027_7v7/props/${propName}.glb`);
     }
+    expect(started).toContain('tex:textures/armor-matrix.png');
     for (const sticker of [
-      'base_armor_sticker.png',
       'base_dart_sticker.png',
-      'outpost_armor_sticker.png',
       'outpost_dart_sticker.png',
     ]) {
       expect(started).toContain(`tex:arenas/rmuc2027_7v7/stickers/${sticker}`);
@@ -335,7 +333,7 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
     expect(goodBitmap.close).toHaveBeenCalledTimes(1);
   });
 
-  it('shares calibrated structural (lightRole=0) materials across prop joints & outpost instances while keeping interactive (lightRole>0) LEDs and resolveEffectivePropLightRole strictly independent', async () => {
+  it('shares calibrated structural (lightRole=0) materials across prop joints & outpost instances while keeping interactive (lightRole>0) LEDs and matrix screens strictly independent', async () => {
     // 1. Build synthetic core.glb with 3 joints sharing both same-UUID and distinct-UUID identical structural mats,
     //    plus 2 independent role 7 slots (slot 0 vs slot 12)
     const coreScene = new THREE.Group();
@@ -380,8 +378,7 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
     j11.add(m11HousingA, m11HousingB, m11Led);
     coreScene.add(j10, j11);
 
-    // 2. Build synthetic outpost.glb with shared structural material + shared role 4 source material
-    //    on BOTH top static armor (stays role 4) and recessed vertical backplane (promotes to role 16 via efb44274 fix!)
+    // The CAD source assigns separate material roles to the dart detector, HP bar and rotor.
     const outpostScene = new THREE.Group();
     const outpostBodySrc = new THREE.MeshStandardMaterial({
       name: 'Official prop finish',
@@ -389,17 +386,22 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
       roughness: 0.72,
       metalness: 0.13,
     });
-    const outpostRole4SharedSrc = new THREE.MeshStandardMaterial({ name: 'Outpost LED shared' });
-    outpostRole4SharedSrc.userData = { lightRole: 4, team: 0, slot: 0, joint: 27 };
+    const dartDetector = new THREE.MeshStandardMaterial({ name: 'Outpost LED shared' });
+    dartDetector.userData = { lightRole: 4, team: 0, slot: 0, joint: 27 };
+
+    const hpBar = new THREE.MeshStandardMaterial({ name: 'Outpost HP' });
+    hpBar.userData = { lightRole: 16 };
+    const armorScreen = new THREE.MeshStandardMaterial({ name: 'Outpost screen' });
+    armorScreen.userData = { lightRole: 23 };
 
     const staticBase = new THREE.Group();
     staticBase.name = 'static_base';
     const footStruct = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), outpostBodySrc);
     footStruct.name = 'OutpostFootStruct';
-    const topStaticArmor = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.038, 0.14), outpostRole4SharedSrc);
+    const topStaticArmor = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.038, 0.14), dartDetector);
     topStaticArmor.name = 'OutpostTopArmor';
     topStaticArmor.position.set(0.07, 1.407, 0);
-    const verticalBackplane = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.964, 0.04), outpostRole4SharedSrc);
+    const verticalBackplane = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.964, 0.04), hpBar);
     verticalBackplane.name = 'OutpostBackplane';
     verticalBackplane.position.set(0, 0.537, 0.16);
     staticBase.add(footStruct, topStaticArmor, verticalBackplane);
@@ -408,7 +410,7 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
     rotorArmor.name = 'rotor_armor';
     const rotorStruct = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), outpostBodySrc);
     rotorStruct.name = 'OutpostRotorStruct';
-    const rotorLed = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.266, 0.55), outpostRole4SharedSrc);
+    const rotorLed = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.266, 0.55), armorScreen);
     rotorLed.name = 'OutpostRotorLed';
     rotorLed.position.set(0, 1.11, 0);
     rotorArmor.add(rotorStruct, rotorLed);
@@ -471,9 +473,7 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
     expect(redFootStructMat).toBe(blueFootStructMat);
     expect(redFootStructMat).toBe(blueRotorStructMat);
 
-    // D. Preserve efb44274 fix + per-instance independence:
-    //    Within Red Outpost foot, top static armor (role 4) and vertical backplane (promoted role 16) MUST have
-    //    distinct materials, AND Red vs Blue outpost interactive LEDs MUST be strictly independent!
+    // Opposing teams may share texture pixels but must update emission independently.
     const redTopArmorMat = (redFoot.getObjectByName('OutpostTopArmor') as THREE.Mesh)
       .material as THREE.MeshStandardMaterial;
     const redBackplaneMat = (redFoot.getObjectByName('OutpostBackplane') as THREE.Mesh)
@@ -485,7 +485,7 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
 
     expect(redTopArmorMat).not.toBe(redBackplaneMat);
     expect(redBackplaneMat.emissiveMap).not.toBeNull(); // role 16 vertical HP DataTexture strip!
-    expect(redTopArmorMat.emissiveMap).toBeNull(); // role 4 constant-ON armor LED!
+    expect(redTopArmorMat.emissiveMap).toBeNull(); // Dart detector team indicator
     expect(redTopArmorMat).not.toBe(blueTopArmorMat);
     expect(redBackplaneMat).not.toBe(blueBackplaneMat);
 
@@ -505,6 +505,15 @@ describe('ArenaSceneManager Speedup Part 2B: 1-Wave Parallel Load, Off-Thread Fl
     expect(redBackplaneMat.emissiveIntensity).toBe(0);
     expect(blueBackplaneMat.emissiveIntensity).toBeGreaterThan(4);
     expect(blueBackplaneMat.emissive.b).toBeGreaterThan(0.9);
+    const redScreen = (redRotor.getObjectByName('OutpostRotorLed') as THREE.Mesh).material as THREE.MeshStandardMaterial;
+    const blueScreen = (blueRotor.getObjectByName('OutpostRotorLed') as THREE.Mesh).material as THREE.MeshStandardMaterial;
+    expect(redTopArmorMat.emissiveIntensity).toBe(0);
+    expect(blueTopArmorMat.emissive.b).toBe(1);
+    expect(redScreen.emissiveIntensity).toBe(0);
+    expect(blueScreen.emissive.b).toBe(1);
+    expect(blueScreen.emissiveMap).toBeInstanceOf(THREE.Texture);
+    expect(redScreen.emissiveMap).toBe(blueScreen.emissiveMap);
+    expect(redScreen.customProgramCacheKey()).not.toEqual(blueScreen.customProgramCacheKey());
     // Core slot 0 & slot 12 animate independently along the wave
     const matSlot0 = ledSlot0.material as THREE.MeshStandardMaterial;
     const matSlot12 = ledSlot12.material as THREE.MeshStandardMaterial;

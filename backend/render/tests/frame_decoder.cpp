@@ -1,5 +1,6 @@
 #include "payload.hpp"
 #include "assets/robot_finish.hpp"
+#include "assets/armor.hpp"
 #include "file_io.hpp"
 #include <array>
 #include <cmath>
@@ -15,15 +16,14 @@ static_assert(robotFinish("motor") == RobotFinish::FixedAnodized);
 static_assert(robotFinish("armor_body") == RobotFinish::FixedAnodized);
 static_assert(robotFinish("led_housing") == RobotFinish::FixedAnodized);
 static_assert(robotFinish("sensor_body") == RobotFinish::FixedAnodized);
-static_assert(robotFinish("armor_led") == RobotFinish::None);
+static_assert(robotFinish("armor_screen") == RobotFinish::None);
 static_assert(robotFinish("aux_led") == RobotFinish::None);
 static_assert(robotFinish("health_bar") == RobotFinish::None);
-static_assert(robotFinish("sticker") == RobotFinish::None);
 static_assert(robotFinish("rubber") == RobotFinish::None);
 static_assert(robotFinish("friction_rubber") == RobotFinish::None);
 static_assert(render::rig::robotRubber("rubber") == &render::rig::tireRubber);
 static_assert(render::rig::robotRubber("friction_rubber") == &render::rig::frictionRubber);
-static_assert(render::rig::robotRubber("sticker") == nullptr);
+static_assert(render::rig::robotRubber("armor_screen") == nullptr);
 static_assert(render::rig::frictionRubber[0] == .8f && render::rig::tireRubber[0] == .015f);
 
 void check(bool good, const char *message) {
@@ -95,6 +95,35 @@ int main(int argc, char **argv) try {
     check(argc == 2, "Specify the asset root");
     const auto root = render::pathFromUtf8(argv[1]);
     const auto arena = root / "arenas" / "rmul2027_3v3";
+    const auto plate = render::armor::mount(render::json::parse(R"({
+        "id":2, "parentLink":"test_link", "localPosMj":[0.1,0.2,0.3], "outwardNormalMj":[0,4,3]
+    })"));
+    check(plate.link == "test_link" && plate.id == 2, "Missing armor parent");
+    check(plate.center == render::armor::Point{.1f,.3f,-.2f}, "Armor center must use the MJCF frame");
+    closeTo(plate.normal[1], .6f, "Armor normal not normalized");
+    closeTo(plate.normal[2], -.8f, "Armor normal facing inward");
+    closeTo(plate.right[0], -1.f, "Mirrored armor digits");
+    closeTo(plate.up[1], .8f, "Inverted armor digits");
+    RobotRenderState led;
+    const int units[] = {1, 3, 4, 7};
+    for (int i = 0; i < 4; ++i) {
+        led.unitNumber = units[i];
+        for (const auto state : {RobotLedState::Normal, RobotLedState::Buff, RobotLedState::Invulnerable,
+                                 RobotLedState::Warning, RobotLedState::Healing, RobotLedState::Penalty}) {
+            led.ledState = state;
+            check(render::armor::robotTile(led) == i + 1, "Wrong live armor symbol");
+        }
+        for (const auto state : {RobotLedState::Off, RobotLedState::Offline, RobotLedState::Respawning}) {
+            led.ledState = state;
+            check(render::armor::robotTile(led) == 0, "Inactive armor emitted light");
+        }
+    }
+    led.ledState = RobotLedState::Normal;
+    led.hp = 0;
+    check(render::armor::robotTile(led) == 0, "Destroyed armor emitted light");
+    led.hp = 1;
+    led.lightsOn = false;
+    check(render::armor::robotTile(led) == 0, "Dead SRF2 robot emitted light");
     check(render::assetUri(root,arena,"../../textures/led-emission.png") ==
           root / "textures" / "led-emission.png", "Shared texture lookup");
     for (const char *uri : {"../../../outside", "/absolute", "file:asset", "https://invalid/texture", "\\network\\path"}) {
@@ -136,6 +165,11 @@ int main(int argc, char **argv) try {
     const auto manual = settings.sensor.exposure();
     closeTo(manual.shutterMs, .7f, "Industrial shutter time");
     closeTo(manual.gain, 1.f, "Industrial unity gain");
+    auto lowLight = cfg;
+    lowLight["aimbotImaging"] = Object{{"ispProfile", "hikvision-low-exp"}, {"exposureEv", -4}};
+    settings.apply(lowLight, {true, true, false});
+    closeTo(settings.sensor.exposure().shutterMs, 1.f, "Industrial -4 EV");
+    check(!settings.sensor.imaging.bloom, "Industrial image contains bloom");
     auto camera = main;
     camera.imaging.ev = 3.f;
     const auto highEv = camera.exposure();
@@ -165,6 +199,7 @@ int main(int argc, char **argv) try {
     const Packet first(11, true), next(12, false);
     decoder.decode(first.bytes, 5, frame);
     check(frame.stamp() == (5ull << 32 | 11) && frame.simulationNs == 4321000000ull, "Lost camera or simulation stamp");
+    closeTo(float(frame.props.time), 4.321f, "Hosted core scale clock");
     check(frame.main.view.forward[2] == 1 && frame.main.view.up[1] == 1 && frame.main.view.right[0] == -1, "Wrong Z-up basis");
     check(frame.main.nearM == .02f && frame.main.farM == 250.f && frame.main.fov == 56.f, "Lost frustum");
     check(frame.sensor && frame.sensor->view.owner == "b107" && frame.sensor->view.right[0] == 1 &&

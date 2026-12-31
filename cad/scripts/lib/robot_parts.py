@@ -282,7 +282,7 @@ def machining(triangles, tolerance=QUANTIZATION_MM):
     return 'plate', 'two-face stock'
 
 
-def classify_link(meshes, profile, link, *, authored=False, wheel=False, report=None):
+def classify_link(meshes, profile, link, *, authored=False, wheel=False, report=None, omit_modules=False):
     """Return material -> triangle indices for each input primitive, all in link-local mm."""
     from collections import defaultdict
     from .robot_hardware import Part, WINDOWS, identify
@@ -299,6 +299,10 @@ def classify_link(meshes, profile, link, *, authored=False, wheel=False, report=
             parts.append(Part(index, ids, (lo + hi) / 2, hi - lo))
     identify(parts, meshes, profile['mounts'], link, authored, wheel)
     for part in parts:
+        # Runtime installs the shared armor mesh. Regrouping an existing package
+        # remains lossless, whereas fresh imports omit the author's module.
+        if omit_modules and part.reason == 'armor module':
+            continue
         hint, points, faces = meshes[part.primitive]
         if not part.group:
             part.group, part.reason = machining(points[faces[part.faces]])
