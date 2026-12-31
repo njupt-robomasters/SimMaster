@@ -5,10 +5,10 @@ import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { launch, root } from './mcu-lab.mjs';
+import { launchEngine } from './engine-startup.mjs';
+import { root } from './mcu-lab.mjs';
 
 export async function startEngine(binary, work, args = [], timeout = 180000, launchOptions = {}) {
-  const listening = Promise.withResolvers();
   const sockets = new Set();
   const command = launchOptions.command ?? path.resolve(binary);
   const engineArgs = [
@@ -17,22 +17,15 @@ export async function startEngine(binary, work, args = [], timeout = 180000, lau
     '--log-dir', path.join(work, 'logs'), '--cache-dir', path.join(work, 'cache'), ...args,
   ];
   const fullArgs = launchOptions.prefixArgs ? [...launchOptions.prefixArgs, path.resolve(binary), ...engineArgs] : engineArgs;
-  const server = launch(command, fullArgs, {
-    timeout, cwd: work,
-    ...(launchOptions.env ? { env: launchOptions.env } : {}),
-    onText(output) {
-      const address = output.match(/listening on (http:\/\/127\.0\.0\.1:\d+)/);
-      if (address) listening.resolve(address[1]);
-    },
+  const server = launchEngine(command, fullArgs, {
+    timeout, startupTimeout: 15000, cwd: work, env: launchOptions.env,
   });
   const stop = async () => {
     for (const socket of sockets) socket.close();
     return server.stop();
   };
   try {
-    const base = await Promise.race([listening.promise, delay(15000, null, { ref: false }),
-      server.done.then(() => { throw Error('Engine closed before announcing its port'); })]);
-    assert.ok(base);
+    const { base } = await server.ready;
     const request = (url, options) => fetch(base + url, { signal: AbortSignal.timeout(8000), ...options });
     const health = await (await request('/health')).json();
     assert.equal(health.ok, true);

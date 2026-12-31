@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { launch } from './mcu-lab.mjs';
-
+import { launchEngine } from './engine-startup.mjs';
 import { parseArgs } from './build-engine.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
@@ -13,26 +12,13 @@ const engine = path.join(publishDir, platInfo.engineBin);
 export async function runLiveEngineE2E(work) {
   assert.ok(fs.existsSync(engine), 'Build SimMaster.Engine for ' + rid + ' first');
   const sockets = [];
-  const listening = Promise.withResolvers();
-  const server = launch(engine, [
+  const server = launchEngine(engine, [
     '--exit-on-stdin-eof', '--port', '0', '--loopback-only', '--assets-dir', path.join(REPO_ROOT, 'assets'),
     '--config-dir', path.join(work, 'config'), '--log-dir', path.join(work, 'logs'),
     '--cache-dir', path.join(work, 'cache'),
-  ], {
-    timeout: 60000,
-    onText(text) {
-      const found = text.match(/listening on http:\/\/127\.0\.0\.1:(\d+)/);
-      if (found) listening.resolve(Number(found[1]));
-    },
-  });
+  ], { timeout: 60000 });
   try {
-    const boundPort = await Promise.race([
-      listening.promise,
-      server.done.then(() => { throw new Error('Engine exited before announcing its port'); }),
-      sleep(20000, 0, { ref: false }),
-    ]);
-    assert.ok(boundPort > 0, 'Engine did not announce a loopback port');
-    const base = 'http://127.0.0.1:' + boundPort;
+    const { base, wsUrl } = await server.ready;
     // 1. Probe /health + PNA header
     const healthRes = await fetch(`${base}/health`, { headers: { Origin: 'http://localhost' } });
     const healthJson = await healthRes.json();
@@ -48,7 +34,7 @@ export async function runLiveEngineE2E(work) {
     if (!session.ok) throw new Error('Engine session refused');
     const { token } = await session.json();
     const openWs = async (clientId, clientKind) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${boundPort}/ws`, ['simmaster', 'auth.' + token]);
+      const ws = new WebSocket(wsUrl, ['simmaster', 'auth.' + token]);
       sockets.push(ws);
       const inbox = [];
       await new Promise((res, rej) => {

@@ -4,7 +4,6 @@ import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { desktopLayout } from './desktop-layout.mjs';
 import { resolvePythonCommand } from './release-archive.mjs';
 
@@ -102,19 +101,11 @@ async function verifyHandshake(base, health) {
 }
 
 async function verifyHost(engine, options) {
-  const { launch } = await import('./mcu-lab.mjs');
+  const { launchEngine } = await import('./engine-startup.mjs');
   const args = ['--port', '0', '--loopback-only', '--idle-timeout-ms', '1000'];
-  const listening = Promise.withResolvers();
-  const server = launch(engine, [...args, '--exit-on-stdin-eof'], {
-    ...options, timeout: 30000, onText(text) {
-      const match = text.match(/listening on (http:\/\/127\.0\.0\.1:\d+)/);
-      if (match) listening.resolve(match[1]);
-    },
-  });
+  const server = launchEngine(engine, [...args, '--exit-on-stdin-eof'], { ...options, timeout: 30000 });
   try {
-    const base = await Promise.race([listening.promise, server.done.then(() => {
-      throw new Error('Engine exited before opening a loopback port.');
-    }), delay(20000, null, { ref: false })]);
+    const { base } = await server.ready;
     assert.ok(base && Number(new URL(base).port) > 0, 'Expected a random loopback port');
     const status = await fetch(base + '/', { signal: AbortSignal.timeout(5000) });
     assert.equal(status.status, 200);

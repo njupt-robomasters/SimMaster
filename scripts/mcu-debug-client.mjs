@@ -3,7 +3,7 @@ import net from 'node:net';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
-import { launch } from './mcu-lab.mjs';
+import { launchEngine } from './engine-startup.mjs';
 import { loadSegments } from './desktop-firmware.mjs';
 
 // The factory images in assets/ have no symbol table. Resolve the Cortex-M
@@ -110,33 +110,25 @@ export function runtimeEnvironment(lab, cwd) {
   return { ...env, HOME: cwd, USERPROFILE: cwd, XDG_CONFIG_HOME: cwd };
 }
 
-// The Engine supplies the actual port after binding. Avoid the race inherent
-// in temporarily reserving ports before starting a child.
 export async function openEngine(lab, cwd) {
-  let resolve;
-  const listening = new Promise(ok => { resolve = ok; });
   const config = path.join(cwd, 'config');
   const runtimeArgs = lab.desk ? [] : ['--qemu-dir', lab.runtimes.qemu];
   const env = runtimeEnvironment(lab, cwd);
-  const server = launch(lab.engine, [
+  const server = launchEngine(lab.engine, [
     '--port', '0', '--loopback-only', '--exit-on-stdin-eof',
     '--assets-dir', lab.assets, '--config-dir', config, '--log-dir', path.join(cwd, 'log'),
     '--cache-dir', path.join(cwd, 'cache'), ...runtimeArgs,
-  ], { cwd, env, log: path.join(cwd, 'engine.log'), timeout: 180000, onText(text) {
-    const m = text.match(/listening on http:\/\/127\.0\.0\.1:(\d+)/);
-    if (m) resolve(Number(m[1]));
-  } });
-  const closed = server.done.then(() => { throw new Error('Engine stopped unexpectedly'); });
+  ], { cwd, env, log: path.join(cwd, 'engine.log'), timeout: 180000 });
   let ws;
   try {
-    const port = await Promise.race([listening, closed, delay(20000, null, { ref: false })]);
-    assert.ok(port, 'No loopback Engine listener');
-    const session = await fetch(`http://127.0.0.1:${port}/v1/session`, {
+    const { base, wsUrl } = await server.ready;
+    const session = await fetch(base + '/v1/session', {
       method: 'POST', headers: { 'X-SimMaster-Client': '1' },
     });
     if (!session.ok) throw new Error('Engine session refused');
     const { token } = await session.json();
-    ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ['simmaster', 'auth.' + token]);
+    ws = new WebSocket(wsUrl, ['simmaster', 'auth.' + token]);
+    const closed = server.done.then(() => { throw new Error('Engine stopped unexpectedly'); });
     await Promise.race([closed, once(ws, 'open', { signal: AbortSignal.timeout(10000) })]);
     const waiting = new Map();
     let index = 0, pose, boards, status;
