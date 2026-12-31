@@ -35,6 +35,7 @@ function storeFixture(initial: CachedAssetRecord[] = []) {
   const state = { failures: 0, writes: 0, evicted: [] as string[], closed: false, onPut: () => {} };
   const db = {
     objectStoreNames: { contains: (name: string) => name === 'assets' }, close() { state.closed = true; },
+    onversionchange: undefined as (() => void) | undefined,
     transaction() {
       const deletes: string[] = [];
       const puts: CachedAssetRecord[] = [];
@@ -68,7 +69,7 @@ function storeFixture(initial: CachedAssetRecord[] = []) {
     return request;
   }
   const idb = { open: () => read(db) } as unknown as IDBFactory;
-  return { data, idb, state };
+  return { data, idb, state, changeVersion: () => db.onversionchange?.() };
 }
 
 function managerFor(serve: () => Response, indexedDB?: IDBFactory, files = manifest()) {
@@ -80,6 +81,57 @@ function managerFor(serve: () => Response, indexedDB?: IDBFactory, files = manif
 afterEach(() => vi.unstubAllGlobals());
 
 describe('manifest integrity across preload, lazy reads, cache repair and quota pressure', () => {
+  it('discards a late manifest without revoking the URL from the newer directory', async () => {
+    let release!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { release = resolve; });
+    const newer = manifest();
+    newer.files = [entry(path, wrong)];
+    newer.appVersion = 'next';
+    let calls = 0;
+    const manager = new AssetManager({
+      forceMemory: true,
+      fetchImpl: async input => {
+        if (!String(input).endsWith('/manifest.json')) return Response.json({ n: 2 });
+        return ++calls === 1 ? pending : Response.json(newer);
+      },
+    });
+    try {
+      const first = manager.loadManifest();
+      await manager.loadManifest();
+      const url = await manager.getObjectUrl(path);
+      expect(url).toBeTruthy();
+      release(Response.json(manifest()));
+      await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+      expect(manager.getManifest()?.appVersion).toBe('next');
+      expect(await manager.getObjectUrl(path)).toBe(url);
+      expect(await manager.getText(path)).toBe(wrong);
+    } finally {
+      manager.dispose();
+    }
+  });
+
+  it('rebuilds its metadata on the next read after a version change, never on diagnostic export', async () => {
+    const { idb, data, state, changeVersion } = storeFixture([record()]);
+    const open = vi.spyOn(idb, 'open');
+    const storage = new AssetStorage({ indexedDB: idb });
+    try {
+      await expect(storage.readDiagnosticMeta()).rejects.toThrow('Asset storage unavailable');
+      expect(open).not.toHaveBeenCalled();
+      expect((await storage.getAllMeta()).map(meta => meta.path)).toEqual([path]);
+      changeVersion();
+      expect(state.closed).toBe(true);
+      data.clear();
+      data.set('new', record('new'));
+      await expect(storage.readDiagnosticMeta()).rejects.toThrow('Asset storage unavailable');
+      expect(open).toHaveBeenCalledTimes(1);
+      expect((await storage.getAllMeta()).map(meta => meta.path)).toEqual(['new']);
+      expect(open).toHaveBeenCalledTimes(2);
+    } finally {
+      storage.dispose();
+      open.mockRestore();
+    }
+  });
+
   it.each(['legacy/example.json', path])('reuses a verified v2 record from %s and clears only its new bundle', async source => {
     const old = { ...record(source), bundleId: 'old-core' };
     const { idb, data } = storeFixture([old]);

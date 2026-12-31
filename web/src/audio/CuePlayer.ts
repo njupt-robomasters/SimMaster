@@ -1,0 +1,277 @@
+import type { AudioOutput } from './AudioOutput';
+import type { CueCursor } from './RoomAudioPlayback';
+import { AUDIO_TRACKS, type CueTrackId } from './audioTracks';
+
+/** A single cancellable stage cue. Its completion gates the next BGM in a sequence. */
+export class CuePlayer {
+  private requestToken = 0;
+  private activeId: CueTrackId | null = null;
+  private activePromise: Promise<boolean> | null = null;
+  private cancelPlayback: (() => void) | null = null;
+
+  constructor(private readonly output: AudioOutput) {}
+
+  stop(): void {
+    this.requestToken += 1;
+    const cancel = this.cancelPlayback;
+    this.cancelPlayback = null;
+    this.activeId = null;
+    this.activePromise = null;
+    if (cancel) {
+      try {
+        cancel();
+      } catch {
+        // Ignore cleanup errors.
+      }
+    }
+  }
+
+  isPlaying(cueId?: CueTrackId): boolean {
+    if (!this.activeId) return false;
+    return cueId === undefined ? true : this.activeId === cueId;
+  }
+
+  pending(cueId: CueTrackId): Promise<boolean> | null {
+    return this.activeId === cueId ? this.activePromise : null;
+  }
+
+  play(cueId: CueTrackId, cursor?: CueCursor): Promise<boolean> {
+    const promise = this.start(cueId, cursor);
+    if (this.activeId === cueId) {
+      this.activePromise = promise;
+    }
+    return promise;
+  }
+
+  private async start(cueId: CueTrackId, cursor?: CueCursor): Promise<boolean> {
+    const token = ++this.requestToken;
+    if (this.output.settings.muted || (!cursor && this.output.settings.sfxVolume <= 0)) return false;
+
+    this.activeId = cueId;
+    const clearActive = () => {
+      if (this.requestToken === token) {
+        this.activeId = null;
+        this.activePromise = null;
+        this.cancelPlayback = null;
+      }
+    };
+
+    const track = AUDIO_TRACKS[cueId];
+    const graph = this.output.ensureGraph();
+    if (graph) {
+      const { ctx, sfx } = graph;
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
+      const buffer = await this.output.decode(ctx, cueId);
+      if (this.output.settings.muted || token !== this.requestToken) {
+        clearActive();
+        return false;
+      }
+
+      if (buffer) {
+        const offset = cursor?.(buffer.duration) ?? 0;
+        if (offset >= buffer.duration || this.output.settings.sfxVolume <= 0) {
+          clearActive();
+          return true;
+        }
+        if (ctx.state !== 'running' || this.output.current !== ctx) {
+          clearActive();
+          return false;
+        }
+        try {
+          return await this.playBuffer(ctx, sfx, buffer, offset, clearActive);
+        } catch {
+          // Fall through to HTMLAudioElement playback of the official MP3 asset.
+        }
+      }
+    }
+
+    if (typeof Audio !== 'undefined' && this.output.fallbackAssets) {
+      try {
+        const url = await this.output.fallbackAssets.getObjectUrl(track.path);
+        if (this.output.settings.muted || (!cursor && this.output.settings.sfxVolume <= 0) || token !== this.requestToken) {
+          clearActive();
+          return false;
+        }
+        if (url) {
+          return await this.playElement(url, cursor, token, clearActive);
+        }
+      } catch {
+        clearActive();
+        return false;
+      }
+    }
+
+    clearActive();
+    return false;
+  }
+
+  private playBuffer(
+    ctx: AudioContext,
+    sfx: GainNode,
+    buffer: AudioBuffer,
+    offset: number,
+    clearActive: () => void,
+  ): Promise<boolean> {
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(sfx);
+
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      const durationSec =
+        typeof buffer.duration === 'number' && Number.isFinite(buffer.duration) && buffer.duration > 0
+          ? buffer.duration
+          : 0.5;
+      const fallbackMs = Math.max(50, Math.ceil((durationSec - offset) * 1000) + 120);
+      let timer: ReturnType<typeof setTimeout> | null = null;
+
+      const stopAndDisconnect = () => {
+        try {
+          source.stop();
+        } catch {
+          // Ignore already-stopped source errors.
+        }
+        try {
+          source.disconnect?.();
+        } catch {
+          // Ignore.
+        }
+      };
+
+      const finish = (completed: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        try {
+          source.onended = null;
+        } catch {
+          // Ignore read-only mock properties.
+        }
+        clearActive();
+        resolve(completed);
+      };
+
+      this.cancelPlayback = () => {
+        stopAndDisconnect();
+        finish(false);
+      };
+
+      source.onended = () => finish(true);
+      timer = setTimeout(() => {
+        stopAndDisconnect();
+        finish(true);
+      }, fallbackMs);
+      source.start(0, offset);
+    });
+  }
+
+  private playElement(
+    url: string,
+    cursor: CueCursor | undefined,
+    token: number,
+    clearActive: () => void,
+  ): Promise<boolean> {
+    const el = new Audio(url);
+    el.muted = false;
+    el.volume = this.output.settings.sfxVolume;
+
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const onEnded = () => finish(true);
+      const onError = () => finish(false);
+
+      const detach = () => {
+        if (typeof el.removeEventListener === 'function') {
+          el.removeEventListener('ended', onEnded);
+          el.removeEventListener('error', onError);
+          el.removeEventListener('loadedmetadata', play);
+        }
+        try {
+          el.onended = null;
+          el.onerror = null;
+        } catch {
+          // Ignore.
+        }
+      };
+
+      const finish = (completed: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (fallbackTimer !== null) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = null;
+        }
+        detach();
+        clearActive();
+        resolve(completed);
+      };
+
+      this.cancelPlayback = () => {
+        try {
+          el.pause();
+          el.src = '';
+        } catch {
+          // Ignore.
+        }
+        finish(false);
+      };
+
+      if (typeof el.addEventListener === 'function') {
+        el.addEventListener('ended', onEnded, { once: true });
+        el.addEventListener('error', onError, { once: true });
+      } else {
+        el.onended = onEnded;
+        el.onerror = onError;
+      }
+
+      const play = () => {
+        if (settled) return;
+        const offset = cursor?.(el.duration) ?? 0;
+        if (offset >= el.duration || this.output.settings.sfxVolume <= 0) {
+          finish(true);
+          return;
+        }
+        if (offset > 0) el.currentTime = offset;
+        void Promise.resolve(el.play()).then(() => {
+          if (settled) return;
+          if (this.output.settings.muted || this.output.settings.sfxVolume <= 0 || token !== this.requestToken) {
+            this.cancelPlayback?.();
+            return;
+          }
+          const durSec =
+            typeof el.duration === 'number' && Number.isFinite(el.duration) && el.duration > 0
+              ? el.duration
+              : 0;
+          const onFallbackTimeout = () => {
+            try {
+              el.pause();
+              el.src = '';
+            } catch {
+              // Ignore.
+            }
+            finish(true);
+          };
+          if (durSec > 0) {
+            fallbackTimer = setTimeout(onFallbackTimeout, Math.ceil((durSec - offset) * 1000) + 250);
+          } else if (typeof el.addEventListener !== 'function') {
+            fallbackTimer = setTimeout(onFallbackTimeout, 120);
+          }
+        }).catch(() => {
+          finish(false);
+        });
+      };
+      if (cursor && !Number.isFinite(el.duration) && typeof el.addEventListener === 'function') {
+        el.addEventListener('loadedmetadata', play, { once: true });
+      } else {
+        play();
+      }
+    });
+  }
+}

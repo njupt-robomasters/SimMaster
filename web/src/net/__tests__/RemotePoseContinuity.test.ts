@@ -14,6 +14,25 @@ function frame(tick: number, x: number, velocity: number, yaw = 0) {
 }
 
 describe('Remote pose continuity', () => {
+  it('isolates invalid duplicate joints and accepts a corrected frame after a complete rejection', () => {
+    const adapter = new RemoteRobotSyncAdapter();
+    const robots = [frame(1, 2, 0), { ...frame(1, 5, 0), robotId: 103 }];
+    const world = adapter.buildWorldFrame({ robots, serverTimeUs: 1000 });
+    const bad = { robotId: 3, angles: [Number.NaN] };
+    const mixed = { ...world, joints: [bad, ...world.joints!] };
+    const partial = adapter.ingestWorldFrameChecked(mixed, 1000, 'host');
+    expect(partial.accepted).toBe(true);
+    expect(partial.robots.map(r => r.robotId)).toEqual([103]);
+    expect(adapter.getLatestRobotPose(3, 1000)).toBeNull();
+
+    const next = adapter.buildWorldFrame({ robots: [robots[0]], serverTimeUs: 2000 });
+    expect(adapter.ingestWorldFrameChecked({ ...next, joints: [bad] }, 1033, 'host'))
+      .toMatchObject({ accepted: false, reason: 'ALL_ROBOT_JOINTS_POISONED' });
+    expect(adapter.getLatestWorldMeta()?.serverTimeUs).toBe(1000);
+    expect(adapter.ingestWorldFrameChecked(next, 1034, 'host').accepted).toBe(true);
+    expect(adapter.getLatestRobotPose(3, 1034)?.position.x).toBe(2);
+  });
+
   it('interpolates with endpoint speeds and starts a jittered update at the displayed pose, gimbal and joint values', () => {
     const adapter = new RemoteRobotSyncAdapter();
     adapter.ingestClientFrame(adapter.encodeLocalClientFrame(frame(1, 0, 0)), 1000);

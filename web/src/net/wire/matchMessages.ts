@@ -1,0 +1,227 @@
+export const MatchWinReasonCode = {
+  NONE: 0,
+  BASE_DESTROYED: 1,
+  ALL_ANNIHILATED: 2,
+  VP_ZERO: 3,
+  HIGHER_VP: 4,
+  HIGHER_BASE_HP: 5,
+  HIGHER_OUTPOST_HP: 6,
+  HIGHER_DAMAGE: 7,
+  HIGHER_LIVING_HP: 8,
+  EARLIER_FIRST_DAMAGE: 9,
+  HIGHER_AMMO_FIRED: 10,
+  EARLIER_FIRST_SHOT: 11,
+  DRAW: 12,
+  ABORTED: 13,
+  MANUAL_DECISION: 14,
+  HIGHER_CONTROL: 15,
+} as const;
+export type MatchWinReasonCodeValue = (typeof MatchWinReasonCode)[keyof typeof MatchWinReasonCode];
+
+export interface TerrainSyncState {
+  awards?: number;
+  lastCard?: number;
+  startCard?: number;
+  elapsed?: number;
+  middle?: boolean;
+  roadCooldown?: number;
+}
+
+export interface RobotMatchStatusMsg {
+  terrain?: TerrainSyncState;
+  robotId?: number;
+  hp?: number;
+  maxHp?: number;
+  heatLimit?: number;
+  ammoRemaining?: number;
+  level?: number;
+  rfidMask1?: number;
+  rfidMask2?: number;
+  /** ProtobufJS wire alias for `rfid_mask_1`; automatically synchronized with `rfidMask1`. */
+  rfidMask_1?: number;
+  /** ProtobufJS wire alias for `rfid_mask_2`; automatically synchronized with `rfidMask2`. */
+  rfidMask_2?: number;
+  currentHeat?: number;
+  cooling?: number;
+  reserve?: number;
+  experience?: number;
+  online?: boolean;
+  locked?: boolean;
+  disabled?: boolean;
+  combat?: number;
+  respawn?: number;
+  invulnerable?: number;
+  chassis?: number;
+  weapon?: number;
+  damage?: number;
+  kills?: number;
+  supply?: boolean;
+  delivery?: number;
+  chassisPowerWatts?: number;
+  experienceTenths?: number;
+  isWeak?: boolean;
+  invulnerableElapsed?: number;
+  respawnPowerBoost?: number;
+  respawnCount?: number;
+  baseChassisPowerLimitWatts?: number;
+  isFortressActive?: boolean;
+  weaknessRemaining?: number;
+  weaknessTotal?: number;
+  invulnerableTotal?: number;
+  pendingAmmoDelay?: number;
+  pendingHealDelay?: number;
+  respawnTotal?: number;
+  pendingAmmo?: number;
+  pendingHealAmount?: number;
+  readBarRespawn?: boolean;
+  redCardEjected?: boolean;
+  yellowCards?: number;
+  hasEverJoined?: boolean;
+  yellowWindowSeconds?: number;
+  screenBlockSeconds?: number;
+  chassisCutSeconds?: number;
+  sentryMinutesCollected?: number;
+  penaltyPercent?: number;
+  penaltyOffenderId?: number;
+  fireLockRemainingSeconds?: number;
+  fireLockTotalSeconds?: number;
+  isMatchFireLocked?: boolean;
+  isHeatLocked?: boolean;
+  isLoggedOut?: boolean;
+  heatAtLock?: number;
+  lastAcceptedShot?: number;
+  captureSeconds?: number;
+  captureHoldSeconds?: number;
+  overpowerRemainingSeconds?: number;
+  customOverride?: boolean;
+  chassisPowerLimitWatts?: number;
+  customCoolingRate?: number;
+}
+
+export interface TeamStatsMsg {
+  control?: number;
+  damage?: number;
+  shots?: number;
+  hp?: number;
+  firstDamage?: number;
+  firstShot?: number;
+  logistics?: number;
+  shield?: boolean;
+  ammoPurchased?: number;
+  dartWindowSeconds?: number;
+  minimumBaseHp?: number;
+  controlRemainder?: number;
+  compensationSteps?: number;
+}
+
+export interface ZoneStateMsg {
+  id?: number;
+  owner?: number;
+  red?: number;
+  blue?: number;
+  redActive?: boolean;
+  blueActive?: boolean;
+}
+
+export interface RuneSideTickMsg {
+  stage?: number;
+  large?: boolean;
+  noTimeout?: boolean;
+  opportunities?: number;
+  completedLarge?: number;
+  lit?: number;
+  locked?: number;
+  groups?: number;
+  remaining?: number;
+  armTime?: number;
+  blanking?: number;
+  bonusExperience?: number;
+  rings?: number[];
+  average?: number;
+  inStepMode?: boolean;
+  autoStepRemaining?: number;
+}
+
+export interface PowerRuneTickMsg {
+  angle?: number;
+  direction?: number;
+  time?: number;
+  amplitude?: number;
+  frequency?: number;
+  red?: RuneSideTickMsg;
+  blue?: RuneSideTickMsg;
+  granted?: number;
+  practiceLarge?: boolean;
+  stopped?: boolean;
+}
+
+export interface RobotBuffSnapshotMsg {
+  robotId?: number;
+  buffKind?: number;
+  value?: number;
+  remainingSeconds?: number;
+  sourceCode?: number;
+  totalDurationSeconds?: number;
+  sustainedActive?: boolean;
+  outpostSide?: number;
+  sourceId?: number;
+  customSource?: string;
+}
+
+export interface TerritoryControlStateMsg {
+  team?: number;
+  territoryKind?: number;
+  fullOwner?: number;
+  temporaryOwner?: number;
+  captureProgressSeconds?: number;
+  fullControlProgressSeconds?: number;
+  redActive?: boolean;
+  blueActive?: boolean;
+  highGroundHolder?: number;
+}
+
+export interface MatchTickMsg {
+  stage?: number;
+  phaseRemainingSeconds?: number;
+  redGold?: number;
+  blueGold?: number;
+  redBaseHp?: number;
+  blueBaseHp?: number;
+  redOutpostHp?: number;
+  blueOutpostHp?: number;
+  winnerTeam?: number;
+  robots?: RobotMatchStatusMsg[];
+  robotBuffs?: RobotBuffSnapshotMsg[];
+  territories?: TerritoryControlStateMsg[];
+  winReasonCode?: number;
+  elapsed?: number;
+  red?: TeamStatsMsg;
+  blue?: TeamStatsMsg;
+  zones?: ZoneStateMsg[];
+  format?: number;
+  stoppedOutposts?: number;
+  redRebuilds?: number;
+  blueRebuilds?: number;
+  openBaseMask?: number;
+  redOutpostOwner?: number;
+  blueOutpostOwner?: number;
+  totalSeconds?: number;
+  pausedFromPhase?: number;
+  redScore?: number;
+  blueScore?: number;
+  sequence?: number;
+  eventSequence?: number;
+  heatAccumulator?: number;
+  currentRound?: number;
+  totalRounds?: number;
+  lastEventSeverity?: number;
+  resetSequence?: number;
+  redFortressSeconds?: number;
+  blueFortressSeconds?: number;
+  serverUnixMs?: number;
+  metaRevision?: number;
+  memberRttMs?: number[];
+  redFortressSpent?: number;
+  blueFortressSpent?: number;
+  rune?: PowerRuneTickMsg;
+}

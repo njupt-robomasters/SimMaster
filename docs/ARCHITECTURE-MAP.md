@@ -14,7 +14,7 @@ markmap:
 - **应用编排 (`src/app/`)**
   - `SimMasterRuntime`：主循环、模式切换（直控 / 本地引擎 HIL / 联机）
   - [状态与动作](../web/src/store/MODULE.md)：`initialState` 负责冷启与重置，`useAppStore` 组合各领域动作。席位、车型与控制源一次提交，供 HIL 同步订阅
-  - 资产冷启预加载（分阶段 Stage 0..3、首帧就绪门槛、零黑屏切换）
+  - [资产管理](../web/src/assets/MODULE.md) 按清单分四阶段预加载，分开管理目录、分包、单文件和持久缓存。`sim/robotZip/` 校验用户战车包的物理与外观资源。
   - 三层浏览器持久化
     - 永久身份层（IndexedDB `simmaster-identity`，清缓存与升级豁免）
     - 同步偏好层（`localStorage`，音量/画质/键位/语言首帧同步）
@@ -35,11 +35,12 @@ markmap:
   - `DumbMqttBus` 并行发布，逐节点验 SUBACK、独立退避重连。目录 `MqttLobbyDirectory` 与房内信令共三条话题，按版本路径隔离
   - `StarRtcTransport.ts` 实现星型连接，客机只连房主。`TurnCredentialResolver` 与大厅共享官方 TURN 预取，冷启动建连最多等 2 秒。原生 ICE 优先直连
   - `SimpleRoomCore` 按代次和已验顺位交接。管理器排除本机卡顿与入场加载，原房主恢复同步并进场后自动收回。断流、全信令丢失、建连三个超时统一在 [netConstants.ts](../web/src/net/netConstants.ts)
+  - [网络层](../web/src/net/MODULE.md) 用 `wire/` 编解码协议，`engine/` 维护本机 WS 请求与流，`sync/` 处理比赛、战斗和运动快照。
   - `MultiplayerSessionBridge` 同步四通道。Ch0 位姿 30 Hz、关节 10 Hz，Ch1 裁判 2/10 Hz，Ch2 开火命中去重，Ch3 单往返入房、房管与电控自绘
   - 房主负责比赛和 BGM 时钟，客机平滑校正能量机关相位。本机慢只影响本车
 - **HUD 与交互 (`src/ui/`, `src/input/`, `src/audio/`)**
   - 1:1 对齐 2027 官方选手端 HUD（小地图、准星、状态栏、极简 4 项 `F12` 帮助、设置面板）
-  - 键鼠 / 手柄 / 移动触控输入 + 联机同步 BGM 与无损音效
+  - 键鼠、手柄与触控共用输入契约。[音频管理](../web/src/audio/MODULE.md) 分开调度联机背景音乐、阶段提示与并发音效，共享解码缓存。
 
 ## 2. 桌面壳 (`desktop/`)
 - **架构**：Electron 35（Windows / Linux / macOS arm64），不承载物理/裁判/联机业务逻辑

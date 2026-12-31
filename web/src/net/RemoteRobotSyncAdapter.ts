@@ -1,6 +1,7 @@
 import { RobotManifestRegistry } from '@/sim/RobotManifestRegistry';
 import { clamp } from '@/sim/math3d';
 import type { RemoteMotionConstraint } from './sync/RemoteMotion';
+import { decodeClientPose, decodeWorldFrame } from './sync/poseFrameDecoder';
 import {
   PACKED_ROBOT_POSE_BYTES,
   decodePackedRobotPose,
@@ -8,7 +9,6 @@ import {
   encodePackedRobotPose,
   encodePackedRobotPoseList,
   type ClientFrameMsg,
-  type JointFrameMsg,
   type PackedRobotPose,
   type WorldFrameMsg,
 } from './ProtoCodec';
@@ -24,19 +24,15 @@ import {
   MIN_POSE_INTERVAL_MS,
   POSE_GAP_MS,
   applyWorldYawJoint,
-  areOresValid,
   createTrackState,
   decodeJointArrayWithSpec,
   encodeJointArrayWithSpec,
   formatTrackPose,
-  isFiniteNum,
   jointToWorldYaw,
   layoutFromManifest,
   packLocalClientFrame,
   packWorldFrame,
   sampleTrackPose,
-  validateJointAnglesArray,
-  validateWorldFrameHeader,
   type BuildWorldFrameInput,
   type DecodedJointPayload,
   type LocalRobotPoseInput,
@@ -298,34 +294,9 @@ export class RemoteRobotSyncAdapter {
     localReceiveMs = this.nowFn(),
     peerId?: string
   ): WorldFrameIngestResult {
-    const headerErr = validateWorldFrameHeader(world, localReceiveMs);
-    if (headerErr) return { accepted: false, robots: [], reason: headerErr };
-
-    const serverTimeUs = typeof world.serverTimeUs === 'number' ? world.serverTimeUs : 0;
-    const prevServerTimeUs = this.lastWorldServerTimeUsByPeer.get(peerId) ?? 0;
-    if (serverTimeUs > 0 && prevServerTimeUs > 0 && serverTimeUs <= prevServerTimeUs) {
-      return { accepted: false, robots: [], reason: 'STALE_OR_DUPLICATE_WORLD_FRAME' };
-    }
-
-    const jointByRobotId = new Map<number, JointFrameMsg>();
-    const poisoned = new Set<number>();
-    for (const jf of world.joints ?? []) {
-      const rid = jf?.robotId;
-      if (typeof rid !== 'number' || !Number.isInteger(rid) || rid < 1 || rid > 255) continue;
-      if (validateJointAnglesArray(jf.angles) === 'invalid') {
-        poisoned.add(rid);
-        jointByRobotId.delete(rid);
-      } else {
-        jointByRobotId.set(rid, jf);
-      }
-    }
-
-    let decodedPoses: PackedRobotPose[];
-    try {
-      decodedPoses = decodePackedRobotPoseList(world.packedRobots, { maxPoses: MAX_ROBOTS_PER_WORLD_FRAME });
-    } catch {
-      return { accepted: false, robots: [], reason: 'MALFORMED_PACKED_ROBOTS' };
-    }
+    const frame = decodeWorldFrame(world, localReceiveMs, this.lastWorldServerTimeUsByPeer.get(peerId));
+    if ('reason' in frame) return { accepted: false, robots: [], reason: frame.reason };
+    const { serverTimeUs, jointByRobotId, poisoned, decodedPoses } = frame;
 
     const updatedIds = new Set<number>();
     for (const pose of decodedPoses) {
@@ -384,18 +355,8 @@ export class RemoteRobotSyncAdapter {
     localReceiveMs = this.nowFn(),
     peerId?: string
   ): NormalizedRemoteRobotPose | null {
-    if (!client || typeof client !== 'object' || !isFiniteNum(localReceiveMs)) return null;
-    if (!client.packedRobot || client.packedRobot.byteLength !== PACKED_ROBOT_POSE_BYTES) return null;
-    if (client.clientTick !== undefined && (!Number.isSafeInteger(client.clientTick) || client.clientTick < 0)) return null;
-    if (validateJointAnglesArray(client.joints) === 'invalid' || !areOresValid(client.ores)) return null;
-
-    let pose: PackedRobotPose;
-    try {
-      pose = decodePackedRobotPose(client.packedRobot, 0);
-    } catch {
-      return null;
-    }
-    if (pose.robotId < 1 || pose.robotId > 255) return null;
+    const pose = decodeClientPose(client, localReceiveMs);
+    if (!pose) return null;
 
     const existing = this.tracks.get(pose.robotId);
     const sameStream =

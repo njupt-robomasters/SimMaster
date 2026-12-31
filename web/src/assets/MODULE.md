@@ -1,21 +1,20 @@
 # web/src/assets
 
-声明式共享资产 4 阶段按需加载、SHA-256 增量校验、本地持久化缓存与加载遮罩模块。
+共享资产按清单分四阶段加载，校验字节、类型与 SHA-256。浏览器使用 IndexedDB，桌面随包模式直接读本地文件。
 
-## 关键入口文件
-- `AssetManager.ts` 拉取 `assets/manifest.json`（强制 `no-store`），分阶段下载、测速、复用 `blob:` ObjectURL，支持单条目损坏驱逐与回源重拉。
-- `EngineAssetSync.ts` 按当前赛场、场馆、参赛车型和 ZIP 生成逻辑文件表。只为引擎缺失的 SHA-256 读取已验证的缓存，合并同内容路径，所有上传成功后一次提交。原始清单结构保持不变。
-- `assetTransfers.ts` 合并预览、播放和资源包对同一版本文件的请求，前台任务交接时先保留同版在途文件，最后一个调用方退出时中断传输。只有当前任务能结束全局进度。
-- `assetDb.ts`：`AssetStorage` 持久化后端，全环境统一单路径 IndexedDB（`simmaster-assets`，schema v2）在单事务内原子存取元数据与 Blob，版本不匹配或损坏自动静默重建，无存储环境退化内存缓存。
-- `AssetLoadingOverlay.tsx`：订阅加载进度、速率、已就绪文件数与取消信号的加载进度遮罩组件。
-- `format.ts`：资产路径规范化与字节/速率格式化工具；`index.ts` 为统一桶导出。
+## 入口与分工
+- `AssetManager.ts` 协调加载阶段、全量下载、取消和清缓存。公共选项与结果定义在 `assetLoad.ts`，经原入口和 `index.ts` 导出。
+- `AssetCatalog.ts` 用 `no-store` 刷新清单，`manifestIndex.ts` 校验文件、分包与依赖。仅最新请求能发布新索引。
+- `AssetBundleLoader.ts` 按依赖顺序去重、检查缓存并调度并行下载。`assetProgress.ts` 分别统计各任务的速率和进度。
+- `AssetFileCache.ts` 管理单文件读取、Object URL、解码失败重试及引擎取数。`assetIntegrity.ts` 校验下载流和已存记录。
+- `assetTransfers.ts` 合并预览、播放和下载中的同版本请求。前台任务交接先保留共用文件，最后一个读者退出时中断传输。
+- `assetDb.ts` 管理元数据索引、写入顺序、路径迁移、配额回收和内存缓存。`IndexedAssetStore.ts` 负责连接、升级及原子事务。
+- `assetSnapshots.ts` 生成目录与缓存摘要。`EngineAssetSync.ts` 按场景与 ZIP 生成引擎文件表，只上传缺失内容，全部成功后提交。
+- `AssetLoadingOverlay.tsx` 展示进度并接收取消操作。`format.ts` 规范化路径、格式化字节与速率。
 
-## 契约与不变量
-- 遵循 `@/contracts/AssetManifest`（`AssetManifest`、`AssetLoadProgress`、`AssetCacheSummary`）。
-- 远程 `manifest.json` 中任一文件 SHA-256 变更时仅增量重拉该文件，全命中时静默返回零闪烁。
-- 阶段 0 保留界面与词典，阶段 1 按需加载赛场、战车与菜单音乐。阶段 2 的战斗音效随进场加载，阶段 3 的比赛音乐进场后空闲预取。桌面固件独立于战车包。
-
-## 依赖边界与测试
-- **上游依赖**：`@/contracts`。
-- **禁止依赖**：不依赖 `sim/`、`render/`、`net/` 或 `store/`；由 `app/`、`render/`、`audio/` 消费。
-- **测试**：`__tests__/AssetManager.test.ts`、`__tests__/EngineAssetSync.test.ts`、`__tests__/AssetLoadingOverlay.test.tsx`。
+## 契约与测试
+- 使用 `@/contracts/AssetManifest`。阶段 0 加载界面与词典，阶段 1 加载赛场、战车和菜单音乐，阶段 2 进场加载战斗音效，阶段 3 空闲预取比赛音乐。
+- 全量下载与前台进度隔离。全命中可跳过遮罩，桌面随包模式跳过持久化。元数据和 Blob 同存 `simmaster-assets` 的 `assets` 对象仓库，版本为 2。
+- 诊断导出仅观察已有存储，不会触发打开、升级和重建。刷新清单后，路径变更可复用已验证的同内容数据。
+- 依赖契约和摘要计算工具，加载与校验不依赖仿真、渲染、联机或应用状态。
+- `__tests__/` 覆盖加载交接、进度、自愈、配额与迁移、引擎同步、遮罩和 CDN 头。
