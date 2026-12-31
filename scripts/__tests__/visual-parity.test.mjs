@@ -339,11 +339,15 @@ test('audio capture verifies the actual SFX change and restores settings even af
 test('both audit modes schedule every intended PNG using the stitcher contract', async t => {
   skipDelays(t);
   t.mock.method(console, 'log', () => {});
-  const stitcher = readFileSync(path.join(REPO_ROOT, 'scripts/stitch-parity-sheets.py'), 'utf8');
-  const pairs = new Map(Array.from(
-    stitcher.matchAll(/view_id="([^"]+)"[\s\S]*?web_candidates=\("([^"]+)"/g), m => [m[1], m[2]],
-  ));
-  assert.equal(pairs.size, 22);
+  // Keep the Node-only audit checks independent of the optional Pillow installation.
+  const catalog = readFileSync(path.join(REPO_ROOT, 'scripts/parity/sheet_pairs.py'), 'utf8');
+  const views = Array.from(
+    catalog.matchAll(/view_id="([^"]+)"[\s\S]*?web_candidates=\(\s*"([^"]+)"/g), m => [m[1], m[2]],
+  );
+  assert.equal(views.length, 22);
+  const pairs = new Map(views);
+  assert.equal(pairs.size, views.length, 'duplicate stitcher view ID');
+  assert.equal(new Set(pairs.values()).size, views.length, 'duplicate primary Web screenshot');
   for (const mode of ['stage1', 'full']) {
     const ids = [];
     const refresh = [];
