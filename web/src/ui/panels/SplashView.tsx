@@ -262,13 +262,31 @@ export function SplashView({
           {/* Brand Title Lockup */}
           <div className="flex flex-col items-center gap-3 text-center">
             <div className="flex flex-col items-center">
-              <img
-                src={`${assetBaseUrl}/images/brand/emblem.png`}
-                width="76"
-                height="76"
-                alt=""
-                className="mb-3 h-14 w-14 sm:h-[76px] sm:w-[76px]"
-              />
+              <div
+                data-splash-cobrand
+                className="mb-3 flex items-center justify-center gap-3.5 sm:gap-5"
+              >
+                <img
+                  src={`${assetBaseUrl}/images/brand/emblem.png`}
+                  width="68"
+                  height="68"
+                  alt=""
+                  className="h-12 w-12 sm:h-[68px] sm:w-[68px] object-contain shrink-0"
+                />
+                <span
+                  aria-hidden="true"
+                  className="text-[20px] sm:text-[24px] font-light leading-none text-[#7CE6FC]/75 select-none"
+                >
+                  ×
+                </span>
+                <img
+                  src={`${assetBaseUrl}/images/brand/luoma-logo-white.svg`}
+                  width="245"
+                  height="64"
+                  alt={isEn ? 'LuoMa' : '萝马车圈'}
+                  className="h-11 w-auto max-w-[200px] sm:h-[64px] sm:max-w-[252px] object-contain shrink-0"
+                />
+              </div>
               <span
                 data-brand-tagline
                 data-splash-tagline
