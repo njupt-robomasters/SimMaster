@@ -27,13 +27,15 @@ export function composeCombinedSceneXml(req: WorkerLoadSceneRequest, sceneDir: s
   const robotActuator = extractInnerTag(req.robotXml, 'actuator');
   const robotContact = extractInnerTag(req.robotXml, 'contact');
 
+  // Bound each MjData scratch arena explicitly. Legacy contact-count hints
+  // reserve hundreds of MiB in both the solver and the projection state.
   return `<?xml version="1.0" encoding="utf-8"?>
 <mujoco model="simmaster_scene">
   <compiler angle="radian" autolimits="true" />
   <option timestep="0.0025" gravity="0 0 -9.81" integrator="implicitfast" solver="Newton" iterations="36">
     <flag multiccd="disable" />
   </option>
-  <size nconmax="512" njmax="2048" />
+  <size memory="16M" />
   <asset>
     ${arenaAssets}
     ${propsAssets}

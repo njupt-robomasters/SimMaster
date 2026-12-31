@@ -12,8 +12,9 @@
 - `KinematicFallbackWorld.ts` 维护各车状态和无头测试步进。`kinematicArena.ts`、`kinematicRobot.ts`、`kinematicDrive.ts`、`kinematicCollisions.ts` 分管地形、模型、运动和推挤。禁用 Worker 或显式许可后才能使用本车运动学驱动。
 
 ## Worker 与碰撞
-- `MujocoDirectCore.ts` 串行装载和释放模型。`mujocoSceneComposer.ts` 组合 XML 并管理 MEMFS，`mujocoModelBindings.ts` 从清单和模型绑定关节及执行器。临时 Embind 对象用后显式释放。
+- `MujocoDirectCore.ts` 串行装载和释放模型。`mujocoSceneComposer.ts` 组合 XML 并管理 MEMFS，`mujocoModelBindings.ts` 从清单和模型绑定关节及执行器。求解和出帧探测各用独立 MjData，单份工作区 16 MiB。切图同步释放，临时 Embind 对象用后显式释放。
 - `mujocoDirectStep.ts` 编排控制、积分、道具恢复和接触检查。`mujocoDirectController.ts` 驱动底盘，`mujocoAimController.ts` 处理云台及折叠，`mujocoContactGuard.ts` 与 `mujocoCircuitBreaker.ts` 分管接触约束和异常恢复。
+- `mujocoFoldGuard.ts` 沿关节运动路径检查折叠余量。`mujocoContactProjection.ts` 在发布帧前复查静态墙面和顶板，低通道内每子步复查。保留切向速度和角速度，地面支撑、坡道与悬挂受力交给求解器。
 - `mujocoRobotProxies.ts` 同步远车代理，`mujocoPropJoints.ts` 驱动道具，`mujocoRobotState.ts` 写入位姿并发布帧状态。动态几何每项 13 个数，依次为几何 ID、位置和 3×3 旋转矩阵。
 - `ArenaColliderXmlParser.ts` 与 `arenaConvexHull.ts` 生成首帧碰撞数据，编译后使用 `mujocoArenaSnapshot.ts` 的几何快照。HIL 期间由 `PropColliderKinematics.ts` 在查询时更新道具。
 - `ArenaBallisticsCollider.ts` 提供射线、扫掠和视线查询。`arenaGeometry.ts` 定义几何与包围盒，`arenaBvh.ts` 索引静态几何，`arenaRaycast.ts` 和 `arenaMeshRaycast.ts` 求交。
@@ -21,3 +22,5 @@
 ## 定向验证
 - 在 `web/` 运行 `pnpm exec vitest run --maxWorkers=2 src/sim/physics/__tests__ src/sim/__tests__/PhysicsBridgeFailure.test.ts src/sim/__tests__/BallisticsWallCollision.test.ts`。
 - `PhysicsWorkerSession` 覆盖乱序回包和输入边沿，`RobotCollisionParity` 覆盖真实 WASM 与无头场景，`CrossEndPhysicsParity` 对拍原生测量基线，`WheelLegSustainedMovement` 检查持续驾驶与内存。
+- `TunnelSentryAssembly` 检查轮轴装配与底盘离地间隙，`TunnelSentryDynamics` 检查高台急停、反打、压坡及实模穿入，`WallContactProjection` 用独立状态复查三张场地的出帧接触距离。
+- `MujocoContactCapacity` 对两种底盘分别施加至少 512 个并发接触，验证约束未被截断且工作区有余量。

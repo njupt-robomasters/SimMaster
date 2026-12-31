@@ -2,7 +2,8 @@ import { clamp } from '../math3d';
 import { MUJOCO_SUBSTEP_SEC, type WorkerObstaclePush, type WorkerStepRequest } from './mujocoWorkerTypes';
 import { analyzeContactsAndClampDepenetration } from './mujocoContactGuard';
 import { captureSafeSnapshot, enforceCircuitBreaker } from './mujocoCircuitBreaker';
-import { foldSubsteps, projectFoldContacts } from './mujocoFoldGuard';
+import { foldSubsteps } from './mujocoFoldGuard';
+import { projectObstacleContacts } from './mujocoContactProjection';
 import { applyDirectController, type DirectControllerContext } from './mujocoDirectController';
 import { restorePropJoints } from './mujocoPropJoints';
 
@@ -51,7 +52,7 @@ export function stepDirectFrame(
     const preQvel = data.qvel;
     const preVx = preQvel[bindings.rootDofAdr + 0] ?? 0;
     const preVy = preQvel[bindings.rootDofAdr + 1] ?? 0;
-    stepSingleSubstep(ctx, stepDt, req, s === 0 && jumpEdge);
+    stepSingleSubstep(ctx, stepDt, req, s === 0 && jumpEdge, s === substeps - 1);
     if (energy.snapshot.trippedNow) trippedInStep = true;
 
     if (guard.remoteObstacleContacts.size > 0) {
@@ -84,8 +85,9 @@ function stepSingleSubstep(
   dt: number,
   req: WorkerStepRequest,
   jumpJustPressed: boolean,
+  lastSubstep: boolean,
 ): void {
-  const { mj, model, data, manifest, arenaId, playableBounds, bindings, guard, state, energy } = ctx;
+  const { mj, model, data, manifest, playableBounds, bindings, guard, state, energy } = ctx;
   const prevSimTimeSec = Number.isFinite(data.time) ? data.time : 0;
 
   captureSafeSnapshot(data.qpos, bindings, guard);
@@ -100,7 +102,7 @@ function stepSingleSubstep(
   mj.mj_step(model, data);
   restorePropJoints(bindings.propJoints, data.qpos, data.qvel);
   analyzeContactsAndClampDepenetration(model, data, bindings, guard, 0);
-  projectFoldContacts(mj, model, data, bindings, arenaId);
+  projectObstacleContacts(ctx, lastSubstep);
   enforceCircuitBreaker(
     mj,
     model,

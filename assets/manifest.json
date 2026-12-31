@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "appVersion": "0.13.0",
-  "generatedAtIso": "2026-12-31T19:32:40.759Z",
+  "generatedAtIso": "2026-12-31T19:35:32.630Z",
   "maxSingleFileBytes": 20992816,
-  "totalBytes": 95626386,
+  "totalBytes": 95636950,
   "arenas": [
     {
       "id": "rmuc2027_7v7",
@@ -140,7 +140,7 @@
       "labelKey": "robotPackage.TunnelSentry",
       "stage": 1,
       "kind": "robot",
-      "totalBytes": 8380137,
+      "totalBytes": 8390701,
       "fileCount": 11,
       "dependencies": [
         "core"
@@ -921,8 +921,8 @@
     },
     {
       "path": "robots/tunnel_sentry/physics/collision/base_link_col.stl",
-      "sizeBytes": 13784,
-      "sha256": "6e31aa8c96f581d8aaed243b102fb029f4599fd29561187f8f69857476b14b6b",
+      "sizeBytes": 23984,
+      "sha256": "721f55017e97e0dbd30fff7015493bee62a1848dedaeb4397e0bf891f7f62398",
       "contentType": "model/stl",
       "bundleId": "robot_tunnel_sentry",
       "stage": 1,
@@ -975,8 +975,8 @@
     },
     {
       "path": "robots/tunnel_sentry/physics/mujoco.xml",
-      "sizeBytes": 50692,
-      "sha256": "10ac488ac84f9735bfc059da82b57823fb0d50c87e155f09884d9a368ca65c0b",
+      "sizeBytes": 51056,
+      "sha256": "fa682c8aec9f03ceb02741caa92f8b58f7876a2d00a10cadc9c92c56b77d529a",
       "contentType": "application/xml",
       "bundleId": "robot_tunnel_sentry",
       "stage": 1,

@@ -22,6 +22,7 @@ export interface DirectControllerContext {
   mj: MainModule;
   model: MjModel;
   data: MjData;
+  projectionData: MjData;
   manifest: RobotManifest;
   arenaId: ArenaId;
   playableBounds: ArenaPlayableBounds;

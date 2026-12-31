@@ -67,6 +67,7 @@ export class MujocoDirectEngine {
   private fsMounted = false;
   private model: MjModel | null = null;
   private data: MjData | null = null;
+  private projectionData: MjData | null = null;
   private activeManifest: RobotManifest | null = null;
   private activeArenaId: ArenaId = 'lab_flat';
   private playableBounds: ArenaPlayableBounds = getArenaPlayableBounds('lab_flat');
@@ -159,21 +160,19 @@ export class MujocoDirectEngine {
   }
 
   dispose(): void {
-    try {
-      this.data?.delete();
-    } catch {
-      // ignore
-    }
-    try {
-      this.model?.delete();
-    } catch {
-      // ignore
+    for (const handle of [this.projectionData, this.data, this.model]) {
+      try {
+        handle?.delete();
+      } catch {
+        // A failed load may leave a partially initialized Embind handle.
+      }
     }
     if (this.mujoco && this.activeSceneDir) {
       removeDirRecursive(this.mujoco.FS, this.activeSceneDir);
     }
     this.activeSceneDir = null;
     this.data = null;
+    this.projectionData = null;
     this.model = null;
     this.activeManifest = null;
     this.bindings = createEmptyModelBindings();
@@ -220,6 +219,7 @@ export class MujocoDirectEngine {
       const loadedData = new mj.MjData(loadedModel);
 
       this.data = loadedData;
+      this.projectionData = new mj.MjData(loadedModel);
       this.activeManifest = req.robotManifest;
       this.activeArenaId = (req.arenaId as ArenaId) || 'lab_flat';
       this.playableBounds = getArenaPlayableBounds(this.activeArenaId);
@@ -367,6 +367,7 @@ export class MujocoDirectEngine {
       mj,
       model,
       data,
+      projectionData: this.projectionData!,
       manifest,
       arenaId: this.activeArenaId,
       playableBounds: this.playableBounds,
