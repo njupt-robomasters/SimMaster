@@ -19,6 +19,22 @@ function observePresentation() {
   window.presentationCount = () => counts.get(document.querySelector('canvas[data-arena-visual-ready="true"]')) ?? 0;
   window.renderIssues = [];
   addEventListener('unhandledrejection', e => renderIssues.push(String(e.reason)));
+
+  // A live swap chain can still present the preceding map's camera pivot for just a few frames.
+  window.driverSamples = [];
+  function trackCamera() {
+    const id = session.getLocalRobotId();
+    const frame = session.getLatestRenderFrame();
+    if (id && frame.cameraMode === 1 && frame.viewedRobotId === id && presentationCount() &&
+        !document.querySelector('[data-asset-switch-overlay]')) {
+      const p = frame.robots.find(r => r.robotId === id)?.position;
+      const eye = frame.mainCamera.position;
+      if (p) driverSamples.push({ at: Date.now(), arena: frame.arenaId, epoch: room().arenaEpoch,
+        offset: Math.hypot(eye.x - p.x, eye.y - p.y, eye.z - p.z) });
+    }
+    requestAnimationFrame(trackCamera);
+  }
+  trackCamera();
 }
 
 async function analyze(data) {
@@ -79,7 +95,13 @@ async function watch(ctx, page, arena, epoch, label, start) {
     const final = await sample(page);
     frames.push(final);
     await page.shot(label);
-    ctx.record(key, { ms: final.at - start, samples: frames.length, minLit: Math.min(...frames.map(f => f.lit)), first, final });
+    const driver = ctx.players.indexOf(page) < 2;
+    const offsets = driver ? await page.eval(`driverSamples.filter(s => s.at >= ${start} && s.arena === '${arena}' &&
+      (${epoch === null} || s.epoch === ${epoch})).map(s => s.offset)`) : [];
+    const camera = driver ? { samples: offsets.length, maxOffsetM: Math.max(0, ...offsets) } : undefined;
+    ctx.record(key, { ms: final.at - start, samples: frames.length, minLit: Math.min(...frames.map(f => f.lit)), first, final, camera });
+    // The default driver's FPV mount stays within one metre of its own chassis, including suspension travel.
+    if (camera) assert.ok(camera.samples && camera.maxOffsetM < 1, key + ' detached first-person camera');
     assert.equal(final.backend, 'three-webgpu');
     assert.equal(final.shown, arena);
     if (epoch !== null) assert.equal(final.epoch, epoch);

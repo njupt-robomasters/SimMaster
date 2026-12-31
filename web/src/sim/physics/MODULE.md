@@ -7,6 +7,7 @@
 - `PhysicsSceneAssets.ts` 并行读取 MJCF 和网格。场景复用比较赛场、战车清单、自定义 MJCF 和碰撞网格摘要，传输自定义网格时保留原始字节。
 - `PhysicsWorkerFrames.ts` 同时只允许一个步进请求在途。忙时保留跳跃边沿，累计本车时间最多 50 ms。推力和过功率事件各消费一次。
 - `physicsPlacement.ts` 计算出生位姿，编译中调整的席位和出生点须在就绪时生效。扶正保留待处理输入，重新出生清空输入。
+- Worker 同步步进回包按序到达。新场景确认前，旧场景的迟到帧不得写入云台支点、能量、推力或碰撞几何。
 - `physicsEnergy.ts` 汇总底盘功率和能量。HIL 接管时以本机回传为准，切回直控时从末次位姿继续，丢弃在途的旧帧。
 - 联机世界时钟由房主控制。本机掉速时，`LocalClockIsolator.ts` 只减慢本车，其他机器人仍按世界时钟推进。
 - `KinematicFallbackWorld.ts` 维护各车状态和无头测试步进。`kinematicArena.ts`、`kinematicRobot.ts`、`kinematicDrive.ts`、`kinematicCollisions.ts` 分管地形、模型、运动和推挤。禁用 Worker 或显式许可后才能使用本车运动学驱动。
