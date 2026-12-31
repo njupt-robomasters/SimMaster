@@ -97,9 +97,9 @@ describe('Room retry actions with a virtual clock', () => {
     step(16, host);
     await flushBus();
     expect(info).toHaveBeenCalledWith('NET', 'connectionNotice', { reason: 'host', blocking: false });
-    expect(info).toHaveBeenCalledWith('NET', 'Follow host', { epoch: 2 });
+    expect(info).toHaveBeenCalledWith('NET', 'Follow host', expect.objectContaining({ epoch: 2, fromEpoch: 1, wasHost: true }));
     expect(info).toHaveBeenCalledWith('NET', 'Auto reclaim host', { epoch: 2 });
-    expect(info).toHaveBeenCalledWith('NET', 'Promote host', { epoch: 3 });
+    expect(info).toHaveBeenCalledWith('NET', 'Promote host', expect.objectContaining({ epoch: 3 }));
     const trace = JSON.stringify([...info.mock.calls, ...warn.mock.calls]);
     const secrets = [password, 'wrong-secret', host.getResumeInfo()!.pwdHash];
     for (const mp of [host, guest, outsider]) {

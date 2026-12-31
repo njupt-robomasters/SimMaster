@@ -424,9 +424,27 @@ export function sampleTrackPose(
     z: basePos.z + track.currPose.linearVelocity.z * extraSec,
   };
   if (extraSec > 0 && constrain) position = constrain(track.robotId, basePos, position);
-  const deltaYaw = track.currPose.angularVelocityZ * extraSec;
-  const orientation =
-    Math.abs(deltaYaw) > 1e-6 ? normalizeQuat(mulQuat(quatFromAxisAngle(Z_AXIS, deltaYaw), baseRot)) : baseRot;
+  const spin = track.currPose.angularVelocityZ;
+  const spinning = track.hasPrevPose && Math.abs(spin) >= 2.0 && track.prevPose.angularVelocityZ * spin > 0;
+  let orientation: QuatTuple;
+  if (spinning) {
+    // Keep chassis spinning uniformly at angularVelocityZ across jitter instead of braking toward a static slerp target.
+    const playoutSec = DEFAULT_POSE_INTERVAL_MS / 1000;
+    const tSec = Math.min(ageMs / 1000, playoutSec + maxExtrapolationMs / 1000);
+    const prevYaw = yawFromQuat(track.prevPose.orientation);
+    const currYaw = yawFromQuat(track.currPose.orientation);
+    const phaseErr = wrapAngleRad(prevYaw - (currYaw - spin * playoutSec));
+    const convSec = Math.max(playoutSec, track.poseIntervalMs / 1000, Math.abs(phaseErr) / (Math.abs(spin) * 0.35));
+    const smoothYaw = wrapAngleRad(
+      currYaw + spin * (tSec - playoutSec) + phaseErr * (1 - clamp(tSec / convSec, 0, 1)),
+    );
+    const tilt = mulQuat(quatFromAxisAngle(Z_AXIS, -yawFromQuat(baseRot)), baseRot);
+    orientation = normalizeQuat(mulQuat(quatFromAxisAngle(Z_AXIS, smoothYaw), tilt));
+  } else {
+    const deltaYaw = spin * extraSec;
+    orientation =
+      Math.abs(deltaYaw) > 1e-6 ? normalizeQuat(mulQuat(quatFromAxisAngle(Z_AXIS, deltaYaw), baseRot)) : baseRot;
+  }
 
   let gimbalYaw = track.currGimbalYawRad;
   let gimbalPitch = track.currGimbalPitchRad;

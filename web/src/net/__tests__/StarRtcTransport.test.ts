@@ -273,15 +273,21 @@ describe('pure star WebRTC signaling', () => {
     expect(transport.getPeerLink('h')).toEqual({ open: true, path: 'connecting', rttMs: -1 });
     pc.stats.set('transport', { type: 'transport', selectedCandidatePairId: 'selected' });
     pc.stats.set('selected', { currentRoundTripTime: 0.023, localCandidateId: 'local', remoteCandidateId: 'remote' });
-    pc.stats.set('local', { candidateType: 'host' });
-    for (const [candidateType, path] of [['host', 'lan'], ['srflx', 'direct'], ['relay', 'relay']]) {
-      pc.stats.set('remote', { candidateType });
+    pc.stats.set('local', { candidateType: 'host', protocol: 'udp', address: '192.168.1.10' });
+    for (const [candidateType, address, family, path] of [
+      ['host', '192.168.1.11', 'v4', 'lan'],
+      ['srflx', '2408:8207::1', 'v6', 'direct'],
+      ['relay', '162.159.192.1', 'v4', 'relay'],
+    ] as const) {
+      pc.stats.set('remote', { candidateType, protocol: 'udp', address });
       await vi.advanceTimersByTimeAsync(1000);
       expect(transport.getPeerLink('h')).toEqual({ open: true, path, rttMs: 23 });
-      expect(offlineLogger.info).toHaveBeenCalledWith('NET', 'PC path ' + path, { epoch: 1, rttMs: 23 });
+      expect(offlineLogger.info).toHaveBeenCalledWith('NET', 'PC path ' + path, {
+        epoch: 1, rttMs: 23, local: 'host/udp/v4', remote: `${candidateType}/udp/${family}`,
+      });
     }
     await vi.advanceTimersByTimeAsync(2000);
-    expect(offlineLogger.info).toHaveBeenCalledTimes(4); // Open and three changes, no repeated samples.
+    expect(offlineLogger.info).toHaveBeenCalledTimes(5); // Start, open and three changes, no repeated samples.
     expect(events.onMessage).not.toHaveBeenCalled();
     transport.disconnectPeer('h');
     expect(transport.getPeerLink('h').open).toBe(false);
@@ -472,7 +478,7 @@ describe('pure star WebRTC signaling', () => {
     pc.onconnectionstatechange?.();
     pc.channels[3].close();
     expect(events.onClose).toHaveBeenCalledExactlyOnceWith('h', 'hs', false);
-    expect(offlineLogger.warn).toHaveBeenCalledWith('NET', 'PC failed', { epoch: 1, state });
+    expect(offlineLogger.warn).toHaveBeenCalledWith('NET', 'PC failed', expect.objectContaining({ epoch: 1, conn: state }));
     expect(pc.connectionState).toBe('closed');
     await signal(host);
     await signal(answer);
@@ -540,5 +546,25 @@ describe('pure star WebRTC signaling', () => {
     expect(events.onOpen).toHaveBeenCalledTimes(2);
     expect(relayPc.connectionState).toBe('closed');
     expect(transport.getPeerLink('h')).toEqual({ open: true, path: 'lan', rttMs: 8 });
+  });
+
+  it('logs detailed timeout diagnostics with candidate counts and retries answerer ICE candidates over QoS-0 MQTT', async () => {
+    start('h', 'hs');
+    transport.announceHost(1, 'h');
+    await signal(offer);
+    const [pc] = PC.all;
+    pc.ice('candidate:1 1 udp 2122260223 192.168.1.5 50000 typ host');
+    pc.ice('candidate:2 1 udp 1677729535 2408:8207::5 50001 typ srflx');
+    pc.ice('candidate:3 1 udp 16777215 162.159.192.1 50002 typ relay');
+    await signal({ ...offer, t: 'ice', candidates: [{ candidate: 'candidate:9 1 udp 16777215 162.159.192.2 60000 typ relay' }] });
+    vi.advanceTimersByTime(3000);
+    // Answerer resends gathered candidates every 3s while still connecting so QoS-0 drops do not starve TURN!
+    expect(sent('ice').length).toBeGreaterThanOrEqual(4);
+    vi.advanceTimersByTime(7000);
+    expect(offlineLogger.warn).toHaveBeenCalledWith('NET', 'PC timeout', expect.objectContaining({
+      epoch: 1, reason: 'timeout', hasAnswer: true,
+      localCands: 'host:1,srflx:1,relay:1(v4:2,v6:1)',
+      remoteCands: 'relay:1(v4:1,v6:0)',
+    }));
   });
 });

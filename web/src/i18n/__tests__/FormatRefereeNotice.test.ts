@@ -4,12 +4,13 @@ import { createRoot } from 'react-dom/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatchStage } from '@/contracts';
 import {
+  bindMultiplayerStoreSync,
   formatMultiplayerErrorToast,
   registerRuntimeCommands,
 } from '@/app/runtime/RuntimeCommandRegistrar';
 import { versionMismatch } from '@/net/SimpleRoomCore';
 import { BUILTIN_FALLBACK_ZH } from '@/i18n/fallbackDictionary';
-import { formatRefereeNotice, formatRefereeRobotLabel } from '@/i18n/formatRefereeNotice';
+import { formatParticipantNotice, formatRefereeNotice, formatRefereeRobotLabel } from '@/i18n/formatRefereeNotice';
 import { WebLocalSession } from '@/sim';
 import { useAppStore } from '@/store';
 import {
@@ -381,5 +382,54 @@ describe('pushToast dedupeKey coalescing & RuntimeCommandRegistrar referee integ
     expect(useAppStore.getState().toastNotifications[0]?.kind).toBe('info');
 
     session.dispose();
+  });
+
+  it('notifies remaining members when an online participant voluntarily leaves, without duplicating offline eviction', () => {
+    expect(formatParticipantNotice({ robotId: 3, displayName: 'Alice', kind: 'left' }, 'zh-CN')).toBe(
+      '红 3 步兵 · Alice 已离开房间',
+    );
+    expect(formatParticipantNotice({ robotId: 0, displayName: 'Bob', kind: 'left' }, 'zh-CN')).toBe(
+      'Bob 已离开房间',
+    );
+    expect(formatParticipantNotice({ robotId: 103, displayName: 'Alice', kind: 'left' }, 'en-US')).toBe(
+      'Blue 3 Infantry · Alice left the room',
+    );
+
+    const listeners: Array<(snap: unknown) => void> = [];
+    const baseMember = (uid: string, name: string, robotId: number, isOnline = true) => ({
+      uid, displayName: name, role: robotId > 0 ? 0 : 1, robotId, isOnline,
+      isAdmin: false, isReady: false, isVerifiedIdentity: true, joinSeq: 1,
+      hasLocalEngine: false, connectionPath: 'direct', rttMs: 30,
+    });
+    const makeSnap = (members: ReturnType<typeof baseMember>[]) => ({
+      roomCode: '123456', shareCode: '123456', roomName: 'Test', status: 'hosting',
+      arenaId: 'rmuc2027_7v7', venueId: 'default_studio', format: '7v7',
+      isHost: true, hostUid: 'self', ownerUid: 'self', epoch: 1, metaRevision: 1, arenaEpoch: 1,
+      hasPassword: false, allowJoin: true, publicVisible: true,
+      rules: useAppStore.getState().lobbyRules, directory: [], members,
+      localConnectionPath: 'local-host', connectionNotice: null, lastError: null,
+      seatEligibility: { canJoinCombatSeat: true },
+    });
+
+    let snap = makeSnap([
+      baseMember('self', 'Host', 3, true),
+      baseMember('alice', 'Alice', 103, true),
+      baseMember('bob', 'Bob', 0, false),
+    ]);
+    bindMultiplayerStoreSync({
+      getSelfPeerId: () => 'self',
+      getSnapshot: () => snap,
+      subscribe: (fn: (s: unknown) => void) => { listeners.push(fn); return () => {}; },
+    } as never);
+
+    // Voluntary leave of online Alice + 10s auto-eviction of already-offline Bob
+    snap = makeSnap([baseMember('self', 'Host', 3, true)]);
+    listeners.forEach(fn => fn(snap));
+
+    const toasts = useAppStore.getState().toastNotifications;
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0].kind).toBe('info');
+    expect(toasts[0].message).toBe('蓝 3 步兵 · Alice 已离开房间');
+    expect(toasts[0].dedupeKey).toBe('room:leave:alice');
   });
 });

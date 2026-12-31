@@ -28,11 +28,13 @@ export class TurnCredentialResolver {
     const timeout = new Promise<null>(resolve => {
       timer = setTimeout(() => { controller.abort(); resolve(null); }, SIGNAL_OFFLINE_MS / 3);
     });
+    let status: number | undefined;
+    let err: string | undefined;
     try {
       const web = /^https?:$/.test(globalThis.location?.protocol ?? 'https:');
       const endpoint = (web ? '' : 'https://simmaster.app') + '/api/turn-credentials';
       const response = fetch(endpoint, { method: 'POST', signal: controller.signal });
-      const data = await Promise.race([response.then(r => r.ok ? r.json() : null), timeout]);
+      const data = await Promise.race([response.then(r => { status = r.status; return r.ok ? r.json() : null; }), timeout]);
       if (!Array.isArray(data?.iceServers)) return;
       const ttl = Math.min(data.ttlSeconds ?? 3600, 3600);
       if (!(ttl > 0)) return;
@@ -44,12 +46,12 @@ export class TurnCredentialResolver {
         return turnUrls.length ? [{ urls: turnUrls, username, credential }] : [];
       });
       if (this.turn.length) this.expires = started + ttl * 1000 * 0.8;
-    } catch { /* A missing or invalid endpoint falls back to STUN. */ }
+    } catch (e) { err = e instanceof Error ? e.message : String(e); }
     finally {
       clearTimeout(timer);
       if (performance.now() < this.expires) {
         offlineLogger.info('NET', 'TURN ready', { addresses: this.turn.flatMap(server => server.urls).length });
-      } else offlineLogger.warn('NET', 'TURN unavailable, using STUN', { timeout: controller.signal.aborted });
+      } else offlineLogger.warn('NET', 'TURN unavailable, using STUN', { timeout: controller.signal.aborted, status, err });
     }
   }
 }

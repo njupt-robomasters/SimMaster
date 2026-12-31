@@ -129,8 +129,8 @@ export abstract class MultiplayerStateSync {
     const members = expired.size ? mapped.filter(m => !expired.has(m.uid)) : mapped;
     if (s.isHost) {
       for (const uid of expired) { this.presence.cancel(uid); this.dropPeer(uid); }
-      if (publish || expired.size) this.commit({ members });
-      else if (changed) this.update({ members });
+      if (expired.size) offlineLogger.info('NET', 'Evict offline', { epoch: s.epoch, count: expired.size, remaining: members.length });
+      if (publish || expired.size) this.commit({ members }); else if (changed) this.update({ members });
       this.presence.flush(now, s.roomCode!, s.epoch, presence => { this.notices.emit(presence); this.sendEnvelope({ presence }); });
     } else {
       const localConnectionPath = wire.getPeerLink(s.hostUid!).path;

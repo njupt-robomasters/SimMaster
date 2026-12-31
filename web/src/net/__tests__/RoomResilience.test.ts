@@ -77,6 +77,7 @@ describe('Guest recovery with a virtual main thread', () => {
     expect(bus.sentWire[0]).toMatchObject({ from: hostUid, ch: 3 });
     expect(decodeEnvelope(bus.sentWire[0].bytes).roomCommand?.kind).toBe(Cmd.LEAVE);
     expect(guest.getSnapshot()).toMatchObject({ epoch: 2, isHost: true, connectionNotice: null });
+    expect(guest.getSnapshot().members.some(m => m.uid === hostUid)).toBe(false);
   });
 
   it('queries immediately on PC failure, reconnects to a healthy host and waits 3s for a lost one', async () => {
@@ -345,5 +346,79 @@ describe('Control messages crossing a freeze or an arena load', () => {
     await flushBus();
     expect(host.getSnapshot()).toMatchObject({ isHost: true, hostUid, ownerUid: hostUid, epoch: 3 });
     expect(guestId.publicPlayerId).toBe(uid);
+  });
+
+  it('never leaves a returning host in a fake solo room after a 21s outage, and converges equal-epoch split hosts', async () => {
+    const { host, guest, hostUid, uid, bus, step } = await pair();
+    // 1. Host loses signaling & WebRTC for 21s while Guest promotes to epoch 2 and evicts Host after 10s.
+    bus.setOnline(hostUid, false);
+    bus.failLink(hostUid, uid);
+    step(3000, host, guest);
+    await flushBus();
+    expect(guest.getSnapshot()).toMatchObject({ isHost: true, epoch: 2 });
+    step(18000, host, guest);
+    await flushBus();
+    expect(guest.getSnapshot().members.some(m => m.uid === hostUid)).toBe(false);
+
+    // Block WebRTC while restoring MQTT so Host sees epoch 2 without receiving Welcome yet.
+    const dropRtc = vi.spyOn(bus.endpoint(hostUid), 'send').mockImplementation(() => true);
+    bus.setOnline(hostUid, true);
+    await flushBus();
+    // Host must step down to epoch 2, NEVER pretend to be a live solo room, and show connecting/host notice!
+    expect(host.getSnapshot()).toMatchObject({
+      isHost: false, hostUid: uid, epoch: 2, localConnectionPath: 'connecting',
+      members: [], connectionNotice: { reason: 'host', blocking: false },
+    });
+    // Must never fork epoch 3 while still waiting for Welcome.
+    step(4000, host);
+    expect(host.getSnapshot()).toMatchObject({ isHost: false, hostUid: uid, epoch: 2 });
+    dropRtc.mockRestore();
+
+    // Once WebRTC recovers, Host merges cleanly and auto-reclaims to epoch 3.
+    await host.retryRoomConnection();
+    await flushBus();
+    step(16, host, guest);
+    await flushBus();
+    for (const mp of [host, guest]) {
+      expect(mp.getSnapshot()).toMatchObject({ hostUid, ownerUid: hostUid, epoch: 3, connectionNotice: null });
+      expect(mp.getSnapshot().members).toHaveLength(2);
+    }
+
+    // 2. Real equal-epoch split-brain (two guests both promote to epoch 2 after partition & mutual 10s eviction)
+    // must deterministically converge to exactly one host once signaling heals.
+    const { host: h2, guest: g2, hostUid: h2Uid, uid: g2Uid, bus: bus2, client: client2, code: code2, step: step2 } = await pair();
+    const g3 = await client2('third');
+    const g3Uid = g3.getSelfPeerId();
+    await g3.joinRoomByCode(code2);
+    // Partition: g2 & g3 both lose Host and lose sight of each other, so both promote to epoch 2 and evict each other.
+    bus2.silence(h2Uid, true);
+    bus2.setOnline(g3Uid, false);
+    step2(3000, g2);
+    await flushBus();
+    expect(g2.getSnapshot()).toMatchObject({ isHost: true, epoch: 2 });
+    step2(3000, g2);
+    step2(10000, g2);
+    await flushBus();
+    expect(g2.getSnapshot().members.some(m => m.uid === g3Uid)).toBe(false);
+    // Now simulate g3 having also promoted to epoch 2 independently (rank 1 at 4.5s) and mutually evicted g2.
+    bus2.setOnline(g2Uid, false);
+    bus2.setOnline(g3Uid, true);
+    step2(4500, g3);
+    await flushBus();
+    expect(g3.getSnapshot()).toMatchObject({ isHost: true, epoch: 2 });
+    step2(3000, g3);
+    step2(10000, g3);
+    await flushBus();
+    expect(g3.getSnapshot().members.some(m => m.uid === g2Uid)).toBe(false);
+    // Heal signaling between the two equal-epoch split hosts -> MUST converge to 1 host & 2 members!
+    bus2.setOnline(g2Uid, true);
+    await flushBus();
+    const hosts = [g2, g3].filter(m => m.getSnapshot().isHost);
+    expect(hosts).toHaveLength(1);
+    const winnerUid = hosts[0].getSelfPeerId();
+    for (const mp of [g2, g3]) {
+      expect(mp.getSnapshot()).toMatchObject({ hostUid: winnerUid, epoch: 2, connectionNotice: null });
+      expect(mp.getSnapshot().members).toHaveLength(2);
+    }
   });
 });

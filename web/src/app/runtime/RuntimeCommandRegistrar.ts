@@ -1288,6 +1288,8 @@ export function bindMultiplayerStoreSync(
   const initialSnap = multiplayer.getSnapshot?.();
   let directory = initialSnap?.directory;
   let previousHost = initialSnap?.hostUid;
+  let previousRoomCode = initialSnap?.roomCode ?? null;
+  let previousMembers: readonly RoomMemberView[] = initialSnap?.members ?? [];
   let previousAdmin = initialSnap?.roomCode ? adminState(initialSnap, localMember(multiplayer, initialSnap)) : null;
   let wasInActiveRoom = Boolean(initialSnap?.roomCode && initialSnap.status !== 'idle');
   if (Array.isArray(initialSnap?.directory) && initialSnap.directory.length > 0) {
@@ -1322,7 +1324,20 @@ export function bindMultiplayerStoreSync(
       const role = hostUid === ownerUid ? '房主' : '代理房主';
       s.pushToast('info', name ? name + '已接任' + role : role + '已切换', undefined, 'room:authority');
     }
+    if (wasInActiveRoom && inActiveRoom && previousRoomCode === mpSnap.roomCode && mpSnap.members !== previousMembers) {
+      const selfUid = multiplayer.getSelfPeerId?.() ?? s.identity?.publicPlayerId;
+      const remaining = new Set(mpSnap.members.map(m => m.uid));
+      for (const prev of previousMembers) {
+        if (prev.uid !== selfUid && prev.isOnline && !remaining.has(prev.uid)) {
+          s.pushToast('info', formatParticipantNotice({
+            robotId: prev.role === 0 ? prev.robotId : 0, displayName: prev.displayName, kind: 'left',
+          }, s.language), undefined, 'room:leave:' + prev.uid);
+        }
+      }
+    }
     previousHost = inActiveRoom ? hostUid : null;
+    previousRoomCode = inActiveRoom ? mpSnap.roomCode : null;
+    previousMembers = inActiveRoom ? mpSnap.members : [];
     const currentAdmin = adminState(mpSnap, selfMember);
     const previous = previousAdmin;
     previousAdmin = currentAdmin;

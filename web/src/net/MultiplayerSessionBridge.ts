@@ -3,6 +3,7 @@ import { lengthVec3 } from '@/sim/math3d';
 import type { RobotParameters } from '@/sim/types';
 import { MatchStage, resolveRobotPowerRails, type ArenaId, type DataChannelIndex, type MatchSnapshot } from '@/contracts';
 import { getRandomBytes } from '@/identity/cryptoPrimitives';
+import { offlineLogger } from '@/logging';
 import type { ArmorHitEvent0x0206, ProjectileInstance } from '@/sim/combat/BallisticsEngine';
 import type { RemoteRobotMotionTarget } from '@/sim/physics/KinematicFallbackWorld';
 import type { RefereeEngine2027 } from '@/sim/referee/RefereeEngine2027';
@@ -394,6 +395,9 @@ export class MultiplayerSessionBridge {
   private unsubFrame: (() => void) | null = null;
   private roomUnsubs: Array<() => void> = [];
   private fallbackTimer: ReturnType<typeof setInterval> | null = null;
+  private fallbackWorker: Worker | null = null;
+  private fallbackWorkerUrl: string | null = null;
+  private unsubVisibility: (() => void) | null = null;
 
   constructor(
     multiplayer: UnifiedMultiplayerManager,
@@ -425,11 +429,42 @@ export class MultiplayerSessionBridge {
     this.unsubFrame = this.session.subscribeStepFrame(advance);
     if (this.enableFallbackTimer) {
       const interval = HOST_LOST_MS / 12;
-      this.fallbackTimer = setInterval(() => {
+      const onFallbackTick = () => {
         if (Math.round(this.nowFn() - this.lastPoseSendMs) >= interval) advance();
-      }, interval);
+      };
+      this.fallbackTimer = setInterval(onFallbackTick, interval);
+      // Dedicated worker ticker resists Chrome main-thread throttling when a host tab is occluded/backgrounded.
+      if (typeof Worker === 'function' && typeof Blob === 'function' && typeof URL?.createObjectURL === 'function') {
+        try {
+          const blob = new Blob([`setInterval(() => postMessage(0), ${Math.max(50, Math.round(interval))});`], { type: 'text/javascript' });
+          this.fallbackWorkerUrl = URL.createObjectURL(blob);
+          this.fallbackWorker = new Worker(this.fallbackWorkerUrl);
+          this.fallbackWorker.onmessage = onFallbackTick;
+        } catch {
+          this.disposeFallbackWorker();
+        }
+      }
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      const onVis = () => {
+        if (this.activeRoomCode) {
+          offlineLogger.info('NET', 'Page visibility', { hidden: document.hidden, isHost: this.activeIsHost });
+        }
+        if (!document.hidden) advance();
+      };
+      document.addEventListener('visibilitychange', onVis);
+      this.unsubVisibility = () => document.removeEventListener('visibilitychange', onVis);
     }
     this.reconcileRoomLifecycle(this.mp.getSnapshot());
+  }
+
+  private disposeFallbackWorker(): void {
+    try { this.fallbackWorker?.terminate(); } catch { /* ignore */ }
+    this.fallbackWorker = null;
+    if (this.fallbackWorkerUrl) {
+      try { URL.revokeObjectURL(this.fallbackWorkerUrl); } catch { /* ignore */ }
+      this.fallbackWorkerUrl = null;
+    }
   }
 
   stop(): void {
@@ -440,8 +475,11 @@ export class MultiplayerSessionBridge {
     this.unsubMpState = null;
     this.unsubFrame?.();
     this.unsubFrame = null;
+    this.unsubVisibility?.();
+    this.unsubVisibility = null;
     if (this.fallbackTimer !== null) clearInterval(this.fallbackTimer);
     this.fallbackTimer = null;
+    this.disposeFallbackWorker();
     this.unbindRoom();
   }
 

@@ -403,4 +403,90 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
       expect(Math.abs(wrap(relayedChassis + relayed.joints[yawJoint] - targetWorldYaw))).toBeLessThan(0.005);
     }
   });
+
+  it('keeps spinning-top chassis angular speed uniform without braking or reversing under heavy network jitter', () => {
+    const adapter = new RemoteRobotSyncAdapter({ resolveProfileId: () => 'wheel_leg' });
+    const omega = 9.0;
+    const targetWorldYaw = 0.5;
+    const quat = (yaw: number) => ({ x: 0, y: 0, z: Math.sin(yaw / 2), w: Math.cos(yaw / 2) });
+    const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+    // Realistic jittered arrival offsets (0..65ms late, including bursts after 80ms gap)
+    const jitters = [0, 5, 25, 55, 10, 0, 40, 65, 15, 5, 0, 30, 50, 8, 0, 20, 45, 5, 0, 12];
+    const packets = jitters.map((j, i) => {
+      const sendMs = i * (1000 / 30);
+      const chassisYaw = wrap(omega * (sendMs / 1000));
+      return {
+        recvMs: Math.round(sendMs + j),
+        frame: adapter.encodeLocalClientFrame({
+          robotId: 3, profileId: 'wheel_leg', clientTick: i + 1,
+          position: { x: 1, y: 0, z: 0.2 }, orientation: quat(chassisYaw),
+          angularVelocityZ: omega, gimbalWorldYawRad: targetWorldYaw, gimbalPitchRad: 0,
+          joints: { gimbal_yaw_joint: wrap(targetWorldYaw - chassisYaw) },
+          includeJoints: i % 3 === 0,
+        }),
+      };
+    });
+    packets.sort((a, b) => a.recvMs - b.recvMs);
+
+    let nextPkt = 0;
+    let prevYaw: number | null = null;
+    let minSpeed = Infinity, maxSpeed = -Infinity, maxTurretErr = 0;
+    for (let t = 0; t <= 620; t += 16) {
+      while (nextPkt < packets.length && packets[nextPkt].recvMs <= t) {
+        adapter.ingestClientFrame(packets[nextPkt].frame, packets[nextPkt].recvMs, 'pilot');
+        nextPkt++;
+      }
+      const s = adapter.sampleRobot(3, t);
+      if (!s) continue;
+      const yaw = 2 * Math.atan2(s.orientation.z, s.orientation.w);
+      const worldTurret = wrap(yaw + s.joints.gimbal_yaw_joint);
+      maxTurretErr = Math.max(maxTurretErr, Math.abs(wrap(worldTurret - targetWorldYaw)));
+      if (prevYaw !== null && t >= 48) {
+        const speed = wrap(yaw - prevYaw) / 0.016;
+        minSpeed = Math.min(minSpeed, speed);
+        maxSpeed = Math.max(maxSpeed, speed);
+      }
+      prevYaw = yaw;
+    }
+    expect(minSpeed).toBeGreaterThan(4.5);
+    expect(maxSpeed).toBeLessThan(14.0);
+    expect(maxTurretErr).toBeLessThan(0.01);
+
+    // Also verify default 12.5 rad/s spinning-top survives a 120ms packet blackout without braking or reversing.
+    const burst = new RemoteRobotSyncAdapter({ resolveProfileId: () => 'wheel_leg' });
+    const fastOmega = 12.5;
+    const arrivals = [0, 33, 67, 100, 220, 253, 287, 320, 353, 387];
+    const burstPkts = arrivals.map((ms, idx) => {
+      const yaw = wrap(fastOmega * (ms / 1000));
+      return {
+        recvMs: ms,
+        frame: burst.encodeLocalClientFrame({
+          robotId: 3, profileId: 'wheel_leg', clientTick: idx + 1,
+          position: { x: 0, y: 0, z: 0.2 }, orientation: quat(yaw),
+          angularVelocityZ: fastOmega, gimbalWorldYawRad: targetWorldYaw, gimbalPitchRad: 0,
+          joints: { gimbal_yaw_joint: wrap(targetWorldYaw - yaw) },
+          includeJoints: idx % 3 === 0,
+        }),
+      };
+    });
+    let idx = 0, lastYaw: number | null = null, fastMin = Infinity, fastMax = -Infinity;
+    for (let t = 0; t <= 420; t += 16) {
+      while (idx < burstPkts.length && burstPkts[idx].recvMs <= t) {
+        burst.ingestClientFrame(burstPkts[idx].frame, burstPkts[idx].recvMs, 'pilot');
+        idx++;
+      }
+      const s = burst.sampleRobot(3, t);
+      if (!s) continue;
+      const yaw = 2 * Math.atan2(s.orientation.z, s.orientation.w);
+      if (lastYaw !== null && t >= 48) {
+        const w = wrap(yaw - lastYaw) / 0.016;
+        fastMin = Math.min(fastMin, w);
+        fastMax = Math.max(fastMax, w);
+      }
+      lastYaw = yaw;
+    }
+    expect(fastMin).toBeGreaterThan(fastOmega * 0.6);
+    expect(fastMax).toBeLessThan(fastOmega * 1.4);
+  });
 });

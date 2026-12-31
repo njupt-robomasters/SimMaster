@@ -4,6 +4,7 @@ import { DumbMqttBus, messageId, readUnique } from './DumbMqttBus';
 import type { IRoomTransport, PeerLink, RoomTransportOptions } from './IRoomTransport';
 import { APP_VERSION } from './ProtoCodec';
 import { CONNECT_TIMEOUT_MS, HOST_LOST_MS } from './netConstants';
+import { samplePeerLink, summarizeCandidates } from './rtcDiagnostics';
 import { turnCredentialResolver } from './TurnCredentialResolver';
 
 type Host = { epoch: number; ownerUid: string };
@@ -18,26 +19,24 @@ interface Peer {
   pc: RTCPeerConnection;
   dc: RTCDataChannel[];
   gathered: RTCIceCandidateInit[];
+  remoteCands: RTCIceCandidateInit[];
   link: Omit<PeerLink, 'open'>;
+  startedAt: number;
   offer?: string; answer?: string;
   checking?: boolean;
   retry?: Timer; expiry?: Timer;
 }
 
 async function sampleLink(p: Peer) {
-  const stats = await p.pc.getStats().catch(() => null);
-  stats?.forEach(report => {
-    if (report.type !== 'transport' || !report.selectedCandidatePairId) return;
-    const pair = stats.get(report.selectedCandidatePairId);
-    if (!pair) return;
-    const local = stats.get(pair.localCandidateId)?.candidateType;
-    const remote = stats.get(pair.remoteCandidateId)?.candidateType;
-    const path = local === 'relay' || remote === 'relay' ? 'relay'
-      : local === 'host' && remote === 'host' ? 'lan' : 'direct';
-    p.link.rttMs = typeof pair.currentRoundTripTime === 'number' ? pair.currentRoundTripTime * 1000 : -1;
-    if (path !== p.link.path) offlineLogger.info('NET', 'PC path ' + path, { epoch: p.epoch, rttMs: p.link.rttMs });
-    p.link.path = path;
-  });
+  const info = await samplePeerLink(p.pc);
+  if (!info) return;
+  p.link.rttMs = info.rttMs;
+  if (info.path !== p.link.path) {
+    offlineLogger.info('NET', 'PC path ' + info.path, {
+      epoch: p.epoch, rttMs: Math.round(info.rttMs), local: info.local, remote: info.remote,
+    });
+  }
+  p.link.path = info.path;
 }
 
 function write(dc: RTCDataChannel | undefined, bytes: Uint8Array): boolean {
@@ -165,7 +164,10 @@ export class WebRtcMqttTransport implements IRoomTransport {
 
   private addIce(p: Peer, candidates: RTCIceCandidateInit[]): void {
     for (const c of candidates) {
-      if (typeof c?.candidate === 'string') void p.pc.addIceCandidate(c).catch(() => {}); // stale ICE generation
+      if (typeof c?.candidate === 'string') {
+        if (p.remoteCands.length < 128) p.remoteCands.push(c);
+        void p.pc.addIceCandidate(c).catch(() => {}); // stale ICE generation
+      }
     }
   }
 
@@ -183,10 +185,12 @@ export class WebRtcMqttTransport implements IRoomTransport {
     await turnCredentialResolver.prefetch();
     if (this.waiting.get(sid) !== target) return;
     this.waiting.delete(sid);
-    const pc = new RTCPeerConnection({ iceServers: turnCredentialResolver.iceServers(), iceTransportPolicy: 'all' });
-    const p: Peer = { uid, sid, epoch, pc, offer, dc: [], gathered: [], link: { path: 'connecting', rttMs: -1 } };
+    const iceServers = turnCredentialResolver.iceServers();
+    const pc = new RTCPeerConnection({ iceServers, iceTransportPolicy: 'all' });
+    const p: Peer = { uid, sid, epoch, pc, offer, dc: [], gathered: [], remoteCands: [], link: { path: 'connecting', rttMs: -1 }, startedAt: performance.now() };
     this.peers.add(p);
-    p.expiry = setTimeout(() => { this.drop(p); this.discover(); }, CONNECT_TIMEOUT_MS);
+    offlineLogger.info('NET', 'PC start', { epoch, role: offer ? 'answerer' : 'offerer', turn: iceServers.length > 1 });
+    p.expiry = setTimeout(() => { this.drop(p, undefined, 'timeout'); this.discover(); }, CONNECT_TIMEOUT_MS);
     pc.onicecandidate = ({ candidate }) => {
       if (!this.peers.has(p)) return;
       const candidates = candidate ? [candidate.toJSON()] : p.gathered;
@@ -241,29 +245,40 @@ export class WebRtcMqttTransport implements IRoomTransport {
     await p.pc.setLocalDescription();
     if (!this.peers.has(p)) return;
     const { type, sdp } = p.pc.localDescription!;
-    if (type === 'offer') {
-      p.offer = sdp;
-      p.retry = setInterval(() => this.resend(p, 'offer', sdp), HOST_LOST_MS);
-    } else p.answer = sdp;
+    if (type === 'offer') { p.offer = sdp; p.retry = setInterval(() => this.resend(p, 'offer', sdp), HOST_LOST_MS); }
+    else {
+      p.answer = sdp;
+      // Re-deliver late-gathered relay candidates over QoS-0 MQTT until the data channel opens.
+      p.retry = setInterval(() => { if (p.gathered.length) this.publish({ t: 'ice', candidates: p.gathered, epoch: p.epoch, to: p.uid }, p.sid); }, HOST_LOST_MS);
+    }
     this.publish({ t: type as 'offer' | 'answer', sdp, epoch: p.epoch, to: p.uid }, p.sid);
   }
 
   private activate(p: Peer, replace = true): boolean {
     if (!this.peers.has(p) || this.active.get(p.uid) === p || p.dc[3].readyState !== 'open') return false;
     if (replace) this.disconnectPeer(p.uid);
+    clearInterval(p.retry);
     clearTimeout(p.expiry);
     this.active.set(p.uid, p);
-    offlineLogger.info('NET', 'PC open', { epoch: p.epoch });
+    offlineLogger.info('NET', 'PC open', { epoch: p.epoch, ms: Math.round(performance.now() - p.startedAt) });
     void sampleLink(p);
     return true;
   }
 
-  private drop(p: Peer, graceful?: boolean): void {
+  private drop(p: Peer, graceful?: boolean, reason?: string): void {
     if (!this.peers.delete(p)) return;
-    if (graceful === false) offlineLogger.warn('NET', 'PC failed', { epoch: p.epoch, state: p.pc.connectionState });
-    else offlineLogger.info('NET', 'PC closed', { epoch: p.epoch });
-    clearInterval(p.retry);
-    clearTimeout(p.expiry);
+    const active = this.active.get(p.uid) === p;
+    const diag = {
+      epoch: p.epoch, ms: Math.round(performance.now() - p.startedAt),
+      ice: p.pc.iceConnectionState, conn: p.pc.connectionState,
+      ...(active ? { path: p.link.path } : {
+        reason: reason ?? (graceful === false ? 'failed' : 'closed'), sig: p.pc.signalingState,
+        hasAnswer: !!p.answer, localCands: summarizeCandidates(p.gathered), remoteCands: summarizeCandidates(p.remoteCands),
+      }),
+    };
+    if (graceful === false || reason === 'timeout') offlineLogger.warn('NET', reason === 'timeout' ? 'PC timeout' : 'PC failed', diag);
+    else offlineLogger.info('NET', 'PC closed', diag);
+    clearInterval(p.retry); clearTimeout(p.expiry);
     if (!this.waiting.has(p.sid)) this.early.delete(p.sid);
     p.pc.onicecandidate = p.pc.onconnectionstatechange = null;
     for (const dc of p.dc) dc.onmessage = dc.onopen = dc.onclose = null;
@@ -272,12 +287,8 @@ export class WebRtcMqttTransport implements IRoomTransport {
       // Drain END/REJECT and reset each SCTP stream before shutting down DTLS.
       const timer = setTimeout(() => p.pc.close(), HOST_LOST_MS);
       let remaining = open.length;
-      for (const dc of open) {
-        dc.onclose = () => { if (!--remaining) { clearTimeout(timer); p.pc.close(); } };
-        dc.close();
-      }
+      for (const dc of open) { dc.onclose = () => { if (!--remaining) { clearTimeout(timer); p.pc.close(); } }; dc.close(); }
     } else p.pc.close();
-    const active = this.active.get(p.uid) === p;
     if (active) this.active.delete(p.uid);
     if (graceful !== undefined && (active || (!this.serving && !this.active.has(p.uid)))) {
       this.options.events.onClose(p.uid, p.sid, active && graceful);

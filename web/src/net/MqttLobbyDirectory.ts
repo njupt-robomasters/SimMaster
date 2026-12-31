@@ -53,8 +53,10 @@ export class MqttLobbyDirectory implements ILobbyDirectory {
 
   refreshNow(): void { this.bus.publish(query, JSON.stringify({ id: messageId() })); }
 
-  publishRoom(entry = this.hosting): void {
-    if (this.hosting && entry?.roomCode !== this.hosting.roomCode) this.bus.publish(topic(this.hosting.roomCode), '');
+  publishRoom(entry = this.hosting, announceClear = true): void {
+    if (announceClear && this.hosting && entry?.roomCode !== this.hosting.roomCode) {
+      this.bus.publish(topic(this.hosting.roomCode), '');
+    }
     this.hosting = entry;
     if (!entry) return;
     const { roomCode, roomName, format, hasPassword, memberCount } = entry;
