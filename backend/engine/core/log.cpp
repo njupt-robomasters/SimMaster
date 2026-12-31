@@ -19,10 +19,94 @@ string timestamp(const char *format, bool utc = false) {
            << duration_cast<milliseconds>(time.time_since_epoch()).count() % 1000;
     return stream.str();
 }
-void append(string &text, const string &line) {
-    text += line;
-    if (text.size() > (1 << 20)) text.erase(0, text.find('\n', text.size() - (1 << 20)) + 1);
+constexpr size_t captureLimit = 1 << 20;
+
+struct DesktopFile {
+    fs::path path;
+    fs::file_time_type modified;
+    bool active;
+};
+bool desktopFilename(const string &name) {
+    return name == "desktop.log" || (name.starts_with("desktop") && name.ends_with(".log") &&
+        name.size() >= 12 && (name[7] == '_' || name[7] == '-' || name[7] == '.'));
 }
+
+std::vector<DesktopFile> desktopFiles(const fs::path &dir, size_t &errors) {
+    std::vector<DesktopFile> files;
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        auto name = lower(utf8(it->path().filename()));
+        if (!desktopFilename(name)) continue;
+        std::error_code itemError;
+        auto status = it->symlink_status(itemError);
+        if (itemError) { ++errors; continue; }
+        if (!fs::is_regular_file(status)) continue;
+        auto modified = it->last_write_time(itemError);
+        if (itemError) { ++errors; continue; }
+        files.push_back({it->path(), modified, name == "desktop.log"});
+    }
+    if (ec) ++errors;
+    std::sort(files.begin(), files.end(), [](const auto &a, const auto &b) {
+        if (a.active != b.active) return a.active;
+        if (a.modified != b.modified) return a.modified > b.modified;
+        return a.path > b.path;
+    });
+    return files;
+}
+
+// Only resume at a complete desktop record. A cut through a stack or a multiline
+// diagnostic could otherwise leave an unlabelled private continuation at the front.
+size_t nextDesktopRecord(const string &text) {
+    for (auto i = text.find('\n'); i != string::npos; i = text.find('\n', i + 1)) {
+        string_view rest(text.data() + i + 1, text.size() - i - 1);
+        if (rest.size() >= 40 && rest[4] == '-' && rest[7] == '-' && rest.substr(30).starts_with("[DESKTOP] ")) return i + 1;
+    }
+    return text.size();
+}
+string desktopTail(const fs::path &dir, size_t &errors, bool &truncated) {
+    std::deque<string> parts;
+    size_t remaining = captureLimit;
+    for (const auto &file : desktopFiles(dir, errors)) {
+        if (!remaining) { truncated = true; break; }
+        std::ifstream input(file.path, std::ios::binary | std::ios::ate);
+        const std::streamoff length = input.tellg();
+        if (length < 0) { ++errors; continue; }
+        if (!length) continue;
+        // Include the preceding byte to tell whether the first line is complete.
+        const bool cut = length > static_cast<std::streamoff>(remaining);
+        const auto size = cut ? remaining + 1 : static_cast<size_t>(length);
+        input.seekg(length - static_cast<std::streamoff>(size));
+        string part(size, '\0');
+        if (!input.read(part.data(), static_cast<std::streamsize>(size))) { ++errors; continue; }
+        if (cut) {
+            truncated = true;
+            part.erase(0, nextDesktopRecord(part));
+        }
+        remaining -= part.size();
+        parts.push_front(std::move(part));
+        if (cut) break;
+    }
+    string result;
+    for (const auto &part : parts) result += part;
+    return result;
+}
+} // namespace
+
+void Log::Window::append(const string &entry) {
+    if (entry.size() > captureLimit) { truncated = true; return; }
+    while (bytes + entry.size() > captureLimit) {
+        bytes -= entries.front().size();
+        entries.pop_front();
+        truncated = true;
+    }
+    entries.push_back(entry);
+    bytes += entry.size();
+}
+string Log::Window::text() const {
+    string result;
+    result.reserve(bytes);
+    for (const auto &entry : entries) result += entry;
+    return result;
 }
 Log::Log(const fs::path &directory) : dir(directory) {
     fs::create_directories(dir);
@@ -48,13 +132,26 @@ void Log::rotate() {
     current = dir / ("SimMasterEngine_" + timestamp("%Y-%m-%d_%H-%M-%S") + ".log");
 }
 void Log::write(const string &section, const string &message, bool warning) {
+    record(section, message, warning ? Severity::Warn : Severity::Info);
+}
+void Log::error(const string &section, const string &message) {
+    record(section, message, Severity::Error);
+}
+void Log::record(const string &section, const string &message, Severity severity) {
     std::lock_guard lock(mutex);
-    if (!warning && (level == "Warn" || level == "Error")) return;
-    auto line = timestamp("%Y-%m-%d %H:%M:%S") + (warning ? " WARN  [" : " INFO  [") + section + "] " + message + "\n";
-    append(recent[section == "MCU" || section == "RENDER" ? section : "Engine"], line);
+    if (severity != Severity::Error && (level == "Error" || (level == "Warn" && severity == Severity::Info))) return;
+    const char *label = severity == Severity::Error ? " ERROR [" : severity == Severity::Warn ? " WARN  [" : " INFO  [";
+    auto line = timestamp("%Y-%m-%d %H:%M:%S") + label + section + "] " + message + "\n";
+    recent[section == "MCU" ? "mcu" : section == "RENDER" ? "render" : "engine"].append(line);
     std::error_code ec;
-    if (fs::file_size(current, ec) >= (2 << 20) && !ec) rotate();
-    std::ofstream(current, std::ios::app | std::ios::binary) << line;
+    if (fs::file_size(current, ec) >= (2 << 20) && !ec) {
+        try { rotate(); }
+        catch (const fs::filesystem_error &) { ++writeErrors; }
+    }
+    std::ofstream file(current, std::ios::app | std::ios::binary);
+    file << line;
+    file.close();
+    if (!file) ++writeErrors;
 }
 void Log::policy(const Json &p) {
     std::lock_guard lock(mutex);
@@ -64,14 +161,25 @@ void Log::policy(const Json &p) {
     retention = std::clamp(field(p, "retentionDays", retention), 0, 365);
 }
 Json Log::bundle() {
-    std::lock_guard lock(mutex);
-    string desktop;
-    for (auto &item : fs::directory_iterator(dir)) {
-        auto name = lower(utf8(item.path().filename()));
-        if (name.ends_with(".log") && name.find("desktop") != name.npos && !item.is_symlink() && item.is_regular_file())
-            append(desktop, readFile(item.path()));
+    Json result;
+    Strings truncated;
+    size_t diskErrors;
+    {
+        std::lock_guard lock(mutex);
+        for (auto name : {"engine", "mcu", "render"}) {
+            const auto &window = recent[name];
+            result[string(name) + "LogText"] = window.text();
+            if (window.truncated) truncated.push_back(name);
+        }
+        diskErrors = writeErrors;
     }
-    return {{"engineLogText", recent["Engine"]}, {"mcuLogText", recent["MCU"]}, {"renderLogText", recent["RENDER"]},
-            {"desktopLogText", desktop}, {"generatedAtIso", timestamp("%Y-%m-%dT%H:%M:%S", true) + "Z"}};
+    // Reading the desktop process's files must not stall engine log writers.
+    size_t desktopErrors = 0;
+    bool desktopTruncated = false;
+    result["desktopLogText"] = desktopTail(dir, desktopErrors, desktopTruncated);
+    if (desktopTruncated) truncated.emplace_back("desktop");
+    result["capture"] = {{"truncated", truncated}, {"desktopReadErrors", desktopErrors}, {"engineWriteErrors", diskErrors}};
+    result["generatedAtIso"] = timestamp("%Y-%m-%dT%H:%M:%S", true) + "Z";
+    return result;
 }
 } // namespace sm

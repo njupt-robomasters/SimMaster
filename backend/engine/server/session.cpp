@@ -47,6 +47,7 @@ Session::~Session() = default;
 void Session::assetsCommitted() {
     std::lock_guard lock(gate);
     refreshAssets();
+    log.write("ASSETS", "Asset commit completed");
 }
 void Session::refreshAssets() {
     auto root = assets.root();
@@ -111,6 +112,7 @@ void Session::changeOwner(Peer *peer) {
     renderer.stop();
     owner = peer;
     ++epoch;
+    log.write("SESSION", string(peer ? "Controller assigned" : "Controller released") + " epoch=" + to_string(epoch));
     authorization = std::make_shared<std::atomic<bool>>(true);
 }
 void Session::broadcast(string_view type, const Json &data, Peer *except) {
@@ -149,6 +151,9 @@ void Session::hello(Peer &peer, const Json &p, const Json &id, string_view secre
     peer.kind = kind;
     peer.label = label;
     if (!owner) changeOwner(&peer);
+    log.write("SESSION", "Client connected kind=" + peer.kind + (peer.local ? " source=local" : " source=paired") +
+        (owner == &peer ? " role=controller" : " role=observer") + " clients=" + to_string(clients.size()) +
+        " epoch=" + to_string(epoch));
     renderer.discover();
     const bool native = renderer.available();
     Strings renderers{"three-webgpu", "three-webgl2"};
@@ -175,6 +180,8 @@ void Session::hello(Peer &peer, const Json &p, const Json &id, string_view secre
 void Session::disconnect(Peer &peer) {
     std::lock_guard lock(gate);
     if (!std::erase(clients, &peer)) return;
+    log.write("SESSION", "Client disconnected kind=" + peer.kind + " clients=" + to_string(clients.size()) +
+        " epoch=" + to_string(epoch));
     if (owner == &peer) changeOwner(clients.empty() ? nullptr : clients.front());
     if (clients.empty()) detached = Clock::now();
     subscribe();
@@ -183,7 +190,7 @@ void Session::disconnect(Peer &peer) {
 void Session::receive(Peer &peer, int opcode, string_view payload, string_view secret) {
     Json id;
     string type;
-    std::lock_guard lock(gate);
+    std::unique_lock lock(gate);
     if (peer.revoked) return;
     try {
         if (opcode == 2) {
@@ -207,14 +214,22 @@ void Session::receive(Peer &peer, int opcode, string_view payload, string_view s
         id = field(envelope, "id", Json(nullptr));
         type = field(envelope, "type");
         auto p = field(envelope, "payload", Json::object());
-        if (type == "engine.hello") hello(peer, p, id, secret);
+        if (type == "logs.bundleRequest" && !peer.id.empty()) {
+            // Local observers may export as well. Do not hold the session lock
+            // across desktop file reads, and recheck revocation before replying.
+            if (!peer.local) throw Forbidden();
+            lock.unlock();
+            auto bundle = log.bundle();
+            lock.lock();
+            if (!peer.revoked) peer.send("logs.bundleResponse", bundle, id);
+        } else if (type == "engine.hello") hello(peer, p, id, secret);
         else dispatch(peer, type, p, id);
     } catch (const Forbidden &) {
         peer.send("engine.error", {{"code", "FORBIDDEN"}, {"message", "Access denied"}, {"requestType", type}}, id);
     } catch (const std::exception &error) {
         const bool invalid = type.empty();
         const string message = invalid ? "Invalid envelope" : error.what();
-        if (!invalid) log.write("WS", message, true);
+        if (!invalid) log.error("WS", "HANDLER_ERROR " + message);
         peer.send("engine.error", {{"code", invalid ? "INVALID_JSON" : "HANDLER_ERROR"}, {"requestType", type},
                                   {"message", peer.local ? message : "请在引擎主机查看日志"}}, id);
     }
@@ -228,7 +243,7 @@ void Session::dispatch(Peer &peer, const string &type, const Json &p, const Json
         return;
     }
     if (!peer.local && type.starts_with("logs.")) throw Forbidden();
-    if (peer.id.empty() || (&peer != owner && type != "control.takeover" && type != "logs.bundleRequest" &&
+    if (peer.id.empty() || (&peer != owner && type != "control.takeover" &&
                             type != "mcu.scopeSubscribe" && type != "sensors.wslList")) {
         auto rejected = lease(peer);
         rejected["requestType"] = type;
@@ -241,8 +256,7 @@ void Session::dispatch(Peer &peer, const string &type, const Json &p, const Json
         notifyLease();
         peer.send("engine.statePush", snapshot(), id);
         if (hil->active()) peer.send("mcu.hilStatus", hil->status());
-    } else if (type == "logs.bundleRequest") peer.send("logs.bundleResponse", log.bundle(), id);
-    else if (type == "logs.setPolicy") log.policy(p);
+    } else if (type == "logs.setPolicy") log.policy(p);
     else if (type == "sim.startArena") {
         hil->bind(assets.root(), field(p, "arenaId", arena), field(p, "profileId", profile), field(p, "robotId", robot));
         arena = field(p, "arenaId", arena);
@@ -250,6 +264,7 @@ void Session::dispatch(Peer &peer, const string &type, const Json &p, const Json
         robot = field(p, "robotId", robot);
         bindSensors();
         resetMatch();
+        log.write("ARENA", "Arena started robot=" + to_string(robot));
         auto next = snapshot();
         peer.send("engine.statePush", next, id);
         broadcast("engine.statePush", next, &peer);
@@ -334,6 +349,7 @@ void Session::dispatchHil(Peer &peer, const string &type, const Json &p, const J
     const bool start = type == "mcu.startHil", stop = type == "mcu.stopHil";
     if (start) {
         if (field(p,"backend","qemu") != "qemu" || !fs::is_regular_file(opts.qemu / exe("qemu-system-arm"))) {
+            log.error("MCU", "MCU_BACKEND_UNAVAILABLE: QEMU unavailable");
             peer.send("engine.error",{{"code","MCU_BACKEND_UNAVAILABLE"},{"message","QEMU unavailable"},{"requestType",type}},id);
             return;
         }
@@ -351,6 +367,8 @@ void Session::dispatchHil(Peer &peer, const string &type, const Json &p, const J
     } else if (type == "mcu.openOcdToggle") hil->toggle(p);
     else { peer.send("engine.error",{{"code","UNKNOWN_MESSAGE_TYPE"},{"message","Unknown MCU request"}},id); return; }
     auto status = hil->status();
+    if (start && status.contains("error")) log.error("MCU", "HIL startup failed: " + field(status,"error"));
+    if (stop) log.write("MCU", "HIL stopped reason=request");
     if (start) publishedRoot = assets.root();
     bindSensors();
     wasRunning = hil->active();
@@ -398,6 +416,8 @@ bool Session::tick() {
     if (wasRunning && !hil->active()) {
         wasRunning = false;
         auto status = hil->status();
+        if (status.contains("error")) log.error("MCU", "HIL stopped: " + field(status,"error"));
+        else log.write("MCU", "HIL stopped reason=idle");
         hil->shutdown();
         bindSensors();
         broadcast("mcu.hilStatus",status);

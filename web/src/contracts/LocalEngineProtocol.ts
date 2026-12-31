@@ -372,6 +372,12 @@ export interface EngineLogsBundleResp {
   renderLogText: string;
   generatedAtIso: string;
   desktopLogText?: string;
+  /** Per-source capture limits and I/O failures, without filenames or host paths. */
+  capture?: {
+    truncated: Array<'engine' | 'mcu' | 'render' | 'desktop'>;
+    desktopReadErrors: number;
+    engineWriteErrors: number;
+  };
 }
 
 export interface EngineLogsSetPolicyPayload {
