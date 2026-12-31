@@ -119,8 +119,7 @@ test('the PR preview updates only its own bot comment and ignores a superseded r
   assert.equal(changes[0].issue_number, 8);
   assert.equal(changes[0].comment_id, undefined);
   assert.ok(changes[0].body.includes(env.PREVIEW_URL));
-  assert.ok(changes[0].body.includes('.\\SimMaster.Engine.exe --allow-origin ' + env.PREVIEW_URL + '`'));
-  assert.ok(changes[0].body.includes('./SimMaster.Engine --allow-origin ' + env.PREVIEW_URL + '`'));
+  assert.doesNotMatch(changes[0].body, /--allow-origin/);
   assert.ok(changes[0].body.includes('/org/test/actions/runs/45#artifacts'));
   comments.push({ user: { login: 'github-actions[bot]' }, id: 14, body: changes[0].body });
   await run();

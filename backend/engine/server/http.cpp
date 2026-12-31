@@ -96,7 +96,8 @@ bool trustedOrigin(string origin, const Options &opts, bool validateOnly) {
             label.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") != label.npos) return false;
     }
     return validateOnly || opts.origins.contains(origin) || (https && (port.empty() || port == "443") &&
-           (host == "simmaster.pages.dev" || host.ends_with(".simmaster.pages.dev")));
+           (host == "simmaster.app" || host == "preview.simmaster.app" || host == "canary.simmaster.app" ||
+            host == "simmaster.pages.dev" || host.ends_with(".simmaster.pages.dev")));
 }
 Http::Http(const Options &opts, Log &log, Session &session, Lan &lan, Strings addresses, string secret)
     : opts(opts), log(log), session(session), lan(lan), addresses(std::move(addresses)),
