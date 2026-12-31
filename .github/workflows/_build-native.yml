@@ -133,7 +133,7 @@ jobs:
             build/render/${{ matrix.rid }}/cmake/_deps/render-cmake-sha256.txt
             build/render/${{ matrix.rid }}/cmake/render-headers
             ~/.cache/ccache
-          key: render-deps-v4-${{ steps.image.outputs.os }}-${{ matrix.rid }}-${{ hashFiles('backend/render/CMakeLists.txt', 'backend/render/cmake/**', 'scripts/build-render.mjs') }}
+          key: render-deps-v4-${{ steps.image.outputs.os }}-${{ matrix.rid }}-${{ hashFiles('backend/render/CMakeLists.txt', 'backend/render/cmake/**', 'scripts/build-render.mjs', 'scripts/native-toolchain.mjs') }}
 
       - name: Build render once (${{ matrix.backend }})
         if: inputs.render && steps.windows.outputs.cache-hit != 'true'

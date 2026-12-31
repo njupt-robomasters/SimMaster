@@ -18,6 +18,8 @@ for (const [label, paths, expected] of [
   ['render', ['backend/render/platform/macos.mm'], ['render', 'packages']],
   ['Pages helper', ['scripts/ci/preview-url.mjs'], ['web', 'preview']],
   ['Linux linkage gate', ['scripts/ci/linux-render.mjs'], ['render', 'packages']],
+  ['native toolchain', ['scripts/native-toolchain.mjs'], ['web', 'engine', 'render', 'packages']],
+  ['render staging', ['scripts/render-staging.mjs'], ['render', 'packages']],
   ['render script', ['scripts/build-render.mjs'], ['render', 'packages']],
   ['MCU', ['backend/qemu-mcu/clock.c'], ['mcu', 'packages']],
   ['board', ['backend/engine/boards/mcu.board.json'], ['engine', 'mcu', 'packages']],

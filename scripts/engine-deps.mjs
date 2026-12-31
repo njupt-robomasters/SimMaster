@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { nativeToolchain } from './build-render.mjs';
+import { nativeToolchain } from './native-toolchain.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 // Git Bash's GNU tar treats a Windows drive letter as a remote host and lacks ZIP support.

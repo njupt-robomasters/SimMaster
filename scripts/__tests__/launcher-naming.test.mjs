@@ -22,7 +22,7 @@ import {
 import { inspectEnvironment as inspectDoctorEnv } from '../doctor.mjs';
 import {
   detectHostRid as detectCiHostRid, isX64DeveloperPrompt,
-} from '../build-render.mjs';
+} from '../native-toolchain.mjs';
 import {
   formatLocalBuildTimestamp,
   isReleaseTagString,

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { hasMujoco, MUJOCO_VERSION, parseArgs as engineArgs } from './build-engine.mjs';
-import { detectHostRid, nativeToolchain, SUPPORTED_RIDS as RENDER_TARGETS } from './build-render.mjs';
+import { detectHostRid, nativeToolchain, SUPPORTED_RIDS as RENDER_TARGETS } from './native-toolchain.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
