@@ -1,4 +1,5 @@
 #include "asset_io.hpp"
+#include "armor.hpp"
 #include "file_io.hpp"
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_HDR
@@ -26,7 +27,8 @@ namespace fs = std::filesystem;
 namespace render::asset_io {
 
 RefCntAutoPtr<ITexture> loadImageFromMemory(IRenderDevice *device, IDeviceContext *context, const std::string &name,
-                                            const void *encodedBytes, size_t encodedSize, bool srgb, bool hdr) {
+                                            const void *encodedBytes, size_t encodedSize, bool srgb, bool hdr,
+                                            std::array<float, 6> *armorCoverage) {
     int w = 0, h = 0, channels = 0;
     const auto *raw = static_cast<const uint8_t *>(encodedBytes);
     const bool isWebp = !hdr && raw && encodedSize >= 12 &&
@@ -47,6 +49,16 @@ RefCntAutoPtr<ITexture> loadImageFromMemory(IRenderDevice *device, IDeviceContex
         bytes = std::unique_ptr<void, void (*)(void *)>(decoded, +[](void *p) { stbi_image_free(p); });
     }
     if (!bytes || w <= 0 || h <= 0) throw std::runtime_error("Cannot decode image: " + name);
+    if (armorCoverage) {
+        if (w != 1536 || h != 1024 || hdr || srgb) throw std::runtime_error("Invalid linear armor atlas");
+        // Integrate the filtered intensity, not the area of the entire black panel.
+        std::array<unsigned, 6> sums{};
+        const auto *pixels = static_cast<const uint8_t *>(bytes.get());
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                sums[3 * (y / 512) + x / 512] += pixels[(y * w + x) * 4];
+        for (size_t i = 0; i < sums.size(); ++i) (*armorCoverage)[i] = float(sums[i]) / (512.f * 512.f * 255.f);
+    }
     TextureDesc desc{};
     desc.Name = name.c_str();
     desc.Type = RESOURCE_DIM_TEX_2D;
@@ -106,6 +118,15 @@ void uploadGeometryBuffers(IRenderDevice *device, const std::vector<Vertex> &ver
     };
     upload(vertexData, trace ? BIND_VERTEX_BUFFER | BIND_RAY_TRACING : BIND_VERTEX_BUFFER, vertices);
     upload(indexData, BIND_INDEX_BUFFER, indices);
+}
+
+void configureScreen(Material &m, const std::array<float, 3> &center, int atlas) {
+    m.base = armor::Black;
+    m.factors = {.90f, 0.f, 0.f, -2.f}; // Matte black PC screen.
+    // RT secondary hits have link-local positions and normals but no UVs.
+    // Their material carries the screen origin for planar UV reconstruction.
+    m.emission = {center[0], center[1], center[2], 1.f};
+    m.maps[3] = atlas;
 }
 
 bool deviceSupportsInlineRt(IRenderDevice *device) {

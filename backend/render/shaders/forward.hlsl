@@ -73,23 +73,19 @@ float4 ForwardPS(ForwardVertex v):SV_Target {
         if (settings.x == 0.) return float4(display(aces(gridCol * max(v.light, .78) * 100. * optics.x)), 1);
         return float4(display(saturate((.04 + .72 * gridCol) * max(v.light, 0.78))), 1);
     }
-    float4 baseSample=BaseMap.Sample(BaseMap_sampler,robotUv(v.uv, v.boneSlot));
+    float4 baseSample=BaseMap.Sample(BaseMap_sampler,v.uv);
     float cutoutAlpha=sampleCutoutAlpha(baseSample.a);
     float3 textureColor=baseSample.rgb;
     // Keep high-contrast artwork on white materials while previewing solid swatches
     // without the darkening caused by the scene's PBR texture maps.
     float3 base=tint.rgb*lerp(1.,textureColor,step(.95,max(tint.r,max(tint.g,tint.b))));
     base=fieldPaint(base,v.worldPos);
-    if (animation.w < 0. && animation.z != 3.) {
+    if (animation.w < 0.) {
         float surfaceRoughness;
         base = robotFinish(uint(animation.z), surfaceRoughness).rgb;
     }
-    float3 glow=materialEmission(v.local,v.boneSlot);
-    if (v.viewSide <= 0.) {
-        if (robotLamp(animation.y)) glow=0.;
-        if (animation.w < 0. && animation.z == 3.) base=.021;
-    }
-    if(emission.a>0 && any(emission.rgb>0)) glow*=EmissionMap.Sample(EmissionMap_sampler,v.uv).rgb;
+    float3 glow=sampledEmission(v.local, v.boneSlot, v.uv);
+    if (v.viewSide <= 0. && frontLamp(animation.y)) glow=0.;
     base=diffuserColor(base,animation.y,glow);
     if (settings.x == 0.) {
         // Exposure uses the same shutter and analogue gain as the PBR camera. Keep

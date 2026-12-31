@@ -1,5 +1,6 @@
 #define CGLTF_IMPLEMENTATION
 #include "asset_io.hpp"
+#include "armor.hpp"
 #include "logger.hpp"
 #include "gltf_io.hpp"
 #include <algorithm>
@@ -61,6 +62,7 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
     assembled = fs::is_regular_file(assemblyPath);
     if (assembled) propAssembly = render::mjcf::load(assemblyPath);
 
+    int armorMap = -1;
     std::vector<Vertex> vertexData;
     std::vector<Uint32> indexData;
     std::map<std::tuple<int, int, int, unsigned>, ArmorEmitter> propLightClusters;
@@ -138,7 +140,8 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
                     if (value > limit) throw std::runtime_error("Invalid prop channel: " + name);
                     return float(value);
                 };
-                const float role = channel("lightRole", 16);
+                const float role = channel("lightRole", render::armor::Base);
+                if (role > 16 && role != render::armor::Base) throw std::runtime_error("Invalid device light role");
                 m.animation = {channel("joint", PropTransformCount - 1), role, channel("team", 1),
                                channel("slot", role == 7 ? 36 : 5)};
                 if (m.animation[0] >= RedRobotGroup && m.animation[0] < TurnGroup)
@@ -271,14 +274,29 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
                         draw.material = unsigned(materials.size());
                         materials.push_back(material);
                     }
+                    auto &surfaceMaterial = materials[draw.material];
+                    const auto role = surfaceMaterial.animation[1];
+                    const bool screen = role == render::armor::Base || role == render::armor::Outpost;
+                    if (screen) {
+                        configureScreen(surfaceMaterial, draw.center, armorMap);
+                        // Separate emitters preserve each STEP screen normal and the rotor pivot.
+                        ArmorEmitter lamp;
+                        lamp.position = draw.center;
+                        lamp.animation = surfaceMaterial.animation;
+                        lamp.area = render::armor::Width * render::armor::Height;
+                        const int tile = role == render::armor::Base ? render::armor::BaseTile : render::armor::OutpostTile;
+                        lamp.coverage = shared.armorCoverage[tile - 1];
+                        std::copy_n(vertexData[base].normal, 3, lamp.outward.begin());
+                        propLights.push_back(lamp);
+                    }
                     if (draw.visible)
-                        (materials[draw.material].alphaBlend ? transparentDraws : draws).push_back(draw);
+                        (surfaceMaterial.alphaBlend ? transparentDraws : draws).push_back(draw);
                     const auto animation = materials[draw.material].animation[0];
                     if (!floorPrint && !materials[draw.material].alphaBlend) {
                         if (animation >= 1.f) movingDraws.push_back(draw);
                         else shadowDraws.push_back(draw);
                     }
-                    if (matName.rfind("Prop LEDs ", 0) == 0 || matName.rfind("Tech core LED ", 0) == 0) {
+                    if (!screen && (matName.rfind("Prop LEDs ", 0) == 0 || matName.rfind("Tech core LED ", 0) == 0)) {
                         const auto &material = materials[draw.material];
                         for (unsigned j = draw.first; j < indexData.size(); j += 3) {
                             const auto &a = vertexData[indexData[j]].position;
@@ -412,6 +430,8 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
 
     if (assembled) {
         hasVenue = shared.venue.loaded;
+        armorMap = int(textures.size());
+        textures.push_back(shared.armorAtlas);
         const std::pair<const char *, int> deviceProgress[] = {
             {"base", 40}, {"station", 48}, {"energy", 56}, {"core", 64}};
         for (const auto &[deviceName, pct] : deviceProgress) {
@@ -459,8 +479,6 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
     vertexCount = static_cast<unsigned>(vertexData.size());
     uploadGeometryBuffers(device, vertexData, indexData, trace, vertices, indices);
 
-    std::vector<ArmorEmitter> sources(armor.begin(), armor.end());
-    sources.insert(sources.end(), propLights.begin(), propLights.end());
     std::vector<ArmorEmitter> lights;
     const auto rest = propAssembly.transforms(PropState{});
     std::array<std::array<Uint32, 2>, 64 * 64> cells{};
@@ -468,10 +486,12 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
         for (int x = 0; x < 64; ++x) {
             auto &cell = cells[z * 64 + x];
             cell[0] = static_cast<Uint32>(lights.size());
-            for (const auto &source : sources) {
+            for (const auto &source : propLights) {
                 auto location = source.position;
-                if (assembled && (source.animation[1] == 4 || source.animation[1] == 6)) {
-                    const auto &pose = rest[OutpostFootGroup + unsigned(source.animation[2])];
+                const auto group = unsigned(source.animation[0]);
+                if (assembled && (group == OutpostRedGroup || group == OutpostBlueGroup ||
+                                  group == OutpostFootGroup || group == OutpostFootGroup + 1)) {
+                    const auto &pose = rest[group];
                     for (int row = 0; row < 3; ++row) {
                         location[row] = pose.data[row][3];
                         for (int col = 0; col < 3; ++col) location[row] += pose.data[row][col] * source.position[col];
@@ -479,7 +499,6 @@ ArenaAsset::ArenaAsset(IRenderDevice *device, IDeviceContext *context, const fs:
                 }
                 const float dx = std::max(0.f, std::abs(location[0] - (x - 31.5f)) - .5f);
                 const float dz = std::max(0.f, std::abs(location[2] - (z - 31.5f)) - .5f);
-                const float group = source.animation[0];
                 const float reach = group == 1 ? 3.35f : group >= 10 ? 3.f : group > 0 ? 2.2f : 1.5f;
                 if (source.area > 0 && dx * dx + dz * dz <= reach * reach) lights.push_back(source);
             }

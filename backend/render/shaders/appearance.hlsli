@@ -1,4 +1,41 @@
 // Shared linear-light material and camera response for HLSL and Metal.
+// Top-left origin, [1,3,4] / [7,base,outpost], one-based tile.
+float2 armorUv(float2 uv, float tile) {
+    uint index = uint(max(tile, 1.f)) - 1u;
+    return (saturate(uv) + float2(float(index % 3u), float(index / 3u))) / float2(3.f, 2.f);
+}
+float3 armorRadiance(uint team) {
+    // Native HDR integrates shutter / 30 ms. The same 6-unit panel at the
+    // 16 ms industrial reference reaches 11.25 here, before exposure and ISP.
+    return 11.25f * (team == 0u ? float3(1.f,.004f,.001f) : float3(.002f,.085f,1.f));
+}
+
+// The physical half-ring has two apex neighbours for the zero-degree target.
+float3 coreLights(uint stage, uint role, uint slot, uint target, uint current, float seconds, float3 color) {
+    if (role == 7u) {
+        if (stage == 6u || stage == 7u) {
+            bool goal = target == 18u ? slot == 17u || slot == 19u : slot == target;
+            bool actual = current == 18u ? slot == 17u || slot == 19u : slot == current;
+            if (goal) return stage == 7u ? float3(.01558f,1.f,.34096f) : color;
+            return stage == 6u && actual ? float3(1.f,1.f,1.f) : float3(0.f,0.f,0.f);
+        }
+        if (stage == 1u) {
+            float pos = slot > 18u ? float(slot - 1u) : float(slot);
+            float tail = seconds * .6f - pos / 36.f;
+            return float3(1.f,1.f,1.f) * (1.f - smoothstep(.025f,.24f,tail-floor(tail)));
+        }
+        color = float3(1.f,1.f,1.f);
+    }
+    float hz = 0.f;
+    if (stage == 8u) hz = 3.f;
+    else if (stage >= 2u && stage <= 5u) {
+        if (role == 7u) hz = 1.f;
+        else if (stage != 5u) hz = stage == 4u || (stage == 3u && role == 9u) ? 3.f : 1.f;
+    }
+    float cycle = seconds * hz;
+    return cycle - floor(cycle) < .5f ? color : float3(0.f,0.f,0.f);
+}
+
 float4 finishParameters(uint group, uint panel, bool raw,
 #ifdef __METAL_VERSION__
                         thread float &roughness

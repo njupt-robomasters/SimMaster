@@ -3,7 +3,7 @@
 #include "robot_finish.hpp"
 #include "logger.hpp"
 #define CGLTF_IMPLEMENTATION
-#include "gltf_io.hpp"
+#include "armor_geometry.hpp"
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_NO_STDIO
 #define STBI_ONLY_PNG
@@ -94,8 +94,7 @@ struct Loader {
             cached = image(assets, cgltf_buffer_view_data(img->buffer_view), img->buffer_view->size);
         } else if (img->uri) {
             const auto path = resolveImageUriPath(assets.root, file.parent_path(), img->uri);
-            if (!profile.isNull() && !isAssetPath(file.parent_path().parent_path(), path) &&
-                !isAssetPath(assets.root / "images/stickers", path))
+            if (!profile.isNull() && !isAssetPath(file.parent_path().parent_path(), path))
                 throw std::runtime_error("Robot texture outside package");
             const auto data = readBinary(path);
             cached = image(assets, data.data(), data.size());
@@ -168,62 +167,97 @@ struct Loader {
         }
         if (node->mesh) {
             if (!computeNormalMatrix(transform, normals)) throw std::runtime_error("Invalid GLB transform");
-            for (size_t i = 0; i < node->mesh->primitives_count; ++i) {
-                auto &p = node->mesh->primitives[i];
-                if (p.type != cgltf_primitive_type_triangles || !p.indices) throw std::runtime_error("Expected indexed triangles");
-                auto pos = cgltf_find_accessor(&p, cgltf_attribute_type_position, 0);
-                auto normal = cgltf_find_accessor(&p, cgltf_attribute_type_normal, 0);
-                auto uv = cgltf_find_accessor(&p, cgltf_attribute_type_texcoord, 0);
-                if (!pos || !normal) throw std::runtime_error("Missing positions or normals");
-                Draw d = surface(p.material, std::max(current, 0), rotor);
-                const auto base = vertices.size();
-                vertices.resize(base + pos->count);
-                for (size_t j = 0; j < pos->count; ++j) {
-                    auto &v = vertices[base + j];
-                    if (!cgltf_accessor_read_float(pos, j, v.pos, 3) ||
-                        !cgltf_accessor_read_float(normal, j, v.normal, 3) ||
-                        (uv && !cgltf_accessor_read_float(uv, j, v.uv, 2)))
-                        throw std::runtime_error("Invalid GLB attributes");
-                    transformVertexAffine(v.pos, v.normal, transform, normals);
-                }
-                if (d.group == "health_bar" && pos->count) {
-                    // The physical light strip follows the link-local lateral axis.
-                    // Compute its span once, independent of chassis and texture size.
-                    auto begin = vertices.begin() + base;
-                    auto [lo, hi] = std::minmax_element(begin, vertices.end(),
-                        [](const Vertex &a, const Vertex &b) { return a.pos[2] < b.pos[2]; });
-                    const float width = std::max(1.e-6f, hi->pos[2] - lo->pos[2]);
-                    for (auto it = begin; it != vertices.end(); ++it) {
-                        it->uv[0] = (it->pos[2] - lo->pos[2]) / width;
-                        it->uv[1] = .5f;
-                    }
-                }
-                d.first = uint32_t(indices.size());
-                const auto &remove = field(field(deck, "remove"), p.material && p.material->name ? p.material->name : "").asArray();
-                size_t range = 0;
-                for (size_t k = 0; k < p.indices->count; ++k) {
-                    while (range < remove.size()) {
-                        const auto &pair = remove[range].asArray();
-                        if (pair.size() != 2) throw std::runtime_error("Invalid deck range");
-                        if (k / 3 < size_t(pair[0].asInt() + pair[1].asInt())) break;
-                        ++range;
-                    }
-                    if (range < remove.size() && k / 3 >= size_t(remove[range].asArray()[0].asInt())) continue;
-                    auto idx = cgltf_accessor_read_index(p.indices, k);
-                    if (idx >= pos->count) throw std::runtime_error("Invalid GLB index");
-                    indices.push_back(uint32_t(base + idx));
-                }
-                d.count = uint32_t(indices.size()) - d.first;
-                if (!d.count) continue;
-                output.draws.push_back(d);
-                if (outpost) {
-                    ++d.joint;
-                    d.team = 1;
-                    output.draws.push_back(d);
-                }
-            }
+            loadMesh(node->mesh, unsigned(std::max(current, 0)), rotor, transform, normals, false);
         }
         for (size_t i = 0; i < node->children_count; ++i) loadNode(node->children[i], current, rotor);
+    }
+
+    void loadMesh(cgltf_mesh *mesh, unsigned bone, int rotor, const float *transform, const float *normals, bool module) {
+        for (size_t i = 0; i < mesh->primitives_count; ++i) {
+            auto &p = mesh->primitives[i];
+            if (p.type != cgltf_primitive_type_triangles || !p.indices) throw std::runtime_error("Expected indexed triangles");
+            auto pos = cgltf_find_accessor(&p, cgltf_attribute_type_position, 0);
+            auto normal = cgltf_find_accessor(&p, cgltf_attribute_type_normal, 0);
+            auto uv = cgltf_find_accessor(&p, cgltf_attribute_type_texcoord, 0);
+            if (!pos || !normal) throw std::runtime_error("Missing positions or normals");
+            Draw d = surface(p.material, bone, rotor);
+            if (module) {
+                d.group = p.material && p.material->name ? p.material->name : "";
+                if (d.group == "armor_screen") d.role = armor::Robot;
+                else if (d.group != "armor_body") throw std::runtime_error("Invalid armor module material");
+            }
+            if (d.role == armor::Robot || d.role == armor::Base || d.role == armor::Outpost) {
+                if (!uv) throw std::runtime_error("Missing armor UVs");
+                d.albedo = assets.white;
+                d.color = {armor::Black[0], armor::Black[1], armor::Black[2], 1.f};
+                d.roughness = .9f;
+                d.metallic = 0.f;
+                output.atlas = assets.armorAtlas;
+            }
+            const auto base = vertices.size();
+            vertices.resize(base + pos->count);
+            for (size_t j = 0; j < pos->count; ++j) {
+                auto &v = vertices[base + j];
+                if (!cgltf_accessor_read_float(pos, j, v.position, 3) ||
+                    !cgltf_accessor_read_float(normal, j, v.normal, 3) ||
+                    (uv && !cgltf_accessor_read_float(uv, j, v.uv, 2)))
+                    throw std::runtime_error("Invalid GLB attributes");
+                transformVertexAffine(v.position, v.normal, transform, normals);
+            }
+            if (d.group == "health_bar" && pos->count) {
+                // The physical light strip follows the link-local lateral axis.
+                // Compute its span once, independent of chassis and texture size.
+                auto begin = vertices.begin() + base;
+                auto [lo, hi] = std::minmax_element(begin, vertices.end(),
+                    [](const Vertex &a, const Vertex &b) { return a.position[2] < b.position[2]; });
+                const float width = std::max(1.e-6f, hi->position[2] - lo->position[2]);
+                for (auto it = begin; it != vertices.end(); ++it) {
+                    it->uv[0] = (it->position[2] - lo->position[2]) / width;
+                    it->uv[1] = .5f;
+                }
+            }
+            d.first = uint32_t(indices.size());
+            const auto &remove = field(field(deck, "remove"), p.material && p.material->name ? p.material->name : "").asArray();
+            size_t range = 0;
+            for (size_t k = 0; k < p.indices->count; ++k) {
+                while (range < remove.size()) {
+                    const auto &pair = remove[range].asArray();
+                    if (pair.size() != 2) throw std::runtime_error("Invalid deck range");
+                    if (k / 3 < size_t(pair[0].asInt() + pair[1].asInt())) break;
+                    ++range;
+                }
+                if (range < remove.size() && k / 3 >= size_t(remove[range].asArray()[0].asInt())) continue;
+                auto idx = cgltf_accessor_read_index(p.indices, k);
+                if (idx >= pos->count) throw std::runtime_error("Invalid GLB index");
+                indices.push_back(uint32_t(base + idx));
+            }
+            d.count = uint32_t(indices.size()) - d.first;
+            if (!d.count) continue;
+            output.draws.push_back(d);
+            if (outpost) {
+                ++d.joint;
+                d.team = 1;
+                output.draws.push_back(d);
+            }
+        }
+    }
+
+    void dartStickersForProp() {
+        const auto path = file.parent_path().parent_path() / "stickers" / (outpost ? outpostDart : baseDart);
+        const auto data = readBinary(path);
+        Draw d;
+        d.group = "dart";
+        d.color = {1,1,1,1};
+        d.roughness = .68f;
+        d.albedo = image(assets, data.data(), data.size());
+        for (const auto &s : dartStickers) {
+            if ((s.joint >= OutpostFootGroup) != outpost) continue;
+            d.joint = s.joint;
+            d.first = uint32_t(indices.size());
+            d.count = 6;
+            appendDartSticker(s, vertices, indices);
+            output.draws.push_back(d);
+        }
     }
 
     void patches() {
@@ -255,7 +289,7 @@ struct Loader {
         output.atlas = assets.white;
         if (path.filename() == "field.glb" && fs::is_regular_file(path.parent_path() / "floor-print.json"))
             deck = readManifest(path.parent_path() / "floor-print.json");
-        outpost = path.filename() == "outpost.glb";
+        outpost = profile.isNull() && path.filename() == "outpost.glb";
         cgltf_options options{};
         options.file.read = readGltfFile;
         cgltf_data *parsed = nullptr;
@@ -268,8 +302,20 @@ struct Loader {
         decodeMeshoptBuffers(parsed);
         if (cgltf_validate(parsed) != cgltf_result_success || !parsed->scenes_count)
             throw std::runtime_error("Invalid GLB " + file.string());
+        const bool prop = path.parent_path().filename() == "props";
+        if (profile.isNull() && !assets.assembly.stepSha256.empty() && (prop || path.filename() == "field.glb")) {
+            const auto extras = json::parse(parsed->asset.extras.data ? parsed->asset.extras.data : "{}");
+            if (field(extras, "stepSha256").asString() != assets.assembly.stepSha256)
+                throw std::runtime_error("Mismatched field/prop STEP source: " + path.string());
+        }
         auto scene = parsed->scene ? parsed->scene : parsed->scenes;
         for (size_t i = 0; i < scene->nodes_count; ++i) loadNode(scene->nodes[i], -1, -1);
+        if (!profile.isNull()) {
+            assets.armorModule->attach(profile, output.bones, 0,
+                [&](const armor::Mount &, size_t bone, cgltf_mesh *mesh, const float *transform, const float *normals) {
+                    loadMesh(mesh, unsigned(bone), -1, transform, normals, true);
+                });
+        } else if (outpost || file.filename() == "base.glb") dartStickersForProp();
         output.traceCount = indices.size() / 3;
         if (!deck.isNull()) patches();
         if (vertices.empty() || indices.empty()) throw std::runtime_error("Empty GLB " + file.string());
@@ -288,14 +334,19 @@ void Assets::load(const fs::path &path) {
         const uint8_t rgba[] = {255, 255, 255, 255};
         white = upload(*this, rgba, 1, 1, MTLPixelFormatRGBA8Unorm_sRGB);
     }
+    if (!armorAtlas) {
+        const auto png = readBinary(root / armor::Atlas);
+        armorAtlas = image(*this, png.data(), png.size(), false);
+        armorModule = std::make_shared<armor::ModuleGeometry>(root);
+    }
     environment = radiance(*this, environmentPath(dir));
+    const auto physics = dir / "physics/props.xml";
+    assembly = fs::is_regular_file(physics) ? mjcf::load(physics) : mjcf::Assembly{};
     field = Loader(*this).load(path);
     perimeter = {};
     if (fs::is_regular_file(dir / "perimeter.glb")) perimeter = Loader(*this).load(dir / "perimeter.glb");
     props.clear();
-    assembly = {};
-    if (fs::is_regular_file(dir / "physics/props.xml")) {
-        assembly = mjcf::load(dir / "physics/props.xml");
+    if (!assembly.stepSha256.empty()) {
         for (const auto &name : {"base", "energy", "core", "station", "outpost"})
             props.push_back(Loader(*this).load(dir / "props" / (std::string(name) + ".glb")));
     }

@@ -22,6 +22,7 @@ struct MirrorVertex {
     nointerpolation float4 base : TEXCOORD4;
     nointerpolation float4 emitter : TEXCOORD5;
     nointerpolation float4 binding : TEXCOORD6;
+    float2 uv : TEXCOORD7;
 };
 
 MirrorVertex MirrorVS(MirrorInput v) {
@@ -45,6 +46,7 @@ MirrorVertex MirrorVS(MirrorInput v) {
     float side=eyeDistance*mirrored.z+distance*now.eye.z;
     o.distances=float2(distance,side*projection.y);
     o.local=v.p;
+    o.uv=v.uv;
     o.normal=transformVertexNormal(v.n,v.binding.x,v.instanceSlot);
     o.base=v.base;
     o.emitter=v.emitter;
@@ -55,11 +57,15 @@ MirrorVertex MirrorVS(MirrorInput v) {
 float4 MirrorPS(MirrorVertex v):SV_Target {
     clip(v.distances.y);
     float3 albedo=v.base.rgb;
-    if (v.binding.w<0. && v.binding.z!=3.) {
+    if (v.binding.w<0.) {
         float unused;
         albedo=robotFinish(uint(v.binding.z),unused).rgb;
     }
     float3 light=surfaceEmission(v.emitter,v.binding,v.local,v.robotIndex,fwidth(v.local));
+    if (armorScreen(v.binding.y)) {
+        float2 uv = armorUv(v.uv, screenTile(v.binding.y, v.robotIndex));
+        light *= EmissionMap.Sample(EmissionMap_sampler, uv).r;
+    }
     float3 body=albedo*(.36+.76*saturate(v.normal.y));
     float peak=max(light.r,max(light.g,light.b));
     float3 radiance=body+light/(1.+peak*.035);

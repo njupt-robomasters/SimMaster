@@ -1,5 +1,6 @@
 #include "scene.hpp"
 #include "robot_finish.hpp"
+#include "armor.hpp"
 #include <cmath>
 
 namespace render::metal {
@@ -10,7 +11,7 @@ using V = simd_float4;
 Mat operator*(Mat a, Mat b) { return simd_mul(a,b); }
 struct Material {
     Mat model;
-    V color, emission, paint, pbr, robot;
+    V color, emission, paint, pbr, robot, tower{};
     float probeStrength = .55f, scattering = 0.f, healthSweep = -1.f;
 };
 V vector(Point p, float w) { return {p[0],p[1],p[2],w}; }
@@ -52,11 +53,19 @@ V teamLed(int team) { return team == 0 ? V{1,.009f,.003f,5} : V{.009f,.048f,1,5}
 constexpr V green = {.01558f,1,.34096f,3};
 constexpr V yellow = {1,.69f,.001f,3};
 constexpr V off = {0,0,0,0};
+constexpr V darkDiffuser = {.005f,.006f,.009f,1};
+constexpr V frostedScale = {.145f,.152f,.165f,1};
+void armorMaterial(Material &m, int tile, int team) {
+    m.probeStrength = .08f;
+    m.emission = off;
+    m.robot.z = tile ? float(tile) : -1.f;
+    m.robot.w = float(team);
+}
 void robotMaterial(Material &m, const Draw &draw, const RobotRenderState &r, const ViewSettings &s, uint64_t time) {
     const auto &group = draw.group;
     const auto finish = rig::robotFinish(group);
     m.robot.x = static_cast<float>(finish);
-    // Match the studio response of RobotVisualRig. Rubber and decals do not
+    // Match the studio response of RobotVisualRig. Rubber and screens do not
     // reflect the unattenuated panorama like exposed machined aluminium.
     if (finish == rig::RobotFinish::Plate) {
         constexpr float strength[] = {.22f,.10f,.24f,.26f};
@@ -74,25 +83,13 @@ void robotMaterial(Material &m, const Draw &draw, const RobotRenderState &r, con
     } else if (rig::robotRubber(group)) {
         m.probeStrength = .08f;
         m.scattering = .11f;
-    } else if (group == "sticker") {
-        m.color = {.92f,.92f,.94f,1};
-        m.pbr.x = .68f;
-        m.pbr.y = 0;
-        m.probeStrength = .20f;
-        m.scattering = .48f;
-        m.robot.z = r.unitNumber == 7 ? 6 : std::clamp(r.unitNumber,1,5);
-    } else if (group == "health_bar" || group == "aux_led" || group == "armor_led") {
+    } else if (draw.role == armor::Robot) {
+        armorMaterial(m, armor::robotTile(r), r.team);
+    } else if (group == "health_bar" || group == "aux_led") {
         m.color = {.018f,.023f,.03f,1};
         m.probeStrength = .22f;
         m.emission = r.lightsOn && r.ledState != RobotLedState::Off ? teamLed(r.team) : off;
-        if (m.emission.w > 0) {
-            m.emission.w = group == "armor_led" ? 4.f : group == "health_bar" ? 2.64f : 3.4f;
-        }
-        if (group == "armor_led") {
-            if (r.ledState == RobotLedState::Offline || r.ledState == RobotLedState::Respawning)
-                m.emission = off;
-            return;
-        }
+        if (m.emission.w > 0) m.emission.w = group == "health_bar" ? 2.64f : 3.4f;
         if (group == "health_bar") m.robot.y = r.hpRatio;
         switch (r.ledState) {
             case RobotLedState::Healing:
@@ -131,19 +128,41 @@ void propMaterial(Material &m, const Draw &d, const PropState &p) {
         case 1: case 14:
             if (!rune.stage || (d.slot < 5 && rune.stage < 2 && !((rune.mask | rune.completed) & (1 << d.slot)))) m.emission = off;
             break;
-        case 2: case 3: m.emission = p.base[t].hp ? teamLed(t) : off; break;
-        case 4: case 16: m.emission = p.outpost[t].hp ? teamLed(p.outpost[t].color) : off; break;
+        case armor::Base: return armorMaterial(m, p.base[t].hp > 0 ? armor::BaseTile : 0, t);
+        case armor::Outpost: return armorMaterial(m, p.outpost[t].hp > 0 ? armor::OutpostTile : 0, p.outpost[t].color);
+        case 2: case 3: case 15:
+            m.color = darkDiffuser;
+            m.emission = p.base[t].hp > 0 ? teamLed(t) : off;
+            if (d.role != 15) m.tower = {float(d.role), p.base[t].hp / 10000.f, float(p.base[t].opening), 0};
+            break;
+        case 4: case 16:
+            // Both instances share a red STEP lens. Only the light follows ownership.
+            m.color = darkDiffuser;
+            m.emission = p.outpost[t].hp > 0 ? teamLed(p.outpost[t].color) : off;
+            if (d.role == 16) m.tower = {16, p.outpost[t].hp / 1000.f, 0, 0};
+            break;
         case 5: m.emission = p.base[t].hp ? green : off; break;
         case 6: m.emission = p.outpost[t].hp ? green : off; break;
         case 7: case 8: case 9: {
-            const int hue = p.core[t].color[d.role - 7];
-            m.emission = hue == 3 ? green : hue == 4 ? V{1,1,1,3} : hue ? teamLed(hue-1) : p.core[t].stage ? teamLed(t) : off;
+            const auto &core = p.core[t];
+            // The scale is dark at rest. The side bars and MARK stay team-lit.
+            m.color = d.role == 7 ? frostedScale : darkDiffuser;
+            m.emission = teamLed(t);
+            m.emission.w = core.stage ? 7.2f : 5.8f;
+            if (d.role == 7 && core.stage == 0) m.emission = off;
+            m.tower = {float(d.role), float(d.slot), float(core.stage), float(p.time)};
+            m.paint.z = float(Core::tick(core.target));
+            m.paint.w = float(Core::tick(core.value[Core::Roll]));
             break;
         }
-        case 10: case 12: m.emission = off; break;
+        case 10:
+            m.tower = {10, p.base[t].hp / 10000.f, float(p.base[t].opening), float(t)};
+            m.emission = teamLed(t);
+            break;
+        case 12: m.emission = off; break;
         default: break;
     }
-    if (d.role && !m.emission.w) m.color = {.028f,.031f,.035f,1};
+    if (d.role && d.role != 7 && !m.emission.w) m.color = darkDiffuser;
 }
 } // namespace
 
@@ -163,20 +182,23 @@ Constants cameraConstants(const CameraState &camera, const ViewSettings &setting
 }
 
 void encodeScene(id<MTLRenderCommandEncoder> e, Assets &assets, const FrameState &frame,
-                 const ViewSettings &settings, bool shadowMap, const std::string &hidden) {
+                 const ViewSettings &settings, bool shadowMap, const std::string &hidden,
+                 id<MTLRenderPipelineState> glass, id<MTLDepthStencilState> translucent) {
     if (!shadowMap) [e setFragmentTexture:assets.environment atIndex:3];
     const auto poses = assets.assembly.transforms(frame.props);
-    auto draw = [&](const Model &model, bool isProp, bool isVenue, const RobotRenderState *robot) {
+    auto draw = [&](const Model &model, bool isProp, bool isVenue, const RobotRenderState *robot, bool sleeve = false) {
         if (!model.vertices) return;
         [e setVertexBuffer:model.vertices offset:0 atIndex:0];
         if (!shadowMap) [e setFragmentTexture:model.atlas atIndex:1];
         std::vector<Mat> matrices;
         if (robot) matrices = pose(model,*robot);
         for (const auto &d : model.draws) {
+            if ((d.role == 10) != sleeve) continue;
             if (robot && (hidden.empty() ? robot->hidePitchInFpv : robot->id == hidden) && model.bones[d.joint].hideInFpv) continue;
-            if (shadowMap && (d.paint.x || d.group == "net")) continue;
+            const bool cutout = d.group == "net" || d.group == "dart";
+            if (shadowMap && (d.paint.x || cutout)) continue;
             Material m{matrix_identity_float4x4,d.color,d.emission,d.paint,
-                       {d.roughness,d.metallic,float(d.group == "net"),float(isVenue)},{0,-1,0,0}};
+                       {d.roughness,d.metallic,float(cutout),float(isVenue)},{0,-1,0,0}};
             if (isProp) {
                 m.model = jointPose(poses[d.joint]);
                 propMaterial(m, d, frame.props);
@@ -202,6 +224,11 @@ void encodeScene(id<MTLRenderCommandEncoder> e, Assets &assets, const FrameState
     if (!shadowMap) {
         draw(assets.perimeter,false,false,nullptr);
         if (settings.stadium) draw(assets.venue,false,true,nullptr);
+        if (glass && !assets.props.empty()) {
+            [e setRenderPipelineState:glass];
+            [e setDepthStencilState:translucent];
+            for (const auto &prop : assets.props) draw(prop,true,false,nullptr,true);
+        }
     }
 }
 

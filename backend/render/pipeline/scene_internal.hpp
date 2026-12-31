@@ -35,6 +35,7 @@ struct Frame {
     std::array<Vec, MaxDynamicLights> dynamicLightPos;
     std::array<Vec, MaxDynamicLights> dynamicLightDir;
     std::array<Vec, MaxDynamicRobots> robotLeds; // team, armor power, rear strip fraction, RobotLedState
+    std::array<Vec, MaxDynamicRobots> robotArmor; // one-based atlas tile and linear coverage
     Vec clipPlanes;
     Vec frameMeta;                               // calibrated camera, msaa sample count, 0, 0
 };
@@ -42,7 +43,7 @@ struct Frame {
 struct BoneSlotGpu {
     Vec cur[3];
     Vec prev[3];
-    Vec meta; // x = robot index, y = moved flag, z = reserved, w = unit number
+    Vec meta; // x = robot index, y = moved flag
 };
 
 struct ProjectileGpu {

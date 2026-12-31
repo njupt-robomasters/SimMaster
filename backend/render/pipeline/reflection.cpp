@@ -78,6 +78,7 @@ void Scene::Impl::drawReflection(const Frame &f) {
         dev->CreateBuffer(desc, nullptr, &mirrorConstants);
         if (!mirrorConstants) throw std::runtime_error("Cannot allocate mirror constants");
         bind(mirror);
+        setResource(mirror.resources, "EmissionMap", srvOf(shared.armorAtlas));
         setResource(mirror.resources, "Mirror", mirrorConstants, SHADER_TYPE_VERTEX);
     }
     const auto &arena = activeArena();

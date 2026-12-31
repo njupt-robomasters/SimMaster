@@ -12,7 +12,7 @@ Texture2D<float4> Albedo;
 Texture2D<float4> Glow;
 Texture2D<float> DepthZ;
 Texture2D<float4> Environment;
-Texture2D<float4> FieldPaint;
+Texture2D<float4> FieldPaint, ArmorMask;
 SamplerState SkySampler;
 RWTexture2D<float2> Result;
 RWTexture2D<float4> Specular, Diffuse;
@@ -61,11 +61,20 @@ float3 incident(RayDesc r,float rough,bool diffuseBounce,inout uint seed) {
     }
     if(anim.w < 0.) {
         float skinRoughness = 0.;
-        if (anim.z == 3.) m.baseMetal.rgb = float3(.17, .17, .18);
-        else m.baseMetal = robotFinish(uint(anim.z), skinRoughness);
+        m.baseMetal = robotFinish(uint(anim.z), skinRoughness);
     }
     float3 emission=surfaceEmission(m.emission,anim,local,robotIndex);
-    if (backFace && robotLamp(anim.y)) emission=0.;
+    if (backFace && frontLamp(anim.y)) emission=0.;
+    if (armorScreen(anim.y)) {
+        // The shared CAD face has planar UVs. Derive them from its material
+        // origin rather than adding texture coordinates to every BLAS hit.
+        float3 right = safeUnit(cross(float3(0,1,0), hit.n), float3(1,0,0));
+        float3 delta = local - m.emission.xyz;
+        float2 st = .5 + float2(dot(delta,right) / .115, -dot(delta,cross(hit.n,right)) / .100);
+        float2 uv = armorUv(st, screenTile(anim.y, robotIndex));
+        float lod = min(9., log2(1. + rough * rough * q.CommittedRayT() * (512. / .100)));
+        emission *= diffuseBounce ? 0. : ArmorMask.SampleLevel(SkySampler, uv, lod).r;
+    }
     m.baseMetal.rgb=diffuserColor(m.baseMetal.rgb,anim.y,emission);
     if(m.emission.a>30. && all(abs(p.xz)<2.)) {
         float side = m.emission.r > m.emission.b ? 1. : -1.;
@@ -90,10 +99,9 @@ float3 incident(RayDesc r,float rough,bool diffuseBounce,inout uint seed) {
         float cone = rough * rough * distance;
         const float emitterRadius = .06;
         emission *= rcp(1. + cone * cone / (emitterRadius * emitterRadius));
-        if (robotLamp(anim.y)) {
-            // A strip occupies only a slice of the reflected lobe. Integrate
-            // its short dimension (armour, LI01 bar and corner diffuser, in m).
-            float halfWidth = anim.y == 17. ? .0042 : (anim.y == 19. ? .010 : .002);
+        if (anim.y == 19. || anim.y == 20.) {
+            // Integrate the narrow LI01 strip or auxiliary diffuser.
+            float halfWidth = anim.y == 19. ? .010 : .002;
             emission *= halfWidth * rsqrt(halfWidth * halfWidth + cone * cone);
         }
     }
@@ -105,12 +113,6 @@ float evalLedVisibility(ArmorEmitter e, float3 p, float3 n, bool localBounce) {
     float distance=sqrt(max(d2,1e-8));
     float3 L=d/distance;
     float limit=max(.001,distance-.002);
-    if(e.azimuth<=3.1416 && n.y>.92 && L.y>0.) {
-        float sn,cs; sincos(e.azimuth,sn,cs);
-        float visible=smoothstep(-.28,.48,dot(-L.xz,float2(cs,sn))+.18*L.y);
-        return visible*(1.-.85*smoothstep(.02,.10,limit-blockedDistance(ray(p,L,limit)))
-                              *smoothstep(.28,.65,distance));
-    }
     float occult=blockedDistance(ray(p,L,limit));
     float visible=smoothstep(limit-.008,limit,occult);
     float housingDepth=limit-occult;

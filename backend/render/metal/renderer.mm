@@ -46,7 +46,7 @@ id<MTLRenderPipelineState> pipeline(id<MTLDevice> device, id<MTLLibrary> lib, NS
     if (ps) desc.fragmentFunction = [lib newFunctionWithName:ps];
     desc.rasterSampleCount = samples;
     desc.colorAttachments[0].pixelFormat = format;
-    if ([ps isEqualToString:@"projectileColor"]) {
+    if ([ps isEqualToString:@"projectileColor"] || [ps isEqualToString:@"crystal"]) {
         auto blend = desc.colorAttachments[0];
         blend.blendingEnabled = YES;
         blend.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
@@ -116,7 +116,7 @@ struct Targets {
 };
 
 struct Pipelines {
-    id<MTLRenderPipelineState> solid, rays, shot;
+    id<MTLRenderPipelineState> solid, rays, shot, glass;
 };
 
 class MetalRenderer final : public IHostedRenderer {
@@ -175,6 +175,7 @@ class MetalRenderer final : public IHostedRenderer {
         if (!passes.solid) {
             passes.solid = pipeline(dev,rasterLib,@"geometry",@"shade",Targets::hdr,samples,true);
             passes.shot = pipeline(dev,rasterLib,@"projectile",@"projectileColor",Targets::hdr,samples,true);
+            passes.glass = pipeline(dev,rasterLib,@"geometry",@"crystal",Targets::hdr,samples,true);
         }
         if (!passes.rays && settings.primary.rt >= 2 && canTrace) {
             try {
@@ -227,7 +228,8 @@ class MetalRenderer final : public IHostedRenderer {
         [e setFragmentBytes:&constants length:sizeof(constants) atIndex:1];
         [e setFragmentTexture:shadowMap atIndex:2];
         if (rays) [e setFragmentAccelerationStructure:bvh atBufferIndex:3];
-        encodeScene(e,assets,frame,cfg,false,camera.view.owner);
+        encodeScene(e,assets,frame,cfg,false,camera.view.owner,passes.glass,translucent);
+        [e setDepthStencilState:depthState];
         [e setRenderPipelineState:passes.shot];
         shots.draw(e,frame,translucent);
         [e endEncoding];

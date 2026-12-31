@@ -36,7 +36,7 @@ struct ArmorEmitter {
     std::array<float, 3> position{};
     float area = 0;
     std::array<float, 3> radiance{};
-    float azimuth = 4.f;
+    float coverage = 1.f;
     std::array<float, 3> outward{};
     float padding = 0;
     std::array<float, 4> animation{};
@@ -94,7 +94,7 @@ struct RobotGpuAsset {
     std::vector<Material> materials;
 
     void load(Diligent::IRenderDevice *, Diligent::IDeviceContext *, const std::filesystem::path &robotRoot,
-              const LoadProgressCallback &onProgress = {});
+              Diligent::ITexture *atlas, const LoadProgressCallback &onProgress = {});
 };
 
 struct VenueGpuAsset {
@@ -114,7 +114,8 @@ struct VenueGpuAsset {
 };
 
 struct SharedRenderAssets {
-    Diligent::RefCntAutoPtr<Diligent::ITexture> environment;
+    Diligent::RefCntAutoPtr<Diligent::ITexture> environment, armorAtlas;
+    std::array<float, 6> armorCoverage{};
     VenueGpuAsset venue;
     RobotGpuAsset robot;
 
@@ -135,7 +136,6 @@ struct ArenaAsset {
     float arenaHalfW = 14.f;
     float arenaHalfD = 7.5f;
     float floorBaseY = -0.265f;
-    std::array<ArmorEmitter, 8> armor{};
     std::vector<ArmorEmitter> propLights;
     std::array<RayMesh, PropTransformCount> rayMeshes;
     unsigned vertexCount = 0;

@@ -1,4 +1,5 @@
 #include "scene_internal.hpp"
+#include "armor.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -155,6 +156,8 @@ bool Scene::Impl::prepareRobotsForFrame(Frame &f, const IndustrialView *sensor) 
             if (r.ledState == RobotLedState::Penalty || r.ledState == RobotLedState::Offline) fraction = 1.f;
             fraction = std::clamp(fraction, 0.f, 1.f);
             f.robotLeds[ri] = {float(r.team), r.lightsOn ? 1.f : 0.f, fraction, float(r.ledState)};
+            const int tile = render::armor::robotTile(r);
+            if (tile) f.robotArmor[ri] = {float(tile), shared.armorCoverage[tile - 1], 0.f, 0.f};
             const auto model = robot.profiles.find(r.profileId);
             if (model == robot.profiles.end()) continue;
             const auto &rig = model->second;
@@ -189,7 +192,7 @@ bool Scene::Impl::prepareRobotsForFrame(Frame &f, const IndustrialView *sensor) 
                 }
                 // prevM aliases the history slot until the upload record is complete.
                 priorBoneTransforms[slot] = curM;
-                gs.meta = {float(ri), moved ? 1.f : 0.f, 0.f, float(r.unitNumber)};
+                gs.meta = {float(ri), moved ? 1.f : 0.f, 0.f, 0.f};
 
                 const bool hideThisNode = (sensor ? r.id == sensor->owner : r.hidePitchInFpv) && node.hideInFpv;
                 if (!hideThisNode) {
@@ -203,7 +206,7 @@ bool Scene::Impl::prepareRobotsForFrame(Frame &f, const IndustrialView *sensor) 
             if (r.ledState != RobotLedState::Off && rig.nodeCount) {
                 for (size_t q = 0; q < rig.localLights.size() && dynLightIdx < MaxDynamicLights; ++q) {
                     const auto &ll = rig.localLights[q];
-                    if (ll.area <= 1e-6f || (!r.lightsOn && q < 4)) continue;
+                    if (ll.area <= 1e-6f || (!tile && q < 4)) continue;
                     const auto &bm = nodeWorld[ll.nodeIndex];
                     Vec wp{0, 0, 0, q == 4 ? ll.area * fraction : ll.area};
                     auto center = ll.position;

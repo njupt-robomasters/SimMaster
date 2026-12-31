@@ -228,6 +228,7 @@ Scene::Impl::Pass Scene::Impl::make(const char *vsName, const char *psName, cons
     }
     if (name == "TransparentPS" || name == "CutoutDepthPS")
         samplers.emplace_back(SHADER_TYPE_PIXEL, "BaseMap", tile);
+    if (name == "MirrorPS") samplers.emplace_back(SHADER_TYPE_PIXEL, "EmissionMap", tile);
     if (name == "ForwardPS") {
         samplers.emplace_back(SHADER_TYPE_PIXEL, "BaseMap", tile);
         samplers.emplace_back(SHADER_TYPE_PIXEL, "EmissionMap", tile);

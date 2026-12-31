@@ -206,6 +206,7 @@ void Scene::Impl::bindRayComputeResources() {
     setResource(trace.resources, "Diffuse", uav(raw.diffuse), SHADER_TYPE_COMPUTE);
     setResource(trace.resources, "Environment", srvOf(shared.environment), SHADER_TYPE_COMPUTE);
     const auto &paint = arena.floorPrintMap >= 0 ? arena.textures[arena.floorPrintMap] : arena.textures.front();
+    setResource(trace.resources, "ArmorMask", srvOf(shared.armorAtlas), SHADER_TYPE_COMPUTE);
     setResource(trace.resources, "FieldPaint", srvOf(paint), SHADER_TYPE_COMPUTE);
     setResource(trace.resources, "Albedo", srvOf(gbuf[0]), SHADER_TYPE_COMPUTE);
     setResource(trace.resources, "Normals", srvOf(gbuf[1]), SHADER_TYPE_COMPUTE);

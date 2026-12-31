@@ -133,7 +133,7 @@ RWStructuredBuffer<uint2> ActiveLightCells;
     [loop] for(uint i=region.x; i<region.x+region.y; i++) {
         ArmorEmitter e=Emitters[i];
         if(e.area<=0) continue;
-        float3 rad=propEmission(float4(e.radiance,1), e.animation, e.position);
+        float3 rad=e.coverage * propEmission(float4(e.radiance,1), e.animation, e.position);
         if(max(rad.r, max(rad.g, rad.b))<=1e-5) continue;
         e.position=transformPosition(e.position, e.animation.x, false);
         if(dot(e.outward, e.outward)>.5) e.outward=transformNormal(e.outward, e.animation.x);
