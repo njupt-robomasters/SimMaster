@@ -22,6 +22,9 @@ export let mockScene: THREE.Scene;
 export let mockRenderer: {
   compileAsync(scene: THREE.Object3D, camera: THREE.Camera): Promise<void>;
   getRenderTarget(): THREE.RenderTarget | null;
+  setRenderTarget(target: THREE.RenderTarget | null): void;
+  getMRT(): unknown;
+  setMRT(value: unknown): void;
   toneMapping: THREE.ToneMapping;
   outputColorSpace: string;
   backend: { device: EventTarget };

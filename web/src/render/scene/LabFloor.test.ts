@@ -61,3 +61,28 @@ it('releases resolved WebGPU lab materials when a newer arena owns the scene roo
   expect(freeSky).toHaveBeenCalledOnce();
   expect(freeGrid).toHaveBeenCalledOnce();
 });
+
+it.each([false, true])('handles a rejected lab shader without leaking materials, current = %s', async current => {
+  const group = new THREE.Group();
+  const surfaces = new ArenaSurfaces(8, new SceneDisposals(false));
+  const sky = new THREE.MeshBasicMaterial();
+  const freeSky = vi.spyOn(sky, 'dispose');
+  const freePlane = vi.spyOn(THREE.PlaneGeometry.prototype, 'dispose');
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  vi.spyOn(nodeMaterials, 'createWebGpuLabSkyMaterial').mockResolvedValue(sky);
+  vi.spyOn(nodeMaterials, 'createWebGpuLabGridMaterial').mockRejectedValue(new Error('unavailable TSL'));
+  const floor = new LabFloor(vi.fn());
+  let active = true;
+  const building = floor.build(group, surfaces, true, 8, () => active);
+  active = current;
+  await building;
+  try {
+    expect(group.children).toHaveLength(current ? 1 : 0);
+    expect(warning).toHaveBeenCalledTimes(current ? 1 : 0);
+    expect(freeSky).toHaveBeenCalledOnce();
+    expect(freePlane).toHaveBeenCalledTimes(current ? 0 : 1);
+  } finally {
+    surfaces.dispose();
+  }
+  expect(freePlane).toHaveBeenCalledOnce();
+});

@@ -59,6 +59,7 @@ export class ArenaSceneManager {
   private activeVenueId = '';
   private loadedVenueId = '';
   private loadEpoch = 0;
+  private pendingLoad: Promise<void> | null = null;
   private venueGeneration = 0;
   private lastVenueReused = false;
   private lastArenaLoadFromCache = false;
@@ -181,7 +182,7 @@ export class ArenaSceneManager {
   }
 
   // A venue-only change must leave the field, prop animation and 8K atlas in place.
-  private async switchVenue(venueId: string): Promise<void> {
+  private async switchVenue(venueId: string, epoch: number): Promise<void> {
     this.activeVenueId = venueId;
     this.lastArenaLoadFromCache = true;
     if (venueId === 'none' || this.hasVenue(venueId)) {
@@ -190,7 +191,6 @@ export class ArenaSceneManager {
       return;
     }
 
-    const epoch = ++this.loadEpoch;
     const venue = await this.catalog.loadVenue(venueId);
     if (epoch !== this.loadEpoch) return;
     this.clearVenue();
@@ -235,15 +235,29 @@ export class ArenaSceneManager {
     this.venueGroup.visible = showVenue;
   }
 
-  async loadArena(arenaId: string, venueId: string, onDecode?: ArenaDecodeProgress): Promise<void> {
+  loadArena(arenaId: string, venueId: string, onDecode?: ArenaDecodeProgress): Promise<void> {
+    if (this.disposed) return Promise.resolve();
     const targetVenue = venueId || 'default_studio';
-    if (this.activeArenaId === arenaId && this.activeVenueId === targetVenue) return;
-    const lab = arenaId === 'lab_flat';
-    if (!lab && this.activeArenaId === arenaId && this.arenaGroup.visible && this.arenaGroup.children.length) {
-      return this.switchVenue(targetVenue);
+    if (this.activeArenaId === arenaId && this.activeVenueId === targetVenue) {
+      return this.pendingLoad ?? Promise.resolve();
     }
 
+    // Hiding or restoring the cached venue also supersedes an older asynchronous decode.
     const epoch = ++this.loadEpoch;
+    this.pendingLoad = this.assembleArena(arenaId, targetVenue, epoch, onDecode).finally(() => {
+      if (epoch === this.loadEpoch) this.pendingLoad = null;
+    });
+    return this.pendingLoad;
+  }
+
+  private async assembleArena(
+    arenaId: string, targetVenue: string, epoch: number, onDecode?: ArenaDecodeProgress,
+  ): Promise<void> {
+    const lab = arenaId === 'lab_flat';
+    if (!lab && this.activeArenaId === arenaId && this.arenaGroup.visible && this.arenaGroup.children.length) {
+      return this.switchVenue(targetVenue, epoch);
+    }
+
     const isCurrent = () => epoch === this.loadEpoch && !this.disposed;
     this.activeArenaId = arenaId;
     this.activeVenueId = targetVenue;
@@ -371,6 +385,7 @@ export class ArenaSceneManager {
   dispose(): void {
     this.disposed = true;
     this.loadEpoch++;
+    this.pendingLoad = null;
     this.disposals.dispose();
     this.detachCurrent();
     this.arenaCache.clear();

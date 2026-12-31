@@ -12,6 +12,8 @@ interface PassNodeLike {
   dispose?: () => void;
 }
 
+export type BatchScope = <T>(operation: () => T) => T;
+
 export function waitAnimationFrame(): Promise<void> {
   if (typeof requestAnimationFrame !== 'function') return Promise.resolve();
   return new Promise((resolve) => {
@@ -41,32 +43,53 @@ export function scenePassTarget(
   return { target, mrt, owned: true };
 }
 
+/** Three r175 captures draw commands synchronously. Only the driver wait is
+ * asynchronous. Never leave the HDR target bound while that promise is pending. */
+export function compileWebGpuScene(
+  { renderer, scene, mainCamera }: ThreeScene, pass: { target: THREE.RenderTarget; mrt: unknown },
+): Promise<unknown> {
+  const target = renderer.getRenderTarget?.() ?? null;
+  const mrt = renderer.getMRT?.() ?? null;
+  const { toneMapping, outputColorSpace } = renderer;
+  try {
+    renderer.setRenderTarget?.(pass.target);
+    renderer.setMRT?.(pass.mrt);
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+    return renderer.compileAsync!(scene, mainCamera);
+  } finally {
+    renderer.setRenderTarget?.(target);
+    renderer.setMRT?.(mrt);
+    renderer.toneMapping = toneMapping;
+    renderer.outputColorSpace = outputColorSpace;
+  }
+}
+
 /** A new sample count needs new scene pipelines. In three r175 compileAsync
  * does most of its work synchronously and reuses the previous quad's frustum.
  * Keep all lights and child meshes reachable, limiting only which drawables
  * match the camera layers. Restore the live scene before every yield. */
 export async function compileScenePass(
-  { renderer, scene, mainCamera }: ThreeScene, size: ViewportSize,
+  view: ThreeScene, size: ViewportSize,
   gpu: WebGpuPostSharpPipelineHandle, ratio: number, stale: () => boolean,
+  inBatch: BatchScope = operation => operation(),
 ): Promise<void> {
   const pass = gpu.scenePass as PassNodeLike;
-  if (!renderer.compileAsync || !pass.renderTarget) return;
+  if (!view.renderer.compileAsync || !pass.renderTarget) return;
   pass.renderTarget.samples = gpu.msaaEnabled ? 4 : 0;
   pass.setPixelRatio?.(ratio);
   pass.setSize?.(size.width, size.height);
+  const binding = { target: pass.renderTarget, mrt: pass.getMRT?.() ?? null };
   const nodes: THREE.Object3D[] = [];
-  scene.traverseVisible(node => {
+  inBatch(() => view.scene.traverseVisible(node => {
     if ((node as THREE.Mesh).isMesh || (node as THREE.Sprite).isSprite) nodes.push(node);
-  });
+  }));
   const masks = new Int32Array(nodes.length);
   const cull = new Uint8Array(nodes.length);
   // One mesh can cost an entire frame on a cold pipeline. Cached draws
   // continue in the same turn until the 8 ms CPU budget runs out.
   let sliceStart = performance.now();
   for (let start = 0; start < nodes.length; start++) {
-    const target = renderer.getRenderTarget?.() ?? null;
-    const mrt = renderer.getMRT?.() ?? null;
-    const { toneMapping, outputColorSpace } = renderer;
     let compiling: Promise<unknown>;
     try {
       for (let i = 0; i < nodes.length; i++) {
@@ -76,20 +99,12 @@ export async function compileScenePass(
         if (i !== start) node.layers.disableAll();
         else node.frustumCulled = false;
       }
-      renderer.setRenderTarget?.(pass.renderTarget);
-      renderer.setMRT?.(pass.getMRT?.() ?? null);
-      renderer.toneMapping = THREE.NoToneMapping;
-      renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-      compiling = renderer.compileAsync(scene, mainCamera);
+      compiling = inBatch(() => compileWebGpuScene(view, binding));
     } finally {
       for (let i = 0; i < nodes.length; i++) {
         nodes[i].layers.mask = masks[i];
         nodes[i].frustumCulled = Boolean(cull[i]);
       }
-      renderer.setRenderTarget?.(target);
-      renderer.setMRT?.(mrt);
-      renderer.toneMapping = toneMapping;
-      renderer.outputColorSpace = outputColorSpace;
     }
     await compiling;
     if (stale()) return;

@@ -6,6 +6,7 @@ export class ViewportSurfaces implements ViewportLayers {
   private front?: HTMLCanvasElement;
   private backup?: HTMLCanvasElement;
   private ready = false;
+  private holdingFrame = false;
   private pinned = false;
   private pendingPin?: AbortSignal;
 
@@ -33,7 +34,7 @@ export class ViewportSurfaces implements ViewportLayers {
     canvas.style.visibility = 'visible';
     this.pendingPin = undefined;
     this.pinned = false;
-    this.showFreeze(false);
+    if (!this.holdingFrame || this.ready) this.showFreeze(false);
   }
 
   remember(canvas: HTMLCanvasElement): void {
@@ -57,12 +58,17 @@ export class ViewportSurfaces implements ViewportLayers {
   syncArenaReady(ready: boolean): void {
     this.ready = ready;
     if (this.front) this.front.dataset.arenaVisualReady = String(ready);
+    if (ready && this.holdingFrame) {
+      this.holdingFrame = false;
+      if (!this.pinned) this.showFreeze(false);
+    }
   }
 
   markReady(ready: boolean): void {
     this.syncArenaReady(ready);
-    if (ready) this.showFreeze(false);
-    else if (this.front && !this.pinned) {
+    // A new map request may supersede another before the framebuffer has a
+    // valid image again. Never resize or overwrite the only visible copy.
+    if (!ready && this.front && !this.pinned && !this.holdingFrame) {
       // The camera may have moved since the view changed. Prefer the latest
       // presentation, keeping the independent image for a lost GPU context.
       if (!this.copyLastFrame(this.freezeCanvas)) {
@@ -73,6 +79,7 @@ export class ViewportSurfaces implements ViewportLayers {
         this.freezeCanvas.height = this.backup.height;
         ctx.drawImage(this.backup, 0, 0);
       }
+      this.holdingFrame = true;
       this.showFreeze(true);
     }
   }
@@ -80,7 +87,7 @@ export class ViewportSurfaces implements ViewportLayers {
   async freeze(signal: AbortSignal): Promise<boolean> {
     const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
     if (!memory || memory > 4 || !this.front || signal.aborted) return false;
-    if (!this.copyLastFrame(this.freezeCanvas)) return false;
+    if (!this.holdingFrame && !this.copyLastFrame(this.freezeCanvas)) return false;
     this.pendingPin = signal;
     this.pinned = true;
     this.showFreeze(true);
@@ -91,7 +98,7 @@ export class ViewportSurfaces implements ViewportLayers {
     const visible = !signal.aborted && this.freezeCanvas.isConnected && Number(getComputedStyle(this.freezeCanvas).opacity) >= 1;
     if (!visible) {
       this.pinned = false;
-      this.showFreeze(false);
+      if (!this.holdingFrame) this.showFreeze(false);
     }
     return visible;
   }

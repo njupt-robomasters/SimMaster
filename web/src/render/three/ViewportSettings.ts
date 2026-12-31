@@ -74,13 +74,13 @@ export class ViewportSize {
   resize(
     width: number, height: number, dpr: number, quality: RenderQualityConfig,
     renderer: UnifiedRenderer | null, camera: THREE.PerspectiveCamera, post?: WebGlPost | null,
-  ): void {
+  ): boolean {
     this.viewportWidth = Math.max(1, Math.round(width));
     this.viewportHeight = Math.max(1, Math.round(height));
     this.viewportDpr = clampDpr(dpr);
     const ratio = this.pixelRatio(quality);
     const key = [this.width, this.height, ratio].join('|');
-    if (!renderer || key === this.bufferSize) return;
+    if (!renderer || key === this.bufferSize) return false;
     camera.aspect = this.width / this.height;
     camera.updateProjectionMatrix();
     // Three r175 offers an atomic resize, avoiding a second setSize inside setPixelRatio.
@@ -92,5 +92,6 @@ export class ViewportSize {
     }
     post?.resize(this.width * ratio, this.height * ratio);
     this.bufferSize = key;
+    return true;
   }
 }

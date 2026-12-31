@@ -214,40 +214,40 @@ export class LabFloor {
       return;
     }
 
-    // WebGPU: TSL sky-dome gradient + analytic fwidth() MeshStandardNodeMaterial (receives shadows & fog!)
-    try {
-      const [skyMat, gridMat] = await Promise.all([
-        createWebGpuLabSkyMaterial(),
-        createWebGpuLabGridMaterial(),
-      ]);
-      if (!isCurrent()) {
-        planeGeo.dispose();
-        skyGeo.dispose();
-        skyMat.dispose();
-        gridMat.dispose();
-        return;
-      }
-
-      this.addSky(arenaGroup, skyGeo, skyMat);
-
-      this.labGridMesh = new THREE.Mesh(planeGeo, gridMat);
+    // Either TSL factory may finish after a switch or a failure of the other factory.
+    const [sky, grid] = await Promise.allSettled([
+      createWebGpuLabSkyMaterial(),
+      createWebGpuLabGridMaterial(),
+    ]);
+    const current = isCurrent();
+    if (current && sky.status === 'fulfilled' && grid.status === 'fulfilled') {
+      this.addSky(arenaGroup, skyGeo, sky.value);
+      this.labGridMesh = new THREE.Mesh(planeGeo, grid.value);
       this.labGridMesh.receiveShadow = true;
       arenaGroup.add(this.labGridMesh);
-      surfaces.own(planeGeo, skyGeo, skyMat, gridMat);
-    } catch (err) {
-      console.warn('[ArenaSceneManager] WebGPU lab_flat TSL fallback:', err);
-      skyGeo.dispose();
-      const gridTex = createFallbackLabGridTexture(maxAnisotropy);
-      const mat = new THREE.MeshStandardMaterial({
-        map: gridTex,
-        roughness: 0.72,
-        metalness: 0.04,
-      });
-      this.labGridMesh = new THREE.Mesh(planeGeo, mat);
-      this.labGridMesh.receiveShadow = true;
-      arenaGroup.add(this.labGridMesh);
-      surfaces.own(planeGeo, mat, gridTex);
+      surfaces.own(planeGeo, skyGeo, sky.value, grid.value);
+      return;
     }
+
+    skyGeo.dispose();
+    if (sky.status === 'fulfilled') sky.value.dispose();
+    if (grid.status === 'fulfilled') grid.value.dispose();
+    if (!current) {
+      planeGeo.dispose();
+      return;
+    }
+    const failed = [sky, grid].find(result => result.status === 'rejected');
+    console.warn('[ArenaSceneManager] WebGPU lab_flat TSL fallback:', failed?.reason);
+    const gridTex = createFallbackLabGridTexture(maxAnisotropy);
+    const mat = new THREE.MeshStandardMaterial({
+      map: gridTex,
+      roughness: 0.72,
+      metalness: 0.04,
+    });
+    this.labGridMesh = new THREE.Mesh(planeGeo, mat);
+    this.labGridMesh.receiveShadow = true;
+    arenaGroup.add(this.labGridMesh);
+    surfaces.own(planeGeo, mat, gridTex);
   }
 
   update(cameraPosThree: THREE.Vector3, cameraFar?: number): void {

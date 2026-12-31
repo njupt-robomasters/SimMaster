@@ -5,7 +5,8 @@
 ## 关键入口文件
 - `RenderBackendRegistry.ts`：后端工厂注册表，通过动态 `import()` 懒加载 `three-webgpu`、`three-webgl2`、`render-shm`（`wgpu-native` 类型槽位由 `@/contracts/IRenderBackend` 预留）。
 - `ThreeJsRenderBackend.ts` 在单个画布上只创建指定的 WebGPU 或 WebGL2 后端。`three/` 管理设备、帧统计、视口与后处理，按画质和场景复用预热缓存。
-- `FramePresentation.ts` 通过 WebGL2 同步对象或 WebGPU 队列确认首帧。丢设备时停止报告就绪，由视口重建。
+- `FramePresentation.ts` 按场景和绘图尺寸确认首帧。WebGL2 同步对象和 WebGPU 队列只能确认当前代次，离屏预热不计入呈现。丢设备时停止报告就绪，由视口重建。
+- `three/ScenePrewarm.ts` 在异步编译交出控制权前归还渲染目标，`SceneCompilation.ts` 在每片任务结束时还原可见性。用 `node scripts/star-e2e/run.mjs soloMaps roomMaps trioMaps` 在 WebGPU 主机复查切图与画布更新。
 - `WebGlPostPipeline.ts` 和 `WebGpuNodeMaterials.ts` 在离屏目标预热 Bloom、SMAA 与锐化管线，在下一帧绘制前接管。`nodes/` 管理全分辨率离屏处理。WebGPU 阴影图由 ShadowNode 原位调整。
 - `DecodedAssetPool.ts` 在同一视口按内容哈希共享 Meshopt 解码结果、位图与在途修复。每个设备独立创建纹理、几何体与材质。
 - `AssetModelLoader.ts` 统一加载模型、贴图和文本。`model/` 解析资产地址、修复损坏缓存，并为 GLB 内嵌图像、外部贴图和 HDR 管理解码与释放。

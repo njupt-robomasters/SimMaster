@@ -52,7 +52,6 @@ export function useViewportRenderer(
 
   useEffect(() => {
     layersRef.current?.syncArenaReady(arenaVisualReady);
-    if (arenaVisualReady) setFreezeVisible(false);
   }, [arenaVisualReady]);
 
   useEffect(() => {
@@ -104,14 +103,7 @@ export function useViewportRenderer(
       onArenaChange();
       setHitMarker(null);
     }
-    if (
-      arenaChanged && !arenaVisualReady &&
-      keepCanvasOpaque &&
-      freezeCanvasRef.current &&
-      controllerRef.current?.drawLastFrameToCanvas(freezeCanvasRef.current)
-    ) {
-      setFreezeVisible(true);
-    }
+    if (arenaChanged && !arenaVisualReady && keepCanvasOpaque) layersRef.current?.markReady(false);
     // Menu map selection owns its own preload. A venue change affects the live background on every screen.
     if (venueChanged || useAppStore.getState().screen === 'arena') {
       controllerRef.current?.requestArenaSwitch(arenaId, venueId);

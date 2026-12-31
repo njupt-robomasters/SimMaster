@@ -98,6 +98,8 @@ export class ViewportScene {
       invalidate: () => {
         this.camera.detach();
         this.backendReady = false;
+        ++this.arenaLoadEpoch;
+        this.arenaSwitchInFlight = false;
         this.pendingVenueId = undefined;
         this.pendingVisualNotify = null;
         // Let the overlay copy the last presented view before releasing the surface.
@@ -268,6 +270,11 @@ export class ViewportScene {
   }
 
   private commitVisualReady(arenaId: ArenaId, venueId: VenueId): void {
+    if (this.pendingVisualNotify) {
+      offlineLogger.info('RENDER', 'Arena visual ready', {
+        arenaId, venueId, generation: this.arenaLoadEpoch, backend: this.backend?.id,
+      });
+    }
     this.pendingVisualNotify = null;
     this.callbacks.onVisualReadyKeyChange?.(makeVisualKey(arenaId, venueId));
     this.runtime.notifyArenaVisualReady(arenaId, venueId);
@@ -314,9 +321,14 @@ export class ViewportScene {
       if (!this.pendingVisualNotify) this.commitVisualReady(nextArenaId, nextVenueId);
       return;
     }
-    const isVenueOnlyToggle = this.renderedArena.arenaId === nextArenaId && this.renderedArena.venueId !== nextVenueId;
+    const isVenueOnlyToggle = !this.arenaSwitchInFlight && this.renderedArena.arenaId === nextArenaId
+      && this.renderedArena.venueId !== nextVenueId;
     this.deferredBackend = this.handoff?.deferCandidate() ?? this.deferredBackend;
     const epoch = ++this.arenaLoadEpoch;
+    offlineLogger.info('RENDER', 'Arena switch begin', {
+      from: this.loadedArenaKey, to: targetKey, generation: epoch, backend: backend.id,
+    });
+    if (!isVenueOnlyToggle) this.callbacks.onVisualReadyKeyChange?.(null);
     this.runtime.invalidateArenaVisualReady();
     this.arenaSwitchInFlight = !isVenueOnlyToggle;
     this.pendingVenueId = isVenueOnlyToggle ? nextVenueId : undefined;
@@ -376,10 +388,12 @@ export class ViewportScene {
         framesRemaining: 2,
       };
     } catch (err) {
-      offlineLogger.warn('RENDER', `Arena switch mount error (${nextArenaId}): ${err instanceof Error ? err.message : String(err)}`);
-      if (epoch === this.arenaLoadEpoch && !this.disposed) {
-        this.runtime.notifyArenaVisualFailure(nextArenaId, nextVenueId, localizeRuntimeError(err, '赛场渲染失败'));
-      }
+      if (this.disposed || epoch !== this.arenaLoadEpoch || this.backend !== backend) return;
+      offlineLogger.warn('RENDER', 'Arena switch failed', {
+        arenaId: nextArenaId, venueId: nextVenueId, generation: epoch, backend: backend.id,
+        reason: String(err), stack: err instanceof Error ? err.stack : undefined,
+      });
+      this.runtime.notifyArenaVisualFailure(nextArenaId, nextVenueId, localizeRuntimeError(err, '赛场渲染失败'));
     } finally {
       if (epoch === this.arenaLoadEpoch) {
         this.arenaSwitchInFlight = false;

@@ -63,3 +63,68 @@ it.each(['switch', 'dispose'])('closes a stale preloaded floor bitmap once after
   }
   expect(close).toHaveBeenCalledOnce();
 });
+
+it.each(['none', 'studio'])('retires a pending venue decode when returning to %s', async requested => {
+  const scene = new THREE.Scene();
+  const loader = new AssetModelLoader();
+  const manager = new ArenaSceneManager(scene, loader, false, 1, {
+    getManifest: () => ({ arenas: [], venues: [], files: [{ path: 'arenas/court/field.glb' }] }),
+  });
+  let finish!: (venue: GLTF) => void;
+  const delayed = new Promise<GLTF>(resolve => { finish = resolve; });
+  const load = vi.spyOn(loader, 'loadGlb').mockImplementation(path => {
+    if (path.includes('/delayed/')) return delayed;
+    return field(path.includes('/studio/') ? 'OriginalStudio' : 'Court');
+  });
+  try {
+    await manager.loadArena('court', 'studio');
+    const studio = scene.getObjectByName('OriginalStudio');
+    const court = scene.getObjectByName('Court');
+    expect(studio).toBeDefined();
+    expect(court).toBeDefined();
+    const generation = manager.getVenueGeneration();
+    const pending = manager.loadArena('court', 'delayed');
+    await manager.loadArena('court', requested);
+    finish(await field('StaleVenue'));
+    await pending;
+    expect(scene.getObjectByName('StaleVenue')).toBeUndefined();
+    expect(scene.getObjectByName('VenueRoot')?.visible).toBe(requested !== 'none');
+    expect(scene.getObjectByName('OriginalStudio')).toBe(studio);
+    expect(scene.getObjectByName('Court')).toBe(court);
+    expect(manager.getVenueGeneration()).toBe(generation);
+    expect(manager.wasLastVenueReused()).toBe(true);
+    await manager.loadArena('court', 'studio');
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(scene.getObjectByName('VenueRoot')?.visible).toBe(true);
+  } finally {
+    manager.dispose();
+    loader.dispose();
+  }
+});
+
+it('waits for an identical in-flight request instead of declaring its empty roots ready', async () => {
+  const scene = new THREE.Scene();
+  const loader = new AssetModelLoader();
+  const manager = new ArenaSceneManager(scene, loader, false, 1, {
+    getManifest: () => ({ arenas: [], venues: [], files: [{ path: 'arenas/court/field.glb' }] }),
+  });
+  let finish!: (venue: GLTF) => void;
+  const pending = new Promise<GLTF>(resolve => { finish = resolve; });
+  const load = vi.spyOn(loader, 'loadGlb').mockReturnValue(pending);
+  const ready = vi.fn();
+  try {
+    const first = manager.loadArena('court', 'none');
+    const duplicate = manager.loadArena('court', 'none').then(ready);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(ready).not.toHaveBeenCalled();
+    finish(await field('Court'));
+    await Promise.all([first, duplicate]);
+    expect(ready).toHaveBeenCalledOnce();
+    expect(load).toHaveBeenCalledOnce();
+    expect(scene.getObjectByName('Court')?.parent?.visible).toBe(true);
+  } finally {
+    manager.dispose();
+    loader.dispose();
+  }
+});

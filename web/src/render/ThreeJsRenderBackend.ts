@@ -86,12 +86,11 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   private post: ThreePostPipeline | null = null;
   private quality = copyQuality(DEFAULT_RENDER_QUALITY);
   private pendingArenaKey = '';
-  private arenaLoadInFlight = 0;
+  private arenaLoadInFlight = false;
+  private sceneEpoch = 0;
   private lastArenaQualityKey = '';
   private initialShadowMapBaked = false;
-  private hasRenderedFrame = false;
   private renderedInCurrentTick = false;
-  private contextLost = false;
   private disposed = false;
 
   constructor(options: ThreeJsRenderBackendOptions = {}) {
@@ -112,15 +111,11 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   };
   private readonly handleContextRestored = () => {
     // Do not reuse pre-loss postprocessing targets or report the old frame.
-    this.hasRenderedFrame = false;
     this.deviceLost('WebGL2 context restored');
   };
 
   private deviceLost(message: string): void {
-    if (this.disposed || this.contextLost) return;
-    this.contextLost = true;
-    this.hasRenderedFrame = false;
-    this.presentation.fail(new Error(message));
+    if (!this.disposed) this.presentation.fail(new Error(message));
   }
 
   onDeviceLost(listener: (error: Error) => void): () => void {
@@ -128,10 +123,16 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   }
 
   hasPresentedFrame(): boolean {
-    if (this.disposed || this.contextLost || !this.hasRenderedFrame) return false;
+    if (this.disposed || !this.presentation.hasSubmission) return false;
     const ready = this.presentation.presented(this.webglRenderer?.getContext() as WebGL2RenderingContext | undefined);
     if (ready) this.device.ready();
     return ready;
+  }
+
+  private invalidateFrame(): void {
+    if (!this.presentation.hasSubmission) return;
+    this.presentation.reset(this.webglRenderer?.getContext() as WebGL2RenderingContext | undefined);
+    this.renderedInCurrentTick = false;
   }
 
   async init(canvas: HTMLCanvasElement, quality: RenderQualityConfig): Promise<void> {
@@ -189,26 +190,29 @@ export class ThreeJsRenderBackend implements IRenderBackend {
 
   async loadArena(arenaId: string, venueId: string, onDecode?: ArenaDecodeProgress): Promise<void> {
     if (this.disposed || !this.arenaManager) return;
+    const epoch = ++this.sceneEpoch;
+    this.invalidateFrame();
     this.pendingArenaKey = `${arenaId}|${venueId}`;
-    this.arenaLoadInFlight += 1;
+    this.arenaLoadInFlight = true;
     try {
       await this.arenaManager.loadArena(arenaId, venueId, onDecode);
-      if (this.disposed) return;
+      if (this.disposed || epoch !== this.sceneEpoch) return;
       this.lastArenaQualityKey = '';
       this.prewarmCache.reset();
       this.applyQualityInternal();
     } finally {
-      this.arenaLoadInFlight = Math.max(0, this.arenaLoadInFlight - 1);
+      if (epoch === this.sceneEpoch) this.arenaLoadInFlight = false;
     }
   }
 
   async prewarmSceneAsync(options: ScenePrewarmOptions = {}): Promise<void> {
-    if (this.disposed || this.contextLost || !this.renderer || !this.scene) return;
+    if (this.disposed || this.presentation.lost || this.arenaLoadInFlight || !this.renderer || !this.scene) return;
+    const epoch = ++this.sceneEpoch;
     await prewarmScene({
       renderer: this.renderer, scene: this.scene, mainCamera: this.mainCamera,
-      arena: this.arenaManager, robots: this.robotManager, device: this.device,
+      arena: this.arenaManager, robots: this.robotManager, isWebGpu: this.device.isWebGpu,
       post: this.post, size: this.size, quality: () => this.quality, cache: this.prewarmCache,
-      stale: () => this.disposed || this.contextLost, disposed: () => this.disposed,
+      stale: () => this.disposed || this.presentation.lost || epoch !== this.sceneEpoch,
     }, options);
   }
 
@@ -268,11 +272,22 @@ export class ThreeJsRenderBackend implements IRenderBackend {
   }
 
   resize(width: number, height: number, dpr: number): void {
-    this.size.resize(width, height, dpr, this.quality, this.renderer, this.mainCamera, this.post?.gl);
+    const changed = this.size.resize(width, height, dpr, this.quality, this.renderer, this.mainCamera, this.post?.gl);
+    if (changed) this.invalidateFrame();
   }
 
   render(frame: RenderFrameState): void {
-    if (this.disposed || this.contextLost || !this.renderer || !this.scene || !this.post) return;
+    if (this.disposed || this.presentation.lost || !this.renderer || !this.scene || !this.post) return;
+    if (this.arenaLoadInFlight) return;
+    if (frame.arenaId && `${frame.arenaId}|${frame.venueId}` !== this.pendingArenaKey) {
+      void this.loadArena(frame.arenaId, frame.venueId);
+      return;
+    }
+    // A queue fence for an offscreen pass cannot confirm a visible image.
+    if (this.renderer.getRenderTarget?.()) {
+      this.invalidateFrame();
+      return;
+    }
     const dpr = this.size.changedDpr();
     if (dpr !== null) this.resize(this.size.width, this.size.height, dpr);
 
@@ -288,12 +303,6 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     const previewAimbot = Boolean(q.previewAimbotCamera && frame.industrialCamera);
     const activeImaging = previewAimbot ? q.aimbotImaging : q.mainImaging;
     const exposure = this.applyExposure(activeImaging);
-
-    const desiredArenaKey = `${frame.arenaId}|${frame.venueId}`;
-    if (this.arenaLoadInFlight === 0 && frame.arenaId && desiredArenaKey !== this.pendingArenaKey) {
-      this.pendingArenaKey = desiredArenaKey;
-      void this.loadArena(frame.arenaId, frame.venueId);
-    }
 
     const inspectOverride =
       typeof globalThis !== 'undefined'
@@ -339,14 +348,13 @@ export class ThreeJsRenderBackend implements IRenderBackend {
       this.telemetry.endWork();
     }
 
-    if (!this.hasRenderedFrame) {
+    if (!this.presentation.hasSubmission) {
       this.presentation.submitted(
         this.webglRenderer?.getContext() as WebGL2RenderingContext | undefined,
         this.device.queue,
       );
     }
     this.initialShadowMapBaked = true;
-    this.hasRenderedFrame = true;
     this.renderedInCurrentTick = true;
     this.arenaManager?.notifyFrameRendered();
     queueMicrotask(() => {
@@ -388,16 +396,15 @@ export class ThreeJsRenderBackend implements IRenderBackend {
 
   /** WebGL clears its drawing buffer after presentation. Redraw only when leaving the original draw tick. */
   private snapshotCanvas(): HTMLCanvasElement | null {
-    if (!this.hasRenderedFrame || !this.canvas || !this.post || this.disposed || this.contextLost) return null;
+    if (!this.canvas || !this.post || this.renderer?.getRenderTarget?.()) return null;
     if (this.canvas.width <= 0 || this.canvas.height <= 0) return null;
-    if (!this.renderedInCurrentTick) {
-      try {
-        this.post.redraw();
-      } catch {
-        return null;
-      }
+    try {
+      if (!this.hasPresentedFrame()) return null;
+      if (!this.renderedInCurrentTick) this.post.redraw();
+      return this.canvas;
+    } catch {
+      return null;
     }
-    return this.canvas;
   }
 
   drawLastFrameToCanvas(target: HTMLCanvasElement): boolean {
@@ -459,7 +466,6 @@ export class ThreeJsRenderBackend implements IRenderBackend {
     this.device.dispose();
     this.loader.dispose();
     this.prewarmCache.reset();
-    this.hasRenderedFrame = false;
     this.renderedInCurrentTick = false;
     this.robotManager = null;
     this.arenaManager = null;

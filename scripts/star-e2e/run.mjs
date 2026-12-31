@@ -9,9 +9,18 @@ import { startBroker } from './broker.mjs';
 import { launch } from './chrome.mjs';
 import { open } from './room.mjs';
 import { scenarios } from './scenarios.mjs';
+import { maps } from './maps.mjs';
 
+// The map stress cases require a real WebGPU swap chain. Request them explicitly
+// with `node scripts/star-e2e/run.mjs soloMaps roomMaps trioMaps` on a GPU host.
+const available = {
+  ...scenarios,
+  soloMaps: { count: 1, check: maps },
+  roomMaps: { count: 2, check: maps },
+  trioMaps: { count: 3, check: maps },
+};
 const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(scenarios);
-for (const name of names) assert.ok(Object.hasOwn(scenarios, name), 'Unknown test ' + name);
+for (const name of names) assert.ok(Object.hasOwn(available, name), 'Unknown test ' + name);
 const webDir = resolve('build/web');
 assert.ok(existsSync(join(webDir, 'index.html')), 'Missing build/web. Build the production web app first.');
 mkdirSync('tmp/star', { recursive: true });
@@ -94,5 +103,5 @@ async function run(name, { count, check }) {
   if (!result.ok) process.exitCode = 1;
 }
 
-for (const name of names) await run(name, scenarios[name]);
+for (const name of names) await run(name, available[name]);
 console.log('[L2] report', join(output, 'report.json'));

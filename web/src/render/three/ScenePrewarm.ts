@@ -4,9 +4,11 @@ import { waitForSceneInitialHdrReady } from '../ArenaEnvironmentAndLighting';
 import type { ArenaSceneManager } from '../ArenaSceneManager';
 import type { RobotVisualRigManager } from '../RobotVisualRig';
 import { pendingWebGlMaps } from '../WebGlPostPipeline';
-import { compileScenePass, scenePassTarget, waitAnimationFrame } from './SceneCompilation';
+import {
+  compileScenePass, compileWebGpuScene, scenePassTarget, waitAnimationFrame, type BatchScope,
+} from './SceneCompilation';
 import type { PrewarmBatch, ScenePrewarmCache } from './ScenePrewarmCache';
-import type { ThreeDevice, ThreeScene } from './ThreeDevice';
+import type { ThreeScene } from './ThreeDevice';
 import type { ThreePostPipeline } from './ThreePostPipeline';
 import { positionCamera, type ViewportSize } from './ViewportSettings';
 
@@ -21,60 +23,85 @@ export interface ScenePrewarmOptions {
 interface ScenePreparation extends ThreeScene {
   arena: ArenaSceneManager | null;
   robots: RobotVisualRigManager | null;
-  device: ThreeDevice;
+  isWebGpu: boolean;
   size: ViewportSize;
   quality: () => RenderQualityConfig;
-  post: ThreePostPipeline | null;
+  post: Pick<ThreePostPipeline, 'pending' | 'gpu' | 'gl'> | null;
   cache: ScenePrewarmCache;
   stale: () => boolean;
-  disposed: () => boolean;
 }
 
-function finish(post: ThreePostPipeline | null, { onStage }: ScenePrewarmOptions): void {
+function finish({ post, stale }: ScenePreparation, { onStage }: ScenePrewarmOptions): void {
   // compileAsync omits fullscreen passes. Touch the active post pipeline once.
   if (post?.gpu) {
     onStage?.(0.96, '预热后处理管线', 'WebGPU');
-    post.gpu.postProcessing.render();
+    if (!stale()) post.gpu.postProcessing.render();
   } else if (post?.gl) {
     onStage?.(0.96, '预热后处理管线', 'WebGL2');
-    post.gl.render();
+    if (!stale()) post.gl.render();
   }
-  onStage?.(1, '渲染管线预热完成', '渲染管线已就绪');
+  if (!stale()) onStage?.(1, '渲染管线预热完成', '渲染管线已就绪');
 }
 
-/** Preserve light visibility while compiling one mesh batch, including hidden projectile pools. */
-function showBatch(
-  batch: PrewarmBatch, visibility: Map<THREE.Object3D, boolean>, culled: THREE.Object3D[],
-): void {
-  for (const node of visibility.keys()) node.visible = false;
-  for (const node of batch.nodes) {
-    node.visible = true;
-    node.traverse(obj => {
-      if (((obj as THREE.Mesh).isMesh || (obj as THREE.Sprite).isSprite) && obj.frustumCulled) {
-        culled.push(obj);
-        obj.frustumCulled = false;
+/**
+ * Scope visibility to each synchronous traversal. Per-mesh compilation revisits this
+ * scope after each yield and must preserve any live changes made between slices.
+ */
+function selectBatch(batch: PrewarmBatch, roots: Set<THREE.Object3D>, sliced: boolean): BatchScope {
+  const selected = new Set(batch.nodes);
+  return operation => {
+    const visibility = new Map<THREE.Object3D, boolean>();
+    const culled: THREE.Object3D[] = [];
+    try {
+      for (const node of roots) {
+        const visible = selected.has(node);
+        if (visible === node.visible) continue;
+        visibility.set(node, node.visible);
+        node.visible = visible;
       }
-    });
-  }
-}
-
-function restoreVisibility(visibility: Map<THREE.Object3D, boolean>): void {
-  for (const [node, visible] of visibility) node.visible = visible;
+      // Sliced compilation already disables culling on the selected mesh only.
+      if (!sliced) {
+        for (const node of batch.nodes) {
+          node.traverse(obj => {
+            if (((obj as THREE.Mesh).isMesh || (obj as THREE.Sprite).isSprite) && obj.frustumCulled) {
+              culled.push(obj);
+              obj.frustumCulled = false;
+            }
+          });
+        }
+      }
+      return operation();
+    } finally {
+      for (const obj of culled) obj.frustumCulled = true;
+      for (const [node, visible] of visibility) node.visible = visible;
+    }
+  };
 }
 
 /** WebGL compiles invisible objects too. Limit geometry to this subset and use the scene for lighting. */
 async function compileWebGlBatch(
-  view: ScenePreparation, gl: THREE.WebGLRenderer, batch: PrewarmBatch,
-  uploaded: Set<THREE.Texture>, nextBatch: () => Promise<void>,
+  view: ScenePreparation, batch: PrewarmBatch,
+  inBatch: BatchScope, uploaded: Set<THREE.Texture>, nextBatch: () => Promise<void>,
 ): Promise<void> {
   const subset = new THREE.Group();
   subset.children = batch.nodes;
-  await view.renderer.compileAsync!(subset, view.mainCamera, view.scene);
+  const { renderer } = view;
+  // The default framebuffer compiles a different sRGB + ACES variant from RenderPass.
+  const target = view.post?.gl?.sceneTarget;
+  await inBatch(() => {
+    const previous = renderer.getRenderTarget?.() ?? null;
+    try {
+      if (target) renderer.setRenderTarget?.(target);
+      return renderer.compileAsync!(subset, view.mainCamera, view.scene);
+    } finally {
+      if (target) renderer.setRenderTarget?.(previous);
+    }
+  });
   if (view.stale()) return;
   // Linking does not upload textures. Avoid deferring every upload to the first visible draw.
   let start = performance.now();
-  for (const texture of pendingWebGlMaps(subset, uploaded)) {
-    gl.initTexture(texture);
+  for (const texture of inBatch(() => pendingWebGlMaps(subset, uploaded))) {
+    renderer.initTexture(texture);
     uploaded.add(texture);
     if (performance.now() - start >= 8) {
       await nextBatch();
@@ -86,7 +113,7 @@ async function compileWebGlBatch(
 
 /** Compile in the same linear HDR target, sample layout and lighting environment as live rendering. */
 export async function prewarmScene(view: ScenePreparation, options: ScenePrewarmOptions): Promise<void> {
-  const { renderer, scene, mainCamera, arena, robots, device, post, size, quality, stale } = view;
+  const { renderer, scene, mainCamera, arena, robots, isWebGpu, post, size, quality, stale } = view;
   const compileAsync = renderer.compileAsync;
   const nextBatch = options.yieldForBudget ?? waitAnimationFrame;
   await waitForSceneInitialHdrReady(scene, options.coldBoot ? 800 : undefined);
@@ -106,60 +133,38 @@ export async function prewarmScene(view: ScenePreparation, options: ScenePrewarm
   scene.updateMatrixWorld(true);
   mainCamera.updateMatrixWorld(true);
 
-  const plan = view.cache.plan(scene, arena, device.isWebGpu, Boolean(post?.gpu?.msaaEnabled));
+  const plan = view.cache.plan(scene, arena, isWebGpu, Boolean(post?.gpu?.msaaEnabled));
   if (!compileAsync || !plan.batches.length) {
     if (options.yieldForBudget) await nextBatch();
-    if (!stale()) finish(post, options);
+    if (!stale()) finish(view, options);
     return;
   }
 
-  const gpuPass = device.isWebGpu && post?.gpu ? scenePassTarget(post.gpu, size, quality()) : null;
-  // WebGL's default framebuffer has a different sRGB + ACES variant from RenderPass.
-  const glTarget = options.yieldForBudget && device.webgl ? post?.gl?.sceneTarget : null;
-  const target = gpuPass?.target ?? glTarget;
-  const visibility = new Map<THREE.Object3D, boolean>();
-  for (const node of plan.skipped) visibility.set(node, node.visible);
+  const gpu = isWebGpu ? post?.gpu : null;
+  const sliced = Boolean(gpu && options.yieldForBudget);
+  const gpuPass = gpu && !sliced ? scenePassTarget(gpu, size, quality()) : null;
+  const roots = new Set(plan.skipped);
   for (const batch of plan.batches) {
-    for (const node of batch.nodes) visibility.set(node, node.visible);
+    for (const node of batch.nodes) roots.add(node);
   }
 
   try {
     await nextBatch();
     for (const [index, batch] of plan.batches.entries()) {
       if (stale()) return;
-      const previousTarget = renderer.getRenderTarget?.() ?? null;
-      const previousMrt = renderer.getMRT?.() ?? null;
-      const { toneMapping, outputColorSpace } = renderer;
-      const culled: THREE.Object3D[] = [];
+      const inBatch = selectBatch(batch, roots, sliced);
       try {
-        showBatch(batch, visibility, culled);
-        if (gpuPass) {
-          renderer.setRenderTarget?.(gpuPass.target);
-          renderer.setMRT?.(gpuPass.mrt);
-          renderer.toneMapping = THREE.NoToneMapping;
-          renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-        }
-        if (options.yieldForBudget && post?.gpu && target) {
-          await compileScenePass(view, size, post.gpu, size.pixelRatio(quality()), stale);
-        } else if (options.yieldForBudget && device.webgl) {
-          if (target) renderer.setRenderTarget?.(target);
-          await compileWebGlBatch(view, device.webgl, batch, uploaded, nextBatch);
+        if (sliced && gpu) {
+          await compileScenePass(view, size, gpu, size.pixelRatio(quality()), stale, inBatch);
+        } else if (options.yieldForBudget && !isWebGpu) {
+          await compileWebGlBatch(view, batch, inBatch, uploaded, nextBatch);
         } else {
-          await compileAsync.call(renderer, scene, mainCamera);
+          await inBatch(() => gpuPass
+            ? compileWebGpuScene(view, gpuPass)
+            : compileAsync.call(renderer, scene, mainCamera));
         }
       } catch {
         // A driver that cannot precompile a batch can still compile on its first draw.
-      } finally {
-        if (!view.disposed()) {
-          if (target) renderer.setRenderTarget?.(previousTarget);
-          if (gpuPass) {
-            renderer.setMRT?.(previousMrt);
-            renderer.toneMapping = toneMapping;
-            renderer.outputColorSpace = outputColorSpace;
-          }
-        }
-        for (const obj of culled) obj.frustumCulled = true;
-        restoreVisibility(visibility);
       }
       if (stale()) return;
       options.onStage?.((index + 1) / (plan.batches.length + 2), batch.label, batch.file);
@@ -169,8 +174,7 @@ export async function prewarmScene(view: ScenePreparation, options: ScenePrewarm
   } catch {
     // A viewport switch may cancel its budget callback between batches.
   } finally {
-    restoreVisibility(visibility);
     if (gpuPass?.owned) gpuPass.target.dispose();
   }
-  if (!stale()) finish(post, options);
+  if (!stale()) finish(view, options);
 }
