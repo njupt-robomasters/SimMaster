@@ -58,7 +58,7 @@
 3. **测试静默、静音、预览服与本地预跑 CI**
    - `SimMaster web` 默认预览端口 `http://localhost:8080`（被占顺延 `8081..8089`，支持 `--port` / `--lan`）。
    - 开发服、Vite 与所有自动化测试/E2E/抓图/基准一律走 **随机端口 `0`、`--headless=new` / `--no-activate` 静默后台、`--mute-audio` / `--mute` 静音、`127.0.0.1` 回环与独立 `tmp/` 目录**，严禁前台弹窗抢焦点或触发 Windows 防火墙弹窗；绝不覆盖用户 `settings.json` 与身份私钥。
-   - 推送前可运行 `.\SimMaster.ps1 ci` 或 `./SimMaster.sh ci`（按需 `--with-render`）复查本机测试。普通分支推送不自动构建。面向 `master` 的 PR 由 `CI Gate` 汇总所选任务。按路径和打包依赖选中后，Web 只构建一次，引擎和渲染器按平台各构建一次，预览与打包复用已验产物。合入的 Git 树与同仓 PR 一致且验收记录有效时跳过重复打包。详见[构建与发布流程](../../ARCHITECTURE-MAP.md)。
+   - 推送前可运行 `.\SimMaster.ps1 ci` 或 `./SimMaster.sh ci`（按需 `--with-render`）复查本机测试。普通分支推送不自动构建。面向 `master` 或 `refactor/**` 基线的 PR 由 `CI Gate` 汇总所选任务。按路径和打包依赖选中后，Web 只构建一次，引擎和渲染器按平台各构建一次，预览与打包复用已验产物。合入的 Git 树与同仓 PR 一致且验收记录有效时跳过重复打包。详见[构建与发布流程](../../ARCHITECTURE-MAP.md)。
 
 ---
 

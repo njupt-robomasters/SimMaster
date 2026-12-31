@@ -24,7 +24,7 @@
 
 ## CI 与发布
 - `ci-path-filter.mjs` 用 Git 差异分域，再计算构建依赖。PR 对比合并基点到分支头，master 对比推送前后。文档跳过构建，单改 Web 仅跑 Web 门禁，合入及同仓 PR 复用产物更新 Pages。
-- `ci.yml` 仅响应面向 master 的 PR、master 推送及手动验证，汇总门禁为 `CI Gate`。同仓 PR 按路径或本次修订已有的 `package-preview` 标签打包，评论原地更新。
+- `ci.yml` 响应面向 master 和 refactor/** 基线的 PR、master 推送及手动验证，汇总门禁为 `CI Gate`。同仓 PR 按路径或本次修订已有的 `package-preview` 标签打包，评论原地更新。
 - `_build-web.yml` 共享版本戳与 Web 产物。`_build-native.yml` 每个 RID 在同一 runner 上构建、测试和打包。master 与成功 PR 已验收的 Git 树相同时跳过重复打包。
 - `ci/linux-render.mjs` 用 readelf、ldd、Mesa 软件 ICD 校验 Linux 产物与 Vulkan 失败提示。`ci/verify-packages.py` 核对 ZIP 结构、权限、版本与已测试文件。
 - `release.yml` 只接收 `v*` 标签，独立构建全部平台。发布前核对 Web 与三平台桌面、引擎、QEMU 源码共 10 份 ZIP 并生成 `SHA256SUMS.txt`。

@@ -18,7 +18,7 @@ test('one PR workflow, no branch push except master, independent clean v* releas
   const triggeredBy = pattern => Object.keys(workflows).filter(file => pattern.test(workflows[file]));
   assert.deepEqual(triggeredBy(/^  pull_request(?:_target)?:/m), ['ci.yml']);
   assert.deepEqual(triggeredBy(/^  push:/m), ['ci.yml', 'release.yml']);
-  assert.match(ci, /^  push:\n    branches: \[master\]\n  pull_request:\n    branches: \[master\]/m);
+  assert.match(ci, /^  push:\n    branches: \[master\]\n  pull_request:\n    branches: \[master, 'refactor\/\*\*'\]$/m);
   assert.match(ci, /^  workflow_dispatch:/m);
   assert.match(release, /^  push:\n    tags:\n      - 'v\*'/m);
   assert.match(release, /\n      clean: true/);
