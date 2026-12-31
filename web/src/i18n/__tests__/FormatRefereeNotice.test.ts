@@ -339,7 +339,7 @@ describe('pushToast dedupeKey coalescing & RuntimeCommandRegistrar referee integ
 
     // 3. Scoreboard inline edit emits single exact Blue info toast (zero duplicate, never Red for Red team)
     useAppStore.getState().clearToasts();
-    (cmds.editScoreboardField as unknown as (t: string, v: number) => void)?.('red-gold', 600);
+    cmds.editScoreboardField?.('red-gold', 600);
     toasts = useAppStore.getState().toastNotifications;
     expect(toasts).toHaveLength(1);
     expect(toasts[0].kind).toBe('info');

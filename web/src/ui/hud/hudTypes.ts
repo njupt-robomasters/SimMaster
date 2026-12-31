@@ -8,6 +8,7 @@ import type {
   PeerConnectionPath,
   PlayerActionKind,
   RenderStats,
+  ScoreboardEditTarget,
   SimPerformanceStats,
   TeamSide,
 } from '@/contracts';
@@ -121,18 +122,7 @@ export interface OfficialBuffDisplayItem {
   sustained?: boolean;
 }
 
-export type ScoreboardEditTarget =
-  | 'red-score'
-  | 'blue-score'
-  | 'rounds'
-  | 'red-gold'
-  | 'blue-gold'
-  | 'red-base-hp'
-  | 'blue-base-hp'
-  | 'red-outpost-hp'
-  | 'blue-outpost-hp'
-  | 'red-control'
-  | 'blue-control';
+export type { ScoreboardEditTarget } from '@/contracts';
 
 export interface ControlZoneDisplayItem {
   id: number; // 0=RedHighGround, 1=BlueHighGround, 2=CenterControlZone

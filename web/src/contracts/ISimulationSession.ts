@@ -6,6 +6,19 @@ export type VenueId = 'default_studio' | 'none';
 export type TeamSide = 'red' | 'blue' | 'spectator';
 export type ControlSource = 'direct' | 'mcu';
 
+export type ScoreboardEditTarget =
+  | 'red-score'
+  | 'blue-score'
+  | 'rounds'
+  | 'red-gold'
+  | 'blue-gold'
+  | 'red-base-hp'
+  | 'blue-base-hp'
+  | 'red-outpost-hp'
+  | 'blue-outpost-hp'
+  | 'red-control'
+  | 'blue-control';
+
 export const enum MatchStage {
   NotStarted = 0,
   Preparation = 1,

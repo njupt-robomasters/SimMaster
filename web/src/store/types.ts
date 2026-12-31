@@ -14,6 +14,7 @@ import type {
   RenderPropState,
   RenderQualityConfig,
   RoomDirectoryEntry,
+  ScoreboardEditTarget,
   SensorsBridgeStatus,
   TeamSide,
   VenueId,
@@ -287,7 +288,7 @@ export interface AppCommandBus {
   applyPropOverride?: (patch: Partial<RenderPropState>) => void;
   locatePropCamera?: (prop: string, team: 'red' | 'blue') => void;
   launchDartTest?: (team: 'red' | 'blue', target: string) => void;
-  editScoreboardField?: (field: string, team: 'red' | 'blue' | 'neutral', value: number) => void;
+  editScoreboardField?: (target: ScoreboardEditTarget, value: number, extra?: number) => void;
   switchPlayerRobot?: (config: {
     team: TeamSide;
     robotId: number;
