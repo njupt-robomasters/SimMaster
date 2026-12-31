@@ -68,14 +68,33 @@ function refereeCapture() {
   };
 }
 
+const arena = { arenaId: 'lab_flat', profileId: 'wheel_leg', robotId: 3 };
+const remoteFrame = {
+  robots: [{ robotId: 103, position: { x: 4, y: 0, z: 0.25 }, orientation: { x: 0, y: 0, z: 0, w: 1 } }],
+};
+
+async function verifyArenaReset(client) {
+  // Even with an identical seat, an explicit new match must discard old collision proxies.
+  client.send('sim.remotePoses', remoteFrame);
+  await client.call('sim.startArena', arena, 'engine.statePush');
+  const restarted = await client.call('mcu.startHil', {
+    ...arena, backend: 'qemu', gdbEnabled: false,
+  }, 'mcu.hilStatus', 30000);
+  assert.ok(restarted.running, restarted.error);
+  assert.equal(restarted.activeRemoteCount, 0, 'A previous match leaked a collision proxy');
+  assert.equal((await client.call('mcu.stopHil', {}, 'mcu.hilStatus')).running, false);
+  console.log('OK  remote collision proxy retained on MCU attach and removed on new match');
+}
+
 async function verifyHil(client, debug) {
-  const arena = { arenaId: 'lab_flat', profileId: 'wheel_leg', robotId: 3 };
   const selected = await client.call('sim.startArena', arena, 'engine.statePush');
   assert.deepEqual(selected.mcuBoards, [], 'Selecting the body must not load its controller');
   client.send('sim.refereeSync', {
     ...arena, resetSequence: 9, stage: 0, redFortressAmmo: 103,
     redWarning: { level: 1, offendingRobotId: 0, count: 2 }, redDartWindowSeconds: 1.01, redDartInfo: 0xff26,
   });
+  // The host can send the first proxy frame while this seat is still in direct control.
+  client.send('sim.remotePoses', remoteFrame);
   client.send('mcu.scopeSubscribe', { enabled: true });
   const referee = refereeCapture();
   const status = await client.call('mcu.startHil', {
@@ -84,6 +103,7 @@ async function verifyHil(client, debug) {
   }, 'mcu.hilStatus', 30000);
   assert.ok(status.running, status.error ?? JSON.stringify(status));
   assert.equal(status.backend, 'qemu');
+  assert.equal(status.activeRemoteCount, 1, 'Attaching a controller dropped the initial remote collision proxy');
   assert.equal(status.poseShm?.version, 1);
   assert.ok(status.poseShm.joints.length > 0);
   assert.deepEqual(status.boards.map(b => b.boardId).sort(), ['down', 'up']);
@@ -234,6 +254,7 @@ try {
     const stopped = await client.call('mcu.stopHil', {}, 'mcu.hilStatus');
     assert.equal(stopped.running, false);
     assert.deepEqual(stopped.boards, []);
+    await verifyArenaReset(client);
     if (!process.argv.includes('--hil-only')) await verifyLidar(client, false);
   }
   if (process.platform !== 'darwin' && !process.argv.includes('--hil-only')) await verifyCameras(client);

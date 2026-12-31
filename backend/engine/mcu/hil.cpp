@@ -33,9 +33,13 @@ void Hil::bind(const fs::path &assets, const string &arenaId, const string &prof
     stop();
     boards = std::move(next);
     if (boards.empty() || profileId != profile || boundRoot != assets) debugBoard.clear();
+    fault.clear();
+    // Attaching boards to the current body is not a new arena. Keep the host's
+    // queued prop and collision frames until start() builds their physics world.
+    if (!ecu.is_null() && boundRoot == assets && arena == arenaId && profile == profileId && robot == robotId) return;
     boundRoot = assets;
     arena = arenaId; profile = profileId; robot = robotId;
-    fault.clear(); props = remote = Json::object();
+    props = remote = Json::object();
     std::lock_guard inLock(inputGate);
     pending.props = pending.remote = Json::object();
     pending.hasProps = pending.hasRemote = false;
