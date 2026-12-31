@@ -1,19 +1,98 @@
-import { normalizeDisplayName } from '@/identity/identityBackup';
-import { getDefaultLobbyRulesForMode, type ArenaId, type LobbyRules, type MatchStartingFormations,
+import { getDefaultLobbyRulesForMode, type DataChannelIndex, type ArenaId, type LobbyRules, type MatchStartingFormations,
   type RoomMemberView, type VenueId } from '@/contracts';
+import { normalizeDisplayName } from '@/identity/identityBackup';
+import { offlineLogger } from '@/logging';
 import { defaultSeatProfile } from '@/sim/seatVehicles';
-import { MembershipEndCode, RoomCommandKind as Cmd, SeatRejectCode, type PlayerActionReqMsg, type PropPoseStateMsg,
-  type RobotParametersStateMsg, type RoomCommandMsg, type UpdateConfigMsg } from '../ProtoCodec';
+import type { IRoomTransport, PendingPeer } from '../IRoomTransport';
+import { HOST_LOST_MS } from '../netConstants';
+import { encodeEnvelope, JoinRejectCode as Reject, type JoinMsg, MembershipEndCode, RoomCommandKind as Cmd, SeatRejectCode,
+  type PlayerActionReqMsg, type PropPoseStateMsg, type RobotParametersStateMsg, type RoomCommandMsg, type UpdateConfigMsg } from '../ProtoCodec';
 import { arenaIdToFormat, arenaIdToWireMapId, decodeWireMapIdDefaultZero, encodeRefereeCommandAction,
   isRobotSeatAvailableInArena, isValidVenueId } from '../sync/ArenaMapCodec';
 import { MultiplayerStateSync } from './multiplayerStateSync';
-import { mergeFormations, sanitizeLobbyRules } from './RoomMembership';
-import { passwordHash } from './join';
+import { participant, mergeFormations, sanitizeLobbyRules } from './RoomMembership';
+import { passwordHash, validateJoin } from './join';
 
 /** Every guest action is an intent. Only the current host can commit a roster or rules change. */
 export abstract class RoomActions extends MultiplayerStateSync {
   protected pwdHash = '';
-  protected abstract dropPeer(uid: string): void;
+  protected wire?: IRoomTransport;
+  protected sid = '';
+  protected readonly clock = this.options.nowFn ?? (() => performance.now());
+  private readonly lastTx = new Map<string, number>();
+  private returnSid?: string;
+  protected reclaim = false;
+  protected closed = false;
+
+  protected resetPeers() {
+    this.peerSid.clear();
+    this.rx.clear();
+    this.lastTx.clear();
+    this.returnSid = undefined;
+    this.reclaim = false;
+    this.closed = false;
+  }
+
+  getAuthorityFence() {
+    const { epoch, metaRevision, arenaEpoch } = this.snapshot;
+    return { authorityEpoch: epoch, metaRevision, arenaEpoch };
+  }
+
+  protected maintainLinks(wire: IRoomTransport, now: number, lastHostRx: number | null) {
+    const idle = this.getConnectedPeerIds().filter(uid => now - (this.lastTx.get(uid) ?? -Infinity) >= HOST_LOST_MS / 6);
+    if (idle.length) this.send({ roomCommand: { kind: Cmd.HEARTBEAT } }, idle);
+    this.refreshLinks(wire, now, lastHostRx);
+    const { isHost, ownerUid } = this.snapshot;
+    if (isHost && ownerUid && this.returnSid && this.returnSid === this.peerSid.get(ownerUid)) this.returnHost(ownerUid);
+  }
+
+  getResumeInfo() {
+    const { roomCode, status } = this.snapshot;
+    return this.wire && roomCode && (status === 'hosting' || status === 'connected') ? { roomCode, pwdHash: this.pwdHash } : null;
+  }
+
+  protected admit(uid: string, salt: string, pending: PendingPeer, join?: JoinMsg) {
+    const s = this.snapshot;
+    const old = this.member(uid);
+    const code = join && s.isHost ? validateJoin(join, uid, this.sid, salt, {
+      code: s.roomCode!, pwdHash: this.pwdHash, allow: s.allowJoin || !!old || s.ownerUid === uid, kicked: this.roster.kicked.has(uid),
+    }) : Reject.INVALID_IDENTITY;
+    if (code || !join) {
+      const reason = Object.entries(Reject).find(([, value]) => value === code)?.[0];
+      offlineLogger.warn('NET', 'JOIN rejected', { reason });
+      return pending.reject(encodeEnvelope({ joinRejected: { code } }));
+    }
+    if (old && this.peerSid.get(uid) !== salt) this.send({ membershipEnded: { code: MembershipEndCode.SESSION_REPLACED } }, [uid]);
+    if (!pending.accept()) return;
+    offlineLogger.info('NET', 'JOIN accepted', { epoch: s.epoch, returning: !!old });
+    this.peerSid.set(uid, salt);
+    if (uid === s.ownerUid) this.returnSid = undefined;
+    this.rx.set(uid, this.clock());
+    const m = { ...old ?? participant(uid, join.name, ++this.roster.joinSeq), displayName: join.name, isOnline: true };
+    if (m.robotId) this.remoteSync.resetPilotClock(m.robotId);
+    this.presence.verified(m);
+    this.commit({ members: old ? s.members.map(x => x === old ? m : x) : [...s.members, m] }, uid);
+    this.welcome(uid);
+    return true;
+  }
+
+  protected welcome(uid: string) {
+    this.send({ welcome: { epoch: this.snapshot.epoch, roomMeta: this.meta(),
+      matchTick: this.tick ?? undefined, props: this.snapshot.propStates } }, [uid]);
+  }
+
+  protected sendRawChannelBytes(ch: DataChannelIndex, bytes: Uint8Array, uid: string) {
+    if (!this.wire?.send(uid, ch, bytes)) return false;
+    this.lastTx.set(uid, this.clock());
+    return true;
+  }
+  private dropPeer(uid: string) {
+    this.lastTx.delete(uid);
+    this.rx.delete(uid);
+    this.peerSid.delete(uid);
+    this.wire?.disconnectPeer(uid);
+  }
+  getConnectedPeerIds() { return [...this.peerSid.keys()].filter(uid => this.wire?.getPeerLink(uid).open); }
 
   private isAdmin() { return this.snapshot.isHost || !!this.member()?.isAdmin; }
 
@@ -131,7 +210,6 @@ export abstract class RoomActions extends MultiplayerStateSync {
     let patch: Partial<RoomMemberView>;
     switch (cmd.kind) {
       case Cmd.LEAVE: this.remove(uid); return true;
-      case Cmd.RECLAIM_HOST: return uid === ownerUid && this.transferHost(uid, false);
       case Cmd.KICK_MEMBER:
         if (!target || target.uid === uid || target.uid === hostUid || target.uid === ownerUid ||
           (uid !== hostUid && (!sender.isAdmin || target.isAdmin))) return false;
@@ -178,12 +256,13 @@ export abstract class RoomActions extends MultiplayerStateSync {
     return this.snapshot.isHost && this.command({ kind: Cmd.SET_ADMIN, targetUid, flag });
   }
   revokeAllAdmins() { return this.snapshot.isHost && this.command({ kind: Cmd.REVOKE_ADMINS }); }
+  protected returnHost(uid: string) {
+    // Freeze and roster refresh can both delay handback. Only the requesting session may receive it.
+    this.returnSid = this.transferHost(uid, false) ? undefined : this.peerSid.get(uid);
+  }
   transferHost(uid: string, permanent = true) {
     if (!this.snapshot.isHost || !this.member(uid)?.isOnline || uid === this.getSelfPeerId()) return false;
     return this.sendEnvelope({ roomCommand: { kind: Cmd.TRANSFER_HOST, targetUid: uid, flag: permanent } }, uid);
-  }
-  requestOriginalHostReturn() {
-    return !this.snapshot.isHost && this.snapshot.ownerUid === this.getSelfPeerId() && this.command({ kind: Cmd.RECLAIM_HOST });
   }
   kickMember(targetUid: string) {
     const target = this.member(targetUid);

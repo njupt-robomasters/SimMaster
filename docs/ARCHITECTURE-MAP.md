@@ -31,9 +31,9 @@ markmap:
 - **跨网联机与身份 (`src/net/`, `src/identity/`)**
   - 无账号 Ed25519 PKCS#8 身份（`.pem` 头部校验 + 公钥派生 12 位 UID）
   - `UnifiedMultiplayerManager` 仅依赖 [ILobbyDirectory](../web/src/net/ILobbyDirectory.ts) 和 [IRoomTransport](../web/src/net/IRoomTransport.ts)，预留 Steam 大厅和 SDR 实现
-  - `DumbMqttBus` 并行发布，逐节点验 SUBACK。目录 `MqttLobbyDirectory` 与房内信令共三条话题，按版本路径隔离
-  - `StarRtcTransport.ts` 实现星型连接，客机只连房主。原生 ICE 优先直连，`TurnCredentialResolver` 后台预取 Cloudflare Realtime 临时凭证
-  - `SimpleRoomCore` 按代次和已验顺位交接。断流、全信令丢失、建连三个超时统一在 [netConstants.ts](../web/src/net/netConstants.ts)
+  - `DumbMqttBus` 并行发布，逐节点验 SUBACK、独立退避重连。目录 `MqttLobbyDirectory` 与房内信令共三条话题，按版本路径隔离
+  - `StarRtcTransport.ts` 实现星型连接，客机只连房主。`TurnCredentialResolver` 与大厅共享官方 TURN 预取，冷启动建连最多等 2 秒。原生 ICE 优先直连
+  - `SimpleRoomCore` 按代次和已验顺位交接。管理器排除本机卡顿与入场加载，原房主恢复同步并进场后自动收回。断流、全信令丢失、建连三个超时统一在 [netConstants.ts](../web/src/net/netConstants.ts)
   - `MultiplayerSessionBridge` 同步四通道。Ch0 位姿 30 Hz、关节 10 Hz，Ch1 裁判 2/10 Hz，Ch2 开火命中去重，Ch3 单往返入房、房管与电控自绘
   - 房主负责比赛和 BGM 时钟，客机平滑校正能量机关相位。本机慢只影响本车
 - **HUD 与交互 (`src/ui/`, `src/input/`, `src/audio/`)**

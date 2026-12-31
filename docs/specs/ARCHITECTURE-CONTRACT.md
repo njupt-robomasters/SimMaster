@@ -19,7 +19,7 @@
 | 接口 | 契约 | 当前实现 | 预留实现 |
 | --- | --- | --- | --- |
 | [ILobbyDirectory](../../web/src/net/ILobbyDirectory.ts) | `startDiscovery(onRooms)`、`refreshNow()`、`publishRoom(entry \| null)`、`stop()` | `MqttLobbyDirectory` | `SteamLobbyDirectory` 对接 `ISteamMatchmaking` |
-| [IRoomTransport](../../web/src/net/IRoomTransport.ts) | `selfId`、`send(uid, ch, bytes)`、`disconnectPeer(uid)`、`getPeerLink(uid)`、`announceHost(epoch, ownerUid)`、`queryHost()`、`close()` | `WebRtcMqttTransport` | `SteamRoomTransport` 对接 `ISteamNetworkingSockets` SDR |
+| [IRoomTransport](../../web/src/net/IRoomTransport.ts) | `selfId`、`send(uid, ch, bytes)`、`disconnectPeer(uid)`、`getPeerLink(uid)`、`announceHost(epoch, ownerUid)`、`queryHost()`、`retryHost()`、`retrySignal()`、`close()` | `WebRtcMqttTransport` | `SteamRoomTransport` 对接 `ISteamNetworkingSockets` SDR |
 
 链路信息只含 `open`、`path` 和 `rttMs`。路径取值为 `lan`、`direct`、`relay`、`steam-sdr`、`connecting`。WebRTC 仅从 `getStats()` 的 `selectedCandidatePairId` 查两端候选与 `currentRoundTripTime × 1000`。统计采样不能刷新收包时间。
 
@@ -32,6 +32,8 @@
 | `simmaster/v1/room/<version>/<roomCode>` | 下表五种明文 JSON 信令 |
 
 所有已订阅的 MQTT 节点并行发布。仅收到与本次订阅匹配的真实 SUBACK（`0x90` 且无 `0x80`）才就绪。按信令 `id` 去重。房号为六位数字，版本取联机协议版本，与展示用提交哈希无关。先验路径再读负载，异版负载解密、解析均为零字节。
+
+MQTT Keep Alive 为 12 秒。就绪后静默 1.5 秒发一次 `PINGREQ`，满 3 秒按半开连接处理，计入已过静默。若本机轮询长停，恢复时先探活并留出回包时间。节点各自按 0.5、1、2、4 秒退避，封顶 4 秒，就绪、网络恢复或手动重试时清零。
 
 公开房间在收到查询、目录变化时立即发布，并每 3 秒重发。目录按路径合并，收到同版空负载立即撤下对应房间，定期清理超过 `CONNECT_TIMEOUT_MS` 未更新的条目。
 
@@ -46,10 +48,12 @@
 | `who` | 无 | 客机查询房主 |
 | `host` | `epoch, ownerUid` | 房主每 3 秒、收到查询或接任时广播 |
 | `offer` | `to, epoch, sdp` | 仅客机发给房主。3 秒未收到应答，重发同一 SDP，不升代、不打断现有协商 |
-| `answer` | `to, epoch, sdp` | 仅房主应答客机 |
-| `ice` | `to, epoch, candidates` | 两端边收集边发，完成后再补整批一次 |
+| `answer` | `to, epoch, sdp` | 仅房主应答客机，收到重复 `offer` 时重发原应答 |
+| `ice` | `to, epoch, candidates` | 两端边收集边发。收集完成或重发 `offer`、`answer` 时补发已收集的全部候选，空批跳过 |
 
-每台客机只连房主。双方立即用 STUN 和当前可用的官方 TURN 一起建连，`iceTransportPolicy: 'all'`。原生 ICE 优先选直连，必要时落到中继。大厅后台预取官方 `POST /api/turn-credentials`，Web 同源，桌面默认源 `https://simmaster.app`。仅 [Pages 函数](../../functions/api/turn-credentials.ts) 持有 `CF_TURN_KEY_ID` 和 `CF_TURN_API_TOKEN`，通过 Cloudflare Realtime 签发一小时凭证。客户端仅内存缓存，2 秒超时、错误或不可用均静默使用 STUN，绝不等待凭证建房或进房。
+每台客机只连房主。大厅后台预取官方 `POST /api/turn-credentials`，Web 同源，桌面默认源 `https://simmaster.app`。仅 [Pages 函数](../../functions/api/turn-credentials.ts) 持有 `CF_TURN_KEY_ID` 和 `CF_TURN_API_TOKEN`，通过 Cloudflare Realtime 签发一小时凭证。客户端仅内存缓存，到 TTL 的 80% 后按需刷新。
+
+两端各自在新建 `RTCPeerConnection` 前取凭证，命中缓存即用，否则复用本机正在进行的预取，最多等 2 秒。将有效 TURN 和 STUN 一起交给原生 ICE，`iceTransportPolicy: 'all'`，优先直连。未启用、超时或失败均静默使用 STUN。等待期间关闭、重置或切换角色须取消旧协商。
 
 ### 2.4 单往返入房与控制权
 
@@ -59,7 +63,8 @@
 - `sig = Ed25519.sign(privKey, "join:" + roomCode + ":" + hostSid + ":" + guestSid)`。两个会话盐均绑定，验证无需对时。
 - 房主一次同步校验，成功回 `WELCOME { epoch, roomMeta, matchTick, props }`，失败回 `REJECT { code }` 并关闭该连接。仅通过验证的会话能发送房间指令或接任。
 - 同 UID 验签和验密成功后，旧端收 `END(REPLACED)` 并停重试，新端继承原席位、管理权与加入顺位。刷新只从本页 `sessionStorage` 取房号与摘要，复用同一条 JOIN。
-- `uid === hostUid` 才拥有房主权限。创建者 `ownerUid` 重新加入后可选择「收回房主」。管理员不可踢房主或其他管理员，不得撤销管理员。切图意图由 `UpdateConfig.change_map` 标识，道具指令校验 `arena_epoch`。
+- `uid === hostUid` 才拥有房主权限。原房主 `ownerUid` 恢复或同页刷新后先接入代理，应用 `WELCOME`、完成进场且正常连通后自动发一次 `RECLAIM_HOST`。代理核验后回 `TRANSFER_HOST(flag=false)`，原房主以 `epoch + 1` 接任。主动移交用 `flag=true`，同时将 `ownerUid` 改为新房主。
+- 管理员不可踢房主或其他管理员，不得撤销管理员。切图意图由 `UpdateConfig.change_map` 标识，道具指令校验 `arena_epoch`。
 
 ### 2.5 三个超时与交接
 
@@ -67,11 +72,13 @@
 
 | 常数 | 判据 |
 | --- | --- |
-| `HOST_LOST_MS = 3000` | 静默前半程外推，满 1500 ms 黄条，满 3000 ms 且本机信令在线时第一顺位以 `epoch + 1` 接任。每后一位再等 1500 ms。正常离开、主动移交、关页或确认连接关闭立即触发交接 |
+| `HOST_LOST_MS = 3000` | 静默前半程外推，满 1500 ms 黄条，满 3000 ms 且本机信令在线时第一顺位以 `epoch + 1` 接任。每后一位再等 1500 ms。本机长卡顿不计入静默，进场加载中禁止接任 |
 | `SIGNAL_OFFLINE_MS = 6000` | 所有节点均未就绪满 2000 ms 黄条，满 6000 ms 冻结并提示「无法连接信令服务器」，恢复自动解除。任何一个节点就绪即可继续 |
 | `CONNECT_TIMEOUT_MS = 10000` | 客机连接房主超时才提示「暂时无法连接房主」 |
 
-并发争主以高 `epoch` 优先，同代以顺位靠前者优先。短抖动不切主，原房主恢复后跟随新代次重新加入，超过 6 秒也自动重连。成员在线只看 Ch3 已开且距上次收包不足 3000 ms。终态仅移出、关房、身份被替换。
+- 房主离房先在 Ch3 发 `LEAVE`。收到当前房主的 `LEAVE` 或明确远端关闭后，第一顺位立即接任。`onClose(uid, sid, graceful)` 仅在已连接的 Ch3 关闭且 PC 未处于 `failed` 或 `disconnected` 时传 `graceful=true`。传输失败立即查房重连，按正常静默计时。关房发送 `END(HOST_CLOSED)`，与移出、身份被替换同属终态。
+- 并发争主以高 `epoch` 优先，同代以顺位靠前者优先。与已认证房主正常通信时拒绝陌生 UID。孤立恢复时允许跟随更高代的陌生房主，凭 `WELCOME` 校验新代与名册。
+- 成员在线要求 Ch3 已开且距上次收包不足 3000 ms。新房主给其余原在线客机最多 3000 ms 重连宽限，期间保留在线状态和车辆轨迹。
 
 ### 2.6 四通道与时钟
 
@@ -80,7 +87,7 @@
 | Ch0 | 不可靠无序 | 30 Hz 位姿，每第三帧带关节，高频帧不重复传车型字符串 |
 | Ch1 | 不可靠无序 | `MatchTick` 仅含在线或本局参战过的车辆，空闲 2 Hz、开赛或战斗 10 Hz。落地弹丸按包长分批 |
 | Ch2 | 可靠无序 | `FireShot`、`HitReport`。房主单点验弹量和热量，按 `(attackerId, shotId)` 去重，转发排除原发射者 |
-| Ch3 | 可靠有序 | 入房、房管、静态元数据、事件和电控自绘。禁止将密码、本机路径写入 `RoomMeta`，禁重复大检查点与应用层分片 |
+| Ch3 | 可靠有序 | 入房、房管、静态元数据、事件和电控自绘。已连接双方空闲 500 ms 时发 `HEARTBEAT`，接收时仅刷新活性。禁止将密码、本机路径写入 `RoomMeta`，禁重复大检查点与应用层分片 |
 
 帧循环以 `stepFrame` 为主，后台每 250 ms 低频兜底。房主控制全场时钟，各端独立推进本车。拒绝迟到的旧代次、旧修订与旧赛场帧，重连和切图保留合法席位并同步比赛、能量机关与 BGM 时钟。
 

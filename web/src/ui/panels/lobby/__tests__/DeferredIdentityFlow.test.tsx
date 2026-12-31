@@ -774,6 +774,16 @@ describe('Join Match Room Row Cleanup & IdentityModal Polish (WT-39)', () => {
     }
   });
 
+  it('shows the multiplayer identity requirement only until an Ed25519 identity is active', async () => {
+    const identity = makeIdentity('Pilot');
+    useAppStore.getState().setIdentity({ ...identity, algorithm: 'ECDSA-P256' });
+    const view = await mount(<SystemIdentityTab onCopyText={async () => true} />);
+    expect(view.querySelector('[role="status"]')?.textContent).toContain('联机需使用 Ed25519 身份');
+    expect(view.querySelector('[data-system-identity-download-pem-btn]')).not.toBeNull();
+    act(() => useAppStore.getState().setIdentity(identity));
+    expect(view.querySelector('[role="status"]')).toBeNull();
+  });
+
   it.each(['modal', 'settings'])('discards replaced backups and ignores late file reads after a paste in %s', async (which) => {
     const view = await mount(which === 'modal'
       ? <IdentityModal isOpen defaultTab="import" />

@@ -27,10 +27,7 @@ function uid(mp: UnifiedMultiplayerManager) { return mp.getSelfPeerId(); }
 function notice(mp: UnifiedMultiplayerManager) { return mp.getSnapshot().connectionNotice; }
 function member(mp: UnifiedMultiplayerManager, id: string) { return mp.getSnapshot().members.find(m => m.uid === id); }
 function update(room: Room, ...participants: UnifiedMultiplayerManager[]) {
-  return (elapsed: number) => {
-    const now = room.advance(elapsed);
-    for (const mp of participants) mp.tickSelfHealing(now);
-  };
+  return (elapsed: number) => room.step(elapsed, ...participants);
 }
 
 describe('Star admission and room authority', () => {
@@ -314,7 +311,7 @@ describe('Manager with a local virtual clock', () => {
     expect(pilot.getSnapshot()).toMatchObject({ epoch: 1, hostUid: uid(host), connectionNotice: null });
   });
 
-  it.each([3500, 6200])('elects at 3000, resumes owner at %i ms, permits handback without losing seats', async recovery => {
+  it.each([3500, 6200])('elects at 3000 and automatically restores ownership at %i ms after resync', async recovery => {
     const room = await setup(['pilot', 'observer'], 'match');
     const { host, bus, guests: [pilot, observer] } = room;
     const original = uid(host);
@@ -345,9 +342,14 @@ describe('Manager with a local virtual clock', () => {
     expect(member(host, original)?.robotId).toBe(3);
     expect(member(host, first)?.robotId).toBe(103);
     expect(host.getAcceptedMatchTick()?.sequence).toBe(pilot.getAcceptedMatchTick()?.sequence);
-    expect(observer.requestOriginalHostReturn()).toBe(false);
-    expect(host.requestOriginalHostReturn()).toBe(true);
+    tick(16);
     await flushBus();
+    const handover = bus.sentWire.map(({ from, to, ch, bytes }) => ({ from, to, ch, cmd: decodeEnvelope(bytes).roomCommand }))
+      .filter(({ cmd }) => cmd?.kind === RoomCommandKind.RECLAIM_HOST || cmd?.kind === RoomCommandKind.TRANSFER_HOST);
+    expect(handover).toMatchObject([
+      { from: original, to: first, ch: 3, cmd: { kind: RoomCommandKind.RECLAIM_HOST } },
+      { from: first, to: original, ch: 3, cmd: { kind: RoomCommandKind.TRANSFER_HOST, targetUid: original, flag: false } },
+    ]);
     for (const mp of [host, pilot, observer]) {
       expect(mp.getSnapshot()).toMatchObject({ hostUid: original, ownerUid: original, epoch: 3, connectionNotice: null });
       expect(member(mp, first)?.robotId).toBe(103);
@@ -380,9 +382,11 @@ describe('Manager with a local virtual clock', () => {
   });
 
   it('hands ownership explicitly to a chosen guest without waiting for the first successor', async () => {
-    const { host, guests: [one, two] } = await setup(['one', 'two']);
+    const { host, guests: [one, two], step, bus } = await setup(['one', 'two']);
     expect(one.transferHost(uid(two))).toBe(false);
     expect(host.transferHost(uid(two))).toBe(true);
+    await flushBus();
+    step(500, host, one, two);
     await flushBus();
     for (const mp of [host, one, two]) {
       expect(mp.getSnapshot()).toMatchObject({
@@ -390,7 +394,7 @@ describe('Manager with a local virtual clock', () => {
       });
       expect(mp.getSnapshot().members.filter(m => m.isOnline)).toHaveLength(3);
     }
-    expect(host.requestOriginalHostReturn()).toBe(false);
+    expect(bus.sentWire.some(p => decodeEnvelope(p.bytes).roomCommand?.kind === RoomCommandKind.RECLAIM_HOST)).toBe(false);
   });
 
   it('accepts the new epoch even when the isolated owner has a newer local arena and revision', async () => {
@@ -444,11 +448,10 @@ describe('Manager with a local virtual clock', () => {
     for (const mp of both) bus.setOnline(uid(mp), false);
     const tick = update(room, ...both);
     for (const [delta, expected] of [[1999, null], [1, false], [3999, false], [1, true]] as const) {
-      room.advance(delta);
-      host.publishAuthoritativeMatchTick({ sequence: room.advance(0), resetSequence: 0 });
-      pilot.sendEnvelope({ roomCommand: { kind: RoomCommandKind.HEARTBEAT } });
-      await flushBus();
-      tick(0);
+      for (let elapsed = 0; elapsed < delta; elapsed += 250) {
+        tick(Math.min(delta - elapsed, 250));
+        await flushBus();
+      }
       for (const mp of both) {
         expect(notice(mp)).toEqual(expected === null ? null : { reason: 'signal', blocking: expected });
         expect(mp.isMutationFrozen()).toBe(expected === true);

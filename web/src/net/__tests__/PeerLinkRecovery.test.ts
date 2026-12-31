@@ -14,8 +14,7 @@ async function threePeers() {
   const { host, bus, guests: [one, two] } = room;
   const all = [host, one, two];
   const pump = async (elapsed: number) => {
-    const now = room.advance(elapsed);
-    for (const mp of all) mp.tickSelfHealing(now);
+    room.step(elapsed, ...all);
     await flushBus();
   };
   bus.setLink(uid(host), uid(one), 'direct', 17.4);
@@ -24,7 +23,7 @@ async function threePeers() {
   bus.setLink(uid(two), uid(host), 'relay', 90);
   bus.sentWire.length = 0;
   await pump(1);
-  return { host, one, two, all, pump, bus };
+  return { host, one, two, all, pump, bus, loading: room.loading };
 }
 
 describe('Three-player link statistics', () => {
@@ -57,7 +56,7 @@ describe('Three-player link statistics', () => {
   });
 
   it.each([3000, 6200])('uses data for liveness and the new epoch for paths on recovery at %i ms', async recovery => {
-    const { host, one, two, all, pump, bus } = await threePeers();
+    const { host, one, two, all, pump, bus, loading } = await threePeers();
     bus.silence(uid(host), true);
     bus.setLink(uid(one), uid(host), 'direct', 7);
     await pump(1500);
@@ -86,6 +85,7 @@ describe('Three-player link statistics', () => {
 
     bus.setLink(uid(host), uid(one), 'relay', 65);
     bus.setLink(uid(one), uid(host), 'relay', 63);
+    loading.add('host');
     bus.silence(uid(host), false);
     await flushBus();
     await pump(1);
@@ -97,5 +97,15 @@ describe('Three-player link statistics', () => {
     expect(view(host, one)).toMatchObject({ connectionPath: 'relay', rttMs: 65 });
     expect(view(two, host)).toMatchObject({ connectionPath: 'relay', rttMs: 63 });
     expect(host.getSnapshot().localConnectionPath).toBe('relay');
+    loading.delete('host');
+    await pump(16);
+    await pump(16);
+    for (const mp of all) {
+      expect(mp.getSnapshot()).toMatchObject({ hostUid: uid(host), epoch: 3, connectionNotice: null });
+      expect(mp.getSnapshot().members.every(m => m.isOnline)).toBe(true);
+    }
+    expect(host.getSnapshot().localConnectionPath).toBe('local-host');
+    expect(view(host, one)).toMatchObject({ connectionPath: 'relay', rttMs: 65 });
+    expect(view(one, host)).toMatchObject({ connectionPath: 'relay', rttMs: 63 });
   });
 });

@@ -502,13 +502,11 @@ export interface ClientFrameMsg {
   packedRobot?: Uint8Array;
   ores?: OrePoseStateProto[];
   joints?: number[];
-  profileId?: string;
 }
 
 export interface JointFrameMsg {
   robotId?: number;
   angles?: number[];
-  profileId?: string;
 }
 
 export interface WorldFrameMsg {

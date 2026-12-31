@@ -968,7 +968,6 @@ function buildMultiplayerCommands(
     setMemberAdmin: (uid, isAdmin) => { deps.multiplayer.setMemberAdmin(uid, isAdmin); },
     revokeAllAdmins: () => deps.multiplayer.revokeAllAdmins(),
     transferHost: (uid) => deps.multiplayer.transferHost(uid),
-    requestOriginalHostReturn: () => deps.multiplayer.requestOriginalHostReturn(),
     kickMember: (uid) => { deps.multiplayer.kickMember(uid); },
 
     updateLobbyRules: async (rules) => {

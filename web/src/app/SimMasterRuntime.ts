@@ -43,6 +43,7 @@ import {
 import { LocalEngineBridge } from './runtime/LocalEngineBridge';
 import { EngineAssetBinding } from './runtime/EngineAssetBinding';
 import { resumeRoom } from './runtime/RoomRestore';
+import { isRoomEntryPending } from './runtime/RoomEntry';
 import { bindRoomUnloadGuard } from './SessionTab';
 import {
   bindMultiplayerStoreSync, convertRobotParamsPatch, joinRoomByCodeAndSync, registerRuntimeCommands,
@@ -235,6 +236,8 @@ export class SimMasterRuntime {
 
     this.localEngine = options.localEngine ?? new LocalEngineClient({ clientKind: this.shell.getClientKind() });
     this.multiplayer = new UnifiedMultiplayerManager({
+      isRoomEntryPending: () => isRoomEntryPending(this.multiplayer) || this.arenaEntryInFlight ||
+        !!this.restoreTracker || !!this.activeSwitchPromise,
       audioCursorMs: (stage) => audioManager.cursorForStage(stage),
       identityService, relayPool: this.relayPool, localEngineClient: this.localEngine, network: options.network,
     });

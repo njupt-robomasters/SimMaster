@@ -1,14 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { offlineLogger } from '@/logging';
 import { WebRtcMqttTransport } from '../StarRtcTransport';
+import { turnCredentialResolver, TurnCredentialResolver } from '../TurnCredentialResolver';
 import { APP_VERSION } from '../ProtoCodec';
 import type { RoomTransportEvents } from '../IRoomTransport';
 
 const bus = vi.hoisted(() => ({
-  publish: vi.fn(), close: vi.fn(), topics: [] as string[],
+  publish: vi.fn(), close: vi.fn(), retry: vi.fn(), topics: [] as string[],
   receive: (_name: string, _bytes: Uint8Array) => {},
   ready: (_value: boolean, _silent?: number) => {},
 }));
 
+vi.mock('@/logging', () => ({ offlineLogger: { info: vi.fn(), warn: vi.fn() } }));
 vi.mock('../DumbMqttBus', async importOriginal => ({
   ...await importOriginal<typeof import('../DumbMqttBus')>(),
   DumbMqttBus: class {
@@ -16,6 +19,7 @@ vi.mock('../DumbMqttBus', async importOriginal => ({
       Object.assign(bus, { topics, receive, ready });
     }
     publish = bus.publish;
+    retry = bus.retry;
     close = bus.close;
   },
 }));
@@ -84,16 +88,33 @@ async function signal(data: object, id = recipient + '/' + (++counter)) {
 }
 const sent = (type: string) => bus.publish.mock.calls.map(([, text]) => JSON.parse(text)).filter(m => m.t === type);
 
+const turn = { urls: ['turn:example.org:3478'], username: 'u', credential: 'secret' };
+function delayTurn() {
+  vi.stubEnv('VITE_ENABLE_CF_TURN', 'true');
+  const resolver = new TurnCredentialResolver();
+  vi.spyOn(turnCredentialResolver, 'prefetch').mockImplementation(() => resolver.prefetch());
+  vi.spyOn(turnCredentialResolver, 'iceServers').mockImplementation(() => resolver.iceServers());
+  let finish!: (response: Response) => void;
+  const request = vi.fn(() => new Promise<Response>(resolve => { finish = resolve; }));
+  vi.stubGlobal('fetch', request);
+  return { request, ready: async () => {
+    finish(Response.json({ iceServers: [turn] }));
+    await vi.advanceTimersByTimeAsync(0);
+  } };
+}
+
 describe('pure star WebRTC signaling', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     PC.all = [];
+    vi.stubEnv('VITE_ENABLE_CF_TURN', 'false');
     vi.stubGlobal('RTCPeerConnection', PC);
   });
   afterEach(() => {
     transport.close();
     expect(vi.getTimerCount()).toBe(0);
     vi.useRealTimers();
+    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     vi.clearAllMocks();
@@ -135,9 +156,14 @@ describe('pure star WebRTC signaling', () => {
     expect(pc.channels.map(c => c.options)).toEqual([0, 1, 2, 3].map(id => ({
       id, negotiated: true, ordered: id === 3, maxRetransmits: id < 2 ? 0 : undefined,
     })));
+    pc.ice('lan');
+    pc.ice('relay');
+    pc.ice(null);
     vi.advanceTimersByTime(2999);
     expect(sent('offer')).toHaveLength(1);
+    expect(sent('ice')).toHaveLength(3);
     vi.advanceTimersByTime(1);
+    expect(sent('ice')[3]).toMatchObject({ to: 'h', epoch: 1, candidates: [{ candidate: 'lan' }, { candidate: 'relay' }] });
     expect(sent('offer')).toEqual([0, 1].map(() => ({ ...offer, id: expect.stringMatching(/^hs\//) })));
     expect(sent('offer')[0].id).not.toBe(sent('offer')[1].id);
     await signal(answer, 'other-page/abc');
@@ -176,6 +202,10 @@ describe('pure star WebRTC signaling', () => {
     expect(sent('ice').map(m => m.candidates)).toEqual([
       [{ candidate: 'local1' }], [{ candidate: 'local2' }], [{ candidate: 'local1' }, { candidate: 'local2' }],
     ]);
+    vi.advanceTimersByTime(3000);
+    await signal(offer);
+    expect(sent('answer')[2].sdp).toBe(answer.sdp);
+    expect(sent('ice')[3]).toMatchObject({ to: 'g', epoch: 1, candidates: [{ candidate: 'local1' }, { candidate: 'local2' }] });
     await signal({ ...offer, t: 'ice', candidates: [{ candidate: 'c1' }] });
     expect(pc.addIceCandidate).toHaveBeenCalledWith({ candidate: 'c1' });
   });
@@ -211,7 +241,7 @@ describe('pure star WebRTC signaling', () => {
     PC.all[2].channels[1].receive(7);
     expect(events.onMessage).toHaveBeenLastCalledWith('g', 'new', 1, Uint8Array.of(7));
     PC.all[2].close();
-    expect(events.onClose).toHaveBeenCalledExactlyOnceWith('g', 'new');
+    expect(events.onClose).toHaveBeenCalledExactlyOnceWith('g', 'new', false);
   });
 
   it('routes host takeover by SID, suppresses old close callbacks and tears down stale negotiations', async () => {
@@ -248,7 +278,10 @@ describe('pure star WebRTC signaling', () => {
       pc.stats.set('remote', { candidateType });
       await vi.advanceTimersByTimeAsync(1000);
       expect(transport.getPeerLink('h')).toEqual({ open: true, path, rttMs: 23 });
+      expect(offlineLogger.info).toHaveBeenCalledWith('NET', 'PC path ' + path, { epoch: 1, rttMs: 23 });
     }
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(offlineLogger.info).toHaveBeenCalledTimes(4); // Open and three changes, no repeated samples.
     expect(events.onMessage).not.toHaveBeenCalled();
     transport.disconnectPeer('h');
     expect(transport.getPeerLink('h').open).toBe(false);
@@ -274,7 +307,7 @@ describe('pure star WebRTC signaling', () => {
     pose.close = () => {};
     control.close();
     lateClose?.();
-    expect(events.onClose).toHaveBeenCalledTimes(1);
+    expect(events.onClose).toHaveBeenCalledExactlyOnceWith('h', 'hs', true);
     vi.advanceTimersByTime(3000);
     expect(pc.connectionState).toBe('closed');
   });
@@ -319,10 +352,12 @@ describe('pure star WebRTC signaling', () => {
   it('cancels descriptions in flight on a role change and releases failed offers and answers', async () => {
     start('g', 'gs');
     const connecting = signal(host);
+    await Promise.resolve(); // Allow TURN to finish, but hold the local SDP continuation.
     transport.announceHost(2, 'h');
     await connecting;
     expect(sent('offer')).toHaveLength(0);
     const pending = signal({ ...offer, sid: 'a', to: 'g', epoch: 2 });
+    await Promise.resolve();
     transport.announceHost(3, 'h');
     await pending;
     expect(sent('answer')).toHaveLength(0);
@@ -333,6 +368,116 @@ describe('pure star WebRTC signaling', () => {
     vi.spyOn(PC.prototype, 'setRemoteDescription').mockRejectedValueOnce(new Error('invalid answer'));
     await signal({ ...answer, epoch: 4 });
     expect(PC.all[3].connectionState).toBe('closed');
+  });
+
+  it('shares a cold request with the lobby and builds the first guest PC with TURN, including an early candidate', async () => {
+    start('g', 'gs');
+    const { request, ready } = delayTurn();
+    const prefetch = turnCredentialResolver.prefetch();
+    await signal(host);
+    await signal(host);
+    await signal({ ...answer, t: 'ice', candidates: [{ candidate: 'early' }] });
+    await vi.advanceTimersByTimeAsync(700);
+    expect(PC.all).toHaveLength(0);
+    await ready();
+    await prefetch;
+    expect(PC.all).toHaveLength(1);
+    expect(PC.all[0].config.iceServers?.slice(1)).toEqual([turn]);
+    await signal(answer);
+    expect(PC.all[0].addIceCandidate).toHaveBeenCalledWith({ candidate: 'early' });
+    transport.retryHost();
+    await signal(host);
+    expect(PC.all[1].config.iceServers?.slice(1)).toEqual([turn]);
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it('waits on the answering side too and keeps the latest offer per guest plus its queued ICE', async () => {
+    start('h', 'hs');
+    const { request, ready } = delayTurn();
+    transport.announceHost(1, 'h');
+    await signal(offer);
+    await signal({ ...offer, sdp: 'new' });
+    await signal({ ...offer, t: 'ice', candidates: [{ candidate: 'relay' }] });
+    await signal({ ...offer, from: 'x', sid: 'xs' });
+    expect(PC.all).toHaveLength(0);
+    await ready();
+    expect(request).toHaveBeenCalledOnce();
+    expect(PC.all).toHaveLength(2);
+    expect(PC.all[0].config.iceServers?.slice(1)).toEqual([turn]);
+    expect(PC.all[0].remoteDescription?.sdp).toBe('new');
+    expect(PC.all[0].addIceCandidate).toHaveBeenCalledWith({ candidate: 'relay' });
+    expect(sent('answer').map(m => m.to)).toEqual(['g', 'x']);
+  });
+
+  it('starts STUN at the 2s deadline even with a stalled TURN request', async () => {
+    start('g', 'gs');
+    delayTurn();
+    await signal(host);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(PC.all).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(PC.all[0].config.iceServers).toHaveLength(1);
+    expect(sent('offer')).toHaveLength(1);
+  });
+
+  it('cancels prefetch continuations after a change of role, retry and close', async () => {
+    start('g', 'gs');
+    const { ready } = delayTurn();
+    await signal(host);
+    transport.announceHost(2, 'h');
+    await signal({ ...offer, to: 'g', from: 'x', sid: 'xs', epoch: 2 });
+    await signal({ ...host, epoch: 3 });
+    transport.retryHost();
+    await signal({ ...host, epoch: 3 });
+    transport.close();
+    await ready();
+    expect(PC.all).toHaveLength(0);
+    expect([...sent('answer'), ...sent('offer')]).toHaveLength(0);
+  });
+
+  it('discards a stalled PC and suppresses stale callbacks before reconnecting to the same host', async () => {
+    start('g', 'gs');
+    await signal(host);
+    const [stalled] = PC.all;
+    const late = stalled.channels[3].onclose;
+    const lateMessage = stalled.channels[3].onmessage;
+    const lateIce = stalled.onicecandidate;
+    const prefetch = vi.spyOn(turnCredentialResolver, 'prefetch');
+    transport.retryHost();
+    expect(prefetch).toHaveBeenCalledOnce();
+    expect(stalled.connectionState).toBe('closed');
+    transport.queryHost();
+    await signal(host);
+    await signal(answer);
+    PC.all[1].open();
+    late?.();
+    lateMessage?.({ data: new ArrayBuffer(1) });
+    lateIce?.({ candidate: { toJSON: () => ({ candidate: 'stale' }) } });
+    expect(sent('ice')).toHaveLength(0);
+    expect(events.onOpen).toHaveBeenCalledExactlyOnceWith('h', 'hs');
+    expect(events.onClose).not.toHaveBeenCalled();
+    expect(events.onMessage).not.toHaveBeenCalled();
+    transport.retrySignal();
+    expect(bus.retry).toHaveBeenCalledOnce();
+    expect(transport.getPeerLink('h').open).toBe(true);
+  });
+
+  it.each(['failed', 'disconnected'])('treats %s as a failure even when Ch3 closes, then reconnects', async state => {
+    start('g', 'gs');
+    await signal(host);
+    await signal(answer);
+    const [pc] = PC.all;
+    pc.open();
+    pc.connectionState = state;
+    pc.onconnectionstatechange?.();
+    pc.channels[3].close();
+    expect(events.onClose).toHaveBeenCalledExactlyOnceWith('h', 'hs', false);
+    expect(offlineLogger.warn).toHaveBeenCalledWith('NET', 'PC failed', { epoch: 1, state });
+    expect(pc.connectionState).toBe('closed');
+    await signal(host);
+    await signal(answer);
+    PC.all[1].open();
+    expect(transport.getPeerLink('h').open).toBe(true);
   });
 
   it('ignores disappearing stats pairs and unavailable samples after shutdown', async () => {

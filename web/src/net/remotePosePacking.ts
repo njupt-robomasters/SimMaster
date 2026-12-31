@@ -271,7 +271,6 @@ export function packLocalClientFrame(input: LocalRobotPoseInput, encodeJoints: J
   return {
     clientTick: input.clientTick >>> 0,
     packedRobot: encodePackedRobotPose(toPackedPose(input)),
-    profileId: input.profileId,
     ...(joints ? { joints } : {}),
     ...(input.ores?.length ? { ores: input.ores } : {}),
   };
@@ -281,7 +280,6 @@ export function packWorldFrame(input: BuildWorldFrameInput, nowMs: number, encod
   const joints: JointFrameMsg[] = (input.includeJoints ?? true)
     ? input.robots.map((r) => ({
         robotId: r.robotId,
-        profileId: r.profileId,
         angles: encodeJoints(r.profileId, r.gimbalWorldYawRad ?? 0, r.gimbalPitchRad ?? 0, r.joints),
       }))
     : [];

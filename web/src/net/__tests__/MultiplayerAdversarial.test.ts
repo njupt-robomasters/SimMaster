@@ -224,7 +224,6 @@ describe('Adversarial Suite 3: 0.13.0 Protobuf Full Joints, 22B Packed Pose & Fu
             linearVelocity: { x: 0, y: 0, z: 0 },
             angularVelocityZ: 0,
           }),
-          profileId: 'wheel_leg',
           joints: badJoints,
         },
       });
@@ -249,14 +248,14 @@ describe('Adversarial Suite 3: 0.13.0 Protobuf Full Joints, 22B Packed Pose & Fu
     // Truncated / oversized packedRobot
     expect(
       adapter.ingestClientFrame(
-        { clientTick: 12, packedRobot: new Uint8Array(10), profileId: 'wheel_leg' },
+        { clientTick: 12, packedRobot: new Uint8Array(10) },
         1040,
         'peer-3'
       )
     ).toBeNull();
     expect(
       adapter.ingestClientFrame(
-        { clientTick: 12, packedRobot: new Uint8Array(44), profileId: 'wheel_leg' },
+        { clientTick: 12, packedRobot: new Uint8Array(44) },
         1040,
         'peer-3'
       )
@@ -299,7 +298,7 @@ describe('Adversarial Suite 3: 0.13.0 Protobuf Full Joints, 22B Packed Pose & Fu
           linearVelocity: { x: 0, y: 0, z: 0 },
           angularVelocityZ: 0,
         }),
-        joints: [{ robotId: 107, profileId: 'tunnel_sentry', angles: [0, 0, Number.NaN, Number.POSITIVE_INFINITY] }],
+        joints: [{ robotId: 107, angles: [0, 0, Number.NaN, Number.POSITIVE_INFINITY] }],
       },
     });
     const resPoisonWorld = adapter.ingestWorldFrameChecked(

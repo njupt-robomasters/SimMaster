@@ -62,6 +62,7 @@ describe('4-channel gameplay budget', () => {
       getSeatProfile: () => undefined, syncArenaEpoch: () => {}, getAcceptedMatchTick: () => null,
       sendLocalRobotPose(input: LocalRobotPoseInput) {
         const clientFrame = remoteSync.encodeLocalClientFrame(input);
+        expect(clientFrame).not.toHaveProperty('profileId');
         const wire = decodeEnvelope(encodeEnvelope({ clientFrame })).clientFrame!;
         poses.push(Boolean(wire.joints?.length));
         poseTimes.push(Date.now());

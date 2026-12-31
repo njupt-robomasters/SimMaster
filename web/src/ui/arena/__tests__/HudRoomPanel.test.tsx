@@ -94,26 +94,24 @@ describe('Room panel, roles and formations', () => {
     expect(kickMember.mock.calls).toEqual([[remote.uid]]);
   });
 
-  it('offers the returning owner explicit reclaim without granting management until the host confirms', () => {
+  it('restores management only when the returning owner becomes host again', () => {
     const locale = vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
     onTestFinished(() => locale.mockRestore());
     const [owner, acting, remote] = makeMembers();
-    const reclaim = vi.fn(() => true);
-    useAppStore.getState().registerCommands({ requestOriginalHostReturn: reclaim });
     setParticipant(owner.uid, owner.displayName);
     useAppStore.setState({ currentRoom: SAMPLE_ROOM, hostUid: acting.uid, ownerUid: owner.uid,
       roomMembers: [owner, acting, remote] });
     mountElement(<HudRoomPanel inline defaultExpanded />);
-    const action = document.querySelector('[data-reclaim-host]');
-    expect(action?.textContent).toBe('收回房主');
+    expect(document.querySelector('[data-reclaim-host]')).toBeNull();
+    expect(document.querySelector('[data-room-popover]')?.textContent).not.toContain('收回房主');
     expect(document.querySelector('[data-member-batch-toolbar]')).toBeNull();
     expect(document.querySelector('[data-member-acting-badge]')?.textContent).toBe('代理房主');
-    clickEl(action);
-    expect(reclaim).toHaveBeenCalledOnce();
     expect(useAppStore.getState().hostUid).toBe(acting.uid);
     expect(document.querySelector('[data-member-admin-btn]')).toBeNull();
     act(() => useAppStore.setState({ hostUid: owner.uid }));
     expect(document.querySelector('[data-reclaim-host]')).toBeNull();
+    expect(document.querySelector('[data-member-acting-badge]')).toBeNull();
+    expect(document.querySelector('[data-member-admin-btn]')).not.toBeNull();
     expect(document.querySelector('[data-member-batch-toolbar]')).not.toBeNull();
   });
 

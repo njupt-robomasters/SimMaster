@@ -9,14 +9,14 @@ export function configure(urls) {
   // Headless Chrome cannot provide desktop pointer lock. Exercise the app's built-in capture path.
   Object.defineProperty(Element.prototype, 'requestPointerLock', { value: undefined });
   const probe = window.probe = {
-    cut: false, dropped: 0, rtc: [], channels: new Set(), messages: {}, notices: [],
+    cut: false, muteIncoming: false, dropped: 0, rtc: [], channels: new Set(), messages: {}, notices: [],
     shots: 0, impacts: 0, fireReports: 0, hits: 0, frames: [], capture: false, throttle: false,
   };
   const track = ch => {
     probe.channels.add(ch);
     ch.addEventListener('close', () => probe.channels.delete(ch));
     ch.addEventListener('message', e => {
-      if (probe.cut) { e.stopImmediatePropagation(); probe.dropped++; }
+      if (probe.cut || probe.muteIncoming) { e.stopImmediatePropagation(); probe.dropped++; }
     }, true);
     return ch;
   };

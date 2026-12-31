@@ -131,7 +131,6 @@ export function HudRoomPanel({
   const isLocalActingHost = isLocalHost && !!ownerUid && ownerUid !== hostUid;
   const isLocalAdmin = Boolean(selfMember?.isAdmin);
   const canManageRoom = isLocalHost || isLocalAdmin;
-  const canReclaimHost = !!currentRoom && !!selfMember && ownerUid === selfUid && !!hostUid && !isLocalHost;
   const effectiveMembers = useMemo<RoomMemberView[]>(() => {
     if (roomMembers.length) return roomMembers;
     // An unconfirmed join never grants room or admin permissions.
@@ -410,15 +409,6 @@ export function HudRoomPanel({
           settingsTitle={settingsOnly ? settingsLabel : undefined}
           onClose={() => setExpanded(false)}
         />
-        {!settingsOnly && canReclaimHost && (
-          <button
-            type="button" data-reclaim-host
-            onClick={() => commands.requestOriginalHostReturn?.()}
-            className="mb-2 self-end rounded border border-orange-300/70 bg-orange-400/10 px-2 py-1 text-xs font-semibold text-orange-200 hover:bg-orange-400/20"
-          >
-            {language === 'en-US' ? 'Reclaim host' : '收回房主'}
-          </button>
-        )}
         {!settingsOnly && isGuestPendingConnection && (
           <GuestConnectionBanner
             error={mpAccess.status === 'error'

@@ -231,7 +231,6 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
           {
             robotId: 3,
             angles: [0.45, -0.12, 1.5],
-            profileId: 'standard_infantry',
           },
         ],
         ores: [
@@ -251,7 +250,7 @@ describe('ProtoCodec (simmaster.NetEnvelope wire codec)', () => {
     expect(decoded.worldFrame?.serverTimeUs).toBe(9876543210);
     expect(decoded.worldFrame?.packedRobots).toBeInstanceOf(Uint8Array);
     expect(Array.from(decoded.worldFrame?.packedRobots ?? [])).toEqual(Array.from(packed));
-    expect(decoded.worldFrame?.joints?.[0].profileId).toBeUndefined();
+    expect(decoded.worldFrame?.joints?.[0]).not.toHaveProperty('profileId');
     expect(decoded.worldFrame?.joints?.[0].angles?.[0]).toBeCloseTo(0.45, 5);
     expect(decoded.worldFrame?.ores?.[0].oreId).toBe(2001);
     expect(decoded.worldFrame?.ores?.[0].position?.z).toBeCloseTo(0.25, 5);

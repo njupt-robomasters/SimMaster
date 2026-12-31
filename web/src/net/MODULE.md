@@ -4,9 +4,9 @@
 
 ## 连接与身份
 
-- [UnifiedMultiplayerManager](UnifiedMultiplayerManager.ts) 编排建房、进退、换主与重连。上层只用 [ILobbyDirectory](ILobbyDirectory.ts) 和 [IRoomTransport](IRoomTransport.ts)，[NetworkProvider](NetworkProvider.ts) 组装具体实现。
-- [DumbMqttBus](DumbMqttBus.ts) 并行收发，逐节点等待真实 SUBACK。[RelayPool](RelayPool.ts) 仅存 MQTT 地址。[MqttLobbyDirectory](MqttLobbyDirectory.ts) 按版本和房号合并公开房间。
-- [WebRtcMqttTransport](StarRtcTransport.ts) 处理五种明文信令。客机只连房主。路径和 RTT 取选中候选对。[TurnCredentialResolver](TurnCredentialResolver.ts) 在大厅后台预取官方临时凭证，不阻塞 STUN 或局域网直连。
+- [UnifiedMultiplayerManager](UnifiedMultiplayerManager.ts) 编排进退、换主与重连，隔离本机卡顿和进场加载，原房主同步进场后自动收回。上层只用 [ILobbyDirectory](ILobbyDirectory.ts) 和 [IRoomTransport](IRoomTransport.ts)，[NetworkProvider](NetworkProvider.ts) 组装具体实现。
+- [DumbMqttBus](DumbMqttBus.ts) 并行收发，逐节点验 SUBACK、探活与退避重连。[RelayPool](RelayPool.ts) 仅存 MQTT 地址。[MqttLobbyDirectory](MqttLobbyDirectory.ts) 按版本和房号合并公开房间。
+- [WebRtcMqttTransport](StarRtcTransport.ts) 处理五种明文信令，重发 SDP 时补齐已收集的 ICE。客机只连房主。路径和 RTT 取选中候选对。[TurnCredentialResolver](TurnCredentialResolver.ts) 与大厅共享预取，建连前缓存未命中最多等 2 秒，失败沿用 STUN。
 - [SimpleRoomCore](SimpleRoomCore.ts) 纯函数决定接任、提示与在线状态。仅 [netConstants](netConstants.ts) 定义断流、信令离线和建连三个超时。
 - [join](multiplayer/join.ts) 绑定房号与双方会话盐，房主从公钥派生 UID。仅通过 Ch3 验证的新会话可接管旧席位。刷新只在本页保存房号和密码摘要。
 

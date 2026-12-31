@@ -1,10 +1,10 @@
 import { drive, game } from './motion.mjs';
-import { guestOffline, ownerReload } from './recovery.mjs';
+import { checkDiagnostics, checkReclaimed, guestOffline, lag, ownerReload } from './recovery.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
 import {
   host, lobby, submit, join, seat, setup, stable, members, closeTab,
-  noBlocking, cleanHistory, open, reload,
+  noBlocking, cleanHistory, open, reload, ready,
 } from './room.mjs';
 
 const invalid = Buffer.from([0xff, 0, 0x80, 0x90]);
@@ -48,14 +48,40 @@ async function lobbyUI(ctx) {
   assert.ok(wrongMs < 1000);
   await guest.shot('wrong-password');
   assert.equal(await owner.eval('room().members.length'), 1);
-  await submit(guest, '555550');
+  // Leave both PCs open but withhold WELCOME so the guest times out on a stuck session.
+  await guest.eval('probe.muteIncoming=true');
+  await submit(guest, code, 'star');
   await guest.until(`document.querySelector('[data-room-dialog="host"]')?.innerText.includes('暂时无法连接房主')`, 12000);
   await guest.shot('connect-timeout');
+  assert.ok(await guest.eval('openChannels() === 4 && probe.dropped > 0'));
+  const previous = await guest.eval('probe.muteIncoming=false;probe.rtc.length');
+  await guest.click('[data-room-retry]');
+  await guest.until(`!document.querySelector('[data-room-dialog="host"]') && probe.rtc.length > ${previous}`, 1500);
+  await guest.until(`state().screen === 'arena' && ${ready} && room().status === 'connected'`, 30000);
+  await stable(ctx.players, [0,0]);
+  ctx.record('retryCreatedPC', await guest.eval('probe.rtc.length') > previous);
 }
 
 async function smoke(ctx) {
+  const [owner, guest] = ctx.players;
   await setup(ctx);
   await members(ctx, ...ctx.players);
+  const epoch = await guest.eval('room().epoch');
+  await owner.key('Escape');
+  await owner.until(`document.querySelector('[data-arena-esc-message]')?.innerText.includes('移交')`);
+  await owner.shot('leave');
+  // Ignore the close fallback. Only the host's ordered Ch3 LEAVE can trigger immediate handover.
+  await guest.eval(`[...probe.channels].find(ch=>ch.label==='ch3').onclose=null`);
+  await cleanHistory([guest]);
+  const start = Date.now();
+  await owner.click('[data-arena-esc-confirm]');
+  const promoted = await guest.until(`probe.notices.find(n=>n.host==='${guest.uid}'&&n.epoch===${epoch+1})?.at`, 1000);
+  ctx.record('leavePromoteMs', promoted-start);
+  assert.ok(promoted-start < 250);
+  await owner.until(`state().screen==='menu' && !room().roomCode`);
+  await stable([guest], [103]);
+  assert.ok(await guest.eval('probe.notices.every(n=>!n.notice)'));
+  await guest.shot('after-leave');
 }
 
 async function closeHost(ctx) {
@@ -72,7 +98,11 @@ async function closeHost(ctx) {
   await stable(rest, seats.slice(1));
   const elapsed = Date.now() - start;
   ctx.record('convergeMs', elapsed);
-  if (others.length) assert.ok(elapsed < 2000);
+  if (others.length) {
+    assert.ok(elapsed < 2000);
+    assert.ok(await next.eval(`probe.notices.every(n=>n.members.some(([uid,,online])=>uid==='${others[0].uid}'&&online))`),
+      'Third player marked offline during handover');
+  }
   await noBlocking(rest, true);
   await next.shot('promoted');
   await drive(ctx, rest, seats.slice(1), 2500);
@@ -107,6 +137,10 @@ async function offline(ctx) {
   }
   await a.shot('signal-blocked');
   two.setOnline(true);
+  const retry = Date.now();
+  await a.click('[data-room-retry]');
+  await a.until('!mp.isMutationFrozen()', 1100);
+  ctx.record('hostSignalRetryMs', Date.now()-retry);
   await stable(ctx.players, [3,103], 4500);
   one.setOnline(true);
   await drive(ctx, ctx.players, [3,103], 2500);
@@ -115,7 +149,8 @@ async function offline(ctx) {
 async function silence(ctx, long = false) {
   const [a, b, c] = ctx.players;
   const seats = [3,103,1];
-  await setup(ctx, seats, 'star');
+  const password = 'handover47';
+  const code = await setup(ctx, seats, password);
   const epoch = await b.eval('room().epoch');
   const cut = async value => {
     await a.eval('probe.cut=' + value);
@@ -126,6 +161,12 @@ async function silence(ctx, long = false) {
   await b.until(`!!document.querySelector('[data-room-connection-hint]')`, 2500);
   await b.shot('host-warning');
   await cut(false);
+  // The 1.5 s host warning can clear before the 2 s signal notice even appears.
+  const topic = 'simmaster/v1/room/0.13.0/' + code;
+  const resumed = () => ctx.brokers.some(broker => broker.subscribed(a.name, topic));
+  const deadline = Date.now() + 4500;
+  while (!resumed() && Date.now() < deadline) await wait(50);
+  assert.ok(resumed(), 'Owner did not resubscribe between outages');
   await stable(ctx.players, seats);
   assert.equal(await b.eval('room().epoch'), epoch);
   assert.ok(await a.eval('probe.dropped > 0'));
@@ -145,21 +186,11 @@ async function silence(ctx, long = false) {
   }
   const recovery = Date.now();
   await cut(false);
-  await stable([b,a,c], [103,3,1]);
-  ctx.record('ownerRejoinMs', Date.now() - recovery);
-  assert.equal(await a.eval('room().ownerUid'), a.uid);
-  const trigger = '[data-room-capsule-trigger] > span:last-child';
-  await a.click(trigger);
-  await a.until(`document.querySelector('[data-reclaim-host]')?.innerText === '收回房主'`);
-  await a.shot('reclaim-button');
-  await a.click('[data-reclaim-host]');
-  await stable(ctx.players, seats);
-  assert.ok(await a.eval('room().epoch') > epoch + 1);
-  await a.until(`!document.querySelector('[data-reclaim-host]')`);
-  if (await a.eval(`!!document.querySelector('[data-room-popover]')`)) await a.click(trigger);
-  await noBlocking([b,c], true);
-  await a.shot('reclaimed');
+  const reclaimed = await a.until(`probe.notices.find(n=>n.host==='${a.uid}'&&n.epoch===${epoch+2})?.at`);
+  ctx.record('ownerReclaimedMs', reclaimed - recovery);
+  await checkReclaimed(ctx, epoch);
   await drive(ctx, ctx.players, seats, 2400);
+  await checkDiagnostics(ctx, code, password);
 }
 
 async function sessions(ctx) {
@@ -229,12 +260,14 @@ async function refresh(ctx) {
 async function authority(ctx) {
   const [a,b,c] = ctx.players;
   await setup(ctx, [3,103,1]);
+  const epoch = await a.eval('room().epoch');
   const start = Date.now();
   assert.ok(await a.eval(`cmd.transferHost('${b.uid}')`));
   await stable([b,a,c], [103,3,1]);
   ctx.record('transferMs', Date.now() - start);
-  assert.equal(await a.eval('room().ownerUid'), b.uid);
-  assert.equal(await a.eval('mp.requestOriginalHostReturn()'), false);
+  await wait(1000);
+  for (const p of ctx.players) assert.ok(await p.eval(
+    `room().ownerUid === '${b.uid}' && room().hostUid === '${b.uid}' && room().epoch === ${epoch+1}`));
   assert.doesNotMatch(await a.eval('document.body.innerText'), /已接任代理房主/);
   await b.eval(`cmd.kickMember('${c.uid}')`);
   await c.until(`document.querySelector('[data-room-dialog="kicked"]')?.innerText.includes('已被房主移出房间')`);
@@ -243,30 +276,6 @@ async function authority(ctx) {
   await b.eval('mp.closeRoom()');
   await a.until(`document.querySelector('[data-room-dialog="closed"]')?.innerText.includes('房间已关闭')`);
   await a.shot('closed');
-}
-
-async function lag(ctx) {
-  const [a,b] = ctx.players;
-  await setup(ctx);
-  await cleanHistory(ctx.players);
-  const epoch = await b.eval('room().epoch');
-  await a.command('Emulation.setCPUThrottlingRate', { rate: 6 });
-  await a.eval('probe.throttle = true; probe.capture = true');
-  await a.key('KeyW', true);
-  await wait(1100);
-  await a.key('KeyW', false);
-  await wait(14000);
-  await a.eval('probe.throttle = false; probe.capture = false');
-  await a.command('Emulation.setCPUThrottlingRate', { rate: 1 });
-  const times = await a.eval('probe.frames.map(f=>f[0])');
-  const fps = 1000 * (times.length - 1) / (times.at(-1) - times[0]);
-  const gap = Math.max(...times.slice(1).map((t,i) => t - times[i]));
-  ctx.record('throttled', { fps, maxFrameGapMs: gap });
-  assert.ok(fps > 2 && fps <= 9 && gap < 1500);
-  await stable(ctx.players, [3,103]);
-  await noBlocking(ctx.players);
-  assert.equal(await b.eval('room().epoch'), epoch);
-  await a.shot('lag-recovered');
 }
 
 export const scenarios = {

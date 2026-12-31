@@ -321,14 +321,14 @@ export class RemoteRobotSyncAdapter {
     const updatedIds = new Set<number>();
     for (const pose of decodedPoses) {
       if (pose.robotId < 1 || pose.robotId > 255 || poisoned.has(pose.robotId)) continue;
-      this.upsertTrack(pose, jointByRobotId.get(pose.robotId), serverTimeUs, localReceiveMs, peerId);
+      this.upsertTrack(pose, jointByRobotId.get(pose.robotId)?.angles, serverTimeUs, localReceiveMs, peerId);
       updatedIds.add(pose.robotId);
     }
     for (const [robotId, jf] of jointByRobotId.entries()) {
       if (updatedIds.has(robotId) || poisoned.has(robotId) || !jf.angles?.length) continue;
       const existing = this.tracks.get(robotId);
       if (existing) {
-        const nextProfileId = this.resolveProfileId?.(robotId) || jf.profileId || existing.profileId;
+        const nextProfileId = this.resolveProfileId?.(robotId) || existing.profileId;
         if (nextProfileId !== existing.profileId) {
           existing.profileId = nextProfileId;
           existing.prevJoints = {};
@@ -378,8 +378,7 @@ export class RemoteRobotSyncAdapter {
     if (!client || typeof client !== 'object' || !isFiniteNum(localReceiveMs)) return null;
     if (!client.packedRobot || client.packedRobot.byteLength !== PACKED_ROBOT_POSE_BYTES) return null;
     if (client.clientTick !== undefined && (!Number.isSafeInteger(client.clientTick) || client.clientTick < 0)) return null;
-    const jointStatus = validateJointAnglesArray(client.joints);
-    if (jointStatus === 'invalid' || !areOresValid(client.ores)) return null;
+    if (validateJointAnglesArray(client.joints) === 'invalid' || !areOresValid(client.ores)) return null;
 
     let pose: PackedRobotPose;
     try {
@@ -397,11 +396,7 @@ export class RemoteRobotSyncAdapter {
       return null;
     }
 
-    const jointFrame: JointFrameMsg | undefined =
-      jointStatus === 'valid' && client.joints
-        ? { robotId: pose.robotId, profileId: client.profileId ?? '', angles: client.joints }
-        : undefined;
-    this.upsertTrack(pose, jointFrame, Math.round(localReceiveMs * 1000), localReceiveMs, peerId, client);
+    this.upsertTrack(pose, client.joints, Math.round(localReceiveMs * 1000), localReceiveMs, peerId, client);
     return this.getLatestRobotPose(pose.robotId, localReceiveMs);
   }
 
@@ -459,20 +454,19 @@ export class RemoteRobotSyncAdapter {
 
   private upsertTrack(
     pose: PackedRobotPose,
-    jointFrame: JointFrameMsg | undefined,
+    angles: readonly number[] | undefined,
     serverTimeUs: number,
     localReceiveMs: number,
     peerId?: string,
     rawClientFrame?: ClientFrameMsg
   ): void {
     const existing = this.tracks.get(pose.robotId);
-    const resolvedProfileId = this.resolveProfileId?.(pose.robotId) ||
-      jointFrame?.profileId || rawClientFrame?.profileId || existing?.profileId || this.defaultProfileId;
+    const resolvedProfileId = this.resolveProfileId?.(pose.robotId) || existing?.profileId || this.defaultProfileId;
 
     // A former observer starts receiving the same pilot directly after becoming host.
     const newPilot = rawClientFrame && existing?.lastClientTick && existing.peerId && peerId && existing.peerId !== peerId;
     if (!existing || newPilot || existing.profileId !== resolvedProfileId) {
-      const decoded = this.decodeJointArray(resolvedProfileId, jointFrame?.angles);
+      const decoded = this.decodeJointArray(resolvedProfileId, angles);
       const tick = typeof rawClientFrame?.clientTick === 'number' && rawClientFrame.clientTick > 0 ? rawClientFrame.clientTick : 0;
       this.tracks.set(
         pose.robotId,
@@ -504,7 +498,7 @@ export class RemoteRobotSyncAdapter {
       existing.lastClientTick = 0;
     }
 
-    if (jointFrame?.angles?.length) this.applyJointUpdate(existing, resolvedProfileId, jointFrame.angles, localReceiveMs, displayed);
+    if (angles?.length) this.applyJointUpdate(existing, resolvedProfileId, angles, localReceiveMs, displayed);
   }
 
   private applyJointUpdate(track: RobotTrackState, profileId: string, angles: readonly number[], localReceiveMs: number,

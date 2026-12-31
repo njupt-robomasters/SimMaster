@@ -286,6 +286,11 @@ export function SystemIdentityTab({ onCopyText }: SystemIdentityTabProps) {
               className="p-4 space-y-3.5"
             >
               <IdentityHeading>选手身份与备份</IdentityHeading>
+              {identity.algorithm !== 'Ed25519' && (
+                <p role="status" className="text-xs text-[#FFE0B5]">
+                  联机需使用 Ed25519 身份，请先备份当前身份再切换。
+                </p>
+              )}
 
               {/* Editable Display Name */}
               <div className="space-y-1.5">

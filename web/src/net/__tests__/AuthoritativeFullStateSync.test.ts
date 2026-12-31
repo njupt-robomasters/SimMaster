@@ -254,17 +254,17 @@ describe('Authoritative room state', () => {
     expect(blue.session.getStartingFormations()).toEqual(formations);
   });
 
-  it('admits a recovered owner under the deputy and only hands back on request', async () => {
-    const { host, guests: [deputy, observer], bus, advance } = await openRoom(['deputy', 'observer']);
+  it('syncs the deputy’s new arena before automatically returning authority to the recovered owner', async () => {
+    const { host, guests: [deputy, observer], bus, step } = await openRoom(['deputy', 'observer']);
     const uid = host.getSelfPeerId();
     bus.silence(uid, true);
     // An isolated owner can still edit settings during the initial grace period.
     // Those local revisions must never outrank the deputy's newer epoch.
     for (let i = 0; i < 6; ++i) host.applyLobbyRules({ showEnemyInfo: i % 2 === 1 });
-    deputy.tickSelfHealing(advance(HOST_LOST_MS - 1));
+    step(HOST_LOST_MS - 1, deputy);
     expect(deputy.getSnapshot().isHost).toBe(false);
     expect(deputy.isMutationFrozen()).toBe(false);
-    deputy.tickSelfHealing(advance(1));
+    step(1, deputy);
     await flushBus();
     expect(deputy.getSnapshot()).toMatchObject({ isHost: true, epoch: 2, ownerUid: uid });
     expect(deputy.updateArena('rmul2027_3v3')).toBe(true);
@@ -280,7 +280,7 @@ describe('Authoritative room state', () => {
       });
     }
     expect(host.updateArena('rmuc2027_7v7')).toBe(false);
-    expect(host.requestOriginalHostReturn()).toBe(true);
+    step(16, host);
     await flushBus();
     for (const mp of [host, deputy, observer]) {
       expect(mp.getSnapshot()).toMatchObject({

@@ -25,16 +25,16 @@ export async function open(browser, ctx, name, duplicate = false) {
   return page;
 }
 
-export async function reload(page, code, password) {
+export async function reload(page, code, password, status = 'connected') {
   const expected = createHash('sha256').update(code + ':' + password).digest('hex');
   await page.until(`JSON.parse(sessionStorage.getItem('SIMMASTER_SESSION_V2'))?.pwdHash === '${expected}'`);
   assert.equal(await page.eval(`JSON.stringify(sessionStorage).includes('${password}') ||
     JSON.stringify(localStorage).includes('${expected}') || JSON.stringify(localStorage).includes('${password}')`), false);
   await page.command('Page.reload', { ignoreCache: false });
   await page.until(`performance.getEntriesByType('navigation')[0]?.type === 'reload' &&
-    window.__SIMMASTER_DIAG__?.getState().screen === 'arena' && ${ready}`, 65000, 200);
+    window.__SIMMASTER_DIAG__?.getState().screen === 'arena' && ${ready}`, 65000, 200, true);
   await page.eval('(' + observe.toString() + ')()');
-  await page.until(`room().roomCode === '${code}' && room().status === 'connected' && pilot()?.isOnline`);
+  await page.until(`room().roomCode === '${code}' && room().status === '${status}' && pilot()?.isOnline`);
 }
 
 export async function lobby(page) {

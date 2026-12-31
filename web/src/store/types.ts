@@ -257,7 +257,6 @@ export interface AppCommandBus {
   setMemberAdmin?: (uid: string, isAdmin: boolean) => Promise<void> | void;
   revokeAllAdmins?: () => boolean;
   transferHost?: (uid: string) => boolean;
-  requestOriginalHostReturn?: () => boolean;
   kickMember?: (uid: string) => Promise<void> | void;
   startMatch?: () => Promise<void> | void;
   updateLobbyRules?: (rules: LobbyRules) => Promise<void> | void;

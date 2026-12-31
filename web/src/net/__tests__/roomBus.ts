@@ -95,6 +95,9 @@ export function createRoomBus() {
       for (const other of sessions) this.discover(other);
     }
 
+    retrySignal() { this.ready(); }
+    retryHost() { this.dropPeers(); }
+
     private discover(other: Endpoint) {
       if (!other.host || other === this || this.opt.roomCode !== other.opt.roomCode) return;
       post(() => {
@@ -153,7 +156,7 @@ export function createRoomBus() {
       post(() => {
         if (this.peers.get(source.selfId) !== source) return;
         this.peers.delete(source.selfId);
-        this.opt.events.onClose(source.selfId, source.opt.sid);
+        this.opt.events.onClose(source.selfId, source.opt.sid, true);
       });
     }
 
@@ -177,6 +180,14 @@ export function createRoomBus() {
   return {
     directory, room: (options: Options) => new Endpoint(options), prefetch() {},
     sentWire,
+    endpoint(uid: string) { return find(uid)[0]; },
+    failLink(uid: string, host: string) {
+      const guest = find(uid)[0];
+      const peer = guest.peers.get(host)!;
+      guest.peers.delete(host);
+      peer.peers.delete(uid);
+      guest.opt.events.onClose(host, peer.opt.sid, false);
+    },
     setLink(from: string, to: string, path: PeerLink['path'], rttMs: number) {
       links.set(from + '/' + to, { path, rttMs });
     },

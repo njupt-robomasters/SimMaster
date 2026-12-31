@@ -122,6 +122,7 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
     // Verify canonical 0.13.0 wire joint array lengths: syncJoints.length + 2
     expect(rawWorld.joints?.[0].angles).toHaveLength(8 + 2);
     expect(rawWorld.joints?.[1].angles).toHaveLength(12 + 2);
+    for (const joint of rawWorld.joints!) expect(joint).not.toHaveProperty('profileId');
 
     // Round-trip through full Proto3 NetEnvelope wire serialization!
     const wireBytes = encodeEnvelope({ worldFrame: rawWorld });
@@ -188,8 +189,28 @@ describe('RemoteRobotSyncAdapter & 0.13.0 Cross-End Joint/Pose Interop', () => {
     expect(ingestedClient?.gimbalWorldYawRad).toBeCloseTo(0.5, 5);
   });
 
+  it('uses the latest seat layout for client and joint-only frames without transmitting profile IDs', () => {
+    const seats = new Map([[3, 'wheel_leg']]);
+    const adapter = new RemoteRobotSyncAdapter({ resolveProfileId: id => seats.get(id) });
+    const pose = { robotId: 3, position: { x: 0, y: 0, z: 0 }, orientation: { x: 0, y: 0, z: 0, w: 1 } };
+    const client = adapter.encodeLocalClientFrame({
+      ...pose, clientTick: 1, profileId: 'wheel_leg', joints: { left_hip_joint: 0.2 },
+    });
+    expect(client).not.toHaveProperty('profileId');
+    const first = adapter.ingestClientFrame(client, 1000)!;
+    expect(first.joints.left_hip_joint).toBeCloseTo(0.2);
+
+    seats.set(3, 'tunnel_sentry');
+    const { joints } = adapter.buildWorldFrame({ robots: [{ ...pose, profileId: 'tunnel_sentry', joints: { pitch1_joint: 0.4 } }] });
+    expect(joints?.[0]).not.toHaveProperty('profileId');
+    const [next] = adapter.ingestWorldFrame({ joints }, 1100);
+    expect(next.profileId).toBe('tunnel_sentry');
+    expect(next.joints.uwb_joint).toBeCloseTo(-0.4);
+    expect(next.joints).not.toHaveProperty('left_hip_joint');
+  });
+
   it('smoothly interpolates poses & joints and strictly clamps velocity extrapolation to <= 150 ms', () => {
-    const adapter = new RemoteRobotSyncAdapter();
+    const adapter = new RemoteRobotSyncAdapter({ resolveProfileId: () => 'tunnel_sentry' });
 
     // Frame 1 at t = 1000ms
     adapter.ingestClientFrame(

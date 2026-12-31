@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { closeSync, existsSync, mkdtempSync, openSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
@@ -33,7 +33,8 @@ export function launch(dir, player, errors) {
   let child;
   try {
     child = spawn(executable, args, {
-      cwd: dir, env: { ...process.env, TMPDIR: dir }, detached: process.platform !== 'win32',
+      cwd: dir, env: { ...process.env, TMPDIR: dir, TMP: dir, TEMP: dir },
+      windowsHide: true, detached: process.platform !== 'win32',
       stdio: ['ignore', 'ignore', log, 'pipe', 'pipe'],
     });
   } finally { closeSync(log); }
@@ -81,13 +82,16 @@ export function launch(dir, player, errors) {
   });
   const kill = () => {
     if (!child.pid || stopped) return;
-    if (process.platform === 'win32') child.kill('SIGKILL');
-    else {
+    if (process.platform === 'win32') {
+      const result = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 5000 });
+      if (result.status !== 0) child.kill('SIGKILL');
+    } else {
       try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { if (e.code !== 'ESRCH') throw e; }
     }
   };
   process.once('exit', kill);
   child.stdio[3].on('error', () => kill());
+  child.stdio[4].on('error', () => kill());
   const onExit = () => {
     stopped = true;
     process.off('exit', kill);
@@ -104,6 +108,7 @@ export function launch(dir, player, errors) {
   return {
     pid: child.pid,
     async page(name = player) {
+      await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir });
       const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
       const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
       labels.set(sessionId, name);
@@ -117,10 +122,12 @@ export function launch(dir, player, errors) {
         if (r.exceptionDetails) throw Error(name + ' ' + (r.exceptionDetails.exception?.description ?? r.exceptionDetails.text));
         return r.result.value;
       };
-      const until = async (condition, budget = 12000, interval = 35) => {
+      const until = async (condition, budget = 12000, interval = 35, navigating = false) => {
         const end = Date.now() + budget;
         do {
-          const result = await evaluate(condition);
+          const result = await evaluate(condition).catch(error => {
+            if (!navigating || !/Inspected target navigated|Execution context was destroyed|Cannot find context/.test(error.message)) throw error;
+          });
           if (result) return result;
           await wait(interval);
         } while (Date.now() < end);

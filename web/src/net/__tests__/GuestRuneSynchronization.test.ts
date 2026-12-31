@@ -199,7 +199,7 @@ describe('Guest rune phase', () => {
 
   it('resumes the deputy rune immediately even when the isolated owner published more ticks', async () => {
     const room = await recoveryRoom(['pilot']);
-    const { host, guests: [deputy], bus, advance } = room;
+    const { host, guests: [deputy], bus, step } = room;
     const uid = host.getSelfPeerId();
     const reset = host.getArenaEpoch();
     try {
@@ -208,7 +208,7 @@ describe('Guest rune phase', () => {
       expect(deputy.getAcceptedMatchTick()?.sequence).toBe(10);
       bus.silence(uid, true);
       host.publishAuthoritativeMatchTick(sample(40, 4, 1, 4, reset));
-      deputy.tickSelfHealing(advance(HOST_LOST_MS));
+      step(HOST_LOST_MS, deputy);
       await flushBus();
       expect(deputy.getSnapshot().isHost).toBe(true);
       deputy.publishAuthoritativeMatchTick(sample(11, 1.1, 1, 1.1, reset));
@@ -218,6 +218,13 @@ describe('Guest rune phase', () => {
       expect(host.getSnapshot()).toMatchObject({ epoch: 2, status: 'connected', isHost: false });
       expect(host.getAcceptedMatchTick()?.sequence).toBe(11);
       expect(host.getAcceptedMatchTick()?.rune?.angle).toBeCloseTo(1.1, 6);
+      step(16, host);
+      await flushBus();
+      expect(host.getSnapshot()).toMatchObject({ epoch: 3, isHost: true });
+      expect(host.getAcceptedMatchTick()?.rune?.angle).toBeCloseTo(1.1, 6);
+      host.publishAuthoritativeMatchTick(sample(12, 1.2, 1, 1.2, reset));
+      await flushBus();
+      expect(deputy.getAcceptedMatchTick()?.rune?.angle).toBeCloseTo(1.2, 6);
     } finally {
       await room.dispose();
     }

@@ -13,6 +13,9 @@ export interface IRoomTransport {
   getPeerLink(uid: string): PeerLink;
   announceHost(epoch: number, ownerUid: string): void;
   queryHost(): void;
+  /** Discard a stalled guest connection before querying the host again. */
+  retryHost(): void;
+  retrySignal(): void;
   close(): void;
 }
 
@@ -31,7 +34,7 @@ export interface RoomTransportEvents {
   /** Guest only, once all four channels to the host are open. */
   onOpen(uid: string, sid: string): void;
   onMessage(uid: string, sid: string, ch: DataChannelIndex, bytes: Uint8Array, pending?: PendingPeer): void;
-  onClose(uid: string, sid: string): void;
+  onClose(uid: string, sid: string, graceful: boolean): void;
 }
 
 export type RoomTransportOptions = { urls: string[]; selfId: string; sid: string; roomCode: string; events: RoomTransportEvents };

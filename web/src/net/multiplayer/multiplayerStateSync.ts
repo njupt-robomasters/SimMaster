@@ -1,5 +1,6 @@
 import { type DataChannelIndex, type RoomMemberView } from '@/contracts';
 import { identityService } from '@/identity/IdentityService';
+import { offlineLogger } from '@/logging';
 import { defaultSeatProfile } from '@/sim/seatVehicles';
 import { localEngineClient } from '../LocalEngineClient';
 import {
@@ -33,6 +34,8 @@ export abstract class MultiplayerStateSync {
   protected readonly now;
   protected readonly audio;
   protected readonly presence = new ParticipantPresence();
+  protected readonly peerSid = new Map<string, string>();
+  protected readonly rx = new Map<string, number>();
   protected roster = new RoomMembership();
   protected snapshot: MultiplayerSnapshot;
   protected tick: MatchTickMsg | null = null;
@@ -70,10 +73,6 @@ export abstract class MultiplayerStateSync {
   getRoomAudioAnchor() { return this.audio.current; }
   isMutationFrozen() { return !!this.snapshot.connectionNotice?.blocking || this.snapshot.status === 'joining'; }
   getArenaEpoch() { return this.snapshot.arenaEpoch; }
-  getAuthorityFence() {
-    const { epoch, metaRevision, arenaEpoch } = this.snapshot;
-    return { authorityEpoch: epoch, metaRevision, arenaEpoch };
-  }
   getAcceptedMatchTick() { return (this.tick?.resetSequence ?? 0) < this.getArenaEpoch() ? null : this.tick; }
   lastShotSequence(join: number) { return this.roster.lastShot(join); }
   recordRoomShot(join: number | undefined, id: number) { this.roster.recordShot(join, id); }
@@ -87,6 +86,9 @@ export abstract class MultiplayerStateSync {
   protected update(patch: Partial<MultiplayerSnapshot>) {
     const prev = this.snapshot;
     const next = { ...prev, ...patch };
+    if (prev.connectionNotice?.reason !== next.connectionNotice?.reason || prev.connectionNotice?.blocking !== next.connectionNotice?.blocking) {
+      offlineLogger.info('NET', 'connectionNotice', next.connectionNotice ?? 'clear');
+    }
     if (next.epoch !== prev.epoch || next.hostUid !== prev.hostUid) this.remoteSync.resetWorldClock();
     if (patch.rules) next.seatEligibility = evaluateSeatEligibility(patch.rules, this.engine.getCapabilities());
     if (next.arenaId !== prev.arenaId || next.roomCode !== prev.roomCode) {
@@ -101,13 +103,14 @@ export abstract class MultiplayerStateSync {
     this.changes.emit(next);
   }
 
-  protected refreshLinks(wire: IRoomTransport, rx: ReadonlyMap<string, number>, now: number) {
+  protected refreshLinks(wire: IRoomTransport, now: number, lastHostRx: number | null) {
     const s = this.snapshot;
     let changed = false, publish = false;
     const members = s.members.map(m => {
       if (m.uid === wire.selfId || (!s.isHost && m.uid !== s.hostUid)) return m;
       const link = wire.getPeerLink(m.uid);
-      const isOnline = isPeerOnline(link.open, rx.get(m.uid) ?? -Infinity, now);
+      const rejoining = s.isHost && m.isOnline && !this.peerSid.has(m.uid);
+      const isOnline = isPeerOnline(link.open || rejoining, lastHostRx ?? this.rx.get(m.uid) ?? -Infinity, now);
       const rttMs = Math.max(0, Math.round(link.rttMs));
       if (m.isOnline === isOnline && m.connectionPath === link.path && m.rttMs === rttMs) return m;
       if (m.isOnline && !isOnline) this.presence.interrupt(m, now);

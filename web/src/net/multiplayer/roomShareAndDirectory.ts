@@ -82,6 +82,7 @@ export interface NetworkProvider {
 }
 
 export interface UnifiedMultiplayerOptions {
+  isRoomEntryPending?: () => boolean;
   audioCursorMs?: (stage: MatchStage) => number | null;
   identityService?: IdentityService;
   localEngineClient?: LocalEngineClient;
