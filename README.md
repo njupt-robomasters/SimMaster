@@ -176,9 +176,11 @@
 
 前往 **[GitHub Releases][releases]** 下载对应平台的便携压缩包，解压后直接运行即可使用真单片机仿真、虚拟示波器、算法外设与硬件光追：
 
-- **Windows (`x64`)**：解压 `SimMaster-<version>-windows-x64.zip`，运行 **`SimMaster.exe`**
-- **Linux (`x64`)**：解压 `SimMaster-<version>-linux-x64.zip`，执行 **`./SimMaster`**
-- **macOS（Apple Silicon）**：解压 `SimMaster-<version>-macos-arm64.zip`，打开 **`SimMaster.app`**
+- **Windows (`x64`)**：解压 `SimMaster-Desktop-<version>-windows-x64.zip`，运行 **`SimMaster.exe`**
+- **Linux (`x64`)**：解压 `SimMaster-Desktop-<version>-linux-x64.zip`，执行 **`./SimMaster`**
+- **macOS（Apple Silicon）**：解压 `SimMaster-Desktop-<version>-macos-arm64.zip`，打开 **`SimMaster.app`**
+
+每版另提供静态站点包 `SimMaster-Web-<version>.zip` 与对应平台的 `SimMaster-QEMU-Source-<version>-<rid>.zip`。下载后可用 `SHA256SUMS.txt` 核对文件。
 
 <sub>提示：在赛场右上角「战车与操控 → 单片机仿真」中即可一键运行出厂固件并开启虚拟 OpenOCD 调试；USB/IP 工业相机与虚拟串口挂载支持 Windows（WSL2）与原生 Linux。</sub>
 

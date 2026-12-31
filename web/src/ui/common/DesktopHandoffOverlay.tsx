@@ -21,7 +21,7 @@ export interface DesktopHandoffOverlayProps {
   onCancel?: () => void;
   onReturnToMenu?: () => void;
   onRetryWakeup?: () => void;
-  onDownloadDesktop?: () => void;
+  onDownloadDesktop?: (url: string) => void;
   onContinueWeb?: () => void;
   className?: string;
 }
@@ -59,18 +59,19 @@ export function DesktopHandoffOverlay({
 
   if (status === 'idle') return null;
 
+  const desktopUrl = downloadUrl + '#:~:text=SimMaster-Desktop-';
   const handleDownload = () => {
     if (onDownloadDesktop) {
-      onDownloadDesktop();
+      onDownloadDesktop(desktopUrl);
       return;
     }
     const st = useAppStore.getState();
-    if (st.commands.openDesktopDownload) {
-      st.commands.openDesktopDownload();
+    if (st.commands.openDesktopManualDownload) {
+      st.commands.openDesktopManualDownload(desktopUrl);
       return;
     }
     if (typeof window !== 'undefined' && typeof window.open === 'function' && downloadUrl) {
-      window.open(downloadUrl, '_blank', 'noopener,noreferrer');
+      window.open(desktopUrl, '_blank', 'noopener,noreferrer');
     }
     st.pushToast('info', isEn ? 'Opened SimMaster Desktop download page' : DESKTOP_CLIENT_DOWNLOAD_TOAST);
   };

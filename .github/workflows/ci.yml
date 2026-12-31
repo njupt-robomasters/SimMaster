@@ -55,6 +55,8 @@ jobs:
     if: needs.changes.outputs.web == 'true'
     uses: ./.github/workflows/_build-web.yml
     with:
+      packages: ${{ needs.changes.outputs.packages == 'true' }}
+      retention_days: 3
       upload_artifact: ${{ needs.changes.outputs.packages == 'true' || needs.changes.outputs.preview == 'true' }}
       vite_enable_cf_turn: ${{ vars.VITE_ENABLE_CF_TURN == 'true' && 'true' || 'false' }}
 
@@ -86,7 +88,7 @@ jobs:
 
   comment:
     name: Update PR preview
-    needs: [changes, preview]
+    needs: [changes, web, native, preview]
     if: >-
       !cancelled() && needs.changes.outputs.comment == 'true' &&
       github.event.pull_request.head.repo.full_name == github.repository
@@ -99,7 +101,8 @@ jobs:
         env:
           PREVIEW_URL: ${{ needs.preview.outputs.url }}
           HAS_WEB: ${{ needs.changes.outputs.preview }}
-          HAS_PACKAGES: ${{ needs.changes.outputs.packages }}
+          HAS_PACKAGES: ${{ needs.changes.outputs.packages == 'true' && needs.native.result == 'success' }}
+          BUILD_VERSION: ${{ needs.web.outputs.version }}
         with:
           script: |
             const marker = '<!-- simmaster-pr-preview -->';
@@ -108,7 +111,8 @@ jobs:
             const current = await github.rest.pulls.get({ owner, repo, pull_number: number });
             if (current.data.head.sha !== head.sha) return;
             const run = process.env.GITHUB_SERVER_URL + '/' + owner + '/' + repo + '/actions/runs/' + context.runId;
-            const lines = [marker, '### PR Preview', '', 'Commit `' + head.sha.slice(0, 7) + '`', ''];
+            const build = process.env.BUILD_VERSION || context.sha.slice(0, 7);
+            const lines = [marker, '### PR Preview', '', 'Build `' + build + '`', ''];
             const origin = process.env.HAS_WEB === 'true' && process.env.PREVIEW_URL;
             if (origin && !/^https:\/\/[0-9a-f]{8,}\.[a-z0-9-]+\.pages\.dev$/.test(origin)) {
               throw new Error('Expected an immutable Cloudflare Pages origin');
@@ -117,7 +121,8 @@ jobs:
               lines.push('- Web · ' + (origin || '[Deployment failed](' + run + ')'));
             }
             if (process.env.HAS_PACKAGES === 'true') {
-              lines.push('- Desktop & Engine · Windows, Linux, macOS arm64 · [Build status and ZIPs](' + run + '#artifacts) (3 days)');
+              lines.push('- Desktop · Engine · QEMU Source · Web · [Download ZIPs](' + run + '#artifacts) (3 days)');
+              lines.push('- Browser with local Engine · Extract `SimMaster-Engine-' + build + '-<rid>.zip` and run `SimMaster.Engine.exe` (Windows) or `./SimMaster.Engine` (Linux, macOS).');
             }
             const body = lines.join('\n');
             const issue = { owner, repo, issue_number: number };
@@ -167,4 +172,5 @@ jobs:
         with:
           name: ci-packages-${{ needs.changes.outputs.tree }}
           path: checked-tree.txt
+          retention-days: 3
           if-no-files-found: error

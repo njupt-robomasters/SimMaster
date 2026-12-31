@@ -104,9 +104,9 @@ test('packageWebRelease bundles repo-root LICENSE and THIRD-PARTY-LICENSES.md al
       'v0.0.0-test',
     );
 
-    const unpackedWeb = path.join(releaseDir, 'unpacked', 'SimMaster-v0.0.0-test-web');
+    const unpackedWeb = path.join(releaseDir, 'unpacked', 'SimMaster-Web-v0.0.0-test');
     assert.equal(archive, null);
-    assert.equal(fs.existsSync(path.join(releaseDir, 'dist', 'SimMaster-v0.0.0-test-web.zip')), false);
+    assert.equal(fs.existsSync(path.join(releaseDir, 'dist', 'SimMaster-Web-v0.0.0-test.zip')), false);
     assert.equal(fs.existsSync(path.join(unpackedWeb, 'index.html')), true);
     assert.equal(fs.existsSync(path.join(unpackedWeb, '_headers')), true);
     assert.equal(fs.existsSync(path.join(unpackedWeb, 'LICENSE')), true);

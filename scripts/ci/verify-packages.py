@@ -16,8 +16,7 @@ DIST = Path('release/dist')
 
 
 def filenames(rid, version):
-    stem = f'SimMaster-{version}-{rid}'
-    return (stem + '.zip', f'SimMaster-Engine-{version}-{rid}.zip', stem + '-qemu-source.zip')
+    return tuple(f'SimMaster-{component}-{version}-{rid}.zip' for component in ('Desktop', 'Engine', 'QEMU-Source'))
 
 
 def verify_names(expected):
@@ -43,7 +42,7 @@ def checksum(stream):
 def release_checksums(tag):
     if not tag.startswith('v'):
         raise ValueError('Expected a release tag')
-    expected = {f'SimMaster-{tag}-web.zip'}
+    expected = {f'SimMaster-Web-{tag}.zip'}
     for rid in PLATFORMS:
         expected.update(filenames(rid, tag))
     verify_names(expected)
@@ -158,7 +157,11 @@ def verify_platform(rid, version):
     if os.getenv('GITHUB_REF_TYPE') == 'tag' and os.getenv('GITHUB_REF_NAME') != version:
         raise ValueError('Package name does not match the tag')
     desktop, engine, source = filenames(rid, version)
-    verify_names({desktop, engine, source})
+    expected = {desktop, engine, source}
+    web = f'SimMaster-Web-{version}.zip'
+    if (DIST / web).is_file():
+        expected.add(web)  # Local build all includes the static Web package.
+    verify_names(expected)
     desktop_notice, nested = verify_archive(DIST / desktop, rid, version, False)
     engine_notice, standalone = verify_archive(DIST / engine, rid, version, True)
     if nested != standalone:

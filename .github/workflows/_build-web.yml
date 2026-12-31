@@ -1,4 +1,4 @@
-name: Build Web & Desktop
+name: Build Web
 
 on:
   workflow_call:
@@ -6,6 +6,12 @@ on:
       upload_artifact:
         type: boolean
         default: false
+      packages:
+        type: boolean
+        default: false
+      retention_days:
+        type: number
+        default: 1
       vite_enable_cf_turn:
         type: string
         default: 'false'
@@ -18,7 +24,7 @@ permissions:
 
 jobs:
   build:
-    name: Web & Desktop
+    name: Web
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -86,3 +92,22 @@ jobs:
             build/web-build-version.txt
           if-no-files-found: error
           retention-days: 1
+
+      - name: Package the verified Web ZIP with assets, licenses and Pages headers
+        if: inputs.packages
+        env:
+          VERSION: ${{ steps.stamp.outputs.version }}
+        timeout-minutes: 4
+        run: node scripts/package-desktop.mjs --require-built --web-only --version "$VERSION"
+
+      - name: Upload Web ZIP
+        if: inputs.packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: SimMaster-Web-${{ steps.stamp.outputs.version }}
+          path: |
+            release/dist/SimMaster-Web-${{ steps.stamp.outputs.version }}.zip
+            release/dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention_days }}
+          compression-level: 0

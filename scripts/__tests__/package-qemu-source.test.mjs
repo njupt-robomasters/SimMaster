@@ -8,14 +8,16 @@ import { publishSourceArchive, sourceArchiveName } from '../package-qemu-source.
 
 for (const rid of ['linux-x64', 'macos-arm64', 'windows-x64']) {
   test('source companion matches the desktop build and excludes native artifacts for ' + rid, () => {
-    const version = 'SimMaster-20261227-1630-cafef00';
-    const expected = version + '-' + rid + '-qemu-source.zip';
+    const version = 'SimMaster-Desktop-20261227-1630-cafef00';
+    const expected = 'SimMaster-QEMU-Source-20261227-1630-cafef00-' + rid + '.zip';
     assert.equal(sourceArchiveName(version + '-' + rid + '.zip', rid), expected);
-    assert.equal(sourceArchiveName(version.replace('SimMaster-', 'SimMaster-Engine-') + '-' + rid + '.zip', rid), expected);
+    assert.equal(sourceArchiveName(version.replace('Desktop-', 'Engine-') + '-' + rid + '.zip', rid), expected);
     assert.equal(sourceArchiveName('SimMaster-Engine-v1.2.3-rc.1+beta-' + rid + '.zip', rid),
-      'SimMaster-v1.2.3-rc.1+beta-' + rid + '-qemu-source.zip');
+      'SimMaster-QEMU-Source-v1.2.3-rc.1+beta-' + rid + '.zip');
     assert.throws(() => sourceArchiveName('../' + version + '-' + rid + '.zip', rid));
-    assert.throws(() => sourceArchiveName(version + '-web.zip', rid));
+    assert.throws(() => sourceArchiveName('SimMaster-Web-v1.zip', rid));
+    assert.throws(() => sourceArchiveName(expected, rid));
+    assert.throws(() => sourceArchiveName('SimMaster-v1-' + rid + '.zip', rid));
     const plan = qemuSourcePlan(rid);
     assert.match(plan.id, /^[0-9a-f]{64}$/);
     assert.equal(plan.id, qemuSourcePlan(rid).id);
@@ -43,8 +45,8 @@ test('a second QEMU source package replaces only the previous companion of that 
   const dist = path.join(root, 'dist');
   await fs.mkdir(staging);
   await fs.writeFile(path.join(staging, 'NOTICE'), 'Test source');
-  const first = await publishSourceArchive(staging, dist, 'SimMaster-v1.0.0-macos-arm64.zip', 'macos-arm64');
-  const other = await publishSourceArchive(staging, dist, 'SimMaster-v1.0.0-linux-x64.zip', 'linux-x64');
+  const first = await publishSourceArchive(staging, dist, 'SimMaster-Desktop-v1.0.0-macos-arm64.zip', 'macos-arm64');
+  const other = await publishSourceArchive(staging, dist, 'SimMaster-Desktop-v1.0.0-linux-x64.zip', 'linux-x64');
   const app = 'SimMaster-Engine-20261230-0600-abcd123-macos-arm64.zip';
   await fs.copyFile(first, path.join(dist, app));
   const next = await publishSourceArchive(staging, dist, app, 'macos-arm64');
